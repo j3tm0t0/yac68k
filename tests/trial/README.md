@@ -15,7 +15,8 @@ seen neither the source nor this project writes an emulator of an invented board
 
 1. Make an empty directory outside the repository, `<DIR>`, and put in it:
    - `README.md`, `CHANGELOG.md`, `docs/` without `docs/release.md` (it describes the trial), and
-     `include/yac68k/m68k.h`, from the commit under test. Check that nothing else in the copy describes the trial or this material;
+     `include/yac68k/m68k.h`, from the commit under test. Check that nothing else in the copy describes the trial or
+     this material;
    - `prefix/`: `cmake -S . -B build -DYAC68K_BUILD_TESTS=OFF -DYAC68K_BUILD_EXAMPLES=OFF`,
      `cmake --build build`, `cmake --install build --prefix <DIR>/prefix`;
    - `board.md`, `prompt.md` (with `<DIR>` replaced), and `rom.bin` and `rom.lst` from
