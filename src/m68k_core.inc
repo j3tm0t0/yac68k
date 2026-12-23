@@ -405,6 +405,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     bool trace = tflag_;
     uint16_t op = ird_;
     curOp_ = op;
+    if (MODEL >= 2) instrPc_ = pc_;
     noTrace_ = false;
     faultPcSet_ = false;
     handlers_[index_[op]](this, op);
@@ -480,7 +481,7 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::ea(int mode, int reg
     case 6: {
         idle(2);
         uint32_t base = a_[reg];
-        uint32_t a = base + indexValue(readExt());
+        uint32_t a = MODEL >= 2 ? indexed020(base, false) : base + indexValue(readExt());
         setFaultPc(pc_);
         idle(idxIdle);
         return a;
@@ -500,7 +501,7 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::ea(int mode, int reg
         default: { // 3
             idle(2);
             uint32_t base = pc_ + 2;
-            uint32_t a = base + indexValue(readExt());
+            uint32_t a = MODEL >= 2 ? indexed020(base, true) : base + indexValue(readExt());
             setFaultPc(pc_);
             idle(idxIdle);
             return a;
@@ -678,5 +679,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 } // namespace m68k
 
 #include "m68020_bus.inc"
+#include "m68020_ea.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

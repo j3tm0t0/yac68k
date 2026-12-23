@@ -376,6 +376,7 @@ public:
     static constexpr uint32_t CACR_BITS = 3; // E and F: the bits of CACR that are stored
     uint32_t addrMask_ = 0xffffff; // address bits on the bus: 32 on the 68020 (Core<2> only; the others mask 24)
     unsigned char* extMem_ = nullptr; // the memory of the extension block, or nullptr (used by the 68020 only)
+    uint32_t instrPc_ = 0;            // 68020: the address of the instruction being executed (set before each)
 };
 
 } // namespace detail
