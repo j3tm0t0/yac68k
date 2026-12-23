@@ -51,7 +51,7 @@ target_link_libraries(your_emulator PRIVATE yac68k::yac68k)
 Tests and examples are not built when yac68k is a subdirectory or fetched with FetchContent
 (`YAC68K_BUILD_TESTS` / `YAC68K_BUILD_EXAMPLES`, both `ON` only for a top-level build).
 
-Installed with `cmake --install` (static library, headers and a CMake package config), then found with
+Installed with `cmake --install` (CMake 3.15 or later; static library, headers and a CMake package config), then found with
 `find_package`:
 
 ```sh
@@ -70,9 +70,9 @@ version may change the API. The install rules are added for a top-level build (`
 top-level build). A `YAC68K_SETJMP_HEADER` given at build time is part of the installed target, so the header must
 also be on the include path of the projects that use it.
 
-Without CMake, compile the sources in `src/*.cpp` with `include/` on the include path, with your own flags.
-`yac68k.cmake` (CMake variables `YAC68K_SOURCES`, `YAC68K_INCLUDE_DIRS`) and `yac68k.mk`
-(Make variables `YAC68K_SRCS`, `YAC68K_INCLUDES`, `YAC68K_DEPS`) list them:
+Or compile the sources in `src/*.cpp` as part of your own target, with your own flags and `include/` on the include
+path. `yac68k.cmake` (CMake variables `YAC68K_SOURCES`, `YAC68K_INCLUDE_DIRS`) and `yac68k.mk`
+(Make variables `YAC68K_SRCS`, `YAC68K_INCLUDES`, `YAC68K_DEPS`) list them, for CMake, Make or the command line:
 
 ```cmake
 include(external/yac68k/yac68k.cmake)

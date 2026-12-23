@@ -11,5 +11,5 @@ $(CONSUMER): $(YAC68K_SRCS) ../../examples/hello.cpp $(YAC68K_DEPS)
 	$(CXX) $(CXXFLAGS) -o $@ $(YAC68K_SRCS) ../../examples/hello.cpp
 
 clean:
-	rm -f consumer
+	rm -f $(CONSUMER)
 .PHONY: clean

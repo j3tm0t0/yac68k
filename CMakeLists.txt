@@ -18,7 +18,7 @@ endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/yac68k.cmake)
 add_library(yac68k STATIC ${YAC68K_SOURCES})
 add_library(yac68k::yac68k ALIAS yac68k)
-target_include_directories(yac68k PUBLIC $<BUILD_INTERFACE:${YAC68K_INCLUDE_DIRS}> $<INSTALL_INTERFACE:include>)
+target_include_directories(yac68k PUBLIC $<BUILD_INTERFACE:${YAC68K_INCLUDE_DIRS}>)
 target_compile_features(yac68k PUBLIC cxx_std_11)
 # Header that declares jmp_buf, setjmp and longjmp, for targets without a libc (README). PUBLIC, because jmp_buf is
 # a member of m68k::Cpu and every file that includes yac68k/m68k.h must see the same definition.
@@ -30,7 +30,7 @@ endif()
 target_compile_options(yac68k PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)
 
 if(YAC68K_INSTALL)
-  # cmake --install installs the library, the headers and a package config:
+  # cmake --install (CMake 3.15 or later) installs the library, the headers and a package config:
   #   find_package(yac68k 0.1 REQUIRED)
   #   target_link_libraries(your_target PRIVATE yac68k::yac68k)
   include(GNUInstallDirs)
@@ -39,19 +39,20 @@ if(YAC68K_INSTALL)
   install(TARGETS yac68k EXPORT yac68kTargets
           ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
           INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
-  install(DIRECTORY "${YAC68K_INCLUDE_DIRS}/yac68k" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+  install(DIRECTORY "${YAC68K_INCLUDE_DIRS}/yac68k" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+          FILES_MATCHING PATTERN "*.h")
   install(EXPORT yac68kTargets NAMESPACE yac68k:: DESTINATION "${YAC68K_CMAKE_DIR}")
   configure_package_config_file(cmake/yac68kConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/yac68kConfig.cmake"
                                 INSTALL_DESTINATION "${YAC68K_CMAKE_DIR}")
   # While the version is 0.x, a new minor version may break the API (README), so only the same minor version is
   # compatible; from 1.0 on, the same major version.
-  if(PROJECT_VERSION_MAJOR EQUAL 0)
+  if(yac68k_VERSION_MAJOR EQUAL 0)
     set(YAC68K_COMPATIBILITY SameMinorVersion)
   else()
     set(YAC68K_COMPATIBILITY SameMajorVersion)
   endif()
   write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/yac68kConfigVersion.cmake"
-                                   COMPATIBILITY ${YAC68K_COMPATIBILITY})
+                                   VERSION ${yac68k_VERSION} COMPATIBILITY ${YAC68K_COMPATIBILITY})
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/yac68kConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/yac68kConfigVersion.cmake"
           DESTINATION "${YAC68K_CMAKE_DIR}")
 endif()
