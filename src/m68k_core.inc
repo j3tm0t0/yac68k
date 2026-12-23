@@ -905,6 +905,7 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::ea(int mode, int reg
 
 // JMP/JSR: the first extension word is taken from IRC without the refill read ((xxx).L fetches its second word)
 template <int MODEL> uint32_t Core<MODEL>::eaControlJump(int mode, int reg) {
+    if (mode != 2) useIrc();
     switch (mode) {
     case 2:
         return a_[reg];
@@ -922,10 +923,7 @@ template <int MODEL> uint32_t Core<MODEL>::eaControlJump(int mode, int reg) {
         case 1: {
             uint32_t hi = irc_;
             const uint32_t lo = fetch(pc_ + 4);
-            if (MODEL >= 2 && pipeFault_) {
-                useWord020(pc_ + 2);
-                useWord020(pc_ + 4);
-            }
+            if (MODEL >= 2 && pipeFault_) useWord020(pc_ + 4);
             return (hi << 16) | lo;
         }
         case 2:

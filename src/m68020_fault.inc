@@ -381,15 +381,17 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
         replayLeft_ = (uint8_t)n;
         replayN_ = (uint8_t)logN;
         replayPos_ = 0;
-        faultMode_ = FAULT_NONE;
+        // faultMode_ stays: in a run by RTE of $B, an operand that it has not reached yet is still the faulted one
         movemResume_ = inMovem;
+        rerunDepth_ = 0; // out of any RTE that was running it: the instruction runs from run() or step()
         movemSkip_ = movemDone_;
         pc_ = instrPc_;
         ird_ = instrOp_;
         irc_ = snapIrc_;
         prefetchRerun_ = true;
-    } else {
-        ird_ = irc_ = 0; // pc_ is the handler's address (jump())
+    } else { // exception processing: the fetches of jump() to the handler, its last step
+        if ((addr & busMask() & ~3u) == (pc_ & busMask() & ~3u)) ird_ = 0; // the opcode's long word (pc_: the handler)
+        irc_ = 0;
     }
     pfMark_[slot] = key;
     fetchHook_ = true;
@@ -581,7 +583,8 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
 }
 
 // RTE of a $A frame (32 bytes at sp; the first two long words read). RC set: the word at PC + 2 is fetched again,
-// clear: stage C is taken from the frame. The opcode at PC is always fetched (the frame has no stage D)
+// clear: stage C is taken from the frame. The opcode at PC is always fetched (the frame has no stage D). The $A of a
+// failed opcode (FC set) names that opcode with FC and RC: its image is not used, the opcode is fetched again
 template <int MODEL> void Core<MODEL>::rteA020(uint32_t sp, uint32_t hi, uint32_t lo) {
     uint16_t w[FRAME_A_SIZE / 2];
     w[0] = (uint16_t)(hi >> 16);
@@ -599,7 +602,7 @@ template <int MODEL> void Core<MODEL>::rteA020(uint32_t sp, uint32_t hi, uint32_
     setSR(w[0]);
     if (pc & 1) return oddTarget020(pc);
     jump(pc);
-    if (!(ssw & 0x2000)) irc_ = w[6];
+    if (!(ssw & 0xa000)) irc_ = w[6];
 }
 
 // RTE of a $B frame (92 bytes at sp; the first two long words read). The version and the last long word are read

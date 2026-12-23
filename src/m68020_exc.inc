@@ -136,8 +136,9 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
 // - $1 (throwaway): SP + 8 on the stack that holds the frame, then the SR, which may select another stack; then RTE
 //   starts again with the frame on top of the stack now active. If that SR has S = 0, it is the USP, read with the
 //   user data function code (UM 6-20: the next frame may be on any of the three stacks).
-// - Any other format, and $9, $A, $B until the coprocessor interface and the bus fault frames exist: the format error
-//   exception (vector 14, frame $0 with the address of the RTE) below the frame, which stays (UM 6-22).
+// - $A and $B: rteA020() and rteB020() (src/m68020_fault.inc).
+// - Any other format, and $9 until the coprocessor interface exists: the format error exception (vector 14, frame $0
+//   with the address of the RTE) below the frame, which stays (UM 6-22).
 // A chain of throwaway frames is followed at most 8 deep; a ninth is a format error. The manual sets no limit, but a
 // forged chain (memory full of $1 frames) would otherwise never end (a choice). The format error is in priority group
 // 2 with the traps (UM Table 6-4), so a traced RTE that takes it is followed by the trace exception, as TRAP is

@@ -553,6 +553,7 @@ public:
         pipeFault_ = pipeOdd_ = pfUsed_ = prefetchRerun_ = opActive_ = fetchHook_ = false;
         pfMark_[0] = pfMark_[1] = imgKey_[0] = imgKey_[1] = 0;
         opLock_ = 0xffff;
+        rerunDepth_ = 0;
     }
 };
 

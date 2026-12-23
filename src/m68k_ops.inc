@@ -288,6 +288,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMove(uint16_t op) {
     if (dmode == 7 && dreg == 1 && !isRegOrImm(smode, sreg)) {
         // Memory source and absolute long destination: write with the low word still in IRC, then refill
         uint32_t hi = readExt();
+        useIrc();
         uint32_t daddr = (hi << 16) | irc_;
         if (S == 4 && oddFault(daddr)) moveLongWriteFault(daddr, v, smode, sreg, dmode, true);
         setNZ<S>(v);
@@ -600,6 +601,7 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
         privilegeViolation();
         return;
     }
+    useIrc();
     uint16_t ext = irc_;
     int code = ext & 0xfff;
     // The 68020 adds CACR ($002), CAAR ($802), MSP ($803) and ISP ($804)
@@ -876,7 +878,10 @@ template <int MODEL> void Core<MODEL>::opBcc(uint16_t op) {
     int cc = (op >> 8) & 15;
     uint32_t disp = sext8(op);
     bool word = (op & 0xff) == 0;
-    if (word) disp = sext16(irc_);
+    if (word) {
+        useIrc();
+        disp = sext16(irc_);
+    }
     if (MODEL >= 2 && (op & 0xff) == 0xff) { // 68020: a 32-bit displacement follows (PRM 4-25)
         bccLong(op);
         return;
@@ -908,6 +913,7 @@ template <int MODEL> void Core<MODEL>::opDbcc(uint16_t op) {
         prefetch();
         return;
     }
+    useIrc();
     uint32_t target = pc_ + 2 + sext16(irc_);
     uint16_t cnt = (uint16_t)(d_[reg] - 1);
     if (cnt != 0xffff) {
@@ -997,6 +1003,7 @@ template <int MODEL> void Core<MODEL>::opRts(uint16_t) {
 // return address and the two words at the target; the displacement is already in IRC, so it costs no bus cycle. An
 // odd return address gives an address error after SP has moved (as for RTS), with the PC that jump() stacks
 template <int MODEL> void Core<MODEL>::opRtd(uint16_t) {
+    useIrc();
     uint32_t disp = sext16(irc_);
     uint32_t t = pop32();
     a_[7] += disp;
@@ -1092,6 +1099,7 @@ template <int MODEL> void Core<MODEL>::opStop(uint16_t) {
     // The immediate is in IRC, so there is no bus access (4 cycles). PC points at the next instruction, but IRD / IRC
     // are not read again. The stopped state ends with an interrupt or a trace exception; both stack the address
     // of the next instruction and read the new instruction with jump()
+    useIrc();
     setSR(irc_);
     pc_ += 4;
     idle(4);
