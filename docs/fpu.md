@@ -50,6 +50,14 @@ is a measurement, not a proven limit. The test fails above 2048 bytes.
 A program that does not use the FPU does not pay for it: when the core is linked as a static library, no code or table of the
 FPU gets into the program. CI checks this with the map file (`make -C tests/baremetal check-without-fpu`).
 
+## Registers and command words
+
+`src/fpu.h` has the FPU without a CPU: the registers, and the command words, the second word of an FPU instruction.
+`decode()` says what a command needs from the caller: the length of the operand, the allowed addressing modes, a data
+register, the instruction address. `execute()` then does the whole operation. Between the two the FPU keeps no state, so
+a bus error while the caller reads an operand leaves it unchanged, and the caller can start again. The arithmetic is not
+connected yet: `execute()` knows only the control registers so far.
+
 ## Transcendental functions
 
 They are more accurate than the chip, not bit-exact. The manual promises an error of at most 4096 units in the last
@@ -76,8 +84,8 @@ units of a rounding boundary, for random operands about once in 10^13. In the co
 
 ## Where the manuals contradict each other or say nothing
 
-These choices hold until results from real hardware show otherwise. Each has its own test in `testChoices()` in
-`tests/fpu_arith_test.cpp`.
+These choices hold until results from real hardware show otherwise. Each has its own test, in `testChoices()` in
+`tests/fpu_arith_test.cpp` or in `tests/fpu_test.cpp`.
 
 | Subject | The manuals | Chosen |
 | --- | --- | --- |
@@ -112,6 +120,9 @@ These choices hold until results from real hardware show otherwise. Each has its
 | INEX2 after a transcendental function with an exact result, such as 10^2 | may be set (UM 4-7) | not set |
 | FSIN, FCOS and FTAN of large angles | "may lose accuracy", and "lose all accuracy" above about 10^20 (UM 4-32) | accurate for every operand |
 | FATANH of 1 and -1 | minus infinity for 1 and plus infinity for -1 (UM 4-26 and 6-13, PRM 5-20, M68060UM 6-33), the opposite of the limits of the function. Suspected error in the manuals, not confirmed on a chip; the errata of the PRM do not mention it | as in the manuals |
+| Move of control registers with an empty list | as FPIAR, but reserved (UM 4-127) | as FPIAR |
+| FMOVEM from memory to FP registers with the list of -(An) | not useful, transferred in the order FP7 to FP0 (UM 4-128) | as stated |
+| Bits of the command word that should be zero in FMOVE to memory and in FMOVEM | ignored for FMOVE and control registers (UM 4-125, 4-126), not stated for FMOVEM of FP registers | ignored |
 | FLOGNP1 of -1 | UM 4-58: DZ and a NAN; UM 6-13: DZ and minus infinity | minus infinity |
 
 The constants of FMOVECR are in `src/fpu_constants.inc`, which `tests/fpu_constants_gen.cpp` computes with GNU MPFR.
