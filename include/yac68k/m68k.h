@@ -83,7 +83,7 @@ struct Registers {
 // exactly. Use it outside step() / run() / reset(). The fast page tables and the Bus are not included.
 // The byte layout in a file is up to the user (writing the struct as raw memory depends on the compiler).
 struct CpuState {
-    static constexpr uint32_t VERSION = 1; // changes when fields are added or their meaning changes
+    static constexpr uint32_t VERSION = 2; // changes when fields are added or their meaning changes
     uint32_t version;                  // saveState() writes VERSION; loadState() rejects other values
     uint32_t d[8];
     uint32_t a[8];       // a[7] is the active SP (SSP if sflag, else USP)

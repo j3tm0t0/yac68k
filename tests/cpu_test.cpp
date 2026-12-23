@@ -287,7 +287,8 @@ void testStop() {
     cpu.setIPL(0);
 }
 
-// 停止中に getRegisters() / setRegisters() すると、STOP をもう一度実行して止まる。再開する PC は変わらない
+// 停止中に getRegisters() / setRegisters() すると、STOP をもう一度実行して止まる。再開する PC は変わらない。
+// STOP を実行する前に割り込みが入れば、積む PC は STOP の番地 (レジスタの PC から実行を始める CPU と同じ)
 void testStopRegistersRoundTrip() {
     m68k::Cpu& cpu = setup();
     mem.w16(0x1000, 0x4e72); // STOP #$2000
@@ -305,6 +306,16 @@ void testStopRegistersRoundTrip() {
     r = regs(cpu);
     CHECK_EQ(r.pc, 0x4000 + 25 * 0x10);
     checkFrame(r.ssp, 0x2000, 0x1004);
+    cpu.setIPL(0);
+
+    startAt(cpu, 0x2700);
+    cpu.step();
+    cpu.setRegisters(regs(cpu));
+    cpu.setIPL(1);
+    cpu.step();
+    r = regs(cpu);
+    CHECK_EQ(r.pc, 0x4000 + 25 * 0x10);
+    checkFrame(r.ssp, 0x2000, 0x1000);
     cpu.setIPL(0);
 }
 
@@ -453,7 +464,7 @@ void testUnlkOddAn() {
         m68k::Registers r = regs(cpu);
         r.a[0] = 0x3001;
         cpu.setRegisters(r);
-        cpu.step();
+        CHECK_EQ(cpu.step(), 50); // SingleStepTests/m68000 は 58 (アドレスエラー全般の差。README の Tests)
         CHECK_EQ(cpu.halted(), false);
         r = regs(cpu);
         CHECK_EQ(r.pc, 0x4000 + 3 * 0x10);
