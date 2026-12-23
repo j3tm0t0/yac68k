@@ -11,7 +11,8 @@ runs:
   steps:
     # The month is in the key so that the packages get updates. An image has its own packages, as what it already
     # contains decides which ones are downloaded; the cache of another image of the same month is tried too. The key
-    # ends with a digest of the files, so that a cache that cannot be used is replaced: a key cannot be saved twice.
+    # ends with a digest of the files (and the run, if a restored cache could not be used), as a key cannot be saved
+    # twice: the newest cache is the one restored.
     - id: key
       shell: bash
       run: |
@@ -29,7 +30,7 @@ runs:
           ${{ steps.key.outputs.month }}-
     - id: install
       shell: bash
-      run: DEB_CACHE=~/.cache/ci-debs .github/scripts/apt-install.sh $PACKAGES
+      run: DEB_CACHE=~/.cache/ci-debs "$GITHUB_ACTION_PATH/../../scripts/apt-install.sh" $PACKAGES
       env:
         PACKAGES: ${{ inputs.packages }}
     - if: steps.install.outputs.digest != ''
