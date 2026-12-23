@@ -7,6 +7,7 @@
 
 #ifndef WITHOUT_FPU
 #include "../fpu_arith_cases.h"
+#include "../fpu_sequence.h"
 #endif
 #include "semihost.h"
 #include "yac68k/m68k.h"
@@ -203,7 +204,8 @@ __attribute__((noinline)) uint32_t stackUse(fpu_cases::Op first, fpu_cases::Op l
 }
 
 bool checkFpu() {
-    const bool ok = fpu_cases::checksum(fpu_cases::kChecksumCases) == fpu_cases::kChecksum;
+    const bool ok = fpu_cases::checksum(fpu_cases::kChecksumCases) == fpu_cases::kChecksum &&
+                    fpu_sequence::checksum(fpu_sequence::kSteps) == fpu_sequence::kChecksum;
     semihostPuts(ok ? "fpu ok\n" : "fpu FAILED\n");
     const uint32_t arithmetic = stackUse(fpu_cases::kMove, fpu_cases::kToPacked);
     const uint32_t functions = stackUse(fpu_cases::kEtox, fpu_cases::kTan);

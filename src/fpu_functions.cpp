@@ -179,9 +179,10 @@ Real smallExponential(const Real& r) {
 // base^x = 2^n * 2^(i / 32) * (1 + s)
 //
 // The relative error is that of 1 + s, 2^-123 or less, plus the absolute error of r. r is the difference of at most two
-// products with a size of |x| * ln(base), each with a relative error of 6 * 2^-128, and 2^-129 more for the constant.
-// Results in the range of extended precision have |x| * ln(base) < 11400 < 2^13.5, so the error of r is below 2^-110.7,
-// and the total below 2^-110.
+// products with a size of |x| * ln(base). Relative to that size, each product has an error of 6 * 2^-128 and 2^-128 more
+// for the constant, and the subtraction one of 2 * 2^-128 (its operands are close to each other). Results in the range
+// of extended precision have |x| * ln(base) < 11400, so the error of r is below 16 * 2^-128 * 11400 < 2^-110.5, and the
+// total below 2^-110.
 //
 // e^x - 1 divides the absolute error by |e^x - 1|. For |x| < 0.0108 it is s itself. Up to |x| = 1 the error is 2^-122
 // at most, and is divided by 0.0107 or more. A larger x at most doubles the relative error of e^x, of which there is
@@ -285,6 +286,9 @@ Real twiceArtanh(const Real& z) {
 }
 
 // ln(x) = exp * ln(2) + rest for x > 0; rest is 0 for powers of two
+//
+// Where the two parts of a sum have opposite signs, here and in ln(f) + 2 * atanh(...), the result is at least about
+// half as large as the larger part, so the relative error at most doubles. It stays below 2^-121.
 struct Logarithm {
     int exp;
     Real rest;
@@ -309,7 +313,8 @@ Logarithm logarithm(Real x) {
     return l;
 }
 
-// ln(1 + x) for x > -1, x not 0
+// ln(1 + x) for x > -1, x not 0. From 2^-6 the error of 1 + x, up to 2^-126, counts relative to the logarithm, which is
+// at least 0.0155: below 2^-119.9, and the total below 2^-119. For an x of 64 bits 1 + x is exact.
 Real logarithmPlusOne(const Real& x) {
     // 1 + x would lose the last bits of a small x
     if (x.exp < -6) return twiceArtanh(x / (kTwoReal + x));
@@ -386,7 +391,7 @@ struct Quadrant {
     Real r;
 };
 
-// Any x, by multiplication with those bits of 2 / pi that matter (Payne and Hanek). No operand comes closer to a
+// Any x of 64 bits (x.m.lo is 0), by multiplication with those bits of 2 / pi that matter (Payne and Hanek). No operand comes closer to a
 // multiple of pi / 2 than 2^-77 quarter turns (tests/fpu_reduction_proof.py), so the relative error of r is below
 // 2^-124.
 Quadrant reduce(const Real& x) {
