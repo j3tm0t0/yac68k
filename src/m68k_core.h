@@ -44,15 +44,6 @@ public:
 
     // Address bits on the bus: 24 on the 68000 and 68010 (a constant), 32 on the 68020, 24 on the 68EC020
     uint32_t busMask() const { return MODEL >= 2 ? addrMask_ : 0xffffff; }
-    // The fast page tables cover the first 16 MB. On the 68020 an address above goes to the Bus
-    const uint8_t* fastPageRead(uint32_t addr, int fc) const {
-        if (MODEL >= 2 && addr >= 0x1000000) return nullptr;
-        return fastRead_[(fc >> 2) & 1][addr >> 16];
-    }
-    uint8_t* fastPageWrite(uint32_t addr, int fc) const {
-        if (MODEL >= 2 && addr >= 0x1000000) return nullptr;
-        return fastWrite_[(fc >> 2) & 1][addr >> 16];
-    }
 
     // Instruction handler. Cheaper to call than a pointer to member function, and the table is half the size
     using Handler = void (*)(Core*, uint16_t);
@@ -95,7 +86,14 @@ public:
     template <int S> YAC68K_HOT void writeBack(uint32_t addr, uint32_t v);
     YAC68K_HOT uint16_t fetch(uint32_t addr);
     // 68020 bus cycles (src/m68020_bus.inc)
-    int cycleBytes(uint32_t addr, int fc, bool fast);
+    struct CycleClass {
+        int width;           // 8, 16, 32, or 0: no class width
+        const uint8_t* waits; // the class's 6 wait states, or nullptr without an extension block
+    };
+    uint8_t* cyclePage(uint32_t addr, int fc, bool write, CycleClass& c);
+    int cycleBytes(uint32_t addr, int fc, bool fast, int width);
+    void chargeCycle(const CycleClass& c, int n, bool write);
+    void tasWaits(uint32_t addr, bool write);
     uint32_t busReadCycle(uint32_t addr, int n, int fc);
     void busWriteCycle(uint32_t addr, int n, uint32_t v, int fc);
     template <int S> uint32_t readCycles(uint32_t addr, int fc);
