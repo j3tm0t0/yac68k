@@ -15,9 +15,31 @@ struct U128 {
     uint64_t hi, lo;
 };
 
-// Shift right by n > 0. Bit 0 of the result is also set if any 1 is shifted out, so that the result still rounds
+U128 multiply(uint64_t a, uint64_t b) {
+    uint64_t a1 = a >> 32, a0 = a & 0xffffffff, b1 = b >> 32, b0 = b & 0xffffffff;
+    uint64_t low = a0 * b0;
+    uint64_t mid = a1 * b0 + (low >> 32);
+    uint64_t mid2 = a0 * b1 + (mid & 0xffffffff);
+    U128 r = {a1 * b1 + (mid >> 32) + (mid2 >> 32), (mid2 << 32) | (low & 0xffffffff)};
+    return r;
+}
+
+U128 subtract(U128 a, U128 b) {
+    U128 r = {a.hi - b.hi - (a.lo < b.lo ? 1 : 0), a.lo - b.lo};
+    return r;
+}
+
+// n: 0-63
+U128 shiftLeft(U128 a, int n) {
+    if (n == 0) return a;
+    U128 r = {(a.hi << n) | (a.lo >> (64 - n)), a.lo << n};
+    return r;
+}
+
+// Shift right by n >= 0. Bit 0 of the result is also set if any 1 is shifted out, so that the result still rounds
 // like the exact value.
 U128 shiftRightSticky(U128 a, int n) {
+    if (n == 0) return a;
     U128 r;
     uint64_t lost;
     if (n < 64) {
@@ -88,11 +110,22 @@ Extended pack(bool sign, int exp, uint64_t mant) {
 Extended zero(bool sign) { return pack(sign, 0, 0); }
 Extended infinity(bool sign) { return pack(sign, kMaxExp, 0); }
 
+Extended operandError(Context& c) {
+    c.exc |= kOperr;
+    return pack(false, kMaxExp, ~(uint64_t)0);
+}
+
 // Make a NAN operand non-signaling
 Extended quiet(Context& c, Extended x) {
     if (!(x.mant & kQuiet)) c.exc |= kSnan;
     x.mant |= kQuiet;
     return x;
+}
+
+// The result when at least one operand is a NAN: that NAN, or the destination if both are (UM 4.5.4)
+Extended propagateNan(Context& c, const Number& d, Extended dst, const Number& s, Extended src) {
+    if (s.kind == kNan) src = quiet(c, src);
+    return d.kind == kNan ? quiet(c, dst) : src;
 }
 
 // Whether rounding an inexact number adds one unit. odd: the last bit kept; rest: the bits dropped, with the first one
@@ -161,6 +194,11 @@ Extended finish(Context& c, Precision precision, bool sign, int exp, U128 m) {
     return pack(sign, exp, m.hi);
 }
 
+Extended finish(Context& c, bool sign, int exp, uint64_t mant) {
+    U128 m = {mant, 0};
+    return finish(c, c.precision, sign, exp, m);
+}
+
 Extended round(Context& c, Precision precision, Extended src) {
     Number s = unpack(src);
     switch (s.kind) {
@@ -200,6 +238,51 @@ uint64_t narrow(Extended x, int fractionBits, int maxExp, int bias) {
     }
     uint64_t fraction = (mant & ~kTop) >> (63 - fractionBits);
     return (((sign * ((uint64_t)maxExp + 1)) | (uint64_t)exp) << fractionBits) | fraction;
+}
+
+// dst + src, with the sign of src given separately
+Extended addSigned(Context& c, const Number& d, const Number& s, bool srcSign) {
+    if (d.kind == kInfinity || s.kind == kInfinity) {
+        if (d.kind == s.kind && d.sign != srcSign) return operandError(c);
+        return infinity(d.kind == kInfinity ? d.sign : srcSign);
+    }
+    const bool zeroSign = c.rounding == kToMinusInfinity; // of x - x
+    if (d.kind == kZeroNumber && s.kind == kZeroNumber) return zero(d.sign == srcSign ? d.sign : zeroSign);
+    if (d.kind == kZeroNumber) return finish(c, srcSign, s.exp, s.mant);
+    if (s.kind == kZeroNumber) return finish(c, d.sign, d.exp, d.mant);
+
+    // a: the one with the larger magnitude
+    const bool swap = d.exp != s.exp ? d.exp < s.exp : d.mant < s.mant;
+    const Number& a = swap ? s : d;
+    const Number& b = swap ? d : s;
+    const bool sign = swap ? srcSign : d.sign;
+    int exp = a.exp;
+    U128 m = {a.mant, 0};
+    U128 n = {b.mant, 0};
+    n = shiftRightSticky(n, a.exp - b.exp);
+    if (d.sign == srcSign) {
+        // m.lo is 0, so only the high halves can carry
+        m.hi += n.hi;
+        m.lo = n.lo;
+        if (m.hi < n.hi) {
+            m = shiftRightSticky(m, 1);
+            m.hi |= kTop;
+            exp++;
+        }
+    } else {
+        m = subtract(m, n);
+        if (m.hi == 0 && m.lo == 0) return zero(zeroSign);
+        if (m.hi == 0) {
+            // Only when the exponents differ by 1: the result is the bit in m.lo
+            m.hi = m.lo;
+            m.lo = 0;
+            exp -= 64;
+        }
+        int shift = leadingZeros(m.hi);
+        m = shiftLeft(m, shift);
+        exp -= shift;
+    }
+    return finish(c, c.precision, sign, exp, m);
 }
 
 } // namespace
@@ -252,6 +335,58 @@ uint32_t toInteger(Context& c, Extended src, int bits) {
         v = limit;
     }
     return (uint32_t)((s.sign ? 0 - v : v) & (((uint64_t)1 << bits) - 1));
+}
+
+Extended add(Context& c, Extended dst, Extended src) {
+    const Number d = unpack(dst), s = unpack(src);
+    if (d.kind == kNan || s.kind == kNan) return propagateNan(c, d, dst, s, src);
+    return addSigned(c, d, s, s.sign);
+}
+
+Extended sub(Context& c, Extended dst, Extended src) {
+    const Number d = unpack(dst), s = unpack(src);
+    if (d.kind == kNan || s.kind == kNan) return propagateNan(c, d, dst, s, src);
+    return addSigned(c, d, s, !s.sign);
+}
+
+Extended mul(Context& c, Extended dst, Extended src) {
+    const Number d = unpack(dst), s = unpack(src);
+    if (d.kind == kNan || s.kind == kNan) return propagateNan(c, d, dst, s, src);
+    const bool sign = d.sign != s.sign;
+    if (d.kind == kInfinity || s.kind == kInfinity) {
+        if (d.kind == kZeroNumber || s.kind == kZeroNumber) return operandError(c);
+        return infinity(sign);
+    }
+    if (d.kind == kZeroNumber || s.kind == kZeroNumber) return zero(sign);
+    U128 m = multiply(d.mant, s.mant);
+    int exp = d.exp + s.exp - kBias + 1;
+    if (!(m.hi & kTop)) {
+        m = shiftLeft(m, 1);
+        exp--;
+    }
+    return finish(c, c.precision, sign, exp, m);
+}
+
+uint8_t compare(Context& c, Extended dst, Extended src) {
+    const Number d = unpack(dst), s = unpack(src);
+    if (d.kind == kNan || s.kind == kNan) {
+        const Extended nan = propagateNan(c, d, dst, s, src);
+        return (uint8_t)(kCcNan | ((nan.signExp & 0x8000) ? kCcN : 0));
+    }
+    // Magnitudes: zero < finite < infinity
+    int order = d.kind != s.kind ? (d.kind < s.kind ? -1 : 1) : 0;
+    if (order == 0 && d.kind == kFinite) {
+        if (d.exp != s.exp) {
+            order = d.exp < s.exp ? -1 : 1;
+        } else if (d.mant != s.mant) {
+            order = d.mant < s.mant ? -1 : 1;
+        }
+    }
+    // N for equal negative numbers: the table (UM 4-30) has it for zeros and infinities, and leaves the others open
+    const bool bothZero = d.kind == kZeroNumber && s.kind == kZeroNumber;
+    if (bothZero || (order == 0 && d.sign == s.sign)) return (uint8_t)(kCcZ | (d.sign ? kCcN : 0));
+    const bool negative = d.sign != s.sign ? d.sign : (order < 0) != d.sign;
+    return (uint8_t)(negative ? kCcN : 0);
 }
 
 } // namespace fpu

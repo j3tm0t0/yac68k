@@ -12,6 +12,7 @@ using m68k::fpu::Extended;
 
 enum Op {
     kMove, kToSingle, kToDouble, kToExtended, kToByte, kToWord, kToLong, kFromSingle, kFromDouble, kFromLong,
+    kAdd, kSub, kMul, kCompare,
     kOps
 };
 
@@ -19,13 +20,13 @@ struct Case {
     Op op;
     m68k::fpu::Rounding rounding;
     m68k::fpu::Precision precision;
-    Extended src;
+    Extended dst, src; // the conversions use src only
     uint64_t bits;     // operand of kFrom...
 };
 
 struct Result {
     Extended x;       // in an FP register or stored as X
-    uint64_t bits;    // stored in another format
+    uint64_t bits;    // stored in another format, or the condition codes of kCompare
     uint8_t exc;
 };
 
@@ -44,6 +45,10 @@ inline Result run(const Case& t) {
     case kFromSingle: r.x = fromSingle((uint32_t)t.bits); break;
     case kFromDouble: r.x = fromDouble(t.bits); break;
     case kFromLong: r.x = fromInteger((int32_t)(uint32_t)t.bits); break;
+    case kAdd: r.x = add(c, t.dst, t.src); break;
+    case kSub: r.x = sub(c, t.dst, t.src); break;
+    case kMul: r.x = mul(c, t.dst, t.src); break;
+    case kCompare: r.bits = compare(c, t.dst, t.src); break;
     default: break;
     }
     r.exc = c.exc;
@@ -61,8 +66,15 @@ public:
         t.op = (Op)below(kOps);
         t.rounding = (m68k::fpu::Rounding)below(4);
         t.precision = (m68k::fpu::Precision)below(3);
+        t.dst = operand();
         t.src = operand();
         t.bits = shortFormat(t.op);
+        const uint32_t how = below(8);
+        if (how < 3) {
+            relate(t);
+        } else if (how == 3) {
+            construct(t);
+        }
         if (t.op >= kToByte && t.op <= kToLong && below(4)) {
             // Around the range of the integers
             setExp(t.src, (int)(0x3fff - 3 + below(38)));
@@ -131,6 +143,37 @@ private:
         return x;
     }
 
+    // Operands in a relation that matters for the operation
+    void relate(Case& t) {
+        const int s = t.src.signExp & 0x7fff;
+        static const int kLimits[] = {0, 0x3fff - 1022, 0x3fff - 126, 0x3fff + 127, 0x3fff + 1023, 0x7ffe};
+        int target = kLimits[below(6)]; // exponent of the result
+        target += (int)below(131) - 65;
+        switch (t.op) {
+        case kMul: setExp(t.dst, target - s + 0x3fff); break;
+        default:
+            // Close exponents: cancellation, ties, small quotients
+            setExp(t.dst, s + (int)below(141) - 70);
+            if (below(4) == 0) {
+                t.dst.mant = t.src.mant + below(3) - 1;
+                if (below(2)) setExp(t.dst, s);
+            }
+            break;
+        }
+    }
+
+    // Exact results and their neighbours
+    void construct(Case& t) {
+        const uint64_t a = (random() >> 32) | 0x80000000u, b = (random() >> 32) | 0x80000000u;
+        switch (t.op) {
+        case kMul:
+            t.dst.mant = a << 32;
+            t.src.mant = (b << 32) | (uint64_t)(below(3) ? 0 : 0x80000000u);
+            break;
+        default: break;
+        }
+    }
+
     uint64_t shortFormat(Op op) {
         const uint64_t v = random();
         const uint32_t how = below(8);
@@ -183,6 +226,6 @@ inline uint64_t checksum(uint32_t cases) {
 
 // The value of checksum(kChecksumCases). fpu_oracle_test checks these cases, and then this value.
 const uint32_t kChecksumCases = 20000;
-const uint64_t kChecksum = 0x963f5ef0a49303f1ULL;
+const uint64_t kChecksum = 0x81ff2312d83788b9ULL;
 
 } // namespace fpu_cases

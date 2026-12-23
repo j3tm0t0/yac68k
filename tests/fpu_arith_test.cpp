@@ -90,6 +90,9 @@ void testMove() {
     c = ctx(kToZero, kDouble);
     CHECK_X(move(c, ext(0x7ffe, kOnes)), 0x43fe, 0xfffffffffffff800ULL);
     CHECK_EQ(c.exc, kOvfl | kInex2);
+    c = ctx(kToZero);
+    CHECK_X(add(c, ext(0x7ffe, kOne), ext(0x7ffe, kOne)), 0x7ffe, kOnes);
+    CHECK_EQ(c.exc, kOvfl);
 
     // Tiny before rounding: UNFL stays set when the rounded result is a normalized number
     c = ctx(kToNearest, kDouble);
@@ -112,6 +115,17 @@ void testNan() {
     c.exc = 0;
     CHECK_EQ(toInteger(c, otherNan, 16), 0xc000);
     CHECK_EQ(c.exc, kOperr);
+    c.exc = 0;
+    CHECK_X(add(c, quietNan, otherNan), 0xffff, 0x4000000000000123ULL); // the destination, not rounded
+    CHECK_X(add(c, kInf, otherNan), 0x7fff, 0xc000000000000456ULL);
+    CHECK_X(mul(c, quietNan, kZero), 0xffff, 0x4000000000000123ULL);
+    CHECK_EQ(compare(c, fromInteger(1), quietNan), kCcNan | kCcN);
+    CHECK_EQ(c.exc, 0);
+    CHECK_X(mul(c, quietNan, signaling), 0xffff, 0x4000000000000123ULL);
+    CHECK_EQ(c.exc, kSnan);
+    c.exc = 0;
+    CHECK_X(sub(c, fromInteger(1), signaling), 0x7fff, 0x4000000000000789ULL);
+    CHECK_EQ(c.exc, kSnan);
 }
 
 void testStore() {
@@ -151,6 +165,80 @@ void testStore() {
     CHECK_EQ(c.exc, kOperr);
 }
 
+void testAdd() {
+    Context c = ctx();
+    CHECK_X(add(c, fromInteger(2), fromInteger(3)), 0x4001, 0xa000000000000000ULL);
+    CHECK_X(sub(c, fromInteger(2), fromInteger(3)), 0xbfff, kOne);
+    CHECK_X(sub(c, kInf, kMinusInf), 0x7fff, 0);
+    CHECK_X(add(c, fromInteger(1), kMinusInf), 0xffff, 0);
+    CHECK_X(add(c, kZero, fromInteger(1)), 0x3fff, kOne);
+    CHECK_X(sub(c, kZero, fromInteger(1)), 0xbfff, kOne);
+    CHECK_X(sub(c, fromInteger(1), kZero), 0x3fff, kOne);
+    // Zeros (UM 4-20): -0 only from two of them or when rounding toward minus infinity
+    CHECK_X(add(c, kMinusZero, kMinusZero), 0x8000, 0);
+    CHECK_X(add(c, kZero, kMinusZero), 0, 0);
+    CHECK_X(sub(c, fromInteger(7), fromInteger(7)), 0, 0);
+    // Adjacent numbers on both sides of a power of two: all 64 leading bits cancel
+    CHECK_X(sub(c, fromInteger(1), ext(0x3ffe, kOnes)), 0x3fff - 64, kOne);
+    CHECK_EQ(c.exc, 0);
+    CHECK_X(add(c, fromInteger(1), ext(0x3fff - 64, kOne)), 0x3fff, kOne); // tie to even
+    CHECK_X(add(c, fromInteger(1), ext(0x3fff - 64, kOne + 1)), 0x3fff, kOne + 1);
+    CHECK_EQ(c.exc, kInex2);
+    // Just past a tie, by a bit far below the 64 of the result: 1 - 2^-65 is halfway between two numbers
+    CHECK_X(sub(c, fromInteger(1), ext(0x3fff - 65, kOne)), 0x3fff, kOne);
+    CHECK_X(sub(c, fromInteger(1), ext(0x3fff - 65, kOne + 1)), 0x3ffe, kOnes);
+    c = ctx(kToMinusInfinity);
+    CHECK_X(add(c, kZero, kMinusZero), 0x8000, 0);
+    CHECK_X(sub(c, fromInteger(7), fromInteger(7)), 0x8000, 0);
+    CHECK_EQ(c.exc, 0);
+    CHECK_X(sub(c, fromInteger(1), ext(0x0000, 1)), 0x3ffe, kOnes);
+    CHECK_EQ(c.exc, kInex2);
+    c = ctx();
+    CHECK_X(add(c, kInf, kMinusInf), 0x7fff, kOnes);
+    CHECK_EQ(c.exc, kOperr);
+}
+
+void testMultiply() {
+    Context c = ctx();
+    CHECK_X(mul(c, fromInteger(-6), fromInteger(7)), 0xc004, 0xa800000000000000ULL);
+    CHECK_X(mul(c, kMinusZero, fromInteger(7)), 0x8000, 0);
+    CHECK_X(mul(c, fromInteger(7), kZero), 0, 0);
+    CHECK_X(mul(c, kInf, fromInteger(-7)), 0xffff, 0);
+    CHECK_X(mul(c, fromInteger(-7), kMinusInf), 0x7fff, 0);
+    CHECK_EQ(c.exc, 0);
+    CHECK_X(mul(c, kInf, kZero), 0x7fff, kOnes);
+    CHECK_X(mul(c, kZero, kInf), 0x7fff, kOnes);
+    CHECK_EQ(c.exc, kOperr);
+    c.exc = 0;
+    CHECK_X(mul(c, ext(0, kOne), ext(0x3ffe, kOne)), 0, 0x4000000000000000ULL); // denormalized, exact
+    CHECK_EQ(c.exc, kUnfl);
+    c.exc = 0;
+    // (1 + 2^-63)^2 * 2^-16385: denormalizing leaves a tie, except for the last bit of the exact product
+    CHECK_X(mul(c, ext(0, kOne + 1), ext(0x3ffd, kOne + 1)), 0, 0x2000000000000001ULL);
+    CHECK_EQ(c.exc, kUnfl | kInex2);
+    c.exc = 0;
+    CHECK_X(mul(c, ext(0, kOne), ext(0, kOne)), 0, 0);
+    CHECK_EQ(c.exc, kUnfl | kInex2);
+}
+
+// The table of FCMP (UM 4-30). The I bit is never set.
+void testCompare() {
+    const Extended v[] = {kMinusInf, fromInteger(-2), fromInteger(-1), kMinusZero,
+                          kZero,     fromInteger(1),  fromInteger(2),  kInf};
+    Context c = ctx();
+    for (int d = 0; d < 8; d++) {
+        for (int s = 0; s < 8; s++) {
+            const bool equal = d == s || ((d == 3 || d == 4) && (s == 3 || s == 4));
+            const uint8_t want = equal ? (uint8_t)(kCcZ | (d <= 3 ? kCcN : 0)) : d < s ? kCcN : 0;
+            CHECK_EQ(compare(c, v[d], v[s]), want);
+        }
+    }
+    CHECK_EQ(compare(c, ext(0x3fff, kOne + 1), fromInteger(1)), 0);
+    CHECK_EQ(compare(c, fromInteger(1), ext(0x3fff, kOne + 1)), kCcN);
+    CHECK_EQ(compare(c, ext(0x4000, 0x4000000000000000ULL), fromInteger(1)), kCcZ); // unnormalized 1.0
+    CHECK_EQ(c.exc, 0);
+}
+
 // One test for each row of the table in docs/fpu.md, in the same order
 void testChoices() {
     // Smallest extended precision numbers: exponents 0 and 1 have the same bias
@@ -160,6 +248,8 @@ void testChoices() {
     CHECK_EQ(c.exc, 0);
     CHECK_X(move(c, ext(0, 1)), 0, 1);                        // 2^-16446
     CHECK_EQ(c.exc, kUnfl);
+    CHECK_X(mul(c, ext(0, kOne), ext(0x7ffe, kOne)), 0x3fff, kOne);   // 2^-16383 * 2^16383 = 1
+    CHECK_X(mul(c, ext(0, 1), ext(0x7ffe, kOne)), 0x3fff - 63, kOne); // 2^-16446 * 2^16383 = 2^-63
 
     // Rounding precision 11
     c = ctx(kToNearest, (Precision)3);
@@ -170,6 +260,11 @@ void testChoices() {
     CHECK_X(fromSingle(0x7fc00000), 0x7fff, 0xc000000000000000ULL);
     CHECK_X(fromDouble(0x7ff8000000000000ULL), 0x7fff, 0xc000000000000000ULL);
 
+    // Sign of the NAN that an operand error creates
+    c = ctx();
+    CHECK_X(mul(c, kMinusInf, kZero), 0x7fff, kOnes);
+    CHECK_EQ(c.exc, kOperr);
+
     // INEX2 when an integer is too large for the destination
     c = ctx();
     CHECK_EQ(toInteger(c, ext(0x4007, 0x8000000000000000ULL), 8), 0x7f); // 256
@@ -177,6 +272,15 @@ void testChoices() {
     c = ctx();
     CHECK_EQ(toInteger(c, ext(0x4007, 0x8040000000000000ULL), 8), 0x7f); // 256.5
     CHECK_EQ(c.exc, kOperr | kInex2);
+
+    // N after FCMP of two equal negative numbers
+    c = ctx();
+    CHECK_EQ(compare(c, fromInteger(-5), fromInteger(-5)), kCcN | kCcZ);
+
+    // N after FCMP with a NAN: the destination if both are NANs
+    CHECK_EQ(compare(c, ext(0xffff, kOnes), ext(0x7fff, kOnes)), kCcN | kCcNan);
+    CHECK_EQ(compare(c, fromInteger(-1), ext(0x7fff, kOnes)), kCcNan);
+    CHECK_EQ(compare(c, fromInteger(1), ext(0xffff, kOnes)), kCcN | kCcNan);
 }
 
 } // namespace
@@ -186,6 +290,9 @@ int main() {
     testMove();
     testNan();
     testStore();
+    testAdd();
+    testMultiply();
+    testCompare();
     testChoices();
     CHECK_EQ(fpu_cases::checksum(fpu_cases::kChecksumCases), fpu_cases::kChecksum);
     printf(failures ? "FAILED: %d\n" : "OK\n", failures);

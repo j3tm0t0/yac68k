@@ -1,4 +1,4 @@
-// Compares src/fpu_arith.cpp with GNU MPFR, which computes with any precision.
+// Compares src/fpu_arith.cpp with GNU MPFR, which computes with any precision, and on x86-64 also with the x87 FPU.
 //   yac68k_fpu_oracle_test [CASES [SEED]]
 // MPFR does the arithmetic; the range, the denormalized numbers and the exceptions of the MC68881 are written here
 // from the manual, independently of the code under test. Built only with -DYAC68K_FPU_ORACLE=ON.
@@ -20,7 +20,7 @@ using namespace m68k::fpu;
 
 namespace {
 
-mpfr_t gSrc, gTrunc, gRound, gLimit;
+mpfr_t gDst, gSrc, gTrunc, gRound, gLimit;
 
 const mpfr_rnd_t kModes[] = {MPFR_RNDN, MPFR_RNDZ, MPFR_RNDD, MPFR_RNDU};
 
@@ -65,6 +65,9 @@ Extended store(const mpfr_t r) {
 // The operation itself, rounded by MPFR to the precision of r
 int evaluate(Op op, mpfr_t r, mpfr_rnd_t mode) {
     switch (op) {
+    case kAdd: return mpfr_add(r, gDst, gSrc, mode);
+    case kSub: return mpfr_sub(r, gDst, gSrc, mode);
+    case kMul: return mpfr_mul(r, gDst, gSrc, mode);
     default: return mpfr_set(r, gSrc, mode);
     }
 }
@@ -74,6 +77,12 @@ void expectRounded(const Case& t, int bits, int minExp, int maxExp, Result& e) {
     const mpfr_rnd_t mode = kModes[t.rounding];
     mpfr_set_prec(gRound, bits);
     int inexact = evaluate(t.op, gRound, mode);
+    if (mpfr_nan_p(gRound)) {
+        e.exc |= 0x20;
+        e.x.signExp = 0x7fff;
+        e.x.mant = ~(uint64_t)0;
+        return;
+    }
     if (!mpfr_regular_p(gRound)) { // MPFR's own exponent range is never left
         e.x = store(gRound);
         return;
@@ -159,10 +168,14 @@ uint64_t encode(const Extended& x, Op op) {
     return v;
 }
 
+bool dyadic(Op op) { return op >= kAdd; }
+
 void expectNan(const Case& t, Result& e) {
     Extended nan = t.src;
+    if (dyadic(t.op) && isNan(t.dst)) nan = t.dst;
     const bool srcSignaling = isNan(t.src) && !(t.src.mant >> 62 & 1);
-    if (srcSignaling) e.exc |= 0x40;
+    const bool dstSignaling = dyadic(t.op) && isNan(t.dst) && !(t.dst.mant >> 62 & 1);
+    if (srcSignaling || dstSignaling) e.exc |= 0x40;
     nan.mant |= (uint64_t)1 << 62;
     const uint64_t sign = nan.signExp >> 15;
     switch (t.op) {
@@ -174,6 +187,7 @@ void expectNan(const Case& t, Result& e) {
         break;
     case kToSingle: e.bits = sign << 31 | 0x7f800000 | (nan.mant << 1 >> 41); break;
     case kToDouble: e.bits = sign << 63 | 0x7ff0000000000000ULL | (nan.mant << 1 >> 12); break;
+    case kCompare: e.bits = 1 | sign << 3; break;
     default: e.x = nan; break;
     }
 }
@@ -209,10 +223,11 @@ Result expect(const Case& t) {
         e.x = store(gRound);
         return e;
     }
-    if (isNan(t.src)) {
+    if (isNan(t.src) || (dyadic(t.op) && isNan(t.dst))) {
         expectNan(t, e);
         return e;
     }
+    load(gDst, t.dst);
     load(gSrc, t.src);
     static const int kBits[] = {64, 24, 53}, kMin[] = {-16383, -126, -1022}, kMax[] = {16383, 127, 1023};
     switch (t.op) {
@@ -226,6 +241,11 @@ Result expect(const Case& t) {
         e.bits = encode(e.x, t.op);
         e.x.signExp = 0;
         e.x.mant = 0;
+        return e;
+    }
+    case kCompare: {
+        const int order = mpfr_cmp(gDst, gSrc);
+        e.bits = order < 0 ? 8 : order > 0 ? 0 : 4 | (mpfr_signbit(gDst) ? 8 : 0);
         return e;
     }
     default: break;
@@ -244,14 +264,65 @@ bool same(const Result& a, const Result& b) {
     return a.x.signExp == b.x.signExp && a.x.mant == b.x.mant && a.bits == b.bits && a.exc == b.exc;
 }
 
+#if defined(__x86_64__) && defined(__GNUC__)
+const bool kHaveX87 = true;
+
+struct X87 {
+    uint8_t b[16];
+};
+
+X87 toX87(Extended x) {
+    X87 r;
+    memset(&r, 0, sizeof r);
+    memcpy(r.b, &x.mant, 8);
+    memcpy(r.b + 8, &x.signExp, 2);
+    return r;
+}
+
+// x87 gives denormalized numbers another value, so only numbers well above them are compared
+bool usual(Extended x) { return (x.mant >> 63) && (x.signExp & 0x7fff) > 100 && (x.signExp & 0x7fff) < 0x7fff; }
+
+// e: the expected result. False if the case is not comparable
+bool runX87(const Case& t, const Result& e, Extended& x, uint8_t& inexact) {
+    if (t.op < kAdd || t.op == kCompare || !usual(t.dst) || !usual(t.src)) return false;
+    if (e.exc & ~kInex2) return false; // also single and double range, which x87 does not limit
+    if (e.x.mant && !usual(e.x)) return false;
+    static const uint16_t kPrecision[] = {0x300, 0x000, 0x200}, kRounding[] = {0x000, 0xc00, 0x400, 0x800};
+    const uint16_t cw = (uint16_t)(0x7f | kPrecision[t.precision] | kRounding[t.rounding]);
+    uint16_t old, sw = 0;
+    X87 a = toX87(t.dst), b = toX87(t.src), z;
+    memset(&z, 0, sizeof z);
+    __asm__ volatile("fnstcw %0" : "=m"(old));
+    __asm__ volatile("fldcw %0" : : "m"(cw));
+#define X87_OP(insn)                                                                                      \
+    __asm__ volatile("fnclex\n fldt %2\n fldt %3\n " insn "\n fnstsw %1\n fstpt %0" : "=m"(z), "=m"(sw)   \
+                     : "m"(a), "m"(b) : "st", "st(1)")
+    switch (t.op) {
+    case kAdd: X87_OP("faddp"); break;
+    case kSub: X87_OP("fsubrp %%st, %%st(1)"); break;
+    default: X87_OP("fmulp"); break;
+    }
+#undef X87_OP
+    __asm__ volatile("fldcw %0" : : "m"(old));
+    memcpy(&x.mant, z.b, 8);
+    memcpy(&x.signExp, z.b + 8, 2);
+    inexact = (uint8_t)((sw & 0x20) ? kInex2 : 0);
+    return true;
+}
+#else
+const bool kHaveX87 = false;
+bool runX87(const Case&, const Result&, Extended&, uint8_t&) { return false; }
+#endif
+
 } // namespace
 
 int main(int argc, char** argv) {
     const unsigned long cases = argc > 1 ? strtoul(argv[1], nullptr, 0) : 5000000;
     const uint64_t seed = argc > 2 ? strtoull(argv[2], nullptr, 0) : kSeed;
-    mpfr_inits2(64, gSrc, gTrunc, gRound, gLimit, (mpfr_ptr)0);
-    static const char* const kNames[] = {"move", "toS", "toD", "toX", "toB", "toW", "toL", "fromS", "fromD", "fromL"};
-    unsigned long count[kOps] = {}, special[kOps][8] = {};
+    mpfr_inits2(64, gDst, gSrc, gTrunc, gRound, gLimit, (mpfr_ptr)0);
+    static const char* const kNames[] = {"move",  "toS",   "toD", "toX", "toB", "toW", "toL",
+                                         "fromS", "fromD", "fromL", "add", "sub", "mul", "cmp"};
+    unsigned long count[kOps] = {}, special[kOps][8] = {}, x87[kOps] = {};
     int failures = 0;
     Generator g(seed);
     for (unsigned long i = 0; i < cases; i++) {
@@ -260,22 +331,34 @@ int main(int argc, char** argv) {
         const Result e = expect(t);
         count[t.op]++;
         for (int b = 0; b < 8; b++) special[t.op][b] += r.exc >> b & 1;
-        if (same(r, e)) continue;
+        const bool ok = same(r, e);
+        Extended x = {0, 0};
+        uint8_t inexact = 0;
+        bool ok87 = true;
+        if (runX87(t, e, x, inexact)) {
+            x87[t.op]++;
+            ok87 = x.signExp == e.x.signExp && x.mant == e.x.mant && inexact == e.exc;
+        }
+        if (ok && ok87) continue;
         failures++;
-        printf("case %lu: %s rounding %d precision %d src %04x %016llx bits %llx\n", i, kNames[t.op], t.rounding,
-               t.precision, t.src.signExp, (unsigned long long)t.src.mant, (unsigned long long)t.bits);
+        printf("case %lu: %s rounding %d precision %d dst %04x %016llx src %04x %016llx bits %llx\n", i, kNames[t.op],
+               t.rounding, t.precision, t.dst.signExp, (unsigned long long)t.dst.mant, t.src.signExp,
+               (unsigned long long)t.src.mant, (unsigned long long)t.bits);
         print("got", r);
-        print("MPFR", e);
+        if (!ok) print("MPFR", e);
+        if (!ok87) printf("  x87: %04x %016llx inexact %02x\n", x.signExp, (unsigned long long)x.mant, inexact);
         if (failures == 20) break;
     }
     printf("MPFR %s, %lu cases, %d failures\n", mpfr_get_version(), cases, failures);
+    if (!kHaveX87) printf("no comparison with x87: not an x86-64 build\n");
     printf("%-6s %9s %8s %8s %8s %8s %8s %8s\n", "", "cases", "SNAN", "OPERR", "OVFL", "UNFL", "DZ", "INEX2");
     for (int op = 0; op < kOps; op++) {
         printf("%-6s %9lu", kNames[op], count[op]);
         for (int b = 6; b >= 1; b--) printf(" %8lu", special[op][b]);
+        if (x87[op]) printf("  x87: %lu", x87[op]);
         printf("\n");
     }
-    mpfr_clears(gSrc, gTrunc, gRound, gLimit, (mpfr_ptr)0);
+    mpfr_clears(gDst, gSrc, gTrunc, gRound, gLimit, (mpfr_ptr)0);
     mpfr_free_cache();
     if (failures) return 1;
     if (checksum(kChecksumCases) != kChecksum) {
@@ -286,6 +369,12 @@ int main(int argc, char** argv) {
         }
         printf("\n");
         return 1;
+    }
+    for (int op = kAdd; op < kOps; op++) {
+        if (kHaveX87 && cases >= 100000 && op != kCompare && !x87[op]) {
+            printf("no case of %s was compared with x87\n", kNames[op]);
+            return 1;
+        }
     }
     return 0;
 }
