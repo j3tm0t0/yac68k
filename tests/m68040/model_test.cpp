@@ -1212,6 +1212,12 @@ struct Written {
             const uint32_t a = addr[i];
             if (((a - sp) & MASK) >= size && mem.m[a] != (uint8_t)(value[a] | (a == at ? extra : 0))) return false;
         }
+        // Each byte is written again, also with the value that it has (CAS without a match)
+        for (int i = 0; i < n; i++) {
+            bool found = ((addr[i] - sp) & MASK) < size;
+            for (int k = 0; k < mem.jN && !found; k++) found = mem.jAddr[k] == addr[i];
+            if (!found) return false;
+        }
         for (int i = 0; i < mem.jN; i++)
             if (((mem.jAddr[i] - sp) & MASK) >= size && mark[mem.jAddr[i]] != run) return false;
         return true;
@@ -1525,7 +1531,8 @@ void testCas() {
             start(cpu40, mem40, 0x2000);
             Registers r;
             cpu40.getRegisters(r);
-            r.d[1] = match ? value : value ^ 1;
+            const uint32_t upper = 0x5a5a5a5a & ~mask; // stays in D1
+            r.d[1] = upper | (match ? value : value ^ 1);
             r.d[2] = 0x11223344;
             cpu40.setRegisters(r);
             cpu40.step();
@@ -1533,7 +1540,10 @@ void testCas() {
             const uint32_t written = match ? 0x11223344 & mask : value;
             if (check(name, "calls", (unsigned long long)mem40.count, 2)) {
                 expect(name, "a read, then a write", mem40.log[0].kind == 'r' && mem40.log[1].kind == 'w');
-                check(name, "address written", mem40.log[1].addr, 0x3000);
+                for (int i = 0; i < 2; i++) {
+                    check(name, "address", mem40.log[i].addr, 0x3000);
+                    check(name, "size", (unsigned long long)mem40.log[i].size, (unsigned long long)kSize[s]);
+                }
                 check(name, "value written", mem40.log[1].value, written);
             }
             check(name, "busLock(true)", (unsigned long long)mem40.locks, 1);
@@ -1541,7 +1551,7 @@ void testCas() {
             check(name, "calls before busLock(true)", (unsigned long long)mem40.callsAtLock, 0);
             check(name, "calls before busLock(false)", (unsigned long long)mem40.callsAtUnlock, 2);
             check(name, "Z", (r.sr >> 2) & 1u, (unsigned long long)match);
-            check(name, "D1 (the value read)", r.d[1] & mask, value);
+            check(name, "D1 (the value read)", r.d[1], upper | value);
             mem40.undo();
         }
     for (int which = 0; which < 4; which++) { // which operands match: bit 0 the first, bit 1 the second
@@ -1558,16 +1568,22 @@ void testCas() {
             start(cpu40, mem40, 0x2000);
             Registers r;
             cpu40.getRegisters(r);
-            r.d[1] = which & 1 ? v1 : v1 ^ 1;
-            r.d[2] = which & 2 ? v2 : v2 ^ 1;
+            const uint32_t mask = 0xffffffffu >> (32 - 8 * size);
+            const uint32_t upper1 = 0x5a5a5a5a & ~mask, upper2 = 0x3c3c3c3c & ~mask;
+            r.d[1] = upper1 | (which & 1 ? v1 : v1 ^ 1);
+            r.d[2] = upper2 | (which & 2 ? v2 : v2 ^ 1);
             r.d[3] = 0x33343536;
             r.d[4] = 0x44454647;
             cpu40.setRegisters(r);
             cpu40.step();
             cpu40.getRegisters(r);
-            const uint32_t mask = 0xffffffffu >> (32 - 8 * size);
-            check(name, "D1 (the first value read)", r.d[1] & mask, v1);
-            check(name, "D2 (the second value read)", r.d[2] & mask, v2);
+            for (int i = 0; i < mem40.count && i < 4; i++) { // both operands read, and written: the first, the second
+                const bool second = which == 3 || i < 2 ? (i & 1) != 0 : true;
+                check(name, "address", mem40.log[i].addr, second ? 0x3100 : 0x3000);
+                check(name, "size", (unsigned long long)mem40.log[i].size, (unsigned long long)size);
+            }
+            check(name, "D1 (the first value read)", r.d[1], upper1 | v1);
+            check(name, "D2 (the second value read)", r.d[2], upper2 | v2);
             check(name, "Z", (r.sr >> 2) & 1u, which == 3);
             check(name, "busLock(true)", (unsigned long long)mem40.locks, 1);
             check(name, "calls before busLock(true)", (unsigned long long)mem40.callsAtLock, 0);

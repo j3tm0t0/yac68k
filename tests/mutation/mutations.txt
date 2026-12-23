@@ -1094,3 +1094,9 @@
 - if (MODEL == 4) writeCycles<S, false>(a2, v2, fcData()); // operand 2 (UM40 7-26)
 + if (MODEL == 4) writeCycles<S, false>(a1, v1, fcData());
 @ m68040/model_test
+
+
+[68040: a failed CAS clears the upper bits of the compare register]
+- d_[dc] = (d_[dc] & ~m) | v;
++ d_[dc] = v;
+@ m68040/model_test
