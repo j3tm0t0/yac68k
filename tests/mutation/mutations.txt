@@ -221,8 +221,10 @@
 - stopped_ = false;
 - updateAttention();
 - setFaultPc(pc_);
+- uint16_t old = getSR();
 + updateAttention();
 + setFaultPc(pc_);
++ uint16_t old = getSR();
 
 [Exceptions: T is not cleared]
 - setSupervisor(true);
@@ -399,8 +401,8 @@
 @ m68020/registers_test
 
 [68020: CACR keeps all bits]
-- cacr_ = r.cacr & CACR_BITS; // C and CE read 0 (their effect on the cache: M10.9), the other bits do not exist
-+ cacr_ = r.cacr;
+- cacr_ = v & CACR_BITS;
++ cacr_ = v;
 @ m68020/registers_test
 
 [68010: setControlRegisters() accepts the registers of the 68020]
@@ -409,8 +411,8 @@
 @ m68020/registers_test
 
 [68020: loadState() accepts any CACR]
-- if ((s.cacr & ~CACR_BITS) != 0) return false;
-+
+- if ((s.cacr & ~CACR_BITS) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
++ if ((s.holdAddr & HOLD_VALID) != 0) return false;
 @ m68020/registers_test
 
 [68020: loadState() accepts T0 and M on the older models]
@@ -1056,5 +1058,10 @@
 
 [68020: modules: no answer is taken as one]
 - if (!answered) return false;
-+
+- if (!w) *out = value & 0xffu;
++ if (!w) *out = value & 0xffu;
 @ m68020/module_test
+[68020: an exception does not end STOP]
+- if (vector == 9 && !traced020()) return;
+- stopped_ = false;
++ if (vector == 9 && !traced020()) return;

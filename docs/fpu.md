@@ -27,8 +27,8 @@ What differs from x87 and from most IEEE 754 libraries:
   2^-16383, and denormalized numbers go down to 2^-16446.
 - UNFL is set for every result that is too small for a normalized number, also for an exact one. The check comes before
   rounding. The accrued bit needs INEX2 as well.
-- INEX2 means that rounding lost something. An overflow alone does not set it, but it causes the inexact exception if that is enabled
-  and the overflow exception is not (UM 6-17).
+- INEX2 means that rounding lost something. An overflow alone does not set it, but it causes the inexact exception if
+  that is enabled and the overflow exception is not (UM 6-17).
 - Single and double rounding precision limit the exponent range too, not only the mantissa.
 - When both operands are NANs, the result is the one in the destination.
 
@@ -72,11 +72,11 @@ wrapped as in IEEE 754. The exception frames of the CPU do not exist yet; for FS
 
 ## Execution times
 
-`clocks()` of the FPU class has the time that an MC68881 needs for the last instruction: conversion of the operand,
-calculation and rounding, from the detailed tables of UM 8.5.2. They depend on the format, on the type of the operands
-(normalized or not, zero, infinity, NAN), on the precision, and on overflow and underflow. Transfers over the bus are
-not included, because they depend on the CPU. The manual calls these times "reasonably accurate" (UM 8-1), not exact.
-The peripheral uses them only after `setTiming(true)`, see [below](#timing).
+`clocks()` of the FPU class (`Fpu`) has the time that an MC68881 needs for the last instruction: conversion of the
+operand, calculation and rounding, from the detailed tables of UM 8.5.2. They depend on the format, on the type of the
+operands (normalized or not, zero, infinity, NAN), on the precision, and on overflow and underflow. Transfers over the
+bus are not included, because they depend on the CPU. The manual calls these times "reasonably accurate" (UM 8-1), not
+exact. The peripheral uses them only after `setTiming(true)`, see [below](#timing).
 
 The manual has only a typical value for packed decimal numbers, FMOD and FREM, although the time depends on the
 operands. The typical value is used for all of them. For packed decimal it also has the longest times, which are not
@@ -156,9 +156,10 @@ progress; one that is damaged but valid continues with another instruction or op
 
 ### Timing
 
-After `setTiming(true)`, an instruction takes the time of the section [Execution times](#execution-times), and before
-that 3 clocks for the operand to get to the inside of the FPU, or 5 for D (UM 8-24). The class has no clock. Tell it with
-`addCycles()` how much time has passed, in clocks of the FPU, before each access to it, for example:
+After `setTiming(true)`, an instruction takes the time of the section [Execution times](#execution-times). An operand
+from the CPU first needs 3 clocks to get to the inside of the FPU, or 5 for D (UM 8-24, for the MC68881); the k-factor
+from a data register adds nothing. The class has no clock. Tell it with `addCycles()` how much time has passed, in
+clocks of the FPU, before each access to it, for example:
 
 ```cpp
 void syncFpu() { // the CPU runs at 8 MHz, the FPU at 16 MHz. now(): clocks of the CPU since the start
@@ -173,20 +174,79 @@ Without these calls the time does not pass, and a program that waits for the FPU
   then $0802. The CPU does not have to wait for that. The first read gets $0900 even if the instruction is complete
   already. It is part of the dialog, except after S, D and X operands on the MC68882. As a response to a command, $0900
   and $8900 can also have the PC bit ($4900, $C900).
-- A command or condition that comes earlier waits, with the response $8900 (come again). That includes FMOVEM and the
-  moves of control registers. An exception of the earlier instruction is reported after that time, as the response to
-  the command that waits, except to FMOVEM and moves of control registers.
+- On the MC68881, a command or condition that comes earlier waits, with the response $8900 (come again). That includes
+  FMOVEM and the moves of control registers. An exception of the earlier instruction is reported after that time, as
+  the response to the command that waits, except to FMOVEM and moves of control registers.
 - FMOVE to memory answers $8900 during the conversion, then asks for the transfer.
-- FSAVE gets the format word $0100 (come again) until the instruction is complete.
-- An abort (a write to the control register) ends the instruction on the MC68881. The MC68882 only aborts
-  an instruction for which the driver still has accesses to make, such as the read of the response after an operand or
+- FSAVE gets the format word $0100 (come again) until the instruction is complete, or for FMOVE to memory until the
+  conversion is.
+- An abort (a write to the control register) ends the instruction on the MC68881. The MC68882 only aborts an
+  instruction for which the driver still has accesses to make, such as the read of the response after an operand or
   the write of the instruction address. After that the effect is undefined (UM 7-4); here the instruction completes. A
   protocol violation, FRESTORE and a reset end it on both.
 
-Commands that move registers or control registers, and conditions, take no time of their own. The time that is left is in
-`Mc68881State`; whether there are execution times is not, so call `setTiming()` before `loadState()`.
+Commands that move registers or control registers, and conditions, take no time of their own. The time that is left is
+in `Mc68881State`; whether there are execution times is not, so call `setTiming()` before `loadState()`.
 
-The MC68882 has the times of the MC68881 and does not work on two instructions at once.
+The MC68882 has a conversion unit besides its arithmetic unit, so it can begin an instruction while it is busy with
+another one (UM 5.1.1.2). What the second instruction does while the first one is in the arithmetic unit:
+
+| Second instruction | |
+|---|---|
+| FMOVE.S, .D or .X to an FP register or to memory, FMOVE from one FP register to another one | runs to its end in the conversion unit. If the first instruction writes a register that it uses, it waits for that result |
+| the same with a NAN, a denormalized or unnormalized number, or, to an FP register, with the precision single or double in FPCR; to memory also with an overflow or underflow | needs the arithmetic unit, so it waits for that before its last part |
+| other arithmetic with an S, D or X operand or an FP register | gets its operand converted, then waits for the arithmetic unit. The CPU can go on |
+| arithmetic and FMOVE with an L, W or B operand | gets its operand, then waits for the arithmetic unit, and the CPU with it (response $8900) |
+| P operands, FMOVE.L, .W, .B or .P to memory, FMOVECR, FMOVEM, moves of control registers, conditions, FSAVE | waits until the FPU has finished everything |
+
+A third instruction waits until the conversion unit is free. The results are always those of one instruction after the
+other. **With an exception enabled in FPCR, nothing overlaps.** The chip would overlap there too, and report the
+exceptions one after the other (UM 5-6). Here the instructions only take longer; the exceptions are the same.
+
+The manual has no detailed tables for the MC68882. The times come from the difference between the overall times of the
+two chips (Tables 8-2 and 8-3) and from the head times in Table 8-3:
+
+| Part of an instruction on the MC68882 | Clocks |
+|---|---|
+| S, D or X operand, from its last write to the arithmetic unit | 5 |
+| FP register, from the first response to the arithmetic unit | 6 |
+| arithmetic unit, operand S, D, X or FP register | as on the MC68881 without the conversion, plus 11 with one operand, plus 13 with two |
+| arithmetic unit, operand L, W or B | as on the MC68881, plus 6 with one operand, plus 14 with two; FMOVE minus 12 |
+| arithmetic unit, operand P | as on the MC68881, plus 21 |
+| FMOVE.S, .D or .X to an FP register, from the last write | 9; if it waits for a result, 6 after that, but at least 9 |
+| FMOVE from one FP register to another one, from the first response | 10 |
+| FMOVE.S, .D or .X to memory, from the first response to the request | 8; if it needs the arithmetic unit, as on the MC68881 |
+| other FMOVE to memory | as on the MC68881, plus 10 (L, W, B) or 4 (P) |
+| FMOVECR | as on the MC68881, plus 3 |
+
+With the bus times of an MC68020 this gives the totals of Table 8-3 for typical operands, and the 331 clocks of the
+example in Table 8-5. That table has 593 clocks for the MC68881, but its column adds up to 626 (590 + 36, not
+557 + 36).
+
+## On the bus of a 68020
+
+A 68020 does the dialog by itself, with accesses in CPU space (function code 7). `cpuSpaceRead()` and `cpuSpaceWrite()`
+are the MC68881 on its 32-bit bus. A `Bus` forwards to them:
+
+```cpp
+bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override { return fpu.cpuSpaceRead(a, size, v); }
+bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override { return fpu.cpuSpaceWrite(a, size, v); }
+```
+
+This is preparation: the library has no 68020 yet. On a 68010 use `read16()` and `write16()`, because it has a 16-bit
+bus and splits a long word into two accesses.
+
+- They answer addresses with CPU space type 2 (A19-A16) and the ID of the coprocessor (A15-A13), 1 unless the last
+  argument says otherwise. For others they return false, which the CPU takes as a bus error: no coprocessor. A read that
+  returns false leaves the value as it was. A31-A20 and A12-A5 are ignored; they are 0 for coprocessor instructions.
+- $00 to $0F is a 16-bit port, $10 to $1F a 32-bit port (UM Table 9-3). One bus cycle of any size at the operand
+  register transfers one long word of the operand. If only 1 or 2 bytes are left, they are in the upper part of the
+  register.
+- The chip always takes the whole register. If a write has fewer bytes, the others are what the 68020 puts on its bus
+  then (MC68020 User's Manual, Table 5-5): a byte is on all of it, an aligned word on both halves.
+- An access that goes over the end of a register is several bus cycles, each with its own effect. If it leaves the
+  addresses of the coprocessor, the result is false, but the cycles before that have taken effect.
+- With `setTiming(true)`, call `addCycles()` with the time that has passed before each access, as on a 16-bit bus.
 
 ## Transcendental functions
 
@@ -211,6 +271,31 @@ units of a rounding boundary, for random operands about once in 10^13. In the co
 - Measured by `fpu_accuracy_test` before rounding (10 million operands): 2^-113.6 for FTENTOX, 2^-113.7 for FETOX,
   FETOXM1, FSINH and FCOSH, 2^-121.0 for FATANH, 2^-122.9 for FTANH, 2^-124.5 for FTAN, less for the others.
 - The constants and tables are in `src/fpu_tables.inc`, computed by `tests/fpu_constants_gen.cpp` with MPFR.
+
+## Speed
+
+`tests/bench/fpu_bench.cpp` (`yac68k_fpu_bench`, built with the tests, not run by ctest) measures the time on the host;
+CI prints its output for each platform in the job summary. One run, in ns (CI machines, so only a rough comparison):
+
+| | Linux amd64, GCC | Linux arm64, GCC | macOS arm64, Apple Clang | Windows x64, MSVC |
+|---|---:|---:|---:|---:|
+| FADD | 47 | 37 | 75 | 68 |
+| FMUL | 54 | 44 | 66 | 54 |
+| FDIV | 108 | 101 | 210 | 103 |
+| FSQRT | 249 | 96 | 266 | 154 |
+| FETOX | 719 | 676 | 886 | 837 |
+| FSIN | 983 | 918 | 1,179 | 952 |
+| FLOGN | 1,515 | 1,031 | 1,274 | 1,495 |
+| FATAN | 2,138 | 1,465 | 1,920 | 2,149 |
+| FASIN | 7,434 | 5,269 | 7,151 | 7,986 |
+| FMOVE.P to memory, 17 digits | 244 | 234 | 363 | 173 |
+| FMOVE.X from memory, all accesses to the peripheral | 98 | 85 | 113 | 108 |
+
+The operands are extended precision numbers in FP registers, with magnitudes between 1/8 and 8 and either sign, but only
+positive for FSQRT and FLOGN, and between 1/2 and 1 for FASIN. The time to load the registers is subtracted, except for
+FMOVE.P, where it is a small part. The last row has the 9 accesses of one instruction (the command, two reads of the
+response, six words), without the CPU that makes them. For comparison: an MC68881 at 16 MHz needs about 3,200 ns for
+FADD (51 clocks in UM Table 8-2).
 
 ## Where the manuals contradict each other or say nothing
 
@@ -288,8 +373,14 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Peripheral: abort during the transfer of a frame | not stated | no instruction is in progress and no exception is pending |
 | Time of FADD, FCMP, FDIV, FMOD, FMUL, FREM, FSCALE, FSGLDIV, FSGLMUL and FSUB with two normalized numbers | Table 8-14 refers to footnotes that are not in the first edition | from the typical total (Table 8-2), less the other parts, see [Execution times](#execution-times) |
 | Time of an operand error, or of an operation with a NAN in the destination, with an unnormalized source | longer for a denormalized source (Table 8-19), which UM 3.2.2 distinguishes from an unnormalized one | as with a normalized source, unless the number becomes denormalized with the conversion of the operand. FMOVE.X to memory makes the same distinction |
-| Timing: abort while the MC68881 is busy | the destination register is undefined (UM 7-4) | it has the new result. FPSR is as before the instruction |
+| Timing: an abort, protocol violation or FRESTORE that ends an instruction before its time is over | the destination register is undefined after an abort, and no other registers are disturbed (UM 7-4) | it has the new result, if the instruction has one. FPSR is as before the last instruction, unless that was complete already (MC68882). The exceptional operand of an idle frame can be the new one |
 | Timing: FSAVE while the FPU is busy | transcendental functions, FMOD, FREM and packed decimal stop at checkpoints and give a busy frame, others end first (UM 6-36) | every instruction ends first, so FSAVE waits longer |
+| Timing, MC68882: an exception is enabled | instructions overlap, and exceptions are reported one after the other (UM 5-6) | no overlap, so a program can take longer than on the chip |
+| Timing, MC68882: FMOVE with the precision single or double | from one FP register to another one, no concurrency (UM 8-32); Table 5-5 has partial concurrency | Table 5-5 |
+| Timing, MC68882: FMOVE.S or .D to memory | no overlap (UM 8-32); fully concurrent in Table 5-5, with a head time in Table 8-3 | Tables 5-5 and 8-3 |
+| Timing, MC68882: FMOVE from an FP register that the first instruction writes | the conversion unit waits for the register (UM 5-3, 5-4); no time is given | the time of the instruction begins with that result |
+| Time of FSINCOS with a round overflow | not stated for two results | added once if one of them has it |
+| Time of an operand error or division by zero that depends on the value, such as FASIN of 2 or FATANH of 1 | not stated | the calculation time, then rounding, as for other numbers |
 | Time of FINT and FINTRZ of infinity | 60 clocks (Table 8-15), ten times that of zero; possibly a misprint | 60, as printed |
 | Time of FSGLDIV and FSGLMUL in single or double precision | not stated | the rounding time for extended precision |
 | Time of an overflow with a "round overflow not caused by rounding" | 2 clocks more (Table 8-18), without an explanation | as without a round overflow |
@@ -300,4 +391,15 @@ The constants of FMOVECR are in `src/fpu_constants.inc`, which `tests/fpu_consta
 
 ## Tests
 
-`fpu_arith_test`, `fpu_test`, `fpu_clocks_test`, `mc68881_test`, `fpu_oracle_test` and `fpu_accuracy_test`, see [testing.md](testing.md).
+[testing.md](testing.md#unit-tests) describes the tests. What the results rest on:
+
+| Area | Checked against |
+|---|---|
+| Arithmetic, conversions, packed decimal, transcendental functions, INEX2 | GNU MPFR, 5 million generated operands per run and 20 million in one CI job; x87 hardware where it does the same |
+| Correct rounding of packed decimal, reduction of angles | a proof by computer for all operands (`tests/fpu_decimal_proof.py`, `tests/fpu_reduction_proof.py`) |
+| Command words, responses, dialogs, frames, exceptions, condition codes | tables written from the manuals |
+| Execution times | the tables of UM section 8 and the example of Table 8-5 |
+| The choices in the table above | nothing but the manuals: tests only keep them as they are |
+
+No real MC68881 or MC68882 was used. All lines and branches of the FPU are covered by the unit tests, and every
+operation is executed with every format and every register as its source.

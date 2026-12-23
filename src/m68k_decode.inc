@@ -392,6 +392,23 @@ static H decodeLineE(uint16_t op) {
     int type = (op >> 3) & 3;
     return left ? shiftRegType<true>(type, sz) : shiftRegType<false>(type, sz);
 }
+
+// Line F on the 68020: the coprocessor instructions by the type in bits 8-6 (UM20 7.2, 7.5.2.2). An encoding that fits
+// none of them, and types 6 and 7, take the line F exception without any access to a coprocessor
+static H decodeLineF(uint16_t op) {
+    switch ((op >> 6) & 7) {
+    case 0: return &C::template thunk<&C::opCpGen>; // bits 5-0 matter only if the coprocessor asks for the ea
+    case 1:
+        if (((op >> 3) & 7) == 1) return &C::template thunk<&C::opCpDbcc>;
+        if (((op >> 3) & 7) == 7 && (op & 7) >= 2 && (op & 7) <= 4) return &C::template thunk<&C::opCpTrapcc>;
+        return eaOk(op, EA_DALT) ? &C::template thunk<&C::opCpScc> : nullptr;
+    case 2:
+    case 3: return &C::template thunk<&C::opCpBcc>;
+    case 4: return eaOk(op, (EA_CTRL & EA_ALT) | EA_PD) ? &C::template thunk<&C::opCpSave> : nullptr;
+    case 5: return eaOk(op, EA_CTRL | EA_PI) ? &C::template thunk<&C::opCpRestore> : nullptr;
+    default: return nullptr;
+    }
+}
 };
 
 } // namespace
@@ -416,7 +433,9 @@ template <int MODEL> typename Core<MODEL>::Handler Core<MODEL>::decode(uint16_t 
     case 0xc: h = Decoder<MODEL>::decodeLineC(op); break;
     case 0xd: h = Decoder<MODEL>::decodeAddSub(op, false); break;
     case 0xe: h = Decoder<MODEL>::decodeLineE(op); break;
-    default: return &C::template thunk<&C::opLineF>;
+    default: // line F: the coprocessor instructions on the 68020 (src/m68020_cop.inc)
+        if (MODEL >= 2) h = Decoder<MODEL>::decodeLineF(op);
+        return h ? h : &C::template thunk<&C::opLineF>;
     }
     return h ? h : &C::template thunk<&C::opIllegal>;
 }

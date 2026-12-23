@@ -52,8 +52,19 @@ the changes listed under "Unreleased".
   (`VERSION` 1). `sizeof(Cpu)` grows by 536 bytes on a 64-bit host (#41).
 - The 68020's CALLM and RTM, with module descriptors of type $00 and $01; type $01 uses CPU space type 1 through
   `Bus::cpuSpaceRead()` / `cpuSpaceWrite()` (#43).
+- The 68020's exceptions: frames $0, $1 (throwaway, for an interrupt with M = 1) and $2, written as ascending long
+  words, RTE of these frames with the format error for others, and the trace of a change of flow (T0).
+  `sizeof(Cpu)` grows by 8 bytes (#39).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
+- `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation
+  for the coprocessor instructions of that CPU (#89).
+- The 68020's coprocessor interface: the line F instructions of a coprocessor (cpGEN, cpBcc, cpScc, cpDBcc, cpTRAPcc,
+  cpSAVE, cpRESTORE) speak its protocol through `Bus::cpuSpaceRead()` / `cpuSpaceWrite()`, with seven response
+  primitives, frame $9 and its RTE. Without an answer to the first access they stay the line F exception. A busy
+  coprocessor makes `step()` return between two reads of its response. `CpuState` version 5 adds `copState`,
+  `copInterrupts`, `copOp`, `copIrc`, `copInternal`, `copFormat`, `copPc` and `copEa` for that; the 68020 is not complete, so
+  these fields may still change. `sizeof(Cpu)` grows by 16 bytes (#44).
 
 ## 1.0.0 (2026-12-24)
 
@@ -90,8 +101,8 @@ emulated behaviour does not change from 0.1.0.
 ## 0.1.0 (not tagged)
 
 The first version: `main` up to commit `e231ac9` (#46). It was never tagged. Programs that used an earlier commit
-may see other cycle counts for interrupts with a vector number, STOP and address errors, and other results where the
-first commit was wrong (for example LINK A7, CHK and bus error frames).
+may see other cycle counts for interrupts with a vector number, STOP and address errors, and other results where
+earlier commits were wrong (for example LINK A7, CHK and bus error frames).
 
 - A cycle-counting MC68000 core: the whole instruction set with the cycles of each instruction and the prefetch,
   bus and address errors, double fault, trace, interrupts (autovectored, vectored, spurious, level 7 edge), STOP,

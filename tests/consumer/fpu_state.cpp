@@ -49,6 +49,10 @@ template <typename F> void fields(F& f, m68k::Mc68881State& s) {
     f(s.fpsr);
     f(s.frameLongs);
     for (uint32_t& x : s.frame) f(x);
+    f(s.clocks);
+    f(s.waitClocks);
+    f(s.written);
+    f(s.moved);
 }
 
 void wait(m68k::Mc68881& d) {
@@ -86,5 +90,21 @@ int main() {
     const uint32_t high = b.read16(0x10);
     const uint32_t value = high << 16 | b.read16(0x12);
     printf("%lx\n", (unsigned long)value);
-    return value == 0x12345 ? 0 : 3;
+    if (value != 0x12345) return 3;
+
+    // The time that an instruction still needs is part of the state too
+    m68k::Mc68881 c(m68k::FpuModel::MC68882);
+    c.setTiming(true);
+    c.write16(0x0a, 0x0023); // FMUL.X FP0,FP0
+    c.read16(0x00);
+    c.saveState(saved);
+    length = 0;
+    fields(writer, saved);
+    reader.at = 0;
+    loaded = m68k::Mc68881State{};
+    fields(reader, loaded);
+    if (!saved.clocks || !saved.waitClocks || !saved.written) return 4;
+    return loaded.clocks == saved.clocks && loaded.waitClocks == saved.waitClocks && loaded.written == saved.written
+               ? 0
+               : 5;
 }
