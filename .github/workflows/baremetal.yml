@@ -49,6 +49,8 @@ jobs:
             echo "unexpected symbols"
             exit 1
           fi
+      - name: A program without the FPU does not link any of it
+        run: make -C tests/baremetal check-without-fpu COMPILER=${{ matrix.compiler }} CXXSTD=-std=${{ matrix.std }}
       - name: Run on QEMU
         run: |
           set -o pipefail

@@ -116,7 +116,7 @@ if(YAC68K_BUILD_TESTS)
   target_link_libraries(yac68k_bus_order_test PRIVATE yac68k::yac68k)
   add_test(NAME bus_order_test COMMAND yac68k_bus_order_test)
   # The arithmetic of the MC68881/MC68882. Internal, and not part of the library yet.
-  add_library(yac68k_fpu_arith STATIC src/fpu_arith.cpp)
+  add_library(yac68k_fpu_arith STATIC src/fpu_arith.cpp src/fpu_functions.cpp)
   target_compile_features(yac68k_fpu_arith PUBLIC cxx_std_11)
   if(MSVC)
     target_compile_options(yac68k_fpu_arith PRIVATE /W4 /EHs-c- /GR-)
@@ -142,7 +142,12 @@ if(YAC68K_BUILD_TESTS)
     target_include_directories(yac68k_fpu_oracle_test PRIVATE ${YAC68K_MPFR_INCLUDE_DIR})
     target_link_libraries(yac68k_fpu_oracle_test PRIVATE yac68k_fpu_arith ${YAC68K_MPFR_LIBRARY} ${YAC68K_GMP_LIBRARY})
     add_test(NAME fpu_oracle_test COMMAND yac68k_fpu_oracle_test)
-    # Prints src/fpu_constants.inc
+    # Includes src/fpu_functions.cpp itself
+    add_executable(yac68k_fpu_accuracy_test tests/fpu_accuracy_test.cpp)
+    target_include_directories(yac68k_fpu_accuracy_test PRIVATE ${YAC68K_MPFR_INCLUDE_DIR})
+    target_link_libraries(yac68k_fpu_accuracy_test PRIVATE yac68k_fpu_arith ${YAC68K_MPFR_LIBRARY} ${YAC68K_GMP_LIBRARY})
+    add_test(NAME fpu_accuracy_test COMMAND yac68k_fpu_accuracy_test)
+    # Prints src/fpu_constants.inc and src/fpu_tables.inc
     add_executable(yac68k_fpu_constants_gen tests/fpu_constants_gen.cpp)
     target_compile_features(yac68k_fpu_constants_gen PRIVATE cxx_std_11)
     target_include_directories(yac68k_fpu_constants_gen PRIVATE ${YAC68K_MPFR_INCLUDE_DIR})

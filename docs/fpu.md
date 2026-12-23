@@ -8,7 +8,7 @@ M68000 Family Programmer's Reference Manual (PRM).
 
 ## Arithmetic
 
-`src/fpu_arith.h` and `src/fpu_arith.cpp` compute in extended precision with integers only: no host floating point, no
+`src/fpu_arith.h`, `src/fpu_arith.cpp` and `src/fpu_functions.cpp` compute in extended precision with integers only: no host floating point, no
 heap, no libc. They are not in `yac68k.cmake` or `yac68k.mk`. Every platform gives the same results.
 
 - Conversion of byte, word, long, single, double and extended, with rounding (four modes, three precisions)
@@ -17,6 +17,8 @@ heap, no libc. They are not in `yac68k.cmake` or `yac68k.mk`. Every platform giv
 - FABS, FNEG, FINT, FINTRZ, FGETEXP, FGETMAN, FSCALE, FSGLMUL, FSGLDIV
 - FTST, the condition codes, the 32 conditions with BSUN, and FMOVECR
 - Conversion from and to packed decimal, with the k-factor
+- FETOX, FETOXM1, FTWOTOX, FTENTOX, FSINH, FCOSH, FTANH, FLOGN, FLOGNP1, FLOG2, FLOG10, FATANH, FATAN, FASIN, FACOS,
+  FSIN, FCOS, FTAN, FSINCOS (`src/fpu_functions.cpp`)
 
 What differs from x87 and from most IEEE 754 libraries:
 
@@ -28,10 +30,49 @@ What differs from x87 and from most IEEE 754 libraries:
 - Single and double rounding precision limit the exponent range too, not only the mantissa.
 - When both operands are NANs, the result is the one in the destination.
 
+Deliberate differences from the chip, where the results here are more accurate:
+
+- FSIN, FCOS, FTAN and FSINCOS are accurate for every operand. The chip loses accuracy with large angles, and all of it
+  above about 10^20 (UM 4-32).
+- The other transcendental functions differ from the chip in the last bits, see
+  [Transcendental functions](#transcendental-functions).
+- Packed decimal can differ in the last digit, see the next paragraph.
+
 Packed decimal is correctly rounded in both directions, in every rounding mode and over the whole range. The manual
 promises less: 0.97 units in the last digit to nearest and 1.47 in the other modes, and only in the range of double
 precision (UM 4-7). The last digit can therefore differ from that of a real chip. The conversions multiply by a power of
 five of 192 bits; `tests/fpu_decimal_proof.py` prints the table of powers and proves that this is enough.
+
+Stack use on a Cortex-M3, measured by `tests/baremetal` with generated operands: up to 600 bytes for the arithmetic and
+1070 bytes for the transcendental functions, depending on the compiler (GCC and Clang with `-O2`, GCC with `-Os`). This
+is a measurement, not a proven limit. The test fails above 2048 bytes.
+
+A program that does not use the FPU does not pay for it: when the core is linked as a static library, no code or table of the
+FPU gets into the program. CI checks this with the map file (`make -C tests/baremetal check-without-fpu`).
+
+## Transcendental functions
+
+They are more accurate than the chip, not bit-exact. The manual promises an error of at most 4096 units in the last
+place of extended precision and names 64 units as typical (UM 4-7), without telling which bits the chip returns.
+
+Each function computes 128 bits with a relative error below 2^-110 and rounds once. The error of the result is therefore
+below 0.5 + 2^-46 units in the last place to nearest, and below 1 + 2^-46 in the other modes. The derivation of the
+bound is in the comments of the code. Correct rounding is not proved. It fails only if the exact value is within 2^-46
+units of a rounding boundary, for random operands about once in 10^13. In the comparison with MPFR every case was equal.
+
+- Exponential functions: x is split into a multiple of ln 2 / 32 and a rest below 0.011. A table has the powers of
+  2^(1/32), and a Taylor series of 14 terms gives e^rest - 1.
+- FSINH, FCOSH and FTANH come from e^x - 1 or e^x. Below 2^-40 two terms of their own series are enough.
+- Logarithms: x = 2^e * m, with m next to a multiple f of 1/32. A table has ln f, and a series of 11 terms gives
+  ln(m / f) = 2 atanh((m - f) / (m + f)). FATANH comes from ln(1 + x).
+- FATAN: 1/x for x of 1 and more, then a table of atan(i / 32) and a series of 12 terms. FASIN and FACOS use FATAN and
+  a square root, in forms without cancellation.
+- FSIN, FCOS and FTAN: the angle is multiplied by those of 16608 bits of 2/pi that matter for its exponent, which gives
+  the distance from the nearest quarter turn. The series have 16 terms. This is accurate for every operand;
+  `tests/fpu_reduction_proof.py` shows how close an operand can be to a multiple of pi/2.
+- Measured by `fpu_accuracy_test` before rounding (10 million operands): 2^-113.6 for FTENTOX, 2^-113.7 for FETOX,
+  FETOXM1, FSINH and FCOSH, 2^-121.0 for FATANH, 2^-122.9 for FTANH, 2^-124.8 or less for the others.
+- The constants and tables are in `src/fpu_tables.inc`, computed by `tests/fpu_constants_gen.cpp` with MPFR.
 
 ## Where the manuals contradict each other or say nothing
 
@@ -68,6 +109,10 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Packed decimal NAN with only the most significant bit of the fraction set | a NAN (UM Table 3-4), but that bit does not matter in the extended precision mantissa, to which it is moved | moved, which gives an infinity |
 | Integer digit when an infinity or a NAN is stored as packed decimal | don't care | 0 |
 | Exponent when zero is stored as packed decimal | $000 to $999 | +000 |
+| INEX2 after a transcendental function with an exact result, such as 10^2 | may be set (UM 4-7) | not set |
+| FSIN, FCOS and FTAN of large angles | "may lose accuracy", and "lose all accuracy" above about 10^20 (UM 4-32) | accurate for every operand |
+| FATANH of 1 and -1 | minus infinity for 1 and plus infinity for -1 (UM 4-26 and 6-13, PRM 5-20, M68060UM 6-33), the opposite of the limits of the function. Suspected error in the manuals, not confirmed on a chip; the errata of the PRM do not mention it | as in the manuals |
+| FLOGNP1 of -1 | UM 4-58: DZ and a NAN; UM 6-13: DZ and minus infinity | minus infinity |
 
 The constants of FMOVECR are in `src/fpu_constants.inc`, which `tests/fpu_constants_gen.cpp` computes with GNU MPFR.
 

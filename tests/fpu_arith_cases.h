@@ -17,6 +17,9 @@ enum Op {
     kAbs, kNeg, kInt, kIntrz, kGetExp, kGetMan, kScale, kSglMul, kSglDiv,
     kTest, kConstant,
     kFromPacked, kToPacked,
+    kEtox, kEtoxm1, kTwotox, kTentox, kSinh, kCosh, kTanh,
+    kLogn, kLognp1, kLog2, kLog10, kAtanh, kAtan, kAsin, kAcos,
+    kSin, kCos, kTan,
     kOps
 };
 
@@ -84,6 +87,24 @@ inline Result run(const Case& t) {
         r.bits = (uint64_t)p[1] << 32 | p[2];
         break;
     }
+    case kEtox: r.x = etox(c, t.src); break;
+    case kEtoxm1: r.x = etoxm1(c, t.src); break;
+    case kTwotox: r.x = twotox(c, t.src); break;
+    case kTentox: r.x = tentox(c, t.src); break;
+    case kSinh: r.x = m68k::fpu::sinh(c, t.src); break;
+    case kCosh: r.x = m68k::fpu::cosh(c, t.src); break;
+    case kTanh: r.x = m68k::fpu::tanh(c, t.src); break;
+    case kLogn: r.x = m68k::fpu::logn(c, t.src); break;
+    case kLognp1: r.x = m68k::fpu::lognp1(c, t.src); break;
+    case kLog2: r.x = m68k::fpu::log2(c, t.src); break;
+    case kLog10: r.x = m68k::fpu::log10(c, t.src); break;
+    case kAtanh: r.x = m68k::fpu::atanh(c, t.src); break;
+    case kAtan: r.x = m68k::fpu::atan(c, t.src); break;
+    case kAsin: r.x = m68k::fpu::asin(c, t.src); break;
+    case kAcos: r.x = m68k::fpu::acos(c, t.src); break;
+    case kSin: r.x = m68k::fpu::sin(c, t.src); break;
+    case kCos: r.x = m68k::fpu::cos(c, t.src); break;
+    case kTan: r.x = m68k::fpu::tan(c, t.src); break;
     default: break;
     }
     r.exc = c.exc;
@@ -109,6 +130,8 @@ public:
         const uint32_t how = below(8);
         if (t.op == kToPacked) {
             toDecimal(t, how);
+        } else if (t.op >= kEtox) {
+            forFunction(t, how);
         } else if (how < 3) {
             relate(t);
         } else if (how == 3) {
@@ -131,6 +154,14 @@ private:
         return state_ * 0x2545f4914f6cdd1dULL;
     }
     uint32_t below(uint32_t n) { return (uint32_t)((random() >> 32) % n); }
+    // Never use two random numbers in one expression: the order of the calls would not be defined.
+    // random() >> (first to first + n - 1)
+    uint64_t shifted(uint32_t first, uint32_t n) {
+        const uint64_t v = random();
+        return v >> (first + below(n));
+    }
+    // m, or the number before or after it
+    uint64_t near(uint64_t m) { return m + below(3) - 1; }
 
     // Infinities and NANs stay as they are
     static void setExp(Extended& x, int exp) {
@@ -221,14 +252,159 @@ private:
         if (how == 0) t.first = below(128);
         if (how >= 4) {
             // An integer with a few binary digits after the point: exact results, and ties
-            t.src.mant = random(); // the order of two calls in one expression is not defined
-            t.src.mant >>= below(64);
+            t.src.mant = shifted(0, 64);
             setExp(t.src, 0x3fff + 63 - (int)below(8));
             if (how >= 6) t.first = 64 - below(8);
         } else if (how == 3) {
             // Digits after the point, for numbers around 1
             setExp(t.src, 0x3fff - 100 + (int)below(150));
             t.first = 64 - below(33);
+        }
+    }
+
+    // x, or the number before or after it. x is 0 or normalized.
+    Extended neighbour(Extended x) {
+        const uint32_t which = below(3);
+        if (x.mant == 0) return x;
+        if (which == 0 && x.mant-- == (uint64_t)1 << 63) {
+            x.mant = ~(uint64_t)0;
+            x.signExp--;
+        } else if (which == 1 && ++x.mant == 0) {
+            x.mant = (uint64_t)1 << 63;
+            x.signExp++;
+        }
+        return x;
+    }
+
+    // n / 64 as seen by the tables of fpu_functions.cpp, which have steps of 1/32: entries (even n) and the midpoints
+    // between two of them. Only arithmetic from fpu_arith.cpp is used, because fpu_accuracy_test redirects the rounding
+    // of the functions.
+    void tableBoundary(Case& t) {
+        using namespace m68k::fpu;
+        Context c = {kToNearest, kExtended, 0};
+        const Extended one = fromInteger(1);
+        Extended f = fromInteger((int32_t)(1 + below(128)));
+        f.signExp = (uint16_t)(f.signExp - 6);
+        const bool negative = below(2) != 0;
+        const int exponent = (int)below(200) - 100;
+        switch (t.op) {
+        case kTwotox: break;
+        case kTentox: f = mul(c, f, romConstant(c, 0x0b)); break; // log10(2)
+        case kEtox:
+        case kEtoxm1:
+        case kSinh:
+        case kCosh: f = mul(c, f, romConstant(c, 0x30)); break; // ln(2)
+        case kTanh:
+            f = mul(c, f, romConstant(c, 0x30));
+            f.signExp--;
+            break;
+        case kLogn:
+        case kLog2:
+        case kLog10: setExp(f, (f.signExp & 0x7fff) + exponent); break;
+        case kLognp1: f = sub(c, f, one); break;
+        case kAtanh: f = div(c, sub(c, f, one), add(c, f, one)); break;
+        case kAtan:
+            if (below(2)) f = div(c, one, f);
+            break;
+        case kAsin: f = div(c, f, m68k::fpu::sqrt(c, add(c, one, mul(c, f, f)))); break;
+        case kAcos: {
+            const Extended square = mul(c, f, f);
+            f = div(c, sub(c, one, square), add(c, one, square));
+            break;
+        }
+        default: break;
+        }
+        f = neighbour(f);
+        if (negative && !(t.op >= kLogn && t.op <= kLog10)) f.signExp ^= 0x8000;
+        t.src = f;
+    }
+
+    // Operands next to the ends of the range of a format: overflow, and for FETOX, FTWOTOX and FTENTOX also underflow
+    void rangeEnd(Case& t) {
+        using namespace m68k::fpu;
+        static const int16_t kExponents[] = {16384, 1024, 128, -16383, -1022, -126, -16446, -16447, -1074, -1075,
+                                             -149, -150};
+        Context c = {kToNearest, kExtended, 0};
+        int e = kExponents[below(12)];
+        if (t.op == kSinh || t.op == kCosh) e++; // half of e^x
+        t.src = fromInteger(e);
+        if (t.op != kTwotox) t.src = mul(c, t.src, romConstant(c, t.op == kTentox ? 0x0b : 0x30));
+        t.src = neighbour(t.src);
+    }
+
+    // Operands of the transcendental functions
+    void forFunction(Case& t, uint32_t how) {
+        const uint32_t hard = below(16);
+        if (hard < 2) {
+            tableBoundary(t);
+            return;
+        }
+        if (hard == 2) {
+            // Denormalized operand
+            t.src.mant = shifted(1, 63);
+            t.src.signExp = (uint16_t)(t.src.signExp & 0x8000);
+            return;
+        }
+        if (hard == 3 && t.op <= kCosh) {
+            rangeEnd(t);
+            return;
+        }
+        if (t.op >= kLogn && t.op <= kLog10 && below(16)) t.src.signExp &= 0x7fff;
+        if (how == 0) return;
+        if (t.op >= kSin && how >= 5) {
+            if (how == 5) {
+                setExp(t.src, 0x3fff + (int)below(0x3fff)); // large angles
+                return;
+            }
+            // The numbers next to multiples of pi / 4
+            m68k::fpu::Context c = {m68k::fpu::kToNearest, m68k::fpu::kExtended, 0};
+            const uint32_t n = 1 + (uint32_t)(shifted(0, 31) >> 33);
+            const m68k::fpu::Extended quarter = {0x3ffe, 0xc90fdaa22168c235ULL};
+            t.src = mul(c, m68k::fpu::fromInteger((int32_t)n), quarter);
+            if (below(2)) t.src.mant = near(t.src.mant);
+            if (below(2)) t.src.signExp |= 0x8000;
+            return;
+        }
+        if (t.op >= kLogn && how >= 6) {
+            if (how == 6 && below(2)) {
+                // Next to 1, where logarithms are 0 and the inverse functions end
+                t.src.mant = shifted(0, 64);
+                t.src.mant |= (uint64_t)1 << 63;
+                if (below(2)) t.src.mant = 0 - (t.src.mant << 1 >> 1);
+                setExp(t.src, t.src.mant << 1 >> 1 > (uint64_t)1 << 62 ? 0x3ffe : 0x3fff);
+            } else {
+                // Powers of ten and two, and their neighbours
+                m68k::fpu::Context c = {m68k::fpu::kToNearest, m68k::fpu::kExtended, 0};
+                const uint32_t n = below(30);
+                t.src = m68k::fpu::fromInteger(1);
+                if (below(2)) {
+                    for (uint32_t i = 0; i < n; i++) t.src = mul(c, t.src, m68k::fpu::fromInteger(10));
+                } else {
+                    setExp(t.src, 0x3fff + (int)n);
+                }
+                if (below(2)) t.src.mant = near(t.src.mant);
+            }
+            return;
+        }
+        if (how < 5) {
+            // Where the functions are interesting
+            setExp(t.src, 0x3fff - 8 + (int)below(23));
+        } else if (how == 5) {
+            // Small ones: the result is next to 0, 1 or the operand
+            setExp(t.src, 0x3fff - 140 + (int)below(141));
+        } else if (how == 6) {
+            // Integers, and multiples of 1/32 with a tiny difference
+            t.src = m68k::fpu::fromInteger((int32_t)below(1 << (1 + below(20))));
+            if (below(2)) t.src.signExp |= 0x8000;
+            if (below(2)) t.src.mant = near(t.src.mant);
+            if (below(2) && t.src.signExp & 0x7fff) setExp(t.src, (t.src.signExp & 0x7fff) - 5);
+        } else {
+            // Around the ends of the range: 2^14 * log(2), and the same for single and double precision
+            static const uint16_t kEnds[] = {16384, 1024, 128, 11356, 710, 89, 4932, 308, 38, 16446, 1074, 149,
+                                             11399, 744, 103, 4950, 323, 45};
+            t.src = m68k::fpu::fromInteger(kEnds[below(18)]);
+            if (below(2)) t.src.signExp |= 0x8000;
+            t.src.mant += shifted(6, 58);
         }
     }
 
@@ -350,6 +526,6 @@ inline uint64_t checksum(uint32_t cases) {
 
 // The value of checksum(kChecksumCases). fpu_oracle_test checks these cases, and then this value.
 const uint32_t kChecksumCases = 20000;
-const uint64_t kChecksum = 0x258074a6b8dc6b82ULL;
+const uint64_t kChecksum = 0x3a7849fa13ba3e7cULL;
 
 } // namespace fpu_cases

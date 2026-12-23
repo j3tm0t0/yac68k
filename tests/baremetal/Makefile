@@ -1,6 +1,7 @@
 # Freestanding build of the core for ARM Cortex-M3 (no libc, no libstdc++), run on QEMU with semihosting.
 # Used by CI (.github/workflows/baremetal.yml).
 #   make -C tests/baremetal run                 # GCC (arm-none-eabi-g++)
+#   make -C tests/baremetal check-without-fpu   # a program without the FPU must not link any of it
 #   make -C tests/baremetal run COMPILER=clang  # Clang (links with arm-none-eabi-g++ for libgcc)
 YAC68K_DIR := ../..
 include $(YAC68K_DIR)/yac68k.mk
@@ -24,6 +25,7 @@ TARGET_FLAGS := -nostdinc++
 FREESTANDING_INCLUDE := $(shell $(CXX) -print-file-name=include)
 endif
 LD := $(CROSS)g++
+AR := $(CROSS)ar
 
 # -nostdinc keeps the C library's headers out: only the compiler's own freestanding headers (stdint.h, stddef.h)
 # can be included.
@@ -37,10 +39,11 @@ LDFLAGS := $(ARCH) -nostdlib -nostartfiles -T link.ld
 LDLIBS := -lgcc
 
 # The FPU arithmetic is not in YAC68K_SRCS yet
-CORE_SRCS := $(YAC68K_SRCS) $(YAC68K_DIR)/src/fpu_arith.cpp
+CORE_SRCS := $(YAC68K_SRCS) $(YAC68K_DIR)/src/fpu_arith.cpp $(YAC68K_DIR)/src/fpu_functions.cpp
 SRCS := $(CORE_SRCS) main.cpp startup.cpp runtime.cpp setjmp.S
 OBJS := $(addprefix $(BUILD)/,$(addsuffix .o,$(notdir $(SRCS))))
 HDRS := baremetal_setjmp.h semihost.h $(YAC68K_DEPS) $(YAC68K_DIR)/src/fpu_arith.h \
+        $(YAC68K_DIR)/src/fpu_internal.h $(YAC68K_DIR)/src/fpu_tables.inc \
         $(YAC68K_DIR)/src/fpu_constants.inc $(YAC68K_DIR)/src/fpu_powers.inc \
         $(YAC68K_DIR)/tests/fpu_arith_cases.h
 
@@ -66,6 +69,30 @@ run: $(BUILD)/baremetal.elf
 	$(QEMU) -M mps2-an385 -cpu cortex-m3 -nographic -monitor none -serial none \
 		-semihosting-config enable=on,target=native -kernel $<
 
+# The core as a library, as most build systems link it: the linker takes only the objects that the program refers to.
+# The same program is linked without and with the test of the FPU. The map file of the first one must not have any FPU
+# object or symbol; the second one shows that the search would find them.
+$(BUILD)/libyac68k.a: $(addprefix $(BUILD)/,$(addsuffix .o,$(notdir $(CORE_SRCS))))
+	rm -f $@
+	$(AR) rcs $@ $^
+
+$(BUILD)/main_cpu_only.o: main.cpp $(HDRS) | $(BUILD)
+	$(CXX) $(CXXFLAGS) -DWITHOUT_FPU -c -o $@ $<
+
+TEST_OBJS := $(addprefix $(BUILD)/,startup.cpp.o runtime.cpp.o setjmp.S.o)
+$(BUILD)/cpu_only.elf: $(BUILD)/main_cpu_only.o $(TEST_OBJS) $(BUILD)/libyac68k.a link.ld
+	$(LD) $(LDFLAGS) -Wl,-Map=$(@:.elf=.map) -o $@ $(filter-out link.ld,$^) $(LDLIBS)
+$(BUILD)/with_fpu.elf: $(BUILD)/main.cpp.o $(TEST_OBJS) $(BUILD)/libyac68k.a link.ld
+	$(LD) $(LDFLAGS) -Wl,-Map=$(@:.elf=.map) -o $@ $(filter-out link.ld,$^) $(LDLIBS)
+
+# grep must end with status 1 (nothing found), not with an error
+check-without-fpu: $(BUILD)/cpu_only.elf $(BUILD)/with_fpu.elf
+	$(CROSS)size $^
+	grep -qi fpu $(BUILD)/with_fpu.map
+	$(CROSS)nm $(BUILD)/cpu_only.elf > $(BUILD)/cpu_only.nm
+	grep -i fpu $(BUILD)/cpu_only.map $(BUILD)/cpu_only.nm; test $$? -eq 1
+	@echo "no FPU code or data in the program without the FPU"
+
 clean:
 	rm -rf build-*
-.PHONY: run clean core-objs
+.PHONY: run clean core-objs check-without-fpu

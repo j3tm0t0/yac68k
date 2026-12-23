@@ -38,13 +38,19 @@ cd build && ctest
   ([Combinations](#combinations-of-instruction-and-addressing-mode)).
 - `cpu_api_test`: fast pages, `waitingInStop()`, the halted state, spurious and autovectored interrupts,
   bus error frames, `run()` across a bus error, `loadState()` checks.
-- `fpu_arith_test`: the arithmetic of a future MC68881/MC68882 (`src/fpu_arith.cpp`, internal, see
+- `fpu_arith_test`: the arithmetic of a future MC68881/MC68882 (`src/fpu_*.cpp`, internal, see
   [fpu.md](fpu.md)): cases from its User's Manual, and a checksum over 20,000 generated cases.
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
-  (LGPL), which nothing else uses. The x87 part needs a real x86-64 processor: an emulated x87 may round wrongly.
+  (LGPL), which nothing else uses. Many operands are next to the hard places: table entries and the midpoints between
+  them, multiples of pi/4, 1 for the logarithms, the ends of the range, denormalized numbers. Every result must be equal
+  to MPFR's. If a transcendental function ever differs because the exact value is too close to a rounding boundary (see
+  [fpu.md](fpu.md#transcendental-functions)), that operand is recorded as a known case with its reason; the comparison
+  is not loosened. There is none so far. The x87 part needs a real x86-64 processor: an emulated x87 may round wrongly.
+- `fpu_accuracy_test`: measures the error of the transcendental functions before the final rounding, also against MPFR and
+  with the same option.
 - `tests/fpu_decimal_proof.py` (not a ctest test; Python 3, runs in CI): proves that the conversions from and to packed
-  decimal round correctly for every operand.
+  decimal round correctly for every operand. `tests/fpu_reduction_proof.py` does the same for the reduction of angles.
 - `hello`, `board`, `fastpages_savestate`: the examples.
 - `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per instruction)
   and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles]` runs

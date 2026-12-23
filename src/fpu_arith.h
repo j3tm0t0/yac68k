@@ -81,6 +81,27 @@ Extended sqrt(Context& c, Extended src);
 Extended singleMul(Context& c, Extended dst, Extended src);
 Extended singleDiv(Context& c, Extended dst, Extended src);
 
+// Transcendental functions (fpu_functions.cpp)
+Extended etox(Context& c, Extended src);
+Extended etoxm1(Context& c, Extended src); // e^x - 1
+Extended twotox(Context& c, Extended src);
+Extended tentox(Context& c, Extended src);
+Extended sinh(Context& c, Extended src);
+Extended cosh(Context& c, Extended src);
+Extended tanh(Context& c, Extended src);
+Extended logn(Context& c, Extended src);
+Extended lognp1(Context& c, Extended src); // ln(x + 1)
+Extended log2(Context& c, Extended src);
+Extended log10(Context& c, Extended src);
+Extended atanh(Context& c, Extended src);
+Extended atan(Context& c, Extended src);
+Extended asin(Context& c, Extended src);
+Extended acos(Context& c, Extended src);
+Extended sin(Context& c, Extended src);
+Extended cos(Context& c, Extended src);
+Extended tan(Context& c, Extended src);
+void sincos(Context& c, Extended src, Extended& sine, Extended& cosine);
+
 // The condition codes for the result of an operation
 uint8_t conditionCodes(Extended result);
 
