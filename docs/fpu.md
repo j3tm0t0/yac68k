@@ -47,7 +47,7 @@ Stack use on a Cortex-M3, measured by `tests/baremetal` with generated operands:
 1070 bytes for the transcendental functions, depending on the compiler (GCC and Clang with `-O2`, GCC with `-Os`). This
 is a measurement, not a proven limit. The test fails above 2048 bytes.
 
-A program that does not use the FPU does not pay for it: when the core is linked as a library, no code or table of the
+A program that does not use the FPU does not pay for it: when the core is linked as a static library, no code or table of the
 FPU gets into the program. CI checks this with the map file (`make -C tests/baremetal check-without-fpu`).
 
 ## Transcendental functions
