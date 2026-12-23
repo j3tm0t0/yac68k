@@ -8,6 +8,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "detail/nodiscard.h"
+
 #ifdef YAC68K_SETJMP_HEADER
 // Without a libc: name a header that declares jmp_buf, setjmp and longjmp (e.g. -DYAC68K_SETJMP_HEADER='"my_setjmp.h"')
 #include YAC68K_SETJMP_HEADER
@@ -529,20 +531,6 @@ inline ExtDetail* CpuCore::extDetail(int block) const {
     return YAC68K_LAUNDER(reinterpret_cast<ExtDetail*>(extMem_ + EXT_HEADER_SIZE + (size_t)block * sizeof(ExtDetail)));
 }
 } // namespace detail
-
-// For functions whose result says whether they did anything (setModel(), setControlRegisters(), loadState()): a
-// warning when it is ignored.
-// [[nodiscard]] from C++17 (MSVC: with /std:c++17 or later), warn_unused_result with GCC and Clang before that.
-// GCC's warn_unused_result is not silenced by a cast to void. Define YAC68K_NODISCARD to override.
-#ifndef YAC68K_NODISCARD
-#if __cplusplus >= 201703L || (defined(_MSVC_LANG) && _MSVC_LANG >= 201703L)
-#define YAC68K_NODISCARD [[nodiscard]]
-#elif defined(__GNUC__) || defined(__clang__)
-#define YAC68K_NODISCARD __attribute__((warn_unused_result))
-#else
-#define YAC68K_NODISCARD
-#endif
-#endif
 
 namespace detail {
 // The constructor of Cpu passes this, with the sizes that the program sees. The library defines the constructor only
