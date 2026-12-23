@@ -854,8 +854,14 @@ public:
         value = (a & 0x1f) == 0 && nextResponse < nResponses ? responses[nextResponse++] : 0;
         return true;
     }
-    bool cpuSpaceWrite(uint32_t a, int, uint32_t) override {
+    int commands = 0;      // writes of the command register ($0A, UM30 10-4)
+    uint32_t lastCommand = 0;
+    bool cpuSpaceWrite(uint32_t a, int, uint32_t v) override {
         calls++;
+        if (mine(a) && (a & 0x1f) == 0x0a) {
+            commands++;
+            lastCommand = v;
+        }
         return mine(a);
     }
 };
@@ -883,6 +889,7 @@ void testCpId0Dialog() {
         bus.responses[1] = 0x0802; // done (null, PF)
         bus.nResponses = 2;
         bus.nextResponse = 0;
+        bus.commands = 0;
         Registers r;
         memset(&r, 0, sizeof r);
         r.ssp = SSP;
@@ -900,6 +907,8 @@ void testCpId0Dialog() {
         cpu.setRegisters(r);
         cpu.setIPL(0);
         cpu.step(); // waits
+        check(name, "command writes (the command $1234 once)", (unsigned long long)bus.commands, 1);
+        check(name, "the command written", bus.lastCommand, 0x1234);
         if (variant == 2) {
             static CpuState st;
             cpu.saveState(st);
@@ -919,19 +928,23 @@ void testCpId0Dialog() {
         check(name, "format $9", bus.get(f + 6, 2), 0x9000 | 27 * 4);
         check(name, "operation word in the frame", bus.get(f + 0x0e, 2), 0xf200);
         if (variant == 1) bus.put(f + 0x0e, 2, 0xf000);
+        bus.calls = 0;
         cpu.step(); // RTE
         cpu.getRegisters(r);
         if (variant == 0) {
-            // Back in the dialog: the response is read again, in the RTE or in the next step (not compared)
+            // Back in the dialog: the response is read again (UM30 10.4: the dialog goes on, the command is not
+            // written again), in the RTE or in the next step (not compared)
             for (int i = 0; i < 2 && r.pc == CODE; i++) {
                 cpu.step();
                 cpu.getRegisters(r);
             }
             check(name, "responses read", (unsigned long long)bus.nextResponse, 2);
+            check(name, "command writes (not written again after RTE)", (unsigned long long)bus.commands, 1);
             check(name, "PC (the instruction done)", r.pc, CODE + 4);
             check(name, "SSP", r.ssp, SSP);
         } else {
             check(name, "PC (the format error)", r.pc, handler(14));
+            check(name, "CPU space calls in the RTE (issue #16, 1)", (unsigned long long)bus.calls, 0);
             check(name, "format error: vector offset", bus.get(r.ssp + 6, 2), 14 * 4);
         }
     }
@@ -960,6 +973,7 @@ void testModelChangeInDialog() {
         bus.responses[1] = 0x0802; // done
         bus.nResponses = 2;
         bus.nextResponse = 0;
+        bus.commands = 0;
         Registers r;
         memset(&r, 0, sizeof r);
         r.ssp = SSP;
@@ -979,14 +993,18 @@ void testModelChangeInDialog() {
         static CpuState st;
         cpu.saveState(st);
         if (!check(name, "copState on the 68020 (waiting)", st.copState, 1)) continue;
+        check(name, "command writes on the 68020", (unsigned long long)bus.commands, 1);
+        bus.calls = 0;
         if (!expect(name, "setModel() refused", cpu.setModel(Model::M68030))) continue;
+        if (!id) check(name, "CPU space calls in setModel() (issue #16, 1)", (unsigned long long)bus.calls, 0);
         bus.calls = 0;
         cpu.saveState(st);
         if (id) {
-            // Run again from its start: the command again, then "done"
+            // Run again from its start (README, coprocessor interface): the command written again, then "done"
             cpu.step();
             cpu.getRegisters(r);
-            expect(name, "no access to coprocessor 1 after the change", bus.calls > 0);
+            check(name, "command writes (written again after the change)", (unsigned long long)bus.commands, 2);
+            check(name, "the command written again", bus.lastCommand, 0x1234);
             check(name, "PC (done)", r.pc, CODE + 4);
         } else {
             check(name, "copState (given up)", st.copState, 0);
