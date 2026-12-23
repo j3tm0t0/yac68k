@@ -143,6 +143,99 @@ void Mc68881::write16(uint32_t address, uint16_t value) {
     }
 }
 
+namespace {
+
+// A19-A16: CPU space type 2. A15-A13: the coprocessor. The other bits are 0 in the cycles of coprocessor instructions.
+bool selects(uint32_t address, int id) { return (uint32_t)id < 8 && (address >> 13 & 0x7f) == (0x10 | (uint32_t)id); }
+
+// On a 32-bit bus the chip answers as a 32-bit port with A4 set, else as a 16-bit port on D31-D16 (UM Table 9-3)
+int portBytes(uint32_t address) { return address & 0x10 ? 4 : 2; }
+
+// What a 68020 puts on D31-D0 in a write cycle, by the bytes that are left (1 to 4) and A1-A0 (MC68020 User's Manual,
+// Table 5-5). 3 is the last byte of the operand, OP3 there. The chip takes the whole register, also the bytes that are
+// not addressed.
+const uint8_t kWriteBus[4][4][4] = {
+    {{3, 3, 3, 3}, {3, 3, 3, 3}, {3, 3, 3, 3}, {3, 3, 3, 3}},
+    {{2, 3, 2, 3}, {2, 2, 3, 2}, {2, 3, 2, 3}, {2, 2, 3, 2}},
+    {{1, 2, 3, 0}, {1, 1, 2, 3}, {1, 2, 1, 2}, {1, 1, 2, 1}},
+    {{0, 1, 2, 3}, {0, 0, 1, 2}, {0, 1, 0, 1}, {0, 0, 1, 0}},
+};
+
+} // namespace
+
+bool Mc68881::cpuSpaceRead(uint32_t address, int size, uint32_t& value, int id) {
+    if (size < 1 || size > 4) return false;
+    uint32_t result = 0;
+    while (size > 0) { // the bus cycles
+        if (!selects(address, id)) return false;
+        const int port = portBytes(address), offset = (int)(address & (uint32_t)(port - 1));
+        const int bytes = size < port - offset ? size : port - offset;
+        const uint32_t bus = port == 4 ? read32(address) : (uint32_t)read16(address) << 16;
+        for (int i = 0; i < bytes; i++) result = result << 8 | (bus >> (24 - 8 * (offset + i)) & 0xff);
+        address += (uint32_t)bytes;
+        size -= bytes;
+    }
+    value = result;
+    return true;
+}
+
+bool Mc68881::cpuSpaceWrite(uint32_t address, int size, uint32_t value, int id) {
+    if (size < 1 || size > 4) return false;
+    while (size > 0) {
+        if (!selects(address, id)) return false;
+        const int port = portBytes(address), offset = (int)(address & (uint32_t)(port - 1));
+        const int bytes = size < port - offset ? size : port - offset;
+        uint32_t bus = 0;
+        for (int i = 0; i < 4; i++) bus = bus << 8 | (value >> 8 * (3 - kWriteBus[size - 1][address & 3][i]) & 0xff);
+        if (port == 4) {
+            write32(address, bus);
+        } else {
+            write16(address, (uint16_t)(bus >> 16));
+        }
+        address += (uint32_t)bytes;
+        size -= bytes;
+    }
+    return true;
+}
+
+// Whether the operand register transfers more than its upper half now
+bool Mc68881::usesLowerHalf() const {
+    if (phase_ == kTransferIn || phase_ == kTransferOut) return command().length > 2;
+    return phase_ == kRegister || phase_ == kSaveFrame || phase_ == kRestoreFrame;
+}
+
+// One access to a register at $10 to $1F on a 32-bit bus
+uint32_t Mc68881::read32(uint32_t address) {
+    switch (address & 0x1e) {
+    case 0x10:
+    case 0x12: {
+        const bool lower = usesLowerHalf();
+        const uint32_t upper = readOperand(false);
+        return upper << 16 | (lower ? readOperand(true) : 0xffff);
+    }
+    case 0x14: return (uint32_t)readSelect() << 16 | 0xffff;
+    default: return 0xffffffff;
+    }
+}
+
+void Mc68881::write32(uint32_t address, uint32_t value) {
+    switch (address & 0x1e) {
+    case 0x10:
+    case 0x12: {
+        const bool lower = usesLowerHalf();
+        writeOperand(false, (uint16_t)(value >> 16));
+        if (lower) writeOperand(true, (uint16_t)value);
+        break;
+    }
+    case 0x18:
+    case 0x1a:
+        write16(0x18, (uint16_t)(value >> 16));
+        write16(0x1a, (uint16_t)value);
+        break;
+    default: write16(address, (uint16_t)(value >> 16)); break;
+    }
+}
+
 // The command in progress. The address of the instruction comes through its own register, at any time or never
 // (UM 7-7), so Fpu must not take one.
 Command Mc68881::command() const {
