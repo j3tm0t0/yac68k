@@ -1052,7 +1052,9 @@ class FailMem : public Mem {
 public:
     m68k::Cpu* cpu = nullptr;
     int failAt = -1;
+    int wait = 0; // added to each access
     void check(uint32_t a, bool write, int fc) {
+        if (wait) cpu->addCycles(wait);
         if (count != failAt) return;
         failAt = -1; // once: the faulted access is not logged, so the count stays
         cpu->busError(a, write, fc);
@@ -2047,6 +2049,77 @@ void testLoopable() {
     }
 }
 
+// The clocks of a pass in loop mode (MOVE.W (A0)+,(A1)+: 14, Table 9-3) with waits on top, across a wrap of the cycle
+// counter, and an interrupt after the looped instruction for MOVE.W (A0)+,-(A1) and after RTE ran it again; not when
+// the DBcc is the first instruction of a handler
+void testLoopClocks() {
+    static FailMem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.cpu = &cpu;
+    for (int c = 0; c < 3; c++) {
+        startLoop(cpu, mem, 0xfffc);
+        for (int i = 0; i < 4; i++) cpu.step(); // two passes: in loop mode
+        if (c == 2) cpu.setCycles(~0ull - 5);
+        mem.wait = c == 1 ? 2 : 0;
+        const uint64_t at = cpu.cycles();
+        cpu.step();
+        cpu.step();
+        CHECK_EQ(cpu.cycles() - at, c == 1 ? 18u : 14u);
+        mem.wait = 0;
+    }
+    for (int c = 0; c < 2; c++) {
+        startLoop(cpu, mem, 0xfffc, c == 0 ? 0x3318 : 0x32d8);
+        if (c == 1) { // a bus error on the read of the MOVE; the handler masks the interrupt until its RTE
+            mem.w16(Mem::handler(2), 0x46fc);
+            mem.w16(Mem::handler(2) + 2, 0x2700);
+            mem.w16(Mem::handler(2) + 4, 0x4e73);
+            mem.clearLog();
+            mem.failAt = 0;
+            cpu.step();
+            cpu.step(); // MOVE #$2700,SR
+            cpu.setIPL(3);
+        }
+        cpu.step(); // the MOVE (c == 1: RTE and the MOVE again)
+        cpu.setIPL(3);
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(27));
+        CHECK_EQ(mem.r32(regs(cpu).ssp + 2), CODE);
+        CHECK_EQ(regs(cpu).d[6], 4u);
+        cpu.setIPL(0);
+    }
+    startLoop(cpu, mem, 0xfffc);
+    mem.w16(Mem::handler(2), 0x51ce);
+    mem.w16(Mem::handler(2) + 2, 0xfffc);
+    mem.clearLog();
+    mem.failAt = 0;
+    cpu.step(); // the bus error of the MOVE
+    cpu.setIPL(3);
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(27));
+    CHECK_EQ(mem.r32(regs(cpu).ssp + 2), Mem::handler(2));
+    CHECK_EQ(regs(cpu).d[6], 5u);
+    cpu.setIPL(0);
+}
+
+// setModel() ends the loop: the state of the other model is valid, and back on the 68010 the loop reads its words again
+void testLoopSetModel() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    for (m68k::Model other : {m68k::Model::M68000, m68k::Model::M68020}) {
+        startLoop(cpu, mem, 0xfffc);
+        for (int i = 0; i < 5; i++) cpu.step(); // in loop mode, after the MOVE
+        if (!cpu.setModel(other)) continue; // a build without the 68020
+        m68k::CpuState st;
+        cpu.saveState(st);
+        CHECK_EQ(st.loopActive || st.loopArmed || st.loopOp != 0 || st.loopStart != 0, false);
+        CHECK_EQ(cpu.loadState(st), true);
+        CHECK_EQ(cpu.setModel(m68k::Model::M68010), true);
+        mem.clearLog();
+        cpu.step(); // DBcc: reads the MOVE again
+        CHECK_EQ(mem.readAt(CODE), true);
+    }
+}
+
 // A frame of a fault in loop mode: RTE takes the loop state only for a loopable instruction, or the DBcc after one
 // (its looped instruction at +56); an armed loop only for the instruction itself
 void testLoopFrame() {
@@ -2110,6 +2183,8 @@ int main() {
     testRteSecondFault();
     testLoopState();
     testLoopable();
+    testLoopClocks();
+    testLoopSetModel();
     testLoopFrame();
     printf(failures ? "FAILED (%d failures)\n" : "PASSED (%d failures)\n", failures);
     return failures ? 1 : 0;

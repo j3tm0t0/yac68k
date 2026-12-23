@@ -167,10 +167,17 @@ public:
     static bool loopable(uint16_t op);
     static int loopClocks(uint16_t op, int end); // end: 0 the loop goes on, 1 terminated by cc true, 2 count expired
     void endLoop() { loopActive_ = loopArmed_ = loopEnding_ = false; }
-    // The rest of the pass's clocks (none after an RTE that took longer)
+    // An exception ends the loop, and the first instruction of its handler follows no loopable one (attend(): curOp_
+    // is the instruction that ended last; the 68010's frames take the opcode from instrOp_)
+    void exceptionEndsLoop() {
+        endLoop();
+        curOp_ = 0;
+    }
+    // The rest of the pass's clocks (none after an RTE that took longer). Waits added with addCycles() have moved
+    // loopStart_ on. A difference, so that the cycle counter may wrap
     void loopIdle(int end) {
-        const uint64_t at = loopStart_ + (uint64_t)loopClocks(loopOp_, end);
-        if (at > cycles_) idle((int)(at - cycles_));
+        const int64_t left = (int64_t)(loopStart_ + (uint64_t)loopClocks(loopOp_, end) - cycles_);
+        if (left > 0) idle((int)left);
     }
     void opDbccLoop(uint16_t op);
     void dbccBack(uint16_t op, uint32_t target);

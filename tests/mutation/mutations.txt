@@ -500,3 +500,31 @@
 [68010 loop mode: RTE takes a frame armed for another instruction]
 - (loopMarks == 2 && looped != w[2]));
 + false);
+
+[68010 loop mode: waits taken out of the pass's clocks]
+- core()->loopStart_ += n;
+@ m68010_test
+
+[68010 loop mode: setModel() keeps the loop]
+- c->loopArmed_ = c->loopActive_ = c->loopEnding_ = false;
+- c->loopOp_ = 0;
+@ m68010_test
+
+[68010 loop mode: a handler that starts with the DBcc runs it before an interrupt]
+- endLoop();
+- curOp_ = 0;
++ endLoop();
+@ m68010_test
+
+[68010 loop mode: after RTE ran the looped instruction again, an interrupt comes before the DBcc]
+- curOp_ = op;
+- handlers_[index_[op]](this, op);
+- rerunDepth_--;
++ handlers_[index_[op]](this, op);
++ rerunDepth_--;
+@ m68010_test
+
+[68010 loop mode: MOVE to -(An) loses the looped instruction for an interrupt]
+- if (MODEL != 1) curOp_ = ird_;
++ curOp_ = ird_;
+@ m68010_test

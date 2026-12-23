@@ -53,6 +53,10 @@ template <int MODEL> void switchCore(unsigned char* storage, Model model) {
 // active stack stays the active one
 void clearMissing(detail::CpuCore* c) {
     if (c->model_ == Model::M68000) c->vbr_ = c->sfc_ = c->dfc_ = 0;
+    if (c->model_ != Model::M68010) { // the loop mode of the 68010
+        c->loopArmed_ = c->loopActive_ = c->loopEnding_ = false;
+        c->loopOp_ = 0;
+    }
     if (!c->hasMaster()) {
         c->t0flag_ = c->mflag_ = false;
         c->otherSsp_ = c->cacr_ = c->caar_ = 0;

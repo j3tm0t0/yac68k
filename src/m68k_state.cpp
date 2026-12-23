@@ -152,8 +152,8 @@ void CpuCore::saveState(CpuState& s) const {
     s.caar = caar_;
     s.loopArmed = loopArmed_;
     s.loopActive = loopActive_;
-    s.loopOp = loopOp_;
-    s.loopStart = loopStart_;
+    s.loopOp = loopArmed_ || loopActive_ ? loopOp_ : 0;
+    s.loopStart = loopActive_ ? loopStart_ : 0;
 }
 
 bool CpuCore::validState(const CpuState& s) {
