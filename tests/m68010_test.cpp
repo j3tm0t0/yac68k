@@ -1160,6 +1160,15 @@ void testFrame8() {
     CHECK_EQ(mem.r16(F8 + 8), 1u);
     CHECK_EQ(mem.r16(F8 + 16), 0x5678);
     CHECK_EQ(mem.r32(F8 + 10), DATA + 3);
+    // MOVES.W A1,(A0) to an odd address: from an address register
+    start010(cpu, mem, 0x2700, {0x0e50, 0x9800});
+    r = regs(cpu);
+    r.a[0] = DATA + 1;
+    r.a[1] = 0xabcd1234;
+    cpu.setRegisters(r);
+    setControl(cpu, 0, 1, 1);
+    cpu.step();
+    CHECK_EQ(mem.r16(F8 + 16), 0x1234);
 }
 
 int main() {
