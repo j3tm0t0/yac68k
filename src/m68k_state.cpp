@@ -15,6 +15,7 @@ CpuCore::CpuCore(Bus* bus) : bus_(bus) {
     sflag_ = true;
     tflag_ = false;
     imask_ = 7;
+    cache_.inst020.clear();
     updateAttention();
 }
 
@@ -56,6 +57,7 @@ void CpuCore::setRegisters(const Registers& r) {
     pc_ = r.pc;
     ird_ = r.prefetch[0];
     irc_ = r.prefetch[1];
+    holdKey_ = 0; // the next fetch comes from the new PC
     halted_ = stopped_ = false;
     updateAttention();
     inGroup0_ = false;
@@ -86,8 +88,8 @@ bool CpuCore::setControlRegisters(const ControlRegisters& r) {
     sfc_ = r.sfc;
     dfc_ = r.dfc;
     if (hasMaster()) {
-        cacr_ = r.cacr & CACR_BITS; // C and CE read 0 (their effect on the cache: M10.9), the other bits do not exist
-        caar_ = r.caar;
+        caar_ = r.caar; // first: CE clears the entry that the new CAAR selects
+        writeCacr(r.cacr);
         uint32_t& selected = sflag_ ? a_[7] : inactiveSp_;
         selected = mflag_ ? r.msp : r.isp;
         otherSsp_ = mflag_ ? r.isp : r.msp;
@@ -262,6 +264,10 @@ void CpuCore::saveState(CpuState& s) const {
     s.otherSsp = otherSsp_;
     s.cacr = cacr_;
     s.caar = caar_;
+    s.holdAddr = holdKey_ & ~HOLD_VALID;
+    s.holdData = holdData_;
+    s.holdValid = (holdKey_ & HOLD_VALID) != 0;
+    s.cacheDisabled = cacheDisabled_;
 }
 
 bool CpuCore::validState(const CpuState& s) {
@@ -273,7 +279,8 @@ bool CpuCore::validState(const CpuState& s) {
     if (s.version == 4) return true; // without the fields below
     bool m68020 = s.model == Model::M68020 || s.model == Model::M68EC020;
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 only
-    if ((s.cacr & ~CACR_BITS) != 0) return false;
+    if (!m68020 && (s.holdValid || s.cacheDisabled || (s.holdAddr | s.holdData) != 0)) return false;
+    if ((s.cacr & ~CACR_BITS) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
     return true;
 }
 
@@ -317,20 +324,55 @@ void CpuCore::assignState(const CpuState& s) {
     otherSsp_ = v5 ? s.otherSsp : 0;
     cacr_ = v5 ? s.cacr : 0;
     caar_ = v5 ? s.caar : 0;
+    holdKey_ = v5 && s.holdValid ? s.holdAddr | HOLD_VALID : 0;
+    holdData_ = v5 ? s.holdData : 0;
+    cacheDisabled_ = v5 && s.cacheDisabled;
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
 }
+
+// ---- the instruction cache of the 68020 (the fetches: src/m68020_cache.inc). Only in builds with the 68020: the
+// other models never reach these functions
+#ifdef YAC68K_WITH_68020
+
+void CpuCore::saveCacheState(CacheState& s) const {
+    s.version = CacheState::VERSION;
+    s.model = model_;
+    for (int i = 0; i < 64; i++) {
+        s.instTag[i] = cache_.inst020.tag[i];
+        s.instData[i] = cache_.inst020.data[i];
+    }
+    s.instValid = cache_.inst020.valid;
+}
+
+bool CpuCore::validCacheState(const CacheState& s) {
+    if (s.version != CacheState::VERSION) return false;
+    for (int i = 0; i < 64; i++)
+        if (s.instTag[i] & 0xfe) return false;
+    return true;
+}
+
+void CpuCore::assignCacheState(const CacheState& s) {
+    for (int i = 0; i < 64; i++) {
+        cache_.inst020.tag[i] = s.instTag[i];
+        cache_.inst020.data[i] = s.instData[i];
+    }
+    cache_.inst020.valid = s.instValid;
+}
+#endif
 
 #if __cplusplus < 201703L
 // Before C++17, odr-used static constexpr members need a definition outside the class
 constexpr int CpuCore::FAST_PAGES;
 constexpr uint32_t CpuCore::NO_FAULT_PC;
 constexpr uint32_t CpuCore::CACR_BITS;
+constexpr uint32_t CpuCore::HOLD_VALID;
 #endif
 
 } // namespace detail
 
 #if __cplusplus < 201703L
 constexpr uint32_t CpuState::VERSION;
+constexpr uint32_t CacheState::VERSION;
 constexpr int Cpu::FAST_PAGES;
 #endif
 
