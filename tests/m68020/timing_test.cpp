@@ -1,0 +1,764 @@
+// The clocks of the MC68020, compared with the tables of its User's Manual (UM), section 8, in timing_tables.h.
+//
+// The manual says that exact times cannot be computed from the tables (8-1, 8-12). yac68k has a formula for them, its own
+// decision (issue #42), and this test has the same one, but its own copy of the tables:
+// - Everything in the cache, nothing left from the instruction before: the cache case. Each data cycle beyond those of the
+//   table costs 3 clocks.
+// - Each long word fetched from the bus adds its share of (worst case - cache case). Rounding is left open: 1 clock.
+// - Wait states add to the bus cycles that have them.
+// - An instruction that ends with a write leaves 1 clock and the waits of the write, which the next one may absorb, but
+//   it is not shorter than its best case, nor than 1 clock.
+//
+// Also tested: the tables themselves, the examples on 8-4 to 8-8, and that Cpu::cycles() never goes back.
+//
+// Where the manual has two rows for the same thing, (d16,An,Xn) and (d16,B) with B = An + Xn, both are accepted.
+//
+// Not tested:
+// - The worst case where the table has less than for the cache case (MOVE #,<ea> and some of MOVE to ([B],I))
+// - What has no row: MOVES, MOVEM and CAS with -(An), the traps of CHK, CHK2 and a division by zero
+// - BKPT, line F, trace, interrupts, CALLM and RTM of type $01, and RTE of other frames than format $0
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "timing_tables.h"
+#include "yac68k/m68k.h"
+
+using namespace m68020;
+
+namespace {
+
+int failures = 0, runs = 0;
+
+bool expect(bool ok, const char* name, const char* what, long got = 0, long want = 0) {
+    if (!ok && ++failures <= 60) printf("  %s: %s: got %ld, want %ld\n", name, what, got, want);
+    return ok;
+}
+
+// ---- Memory. The code and the data are in different lines of the cache (64 long words) ----
+
+const uint32_t VECTORS = 0x0000, CODE = 0x1040, TARGET = 0x1080, HANDLER = 0x10c0, STACK = 0x6000, DATA = 0x7000;
+// All of the data. It is also an address in it, for the memory indirect modes, the word 1 and the long word 0x18000
+const uint32_t FILL = 0x00018000;
+const uint16_t NOP = 0x4e71;
+
+class Bus : public m68k::Bus {
+public:
+    static uint8_t mem[0x20000];
+    m68k::Cpu* cpu = nullptr;
+    int program = 0, data = 0; // bus cycles
+    uint64_t last = 0;         // the clock at the last call
+    bool backwards = false;
+
+    static bool isData(uint32_t a) { return a < CODE || a >= STACK - 0x800; }
+    void put16(uint32_t a, uint32_t v) {
+        mem[a] = (uint8_t)(v >> 8);
+        mem[a + 1] = (uint8_t)v;
+    }
+    void put32(uint32_t a, uint32_t v) {
+        put16(a, v >> 16);
+        put16(a + 2, v & 0xffff);
+    }
+    void clock() {
+        const uint64_t now = cpu->cycles();
+        if (now < last) backwards = true;
+        last = now;
+    }
+    uint32_t in(uint32_t a, int size) {
+        clock();
+        (isData(a) ? data : program)++;
+        uint32_t v = 0;
+        for (int i = 0; i < size; i++) v = v << 8 | mem[(a + (uint32_t)i) % sizeof mem];
+        return v;
+    }
+    void out(uint32_t a, int size, uint32_t v) {
+        clock();
+        data++;
+        for (int i = 0; i < size; i++) mem[(a + (uint32_t)i) % sizeof mem] = (uint8_t)(v >> (8 * (size - 1 - i)));
+    }
+    uint8_t read8(uint32_t a, int) override { return (uint8_t)in(a, 1); }
+    uint16_t read16(uint32_t a, int) override { return (uint16_t)in(a, 2); }
+    uint32_t read32(uint32_t a, int) override { return in(a, 4); }
+    void write8(uint32_t a, uint8_t v, int) override { out(a, 1, v); }
+    void write16(uint32_t a, uint16_t v, int) override { out(a, 2, v); }
+    void write32(uint32_t a, uint32_t v, int) override { out(a, 4, v); }
+    int portWidth(uint32_t, int) override { return 32; }
+};
+uint8_t Bus::mem[0x20000];
+
+Bus bus;
+m68k::Cpu cpu(&bus);
+alignas(void*) unsigned char extension[m68k::Cpu::extensionSize(0)];
+
+// ---- Instructions ----
+
+struct Code {
+    uint16_t w[16];
+    int n = 0;
+    Code& add(uint32_t v) {
+        w[n++] = (uint16_t)v;
+        return *this;
+    }
+    Code& addLong(uint32_t v) { return add(v >> 16).add(v & 0xffff); }
+};
+
+// The index is D7 = 8, or D6 with the PC, which the test sets. variant 0: the base is An, the index is suppressed or
+// comes after the pointer. 1: the base is An + Xn ("Form does not affect timing"). 2: the PC for An
+uint32_t d6 = 0;
+bool pcRelative = false; // at another address, the operand would not be aligned
+bool possible(int form, int variant) {
+    if (!variant) return true;
+    if (variant == 1) return form >= B;
+    return form == D16 || form == D8;
+}
+int addEa(Code& c, int form, int reg, int variant, uint32_t at) { // returns the mode and the register
+    if (variant == 2) {
+        const uint32_t pc = at + 2 * (uint32_t)c.n;
+        if (form == D16) {
+            c.add(DATA + 0x10 - pc);
+            return 072;
+        }
+        d6 = DATA + 0x10 - pc;
+        c.add(0x6800);
+        return 073;
+    }
+    switch (form) {
+    case DN: return reg;
+    case AN: return 010 | reg;
+    case IND: return 020 | reg;
+    case POST: return 030 | reg;
+    case PRE: return 040 | reg;
+    case D16: c.add(0x10); return 050 | reg;
+    case ABSW: c.add(DATA + 0x10); return 070;
+    case ABSL: c.addLong(DATA + 0x20); return 071;
+    case IMMW: c.add(1); return 074;
+    case IMML: c.addLong(0x00010001); return 074;
+    case D8: c.add(0x7804); return 060 | reg;
+    case D16X: c.add(0x7920).add(0x10); return 060 | reg;
+    case B:
+    case D16B:
+    case D32B: {
+        const int size = form - B;
+        c.add((variant ? 0x7900u : 0x0140u) | (uint32_t)(size + 1) << 4);
+        if (size == 1) c.add(0x10);
+        if (size == 2) c.addLong(0x10);
+        return 060 | reg;
+    }
+    }
+    const int bd = (form - MI0) / 3, od = (form - MI0) % 3;
+    c.add(0x7900u | (uint32_t)(bd + 1) << 4 | (variant ? 0u : 4u) | (uint32_t)(od + 1));
+    if (bd == 1) c.add(0x10);
+    if (bd == 2) c.addLong(0x10);
+    if (od == 1) c.add(0x10);
+    if (od == 2) c.addLong(0x10);
+    return 060 | reg;
+}
+
+struct State {
+    m68k::Registers r;
+    uint32_t stack[4]; // on the stack
+    int stackCount;
+    uint32_t vbr;
+};
+
+State usual() {
+    State s;
+    memset(&s, 0, sizeof s);
+    for (int i = 0; i < 8; i++) s.r.d[i] = 1;
+    s.r.d[7] = 8;
+    for (int i = 0; i < 7; i++) s.r.a[i] = DATA + 0x40 * (uint32_t)i;
+    s.r.ssp = STACK;
+    s.r.usp = STACK - 0x400;
+    s.r.sr = 0x2700;
+    return s;
+}
+
+// ---- Measuring ----
+
+struct Result {
+    int clocks, program, data;
+};
+
+enum Before { NOTHING, WRITE }; // the instruction before
+
+// Runs `code` at CODE + 4 + 2 x shift, with a NOP or MOVE.L D0,(A6) before it. With the cache, a first run fills it
+Result measure(const char* name, const Code& code, const State& s, bool cache, int shift, Before before, int waits) {
+    m68k::BusClass cls;
+    cls.waits.read8 = cls.waits.read16 = cls.waits.read32 = (uint8_t)waits;
+    cls.waits.write8 = cls.waits.write16 = cls.waits.write32 = (uint8_t)waits;
+    expect(cpu.setBusClass(0, cls), name, "setBusClass()");
+    Result result = {0, 0, 0};
+    m68k::ControlRegisters control;
+    cpu.getControlRegisters(control);
+    control.vbr = VECTORS;
+    control.cacr = cache ? 9 : 8; // clear, and enable
+    control.sfc = control.dfc = 5;
+    expect(cpu.setControlRegisters(control), name, "setControlRegisters()");
+    for (int pass = cache ? 0 : 1; pass < 2; pass++) {
+        for (uint32_t a = 0; a < sizeof bus.mem; a += 4) bus.put32(a, FILL);
+        for (uint32_t a = CODE; a < HANDLER + 0x40; a += 2) bus.put16(a, NOP);
+        for (uint32_t v = 0; v < 256; v++) bus.put32(VECTORS + 4 * v, HANDLER);
+        uint32_t at = CODE + 2 + 2 * (uint32_t)shift;
+        if (before == WRITE) bus.put16(at, 0x2c80); // MOVE.L D0,(A6)
+        at += 2;
+        for (int i = 0; i < code.n; i++) bus.put16(at + 2 * (uint32_t)i, code.w[i]);
+        m68k::Registers r = s.r;
+        for (int i = 0; i < s.stackCount; i++) bus.put32(r.ssp + 4 * (uint32_t)i, s.stack[i]);
+        r.d[6] = d6 ? d6 : r.d[6];
+        r.pc = CODE;
+        r.prefetch[0] = (uint16_t)(bus.mem[CODE] << 8 | bus.mem[CODE + 1]);
+        r.prefetch[1] = (uint16_t)(bus.mem[CODE + 2] << 8 | bus.mem[CODE + 3]);
+        cpu.setIPL(0);
+        cpu.setRegisters(r);
+        for (int i = 0; i < 2 + shift; i++) cpu.step();
+        bus.program = bus.data = 0;
+        const uint64_t start = cpu.cycles();
+        const int clocks = cpu.step();
+        bus.clock();
+        expect((uint64_t)clocks == cpu.cycles() - start, name, "step() against cycles()", clocks,
+               (long)(cpu.cycles() - start));
+        result = Result{clocks, bus.program, bus.data};
+        if (!pass)
+            for (int i = 0; i < 4; i++) cpu.step();
+    }
+    return result;
+}
+
+Time sum(const Time& a, const Time& b) {
+    return Time{a.clocks + b.clocks, a.reads + b.reads, a.prefetches + b.prefetches, a.writes + b.writes};
+}
+int larger(int a, int b) { return a > b ? a : b; }
+
+enum {
+    COUNTS_OPEN = 1, // the number of data cycles is not that of the table
+};
+
+// Compares one instruction in all situations with a row, or with the better one of two
+void compare(const char* name, const Code& code, const State& s, const Line* lines, int count, int flags = 0) {
+    char what[96];
+    bool ok = false;
+    for (int k = 0; k < count && !ok; k++) {
+        const Line& l = lines[k];
+        const bool report = k == count - 1;
+        int bad = 0;
+        const auto test = [&](bool good, const char* text, long got, long want) {
+            if (good) return;
+            bad++;
+            if (report) expect(false, name, text, got, want);
+        };
+        const int cycles = l.cache.reads + l.cache.writes;
+        // In the cache
+        const Result r = measure(name, code, s, true, 0, NOTHING, 0);
+        runs++;
+        test(r.program == 0, "program cycles from the cache", r.program, 0);
+        if (!(flags & COUNTS_OPEN)) test(r.data == cycles, "data cycles", r.data, cycles);
+        const int extra = 3 * larger(0, r.data - cycles), cached = l.cache.clocks + extra;
+        test(r.clocks == cached, "clocks, cache case", r.clocks, cached);
+        // After a write
+        const Result w = measure(name, code, s, true, 0, WRITE, 0);
+        const int least = larger(1, larger(l.best.clocks, l.cache.clocks - 1)) + extra;
+        test(w.clocks == least, "clocks after a write", w.clocks, least);
+        // With wait states
+        const Result slow = measure(name, code, s, true, 0, NOTHING, 5);
+        test(slow.clocks == cached + 5 * r.data, "clocks with 5 waits", slow.clocks, cached + 5 * r.data);
+        // Without the cache, at an even and at an odd word
+        for (int shift = 0; shift < (pcRelative ? 1 : 2); shift++) {
+            const Result u = measure(name, code, s, false, shift, NOTHING, 0);
+            snprintf(what, sizeof what, "clocks without the cache, %d fetches, word %d", u.program, shift);
+            const int more = l.worst.clocks - l.cache.clocks, p = l.worst.prefetches;
+            if (more < 0 || !p) continue;
+            const int product = more * u.program, floor = product / p, ceiling = (product + p - 1) / p;
+            test(u.clocks >= cached + floor && u.clocks <= cached + ceiling, what, u.clocks, cached + floor);
+        }
+        ok = !bad;
+    }
+}
+
+const Line* find(const char* name) {
+    for (const Line& l : LINES)
+        if (!strcmp(l.name, name)) return &l;
+    expect(false, name, "no such row");
+    return &LINES[0];
+}
+
+const unsigned MEMORY_ALTERABLE = 1u << IND | 1u << POST | 1u << PRE | 1u << D16 | 1u << ABSW | 1u << ABSL |
+                                  ((1u << FORMS) - (1u << D8));
+const unsigned CONTROL = MEMORY_ALTERABLE & ~(1u << POST | 1u << PRE);
+const unsigned MEMORY = MEMORY_ALTERABLE, DATA_W = MEMORY | 1u << DN | 1u << IMMW, DATA_L = MEMORY | 1u << DN | 1u << IMML;
+
+const Line* eaTable(EaTable t, bool longImmediate) {
+    switch (t) {
+    case FETCH_EA: return FETCH;
+    case FETCH_IMM_EA: return longImmediate ? FETCH_IMM_L : FETCH_IMM_W;
+    case CALC_EA: return CALC;
+    case CALC_IMM_EA: return CALC_IMM_W;
+    case JUMP_EA: return JUMP;
+    default: return nullptr;
+    }
+}
+
+enum { PC_RELATIVE = 4, LONG_IMMEDIATE = 8 };
+
+// One row for all modes in `forms`. The words of `between` come before those of the mode
+void testRow(const char* row, uint32_t op, unsigned forms, int flags = 0, const Code& between = Code(), int items = 0,
+             State s = usual()) {
+    const Line line = *find(row);
+    const Line* const table = eaTable(line.ea, flags & LONG_IMMEDIATE);
+    for (int form = 0; form < FORMS; form++) {
+        if (!(forms >> form & 1)) continue;
+        for (int variant = 0; variant < 3; variant++) {
+            if (!possible(form, variant) || (variant == 2 && !(flags & PC_RELATIVE))) continue;
+            Code c;
+            c.add(0);
+            for (int i = 0; i < between.n; i++) c.add(between.w[i]);
+            d6 = 0;
+            c.w[0] = (uint16_t)(op | (uint32_t)addEa(c, form, 0, variant, CODE + 4));
+            pcRelative = variant == 2;
+            Line both[2];
+            int count = 0;
+            const int candidates[] = {form, form == D16B && variant == 1 ? (int)D16X : form == D16X ? (int)D16B : -1};
+            for (int f : candidates) {
+                if (f < 0 || !table || (!table[f].name && f != form)) continue;
+                if (!table[f].name) continue;
+                Line l = line;
+                l.best = sum(line.best, table[f].best);
+                l.cache = sum(line.cache, table[f].cache);
+                l.worst = sum(line.worst, table[f].worst);
+                Time* const times[] = {&l.best, &l.cache, &l.worst};
+                for (Time* t : times) {
+                    t->clocks += line.perItem * items;
+                    t->reads += items; // or writes: the test adds them
+                }
+                both[count++] = l;
+            }
+            if (!count) continue; // no row
+            char name[160];
+            snprintf(name, sizeof name, "%s, %s, variant %d, %04x", row, table[form].name ? table[form].name : "-", variant,
+                     c.w[0]);
+            compare(name, c, s, both, count, flags);
+            d6 = 0;
+            pcRelative = false;
+        }
+    }
+}
+
+// A row without an effective address
+void testPlain(const char* row, const Code& c, int flags = 0, const State& s = usual()) {
+    const Line* const l = find(row);
+    expect(l->ea == NONE, row, "a row without an address");
+    char name[96];
+    snprintf(name, sizeof name, "%s, %04x", row, c.w[0]);
+    compare(name, c, s, l, 1, flags);
+}
+void testPlain(const char* row, uint32_t op, int flags = 0) { testPlain(row, Code().add(op), flags); }
+
+// ---- The tables themselves ----
+
+bool consistent(const Time& b, const Time& c, const Time& w) {
+    return b.clocks <= c.clocks && c.clocks <= w.clocks && b.reads == c.reads && c.reads == w.reads &&
+           b.writes == c.writes && c.writes == w.writes && !b.prefetches && !c.prefetches;
+}
+
+void testTables() {
+    const Line* const tables[] = {FETCH, FETCH_IMM_W, FETCH_IMM_L, CALC, CALC_IMM_W, JUMP};
+    for (const Line* t : tables)
+        for (int f = 0; f < FORMS; f++)
+            expect(!t[f].name || consistent(t[f].best, t[f].cache, t[f].worst), t[f].name ? t[f].name : "-", "table");
+    for (const Line& l : LINES) expect(consistent(l.best, l.cache, l.worst), l.name, "table");
+    // MOVE: each cell is a value of the row and one of the column, but for these misprints
+    struct Misprint {
+        const char* table;
+        int row, column;
+    };
+    static const Misprint misprints[] = {
+        {"best", 9, 9},    {"best", 13, 10},  {"best", 14, 10},  {"best", 15, 10}, {"best", 16, 10}, {"best", 17, 10},
+        {"best", 18, 10},  {"best", 19, 10},  {"best", 20, 10},  {"best", 21, 10}, {"best", 22, 10}, {"best", 19, 21},
+        {"cache", 6, 9},   {"worst", 3, 19},  {"worst", 4, 19},  {"worst", 5, 19}, {"worst", 6, 19}, {"worst", 12, 4},
+    };
+    const struct {
+        const char* name;
+        const Time (*t)[MOVE_DESTINATIONS];
+    } moves[] = {{"best", MOVE_BEST}, {"cache", MOVE_CACHE}, {"worst", MOVE_WORST}};
+    int found = 0;
+    for (const auto& m : moves) {
+        for (int row = 3; row < MOVE_SOURCES; row++) {
+            for (int column = 0; column < MOVE_DESTINATIONS; column++) {
+                // Compared with the row (d8,An,Xn), or (B) for its own cells, and with the column (An)+
+                const int row0 = 11, column0 = 3;
+                const Time &a = m.t[row][column], &b = m.t[row][column0], &c = m.t[row0][column], &d = m.t[row0][column0];
+                const bool good = a.clocks - b.clocks == c.clocks - d.clocks && a.reads - b.reads == c.reads - d.reads &&
+                                  a.writes - b.writes == c.writes - d.writes &&
+                                  a.prefetches - b.prefetches == c.prefetches - d.prefetches;
+                bool known = false;
+                for (const Misprint& p : misprints)
+                    known = known || (!strcmp(p.table, m.name) && p.row == row && p.column == column);
+                if (known && !good) found++;
+                char name[64];
+                snprintf(name, sizeof name, "MOVE, %s, row %d, column %d", m.name, row, column);
+                expect(good == !known, name, "not the sum of its row and its column");
+            }
+        }
+    }
+    expect(found == (int)(sizeof misprints / sizeof misprints[0]), "MOVE", "number of misprints", found);
+}
+
+// ---- The instructions ----
+
+void testMove() {
+    static const int sources[] = {DN, IMMW, IMML, IND, POST, PRE, D16, ABSW, ABSL, D8, D16X, B, D16B, D32B,
+                                  MI0, MI1, MI2, MI3, MI4, MI5, MI6, MI7, MI8};
+    static const int destinations[] = {AN, DN, IND, POST, PRE, D16, ABSW, ABSL, D8, D16X, B, D16B, D32B,
+                                       MI0, MI1, MI2, MI3, MI4, MI5, MI6, MI7, MI8};
+    static const uint32_t sizes[] = {1, 3, 2};
+    for (int size = 0; size < 3; size++) {
+        for (int row = 0; row < MOVE_SOURCES; row++) {
+            for (int column = 0; column < MOVE_DESTINATIONS; column++) {
+                for (int variant = 0; variant < 4; variant++) {
+                    const int from = sources[row], to = destinations[column];
+                    if ((from == IMMW && size == 2) || (from == IMML && size != 2)) continue;
+                    if (size == 0 && to == AN) continue;
+                    // 3: Rn is An
+                    if (variant == 3 ? from != DN || !size : !possible(from, variant)) continue;
+                    // (d16,An,Xn) and (d16,B) with B = An + Xn: two rows fit. Tested with the other instructions
+                    if (from == D16X || to == D16X || (from == D16B && variant == 1)) continue;
+                    Code c;
+                    c.add(0);
+                    d6 = 0;
+                    pcRelative = variant == 2;
+                    const int source = addEa(c, variant == 3 ? (int)AN : from, 0, variant == 3 ? 0 : variant, CODE + 4);
+                    const int destination = addEa(c, to, 1, 0, CODE + 4);
+                    c.w[0] = (uint16_t)(sizes[size] << 12 | (uint32_t)(destination & 7) << 9 |
+                                        (uint32_t)(destination >> 3) << 6 | (uint32_t)source);
+                    char name[96];
+                    snprintf(name, sizeof name, "MOVE %04x, row %d, column %d, variant %d", c.w[0], row, column, variant);
+                    Line l = {name, NONE, 0, MOVE_BEST[row][column], MOVE_CACHE[row][column], MOVE_WORST[row][column]};
+                    if (from == D16) l.cache.reads = l.best.reads; // a misprint: 12(2/0/1) to (d16,An,Xn)
+                    compare(name, c, usual(), &l, 1);
+                    d6 = 0;
+                    pcRelative = false;
+                }
+            }
+        }
+    }
+}
+
+void testSpecialMove() {
+    testPlain("EXG Ry,Rx", 0xc141);
+    testPlain("EXG Ry,Rx", 0xc149);
+    testPlain("EXG Ry,Rx", 0xc189);
+    testPlain("MOVEC Cr,Rn", Code().add(0x4e7a).add(0x1801));
+    testPlain("MOVEC Rn,Cr", Code().add(0x4e7b).add(0x1000)); // SFC
+    testPlain("MOVE PSW,Rn", 0x40c0);
+    testPlain("MOVE PSW,Rn", 0x42c0);
+    testRow("MOVE PSW,Mem", 0x40c0, MEMORY);
+    testRow("MOVE PSW,Mem", 0x42c0, MEMORY);
+    testRow("MOVE EA,CCR", 0x44c0, DATA_W, PC_RELATIVE);
+    State s = usual();
+    for (int i = 0; i < 8; i++) s.r.d[i] = i == 7 ? 8 : 0x2700;
+    testRow("MOVE EA,SR", 0x46c0, 1u << DN, 0, Code(), 0, s);
+    for (int n = 1; n < 6; n++) {
+        const uint32_t list = (1u << n) - 1;
+        testRow("MOVEM EA,RL", 0x4cc0, CONTROL | 1u << POST, PC_RELATIVE, Code().add(list << 1), n);
+        testRow("MOVEM RL,EA", 0x48c0, CONTROL, 0, Code().add(list << 1), n);
+        testRow("MOVEM EA,RL", 0x4c80, 1u << IND, COUNTS_OPEN, Code().add(1u << n), 1); // MOVEM.W
+    }
+    testPlain("MOVEP.W Dn,(d16,An)", Code().add(0x0188).add(0));
+    testPlain("MOVEP.L Dn,(d16,An)", Code().add(0x01c8).add(0));
+    testPlain("MOVEP.W (d16,An),Dn", Code().add(0x0108).add(0));
+    testPlain("MOVEP.L (d16,An),Dn", Code().add(0x0148).add(0));
+    testRow("MOVES EA,Rn", 0x0e80, MEMORY & ~(1u << PRE), 0, Code().add(0x1000));
+    testRow("MOVES Rn,EA", 0x0e80, MEMORY & ~(1u << PRE), 0, Code().add(0x1800));
+    testPlain("MOVE USP", 0x4e61);
+    testPlain("MOVE USP", 0x4e69);
+    testPlain("SWAP Rx,Ry", 0x4841);
+}
+
+void testArithmetic() {
+    static const struct {
+        const char *toDn, *toMemory, *toAn;
+        uint32_t op;
+    } two[] = {{"ADD EA,Dn", "ADD Dn,EA", "ADDA EA,An", 0xd000},
+               {"SUB EA,Dn", "SUB Dn,EA", "SUBA EA,An", 0x9000},
+               {"AND EA,Dn", "AND Dn,EA", nullptr, 0xc000},
+               {"OR EA,Dn", "OR Dn,EA", nullptr, 0x8000},
+               {"CMP EA,Dn", nullptr, "CMPA EA,An", 0xb000}};
+    for (const auto& t : two) {
+        testRow(t.toDn, t.op | 0x200, DATA_W, PC_RELATIVE);
+        testRow(t.toDn, t.op | 0x240, DATA_W, PC_RELATIVE);
+        testRow(t.toDn, t.op | 0x280, DATA_L, PC_RELATIVE);
+        if (t.toMemory)
+            for (uint32_t size = 0; size < 3; size++) testRow(t.toMemory, t.op | 0x300 | size << 6, MEMORY);
+        if (!t.toAn) continue;
+        testRow(t.toDn, t.op | 0x280, 1u << AN);
+        testRow(t.toAn, t.op | 0x2c0, DATA_W | 1u << AN, PC_RELATIVE);
+        testRow(t.toAn, t.op | 0x3c0, DATA_L | 1u << AN, PC_RELATIVE);
+    }
+    testRow("EOR Dn,Dn", 0xb380, 1u << DN);
+    for (uint32_t size = 0; size < 3; size++) testRow("EOR Dn,Mem", 0xb300 | size << 6, MEMORY);
+    for (uint32_t size = 0; size < 3; size++)
+        testRow("CMP2 EA,Rn", 0x00c0 | size << 9, CONTROL, PC_RELATIVE | COUNTS_OPEN, Code().add(0x1000));
+    testRow("MUL.W EA,Dn", 0xc2c0, DATA_W, PC_RELATIVE);
+    testRow("MUL.W EA,Dn", 0xc3c0, DATA_W, PC_RELATIVE);
+    testRow("DIVU.W EA,Dn", 0x82c0, DATA_W, PC_RELATIVE);
+    testRow("DIVS.W EA,Dn", 0x83c0, DATA_W, PC_RELATIVE);
+    static const uint32_t extensions[] = {0x1001, 0x1402}; // 32 and 64 bits
+    for (uint32_t e : extensions) {
+        testRow("MUL.L EA,Dn", 0x4c00, DATA_L, PC_RELATIVE, Code().add(e));
+        testRow("MUL.L EA,Dn", 0x4c00, DATA_L, PC_RELATIVE, Code().add(e | 0x0800));
+        testRow("DIVU.L EA,Dn", 0x4c40, DATA_L, PC_RELATIVE, Code().add(e));
+        testRow("DIVS.L EA,Dn", 0x4c40, DATA_L, PC_RELATIVE, Code().add(e | 0x0800));
+    }
+}
+
+void testImmediate() {
+    testPlain("MOVEQ #,Dn", 0x7201);
+    testPlain("ADDQ #,Rn", 0x5281);
+    testPlain("ADDQ #,Rn", 0x5289);
+    testPlain("SUBQ #,Rn", 0x5381);
+    testPlain("SUBQ #,Rn", 0x5389);
+    for (uint32_t size = 0; size < 3; size++) {
+        testRow("ADDQ #,Mem", 0x5200 | size << 6, MEMORY);
+        testRow("SUBQ #,Mem", 0x5300 | size << 6, MEMORY);
+        static const struct {
+            const char *dn, *memory;
+            uint32_t op;
+        } rows[] = {{"ORI #,Dn", "ORI #,Mem", 0x0000},   {"ANDI #,Dn", "ANDI #,Mem", 0x0200},
+                    {"SUBI #,Dn", "SUBI #,Mem", 0x0400}, {"ADDI #,Dn", "ADDI #,Mem", 0x0600},
+                    {"EORI #,Dn", "EORI #,Mem", 0x0a00}, {"CMPI #,EA", "CMPI #,EA", 0x0c00}};
+        const int flags = size == 2 ? LONG_IMMEDIATE : 0;
+        const Code immediate = size == 2 ? Code().addLong(1) : Code().add(1);
+        for (const auto& r : rows) {
+            testRow(r.dn, r.op | size << 6, 1u << DN, flags, immediate);
+            testRow(r.memory, r.op | size << 6, MEMORY, flags, immediate);
+        }
+    }
+}
+
+void testDecimalAndSingle() {
+    static const struct {
+        const char *dn, *memory;
+        uint32_t op;
+    } pairs[] = {{"ABCD Dn,Dn", "ABCD -(An),-(An)", 0xc100}, {"SBCD Dn,Dn", "SBCD -(An),-(An)", 0x8100},
+                 {"ADDX Dn,Dn", "ADDX -(An),-(An)", 0xd180}, {"SUBX Dn,Dn", "SUBX -(An),-(An)", 0x9180}};
+    for (const auto& p : pairs) {
+        testPlain(p.dn, p.op | 0x0201);
+        testPlain(p.memory, p.op | 0x0208);
+    }
+    testPlain("CMPM (An)+,(An)+", 0xb388);
+    testPlain("PACK Dn,Dn,#", Code().add(0x8340).add(0));
+    testPlain("PACK -(An),-(An),#", Code().add(0x8348).add(0), COUNTS_OPEN);
+    testPlain("UNPK Dn,Dn,#", Code().add(0x8380).add(0));
+    testPlain("UNPK -(An),-(An),#", Code().add(0x8388).add(0), COUNTS_OPEN);
+    static const struct {
+        const char *dn, *memory;
+        uint32_t op;
+    } single[] = {{"CLR Dn", "CLR Mem", 0x4200}, {"NEG Dn", "NEG Mem", 0x4400}, {"NEGX Dn", "NEGX Mem", 0x4000},
+                  {"NOT Dn", "NOT Mem", 0x4600}};
+    for (const auto& i : single) {
+        for (uint32_t size = 0; size < 3; size++) {
+            testPlain(i.dn, i.op | size << 6 | 1);
+            testRow(i.memory, i.op | size << 6, MEMORY);
+        }
+    }
+    testPlain("EXT Dn", 0x4881);
+    testPlain("EXT Dn", 0x48c1);
+    testPlain("EXT Dn", 0x49c1);
+    testPlain("NBCD Dn", 0x4801);
+    testPlain("Scc Dn", 0x50c1);
+    testPlain("Scc Dn", 0x51c1);
+    testRow("Scc Mem", 0x50c0, MEMORY);
+    testRow("Scc Mem", 0x51c0, MEMORY);
+    testPlain("TAS Dn", 0x4ac1);
+    testRow("TAS Mem", 0x4ac0, MEMORY);
+    for (uint32_t size = 0; size < 3; size++)
+        testRow("TST EA", 0x4a00 | size << 6, (size == 2 ? DATA_L : DATA_W) | (size ? 1u << AN : 0), PC_RELATIVE);
+}
+
+void testShifts() {
+    static const char* const dn[] = {"ASR Dn", "ASL Dn", nullptr, nullptr, "ROXR Dn", "ROXL Dn", "ROR Dn", "ROL Dn"};
+    static const char* const memory[] = {"ASR Mem by 1", "ASL Mem by 1", "LSR Mem by 1",  "LSL Mem by 1",
+                                         "ROXd Mem by 1", "ROXd Mem by 1", "ROR Mem by 1", "ROL Mem by 1"};
+    for (uint32_t kind = 0; kind < 4; kind++) {
+        for (uint32_t left = 0; left < 2; left++) {
+            const uint32_t k = 2 * kind + left;
+            testRow(memory[k], 0xe0c0 | kind << 9 | left << 8, MEMORY);
+            for (uint32_t size = 0; size < 3; size++) {
+                for (uint32_t dynamic = 0; dynamic < 2; dynamic++) {
+                    const char* row = dn[k];
+                    if (kind == 1 && left) row = dynamic ? "LSL Dn (Dynamic)" : "LSL Dn (Static)";
+                    if (kind == 1 && !left) row = dynamic ? "LSR Dn (Dynamic)" : "LSR Dn (Static)";
+                    // The number of bits does not matter (8-34): by 1 and 8 (D7)
+                    static const uint32_t counts[] = {1, 0};
+                    for (uint32_t n : counts)
+                        testPlain(row, 0xe001 | (dynamic && !n ? 7u : n) << 9 | left << 8 | size << 6 | dynamic << 5 |
+                                           kind << 3);
+                }
+            }
+        }
+    }
+}
+
+void testBits() {
+    static const char* const names[] = {"BTST", "BCHG", "BCLR", "BSET"};
+    for (uint32_t k = 0; k < 4; k++) {
+        char row[4][24];
+        static const char* const ends[] = {" #,Dn", " Dn,Dn", " #,Mem", " Dn,Mem"};
+        for (int i = 0; i < 4; i++) snprintf(row[i], sizeof row[i], "%s%s", names[k], ends[i]);
+        const uint32_t type = k << 6;
+        testPlain(row[0], Code().add(0x0801 | type).add(1));
+        testPlain(row[1], 0x0301 | type);
+        testRow(row[2], 0x0800 | type, MEMORY, 0, Code().add(1));
+        testRow(row[3], 0x0300 | type, MEMORY, k ? 0 : PC_RELATIVE);
+    }
+}
+
+void testBitFields() {
+    static const char* const names[] = {"BFTST", "BFEXTU", "BFCHG", "BFEXTS", "BFCLR", "BFFFO", "BFSET", "BFINS"};
+    for (uint32_t k = 0; k < 8; k++) {
+        char row[3][32];
+        static const char* const ends[] = {" Dn", " Mem (< 5 Bytes)", " Mem (5 Bytes)"};
+        for (int i = 0; i < 3; i++) snprintf(row[i], sizeof row[i], "%s%s", names[k], ends[i]);
+        const uint32_t op = 0xe8c0 | k << 8;
+        testPlain(row[0], Code().add(op | 1).add(0x1085)); // {2:5}
+        static const uint32_t fields[] = {0x1085, 0x1000, 0x1108}; // {2:5}, {0:32}, {4:8}
+        for (uint32_t f : fields) testRow(row[1], op, CONTROL, 0, Code().add(f));
+        testRow(row[2], op, CONTROL, 0, Code().add(0x1100)); // {4:32}
+    }
+}
+
+void testBranches() {
+    const uint32_t there = TARGET - (CODE + 6);
+    static const uint32_t taken[] = {0x6000, 0x6600}, notTaken = 0x6700; // Z is clear
+    for (uint32_t op : taken) {
+        testPlain("Bcc (Taken)", Code().add(op | there));
+        testPlain("Bcc (Taken)", Code().add(op).add(there));
+        testPlain("Bcc (Taken)", Code().add(op | 0xff).addLong(there));
+    }
+    testPlain("Bcc.B (Not Taken)", Code().add(notTaken | there));
+    testPlain("Bcc.W (Not Taken)", Code().add(notTaken).add(there));
+    testPlain("Bcc.L (Not Taken)", Code().add(notTaken | 0xff).addLong(there));
+    testPlain("DBcc (cc = False, Count Not Expired)", Code().add(0x51c9).add(there));
+    State s = usual();
+    s.r.d[1] = 0;
+    testPlain("DBcc (cc = False, Count Expired)", Code().add(0x51c9).add(there), 0, s);
+    testPlain("DBcc (cc = True)", Code().add(0x50c9).add(there));
+}
+
+State withStack(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    State s = usual();
+    s.r.ssp -= 0x40;
+    s.stack[0] = a;
+    s.stack[1] = b;
+    s.stack[2] = c;
+    s.stack[3] = d;
+    s.stackCount = 4;
+    return s;
+}
+
+void testControl() {
+    static const struct {
+        const char* row;
+        uint32_t op, value;
+    } sr[] = {{"ANDI to SR", 0x027c, 0xffff}, {"EORI to SR", 0x0a7c, 0}, {"ORI to SR", 0x007c, 0},
+              {"ANDI to CCR", 0x023c, 0xff},  {"EORI to CCR", 0x0a3c, 0}, {"ORI to CCR", 0x003c, 0}};
+    for (const auto& i : sr) testPlain(i.row, Code().add(i.op).add(i.value));
+    const uint32_t there = TARGET - (CODE + 6);
+    testPlain("BSR", Code().add(0x6100 | there));
+    testPlain("BSR", Code().add(0x6100).add(there));
+    testPlain("BSR", Code().add(0x61ff).addLong(there));
+    State s = usual();
+    s.r.d[1] = FILL;
+    s.r.d[2] = 1;
+    testRow("CAS (Successful Compare)", 0x0ec0, MEMORY & ~(1u << PRE), 0, Code().add(0x0081), 0, s);
+    testRow("CAS (Unsuccessful Compare)", 0x0ec0, MEMORY & ~(1u << PRE), 0, Code().add(0x0082), 0, s);
+    testPlain("CAS2 (Successful Compare)", Code().add(0x0efc).add(0x8081).add(0x90c1), 0, s);
+    testPlain("CAS2 (Unsuccessful Compare)", Code().add(0x0efc).add(0x8082).add(0x90c2), 0, s);
+    testRow("CHK", 0x4380, DATA_W & ~(1u << PRE), PC_RELATIVE); // -(An): a bound of $8000, a trap
+    testRow("CHK", 0x4300, DATA_L, PC_RELATIVE);
+    for (uint32_t size = 0; size < 3; size++) {
+        s.r.d[1] = size == 2 ? FILL : size;
+        testRow("CHK2 EA,Rn", 0x00c0 | size << 9, CONTROL, PC_RELATIVE | COUNTS_OPEN, Code().add(0x1800), 0, s);
+    }
+    // FILL is also a descriptor and a frame of type $00
+    testRow("CALLM (Type 0)", 0x06c0, CONTROL, PC_RELATIVE | COUNTS_OPEN, Code().add(0));
+    testPlain("RTM (Type 0)", 0x06c1, COUNTS_OPEN);
+    testRow("JMP", 0x4ec0, CONTROL);
+    testRow("JSR", 0x4e80, CONTROL);
+    testRow("LEA", 0x43c0, CONTROL, PC_RELATIVE);
+    testRow("PEA", 0x4840, CONTROL, PC_RELATIVE);
+    testPlain("LINK.W", Code().add(0x4e51).add(0xfff0));
+    testPlain("LINK.L", Code().add(0x4809).addLong(0xfffffff0));
+    testPlain("NOP", NOP);
+    testPlain("RTD", Code().add(0x4e74).add(8), 0, withStack(TARGET, 0, 0, 0));
+    testPlain("RTS", Code().add(0x4e75), 0, withStack(TARGET, 0, 0, 0));
+    // The stack is aligned (8-9), so that the PC of RTR and RTE is not: one cycle more
+    testPlain("RTR", Code().add(0x4e77), COUNTS_OPEN, withStack(TARGET >> 16, TARGET << 16, 0, 0));
+    testPlain("RTE (Normal)", Code().add(0x4e73), COUNTS_OPEN,
+              withStack(0x2700u << 16 | TARGET >> 16, TARGET << 16, 0, 0));
+    testPlain("UNLK", 0x4e59);
+}
+
+void testExceptions() {
+    testPlain("TRAP #n", 0x4e41, COUNTS_OPEN);
+    testPlain("Illegal Instruction", 0x4afc, COUNTS_OPEN);
+    testPlain("A-Line Trap", 0xa000, COUNTS_OPEN);
+    State user = usual();
+    user.r.sr = 0;
+    testPlain("Privilege Violation", Code().add(0x4e70), COUNTS_OPEN, user);
+    testPlain("TRAPcc (Trap)", 0x50fc, COUNTS_OPEN);
+    testPlain("TRAPcc (No Trap)", 0x51fc);
+    testPlain("TRAPcc.W (Trap)", Code().add(0x50fa).add(0), COUNTS_OPEN);
+    testPlain("TRAPcc.W (No Trap)", Code().add(0x51fa).add(0));
+    testPlain("TRAPcc.L (Trap)", Code().add(0x50fb).addLong(0), COUNTS_OPEN);
+    testPlain("TRAPcc.L (No Trap)", Code().add(0x51fb).addLong(0));
+    State overflow = usual();
+    overflow.r.sr |= 2;
+    testPlain("TRAPV (Trap)", Code().add(0x4e76), COUNTS_OPEN, overflow);
+    testPlain("TRAPV (No Trap)", 0x4e76);
+    testPlain("RESET Instruction", 0x4e70);
+    testPlain("STOP", Code().add(0x4e72).add(0x2700));
+}
+
+// ---- The examples on 8-4 to 8-8 ----
+
+void testExamples() {
+    static const struct {
+        bool cache;
+        int shift, waits, total;
+    } examples[] = {{false, 1, 0, 16}, {false, 0, 0, 16}, {true, 0, 0, 12}, {true, 0, 1, 13}};
+    for (const auto& e : examples) {
+        Code c;
+        c.add(0x22c4).add(0xda84).add(0x2511).add(0xdc85); // MOVE.L D4,(A1)+, ADD.L D4,D5, MOVE.L (A1),-(A2), ADD.L D5,D6
+        const char* const name = e.cache ? "example 3 or 4" : "example 1 or 2";
+        int total = measure(name, c, usual(), e.cache, e.shift, NOTHING, e.waits).clocks;
+        for (int i = 0; i < 3; i++) total += cpu.step();
+        expect(total >= e.total - 1 && total <= e.total + 1, name, "total clocks", total, e.total);
+        runs++;
+    }
+}
+
+} // namespace
+
+int main() {
+    bus.cpu = &cpu;
+    if (!cpu.setModel(m68k::Model::M68020) || !cpu.setExtension(extension, sizeof extension)) {
+        printf("FAIL: no MC68020 in this build\n");
+        return 1;
+    }
+    testTables();
+    testMove();
+    testSpecialMove();
+    testArithmetic();
+    testImmediate();
+    testDecimalAndSingle();
+    testShifts();
+    testBits();
+    testBitFields();
+    testBranches();
+    testControl();
+    testExceptions();
+    testExamples();
+    expect(!bus.backwards, "all", "cycles() went back between two calls of the Bus");
+    printf("%s: m68020 timing_test (%d instructions, %d failures)\n", failures ? "FAIL" : "PASS", runs, failures);
+    return failures ? 1 : 0;
+}

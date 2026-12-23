@@ -66,6 +66,9 @@ cd build && ctest
   read and written (BFINS may leave out the read of a byte that it replaces completely)
 - `m68020_module_test` (with `YAC68K_WITH_68020`): CALLM and RTM, compared with the same model: every option, type,
   register, number of arguments and access status, the module frame, and the accesses to the access level hardware
+- `m68020_timing_test` (with `YAC68K_WITH_68020`): the clocks of the instructions against a copy of the tables in the User's
+  Manual: in the cache, without it, after a write and with wait states; the worked examples; and that `Cpu::cycles()`
+  never goes back
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7

@@ -191,6 +191,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68020_module_test tests/m68020/module_test.cpp)
     target_link_libraries(yac68k_m68020_module_test PRIVATE yac68k::yac68k)
     add_test(NAME m68020_module_test COMMAND yac68k_m68020_module_test)
+    # Its clocks, against the tables of the User's Manual
+    add_executable(yac68k_m68020_timing_test tests/m68020/timing_test.cpp)
+    target_link_libraries(yac68k_m68020_timing_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68020_timing_test COMMAND yac68k_m68020_timing_test)
   endif()
   if(YAC68K_WITH_68020)
     # The extension block of the MC68020: bus classes, wait states, fast pages above 16 MB
