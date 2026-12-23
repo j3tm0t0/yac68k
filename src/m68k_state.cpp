@@ -108,6 +108,119 @@ void CpuCore::clearFastPages() {
             fastWrite_[s][i] = nullptr;
         }
     }
+    if (extMem_) {
+        for (int b = 0; b < ext()->used; b++) {
+            ExtDetail* d = extDetail(b);
+            for (int s = 0; s < 2; s++) {
+                for (int i = 0; i < 256; i++) {
+                    d->fastRead[s][i] = nullptr;
+                    d->fastWrite[s][i] = nullptr;
+                }
+            }
+        }
+    }
+}
+
+// ---- the extension block (68020): bus classes and fast pages above 16 MB
+
+bool CpuCore::setExtension(void* memory, size_t size) {
+    if (!memory) {
+        if (size != 0) return false;
+        extMem_ = nullptr;
+        return true;
+    }
+    if ((uintptr_t)memory % alignof(ExtDetail) != 0 || size < EXT_HEADER_SIZE) return false;
+    ExtHeader* e = new (memory) ExtHeader; // default-initialized: the loops below give the values
+    for (int c = 0; c < ExtHeader::CLASSES; c++) {
+        e->classWidth[c] = 0;
+        for (int w = 0; w < 6; w++) e->classWaits[c][w] = 0;
+    }
+    for (int i = 0; i < 256; i++) e->lowClass[i] = e->area[i] = 0;
+    size_t blocks = (size - EXT_HEADER_SIZE) / sizeof(ExtDetail);
+    e->blocks = (uint8_t)(blocks > (size_t)EXT_MAX_BLOCKS ? EXT_MAX_BLOCKS : blocks);
+    e->used = 0;
+    extMem_ = static_cast<unsigned char*>(memory);
+    return true;
+}
+
+bool CpuCore::setBusClass(int n, const BusClass& c) {
+    if (!extMem_ || n < 0 || n >= ExtHeader::CLASSES) return false;
+    if (c.portWidth != 0 && c.portWidth != 8 && c.portWidth != 16 && c.portWidth != 32) return false;
+    ext()->classWidth[n] = c.portWidth;
+    const WaitStates& w = c.waits;
+    uint8_t* d = ext()->classWaits[n];
+    d[0] = w.read8;
+    d[1] = w.read16;
+    d[2] = w.read32;
+    d[3] = w.write8;
+    d[4] = w.write16;
+    d[5] = w.write32;
+    return true;
+}
+
+// The detail block of a 16 MB area above the first (area 1 to 255); a new one has the area's class on every page and
+// no fast pages. nullptr if none is left
+ExtDetail* CpuCore::takeDetail(int area) {
+    uint8_t a = ext()->area[area];
+    if (a & ExtHeader::AREA_DETAIL) return extDetail(a & 0x7f);
+    if (ext()->used >= ext()->blocks) return nullptr;
+    int b = ext()->used++;
+    ExtDetail* d = new (extMem_ + EXT_HEADER_SIZE + (size_t)b * sizeof(ExtDetail)) ExtDetail;
+    for (int i = 0; i < 256; i++) {
+        d->pageClass[i] = a;
+        for (int s = 0; s < 2; s++) {
+            d->fastRead[s][i] = nullptr;
+            d->fastWrite[s][i] = nullptr;
+        }
+    }
+    ext()->area[area] = (uint8_t)(ExtHeader::AREA_DETAIL | b);
+    return d;
+}
+
+bool CpuCore::setPageClass(uint32_t firstPage, uint32_t count, int n) {
+    if (!extMem_ || n < 0 || n >= ExtHeader::CLASSES || firstPage > 0xffff || count > 0x10000 - firstPage) return false;
+    if (count == 0) return true;
+    uint32_t last = firstPage + count - 1;
+    // First count the detail blocks that are needed, so that nothing changes if there are not enough
+    int needed = 0;
+    for (uint32_t area = firstPage >> 8 ? firstPage >> 8 : 1; area <= last >> 8; area++) {
+        uint8_t a = ext()->area[area];
+        bool whole = firstPage <= area << 8 && last >= (area << 8) + 255;
+        if (!(a & ExtHeader::AREA_DETAIL) && !whole && a != n) needed++;
+    }
+    if (needed > ext()->blocks - ext()->used) return false;
+    for (uint32_t page = firstPage; page <= last;) {
+        uint32_t area = page >> 8, end = (area << 8) + 255 < last ? (area << 8) + 255 : last;
+        if (area == 0) {
+            for (; page <= end; page++) ext()->lowClass[page] = (uint8_t)n;
+            continue;
+        }
+        uint8_t a = ext()->area[area];
+        bool whole = page == area << 8 && end == (area << 8) + 255;
+        if (!(a & ExtHeader::AREA_DETAIL) && (whole || a == n)) {
+            if (whole) ext()->area[area] = (uint8_t)n;
+            page = end + 1;
+            continue;
+        }
+        ExtDetail* d = takeDetail((int)area); // counted above: not nullptr
+        for (; page <= end; page++) d->pageClass[page & 255] = (uint8_t)n;
+    }
+    return true;
+}
+
+bool CpuCore::setFastPage32(bool supervisor, uint32_t page, const uint8_t* read, uint8_t* write) {
+    if (page < (uint32_t)FAST_PAGES) {
+        setFastPage(supervisor, (int)page, read, write);
+        return true;
+    }
+    if (page > 0xffff || !extMem_) return false;
+    // Unmapping a page of an area without a detail block changes nothing: no block is taken for it
+    if (!read && !write && !(ext()->area[page >> 8] & ExtHeader::AREA_DETAIL)) return true;
+    ExtDetail* d = takeDetail((int)(page >> 8));
+    if (!d) return false;
+    d->fastRead[supervisor ? 1 : 0][page & 255] = read;
+    d->fastWrite[supervisor ? 1 : 0][page & 255] = write;
+    return true;
 }
 
 void CpuCore::saveState(CpuState& s) const {
