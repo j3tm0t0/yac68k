@@ -529,7 +529,7 @@ void testRunAndBusError() {
         const uint64_t start = cpu.cycles();
         const int64_t used = cpu.run(1);
         CHECK_EQ(used >= 1, true);
-        CHECK_EQ(cpu.cycles() - start, (uint64_t)used);
+        CHECK_EQ(cpu.cycles() - start == (uint64_t)used, true);
         cpu.getRegisters(r);
         CHECK_EQ(r.pc, CODE + 2); // one NOP, which is no change of flow and so not traced
         bus.bad = 0x9000;
@@ -632,7 +632,7 @@ void testMovec() {
                     m.bus.put16(CODE + 2, 0x3000 | code); // D3
                     ControlRegisters c;
                     c.vbr = 0;
-                    c.sfc = 3;
+                    c.sfc = 2; // not the low bits of the value that is written
                     c.dfc = 4;
                     c.cacr = 1;
                     c.caar = 0x5a5a5a5a;
