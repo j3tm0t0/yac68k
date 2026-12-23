@@ -1,6 +1,7 @@
 // Records which opcodes were executed (linked into the tests only in the coverage build, YAC68K_COVERAGE).
-// Without changing the core or the tests, it replaces every entry of the opcode table (Core<0>::handlers_, through detail::Table68000) with a
-// recording function. At exit it writes <pid>.ops into the directory in the environment variable YAC68K_OPCODE_DIR:
+// Without changing the core or the tests, it replaces every entry of the opcode table (Core<0>::handlers_, through
+// detail::Table68000) with a recording function. At exit it writes <pid>.ops into the directory in the environment
+// variable YAC68K_OPCODE_DIR:
 // 65,536 characters,
 //   0: not executed
 //   1: started, but not completed because of a bus error, an address error or a privilege violation
