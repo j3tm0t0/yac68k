@@ -417,7 +417,7 @@ void Cpu::reset() {
     faultPcSet_ = false; // drop the value jump() set (the saved state must not depend on the PC before the reset)
 }
 
-// Execute one instruction (or one exception processing). The caller has done the setjmp
+// Execute one instruction (or one round of exception processing). The caller has done the setjmp
 inline void Cpu::execOne() {
     if (halted_) {
         cycles_ += 4;
@@ -474,8 +474,8 @@ int64_t Cpu::run(int64_t cycles) {
     return (int64_t)(cycles_ - start);
 }
 
-// The instruction loop of run(). Kept apart from the setjmp: in the same function, this and others cannot stay in
-// registers and are read from memory each time
+// The instruction loop of run(). Kept apart from the setjmp: in the same function, `this` and other values cannot stay
+// in registers and are read from memory each time
 YAC68K_NOINLINE void Cpu::runUntil(uint64_t end) {
     while (cycles_ < end) execOne();
 }
@@ -503,7 +503,7 @@ template <int S> uint32_t Cpu::ea(int mode, int reg, int pdIdle, int idxIdle) {
         return a_[reg];
     case 3: {
         uint32_t a = a_[reg];
-        // Long (An)+ advances after the reads. If odd, the read below gives an address error with An unchanged
+        // Long (An)+ advances after the reads. If odd, the read that follows gives an address error with An unchanged
         if (S == 4 && (a & 1)) return a;
         a_[reg] += (S == 1 && reg == 7) ? 2 : S;
         return a;
@@ -683,7 +683,8 @@ template <int S> uint32_t Cpu::logic(uint32_t v) {
 // The core of ABCD / SBCD / NBCD. s is the source, d the destination.
 // The rules come from each instruction's page of the PRM (X = C, Z cleared if the result is nonzero, N and V undefined)
 // and from 68000 test data for register direct. They match the register-direct cases of SingleStepTests/m68000.
-// The undefined N is bit 7 of the result; V is set by the direction in which the decimal correction changed bit 7.
+// The undefined N is bit 7 of the result; V is determined by the direction in which the decimal correction changed
+// bit 7.
 uint8_t Cpu::abcd(uint8_t s, uint8_t d) {
     unsigned x = flagX_;
     unsigned sum = s + d + x;                    // binary sum

@@ -183,7 +183,7 @@ template <int S> void Cpu::opAddq(uint16_t op) {
     if (mode == 1) {
         a_[reg] = a_[reg] + q;
         prefetch();
-        idle(4); // .w and .l both take 8 cycles (as WinUAE)
+        idle(4); // .w and .l both take 8 cycles (as in WinUAE)
         return;
     }
     if (mode == 0) {
@@ -207,7 +207,7 @@ template <int S> void Cpu::opSubq(uint16_t op) {
     if (mode == 1) {
         a_[reg] = a_[reg] - q;
         prefetch();
-        idle(4); // .w and .l both take 8 cycles (as WinUAE)
+        idle(4); // .w and .l both take 8 cycles (as in WinUAE)
         return;
     }
     if (mode == 0) {
@@ -228,12 +228,12 @@ template <int S> void Cpu::opSubq(uint16_t op) {
 
 // Address error on a MOVE.L write. The flags are only partly set (matched with SingleStepTests/m68000):
 // - Register or immediate source: (An) and (An)+ leave the flags unchanged. (d16, An) and (d8, An, Xn) set N and Z from
-//   the high word and leave V and C. The other modes set them as usual
+//   the high word and leave V and C unchanged. The other modes set them as usual
 // - Memory source: (An) and (An)+ (and an absolute long write done before the extension words are refilled) set N and Z
 //   from the last word read, the other modes from the first word read (the high word), and clear V and C
 void Cpu::moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int sreg, int dmode, bool absLongMem) {
     if (!isRegOrImm(smode, sreg)) {
-        bool last = absLongMem || dmode == 2 || dmode == 3; // high word, then low word
+        bool last = absLongMem || dmode == 2 || dmode == 3; // reads the high word first, then the low word
         setNZ<2>(last ? v & 0xffff : v >> 16);
         flagV_ = flagC_ = 0;
     } else if (dmode == 5 || dmode == 6) {
@@ -550,7 +550,7 @@ template <int S> void Cpu::opMovemToReg(uint16_t op) {
 template <int S> void Cpu::opMovep(uint16_t op) {
     int dx = REG9, ay = REG;
     uint32_t addr = a_[ay] + sext16(readExt());
-    if (!(op & 0x80)) { // memory to registers
+    if (!(op & 0x80)) { // memory to register
         uint32_t v = 0;
         for (int i = 0; i < S; i++) v = (v << 8) | read<1>(addr + 2 * i);
         setD<S>(dx, v);
@@ -700,7 +700,7 @@ void Cpu::opTrapv(uint16_t) {
 void Cpu::opLink(uint16_t op) {
     int an = REG;
     uint32_t disp = sext16(readExt());
-    // LINK A7 pushes A7 before the decrement (as SingleStepTests/m68000; README, Tests)
+    // LINK A7 pushes the value A7 had before the decrement (as SingleStepTests/m68000; README, Tests)
     uint32_t v = a_[an];
     push32(v);
     a_[an] = a_[7];
@@ -920,9 +920,9 @@ static int divuCycles(uint32_t dividend, uint16_t divisor) {
     return cycles;
 }
 
-// DIVS: divide the absolute values. If the high word of |dividend| >= |divisor|, an early end: 16 for a dividend >= 0,
+// DIVS: divide the absolute values. If the high word of |dividend| >= |divisor|, it ends early: 16 for a dividend >= 0,
 // 18 for a negative one. Otherwise (also when the quotient overflows) 150, minus 2 for each 1 in bits 15..1 of
-// |quotient|, plus by sign:
+// |quotient|, plus a sign term:
 // +6 for a negative dividend, +2 for a negative divisor, +4 if both (fitted over the 4 sign cases).
 // The case "high word of |dividend| < |divisor| but it overflows" is counted with this formula too (as
 // SingleStepTests/m68000).
@@ -942,7 +942,7 @@ template <bool SIGNED> void Cpu::opDiv(uint16_t op) {
     int dn = REG9;
     uint32_t d = d_[dn];
     if (s == 0) {
-        // Undefined flags on division by zero (the same values as WinUAE):
+        // Undefined flags on division by zero (the same values as in WinUAE):
         // DIVU: N = high word < 0, Z = high word == 0, V = C = 0. DIVS: Z = 1, N = V = C = 0
         flagV_ = flagC_ = 0;
         if (SIGNED) {
@@ -959,7 +959,7 @@ template <bool SIGNED> void Cpu::opDiv(uint16_t op) {
         uint32_t q = d / s, rem = d % s;
         idle(divuCycles(d, (uint16_t)s) - 4);
         if (q > 0xffff) {
-            // overflow: V = 1, N = 1, Z = 0, C = 0 (as WinUAE)
+            // overflow: V = 1, N = 1, Z = 0, C = 0 (as in WinUAE)
             flagV_ = flagN_ = 1;
             flagZ_ = flagC_ = 0;
         } else {
