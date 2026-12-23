@@ -299,15 +299,19 @@
 @ m68020/registers_test
 
 [68020: fast pages repeat above 16 MB, read]
-- if (MODEL >= 2 && addr >= 0x1000000) return nullptr;
-- return fastRead_[(fc >> 2) & 1][addr >> 16];
-+ return fastRead_[(fc >> 2) & 1][addr >> 16 & 0xff];
+- if (page < (uint32_t)FAST_PAGES) {
+- p = write ? fastWrite_[s][page] : const_cast<uint8_t*>(fastRead_[s][page]);
++ if (page < (uint32_t)FAST_PAGES || !write) {
++ page &= 0xff;
++ p = write ? fastWrite_[s][page] : const_cast<uint8_t*>(fastRead_[s][page]);
 @ m68020/registers_test
 
 [68020: fast pages repeat above 16 MB, write]
-- if (MODEL >= 2 && addr >= 0x1000000) return nullptr;
-- return fastWrite_[(fc >> 2) & 1][addr >> 16];
-+ return fastWrite_[(fc >> 2) & 1][addr >> 16 & 0xff];
+- if (page < (uint32_t)FAST_PAGES) {
+- p = write ? fastWrite_[s][page] : const_cast<uint8_t*>(fastRead_[s][page]);
++ if (page < (uint32_t)FAST_PAGES || write) {
++ page &= 0xff;
++ p = write ? fastWrite_[s][page] : const_cast<uint8_t*>(fastRead_[s][page]);
 @ m68020/registers_test
 
 [68020: TAS reads with 24 address bits]
