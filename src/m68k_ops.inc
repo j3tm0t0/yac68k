@@ -28,7 +28,8 @@ template <int MODEL> template <int S, int OP> void Core<MODEL>::opArithEaDn(uint
     case OP_CMP: cmp<S>(s, d); break;
     }
     prefetch();
-    if (S == 4) idle(OP == OP_CMP ? 2 : (isRegOrImm(mode, reg) ? 4 : 2));
+    // 68000: 8 cycles for a long word from a register or immediate (Table 8-4); 68010: 6 in every mode (Table 9-6)
+    if (S == 4) idle(OP == OP_CMP || MODEL >= 1 ? 2 : (isRegOrImm(mode, reg) ? 4 : 2));
     if (OP != OP_CMP) setD<S>(dn, r);
 }
 
@@ -38,7 +39,7 @@ template <int MODEL> template <int S, int OP> void Core<MODEL>::opArithDnEa(uint
     if (mode == 0) { // EOR Dn,Dn
         uint32_t r = logic<S>(d_[reg] ^ s);
         prefetch();
-        if (S == 4) idle(4);
+        if (S == 4) idle(MODEL >= 1 ? 2 : 4); // 68010: Table 9-6
         setD<S>(reg, r);
         return;
     }
@@ -61,7 +62,7 @@ template <int MODEL> template <int S, bool SUB> void Core<MODEL>::opAddxSubx(uin
     if (!(op & 8)) {
         uint32_t r = SUB ? sub<S>(d_[ry], d_[rx], flagX_, true) : add<S>(d_[ry], d_[rx], flagX_, true);
         prefetch();
-        if (S == 4) idle(4);
+        if (S == 4) idle(MODEL >= 1 ? 2 : 4); // 68010: Table 9-17
         setD<S>(rx, r);
         return;
     }
@@ -97,7 +98,7 @@ template <int MODEL> template <int S, bool SUB> void Core<MODEL>::opAdda(uint16_
     if (S == 2) s = sext16(s);
     a_[an] = SUB ? a_[an] - s : a_[an] + s;
     prefetch();
-    idle(S == 2 ? 4 : (isRegOrImm(mode, reg) ? 4 : 2));
+    idle(S == 2 ? 4 : (isRegOrImm(mode, reg) && MODEL == 0 ? 4 : 2)); // 68010: a long word 6 in every mode (9-6)
 }
 
 template <int MODEL> template <int S> void Core<MODEL>::opCmpa(uint16_t op) {
@@ -148,7 +149,7 @@ template <int MODEL> template <int S, int OP> void Core<MODEL>::opImm(uint16_t o
     }
     prefetch();
     if (mode == 0) {
-        if (S == 4) idle(OP == IMM_CMPI ? 2 : 4);
+        if (S == 4) idle((OP == IMM_CMPI ? 2 : 4) - (MODEL >= 1 ? 2 : 0)); // 68010: 2 fewer (Table 9-8)
         if (OP != IMM_CMPI) setD<S>(reg, r);
     } else if (OP != IMM_CMPI) {
         writeBack<S>(addr, r);
@@ -185,7 +186,9 @@ template <int MODEL> template <int S> void Core<MODEL>::opAddq(uint16_t op) {
     if (mode == 1) {
         a_[reg] = a_[reg] + q;
         prefetch();
-        idle(4); // .w and .l both take 8 cycles, as in SingleStepTests/m68000 (the manual gives 4 for .w)
+        // 68000: .w and .l both take 8 cycles, as in SingleStepTests/m68000 (the manual gives 4 for .w). 68010: 4 for
+        // .w (Table 9-8)
+        idle(S == 2 && MODEL >= 1 ? 0 : 4);
         return;
     }
     if (mode == 0) {
@@ -209,7 +212,8 @@ template <int MODEL> template <int S> void Core<MODEL>::opSubq(uint16_t op) {
     if (mode == 1) {
         a_[reg] = a_[reg] - q;
         prefetch();
-        idle(4); // .w and .l both take 8 cycles, as in the manual and SingleStepTests/m68000
+        // 68000: .w and .l both take 8 cycles, as in the manual and SingleStepTests/m68000. 68010: 4 for .w (Table 9-8)
+        idle(S == 2 && MODEL >= 1 ? 0 : 4);
         return;
     }
     if (mode == 0) {
@@ -293,6 +297,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMove(uint16_t op) {
         // unchanged
         setNZ<S>(v);
         flagV_ = flagC_ = 0;
+        if (MODEL >= 1 && smode <= 1) idle(2); // 68010: MOVE.L Rn,-(An) is 14(1/2) (Table 9-4)
         prefetch();
         if (a_[dreg] & 1) moveLongWriteFault(a_[dreg] - 2, v, smode, sreg, dmode, false);
         a_[dreg] -= 4;
@@ -1076,7 +1081,10 @@ template <int MODEL> template <bool SIGNED> void Core<MODEL>::opMul(uint16_t op)
     d_[dn] = r;
     logic<4>(r);
     prefetch();
-    idle(34 + 2 * n);
+    // 68010: UM Table 9-6 gives only maximums, 42 and 40 on two lines under MULS/MULU, and no rule for the data. Here
+    // they are the time for any operand (a choice): MULS 42, MULU 40
+    if (MODEL >= 1) idle(SIGNED ? 38 : 36);
+    else idle(34 + 2 * n);
 }
 
 // Execution cycles of DIVU.W / DIVS.W (including the opcode fetch, not the EA time).
@@ -1147,7 +1155,8 @@ template <int MODEL> template <bool SIGNED> void Core<MODEL>::opDiv(uint16_t op)
     }
     if (!SIGNED) {
         uint32_t q = d / s, rem = d % s;
-        idle(divuCycles(d, (uint16_t)s) - 4);
+        // 68010: DIVU 108 (UM Table 9-6, not marked as a maximum), here also on overflow (a choice)
+        idle((MODEL >= 1 ? 108 : divuCycles(d, (uint16_t)s)) - 4);
         if (q > 0xffff) {
             // overflow: V = 1, N = 1, Z = 0, C = 0 (N and Z are undefined in the manual; as SingleStepTests/m68000)
             flagV_ = flagN_ = 1;
@@ -1161,7 +1170,8 @@ template <int MODEL> template <bool SIGNED> void Core<MODEL>::opDiv(uint16_t op)
     } else {
         int32_t dividend = (int32_t)d;
         int32_t divisor = (int16_t)s;
-        idle(divsCycles(dividend, (int16_t)divisor) - 4);
+        // 68010: DIVS 122 (UM Table 9-6, not marked as a maximum), here also on overflow (a choice)
+        idle((MODEL >= 1 ? 122 : divsCycles(dividend, (int16_t)divisor)) - 4);
         int64_t q = (int64_t)dividend / divisor;
         int64_t rem = (int64_t)dividend % divisor;
         if (q < -32768 || q > 32767) {
