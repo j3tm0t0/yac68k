@@ -946,7 +946,8 @@ void fill(uint32_t frame[Fpu040::kLongestFrame]) { // to see what is written
     for (int i = 0; i < Fpu040::kLongestFrame; i++) frame[i] = 0xa5a5a5a5;
 }
 
-// saveFrame() against the model. Undefined fields of a packed source are not compared
+// saveFrame() against the model. For a packed source, the undefined parts of ETEMP and FPTEMP are not compared. STAG is
+// undefined too (UM 9.8), but it is compared with 0 (choice)
 bool compareFrame(const Fpu040& fpu, const State& s, uint32_t frame[Fpu040::kLongestFrame]) {
     fill(frame);
     const int length = fpu.saveFrame(frame);
@@ -978,12 +979,17 @@ void changeTask(Fpu040& fpu, const State& s) {
     uint32_t frame[Fpu040::kLongestFrame], other[Fpu040::kLongestFrame] = {0};
     if (!compareFrame(fpu, s, frame)) return;
     fpu.frameSaved();
-    // The other program ends with a pending exception and signs of its own in every field
+    // The other program has a pending exception, and then a BUSY frame with bits set in every long word
     fpu.restoreFrame(other);
     set(fpu, 0, kX0);
     set(fpu, 1, Extended{0x7fff, 0x8000000000000001ULL});
     writeControl(fpu, 0xff00, 0x0f00ff00, 0x77777777);
     run(fpu, 0x0022 | 1 << 10 | 1 << 7);
+    CHECK_EQ(fpu.pendingException(), 54);
+    uint32_t busy[Fpu040::kLongestFrame];
+    fill(busy);
+    busy[0] = 0x41600000;
+    fpu.restoreFrame(busy);
     fpu.restoreFrame(other);
     for (int i = 0; i < 8; i++) set(fpu, i, s.fp[i]);
     if (s.frameKind() != kFrameNull) {
