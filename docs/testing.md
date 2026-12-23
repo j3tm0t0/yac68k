@@ -70,6 +70,11 @@ cd build && ctest
 - `m68020_bitfield_test` (with `YAC68K_WITH_68020`): the bit field instructions, compared with the same model: every
   offset and width in a data register and in memory, offsets of all 32 bits, and that only the bytes of the field are
   read and written (BFINS may leave out the read of a byte that it replaces completely)
+- `m68030_mmu_model_test` (in every build; `tests/m68030/`): the reference model of the MC68030's MMU
+  (`mmu_model.h`) checked against the example trees, flowcharts and access counts of the User's Manual, and against
+  40,000 random trees with a bus error at each access. The model was written from the manual, has no code of the library,
+  and does not test it: the tests of the 68030 will compare the core with it. Its `Options` list what the manual leaves
+  open.
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7
