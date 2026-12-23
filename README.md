@@ -335,8 +335,8 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
 - SR has T1 (bit 15), T0 (14), S (13) and M (12). `Registers::ssp` is the supervisor stack pointer that M selects:
   the ISP if M = 0, the MSP if M = 1. A write to SR that changes S or M switches A7 between USP, ISP and MSP.
 - MOVEC also reaches CACR ($002), CAAR ($802), MSP ($803) and ISP ($804).
-- `ControlRegisters` has CACR (bits E and F are kept), CAAR, MSP and ISP. On the 68020 every field of
-  `ControlRegisters` is a register, so read, change and write them:
+- `ControlRegisters` has CACR (bits E and F are kept; C and CE act as with MOVEC), CAAR, MSP and ISP. On the 68020
+  every field of `ControlRegisters` is a register, so read, change and write them:
 
   ```cpp
   m68k::ControlRegisters c;
@@ -379,6 +379,36 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
 - BKPT #n reads the breakpoint acknowledge cycle with `cpuSpaceRead(n << 2, 2, value)`. If it returns true, the low
   word of `value` is executed in place of BKPT; if it returns false or calls `Cpu::busError()`, BKPT is an illegal
   instruction exception, as on the 68010.
+- The bit field instructions (BFTST, BFEXTU, BFEXTS, BFFFO, BFCHG, BFCLR, BFSET, BFINS) read in memory only the 1 to 5
+  bytes that hold the field, as one operand of that size (5 bytes: split at the long word boundary inside them), and
+  write the same bytes back. On a data register the field wraps from bit 0 to bit 31.
+- CAS, CAS2 and TAS on memory are locked sequences (read-modify-write cycles with RMC, UM 5-39 and Figure 5-30):
+  `Bus::busLock(true)` before the first read, `busLock(false)` after the last access (also when a bus error ends the
+  instruction). CAS and CAS2 make ordinary calls in between and never use a fast page; TAS calls `tasRead()` /
+  `tasWrite()` in between, as on the other models, which do not call `busLock()`. When the
+  comparison fails, nothing is written (UM 5-39 and the timing table on UM 8-38, which has no write cycle for an
+  unsuccessful compare; the PRM gives the write-back as a 68040 feature). CAS2 reads operand 1, then
+  operand 2, and on success writes operand 1, then operand 2 (the order of the writes is not in the PRM). Operands at
+  odd addresses are no error.
+- The instruction cache (UM 4-1 to 4-4) and the cache holding register (UM 1-12, 1-13):
+  - Every instruction fetch reads the aligned long word that holds the word (UM 5-21), split by port width as any
+    other operand. The next sequential fetch takes the other word from the holding register, without a bus cycle,
+    whether the cache is enabled or not.
+  - The holding register is emptied by a change of flow (a branch, a jump, an exception, `setRegisters()`) and after
+    MOVE to SR, ANDI, EORI and ORI to SR and MOVE to CCR, after which the pipe is refilled from the space that the new
+    SR selects (UM 2-3). The manual promises the hit for "the next sequential prefetch" only; emptying it at a change of
+    flow is our choice.
+  - The cache: 64 long words, tag address bits 31-8 and FC2, used while CACR.E = 1 and `Cpu::setCacheDisabled()` (the
+    CDIS input) is false; a miss is stored unless CACR.F = 1. On the 68EC020 the tag keeps A31-A24 (UM 4-1): addresses
+    that differ only there are different entries, although the `Bus` sees the same address.
+  - Only instruction fetches use the cache. A data write to code that is in the cache does not change the cached copy:
+    the program sees the old instruction until it clears the cache with CACR.C or CE, as on the chip. Fast pages do not
+    change this; they only make a miss cheaper.
+  - Reset clears E, F and all entries (UM 4-3). A change of model clears the entries.
+  - The entries are saved apart from `CpuState`: `saveCacheState()` / `loadCacheState()` with `m68k::CacheState`
+    (its own `VERSION`); restore them after `loadState()`. The holding register and CDIS are in `CpuState`.
+  - A bus error while a long word is fetched leaves the entry as it was; the exception is taken at once (taking it
+    only when the word is used comes with the bus error frames).
 - Exceptions (UM section 6, Table 6-5):
   - Format $2 (6 words, the address of the instruction at +$08) for CHK, CHK2, TRAPcc, TRAPV, trace and zero divide;
     format $0 for the others. The stacked PC is that of the next instruction for those and for TRAP #n and
@@ -400,10 +430,9 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     under 01 is traced like every SR write, so it does not stop (UM 6-10 says this for 10 only). A trap's frame is
     stacked before the trace frame, so the trace handler runs first and returns to the trap handler (UM 6-20; UM 6-6
     says instead that the trace comes after the RTE of the trap handler).
-- Not yet: the bit field instructions, CAS and CAS2, CALLM and RTM, the coprocessor interface, the long-word instruction
-  prefetch (instructions are still fetched a word at a time), the bus and address error frames $A and $B (bus and
-  address errors still stack the 68000's frame), the instruction cache, and the 68020 timing (the new instructions
-  and the exceptions take only their bus cycles and the internal cycles of the 68010).
+- Not yet: CALLM and RTM, the coprocessor interface, the bus and address error frames $A and $B (bus and address errors
+  still stack the 68000's frame), and the 68020 timing (the new instructions and the exceptions take only their bus
+  cycles and the internal cycles of the 68010, and a cache hit takes none).
 
 ### Running: reset(), step() and run()
 
@@ -591,12 +620,12 @@ calling the Bus. Use it only for memory without side effects and without bus err
 - `read` and `write` are separate. `nullptr` means "call the Bus" (the default). For ROM, give `read` and leave
   `write` as `nullptr`, so that writes still reach the Bus.
 - User (FC 1, 2) and supervisor (FC 5, 6) accesses have separate tables. Map both if both see the same memory.
-- All memory accesses except TAS and the 68010's MOVES use the tables, including instruction fetches and the vector
+- All memory accesses except TAS and MOVES (68010, 68020) use the tables, including instruction fetches and the vector
   reads of the reset and of exceptions.
 - An access through a fast page still counts 4 cycles, but cannot have wait states or a bus error.
 - TAS does not use the table: it always calls `tasRead()` / `tasWrite()` (by default `read8()` / `write8()`). If
   programs use TAS on memory that is mapped as a fast page, the Bus must also handle that memory. The same holds for
-  the operand of MOVES on the 68010, whatever its function code (this library's choice: SFC and DFC can name any
+  the operand of MOVES on the 68010 and 68020, whatever its function code (this library's choice: SFC and DFC can name any
   address space, and the tables cover only the user and supervisor data and program spaces).
 - The tables can be changed at any time, also from a Bus callback. `clearFastPages()` clears both tables.
 - The tables are not part of the saved state.
@@ -614,7 +643,8 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   accepts versions 4 (1.0.0, a 68000 or 68010 state; the fields that 5 adds are taken as 0) and 5. It returns false
   and changes nothing if the version is another one, the build does not have the model, or a value is out of range
   (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc` or `dfc` above 7, CACR bits other than E
-  and F, or a register that the model does not have other than 0). Otherwise it also switches to the model.
+  and F, a holding register address with bit 1 set, or a register that the model does not have other than 0).
+  Otherwise it also switches to the model.
   The comment on `CpuState` in `yac68k/m68k.h` says how to convert a state of an older version.
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
 - How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler.
@@ -699,6 +729,7 @@ Where the manual gives a different value:
 | BTST Dn,#data (immediate destination) | 8 cycles, with the immediate (Tables 8-1, 8-8) | 10, with the immediate | SST |
 | CHK, trap taken | 40 cycles (Table 8-14) | 38 if Dn > bound (checked first); otherwise, for Dn < 0, 40, or 38 when the 16-bit Dn - bound overflows to a positive value | SST |
 | LINK A7 | SP - 4 -> SP; An -> (SP), so it pushes the new A7 | pushes A7 as it was before the decrement | SST |
+| LINK.L A7 (68020) | the same operation as LINK.W (PRM 4-111), so it would push the new A7 | pushes A7 as it was before the decrement, as LINK.W | Inferred |
 | UNLK A7 | An -> SP; (SP) -> An; SP + 4 -> SP, so A7 = value read + 4 | A7 = the value read | SST |
 | Address error | 50 cycles (Table 8-14) | 58 from the faulting access (4 for that access, 8 internal, 7 writes, the vector, 2 fetches with 2 internal cycles between them) | SST |
 | Bus error | 50 cycles (Table 8-14) | 58, as for an address error | Inferred |

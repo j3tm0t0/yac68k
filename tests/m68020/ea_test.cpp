@@ -76,7 +76,7 @@ void testMove() {
         // for the base registers; index registers are any
         Code c;
         c.add(0);
-        const int src = randomEa(c, rnd, size == 1 ? ALL & ~2u : ALL, size);
+        const int src = randomEa(c, rnd, size == 1 ? ALL & ~2u : ALL, size, 0);
         const int dst = randomEa(c, rnd, 0x1fd, size, 4);
         c.w[0] = (uint16_t)(line[size] | (unsigned)(dst & 7) << 9 | (unsigned)(dst >> 3) << 6 | (unsigned)src);
         t.prepare(c, seed);

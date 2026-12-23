@@ -153,7 +153,7 @@ template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::writeBack(uin
 template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::fetch(uint32_t addr) {
     if (MODEL == 1) cycleKind_ = 0; // an instruction fetch
     if (addr & 1) addressError(addr, false, true);
-    if (MODEL >= 2) return (uint16_t)readCycles<2>(addr, fcProg()); // one word per fetch until the cache (M10.9)
+    if (MODEL >= 2) return fetch020(addr); // the holding register and the cache (src/m68020_cache.inc)
     return readWordRaw(addr, fcProg());
 }
 
@@ -177,8 +177,10 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::prefetch() {
     irc_ = fetch(pc_ + 2);
 }
 
-// Read again from the next instruction (after an instruction that changed SR, for example)
+// Read again from the next instruction (after an instruction that changed SR, for example). The 68020 refills its pipe
+// from the space that the new SR selects (UM 2-3), so its holding register is emptied
 template <int MODEL> void Core<MODEL>::refetch() {
+    if (MODEL >= 2) holdKey_ = 0;
     pc_ += 2;
     ird_ = fetch(pc_);
     irc_ = fetch(pc_ + 2);
@@ -192,6 +194,7 @@ template <int MODEL> void Core<MODEL>::jump(uint32_t addr, int gap) {
     if (MODEL >= 2 && (addr & 1)) return oddTarget020(addr); // src/m68020_fault.inc
     noteCycle(0); // an instruction fetch
     if (addr & 1) addressError(addr, false, true);
+    if (MODEL >= 2) holdKey_ = 0; // a change of flow empties the 68020's holding register (README: our choice)
     pc_ = addr;
     ird_ = fetch(addr);
     idle(gap);
@@ -312,6 +315,7 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
 
 // Group 0 (bus error, address error). Abort the instruction with longjmp
 template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool write, int fc) {
+    if (MODEL >= 2 && busLocked_) lockBus(false); // a bus error in CAS or CAS2 ends the locked sequence
     if (inGroup0_) {
         // Another one during exception processing is a double fault: the CPU halts
         halted_ = true;
@@ -672,6 +676,7 @@ template <int MODEL> void Core<MODEL>::reset() {
         t0flag_ = false;
         setMaster(false);
         cacr_ = 0;
+        invalidateCache(); // UM 4-3: all valid bits cleared; and the holding register
     }
     setSupervisor(true);
     imask_ = 7;
@@ -765,7 +770,11 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     noTrace_ = false;
     faultPcSet_ = false;
     if (MODEL == 1) setInInstr(IS_INSTR);
+    const uint64_t start = MODEL >= 2 ? cycles_ : 0;
     handlers_[index_[op]](this, op);
+    // 68020, until its timing (M10.10): at least 2 clocks, the shortest time in the cache case column of UM section 8
+    // (MOVEQ, NOP). Without it, a loop served by the cache would take no time and run() would not return
+    if (MODEL >= 2 && cycles_ - start < 2) cycles_ = start + 2;
     if (trace && !noTrace_) {
         if (MODEL == 1) {
             beginInstruction(); // a fault in it: the instruction is done; RTE goes on after it, with the trace
@@ -1042,6 +1051,7 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 } // namespace m68k
 
 #include "m68020_bus.inc"
+#include "m68020_cache.inc"
 #include "m68020_ea.inc"
 #include "m68020_exc.inc"
 #include "m68020_fault.inc"

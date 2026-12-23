@@ -85,6 +85,8 @@ public:
     template <int S> void writeLongLowFirst(uint32_t addr, uint32_t v);
     template <int S> YAC68K_HOT void writeBack(uint32_t addr, uint32_t v);
     YAC68K_HOT uint16_t fetch(uint32_t addr);
+    uint16_t fetch020(uint32_t addr);
+    uint32_t fetchLong020(uint32_t addr, int fc);
     // 68020 bus cycles (src/m68020_bus.inc)
     struct CycleClass {
         int width;           // 8, 16, 32, or 0: no class width
@@ -226,10 +228,18 @@ public:
     void opDivL(uint16_t op);
     void opChkL(uint16_t op);
     template <int S> void opChk2(uint16_t op);
+    template <int S> void opCas(uint16_t op);
+    template <int S> void opCas2(uint16_t op);
+    void lockBus(bool locked);
     void opLinkL(uint16_t op);
     void opExtb(uint16_t op);
     void opTrapcc(uint16_t op);
     void bccLong(uint16_t op);
+    void opBitField(uint16_t op);
+    uint32_t bfReadPart(uint32_t addr, int n, int fc);
+    void bfWritePart(uint32_t addr, int n, uint32_t v, int fc);
+    uint64_t bfRead(uint32_t addr, int n, int fc);
+    void bfWrite(uint32_t addr, int n, uint64_t v);
     template <bool UNPK> void opPack(uint16_t op);
     void movesWrite(uint32_t addr, int size, uint16_t v, int fc);
     void opNop(uint16_t op);

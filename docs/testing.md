@@ -74,6 +74,11 @@ cd build && ctest
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
   from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
   MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code
+- `m68020_instruction_test` (with `YAC68K_WITH_68020`): the integer instructions that the 68020 adds or extends, MOVES and
+  BKPT, with random operands and addressing modes, compared with the same model. Results that the manual leaves
+  undefined are not compared
+- `m68020_cpu_space_test` (with `YAC68K_WITH_68020`): the cycles of MOVES and BKPT in CPU space get no wait states from
+  the bus classes
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7
@@ -118,6 +123,11 @@ cd build && ctest
   machine disturbs less than the time.
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
   the test data is given with `YAC68K_SST_DIR`.
+- `itest`: `itest` of Motorola's M68060 Software Package on the 68020 (64-bit multiply and divide, CMP2 / CHK2,
+  MOVEP, addressing modes, CAS, CAS2; [THIRD_PARTY.md](../THIRD_PARTY.md)). `tests/itest/fetch.sh` downloads the image
+  at a pinned commit and checksum; the test is added only when it is given with `-DYAC68K_ITEST_SA=FILE` (with
+  `YAC68K_WITH_68020`). It was written for the 68060's emulation package, so it is a cross-check of the 68020, not a
+  reference: the main tests of each 68020 instruction are the models written from the manuals.
 
 What the expected values rest on, where SingleStepTests/m68000 has no data:
 
