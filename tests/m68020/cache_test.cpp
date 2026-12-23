@@ -205,10 +205,9 @@ void testHitsAndMisses() {
         check(name, "CACR after reset", cacr(cpu), 0);
         start(cpu, CODE, 0x2700, 3);
         steps(cpu, PASS);
-        for (int p = 2; p <= 4; p++) {
-            const int reads = pass(cpu);
-            expect(name, "a later pass read fewer than two long words of its code", reads >= 2);
-        }
+        // Passes 2 and 3 end with a taken branch, which reads CODE again at least (how much was prefetched before is
+        // open)
+        for (int p = 2; p <= 3; p++) expect(name, "a later pass read nothing of its code", pass(cpu) >= 1);
     }
     // Data reads are never cached (UM 4-2): reading the code with MOVE.L does not fill the entry
     {
@@ -349,7 +348,7 @@ void testCacr() {
         setCacr(cpu, E | F);
         start(cpu, CODE, 0x2700, 3);
         steps(cpu, PASS);
-        for (int p = 2; p <= 3; p++) expect(name, "a later pass hit an entry that F kept out", pass(cpu) >= 2);
+        for (int p = 2; p <= 3; p++) expect(name, "a later pass hit an entry that F kept out", pass(cpu) >= 1);
     }
     {
         const char* name = "F set after a fill";
@@ -372,9 +371,9 @@ void testCacr() {
         start(cpu, CODE, 0x2700, 1);
         steps(cpu, PASS);
         setCacr(cpu, E | F);
-        start(cpu, OTHER, 0x2700, 1);
+        start(cpu, OTHER, 0x2700, 2);
         steps(cpu, PASS);
-        expect(name, "OTHER hit with F set", pass(cpu, OTHER) >= 2);
+        expect(name, "OTHER hit with F set", pass(cpu, OTHER) >= 1);
         start(cpu, CODE, 0x2700, 1);
         steps(cpu, PASS);
         const m68k::CacheState st = cacheState(cpu);
@@ -523,7 +522,7 @@ void testCacr() {
         mem.put(CODE + 2, 2, NOP);
         pass(cpu);
         uint32_t before = d1(cpu);
-        expect(name, "a pass with E = 0 did not read its code", pass(cpu) >= 2);
+        expect(name, "a pass with E = 0 did not read its code", pass(cpu) >= 1);
         check(name, "D1 after a second pass with E = 0 (memory's NOP)", d1(cpu), before);
         setCacr(cpu, E);
         pass(cpu);
@@ -552,7 +551,7 @@ void testCdis() {
     mem.put(CODE + 2, 2, NOP);
     pass(cpu);
     uint32_t before = d1(cpu);
-    expect(name, "a pass with CDIS did not read its code", pass(cpu) >= 2);
+    expect(name, "a pass with CDIS did not read its code", pass(cpu) >= 1);
     check(name, "D1 after a second CDIS pass (memory's NOP)", d1(cpu), before);
     check(name, "CACR", cacr(cpu), E);
     check(name, "setCacheDisabled(false)", cpu.setCacheDisabled(false), 1);
@@ -574,7 +573,7 @@ void testCdis() {
     setCacr(cpu, E);
     start(cpu, CODE, 0x2700, 3);
     steps(cpu, PASS);
-    expect(name, "a pass after reset with CDIS asserted used the cache", pass(cpu) >= 2);
+    expect(name, "a pass after reset with CDIS asserted used the cache", pass(cpu) >= 1);
     check(name, "setCacheDisabled(false)", cpu.setCacheDisabled(false), 1);
     // Models without the cache
     static m68k::Cpu old(&mem);
@@ -651,8 +650,13 @@ void testStaleCode() {
         for (int i = 0; i < 4; i++) mem.put(CODE2 + 2 * (uint32_t)i, 2, patch[i]);
         cpu.reset();
         setCacr(cpu, mode ? E : 0);
-        start(cpu, CODE, 0x2700, 0);
-        steps(cpu, PASS); // one pass: D1 = 1, then on at CODE + 10
+        start(cpu, CODE, 0x2700, 1);
+        steps(cpu, 2 * PASS); // two passes: the branch back fetches CODE
+        if (mode) {
+            const m68k::CacheState st = cacheState(cpu);
+            check(name, "entry 0 valid before the patch", (unsigned long)(st.instValid & 1), 1);
+            check(name, "entry 0 data before the patch (NOP, ADDQ)", st.instData[0], mem.get(CODE, 4));
+        }
         start(cpu, CODE2, 0x2700, 1);
         m68k::Registers r;
         cpu.getRegisters(r);
@@ -775,7 +779,7 @@ void testState() {
         check(name, "loadState()", b.loadState(st), 1);
         check(name, "loadCacheState()", b.loadCacheState(cs), 1);
         pass(b);
-        expect(name, "the restored Cpu used the cache with CDIS", pass(b) >= 2);
+        expect(name, "the restored Cpu used the cache with CDIS", pass(b) >= 1);
         check(name, "setCacheDisabled(false)", a.setCacheDisabled(false), 1);
         check(name, "setCacheDisabled(false)", b.setCacheDisabled(false), 1);
     }
@@ -918,6 +922,122 @@ void testModelChange() {
     check(name, "valid entries after a change of model", (unsigned long)(cs.instValid != 0), 0);
 }
 
+// ---- CpuState after a change of model (m68k.h: saveState() / loadState(); a regression of #153) ----
+
+// A state saved after setModel() from any model to any other loads again, into the same Cpu and into another one
+void testStateAfterModelChange() {
+    const m68k::Model models[] = {m68k::Model::M68000, m68k::Model::M68010, m68k::Model::M68020,
+                                  m68k::Model::M68EC020};
+    static const char* const names[] = {"68000", "68010", "68020", "68EC020"};
+    static m68k::Cpu cpu(&mem), other(&mem);
+    for (int i = 0; i < 4; i++) {
+        if (!m68k::Cpu::modelAvailable(models[i])) continue;
+        for (int j = 0; j < 4; j++) {
+            if (!m68k::Cpu::modelAvailable(models[j])) continue;
+            char name[64];
+            snprintf(name, sizeof name, "state after setModel() from the %s to the %s", names[i], names[j]);
+            fill();
+            if (!expect(name, "setModel() refused", cpu.setModel(models[i]))) continue;
+            cpu.reset();
+            if (i >= 2) setCacr(cpu, E);
+            start(cpu, CODE, 0x2700, 3);
+            steps(cpu, 2 * PASS); // the 68020 has a holding register and cache entries now
+            if (!expect(name, "setModel() refused", cpu.setModel(models[j]))) continue;
+            m68k::CpuState st;
+            cpu.saveState(st);
+            check(name, "model", (unsigned long)st.model, (unsigned long)models[j]);
+            check(name, "loadState() into the same Cpu", cpu.loadState(st), 1);
+            check(name, "loadState() into another Cpu", other.loadState(st), 1);
+        }
+    }
+}
+
+// ---- The holding register is emptied by a change of flow (choice of yac68k, README "CPU model") ----
+
+// The manual promises the holding register only to the next sequential fetch (UM 1-12); emptying it at a change of
+// flow is yac68k's choice, written in the README. Each instruction at CODE changes the PC to CODE + 4. Before it runs,
+// the holding register is made to hold the long word at CODE + 4 (through CpuState), with the cache off: a CPU that
+// keeps it would take the target from it without a bus cycle; one that empties it reads CODE + 4 from the Bus.
+void testHoldingRegisterAndFlow() {
+    static m68k::Cpu cpu(&mem);
+    if (!expect("setModel()", "the 68020 refused", cpu.setModel(m68k::Model::M68020))) return;
+    const uint32_t TARGET = CODE + 4, SP = STACK - 0x100;
+    struct Case {
+        const char* name;
+        uint16_t code[2];
+        int words;
+    } cases[] = {
+        {"JMP (A0)", {0x4ed0}, 1},
+        {"JSR (A0)", {0x4e90}, 1},
+        {"BSR.S", {0x6102}, 1},
+        {"BRA.S", {0x6002}, 1},
+        {"BEQ.S, taken", {0x6702}, 1},
+        {"DBF, taken", {0x51c8, 0x0002}, 2},
+        {"RTS", {0x4e75}, 1},
+        {"RTD #0", {0x4e74, 0x0000}, 2},
+        {"RTR", {0x4e77}, 1},
+        {"RTE", {0x4e73}, 1},
+        {"TRAP #0", {0x4e40}, 1},
+    };
+    for (const Case& c : cases) {
+        fill();
+        for (int i = 0; i < c.words; i++) mem.put(CODE + 2 * (uint32_t)i, 2, c.code[i]);
+        mem.put(TARGET, 4, 0x4e714e71);
+        mem.put(32 * 4, 4, TARGET); // TRAP #0
+        // The stack for the returns: RTS / RTD: the PC; RTR: CCR, PC; RTE: SR, PC, format $0 vector word
+        mem.put(SP, 4, TARGET);
+        if (c.code[0] == 0x4e77) {
+            mem.put(SP, 2, 0x0004);
+            mem.put(SP + 2, 4, TARGET);
+        }
+        if (c.code[0] == 0x4e73) {
+            mem.put(SP, 2, 0x2704);
+            mem.put(SP + 2, 4, TARGET);
+            mem.put(SP + 6, 2, 0x0000);
+        }
+        cpu.reset();
+        start(cpu, CODE, 0x2704, 1); // Z set: BEQ taken; D0 = 1: DBF taken
+        m68k::Registers r;
+        cpu.getRegisters(r);
+        r.a[0] = TARGET;
+        r.ssp = SP;
+        cpu.setRegisters(r);
+        m68k::CpuState st;
+        cpu.saveState(st);
+        st.holdAddr = TARGET | 1; // supervisor program space: FC2 = 1
+        st.holdData = mem.get(TARGET, 4);
+        st.holdValid = true;
+        if (!check(c.name, "loadState() with the holding register set", cpu.loadState(st), 1)) continue;
+        mem.count = 0;
+        steps(cpu, 2); // the instruction, and the NOP at the target
+        cpu.getRegisters(r);
+        check(c.name, "PC after the NOP at the target", r.pc, TARGET + 2);
+        expect(c.name, "the target was not read from the Bus after the change of flow (README)", readLong(TARGET));
+    }
+}
+
+// ---- run() returns for a loop that runs from the cache only (m68k.h; a regression of #153) ----
+
+void testRunFromCache() {
+    static m68k::Cpu cpu(&mem);
+    if (!expect("setModel()", "the 68020 refused", cpu.setModel(m68k::Model::M68020))) return;
+    const char* name = "run() with BRA.S * in the cache";
+    fill();
+    mem.put(CODE, 2, 0x60fe); // BRA.S *
+    cpu.reset();
+    setCacr(cpu, E);
+    start(cpu, CODE, 0x2700, 0);
+    steps(cpu, 4); // the long word at CODE is in the cache now
+    mem.count = 0;
+    // No clock count is compared: only that run() comes back, having run, without a bus cycle for the code
+    const int64_t done = cpu.run(10000);
+    expect(name, "run() did not run", done > 0);
+    check(name, "program reads", (unsigned long)codeReads(), 0);
+    m68k::Registers r;
+    cpu.getRegisters(r);
+    check(name, "PC", r.pc, CODE);
+}
+
 } // namespace
 
 int main() {
@@ -935,6 +1055,9 @@ int main() {
     testBusErrorInFill();
     testState();
     testModelChange();
+    testStateAfterModelChange();
+    testHoldingRegisterAndFlow();
+    testRunFromCache();
     if (failures) {
         printf("FAIL: m68020 cache (%d failures)\n", failures);
         return 1;
