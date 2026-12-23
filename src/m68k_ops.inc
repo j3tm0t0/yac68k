@@ -301,12 +301,8 @@ template <int S> void Cpu::opMove(uint16_t op) {
     flagV_ = flagC_ = 0;
     if (dmode == 4) {
         prefetch();
-        if (S == 4) {
-            writeLongLowFirst<4>(daddr, v);
-        } else {
-            curOp_ = ird_; // バイト・ワードの -(An): グループ 0 で積む IR (と状態語の上位) はプリフェッチした次の命令
-            write<S>(daddr, v);
-        }
+        curOp_ = ird_; // バイト・ワードの -(An): グループ 0 で積む IR (と状態語の上位) はプリフェッチした次の命令
+        write<S>(daddr, v);
     } else {
         write<S>(daddr, v);
         prefetch();
@@ -436,7 +432,7 @@ void Cpu::opExg(uint16_t op) {
         a_[rx] = a_[ry];
         a_[ry] = t;
         break;
-    case 0x11: // Dx,Ay
+    default: // 0x11: Dx,Ay (デコードの表はこの 3 つだけを EXG にする)
         t = d_[rx];
         d_[rx] = a_[ry];
         a_[ry] = t;

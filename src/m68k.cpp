@@ -264,11 +264,6 @@ void Cpu::jumpVector(uint32_t addr) {
     jump(addr, 2);
 }
 
-void Cpu::push16(uint16_t v) {
-    a_[7] -= 2;
-    write<2>(a_[7], v);
-}
-
 // High word (lower address) first, unlike the frame of an exception
 void Cpu::push32(uint32_t v) {
     a_[7] -= 4;
@@ -493,6 +488,7 @@ uint32_t Cpu::indexValue(uint16_t ext) {
 }
 
 // pdIdle: idle cycles of -(An). idxIdle: idle cycles after the extension word of the indexed modes (LEA / PEA only)
+// モードとレジスタは、デコードの表が命令ごとに許したものだけが来る。モード 0、1 と即値は呼び出し側で処理する
 template <int S> uint32_t Cpu::ea(int mode, int reg, int pdIdle, int idxIdle) {
     switch (mode) {
     case 2:
@@ -523,7 +519,7 @@ template <int S> uint32_t Cpu::ea(int mode, int reg, int pdIdle, int idxIdle) {
         idle(idxIdle);
         return a;
     }
-    case 7:
+    default: // 7
         switch (reg) {
         case 0:
             return (uint32_t)(int32_t)(int16_t)readExt();
@@ -535,7 +531,7 @@ template <int S> uint32_t Cpu::ea(int mode, int reg, int pdIdle, int idxIdle) {
             setFaultPc(pc_);
             return a;
         }
-        case 3: {
+        default: { // 3
             idle(2);
             uint32_t base = pc_ + 2;
             uint32_t a = base + indexValue(readExt());
@@ -545,7 +541,6 @@ template <int S> uint32_t Cpu::ea(int mode, int reg, int pdIdle, int idxIdle) {
         }
         }
     }
-    return 0;
 }
 
 // JMP/JSR: 拡張語は IRC から読み、詰め直しの読み込みをしない
@@ -559,7 +554,7 @@ uint32_t Cpu::eaControlJump(int mode, int reg) {
     case 6:
         idle(6);
         return a_[reg] + indexValue(irc_);
-    case 7:
+    default: // 7
         switch (reg) {
         case 0:
             idle(2);
@@ -571,12 +566,11 @@ uint32_t Cpu::eaControlJump(int mode, int reg) {
         case 2:
             idle(2);
             return pc_ + 2 + (uint32_t)(int32_t)(int16_t)irc_;
-        case 3:
+        default: // 3
             idle(6);
             return pc_ + 2 + indexValue(irc_);
         }
     }
-    return 0;
 }
 
 template <int S> uint32_t Cpu::readImm() {

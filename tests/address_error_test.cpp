@@ -1,4 +1,4 @@
-// アドレスエラーのテスト。各命令を、ユーザ / スーパーバイザ、T = 0 / 1 の 4 通りで実行し、すべてのレジスタ、
+// アドレスエラーのテスト。各命令を、ユーザ / スーパーバイザ (RTE はスーパーバイザだけ)、T = 0 / 1 で実行し、すべてのレジスタ、
 // 例外フレーム、メモリ全体、サイクル数を比べる。
 // 期待値: フレームの形は MC68000 User's Manual の 6 章、マニュアルが決めていないもの (積む PC、状態の語の上位、An、
 // フラグ、サイクル数) は README の "Address errors" の規則 (SingleStepTests/m68000 に合わせたもの)。
@@ -235,6 +235,24 @@ void testMoveWordPredecrement() {
     runCase(c, 0x5341);
 }
 
+// 8 ビットの変位が奇数の BRA と BSR、256 個のすべて。instruction_test はこれらを除いている
+int testShortBranches() {
+    int count = 0;
+    for (int sub = 0; sub < 2; sub++) {
+        for (int disp = -127; disp <= 127; disp += 2) {
+            const uint32_t target = PC + 2 + (uint32_t)disp;
+            Case c = {"", {(uint16_t)((sub ? 0x6100 : 0x6000) | (disp & 0xff))}, 0x2000, 0x3000, target, PROG,
+                      sub ? target - PC : 2, sub ? 10 : 2, 0, 0, KEEP, sub ? PC + 2 : 0};
+            char name[32];
+            snprintf(name, sizeof name, "%s.S %d", sub ? "BSR" : "BRA", disp);
+            c.name = name;
+            runCase(c, c.code[0]);
+            count++;
+        }
+    }
+    return count;
+}
+
 // 戻り先が奇数の RTS、RTR、RTE: スタックは読んだ分だけ進み、積む PC は先頭 + 2。RTR は CCR、RTE は SR を変えたあと
 void testReturn() {
     for (int kind = 0; kind < 3; kind++) {
@@ -328,10 +346,11 @@ int main() {
         runCase(c, c.code[0]);
         cases++;
     }
+    CHECK_EQ("BRA.S and BSR.S", testShortBranches(), 256);
     testMoveWordPredecrement();
     testReturn();
     testOddVector();
     testOddPc();
-    printf("%d instructions\n%s (%d failures)\n", cases + 4, failures ? "FAILED" : "PASSED", failures);
+    printf("%d instructions, and all BRA.S / BSR.S to an odd address\n%s (%d failures)\n", cases + 4, failures ? "FAILED" : "PASSED", failures);
     return failures ? 1 : 0;
 }

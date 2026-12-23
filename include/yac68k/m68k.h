@@ -235,7 +235,6 @@ public: // internal
     void refetch();
     void jump(uint32_t addr, int gap = 0);
     void jumpVector(uint32_t addr);
-    void push16(uint16_t v);
     void push32(uint32_t v);
     uint32_t pop32();
     uint32_t readPredecLong(int reg);

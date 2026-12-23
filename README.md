@@ -277,7 +277,8 @@ cd build && ctest
   values that are not BCD; the cycles of DIVU / DIVS are only checked against a range.
 - `address_error_test`: 51 instructions with an odd operand address or branch target, in user and supervisor mode (RTE
   only in supervisor mode), with T clear and set. Registers, frame, memory and cycles are compared with the rules
-  under [Address errors](#address-errors). Also an odd exception vector, and an odd PC set by the caller (without the
+  under [Address errors](#address-errors). The same for all 256 BRA / BSR opcodes with an odd 8-bit displacement. Also
+  an odd exception vector, and an odd PC set by the caller (without the
   stacked PC, which nothing defines).
 - `cpu_api_test`: fast pages, `waitingInStop()`, the halted state, spurious and autovectored interrupts,
   bus error frames, `run()` across a bus error, `loadState()` checks.
@@ -307,9 +308,9 @@ remove. The result depends on the LLVM version: the list is for LLVM 18 (`clang-
 - Lines and branches of a template are counted once, as covered if any instantiation covers them. The opcode count
   shows whether each size and addressing mode was used. Templates that nothing instantiates do not appear at all.
 - An opcode counts as executed when the instruction ran to its end, not when it ended in a bus error, an address error
-  or a privilege violation. The 256 BRA and BSR opcodes with an odd 8-bit displacement always end in an address error
-  and are left out, which leaves 45,559. `opcode_test` does not execute valid opcodes, so that it does not hide
-  missing tests.
+  or a privilege violation. The 256 BRA and BSR opcodes with an odd 8-bit displacement always end in an address error;
+  they count when they start with an even stack pointer. `opcode_test` does not execute valid opcodes, so that it does
+  not hide missing tests.
 - Coverage counts what was executed, also by SingleStepTests that fail and are accepted by `tests/sst/baseline.txt`.
 
 ### SingleStepTests/m68000

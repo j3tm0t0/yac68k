@@ -3,7 +3,8 @@
 // 終了時に環境変数 YAC68K_OPCODE_DIR のディレクトリへ <pid>.ops を書く。中身は 65,536 文字で、
 //   0: 実行されていない
 //   1: 始まったが、バスエラー、アドレスエラー、特権違反で実行されなかった
-//   2: 最後まで実行された
+//   2: 最後まで実行された。8 ビットの変位が奇数の BRA と BSR は必ずアドレスエラーで終わるので、A7 が偶数で始まったら
+//      (BSR のスタックへの書き込みがアドレスエラーにならず、分岐まで進むなら) 2 とする
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -17,6 +18,7 @@ char seen[65536];
 
 void record(m68k::Cpu* cpu, uint16_t op) {
     if (seen[op] == '0') seen[op] = '1';
+    if ((op & 0xfe01) == 0x6001 && !(cpu->a_[7] & 1)) seen[op] = '2';
     original[op](cpu, op); // グループ 0 の例外では longjmp で抜けて、ここに戻らない
     if (!cpu->noTrace_) seen[op] = '2'; // 特権違反 (と不当命令) はトレースを止める印を付けて戻る
 }
