@@ -45,8 +45,7 @@ this repository: the only evidence is SingleStepTests/m68000, which was generate
 the microcode).
 
 - `LINK A7` pushes the value of A7 before the decrement, as in the data. The manual's operation
-  "SP - 4 -> SP; An -> (SP)" read literally pushes the decremented value (as the core did before, and as some
-  emulators do), so the core differs from that reading of the manual.
+  "SP - 4 -> SP; An -> (SP)" read literally pushes the decremented value, so the core differs from that reading of the manual.
 - `CHK`: the condition codes that the manual leaves undefined follow the data: N is set if Dn < 0 and cleared
   otherwise (also when there is no trap), Z is set if Dn = 0, V and C are cleared. The manual gives 40(4/3)+ for
   the trap (Table 8-14). In the data a trap because Dn > bound takes 38; a trap because Dn < 0 takes 40, but 38
@@ -95,7 +94,7 @@ value of the (d16, An) operand), and ADD.W D0,(A0) the start + 4 on its write (o
 register and MOVE.L flag rules above are applied only for odd addresses, so after a bus error An and the flags can
 differ from an address error at the same point. The data has no bus errors and no odd stack pointer (pushes by BSR,
 JSR, PEA, LINK or exception processing), so these cases are not tested against it. An odd vector in exception
-processing still stacks the vector - 4 with I/N = 1, as before (its cycles changed like every address error).
+processing stacks the vector - 4 with I/N = 1 (with the same cycles as every address error).
 
 What BSR, JSR, PEA and LINK do with an odd stack pointer is inferred, not covered by the data. With an even stack
 pointer, the data shows that they push the high word (at SP - 4) first, and which accesses come before the push: for

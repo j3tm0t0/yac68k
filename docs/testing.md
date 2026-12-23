@@ -75,7 +75,8 @@ build/yac68k_sst_runner --bus-fails 5 build-sst/m68000/v1/JSR.json.bin # with th
 ```
 
 `tests/sst/baseline.txt` holds the pass counts of each file (all tests, the tests with an address error, and the runs
-with the trace exception described below). The `sst` test (and CI, with GCC and Clang) fails when a file passes fewer
+with the trace exception described in
+[docs/accuracy.md](accuracy.md#results-against-singlesteptestsm68000)). The `sst` test (and CI, with GCC and Clang) fails when a file passes fewer
 tests with or without an address error, or fewer runs with the trace exception, than the baseline, or compares a
 different number of them. A file that passes more is reported as `IMPROVED` but does not
 fail. Only counts are compared, so a change that fixes some tests of a file and breaks as many others of the same kind
