@@ -184,7 +184,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opAddq(uint16_t op) {
     if (mode == 1) {
         a_[reg] = a_[reg] + q;
         prefetch();
-        idle(4); // .w and .l both take 8 cycles (as in WinUAE)
+        idle(4); // .w and .l both take 8 cycles, as in SingleStepTests/m68000 (the manual gives 4 for .w)
         return;
     }
     if (mode == 0) {
@@ -208,7 +208,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opSubq(uint16_t op) {
     if (mode == 1) {
         a_[reg] = a_[reg] - q;
         prefetch();
-        idle(4); // .w and .l both take 8 cycles (as in WinUAE)
+        idle(4); // .w and .l both take 8 cycles, as in the manual and SingleStepTests/m68000
         return;
     }
     if (mode == 0) {
@@ -656,9 +656,8 @@ template <int MODEL> void Core<MODEL>::opJsr(uint16_t op) {
     uint32_t t = eaControlJump(mode, reg);
     uint32_t ret = pc_ + 2 + 2 * jumpExtWords(mode, reg);
     setFaultPc(ret);
-    if (t & 1) jump(t); // odd target: address error before the push (the stacked PC is the return address)
     // First word of the target, push of the return address, second word of the target.
-    // If the first word takes a bus error, the return address is not pushed yet
+    // An odd target or a bus error on the first word comes before the push (the stacked PC is the return address)
     uint16_t first = fetch(t);
     push32(ret);
     pc_ = t;
@@ -702,7 +701,7 @@ template <int MODEL> void Core<MODEL>::opTrapv(uint16_t) {
 template <int MODEL> void Core<MODEL>::opLink(uint16_t op) {
     int an = REG;
     uint32_t disp = sext16(readExt());
-    // LINK A7 pushes the value A7 had before the decrement (as SingleStepTests/m68000; README, Tests)
+    // LINK A7 pushes the value A7 had before the decrement (as SingleStepTests/m68000; docs/accuracy.md)
     uint32_t v = a_[an];
     push32(v);
     a_[an] = a_[7];
@@ -944,7 +943,9 @@ template <int MODEL> template <bool SIGNED> void Core<MODEL>::opDiv(uint16_t op)
     int dn = REG9;
     uint32_t d = d_[dn];
     if (s == 0) {
-        // Undefined flags on division by zero (the same values as in WinUAE):
+        // Flags on division by zero: the manual leaves N, Z and V undefined. These values were chosen to match the
+        // WinUAE emulator; SingleStepTests/m68000 has no such case, and no document or measurement confirms them
+        // (README, "Differences from the manual").
         // DIVU: N = high word < 0, Z = high word == 0, V = C = 0. DIVS: Z = 1, N = V = C = 0
         flagV_ = flagC_ = 0;
         if (SIGNED) {
@@ -961,7 +962,7 @@ template <int MODEL> template <bool SIGNED> void Core<MODEL>::opDiv(uint16_t op)
         uint32_t q = d / s, rem = d % s;
         idle(divuCycles(d, (uint16_t)s) - 4);
         if (q > 0xffff) {
-            // overflow: V = 1, N = 1, Z = 0, C = 0 (as in WinUAE)
+            // overflow: V = 1, N = 1, Z = 0, C = 0 (N and Z are undefined in the manual; as SingleStepTests/m68000)
             flagV_ = flagN_ = 1;
             flagZ_ = flagC_ = 0;
         } else {
@@ -1003,7 +1004,7 @@ template <int MODEL> void Core<MODEL>::opChk(uint16_t op) {
     }
     if (v < 0) {
         // 38 cycles if Dn - <ea> (16 bits) is positive (positive by overflow), 40 if zero or negative
-        // (as SingleStepTests/m68000; README, Tests)
+        // (as SingleStepTests/m68000; docs/accuracy.md)
         int16_t diff = (int16_t)(uint16_t)((uint16_t)v - (uint16_t)bound);
         exception(6, pc_ + 2, diff > 0 ? 8 : 10);
         return;

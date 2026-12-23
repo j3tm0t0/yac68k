@@ -378,17 +378,23 @@ template <int MODEL> void Core<MODEL>::buildTable() {
     const uint16_t EMPTY = 0xffff;
     for (int i = 0; i < HASH; i++) slot[i] = EMPTY;
     handlerCount_ = 0;
-    for (int op = 0; op < 65536; op++) {
-        Handler h = decode((uint16_t)op);
+    // op = -1 enters the illegal instruction handler first, as handlers_[0]
+    for (int op = -1; op < 65536; op++) {
+        Handler h = op < 0 ? &thunk<&Core::opIllegal> : decode((uint16_t)op);
         uintptr_t k = (uintptr_t)h;
         unsigned i = (unsigned)((k >> 2) ^ (k >> 12)) & (HASH - 1);
         while (slot[i] != EMPTY && handlers_[slot[i]] != h) i = (i + 1) & (HASH - 1);
         if (slot[i] == EMPTY) {
-            // The decoder has a fixed set of handlers; opcode_test checks that there are at most MAX_HANDLERS
+            if (handlerCount_ == MAX_HANDLERS) {
+                // More distinct handlers than MAX_HANDLERS (a decoder change): the rest take the illegal instruction
+                // exception instead of being written past handlers_, and opcode_test fails
+                index_[op] = 0;
+                continue;
+            }
             slot[i] = (uint16_t)handlerCount_;
             handlers_[handlerCount_++] = h;
         }
-        index_[op] = slot[i];
+        if (op >= 0) index_[op] = slot[i];
     }
 }
 

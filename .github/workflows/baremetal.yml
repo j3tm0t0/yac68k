@@ -36,7 +36,8 @@ jobs:
         run: make -C tests/baremetal COMPILER=${{ matrix.compiler }} CXXSTD=-std=${{ matrix.std }}
       - name: List the symbols the core needs from outside
         run: |
-          # setjmp / longjmp (YAC68K_SETJMP_HEADER), libgcc's integer division and memset / memcpy only.
+          # setjmp / longjmp (YAC68K_SETJMP_HEADER), libgcc's integer division, memset / memcpy and the guard of a
+          # function-local static (__cxa_guard_acquire / __cxa_guard_release) only.
           # The link (without --gc-sections) also fails if any of them is missing.
           objs=$(make -s -C tests/baremetal core-objs COMPILER=${{ matrix.compiler }} CXXSTD=-std=${{ matrix.std }})
           # (a symbol that one object of the core defines for another is not from outside)
@@ -44,7 +45,7 @@ jobs:
           defined=$(cd tests/baremetal && arm-none-eabi-nm --defined-only --extern-only $objs | awk 'NF == 3 {print $3}' | sort -u)
           undef=$(comm -23 <(echo "$undef") <(echo "$defined"))
           echo "$undef"
-          if echo "$undef" | grep -Ev '^(setjmp|longjmp|memset|memcpy|__aeabi_u?(idiv|idivmod|ldivmod))$'; then
+          if echo "$undef" | grep -Ev '^(setjmp|longjmp|memset|memcpy|__aeabi_u?(idiv|idivmod|ldivmod)|__cxa_guard_(acquire|release))$'; then
             echo "unexpected symbols"
             exit 1
           fi

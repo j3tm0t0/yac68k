@@ -28,9 +28,19 @@ the core is linked (no `--gc-sections`), also those the test does not call. What
 - `setjmp` / `longjmp` through `YAC68K_SETJMP_HEADER` (a few lines of assembly for ARMv7-M:
   [setjmp.S](../tests/baremetal/setjmp.S), [baremetal_setjmp.h](../tests/baremetal/baremetal_setjmp.h)).
 - libgcc for 64-bit division (`__aeabi_ldivmod`, used by DIVS). Outside themselves, the core's objects may refer only
-  to `setjmp` / `longjmp`, libgcc's integer division (`__aeabi_*div*`) and `memset` / `memcpy` (CI checks this with
-  `nm`). With the GCC and Clang versions in CI at the time of writing, they referred to `setjmp`, `longjmp` and
-  `__aeabi_ldivmod` only (CI prints the list).
+  to `setjmp` / `longjmp`, libgcc's integer division (`__aeabi_*div*`), `memset` / `memcpy` and
+  `__cxa_guard_acquire` / `__cxa_guard_release` (CI checks this with `nm`). With the GCC and Clang versions in CI at
+  the time of writing, they referred to `setjmp`, `longjmp`, `__aeabi_ldivmod` and the two guard functions only (CI
+  prints the list).
+- `__cxa_guard_acquire` / `__cxa_guard_release`: the opcode table is built once by the first `Cpu` constructor, as a
+  function-local static, which C++11 initializes once even when several threads construct the first `Cpu` at the same
+  time. The compiler guards it with these two functions. A toolchain's C++ runtime (libsupc++, libc++abi) provides
+  them. Without one, either define them (the test's [runtime.cpp](../tests/baremetal/runtime.cpp) has a
+  single-threaded version for ARM), or build the core with `-fno-threadsafe-statics`, which removes the calls; then
+  construct the first `Cpu` before other threads construct one.
+  A toolchain built without thread support (many bare-metal GCC builds have the thread model `single`) has guards that
+  do not lock. With an RTOS, either provide guard functions that lock, or construct the first `Cpu` before starting
+  the threads.
 - `operator delete`, because `m68k::Bus` has a virtual destructor (the deleting destructor of a `Bus` subclass refers
   to it; it is not called unless you delete a bus). As C++14 and later, the sized `operator delete(void*, size_t)`.
 - Depending on the compiler and options, `__cxa_pure_virtual` and `memset` / `memcpy` (Clang may use

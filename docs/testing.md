@@ -27,6 +27,9 @@ cd build && ctest
   only in supervisor mode), with T clear and set. Registers, frame, memory and cycles are compared with the rules under
   [Address errors](accuracy.md#address-errors). The same for all 256 BRA / BSR opcodes with an odd 8-bit displacement.
   Also an odd exception vector, and an odd PC set by the caller (without the stacked PC, which nothing defines).
+- `table_thread_test`: eight threads construct the first `Cpu` of the process at the same time; they must all run the
+  same program to the same result, and the opcode table must match the decoder for every opcode. Without the one-time
+  guard it fails in most runs, and ThreadSanitizer reports data races; with it, ThreadSanitizer reports none.
 - `trace_test`: the trace exception after executed instructions and after those that force an exception, none after
   illegal, privilege-violating or aborted ones, its order relative to interrupts, STOP, changes of T, single-stepping
   with RTE.

@@ -36,8 +36,7 @@ public:
     static uint16_t index_[65536];
     static Handler handlers_[MAX_HANDLERS];
     static int handlerCount_;
-    static bool tableReady_;
-    static void buildTable();
+    static void buildTable(); // once, before the first Core of this model (Cpu::Cpu())
     static Handler decode(uint16_t op);
     inline void execOne();
     YAC68K_NOINLINE void runUntil(uint64_t end);
