@@ -27,8 +27,8 @@ What differs from x87 and from most IEEE 754 libraries:
   2^-16383, and denormalized numbers go down to 2^-16446.
 - UNFL is set for every result that is too small for a normalized number, also for an exact one. The check comes before
   rounding. The accrued bit needs INEX2 as well.
-- INEX2 means that rounding lost something. An overflow alone does not set it, but it causes the inexact exception if that is enabled
-  and the overflow exception is not (UM 6-17).
+- INEX2 means that rounding lost something. An overflow alone does not set it, but it causes the inexact exception if
+  that is enabled and the overflow exception is not (UM 6-17).
 - Single and double rounding precision limit the exponent range too, not only the mantissa.
 - When both operands are NANs, the result is the one in the destination.
 
@@ -72,11 +72,11 @@ wrapped as in IEEE 754. The exception frames of the CPU do not exist yet; for FS
 
 ## Execution times
 
-`clocks()` of the FPU class (`Fpu`) has the time that an MC68881 needs for the last instruction: conversion of the operand,
-calculation and rounding, from the detailed tables of UM 8.5.2. They depend on the format, on the type of the operands
-(normalized or not, zero, infinity, NAN), on the precision, and on overflow and underflow. Transfers over the bus are
-not included, because they depend on the CPU. The manual calls these times "reasonably accurate" (UM 8-1), not exact.
-The peripheral uses them only after `setTiming(true)`, see [below](#timing).
+`clocks()` of the FPU class (`Fpu`) has the time that an MC68881 needs for the last instruction: conversion of the
+operand, calculation and rounding, from the detailed tables of UM 8.5.2. They depend on the format, on the type of the
+operands (normalized or not, zero, infinity, NAN), on the precision, and on overflow and underflow. Transfers over the
+bus are not included, because they depend on the CPU. The manual calls these times "reasonably accurate" (UM 8-1), not
+exact. The peripheral uses them only after `setTiming(true)`, see [below](#timing).
 
 The manual has only a typical value for packed decimal numbers, FMOD and FREM, although the time depends on the
 operands. The typical value is used for all of them. For packed decimal it also has the longest times, which are not
@@ -157,9 +157,9 @@ progress; one that is damaged but valid continues with another instruction or op
 ### Timing
 
 After `setTiming(true)`, an instruction takes the time of the section [Execution times](#execution-times). An operand
-from the CPU first needs 3 clocks to get to the inside of the FPU, or 5 for D (UM 8-24, for the MC68881); the k-factor from a data
-register adds nothing. The class has no clock. Tell it with `addCycles()` how much time has passed, in clocks of the
-FPU, before each access to it, for example:
+from the CPU first needs 3 clocks to get to the inside of the FPU, or 5 for D (UM 8-24, for the MC68881); the k-factor
+from a data register adds nothing. The class has no clock. Tell it with `addCycles()` how much time has passed, in
+clocks of the FPU, before each access to it, for example:
 
 ```cpp
 void syncFpu() { // the CPU runs at 8 MHz, the FPU at 16 MHz. now(): clocks of the CPU since the start
@@ -341,4 +341,15 @@ The constants of FMOVECR are in `src/fpu_constants.inc`, which `tests/fpu_consta
 
 ## Tests
 
-`fpu_arith_test`, `fpu_test`, `fpu_clocks_test`, `mc68881_test`, `fpu_oracle_test` and `fpu_accuracy_test`, see [testing.md](testing.md).
+[testing.md](testing.md#unit-tests) describes the tests. What the results rest on:
+
+| Area | Checked against |
+|---|---|
+| Arithmetic, conversions, packed decimal, transcendental functions, INEX2 | GNU MPFR, 5 million generated operands per run and 20 million in one CI job; x87 hardware where it does the same |
+| Correct rounding of packed decimal, reduction of angles | a proof by computer for all operands (`tests/fpu_decimal_proof.py`, `tests/fpu_reduction_proof.py`) |
+| Command words, responses, dialogs, frames, exceptions, condition codes | tables written from the manuals |
+| Execution times | the tables of UM section 8 and the example of Table 8-5 |
+| The choices in the table above | nothing but the manuals: tests only keep them as they are |
+
+No real MC68881 or MC68882 was used. All lines and branches of the FPU are covered by the unit tests, and every
+operation is executed with every format and every register as its source.

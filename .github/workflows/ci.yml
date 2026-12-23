@@ -49,6 +49,7 @@ jobs:
             echo '### Bench (${{ matrix.os }})'
             echo '```'
             build/yac68k_bench 1
+            build/yac68k_fpu_bench
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Use from other projects (add_subdirectory, find_package, FetchContent, yac68k.cmake, yac68k.mk, sources)
@@ -334,6 +335,7 @@ jobs:
             echo '### Bench (windows, ${{ matrix.compiler }}, test code /EHsc)'
             echo '```'
             build/Release/yac68k_bench.exe 1
+            build/Release/yac68k_fpu_bench.exe
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           cmake -S . -B build-noeh ${{ matrix.toolset }} -DYAC68K_BUILD_EXAMPLES=OFF \

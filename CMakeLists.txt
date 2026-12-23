@@ -200,6 +200,8 @@ if(YAC68K_BUILD_TESTS)
   # Speed and bus error cost (docs/platforms.md, Compilers); not a test
   add_executable(yac68k_bench tests/bench/bench.cpp)
   target_link_libraries(yac68k_bench PRIVATE yac68k::yac68k)
+  add_executable(yac68k_fpu_bench tests/bench/fpu_bench.cpp)
+  target_link_libraries(yac68k_fpu_bench PRIVATE yac68k::mc68881)
 
   # SingleStepTests/m68000 (docs/testing.md). The runner (POSIX <dirent.h>) is built where that header exists; the test
   # is added only when the data directory (tests/sst/fetch.sh) is given, so that ctest does not report it as skipped.

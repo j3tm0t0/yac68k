@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <vector>
+
 #include "mc68881_sequence.h"
 
 using namespace m68k::fpu;
@@ -206,6 +208,13 @@ void clearException(Mc68881& d) {
 
 // Whole instructions with a driver that follows the responses, against Fpu. clocks: that pass with each access, or 0
 // without execution times
+// The commands that differ only in the destination register, the constant of FMOVECR, the k-factor or the register list,
+// as one number. For arithmetic it has the operation and the format, or the register, of the source.
+int commandKind(const Command& c) {
+    const bool arithmetic = (c.transfer == kNoTransfer && c.word >> 10 != 0x17) || c.transfer == kOperandIn;
+    return (c.word >> 10) << 7 | (arithmetic ? c.word & 0x7f : 0);
+}
+
 void testInstructions(FpuModel model, uint32_t clocks) {
     Mc68881 device(model);
     device.setTiming(clocks != 0);
@@ -216,6 +225,7 @@ void testInstructions(FpuModel model, uint32_t clocks) {
     uint32_t in[24];
     for (uint32_t& v : in) v = 0;
     int counts[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    std::vector<bool> executed(64 * 128);
     for (int i = 0; i < (clocks ? 30000 : 100000) && failures < 10; i++) {
         const fpu_sequence::Step s = g.next();
         for (int j = 23; j >= 3; j--) in[j] = in[j - 3];
@@ -259,6 +269,7 @@ void testInstructions(FpuModel model, uint32_t clocks) {
                 counts[4]++;
             }
         }
+        if (!s.conditional && !exception) executed[commandKind(c)] = true;
         if (exception) {
             CHECK_EQ(device.read16(kResponse), r); // stays until the acknowledge
             device.write16(kControl, 2);
@@ -281,6 +292,16 @@ void testInstructions(FpuModel model, uint32_t clocks) {
         CHECK_EQ(same(stateOf(device).fpu, [&fpu] { FpuState f; fpu.saveState(f); return f; }()), 1);
     }
     for (int i = 0; i < 5; i++) CHECK_EQ(counts[i] > 50, 1);
+    // Every kind of command that is not illegal was executed to the end
+    std::vector<bool> kinds(64 * 128);
+    int missing = 0;
+    for (int word = 0; word < 0x10000; word++) {
+        const Command c = fpu.decode((uint16_t)word);
+        if (c.transfer == kIllegal || kinds[commandKind(c)]) continue;
+        kinds[commandKind(c)] = true;
+        missing += !executed[commandKind(c)];
+    }
+    CHECK_EQ(missing, 0);
     if (clocks < 1000) CHECK_EQ(counts[5] > 50, clocks != 0);
     CHECK_EQ(driver.waits > 10000, clocks != 0 && clocks < 1000);
 }
