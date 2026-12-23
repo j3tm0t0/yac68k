@@ -29,10 +29,7 @@ void CpuCore::getRegisters(Registers& r) const {
         r.ssp = inactiveSp_;
     }
     r.sr = getSR();
-    // While stopped by STOP, pc_ points at the next instruction and IRD / IRC still hold STOP and its immediate.
-    // Return the address of the STOP as PC, so that PC and the two prefetch words agree (setRegisters() with them runs
-    // STOP again)
-    r.pc = stopped_ ? pc_ - 4 : pc_;
+    r.pc = pc(); // the address of the STOP while stopped
     r.prefetch[0] = ird_;
     r.prefetch[1] = irc_;
 }

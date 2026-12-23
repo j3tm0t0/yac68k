@@ -364,7 +364,7 @@ processing of another bus or address error halts the CPU (double fault).
 ### Callbacks
 
 From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions),
-`endRun()`, `setFastPage()` / `clearFastPages()`, and the functions that only read, such as `halted()` or
+`endRun()`, `setFastPage()` / `clearFastPages()`, and the functions that only read, such as `halted()`, `pc()` or
 `getRegisters()`. Call `busError()` only from the memory callbacks (`read8`, `read16`, `write8`, `write16`, `tasRead`,
 `tasWrite`, and on the 68010 `cpuSpaceRead`, `cpuSpaceWrite`) and from `interruptAck()`, not from `resetDevices()`. Do
 not call `step()`, `run()`, `reset()`, `saveState()` or `loadState()`.
@@ -375,6 +375,9 @@ not call `step()`, `run()`, `reset()`, `saveState()` or `loadState()`.
   prefetch words (IRD, the word at PC, and IRC, the word at PC + 2). The CPU executes the instruction in IRD next, so
   if you change the PC, also load the two words at the new PC.
 - `setRegisters()` also ends the halted and stopped states.
+- `pc()` gives the PC alone, without copying the other registers (for breakpoints or traces, for example). It is
+  always the same value as `Registers::pc` after `getRegisters()`. Inside a Bus callback that value moves as the
+  instruction reads its extension words and prefetches: it is not the address of the instruction being executed.
 - `getControlRegisters()` / `setControlRegisters()` read and write `m68k::ControlRegisters`: VBR, SFC and DFC, the
   registers that the 68010 and later models add. They are not in `Registers`. On the 68000, `getControlRegisters()`
   gives 0 for all three and `setControlRegisters()` returns false. `setControlRegisters()` also returns false for SFC

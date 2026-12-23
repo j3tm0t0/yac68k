@@ -20,6 +20,8 @@ the changes listed under "Unreleased".
   `YAC68K_MC68881_SOURCES` in `yac68k.cmake`, `YAC68K_MC68881_SRCS` in `yac68k.mk`. Nothing changes for programs that do
   not use it, except that a build of all of `src/*.cpp` now compiles these files too; use `YAC68K_SOURCES` /
   `YAC68K_SRCS` to leave them out. `Mc68881State::VERSION` and `FpuState::VERSION` start at 1 (#96).
+- `Cpu::pc()`: the program counter without copying all registers, the same value as `Registers::pc` after
+  `getRegisters()` (#129).
 
 ## 1.0.0 (2026-12-24)
 
@@ -55,7 +57,9 @@ emulated behaviour does not change from 0.1.0.
 
 ## 0.1.0 (not tagged)
 
-The first version: `main` up to commit `e231ac9` (#46). It was never tagged.
+The first version: `main` up to commit `e231ac9` (#46). It was never tagged. Programs that used an earlier commit
+may see other cycle counts for interrupts with a vector number, STOP and address errors, and other results where the
+first commit was wrong (for example LINK A7, CHK and bus error frames).
 
 - A cycle-counting MC68000 core: the whole instruction set with the cycles of each instruction and the prefetch,
   bus and address errors, double fault, trace, interrupts (autovectored, vectored, spurious, level 7 edge), STOP,
