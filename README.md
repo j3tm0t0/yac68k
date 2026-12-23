@@ -253,8 +253,8 @@ exception clears T before a trace exception would be taken). What the core does:
   instruction for a MOVE to -(An), which prefetches before it writes), except: + 0 instead of the first + 2 after a
   (d16, An), (d8, An, Xn), (d16, PC) or (d8, PC, Xn) operand; + 4 for a word -(An) operand, ADDX / SUBX -(An), CMPM,
   MOVEM (any mode), UNLK and a MOVE write to (An) or (An)+ (a MOVE write to another mode, -(An) included, uses + 2
-  whatever the source mode); DBcc stacks the start + 4, JSR its return address, BSR the (odd) branch target; other branches (Bcc,
-  JMP, RTS, RTR, RTE) the start + 2.
+  whatever the source mode); DBcc stacks the start + 4, JSR its return address, BSR the (odd) branch target; other
+  branches (Bcc, JMP, RTS, RTR, RTE) the start + 2.
 - The I/N bit of the status word is 0, also for a branch to an odd address. A MOVE.W to -(An) stacks the next
   instruction (already prefetched) as IR and in the upper bits of the status word.
 - An after a faulting (An)+ or -(An) operand: a word access has already changed An. A long (An)+ has not; a long
@@ -269,11 +269,11 @@ exception clears T before a trace exception would be taken). What the core does:
   word for the other modes, and V and C are cleared.
 
 Bus errors use the same exception processing (8 internal cycles and the same stacked PC and IR) after the faulting
-bus cycle; a byte -(An) operand or MOVE.B to -(An) is treated like the word one there. The address register and MOVE.L flag rules above are applied only for odd addresses, so after a bus error
-An and the flags can differ from an address error at the same point. The data has no bus errors and no odd stack
-pointer (pushes by BSR, JSR, PEA, LINK or exception processing), so these cases are not tested against it. An odd
-vector in exception processing still stacks the vector - 4 with I/N = 1, as before (its cycles changed like every
-address error).
+bus cycle; a byte -(An) operand or MOVE.B to -(An) is treated like the word one there. The address register and
+MOVE.L flag rules above are applied only for odd addresses, so after a bus error An and the flags can differ from an
+address error at the same point. The data has no bus errors and no odd stack pointer (pushes by BSR, JSR, PEA, LINK
+or exception processing), so these cases are not tested against it. An odd vector in exception processing still
+stacks the vector - 4 with I/N = 1, as before (its cycles changed like every address error).
 
 ## License
 
