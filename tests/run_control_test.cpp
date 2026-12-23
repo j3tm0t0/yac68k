@@ -139,7 +139,8 @@ void checkEndRunIn(const char* what, std::initializer_list<uint16_t> insn, uint1
     // The reference: the 3 NOPs and the instruction, step by step
     int64_t want = 0;
     for (int i = 0; i < 4; i++) want += refCpu.step();
-    if (want != 3 * 4 + insnCycles) printf("  %s: the reference took %lld cycles\n", what, (long long)want);
+    if (want != 3 * 4 + insnCycles) printf("  %s:\n", what);
+    CHECK_EQ(want, 3 * 4 + insnCycles);
     CHECK_EQ(hooks > 0, true);
     CHECK_EQ(used, want);
     CHECK_EQ(pc(cpu), pc(refCpu));
@@ -227,7 +228,9 @@ void testEndRunThenBusError() {
         cpu.endRun();
         cpu.busError(HOOK, false, m68k::FC_SUPER_DATA);
     };
+    uint64_t atStart = cpu.cycles();
     int64_t used = cpu.run(100000);
+    CHECK_EQ((uint64_t)used, cpu.cycles() - atStart);
     CHECK_EQ(pc(cpu), handler(2));
     CHECK_EQ(cpu.halted(), false);
     // The run ended right after the exception processing: the next step() executes the handler's first NOP
@@ -235,7 +238,7 @@ void testEndRunThenBusError() {
     uint64_t before = cpu.cycles();
     CHECK_EQ(cpu.step(), 4);
     CHECK_EQ(pc(cpu), handler(2) + 2);
-    CHECK_EQ(used > 0 && cpu.cycles() == before + 4, true);
+    CHECK_EQ(cpu.cycles(), before + 4);
 }
 
 // Outside run(), endRun() does nothing: before run(), between runs, and from a callback in step() or reset()
@@ -441,8 +444,10 @@ void testLoadStatePending() {
     cpu.saveState(s);
     s.halted = true;
     CHECK_EQ(cpu.loadState(s), true);
+    uint32_t haltedAt = pc(cpu);
     CHECK_EQ(cpu.step(), 4);
     CHECK_EQ(cpu.halted(), true);
+    CHECK_EQ(pc(cpu), haltedAt); // nothing executed
     s.halted = false;
     CHECK_EQ(cpu.loadState(s), true);
     CHECK_EQ(cpu.step(), 4); // a NOP of the handler
