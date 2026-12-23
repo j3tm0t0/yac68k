@@ -5,8 +5,7 @@ What may change between versions from 1.0 on. Before 1.0 (0.x), any minor versio
 yac68k keeps source compatibility, not binary compatibility: within a major version your code keeps compiling and
 working, but you build it with the library again.
 
-> These rules take effect with 1.0. The points marked *Planned* depend on changes for 1.0 that are not merged yet
-> (#7).
+> These rules take effect with 1.0.
 
 ## Two kinds of behaviour
 
@@ -39,8 +38,8 @@ for the exact version (`find_package(yac68k 1.2.3 EXACT)`).
 - The types, functions and constants in `include/yac68k/`, except `m68k::detail` and what the header marks as internal.
 - What the README and the header comments say about them.
 - The build interface: the CMake target `yac68k::yac68k`, the `YAC68K_*` CMake options, the variables of
-  `yac68k.cmake` and `yac68k.mk`, the macros `YAC68K_SETJMP_HEADER`, `YAC68K_SETJMP`, `YAC68K_LONGJMP` and
-  `YAC68K_LAUNDER`, C++11 as the minimum, and the compilers that CI tests.
+  `yac68k.cmake` and `yac68k.mk`, the macros `YAC68K_SETJMP_HEADER`, `YAC68K_SETJMP`, `YAC68K_LONGJMP`,
+  `YAC68K_LAUNDER` and `YAC68K_NODISCARD`, C++11 as the minimum, and the compilers that CI tests.
 
 Not part of it: `m68k::detail`, `include/yac68k/m68k_internal.h`, the files in `src/` and their names, the test
 and bench programs, and the SingleStepTests baselines.
@@ -99,8 +98,8 @@ From 1.0 on, `loadState()` accepts a state saved by any earlier version with the
 the fields that its `VERSION` had, leave the others value-initialized (`m68k::CpuState s{};`), and set `version` to
 the value it was saved with.
 
-- The first `VERSION` covered is the one that 1.0 ships (*Planned*: 3). States with `VERSION` 1 and 2, from before
-  1.0, are not accepted. The changelog says how to convert them by hand.
+- The first `VERSION` covered is the one that 1.0 ships. States with an earlier `VERSION`, from before 1.0, are not
+  accepted. The changelog says how to convert them by hand.
 - A new field needs a value that means "as before". `loadState()` gives it that value for older states, so the
   conversion needs nothing but the state. A change that cannot be converted from the state alone, such as the change
   from version 1 to 2 (it reads memory), needs a major version.
@@ -114,9 +113,14 @@ change of `VERSION` after 1.0.
 
 ### CPU models
 
-These rules also hold for the 68010 and later models (*Planned*, #65):
+These rules also hold for the 68010 and later models:
 
 - A state names the CPU model it was saved from (`CpuState::model`). `loadState()` switches the `Cpu` to that model,
   and returns false and changes nothing if the build does not have it (`Cpu::modelAvailable()`).
-- The state of a later model that the 68000 does not have (control registers, FPU, MMU, caches) goes into separate
-  structs, each with its own `VERSION` and the same rules. `CpuState` stays the part that all models share.
+- The few registers that the 68010 adds (VBR, SFC, DFC) are fields of `CpuState` itself, so that `saveState()` is
+  complete for the 68010. On the 68000 they are 0.
+- `Registers` does not grow for later models: their registers are read and written through separate structs, such
+  as `ControlRegisters` with `getControlRegisters()` / `setControlRegisters()`. Existing code may pass a `Registers`
+  that it did not initialize, so new fields there could set registers by accident.
+- The large parts of later models (FPU, MMU, caches) get their own state structs, each with its own `VERSION` and the
+  same rules.
