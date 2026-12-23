@@ -32,6 +32,16 @@ jobs:
           qemu-system-arm --version | head -1
       - name: Build
         run: make -C tests/baremetal COMPILER=${{ matrix.compiler }}
+      - name: List the symbols the core needs from outside
+        run: |
+          # setjmp / longjmp (YAC68K_SETJMP_HEADER), libgcc helpers (__aeabi_*) and memset / memcpy only
+          b=tests/baremetal/build-${{ matrix.compiler }}
+          undef=$(arm-none-eabi-nm -u "$b/m68k.cpp.o" "$b/m68k_state.cpp.o" | awk 'NF == 2 && $1 == "U" {print $2}' | sort -u)
+          echo "$undef"
+          if echo "$undef" | grep -Ev '^(setjmp|longjmp|memset|memcpy|__aeabi_[a-z0-9_]+)$'; then
+            echo "unexpected symbols"
+            exit 1
+          fi
       - name: Run on QEMU
         run: |
           set -o pipefail

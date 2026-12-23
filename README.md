@@ -155,16 +155,19 @@ a bus callback) and an address error, once with `step()` and once with `run()`. 
 
 - `setjmp` / `longjmp` through `YAC68K_SETJMP_HEADER` (a few lines of assembly for ARMv7-M:
   [setjmp.S](tests/baremetal/setjmp.S), [baremetal_setjmp.h](tests/baremetal/baremetal_setjmp.h)).
-- libgcc for 64-bit division (`__aeabi_ldivmod`); the core's objects refer to nothing else outside themselves.
-- `operator delete(void*)`, because `m68k::Bus` has a virtual destructor (the deleting destructor of a `Bus` subclass
-  refers to it; it is not called unless you delete a bus).
+- libgcc. Outside themselves, the core's objects may refer only to `setjmp` / `longjmp`, libgcc routines
+  (`__aeabi_*`) and `memset` / `memcpy` (CI checks this with `nm`). With the GCC and Clang versions tried, the only
+  libgcc routine was 64-bit division (`__aeabi_ldivmod`).
+- `operator delete`, because `m68k::Bus` has a virtual destructor (the deleting destructor of a `Bus` subclass refers
+  to it; it is not called unless you delete a bus). C++14 and later may also use the sized
+  `operator delete(void*, size_t)`.
+- Depending on the compiler and options, `__cxa_pure_virtual` and `memset` / `memcpy`, which
+  [runtime.cpp](tests/baremetal/runtime.cpp) defines.
 - Only because the test has a global `Bus` subclass with a non-trivial destructor: `__aeabi_atexit` (GCC) or
   `__cxa_atexit` (Clang), and `__dso_handle`.
 
-[runtime.cpp](tests/baremetal/runtime.cpp) also defines `__cxa_pure_virtual` and `memset` / `memcpy`; neither
-compiler referred to them in this build at `-O2`, but other compilers or options may. The opcode table is a static
-array filled when the first `Cpu` is constructed, so it takes RAM (`.bss`): 256 KB with 32-bit pointers, 512 KB with
-64-bit pointers.
+The opcode table is a static array filled when the first `Cpu` is constructed, so it takes RAM (`.bss`): 256 KB with
+32-bit pointers, 512 KB with 64-bit pointers.
 
 ### Threads
 
