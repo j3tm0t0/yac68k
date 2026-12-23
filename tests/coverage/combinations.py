@@ -20,36 +20,51 @@ import sys
 MODES = ["Dn", "An", "(An)", "(An)+", "-(An)", "(d16,An)", "(d8,An,Xn)"]
 MODES7 = ["(xxx).W", "(xxx).L", "(d16,PC)", "(d8,PC,Xn)", "#<data>"]
 CONDITIONS = "RA SR HI LS CC CS NE EQ VC VS PL MI GE LT GT LE".split()
-# Forms whose low 6 bits are not an effective address, by the start of the name
-NO_EA = ("ORI to", "ANDI to", "EORI to", "MOVEP", "SWAP", "EXT", "TRAP", "LINK", "UNLK", "MOVE to USP", "MOVE from USP",
-         "RESET", "NOP", "STOP", "RTE", "RTS", "RTR", "DBcc", "MOVEQ", "CMPM", "EXG")
+# Forms without an effective address, by the start of the name. Every such form must be in one of the lists, and every
+# name in the lists must belong to a form: otherwise the script stops
+ONE_KIND = ("ORI to", "ANDI to", "EORI to", "MOVEP", "SWAP", "EXT", "TRAP", "LINK", "UNLK", "MOVE to USP",
+            "MOVE from USP", "RESET", "NOP", "STOP", "RTE", "RTS", "RTR", "DBcc", "MOVEQ", "CMPM", "EXG")
 TWO_MODES = ("ADDX", "SUBX", "ABCD", "SBCD")  # Dn,Dn or -(An),-(An): bit 3
 SHIFTS = ("ASR.", "ASL.", "LSR.", "LSL.", "ROXR.", "ROXL.", "ROR.", "ROL.")
+BRANCH = "BRA/BSR/Bcc"
 
 
-def combination(op, name):
-    if name == "BRA/BSR/Bcc":
+def combination(op, ea, name):
+    if ea:
+        mode, reg = op >> 3 & 7, op & 7
+        return name, MODES[mode] if mode < 7 else MODES7[reg]
+    if name == BRANCH:
         low = op & 0xFF
         return f"B{CONDITIONS[op >> 8 & 15]}", "word" if low == 0 else "odd byte" if low & 1 else "even byte"
     if name.startswith(TWO_MODES):
         return name, "-(An),-(An)" if op & 8 else "Dn,Dn"
     if name.startswith(SHIFTS):
         return name, "count in Dn" if op & 0x20 else "immediate count"
-    if name.startswith(NO_EA):
+    if name.startswith(ONE_KIND):
         return name, ""
-    mode, reg = op >> 3 & 7, op & 7
-    return name, MODES[mode] if mode < 7 else MODES7[reg]
+    sys.exit(f"{name} has no effective address: add it to one of the lists in {__file__}")
 
 
 def main():
     root = pathlib.Path(__file__).resolve().parents[2]
     data = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else root / "build-coverage") / "data"
-    if len(sys.argv) > 2 or not (data / "opcodes.txt").is_file():
+    if len(sys.argv) > 2:
+        sys.exit(__doc__)
+    if not (data / "opcodes.txt").is_file():
         sys.exit(f"{data}/opcodes.txt is missing: run tests/coverage/run.sh first\n\n{__doc__}")
     opcodes = collections.defaultdict(list)
+    names = set()  # of the forms without an effective address
     for line in (data / "opcodes.txt").read_text().splitlines():
-        op, name = line.split(" ", 1)
-        opcodes[combination(int(op, 16), name)].append(int(op, 16))
+        op, ea, name = (line.split(" ", 2) + [""])[:3]
+        if ea not in ("ea", "-"):
+            sys.exit(f"{data}/opcodes.txt is from another version: run tests/coverage/run.sh again")
+        opcodes[combination(int(op, 16), ea == "ea", name)].append(int(op, 16))
+        if ea == "-":
+            names.add(name)
+    for start in (*ONE_KIND, *TWO_MODES, *SHIFTS, BRANCH):
+        if not any(name.startswith(start) for name in names):
+            sys.exit(f"no instruction without an effective address starts with \"{start}\": "
+                     f"correct the list in {__file__}")
 
     executed = {}
     for name in ("sst", "unit"):

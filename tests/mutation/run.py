@@ -7,9 +7,9 @@ Each entry of tests/mutation/mutations.txt changes one place of src/ or include/
 (in a temporary directory; the source tree is not touched) and every unit test (tests/*_test.cpp and
 tests/*/*_test.cpp) runs with it. A change that no test notices is a gap in the tests.
 
-Exit status 1 if a mutation survives, no longer fits the source, does not compile, or is marked as equivalent but is
-noticed. Run by hand, not in CI: after a change of the structure of the core, after a change of the tests, and for
-a new CPU model. See docs/testing.md.
+Exit status 1 if a mutation survives, no longer fits the source, does not compile, is marked as equivalent but is
+noticed, or is not noticed by the test that the entry names. Run by hand, not in CI: after a change of the structure of
+the core, after a change of the tests, and for a new CPU model. See docs/testing.md.
 """
 import argparse
 import os
@@ -22,11 +22,12 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+SUFFIXES = (".cpp", ".h", ".hpp", ".inc")
 
 
 class Mutation:
     def __init__(self, name, line):
-        self.name, self.line, self.old, self.new, self.equivalent = name, line, [], [], None
+        self.name, self.line, self.old, self.new, self.equivalent, self.test = name, line, [], [], None, None
 
 
 def read_mutations(path):
@@ -36,17 +37,22 @@ def read_mutations(path):
             mutations.append(Mutation(line[1:-1], n))
         elif not line.strip() or line.startswith("#"):
             continue
-        elif not mutations or line[0] not in "-+=":
-            sys.exit(f"{path}:{n}: expected \"[name]\", \"- old\", \"+ new\", \"= equivalent: reason\" or \"# comment\"")
+        elif not mutations or line[0] not in "-+=@":
+            sys.exit(f"{path}:{n}: expected \"[name]\", \"- old\", \"+ new\", \"= equivalent: reason\", "
+                     "\"@ test\" or \"# comment\"")
         elif line[0] == "-":
             mutations[-1].old.append(line[1:].strip())
         elif line[0] == "+":
             mutations[-1].new.append(line[1:].strip())
+        elif line[0] == "@":
+            mutations[-1].test = line[1:].strip()
         else:
             reason = re.fullmatch(r"= equivalent: (.+)", line)
             if not reason:
                 sys.exit(f"{path}:{n}: expected \"= equivalent: reason\"")
             mutations[-1].equivalent = reason[1]
+    if not mutations:
+        sys.exit(f"{path}: no mutations")
     names = [m.name for m in mutations]
     for m in mutations:
         if not m.old:
@@ -57,7 +63,7 @@ def read_mutations(path):
 
 
 def sources():
-    return sorted(p for d in ("src", "include") for p in (ROOT / d).rglob("*") if p.is_file())
+    return sorted(p for d in ("src", "include") for p in (ROOT / d).rglob("*") if p.suffix in SUFFIXES)
 
 
 def find(mutation, texts):
@@ -148,6 +154,9 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="yac68k-mutation-") as tmp:
         builder = Builder(args.cxx, pathlib.Path(tmp))
+        for m in mutations:
+            if m.test and m.test not in map(builder.name, builder.tests):
+                sys.exit(f"mutations.txt:{m.line}: there is no test {m.test}")
         original = builder.tree("original")
         error = builder.compile_tests(original / "include", original)
         failed = None
@@ -185,11 +194,16 @@ def main():
                 elif m.equivalent:
                     print(f"equivalent      [{m.name}]")
                     equivalent += 1
+                elif failed and m.test and m.test not in failed:
+                    print(f"NOT BY {m.test}  [{m.name}] (mutations.txt:{m.line}): only {', '.join(failed)}")
+                    bad += 1
                 elif not failed:
                     print(f"SURVIVED        [{m.name}] (mutations.txt:{m.line}): no test notices it")
                     bad += 1
                 else:
-                    print(f"noticed         [{m.name}]: {', '.join(failed)}")
+                    path, match = places[m.name]
+                    place = f"{path.relative_to(ROOT)}:{texts[path].count(chr(10), 0, match.start()) + 1}"
+                    print(f"noticed         [{m.name}] ({place}): {', '.join(failed)}")
                     noticed += 1
     left_out = len(mutations) - len(selected) - sum(not p for p in places.values())
     print(f"{'FAIL' if bad else 'PASS'}: {len(mutations)} mutations: {noticed} noticed, {equivalent} equivalent, "

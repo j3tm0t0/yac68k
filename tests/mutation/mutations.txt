@@ -4,6 +4,7 @@
 #   - text                     the text in src/ or include/, one or more lines
 #   + text                     what replaces it; no line to delete it
 #   = equivalent: reason       the change makes no difference that a test could notice
+#   @ test                     this test has to notice it (for example m68010_timing_test), not just any test
 #
 # The old text has to be in the sources exactly once: add lines around it if it is not. Line breaks, indentation and
 # // comments do not matter; leave comments out.
@@ -77,6 +78,10 @@
 + a_[reg] += S;
 
 [Condition table: LE is wrong]
+- 0x0c03, 0xf3fc
++ 0x0c03, 0xf3fd
+
+[Condition table: LT is wrong]
 - 0xcc33, 0x33cc
 + 0xcc33, 0x33cd
 

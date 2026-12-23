@@ -86,7 +86,7 @@ def read_show(path, root):
 def read_opcodes(path):
     valid = {}
     for line in path.read_text().splitlines():
-        op, name = line.split(" ", 1)
+        op, _, name = line.split(" ", 2)
         if int(op, 16) in valid:
             sys.exit(f"{path}: {op} appears twice")
         valid[int(op, 16)] = name
