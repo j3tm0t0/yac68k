@@ -533,4 +533,3 @@
 - uint32_t t = MODEL >= 2 ? ea<4>(MODE, REG) : eaControlJump(MODE, REG);
 + uint32_t t = eaControlJump(MODE, REG);
 @ m68020/ea_test
-
