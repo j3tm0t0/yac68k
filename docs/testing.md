@@ -130,11 +130,14 @@ The check fails, with status 1, for each of these:
 - `NOT EQUIVALENT`: a test notices an entry with that mark. The reverse can't be checked: read these entries again when
   the code around them changes.
 - `NOT BY ...`: other tests notice the error, but not the one that the entry names.
-- `DOES NOT APPLY`: the old text is not in the sources, or more than once. The code was rewritten: adapt the entry to the
-  new code, or remove it if the rule is gone.
+- `DOES NOT APPLY`: the old text is not in the sources, or more than once. The code was rewritten: adapt the entry to
+  the new code, or remove it if the rule is gone.
 - `DOES NOT BUILD`: the changed core does not compile.
+- `NOT COMPILED`: the compiled core is the same with and without the change. The text is in code that is not used, such as
+  an old file or template (move the entry to the code that is used), or the new text means the same as the old one.
 
-It also stops if the unchanged core does not pass the tests.
+It also stops if the unchanged core does not pass the tests, or if a test includes a file of `src/` or `include/` by a
+path that does not depend on `-I`.
 
 ## SingleStepTests/m68000
 

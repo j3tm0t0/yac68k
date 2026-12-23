@@ -7,9 +7,9 @@ Each entry of tests/mutation/mutations.txt changes one place of src/ or include/
 (in a temporary directory; the source tree is not touched) and every unit test (tests/*_test.cpp and
 tests/*/*_test.cpp) runs with it. A change that no test notices is a gap in the tests.
 
-Exit status 1 if a mutation survives, no longer fits the source, does not compile, is marked as equivalent but is
-noticed, or is not noticed by the test that the entry names. Run by hand, not in CI: after a change of the structure of
-the core, after a change of the tests, and for a new CPU model. See docs/testing.md.
+Exit status 1 if a mutation survives, no longer fits the source, does not compile, is in code that is not compiled, is
+marked as equivalent but is noticed, or is not noticed by the test that the entry names. Run by hand, not in CI: after
+a change of the structure of the core, after a change of the tests, and for a new CPU model. See docs/testing.md.
 """
 import argparse
 import os
@@ -106,10 +106,10 @@ class Builder:
         self.tests = sorted((ROOT / "tests").glob("*_test.cpp")) + sorted((ROOT / "tests").glob("*/*_test.cpp"))
         self.units = sorted((ROOT / "src").glob("*.cpp"))
 
-    def compile(self, source, tree, out):
+    def compile(self, source, tree, out, optimize="-O1"):
         """Compiles with the headers of `tree`, and writes the names of the files used to a .d file next to `out`"""
-        return self.error([self.cxx, "-std=c++11", "-O1", "-I", str(tree / "include"), "-I", str(tree / "src"),
-                           "-MMD", "-MF", str(out.with_suffix(".d")), "-c", str(source), "-o", str(out)])
+        return self.error([self.cxx, "-std=c++11", optimize, "-I", str(tree / "include"), "-I",
+                           str(tree / "src"), "-MMD", "-MF", str(out.with_suffix(".d")), "-c", str(source), "-o", str(out)])
 
     @staticmethod
     def error(command):
@@ -125,12 +125,27 @@ class Builder:
             if error:
                 return error
             rule = (tree / f"test{i}.d").read_text(encoding="utf-8")
-            files = [pathlib.Path(f).resolve() for f in shlex.split(rule.split(": ", 1)[1])]
+            files = [pathlib.Path(f).resolve() for f in shlex.split(rule.split(": ", 1)[1].replace("\\\n", " "))]
             for f in files:
                 if ROOT / "src" in f.parents or ROOT / "include" in f.parents:
                     return f"{t} includes {f} by a path that does not depend on -I: it would not see the change"
             self.uses.append({f.relative_to(tree.resolve()) for f in files if tree.resolve() in f.parents})
         return None
+
+    def same_code(self, tree):
+        """Whether the core of `tree` compiles to the same code as the original. Without optimization, so that a change
+        without effect is still seen, but one in code that is not compiled (an unused file or template) is not"""
+        for unit in self.units:
+            objects = []
+            for t in (self.original, tree):
+                out = tree / f"compare_{t.name}.o"
+                error = self.compile(t / "src" / unit.name, t, out, "-O0")
+                if error:
+                    sys.exit(error)
+                objects.append(out.read_bytes())
+            if objects[0] != objects[1]:
+                return False
+        return True
 
     @staticmethod
     def name(test):
@@ -209,7 +224,7 @@ def main():
         if not error:
             failed, error = builder.run(original)
         if error or failed:
-            sys.exit(f"the unchanged core fails: {error or ', '.join(failed)}")
+            sys.exit(f"it does not work with the unchanged core: {error or ', '.join(failed)}")
 
         def check(item):
             number, m = item
@@ -219,16 +234,20 @@ def main():
             text = texts[path]
             (tree / relative).write_text(text[:start] + m.new + text[end:], encoding="utf-8")
             failed, error = builder.run(tree, relative)
+            unused = not error and not failed and builder.same_code(tree)
             shutil.rmtree(tree)
-            return m, failed, error
+            return m, failed, error, unused
 
         noticed = equivalent = 0
         with ThreadPoolExecutor(args.jobs) as pool:
-            for m, failed, error in pool.map(check, enumerate(selected)):
+            for m, failed, error, unused in pool.map(check, enumerate(selected)):
                 what = f"[{m.name}] (mutations.txt:{m.line}, {position(*places[m.name][:2])})"
                 tests = ", ".join(name + end for name, end in failed.items()) if failed else "no test"
                 if error:
                     print(f"DOES NOT BUILD  {what}:\n{error[:2000]}")
+                    bad += 1
+                elif unused:
+                    print(f"NOT COMPILED    {what}: the compiled core is the same as without the change")
                     bad += 1
                 elif m.equivalent and failed:
                     print(f"NOT EQUIVALENT  {what}: noticed by {tests}")

@@ -88,7 +88,7 @@ def read_opcodes(path):
     valid = {}
     for line in path.read_text().splitlines():
         op, ea, name = (line.split(" ", 2) + ["", ""])[:3]
-        if ea not in ("ea", "-"):
+        if ea not in ("ea", "-") or not name:
             sys.exit(f"{path} is from another version: run tests/coverage/run.sh again")
         if int(op, 16) in valid:
             sys.exit(f"{path}: {op} appears twice")
@@ -106,8 +106,8 @@ def read_executed(dirs):
             sys.exit(f"{d}: no .ops files")
         for f in files:
             data = f.read_text()
-            if len(data) != 65536:
-                sys.exit(f"{f}: bad size")
+            if len(data) != 65536 or data.strip("012"):
+                sys.exit(f"{f}: not 65536 digits 0 to 2")
             for op, c in enumerate(data):
                 best[op] = max(best[op], int(c))
     return {op for op, v in enumerate(best) if v == 2}

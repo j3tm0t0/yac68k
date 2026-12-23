@@ -17,7 +17,7 @@ import collections
 import pathlib
 import sys
 
-from report import read_opcodes
+from report import read_executed, read_opcodes
 
 MODES = ["Dn", "An", "(An)", "(An)+", "-(An)", "(d16,An)", "(d8,An,Xn)"]
 MODES7 = ["(xxx).W", "(xxx).L", "(d16,PC)", "(d8,PC,Xn)", "#<data>"]
@@ -70,18 +70,7 @@ def main():
     if gone:
         sys.exit(f"no longer forms without an effective address, correct the lists in {__file__}: {sorted(gone)}")
 
-    executed = {}
-    for name in ("sst", "unit"):
-        files = sorted((data / name).glob("*.ops"))
-        if not files:
-            sys.exit(f"{data / name}: no .ops files")
-        done = set()
-        for path in files:
-            text = path.read_text()
-            if len(text) != 65536:
-                sys.exit(f"{path}: {len(text)} opcodes")
-            done.update(op for op, c in enumerate(text) if c == "2")
-        executed[name] = done
+    executed = {name: read_executed([data / name]) for name in ("sst", "unit")}
     executed["unit+sst"] = executed["sst"] | executed["unit"]
 
     for name, done in executed.items():
