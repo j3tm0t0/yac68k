@@ -17,7 +17,8 @@
 //
 // FMOVEM of FP registers: pendingException(), then registerList() with readRegister() or writeRegister(). An access
 // fails: fpu.undoStore(), which does not take back a writeRegister().
-// Conditional instructions: pendingException(), then condition(). FSAVE and FRESTORE never ask for the exception:
+// Conditional instructions: pendingException(), then condition(); undoStore() if FScc cannot store the result.
+// FSAVE and FRESTORE never ask for the exception:
 //
 //   FSAVE: n = fpu.saveFrame(frame); write n long words; frameSaved(). Nothing has changed if a write fails
 //   FRESTORE: read a long word; n = Fpu040::frameLength(its upper word); 0: format error (vector 14)
@@ -95,9 +96,9 @@ public:
     // After execute() of kOperandOut: whether data is to be stored. False for vector 55, and for SNAN and OPERR with
     // an integer.
     bool storesData() const { return storesData_; }
-    // After execute() of kOperandOut or kControlOut, or registerList(), if an access failed and the instruction will
-    // start again: FPSR, FPIAR, used(), the exceptions and the frame are as before it. So FSAVE in the handler of the
-    // failed access still writes a null frame if this was the first instruction
+    // After execute() of kOperandOut or kControlOut, registerList(), or condition() that returned 0, if an access
+    // failed and the instruction will start again: FPSR, FPIAR, used(), the exceptions and the frame are as before it.
+    // So FSAVE in the handler of the failed access still writes a null frame if this was the first instruction
     void undoStore();
     int registerList(const Command& c, uint32_t dn, uint8_t list[8]);
 

@@ -123,6 +123,12 @@ mkdir -p "$work/plain"
 "$cxx" -std=c++11 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -I"$root/include" \
     "$root/src/m68k.cpp" "$root/src/m68k_state.cpp" "$root/examples/hello.cpp" -o "$work/plain/consumer"
 run "plain source files" "$work/plain/consumer"
+# Here with the 68040, so that the program runs FP instructions
+"$cxx" -std=c++11 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -DYAC68K_WITH_68040 -I"$root/include" \
+    "$root/src/m68k.cpp" "$root/src/m68k_state.cpp" "$root/src/fpu_arith.cpp" "$root/src/fpu_registers.cpp" \
+    "$root/src/fpu_040.cpp" "$root/src/fpu_040_frame.cpp" "$root/src/m68040_fpu.cpp" \
+    "$root/tests/consumer/fpu_040.cpp" -o "$work/plain/consumer_fpu_040"
+run_fpu_040 "plain source files" "$work/plain/consumer_fpu_040"
 
 echo "== a program with RTTI and a core without it"
 "$cxx" -std=c++11 -O2 -fno-exceptions -fno-rtti -I"$root/include" -c "$root/src/m68k.cpp" -o "$work/plain/m68k_nortti.o"

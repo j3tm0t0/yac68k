@@ -11,7 +11,9 @@
 // - An addressing mode that the instruction does not have, as an unknown command word: line F, frame $0, with nothing
 //   before it (UM40 9-20).
 // - An exception of an earlier instruction comes next: frame $0 with the address of this one (UM40 9-24 ff).
-//   Then the accesses to memory, and only after the last one An, so that a bus error leaves the FPU and An unchanged.
+//   Then the extension words and the accesses to memory, and only after the last one An, so that a bus error in them
+//   leaves the FPU and An unchanged. The fetch of the words after the instruction is not among them: as in the integer
+//   instructions, it comes last, when the instruction is complete.
 // - An exception of the instruction itself comes at its end, with the address of the next one: frame $2 for an
 //   instruction that the chip does not have (UM40 9-21), $3 for FMOVE to memory or Dn (UM40 8-23).
 
@@ -114,6 +116,13 @@ template <int MODEL> void Core<MODEL>::fpWrite040(uint16_t op, int len, uint32_t
 
 // ---------------------------------------------------------------- instructions
 
+// Takes the exception of an earlier instruction, before this one has done anything. False if there is none
+template <int MODEL> bool Core<MODEL>::fpPending040() {
+    const int vector = fpu040_->calls_->pendingException(*fpu040_);
+    if (vector) exception(vector, frameInstr_, 4);
+    return vector != 0;
+}
+
 // The general type (PRM 5-1): arithmetic, FMOVE, and FMOVE and FMOVEM of control registers
 template <int MODEL> void Core<MODEL>::opFpGeneral040(uint16_t op) {
     M68040Fpu& f = *fpu040_;
@@ -125,8 +134,7 @@ template <int MODEL> void Core<MODEL>::opFpGeneral040(uint16_t op) {
         const int extra = !list ? 0 : c.transfer == fpu::kRegistersIn ? CEA_PI : CEA_PD;
         if (!(copEaBit(op) & (copEaClass(c.ea) | extra))) return opLineF(op);
     }
-    const int pending = f.calls_->pendingException(f);
-    if (pending) return exception(pending, frameInstr_, 4);
+    if (fpPending040()) return;
     readExt();
     if (list) return fpMovem040(op, word);
     uint32_t data[3] = {0, 0, 0}, addr = 0;
@@ -176,8 +184,8 @@ template <int MODEL> void Core<MODEL>::fpMovem040(uint16_t op, uint16_t word) {
     prefetch();
 }
 
-// The condition of the next four instructions. False if an exception was taken instead: one of an earlier instruction
-// or BSUN, both with the address of this one (UM40 9-26)
+// The condition of the next four instructions, which call fpPending040() first. False if BSUN was taken instead, with
+// the address of this instruction (UM40 9-26). It changes the FPU, so extension words are read before it
 template <int MODEL> bool Core<MODEL>::fpCondition040(uint16_t predicate, bool& result) {
     const int vector = fpu040_->calls_->condition(*fpu040_, predicate, result);
     if (vector) exception(vector, frameInstr_, 4);
@@ -187,14 +195,15 @@ template <int MODEL> bool Core<MODEL>::fpCondition040(uint16_t predicate, bool& 
 // FBcc.W and FBcc.L (PRM 5-20); FNOP is FBF.W with a displacement of 0. An odd target is an address error also if the
 // branch is not taken, as for Bcc (UM40 8-8)
 template <int MODEL> void Core<MODEL>::opFpBcc040(uint16_t op) {
-    bool result = false;
-    if (!fpCondition040(op, result)) return;
+    if (fpPending040()) return;
     const bool isLong = (op & 0x40) != 0;
     uint32_t target = pc_ + 2;
     if (isLong)
         target += (uint32_t)irc_ << 16 | fetch(pc_ + 4);
     else
         target += sext16(irc_);
+    bool result = false;
+    if (!fpCondition040(op, result)) return;
     if (target & 1) addressError(target, false, true);
     if (result) return jump(target);
     readExt();
@@ -204,9 +213,10 @@ template <int MODEL> void Core<MODEL>::opFpBcc040(uint16_t op) {
 
 // FDBcc (PRM 5-55), as dbcc040()
 template <int MODEL> void Core<MODEL>::opFpDbcc040(uint16_t op) {
+    if (fpPending040()) return;
+    const uint16_t predicate = readExt();
     bool result = false;
-    if (!fpCondition040(irc_, result)) return;
-    readExt();
+    if (!fpCondition040(predicate, result)) return;
     const uint32_t target = pc_ + 2 + sext16(irc_);
     bool taken = false;
     if (!result) {
@@ -223,15 +233,18 @@ template <int MODEL> void Core<MODEL>::opFpDbcc040(uint16_t op) {
 
 // FScc (PRM 5-123)
 template <int MODEL> void Core<MODEL>::opFpScc040(uint16_t op) {
+    if (fpPending040()) return;
+    const uint16_t predicate = readExt();
+    const uint32_t addr = MODE == 0 ? 0 : fpAddress040(op, 1);
     bool result = false;
-    if (!fpCondition040(irc_, result)) return;
-    readExt();
+    if (!fpCondition040(predicate, result)) return;
     const uint32_t v = result ? 0xff : 0;
     if (MODE == 0) {
         setD<1>(REG, v);
     } else {
-        const uint32_t addr = fpAddress040(op, 1);
+        fpu040_->undo_ = true;
         write<1>(addr, v);
+        fpu040_->undo_ = false;
         fpFinishAn040(op, 1);
     }
     prefetch();
@@ -239,10 +252,11 @@ template <int MODEL> void Core<MODEL>::opFpScc040(uint16_t op) {
 
 // FTRAPcc (PRM 5-147): the operand words, 1, 2 or none for registers 2, 3 and 4, are only skipped
 template <int MODEL> void Core<MODEL>::opFpTrapcc040(uint16_t op) {
-    bool result = false;
-    if (!fpCondition040(irc_, result)) return;
-    readExt();
+    if (fpPending040()) return;
+    const uint16_t predicate = readExt();
     for (int i = REG == 4 ? 0 : REG - 1; i > 0; i--) readExt();
+    bool result = false;
+    if (!fpCondition040(predicate, result)) return;
     if (result) return exception(7, pc_ + 2, 0);
     prefetch();
 }
