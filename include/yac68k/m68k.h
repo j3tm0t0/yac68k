@@ -49,8 +49,8 @@ enum : int {
     FC_IACK = 7,
 };
 
-// The bus as the CPU sees it. Addresses are masked to 24 bits.
-// The CPU adds 4 cycles per access. To add wait states, call Cpu::addCycles(). To signal a bus error, call
+// The bus as the CPU sees it. Addresses are masked to 24 bits (32 on the MC68020).
+// The CPU adds 4 cycles per access (on the 68020: per bus cycle). To add wait states, call Cpu::addCycles(). To signal a bus error, call
 // Cpu::busError() (it does not return).
 // Notes:
 // - Call busError() only inside a bus access made from Cpu::step() / run() / reset()
@@ -58,6 +58,9 @@ enum : int {
 // - busError() leaves the Bus function with longjmp. Do not call it while holding locks or local variables
 //   with destructors
 // - Do not call step() / run() / reset() from a Bus callback while the CPU is running
+// Every virtual function of Bus is defined here in the header. Keep it so: one defined in the library would be the key
+// function of Bus, and the compiler would emit the vtable and type info of Bus only in the library, which is built
+// without RTTI; a program built with RTTI would then fail to link (tests/consumer/rtti_bus.cpp checks this).
 class Bus {
 public:
     virtual ~Bus() {}
@@ -91,6 +94,31 @@ public:
         (void)value;
         return false;
     }
+
+    // MC68020 only (the 68000 and 68010 never call these; README, "CPU model"). The 68020 splits each operand into
+    // bus cycles by the port width and the address, and passes each cycle as one call or, if no single call fits,
+    // two: read16 / write16 get even addresses, read32 / write32 multiples of 4.
+    // One 32-bit bus cycle. By default two 16-bit calls, high word first: in ascending address order, so a device
+    // with side effects on each half sees them in the order of a 16-bit port. A wait added with Cpu::addCycles() in
+    // read16 / write16 then counts twice for one cycle: to avoid that, override these, or give the area a 16-bit port.
+    virtual uint32_t read32(uint32_t addr, int fc) { return readTwo16(addr, fc); }
+    virtual void write32(uint32_t addr, uint32_t value, int fc) { writeTwo16(addr, value, fc); }
+    // The port width in bits (8, 16 or 32) of what is at addr, as the device signals it in each bus cycle
+    // (DSACK1/DSACK0). Asked once per bus cycle, before its calls, but not for fast pages (32 bits): addr is the
+    // address of the cycle's first byte (not rounded down to a multiple of 4; 24 bits on the 68EC020), fc the
+    // function code of the cycle. Other values count as 32.
+    virtual int portWidth(uint32_t addr, int fc) {
+        (void)addr;
+        (void)fc;
+        return 32;
+    }
+
+protected:
+    // The defaults of read32 / write32: two 16-bit calls, high word first. In the library, so that the compiler does not
+    // see these calls of read16 / write16 when it builds your Bus (Bus has no virtual function defined out of line:
+    // its vtable and type info are emitted where it is used, with or without RTTI)
+    uint32_t readTwo16(uint32_t addr, int fc);
+    void writeTwo16(uint32_t addr, uint32_t value, int fc);
 };
 
 struct Registers {
@@ -104,37 +132,50 @@ struct Registers {
 
 // Control registers of the 68010 and later models (those that MOVEC reaches). The 68000 has none. Separate from
 // Registers, so that code that fills a Registers without clearing it never sets them by accident.
+// A model has only some of them; setControlRegisters() refuses a nonzero value for a register the model lacks. On the
+// 68020 every field is a register, so a struct with only some fields set would clear the others (the stack pointers
+// too): read, change, write:
+//   m68k::ControlRegisters c;
+//   cpu.getControlRegisters(c);
+//   c.vbr = 0x10000;
+//   bool ok = cpu.setControlRegisters(c);
 struct ControlRegisters {
-    uint32_t vbr = 0; // vector base register
-    uint32_t sfc = 0; // source function code, 0..7
-    uint32_t dfc = 0; // destination function code, 0..7
+    uint32_t vbr = 0;  // vector base register (68010 and later)
+    uint32_t sfc = 0;  // source function code, 0..7 (68010 and later)
+    uint32_t dfc = 0;  // destination function code, 0..7 (68010 and later)
+    uint32_t cacr = 0; // cache control register (68020): bit 0 E (enable), bit 1 F (freeze); the others read 0
+    uint32_t caar = 0; // cache address register (68020)
+    uint32_t msp = 0;  // master stack pointer (68020)
+    uint32_t isp = 0;  // interrupt stack pointer (68020)
 };
 
 // CPU models. Cpu(Bus*) gives an MC68000; Cpu::setModel() chooses another one if the build has it
 // (Cpu::modelAvailable()). The values are stored in CpuState and do not change.
 enum class Model : uint8_t {
     M68000 = 0,
-    M68010 = 1, // in builds with YAC68K_WITH_68010; still in progress (README, "CPU model")
+    M68010 = 1,   // in builds with YAC68K_WITH_68010; still in progress (README, "CPU model")
+    M68020 = 2,   // in builds with YAC68K_WITH_68020; still in progress. 32-bit addresses
+    M68EC020 = 3, // in builds with YAC68K_WITH_68020; as the 68020 with 24-bit addresses
 };
 
 // The whole CPU state (Cpu::saveState() / loadState()): the registers, the model and the internal state needed to
 // continue exactly. Use it outside step() / run() / reset(). The fast page tables and the Bus are not included.
 // The byte layout in a file is up to the user (writing the struct as raw memory depends on the compiler).
-// VERSION changes when fields are added or their meaning changes. loadState() accepts only VERSION; to load an older
-// state, convert it first:
+// VERSION changes when fields are added or their meaning changes. loadState() accepts VERSION and 4 (1.0.0); to load
+// an older state, convert it to 4 first:
 // - Version 1 to 2: version 1 had, while stopped (by STOP), the two words at pc in ird and irc. Version 2 has the
 //   STOP opcode (0x4E72) and its immediate, the two words at pc - 4. If stopped, load ird and irc from the words at
 //   pc - 4 and pc - 2; otherwise nothing changes.
 // - Version 2 to 3: version 3 adds model. Set model to Model::M68000 (the only model before version 3).
 // - Version 3 to 4: version 4 adds vbr, sfc and dfc. Set them to 0.
-// Then set version to VERSION.
+// Then set version to 4. A version 4 state is a 68000 or 68010 one; the fields that 5 adds are taken as 0.
 struct CpuState {
-    static constexpr uint32_t VERSION = 4;
-    uint32_t version; // saveState() writes VERSION; loadState() rejects other values
+    static constexpr uint32_t VERSION = 5;
+    uint32_t version; // saveState() writes VERSION; loadState() accepts 4 and 5
     Model model;      // loadState() switches the Cpu to this model, or returns false if the build does not have it
     uint32_t d[8];
     uint32_t a[8];       // a[7] is the active SP (SSP if sflag, else USP)
-    uint32_t inactiveSp; // USP if sflag, else SSP
+    uint32_t inactiveSp; // USP if sflag, else SSP (on the 68020 the SSP is the one that mflag selects: MSP or ISP)
     uint32_t pc;
     uint16_t ird, irc;
     uint32_t flagX, flagN, flagZ, flagV, flagC; // 0 or 1 (flagZ = 1 means zero)
@@ -155,6 +196,12 @@ struct CpuState {
     // Control registers (ControlRegisters). loadState() rejects sfc or dfc above 7, and any nonzero value for a model
     // without them (the 68000)
     uint32_t vbr, sfc, dfc;
+    // Version 5, the 68020. Value-initialized (0 / false) for the other models, and loadState() rejects other values
+    // for them: SR bits T0 and M, the supervisor SP that mflag does not select (ISP if mflag, else MSP), CACR (bits 0
+    // and 1 only) and CAAR
+    bool t0flag, mflag;
+    uint32_t otherSsp;
+    uint32_t cacr, caar;
 };
 
 namespace detail {
@@ -174,6 +221,12 @@ public:
     void assignState(const CpuState& s);
     void getRegisters(Registers& r) const;
     void setRegisters(const Registers& r);
+    // Registers::pc of getRegisters(). While stopped by STOP, pc_ points at the next instruction and IRD / IRC still
+    // hold STOP and its immediate: give the address of the STOP, so that PC and the two prefetch words agree
+    // (setRegisters() with them runs STOP again)
+    uint32_t pc() const { return stopped_ ? pc_ - 4 : pc_; }
+    void getControlRegisters(ControlRegisters& r) const;
+    bool setControlRegisters(const ControlRegisters& r);
     bool waitingInStop() const {
         return stopped_ && !halted_ && !(ipl_ > imask_ || (ipl_ == 7 && (nmiPending_ || lastIpl_ != 7)));
     }
@@ -226,10 +279,12 @@ public:
     jmp_buf abort_{};
 
     // ---- SR ----
-    uint16_t getSR() const {
+    // Core<MODEL> has its own getSR() and setSR(), without T0 and M for the 68000 and 68010
+    uint16_t getSR68000() const {
         return (uint16_t)((tflag_ ? 0x8000 : 0) | (sflag_ ? 0x2000 : 0) | (imask_ << 8) | (flagX_ << 4) |
                           (flagN_ << 3) | (flagZ_ << 2) | (flagV_ << 1) | flagC_);
     }
+    uint16_t getSR() const { return (uint16_t)(getSR68000() | (t0flag_ ? 0x4000 : 0) | (mflag_ ? 0x1000 : 0)); }
     void setCCR(uint8_t ccr) {
         flagX_ = (ccr >> 4) & 1;
         flagN_ = (ccr >> 3) & 1;
@@ -245,7 +300,22 @@ public:
             sflag_ = s;
         }
     }
-    void setSR(uint16_t sr) {
+    // 68020: switch between ISP and MSP (the SSP that M selects is in a_[7] if S = 1, else in inactiveSp_)
+    void setMaster(bool m) {
+        if (m != mflag_) {
+            uint32_t& selected = sflag_ ? a_[7] : inactiveSp_;
+            uint32_t t = selected;
+            selected = otherSsp_;
+            otherSsp_ = t;
+            mflag_ = m;
+        }
+    }
+    bool hasMaster() const { return model_ == Model::M68020 || model_ == Model::M68EC020; }
+    void setSR68020(uint16_t sr) {
+        t0flag_ = (sr & 0x4000) != 0;
+        setMaster((sr & 0x1000) != 0);
+    }
+    void setSR68000(uint16_t sr) {
         tflag_ = (sr & 0x8000) != 0;
         setSupervisor((sr & 0x2000) != 0);
         imask_ = (sr >> 8) & 7;
@@ -257,6 +327,13 @@ public:
     void idle(int n) { cycles_ += n; }
     const uint8_t* fastRead_[2][FAST_PAGES]; // [0] user, [1] supervisor
     uint8_t* fastWrite_[2][FAST_PAGES];
+    // 68020. 0 / false on the other models. After the fast page tables, so that the members that the 68000 uses in
+    // every instruction keep their offsets (an offset above 4 KB takes an extra instruction on some targets)
+    bool t0flag_ = false, mflag_ = false; // SR bits T0 and M
+    uint32_t otherSsp_ = 0;               // the supervisor SP that M does not select (ISP if M = 1, else MSP)
+    uint32_t cacr_ = 0, caar_ = 0;
+    static constexpr uint32_t CACR_BITS = 3; // E and F: the bits of CACR that are stored
+    uint32_t addrMask_ = 0xffffff; // address bits on the bus: 32 on the 68020 (Core<2> only; the others mask 24)
 };
 
 } // namespace detail
@@ -306,9 +383,11 @@ public:
     // Change the model, keeping the registers and the rest of the state (also the cycle counter, the interrupt level
     // and the fast pages). Returns false, and changes nothing, if the build does not have the model: check the
     // result. Call it outside step() / run() / reset(), normally before reset(). Changing the model copies the
-    // CPU's state on the stack (about 4 KB with 32-bit pointers, 8 KB with 64-bit ones). A change to the 68000 clears
-    // VBR, SFC and DFC (ControlRegisters), which it does not have.
-    // The 68010 needs the core built with YAC68K_WITH_68010 (off by default; README, "CPU model").
+    // CPU's state on the stack (about 4 KB with 32-bit pointers, 8 KB with 64-bit ones). A change to a model clears
+    // the registers it does not have: VBR, SFC and DFC for the 68000; SR bits T0 and M, CACR, CAAR and the SSP that M
+    // did not select for the 68000 and 68010 (A7 keeps its value).
+    // The 68010 needs the core built with YAC68K_WITH_68010, the 68020 and 68EC020 with YAC68K_WITH_68020 (both off
+    // by default; README, "CPU model").
     YAC68K_NODISCARD bool setModel(Model model);
     Model model() const { return core()->model_; }
 
@@ -340,13 +419,17 @@ public:
 
     void getRegisters(Registers& r) const { core()->getRegisters(r); }
     void setRegisters(const Registers& r) { core()->setRegisters(r); }
-    // Control registers (68010 and later). On the 68000, getControlRegisters() gives all 0, and setControlRegisters()
-    // returns false. It also returns false for sfc or dfc above 7; false changes nothing.
-    void getControlRegisters(ControlRegisters& r) const {
-        r.vbr = core()->vbr_;
-        r.sfc = core()->sfc_;
-        r.dfc = core()->dfc_;
-    }
+    // The program counter alone, without copying the other registers: always the same value as Registers::pc after
+    // getRegisters(), on every model. Between instructions, the address of the next instruction (while stopped, of
+    // the STOP instruction). Inside a Bus callback it is also what getRegisters() gives there: a value that moves
+    // as the instruction reads its extension words and prefetches, and during exception processing. It is not the
+    // address of the instruction being executed.
+    uint32_t pc() const { return core()->pc(); }
+    // Control registers (68010 and later; see ControlRegisters). getControlRegisters() gives 0 for those the model does
+    // not have. setControlRegisters() returns false, and changes nothing: always on the 68000, for a nonzero value of a
+    // register the model does not have, and for sfc or dfc above 7. On the 68020 it writes all of them: ISP and MSP
+    // too (Registers::ssp is the one that the M bit selects; of setRegisters() and this, the later call wins).
+    void getControlRegisters(ControlRegisters& r) const { core()->getControlRegisters(r); }
     YAC68K_NODISCARD bool setControlRegisters(const ControlRegisters& r);
 
     uint64_t cycles() const { return core()->cycles_; }
@@ -368,6 +451,7 @@ public:
     // calling the Bus. nullptr pages (the default) go through the Bus.
     // Use it only for memory without side effects that never gives a bus error (RAM, ROM reads).
     // TAS and the 68010's MOVES never use the pages and always call the Bus.
+    // The pages cover the first 16 MB: on the 68020, an access at or above 16 MB always calls the Bus.
     // supervisor: separate tables for supervisor (FC 5, 6) and user (FC 1, 2) accesses.
     // The tables may be changed inside a Bus callback (in the middle of an instruction).
     static constexpr int FAST_PAGES = detail::CpuCore::FAST_PAGES;
