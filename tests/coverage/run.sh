@@ -13,6 +13,11 @@ CXX=${CXX:-clang++-18}
 LLVM_COV=${LLVM_COV:-llvm-cov-18}
 LLVM_PROFDATA=${LLVM_PROFDATA:-llvm-profdata-18}
 
+case $("$LLVM_COV" --version) in
+*"LLVM version 18."*) ;;
+*) echo "warning: not LLVM 18, the comparison with the baseline is not meaningful" >&2 ;;
+esac
+
 write=
 sst=
 build=

@@ -131,7 +131,11 @@ jobs:
         run: tests/coverage/run.sh build-sst/m68000
       - name: Summary
         if: ${{ !cancelled() }}
-        run: cat build-coverage/report/summary.md >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          # missing if the build or a test failed
+          if [ -f build-coverage/report/summary.md ]; then
+            cat build-coverage/report/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Upload the report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4

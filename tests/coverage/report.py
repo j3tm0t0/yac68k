@@ -51,6 +51,8 @@ def read_show(path, root):
             if m[2]:
                 cur.lines[n] = cur.lines.get(n, False) or m[2] != "0"
             continue
+        if re.match(r"^ *\d+\|", raw):
+            sys.exit(f"{path}: cannot parse: {raw}")
         if "Branch (" in raw:
             m = BRANCH.match(raw)
             counts = m and COUNTS.match(m[3])
@@ -113,7 +115,7 @@ def write_gaps(path, files, valid, missing):
         totals = collections.Counter(valid.values())
         for name, ops in by_name.items():
             out.write(f"opcodes: {name}: {len(ops)} of {totals[name]} not executed: "
-                      f"{' '.join(f'{op:04x}' for op in ops[:64])}{' ...' if len(ops) > 64 else ''}\n")
+                      f"{' '.join(f'{op:04x}' for op in ops)}\n")
 
 
 def read_baseline(path):
@@ -123,9 +125,14 @@ def read_baseline(path):
             continue
         try:
             key, value = line.rsplit(" ", 1)
-            base[key] = int(value)
+            count = int(value)
         except ValueError:
+            count = -1
+        if count < 0:
             sys.exit(f"{path}:{n}: expected \"<set> <kind> [<file>] <count>\"")
+        if key in base:
+            sys.exit(f"{path}:{n}: {key} appears twice")
+        base[key] = count
     return base
 
 
@@ -184,13 +191,13 @@ def main():
             worse.append(f"{key}: {result[key]} missed, baseline {base[key]}")
         elif result[key] < base[key]:
             better.append(f"{key}: {result[key]} missed, baseline {base[key]}")
-    status = [""]
+    status = []
     if worse:
-        status += ["**Worse than the baseline** (tests/coverage/baseline.txt):", ""] + [f"- {w}" for w in worse]
-    elif better:
-        status += ["Better than the baseline; regenerate it to keep the gain:", ""] + [f"- {b}" for b in better]
-    else:
-        status += ["Same as the baseline."]
+        status += ["", "**Worse than the baseline** (tests/coverage/baseline.txt):", ""] + [f"- {w}" for w in worse]
+    if better:
+        status += ["", "Better than the baseline; regenerate it to keep the gain:", ""] + [f"- {b}" for b in better]
+    if not status:
+        status = ["", "Same as the baseline."]
     text = "\n".join(md + opcodes + status) + "\n"
     (args.report / "summary.md").write_text(text)
     print(text)

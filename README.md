@@ -235,7 +235,8 @@ cd build && ctest
 `tests/coverage/run.sh SST_DIR` measures the line and branch coverage of `src/` and `include/` with Clang and llvm-cov,
 and which of the 45,815 instruction opcodes were executed: once for the unit tests alone (without `hello`) and once for
 the unit tests and SingleStepTests/m68000 together. The report goes to `build-coverage/report`: `summary.md`, the
-annotated source as HTML and text, and `gaps-*.txt` with every line, branch outcome and opcode that was not reached.
+annotated source as HTML and text, and `gaps-*.txt` with every line, branch outcome (of the lines that were executed)
+and opcode that was not reached.
 
 ```sh
 tests/sst/fetch.sh
@@ -243,14 +244,16 @@ tests/coverage/run.sh build-sst/m68000
 ```
 
 `tests/coverage/baseline.txt` holds the number of lines, branch outcomes and opcodes missed. CI fails when one of them
-goes up, or when a source file is not in the baseline; add tests, or regenerate the file with `--write-baseline` and
-explain the increase in the pull request. The numbers depend on the LLVM version: the baseline is for LLVM 18
+goes up, or when the source files differ from those in the baseline; add tests, or regenerate the file with
+`--write-baseline` and explain the increase in the pull request. Only counts per file are compared, so a new gap that
+is offset by a closed one in the same file is not detected, and a count that goes down is reported but does not fail:
+regenerate the baseline then, too. The numbers depend on the LLVM version: the baseline is for LLVM 18
 (`clang-18` and `llvm-18` of Ubuntu 24.04).
 
 - Lines and branches of a template are counted once, as covered if any instantiation covers them. The opcode count
   shows whether each size and addressing mode was used.
-- An opcode counts as executed when the instruction ran to its end, not when it was cut off by a bus or address error
-  (except BRA and BSR with an odd 8-bit displacement, which always end in an address error). `opcode_test` does not
+- An opcode counts as executed when the instruction ran to its end, not when it ended in a bus error, an address error
+  or a privilege violation (except BRA and BSR with an odd 8-bit displacement, which always end in an address error). `opcode_test` does not
   execute valid opcodes, so that it does not hide missing tests.
 - Coverage counts what was executed, also by SingleStepTests that fail and are accepted by `tests/sst/baseline.txt`.
 

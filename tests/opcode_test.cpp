@@ -347,7 +347,8 @@ int main(int argc, char** argv) {
         static const uint16_t kSr[4] = {0x2700, 0x0000, 0xa71f, 0x8015};
         for (uint16_t sr : kSr) checkTrap(cpu, op, vector, sr);
     }
-    // ライン A とライン F は 4,096 個ずつ
+    // README とカバレッジの分母にある数。ライン A とライン F は 4,096 個ずつ
+    CHECK_OP(0, valid, 45815);
     CHECK_OP(0xa000, invalid[1], 4096);
     CHECK_OP(0xf000, invalid[2], 4096);
     printf("instructions: %d, illegal: %d, line A: %d, line F: %d\n", valid, invalid[0], invalid[1], invalid[2]);
