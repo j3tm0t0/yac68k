@@ -1,27 +1,30 @@
-// SingleStepTests/m68000 (https://github.com/SingleStepTests/m68000) のテストを実行して、ファイルごとの合格数を数える。
-// データはリポジトリに含めない。tests/sst/fetch.sh で固定したコミットを取ってくる (README の Tests)。
+// Runs the tests of SingleStepTests/m68000 (https://github.com/SingleStepTests/m68000) and counts the passes per file.
+// The data is not part of the repository. tests/sst/fetch.sh fetches it at the pinned commit (docs/testing.md).
 //
-// 入力は v1/*.json.bin をそのまま読む (形式はデータのリポジトリの decode.py と同じ。JSON への変換は要らない)。
-// 各テストで比べるもの: D0-D7、A0-A6、USP、SSP、SR、PC、プリフェッチの 2 語、final の RAM、全体のサイクル数 (length)。
-// final の RAM にないアドレスに CPU が書いたら不合格にする。
+// Reads v1/*.json.bin directly (the format of decode.py in the data repository; no conversion to JSON).
+// Compared in each test: D0-D7, A0-A6, USP, SSP, SR, PC, the two prefetch words, the final RAM and the total cycle
+// count (length). A test fails if the CPU writes to an address that is not in the final RAM.
 // The bus accesses are counted at two levels, apart from the pass or fail above (compareBus()):
 //   order   the same accesses in the same order: direction, address, size, FC and data
 //   timing  also the same start cycle of each access and the same total cycle count
-// 初期状態で T ビットが立っているテストは、データが命令のあとのトレース例外を含まないので、2 回実行する:
-//   1. T を消して実行し、命令だけの結果をデータの final と比べる (withoutT())。上の合否はこれで決まる
-//   2. T を立てたまま実行し、データの final にトレース例外を足したものと比べる (traceExpected())。別に数える
-// トレース例外の起きないテスト (アドレスエラー、実行されない命令) は、T を立てたまま 1 回だけ実行する。
+// A test that starts with the T bit set runs twice, because the data does not include the trace exception after the
+// instruction:
+//   1. With T cleared; the result of the instruction alone is compared with the data's final state (withoutT()).
+//      This decides pass or fail above
+//   2. With T set; compared with the data's final state plus the trace exception (traceExpected()). Counted apart
+// A test that takes no trace exception (an address error, an instruction that is not executed) runs once, with T set.
 //
-// 使い方:
-//   yac68k_sst_runner [options] <v1 ディレクトリ | .json.bin ファイル>...
-//   --baseline FILE        ファイルごとの合格数を FILE と比べ、下回るか、比べた件数が違えば失敗 (終了コード 1)
-//   --write-baseline FILE  今回の結果で FILE を書く (ディレクトリ全体を実行したときに使う)
+// Usage:
+//   yac68k_sst_runner [options] <v1 directory | .json.bin file>...
+//   --baseline FILE        compare the passes of each file with FILE; fail (exit code 1) if fewer pass or a different
+//                          number is compared
+//   --write-baseline FILE  write FILE from this run (use it when running the whole directory)
 //   --order-baseline FILE, --timing-baseline FILE, --write-order-baseline FILE, --write-timing-baseline FILE
 //                          the same for the order / timing pass counts of the bus accesses
-//   --fails N              ファイルごとに最初の N 件の不合格の差分を表示する (既定 0)
+//   --fails N              print the differences of the first N failed tests of each file (default 0)
 //   --bus-fails N          print the first N runs of each file whose bus accesses differ (default 0);
 //                          of the tests with an address error, only those that differ in the order
-//   --quiet                ファイルごとの行を出さず、合計とベースラインとの差だけ出す
+//   --quiet                print only the totals and the differences from the baseline, not a line per file
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -39,10 +42,10 @@
 
 namespace {
 
-// v1 のファイル数。tests/sst/fetch.sh の SST_FILES と同じにする
+// The number of files in v1. Keep it equal to SST_FILES in tests/sst/fetch.sh
 const size_t SST_FILES = 127;
 
-// ---- .json.bin の読み込み ----
+// ---- Reading .json.bin ----
 
 struct RamWord {
     uint32_t addr;
@@ -61,7 +64,7 @@ struct State {
 // data bus that is used
 struct BusAccess {
     bool write;
-    uint8_t size; // 1 か 2
+    uint8_t size; // 1 or 2
     uint8_t fc;
     uint32_t addr;
     uint16_t data;
@@ -75,8 +78,8 @@ bool sameAccess(const BusAccess& a, const BusAccess& b) {
 struct Test {
     std::string name;
     State initial, final;
-    uint32_t length; // 全体のサイクル数
-    bool addressError; // "re" / "we" のバスサイクル (アドレスエラー) を含む
+    uint32_t length; // total cycles
+    bool addressError; // has "re" / "we" bus cycles (an address error)
     // Without "re" / "we": AS is not asserted (the core does not call the Bus), so they count as 4 idle cycles
     std::vector<BusAccess> bus;
 };
@@ -116,7 +119,7 @@ public:
         if (u32() != want) ok_ = false;
     }
     void fail() { ok_ = false; }
-    // 各レコードの先頭にある、ヘッダを含むバイト数。end() で実際に読んだ長さと比べる
+    // the byte count, header included, at the start of each record. end() compares it with the length read
     size_t begin() {
         size_t start = pos_;
         len_ = u32();
@@ -189,15 +192,15 @@ void readTest(Reader& r, Test& t) {
         cycle += r.u32();
         if (kind == 0) continue; // idle
         uint32_t fc = r.u32(), addr = r.u32(), data = r.u32(), uds = r.u32(), lds = r.u32();
-        // 1 = 書き込み、2 = 読み出し、4 / 5 = アドレスエラーの読み出し / 書き込み。
-        // 3 (TAS) は形式にはあるが、データには出てこない (TAS も読み出しと書き込みに分かれている)
+        // 1 = write, 2 = read, 4 / 5 = address error read / write.
+        // 3 (TAS) is in the format but not in the data (TAS is also split into a read and a write)
         if (kind == 4 || kind == 5) {
             t.addressError = true;
             continue;
         }
         if ((kind != 1 && kind != 2) || cycle - busStart != 4 || fc > 7 || (addr & 1) || addr > 0xffffff || data > 0xffff || uds > 1 ||
             lds > 1 || uds + lds == 0) {
-            r.fail(); // 知らない種類か、範囲外の値
+            r.fail(); // an unknown kind or a value out of range
             break;
         }
         BusAccess b;
@@ -226,10 +229,10 @@ bool readFile(const std::string& path, std::vector<uint8_t>& out) {
     return ok;
 }
 
-// ---- メモリ ----
+// ---- Memory ----
 
-// 16 MB の平らなメモリ。テストごとに全体を消すと遅いので、書いたアドレスを覚えておいて、そこだけ 0 に戻す。
-// CPU が書いたアドレスは cpuWrites() で返す (final の RAM にないアドレスへの書き込みを不合格にするため)。
+// 16 MB of flat memory. Clearing all of it for each test is slow, so it remembers the addresses written and sets only
+// those back to 0. cpuWrites() gives the addresses the CPU wrote (to fail writes to addresses not in the final RAM).
 // The CPU's accesses after startLog() are kept in bus(), in order
 class Mem : public m68k::Bus {
 public:
@@ -262,7 +265,7 @@ public:
         bus_.clear();
     }
     const std::vector<BusAccess>& bus() const { return bus_; }
-    // ここまでの書き込みを初期状態とし、以降を CPU の書き込みとして数える
+    // the writes so far are the initial state; later ones count as writes by the CPU
     void markInitial() { initial_ = touched_.size(); }
     size_t cpuWrites() const { return touched_.size() - initial_; }
     uint32_t cpuWrite(size_t i) const { return touched_[initial_ + i]; }
@@ -292,7 +295,7 @@ private:
     size_t initial_ = 0;
 };
 
-// ---- 1 件の実行と比較 ----
+// ---- Running and comparing one test ----
 
 struct Diff {
     char text[2048];
@@ -316,9 +319,9 @@ struct Diff {
     }
 };
 
-// 命令が例外処理 (グループ 1 / 2) で終わっていれば、そのベクタ番号。なければ -1。
-// 最後の 7 回のバスアクセスが例外処理の並びになっているかで決める: フレーム 3 語 (PC の下位、SR、PC の上位) を
-// final の SSP に積み、ベクタ 2 語を読み、その先の 2 語をプリフェッチする
+// The vector number if the instruction ends in exception processing (group 1 / 2), else -1.
+// Decided by whether the last 7 bus accesses are those of exception processing: the 3-word frame (PC low, SR, PC
+// high) pushed at the final SSP, the 2 vector words read, and the 2 words at the vector prefetched
 int exceptionVector(const Test& t) {
     if (t.addressError || t.bus.size() < 7) return -1;
     const BusAccess* b = &t.bus[t.bus.size() - 7];
@@ -333,9 +336,10 @@ int exceptionVector(const Test& t) {
     return (int)(vectorAddr >> 2);
 }
 
-// 命令のあとにトレース例外が起きるテストか (マニュアル 6.3.8)。
-// T が立っていても、アドレスエラー (グループ 0) と、実行されない命令 (不当命令 4、特権違反 8、A ライン 10、F ライン 11)
-// のあとはトレースしない。TRAP、TRAPV、CHK、ゼロ除算の例外のあとはトレースする
+// Whether a trace exception follows the instruction (manual 6.3.8).
+// Even with T set, there is no trace after an address error (group 0) or an instruction that is not executed (illegal
+// instruction 4, privilege violation 8, line A 10, line F 11). There is one after the TRAP, TRAPV, CHK and divide by
+// zero exceptions
 bool traceFollows(const Test& t) {
     if (!(t.initial.sr & 0x8000) || t.addressError) return false;
     int v = exceptionVector(t);
@@ -347,11 +351,12 @@ void clearBit15(std::vector<RamWord>& ram, uint32_t addr) {
         if ((w.addr & 0xfffffe) == (addr & 0xfffffe)) w.data &= 0x7fff;
 }
 
-// トレース例外の起きるテスト t から、T を消して命令だけを実行するテストを作る。
-// 期待値はデータの final のままで、SR の T が入るところだけを変える:
-//   - 命令のあとの SR。ORI / EORI to SR は即値で決まる。MOVE to SR、RTE、STOP は SR を全部入れ替えるので変えない
-//   - 命令が起こした例外 (TRAP など) で積んだ SR
-//   - MOVE from SR の結果
+// From a test t that takes a trace exception, makes a test that runs only the instruction, with T cleared.
+// The expected values stay the data's final state, except where the T bit of the SR goes:
+//   - the SR after the instruction. For ORI / EORI to SR it follows from the immediate. MOVE to SR, RTE and STOP
+//     replace the whole SR, so it is not changed for them
+//   - the SR stacked by an exception that the instruction takes (TRAP and so on)
+//   - the result of MOVE from SR
 // The bus accesses that write the last two are adjusted, too
 void withoutT(const Test& t, Test& out) {
     out = t;
@@ -361,7 +366,7 @@ void withoutT(const Test& t, Test& out) {
         out.final.sr = (t.final.sr & 0x7fff) | (imm & 0x8000);
     else if (op == 0x0a7c) // EORI to SR
         out.final.sr ^= 0x8000;
-    else if ((op & 0xffc0) != 0x46c0 && op != 0x4e73 && op != 0x4e72) // MOVE to SR、RTE、STOP のほか
+    else if ((op & 0xffc0) != 0x46c0 && op != 0x4e73 && op != 0x4e72) // other than MOVE to SR, RTE, STOP
         out.final.sr &= 0x7fff;
     if (exceptionVector(t) >= 0) {
         clearBit15(out.final.ram, t.final.ssp);
@@ -379,23 +384,25 @@ void withoutT(const Test& t, Test& out) {
     }
 }
 
-// トレース例外の起きるテストを T を立てたまま実行したときの期待値。データの final にトレース例外 (34 サイクル) を足す。
-//   - 積む SR は命令のあとの SR、積む PC は次の命令 (データの PC - 4。STOP ではデータの PC がそのまま次の命令)。
-//     命令が例外を起こしたときは、その処理のあとの SR と PC (ハンドラの先頭)
-//   - フレームはスーパーバイザスタックに積み、ベクタ 9 (0x24) の先に飛んで 2 語をプリフェッチする
-//   - 命令のあとの SSP が奇数なら、フレームを積むところでアドレスエラーになり、そのアドレスエラーのフレームも
-//     同じ奇数の SSP に積もうとしてダブルフォルトで止まる。止まることと、命令のあとの D0-D7、A0-A6、USP、メモリが
-//     変わらないことだけを比べる (HALT)
+// The expected values of a test that takes a trace exception, run with T set: the data's final state plus the trace
+// exception (34 cycles).
+//   - The stacked SR is the SR after the instruction, the stacked PC the next instruction (the data's PC - 4; for
+//     STOP the data's PC is the next instruction). If the instruction took an exception, the SR and PC after that
+//     processing (the start of the handler)
+//   - The frame goes on the supervisor stack, then the CPU jumps through vector 9 (0x24) and prefetches 2 words
+//   - If the SSP after the instruction is odd, pushing the frame takes an address error, whose frame goes to the same
+//     odd SSP: a double fault, and the CPU halts. Only the halt and that D0-D7, A0-A6, USP and memory are as after
+//     the instruction are compared (HALT)
 //   - The bus accesses of the trace exception have the order of the other exceptions in the data (TRAP etc.). In a
 //     double fault, the accesses to odd addresses do not reach the Bus, so only those of the instruction remain
-// 期待値を want / length / bus に書く
+// Writes the expected values to want / length / bus
 enum class Expect { FULL, HALT };
 Expect traceExpected(const Test& t, State& want, uint32_t& length, std::vector<BusAccess>& bus) {
     want = t.final;
     length = t.length;
     bus = t.bus;
     if (t.final.ssp & 1) return Expect::HALT;
-    // 命令のあとのメモリ: initial に final を重ねる (どちらにもないアドレスは 0。Mem と同じ)
+    // memory after the instruction: final over initial (0 at addresses in neither, as in Mem)
     std::map<uint32_t, uint16_t> words;
     for (const RamWord& w : t.initial.ram) words[w.addr & 0xfffffe] = w.data;
     for (const RamWord& w : t.final.ram) words[w.addr & 0xfffffe] = w.data;
@@ -476,7 +483,8 @@ void printBus(const char* label, const std::vector<BusAccess>& bus, uint32_t len
     printf(" %u:end\n", length);
 }
 
-// t.initial から 1 回 step() して want / length と比べる。合格なら true。diff があれば違いを書く。
+// Runs one step() from t.initial and compares with want / length. true if it passes. Writes the differences to
+// diff, if given.
 // The result does not include the bus accesses (the caller passes cycles and mem.bus() to compareBus())
 bool runTest(m68k::Cpu& cpu, Mem& mem, const Test& t, const State& want, uint32_t length, Expect expect, uint32_t& cycles,
              Diff* diff) {
@@ -493,7 +501,7 @@ bool runTest(m68k::Cpu& cpu, Mem& mem, const Test& t, const State& want, uint32_
     r.usp = t.initial.usp;
     r.ssp = t.initial.ssp;
     r.sr = (uint16_t)t.initial.sr;
-    // データの PC は次にプリフェッチするアドレス (MAME の m_au) で、実行する命令の 4 バイト先
+    // the data's PC is the next prefetch address (MAME's m_au), 4 bytes after the instruction to execute
     r.pc = t.initial.pc - 4;
     r.prefetch[0] = (uint16_t)t.initial.prefetch[0];
     r.prefetch[1] = (uint16_t)t.initial.prefetch[1];
@@ -536,7 +544,7 @@ bool runTest(m68k::Cpu& cpu, Mem& mem, const Test& t, const State& want, uint32_
         snprintf(what, sizeof what, "ram[%06x]", w.addr & 0xffffff);
         cmp(what, got, w.data);
     }
-    // final の RAM にないアドレスへの書き込み (データでは書かれていない)
+    // writes to addresses not in the final RAM (not written in the data)
     for (size_t i = 0; i < mem.cpuWrites(); i++) {
         uint32_t a = mem.cpuWrite(i);
         bool listed = false;
@@ -550,7 +558,7 @@ bool runTest(m68k::Cpu& cpu, Mem& mem, const Test& t, const State& want, uint32_
     return pass;
 }
 
-// ---- ファイルごとの集計 ----
+// ---- Totals per file ----
 
 // The three levels with their own pass counts and baselines
 enum Level { STATE, ORDER, TIMING, LEVELS };
@@ -571,12 +579,12 @@ struct Passed {
 };
 
 struct FileResult {
-    std::string name; // "ABCD" など (.json.bin を除いたもの)
-    // 命令だけの結果 (データの final)。すべてのテスト
+    std::string name; // "ABCD" and so on (without .json.bin)
+    // the instruction alone (the data's final state). All tests
     uint32_t compared = 0, pass[LEVELS] = {}; // pass includes addrErrPass
     uint32_t addrErr = 0, addrErrPass[LEVELS] = {};
     uint32_t reordered = 0, different = 0; // tests without an address error that differ in the order
-    // トレース例外を足した結果。traceHalt は、そのうちダブルフォルトで止まるもの
+    // with the trace exception added. traceHalt: those of them that halt in a double fault
     uint32_t trace = 0, tracePass[LEVELS] = {}, traceHalt = 0, traceHaltPass = 0;
     bool error = false;
 };
@@ -679,18 +687,18 @@ FileResult runFile(m68k::Cpu& cpu, Mem& mem, const std::string& path, int showFa
     return res;
 }
 
-// ---- ベースライン ----
+// ---- Baselines ----
 
-// 1 行 = 1 ファイル: <file> <pass> <compared> <addr-err pass> <addr-err compared> <trace pass> <trace compared>
-// アドレスエラーのあるテスト、ないテスト、トレース例外を足した実行の合格数を別々に比べる
-// (片方が増えて片方が減ったのを見逃さないため)
+// One line per file: <file> <pass> <compared> <addr-err pass> <addr-err compared> <trace pass> <trace compared>
+// The passes of the tests with and without an address error, and of the runs with the trace exception, are compared
+// separately (so that a rise in one does not hide a drop in another)
 struct BaselineEntry {
     std::string name;
     uint32_t pass, compared, aePass, aeCompared, tracePass, traceCompared;
     bool seen;
 };
 
-// 空白に続く 10 進の数 (9 桁まで) を読み、p を進める
+// Reads a decimal number (up to 9 digits) after blanks, and advances p
 bool parseCount(char*& p, uint32_t& v) {
     if (*p != ' ' && *p != '\t') return false;
     while (*p == ' ' || *p == '\t') p++;
@@ -752,11 +760,11 @@ bool readBaseline(const std::string& path, std::vector<BaselineEntry>& out) {
     return ok;
 }
 
-// 一時ファイルに書いてから置き換える (途中で失敗しても元のベースラインは残る)
+// Writes a temporary file, then renames it (the old baseline stays if something fails)
 bool writeBaseline(const std::string& path, const std::vector<FileResult>& results, Level level) {
     std::string tmp = path + ".XXXXXX";
     int fd = mkstemp(&tmp[0]);
-    if (fd >= 0) fchmod(fd, 0644); // mkstemp は 0600 で作る
+    if (fd >= 0) fchmod(fd, 0644); // mkstemp creates it with 0600
     FILE* f = fd < 0 ? nullptr : fdopen(fd, "w");
     if (!f) {
         if (fd >= 0) close(fd);
@@ -838,8 +846,8 @@ bool checkBaseline(const FileResult& r, Level level, BaselineEntry* b) {
     return !below;
 }
 
-// 既存のベースラインがあれば、同じファイル名の組でなければ書かない (別のデータで上書きしないため)。
-// データのコミットを変えたときは、先にベースラインを消す
+// If a baseline exists, writes only if it lists the same set of files (so that other data does not overwrite it).
+// After changing the commit of the data, delete the baselines first
 bool canReplaceBaseline(const std::string& path, const std::vector<std::string>& files) {
     FILE* exists = fopen(path.c_str(), "rb");
     if (!exists) return true;
@@ -927,7 +935,7 @@ int main(int argc, char** argv) {
                 fprintf(stderr, "%s and %s: the same test file twice\n", files[i].c_str(), files[j].c_str());
                 return 2;
             }
-    // ディレクトリ 1 つだけを実行したとき (fetch.sh がファイル数を確かめた v1 全体)
+    // when run on exactly one directory (the whole v1, whose file count fetch.sh checked)
     const bool wholeDir = dirs == 1 && plainFiles == 0;
     for (int l = 0; l < LEVELS; l++)
         for (int m = l + 1; m < LEVELS; m++)
@@ -938,7 +946,7 @@ int main(int argc, char** argv) {
     std::vector<BaselineEntry> baseline[LEVELS];
     for (int l = 0; l < LEVELS; l++) {
         if (!writePath[l].empty() && (!wholeDir || files.size() != SST_FILES)) {
-            // 一部のファイルだけで書くと、ほかのファイルの行が消える
+            // writing from some files only would drop the lines of the others
             fprintf(stderr, "%s needs exactly one argument, the whole v1 directory (%zu files, found %zu)\n",
                     LEVEL_INFO[l].writeOption, SST_FILES, files.size());
             return 2;
@@ -984,7 +992,7 @@ int main(int argc, char** argv) {
             printf("%-13s %8u %7u %8u %8s %7u %8u\n", r.name.c_str(), r.compared, r.pass[STATE], r.addrErr, base,
                    r.trace, r.tracePass[STATE]);
     }
-    // ディレクトリ全体を実行したときは、ベースラインにあって実行しなかったファイルも失敗にする
+    // for the whole directory, a file in the baseline that did not run is also a failure
     if (wholeDir)
         for (int l = 0; l < LEVELS; l++)
             for (const BaselineEntry& e : baseline[l])

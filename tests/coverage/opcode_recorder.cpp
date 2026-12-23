@@ -1,10 +1,11 @@
-// どのオペコードが実行されたかを記録する (カバレッジ用のビルドだけでテストにリンクする。YAC68K_COVERAGE)。
-// コアもテストも変更せずに、オペコードの表 (Cpu::handlers_) の全項目を記録用の関数に置き換える。
-// 終了時に環境変数 YAC68K_OPCODE_DIR のディレクトリへ <pid>.ops を書く。中身は 65,536 文字で、
-//   0: 実行されていない
-//   1: 始まったが、バスエラー、アドレスエラー、特権違反で実行されなかった
-//   2: 最後まで実行された。8 ビットの変位が奇数の BRA と BSR は必ずアドレスエラーで終わるので、A7 が偶数で始まったら
-//      (BSR のスタックへの書き込みがアドレスエラーにならず、分岐まで進むなら) 2 とする
+// Records which opcodes were executed (linked into the tests only in the coverage build, YAC68K_COVERAGE).
+// Without changing the core or the tests, it replaces every entry of the opcode table (Cpu::handlers_) with a recording
+// function. At exit it writes <pid>.ops into the directory in the environment variable YAC68K_OPCODE_DIR: 65,536
+// characters,
+//   0: not executed
+//   1: started, but not completed because of a bus error, an address error or a privilege violation
+//   2: executed to the end. BRA and BSR with an odd 8-bit displacement always end in an address error, so they count
+//      as 2 if A7 was even at the start (the push of BSR does not take an address error and it reaches the branch)
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -19,8 +20,8 @@ char seen[65536];
 void record(m68k::Cpu* cpu, uint16_t op) {
     if (seen[op] == '0') seen[op] = '1';
     if ((op & 0xfe01) == 0x6001 && !(cpu->a_[7] & 1)) seen[op] = '2';
-    original[op](cpu, op); // グループ 0 の例外では longjmp で抜けて、ここに戻らない
-    if (!cpu->noTrace_) seen[op] = '2'; // 特権違反 (と不当命令) はトレースを止める印を付けて戻る
+    original[op](cpu, op); // a group 0 exception leaves with longjmp and does not return here
+    if (!cpu->noTrace_) seen[op] = '2'; // a privilege violation (or illegal instruction) returns with noTrace_ set
 }
 
 void dump() {
@@ -45,7 +46,7 @@ class NoBus : public m68k::Bus {
 struct Recorder {
     Recorder() {
         static NoBus bus;
-        static m68k::Cpu cpu(&bus); // 表は最初の Cpu が作る
+        static m68k::Cpu cpu(&bus); // the first Cpu builds the table
         for (int op = 0; op < 65536; op++) {
             original[op] = m68k::Cpu::handlers_[m68k::Cpu::index_[op]];
             seen[op] = '0';

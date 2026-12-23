@@ -1,8 +1,8 @@
-// DIVU / DIVS のサイクル数と ABCD / SBCD / NBCD の結果とフラグのテスト
-// 期待値は、特に書いたもの以外は SingleStepTests/m68000 (MIT、THIRD_PARTY.md) の v1 の DIVU、DIVS、ABCD、SBCD、NBCD
-// のうちレジスタ直接の件から、オペランドの値、CCR、結果、length を写した (レジスタは D1 / D0 に置き換えた)。
-// コメントの「m68000 <ファイル> <番号>」がそのテストの name の先頭の番号。
-// サイクル数はレジスタ直接なので命令全体の長さ (length) と同じ。
+// Tests of the DIVU / DIVS cycles and of the ABCD / SBCD / NBCD results and flags.
+// Unless noted otherwise, the expected values are copied from the register-direct tests of DIVU, DIVS, ABCD, SBCD and
+// NBCD in v1 of SingleStepTests/m68000 (MIT, THIRD_PARTY.md): operands, CCR, result and length (with the registers
+// changed to D1 / D0). "m68000 <file> <number>" in a comment is the number at the start of that test's name.
+// With register operands, the cycles are the length of the whole instruction.
 #include <stdio.h>
 #include <string.h>
 
@@ -43,7 +43,7 @@ struct Result {
     uint32_t cycles;
 };
 
-// op を 0x1000 に置き、D0 = d0、D1 = d1、SR = sr で 1 命令だけ実行する
+// Puts op at 0x1000 and executes that one instruction with D0 = d0, D1 = d1, SR = sr
 Result run(uint16_t op, uint32_t d0, uint32_t d1, uint16_t sr) {
     memset(mem.m, 0, sizeof mem.m);
     mem.m[0x1000] = (uint8_t)(op >> 8);
@@ -70,7 +70,7 @@ Result run(uint16_t op, uint32_t d0, uint32_t d1, uint16_t sr) {
 const uint16_t DIVU_D1_D0 = 0x80c1, DIVS_D1_D0 = 0x81c1;
 const uint16_t ABCD_D1_D0 = 0xc101, SBCD_D1_D0 = 0x8101, NBCD_D0 = 0x4800;
 
-// 商が収まる割り算: D0、SR、サイクル数を比べる
+// A division whose quotient fits: compares D0, SR and the cycles
 void div(uint16_t op, uint32_t dividend, uint16_t divisor, uint16_t sr, uint32_t wantD, uint16_t wantSr,
          uint32_t wantCycles) {
     Result r = run(op, dividend, divisor, sr);
@@ -79,7 +79,8 @@ void div(uint16_t op, uint32_t dividend, uint16_t divisor, uint16_t sr, uint32_t
     CHECK_EQ(r.cycles, wantCycles);
 }
 
-// あふれる割り算: SR は 0x2700 から始め、D0 が変わらないこと、NZVC (opDiv の規則)、サイクル数を見る
+// A division that overflows: starts with SR = 0x2700 and checks that D0 is unchanged, NZVC (the rules of opDiv) and
+// the cycles
 void divOverflow(uint16_t op, uint32_t dividend, uint16_t divisor, uint32_t wantCycles) {
     Result r = run(op, dividend, divisor, 0x2700);
     CHECK_EQ(r.d0, dividend);
@@ -110,26 +111,26 @@ void testDivs() {
 }
 
 
-// 境界の値。データにない値なので、期待値は m68k_ops.inc のコメントの式で計算したもの
+// Edge values. They are not in the data, so the expected values come from the formulas in m68k_ops.inc
 void testDivBounds() {
-    div(DIVU_D1_D0, 0x00000005, 0x0007, 0x2700, 0x00050000, 0x2704, 136); // 商 0: 最大の 136
-    div(DIVU_D1_D0, 0x7fffffff, 0x8000, 0x2700, 0x7fffffff, 0x2708, 106); // 除数 0x8000: ビット 15 は立たない
-    div(DIVU_D1_D0, 0xfffeffff, 0xffff, 0x2700, 0xfffeffff, 0x2708, 76);  // 全段でビット 15 が立つ: 最小の 76
-    div(DIVU_D1_D0, 0x8000ffff, 0x8001, 0x2700, 0x8000ffff, 0x2708, 76);  // 除数 0x8001、上位語 = 除数 - 1
-    divOverflow(DIVU_D1_D0, 0x8000ffff, 0x8000, 10);                     // 上位語 = 除数
-    div(DIVS_D1_D0, 0x00001234, 0x8000, 0x2700, 0x12340000, 0x2704, 152); // 除数 -32768、商 0
-    div(DIVS_D1_D0, 0x00400000, 0x8000, 0x2700, 0x0000ff80, 0x2708, 150); // 除数 -32768、商 -128
-    div(DIVS_D1_D0, 0xffff8000, 0x0001, 0x2700, 0x00008000, 0x2708, 154); // 商がちょうど -32768 (あふれない)
-    divOverflow(DIVS_D1_D0, 0x00008000, 0x0001, 148);                    // 商 +32768: 上位語 < |除数| のあふれ
-    divOverflow(DIVS_D1_D0, 0x00008001, 0x0001, 148);                    // 商 +32769: 商のビット 0 は時間に関係しない
-    div(DIVU_D1_D0, 0x00000006, 0x0007, 0x2700, 0x00060000, 0x2704, 136); // 商 0 と
-    div(DIVU_D1_D0, 0x00000007, 0x0007, 0x2700, 0x00000001, 0x2700, 136); // 商 1 は同じ
-    divOverflow(DIVS_D1_D0, 0x80000000, 0x0001, 18);                     // |被除数| = 0x80000000
+    div(DIVU_D1_D0, 0x00000005, 0x0007, 0x2700, 0x00050000, 0x2704, 136); // quotient 0: the maximum, 136
+    div(DIVU_D1_D0, 0x7fffffff, 0x8000, 0x2700, 0x7fffffff, 0x2708, 106); // divisor 0x8000: bit 15 is never set
+    div(DIVU_D1_D0, 0xfffeffff, 0xffff, 0x2700, 0xfffeffff, 0x2708, 76);  // bit 15 set at every step: the minimum, 76
+    div(DIVU_D1_D0, 0x8000ffff, 0x8001, 0x2700, 0x8000ffff, 0x2708, 76);  // divisor 0x8001, upper word = divisor - 1
+    divOverflow(DIVU_D1_D0, 0x8000ffff, 0x8000, 10);                     // upper word = divisor
+    div(DIVS_D1_D0, 0x00001234, 0x8000, 0x2700, 0x12340000, 0x2704, 152); // divisor -32768, quotient 0
+    div(DIVS_D1_D0, 0x00400000, 0x8000, 0x2700, 0x0000ff80, 0x2708, 150); // divisor -32768, quotient -128
+    div(DIVS_D1_D0, 0xffff8000, 0x0001, 0x2700, 0x00008000, 0x2708, 154); // quotient exactly -32768 (no overflow)
+    divOverflow(DIVS_D1_D0, 0x00008000, 0x0001, 148);                    // quotient +32768: overflow, high < |divisor|
+    divOverflow(DIVS_D1_D0, 0x00008001, 0x0001, 148);                    // quotient +32769: its bit 0 adds no time
+    div(DIVU_D1_D0, 0x00000006, 0x0007, 0x2700, 0x00060000, 0x2704, 136); // quotient 0 and
+    div(DIVU_D1_D0, 0x00000007, 0x0007, 0x2700, 0x00000001, 0x2700, 136); // quotient 1 take the same
+    divOverflow(DIVS_D1_D0, 0x80000000, 0x0001, 18);                     // |dividend| = 0x80000000
     divOverflow(DIVS_D1_D0, 0x80000000, 0x8000, 18);
 }
 
-// BCD: s = ソース (D1 の下位バイト)、d = デスティネーション (D0 の下位バイト)。
-// ccr は X N Z V C の 5 ビット。D0 の上位 24 ビットは変わらないことも見る
+// BCD: s = source (low byte of D1), d = destination (low byte of D0).
+// ccr is the 5 bits X N Z V C. Also checks that the upper 24 bits of D0 are unchanged
 void bcd(uint16_t op, uint8_t s, uint8_t d, uint8_t ccr, uint8_t want, uint8_t wantCcr) {
     Result r = run(op, 0xa5a5a500u | d, 0x5a5a5a00u | s, (uint16_t)(0x2700 | ccr));
     CHECK_EQ(r.d0, 0xa5a5a500u | want);

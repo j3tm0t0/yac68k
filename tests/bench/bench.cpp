@@ -1,7 +1,7 @@
 // Measures the run speed of the core (run() through the Bus, run() with fast pages, and step() per instruction) and
 // the cost of a bus error, and reports whether the destructor of a local
 // object in a Bus callback runs when the callback calls busError() (it leaves the callback with longjmp).
-// Not a pass/fail test: CI runs it on each compiler and prints the numbers (README, Compilers).
+// Not a pass/fail test: CI runs it on each compiler and prints the numbers (docs/platforms.md, Compilers).
 //
 //   yac68k_bench [seconds per measurement, default 1]
 //   yac68k_bench fixed bus|fast|step [million cycles, default 300]

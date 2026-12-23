@@ -1,33 +1,34 @@
-// 68000 の命令の一覧。命令形式ごとに、オペコードのビットと使えるアドレッシングモードを持つ。
+// The 68000 instructions. Each instruction form has its opcode bits and the addressing modes it allows.
 //
-// M68000 Family Programmer's Reference Manual (M68000PM/AD) の 8.2 節の命令形式と、4 章の各命令のアドレッシング
-// モードの表 (68000 に適用されるもの) から書いた。コアの decode とは独立に作る。
+// Written from the instruction formats in section 8.2 and the addressing mode tables of each instruction in chapter 4
+// (those that apply to the 68000) of the M68000 Family Programmer's Reference Manual (M68000PM/AD). Kept independent
+// of the core's decoder.
 #pragma once
 
 #include <stdint.h>
 
 namespace {
 
-// 使えるアドレッシングモード。左から
+// Allowed addressing modes, from the left:
 //   Dn, An, (An), (An)+, -(An), (d16,An), (d8,An,Xn), (xxx).W, (xxx).L, (d16,PC), (d8,PC,Xn), #<data>
-#define EA_ANY "111111111111"        // すべて
-#define EA_DATA "1-1111111111"       // An 以外
-#define EA_DATA_NOIMM "1-111111111-" // An と #<data> 以外
-#define EA_ALT "111111111---"        // 書き換えられるもの
-#define EA_DATA_ALT "1-1111111---"   // An 以外で書き換えられるもの
-#define EA_MEM_ALT "--1111111---"    // メモリで書き換えられるもの
-#define EA_CTRL "--1--111111-"       // 制御
-#define EA_TO_MEM "--1-11111---"     // MOVEM レジスタ → メモリ
-#define EA_TO_REG "--11-111111-"     // MOVEM メモリ → レジスタ
+#define EA_ANY "111111111111"        // all
+#define EA_DATA "1-1111111111"       // all but An
+#define EA_DATA_NOIMM "1-111111111-" // all but An and #<data>
+#define EA_ALT "111111111---"        // alterable
+#define EA_DATA_ALT "1-1111111---"   // data alterable
+#define EA_MEM_ALT "--1111111---"    // memory alterable
+#define EA_CTRL "--1--111111-"       // control
+#define EA_TO_MEM "--1-11111---"     // MOVEM registers to memory
+#define EA_TO_REG "--11-111111-"     // MOVEM memory to registers
 
 struct Form {
     const char* name;
     uint16_t mask, value;
-    const char* ea; // 下位 6 ビットが実効アドレスのときに使えるモード。nullptr なら実効アドレスなし
+    const char* ea; // Modes allowed when the low 6 bits are an effective address. nullptr: no effective address
 };
 
 const Form kForms[] = {
-    // 0000: ビット操作、MOVEP、イミディエイト
+    // 0000: bit operations, MOVEP, immediate
     {"ORI to CCR", 0xffff, 0x003c, nullptr},
     {"ORI to SR", 0xffff, 0x007c, nullptr},
     {"ORI.B", 0xffc0, 0x0000, EA_DATA_ALT},
@@ -49,7 +50,7 @@ const Form kForms[] = {
     {"EORI.B", 0xffc0, 0x0a00, EA_DATA_ALT},
     {"EORI.W", 0xffc0, 0x0a40, EA_DATA_ALT},
     {"EORI.L", 0xffc0, 0x0a80, EA_DATA_ALT},
-    {"CMPI.B", 0xffc0, 0x0c00, EA_DATA_ALT}, // PC 相対は 68020 から
+    {"CMPI.B", 0xffc0, 0x0c00, EA_DATA_ALT}, // PC relative from the 68020 on
     {"CMPI.W", 0xffc0, 0x0c40, EA_DATA_ALT},
     {"CMPI.L", 0xffc0, 0x0c80, EA_DATA_ALT},
     {"BTST #", 0xffc0, 0x0800, EA_DATA_NOIMM},
@@ -64,7 +65,7 @@ const Form kForms[] = {
     {"MOVEP.L to Dn", 0xf1f8, 0x0148, nullptr},
     {"MOVEP.W to memory", 0xf1f8, 0x0188, nullptr},
     {"MOVEP.L to memory", 0xf1f8, 0x01c8, nullptr},
-    // 0001、0010、0011: MOVE (転送先のモードごとに 1 行)
+    // 0001, 0010, 0011: MOVE (one line per destination mode)
 #define MOVE_FORMS(size, line, src)                                       \
     {"MOVE." size " to Dn", 0xf1c0, (line) | 0x000, src},                 \
         {"MOVE." size " to (An)", 0xf1c0, (line) | 0x080, src},           \
@@ -74,12 +75,12 @@ const Form kForms[] = {
         {"MOVE." size " to (d8,An,Xn)", 0xf1c0, (line) | 0x180, src},     \
         {"MOVE." size " to (xxx).W", 0xffc0, (line) | 0x1c0, src},        \
         {"MOVE." size " to (xxx).L", 0xffc0, (line) | 0x3c0, src}
-    MOVE_FORMS("B", 0x1000, EA_DATA), // バイトでは An を転送元にできない
+    MOVE_FORMS("B", 0x1000, EA_DATA), // no An source for a byte
     MOVE_FORMS("L", 0x2000, EA_ANY),
     MOVE_FORMS("W", 0x3000, EA_ANY),
     {"MOVEA.L", 0xf1c0, 0x2040, EA_ANY},
     {"MOVEA.W", 0xf1c0, 0x3040, EA_ANY},
-    // 0100: その他
+    // 0100: miscellaneous
     {"NEGX.B", 0xffc0, 0x4000, EA_DATA_ALT},
     {"NEGX.W", 0xffc0, 0x4040, EA_DATA_ALT},
     {"NEGX.L", 0xffc0, 0x4080, EA_DATA_ALT},
@@ -104,7 +105,7 @@ const Form kForms[] = {
     {"MOVEM.L to memory", 0xffc0, 0x48c0, EA_TO_MEM},
     {"MOVEM.W to registers", 0xffc0, 0x4c80, EA_TO_REG},
     {"MOVEM.L to registers", 0xffc0, 0x4cc0, EA_TO_REG},
-    {"TST.B", 0xffc0, 0x4a00, EA_DATA_ALT}, // An、PC 相対、#<data> は 68020 から
+    {"TST.B", 0xffc0, 0x4a00, EA_DATA_ALT}, // An, PC relative and #<data> from the 68020 on
     {"TST.W", 0xffc0, 0x4a40, EA_DATA_ALT},
     {"TST.L", 0xffc0, 0x4a80, EA_DATA_ALT},
     {"TAS", 0xffc0, 0x4ac0, EA_DATA_ALT},
@@ -125,7 +126,7 @@ const Form kForms[] = {
     {"JSR", 0xffc0, 0x4e80, EA_CTRL},
     {"JMP", 0xffc0, 0x4ec0, EA_CTRL},
     // 0101: ADDQ、SUBQ、Scc、DBcc
-    {"ADDQ.B", 0xf1c0, 0x5000, EA_DATA_ALT}, // An はワードとロングだけ
+    {"ADDQ.B", 0xf1c0, 0x5000, EA_DATA_ALT}, // An only for word and long
     {"ADDQ.W", 0xf1c0, 0x5040, EA_ALT},
     {"ADDQ.L", 0xf1c0, 0x5080, EA_ALT},
     {"SUBQ.B", 0xf1c0, 0x5100, EA_DATA_ALT},
@@ -195,7 +196,7 @@ const Form kForms[] = {
     {"ADDX.B", 0xf1f0, 0xd100, nullptr},
     {"ADDX.W", 0xf1f0, 0xd140, nullptr},
     {"ADDX.L", 0xf1f0, 0xd180, nullptr},
-    // 1110: シフト、ローテート (メモリは 1 ビット、ワードだけ)
+    // 1110: shifts and rotates (in memory: by 1 bit, word only)
     {"ASR <ea>", 0xffc0, 0xe0c0, EA_MEM_ALT},
     {"ASL <ea>", 0xffc0, 0xe1c0, EA_MEM_ALT},
     {"LSR <ea>", 0xffc0, 0xe2c0, EA_MEM_ALT},
@@ -220,13 +221,13 @@ const Form kForms[] = {
 
 bool eaAllowed(const char* ea, int op) {
     int mode = (op >> 3) & 7, reg = op & 7;
-    if (mode == 7 && reg > 4) return false; // 未定義
+    if (mode == 7 && reg > 4) return false; // undefined
     return ea[mode < 7 ? mode : 7 + reg] == '1';
 }
 
 const Form kAmbiguous = {"(two forms)", 0, 0, nullptr};
 
-// op に当てはまる命令形式。なければ nullptr。2 つ以上あれば表の誤りで &kAmbiguous
+// The instruction form that matches op. nullptr if none; &kAmbiguous if more than one (an error in the table)
 const Form* findForm(int op) {
     const Form* found = nullptr;
     for (const Form& f : kForms) {

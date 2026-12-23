@@ -1,7 +1,8 @@
-// ほかのテストが通らない API と実行の状態のテスト: setFastPage()、waitingInStop()、停止 (ダブルフォルト) 後の step()、
-// バスエラーをまたぐ run()、スプリアス割り込み (interruptAck() = -2)、Bus の既定の interruptAck() と resetDevices()、
-// loadState() の範囲の検査。
-// 期待値は README と include/yac68k/m68k.h の API の説明、MC68000 User's Manual の 6 章 (例外処理) による。
+// Tests of the API and execution states that the other tests do not reach: setFastPage(), waitingInStop(), step()
+// after a halt (double fault), run() across a bus error, spurious interrupts (interruptAck() = -2), the default
+// interruptAck() and resetDevices() of Bus, and the range checks of loadState().
+// The expected values come from the API descriptions in the README and include/yac68k/m68k.h, and from chapter 6
+// (exception processing) of the MC68000 User's Manual.
 #include <stdio.h>
 #include <string.h>
 
@@ -20,7 +21,7 @@ int failures = 0;
         }                                                                                              \
     } while (0)
 
-// 24 ビットのアドレスを 64 KB で折り返すメモリ。アクセスの回数を数える。interruptAck() は既定のまま
+// Memory that mirrors the 24-bit address space every 64 KB and counts the accesses. Default interruptAck()
 class Mem : public m68k::Bus {
 public:
     uint8_t m[0x10000];
@@ -51,7 +52,7 @@ public:
         w16(a, (uint16_t)(v >> 16));
         w16(a + 2, (uint16_t)v);
     }
-    // ベクタ v を 0x4000 + v * 0x10 に向け、全体を NOP で埋める
+    // Points vector v to 0x4000 + v * 0x10 and fills everything with NOP
     void init() {
         for (uint32_t a = 0; a < sizeof m; a += 2) w16(a, 0x4e71);
         w32(0, 0x8000);
@@ -61,7 +62,7 @@ public:
     }
 };
 
-// interruptAck() がスプリアス割り込みを返す
+// interruptAck() returns a spurious interrupt
 class SpuriousMem : public Mem {
 public:
     int level = 0;
@@ -71,7 +72,7 @@ public:
     }
 };
 
-// 0x3000 のワードの読み書きでバスエラーになる
+// A word read or write at 0x3000 takes a bus error
 class BusErrorMem : public Mem {
 public:
     m68k::Cpu* cpu = nullptr;
@@ -91,7 +92,7 @@ m68k::Registers regs(const m68k::Cpu& cpu) {
     return r;
 }
 
-// 0x1000 から SR = sr で始める。A0 = 0x012340、A1 = 0x022340、D0 = 0x11223344
+// Starts at 0x1000 with SR = sr. A0 = 0x012340, A1 = 0x022340, D0 = 0x11223344
 void start(m68k::Cpu& cpu, const Mem& mem, uint16_t sr) {
     m68k::Registers r;
     memset(&r, 0, sizeof r);
@@ -109,13 +110,14 @@ void start(m68k::Cpu& cpu, const Mem& mem, uint16_t sr) {
 
 uint8_t page[0x10000];
 
-// ページ 1 だけを直接アクセスにする。読み書きの値とサイクル数は Bus を通すときと同じで、Bus は呼ばれない
+// Only page 1 is a fast page. The values read and written and the cycles are the same as through the Bus, and the
+// Bus is not called
 void testFastPages() {
     static Mem mem;
     static m68k::Cpu cpu(&mem);
     struct {
         uint16_t op;
-        int cycles, reads, writes; // reads と writes はプリフェッチのほかに Bus を通るはずのもの (ページ 2)
+        int cycles, reads, writes; // reads and writes: Bus accesses besides the prefetch (page 2)
     } const kCases[] = {
         {0x1010, 8, 1, 0},  // MOVE.B (A0),D0
         {0x3010, 8, 1, 0},  // MOVE.W (A0),D0
@@ -130,20 +132,20 @@ void testFastPages() {
             for (int mapped = 0; mapped < 2; mapped++) {
                 mem.init();
                 mem.w16(0x1000, c.op);
-                mem.w32(0x2340, 0x99aabbcc); // Bus の側の値
+                mem.w32(0x2340, 0x99aabbcc); // the value on the Bus side
                 memset(page, 0, sizeof page);
                 page[0x2340] = 0x55;
                 page[0x2341] = 0x66;
                 page[0x2342] = 0x77;
                 page[0x2343] = 0x88;
                 cpu.clearFastPages();
-                // 番号は下位 8 ビットを使う。反対側 (ユーザ / スーパーバイザ) の表は使われない
+                // Only the low 8 bits of the page number are used. The other table (user / supervisor) is not used
                 cpu.setFastPage(super != 0, mapped ? 0x101 : 0x103, page, page);
                 cpu.setFastPage(super == 0, 1, page + 1, page + 1);
                 start(cpu, mem, sr);
                 mem.reads = mem.writes = 0;
                 CHECK_EQ(cpu.step(), c.cycles);
-                CHECK_EQ(mem.reads, 1 + (mapped ? 0 : c.reads)); // 1 はプリフェッチ
+                CHECK_EQ(mem.reads, 1 + (mapped ? 0 : c.reads)); // 1 is the prefetch
                 CHECK_EQ(mem.writes, mapped ? 0 : c.writes);
                 const uint32_t hostBefore = mapped ? 0x55667788u : 0x99aabbccu;
                 const uint32_t after = mapped ? ((uint32_t)page[0x2340] << 24) | ((uint32_t)page[0x2341] << 16) |
@@ -162,7 +164,7 @@ void testFastPages() {
             }
         }
     }
-    // 読み出しだけのページ (ROM): 書き込みは Bus に行く
+    // A read-only page (ROM): writes go to the Bus
     mem.init();
     mem.w16(0x1000, 0x3080); // MOVE.W D0,(A0)
     cpu.clearFastPages();
@@ -173,7 +175,7 @@ void testFastPages() {
     CHECK_EQ(mem.writes, 1);
     CHECK_EQ(mem.r16(0x2340), 0x3344);
     CHECK_EQ(page[0x2340], 0);
-    // TAS は表を使わない
+    // TAS does not use the table
     mem.init();
     mem.w16(0x1000, 0x4ad0); // TAS (A0)
     mem.w16(0x2340, 0x0100);
@@ -184,7 +186,8 @@ void testFastPages() {
     CHECK_EQ(page[0x2340], 0);
 }
 
-// STOP で停止していて、いまの割り込みレベルでは再開しないときだけ true。再開する条件は割り込みの受け付けと同じ
+// True only when stopped by STOP and the current interrupt level does not wake the CPU. The wake condition is the
+// same as for taking an interrupt
 void testWaitingInStop() {
     static Mem mem;
     static m68k::Cpu cpu(&mem);
@@ -192,7 +195,7 @@ void testWaitingInStop() {
     mem.w16(0x1000, 0x4e72); // STOP #$2300
     mem.w16(0x1002, 0x2300);
     start(cpu, mem, 0x2700);
-    CHECK_EQ(cpu.waitingInStop(), false); // まだ実行していない
+    CHECK_EQ(cpu.waitingInStop(), false); // not executed yet
     cpu.step();
     for (int level = 0; level < 8; level++) {
         cpu.setIPL(level);
@@ -200,14 +203,14 @@ void testWaitingInStop() {
     }
     cpu.setIPL(3);
     CHECK_EQ(cpu.step(), 4);
-    CHECK_EQ(cpu.waitingInStop(), true); // 3 はマスク以下なので待ち続ける
+    CHECK_EQ(cpu.waitingInStop(), true); // 3 is not above the mask, so it keeps waiting
     cpu.setIPL(4);
     CHECK_EQ(cpu.waitingInStop(), false);
     cpu.step();
     CHECK_EQ(cpu.stopped(), false);
     CHECK_EQ(cpu.waitingInStop(), false);
 
-    // マスクが 7 のとき: レベル 7 は立ち上がりだけで再開する
+    // With the mask at 7, only a rising edge to level 7 wakes it
     mem.init();
     mem.w16(0x1000, 0x4e72); // STOP #$2700
     mem.w16(0x1002, 0x2700);
@@ -221,7 +224,7 @@ void testWaitingInStop() {
     cpu.step(); // NMI
     CHECK_EQ(cpu.stopped(), false);
     CHECK_EQ(regs(cpu).pc, 0x4000 + 31 * 0x10);
-    // レベル 7 のまま、もう一度 STOP すると、立ち上がりがないので待つ
+    // Another STOP with the level still at 7: there is no rising edge, so it waits
     start(cpu, mem, 0x2700);
     cpu.step();
     CHECK_EQ(cpu.stopped(), true);
@@ -230,15 +233,15 @@ void testWaitingInStop() {
     CHECK_EQ(cpu.stopped(), true);
 }
 
-// UM 6 章: ダブルフォルトで停止した CPU を動かせるのは RESET だけ。step() は時間だけを進める
+// UM chapter 6: only a reset restarts a CPU halted by a double fault. step() only advances the time
 void testHalted() {
     static Mem mem;
     static m68k::Cpu cpu(&mem);
     mem.init();
-    mem.w32(4, 0x1001); // リセットの PC が奇数: リセット中のアドレスエラー
+    mem.w32(4, 0x1001); // odd reset PC: an address error during the reset
     cpu.reset();
     CHECK_EQ(cpu.halted(), true);
-    cpu.setIPL(7); // NMI でも動かない
+    cpu.setIPL(7); // not even an NMI restarts it
     mem.reads = mem.writes = 0;
     const uint64_t before = cpu.cycles();
     CHECK_EQ(cpu.step(), 4);
@@ -254,26 +257,26 @@ void testHalted() {
     CHECK_EQ(regs(cpu).pc, 0x1000);
 }
 
-// 割り込みのフレーム、SR、ベクタ
+// The frame, SR and vector of an interrupt
 void checkInterrupt(m68k::Cpu& cpu, const Mem& mem, int level, uint32_t vector) {
     const m68k::Registers r = regs(cpu);
     CHECK_EQ(r.pc, 0x4000 + vector * 0x10);
-    CHECK_EQ(r.sr, 0x2015 | (level << 8)); // CCR は変わらない
+    CHECK_EQ(r.sr, 0x2015 | (level << 8)); // CCR unchanged
     CHECK_EQ(r.ssp, 0x8000 - 6);
-    CHECK_EQ(mem.r16(r.ssp), 0x0015); // 割り込み前の SR
+    CHECK_EQ(mem.r16(r.ssp), 0x0015); // the SR before the interrupt
     CHECK_EQ(mem.r32(r.ssp + 2), 0x1000);
 }
 
 void testInterruptAck() {
-    static Mem mem; // 既定の interruptAck(): オートベクタ (24 + レベル)
+    static Mem mem; // default interruptAck(): autovector (24 + level)
     static m68k::Cpu cpu(&mem);
-    static SpuriousMem spurious; // スプリアス割り込みは、レベルに関係なくベクタ 24
+    static SpuriousMem spurious; // a spurious interrupt uses vector 24 at any level
     static m68k::Cpu cpu2(&spurious);
     for (int level = 1; level < 8; level++) {
         mem.init();
         start(cpu, mem, 0x0015);
         cpu.setIPL(level);
-        CHECK_EQ(cpu.step(), 48); // README: オートベクタは VPA の同期で 4 サイクル多い
+        CHECK_EQ(cpu.step(), 48); // README: an autovector takes 4 more cycles (VPA sync)
         checkInterrupt(cpu, mem, level, 24u + (uint32_t)level);
         cpu.setIPL(0);
         cpu.step();
@@ -281,7 +284,7 @@ void testInterruptAck() {
         spurious.init();
         start(cpu2, spurious, 0x0015);
         cpu2.setIPL(level);
-        CHECK_EQ(cpu2.step(), 44); // UM の表 8-14 (IACK は 4 サイクル)
+        CHECK_EQ(cpu2.step(), 44); // UM Table 8-14 (with a 4-cycle IACK)
         CHECK_EQ(spurious.level, level);
         checkInterrupt(cpu2, spurious, level, 24);
         cpu2.setIPL(0);
@@ -289,8 +292,8 @@ void testInterruptAck() {
     }
 }
 
-// run() はバスエラーで打ち切られた命令のあとも、例外ハンドラから続けて、指定のサイクル数まで実行する。
-// 結果は step() を繰り返したときと同じ
+// After an instruction aborted by a bus error, run() goes on from the exception handler until the given number of
+// cycles. The result is the same as with repeated step()
 void testRunThroughBusError() {
     static BusErrorMem mem;
     static m68k::Cpu cpu(&mem);
@@ -301,7 +304,7 @@ void testRunThroughBusError() {
         mem.init();
         mem.w16(0x1000, 0x3038); // MOVE.W $3000.W,D0
         mem.w16(0x1002, 0x3000);
-        mem.w16(0x4020, 0x7207); // バスエラーのハンドラ (ベクタ 2): MOVEQ #7,D1
+        mem.w16(0x4020, 0x7207); // bus error handler (vector 2): MOVEQ #7,D1
         start(cpu, mem, 0x2700);
         if (stepping) {
             cycles[1] = 0;
@@ -310,9 +313,9 @@ void testRunThroughBusError() {
             cycles[0] = cpu.run(100);
         }
         result[stepping] = regs(cpu);
-        CHECK_EQ(result[stepping].d[0], 0x11223344); // MOVE は実行されていない
+        CHECK_EQ(result[stepping].d[0], 0x11223344); // the MOVE was not executed
         CHECK_EQ(result[stepping].d[1], 7);
-        CHECK_EQ(result[stepping].ssp, 0x8000 - 14); // 7 ワードのフレーム
+        CHECK_EQ(result[stepping].ssp, 0x8000 - 14); // 7-word frame
         CHECK_EQ(cpu.halted(), false);
     }
     CHECK_EQ(cycles[0], cycles[1]);
@@ -320,9 +323,9 @@ void testRunThroughBusError() {
     CHECK_EQ(result[0].pc, result[1].pc);
 }
 
-// UM 6 章のグループ 0 のフレーム: 状態の語 (ビット 4 = 読み出し、ビット 3 = 命令の外、ビット 2-0 = FC)、
-// アクセスしたアドレス、命令、SR、PC の順。状態の語の残りのビットと PC の値、
-// 打ち切られた命令が CCR をもう変えたかどうかは決まっていないので、確かめない
+// The group 0 frame of UM chapter 6: the status word (bit 4 = read, bit 3 = not an instruction, bits 2-0 = FC),
+// the access address, the instruction, SR and PC, in that order. The other bits of the status word, the value of the
+// PC and whether the aborted instruction has already changed the CCR are not defined, so they are not checked
 void testBusErrorFrame() {
     static BusErrorMem mem;
     static m68k::Cpu cpu(&mem);
@@ -337,19 +340,20 @@ void testBusErrorFrame() {
             start(cpu, mem, sr);
             cpu.step();
             const m68k::Registers r = regs(cpu);
-            CHECK_EQ(r.pc, 0x4020); // ベクタ 2
+            CHECK_EQ(r.pc, 0x4020); // vector 2
             CHECK_EQ(r.ssp, 0x8000 - 14);
             CHECK_EQ(mem.r16(r.ssp) & 0x1f, (write ? 0 : 0x10) | (super ? 5 : 1));
             CHECK_EQ(mem.r32(r.ssp + 2), 0x3000);
             CHECK_EQ(mem.r16(r.ssp + 6), op);
             CHECK_EQ(mem.r16(r.ssp + 8) & 0xff00, sr & 0xff00);
-            CHECK_EQ(mem.r16(0x3000), 0x4e71); // 書かれていない
+            CHECK_EQ(mem.r16(0x3000), 0x4e71); // not written
             CHECK_EQ(r.d[0], 0x11223344);
         }
     }
 }
 
-// RESET 命令: 既定の resetDevices() は何もしない。表 8-12 の 132 サイクルで次の命令へ進む
+// RESET instruction: the default resetDevices() does nothing. It goes on to the next instruction after 132 cycles
+// (Table 8-12)
 void testDefaultReset() {
     static Mem mem;
     static m68k::Cpu cpu(&mem);
@@ -373,8 +377,8 @@ bool sameState(const m68k::CpuState& a, const m68k::CpuState& b) {
            a.faultNotInstr == b.faultNotInstr && a.noTrace == b.noTrace && a.inIack == b.inIack && a.curOp == b.curOp;
 }
 
-// loadState() が ok のとおりに受け付けるか断り、断ったときは現在の状態がどこも変わらないこと。
-// s は現在の状態とすべての項目が違うものにして渡す
+// loadState() accepts or rejects s as ok says, and when it rejects, nothing of the current state changes.
+// Every field of s differs from the current state
 void checkLoad(m68k::Cpu& cpu, const m68k::CpuState& s, bool ok) {
     m68k::CpuState before, after;
     cpu.saveState(before);
@@ -384,13 +388,13 @@ void checkLoad(m68k::Cpu& cpu, const m68k::CpuState& s, bool ok) {
     CHECK_EQ(cpu.loadState(before), true);
 }
 
-// loadState(): 範囲外の値を 1 つずつ。断ったときは何も変えない
+// loadState(): one value out of range at a time. A rejected state changes nothing
 void testLoadStateRanges() {
     static Mem mem;
     static m68k::Cpu cpu(&mem);
     mem.init();
     start(cpu, mem, 0x2700);
-    // 現在の状態とすべての項目が違う状態 (inGroup0 と inIack は step() の外では false だけ)
+    // A state that differs from the current one in every field (inGroup0 and inIack can only be false outside step())
     m68k::CpuState now, other;
     cpu.saveState(now);
     other = now;

@@ -1,17 +1,20 @@
-// 68000 の全命令を、オペコードごとに実行して結果を確かめるテスト。
+// Executes every 68000 instruction, opcode by opcode, and checks the results.
 //
-// opcode_map.h の命令のオペコードを 1 個ずつ、乱数のレジスタ、メモリ、CCR、拡張語で何通りか実行し、レジスタ、SR、PC、
-// プリフェッチ、書き込まれたメモリ、サイクル数を、このファイルの Model が計算した期待値と比べる。
+// Each instruction opcode of opcode_map.h is executed several times with random registers, memory, CCR and extension
+// words. The registers, SR, PC, prefetch, memory written and cycles are compared with the values that the Model in this
+// file computes.
 //
-// Model の根拠:
-// - 動作とフラグ: M68000 Family Programmer's Reference Manual (M68000PM/AD) の 4 章。未定義のフラグは比べない。
-// - サイクル数: MC68000 User's Manual (MC68000UM) の表 8-1 から 8-14。
-// - マニュアルと違う、またはマニュアルにないところは SingleStepTests/m68000 の値で、その箇所に [SST] と書いた。
-// 計算の仕方はコアと別にしてある (シフトはループでなく式、フラグは符号付きの範囲で判定するなど)。
+// What the Model is based on:
+// - Operation and flags: chapter 4 of the M68000 Family Programmer's Reference Manual (M68000PM/AD). Undefined flags
+//   are not compared.
+// - Cycles: Tables 8-1 to 8-14 of the MC68000 User's Manual (MC68000UM).
+// - Where the core differs from the manuals or they give no value, the values are those of SingleStepTests/m68000,
+//   marked [SST].
+// The computations differ from the core's (shifts by formula instead of a loop, flags from signed ranges, and so on).
 //
-// ここで確かめないもの: アドレスエラー、バスアクセスの順序とタイミングとファンクションコード、T = 1 での実行 (トレース)、
-// DIVU / DIVS の正確なサイクル数 (cpu_divbcd_test)、BCD でない値の ABCD / SBCD / NBCD
-// (レジスタの形は cpu_divbcd_test)。
+// Not checked here: address errors, the order, timing and function codes of the bus accesses, execution with T = 1
+// (trace), the exact cycles of DIVU / DIVS (cpu_divbcd_test), ABCD / SBCD / NBCD on values that are not BCD (the
+// register forms are in cpu_divbcd_test).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,12 +24,12 @@
 
 namespace {
 
-const uint32_t ADDR = 0xffffff; // 24 ビットのアドレスバス
-const int VARIANTS = 8;         // オペコードごとに確かめる回数
+const uint32_t ADDR = 0xffffff; // 24-bit address bus
+const int VARIANTS = 8;         // runs per opcode
 
 enum { C = 1, V = 2, Z = 4, N = 8, X = 16 };
 
-// 再現できる乱数 (xorshift32)
+// Reproducible random numbers (xorshift32)
 uint32_t rngState = 0x2545f491;
 uint32_t rnd() {
     rngState ^= rngState << 13;
@@ -34,7 +37,7 @@ uint32_t rnd() {
     rngState ^= rngState << 5;
     return rngState;
 }
-// 境界の値を多めに混ぜる
+// Mixes in more edge values
 uint32_t rndValue() {
     static const uint32_t kEdge[] = {0, 1, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0xffff, 0x7fffffff, 0x80000000, 0xffffffff};
     uint32_t r = rnd();
@@ -46,20 +49,20 @@ uint32_t rndValue() {
     }
 }
 
-// ---- メモリ ----
+// ---- Memory ----
 
 class Mem : public m68k::Bus {
 public:
     uint8_t m[1 << 24];
-    uint32_t written[256]; // CPU が書いたバイトのアドレスと、書く前の値
+    uint32_t written[256]; // the addresses of the bytes the CPU wrote, and their old values
     uint8_t before[256];
     int count = 0;
     int resets = 0;
-    bool bad = false; // 奇数アドレスのワードアクセス、書き込みが多すぎる
+    bool bad = false; // a word access to an odd address, or too many writes
 
     void fill() {
         for (uint32_t a = 0; a < sizeof m; a += 4) poke32(a, rnd());
-        // 例外ベクタは偶数の番地に向ける
+        // exception vectors point to even addresses
         for (uint32_t v = 0; v < 256; v++) poke32(v * 4, 0x4000 + v * 0x10);
     }
     void poke(uint32_t a, uint8_t v) {
@@ -104,7 +107,7 @@ private:
 
 Mem mem;
 
-// ---- マニュアルから書いたモデル ----
+// ---- Model written from the manuals ----
 
 uint32_t maskOf(int size) { return size == 4 ? 0xffffffff : (1u << (8 * size)) - 1; }
 int64_t signedOf(uint32_t v, int size) {
@@ -116,22 +119,22 @@ uint32_t extend(uint32_t v, int size) { return (uint32_t)signedOf(v, size); }
 
 class Model {
 public:
-    // 実行前の状態を入れておき、run() のあとは実行後の期待値になる
-    uint32_t d[8], a[8]; // a[7] は使用中の SP
-    uint32_t otherSp;    // S = 1 なら USP、S = 0 なら SSP
+    // holds the state before execution; after run(), the expected state
+    uint32_t d[8], a[8]; // a[7] is the active SP
+    uint32_t otherSp;    // USP if S = 1, SSP if S = 0
     uint32_t pc;
     uint16_t sr;
 
-    uint16_t undefined = 0; // 未定義で、比べない CCR のビット
+    uint16_t undefined = 0; // undefined CCR bits, not compared
     int cycles = 0;
-    int cyclesMin = 0; // 0 でなければ、cyclesMin から cycles までのどれでもよい (DIVU、DIVS)
+    int cyclesMin = 0; // if not 0, any count from cyclesMin to cycles (DIVU, DIVS)
     bool stopped = false;
     int resets = 0;
-    // 期待する書き込み (バイト単位)
+    // expected writes (bytes)
     uint32_t wAddr[128];
     uint8_t wValue[128], wIgnore[128];
     int wCount = 0;
-    // この状態では確かめられない (アドレスエラーになるなど)。別の乱数でやり直す
+    // this state cannot be checked (an address error, for example). Retry with other random values
     bool retry = false;
 
     void run(uint16_t opcode, const Form& f) {
@@ -143,7 +146,8 @@ public:
         ry = op & 7;
         parseName(f.name);
         execute();
-        // 命令の語、次に実行する語、ベクタへの書き込みは、プリフェッチやベクタの読み込みとの順序で結果が変わる
+        // writes to the instruction words, to the next instruction or to the vectors give results that depend on their
+        // order relative to the prefetch and the vector reads
         for (int i = 0; i < wCount; i++) {
             if (near(wAddr[i], start) || near(wAddr[i], pc) || wAddr[i] < 0x400) retry = true;
         }
@@ -153,10 +157,10 @@ private:
     uint16_t op;
     uint32_t start;
     int ea, rx, ry;
-    // 命令名を "ADD" ".B" "to Dn" のように分けたもの
+    // the instruction name split into parts such as "ADD" ".B" "to Dn"
     char mnemonic[16];
     const char* rest;
-    int size; // 0: 名前にサイズがない
+    int size; // 0: no size in the name
 
     static bool near(uint32_t addr, uint32_t at) { return ((addr - at) & ADDR) < 12; }
 
@@ -175,7 +179,7 @@ private:
     bool is(const char* s) const { return strcmp(mnemonic, s) == 0; }
     bool restIs(const char* s) const { return strcmp(rest, s) == 0; }
 
-    // -- フラグ --
+    // -- Flags --
     bool flag(int f) const { return (sr & f) != 0; }
     void setFlag(int f, bool on) { sr = (uint16_t)(on ? sr | f : sr & ~f); }
     void setNZ(uint32_t v, int sz) {
@@ -188,7 +192,7 @@ private:
         setFlag(C, false);
     }
     void setSr(uint32_t v) {
-        v &= 0xa71f; // 68000 の SR にあるビット
+        v &= 0xa71f; // the bits that exist in the 68000 SR
         if ((v ^ sr) & 0x2000) {
             uint32_t t = a[7];
             a[7] = otherSp;
@@ -198,7 +202,7 @@ private:
     }
     bool supervisor() const { return (sr & 0x2000) != 0; }
 
-    // -- メモリ --
+    // -- Memory --
     uint32_t load(uint32_t addr, int sz) {
         if (sz > 1 && (addr & 1)) retry = true;
         return mem.peek(addr, sz);
@@ -206,7 +210,7 @@ private:
     void store(uint32_t addr, int sz, uint32_t v, uint8_t ignore = 0) {
         if (sz > 1 && (addr & 1)) retry = true;
         for (int i = sz - 1; i >= 0; i--) {
-            // 同じ番地への 2 度目の書き込みはない
+            // no second write to the same address
             wAddr[wCount] = (addr + (uint32_t)i) & ADDR;
             wIgnore[wCount] = i == sz - 1 ? ignore : 0;
             wValue[wCount++] = (uint8_t)v;
@@ -234,7 +238,7 @@ private:
         pc = target;
     }
 
-    // -- 実効アドレス --
+    // -- Effective addresses --
     struct Operand {
         enum { DN, AN, MEMORY, IMMEDIATE } kind;
         int reg;
@@ -244,18 +248,18 @@ private:
     };
     static int column(int mode, int reg) { return mode < 7 ? mode : 7 + reg; }
 
-    // d8(An,Xn) / d8(PC,Xn) の拡張語
+    // the extension word of d8(An,Xn) / d8(PC,Xn)
     uint32_t index(uint32_t base) {
         uint32_t ext = fetch16();
-        if (ext & 0x0700) retry = true; // 68000 の拡張語の形式ではビット 10 から 8 は 0
+        if (ext & 0x0700) retry = true; // bits 10-8 are 0 in the 68000 extension word format
         int r = (ext >> 12) & 7;
         uint32_t xn = (ext & 0x8000) ? a[r] : d[r];
         if (!(ext & 0x0800)) xn = extend(xn, 2);
         return base + xn + extend(ext, 1);
     }
-    // メモリのアドレスを計算し、(An)+ と -(An) は An を変える
+    // computes a memory address; (An)+ and -(An) change An
     uint32_t address(int mode, int reg, int sz) {
-        const uint32_t step = sz == 1 && reg == 7 ? 2 : (uint32_t)sz; // SP はいつも偶数
+        const uint32_t step = sz == 1 && reg == 7 ? 2 : (uint32_t)sz; // SP is always even
         uint32_t base;
         switch (column(mode, reg)) {
         case 2: return a[reg];
@@ -265,18 +269,18 @@ private:
         case 6: return index(a[reg]);
         case 7: return extend(fetch16(), 2);
         case 8: return fetchImm(4);
-        case 9: base = pc; return base + extend(fetch16(), 2); // PC は拡張語の番地
+        case 9: base = pc; return base + extend(fetch16(), 2); // PC is the address of the extension word
         case 10: return index(pc);
         }
         abort();
     }
-    // 表 8-1 の時間
+    // the times of Table 8-1
     static int eaTime(int mode, int reg, int sz) {
         static const int kTime[12][2] = {{0, 0}, {0, 0},  {4, 8},   {4, 8},  {6, 10},  {8, 12},
                                          {10, 14}, {8, 12}, {12, 16}, {8, 12}, {10, 14}, {4, 8}};
         return kTime[column(mode, reg)][sz == 4];
     }
-    // オペランドを読み、表 8-1 の時間を足す
+    // reads an operand and adds the time of Table 8-1
     Operand operand(int mode, int reg, int sz) {
         Operand o;
         o.reg = reg;
@@ -305,7 +309,7 @@ private:
         else store(o.addr, sz, v);
     }
 
-    // -- 例外 (UM の 6 章) --
+    // -- Exceptions (UM chapter 6) --
     void exception(int vector, uint32_t returnPc, int time) {
         uint16_t old = sr;
         setSr((sr | 0x2000) & 0x7fff);
@@ -322,7 +326,7 @@ private:
         return false;
     }
 
-    // -- 演算 --
+    // -- Arithmetic --
     uint32_t addSub(bool sub, uint32_t s, uint32_t dst, int sz, bool extended) {
         int x = extended && flag(X);
         int64_t us = (int64_t)(s & maskOf(sz)) + x, ud = dst & maskOf(sz);
@@ -334,16 +338,16 @@ private:
         setFlag(V, r < -limit || r >= limit);
         bool z = ((uint32_t)u & maskOf(sz)) == 0;
         setFlag(N, signedOf((uint32_t)u, sz) < 0);
-        setFlag(Z, extended ? flag(Z) && z : z); // ADDX、SUBX、NEGX は 0 でなければ消すだけ
+        setFlag(Z, extended ? flag(Z) && z : z); // ADDX, SUBX, NEGX only clear it for a nonzero result
         return (uint32_t)u & maskOf(sz);
     }
     void compare(uint32_t s, uint32_t dst, int sz) {
         bool x = flag(X);
         addSub(true, s, dst, sz, false);
-        setFlag(X, x); // CMP は X を変えない
+        setFlag(X, x); // CMP does not change X
     }
     uint32_t decimal(bool sub, uint32_t s, uint32_t dst) {
-        // PRM が決めているのは BCD の値の結果だけなので、BCD でない入力は使わない (cpu_divbcd_test にある)
+        // the PRM defines the result only for BCD values, so inputs that are not BCD are not used (see cpu_divbcd_test)
         if ((s & 15) > 9 || (s >> 4) > 9 || (dst & 15) > 9 || (dst >> 4) > 9) retry = true;
         int vs = (int)((s >> 4) * 10 + (s & 15)) + flag(X), vd = (int)((dst >> 4) * 10 + (dst & 15));
         int r = sub ? vd - vs : vd + vs;
@@ -386,7 +390,7 @@ private:
         default: return z || n != v;       // LE
         }
     }
-    // シフトとローテート。V は ASL だけが使う (符号ビットが途中で変わったら 1)
+    // Shifts and rotates. Only ASL uses V (1 if the sign bit changes on the way)
     uint32_t shift(uint32_t value, int count, int sz) {
         const int bits = 8 * sz;
         const uint64_t mask = maskOf(sz);
@@ -394,16 +398,16 @@ private:
         const bool left = mnemonic[strlen(mnemonic) - 1] == 'L';
         uint64_t r = v;
         bool carry = false, overflow = false;
-        if (mnemonic[0] == 'R' && mnemonic[2] == 'X') { // ROXL、ROXR: X を含めた bits + 1 ビットの回転
+        if (mnemonic[0] == 'R' && mnemonic[2] == 'X') { // ROXL, ROXR: rotate bits + 1 bits, X included
             const int width = bits + 1;
             const uint64_t all = (v | ((uint64_t)flag(X) << bits));
             int k = count % width;
             if (!left) k = (width - k) % width;
             const uint64_t w = k ? ((all << k) | (all >> (width - k))) & (((uint64_t)1 << width) - 1) : all;
             r = w & mask;
-            carry = (w >> bits) & 1; // 回数 0 なら C = X
+            carry = (w >> bits) & 1; // C = X for a count of 0
             setFlag(X, carry);
-        } else if (mnemonic[0] == 'R') { // ROL、ROR: X は変わらない
+        } else if (mnemonic[0] == 'R') { // ROL, ROR: X unchanged
             int k = count % bits;
             if (!left) k = (bits - k) % bits;
             if (k) r = ((v << k) | (v >> (bits - k))) & mask;
@@ -412,7 +416,7 @@ private:
             r = count < bits ? (v << count) & mask : 0;
             if (count) carry = count <= bits && ((v >> (bits - count)) & 1);
             if (mnemonic[0] == 'A') {
-                // 上位 count + 1 ビットがそろっていなければ、途中で符号が変わる
+                // the sign changes on the way unless the top count + 1 bits are equal
                 int64_t s = signedOf(value, sz);
                 overflow = count < bits ? (s >> (bits - 1 - count)) != 0 && (s >> (bits - 1 - count)) != -1 : v != 0;
             }
@@ -431,7 +435,7 @@ private:
         return (uint32_t)r;
     }
 
-    // -- 命令 --
+    // -- Instructions --
     void execute() {
         const bool wide = size == 4;
         if (is("MOVE") && size) return move();
@@ -483,15 +487,15 @@ private:
                 return;
             }
             put(o, size, alu(imm, o.value, size));
-            // [SST] ANDI.L #,Dn は 16 (表 8-5 では 14)
+            // [SST] ANDI.L #,Dn takes 16 (14 in Table 8-5)
             cycles += o.isMemory() ? (wide ? 20 : 12) : (wide ? 16 : 8);
             return;
         }
         if (is("ADDQ") || is("SUBQ")) {
             uint32_t q = rx ? (uint32_t)rx : 8;
-            if ((ea >> 3) == 1) { // An: サイズに関係なく 32 ビット全体、フラグは変わらない
+            if ((ea >> 3) == 1) { // An: all 32 bits whatever the size, flags unchanged
                 a[ry] = is("ADDQ") ? a[ry] + q : a[ry] - q;
-                cycles += 8; // [SST] ADDQ.W #,An も 8 (表 8-5 では 4、SUBQ.W は 8)
+                cycles += 8; // [SST] ADDQ.W #,An also 8 (4 in Table 8-5, SUBQ.W 8)
                 return;
             }
             Operand o = operand(size);
@@ -530,7 +534,8 @@ private:
             Operand o = operand(1);
             logicFlags(o.value, 1);
             put(o, 1, o.value | 0x80);
-            // [SST] メモリは EA の時間 + 10 (表 8-6 の 14+ は、オペランドを読む 4 サイクルを EA の時間と 2 度数えた値)
+            // [SST] in memory, EA time + 10 (the 14+ of Table 8-6 counts the 4-cycle operand read twice: it is also in the
+            // EA time)
             cycles += o.isMemory() ? 10 : 4;
             return;
         }
@@ -588,7 +593,7 @@ private:
         if (is("LEA") || is("PEA") || is("JMP") || is("JSR")) return addressOnly();
         if (is("BRA/BSR/Bcc")) return branch();
         if (is("DBcc")) return decrementAndBranch();
-        // 残りはシフトとローテート、または MOVE と制御の命令
+        // the rest: shifts and rotates, or MOVE and the control instructions
         const size_t n = strlen(mnemonic);
         if ((mnemonic[n - 1] == 'L' || mnemonic[n - 1] == 'R') && (mnemonic[1] == 'S' || mnemonic[1] == 'O') &&
             (mnemonic[0] == 'A' || mnemonic[0] == 'L' || mnemonic[0] == 'R')) {
@@ -610,7 +615,7 @@ private:
         Operand o = operand(size);
         int mode = (op >> 6) & 7;
         logicFlags(o.value, size);
-        // 表 8-2 と 8-3 は「4 + 転送元の EA の時間 + 転送先の時間」になっている。転送先の -(An) は (An) と同じ
+        // Tables 8-2 and 8-3 are "4 + source EA time + destination time". A -(An) destination is the same as (An)
         static const int kDest[9][2] = {{0, 0}, {0, 0}, {4, 8}, {4, 8}, {4, 8}, {8, 12}, {10, 14}, {8, 12}, {12, 16}};
         cycles += 4 + kDest[column(mode, rx)][size == 4];
         if (mode == 0) setD(rx, size, o.value);
@@ -647,11 +652,11 @@ private:
         const bool test = is("BTST");
         if (!test) put(o, reg ? 4 : 1, is("BCHG") ? o.value ^ m : is("BCLR") ? o.value & ~m : o.value | m);
         if (reg) {
-            // [SST] 表 8-8 は最大値。ビット 0 から 15 では 2 少ない
+            // [SST] Table 8-8 gives the maximum. 2 less for bits 0 to 15
             cycles += test ? 6 : (is("BCLR") ? 10 : 8) - (number < 16 ? 2 : 0);
         } else {
             cycles += test ? 4 : 8;
-            if (o.kind == Operand::IMMEDIATE) cycles += 2; // [SST] BTST Dn,#<data> は 10 (表 8-1 と 8-8 では 8)
+            if (o.kind == Operand::IMMEDIATE) cycles += 2; // [SST] BTST Dn,#<data> takes 10 (8 in Tables 8-1, 8-8)
         }
         if (isStatic) cycles += 4;
     }
@@ -662,7 +667,7 @@ private:
         int64_t r = isSigned ? signedOf(s, 2) * signedOf(d[rx], 2) : (int64_t)s * (d[rx] & 0xffff);
         d[rx] = (uint32_t)r;
         logicFlags(d[rx], 4);
-        // MULU は 1 の数、MULS は下に 0 を付けた 17 ビットの中の 01 と 10 の数
+        // MULU: the number of 1 bits; MULS: the number of 01 and 10 pairs in the 17 bits with a 0 appended below
         int n = 0;
         for (int i = 0; i < 16; i++) n += isSigned ? ((s << 1) >> i & 1) != ((s << 1) >> (i + 1) & 1) : (s >> i) & 1;
         cycles += 38 + 2 * n;
@@ -679,7 +684,7 @@ private:
         }
         int64_t dividend = isSigned ? signedOf(d[rx], 4) : (int64_t)d[rx];
         int64_t divisor = isSigned ? signedOf(s, 2) : (int64_t)s;
-        int64_t q = dividend / divisor, r = dividend % divisor; // 余りの符号は被除数と同じ
+        int64_t q = dividend / divisor, r = dividend % divisor; // the remainder has the sign of the dividend
         if (isSigned ? q < -32768 || q > 32767 : q > 65535) {
             setFlag(V, true);
             undefined |= N | Z;
@@ -688,7 +693,8 @@ private:
             setNZ((uint32_t)q, 2);
             setFlag(V, false);
         }
-        // 表 8-4 は最大値だけを決めている。下限の 10 は DIVU があふれたとき [SST] で、ここでは大まかな範囲だけを見る
+        // Table 8-4 gives only the maximum. The lower bound 10 is a DIVU overflow [SST]. Only a rough range is checked
+        // here
         cyclesMin = cycles + 10;
         cycles += isSigned ? 158 : 140;
     }
@@ -721,21 +727,21 @@ private:
         for (int i = 0; i < 16; i++) {
             if (!(list >> i & 1)) continue;
             count++;
-            if (mode == 4) { // 並びは A7 から D0。An 自身は元の値を書く
+            if (mode == 4) { // order A7 to D0. An itself writes its initial value
                 addr -= step;
                 store(addr, size, initial[15 - i]);
             } else if (restIs("to memory")) {
                 store(addr, size, initial[i]);
                 addr += step;
             } else {
-                uint32_t v = extend(load(addr, size), size); // ワードは 32 ビットに符号拡張
+                uint32_t v = extend(load(addr, size), size); // a word is sign-extended to 32 bits
                 if (i < 8) d[i] = v;
                 else a[i - 8] = v;
                 addr += step;
             }
         }
-        if (mode == 3 || mode == 4) a[reg] = addr; // (An)+ で An を読み込んでも、最後のアドレスになる
-        // 表 8-10。(An)、(An)+、-(An) からの増分は表 8-1 と同じ (-(An) は増えない)
+        if (mode == 3 || mode == 4) a[reg] = addr; // for (An)+, An ends at the last address, even if An was loaded
+        // Table 8-10. The increments from (An), (An)+, -(An) are those of Table 8-1 (none for -(An))
         cycles = (restIs("to memory") ? 8 : 12) + perRegister * count;
         if (mode > 4) cycles += eaTime(mode, reg, 2) - 4;
     }
@@ -743,7 +749,7 @@ private:
     void addressOnly() {
         const int col = column(ea >> 3, ea & 7);
         uint32_t target = address(ea >> 3, ea & 7, 4);
-        // 表 8-10: (An) から順に。使わない (An)+ と -(An) は 0
+        // Table 8-10, from (An) on. 0 for the unused (An)+ and -(An)
         static const int kLea[] = {4, 0, 0, 8, 12, 8, 12, 8, 12};
         static const int kPea[] = {12, 0, 0, 16, 20, 16, 20, 16, 20};
         static const int kJmp[] = {8, 0, 0, 10, 14, 10, 12, 10, 14};
@@ -783,7 +789,7 @@ private:
             cycles = 12;
             return;
         }
-        if (target & 1) retry = true; // カウンタが尽きたときも、分岐先を読む
+        if (target & 1) retry = true; // the branch target is read also when the counter expires
         setD(ry, 2, d[ry] - 1);
         if ((d[ry] & 0xffff) == 0xffff) {
             cycles = 14;
@@ -826,7 +832,7 @@ private:
         } else if (is("UNLK")) {
             uint32_t frame = a[ry];
             a[7] = frame + 4;
-            a[ry] = load(frame, 4); // [SST] UNLK A7 では、読んだ値が A7 になる
+            a[ry] = load(frame, 4); // [SST] for UNLK A7, A7 becomes the value read
             cycles = 12;
         } else if (is("NOP")) {
             cycles = 4;
@@ -838,7 +844,7 @@ private:
             if (!privileged()) return;
             setSr(fetch16());
             stopped = true;
-            pc = start; // getRegisters() は、停止中は STOP の番地を返す (README)
+            pc = start; // getRegisters() gives the STOP's address while stopped (README)
             cycles = 4;
         } else if (is("RTS")) {
             jump(load(a[7], 4));
@@ -859,7 +865,7 @@ private:
     }
 };
 
-// ---- 実行と比較 ----
+// ---- Execution and comparison ----
 
 int failures = 0, tests = 0;
 
@@ -871,21 +877,22 @@ void reportCycles(uint16_t op, const char* name, int got, int low, const char* s
     if (failures++ < 50) printf("  %04x %s: cycles: got %d, want %d %s %d\n", op, name, got, low, sep, high);
 }
 
-// 1 通りを確かめる。やり直しが要るなら false
+// Checks one run. false if it must be retried
 bool runOne(m68k::Cpu& cpu, uint16_t op, const Form& f, int variant) {
     Model m;
     for (int i = 0; i < 8; i++) m.d[i] = rndValue();
-    for (int i = 0; i < 7; i++) m.a[i] = rndValue(); // 奇数でアドレスエラーになるときは、Model がやり直しにする
+    for (int i = 0; i < 7; i++) m.a[i] = rndValue(); // the Model retries when an odd value gives an address error
     const uint32_t ssp = rnd(), usp = rnd();
     m.sr = (uint16_t)((variant & 1 ? 0x2000 : 0) | (rnd() & 0x071f));
     m.a[7] = (m.sr & 0x2000) ? ssp : usp;
     m.otherSp = (m.sr & 0x2000) ? usp : ssp;
-    m.pc = rnd() & 0x00fffffe; // 乱数の順番を決めるため、2 つの文に分ける
+    m.pc = rnd() & 0x00fffffe; // two statements, to fix the order of the random numbers
     m.pc |= rnd() & 0xff000000;
     if ((m.pc & ADDR) < 0x500 || (m.pc & ADDR) > 0xffffe0) return false;
     const uint32_t pc = m.pc;
 
-    // 命令と、乱数の拡張語。半分は、インデックスの拡張語として使えるようにビット 10 から 8 を 0 にする
+    // the instruction and random extension words. Half of the time bits 10-8 are 0, so that they work as index
+    // extension words
     const uint32_t extMask = (rnd() & 1) ? 0xf8 : 0xff;
     mem.poke(pc, (uint8_t)(op >> 8));
     mem.poke(pc + 1, (uint8_t)op);
@@ -894,7 +901,7 @@ bool runOne(m68k::Cpu& cpu, uint16_t op, const Form& f, int variant) {
         mem.poke(pc + i, (uint8_t)((w >> 8) & extMask));
         mem.poke(pc + i + 1, (uint8_t)w);
     }
-    // スタックから読む SR や PC、BCD のオペランドは乱数のままで、使えない値ならやり直す
+    // SR and PC read from the stack and BCD operands stay random; the run is retried if the value is not usable
     m68k::Registers r;
     for (int i = 0; i < 8; i++) r.d[i] = m.d[i];
     for (int i = 0; i < 7; i++) r.a[i] = m.a[i];
@@ -951,15 +958,16 @@ bool runOne(m68k::Cpu& cpu, uint16_t op, const Form& f, int variant) {
             if (mem.written[j] == mem.written[i]) report(op, f.name, "written twice", mem.written[i], 0);
         }
     }
-    // 期待する番地はすべて違うので、上の 2 つと数が合えば、期待するバイトがちょうど 1 回ずつ書かれている
+    // the expected addresses all differ, so if the count matches as well as the two checks above, each expected byte
+    // was written exactly once
     check("bytes written", (uint32_t)(mem.count - firstWrite), (uint32_t)m.wCount);
     mem.undo();
     return true;
 }
 
-// 確かめないオペコード
+// Opcodes that are not checked
 bool skipped(int op) {
-    // BRA と BSR の奇数の 8 ビット変位: 必ずアドレスエラーになる
+    // BRA and BSR with an odd 8-bit displacement: always an address error
     return (op & 0xfe00) == 0x6000 && (op & 1);
 }
 

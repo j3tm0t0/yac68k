@@ -1,4 +1,4 @@
-// SingleStepTests にない動作 (例外、割り込み、STOP、トレース、RESET、バスエラー) のテスト
+// Tests of behaviour that SingleStepTests does not cover (exceptions, interrupts, STOP, trace, RESET, bus errors)
 #include <stdio.h>
 #include <string.h>
 
@@ -98,7 +98,7 @@ public:
 
 Mem mem;
 
-// 0 番地にベクタ (SSP=0x8000, PC=0x1000)、各例外ベクタ n を 0x4000 + n*0x10 に向ける
+// Reset vectors at address 0 (SSP=0x8000, PC=0x1000); each exception vector n points to 0x4000 + n*0x10
 m68k::Cpu& setup() {
     static m68k::Cpu* cpu = nullptr;
     memset(mem.m, 0, sizeof mem.m);
@@ -115,7 +115,7 @@ m68k::Cpu& setup() {
     mem.w32(4, 0x1000);
     for (int v = 2; v < 256; v++) {
         mem.w32(v * 4, 0x4000 + v * 0x10);
-        mem.w16(0x4000 + v * 0x10, 0x4e71); // 各ハンドラは NOP
+        mem.w16(0x4000 + v * 0x10, 0x4e71); // each handler is a NOP
     }
     if (!cpu) cpu = new m68k::Cpu(&mem);
     mem.cpu = cpu;
@@ -140,7 +140,7 @@ m68k::Registers regs(m68k::Cpu& cpu) {
     return r;
 }
 
-// グループ 1/2 の例外フレーム (SR, PC) を確かめる
+// Checks a group 1/2 exception frame (SR, PC)
 void checkFrame(uint32_t sp, uint16_t sr, uint32_t pc) {
     CHECK_EQ(mem.r16(sp), sr);
     CHECK_EQ(mem.r32(sp + 2), pc);
@@ -160,15 +160,15 @@ void testReset() {
 
 void testLineAF() {
     m68k::Cpu& cpu = setup();
-    mem.w16(0x1000, 0xff12); // $FFxx の命令は F ライン例外になる
-    startAt(cpu, 0x0015);   // ユーザーモード
+    mem.w16(0x1000, 0xff12); // an $FFxx opcode takes the line F exception
+    startAt(cpu, 0x0015);   // user mode
     int c = cpu.step();
     m68k::Registers r = regs(cpu);
     CHECK_EQ(r.pc, 0x4000 + 11 * 0x10);
     CHECK_EQ(r.sr & 0x2000, 0x2000);
     CHECK_EQ(r.ssp, 0x8000 - 6);
     CHECK_EQ(r.usp, 0x7000);
-    checkFrame(r.ssp, 0x0015, 0x1000); // 積む PC は命令自身のアドレス
+    checkFrame(r.ssp, 0x0015, 0x1000); // the stacked PC is the address of the instruction itself
     CHECK_EQ(c, 34);
 
     setup();
@@ -223,7 +223,7 @@ void testTrap() {
     int c = cpu.step();
     m68k::Registers r = regs(cpu);
     CHECK_EQ(r.pc, 0x4000 + 37 * 0x10);
-    checkFrame(r.ssp, 0x2004, 0x1002); // 次の命令のアドレス
+    checkFrame(r.ssp, 0x2004, 0x1002); // the address of the next instruction
     CHECK_EQ(c, 34);
 }
 
@@ -232,7 +232,7 @@ void testAutovectorInterrupt() {
     mem.w16(0x1000, 0x4e71);
     mem.w16(0x1002, 0x4e71);
     startAt(cpu, 0x2200);
-    cpu.setIPL(2); // マスク 2 と同じなので受け付けない
+    cpu.setIPL(2); // equal to the mask 2, so not taken
     cpu.step();
     CHECK_EQ(regs(cpu).pc, 0x1002);
     cpu.setIPL(3);
@@ -244,7 +244,7 @@ void testAutovectorInterrupt() {
     checkFrame(r.ssp, 0x2200, 0x1002);
     cpu.setIPL(0);
 
-    // サイクル数: マニュアルの 44 に VPA 同期の概算 4 を足す
+    // Cycles: the manual's 44 plus 4, an approximation of the VPA sync
     setup();
     mem.w16(0x1000, 0x4e71);
     startAt(cpu, 0x2000);
@@ -256,10 +256,10 @@ void testAutovectorInterrupt() {
 void testVectoredInterrupt() {
     m68k::Cpu& cpu = setup();
     mem.w16(0x1000, 0x4e71);
-    mem.ackVector = 0x40; // MFP のようにベクタ番号を返す
+    mem.ackVector = 0x40; // returns a vector number, as a vectored interrupt device does
     startAt(cpu, 0x0000, 0x7000);
     cpu.setIPL(6);
-    CHECK_EQ(cpu.step(), 44); // マニュアルの表と同じ (IACK を 4 サイクルとして)
+    CHECK_EQ(cpu.step(), 44); // as in the manual's table (with a 4-cycle IACK)
     m68k::Registers r = regs(cpu);
     CHECK_EQ(r.pc, 0x4000 + 0x40 * 0x10);
     CHECK_EQ(r.sr, 0x2600);
@@ -272,10 +272,10 @@ void testNmi() {
     m68k::Cpu& cpu = setup();
     for (int i = 0; i < 8; i++) mem.w16(0x1000 + i * 2, 0x4e71);
     startAt(cpu, 0x2700);
-    cpu.setIPL(7); // マスク 7 でもレベル 7 は立ち上がりで受け付ける
+    cpu.setIPL(7); // level 7 is taken on its rising edge, even with mask 7
     cpu.step();
     CHECK_EQ(regs(cpu).pc, 0x4000 + 31 * 0x10);
-    cpu.step(); // ハンドラの NOP。レベル 7 のままでも再度は受け付けない
+    cpu.step(); // the handler's NOP. Level 7 held is not taken again
     CHECK_EQ(regs(cpu).pc, 0x4000 + 31 * 0x10 + 2);
     cpu.setIPL(0);
 }
@@ -285,29 +285,31 @@ void testStop() {
     mem.w16(0x1000, 0x4e72); // STOP #$2000
     mem.w16(0x1002, 0x2000);
     mem.w16(0x1004, 0x4e71);
-    mem.busErrorAddr = 0x1004; // STOP は次の命令を読まない (読むとバスエラーになる)
+    mem.busErrorAddr = 0x1004; // STOP does not read the next instruction (it would take a bus error)
     startAt(cpu, 0x2700);
-    CHECK_EQ(cpu.step(), 4); // マニュアルの表と同じ。即値は IRC にあるのでバスアクセスはない
+    CHECK_EQ(cpu.step(), 4); // as in the manual's table. The immediate is in IRC, so no bus access
     CHECK_EQ(cpu.stopped(), true);
     m68k::Registers r = regs(cpu);
     CHECK_EQ(r.sr, 0x2000);
-    // 停止中の PC は STOP の番地、プリフェッチは STOP とその即値 (SingleStepTests/m68000 と同じ)
+    // While stopped, the PC is the address of the STOP and the prefetch is the STOP and its immediate (as in
+    // SingleStepTests/m68000)
     CHECK_EQ(r.pc, 0x1000);
     CHECK_EQ(r.prefetch[0], 0x4e72);
     CHECK_EQ(r.prefetch[1], 0x2000);
     CHECK_EQ(cpu.step(), 4);
-    CHECK_EQ(regs(cpu).pc, 0x1000); // 停止中は進まない
+    CHECK_EQ(regs(cpu).pc, 0x1000); // does not move while stopped
     cpu.setIPL(1);
     cpu.step();
     CHECK_EQ(cpu.stopped(), false);
     r = regs(cpu);
     CHECK_EQ(r.pc, 0x4000 + 25 * 0x10);
-    checkFrame(r.ssp, 0x2000, 0x1004); // STOP の次から再開する
+    checkFrame(r.ssp, 0x2000, 0x1004); // resumes after the STOP
     cpu.setIPL(0);
 }
 
-// 停止中に getRegisters() / setRegisters() すると、STOP をもう一度実行して止まる。再開する PC は変わらない。
-// STOP を実行する前に割り込みが入れば、積む PC は STOP の番地 (レジスタの PC から実行を始める CPU と同じ)
+// getRegisters() / setRegisters() while stopped: the CPU executes the STOP again and stops. The PC it resumes at does
+// not change. An interrupt taken before the STOP runs stacks the address of the STOP (like a CPU that starts at the
+// PC of the registers)
 void testStopRegistersRoundTrip() {
     m68k::Cpu& cpu = setup();
     mem.w16(0x1000, 0x4e72); // STOP #$2000
@@ -354,7 +356,7 @@ void testTrace() {
 void testTraceNotAfterLineF() {
     m68k::Cpu& cpu = setup();
     mem.w16(0x1000, 0xf000);
-    startAt(cpu, 0xa700); // T=1。実行されなかった命令のあとはトレース例外を起こさない
+    startAt(cpu, 0xa700); // T=1. No trace exception after an instruction that was not executed
     cpu.step();
     m68k::Registers r = regs(cpu);
     CHECK_EQ(r.pc, 0x4000 + 11 * 0x10);
@@ -372,7 +374,7 @@ void testDivideByZero() {
     cpu.step();
     r = regs(cpu);
     CHECK_EQ(r.pc, 0x4000 + 5 * 0x10);
-    checkFrame(r.ssp, 0x2718, 0x1002); // N=上位語<0, Z=0, V=C=0。積む PC は次の命令
+    checkFrame(r.ssp, 0x2718, 0x1002); // N=upper word<0, Z=0, V=C=0. Stacks the next instruction
     CHECK_EQ(r.d[0], 0x80001234);
 
     setup();
@@ -387,24 +389,24 @@ void testDivideByZero() {
 
 void testTraceStop() {
     m68k::Cpu& cpu = setup();
-    mem.w16(0x1000, 0x4e72); // STOP #$A700 (T=1 のまま)
+    mem.w16(0x1000, 0x4e72); // STOP #$A700 (T stays 1)
     mem.w16(0x1002, 0xa700);
     startAt(cpu, 0xa700);
-    CHECK_EQ(cpu.step(), 4 + 34); // STOP のあとトレース例外に入り、停止状態から抜ける
+    CHECK_EQ(cpu.step(), 4 + 34); // the trace exception follows the STOP and leaves the stopped state
     CHECK_EQ(cpu.stopped(), false);
     CHECK_EQ(regs(cpu).pc, 0x4000 + 9 * 0x10);
-    checkFrame(regs(cpu).ssp, 0xa700, 0x1004); // 積む PC は STOP の次
-    cpu.step(); // ハンドラの NOP が実行される
+    checkFrame(regs(cpu).ssp, 0xa700, 0x1004); // stacks the address after the STOP
+    cpu.step(); // the handler's NOP runs
     CHECK_EQ(regs(cpu).pc, 0x4000 + 9 * 0x10 + 2);
 }
 
 void testResetBusError() {
     m68k::Cpu& cpu = setup();
-    mem.busErrorAddr = 0x000004; // リセットベクタ (PC) の読み出しでバスエラー
+    mem.busErrorAddr = 0x000004; // bus error on reading the reset vector (PC)
     mem.writes = 0;
     cpu.reset();
     CHECK_EQ(cpu.halted(), true);
-    CHECK_EQ(mem.writes, 0); // スタックフレームを積まない
+    CHECK_EQ(mem.writes, 0); // no stack frame
 }
 
 void testSpuriousInterrupt() {
@@ -450,18 +452,19 @@ void testBusError() {
     mem.w32(0x1002, 0x00e80000);
     mem.busErrorAddr = 0xe80000;
     startAt(cpu, 0x2700);
-    // 拡張語 2 語 8 + 読み出し 4 + グループ 0 の例外処理 54 (アドレスエラーと同じ内部サイクル)
+    // 2 extension words 8 + read 4 + group 0 exception processing 54 (the same internal cycles as an address error)
     CHECK_EQ(cpu.step(), 66);
     m68k::Registers r = regs(cpu);
     CHECK_EQ(r.pc, 0x4000 + 2 * 0x10);
-    CHECK_EQ(mem.r32(r.ssp + 10), 0x1006); // 積む PC は命令の先頭 + 2 + 読んだ拡張語
+    CHECK_EQ(mem.r32(r.ssp + 10), 0x1006); // stacked PC: start of the instruction + 2 + the extension words read
     CHECK_EQ(r.ssp, 0x8000 - 14);
-    CHECK_EQ(mem.r32(r.ssp + 2), 0xe80000); // アクセスしたアドレス
-    CHECK_EQ(mem.r16(r.ssp + 6), 0x3039);   // 命令
-    CHECK_EQ(mem.r16(r.ssp) & 0x1f, 0x15);  // 読み出し、スーパーバイザデータ
+    CHECK_EQ(mem.r32(r.ssp + 2), 0xe80000); // access address
+    CHECK_EQ(mem.r16(r.ssp + 6), 0x3039);   // instruction
+    CHECK_EQ(mem.r16(r.ssp) & 0x1f, 0x15);  // read, supervisor data
 }
 
-// 例外処理ルーチンの先頭の読み出しでバスエラー: 積む PC は処理ルーチンの番地 (例外処理の前の命令の PC ではない)
+// Bus error on the first fetch of an exception handler: the stacked PC is the handler's address (not the PC of the
+// instruction before the exception)
 void testBusErrorOnHandlerFetch() {
     m68k::Cpu& cpu = setup();
     mem.w16(0x1000, 0x4e40); // TRAP #0
@@ -471,11 +474,12 @@ void testBusErrorOnHandlerFetch() {
     m68k::Registers r = regs(cpu);
     CHECK_EQ(r.pc, 0x4000 + 2 * 0x10);
     CHECK_EQ(r.ssp, 0x8000 - 6 - 14);
-    CHECK_EQ(mem.r32(r.ssp + 2), 0x4000 + 32 * 0x10);  // アクセスしたアドレス
-    CHECK_EQ(mem.r32(r.ssp + 10), 0x4000 + 32 * 0x10); // 積む PC
+    CHECK_EQ(mem.r32(r.ssp + 2), 0x4000 + 32 * 0x10);  // access address
+    CHECK_EQ(mem.r32(r.ssp + 10), 0x4000 + 32 * 0x10); // stacked PC
 }
 
-// 分岐先の読み出しでバスエラー: 積む PC は分岐先が奇数のアドレスエラーと同じ (JMP は命令の先頭 + 2)
+// Bus error on the fetch at a branch target: the stacked PC is that of an address error on an odd target (for JMP,
+// the start of the instruction + 2)
 void testBusErrorOnJumpTarget() {
     m68k::Cpu& cpu = setup();
     mem.w16(0x1000, 0x4ed0); // JMP (A0)
@@ -487,8 +491,8 @@ void testBusErrorOnJumpTarget() {
     cpu.step();
     r = regs(cpu);
     CHECK_EQ(r.pc, 0x4000 + 2 * 0x10);
-    CHECK_EQ(mem.r32(r.ssp + 2), 0x5000);  // アクセスしたアドレス
-    CHECK_EQ(mem.r32(r.ssp + 10), 0x1002); // 積む PC
+    CHECK_EQ(mem.r32(r.ssp + 2), 0x5000);  // access address
+    CHECK_EQ(mem.r32(r.ssp + 10), 0x1002); // stacked PC
 }
 
 void testUnlk() {
@@ -506,7 +510,8 @@ void testUnlk() {
     CHECK_EQ(r.pc, 0x1002);
 }
 
-// UNLK An で An が奇数: (An) の読み出しでアドレスエラー。A7 は An にならず、スタックフレームは元の SSP に積む
+// UNLK An with an odd An: address error on the read of (An). A7 is not set from An, and the frame goes on the
+// original SSP
 void testUnlkOddAn() {
     for (int user = 0; user < 2; user++) {
         m68k::Cpu& cpu = setup();
@@ -515,20 +520,20 @@ void testUnlkOddAn() {
         m68k::Registers r = regs(cpu);
         r.a[0] = 0x3001;
         cpu.setRegisters(r);
-        CHECK_EQ(cpu.step(), 58); // AS を出さない 4 サイクルのバスサイクルと、例外処理の 54 サイクル
+        CHECK_EQ(cpu.step(), 58); // 4-cycle bus cycle without AS, and 54 for the exception
         CHECK_EQ(cpu.halted(), false);
         r = regs(cpu);
         CHECK_EQ(r.pc, 0x4000 + 3 * 0x10);
         CHECK_EQ(r.ssp, 0x8000 - 14);
         CHECK_EQ(r.usp, 0x7000);
         CHECK_EQ(r.a[0], 0x3001);
-        CHECK_EQ(mem.r32(r.ssp + 2), 0x3001);                     // アクセスしたアドレス
-        CHECK_EQ(mem.r16(r.ssp + 6), 0x4e58);                     // 命令
-        CHECK_EQ(mem.r16(r.ssp) & 0x1f, user ? 0x11 : 0x15);       // 読み出し、データ空間
-        CHECK_EQ(mem.r32(r.ssp + 10), 0x1004);                    // 積む PC は命令の先頭 + 4
+        CHECK_EQ(mem.r32(r.ssp + 2), 0x3001);                     // access address
+        CHECK_EQ(mem.r16(r.ssp + 6), 0x4e58);                     // instruction
+        CHECK_EQ(mem.r16(r.ssp) & 0x1f, user ? 0x11 : 0x15);       // read, data space
+        CHECK_EQ(mem.r32(r.ssp + 10), 0x1004);                    // stacked PC: start of the instruction + 4
     }
 
-    // UNLK A7 で SSP が奇数: 例外フレームも奇数の SSP に積もうとするのでダブルフォルトになる
+    // UNLK A7 with an odd SSP: the exception frame also goes to the odd SSP, so it is a double fault
     m68k::Cpu& cpu = setup();
     mem.w16(0x1000, 0x4e5f); // UNLK A7
     startAt(cpu, 0x2700);
@@ -539,8 +544,8 @@ void testUnlkOddAn() {
     CHECK_EQ(cpu.halted(), true);
 }
 
-// DBcc で回数が尽き、捨てる分岐先の読み出しが奇数: アドレスエラーで Dn は減らさない (SingleStepTests/m68000 に
-// この場合はない。分岐する場合に合わせた)
+// DBcc with the counter expired and an odd branch target, read and discarded: address error, and Dn is not
+// decremented (SingleStepTests/m68000 has no such case; this follows the taken branch)
 void testDbccExpiredOddTarget() {
     m68k::Cpu& cpu = setup();
     mem.w16(0x1000, 0x51c8); // DBF D0,$1005
@@ -549,16 +554,16 @@ void testDbccExpiredOddTarget() {
     m68k::Registers r = regs(cpu);
     r.d[0] = 0x12340000;
     cpu.setRegisters(r);
-    CHECK_EQ(cpu.step(), 60); // 内部 2 + アドレスエラー 58
+    CHECK_EQ(cpu.step(), 60); // 2 internal + address error 58
     r = regs(cpu);
     CHECK_EQ(r.pc, 0x4000 + 3 * 0x10);
     CHECK_EQ(r.d[0], 0x12340000);
-    CHECK_EQ(mem.r32(r.ssp + 2), 0x1005);           // アクセスしたアドレス
-    CHECK_EQ(mem.r32(r.ssp + 10), 0x1004);          // 積む PC は命令の先頭 + 4
-    CHECK_EQ(mem.r16(r.ssp) & 0x1f, 0x16);          // 読み出し、スーパーバイザプログラム、I/N = 0
+    CHECK_EQ(mem.r32(r.ssp + 2), 0x1005);           // access address
+    CHECK_EQ(mem.r32(r.ssp + 10), 0x1004);          // stacked PC: start of the instruction + 4
+    CHECK_EQ(mem.r16(r.ssp) & 0x1f, 0x16);          // read, supervisor program, I/N = 0
 }
 
-// LINK A7: 減らす前の A7 を積む (SingleStepTests/m68000 と同じ)
+// LINK A7: pushes A7 as it was before the decrement (as in SingleStepTests/m68000)
 void testLinkA7() {
     m68k::Cpu& cpu = setup();
     mem.w16(0x1000, 0x4e57); // LINK A7,#-8
@@ -571,7 +576,8 @@ void testLinkA7() {
     CHECK_EQ(r.pc, 0x1004);
 }
 
-// CHK D1,D0 (D0 = 上限と比べる値)。未定義の N は Dn < 0、Dn < 0 のトラップのサイクル数は Dn - 上限で変わる
+// CHK D1,D0 (D0 = the value compared with the bound). The undefined N is Dn < 0; the cycles of a trap for Dn < 0
+// depend on Dn - bound
 void testChk() {
     struct {
         uint16_t dn, bound;
@@ -579,26 +585,26 @@ void testChk() {
         bool trap;
         uint16_t ccr;
     } const cases[] = {
-        {0x0005, 0x0010, 10, false, 0x00}, // トラップしない: N = 0 (元の N=1 を消す)
-        {0x0000, 0x0010, 10, false, 0x04}, // Z = Dn が 0
-        {0x0020, 0x0010, 38, true, 0x00},  // Dn > 上限
-        {0xfff0, 0xffe0, 38, true, 0x08},  // Dn > 上限 (どちらも負): N = 1
-        {0x7000, 0x8000, 38, true, 0x00},  // Dn > 上限 (Dn - 上限がオーバーフローして負)
-        {0x8000, 0x7000, 38, true, 0x08},  // Dn < 0、Dn - 上限 = 0x1000 (正): 38 サイクル
-        {0xfff0, 0x0010, 40, true, 0x08},  // Dn < 0、Dn - 上限 = 0xffe0 (負): 40 サイクル
-        {0xfff0, 0xfff0, 40, true, 0x08},  // Dn < 0、Dn - 上限 = 0: 40 サイクル
+        {0x0005, 0x0010, 10, false, 0x00}, // no trap: N = 0 (clears the N=1 set before)
+        {0x0000, 0x0010, 10, false, 0x04}, // Z = Dn is 0
+        {0x0020, 0x0010, 38, true, 0x00},  // Dn > bound
+        {0xfff0, 0xffe0, 38, true, 0x08},  // Dn > bound (both negative): N = 1
+        {0x7000, 0x8000, 38, true, 0x00},  // Dn > bound (Dn - bound overflows to negative)
+        {0x8000, 0x7000, 38, true, 0x08},  // Dn < 0, Dn - bound = 0x1000 (positive): 38 cycles
+        {0xfff0, 0x0010, 40, true, 0x08},  // Dn < 0, Dn - bound = 0xffe0 (negative): 40 cycles
+        {0xfff0, 0xfff0, 40, true, 0x08},  // Dn < 0, Dn - bound = 0: 40 cycles
     };
     for (const auto& c : cases) {
         m68k::Cpu& cpu = setup();
         mem.w16(0x1000, 0x4181); // CHK D1,D0
-        startAt(cpu, 0x271f);    // X N Z V C をすべて立てておく
+        startAt(cpu, 0x271f);    // set all of X N Z V C first
         m68k::Registers r = regs(cpu);
         r.d[0] = 0x55550000u | c.dn;
         r.d[1] = 0xaaaa0000u | c.bound;
         cpu.setRegisters(r);
         CHECK_EQ(cpu.step(), c.cycles);
         r = regs(cpu);
-        CHECK_EQ(r.sr & 0x1f, 0x10 | c.ccr); // X は変えない、V と C は 0
+        CHECK_EQ(r.sr & 0x1f, 0x10 | c.ccr); // X unchanged, V and C are 0
         CHECK_EQ(r.pc, c.trap ? 0x4000 + 6 * 0x10 : 0x1002);
         if (c.trap) checkFrame(r.ssp, 0x2710 | c.ccr, 0x1002);
     }
@@ -688,7 +694,7 @@ void testBusOrder() {
 // is at SP - 4, after the accesses that come before the push. Each row says which ones.
 // Not derived from anything, only fixing what the core does: A7 already holds SP - 4. The stacked PC is the start + 2 +
 // 2 per word fetched before the push; the push is not an access to the PEA operand, so the + 0 of the displacement and
-// index modes does not apply (as MOVE.W (d16,An),-(An) in SingleStepTests; README, Address errors).
+// index modes does not apply (as MOVE.W (d16,An),-(An) in SingleStepTests; docs/accuracy.md, Address errors).
 void testOddStackPush() {
     struct {
         const char* name;
@@ -722,7 +728,8 @@ void testOddStackPush() {
         r.a[0] = 0x2000;
         cpu.setRegisters(r);
         mem.writes = 0;
-        CHECK_EQ(cpu.step(), c.cycles + 58); // 58: the faulting access and the exception (README, Address errors)
+        // 58: the faulting access and the exception (docs/accuracy.md, Address errors)
+        CHECK_EQ(cpu.step(), c.cycles + 58);
         CHECK_EQ(mem.writes, 7);             // only the frame
         r = regs(cpu);
         CHECK_EQ(r.pc, 0x4000 + 3 * 0x10);
@@ -740,11 +747,11 @@ void testOddStackPush() {
 
 void testDoubleFault() {
     m68k::Cpu& cpu = setup();
-    mem.w16(0x1000, 0x3010); // MOVE.W (A0),D0  A0 は奇数
+    mem.w16(0x1000, 0x3010); // MOVE.W (A0),D0  A0 is odd
     startAt(cpu, 0x2700);
     m68k::Registers r = regs(cpu);
     r.a[0] = 0x2001;
-    r.ssp = 0x7fff; // スタックも奇数なので例外処理中に再びアドレスエラー
+    r.ssp = 0x7fff; // the stack is odd too, so another address error during the exception
     cpu.setRegisters(r);
     cpu.step();
     CHECK_EQ(cpu.halted(), true);
@@ -758,7 +765,7 @@ void testUserFunctionCodes() {
     r.a[0] = 0x2000;
     cpu.setRegisters(r);
     cpu.step();
-    // 最後のアクセスはプリフェッチ (ユーザープログラム)
+    // the last access is the prefetch (user program)
     CHECK_EQ(mem.lastFc, m68k::FC_USER_PROG);
 }
 
@@ -801,8 +808,8 @@ void testBcdPredecBusError() {
     }
 }
 
-// Bus errors that no address-error rule covers (README, Bus errors): the examples given there, and a bus error on the
-// push of PEA with a displacement (even SP)
+// Bus errors that no address-error rule covers (docs/accuracy.md, Address errors, on bus errors): the examples given
+// there, and a bus error on the push of PEA with a displacement (even SP)
 void testBusErrorStackedPcExamples() {
     struct {
         const char* name;
@@ -859,7 +866,7 @@ void testResetClearsFaultPc() {
     CHECK_EQ(s.faultPc, 0xffffffff);
 }
 
-// saveState() で取った状態から loadState() でやり直すと、同じ結果とサイクル数になる
+// Going back with loadState() to a state from saveState() gives the same result and cycles
 void testSaveLoadState() {
     m68k::Cpu& cpu = setup();
     // 0x1000: MOVEQ #5,D0 / loop: ADD.L D0,D1 / SUBQ.W #1,D0 / BNE loop / STOP #$2700
@@ -892,7 +899,7 @@ void testSaveLoadState() {
     CHECK_EQ(cpu.stopped(), true);
 }
 
-// 停止中に saveState() した状態は、loadState() のあとも停止したまま。割り込みで STOP の次から再開する
+// A state saved while stopped is still stopped after loadState(). An interrupt resumes after the STOP
 void testSaveLoadStopped() {
     m68k::Cpu& cpu = setup();
     mem.w16(0x1000, 0x4e72); // STOP #$2000
@@ -901,7 +908,7 @@ void testSaveLoadStopped() {
     cpu.step();
     m68k::CpuState saved;
     cpu.saveState(saved);
-    startAt(cpu, 0x2700); // 別の状態にしてから戻す
+    startAt(cpu, 0x2700); // change the state, then restore
     CHECK_EQ(cpu.loadState(saved), true);
     CHECK_EQ(cpu.stopped(), true);
     m68k::Registers r = regs(cpu);
@@ -917,7 +924,8 @@ void testSaveLoadStopped() {
     cpu.setIPL(0);
 }
 
-// loadState() は版や範囲の外の値を受け付けず、何も変えない。実行中だけ立つフラグは落とす
+// loadState() rejects a wrong version or values out of range and changes nothing. It clears the flags that are only
+// set while running
 void testLoadStateChecks() {
     m68k::Cpu& cpu = setup();
     mem.w16(0x1000, 0x7005); // MOVEQ #5,D0
@@ -937,7 +945,7 @@ void testLoadStateChecks() {
     bad = good;
     bad.ipl = -1;
     CHECK_EQ(cpu.loadState(bad), false);
-    CHECK_EQ(regs(cpu).d[0], 5); // 断ったときは何も変えない
+    CHECK_EQ(regs(cpu).d[0], 5); // a rejected state changes nothing
     bad = good;
     bad.inIack = true;
     bad.inGroup0 = true;
@@ -949,7 +957,7 @@ void testLoadStateChecks() {
     CHECK_EQ(regs(cpu).d[0], 0);
 }
 
-// run(): 0 以下なら何もしない。カウンタが一周するところでも、指定のサイクル数だけ進んで止まる
+// run(): does nothing for 0 or less. Also where the counter wraps, it runs the given cycles and stops
 void testRunEdges() {
     m68k::Cpu& cpu = setup();
     for (uint32_t a = 0x1000; a < 0x1100; a += 2) mem.w16(a, 0x4e71); // NOP
@@ -959,12 +967,12 @@ void testRunEdges() {
     CHECK_EQ(cpu.run(-5), 0);
     CHECK_EQ(cpu.cycles(), c0);
     cpu.setCycles(~(uint64_t)0 - 5);
-    CHECK_EQ(cpu.run(20), 20); // NOP 5 つ
+    CHECK_EQ(cpu.run(20), 20); // 5 NOPs
     CHECK_EQ(cpu.cycles(), 14);
     CHECK_EQ(regs(cpu).pc, 0x100a);
 }
 
-// addCycles() で大きな待ちを足しても、カウンタが一周するところで run() が止まる
+// run() stops where the counter wraps, also with a long wait added by addCycles()
 class WaitBus : public m68k::Bus {
 public:
     m68k::Cpu* cpu = nullptr;
@@ -985,12 +993,13 @@ void testRunLargeWait() {
     static m68k::Cpu cpu(&bus);
     bus.cpu = &cpu;
     startAt(cpu, 0x2700);
-    bus.wait = 0x7fffffff; // NOP 1 つの読み込みで 2^31 - 1 サイクル
+    bus.wait = 0x7fffffff; // 2^31 - 1 cycles for reading one NOP
     cpu.setCycles(~(uint64_t)0 - 100);
     int64_t used = cpu.run(20);
-    CHECK_EQ(used, 4 + (int64_t)0x7fffffff); // 1 命令で止まる
+    CHECK_EQ(used, 4 + (int64_t)0x7fffffff); // stops after one instruction
     CHECK_EQ(regs(cpu).pc, 0x1002);
-    // RUN_SLACK が 65536 だったときは、ここで終わりの値と比べるループに入り、待ちでカウンタが一周して止まらなかった
+    // When RUN_SLACK was 65536, this took the loop that compares with the end value, the wait wrapped the counter and
+    // run() did not stop
     startAt(cpu, 0x2700);
     cpu.setCycles(~(uint64_t)0 - 70000);
     used = cpu.run(20);

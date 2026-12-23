@@ -1,4 +1,4 @@
-# What the tests do not cover, measured by tests/coverage/run.sh with LLVM 18, and why (README, Coverage).
+# What the tests do not cover, measured by tests/coverage/run.sh with LLVM 18, and why (docs/testing.md, Coverage).
 # CI fails when a gap is missing here, or when one listed here is covered or no longer exists.
 #
 # Blocks are separated by blank lines: first the reason (lines with #), then the gaps, one per line:
