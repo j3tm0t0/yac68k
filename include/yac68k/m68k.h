@@ -74,6 +74,8 @@ public:
     // size is 1 or 2 (bytes), with the value in the low bits. A long word is two calls of size 2, in the order of
     // MOVE.L. Return false to end the cycle with a bus error, as the default does (nothing answers in CPU space).
     // Calling Cpu::busError() here works as well.
+    // BKPT #n calls cpuSpaceRead(0, 2, value) once for its breakpoint acknowledge cycle (the number n is not on the
+    // address bus of the 68010). Its value and result are ignored: the illegal instruction exception follows.
     virtual bool cpuSpaceRead(uint32_t addr, int size, uint32_t& value) {
         (void)addr;
         (void)size;
@@ -213,7 +215,7 @@ public:
     }
     bool faultNotInstr_ = false;
     bool noTrace_ = false;
-    bool inIack_ = false; // in interrupt acknowledge (a bus error here gives a spurious interrupt)
+    bool inIack_ = false; // in an acknowledge cycle: interrupt (a bus error gives a spurious interrupt) or BKPT
     jmp_buf iackAbort_{}; // value-initialized: a change of model copies the whole state
     uint16_t curOp_ = 0; // opcode being executed (pushed in a group 0 exception frame)
     Model model_ = Model::M68000;
