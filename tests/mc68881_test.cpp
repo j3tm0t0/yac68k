@@ -506,7 +506,7 @@ void loadModel(Mc68881& d, const Model& c) {
 }
 
 void testFrames() {
-    uint32_t f[54];
+    uint32_t f[54] = {};
     // Null: nothing was executed (UM 6-31). It changes nothing
     Mc68881 d;
     CHECK_EQ(saveFrame(d, f), 0);
@@ -771,7 +771,7 @@ void testFrameState(FpuModel model) {
 
 // What differs on the MC68882 (UM 5.2.2, 7.2.2 and Figure 6-5)
 void testMc68882() {
-    Mc68881 d(FpuModel::MC68882), other;
+    Mc68881 d(FpuModel::MC68882), other = {};
     CHECK_EQ(other.loadState(stateOf(d)), false);
     CHECK_EQ(d.loadState(stateOf(other)), false);
     uint32_t f[54];
@@ -824,9 +824,34 @@ void testMc68882() {
     CHECK_EQ(d.read16(kResponse), 0x1d34);
     d.write16(kControl, 2);
     CHECK_EQ(d.read16(kResponse), 0x1d34);
+    // Every instruction gets the same response, also those that do not report a pending exception (UM 7-30)
+    static const uint16_t kAny[] = {0x0000, 0x4000, 0x7800, 0x9000, 0xb000, 0xd0ff, 0xf0ff, 0x2000};
+    for (uint16_t word : kAny) {
+        d.write16(kCommand, word);
+        CHECK_EQ(d.read16(kResponse), 0x1d34);
+        d.write16(kCondition, 0x0000);
+        CHECK_EQ(d.read16(kResponse), 0x1d34);
+        d.write16(kControl, 2);
+    }
+    CHECK_EQ(saveFrame(d, f), 14);
+    CHECK_EQ(f[14], 0x7400ffff);
+    // Before the first report they run (UM 4-68), and an abort leaves the exception pending
+    CHECK_EQ(restoreFrame(d, f), true);
+    writeFpcr(d, 0x2000);
+    d.write16(kCommand, 0x9000);
+    d.read16(kResponse);
+    d.write16(kControl, 1);
     d.write16(kCommand, 0x0000);
     CHECK_EQ(d.read16(kResponse), 0x1c34);
-    // FMOVEM and the moves of control registers do not report it (UM 4-68)
+    CHECK_EQ(saveFrame(d, f), 14);
+    // The acknowledge of a protocol violation clears it (UM 6-20)
+    CHECK_EQ(restoreFrame(d, f), true);
+    d.write16(kSelect, 0);
+    CHECK_EQ(d.read16(kResponse), 0x1d0d);
+    d.write16(kControl, 2);
+    CHECK_EQ(d.read16(kResponse), 0x0802);
+    d.write16(kCommand, 0x0000);
+    CHECK_EQ(d.read16(kResponse), 0x4900);
     writeFpcr(d, 0x8000);
     // BSUN
     d.write16(kCommand, 0x8800); // FPSR: NAN
@@ -837,7 +862,7 @@ void testMc68882() {
     d.write16(kControl, 2);
     CHECK_EQ(d.read16(kResponse), 0x5c30);
     d.write16(kCommand, 0x0000);
-    CHECK_EQ(d.read16(kResponse), 0x1c30);
+    CHECK_EQ(d.read16(kResponse), 0x5c30);
     CHECK_EQ(saveFrame(d, f), 14);
     CHECK_EQ(f[14], 0x7400ffff);
     d.write16(kCondition, 0x0000);
@@ -953,7 +978,7 @@ void testContextSwitch(FpuModel model) {
 // Frames that a program changed or invented (sanitizers)
 void testArbitraryFrames(FpuModel model) {
     const uint32_t unit = model == FpuModel::MC68882 ? 8 : 0;
-    uint32_t random = 5, f[54];
+    uint32_t random = 5, f[54] = {};
     const auto next = [&random] { return (random = random * 1103515245 + 12345) >> 8; };
     int busy = 0;
     for (int i = 0; i < 100000 && failures < 10; i++) {

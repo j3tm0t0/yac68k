@@ -39,7 +39,8 @@ struct Mc68881State {
 
 class Mc68881 {
 public:
-    explicit Mc68881(FpuModel model = FpuModel::MC68881) : model_(model) { reset(); }
+    Mc68881() : Mc68881(FpuModel::MC68881) {}
+    explicit Mc68881(FpuModel model) : model_(model) { reset(); }
 
     // The RESET pin
     void reset();
@@ -101,6 +102,7 @@ private:
     void received(const fpu::Command& c);
     void sent(const fpu::Command& c);
     uint16_t exception(uint16_t primitive);
+    bool keepsException() const;
     void violation();
     void stop();
     int unitLongs() const;

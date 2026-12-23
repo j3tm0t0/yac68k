@@ -88,11 +88,9 @@ uint16_t Mc68881::read16(uint32_t address) {
 void Mc68881::write16(uint32_t address, uint16_t value) {
     switch (address & 0x1e) {
     case 0x02: // control: any value aborts and acknowledges (UM 7-4)
-        if (model_ == FpuModel::MC68881) {
-            fpu_.acknowledgeException();
-        } else if (phase_ == kException && (primitive_ & 0xff) >= kVectorBsun) {
-            break; // the MC68882 repeats the response until FSAVE (UM 7-15, 7-30)
-        }
+        if (keepsException()) break;
+        // The MC68882 clears a pending exception only with that of a protocol violation (UM 6-20, 7-4)
+        if (model_ == FpuModel::MC68881 || phase_ == kException) fpu_.acknowledgeException();
         stop();
         break;
     case 0x06: restore(value); break;
@@ -118,7 +116,7 @@ Command Mc68881::command() const {
 void Mc68881::start(Phase phase, uint16_t word) {
     if (phase_ > kException) {
         violation(); // UM 7-5
-    } else if (phase_ != kException || primitive_ != kProtocolViolation) {
+    } else if (!keepsException() && (phase_ != kException || primitive_ != kProtocolViolation)) {
         phase_ = phase;
         word_ = word;
     }
@@ -315,8 +313,13 @@ void Mc68881::sent(const Command& c) {
 uint16_t Mc68881::exception(uint16_t primitive) {
     phase_ = kException;
     primitive_ = primitive;
-    if (model_ == FpuModel::MC68882 && (primitive & 0xff) >= kVectorBsun) fpu_.keepException();
     return primitive;
+}
+
+// After the response with a floating-point exception, the MC68882 repeats it for every instruction until FSAVE or
+// FRESTORE (UM 7-15, 7-30)
+bool Mc68881::keepsException() const {
+    return model_ == FpuModel::MC68882 && phase_ == kException && (primitive_ & 0xff) >= kVectorBsun;
 }
 
 void Mc68881::violation() {
