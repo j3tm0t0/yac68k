@@ -205,6 +205,11 @@ public:
     void bfWrite(uint32_t addr, int n, uint64_t v);
     template <bool UNPK> void opPack(uint16_t op);
     void movesWrite(uint32_t addr, int size, uint16_t v, int fc);
+    // src/m68020_module.inc
+    void opCallm(uint16_t op);
+    void opRtm(uint16_t op);
+    YAC68K_NOINLINE bool moduleAccess(uint32_t reg, int size, bool write, uint32_t& v);
+    void moduleFormatError();
     void opNop(uint16_t op);
     void opReset(uint16_t op);
     void opStop(uint16_t op);

@@ -190,7 +190,11 @@ static H decodeLine0(uint16_t op) {
         return k == 5 ? &C::template thunk<&C::template opCas<1>>
                       : k == 6 ? &C::template thunk<&C::template opCas<2>> : &C::template thunk<&C::template opCas<4>>;
     }
-    if (MODEL >= 2 && sz == 3 && k <= 2) { // CHK2 / CMP2 (68020; bit 8 set returned above; $06C0 is CALLM)
+    if (MODEL >= 2 && sz == 3 && k == 3) { // $06C0-$06FF (68020): RTM Rn, CALLM #,<ea> (src/m68020_module.inc)
+        if (((op >> 3) & 7) <= 1) return &C::template thunk<&C::opRtm>;
+        return eaOk(op, EA_CTRL) ? &C::template thunk<&C::opCallm> : nullptr;
+    }
+    if (MODEL >= 2 && sz == 3 && k <= 2) { // CHK2 / CMP2 (68020; bit 8 set returned above)
         if (!eaOk(op, EA_CTRL)) return nullptr;
         return k == 0 ? &C::template thunk<&C::template opChk2<1>>
                       : k == 1 ? &C::template thunk<&C::template opChk2<2>> : &C::template thunk<&C::template opChk2<4>>;

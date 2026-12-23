@@ -338,7 +338,19 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     (its own `VERSION`); restore them after `loadState()`. The holding register and CDIS are in `CpuState`.
   - A bus error while a long word is fetched leaves the entry as it was; the exception is taken at once (taking it
     only when the word is used comes with the bus error frames).
-- Not yet: CALLM and RTM, the coprocessor interface, the 68020 exception frames (an interrupt with M = 1 does
+- CALLM and RTM (UM 9.7, 9.8; PRM 4-64, 4-167), with module descriptors and frames of type $00 and $01. Type $01
+  talks to the access control hardware through `Bus::cpuSpaceRead()` / `cpuSpaceWrite()` in CPU space type 1: CAL
+  at `$10000`, the access status at `$10004`, IAL at `$10008` and DAL at `$1000C` (size 1), and the descriptor address
+  at `$10040 + 4 x FC` (size 4). A status of 0 or above 7, a bus error there, or a Bus that returns false is a format
+  error that changes no register. The manuals do not give, and this library chooses:
+  - CALLM type $01: CAL is read, then a byte at SP, then the descriptor address and IAL are written, then the status
+    is read; with a status of 4 to 7 the new SP comes from the descriptor (+$0C) and, for opt 000, the arguments are
+    copied a byte at a time. RTM type $01 writes DAL, then reads the status.
+  - The frame is written from its highest long word down. For type $00 its access level is 0, and its saved SP
+    (+$14) is written also with opt 000. The reserved word at +6 is 0.
+  - The high byte of the CALLM extension word and bits 11-0 of the module entry word are not checked. The entry
+    word is read as a program space operand.
+- Not yet: the coprocessor interface, the 68020 exception frames (an interrupt with M = 1 does
   not yet clear M and stack a throwaway frame on the ISP; the exceptions above still stack the 68010's format $0 frame)
   and trace modes (T0 is kept but does not trace), and the 68020 timing (the new instructions take only their bus
   cycles, and a cache hit takes none; until then every 68020 instruction takes at least 2 clocks, the shortest
