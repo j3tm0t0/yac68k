@@ -83,7 +83,9 @@ Source compatibility holds for code that uses the API as documented. It does not
   models go into separate structs (see [CPU models](#cpu-models)). Value-initialize a `Registers` that you fill
   yourself (`m68k::Registers r{};`), or start from `getRegisters()`.
 - New fields in `ControlRegisters`, for the registers that MOVEC reaches on later models. Each field has a default
-  member initializer that means the old behaviour.
+  member initializer that means the old behaviour on the models that existed before the field. On a model that has
+  the register, the field is that register: ISP and MSP of the 68020 have no value that means "as before". Read the
+  struct with `getControlRegisters()`, change it, and write it back.
 - New fields in `CpuState`, `Mc68881State` or `FpuState`, under the [saved states](#saved-states) rules.
 - New source files. Use the variables of `yac68k.cmake` / `yac68k.mk`, or all of `src/*.cpp`, not a list of your own.
   `src/*.cpp` also has the sources of peripherals such as the MC68881, which a program without them does not need.
@@ -129,8 +131,7 @@ the value it was saved with.
 - A state saved by one version and loaded into a later one continues with the later version's emulated behaviour. It
   is the same CPU state, not a promise of the same results afterwards.
 
-1.0.0 ships `VERSION` 4, so today `loadState()` accepts only 4. The code that accepts older ones comes with the
-first change of `VERSION` after 1.0.
+1.0.0 ships `VERSION` 4. The next release has 5 and also accepts 4.
 
 ### CPU models
 

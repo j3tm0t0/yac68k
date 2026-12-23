@@ -166,8 +166,10 @@ class Board : public m68k::Bus {
 };
 ```
 
-- Addresses are 24 bits (A23-A0). `read16` and `write16` always get an even address: the core takes an address
-  error before it calls them with an odd one.
+- These rules are for the 68000 and 68010; the MC68020 splits operands into bus cycles of its own
+  ([CPU model](#cpu-model)).
+- Addresses are 24 bits (A23-A0). `read16` and `write16` always get an even address: the core takes an address error
+  before it calls them with an odd one.
 - A long word is two word accesses, usually high word first. Some go low word first, as in the SingleStepTests
   data: the write-back of a read-modify-write instruction, MOVE.L and MOVEM.L to -(An), the reads of ADDX.L /
   SUBX.L -(An), and the exception frames. If the second access takes a bus error, the first one has been made.
@@ -193,7 +195,9 @@ class Board : public m68k::Bus {
 `Cpu cpu(&bus)` is an MC68000. `m68k::Model` lists the models; `Cpu::modelAvailable(model)` tells whether the build
 has one, and `cpu.setModel(model)` switches to it, keeping the registers and the rest of the state. `setModel()`
 returns false and changes nothing if the build does not have the model, so check its result (GCC and Clang, and MSVC
-from C++17, warn when it is ignored). A switch to the 68000 clears VBR, SFC and DFC, which it does not have.
+from C++17, warn when it is ignored). A switch to a model clears the registers it does not have: VBR, SFC and DFC for
+the 68000; the T0 and M bits of SR, CACR, CAAR and the supervisor stack pointer that M did not select for the 68000 and
+68010. A7 keeps its value.
 
 The MC68010 (`Model::M68010`) is in the build when the core's sources are compiled with `YAC68K_WITH_68010` defined.
 It is off by default in every kind of build, because the 68010 is not finished:
@@ -202,6 +206,10 @@ It is off by default in every kind of build, because the 68010 is not finished:
 - The plain source lists (`yac68k.mk`, `yac68k.cmake`) or your own build: add `-DYAC68K_WITH_68010` to the flags of
   the core's sources. Define it the same way for your own code if it tests the macro; `yac68k/m68k.h` itself does not
   depend on it, and `Cpu::modelAvailable()` tells at run time.
+
+The MC68020 (`Model::M68020`) and the MC68EC020 (`Model::M68EC020`, the same CPU with 24 address bits) are in the build
+with `YAC68K_WITH_68020`, in the same ways (`-DYAC68K_WITH_68020=ON` in CMake). It is independent of
+`YAC68K_WITH_68010`. Both share one opcode table.
 
 Each model adds its code and a 128 KB opcode table ([Platforms](docs/platforms.md)). In a build with more than one
 model, `step()` checks the model each time: with the 68000, `step()` takes 2-3% more instructions than in a build
@@ -217,6 +225,42 @@ prints an impossible 45). The cycles of the 68010 follow UM Tables 9-1 to 9-19 o
 in `tests/m68010/timing_tables.h`. Where the tables give only a maximum or a single value, it is the time for any
 operand here: MULS 42, MULU 40, DIVU 108, DIVS 122 (also on overflow). Not yet: the format $8 frame of bus and
 address errors (they still push the 68000's frame, with its timing), and loop mode.
+
+The 68020 is at its start (#14); for now it runs as the 68010 above, with these differences:
+
+- 32 address bits on the Bus (24 on the 68EC020). The fast pages cover the first 16 MB: on the 68020, an access above
+  them always goes to the Bus.
+- Bus cycles as on the chip (UM 5-5 to 5-21, Table 5-6): each operand is split into bus cycles by the port width of the
+  device, which `Bus::portWidth(addr, fc)` returns (8, 16 or 32; default 32; a fast page counts as 32), and by the
+  address. A cycle moves the bytes up to the next boundary of the port, in ascending address order. It is one call of
+  `read8`, `read16` or the new `read32` (and the writes), or two calls where no single one fits: 3 bytes, or 2 bytes at
+  an address 4n+1. `read16` / `write16` always get an even address, `read32` / `write32` a multiple of 4. The default
+  `read32` / `write32` make two 16-bit calls, high word first: a wait added with `addCycles()` in `read16` then counts
+  twice for one cycle, so override `read32` or give the area a 16-bit port. Each bus cycle costs 4 clocks for now.
+- Words and longs may be at any address: only an instruction fetch from an odd address is an address error. Every long
+  is written in ascending address order (the 68000 writes some low word first).
+- SR has T1 (bit 15), T0 (14), S (13) and M (12). `Registers::ssp` is the supervisor stack pointer that M selects:
+  the ISP if M = 0, the MSP if M = 1. A write to SR that changes S or M switches A7 between USP, ISP and MSP.
+- MOVEC also reaches CACR ($002), CAAR ($802), MSP ($803) and ISP ($804).
+- `ControlRegisters` has CACR (bits E and F are kept), CAAR, MSP and ISP. On the 68020 every field of
+  `ControlRegisters` is a register, so read, change and write them:
+
+  ```cpp
+  m68k::ControlRegisters c;
+  cpu.getControlRegisters(c);
+  c.vbr = 0x10000;
+  bool ok = cpu.setControlRegisters(c);
+  ```
+
+  `setRegisters()` writes `Registers::ssp`, `setControlRegisters()` writes ISP and MSP: the later call wins.
+- Reset clears T1, T0 and M, sets S and the mask 7, clears VBR and CACR, and loads the ISP from vector 0. SFC, DFC, CAAR,
+  MSP and USP keep their values: the manual does not say, and this is our choice.
+- Not yet: the new instructions and addressing modes, wait states per address range and fast pages above 16 MB, the
+  long-word instruction prefetch (instructions are still fetched a word at a time), the 68020's bus cycles for MOVES (it
+  still makes the 68010's word cycles, with an address error at an odd address), BKPT as on the 68020 (the breakpoint
+  cycle that can return an instruction; it acts as on the 68010), the 68020 exception frames (an interrupt with M = 1
+  does not yet clear M and stack a throwaway frame on the ISP) and trace modes (T0 is kept but does not trace), the
+  instruction cache, and the 68020 timing.
 
 ### Running: reset(), step() and run()
 
@@ -364,10 +408,11 @@ processing of another bus or address error halts the CPU (double fault).
 ### Callbacks
 
 From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions),
-`endRun()`, `setFastPage()` / `clearFastPages()`, and the functions that only read, such as `halted()` or
+`endRun()`, `setFastPage()` / `clearFastPages()`, and the functions that only read, such as `halted()`, `pc()` or
 `getRegisters()`. Call `busError()` only from the memory callbacks (`read8`, `read16`, `write8`, `write16`, `tasRead`,
-`tasWrite`, and on the 68010 `cpuSpaceRead`, `cpuSpaceWrite`) and from `interruptAck()`, not from `resetDevices()`. Do
-not call `step()`, `run()`, `reset()`, `saveState()` or `loadState()`.
+`tasWrite`, on the 68010 and 68020 `cpuSpaceRead`, `cpuSpaceWrite`, and on the 68020 `read32`, `write32`) and from
+`interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not call `step()`, `run()`, `reset()`, `saveState()`
+or `loadState()`.
 
 ### Registers and STOP
 
@@ -375,6 +420,9 @@ not call `step()`, `run()`, `reset()`, `saveState()` or `loadState()`.
   prefetch words (IRD, the word at PC, and IRC, the word at PC + 2). The CPU executes the instruction in IRD next, so
   if you change the PC, also load the two words at the new PC.
 - `setRegisters()` also ends the halted and stopped states.
+- `pc()` gives the PC alone, without copying the other registers (for breakpoints or traces, for example). It is
+  always the same value as `Registers::pc` after `getRegisters()`. Inside a Bus callback that value moves as the
+  instruction reads its extension words and prefetches: it is not the address of the instruction being executed.
 - `getControlRegisters()` / `setControlRegisters()` read and write `m68k::ControlRegisters`: VBR, SFC and DFC, the
   registers that the 68010 and later models add. They are not in `Registers`. On the 68000, `getControlRegisters()`
   gives 0 for all three and `setControlRegisters()` returns false. `setControlRegisters()` also returns false for SFC
@@ -418,10 +466,11 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 
 - Call them outside `step()`, `run()` and `reset()`.
 - The fast page tables and the Bus pointer are not part of the state.
-- `saveState()` sets `version` to `m68k::CpuState::VERSION` (4) and `model` to the current model. `loadState()`
-  returns false and changes nothing if the version differs, the build does not have the model, or a value is out of
-  range (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc` or `dfc` above 7, or a control
-  register other than 0 on the 68000). Otherwise it also switches to the model.
+- `saveState()` sets `version` to `m68k::CpuState::VERSION` (5) and `model` to the current model. `loadState()`
+  accepts versions 4 (1.0.0, a 68000 or 68010 state; the fields that 5 adds are taken as 0) and 5. It returns false
+  and changes nothing if the version is another one, the build does not have the model, or a value is out of range
+  (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc` or `dfc` above 7, CACR bits other than E
+  and F, or a register that the model does not have other than 0). Otherwise it also switches to the model.
   The comment on `CpuState` in `yac68k/m68k.h` says how to convert a state of an older version.
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
 - How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler.
