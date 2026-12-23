@@ -27,6 +27,7 @@ public:
     uint8_t m[1 << 24];
     m68k::Cpu* cpu = nullptr;
     uint32_t busErrorAddr = 0xffffffff;
+    bool busErrorOnWriteOnly = false; // busErrorAddr faults only on writes
     int ackVector = -1;
     int lastAckLevel = -1;
     int resets = 0;
@@ -51,14 +52,14 @@ public:
     uint8_t read8(uint32_t a, int fc) override {
         lastFc = fc;
         record('r', a);
-        if (a == busErrorAddr) cpu->busError(a, false, fc);
+        if (a == busErrorAddr && !busErrorOnWriteOnly) cpu->busError(a, false, fc);
         return m[a];
     }
     uint16_t read16(uint32_t a, int fc) override {
         lastFc = fc;
         record('r', a);
         if (a == fcProbeAddr) fcProbe = fc;
-        if (a == busErrorAddr) cpu->busError(a, false, fc);
+        if (a == busErrorAddr && !busErrorOnWriteOnly) cpu->busError(a, false, fc);
         return (uint16_t)((m[a] << 8) | m[a + 1]);
     }
     void write8(uint32_t a, uint8_t v, int fc) override {
@@ -102,6 +103,7 @@ m68k::Cpu& setup() {
     static m68k::Cpu* cpu = nullptr;
     memset(mem.m, 0, sizeof mem.m);
     mem.busErrorAddr = 0xffffffff;
+    mem.busErrorOnWriteOnly = false;
     mem.ackVector = -1;
     mem.lastAckLevel = -1;
     mem.resets = 0;
@@ -701,10 +703,10 @@ void testOddStackPush() {
         {"JSR $3000.W", {0x4eb8, 0x3000}, 4, 6},    // idle 2, target
         {"JSR $3000.L", {0x4eb9, 0, 0x3000}, 6, 8}, // low word of the address, target
         {"PEA (A0)", {0x4850}, 4, 4},               // prefetch
-        {"PEA 16(A0)", {0x4868, 0x0010}, 2, 8},     // extension word, prefetch
-        {"PEA 0(A0,D0.W)", {0x4870, 0}, 2, 12},     // idle 2, extension word, idle 2, prefetch
-        {"PEA 16(PC)", {0x487a, 0x0010}, 2, 8},     // extension word, prefetch
-        {"PEA 0(PC,D0.W)", {0x487b, 0}, 2, 12},     // idle 2, extension word, idle 2, prefetch
+        {"PEA 16(A0)", {0x4868, 0x0010}, 6, 8},     // extension word, prefetch
+        {"PEA 0(A0,D0.W)", {0x4870, 0}, 6, 12},     // idle 2, extension word, idle 2, prefetch
+        {"PEA 16(PC)", {0x487a, 0x0010}, 6, 8},     // extension word, prefetch
+        {"PEA 0(PC,D0.W)", {0x487b, 0}, 6, 12},     // idle 2, extension word, idle 2, prefetch
         {"PEA $3000.W", {0x4878, 0x3000}, 4, 4},    // extension word; the prefetch comes after the push
         {"PEA $3000.L", {0x4879, 0, 0x3000}, 6, 8}, // two extension words; the prefetch comes after the push
         {"LINK A0,#-8", {0x4e50, 0xfff8}, 4, 4},    // extension word
@@ -760,6 +762,62 @@ void testUserFunctionCodes() {
 }
 
 // saveState() で取った状態から loadState() でやり直すと、同じ結果とサイクル数になる
+// ABCD / SBCD -(Ay),-(Ax): a bus error on either read or on the write stacks the start + 4, as ADDX / SUBX -(An)
+// (the same rule; byte accesses have no address errors, so SingleStepTests has no case for it)
+void testBcdPredecBusError() {
+    struct {
+        const char* name;
+        uint16_t op;
+        uint32_t faultAddr;
+        bool write;
+    } const cases[] = {
+        {"ABCD source", 0xc308, 0x1fff, false},     // ABCD -(A0),-(A1)
+        {"ABCD destination", 0xc308, 0x2fff, false},
+        {"ABCD write", 0xc308, 0x2fff, true},
+        {"SBCD source", 0x8308, 0x1fff, false},     // SBCD -(A0),-(A1)
+        {"SBCD destination", 0x8308, 0x2fff, false},
+        {"SBCD write", 0x8308, 0x2fff, true},
+    };
+    for (const auto& c : cases) {
+        const int before = failures;
+        m68k::Cpu& cpu = setup();
+        mem.w16(0x1000, c.op);
+        mem.busErrorAddr = c.faultAddr;
+        mem.busErrorOnWriteOnly = c.write;
+        startAt(cpu, 0x2700);
+        m68k::Registers r = regs(cpu);
+        r.a[0] = 0x2000;
+        r.a[1] = 0x3000;
+        cpu.setRegisters(r);
+        cpu.step();
+        r = regs(cpu);
+        CHECK_EQ(r.pc, 0x4000 + 2 * 0x10);
+        CHECK_EQ(r.ssp, 0x8000 - 14);
+        CHECK_EQ(mem.r32(r.ssp + 2), c.faultAddr);
+        CHECK_EQ(mem.r16(r.ssp) & 0x10, c.write ? 0 : 0x10);
+        CHECK_EQ(mem.r32(r.ssp + 10), 0x1004);
+        if (failures != before) printf("  in %s\n", c.name);
+    }
+}
+
+// reset() forgets the stacked-PC value an instruction set up: saveState() right after it has no fault PC
+void testResetClearsFaultPc() {
+    m68k::Cpu& cpu = setup();
+    mem.w16(0x1000, 0xd308); // ADDX.B -(A0),-(A1): sets the PC that a bus error would stack
+    startAt(cpu, 0x2700);
+    m68k::Registers r = regs(cpu);
+    r.a[0] = 0x2000;
+    r.a[1] = 0x3000;
+    cpu.setRegisters(r);
+    cpu.step();
+    m68k::CpuState s;
+    cpu.saveState(s);
+    CHECK_EQ(s.faultPc != 0xffffffff, true); // 0xffffffff: none (CpuState)
+    cpu.reset();
+    cpu.saveState(s);
+    CHECK_EQ(s.faultPc, 0xffffffff);
+}
+
 void testSaveLoadState() {
     m68k::Cpu& cpu = setup();
     // 0x1000: MOVEQ #5,D0 / loop: ADD.L D0,D1 / SUBQ.W #1,D0 / BNE loop / STOP #$2700
@@ -942,6 +1000,8 @@ int main() {
         {"odd stack push", testOddStackPush},
         {"double fault", testDoubleFault},
         {"user function codes", testUserFunctionCodes},
+        {"ABCD/SBCD -(An) bus error", testBcdPredecBusError},
+        {"reset clears fault PC", testResetClearsFaultPc},
         {"save / load state", testSaveLoadState},
         {"save / load in STOP", testSaveLoadStopped},
         {"load state checks", testLoadStateChecks},

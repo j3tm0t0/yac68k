@@ -629,6 +629,10 @@ void Cpu::opPea(uint16_t op) {
         return;
     }
     prefetch();
+    // The push comes after the prefetch, so a fault on it stacks the PC as for any access after the prefetch: the
+    // start + 2 + 2 per word fetched. The (d16, An) / (d8, An, Xn) / PC-relative rule set by ea() is for faults on
+    // the operand itself (MOVE.W (d16,An),(An) with an odd (An) stacks the start + 6 in SingleStepTests).
+    faultPcSet_ = false;
     push32(addr);
 }
 
@@ -1011,6 +1015,7 @@ template <bool SUB> void Cpu::opBcd(uint16_t op) {
         return;
     }
     idle(2);
+    setFaultPc(pc_ + 4); // as ADDX / SUBX -(An) (bytes have no address errors; this is for bus errors)
     a_[ry] -= (ry == 7) ? 2 : 1;
     uint8_t s = (uint8_t)read<1>(a_[ry]);
     a_[rx] -= (rx == 7) ? 2 : 1;
