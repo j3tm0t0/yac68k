@@ -1,4 +1,4 @@
-// MC68000 instruction handlers (included from m68k.cpp)
+// MC68000 instruction handlers (included from m68k_core.inc)
 //
 // When an instruction starts, pc_ is its address, ird_ the opcode and irc_ the word at pc_ + 2.
 // The cycles are 4 per bus access plus the internal cycles added with idle().

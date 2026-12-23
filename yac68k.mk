@@ -9,4 +9,4 @@ YAC68K_DIR := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
 endif
 YAC68K_SRCS := $(YAC68K_DIR)/src/m68k.cpp $(YAC68K_DIR)/src/m68k_state.cpp
 YAC68K_INCLUDES := -I $(YAC68K_DIR)/include
-YAC68K_DEPS := $(wildcard $(YAC68K_DIR)/include/yac68k/*.h $(YAC68K_DIR)/src/*.inc)
+YAC68K_DEPS := $(wildcard $(YAC68K_DIR)/include/yac68k/*.h $(YAC68K_DIR)/src/*.h $(YAC68K_DIR)/src/*.inc)

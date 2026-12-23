@@ -1,4 +1,4 @@
-// Builds the table from opcodes to instruction handlers (included from m68k.cpp)
+// Builds the table from opcodes to instruction handlers (included from m68k_core.inc)
 // Opcodes and addressing mode combinations that are illegal on the 68000 give the illegal instruction exception;
 // opcodes $Axxx and $Fxxx give the line A and line F exceptions.
 

@@ -9,7 +9,7 @@
 
 # A pending NMI is taken by the same step() that samples it, so nmiPending_ is still set afterwards only in a state
 # that the caller made up for loadState().
-all src/m68k.cpp never-false@030 1 if (ipl_ > imask_ || ipl_ == 7) {
+all src/m68k_core.inc never-false@030 1 if (ipl_ > imask_ || ipl_ == 7) {
 
 # As above for nmiPending_. "Stopped and halted" also exists only in a made-up state: a STOP ends (stopped_ = false)
 # before the exception processing that could halt the CPU begins.
