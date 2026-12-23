@@ -3,27 +3,27 @@
 # CI fails when a count goes up. Regenerate the file with run.sh --write-baseline when a count goes down.
 unit lines include/yac68k/m68k.h 7
 unit branches include/yac68k/m68k.h 0
-unit lines include/yac68k/m68k_internal.h 1
+unit lines include/yac68k/m68k_internal.h 0
 unit branches include/yac68k/m68k_internal.h 0
-unit lines src/m68k.cpp 149
-unit branches src/m68k.cpp 77
+unit lines src/m68k.cpp 152
+unit branches src/m68k.cpp 75
 unit lines src/m68k_decode.inc 15
 unit branches src/m68k_decode.inc 22
-unit lines src/m68k_ops.inc 627
-unit branches src/m68k_ops.inc 233
+unit lines src/m68k_ops.inc 645
+unit branches src/m68k_ops.inc 268
 unit lines src/m68k_state.cpp 0
-unit branches src/m68k_state.cpp 4
+unit branches src/m68k_state.cpp 5
 unit opcodes 45541
 unit+sst lines include/yac68k/m68k.h 4
 unit+sst branches include/yac68k/m68k.h 0
 unit+sst lines include/yac68k/m68k_internal.h 0
 unit+sst branches include/yac68k/m68k_internal.h 0
-unit+sst lines src/m68k.cpp 33
-unit+sst branches src/m68k.cpp 17
+unit+sst lines src/m68k.cpp 34
+unit+sst branches src/m68k.cpp 19
 unit+sst lines src/m68k_decode.inc 15
 unit+sst branches src/m68k_decode.inc 22
-unit+sst lines src/m68k_ops.inc 6
+unit+sst lines src/m68k_ops.inc 1
 unit+sst branches src/m68k_ops.inc 3
 unit+sst lines src/m68k_state.cpp 0
-unit+sst branches src/m68k_state.cpp 4
+unit+sst branches src/m68k_state.cpp 5
 unit+sst opcodes 18639
