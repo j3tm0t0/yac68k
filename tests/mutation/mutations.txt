@@ -1461,12 +1461,12 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: an odd target of FDBcc only counts if it branches]
-- taken = count != 0xffff;
-- }
 - if (target & 1) addressError(target, false, true);
-+ taken = count != 0xffff;
-+ }
+- if (taken) return jump(target);
+- flow_ = true;
 + if (taken && (target & 1)) addressError(target, false, true);
++ if (taken) return jump(target);
++ flow_ = true;
 @ m68040/fpu_core_test
 
 [MC68040 core FP: T0 traces FDBcc only if it branches]
