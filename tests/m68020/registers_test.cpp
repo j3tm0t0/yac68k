@@ -43,7 +43,10 @@ struct Random {
     }
     uint32_t below(uint32_t n) { return (next() >> 8) % n; }
     // An even address whose low half is in the upper half of a 64 KB page: stacks that don't hit the code
-    uint32_t stack() { return (next() & 0xffff0000) | 0x9000 | (next() & 0x3ffc); }
+    uint32_t stack() {
+        const uint32_t high = next() & 0xffff0000; // compilers differ in the order within one expression
+        return high | 0x9000 | (next() & 0x3ffc);
+    }
 };
 
 // 64 KB that repeat over the whole address space, and a log of the bytes. The 32-bit calls of the 68020 arrive as two
@@ -463,6 +466,7 @@ void testExceptions() {
         m.bus.put32(4 * 4, HANDLER);
         m.bus.put32(29 * 4, HANDLER + 0x100);
         for (uint32_t bits = 0; bits < 16; bits++) {
+            if ((bits & 0xc) == 0xc) continue; // T1 and T0 both set: reserved (UM table 6-2)
             const uint16_t sr = (uint16_t)(bits << 12 | 0x0215), mode = (uint16_t)(sr & M);
             const uint32_t sp = (sr & M ? MSP : ISP) - 8;
             m.set(sr, USP, ISP, MSP);
@@ -486,6 +490,63 @@ void testExceptions() {
             CHECK_EQ(m.bus.get16(sp + 6), 29 * 4);
             m.checkStacks(USP, sp, MSP);
         }
+    }
+}
+
+// run(), and a bus error that ends the instruction. Its frame is a later step: only the SR, the stack that is used, and
+// the vector (UM 6-4, 6-5)
+class FaultBus : public Bus {
+public:
+    m68k::Cpu* cpu = nullptr;
+    uint32_t bad = 0;
+    uint16_t read16(uint32_t a, int fc) override {
+        if (bad && a == bad) cpu->busError(a, false, fc);
+        return Bus::read16(a, fc);
+    }
+};
+
+void testRunAndBusError() {
+    for (int k = 0; k < 4; k++) {
+        const Model model = MODELS[k & 1];
+        FaultBus bus;
+        m68k::Cpu cpu(&bus);
+        bus.cpu = &cpu;
+        CHECK_EQ(cpu.setModel(model), true);
+        const uint16_t sr = (uint16_t)(S | T0 | (k & 2 ? M : 0));
+        bus.put32(8, HANDLER);
+        for (uint32_t i = 0; i < 16; i += 2) bus.put16(CODE + i, 0x4e71);
+        bus.put16(CODE + 16, 0x3010);   // MOVE.W (A0),D0
+        bus.put32(HANDLER, 0x60fe60fe); // BRA to itself
+        Registers r;
+        memset(&r, 0, sizeof r);
+        r.a[0] = 0x9000;
+        r.usp = USP;
+        r.ssp = k & 2 ? MSP : ISP;
+        r.sr = sr;
+        r.pc = CODE;
+        r.prefetch[0] = r.prefetch[1] = 0x4e71;
+        cpu.setRegisters(r);
+        const uint64_t start = cpu.cycles();
+        const int64_t used = cpu.run(1);
+        CHECK_EQ(used >= 1, true);
+        CHECK_EQ(cpu.cycles() - start, (uint64_t)used);
+        cpu.getRegisters(r);
+        CHECK_EQ(r.pc, CODE + 2); // one NOP, which is no change of flow and so not traced
+        bus.bad = 0x9000;
+        for (int i = 0; i < 8; i++) cpu.step();
+        cpu.getRegisters(r);
+        CHECK_EQ(r.pc, HANDLER);
+        CHECK_EQ(r.sr, S | (k & 2 ? M : 0));
+        CHECK_EQ(cpu.halted(), false);
+        const uint32_t sp = k & 2 ? MSP : ISP;
+        CHECK_EQ(r.ssp < sp && sp - r.ssp <= 92, true); // the largest frame has 46 words (UM 6-28)
+        ControlRegisters c;
+        cpu.getControlRegisters(c);
+        CHECK_EQ(k & 2 ? c.isp : c.msp, 0);
+        CHECK_EQ(r.usp, USP);
+        CHECK_EQ(cpu.run(100) >= 100, true);
+        cpu.getRegisters(r);
+        CHECK_EQ(r.pc, HANDLER);
     }
 }
 
@@ -650,7 +711,8 @@ void testAddresses() {
             m.cpu.step();
             CHECK_EQ(m.registers().pc, pc + 0x100);
             CHECK_EQ(m.bus.accessed((pc + 0x100) & mask, false, 6), true);
-            for (int i = 0; i < m.bus.count; i++) CHECK_EQ(m.bus.log[i].addr & ~mask, 0);
+            if (model == Model::M68EC020)
+                for (int i = 0; i < m.bus.count; i++) CHECK_EQ(m.bus.log[i].addr >> 24, 0);
         }
     }
 }
@@ -669,7 +731,9 @@ void testAccessSizes() {
                 const uint32_t mask = full ? 0xffffffff : 0xffffff;
                 m.bus.put16(CODE, codes[k % 3]);
                 m.bus.put16(0x9000, 0x1234);
-                memset(fast, 0x56, sizeof fast);
+                memset(fast, 0, sizeof fast);
+                fast[0x9000] = 0x56;
+                fast[0x9001] = 0x78;
                 if (pages) m.cpu.setFastPage(true, 0x45, fast, fast);
                 m.set(S, USP, ISP, MSP);
                 Registers r = m.registers();
@@ -682,7 +746,8 @@ void testAccessSizes() {
                 CHECK_EQ(m.bus.accessed(from & mask, false, 5), !direct);
                 CHECK_EQ(m.bus.accessed(to & mask, true, 5), !direct);
                 CHECK_EQ(m.bus.mem[to & 0xffff], direct ? 0 : tas ? 0x92 : 0x12);
-                CHECK_EQ(fast[0x9100], 0x56);
+                CHECK_EQ(fast[0x9100], direct ? 0x56 : 0);
+                CHECK_EQ(fast[0x9101], direct && k % 3 == 1 ? 0x78 : 0);
                 CHECK_EQ(m.registers().pc, CODE + 2);
             }
         }
@@ -697,7 +762,11 @@ bool same(const CpuState& a, const CpuState& b) {
            a.tflag == b.tflag && a.imask == b.imask && a.vbr == b.vbr && a.sfc == b.sfc && a.dfc == b.dfc &&
            a.t0flag == b.t0flag && a.mflag == b.mflag && a.otherSsp == b.otherSsp && a.cacr == b.cacr &&
            a.caar == b.caar && a.flagX == b.flagX && a.flagN == b.flagN && a.flagZ == b.flagZ && a.flagV == b.flagV &&
-           a.flagC == b.flagC && a.cycles == b.cycles;
+           a.flagC == b.flagC && a.cycles == b.cycles &&
+           a.ird == b.ird && a.irc == b.irc && a.ipl == b.ipl && a.lastIpl == b.lastIpl &&
+           a.nmiPending == b.nmiPending && a.halted == b.halted && a.stopped == b.stopped &&
+           a.inGroup0 == b.inGroup0 && a.faultPc == b.faultPc && a.faultNotInstr == b.faultNotInstr &&
+           a.noTrace == b.noTrace && a.inIack == b.inIack && a.curOp == b.curOp;
 }
 
 void checkRefused(m68k::Cpu& cpu, const CpuState& s, int line) {
@@ -833,6 +902,7 @@ const Group kGroups[] = {{"testStatusRegister", testStatusRegister},
                          {"testStackOrder", testStackOrder},
                          {"testStackPrograms", testStackPrograms},
                          {"testExceptions", testExceptions},
+                         {"testRunAndBusError", testRunAndBusError},
                          {"testControlRegisters", testControlRegisters},
                          {"testMovec", testMovec},
                          {"testReset", testReset},
