@@ -2,7 +2,8 @@
 
 A cycle-counting MC68000 CPU core in C++11, for use in emulators. MIT license.
 
-Status: 0.x. The API may still change between 0.x versions.
+Status: 0.x. The API may still change between 0.x versions. From 1.0 on, the rules in
+[docs/compatibility.md](docs/compatibility.md) apply. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 - The 68000 instruction set, with the cycles of each instruction and the prefetch (IRD / IRC). Every bus access is
   a call to your code, unless you map the memory as a [fast page](#fast-pages).
@@ -14,7 +15,8 @@ Status: 0.x. The API may still change between 0.x versions.
 - All 317,500 tests of [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) pass (registers, memory,
   cycles). See [Accuracy](#accuracy).
 
-Not supported: the 68010 and later CPUs (VBR, MOVEC and the 68020+ instructions), FPU, MMU, bus arbitration (BR / BG).
+Not supported: the 68010 and later CPUs (VBR, MOVEC and the 68020+ instructions), FPU (in development:
+[docs/fpu.md](docs/fpu.md)), MMU, bus arbitration (BR / BG).
 
 Requires C++11 or later. CI builds and tests it with GCC and Clang (Linux amd64 / arm64, macOS arm64) and with MSVC
 and clang-cl (Windows x64).
@@ -109,6 +111,9 @@ version may change the API. The install rules are added by default only in a top
 to `ON` only there). A `YAC68K_SETJMP_HEADER` given at build time is part of the installed target, so that header must
 also be on the include path of the projects that use it.
 
+Build the library with the same compiler, the same C++ version and the same `YAC68K_*` definitions as your program
+([docs/compatibility.md](docs/compatibility.md)).
+
 Or compile `src/*.cpp` as part of your own target, with your own flags and `include/` on the include path.
 `yac68k.cmake` (CMake variables `YAC68K_SOURCES`, `YAC68K_INCLUDE_DIRS`) and `yac68k.mk` (Make variables
 `YAC68K_SRCS`, `YAC68K_INCLUDES`, `YAC68K_DEPS`) list them:
@@ -132,10 +137,10 @@ c++ -O2 -fno-exceptions -fno-rtti -Iexternal/yac68k/include \
 
 ## API
 
-The header is `yac68k/m68k.h`; everything is in namespace `m68k`. `yac68k/m68k_internal.h` has small inline helpers
-(operand size masks, sign extension) that other code may reuse.
+The header is `yac68k/m68k.h`; everything is in namespace `m68k`.
 
-The API is what this section describes. `m68k::detail` (the state of the CPU in `detail::CpuCore`) is internal and
+The API is what this section describes. `yac68k/m68k_internal.h` (helpers that the core uses) is installed, but it is
+internal and may change. `m68k::detail` (the state of the CPU in `detail::CpuCore`) is internal and
 may change; the instruction code is in the class template `detail::Core` in `src/m68k_core.h`, which is not installed.
 
 ### Memory map: the Bus
@@ -158,12 +163,15 @@ class Board : public m68k::Bus {
   error before it calls them with an odd one.
 - A long word is two word accesses, usually high word first. Some go low word first, as in the SingleStepTests
   data: the write-back of a read-modify-write instruction, MOVE.L and MOVEM.L to -(An), the reads of ADDX.L /
-  SUBX.L -(An), and the exception frames.
+  SUBX.L -(An), and the exception frames. If the second access takes a bus error, the first one has been made.
 - `fc` is the function code: `m68k::FC_USER_DATA` (1), `FC_USER_PROG` (2), `FC_SUPER_DATA` (5) or `FC_SUPER_PROG`
   (6). During `interruptAck()` there is no memory access; `m68k::FC_IACK` (7) is for the `fc` argument of
   `busError()` there.
 - Each access takes 4 cycles. To add wait states, call `cpu.addCycles(n)` (n >= 0) from the callback.
-  `cpu.cycles()` already includes the current access when the callback runs.
+  `cpu.cycles()` already includes the current access when the callback runs. It is not yet the cycle count at the end
+  of the instruction, which may make more accesses after this one: take that after `step()` or `run()` returns.
+- The callbacks get no `Cpu` argument. To call `busError()`, `addCycles()`, `setIPL()` or `endRun()` from them, give
+  your Bus a pointer to its `Cpu` after you construct the `Cpu` (see [A host loop](#a-host-loop)).
 
 ### CPU model
 
@@ -175,20 +183,23 @@ and is not available yet.
 
 ### Running: reset(), step() and run()
 
-- `Cpu cpu(&bus)` does not reset the CPU and makes no bus access. It starts with SR = $2700 and all other registers
-  zero.
+- `Cpu cpu(&bus)` does not reset the CPU and makes no bus access. It starts with SR = $2700, all other registers
+  zero, and the cycle counter at 0.
 - `reset()` does the reset exception: it reads the initial SSP from address 0 and the PC from address 4, then fetches
   the first two words of the program. A successful reset takes 40 cycles (without wait states) and adds them to the
   cycle counter (it does not set the counter to 0). It sets S, clears T and sets the interrupt mask to 7. D0-D7, A0-A6,
   USP and the condition codes keep their values. It does not call `resetDevices()`. A bus error or an odd initial PC
   during the reset halts the CPU.
-- `step()` executes one instruction, or takes one exception, and returns the cycles used. With T set it also takes
+- `step()` executes one instruction, or takes one exception, and returns the cycles used (see [instruction
+  boundaries](#a-host-loop)). With T set it also takes
   the trace exception that follows the instruction (there is none after an illegal instruction, line A / line F, a
   privilege violation, or a bus or address error). The return value is an `int`, so it is correct while one step
   takes less than 2^31 cycles.
-- `run(n)` executes instructions until at least `n` cycles have passed, and returns the cycles used. It usually
-  runs a little longer than `n`, because it stops only between instructions. `run(n)` with `n <= 0` returns 0 and
-  does nothing. A bus error or address error does not stop `run()`; the CPU takes the exception and goes on.
+- `run(n)` executes instructions until at least `n` cycles have passed, and returns the cycles used. It stops at the
+  first instruction boundary where at least `n` cycles have passed, so it usually runs a little longer than `n`. `n` is
+  an `int64_t`: `run(n)` with `n <= 0` returns 0 and does nothing. When you compute `n` from the unsigned `cycles()`,
+  keep it below `INT64_MAX`, or it becomes negative. A bus error or address error does not stop `run()`; the CPU takes
+  the exception and goes on.
 - `endRun()`, called from a Bus callback during `run()`, ends `run()` after the current instruction and its exception
   processing (a trace exception or a bus error that follows included). `run()` then returns the cycles used so far,
   which may be fewer than asked, and the next `run()` goes on from there. Use it when a device changes what the host
@@ -200,9 +211,10 @@ and is not available yet.
 - `halted()` is true after a double fault (a bus or address error during the processing of another one, or during
   the reset). A halted CPU executes nothing; each `step()` takes 4 cycles. `reset()` and `setRegisters()` end the
   halted state; `loadState()` sets it as saved.
-- `stopped()` is true while the CPU waits in STOP. STOP fetches nothing. While no interrupt wakes the CPU, each
-  `step()` takes 4 cycles. `waitingInStop()` is true while stopped and the current interrupt level would not wake the
-  CPU, so the host can skip ahead to the next device event (see [examples/board.cpp](examples/board.cpp)).
+- `stopped()` is true while the CPU waits in STOP. STOP fetches nothing. While no interrupt wakes the CPU, each `step()`
+  takes 4 cycles, and `run()` goes on in steps of 4 cycles. `waitingInStop()` is true while stopped and the current
+  interrupt level would not wake the CPU. The host can then skip ahead to its next device event with `setCycles()` (see
+  [A host loop](#a-host-loop)).
 - The RESET instruction calls `resetDevices()` at its start and takes 132 cycles.
 - Cycle counts in this README are without wait states. Instruction cycle counts in the
   [tables](#differences-from-the-manual) are without the effective address time, as in the manual, unless a row says
@@ -216,9 +228,83 @@ and is not available yet.
   one instruction is lost.
 - When the CPU takes an interrupt, it calls `interruptAck(level)`. Return a vector number (0-255), `-1` for an
   autovector (vector 24 + level) or `-2` for a spurious interrupt (vector 24). A bus error during `interruptAck()`
-  also gives a spurious interrupt.
+  also gives a spurious interrupt. A device that drops its request on the acknowledge calls `setIPL()` from
+  `interruptAck()`; this does not change the interrupt being taken.
 - A vectored interrupt takes 44 cycles and an autovectored one 48 (see [Differences from the
   manual](#differences-from-the-manual)).
+- The level you set is part of the saved state: after `loadState()`, you do not need to call `setIPL()` again.
+
+### A host loop
+
+From [examples/board.cpp](examples/board.cpp), which CI builds and runs: a board with a timer that the program
+starts. The Bus keeps a pointer to its `Cpu`, set after the `Cpu` is constructed (`board.cpu = &cpu`), to call
+`cycles()`, `endRun()`, `setIPL()` and `busError()`. The host runs the CPU up to the next device event. A write that
+changes the next event calls `endRun()`:
+
+```cpp
+// in Board::write16()
+if (addr == IO_TIMER_PERIOD) {
+    timerPeriod = value;
+    // cpu->cycles() includes this bus access, so the period counts from the end of the write
+    nextEvent = cpu->cycles() + value;
+    cpu->endRun(); // the host loop computes the next run() from the new event
+    return;
+}
+
+// in Board::write16(): the handler acknowledges the timer
+if (addr == IO_TIMER_ACK) {
+    irq = false;
+    cpu->setIPL(0);
+    return;
+}
+
+// in Board
+// Called by the host loop after the CPU has run: request the interrupt if the timer has expired.
+void updateTimer() {
+    if (timerPeriod == 0) return;
+    while (cpu->cycles() >= nextEvent) {
+        irq = true;
+        nextEvent += timerPeriod;
+    }
+    cpu->setIPL(irq ? TIMER_LEVEL : 0);
+}
+```
+
+```cpp
+m68k::Cpu cpu(&board);
+board.cpu = &cpu;
+cpu.reset();
+
+const uint64_t limit = 1000000; // give up after this many cycles
+while (!board.exited && !cpu.halted() && cpu.cycles() < limit) {
+    bool timerPending = board.timerPeriod != 0 && board.nextEvent > cpu.cycles();
+    if (cpu.waitingInStop() && timerPending) {
+        // Nothing can happen before the next event: skip the idle cycles
+        cpu.setCycles(board.nextEvent);
+    } else {
+        // Run up to the next device event (or to the limit). run() finishes the instruction in progress, so it
+        // may run a little longer; the interrupt is then taken after that instruction, as on real hardware. A
+        // device that the CPU changes during run() calls endRun(), and run() returns after that instruction.
+        uint64_t end = timerPending && board.nextEvent < limit ? board.nextEvent : limit;
+        cpu.run((int64_t)(end - cpu.cycles()));
+    }
+    board.updateTimer();
+}
+```
+
+An instruction boundary is where `step()` returns, and the only place where `run()` stops:
+
+- after an instruction, together with the exception it causes (such as a bus error, TRAP or divide by zero) and the
+  trace exception that follows, if any;
+- after the processing of an interrupt. Taking an interrupt is a step of its own: the handler's first instruction is
+  the next step, and `run()` can stop in between;
+- after one 4-cycle wait, while the CPU is stopped or halted. An interrupt that ends STOP costs only its own
+  processing.
+
+Unless the CPU is halted, it samples the interrupt level at each boundary. So the loop above requests the timer
+interrupt at the first boundary at or after `nextEvent`, whether it uses `run()` or `step()`. Skipping ahead with
+`setCycles()` while the CPU waits in STOP changes the cycle count compared with waiting in 4-cycle steps, unless the
+event falls on such a step.
 
 ### Bus errors
 
@@ -226,7 +312,8 @@ Call `cpu.busError(addr, write, fc)` from a Bus callback, with the address, the 
 that access. The CPU aborts the instruction and takes the bus error exception (vector 2). A bus error during the
 processing of another bus or address error halts the CPU (double fault).
 
-`busError()` does not return. It leaves the callback with `longjmp` to `step()`, `run()` or `reset()` (from
+`busError()` does not return (it is `[[noreturn]]`, so a read callback can end with it). It leaves the callback with
+`longjmp` to `step()`, `run()` or `reset()` (from
 `interruptAck()`, back into the interrupt processing, which then takes a spurious interrupt). So:
 
 - Call it only inside a bus access that the CPU made, never from outside (for example from a debugger that reads
@@ -239,8 +326,9 @@ processing of another bus or address error halts the CPU (double fault).
 
 ### Callbacks
 
-From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions) and
-`setFastPage()` / `clearFastPages()`. Call `busError()` only from the memory callbacks (`read8`, `read16`, `write8`,
+From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions),
+`endRun()`, `setFastPage()` / `clearFastPages()`, and the functions that only read, such as `halted()` or
+`getRegisters()`. Call `busError()` only from the memory callbacks (`read8`, `read16`, `write8`,
 `write16`, `tasRead`, `tasWrite`) and from `interruptAck()`, not from `resetDevices()`. Do not call `step()`, `run()`,
 `reset()`, `saveState()` or `loadState()`.
 
@@ -267,7 +355,8 @@ From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes
 ### Fast pages
 
 `cpu.setFastPage(supervisor, page, read, write)` maps a 64 KB page (address bits 23-16, `page` 0-255) to host
-memory, which holds the bytes in 68000 order (big-endian). The CPU then reads or writes that page directly, without
+memory, which holds the bytes in 68000 order (big-endian). `read` and `write` point to the byte at the page's first
+address (`page << 16`). The CPU then reads or writes that page directly, without
 calling the Bus. Use it only for memory without side effects and without bus errors: plain RAM and ROM.
 
 - `read` and `write` are separate. `nullptr` means "call the Bus" (the default). For ROM, give `read` and leave
@@ -280,6 +369,8 @@ calling the Bus. Use it only for memory without side effects and without bus err
   programs use TAS on memory that is mapped as a fast page, the Bus must also handle that memory.
 - The tables can be changed at any time, also from a Bus callback. `clearFastPages()` clears both tables.
 - The tables are not part of the saved state.
+- The CPU keeps the pointers. The host memory must stay at the same address while it is mapped: for example, do not
+  assign to or resize a `std::vector` that holds it.
 
 ### Saving and restoring state
 
@@ -296,7 +387,26 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
 - How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler.
 - A `Cpu` cannot be copied or moved. To snapshot a CPU, or to start a second one from the same point, save the state
-  and load it into the same or another `Cpu`.
+  and load it into the same or another `Cpu`. A newly constructed `Cpu` can take the state without `reset()`. Map its
+  fast pages before or after `loadState()`, and restore your memory and devices with it. From
+  [examples/fastpages_savestate.cpp](examples/fastpages_savestate.cpp):
+
+```cpp
+m68k::CpuState saved;
+cpu3.saveState(saved);
+memcpy(savedRam, board.ram, sizeof savedRam);
+printf("saved at:    %llu cycles\n", (unsigned long long)saved.cycles);
+
+Outcome first = finish(cpu3, board);
+
+memcpy(board2.ram, savedRam, sizeof board2.ram);
+m68k::Cpu cpu4(&board2); // the Bus is given to the constructor
+mapFastPages(cpu4, board2); // fast pages are not in CpuState
+if (!cpu4.loadState(saved)) {
+    printf("loadState failed\n");
+    return 1;
+}
+```
 
 ### Threads
 

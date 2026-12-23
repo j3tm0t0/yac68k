@@ -49,7 +49,7 @@ Once, for 1.0:
 | `README.md`, the status line and the paragraph about 0.x under `find_package` | Say that the API follows [compatibility.md](compatibility.md), and that `find_package` accepts the same major version. |
 | `CMakeLists.txt`, the comment above `YAC68K_COMPATIBILITY` | Nothing in the code: it already uses `SameMajorVersion` from 1.0. Check that the comment is still true. |
 | `tests/consumer/run.sh`, the comment above the incompatible-version check | From 1.0, another major version is not compatible. |
-| `docs/compatibility.md` | Remove the note that the rules take effect with 1.0, and the *Planned* marks of what is merged. |
+| `docs/compatibility.md` | Remove the note that the rules take effect with 1.0. |
 
 Then search for the old version and for "0.x": `git grep -nE '0\.x|0\.[0-9]+'` for 0.x versions (`\b` does not
 work in `git grep -E` on every system). What is left should be only the older changelog entries, the examples in this
@@ -88,17 +88,17 @@ baselines in `tests/sst/`.
 `windows`, with MSVC and clang-cl: a Release build, the unit tests, and the bench with the test code built with
 `/EHsc` and with `/EHs-c-`. SingleStepTests and the consumer tests do not run here.
 
-`arm-cortex-m3` (Bare metal), with GCC and Clang, C++11 and C++17, on amd64 and arm64 hosts: a build without a libc.
-It fails if the core needs a symbol from outside other than `setjmp`, `longjmp`, `memset`, `memcpy` and libgcc's
-integer division. It runs a small program on QEMU and checks its output.
+`arm-cortex-m3` (Bare metal), with GCC and Clang, C++11 and C++17, on amd64 and arm64 hosts: a build without a libc. It
+fails if the core needs a symbol from outside other than `setjmp`, `longjmp`, `memset`, `memcpy`, libgcc's integer
+division and `__cxa_guard_acquire` / `__cxa_guard_release`. It runs a small program on QEMU and checks its output.
 
 CI does not check that the tag matches `project(yac68k VERSION ...)`, the changelog, or the code in the README.
 
 ## README trial
 
 Before a major version (and before 1.0), someone who has seen neither the source nor this project writes a small
-emulator from `README.md` and the header alone. What got in the way is fixed in the README or the header before the
-release.
+emulator from the documentation alone: `README.md`, `docs/` and the header. What got in the way is fixed in the
+documents or the header before the release.
 
 Plan for 1.0. Run it after the public API changes of #7 are merged, not before.
 
@@ -106,12 +106,14 @@ Plan for 1.0. Run it after the public API changes of #7 are merged, not before.
 
 - **Who.** A new agent with no context from this project (not a copy of an agent that worked on it), or a person who
   has not seen the code. Record the agent's model and the full prompt in #7.
-- **What it gets.** An empty directory outside the repository with `README.md`, `include/yac68k/m68k.h`, yac68k built
-  and installed with `cmake --install` into a prefix, the ROM file and its listing, and the board description below.
-  A C++ compiler and CMake are installed. No access to the repository, `docs/`, the examples or the web.
+- **What it gets.** An empty directory outside the repository with `README.md`, `CHANGELOG.md`, `docs/` without this
+  file (it describes the trial), `include/yac68k/m68k.h`, yac68k built and installed with `cmake --install` into a
+  prefix, the ROM file and its listing, and the board description below. A C++ compiler and CMake are installed. No
+  access to the repository, GitHub, other directories, the examples or the web.
 - **Building.** The Quick start uses `FetchContent`, which would fetch the sources. The task says to use
   `find_package` with the installed prefix instead.
-- **Links.** Links from the README to `docs/` or `examples/` are not followed. Each one it wanted is a finding.
+- **Links.** Links from the README or `docs/` to the sources, the tests or `examples/` are not followed. Each one it
+  wanted is a finding.
 
 ### The board
 
@@ -148,9 +150,9 @@ another value that does not.
 - **Pass.** The evaluator runs both commands. The output and the `cycles=` line match the reference, `--state-check`
   prints `state ok` for both values of N. In the code, RAM and ROM are mapped with `setFastPage()`, and the state
   check loads the saved state into a new `Cpu`.
-- **On a mismatch,** the evaluator finds the cause by comparing traces of the two programs. A cause in the README or
-  the header is a finding. A cause in the reference or the board description is fixed there, and the trial is
-  evaluated again.
+- **On a mismatch,** the evaluator finds the cause by comparing traces of the two programs. A cause in the README,
+  `docs/` or the header is a finding. A cause in the reference or the board description is fixed there, and the
+  trial is evaluated again.
 - **What it reports.** Besides the program: every point where it had to guess, every question it would have asked,
   every compile or run error caused by the documents, and what it looked for and did not find.
 - **Gate.** The release can go on when the program passes, and every reported point is fixed or answered in #7 with a

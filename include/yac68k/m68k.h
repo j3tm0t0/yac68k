@@ -123,13 +123,13 @@ struct CpuState {
     int ipl, lastIpl; // 0..7
     bool nmiPending;
     bool halted, stopped;
-    bool inGroup0; // always false outside step() / run() / reset(); loadState() ignores it
+    bool inGroup0; // always false outside step() / run() / reset(); loadState() ignores the value and clears it
     // PC that a bus or address error would stack, as set by the last instruction or exception processing; cleared
     // when the next instruction starts and by reset() / setRegisters(). 0xffffffff = none set (the default rule)
     uint32_t faultPc;
     bool faultNotInstr;
     bool noTrace;
-    bool inIack; // always false outside step() / run() / reset(); loadState() ignores it
+    bool inIack; // always false outside step() / run() / reset(); loadState() ignores the value and clears it
     uint16_t curOp;
     // Control registers (ControlRegisters). loadState() rejects sfc or dfc above 7, and any nonzero value for a model
     // without them (the 68000)
@@ -256,7 +256,8 @@ public:
 #define YAC68K_LAUNDER(p) (p)
 #endif
 
-// For functions whose result says whether they did anything (setModel(), loadState()): a warning when it is ignored.
+// For functions whose result says whether they did anything (setModel(), setControlRegisters(), loadState()): a
+// warning when it is ignored.
 // [[nodiscard]] from C++17 (MSVC: with /std:c++17 or later), warn_unused_result with GCC and Clang before that.
 // GCC's warn_unused_result is not silenced by a cast to void. Define YAC68K_NODISCARD to override.
 #ifndef YAC68K_NODISCARD
@@ -275,7 +276,8 @@ class Cpu {
 public:
     // Save and restore the state. loadState() returns false and changes nothing if the version differs, the build
     // does not have the model, or a value is out of range (flags other than 0 / 1, imask / ipl / lastIpl outside
-    // 0..7). Otherwise it also switches to the state's model.
+    // 0..7, sfc / dfc above 7, a control register other than 0 on the 68000). Otherwise it also switches to the
+    // state's model.
     void saveState(CpuState& s) const { core()->saveState(s); }
     YAC68K_NODISCARD bool loadState(const CpuState& s);
     // An MC68000. Choose another model with setModel().

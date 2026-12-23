@@ -4,26 +4,36 @@ Changes that users of the library can see. The version rules are in [docs/compat
 how a version is released is in [docs/release.md](docs/release.md). From 1.0 on, each change of the emulated
 behaviour (cycles, flags, the order or timing of bus accesses) gets its own line under "Emulated behaviour".
 
+The version number changes only at a release. A build of `main` between releases reports the last release, and has
+the changes listed under "Unreleased".
+
 ## Unreleased
 
-Not in a release yet. These go into 1.0.
+Not in a release yet. These go into 1.0. The emulated behaviour does not change.
 
 - A `Cpu` can no longer be copied or moved. To snapshot or duplicate a CPU, use `saveState()` and `loadState()`
   (#62).
 - The internal members that were public in `Cpu` (data members whose names end in `_`, the bus access, addressing and
-  instruction functions, the opcode table) are no longer part of `Cpu`. The CPU state is in `m68k::detail::CpuCore`,
-  which is internal (#62).
+  instruction functions, the opcode table) are no longer part of `Cpu`. They are in `m68k::detail`, which is internal
+  (#62, #83).
+- CPU models: `m68k::Model`, `Cpu::setModel()`, `Cpu::modelAvailable()` and `Cpu::model()`. `Cpu(Bus*)` is still a
+  68000, and the 68000 is the only model available so far (#65).
+- `m68k::ControlRegisters` (VBR, SFC, DFC) with `Cpu::getControlRegisters()` and `Cpu::setControlRegisters()`. On the
+  68000 they read 0, and `setControlRegisters()` returns false (#83).
+- `CpuState` version 3 adds `model`; version 4 adds `vbr`, `sfc` and `dfc` (#65, #83). See [below](#cpustate-versions).
+- `setModel()`, `setControlRegisters()` and `loadState()` give a compiler warning when their result is ignored, with
+  GCC and Clang, and with MSVC from C++17 (`YAC68K_NODISCARD`; define it to override) (#65, #83).
+- `Cpu::endRun()`: a Bus callback can end `run()` after the current instruction (#83).
+- Several threads can construct the first `Cpu` at the same time. Bare-metal programs that link without a C++
+  runtime now need `__cxa_guard_acquire` / `__cxa_guard_release`, or must build the core with
+  `-fno-threadsafe-statics`. With `-fno-threadsafe-statics`, construct the first `Cpu` before other threads construct
+  one ([docs/platforms.md](docs/platforms.md#bare-metal), #66).
 - `YAC68K_LAUNDER(p)` can be defined, for a compiler without `__has_builtin` that claims GCC 7 or later but has no
   `__builtin_launder` ([docs/platforms.md](docs/platforms.md#compilers), #62).
+- The unused public member `Cpu::traceAtStart_` is removed (#65).
 - The comments in `src/` are in English (#50).
-
-Coming with #65 (not merged yet):
-
-- `m68k::Model`, `Cpu::setModel()`, `Cpu::modelAvailable()` and `Cpu::model()`. `Cpu(Bus*)` is still a 68000, and
-  the 68000 is the only model available so far.
-- `CpuState` version 3 adds `model`. To convert a version 2 state, set `model` to `m68k::Model::M68000`.
-- `setModel()` and `loadState()` warn when their result is ignored (`YAC68K_NODISCARD`).
-- `traceAtStart_` is removed.
+- Internal code for a future MC68881/MC68882 FPU ([docs/fpu.md](docs/fpu.md)). It is not used yet: line F opcodes
+  still take the line F exception (#51, #63, #64, #70, #82, #88, #92, #95).
 
 ## 0.1.0 (not tagged)
 
@@ -41,17 +51,19 @@ The first version: `main` up to commit `e231ac9` (#46). It was never tagged.
 - CI: GCC and Clang on Linux (amd64, arm64), Apple Clang on macOS (arm64), MSVC and clang-cl on Windows, and a
   bare-metal build for ARM Cortex-M3 run on QEMU.
 
-### `CpuState` versions
+## `CpuState` versions
 
-`CpuState::VERSION` counts changes of `CpuState`. It is not the library version. `loadState()` accepts only the
-current value.
+`CpuState::VERSION` counts changes of `CpuState`. It is not the library version. Until the first change of `VERSION`
+after 1.0, `loadState()` accepts only the current value; convert an older state as below, then set `version` to the new
+value.
 
 | | Version 1 | Version 2 (since #11) |
 |---|---|---|
 | `pc` while stopped | the instruction after STOP | the same |
 | `ird`, `irc` while stopped | the two words at `pc` | the STOP opcode (`0x4E72`) and its immediate, the two words at `pc - 4` |
 
-When the CPU is not stopped, nothing changed.
-
-To convert a version 1 state: if `stopped` is set, load `ird` / `irc` from the words at `pc - 4` and `pc - 2`; then
-set `version` to 2. This reads the memory saved with the state, so the STOP instruction must still be there.
+- Version 1 to 2: when the CPU is not stopped, nothing changed. If `stopped` is set, load `ird` / `irc` from the
+  words at `pc - 4` and `pc - 2`. This reads the memory saved with the state, so the STOP instruction must still be
+  there.
+- Version 2 to 3 (#65): set `model` to `m68k::Model::M68000`.
+- Version 3 to 4 (#83): set `vbr`, `sfc` and `dfc` to 0.
