@@ -160,6 +160,7 @@ bool CpuCore::validState(const CpuState& s) {
     if (s.imask < 0 || s.imask > 7 || s.ipl < 0 || s.ipl > 7 || s.lastIpl < 0 || s.lastIpl > 7) return false;
     if (s.sfc > 7 || s.dfc > 7) return false;
     if (s.model == Model::M68000 && (s.vbr | s.sfc | s.dfc) != 0) return false; // the 68000 has none
+    if (s.version == 4) return true; // without the fields below
     bool m68020 = s.model == Model::M68020 || s.model == Model::M68EC020;
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 only
     if ((s.cacr & ~CACR_BITS) != 0) return false;
@@ -200,11 +201,12 @@ void CpuCore::assignState(const CpuState& s) {
     vbr_ = s.vbr;
     sfc_ = s.sfc;
     dfc_ = s.dfc;
-    t0flag_ = s.t0flag;
-    mflag_ = s.mflag;
-    otherSsp_ = s.otherSsp;
-    cacr_ = s.cacr;
-    caar_ = s.caar;
+    bool v5 = s.version != 4; // version 4 has no fields of the 68020: 0
+    t0flag_ = v5 && s.t0flag;
+    mflag_ = v5 && s.mflag;
+    otherSsp_ = v5 ? s.otherSsp : 0;
+    cacr_ = v5 ? s.cacr : 0;
+    caar_ = v5 ? s.caar : 0;
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
 }
 

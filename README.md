@@ -162,7 +162,8 @@ class Board : public m68k::Bus {
 };
 ```
 
-- Addresses are 24 bits (A23-A0). `read16` and `write16` always get an even address: the core takes an address
+- Addresses are 24 bits (A23-A0); on the MC68020 32 bits ([CPU model](#cpu-model)). `read16` and `write16` always
+  get an even address: the core takes an address
   error before it calls them with an odd one.
 - A long word is two word accesses, usually high word first. Some go low word first, as in the SingleStepTests
   data: the write-back of a read-modify-write instruction, MOVE.L and MOVEM.L to -(An), the reads of ADDX.L /
@@ -442,10 +443,11 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 
 - Call them outside `step()`, `run()` and `reset()`.
 - The fast page tables and the Bus pointer are not part of the state.
-- `saveState()` sets `version` to `m68k::CpuState::VERSION` (4) and `model` to the current model. `loadState()`
-  returns false and changes nothing if the version differs, the build does not have the model, or a value is out of
-  range (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc` or `dfc` above 7, or a control
-  register other than 0 on the 68000). Otherwise it also switches to the model.
+- `saveState()` sets `version` to `m68k::CpuState::VERSION` (5) and `model` to the current model. `loadState()`
+  accepts versions 4 (1.0.0, a 68000 or 68010 state; the fields that 5 adds are taken as 0) and 5. It returns false
+  and changes nothing if the version is another one, the build does not have the model, or a value is out of range
+  (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc` or `dfc` above 7, CACR bits other than E
+  and F, or a register that the model does not have other than 0). Otherwise it also switches to the model.
   The comment on `CpuState` in `yac68k/m68k.h` says how to convert a state of an older version.
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
 - How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler.

@@ -81,7 +81,9 @@ Source compatibility holds for code that uses the API as documented. It does not
   models go into separate structs (see [CPU models](#cpu-models)). Value-initialize a `Registers` that you fill
   yourself (`m68k::Registers r{};`), or start from `getRegisters()`.
 - New fields in `ControlRegisters`, for the registers that MOVEC reaches on later models. Each field has a default
-  member initializer that means the old behaviour.
+  member initializer that means the old behaviour on the models that existed before the field. On a model that has
+  the register, the field is that register: ISP and MSP of the 68020 have no value that means "as before". Read the
+  struct with `getControlRegisters()`, change it, and write it back.
 - New fields in `CpuState`, under the [saved states](#saved-states) rules.
 - New source files. Use the variables of `yac68k.cmake` / `yac68k.mk`, or all of `src/*.cpp`, not a list of your own.
 - Changes of the emulated behaviour.

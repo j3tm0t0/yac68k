@@ -256,7 +256,7 @@ jobs:
         run: |
           flags="-O1 -fsanitize=address,undefined,local-bounds -fno-sanitize-recover=all -fno-omit-frame-pointer"
           cmake -S . -B build -DCMAKE_CXX_COMPILER=clang++-18 -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_CXX_FLAGS=$flags" \
-            -DYAC68K_SST_DIR="$PWD/build-sst/m68000"
+            -DYAC68K_SST_DIR="$PWD/build-sst/m68000" -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON
           cmake --build build --parallel
       - name: Test
         env:
