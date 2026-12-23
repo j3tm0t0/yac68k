@@ -69,8 +69,11 @@ def read_show(path, root):
             hits = cur.branches.setdefault(key, [False, False])
             hits[0] = hits[0] or counts[1] != "0"
             hits[1] = hits[1] or counts[2] != "0"
-    if not files or not all(f.lines for f in files.values()):
+    if not files:
         sys.exit(f"{path}: no coverage data")
+    for name, f in files.items():
+        if not f.lines or (name.startswith("src/") and not f.branches):
+            sys.exit(f"{path}: no line or branch data for {name}")
     return files
 
 
@@ -83,12 +86,8 @@ def read_opcodes(path):
         valid[int(op, 16)] = name
     if len(valid) != INSTRUCTIONS or not all(0 <= op < 65536 for op in valid):
         sys.exit(f"{path}: {len(valid)} opcodes, expected {INSTRUCTIONS}")
-    return valid
-
-
-def always_address_error(op):
-    """BRA and BSR with an odd 8-bit displacement: the target is odd, so they never run to the end."""
-    return (op & 0xFE00) == 0x6000 and op & 1
+    # BRA and BSR with an odd 8-bit displacement always end in an address error, so they never run to the end
+    return {op: name for op, name in valid.items() if (op & 0xFE01) != 0x6001}
 
 
 def read_executed(dirs):
@@ -103,7 +102,7 @@ def read_executed(dirs):
                 sys.exit(f"{f}: bad size")
             for op, c in enumerate(data):
                 best[op] = max(best[op], int(c))
-    return {op for op, v in enumerate(best) if v == 2 or (v == 1 and always_address_error(op))}
+    return {op for op, v in enumerate(best) if v == 2}
 
 
 def percent(missed, total):
@@ -165,7 +164,7 @@ def main():
     md = ["### Coverage", "",
           "| Tests | File | Lines | Lines missed | Branch outcomes | Outcomes missed |",
           "| --- | --- | ---: | ---: | ---: | ---: |"]
-    opcodes = ["", f"Opcodes executed, of the {len(valid)} that are 68000 instructions:", "",
+    opcodes = ["", f"Opcodes executed, of the {len(valid)} instruction opcodes that can run to the end:", "",
                "| Tests | Executed | Not executed |", "| --- | ---: | ---: |"]
     for name, dirs in SETS.items():
         files = dict(sorted(read_show(args.report / f"{name}.txt", args.root).items()))

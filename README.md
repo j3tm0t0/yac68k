@@ -234,7 +234,7 @@ cd build && ctest
 ### Coverage
 
 `tests/coverage/run.sh SST_DIR` measures the line and branch coverage of `src/` and `include/` with Clang and llvm-cov,
-and which of the 45,815 instruction opcodes were executed: once for the unit tests alone (without `hello`) and once for
+and which of the instruction opcodes were executed: once for the unit tests alone (without `hello`) and once for
 the unit tests and SingleStepTests/m68000 together. The report goes to `build-coverage/report`: `summary.md`, the
 annotated source as HTML and text, and `gaps-*.txt` with every line, branch outcome (of the lines that were executed)
 and opcode that was not reached.
@@ -254,8 +254,9 @@ regenerate the baseline then, too. The numbers depend on the LLVM version: the b
 - Lines and branches of a template are counted once, as covered if any instantiation covers them. The opcode count
   shows whether each size and addressing mode was used.
 - An opcode counts as executed when the instruction ran to its end, not when it ended in a bus error, an address error
-  or a privilege violation (except BRA and BSR with an odd 8-bit displacement, which always end in an address error).
-  `opcode_test` does not execute valid opcodes, so that it does not hide missing tests.
+  or a privilege violation. The 256 BRA and BSR opcodes with an odd 8-bit displacement always end in an address error
+  and are left out, which leaves 45,559. `opcode_test` does not execute valid opcodes, so that it does not hide
+  missing tests.
 - Coverage counts what was executed, also by SingleStepTests that fail and are accepted by `tests/sst/baseline.txt`.
 
 ### SingleStepTests/m68000
