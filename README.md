@@ -266,8 +266,9 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     division by zero, the format error) adds the trap time of TRAPcc (UM 8-39) to the instruction's; a bus or
     address error takes the short bus fault time (UM 8-40) in place of the instruction it ends; BKPT adds its row
     (UM 8-39) to the time of the instruction that its breakpoint cycle gives, or, when nothing answers, to the time of
-    the illegal instruction exception; NBCD in memory is
-    timed as NEG, EXTB.L and CHK.L as EXT and CHK, MOVE from CCR as MOVE from SR; the two CALLM rows that UM 8-38
+    the illegal instruction exception; RTE with a frame format that has no row in UM 8-40 (3 to 8, $C to $F) takes
+    3 clocks for each of its bus cycles and those of its format error, without the trap time or BKPT's row; NBCD in
+    memory is timed as NEG, EXTB.L and CHK.L as EXT and CHK, MOVE from CCR as MOVE from SR; the two CALLM rows that UM 8-38
     prints alike are told apart by their reads (5: no change of stack, 6: a change). Four rows of the immediate tables
     have labels that do not say which cell they are (UM 8-15, 8-17, 8-18; `tools/timing020/gen.py` names them) and
     are not used; for those cells, and for the kinds the immediate tables do not list (An, and -(An) in the calculate
