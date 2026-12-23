@@ -304,7 +304,7 @@ void testOddVector() {
         want.w32(r.ssp + 2, PC + 2);
         r.ssp -= 14;
         frame(r.ssp, 0x4e40, 0x10 | 0x08 | 6, 0x5001, (uint16_t)(0x2300 | KEEP), 0x5001 - 4);
-        // 24 of TRAP's 34 cycles: all but the 2 prefetches after the vector read and the 2 between them
+        // 24 of TRAP's 34 cycles: all but the 2 prefetches after the vector read and the 2 idle between them
         CHECK_EQ(name, cpu.step(), 24 + 58);
         enterHandler(r, KEEP);
         compare(name, r);

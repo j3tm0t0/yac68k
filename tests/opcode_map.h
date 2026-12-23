@@ -125,7 +125,7 @@ const Form kForms[] = {
     {"RTR", 0xffff, 0x4e77, nullptr},
     {"JSR", 0xffc0, 0x4e80, EA_CTRL},
     {"JMP", 0xffc0, 0x4ec0, EA_CTRL},
-    // 0101: ADDQ、SUBQ、Scc、DBcc
+    // 0101: ADDQ, SUBQ, Scc, DBcc
     {"ADDQ.B", 0xf1c0, 0x5000, EA_DATA_ALT}, // An only for word and long
     {"ADDQ.W", 0xf1c0, 0x5040, EA_ALT},
     {"ADDQ.L", 0xf1c0, 0x5080, EA_ALT},
@@ -134,10 +134,10 @@ const Form kForms[] = {
     {"SUBQ.L", 0xf1c0, 0x5180, EA_ALT},
     {"Scc", 0xf0c0, 0x50c0, EA_DATA_ALT},
     {"DBcc", 0xf0f8, 0x50c8, nullptr},
-    // 0110、0111
+    // 0110, 0111
     {"BRA/BSR/Bcc", 0xf000, 0x6000, nullptr},
     {"MOVEQ", 0xf100, 0x7000, nullptr},
-    // 1000: OR、DIV、SBCD
+    // 1000: OR, DIV, SBCD
     {"OR.B to Dn", 0xf1c0, 0x8000, EA_DATA},
     {"OR.W to Dn", 0xf1c0, 0x8040, EA_DATA},
     {"OR.L to Dn", 0xf1c0, 0x8080, EA_DATA},
@@ -147,7 +147,7 @@ const Form kForms[] = {
     {"DIVU.W", 0xf1c0, 0x80c0, EA_DATA},
     {"DIVS.W", 0xf1c0, 0x81c0, EA_DATA},
     {"SBCD", 0xf1f0, 0x8100, nullptr},
-    // 1001: SUB、SUBX
+    // 1001: SUB, SUBX
     {"SUB.B to Dn", 0xf1c0, 0x9000, EA_DATA},
     {"SUB.W to Dn", 0xf1c0, 0x9040, EA_ANY},
     {"SUB.L to Dn", 0xf1c0, 0x9080, EA_ANY},
@@ -159,7 +159,7 @@ const Form kForms[] = {
     {"SUBX.B", 0xf1f0, 0x9100, nullptr},
     {"SUBX.W", 0xf1f0, 0x9140, nullptr},
     {"SUBX.L", 0xf1f0, 0x9180, nullptr},
-    // 1011: CMP、EOR
+    // 1011: CMP, EOR
     {"CMP.B", 0xf1c0, 0xb000, EA_DATA},
     {"CMP.W", 0xf1c0, 0xb040, EA_ANY},
     {"CMP.L", 0xf1c0, 0xb080, EA_ANY},
@@ -171,7 +171,7 @@ const Form kForms[] = {
     {"CMPM.B", 0xf1f8, 0xb108, nullptr},
     {"CMPM.W", 0xf1f8, 0xb148, nullptr},
     {"CMPM.L", 0xf1f8, 0xb188, nullptr},
-    // 1100: AND、MUL、ABCD、EXG
+    // 1100: AND, MUL, ABCD, EXG
     {"AND.B to Dn", 0xf1c0, 0xc000, EA_DATA},
     {"AND.W to Dn", 0xf1c0, 0xc040, EA_DATA},
     {"AND.L to Dn", 0xf1c0, 0xc080, EA_DATA},
@@ -184,7 +184,7 @@ const Form kForms[] = {
     {"EXG Dx,Dy", 0xf1f8, 0xc140, nullptr},
     {"EXG Ax,Ay", 0xf1f8, 0xc148, nullptr},
     {"EXG Dx,Ay", 0xf1f8, 0xc188, nullptr},
-    // 1101: ADD、ADDX
+    // 1101: ADD, ADDX
     {"ADD.B to Dn", 0xf1c0, 0xd000, EA_DATA},
     {"ADD.W to Dn", 0xf1c0, 0xd040, EA_ANY},
     {"ADD.L to Dn", 0xf1c0, 0xd080, EA_ANY},

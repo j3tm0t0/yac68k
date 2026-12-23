@@ -374,7 +374,7 @@ void testDivideByZero() {
     cpu.step();
     r = regs(cpu);
     CHECK_EQ(r.pc, 0x4000 + 5 * 0x10);
-    checkFrame(r.ssp, 0x2718, 0x1002); // N=upper word<0, Z=0, V=C=0. Stacks the next instruction
+    checkFrame(r.ssp, 0x2718, 0x1002); // N=upper word<0, Z=0, V=C=0. Stacked PC: next instruction
     CHECK_EQ(r.d[0], 0x80001234);
 
     setup();
@@ -808,8 +808,8 @@ void testBcdPredecBusError() {
     }
 }
 
-// Bus errors that no address-error rule covers (docs/accuracy.md, Address errors, on bus errors): the examples given
-// there, and a bus error on the push of PEA with a displacement (even SP)
+// Bus errors that no address-error rule covers (docs/accuracy.md, the paragraph on bus errors under Address errors):
+// the examples given there, and a bus error on the push of PEA with a displacement (even SP)
 void testBusErrorStackedPcExamples() {
     struct {
         const char* name;

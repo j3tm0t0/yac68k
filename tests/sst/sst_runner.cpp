@@ -1,5 +1,6 @@
 // Runs the tests of SingleStepTests/m68000 (https://github.com/SingleStepTests/m68000) and counts the passes per file.
-// The data is not part of the repository. tests/sst/fetch.sh fetches it at the pinned commit (docs/testing.md).
+// The data is not part of the repository. tests/sst/fetch.sh fetches it at the pinned commit (docs/testing.md,
+// SingleStepTests/m68000).
 //
 // Reads v1/*.json.bin directly (the format of decode.py in the data repository; no conversion to JSON).
 // Compared in each test: D0-D7, A0-A6, USP, SSP, SR, PC, the two prefetch words, the final RAM and the total cycle
@@ -321,7 +322,8 @@ struct Diff {
 
 // The vector number if the instruction ends in exception processing (group 1 / 2), else -1.
 // Decided by whether the last 7 bus accesses are those of exception processing: the 3-word frame (PC low, SR, PC
-// high) pushed at the final SSP, the 2 vector words read, and the 2 words at the vector prefetched
+// high) pushed at the final SSP, the 2 vector words read, and the 2 words at the address in the vector
+// prefetched
 int exceptionVector(const Test& t) {
     if (t.addressError || t.bus.size() < 7) return -1;
     const BusAccess* b = &t.bus[t.bus.size() - 7];

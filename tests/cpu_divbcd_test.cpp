@@ -111,7 +111,8 @@ void testDivs() {
 }
 
 
-// Edge values. They are not in the data, so the expected values come from the formulas in m68k_ops.inc
+// Edge values. They are not in the data, so the expected values come from the formulas in the comments of
+// m68k_ops.inc
 void testDivBounds() {
     div(DIVU_D1_D0, 0x00000005, 0x0007, 0x2700, 0x00050000, 0x2704, 136); // quotient 0: the maximum, 136
     div(DIVU_D1_D0, 0x7fffffff, 0x8000, 0x2700, 0x7fffffff, 0x2708, 106); // divisor 0x8000: bit 15 is never set
@@ -121,7 +122,7 @@ void testDivBounds() {
     div(DIVS_D1_D0, 0x00001234, 0x8000, 0x2700, 0x12340000, 0x2704, 152); // divisor -32768, quotient 0
     div(DIVS_D1_D0, 0x00400000, 0x8000, 0x2700, 0x0000ff80, 0x2708, 150); // divisor -32768, quotient -128
     div(DIVS_D1_D0, 0xffff8000, 0x0001, 0x2700, 0x00008000, 0x2708, 154); // quotient exactly -32768 (no overflow)
-    divOverflow(DIVS_D1_D0, 0x00008000, 0x0001, 148);                    // quotient +32768: overflow, high < |divisor|
+    divOverflow(DIVS_D1_D0, 0x00008000, 0x0001, 148);                    // quotient +32768: overflow, upper < |divisor|
     divOverflow(DIVS_D1_D0, 0x00008001, 0x0001, 148);                    // quotient +32769: its bit 0 adds no time
     div(DIVU_D1_D0, 0x00000006, 0x0007, 0x2700, 0x00060000, 0x2704, 136); // quotient 0 and
     div(DIVU_D1_D0, 0x00000007, 0x0007, 0x2700, 0x00000001, 0x2700, 136); // quotient 1 take the same

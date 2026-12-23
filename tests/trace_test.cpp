@@ -22,7 +22,8 @@ void check(const char* name, const char* what, unsigned long got, unsigned long 
 const uint32_t PC = 0x1000, USP = 0x7000, SSP = 0x8000, DATA = 0x2000, BUS_ERROR = 0x3000;
 const uint16_t NOP = 0x4e71;
 const int TRACE = 9;
-const int AUTOVECTOR = 48; // cycles: 44 in table 8-14 and 4 for VPA, an approximation (README)
+// Cycles: 44 in table 8-14 and 4 for VPA, an approximation (README, Differences from the manual)
+const int AUTOVECTOR = 48;
 
 uint32_t handler(int vector) { return 0x4000 + (uint32_t)vector * 0x10; }
 
@@ -201,7 +202,7 @@ void testAborted() {
         const char* name = bus ? "bus error" : "address error";
         const uint16_t code[] = {0x3038, (uint16_t)(bus ? BUS_ERROR : DATA + 1)}; // MOVE.W xxx.W,D0
         start(0xa213, code, 2);
-        // 4 for the extension word, 58 from the faulting access on (README, Address errors)
+        // 4 for the extension word, 58 from the faulting access on (docs/accuracy.md, Address errors)
         check(name, "cycles", (unsigned long)cpu.step(), 4 + 58);
         m68k::Registers r = regs();
         check(name, "PC", r.pc, handler(bus ? 2 : 3));

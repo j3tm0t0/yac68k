@@ -412,7 +412,7 @@ private:
             if (!left) k = (bits - k) % bits;
             if (k) r = ((v << k) | (v >> (bits - k))) & mask;
             if (count) carry = left ? r & 1 : (r >> (bits - 1)) & 1;
-        } else if (left) { // ASL、LSL
+        } else if (left) { // ASL, LSL
             r = count < bits ? (v << count) & mask : 0;
             if (count) carry = count <= bits && ((v >> (bits - count)) & 1);
             if (mnemonic[0] == 'A') {
@@ -421,7 +421,7 @@ private:
                 overflow = count < bits ? (s >> (bits - 1 - count)) != 0 && (s >> (bits - 1 - count)) != -1 : v != 0;
             }
             if (count) setFlag(X, carry);
-        } else { // ASR、LSR
+        } else { // ASR, LSR
             const int64_t s = mnemonic[0] == 'A' ? signedOf(value, sz) : (int64_t)v;
             r = (uint64_t)(s >> count) & mask;
             if (count) {
