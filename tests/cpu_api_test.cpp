@@ -10,6 +10,14 @@
 
 #include "yac68k/m68k.h"
 
+#ifndef YAC68K_TEST_HAS_68010 // a build without CMake: as YAC68K_WITH_68010 says
+#ifdef YAC68K_WITH_68010
+#define YAC68K_TEST_HAS_68010 1
+#else
+#define YAC68K_TEST_HAS_68010 0
+#endif
+#endif
+
 // A Cpu holds its core in its own storage: it cannot be copied or moved (saveState / loadState duplicate a CPU)
 static_assert(!std::is_copy_constructible<m68k::Cpu>::value && !std::is_copy_assignable<m68k::Cpu>::value &&
                   !std::is_move_constructible<m68k::Cpu>::value && !std::is_move_assignable<m68k::Cpu>::value,
@@ -437,12 +445,24 @@ void testLoadStateRanges() {
     m68k::CpuState s = other;
     s.version = m68k::CpuState::VERSION - 1;
     checkLoad(cpu, s, false);
-    // A model that the build does not have (M68010: not implemented yet), or no model at all
-    const m68k::Model kModels[] = {m68k::Model::M68010, static_cast<m68k::Model>(200)};
-    for (m68k::Model model : kModels) {
+    // The 68010 only in builds that have it; no model at all
+    s = other;
+    s.model = m68k::Model::M68010;
+    checkLoad(cpu, s, YAC68K_TEST_HAS_68010);
+    s.model = static_cast<m68k::Model>(200);
+    checkLoad(cpu, s, false);
+    // The 68010 registers: none for the 68000; SFC and DFC are 3 bits
+    uint32_t m68k::CpuState::*const k010[] = {&m68k::CpuState::vbr, &m68k::CpuState::sfc, &m68k::CpuState::dfc};
+    for (auto field : k010) {
         s = other;
-        s.model = model;
-        checkLoad(cpu, s, false);
+        s.*field = 1;
+        checkLoad(cpu, s, false); // a 68000 state
+        if (YAC68K_TEST_HAS_68010) {
+            s.model = m68k::Model::M68010;
+            checkLoad(cpu, s, true);
+            s.*field = field == &m68k::CpuState::vbr ? 0xfffffffe : 8;
+            checkLoad(cpu, s, field == &m68k::CpuState::vbr);
+        }
     }
     int m68k::CpuState::*const kLevels[] = {&m68k::CpuState::imask, &m68k::CpuState::ipl, &m68k::CpuState::lastIpl};
     for (auto field : kLevels) {
@@ -473,24 +493,31 @@ void testLoadStateRanges() {
     }
 }
 
-// The model: a Cpu starts as a 68000, and setModel() refuses a model that the build does not have
+// The model: a Cpu starts as a 68000, and setModel() refuses a model that the build does not have. The 68010 is in
+// the build when YAC68K_TEST_HAS_68010 is 1 (CMake option YAC68K_WITH_68010); CI also builds without it
 void testModels() {
     static Mem mem;
     static m68k::Cpu cpu(&mem);
     mem.init();
     CHECK_EQ(m68k::Cpu::modelAvailable(m68k::Model::M68000), true);
-    CHECK_EQ(m68k::Cpu::modelAvailable(m68k::Model::M68010), false); // not implemented yet
+    CHECK_EQ(m68k::Cpu::modelAvailable(m68k::Model::M68010), YAC68K_TEST_HAS_68010);
     CHECK_EQ(m68k::Cpu::modelAvailable(static_cast<m68k::Model>(200)), false);
     CHECK_EQ(cpu.model() == m68k::Model::M68000, true);
     start(cpu, mem, 0x2700);
     cpu.step();
     m68k::CpuState before, after;
     cpu.saveState(before);
-    CHECK_EQ(cpu.setModel(m68k::Model::M68010), false);
+    CHECK_EQ(cpu.setModel(static_cast<m68k::Model>(200)), false);
     cpu.saveState(after);
     CHECK_EQ(sameState(after, before), true); // nothing changed
     CHECK_EQ(cpu.model() == m68k::Model::M68000, true);
-    CHECK_EQ(cpu.setModel(m68k::Model::M68000), true);
+    CHECK_EQ(cpu.setModel(m68k::Model::M68010), YAC68K_TEST_HAS_68010);
+    cpu.saveState(after);
+    CHECK_EQ(after.model == (YAC68K_TEST_HAS_68010 ? m68k::Model::M68010 : m68k::Model::M68000), true);
+    after.model = before.model;
+    CHECK_EQ(sameState(after, before), true); // everything else kept
+    CHECK_EQ(cpu.setModel(m68k::Model::M68000), true); // back to the 68000 if it changed
+    CHECK_EQ(cpu.setModel(m68k::Model::M68000), true); // and to the model it already is: nothing to do
     CHECK_EQ(cpu.model() == m68k::Model::M68000, true);
     m68k::CpuState s;
     cpu.saveState(s);

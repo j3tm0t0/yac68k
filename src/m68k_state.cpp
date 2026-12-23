@@ -112,12 +112,16 @@ void CpuCore::saveState(CpuState& s) const {
     s.dfc = dfc_;
 }
 
-bool CpuCore::loadState(const CpuState& s) {
+bool CpuCore::validState(const CpuState& s) {
     // The version and the model are checked by Cpu::loadState(), the only caller
     if ((s.flagX | s.flagN | s.flagZ | s.flagV | s.flagC) > 1) return false;
     if (s.imask < 0 || s.imask > 7 || s.ipl < 0 || s.ipl > 7 || s.lastIpl < 0 || s.lastIpl > 7) return false;
     if (s.sfc > 7 || s.dfc > 7) return false;
     if (s.model == Model::M68000 && (s.vbr | s.sfc | s.dfc) != 0) return false; // the 68000 has none
+    return true;
+}
+
+void CpuCore::assignState(const CpuState& s) {
     for (int i = 0; i < 8; i++) {
         d_[i] = s.d[i];
         a_[i] = s.a[i];
@@ -148,11 +152,10 @@ bool CpuCore::loadState(const CpuState& s) {
     noTrace_ = s.noTrace;
     inIack_ = false; // only true inside step() / run() / reset(); its jmp_buf is not part of the state
     curOp_ = s.curOp;
-    model_ = s.model;
     vbr_ = s.vbr;
     sfc_ = s.sfc;
     dfc_ = s.dfc;
-    return true;
+    // model_ is set by Cpu, which constructs the core of that model
 }
 
 #if __cplusplus < 201703L

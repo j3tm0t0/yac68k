@@ -113,9 +113,11 @@ class Builder:
 
     def compile(self, source, tree, out, optimize="-O1"):
         """Compiles the copy in `tree` of a file of src/ or tests/, and writes the names of the files used to a .d file
-        next to `out`. All names are relative to the tree, so that the code does not depend on where it is"""
-        return self.error([self.cxx, "-std=c++11", optimize, "-I", "include", "-I", "src", "-MMD", "-MF",
-                           str(out.with_suffix(".d")), "-c", str(source.relative_to(ROOT)), "-o", str(out)], tree)
+        next to `out`. With all models, so that their tests run too. All names are relative to the tree, so that the
+        code does not depend on where it is"""
+        return self.error([self.cxx, "-std=c++11", optimize, "-DYAC68K_WITH_68010", "-I", "include", "-I", "src",
+                           "-MMD", "-MF", str(out.with_suffix(".d")), "-c", str(source.relative_to(ROOT)),
+                           "-o", str(out)], tree)
 
     @staticmethod
     def error(command, directory=None):

@@ -15,8 +15,8 @@ Status: 1.0, the MC68000 only. The 68010 and the FPU come in later versions. The
 - All 317,500 tests of [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) pass (registers, memory,
   cycles). See [Accuracy](#accuracy).
 
-Not supported: the 68010 and later CPUs (VBR, MOVEC and the 68020+ instructions), FPU (in development:
-[docs/fpu.md](docs/fpu.md)), MMU, bus arbitration (BR / BG).
+Not supported: the 68020 and later CPUs, FPU (in development: [docs/fpu.md](docs/fpu.md)), MMU, bus arbitration
+(BR / BG). The 68010 is in progress, and off by default (see [CPU model](#cpu-model)).
 
 Requires C++11 or later. CI builds and tests it with GCC and Clang (Linux amd64 / arm64, macOS arm64) and with MSVC
 and clang-cl (Windows x64).
@@ -178,8 +178,25 @@ class Board : public m68k::Bus {
 `Cpu cpu(&bus)` is an MC68000. `m68k::Model` lists the models; `Cpu::modelAvailable(model)` tells whether the build
 has one, and `cpu.setModel(model)` switches to it, keeping the registers and the rest of the state. `setModel()`
 returns false and changes nothing if the build does not have the model, so check its result (GCC and Clang, and MSVC
-from C++17, warn when it is ignored). Only the 68000 is available so far; `Model::M68010` is listed for the 68010 work
-and is not available yet.
+from C++17, warn when it is ignored). A switch to the 68000 clears VBR, SFC and DFC, which it does not have.
+
+The MC68010 (`Model::M68010`) is in the build when the core's sources are compiled with `YAC68K_WITH_68010` defined.
+It is off by default in every kind of build, because the 68010 is not finished:
+
+- CMake: `-DYAC68K_WITH_68010=ON`. The macro is then also defined for the targets that link `yac68k`.
+- The plain source lists (`yac68k.mk`, `yac68k.cmake`) or your own build: add `-DYAC68K_WITH_68010` to the flags of
+  the core's sources. Define it the same way for your own code if it tests the macro; `yac68k/m68k.h` itself does not
+  depend on it, and `Cpu::modelAvailable()` tells at run time.
+
+Each model adds its code and a 128 KB opcode table ([Platforms](docs/platforms.md)). In a build with more than one
+model, `step()` checks the model each time: with the 68000, `step()` takes 2-3% more instructions than in a build
+with the 68000 only (`run()` checks once per call and is unchanged).
+
+The 68010 is still being written (#13). So far: VBR, SFC and DFC (`ControlRegisters`, `CpuState`), vectors read at VBR +
+4 × vector, reset sets VBR to 0, the 4-word format $0 frame for interrupts and for the exceptions of groups 1 and 2,
+RTE with format $0, and the format error exception for other formats. Not yet: the new instructions (MOVEC, MOVES,
+RTD, MOVE from CCR, BKPT, MOVE from SR privileged), the 68010 timing, the format $8 frame of bus and address errors
+(they still push the 68000's frame), and loop mode.
 
 ### Running: reset(), step() and run()
 

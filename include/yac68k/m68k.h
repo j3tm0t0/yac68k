@@ -94,7 +94,7 @@ struct ControlRegisters {
 // (Cpu::modelAvailable()). The values are stored in CpuState and do not change.
 enum class Model : uint8_t {
     M68000 = 0,
-    M68010 = 1, // not implemented yet: modelAvailable() returns false
+    M68010 = 1, // in builds with YAC68K_WITH_68010; still in progress (README, "CPU model")
 };
 
 // The whole CPU state (Cpu::saveState() / loadState()): the registers, the model and the internal state needed to
@@ -150,7 +150,8 @@ public:
     static void operator delete(void*, void*) noexcept {}
 
     void saveState(CpuState& s) const;
-    bool loadState(const CpuState& s);
+    static bool validState(const CpuState& s); // except the version and the model (Cpu::loadState())
+    void assignState(const CpuState& s);
     void getRegisters(Registers& r) const;
     void setRegisters(const Registers& r);
     bool waitingInStop() const {
@@ -198,11 +199,11 @@ public:
     bool faultNotInstr_ = false;
     bool noTrace_ = false;
     bool inIack_ = false; // in interrupt acknowledge (a bus error here gives a spurious interrupt)
-    jmp_buf iackAbort_;
+    jmp_buf iackAbort_{}; // value-initialized: a change of model copies the whole state
     uint16_t curOp_ = 0; // opcode being executed (pushed in a group 0 exception frame)
     Model model_ = Model::M68000;
     uint32_t vbr_ = 0, sfc_ = 0, dfc_ = 0; // control registers (68010 and later)
-    jmp_buf abort_;
+    jmp_buf abort_{};
 
     // ---- SR ----
     uint16_t getSR() const {
@@ -296,9 +297,12 @@ public:
 
     // Whether the build has the model
     static bool modelAvailable(Model model);
-    // Change the model, keeping the registers and the rest of the state. Returns false, and changes nothing, if the
-    // build does not have the model: check the result. Call it outside step() / run() / reset(), normally before
-    // reset().
+    // Change the model, keeping the registers and the rest of the state (also the cycle counter, the interrupt level
+    // and the fast pages). Returns false, and changes nothing, if the build does not have the model: check the
+    // result. Call it outside step() / run() / reset(), normally before reset(). Changing the model copies the
+    // CPU's state on the stack (about 4 KB with 32-bit pointers, 8 KB with 64-bit ones). A change to the 68000 clears
+    // VBR, SFC and DFC (ControlRegisters), which it does not have.
+    // The 68010 needs the core built with YAC68K_WITH_68010 (off by default; README, "CPU model").
     YAC68K_NODISCARD bool setModel(Model model);
     Model model() const { return core()->model_; }
 

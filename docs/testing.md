@@ -30,6 +30,10 @@ cd build && ctest
 - `table_thread_test`: eight threads construct the first `Cpu` of the process at the same time; they must all run the
   same program to the same result, and the opcode table must match the decoder for every opcode. Without the one-time
   guard it fails in most runs, and ThreadSanitizer reports data races; with it, ThreadSanitizer reports none.
+- `m68010_test` (with `YAC68K_WITH_68010`): changing the model keeps the state (registers, cycles, interrupt
+  level, fast pages), `loadState()` changes the model and a rejected state does not, VBR / SFC / DFC, reset, the
+  format $0 frame of TRAP, ILLEGAL and an interrupt, RTE with format $0 and the format error for other formats. Only
+  the documented results: the order of the frame accesses is not given by the manuals.
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7

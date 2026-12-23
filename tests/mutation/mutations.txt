@@ -65,8 +65,8 @@
 
 [RTE: T is cleared before SR is loaded]
 = equivalent: whether the RTE is traced was decided before it, and SR is loaded right after
-- a_[7] = sp + 6;
-+ a_[7] = sp + 6; tflag_ = false;
+- a_[7] = sp + (MODEL >= 1 ? 8 : 6);
++ a_[7] = sp + (MODEL >= 1 ? 8 : 6); tflag_ = false;
 
 [RTR: CCR is not loaded]
 - setCCR((uint8_t)ccr);
