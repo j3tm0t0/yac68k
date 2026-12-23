@@ -29,11 +29,12 @@ if [ -f "$file" ] && [ "$(sum "$file")" = "$ITEST_SHA256" ]; then
     exit 0
 fi
 mkdir -p "$(dirname "$file")"
-curl -sSfL "$ITEST_URL" -o "$file.tmp"
-if [ "$(sum "$file.tmp")" != "$ITEST_SHA256" ]; then
-    rm -f "$file.tmp"
+tmp=$(mktemp "$file.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+curl -sSfL "$ITEST_URL" -o "$tmp"
+if [ "$(sum "$tmp")" != "$ITEST_SHA256" ]; then
     echo "$file: the fetched file does not have the checksum $ITEST_SHA256" >&2
     exit 1
 fi
-mv "$file.tmp" "$file"
+mv "$tmp" "$file"
 echo "$file: fetched itest.sa $ITEST_SHA256"
