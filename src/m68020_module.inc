@@ -22,11 +22,11 @@
 //
 // UM 9.8.1 gives the order of the steps of a type $01 call (CAL, a read at SP, the descriptor address and IAL, the
 // status); the entry word is read after them, before the frame. Choices where the manuals say nothing: the order of
-// the other accesses; the high byte of the CALLM extension word
-// and the low 12 bits of the module entry word are not checked; the entry word is read with the program space function
-// code; for type $00 the saved access level is 0 (no CAL is read). UM 9-19 says the SP is not saved for type $00 with
-// opt 000, but UM 8.2.16 counts 6 writes for type $00: the saved SP is written in every case; the frame is written from its highest long word down; a change of stack copies the
-// arguments one byte at a time, from the lowest address. Timing: the bus cycles only, until M10.10.
+// the other accesses; the high byte of the CALLM extension word and the low 12 bits of the module entry word are not
+// checked; the entry word is read with the program space function code; for type $00 the saved access level is 0 (no
+// CAL is read). UM 9-19 says the SP is not saved for type $00 with opt 000, but UM 8.2.16 counts 6 writes for type
+// $00: the saved SP is written in every case; the frame is written from its highest long word down; a change of stack
+// copies the arguments one byte at a time, from the lowest address. Timing: the bus cycles only, until M10.10.
 
 namespace m68k {
 namespace detail {
@@ -51,7 +51,7 @@ template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::moduleAccess(uint32_t reg
         inIack_ = false;
     }
     if (!answered) return false;
-    if (!w) *out = n == 4 ? value : value & 0xffu;
+    if (!w) *out = value & 0xffu; // every read is of size 1 (the only access of size 4 writes the descriptor address)
     return true;
 }
 
