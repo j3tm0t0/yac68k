@@ -196,9 +196,9 @@ jobs:
   # All unit tests, SingleStepTests/m68000 and the examples with AddressSanitizer (with leak detection) and
   # UndefinedBehaviorSanitizer. Any finding ends the program, so the test fails; local-bounds, which "undefined" does not
   # include, does it without a message. Not run here: the comparison of the FPU with MPFR.
-  # Nothing is suppressed. ASan intercepts the longjmp() of a bus error (_longjmp() on Linux) and then removes its marks
-  # from the whole stack, not only from the frames that are skipped. So after a bus error it does not find an overflow
-  # of a local array in the functions that are still running, until they are called again.
+  # Nothing is suppressed. ASan intercepts the longjmp() of a bus error (on Unix the core calls _longjmp()) and then
+  # removes its marks from the whole stack, not only from the frames that are skipped. So after a bus error it may miss an
+  # overflow of a local array in a function that is still running.
   sanitizers:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
