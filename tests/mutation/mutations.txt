@@ -1056,6 +1056,11 @@
 @ m68020/module_test
 
 
+[68020: a format error of CALLM / RTM is not traced]
+- template <int MODEL> void Core<MODEL>::moduleFormatError() {
++ template <int MODEL> void Core<MODEL>::moduleFormatError() { noTrace_ = true;
+@ m68020/module_test
+
 [68020: modules: no answer is taken as one]
 - if (!answered) return false;
 - if (!w) *out = value & 0xffu;

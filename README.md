@@ -344,9 +344,10 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   space type 1 (Figure 9-13): CAL at `$10000`, the access status at `$10004`, IAL at `$10008` and DAL at `$1000C`
   (size 1), and the descriptor address at `$10040 + 4 x FC` (size 4). A status of 0 or above 7 (Table 9-6), a bus
   error there, or a Bus that returns false is a format error (vector 14, a format $0 frame as in Table 6-5, the
-  stacked PC is that of CALLM or RTM, UM 6.1.8) that changes no register. So a system without access level hardware
-  (the default `cpuSpaceRead()` returns false) gets the format error for every type $01 descriptor or frame, and
-  type $00 works without the Bus doing anything. Where the manuals leave it open, the choices of this library:
+  stacked PC is that of CALLM or RTM, UM 6.1.8) that changes no register; it is traced as the format error of RTE is
+  (UM Table 6-4 puts both in group 2). So a system without access level hardware (the default `cpuSpaceRead()` returns
+  false) gets the format error for every type $01 descriptor or frame, and type $00 works without the Bus doing
+  anything. Where the manuals leave it open, the choices of this library:
   - CALLM type $01 follows the steps of UM 9.8.1: CAL is read, then a byte at SP, then the descriptor address and IAL
     are written, then the status is read. With a status of 4 to 7 the new SP comes from the descriptor (+$0C) and,
     for opt 000, the arguments are copied a byte at a time from the lowest address. The module entry word is read

@@ -55,9 +55,9 @@ template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::moduleAccess(uint32_t reg
     return true;
 }
 
-// The format error of CALLM and RTM: the stacked PC is the address of the instruction (UM 6.1.8)
+// The format error of CALLM and RTM: the stacked PC is the address of the instruction (UM 6.1.8). It is traced, as
+// that of RTE (UM Table 6-4 puts it in group 2 with the trace)
 template <int MODEL> void Core<MODEL>::moduleFormatError() {
-    noTrace_ = true;
     exception(14, instrPc_, 4);
 }
 
