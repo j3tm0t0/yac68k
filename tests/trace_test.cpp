@@ -22,6 +22,7 @@ void check(const char* name, const char* what, unsigned long got, unsigned long 
 const uint32_t PC = 0x1000, USP = 0x7000, SSP = 0x8000, DATA = 0x2000, BUS_ERROR = 0x3000;
 const uint16_t NOP = 0x4e71;
 const int TRACE = 9;
+const int AUTOVECTOR = 48; // cycles: 44 in table 8-14 and 4 for VPA, an approximation (README)
 
 uint32_t handler(int vector) { return 0x4000 + (uint32_t)vector * 0x10; }
 
@@ -126,11 +127,10 @@ const Executed kExecuted[] = {
 void testExecuted() {
     for (const Executed& c : kExecuted) {
         for (int super = 0; super < 2; super++) {
+            if (super && c.code[0] == 0x4e90) continue; // JSR pushes on the stack that checkFrame() looks at
             const bool trapv = c.code[0] == 0x4e76;
             const uint16_t sr = (uint16_t)((super ? 0xa200 : 0x8200) | (trapv ? 0x11 : 0x13));
-            start(sr, c.code, 2);
-            if (!c.code[1]) mem.w16(PC + 2, NOP);
-            if (super && c.code[0] == 0x4e90) continue; // JSR pushes on the stack that checkFrame() looks at
+            start(sr, c.code, c.code[1] ? 2 : 1);
             check(c.name, "cycles", (unsigned long)cpu.step(), (unsigned long)c.cycles + 34);
             checkFrame(c.name, 0, (uint16_t)((sr & 0xff00) | c.ccr), c.next);
             checkInHandler(c.name, TRACE, 1);
@@ -145,15 +145,16 @@ struct Forced {
     uint16_t code;
     int vector;
     int cycles;
-    uint16_t srMask; // the condition codes after CHK and a zero divide are partly undefined
+    int ccr;         // stacked; before the instruction, X, V and C are set
+    uint16_t srMask; // without the condition codes that are undefined after CHK and a zero divide
 };
 const Forced kForced[] = {
-    {"TRAP #0", 0x4e40, 32, 34, 0xffff},
-    {"TRAP #15", 0x4e4f, 47, 34, 0xffff},
-    {"TRAPV, V set", 0x4e76, 7, 34, 0xffff},
-    {"CHK D1,D0", 0x4181, 6, 38, 0xff10}, // D0 = 5 > D1 = 3; 38 instead of table 8-14's 40, from SingleStepTests
-    {"DIVU D2,D0, D2 = 0", 0x80c2, 5, 38, 0xff10},
-    {"DIVS D2,D0, D2 = 0", 0x81c2, 5, 38, 0xff10},
+    {"TRAP #0", 0x4e40, 32, 34, 0x13, 0xffff},
+    {"TRAP #15", 0x4e4f, 47, 34, 0x13, 0xffff},
+    {"TRAPV, V set", 0x4e76, 7, 34, 0x13, 0xffff},
+    {"CHK D1,D0", 0x4181, 6, 38, 0x10, 0xff18}, // D0 = 5 > D1 = 3; 38 instead of table 8-14's 40, from SingleStepTests
+    {"DIVU D2,D0, D2 = 0", 0x80c2, 5, 38, 0x10, 0xff11},
+    {"DIVS D2,D0, D2 = 0", 0x81c2, 5, 38, 0x10, 0xff11},
 };
 
 void testForced() {
@@ -162,8 +163,8 @@ void testForced() {
             const uint16_t sr = super ? 0xa213 : 0x8213;
             start(sr, &c.code, 1);
             check(c.name, "cycles", (unsigned long)cpu.step(), (unsigned long)c.cycles + 34);
-            checkFrame(c.name, 0, sr, PC + 2, c.srMask);
-            checkFrame(c.name, 1, 0x2213, handler(c.vector), c.srMask);
+            checkFrame(c.name, 0, (uint16_t)((sr & 0xff00) | c.ccr), PC + 2, c.srMask);
+            checkFrame(c.name, 1, (uint16_t)(0x2200 | c.ccr), handler(c.vector), c.srMask);
             checkInHandler(c.name, TRACE, 2);
         }
     }
@@ -200,12 +201,14 @@ void testAborted() {
         const char* name = bus ? "bus error" : "address error";
         const uint16_t code[] = {0x3038, (uint16_t)(bus ? BUS_ERROR : DATA + 1)}; // MOVE.W xxx.W,D0
         start(0xa213, code, 2);
-        cpu.step();
+        // 4 for the extension word, 58 from the faulting access on (README, Address errors)
+        check(name, "cycles", (unsigned long)cpu.step(), 4 + 58);
         m68k::Registers r = regs();
         check(name, "PC", r.pc, handler(bus ? 2 : 3));
         check(name, "SSP", r.ssp, SSP - 14);
         check(name, "SR", r.sr & 0xa000, 0x2000);
         check(name, "stacked SR", mem.r16(r.ssp + 8), 0xa213);
+        check(name, "stacked PC", mem.r32(r.ssp + 10), PC + 4);
         check(name, "cycles of the next step", (unsigned long)cpu.step(), 4);
     }
 }
@@ -260,7 +263,8 @@ void testInterrupts() {
     const uint16_t moveq[] = {0x7001};
     start(0x8000, moveq, 1);
     cpu.setIPL(3);
-    cpu.step();
+    check(name, "cycles", (unsigned long)cpu.step(), AUTOVECTOR);
+    check(name, "SR", regs().sr, 0x2300);
     check(name, "D0", regs().d[0], 5);
     checkFrame(name, 0, 0x8000, PC);
     checkInHandler(name, 24 + 3, 1);
@@ -274,7 +278,7 @@ void testInterrupts() {
     check(name, "cycles", (unsigned long)cpu.step(), 8 + 34);
     check(name, "PC", regs().pc, handler(TRACE));
     checkFrame(name, 0, 0x8000, PC + 2);
-    cpu.step();
+    check(name, "cycles of the interrupt", (unsigned long)cpu.step(), AUTOVECTOR);
     checkFrame(name, 1, 0x2000, handler(TRACE));
     checkInHandler(name, 24 + 3, 2);
 
@@ -287,7 +291,7 @@ void testInterrupts() {
     checkFrame(name, 0, 0x8000, PC + 2);
     checkFrame(name, 1, 0x2000, handler(32));
     check(name, "PC", regs().pc, handler(TRACE));
-    cpu.step();
+    check(name, "cycles of the interrupt", (unsigned long)cpu.step(), AUTOVECTOR);
     checkFrame(name, 2, 0x2000, handler(TRACE));
     checkInHandler(name, 24 + 3, 3);
 }
@@ -312,7 +316,7 @@ void testStop() {
     check(name, "cycles while stopped", (unsigned long)cpu.step(), 4);
     check(name, "stopped", cpu.stopped(), true);
     cpu.setIPL(4);
-    cpu.step();
+    check(name, "cycles of the interrupt", (unsigned long)cpu.step(), AUTOVECTOR);
     check(name, "stopped after the interrupt", cpu.stopped(), false);
     checkFrame(name, 0, 0xa300, PC + 4);
     checkInHandler(name, 24 + 4, 1);
@@ -329,8 +333,6 @@ void testResetAndDoubleFault() {
     cpu.step();
     check("odd SSP", "halted", cpu.halted(), true);
 
-    mem.w32(0, SSP);
-    mem.w32(4, PC);
     start(0xa700, nop, 1);
     mem.w32(0, SSP);
     mem.w32(4, PC);
