@@ -53,6 +53,9 @@ cd build && ctest
   MSP, the control registers, reset, 32 and 24 address bits, and saving and restoring the state. Written from the
   manuals. Random programs that switch S and M are compared with a small model. `--all` also runs the parts that wait
   for a later step of the 68020; without it they are listed as `pending`.
+- `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
+  from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
+  MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7
