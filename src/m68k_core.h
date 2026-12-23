@@ -119,7 +119,7 @@ public:
     [[noreturn]] void frame8(int vector, uint32_t addr, bool write, int fc, uint16_t sr);
     // 68010: continuation (README, "CPU model"). The gates come before each bus cycle: true if the cycle is not run
     // (replayed, or done by the handler), with a read's value in v. Otherwise addr may be the frame's fault address
-    bool replaying() const { return MODEL == 1 && (replayLeft_ | faultMode_) != 0; }
+    bool replaying() const { return MODEL >= 1 && (replayLeft_ | faultMode_) != 0; }
     bool gateRead(uint32_t& addr, uint16_t& v, bool word);
     bool gateWrite(uint32_t& addr, bool word);
     uint32_t rerunAddress(bool word, bool write);
@@ -268,6 +268,24 @@ public:
     uint8_t sbcd(uint8_t s, uint8_t d);
 
     // ---- 68020 exceptions (src/m68020_exc.inc) ----
+    // 68020 bus and address errors (src/m68020_fault.inc)
+    static constexpr int FRAME_A_SIZE = 32, FRAME_B_SIZE = 92, FRAME_B_LOG = 9; // FRAME_B_LOG: long words of reads
+    static constexpr uint16_t FRAME_B_VERSION = 1;
+    void noteRead020(uint32_t v);
+    template <int S> uint32_t readOp020(uint32_t addr, int fc);
+    template <int S> void writeOp020(uint32_t addr, uint32_t v, int fc);
+    uint32_t readRest020(int n, uint32_t addr, int fc);
+    void writeRest020(int n, uint32_t addr, uint32_t v, int fc);
+    bool gateRead020(int size, uint32_t addr, int fc, uint32_t& v);
+    bool gateWrite020(int size, uint32_t addr, uint32_t v, int fc);
+    void lockBegin020(uint32_t addr);
+    void lockWrite020(uint32_t v);
+    void lockEnd020();
+    void oddTarget020(uint32_t addr);
+    void pipeFault020();
+    [[noreturn]] void fault020(int vector, uint32_t addr, bool write, int fc, uint16_t old);
+    void rteA020(uint32_t sp, uint32_t hi, uint32_t lo);
+    void rteB020(uint32_t sp, uint32_t hi, uint32_t lo);
     YAC68K_ALWAYS_INLINE void beginInstr020(uint16_t op);
     static bool srWrite020(uint16_t op);
     bool traced020() const;

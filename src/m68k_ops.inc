@@ -409,7 +409,8 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     uint32_t a = addr;
     uint16_t g;
     uint8_t v;
-    if (replaying() && gateRead(a, g, false)) {
+    if (MODEL >= 2) lockBegin020(a); // a bus error in the locked sequence (src/m68020_fault.inc)
+    if (MODEL == 1 && replaying() && gateRead(a, g, false)) {
         v = (uint8_t)g;
     } else {
         cycles_ += 4;
@@ -424,12 +425,14 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
         cycleValue_ = (uint16_t)(v | 0x80);
     }
     // The write goes where the read went (after RTE: the frame's fault address, if the handler changed it)
-    if (!(replaying() && gateWrite(a, false))) {
+    if (MODEL >= 2) lockWrite020(v | 0x80);
+    if (!(MODEL == 1 && replaying() && gateWrite(a, false))) {
         cycles_ += 4;
         if (MODEL >= 2) tasWaits(a, true);
         bus_->tasWrite(a & busMask(), v | 0x80, fcData());
         noteWrite();
     }
+    if (MODEL >= 2) lockEnd020();
     prefetch();
 }
 
@@ -785,10 +788,10 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovemToReg(uint16_t op
     uint32_t addr = (mode == 3) ? a_[reg] : ea<S>(mode, reg);
     setFaultPc(pc_ + 4);
     const bool pcRel = mode == 7 && (reg == 2 || reg == 3);
-    // 68010: after RTE of a bus or address error, the registers loaded before it are skipped. A fault keeps those it
-    // has loaded, and the log only the words of the transfer it is in
+    // 68010 and 68020: after RTE of a bus or address error, the registers loaded before it are skipped. A fault keeps
+    // those it has loaded, and the log only the words (68020: the operand) of the transfer it is in
     int skip = 0;
-    if (MODEL == 1) {
+    if (MODEL >= 1) {
         if (movemResume_) {
             movemResume_ = false;
             addr = movemBase_;
@@ -802,12 +805,15 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovemToReg(uint16_t op
     }
     for (int r = 0; r < 16; r++) {
         if (!(mask & (1 << r))) continue;
-        if (MODEL == 1) {
+        if (MODEL >= 1) {
             if (skip) { // loaded before the fault: its cycles were completed (and count for a fault after them)
                 skip--;
-                for (int w = 0; w < S / 2; w++) {
+                for (int w = 0; w < (MODEL >= 2 ? 1 : S / 2); w++) {
                     replayLeft_ = (uint8_t)(replayLeft_ - (replayLeft_ != 0)); // (a changed frame: never below 0)
-                    noteRead(0);
+                    if (MODEL >= 2)
+                        noteRead020(0);
+                    else
+                        noteRead(0);
                 }
                 if (r == 15) movemA7_ = true;
                 movemDone_++;
@@ -826,7 +832,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovemToReg(uint16_t op
         else
             a_[r - 8] = v;
         addr += S;
-        if (MODEL == 1) {
+        if (MODEL >= 1) {
             movemDone_++;
             if (r == 15) movemA7_ = true;
         }
@@ -964,6 +970,10 @@ template <int MODEL> void Core<MODEL>::opJsr(uint16_t op) {
     setFaultPc(ret);
     // First word of the target, push of the return address, second word of the target.
     // An odd target or a bus error on the first word comes before the push (the stacked PC is the return address)
+    if (MODEL >= 2 && (t & 1)) { // the push is made; the address error comes at the boundary (src/m68020_fault.inc)
+        push32(ret);
+        return oddTarget020(t);
+    }
     uint16_t first = fetch(t);
     push32(ret);
     pc_ = t;

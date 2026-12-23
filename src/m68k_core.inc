@@ -79,7 +79,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::writeByteRaw(uint32_t addr, ui
 template <int MODEL> template <int S> YAC68K_HOT uint32_t Core<MODEL>::read(uint32_t addr, bool prog) {
     if (MODEL == 1) cycleKind_ = CYCLE_DATA | (S == 1 ? CYCLE_BYTE : 0);
     int fc = prog ? fcProg() : fcData();
-    if (MODEL >= 2) return readCycles<S>(addr, fc);
+    if (MODEL >= 2) return readOp020<S>(addr, fc); // src/m68020_fault.inc
     if (S == 1) return readByteRaw(addr, fc);
     // 68010: a replayed word, or one run again at the frame's fault address (checked there), is not checked here
     if ((addr & 1) && !replaying()) addressError(addr, false, prog);
@@ -96,7 +96,7 @@ template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::write(uint32_
         cycleValue_ = (uint16_t)(S == 4 ? v >> 16 : v); // for an address error
     }
     if (MODEL >= 2) {
-        writeCycles<S>(addr, v, fcData());
+        writeOp020<S>(addr, v, fcData()); // src/m68020_fault.inc
         return;
     }
     if (S == 1) {
@@ -189,6 +189,7 @@ template <int MODEL> void Core<MODEL>::refetch() {
 // already changed
 template <int MODEL> void Core<MODEL>::jump(uint32_t addr, int gap) {
     if (!faultPcSet_) setFaultPc(pc_ + 2);
+    if (MODEL >= 2 && (addr & 1)) return oddTarget020(addr); // src/m68020_fault.inc
     noteCycle(0); // an instruction fetch
     if (addr & 1) addressError(addr, false, true);
     pc_ = addr;
@@ -202,7 +203,7 @@ template <int MODEL> void Core<MODEL>::jump(uint32_t addr, int gap) {
 // target - 4 with I/N = 1 (not an instruction). If even and the first fetch of the handler gives a bus error, the
 // stacked PC is the target (not the PC set during the exception processing)
 template <int MODEL> void Core<MODEL>::jumpVector(uint32_t addr) {
-    if (addr & 1) {
+    if ((addr & 1) && (MODEL < 2 || inGroup0_)) { // 68020: taken at the boundary, unless a bus or address error halts
         setFaultPc(addr - 4);
         faultNotInstr_ = true;
         noteCycle(0); // an instruction fetch
@@ -317,12 +318,13 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
         updateAttention();
         faultPcSet_ = false;
         faultNotInstr_ = false;
-        if (MODEL == 1) endContinuation();
+        if (MODEL >= 1) endContinuation();
         YAC68K_LONGJMP(abort_, 1);
     }
     inGroup0_ = true;
     uint16_t old = getSR();
     if (MODEL == 1) frame8(vector, addr, write, fc, old); // does not return
+    if (MODEL >= 2) fault020(vector, addr, write, fc, old); // src/m68020_fault.inc; does not return
     uint16_t status = (uint16_t)((curOp_ & 0xffe0) | (write ? 0 : 0x10) | (faultNotInstr_ ? 0x08 : 0) | fc);
     // The stacked PC is pc_ + 2 by default (instruction start + 2 + extension words read). Where effective address
     // calculation and the like change it, the value is in faultPc_
@@ -659,7 +661,8 @@ template <int MODEL> void Core<MODEL>::reset() {
               // manuals say nothing, they keep their values)
     halted_ = stopped_ = false;
     inGroup0_ = false;
-    if (MODEL == 1) endContinuation();
+    if (MODEL >= 1) endContinuation();
+    if (MODEL >= 2) pipeFault_ = false;
     faultPcSet_ = false;
     faultNotInstr_ = false;
     tflag_ = false;
@@ -713,6 +716,10 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
     if (endRequest_) return ATTEND_END_RUN;
     if (halted_) {
         cycles_ += 4;
+        return ATTEND_DONE;
+    }
+    if (MODEL >= 2 && pipeFault_) { // src/m68020_fault.inc
+        pipeFault020();
         return ATTEND_DONE;
     }
     // Interrupts: level 7 is taken on the edge (NMI)
@@ -1037,5 +1044,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68020_bus.inc"
 #include "m68020_ea.inc"
 #include "m68020_exc.inc"
+#include "m68020_fault.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

@@ -23,9 +23,12 @@ namespace detail {
 // change of flow, so traceFlow_ is left clear for it here, while the opcode is known (curOp_ may be changed later in
 // the instruction)
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr020(uint16_t op) {
-    instrPc_ = frameInstr_ = pc_;
+    frameInstr_ = pc_;
     flow_ = false;
     traceFlow_ = t0flag_ && !tflag_ && !srWrite020(op);
+    beginInstruction(); // the snapshot for a bus error (src/m68020_fault.inc); sets instrPc_
+    snapSys_ = getSR(); // the 68020 keeps the whole SR at the start here
+    setInInstr(IS_INSTR);
 }
 
 // Whether op writes the SR: MOVE to SR, ANDI / ORI / EORI to SR, STOP and RTE
@@ -64,6 +67,10 @@ template <int MODEL> void Core<MODEL>::writeFrame020(int format, int vector, uin
 // M = 1 (only interrupts change M). pushPc is the stacked PC
 template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc, int idleBefore, int format) {
     if (vector == 9 && !traced020()) return;
+    // A bus error on the frame: nothing to run again, RTE goes back to the instruction (trace: the next one)
+    istate_ = 0;
+    snapSys_ = getSR();
+    if (vector == 9) instrPc_ = pc_;
     stopped_ = false; // exception processing ends the stopped state (e.g. a trace of STOP: UM 6-10)
     updateAttention();
     setFaultPc(pc_); // PC stacked by an address or bus error on the stack writes
@@ -80,6 +87,9 @@ template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc,
 // stack. With M = 1 that is the MSP; M is then cleared, and a $1 (throwaway) frame with the same PC and vector offset
 // goes on the ISP, its copy of the SR with S set (UM 6-17). The handler runs on the ISP with M = 0
 template <int MODEL> void Core<MODEL>::interrupt020(int level) {
+    istate_ = 0; // a bus error on the frame: RTE goes back to the next instruction
+    snapSys_ = getSR();
+    instrPc_ = pc_;
     setFaultPc(pc_);
     const uint16_t old = getSR();
     setSupervisor(true);
@@ -124,6 +134,7 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
 // forged chain (memory full of $1 frames) would otherwise never end (a choice). The format error is in priority group
 // 2 with the traps (UM Table 6-4), so a traced RTE that takes it is followed by the trace exception, as TRAP is
 template <int MODEL> void Core<MODEL>::rte020() {
+    istate_ |= IS_RESTART; // a bus error before the frame is used: RTE runs again
     for (int depth = 0;; depth++) {
         const uint32_t sp = a_[7];
         const uint32_t hi = read<4>(sp);     // SR, PC high word
@@ -135,6 +146,8 @@ template <int MODEL> void Core<MODEL>::rte020() {
             setSR(sr);
             continue;
         }
+        if (format == 0xa) return rteA020(sp, hi, lo); // src/m68020_fault.inc
+        if (format == 0xb) return rteB020(sp, hi, lo);
         if (format == 0 || format == 2) {
             a_[7] = sp + (format == 2 ? 12 : 8);
             setSR(sr);

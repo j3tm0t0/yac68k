@@ -1,0 +1,453 @@
+// MC68020 bus and address errors: Core<MODEL> with MODEL >= 2 (included from m68k_core.inc). Frames $A (short bus
+// fault) and $B (long bus fault), and RTE of them. read<S>(), write<S>(), group0(), jump(), attend() and rte020() call
+// into this file for the 68020; the 68000 and 68010 do not use it. Prototype (#40): data operands, TAS, MOVEM and odd
+// branch targets; the deferred prefetch fault waits for the prefetch of M10.9.
+//
+// Sources: MC68020 User's Manual (UM) 6.1.2, 6.1.3, 6.2 (Figure 6-8, the SSW) and 6.4 (Table 6-5); the 68010's
+// continuation (src/m68k_core.inc), whose snapshot and log this reuses.
+// - Which frame: a data fault is $B, stacked PC the instruction (UM 6-28: "address of instruction in execution"). The UM
+//   allows $A for some write faults; here every data fault is $B (one path; UM 6-26 tells software to accept any
+//   frame). An odd branch target is an address error (UM 6-22: only instruction stream accesses, before the bus
+//   cycle), taken at the instruction boundary as $A, stacked PC the target, RC and RB set.
+// - Continuing after RTE: the instruction runs again from its start. The data operands it had completed are replayed
+//   from a log in the frame, one entry per operand (not per bus cycle, so that an 8-bit port does not fill the log):
+//   reads give the logged value, writes are not made again. The faulted operand: DF set, its remaining bytes are run
+//   again at the frame's fault address; DF clear, they count as done (UM 6-25: the handler moved the "properly sized
+//   data" of SIZE, the remaining bytes, to or from the data buffers).
+// - A completed write that the frame has overwritten since (below an SP that the instruction had not yet moved) is
+//   made again.
+// - A read-modify-write (TAS) runs again whole with DF set (UM 6-26), the bus locked again; with DF clear the handler
+//   emulated the whole instruction (UM 6-25): RTE goes on after it with the SR of the frame.
+// - Instruction fetches are not logged: the rerun fetches the words again.
+// - The internal words of $B are this library's own (README); version 1 in bits 15-12 of +$36.
+
+namespace m68k {
+namespace detail {
+
+// ---------------------------------------------------------------- data operands
+
+template <int MODEL> void Core<MODEL>::noteRead020(uint32_t v) {
+    const uint32_t st = istate_;
+    const uint32_t n = (st >> 8) & 31;
+    readLog_[2 * n] = (uint16_t)(v >> 16);
+    readLog_[2 * n + 1] = (uint16_t)v;
+    istate_ = st + (IS_CYCLE | IS_READ);
+}
+
+template <int MODEL> template <int S> YAC68K_HOT uint32_t Core<MODEL>::readOp020(uint32_t addr, int fc) {
+    uint32_t v;
+    if (replaying() && gateRead020(S, addr, fc, v)) return v;
+    opAddr_ = addr;
+    opSize_ = S;
+    opDone_ = 0;
+    opPart_ = 0;
+    opFc_ = (uint8_t)fc;
+    opWrite_ = false;
+    opActive_ = true;
+    v = readCycles<S>(addr, fc);
+    opActive_ = false;
+    noteRead020(v);
+    return v;
+}
+
+template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::writeOp020(uint32_t addr, uint32_t v, int fc) {
+    if (replaying() && gateWrite020(S, addr, v, fc)) return;
+    opAddr_ = addr;
+    opSize_ = S;
+    opDone_ = 0;
+    opValue_ = v;
+    opFc_ = (uint8_t)fc;
+    opWrite_ = true;
+    opActive_ = true;
+    writeCycles<S>(addr, v, fc);
+    opActive_ = false;
+    istate_ += IS_CYCLE;
+}
+
+// The rest of an operand, n bytes (1 to 4) at addr
+template <int MODEL> uint32_t Core<MODEL>::readRest020(int n, uint32_t addr, int fc) {
+    switch (n) {
+    case 1:
+        return readCycles<1>(addr, fc);
+    case 2:
+        return readCycles<2>(addr, fc);
+    case 3:
+        return readCycles<3>(addr, fc);
+    default:
+        return readCycles<4>(addr, fc);
+    }
+}
+
+template <int MODEL> void Core<MODEL>::writeRest020(int n, uint32_t addr, uint32_t v, int fc) {
+    switch (n) {
+    case 1:
+        writeCycles<1>(addr, v, fc);
+        return;
+    case 2:
+        writeCycles<2>(addr, v, fc);
+        return;
+    case 3:
+        writeCycles<3>(addr, v, fc);
+        return;
+    default:
+        writeCycles<4>(addr, v, fc);
+    }
+}
+
+static inline uint32_t bytesMask(int n) { return n >= 4 ? 0xffffffffu : (1u << (8 * n)) - 1; }
+
+// The gates of a rerun, before each data operand: true if the operand is not made (replayed, or done by the handler),
+// with a read's value in v
+template <int MODEL> bool Core<MODEL>::gateRead020(int size, uint32_t addr, int fc, uint32_t& v) {
+    (void)addr;
+    if (replayLeft_) {
+        replayLeft_--;
+        const int p = replayPos_++;
+        v = p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0;
+        noteRead020(v);
+        return true;
+    }
+    const uint8_t mode = faultMode_;
+    faultMode_ = FAULT_NONE;
+    const int skip = faultSkip_ < size ? faultSkip_ : 0, rest = size - skip;
+    uint32_t low;
+    if (mode == FAULT_DONE) {
+        low = faultData_ & bytesMask(rest); // the data input buffer, right-justified (UM 6-25)
+    } else {                                // FAULT_RERUN: the rest of the operand at the frame's fault address
+        opAddr_ = faultAddr_ - (uint32_t)skip;
+        opSize_ = (uint8_t)size;
+        opDone_ = (uint8_t)skip;
+        opPart_ = faultPart_;
+        opFc_ = (uint8_t)fc;
+        opWrite_ = false;
+        opActive_ = true;
+        low = readRest020(rest, faultAddr_, fc);
+        opActive_ = false;
+    }
+    v = skip ? faultPart_ << (8 * rest) | low : low;
+    noteRead020(v);
+    return true;
+}
+
+template <int MODEL> bool Core<MODEL>::gateWrite020(int size, uint32_t addr, uint32_t v, int fc) {
+    if (replayLeft_) {
+        replayLeft_--;
+        const uint32_t a = addr & busMask();
+        if (a + (uint32_t)size > replayFrame_ && a < replayFrame_ + FRAME_B_SIZE) return false; // under the frame
+        istate_ += IS_CYCLE;
+        return true;
+    }
+    const uint8_t mode = faultMode_;
+    faultMode_ = FAULT_NONE;
+    if (mode == FAULT_RERUN) {
+        const int skip = faultSkip_ < size ? faultSkip_ : 0, rest = size - skip;
+        opAddr_ = faultAddr_ - (uint32_t)skip;
+        opSize_ = (uint8_t)size;
+        opDone_ = (uint8_t)skip;
+        opValue_ = v;
+        opFc_ = (uint8_t)fc;
+        opWrite_ = true;
+        opActive_ = true;
+        writeRest020(rest, faultAddr_, v & bytesMask(rest), fc);
+        opActive_ = false;
+    }
+    istate_ += IS_CYCLE;
+    return true;
+}
+
+// A read-modify-write sequence (TAS) on the 68020: the operand for a fault in it, and where the sequence began
+template <int MODEL> void Core<MODEL>::lockBegin020(uint32_t addr) {
+    opLock_ = (uint16_t)istate_;
+    opAddr_ = addr;
+    opSize_ = 1;
+    opDone_ = 0;
+    opPart_ = 0;
+    opFc_ = (uint8_t)fcData();
+    opWrite_ = false;
+    opActive_ = true;
+}
+
+template <int MODEL> void Core<MODEL>::lockWrite020(uint32_t v) {
+    opDone_ = 0;
+    opValue_ = v;
+    opWrite_ = true;
+}
+
+template <int MODEL> void Core<MODEL>::lockEnd020() {
+    opActive_ = false;
+    opLock_ = 0xffff;
+}
+
+// ---------------------------------------------------------------- odd branch targets, $A
+
+// A jump to an odd address: no bus cycle. The address error is taken before the next instruction (attend())
+template <int MODEL> void Core<MODEL>::oddTarget020(uint32_t addr) {
+    pc_ = addr;
+    ird_ = irc_ = 0;
+    flow_ = true;
+    pipeFault_ = true;
+    updateAttention();
+}
+
+// The address error of an odd PC at the instruction boundary: frame $A, stacked PC the target, RC and RB set (UM 6-22:
+// "either RB and RC are set, or only RC"), FC and FB clear (address errors set no fault bit), no data fault
+template <int MODEL> void Core<MODEL>::pipeFault020() {
+    pipeFault_ = false;
+    updateAttention();
+    istate_ = 0;
+    snapSys_ = getSR();
+    instrPc_ = pc_;
+    inGroup0_ = true; // a fault on this frame halts (UM 6-6)
+    const uint16_t old = getSR();
+    setSupervisor(true);
+    tflag_ = t0flag_ = false;
+    idle(4);
+    a_[7] -= FRAME_A_SIZE;
+    const uint32_t sp = a_[7];
+    uint16_t w[FRAME_A_SIZE / 2] = {};
+    w[0] = old;
+    w[1] = (uint16_t)(pc_ >> 16);
+    w[2] = (uint16_t)pc_;
+    w[3] = formatWord(0xa, 3);
+    w[5] = 0x3000; // SSW: RC, RB
+    w[8] = (uint16_t)(pc_ >> 16); // data cycle fault address: no data cycle; the odd address (a choice)
+    w[9] = (uint16_t)pc_;
+    for (int i = 0; i < FRAME_A_SIZE / 2; i += 2) write<4>(sp + 2 * (uint32_t)i, (uint32_t)w[i] << 16 | w[i + 1]);
+    jumpVector(read<4>(vectorAddress(3)));
+    inGroup0_ = false;
+}
+
+// ---------------------------------------------------------------- $B
+
+// A bus error (group0() with MODEL >= 2). Kinds (bits 2-0 of +$08): 0 an instruction, run again with its log; 1
+// exception processing between instructions (nothing to run again: RTE goes to the instruction it was for); 2 the log
+// does not fit (RTE takes the format error); 3 an instruction that has changed nothing yet; 4 MOVEM to registers (goes
+// on after the registers it has loaded); 5 a read-modify-write sequence
+template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool write, int fc, uint16_t old) {
+    (void)addr;
+    (void)write;
+    const bool data = opActive_;
+    opActive_ = false;
+    const bool locked = data && opLock_ != 0xffff;
+    const uint16_t lock = opLock_;
+    opLock_ = 0xffff;
+    pipeFault_ = false;
+    replayLeft_ = 0;
+    faultMode_ = FAULT_NONE;
+    const uint32_t st = istate_;
+    const bool inInstr = ((st >> 16) & 0xff) == 1;
+    const bool restart = (st & IS_RESTART) != 0, inMovem = (st & IS_MOVEM) != 0;
+    // Completed operands and reads (a locked sequence: those before it; the whole sequence runs again)
+    const int n = restart ? 0 : locked ? (lock & 0xff) : (int)(st & 0xff);
+    const int reads = restart ? 0 : locked ? (lock >> 8) : (int)((st >> 8) & 0xff);
+    uint32_t log[FRAME_B_LOG];
+    int logN = 0;
+    bool fits = true;
+    for (int c = 0; c < reads; c++) {
+        if (inMovem && c >= movemFirst_ && c < movemReg_) continue; // MOVEM's transfers before the current one
+        if (logN == (inMovem ? FRAME_B_LOG - 1 : FRAME_B_LOG)) {
+            fits = false;
+            break;
+        }
+        log[logN++] = (uint32_t)readLog_[(2 * c) & 63] << 16 | readLog_[(2 * c + 1) & 63];
+    }
+    const int kind = !inInstr ? 1 : restart ? 3 : !fits ? 2 : inMovem ? 4 : locked ? 5 : 0;
+    const uint16_t snapSr = (uint16_t)snapSys_;
+    // The registers go back to their values at the start of the instruction (not for kind 1 and 4); the frame goes
+    // below the supervisor stack as it was then, or as it is, whichever is lower
+    const bool wasSuper = (snapSr & 0x2000) != 0, superNow = sflag_;
+    const uint32_t startSsp = wasSuper ? snapA_[7] : snapInactiveSp_;
+    const uint32_t movemSsp = a_[7];
+    faultPcSet_ = false;
+    faultNotInstr_ = false;
+    setSupervisor(true);
+    tflag_ = t0flag_ = false;
+    if (kind != 1) {
+        if (wasSuper && superNow && startSsp < a_[7]) a_[7] = startSsp;
+        if (kind != 4) {
+            for (int i = 0; i < 8; i++) d_[i] = snapD_[i];
+            for (int i = 0; i < 7; i++) a_[i] = snapA_[i];
+            inactiveSp_ = wasSuper ? snapInactiveSp_ : snapA_[7];
+        }
+    }
+    const uint32_t delta = kind == 1 ? 0 : (kind == 4 && wasSuper && movemA7_ ? movemSsp : startSsp) - a_[7];
+    // The faulted operand: the bytes still to do (SIZE), where they start, and those done
+    const int rest = data ? opSize_ - opDone_ : 0;
+    const uint32_t faultAddr = data ? (opAddr_ + opDone_) & busMask() : 0;
+    uint16_t ssw = 0x1000; // RB: stage B is not modelled (its image is 0)
+    if (data) {
+        ssw |= (uint16_t)(0x0100 | (locked ? 0x80 : 0) | (opWrite_ ? 0 : 0x40) | (rest & 3) << 4 | opFc_);
+    } else if (inInstr) {
+        ssw |= 0xa000; // FC, RC: an instruction fetch (run again by the rerun)
+    }
+    (void)fc;
+    const uint32_t out = data && opWrite_ ? opValue_ & bytesMask(rest) : 0;
+    const uint32_t instr = instrPc_;
+    uint16_t w[FRAME_B_SIZE / 2] = {};
+    w[0x00 / 2] = old;
+    w[0x02 / 2] = (uint16_t)(instr >> 16);
+    w[0x04 / 2] = (uint16_t)instr;
+    w[0x06 / 2] = formatWord(0xb, vector);
+    w[0x08 / 2] = (uint16_t)(kind | (data ? 8 : 0) | (kind == 4 ? movemDone_ << 4 : 0));
+    w[0x0a / 2] = ssw;
+    w[0x0c / 2] = snapIrc_; // stage C: the word after the first, as at the start of the instruction
+    w[0x10 / 2] = (uint16_t)(faultAddr >> 16);
+    w[0x12 / 2] = (uint16_t)faultAddr;
+    w[0x14 / 2] = (uint16_t)(instr >> 16);
+    w[0x16 / 2] = (uint16_t)instr;
+    w[0x18 / 2] = (uint16_t)(out >> 16);
+    w[0x1a / 2] = (uint16_t)out;
+    w[0x1c / 2] = snapSr;
+    w[0x1e / 2] = instrOp_;
+    w[0x20 / 2] = (uint16_t)(delta >> 16);
+    w[0x22 / 2] = (uint16_t)delta;
+    w[0x24 / 2] = (uint16_t)((instr + 4) >> 16); // stage B address (UM 6-22)
+    w[0x26 / 2] = (uint16_t)(instr + 4);
+    w[0x28 / 2] = (uint16_t)((fits ? logN : 0) << 8 | (n & 0xff));
+    w[0x2a / 2] = (uint16_t)(data ? (opDone_ & 7) | (opSize_ & 7) << 4 : 0);
+    w[0x30 / 2] = (uint16_t)(opPart_ >> 16);
+    w[0x32 / 2] = (uint16_t)opPart_;
+    w[0x34 / 2] = (uint16_t)(pc_ + 2 - instr); // kind 5: the length of the instruction (its extension words read)
+    w[0x36 / 2] = FRAME_B_VERSION << 12;
+    int k = 0x38 / 2;
+    if (kind == 4) {
+        w[k++] = (uint16_t)(movemBase_ >> 16);
+        w[k++] = (uint16_t)movemBase_;
+    }
+    for (int i = 0; i < (fits ? logN : 0); i++) {
+        w[k++] = (uint16_t)(log[i] >> 16);
+        w[k++] = (uint16_t)log[i];
+    }
+    istate_ = 0;
+    movemResume_ = false;
+    rerunDepth_ = 0;
+    idle(4);
+    a_[7] -= FRAME_B_SIZE;
+    const uint32_t sp = a_[7];
+    for (int i = 0; i < FRAME_B_SIZE / 2; i += 2) this->write<4>(sp + 2 * (uint32_t)i, (uint32_t)w[i] << 16 | w[i + 1]);
+    jumpVector(read<4>(vectorAddress(vector)));
+    inGroup0_ = false;
+    YAC68K_LONGJMP(abort_, 1);
+}
+
+// RTE of a $A frame (32 bytes at sp; the first two long words read). RC set: the word at PC + 2 is fetched again,
+// clear: stage C is taken from the frame. The opcode at PC is always fetched (the frame has no stage D)
+template <int MODEL> void Core<MODEL>::rteA020(uint32_t sp, uint32_t hi, uint32_t lo) {
+    uint16_t w[FRAME_A_SIZE / 2];
+    w[0] = (uint16_t)(hi >> 16);
+    w[1] = (uint16_t)hi;
+    w[2] = (uint16_t)(lo >> 16);
+    w[3] = (uint16_t)lo;
+    for (int i = 4; i < FRAME_A_SIZE / 2; i += 2) {
+        const uint32_t v = read<4>(sp + 2 * (uint32_t)i);
+        w[i] = (uint16_t)(v >> 16);
+        w[i + 1] = (uint16_t)v;
+    }
+    const uint32_t pc = (uint32_t)w[1] << 16 | w[2];
+    const uint16_t ssw = w[5];
+    a_[7] = sp + FRAME_A_SIZE;
+    setSR(w[0]);
+    if (pc & 1) return oddTarget020(pc);
+    jump(pc);
+    if (!(ssw & 0x2000)) irc_ = w[6];
+}
+
+// RTE of a $B frame (92 bytes at sp; the first two long words read). The version and the last long word are read
+// first: up to there a bus error is an ordinary one (the faulty frame stays). After it, one is a double fault
+template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_t lo) {
+    if (rerunDepth_ >= 8) {
+        noTrace_ = true;
+        exception(14, frameInstr_, 4);
+        return;
+    }
+    uint16_t w[FRAME_B_SIZE / 2];
+    w[0] = (uint16_t)(hi >> 16);
+    w[1] = (uint16_t)hi;
+    w[2] = (uint16_t)(lo >> 16);
+    w[3] = (uint16_t)lo;
+    uint32_t v = read<4>(sp + 0x34);
+    w[0x34 / 2] = (uint16_t)(v >> 16);
+    w[0x36 / 2] = (uint16_t)v;
+    if ((w[0x36 / 2] >> 12) != FRAME_B_VERSION) {
+        noTrace_ = true;
+        exception(14, frameInstr_, 4);
+        return;
+    }
+    v = read<4>(sp + 0x58);
+    w[0x58 / 2] = (uint16_t)(v >> 16);
+    w[0x5a / 2] = (uint16_t)v;
+    inGroup0_ = true;
+    for (int i = 4; i < 0x34 / 2; i += 2) {
+        v = read<4>(sp + 2 * (uint32_t)i);
+        w[i] = (uint16_t)(v >> 16);
+        w[i + 1] = (uint16_t)v;
+    }
+    for (int i = 0x38 / 2; i < 0x58 / 2; i += 2) {
+        v = read<4>(sp + 2 * (uint32_t)i);
+        w[i] = (uint16_t)(v >> 16);
+        w[i + 1] = (uint16_t)v;
+    }
+    inGroup0_ = false;
+    istate_ &= ~IS_RESTART;
+    const int kind = w[0x08 / 2] & 7, movemDone = (w[0x08 / 2] >> 4) & 31;
+    const bool data = (w[0x08 / 2] & 8) != 0;
+    const uint16_t ssw = w[0x0a / 2];
+    const int n = w[0x28 / 2] & 0xff, logN = w[0x28 / 2] >> 8;
+    const int skip = w[0x2a / 2] & 7, size = (w[0x2a / 2] >> 4) & 7;
+    const int first = kind == 4 ? 2 : 0;
+    if (kind == 2 || kind > 5 || logN * 2 + first > FRAME_B_LOG * 2 || movemDone > 16 ||
+        (data && (size < 1 || size > 4 || skip >= size))) {
+        noTrace_ = true;
+        exception(14, frameInstr_, 4);
+        return;
+    }
+    idle(4);
+    const uint32_t instr = (uint32_t)w[0x14 / 2] << 16 | w[0x16 / 2];
+    const uint16_t startSr = w[0x1c / 2];
+    a_[7] = sp + FRAME_B_SIZE + ((uint32_t)w[0x20 / 2] << 16 | w[0x22 / 2]);
+    const bool df = (ssw & 0x0100) != 0;
+    if (kind == 5 && !df) { // the handler did the whole read-modify-write instruction: go on after it
+        setSR(w[0]);
+        jump(instr + w[0x34 / 2]);
+        return;
+    }
+    setSR(startSr);
+    if (kind == 1) { // exception processing: back to the instruction it was for
+        jump(instr);
+        return;
+    }
+    pc_ = instr;
+    ird_ = w[0x1e / 2];
+    irc_ = w[0x0c / 2];
+    if (kind == 3) return; // nothing had changed: the next step runs it
+    replayLeft_ = (uint8_t)n;
+    replayFrame_ = sp & busMask();
+    replayN_ = (uint8_t)logN;
+    replayPos_ = 0;
+    for (int i = 0; i < 2 * logN; i++) replayLog_[i] = w[0x38 / 2 + first + i];
+    movemResume_ = kind == 4;
+    movemBase_ = (uint32_t)w[0x38 / 2] << 16 | w[0x3a / 2];
+    movemSkip_ = (uint8_t)movemDone;
+    faultMode_ = FAULT_NONE;
+    if (data && kind != 5) {
+        faultMode_ = df ? FAULT_RERUN : FAULT_DONE;
+        faultAddr_ = (uint32_t)w[0x10 / 2] << 16 | w[0x12 / 2];
+        faultData_ = (uint32_t)w[0x2c / 2] << 16 | w[0x2e / 2];
+        faultPart_ = (uint32_t)w[0x30 / 2] << 16 | w[0x32 / 2];
+        faultSkip_ = (uint8_t)skip;
+    }
+    rerunDepth_++;
+    noTrace_ = false;
+    const uint16_t op = ird_;
+    beginInstr020(op);
+    handlers_[index_[op]](this, op);
+    rerunDepth_--;
+    replayLeft_ = 0;
+    faultMode_ = FAULT_NONE;
+    movemResume_ = false;
+    if ((startSr & 0xc000) && !noTrace_) exception(9, pc_, 4); // traced as it was at its start
+    noTrace_ = true;
+}
+
+} // namespace detail
+} // namespace m68k

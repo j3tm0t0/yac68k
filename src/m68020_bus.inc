@@ -124,6 +124,8 @@ template <int MODEL> template <int S, bool FAST> uint32_t Core<MODEL>::readCycle
             part = busReadCycle(a, n, fc);
         }
         v = n == 4 ? part : (v << (8 * n)) | part; // n = 4 only for a whole long, when v is still 0
+        opDone_ = (uint8_t)(opDone_ + n); // for a bus error on the next cycle (src/m68020_fault.inc)
+        opPart_ = n == 4 ? part : (opPart_ << (8 * n)) | part;
         addr += (uint32_t)n;
         left -= n;
     }
@@ -147,6 +149,7 @@ template <int MODEL> template <int S, bool FAST> void Core<MODEL>::writeCycles(u
         } else {
             busWriteCycle(a, n, part, fc);
         }
+        opDone_ = (uint8_t)(opDone_ + n); // for a bus error on the next cycle (src/m68020_fault.inc)
         addr += (uint32_t)n;
         left -= n;
     }

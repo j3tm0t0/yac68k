@@ -301,7 +301,7 @@ public:
     bool running_ = false;    // inside run()
     bool endRequest_ = false; // endRun() was called in this run()
     bool computeAttention() const {
-        return halted_ || stopped_ || nmiPending_ || ipl_ != lastIpl_ || ipl_ > imask_ || endRequest_;
+        return halted_ || stopped_ || nmiPending_ || ipl_ != lastIpl_ || ipl_ > imask_ || endRequest_ || pipeFault_;
     }
     void updateAttention() { attention_ = computeAttention(); }
     bool inGroup0_ = false;
@@ -354,7 +354,8 @@ public:
     uint8_t replayLeft_ = 0; // completed cycles still to replay
     uint32_t replayFrame_ = 0; // where RTE read the frame: a completed write there is done again
     uint8_t replayPos_ = 0, replayN_ = 0;
-    uint16_t replayLog_[FRAME8_LOG] = {};
+    static constexpr int REPLAY_LOG = 18; // words: FRAME8_LOG for the 68010, 9 long words for the 68020's $B frame
+    uint16_t replayLog_[REPLAY_LOG] = {};
     uint8_t faultMode_ = FAULT_NONE; // the faulted cycle, after the replayed ones
     bool rmwDone_ = false;           // FAULT_DONE on the read of TAS: its write is done too
     uint32_t faultAddr_ = 0;
@@ -430,6 +431,19 @@ public:
     // traceFlow_ when T1 T0 was 01 at its start (trace only a change of flow)
     uint32_t frameInstr_ = 0;
     bool flow_ = false, traceFlow_ = false;
+    // 68020 bus faults (src/m68020_fault.inc). The data operand in progress: where it starts, its size, the bytes
+    // done (opPart_ holds those read), the value written and its function code. opActive_ is clear for an
+    // instruction fetch. opLock_: the state when a locked (read-modify-write) sequence began, else 0xffff
+    uint32_t opAddr_ = 0, opPart_ = 0, opValue_ = 0;
+    uint8_t opSize_ = 0, opDone_ = 0, opFc_ = 0;
+    uint16_t opLock_ = 0xffff; // bits 7-0 the operands completed, 15-8 the reads among them
+    bool opActive_ = false, opWrite_ = false;
+    // RTE of a $B frame: the faulted operand had faultSkip_ bytes done, those read in faultPart_; faultData_ is the
+    // data input buffer (DF clear on a read)
+    uint32_t faultPart_ = 0, faultData_ = 0;
+    uint8_t faultSkip_ = 0;
+    // An odd branch target: the address error is taken at the instruction boundary, as a $A frame
+    bool pipeFault_ = false;
 };
 
 } // namespace detail
