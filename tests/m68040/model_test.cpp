@@ -18,6 +18,7 @@
 // - CINV and CPUSH with scope 0 take vector 11 as every other invalid line F word (UM40 9-20; PRM 6-4 calls it an
 //   "illegal instruction trap").
 // - Reserved bits of the registers that MOVEC reaches read 0 (PRM 6-22; UM40 4-5 calls those of CACR undefined).
+// - CAS2 without a match writes the second operand back to its address (UM40 7-26; PRM 4-68 says the first).
 // - What an address error leaves (testAddressErrors() and testRte()).
 // - FSAVE and FRESTORE in user mode are a privilege violation although they have no function yet (UM40 8-9), with an
 //   addressing mode that they don't have a line F word.
@@ -150,13 +151,13 @@ public:
     uint8_t tasRead(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
     void tasWrite(uint32_t a, uint8_t v, int fc) override { out(a, 1, v, fc); }
     int portWidth(uint32_t, int) override { return port; }
-    int locks = 0, unlocks = 0, callsAtUnlock = -1;
+    int locks = 0, unlocks = 0, callsAtLock = -1, callsAtUnlock = -1;
     void busLock(bool on) override {
         (on ? locks : unlocks)++;
-        if (!on) callsAtUnlock = count;
+        (on ? callsAtLock : callsAtUnlock) = count;
     }
     // CPU space: counted. Answers with answerValue, or not at all, as with the default
-    int cpuCalls = 0, cpuSize = 0;
+    int cpuCalls = 0, cpuWrites = 0, cpuSize = 0;
     uint32_t cpuAddr = 0, answerValue = 0;
     bool answer = false;
     bool fail = false; // Cpu::busError() in the call
@@ -170,6 +171,7 @@ public:
     }
     bool cpuSpaceWrite(uint32_t a, int size, uint32_t) override {
         cpuCalls++;
+        cpuWrites++;
         cpuAddr = a;
         cpuSize = size;
         return answer;
@@ -228,7 +230,8 @@ void start(m68k::Cpu& cpu, Mem& mem, uint16_t sr, bool odd = false) {
     cpu.setRegisters(r);
     mem.count = 0;
     mem.cpuCalls = mem.locks = mem.unlocks = 0;
-    mem.callsAtUnlock = -1;
+    mem.callsAtLock = mem.callsAtUnlock = -1;
+    mem.cpuWrites = 0;
 }
 
 // op, then ext in every following word
@@ -375,17 +378,25 @@ void testOpcodeMap() {
                         check(name, "CPU space calls", (unsigned long long)mem40.cpuCalls, 0);
                     } else if (e.rule == kAddressError) {
                         own++;
-                        // testAddressErrors() has the return address of BSR
-                        checkFrame(name, cpu40, mem40, b.ssp, 2, 3, sr, CODE, e.target & ~1u);
+                        const uint32_t sp = SSP - 12 - ((op & 0xff00) == 0x6100 && (sr & S) ? 4 : 0); // BSR pushes
+                        checkFrame(name, cpu40, mem40, sp, 2, 3, sr, CODE, e.target & ~1u);
                     } else {
                         program(mem30, op, ext);
                         start(cpu30, mem30, sr, odd != 0);
                         cpu30.step();
                         Registers a;
                         cpu30.getRegisters(a);
-                        if (a.pc == handler(3)) { // an address error has its own frame: testFrames() has the address
+                        if (a.pc == handler(3)) { // an address error has its own frame: JMP and JSR with an odd An
                             addressErrors++;
-                            checkFrame(name, cpu40, mem40, b.ssp, 2, 3, sr, CODE, mem40.get(b.ssp + 8, 4) & ~1u);
+                            const int mode = op >> 3 & 7;
+                            const bool jump = (op & 0xffc0) == 0x4ec0, jsr = (op & 0xffc0) == 0x4e80;
+                            expect(name, "an address error on the 68030",
+                                   odd && (jump || jsr) && (mode == 2 || mode == 5 || mode == 6));
+                            uint32_t target = 0x3001 + 0x100 * (uint32_t)(op & 7);
+                            if (mode == 5) target += ext;
+                            if (mode == 6) target += ext ? 0x46 : 0x40; // D3.W or D0.W, no displacement
+                            checkFrame(name, cpu40, mem40, SSP - 12 - (jsr && (sr & S) ? 4 : 0), 2, 3, sr, CODE,
+                                       target & ~1u);
                         } else {
                             compared++;
                             ControlRegisters c30, c40;
@@ -466,6 +477,11 @@ void setAll(const char* name, m68k::Cpu& cpu, const uint32_t* v) {
     cpu.setRegisters(r);
 }
 
+bool same(const Mmu& a, const Mmu& b) {
+    return a.tc == b.tc && a.urp == b.urp && a.srp == b.srp && a.itt0 == b.itt0 && a.itt1 == b.itt1 &&
+           a.dtt0 == b.dtt0 && a.dtt1 == b.dtt1 && a.mmusr == b.mmusr;
+}
+bool zero(const Mmu& m) { return same(m, Mmu()); }
 void clearMmu(m68k::Cpu& cpu) { expect("MMU registers", "0 refused", setMmu(cpu, Mmu())); }
 
 void testMovec() {
@@ -579,7 +595,8 @@ void testMovec() {
         const uint32_t kBits[] = {TC40, TTR40, TTR40, TTR40, TTR40, ROOT40, ROOT40, MMUSR40};
         start(cpu40, mem40, 0x2700);
         Mmu old;
-        old.urp = 0x1200;
+        old.tc = 0x4000, old.urp = 0x1200, old.srp = 0x5600, old.mmusr = 0x5001;
+        old.itt0 = 0x01000000, old.itt1 = 0x02000000, old.dtt0 = 0x03000000, old.dtt1 = 0x04000000;
         expect("MMU registers", "refused", setMmu(cpu40, old));
         for (int f = 0; f < 8; f++)
             for (int b = 0; b < 32; b++) {
@@ -591,8 +608,7 @@ void testMovec() {
                 const bool ok = setMmu(cpu40, m), exists = kBits[f] >> b & 1;
                 expect(name, exists ? "refused" : "accepted", ok == exists);
                 getMmu(cpu40, now);
-                check(name, "value", now.*kFields[f], exists ? 1u << b : old.*kFields[f]);
-                check(name, "URP", now.urp, exists ? m.urp : old.urp);
+                expect(name, exists ? "other values" : "a register changed", same(now, exists ? m : old));
                 expect(name, "refused", setMmu(cpu40, old));
             }
         clearMmu(cpu40);
@@ -616,6 +632,7 @@ void testReset() {
     start(cpu40, mem40, 0x2700);
     Registers r;
     cpu40.getRegisters(r);
+    r.pc = 0x5550;
     r.sr = 0xd21f; // T1 T0 M clear S, mask 2
     cpu40.setRegisters(r);
     // Every bit of the MMU registers, CACR with both enable bits
@@ -644,10 +661,6 @@ void testReset() {
 }
 
 // ---- setModel(), the storage objects and the MMU registers (design section 9, decision 1) ----
-
-bool zero(const Mmu& m) {
-    return !m.tc && !m.urp && !m.srp && !m.itt0 && !m.itt1 && !m.dtt0 && !m.dtt1 && !m.mmusr;
-}
 
 void testSetModel() {
     static Mem mem;
@@ -766,10 +779,7 @@ void testSetModel() {
             now.tc = 0x5a5a;
             getMmu(cpu, now);
             if (from.model == to.model) { // no change
-                expect(name, "MMU registers changed", now.tc == m.tc && now.urp == m.urp && now.srp == m.srp &&
-                                                          now.itt0 == m.itt0 && now.itt1 == m.itt1 &&
-                                                          now.dtt0 == m.dtt0 && now.dtt1 == m.dtt1 &&
-                                                          now.mmusr == m.mmusr);
+                expect(name, "MMU registers changed", same(now, m));
             } else {
                 expect(name, "MMU registers not 0", zero(now));
             }
@@ -970,9 +980,11 @@ void testAddressErrors() {
 
 void testTraps() {
     fill(mem40);
-    const uint16_t kModes[] = {0, T1, T0, T1 | T0, M, M | T1, 0x0700};
+    const uint16_t kModes[] = {0, T1, T0, T1 | T0, M, M | T1, 0x0700, 0x001f};
     for (const Trap& t : kTraps)
         for (uint16_t mode : kModes) {
+            const bool arithmetic = t.vector == 5 || t.vector == 6;
+            if (mode == 0x001f && !arithmetic) continue; // the condition codes decide others
             char name[96];
             const uint16_t sr = (uint16_t)(t.sr | mode);
             snprintf(name, sizeof name, "%s, SR %04x", t.name, sr);
@@ -983,8 +995,15 @@ void testTraps() {
             cpu40.getRegisters(r);
             const uint32_t before = sr & M ? MSP : SSP;
             const uint32_t sp = t.exactSp ? before - (t.format == 2 ? 12u : 8u) : r.ssp;
-            // CHK, CHK2 and a division by zero change condition codes, some of them undefined: not compared
-            const uint16_t ccr = t.vector == 5 || t.vector == 6 ? (uint16_t)(mem40.get(sp, 2) & 0x1f) : sr & 0x1f;
+            // The condition codes that are defined, X among them: CHK above the bound N = 0 (PRM 4-69), CHK2 out of
+            // bounds Z = 0 and C = 1 (4-71), a division by zero C = 0 (4-92, 4-96)
+            uint16_t ccr = sr & 0x1f;
+            if (arithmetic) {
+                const bool chk2 = t.words[0] == 0x02d0;
+                const uint16_t defined = t.vector == 5 ? 0x11 : chk2 ? 0x15 : 0x18;
+                const uint16_t want = (uint16_t)((sr & 0x10) | (chk2 ? 1 : 0));
+                ccr = (uint16_t)((mem40.get(sp, 2) & 0x1f & ~defined) | want);
+            }
             checkFrame(name, cpu40, mem40, sp, t.format, t.vector, (uint16_t)((sr & 0xffe0) | ccr),
                        CODE + (uint32_t)t.pc, CODE + (uint32_t)t.address);
             checkHandlerRuns(name, cpu40, t.vector, sp);
@@ -1027,6 +1046,7 @@ void testBreakpoint() {
             mem40.cpu = nullptr;
             checkFrame(name, cpu40, mem40, SSP - 8, 0, 4, 0x2000, CODE);
             check(name, "breakpoint cycles", (unsigned long long)mem40.cpuCalls, 1);
+            check(name, "writes in CPU space", (unsigned long long)mem40.cpuWrites, 0);
             check(name, "address", mem40.cpuAddr, 0);
             check(name, "size", (unsigned long long)mem40.cpuSize, 1);
             Registers r;
@@ -1160,6 +1180,40 @@ bool changesFlow(uint16_t op, uint16_t ccr, uint16_t d) {
     return op == 0x4e71 || (op >= 0x4e72 && op <= 0x4e75) || op == 0x4e77 || op == 0x4e7a || op == 0x4e7b;
 }
 
+// The memory that an instruction wrote without tracing, to compare it with the traced run
+struct Written {
+    uint32_t mark[MASK + 1]; // the run that wrote the byte
+    uint8_t value[MASK + 1];
+    uint32_t addr[256];
+    int n;
+    uint32_t run;
+    void set(uint32_t a, uint8_t v) {
+        if (mark[a] != run) {
+            mark[a] = run;
+            if (n < 256) addr[n] = a;
+            n++;
+        }
+        value[a] = v;
+    }
+    void take(const Mem& mem) {
+        run++;
+        n = 0;
+        for (int i = 0; i < mem.jN; i++) set(mem.jAddr[i], mem.m[mem.jAddr[i]]);
+    }
+    // extra: bits that tracing sets in the byte at `at`. The trace exception's frame, `size` bytes at sp, is left out
+    bool same(const Mem& mem, uint32_t at, uint8_t extra, uint32_t sp, uint32_t size) const {
+        if (n > 256) return false;
+        for (int i = 0; i < n; i++) {
+            const uint32_t a = addr[i];
+            if (((a - sp) & MASK) >= size && mem.m[a] != (uint8_t)(value[a] | (a == at ? extra : 0))) return false;
+        }
+        for (int i = 0; i < mem.jN; i++)
+            if (((mem.jAddr[i] - sp) & MASK) >= size && mark[mem.jAddr[i]] != run) return false;
+        return true;
+    }
+};
+Written written;
+
 void testTraceMap() {
     fill(mem40);
     const uint16_t kMode[] = {T1, T0, T1 | T0};
@@ -1168,8 +1222,9 @@ void testTraceMap() {
     long traced = 0, untraced = 0, trapped = 0;
     for (uint16_t sr : kSr)
         for (uint16_t ext : kExt)
-            for (unsigned o = 0; o < 0xf200; o++) {
+            for (unsigned o = 0; o <= 0xffff; o++) {
                 const uint16_t op = (uint16_t)o;
+                if (rule040(op, (sr & S) != 0).rule == kLater) continue;
                 program(mem40, op, ext);
                 start(cpu40, mem40, sr);
                 Registers old, a;
@@ -1177,8 +1232,13 @@ void testTraceMap() {
                 cpu40.step(); // without tracing
                 cpu40.getRegisters(a);
                 const bool stopped = cpu40.stopped();
-                mem40.undo();
+                written.take(mem40);
                 const int v = vectorOf(a.pc);
+                // MOVE from SR shows T: in Dn, or in the first byte that it writes. So does the SR in a frame
+                const bool fromSr = (op & 0xffc0) == 0x40c0 && !v;
+                const uint32_t last = mem40.count ? mem40.log[mem40.count - 1].addr & MASK : ~0u;
+                const uint32_t srAt = v ? a.ssp & MASK : fromSr ? last : ~0u;
+                mem40.undo();
                 for (uint16_t mode : kMode) {
                     char name[80];
                     snprintf(name, sizeof name, "opcode %04x, ext %04x, SR %04x, trace", op, ext, sr | mode);
@@ -1187,17 +1247,22 @@ void testTraceMap() {
                     cpu40.step();
                     Registers b;
                     cpu40.getRegisters(b);
-                    // MOVE from SR to Dn shows T
-                    if ((op & 0xfff8) == 0x40c0) b.d[op & 7] &= ~(uint32_t)mode;
-                    const bool same = memcmp(a.d, b.d, sizeof a.d) == 0 && memcmp(a.a, b.a, sizeof a.a) == 0 &&
+                    uint32_t d[8];
+                    memcpy(d, a.d, sizeof d);
+                    if (fromSr && op < 0x40c8) d[op & 7] |= mode;
+                    const bool sameRegisters = memcmp(d, b.d, sizeof d) == 0 && memcmp(a.a, b.a, sizeof a.a) == 0 &&
                                       a.usp == b.usp;
+                    const bool trace = !v && ((mode & T1) || changesFlow(op, sr, (uint16_t)old.d[op & 7]));
+                    expect(name, "memory differs from the run without tracing",
+                           written.same(mem40, srAt, (uint8_t)(mode >> 8), a.ssp - 12, trace ? 12 : 0));
                     if (v) { // the instruction took an exception: only that one, and T stays in the stacked SR
                         trapped++;
                         check(name, "PC (the exception, no trace after it)", b.pc, a.pc);
                         check(name, "SSP", b.ssp, a.ssp);
                         check(name, "T1 and T0 in the stacked SR", mem40.get(b.ssp, 2) & (T1 | T0), mode);
                         check(name, "SR", b.sr, a.sr);
-                    } else if ((mode & T1) || changesFlow(op, sr, (uint16_t)old.d[op & 7])) {
+                        expect(name, "a register differs from the run without tracing", sameRegisters);
+                    } else if (trace) {
                         traced++;
                         // The SR after the instruction: T as before, but for an instruction that writes the SR
                         uint16_t after = (uint16_t)(a.sr | mode);
@@ -1205,11 +1270,11 @@ void testTraceMap() {
                         if (op == 0x0a7c) after = (uint16_t)(a.sr ^ mode);                          // EORI to SR
                         if ((op & 0xffc0) == 0x46c0 || op == 0x4e72 || op == 0x4e73) after = a.sr; // MOVE, STOP, RTE
                         checkFrame(name, cpu40, mem40, a.ssp - 12, 2, 9, after, stopped ? CODE + 4 : a.pc, CODE);
-                        expect(name, "a register differs from the run without tracing", same);
+                        expect(name, "a register differs from the run without tracing", sameRegisters);
                         expect(name, "stopped", !cpu40.stopped());
                     } else {
                         untraced++;
-                        expect(name, "a register differs from the run without tracing", same);
+                        expect(name, "a register differs from the run without tracing", sameRegisters);
                         check(name, "PC (no trace exception)", b.pc, a.pc);
                         check(name, "SR", b.sr, a.sr | mode);
                         check(name, "SSP", b.ssp, a.ssp);
@@ -1321,7 +1386,8 @@ void testInterrupts() {
         check(name, "ISP", c.isp, SSP - 8);
         check(name, "MSP", c.msp, MSP - 8);
         check(name, "master stack: format $0", mem40.get(MSP - 2, 2), vbrFrame(0, 27));
-        check(name, "master stack: SR, S may be set (UM40 8-15)", mem40.get(MSP - 8, 2) & ~S, sr & ~S);
+        const uint32_t saved = mem40.get(MSP - 8, 2);
+        expect(name, "master stack: SR, S may be set (UM40 8-15)", saved == sr || saved == (sr | S));
         check(name, "master stack: PC", mem40.get(MSP - 6, 4), CODE);
         check(name, "interrupt stack: format $1", mem40.get(SSP - 2, 2), vbrFrame(1, 27));
         // UM40 8-15: S set and the mask of the interrupt; M: a choice
@@ -1331,7 +1397,7 @@ void testInterrupts() {
         cpu40.getRegisters(r);
         cpu40.getControlRegisters(c);
         check(name, "PC after RTE", r.pc, CODE);
-        check(name, "SR after RTE, but for S", r.sr & ~S, sr & ~S);
+        check(name, "SR after RTE", r.sr, saved);
         check(name, "ISP after RTE", c.isp, SSP);
         check(name, "MSP after RTE", c.msp, MSP);
         mem40.cpu = nullptr;
@@ -1467,6 +1533,7 @@ void testCas() {
             }
             check(name, "busLock(true)", (unsigned long long)mem40.locks, 1);
             check(name, "busLock(false)", (unsigned long long)mem40.unlocks, 1);
+            check(name, "calls before busLock(true)", (unsigned long long)mem40.callsAtLock, 0);
             check(name, "calls before busLock(false)", (unsigned long long)mem40.callsAtUnlock, 2);
             check(name, "Z", (r.sr >> 2) & 1u, (unsigned long long)match);
             check(name, "D1 (the value read)", r.d[1] & mask, value);
@@ -1492,7 +1559,13 @@ void testCas() {
             r.d[4] = 0x44454647;
             cpu40.setRegisters(r);
             cpu40.step();
+            cpu40.getRegisters(r);
             const uint32_t mask = 0xffffffffu >> (32 - 8 * size);
+            check(name, "D1 (the first value read)", r.d[1] & mask, v1);
+            check(name, "D2 (the second value read)", r.d[2] & mask, v2);
+            check(name, "Z", (r.sr >> 2) & 1u, which == 3);
+            check(name, "busLock(true)", (unsigned long long)mem40.locks, 1);
+            check(name, "calls before busLock(true)", (unsigned long long)mem40.callsAtLock, 0);
             if (which == 3) {
                 check(name, "calls", (unsigned long long)mem40.count, 4);
                 check(name, "first operand", mem40.get(0x3000, size), 0x33343536 & mask);

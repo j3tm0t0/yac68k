@@ -941,7 +941,7 @@
 + EA_CTRL
 @ m68020/instruction_test
 
-[68040: a long word at offset 3 as a byte and a long word]
+[68040: a long word at offset 3 as two bytes and a word]
 - return (addr & 2) || left < 4 ? 2 : 4;
 + return (addr & 2) || left == 2 ? 2 : left == 3 ? 1 : 4;
 @ m68040/model_test
@@ -1087,4 +1087,10 @@
 [68040: CpuState accepts CAAR]
 - if (s.model == Model::M68040 && s.caar != 0) return false;
 +
+@ m68040/model_test
+
+
+[68040: CAS2 without a match writes the first operand]
+- if (MODEL == 4) writeCycles<S, false>(a2, v2, fcData()); // operand 2 (UM40 7-26)
++ if (MODEL == 4) writeCycles<S, false>(a1, v1, fcData());
 @ m68040/model_test
