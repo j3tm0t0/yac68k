@@ -497,12 +497,12 @@ calling the Bus. Use it only for memory without side effects and without bus err
 - `read` and `write` are separate. `nullptr` means "call the Bus" (the default). For ROM, give `read` and leave
   `write` as `nullptr`, so that writes still reach the Bus.
 - User (FC 1, 2) and supervisor (FC 5, 6) accesses have separate tables. Map both if both see the same memory.
-- All memory accesses except TAS and the 68010's MOVES use the tables, including instruction fetches and the vector
+- All memory accesses except TAS and MOVES (68010, 68020) use the tables, including instruction fetches and the vector
   reads of the reset and of exceptions.
 - An access through a fast page still counts 4 cycles, but cannot have wait states or a bus error.
 - TAS does not use the table: it always calls `tasRead()` / `tasWrite()` (by default `read8()` / `write8()`). If
   programs use TAS on memory that is mapped as a fast page, the Bus must also handle that memory. The same holds for
-  the operand of MOVES on the 68010, whatever its function code (this library's choice: SFC and DFC can name any
+  the operand of MOVES on the 68010 and 68020, whatever its function code (this library's choice: SFC and DFC can name any
   address space, and the tables cover only the user and supervisor data and program spaces).
 - The tables can be changed at any time, also from a Bus callback. `clearFastPages()` clears both tables.
 - The tables are not part of the saved state.
@@ -605,6 +605,7 @@ Where the manual gives a different value:
 | BTST Dn,#data (immediate destination) | 8 cycles, with the immediate (Tables 8-1, 8-8) | 10, with the immediate | SST |
 | CHK, trap taken | 40 cycles (Table 8-14) | 38 if Dn > bound (checked first); otherwise, for Dn < 0, 40, or 38 when the 16-bit Dn - bound overflows to a positive value | SST |
 | LINK A7 | SP - 4 -> SP; An -> (SP), so it pushes the new A7 | pushes A7 as it was before the decrement | SST |
+| LINK.L A7 (68020) | the same operation as LINK.W (PRM 4-111), so it would push the new A7 | pushes A7 as it was before the decrement, as LINK.W | Inferred |
 | UNLK A7 | An -> SP; (SP) -> An; SP + 4 -> SP, so A7 = value read + 4 | A7 = the value read | SST |
 | Address error | 50 cycles (Table 8-14) | 58 from the faulting access (4 for that access, 8 internal, 7 writes, the vector, 2 fetches with 2 internal cycles between them) | SST |
 | Bus error | 50 cycles (Table 8-14) | 58, as for an address error | Inferred |

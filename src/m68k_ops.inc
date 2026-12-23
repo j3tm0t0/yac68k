@@ -1006,7 +1006,7 @@ template <int MODEL> void Core<MODEL>::opIllegal(uint16_t op) {
 // a read of size 2 at address 0 through Bus::cpuSpaceRead(); its value and result are ignored, and Cpu::busError()
 // in it is caught as in interrupt acknowledge. Cycles: UM Table 9-19 prints 45(5/4), which cannot be (odd); 46 is
 // taken here, as for an interrupt, the other exception with a 4-clock acknowledge cycle and 5 reads and 4 writes
-// On the 68020 (UM 6.3.5) the cycle has the number on A4-A2 (address n << 2), and when it ends normally, the word
+// On the 68020 (UM 5.4.2 on 5-50, 6.1.10 on 6-18) the cycle has the number on A4-A2 (address n << 2), and when it ends normally, the word
 // that it read is executed in place of BKPT (the debugger's copy of the instruction that BKPT replaced; its extension
 // words follow BKPT in memory). A bus error ends it with the illegal instruction exception, as on the 68010
 template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
