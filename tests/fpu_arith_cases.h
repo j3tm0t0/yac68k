@@ -81,9 +81,11 @@ private:
     }
     uint32_t below(uint32_t n) { return (uint32_t)((random() >> 32) % n); }
 
+    // Infinities and NANs stay as they are
     static void setExp(Extended& x, int exp) {
+        if ((x.signExp & 0x7fff) == 0x7fff) return;
         if (exp < 0) exp = 0;
-        if (exp > 0x7fff) exp = 0x7fff;
+        if (exp > 0x7ffe) exp = 0x7ffe;
         x.signExp = (uint16_t)((x.signExp & 0x8000) | exp);
     }
 
@@ -181,6 +183,6 @@ inline uint64_t checksum(uint32_t cases) {
 
 // The value of checksum(kChecksumCases). fpu_oracle_test checks these cases, and then this value.
 const uint32_t kChecksumCases = 20000;
-const uint64_t kChecksum = 0x053e5c310331db84ULL;
+const uint64_t kChecksum = 0x963f5ef0a49303f1ULL;
 
 } // namespace fpu_cases
