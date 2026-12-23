@@ -460,7 +460,8 @@ void testRegisterTraps() {
         // 9-47)
         {"FSMOVE, OVFL: rounded", 0x40, kX1, {0xbfff + 128, 0x8000018000000000ULL}, 0, 53, kFrameUnimplemented, 0x1248,
          false, kX0,
-         {w | 0x40, 0, 0, 0, 1, 0, 0, {0xbfff + 128, 0x8000018000000000ULL}, {0xbfff + 128, 0x8000020000000000ULL}, kX0, 0, 0}},
+         {w | 0x40, 0, 0, 0, 1, 0, 0, {0xbfff + 128, 0x8000018000000000ULL}, {0xbfff + 128, 0x8000020000000000ULL}, kX0,
+          0, 0}},
         {"FDNEG toward plus infinity: no OVFL", 0x5e, kX1, {0x3fff + 1023, ~(uint64_t)0}, 0x30, 0, kFrameIdle, 0x0208,
          true, {0xbfff + 1023, 0xfffffffffffff800ULL}, {}},
         {"FDABS, OVFL: the carry goes to the exponent", 0x5c, kX1, {0xbfff + 1023, ~(uint64_t)0}, 0x30, 53,
@@ -837,7 +838,9 @@ void testPending() {
         {0x23, {0, kOne}, {0, kOne}, 51}, {0x20, kX1, kX0, 50}, {0x20, kX1, k3, 49}, {0x00, kX1, {0, 1}, 55},
     };
     // Every kind of command (UM 9-39: "any other floating-point instruction causes another exception to be reported")
-    static const uint16_t kWords[] = {0x0000, 0x0022, 0x000e, 0x4000, 0x5c00, 0x6000, 0x6c00, 0x9c00, 0xbc00, 0x9000};
+    static const uint16_t kWords[] = {0x0000, 0x0022, 0x000e, 0x4000, 0x5c00, 0x6000, 0x6c00, 0x9c00, 0xbc00, 0x9000,
+                                      0x0029};
+    static const uint16_t kPredicates[] = {0x00, 0x01, 0x12};
     for (const auto& t : kTraps) {
         cases++;
         Fpu040 fpu;
@@ -858,6 +861,11 @@ void testPending() {
                 const char* wrong = difference(fpu, s);
                 if (wrong) report(wrong, w, none, s, fpu, s);
             }
+            for (uint16_t predicate : kPredicates) { // conditional instructions too, also FNOP
+                bool result = false;
+                CHECK_EQ(fpu.condition(predicate, result), t.vector);
+                CHECK_EQ(difference(fpu, s) == nullptr, 1);
+            }
         }
         fpu.frameSaved();
         CHECK_EQ(fpu.pendingException(), 0);
@@ -872,6 +880,27 @@ void testPending() {
         CHECK_EQ(fpu.pendingException(), 0);
         CHECK_EQ(fpu.status(), 0x01000000);
     }
+    // A word that is no instruction: the CPU takes line F after decode(). execute() reports the same and changes
+    // nothing, also not the frame of FSIN (choice)
+    cases++;
+    Fpu040 fpu;
+    State s = model040::resetState();
+    s.fp[1] = k3;
+    s.fpsr = 0x04554400;
+    s.fpiar = 5;
+    load(fpu, s);
+    const uint32_t none[3] = {0, 0, 0};
+    compareStep(fpu, s, 1 << 10 | 0x0e, none, kAddress);
+    CHECK_EQ(run(fpu, 0x0029, nullptr, 9), 11);
+    CHECK_EQ(fpu.frameKind(), kFrameUnimplemented);
+    CHECK_EQ(difference(fpu, s) == nullptr, 1);
+    // FMOVEM of FP registers is not for execute() either; it does nothing (choice)
+    CHECK_EQ(run(fpu, 0xd001), 0);
+    CHECK_EQ(run(fpu, 0xf001), 0);
+    CHECK_EQ(difference(fpu, s) == nullptr, 1);
+    fpu.reset();
+    CHECK_EQ(run(fpu, 0x0029), 11);
+    CHECK_EQ(fpu.used(), 0);
 }
 
 // --- Registers that are only moved
@@ -1094,9 +1123,13 @@ void testSequence() {
             const Extended x = g.operand();
             set(fpu, n, x);
             s.fp[n] = x;
-        } else if (kind < 4) { // a condition, only without a pending exception
-            if (s.pending) continue;
+        } else if (kind < 4) { // a condition
             bool result = false, want = false;
+            if (s.pending) {
+                CHECK_EQ(fpu.condition((uint16_t)(r & 31), result), s.pending);
+                CHECK_EQ(difference(fpu, s) == nullptr, 1);
+                continue;
+            }
             const int vector = fpu.condition((uint16_t)(r & 31), result);
             CHECK_EQ(vector, model040::conditional(s, (int)(r & 31), want));
             if (!vector) CHECK_EQ(result, want);
