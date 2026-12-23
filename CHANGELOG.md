@@ -30,7 +30,7 @@ Not in a release yet. These go into 1.0. The emulated behaviour does not change.
 - The unused public member `Cpu::traceAtStart_` is removed (#65).
 - The comments in `src/` are in English (#50).
 - Internal code for a future MC68881/MC68882 FPU ([docs/fpu.md](docs/fpu.md)). It is not used yet: line F opcodes
-  still take the line F exception (#51, #63, #64, #70, #82, #88, #92).
+  still take the line F exception (#51, #63, #64, #70, #82, #88, #92, #95).
 
 ## 0.1.0 (not tagged)
 
