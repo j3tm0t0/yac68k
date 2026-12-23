@@ -63,4 +63,6 @@ jobs:
         run: |
           echo 'results: ${{ join(needs.*.result, ', ') }}'
           exit 1
-      - run: echo 'results: ${{ join(needs.*.result, ', ') }}'
+      - name: Results
+        run: |
+          echo 'results: ${{ join(needs.*.result, ', ') }}'
