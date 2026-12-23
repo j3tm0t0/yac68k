@@ -367,7 +367,7 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
             logN++;
         }
         if (!inMovem) { // the registers, the SR and the three stack pointers as at the start
-            const uint16_t sr = (uint16_t)snapSys_;
+            const uint16_t sr = startSR();
             const bool s = (sr & 0x2000) != 0, m = (sr & 0x1000) != 0;
             const uint32_t usp = s ? snapInactiveSp_ : snapA_[7], sel = s ? snapA_[7] : snapInactiveSp_;
             for (int i = 0; i < 8; i++) d_[i] = snapD_[i];
@@ -427,7 +427,6 @@ template <int MODEL> void Core<MODEL>::frameA020(int vector, uint16_t ssw) {
     clearFaults020();
     updateAttention();
     istate_ = 0;
-    snapSys_ = getSR();
     instrPc_ = pc_;
     inGroup0_ = true; // a fault on this frame halts (UM 6-6)
     const uint16_t old = getSR();
@@ -490,7 +489,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
         logN = 0;
     }
     const int kind = !inInstr ? 1 : again ? 3 : !fits ? 2 : inMovem ? 4 : locked ? 5 : 0;
-    const uint16_t snapSr = (uint16_t)snapSys_;
+    const uint16_t snapSr = startSR();
     // The stack pointers at the start (S and M from the SR then) and now: USP, the SSP that M selects now (the frame
     // goes there: a fault does not change M), and the other SSP
     const bool wasSuper = (snapSr & 0x2000) != 0, superNow = sflag_;

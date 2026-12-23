@@ -38,7 +38,10 @@ public:
     // SR: T0 and M exist on the 68020 only (CpuCore::getSR() / setSR() decide at run time, for the state functions)
     uint16_t getSR() const { return MODEL >= 2 ? CpuCore::getSR() : getSR68000(); }
     void setSR(uint16_t sr) {
-        if (MODEL >= 2) setSR68020(sr);
+        if (MODEL >= 2) {
+            saveSys(); // before T0 and M change (setSR68000() saves too late for them)
+            setSR68020(sr);
+        }
         setSR68000(sr);
     }
 

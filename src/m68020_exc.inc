@@ -31,11 +31,10 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr020(uint16
 }
 
 // The snapshot for a bus error (src/m68020_fault.inc), at the start of an instruction or of exception processing
-// between two: the registers, IRC and the address (beginInstruction(), shared with the 68010), the whole SR and the
-// third stack pointer
+// between two: the registers, the flags, IRC and the address (beginInstruction(), shared with the 68010) and the third
+// stack pointer. T1, T0, S, M and the mask are saved only when they change (saveSys(); startSR())
 template <int MODEL> void Core<MODEL>::beginSnap020() {
     beginInstruction();
-    snapSys_ = getSR();
     snapOtherSsp_ = otherSsp_;
 }
 
@@ -84,6 +83,7 @@ template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc,
     updateAttention();
     setFaultPc(pc_); // PC stacked by an address or bus error on the stack writes
     const uint16_t old = getSR();
+    saveSys();
     setSupervisor(true);
     tflag_ = t0flag_ = false;
     idle(idleBefore);
@@ -99,6 +99,7 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
     beginSnap020(); // a bus error on the frame: RTE goes back to the next instruction
     setFaultPc(pc_);
     const uint16_t old = getSR();
+    saveSys();
     setSupervisor(true);
     tflag_ = t0flag_ = false;
     imask_ = level;
