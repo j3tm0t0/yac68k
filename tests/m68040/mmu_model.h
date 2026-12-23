@@ -8,13 +8,20 @@
 // error; the accesses of the table search in their order; and for PTEST the MMUSR with the bits that the manual
 // defines.
 //
-// Where the manual is open or contradicts itself, Options has a member with the choice. Not modelled:
+// Where the manual is open or contradicts itself, Options has a member with the choice. Choices without a member:
+// - The order of the reasons in Fault, if there are two. The manual has only an access error
+// - An entry of a failed search has G = 0, also if the search failed at the update of a page descriptor with G = 1
+// - U and M are set in a page descriptor with U = 0 and M = 1 as Table 3-1 has it, although software must not have such
+//   descriptors (UM 3-12)
+//
+// The descriptors must not change during a search, other than by the search itself. Not modelled:
 // - The data cache, which a table search looks into (UM 3-21). The list has the accesses as if it were off.
 // - MDIS, clocks, and which bus cycles LOCK covers beyond WalkAccess::locked.
 //
 // Do not compare, as the manual does not define it:
 // - What an ATC does with entries that were made with the other page size (UM 3-29 advises to flush them)
 // - The contents of a set of an ATC after an entry was replaced in it: see Mmu::replaced()
+// - The MMUSR and the ATCs after PTEST with TC.E = 0 (UM 3-4)
 // - PTEST and PFLUSH with DFC = 0, 3, 4 or 7 (PRM 6-35, 6-70). Here they do nothing, and PTEST defines no bit
 #pragma once
 
@@ -106,7 +113,8 @@ struct Entry { // of an ATC (UM Figure 3-21)
     bool valid = false;
     bool global = false, supervisor = false; // G and FC2 of the tag
     uint32_t logical = 0, physical = 0;
-    // The bits U1, U0, S, CM and M are those of the page descriptor. W is that of all descriptors. No other bit is set
+    // The bits U1, U0, S, CM and M are those of the page descriptor. W is that of all descriptors that were read and
+    // valid. No other bit is set
     uint32_t bits = 0;
     bool resident = false;
 };
@@ -236,7 +244,10 @@ public:
         if (busError) {
             r.status = kStatusB;
         } else if (!e.resident) {
-            r.defined = kStatusB | kU | kStatusT | kStatusR; // zero. The manual does not say what the others are
+            // W is that of "any of the descriptors encountered" (UM 3-7), but nothing of the invalid one counts (UM
+            // 3-14). There is no page descriptor, and the manual does not say what the bits from there are
+            r.status = e.bits & kW;
+            r.defined = kStatusB | kU | kW | kStatusT | kStatusR;
         } else {
             r.status = e.physical | (e.global ? kG : 0) | e.bits | kStatusR;
             if (tc_ & kTcP) r.defined &= ~0x1000u; // UM 3-6
@@ -318,11 +329,12 @@ private:
         e->valid = true;
         e->supervisor = (fc & 4) != 0;
         e->logical = logical & ~(pageSize() - 1);
+        if (s.writeProtected) e->bits = kW;
         if (s.end != Search::kResident) return e; // nothing of an invalid descriptor counts (UM 3-14), so G = 0
         e->resident = true;
         e->global = (s.page & kG) != 0;
         e->physical = s.page & ~(pageSize() - 1);
-        e->bits = (s.page & (kU1 | kU0 | kS | kCm | kM)) | (s.writeProtected ? kW : 0);
+        e->bits |= s.page & (kU1 | kU0 | kS | kCm | kM);
         return e;
     }
 

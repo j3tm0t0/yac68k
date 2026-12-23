@@ -48,6 +48,7 @@ public:
         uint32_t v = r.next() & ~3u;
         if (r.chance(75)) v &= ~kW;
         if (r.chance(75)) v &= ~kS;
+        if (!(v & kU)) v &= ~kM; // no page descriptor may have M without U (UM 3-12)
         return v | (type == 0 ? 0u : type == 1 ? 1u : type < 5 ? 2u : 3u);
     }
 

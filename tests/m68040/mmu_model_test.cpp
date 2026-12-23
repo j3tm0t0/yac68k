@@ -62,7 +62,7 @@ void checkTest(const TestResult& t, uint32_t status, uint32_t defined, const Wal
     check("MMUSR", t.status & defined, status);
     checkWalk(t.walk, walk);
 }
-const uint32_t kAll = 0xffffffff, kNoBit12 = 0xffffefff, kIfInvalid = 0x0000080b;
+const uint32_t kAll = 0xffffffff, kNoBit12 = 0xffffefff, kIfInvalid = 0x0000080f;
 
 // ---- The example trees. All translate $76543210 with pages of 8 KB: entries $3B, $15 and $01 ----
 
@@ -191,7 +191,7 @@ void testExamples() {
             m.words = {{0x100e8, 0xfffffffc | type}, {0x100ec, 0x1800 | kTable}, {0x1850, 0xfffffffc | type}};
             mmu.setTc(0xc000);
             mmu.setUrp(0x10000);
-            const Walk root = {rd(0x100e8, 0xfffffffc | type)};
+            const Walk root = {rd(0x100e8, 0xfffffffc | type)}; // its W does not count
             checkFault(mmu.access(0x74543210, 1, kWrite), kNotResident, root);
             checkTest(mmu.ptest(0x74543210, 1, true), 0, kIfInvalid, root);
             checkFault(mmu.access(0x76503210, 1, kWrite), kNotResident,
@@ -220,14 +220,17 @@ void testExamples() {
         for (const auto& p : pages) {
             check("user read", mmu.access(p.logical, 1, kRead).fault, p.userRead);
             check("user write", mmu.access(p.logical, 1, kWrite).fault, p.userWrite);
+            if (p.userWrite == kSupervisorOnly && p.logical == 0) check("M", m.words[0x3000], 0x00050089);
             check("supervisor read", mmu.access(p.logical, 5, kRead).fault, p.read);
             check("supervisor write", mmu.access(p.logical, 5, kWrite).fault, p.write);
         }
-        check("M was not set by the user", m.words[0x3000], 0x00050099); // but by the supervisor, in the second page
+        check("M is set by the supervisor, in the second page", m.words[0x3000], 0x00050099);
     }
 }
 
 // ---- Table 3-1, all rows as printed ----
+
+// Those with U = 0 and M = 1 are for descriptors that software must not have (UM 3-12)
 
 void testTable31() {
     enum Operation { LOCKED, WRITE, NONE };
@@ -489,7 +492,7 @@ void testAtc() {
         }
     }
     {
-        NAME("The bits of the registers"); // UM Figures 3-3 to 3-5
+        NAME("The bits of the registers"); // UM Figures 3-3 to 3-5. Software must write zeros to the others
         TableMemory m;
         Mmu mmu(m);
         mmu.setTc(0xffffffff);
@@ -516,7 +519,7 @@ void testAtc() {
         mmu.setTt(0, 0, 0);
         mmu.setTc(0x8000);
         checkHit(mmu.access(0, 1, kRead), 0x01000000, {});
-        // Nor does a reset (UM 3-31)
+        // Nor does a reset (UM 3-31), although software has to flush before it sets E again
         mmu.setTt(0, 0, 0xffffffff);
         mmu.setTt(1, 1, 0xffffffff);
         mmu.setTc(0xffffffff);
@@ -713,6 +716,23 @@ void testMoves() {
         if (rows[fc].alternate) continue;
         check("in the data ATC", mmu.lookup(0x2345, rows[fc].tm) != nullptr, true);
         check("not in the other one", mmu.lookup(0x2345, rows[fc].tm + 1) != nullptr, false);
+        check("a read", mmu.moves(0x2346, fc, kRead).physical, 0x01002346);
+        // The faults, which have the converted function code (UM 3-22)
+        for (int i = 0; i < 4; i++) {
+            mmu.pflusha();
+            mmu.setTt(0, 0, i == 3 ? 0x00ffc004 : 0);
+            m.words[0x3008] = i == 0 ? 0 : 0x01002000 | kU | kPage | (i == 1 ? kS : i == 2 ? kW : 0);
+            const Fault want = i == 0   ? kNotResident
+                               : i == 1 ? (fc & 4 ? kNone : kSupervisorOnly)
+                               : i == 2 ? kWriteProtected
+                                        : kTransparentProtected;
+            const Result f = mmu.moves(0x2345, fc, kWrite);
+            check("fault", f.fault, want);
+            check("function code of a fault", (unsigned long)f.fc, (unsigned long)rows[fc].tm);
+        }
+        const Result t = mmu.moves(0x2345, fc, kRead);
+        check("through DTT0", t.transparent, true);
+        check("through DTT0: address", t.physical, 0x2345);
     }
 }
 
@@ -759,6 +779,21 @@ void testPtest() {
             check("translation off: no search", t.walk.size(), 0);
         }
     }
+    for (int fail = 0; fail < 2; fail++) {
+        NAME("A failed PTEST replaces the entry, bus error %d", fail);
+        TableMemory m;
+        Mmu mmu(m);
+        smallTree(m, mmu, false, kU | kPage);
+        check("resident", mmu.access(0, 1, kRead).fault, kNone);
+        if (!fail) m.words[0x3000] = 0;
+        m.failAt = fail ? m.accesses + 2 : -1;
+        const TestResult t = mmu.ptest(0, 1, false);
+        check("MMUSR", t.status & t.defined, fail ? kStatusB : 0);
+        m.failAt = -1;
+        checkFault(mmu.access(0, 1, kRead), kNotResident, {});
+        check("one entry", (unsigned long)entries(mmu), 1);
+        check("not in the other ATC", mmu.lookup(0, 2) != nullptr, false);
+    }
     for (int fc : {0, 3, 4, 7}) {
         NAME("PTEST, DFC %d", fc);
         TableMemory m;
@@ -779,8 +814,10 @@ void testRandom() {
     int errors = 0, ends[8] = {0};
     for (int run = 0; run < kRuns; run++) {
         Random r((uint64_t)run + 1);
-        const bool large = r.chance(50), write = r.chance(50);
-        const int fc = (r.chance(50) ? 4 : 0) + (r.chance(50) ? 1 : 2);
+        const bool large = r.chance(50);
+        const bool write = r.chance(50);
+        const int space = r.chance(50) ? 4 : 0;
+        const int fc = space + (r.chance(50) ? 1 : 2);
         const uint32_t logical = r.next();
         // The path: where each descriptor is, and what is in it
         const uint32_t rootTable = randomTable(r, 0, 0xfffffe00), pointerTable = randomTable(r, 1, 0xfffffe00);
@@ -788,17 +825,23 @@ void testRandom() {
         const uint32_t target = randomTable(r, 3, 0xfffffffc);
         const uint32_t at[3] = {rootTable + (logical >> 25) * 4, pointerTable + (logical >> 18) % 128 * 4,
                                 pageTable + (large ? (logical >> 13) % 32 : (logical >> 12) % 64) * 4};
+        // Each draw in its own statement: the order within an expression is not the same with every compiler
         // 0, 1: the table descriptor is invalid. 2: the page descriptor. 3: the target of an indirect one, 4: which is
         // indirect as well. 5: resident, 6: with an indirect one
         const int end = r.chance(40) ? r.below(5) : 5 + r.below(2);
         ends[end]++;
         const bool indirect = end == 3 || end == 4 || end == 6;
         const uint32_t noise0 = r.next() & 0x1f8, noise1 = r.next() & (large ? 0x78 : 0xf8);
-        uint32_t d0 = pointerTable | noise0 | (r.chance(20) ? kW : 0) | (end == 0 ? r.next() % 2 : 2 + r.next() % 2);
-        uint32_t d1 = pageTable | noise1 | (r.chance(20) ? kW : 0) | (end == 1 ? r.next() % 2 : 2 + r.next() % 2);
+        uint32_t d0 = pointerTable | noise0 | (end == 0 ? 0 : 2);
+        if (r.chance(20)) d0 |= kW;
+        d0 |= r.next() & 1;
+        uint32_t d1 = pageTable | noise1 | (end == 1 ? 0 : 2);
+        if (r.chance(20)) d1 |= kW;
+        d1 |= r.next() & 1;
         uint32_t page = r.next() & ~7u;
         if (r.chance(20)) page |= kW;
         if (r.chance(60)) page &= ~kS;
+        if (!(page & kU)) page &= ~kM; // UM 3-12
         page |= end == 2 || end == 3 ? 0 : end == 4 ? 2 : r.chance(50) ? 1 : 3;
         const uint32_t pageAt = indirect ? target : at[2];
 
@@ -887,12 +930,20 @@ void testRandom() {
                 if (failAt >= 0) {
                     checkTest(t, kStatusB, kAll, want);
                 } else if (end < 5) {
-                    checkTest(t, 0, kIfInvalid, want);
+                    // W of the resident descriptors, not of the invalid one
+                    const bool before = (end >= 1 && d0 & kW) || (end >= 2 && d1 & kW);
+                    checkTest(t, before ? 4 : 0, kIfInvalid, want);
                 } else {
                     const uint32_t defined = large ? kNoBit12 : kAll;
                     checkTest(t, ((after & ~mask) | (after & 0x7f0) | (wp ? 4 : 0) | 1) & defined, defined, want);
                 }
                 check("the memory after PTEST", m.words == words, true);
+                // Its entry: also after a failure, and instead of the one that was there
+                m.failAt = -1;
+                const Result after2 = tested.access(logical, fc, write ? kWrite : kRead);
+                check("after PTEST", after2.fault, got.fault);
+                check("after PTEST: address", after2.physical, got.physical);
+                check("after PTEST: accesses", after2.walk.size(), 0);
             }
         }
     }
