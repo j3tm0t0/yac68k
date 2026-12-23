@@ -20,10 +20,12 @@
 // through Bus::cpuSpaceRead() / cpuSpaceWrite(). The registers are in the high byte of their long word (Figure 9-13)
 // and are accessed with size 1; the descriptor address with size 4.
 //
-// Choices where the manuals say nothing: the order of the accesses below; the high byte of the CALLM extension word
+// UM 9.8.1 gives the order of the steps of a type $01 call (CAL, a read at SP, the descriptor address and IAL, the
+// status); the entry word is read after them, before the frame. Choices where the manuals say nothing: the order of
+// the other accesses; the high byte of the CALLM extension word
 // and the low 12 bits of the module entry word are not checked; the entry word is read with the program space function
-// code; for type $00 the saved access level is 0 (no CAL is read) and the saved SP is written also with opt 000 (UM
-// 8.2.16 counts 6 writes); the frame is written from its highest long word down; a change of stack copies the
+// code; for type $00 the saved access level is 0 (no CAL is read). UM 9-19 says the SP is not saved for type $00 with
+// opt 000, but UM 8.2.16 counts 6 writes for type $00: the saved SP is written in every case; the frame is written from its highest long word down; a change of stack copies the
 // arguments one byte at a time, from the lowest address. Timing: the bus cycles only, until M10.10.
 
 namespace m68k {
@@ -77,8 +79,6 @@ template <int MODEL> void Core<MODEL>::opCallm(uint16_t op) {
     }
     const uint32_t entry = read<4>(desc + 4, prog);
     const uint32_t data = read<4>(desc + 8, prog);
-    const uint16_t entryWord = (uint16_t)read<2>(entry, true);
-    const int rn = entryWord >> 12; // D/A and the register (Figure 9-11)
     const uint32_t oldSp = a_[7];
     uint32_t sp = oldSp;
     uint32_t level = 0;
@@ -102,6 +102,10 @@ template <int MODEL> void Core<MODEL>::opCallm(uint16_t op) {
             }
         }
     }
+    // The entry word only after a type $01 change of access rights was granted: the called module's code may be
+    // readable only with the new rights (UM 9.8.1)
+    const uint16_t entryWord = (uint16_t)read<2>(entry, true);
+    const int rn = entryWord >> 12; // D/A and the register (Figure 9-11)
     const uint32_t saved = (rn & 8) ? a_[rn & 7] : d_[rn & 7];
     sp -= 24;
     write<4>(sp + 20, oldSp);
@@ -127,7 +131,7 @@ template <int MODEL> void Core<MODEL>::opRtm(uint16_t op) {
         moduleFormatError();
         return;
     }
-    const uint32_t count = read<4>(sp + 4) >> 16;
+    const uint32_t count = (read<4>(sp + 4) >> 16) & 0xff; // bits 31-24 are zero in Figure 9-12, not checked
     const uint32_t pc = read<4>(sp + 12);
     const uint32_t data = read<4>(sp + 16);
     uint32_t newSp = sp + 24;
