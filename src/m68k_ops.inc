@@ -418,13 +418,12 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     if (MODEL == 1) {
         cycleKind_ = CYCLE_RMW | CYCLE_BYTE;
         cycleValue_ = (uint16_t)(v | 0x80);
-        noteWriteAddress(a);
     }
     // The write goes where the read went (after RTE: the frame's fault address, if the handler changed it)
     if (!(replaying() && gateWrite(a, false))) {
         cycles_ += 4;
         bus_->tasWrite(a & busMask(), v | 0x80, fcData());
-        noteWrite();
+        noteWrite(a & 0xffffff);
     }
     prefetch();
 }
@@ -648,7 +647,6 @@ template <int MODEL> uint16_t Core<MODEL>::movesRead(uint32_t addr, int size, in
 template <int MODEL> void Core<MODEL>::movesWrite(uint32_t addr, int size, uint16_t v, int fc) {
     cycleKind_ = size == 1 ? CYCLE_BYTE : 0;
     cycleValue_ = v;
-    if (MODEL == 1) noteWriteAddress(addr);
     if (replaying() && gateWrite(addr, size != 1)) return;
     cycles_ += 4;
     addr &= busMask(); // 24 bits on the 68010 and 68EC020, 32 on the 68020
@@ -659,7 +657,7 @@ template <int MODEL> void Core<MODEL>::movesWrite(uint32_t addr, int size, uint1
     } else {
         bus_->write16(addr, v, fc);
     }
-    noteWrite();
+    noteWrite(addr);
 }
 
 // MOVES Rn,<ea> / <ea>,Rn (PRM 6-24): the operand in the address space of DFC (writes) or SFC (reads). Cycles from UM

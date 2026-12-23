@@ -312,7 +312,7 @@ public:
     uint8_t faultMode_ = FAULT_NONE; // the faulted cycle, after the replayed ones
     bool rmwDone_ = false;           // FAULT_DONE on the read of TAS: its write is done too
     uint32_t faultAddr_ = 0;
-    uint32_t lowWrite_ = 0xffffffff; // 68010: the lowest address written by the instruction (noteWriteAddress)
+    uint32_t writeLog_[64] = {}; // 68010: the addresses of the instruction's completed writes (noteWrite)
     uint16_t faultValue_ = 0;
     // MOVEM to registers keeps the registers it has loaded and the frame its progress, not their data
     bool movemResume_ = false;

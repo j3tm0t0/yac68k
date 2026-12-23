@@ -289,13 +289,13 @@ A cycle run again puts 24 bits on the bus. A fault address that the handler chan
 word, an odd one is an address error. The other word of a long word keeps the instruction's own address (if that is odd,
 it takes its own address error, whose fault address the handler can change in turn), and a long word read at an odd
 address that the handler did word by word is written back with a check, so the write is an address error too. In
-supervisor mode, the frame goes below what the instruction has written up to 256 bytes below SP, and 4 bytes below a
-faulted operand there (-(A7), MOVEM to -(A7), which moves A7 at its end, a negative displacement, MOVE -(A7),(A7)+), so
-that it overwrites neither what the instruction has written nor what it has still to read there; RTE gives A7 its value.
-The manuals say nothing (the chip puts the frame below SP); this is our choice. MOVEM to registers that has loaded A7 in
-supervisor mode goes on with the loaded SSP. A continued instruction that was traced (T set at its start) takes the
-trace exception after the RTE. If a frame's instruction is itself an RTE whose frame is a format $8 frame, at most 8 of
-them run one in the other; then the format error.
+supervisor mode, the frame does not go over what the instruction has written, nor over the faulted word and the word
+below it (operands below SP: -(A7), MOVEM to -(A7), which moves A7 at its end, a negative displacement, MOVE
+-(A7),(A7)+): while one of them would be under the frame, the frame goes below it. RTE gives A7 its value. The manuals
+say nothing (the chip puts the frame below SP); this is our choice. MOVEM to registers that has loaded A7 in supervisor
+mode goes on with the loaded SSP. A continued instruction that was traced (T set at its start) takes the trace exception
+after the RTE. If a frame's instruction is itself an RTE whose frame is a format $8 frame, at most 8 of them run one in
+the other; then the format error.
 
 What is not a logged bus cycle happens again when the instruction runs again: the CPU space cycle of BKPT (its
 callback is called again) and the reset of RESET (`Bus::resetDevices()`). After a fault while an interrupt is
