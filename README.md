@@ -275,6 +275,8 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   version differs or a value is out of range (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7).
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
 - How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler.
+- A `Cpu` cannot be copied or moved. To snapshot a CPU, or to start a second one from the same point, save the state
+  and load it into the same or another `Cpu`.
 
 ### Threads
 

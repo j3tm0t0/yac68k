@@ -21,7 +21,8 @@ add_library(yac68k::yac68k ALIAS yac68k)
 target_include_directories(yac68k PUBLIC $<BUILD_INTERFACE:${YAC68K_INCLUDE_DIRS}>)
 target_compile_features(yac68k PUBLIC cxx_std_11)
 # Header that declares jmp_buf, setjmp and longjmp, for targets without a libc (docs/platforms.md). PUBLIC, because
-# jmp_buf is a member of m68k::Cpu and every file that includes yac68k/m68k.h must see the same definition.
+# jmp_buf is a member of the CPU state (m68k::detail::CpuCore) and every file that includes yac68k/m68k.h must see
+# the same definition.
 set(YAC68K_SETJMP_HEADER "" CACHE STRING "Header for setjmp/longjmp, e.g. <my_setjmp.h> (empty: <setjmp.h>)")
 if(YAC68K_SETJMP_HEADER)
   target_compile_definitions(yac68k PUBLIC "YAC68K_SETJMP_HEADER=${YAC68K_SETJMP_HEADER}")

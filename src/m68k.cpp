@@ -18,11 +18,8 @@ template class Core<0>;
 #endif
 
 namespace {
-// The core was constructed in storage_ by placement new and is reached through the storage (std::launder would be the
-// C++17 form; the core has no const or reference members, and <new> is not available without a C++ library)
-Core<0>* core68000(unsigned char* storage) {
-    return static_cast<Core<0>*>(reinterpret_cast<detail::CpuCore*>(storage));
-}
+// The core that the constructor made in storage_ (YAC68K_LAUNDER: include/yac68k/m68k.h)
+Core<0>* core68000(unsigned char* storage) { return YAC68K_LAUNDER(reinterpret_cast<Core<0>*>(storage)); }
 } // namespace
 
 Cpu::Cpu(Bus* bus) {

@@ -19,7 +19,8 @@
 // YAC68K_LONGJMP(buf, value) before including this header. With YAC68K_SETJMP_HEADER, setjmp/longjmp from that
 // header are used. Otherwise _setjmp/_longjmp on Unix systems (POSIX setjmp may save the signal mask with a
 // system call), and setjmp/longjmp elsewhere.
-// jmp_buf is a member of Cpu, so the library and every file that includes this header must see the same definitions.
+// jmp_buf is a member of the CPU state (detail::CpuCore, which sets the size of Cpu), so the library and every file
+// that includes this header must see the same definitions.
 #if defined(YAC68K_SETJMP) && defined(YAC68K_LONGJMP)
 #elif defined(YAC68K_SETJMP) || defined(YAC68K_LONGJMP)
 #error "define both YAC68K_SETJMP and YAC68K_LONGJMP"
@@ -199,6 +200,21 @@ public:
 
 } // namespace detail
 
+// std::launder without <new> (not available without a C++ library): Cpu reaches the core that it constructed in its
+// storage through a pointer to the storage
+#if defined(__has_builtin)
+#if __has_builtin(__builtin_launder)
+#define YAC68K_LAUNDER(p) __builtin_launder(p)
+#endif
+#elif (defined(__GNUC__) && __GNUC__ >= 7) || (defined(_MSC_VER) && _MSC_VER >= 1914)
+#define YAC68K_LAUNDER(p) __builtin_launder(p)
+#endif
+#ifndef YAC68K_LAUNDER
+#define YAC68K_LAUNDER(p) (p)
+#endif
+
+// A Cpu cannot be copied or moved. To snapshot or duplicate a CPU, use saveState() into a CpuState and loadState()
+// from it, into the same Cpu or another one.
 class Cpu {
 public:
     // Save and restore the state. loadState() returns false and changes nothing if the version or a value is out
@@ -206,6 +222,8 @@ public:
     void saveState(CpuState& s) const { core()->saveState(s); }
     bool loadState(const CpuState& s) { return core()->loadState(s); }
     explicit Cpu(Bus* bus);
+    Cpu(const Cpu&) = delete;
+    Cpu& operator=(const Cpu&) = delete;
 
     // Power-on / reset: read SSP and PC from vectors 0 and 1
     void reset();
@@ -254,8 +272,8 @@ private:
     // The core (Core<MODEL>, src/m68k_core.h), constructed here with placement new. It is reached at a fixed offset
     // from this, without a pointer to load, which matters when step() is called per instruction.
     alignas(detail::CpuCore) unsigned char storage_[sizeof(detail::CpuCore)];
-    detail::CpuCore* core() { return reinterpret_cast<detail::CpuCore*>(storage_); }
-    const detail::CpuCore* core() const { return reinterpret_cast<const detail::CpuCore*>(storage_); }
+    detail::CpuCore* core() { return YAC68K_LAUNDER(reinterpret_cast<detail::CpuCore*>(storage_)); }
+    const detail::CpuCore* core() const { return YAC68K_LAUNDER(reinterpret_cast<const detail::CpuCore*>(storage_)); }
 };
 
 } // namespace m68k
