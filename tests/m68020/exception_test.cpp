@@ -430,6 +430,47 @@ void testTrace() {
         check(name, "PC", state().r.pc, handler(TRACE));
         checkStacks(name, USP, sp, MSP);
     }
+    // The same for CHK, a trap with a format $2 frame. CHK is an instruction trap (UM 6.1.4), which T0 traces too
+    for (uint16_t sr : {(uint16_t)0x8000, (uint16_t)0x4000}) {
+        const char* name = sr == 0x8000 ? "T1: CHK taken" : "T0: CHK taken";
+        const uint16_t chk[] = {0x4580}; // CHK.W D0,D2 with D2 < 0
+        load(sr, chk, 1);
+        cpu.step();
+        if (state().r.pc == handler(CHK)) cpu.step();
+        check(name, "CHK frame: stacked SR without the CCR", mem.r16(ISP - 12) & 0xff00, sr);
+        mem.w16(ISP - 12, sr);
+        checkFrame(name, ISP - 12, 2, CHK, sr, CODE + 2, CODE);
+        const uint32_t sp = ISP - 12 - 12;
+        check(name, "trace frame: stacked SR without the CCR", mem.r16(sp) & 0xff00, 0x2000);
+        check(name, "trace frame: stacked PC", mem.r32(sp + 2), handler(CHK));
+        check(name, "trace frame: format / vector offset", mem.r16(sp + 6), 0x2000 | TRACE * 4);
+        check(name, "PC", state().r.pc, handler(TRACE));
+        checkStacks(name, USP, sp, MSP);
+    }
+    // A traced RTE that takes a format error: the format error is part of the instruction (group 2, UM 6-19), and an
+    // exception forced by an instruction is processed before its trace (UM 6-9)
+    {
+        const char* name = "T1: RTE with a format error";
+        const uint16_t rte[] = {RTE};
+        load(0xa700, rte, 1);
+        const uint32_t top = ISP - 16;
+        mem.w16(top, 0x0000);
+        mem.w32(top + 2, CODE + 0x100);
+        mem.w16(top + 6, 0x3024); // format $3
+        m68k::Registers r;
+        cpu.getRegisters(r);
+        r.ssp = top;
+        cpu.setRegisters(r);
+        cpu.step();
+        if (state().r.pc == handler(FORMAT_ERROR)) cpu.step();
+        checkFrame(name, top - 8, 0, FORMAT_ERROR, 0xa700, CODE);
+        const uint32_t sp = top - 8 - 12;
+        check(name, "trace frame: stacked SR", mem.r16(sp), 0x2700);
+        check(name, "trace frame: stacked PC", mem.r32(sp + 2), handler(FORMAT_ERROR));
+        check(name, "trace frame: format / vector offset", mem.r16(sp + 6), 0x2000 | TRACE * 4);
+        check(name, "PC", state().r.pc, handler(TRACE));
+        checkStacks(name, USP, sp, MSP);
+    }
 
     // A traced instruction that lowers the mask below a pending interrupt: the trace first, then the interrupt, whose
     // handler runs first (UM 6-9, 6-20)
