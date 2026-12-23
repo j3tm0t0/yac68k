@@ -63,7 +63,11 @@ def main():
         opcodes[combination(int(op, 16), ea == "ea", name)].append(int(op, 16))
         if ea == "-":
             names.add(name)
-    gone = (ONE_KIND | TWO_MODES | SHIFTS | {BRANCH}) - names
+    lists = [*ONE_KIND, *TWO_MODES, *SHIFTS, BRANCH]
+    twice = {name for name in lists if lists.count(name) > 1}
+    if twice:
+        sys.exit(f"in more than one of the lists in {__file__}: {sorted(twice)}")
+    gone = set(lists) - names
     if gone:
         sys.exit(f"no longer forms without an effective address, correct the lists in {__file__}: {sorted(gone)}")
 

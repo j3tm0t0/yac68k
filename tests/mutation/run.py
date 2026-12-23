@@ -69,8 +69,10 @@ def sources():
     return sorted(p for d in ("src", "include") for p in (ROOT / d).rglob("*") if p.suffix in SUFFIXES)
 
 
-# Comments, strings and characters, words and numbers; any other character is a token by itself
-TOKEN = re.compile(r'''(//[^\n]*|/\*.*?\*/)|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\w+|\S''', re.DOTALL)
+# Comments, strings and characters, words and numbers, operators (longest first); any other character is a token
+TOKEN = re.compile(r'''(//[^\n]*|/\*.*?\*/)|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\w+
+                   |<<=|>>=|\.\.\.|->\*|::|->|\.\*|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[-+*/%&|^]=|\#\#|\S''',
+                   re.DOTALL | re.VERBOSE)
 
 
 def tokens(text):
@@ -155,8 +157,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", metavar="TEXT", help="only the mutations with TEXT in the name")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
-    parser.add_argument("--cxx", default=os.environ.get("CXX", "c++"))
+    parser.add_argument("--cxx", default=os.environ.get("CXX") or "c++")
     args = parser.parse_args()
+
+    if not shutil.which(args.cxx):
+        sys.exit(f"there is no compiler \"{args.cxx}\"")
 
     mutations = read_mutations(pathlib.Path(__file__).with_name("mutations.txt"))
     texts = {p: p.read_text(encoding="utf-8") for p in sources()}
