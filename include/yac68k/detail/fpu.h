@@ -47,8 +47,10 @@ struct Context {
     // after an overflow and $3FFF + $6000 after an underflow, in 15 bits; the exponent is 0 if the unbiased one is above
     // $A000 or below -$9FFE. For memory it is rounded to the precision of the destination, with the normal bias.
     Extended exceptional;
+    bool roundOverflow;    // set if rounding carried into the next exponent; only for the execution time
 
-    Context(Rounding r, Precision p, uint8_t e) : rounding(r), precision(p), exc(e), exceptional() {}
+    Context(Rounding r, Precision p, uint8_t e)
+        : rounding(r), precision(p), exc(e), exceptional(), roundOverflow(false) {}
 };
 
 enum Transfer : uint8_t {
@@ -119,6 +121,11 @@ public:
     // it. For kOperandOut execute() returns the exception at once, and data has to be stored all the same.
     int execute(const Command& c, uint32_t address, uint32_t dn, uint32_t data[3]);
 
+    // How long the FPU itself is busy with the last command given to execute(), in clocks of the MC68881: conversion,
+    // calculation and rounding, without any transfer (UM 8.5.2). 0 if execute() reported an exception of an earlier
+    // command or did no arithmetic. Not part of the saved state: read it right after execute().
+    uint32_t clocks() const { return clocks_; }
+
     // FBcc, FScc, FDBcc, FTRAPcc, FNOP: whether the condition is true (predicate: bits 5-0 of the word). Returns the
     // vector of an exception to take instead, or 0.
     int condition(uint16_t predicate, uint32_t address, bool& result);
@@ -160,13 +167,14 @@ private:
     uint32_t fpcr_, fpsr_, fpiar_;
     Extended exceptional_;
     bool pending_, used_;
+    uint32_t clocks_;
 
     void moveControl(const Command& c, uint32_t* data);
     int raise(uint8_t exc);
     int enabledException() const;
     void keepExceptional(const Context& c, Extended source);
     Extended load(Context& c, int format, const uint32_t data[3]) const;
-    void operate(Context& c, int operation, int n, Extended src);
+    void operate(Context& c, int operation, int n, Extended src, int format, const uint32_t data[3]);
     void store(Context& c, uint16_t word, uint32_t dn, uint32_t data[3]) const;
 };
 

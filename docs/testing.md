@@ -67,6 +67,8 @@ cd build && ctest
 - `fpu_test`: the registers and command words of the same FPU (`src/fpu.cpp`): all 65,536 command words against a table
   written from the manual, control registers, FMOVEM, reset and saved state, every operation
   against a direct call of the arithmetic, exceptions, conditions, and a checksum over a generated sequence of commands.
+- `fpu_clocks_test`: the execution times (`src/fpu_clocks.cpp`) against the detailed tables of the manual, for all formats
+  and types of operands, and against its table of typical times.
 - `mc68881_test`: the MC68881 as a peripheral (`src/mc68881.cpp`): the first responses to all 65,536 command words
   against a table written from the manual, 100,000 generated instructions through a driver against the FPU used directly,
   every access in every phase of the dialogs, exceptions, saved state in the middle of dialogs, the frames of FSAVE and

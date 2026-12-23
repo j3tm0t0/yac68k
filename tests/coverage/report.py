@@ -18,7 +18,8 @@ import sys
 
 INSTRUCTIONS = 45815  # opcodes in the list of opcode_test, which checks the same number
 # Declarations only, or data outside of functions, so llvm-cov does not list them
-NO_CODE = {"include/yac68k/fpu_state.h", "src/fpu_arith.h", "src/fpu_internal.h", "src/fpu_tables.inc"}
+NO_CODE = {"include/yac68k/fpu_state.h", "src/fpu_arith.h", "src/fpu_clocks.h", "src/fpu_internal.h",
+           "src/fpu_tables.inc"}
 SETS = {"unit": ["unit"], "unit+sst": ["unit", "sst"]}
 LINE = re.compile(r"^ *(\d+)\| *([0-9.]+[kMGTPEZY]?)?\|(.*)$")
 BRANCH = re.compile(r"^ *((?:\| *)*)Branch \((\d+):(\d+)\): \[(.*)\]$")
