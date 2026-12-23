@@ -324,10 +324,11 @@ void testBusError() {
     mem.w16(CODE, 0x3238); // MOVE.W $3000.W,D1
     mem.w16(CODE + 2, 0x3000);
     CHECK_EQ(cpu.setModel(m68k::Model::M68010), true);
-    cpu.setRegisters(startRegs(mem, 0x2700, vbr));
+    setControl(cpu, vbr);
+    cpu.setRegisters(startRegs(mem, 0x2700));
     CHECK_EQ(cpu.step() > 0, true);
     CHECK_EQ(regs(cpu).pc, Mem::handler(2));
-    cpu.setRegisters(startRegs(mem, 0x2700, vbr));
+    cpu.setRegisters(startRegs(mem, 0x2700));
     CHECK_EQ(cpu.run(1) > 0, true);
     CHECK_EQ(regs(cpu).pc, Mem::handler(2));
 }
