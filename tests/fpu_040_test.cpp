@@ -1317,6 +1317,7 @@ void testSequence() {
         } else if (system == 8) { // a frame from elsewhere
             uint32_t frame[Fpu040::kLongestFrame];
             randomFrame(g, frame);
+            if (g.below(8) == 0) frame[0] &= 0x00ffffff; // NULL
             fpu.restoreFrame(frame);
             model040::restore(s, frame);
         }
