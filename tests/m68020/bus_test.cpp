@@ -477,6 +477,13 @@ void testOperandAcrossPorts() {
             snprintf(name, sizeof name, "long %s at %lx across two ports", write ? "write" : "read",
                      (unsigned long)c.addr);
             compareCalls(name, got, ngot, want, nwant);
+            m68k::Registers r;
+            cpu.getRegisters(r);
+            if (write)
+                CHECK(bus.get(c.addr, 4) == D1, "%s: memory %lx", name, (unsigned long)bus.get(c.addr, 4));
+            else
+                CHECK(r.d[1] == bus.get(c.addr, 4), "%s: d1 %lx, memory %lx", name, (unsigned long)r.d[1],
+                      (unsigned long)bus.get(c.addr, 4));
         }
     }
 }
@@ -589,19 +596,21 @@ void testOddInstruction() {
     bool vector = false;
     for (int i = 0; i < bus.n; i++) {
         const Call& c = bus.log[i];
-        CHECK(c.addr != 0x1041, "JMP to an odd address: a bus cycle at the odd address");
+        CHECK(c.addr != 0x1041 && c.addr != 0x1040, "JMP to an odd address: a bus cycle at %lx", (unsigned long)c.addr);
         if (c.kind == 'r' && c.size == 4 && c.addr == 12 && c.fc == m68k::FC_SUPER_DATA) vector = true;
     }
     CHECK(vector, "JMP to an odd address: vector 3 was not read as a long from $C");
 }
 
-// Instruction fetches: one word, split by the port width of the code (UM 5.2.1). Only checked loosely (see the top):
-// with code on an 8-bit port, every program read is read8; on a 16-bit port, read16 at even addresses.
+// Instruction fetches: one word, split by the port width of the code (UM 5.2.1), with FC 6. Only checked loosely (see
+// the top): which words are fetched, and in which order, is not compared. Each fetch is portWidth() and read16 at an
+// even address (16- and 32-bit ports; until the long prefetch of M10.9 on the 32-bit port), or portWidth() and read8
+// twice, at an even address and the next one (8-bit port).
 void testFetchPorts() {
     static TestBus bus;
     m68k::Cpu cpu(&bus);
     if (!setModel(cpu, m68k::Model::M68020)) return;
-    const int widths[] = {8, 16};
+    const int widths[] = {8, 16, 32};
     for (int width : widths) {
         bus.clear();
         bus.port[0] = width;
@@ -614,12 +623,35 @@ void testFetchPorts() {
         cpu.getRegisters(r);
         CHECK(r.d[1] == 7 && r.pc == CODE + 6, "code on a %d-bit port: d1 %lx pc %lx", width, (unsigned long)r.d[1],
               (unsigned long)r.pc);
-        for (int i = 0; i < bus.n; i++) {
-            const Call& c = bus.log[i];
-            if (c.kind != 'r' || c.fc != m68k::FC_SUPER_PROG || c.addr < CODE || c.addr >= CODE_END) continue;
-            CHECK(width == 8 ? c.size == 1 : (c.size == 2 && !(c.addr & 1)), "code on a %d-bit port: read%d(%lx)",
-                  width, c.size * 8, (unsigned long)c.addr);
+        Call fetch[512];
+        int n = 0, fetches = 0;
+        for (int i = 0; i < bus.n; i++)
+            if (bus.log[i].addr >= CODE && bus.log[i].addr < CODE_END) fetch[n++] = bus.log[i];
+        char buf[64];
+        for (int i = 0; i < n;) {
+            const Call& c = fetch[i];
+            const uint32_t a = c.addr;
+            bool ok = c.kind == 'P' && !(a & 1);
+            int len = width == 8 ? 4 : 2;
+            if (ok && i + len <= n) {
+                const Call* f = fetch + i;
+                for (int k = 0; k < len; k++) ok = ok && f[k].fc == m68k::FC_SUPER_PROG;
+                if (width == 8)
+                    ok = ok && f[1].kind == 'r' && f[1].size == 1 && f[1].addr == a && f[2].kind == 'P' &&
+                         f[2].addr == a + 1 && f[3].kind == 'r' && f[3].size == 1 && f[3].addr == a + 1;
+                else
+                    ok = ok && f[1].kind == 'r' && f[1].size == 2 && f[1].addr == a;
+            } else {
+                ok = false;
+            }
+            if (!ok) {
+                CHECK(false, "code on a %d-bit port: not a word fetch at %s", width, callText(c, buf));
+                break;
+            }
+            fetches++;
+            i += len;
         }
+        CHECK(fetches >= 3, "code on a %d-bit port: %d word fetches", width, fetches);
     }
 }
 
@@ -674,6 +706,8 @@ void testFastPages() {
     };
     // Page 1 ($10000-$1FFFF) is fast. Page 0 and page 2 are on the Bus with a 32- and a 16-bit port.
     const Case cases[] = {
+        {"aligned long read in a fast page", kMoveRead[2], 0x10100, ""},
+        {"aligned long write in a fast page", kMoveWrite[2], 0x10100, ""},
         {"long read at 4n+1 in a fast page", kMoveRead[2], 0x10101, ""},
         {"long write at 4n+1 in a fast page", kMoveWrite[2], 0x10101, ""},
         {"long read at 4n+3 in a fast page", kMoveRead[2], 0x10103, ""},
@@ -718,10 +752,11 @@ void testFastPages() {
             CHECK(bus.get(c.a0, 4) == D1, "%s: memory %lx", c.name, (unsigned long)bus.get(c.a0, 4));
         else
             CHECK((r.d[1] & sizeMask(size)) == bus.get(c.a0, size), "%s: d1 %lx", c.name, (unsigned long)r.d[1]);
-        // A fast page is a 32-bit port: the bus cycles are those of a 32-bit port, at 4 clocks each. The Bus-only run
-        // has the same number of bus cycles where the Bus's ports are 32 bits wide.
-        if (c.a0 >> 16 == 1 && ((c.a0 + (uint32_t)size - 1) >> 16) == 1)
-            CHECK(cycles == busOnly, "%s: %d cycles, %d on a 32-bit port of the Bus", c.name, cycles, busOnly);
+        // A fast page is a 32-bit port: the bus cycles are those of a 32-bit port, at 4 clocks each. In the Bus-only
+        // run, page 1 is on a 32-bit port too, so the number of bus cycles and the clocks are the same, also for the
+        // operands that cross into or out of the fast page.
+        CHECK(cycles == busOnly, "%s: %d cycles, %d with page 1 on a 32-bit port of the Bus", c.name, cycles,
+              busOnly);
     }
 }
 
@@ -753,7 +788,7 @@ void testDefaults() {
         Setup su;
         su.a0 = c.a0;
         su.d1 = D1;
-        runOne(cpu, bus, su);
+        const int cycles = runOne(cpu, bus, su);
         const bool write = c.op == kMoveWrite[2];
         const uint32_t base = c.a0 & ~3u;
         Call got[512], want[64];
@@ -761,6 +796,22 @@ void testDefaults() {
         const int nwant = expand(c.calls, write ? 'w' : 'r', base, m68k::FC_SUPER_DATA, D1 & sizeMask(c.size), c.size,
                                  (int)(c.a0 - base), want);
         compareCalls(c.name, got, ngot, want, nwant);
+        // The default port width is 32 bits: the same access on a Bus that answers 32 takes the same cycles
+        {
+            m68k::Bus& plain = bus;
+            CHECK(plain.portWidth(c.a0, m68k::FC_SUPER_DATA) == 32, "default portWidth() %d",
+                  plain.portWidth(c.a0, m68k::FC_SUPER_DATA));
+            static TestBus bus32;
+            m68k::Cpu cpu32(&bus32);
+            if (setModel(cpu32, m68k::Model::M68020)) {
+                bus32.clear();
+                bus32.port[1] = 32;
+                setVectors(bus32);
+                putCode(bus32, CODE, &c.op, 1);
+                CHECK(runOne(cpu32, bus32, su) == cycles, "%s: %d cycles, %d on a Bus with a 32-bit port", c.name,
+                      cycles, runOne(cpu32, bus32, su));
+            }
+        }
         if (!write) {
             m68k::Registers r;
             cpu.getRegisters(r);
@@ -854,34 +905,47 @@ void testAddressWidth() {
         {m68k::Model::M68020, 0xfffffffe, 0, ""},
     };
     for (const auto& c : cases) {
-        m68k::Cpu cpu(&bus);
-        if (!setModel(cpu, c.model)) continue;
-        bus.clear();
-        setVectors(bus);
-        const uint16_t code[] = {kMoveRead[2]};
-        putCode(bus, CODE, code, 1);
-        Setup su;
-        su.a0 = c.a0;
-        runOne(cpu, bus, su);
-        Call got[512], want[64];
-        int ngot = 0;
-        for (int i = 0; i < bus.n; i++)
-            if (bus.log[i].addr < CODE || bus.log[i].addr >= CODE_END) got[ngot++] = bus.log[i];
-        int nwant;
-        if (c.calls[0]) {
-            nwant = expand(c.calls, 'r', c.base, m68k::FC_SUPER_DATA, 0, 4, 0, want);
-        } else {
-            const uint32_t hi = c.model == m68k::Model::M68EC020 ? 0xfffffe : 0xfffffffe;
-            nwant = 0;
-            want[nwant++] = Call{'P', 0, hi, 5, 0};
-            want[nwant++] = Call{'r', 2, hi, 5, 0};
-            want[nwant++] = Call{'P', 0, 0, 5, 0};
-            want[nwant++] = Call{'r', 2, 0, 5, 0};
+        for (int write = 0; write < 2; write++) {
+            m68k::Cpu cpu(&bus);
+            if (!setModel(cpu, c.model)) continue;
+            bus.clear();
+            setVectors(bus);
+            const uint16_t code[] = {write ? kMoveWrite[2] : kMoveRead[2]};
+            putCode(bus, CODE, code, 1);
+            Setup su;
+            su.a0 = c.a0;
+            su.d1 = D1;
+            runOne(cpu, bus, su);
+            Call got[512], want[64];
+            int ngot = 0;
+            for (int i = 0; i < bus.n; i++)
+                if (bus.log[i].addr < CODE || bus.log[i].addr >= CODE_END) got[ngot++] = bus.log[i];
+            const char kind = write ? 'w' : 'r';
+            int nwant;
+            uint32_t value; // the long as the bus holds it
+            if (c.calls[0]) {
+                nwant = expand(c.calls, kind, c.base, m68k::FC_SUPER_DATA, D1, 4, 0, want);
+                value = bus.get(c.base, 4);
+            } else {
+                const uint32_t hi = c.model == m68k::Model::M68EC020 ? 0xfffffe : 0xfffffffe;
+                nwant = 0;
+                want[nwant++] = Call{'P', 0, hi, 5, 0};
+                want[nwant++] = Call{kind, 2, hi, 5, write ? D1 >> 16 : 0};
+                want[nwant++] = Call{'P', 0, 0, 5, 0};
+                want[nwant++] = Call{kind, 2, 0, 5, write ? D1 & 0xffff : 0};
+                value = bus.get(hi, 2) << 16 | bus.get(0, 2);
+            }
+            char name[64];
+            snprintf(name, sizeof name, "%s, %s at A0 %lx", c.model == m68k::Model::M68EC020 ? "68EC020" : "68020",
+                     write ? "write" : "read", (unsigned long)c.a0);
+            compareCalls(name, got, ngot, want, nwant);
+            m68k::Registers r;
+            cpu.getRegisters(r);
+            if (write)
+                CHECK(value == D1, "%s: memory %lx", name, (unsigned long)value);
+            else
+                CHECK(r.d[1] == value, "%s: d1 %lx, want %lx", name, (unsigned long)r.d[1], (unsigned long)value);
         }
-        char name[64];
-        snprintf(name, sizeof name, "%s, A0 %lx", c.model == m68k::Model::M68EC020 ? "68EC020" : "68020",
-                 (unsigned long)c.a0);
-        compareCalls(name, got, ngot, want, nwant);
     }
 }
 
