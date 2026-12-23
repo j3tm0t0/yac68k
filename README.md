@@ -316,13 +316,16 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   - Each frame is written as long words in ascending address order. The manual gives no order (UM 6-1, 6-26): this is
     a choice.
   - RTE takes formats $0, $1 and $2. After a $1 frame it loads the SR and starts again with the frame on the stack
-    that is then active, at most 8 throwaway frames in a row (a choice, so that a forged chain ends); a ninth, and
+    that is then active (the USP, with user function codes, if that SR has S = 0: UM 6-20 allows the next frame on
+    any of the three stacks), at most 8 throwaway frames in a row (a choice, so that a forged chain ends); a ninth, and
     every other format, is the format error exception, whose frame goes below the faulty one. As TRAP, a traced RTE
     that takes the format error is followed by the trace exception (UM Table 6-4 puts both in group 2).
   - Trace (UM 6.1.7): T1 T0 = 10 traces every instruction, 01 only a change of flow: a branch taken, a jump, a return,
     TRAP and a trap that is taken, and MOVE to SR, ANDI / ORI / EORI to SR, STOP and RTE. Instructions that write only
-    the CCR are not a change of flow, and the reserved 11 traces every instruction, as 10 does (both choices). A
-    trap's frame is stacked before the trace frame, so the trace handler runs first (UM 6-20).
+    the CCR are not a change of flow, and the reserved 11 traces every instruction, as 10 does (both choices). STOP
+    under 01 is traced like every SR write, so it does not stop (UM 6-10 says this for 10 only). A trap's frame is
+    stacked before the trace frame, so the trace handler runs first and returns to the trap handler (UM 6-20; UM 6-6
+    says instead that the trace comes after the RTE of the trap handler).
 - Not yet: the bit field instructions, CAS and CAS2, CALLM and RTM, the coprocessor interface, the long-word instruction
   prefetch (instructions are still fetched a word at a time), the bus and address error frames $A and $B (bus and
   address errors still stack the 68000's frame), the instruction cache, and the 68020 timing (the new instructions
