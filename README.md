@@ -527,6 +527,9 @@ Mc68881();                          // an MC68881
 explicit Mc68881(m68k::FpuModel model); // or FpuModel::MC68882
 uint16_t read16(uint32_t address);  // address bits 4-1 select the register
 void write16(uint32_t address, uint16_t value);
+// The same registers in the CPU space of a 68020; false if the address is not that of coprocessor `id`
+bool cpuSpaceRead(uint32_t address, int size, uint32_t& value, int id = 1);
+bool cpuSpaceWrite(uint32_t address, int size, uint32_t value, int id = 1);
 void reset();
 void saveState(m68k::Mc68881State& s) const;
 bool loadState(const m68k::Mc68881State& s); // false: nothing changed
@@ -540,6 +543,10 @@ transcendental functions are more accurate than the chip, so they are not equal 
 ([details](docs/fpu.md#transcendental-functions)). Every instruction is complete at once, unless you call
 `setTiming(true)`. Then arithmetic and FMOVE take the clocks of the manual, and you have to call `addCycles()` with
 the time that passes ([details](docs/fpu.md#timing)).
+
+`cpuSpaceRead()` and `cpuSpaceWrite()` are for the functions of the same name in `Bus`
+([details](docs/fpu.md#on-the-bus-of-a-68020)). They are preparation for the 68020, whose coprocessor instructions are
+not in the library yet.
 
 The rules for saved states are those of `CpuState`: write the fields one by one, with `version`, and check
 `Mc68881State::VERSION` with a `static_assert` ([docs/compatibility.md](docs/compatibility.md#saved-states)).

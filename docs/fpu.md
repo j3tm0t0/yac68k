@@ -223,6 +223,31 @@ With the bus times of an MC68020 this gives the totals of Table 8-3 for typical 
 example in Table 8-5. That table has 593 clocks for the MC68881, but its column adds up to 626 (590 + 36, not
 557 + 36).
 
+## On the bus of a 68020
+
+A 68020 does the dialog by itself, with accesses in CPU space (function code 7). `cpuSpaceRead()` and `cpuSpaceWrite()`
+are the MC68881 on its 32-bit bus. A `Bus` forwards to them:
+
+```cpp
+bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override { return fpu.cpuSpaceRead(a, size, v); }
+bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override { return fpu.cpuSpaceWrite(a, size, v); }
+```
+
+This is preparation: the library has no 68020 yet. On a 68010 use `read16()` and `write16()`, because it has a 16-bit
+bus and splits a long word into two accesses.
+
+- They answer addresses with CPU space type 2 (A19-A16) and the ID of the coprocessor (A15-A13), 1 unless the last
+  argument says otherwise. For others they return false, which the CPU takes as a bus error: no coprocessor. A read that
+  returns false leaves the value as it was. A31-A20 and A12-A5 are ignored; they are 0 for coprocessor instructions.
+- $00 to $0F is a 16-bit port, $10 to $1F a 32-bit port (UM Table 9-3). One bus cycle of any size at the operand
+  register transfers one long word of the operand. If only 1 or 2 bytes are left, they are in the upper part of the
+  register.
+- The chip always takes the whole register. If a write has fewer bytes, the others are what the 68020 puts on its bus
+  then (MC68020 User's Manual, Table 5-5): a byte is on all of it, an aligned word on both halves.
+- An access that goes over the end of a register is several bus cycles, each with its own effect. If it leaves the
+  addresses of the coprocessor, the result is false, but the cycles before that have taken effect.
+- With `setTiming(true)`, call `addCycles()` with the time that has passed before each access, as on a 16-bit bus.
+
 ## Transcendental functions
 
 They are more accurate than the chip, not bit-exact. The manual promises an error of at most 4096 units in the last

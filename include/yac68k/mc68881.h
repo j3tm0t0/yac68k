@@ -1,8 +1,9 @@
-// yac68k: the MC68881 as a peripheral on a 16-bit bus (library yac68k::mc68881)
+// yac68k: the MC68881, as a peripheral on a 16-bit bus or as the coprocessor of a 68020 (library yac68k::mc68881)
 //
-// For a CPU without a coprocessor interface, such as the 68000 or 68010. Software does the dialog that a 68020 does by
-// itself: it writes the command word to a register, reads the response register, does what the response asks for, and
-// so on. Mc68881 has these registers (CIR, coprocessor interface registers) and the dialog; Fpu does the instructions.
+// As a peripheral it is for a CPU without a coprocessor interface, such as the 68000 or 68010. Software does the dialog
+// that a 68020 does by itself: it writes the command word to a register, reads the response register, does what the
+// response asks for, and so on. Mc68881 has these registers (CIR, coprocessor interface registers) and the dialog; Fpu
+// does the instructions.
 // Written from the MC68881/MC68882 User's Manual (UM), sections 6.4, 7 and 11.2.
 //
 // By default every instruction is complete at once. setTiming() gives arithmetic instructions their execution times.
@@ -84,6 +85,17 @@ public:
     uint16_t read16(uint32_t address);
     void write16(uint32_t address, uint16_t value);
 
+    // The chip on the 32-bit bus of a 68020, for a CPU that does the dialog by itself: Bus::cpuSpaceRead() and
+    // Bus::cpuSpaceWrite() can forward to these. size is 1 to 4, with the value in the low bits. They return false and
+    // do nothing for another size, or if A19-A13 of the address do not select the coprocessor with this ID (CPU space
+    // type 2; the MC68020 User's Manual, 7.1.4.2). A read that returns false leaves `value` as it was.
+    // $10 to $1F is a 32-bit port here (UM Table 9-3): one bus cycle of any size at the operand register transfers one
+    // long word of the operand, or its last bytes, which are in the upper part. An access that the 68020 makes in
+    // several bus cycles acts on the registers in ascending order. If it leaves the addresses of the coprocessor, it
+    // returns false there; what came before has taken effect, as with a bus error on the chip.
+    bool cpuSpaceRead(uint32_t address, int size, uint32_t& value, int id = 1);
+    bool cpuSpaceWrite(uint32_t address, int size, uint32_t value, int id = 1);
+
     void saveState(Mc68881State& s) const;
     // Returns false and changes nothing if the version or a value is not valid
     YAC68K_NODISCARD bool loadState(const Mc68881State& s);
@@ -133,6 +145,9 @@ private:
     uint16_t readSelect();
     uint16_t readOperand(bool lower);
     void writeOperand(bool lower, uint16_t value);
+    bool usesLowerHalf() const;
+    uint32_t read32(uint32_t address);
+    void write32(uint32_t address, uint32_t value);
     void start(Phase phase, uint16_t word);
     int execute(const fpu::Command& c);
     void convert();
