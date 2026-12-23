@@ -51,3 +51,16 @@ jobs:
           timeout 60 make -C tests/baremetal run COMPILER=${{ matrix.compiler }} CXXSTD=-std=${{ matrix.std }} 2>&1 | tee baremetal.log
           grep -qx PASS baremetal.log
           test "$(grep -cx Hi baremetal.log)" = 2
+
+  # Single required check for branch protection: fails unless every job above succeeded.
+  baremetal-ok:
+    needs: [arm-cortex-m3]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: All jobs succeeded
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+        run: |
+          echo 'results: ${{ join(needs.*.result, ', ') }}'
+          exit 1
+      - run: echo 'results: ${{ join(needs.*.result, ', ') }}'
