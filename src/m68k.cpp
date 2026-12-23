@@ -1,4 +1,4 @@
-// MC68000 CPU コア: レジスタ、バスアクセス、例外、実効アドレス、実行ループ
+// MC68000 CPU core: registers, bus access, exceptions, effective addresses, execution loop
 #include "yac68k/m68k.h"
 
 #include "yac68k/m68k_internal.h"
@@ -82,8 +82,9 @@ void Cpu::getRegisters(Registers& r) const {
         r.ssp = inactiveSp_;
     }
     r.sr = getSR();
-    // STOP で停止中は pc_ が次の命令を指し、IRD / IRC は STOP とその即値のまま。PC は STOP の番地を返し、
-    // PC とプリフェッチの 2 語を合わせる (setRegisters() に戻すと STOP をもう一度実行する)
+    // While stopped by STOP, pc_ points at the next instruction and IRD / IRC still hold STOP and its immediate.
+    // Return the address of the STOP as PC, so that PC and the two prefetch words agree (setRegisters() with them runs
+    // STOP again)
     r.pc = stopped_ ? pc_ - 4 : pc_;
     r.prefetch[0] = ird_;
     r.prefetch[1] = irc_;
@@ -112,10 +113,10 @@ void Cpu::setRegisters(const Registers& r) {
     faultNotInstr_ = false;
 }
 
-// ---------------------------------------------------------------- バスアクセス
+// ---------------------------------------------------------------- bus access
 
-// 表 (setFastPage) にあるページは Bus を呼ばずにホストのメモリを直接読み書きする。
-// fc の bit2 がスーパーバイザ (5, 6) かユーザ (1, 2) かを表す
+// Pages in the table (setFastPage) are read and written directly in host memory, without calling the Bus.
+// Bit 2 of fc tells supervisor (5, 6) from user (1, 2)
 YAC68K_HOT uint16_t Cpu::readWordRaw(uint32_t addr, int fc) {
     cycles_ += 4;
     addr &= 0xffffff;
@@ -170,7 +171,7 @@ void Cpu::clearFastPages() {
     }
 }
 
-// prog=true は PC 相対のオペランド読み出し (プログラム空間の FC を出す)
+// prog = true: a PC-relative operand read (with the program space FC)
 template <int S> YAC68K_HOT uint32_t Cpu::read(uint32_t addr, bool prog) {
     int fc = prog ? fcProg() : fcData();
     if (S == 1) return readByteRaw(addr, fc);
@@ -195,7 +196,7 @@ template <int S> YAC68K_HOT void Cpu::write(uint32_t addr, uint32_t v) {
 }
 
 template <int S> void Cpu::writeLongLowFirst(uint32_t addr, uint32_t v) {
-    if (addr & 1) addressError(addr + 2, true, false); // 先に書く下位語のアドレスで報告する
+    if (addr & 1) addressError(addr + 2, true, false); // reported at the address of the low word, written first
     writeWordRaw(addr + 2, (uint16_t)v, fcData());
     writeWordRaw(addr, (uint16_t)(v >> 16), fcData());
 }
@@ -216,7 +217,7 @@ YAC68K_HOT uint16_t Cpu::fetch(uint32_t addr) {
     return readWordRaw(addr, fcProg());
 }
 
-// IRC にある拡張語を取り出し、次の語を IRC に読み込む
+// Take the extension word in IRC and read the next word into IRC
 YAC68K_HOT uint16_t Cpu::readExt() {
     uint16_t v = irc_;
     pc_ += 2;
@@ -229,22 +230,23 @@ uint32_t Cpu::readExtLong() {
     return (hi << 16) | readExt();
 }
 
-// 命令の最後のプリフェッチ: 次の命令を IRD に、その次の語を IRC に置く
+// The prefetch at the end of an instruction: the next instruction into IRD, the word after it into IRC
 YAC68K_HOT void Cpu::prefetch() {
     pc_ += 2;
     ird_ = irc_;
     irc_ = fetch(pc_ + 2);
 }
 
-// SR を変えた命令などで、次の命令から読み直す
+// Read again from the next instruction (after an instruction that changed SR, for example)
 void Cpu::refetch() {
     pc_ += 2;
     ird_ = fetch(pc_);
     irc_ = fetch(pc_ + 2);
 }
 
-// 分岐先が奇数ならアドレスエラー。積む PC は faultPc_ (命令ごとに決める。既定は分岐前の pc_ + 2)、I/N ビットは 0。
-// 分岐先の読み出しでのバスエラーも、pc_ を変えたあとだが同じ PC を積む
+// An odd branch target gives an address error. The stacked PC is faultPc_ (set per instruction; by default pc_ + 2
+// before the branch), with I/N = 0. A bus error on the fetch at the branch target stacks the same PC, though pc_ has
+// already changed
 void Cpu::jump(uint32_t addr, int gap) {
     if (!faultPcSet_) setFaultPc(pc_ + 2);
     if (addr & 1) addressError(addr, false, true);
@@ -254,8 +256,9 @@ void Cpu::jump(uint32_t addr, int gap) {
     irc_ = fetch(addr + 2);
 }
 
-// 例外処理でベクタの番地へ分岐する。奇数ならアドレスエラーで、積む PC は分岐先 - 4、I/N ビットは 1 (命令外)
-// 偶数で、処理ルーチンの先頭の読み出しがバスエラーなら、積む PC は分岐先 (例外処理中に置いた PC を使わない)
+// Branch to a vector's address in exception processing. If odd, an address error that stacks the target - 4 with
+// I/N = 1 (not an instruction). If even and the first fetch of the handler gives a bus error, the stacked PC is the
+// target (not the PC set during the exception processing)
 void Cpu::jumpVector(uint32_t addr) {
     if (addr & 1) {
         setFaultPc(addr - 4);
@@ -273,7 +276,7 @@ void Cpu::push32(uint32_t v) {
 }
 
 uint32_t Cpu::readPredecLong(int reg) {
-    if (a_[reg] & 1) addressError(a_[reg] - 2, false, false); // An は元のまま
+    if (a_[reg] & 1) addressError(a_[reg] - 2, false, false); // An unchanged
     a_[reg] -= 2;
     uint32_t lo = read<2>(a_[reg]);
     a_[reg] -= 2;
@@ -287,12 +290,12 @@ uint32_t Cpu::pop32() {
     return v;
 }
 
-// ---------------------------------------------------------------- 例外
+// ---------------------------------------------------------------- exceptions
 
-// グループ 1/2 の例外 (トラップ、不当命令、割り込み以外)
+// Group 1 / 2 exceptions (traps, illegal instructions; interrupts have their own)
 void Cpu::exception(int vector, uint32_t pushPc, int idleBefore) {
-    stopped_ = false; // STOP 中のトレースなど、例外処理に入ったら停止状態から抜ける
-    setFaultPc(pc_);   // スタックへの書き込みでのアドレスエラー・バスエラーで積む PC (命令が残した値を使わない)
+    stopped_ = false; // exception processing ends the stopped state (e.g. a trace during STOP)
+    setFaultPc(pc_);   // PC stacked by an address or bus error on the stack writes (not the value the instruction left)
     uint16_t old = getSR();
     setSupervisor(true);
     tflag_ = false;
@@ -320,19 +323,19 @@ void Cpu::interrupt(int level) {
     idle(6);
     a_[7] -= 6;
     write<2>(a_[7] + 4, pc_ & 0xffff);
-    cycles_ += 4; // IACK サイクル
+    cycles_ += 4; // IACK cycle
     int vec;
     if (YAC68K_SETJMP(iackAbort_)) {
-        vec = 24; // IACK 中のバスエラー: スプリアス割り込み
+        vec = 24; // bus error during IACK: spurious interrupt
     } else {
         inIack_ = true;
         vec = bus_->interruptAck(level);
     }
     inIack_ = false;
-    idle(4); // マニュアルの 44 サイクル (IACK を 4 サイクルとして) に合わせる
+    idle(4); // matches the manual's 44 cycles (counting IACK as 4 cycles)
     if (vec == -1) {
         vec = 24 + level;
-        idle(4); // VPA 同期 (概算)
+        idle(4); // VPA synchronisation (approximate)
     } else if (vec < 0) {
         vec = 24;
     }
@@ -342,10 +345,10 @@ void Cpu::interrupt(int level) {
     jumpVector(v);
 }
 
-// グループ 0 (バスエラー、アドレスエラー)。命令を打ち切って longjmp する
+// Group 0 (bus error, address error). Abort the instruction with longjmp
 void Cpu::group0(int vector, uint32_t addr, bool write, int fc) {
     if (inGroup0_) {
-        // 例外処理中の再発生はダブルフォルト: CPU は停止する
+        // Another one during exception processing is a double fault: the CPU halts
         halted_ = true;
         faultPcSet_ = false;
         faultNotInstr_ = false;
@@ -354,7 +357,8 @@ void Cpu::group0(int vector, uint32_t addr, bool write, int fc) {
     inGroup0_ = true;
     uint16_t old = getSR();
     uint16_t status = (uint16_t)((curOp_ & 0xffe0) | (write ? 0 : 0x10) | (faultNotInstr_ ? 0x08 : 0) | fc);
-    // 積む PC は既定で pc_ + 2 (命令の先頭 + 2 + 読んだ拡張語)。実効アドレスの計算などで変わるところは faultPc_ に置く
+    // The stacked PC is pc_ + 2 by default (instruction start + 2 + extension words read). Where effective address
+    // calculation and the like change it, the value is in faultPc_
     uint32_t pushPc = faultPcSet_ ? faultPc_ : pc_ + 2;
     faultPcSet_ = false;
     faultNotInstr_ = false;
@@ -376,7 +380,7 @@ void Cpu::group0(int vector, uint32_t addr, bool write, int fc) {
 }
 
 void Cpu::addressError(uint32_t addr, bool write, bool prog) {
-    cycles_ += 4; // 奇数アドレスのバスサイクルも AS を出さずに 4 サイクルかかる
+    cycles_ += 4; // a bus cycle to an odd address takes 4 cycles too, without asserting AS
     group0(3, addr, write, prog ? fcProg() : fcData());
 }
 
@@ -385,7 +389,7 @@ void Cpu::busError(uint32_t addr, bool write, int fc) {
     group0(2, addr, write, fc);
 }
 
-// ---------------------------------------------------------------- 実行
+// ---------------------------------------------------------------- execution
 
 void Cpu::reset() {
     halted_ = stopped_ = false;
@@ -400,7 +404,7 @@ void Cpu::reset() {
         halted_ = true;
         return;
     }
-    // リセット中のバスエラー・アドレスエラーはスタックを積まずに停止する (ダブルフォルトと同じ扱い)
+    // A bus or address error during reset halts without stacking (as a double fault)
     inGroup0_ = true;
     idle(16);
     uint32_t hi = readWordRaw(0, FC_SUPER_PROG);
@@ -410,16 +414,16 @@ void Cpu::reset() {
     a_[7] = sp;
     jump(pc, 0);
     inGroup0_ = false;
-    faultPcSet_ = false; // jump() が置いた値を残さない (状態保存の値をリセット前の PC によらないようにする)
+    faultPcSet_ = false; // drop the value jump() set (the saved state must not depend on the PC before the reset)
 }
 
-// 1 命令 (または例外処理 1 回) を実行する。setjmp は呼び出し側で済ませておく
+// Execute one instruction (or one exception processing). The caller has done the setjmp
 inline void Cpu::execOne() {
     if (halted_) {
         cycles_ += 4;
         return;
     }
-    // 割り込み: レベル 7 はエッジで受け付ける (NMI)
+    // Interrupts: level 7 is taken on the edge (NMI)
     if (ipl_ != lastIpl_) {
         if (ipl_ == 7) nmiPending_ = true;
         lastIpl_ = ipl_;
@@ -442,7 +446,7 @@ inline void Cpu::execOne() {
     noTrace_ = false;
     faultPcSet_ = false;
     handlers_[index_[op]](this, op);
-    if (trace && !noTrace_) exception(9, pc_, 4); // トレース例外は 34 サイクル
+    if (trace && !noTrace_) exception(9, pc_, 4); // the trace exception takes 34 cycles
 }
 
 int Cpu::step() {
@@ -459,10 +463,10 @@ int64_t Cpu::run(int64_t cycles) {
     if (cycles <= 0) return 0;
     const uint64_t start = cycles_;
     const uint64_t n = (uint64_t)cycles;
-    // 命令がグループ 0 例外で打ち切られたら、ここに戻ってきて続きを実行する
+    // When a group 0 exception aborts an instruction, execution comes back here and continues
     if (YAC68K_SETJMP(abort_)) inGroup0_ = false;
-    // 最後の命令で越える分 (addCycles() の分を含めて RUN_SLACK より小さい) を足してもカウンタが一周しないなら、
-    // 終わりの値と比べる速いループ。一周しうるときは経過したサイクル数で比べる
+    // If adding what the last instruction can run past the end (less than RUN_SLACK, with addCycles()) cannot wrap the
+    // counter, the fast loop compares with the end value. If it can wrap, the elapsed cycles are compared
     if (start <= ~(uint64_t)0 - RUN_SLACK - n)
         runUntil(start + n);
     else
@@ -470,17 +474,18 @@ int64_t Cpu::run(int64_t cycles) {
     return (int64_t)(cycles_ - start);
 }
 
-// run() の命令のループ。setjmp と同じ関数に置くと、this などをレジスタに置けず毎回メモリから読み直すので分ける
+// The instruction loop of run(). Kept apart from the setjmp: in the same function, this and others cannot stay in
+// registers and are read from memory each time
 YAC68K_NOINLINE void Cpu::runUntil(uint64_t end) {
     while (cycles_ < end) execOne();
 }
 
-// カウンタが一周しうるときのループ。経過したサイクル数で比べる
+// The loop for when the counter can wrap: compares the elapsed cycles
 YAC68K_NOINLINE void Cpu::runElapsed(uint64_t start, uint64_t n) {
     while (cycles_ - start < n) execOne();
 }
 
-// ---------------------------------------------------------------- 実効アドレス
+// ---------------------------------------------------------------- effective addresses
 
 uint32_t Cpu::indexValue(uint16_t ext) {
     int r = (ext >> 12) & 7;
@@ -490,14 +495,15 @@ uint32_t Cpu::indexValue(uint16_t ext) {
 }
 
 // pdIdle: idle cycles of -(An). idxIdle: idle cycles after the extension word of the indexed modes (LEA / PEA only)
-// モードとレジスタは、デコードの表が命令ごとに許したものだけが来る。モード 0、1 と即値は呼び出し側で処理する
+// Only the modes and registers that the decode table allows for each instruction come here. Modes 0, 1 and immediate
+// are handled by the caller
 template <int S> uint32_t Cpu::ea(int mode, int reg, int pdIdle, int idxIdle) {
     switch (mode) {
     case 2:
         return a_[reg];
     case 3: {
         uint32_t a = a_[reg];
-        // ロングの (An)+ は読み終えてから進める。奇数ならこのあとの読み出しでアドレスエラーになり、An は元のまま
+        // Long (An)+ advances after the reads. If odd, the read below gives an address error with An unchanged
         if (S == 4 && (a & 1)) return a;
         a_[reg] += (S == 1 && reg == 7) ? 2 : S;
         return a;
@@ -505,12 +511,12 @@ template <int S> uint32_t Cpu::ea(int mode, int reg, int pdIdle, int idxIdle) {
     case 4:
         idle(pdIdle);
         a_[reg] -= (S == 1 && reg == 7) ? 2 : S;
-        if (S != 4) setFaultPc(pc_ + 4); // バイト・ワードの -(An) は減らす間に PC も進む (バイトはバスエラーのときだけ)
+        if (S != 4) setFaultPc(pc_ + 4); // byte / word -(An): PC advances while An decrements (bytes: bus errors only)
         return a_[reg];
     case 5: {
         uint32_t base = a_[reg];
         uint32_t a = base + (uint32_t)(int32_t)(int16_t)readExt();
-        setFaultPc(pc_); // 変位のあるモードでは PC がまだ進んでいない
+        setFaultPc(pc_); // modes with a displacement: PC has not advanced yet
         return a;
     }
     case 6: {
@@ -545,7 +551,7 @@ template <int S> uint32_t Cpu::ea(int mode, int reg, int pdIdle, int idxIdle) {
     }
 }
 
-// JMP/JSR: 拡張語は IRC から読み、詰め直しの読み込みをしない
+// JMP/JSR: the extension words are read from IRC, without the refill read
 uint32_t Cpu::eaControlJump(int mode, int reg) {
     switch (mode) {
     case 2:
@@ -602,7 +608,7 @@ template <int S> void Cpu::setD(int r, uint32_t v) {
     d_[r] = (d_[r] & ~Mask<S>::v) | (v & Mask<S>::v);
 }
 
-// 条件 cc が成り立つか。cc ごとに、NZVC の 16 通りのどれで成り立つかを 16 ビットの表にしてある
+// Whether condition cc holds. For each cc, a 16-bit table of which of the 16 NZVC combinations satisfy it
 bool Cpu::cond(int cc) const {
     static const uint16_t kTable[16] = {
         0xffff, 0x0000, // T, F
@@ -623,7 +629,7 @@ template <int S> void Cpu::setNZ(uint32_t v) {
     flagZ_ = (v & Mask<S>::v) ? 0 : 1;
 }
 
-// ---------------------------------------------------------------- 演算
+// ---------------------------------------------------------------- arithmetic
 
 template <int S> uint32_t Cpu::add(uint32_t s, uint32_t d, uint32_t x, bool addx) {
     const uint32_t m = Mask<S>::v;
@@ -674,37 +680,37 @@ template <int S> uint32_t Cpu::logic(uint32_t v) {
     return v & Mask<S>::v;
 }
 
-// ABCD / SBCD / NBCD の本体。s がソース、d がデスティネーション。
-// 規則は PRM の各命令の頁 (X=C、Z は結果が 0 でなければ消す、N と V は未定義) と、
-// 68000 のレジスタ直接の試験データから決めた。SingleStepTests/m68000 のレジスタ直接の件と合う。
-// 未定義の N は結果のビット 7、V は 10 進の補正で結果のビット 7 が変わった向きで決まる。
+// The core of ABCD / SBCD / NBCD. s is the source, d the destination.
+// The rules come from each instruction's page of the PRM (X = C, Z cleared if the result is nonzero, N and V undefined)
+// and from 68000 test data for register direct. They match the register-direct cases of SingleStepTests/m68000.
+// The undefined N is bit 7 of the result; V is set by the direction in which the decimal correction changed bit 7.
 uint8_t Cpu::abcd(uint8_t s, uint8_t d) {
     unsigned x = flagX_;
-    unsigned sum = s + d + x;                    // 2 進の和
+    unsigned sum = s + d + x;                    // binary sum
     unsigned fixed = sum;
-    if ((s & 15u) + (d & 15u) + x > 9) fixed += 6; // 下の桁が 10 進で繰り上がる
-    // 上の桁が 10 進で繰り上がる。8 ビットの入力では「下の桁を補正したあとが 0x9f を超える」と同じ条件
+    if ((s & 15u) + (d & 15u) + x > 9) fixed += 6; // low digit carries in decimal
+    // High digit carries in decimal. For 8-bit inputs, the same as "above 0x9f after correcting the low digit"
     bool carry = sum > 0x99;
     if (carry) fixed += 0x60;
     uint8_t r = (uint8_t)fixed;
     flagX_ = flagC_ = carry ? 1 : 0;
     flagN_ = r >> 7;
-    flagV_ = (r & ~sum & 0x80) ? 1 : 0; // 補正でビット 7 が 0 から 1 になった
+    flagV_ = (r & ~sum & 0x80) ? 1 : 0; // the correction changed bit 7 from 0 to 1
     if (r) flagZ_ = 0;
     return r;
 }
 
 uint8_t Cpu::sbcd(uint8_t s, uint8_t d) {
     int x = (int)flagX_;
-    int diff = d - s - x; // 2 進の差
+    int diff = d - s - x; // binary difference
     int fixed = diff;
-    if ((d & 15) - (s & 15) - x < 0) fixed -= 6; // 下の桁が 10 進で借りる
-    bool borrow = fixed < 0;                     // C は下の桁を補正したあとの符号で決まる
-    if (diff < 0) fixed -= 0x60;                 // 上の桁の補正は 2 進の差が負のときだけ
+    if ((d & 15) - (s & 15) - x < 0) fixed -= 6; // low digit borrows in decimal
+    bool borrow = fixed < 0;                     // C is the sign after correcting the low digit
+    if (diff < 0) fixed -= 0x60;                 // the high digit is corrected only if the binary difference is < 0
     uint8_t r = (uint8_t)fixed;
     flagX_ = flagC_ = borrow ? 1 : 0;
     flagN_ = r >> 7;
-    flagV_ = (diff & ~r & 0x80) ? 1 : 0; // 補正でビット 7 が 1 から 0 になった
+    flagV_ = (diff & ~r & 0x80) ? 1 : 0; // the correction changed bit 7 from 1 to 0
     if (r) flagZ_ = 0;
     return r;
 }
