@@ -385,6 +385,8 @@ void testTrace() {
         {"T0: JMP (A0)", {0x4ed0}, 1, 0x4000, true, DATA, 0x4000},
         {"T0: DBF taken", {0x51cb, 0x0006}, 2, 0x4000, true, CODE + 8, 0x4000},
         {"T0: BSR.S", {0x6106}, 1, 0x4000, true, CODE + 8, 0x4000},
+        {"T0: JSR (A0)", {0x4e90}, 1, 0x4000, true, DATA, 0x4000},
+        {"T1: JSR (A0)", {0x4e90}, 1, 0x8000, true, DATA, 0x8000},
         {"T0: RTS", {0x4e75}, 1, 0x4000, true, CODE + 0x20, 0x4000},
         // A branch not taken goes on to the next instruction as any other: no trace (UM 6-9: "instructions that
         // increment the PC normally do not take the trace exception")
@@ -428,8 +430,8 @@ void testTrace() {
         if (c.code[0] == 0x4e75) {
             check(c.name, "USP after RTS", s.r.usp, USP + 4);
             checkStacks(c.name, USP + 4, sp, MSP);
-        } else if (c.code[0] == 0x6106) {
-            // BSR pushed the return address on the stack it ran on
+        } else if (c.code[0] == 0x6106 || c.code[0] == 0x4e90) {
+            // BSR and JSR pushed the return address on the stack they ran on
             check(c.name, "USP", s.r.usp, USP - 4);
             check(c.name, "return address", mem.r32(USP - 4), CODE + 2);
         } else {
@@ -591,9 +593,13 @@ void testInterrupts() {
         mem.w16(handler(AUTOVECTOR_3), RTE);
         cpu.setIPL(3);
         cpu.step();
-        check(name, "master frame: stacked SR (S not compared)", mem.r16(MSP - 8) & 0xdfff, sr & 0xdfff);
+        // The master frame's SR is compared without S, which the manual leaves open; the frame itself is left as it
+        // was stacked for the RTE below
+        const uint16_t master = mem.r16(MSP - 8);
+        check(name, "master frame: stacked SR (S not compared)", master & 0xdfff, sr & 0xdfff);
         mem.w16(MSP - 8, sr);
         checkFrame(name, MSP - 8, 0, AUTOVECTOR_3, sr, CODE);
+        mem.w16(MSP - 8, master);
         checkFrame(name, ISP - 8, 1, AUTOVECTOR_3, (uint16_t)(sr | 0x2000), CODE);
         checkVectorRead(name, AUTOVECTOR_3);
         check(name, "SR", state().r.sr, 0x2315);
@@ -612,7 +618,9 @@ void testInterrupts() {
         snprintf(name, sizeof name, "RTE after an interrupt with M = 1, SR %04x", sr);
         cpu.setIPL(0);
         cpu.step();
-        check(name, "SR", state().r.sr, sr);
+        // The SR of the master frame as it was stacked (S in it is open, UM 6-17)
+        check(name, "SR", state().r.sr, master);
+        check(name, "SR without S", state().r.sr & 0xdfff, sr & 0xdfff);
         check(name, "PC", state().r.pc, CODE);
         checkStacks(name, USP, ISP, MSP);
     }
