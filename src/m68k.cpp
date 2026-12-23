@@ -62,16 +62,15 @@ void clearMissing(detail::CpuCore* c) {
 }
 
 void switchTo(unsigned char* storage, Model model) {
-    switch (model) {
+    // An if chain, not a switch: coverage would count the #ifdef lines between the cases as code that never runs
+    void (*make)(unsigned char*, Model) = &switchCore<0>;
 #ifdef YAC68K_WITH_68010
-    case Model::M68010: switchCore<1>(storage, model); break;
+    if (model == Model::M68010) make = &switchCore<1>;
 #endif
 #ifdef YAC68K_WITH_68020
-    case Model::M68020:
-    case Model::M68EC020: switchCore<2>(storage, model); break;
+    if (model == Model::M68020 || model == Model::M68EC020) make = &switchCore<2>;
 #endif
-    default: switchCore<0>(storage, model); break;
-    }
+    make(storage, model);
     clearMissing(YAC68K_LAUNDER(reinterpret_cast<detail::CpuCore*>(storage)));
 }
 
