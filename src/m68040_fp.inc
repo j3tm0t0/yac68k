@@ -5,8 +5,8 @@
 // The FPU is called through the pointers in it, and no function here has "fpu" in its name or a type of the FPU among
 // its parameters, so that a program without the FPU has none of its symbols (tests/baremetal, check-without-fpu).
 //
-// Sources: M68040 User's Manual (UM40) section 9 and 8.4.4, and the PRM, section 5 and 6. The choices are in README,
-// "CPU model".
+// Sources: M68040 User's Manual (UM40) section 9 and 8.4.4, and the PRM, section 5 and 6. The choices are in
+// docs/fpu.md, "In the CPU".
 //
 // - An addressing mode that the instruction does not have, as an unknown command word: line F, frame $0, with nothing
 //   before it (UM40 9-20).
@@ -50,7 +50,8 @@ template <int MODEL> bool Core<MODEL>::fpRte040(uint32_t sp, uint16_t sr, uint32
     return true;
 }
 
-// A bus error during the accesses of an instruction that has begun in the FPU (group0())
+// A bus error (group0()) or an addressing mode that does not exist (reservedEa()) in an instruction that has begun in
+// the FPU
 template <int MODEL> void Core<MODEL>::fpUndo040() { fpu040_->calls_->undoStore(*fpu040_); }
 
 // ---------------------------------------------------------------- operands
@@ -185,7 +186,8 @@ template <int MODEL> void Core<MODEL>::fpMovem040(uint16_t op, uint16_t word) {
 }
 
 // The condition of the next four instructions, which call fpPending040() first. False if BSUN was taken instead, with
-// the address of this instruction (UM40 9-26). It changes the FPU, so extension words are read before it
+// the address of this instruction (UM40 9-26). It changes the FPU, so extension words are read before it,
+// except those of the addressing mode of FScc
 template <int MODEL> bool Core<MODEL>::fpCondition040(uint16_t predicate, bool& result) {
     const int vector = fpu040_->calls_->condition(*fpu040_, predicate, result);
     if (vector) exception(vector, frameInstr_, 4);
@@ -198,16 +200,22 @@ template <int MODEL> void Core<MODEL>::opFpBcc040(uint16_t op) {
     if (fpPending040()) return;
     const bool isLong = (op & 0x40) != 0;
     uint32_t target = pc_ + 2;
-    if (isLong)
-        target += (uint32_t)irc_ << 16 | fetch(pc_ + 4);
-    else
+    uint16_t low = 0;
+    if (isLong) {
+        low = fetch(pc_ + 4);
+        target += (uint32_t)irc_ << 16 | low;
+    } else {
         target += sext16(irc_);
+    }
     bool result = false;
     if (!fpCondition040(op, result)) return;
     if (target & 1) addressError(target, false, true);
     if (result) return jump(target);
+    if (isLong) { // as bccLong(): past the high word, with the low word in IRC, so that it is fetched once
+        pc_ += 2;
+        irc_ = low;
+    }
     readExt();
-    if (isLong) readExt();
     prefetch();
 }
 
@@ -235,14 +243,16 @@ template <int MODEL> void Core<MODEL>::opFpDbcc040(uint16_t op) {
 template <int MODEL> void Core<MODEL>::opFpScc040(uint16_t op) {
     if (fpPending040()) return;
     const uint16_t predicate = readExt();
-    const uint32_t addr = MODE == 0 ? 0 : fpAddress040(op, 1);
     bool result = false;
     if (!fpCondition040(predicate, result)) return;
     const uint32_t v = result ? 0xff : 0;
     if (MODE == 0) {
         setD<1>(REG, v);
     } else {
+        // BSUN comes before a memory indirect mode reads its pointer, so that access can fail too, and so can the mode
+        // itself (reservedEa())
         fpu040_->undo_ = true;
+        const uint32_t addr = fpAddress040(op, 1);
         write<1>(addr, v);
         fpu040_->undo_ = false;
         fpFinishAn040(op, 1);

@@ -70,6 +70,37 @@ pointers that its constructor sets, so a 68040 build of the core does not need t
 
 A program that uses only this FPU does not link the transcendental functions, packed decimal or the constants of FMOVECR.
 
+### In the CPU
+
+`M68040Fpu::getRegisters()` and `setRegisters()` reach the registers as `m68k::M68040FpuRegisters`; `setRegisters()`
+returns false and changes nothing for a bit that does not exist. `Cpu::reset()` and a change to the 68040 reset the FPU.
+"UM40" is the M68040 User's Manual. The order of an instruction (`src/m68040_fp.inc`):
+
+1. A command word or an addressing mode that does not exist is a line F exception with frame $0, before anything else.
+   (A reserved format of an indexed mode's extension word is an illegal instruction, as elsewhere.)
+2. An exception of an earlier instruction comes next, with frame $0 and the address of this instruction. FSAVE and
+   FRESTORE do not report it.
+3. Extension words and operands are read. After a bus error in them, or in a write of the operand, An, the registers and
+   the state for FSAVE are as before the instruction. FMOVEM reads all of memory before it changes a register. The fetch
+   of the words after the instruction comes last, when it is complete, as for the integer instructions.
+4. BSUN is taken before the conditional instruction does anything, also before FScc reads a pointer of its addressing
+   mode: frame $0 with the address of this instruction (UM40 9-26).
+5. Another exception of the instruction itself has the address of the next one: frame $2 with vector 11 for an instruction
+   that the chip leaves to software (UM40 9-21), $3 for FMOVE to memory or a data register (UM40 8-23). No trace
+   exception follows.
+
+Where the manual leaves something open:
+
+| Point | Manual | Here |
+|---|---|---|
+| Addressing mode bits of an instruction without an operand | not stated | ignored |
+| Bits 15 to 5 of the word with the condition, bit 5 for FBcc | not stated | ignored |
+| Address in the frames $2 and $3 without an operand in memory | "calculated effective address" (UM40 9-21, 8-23) | 0; for an immediate operand that of its first extension word |
+| Odd target of an FBcc or FDBcc that does not branch | an address error for "a conditional branch instruction" (UM40 8-8) | an address error for both, for FDBcc after the count |
+| Order of the writes of FSAVE | not stated | from the lowest address up |
+| RTE from a frame $3 with another post-instruction exception pending | taken at once (UM40 8-23), without the address in its frame | the address in the old frame |
+| T1 T0 = 01 | traces FMOVEM, FSAVE, FRESTORE, FDBcc and FBcc if it branches (UM40 8-10) | a move of two or three control registers counts as FMOVEM, of one it does not; FNOP is not traced |
+
 ## Registers and command words
 
 `yac68k/detail/fpu.h` (internal) has the FPU without a CPU: the registers, and the command words, the second word of an
