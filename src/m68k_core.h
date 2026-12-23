@@ -57,6 +57,9 @@ public:
     static uint16_t index_[65536];
     static Handler handlers_[MAX_HANDLERS];
     static int handlerCount_;
+    // 68020: the row of the timing tables of each handler (src/m68020_timing.inc). Opcodes with the same handler and
+    // different rows have separate entries in handlers_
+    static uint16_t timeRows_[MODEL >= 2 ? MAX_HANDLERS : 1];
     static void buildTable(); // once, before the first Core of this model (Cpu::Cpu())
     static Handler decode(uint16_t op);
     YAC68K_ALWAYS_INLINE bool execOne();
@@ -142,10 +145,10 @@ public:
     void beginTrace020();
     void finishTiming020();
     void faultTiming020(int vector);
-    int eaKind020(int mode, int reg, int size, int slot) const;
+    int eaKind020(int f, int slot, bool immLong) const;
     void exceptionTime020(Time020& s, int vector, uint16_t op);
     void timeOf020(Time020& s, uint16_t op);
-    void instrRow020(Time020& s, int row, int kind, bool longImm = false);
+    static uint16_t classify020(uint16_t op);
     // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
     void aborted() {
         inGroup0_ = false;

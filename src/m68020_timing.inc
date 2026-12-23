@@ -86,18 +86,6 @@ static inline void addImm020(Time020& t, const T020* imm, const T020* plain, int
     t.add(imm[EK_DN]);
 }
 
-// A row and the effective address table of its footnote, for the kind of the instruction's effective address
-template <int MODEL> void Core<MODEL>::instrRow020(Time020& s, int row, int kind, bool longImm) {
-    s.addRow(row);
-    switch (instrEa020[row]) {
-    case EA_FETCH: s.add(fetchEa020[kind]); break;
-    case EA_FETCH_IMM: addImm020(s, longImm ? fetchImmL020 : fetchImmW020, fetchEa020, kind); break;
-    case EA_CALC: s.add(calcEa020[kind]); break;
-    case EA_CALC_IMM: addImm020(s, calcImmW020, calcEa020, kind); break;
-    case EA_JUMP: s.add(jumpEa020[kind]); break;
-    }
-}
-
 // The kind of an indexed mode that indexed020() decoded (UM 8-13: B = base, I = index), once it is known valid
 template <int MODEL> void Core<MODEL>::noteIndexed020(uint16_t ext) {
     uint8_t k;
@@ -118,28 +106,6 @@ template <int MODEL> void Core<MODEL>::noteIndexed020(uint16_t ext) {
     Timing020& t = t020_;
     if (t.ixCount < 2) t.ixKind[t.ixCount++] = k;
 }
-
-// The kind of an effective address field. slot: how many indexed modes come before it in the instruction
-template <int MODEL> int Core<MODEL>::eaKind020(int mode, int reg, int size, int slot) const {
-    switch (mode) {
-    case 0: return EK_DN;
-    case 1: return EK_AN;
-    case 2: return EK_AI;
-    case 3: return EK_PI;
-    case 4: return EK_PD;
-    case 5: return EK_DI;
-    case 6: return slot < t020_.ixCount ? (int)t020_.ixKind[slot] : (int)EK_IX8;
-    }
-    switch (reg) {
-    case 0: return EK_AW;
-    case 1: return EK_AL;
-    case 2: return EK_DI;
-    case 3: return slot < t020_.ixCount ? (int)t020_.ixKind[slot] : (int)EK_IX8;
-    }
-    return size == 4 ? EK_IMML : EK_IMMW;
-}
-
-static inline bool indexedMode020(int mode, int reg) { return mode == 6 || (mode == 7 && reg == 3); }
 
 // One bus cycle. Outside a unit (reset, and the cycles of a halted or stopped CPU), 4 clocks and its wait states
 template <int MODEL> void Core<MODEL>::busCycle020(int waits, bool write) {
@@ -256,209 +222,141 @@ template <int MODEL> void Core<MODEL>::exceptionTime020(Time020& s, int vector, 
     s.addRow(R_TRAPCC_TRAP);
 }
 
-// The time of the instruction op from the tables, with its effective addresses
-template <int MODEL> void Core<MODEL>::timeOf020(Time020& s, uint16_t op) {
+// The row of the instruction op, found once per opcode when the opcode table is built (buildTable()): a row of
+// instr020, or one of these codes for instructions whose row depends on what they did; with T_IMM_EA if an immediate
+// operand in its effective address is a long word, T_IMM_L if its footnote's immediate table is that of .L
+enum TimeCode020 {
+    S_MOVE = R_COUNT, // move020
+    S_BCC,            // Bcc: taken or not
+    S_DBCC,
+    S_CAS,  // Z: the comparison succeeded
+    S_CAS2,
+    S_CMP2,  // var: CHK2
+    S_MOVES, // var: to memory
+    S_DIVL,  // var: signed
+    S_MOVEM_R,
+    S_MOVEM_M, // n registers
+    S_BF,      // var: 5 bytes
+    S_CALLM,   // var, n
+    S_RTM,     // var: type $01
+    S_RTE,     // var: the format
+    S_UNKNOWN,
+    T_IMM_EA = 0x100,
+    T_IMM_L = 0x200
+};
+static_assert(S_UNKNOWN < 256, "rows and codes fit a byte");
+
+template <int MODEL> uint16_t Core<MODEL>::classify020(uint16_t op) {
     const int mode = (op >> 3) & 7, reg = op & 7;
     const int sz = (op >> 6) & 3;
-    const int kind = eaKind020(mode, reg, sz == 2 ? 4 : 2, 0);
     const bool mem = mode >= 2;
-    const Timing020& t = t020_;
+    const int immEa = sz == 2 ? T_IMM_EA : 0; // the size in bits 7-6
     switch (op >> 12) {
     case 0x0: {
         if ((op & 0x0138) == 0x0108) { // MOVEP
             const bool lng = (op & 0x40) != 0;
-            s.addRow((op & 0x80) ? (lng ? R_MOVEP_L_DN_D16_AN : R_MOVEP_W_DN_D16_AN)
-                                 : (lng ? R_MOVEP_L_D16_AN_DN : R_MOVEP_W_D16_AN_DN));
-            return;
+            return (op & 0x80) ? (lng ? R_MOVEP_L_DN_D16_AN : R_MOVEP_W_DN_D16_AN)
+                               : (lng ? R_MOVEP_L_D16_AN_DN : R_MOVEP_W_D16_AN_DN);
         }
         if (op & 0x0100) { // BTST, BCHG, BCLR, BSET Dn,<ea>
             static const uint8_t dn[4] = {R_BTST_DN_DN, R_BCHG_DN_DN, R_BCLR_DN_DN, R_BSET_DN_DN};
             static const uint8_t mm[4] = {R_BTST_DN_MEM, R_BCHG_DN_MEM, R_BCLR_DN_MEM, R_BSET_DN_MEM};
-            instrRow020(s, mem ? mm[sz] : dn[sz], kind);
-            return;
+            return mem ? mm[sz] : dn[sz]; // BTST Dn,#<data>: the byte immediate as a word
         }
         const int k = (op >> 9) & 7;
         if (k == 4) { // BTST, BCHG, BCLR, BSET #,<ea>
             static const uint8_t dn[4] = {R_BTST_DATA_DN, R_BCHG_DATA_DN, R_BCLR_DATA_DN, R_BSET_DATA_DN};
             static const uint8_t mm[4] = {R_BTST_DATA_MEM, R_BCHG_DATA_MEM, R_BCLR_DATA_MEM, R_BSET_DATA_MEM};
-            instrRow020(s, mem ? mm[sz] : dn[sz], kind);
-            return;
+            return mem ? mm[sz] : dn[sz];
         }
         if ((op & 0xbf) == 0x3c) { // ORI, ANDI, EORI to CCR / SR
             const bool sr = (op & 0x40) != 0;
-            s.addRow(k == 0 ? (sr ? R_ORI_TO_SR : R_ORI_TO_CCR)
-                            : k == 1 ? (sr ? R_ANDI_TO_SR : R_ANDI_TO_CCR) : (sr ? R_EORI_TO_SR : R_EORI_TO_CCR));
-            return;
+            return k == 0 ? (sr ? R_ORI_TO_SR : R_ORI_TO_CCR)
+                          : k == 1 ? (sr ? R_ANDI_TO_SR : R_ANDI_TO_CCR) : (sr ? R_EORI_TO_SR : R_EORI_TO_CCR);
         }
         if (sz == 3) {
-            if (k >= 5) { // CAS, CAS2: the Z flag says whether the comparison succeeded
-                if ((op & 0x3f) == 0x3c)
-                    s.addRow(flagZ_ ? R_CAS2_SUCCESSFUL_COMPARE : R_CAS2_UNSUCCESSFUL_COMPARE);
-                else
-                    instrRow020(s, flagZ_ ? R_CAS_SUCCESSFUL_COMPARE : R_CAS_UNSUCCESSFUL_COMPARE, kind);
-                return;
-            }
-            if (k == 3) { // RTM, CALLM
-                if (mode <= 1) {
-                    s.addRow(t.var ? R_RTM_TYPE_1 : R_RTM_TYPE_0); // var: type $01
-                    return;
-                }
-                // var: 0 type $00, 1 type $01, 2 and a change of stack, 3 and a copy of n bytes
-                static const uint8_t rows[4] = {R_CALLM_TYPE_0, R_CALLM_TYPE_1_SAME_STACK, R_CALLM_TYPE_1_NEW_STACK,
-                                                R_CALLM_TYPE_1_STACK_COPY};
-                instrRow020(s, rows[t.var & 3], kind);
-                if (t.var == 3) s.add(perN020[N_CALLM_TYPE_1_STACK_COPY], t.n);
-                return;
-            }
-            instrRow020(s, t.var ? R_CHK2_EA_RN : R_CMP2_EA_RN, kind); // CMP2, CHK2 (var)
-            return;
+            if (k >= 5) return (op & 0x3f) == 0x3c ? S_CAS2 : S_CAS;
+            if (k == 3) return mode <= 1 ? S_RTM : S_CALLM;
+            return S_CMP2;
         }
-        if (k == 7) { // MOVES: var = to memory
-            instrRow020(s, t.var ? R_MOVES_RN_EA : R_MOVES_EA_RN, kind);
-            return;
-        }
+        if (k == 7) return S_MOVES;
         static const int16_t dn[8] = {R_ORI_DATA_DN, R_ANDI_DATA_DN, R_SUBI_DATA_DN, R_ADDI_DATA_DN, -1,
-                                     R_EORI_DATA_DN, R_CMPI_DATA_EA, -1};
+                                      R_EORI_DATA_DN, R_CMPI_DATA_EA, -1};
         static const int16_t mm[8] = {R_ORI_DATA_MEM, R_ANDI_DATA_MEM, R_SUBI_DATA_MEM, R_ADDI_DATA_MEM, -1,
-                                     R_EORI_DATA_MEM, R_CMPI_DATA_EA, -1};
-        if (dn[k] < 0) break;
-        instrRow020(s, mem ? mm[k] : dn[k], kind, sz == 2);
-        return;
+                                      R_EORI_DATA_MEM, R_CMPI_DATA_EA, -1};
+        if (dn[k] < 0) return S_UNKNOWN;
+        return (uint16_t)((mem ? mm[k] : dn[k]) | (sz == 2 ? T_IMM_L | T_IMM_EA : 0)); // CMPI #,#: PC-relative only
     }
     case 0x1:
     case 0x2:
-    case 0x3: { // MOVE, MOVEA
-        const int size = (op >> 12) == 1 ? 1 : (op >> 12) == 3 ? 2 : 4;
-        const int dmode = (op >> 6) & 7, dreg = (op >> 9) & 7;
-        int src;
-        if (mode <= 1) {
-            src = 0; // Rn
-        } else if (mode == 7 && reg == 4) {
-            src = size == 4 ? 2 : 1;
-        } else {
-            const int k = eaKind020(mode, reg, size, 0);
-            src = k <= EK_AL ? k + 1 : k - 1; // (An) to (xxx).L from 3, (d8,An,Xn) on from 9
-        }
-        const int k = eaKind020(dmode, dreg, size, indexedMode020(mode, reg) ? 1 : 0);
-        s.add(move020[src][k <= EK_AL ? k : k - 2]); // Dn, An, (An) to (xxx).L; (d8,An,Xn) on from 8
-        return;
-    }
+    case 0x3: return (uint16_t)(S_MOVE | ((op >> 12) == 2 ? T_IMM_EA : 0));
     case 0x4:
         switch (op) {
-        case 0x4afc: s.addRow(R_ILLEGAL_INSTRUCTION); return;
-        case 0x4e70: s.addRow(R_RESET_INSTRUCTION); return;
-        case 0x4e71: s.addRow(R_NOP); return;
-        case 0x4e72: s.addRow(R_STOP); return;
-        case 0x4e73: { // RTE: var = the format of the frame
-            static const int16_t rows[16] = {R_RTE_NORMAL, R_RTE_THROWAWAY, R_RTE_SIX_WORD, -1, -1, -1, -1, -1,
-                                            -1, R_RTE_COPROCESSOR, R_RTE_SHORT_FAULT, R_RTE_LONG_FAULT, -1, -1, -1, -1};
-            if (rows[t.var & 15] < 0) break;
-            s.addRow(rows[t.var & 15]);
-            return;
-        }
-        case 0x4e74: s.addRow(R_RTD); return;
-        case 0x4e75: s.addRow(R_RTS); return;
-        case 0x4e76: s.addRow(R_TRAPV_NO_TRAP); return;
-        case 0x4e77: s.addRow(R_RTR); return;
-        case 0x4e7a: s.addRow(R_MOVEC_CR_RN); return;
-        case 0x4e7b: s.addRow(R_MOVEC_RN_CR); return;
+        case 0x4afc: return R_ILLEGAL_INSTRUCTION;
+        case 0x4e70: return R_RESET_INSTRUCTION;
+        case 0x4e71: return R_NOP;
+        case 0x4e72: return R_STOP;
+        case 0x4e73: return S_RTE;
+        case 0x4e74: return R_RTD;
+        case 0x4e75: return R_RTS;
+        case 0x4e76: return R_TRAPV_NO_TRAP;
+        case 0x4e77: return R_RTR;
+        case 0x4e7a: return R_MOVEC_CR_RN;
+        case 0x4e7b: return R_MOVEC_RN_CR;
         }
         switch (op & 0xfff8) {
-        case 0x4848: s.addRow(R_BKPT); return;
-        case 0x4808: s.addRow(R_LINK_L); return;
-        case 0x4840: s.addRow(R_SWAP_RX_RY); return;
+        case 0x4848: return R_BKPT;
+        case 0x4808: return R_LINK_L;
+        case 0x4840: return R_SWAP_RX_RY;
         case 0x4880: // EXT.W
         case 0x48c0: // EXT.L
-        case 0x49c0: s.addRow(R_EXT_DN); return; // EXTB.L
-        case 0x4e50: s.addRow(R_LINK_W); return;
-        case 0x4e58: s.addRow(R_UNLK); return;
+        case 0x49c0: return R_EXT_DN; // EXTB.L
+        case 0x4e50: return R_LINK_W;
+        case 0x4e58: return R_UNLK;
         case 0x4e60:
-        case 0x4e68: s.addRow(R_MOVE_USP); return;
+        case 0x4e68: return R_MOVE_USP;
         }
-        if ((op & 0xfff0) == 0x4e40) {
-            s.addRow(R_TRAP_N);
-            return;
-        }
-        if ((op & 0xf140) == 0x4100) { // CHK.W, CHK.L
-            instrRow020(s, R_CHK, kind);
-            return;
-        }
-        if ((op & 0xf1c0) == 0x41c0) {
-            instrRow020(s, R_LEA, kind);
-            return;
-        }
-        if ((op & 0xff80) == 0x4c00) { // MULx.L, DIVx.L: var = signed
-            instrRow020(s, !(op & 0x40) ? R_MUL_L_EA_DN : t.var ? R_DIVS_L_EA_DN : R_DIVU_L_EA_DN, kind);
-            return;
-        }
-        if ((op & 0xff80) == 0x4e80) {
-            instrRow020(s, (op & 0x40) ? R_JMP : R_JSR, kind);
-            return;
-        }
-        if ((op & 0xfb80) == 0x4880) { // MOVEM: n registers
-            const bool toReg = (op & 0x0400) != 0;
-            instrRow020(s, toReg ? R_MOVEM_EA_RL : R_MOVEM_RL_EA, kind);
-            s.add(perN020[toReg ? N_MOVEM_EA_RL : N_MOVEM_RL_EA], t.n);
-            return;
-        }
+        if ((op & 0xfff0) == 0x4e40) return R_TRAP_N;
+        if ((op & 0xf140) == 0x4100) return (uint16_t)(R_CHK | ((op & 0x80) ? 0 : T_IMM_EA)); // CHK.W 0x180, .L 0x100
+        if ((op & 0xf1c0) == 0x41c0) return R_LEA;
+        if ((op & 0xffc0) == 0x4c00) return R_MUL_L_EA_DN | T_IMM_EA; // MULU.L, MULS.L (the extension word: .W)
+        if ((op & 0xffc0) == 0x4c40) return S_DIVL | T_IMM_EA;
+        if ((op & 0xff80) == 0x4e80) return (op & 0x40) ? R_JMP : R_JSR;
+        if ((op & 0xfb80) == 0x4880) return (op & 0x0400) ? S_MOVEM_R : S_MOVEM_M;
         switch (op & 0xffc0) {
         case 0x40c0: // MOVE from SR
         case 0x42c0: // MOVE from CCR
-            instrRow020(s, mem ? R_MOVE_PSW_MEM : R_MOVE_PSW_RN, kind);
-            return;
-        case 0x44c0: instrRow020(s, R_MOVE_EA_CCR, kind); return;
-        case 0x46c0: instrRow020(s, R_MOVE_EA_SR, kind); return;
-        case 0x4840: instrRow020(s, R_PEA, kind); return;
-        case 0x4800: instrRow020(s, mem ? R_NEG_MEM : R_NBCD_DN, kind); return; // NBCD in memory: as NEG
-        case 0x4ac0: instrRow020(s, mem ? R_TAS_MEM : R_TAS_DN, kind); return;
+            return mem ? R_MOVE_PSW_MEM : R_MOVE_PSW_RN;
+        case 0x44c0: return R_MOVE_EA_CCR;
+        case 0x46c0: return R_MOVE_EA_SR;
+        case 0x4840: return R_PEA;
+        case 0x4800: return mem ? R_NEG_MEM : R_NBCD_DN; // NBCD in memory: as NEG
+        case 0x4ac0: return mem ? R_TAS_MEM : R_TAS_DN;
         }
-        if ((op & 0xff00) == 0x4a00) {
-            instrRow020(s, R_TST_EA, kind);
-            return;
-        }
+        if ((op & 0xff00) == 0x4a00) return (uint16_t)(R_TST_EA | immEa);
         if ((op & 0xf900) == 0x4000) { // NEGX, CLR, NEG, NOT
             static const uint8_t dn[4] = {R_NEGX_DN, R_CLR_DN, R_NEG_DN, R_NOT_DN};
             static const uint8_t mm[4] = {R_NEGX_MEM, R_CLR_MEM, R_NEG_MEM, R_NOT_MEM};
             const int k = (op >> 9) & 3;
-            instrRow020(s, mem ? mm[k] : dn[k], kind);
-            return;
+            return mem ? mm[k] : dn[k];
         }
-        break;
+        return S_UNKNOWN;
     case 0x5:
         if (sz == 3) {
-            if (mode == 1) { // DBcc: the condition and the count as the instruction left them
-                if (cond((op >> 8) & 15))
-                    s.addRow(R_DBCC_CC_TRUE);
-                else
-                    s.addRow((d_[reg] & 0xffff) == 0xffff ? R_DBCC_CC_FALSE_COUNT_EXPIRED
-                                                          : R_DBCC_CC_FALSE_COUNT_NOT_EXPIRED);
-                return;
-            }
-            if (mode == 7 && reg >= 2) { // TRAPcc without the trap
-                s.addRow(reg == 4 ? R_TRAPCC_NO_TRAP : reg == 2 ? R_TRAPCC_W_NO_TRAP : R_TRAPCC_L_NO_TRAP);
-                return;
-            }
-            instrRow020(s, mem ? R_SCC_MEM : R_SCC_DN, kind);
-            return;
+            if (mode == 1) return S_DBCC;
+            if (mode == 7 && reg >= 2) // TRAPcc without the trap (a trap: exceptionTime020)
+                return reg == 4 ? R_TRAPCC_NO_TRAP : reg == 2 ? R_TRAPCC_W_NO_TRAP : R_TRAPCC_L_NO_TRAP;
+            return mem ? R_SCC_MEM : R_SCC_DN;
         }
-        if (op & 0x100)
-            instrRow020(s, mode <= 1 ? R_SUBQ_DATA_RN : R_SUBQ_DATA_MEM, kind);
-        else
-            instrRow020(s, mode <= 1 ? R_ADDQ_DATA_RN : R_ADDQ_DATA_MEM, kind);
-        return;
-    case 0x6: { // Bcc, BRA, BSR: the condition as the instruction tested it
+        if (op & 0x100) return mode <= 1 ? R_SUBQ_DATA_RN : R_SUBQ_DATA_MEM;
+        return mode <= 1 ? R_ADDQ_DATA_RN : R_ADDQ_DATA_MEM;
+    case 0x6: {
         const int cc = (op >> 8) & 15;
-        if (cc == 1) {
-            s.addRow(R_BSR);
-        } else if (cc == 0 || cond(cc)) {
-            s.addRow(R_BCC_TAKEN);
-        } else {
-            const int d = op & 0xff;
-            s.addRow(d == 0 ? R_BCC_W_NOT_TAKEN : d == 0xff ? R_BCC_L_NOT_TAKEN : R_BCC_B_NOT_TAKEN);
-        }
-        return;
+        if (cc == 1) return R_BSR;
+        if (cc == 0) return R_BCC_TAKEN; // BRA
+        return S_BCC;
     }
-    case 0x7: s.addRow(R_MOVEQ_DATA_DN); return;
+    case 0x7: return R_MOVEQ_DATA_DN;
     case 0x8:
     case 0x9:
     case 0xb:
@@ -466,39 +364,23 @@ template <int MODEL> void Core<MODEL>::timeOf020(Time020& s, uint16_t op) {
     case 0xd: {
         const int line = op >> 12, opmode = (op >> 6) & 7;
         if (opmode == 3 || opmode == 7) {
-            int row;
-            if (line == 0x8)
-                row = opmode == 7 ? R_DIVS_W_EA_DN : R_DIVU_W_EA_DN;
-            else if (line == 0xc)
-                row = R_MUL_W_EA_DN;
-            else
-                row = line == 0xb ? R_CMPA_EA_AN : line == 0x9 ? R_SUBA_EA_AN : R_ADDA_EA_AN;
-            instrRow020(s, row, kind);
-            return;
+            if (line == 0x8) return opmode == 7 ? R_DIVS_W_EA_DN : R_DIVU_W_EA_DN;
+            if (line == 0xc) return R_MUL_W_EA_DN;
+            const int row = line == 0xb ? R_CMPA_EA_AN : line == 0x9 ? R_SUBA_EA_AN : R_ADDA_EA_AN;
+            return (uint16_t)(row | (opmode == 7 ? T_IMM_EA : 0));
         }
         if (opmode >= 4 && mode <= 1) { // the forms with two registers or two -(An)
             const bool m = mode == 1;
             switch (line) {
             case 0x8:
-                if (opmode == 4)
-                    s.addRow(m ? R_SBCD_AN_AN : R_SBCD_DN_DN);
-                else if (opmode == 5)
-                    s.addRow(m ? R_PACK_AN_AN_DATA : R_PACK_DN_DN_DATA);
-                else
-                    s.addRow(m ? R_UNPK_AN_AN_DATA : R_UNPK_DN_DN_DATA);
-                return;
-            case 0xc:
-                s.addRow(opmode == 4 ? (m ? R_ABCD_AN_AN : R_ABCD_DN_DN) : R_EXG_RY_RX);
-                return;
+                if (opmode == 4) return m ? R_SBCD_AN_AN : R_SBCD_DN_DN;
+                if (opmode == 5) return m ? R_PACK_AN_AN_DATA : R_PACK_DN_DN_DATA;
+                return m ? R_UNPK_AN_AN_DATA : R_UNPK_DN_DN_DATA;
+            case 0xc: return opmode == 4 ? (m ? R_ABCD_AN_AN : R_ABCD_DN_DN) : R_EXG_RY_RX;
             case 0xb:
-                if (m) {
-                    s.addRow(R_CMPM_AN_AN);
-                    return;
-                }
+                if (m) return R_CMPM_AN_AN;
                 break; // EOR Dn,Dn
-            default:
-                s.addRow(line == 0x9 ? (m ? R_SUBX_AN_AN : R_SUBX_DN_DN) : (m ? R_ADDX_AN_AN : R_ADDX_DN_DN));
-                return;
+            default: return line == 0x9 ? (m ? R_SUBX_AN_AN : R_SUBX_DN_DN) : (m ? R_ADDX_AN_AN : R_ADDX_DN_DN);
             }
         }
         const bool toEa = opmode >= 4;
@@ -510,51 +392,141 @@ template <int MODEL> void Core<MODEL>::timeOf020(Time020& s, uint16_t op) {
         case 0xc: row = toEa ? R_AND_DN_EA : R_AND_EA_DN; break;
         default: row = toEa ? R_ADD_DN_EA : R_ADD_EA_DN; break;
         }
-        instrRow020(s, row, kind);
-        return;
+        return (uint16_t)(row | immEa);
     }
     case 0xe: {
-        if ((op & 0xf8c0) == 0xe8c0) { // bit fields: var = 5 bytes in memory
+        if ((op & 0xf8c0) == 0xe8c0) { // bit fields
             static const uint8_t dn[8] = {R_BFTST_DN, R_BFEXTU_DN, R_BFCHG_DN, R_BFEXTS_DN,
                                           R_BFCLR_DN, R_BFFFO_DN, R_BFSET_DN, R_BFINS_DN};
-            static const uint8_t lt5[8] = {R_BFTST_MEM_LT5_BYTES, R_BFEXTU_MEM_LT5_BYTES, R_BFCHG_MEM_LT5_BYTES,
-                                           R_BFEXTS_MEM_LT5_BYTES, R_BFCLR_MEM_LT5_BYTES, R_BFFFO_MEM_LT5_BYTES,
-                                           R_BFSET_MEM_LT5_BYTES, R_BFINS_MEM_LT5_BYTES};
-            static const uint8_t b5[8] = {R_BFTST_MEM_5_BYTES, R_BFEXTU_MEM_5_BYTES, R_BFCHG_MEM_5_BYTES,
-                                          R_BFEXTS_MEM_5_BYTES, R_BFCLR_MEM_5_BYTES, R_BFFFO_MEM_5_BYTES,
-                                          R_BFSET_MEM_5_BYTES, R_BFINS_MEM_5_BYTES};
-            const int k = (op >> 8) & 7;
-            if (!mem)
-                s.addRow(dn[k]);
-            else
-                instrRow020(s, t.var ? b5[k] : lt5[k], kind);
-            return;
+            if (mem) return S_BF;
+            return dn[(op >> 8) & 7];
         }
         const bool left = (op & 0x100) != 0;
         if (sz == 3) { // memory, by 1
             static const uint8_t l[4] = {R_ASL_MEM_BY_1, R_LSL_MEM_BY_1, R_ROXD_MEM_BY_1, R_ROL_MEM_BY_1};
             static const uint8_t r[4] = {R_ASR_MEM_BY_1, R_LSR_MEM_BY_1, R_ROXD_MEM_BY_1, R_ROR_MEM_BY_1};
             const int type = (op >> 9) & 3;
-            instrRow020(s, left ? l[type] : r[type], kind);
-            return;
+            return left ? l[type] : r[type];
         }
         const bool dynamic = (op & 0x20) != 0;
         switch ((op >> 3) & 3) {
-        case 0: s.addRow(left ? R_ASL_DN : R_ASR_DN); return;
+        case 0: return left ? R_ASL_DN : R_ASR_DN;
         case 1:
-            if (dynamic)
-                s.addRow(left ? R_LSL_DN_DYNAMIC : R_LSR_DN_DYNAMIC);
-            else
-                s.addRow(left ? R_LSL_DN_STATIC : R_LSR_DN_STATIC);
-            return;
-        case 2: s.addRow(left ? R_ROXL_DN : R_ROXR_DN); return;
-        default: s.addRow(left ? R_ROL_DN : R_ROR_DN); return;
+            if (dynamic) return left ? R_LSL_DN_DYNAMIC : R_LSR_DN_DYNAMIC;
+            return left ? R_LSL_DN_STATIC : R_LSR_DN_STATIC;
+        case 2: return left ? R_ROXL_DN : R_ROXR_DN;
+        default: return left ? R_ROL_DN : R_ROR_DN;
         }
     }
-    case 0xa: s.addRow(R_A_LINE_TRAP); return;
-    case 0xf: s.addRow(R_F_LINE_TRAP); return;
+    case 0xa: return R_A_LINE_TRAP;
+    case 0xf: return R_F_LINE_TRAP;
     }
-    s.known = false;
+    return S_UNKNOWN;
+}
+
+// The kinds of the effective address modes other than the indexed ones and the immediate, by mode and register
+static const uint8_t eaKinds020[64] = {
+    EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN,
+    EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI,
+    EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI,
+    EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_AW, EK_AL, EK_DI, EK_IX8, EK_IMMW, EK_IMMW,
+    EK_IMMW, EK_IMMW};
+
+// The kind of the effective address field in bits 5-0 of f. slot: how many indexed modes come before it in the
+// instruction; immLong: an immediate operand is a long word
+template <int MODEL> int Core<MODEL>::eaKind020(int f, int slot, bool immLong) const {
+    const int k = eaKinds020[f & 63];
+    if (k == EK_IX8) return slot < t020_.ixCount ? (int)t020_.ixKind[slot] : (int)EK_IX8;
+    if (k == EK_IMMW && immLong) return EK_IMML;
+    return k;
+}
+
+static inline bool indexedMode020(int f) { return eaKinds020[f & 63] == EK_IX8; }
+
+// The time of the instruction op from the tables, with its effective addresses
+template <int MODEL> void Core<MODEL>::timeOf020(Time020& s, uint16_t op) {
+    const uint16_t code = timeRows_[index_[op]];
+    const Timing020& t = t020_;
+    int row = code & 0xff;
+    if (row >= R_COUNT) {
+        switch (row) {
+        case S_MOVE: {
+            const bool immLong = (code & T_IMM_EA) != 0;
+            const int k = eaKind020(op, 0, immLong);
+            const int src = k <= EK_AN ? 0 : k <= EK_AL ? k + 1 : k == EK_IMMW ? 1 : k == EK_IMML ? 2 : k - 1;
+            const int d = eaKind020(((op >> 9) & 7) | ((op >> 3) & 0x38), indexedMode020(op) ? 1 : 0, false);
+            s.add(move020[src][d <= EK_AL ? d : d - 2]); // Dn, An, (An) to (xxx).L; (d8,An,Xn) on from 8
+            return;
+        }
+        case S_BCC: {
+            const int d = op & 0xff;
+            s.addRow(cond((op >> 8) & 15) ? R_BCC_TAKEN
+                                          : d == 0 ? R_BCC_W_NOT_TAKEN : d == 0xff ? R_BCC_L_NOT_TAKEN : R_BCC_B_NOT_TAKEN);
+            return;
+        }
+        case S_DBCC: // the condition and the count as the instruction left them
+            if (cond((op >> 8) & 15))
+                s.addRow(R_DBCC_CC_TRUE);
+            else
+                s.addRow((d_[op & 7] & 0xffff) == 0xffff ? R_DBCC_CC_FALSE_COUNT_EXPIRED
+                                                          : R_DBCC_CC_FALSE_COUNT_NOT_EXPIRED);
+            return;
+        case S_CAS: row = flagZ_ ? R_CAS_SUCCESSFUL_COMPARE : R_CAS_UNSUCCESSFUL_COMPARE; break;
+        case S_CAS2: row = flagZ_ ? R_CAS2_SUCCESSFUL_COMPARE : R_CAS2_UNSUCCESSFUL_COMPARE; break;
+        case S_CMP2: row = t.var ? R_CHK2_EA_RN : R_CMP2_EA_RN; break;
+        case S_MOVES: row = t.var ? R_MOVES_RN_EA : R_MOVES_EA_RN; break;
+        case S_DIVL: row = t.var ? R_DIVS_L_EA_DN : R_DIVU_L_EA_DN; break;
+        case S_MOVEM_R:
+            row = R_MOVEM_EA_RL;
+            s.add(perN020[N_MOVEM_EA_RL], t.n);
+            break;
+        case S_MOVEM_M:
+            row = R_MOVEM_RL_EA;
+            s.add(perN020[N_MOVEM_RL_EA], t.n);
+            break;
+        case S_BF: {
+            static const uint8_t lt5[8] = {R_BFTST_MEM_LT5_BYTES, R_BFEXTU_MEM_LT5_BYTES, R_BFCHG_MEM_LT5_BYTES,
+                                           R_BFEXTS_MEM_LT5_BYTES, R_BFCLR_MEM_LT5_BYTES, R_BFFFO_MEM_LT5_BYTES,
+                                           R_BFSET_MEM_LT5_BYTES, R_BFINS_MEM_LT5_BYTES};
+            static const uint8_t b5[8] = {R_BFTST_MEM_5_BYTES, R_BFEXTU_MEM_5_BYTES, R_BFCHG_MEM_5_BYTES,
+                                          R_BFEXTS_MEM_5_BYTES, R_BFCLR_MEM_5_BYTES, R_BFFFO_MEM_5_BYTES,
+                                          R_BFSET_MEM_5_BYTES, R_BFINS_MEM_5_BYTES};
+            row = t.var ? b5[(op >> 8) & 7] : lt5[(op >> 8) & 7];
+            break;
+        }
+        case S_CALLM: {
+            // var: 0 type $00, 1 type $01, 2 and a change of stack, 3 and a copy of n bytes
+            static const uint8_t rows[4] = {R_CALLM_TYPE_0, R_CALLM_TYPE_1_SAME_STACK, R_CALLM_TYPE_1_NEW_STACK,
+                                            R_CALLM_TYPE_1_STACK_COPY};
+            row = rows[t.var & 3];
+            if (t.var == 3) s.add(perN020[N_CALLM_TYPE_1_STACK_COPY], t.n);
+            break;
+        }
+        case S_RTM: s.addRow(t.var ? R_RTM_TYPE_1 : R_RTM_TYPE_0); return;
+        case S_RTE: {
+            static const int16_t rows[16] = {R_RTE_NORMAL, R_RTE_THROWAWAY, R_RTE_SIX_WORD, -1, -1, -1, -1, -1,
+                                             -1, R_RTE_COPROCESSOR, R_RTE_SHORT_FAULT, R_RTE_LONG_FAULT, -1, -1, -1, -1};
+            if (rows[t.var & 15] < 0) {
+                s.known = false;
+                return;
+            }
+            s.addRow(rows[t.var & 15]);
+            return;
+        }
+        default: s.known = false; return;
+        }
+    }
+    s.add(instr020[row]);
+    const int mark = instrEa020[row];
+    if (mark == EA_NONE) return;
+    const int kind = eaKind020(op, 0, (code & T_IMM_EA) != 0);
+    switch (mark) {
+    case EA_FETCH: s.add(fetchEa020[kind]); break;
+    case EA_FETCH_IMM: addImm020(s, (code & T_IMM_L) ? fetchImmL020 : fetchImmW020, fetchEa020, kind); break;
+    case EA_CALC: s.add(calcEa020[kind]); break;
+    case EA_CALC_IMM: addImm020(s, calcImmW020, calcEa020, kind); break;
+    default: s.add(jumpEa020[kind]); break;
+    }
 }
 
 } // namespace detail
