@@ -30,6 +30,17 @@ What differs from x87 and from most IEEE 754 libraries:
 - Single and double rounding precision limit the exponent range too, not only the mantissa.
 - When both operands are NANs, the result is the one in the destination.
 
+Deliberate differences from the chip, where the results here are more accurate:
+
+- FSIN, FCOS, FTAN and FSINCOS are accurate for every operand. The chip loses accuracy with large angles, and all of it
+  above about 10^20 (UM 4-32).
+- The other transcendental functions differ from the chip in the last bits, see
+  [Transcendental functions](#transcendental-functions).
+- Packed decimal can differ in the last digit, see the next paragraph.
+
+Stack use on a Cortex-M3, measured by `tests/baremetal` with generated operands: 464 bytes for the arithmetic and 1052
+bytes for the transcendental functions (GCC 16, `-O2`), 600 and 1024 bytes with `-Os`. The test fails above 2048 bytes.
+
 Packed decimal is correctly rounded in both directions, in every rounding mode and over the whole range. The manual
 promises less: 0.97 units in the last digit to nearest and 1.47 in the other modes, and only in the range of double
 precision (UM 4-7). The last digit can therefore differ from that of a real chip. The conversions multiply by a power of
@@ -54,8 +65,7 @@ units of a rounding boundary, for random operands about once in 10^13. In the co
   a square root, in forms without cancellation.
 - FSIN, FCOS and FTAN: the angle is multiplied by those of 16608 bits of 2/pi that matter for its exponent, which gives
   the distance from the nearest quarter turn. The series have 16 terms. This is accurate for every operand;
-  `tests/fpu_reduction_proof.py` shows how close an operand can be to a multiple of pi/2. The chip loses accuracy with
-  large angles, and all of it above about 10^20 (UM 4-32).
+  `tests/fpu_reduction_proof.py` shows how close an operand can be to a multiple of pi/2.
 - Measured by `fpu_accuracy_test` before rounding (10 million operands): 2^-113.6 for FTENTOX, 2^-113.7 for FETOX,
   FETOXM1, FSINH and FCOSH, 2^-121.0 for FATANH, 2^-122.9 for FTANH, 2^-124.8 or less for the others.
 - The constants and tables are in `src/fpu_tables.inc`, computed by `tests/fpu_constants_gen.cpp` with MPFR.
