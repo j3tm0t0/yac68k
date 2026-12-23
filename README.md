@@ -481,7 +481,7 @@ bool start040(m68k::Cpu& cpu) {
 - MOVES: function codes 2 and 6 become 1 and 5. 0, 3, 4 and 7 go to `read8()`, `write8()` and so on as they are, never
   to `cpuSpaceRead()` or `cpuSpaceWrite()`.
 - CAS and CAS2 without a match end the locked sequence with a write (UM40 7-26): CAS writes the value that it read, CAS2
-  the second operand, to its address.
+  the second operand, to its address (a choice: PRM 4-68 names the first operand).
 - BKPT makes one `cpuSpaceRead(0, 1, value)` (UM40 7-35) and is always an illegal instruction exception.
 - Exceptions:
   - RTE takes formats $0 to $3 ($3 is 12 bytes). All others are format errors, for now also $7.

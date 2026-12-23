@@ -377,7 +377,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opCas2(uint16_t op) {
     } else {
         d_[dc2] = (d_[dc2] & ~m) | v2;
         d_[dc1] = (d_[dc1] & ~m) | v1;
-        if (MODEL == 4) writeCycles<S, false>(a2, v2, fcData()); // operand 2 (UM40 7-26)
+        if (MODEL == 4) writeCycles<S, false>(a2, v2, fcData()); // operand 2 (UM40 7-26; PRM 4-68: 1)
     }
     lockBus(false);
     prefetch();
