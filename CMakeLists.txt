@@ -39,7 +39,7 @@ endif()
 option(YAC68K_COVERAGE "Instrument the core and the tests for coverage (Clang only)" OFF)
 if(YAC68K_COVERAGE)
   target_compile_options(yac68k PUBLIC -fprofile-instr-generate -fcoverage-mapping)
-  # Instantiate every member of the core, so that a function that nothing calls shows as not covered
+  # Instantiate every non-template member of the core, so that one that nothing calls shows as not covered
   target_compile_definitions(yac68k PRIVATE YAC68K_INSTANTIATE_ALL)
   target_link_options(yac68k PUBLIC -fprofile-instr-generate)
 endif()

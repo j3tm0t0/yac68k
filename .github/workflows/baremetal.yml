@@ -41,7 +41,7 @@ jobs:
           objs=$(make -s -C tests/baremetal core-objs COMPILER=${{ matrix.compiler }} CXXSTD=-std=${{ matrix.std }})
           # (a symbol that one object of the core defines for another is not from outside)
           undef=$(cd tests/baremetal && arm-none-eabi-nm -u $objs | awk 'NF == 2 && $1 == "U" {print $2}' | sort -u)
-          defined=$(cd tests/baremetal && arm-none-eabi-nm --defined-only $objs | awk 'NF == 3 {print $3}' | sort -u)
+          defined=$(cd tests/baremetal && arm-none-eabi-nm --defined-only --extern-only $objs | awk 'NF == 3 {print $3}' | sort -u)
           undef=$(comm -23 <(echo "$undef") <(echo "$defined"))
           echo "$undef"
           if echo "$undef" | grep -Ev '^(setjmp|longjmp|memset|memcpy|__aeabi_u?(idiv|idivmod|ldivmod))$'; then
