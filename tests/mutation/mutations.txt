@@ -289,14 +289,18 @@
 @ m68020/registers_test
 
 [68020: 24 address bits]
-- c->addrMask_ = c->model_ == Model::M68020 ? 0xffffffff : 0xffffff;
+- c->addrMask_ = c->model_ == Model::M68020 || c->model_ == Model::M68030 ? 0xffffffff : 0xffffff;
 + c->addrMask_ = 0xffffff;
 @ m68020/registers_test
 
 [68EC020: 32 address bits]
-- c->addrMask_ = c->model_ == Model::M68020 ? 0xffffffff : 0xffffff;
+- c->addrMask_ = c->model_ == Model::M68020 || c->model_ == Model::M68030 ? 0xffffffff : 0xffffff;
 + c->addrMask_ = 0xffffffff;
 @ m68020/registers_test
+
+[68030: 24 address bits]
+- c->addrMask_ = c->model_ == Model::M68020 || c->model_ == Model::M68030 ? 0xffffffff : 0xffffff;
++ c->addrMask_ = c->model_ == Model::M68020 ? 0xffffffff : 0xffffff;
 
 [68020: fast pages repeat above 16 MB]
 - uint32_t page = addr >> 16;
