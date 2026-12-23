@@ -454,6 +454,14 @@
 + uint32_t& rn = d_[(ext >> 12) & 7];
 @ m68020/registers_test
 
+[68010 frame below MOVEM to -(A7): long transfers counted as words]
+- return n * ((op & 0x40) ? 4 : 2);
++ return n * 2;
+
+[68010 frame below ADDX/SUBX/ABCD/SBCD -(A7),-(A7): destination not counted]
+- if ((op & 0x0e00) == 0x0e00) bytes += 4;
++ if (false) bytes += 4;
+
 # The addressing modes of the 68020 (M10.3)
 
 [68020: the index has no scale]

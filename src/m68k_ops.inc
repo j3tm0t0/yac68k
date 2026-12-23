@@ -438,7 +438,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
         cycles_ += 4;
         if (MODEL >= 2) tasWaits(a, true);
         bus_->tasWrite(a & busMask(), v | 0x80, fcData());
-        noteWrite(a & 0xffffff);
+        noteWrite();
     }
     if (MODEL >= 2) lockBus(false);
     if (MODEL >= 2) lockEnd020(v);
@@ -675,7 +675,7 @@ template <int MODEL> void Core<MODEL>::movesWrite(uint32_t addr, int size, uint1
     } else {
         bus_->write16(addr, v, fc);
     }
-    noteWrite(addr);
+    noteWrite();
 }
 
 // MOVES on the 68020: the operand in one piece through the 68020 bus cycles (split by the port width, ascending, no

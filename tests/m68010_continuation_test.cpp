@@ -187,17 +187,32 @@ int nextCycle(int n, int rr) {
     return rr ? n + 1 : n;
 }
 
-// A read after the fault of memory that the frame has overwritten, and that the instruction has not written before (an
-// operand just below SP, as ORI to -(A7) after a fault on its immediate word): it sees the frame, as it would see
-// that of an interrupt, on the chip too. Such a run is not compared. What the instruction has written there before is
-// compared: the frame goes below it
+// The bytes that the -(A7) operands of an instruction in supervisor mode take below SSP, where the frame must not go
+// (README): 4 for each -(A7) (also for a few opcodes whose bits only look like it), MOVEM its transfers
+uint32_t pushed(uint16_t op, uint16_t ext, bool super) {
+    if (!super) return 0;
+    if (op == 0x48a7 || op == 0x48e7) {
+        uint32_t n = 0;
+        for (int b = 0; b < 16; b++) n += (ext >> b) & 1;
+        return n * (op == 0x48e7 ? 4 : 2);
+    }
+    uint32_t bytes = (op & 0x3f) == 0x27 ? 4 : 0;
+    const int top = op >> 12;
+    if (top >= 1 && top <= 3 && ((op >> 6) & 0x3f) == 0x3c) bytes += 4; // MOVE to -(A7)
+    const bool rm = (top == 8 || top == 9 || top == 12 || top == 13) && (op & 0x0100) && ((op >> 3) & 0x27) == 0x21 &&
+                    ((op >> 6) & 3) != 3; // ADDX, SUBX, ABCD, SBCD -(Ay),-(Ax)
+    if (rm && (op & 7) == 7) bytes += 4;
+    if (rm && ((op >> 9) & 7) == 7) bytes += 4;
+    return bytes;
+}
+uint32_t pushedLow; // SSP minus pushed(): set for each opcode
+
+// An access of the run without a fault in the frame at frame (writes: all; reads: from cycle next on), to memory that
+// the instruction has not pushed: data below SP, which the frame overwrites, as an interrupt's would (README)
 bool clobbered(int next, uint32_t frame) {
-    for (int k = next; k < cycles; k++) {
-        if (clean[k].write || clean[k].addr + 1 < frame || clean[k].addr >= frame + 58) continue;
-        bool written = false; // by the instruction itself, before: then the frame must not have overwritten it
-        for (int j = 0; j < k && !written; j++)
-            written = clean[j].write && (clean[j].addr & ~1u) == (clean[k].addr & ~1u);
-        if (!written) return true;
+    for (int k = 0; k < cycles; k++) {
+        if ((!clean[k].write && k < next) || clean[k].addr + 1 < frame || clean[k].addr >= frame + 58) continue;
+        if (clean[k].addr < pushedLow || clean[k].addr >= SSP) return true;
     }
     return false;
 }
@@ -214,8 +229,9 @@ uint32_t inHandler(uint16_t op, int n, int rr) {
     if ((mem.r16(frame + 26) & 7) == 2) fail(op, n, rr, "the log does not fit the frame");
     if ((mem.r16(frame + 42) & 0xff) >= 64) fail(op, n, rr, "64 bus cycles or more before the fault");
     if ((mem.r16(frame + 42) >> 8) > maxLog) maxLog = mem.r16(frame + 42) >> 8;
-    // The frame goes below the faulted write: the handler can do it (RR set) without writing into its own frame
-    if (rr && clean[n].write && clean[n].addr + 1 >= frame && clean[n].addr < frame + 58)
+    // The frame goes below a pushed operand: the handler can write it (RR set) without writing into its own frame
+    if (rr && clean[n].write && clean[n].addr + 1 >= frame && clean[n].addr < frame + 58 &&
+        clean[n].addr >= pushedLow && clean[n].addr < SSP)
         fail(op, n, rr, "the faulted write is in the frame");
     if (rr) complete(frame, clean[n]);
     return frame;
@@ -261,6 +277,7 @@ long testAll(unsigned first, unsigned last, uint16_t sr, uint16_t ext, uint16_t 
         cpu.step();
         cpu.getRegisters(want);
         cycles = mem.count;
+        pushedLow = SSP - pushed(op, ext, (sr & 0x2000) != 0);
         for (int k = 0; k < cycles; k++) {
             written[2 * k] = mem.m[mem.log[k].addr & 0xffff];
             written[2 * k + 1] = mem.m[(mem.log[k].addr + 1) & 0xffff];
@@ -368,7 +385,7 @@ int main(int argc, char** argv) {
             if (lo <= hi) left += testAll(lo, hi, sr, ext, 0);
         }
     }
-    printf("%ld runs (%ld not compared: memory under the frame read before the instruction writes it), %ld opcodes "
+    printf("%ld runs (%ld not compared: data below SP that the frame overwrites, as an interrupt's would), %ld opcodes "
            "left out, at most %ld words of read data in a frame\n",
            runs, skipped, left, maxLog);
     printf(failures ? "FAIL: m68010 continuation (%d failures)\n" : "PASS: m68010 continuation (%d failures)\n",

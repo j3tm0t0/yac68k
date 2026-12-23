@@ -148,15 +148,27 @@ public:
             istate_ = st + (IS_CYCLE | IS_READ);
         }
     }
-    // 68010: a completed write, and its address (for where the frame of a later fault in the instruction goes)
-    void noteWrite(uint32_t a) {
-        if (MODEL == 1) {
-            const uint32_t st = istate_;
-            writeLog_[(st - (st >> 8)) & 63] = a; // the writes so far: bus cycles (bits 0-7) minus reads (8-15)
-            istate_ = st + IS_CYCLE;
+    // The bytes that an instruction's -(A7) operands take below SP at most (4 for each; MOVEM: its transfers, the mask
+    // is the extension word). Also counts a few opcodes whose bits only look like -(A7), such as Bcc with displacement
+    // $27: their frame then goes a little lower, which RTE undoes
+    static uint32_t predecA7Bytes(uint16_t op, uint16_t ext) {
+        if ((op & 0xffbf) == 0x48a7) { // MOVEM regs,-(A7)
+            uint32_t n = 0;
+            for (uint16_t m = ext; m; m &= (uint16_t)(m - 1)) n++;
+            return n * ((op & 0x40) ? 4 : 2);
         }
+        // The effective address field (MOVE to -(A7) moves A7 before its write: the frame goes below it anyway)
+        uint32_t bytes = (op & 0x3f) == 0x27 ? 4 : 0;
+        // ADDX, SUBX, ABCD, SBCD -(Ay),-(Ax)
+        if ((op & 0xa000) == 0x8000 && (op & 0x0138) == 0x0108 && (op & 0xc0) != 0xc0) {
+            if ((op & 7) == 7) bytes += 4;
+            if ((op & 0x0e00) == 0x0e00) bytes += 4;
+        }
+        return bytes;
     }
-    int writeNo() const { return (cycleNo() - readNo()) & 0xff; }
+    void noteWrite() {
+        if (MODEL == 1) istate_ += IS_CYCLE;
+    }
     int cycleNo() const { return (int)(istate_ & 0xff); }
     int readNo() const { return (int)((istate_ >> 8) & 0xff); }
     int inInstr() const { return (int)((istate_ >> 16) & 0xff); }
