@@ -1,4 +1,4 @@
-// MC68030 paged memory management unit: Core<MODEL> with MODEL >= 3 (included from m68k_core.inc).
+// MC68030 paged memory management unit: Core<MODEL> with MODEL == 3 (included from m68k_core.inc).
 //
 // Sources: MC68030 Enhanced 32-bit Microprocessor User's Manual, third edition (UM30), section 9; M68000 Family
 // Programmer's Reference Manual (PRM). The registers are in CpuCore (tc_, crp_, srp_, tt0_, tt1_, mmusr_; their

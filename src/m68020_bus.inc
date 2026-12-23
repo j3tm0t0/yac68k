@@ -110,7 +110,7 @@ template <int MODEL> template <int S, bool FAST, bool XLATE> uint32_t Core<MODEL
     uint32_t v = 0;
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
-        if (MODEL >= 3 && XLATE) a = translate(a, fc, false, busLocked_);
+        if (MODEL == 3 && XLATE) a = translate(a, fc, false, busLocked_);
         CycleClass c;
         const uint8_t* p = cyclePage(a, fc, false, c);
         if (!FAST) p = nullptr;
@@ -137,7 +137,7 @@ template <int S, bool FAST, bool XLATE>
 void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
-        if (MODEL >= 3 && XLATE) a = translate(a, fc, true, busLocked_);
+        if (MODEL == 3 && XLATE) a = translate(a, fc, true, busLocked_);
         CycleClass c;
         uint8_t* p = cyclePage(a, fc, true, c);
         if (!FAST) p = nullptr;
