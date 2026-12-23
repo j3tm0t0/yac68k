@@ -50,7 +50,8 @@ cd build && ctest
   against a direct call of the arithmetic, exceptions, conditions, and a checksum over a generated sequence of commands.
 - `mc68881_test`: the MC68881 as a peripheral (`src/mc68881.cpp`): the first responses to all 65,536 command words
   against a table written from the manual, 100,000 generated instructions through a driver against the FPU used directly,
-  every access in every phase of the dialogs, exceptions, saved state in the middle of dialogs, and a checksum.
+  every access in every phase of the dialogs, exceptions, saved state in the middle of dialogs, the frames of FSAVE and
+  FRESTORE, with another program between any two accesses and with damaged frames, and a checksum.
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
   (LGPL), which nothing else uses. Many operands are next to the hard places: table entries and the midpoints between

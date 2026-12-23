@@ -125,6 +125,9 @@ public:
     void setInstructionAddress(uint32_t address) { fpiar_ = address; }
     bool used() const { return used_; } // an instruction was executed since the reset
 
+    // FRESTORE of a frame that is not null: the exceptional operand, and whether an exception is pending
+    void restore(const uint32_t exceptional[3], bool pending);
+
     void saveState(FpuState& s) const;
     // Returns false and changes nothing if the version or a value is not valid
     bool loadState(const FpuState& s);

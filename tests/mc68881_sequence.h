@@ -61,6 +61,18 @@ public:
         return 0xffff;
     }
 
+    // FSAVE and FRESTORE of the same frame
+    void saveAndRestore() {
+        uint32_t frame[45];
+        const uint16_t format = read(0x04);
+        const int longs = format >> 8 ? (format & 0xff) / 4 : 0;
+        if (longs > 45) return;
+        for (int i = longs - 1; i >= 0; i--) frame[i] = readLong();
+        write(0x06, format);
+        if (read(0x06) != format) return;
+        for (int i = 0; i < longs; i++) writeLong(0x10, frame[i]);
+    }
+
 private:
     m68k::Mc68881& device_;
     const uint32_t* in_ = nullptr; // operands, the first ones used first
@@ -87,7 +99,7 @@ private:
 };
 
 const uint32_t kSteps = 5000;
-const uint64_t kChecksum = 0xba2826152652c14bULL;
+const uint64_t kChecksum = 0x2f2595acef3d33b3ULL;
 
 inline uint64_t checksum(uint32_t steps) {
     m68k::Mc68881 device;
@@ -101,6 +113,7 @@ inline uint64_t checksum(uint32_t steps) {
         for (int j = 0; j < 3; j++) in[j] = s.data[j];
         driver.wrong = i % 8 == 0 ? (uint64_t)1 << (s.dn & 31) : 0;
         const uint16_t r = driver.run(s.conditional, s.word, s.address, s.dn, in);
+        if (i % 5 == 0) driver.saveAndRestore();
         if ((r & 0x1c00) == 0x1c00 || i % 8 == 0) driver.write(0x02, 1);
     }
     return driver.sum;

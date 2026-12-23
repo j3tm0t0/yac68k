@@ -25,7 +25,24 @@ enum : uint16_t {
 
 const uint16_t kVectorProtocolViolation = 13;
 const uint16_t kProtocolViolation = kMidInstruction | kVectorProtocolViolation;
-const uint16_t kInvalidFormat = 0x0200; // UM Table 6-6
+
+// Format words (UM Table 6-6): the version and the number of bytes that follow the first long word of the frame
+const uint16_t kInvalidFormat = 0x0200;
+const uint16_t kIdleFormat = 0x1f18;
+const uint16_t kBusyFormat = 0x1fb4;
+const int kIdleLongs = 6, kBusyLongs = 45;
+
+// The BIU flags of an idle frame (UM 6-31 to 6-33)
+const uint32_t kViolationPending = 0x80000000;
+const uint32_t kInstruction = 0x70000000; // UM Table 6-4
+const uint32_t kNoInstruction = 0x70000000;
+const uint32_t kCommandPending = 0x30000000;
+const uint32_t kConditionPending = 0x10000000;
+const uint32_t kNoExceptionPending = 0x08000000;
+const uint32_t kNoOperandPending = 0x04000000;
+const uint32_t kUndefinedFlags = 0x0000ffff; // written as ones
+
+const int kFrameData = 10; // long words of a frame that have a meaning
 
 int longsOf(int bytes) { return (bytes + 3) / 4; }
 
@@ -51,15 +68,14 @@ void Mc68881::reset() {
     word_ = primitive_ = 0;
     restore_ = kInvalidFormat;
     dn_ = data_[0] = data_[1] = data_[2] = fpsr_ = 0;
+    frameLongs_ = 0;
+    for (uint32_t& x : frame_) x = 0;
 }
 
 uint16_t Mc68881::read16(uint32_t address) {
     switch (address & 0x1e) {
     case 0x00: return response();
-    case 0x04: // save. There are no frames yet, so only the state after a reset can be saved
-        if (fpu_.used()) return kInvalidFormat;
-        phase_ = kIdle;
-        return 0;
+    case 0x04: return save();
     case 0x06: return restore_;
     case 0x10: return readOperand(false);
     case 0x12: return readOperand(true);
@@ -74,15 +90,7 @@ void Mc68881::write16(uint32_t address, uint16_t value) {
         stop();
         fpu_.acknowledgeException();
         break;
-    case 0x06: // restore. The null frame resets the FPU
-        if (value >> 8 == 0) {
-            reset();
-            restore_ = value;
-        } else {
-            stop();
-            restore_ = kInvalidFormat;
-        }
-        break;
+    case 0x06: restore(value); break;
     case 0x0a: start(kCommand, value); break;
     case 0x0e: start(kCondition, value); break;
     case 0x10: writeOperand(false, value); break;
@@ -220,6 +228,20 @@ bool Mc68881::nextLong(bool lower, int length) {
 }
 
 void Mc68881::writeOperand(bool lower, uint16_t value) {
+    if (phase_ == kRestoreFrame) {
+        if (longs_ < kFrameData) {
+            uint32_t& data = frame_[longs_];
+            data = lower ? (data & 0xffff0000) | value : (data & 0xffff) | (uint32_t)value << 16;
+        }
+        if (nextLong(lower, 4 * frameLongs_)) {
+            if (frameLongs_ == kIdleLongs) {
+                restoreIdle();
+            } else {
+                restoreBusy();
+            }
+        }
+        return;
+    }
     if (phase_ != kRegister && phase_ != kTransferIn) {
         violation();
         return;
@@ -254,6 +276,12 @@ void Mc68881::received(const Command& c) {
 }
 
 uint16_t Mc68881::readOperand(bool lower) {
+    if (phase_ == kSaveFrame) {
+        const int position = frameLongs_ - 1 - longs_;
+        const uint32_t data = position < kFrameData ? frame_[position] : 0;
+        if (nextLong(lower, 4 * frameLongs_)) phase_ = kIdle;
+        return (uint16_t)(lower ? data : data >> 16);
+    }
     if (phase_ != kTransferOut) {
         violation();
         return 0xffff;
@@ -296,6 +324,93 @@ void Mc68881::stop() {
     phase_ = kIdle;
 }
 
+// FSAVE (UM 6.4.3, 7.5.3.1): takes the state apart, so that the operand register can deliver the frame. Afterwards no
+// instruction is in progress and no exception is pending.
+uint16_t Mc68881::save() {
+    if (phase_ == kSaveFrame || phase_ == kRestoreFrame) return kInvalidFormat;
+    if (phase_ == kIdle && !fpu_.used()) return 0;
+    FpuState s;
+    fpu_.saveState(s);
+    const uint32_t exceptional[3] = {(uint32_t)s.exceptional.signExp << 16, (uint32_t)(s.exceptional.mant >> 32),
+                                     (uint32_t)s.exceptional.mant};
+    const bool busy = phase_ >= kConverting;
+    if (busy) {
+        // UM Figure 6-4 does not tell what is in it
+        frame_[0] = (uint32_t)phase_ << 24 | (uint32_t)longs_ << 16 | (uint32_t)registers_ << 8 | vector_;
+        frame_[1] = (uint32_t)word_ << 16 | s.pending;
+        frame_[2] = dn_;
+        for (int i = 0; i < 3; i++) frame_[3 + i] = data_[i];
+        frame_[6] = fpsr_;
+        for (int i = 0; i < 3; i++) frame_[7 + i] = exceptional[i];
+    } else {
+        const bool violation = phase_ == kException && primitive_ == kProtocolViolation;
+        // An exception that was reported, but not acknowledged, is still pending. A line F exception is not.
+        const bool pending = s.pending || (phase_ == kException && (primitive_ & 0xff) >= kVectorBsun);
+        frame_[0] = (uint32_t)word_ << 16 | 0xffff;
+        for (int i = 0; i < 3; i++) frame_[1 + i] = exceptional[i];
+        frame_[4] = 0; // the operand register, marked as not valid
+        frame_[5] = kUndefinedFlags | kNoOperandPending | (violation ? kViolationPending : 0) |
+                    (pending ? 0 : kNoExceptionPending) |
+                    (phase_ == kCommand ? kCommandPending : phase_ == kCondition ? kConditionPending : kNoInstruction);
+    }
+    fpu_.acknowledgeException();
+    phase_ = kSaveFrame;
+    longs_ = 0;
+    frameLongs_ = busy ? kBusyLongs : kIdleLongs;
+    return busy ? kBusyFormat : kIdleFormat;
+}
+
+// FRESTORE (UM 6.4.4, 7.5.3.2), with the format word of the frame
+void Mc68881::restore(uint16_t format) {
+    if (format >> 8 == 0) { // the null frame: a reset. The lower byte does not matter (UM 6-31)
+        reset();
+        restore_ = format;
+        return;
+    }
+    stop();
+    restore_ = kInvalidFormat;
+    if (format != kIdleFormat && format != kBusyFormat) return;
+    restore_ = format;
+    fpu_.acknowledgeException();
+    phase_ = kRestoreFrame;
+    longs_ = 0;
+    frameLongs_ = format == kIdleFormat ? kIdleLongs : kBusyLongs;
+    for (uint32_t& x : frame_) x = 0;
+}
+
+// The last long word of an idle frame was written. Software may have changed it (UM 6-33).
+void Mc68881::restoreIdle() {
+    const uint32_t flags = frame_[5];
+    phase_ = kIdle;
+    fpu_.restore(&frame_[1], !(flags & kNoExceptionPending));
+    if (flags & kViolationPending) {
+        exception(kProtocolViolation);
+    } else if ((flags & kInstruction) == kCommandPending) {
+        start(kCommand, (uint16_t)(frame_[0] >> 16));
+    } else if ((flags & kInstruction) == kConditionPending) {
+        start(kCondition, (uint16_t)(frame_[0] >> 16));
+    }
+}
+
+// The same with a busy frame. It goes through the checks of loadState(). If it is damaged, nothing is in progress.
+void Mc68881::restoreBusy() {
+    phase_ = kIdle;
+    fpu_.restore(&frame_[7], false);
+    Mc68881State s;
+    saveState(s);
+    s.phase = (uint8_t)(frame_[0] >> 24);
+    if (s.phase < kConverting || s.phase > kTransferOut) return;
+    s.longs = (uint8_t)(frame_[0] >> 16);
+    s.registers = (uint8_t)(frame_[0] >> 8);
+    s.vector = (uint8_t)frame_[0];
+    s.word = (uint16_t)(frame_[1] >> 16);
+    s.fpu.pending = frame_[1] & 1;
+    s.dn = frame_[2];
+    for (int i = 0; i < 3; i++) s.data[i] = frame_[3 + i];
+    s.fpsr = frame_[6];
+    loadState(s);
+}
+
 void Mc68881::saveState(Mc68881State& s) const {
     s.version = Mc68881State::VERSION;
     fpu_.saveState(s.fpu);
@@ -309,6 +424,8 @@ void Mc68881::saveState(Mc68881State& s) const {
     s.dn = dn_;
     for (int i = 0; i < 3; i++) s.data[i] = data_[i];
     s.fpsr = fpsr_;
+    s.frameLongs = frameLongs_;
+    for (int i = 0; i < kFrameData; i++) s.frame[i] = frame_[i];
 }
 
 bool Mc68881::loadState(const Mc68881State& s) {
@@ -322,7 +439,8 @@ bool Mc68881::loadState(const Mc68881State& s) {
     const int count = isRegisters(c.transfer) ? fpu.registerList(c, s.dn, list) : 1;
     bool valid = s.vector == kNoException || isArithmeticVector(s.vector);
     // The dialog of a command starts only after the report of a pending exception
-    if (s.phase >= kConverting && reportsExceptions(c.transfer) && fpu.pendingException()) valid = false;
+    const bool dialog = s.phase >= kConverting && s.phase <= kTransferOut;
+    if (dialog && reportsExceptions(c.transfer) && fpu.pendingException()) valid = false;
     if (!valid) return false;
     switch (s.phase) {
     case kException: valid = isException(s.primitive); break;
@@ -338,6 +456,10 @@ bool Mc68881::loadState(const Mc68881State& s) {
         valid = (c.transfer == kOperandOut || c.transfer == kControlOut || c.transfer == kRegistersOut) &&
                 s.longs < longsOf(c.length) && s.registers < count;
         break;
+    case kSaveFrame:
+    case kRestoreFrame:
+        valid = (s.frameLongs == kIdleLongs || s.frameLongs == kBusyLongs) && s.longs < s.frameLongs;
+        break;
     default: break;
     }
     if (!valid) return false;
@@ -352,6 +474,8 @@ bool Mc68881::loadState(const Mc68881State& s) {
     dn_ = s.dn;
     for (int i = 0; i < 3; i++) data_[i] = s.data[i];
     fpsr_ = s.fpsr;
+    frameLongs_ = s.frameLongs;
+    for (int i = 0; i < kFrameData; i++) frame_[i] = s.frame[i];
     return true;
 }
 

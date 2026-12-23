@@ -3,9 +3,9 @@
 // For a CPU without a coprocessor interface, such as the 68000 or 68010. Software does the dialog that a 68020 does by
 // itself: it writes the command word to a register, reads the response register, does what the response asks for, and
 // so on. Mc68881 has these registers (CIR, coprocessor interface registers) and the dialog; Fpu does the instructions.
-// Written from the MC68881/MC68882 User's Manual (UM), section 7 and 11.2.
+// Written from the MC68881/MC68882 User's Manual (UM), sections 6.4, 7 and 11.2.
 //
-// Not included yet: the frames of FSAVE and FRESTORE, and the time that an instruction takes.
+// Not included yet: the time that an instruction takes.
 #pragma once
 #include <stdint.h>
 
@@ -29,6 +29,8 @@ struct Mc68881State {
     uint32_t dn;        // data register with the k-factor or the register list
     uint32_t data[3];   // the operand
     uint32_t fpsr;      // before FMOVE to memory
+    uint8_t frameLongs; // size of the state frame that is transferred
+    uint32_t frame[10]; // its contents, without the long words that have no meaning
 };
 
 class Mc68881 {
@@ -66,6 +68,8 @@ private:
         kSelect,      // a read of the register list
         kTransferIn,  // writes of the operand register
         kTransferOut, // reads of the operand register
+        kSaveFrame,   // reads of the operand register: the state frame, from its last long word to the first
+        kRestoreFrame, // writes of the operand register: the state frame, from its first long word to the last
         kPhases
     };
 
@@ -74,6 +78,8 @@ private:
     uint8_t longs_, registers_, vector_;
     uint16_t word_, primitive_, restore_;
     uint32_t dn_, data_[3], fpsr_;
+    uint8_t frameLongs_;
+    uint32_t frame_[10];
 
     fpu::Command command() const;
     uint16_t response();
@@ -92,6 +98,10 @@ private:
     uint16_t exception(uint16_t primitive);
     void violation();
     void stop();
+    uint16_t save();
+    void restore(uint16_t format);
+    void restoreIdle();
+    void restoreBusy();
 };
 
 } // namespace m68k
