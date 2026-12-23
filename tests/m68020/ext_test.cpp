@@ -460,6 +460,11 @@ void testWaitStates() {
             runOne(cpu, bus, c.addr, 0x2700, res);
             CHECK(res.cycles - ref.cycles == c.waits, "%s%s: %d wait cycles, want %d", c.name,
                   fast ? ", fast page" : "", res.cycles - ref.cycles, c.waits);
+            if (fast) {
+                // Still read and written directly, with and without waits
+                expectCalls(c.name, ref, "");
+                expectCalls(c.name, res, "");
+            }
         }
     }
 
@@ -632,6 +637,8 @@ void testFastPagesAbove16MB() {
     setup(bus, MOVE_L_READ);
     runOne(cpu, bus, 0x12370100, 0x2700, res);
     expectCalls("read of a read-only fast page", res, "");
+    CHECK(res.d1 == (uint32_t)(rd[0x100] << 24 | rd[0x101] << 16 | rd[0x102] << 8 | rd[0x103]),
+          "read of a read-only fast page: d1 %lx", (unsigned long)res.d1);
     setup(bus, MOVE_L_READ);
     runOne(cpu, bus, 0x12380100, 0x2700, res);
     expectCalls("read of a write-only fast page", res, "P12380100 r4@12380100");
@@ -670,6 +677,7 @@ void testUnmapTakesNoBlock() {
     // Blocks are not given back until the next setExtension(): not by unmapping, not by clearFastPages(), not by
     // giving a whole area one class again
     CHECK(cpu.setFastPage32(true, 0x0700, nullptr, nullptr), "unmapping the page at $07000000");
+    CHECK(onBus(cpu, bus, 0x07000100), "the page at $07000000 is still mapped");
     CHECK(!cpu.setFastPage32(true, 0x0800, host, host), "unmapping gave the detail block back");
     cpu.clearFastPages();
     CHECK(!cpu.setFastPage32(true, 0x0800, host, host), "clearFastPages() gave the detail block back");
@@ -742,6 +750,28 @@ void testPageClassBlocks() {
     }
 }
 
+// A refused setPageClass() over several areas takes no block: with one block, a call that needs two fails, and the
+// block is still free afterwards
+void testFailedCallKeepsBlocks() {
+    static TestBus bus;
+    static ExtMemory mem;
+    m68k::Cpu cpu(&bus);
+    if (!make020(cpu, mem.bytes, 1)) return;
+    CHECK(cpu.setBusClass(2, busClass(16)), "class 2");
+    // $180-$37F: a part of area 1, area 2 whole, a part of area 3: two blocks
+    CHECK(!cpu.setPageClass(0x0180, 0x0200, 2), "pages $180-$37F with one detail block");
+    CHECK(asksPortWidth(cpu, bus, 0x01800100) && asksPortWidth(cpu, bus, 0x02800100) &&
+              asksPortWidth(cpu, bus, 0x03000100), "a refused setPageClass() changed a page");
+    // The one block is still there: for area 9, and for area 1 or 3 too
+    CHECK(cpu.setPageClass(0x0910, 1, 2), "a refused setPageClass() used up the detail block");
+    // The same with setFastPage32() after a refused call
+    m68k::Cpu cpu2(&bus);
+    if (!make020(cpu2, mem.bytes, 1)) return;
+    CHECK(cpu2.setBusClass(2, busClass(16)), "class 2");
+    CHECK(!cpu2.setPageClass(0x01f0, 0x0120, 2), "pages $1F0-$30F with one detail block");
+    CHECK(cpu2.setFastPage32(true, 0x0a00, bus.mem, bus.mem), "a refused setPageClass() used up the detail block");
+}
+
 // The block of one Cpu does not affect another
 void testTwoCpus() {
     static TestBus bus;
@@ -778,12 +808,18 @@ void testModels() {
             continue;
         }
         m68k::Cpu plain(&bus);
-        if (!plain.setModel(model)) continue;
+        if (!plain.setModel(model)) {
+            CHECK(false, "setModel(%d) refused", (int)model);
+            continue;
+        }
         setup(bus, MOVE_L_READ);
         runOne(plain, bus, 0x10100, 0x2700, ref);
 
         m68k::Cpu cpu(&bus);
-        if (!cpu.setModel(model)) continue;
+        if (!cpu.setModel(model)) {
+            CHECK(false, "setModel(%d) refused", (int)model);
+            continue;
+        }
         CHECK(cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(1)), "setExtension() on model %d", (int)model);
         CHECK(cpu.setBusClass(1, busClass(8, 3, 3, 3, 3, 3, 3)) && cpu.setPageClass(0, 0x10, 1),
               "classes on model %d", (int)model);
@@ -850,6 +886,7 @@ int main() {
     testFastPagesAbove16MB();
     testUnmapTakesNoBlock();
     testPageClassBlocks();
+    testFailedCallKeepsBlocks();
     testTwoCpus();
     testModels();
     testNotInState();
