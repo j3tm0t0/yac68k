@@ -135,9 +135,9 @@ public:
         return width;
     }
     bool locked = false; // busLock() (m68k.h)
-    int lockOns = 0;     // busLock(true) calls while not locked: one per locked sequence held without a break
+    int lockOns = 0;     // busLock(true) calls: one per locked sequence, held without a break
     void busLock(bool l) override {
-        if (l && !locked) lockOns++;
+        if (l) lockOns++; // every call: m68k.h has one busLock(true), before the first read
         locked = l;
     }
     // Back to journal entry j: the bytes written since

@@ -121,7 +121,7 @@ public:
     bool locked = false;
     int lockedCalls = 0, lockOns = 0;
     void busLock(bool l) override {
-        if (l && !locked) lockOns++;
+        if (l) lockOns++; // every call: m68k.h has one busLock(true), before the first read
         locked = l;
     }
 };
