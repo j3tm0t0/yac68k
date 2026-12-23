@@ -219,17 +219,23 @@ void Cpu::refetch() {
     irc_ = fetch(pc_ + 2);
 }
 
+// 分岐先が奇数ならアドレスエラー。積む PC は faultPc_ (命令ごとに決める。既定は pc_ + 2)、I/N ビットは 0
 void Cpu::jump(uint32_t addr, int gap) {
-    if (addr & 1) {
-        // 分岐先が奇数: 積む PC は分岐先 - 4、I/N ビットは 1 (命令外)
-        faultPc_ = addr - 4;
-        faultNotInstr_ = true;
-        addressError(addr, false, true);
-    }
+    if (addr & 1) addressError(addr, false, true);
     pc_ = addr;
     ird_ = fetch(addr);
     idle(gap);
     irc_ = fetch(addr + 2);
+}
+
+// 例外処理でベクタの番地へ分岐する。奇数ならアドレスエラーで、積む PC は分岐先 - 4、I/N ビットは 1 (命令外)
+void Cpu::jumpVector(uint32_t addr) {
+    if (addr & 1) {
+        faultPc_ = addr - 4;
+        faultNotInstr_ = true;
+        addressError(addr, false, true);
+    }
+    jump(addr, 2);
 }
 
 void Cpu::push16(uint16_t v) {
@@ -243,6 +249,7 @@ void Cpu::push32(uint32_t v) {
 }
 
 uint32_t Cpu::readPredecLong(int reg) {
+    if (a_[reg] & 1) addressError(a_[reg] - 2, false, false); // An は元のまま
     a_[reg] -= 2;
     uint32_t lo = read<2>(a_[reg]);
     a_[reg] -= 2;
@@ -270,7 +277,7 @@ void Cpu::exception(int vector, uint32_t pushPc, int idleBefore) {
     write<2>(a_[7], old);
     write<2>(a_[7] + 2, pushPc >> 16);
     uint32_t v = read<4>(vector * 4);
-    jump(v, 2);
+    jumpVector(v);
 }
 
 void Cpu::privilegeViolation() {
@@ -306,7 +313,7 @@ void Cpu::interrupt(int level) {
     write<2>(a_[7], old);
     write<2>(a_[7] + 2, pc_ >> 16);
     uint32_t v = read<4>(vec * 4);
-    jump(v, 2);
+    jumpVector(v);
 }
 
 // グループ 0 (バスエラー、アドレスエラー)。命令を打ち切って longjmp する
@@ -321,12 +328,13 @@ void Cpu::group0(int vector, uint32_t addr, bool write, int fc) {
     inGroup0_ = true;
     uint16_t old = getSR();
     uint16_t status = (uint16_t)((curOp_ & 0xffe0) | (write ? 0 : 0x10) | (faultNotInstr_ ? 0x08 : 0) | fc);
-    uint32_t pushPc = faultPc_ != NO_FAULT_PC ? faultPc_ : pc_;
+    // 積む PC は既定で pc_ + 2 (命令の先頭 + 2 + 読んだ拡張語)。実効アドレスの計算などで変わるところは faultPc_ に置く
+    uint32_t pushPc = faultPc_ != NO_FAULT_PC ? faultPc_ : pc_ + 2;
     faultPc_ = NO_FAULT_PC;
     faultNotInstr_ = false;
     setSupervisor(true);
     tflag_ = false;
-    idle(4);
+    idle(8);
     a_[7] -= 14;
     this->write<2>(a_[7] + 12, pushPc & 0xffff);
     this->write<2>(a_[7] + 8, old);
@@ -336,12 +344,13 @@ void Cpu::group0(int vector, uint32_t addr, bool write, int fc) {
     this->write<2>(a_[7] + 0, status);
     this->write<2>(a_[7] + 2, addr >> 16);
     uint32_t v = read<4>(vector * 4);
-    jump(v, 2);
+    jumpVector(v);
     inGroup0_ = false;
     YAC68K_LONGJMP(abort_, 1);
 }
 
 void Cpu::addressError(uint32_t addr, bool write, bool prog) {
+    cycles_ += 4; // 奇数アドレスのバスサイクルも AS を出さずに 4 サイクルかかる
     group0(3, addr, write, prog ? fcProg() : fcData());
 }
 
@@ -404,6 +413,7 @@ inline void Cpu::execOne() {
     uint16_t op = ird_;
     curOp_ = op;
     noTrace_ = false;
+    faultPc_ = NO_FAULT_PC;
     table_[op](this, op);
     if (trace && !noTrace_) exception(9, pc_, 4); // トレース例外は 34 サイクル
 }
@@ -458,21 +468,28 @@ template <int S> uint32_t Cpu::ea(int mode, int reg, int idxIdle, int pdIdle) {
         return a_[reg];
     case 3: {
         uint32_t a = a_[reg];
+        // ロングの (An)+ は読み終えてから進める。奇数ならこのあとの読み出しでアドレスエラーになり、An は元のまま
+        if (S == 4 && (a & 1)) return a;
         a_[reg] += (S == 1 && reg == 7) ? 2 : S;
         return a;
     }
     case 4:
         idle(pdIdle);
         a_[reg] -= (S == 1 && reg == 7) ? 2 : S;
+        if (S == 2) faultPc_ = pc_ + 4; // バイト・ワードの -(An) は減らす間に PC も進む
         return a_[reg];
     case 5: {
         uint32_t base = a_[reg];
-        return base + (uint32_t)(int32_t)(int16_t)readExt();
+        uint32_t a = base + (uint32_t)(int32_t)(int16_t)readExt();
+        faultPc_ = pc_; // 変位のあるモードでは PC がまだ進んでいない
+        return a;
     }
     case 6: {
         idle(idxIdle);
         uint32_t base = a_[reg];
-        return base + indexValue(readExt());
+        uint32_t a = base + indexValue(readExt());
+        faultPc_ = pc_;
+        return a;
     }
     case 7:
         switch (reg) {
@@ -482,12 +499,16 @@ template <int S> uint32_t Cpu::ea(int mode, int reg, int idxIdle, int pdIdle) {
             return readExtLong();
         case 2: {
             uint32_t base = pc_ + 2;
-            return base + (uint32_t)(int32_t)(int16_t)readExt();
+            uint32_t a = base + (uint32_t)(int32_t)(int16_t)readExt();
+            faultPc_ = pc_;
+            return a;
         }
         case 3: {
             idle(idxIdle);
             uint32_t base = pc_ + 2;
-            return base + indexValue(readExt());
+            uint32_t a = base + indexValue(readExt());
+            faultPc_ = pc_;
+            return a;
         }
         }
     }

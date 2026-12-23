@@ -228,6 +228,7 @@ public: // internal
     void prefetch();
     void refetch();
     void jump(uint32_t addr, int gap = 0);
+    void jumpVector(uint32_t addr);
     void push16(uint16_t v);
     void push32(uint32_t v);
     uint32_t pop32();
@@ -270,6 +271,7 @@ public: // internal
     template <int S> void opAddq(uint16_t op);
     template <int S> void opSubq(uint16_t op);
     template <int S> void opMove(uint16_t op);
+    [[noreturn]] void moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int sreg, int dmode, bool absLongMem);
     template <int S> void opMovea(uint16_t op);
     void opMoveq(uint16_t op);
     template <int S, int OP> void opUnary(uint16_t op);
