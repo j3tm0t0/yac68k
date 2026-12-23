@@ -244,7 +244,7 @@ template <int MODEL> template <int S> void Core<MODEL>::lockedWrite020(uint32_t 
 template <int MODEL> void Core<MODEL>::oddTarget020(uint32_t addr) {
     pc_ = addr;
     ird_ = irc_ = 0;
-    flow_ = true;
+    flowChanged();
     noTrace_ = true; // the address error comes first (UM 6.1.3: exception processing begins immediately)
     pipeOdd_ = true;
     pipeFault_ = true;

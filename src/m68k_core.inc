@@ -195,12 +195,11 @@ template <int MODEL> void Core<MODEL>::jump(uint32_t addr, int gap) {
     if (MODEL >= 2 && (addr & 1)) return oddTarget020(addr); // src/m68020_fault.inc
     noteCycle(0); // an instruction fetch
     if (addr & 1) addressError(addr, false, true);
-    if (MODEL >= 2) holdKey_ = 0; // a change of flow empties the 68020's holding register (README: our choice)
+    flowChanged(); // 68020: empties the holding register (README: our choice), T0 traces
     pc_ = addr;
     ird_ = fetch(addr);
     idle(gap);
     irc_ = fetch(addr + 2);
-    if (MODEL >= 2) flow_ = true; // a change of flow, for the 68020's trace (src/m68020_exc.inc)
 }
 
 // Branch to a vector's address in exception processing. An odd address causes an address error that stacks the

@@ -272,6 +272,9 @@ constexpr int EXT_MAX_BLOCKS = 127;
 template <int LINES, int LONGS> struct DirectCache {
     static constexpr int SLOTS = 64;
     static_assert(LINES > 0 && LONGS > 0 && LONGS < 64 && LINES * LONGS == SLOTS, "64 long words in whole lines");
+    // Placement form only: CpuCore starts the union member's lifetime with it (no <new>, and no memset call)
+    static void* operator new(size_t, void* p) noexcept { return p; }
+    static void operator delete(void*, void*) noexcept {}
     void clear() {
         for (int i = 0; i < LINES; i++) tag[i] = 0;
         for (int i = 0; i < SLOTS; i++) data[i] = 0;
