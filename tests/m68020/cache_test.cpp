@@ -239,7 +239,8 @@ void testLongFetches() {
             if (longs < 64) seen[longs++] = c.addr;
         }
         // start() gives the words at CODE in Registers::prefetch; the long words after it are read
-        for (uint32_t a = CODE + 4; a < CODE + 32; a += 4) expect(name, "a long word of the code not read", readLong(a));
+        for (uint32_t a = CODE + 4; a < CODE + 32; a += 4)
+            expect(name, "a long word of the code not read", readLong(a));
     }
     // A jump to a word at 4n+2: the whole aligned long word at 4n is read (UM 5-21)
     {
