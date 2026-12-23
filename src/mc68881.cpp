@@ -90,7 +90,7 @@ void Mc68881::reset() {
     frameLongs_ = 0;
     for (uint32_t& x : frame_) x = 0;
     busy_ = wait_ = 0;
-    written_ = 0;
+    written_ = moved_ = 0;
 }
 
 void Mc68881::setTiming(bool on) {
@@ -331,6 +331,7 @@ void Mc68881::startClocks(const Command& c) {
     // The MC68882: busy_ is what the arithmetic unit still has to do. These times come from UM Table 8-3 (docs/fpu.md).
     const auto conflict = [this](int n) { return busy_ && (written_ >> n & 1); };
     const int n = c.word >> 7 & 7;
+    moved_ = out || fpu_.isPlainMove();
     if (out) {
         if (!isReal(format)) {
             wait_ = fpu_.arithmeticUnitClocks();
@@ -345,14 +346,14 @@ void Mc68881::startClocks(const Command& c) {
     if (constant || (in && !isReal(format))) { // the arithmetic unit does the conversion too
         wait_ = busy_;
         busy_ += fpu_.arithmeticUnitClocks();
-        if (in && !wait_) busy_ += 3;
+        if (in && wait_ < 3) busy_ += 3 - wait_;
         if (in) return; // release() sets written_
     } else if (fpu_.isPlainMove()) {
         if (conflict(n) || (!in && conflict(format))) {
             wait_ = busy_ + (in ? kConflictClocks : kRegisterMoveClocks);
-        } else {
-            wait_ = in ? kMoveClocks : kRegisterMoveClocks;
         }
+        const uint32_t alone = in ? kMoveClocks : kRegisterMoveClocks;
+        if (wait_ < alone) wait_ = alone;
         if (busy_ < wait_) busy_ = wait_;
         return; // the instruction in the arithmetic unit stays the same
     } else {
@@ -514,7 +515,8 @@ void Mc68881::stop(Stop extent) {
         fpu_.setStatus(fpsr_);
         wait_ = 0;
     } else if (busy_ && extent != kDialog) {
-        fpu_.setStatus(fpsr_);
+        // FPSR stays if the last instruction, an FMOVE, was complete before the one in the arithmetic unit
+        if (wait_ || !moved_) fpu_.setStatus(fpsr_);
         fpu_.acknowledgeException(); // the instruction did not get as far as its exception
         // An integer waits for the instruction before it, if there is one. The other instructions that can be aborted
         // here have an exception enabled, so there is none.
@@ -654,6 +656,7 @@ void Mc68881::saveState(Mc68881State& s) const {
     s.clocks = busy_;
     s.waitClocks = wait_;
     s.written = model_ == FpuModel::MC68882 && busy_ ? written_ : 0;
+    s.moved = model_ == FpuModel::MC68882 && busy_ ? moved_ : 0;
 }
 
 // Whether the FPU can be busy like that in the phase of the dialog
@@ -664,7 +667,8 @@ bool Mc68881::validClocks(const Mc68881State& s, const Command& c) {
     if (s.waitClocks > longest || (s.clocks > s.waitClocks && s.clocks - s.waitClocks > longest)) return false;
     const int others = s.written & (s.written - 1); // without one of the registers
     if (others & (others - 1)) return false;        // not even FSINCOS writes three
-    if (s.written && (one || !s.clocks)) return false;
+    if ((s.written || s.moved) && (one || !s.clocks)) return false;
+    if (s.moved > 1) return false;
     if (!s.clocks && !s.waitClocks) return true;
     if (!s.fpu.used || s.phase == kException) return false;
     // The instruction address has to come before any other access
@@ -674,12 +678,15 @@ bool Mc68881::validClocks(const Mc68881State& s, const Command& c) {
         if (one) return s.clocks == s.waitClocks;
         // An integer still has its own time after the instruction it waits for
         const bool integer = s.phase == kRelease && !isReal(s.word >> 10 & 7);
+        if (integer && s.moved) return false;
         return s.clocks > s.waitClocks || (!integer && s.clocks == s.waitClocks);
     }
     // In the dialog of a command that the MC68882 has begun
     Fpu fpu;
     fpu.loadState(s.fpu);
     if (s.clocks && (one || !overlaps(fpu, c))) return false;
+    // Instructions overlap only without enabled exceptions
+    if (s.clocks && c.transfer == kOperandOut && s.vector) return false;
     // FMOVE to memory from a register that is not written yet
     if (c.transfer == kOperandOut && (s.written >> (s.word >> 7 & 7) & 1) && s.clocks >= s.waitClocks) return false;
     if (s.phase == kConverting || s.phase == kRequest) return c.transfer == kOperandOut;
@@ -744,6 +751,7 @@ bool Mc68881::loadState(const Mc68881State& s) {
     busy_ = timing_ ? s.clocks : 0;
     wait_ = timing_ ? s.waitClocks : 0;
     written_ = s.written;
+    moved_ = s.moved;
     return true;
 }
 

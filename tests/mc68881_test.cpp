@@ -49,7 +49,7 @@ bool same(const Mc68881State& a, const Mc68881State& b) {
            a.word == b.word && a.primitive == b.primitive && a.restore == b.restore && a.dn == b.dn &&
            a.data[0] == b.data[0] && a.data[1] == b.data[1] && a.data[2] == b.data[2] && a.fpsr == b.fpsr &&
            a.frameLongs == b.frameLongs && a.clocks == b.clocks &&
-           a.waitClocks == b.waitClocks && a.written == b.written && memcmp(a.frame, b.frame, sizeof a.frame) == 0;
+           a.waitClocks == b.waitClocks && a.written == b.written && a.moved == b.moved && memcmp(a.frame, b.frame, sizeof a.frame) == 0;
 }
 
 void writeLong(Mc68881& d, uint32_t address, uint32_t value) {
@@ -704,6 +704,32 @@ void testOverlapAbort() {
         CHECK_EQ(stateOf(d).waitClocks, 0);
         CHECK_EQ(stateOf(d).clocks, violation ? 0 : 20 + 19);
         CHECK_EQ(stateOf(d).fpu.fpsr, s.fpu.fpsr);
+        // After an FMOVE, to FP2 or to memory, that is complete before FMUL
+        for (int out = 0; out < 2; out++) {
+            beginMultiplication(d);
+            Mc68881State t = stateOf(d);
+            t.fpu.fp[1].mant |= 1; // not a single: the store sets INEX2
+            CHECK_EQ(d.loadState(t), true);
+            d.write16(kCommand, out ? 0x6480 : 0x4500); // FMOVE.S FP1,<ea>; FMOVE.S #0,FP2
+            d.read16(kResponse);
+            if (!out) writeLong(d, kOperand, 0);
+            d.addCycles(9);
+            if (out) {
+                CHECK_EQ(d.read16(kResponse), 0x3104);
+                readLong(d, kOperand);
+            }
+            Mc68881 copy(FpuModel::MC68882);
+            copy.setTiming(true);
+            const Mc68881State s = stateOf(d);
+            CHECK_EQ(s.clocks, 50);
+            CHECK_EQ(s.waitClocks, 0);
+            CHECK_EQ(s.moved, 1);
+            CHECK_EQ(s.fpu.fpsr != t.fpu.fpsr, 1);
+            CHECK_EQ(copy.loadState(s), true);
+            copy.write16(end, 1);
+            CHECK_EQ(stateOf(copy).clocks, violation ? 0 : 50);
+            CHECK_EQ(stateOf(copy).fpu.fpsr, s.fpu.fpsr);
+        }
         // An integer that waits for the arithmetic unit: only the first instruction is left
         beginMultiplication(d);
         d.write16(kCommand, 0x40a0); // FDIV.L #0,FP1
@@ -735,6 +761,31 @@ void testOverlapAbort() {
         CHECK_EQ(stateOf(d).clocks, violation ? 0 : clocks);
         CHECK_EQ(stateOf(d).waitClocks, violation ? 0 : 59);
         CHECK_EQ(stateOf(d).fpu.fpsr, violation ? fpsr : 0x02000410);
+    }
+}
+
+// The first instruction ends soon after the start of the second one, which still takes the time of its own
+void testOverlapShort() {
+    for (uint32_t left = 0; left <= 10; left++) {
+        Mc68881 d(FpuModel::MC68882);
+        beginMultiplication(d);
+        d.addCycles(59 - left);
+        d.write16(kCommand, 0x4400); // FMOVE.S <ea>,FP0
+        d.read16(kResponse);
+        writeLong(d, kOperand, 0);
+        CHECK_EQ(stateOf(d).waitClocks, left > 3 ? left + 6 : 9);
+        beginMultiplication(d);
+        d.addCycles(59);
+        d.write16(kCommand, 0x40a2); // FADD.L <ea>,FP1
+        d.read16(kResponse);
+        writeLong(d, kOperand, 1);
+        const uint32_t alone = stateOf(d).clocks;
+        beginMultiplication(d);
+        d.addCycles(59 - left);
+        d.write16(kCommand, 0x40a2);
+        d.read16(kResponse);
+        writeLong(d, kOperand, 1);
+        CHECK_EQ(stateOf(d).clocks, left > 3 ? alone + left - 3 : alone);
     }
 }
 
@@ -863,6 +914,26 @@ void testOverlapState() {
         s.written = (uint8_t)written;
         CHECK_EQ(accepted(s), bits <= 2);
     }
+    // The flag of a complete FMOVE, and no exception of an FMOVE to memory that overlaps
+    s = transfer;
+    s.phase = 0;
+    s.moved = 1;
+    CHECK_EQ(accepted(s), true);
+    s.moved = 2;
+    CHECK_EQ(accepted(s), false);
+    s.moved = 1;
+    s.phase = 1;
+    s.word = 0x4100;
+    CHECK_EQ(accepted(s), false);
+    s.word = 0x4500;
+    CHECK_EQ(accepted(s), true);
+    s = transfer;
+    s.phase = 10;
+    s.word = 0x6680;
+    s.written = 1;
+    CHECK_EQ(accepted(s), true);
+    s.vector = 50;
+    CHECK_EQ(accepted(s), false);
     // An integer has its own time after the wait, an S operand of FMOVE need not
     s = transfer;
     s.phase = 1;
@@ -2155,6 +2226,7 @@ void testArbitraryStates(FpuModel model) {
         s.waitClocks = unit && next() % 2 ? next() % 200 : s.clocks;
         if (next() % 8 == 0) s.clocks = 0;
         s.written = unit && s.clocks ? (uint8_t)next() : 0;
+        s.moved = unit && s.clocks && next() % 2;
         const bool timing = next() % 4 != 0;
         if (next() % 2) s.vector = 52;
         s.primitive = 0x1d34;
@@ -2419,6 +2491,7 @@ int main() {
     testTiming82();
     testOverlap();
     testOverlapAbort();
+    testOverlapShort();
     testOverlapInteger();
     testOverlapState();
     testExample();

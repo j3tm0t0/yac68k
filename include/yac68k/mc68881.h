@@ -46,6 +46,9 @@ struct Mc68881State {
     // MC68882: a bit for each FP register that the last instruction for the arithmetic unit writes. While the driver
     // still has to read the response after an integer operand, it is the instruction before that one.
     uint8_t written;
+    // MC68882: 1 if the last instruction was an FMOVE that does not need to wait for the end of `clocks`. When it is
+    // complete, an instruction before it can still be in the arithmetic unit.
+    uint8_t moved;
 };
 
 class Mc68881 {
@@ -116,6 +119,7 @@ private:
     uint32_t busy_; // clocks until the results of all instructions are there
     uint32_t wait_; // clocks until the next instruction can begin, or until the operand of FMOVE to memory is ready
     uint8_t written_;
+    uint8_t moved_;
 
     fpu::Command command() const;
     uint16_t response();

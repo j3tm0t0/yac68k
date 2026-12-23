@@ -52,6 +52,7 @@ template <typename F> void fields(F& f, m68k::Mc68881State& s) {
     f(s.clocks);
     f(s.waitClocks);
     f(s.written);
+    f(s.moved);
 }
 
 void wait(m68k::Mc68881& d) {

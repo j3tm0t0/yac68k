@@ -157,7 +157,7 @@ progress; one that is damaged but valid continues with another instruction or op
 ### Timing
 
 After `setTiming(true)`, an instruction takes the time of the section [Execution times](#execution-times). An operand
-from the CPU first needs 3 clocks to get to the inside of the FPU, or 5 for D (UM 8-24); the k-factor from a data
+from the CPU first needs 3 clocks to get to the inside of the FPU, or 5 for D (UM 8-24, for the MC68881); the k-factor from a data
 register adds nothing. The class has no clock. Tell it with `addCycles()` how much time has passed, in clocks of the
 FPU, before each access to it, for example:
 
@@ -213,14 +213,15 @@ two chips (Tables 8-2 and 8-3) and from the head times in Table 8-3:
 | arithmetic unit, operand S, D, X or FP register | as on the MC68881 without the conversion, plus 11 with one operand, plus 13 with two |
 | arithmetic unit, operand L, W or B | as on the MC68881, plus 6 with one operand, plus 14 with two; FMOVE minus 12 |
 | arithmetic unit, operand P | as on the MC68881, plus 21 |
-| FMOVE.S, .D or .X to an FP register, from the last write | 9, or 6 after a result that it waits for |
+| FMOVE.S, .D or .X to an FP register, from the last write | 9; if it waits for a result, 6 after that, but at least 9 |
 | FMOVE from one FP register to another one, from the first response | 10 |
 | FMOVE.S, .D or .X to memory, from the first response to the request | 8; if it needs the arithmetic unit, as on the MC68881 |
 | other FMOVE to memory | as on the MC68881, plus 10 (L, W, B) or 4 (P) |
 | FMOVECR | as on the MC68881, plus 3 |
 
-With the bus times of an MC68020 this gives all totals of Table 8-3, and the 331 clocks of the example in Table 8-5.
-That table has 593 clocks for the MC68881, but its column adds up to 626 (590 + 36, not 557 + 36).
+With the bus times of an MC68020 this gives the totals of Table 8-3 for typical operands, and the 331 clocks of the
+example in Table 8-5. That table has 593 clocks for the MC68881, but its column adds up to 626 (590 + 36, not
+557 + 36).
 
 ## Transcendental functions
 
@@ -322,7 +323,7 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Peripheral: abort during the transfer of a frame | not stated | no instruction is in progress and no exception is pending |
 | Time of FADD, FCMP, FDIV, FMOD, FMUL, FREM, FSCALE, FSGLDIV, FSGLMUL and FSUB with two normalized numbers | Table 8-14 refers to footnotes that are not in the first edition | from the typical total (Table 8-2), less the other parts, see [Execution times](#execution-times) |
 | Time of an operand error, or of an operation with a NAN in the destination, with an unnormalized source | longer for a denormalized source (Table 8-19), which UM 3.2.2 distinguishes from an unnormalized one | as with a normalized source, unless the number becomes denormalized with the conversion of the operand. FMOVE.X to memory makes the same distinction |
-| Timing: an abort, protocol violation or FRESTORE that ends an instruction before its time is over | the destination register is undefined after an abort, and no other registers are disturbed (UM 7-4) | it has the new result, if the instruction has one. FPSR is as before the instruction. The exceptional operand of an idle frame can be the new one |
+| Timing: an abort, protocol violation or FRESTORE that ends an instruction before its time is over | the destination register is undefined after an abort, and no other registers are disturbed (UM 7-4) | it has the new result, if the instruction has one. FPSR is as before the last instruction, unless that was complete already (MC68882). The exceptional operand of an idle frame can be the new one |
 | Timing: FSAVE while the FPU is busy | transcendental functions, FMOD, FREM and packed decimal stop at checkpoints and give a busy frame, others end first (UM 6-36) | every instruction ends first, so FSAVE waits longer |
 | Timing, MC68882: an exception is enabled | instructions overlap, and exceptions are reported one after the other (UM 5-6) | no overlap, so a program can take longer than on the chip |
 | Timing, MC68882: FMOVE with the precision single or double | from one FP register to another one, no concurrency (UM 8-32); Table 5-5 has partial concurrency | Table 5-5 |
