@@ -944,7 +944,7 @@ template <int MODEL> template <bool SIGNED> void Core<MODEL>::opDiv(uint16_t op)
     uint32_t d = d_[dn];
     if (s == 0) {
         // Flags on division by zero: the manual leaves N, Z and V undefined. These values were chosen to match the
-        // WinUAE emulator; SingleStepTests/m68000 does not check them, and no document or measurement confirms them
+        // WinUAE emulator; SingleStepTests/m68000 has no such case, and no document or measurement confirms them
         // (README, "Differences from the manual").
         // DIVU: N = high word < 0, Z = high word == 0, V = C = 0. DIVS: Z = 1, N = V = C = 0
         flagV_ = flagC_ = 0;

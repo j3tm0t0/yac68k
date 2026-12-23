@@ -38,6 +38,9 @@ the core is linked (no `--gc-sections`), also those the test does not call. What
   them. Without one, either define them (the test's [runtime.cpp](../tests/baremetal/runtime.cpp) has a
   single-threaded version for ARM), or build the core with `-fno-threadsafe-statics`, which removes the calls; then
   construct the first `Cpu` before other threads construct one.
+  A toolchain built without thread support (many bare-metal GCC builds have the thread model `single`) has guards that
+  do not lock. With an RTOS, either provide guard functions that lock, or construct the first `Cpu` before starting
+  the threads.
 - `operator delete`, because `m68k::Bus` has a virtual destructor (the deleting destructor of a `Bus` subclass refers
   to it; it is not called unless you delete a bus). As C++14 and later, the sized `operator delete(void*, size_t)`.
 - Depending on the compiler and options, `__cxa_pure_virtual` and `memset` / `memcpy` (Clang may use
