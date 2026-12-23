@@ -54,7 +54,7 @@ inline Result run(const Case& t) {
 // operands are built for one of these.
 class Generator {
 public:
-    explicit Generator(uint64_t seed) : state_(seed) {}
+    explicit Generator(uint64_t seed) : state_(seed ? seed : 1) {}
 
     Case next() {
         Case t;

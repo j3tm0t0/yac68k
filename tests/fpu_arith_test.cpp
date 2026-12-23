@@ -124,8 +124,9 @@ void testStore() {
     CHECK_EQ(toSingle(c, ext(0x3fff - 149, kOne)), 1);
     CHECK_EQ(toDouble(c, ext(0x3fff - 1074, kOne)), 1);
     CHECK_EQ(c.exc, kUnfl); // exact
+    c.exc = 0;
     CHECK_EQ(toSingle(c, ext(0x407f, kOne)), 0x7f800000);
-    CHECK_EQ(c.exc, kUnfl | kOvfl);
+    CHECK_EQ(c.exc, kOvfl);
 
     // The precision in FPCR is ignored (UM 2-3)
     c = ctx(kToNearest, kSingle);
@@ -157,6 +158,8 @@ void testChoices() {
     CHECK_X(move(c, ext(1, 0x4000000000000000ULL)), 0, kOne); // 1/2 * 2^(1 - 16383) = 2^-16383
     CHECK_X(move(c, ext(63, 1)), 0, kOne);                    // 2^-63 * 2^(63 - 16383)
     CHECK_EQ(c.exc, 0);
+    CHECK_X(move(c, ext(0, 1)), 0, 1);                        // 2^-16446
+    CHECK_EQ(c.exc, kUnfl);
 
     // Rounding precision 11
     c = ctx(kToNearest, (Precision)3);
