@@ -257,6 +257,10 @@ From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes
   - in user mode the STOP is a privilege violation;
   - with T set by the STOP, the trace exception follows it.
 - Use `saveState()` / `loadState()` to keep the stopped state.
+- `getControlRegisters()` / `setControlRegisters()` read and write `m68k::ControlRegisters`: VBR, SFC and DFC, the
+  registers that the 68010 and later models add. They are not in `Registers`. On the 68000, `getControlRegisters()`
+  gives 0 for all three and `setControlRegisters()` returns false. `setControlRegisters()` also returns false for SFC
+  or DFC above 7; when it returns false, nothing changes.
 - An interrupt or trace exception that ends the stopped state stacks the address of the instruction after the
   STOP.
 
@@ -284,9 +288,10 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 
 - Call them outside `step()`, `run()` and `reset()`.
 - The fast page tables and the Bus pointer are not part of the state.
-- `saveState()` sets `version` to `m68k::CpuState::VERSION` (3) and `model` to the current model. `loadState()`
+- `saveState()` sets `version` to `m68k::CpuState::VERSION` (4) and `model` to the current model. `loadState()`
   returns false and changes nothing if the version differs, the build does not have the model, or a value is out of
-  range (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7). Otherwise it also switches to the model.
+  range (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc` or `dfc` above 7, or a control
+  register other than 0 on the 68000). Otherwise it also switches to the model.
   The comment on `CpuState` in `yac68k/m68k.h` says how to convert a state of an older version.
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
 - How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler.

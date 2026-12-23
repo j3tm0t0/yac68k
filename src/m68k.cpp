@@ -48,6 +48,15 @@ bool Cpu::loadState(const CpuState& s) {
     return core68000(storage_)->loadState(s);
 }
 
+bool Cpu::setControlRegisters(const ControlRegisters& r) {
+    detail::CpuCore* c = core();
+    if (c->model_ == Model::M68000 || r.sfc > 7 || r.dfc > 7) return false; // the 68000 has none
+    c->vbr_ = r.vbr;
+    c->sfc_ = r.sfc;
+    c->dfc_ = r.dfc;
+    return true;
+}
+
 void Cpu::reset() { core68000(storage_)->reset(); }
 
 int Cpu::step() {
