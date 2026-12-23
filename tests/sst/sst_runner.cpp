@@ -1019,9 +1019,10 @@ int main(int argc, char** argv) {
     uint32_t stateFailed = (total.compared - pass) + (total.trace - total.tracePass[STATE]);
     char last[128];
     if (stateFailed == 0)
-        snprintf(last, sizeof last, "ALL PASS: the final state of every test, also with the trace exception (bus accesses: the table above)");
+        snprintf(last, sizeof last,
+                 "ALL PASS (final state): every test, also with the trace exception; bus accesses: see the table");
     else
-        snprintf(last, sizeof last, "NOT ALL PASS: wrong final state in tests or trace runs: %u", stateFailed);
+        snprintf(last, sizeof last, "NOT ALL PASS (final state): wrong in tests or trace runs: %u", stateFailed);
 
     for (int l = 0; l < LEVELS; l++)
         if (!writePath[l].empty() && !error && !writeBaseline(writePath[l], results, (Level)l)) error = true;
