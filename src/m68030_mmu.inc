@@ -96,19 +96,28 @@ template <int MODEL> int Core<MODEL>::atcVictim() {
 // Search the tables for la and load the result into entry slot (ATC_ENTRIES: a new entry). Returns the entry
 template <int MODEL> int Core<MODEL>::atcLoad(uint32_t la, int fc, bool wr, int slot) {
     if (slot == ATC_ENTRIES) slot = atcVictim();
-    const bool lock = !busLocked_;
-    if (lock) bus_->busLock(true);
-    uint32_t data;
-    inWalk_ = true;
-    if (YAC68K_SETJMP(iackAbort_))
-        data = ATC_B; // Cpu::busError() in the search
-    else
-        data = searchTables(la, fc, wr);
-    inWalk_ = false;
-    if (lock) bus_->busLock(false);
+    const uint32_t data = searchCaught(la, fc, wr);
     atcTag_[slot] = (la & 0xffffff00u) | (uint32_t)fc << 1 | ATC_V;
     atcData_[slot] = data;
     return slot;
+}
+
+// searchTables() with the bus lock around it, unless TAS, CAS or CAS2 holds it. Cpu::busError() in the search ends it:
+// the entry gets B
+template <int MODEL> uint32_t Core<MODEL>::searchCaught(uint32_t la, int fc, bool wr) {
+    // volatile: the values live across setjmp (a longjmp back may leave other locals with stale values)
+    volatile const bool lock = !busLocked_;
+    volatile uint32_t data = ATC_B;
+    if (lock) bus_->busLock(true);
+    if (YAC68K_SETJMP(iackAbort_)) {
+        inWalk_ = false;
+    } else {
+        inWalk_ = true;
+        data = searchTables(la, fc, wr);
+        inWalk_ = false;
+    }
+    if (lock) bus_->busLock(false);
+    return data;
 }
 
 namespace mmu {
@@ -122,8 +131,16 @@ inline bool outOfLimit(uint32_t d, uint32_t index) {
 }
 } // namespace mmu
 
+// The status of an ATC entry from its page descriptor pd (CI and M) and the WP bits of the search
+template <int MODEL> uint32_t Core<MODEL>::atcBits(uint32_t pd, bool wp) {
+    uint32_t b = wp ? (uint32_t)ATC_WP : 0u;
+    if (pd & mmu::CI) b |= ATC_CI;
+    if (pd & mmu::M) b |= ATC_M;
+    return b;
+}
+
 // The table search for la in the space fc (wr: a write or read-modify-write access). Returns the ATC entry's data.
-// Kept out of atcLoad(), whose setjmp a bus error returns to: no local variable here is used after it
+// Kept out of searchCaught(), whose setjmp a bus error returns to: no local variable here is used after it
 template <int MODEL> uint32_t Core<MODEL>::searchTables(uint32_t la, int fc, bool wr) {
     const uint32_t tc = tc_;
     const uint32_t page = ~(((uint32_t)1 << ((tc >> 20) & 15)) - 1);
@@ -136,7 +153,7 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables(uint32_t la, int fc, boo
     if ((hi & 3) == 1) {
         // Early termination at the root: physical = table address + logical address (UM30 9-34, 9-53)
         if (mmu::outOfLimit(hi, (la << is) >> (32 - ti[0]))) return ATC_B;
-        return ((addr + (la & page)) & page) | (wr ? ATC_M : 0);
+        return ((addr + (la & page)) & page) | (wr ? (uint32_t)ATC_M : 0u);
     }
     int size = (hi & 3) == 2 ? 4 : 8; // of the descriptors in the table that addr points to
     bool limit = !(tc & TC_FCL);      // the root's limit applies to TIA, not to the function code (UM30 9-53)
@@ -166,24 +183,24 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables(uint32_t la, int fc, boo
             wp = wp || (pd & mmu::WP);
             s = s || (size == 8 && (pd & mmu::S));
             const bool denied = user && s;
-            const uint32_t nd = pd | mmu::U | (wr && !wp && !denied ? mmu::M : 0);
+            const uint32_t nd = pd | mmu::U | (wr && !wp && !denied ? (uint32_t)mmu::M : 0u);
             if (!denied && nd != pd) walkWrite(ia, nd);
             if (denied) return ATC_B;
-            return (plo & page) | (nd & mmu::CI ? ATC_CI : 0) | (wp ? ATC_WP : 0) | (nd & mmu::M ? ATC_M : 0);
+            return (plo & page) | atcBits(nd, wp);
         }
         wp = wp || (d & mmu::WP);
         s = s || (size == 8 && (d & mmu::S));
         const bool denied = user && s;
         if (dt == 1) {
             // A page descriptor: at the last level a normal one, above it an early termination (UM30 9-33)
-            const uint32_t nd = d | mmu::U | (wr && !wp && !denied ? mmu::M : 0);
+            const uint32_t nd = d | mmu::U | (wr && !wp && !denied ? (uint32_t)mmu::M : 0u);
             if (!denied && nd != d) walkWrite(pa, nd);
             if (!last && size == 8 && mmu::outOfLimit(d, (la << used) >> (32 - ti[x + 1]))) return ATC_B;
             if (denied) return ATC_B;
             uint32_t phys = lo & 0xffffff00u;
             // Early termination: plus the logical address with the index bits used and the page offset cleared
             if (!last) phys += la & page & ~((0xffffffffu >> is) & ~(0xffffffffu >> used));
-            return (phys & page) | (nd & mmu::CI ? ATC_CI : 0) | (wp ? ATC_WP : 0) | (nd & mmu::M ? ATC_M : 0);
+            return (phys & page) | atcBits(nd, wp);
         }
         // A table descriptor
         if (!denied && !(d & mmu::U)) walkWrite(pa, d | mmu::U);

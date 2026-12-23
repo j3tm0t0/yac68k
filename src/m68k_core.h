@@ -271,7 +271,9 @@ public:
     static bool ttMatch(uint32_t tt, uint32_t la, int fc, bool write, bool rmw);
     int atcVictim();
     int atcLoad(uint32_t la, int fc, bool wr, int slot);
+    YAC68K_NOINLINE uint32_t searchCaught(uint32_t la, int fc, bool wr);
     YAC68K_NOINLINE uint32_t searchTables(uint32_t la, int fc, bool wr);
+    static uint32_t atcBits(uint32_t pd, bool wp);
     uint32_t walkRead(uint32_t pa) { return readCycles<4, true, false>(pa, FC_SUPER_DATA); }
     void walkWrite(uint32_t pa, uint32_t v) { writeCycles<4, true, false>(pa, v, FC_SUPER_DATA); }
     void copBegin(uint16_t op);
