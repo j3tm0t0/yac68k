@@ -56,6 +56,9 @@ enum : int {
 // - busError() leaves the Bus function with longjmp. Do not call it while holding locks or local variables
 //   with destructors
 // - Do not call step() / run() / reset() from a Bus callback while the CPU is running
+// Every virtual function of Bus is defined here in the header. Keep it so: one defined in the library would be the key
+// function of Bus, and the compiler would emit the vtable and type info of Bus only in the library, which is built
+// without RTTI; a program built with RTTI would then fail to link (tests/consumer/rtti_bus.cpp checks this).
 class Bus {
 public:
     virtual ~Bus() {}
@@ -93,7 +96,8 @@ public:
     // MC68020 only (the 68000 and 68010 never call these; README, "CPU model"). The 68020 splits each operand into
     // bus cycles by the port width and the address, and passes each cycle as one call or, if no single call fits,
     // two: read16 / write16 get even addresses, read32 / write32 multiples of 4.
-    // One 32-bit bus cycle. By default two 16-bit calls, high word first. A wait added with Cpu::addCycles() in
+    // One 32-bit bus cycle. By default two 16-bit calls, high word first: in ascending address order, so a device
+    // with side effects on each half sees them in the order of a 16-bit port. A wait added with Cpu::addCycles() in
     // read16 / write16 then counts twice for one cycle: to avoid that, override these, or give the area a 16-bit port.
     virtual uint32_t read32(uint32_t addr, int fc) { return readTwo16(addr, fc); }
     virtual void write32(uint32_t addr, uint32_t value, int fc) { writeTwo16(addr, value, fc); }
