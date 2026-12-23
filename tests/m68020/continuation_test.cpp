@@ -474,6 +474,13 @@ int main(int argc, char** argv) {
             for (int odd = 0; odd < 2; odd++)
                 for (unsigned o = first; o <= last; o++) testOpcode((uint16_t)o, sr, 0x3000, odd != 0);
     }
+    // The runs left out may not grow unnoticed: a bug could hide there. The bound holds for the full run (all opcodes,
+    // as ctest runs it); 1364 at the time of writing
+    const long kExcludedMax = 1400;
+    if (first == 0 && last == 0xffff && excluded > kExcludedMax) {
+        printf("  %ld runs not compared, more than the bound %ld\n", excluded, kExcludedMax);
+        failures++;
+    }
     if (failures) {
         printf("failures by the opcode's high byte:");
         for (int h = 0; h < 256; h++)
