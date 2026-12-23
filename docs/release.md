@@ -47,12 +47,12 @@ Once, for 1.0:
 | `README.md`, the status line and the paragraph about 0.x under `find_package` | Say that the API follows [compatibility.md](compatibility.md), and that `find_package` accepts the same major version. |
 | `CMakeLists.txt`, the comment above `YAC68K_COMPATIBILITY` | Nothing in the code: it already uses `SameMajorVersion` from 1.0. Check that the comment is still true. |
 | `tests/consumer/run.sh`, the comment above the incompatible-version check | From 1.0, another major version is not compatible. |
-| `docs/compatibility.md` | Remove the "Draft" note when the open points are decided. |
+| `docs/compatibility.md` | Remove the note that the rules take effect with 1.0, and the *Planned* marks of what is merged. |
 
 Then search for the old version and for "0.x": `git grep -nE '0\.x|0\.[0-9]+'` for 0.x versions (`\b` does not
 work in `git grep -E` on every system). What is left should be only the older changelog entries, the examples in this
-file, `cmake_minimum_required(VERSION 3.14...3.31)`, and numbers that are not versions (such as `0.0` in
-`tests/sst/sst_runner.cpp`).
+file, the sentences about 0.x in `docs/compatibility.md` and in the comment above `YAC68K_COMPATIBILITY` in
+`CMakeLists.txt`, and numbers that are not versions (`0.0` in `1.0.0`, and in `tests/sst/sst_runner.cpp`).
 
 Checked once by hand: with only `project(yac68k VERSION 1.0.0)` changed, `tests/consumer/run.sh` fails, because the
 consumer still asks for 0.1. With the consumer at 1.0 and 2.0 as the rejected version, it passes.
@@ -127,9 +127,10 @@ Plan for 1.0. Run it after the public API changes of #7 are merged, not before.
 - RAM and ROM must be mapped as fast pages.
 
 The emulator is run as `board rom.bin`, and as `board rom.bin --state-check N`. With `--state-check N`, it runs until
-`cycles()` first reaches N (checked after each `step()`), saves the CPU state, RAM and the timer, and runs to the end.
-Then it makes a new `Cpu` and a new board, loads the saved state into them, and runs to the end again. It prints
-`state ok` if the output and the final `cycles()` after the save point are the same in both runs.
+`cycles()` first reaches N (checked after each `step()`). It saves the CPU state, RAM and the timer (with its next
+deadline and a pending interrupt request), and runs to the end. Then it makes a new `Cpu` and a new board, loads the
+saved state into them, and runs to the end again. It prints `state ok` if the output and the final `cycles()` after
+the save point are the same in both runs.
 
 ### The ROM
 
@@ -142,7 +143,8 @@ another value that does not.
 ### Evaluation
 
 - **Pass.** The evaluator runs both commands. The output and the `cycles=` line match the reference, `--state-check`
-  prints `state ok` for both values of N, and the code maps RAM and ROM with `setFastPage()`.
+  prints `state ok` for both values of N. In the code, RAM and ROM are mapped with `setFastPage()`, and the state
+  check loads the saved state into a new `Cpu`.
 - **On a mismatch,** the evaluator finds the cause by comparing traces of the two programs. A cause in the README or
   the header is a finding. A cause in the reference or the board description is fixed there, and the trial is
   evaluated again.

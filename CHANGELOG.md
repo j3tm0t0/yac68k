@@ -1,7 +1,8 @@
 # Changelog
 
 Changes that users of the library can see. The version rules are in [docs/compatibility.md](docs/compatibility.md);
-how a version is released is in [docs/release.md](docs/release.md).
+how a version is released is in [docs/release.md](docs/release.md). From 1.0 on, each change of the emulated
+behaviour (cycles, flags, the order or timing of bus accesses) gets its own line under "Emulated behaviour".
 
 ## Unreleased
 
@@ -12,9 +13,17 @@ Not in a release yet. These go into 1.0.
 - The internal members that were public in `Cpu` (data members whose names end in `_`, the bus access, addressing and
   instruction functions, the opcode table) are no longer part of `Cpu`. The CPU state is in `m68k::detail::CpuCore`,
   which is internal (#62).
-- `YAC68K_LAUNDER(p)` can be defined, for a compiler that claims GCC 7 or later but has no `__builtin_launder`
-  ([docs/platforms.md](docs/platforms.md#compilers), #62).
+- `YAC68K_LAUNDER(p)` can be defined, for a compiler without `__has_builtin` that claims GCC 7 or later but has no
+  `__builtin_launder` ([docs/platforms.md](docs/platforms.md#compilers), #62).
 - The comments in `src/` are in English (#50).
+
+Coming with #65 (not merged yet):
+
+- `m68k::Model`, `Cpu::setModel()`, `Cpu::modelAvailable()` and `Cpu::model()`. `Cpu(Bus*)` is still a 68000, and
+  the 68000 is the only model available so far.
+- `CpuState` version 3 adds `model`. To convert a version 2 state, set `model` to `m68k::Model::M68000`.
+- `setModel()` and `loadState()` warn when their result is ignored (`YAC68K_NODISCARD`).
+- `traceAtStart_` is removed.
 
 ## 0.1.0 (not tagged)
 

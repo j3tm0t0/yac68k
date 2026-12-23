@@ -2,7 +2,11 @@
 
 What may change between versions from 1.0 on. Before 1.0 (0.x), any minor version may change the API.
 
-> **Draft.** The points marked *Open* are decided before 1.0 (#7).
+yac68k keeps source compatibility, not binary compatibility: within a major version your code keeps compiling and
+working, but you build it with the library again.
+
+> These rules take effect with 1.0. The points marked *Planned* depend on changes for 1.0 that are not merged yet
+> (#7).
 
 ## Two kinds of behaviour
 
@@ -19,13 +23,16 @@ Versions are `MAJOR.MINOR.PATCH`.
 
 - **Major**: a change of the host API that can stop a correct program from building, or make it do something else
   (list below).
-- **Minor**: new features, and changes of the emulated behaviour. The changelog lists each change of the emulated
-  behaviour under "Behaviour".
-- **Patch**: fixes that change neither the host API nor the emulated behaviour: build fixes, documentation, fixes for
-  crashes or undefined behaviour, and code that did not do what the README or the header says.
+- **Minor**: new features, and changes of the emulated behaviour. The changelog gives each change of the emulated
+  behaviour its own line, under the heading "Emulated behaviour".
+- **Patch**: fixes that do not change the host API: build fixes, documentation, fixes for crashes or undefined
+  behaviour, and code that did not do what the README or the header says. A patch changes the emulated behaviour only
+  where the old behaviour contradicted the README or the header, and the changelog lists it under "Emulated
+  behaviour" too.
 
-`find_package(yac68k 1.2)` accepts 1.2.0 and every later 1.x, not 2.0. If your program depends on exact results, for
-example to replay recorded input, fix the version: `find_package(yac68k 1.2.3 EXACT)`, or a tag with `FetchContent`.
+`find_package(yac68k 1.2)` accepts 1.2.0 and every later 1.x, not 2.0. If your program needs identical results from
+one build to the next, for example to replay recorded input, pin a tag (`GIT_TAG v1.2.3` with `FetchContent`) or ask
+for the exact version (`find_package(yac68k 1.2.3 EXACT)`).
 
 ## The host API
 
@@ -35,12 +42,12 @@ example to replay recorded input, fix the version: `find_package(yac68k 1.2.3 EX
   `yac68k.cmake` and `yac68k.mk`, the macros `YAC68K_SETJMP_HEADER`, `YAC68K_SETJMP`, `YAC68K_LONGJMP` and
   `YAC68K_LAUNDER`, C++11 as the minimum, and the compilers that CI tests.
 
-Not part of it: `m68k::detail`, the files in `src/` and their names, the test and bench programs, and the
-SingleStepTests baselines.
+Not part of it: `m68k::detail`, `include/yac68k/m68k_internal.h`, the files in `src/` and their names, the test
+and bench programs, and the SingleStepTests baselines.
 
-Only source compatibility is kept, not binary compatibility. The size and layout of `Cpu`, `Bus`, `Registers` and
-`CpuState` may change in a minor version. Build the library with the same compiler, the same C++ version and the same
-`YAC68K_*` definitions as your program. With `find_package`, this means the installed library too.
+The size and layout of `Cpu`, `Bus`, `Registers` and `CpuState` may change in a minor version, not in a patch
+version. Build the library with the same compiler, the same C++ version and the same `YAC68K_*` definitions as your
+program. With `find_package`, this means the installed library too.
 
 Source compatibility holds for code that uses the API as documented. It does not cover code that:
 
@@ -54,8 +61,8 @@ Source compatibility holds for code that uses the API as documented. It does not
 - Removing or renaming a public type, function, constant or field.
 - Changing the parameters, return value or meaning of a public function, or what a `Bus` callback must do.
 - A new `Bus` method without a default, or with a default that does something else than before.
-- Changing a default: the CPU model (68000), the default `Bus` methods (for example `tasRead()` calls `read8()`), or a
-  CMake option.
+- Changing a default: the CPU model (the 68000), the default `Bus` methods (for example `tasRead()` calls
+  `read8()`), or a CMake option.
 - Raising the minimum C++ version or the minimum CMake version, dropping a compiler that CI tests, or needing
   exceptions, RTTI, the heap or other parts of the C++ library in the core.
 - Removing a way to add the library (`add_subdirectory`, `FetchContent`, `find_package`, `yac68k.cmake`,
@@ -75,28 +82,41 @@ Source compatibility holds for code that uses the API as documented. It does not
 ## Saved states
 
 `CpuState::VERSION` counts the changes of `CpuState`: fields added, removed, or changed in meaning. It is separate
-from the library version, and it changes only in a minor or major version. The changelog lists each value and what
+from the library version. It changes only in a minor or major version, and the changelog lists each value and what
 changed.
 
-How the struct is written to a file is up to you (writing it as raw memory depends on the compiler). If you write the
-fields one by one, add `static_assert(m68k::CpuState::VERSION == 2, "...")` (with the current value) next to that
-code. A new field then stops the build, instead of being left out of your files.
+### Storing a state
 
-Today `loadState()` accepts only the current `VERSION`. The changelog says how to convert an older state by hand.
-Under this rule, every change of `VERSION` needs a major version, because older save files stop loading.
+How a state is written to a file is up to you. Write the fields one by one, together with `version`, and read them
+back the same way. Do not write the struct as raw memory: its layout depends on the compiler, and a struct written by
+an older build cannot be read into the struct of a newer one, because fields may be added. Next to your code that
+writes and reads the fields, add `static_assert(m68k::CpuState::VERSION == N, "...")` with the current value. A new
+field then stops the build, so it is not left out of your files.
 
-*Open*, for 1.0 (needs a change in `loadState()`):
+### Loading older states
 
-- `loadState()` also accepts every older `VERSION` of the same major version. You fill the fields that the older
-  version had and set `version` to the value the state was saved with. Fields that the older version did not have get
-  the values that the changelog gives.
-- A minor version may then add a field or change a meaning only if the conversion needs nothing but the state. The
-  conversion from version 1 to 2, which reads memory, would need a major version.
-- States from before 1.0 are not accepted. The changelog says how to convert them.
+From 1.0 on, `loadState()` accepts a state saved by any earlier version with the same major version. To load one, fill
+the fields that its `VERSION` had, leave the others value-initialized (`m68k::CpuState s{};`), and set `version` to
+the value it was saved with.
 
-In every case:
-
+- The first `VERSION` covered is the one that 1.0 ships (*Planned*: 3). States with `VERSION` 1 and 2, from before
+  1.0, are not accepted. The changelog says how to convert them by hand.
+- A new field needs a value that means "as before". `loadState()` gives it that value for older states, so the
+  conversion needs nothing but the state. A change that cannot be converted from the state alone, such as the change
+  from version 1 to 2 (it reads memory), needs a major version.
 - `loadState()` rejects a `VERSION` higher than its own.
 - A major version may stop accepting older states. The changelog then says how to convert them.
 - A state saved by one version and loaded into a later one continues with the later version's emulated behaviour. It
   is the same CPU state, not a promise of the same results afterwards.
+
+Today (0.x) `loadState()` accepts only the current `VERSION`. The code that accepts older ones comes with the first
+change of `VERSION` after 1.0.
+
+### CPU models
+
+These rules also hold for the 68010 and later models (*Planned*, #65):
+
+- A state names the CPU model it was saved from (`CpuState::model`). `loadState()` switches the `Cpu` to that model,
+  and returns false and changes nothing if the build does not have it (`Cpu::modelAvailable()`).
+- The state of a later model that the 68000 does not have (control registers, FPU, MMU, caches) goes into separate
+  structs, each with its own `VERSION` and the same rules. `CpuState` stays the part that all models share.

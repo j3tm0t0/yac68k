@@ -50,12 +50,16 @@ CI builds and tests the core with GCC and Clang on Linux (amd64, arm64), Apple C
 `<dirent.h>`) and the consumer tests in `tests/consumer` (shell scripts) are not run. The core is built with
 `/W4 /EHs-c- /GR-` by MSVC and clang-cl, and with `-Wall -Wextra -fno-exceptions -fno-rtti` otherwise.
 
-`m68k::Cpu` constructs the core in its own storage and reaches it with `__builtin_launder` (`std::launder` needs
-`<new>`, which a build without a C++ library does not have). The header uses `__builtin_launder` when
-`__has_builtin` reports it, or for a compiler that claims GCC 7 or later without `__has_builtin`. MSVC (`cl`) has it
-only in C++17 mode, so there the pointer is used as it is. If your compiler claims GCC 7 or later but has no
-`__builtin_launder`, define `YAC68K_LAUNDER(p)` (for example as `p`), with the same definition for the library and
-for every file that includes `yac68k/m68k.h`.
+`m68k::Cpu` constructs the core in its own storage and reaches it through `YAC68K_LAUNDER(p)`. By default this is
+`__builtin_launder(p)` when `__has_builtin` reports it, or, without `__has_builtin`, for a compiler that claims GCC 7
+or later. Otherwise, as with MSVC (`cl`), which has it only in C++17 mode, and with GCC 6 and earlier, the pointer is
+used as it is. (`std::launder` needs `<new>`, which a build without a C++ library does not have.) Define
+`YAC68K_LAUNDER(p)` yourself (for example as `p`) only for a compiler without `__has_builtin` that claims GCC 7 or
+later but has no `__builtin_launder`.
+
+`YAC68K_LAUNDER`, `YAC68K_SETJMP` and `YAC68K_LONGJMP` must have the same definition for the library and for every
+file that includes `yac68k/m68k.h`. Unlike `YAC68K_SETJMP_HEADER`, the CMake build does not pass them on: give them
+to both, for example in `CMAKE_CXX_FLAGS`.
 
 Bus errors and address errors on Windows: the core leaves the Bus callback and the instruction with `longjmp`, and
 `longjmp` of the Microsoft C runtime (used by MSVC and clang-cl) unwinds the stack like a C++ exception.
