@@ -10,8 +10,12 @@
 
 #include "yac68k/m68k.h"
 
-#ifndef YAC68K_TEST_HAS_68010
-#define YAC68K_TEST_HAS_68010 0 // a build without CMake: the 68000 only, unless YAC68K_WITH_68010
+#ifndef YAC68K_TEST_HAS_68010 // a build without CMake: as YAC68K_WITH_68010 says
+#ifdef YAC68K_WITH_68010
+#define YAC68K_TEST_HAS_68010 1
+#else
+#define YAC68K_TEST_HAS_68010 0
+#endif
 #endif
 
 // A Cpu holds its core in its own storage: it cannot be copied or moved (saveState / loadState duplicate a CPU)

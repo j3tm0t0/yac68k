@@ -112,6 +112,13 @@ jobs:
             cc: gcc
             cxx: g++
             cxxflags: -DYAC68K_CHECK_ATTENTION
+          # The default build (68000 only) against SingleStepTests too; the others build with the 68010
+          - os: ubuntu-24.04-arm
+            compiler: clang
+            with010: 'OFF'
+          - os: macos-latest
+            compiler: clang
+            with010: 'OFF'
         exclude:
           # gcc on macOS is Apple Clang
           - os: macos-latest
@@ -135,10 +142,10 @@ jobs:
       - name: Build
         id: build
         run: |
-          # With the 68010, so that its unit tests run with every compiler and the 68000 is checked in a build with
-          # more than one model
+          # With the 68010 (unless with010 is OFF), so that its unit tests run with most compilers and the 68000 is
+          # checked in a build with more than one model
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DYAC68K_SST_DIR="$PWD/build-sst/m68000" \
-            -DCMAKE_CXX_FLAGS="${{ matrix.cxxflags }}" -DYAC68K_WITH_68010=ON
+            -DCMAKE_CXX_FLAGS="${{ matrix.cxxflags }}" -DYAC68K_WITH_68010=${{ matrix.with010 || 'ON' }}
           cmake --build build --parallel
       - name: Unit tests
         run: |

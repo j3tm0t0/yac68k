@@ -134,12 +134,7 @@ int Cpu::step() {
 
 int64_t Cpu::run(int64_t cycles) { return YAC68K_DISPATCH(run(cycles)); }
 
-void Cpu::busError(uint32_t addr, bool write, int fc) {
-#ifdef YAC68K_WITH_68010
-    if (core()->model_ != Model::M68000) coreAs<1>(storage_)->busError(addr, write, fc);
-#endif
-    coreAs<0>(storage_)->busError(addr, write, fc);
-}
+void Cpu::busError(uint32_t addr, bool write, int fc) { YAC68K_DISPATCH(busError(addr, write, fc)); }
 
 namespace detail {
 uint16_t* Table68000::index() { return Core<0>::index_; }

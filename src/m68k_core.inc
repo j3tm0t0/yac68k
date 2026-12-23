@@ -292,7 +292,8 @@ template <int MODEL> void Core<MODEL>::busError(uint32_t addr, bool write, int f
 // ---------------------------------------------------------------- execution
 
 template <int MODEL> void Core<MODEL>::reset() {
-    vbr_ = 0; // 68010: the vectors are read from address 0 (SFC and DFC: the manuals say nothing, they keep their values)
+    vbr_ = 0; // the vectors are read from address 0 (68010 and later; SFC and DFC: the manuals say nothing, they keep
+              // their values)
     halted_ = stopped_ = false;
     inGroup0_ = false;
     faultPcSet_ = false;

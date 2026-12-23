@@ -342,11 +342,14 @@ void testBusError() {
     CHECK_EQ(cpu.setModel(m68k::Model::M68010), true);
     setControl(cpu, vbr);
     cpu.setRegisters(startRegs(mem, 0x2700));
+    // Until the format $8 frame (M9.6), a bus error pushes the 68000's 7-word frame on the 68010 too
     CHECK_EQ(cpu.step() > 0, true);
     CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+    CHECK_EQ(regs(cpu).ssp, SSP - 14);
     cpu.setRegisters(startRegs(mem, 0x2700));
     CHECK_EQ(cpu.run(1) > 0, true);
     CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+    CHECK_EQ(regs(cpu).ssp, SSP - 14);
 }
 
 // The 68000 keeps its 3-word frame and reads the vectors from address 0

@@ -198,11 +198,11 @@ public:
     bool faultNotInstr_ = false;
     bool noTrace_ = false;
     bool inIack_ = false; // in interrupt acknowledge (a bus error here gives a spurious interrupt)
-    jmp_buf iackAbort_;
+    jmp_buf iackAbort_{}; // value-initialized: a change of model copies the whole state
     uint16_t curOp_ = 0; // opcode being executed (pushed in a group 0 exception frame)
     Model model_ = Model::M68000;
     uint32_t vbr_ = 0, sfc_ = 0, dfc_ = 0; // control registers (68010 and later)
-    jmp_buf abort_;
+    jmp_buf abort_{};
 
     // ---- SR ----
     uint16_t getSR() const {
