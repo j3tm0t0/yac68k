@@ -144,7 +144,8 @@ Command Fpu040::decode(uint16_t word) const {
     const int opclass = word >> 13, format = word >> 10 & 7;
     Command c = {word, kIllegal, 0, kEaAny, kNoRegister, false};
     if (opclass != 0 && opclass != 2) {
-        decodeMove(c);
+        c.transfer = kNoTransfer;
+        decodeWord(c);
         return c;
     }
     const bool rom = opclass == 2 && format == 7; // FMOVECR
@@ -260,7 +261,7 @@ void Fpu040::operate(const Command& c, const uint32_t data[3]) {
         writes = false;
         break;
     }
-    setExceptions(context.exc);
+    fpsr_ = withExceptions(fpsr_, context.exc);
     const uint8_t trapping = enabled(context.exc, kOvfl | kUnfl);
     // Only an inexact result is stored although the instruction traps (UM 9-37)
     if (!(trapping & ~(kInex2 | kInex1))) {
@@ -326,7 +327,7 @@ int Fpu040::store(const Command& c, uint32_t data[3]) {
         if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= kOperr;
         always |= kSnan | kOperr;
     }
-    setExceptions(context.exc);
+    fpsr_ = withExceptions(fpsr_, context.exc);
     const uint8_t trapping = enabled(context.exc, always);
     storesData_ = !(bits && (trapping & (kSnan | kOperr)));
     if (!trapping) return kNoException;

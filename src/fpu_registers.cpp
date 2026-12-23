@@ -26,9 +26,7 @@ bool FpuRegisters::evaluate(uint16_t predicate, bool& result) {
     Context c = {kToNearest, kExtended, 0};
     result = fpu::condition(c, predicate & 0x1f, (uint8_t)(fpsr_ >> 24));
     if (!c.exc) return false;
-    const uint32_t accruedAndCodes = fpsr_;
-    setExceptions(kBsun);
-    fpsr_ |= accruedAndCodes & 0xff00;
+    fpsr_ = withExceptions(fpsr_, kBsun) | (fpsr_ & 0xff00);
     return true;
 }
 

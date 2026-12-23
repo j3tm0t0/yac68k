@@ -138,14 +138,7 @@ protected:
 
     void resetRegisters();
     static bool isControl(uint32_t value); // only bits that FPCR has
-    // The command words that are the same everywhere, by c.word: FMOVE to memory, control registers and FMOVEM. Sets
-    // the other fields as needed, and kIllegal for the undefined opclass 1
-    static void decodeMove(Command& c);
     void moveControl(const Command& c, uint32_t* data);
-    // Sets EXC to exc and collects it in AEXC
-    void setExceptions(uint8_t exc);
-    // The exception with the highest priority (UM 6-18, 6-19), or 0
-    static int vectorOf(uint8_t exc);
     // Evaluates a condition. Sets BSUN if it applies, and returns whether it does
     bool evaluate(uint16_t predicate, bool& result);
 };
