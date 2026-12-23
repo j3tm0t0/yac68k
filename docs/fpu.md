@@ -13,6 +13,7 @@ heap, no libc. They are not in `yac68k.cmake` or `yac68k.mk`. Every platform giv
 
 - Conversion of byte, word, long, single, double and extended, with rounding (four modes, three precisions)
 - Add, subtract, multiply, compare
+- Divide, square root, FREM and FMOD with the quotient byte
 
 What differs from x87 and from most IEEE 754 libraries:
 
@@ -38,6 +39,9 @@ These choices hold until results from real hardware show otherwise. Each has its
 | INEX2 when an integer is too large for the destination | not stated | set if a fraction was lost |
 | N after FCMP of two equal negative numbers | the table (UM 4-30) sets N for -0 and -infinity, and leaves the other numbers open | set |
 | N after FCMP with a NAN | not stated | the sign of the NAN that an arithmetic instruction would return |
+| INEX2 after FREM | UM 4-85 says cleared; the note on 4-84 says that an inexact result is possible | set if rounding to single or double precision lost something |
+| OVFL after FREM and FMOD | UM 4-60 and 4-84 say cleared, and the note for FMOD says that an overflow is possible | set if the result exceeds the selected precision |
+| Quotient byte when FREM or FMOD has an operand error or a NAN | not stated | not changed |
 
 ## Tests
 

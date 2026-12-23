@@ -57,9 +57,15 @@ Extended toExtended(Context& c, Extended src);
 Extended add(Context& c, Extended dst, Extended src);
 Extended sub(Context& c, Extended dst, Extended src); // dst - src
 Extended mul(Context& c, Extended dst, Extended src);
+Extended div(Context& c, Extended dst, Extended src); // dst / src
+Extended sqrt(Context& c, Extended src);
 
 // FCMP: the condition codes for dst - src. The I bit is never set.
 uint8_t compare(Context& c, Extended dst, Extended src);
+
+// FREM (nearest) and FMOD (!nearest): dst - src * N with N = dst / src rounded to nearest even or toward zero.
+// quotient gets the FPSR quotient byte (sign, low 7 bits of N). It is not changed after an operand error or for a NAN.
+Extended remainder(Context& c, Extended dst, Extended src, bool nearest, uint8_t& quotient);
 
 } // namespace fpu
 } // namespace m68k
