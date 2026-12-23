@@ -1,7 +1,7 @@
 // Tests of the integer instructions that the MC68020 adds to the MC68010, and of the ones it extends (PRM section 4):
 // long MUL, DIV, CHK, LINK, Bcc, BRA and BSR; EXTB, PACK, UNPK, TRAPcc, CHK2, CMP2; CMPI and TST with more addressing
 // modes; MOVEM to -(An) with An in the list; MOVES and BKPT, whose bus cycles differ from the MC68010's. Traps have the
-// frame with format 2 (UM table 6-5), but see FORMAT_2 in model.h. Bit fields are in bitfield_test.cpp.
+// frame with format 2 (UM table 6-5), but see FORMAT_2 in model.h. Bit fields are not here (M10.5).
 //
 // Left out, because the PRM does not define them or is not clear:
 // - long MUL with a 64-bit product and Dh = Dl
