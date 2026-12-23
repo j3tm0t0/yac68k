@@ -394,6 +394,40 @@ int main() {
             }
         }
     }
+    // The same, where the failed fetch is of an extension word that the run needs: a second $B, which keeps the
+    // faulted operand of the first; after both RTEs the write done by the handler is not made
+    {
+        Test t = {"MOVE.L D0,(xxx).L", {0x23c0, 0x0002, 0x0100}, 0, 0};
+        for (int df = 0; df < 2; df++) {
+            setup(t, 0x2700, 32);
+            b.failAt = 1; b.dataCalls = 0;
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            uint32_t sp = q.ssp;
+            cases++;
+            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008) { printf("  second $B: no first $B, pc %x\n", q.pc); fails++; continue; }
+            if (!df) {
+                b.w32(0x20100, b.r32(sp + 0x18));
+                b.w16(sp + 0xa, b.r16(sp + 0xa) & ~0x100);
+            }
+            b.log.clear();
+            b.failProg = 0x1004;
+            cpu.step(); // RTE: the low address word cannot be fetched: $B again
+            cpu.getRegisters(q);
+            sp = q.ssp;
+            const uint16_t ssw = b.r16(sp + 0xa);
+            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || !(ssw & 0x8000) || ((ssw & 0x100) != 0) != (df != 0)) {
+                printf("  second $B (DF %d): pc %x format %04x ssw %04x\n", df, q.pc, b.r16(sp + 6), ssw); fails++; continue;
+            }
+            cpu.step(); // RTE
+            cpu.getRegisters(q);
+            int writes = 0;
+            for (auto& c : b.log) if (c.w && c.a >= 0x20100 && c.a < 0x20104) writes++;
+            if (q.pc != 0x1006 || q.ssp != 0x8000 || b.r32(0x20100) != q.d[0] || writes != (df ? 1 : 0)) {
+                printf("  second $B (DF %d): pc %x ssp %x memory %x writes %d\n", df, q.pc, q.ssp, b.r32(0x20100), writes); fails++;
+            }
+        }
+    }
     // An extension word that the instruction takes from IRC without readExt(), whose fetch failed: $B before it is used
     {
         struct Ext { const char* name; std::vector<uint16_t> code; uint32_t bad, instr; };

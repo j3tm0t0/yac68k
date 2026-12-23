@@ -466,6 +466,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     clearFaults020();
     updateAttention();
     replayLeft_ = 0;
+    const uint8_t pending = data ? FAULT_NONE : faultMode_; // a faulted operand of an earlier frame, not reached yet
     faultMode_ = FAULT_NONE;
     const uint32_t st = istate_;
     const bool inInstr = ((st >> 16) & 0xff) == 1, inTrace = ((st >> 16) & 0xff) == 2;
@@ -530,7 +531,14 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     } else if (inInstr) {
         ssw |= 0xa000; // FC, RC: an instruction fetch (run again by the rerun)
     }
-    const uint32_t out = data && opWrite_ ? opValue_ & bytesMask(rest) : 0;
+    uint32_t out = data && opWrite_ ? opValue_ & bytesMask(rest) : 0;
+    // An instruction fetch in a run by RTE of $B that had not reached the faulted operand of that frame: the new frame
+    // keeps it (DF set: it is made again; clear: the handler did it), so that RTE of this one does the same
+    const bool carry = pending != FAULT_NONE && (kind == 0 || kind == 4);
+    if (carry) {
+        ssw = (uint16_t)((ssw & ~0x01ffu) | (faultSsw_ & ~0x0100u) | (pending == FAULT_RERUN ? 0x0100 : 0));
+        out = faultOut_;
+    }
     const uint32_t instr = instrPc_;
     uint16_t w[FRAME_B_SIZE / 2] = {};
     w[0x00 / 2] = old;
@@ -538,11 +546,11 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     w[0x04 / 2] = (uint16_t)instr;
     w[0x06 / 2] = formatWord(0xb, vector);
     // Bit 9: kind 1, the trace exception, taken again by RTE (+$30: the address of the traced instruction)
-    w[0x08 / 2] = (uint16_t)(kind | (data ? 8 : 0) | (kind == 4 ? movemDone_ << 4 : 0) | (inTrace ? 0x200 : 0));
+    w[0x08 / 2] = (uint16_t)(kind | (data || carry ? 8 : 0) | (kind == 4 ? movemDone_ << 4 : 0) | (inTrace ? 0x200 : 0));
     w[0x0a / 2] = ssw;
     w[0x0c / 2] = used ? 0 : snapIrc_; // stage C: the word after the first, as at the start; a failed word: 0
-    w[0x10 / 2] = (uint16_t)(faultAddr >> 16);
-    w[0x12 / 2] = (uint16_t)faultAddr;
+    w[0x10 / 2] = (uint16_t)((carry ? faultAddr_ : faultAddr) >> 16);
+    w[0x12 / 2] = (uint16_t)(carry ? faultAddr_ : faultAddr);
     w[0x14 / 2] = (uint16_t)(instr >> 16);
     w[0x16 / 2] = (uint16_t)instr;
     w[0x18 / 2] = (uint16_t)(out >> 16);
@@ -555,8 +563,12 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     w[0x24 / 2] = (uint16_t)(stageB >> 16);
     w[0x26 / 2] = (uint16_t)stageB;
     w[0x28 / 2] = (uint16_t)((fits ? logN : 0) << 8 | (n & 0xff));
-    w[0x2a / 2] = (uint16_t)(data ? (opDone_ & 7) | (opSize_ & 7) << 4 : 0);
-    const uint32_t part = inTrace ? frameInstr_ : opPart_;
+    w[0x2a / 2] = (uint16_t)(data ? (opDone_ & 7) | (opSize_ & 7) << 4 : carry ? faultSkip_ | faultSize_ << 4 : 0);
+    if (carry) {
+        w[0x2c / 2] = (uint16_t)(faultData_ >> 16);
+        w[0x2e / 2] = (uint16_t)faultData_;
+    }
+    const uint32_t part = inTrace ? frameInstr_ : carry ? faultPart_ : opPart_;
     w[0x30 / 2] = (uint16_t)(part >> 16);
     w[0x32 / 2] = (uint16_t)part;
     w[0x34 / 2] = (uint16_t)(pc_ + 2 - instr); // kind 5: the length of the instruction (its extension words read)
@@ -705,6 +717,9 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         faultData_ = (uint32_t)w[0x2c / 2] << 16 | w[0x2e / 2];
         faultPart_ = (uint32_t)w[0x30 / 2] << 16 | w[0x32 / 2];
         faultSkip_ = (uint8_t)skip;
+        faultSize_ = (uint8_t)size;
+        faultSsw_ = (uint16_t)(ssw & 0x01ff);
+        faultOut_ = (uint32_t)w[0x18 / 2] << 16 | w[0x1a / 2];
     }
     rerunDepth_++;
     noTrace_ = false;
