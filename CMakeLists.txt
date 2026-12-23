@@ -174,6 +174,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68020_instruction_test tests/m68020/instruction_test.cpp)
     target_link_libraries(yac68k_m68020_instruction_test PRIVATE yac68k::yac68k)
     add_test(NAME m68020_instruction_test COMMAND yac68k_m68020_instruction_test)
+    # CPU space cycles get no wait states from the bus classes
+    add_executable(yac68k_m68020_cpu_space_test tests/m68020/cpu_space_test.cpp)
+    target_link_libraries(yac68k_m68020_cpu_space_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68020_cpu_space_test COMMAND yac68k_m68020_cpu_space_test)
   endif()
   if(YAC68K_WITH_68020)
     # The extension block of the MC68020: bus classes, wait states, fast pages above 16 MB

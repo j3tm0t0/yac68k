@@ -490,6 +490,65 @@ void testBreakpointChainAndPages() {
     t.expect(r.pc == CODE + 12, "MOVE", "PC");
 }
 
+// MOVES above the first 16 MB: 32 address bits on the MC68020, 24 on the MC68EC020 (UM 1-4 ff.), in memory and in CPU
+// space, also at odd addresses and across the end of the first 16 MB
+void testMovesAddresses() {
+    static const uint32_t addresses[] = {0x01000000, 0x01400001, 0x81450003, 0xff450000, 0x00fffffe, 0x00ffffff};
+    for (int k = 0; k < 2 * 6 * 2 * 2; k++) {
+        const bool full = k & 1, write = k & 2, cpuSpace = k & 4;
+        const uint32_t addr = addresses[k >> 3], width = full ? 0xffffffff : 0xffffff;
+        Bus bus;
+        Cpu cpu(&bus);
+        bus.cpu = &cpu;
+        const m68k::Model model = full ? m68k::Model::M68020 : m68k::Model::M68EC020;
+        t.expect(cpu.setModel(model), "MOVES", "setModel()");
+        bus.m.clear((uint32_t)k);
+        bus.m.write(CODE, 2, 0x0e90); // MOVES.L with (A0) and D1
+        bus.m.write(CODE + 2, 2, write ? 0x1800 : 0x1000);
+        m68k::Registers r;
+        memset(&r, 0, sizeof r);
+        r.sr = 0x2000;
+        r.ssp = 0x00500000;
+        r.pc = CODE;
+        r.a[0] = addr;
+        r.d[1] = 0x12345678;
+        r.prefetch[0] = 0x0e90;
+        r.prefetch[1] = write ? 0x1800 : 0x1000;
+        cpu.setRegisters(r);
+        m68k::ControlRegisters control;
+        cpu.getControlRegisters(control);
+        control.sfc = control.dfc = cpuSpace ? 7 : 1;
+        t.expect(cpu.setControlRegisters(control), "MOVES", "setControlRegisters()");
+        bus.answer = Bus::VALUE;
+        bus.answerValue = 0x9abcdef0;
+        uint32_t value = 0; // in memory, before a write
+        for (uint32_t i = 0; i < 4; i++) value = value << 8 | bus.m.get((addr + i) & width);
+        cpu.step();
+        cpu.getRegisters(r);
+        t.expect(r.pc == CODE + 4, "MOVES", "PC: no address error");
+        t.expect(r.a[0] == addr, "MOVES", "A0 keeps its 32 bits");
+        t.expect(r.d[1] == (write ? 0x12345678 : cpuSpace ? 0x9abcdef0 : value), "MOVES", "D1");
+        int seen[4] = {0, 0, 0, 0}, other = 0; // the bytes of the operand
+        for (int i = 0; i < bus.count; i++) {
+            const Touch& b = bus.log[i];
+            if ((b.fc & 3) == 2) continue; // instruction words
+            const uint32_t at = (b.addr - addr) & width;
+            if (at < 4 && b.addr == ((addr + at) & width) && b.fc == 1 && b.write == write) seen[at]++;
+            else other++;
+        }
+        const int want = cpuSpace ? 0 : 1;
+        for (int n : seen) t.expect(n == want, "MOVES", "accesses to a byte of the operand");
+        t.expect(other == 0, "MOVES", "other accesses");
+        t.expect(bus.callCount == (cpuSpace ? 1 : 0), "MOVES", "number of calls in CPU space");
+        if (cpuSpace)
+            t.expect(bus.calls[0].addr == (addr & width) && bus.calls[0].size == 4, "MOVES", "call in CPU space");
+        if (!write || cpuSpace) continue;
+        value = 0;
+        for (uint32_t i = 0; i < 4; i++) value = value << 8 | bus.m.get((addr + i) & width);
+        t.expect(value == 0x12345678, "MOVES", "value written");
+    }
+}
+
 // First words that no instruction has, next to the new ones. UM 6.1.5
 void testIllegal() {
     static const uint16_t first[] = {
@@ -520,6 +579,7 @@ int main() {
     testPack();
     testOthers();
     testMoves();
+    testMovesAddresses();
     testBreakpoint();
     testBreakpointChainAndPages();
     testIllegal();

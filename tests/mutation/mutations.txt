@@ -763,6 +763,20 @@
 @ m68020/instruction_test
 
 
+[68020: MOVES has 24 address bits]
+- const uint32_t a = addr & busMask();
+- const uint32_t mask =
++ const uint32_t a = addr & 0xffffff;
++ const uint32_t mask =
+@ m68020/instruction_test
+
+[68EC020: MOVES in CPU space has 32 address bits]
+- const uint32_t a = addr & busMask();
+- const uint32_t mask =
++ const uint32_t a = addr;
++ const uint32_t mask =
+@ m68020/instruction_test
+
 [68020: MOVES reads through the fast pages]
 - v = readCycles<S, false>(a, fc);
 + v = readCycles<S, true>(a, fc);
