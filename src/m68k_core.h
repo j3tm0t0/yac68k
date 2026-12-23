@@ -24,6 +24,8 @@ namespace detail {
 // MODEL: 0 for the MC68000, 1 for the MC68010, 2 for the MC68020 and MC68EC020. Core<MODEL> adds no data members to
 // CpuCore, so that Cpu can hold any model's core in the same storage. MODEL >= 1 is code for the 68010 and later;
 // where the 68020 differs from the 68010, the code tests MODEL == 1 or MODEL >= 2.
+struct Time020; // src/m68020_timing.inc
+
 template <int MODEL> class Core : public CpuCore {
 public:
     explicit Core(Bus* bus) : CpuCore(bus) {}
@@ -119,6 +121,36 @@ public:
     void push32(uint32_t v);
     uint32_t pop32();
     uint32_t readPredecLong(int reg);
+
+    // ---- 68020 timing (src/m68020_timing.inc) ----
+    // Internal clocks. On the 68020 during a unit they are in the unit's time from the tables, so they add nothing
+    void idle(int n) {
+        if (MODEL >= 2 && t020_.counting) return;
+        cycles_ += n;
+    }
+    void busCycle020(int waits, bool write); // one bus cycle: its time, or during a unit its count and wait states
+    // A bus cycle that the Bus answers outside readCycles / writeCycles (TAS, CPU space, IACK): 4 clocks
+    void plainCycle(bool write) {
+        if (MODEL >= 2)
+            busCycle020(0, write);
+        else
+            cycles_ += 4;
+    }
+    void noteIndexed020(uint16_t ext);
+    void beginTiming020();
+    void beginInterrupt020();
+    void beginTrace020();
+    void finishTiming020();
+    void faultTiming020(int vector);
+    int eaKind020(int mode, int reg, int size, int slot) const;
+    void exceptionTime020(Time020& s, int vector, uint16_t op);
+    void timeOf020(Time020& s, uint16_t op);
+    void instrRow020(Time020& s, int row, int kind, bool longImm = false);
+    // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
+    void aborted() {
+        inGroup0_ = false;
+        if (MODEL >= 2 && t020_.counting) finishTiming020();
+    }
 
     // ---- exceptions ----
     void exception(int vector, uint32_t pushPc, int idleBefore);

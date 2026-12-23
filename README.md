@@ -236,7 +236,26 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   `read8`, `read16` or the new `read32` (and the writes), or two calls where no single one fits: 3 bytes, or 2 bytes at
   an address 4n+1. `read16` / `write16` always get an even address, `read32` / `write32` a multiple of 4. The default
   `read32` / `write32` make two 16-bit calls, high word first: a wait added with `addCycles()` in `read16` then counts
-  twice for one cycle, so override `read32` or give the area a 16-bit port. Each bus cycle costs 4 clocks for now.
+  twice for one cycle, so override `read32` or give the area a 16-bit port.
+- Time (UM section 8): the manual gives no exact clock counts, only for each instruction a best case, a cache case
+  and a worst case. yac68k charges an instruction (or the processing of an interrupt or trace) when it ends: the
+  cache-case time of its row and of its effective address, for each long word of code really fetched from the Bus a
+  share of the worst case's extra time, 3 clocks for each bus cycle beyond the table's (a misaligned operand, a
+  narrow port), less 1 clock of overlap after an instruction whose last bus cycle was a write, and never below the best
+  case. Wait states are added to `cycles()` when their bus cycle happens. So the bus cycles, their order and the cache
+  hits are exact, but the times of single instructions are approximate: the four examples of UM 8-4 to 8-11 take
+  15, 16, 13 and 14 clocks here, 16, 16, 12 and 13 in the manual. In a Bus call during an instruction, `cycles()` is
+  the time at the start of the instruction plus the wait states so far.
+  - `cycles()` never goes back, between any two Bus calls or instructions, the overlap included: an instruction adds
+    0 clocks or more. One that follows a write may add 0 (UM 8-5); time advances over any two instructions.
+  - Choices where the tables say nothing: an exception that an instruction takes after it started (CHK, CHK2,
+    division by zero, the format error) adds the trap time of TRAPcc (UM 8-39) to the instruction's; a bus or
+    address error takes the short bus fault time (UM 8-40) in place of the instruction it ends; NBCD in memory is
+    timed as NEG, EXTB.L and CHK.L as EXT and CHK, MOVE from CCR as MOVE from SR; the two CALLM rows that UM 8-38
+    prints alike are told apart by their reads (5: no change of stack, 6: a change). Two rows of the immediate tables
+    are misprinted (UM 8-15, 8-18; `tools/timing020/gen.py` names them): for those cases the time is the table
+    without immediate plus the immediate's row. The tables are in `tools/timing020/um20-section8.tsv`.
+  - Outside an instruction (reset, a halted or stopped CPU) a bus cycle takes 4 clocks, as before.
 - Bus classes and fast pages above 16 MB need an extension block, memory that you give the CPU (optional):
 
   ```cpp
@@ -357,9 +376,7 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     The entry word is read as an operand in program space.
 - Not yet: the coprocessor interface, the 68020 exception frames (an interrupt with M = 1 does
   not yet clear M and stack a throwaway frame on the ISP; the exceptions above still stack the 68010's format $0 frame)
-  and trace modes (T0 is kept but does not trace), and the 68020 timing (the new instructions take only their bus
-  cycles, and a cache hit takes none; until then every 68020 instruction takes at least 2 clocks, the shortest
-  cache-case time in UM section 8, so that a loop served by the cache still advances `run()`).
+  and trace modes (T0 is kept but does not trace).
 
 ### Running: reset(), step() and run()
 

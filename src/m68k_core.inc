@@ -210,6 +210,7 @@ template <int MODEL> void Core<MODEL>::exception(int vector, uint32_t pushPc, in
     tflag_ = false;
     if (MODEL >= 2) t0flag_ = false;
     idle(idleBefore);
+    if (MODEL >= 2 && t020_.exc < 0) t020_.exc = (int16_t)vector; // the unit's time (src/m68020_timing.inc)
     if (MODEL >= 1) {
         // 68010: the 4-word format $0 frame, with the format / vector offset word at SP + 6. The manuals do not give
         // the order of the writes; the extra word is written first, then the 68000's order (inferred)
@@ -242,7 +243,7 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
     idle(MODEL >= 1 ? 4 : 6); // 68010: 46 with the extra write of the format word (UM Table 9-19)
     a_[7] -= MODEL >= 1 ? 8 : 6; // 68010: format $0 frame, its format word written once the vector is known
     write<2>(a_[7] + 4, pc_ & 0xffff);
-    cycles_ += 4; // IACK cycle
+    plainCycle(false); // IACK cycle
     int vec;
     if (YAC68K_SETJMP(iackAbort_)) {
         vec = 24; // bus error during IACK: spurious interrupt
@@ -274,9 +275,14 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
         updateAttention();
         faultPcSet_ = false;
         faultNotInstr_ = false;
+        if (MODEL >= 2) {
+            t020_.counting = false; // a halted CPU's time is that of attend()
+            t020_.carry = 0;
+        }
         YAC68K_LONGJMP(abort_, 1);
     }
     inGroup0_ = true;
+    if (MODEL >= 2) faultTiming020(vector);
     uint16_t old = getSR();
     uint16_t status = (uint16_t)((curOp_ & 0xffe0) | (write ? 0 : 0x10) | (faultNotInstr_ ? 0x08 : 0) | fc);
     // The stacked PC is pc_ + 2 by default (instruction start + 2 + extension words read). Where effective address
@@ -303,7 +309,7 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
 }
 
 template <int MODEL> void Core<MODEL>::addressError(uint32_t addr, bool write, bool prog) {
-    cycles_ += 4; // a bus cycle to an odd address takes 4 cycles too, without asserting AS
+    idle(4); // a bus cycle to an odd address takes 4 cycles too, without asserting AS (68020: in the fault's time)
     group0(3, addr, write, prog ? fcProg() : fcData());
 }
 
@@ -323,6 +329,8 @@ template <int MODEL> void Core<MODEL>::reset() {
     faultNotInstr_ = false;
     tflag_ = false;
     if (MODEL >= 2) {
+        t020_.counting = false;
+        t020_.carry = 0;
         // 68020 (UM 6-4): T0 and M cleared, so that A7 is the ISP, which vector 0 loads; CACR E and F cleared. CAAR
         // and MSP keep their values (the manual says nothing)
         t0flag_ = false;
@@ -385,7 +393,9 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         if (ipl_ > imask_ || ipl_ == 7) {
             stopped_ = false;
             updateAttention(); // before interrupt(), which may end with a longjmp (a bus error on the stack)
+            if (MODEL >= 2) beginInterrupt020();
             interrupt(ipl_);
+            if (MODEL >= 2) finishTiming020();
             return ATTEND_DONE;
         }
     }
@@ -413,12 +423,14 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     if (MODEL >= 2) instrPc_ = pc_;
     noTrace_ = false;
     faultPcSet_ = false;
-    const uint64_t start = MODEL >= 2 ? cycles_ : 0;
+    if (MODEL >= 2) beginTiming020();
     handlers_[index_[op]](this, op);
-    // 68020, until its timing (M10.10): at least 2 clocks, the shortest time in the cache case column of UM section 8
-    // (MOVEQ, NOP). Without it, a loop served by the cache would take no time and run() would not return
-    if (MODEL >= 2 && cycles_ - start < 2) cycles_ = start + 2;
-    if (trace && !noTrace_) exception(9, pc_, 4); // the trace exception takes 34 cycles
+    if (MODEL >= 2) finishTiming020(); // at least 1 clock: a loop in the cache takes time
+    if (trace && !noTrace_) {
+        if (MODEL >= 2) beginTrace020();
+        exception(9, pc_, 4); // the trace exception takes 34 cycles (68000)
+        if (MODEL >= 2) finishTiming020();
+    }
     return true;
 }
 
@@ -428,7 +440,7 @@ template <int MODEL> int64_t Core<MODEL>::run(int64_t cycles) {
     const uint64_t n = (uint64_t)cycles;
     running_ = true; // endRun() works from here on
     // When a group 0 exception aborts an instruction, execution comes back here and continues
-    if (YAC68K_SETJMP(abort_)) inGroup0_ = false;
+    if (YAC68K_SETJMP(abort_)) aborted();
     // If the last instruction's overrun past the end (less than RUN_SLACK, with addCycles()) cannot wrap the counter,
     // the fast loop compares with the end value. If it can wrap, the elapsed cycles are compared
     if (start <= ~(uint64_t)0 - RUN_SLACK - n)
@@ -690,5 +702,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68020_bus.inc"
 #include "m68020_cache.inc"
 #include "m68020_ea.inc"
+#include "m68020_timing.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

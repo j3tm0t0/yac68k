@@ -181,7 +181,7 @@ namespace {
 template <int MODEL> int stepCore(Core<MODEL>* c) {
     uint64_t start = c->cycles_;
     if (YAC68K_SETJMP(c->abort_)) {
-        c->inGroup0_ = false;
+        c->aborted();
         return (int)(c->cycles_ - start);
     }
     c->execOne();
@@ -206,7 +206,7 @@ int Cpu::step() {
     Core<0>* c = coreAs<0>(storage_);
     uint64_t start = c->cycles_;
     if (YAC68K_SETJMP(c->abort_)) {
-        c->inGroup0_ = false;
+        c->aborted();
         return (int)(c->cycles_ - start);
     }
     c->execOne();

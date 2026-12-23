@@ -52,6 +52,10 @@ the changes listed under "Unreleased".
   (`VERSION` 1). `sizeof(Cpu)` grows by 536 bytes on a 64-bit host (#41).
 - The 68020's CALLM and RTM, with module descriptors of type $00 and $01; type $01 uses CPU space type 1 through
   `Bus::cpuSpaceRead()` / `cpuSpaceWrite()` (#43).
+- The 68020's timing, from the tables of UM section 8: the cache-case time of each instruction and effective
+  address, more for code fetched from the Bus and for extra bus cycles, less the overlap after a write. It replaces
+  the 2-clock minimum and the 4 clocks per bus cycle. `cycles()` never goes back. `CpuState` version 5 adds
+  `overlap` (#42).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
 

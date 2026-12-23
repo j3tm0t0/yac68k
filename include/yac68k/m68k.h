@@ -229,6 +229,8 @@ struct CpuState {
     uint32_t holdAddr, holdData;
     bool holdValid;
     bool cacheDisabled;
+    // The 68020's overlap: clocks that the last instruction left to the next (README, "CPU model")
+    uint8_t overlap;
 };
 
 // The contents of the 68020's instruction cache (Cpu::saveCacheState() / loadCacheState()), apart from CpuState:
@@ -464,6 +466,23 @@ public:
     void assignCacheState(const CacheState& s);
     unsigned char* extMem_ = nullptr; // the memory of the extension block, or nullptr (used by the 68020 only)
     uint32_t instrPc_ = 0;            // 68020: the address of the instruction being executed (set before each)
+    // The 68020's timing (src/m68020_timing.inc). A unit is an instruction, or exception processing outside one (an
+    // interrupt, a trace); while one runs, its bus cycles are counted here and only their wait states go to cycles_
+    struct Timing020 {
+        uint16_t reads = 0, writes = 0;           // data cycles
+        uint16_t fetchLongs = 0, fetchCycles = 0; // long words prefetched from the Bus, and their bus cycles
+        uint16_t n = 0;                           // from the handler: MOVEM's registers, CALLM's copied bytes
+        int16_t exc = -1;                         // the vector of the first exception in the unit, or -1
+        int16_t row = -1;                         // the row of an interrupt or trace unit, or -1
+        uint8_t var = 0; // from the handler: the case of the instruction (bit field of 5 bytes, CALLM / RTM type ...)
+        uint8_t lastWriteWaits = 0;              // of the last data cycle, if it was a write
+        uint8_t carry = 0;                       // the overlap that the last unit leaves to the next (clocks)
+        uint8_t ixCount = 0, ixKind[2] = {0, 0}; // the kinds of the indexed modes used, in their order
+        bool lastIsWrite = false;                // the last data cycle was a write
+        bool fetching = false;                   // a prefetch is on the Bus
+        bool counting = false;                   // a unit is running
+        bool bkpt = false;                       // BKPT runs the instruction that its acknowledge cycle gave
+    } t020_;
 };
 
 } // namespace detail

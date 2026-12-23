@@ -269,6 +269,7 @@ void CpuCore::saveState(CpuState& s) const {
     s.holdData = holdData_;
     s.holdValid = (holdKey_ & HOLD_VALID) != 0;
     s.cacheDisabled = cacheDisabled_;
+    s.overlap = model_ == Model::M68020 || model_ == Model::M68EC020 ? t020_.carry : 0; // kept by setModel()
 }
 
 bool CpuCore::validState(const CpuState& s) {
@@ -280,7 +281,7 @@ bool CpuCore::validState(const CpuState& s) {
     if (s.version == 4) return true; // without the fields below
     bool m68020 = s.model == Model::M68020 || s.model == Model::M68EC020;
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 only
-    if (!m68020 && (s.holdValid || s.cacheDisabled || (s.holdAddr | s.holdData) != 0)) return false;
+    if (!m68020 && (s.holdValid || s.cacheDisabled || (s.holdAddr | s.holdData | s.overlap) != 0)) return false;
     if ((s.cacr & ~CACR_BITS) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
     return true;
 }
@@ -328,6 +329,8 @@ void CpuCore::assignState(const CpuState& s) {
     holdKey_ = v5 && s.holdValid ? s.holdAddr | HOLD_VALID : 0;
     holdData_ = v5 ? s.holdData : 0;
     cacheDisabled_ = v5 && s.cacheDisabled;
+    t020_.carry = v5 ? s.overlap : 0;
+    t020_.counting = false;
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
 }
 
