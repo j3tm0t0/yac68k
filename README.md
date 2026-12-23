@@ -216,6 +216,9 @@ with the change:
 build/yac68k_sst_runner --write-baseline tests/sst/baseline.txt build-sst/m68000/v1
 ```
 
+`--write-baseline` needs the whole `v1` directory and refuses to replace a baseline that lists other files; after
+changing the pinned commit in `tests/sst/fetch.sh`, delete the old baseline first.
+
 ### Results against SingleStepTests/m68000
 
 [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) at commit

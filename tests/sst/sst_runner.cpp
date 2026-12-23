@@ -14,6 +14,8 @@
 //   --fails N              ファイルごとに最初の N 件の不合格の差分を表示する (既定 0)
 //   --quiet                ファイルごとの行を出さず、合計とベースラインとの差だけ出す
 #include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -390,7 +392,7 @@ bool parseCount(char*& p, uint32_t& v) {
 }
 
 bool readBaseline(const std::string& path, std::vector<BaselineEntry>& out) {
-    FILE* f = fopen(path.c_str(), "r");
+    FILE* f = fopen(path.c_str(), "rb");
     if (!f) {
         fprintf(stderr, "%s: cannot read\n", path.c_str());
         return false;
@@ -400,11 +402,16 @@ bool readBaseline(const std::string& path, std::vector<BaselineEntry>& out) {
     bool ok = true;
     while (fgets(line, sizeof line, f)) {
         lineNo++;
+        if (!strchr(line, '\n') && !feof(f)) {
+            fprintf(stderr, "%s:%d: line too long\n", path.c_str(), lineNo);
+            ok = false;
+            break;
+        }
         char* p = line;
         while (*p == ' ' || *p == '\t') p++;
         if (*p == '#' || *p == '\n' || *p == '\r' || *p == 0) continue;
         char name[256];
-        uint32_t v[4];
+        uint32_t v[4] = {0, 0, 0, 0};
         int nameLen = 0;
         bool good = sscanf(p, "%255s%n", name, &nameLen) == 1;
         p += nameLen;
@@ -425,16 +432,24 @@ bool readBaseline(const std::string& path, std::vector<BaselineEntry>& out) {
             }
         out.push_back(BaselineEntry{name, pass, compared, aePass, aeCompared, false});
     }
+    if (ferror(f)) {
+        fprintf(stderr, "%s: read error\n", path.c_str());
+        ok = false;
+    }
     fclose(f);
     return ok;
 }
 
 // 一時ファイルに書いてから置き換える (途中で失敗しても元のベースラインは残る)
 bool writeBaseline(const std::string& path, const std::vector<FileResult>& results) {
-    const std::string tmp = path + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "w");
+    std::string tmp = path + ".XXXXXX";
+    int fd = mkstemp(&tmp[0]);
+    if (fd >= 0) fchmod(fd, 0644); // mkstemp は 0600 で作る
+    FILE* f = fd < 0 ? nullptr : fdopen(fd, "w");
     if (!f) {
+        if (fd >= 0) close(fd);
         fprintf(stderr, "%s: cannot write\n", tmp.c_str());
+        if (fd >= 0) remove(tmp.c_str());
         return false;
     }
     fprintf(f,
@@ -530,6 +545,28 @@ int main(int argc, char** argv) {
 
     std::vector<BaselineEntry> baseline;
     if (!baselinePath.empty() && !readBaseline(baselinePath, baseline)) return 2;
+    if (!writePath.empty()) {
+        // 既存のベースラインがあれば、同じファイル名の組でなければ書かない (別のデータで上書きしないため)。
+        // データのコミットを変えたときは、先にベースラインを消す
+        FILE* exists = fopen(writePath.c_str(), "rb");
+        if (exists) {
+            fclose(exists);
+            std::vector<BaselineEntry> old;
+            if (!readBaseline(writePath, old)) return 2;
+            bool same = old.size() == files.size();
+            for (const std::string& path : files) {
+                bool found = false;
+                for (const BaselineEntry& e : old)
+                    if (e.name == baseName(path)) found = true;
+                same = same && found;
+            }
+            if (!same) {
+                fprintf(stderr, "%s: the files differ from the existing baseline; remove it first to start a new one\n",
+                        writePath.c_str());
+                return 2;
+            }
+        }
+    }
 
     static Mem mem;
     m68k::Cpu cpu(&mem);

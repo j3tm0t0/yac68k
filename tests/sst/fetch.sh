@@ -19,7 +19,8 @@ dir=${1:-$root/build-sst/m68000}
 check() {
     [ -d "$dir/.git" ] || return 1
     [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" = "$SST_COMMIT" ] || return 1
-    [ -z "$(git -C "$dir" status --porcelain --untracked-files=no)" ] || return 1
+    st=$(git -C "$dir" status --porcelain --untracked-files=no) || return 1
+    [ -z "$st" ] || return 1
     [ "$(find "$dir/v1" -name '*.json.bin' | wc -l | tr -d ' ')" = "$SST_FILES" ] || return 1
 }
 
