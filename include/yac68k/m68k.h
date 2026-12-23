@@ -226,6 +226,9 @@ struct CpuState {
     uint32_t holdAddr, holdData;
     bool holdValid;
     bool cacheDisabled;
+    // The 68020's long words of the instruction stream whose fetch had a bus error that is not taken yet (README,
+    // "Bus and address errors"): the address (a multiple of 4) | 1 | FC2 << 1, or 0; failedFetch[1] only after [0]
+    uint32_t failedFetch[2];
 };
 
 // The contents of the 68020's instruction cache (Cpu::saveCacheState() / loadCacheState()), apart from CpuState:

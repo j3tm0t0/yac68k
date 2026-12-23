@@ -270,6 +270,8 @@ void CpuCore::saveState(CpuState& s) const {
     s.holdData = holdData_;
     s.holdValid = (holdKey_ & HOLD_VALID) != 0;
     s.cacheDisabled = cacheDisabled_;
+    s.failedFetch[0] = pfMark_[0];
+    s.failedFetch[1] = pfMark_[1];
 }
 
 bool CpuCore::validState(const CpuState& s) {
@@ -283,11 +285,14 @@ bool CpuCore::validState(const CpuState& s) {
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 only
     if (!m68020 && (s.holdValid || s.cacheDisabled || (s.holdAddr | s.holdData) != 0)) return false;
     if ((s.cacr & ~CACR_BITS) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
+    for (int i = 0; i < 2; i++) // 0, or a mark (bit 0 set) of the 68020; the second only after the first
+        if (s.failedFetch[i] != 0 && (!m68020 || !(s.failedFetch[i] & 1) || (i == 1 && !s.failedFetch[0])))
+            return false;
     return true;
 }
 
 void CpuCore::assignState(const CpuState& s) {
-    clearFaults020(); // a pending fault is not part of the state (68020: README)
+    clearFaults020(); // the failed fetches are set below; nothing else of a fault is pending between instructions
     for (int i = 0; i < 8; i++) {
         d_[i] = s.d[i];
         a_[i] = s.a[i];
@@ -330,6 +335,10 @@ void CpuCore::assignState(const CpuState& s) {
     holdKey_ = v5 && s.holdValid ? s.holdAddr | HOLD_VALID : 0;
     holdData_ = v5 ? s.holdData : 0;
     cacheDisabled_ = v5 && s.cacheDisabled;
+    pfMark_[0] = v5 ? s.failedFetch[0] : 0;
+    pfMark_[1] = v5 ? s.failedFetch[1] : 0;
+    fetchHook_ = pipeFault_ = pfMark_[0] != 0;
+    updateAttention();
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
 }
 
