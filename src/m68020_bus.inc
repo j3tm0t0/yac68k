@@ -105,12 +105,13 @@ template <int MODEL> void Core<MODEL>::busWriteCycle(uint32_t addr, int n, uint3
 }
 
 // An operand of S bytes at any address
-template <int MODEL> template <int S> uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
+template <int MODEL> template <int S, bool FAST> uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
     uint32_t v = 0;
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
         CycleClass c;
         const uint8_t* p = cyclePage(a, fc, false, c);
+        if (!FAST) p = nullptr;
         int n = cycleBytes(a, fc, p != nullptr, c.width);
         if (n > left) n = left;
         chargeCycle(c, n, false);
@@ -129,11 +130,12 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::readCycles(uint32_t 
     return v;
 }
 
-template <int MODEL> template <int S> void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
+template <int MODEL> template <int S, bool FAST> void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
         CycleClass c;
         uint8_t* p = cyclePage(a, fc, true, c);
+        if (!FAST) p = nullptr;
         int n = cycleBytes(a, fc, p != nullptr, c.width);
         if (n > left) n = left;
         chargeCycle(c, n, true);

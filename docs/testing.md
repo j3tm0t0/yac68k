@@ -68,6 +68,11 @@ cd build && ctest
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
   from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
   MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code
+- `m68020_instruction_test` (with `YAC68K_WITH_68020`): the integer instructions that the 68020 adds or extends, MOVES and
+  BKPT, with random operands and addressing modes, compared with the same model. Results that the manual leaves
+  undefined are not compared
+- `m68020_cpu_space_test` (with `YAC68K_WITH_68020`): the cycles of MOVES and BKPT in CPU space get no wait states from
+  the bus classes
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7

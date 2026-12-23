@@ -137,7 +137,8 @@ template <int MODEL> template <int S, int OP> void Core<MODEL>::opImm(uint16_t o
         d = d_[reg] & Mask<S>::v;
     else {
         addr = ea<S>(mode, reg);
-        d = read<S>(addr);
+        // CMPI with a PC-relative destination (68020): program space
+        d = read<S>(addr, MODEL >= 2 && OP == IMM_CMPI && mode == 7 && reg >= 2);
     }
     uint32_t r = 0;
     switch (OP) {
@@ -627,6 +628,35 @@ template <int MODEL> void Core<MODEL>::movesWrite(uint32_t addr, int size, uint1
     else bus_->write16(addr, v, fc);
 }
 
+// MOVES on the 68020: the operand in one piece through the 68020 bus cycles (split by the port width, ascending, no
+// address error at an odd address), never through a fast page. CPU space (fc 7): one call of Bus::cpuSpaceRead /
+// cpuSpaceWrite with the size of the operand (1, 2 or 4)
+template <int MODEL> template <int S> void Core<MODEL>::moves020(uint32_t addr, uint16_t ext, bool toMem, int fc) {
+    const int r = (ext >> 12) & 7;
+    const uint32_t a = addr & busMask();
+    const uint32_t mask = S == 1 ? 0xff : S == 2 ? 0xffff : 0xffffffff;
+    if (toMem) {
+        const uint32_t v = ((ext & 0x8000) ? a_[r] : d_[r]) & mask;
+        if (fc != 7) {
+            writeCycles<S, false>(a, v, fc);
+        } else {
+            cycles_ += 4;
+            if (!bus_->cpuSpaceWrite(a, S, v)) busError(a, true, 7);
+        }
+        return;
+    }
+    uint32_t v = 0;
+    if (fc != 7) {
+        v = readCycles<S, false>(a, fc);
+    } else {
+        cycles_ += 4;
+        if (!bus_->cpuSpaceRead(a, S, v)) busError(a, false, 7);
+        v &= mask;
+    }
+    if (ext & 0x8000) a_[r] = S == 1 ? sext8(v) : S == 2 ? sext16(v) : v; // An: sign-extended
+    else setD<S>(r, v);
+}
+
 // MOVES Rn,<ea> / <ea>,Rn (PRM 6-24): the operand in the address space of DFC (writes) or SFC (reads). Cycles from UM
 // Table 9-16: its totals less 4 per bus cycle (and the 2 that ea() adds for -(An) and (d8,An,Xn)) are internal
 // cycles, placed after the address calculation and before the check for an odd address and the operand access (the
@@ -646,6 +676,11 @@ template <int MODEL> template <int S> void Core<MODEL>::opMoves(uint16_t op) {
     const int fc = toMem ? dfc_ : sfc_;
     uint32_t addr = ea<S>(mode, reg);
     idle(kIdle[mode == 7 ? 5 + reg : mode - 2]);
+    if (MODEL >= 2) {
+        moves020<S>(addr, ext, toMem, fc);
+        prefetch();
+        return;
+    }
     if (S != 1 && (addr & 1)) {
         cycles_ += 4;
         group0(3, (S == 4 && toMem && mode == 4) ? addr + 2 : addr, toMem, fc);
@@ -682,6 +717,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovemToMem(uint16_t op
             if (!(mask & (1 << i))) continue;
             int r = 15 - i;
             uint32_t v = r < 8 ? d_[r] : a_[r - 8];
+            if (MODEL >= 2 && r == reg + 8) v = a_[reg] - S; // 68020: An in the list is stored as An - size (PRM 4-128)
             addr -= S;
             if (S == 4)
                 writeLongLowFirst<4>(addr, v);
@@ -747,6 +783,10 @@ template <int MODEL> void Core<MODEL>::opBcc(uint16_t op) {
     uint32_t disp = sext8(op);
     bool word = (op & 0xff) == 0;
     if (word) disp = sext16(irc_);
+    if (MODEL >= 2 && (op & 0xff) == 0xff) { // 68020: a 32-bit displacement follows (PRM 4-25)
+        bccLong(op);
+        return;
+    }
     uint32_t target = pc_ + 2 + disp;
     if (cc == 1) { // BSR
         uint32_t ret = pc_ + (word ? 4 : 2);
@@ -966,15 +1006,32 @@ template <int MODEL> void Core<MODEL>::opIllegal(uint16_t op) {
 // a read of size 2 at address 0 through Bus::cpuSpaceRead(); its value and result are ignored, and Cpu::busError()
 // in it is caught as in interrupt acknowledge. Cycles: UM Table 9-19 prints 45(5/4), which cannot be (odd); 46 is
 // taken here, as for an interrupt, the other exception with a 4-clock acknowledge cycle and 5 reads and 4 writes
+// On the 68020 (UM 5.4.2 on 5-50, 6.1.10 on 6-18) the cycle has the number on A4-A2 (address n << 2), and when it ends normally, the word
+// that it read is executed in place of BKPT (the debugger's copy of the instruction that BKPT replaced; its extension
+// words follow BKPT in memory). A bus error ends it with the illegal instruction exception, as on the 68010
 template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
     cycles_ += 4;
+    volatile bool answered = false; // set between setjmp and a possible longjmp
+    uint32_t value = 0;
     if (YAC68K_SETJMP(iackAbort_)) {
         inIack_ = false; // Cpu::busError() in the cycle: the same as a refused cycle
     } else {
         inIack_ = true;
-        uint32_t ignored = 0;
-        (void)bus_->cpuSpaceRead(0, 2, ignored);
+        answered = bus_->cpuSpaceRead(MODEL >= 2 ? (uint32_t)(op & 7) << 2 : 0, 2, value);
         inIack_ = false;
+    }
+    if (MODEL >= 2 && answered) {
+        const uint16_t o = (uint16_t)value;
+        ird_ = o;
+        if ((o & 0xfff8) == 0x4848) {
+            // Another BKPT: it runs as the next instruction, so that a Bus that always answers with BKPT does not
+            // recurse here; step() and run() see one instruction per breakpoint cycle
+            noTrace_ = true;
+            return;
+        }
+        curOp_ = o;
+        handlers_[index_[o]](this, o);
+        return;
     }
     idle(4);
     opIllegal(op);
@@ -1286,9 +1343,11 @@ template <int MODEL> void Core<MODEL>::opNbcd(uint16_t op) {
     write<1>(addr, r);
 }
 
+} // namespace detail
+} // namespace m68k
+
+#include "m68020_ops.inc" // the 68020's instructions, with the macros above
+
 #undef MODE
 #undef REG
 #undef REG9
-
-} // namespace detail
-} // namespace m68k

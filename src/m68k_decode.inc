@@ -180,6 +180,13 @@ static H decodeLine0(uint16_t op) {
         }
         return nullptr;
     }
+    if (MODEL >= 2 && sz == 3 && k <= 2) { // CHK2 / CMP2 (68020; bit 8 set returned above; $06C0 is CALLM)
+        if (!eaOk(op, EA_CTRL)) return nullptr;
+        return k == 0 ? &C::template thunk<&C::template opChk2<1>>
+                      : k == 1 ? &C::template thunk<&C::template opChk2<2>> : &C::template thunk<&C::template opChk2<4>>;
+    }
+    // CMPI on the 68020 also takes PC-relative destinations (PRM 4-80)
+    if (MODEL >= 2 && k == 6 && sz != 3 && eaOk(op, EA_PCD | EA_PCX)) return imm<IMM_CMPI>(sz);
     if (MODEL >= 1 && k == 7) { // MOVES (68010)
         if (sz == 3 || !eaOk(op, EA_MALT)) return nullptr;
         if (sz == 0) return &C::template thunk<&C::template opMoves<1>>;
@@ -234,6 +241,15 @@ static H decodeLine4(uint16_t op) {
         if (op == 0x4e7a || op == 0x4e7b) return &C::template thunk<&C::opMovec>;
         if ((op & 0xffc0) == 0x42c0) return eaOk(op, EA_DALT) ? &C::template thunk<&C::opMoveFromCcr> : nullptr;
     }
+    if (MODEL >= 2) { // the 68020's new instructions in line 4 (PRM Table A-1)
+        if ((op & 0xfff8) == 0x4808) return &C::template thunk<&C::opLinkL>;
+        if ((op & 0xfff8) == 0x49c0) return &C::template thunk<&C::opExtb>;
+        if ((op & 0xf1c0) == 0x4100) return eaOk(op, EA_DATA) ? &C::template thunk<&C::opChkL> : nullptr;
+        if ((op & 0xffc0) == 0x4c00) return eaOk(op, EA_DATA) ? &C::template thunk<&C::opMulL> : nullptr;
+        if ((op & 0xffc0) == 0x4c40) return eaOk(op, EA_DATA) ? &C::template thunk<&C::opDivL> : nullptr;
+        // TST: also An (word and long), PC-relative and immediate (PRM 4-193)
+        if ((op & 0xff00) == 0x4a00 && sz != 3) return eaOk(op, sz == 0 ? EA_DATA : EA_ALL) ? tst(sz) : nullptr;
+    }
     if ((op & 0xfff0) == 0x4e40) return &C::template thunk<&C::opTrap>;
     if ((op & 0xfff8) == 0x4e50) return &C::template thunk<&C::opLink>;
     if ((op & 0xfff8) == 0x4e58) return &C::template thunk<&C::opUnlk>;
@@ -278,6 +294,8 @@ static H decodeLine5(uint16_t op) {
     int mode = (op >> 3) & 7;
     if (sz == 3) {
         if (mode == 1) return &C::template thunk<&C::opDbcc>;
+        // TRAPcc (68020): Scc's mode 7 with register 2, 3 or 4, which are not destinations
+        if (MODEL >= 2 && mode == 7 && (op & 7) >= 2 && (op & 7) <= 4) return &C::template thunk<&C::opTrapcc>;
         return eaOk(op, EA_DALT) ? &C::template thunk<&C::opScc> : nullptr;
     }
     int set = EA_ALT;
@@ -292,6 +310,8 @@ static H decodeLine8(uint16_t op) {
     if (opmode == 3) return eaOk(op, EA_DATA) ? &C::template thunk<&C::template opDiv<false>> : nullptr;
     if (opmode == 7) return eaOk(op, EA_DATA) ? &C::template thunk<&C::template opDiv<true>> : nullptr;
     if (opmode == 4 && mode <= 1) return &C::template thunk<&C::template opBcd<true>>;
+    if (MODEL >= 2 && opmode == 5 && mode <= 1) return &C::template thunk<&C::template opPack<false>>; // PACK
+    if (MODEL >= 2 && opmode == 6 && mode <= 1) return &C::template thunk<&C::template opPack<true>>;  // UNPK
     return arith<OP_OR>(op, EA_DATA);
 }
 

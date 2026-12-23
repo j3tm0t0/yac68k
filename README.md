@@ -288,11 +288,30 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     this pointer read: this is a choice.
 - CLR does not read its operand, as on the 68010, and MOVEM to registers reads no word after the last register. The
   68000 does both reads.
-- Not yet: the new instructions, the long-word instruction prefetch (instructions are still fetched a word at a time),
-  the 68020's bus cycles for MOVES (it still makes the 68010's word cycles, with an address error at an odd address),
-  BKPT as on the 68020 (the breakpoint cycle that can return an instruction; it acts as on the 68010), the 68020
-  exception frames (an interrupt with M = 1 does not yet clear M and stack a throwaway frame on the ISP) and trace modes
-  (T0 is kept but does not trace), the instruction cache, and the 68020 timing.
+- The new integer instructions (PRM section 4): MULU.L, MULS.L, DIVU.L, DIVS.L, DIVUL.L, DIVSL.L, CHK.L, CHK2, CMP2,
+  LINK.L, EXTB.L, TRAPcc, PACK, UNPK, and Bcc / BRA / BSR with a 32-bit displacement. Also on the 68020: CMPI with a
+  PC-relative destination; TST with An, PC-relative and immediate operands; MOVEM to -(An) with An in the list stores
+  the initial An minus the operand size. Where the manual leaves a result undefined:
+  - MULU.L / MULS.L with a 64-bit result and Dh = Dl: the register holds the high half.
+  - DIVx.L: on overflow V = 1, C = 0, and N, Z and the registers are unchanged; on division by zero C = 0, and N, Z
+    and V are unchanged. With Dr = Dq only the quotient is kept.
+  - CHK.L sets N, Z, V and C as CHK.W does (N from Dn, Z if Dn = 0, V = C = 0). CHK2 and CMP2 leave N and V unchanged.
+  - CHK2 / CMP2: the manual asks for the lower bound to be the smaller one (signed or unsigned, as the program
+    means them). The range is taken as going up from the lower bound to the upper bound with wraparound, which is
+    right for both kinds; bounds in the other order give that wrapped range.
+  - PACK and UNPK on memory move bytes: the word side is two byte accesses, low-order byte first (at the higher
+    address).
+- MOVES makes the 68020's bus cycles in the space of SFC / DFC (split by port width, no error at an odd address, never
+  a fast page). In CPU space (FC 7) it makes one `cpuSpaceRead` / `cpuSpaceWrite` call per operand, of size 1, 2 or
+  4.
+- BKPT #n reads the breakpoint acknowledge cycle with `cpuSpaceRead(n << 2, 2, value)`. If it returns true, the low
+  word of `value` is executed in place of BKPT; if it returns false or calls `Cpu::busError()`, BKPT is an illegal
+  instruction exception, as on the 68010.
+- Not yet: the bit field instructions, CAS and CAS2, CALLM and RTM, the coprocessor interface, the long-word instruction
+  prefetch (instructions are still fetched a word at a time), the 68020 exception frames (an interrupt with M = 1 does
+  not yet clear M and stack a throwaway frame on the ISP; the exceptions above still stack the 68010's format $0 frame)
+  and trace modes (T0 is kept but does not trace), the instruction cache, and the 68020 timing (the new instructions
+  take only their bus cycles).
 
 ### Running: reset(), step() and run()
 
@@ -479,12 +498,12 @@ calling the Bus. Use it only for memory without side effects and without bus err
 - `read` and `write` are separate. `nullptr` means "call the Bus" (the default). For ROM, give `read` and leave
   `write` as `nullptr`, so that writes still reach the Bus.
 - User (FC 1, 2) and supervisor (FC 5, 6) accesses have separate tables. Map both if both see the same memory.
-- All memory accesses except TAS and the 68010's MOVES use the tables, including instruction fetches and the vector
+- All memory accesses except TAS and MOVES (68010, 68020) use the tables, including instruction fetches and the vector
   reads of the reset and of exceptions.
 - An access through a fast page still counts 4 cycles, but cannot have wait states or a bus error.
 - TAS does not use the table: it always calls `tasRead()` / `tasWrite()` (by default `read8()` / `write8()`). If
   programs use TAS on memory that is mapped as a fast page, the Bus must also handle that memory. The same holds for
-  the operand of MOVES on the 68010, whatever its function code (this library's choice: SFC and DFC can name any
+  the operand of MOVES on the 68010 and 68020, whatever its function code (this library's choice: SFC and DFC can name any
   address space, and the tables cover only the user and supervisor data and program spaces).
 - The tables can be changed at any time, also from a Bus callback. `clearFastPages()` clears both tables.
 - The tables are not part of the saved state.
@@ -599,6 +618,7 @@ Where the manual gives a different value:
 | BTST Dn,#data (immediate destination) | 8 cycles, with the immediate (Tables 8-1, 8-8) | 10, with the immediate | SST |
 | CHK, trap taken | 40 cycles (Table 8-14) | 38 if Dn > bound (checked first); otherwise, for Dn < 0, 40, or 38 when the 16-bit Dn - bound overflows to a positive value | SST |
 | LINK A7 | SP - 4 -> SP; An -> (SP), so it pushes the new A7 | pushes A7 as it was before the decrement | SST |
+| LINK.L A7 (68020) | the same operation as LINK.W (PRM 4-111), so it would push the new A7 | pushes A7 as it was before the decrement, as LINK.W | Inferred |
 | UNLK A7 | An -> SP; (SP) -> An; SP + 4 -> SP, so A7 = value read + 4 | A7 = the value read | SST |
 | Address error | 50 cycles (Table 8-14) | 58 from the faulting access (4 for that access, 8 internal, 7 writes, the vector, 2 fetches with 2 internal cycles between them) | SST |
 | Bus error | 50 cycles (Table 8-14) | 58, as for an address error | Inferred |

@@ -170,6 +170,14 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68020_ea_test tests/m68020/ea_test.cpp)
     target_link_libraries(yac68k_m68020_ea_test PRIVATE yac68k::yac68k)
     add_test(NAME m68020_ea_test COMMAND yac68k_m68020_ea_test)
+    # Its integer instructions, MOVES and BKPT
+    add_executable(yac68k_m68020_instruction_test tests/m68020/instruction_test.cpp)
+    target_link_libraries(yac68k_m68020_instruction_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68020_instruction_test COMMAND yac68k_m68020_instruction_test)
+    # CPU space cycles get no wait states from the bus classes
+    add_executable(yac68k_m68020_cpu_space_test tests/m68020/cpu_space_test.cpp)
+    target_link_libraries(yac68k_m68020_cpu_space_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68020_cpu_space_test COMMAND yac68k_m68020_cpu_space_test)
   endif()
   # The reference model of the MC68030's MMU against the manual. It has no code of the library
   add_executable(yac68k_m68030_mmu_model_test tests/m68030/mmu_model_test.cpp)
