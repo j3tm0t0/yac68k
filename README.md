@@ -227,6 +227,7 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   them always goes to the Bus.
 - SR has T1 (bit 15), T0 (14), S (13) and M (12). `Registers::ssp` is the supervisor stack pointer that M selects:
   the ISP if M = 0, the MSP if M = 1. A write to SR that changes S or M switches A7 between USP, ISP and MSP.
+- MOVEC also reaches CACR ($002), CAAR ($802), MSP ($803) and ISP ($804).
 - `ControlRegisters` has CACR (bits E and F are kept), CAAR, MSP and ISP. On the 68020 every field of
   `ControlRegisters` is a register, so read, change and write them:
 

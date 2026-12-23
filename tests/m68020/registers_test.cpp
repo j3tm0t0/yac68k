@@ -913,12 +913,12 @@ const Group kGroups[] = {{"testStatusRegister", testStatusRegister},
 
 // Remove a line when the core has it
 const char* const kPending[] = {
-    "testMovec", // MOVEC with the codes of the 68020
+    nullptr, // none at the moment (an array can't be empty)
 };
 
 bool pending(const char* name) {
     for (const char* p : kPending)
-        if (!strcmp(p, name)) return true;
+        if (p && !strcmp(p, name)) return true;
     return false;
 }
 

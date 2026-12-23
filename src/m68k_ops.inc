@@ -559,7 +559,10 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
     }
     uint16_t ext = irc_;
     int code = ext & 0xfff;
-    if (code != 0x000 && code != 0x001 && code != 0x800 && code != 0x801) {
+    // The 68020 adds CACR ($002), CAAR ($802), MSP ($803) and ISP ($804)
+    const bool known = code == 0x000 || code == 0x001 || code == 0x800 || code == 0x801 ||
+                       (MODEL >= 2 && (code == 0x002 || (code >= 0x802 && code <= 0x804)));
+    if (!known) {
         noTrace_ = true;
         illegal(op);
         return;
@@ -572,7 +575,11 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
         case 0x000: sfc_ = v & 7; break;
         case 0x001: dfc_ = v & 7; break;
         case 0x800: inactiveSp_ = v; break; // in supervisor mode, the USP is the inactive stack pointer
-        default: vbr_ = v; break;
+        case 0x801: vbr_ = v; break;
+        case 0x002: cacr_ = v & 3; break; // C and CE (bits 3, 2) only act and read as 0; F and E (bits 1, 0) stay
+        case 0x802: caar_ = v; break;
+        case 0x803: (mflag_ ? a_[7] : otherSsp_) = v; break; // in supervisor mode, M selects the active one
+        default: (mflag_ ? otherSsp_ : a_[7]) = v; break;    // ISP
         }
         idle(4);
     } else {
@@ -580,7 +587,11 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
         case 0x000: rn = sfc_; break;
         case 0x001: rn = dfc_; break;
         case 0x800: rn = inactiveSp_; break;
-        default: rn = vbr_; break;
+        case 0x801: rn = vbr_; break;
+        case 0x002: rn = cacr_; break;
+        case 0x802: rn = caar_; break;
+        case 0x803: rn = mflag_ ? a_[7] : otherSsp_; break;
+        default: rn = mflag_ ? otherSsp_ : a_[7]; break; // ISP
         }
         idle(2);
     }
