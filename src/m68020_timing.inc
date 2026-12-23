@@ -61,7 +61,6 @@ enum EaTable020 { EA_NONE, EA_FETCH, EA_FETCH_IMM, EA_CALC, EA_CALC_IMM, EA_JUMP
 // A sum of table cells
 struct Time020 {
     uint64_t t = 0;
-    bool known = true;
     void add(uint64_t cell, unsigned times = 1) { t += cell * times; }
     void addRow(int row) { t += instr020[row]; }
 };
@@ -148,38 +147,28 @@ template <int MODEL> void Core<MODEL>::faultTiming020(int vector) {
     t.special = t.counting = true;
 }
 
-// The end of a unit: its time, less the wait states already in cycles_
-template <int MODEL> void Core<MODEL>::finishTiming020() {
+static constexpr uint64_t UNKNOWN_T = ~(uint64_t)0; // the time of a unit without a row
+
+// The end of a unit: its time, less the wait states already in cycles_. v: the sum of its cells, or UNKNOWN_T
+template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::chargeUnit020(uint64_t v) {
     Timing020& t = t020_;
-    Time020 s;
-    if (!t.special) {
-        timeOf020(s, curOp_);
-    } else {
-        if (t.exc == 2 || t.exc == 3)
-            s.addRow(R_BUS_CYCLE_FAULT_SHORT);
-        else if (t.row >= 0)
-            s.addRow(t.row);
-        else if (t.exc >= 0)
-            exceptionTime020(s, t.exc, curOp_);
-        else
-            timeOf020(s, curOp_);
-        if (t.bkpt) s.addRow(R_BKPT);
-    }
     int64_t total;
-    if (s.known) {
-        const int bc = (int)(s.t & 0xfff), cc = (int)(s.t >> 12 & 0xfff), wc = (int)(s.t >> 24 & 0xfff);
-        const int p = (int)(s.t >> 36 & 0xff), rw = (int)(s.t >> 44 & 0xfff);
+    if (v != UNKNOWN_T) {
+        const int bc = (int)(v & 0xfff), cc = (int)(v >> 12 & 0xfff);
         total = cc;
         // The prefetches that went to the Bus, each with its share of the worst case's extra time
-        if (t.fetchLongs && p > 0 && wc > cc) total += (int64_t)(wc - cc) * t.fetchLongs / p;
-        const int data = t.reads + t.writes;
+        if (t.fetchLongs) {
+            const int wc = (int)(v >> 24 & 0xfff), p = (int)(v >> 36 & 0xff);
+            if (p > 0 && wc > cc) total += (int64_t)(wc - cc) * t.fetchLongs / p;
+            if (t.fetchCycles > t.fetchLongs) total += 3 * (int64_t)(t.fetchCycles - t.fetchLongs);
+        }
+        const int data = t.reads + t.writes, rw = (int)(v >> 44 & 0xfff);
         if (data > rw) total += 3 * (int64_t)(data - rw);
         total -= t.carry;
         if (total < bc) total = bc;
     } else {
-        total = 3 * (int64_t)(t.reads + t.writes + t.fetchLongs); // no row: the bus cycles alone
+        total = 3 * (int64_t)(t.reads + t.writes + t.fetchCycles); // no row: the bus cycles alone
     }
-    if (t.fetchCycles > t.fetchLongs) total += 3 * (int64_t)(t.fetchCycles - t.fetchLongs);
     // At least 1 clock, unless the overlap with the last unit's write took it all (UM 8-5: ADD #2 takes 0). A unit with
     // a write has a best case above 0 in every row, so time always advances over two units
     if (total < 1 && t.carry == 0) total = 1;
@@ -188,30 +177,51 @@ template <int MODEL> void Core<MODEL>::finishTiming020() {
     t.counting = false;
 }
 
+// The end of an instruction (execOne()): the usual case here, the others in finishTiming020()
+template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr020() {
+    if (t020_.special) {
+        finishTiming020();
+        return;
+    }
+    chargeUnit020(rowTime020(curOp_));
+}
+
+template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming020() {
+    const Timing020& t = t020_;
+    uint64_t v;
+    if (t.exc == 2 || t.exc == 3) {
+        v = instr020[R_BUS_CYCLE_FAULT_SHORT];
+    } else if (t.row >= 0) {
+        v = instr020[t.row];
+    } else if (t.exc >= 0) {
+        v = exceptionTime020(t.exc, curOp_);
+    } else {
+        v = rowTime020(curOp_);
+    }
+    if (t.bkpt && v != UNKNOWN_T) v += instr020[R_BKPT];
+    chargeUnit020(v);
+}
+
 // The rows of an exception that an instruction took (UM 8-39)
-template <int MODEL> void Core<MODEL>::exceptionTime020(Time020& s, int vector, uint16_t op) {
+template <int MODEL> uint64_t Core<MODEL>::exceptionTime020(int vector, uint16_t op) {
     switch (vector) {
-    case 4: s.addRow(R_ILLEGAL_INSTRUCTION); return;
-    case 8: s.addRow(R_PRIVILEGE_VIOLATION); return;
-    case 10: s.addRow(R_A_LINE_TRAP); return;
-    case 11: s.addRow(R_F_LINE_TRAP); return;
+    case 4: return instr020[R_ILLEGAL_INSTRUCTION];
+    case 8: return instr020[R_PRIVILEGE_VIOLATION];
+    case 10: return instr020[R_A_LINE_TRAP];
+    case 11: return instr020[R_F_LINE_TRAP];
     case 7:
-        if (op == 0x4e76) {
-            s.addRow(R_TRAPV_TRAP);
-        } else {
-            const int k = op & 7; // TRAPcc: 4 no operand, 2 word, 3 long
-            s.addRow(k == 4 ? R_TRAPCC_TRAP : k == 2 ? R_TRAPCC_W_TRAP : R_TRAPCC_L_TRAP);
+        if (op == 0x4e76) return instr020[R_TRAPV_TRAP];
+        switch (op & 7) { // TRAPcc: 4 no operand, 2 word, 3 long
+        case 4: return instr020[R_TRAPCC_TRAP];
+        case 2: return instr020[R_TRAPCC_W_TRAP];
+        default: return instr020[R_TRAPCC_L_TRAP];
         }
-        return;
     }
-    if (vector >= 32 && vector < 48) {
-        s.addRow(R_TRAP_N);
-        return;
-    }
+    if (vector >= 32 && vector < 48) return instr020[R_TRAP_N];
     // Taken by an instruction after it started (CHK, CHK2, division by zero, the format error): its time and the
     // trap time of TRAPcc
-    timeOf020(s, op);
-    s.addRow(R_TRAPCC_TRAP);
+    const uint64_t v = rowTime020(op);
+    return v == UNKNOWN_T ? v : v + instr020[R_TRAPCC_TRAP];
 }
 
 // The row of the instruction op, found once per opcode when the opcode table is built (buildTable()): a row of
@@ -435,34 +445,40 @@ template <int MODEL> int Core<MODEL>::eaKind020(int f, int slot, bool immLong) c
 
 static inline bool indexedMode020(int f) { return eaKinds020[f & 63] == EK_IX8; }
 
-// The time of the instruction op from the tables, with its effective addresses
-template <int MODEL> void Core<MODEL>::timeOf020(Time020& s, uint16_t op) {
+// The time of the instruction op from the tables, with its effective addresses: the sum of the cells, or UNKNOWN_T
+template <int MODEL> YAC68K_ALWAYS_INLINE uint64_t Core<MODEL>::rowTime020(uint16_t op) {
     const uint16_t code = timeRows_[index_[op]];
+    const int row = code & 0xff;
+    if (row >= R_COUNT) return specialTime020(op, code);
+    uint64_t v = instr020[row];
+    const int mark = instrEa020[row];
+    if (mark != EA_NONE) v += eaTables020[mark][(code & T_IMM_L) != 0][eaKind020(op, 0, (code & T_IMM_EA) != 0)];
+    return v;
+}
+
+// The instructions whose row depends on what they did
+template <int MODEL> YAC68K_NOINLINE uint64_t Core<MODEL>::specialTime020(uint16_t op, uint16_t code) {
     const Timing020& t = t020_;
-    int row = code & 0xff;
-    if (row >= R_COUNT) {
-        switch (row) {
+    Time020 s;
+    int row;
+    {
+        switch (code & 0xff) {
         case S_MOVE: {
             const bool immLong = (code & T_IMM_EA) != 0;
             const int k = eaKind020(op, 0, immLong);
             const int src = k <= EK_AN ? 0 : k <= EK_AL ? k + 1 : k == EK_IMMW ? 1 : k == EK_IMML ? 2 : k - 1;
             const int d = eaKind020(((op >> 9) & 7) | ((op >> 3) & 0x38), indexedMode020(op) ? 1 : 0, false);
-            s.add(move020[src][d <= EK_AL ? d : d - 2]); // Dn, An, (An) to (xxx).L; (d8,An,Xn) on from 8
-            return;
+            return move020[src][d <= EK_AL ? d : d - 2]; // Dn, An, (An) to (xxx).L; (d8,An,Xn) on from 8
         }
         case S_BCC: {
             const int d = op & 0xff;
-            s.addRow(cond((op >> 8) & 15) ? R_BCC_TAKEN
-                                          : d == 0 ? R_BCC_W_NOT_TAKEN : d == 0xff ? R_BCC_L_NOT_TAKEN : R_BCC_B_NOT_TAKEN);
-            return;
+            return instr020[cond((op >> 8) & 15) ? R_BCC_TAKEN
+                            : d == 0 ? R_BCC_W_NOT_TAKEN : d == 0xff ? R_BCC_L_NOT_TAKEN : R_BCC_B_NOT_TAKEN];
         }
         case S_DBCC: // the condition and the count as the instruction left them
-            if (cond((op >> 8) & 15))
-                s.addRow(R_DBCC_CC_TRUE);
-            else
-                s.addRow((d_[op & 7] & 0xffff) == 0xffff ? R_DBCC_CC_FALSE_COUNT_EXPIRED
-                                                          : R_DBCC_CC_FALSE_COUNT_NOT_EXPIRED);
-            return;
+            if (cond((op >> 8) & 15)) return instr020[R_DBCC_CC_TRUE];
+            return instr020[(d_[op & 7] & 0xffff) == 0xffff ? R_DBCC_CC_FALSE_COUNT_EXPIRED
+                                                            : R_DBCC_CC_FALSE_COUNT_NOT_EXPIRED];
         case S_CAS: row = flagZ_ ? R_CAS_SUCCESSFUL_COMPARE : R_CAS_UNSUCCESSFUL_COMPARE; break;
         case S_CAS2: row = flagZ_ ? R_CAS2_SUCCESSFUL_COMPARE : R_CAS2_UNSUCCESSFUL_COMPARE; break;
         case S_CMP2: row = t.var ? R_CHK2_EA_RN : R_CMP2_EA_RN; break;
@@ -494,23 +510,19 @@ template <int MODEL> void Core<MODEL>::timeOf020(Time020& s, uint16_t op) {
             if (t.var == 3) s.add(perN020[N_CALLM_TYPE_1_STACK_COPY], t.n);
             break;
         }
-        case S_RTM: s.addRow(t.var ? R_RTM_TYPE_1 : R_RTM_TYPE_0); return;
+        case S_RTM: return instr020[t.var ? R_RTM_TYPE_1 : R_RTM_TYPE_0];
         case S_RTE: {
-            static const int16_t rows[16] = {R_RTE_NORMAL, R_RTE_THROWAWAY, R_RTE_SIX_WORD, -1, -1, -1, -1, -1,
-                                             -1, R_RTE_COPROCESSOR, R_RTE_SHORT_FAULT, R_RTE_LONG_FAULT, -1, -1, -1, -1};
-            if (rows[t.var & 15] < 0) {
-                s.known = false;
-                return;
-            }
-            s.addRow(rows[t.var & 15]);
-            return;
+            static const int16_t rows[16] = {R_RTE_NORMAL, R_RTE_THROWAWAY, R_RTE_SIX_WORD, -1, -1, -1, -1, -1, -1,
+                                             R_RTE_COPROCESSOR, R_RTE_SHORT_FAULT, R_RTE_LONG_FAULT, -1, -1, -1, -1};
+            return rows[t.var & 15] < 0 ? UNKNOWN_T : instr020[rows[t.var & 15]];
         }
-        default: s.known = false; return;
+        default: return UNKNOWN_T;
         }
     }
     s.t += instr020[row];
     const int mark = instrEa020[row];
     if (mark != EA_NONE) s.t += eaTables020[mark][(code & T_IMM_L) != 0][eaKind020(op, 0, (code & T_IMM_EA) != 0)];
+    return s.t;
 }
 
 } // namespace detail

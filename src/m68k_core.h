@@ -24,8 +24,6 @@ namespace detail {
 // MODEL: 0 for the MC68000, 1 for the MC68010, 2 for the MC68020 and MC68EC020. Core<MODEL> adds no data members to
 // CpuCore, so that Cpu can hold any model's core in the same storage. MODEL >= 1 is code for the 68010 and later;
 // where the 68020 differs from the 68010, the code tests MODEL == 1 or MODEL >= 2.
-struct Time020; // src/m68020_timing.inc
-
 template <int MODEL> class Core : public CpuCore {
 public:
     explicit Core(Bus* bus) : CpuCore(bus) {}
@@ -144,10 +142,13 @@ public:
     void beginInterrupt020();
     void beginTrace020();
     void finishTiming020();
+    void endInstr020();
+    void chargeUnit020(uint64_t v);
     void faultTiming020(int vector);
     int eaKind020(int f, int slot, bool immLong) const;
-    void exceptionTime020(Time020& s, int vector, uint16_t op);
-    void timeOf020(Time020& s, uint16_t op);
+    uint64_t exceptionTime020(int vector, uint16_t op);
+    uint64_t rowTime020(uint16_t op);
+    uint64_t specialTime020(uint16_t op, uint16_t code);
     static uint16_t classify020(uint16_t op);
     // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
     void aborted() {

@@ -429,7 +429,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     faultPcSet_ = false;
     if (MODEL >= 2) beginTiming020();
     handlers_[index_[op]](this, op);
-    if (MODEL >= 2) finishTiming020(); // at least 1 clock: a loop in the cache takes time
+    if (MODEL >= 2) endInstr020();
     if (trace && !noTrace_) {
         if (MODEL >= 2) beginTrace020();
         exception(9, pc_, 4); // the trace exception takes 34 cycles (68000)
