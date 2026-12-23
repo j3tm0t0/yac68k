@@ -1,0 +1,376 @@
+// MC68020 bus faults (M10.8, #40): each bus call of an instruction fails in turn, and the instruction has to end as in
+// the run without a fault.
+// - Data faults: the $B frame, then RTE runs the instruction again, either with DF set (the faulted cycle is made
+//   again) or after a handler that did the remaining bytes itself and cleared DF. Registers, memory (but the stack
+//   under the frame) and the CPU space register must be those of the run without a fault, and no completed read or
+//   write may be made again (a locked sequence, TAS / CAS / CAS2, runs again whole with DF set).
+// - Instruction fetches (the "any" passes): a fault on a word that is used gives $B (an extension word) or $A (the
+//   next opcode); one on a word that is not used gives no exception at all.
+// - Odd branch targets ($A, vector 3), exception processing (interrupts with M = 1 and their $1 frame, trace), a
+//   failed fetch kept by saveState() / loadState(), and RTE of a $B frame of another version (format error).
+// Ports of 32, 16 and 8 bits; SR with S / M / T1 / T0 in several combinations. Sources: MC68020 User's Manual 5.5,
+// 6.1.2, 6.1.3, 6.2 and 6.4; the independent tests are fault_test.cpp and continuation_test.cpp.
+#include <stdio.h>
+#include <string.h>
+#include <vector>
+#include "yac68k/m68k.h"
+using namespace m68k;
+static Cpu* gcpu;
+struct B : Bus {
+    uint8_t m[1 << 20];
+    int width = 32;
+    long dataCalls = 0, failAt = -1;
+    bool any = false; // count every call, not only data ones
+    struct Call { uint32_t a; bool w; int size, fc; uint32_t v; };
+    std::vector<Call> log;
+    bool dataFc(int fc) { return fc == 1 || fc == 5 || fc == 7; }
+    uint32_t cpuReg = 0x5a5aa5a5; // a CPU space register for MOVES
+    int curSize = 0;
+    uint32_t failProg = 0; // fail the first program fetch at this long word
+    void hit(uint32_t a, bool w, int fc) {
+        if (failProg && (fc == 2 || fc == 6) && (a & ~3u) == failProg) { failProg = 0; gcpu->busError(a, w, fc); }
+        log.push_back({a, w, curSize, fc, 0});
+        if (!any && !dataFc(fc)) return;
+        dataCalls++;
+        if (dataCalls == failAt) { failAt = -1; log.pop_back(); gcpu->busError(a, w, fc); }
+    }
+    uint8_t read8(uint32_t a, int fc) override { curSize = 1; hit(a, false, fc); return m[a & 0xfffff]; }
+    uint16_t read16(uint32_t a, int fc) override { curSize = 2; hit(a, false, fc); return (uint16_t)(m[a & 0xfffff] << 8 | m[(a + 1) & 0xfffff]); }
+    uint32_t read32(uint32_t a, int fc) override { curSize = 4; hit(a, false, fc); uint32_t v = 0; for (int i = 0; i < 4; i++) v = v << 8 | m[(a + i) & 0xfffff]; return v; }
+    void write8(uint32_t a, uint8_t v, int fc) override { curSize = 1; hit(a, true, fc); m[a & 0xfffff] = v; }
+    void write16(uint32_t a, uint16_t v, int fc) override { curSize = 2; hit(a, true, fc); m[a & 0xfffff] = v >> 8; m[(a + 1) & 0xfffff] = (uint8_t)v; }
+    void write32(uint32_t a, uint32_t v, int fc) override { curSize = 4; hit(a, true, fc); for (int i = 0; i < 4; i++) m[(a + i) & 0xfffff] = (uint8_t)(v >> (24 - 8 * i)); }
+    uint8_t tasRead(uint32_t a, int fc) override { curSize = 1; hit(a, false, fc); return m[a & 0xfffff]; }
+    void tasWrite(uint32_t a, uint8_t v, int fc) override { curSize = 1; hit(a, true, fc); m[a & 0xfffff] = v; }
+    int portWidth(uint32_t, int) override { return width; }
+    bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override { curSize = size; hit(a, false, 7); v = cpuReg; return true; }
+    bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override { curSize = size; hit(a, true, 7); cpuReg = v; return true; }
+    void w16(uint32_t a, uint16_t v) { m[a] = v >> 8; m[a + 1] = (uint8_t)v; }
+    void w32(uint32_t a, uint32_t v) { w16(a, v >> 16); w16(a + 2, (uint16_t)v); }
+    uint16_t r16(uint32_t a) { return (uint16_t)(m[a] << 8 | m[a + 1]); }
+    uint32_t r32(uint32_t a) { return (uint32_t)r16(a) << 16 | r16(a + 2); }
+};
+static B b;
+static Cpu cpu(&b);
+static int fails = 0, cases = 0, deferred = 0;
+struct Test { const char* name; std::vector<uint16_t> code; uint32_t a0off, a1off; };
+static const uint32_t HANDLER = 0x3000, CODE = 0x1000;
+static void setup(const Test& t, uint16_t sr, int width) {
+    memset(b.m, 0, sizeof b.m);
+    for (uint32_t i = 0; i < 0x2000; i++) b.m[0x20000 + i] = (uint8_t)(i * 7 + 3);
+    b.w32(0x21000 + t.a1off, 0x22000); // a pointer for memory indirect
+    for (int v = 2; v < 64; v++) b.w32(v * 4, HANDLER + v * 16);
+    for (int v = 2; v < 64; v++) b.w16(HANDLER + v * 16, 0x4e73); // RTE
+    for (size_t i = 0; i < t.code.size(); i++) b.w16(CODE + 2 * i, t.code[i]);
+    b.w16(CODE + 2 * t.code.size(), 0x4e71);
+    b.w16(CODE + 2 * t.code.size() + 2, 0x4e71);
+    b.width = width;
+    if (!cpu.setModel(Model::M68020)) printf("no 68020\n");
+    ControlRegisters c; cpu.getControlRegisters(c); c.vbr = 0; c.sfc = c.dfc = 7; b.cpuReg = 0x5a5aa5a5; c.isp = 0x8000; c.msp = 0x9000; if (!cpu.setControlRegisters(c)) printf("control\n");
+    Registers r; cpu.getRegisters(r);
+    for (int i = 0; i < 8; i++) r.d[i] = 0x11111111u * (i + 1) ^ 0x80402010u;
+    for (int i = 0; i < 7; i++) r.a[i] = 0x23000 + 0x100 * i;
+    r.a[0] = 0x20000 + t.a0off; r.a[1] = 0x21000 + t.a1off;
+    r.usp = 0x7000; r.sr = sr; r.ssp = 0x8000;
+    r.pc = CODE; r.prefetch[0] = b.r16(CODE); r.prefetch[1] = b.r16(CODE + 2);
+    cpu.setRegisters(r);
+}
+static bool same(const char* what, const Registers& x, const Registers& y, B& mref, const std::vector<uint8_t>& mem) {
+    bool ok = true;
+    for (int i = 0; i < 8; i++) if (x.d[i] != y.d[i] || (i < 7 && x.a[i] != y.a[i])) ok = false;
+    if (x.usp != y.usp || x.ssp != y.ssp || x.sr != y.sr || x.pc != y.pc) ok = false;
+    // memory but the stack below the final SSP (the frame went there)
+    for (uint32_t a = 0; a < 0x40000 && ok; a++) {
+        if ((a >= x.ssp - 0x100 && a < x.ssp) || ((x.ssp < 0x7000 || x.ssp > 0x8000) && a >= 0x7f00 && a < 0x8000)) continue;
+        if (mem[a] != mref.m[a]) { printf("  %s: memory at %x: %02x want %02x\n", what, a, mref.m[a], mem[a]); ok = false; }
+    }
+    if (!ok) {
+        printf("  %s: got  sr %04x pc %x ssp %x usp %x d0 %x a0 %x a1 %x\n", what, y.sr, y.pc, y.ssp, y.usp, y.d[0], y.a[0], y.a[1]);
+        printf("  %s: want sr %04x pc %x ssp %x usp %x d0 %x a0 %x a1 %x\n", what, x.sr, x.pc, x.ssp, x.usp, x.d[0], x.a[0], x.a[1]);
+    }
+    return ok;
+}
+// The handler repairs the fault itself (DF cleared): moves the remaining bytes, or emulates TAS
+static Registers gRef; static std::vector<uint8_t> gMem;
+static void repair() {
+    Registers r; cpu.getRegisters(r);
+    uint32_t sp = r.ssp;
+    if (b.r16(sp + 6) == 0xa008) return; // the next opcode could not be fetched: RTE fetches it again
+    if ((b.r16(sp + 6) >> 12) != 0xb) { printf("  not a $B frame\n"); fails++; return; }
+    uint16_t ssw = b.r16(sp + 0xa);
+    if (!(ssw & 0x100)) return;
+    uint32_t fa = b.r32(sp + 0x10);
+    int n = (ssw >> 4) & 3; if (!n) n = 4;
+    if ((ssw & 0x80) && b.r16(b.r32(sp + 2)) >> 8 != 0x4a) { // CAS, CAS2: the result of the run without a fault
+        Registers q; cpu.getRegisters(q);
+        for (int i = 0; i < 8; i++) q.d[i] = gRef.d[i];
+        cpu.setRegisters(q);
+        b.w16(sp, (uint16_t)((b.r16(sp) & ~0xff) | (gRef.sr & 0xff)));
+        for (uint32_t a = 0x20000; a < 0x22100; a++) b.m[a] = gMem[a];
+    } else if (ssw & 0x80) { // TAS
+        uint8_t v = b.m[fa]; uint16_t sr = b.r16(sp);
+        sr = (uint16_t)((sr & ~0xf) | (v & 0x80 ? 8 : 0) | (v ? 0 : 4));
+        b.w16(sp, sr); b.m[fa] = v | 0x80;
+    } else if ((ssw & 7) == 7) { // CPU space: the whole operand, one call
+        if (ssw & 0x40) b.w32(sp + 0x2c, b.cpuReg & (n == 4 ? 0xffffffffu : (1u << (8 * n)) - 1));
+        else b.cpuReg = b.r32(sp + 0x18);
+    } else if (ssw & 0x40) { // read
+        uint32_t v = 0; for (int i = 0; i < n; i++) v = v << 8 | b.m[(fa + i) & 0xfffff];
+        b.w32(sp + 0x2c, v);
+    } else {
+        uint32_t v = b.r32(sp + 0x18);
+        for (int i = 0; i < n; i++) b.m[(fa + i) & 0xfffff] = (uint8_t)(v >> (8 * (n - 1 - i)));
+    }
+    b.w16(sp + 0xa, ssw & ~0x100);
+}
+// The data calls of the rerun (after RTE has read its frame) must be those of the run without a fault from the faulted
+// call on (or from the call before, for a cycle made of two calls), with writes under the frame made again
+static bool checkCalls(const char* what, const std::vector<B::Call>& ref, const std::vector<B::Call>& rerun, long k,
+                       uint32_t frame, bool cleared, bool locked) {
+    std::vector<B::Call> r, x;
+    for (auto& c : ref) if (b.dataFc(c.fc)) x.push_back(c);
+    for (auto& c : rerun) {
+        if (!b.dataFc(c.fc)) continue;
+        if (!c.w && c.a >= frame && c.a < frame + 92) continue; // RTE reading the frame
+        r.push_back(c);
+    }
+    // writes under the frame made again: drop those equal to a call before the suffix
+    auto eq = [](const B::Call& p, const B::Call& q) { return p.a == q.a && p.w == q.w && p.size == q.size; };
+    for (size_t j = 0; j <= x.size(); j++) {
+        // try the suffix x[j..]
+        std::vector<B::Call> rr;
+        for (auto& c : r) {
+            bool again = false;
+            (void)frame;
+            if (!again) rr.push_back(c);
+        }
+        if (rr.size() != x.size() - j) continue;
+        bool ok = true;
+        for (size_t i = 0; i < rr.size(); i++) if (!eq(rr[i], x[j + i])) ok = false;
+        if (!ok) continue;
+        // no completed read made again: a read before the faulted call only in the same bus cycle (two calls)
+        for (size_t i = j; i < x.size() && i + 1 < (size_t)k && !x[i].w; i++) {
+            bool sameCycle = i + 2 == (size_t)k && x[i].a + x[i].size == x[i + 1].a && x[i].size < 4;
+            if (locked) sameCycle = true; // a read-modify-write runs again whole (UM 6-26)
+            if (!sameCycle && !cleared) { printf("  %s: read %x made again\n", what, x[i].a); return false; }
+        }
+        return true;
+    }
+    printf("  %s: the calls of the rerun are not those of the run without a fault (%zu calls, ref %zu)\n", what, r.size(), x.size());
+    return false;
+}
+static void run(const Test& t) {
+    static const uint16_t srs[] = {0x2700, 0x0700, 0x3700, 0x1700, 0xa700, 0x6700};
+    static const int widths[] = {32, 16, 8};
+    for (int any = 0; any < 2; any++) for (uint16_t sr : srs) for (int width : widths) {
+        b.any = any;
+        setup(t, sr, width);
+        b.dataCalls = 0; b.failAt = -1; b.log.clear();
+        cpu.step();
+        Registers ref; cpu.getRegisters(ref);
+        std::vector<B::Call> refCalls = b.log;
+        std::vector<uint8_t> mem(b.m, b.m + 0x40000);
+        gRef = ref; gMem = mem;
+        const uint32_t refCpu = b.cpuReg;
+        long n = b.dataCalls;
+        for (long k = 1; k <= n; k++) for (int fix = 0; fix < 2; fix++) {
+            setup(t, sr, width);
+            b.dataCalls = 0; b.failAt = k; b.log.clear();
+            cpu.step();
+            Registers r; cpu.getRegisters(r);
+            const B::Call& fc = refCalls[0];
+            (void)fc;
+            char what[160]; snprintf(what, sizeof what, "%s sr %04x width %d %s call %ld/%ld %s", t.name, sr, width, any ? "any" : "data", k, n, fix ? "DF cleared" : "rerun");
+            if (r.pc != HANDLER + 2 * 16) {
+                // a deferred fetch fault whose word was not used: the instruction completed, each data call once
+                cases++;
+                bool ok = any && same(what, ref, r, b, mem);
+                std::vector<B::Call> x, y;
+                for (auto& c : refCalls) if (b.dataFc(c.fc)) x.push_back(c);
+                for (auto& c : b.log) if (b.dataFc(c.fc)) y.push_back(c);
+                if (ok && x.size() != y.size()) { printf("  %s: %zu data calls, want %zu\n", what, y.size(), x.size()); ok = false; }
+                for (size_t i = 0; ok && i < x.size(); i++) if (x[i].a != y[i].a || x[i].w != y[i].w) { printf("  %s: data call %zu differs\n", what, i); ok = false; }
+                if (!ok) { printf("  %s: no bus error handler, pc %x\n", what, r.pc); fails++; }
+                deferred++;
+                continue;
+            }
+            cases++;
+            uint32_t frame = r.ssp;
+            if (fix) repair();
+            b.failAt = -1; b.log.clear();
+            cpu.step(); // RTE: runs the instruction again
+            cpu.getRegisters(r);
+            bool ok = same(what, ref, r, b, mem);
+            if (b.cpuReg != refCpu) { printf("  %s: CPU space register %x, want %x\n", what, b.cpuReg, refCpu); ok = false; }
+            // the calls: those of the reference by data-call index
+            long idx = 0, k2 = 0;
+            for (auto& c : refCalls) { if (any || b.dataFc(c.fc)) idx++; if (b.dataFc(c.fc)) k2++; if (idx == k) break; }
+            if (ok && b.dataFc(refCalls.size() ? refCalls[0].fc : 0) + 1 && !checkCalls(what, refCalls, b.log, k2, frame, fix, strncmp(t.name, "TAS", 3) == 0 || strncmp(t.name, "CAS", 3) == 0)) ok = false;
+            if (!ok) fails++;
+        }
+    }
+}
+int main() {
+    gcpu = &cpu;
+    std::vector<Test> tests = {
+        {"MOVE.L D0,(A0)", {0x2080}, 0, 0},
+        {"MOVE.L D0,(A0) odd", {0x2080}, 1, 0},
+        {"MOVE.L D0,(A0) +2", {0x2080}, 2, 0},
+        {"MOVE.L D0,(A0) +3", {0x2080}, 3, 0},
+        {"MOVE.W D0,(A0) odd", {0x3080}, 1, 0},
+        {"ADD.L D0,(A0)", {0xd190}, 0, 0},
+        {"ADD.L D0,(A0) odd", {0xd190}, 3, 0},
+        {"ADD.L (A1),D0", {0xd091}, 0, 1},
+        {"MOVE.L (A1)+,(A0)+", {0x20d9}, 1, 2},
+        {"MOVE.L ([A1]),D0", {0x2031, 0x0151}, 0, 0},
+        {"MOVE.L ([A1]),(A0)", {0x20b1, 0x0151}, 1, 0},
+        {"MOVE.L D0,-(A7)", {0x2f00}, 0, 0},
+        {"MOVE.W D0,-(A7)", {0x3f00}, 0, 0},
+        {"MOVE.L D0,-32(A7)", {0x2f40, 0xffe0}, 0, 0},
+        {"MOVEM.W D0-D7/A0-A6,-(A7)", {0x48a7, 0xfffe}, 0, 0},
+        {"PEA (A0)", {0x4850}, 0, 0},
+        {"LINK A6,#-8", {0x4e56, 0xfff8}, 0, 0},
+        {"MOVEM.L D0-D7/A0-A6,-(A7)", {0x48e7, 0xfffe}, 0, 0},
+        {"MOVEM.L D0-D7,(A0)", {0x48d0, 0x00ff}, 1, 0},
+        {"MOVEM.W D0-D3,-(A0)", {0x48a0, 0xf000}, 0, 0},
+        {"MOVEM.L (A0)+,D0-D7/A1-A6", {0x4cd8, 0x7eff}, 0, 0},
+        {"MOVEM.L (A0),D0-D3", {0x4cd0, 0x000f}, 3, 0},
+        {"MOVEM.W (A0)+,D0-D3/A7", {0x4c98, 0x800f}, 0, 0},
+        {"TAS (A0)", {0x4ad0}, 0, 0},
+        {"TAS ([A1])", {0x4af1, 0x0151}, 0, 0},
+        {"BSR.W", {0x6100, 0x0010}, 0, 0},
+        {"JSR (A0)", {0x4e90}, 0, 0},
+        {"TRAP #1", {0x4e41}, 0, 0},
+        {"CHK.W (A0)+,D1", {0x4398}, 0, 0},
+        {"DIVU.W (A0)+,D1 by zero", {0x82d8}, 0x100, 0},
+        {"NOP", {0x4e71}, 0, 0},
+        {"MOVES.L D0,(A0) CPU space", {0x0e90, 0x0800}, 0, 0},
+        {"MOVES.L (A0),D1 CPU space", {0x0e90, 0x1000}, 0, 0},
+        {"CAS.L D1,D2,(A0)", {0x0ed0, 0x0081}, 0, 0},
+        {"CAS.L D0,D2,(A0) equal", {0x0ed0, 0x0080}, 0x200, 0},
+        {"CAS2.L D0:D1,D2:D3,(A0):(A1)", {0x0efc, 0x8080, 0x90c1}, 0, 0},
+        {"MOVE.L #imm,D0", {0x203c, 0x1234, 0x5678}, 0, 0},
+        {"MOVE.L #imm,(A0)", {0x20bc, 0x1234, 0x5678}, 0, 0},
+        {"BRA.L", {0x60ff, 0x0000, 0x0010}, 0, 0},
+    };
+    for (auto& t : tests) run(t);
+    // Exception processing between instructions: an interrupt (autovector 27, level 3) with M = 1, its frame on the
+    // MSP and the $1 frame on the ISP, and a trace; a fault on any of their writes, RTE of the $B frame, the same end
+    {
+        struct Exc { const char* name; uint16_t sr; int ipl; };
+        const Exc excs[] = {{"interrupt M=1", 0x3000, 3}, {"interrupt M=0", 0x2000, 3}, {"trace T1", 0xa700, 0}, {"trace T0 BRA", 0x6700, 0}};
+        for (const Exc& e : excs) for (int width : {32, 16, 8}) {
+            Test t = {e.name, {(uint16_t)(e.ipl ? 0x4e71 : 0x6002), 0x4e71, 0x4e71}, 0, 0};
+            auto prep = [&]() {
+                setup(t, e.sr, width); b.any = false;
+                b.w32(27 * 4, 0x3800); b.w32(9 * 4, 0x3900); b.w16(0x3800, 0x4e71); b.w16(0x3900, 0x4e71);
+                cpu.setIPL(e.ipl);
+            };
+            prep();
+            b.dataCalls = 0; b.failAt = -1;
+            cpu.step();
+            Registers ref; cpu.getRegisters(ref);
+            ControlRegisters cref; cpu.getControlRegisters(cref);
+            std::vector<uint8_t> mem(b.m, b.m + 0x40000);
+            const long n = b.dataCalls;
+            for (long k = 1; k <= n; k++) {
+                prep();
+                b.dataCalls = 0; b.failAt = k;
+                cpu.step();
+                Registers r; cpu.getRegisters(r);
+                char what[96]; snprintf(what, sizeof what, "%s width %d call %ld/%ld", e.name, width, k, n);
+                cases++;
+                if (r.pc != HANDLER + 2 * 16 || b.r16(r.ssp + 6) != 0xb008) { printf("  %s: no $B, pc %x\n", what, r.pc); fails++; continue; }
+                cpu.step(); // RTE: back to where exception processing began; it is made again
+                for (int i = 0; i < 3; i++) { cpu.getRegisters(r); if (r.pc == ref.pc) break; cpu.step(); }
+                cpu.getRegisters(r);
+                ControlRegisters c; cpu.getControlRegisters(c);
+                bool ok = same(what, ref, r, b, mem) && c.msp == cref.msp && c.isp == cref.isp;
+                if (!ok) { printf("  %s: msp %x/%x isp %x/%x\n", what, c.msp, cref.msp, c.isp, cref.isp); fails++; }
+            }
+        }
+    }
+    // Odd targets: $A at the boundary, stacked PC the target; RTE after the handler changes the PC
+    struct Odd { const char* name; std::vector<uint16_t> code; uint32_t push; };
+    std::vector<Odd> odds = {{"JMP (A0)", {0x4ed0}, 0}, {"JSR (A0)", {0x4e90}, 4}, {"BRA.B *+3", {0x6001}, 0}, {"RTS", {0x4e75}, 0}};
+    for (uint16_t osr : {0x2700, 0xa700, 0x6700}) for (auto& o : odds) {
+        Test t = {o.name, o.code, 1, 0};
+        setup(t, osr, 32);
+        b.w32(0x8000, 0x20001); // RTS pops this
+        Registers r; cpu.getRegisters(r);
+        Registers q;
+        uint32_t target = o.code[0] == 0x6001 ? 0x1003 : 0x20001;
+        uint32_t ssp0 = o.code[0] == 0x4e75 ? 0x8004 : 0x8000 - o.push;
+        cases++;
+        cpu.step(); // the instruction and the address error (UM 6.1.3)
+        cpu.getRegisters(q);
+        uint32_t sp = q.ssp;
+        if (q.pc != HANDLER + 3 * 16 || sp != ssp0 - 32 || b.r16(sp + 6) != 0xa00c || b.r32(sp + 2) != target ||
+            b.r16(sp + 0xa) != 0x3000 || b.r16(sp) != osr) {
+            printf("  %s: $A: pc %x sp %x format %04x pc %x ssw %04x\n", o.name, q.pc, sp, b.r16(sp + 6), b.r32(sp + 2), b.r16(sp + 0xa));
+            fails++;
+        }
+        b.w32(sp + 2, 0x1010); // the handler sends it elsewhere
+        cpu.step();
+        cpu.getRegisters(q);
+        if (q.pc != 0x1010 || q.ssp != ssp0) { printf("  %s: after RTE pc %x ssp %x\n", o.name, q.pc, q.ssp); fails++; }
+        // RTE without a change: the address error again
+        setup(t, osr, 32);
+        b.w32(0x8000, 0x20001);
+        cpu.step(); cpu.step(); cpu.step(); cpu.step();
+        cpu.getRegisters(q);
+        if (q.pc != HANDLER + 3 * 16 || q.ssp != ssp0 - 32) { printf("  %s: again: pc %x ssp %x\n", o.name, q.pc, q.ssp); fails++; }
+    }
+    // Deferred prefetch faults
+    {
+        cases += 3;
+        Test t1 = {"MOVE.L #imm,D0", {0x203c, 0x1234, 0x5678}, 0, 0};
+        setup(t1, 0x2700, 32); b.failProg = 0x1004;
+        cpu.step();
+        Registers q; cpu.getRegisters(q);
+        uint32_t sp = q.ssp;
+        if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || (b.r16(sp + 0xa) & 0xf000) != 0xb000 || b.r32(sp + 2) != 0x1000 || b.r32(sp + 0x24) != 0x1006) {
+            printf("  used extension word: pc %x format %04x ssw %04x pc %x stage B %x\n", q.pc, b.r16(sp + 6), b.r16(sp + 0xa), b.r32(sp + 2), b.r32(sp + 0x24)); fails++;
+        }
+        cpu.step(); cpu.getRegisters(q);
+        if (q.pc != 0x1006 || q.d[0] != 0x12345678 || q.ssp != 0x8000) { printf("  used extension word, after RTE: pc %x d0 %x\n", q.pc, q.d[0]); fails++; }
+        Test t2 = {"NOP NOP", {0x4e71, 0x4e71}, 0, 0};
+        setup(t2, 0x2700, 32); b.failProg = 0x1004;
+        cpu.step(); cpu.step(); cpu.getRegisters(q); sp = q.ssp; // the second NOP and the $A
+        if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xa008 || b.r16(sp + 0xa) != 0xb000 || b.r32(sp + 2) != 0x1004) {
+            printf("  next opcode: pc %x format %04x ssw %04x pc %x\n", q.pc, b.r16(sp + 6), b.r16(sp + 0xa), b.r32(sp + 2)); fails++;
+        }
+        cpu.step(); cpu.getRegisters(q);
+        if (q.pc != 0x1004 || q.ssp != 0x8000) { printf("  next opcode, after RTE: pc %x ssp %x\n", q.pc, q.ssp); fails++; }
+        // The mark survives saveState() / loadState()
+        cases++;
+        setup(t2, 0x2700, 32); b.failProg = 0x1004;
+        cpu.step();
+        CpuState st; cpu.saveState(st);
+        if (st.failedFetch[0] != (0x1004u | 1 | 2)) { printf("  saved mark %x\n", st.failedFetch[0]); fails++; }
+        cpu.reset();
+        if (!cpu.loadState(st)) { printf("  loadState\n"); fails++; }
+        cpu.step(); cpu.getRegisters(q); sp = q.ssp;
+        if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xa008) { printf("  after loadState: pc %x format %04x\n", q.pc, b.r16(sp + 6)); fails++; }
+        Test t3 = {"NOP BRA", {0x4e71, 0x6004, 0x4e71, 0x4e71, 0x4e71, 0x4e71}, 0, 0};
+        setup(t3, 0x2700, 32); b.failProg = 0x1004;
+        cpu.step(); cpu.step(); cpu.step(); cpu.getRegisters(q);
+        if (q.pc != 0x100a || q.ssp != 0x8000) { printf("  skipped by a branch: pc %x ssp %x\n", q.pc, q.ssp); fails++; }
+    }
+    // A $B frame with another version: format error, the frame stays
+    {
+        Test t = {"version", {0x2080}, 0, 0};
+        setup(t, 0x2700, 32);
+        b.failAt = 1; b.dataCalls = 0;
+        cpu.step();
+        Registers q; cpu.getRegisters(q);
+        uint32_t sp = q.ssp;
+        b.w16(sp + 0x36, 0x2000);
+        cpu.step();
+        cpu.getRegisters(q);
+        cases++;
+        if (q.pc != HANDLER + 14 * 16 || q.ssp != sp - 8) { printf("  version: pc %x ssp %x (frame at %x)\n", q.pc, q.ssp, sp); fails++; }
+    }
+    printf("%s: %d cases (%d deferred fetch faults without exception), %d failures\n", fails ? "FAIL" : "ok", cases, deferred, fails);
+    return fails != 0;
+}

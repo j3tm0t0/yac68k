@@ -1,25 +1,20 @@
 // MC68020 bus and address errors: Core<MODEL> with MODEL >= 2 (included from m68k_core.inc). Frames $A (short bus
-// fault) and $B (long bus fault), and RTE of them. read<S>(), write<S>(), group0(), jump(), attend() and rte020() call
-// into this file for the 68020; the 68000 and 68010 do not use it. Prototype (#40): data operands, TAS, MOVEM and odd
-// branch targets; the deferred prefetch fault waits for the prefetch of M10.9.
+// fault) and $B (long bus fault), and RTE of them. read<S>(), write<S>(), group0(), jump(), attend(), execOne() and
+// rte020() call into this file for the 68020; the 68000 and 68010 do not use it. The choices are in the README ("Bus
+// and address errors"); in short:
+// - Every data fault is $B, stacked PC the instruction (UM 6-28). RTE runs the instruction again from its start: the
+//   operands it had completed are replayed from a log in the frame, one entry per operand (not per bus cycle, so that
+//   an 8-bit port does not fill the log); reads give the logged value, writes are not made again. The faulted operand:
+//   DF set, its remaining bytes are made again at the frame's fault address; DF clear, they count as done (UM 6-25).
+// - The frame goes below what the instruction has pushed with -(A7) (fault020()).
+// - A read-modify-write sequence (TAS, CAS, CAS2) runs again whole with DF set (UM 6-26), the bus locked again; with
+//   DF clear the handler emulated the whole instruction (UM 6-25).
+// - Instruction fetches are not logged. A failed fetch is deferred (deferFetch020()): the long word is marked, the
+//   instruction runs again with it, and the fault is taken only where a marked word is used (UM 5-55).
+// - The internal words of $B are this library's own; version 1 in bits 15-12 of +$36.
 //
-// Sources: MC68020 User's Manual (UM) 6.1.2, 6.1.3, 6.2 (Figure 6-8, the SSW) and 6.4 (Table 6-5); the 68010's
+// Sources: MC68020 User's Manual (UM) 5.5, 6.1.2, 6.1.3, 6.2 (Figure 6-8, the SSW) and 6.4 (Table 6-5); the 68010's
 // continuation (src/m68k_core.inc), whose snapshot and log this reuses.
-// - Which frame: a data fault is $B, stacked PC the instruction (UM 6-28: "address of instruction in execution"). The UM
-//   allows $A for some write faults; here every data fault is $B (one path; UM 6-26 tells software to accept any
-//   frame). An odd branch target is an address error (UM 6-22: only instruction stream accesses, before the bus
-//   cycle), taken at the instruction boundary as $A, stacked PC the target, RC and RB set.
-// - Continuing after RTE: the instruction runs again from its start. The data operands it had completed are replayed
-//   from a log in the frame, one entry per operand (not per bus cycle, so that an 8-bit port does not fill the log):
-//   reads give the logged value, writes are not made again. The faulted operand: DF set, its remaining bytes are run
-//   again at the frame's fault address; DF clear, they count as done (UM 6-25: the handler moved the "properly sized
-//   data" of SIZE, the remaining bytes, to or from the data buffers).
-// - Every completed read and write is on the bus once: none is made again. The frame goes below what the instruction
-//   has pushed with -(A7) (fault020()); other data below the supervisor SP is not kept.
-// - A read-modify-write (TAS) runs again whole with DF set (UM 6-26), the bus locked again; with DF clear the handler
-//   emulated the whole instruction (UM 6-25): RTE goes on after it with the SR of the frame.
-// - Instruction fetches are not logged: the rerun fetches the words again.
-// - The internal words of $B are this library's own (README); version 1 in bits 15-12 of +$36.
 
 namespace m68k {
 namespace detail {

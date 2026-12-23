@@ -410,8 +410,8 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   - Reset clears E, F and all entries (UM 4-3). A change of model clears the entries.
   - The entries are saved apart from `CpuState`: `saveCacheState()` / `loadCacheState()` with `m68k::CacheState`
     (its own `VERSION`); restore them after `loadState()`. The holding register and CDIS are in `CpuState`.
-  - A bus error while a long word is fetched leaves the entry as it was; the exception is taken at once (taking it
-    only when the word is used comes with the bus error frames).
+  - A bus error while a long word is fetched leaves the entry as it was (see "Bus and address errors" below for when
+    its exception is taken).
 - Exceptions (UM section 6, Table 6-5):
   - Format $2 (6 words, the address of the instruction at +$08) for CHK, CHK2, TRAPcc, TRAPV, trace and zero divide;
     format $0 for the others. The stacked PC is that of the next instruction for those and for TRAP #n and
@@ -433,8 +433,41 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     under 01 is traced like every SR write, so it does not stop (UM 6-10 says this for 10 only). A trap's frame is
     stacked before the trace frame, so the trace handler runs first and returns to the trap handler (UM 6-20; UM 6-6
     says instead that the trace comes after the RTE of the trap handler).
-- Not yet: CALLM and RTM, the coprocessor interface, the bus and address error frames $A and $B (bus and address
-  errors still stack the 68000's frame), and the 68020 timing (the new instructions and the exceptions take only their
+- Bus and address errors (UM 5.5, 6.1.2, 6.1.3, 6.2, Table 6-5):
+  - A data fault stacks the long frame $B (92 bytes), stacked PC the instruction. The UM allows the short frame $A for
+    some faults; here every data fault is $B (UM 6-26 tells software to accept either). The SSW has DF, RW, SIZE (the
+    bytes of the operand still to do, as SIZ1 SIZ0 in UM Table 5-2), FC2-FC0 and RM for TAS, CAS and CAS2; the data
+    output buffer (+$18) holds the remaining bytes of a write, right-justified; the fault address (+$10) is that of the
+    first byte still to do. RB is set in every frame and stage B is not modelled (its image is 0).
+  - RTE of $B runs the instruction again from its start, as the 68010 does with its $8 frame. What it had completed is
+    replayed from the frame, not made again: reads give the logged value, writes are skipped. The faulted operand: with
+    DF set its remaining bytes are made again at the frame's fault address; with DF clear the handler did them (a read
+    takes them from the data input buffer, +$2C). A read-modify-write sequence (TAS, CAS, CAS2) runs again whole with
+    DF set, the bus locked again (UM 6-26); with DF clear the handler emulated the whole instruction, and RTE goes on
+    after it with the SR of the frame (UM 6-25). So every completed read and write is on the bus once (the operands of
+    a locked sequence, with DF set, are the exception).
+  - The frame goes on the supervisor stack below what the instruction had pushed: MOVEM to -(A7), which moves A7 only
+    at its end, puts it below the lowest byte it was writing. Other data that an instruction wrote below the supervisor
+    SP is overwritten by the frame (this is not kept).
+  - The words that the manual calls internal (+$08, +$14, +$1C to +$22, +$28 to +$34, +$36 bits 11-0 and +$38 to
+    +$57) are this library's own: the state of the instruction, its log of up to 9 long words of reads, and the change
+    of the SP. Bits 15-12 of +$36 hold version 1; RTE of a $B frame of another version, or with values that do not fit,
+    is a format error. An instruction whose log does not fit takes the format error at its RTE, except RTE, which
+    runs again from its start. A fault in exception processing (writing a frame, reading a vector) stacks $B with the
+    PC of the instruction it was for; RTE goes back there (and takes the trace again if that was the one).
+  - Instruction fetches are not logged: the run after RTE fetches its words again. The stage C and B images (+$0C,
+    +$0E) are used in place of fetching those two words when the handler clears RC or RB.
+  - A bus error on an instruction fetch is taken only if the word is used (UM 5-55, 6-22): the long word is marked
+    (at most two), the instruction runs again from its start with the marked long word giving no bus cycle, and the
+    fault comes when a marked word is used: as an extension word, $B with FC and RC (stage C is that word); as the
+    next opcode, $A (32 bytes) at the end of the instruction, stacked PC that opcode, with FC, RC and RB. A branch
+    away from it takes no exception. The marks are in `CpuState` (`failedFetch`).
+  - An odd branch target (jump, branch, return, RTE, JSR after pushing its return address) is an address error at the
+    end of that instruction, before the next fetch: $A, stacked PC the odd target, RC and RB set (UM 6-22), no bus
+    cycle at the target.
+  - CPU space operands (MOVES with SFC or DFC = 7) are one `cpuSpaceRead` / `cpuSpaceWrite` call; a bus error in it is
+    continued as any other operand, FC 7 in the SSW.
+- Not yet: CALLM and RTM, the coprocessor interface, and the 68020 timing (the new instructions and the exceptions take only their
   bus cycles and the internal cycles of the 68010, and a cache hit takes none; until then every 68020 instruction takes
   at least 2 clocks, the shortest cache-case time in UM section 8, so that a loop served by the cache still advances
   `run()`).
@@ -569,7 +602,7 @@ event falls on such a step.
 Call `cpu.busError(addr, write, fc)` from a Bus callback, with the address, the direction and the function code of
 that access. The CPU aborts the instruction and takes the bus error exception (vector 2). A bus error during the
 processing of another bus or address error halts the CPU (double fault). Give the address of the access as the Bus got
-it: on the 68010 it goes into the frame, and RTE runs the cycle again at the frame's address.
+it: on the 68010 and 68020 it goes into the frame, and RTE runs the cycle again at the frame's address.
 
 `busError()` does not return (it is `[[noreturn]]`, so a read callback can end with it). It leaves the callback with
 `longjmp` to `step()`, `run()` or `reset()` (from
