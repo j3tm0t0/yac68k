@@ -174,7 +174,8 @@ if(YAC68K_BUILD_TESTS)
 
   if(YAC68K_COVERAGE)
     # Every test that executes instructions. Not opcode_test: it looks at the opcode table that the recorder replaces
-    # and executes invalid opcodes only.
+    # and executes invalid opcodes only. Not table_thread_test: the recorder constructs a Cpu before main(), and the
+    # test needs the first construction to happen in its threads.
     foreach(test yac68k_cpu_test yac68k_cpu_api_test yac68k_cpu_divbcd_test yac68k_instruction_test
                  yac68k_address_error_test yac68k_trace_test yac68k_bus_order_test yac68k_sst_runner)
       if(TARGET ${test})

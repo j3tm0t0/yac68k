@@ -208,7 +208,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opSubq(uint16_t op) {
     if (mode == 1) {
         a_[reg] = a_[reg] - q;
         prefetch();
-        idle(4); // .w and .l both take 8 cycles, as in SingleStepTests/m68000 (the manual gives 4 for .w)
+        idle(4); // .w and .l both take 8 cycles, as in the manual and SingleStepTests/m68000
         return;
     }
     if (mode == 0) {
