@@ -655,6 +655,7 @@ void testStaleCode() {
         if (mode) {
             const m68k::CacheState st = cacheState(cpu);
             check(name, "entry 0 valid before the patch", (unsigned long)(st.instValid & 1), 1);
+            check(name, "entry 0 tag before the patch", st.instTag[0], (CODE & 0xffffff00) | 1);
             check(name, "entry 0 data before the patch (NOP, ADDQ)", st.instData[0], mem.get(CODE, 4));
         }
         start(cpu, CODE2, 0x2700, 1);
@@ -1012,7 +1013,14 @@ void testHoldingRegisterAndFlow() {
         steps(cpu, 2); // the instruction, and the NOP at the target
         cpu.getRegisters(r);
         check(c.name, "PC after the NOP at the target", r.pc, TARGET + 2);
-        expect(c.name, "the target was not read from the Bus after the change of flow (README)", readLong(TARGET));
+        // The first program read is that of the target. Another long word read before it would have replaced the
+        // holding register (a deeper prefetch than the README's fetch, which takes the next long word from the
+        // holding register), and the case could not show that the change of flow empties it
+        int first = -1;
+        for (int i = 0; i < mem.count && first < 0; i++)
+            if (!mem.log[i].write && (mem.log[i].fc & 3) == 2) first = i;
+        expect(c.name, "the target was not read from the Bus after the change of flow (README)",
+               first >= 0 && mem.log[first].addr == TARGET);
     }
 }
 
