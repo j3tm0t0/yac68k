@@ -17,7 +17,7 @@ namespace m68k {
 
 // The MC68882 has other state frames, and a write to the control register does not clear its exceptions (UM 5.2.2). It
 // insists on the address of the instruction when it asks for it, and does not ask to read the response register again
-// after S, D and X operands (UM 7.2.10, 7.5.1).
+// after S, D and X operands, except after an FMOVE to memory that may have an exception to report (UM 7.2.10, 7.5.1).
 enum class FpuModel : uint8_t { MC68881, MC68882 };
 
 // The state for saveState() and loadState(). The layout in a file is up to the user.
@@ -44,7 +44,7 @@ struct Mc68881State {
     uint32_t clocks;     // until the FPU has finished all instructions, except FMOVE to memory
     uint32_t waitClocks; // until it can begin another instruction, or transfer the operand of FMOVE to memory
     // MC68882: a bit for each FP register that the last instruction for the arithmetic unit writes. While the driver
-    // still has to read the response after an integer operand, it is the instruction before that one.
+    // still has to read the response after an L, W, B or P operand, it is the instruction before that one.
     uint8_t written;
     // MC68882: 1 if the last instruction was an FMOVE that does not need to wait for the end of `clocks`. When it is
     // complete, an instruction before it can still be in the arithmetic unit.
@@ -125,7 +125,8 @@ private:
     uint16_t response();
     uint16_t nextResponse();
     bool writeAddress(bool lower);
-    bool readsAgain(const fpu::Command& c) const;
+    static bool readsAgain(const fpu::Fpu& fpu, FpuModel model, const fpu::Command& c);
+    bool readsAgain(const fpu::Command& c) const { return readsAgain(fpu_, model_, c); }
     uint16_t firstResponse();
     uint16_t evaluate();
     uint16_t request();

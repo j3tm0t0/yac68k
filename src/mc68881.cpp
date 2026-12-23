@@ -182,19 +182,19 @@ bool Mc68881::writeAddress(bool lower) {
 
 // Whether the request for the operand has the CA bit: the driver reads the response again after the transfer. The
 // MC68882 leaves that out for S, X and D, unless FMOVE to memory may still have an exception to report (UM 7-24).
-bool Mc68881::readsAgain(const Command& c) const {
+bool Mc68881::readsAgain(const Fpu& fpu, FpuModel model, const Command& c) {
     const int format = c.word >> 10 & 7;
-    if (model_ == FpuModel::MC68881 || !isReal(format)) return true;
+    if (model == FpuModel::MC68881 || !isReal(format)) return true;
     if (c.transfer == kOperandIn) return false;
     uint32_t x[3];
-    fpu_.readRegister(c.word >> 7 & 7, x);
+    fpu.readRegister(c.word >> 7 & 7, x);
     const uint32_t exponent = x[0] >> 16 & 0x7fff;
     if (exponent == 0x7fff) {
         if ((x[1] << 1) | x[2]) return true; // a NAN
     } else if (!(x[1] >> 31) && (exponent | x[1] | x[2])) {
         return true; // denormalized or unnormalized
     }
-    return format != 2 && ((fpu_.status() & (kOvfl | kUnfl) << 8) || (fpu_.control() & kInex2 << 8));
+    return format != 2 && ((fpu.status() & (kOvfl | kUnfl) << 8) || (fpu.control() & kInex2 << 8));
 }
 
 // Whether the MC68882 can begin the instruction while its arithmetic unit is busy (UM 5-2 to 5-5). With an exception
@@ -332,6 +332,7 @@ void Mc68881::startClocks(const Command& c) {
     const auto conflict = [this](int n) { return busy_ && (written_ >> n & 1); };
     const int n = c.word >> 7 & 7;
     moved_ = out || fpu_.isPlainMove();
+    if (!busy_) written_ = 0; // of an instruction that is complete
     if (out) {
         if (!isReal(format)) {
             wait_ = fpu_.arithmeticUnitClocks();
@@ -633,7 +634,7 @@ void Mc68881::restoreBusy() {
     s.dn = frame_[2];
     for (int i = 0; i < 3; i++) s.data[i] = frame_[3 + i];
     s.fpsr = frame_[6];
-    if (!loadState(s)) return;
+    if (!loadState(s)) return; // a frame with impossible contents: nothing is in progress
 }
 
 void Mc68881::saveState(Mc68881State& s) const {
@@ -684,11 +685,14 @@ bool Mc68881::validClocks(const Mc68881State& s, const Command& c) {
     // In the dialog of a command that the MC68882 has begun
     Fpu fpu;
     fpu.loadState(s.fpu);
-    if (s.clocks && (one || !overlaps(fpu, c))) return false;
-    // Instructions overlap only without enabled exceptions
-    if (s.clocks && c.transfer == kOperandOut && s.vector) return false;
-    // FMOVE to memory from a register that is not written yet
-    if (c.transfer == kOperandOut && (s.written >> (s.word >> 7 & 7) & 1) && s.clocks >= s.waitClocks) return false;
+    if (s.clocks && (one || s.address || !overlaps(fpu, c))) return false;
+    if (c.transfer == kOperandOut) {
+        // Instructions overlap only without enabled exceptions
+        if (s.clocks && s.vector) return false;
+        // FMOVE to memory from a register that is not written yet, or of a number that needs the arithmetic unit
+        const bool after = (s.written >> (s.word >> 7 & 7) & 1) || readsAgain(fpu, s.model, c);
+        if (after && s.clocks && s.clocks >= s.waitClocks) return false;
+    }
     if (s.phase == kConverting || s.phase == kRequest) return c.transfer == kOperandOut;
     return !s.waitClocks && s.phase < kSaveFrame;
 }

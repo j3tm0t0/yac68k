@@ -689,7 +689,7 @@ void testOverlapAbort() {
         d.write16(end, 1);
         CHECK_EQ(stateOf(d).clocks, violation ? 0 : 59);
         CHECK_EQ(stateOf(d).fpu.fpsr, fpsr);
-        // During FMOVE to memory with INEX, which changes FPSR
+        // During FMOVE to memory, which clears INEX2 in the exception byte of FPSR
         beginMultiplication(d);
         d.write16(kCommand, 0x4522);
         d.read16(kResponse);
@@ -929,10 +929,26 @@ void testOverlapState() {
     CHECK_EQ(accepted(s), true);
     s = transfer;
     s.phase = 10;
-    s.word = 0x6680;
+    s.word = 0x6680; // FMOVE.S FP5,<ea>
     s.written = 1;
+    s.fpu.fp[5].signExp = 0x3fff;
+    s.fpu.fp[5].mant = 1ULL << 63;
     CHECK_EQ(accepted(s), true);
     s.vector = 50;
+    CHECK_EQ(accepted(s), false);
+    // The address of an instruction is needed only with an exception enabled
+    s.vector = 0;
+    s.address = 1;
+    CHECK_EQ(accepted(s), false);
+    s.address = 0;
+    // A NAN needs the arithmetic unit, so the first instruction is complete before the transfer
+    s.fpu.fp[5].signExp = 0x7fff;
+    s.fpu.fp[5].mant = ~0ULL;
+    CHECK_EQ(accepted(s), false);
+    s.phase = 6;
+    s.waitClocks = s.clocks + 22;
+    CHECK_EQ(accepted(s), true);
+    s.waitClocks = s.clocks;
     CHECK_EQ(accepted(s), false);
     // An integer has its own time after the wait, an S operand of FMOVE need not
     s = transfer;
@@ -956,6 +972,8 @@ void testOverlapState() {
     CHECK_EQ(accepted(s), true);
     s.waitClocks--;
     s.word = 0x6680; // FMOVE.S FP5,<ea>
+    s.fpu.fp[5].signExp = 0x3fff;
+    s.fpu.fp[5].mant = 1ULL << 63;
     s.written = 1 << 5;
     CHECK_EQ(accepted(s), false);
     s.written = 1 << 6;
@@ -2225,13 +2243,13 @@ void testArbitraryStates(FpuModel model) {
         s.clocks = next() % 2 ? next() % 200 : 0;
         s.waitClocks = unit && next() % 2 ? next() % 200 : s.clocks;
         if (next() % 8 == 0) s.clocks = 0;
-        s.written = unit && s.clocks ? (uint8_t)next() : 0;
+        s.written = unit && s.clocks ? (uint8_t)(1 << next() % 8 | 1 << next() % 8) : 0;
         s.moved = unit && s.clocks && next() % 2;
         const bool timing = next() % 4 != 0;
         if (next() % 2) s.vector = 52;
         s.primitive = 0x1d34;
         s.fpsr = next() & 0x0ffffff8;
-        s.fpu.fpcr = next() & 0xfff0;
+        s.fpu.fpcr = next() & (next() % 2 ? 0xfff0 : 0xf0);
         s.fpu.pending = next() % 4 == 0;
         s.fpu.fpsr = next() & 0xfff8;
         s.fpu.used = next() % 2;
@@ -2274,9 +2292,10 @@ void testArbitraryStates(FpuModel model) {
 }
 
 // clocks: that pass with each access, or 0 without execution times
-void testState(uint32_t clocks) {
+void testState(FpuModel model, uint32_t clocks) {
     // After every access of generated dialogs, a copy made with saveState() and loadState() goes on in the same way
-    Mc68881 a;
+    Mc68881 a(model);
+    int overlaps = 0;
     a.setTiming(clocks != 0);
     uint32_t random = 1;
     for (int i = 0; i < 200000 && failures < 10; i++) {
@@ -2285,22 +2304,39 @@ void testState(uint32_t clocks) {
         static const uint8_t kReads[] = {0x00, 0x00, 0x00, 0x10, 0x12, 0x14};
         static const uint8_t kWrites[] = {0x0a, 0x0a, 0x0e, 0x02, 0x10, 0x12};
         a.addCycles(clocks);
+        if (i % 64 == 0) { // often without enabled exceptions, for overlapping instructions
+            Mc68881State t = stateOf(a);
+            t.fpu.fpcr &= 0xf0;
+            t.fpu.pending = 0;
+            for (int n = 0; n < 8; n++) {
+                t.fpu.fp[n].signExp = (uint16_t)(0x3fff + n);
+                t.fpu.fp[n].mant = 0xc000000000000001ULL;
+            }
+            if (!a.loadState(t)) a.reset();
+        }
         const Mc68881State s = stateOf(a);
-        Mc68881 b;
+        if (s.moved && s.clocks > s.waitClocks) overlaps++;
+        Mc68881 b(model);
         b.setTiming(clocks != 0);
         CHECK_EQ(b.loadState(s), true);
         CHECK_EQ(same(stateOf(b), s), 1);
         // Mostly what the phase expects, so that the dialogs get to their end
         uint32_t address = 0x00;
         bool write = false;
-        if (s.phase >= 7 && (r & 7)) {
+        if (s.address && (r & 7)) {
+            write = true;
+            address = kAddress + (r >> 3 & 2);
+        } else if (s.phase >= 7 && (r & 7)) {
             write = s.phase == 7 || s.phase == 9;
             address = s.phase == 8 ? 0x14 : 0x10 + (r >> 3 & 2);
         } else if (s.phase <= 2 || (r & 7) == 0) {
             write = (r >> 8 & 3) != 0;
             address = write ? kWrites[(r >> 10) % 6] : kReads[(r >> 10) % 6];
         }
-        const uint16_t value = (uint16_t)(random >> 15);
+        uint16_t value = (uint16_t)(random >> 15);
+        // FDIV FP1,FP0; FMUL FP2,FP3; FADD.L <ea>,FP2; FMOVE.S <ea>,FP4; FMOVE FP5,FP6; FMOVE.S and .D to memory
+        static const uint16_t kOverlapping[] = {0x0420, 0x09a3, 0x4122, 0x4600, 0x1700, 0x6480, 0x7480, 0x6400};
+        if (address == kCommand && (r & 0x30000)) value = kOverlapping[r >> 18 & 7];
         if (write) {
             a.write16(address, value);
             b.write16(address, value);
@@ -2310,6 +2346,7 @@ void testState(uint32_t clocks) {
         }
         CHECK_EQ(same(stateOf(a), stateOf(b)), 1);
     }
+    CHECK_EQ(overlaps > 100, model == FpuModel::MC68882 && clocks != 0);
 
     // Values that are not valid
     const auto rejected = [clocks](Mc68881State s) {
@@ -2506,8 +2543,10 @@ int main() {
         testContextSwitch(model);
         testArbitraryFrames(model);
     }
-    testState(0);
-    testState(8);
+    testState(FpuModel::MC68881, 0);
+    testState(FpuModel::MC68881, 8);
+    testState(FpuModel::MC68882, 0);
+    testState(FpuModel::MC68882, 8);
     using mc68881_sequence::kSteps;
     CHECK_EQ(mc68881_sequence::checksum(kSteps, FpuModel::MC68881), mc68881_sequence::kChecksum);
     CHECK_EQ(mc68881_sequence::checksum(kSteps, FpuModel::MC68882), mc68881_sequence::kChecksum82);
