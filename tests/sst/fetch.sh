@@ -3,8 +3,10 @@
 #
 #   tests/sst/fetch.sh [DIR]    (default: build-sst/m68000 under the repository root)
 #
-# The files are then in DIR/v1. Does nothing if DIR already holds the pinned commit with no local changes.
-# Needs git. The commit below is the only place where the version is pinned (the CI cache key hashes this file).
+# The files are then in DIR/v1. Does nothing if DIR already holds the pinned commit with no local changes;
+# otherwise DIR must not exist or be empty (the script never overwrites an existing checkout). Needs git.
+# The CI cache key hashes this file. When changing the commit, also update the README, THIRD_PARTY.md and
+# tests/sst/baseline.txt.
 set -eu
 
 SST_URL=https://github.com/SingleStepTests/m68000.git
@@ -15,6 +17,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 dir=${1:-$root/build-sst/m68000}
 
 check() {
+    [ -d "$dir/.git" ] || return 1
     [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" = "$SST_COMMIT" ] || return 1
     [ -z "$(git -C "$dir" status --porcelain --untracked-files=no)" ] || return 1
     [ "$(find "$dir/v1" -name '*.json.bin' | wc -l | tr -d ' ')" = "$SST_FILES" ] || return 1
@@ -25,14 +28,14 @@ if check; then
     exit 0
 fi
 
-if [ -e "$dir" ] && [ ! -d "$dir/.git" ]; then
-    echo "$dir exists and is not a git checkout; remove it first" >&2
+if [ -e "$dir" ] && [ -n "$(ls -A "$dir")" ]; then
+    echo "$dir exists and is not a clean checkout of SingleStepTests/m68000 $SST_COMMIT; remove it first" >&2
     exit 1
 fi
 mkdir -p "$dir"
 git -C "$dir" init -q
 git -C "$dir" fetch -q --depth 1 "$SST_URL" "$SST_COMMIT"
-git -C "$dir" checkout -q --force FETCH_HEAD
+git -C "$dir" checkout -q FETCH_HEAD
 if ! check; then
     echo "$dir: fetched data does not match commit $SST_COMMIT / $SST_FILES files" >&2
     exit 1

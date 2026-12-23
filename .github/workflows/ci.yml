@@ -95,19 +95,24 @@ jobs:
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DYAC68K_SST_DIR="$PWD/build-sst/m68000"
           cmake --build build --parallel
-      - name: Test (unit tests and SingleStepTests)
+      - name: Unit tests
         run: |
           set -o pipefail
           cd build
-          ctest --output-on-failure | tee ctest.log
+          ctest --output-on-failure -E '^sst$' | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
-          ctest -R '^sst$' --no-tests=error >/dev/null   # the sst test exists and passes
-      - name: SingleStepTests results
+      - name: SingleStepTests
+        # also when the unit tests failed
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
+          set -o pipefail
+          cd build
+          status=0
+          ctest -V -R '^sst$' --no-tests=error | tee sst.log || status=$?
           {
             echo '### SingleStepTests/m68000 (${{ matrix.os }}, ${{ matrix.compiler }})'
             echo '```'
-            build/yac68k_sst_runner --baseline tests/sst/baseline.txt build-sst/m68000/v1 || true
+            sed -n 's/^[0-9]*: //p' sst.log
             echo '```'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

@@ -207,8 +207,9 @@ build/yac68k_sst_runner --fails 5 build-sst/m68000/v1/LINK.json.bin   # with the
 
 `tests/sst/baseline.txt` holds the pass counts of each file (all tests and the tests with an address error). The `sst`
 test (and CI, with GCC and Clang) fails when a file passes fewer tests with or without an address error than the
-baseline, or compares a different number of tests. A file that passes more is reported as `IMPROVED` but does not fail. When a change fixes tests (or intentionally
-changes the counts), regenerate the baseline and commit it with the change:
+baseline, or compares a different number of tests. A file that passes more is reported as `IMPROVED` but does not
+fail. When a change fixes tests (or intentionally changes the counts), regenerate the baseline and commit it with the
+change:
 
 ```sh
 build/yac68k_sst_runner --write-baseline tests/sst/baseline.txt build-sst/m68000/v1

@@ -308,6 +308,11 @@ FileResult runFile(m68k::Cpu& cpu, Mem& mem, const std::string& path, int showFa
     Reader r(buf);
     r.magic(0x1A3F5D71);
     uint32_t n = r.u32();
+    if (!r.ok() || n == 0) {
+        fprintf(stderr, "%s: not a SingleStepTests .json.bin file\n", path.c_str());
+        res.error = true;
+        return res;
+    }
     Test t;
     int shown = 0;
     for (uint32_t i = 0; i < n; i++) {
@@ -368,13 +373,18 @@ bool readBaseline(const std::string& path, std::vector<BaselineEntry>& out) {
         if (*p == '#' || *p == '\n' || *p == '\r' || *p == 0) continue;
         char name[256];
         unsigned pass, compared, aePass, aeCompared;
-        if (sscanf(p, "%255s %u %u %u %u", name, &pass, &compared, &aePass, &aeCompared) != 5 || pass > compared ||
+        if (strchr(p + strcspn(p, " \t"), '-') || sscanf(p, "%255s %u %u %u %u", name, &pass, &compared, &aePass, &aeCompared) != 5 || pass > compared ||
             aePass > aeCompared || aePass > pass || aeCompared > compared) {
             fprintf(stderr, "%s:%d: expected \"<file> <pass> <compared> <addr-err pass> <addr-err compared>\"\n",
                     path.c_str(), lineNo);
             ok = false;
             continue;
         }
+        for (const BaselineEntry& e : out)
+            if (e.name == name) {
+                fprintf(stderr, "%s:%d: %s appears twice\n", path.c_str(), lineNo, name);
+                ok = false;
+            }
         out.push_back(BaselineEntry{name, pass, compared, aePass, aeCompared, false});
     }
     fclose(f);
@@ -434,7 +444,8 @@ int usage() {
 int main(int argc, char** argv) {
     std::string baselinePath, writePath;
     int showFails = 0;
-    bool quiet = false, wholeDir = false;
+    bool quiet = false;
+    int dirs = 0, plainFiles = 0;
     std::vector<std::string> files;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -444,19 +455,30 @@ int main(int argc, char** argv) {
         else if (a == "--quiet") quiet = true;
         else if (!a.empty() && a[0] == '-') return usage();
         else if (isDir(a)) {
-            wholeDir = true;
+            dirs++;
             size_t before = files.size();
             listDir(a, files);
             if (files.size() == before) {
                 fprintf(stderr, "%s: no .json.bin files\n", a.c_str());
                 return 2;
             }
-        } else files.push_back(a);
+        } else {
+            plainFiles++;
+            files.push_back(a);
+        }
     }
     if (files.empty()) return usage();
-    if (!writePath.empty() && (!wholeDir || files.size() != 127)) {
+    for (size_t i = 0; i < files.size(); i++)
+        for (size_t j = i + 1; j < files.size(); j++)
+            if (baseName(files[i]) == baseName(files[j])) {
+                fprintf(stderr, "%s and %s: the same test file twice\n", files[i].c_str(), files[j].c_str());
+                return 2;
+            }
+    // ディレクトリ 1 つだけを実行したとき (fetch.sh がファイル数を確かめた v1 全体)
+    const bool wholeDir = dirs == 1 && plainFiles == 0;
+    if (!writePath.empty() && !wholeDir) {
         // 一部のファイルだけで書くと、ほかのファイルの行が消える
-        fprintf(stderr, "--write-baseline needs the whole v1 directory (127 files)\n");
+        fprintf(stderr, "--write-baseline needs exactly one argument, the whole v1 directory\n");
         return 2;
     }
 
@@ -468,7 +490,7 @@ int main(int argc, char** argv) {
     std::vector<FileResult> results;
     bool error = false;
     FileResult total;
-    if (!quiet) printf("%-12s %7s %7s %8s %7s %8s %8s\n", "file", "tests", "T-bit", "compared", "pass", "addr-err",
+    if (!quiet) printf("%-13s %7s %7s %8s %7s %8s %8s\n", "file", "tests", "T-bit", "compared", "pass", "addr-err",
                        "baseline");
     bool regress = false;
     for (const std::string& path : files) {
@@ -510,7 +532,7 @@ int main(int argc, char** argv) {
             }
         }
         if (!quiet)
-            printf("%-12s %7u %7u %8u %7u %8u %8s\n", r.name.c_str(), r.tests, r.traced, r.compared, r.pass,
+            printf("%-13s %7u %7u %8u %7u %8u %8s\n", r.name.c_str(), r.tests, r.traced, r.compared, r.pass,
                    r.addrErr, base);
     }
     if (!baselinePath.empty()) {
