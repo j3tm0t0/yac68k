@@ -49,7 +49,7 @@ install_cached() {
 keep() {
     # An interrupted download may have left files of versions that the mirror has replaced since
     run 60 apt-get autoclean -o Dir::Cache::archives="$archives" > /dev/null
-    if rm -rf "$cache" && mkdir -p "$cache" && cp "$archives"/*.deb "$cache" &&
+    if rm -rf "$cache" && mkdir -p "$cache" && sudo mv "$archives"/*.deb "$cache" &&
         (cd "$cache" && sha256sum -- *.deb > SHA256SUMS); then
         echo "digest=$(sha256sum < "$cache/SHA256SUMS" | cut -c1-16)$suffix" >> "${GITHUB_OUTPUT:-/dev/null}"
     else
