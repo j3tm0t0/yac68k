@@ -101,8 +101,8 @@ template <int MODEL> template <int S> void Core<MODEL>::writeLongLowFirst(uint32
     writeWordRaw(addr, (uint16_t)(v >> 16), fcData());
 }
 
-// Write a modified value back to the address it was read from, a long word low word first.
-// That read has already checked that the address is even
+// Write a modified value back to the address it was read from. 68000 and 68010: a long word low word first, and that
+// read has already checked that the address is even. 68020: as write<S>()
 template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::writeBack(uint32_t addr, uint32_t v) {
     if (S == 4 && MODEL < 2) {
         writeWordRaw(addr + 2, (uint16_t)v, fcData());
