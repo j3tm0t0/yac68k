@@ -17,8 +17,8 @@ heap, no libc. They are not in `yac68k.cmake` or `yac68k.mk`. Every platform giv
 - FABS, FNEG, FINT, FINTRZ, FGETEXP, FGETMAN, FSCALE, FSGLMUL, FSGLDIV
 - FTST, the condition codes, the 32 conditions with BSUN, and FMOVECR
 - Conversion from and to packed decimal, with the k-factor
-- FETOX, FETOXM1, FTWOTOX, FTENTOX, FSINH, FCOSH, FTANH, FLOGN, FLOGNP1, FLOG2, FLOG10, FATANH, FATAN, FASIN, FACOS
-  (`src/fpu_functions.cpp`)
+- FETOX, FETOXM1, FTWOTOX, FTENTOX, FSINH, FCOSH, FTANH, FLOGN, FLOGNP1, FLOG2, FLOG10, FATANH, FATAN, FASIN, FACOS,
+  FSIN, FCOS, FTAN, FSINCOS (`src/fpu_functions.cpp`)
 
 What differs from x87 and from most IEEE 754 libraries:
 
@@ -52,6 +52,10 @@ units of a rounding boundary, for random operands about once in 10^13. In the co
   ln(m / f) = 2 atanh((m - f) / (m + f)). FATANH comes from ln(1 + x).
 - FATAN: 1/x for x of 1 and more, then a table of atan(i / 32) and a series of 12 terms. FASIN and FACOS use FATAN and
   a square root, in forms without cancellation.
+- FSIN, FCOS and FTAN: the angle is multiplied by those of 16608 bits of 2/pi that matter for its exponent, which gives
+  the distance from the nearest quarter turn. The series have 16 terms. This is accurate for every operand;
+  `tests/fpu_reduction_proof.py` shows how close an operand can be to a multiple of pi/2. The chip loses accuracy with
+  large angles, and all of it above about 10^20 (UM 4-32).
 - Measured by `fpu_accuracy_test` before rounding (10 million operands): 2^-113.6 for FTENTOX, 2^-113.7 for FETOX,
   FETOXM1, FSINH and FCOSH, 2^-121.0 for FATANH, 2^-122.9 for FTANH, 2^-124.8 or less for the others.
 - The constants and tables are in `src/fpu_tables.inc`, computed by `tests/fpu_constants_gen.cpp` with MPFR.
@@ -92,6 +96,7 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Integer digit when an infinity or a NAN is stored as packed decimal | don't care | 0 |
 | Exponent when zero is stored as packed decimal | $000 to $999 | +000 |
 | INEX2 after a transcendental function with an exact result, such as 10^2 | may be set (UM 4-7) | not set |
+| FSIN, FCOS and FTAN of large angles | "may lose accuracy", and "lose all accuracy" above about 10^20 (UM 4-32) | accurate for every operand |
 | FATANH of 1 and -1 | minus infinity for 1 and plus infinity for -1 (UM 4-26, 6-13, and later manuals), although the limits of the function have the opposite signs | as in the manuals |
 | FLOGNP1 of -1 | UM 4-58: DZ and a NAN; UM 6-13: DZ and minus infinity | minus infinity |
 

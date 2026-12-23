@@ -19,6 +19,7 @@ enum Op {
     kFromPacked, kToPacked,
     kEtox, kEtoxm1, kTwotox, kTentox, kSinh, kCosh, kTanh,
     kLogn, kLognp1, kLog2, kLog10, kAtanh, kAtan, kAsin, kAcos,
+    kSin, kCos, kTan,
     kOps
 };
 
@@ -101,6 +102,9 @@ inline Result run(const Case& t) {
     case kAtan: r.x = m68k::fpu::atan(c, t.src); break;
     case kAsin: r.x = m68k::fpu::asin(c, t.src); break;
     case kAcos: r.x = m68k::fpu::acos(c, t.src); break;
+    case kSin: r.x = m68k::fpu::sin(c, t.src); break;
+    case kCos: r.x = m68k::fpu::cos(c, t.src); break;
+    case kTan: r.x = m68k::fpu::tan(c, t.src); break;
     default: break;
     }
     r.exc = c.exc;
@@ -262,6 +266,20 @@ private:
     void forFunction(Case& t, uint32_t how) {
         if (t.op >= kLogn && t.op <= kLog10 && below(16)) t.src.signExp &= 0x7fff;
         if (how == 0) return;
+        if (t.op >= kSin && how >= 5) {
+            if (how == 5) {
+                setExp(t.src, 0x3fff + (int)below(0x3fff)); // large angles
+                return;
+            }
+            // The numbers next to multiples of pi / 4
+            m68k::fpu::Context c = {m68k::fpu::kToNearest, m68k::fpu::kExtended, 0};
+            const uint32_t n = 1 + (uint32_t)(shifted(0, 31) >> 33);
+            const m68k::fpu::Extended quarter = {0x3ffe, 0xc90fdaa22168c235ULL};
+            t.src = mul(c, m68k::fpu::fromInteger((int32_t)n), quarter);
+            if (below(2)) t.src.mant = near(t.src.mant);
+            if (below(2)) t.src.signExp |= 0x8000;
+            return;
+        }
         if (t.op >= kLogn && how >= 6) {
             if (how == 6 && below(2)) {
                 // Next to 1, where logarithms are 0 and the inverse functions end
@@ -423,6 +441,6 @@ inline uint64_t checksum(uint32_t cases) {
 
 // The value of checksum(kChecksumCases). fpu_oracle_test checks these cases, and then this value.
 const uint32_t kChecksumCases = 20000;
-const uint64_t kChecksum = 0xa49c024ca4847f4aULL;
+const uint64_t kChecksum = 0xfb1c3e359f73c16cULL;
 
 } // namespace fpu_cases

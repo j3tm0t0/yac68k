@@ -128,6 +128,9 @@ int evaluate(Op op, mpfr_t r, mpfr_rnd_t mode) {
     case kAtan: return mpfr_atan(r, gSrc, mode);
     case kAsin: return mpfr_asin(r, gSrc, mode);
     case kAcos: return mpfr_acos(r, gSrc, mode);
+    case kSin: return mpfr_sin(r, gSrc, mode);
+    case kCos: return mpfr_cos(r, gSrc, mode);
+    case kTan: return mpfr_tan(r, gSrc, mode);
     default: return mpfr_set(r, gSrc, mode);
     }
 }
@@ -586,7 +589,8 @@ int main(int argc, char** argv) {
                                          "abs", "neg", "int", "intrz", "getexp", "getman", "scale", "sglmul", "sgldiv",
                                          "tst", "const", "fromP", "toP",
                                          "etox", "etoxm1", "twotox", "tentox", "sinh", "cosh", "tanh",
-                                         "logn", "lognp1", "log2", "log10", "atanh", "atan", "asin", "acos"};
+                                         "logn", "lognp1", "log2", "log10", "atanh", "atan", "asin", "acos",
+                                         "sin", "cos", "tan"};
     unsigned long count[kOps] = {}, special[kOps][8] = {}, x87[kOps] = {};
     int failures = 0;
     Generator g(seed);

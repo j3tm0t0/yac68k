@@ -46,7 +46,7 @@ cd build && ctest
 - `fpu_accuracy_test`: measures the error of the transcendental functions before the final rounding, also against MPFR and
   with the same option.
 - `tests/fpu_decimal_proof.py` (not a ctest test; Python 3, runs in CI): proves that the conversions from and to packed
-  decimal round correctly for every operand.
+  decimal round correctly for every operand. `tests/fpu_reduction_proof.py` does the same for the reduction of angles.
 - `hello`, `board`, `fastpages_savestate`: the examples.
 - `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per instruction)
   and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles]` runs
