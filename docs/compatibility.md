@@ -36,7 +36,7 @@ for the exact version (`find_package(yac68k 1.2.3 EXACT)`).
 
 - The types, functions and constants in `include/yac68k/`, except `m68k::detail` and what the headers mark as internal.
 - What the README and the header comments say about them.
-- The build interface: the CMake targets `yac68k::yac68k` and `yac68k::mc68881`, the `YAC68K_*` CMake options, the
+- The build interface: the CMake targets `yac68k::yac68k`, `yac68k::mc68881` and `yac68k::fpu_040`, the `YAC68K_*` CMake options, the
   variables of `yac68k.cmake` and `yac68k.mk`, the macros `YAC68K_SETJMP_HEADER`, `YAC68K_SETJMP`, `YAC68K_LONGJMP`,
   `YAC68K_LAUNDER` and `YAC68K_NODISCARD`, C++11 as the minimum, and the compilers that CI tests.
 

@@ -269,7 +269,7 @@ public:
     void opCpRestore(uint16_t op);
     // 68030 MMU (src/m68030_mmu.inc)
     void opMmu(uint16_t op);
-    // 68040 (src/m68040_core.inc, src/m68040_ops.inc)
+    // 68040, the integer part (src/m68040_core.inc, src/m68040_ops.inc)
     static int pieceBytes040(uint32_t addr, int left);
     static bool syncTraced040(uint16_t op);
     [[noreturn]] void addressError040(uint32_t addr);

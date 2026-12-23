@@ -475,8 +475,8 @@ bool start040(m68k::Cpu& cpu) {
   (UM40 7-6, 7-7). `Bus::portWidth()` is not called and `BusClass::portWidth` is ignored; the wait states of a class
   count.
 - No coprocessor interface: line F makes no CPU space access. PFLUSH, PTEST, CINV, CPUSH, FSAVE and FRESTORE are
-  privilege violations in user mode. They, MOVE16 and the FP instructions are otherwise line F exceptions with frame $0
-  until they exist. CINV and CPUSH with scope 00 are line F in both modes (UM40 9-20; a choice, as PRM 6-4 calls it an
+  privilege violations in user mode. The first four and MOVE16 are otherwise line F exceptions with frame $0 until they
+  exist. CINV and CPUSH with scope 00 are line F in both modes (UM40 9-20; a choice, as PRM 6-4 calls it an
   illegal instruction).
 - MOVES: function codes 2 and 6 become 1 and 5. 0, 3, 4 and 7 go to `read8()`, `write8()` and so on as they are, never
   to `cpuSpaceRead()` or `cpuSpaceWrite()`.
@@ -499,7 +499,28 @@ bool start040(m68k::Cpu& cpu) {
   - T1 T0 = 01 also traces NOP, MOVEC, MOVES, MOVE USP, CAS and CAS2 (UM40 8-10). 11 is as 10 (a choice). No trace
     exception follows a trap that the traced instruction takes or a format error (UM40 8-20; a choice, as 8-10 reads
     otherwise): the handler has to look at the trace bits in the stacked SR.
-- Not yet: translation, the MMU and cache instructions, MOVE16, the caches, the FPU, the access error frame $7 (a bus
+- FP instructions (`M68040Fpu`; what it executes and what it leaves to software: [docs/fpu.md](docs/fpu.md)). Link
+  `yac68k::fpu_040` as well, or add `YAC68K_FPU_040_SOURCES` (`YAC68K_FPU_040_SRCS` with Make):
+  - A command word or an addressing mode that does not exist is line F with frame $0, before anything else. Without an
+    operand the bits of the addressing mode are ignored, and so are bit 5 of a condition and the bits above it (choices).
+  - An exception of an earlier instruction comes before the next FP instruction other than FSAVE and FRESTORE, with
+    frame $0. An exception of the instruction itself comes after it: frame $2 with vector 11 for an instruction that the
+    chip leaves to software (UM40 9-21), $3 for FMOVE to memory or Dn (UM40 8-23). +$08 is the address of the operand; 0
+    without one in memory, and that of the first extension word if it is immediate (choices).
+  - After a bus error An, the registers and the state for FSAVE are as before the instruction. FMOVEM reads all of memory
+    before it changes a register.
+  - FBcc with an odd target takes the address error also when it does not branch (UM40 8-8), and so does FDBcc (a
+    choice).
+  - FSAVE writes its frame from the lowest address up (a choice). FRESTORE of an unknown format is a format error, which
+    changes nothing.
+  - RTE from a frame $3 takes another post-instruction exception that is pending at once (UM40 8-23), with the address in
+    the old frame (a choice).
+  - T1 T0 = 01 traces FMOVEM, FSAVE, FRESTORE and FDBcc too (UM40 8-10). A move of two or three control registers counts
+    as FMOVEM, of one it does not (a choice).
+  - The registers are also in `m68k::M68040FpuRegisters`, with `M68040Fpu::getRegisters()` and `setRegisters()`, which
+    returns false and changes nothing for a bit that does not exist. They are not part of `CpuState`. `reset()` and a
+    change to the 68040 reset the FPU.
+- Not yet: translation, the MMU and cache instructions, MOVE16, the caches, the state of the FPU, the access error frame $7 (a bus
   error still stacks the 68000's frame), and the 68040 timing. The design is in #17.
 
 ### Running: reset(), step() and run()
