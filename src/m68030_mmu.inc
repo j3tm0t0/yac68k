@@ -22,7 +22,7 @@
 //
 // The table search (UM30 9-28 to 9-44, figures 9-25 to 9-29) reads and writes physical addresses with FC 5 through
 // the bus cycles of the 68020 (port widths, classes, wait states, fast pages), with Bus::busLock(true) before its first
-// access and busLock(false) after its last. Inside TAS, CAS or CAS2, whose lock is held already, it makes no busLock
+// access and busLock(false) after its last (none for a search without accesses). Inside TAS, CAS or CAS2, whose lock is held already, it makes no busLock
 // calls of its own. A short descriptor is one long read; a long one two, the long word with DT and the status bits
 // first, also when it is invalid. A descriptor is written back, one long write of the long word with U and M, only
 // when U or M changes. Cpu::busError() in a search ends it and loads the entry with B.
@@ -106,13 +106,12 @@ template <int MODEL> int Core<MODEL>::atcLoad(uint32_t la, int fc, bool wr, int 
     return slot;
 }
 
-// searchTables() with the bus lock around it, unless TAS, CAS or CAS2 holds it. Cpu::busError() in the search ends it:
-// the entry gets B
+// searchTables() with the bus lock from its first access to its last (walkLock()), unless TAS, CAS or CAS2 holds it; a
+// search without an access makes no busLock calls. Cpu::busError() in the search ends it: the entry gets B
 template <int MODEL> uint32_t Core<MODEL>::searchCaught(uint32_t la, int fc, bool wr) {
-    // volatile: the values live across setjmp (a longjmp back may leave other locals with stale values)
-    volatile const bool lock = !busLocked_;
+    // volatile: the value lives across setjmp (a longjmp back may leave other locals with stale values)
     volatile uint32_t data = ATC_B;
-    if (lock) bus_->busLock(true);
+    walkLocked_ = false;
     if (YAC68K_SETJMP(iackAbort_)) {
         inWalk_ = false;
     } else {
@@ -120,7 +119,7 @@ template <int MODEL> uint32_t Core<MODEL>::searchCaught(uint32_t la, int fc, boo
         data = searchTables(la, fc, wr);
         inWalk_ = false;
     }
-    if (lock) bus_->busLock(false);
+    if (walkLocked_) walkLocked_ = false, bus_->busLock(false);
     return data;
 }
 

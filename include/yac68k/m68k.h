@@ -558,6 +558,7 @@ public:
     uint32_t atcUsed_ = 0;
     uint8_t atcNext_ = 0;
     bool inWalk_ = false; // in a table search: Cpu::busError() ends the search (src/m68030_mmu.inc)
+    bool walkLocked_ = false; // the table search took the bus lock (at its first access)
     void flushAtc() {
         for (int i = 0; i < ATC_ENTRIES; i++) atcTag_[i] = 0;
         atcUsed_ = 0;

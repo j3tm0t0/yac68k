@@ -447,7 +447,8 @@ third edition, "UM30"):
     logical address. TAS, CAS and CAS2 search the tables like any access, also when their page is not in the ATC
     (UM30 8-7, 9-4; the example handler of UM30 9-85 is not needed).
   - The table search: FC 5, physical addresses, `Bus::busLock(true)` before its first access and `busLock(false)`
-    after its last (inside TAS, CAS and CAS2, whose lock is held, it makes no calls of its own). SRP for supervisor
+    after its last (none for a search that reads nothing; inside TAS, CAS and CAS2, whose lock is held, it makes no
+    calls of its own). SRP for supervisor
     accesses with SRE, function code lookup with FCL, short and long descriptors, limits, early termination at any
     level, indirect descriptors. U is written back in every descriptor met and M in the page descriptor for a write,
     one long write of the long word that holds them, only when they change. An invalid descriptor, a limit or

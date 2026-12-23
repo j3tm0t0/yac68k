@@ -235,7 +235,7 @@ uint32_t tcOf(bool sre, bool fcl, int ps, int is, int tia, int tib, int tic = 0,
 
 // ---- TT0 / TT1 (UM30 9-16, 9-17, 9-57 to 9-59) ----
 // The tables map every address 2 MB up (a root pointer with DT = 1, UM30 9-53): a transparent access goes to the
-// logical address, a translated one 2 MB up, after a table search that reads nothing (the lock calls only).
+// logical address, a translated one 2 MB up, after a table search that reads nothing (no Bus calls).
 void transparentTranslation() {
     const uint64_t up = root(false, NO_LIMIT, 1, 0x00200000);
     const uint32_t tc = tcOf(false, false, 12, 0, 10, 10);
@@ -265,7 +265,6 @@ void transparentTranslation() {
         r.spaces(c.fc, c.fc);
         const uint32_t pa = c.transparent ? la : moved;
         Log want;
-        if (!c.transparent) want = {LOCK, UNLOCK};
         want.push_back(call(c.write ? "w32" : "r32", pa, c.write ? 0x12345678 : 0, c.fc));
         same(c.name, c.write ? movesWrite(r, la, 0x12345678) : movesRead(r, la), want);
     }
@@ -317,10 +316,10 @@ void rootPage() {
             CHECK(r.mmu(tcOf(false, fcl, 12, 0, 10, 10), root(c.lower, c.limit, 1, 0x00300000)), "root DT 1");
             Log got = movesRead(r, c.la + 0x124);
             if (c.fault) {
-                same("root limit", withoutFrame(got), {LOCK, UNLOCK});
+                same("root limit", withoutFrame(got), {});
                 CHECK(r.faulted() && r.faultAddress() == c.la + 0x124, "root limit: bus error at the logical address");
             } else {
-                same("root DT 1", got, {LOCK, UNLOCK, r32(c.la + 0x300124, 0)});
+                same("root DT 1", got, {r32(c.la + 0x300124, 0)});
             }
         }
     }
@@ -328,20 +327,20 @@ void rootPage() {
     {
         Rig r;
         CHECK(r.mmu(tcOf(false, false, 12, 4, 8, 8), root(false, NO_LIMIT, 1, 0x00300000)), "IS 4");
-        same("root DT 1 with IS", movesRead(r, 0x40000044), {LOCK, UNLOCK, r32(0x40300044, 0)});
+        same("root DT 1 with IS", movesRead(r, 0x40000044), {r32(0x40300044, 0)});
     }
     // Table address bits below the page size are not used: the entry holds a page frame (a choice,
     // src/m68030_mmu.inc)
     {
         Rig r;
         CHECK(r.mmu(tc, root(false, NO_LIMIT, 1, 0x00200f00)), "unaligned");
-        same("root DT 1, table address not page aligned", movesRead(r, 0x40000234), {LOCK, UNLOCK, r32(0x40200234, 0)});
+        same("root DT 1, table address not page aligned", movesRead(r, 0x40000234), {r32(0x40200234, 0)});
     }
     // The zero CPU root pointer of a change of model (DT = 0) with TC enabled: no search, B
     {
         Rig r;
         CHECK(r.mmu(tc, 0), "CRP 0 kept");
-        same("root DT 0", withoutFrame(movesRead(r, 0x40000234)), {LOCK, UNLOCK});
+        same("root DT 0", withoutFrame(movesRead(r, 0x40000234)), {});
         CHECK(r.faulted() && r.faultAddress() == 0x40000234, "root DT 0: bus error");
     }
 }
@@ -572,9 +571,9 @@ void longTables() {
                     root(false, NO_LIMIT, 1, 0x00200000)),
               "SRE");
         r.spaces(5, 5);
-        same("SRE", movesRead(r, la), {LOCK, UNLOCK, r32(la + (sre ? 0x200000 : 0x100000), 0)});
+        same("SRE", movesRead(r, la), {r32(la + (sre ? 0x200000 : 0x100000), 0)});
         r.spaces(1, 1);
-        same("SRE, user", movesRead(r, la), {LOCK, UNLOCK, r32(la + 0x100000, 0, 1)});
+        same("SRE, user", movesRead(r, la), {r32(la + 0x100000, 0, 1)});
     }
 }
 

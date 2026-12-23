@@ -274,8 +274,18 @@ public:
     YAC68K_NOINLINE uint32_t searchCaught(uint32_t la, int fc, bool wr);
     YAC68K_NOINLINE uint32_t searchTables(uint32_t la, int fc, bool wr);
     static uint32_t atcBits(uint32_t pd, bool wp);
-    uint32_t walkRead(uint32_t pa) { return readCycles<4, true, false>(pa, FC_SUPER_DATA); }
-    void walkWrite(uint32_t pa, uint32_t v) { writeCycles<4, true, false>(pa, v, FC_SUPER_DATA); }
+    // The accesses of a table search. The first one takes the bus lock unless TAS, CAS or CAS2 holds it
+    void walkLock() {
+        if (!busLocked_ && !walkLocked_) walkLocked_ = true, bus_->busLock(true);
+    }
+    uint32_t walkRead(uint32_t pa) {
+        walkLock();
+        return readCycles<4, true, false>(pa, FC_SUPER_DATA);
+    }
+    void walkWrite(uint32_t pa, uint32_t v) {
+        walkLock();
+        writeCycles<4, true, false>(pa, v, FC_SUPER_DATA);
+    }
     void copBegin(uint16_t op);
     uint32_t copAddr(int cir) const;
     bool copFirstAccess(int cir, bool write, uint32_t& v);

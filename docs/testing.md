@@ -75,6 +75,12 @@ cd build && ctest
   40,000 random trees with a bus error at each access. The model was written from the manual, has no code of the library,
   and does not test it: the tests of the 68030 will compare the core with it. Its `Options` list what the manual leaves
   open.
+- `m68030_translation_test` (with `YAC68K_WITH_68030`): the 68030's address translation (TTx, the table search, the
+  ATC, TAS / CAS / CAS2), each case against a list of Bus calls computed by hand from the User's Manual
+- `m68030_model_comparison_test` (with `YAC68K_WITH_68030`): the same against the reference model, on 20,000 random
+  trees with 12 reads and writes each, some with a bus error in the search: the accesses of the search with their
+  values, the bus lock, the bus error or the physical address. The model's options are set to the core's choices; the
+  runs that its other defaults would change are counted, not checked
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7
