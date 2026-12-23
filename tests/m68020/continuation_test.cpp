@@ -31,7 +31,8 @@
 // RB are set; the frame does not cover the faulted push either; busLock() (m68k.h, decision c on #40) holds the bus for
 // the locked sequence only, is released by the fault and taken again by a run again (the lock flag of each call is
 // part of the comparison). Bus cycles are found by portWidth(), which m68k.h asks once per cycle before
-// its calls (a cycle of 2 or 3 bytes can be two calls): only the first call of a cycle is failed.
+// its calls (a cycle of 2 or 3 bytes can be two calls), and tasRead / tasWrite, each a byte cycle of its own: only the
+// first call of a cycle is failed.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -99,10 +100,11 @@ public:
         }
     }
     bool cycleStart = false; // portWidth() was asked: the next call starts a bus cycle
-    void note(char kind, int size, uint32_t a, uint32_t v, int fc) {
+    // tas: a call of tasRead / tasWrite, a byte cycle of its own (m68k.h busLock()), for which portWidth() is not needed
+    void note(char kind, int size, uint32_t a, uint32_t v, int fc, bool tas = false) {
+        const bool first = cycleStart || tas;
+        cycleStart = false;                   // also after a program fetch, whose portWidth() does not reach a data call
         if ((fc & 3) != 1) return; // program and CPU space: not logged, never failed
-        const bool first = cycleStart;
-        cycleStart = false;
         if (count == failAt) {
             failAt = -1;
             if (count < 2048) log[count] = Access{kind == 'r' ? 'R' : 'W', size, a, v, fc, first, locked}; // failed
@@ -112,13 +114,13 @@ public:
         if (count < 2048) log[count] = Access{kind, size, a, v, fc, first, locked};
         count++;
     }
-    uint32_t in(uint32_t a, int size, int fc) {
+    uint32_t in(uint32_t a, int size, int fc, bool tas = false) {
         const uint32_t v = get(a, size);
-        note('r', size, a, v, fc);
+        note('r', size, a, v, fc, tas);
         return v;
     }
-    void out(uint32_t a, int size, uint32_t v, int fc) {
-        note('w', size, a, v, fc);
+    void out(uint32_t a, int size, uint32_t v, int fc, bool tas = false) {
+        note('w', size, a, v, fc, tas);
         put(a, size, v);
     }
     uint8_t read8(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
@@ -127,8 +129,8 @@ public:
     void write8(uint32_t a, uint8_t v, int fc) override { out(a, 1, v, fc); }
     void write16(uint32_t a, uint16_t v, int fc) override { out(a, 2, v, fc); }
     void write32(uint32_t a, uint32_t v, int fc) override { out(a, 4, v, fc); }
-    uint8_t tasRead(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
-    void tasWrite(uint32_t a, uint8_t v, int fc) override { out(a, 1, v, fc); }
+    uint8_t tasRead(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc, true); }
+    void tasWrite(uint32_t a, uint8_t v, int fc) override { out(a, 1, v, fc, true); }
     // Asked once per bus cycle, before its calls (m68k.h): the cycle boundaries
     int portWidth(uint32_t, int) override {
         cycleStart = true;
@@ -676,7 +678,7 @@ int main(int argc, char** argv) {
                 }
     }
     // The runs left out may not grow unnoticed: a bug could hide there. The bound holds for the full run (all opcodes,
-    // as ctest runs it); 1476 at the time of writing (1364, and 112 handler repairs of CAS (A7)+ / -(A7) that writes)
+    // as ctest runs it); 1488 at the time of writing (1376, and 112 handler repairs of CAS (A7)+ / -(A7) that writes)
     const long kExcludedMax = 1500;
     if (first == 0 && last == 0xffff && excluded > kExcludedMax) {
         printf("  %ld runs not compared, more than the bound %ld\n", excluded, kExcludedMax);
