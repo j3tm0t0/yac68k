@@ -490,6 +490,25 @@ void testUnlkOddAn() {
     CHECK_EQ(cpu.halted(), true);
 }
 
+// DBcc で回数が尽き、捨てる分岐先の読み出しが奇数: アドレスエラーで Dn は減らさない (SingleStepTests/m68000 に
+// この場合はない。分岐する場合に合わせた)
+void testDbccExpiredOddTarget() {
+    m68k::Cpu& cpu = setup();
+    mem.w16(0x1000, 0x51c8); // DBF D0,$1005
+    mem.w16(0x1002, 0x0003);
+    startAt(cpu, 0x2700);
+    m68k::Registers r = regs(cpu);
+    r.d[0] = 0x12340000;
+    cpu.setRegisters(r);
+    CHECK_EQ(cpu.step(), 60); // 内部 2 + アドレスエラー 58
+    r = regs(cpu);
+    CHECK_EQ(r.pc, 0x4000 + 3 * 0x10);
+    CHECK_EQ(r.d[0], 0x12340000);
+    CHECK_EQ(mem.r32(r.ssp + 2), 0x1005);           // アクセスしたアドレス
+    CHECK_EQ(mem.r32(r.ssp + 10), 0x1004);          // 積む PC は命令の先頭 + 4
+    CHECK_EQ(mem.r16(r.ssp) & 0x1f, 0x16);          // 読み出し、スーパーバイザプログラム、I/N = 0
+}
+
 void testDoubleFault() {
     m68k::Cpu& cpu = setup();
     mem.w16(0x1000, 0x3010); // MOVE.W (A0),D0  A0 は奇数
@@ -687,6 +706,7 @@ int main() {
         {"bus error", testBusError},
         {"unlk", testUnlk},
         {"unlk odd An", testUnlkOddAn},
+        {"dbcc expired odd target", testDbccExpiredOddTarget},
         {"double fault", testDoubleFault},
         {"user function codes", testUserFunctionCodes},
         {"save / load state", testSaveLoadState},

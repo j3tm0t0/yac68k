@@ -252,8 +252,8 @@ exception clears T before a trace exception would be taken). What the core does:
 - The stacked PC is the start of the instruction + 2 + 2 per word fetched so far (extension words, and the next
   instruction for a MOVE to -(An), which prefetches before it writes), except: + 0 instead of the first + 2 after a
   (d16, An), (d8, An, Xn), (d16, PC) or (d8, PC, Xn) operand; + 4 for a word -(An) operand, ADDX / SUBX -(An), CMPM,
-  MOVEM (any mode), UNLK and a MOVE write to (An) or (An)+ (a MOVE write to another mode uses + 2 whatever the
-  source mode); DBcc stacks the start + 4, JSR its return address, BSR the (odd) branch target; other branches (Bcc,
+  MOVEM (any mode), UNLK and a MOVE write to (An) or (An)+ (a MOVE write to another mode, -(An) included, uses + 2
+  whatever the source mode); DBcc stacks the start + 4, JSR its return address, BSR the (odd) branch target; other branches (Bcc,
   JMP, RTS, RTR, RTE) the start + 2.
 - The I/N bit of the status word is 0, also for a branch to an odd address. A MOVE.W to -(An) stacks the next
   instruction (already prefetched) as IR and in the upper bits of the status word.
@@ -264,11 +264,12 @@ exception clears T before a trace exception would be taken). What the core does:
 - A taken DBcc does not decrement Dn when the branch target is odd. The core does the same when the counter expires
   and the branch target (read once and discarded) is odd; the data has no such case.
 - MOVE.L with a faulting write leaves the flags half set: with a register or immediate source, (An) and (An)+ do not
-  change them and (d16, An) and (d8, An, Xn) set N and Z from the upper word; with a memory source, N and Z come from
-  the low word for (An), (An)+ and (xxx).l, from the high word for the other modes, and V and C are cleared.
+  change them, (d16, An) and (d8, An, Xn) set N and Z from the upper word and keep V and C, and the other modes set
+  the flags as usual; with a memory source, N and Z come from the low word for (An), (An)+ and (xxx).l, from the high
+  word for the other modes, and V and C are cleared.
 
 Bus errors use the same exception processing (8 internal cycles and the same stacked PC and IR) after the faulting
-bus cycle. The address register and MOVE.L flag rules above are applied only for odd addresses, so after a bus error
+bus cycle; a byte -(An) operand or MOVE.B to -(An) is treated like the word one there. The address register and MOVE.L flag rules above are applied only for odd addresses, so after a bus error
 An and the flags can differ from an address error at the same point. The data has no bus errors and no odd stack
 pointer (pushes by BSR, JSR, PEA, LINK or exception processing), so these cases are not tested against it. An odd
 vector in exception processing still stacks the vector - 4 with I/N = 1, as before (its cycles changed like every
