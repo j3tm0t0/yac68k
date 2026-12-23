@@ -4,10 +4,13 @@
 // the MC68020 User's Manual (UM), 5.3.3 on page 5-39 (the read-modify-write cycle: RMC is asserted from the first bus
 // cycle of the operation to its last), and the bus lock as the header describes it (m68k.h, Bus::busLock()).
 //
-// Not compared, as the manuals leave them open: whether a failing CAS or CAS2 writes the operand back ("the write
-// cycle(s) may not occur", UM 5-39; the PRM names the write-back for the MC68040), so a failure only has to leave
-// memory unchanged; the order of the accesses inside the locked sequence; memory after a CAS2 whose operands overlap
-// with different update values (PRM 4-68: undefined); clocks.
+// A failing comparison writes nothing: UM 5-39 says "Depending on the compare results of the CAS and CAS2
+// instructions, the write cycle(s) may not occur", and the timing table on UM 8-38 gives the unsuccessful CAS
+// 12(1/0/0) and CAS2 19(2/0/0) (read/prefetch/write cycles), against 15(1/0/1) and 23(2/0/2) when successful. The
+// PRM (4-68) names the write-back as a feature of the MC68040.
+//
+// Not compared, as the manuals leave them open: the order of the accesses inside the locked sequence; memory after a
+// CAS2 whose operands overlap with different update values (PRM 4-68: undefined); clocks.
 #include <stdio.h>
 #include <string.h>
 
@@ -218,6 +221,13 @@ void checkLock(const char* name, std::initializer_list<Range> operands, bool all
     }
 }
 
+// The number of writes in the log
+int writes() {
+    int n = 0;
+    for (int i = 0; i < mem.count; i++) n += mem.log[i].kind == 'w';
+    return n;
+}
+
 // No busLock() call at all
 void checkNoLock(const char* name) {
     for (int i = 0; i < mem.count; i++)
@@ -277,6 +287,7 @@ void testCas() {
         check(c.name, "Dc", r.d[1], equal ? c.dc : (c.dc & ~mask(c.size)) | c.memValue);
         check(c.name, "Du", r.d[2], c.du);
         check(c.name, "A0", r.a[0], c.addr);
+        if (!equal) check(c.name, "writes after a failed comparison (UM 5-39, 8-38)", (unsigned long)writes(), 0);
         checkLock(c.name, {{c.addr, c.size}});
     }
 
@@ -322,6 +333,7 @@ void testCas() {
             check(name, "A0", r.a[0], m.a0After);
             check(name, "memory", mem.get(m.addr, 2), equal ? 0xbeef : 0x4322);
             check(name, "Dc", r.d[1], equal ? 0x4321 : 0x4322);
+            if (!equal) check(name, "writes after a failed comparison (UM 5-39, 8-38)", (unsigned long)writes(), 0);
             checkLock(name, {{m.addr, 2}});
         }
     }
@@ -407,6 +419,7 @@ void testCas2() {
                 check(name, "memory 2", mem.get(DATA2, c.size), c.mem2);
                 check(name, "Dc1", r.d[1], (c.dc1 & ~m) | c.mem1);
                 check(name, "Dc2", r.d[2], (c.dc2 & ~m) | c.mem2);
+                check(name, "writes after a failed comparison (UM 5-39, 8-38)", (unsigned long)writes(), 0);
             }
             check(name, "Du1", r.d[3], c.du1);
             check(name, "Du2", r.d[4], c.du2);
@@ -428,6 +441,7 @@ void testCas2() {
         check(name, "D1", regs().d[1], which ? 0x11111111 : 0x11111112);
         check(name, "memory 1", mem.get(DATA, 4), which ? 0x11111111 : 0x11111112);
         check(name, "memory 2", mem.get(DATA2, 4), 0x22222222);
+        check(name, "writes after a failed comparison", (unsigned long)writes(), 0);
         checkLock(name, {{DATA, 4}, {DATA2, 4}});
     }
 
@@ -457,6 +471,7 @@ void testCas2() {
         check(name, "CCR", regs().sr & 0x1f, cmpFlags(0x1234, 0x1235, 2, 0x10));
         check(name, "D1", regs().d[1], 0xffff1234);
         check(name, "D2", regs().d[2], 0xffff1234);
+        check(name, "writes after a failed comparison", (unsigned long)writes(), 0);
         checkLock(name, {{DATA, 2}});
     }
 
@@ -492,6 +507,7 @@ void testCas2() {
         check(name, "D2", regs().d[2], 0x8001);
         check(name, "CCR", regs().sr & 0x1f, cmpFlags(0x8001, 0, 2, 0x10));
         check(name, "memory 1", mem.get(DATA + 1, 2), 0xabcd);
+        check(name, "writes after a failed comparison", (unsigned long)writes(), 0);
         checkLock(name, {{DATA + 1, 2}, {DATA2 + 3, 2}});
     }
 
