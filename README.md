@@ -6,7 +6,7 @@ Status: 0.x. The API may still change between 0.x versions.
 
 - The 68000 instruction set, with the cycles of each instruction and the prefetch (IRD / IRC). Every bus access is
   a call to your code, unless you map the memory as a [fast page](#fast-pages).
-- Exceptions: bus error and address error (with the 7-word frame), double fault (halt), trace, interrupts
+- Exceptions: bus error and address error (with the 7-word frame; the 68010's format $8 frame), double fault (halt), trace, interrupts
   (autovectored, vectored, spurious, level 7 edge), STOP, RESET, privilege violation, line A / line F, TRAP, TRAPV,
   CHK, divide by zero.
 - No C++ exceptions, RTTI, heap or iostream in the core. It builds for bare-metal targets without a libc
@@ -203,8 +203,19 @@ the 68010's tables), MOVES (cycles of UM Table 9-16; it never uses the fast page
 acknowledge cycle through `cpuSpaceRead()`, then the illegal instruction exception; 46 cycles, where UM Table 9-19
 prints an impossible 45). The cycles of the 68010 follow UM Tables 9-1 to 9-19 outside loop mode, as corrected
 in `tests/m68010/timing_tables.h`. Where the tables give only a maximum or a single value, it is the time for any
-operand here: MULS 42, MULU 40, DIVU 108, DIVS 122 (also on overflow). Not yet: the format $8 frame of bus and
-address errors (they still push the 68000's frame, with its timing), and loop mode.
+operand here: MULS 42, MULU 40, DIVU 108, DIVS 122 (also on overflow).
+
+Bus and address errors on the 68010 push the 29-word format $8 frame (UM 6.3.9.2, Figures 6-8 and 6-9) in 126 cycles
+after the faulting access (UM Table 9-19). 26 words are written; the three marked "reserved" (+14, +18, +22) are
+not. The special status word has IF / DF, RM (TAS), HB (a MOVEP byte from bits 15-8 of a word of the register), BY,
+RW and the function code; RR is 0. The data output buffer (+16) has the word or byte being written (a byte in the
+low half, or in the high half with HB), the data input buffer (+20) is 0, and the instruction input buffer (+24) is
+IRC. The stacked PC follows the 68000's rules ([accuracy](docs/accuracy.md)), but at most five words after the
+instruction, as the manual allows: a fault in the last prefetch of a 5-word instruction stacks its address + 10.
+The version number (bits 13-10 of +26) is 1. The internal information is this library's own and not that of a
+real 68010, whose frames cannot be moved between revisions either: in version 1, +28 is the address of the
+instruction and +32 its first word; the other words are 0. Not yet: RTE of a format $8 frame (it is a format error
+for now) and loop mode.
 
 ### Running: reset(), step() and run()
 

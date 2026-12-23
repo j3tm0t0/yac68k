@@ -32,6 +32,7 @@ template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::readWordRaw(uint32_t addr,
 }
 
 template <int MODEL> YAC68K_HOT void Core<MODEL>::writeWordRaw(uint32_t addr, uint16_t v, int fc) {
+    if (MODEL >= 1) cycleValue_ = v;
     cycles_ += 4;
     addr &= 0xffffff;
     if (uint8_t* p = fastWrite_[(fc >> 2) & 1][addr >> 16]) {
@@ -51,6 +52,7 @@ template <int MODEL> YAC68K_HOT uint8_t Core<MODEL>::readByteRaw(uint32_t addr, 
 }
 
 template <int MODEL> YAC68K_HOT void Core<MODEL>::writeByteRaw(uint32_t addr, uint8_t v, int fc) {
+    if (MODEL >= 1) cycleValue_ = v;
     cycles_ += 4;
     addr &= 0xffffff;
     if (uint8_t* p = fastWrite_[(fc >> 2) & 1][addr >> 16]) {
@@ -62,6 +64,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::writeByteRaw(uint32_t addr, ui
 
 // prog = true: a PC-relative operand read (with the program space FC)
 template <int MODEL> template <int S> YAC68K_HOT uint32_t Core<MODEL>::read(uint32_t addr, bool prog) {
+    if (MODEL >= 1) cycleKind_ = CYCLE_DATA | (S == 1 ? CYCLE_BYTE : 0);
     int fc = prog ? fcProg() : fcData();
     if (S == 1) return readByteRaw(addr, fc);
     if (addr & 1) addressError(addr, false, prog);
@@ -71,6 +74,10 @@ template <int MODEL> template <int S> YAC68K_HOT uint32_t Core<MODEL>::read(uint
 }
 
 template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::write(uint32_t addr, uint32_t v) {
+    if (MODEL >= 1) {
+        cycleKind_ = S == 1 ? CYCLE_BYTE : 0;
+        cycleValue_ = (uint16_t)(S == 4 ? v >> 16 : v); // for an address error
+    }
     if (S == 1) {
         writeByteRaw(addr, (uint8_t)v, fcData());
         return;
@@ -85,6 +92,10 @@ template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::write(uint32_
 }
 
 template <int MODEL> template <int S> void Core<MODEL>::writeLongLowFirst(uint32_t addr, uint32_t v) {
+    if (MODEL >= 1) {
+        cycleKind_ = 0;
+        cycleValue_ = (uint16_t)v;
+    }
     if (addr & 1) addressError(addr + 2, true, false); // reported at the address of the low word, written first
     writeWordRaw(addr + 2, (uint16_t)v, fcData());
     writeWordRaw(addr, (uint16_t)(v >> 16), fcData());
@@ -94,6 +105,7 @@ template <int MODEL> template <int S> void Core<MODEL>::writeLongLowFirst(uint32
 // That read has already checked that the address is even
 template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::writeBack(uint32_t addr, uint32_t v) {
     if (S == 4) {
+        if (MODEL >= 1) cycleKind_ = 0;
         writeWordRaw(addr + 2, (uint16_t)v, fcData());
         writeWordRaw(addr, (uint16_t)(v >> 16), fcData());
     } else {
@@ -102,6 +114,7 @@ template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::writeBack(uin
 }
 
 template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::fetch(uint32_t addr) {
+    if (MODEL >= 1) cycleKind_ = 0; // an instruction fetch
     if (addr & 1) addressError(addr, false, true);
     return readWordRaw(addr, fcProg());
 }
@@ -256,6 +269,7 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
     }
     inGroup0_ = true;
     uint16_t old = getSR();
+    if (MODEL >= 1) frame8(vector, addr, write, fc, old); // does not return
     uint16_t status = (uint16_t)((curOp_ & 0xffe0) | (write ? 0 : 0x10) | (faultNotInstr_ ? 0x08 : 0) | fc);
     // The stacked PC is pc_ + 2 by default (instruction start + 2 + extension words read). Where effective address
     // calculation and the like change it, the value is in faultPc_
@@ -273,6 +287,54 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
     this->write<2>(a_[7] + 4, addr & 0xffff);
     this->write<2>(a_[7] + 0, status);
     this->write<2>(a_[7] + 2, addr >> 16);
+    uint32_t v = read<4>(vectorAddress(vector));
+    jumpVector(v);
+    inGroup0_ = false;
+    YAC68K_LONGJMP(abort_, 1);
+}
+
+// The 68010's bus and address error frame, format $8 (UM 6.3.9.2 and Figures 6-8 and 6-9): 29 words, of which 26 are
+// written. The three "reserved" words (+14, +18, +22) are the ones not written (Figure 6-8; an inference). The order
+// of the writes is not documented: from the top of the frame down. The stacked PC follows the 68000's rules, which
+// the manual allows ("advanced by as many as five words"). The version number is in bits 13-10 of the word at +26;
+// the internal information (+28 to +56) is this library's own (README). 126 cycles after the faulting access: 26
+// writes, 4 reads and 6 internal (UM Table 9-19)
+template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool write, int fc, uint16_t old) {
+    const uint8_t kind = cycleKind_;
+    uint16_t ssw = (uint16_t)(fc | (write ? 0 : 0x0100) | (kind & CYCLE_BYTE ? 0x0200 : 0) |
+                              (kind & CYCLE_HB ? 0x0400 : 0) | (kind & CYCLE_RMW ? 0x0800 : 0));
+    if (!write) ssw |= (kind & CYCLE_DATA) ? 0x1000 : 0x2000; // DF: data read, IF: instruction fetch
+    // Data output buffer: a byte is in the low half, unless HB (MOVEP) puts it in the high half
+    const uint16_t out = write ? (kind & CYCLE_HB ? (uint16_t)(cycleValue_ << 8) : cycleValue_) : 0;
+    uint32_t pushPc = faultPcSet_ ? faultPc_ : pc_ + 2;
+    // The 68000's default, start + 2 per word fetched + 2, gives 6 words for a fault in the last prefetch of a 5-word
+    // instruction; the manual allows at most five (UM 6.3.9.2). A PC set by the instruction (a branch target) stays
+    if (!faultPcSet_ && pushPc - instrPc_ > 10) pushPc = instrPc_ + 10;
+    const uint32_t start = instrPc_;
+    const uint16_t op = curOp_;
+    faultPcSet_ = false;
+    faultNotInstr_ = false;
+    setSupervisor(true);
+    tflag_ = false;
+    idle(4); // with the 2 between the fetches of the handler: the 6 internal cycles of Table 9-19
+    a_[7] -= 58;
+    const uint32_t sp = a_[7];
+    // Internal information, version 1: +28 the address of the instruction (2 words), +32 its first word; the rest 0
+    for (uint32_t o = 56; o >= 34; o -= 2) this->write<2>(sp + o, 0);
+    this->write<2>(sp + 32, op);
+    this->write<2>(sp + 30, start & 0xffff);
+    this->write<2>(sp + 28, start >> 16);
+    this->write<2>(sp + 26, FRAME8_VERSION << 10);
+    this->write<2>(sp + 24, irc_);  // instruction input buffer
+    this->write<2>(sp + 20, 0);     // data input buffer
+    this->write<2>(sp + 16, out);   // data output buffer
+    this->write<2>(sp + 12, addr & 0xffff);
+    this->write<2>(sp + 10, (addr >> 16) & 0xff);
+    this->write<2>(sp + 8, ssw);
+    this->write<2>(sp + 6, formatWord(8, vector));
+    this->write<2>(sp + 4, pushPc & 0xffff);
+    this->write<2>(sp + 2, pushPc >> 16);
+    this->write<2>(sp, old);
     uint32_t v = read<4>(vectorAddress(vector));
     jumpVector(v);
     inGroup0_ = false;
@@ -373,6 +435,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     bool trace = tflag_;
     uint16_t op = ird_;
     curOp_ = op;
+    if (MODEL >= 1) instrPc_ = pc_;
     noTrace_ = false;
     faultPcSet_ = false;
     handlers_[index_[op]](this, op);

@@ -40,7 +40,9 @@ cd build && ctest
   must not be used, in each addressing mode with the cycles and bus cycles of UM Table 9-16 and the order of the
   words of a long word, `MOVES An,(An)+ / -(An)`, and its faults (user mode, odd addresses, CPU space cycles
   refused at the first or second word); BKPT with each number and each end of its CPU space cycle (answered,
-  refused, the default of `Bus`, `Cpu::busError()`); CLR to an odd address (an address error on the write). Only the documented results: the order of the frame accesses
+  refused, the default of `Bus`, `Cpu::busError()`); CLR to an odd address (an address error on the write); the format $8 frame of a bus error on writes, reads,
+  fetches, MOVEP bytes (HB) and TAS (RM), with its buffers, version, internal words and the five-word limit of the
+  stacked PC, and the 126 cycles of the bus and address errors. Only the documented results: the order of the frame accesses
   is not given by the manuals.
 - `m68010_exception_test`, `m68010_fault_test`, `m68010_loop_test`, `m68010_timing_test`,
   `m68010_timing_tables_test` (with `YAC68K_WITH_68010`, in `tests/m68010/`): tests of the 68010 written from the

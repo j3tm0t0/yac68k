@@ -392,10 +392,15 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     }
     uint32_t addr = ea<1>(mode, reg);
     if (MODEL >= 1) idle(noFetchIdle(mode)); // 68010: 14(2/1) and the "no fetch" address calculation (Table 9-9)
+    if (MODEL >= 1) cycleKind_ = CYCLE_DATA | CYCLE_RMW | CYCLE_BYTE;
     cycles_ += 4;
     uint8_t v = bus_->tasRead(addr & 0xffffff, fcData());
     logic<1>(v);
     idle(2);
+    if (MODEL >= 1) {
+        cycleKind_ = CYCLE_RMW | CYCLE_BYTE;
+        cycleValue_ = (uint16_t)(v | 0x80);
+    }
     cycles_ += 4;
     bus_->tasWrite(addr & 0xffffff, v | 0x80, fcData());
     prefetch();
@@ -590,6 +595,7 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
 // One bus cycle of MOVES in the address space fc (SFC or DFC). Never through the fast pages, which belong to the
 // ordinary data and program spaces. CPU space (fc 7) goes to Bus::cpuSpaceRead / cpuSpaceWrite
 template <int MODEL> uint16_t Core<MODEL>::movesRead(uint32_t addr, int size, int fc) {
+    cycleKind_ = CYCLE_DATA | (size == 1 ? CYCLE_BYTE : 0);
     cycles_ += 4;
     addr &= 0xffffff;
     if (fc == 7) {
@@ -601,6 +607,8 @@ template <int MODEL> uint16_t Core<MODEL>::movesRead(uint32_t addr, int size, in
 }
 
 template <int MODEL> void Core<MODEL>::movesWrite(uint32_t addr, int size, uint16_t v, int fc) {
+    cycleKind_ = size == 1 ? CYCLE_BYTE : 0;
+    cycleValue_ = v;
     cycles_ += 4;
     addr &= 0xffffff;
     if (fc == 7) {
@@ -631,8 +639,12 @@ template <int MODEL> template <int S> void Core<MODEL>::opMoves(uint16_t op) {
     uint32_t addr = ea<S>(mode, reg);
     idle(kIdle[mode == 7 ? 5 + reg : mode - 2]);
     if (S != 1 && (addr & 1)) {
+        const bool lowFirst = S == 4 && toMem && mode == 4;
+        const uint32_t v = (ext & 0x8000) ? a_[r] : d_[r];
+        cycleKind_ = toMem ? 0 : CYCLE_DATA;
+        cycleValue_ = (uint16_t)(S == 4 && !lowFirst ? v >> 16 : v); // the word that would be written first
         cycles_ += 4;
-        group0(3, (S == 4 && toMem && mode == 4) ? addr + 2 : addr, toMem, fc);
+        group0(3, lowFirst ? addr + 2 : addr, toMem, fc);
     }
     if (toMem) {
         const uint32_t v = (ext & 0x8000) ? a_[r] : d_[r];
@@ -713,13 +725,20 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovemToReg(uint16_t op
 template <int MODEL> template <int S> void Core<MODEL>::opMovep(uint16_t op) {
     int dx = REG9, ay = REG;
     uint32_t addr = a_[ay] + sext16(readExt());
+    // 68010: the bytes from bits 15-8 of a word of the register (i even) are marked HB in a bus error frame
     if (!(op & 0x80)) { // memory to register
         uint32_t v = 0;
-        for (int i = 0; i < S; i++) v = (v << 8) | read<1>(addr + 2 * i);
+        for (int i = 0; i < S; i++) {
+            if (MODEL >= 1) cycleKind_ = CYCLE_DATA | CYCLE_BYTE | (i & 1 ? 0 : CYCLE_HB);
+            v = (v << 8) | readByteRaw(addr + 2 * i, fcData());
+        }
         setD<S>(dx, v);
     } else {
         uint32_t v = d_[dx];
-        for (int i = 0; i < S; i++) write<1>(addr + 2 * i, v >> (8 * (S - 1 - i)));
+        for (int i = 0; i < S; i++) {
+            if (MODEL >= 1) cycleKind_ = CYCLE_BYTE | (i & 1 ? 0 : CYCLE_HB);
+            writeByteRaw(addr + 2 * i, (uint8_t)(v >> (8 * (S - 1 - i))), fcData());
+        }
     }
     prefetch();
 }

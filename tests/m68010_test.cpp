@@ -28,6 +28,7 @@ int failures = 0;
 
 const uint32_t CODE = 0x1000;
 const uint32_t SSP = 0x8000;
+const uint32_t F8 = SSP - 58; // a format $8 frame (bus and address error) on the empty stack
 
 // 64 KB mirrored through the 24-bit space; NOP everywhere. CPU space (function code 7) is another 64 KB
 class Mem : public m68k::Bus {
@@ -404,14 +405,14 @@ void testBusError() {
     CHECK_EQ(cpu.setModel(m68k::Model::M68010), true);
     setControl(cpu, vbr);
     cpu.setRegisters(startRegs(mem, 0x2700));
-    // Until the format $8 frame (M9.6), a bus error pushes the 68000's 7-word frame on the 68010 too
-    CHECK_EQ(cpu.step() > 0, true);
+    // The format $8 frame, 29 words. The extension word fetched, the failed read, and 126 cycles (UM Table 9-19)
+    CHECK_EQ(cpu.step(), 4 + 4 + 126);
     CHECK_EQ(regs(cpu).pc, Mem::handler(2));
-    CHECK_EQ(regs(cpu).ssp, SSP - 14);
+    CHECK_EQ(regs(cpu).ssp, F8);
     cpu.setRegisters(startRegs(mem, 0x2700));
     CHECK_EQ(cpu.run(1) > 0, true);
     CHECK_EQ(regs(cpu).pc, Mem::handler(2));
-    CHECK_EQ(regs(cpu).ssp, SSP - 14);
+    CHECK_EQ(regs(cpu).ssp, F8);
 }
 
 // run() on the 68010 when the cycle counter is about to wrap (the loop that compares the elapsed cycles)
@@ -852,9 +853,9 @@ void testMovesFaults() {
         mem.clearLog();
         cpu.step();
         CHECK_EQ(regs(cpu).pc, Mem::handler(3));
-        CHECK_EQ(regs(cpu).ssp, SSP - 14);
-        CHECK_EQ(mem.r16(SSP - 14) & 0x17, (o.store ? 0x00 : 0x10) | (o.store ? 4 : 3)); // R/W and the function code
-        CHECK_EQ(mem.r32(SSP - 12), o.fault);
+        CHECK_EQ(regs(cpu).ssp, F8);
+        CHECK_EQ(mem.r16(F8 + 8) & 0x1107, (o.store ? 0x0000 : 0x1100) | (o.store ? 4 : 3)); // DF, RW and the FC
+        CHECK_EQ(mem.r32(F8 + 10), o.fault);
         CHECK_EQ(regs(cpu).d[1], r.d[1]);
         for (int i = 0; i < mem.count && i < 64; i++) CHECK_EQ(mem.log[i].fc == 3 || mem.log[i].fc == 4, false);
     }
@@ -874,9 +875,9 @@ void testMovesFaults() {
             mem.cpuSpaceFailAt = -1;
             const int at = failAt < 0 ? 0 : failAt;
             CHECK_EQ(regs(cpu).pc, Mem::handler(2));
-            CHECK_EQ(regs(cpu).ssp, SSP - 14);
-            CHECK_EQ(mem.r16(SSP - 14) & 0x17, (store ? 0x00 : 0x10) | 7);
-            CHECK_EQ(mem.r32(SSP - 12), DATA + 2 * (uint32_t)at);
+            CHECK_EQ(regs(cpu).ssp, F8);
+            CHECK_EQ(mem.r16(F8 + 8) & 0x1107, (store ? 0x0000 : 0x1100) | 7);
+            CHECK_EQ(mem.r32(F8 + 10), DATA + 2 * (uint32_t)at);
             CHECK_EQ(mem.cpuSpaceCalls, failAt < 0 ? 0 : failAt + 1); // no cycle after the one that failed
             CHECK_EQ(regs(cpu).d[1], r.d[1]);
         }
@@ -954,8 +955,9 @@ void testMovesCallbacks() {
     cpu.step();
     mem.berrOnWrite = false;
     CHECK_EQ(regs(cpu).pc, Mem::handler(2));
-    CHECK_EQ(mem.r16(SSP - 14) & 0x17, 7u); // a write, function code 7
-    CHECK_EQ(mem.r32(SSP - 12), DATA);
+    CHECK_EQ(mem.r16(F8 + 8) & 0x1107, 7u); // a write, function code 7
+    CHECK_EQ(mem.r32(F8 + 10), DATA);
+    CHECK_EQ(mem.r16(F8 + 16), (uint16_t)r.d[1]); // data output buffer
 }
 
 // ---------------------------------------------------------------- M9.4: BKPT
@@ -1025,8 +1027,8 @@ void testClrOdd() {
         mem.clearLog();
         cpu.step();
         CHECK_EQ(regs(cpu).pc, Mem::handler(3));
-        CHECK_EQ(mem.r16(SSP - 14) & 0x10, 0u); // a write
-        CHECK_EQ(mem.r32(SSP - 12), op == 0x4290 ? DATA + 3 : DATA + 1);
+        CHECK_EQ(mem.r16(F8 + 8) & 0x0100, 0u); // a write
+        CHECK_EQ(mem.r32(F8 + 10), op == 0x4290 ? DATA + 3 : DATA + 1);
         for (int i = 0; i < mem.count && i < 64; i++) CHECK_EQ((mem.log[i].addr & ~3u) == DATA, false);
     }
 }
@@ -1044,6 +1046,121 @@ void testM68000Unchanged() {
 }
 
 } // namespace
+
+// ---------------------------------------------------------------- M9.6: format $8 frame
+
+// A bus error at access number failAt after clearLog()
+class FailMem : public Mem {
+public:
+    m68k::Cpu* cpu = nullptr;
+    int failAt = -1;
+    void check(uint32_t a, bool write, int fc) {
+        if (count != failAt) return;
+        failAt = -1; // once: the faulted access is not logged, so the count stays
+        cpu->busError(a, write, fc);
+    }
+    uint8_t read8(uint32_t a, int fc) override {
+        check(a, false, fc);
+        return Mem::read8(a, fc);
+    }
+    uint16_t read16(uint32_t a, int fc) override {
+        check(a, false, fc);
+        return Mem::read16(a, fc);
+    }
+    void write8(uint32_t a, uint8_t v, int fc) override {
+        check(a, true, fc);
+        Mem::write8(a, v, fc);
+    }
+    void write16(uint32_t a, uint16_t v, int fc) override {
+        check(a, true, fc);
+        Mem::write16(a, v, fc);
+    }
+};
+
+// Runs one instruction with A0 = DATA, D0 = 0x12345678 and a bus error at access failAt; checks the frame's fixed
+// part and returns its special status word. The stacked PC (checked unless pc is 0) follows the 68000's rules
+uint16_t frame8(m68k::Cpu& cpu, FailMem& mem, std::initializer_list<uint16_t> code, int failAt, uint32_t fault,
+                uint32_t pc, uint32_t pushed = 0) {
+    start010(cpu, mem, 0x2700, code);
+    m68k::Registers r = regs(cpu);
+    r.a[0] = DATA;
+    r.d[0] = 0x12345678;
+    cpu.setRegisters(r);
+    for (uint32_t a = F8 - 8; a < SSP; a += 2) mem.w16(a, 0xa5a5);
+    mem.w16(DATA, 0x0102);
+    mem.clearLog();
+    mem.failAt = failAt;
+    cpu.step();
+    mem.failAt = -1;
+    CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+    const uint32_t f = F8 - pushed; // below what the instruction pushed
+    CHECK_EQ(regs(cpu).ssp, f);
+    CHECK_EQ(mem.r16(f), 0x2700);
+    if (pc) CHECK_EQ(mem.r32(f + 2), pc);
+    CHECK_EQ(mem.r16(f + 6), 0x8008);
+    CHECK_EQ(mem.r32(f + 10), fault);
+    CHECK_EQ(mem.r16(f + 14), 0xa5a5); // the three reserved words are not written
+    CHECK_EQ(mem.r16(f + 18), 0xa5a5);
+    CHECK_EQ(mem.r16(f + 22), 0xa5a5);
+    CHECK_EQ(mem.r16(f + 26), 1 << 10);           // version 1
+    CHECK_EQ(mem.r32(f + 28), CODE);              // internal information: the instruction
+    CHECK_EQ(mem.r16(f + 32), *code.begin());
+    for (uint32_t o = 34; o < 58; o += 2) CHECK_EQ(mem.r16(f + o), 0u);
+    return mem.r16(f + 8);
+}
+
+void testFrame8() {
+    static FailMem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.cpu = &cpu;
+    CHECK_EQ(cpu.setModel(m68k::Model::M68010), true);
+    const uint16_t DF = 0x1000, IF = 0x2000, RM = 0x0800, HB = 0x0400, BY = 0x0200, RW = 0x0100;
+    // MOVE.L D0,(A0): each word written; the data output buffer has the word
+    CHECK_EQ(frame8(cpu, mem, {0x2080}, 0, DATA, 0), 5u);
+    CHECK_EQ(mem.r16(F8 + 16), 0x1234);
+    CHECK_EQ(mem.r16(F8 + 24), 0x4e71); // instruction input buffer: IRC, the next instruction
+    CHECK_EQ(frame8(cpu, mem, {0x2080}, 1, DATA + 2, 0), 5u);
+    CHECK_EQ(mem.r16(F8 + 16), 0x5678);
+    // MOVE.W (A0),D1: a data read
+    CHECK_EQ(frame8(cpu, mem, {0x3210}, 0, DATA, 0), (unsigned)(DF | RW | 5));
+    // NOP: the prefetch, an instruction fetch
+    CHECK_EQ(frame8(cpu, mem, {0x4e71}, 0, CODE + 4, CODE + 4), (unsigned)(IF | RW | 6));
+    // MOVEP.L D0,0(A0) and MOVEP.L 0(A0),D1: HB for bits 15-8 of a word of the register, the byte in that half
+    CHECK_EQ(frame8(cpu, mem, {0x01c8, 0}, 1, DATA, 0), (unsigned)(HB | BY | 5));
+    CHECK_EQ(mem.r16(F8 + 16), 0x1200);
+    CHECK_EQ(frame8(cpu, mem, {0x01c8, 0}, 2, DATA + 2, 0), (unsigned)(BY | 5));
+    CHECK_EQ(mem.r16(F8 + 16), 0x0034);
+    CHECK_EQ(frame8(cpu, mem, {0x0348, 0}, 1, DATA, 0), (unsigned)(DF | HB | BY | RW | 5));
+    CHECK_EQ(frame8(cpu, mem, {0x0348, 0}, 4, DATA + 6, 0), (unsigned)(DF | BY | RW | 5));
+    // TAS (A0): either cycle is read-modify-write; the byte written in the output buffer
+    CHECK_EQ(frame8(cpu, mem, {0x4ad0}, 0, DATA, 0), (unsigned)(DF | RM | BY | RW | 5));
+    CHECK_EQ(frame8(cpu, mem, {0x4ad0}, 1, DATA, 0), (unsigned)(RM | BY | 5));
+    CHECK_EQ(mem.r16(F8 + 16), 0x0081);
+    // BSR.S *+12: a fault at the branch target stacks the target, 6 words on (not limited to five words)
+    CHECK_EQ(frame8(cpu, mem, {0x610a}, 2, CODE + 12, CODE + 12, 4), (unsigned)(IF | RW | 6));
+    // MOVE.W (xxx).L,(xxx).L, fault in its last prefetch: at most five words on (UM 6.3.9.2)
+    CHECK_EQ(frame8(cpu, mem, {0x33f9, 0, DATA, 0, DATA + 2}, 6, CODE + 12, CODE + 10), (unsigned)(IF | RW | 6));
+    // Address error: 4 cycles for the access and 126 (UM Table 9-19)
+    start010(cpu, mem, 0x2700, {0x3010}); // MOVE.W (A0),D0
+    m68k::Registers r = regs(cpu);
+    r.a[0] = DATA + 1;
+    cpu.setRegisters(r);
+    CHECK_EQ(cpu.step(), 4 + 126);
+    CHECK_EQ(regs(cpu).ssp, F8);
+    CHECK_EQ(mem.r16(F8 + 6), 0x800c);
+    CHECK_EQ(mem.r16(F8 + 8), (unsigned)(DF | RW | 5));
+    // MOVES.L D0,-(A0) to an odd address: the low word, written first, in the output buffer
+    start010(cpu, mem, 0x2700, {0x0ea0, 0x0800});
+    r = regs(cpu);
+    r.a[0] = DATA + 5;
+    r.d[0] = 0x12345678;
+    cpu.setRegisters(r);
+    setControl(cpu, 0, 1, 1);
+    cpu.step();
+    CHECK_EQ(mem.r16(F8 + 8), 1u);
+    CHECK_EQ(mem.r16(F8 + 16), 0x5678);
+    CHECK_EQ(mem.r32(F8 + 10), DATA + 3);
+}
 
 int main() {
     testSetModelKeepsState();
@@ -1067,6 +1184,7 @@ int main() {
     testMovesCallbacks();
     testBkpt();
     testClrOdd();
+    testFrame8();
     printf(failures ? "FAILED (%d failures)\n" : "PASSED (%d failures)\n", failures);
     return failures ? 1 : 0;
 }

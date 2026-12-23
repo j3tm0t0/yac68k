@@ -7,8 +7,12 @@ namespace m68010 {
 
 // "clocks": the comparisons of clocks in the other groups. "x_test": all of that test. "x_test/testY": one group
 const char* const kPending[] = {
-    "exception_test/testMovesCpuSpaceFault", // also needs the format $8 frame
-    "fault_test",
+    "fault_test/testContinuation", // RTE of a format $8 frame (M9.7)
+    "fault_test/testChangedFrame",
+    "fault_test/testAddressError",
+    "fault_test/testRteClocks",
+    "fault_test/testVersion",
+    "fault_test/testFrameNotReadable",
     "loop_test",
     nullptr, // no array of size 0 when the list is empty
 };

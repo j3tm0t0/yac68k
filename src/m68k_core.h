@@ -88,6 +88,8 @@ public:
     void exception(int vector, uint32_t pushPc, int idleBefore);
     [[noreturn]] void addressError(uint32_t addr, bool write, bool prog);
     [[noreturn]] void group0(int vector, uint32_t addr, bool write, int fc);
+    [[noreturn]] void frame8(int vector, uint32_t addr, bool write, int fc, uint16_t sr);
+    static constexpr uint16_t FRAME8_VERSION = 1; // bits 13-10 of the word at +26 of a format $8 frame
     void interrupt(int level);
     void privilegeViolation();
     void illegal(uint16_t op);
