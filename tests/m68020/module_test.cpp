@@ -154,12 +154,15 @@ uint32_t randomPc() { // even, and not where the program is
 void checkCalls(const char* name, bool call, bool levels, uint32_t descriptor, int fc, uint32_t level) {
     Bus& b = t.bus();
     const uint32_t descriptorRegister = DESCRIPTOR + 4 * (uint32_t)fc;
+    // Read before the hardware is asked. CALLM: the byte at the stack pointer, after the current access level. RTM: the
+    // access level, the CCR, the PC, the saved data area pointer and the saved stack pointer in the frame
+    const uint32_t before = call ? 1 : 0xfff00a;
     int cal = -1, status = -1, access = -1, address = -1, others = 0, early = 0;
     for (int i = 0; i < b.callCount; i++) {
         const Bus::Call& c = b.calls[i];
         if (c.size < 1 || c.size > 4) continue; // Tester has counted a failure
         const uint32_t top = c.value >> (8 * (c.size - 1)) & 0xff;
-        if (c.write && !c.watched) early++;
+        if (c.write && (c.watched & before) != before) early++;
         if (c.addr == STATUS && !c.write && status < 0) status = i;
         else if (call && c.addr == CAL && !c.write && cal < 0) cal = i;
         else if (c.addr == (call ? IAL : DAL) && c.write && top == level && access < 0) access = i;
@@ -180,7 +183,6 @@ void checkCalls(const char* name, bool call, bool levels, uint32_t descriptor, i
     } else {
         t.expect(status < 0, name, "no access status before a call that fails");
     }
-    // CALLM: the read at the stack pointer, after the current access level. RTM: the saved stack pointer
     t.expect(early == 0, name, "the stack is read before the hardware is asked");
     if (call) t.expect(cal == 0, name, "the current access level comes first");
 }
@@ -252,7 +254,7 @@ bool runRtm(uint32_t seed, int reg, uint32_t first, uint32_t arguments, const Ha
     t.m.m.write(frame + 12, 4, randomPc());
     t.m.m.write(frame + 16, 4, rnd.value());
     t.m.m.write(frame + 20, 4, rnd.next());
-    t.bus().watch = frame + 20;
+    t.bus().watch = frame;
     t.bus().watchFc = t.m.fc(1);
     t.bus().watchFrom = 0;
     setHardware(hardware, 0);
@@ -396,6 +398,7 @@ void testModels() {
         cpu.getRegisters(r);
         if (model == m68k::Model::M68000) {
             t.expect(r.pc == handler(4), "CALLM", "illegal on the MC68000");
+            bus.m.write(CODE, 4, 0x06c34e71);
             r.pc = CODE;
             r.prefetch[0] = 0x06c3;
             r.prefetch[1] = 0x4e71;

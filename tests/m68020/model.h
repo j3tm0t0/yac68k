@@ -146,7 +146,7 @@ public:
         int size;
         bool write;
         uint32_t value;
-        bool watched; // the byte at `watch` was read before this call, and after `watchFrom` calls
+        uint32_t watched; // bit i: the byte at watch + i was read before this call, and after `watchFrom` calls
     };
     Call calls[8] = {};
     int callCount = 0;
@@ -159,7 +159,8 @@ public:
     uint32_t failAt = 0;
     uint32_t watch = 0;
     int watchFc = 0, watchFrom = 0;
-    bool watched = false, wrongSize = false; // a size that is not 1, 2 or 4 in CPU space
+    uint32_t watched = 0;
+    bool wrongSize = false; // a size that is not 1, 2 or 4 in CPU space
 
     uint8_t read8(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
     uint16_t read16(uint32_t a, int fc) override { return (uint16_t)in(a, 2, fc); }
@@ -192,7 +193,8 @@ private:
         for (int i = 0; i < size && count < 1024; i++) {
             const Touch t = {a + (uint32_t)i, write, fc, false};
             log[count++] = t;
-            if (!write && t.addr == watch && fc == watchFc && callCount >= watchFrom) watched = true;
+            if (!write && t.addr - watch < 32 && fc == watchFc && callCount >= watchFrom)
+                watched |= 1u << (t.addr - watch);
         }
         if (fc != portFc) wrongPort = true; // the port was asked for with another function code
     }
@@ -578,7 +580,8 @@ private:
         bus_.count = 0;
         bus_.wrongPort = false;
         bus_.callCount = 0;
-        bus_.watched = bus_.wrongSize = false;
+        bus_.watched = 0;
+        bus_.wrongSize = false;
     }
     void check(const char* name, const char* what, unsigned long got, unsigned long want) {
         if (got == want) return;
