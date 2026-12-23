@@ -357,15 +357,24 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
     const uint32_t st = istate_;
     if (((st >> 16) & 0xff) == 1) {
         const bool inMovem = (st & IS_MOVEM) != 0;
-        const int n = (int)(st & 0xff), reads = (int)((st >> 8) & 0xff);
+        // The operands completed: those of this run, and those a replay (RTE of $B) had not given yet, in order
+        const int n = (int)(st & 0xff) + replayLeft_, reads = (int)((st >> 8) & 0xff);
+        uint16_t log[REPLAY_LOG];
         int logN = 0;
         for (int c = 0; c < reads; c++) {
             if (inMovem && c >= movemFirst_ && c < movemReg_) continue;
             if (2 * logN == REPLAY_LOG) return;
-            replayLog_[2 * logN] = readLog_[(2 * c) & 63];
-            replayLog_[2 * logN + 1] = readLog_[(2 * c + 1) & 63];
+            log[2 * logN] = readLog_[(2 * c) & 63];
+            log[2 * logN + 1] = readLog_[(2 * c + 1) & 63];
             logN++;
         }
+        for (int p = replayLeft_ ? replayPos_ : replayN_; p < replayN_; p++) {
+            if (2 * logN == REPLAY_LOG) return;
+            log[2 * logN] = replayLog_[2 * p];
+            log[2 * logN + 1] = replayLog_[2 * p + 1];
+            logN++;
+        }
+        for (int i = 0; i < 2 * logN; i++) replayLog_[i] = log[i];
         if (!inMovem) { // the registers, the SR and the three stack pointers as at the start
             const uint16_t sr = startSR();
             const bool s = (sr & 0x2000) != 0, m = (sr & 0x1000) != 0;
@@ -465,6 +474,8 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     const uint16_t lock = opLock_;
     clearFaults020();
     updateAttention();
+    // Operands of a replay (RTE of $B) not given yet: completed, after those of this run
+    const int leftOps = locked ? 0 : replayLeft_, leftFrom = replayPos_, leftTo = replayN_;
     replayLeft_ = 0;
     const uint8_t pending = data ? FAULT_NONE : faultMode_; // a faulted operand of an earlier frame, not reached yet
     faultMode_ = FAULT_NONE;
@@ -484,6 +495,14 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
             break;
         }
         log[logN++] = (uint32_t)readLog_[(2 * c) & 63] << 16 | readLog_[(2 * c + 1) & 63];
+    }
+    n += leftOps;
+    for (int p = leftOps ? leftFrom : leftTo; p < leftTo && fits; p++) {
+        if (logN == (inMovem ? FRAME_B_LOG - 1 : FRAME_B_LOG)) {
+            fits = false;
+            break;
+        }
+        log[logN++] = (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1];
     }
     // An instruction that may run again from its start (RTE: IS_RESTART) does so when its log does not fit
     const bool again = restart && !fits;

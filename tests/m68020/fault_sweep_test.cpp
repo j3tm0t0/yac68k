@@ -428,6 +428,81 @@ int main() {
             }
         }
     }
+    // A second $B before the replay reaches the completed operands: they stay completed (the count at $28 and their
+    // log), so that RTE does not write D0 at the faulted address (DF set) or the handler's operand again (DF clear)
+    {
+        Test t = {"MOVEM.L D0-D1,($0100,A0)", {0x48e8, 0x0003, 0x0100}, 0, 0};
+        for (int df = 0; df < 2; df++) {
+            setup(t, 0x2700, 32);
+            Registers q; cpu.getRegisters(q);
+            const uint32_t d0 = q.d[0], d1 = q.d[1];
+            b.failAt = 2; b.dataCalls = 0;
+            cpu.step(); // D0 written, the D1 write fails
+            cpu.getRegisters(q);
+            uint32_t sp = q.ssp;
+            cases++;
+            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || b.r32(sp + 0x10) != 0x20104) {
+                printf("  MOVEM second $B: no first $B, pc %x fault %x\n", q.pc, b.r32(sp + 0x10)); fails++; continue;
+            }
+            const uint16_t n1 = b.r16(sp + 0x28);
+            if (!df) {
+                b.w32(0x20104, d1);
+                b.w16(sp + 0xa, b.r16(sp + 0xa) & ~0x100);
+            }
+            b.log.clear();
+            b.failProg = 0x1004; // the displacement
+            cpu.step(); // RTE: $B again
+            cpu.getRegisters(q);
+            sp = q.ssp;
+            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || b.r16(sp + 0x28) != n1) {
+                printf("  MOVEM second $B (DF %d): pc %x format %04x count %x/%x\n", df, q.pc, b.r16(sp + 6), b.r16(sp + 0x28), n1); fails++; continue;
+            }
+            cpu.step(); // RTE
+            cpu.getRegisters(q);
+            std::vector<B::Call> w;
+            for (auto& c : b.log) if (c.w && c.a >= 0x20100 && c.a < 0x20108) w.push_back(c);
+            bool ok = q.pc == 0x1006 && q.ssp == 0x8000 && b.r32(0x20100) == d0 && b.r32(0x20104) == d1;
+            if (df) ok = ok && w.size() == 1 && w[0].a == 0x20104 && b.r32(0x20104) == d1;
+            else ok = ok && w.empty();
+            if (!ok) {
+                printf("  MOVEM second $B (DF %d): pc %x ssp %x writes %d", df, q.pc, q.ssp, (int)w.size());
+                for (auto& c : w) printf(" %x", c.a);
+                printf("\n"); fails++;
+            }
+        }
+    }
+    // The same for a completed read not replayed yet (ADD.L D0,(xxx).L: the read, then the write fails): its value
+    // stays in the log, and it is not read again
+    {
+        Test t = {"ADD.L D0,(xxx).L", {0xd1b9, 0x0002, 0x0100}, 0, 0};
+        for (int df = 0; df < 2; df++) {
+            setup(t, 0x2700, 32);
+            b.failAt = 2; b.dataCalls = 0;
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            uint32_t sp = q.ssp;
+            cases++;
+            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008) { printf("  ADD second $B: no first $B, pc %x\n", q.pc); fails++; continue; }
+            const uint32_t sum = q.d[0] + b.r32(0x20100);
+            if (!df) {
+                b.w32(0x20100, sum);
+                b.w16(sp + 0xa, b.r16(sp + 0xa) & ~0x100);
+            }
+            b.log.clear();
+            b.failProg = 0x1004; // the low address word
+            cpu.step(); // RTE: $B again
+            cpu.getRegisters(q);
+            sp = q.ssp;
+            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008) { printf("  ADD second $B (DF %d): pc %x\n", df, q.pc); fails++; continue; }
+            cpu.step();
+            cpu.getRegisters(q);
+            int reads = 0, writes = 0;
+            for (auto& c : b.log) if (c.a >= 0x20100 && c.a < 0x20104 && (c.fc == 1 || c.fc == 5)) (c.w ? writes : reads)++;
+            if (q.pc != 0x1006 || b.r32(0x20100) != sum || reads != 0 || writes != (df ? 1 : 0)) {
+                printf("  ADD second $B (DF %d): pc %x memory %x/%x reads %d writes %d\n", df, q.pc, b.r32(0x20100), sum, reads, writes); fails++;
+            }
+        }
+    }
     // An extension word that the instruction takes from IRC without readExt(), whose fetch failed: $B before it is used
     {
         struct Ext { const char* name; std::vector<uint16_t> code; uint32_t bad, instr; };
