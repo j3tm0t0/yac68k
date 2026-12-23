@@ -67,7 +67,7 @@ jobs:
                 echo "$f: ignoring the result gives no warning with -std=$std"
                 exit 1
               fi
-              grep -Eq 'unused-result|nodiscard|warn_unused_result' build/nodiscard.log
+              grep -Eq 'unused-result|warn_unused_result' build/nodiscard.log
             done
           done
           cmake -S . -B build-setjmp -DCMAKE_BUILD_TYPE=Release -DYAC68K_SETJMP_HEADER='"yac68k_test_setjmp.h"' \

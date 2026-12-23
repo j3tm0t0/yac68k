@@ -39,8 +39,9 @@ bool Cpu::setModel(Model model) {
 }
 
 bool Cpu::loadState(const CpuState& s) {
-    // The model is checked here, where setModel() checks it; the core checks the rest and changes the model with it
-    if (!modelAvailable(s.model)) return false;
+    // The model is checked here, where setModel() checks it (after the version: another version may not have it);
+    // the core checks the rest and changes the model with it
+    if (s.version != CpuState::VERSION || !modelAvailable(s.model)) return false;
     return core68000(storage_)->loadState(s);
 }
 

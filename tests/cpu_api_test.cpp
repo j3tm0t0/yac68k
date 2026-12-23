@@ -471,7 +471,13 @@ void testModels() {
     CHECK_EQ(m68k::Cpu::modelAvailable(m68k::Model::M68010), false); // not implemented yet
     CHECK_EQ(m68k::Cpu::modelAvailable(static_cast<m68k::Model>(200)), false);
     CHECK_EQ(cpu.model() == m68k::Model::M68000, true);
+    start(cpu, mem, 0x2700);
+    cpu.step();
+    m68k::CpuState before, after;
+    cpu.saveState(before);
     CHECK_EQ(cpu.setModel(m68k::Model::M68010), false);
+    cpu.saveState(after);
+    CHECK_EQ(sameState(after, before), true); // nothing changed
     CHECK_EQ(cpu.model() == m68k::Model::M68000, true);
     CHECK_EQ(cpu.setModel(m68k::Model::M68000), true);
     CHECK_EQ(cpu.model() == m68k::Model::M68000, true);

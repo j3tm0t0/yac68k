@@ -97,6 +97,7 @@ enum class Model : uint8_t {
 //   STOP opcode (0x4E72) and its immediate, the two words at pc - 4. If stopped, load ird and irc from the words at
 //   pc - 4 and pc - 2; otherwise nothing changes.
 // - Version 2 to 3: version 3 adds model. Set model to Model::M68000 (the only model before version 3).
+// Then set version to VERSION.
 struct CpuState {
     static constexpr uint32_t VERSION = 3;
     uint32_t version; // saveState() writes VERSION; loadState() rejects other values
@@ -237,7 +238,7 @@ public:
 #ifndef YAC68K_NODISCARD
 #if __cplusplus >= 201703L || (defined(_MSVC_LANG) && _MSVC_LANG >= 201703L)
 #define YAC68K_NODISCARD [[nodiscard]]
-#elif defined(__GNUC__)
+#elif defined(__GNUC__) || defined(__clang__)
 #define YAC68K_NODISCARD __attribute__((warn_unused_result))
 #else
 #define YAC68K_NODISCARD
