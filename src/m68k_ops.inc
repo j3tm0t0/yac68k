@@ -340,12 +340,17 @@ template <int MODEL> void Core<MODEL>::opMoveq(uint16_t op) {
 
 template <int MODEL> template <int S, int OP> void Core<MODEL>::opUnary(uint16_t op) {
     int mode = MODE, reg = REG;
-    uint32_t d, addr = 0;
-    if (mode == 0)
+    uint32_t d = 0, addr = 0;
+    if (mode == 0) {
         d = d_[reg];
-    else {
+    } else {
         addr = ea<S>(mode, reg);
-        d = read<S>(addr);
+        if (OP == UN_CLR && MODEL >= 1) { // 68010: CLR does not read (Table 9-10); 2 more for (d8,An,Xn)
+            if (mode == 6) idle(2);
+            if (S != 1 && (addr & 1)) addressError(S == 4 ? addr + 2 : addr, true, false); // the first word written
+        } else {
+            d = read<S>(addr);
+        }
     }
     uint32_t r = 0;
     switch (OP) {
@@ -383,6 +388,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
         return;
     }
     uint32_t addr = ea<1>(mode, reg);
+    if (MODEL >= 1) idle(noFetchIdle(mode)); // 68010: 14(2/1) and the "no fetch" address calculation (Table 9-9)
     cycles_ += 4;
     uint8_t v = bus_->tasRead(addr & 0xffffff, fcData());
     logic<1>(v);
@@ -398,12 +404,15 @@ template <int MODEL> void Core<MODEL>::opScc(uint16_t op) {
     uint32_t v = t ? 0xff : 0;
     if (mode == 0) {
         prefetch();
-        if (t) idle(2);
+        if (t && MODEL == 0) idle(2); // 68010: 4 cycles also when true (Table 9-9)
         setD<1>(reg, v);
         return;
     }
     uint32_t addr = ea<1>(mode, reg);
-    read<1>(addr);
+    if (MODEL >= 1) // 68010: no read, 8(1/1) and the "no fetch" address calculation (Table 9-9)
+        idle(noFetchIdle(mode));
+    else
+        read<1>(addr);
     prefetch();
     write<1>(addr, v);
 }
@@ -491,12 +500,11 @@ template <int MODEL> void Core<MODEL>::moveFromStatus(uint16_t op, uint16_t v) {
         setD<2>(reg, v);
         return;
     }
-    // Internal cycles beyond the bus cycles of the address calculation, by mode: (An) 2, (An)+ 4, -(An) 2 + 2,
-    // (d16,An) 0, (d8,An,Xn) 2 + 2, (xxx).W and (xxx).L 0. Table 9-1 prints 4(0/0) for (d16,An); the extension word
-    // makes it 4(1/0), as in the long column
-    static const int8_t kIdle[8] = {0, 0, 2, 4, 2, 0, 2, 0};
+    // The "no fetch" address calculation of Table 9-1 (noFetchIdle): (An) 2, (An)+ 4, -(An) 2 + 2, (d16,An) 0,
+    // (d8,An,Xn) 2 + 2, (xxx).W and (xxx).L 0 internal cycles. Table 9-1 prints 4(0/0) for (d16,An); the extension
+    // word makes it 4(1/0), as in the long column
     uint32_t addr = ea<2>(mode, reg);
-    idle(kIdle[mode]);
+    idle(noFetchIdle(mode));
     prefetch();
     write<2>(addr, v);
 }
@@ -988,6 +996,7 @@ template <int MODEL> template <int OP> void Core<MODEL>::opBitDyn(uint16_t op) {
         if (mode == 7 && reg == 4) idle(2);
         return;
     }
+    if (MODEL >= 1 && OP == BIT_CLR) idle(2); // 68010: BCLR to memory is 2 more than BCHG / BSET (Table 9-14)
     write<1>(addr, bitOp<OP>(v, bit));
 }
 
@@ -1007,6 +1016,7 @@ template <int MODEL> template <int OP> void Core<MODEL>::opBitImm(uint16_t op) {
     uint32_t v = read<1>(addr, mode == 7 && (reg == 2 || reg == 3));
     flagZ_ = ((v >> bit) & 1) ? 0 : 1;
     prefetch();
+    if (MODEL >= 1 && OP == BIT_CLR) idle(2); // 68010: Table 9-14
     if (OP != BIT_TST) write<1>(addr, bitOp<OP>(v, bit));
 }
 
