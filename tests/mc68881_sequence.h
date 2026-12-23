@@ -1,0 +1,109 @@
+// Pseudorandom accesses to the registers of the MC68881 as a peripheral, for mc68881_test and the bare metal test: a
+// driver that serves what the response register asks for, with a wrong access now and then. The checksum over
+// everything that was read must be the same on all platforms.
+#pragma once
+#include "../src/mc68881.h"
+#include "fpu_sequence.h"
+
+namespace mc68881_sequence {
+
+// The accesses that a driver makes for one instruction. Returns the last response, which is the null primitive or an
+// exception. `wrong` is a bit pattern: for each set bit, the access at that position goes to another register.
+class Driver {
+public:
+    explicit Driver(m68k::Mc68881& device) : device_(device) {}
+
+    uint64_t sum = 0;
+    uint32_t out[24]; // what an instruction stored
+    int outLongs = 0;
+    uint32_t accesses = 0;
+    uint64_t wrong = 0;
+
+    uint16_t read(uint32_t address) {
+        const uint16_t value = device_.read16(misplace(address));
+        sum = fpu_sequence::add(sum, value);
+        return value;
+    }
+    void write(uint32_t address, uint16_t value) { device_.write16(misplace(address), value); }
+    uint32_t readLong() {
+        const uint32_t upper = read(0x10); // a statement of its own: the order matters
+        return upper << 16 | read(0x12);
+    }
+    void writeLong(uint32_t address, uint32_t value) {
+        write(address, (uint16_t)(value >> 16));
+        write(address + 2, (uint16_t)value);
+    }
+
+    uint16_t run(bool conditional, uint16_t word, uint32_t address, uint32_t dn, const uint32_t in[24]) {
+        in_ = in;
+        used_ = 0;
+        accesses = 0;
+        outLongs = 0;
+        write(conditional ? 0x0e : 0x0a, word);
+        for (int guard = 0; guard < 16; guard++) {
+            const uint16_t r = read(0x00);
+            if (r & 0x4000) writeLong(0x18, address);
+            if ((r & 0x1c00) == 0x1c00) return r;      // take an exception
+            if ((r & 0x1e00) == 0x0800) {              // null
+                if (r & 0x8000) continue;              // come again
+                return r;
+            }
+            const bool toCpu = (r & 0x2000) != 0;
+            const int length = r & 0xff;
+            if ((r & 0x1c00) == 0x0c00) { // transfer a data register
+                writeLong(0x10, dn);
+            } else if ((r & 0x1f00) == 0x0100) { // transfer FP registers
+                for (int list = read(0x14); list; list &= list - 1) transfer(toCpu, length);
+            } else {
+                transfer(toCpu, length);
+            }
+        }
+        return 0xffff;
+    }
+
+private:
+    m68k::Mc68881& device_;
+    const uint32_t* in_ = nullptr; // operands, the first ones used first
+    int used_ = 0;
+
+    uint32_t misplace(uint32_t address) {
+        const bool hit = accesses < 64 && (wrong >> accesses & 1);
+        accesses++;
+        return hit ? address ^ (2u << (accesses & 3)) : address;
+    }
+
+    void transfer(bool toCpu, int length) {
+        for (; length > 0; length -= 4) {
+            if (toCpu) {
+                const uint32_t value = length > 2 ? readLong() : (uint32_t)read(0x10) << 16;
+                if (outLongs < 24) out[outLongs++] = value;
+            } else if (length > 2) {
+                writeLong(0x10, in_[used_++ % 24]);
+            } else {
+                write(0x10, (uint16_t)(in_[used_++ % 24] >> 16));
+            }
+        }
+    }
+};
+
+const uint32_t kSteps = 5000;
+const uint64_t kChecksum = 0x91a586fbaedc5492ULL;
+
+inline uint64_t checksum(uint32_t steps) {
+    m68k::Mc68881 device;
+    Driver driver(device);
+    fpu_sequence::Generator g(7);
+    uint32_t in[24];
+    for (uint32_t& v : in) v = 0;
+    for (uint32_t i = 0; i < steps; i++) {
+        const fpu_sequence::Step s = g.next();
+        for (int j = 23; j >= 3; j--) in[j] = in[j - 3];
+        for (int j = 0; j < 3; j++) in[j] = s.data[j];
+        driver.wrong = i % 8 == 0 ? (uint64_t)1 << (s.dn & 31) : 0;
+        const uint16_t r = driver.run(s.conditional, s.word, s.address, s.dn, in);
+        if ((r & 0x1c00) == 0x1c00 || i % 8 == 0) driver.write(0x02, 1);
+    }
+    return driver.sum;
+}
+
+} // namespace mc68881_sequence

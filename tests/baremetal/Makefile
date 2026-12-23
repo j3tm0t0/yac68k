@@ -40,13 +40,14 @@ LDLIBS := -lgcc
 
 # The FPU is not in YAC68K_SRCS yet
 CORE_SRCS := $(YAC68K_SRCS) $(YAC68K_DIR)/src/fpu_arith.cpp $(YAC68K_DIR)/src/fpu_functions.cpp \
-             $(YAC68K_DIR)/src/fpu.cpp
+             $(YAC68K_DIR)/src/fpu.cpp $(YAC68K_DIR)/src/mc68881.cpp
 SRCS := $(CORE_SRCS) main.cpp startup.cpp runtime.cpp setjmp.S
 OBJS := $(addprefix $(BUILD)/,$(addsuffix .o,$(notdir $(SRCS))))
 HDRS := baremetal_setjmp.h semihost.h $(YAC68K_DEPS) $(YAC68K_DIR)/src/fpu.h $(YAC68K_DIR)/src/fpu_arith.h \
         $(YAC68K_DIR)/src/fpu_internal.h $(YAC68K_DIR)/src/fpu_tables.inc \
         $(YAC68K_DIR)/src/fpu_constants.inc $(YAC68K_DIR)/src/fpu_powers.inc \
-        $(YAC68K_DIR)/tests/fpu_arith_cases.h $(YAC68K_DIR)/tests/fpu_sequence.h
+        $(YAC68K_DIR)/tests/fpu_arith_cases.h $(YAC68K_DIR)/tests/fpu_sequence.h \
+        $(YAC68K_DIR)/src/mc68881.h $(YAC68K_DIR)/tests/mc68881_sequence.h
 
 vpath %.cpp $(YAC68K_DIR)/src .
 
@@ -89,9 +90,9 @@ $(BUILD)/with_fpu.elf: $(BUILD)/main.cpp.o $(TEST_OBJS) $(BUILD)/libyac68k.a lin
 # grep must end with status 1 (nothing found), not with an error
 check-without-fpu: $(BUILD)/cpu_only.elf $(BUILD)/with_fpu.elf
 	$(CROSS)size $^
-	grep -qi fpu $(BUILD)/with_fpu.map
+	grep -Eqi 'fpu|mc68881' $(BUILD)/with_fpu.map
 	$(CROSS)nm $(BUILD)/cpu_only.elf > $(BUILD)/cpu_only.nm
-	grep -i fpu $(BUILD)/cpu_only.map $(BUILD)/cpu_only.nm; test $$? -eq 1
+	grep -Ei 'fpu|mc68881' $(BUILD)/cpu_only.map $(BUILD)/cpu_only.nm; test $$? -eq 1
 	@echo "no FPU code or data in the program without the FPU"
 
 clean:

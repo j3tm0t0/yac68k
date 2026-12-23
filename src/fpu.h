@@ -110,6 +110,13 @@ public:
     void readRegister(int n, uint32_t data[3]) const;
     void writeRegister(int n, const uint32_t data[3]);
 
+    // For a CPU or a device that has its own way to FPSR and FPIAR, outside of any command
+    uint32_t status() const { return fpsr_; }
+    void setStatus(uint32_t fpsr) { fpsr_ = fpsr; } // a value that status() returned
+    uint32_t instructionAddress() const { return fpiar_; }
+    void setInstructionAddress(uint32_t address) { fpiar_ = address; }
+    bool used() const { return used_; } // an instruction was executed since the reset
+
     void saveState(FpuState& s) const;
     // Returns false and changes nothing if the version or a value is not valid
     bool loadState(const FpuState& s);
