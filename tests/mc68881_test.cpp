@@ -461,6 +461,29 @@ void testTimingAbort(FpuModel model) {
         CHECK_EQ(stateOf(d).fpu.pending, completes);
         CHECK_EQ(stateOf(d).fpu.fpsr == fpsr, !completes);
     }
+    // The same between the first response and the write of the instruction address, which only the MC68882 insists on
+    for (int halves = 0; halves < 3; halves++) {
+        Mc68881 d(model);
+        d.setTiming(true);
+        loadLong(d, 0, 1);
+        d.addCycles(100);
+        CHECK_EQ(d.read16(kResponse), 0x0802);
+        loadLong(d, 1, 0);
+        d.addCycles(100);
+        writeFpcr(d, 0x0400);
+        const uint32_t fpsr = stateOf(d).fpu.fpsr;
+        d.write16(kCommand, 0x0420); // FDIV FP1,FP0
+        CHECK_EQ(d.read16(kResponse), 0x4900);
+        if (halves > 0) d.write16(kAddress, 0);
+        if (halves > 1) d.write16(kAddress + 2, 0x1234);
+        CHECK_EQ(stateOf(d).fpu.pending, true);
+        d.write16(kControl, 1);
+        const bool completes = halves == 2 && model == FpuModel::MC68882;
+        CHECK_EQ(stateOf(d).clocks != 0, completes);
+        CHECK_EQ(stateOf(d).fpu.pending, completes);
+        CHECK_EQ(stateOf(d).fpu.fpsr == fpsr, !completes);
+        CHECK_EQ(stateOf(d).address, 0);
+    }
     // The exception is reported when the instruction is complete, to the command that waits
     Mc68881 d(model);
     d.setTiming(true);
@@ -1694,6 +1717,19 @@ void testState(uint32_t clocks) {
     s.phase = 1; // needs an operand to the FPU
     s.word = 0;
     CHECK_EQ(rejected(s), 1);
+    // An instruction address that is missing, only before other accesses
+    for (int phase = 0; phase <= 4; phase++) {
+        if (phase == 2) continue;
+        s = stateOf(Mc68881(FpuModel::MC68882));
+        s.phase = (uint8_t)phase;
+        s.word = 0x4000;
+        s.fpu.used = true;
+        s.clocks = 1;
+        Mc68881 d(FpuModel::MC68882);
+        CHECK_EQ(d.loadState(s), true);
+        s.address = 1;
+        CHECK_EQ(d.loadState(s), phase == 0);
+    }
     // Clocks only where the FPU can be busy
     static const struct {
         uint8_t phase;

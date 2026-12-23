@@ -95,17 +95,19 @@ uint16_t Mc68881::read16(uint32_t address) {
 
 void Mc68881::write16(uint32_t address, uint16_t value) {
     switch (address & 0x1e) {
-    case 0x02: // control: any value aborts and acknowledges (UM 7-4)
+    case 0x02: { // control: any value aborts and acknowledges (UM 7-4)
+        // The MC68882 completes an earlier instruction. The last one can be aborted until the driver has made all of its
+        // accesses, also the read of the response after the operand and the write of the instruction address.
+        const bool last = phase_ == kRelease ? readsAgain(command()) : phase_ == kIdle && address_;
         address_ = 0;
         if (keepsException()) break;
         // The MC68882 clears a pending exception only with that of a protocol violation (UM 6-20, 7-4)
         if (model_ == FpuModel::MC68881 || (phase_ == kException && primitive_ == kProtocolViolation)) {
             fpu_.acknowledgeException();
         }
-        // The MC68882 completes an earlier instruction. The last one can be aborted until the driver has made all of its
-        // accesses, also the read of the response after the operand (UM 7-4).
-        stop(model_ == FpuModel::MC68881 || (phase_ == kRelease && readsAgain(command())));
+        stop(model_ == FpuModel::MC68881 || last);
         break;
+    }
     case 0x06: restore(value); break;
     case 0x0a: start(kCommand, value); break;
     case 0x0e: start(kCondition, value); break;
@@ -574,7 +576,7 @@ bool Mc68881::loadState(const Mc68881State& s) {
     if (s.address > (model_ == FpuModel::MC68882)) valid = false;
     // Before the transfer of an operand from the FPU, or after the dialog. Another command may wait already.
     const bool converted = (s.phase == kConverting || s.phase == kRequest) && c.transfer == kOperandOut;
-    if (s.clocks && !s.fpu.used) valid = false;
+    if (s.clocks && (!s.fpu.used || (s.address && s.phase != kIdle && !converted))) valid = false;
     if (s.clocks && !converted && (s.phase == kException || s.phase > kCondition)) valid = false;
     if (!valid) return false;
     switch (s.phase) {
