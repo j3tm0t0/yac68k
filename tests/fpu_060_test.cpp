@@ -514,12 +514,29 @@ void testPending() {
         CHECK_EQ(fpu.pendingException(), 0);
         CHECK_EQ(fpu.status(), 0x01000000);
     }
-    cases++;
-    Fpu060 fpu;
-    CHECK_EQ(run(fpu, 0x0029), 11);
-    CHECK_EQ(run(fpu, 0xd001), 0);
-    CHECK_EQ(run(fpu, 0xf001), 0);
-    CHECK_EQ(difference(fpu, model060::resetState()) == nullptr, 1);
+    // No instruction, and FMOVEM of FP registers, which the CPU executes: nothing changes, also not after a reset
+    const struct {
+        uint16_t word;
+        int vector;
+    } kNothing[] = {{0x0029, 11}, {0xd001, 0}, {0xf001, 0}};
+    for (const auto& t : kNothing) {
+        for (int used = 0; used < 2; used++) {
+            cases++;
+            Fpu060 fpu;
+            State s = model060::resetState();
+            if (used) {
+                for (int i = 0; i < 8; i++) s.fp[i] = Extended{(uint16_t)(0x4000 + i), kOne + (uint64_t)i};
+                s.fpcr = 0x5af0;
+                s.fpsr = 0x05a55aa8;
+                s.fpiar = 0x89abcdef;
+                load(fpu, s);
+            }
+            uint32_t data[3] = {1, 2, 3};
+            CHECK_EQ(run(fpu, t.word, data, 9), t.vector);
+            CHECK_EQ(data[0] == 1 && data[1] == 2 && data[2] == 3, 1);
+            CHECK_EQ(difference(fpu, s) == nullptr, 1);
+        }
+    }
 }
 
 void testMoves() {
@@ -553,11 +570,20 @@ void testMoves() {
         CHECK_EQ(equal(get(fpu, 6), x), 1);
         CHECK_EQ(fpu.pendingException(), 0);
     }
-    uint8_t list[8] = {9, 9, 9, 9, 9, 9, 9, 9};
-    fpu.reset();
-    CHECK_EQ(fpu.registerList(fpu.decode(0xf081), 0, list), 2);
-    CHECK_EQ(list[0] == 0 && list[1] == 7, 1);
-    CHECK_EQ(fpu.used(), 1);
+    // The list in the instruction: bit 7 is FP0, but bit 0 for -(An), where the addresses descend (PRM, FMOVEM)
+    const struct {
+        uint16_t word;
+        uint8_t order[3];
+    } kLists[] = {{0xf00b, {4, 6, 7}}, {0xd00b, {4, 6, 7}}, {0xe00b, {3, 1, 0}},
+                  {0xf0c2, {0, 1, 6}}, {0xd0c2, {0, 1, 6}}, {0xe0c2, {7, 6, 1}}};
+    for (const auto& t : kLists) {
+        cases++;
+        uint8_t list[8] = {9, 9, 9, 9, 9, 9, 9, 9};
+        fpu.reset();
+        CHECK_EQ(fpu.registerList(fpu.decode(t.word), 0xff, list), 3); // Dn does not matter
+        CHECK_EQ(list[0] == t.order[0] && list[1] == t.order[1] && list[2] == t.order[2], 1);
+        CHECK_EQ(fpu.used(), 1);
+    }
 }
 
 // --- Conditions
@@ -641,7 +667,7 @@ void testFrames() {
         s.fpsr = g.below(256) << 8;
         s.fpiar = 5;
         load(fpu, s);
-        if (g.below(2)) { // something is pending before
+        if (g.below(2)) { // something may be pending before
             const uint32_t none[3] = {0, 0, 0};
             const uint32_t word = g.below(8) << 10 | 0x23;
             compareStep(fpu, s, (uint16_t)word, none, kAddress);
@@ -674,7 +700,8 @@ unsigned long opCount[128][2]; // without and with an exception
 
 // FSAVE, another program, FRESTORE
 void changeTask(Fpu060& fpu, const State& s) {
-    uint32_t frame[Fpu060::kFrameLength], other[Fpu060::kFrameLength] = {0, 0, 0};
+    uint32_t frame[Fpu060::kFrameLength] = {kUnwritten, kUnwritten, kUnwritten};
+    uint32_t other[Fpu060::kFrameLength] = {0, 0, 0};
     fpu.saveFrame(frame);
     fpu.frameSaved();
     fpu.restoreFrame(other);

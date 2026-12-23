@@ -271,14 +271,10 @@
 + a_[ry] -= (ry == 7) ? 2 : 1;
 
 [MC68040 FPU: FSGLDIV not in the hardware]
-- ;
-- Support support(int operation) {
 - static const uint8_t kSupport[64] = {
 - 2, 1, 1, 1, 2, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1,
 - 1, 1, 1, 0, 1, 1, 1, 0, 2, 1, 2, 0, 1, 1, 1, 1,
 - 2, 1, 2, 2, 2, 1, 1, 2, 2, 0,
-+ ;
-+ Support support(int operation) {
 + static const uint8_t kSupport[64] = {
 + 2, 1, 1, 1, 2, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1,
 + 1, 1, 1, 0, 1, 1, 1, 0, 2, 1, 2, 0, 1, 1, 1, 1,
@@ -286,32 +282,20 @@
 @ fpu_040_test
 
 [MC68040 FPU: FSMOVE rounds as FPCR says]
-- }
-- Precision precisionOf(int operation, uint32_t fpcr) {
 - if (operation < 0x40) return (Precision)(fpcr >> 6 & 3);
 - return operation & 4 ? kDouble : kSingle;
-+ }
-+ Precision precisionOf(int operation, uint32_t fpcr) {
 + return (Precision)(fpcr >> 6 & 3);
 @ fpu_040_test
 
 [MC68040 FPU: single and double precision exchanged]
-- }
-- Precision precisionOf(int operation, uint32_t fpcr) {
 - if (operation < 0x40) return (Precision)(fpcr >> 6 & 3);
 - return operation & 4 ? kDouble : kSingle;
-+ }
-+ Precision precisionOf(int operation, uint32_t fpcr) {
 + if (operation < 0x40) return (Precision)(fpcr >> 6 & 3);
 + return operation & 4 ? kSingle : kDouble;
 @ fpu_040_test
 
 [MC68040 FPU: FCMP without the destination operand in the frame]
-- }
-- bool readsDestination(int base) {
 - return (base >= 0x20 && base <= 0x28) || base == kFcmp;
-+ }
-+ bool readsDestination(int base) {
 + return base >= 0x20 && base <= 0x28;
 @ fpu_040_test
 
@@ -684,11 +668,11 @@
 + !(r.signExp & 0x7fff);
 @ fpu_060_test
 
-[MC68060 FPU: FMOVEM of two control registers has #<data>]
+[MC68060 FPU: FMOVEM of two or three control registers has #<data>]
 - case kControlIn: return immediate && c.length > 4;
 @ fpu_060_test
 
-[MC68060 FPU: an extended constant of an unimplemented instruction is read]
+[MC68060 FPU: no vector 60 for an extended constant of an unimplemented instruction]
 - case kOperandIn:
 - case kUnimplemented: return immediate && c.length == 12;
 + case kOperandIn: return immediate && c.length == 12;
