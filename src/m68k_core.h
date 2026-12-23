@@ -296,9 +296,17 @@ public:
     bool gateWrite020(int size, uint32_t addr, uint32_t v, int fc);
     bool lockBegin020(uint32_t addr, uint8_t& v);
     void lockWrite020(uint32_t v);
+    bool lockStart020();
+    template <int S> uint32_t lockedRead020(uint32_t addr);
+    template <int S> void lockedWrite020(uint32_t addr, uint32_t v);
     void lockEnd020(uint8_t v);
     void oddTarget020(uint32_t addr);
-    void pipeFault020();
+    bool pfMarked020(uint32_t addr, int fc) const;
+    void useWord020(uint32_t addr);
+    bool pipeBoundary020();
+    void deferFetch020(uint32_t addr, int fc);
+    void rerunFetch020();
+    void frameA020(int vector, uint16_t ssw);
     [[noreturn]] void fault020(int vector, uint32_t addr, bool write, int fc, uint16_t old);
     void rteA020(uint32_t sp, uint32_t hi, uint32_t lo);
     void rteB020(uint32_t sp, uint32_t hi, uint32_t lo);

@@ -160,6 +160,7 @@ template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::fetch(uint32_t addr) {
 // Take the extension word in IRC and read the next word into IRC
 template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::readExt() {
     uint16_t v = irc_;
+    if (MODEL >= 2 && pipeFault_) useWord020(pc_ + 2); // a word whose fetch failed (src/m68020_fault.inc)
     pc_ += 2;
     irc_ = fetch(pc_ + 2);
     return v;
@@ -683,7 +684,10 @@ template <int MODEL> void Core<MODEL>::reset() {
     halted_ = stopped_ = false;
     inGroup0_ = false;
     if (MODEL >= 1) endContinuation();
-    if (MODEL >= 2) pipeFault_ = false;
+    if (MODEL >= 2) {
+        pipeFault_ = pipeOdd_ = prefetchRerun_ = false;
+        pfMark_[0] = pfMark_[1] = 0;
+    }
     faultPcSet_ = false;
     faultNotInstr_ = false;
     tflag_ = false;
@@ -740,8 +744,8 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         cycles_ += 4;
         return ATTEND_DONE;
     }
-    if (MODEL >= 2 && pipeFault_) { // src/m68020_fault.inc
-        pipeFault020();
+    if (MODEL >= 2 && pipeOdd_) { // src/m68020_fault.inc
+        frameA020(3, 0x3000); // an odd PC: RC, RB
         return ATTEND_DONE;
     }
     // Interrupts: level 7 is taken on the edge (NMI)
@@ -765,6 +769,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         idle(4);
         return ATTEND_DONE;
     }
+    if (MODEL >= 2 && pipeFault_ && pipeBoundary020()) return ATTEND_DONE; // src/m68020_fault.inc
     return ATTEND_EXECUTE;
 }
 
@@ -808,7 +813,10 @@ template <int MODEL> int64_t Core<MODEL>::run(int64_t cycles) {
     const uint64_t n = (uint64_t)cycles;
     running_ = true; // endRun() works from here on
     // When a group 0 exception aborts an instruction, execution comes back here and continues
-    if (YAC68K_SETJMP(abort_)) inGroup0_ = false;
+    if (YAC68K_SETJMP(abort_)) {
+        inGroup0_ = false;
+        if (MODEL >= 2 && prefetchRerun_) rerunFetch020(); // src/m68020_fault.inc
+    }
     // If the last instruction's overrun past the end (less than RUN_SLACK, with addCycles()) cannot wrap the counter,
     // the fast loop compares with the end value. If it can wrap, the elapsed cycles are compared
     if (start <= ~(uint64_t)0 - RUN_SLACK - n)
@@ -917,7 +925,12 @@ template <int MODEL> uint32_t Core<MODEL>::eaControlJump(int mode, int reg) {
             return (uint32_t)(int32_t)(int16_t)irc_;
         case 1: {
             uint32_t hi = irc_;
-            return (hi << 16) | fetch(pc_ + 4);
+            const uint32_t lo = fetch(pc_ + 4);
+            if (MODEL >= 2 && pipeFault_) {
+                useWord020(pc_ + 2);
+                useWord020(pc_ + 4);
+            }
+            return (hi << 16) | lo;
         }
         case 2:
             idle(2);

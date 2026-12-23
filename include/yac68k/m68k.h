@@ -409,7 +409,7 @@ public:
     enum : uint8_t { FAULT_NONE, FAULT_RERUN, FAULT_DONE, FAULT_SKIP_WRITE };
     uint8_t replayLeft_ = 0; // completed cycles still to replay
     uint8_t replayPos_ = 0, replayN_ = 0;
-    static constexpr int REPLAY_LOG = 18; // words: FRAME8_LOG for the 68010, 9 long words for the 68020's $B frame
+    static constexpr int REPLAY_LOG = 64; // words: FRAME8_LOG for the 68010, up to 32 long words for the 68020
     uint16_t replayLog_[REPLAY_LOG] = {};
     uint8_t faultMode_ = FAULT_NONE; // the faulted cycle, after the replayed ones
     bool rmwDone_ = false;           // FAULT_DONE on the read of TAS: its write is done too
@@ -522,8 +522,11 @@ public:
     uint32_t faultPart_ = 0, faultData_ = 0;
     uint32_t snapOtherSsp_ = 0; // the SSP that M did not select at the start (the snapshot has the two others)
     uint8_t faultSkip_ = 0;
-    // An odd branch target: the address error is taken at the instruction boundary, as a $A frame
-    bool pipeFault_ = false;
+    // An odd branch target (pipeOdd_): the address error is taken at the instruction boundary, as a $A frame. Marked
+    // long words of the instruction stream whose fetch had a bus error (pfMark_, src/m68020_fault.inc). pipeFault_:
+    // either, for attend(). prefetchRerun_: the instruction is to run again after a fetch fault was deferred
+    bool pipeFault_ = false, pipeOdd_ = false, pfUsed_ = false, prefetchRerun_ = false;
+    uint32_t pfMark_[2] = {}, pfWord_ = 0;
 };
 
 } // namespace detail

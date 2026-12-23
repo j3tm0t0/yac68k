@@ -29,6 +29,7 @@ template <int MODEL> uint32_t Core<MODEL>::fetchLong020(uint32_t addr, int fc) {
     const uint32_t tag = (addr & ~0xffu) | (uint32_t)(fc >> 2);
     const bool on = (cacr_ & 1) && !cacheDisabled_;
     if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
+    if (pfMark_[0] && pfMarked020(addr, fc)) return 0; // its fetch failed: no bus cycle (src/m68020_fault.inc)
     const uint32_t v = readCycles<4>(addr, fc);
     if (on && !(cacr_ & 2)) c.store(addr, tag, v);
     return v;

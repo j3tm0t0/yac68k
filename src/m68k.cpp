@@ -182,6 +182,7 @@ template <int MODEL> int stepCore(Core<MODEL>* c) {
     uint64_t start = c->cycles_;
     if (YAC68K_SETJMP(c->abort_)) {
         c->inGroup0_ = false;
+        if (MODEL >= 2 && c->prefetchRerun_) c->rerunFetch020(); // a deferred fetch fault (src/m68020_fault.inc)
         return (int)(c->cycles_ - start);
     }
     c->execOne();

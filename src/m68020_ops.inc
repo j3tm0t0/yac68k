@@ -136,6 +136,10 @@ template <int MODEL> template <int S> void Core<MODEL>::opChk2(uint16_t op) {
 template <int MODEL> void Core<MODEL>::bccLong(uint16_t op) {
     const int cc = (op >> 8) & 15;
     const uint32_t hi = irc_, lo = fetch(pc_ + 4);
+    if (pipeFault_) { // words whose fetch failed (src/m68020_fault.inc)
+        useWord020(pc_ + 2);
+        useWord020(pc_ + 4);
+    }
     const uint32_t target = pc_ + 2 + ((hi << 16) | lo);
     if (cc == 1) { // BSR
         push32(pc_ + 6);
@@ -336,14 +340,16 @@ template <int MODEL> template <int S> void Core<MODEL>::opCas(uint16_t op) {
     const int du = (ext >> 6) & 7, dc = ext & 7;
     const uint32_t addr = ea<S>(MODE, REG);
     const uint32_t m = Mask<S>::v;
-    lockBus(true);
-    const uint32_t v = readCycles<S, false>(addr, fcData());
+    const bool again = lockStart020(); // completed before a bus error after it (src/m68020_fault.inc)
+    if (!again) lockBus(true);
+    const uint32_t v = lockedRead020<S>(addr);
     cmp<S>(d_[dc], v);
     if (flagZ_)
-        writeCycles<S, false>(addr, d_[du] & m, fcData());
+        lockedWrite020<S>(addr, d_[du] & m);
     else
         d_[dc] = (d_[dc] & ~m) | v;
-    lockBus(false);
+    if (!again) lockBus(false);
+    opLock_ = 0xffff;
     prefetch();
 }
 
@@ -362,19 +368,21 @@ template <int MODEL> template <int S> void Core<MODEL>::opCas2(uint16_t op) {
     const uint32_t a1 = (e1 & 0x8000) ? a_[(e1 >> 12) & 7] : d_[(e1 >> 12) & 7];
     const uint32_t a2 = (e2 & 0x8000) ? a_[(e2 >> 12) & 7] : d_[(e2 >> 12) & 7];
     const int dc1 = e1 & 7, dc2 = e2 & 7, du1 = (e1 >> 6) & 7, du2 = (e2 >> 6) & 7;
-    lockBus(true);
-    const uint32_t v1 = readCycles<S, false>(a1, fcData());
-    const uint32_t v2 = readCycles<S, false>(a2, fcData());
+    const bool again = lockStart020(); // completed before a bus error after it (src/m68020_fault.inc)
+    if (!again) lockBus(true);
+    const uint32_t v1 = lockedRead020<S>(a1);
+    const uint32_t v2 = lockedRead020<S>(a2);
     cmp<S>(d_[dc1], v1);
     if (flagZ_) cmp<S>(d_[dc2], v2);
     if (flagZ_) {
-        writeCycles<S, false>(a1, d_[du1] & m, fcData());
-        writeCycles<S, false>(a2, d_[du2] & m, fcData());
+        lockedWrite020<S>(a1, d_[du1] & m);
+        lockedWrite020<S>(a2, d_[du2] & m);
     } else {
         d_[dc2] = (d_[dc2] & ~m) | v2;
         d_[dc1] = (d_[dc1] & ~m) | v1;
     }
-    lockBus(false);
+    if (!again) lockBus(false);
+    opLock_ = 0xffff;
     prefetch();
 }
 
