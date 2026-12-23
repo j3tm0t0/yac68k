@@ -706,6 +706,20 @@ void testExceptions() {
     bus.poke(kStack - 18, 4, kCode + 0x20);
     runTo(kCode + 0x220);
 
+    // Choice (README, "CPU model"): a change of flow empties the cache holding register, so the instruction goes on
+    // with the words in memory, not with a long word that was fetched before
+    NAME("the holding register and RTE");
+    start({0xf295, 0x0100});
+    answers({0x1d34, kTrue});
+    cpu.step();
+    m68k::CpuState state;
+    cpu.saveState(state);
+    state.holdValid = true;
+    state.holdAddr = kCode | 1; // supervisor program space
+    state.holdData = 0xf2950200; // another displacement
+    check("loadState()", cpu.loadState(state), true);
+    runTo(kCode + 0x102);
+
     // Choice: a format $9 frame of no cpGEN or conditional instruction is a format error, without an access
     for (uint16_t word : {0x4e71, 0xf310, 0xf350, 0xf380, 0xf27d, 0xf3fa}) {
         NAME("frame $9 with $%04x", word);
