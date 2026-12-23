@@ -81,6 +81,15 @@ Extended sqrt(Context& c, Extended src);
 Extended singleMul(Context& c, Extended dst, Extended src);
 Extended singleDiv(Context& c, Extended dst, Extended src);
 
+// Transcendental functions (fpu_functions.cpp)
+Extended etox(Context& c, Extended src);
+Extended etoxm1(Context& c, Extended src); // e^x - 1
+Extended twotox(Context& c, Extended src);
+Extended tentox(Context& c, Extended src);
+Extended sinh(Context& c, Extended src);
+Extended cosh(Context& c, Extended src);
+Extended tanh(Context& c, Extended src);
+
 // The condition codes for the result of an operation
 uint8_t conditionCodes(Extended result);
 

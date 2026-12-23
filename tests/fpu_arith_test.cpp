@@ -646,6 +646,83 @@ void testPackedHard() {
     }
 }
 
+typedef Extended (*Function)(Context& c, Extended src);
+
+void testExponential() {
+    // The operation tables of the PRM: 0, -0, infinity, -infinity
+    const Extended one = ext(0x3fff, kOne), minusOne = ext(0xbfff, kOne);
+    const struct {
+        Function f;
+        Extended atZero, atMinusZero, atInfinity, atMinusInfinity;
+    } kTable[] = {{etox, one, one, kInf, kZero},           {twotox, one, one, kInf, kZero},
+                  {tentox, one, one, kInf, kZero},         {etoxm1, kZero, kMinusZero, kInf, minusOne},
+                  {m68k::fpu::sinh, kZero, kMinusZero, kInf, kMinusInf}, {m68k::fpu::cosh, one, one, kInf, kInf},
+                  {m68k::fpu::tanh, kZero, kMinusZero, one, minusOne}};
+    for (const auto& t : kTable) {
+        Context c = ctx();
+        CHECK_X(t.f(c, kZero), t.atZero.signExp, t.atZero.mant);
+        CHECK_X(t.f(c, kMinusZero), t.atMinusZero.signExp, t.atMinusZero.mant);
+        CHECK_X(t.f(c, kInf), t.atInfinity.signExp, t.atInfinity.mant);
+        CHECK_X(t.f(c, kMinusInf), t.atMinusInfinity.signExp, t.atMinusInfinity.mant);
+        CHECK_X(t.f(c, ext(0xffff, kOnes)), 0xffff, kOnes);
+        CHECK_EQ(c.exc, 0);
+        CHECK_X(t.f(c, ext(0x7fff, 1)), 0x7fff, 0x4000000000000001ULL);
+        CHECK_EQ(c.exc, kSnan);
+    }
+
+    // e, sqrt(10) and sqrt(2)
+    Context c = ctx();
+    CHECK_X(etox(c, one), 0x4000, 0xadf85458a2bb4a9bULL);
+    CHECK_EQ(c.exc, kInex2);
+    CHECK_X(tentox(c, ext(0x3ffe, kOne)), 0x4000, 0xca62c1d6d2da9490ULL);
+    CHECK_X(twotox(c, ext(0x3ffe, kOne)), 0x3fff, 0xb504f333f9de6484ULL);
+    c = ctx(kToNearest, kSingle);
+    CHECK_X(etox(c, one), 0x4000, 0xadf8540000000000ULL);
+    c = ctx(kToMinusInfinity);
+    CHECK_X(etox(c, one), 0x4000, 0xadf85458a2bb4a9aULL);
+
+    // Next to the operand or to 1: which side is known however small the operand is
+    const Extended small = ext(0x1000, kOne), minusSmall = ext(0x9000, kOne);
+    const struct {
+        Function f;
+        Extended x, down, up;
+    } kSides[] = {{etox, small, one, ext(0x3fff, kOne + 1)},
+                  {etox, minusSmall, ext(0x3ffe, kOnes), one},
+                  {tentox, minusSmall, ext(0x3ffe, kOnes), one},
+                  {m68k::fpu::cosh, minusSmall, one, ext(0x3fff, kOne + 1)},
+                  {etoxm1, small, small, ext(0x1000, kOne + 1)},
+                  {etoxm1, minusSmall, minusSmall, ext(0x8fff, kOnes)},
+                  {m68k::fpu::sinh, small, small, ext(0x1000, kOne + 1)},
+                  {m68k::fpu::sinh, minusSmall, ext(0x9000, kOne + 1), minusSmall},
+                  {m68k::fpu::tanh, small, ext(0x0fff, kOnes), small},
+                  {m68k::fpu::tanh, ext(0x4005, kOne), ext(0x3ffe, kOnes), one}, // tanh(64)
+                  {etoxm1, ext(0xc010, kOne), minusOne, ext(0xbffe, kOnes)}};    // e^-131072 - 1
+    for (const auto& t : kSides) {
+        c = ctx(kToMinusInfinity);
+        CHECK_X(t.f(c, t.x), t.down.signExp, t.down.mant);
+        CHECK_EQ(c.exc, kInex2);
+        c = ctx(kToPlusInfinity);
+        CHECK_X(t.f(c, t.x), t.up.signExp, t.up.mant);
+        CHECK_EQ(c.exc, kInex2);
+    }
+
+    // The ends of the range
+    c = ctx();
+    CHECK_X(etox(c, ext(0x400c, kOnes)), 0x7fff, 0); // e^16384
+    CHECK_EQ(c.exc, kOvfl | kInex2);
+    c = ctx();
+    CHECK_X(etox(c, ext(0xc00c, kOnes)), 0, 0);
+    CHECK_EQ(c.exc, kUnfl | kInex2);
+    c = ctx();
+    CHECK_X(twotox(c, fromInteger(-16446)), 0, 1);
+    CHECK_EQ(c.exc, kUnfl);
+    c = ctx();
+    CHECK_X(m68k::fpu::sinh(c, ext(0xc010, kOne)), 0xffff, 0);
+    CHECK_X(m68k::fpu::cosh(c, ext(0xc010, kOne)), 0x7fff, 0);
+    CHECK_X(etoxm1(c, ext(0x4010, kOne)), 0x7fff, 0);
+    CHECK_EQ(c.exc, kOvfl | kInex2);
+}
+
 void testChoices() {
     // Smallest extended precision numbers: exponents 0 and 1 have the same bias
     Context c = ctx();
@@ -849,6 +926,21 @@ void testChoices() {
 
     // The exponent of zero is written as 0
     CHECK_P(toPacked(c, ext(0x1234, 0), 5), 0, 0, 0);
+
+    // INEX2 after a transcendental function with an exact result
+    c = ctx();
+    CHECK_X(tentox(c, fromInteger(1)), 0x4002, 0xa000000000000000ULL);
+    CHECK_X(tentox(c, fromInteger(27)), 0x4058, 0xcecb8f27f4200f3aULL);
+    CHECK_X(twotox(c, fromInteger(-3)), 0x3ffc, kOne);
+    CHECK_EQ(c.exc, 0);
+    tentox(c, fromInteger(28)); // the first power that needs more than 64 bits
+    CHECK_EQ(c.exc, kInex2);
+    c = ctx();
+    CHECK_X(twotox(c, ext(0x4010, kOne)), 0x7fff, 0); // 2^131072: an overflow alone does not set INEX2
+    CHECK_EQ(c.exc, kOvfl);
+    c = ctx();
+    CHECK_X(twotox(c, ext(0x4010, kOne + 1)), 0x7fff, 0); // not an integer
+    CHECK_EQ(c.exc, kOvfl | kInex2);
 }
 
 } // namespace
@@ -871,6 +963,7 @@ int main() {
     testConstants();
     testPacked();
     testPackedHard();
+    testExponential();
     testChoices();
     CHECK_EQ(fpu_cases::checksum(fpu_cases::kChecksumCases), fpu_cases::kChecksum);
     printf(failures ? "FAILED: %d\n" : "OK\n", failures);

@@ -34,11 +34,13 @@ cd build && ctest
   modes (of 1,457) that SingleStepTests do not run to the end.
 - `cpu_api_test`: fast pages, `waitingInStop()`, the halted state, spurious and autovectored interrupts,
   bus error frames, `run()` across a bus error, `loadState()` checks.
-- `fpu_arith_test`: the arithmetic of a future MC68881/MC68882 (`src/fpu_arith.cpp`, internal, see
+- `fpu_arith_test`: the arithmetic of a future MC68881/MC68882 (`src/fpu_*.cpp`, internal, see
   [fpu.md](fpu.md)): cases from its User's Manual, and a checksum over 20,000 generated cases.
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
   (LGPL), which nothing else uses. The x87 part needs a real x86-64 processor: an emulated x87 may round wrongly.
+- `fpu_accuracy_test`: measures the error of the transcendental functions before the final rounding, also against MPFR and
+  with the same option.
 - `tests/fpu_decimal_proof.py` (not a ctest test; Python 3, runs in CI): proves that the conversions from and to packed
   decimal round correctly for every operand.
 - `hello`, `board`, `fastpages_savestate`: the examples.
