@@ -17,7 +17,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Linux amd64, Linux arm64, macOS arm64 (default compilers: GCC on Linux, Apple Clang on macOS)
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -54,12 +55,15 @@ jobs:
           cmake --build build-setjmp --parallel
           (cd build-setjmp && ctest --output-on-failure)
 
-  # Unit tests and the SingleStepTests/m68000 comparison (README, Tests) with GCC and Clang.
+  # Unit tests and the SingleStepTests/m68000 comparison (README, Tests) with GCC and Clang on Linux amd64 and arm64,
+  # and with Apple Clang on macOS arm64.
   # Fails when the pass count of any file drops below tests/sst/baseline.txt.
   sst:
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        compiler: [gcc, clang]
         include:
           - compiler: gcc
             cc: gcc
@@ -67,8 +71,12 @@ jobs:
           - compiler: clang
             cc: clang
             cxx: clang++
-    name: sst (${{ matrix.compiler }})
-    runs-on: ubuntu-latest
+        exclude:
+          # gcc on macOS is Apple Clang
+          - os: macos-latest
+            compiler: gcc
+    name: sst (${{ matrix.os }}, ${{ matrix.compiler }})
+    runs-on: ${{ matrix.os }}
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
@@ -97,7 +105,7 @@ jobs:
         if: always()
         run: |
           {
-            echo '### SingleStepTests/m68000 (${{ matrix.compiler }})'
+            echo '### SingleStepTests/m68000 (${{ matrix.os }}, ${{ matrix.compiler }})'
             echo '```'
             build/yac68k_sst_runner --baseline tests/sst/baseline.txt build-sst/m68000/v1 || true
             echo '```'
