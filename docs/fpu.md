@@ -47,6 +47,9 @@ Stack use on a Cortex-M3, measured by `tests/baremetal` with generated operands:
 1070 bytes for the transcendental functions, depending on the compiler (GCC and Clang with `-O2`, GCC with `-Os`). This
 is a measurement, not a proven limit. The test fails above 2048 bytes.
 
+A program that does not use the FPU does not pay for it: when the core is linked as a library, no code or table of the
+FPU gets into the program. CI checks this with the map file (`make -C tests/baremetal check-without-fpu`).
+
 ## Transcendental functions
 
 They are more accurate than the chip, not bit-exact. The manual promises an error of at most 4096 units in the last
@@ -108,7 +111,7 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Exponent when zero is stored as packed decimal | $000 to $999 | +000 |
 | INEX2 after a transcendental function with an exact result, such as 10^2 | may be set (UM 4-7) | not set |
 | FSIN, FCOS and FTAN of large angles | "may lose accuracy", and "lose all accuracy" above about 10^20 (UM 4-32) | accurate for every operand |
-| FATANH of 1 and -1 | minus infinity for 1 and plus infinity for -1 (UM 4-26, 6-13, and later manuals), although the limits of the function have the opposite signs | as in the manuals |
+| FATANH of 1 and -1 | minus infinity for 1 and plus infinity for -1 (UM 4-26 and 6-13, PRM 5-20, M68060UM 6-33), the opposite of the limits of the function. Suspected error in the manuals, not confirmed on a chip; the errata of the PRM do not mention it | as in the manuals |
 | FLOGNP1 of -1 | UM 4-58: DZ and a NAN; UM 6-13: DZ and minus infinity | minus infinity |
 
 The constants of FMOVECR are in `src/fpu_constants.inc`, which `tests/fpu_constants_gen.cpp` computes with GNU MPFR.

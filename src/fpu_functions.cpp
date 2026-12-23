@@ -543,7 +543,8 @@ Extended atanh(Context& c, Extended src) {
     if (s.kind == kZeroNumber) return zero(s.sign);
     const int order = compareWithOne(s);
     if (order > 0) return operandError(c);
-    // Minus infinity for +1 and plus infinity for -1 (UM 4-26 and 6-13)
+    // Minus infinity for +1 and plus infinity for -1, as all manuals say (UM 4-26 and 6-13). Probably their error, see
+    // docs/fpu.md. The mathematical signs would be divisionByZero(c, s.sign).
     if (order == 0) return divisionByZero(c, !s.sign);
     const Real x = real(s);
     if (tiny(x)) return finish(c, x + divide(x * x * x, 3));
