@@ -262,8 +262,79 @@ private:
         }
     }
 
+    // n / 64 as seen by the tables of fpu_functions.cpp, which have steps of 1/32: entries (even n) and the midpoints
+    // between two of them. Only arithmetic from fpu_arith.cpp is used, because fpu_accuracy_test redirects the rounding
+    // of the functions.
+    void tableBoundary(Case& t) {
+        using namespace m68k::fpu;
+        Context c = {kToNearest, kExtended, 0};
+        const Extended one = fromInteger(1);
+        Extended f = fromInteger((int32_t)(1 + below(128)));
+        f.signExp = (uint16_t)(f.signExp - 6);
+        const bool negative = below(2) != 0;
+        const int exponent = (int)below(200) - 100;
+        switch (t.op) {
+        case kTwotox: break;
+        case kTentox: f = mul(c, f, romConstant(c, 0x0b)); break; // log10(2)
+        case kEtox:
+        case kEtoxm1:
+        case kSinh:
+        case kCosh: f = mul(c, f, romConstant(c, 0x30)); break; // ln(2)
+        case kTanh:
+            f = mul(c, f, romConstant(c, 0x30));
+            f.signExp--;
+            break;
+        case kLogn:
+        case kLog2:
+        case kLog10: setExp(f, (f.signExp & 0x7fff) + exponent); break;
+        case kLognp1: f = sub(c, f, one); break;
+        case kAtanh: f = div(c, sub(c, f, one), add(c, f, one)); break;
+        case kAtan:
+            if (below(2)) f = div(c, one, f);
+            break;
+        case kAsin: f = div(c, f, m68k::fpu::sqrt(c, add(c, one, mul(c, f, f)))); break;
+        case kAcos: {
+            const Extended square = mul(c, f, f);
+            f = div(c, sub(c, one, square), add(c, one, square));
+            break;
+        }
+        default: break;
+        }
+        f.mant = near(f.mant);
+        if (negative && !(t.op >= kLogn && t.op <= kLog10)) f.signExp ^= 0x8000;
+        t.src = f;
+    }
+
+    // The last operands whose results are in the range of a format, and the first ones outside
+    void rangeEnd(Case& t) {
+        using namespace m68k::fpu;
+        static const int16_t kExponents[] = {16384, 1024, 128, -16383, -1022, -126, -16446, -16447, -1074, -1075,
+                                             -149, -150};
+        Context c = {kToNearest, kExtended, 0};
+        int e = kExponents[below(12)];
+        if (t.op == kSinh || t.op == kCosh) e++; // half of e^x
+        t.src = fromInteger(e);
+        if (t.op != kTwotox) t.src = mul(c, t.src, romConstant(c, t.op == kTentox ? 0x0b : 0x30));
+        t.src.mant = near(t.src.mant);
+    }
+
     // Operands of the transcendental functions
     void forFunction(Case& t, uint32_t how) {
+        const uint32_t hard = below(16);
+        if (hard < 2) {
+            tableBoundary(t);
+            return;
+        }
+        if (hard == 2) {
+            // Denormalized operand
+            t.src.mant = shifted(1, 63);
+            t.src.signExp = (uint16_t)(t.src.signExp & 0x8000);
+            return;
+        }
+        if (hard == 3 && t.op <= kCosh) {
+            rangeEnd(t);
+            return;
+        }
         if (t.op >= kLogn && t.op <= kLog10 && below(16)) t.src.signExp &= 0x7fff;
         if (how == 0) return;
         if (t.op >= kSin && how >= 5) {
@@ -441,6 +512,6 @@ inline uint64_t checksum(uint32_t cases) {
 
 // The value of checksum(kChecksumCases). fpu_oracle_test checks these cases, and then this value.
 const uint32_t kChecksumCases = 20000;
-const uint64_t kChecksum = 0xfb1c3e359f73c16cULL;
+const uint64_t kChecksum = 0x99deb37329fd2c60ULL;
 
 } // namespace fpu_cases

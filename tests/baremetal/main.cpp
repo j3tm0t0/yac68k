@@ -167,6 +167,37 @@ bool runProgram(bool useRun) {
     return check(cpu, "step", kStepCycles);
 }
 
+// Stack use of the FPU arithmetic: the stack below this function is filled with a pattern, and after each operation the
+// words that changed are counted.
+const uint32_t kStackLimit = 2048; // bytes, as in docs/fpu.md
+const uint32_t kPattern = 0x5ac3a53c;
+
+// The largest use in bytes for generated cases of the operations from first to last, with the frame of run()
+__attribute__((noinline)) uint32_t stackUse(fpu_cases::Op first, fpu_cases::Op last) {
+    static m68k::fpu::Extended result[2];
+    fpu_cases::Generator g(fpu_cases::kSeed);
+    uint32_t most = 0;
+    for (int i = 0; i < 10000; i++) {
+        const fpu_cases::Case t = g.next();
+        if (t.op < first || t.op > last) continue;
+        volatile uint32_t* top;
+        __asm__ volatile("mov %0, sp" : "=r"(top));
+        volatile uint32_t* p = top - 2 * kStackLimit / 4;
+        while (p < top) *p++ = kPattern;
+        if (t.op == fpu_cases::kSin) {
+            m68k::fpu::Context c = {t.rounding, t.precision, 0};
+            m68k::fpu::sincos(c, t.src, result[0], result[1]); // uses more than sin()
+        } else {
+            result[0] = fpu_cases::run(t).x;
+        }
+        p = top - 2 * kStackLimit / 4;
+        while (p < top && *p == kPattern) p++;
+        const uint32_t used = (uint32_t)(top - p) * 4;
+        if (used > most) most = used;
+    }
+    return most;
+}
+
 } // namespace
 
 // Called from Reset_Handler (startup.cpp). Not named main: in a freestanding build main is an ordinary function.
@@ -176,6 +207,14 @@ int testMain() {
     const bool fpuOk = fpu_cases::checksum(fpu_cases::kChecksumCases) == fpu_cases::kChecksum;
     semihostPuts(fpuOk ? "fpu ok\n" : "fpu FAILED\n");
     ok = fpuOk && ok;
+    const uint32_t arithmetic = stackUse(fpu_cases::kMove, fpu_cases::kToPacked);
+    const uint32_t functions = stackUse(fpu_cases::kEtox, fpu_cases::kTan);
+    semihostPuts("fpu stack: arithmetic ");
+    putDec(arithmetic);
+    semihostPuts(", functions ");
+    putDec(functions);
+    semihostPuts(" bytes\n");
+    ok = arithmetic <= kStackLimit && functions <= kStackLimit && ok;
     semihostPuts(ok ? "PASS\n" : "FAIL\n");
     return ok ? 0 : 1;
 }
