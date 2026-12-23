@@ -88,6 +88,16 @@ tests there (`attention_`: halted, stopped, an interrupt to sample or take, `end
 computed from, and aborts if it does not. CI runs the unit tests and SingleStepTests with it in one job
 (`sst (ubuntu-latest, gcc-check-attention)`).
 
+## Sanitizers
+
+CI runs the unit tests and the examples with AddressSanitizer and UndefinedBehaviorSanitizer (Clang). To do the same:
+
+```sh
+cmake -S . -B build-san -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug \
+  "-DCMAKE_CXX_FLAGS=-O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+cmake --build build-san && cd build-san && ctest --output-on-failure
+```
+
 ## Coverage
 
 `tests/coverage/run.sh SST_DIR` measures the line and branch coverage of `src/` and `include/` with Clang and llvm-cov,

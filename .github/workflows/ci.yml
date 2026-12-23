@@ -193,6 +193,30 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
+  # All unit tests and examples with AddressSanitizer (with leak detection) and UndefinedBehaviorSanitizer. Any finding
+  # ends the program, so the test fails. Nothing is suppressed: ASan intercepts the longjmp() of a bus error and clears
+  # the marks of the stack frames it skips. Not run here: SingleStepTests/m68000 and the comparison of the FPU with MPFR.
+  sanitizers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Clang 18
+        run: .github/scripts/apt-install.sh clang-18 libclang-rt-18-dev
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_CXX_COMPILER=clang++-18 -DCMAKE_BUILD_TYPE=Debug \
+            "-DCMAKE_CXX_FLAGS=-O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+          cmake --build build --parallel
+      - name: Test
+        env:
+          UBSAN_OPTIONS: print_stacktrace=1
+        run: |
+          set -o pipefail
+          cd build
+          ctest --output-on-failure | tee ctest.log
+          if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
+
   # Line and branch coverage of src/ and include/, and the opcodes executed (docs/testing.md).
   # Fails when something is not covered that tests/coverage/gaps.txt does not list. The report is in the artifact "coverage".
   coverage:
@@ -281,7 +305,7 @@ jobs:
 
   # Single required check for branch protection: fails unless every job above succeeded.
   ci-ok:
-    needs: [build, sst, fpu-oracle, coverage, windows]
+    needs: [build, sst, fpu-oracle, sanitizers, coverage, windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15
