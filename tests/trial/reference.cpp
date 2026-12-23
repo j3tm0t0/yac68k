@@ -117,17 +117,21 @@ struct Result {
 // goes on. Returns the output from the start (or from the save point) and the final cycle count.
 Result run(Board& b, m68k::Cpu& cpu, uint64_t at, m68k::CpuState* save, Board* saveBoard, size_t* saveOut) {
     bool saved = save == nullptr;
-    while (!b.done) {
-        if (!saved && cpu.cycles() >= at) {
+    for (;;) {
+        // Every instruction boundary, also the one after the write that ends the run, can be the save point; if the
+        // run ends before N, the end is.
+        if (!saved && (cpu.cycles() >= at || b.done)) {
             cpu.saveState(*save);
             memcpy(saveBoard->ram, b.ram, RAM_SIZE);
             saveBoard->timer = b.timer;
+            saveBoard->done = b.done;
             saveBoard->out = b.out;
             *saveOut = b.out.size();
             saved = true;
             fprintf(stderr, "saved at cycles=%llu%s\n", (unsigned long long)cpu.cycles(),
                     cpu.stopped() ? ", stopped" : "");
         }
+        if (b.done) break;
         if (cpu.halted()) {
             fprintf(stderr, "halted\n");
             exit(1);

@@ -8,7 +8,8 @@ missing or unclear in the documentation. Whether the program works comes second.
 
 All of it is in the working directory (`<DIR>`):
 
-- `README.md` and `docs/`: the library's documentation (without the release notes for the maintainers).
+- `README.md`, `CHANGELOG.md` and `docs/`: the library's documentation (without the release notes for the
+  maintainers).
 - `include/yac68k/m68k.h`: the library's header.
 - `prefix/`: the library, built and installed with `cmake --install` (headers, static library, CMake package).
 - `board.md`: the description of the board and of the program to write.

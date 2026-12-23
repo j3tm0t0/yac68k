@@ -14,8 +14,8 @@ seen neither the source nor this project writes an emulator of an invented board
 ## Running a trial
 
 1. Make an empty directory outside the repository, `<DIR>`, and put in it:
-   - `README.md`, `docs/` without `docs/release.md` (it describes the trial), and `include/yac68k/m68k.h`, from the
-     commit under test. Check that nothing else in the copy describes the trial or this material;
+   - `README.md`, `CHANGELOG.md`, `docs/` without `docs/release.md` (it describes the trial), and
+     `include/yac68k/m68k.h`, from the commit under test. Check that nothing else in the copy describes the trial or this material;
    - `prefix/`: `cmake -S . -B build -DYAC68K_BUILD_TESTS=OFF -DYAC68K_BUILD_EXAMPLES=OFF`,
      `cmake --build build`, `cmake --install build --prefix <DIR>/prefix`;
    - `board.md`, `prompt.md` (with `<DIR>` replaced), and `rom.bin` and `rom.lst` from
@@ -31,4 +31,4 @@ seen neither the source nor this project writes an emulator of an invented board
 
 The reference shows the expected values: `ticks=5 bus errors=1` and the final cycle count. With `--state-check N` it
 also prints on standard error where it saved and whether the CPU was stopped there; `evaluate.sh` uses 3000 (stopped),
-7000 (not stopped) and 1500 (before the timer starts).
+7000 (not stopped), 1500 (before the timer starts) and 1000000 (after the end).

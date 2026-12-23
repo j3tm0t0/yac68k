@@ -19,8 +19,9 @@ python3 "$root/tests/trial/make_rom.py" "$work"
 ${CXX:-c++} -std=c++11 -O2 -I"$root/include" "$root"/src/*.cpp "$root/tests/trial/reference.cpp" -o "$work/reference"
 
 status=0
-# 3000: the CPU waits in STOP; 7000: it does not (the bus error and the printing); 1500: before the timer starts
-for args in "" "--state-check 3000" "--state-check 7000" "--state-check 1500"; do
+# 3000: the CPU waits in STOP; 7000: it does not (the bus error and the printing); 1500: before the timer starts;
+# 1000000: after the end (the end is the save point)
+for args in "" "--state-check 3000" "--state-check 7000" "--state-check 1500" "--state-check 1000000"; do
     # shellcheck disable=SC2086
     "$work/reference" "$work/rom.bin" $args >"$work/want" 2>/dev/null
     # shellcheck disable=SC2086

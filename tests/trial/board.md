@@ -14,7 +14,8 @@ TB-1 is an invented single-board computer with an MC68000. Write an emulator for
 | `$E00013` | byte, write | Timer interrupt vector V. |
 | `$E00020` | byte or word, write | End: the emulation stops after the instruction that writes here. |
 
-Every other address gives a bus error, for reads and for writes. RAM and ROM have no wait states.
+Every other access gives a bus error: other addresses, and other sizes or directions at the addresses above (for
+example a word at `$E00012`, a byte at `$E00010`, or a read of `$E00001`). RAM and ROM have no wait states.
 
 ## Timing
 
@@ -24,7 +25,10 @@ All times are values of the CPU's cycle counter (`cycles()`), which starts at 0 
 - The timer is looked at between instructions. The first deadline is the cycle count after the instruction that wrote
   P, plus P. At the first instruction boundary where the cycle count has reached a deadline, the timer requests
   interrupt level 4 and the next deadline is P cycles after the one just reached.
-- When the CPU acknowledges the level 4 interrupt, the timer gives vector V and drops its request.
+- When the CPU acknowledges the level 4 interrupt, the timer gives vector V and drops its request. Before the ROM
+  writes V, V is 15 (the uninitialized interrupt vector).
+- A period of 0 stops the timer. Writing P while the timer runs starts it again with the new period.
+- If several deadlines have passed at one boundary, the timer requests once and the next deadline moves by P once.
 - While the CPU waits in STOP, time passes as the CPU counts it: do not skip ahead to the next deadline.
 
 ## The program
@@ -34,7 +38,8 @@ on a line of its own, after what the ROM printed.
 
 `board rom.bin --state-check N`:
 
-1. Runs the ROM until the cycle count first reaches N at an instruction boundary.
+1. Runs the ROM until the cycle count first reaches N at an instruction boundary. If the ROM ends first, the end is
+   the save point.
 2. Saves the CPU state, the RAM and the timer (with its next deadline and a pending request).
 3. Runs to the end, as without `--state-check`.
 4. Makes a new CPU and a new board, loads the saved state into them, and runs them to the end.
