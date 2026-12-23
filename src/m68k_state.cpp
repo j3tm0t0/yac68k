@@ -306,16 +306,19 @@ bool CpuCore::validState(const CpuState& s) {
     if (s.sfc > 7 || s.dfc > 7) return false;
     if (s.model == Model::M68000 && (s.vbr | s.sfc | s.dfc) != 0) return false; // the 68000 has none
     if (s.version == 4) return true; // without the fields below
-    bool m68020 = s.model == Model::M68020 || s.model == Model::M68EC020;
-    if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 only
-    if (!m68020 && (s.holdValid || s.cacheDisabled || (s.holdAddr | s.holdData) != 0)) return false;
-    if ((s.cacr & ~CACR_BITS) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
+    bool m68020 = s.model >= Model::M68020; // and later models
+    if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 and later
+    if (!m68020 && (s.holdValid || (s.holdAddr | s.holdData) != 0)) return false;
+    if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020) return false; // setCacheDisabled()
+    if ((s.cacr & ~cacrBits(s.model)) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
     // A coprocessor instruction that waits: 68020 only; with copState 0 the other fields are 0, as saveState() writes
     // them. Its operation word and internal word are checked as RTE checks frame $9 (src/m68020_cop.inc)
     if (s.copState == COP_NONE) {
         if (s.copInterrupts || (s.copOp | s.copIrc | s.copInternal | s.copFormat | s.copPc | s.copEa) != 0) return false;
     } else {
         if (!m68020 || s.copState > COP_RESTORE || s.halted || s.stopped || s.ird != s.copOp) return false;
+        // The 68030's coprocessor ID 0 is its MMU, not a coprocessor (UM 1-13, 10-4)
+        if (s.model >= Model::M68030 && (s.copOp & 0x0e00) == 0) return false;
         if (s.copState == COP_RESPONSE ? !copResumable(s.copOp, s.copInternal) || s.copFormat != 0
                                        : !copRestoreOp(s.copOp))
             return false;
@@ -411,12 +414,55 @@ void CpuCore::assignCacheState(const CacheState& s) {
 }
 #endif
 
+// The consistency check of TC with E = 1 (UM 9-54, 9-56): PS is 8 or more, and PS, IS and the TIx fields up to the
+// first one that is 0 add up to 32
+bool CpuCore::tcValid(uint32_t tc) {
+    const unsigned ps = (tc >> 20) & 15, is = (tc >> 16) & 15;
+    if (ps < 8) return false;
+    unsigned sum = ps + is;
+    for (int shift = 12; shift >= 0; shift -= 4) {
+        const unsigned ti = (tc >> shift) & 15;
+        if (ti == 0) break;
+        sum += ti;
+    }
+    return sum == 32;
+}
+
+void CpuCore::getMmuRegisters(MmuRegisters& r) const {
+    r.tc = tc_;
+    r.crp = crp_;
+    r.srp = srp_;
+    r.tt0 = tt0_;
+    r.tt1 = tt1_;
+    r.mmusr = mmusr_;
+}
+
+// Everything is checked before anything changes. A changed register is checked as PMOVE checks it (UM 9-53, 9-54);
+// an unchanged one is not, so that the values after reset (CRP and SRP with DT = 0) can be written back. PMOVE without
+// FD also flushes the ATC; this will too, when the ATC exists (M12.3)
+bool CpuCore::setMmuRegisters(const MmuRegisters& r) {
+    if (!hasMmu()) return false;
+    if ((r.tc & ~TC_BITS) != 0 || ((r.tt0 | r.tt1) & ~TT_BITS) != 0 || (r.mmusr & ~MMUSR_BITS) != 0) return false;
+    if (((r.crp | r.srp) & ~(RP_BITS | 15)) != 0) return false;
+    if (r.tc != tc_ && (r.tc & TC_E) != 0 && !tcValid(r.tc)) return false;
+    const uint64_t crp = r.crp & RP_BITS, srp = r.srp & RP_BITS;
+    if (crp != crp_ && ((crp >> 32) & 3) == 0) return false;
+    if (srp != srp_ && ((srp >> 32) & 3) == 0) return false;
+    tc_ = r.tc;
+    crp_ = crp;
+    srp_ = srp;
+    tt0_ = r.tt0;
+    tt1_ = r.tt1;
+    mmusr_ = r.mmusr;
+    return true;
+}
+
 #if __cplusplus < 201703L
 // Before C++17, odr-used static constexpr members need a definition outside the class
 constexpr int CpuCore::FAST_PAGES;
 constexpr uint32_t CpuCore::NO_FAULT_PC;
-constexpr uint32_t CpuCore::CACR_BITS;
 constexpr uint32_t CpuCore::HOLD_VALID;
+constexpr uint64_t CpuCore::RP_BITS;
 #endif
 
 } // namespace detail
