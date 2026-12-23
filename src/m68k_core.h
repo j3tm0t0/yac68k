@@ -19,10 +19,11 @@
 #define YAC68K_HOT YAC68K_ALWAYS_INLINE
 
 namespace m68k {
+namespace detail {
 
 // MODEL: 0 for the MC68000 (the only model so far). Core<MODEL> adds no data members to CpuCore, so that Cpu can hold
 // any model's core in the same storage.
-template <int MODEL> class Core : public detail::CpuCore {
+template <int MODEL> class Core : public CpuCore {
 public:
     explicit Core(Bus* bus) : CpuCore(bus) {}
 
@@ -38,7 +39,12 @@ public:
     static int handlerCount_;
     static void buildTable(); // once, before the first Core of this model (Cpu::Cpu())
     static Handler decode(uint16_t op);
-    inline void execOne();
+    YAC68K_ALWAYS_INLINE bool execOne();
+    enum { ATTEND_EXECUTE, ATTEND_DONE, ATTEND_END_RUN };
+    YAC68K_NOINLINE int attend(); // the slow path of execOne(), kept out of the instruction loop
+#ifdef YAC68K_CHECK_ATTENTION
+    static void attentionMismatch();
+#endif
     YAC68K_NOINLINE void runUntil(uint64_t end);
     YAC68K_NOINLINE void runElapsed(uint64_t start, uint64_t n);
     // Bound on how far one instruction (with its exception processing and addCycles() calls) can run past the end
@@ -158,8 +164,6 @@ public:
     uint8_t sbcd(uint8_t s, uint8_t d);
 };
 
-namespace detail {
-
 // For the tests (opcode_test, the coverage recorder): the MC68000's opcode table. These are plain functions defined in
 // src/m68k.cpp, so that a test does not depend on which template members the library's object file happens to emit.
 struct Table68000 {
@@ -175,5 +179,4 @@ struct Table68000 {
 };
 
 } // namespace detail
-
 } // namespace m68k

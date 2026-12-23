@@ -106,6 +106,9 @@ if(YAC68K_BUILD_TESTS)
   add_executable(yac68k_cpu_api_test tests/cpu_api_test.cpp)
   target_link_libraries(yac68k_cpu_api_test PRIVATE yac68k::yac68k)
   add_test(NAME cpu_api_test COMMAND yac68k_cpu_api_test)
+  add_executable(yac68k_run_control_test tests/run_control_test.cpp)
+  target_link_libraries(yac68k_run_control_test PRIVATE yac68k::yac68k)
+  add_test(NAME run_control_test COMMAND yac68k_run_control_test)
   add_executable(yac68k_address_error_test tests/address_error_test.cpp)
   target_link_libraries(yac68k_address_error_test PRIVATE yac68k::yac68k)
   add_test(NAME address_error_test COMMAND yac68k_address_error_test)
@@ -187,7 +190,8 @@ if(YAC68K_BUILD_TESTS)
     # and executes invalid opcodes only. Not table_thread_test: the recorder constructs a Cpu before main(), and the
     # test needs the first construction to happen in its threads.
     foreach(test yac68k_cpu_test yac68k_cpu_api_test yac68k_cpu_divbcd_test yac68k_instruction_test
-                 yac68k_address_error_test yac68k_trace_test yac68k_bus_order_test yac68k_sst_runner)
+                 yac68k_address_error_test yac68k_trace_test yac68k_bus_order_test yac68k_run_control_test
+                 yac68k_sst_runner)
       if(TARGET ${test})
         target_sources(${test} PRIVATE tests/coverage/opcode_recorder.cpp)
         target_include_directories(${test} PRIVATE src) # the opcode table (src/m68k_core.h)

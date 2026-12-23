@@ -7,6 +7,8 @@
 
 namespace m68k {
 
+using detail::Core;
+
 static_assert(sizeof(Core<0>) == sizeof(detail::CpuCore) && alignof(Core<0>) == alignof(detail::CpuCore),
               "Core<MODEL> must not add data members");
 
@@ -14,7 +16,7 @@ static_assert(sizeof(Core<0>) == sizeof(detail::CpuCore) && alignof(Core<0>) == 
 // Coverage builds only: instantiate every non-template member, so that one that nothing calls shows as not covered.
 // Other builds instantiate what is used: an explicit instantiation makes every member an exported weak symbol, which
 // costs a call through a stub per instruction on some platforms
-template class Core<0>;
+template class detail::Core<0>;
 #endif
 
 namespace {
@@ -44,6 +46,15 @@ bool Cpu::loadState(const CpuState& s) {
     // the core checks the rest and changes the model with it
     if (s.version != CpuState::VERSION || !modelAvailable(s.model)) return false;
     return core68000(storage_)->loadState(s);
+}
+
+bool Cpu::setControlRegisters(const ControlRegisters& r) {
+    detail::CpuCore* c = core();
+    if (c->model_ == Model::M68000 || r.sfc > 7 || r.dfc > 7) return false; // the 68000 has none
+    c->vbr_ = r.vbr;
+    c->sfc_ = r.sfc;
+    c->dfc_ = r.dfc;
+    return true;
 }
 
 void Cpu::reset() { core68000(storage_)->reset(); }

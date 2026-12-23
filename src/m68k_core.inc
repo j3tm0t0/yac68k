@@ -1,7 +1,13 @@
 // MC68000 CPU core: registers, bus access, exceptions, effective addresses, execution loop (included from m68k.cpp)
 #include "m68k_core.h"
 
+#ifdef YAC68K_CHECK_ATTENTION
+#include <stdio.h>
+#include <stdlib.h>
+#endif
+
 namespace m68k {
+namespace detail {
 
 template <int MODEL> uint16_t Core<MODEL>::index_[65536];
 template <int MODEL> typename Core<MODEL>::Handler Core<MODEL>::handlers_[Core<MODEL>::MAX_HANDLERS];
@@ -178,6 +184,7 @@ template <int MODEL> uint32_t Core<MODEL>::pop32() {
 // Group 1 / 2 exceptions (traps, illegal instructions; interrupts have their own)
 template <int MODEL> void Core<MODEL>::exception(int vector, uint32_t pushPc, int idleBefore) {
     stopped_ = false; // exception processing ends the stopped state (e.g. a trace during STOP)
+    updateAttention();
     setFaultPc(pc_);   // PC stacked by an address or bus error on the stack writes (not the value the instruction left)
     uint16_t old = getSR();
     setSupervisor(true);
@@ -203,6 +210,7 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
     setSupervisor(true);
     tflag_ = false;
     imask_ = level;
+    updateAttention();
     idle(6);
     a_[7] -= 6;
     write<2>(a_[7] + 4, pc_ & 0xffff);
@@ -233,6 +241,7 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
     if (inGroup0_) {
         // Another one during exception processing is a double fault: the CPU halts
         halted_ = true;
+        updateAttention();
         faultPcSet_ = false;
         faultNotInstr_ = false;
         YAC68K_LONGJMP(abort_, 1);
@@ -282,9 +291,11 @@ template <int MODEL> void Core<MODEL>::reset() {
     tflag_ = false;
     setSupervisor(true);
     imask_ = 7;
+    updateAttention();
     if (YAC68K_SETJMP(abort_)) {
         inGroup0_ = false;
         halted_ = true;
+        updateAttention();
         return;
     }
     // A bus or address error during reset halts without stacking (as a double fault)
@@ -300,11 +311,22 @@ template <int MODEL> void Core<MODEL>::reset() {
     faultPcSet_ = false; // drop the value jump() set (the saved state must not depend on the PC before the reset)
 }
 
-// Execute one instruction (or one round of exception processing). The caller has done the setjmp
-template <int MODEL> inline void Core<MODEL>::execOne() {
+#ifdef YAC68K_CHECK_ATTENTION
+// A debug check (hosted builds): attention_ differs from what its inputs give, so some change of them did not call
+// updateAttention()
+template <int MODEL> void Core<MODEL>::attentionMismatch() {
+    fprintf(stderr, "yac68k: attention_ does not match the state (YAC68K_CHECK_ATTENTION)\n");
+    abort();
+}
+#endif
+
+// What execOne() does when attention_ is set. Returns ATTEND_EXECUTE to go on with the instruction, ATTEND_DONE when
+// this round was used otherwise (halted, stopped, an interrupt), ATTEND_END_RUN to end run() (endRun()).
+template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
+    if (endRequest_) return ATTEND_END_RUN;
     if (halted_) {
         cycles_ += 4;
-        return;
+        return ATTEND_DONE;
     }
     // Interrupts: level 7 is taken on the edge (NMI)
     if (ipl_ != lastIpl_) {
@@ -315,13 +337,28 @@ template <int MODEL> inline void Core<MODEL>::execOne() {
         if (ipl_ == 7) nmiPending_ = false;
         if (ipl_ > imask_ || ipl_ == 7) {
             stopped_ = false;
+            updateAttention(); // before interrupt(), which may end with a longjmp (a bus error on the stack)
             interrupt(ipl_);
-            return;
+            return ATTEND_DONE;
         }
     }
+    updateAttention();
     if (stopped_) {
         idle(4);
-        return;
+        return ATTEND_DONE;
+    }
+    return ATTEND_EXECUTE;
+}
+
+// Execute one instruction (or one round of exception processing). The caller has done the setjmp. Returns false when
+// run() is to end (endRun())
+template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
+#ifdef YAC68K_CHECK_ATTENTION
+    if (attention_ != computeAttention()) attentionMismatch();
+#endif
+    if (attention_) {
+        int r = attend();
+        if (r != ATTEND_EXECUTE) return r == ATTEND_DONE;
     }
     bool trace = tflag_;
     uint16_t op = ird_;
@@ -330,12 +367,14 @@ template <int MODEL> inline void Core<MODEL>::execOne() {
     faultPcSet_ = false;
     handlers_[index_[op]](this, op);
     if (trace && !noTrace_) exception(9, pc_, 4); // the trace exception takes 34 cycles
+    return true;
 }
 
 template <int MODEL> int64_t Core<MODEL>::run(int64_t cycles) {
     if (cycles <= 0) return 0;
     const uint64_t start = cycles_;
     const uint64_t n = (uint64_t)cycles;
+    running_ = true; // endRun() works from here on
     // When a group 0 exception aborts an instruction, execution comes back here and continues
     if (YAC68K_SETJMP(abort_)) inGroup0_ = false;
     // If the last instruction's overrun past the end (less than RUN_SLACK, with addCycles()) cannot wrap the counter,
@@ -344,18 +383,22 @@ template <int MODEL> int64_t Core<MODEL>::run(int64_t cycles) {
         runUntil(start + n);
     else
         runElapsed(start, n);
+    running_ = endRequest_ = false;
+    updateAttention();
     return (int64_t)(cycles_ - start);
 }
 
 // The instruction loop of run(). Kept apart from the setjmp: in the same function, `this` and other values cannot stay
 // in registers and are read from memory each time
 template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::runUntil(uint64_t end) {
-    while (cycles_ < end) execOne();
+    while (cycles_ < end && execOne()) {
+    }
 }
 
 // The loop for when the counter can wrap: compares the elapsed cycles
 template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::runElapsed(uint64_t start, uint64_t n) {
-    while (cycles_ - start < n) execOne();
+    while (cycles_ - start < n && execOne()) {
+    }
 }
 
 // ---------------------------------------------------------------- effective addresses
@@ -589,6 +632,7 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
     return r;
 }
 
+} // namespace detail
 } // namespace m68k
 
 #include "m68k_ops.inc"

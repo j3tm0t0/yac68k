@@ -382,11 +382,11 @@ bool sameState(const m68k::CpuState& a, const m68k::CpuState& b) {
            a.cycles == b.cycles && a.ipl == b.ipl && a.lastIpl == b.lastIpl && a.nmiPending == b.nmiPending &&
            a.halted == b.halted && a.stopped == b.stopped && a.inGroup0 == b.inGroup0 && a.faultPc == b.faultPc &&
            a.faultNotInstr == b.faultNotInstr && a.noTrace == b.noTrace && a.inIack == b.inIack && a.curOp == b.curOp &&
-           a.model == b.model;
+           a.model == b.model && a.vbr == b.vbr && a.sfc == b.sfc && a.dfc == b.dfc;
 }
 
 // loadState() returns ok. When it rejects s, the current state stays unchanged.
-// Every field of s differs from the current state
+// Every field of s that loadState() lets differ on this model differs from the current state
 void checkLoad(m68k::Cpu& cpu, const m68k::CpuState& s, bool ok) {
     m68k::CpuState before, after;
     cpu.saveState(before);
@@ -402,7 +402,8 @@ void testLoadStateRanges() {
     static m68k::Cpu cpu(&mem);
     mem.init();
     start(cpu, mem, 0x2700);
-    // A state that differs from the current one in every field (inGroup0 and inIack can only be false outside step())
+    // A state that differs from the current one in every field (inGroup0 and inIack can only be false outside step(),
+    // and vbr, sfc and dfc only 0 on the 68000)
     m68k::CpuState now, other;
     cpu.saveState(now);
     other = now;
@@ -451,6 +452,16 @@ void testLoadStateRanges() {
             checkLoad(cpu, s, value >= 0 && value <= 7);
         }
     }
+    // Control registers: all 0 on the 68000 (the only model of this build that loadState() accepts)
+    const uint32_t kValues[] = {1, 7, 8, 0x80000000};
+    uint32_t m68k::CpuState::*const kControl[] = {&m68k::CpuState::vbr, &m68k::CpuState::sfc, &m68k::CpuState::dfc};
+    for (auto field : kControl) {
+        for (uint32_t value : kValues) {
+            s = other;
+            s.*field = value;
+            checkLoad(cpu, s, false);
+        }
+    }
     uint32_t m68k::CpuState::*const kFlags[] = {&m68k::CpuState::flagX, &m68k::CpuState::flagN, &m68k::CpuState::flagZ,
                                                 &m68k::CpuState::flagV, &m68k::CpuState::flagC};
     for (auto field : kFlags) {
@@ -484,12 +495,38 @@ void testModels() {
     m68k::CpuState s;
     cpu.saveState(s);
     CHECK_EQ(s.model == m68k::Model::M68000, true);
+    CHECK_EQ(s.vbr | s.sfc | s.dfc, 0u);
+}
+
+// The control registers: the 68000 has none, so they read as 0 and setControlRegisters() refuses any value
+void testControlRegisters() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.init();
+    start(cpu, mem, 0x2700);
+    m68k::ControlRegisters c;
+    c.vbr = c.sfc = c.dfc = 0x55;
+    cpu.getControlRegisters(c);
+    CHECK_EQ(c.vbr, 0u);
+    CHECK_EQ(c.sfc, 0u);
+    CHECK_EQ(c.dfc, 0u);
+    m68k::CpuState before, after;
+    cpu.saveState(before);
+    m68k::ControlRegisters zero;
+    CHECK_EQ(cpu.setControlRegisters(zero), false); // also 0: the 68000 has no such registers
+    c.vbr = 0x1000;
+    c.sfc = 5;
+    c.dfc = 1;
+    CHECK_EQ(cpu.setControlRegisters(c), false);
+    cpu.saveState(after);
+    CHECK_EQ(sameState(after, before), true);
 }
 
 } // namespace
 
 int main() {
     testModels();
+    testControlRegisters();
     testFastPages();
     testWaitingInStop();
     testHalted();

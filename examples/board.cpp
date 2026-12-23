@@ -27,7 +27,9 @@
 // prints "bus error" and writes 0 to EXIT.
 //
 // The host loop shows how to run the CPU between device events: run the CPU up to the next timer event, then
-// update the timer and the interrupt line. While the CPU waits in STOP, it skips ahead to the next event.
+// update the timer and the interrupt line. While the CPU waits in STOP, it skips ahead to the next event. A write
+// that changes the next event (TIMER_PERIOD) or ends the emulation (EXIT) calls endRun(), so that the host loop sees
+// it right after that instruction.
 #include <stdio.h>
 #include <string.h>
 
@@ -85,6 +87,7 @@ public:
         if (addr == IO_EXIT) {
             exited = true;
             exitCode = value;
+            cpu->endRun(); // stop right after this instruction
             return;
         }
         busErrors++;
@@ -100,6 +103,7 @@ public:
             timerPeriod = value;
             // cpu->cycles() includes this bus access, so the period counts from the end of the write
             nextEvent = cpu->cycles() + value;
+            cpu->endRun(); // the host loop computes the next run() from the new event
             return;
         }
         if (addr == IO_TIMER_ACK) {
@@ -219,27 +223,21 @@ int main() {
     cpu.reset();
 
     const uint64_t limit = 1000000; // give up after this many cycles
-    // The longest time the CPU runs before the host looks at the devices again. A device event that the CPU itself
-    // causes in the middle of run() (here: a write to TIMER_PERIOD) is seen only after that, so this is also the
-    // largest delay of such an event. The core has no call to end run() early from a Bus callback.
-    const int64_t maxSlice = 1000;
     while (!board.exited && !cpu.halted() && cpu.cycles() < limit) {
         bool timerPending = board.timerPeriod != 0 && board.nextEvent > cpu.cycles();
         if (cpu.waitingInStop() && timerPending) {
             // Nothing can happen before the next event: skip the idle cycles
             cpu.setCycles(board.nextEvent);
         } else {
-            // Run up to the next device event. run() finishes the instruction in progress, so it may run a little
-            // longer; the interrupt is then taken after that instruction, as on real hardware.
-            int64_t budget = maxSlice;
-            if (timerPending && board.nextEvent - cpu.cycles() < (uint64_t)budget)
-                budget = (int64_t)(board.nextEvent - cpu.cycles());
-            cpu.run(budget);
+            // Run up to the next device event (or to the limit). run() finishes the instruction in progress, so it
+            // may run a little longer; the interrupt is then taken after that instruction, as on real hardware. A
+            // device that the CPU changes during run() calls endRun(), and run() returns after that instruction.
+            uint64_t end = timerPending && board.nextEvent < limit ? board.nextEvent : limit;
+            cpu.run((int64_t)(end - cpu.cycles()));
         }
         board.updateTimer();
     }
-    // After the write to EXIT, the CPU ran to the end of that run() call, so the cycle count below depends on the
-    // slice length.
+    // The write to EXIT ended the last run(), so the cycle count below is that of the instruction that wrote it
 
     uint16_t ticks = (uint16_t)((board.ram[0] << 8) | board.ram[1]);
     printf("exit code %d, %u ticks, %d bus error(s), %llu cycles\n", board.exitCode, (unsigned)ticks, board.busErrors,

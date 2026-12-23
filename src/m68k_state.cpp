@@ -15,6 +15,7 @@ CpuCore::CpuCore(Bus* bus) : bus_(bus) {
     sflag_ = true;
     tflag_ = false;
     imask_ = 7;
+    updateAttention();
 }
 
 void CpuCore::getRegisters(Registers& r) const {
@@ -54,6 +55,7 @@ void CpuCore::setRegisters(const Registers& r) {
     ird_ = r.prefetch[0];
     irc_ = r.prefetch[1];
     halted_ = stopped_ = false;
+    updateAttention();
     inGroup0_ = false;
     faultPcSet_ = false;
     faultNotInstr_ = false;
@@ -105,12 +107,17 @@ void CpuCore::saveState(CpuState& s) const {
     s.inIack = inIack_;
     s.curOp = curOp_;
     s.model = model_;
+    s.vbr = vbr_;
+    s.sfc = sfc_;
+    s.dfc = dfc_;
 }
 
 bool CpuCore::loadState(const CpuState& s) {
     // The version and the model are checked by Cpu::loadState(), the only caller
     if ((s.flagX | s.flagN | s.flagZ | s.flagV | s.flagC) > 1) return false;
     if (s.imask < 0 || s.imask > 7 || s.ipl < 0 || s.ipl > 7 || s.lastIpl < 0 || s.lastIpl > 7) return false;
+    if (s.sfc > 7 || s.dfc > 7) return false;
+    if (s.model == Model::M68000 && (s.vbr | s.sfc | s.dfc) != 0) return false; // the 68000 has none
     for (int i = 0; i < 8; i++) {
         d_[i] = s.d[i];
         a_[i] = s.a[i];
@@ -133,6 +140,7 @@ bool CpuCore::loadState(const CpuState& s) {
     nmiPending_ = s.nmiPending;
     halted_ = s.halted;
     stopped_ = s.stopped;
+    updateAttention();
     inGroup0_ = false; // only true inside step() / run() / reset()
     faultPc_ = s.faultPc;
     faultPcSet_ = s.faultPc != NO_FAULT_PC;
@@ -141,6 +149,9 @@ bool CpuCore::loadState(const CpuState& s) {
     inIack_ = false; // only true inside step() / run() / reset(); its jmp_buf is not part of the state
     curOp_ = s.curOp;
     model_ = s.model;
+    vbr_ = s.vbr;
+    sfc_ = s.sfc;
+    dfc_ = s.dfc;
     return true;
 }
 

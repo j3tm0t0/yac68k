@@ -3,6 +3,7 @@
 // opcodes $Axxx and $Fxxx give the line A and line F exceptions.
 
 namespace m68k {
+namespace detail {
 
 namespace {
 
@@ -398,4 +399,5 @@ template <int MODEL> void Core<MODEL>::buildTable() {
     }
 }
 
+} // namespace detail
 } // namespace m68k

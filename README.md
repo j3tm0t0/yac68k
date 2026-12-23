@@ -136,7 +136,7 @@ The header is `yac68k/m68k.h`; everything is in namespace `m68k`. `yac68k/m68k_i
 (operand size masks, sign extension) that other code may reuse.
 
 The API is what this section describes. `m68k::detail` (the state of the CPU in `detail::CpuCore`) is internal and
-may change; the instruction code is in the class template `Core` in `src/m68k_core.h`, which is not installed.
+may change; the instruction code is in the class template `detail::Core` in `src/m68k_core.h`, which is not installed.
 
 ### Memory map: the Bus
 
@@ -189,6 +189,11 @@ and is not available yet.
 - `run(n)` executes instructions until at least `n` cycles have passed, and returns the cycles used. It usually
   runs a little longer than `n`, because it stops only between instructions. `run(n)` with `n <= 0` returns 0 and
   does nothing. A bus error or address error does not stop `run()`; the CPU takes the exception and goes on.
+- `endRun()`, called from a Bus callback during `run()`, ends `run()` after the current instruction and its exception
+  processing (a trace exception or a bus error that follows included). `run()` then returns the cycles used so far,
+  which may be fewer than asked, and the next `run()` goes on from there. Use it when a device changes what the host
+  loop must do next, for example when the program sets a timer (see [examples/board.cpp](examples/board.cpp)).
+  Outside `run()` it does nothing. Like the other calls, it must come from the thread that runs the CPU.
 - `cycles()` is a 64-bit counter. `setCycles(c)` replaces it, for example to move to another time base. `run()`
   works across a wrap of the counter, as long as one instruction with its exception processing and all wait states
   takes less than 2^62 cycles.
@@ -245,6 +250,10 @@ From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes
   prefetch words (IRD, the word at PC, and IRC, the word at PC + 2). The CPU executes the instruction in IRD next, so
   if you change the PC, also load the two words at the new PC.
 - `setRegisters()` also ends the halted and stopped states.
+- `getControlRegisters()` / `setControlRegisters()` read and write `m68k::ControlRegisters`: VBR, SFC and DFC, the
+  registers that the 68010 and later models add. They are not in `Registers`. On the 68000, `getControlRegisters()`
+  gives 0 for all three and `setControlRegisters()` returns false. `setControlRegisters()` also returns false for SFC
+  or DFC above 7; when it returns false, nothing changes.
 - While stopped, `getRegisters()` gives the address of the STOP instruction as PC, and the STOP and its immediate
   as the prefetch words.
 - Passing those registers back to `setRegisters()` leaves the stopped state, so the CPU executes the STOP again:
@@ -279,9 +288,10 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 
 - Call them outside `step()`, `run()` and `reset()`.
 - The fast page tables and the Bus pointer are not part of the state.
-- `saveState()` sets `version` to `m68k::CpuState::VERSION` (3) and `model` to the current model. `loadState()`
+- `saveState()` sets `version` to `m68k::CpuState::VERSION` (4) and `model` to the current model. `loadState()`
   returns false and changes nothing if the version differs, the build does not have the model, or a value is out of
-  range (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7). Otherwise it also switches to the model.
+  range (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc` or `dfc` above 7, or a control
+  register other than 0 on the 68000). Otherwise it also switches to the model.
   The comment on `CpuState` in `yac68k/m68k.h` says how to convert a state of an older version.
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
 - How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler.

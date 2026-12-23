@@ -25,3 +25,16 @@ all include/yac68k/m68k.h line 1 static void operator delete(void*, void*) noexc
 all src/m68k_decode.inc never-true@017 1 if (handlerCount_ == MAX_HANDLERS) {
 all src/m68k_decode.inc line 1 index_[op] = 0;
 all src/m68k_decode.inc line 1 continue;
+
+# setControlRegisters() can store values, and loadState() accept a model other than the 68000, only on a model with
+# control registers (the 68010 and later); this build has only the 68000. The 68010 will cover these lines.
+all src/m68k.cpp never-false@009 1 if (c->model_ == Model::M68000 || r.sfc > 7 || r.dfc > 7) return false; // the 68000 has none
+all src/m68k.cpp never-true@039 1 if (c->model_ == Model::M68000 || r.sfc > 7 || r.dfc > 7) return false; // the 68000 has none
+all src/m68k.cpp never-false@039 1 if (c->model_ == Model::M68000 || r.sfc > 7 || r.dfc > 7) return false; // the 68000 has none
+all src/m68k.cpp never-true@052 1 if (c->model_ == Model::M68000 || r.sfc > 7 || r.dfc > 7) return false; // the 68000 has none
+all src/m68k.cpp never-false@052 1 if (c->model_ == Model::M68000 || r.sfc > 7 || r.dfc > 7) return false; // the 68000 has none
+all src/m68k.cpp line 1 c->vbr_ = r.vbr;
+all src/m68k.cpp line 1 c->sfc_ = r.sfc;
+all src/m68k.cpp line 1 c->dfc_ = r.dfc;
+all src/m68k.cpp line 2 return true;
+all src/m68k_state.cpp never-false@009 1 if (s.model == Model::M68000 && (s.vbr | s.sfc | s.dfc) != 0) return false; // the 68000 has none

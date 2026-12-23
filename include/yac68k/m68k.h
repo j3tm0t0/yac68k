@@ -81,6 +81,14 @@ struct Registers {
     uint16_t prefetch[2]; // [0] = IRD (the word at pc), [1] = IRC (the word at pc + 2)
 };
 
+// Control registers of the 68010 and later models (those that MOVEC reaches). The 68000 has none. Separate from
+// Registers, so that code that fills a Registers without clearing it never sets them by accident.
+struct ControlRegisters {
+    uint32_t vbr = 0; // vector base register
+    uint32_t sfc = 0; // source function code, 0..7
+    uint32_t dfc = 0; // destination function code, 0..7
+};
+
 // CPU models. Cpu(Bus*) gives an MC68000; Cpu::setModel() chooses another one if the build has it
 // (Cpu::modelAvailable()). The values are stored in CpuState and do not change.
 enum class Model : uint8_t {
@@ -97,9 +105,10 @@ enum class Model : uint8_t {
 //   STOP opcode (0x4E72) and its immediate, the two words at pc - 4. If stopped, load ird and irc from the words at
 //   pc - 4 and pc - 2; otherwise nothing changes.
 // - Version 2 to 3: version 3 adds model. Set model to Model::M68000 (the only model before version 3).
+// - Version 3 to 4: version 4 adds vbr, sfc and dfc. Set them to 0.
 // Then set version to VERSION.
 struct CpuState {
-    static constexpr uint32_t VERSION = 3;
+    static constexpr uint32_t VERSION = 4;
     uint32_t version; // saveState() writes VERSION; loadState() rejects other values
     Model model;      // loadState() switches the Cpu to this model, or returns false if the build does not have it
     uint32_t d[8];
@@ -122,6 +131,9 @@ struct CpuState {
     bool noTrace;
     bool inIack; // always false outside step() / run() / reset(); loadState() ignores it
     uint16_t curOp;
+    // Control registers (ControlRegisters). loadState() rejects sfc or dfc above 7, and any nonzero value for a model
+    // without them (the 68000)
+    uint32_t vbr, sfc, dfc;
 };
 
 namespace detail {
@@ -164,6 +176,16 @@ public:
     bool nmiPending_ = false;
     bool halted_ = false;
     bool stopped_ = false;
+    // Something to do before the next instruction: halted, stopped, an interrupt to sample or take, or endRun().
+    // One flag, so that the instruction loop tests one value. Every change of its inputs calls updateAttention()
+    // (YAC68K_CHECK_ATTENTION checks this before each instruction).
+    bool attention_ = false;
+    bool running_ = false;    // inside run()
+    bool endRequest_ = false; // endRun() was called in this run()
+    bool computeAttention() const {
+        return halted_ || stopped_ || nmiPending_ || ipl_ != lastIpl_ || ipl_ > imask_ || endRequest_;
+    }
+    void updateAttention() { attention_ = computeAttention(); }
     bool inGroup0_ = false;
     static constexpr uint32_t NO_FAULT_PC = 0xffffffff;
     uint32_t faultPc_ = 0;     // PC pushed by a group 0 exception if faultPcSet_ (else pc_ + 2)
@@ -178,6 +200,7 @@ public:
     jmp_buf iackAbort_;
     uint16_t curOp_ = 0; // opcode being executed (pushed in a group 0 exception frame)
     Model model_ = Model::M68000;
+    uint32_t vbr_ = 0, sfc_ = 0, dfc_ = 0; // control registers (68010 and later)
     jmp_buf abort_;
 
     // ---- SR ----
@@ -204,6 +227,7 @@ public:
         tflag_ = (sr & 0x8000) != 0;
         setSupervisor((sr & 0x2000) != 0);
         imask_ = (sr >> 8) & 7;
+        updateAttention();
         setCCR((uint8_t)sr);
     }
     int fcData() const { return sflag_ ? FC_SUPER_DATA : FC_USER_DATA; }
@@ -272,16 +296,37 @@ public:
     // Execute one instruction (or one exception) and return the cycles used (correct while that is below 2^31)
     int step();
     // Run until at least `cycles` cycles have passed and return the cycles used (usually a little more than asked).
-    // Returns 0 without running for cycles <= 0. The cycle counter may wrap around.
+    // Returns 0 without running for cycles <= 0. The cycle counter may wrap around. Ends earlier after endRun().
     int64_t run(int64_t cycles);
+    // From a Bus callback inside run(): end run() after the current instruction, with its exception processing (a
+    // following trace exception included). run() then returns the cycles used so far, which may be fewer than asked;
+    // the next run() continues from there. Also works when busError() follows in the same callback. Outside run()
+    // (in step(), reset() or between calls) it does nothing. Not for use from another thread. run() must return
+    // normally: if a callback leaves it with a C++ exception, the CPU still counts as inside run(), and an endRun()
+    // before the next run() makes step() return 0 without executing anything until then.
+    void endRun() {
+        detail::CpuCore* c = core();
+        if (c->running_) c->endRequest_ = c->attention_ = true;
+    }
 
     // Interrupt request level (0..7). Set it whenever it changes.
     // The rising edge to level 7 (NMI) is sampled only between instructions; going 7 -> 0 within one instruction
     // loses it.
-    void setIPL(int level) { core()->ipl_ = level & 7; }
+    void setIPL(int level) {
+        core()->ipl_ = level & 7;
+        core()->updateAttention();
+    }
 
     void getRegisters(Registers& r) const { core()->getRegisters(r); }
     void setRegisters(const Registers& r) { core()->setRegisters(r); }
+    // Control registers (68010 and later). On the 68000, getControlRegisters() gives all 0, and setControlRegisters()
+    // returns false. It also returns false for sfc or dfc above 7; false changes nothing.
+    void getControlRegisters(ControlRegisters& r) const {
+        r.vbr = core()->vbr_;
+        r.sfc = core()->sfc_;
+        r.dfc = core()->dfc_;
+    }
+    YAC68K_NODISCARD bool setControlRegisters(const ControlRegisters& r);
 
     uint64_t cycles() const { return core()->cycles_; }
     // Add wait states (n >= 0). run() stops correctly as long as one instruction, with its exception processing and

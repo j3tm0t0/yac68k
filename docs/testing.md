@@ -30,6 +30,11 @@ cd build && ctest
 - `table_thread_test`: eight threads construct the first `Cpu` of the process at the same time; they must all run the
   same program to the same result, and the opcode table must match the decoder for every opcode. Without the one-time
   guard it fails in most runs, and ThreadSanitizer reports data races; with it, ThreadSanitizer reports none.
+- `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
+  `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
+  program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7
+  edges, the mask lowered by MOVE / ANDI / EORI to SR and RTE or raised by ORI to SR, a higher level during the
+  processing of an interrupt, STOP, and `loadState()` with an interrupt to take or the halted state.
 - `trace_test`: the trace exception after executed instructions and after those that force an exception, none after
   illegal, privilege-violating or aborted ones, its order relative to interrupts, STOP, changes of T, single-stepping
   with RTE.
@@ -74,6 +79,11 @@ What the expected values rest on, where SingleStepTests/m68000 has no data:
 | Bus errors: exact stacked PC (the manual generally gives a range), IR for MOVE to -(An), cycles | analogy with the address errors in the data |
 | Address errors: odd exception vector, odd stack pointer | inferred ([Address errors](accuracy.md#address-errors)) |
 | Bus accesses of the 43 combinations in `bus_order_test` | inferred from the same operands in other combinations; totals from section 8 |
+
+`-DYAC68K_CHECK_ATTENTION` (a debug option for hosted builds) checks, before each instruction, that the flag the core
+tests there (`attention_`: halted, stopped, an interrupt to sample or take, `endRun()`) matches the state it is
+computed from, and aborts if it does not. CI runs the unit tests and SingleStepTests with it in one job
+(`sst (ubuntu-latest, gcc-check-attention)`).
 
 ## Coverage
 

@@ -48,13 +48,15 @@ jobs:
           c++ -std=c++11 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Iinclude \
             src/m68k.cpp src/m68k_state.cpp examples/hello.cpp -o build/hello11
           build/hello11
-          for f in tests/cpu_test.cpp tests/cpu_divbcd_test.cpp tests/opcode_test.cpp tests/instruction_test.cpp \
-                   tests/cpu_api_test.cpp tests/address_error_test.cpp tests/trace_test.cpp \
-                   tests/bus_order_test.cpp tests/table_thread_test.cpp tests/sst/sst_runner.cpp src/fpu_arith.cpp \
-                   src/fpu_functions.cpp tests/fpu_arith_test.cpp examples/*.cpp; do
-            # opcode_test and table_thread_test include src/m68k_core.h (the opcode table); no other file needs src/
+          # Every test, the SST runner, the FPU sources and the examples, so that a new file needs no change here
+          for f in tests/*_test.cpp tests/sst/sst_runner.cpp src/fpu_*.cpp examples/*.cpp; do
             inc=-Iinclude
-            case $f in tests/opcode_test.cpp | tests/table_thread_test.cpp) inc="$inc -Isrc" ;; esac
+            case $f in
+              # They need GNU MPFR, which this job does not install
+              tests/fpu_oracle_test.cpp | tests/fpu_accuracy_test.cpp) continue ;;
+              # They include src/m68k_core.h (the opcode table); no other file needs src/
+              tests/opcode_test.cpp | tests/table_thread_test.cpp) inc="$inc -Isrc" ;;
+            esac
             c++ -std=c++11 -Wall -Wextra -Werror -fno-exceptions -fno-rtti $inc -fsyntax-only "$f"
           done
           # Ignoring the result of setModel() or loadState() must give a warning (here an error), in C++11 and in C++17;
@@ -95,6 +97,13 @@ jobs:
           - compiler: clang
             cc: clang
             cxx: clang++
+          # A debug build that checks before each instruction that the attention flag matches the state it is
+          # computed from (YAC68K_CHECK_ATTENTION), over the unit tests and SingleStepTests
+          - os: ubuntu-latest
+            compiler: gcc-check-attention
+            cc: gcc
+            cxx: g++
+            cxxflags: -DYAC68K_CHECK_ATTENTION
         exclude:
           # gcc on macOS is Apple Clang
           - os: macos-latest
@@ -118,7 +127,8 @@ jobs:
       - name: Build
         id: build
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DYAC68K_SST_DIR="$PWD/build-sst/m68000"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DYAC68K_SST_DIR="$PWD/build-sst/m68000" \
+            -DCMAKE_CXX_FLAGS="${{ matrix.cxxflags }}"
           cmake --build build --parallel
       - name: Unit tests
         run: |
