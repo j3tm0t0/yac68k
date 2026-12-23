@@ -32,16 +32,8 @@ jobs:
           cd build
           ctest --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
-      - name: Use as a subdirectory (add_subdirectory)
-        run: |
-          cmake -S tests/consumer -B build-consumer -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-consumer --parallel
-          build-consumer/consumer
-          test "$(cd build-consumer && ctest -N | sed -n 's/^Total Tests: //p')" = 0
-      - name: Build without CMake (yac68k.mk)
-        run: |
-          make -C tests/consumer
-          tests/consumer/consumer
+      - name: Use from other projects (add_subdirectory, find_package, FetchContent, yac68k.cmake, yac68k.mk, sources)
+        run: tests/consumer/run.sh
       - name: Build as C++11, and with YAC68K_SETJMP_HEADER
         run: |
           c++ -std=c++11 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Iinclude \

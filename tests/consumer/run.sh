@@ -1,0 +1,86 @@
+#!/bin/sh
+# Builds and runs examples/hello.cpp in each supported way of adding yac68k to a project. Used by CI.
+#
+#   tests/consumer/run.sh [WORKDIR]    (default: build-consumer under the repository root)
+#
+# WORKDIR must not exist or be a directory made by this script (it is emptied first).
+#
+# 1. add_subdirectory          tests/consumer/CMakeLists.txt
+# 2. find_package              cmake --install, then tests/consumer/find_package
+# 3. FetchContent              tests/consumer/fetchcontent, from this git repository at HEAD (committed files only)
+# 4. yac68k.cmake source list  tests/consumer/sources
+# 5. yac68k.mk                 tests/consumer/Makefile
+# 6. plain source files        c++ on the command line
+set -eu
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+work=${1:-$root/build-consumer}
+if [ -e "$work" ] && [ ! -e "$work/.yac68k-consumer" ]; then
+    echo "$work exists and was not made by $0; remove it or give another directory" >&2
+    exit 1
+fi
+rm -rf "$work"
+mkdir -p "$work"
+touch "$work/.yac68k-consumer"
+work=$(cd "$work" && pwd)
+cxx=${CXX:-c++}
+
+fail() {
+    echo "FAILED: $*" >&2
+    exit 1
+}
+
+# run NAME EXECUTABLE: the example must exit with 0 and print the expected sum
+run() {
+    echo "== $1"
+    out=$("$2") || fail "$1: exit code $? (output: $out)"
+    echo "$out"
+    case $out in
+    *sum=55*) ;;
+    *) fail "$1: unexpected output" ;;
+    esac
+}
+
+no_tests() {
+    n=$(cd "$1" && ctest -N | sed -n 's/^Total Tests: //p')
+    [ "$n" = 0 ] || fail "$1: $n tests were added by yac68k"
+}
+
+cmake -S "$root/tests/consumer" -B "$work/subdirectory" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$work/subdirectory" --parallel
+no_tests "$work/subdirectory"
+run add_subdirectory "$work/subdirectory/consumer"
+
+cmake -S "$root" -B "$work/lib" -DCMAKE_BUILD_TYPE=Release -DYAC68K_BUILD_TESTS=OFF -DYAC68K_BUILD_EXAMPLES=OFF
+cmake --build "$work/lib" --parallel
+cmake --install "$work/lib" --prefix "$work/prefix"
+config=$(find "$work/prefix" -name yac68kConfig.cmake)
+[ -n "$config" ] || fail "no yac68kConfig.cmake installed"
+cmake -S "$root/tests/consumer/find_package" -B "$work/find_package" -DCMAKE_BUILD_TYPE=Release \
+    -Dyac68k_DIR="$(dirname "$config")"
+cmake --build "$work/find_package" --parallel
+run find_package "$work/find_package/consumer"
+# while the version is 0.x, another minor version is not compatible
+if cmake -S "$root/tests/consumer/find_package" -B "$work/find_package_0.2" -Dyac68k_DIR="$(dirname "$config")" \
+    -DYAC68K_REQUIRED_VERSION=0.2 >"$work/find_package_0.2.log" 2>&1; then
+    fail "find_package(yac68k 0.2) accepted version 0.1"
+fi
+
+cmake -S "$root/tests/consumer/fetchcontent" -B "$work/fetchcontent" -DCMAKE_BUILD_TYPE=Release \
+    -DYAC68K_GIT_REPOSITORY="$root" -DYAC68K_GIT_TAG="$(git -C "$root" rev-parse HEAD)"
+cmake --build "$work/fetchcontent" --parallel
+no_tests "$work/fetchcontent"
+run FetchContent "$work/fetchcontent/consumer"
+
+cmake -S "$root/tests/consumer/sources" -B "$work/sources" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$work/sources" --parallel
+run yac68k.cmake "$work/sources/consumer"
+
+make -C "$root/tests/consumer" CONSUMER="$work/make/consumer"
+run yac68k.mk "$work/make/consumer"
+
+mkdir -p "$work/plain"
+"$cxx" -std=c++11 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -I"$root/include" \
+    "$root/src/m68k.cpp" "$root/src/m68k_state.cpp" "$root/examples/hello.cpp" -o "$work/plain/consumer"
+run "plain source files" "$work/plain/consumer"
+echo "all consumers OK"
