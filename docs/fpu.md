@@ -15,6 +15,7 @@ heap, no libc. They are not in `yac68k.cmake` or `yac68k.mk`. Every platform giv
 - Add, subtract, multiply, compare
 - Divide, square root, FREM and FMOD with the quotient byte
 - FABS, FNEG, FINT, FINTRZ, FGETEXP, FGETMAN, FSCALE, FSGLMUL, FSGLDIV
+- FTST, the condition codes, the 32 conditions with BSUN, and FMOVECR
 
 What differs from x87 and from most IEEE 754 libraries:
 
@@ -50,6 +51,12 @@ These choices hold until results from real hardware show otherwise. Each has its
 | FSCALE by 2^14 or more | "an overflow or underflow always results" (UM 4-90), but some products would be in range | treated like an infinite power of two: overflow, or underflow to zero or the smallest number |
 | Operands of FSGLMUL and FSGLDIV with more than 24 bits | UM 4-15 and PRM 5-112, 5-115 truncate them; PRM 5-112 also says that they do not affect the accuracy of FSGLDIV | truncated |
 | Results of FSGLMUL and FSGLDIV below the normalized numbers | UM 4-15: extended precision mantissa; UM 6-11: rounded to the selected precision | rounded as extended precision |
+| Equation of the condition UGE | UM 4-10 and PRM Table 3-23 print "NAN or Z or N", which is ULE; the equation of NLT has "not N" | NAN or Z or not N |
+| Bits of the FMOVECR constants, and INEX2 | the contents of the ROM are not stated | the exact constant, rounded once with the selected mode and precision; INEX2 if that is inexact, also in extended precision |
+| OVFL after FMOVECR | UM 4-70 says cleared; 10^64 and more exceed single precision, 10^512 and more double precision | set |
+| Undefined offsets of FMOVECR | reserved, "may be different on various mask sets" (UM 4-71); PRM 5-84: 0.0 in the software for the MC68040 | 0.0 |
+
+The constants of FMOVECR are in `src/fpu_constants.inc`, which `tests/fpu_constants_gen.cpp` computes with GNU MPFR.
 
 ## Tests
 

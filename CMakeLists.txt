@@ -136,6 +136,11 @@ if(YAC68K_BUILD_TESTS)
     target_include_directories(yac68k_fpu_oracle_test PRIVATE ${YAC68K_MPFR_INCLUDE_DIR})
     target_link_libraries(yac68k_fpu_oracle_test PRIVATE yac68k_fpu_arith ${YAC68K_MPFR_LIBRARY} ${YAC68K_GMP_LIBRARY})
     add_test(NAME fpu_oracle_test COMMAND yac68k_fpu_oracle_test)
+    # Prints src/fpu_constants.inc
+    add_executable(yac68k_fpu_constants_gen tests/fpu_constants_gen.cpp)
+    target_compile_features(yac68k_fpu_constants_gen PRIVATE cxx_std_11)
+    target_include_directories(yac68k_fpu_constants_gen PRIVATE ${YAC68K_MPFR_INCLUDE_DIR})
+    target_link_libraries(yac68k_fpu_constants_gen PRIVATE ${YAC68K_MPFR_LIBRARY} ${YAC68K_GMP_LIBRARY})
   endif()
   # Speed and bus error cost (docs/platforms.md, Compilers); not a test
   add_executable(yac68k_bench tests/bench/bench.cpp)

@@ -15,6 +15,7 @@ enum Op {
     kAdd, kSub, kMul, kCompare,
     kDiv, kSqrt, kRem, kMod,
     kAbs, kNeg, kInt, kIntrz, kGetExp, kGetMan, kScale, kSglMul, kSglDiv,
+    kTest, kConstant,
     kOps
 };
 
@@ -23,12 +24,12 @@ struct Case {
     m68k::fpu::Rounding rounding;
     m68k::fpu::Precision precision;
     Extended dst, src; // the monadic operations use src only
-    uint64_t bits;     // operand of kFrom...
+    uint64_t bits;     // operand of kFrom..., offset of kConstant
 };
 
 struct Result {
     Extended x;       // in an FP register or stored as X
-    uint64_t bits;    // stored in another format, or the condition codes of kCompare
+    uint64_t bits;    // stored in another format, or condition codes
     uint8_t exc;
     uint8_t quotient; // kUnchanged if the operation did not set it
 };
@@ -67,6 +68,8 @@ inline Result run(const Case& t) {
     case kScale: r.x = scale(c, t.dst, t.src); break;
     case kSglMul: r.x = singleMul(c, t.dst, t.src); break;
     case kSglDiv: r.x = singleDiv(c, t.dst, t.src); break;
+    case kTest: r.bits = test(c, t.src); break;
+    case kConstant: r.x = romConstant(c, (int)t.bits); break;
     default: break;
     }
     r.exc = c.exc;
@@ -235,6 +238,7 @@ private:
             if (how == 2) return (v & 0x8000000000000000ULL) | (v & 0xfffffffffffffULL) >> below(53);
             return v;
         }
+        if (op == kConstant) return how ? (v & 0x0f) | (how & 1 ? 0 : 0x30) : v & 0x7f;
         const uint32_t w = (uint32_t)(v >> 32);
         if (op == kFromSingle) {
             if (how == 0) return w & 0x807fffffu;
@@ -278,6 +282,6 @@ inline uint64_t checksum(uint32_t cases) {
 
 // The value of checksum(kChecksumCases). fpu_oracle_test checks these cases, and then this value.
 const uint32_t kChecksumCases = 20000;
-const uint64_t kChecksum = 0xa393086a08924522ULL;
+const uint64_t kChecksum = 0xe0d07467cd555a67ULL;
 
 } // namespace fpu_cases

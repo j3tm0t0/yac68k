@@ -22,6 +22,7 @@ enum Precision { kExtended = 0, kSingle = 1, kDouble = 2 };
 
 // The FPSR exception status byte (EXC)
 enum : uint8_t {
+    kBsun = 0x80,
     kSnan = 0x40,
     kOperr = 0x20,
     kOvfl = 0x10,
@@ -72,6 +73,18 @@ Extended sqrt(Context& c, Extended src);
 // c.precision is ignored.
 Extended singleMul(Context& c, Extended dst, Extended src);
 Extended singleDiv(Context& c, Extended dst, Extended src);
+
+// The condition codes for the result of an operation
+uint8_t conditionCodes(Extended result);
+
+// FTST: the condition codes for src, which is not rounded
+uint8_t test(Context& c, Extended src);
+
+// One of the 32 conditions of FBcc, FScc, FDBcc and FTRAPcc. Predicates 16-31 set BSUN if the NAN bit is set.
+bool condition(Context& c, int predicate, uint8_t codes);
+
+// FMOVECR: a constant of the ROM, offset 0-127
+Extended romConstant(Context& c, int offset);
 
 // FCMP: the condition codes for dst - src. The I bit is never set.
 uint8_t compare(Context& c, Extended dst, Extended src);
