@@ -1190,8 +1190,8 @@ void testFrames() {
     static const FrameCase kCases[] = {
         {"FSIN: UNIMP", 1 << 10 | 2 << 7 | 0x0e, kX1, k3, 0, 0, 13,
          {0x41300000, 0, 0, 0, 0x050e0000, 0, 0, 0, 0, 0, 0x40000000, 0xc0000000, 0}},
-        {"FMOD of a NAN and an infinity: tags", 1 << 10 | 2 << 7 | 0x21, {0xffff, 0}, {0x7fff, 0xc000000000000005ULL}, 0,
-         0, 13,
+        {"FMOD of a NAN and an infinity: tags", 1 << 10 | 2 << 7 | 0x21, {0xffff, 0}, {0x7fff, 0xc000000000000005ULL},
+         0, 0, 13,
          {0x41300000, 0, 0, 0x60000000, 0x05210000, 0x40000000, 0, 0xffff0000, 0, 0, 0x7fff0000, 0xc0000000, 5}},
         {"FSQRT, OPERR: UNIMP with E1 and $05", 1 << 10 | 2 << 7 | 0x04, kX1, {0xbfff, kOne}, 0x2000, 52, 13,
          {0x41300000, 0, 0, 0, 0x05050000, 0, 0x04000000, 0, 0, 0, 0xbfff0000, 0x80000000, 0}},
