@@ -685,22 +685,11 @@ template <int MODEL> template <int S> void Core<MODEL>::moves020(uint32_t addr, 
     const uint32_t mask = S == 1 ? 0xff : S == 2 ? 0xffff : 0xffffffff;
     if (toMem) {
         const uint32_t v = ((ext & 0x8000) ? a_[r] : d_[r]) & mask;
-        if (fc != 7) {
-            writeCycles<S, false>(a, v, fc);
-        } else {
-            cycles_ += 4;
-            if (!bus_->cpuSpaceWrite(a, S, v)) busError(a, true, 7);
-        }
+        if (fc != 7) writeOp020<S, false>(a, v, fc); // src/m68020_fault.inc: a bus error is continued
+        else cpuWrite020(a, S, v);
         return;
     }
-    uint32_t v = 0;
-    if (fc != 7) {
-        v = readCycles<S, false>(a, fc);
-    } else {
-        cycles_ += 4;
-        if (!bus_->cpuSpaceRead(a, S, v)) busError(a, false, 7);
-        v &= mask;
-    }
+    const uint32_t v = fc != 7 ? readOp020<S, false>(a, fc) : cpuRead020(a, S);
     if (ext & 0x8000) a_[r] = S == 1 ? sext8(v) : S == 2 ? sext16(v) : v; // An: sign-extended
     else setD<S>(r, v);
 }

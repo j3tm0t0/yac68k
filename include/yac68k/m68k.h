@@ -226,6 +226,9 @@ struct CpuState {
     uint32_t holdAddr, holdData;
     bool holdValid;
     bool cacheDisabled;
+    // The 68020's long words of the instruction stream whose fetch had a bus error that is not taken yet (README,
+    // "Bus and address errors"): the address (a multiple of 4) | 1 | FC2 << 1, or 0; failedFetch[1] only after [0]
+    uint32_t failedFetch[2];
 };
 
 // The contents of the 68020's instruction cache (Cpu::saveCacheState() / loadCacheState()), apart from CpuState:
@@ -390,7 +393,7 @@ public:
     static constexpr int FRAME8_LOG = 7; // words of read data in the frame
     uint32_t snapD_[8] = {}, snapA_[8] = {}, snapInactiveSp_ = 0; // registers at the start of the instruction
     uint32_t snapFlags_[5] = {};                                   // X N Z V C at the start (getSR() costs more)
-    uint32_t snapSys_ = 0; // T, S and the interrupt mask at the start, kept when they first change (ISTATE_SYS)
+    uint32_t snapSys_ = 0; // T1, T0, S, M and the mask at the start, kept when they first change (ISTATE_SYS)
     uint16_t snapIrc_ = 0, instrOp_ = 0; // instrOp_: its first word (curOp_ may change in MOVE)
     // The state of the instruction, reset with one store: bits 7-0 the bus cycles completed, 15-8 the reads among them
     // (their data in readLog_), 23-16 1 an instruction handler is running, 0 exception processing between
@@ -401,8 +404,18 @@ public:
     uint32_t istate_ = 0;
     static constexpr uint32_t ISTATE_SYS = 1u << 26;
     uint16_t readLog_[64] = {};
-    uint32_t sysBits() const { return (tflag_ ? 0x8000u : 0) | (sflag_ ? 0x2000u : 0) | (uint32_t)imask_ << 8; }
-    void saveSys() { // 68010: before T, S or the mask change in an instruction (the 68000 runs it, unused)
+    // T1, T0, S, M and the mask (T0 and M are 0 on the 68000 and 68010)
+    uint32_t sysBits() const {
+        return (tflag_ ? 0x8000u : 0) | (t0flag_ ? 0x4000u : 0) | (sflag_ ? 0x2000u : 0) | (mflag_ ? 0x1000u : 0) |
+               (uint32_t)imask_ << 8;
+    }
+    // The SR at the start of the instruction (68010 and 68020): the system byte as saved, the flags of the snapshot
+    uint16_t startSR() const {
+        const uint32_t sys = istate_ & ISTATE_SYS ? snapSys_ : sysBits();
+        return (uint16_t)(sys | snapFlags_[0] << 4 | snapFlags_[1] << 3 | snapFlags_[2] << 2 | snapFlags_[3] << 1 |
+                          snapFlags_[4]);
+    }
+    void saveSys() { // 68010, 68020: before T, S, M or the mask change in an instruction (the 68000 runs it, unused)
         if (!(istate_ & ISTATE_SYS)) {
             snapSys_ = sysBits();
             istate_ |= ISTATE_SYS;

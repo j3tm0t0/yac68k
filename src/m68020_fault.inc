@@ -1,30 +1,27 @@
 // MC68020 bus and address errors: Core<MODEL> with MODEL >= 2 (included from m68k_core.inc). Frames $A (short bus
-// fault) and $B (long bus fault), and RTE of them. read<S>(), write<S>(), group0(), jump(), attend() and rte020() call
-// into this file for the 68020; the 68000 and 68010 do not use it. Prototype (#40): data operands, TAS, MOVEM and odd
-// branch targets; the deferred prefetch fault waits for the prefetch of M10.9.
+// fault) and $B (long bus fault), and RTE of them. read<S>(), write<S>(), group0(), jump(), attend(), execOne() and
+// rte020() call into this file for the 68020; the 68000 and 68010 do not use it. The choices are in the README ("Bus
+// and address errors"); in short:
+// - Every data fault is $B, stacked PC the instruction (UM 6-28). RTE runs the instruction again from its start: the
+//   operands it had completed are replayed from a log in the frame, one entry per operand (not per bus cycle, so that
+//   an 8-bit port does not fill the log); reads give the logged value, writes are not made again. The faulted operand:
+//   DF set, its remaining bytes are made again at the frame's fault address; DF clear, they count as done (UM 6-25).
+// - The frame goes below what the instruction has pushed with -(A7) (fault020()).
+// - A read-modify-write sequence (TAS, CAS, CAS2) runs again whole with DF set (UM 6-26), the bus locked again; with
+//   DF clear the handler emulated the whole instruction (UM 6-25).
+// - Instruction fetches are not logged. A failed fetch is deferred (deferFetch020()): the long word is marked, the
+//   instruction runs again with it, and the fault is taken only where a marked word is used (UM 5-55).
+// - The internal words of $B are this library's own; version 1 in bits 15-12 of +$36.
 //
-// Sources: MC68020 User's Manual (UM) 6.1.2, 6.1.3, 6.2 (Figure 6-8, the SSW) and 6.4 (Table 6-5); the 68010's
+// Sources: MC68020 User's Manual (UM) 5.5, 6.1.2, 6.1.3, 6.2 (Figure 6-8, the SSW) and 6.4 (Table 6-5); the 68010's
 // continuation (src/m68k_core.inc), whose snapshot and log this reuses.
-// - Which frame: a data fault is $B, stacked PC the instruction (UM 6-28: "address of instruction in execution"). The UM
-//   allows $A for some write faults; here every data fault is $B (one path; UM 6-26 tells software to accept any
-//   frame). An odd branch target is an address error (UM 6-22: only instruction stream accesses, before the bus
-//   cycle), taken at the instruction boundary as $A, stacked PC the target, RC and RB set.
-// - Continuing after RTE: the instruction runs again from its start. The data operands it had completed are replayed
-//   from a log in the frame, one entry per operand (not per bus cycle, so that an 8-bit port does not fill the log):
-//   reads give the logged value, writes are not made again. The faulted operand: DF set, its remaining bytes are run
-//   again at the frame's fault address; DF clear, they count as done (UM 6-25: the handler moved the "properly sized
-//   data" of SIZE, the remaining bytes, to or from the data buffers).
-// - Every completed read and write is on the bus once: none is made again. The frame goes below what the instruction
-//   has pushed with -(A7) (fault020()); other data below the supervisor SP is not kept.
-// - A read-modify-write (TAS) runs again whole with DF set (UM 6-26), the bus locked again; with DF clear the handler
-//   emulated the whole instruction (UM 6-25): RTE goes on after it with the SR of the frame.
-// - Instruction fetches are not logged: the rerun fetches the words again.
-// - The internal words of $B are this library's own (README); version 1 in bits 15-12 of +$36.
 
 namespace m68k {
 namespace detail {
 
 // ---------------------------------------------------------------- data operands
+
+static inline uint32_t bytesMask(int n) { return n >= 4 ? 0xffffffffu : (1u << (8 * n)) - 1; }
 
 template <int MODEL> void Core<MODEL>::noteRead020(uint32_t v) {
     const uint32_t st = istate_;
@@ -34,7 +31,7 @@ template <int MODEL> void Core<MODEL>::noteRead020(uint32_t v) {
     istate_ = st + (IS_CYCLE | IS_READ);
 }
 
-template <int MODEL> template <int S> YAC68K_HOT uint32_t Core<MODEL>::readOp020(uint32_t addr, int fc) {
+template <int MODEL> template <int S, bool FAST> YAC68K_HOT uint32_t Core<MODEL>::readOp020(uint32_t addr, int fc) {
     uint32_t v;
     if (replaying() && gateRead020(S, addr, fc, v)) return v;
     opAddr_ = addr;
@@ -44,13 +41,13 @@ template <int MODEL> template <int S> YAC68K_HOT uint32_t Core<MODEL>::readOp020
     opFc_ = (uint8_t)fc;
     opWrite_ = false;
     opActive_ = true;
-    v = readCycles<S>(addr, fc);
+    v = readCycles<S, FAST>(addr, fc);
     opActive_ = false;
     noteRead020(v);
     return v;
 }
 
-template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::writeOp020(uint32_t addr, uint32_t v, int fc) {
+template <int MODEL> template <int S, bool FAST> YAC68K_HOT void Core<MODEL>::writeOp020(uint32_t addr, uint32_t v, int fc) {
     if (replaying() && gateWrite020(S, addr, v, fc)) return;
     opAddr_ = addr;
     opSize_ = S;
@@ -59,13 +56,49 @@ template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::writeOp020(ui
     opFc_ = (uint8_t)fc;
     opWrite_ = true;
     opActive_ = true;
-    writeCycles<S>(addr, v, fc);
+    writeCycles<S, FAST>(addr, v, fc);
+    opActive_ = false;
+    istate_ += IS_CYCLE;
+}
+
+template <int MODEL> uint32_t Core<MODEL>::cpuRead020(uint32_t addr, int size) {
+    uint32_t v;
+    if (replaying() && gateRead020(size, addr, 7, v)) return v;
+    opAddr_ = addr;
+    opSize_ = (uint8_t)size;
+    opDone_ = 0;
+    opPart_ = 0;
+    opFc_ = 7;
+    opWrite_ = false;
+    opActive_ = true;
+    v = readRest020(size, addr, 7);
+    opActive_ = false;
+    noteRead020(v);
+    return v;
+}
+
+template <int MODEL> void Core<MODEL>::cpuWrite020(uint32_t addr, int size, uint32_t v) {
+    if (replaying() && gateWrite020(size, addr, v, 7)) return;
+    opAddr_ = addr;
+    opSize_ = (uint8_t)size;
+    opDone_ = 0;
+    opValue_ = v;
+    opFc_ = 7;
+    opWrite_ = true;
+    opActive_ = true;
+    writeRest020(size, addr, v, 7);
     opActive_ = false;
     istate_ += IS_CYCLE;
 }
 
 // The rest of an operand, n bytes (1 to 4) at addr
 template <int MODEL> uint32_t Core<MODEL>::readRest020(int n, uint32_t addr, int fc) {
+    if (fc == 7) { // CPU space: one call, the whole operand (n is its size: CPU space has no partial operand)
+        uint32_t v = 0;
+        cycles_ += 4;
+        if (!bus_->cpuSpaceRead(addr & busMask(), n, v)) busError(addr & busMask(), false, 7);
+        return v & bytesMask(n);
+    }
     switch (n) {
     case 1:
         return readCycles<1>(addr, fc);
@@ -79,6 +112,11 @@ template <int MODEL> uint32_t Core<MODEL>::readRest020(int n, uint32_t addr, int
 }
 
 template <int MODEL> void Core<MODEL>::writeRest020(int n, uint32_t addr, uint32_t v, int fc) {
+    if (fc == 7) {
+        cycles_ += 4;
+        if (!bus_->cpuSpaceWrite(addr & busMask(), n, v & bytesMask(n))) busError(addr & busMask(), true, 7);
+        return;
+    }
     switch (n) {
     case 1:
         writeCycles<1>(addr, v, fc);
@@ -93,8 +131,6 @@ template <int MODEL> void Core<MODEL>::writeRest020(int n, uint32_t addr, uint32
         writeCycles<4>(addr, v, fc);
     }
 }
-
-static inline uint32_t bytesMask(int n) { return n >= 4 ? 0xffffffffu : (1u << (8 * n)) - 1; }
 
 // The gates of a rerun, before each data operand: true if the operand is not made (replayed, or done by the handler),
 // with a read's value in v
@@ -331,7 +367,7 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
             logN++;
         }
         if (!inMovem) { // the registers, the SR and the three stack pointers as at the start
-            const uint16_t sr = (uint16_t)snapSys_;
+            const uint16_t sr = startSR();
             const bool s = (sr & 0x2000) != 0, m = (sr & 0x1000) != 0;
             const uint32_t usp = s ? snapInactiveSp_ : snapA_[7], sel = s ? snapA_[7] : snapInactiveSp_;
             for (int i = 0; i < 8; i++) d_[i] = snapD_[i];
@@ -391,7 +427,6 @@ template <int MODEL> void Core<MODEL>::frameA020(int vector, uint16_t ssw) {
     clearFaults020();
     updateAttention();
     istate_ = 0;
-    snapSys_ = getSR();
     instrPc_ = pc_;
     inGroup0_ = true; // a fault on this frame halts (UM 6-6)
     const uint16_t old = getSR();
@@ -434,8 +469,8 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     const bool inInstr = ((st >> 16) & 0xff) == 1, inTrace = ((st >> 16) & 0xff) == 2;
     const bool restart = (st & IS_RESTART) != 0, inMovem = (st & IS_MOVEM) != 0;
     // Completed operands and reads (a locked sequence: those before it; the whole sequence runs again)
-    const int n = restart ? 0 : locked ? (lock & 0xff) : (int)(st & 0xff);
-    const int reads = restart ? 0 : locked ? (lock >> 8) : (int)((st >> 8) & 0xff);
+    int n = locked ? (lock & 0xff) : (int)(st & 0xff);
+    const int reads = locked ? (lock >> 8) : (int)((st >> 8) & 0xff);
     uint32_t log[FRAME_B_LOG];
     int logN = 0;
     bool fits = true;
@@ -447,8 +482,14 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
         }
         log[logN++] = (uint32_t)readLog_[(2 * c) & 63] << 16 | readLog_[(2 * c + 1) & 63];
     }
-    const int kind = !inInstr ? 1 : restart ? 3 : !fits ? 2 : inMovem ? 4 : locked ? 5 : 0;
-    const uint16_t snapSr = (uint16_t)snapSys_;
+    // An instruction that may run again from its start (RTE: IS_RESTART) does so when its log does not fit
+    const bool again = restart && !fits;
+    if (again) {
+        n = 0;
+        logN = 0;
+    }
+    const int kind = !inInstr ? 1 : again ? 3 : !fits ? 2 : inMovem ? 4 : locked ? 5 : 0;
+    const uint16_t snapSr = startSR();
     // The stack pointers at the start (S and M from the SR then) and now: USP, the SSP that M selects now (the frame
     // goes there: a fault does not change M), and the other SSP
     const bool wasSuper = (snapSr & 0x2000) != 0, superNow = sflag_;
@@ -647,12 +688,7 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     pc_ = instr;
     ird_ = w[0x1e / 2];
     irc_ = imgKey_[0] == (((instr + 2) & busMask()) | 1) ? imgVal_[0] : fetch(instr + 2);
-    if (kind == 3) { // nothing had changed: the next step runs it
-        imgKey_[0] = imgKey_[1] = 0;
-        fetchHook_ = pfMark_[0] != 0;
-        return;
-    }
-    replayLeft_ = (uint8_t)n;
+    replayLeft_ = (uint8_t)(kind == 3 ? 0 : n); // 3: nothing had changed, it runs from its start
     replayN_ = (uint8_t)logN;
     replayPos_ = 0;
     for (int i = 0; i < 2 * logN; i++) replayLog_[i] = w[0x38 / 2 + first + i];
@@ -660,7 +696,7 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     movemBase_ = (uint32_t)w[0x38 / 2] << 16 | w[0x3a / 2];
     movemSkip_ = (uint8_t)movemDone;
     faultMode_ = FAULT_NONE;
-    if (data && kind != 5) {
+    if (data && kind != 5 && kind != 3) {
         faultMode_ = df ? FAULT_RERUN : FAULT_DONE;
         faultAddr_ = (uint32_t)w[0x10 / 2] << 16 | w[0x12 / 2];
         faultData_ = (uint32_t)w[0x2c / 2] << 16 | w[0x2e / 2];

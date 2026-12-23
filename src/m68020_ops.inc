@@ -221,19 +221,19 @@ template <int MODEL> template <bool UNPK> void Core<MODEL>::opPack(uint16_t op) 
 // The bytes of a bit field in memory: n = 1 to 5 bytes from addr, big-endian, as one operand. 1 to 4 bytes are one
 // operand of that size, split into bus cycles as any other; 5 bytes are split at the long word boundary inside them
 template <int MODEL> uint32_t Core<MODEL>::bfReadPart(uint32_t addr, int n, int fc) {
-    switch (n) {
-    case 1: return readCycles<1>(addr, fc);
-    case 2: return readCycles<2>(addr, fc);
-    case 3: return readCycles<3>(addr, fc);
-    default: return readCycles<4>(addr, fc);
+    switch (n) { // through readOp020(): a bus error can be continued (src/m68020_fault.inc)
+    case 1: return readOp020<1>(addr, fc);
+    case 2: return readOp020<2>(addr, fc);
+    case 3: return readOp020<3>(addr, fc);
+    default: return readOp020<4>(addr, fc);
     }
 }
 template <int MODEL> void Core<MODEL>::bfWritePart(uint32_t addr, int n, uint32_t v, int fc) {
     switch (n) {
-    case 1: writeCycles<1>(addr, v, fc); break;
-    case 2: writeCycles<2>(addr, v, fc); break;
-    case 3: writeCycles<3>(addr, v, fc); break;
-    default: writeCycles<4>(addr, v, fc); break;
+    case 1: writeOp020<1>(addr, v, fc); break;
+    case 2: writeOp020<2>(addr, v, fc); break;
+    case 3: writeOp020<3>(addr, v, fc); break;
+    default: writeOp020<4>(addr, v, fc); break;
     }
 }
 template <int MODEL> uint64_t Core<MODEL>::bfRead(uint32_t addr, int n, int fc) {

@@ -55,6 +55,10 @@ the changes listed under "Unreleased".
 - The 68020's exceptions: frames $0, $1 (throwaway, for an interrupt with M = 1) and $2, written as ascending long
   words, RTE of these frames with the format error for others, and the trace of a change of flow (T0).
   `sizeof(Cpu)` grows by 8 bytes (#39).
+- The 68020's bus and address errors: the $A and $B frames, RTE of them continuing the instruction without making a
+  completed bus access again, bus errors on instruction fetches taken only when the word is used, and the address
+  error of an odd branch target at the end of the instruction. `CpuState` version 5 adds `failedFetch`. The internal
+  words of $B are the library's own, with a version ([README](README.md#cpu-model), #40).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
 

@@ -38,7 +38,10 @@ public:
     // SR: T0 and M exist on the 68020 only (CpuCore::getSR() / setSR() decide at run time, for the state functions)
     uint16_t getSR() const { return MODEL >= 2 ? CpuCore::getSR() : getSR68000(); }
     void setSR(uint16_t sr) {
-        if (MODEL >= 2) setSR68020(sr);
+        if (MODEL >= 2) {
+            saveSys(); // before T0 and M change (setSR68000() saves too late for them)
+            setSR68020(sr);
+        }
         setSR68000(sr);
     }
 
@@ -298,8 +301,12 @@ public:
     static constexpr int FRAME_A_SIZE = 32, FRAME_B_SIZE = 92, FRAME_B_LOG = 9; // FRAME_B_LOG: long words of reads
     static constexpr uint16_t FRAME_B_VERSION = 1;
     void noteRead020(uint32_t v);
-    template <int S> uint32_t readOp020(uint32_t addr, int fc);
-    template <int S> void writeOp020(uint32_t addr, uint32_t v, int fc);
+    template <int S, bool FAST = true> uint32_t readOp020(uint32_t addr, int fc);
+    template <int S, bool FAST = true> void writeOp020(uint32_t addr, uint32_t v, int fc);
+    // A data operand in CPU space (fc 7): one Bus::cpuSpaceRead / cpuSpaceWrite call of size 1, 2 or 4, which a bus
+    // error continues as any other operand (MOVES; the coprocessor interface)
+    uint32_t cpuRead020(uint32_t addr, int size);
+    void cpuWrite020(uint32_t addr, int size, uint32_t v);
     uint32_t readRest020(int n, uint32_t addr, int fc);
     void writeRest020(int n, uint32_t addr, uint32_t v, int fc);
     bool gateRead020(int size, uint32_t addr, int fc, uint32_t& v);
