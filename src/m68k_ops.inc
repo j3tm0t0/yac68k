@@ -112,7 +112,8 @@ template <int S> void Cpu::opCmpa(uint16_t op) {
 template <int S> void Cpu::opCmpm(uint16_t op) {
     int ax = REG9, ay = REG;
     setFaultPc(pc_ + 4);
-    // On an address error on the source, Ay has advanced by 2 (even for long) and Ax has not
+    // On an address error on the source, Ay has advanced by 2 (even for long); on the destination, Ay has advanced by
+    // the full size. Ax is not advanced in either case
     uint32_t as = a_[ay];
     if (S != 1 && (as & 1)) {
         a_[ay] += 2;

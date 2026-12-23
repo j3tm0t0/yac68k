@@ -503,8 +503,7 @@ template <int S> uint32_t Cpu::ea(int mode, int reg, int pdIdle, int idxIdle) {
         return a_[reg];
     case 3: {
         uint32_t a = a_[reg];
-        // Long (An)+ with an odd address: An is not advanced, and the read that follows gives an address error with An
-        // unchanged
+        // Long (An)+ with an odd address: An is not advanced, and the access that follows gives an address error
         if (S == 4 && (a & 1)) return a;
         a_[reg] += (S == 1 && reg == 7) ? 2 : S;
         return a;
