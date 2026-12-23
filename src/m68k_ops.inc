@@ -857,7 +857,7 @@ template <int MODEL> void Core<MODEL>::opRts(uint16_t) {
 // 68010: RTD #d16 (PRM 4-166): PC from the stack, then SP += 4 + d16. 16(4/0) (UM Table 9-18): the two words of the
 // return address and the two words at the target; the displacement is already in IRC, so it costs no bus cycle
 // RTD #d16 (PRM 4-166). An odd return address gives an address error after SP has moved (as for RTS), with the PC
-// that jump() stacks (the 68000's frame until the format $8 frame)
+// that jump() stacks
 template <int MODEL> void Core<MODEL>::opRtd(uint16_t) {
     uint32_t disp = sext16(irc_);
     uint32_t t = pop32();

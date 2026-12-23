@@ -1116,9 +1116,9 @@ void testFrame8() {
     CHECK_EQ(cpu.setModel(m68k::Model::M68010), true);
     const uint16_t DF = 0x1000, IF = 0x2000, RM = 0x0800, HB = 0x0400, BY = 0x0200, RW = 0x0100;
     // MOVE.L D0,(A0): each word written; the data output buffer has the word
-    CHECK_EQ(frame8(cpu, mem, {0x2080}, 0, DATA, 0), 5u);
+    CHECK_EQ(frame8(cpu, mem, {0x2080, 0xabcd}, 0, DATA, 0), 5u);
     CHECK_EQ(mem.r16(F8 + 16), 0x1234);
-    CHECK_EQ(mem.r16(F8 + 24), 0x4e71); // instruction input buffer: IRC, the next instruction
+    CHECK_EQ(mem.r16(F8 + 24), 0xabcd); // instruction input buffer: IRC, the word after the instruction
     CHECK_EQ(frame8(cpu, mem, {0x2080}, 1, DATA + 2, 0), 5u);
     CHECK_EQ(mem.r16(F8 + 16), 0x5678);
     // MOVE.W (A0),D1: a data read
