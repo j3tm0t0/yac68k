@@ -37,6 +37,7 @@ struct Result {
     uint64_t bits;    // stored in another format, or condition codes
     uint8_t exc;
     uint8_t quotient; // kUnchanged if the operation did not set it
+    Extended exceptional; // of the context; 0 without an overflow or underflow. Not in the checksum
 };
 
 const uint8_t kUnchanged = 0x55;
@@ -44,7 +45,10 @@ const uint8_t kUnchanged = 0x55;
 inline Result run(const Case& t) {
     using namespace m68k::fpu;
     Context c = {t.rounding, t.precision, 0};
-    Result r = {{0, 0}, 0, 0, kUnchanged};
+    Result r; // an initializer can become a call of memset
+    r.x = Extended{0, 0};
+    r.bits = 0;
+    r.quotient = kUnchanged;
     switch (t.op) {
     case kMove: r.x = move(c, t.src); break;
     case kToSingle: r.bits = toSingle(c, t.src); break;
@@ -108,6 +112,7 @@ inline Result run(const Case& t) {
     default: break;
     }
     r.exc = c.exc;
+    r.exceptional = c.exceptional;
     return r;
 }
 

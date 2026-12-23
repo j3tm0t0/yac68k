@@ -146,11 +146,44 @@ Format format(Precision p) {
     return kFormats[p & 3];
 }
 
+// Rounds the mantissa to the given number of bits, without limits for the exponent. For less than 64 bits m.lo is 0.
+uint64_t roundMantissa(Rounding mode, int bits, bool sign, int& exp, U128 m) {
+    if (bits < 64) {
+        const int drop = 64 - bits;
+        m.lo = m.hi << bits;
+        m.hi = m.hi >> drop << drop;
+    }
+    const uint64_t unit = (uint64_t)1 << (64 - bits);
+    if (m.lo && roundsUp(mode, sign, (m.hi & unit) != 0, m.lo)) {
+        m.hi += unit;
+        if (m.hi == 0) {
+            m.hi = kTop;
+            exp++;
+        }
+    }
+    return m.hi;
+}
+
+// Context::exceptional for an FP register
+Extended wrapped(Rounding mode, bool sign, int exp, U128 m) {
+    const uint64_t mant = roundMantissa(mode, 64, sign, exp, m);
+    const int unbiased = exp - kBias;
+    if (unbiased > 0xa000 || unbiased < -0x9ffe) {
+        exp = 0;
+    } else {
+        exp = (unbiased > 0 ? exp - 0x6000 : exp + 0x6000) & 0x7fff;
+    }
+    return pack(sign, exp, mant);
+}
+
 // See detail::finish()
 Extended finish(Context& c, Format f, bool sign, int exp, U128 m) {
+    const int exactExp = exp;
+    const U128 exact = m;
     if (exp < f.minExp) {
         // Tiny before rounding. UNFL does not depend on a loss of accuracy (UM 6-13).
         c.exc |= kUnfl;
+        c.exceptional = wrapped(c.rounding, sign, exp, m);
         m = shiftRightSticky(m, f.minExp - exp);
         exp = f.minExp;
         f.bits = f.tinyBits;
@@ -176,6 +209,7 @@ Extended finish(Context& c, Format f, bool sign, int exp, U128 m) {
     if (exp > f.maxExp) {
         // INEX2 is not set for the overflow itself (UM 6-17)
         c.exc |= kOvfl;
+        c.exceptional = wrapped(c.rounding, sign, exactExp, exact);
         const Rounding away = sign ? kToMinusInfinity : kToPlusInfinity;
         if (c.rounding == kToNearest || c.rounding == away) return infinity(sign);
         return pack(sign, f.maxExp, f.largest);
@@ -212,6 +246,19 @@ Extended round(Context& c, Precision precision, Extended src) {
     }
     U128 m = {s.mant, 0};
     return finish(c, precision, s.sign, s.exp, m);
+}
+
+// round() for a store to memory. The context must have no exceptions yet
+Extended roundStored(Context& c, Precision precision, Extended src) {
+    const Extended result = round(c, precision, src);
+    if (c.exc & (kOvfl | kUnfl)) {
+        const Number s = unpack(src);
+        const U128 m = {s.mant, 0};
+        int exp = s.exp;
+        const uint64_t mant = roundMantissa(c.rounding, format(precision).bits, s.sign, exp, m);
+        c.exceptional = pack(s.sign, exp & 0x7fff, mant);
+    }
+    return result;
 }
 
 // A number in a shorter IEEE format to extended precision. The arguments are the fields, with the fraction moved up
@@ -464,11 +511,11 @@ Extended fromDouble(uint64_t v) {
 
 Extended move(Context& c, Extended src) { return round(c, c.precision, src); }
 
-uint32_t toSingle(Context& c, Extended src) { return (uint32_t)narrow(round(c, kSingle, src), 23, 0xff, 127); }
+uint32_t toSingle(Context& c, Extended src) { return (uint32_t)narrow(roundStored(c, kSingle, src), 23, 0xff, 127); }
 
-uint64_t toDouble(Context& c, Extended src) { return narrow(round(c, kDouble, src), 52, 0x7ff, 1023); }
+uint64_t toDouble(Context& c, Extended src) { return narrow(roundStored(c, kDouble, src), 52, 0x7ff, 1023); }
 
-Extended toExtended(Context& c, Extended src) { return round(c, kExtended, src); }
+Extended toExtended(Context& c, Extended src) { return roundStored(c, kExtended, src); }
 
 uint32_t toInteger(Context& c, Extended src, int bits) {
     const Number s = unpack(src);

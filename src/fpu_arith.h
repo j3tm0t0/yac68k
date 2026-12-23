@@ -39,6 +39,13 @@ struct Context {
     Rounding rounding;
     Precision precision; // of results in FP registers; stores to memory round to the format of the destination
     uint8_t exc;         // exceptions are ORed into this
+    // Written only with OVFL and UNFL: the result before it was made to fit (UM 6-10, 6-13), for the handler of the
+    // exception. For an FP register it is rounded to extended precision, and the bias of the exponent is $3FFF - $6000
+    // after an overflow and $3FFF + $6000 after an underflow, in 15 bits; the exponent is 0 if the unbiased one is above
+    // $A000 or below -$9FFE. For memory it is rounded to the precision of the destination, with the normal bias.
+    Extended exceptional;
+
+    Context(Rounding r, Precision p, uint8_t e) : rounding(r), precision(p), exc(e), exceptional() {}
 };
 
 // Operands to extended precision. Always exact. A signaling NAN stays one until an operation uses it.

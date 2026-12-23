@@ -197,7 +197,7 @@ struct Exponential {
 
 enum Base { kBase2, kBaseE, kBase10 };
 
-// |x| < 2^15
+// |x| < 2^16 for base 2, else 2^15
 Exponential exponential(const Real& x, Base base) {
     // The nearest integer to 32 * log2(base) * |x|
     Real y = absolute(x);
@@ -246,8 +246,8 @@ Extended power(Context& c, Extended src, Base base) {
     Extended result;
     if (special(c, s, src, kOneExtended, infinity(false), zero(false), result)) return result;
     const bool integer = isInteger(s);
-    if (s.exp >= kBias + 15) {
-        // Far outside the range
+    if (s.exp >= kBias + (base == kBase2 ? 16 : 15)) {
+        // Far outside the range, also that of Context::exceptional
         return finish(c, real(false, s.sign ? -0x10000 : 0x10000, kTop), base == kBase2 && integer);
     }
     if (base == kBase10 && integer && !s.sign && s.exp < kBias + 5) {
@@ -482,7 +482,10 @@ Extended etoxm1(Context& c, Extended src) {
     Extended result;
     if (special(c, s, src, zero(s.sign), infinity(false), pack(true, kBias, kTop), result)) return result;
     Real x = real(s);
-    if (x.exp >= 15) x = real(s.sign, 14, kTop); // the result of e^x is out of range or below 2^-20000 as well
+    if (x.exp >= 15) {
+        if (!s.sign) return finish(c, real(false, 0x10000, kTop));
+        x = real(true, 14, kTop); // e^x is below 2^-20000 as well
+    }
     return finish(c, exponential(x, kBaseE).powerMinusOne());
 }
 

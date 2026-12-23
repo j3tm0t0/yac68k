@@ -31,11 +31,14 @@ int longsOf(int bytes) { return (bytes + 3) / 4; }
 
 bool isRegisters(Transfer t) { return t == kRegistersIn || t == kRegistersOut; }
 
+// Moves of control registers and FMOVEM do not report exceptions (UM 4-68)
+bool reportsExceptions(Transfer t) { return t != kControlIn && t != kControlOut && !isRegisters(t); }
+
 bool isArithmeticVector(int vector) { return vector >= kVectorInexact && vector <= kVectorSignalingNan; }
 
 bool isException(uint16_t primitive) {
     return primitive == kProtocolViolation || primitive == (kPreInstruction | kPassAddress | kVectorLineF) ||
-           primitive == (kPreInstruction | kPassAddress | kVectorBsun) ||
+           (primitive & ~kPassAddress) == (kPreInstruction | kVectorBsun) || // without the address if software made it
            ((primitive & 0xfe00) == kPreInstruction && isArithmeticVector(primitive & 0xff));
 }
 
@@ -123,9 +126,9 @@ uint16_t Mc68881::response() {
 
 uint16_t Mc68881::firstResponse() {
     const Command c = command();
-    // Moves of control registers and FMOVEM do not report exceptions (UM 4-68)
-    const bool moves = c.transfer == kControlIn || c.transfer == kControlOut || isRegisters(c.transfer);
-    if (!moves && fpu_.pendingException()) return exception((uint16_t)(kPreInstruction | fpu_.pendingException()));
+    if (reportsExceptions(c.transfer) && fpu_.pendingException()) {
+        return exception((uint16_t)(kPreInstruction | fpu_.pendingException()));
+    }
     const uint16_t pass = fpu_.decode(word_).passAddress ? kPassAddress : 0;
     switch (c.transfer) {
     case kIllegal: return exception(kPreInstruction | kPassAddress | kVectorLineF);
@@ -318,6 +321,8 @@ bool Mc68881::loadState(const Mc68881State& s) {
     uint8_t list[8];
     const int count = isRegisters(c.transfer) ? fpu.registerList(c, s.dn, list) : 1;
     bool valid = s.vector == kNoException || isArithmeticVector(s.vector);
+    // The dialog of a command starts only after the report of a pending exception
+    if (s.phase >= kConverting && reportsExceptions(c.transfer) && fpu.pendingException()) valid = false;
     if (!valid) return false;
     switch (s.phase) {
     case kException: valid = isException(s.primitive); break;

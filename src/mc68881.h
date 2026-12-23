@@ -15,7 +15,8 @@ namespace m68k {
 
 // The state for saveState() and loadState(). The layout in a file is up to the user.
 struct Mc68881State {
-    static constexpr uint32_t VERSION = 1; // changes when fields are added or their meaning changes
+    // Changes when fields are added or their meaning changes, from the first release with the FPU on
+    static constexpr uint32_t VERSION = 1;
     uint32_t version;                      // saveState() writes VERSION; loadState() rejects other values
     fpu::FpuState fpu;
     uint8_t phase;      // of the dialog

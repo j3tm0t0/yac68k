@@ -1121,6 +1121,83 @@ void testChoices() {
     CHECK_EQ(c.exc, kDz);
 }
 
+// The values for the handler of an overflow or underflow (UM 6-10, 6-13)
+void testExceptional() {
+    struct {
+        Extended (*f)(Context&, Extended, Extended);
+        Precision precision;
+        Extended dst, src;
+        uint16_t signExp;
+        uint64_t mant;
+    } static const kCases[] = {
+        // 2^16383 * 2 = 2^16384: $4000 + $3FFF - $6000 = $1FFF, the smallest exponent of an overflow
+        {mul, kExtended, {0x7ffe, kOne}, {0x4000, kOne}, 0x1fff, kOne},
+        {mul, kExtended, {0xfffe, kOnes}, {0x7ffe, kOnes}, 0x8000 | ((0x7fff + 0x3fff - 0x6000) & 0x7fff), kOnes - 1},
+        {div, kExtended, {0x7ffe, kOne}, {0, kOne}, 0x7ffe + 0x3fff - 0x6000, kOne},
+        // Rounded to extended precision, whatever the precision of the result is
+        {mul, kSingle, {0x3fff + 100, kOne + 1}, {0x3fff + 100, kOne}, 0x3fff + 200 - 0x6000 + 0x8000, kOne + 1},
+        {mul, kDouble, {0x3fff - 1000, kOne + 1}, {0x3fff - 100, kOne}, (0x3fff - 1100 + 0x6000) & 0x7fff, kOne + 1},
+        // 2^-16384: -$4000 + $3FFF + $6000 = $5FFF, the largest exponent of an underflow; not denormalized
+        {div, kExtended, {0, kOne}, {0xc000, kOne}, 0xdfff, kOne},
+        {mul, kExtended, {0, 1}, {0, 1}, (0x3fff - 2 * (16383 + 63) + 0x6000) & 0x7fff, kOne},
+        // Mantissas of 24 bits, but the result has up to 48
+        {singleMul, kSingle, {0x7ffe, 0xffffff0000000000ULL}, {0x4000, 0xffffff0000000000ULL}, 0x2000,
+         0xfffffe0000010000ULL},
+        // FSCALE by 2^14 and more is always out of range (UM 4-90)
+        {scale, kExtended, {0x3fff, kOne}, {0x400d, kOne}, 0x0000, 0},
+        {scale, kExtended, {0x3fff, kOne}, {0xc00d, kOne}, 0x0000, 0},
+    };
+    for (const auto& t : kCases) {
+        Context c = ctx(kToNearest, t.precision);
+        t.f(c, t.dst, t.src);
+        CHECK_EQ((c.exc & (kOvfl | kUnfl)) != 0, 1);
+        CHECK_EQ(c.exceptional.signExp, t.signExp & 0xffff);
+        if (t.signExp & 0x7fff) CHECK_EQ(c.exceptional.mant, t.mant);
+    }
+    // The limits: 2^$A000 has the exponent $7FFF, and above it is 0; 2^-$9FFE has 1, and below it is 0
+    static const struct {
+        int32_t power;
+        uint16_t signExp;
+    } kLimits[] = {{0x7fff, 0x5ffe}, {0x8000, 0x5fff}, {0xa000, 0x7fff}, {0xa001, 0}, {0x10000, 0}, {0x7fffffff, 0},
+                   {-0x7fff, 0x2000}, {-0x8000, 0x1fff}, {-0x9ffe, 1}, {-0x9fff, 0}, {-0x10000, 0}};
+    Context c = ctx();
+    for (const auto& t : kLimits) {
+        c = ctx();
+        twotox(c, fromInteger(t.power));
+        CHECK_X(c.exceptional, t.signExp, kOne);
+    }
+    static Extended (*const kFunctions[])(Context&, Extended) = {etox, etoxm1, tentox, m68k::fpu::sinh, m68k::fpu::cosh};
+    for (const auto f : kFunctions) {
+        for (int n = 30000; n < 1500000000; n += n / 3) {
+            c = ctx();
+            f(c, fromInteger(n));
+            CHECK_EQ(c.exc & kOvfl, kOvfl);
+            CHECK_EQ(c.exceptional.signExp, 0);
+        }
+    }
+    // To memory: rounded to the precision of the destination, with the normal bias
+    c = ctx();
+    toSingle(c, ext(0x3fff + 128, kOne + 1));
+    CHECK_X(c.exceptional, 0x3fff + 128, kOne);
+    toSingle(c, ext(0x3fff + 128, kOne + ((uint64_t)1 << 39))); // ties go to the even number
+    CHECK_X(c.exceptional, 0x3fff + 128, kOne);
+    toSingle(c, ext(0x3fff + 128, kOne + ((uint64_t)3 << 39)));
+    CHECK_X(c.exceptional, 0x3fff + 128, kOne + ((uint64_t)1 << 41));
+    c = ctx(kToPlusInfinity);
+    toSingle(c, ext(0x3fff - 140, kOne + 1)); // the stored number has 10 bits only
+    CHECK_X(c.exceptional, 0x3fff - 140, kOne + ((uint64_t)1 << 40));
+    c = ctx(kToMinusInfinity);
+    toDouble(c, ext(0xbfff - 1023, kOnes)); // the mantissa rounds up to 2
+    CHECK_X(c.exceptional, 0xbfff - 1022, kOne);
+    c = ctx();
+    toExtended(c, ext(0, 1)); // 2^-16446
+    CHECK_X(c.exceptional, (0x3fff - 16446) & 0x7fff, kOne);
+    // Nothing without an overflow or underflow
+    c = ctx();
+    div(c, ext(0x3fff, kOne), ext(0x4000, 0xc000000000000000ULL));
+    CHECK_X(c.exceptional, 0, 0);
+}
+
 } // namespace
 
 int main() {
@@ -1145,6 +1222,7 @@ int main() {
     testLogarithms();
     testTrigonometric();
     testChoices();
+    testExceptional();
     CHECK_EQ(fpu_cases::checksum(fpu_cases::kChecksumCases), fpu_cases::kChecksum);
     printf(failures ? "FAILED: %d\n" : "OK\n", failures);
     return failures ? 1 : 0;
