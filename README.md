@@ -6,8 +6,8 @@ Status: 0.x. The API described here may still change between 0.x versions.
 
 - Runs the 68000 instruction set and counts cycles per instruction, with the prefetch (IRD/IRC) and the bus
   accesses of each instruction modelled. The tests in this repository cover exceptions, interrupts, STOP, trace,
-  RESET, bus errors, state save/load, `run()` edge cases and DIV / BCD only (see [Tests](#tests)); the order and timing of individual
-  bus accesses are not tested.
+  RESET, bus errors, state save/load, `run()` edge cases, DIV / BCD, and the results and cycles of the
+  instruction opcodes (exceptions under [Tests](#tests)); the order and timing of individual bus accesses are not tested.
 - Group 0 exceptions (bus error, address error) with the 7-word frame, double fault (halt), trace, interrupts
   (autovector, vectored, spurious, NMI edge on level 7), STOP, RESET, privilege violation, line A / line F.
 - No exceptions, no RTTI, no heap, no iostream in the core, so it can be built for bare-metal targets without a libc
@@ -227,6 +227,15 @@ cd build && ctest
   their addressing modes written from the M68000 Family Programmer's Reference Manual, independently of the decoder.
   45,815 are instructions. The 19,721 others (with `ILLEGAL`, 4AFC) are executed, and must take the illegal
   instruction, line A or line F exception.
+- `instruction_test`: executes the instruction opcodes (all but LINK A7 and the BRA / BSR opcodes with an odd 8-bit
+  displacement), each with 8 sets of random registers, memory, flags and extension words, in user and supervisor
+  mode. Registers, SR, PC, prefetch, memory writes and cycles are compared with a model written from the programmer's
+  reference manual and the timing tables of the MC68000 User's Manual; where the core follows SingleStepTests instead
+  (a few cycle counts and UNLK A7, marked `[SST]` in the source), the model does too. Not checked: undefined flags,
+  address errors, the order, timing and function codes of bus accesses, execution with T set, BCD instructions on
+  values that are not BCD; the cycles of DIVU / DIVS and of CHK traps are only checked against a range or two values.
+- `cpu_api_test`: fast pages, `waitingInStop()`, the halted state, spurious and autovectored interrupts,
+  bus error frames, `run()` across a bus error, `loadState()` checks.
 - `hello`: the example.
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
   the test data is given with `YAC68K_SST_DIR`.
@@ -244,15 +253,13 @@ tests/sst/fetch.sh
 tests/coverage/run.sh build-sst/m68000
 ```
 
-`tests/coverage/baseline.txt` holds the number of lines, branch outcomes and opcodes missed. CI fails when one of them
-goes up, or when the source files differ from those in the baseline; add tests, or regenerate the file with
-`--write-baseline` and explain the increase in the pull request. Only counts per file are compared, so a new gap that
-is offset by a closed one in the same file is not detected, and a count that goes down is reported but does not fail:
-regenerate the baseline then, too. The numbers depend on the LLVM version: the baseline is for LLVM 18
-(`clang-18` and `llvm-18` of Ubuntu 24.04).
+`tests/coverage/gaps.txt` lists what is not covered, with the reason for each gap. CI fails when something is not
+covered that the file does not list, and also when a listed gap is covered or gone; the summary shows what to add or
+remove. The result depends on the LLVM version: the list is for LLVM 18 (`clang-18` and
+`llvm-18` of Ubuntu 24.04).
 
 - Lines and branches of a template are counted once, as covered if any instantiation covers them. The opcode count
-  shows whether each size and addressing mode was used.
+  shows whether each size and addressing mode was used. Templates that nothing instantiates do not appear at all.
 - An opcode counts as executed when the instruction ran to its end, not when it ended in a bus error, an address error
   or a privilege violation. The 256 BRA and BSR opcodes with an odd 8-bit displacement always end in an address error
   and are left out, which leaves 45,559. `opcode_test` does not execute valid opcodes, so that it does not hide

@@ -1,0 +1,86 @@
+# What the tests do not cover, measured by tests/coverage/run.sh with LLVM 18, and why (README, Coverage).
+# CI fails when a gap is missing here, or when one listed here is covered or no longer exists.
+#
+# Blocks are separated by blank lines: first the reason (lines with #), then the gaps, one per line:
+#   <set> <file> line|never-true@<column>|never-false@<column> <which> <source text>
+#   <set> opcodes not-executed <opcode> <instruction in tests/opcode_map.h>
+# <set> is unit (unit tests alone), unit+sst (with SingleStepTests) or all (both). There are no line numbers: <which>
+# counts the lines with the same text in the file, "2,5-7" being the second and the fifth to seventh.
+
+# Unreachable: every value the switch can get has a case, so neither "no case matches" nor the return after it can
+# happen (the callers pass a 2 or 3 bit field and have excluded the other values). To be removed: issue #12.
+all src/m68k_decode.inc line 1-15 return nullptr;
+all src/m68k_decode.inc never-true@013 1-10 switch (sz) {
+all src/m68k_decode.inc never-true@013 1-2 switch (type) {
+all src/m68k_decode.inc never-true@013 1-2 switch (t) {
+all src/m68k_decode.inc never-true@013 1 switch (op >> 12) {
+all src/m68k.cpp line 1-2 return 0;
+all src/m68k.cpp never-true@013 1-2 switch (mode) {
+all src/m68k.cpp never-true@017 1-2 switch (reg) {
+all src/m68k_ops.inc never-true@013 1 switch ((op >> 3) & 0x1f) {
+
+# Unreachable: conditions that earlier returns in the same function have already decided. To be removed: issue #12.
+all src/m68k_decode.inc never-false@009 1 if (opmode >= 4 && opmode <= 6) return eaOk(op, EA_MALT) ? arithDnEa<OP>(sz) : nullptr;
+all src/m68k_decode.inc never-false@024 1 if (opmode >= 4 && opmode <= 6) return eaOk(op, EA_MALT) ? arithDnEa<OP>(sz) : nullptr;
+all src/m68k_decode.inc never-false@036 1 if ((op & 0xff00) == 0x4000 && sz != 3) return eaOk(op, EA_DALT) ? unary<UN_NEGX>(sz) : nullptr;
+all src/m68k_decode.inc never-false@036 1 if ((op & 0xff00) == 0x4400 && sz != 3) return eaOk(op, EA_DALT) ? unary<UN_NEG>(sz) : nullptr;
+all src/m68k_decode.inc never-false@036 1 if ((op & 0xff00) == 0x4600 && sz != 3) return eaOk(op, EA_DALT) ? unary<UN_NOT>(sz) : nullptr;
+all src/m68k_decode.inc never-false@036 1 if ((op & 0xff80) == 0x4880 && mode != 0) {
+all src/m68k_decode.inc never-false@036 1 if ((op & 0xff00) == 0x4a00 && sz != 3) return eaOk(op, EA_DALT) ? tst(sz) : nullptr;
+all src/m68k_ops.inc line 1 writeLongLowFirst<4>(daddr, v);
+
+# Dead code: push16() has no caller. To be removed: issue #12.
+all src/m68k.cpp line 1 void Cpu::push16(uint16_t v) {
+all src/m68k.cpp line 1 a_[7] -= 2;
+all src/m68k.cpp line 1 write<2>(a_[7], v);
+
+# A pending NMI is taken by the same step() that samples it, so nmiPending_ is still set afterwards only in a state
+# that the caller made up for loadState().
+all src/m68k.cpp never-false@030 1 if (ipl_ > imask_ || ipl_ == 7) {
+
+# As above for nmiPending_. "Stopped and halted" also exists only in a made-up state: a STOP ends (stopped_ = false)
+# before the exception processing that could halt the CPU begins.
+all include/yac68k/m68k.h never-false@028 1 return stopped_ && !halted_ && !(ipl_ > imask_ || (ipl_ == 7 && (nmiPending_ || lastIpl_ != 7)));
+all include/yac68k/m68k.h never-true@074 1 return stopped_ && !halted_ && !(ipl_ > imask_ || (ipl_ == 7 && (nmiPending_ || lastIpl_ != 7)));
+
+# Address errors: SingleStepTests cover these. The unit tests follow in the next pull request of issue #12.
+unit src/m68k.cpp never-true@009 1 if (addr & 1) addressError(addr + 2, true, false); // 先に書く下位語のアドレスで報告する
+unit src/m68k.cpp never-true@009 1 if (a_[reg] & 1) addressError(a_[reg] - 2, false, false); // An は元のまま
+unit src/m68k.cpp never-true@023 1 if (S == 4 && (a & 1)) return a;
+unit src/m68k_ops.inc line 1 a_[ay] += 2;
+unit src/m68k_ops.inc line 1 addressError(as, false, false);
+unit src/m68k_ops.inc line 1 void Cpu::moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int sreg, int dmode, bool absLongMem) {
+unit src/m68k_ops.inc line 1 if (!isRegOrImm(smode, sreg)) {
+unit src/m68k_ops.inc line 1 bool last = absLongMem || dmode == 2 || dmode == 3; // 上位語、下位語の順に読む
+unit src/m68k_ops.inc line 1 setNZ<2>(last ? v & 0xffff : v >> 16);
+unit src/m68k_ops.inc line 1 flagV_ = flagC_ = 0;
+unit src/m68k_ops.inc line 1 } else if (dmode == 5 || dmode == 6) {
+unit src/m68k_ops.inc line 1 flagN_ = v >> 31;
+unit src/m68k_ops.inc line 1 flagZ_ = (v >> 16) == 0;
+unit src/m68k_ops.inc line 1 } else if (dmode != 2 && dmode != 3) {
+unit src/m68k_ops.inc line 1 setNZ<4>(v);
+unit src/m68k_ops.inc line 2 flagV_ = flagC_ = 0;
+unit src/m68k_ops.inc line 1 addressError(addr, true, false);
+unit src/m68k_ops.inc never-true@019 1 if (S != 1 && (as & 1)) {
+unit src/m68k_ops.inc never-true@019 1 if (S != 1 && (a_[ax] & 1)) addressError(a_[ax], false, false);
+unit src/m68k_ops.inc never-true@023 1 if (S == 4 && (daddr & 1)) moveLongWriteFault(daddr, v, smode, sreg, dmode, true);
+unit src/m68k_ops.inc never-true@023 1 if (S == 4 && (a_[dreg] & 1)) moveLongWriteFault(a_[dreg], v, smode, sreg, dmode, false);
+unit src/m68k_ops.inc never-true@013 1 if (a_[dreg] & 1) moveLongWriteFault(a_[dreg] - 2, v, smode, sreg, dmode, false);
+unit src/m68k_ops.inc never-true@019 1 if (S == 4 && (daddr & 1)) moveLongWriteFault(daddr, v, smode, sreg, dmode, false);
+unit src/m68k_ops.inc never-false@026 1 if (mode == 3 && !(addr & 1)) a_[reg] = addr + 2;
+unit src/m68k_ops.inc never-true@013 1 if (target & 1) jump(target); // 分岐先が奇数ならアドレスエラーで、Dn は減らさない
+unit src/m68k_ops.inc never-true@009 1 if (t & 1) jump(t); // 分岐先が奇数ならリターンアドレスを積む前にアドレスエラー (積む PC はリターンアドレス)
+
+# An odd exception vector: not in SingleStepTests either. The unit test follows in the next pull request of issue #12.
+all src/m68k.cpp line 1 setFaultPc(addr - 4);
+all src/m68k.cpp line 1 faultNotInstr_ = true;
+all src/m68k.cpp line 1 addressError(addr, false, true);
+all src/m68k.cpp never-true@009 1 if (addr & 1) {
+all src/m68k.cpp never-true@076 1 uint16_t status = (uint16_t)((curOp_ & 0xffe0) | (write ? 0 : 0x10) | (faultNotInstr_ ? 0x08 : 0) | fc);
+
+# An instruction fetch from an odd address without a jump: only when the caller sets an odd PC with setRegisters() or
+# loadState(), because jumps check the address themselves. The unit test follows in the next pull request of issue #12.
+all src/m68k.cpp never-true@009 1 if (addr & 1) addressError(addr, false, true);
+
+# LINK A7: the unit test follows when the value it pushes (issue #4) is settled.
+unit opcodes not-executed 4e57 LINK
