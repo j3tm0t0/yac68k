@@ -63,6 +63,7 @@ Extended store(const mpfr_t r) {
 }
 
 long gQuotient;
+long gScale;
 
 // The operation itself, rounded by MPFR to the precision of r
 int evaluate(Op op, mpfr_t r, mpfr_rnd_t mode) {
@@ -74,8 +75,19 @@ int evaluate(Op op, mpfr_t r, mpfr_rnd_t mode) {
     case kSqrt: return mpfr_sqrt(r, gSrc, mode);
     case kRem: return mpfr_remquo(r, &gQuotient, gDst, gSrc, mode);
     case kMod: return mpfr_fmodquo(r, &gQuotient, gDst, gSrc, mode);
+    case kAbs: return mpfr_abs(r, gSrc, mode);
+    case kNeg: return mpfr_neg(r, gSrc, mode);
+    case kScale: return mpfr_mul_2si(r, gDst, gScale, mode);
+    case kSglMul: return mpfr_mul(r, gDst, gSrc, mode);
+    case kSglDiv: return mpfr_div(r, gDst, gSrc, mode);
     default: return mpfr_set(r, gSrc, mode);
     }
+}
+
+void operandError(Result& e) {
+    e.exc |= 0x20;
+    e.x.signExp = 0x7fff;
+    e.x.mant = ~(uint64_t)0;
 }
 
 // The operation in the MC68881's range. bits, minExp, maxExp: precision and exponents of 1.f * 2^exp
@@ -84,12 +96,10 @@ void expectRounded(const Case& t, int bits, int minExp, int maxExp, Result& e) {
     mpfr_set_prec(gRound, bits);
     int inexact = evaluate(t.op, gRound, mode);
     if (mpfr_nan_p(gRound)) {
-        e.exc |= 0x20;
-        e.x.signExp = 0x7fff;
-        e.x.mant = ~(uint64_t)0;
+        operandError(e);
         return;
     }
-    if (t.op == kDiv && mpfr_zero_p(gSrc) && mpfr_regular_p(gDst)) e.exc |= 0x04;
+    if ((t.op == kDiv || t.op == kSglDiv) && mpfr_zero_p(gSrc) && mpfr_regular_p(gDst)) e.exc |= 0x04;
     if (!mpfr_regular_p(gRound)) { // MPFR's own exponent range is never left
         e.x = store(gRound);
         return;
@@ -135,6 +145,18 @@ void expectRounded(const Case& t, int bits, int minExp, int maxExp, Result& e) {
     e.x = store(gRound);
 }
 
+// FSGLMUL and FSGLDIV (UM 4-15)
+void expectSingle(const Case& t, Result& e) {
+    mpfr_prec_round(gDst, 24, MPFR_RNDZ);
+    mpfr_prec_round(gSrc, 24, MPFR_RNDZ);
+    evaluate(t.op, gTrunc, MPFR_RNDZ);
+    const bool tiny = mpfr_regular_p(gTrunc) && mpfr_get_exp(gTrunc) - 1 < -16383;
+    expectRounded(t, tiny ? 64 : 24, -16383, 16383, e);
+    if ((e.exc & 0x10) && e.x.mant) e.x.mant = ~(uint64_t)0;
+    mpfr_set_prec(gDst, 64);
+    mpfr_set_prec(gSrc, 64);
+}
+
 void expectInteger(const Case& t, int bits, Result& e) {
     mpfr_set_prec(gRound, 64);
     const uint64_t mask = ((uint64_t)1 << bits) - 1;
@@ -175,7 +197,7 @@ uint64_t encode(const Extended& x, Op op) {
     return v;
 }
 
-bool dyadic(Op op) { return op >= kAdd && op != kSqrt; }
+bool dyadic(Op op) { return (op >= kAdd && op <= kMod && op != kSqrt) || op >= kScale; }
 
 void expectNan(const Case& t, Result& e) {
     Extended nan = t.src;
@@ -255,6 +277,38 @@ Result expect(const Case& t) {
         e.bits = order < 0 ? 8 : order > 0 ? 0 : 4 | (mpfr_signbit(gDst) ? 8 : 0);
         return e;
     }
+    case kSglMul:
+    case kSglDiv: expectSingle(t, e); return e;
+    case kInt:
+    case kIntrz:
+        // Two steps: the integer, and then the selected precision like every result
+        if (mpfr_regular_p(gSrc)) {
+            const int inexact = mpfr_rint(gSrc, gSrc, t.op == kInt ? kModes[t.rounding] : MPFR_RNDZ);
+            if (inexact == 2 || inexact == -2) e.exc |= 0x02; // MPFR: the operand was not an integer
+        }
+        break;
+    case kGetExp:
+    case kGetMan:
+        if (mpfr_inf_p(gSrc)) {
+            operandError(e);
+            return e;
+        }
+        if (mpfr_zero_p(gSrc)) break;
+        if (t.op == kGetExp) {
+            mpfr_set_si(gSrc, mpfr_get_exp(gSrc) - 1, MPFR_RNDN);
+        } else {
+            mpfr_set_exp(gSrc, 1);
+        }
+        break;
+    case kScale:
+        if (mpfr_inf_p(gSrc)) {
+            operandError(e);
+            return e;
+        }
+        // From 2^14 on always an overflow or underflow
+        gScale = mpfr_cmpabs_ui(gSrc, 1 << 14) >= 0 ? (mpfr_signbit(gSrc) ? -100000 : 100000)
+                                                    : mpfr_get_si(gSrc, MPFR_RNDZ);
+        break;
     default: break;
     }
     const int p = t.op == kToExtended ? 0 : (int)t.precision;
@@ -297,7 +351,8 @@ bool usual(Extended x) { return (x.mant >> 63) && (x.signExp & 0x7fff) > 100 && 
 
 // e: the expected result. False if the case is not comparable
 bool runX87(const Case& t, const Result& e, Extended& x, uint8_t& inexact, int& quotient) {
-    if (t.op < kAdd || t.op == kCompare || (dyadic(t.op) && !usual(t.dst)) || !usual(t.src)) return false;
+    if (t.op < kAdd || t.op > kMod || t.op == kCompare) return false;
+    if ((dyadic(t.op) && !usual(t.dst)) || !usual(t.src)) return false;
     if (e.exc & ~kInex2) return false; // also single and double range, which x87 does not limit
     if (e.x.mant && !usual(e.x)) return false;
     const bool rem = t.op == kRem || t.op == kMod;
@@ -353,7 +408,8 @@ int main(int argc, char** argv) {
     const uint64_t seed = argc > 2 ? strtoull(argv[2], nullptr, 0) : kSeed;
     mpfr_inits2(64, gDst, gSrc, gTrunc, gRound, gLimit, (mpfr_ptr)0);
     static const char* const kNames[] = {"move", "toS", "toD", "toX", "toB", "toW", "toL", "fromS", "fromD", "fromL",
-                                         "add", "sub", "mul", "cmp", "div", "sqrt", "rem", "mod"};
+                                         "add", "sub", "mul", "cmp", "div", "sqrt", "rem", "mod",
+                                         "abs", "neg", "int", "intrz", "getexp", "getman", "scale", "sglmul", "sgldiv"};
     unsigned long count[kOps] = {}, special[kOps][8] = {}, x87[kOps] = {};
     int failures = 0;
     Generator g(seed);
@@ -407,7 +463,7 @@ int main(int argc, char** argv) {
         printf("\n");
         return 1;
     }
-    for (int op = kAdd; op < kOps; op++) {
+    for (int op = kAdd; op <= kMod; op++) {
         if (kHaveX87 && cases >= 100000 && op != kCompare && !x87[op]) {
             printf("no case of %s was compared with x87\n", kNames[op]);
             return 1;

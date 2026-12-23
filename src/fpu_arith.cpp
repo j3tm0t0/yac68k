@@ -144,23 +144,34 @@ bool roundsUp(Rounding mode, bool sign, bool odd, uint64_t rest) {
 struct Format {
     int bits;           // of the mantissa, with the integer bit
     int minExp, maxExp; // of normalized numbers, with the bias of extended precision
+    uint64_t largest;   // mantissa of the largest number
+    int tinyBits;       // like bits, for results below minExp
 };
+
+const uint64_t kOnes = ~(uint64_t)0;
+const uint64_t kSingleMask = kOnes << 40;
+// FSGLMUL and FSGLDIV: 24 bits for normalized results only. A smaller one is a number of extended precision, and so is
+// the largest one (UM 4-15).
+const Format kSingleMantissa = {24, 0, kMaxExp - 1, kOnes, 64};
 
 Format format(Precision p) {
     static const Format kFormats[] = {
-        {64, 0, kMaxExp - 1}, {24, kBias - 126, kBias + 127}, {53, kBias - 1022, kBias + 1023}, {64, 0, kMaxExp - 1}};
+        {64, 0, kMaxExp - 1, kOnes, 64},
+        {24, kBias - 126, kBias + 127, kSingleMask, 24},
+        {53, kBias - 1022, kBias + 1023, kOnes << 11, 53},
+        {64, 0, kMaxExp - 1, kOnes, 64}};
     return kFormats[p & 3];
 }
 
 // The end of every operation (UM 4.5.5.2): check for underflow, round, check for overflow. The exact result is
 // m * 2^(exp - kBias - 127), with bit 63 of m.hi set and any lost bits collected in bit 0 of m.lo.
-Extended finish(Context& c, Precision precision, bool sign, int exp, U128 m) {
-    const Format f = format(precision);
+Extended finish(Context& c, Format f, bool sign, int exp, U128 m) {
     if (exp < f.minExp) {
         // Tiny before rounding. UNFL does not depend on a loss of accuracy (UM 6-13).
         c.exc |= kUnfl;
         m = shiftRightSticky(m, f.minExp - exp);
         exp = f.minExp;
+        f.bits = f.tinyBits;
     }
     if (f.bits < 64) {
         // Move the bits after the rounding point into m.lo
@@ -185,7 +196,7 @@ Extended finish(Context& c, Precision precision, bool sign, int exp, U128 m) {
         c.exc |= kOvfl;
         const Rounding away = sign ? kToMinusInfinity : kToPlusInfinity;
         if (c.rounding == kToNearest || c.rounding == away) return infinity(sign);
-        return pack(sign, f.maxExp, ~(uint64_t)0 << (64 - f.bits));
+        return pack(sign, f.maxExp, f.largest);
     }
     if (m.hi == 0) return zero(sign);
     // A denormalized single or double is a normalized number in extended precision
@@ -194,6 +205,10 @@ Extended finish(Context& c, Precision precision, bool sign, int exp, U128 m) {
         exp--;
     }
     return pack(sign, exp, m.hi);
+}
+
+Extended finish(Context& c, Precision precision, bool sign, int exp, U128 m) {
+    return finish(c, format(precision), sign, exp, m);
 }
 
 Extended finish(Context& c, bool sign, int exp, uint64_t mant) {
@@ -287,6 +302,76 @@ Extended addSigned(Context& c, const Number& d, const Number& s, bool srcSign) {
     return finish(c, c.precision, sign, exp, m);
 }
 
+// d * s, neither a NAN
+Extended multiplyNumbers(Context& c, const Format& f, const Number& d, const Number& s) {
+    const bool sign = d.sign != s.sign;
+    if (d.kind == kInfinity || s.kind == kInfinity) {
+        if (d.kind == kZeroNumber || s.kind == kZeroNumber) return operandError(c);
+        return infinity(sign);
+    }
+    if (d.kind == kZeroNumber || s.kind == kZeroNumber) return zero(sign);
+    U128 m = multiply(d.mant, s.mant);
+    int exp = d.exp + s.exp - kBias + 1;
+    if (!(m.hi & kTop)) {
+        m = shiftLeft(m, 1);
+        exp--;
+    }
+    return finish(c, f, sign, exp, m);
+}
+
+// d / s, neither a NAN
+Extended divideNumbers(Context& c, const Format& f, const Number& d, const Number& s) {
+    const bool sign = d.sign != s.sign;
+    if (d.kind == s.kind && d.kind != kFinite) return operandError(c); // 0 / 0, infinity / infinity
+    if (d.kind == kInfinity) return infinity(sign);
+    if (s.kind == kInfinity || d.kind == kZeroNumber) return zero(sign);
+    if (s.kind == kZeroNumber) {
+        c.exc |= kDz;
+        return infinity(sign);
+    }
+    // One quotient bit per step. rest < s.mant before each step, and bit 63 of the quotient is set.
+    int exp = d.exp - s.exp + kBias;
+    uint64_t rest = d.mant;
+    uint64_t q = 0;
+    int steps = 64;
+    if (rest >= s.mant) {
+        rest -= s.mant;
+        q = 1;
+        steps = 63;
+    } else {
+        exp--;
+    }
+    while (steps--) {
+        const bool carry = (rest & kTop) != 0;
+        rest <<= 1;
+        q <<= 1;
+        if (carry || rest >= s.mant) {
+            rest -= s.mant;
+            q |= 1;
+        }
+    }
+    // The rest of the quotient is rest / s.mant. It is never exactly 1/2: that quotient would have 65 bits, and its
+    // product with s.mant more than the 64 bits of d.mant.
+    U128 m = {q, 0};
+    if (rest) m.lo = rest > s.mant - rest ? kTop | 1 : 1;
+    return finish(c, f, sign, exp, m);
+}
+
+// FINT and FINTRZ. The integer is then rounded to the selected precision, with c.rounding.
+Extended toIntegral(Context& c, Extended src, Rounding mode) {
+    Number s = unpack(src);
+    if (s.kind != kFinite || s.exp >= kBias + 63) return round(c, c.precision, src);
+    U128 m = {s.mant, 0};
+    m = shiftRightSticky(m, kBias + 63 - s.exp);
+    if (m.lo) {
+        c.exc |= kInex2;
+        if (roundsUp(mode, s.sign, (m.hi & 1) != 0, m.lo)) m.hi++;
+    }
+    if (m.hi == 0) return zero(s.sign);
+    const int shift = leadingZeros(m.hi);
+    return finish(c, s.sign, kBias + 63 - shift, m.hi << shift);
+}
+
 } // namespace
 
 Extended fromInteger(int32_t v) {
@@ -339,6 +424,51 @@ uint32_t toInteger(Context& c, Extended src, int bits) {
     return (uint32_t)((s.sign ? 0 - v : v) & (((uint64_t)1 << bits) - 1));
 }
 
+Extended absolute(Context& c, Extended src) {
+    if (unpack(src).kind != kNan) src.signExp &= 0x7fff;
+    return move(c, src);
+}
+
+Extended negate(Context& c, Extended src) {
+    if (unpack(src).kind != kNan) src.signExp ^= 0x8000;
+    return move(c, src);
+}
+
+Extended integerPart(Context& c, Extended src) { return toIntegral(c, src, c.rounding); }
+
+Extended truncate(Context& c, Extended src) { return toIntegral(c, src, kToZero); }
+
+Extended getExponent(Context& c, Extended src) {
+    const Number s = unpack(src);
+    switch (s.kind) {
+    case kNan: return quiet(c, src);
+    case kInfinity: return operandError(c);
+    case kZeroNumber: return zero(s.sign);
+    default: return fromInteger(s.exp - kBias); // at most 15 bits, so there is nothing to round
+    }
+}
+
+Extended getMantissa(Context& c, Extended src) {
+    const Number s = unpack(src);
+    switch (s.kind) {
+    case kNan: return quiet(c, src);
+    case kInfinity: return operandError(c);
+    case kZeroNumber: return zero(s.sign);
+    default: return finish(c, s.sign, kBias, s.mant);
+    }
+}
+
+Extended scale(Context& c, Extended dst, Extended src) {
+    const Number d = unpack(dst), s = unpack(src);
+    if (d.kind == kNan || s.kind == kNan) return propagateNan(c, d, dst, s, src);
+    if (s.kind == kInfinity) return operandError(c);
+    if (d.kind != kFinite || s.kind == kZeroNumber || s.exp < kBias) return move(c, dst);
+    // From 2^14 on "an overflow or underflow always results" (UM 4-90), so make it large enough for that
+    int n = 0x10000;
+    if (s.exp < kBias + 14) n = (int)(s.mant >> (kBias + 63 - s.exp));
+    return finish(c, d.sign, d.exp + (s.sign ? -n : n), d.mant);
+}
+
 Extended add(Context& c, Extended dst, Extended src) {
     const Number d = unpack(dst), s = unpack(src);
     if (d.kind == kNan || s.kind == kNan) return propagateNan(c, d, dst, s, src);
@@ -354,58 +484,29 @@ Extended sub(Context& c, Extended dst, Extended src) {
 Extended mul(Context& c, Extended dst, Extended src) {
     const Number d = unpack(dst), s = unpack(src);
     if (d.kind == kNan || s.kind == kNan) return propagateNan(c, d, dst, s, src);
-    const bool sign = d.sign != s.sign;
-    if (d.kind == kInfinity || s.kind == kInfinity) {
-        if (d.kind == kZeroNumber || s.kind == kZeroNumber) return operandError(c);
-        return infinity(sign);
-    }
-    if (d.kind == kZeroNumber || s.kind == kZeroNumber) return zero(sign);
-    U128 m = multiply(d.mant, s.mant);
-    int exp = d.exp + s.exp - kBias + 1;
-    if (!(m.hi & kTop)) {
-        m = shiftLeft(m, 1);
-        exp--;
-    }
-    return finish(c, c.precision, sign, exp, m);
+    return multiplyNumbers(c, format(c.precision), d, s);
 }
 
 Extended div(Context& c, Extended dst, Extended src) {
     const Number d = unpack(dst), s = unpack(src);
     if (d.kind == kNan || s.kind == kNan) return propagateNan(c, d, dst, s, src);
-    const bool sign = d.sign != s.sign;
-    if (d.kind == s.kind && d.kind != kFinite) return operandError(c); // 0 / 0, infinity / infinity
-    if (d.kind == kInfinity) return infinity(sign);
-    if (s.kind == kInfinity || d.kind == kZeroNumber) return zero(sign);
-    if (s.kind == kZeroNumber) {
-        c.exc |= kDz;
-        return infinity(sign);
-    }
-    // One quotient bit per step. rest < s.mant before each step, and bit 63 of the quotient is set.
-    int exp = d.exp - s.exp + kBias;
-    uint64_t rest = d.mant;
-    uint64_t q = 0;
-    int steps = 64;
-    if (rest >= s.mant) {
-        rest -= s.mant;
-        q = 1;
-        steps = 63;
-    } else {
-        exp--;
-    }
-    while (steps--) {
-        const bool carry = (rest & kTop) != 0;
-        rest <<= 1;
-        q <<= 1;
-        if (carry || rest >= s.mant) {
-            rest -= s.mant;
-            q |= 1;
-        }
-    }
-    // The rest of the quotient is rest / s.mant. It is never exactly 1/2: that quotient would have 65 bits, and its
-    // product with s.mant more than the 64 bits of d.mant.
-    U128 m = {q, 0};
-    if (rest) m.lo = rest > s.mant - rest ? kTop | 1 : 1;
-    return finish(c, c.precision, sign, exp, m);
+    return divideNumbers(c, format(c.precision), d, s);
+}
+
+Extended singleMul(Context& c, Extended dst, Extended src) {
+    Number d = unpack(dst), s = unpack(src);
+    if (d.kind == kNan || s.kind == kNan) return propagateNan(c, d, dst, s, src);
+    d.mant &= kSingleMask;
+    s.mant &= kSingleMask;
+    return multiplyNumbers(c, kSingleMantissa, d, s);
+}
+
+Extended singleDiv(Context& c, Extended dst, Extended src) {
+    Number d = unpack(dst), s = unpack(src);
+    if (d.kind == kNan || s.kind == kNan) return propagateNan(c, d, dst, s, src);
+    d.mant &= kSingleMask;
+    s.mant &= kSingleMask;
+    return divideNumbers(c, kSingleMantissa, d, s);
 }
 
 Extended sqrt(Context& c, Extended src) {

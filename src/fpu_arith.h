@@ -54,11 +54,24 @@ uint32_t toSingle(Context& c, Extended src);
 uint64_t toDouble(Context& c, Extended src);
 Extended toExtended(Context& c, Extended src);
 
+Extended absolute(Context& c, Extended src);      // FABS
+Extended negate(Context& c, Extended src);        // FNEG
+Extended integerPart(Context& c, Extended src);   // FINT: rounded to an integer with c.rounding
+Extended truncate(Context& c, Extended src);      // FINTRZ: rounded to an integer toward zero
+Extended getExponent(Context& c, Extended src);   // FGETEXP
+Extended getMantissa(Context& c, Extended src);   // FGETMAN
+Extended scale(Context& c, Extended dst, Extended src); // FSCALE: dst * 2^src, src truncated to an integer
+
 Extended add(Context& c, Extended dst, Extended src);
 Extended sub(Context& c, Extended dst, Extended src); // dst - src
 Extended mul(Context& c, Extended dst, Extended src);
 Extended div(Context& c, Extended dst, Extended src); // dst / src
 Extended sqrt(Context& c, Extended src);
+
+// FSGLMUL and FSGLDIV: operands and result with a mantissa of 24 bits and the range of extended precision.
+// c.precision is ignored.
+Extended singleMul(Context& c, Extended dst, Extended src);
+Extended singleDiv(Context& c, Extended dst, Extended src);
 
 // FCMP: the condition codes for dst - src. The I bit is never set.
 uint8_t compare(Context& c, Extended dst, Extended src);
