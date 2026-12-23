@@ -8,8 +8,6 @@
 // Compared: all accesses to the coprocessor, in their order; the registers; the operands and frames in memory. Not
 // compared, as the manual does not fix them: the order of the accesses to memory among those to the coprocessor, how a
 // frame is written, and clocks.
-//
-// Not in CMakeLists.txt yet: the core has no coprocessor instructions until M10.12 is written, so all of this fails.
 #include <stdio.h>
 #include <string.h>
 
@@ -878,6 +876,29 @@ void testTrace() {
                 checkDialog({to(in.reg, 2, in.selector), response(end)});
             }
         }
+        // The same when the instruction waits between two steps: the trace bits are those from its start
+        for (const Instruction& in : kInstructions) {
+            for (int result = 0; result < 2; result++) {
+                const uint32_t end = in.reg == kCommand ? kDone : result ? kTrue : kFalse;
+                const bool trap = in.words[0] == 0xf27a;
+                if (trap && result) continue;
+                NAME("T%d, %s after a wait, result %d", t0 ? 0 : 1, in.name, result);
+                start(in.words, sr);
+                answers({kBusy, end});
+                const bool other = end == in.end && in.reg != kCommand && !trap && in.words[0] != 0xf258;
+                const uint32_t last = kCode + 2 * (uint32_t)in.words.size();
+                cpu.step();
+                checkPc(kCode);
+                cpu.step();
+                if (!t0 || other) {
+                    checkFrame(2, kTrace, sr, other ? in.next : last);
+                } else {
+                    checkPc(last);
+                    check("SR", registers().sr, sr);
+                }
+                checkDialog({to(in.reg, 2, in.selector), response(kBusy), response(end)});
+            }
+        }
         NAME("T%d, cpSAVE", t0 ? 0 : 1);
         start({0xf320}, sr);
         bus.answer(kSave, {0});
@@ -1076,6 +1097,177 @@ void testState() {
     }
 }
 
+// A Cpu that waits, and its state: cpGEN after `primitive`, or cpRESTORE (A0)+ after "not ready"
+m68k::CpuState waiting(uint32_t primitive, uint16_t sr = 0x2700) {
+    if (primitive) {
+        start({kGen, kWord}, sr);
+        answers({primitive});
+    } else {
+        start({0xf358}, sr);
+        bus.poke(kData, 2, 0x1f08);
+        bus.answer(kRestore, {0x0100});
+    }
+    cpu.step();
+    checkPc(kCode);
+    m68k::CpuState s;
+    cpu.saveState(s);
+    check("copState", s.copState, primitive ? 1 : 2);
+    return s;
+}
+
+void testStateOfWaits() {
+    // cpRESTORE goes on in another Cpu, with another "not ready" there
+    NAME("saved state, cpRESTORE");
+    {
+        const m68k::CpuState s = waiting(0);
+        const uint32_t first = bus.peek(kData + 4, 4), second = bus.peek(kData + 8, 4);
+        m68k::Cpu other(&bus);
+        check("loadState()", other.loadState(s), true);
+        bus.answer(kRestore, {0x0100, 0x1f08});
+        m68k::Registers r;
+        for (int i = 0; i < 4; i++) {
+            other.step();
+            other.getRegisters(r);
+            if (r.pc != kCode) break;
+        }
+        check("PC", r.pc, kCode + 2);
+        check("A0", r.a[0], kData + 12);
+        checkDialog({to(kRestore, 2, 0x1f08), from(kRestore, 2, 0x0100), from(kRestore, 2, 0x0100),
+                     from(kRestore, 2, 0x1f08), to(kOperand, 4, first), to(kOperand, 4, second)});
+    }
+
+    // Whether interrupts may come in between is a part of the state (IA, UM 7.4.4)
+    for (int ia = 0; ia < 2; ia++) {
+        NAME("saved state, IA %d", ia);
+        const uint32_t busy = ia ? kBusy : 0x8800;
+        const m68k::CpuState s = waiting(busy, 0x2000);
+        check("copInterrupts", s.copInterrupts, (unsigned long)ia);
+        start({kGen, kWord}, 0x2000); // something else
+        check("loadState()", cpu.loadState(s), true);
+        cpu.setIPL(3);
+        answers({busy, kDone});
+        for (int i = 0; i < 4 && !bus.acknowledged; i++) cpu.step();
+        if (ia) checkMidFrame(kAutovector3, 0x2000, kCode + 4, kGen, 0);
+        else checkFrame(0, kAutovector3, 0x2000, kCode + 4);
+    }
+}
+
+// Other ways to end a wait: the instruction begins again at its first word
+void testGivenUp() {
+    for (int restore = 0; restore < 2; restore++) {
+        const char* const name = restore ? "cpRESTORE" : "cpGEN";
+        const uint32_t primitive = restore ? 0 : kBusy;
+        for (m68k::Model model : {m68k::Model::M68000, m68k::Model::M68010}) {
+            if (!m68k::Cpu::modelAvailable(model)) continue;
+            NAME("setModel(%d) while %s waits", (int)model, name);
+            waiting(primitive);
+            const size_t before = bus.dialog().size();
+            check("setModel()", cpu.setModel(model), true);
+            checkPc(kCode);
+            m68k::CpuState s;
+            cpu.saveState(s);
+            check("copState", s.copState, 0);
+            cpu.step(); // no coprocessor interface: line F
+            checkPc(handler(kLineFVector));
+            check("stacked PC", bus.peek(registers().ssp + 2, 4), kCode);
+            check("accesses to the coprocessor", bus.dialog().size(), before);
+            check("setModel() back", cpu.setModel(m68k::Model::M68020), true);
+        }
+        NAME("setRegisters() while %s waits", name);
+        waiting(primitive);
+        const size_t before = bus.dialog().size();
+        cpu.setRegisters(registers());
+        if (restore) bus.answer(kRestore, {0x0000});
+        else answers({kDone});
+        if (restore) bus.poke(kData, 2, 0x0000);
+        cpu.step();
+        const Dialog d = bus.dialog();
+        check("accesses to the coprocessor", d.size(), before + 2);
+        if (d.size() > before) {
+            const Access want = restore ? to(kRestore, 2, 0x0000) : command();
+            check("begins again", d[before] == want, true);
+        }
+        checkPc(restore ? kCode + 2 : kCode + 4);
+    }
+}
+
+// loadState() refuses a state that no Cpu can save, and changes nothing
+void testInvalidStates() {
+    typedef m68k::CpuState S;
+    struct Change {
+        const char* name;
+        void (*apply)(S& s);
+    };
+    const auto refuse = [](const char* base, const S& valid, std::initializer_list<Change> changes) {
+        m68k::Cpu other(&bus);
+        NAME("%s, unchanged", base);
+        check("loadState()", other.loadState(valid), true);
+        S before;
+        other.saveState(before);
+        for (const Change& c : changes) {
+            NAME("%s, %s", base, c.name);
+            S s = valid;
+            c.apply(s);
+            check("loadState()", other.loadState(s), false);
+            S after;
+            other.saveState(after);
+            check("model", (unsigned long)after.model, (unsigned long)before.model);
+            check("copState", after.copState, before.copState);
+            check("copOp", after.copOp, before.copOp);
+            check("PC", after.pc, before.pc);
+        }
+    };
+
+    start({kNop});
+    S idle;
+    cpu.saveState(idle);
+    refuse("no coprocessor instruction", idle,
+           {{"copInterrupts", [](S& s) { s.copInterrupts = true; }},
+            {"copOp", [](S& s) { s.copOp = kGen; }},
+            {"copIrc", [](S& s) { s.copIrc = 1; }},
+            {"copInternal", [](S& s) { s.copInternal = 1; }},
+            {"copFormat", [](S& s) { s.copFormat = 1; }},
+            {"copPc", [](S& s) { s.copPc = kCode; }},
+            {"copEa", [](S& s) { s.copEa = kData; }}});
+
+    const std::initializer_list<Change> both = {
+        {"68000", [](S& s) { s.model = m68k::Model::M68000; }},
+        {"68010", [](S& s) { s.model = m68k::Model::M68010; }},
+        {"copState 3", [](S& s) { s.copState = 3; }},
+        {"halted", [](S& s) { s.halted = true; }},
+        {"stopped", [](S& s) { s.stopped = true; }},
+        {"ird", [](S& s) { s.ird ^= 0x0200; }}, // another coprocessor
+    };
+    const S response = waiting(kBusy);
+    refuse("response", response, both);
+    refuse("response", response,
+           {{"copFormat", [](S& s) { s.copFormat = 0x1f08; }}, {"copInternal", [](S& s) { s.copInternal |= 8; }}});
+    const S restore = waiting(0);
+    refuse("restore", restore, both);
+    refuse("restore", restore,
+           {{"copInterrupts", [](S& s) { s.copInterrupts = true; }},
+            {"user mode", [](S& s) { s.sflag = false; }},
+            {"copInternal, an address", [](S& s) { s.copInternal |= 4; }},
+            {"copInternal, other bits", [](S& s) { s.copInternal |= 8; }}});
+
+    // The operation word decides: only cpGEN and the conditional instructions read the response register, only
+    // cpRESTORE the restore register
+    for (int word = 0; word < 0x10000; word++) {
+        const uint16_t op = (uint16_t)word;
+        const Kind kind = op >> 12 == 15 ? form(op).kind : kLineF;
+        for (int state = 1; state <= 2; state++) {
+            S s = state == 1 ? response : restore;
+            s.ird = s.copOp = op;
+            const bool want = state == 2 ? kind == kRestoreState
+                                         : kind != kLineF && kind != kSaveState && kind != kRestoreState;
+            if (cpu.loadState(s) == want) continue;
+            NAME("copState %d with $%04x", state, word);
+            check("loadState()", !want, want);
+        }
+    }
+    check("loadState()", cpu.loadState(idle), true);
+}
+
 } // namespace
 
 int main() {
@@ -1093,7 +1285,9 @@ int main() {
                   {"exceptions and RTE", testExceptions},        {"violation and RTE", testViolationReturn},
                   {"cpSAVE", testSave},                          {"cpRESTORE", testRestore},
                   {"trace", testTrace},                          {"busy and interrupts", testBusy},
-                  {"bus errors", testBusErrors},                 {"saved state", testState}};
+                  {"bus errors", testBusErrors},                 {"saved state", testState},
+                  {"saved state of waits", testStateOfWaits},    {"instruction given up", testGivenUp},
+                  {"invalid states", testInvalidStates}};
     int total = 0;
     for (const auto& t : kTests) {
         failures = 0;
