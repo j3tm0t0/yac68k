@@ -58,8 +58,8 @@ emulated behaviour does not change from 0.1.0.
 ## 0.1.0 (not tagged)
 
 The first version: `main` up to commit `e231ac9` (#46). It was never tagged. Programs that used an earlier commit
-may see other cycle counts for interrupts with a vector number, STOP and address errors, and other results where the first
-commit was wrong (for example LINK A7, CHK and bus error frames).
+may see other cycle counts for interrupts with a vector number, STOP and address errors, and other results where the
+first commit was wrong (for example LINK A7, CHK and bus error frames).
 
 - A cycle-counting MC68000 core: the whole instruction set with the cycles of each instruction and the prefetch,
   bus and address errors, double fault, trace, interrupts (autovectored, vectored, spurious, level 7 edge), STOP,
