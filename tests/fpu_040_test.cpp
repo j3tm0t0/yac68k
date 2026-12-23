@@ -72,14 +72,14 @@ const char* difference(const Fpu040& fpu, const State& s) {
     if (a.cmdreg3b != b.cmdreg3b) return "CMDREG3B";
     if (a.e1 != b.e1 || a.e3 != b.e3 || a.t != b.t) return "E1, E3, T";
     if (a.stag != b.stag) return "STAG"; // choice for a packed source: 0
+    if (a.dtag != b.dtag) return "DTAG"; // choice for a packed source: that of the destination register
     if (s.packed) { // undefined: sign and exponent, the upper half of FPTEMP (UM 9-42, 9-43)
         if (a.etemp.mant != b.etemp.mant) return "ETEMP (packed)";
         if ((uint32_t)a.fptemp.mant != (uint32_t)b.fptemp.mant) return "FPTEMP (packed)";
-        return nullptr;
+    } else {
+        if (!equal(a.etemp, b.etemp)) return "ETEMP";
+        if (!equal(a.fptemp, b.fptemp)) return "FPTEMP";
     }
-    if (a.dtag != b.dtag) return "DTAG";
-    if (!equal(a.etemp, b.etemp)) return "ETEMP";
-    if (!equal(a.fptemp, b.fptemp)) return "FPTEMP";
     if (!equal(a.wbtemp, b.wbtemp)) return "WBTEMP";
     if (a.wbte15 != b.wbte15 || a.wbtm66 != b.wbtm66) return "WBTE15, WBTM66";
     if (a.guard != b.guard || a.round != b.round || a.sticky != b.sticky) return "guard, round, sticky";
@@ -737,9 +737,10 @@ void testStoreTraps() {
         CHECK_EQ(fpu.storesData(), t.stores);
         CHECK_EQ(equal(get(fpu, 7), t.x), 1);
         for (int i = 0; i < 3 && t.stores; i++) CHECK_EQ(data[i], t.data[i]);
-        if (t.vector) checkFields(t.name, fpu.trapState(), Fields{word, 0, t.stag, 0, 1, 0, 1, t.x, t.fptemp, kX0, 0,
-        0});
+        if (t.vector) checkFields(t.name, fpu.trapState(), Fields{word, 0, t.stag, 0, 1, 0, 1, t.x, t.fptemp, kX0,
+                                                                     0, 0});
         if (failures != before) printf("  in \"%s\"\n", t.name);
+        if (!t.stores) continue;
         // The bus error in the middle of the store: as if nothing had happened
         fpu.undoStore();
         CHECK_EQ(fpu.pendingException(), 0);
@@ -747,8 +748,9 @@ void testStoreTraps() {
         CHECK_EQ(fpu.status(), 0x0f77ff00);
         CHECK_EQ(fpu.instructionAddress(), 1);
     }
-    // undoStore() of the first instruction after a reset, and with the frame of an unimplemented instruction
-    cases += 2;
+    // undoStore() of the first instruction after a reset, and with the frame of an unimplemented instruction: a store
+    // without an exception, and one with OVFL
+    cases += 3;
     Fpu040 fpu;
     set(fpu, 0, k3);
     uint32_t data[3];
@@ -757,20 +759,21 @@ void testStoreTraps() {
     fpu.undoStore();
     CHECK_EQ(fpu.used(), 0);
     CHECK_EQ(fpu.frameKind(), kFrameNull);
-    run(fpu, 0x000e);
-    set(fpu, 1, Extended{0, 1});
-    run(fpu, 0x6000 | 1 << 7, data, 2);
-    CHECK_EQ(fpu.pendingException(), 55);
-    fpu.undoStore();
-    CHECK_EQ(fpu.pendingException(), 0);
-    CHECK_EQ(fpu.frameKind(), kFrameUnimplemented);
-    checkFields("undoStore() after FSIN", fpu.trapState(), Fields{0x000e, 0, 0, 0, 0, 0, 0, k3, kX0, kX0, 0, 0});
-    CHECK_EQ(fpu.instructionAddress(), kAddress);
+    set(fpu, 1, Extended{0x7ffe, kOne});
+    for (int n = 0; n < 2; n++) {
+        run(fpu, 0x000e);
+        CHECK_EQ(run(fpu, (uint16_t)(0x6400 | n << 7), data, 2), n ? 53 : 0);
+        CHECK_EQ(fpu.storesData(), 1);
+        fpu.undoStore();
+        CHECK_EQ(fpu.pendingException(), 0);
+        CHECK_EQ(fpu.frameKind(), kFrameUnimplemented);
+        checkFields("undoStore() after FSIN", fpu.trapState(), Fields{0x000e, 0, 0, 0, 0, 0, 0, k3, kX0, kX0, 0, 0});
+        CHECK_EQ(fpu.instructionAddress(), kAddress);
+    }
 }
 
 // Bits that are lost far below the 67 bits of the intermediate result decide the rounding (UM 9-13: "the sticky bit
-// is the
-// logical OR of all the bits in the infinitely precise result to the right of the round bit")
+// is the logical OR of all the bits in the infinitely precise result to the right of the round bit")
 void testStickyBits() {
     const struct {
         const char* name;
@@ -936,7 +939,7 @@ void testMoves() {
         CHECK_EQ(equal(get(fpu, 6), x), 1);
         CHECK_EQ(fpu.pendingException(), 0);
     }
-    uint8_t list[8];
+    uint8_t list[8] = {9, 9, 9, 9, 9, 9, 9, 9};
     fpu.reset();
     CHECK_EQ(fpu.registerList(fpu.decode(0xf081), 0, list), 2);
     CHECK_EQ(list[0] == 0 && list[1] == 7, 1);
@@ -960,9 +963,11 @@ void testConditions() {
                 s.fpsr = codes << 24 | 0x00124600; // other bits of EXC stay (PRM 5-23)
                 s.fpiar = 5;
                 load(fpu, s);
-                bool result = false, want = false;
+                bool want = false;
+                const int wanted = model040::conditional(s, predicate, want);
+                bool result = !want;
                 const int vector = fpu.condition((uint16_t)predicate, result);
-                CHECK_EQ(vector, model040::conditional(s, predicate, want));
+                CHECK_EQ(vector, wanted);
                 if (!vector) CHECK_EQ(result, want);
                 const char* wrong = difference(fpu, s);
                 if (wrong) {
@@ -1130,10 +1135,12 @@ void testSequence() {
                 CHECK_EQ(difference(fpu, s) == nullptr, 1);
                 continue;
             }
+            const int wanted = model040::conditional(s, (int)(r & 31), want);
+            result = !want;
             const int vector = fpu.condition((uint16_t)(r & 31), result);
-            CHECK_EQ(vector, model040::conditional(s, (int)(r & 31), want));
+            CHECK_EQ(vector, wanted);
             if (!vector) CHECK_EQ(result, want);
-            vectorCount[vector]++;
+            vectorCount[wanted]++;
         } else if (kind < 9) { // FMOVE to memory
             if (g.below(2)) {
                 const int n = (int)(r >> 7 & 7);
@@ -1144,7 +1151,7 @@ void testSequence() {
             const uint32_t none[3] = {0, 0, 0};
             compareStep(fpu, s, (uint16_t)(0x6000 | (r & 0x1fff)), none, address);
             vectorCount[s.pending]++;
-            if (!before.pending && g.below(8) == 0) {
+            if (!before.pending && fpu.storesData() && g.below(8) == 0) { // the store failed
                 fpu.undoStore();
                 s = before;
             }

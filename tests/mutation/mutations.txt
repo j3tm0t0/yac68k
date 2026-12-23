@@ -484,3 +484,17 @@
 + clear(state_);
 + trap(kFrameUnimplemented, kVectorBsun, false);
 @ fpu_040_test
+
+[MC68040 FPU: WBTM66 is set]
+- s.wbte15 = s.wbtm66 = s.guard = s.round = s.sticky = false;
++ s.wbte15 = s.guard = s.round = s.sticky = false;
++ s.wbtm66 = true;
+@ fpu_040_test
+
+[MC68040 FPU: no exact round bit of a quotient]
+- if (rest > s.mant - rest) m.lo |= kRound;
+@ fpu_040_test
+
+[MC68040 FPU: no exact round bit of a root]
+- if (less(longer, rest)) m.lo |= kRound;
+@ fpu_040_test

@@ -182,7 +182,7 @@ inline Rounded roundTo(Exact e, Format f, int mode) {
         r.exc |= kOvfl;
         const bool infinite = mode == kRn || mode == (e.sign ? kRm : kRp);
         r.x.signExp = (uint16_t)(sign | (infinite ? 0x7fff : f.max));
-        // Choice: the largest number of FSGLMUL and FSGLDIV has 64 bits; it is never stored
+        // OVFL always traps, so the MC68040 stores neither this number nor an infinity
         r.x.mant = infinite ? 0 : ~below;
     }
     return r;
@@ -511,11 +511,9 @@ inline int operate(State& s, uint16_t word, uint32_t address, const uint32_t dat
         if (!memory) tag = tagOf(src);
         s.trap.etemp = src;
         s.trap.stag = tag;
-        if (dyadic) {
-            s.trap.fptemp = s.fp[n];
-            s.trap.dtag = tagOf(s.fp[n]);
-        }
+        if (dyadic) s.trap.fptemp = s.fp[n];
     }
+    if (dyadic) s.trap.dtag = tagOf(s.fp[n]);
     if (o.where != kInHardware) {
         trapWith(s, kFrameUnimplemented, 0, false);
         s.trap.e1 = packed; // choice: UM 9-42, not Table 9-16 ("always 1")
