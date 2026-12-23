@@ -120,6 +120,14 @@ int evaluate(Op op, mpfr_t r, mpfr_rnd_t mode) {
     case kSinh: return mpfr_sinh(r, gSrc, mode);
     case kCosh: return mpfr_cosh(r, gSrc, mode);
     case kTanh: return mpfr_tanh(r, gSrc, mode);
+    case kLogn: return mpfr_log(r, gSrc, mode);
+    case kLognp1: return mpfr_log1p(r, gSrc, mode);
+    case kLog2: return mpfr_log2(r, gSrc, mode);
+    case kLog10: return mpfr_log10(r, gSrc, mode);
+    case kAtanh: return mpfr_atanh(r, gSrc, mode);
+    case kAtan: return mpfr_atan(r, gSrc, mode);
+    case kAsin: return mpfr_asin(r, gSrc, mode);
+    case kAcos: return mpfr_acos(r, gSrc, mode);
     default: return mpfr_set(r, gSrc, mode);
     }
 }
@@ -448,6 +456,24 @@ Result expect(const Case& t) {
             if (negative) mpfr_neg(gSrc, gSrc, MPFR_RNDN);
         }
         break;
+    case kLogn:
+    case kLognp1:
+    case kLog2:
+    case kLog10:
+        // The poles (UM 6-13)
+        if (t.op == kLognp1 ? mpfr_cmp_si(gSrc, -1) == 0 : mpfr_zero_p(gSrc)) {
+            e.exc |= 0x04;
+            e.x.signExp = 0xffff;
+            return e;
+        }
+        break;
+    case kAtanh:
+        if (mpfr_cmpabs_ui(gSrc, 1) == 0) {
+            e.exc |= 0x04;
+            e.x.signExp = mpfr_signbit(gSrc) ? 0x7fff : 0xffff;
+            return e;
+        }
+        break;
     case kScale:
         if (mpfr_inf_p(gSrc)) {
             operandError(e);
@@ -559,7 +585,8 @@ int main(int argc, char** argv) {
                                          "add", "sub", "mul", "cmp", "div", "sqrt", "rem", "mod",
                                          "abs", "neg", "int", "intrz", "getexp", "getman", "scale", "sglmul", "sgldiv",
                                          "tst", "const", "fromP", "toP",
-                                         "etox", "etoxm1", "twotox", "tentox", "sinh", "cosh", "tanh"};
+                                         "etox", "etoxm1", "twotox", "tentox", "sinh", "cosh", "tanh",
+                                         "logn", "lognp1", "log2", "log10", "atanh", "atan", "asin", "acos"};
     unsigned long count[kOps] = {}, special[kOps][8] = {}, x87[kOps] = {};
     int failures = 0;
     Generator g(seed);

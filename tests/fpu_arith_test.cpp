@@ -723,6 +723,81 @@ void testExponential() {
     CHECK_EQ(c.exc, kOvfl | kInex2);
 }
 
+void testLogarithms() {
+    const Extended one = ext(0x3fff, kOne), minusOne = ext(0xbfff, kOne), two = fromInteger(2);
+    const Extended halfPi = ext(0x3fff, 0xc90fdaa22168c235ULL), minusHalfPi = ext(0xbfff, 0xc90fdaa22168c235ULL);
+    const Extended nan = ext(0x7fff, kOnes);
+    // The operation tables of the PRM, and the ends of the range (UM 6-7 and 6-13). exc: apart from INEX2
+    const struct {
+        Function f;
+        Extended x, result;
+        uint8_t exc;
+    } kTable[] = {
+        {logn, kZero, kMinusInf, kDz},    {logn, kMinusZero, kMinusInf, kDz},
+        {logn, minusOne, nan, kOperr},    {logn, kInf, kInf, 0},
+        {logn, kMinusInf, nan, kOperr},   {logn, one, kZero, 0},
+        {m68k::fpu::log2, kMinusZero, kMinusInf, kDz}, {m68k::fpu::log2, minusOne, nan, kOperr},
+        {m68k::fpu::log2, kInf, kInf, 0}, {m68k::fpu::log2, one, kZero, 0},
+        {m68k::fpu::log10, kZero, kMinusInf, kDz}, {m68k::fpu::log10, kMinusInf, nan, kOperr},
+        {m68k::fpu::log10, kInf, kInf, 0}, {m68k::fpu::log10, one, kZero, 0},
+        {lognp1, kZero, kZero, 0},        {lognp1, kMinusZero, kMinusZero, 0},
+        {lognp1, ext(0xbfff, kOne + 1), nan, kOperr}, {lognp1, kInf, kInf, 0}, {lognp1, kMinusInf, nan, kOperr},
+        {m68k::fpu::atanh, kZero, kZero, 0}, {m68k::fpu::atanh, kMinusZero, kMinusZero, 0},
+        {m68k::fpu::atanh, two, nan, kOperr}, {m68k::fpu::atanh, kMinusInf, nan, kOperr},
+        {m68k::fpu::atan, kZero, kZero, 0}, {m68k::fpu::atan, kMinusZero, kMinusZero, 0},
+        {m68k::fpu::atan, kInf, halfPi, 0}, {m68k::fpu::atan, kMinusInf, minusHalfPi, 0},
+        {m68k::fpu::asin, kZero, kZero, 0}, {m68k::fpu::asin, kMinusZero, kMinusZero, 0},
+        {m68k::fpu::asin, one, halfPi, 0}, {m68k::fpu::asin, minusOne, minusHalfPi, 0},
+        {m68k::fpu::asin, two, nan, kOperr}, {m68k::fpu::asin, kInf, nan, kOperr},
+        {m68k::fpu::acos, kMinusZero, halfPi, 0}, {m68k::fpu::acos, one, kZero, 0},
+        {m68k::fpu::acos, minusOne, ext(0x4000, 0xc90fdaa22168c235ULL), 0},
+        {m68k::fpu::acos, ext(0xbfff, kOne + 1), nan, kOperr}, {m68k::fpu::acos, kInf, nan, kOperr}};
+    for (const auto& t : kTable) {
+        Context c = ctx();
+        CHECK_X(t.f(c, t.x), t.result.signExp, t.result.mant);
+        const bool pi = (t.result.mant | 1) == 0xc90fdaa22168c235ULL;
+        CHECK_EQ(c.exc, t.exc | (pi ? kInex2 : 0));
+        c.exc = 0;
+        CHECK_X(t.f(c, ext(0xffff, 5)), 0xffff, 0x4000000000000005ULL);
+        CHECK_EQ(c.exc, kSnan);
+    }
+
+    // ln(2), ln(10), log10(2), log2(10) and pi / 4 have the digits of the FMOVECR constants
+    Context c = ctx(), d = ctx();
+    const struct {
+        Extended result, expected;
+    } kConstants[] = {{logn(c, two), romConstant(d, 0x30)},
+                      {lognp1(c, one), romConstant(d, 0x30)},
+                      {logn(c, fromInteger(10)), romConstant(d, 0x31)},
+                      {m68k::fpu::log10(c, two), romConstant(d, 0x0b)},
+                      {m68k::fpu::log2(c, fromInteger(10)), ext(0x4000, 0xd49a784bcd1b8afeULL)},
+                      {m68k::fpu::atan(c, one), ext(0x3ffe, 0xc90fdaa22168c235ULL)}};
+    for (const auto& t : kConstants) CHECK_X(t.result, t.expected.signExp, t.expected.mant);
+    CHECK_EQ(c.exc, kInex2);
+
+    // Next to the operand or to pi / 2
+    const Extended small = ext(0x1000, kOne), minusSmall = ext(0x9000, kOne);
+    const Extended above = ext(0x1000, kOne + 1), below = ext(0x0fff, kOnes);
+    const struct {
+        Function f;
+        Extended x, down, up;
+    } kSides[] = {{lognp1, small, below, small},
+                  {lognp1, minusSmall, ext(0x9000, kOne + 1), minusSmall},
+                  {m68k::fpu::atanh, small, small, above},
+                  {m68k::fpu::atan, small, below, small},
+                  {m68k::fpu::asin, minusSmall, ext(0x9000, kOne + 1), minusSmall},
+                  {m68k::fpu::acos, small, ext(0x3fff, 0xc90fdaa22168c234ULL), halfPi},
+                  {m68k::fpu::atan, ext(0x7000, kOne), ext(0x3fff, 0xc90fdaa22168c234ULL), halfPi}};
+    for (const auto& t : kSides) {
+        c = ctx(kToMinusInfinity);
+        CHECK_X(t.f(c, t.x), t.down.signExp, t.down.mant);
+        CHECK_EQ(c.exc, kInex2);
+        c = ctx(kToPlusInfinity);
+        CHECK_X(t.f(c, t.x), t.up.signExp, t.up.mant);
+        CHECK_EQ(c.exc, kInex2);
+    }
+}
+
 void testChoices() {
     // Smallest extended precision numbers: exponents 0 and 1 have the same bias
     Context c = ctx();
@@ -941,6 +1016,20 @@ void testChoices() {
     c = ctx();
     CHECK_X(twotox(c, ext(0x4010, kOne + 1)), 0x7fff, 0); // not an integer
     CHECK_EQ(c.exc, kOvfl | kInex2);
+    c = ctx();
+    CHECK_X(m68k::fpu::log2(c, ext(0, 1)), 0xc00d, 0x807c000000000000ULL); // -16446
+    CHECK_X(m68k::fpu::log10(c, ext(0x4058, 0xcecb8f27f4200f3aULL)), 0x4003, 0xd800000000000000ULL); // 27
+    CHECK_EQ(c.exc, 0);
+
+    // FATANH of 1 and -1
+    CHECK_X(m68k::fpu::atanh(c, fromInteger(1)), 0xffff, 0);
+    CHECK_EQ(c.exc, kDz);
+    CHECK_X(m68k::fpu::atanh(c, fromInteger(-1)), 0x7fff, 0);
+
+    // FLOGNP1 of -1
+    c = ctx();
+    CHECK_X(lognp1(c, fromInteger(-1)), 0xffff, 0);
+    CHECK_EQ(c.exc, kDz);
 }
 
 } // namespace
@@ -964,6 +1053,7 @@ int main() {
     testPacked();
     testPackedHard();
     testExponential();
+    testLogarithms();
     testChoices();
     CHECK_EQ(fpu_cases::checksum(fpu_cases::kChecksumCases), fpu_cases::kChecksum);
     printf(failures ? "FAILED: %d\n" : "OK\n", failures);

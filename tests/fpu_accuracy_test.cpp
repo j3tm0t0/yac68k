@@ -57,7 +57,11 @@ const struct {
     {kEtox, "FETOX", m68k::fpu::etox, mpfr_exp},          {kEtoxm1, "FETOXM1", m68k::fpu::etoxm1, mpfr_expm1},
     {kTwotox, "FTWOTOX", m68k::fpu::twotox, mpfr_exp2},   {kTentox, "FTENTOX", m68k::fpu::tentox, mpfr_exp10},
     {kSinh, "FSINH", m68k::fpu::sinh, mpfr_sinh},         {kCosh, "FCOSH", m68k::fpu::cosh, mpfr_cosh},
-    {kTanh, "FTANH", m68k::fpu::tanh, mpfr_tanh},
+    {kTanh, "FTANH", m68k::fpu::tanh, mpfr_tanh},         {kLogn, "FLOGN", m68k::fpu::logn, mpfr_log},
+    {kLognp1, "FLOGNP1", m68k::fpu::lognp1, mpfr_log1p},  {kLog2, "FLOG2", m68k::fpu::log2, mpfr_log2},
+    {kLog10, "FLOG10", m68k::fpu::log10, mpfr_log10},     {kAtanh, "FATANH", m68k::fpu::atanh, mpfr_atanh},
+    {kAtan, "FATAN", m68k::fpu::atan, mpfr_atan},         {kAsin, "FASIN", m68k::fpu::asin, mpfr_asin},
+    {kAcos, "FACOS", m68k::fpu::acos, mpfr_acos},
 };
 const int kCount = (int)(sizeof kFunctions / sizeof kFunctions[0]);
 
@@ -81,8 +85,8 @@ int main(int argc, char** argv) {
         m68k::fpu::detail::gCaptured = false;
         m68k::fpu::Context c = {t.rounding, t.precision, 0};
         kFunctions[f].function(c, t.src);
-        // Special operands need no calculation
-        if (!m68k::fpu::detail::gCaptured) continue;
+        // Special operands need no calculation; infinity as an operand of FATAN is not measured
+        if (!m68k::fpu::detail::gCaptured || (t.src.signExp & 0x7fff) == 0x7fff) continue;
         const int exp = m68k::fpu::detail::gExp;
         const int operandExp = (t.src.signExp & 0x7fff) - 16383 - 63;
         mpfr_set_uj_2exp(x, t.src.mant, operandExp, MPFR_RNDN);

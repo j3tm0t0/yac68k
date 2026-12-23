@@ -179,9 +179,13 @@ Real smallExponential(const Real& r) {
 // base^x = 2^n * 2^(i / 32) * (1 + s)
 //
 // The relative error is that of 1 + s, 2^-123 or less, plus the absolute error of r. r is the difference of at most two
-// rounded products (2^-125 each, and 2^-129 for the constant) with a size of |x| * ln(base). Results in the range of
-// extended precision have |x| * ln(base) < 11400 < 2^13.5, so the error of r is below 2^-110.5, and the total below
-// 2^-110. FETOXM1 subtracts 1 only for |x| > 0.0108; that multiplies errors of 2^-123 by less than 100.
+// products with a size of |x| * ln(base), each with a relative error of 6 * 2^-128, and 2^-129 more for the constant.
+// Results in the range of extended precision have |x| * ln(base) < 11400 < 2^13.5, so the error of r is below 2^-110.7,
+// and the total below 2^-110.
+//
+// e^x - 1 divides the absolute error by |e^x - 1|. For |x| < 0.0108 it is s itself. Up to |x| = 1 the error is 2^-122
+// at most, and is divided by 0.0107 or more. A larger x at most doubles the relative error of e^x, of which there is
+// 2^-124 per unit of |x|; for a negative one e^x also becomes small.
 struct Exponential {
     int n;  // |n| < 2^17
     int i;  // -16 to 15
@@ -261,6 +265,121 @@ Extended power(Context& c, Extended src, Base base) {
 // way would not show on which side of x the result is.
 bool tiny(const Real& x) { return x.exp < -40; }
 
+// The square root of a > 0. Relative error below 2^-125
+Real root(const Real& a) {
+    // a = m * 4^n with 1 <= m < 4. 1 + (m - 1) / 3 is off by up to 6 %, and each step of Newton's method squares the
+    // error and halves it: 2^-9, 2^-19, 2^-39, 2^-80, 2^-161
+    Real m = a;
+    m.exp = a.exp & 1;
+    Real r = divide(m + kTwoReal, 3);
+    for (int i = 0; i < 5; i++) r = scaled(r + m / r, -1);
+    return scaled(r, (a.exp - m.exp) / 2);
+}
+
+// 2 * atanh(z) for |z| < 0.0112: 2 * (z + z^3 / 3 + ...), 11 terms. Relative error below 2^-124
+Real twiceArtanh(const Real& z) {
+    const Real square = z * z;
+    Real h = real(false, 0, 0);
+    for (uint32_t k = 21; k >= 3; k -= 2) h = square * (divide(kOneReal, k) + h);
+    return scaled(z + z * h, 1);
+}
+
+// ln(x) = exp * ln(2) + rest for x > 0; rest is 0 for powers of two
+struct Logarithm {
+    int exp;
+    Real rest;
+    Real natural() const { return fromInt(exp) * real(kLnTwo) + rest; }
+};
+
+Logarithm logarithm(Real x) {
+    // x = 2^exp * m with 23/32 <= m < 46/32, and f = i / 32 next to it: ln(m) = ln(f) + 2 * atanh((m - f) / (m + f))
+    Logarithm l;
+    l.exp = x.exp;
+    x.exp = 0;
+    if (x.m.hi >> 58 >= 46) {
+        x.exp = -1;
+        l.exp++;
+    }
+    const int i = (int)(((x.m.hi >> (57 - x.exp)) + 1) >> 1);
+    const Real f = scaled(fromInt(i), -5);
+    l.rest = real(kLogarithms[i - 23]);
+    l.rest.sign = i < 32;
+    const Real difference = x - f;
+    if (difference.m.hi) l.rest = l.rest + twiceArtanh(difference / (x + f));
+    return l;
+}
+
+// ln(1 + x) for x > -1, x not 0
+Real logarithmPlusOne(const Real& x) {
+    // 1 + x would lose the last bits of a small x
+    if (x.exp < -6) return twiceArtanh(x / (kTwoReal + x));
+    return logarithm(kOneReal + x).natural();
+}
+
+// atan(x) for x > 0
+Real arcTangent(Real x) {
+    const bool inverse = x.exp >= 0;
+    if (inverse) x = kOneReal / x; // pi / 2 - atan(1 / x)
+    // f = i / 32 next to x: atan(x) = atan(f) + atan(t) with t = (x - f) / (1 + x * f), |t| <= 1/64
+    const int i = x.exp < -6 ? 0 : (int)(((x.m.hi >> (57 - x.exp)) + 1) >> 1);
+    Real t = x, result = real(kArcTangents[i]);
+    if (i) {
+        const Real f = scaled(fromInt(i), -5);
+        t = x - f;
+        if (t.m.hi) t = t / (kOneReal + x * f);
+    }
+    if (t.m.hi) {
+        // t - t^3 / 3 + ..., 12 terms
+        const Real square = t * t;
+        Real h = real(false, 0, 0);
+        for (uint32_t k = 23; k >= 3; k -= 2) h = square * (divide(kOneReal, k) - h);
+        result = result + (t - t * h);
+    }
+    return inverse ? real(kHalfPi) - result : result;
+}
+
+// The order of |s| and 1: -1, 0, 1. Not for zeros and NANs
+int compareWithOne(const Number& s) {
+    if (s.exp < kBias) return -1;
+    return s.kind == kFinite && s.exp == kBias && s.mant == kTop ? 0 : 1;
+}
+
+Extended divisionByZero(Context& c, bool sign) {
+    c.exc |= kDz;
+    return infinity(sign);
+}
+
+// n if x = 10^n for n = 0 to 27, else -1
+int exponentOfTen(const Number& s) {
+    uint64_t five = 1;
+    for (int n = 0; n <= 27; n++) {
+        const int shift = leadingZeros(five);
+        if (s.mant == five << shift && s.exp == kBias + n + 63 - shift) return n;
+        five *= 5;
+    }
+    return -1;
+}
+
+// ln(x), log2(x) and log10(x)
+Extended logarithm(Context& c, Extended src, Base base) {
+    const Number s = unpack(src);
+    if (s.kind == kNan) return quiet(c, src);
+    if (s.kind == kZeroNumber) return divisionByZero(c, true);
+    if (s.sign) return operandError(c);
+    if (s.kind == kInfinity) return infinity(false);
+    if (compareWithOne(s) == 0) return zero(false);
+    const Logarithm l = logarithm(real(s));
+    if (base == kBaseE) return finish(c, l.natural());
+    if (base == kBase2) {
+        // Exact for the powers of two
+        if (l.rest.m.hi == 0) return finish(c, fromInt(l.exp), true);
+        return finish(c, fromInt(l.exp) + l.rest * real(kLog2E));
+    }
+    const int n = exponentOfTen(s);
+    if (n > 0) return finish(c, fromInt(n), true);
+    return finish(c, l.natural() * real(kLog10E));
+}
+
 } // namespace
 
 Extended twotox(Context& c, Extended src) { return power(c, src, kBase2); }
@@ -312,6 +431,82 @@ Extended tanh(Context& c, Extended src) {
     Real r = t / (t + kTwoReal);
     r.sign = s.sign;
     return finish(c, r);
+}
+
+Extended logn(Context& c, Extended src) { return logarithm(c, src, kBaseE); }
+Extended log2(Context& c, Extended src) { return logarithm(c, src, kBase2); }
+Extended log10(Context& c, Extended src) { return logarithm(c, src, kBase10); }
+
+Extended lognp1(Context& c, Extended src) {
+    const Number s = unpack(src);
+    if (s.kind == kNan) return quiet(c, src);
+    if (s.kind == kZeroNumber) return zero(s.sign);
+    if (s.sign && compareWithOne(s) >= 0) {
+        return compareWithOne(s) == 0 ? divisionByZero(c, true) : operandError(c);
+    }
+    if (s.kind == kInfinity) return infinity(false);
+    const Real x = real(s);
+    // Two terms of the series, as for tiny(); the third one is smaller by a factor of 2^-128
+    if (x.exp < -64) return finish(c, x - scaled(x * x, -1));
+    return finish(c, logarithmPlusOne(x));
+}
+
+Extended atanh(Context& c, Extended src) {
+    const Number s = unpack(src);
+    if (s.kind == kNan) return quiet(c, src);
+    if (s.kind == kZeroNumber) return zero(s.sign);
+    const int order = compareWithOne(s);
+    if (order > 0) return operandError(c);
+    // Minus infinity for +1 and plus infinity for -1 (UM 4-26 and 6-13)
+    if (order == 0) return divisionByZero(c, !s.sign);
+    const Real x = real(s);
+    if (tiny(x)) return finish(c, x + divide(x * x * x, 3));
+    const Real a = absolute(x);
+    Real r = scaled(logarithmPlusOne(scaled(a, 1) / (kOneReal - a)), -1);
+    r.sign = s.sign;
+    return finish(c, r);
+}
+
+Extended atan(Context& c, Extended src) {
+    const Number s = unpack(src);
+    if (s.kind == kNan) return quiet(c, src);
+    if (s.kind == kZeroNumber) return zero(s.sign);
+    Real r = real(kHalfPi);
+    if (s.kind == kFinite) {
+        const Real x = real(s);
+        if (tiny(x)) return finish(c, x - divide(x * x * x, 3));
+        r = arcTangent(absolute(x));
+    }
+    r.sign = s.sign;
+    return finish(c, r);
+}
+
+Extended asin(Context& c, Extended src) {
+    const Number s = unpack(src);
+    if (s.kind == kNan) return quiet(c, src);
+    if (s.kind == kZeroNumber) return zero(s.sign);
+    const int order = compareWithOne(s);
+    if (order > 0) return operandError(c);
+    Real r = real(kHalfPi);
+    if (order < 0) {
+        const Real x = real(s);
+        if (tiny(x)) return finish(c, x + divide(x * x * x, 6));
+        const Real a = absolute(x);
+        r = arcTangent(a / root((kOneReal - a) * (kOneReal + a)));
+    }
+    r.sign = s.sign;
+    return finish(c, r);
+}
+
+Extended acos(Context& c, Extended src) {
+    const Number s = unpack(src);
+    if (s.kind == kNan) return quiet(c, src);
+    if (s.kind == kZeroNumber) return finish(c, real(kHalfPi));
+    const int order = compareWithOne(s);
+    if (order > 0) return operandError(c);
+    if (order == 0) return s.sign ? finish(c, scaled(real(kHalfPi), 1)) : zero(false);
+    const Real x = real(s);
+    return finish(c, scaled(arcTangent(root((kOneReal - x) / (kOneReal + x))), 1));
 }
 
 } // namespace fpu
