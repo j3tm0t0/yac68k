@@ -1,5 +1,6 @@
-// MC68040: the floating-point instructions, Core<MODEL> with MODEL == 4 (included from m68k_ops.inc). The core finds the
-// operands and takes the exceptions; everything else is in the M68040Fpu that the program supplies (yac68k/m68040_fpu.h).
+// MC68040: the floating-point instructions, Core<MODEL> with MODEL == 4 (included from m68k_ops.inc). The core finds
+// the operands and takes the exceptions; everything else is in the M68040Fpu that the program supplies
+// (yac68k/m68040_fpu.h).
 //
 // The FPU is called through the pointers in it, and no function here has "fpu" in its name or a type of the FPU among
 // its parameters, so that a program without the FPU has none of its symbols (tests/baremetal, check-without-fpu).
@@ -9,7 +10,7 @@
 //
 // - An addressing mode that the instruction does not have, as an unknown command word: line F, frame $0, with nothing
 //   before it (UM40 9-20).
-// - An exception of an earlier instruction comes before any other: frame $0 with the address of this one (UM40 9-24 ff).
+// - An exception of an earlier instruction comes next: frame $0 with the address of this one (UM40 9-24 ff).
 //   Then the accesses to memory, and only after the last one An, so that a bus error leaves the FPU and An unchanged.
 // - An exception of the instruction itself comes at its end, with the address of the next one: frame $2 for an
 //   instruction that the chip does not have (UM40 9-21), $3 for FMOVE to memory or Dn (UM40 8-23).
@@ -34,9 +35,9 @@ template <int MODEL> void Core<MODEL>::fpException040(int format, int vector, ui
     jumpVector(read<4>(vectorAddress(vector)));
 }
 
-// RTE from a frame $3 with another post-instruction exception pending, after FRESTORE of a frame with T set (UM40 8-23):
-// it is taken at once, as if the instruction before the one returned to had caused it, with the address of the old
-// frame (a choice). False if there is none; then RTE goes on as usual
+// RTE from a frame $3 with another post-instruction exception pending, after FRESTORE of a frame with T set (UM40
+// 8-23): it is taken at once, as if the instruction before the one returned to had caused it, with the address of the
+// old frame (a choice). False if there is none; then RTE goes on as usual
 template <int MODEL> bool Core<MODEL>::fpRte040(uint32_t sp, uint16_t sr, uint32_t pc) {
     const int vector = fpu040_->calls_->pendingPostInstruction(*fpu040_);
     if (!vector) return false;
@@ -175,8 +176,8 @@ template <int MODEL> void Core<MODEL>::fpMovem040(uint16_t op, uint16_t word) {
     prefetch();
 }
 
-// The condition of the next four instructions. False if an exception was taken instead: one of an earlier instruction or
-// BSUN, both with the address of this one (UM40 9-26)
+// The condition of the next four instructions. False if an exception was taken instead: one of an earlier instruction
+// or BSUN, both with the address of this one (UM40 9-26)
 template <int MODEL> bool Core<MODEL>::fpCondition040(uint16_t predicate, bool& result) {
     const int vector = fpu040_->calls_->condition(*fpu040_, predicate, result);
     if (vector) exception(vector, frameInstr_, 4);

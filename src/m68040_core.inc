@@ -54,8 +54,8 @@ template <int MODEL> void Core<MODEL>::powerOn040() {
     fpu040_->calls_->reset(*fpu040_);
 }
 
-// Reset (UM40 3-31, 9-39): the MMUs and the transparent translation are off, their other bits keep their values. The FPU
-// is in its reset state, of which FSAVE writes a null frame
+// Reset (UM40 3-31, 9-39): the MMUs and the transparent translation are off, their other bits keep their values. The
+// FPU is in its reset state, of which FSAVE writes a null frame
 template <int MODEL> void Core<MODEL>::reset040() {
     Mmu040Registers& m = unit040_->mmu_;
     m.tc &= ~(uint32_t)TC040_E;
