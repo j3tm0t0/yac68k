@@ -113,6 +113,11 @@ public:
         (void)fc;
         return 32;
     }
+    // The RMC signal (bus lock) of the 68020's read-modify-write cycles (UM 5-39): busLock(true) before the first
+    // read, busLock(false) after the last access, also when a bus error ends the instruction. CAS and CAS2 make
+    // ordinary calls in between; TAS on memory calls tasRead / tasWrite in between (TAS Dn makes no bus cycle). The
+    // 68000 and 68010 never call it. By default nothing.
+    virtual void busLock(bool locked) { (void)locked; }
 
 protected:
     // The defaults of read32 / write32: two 16-bit calls, high word first. In the library, so that the compiler does not
@@ -155,7 +160,9 @@ struct ControlRegisters {
     uint32_t vbr = 0;  // vector base register (68010 and later)
     uint32_t sfc = 0;  // source function code, 0..7 (68010 and later)
     uint32_t dfc = 0;  // destination function code, 0..7 (68010 and later)
-    uint32_t cacr = 0; // cache control register (68020): bit 0 E (enable), bit 1 F (freeze); the others read 0
+    uint32_t cacr = 0; // cache control register (68020): bit 0 E (enable), bit 1 F (freeze); the others read 0.
+                       // setControlRegisters() also acts on bit 2 CE (clear the entry that caar selects, after caar
+                       // is written) and bit 3 C (clear all entries), as MOVEC does
     uint32_t caar = 0; // cache address register (68020)
     uint32_t msp = 0;  // master stack pointer (68020)
     uint32_t isp = 0;  // interrupt stack pointer (68020)
@@ -214,6 +221,23 @@ struct CpuState {
     bool t0flag, mflag;
     uint32_t otherSsp;
     uint32_t cacr, caar;
+    // The 68020's cache holding register (the last long word of instructions fetched: its address with FC2 in bit 0,
+    // bit 1 clear, and its value) and the CDIS input (Cpu::setCacheDisabled()). The cache entries: CacheState
+    uint32_t holdAddr, holdData;
+    bool holdValid;
+    bool cacheDisabled;
+};
+
+// The contents of the 68020's instruction cache (Cpu::saveCacheState() / loadCacheState()), apart from CpuState:
+// restore with loadState() first (it selects the model), then loadCacheState(). Entry n holds the long word whose
+// address has bits 7-2 = n.
+struct CacheState {
+    static constexpr uint32_t VERSION = 1;
+    uint32_t version; // saveCacheState() writes VERSION; loadCacheState() accepts only it
+    Model model;      // loadCacheState() returns false for another model than the Cpu's
+    uint32_t instTag[64];  // address bits 31-8 of each entry, with FC2 in bit 0 (bits 7-1 are 0)
+    uint32_t instData[64]; // the long word, the word at the lower address in bits 31-16
+    uint64_t instValid;    // bit n: entry n is valid
 };
 
 namespace detail {
@@ -241,6 +265,37 @@ struct ExtHeader {
 };
 constexpr size_t EXT_HEADER_SIZE = (sizeof(ExtHeader) + alignof(ExtDetail) - 1) / alignof(ExtDetail) * alignof(ExtDetail);
 constexpr int EXT_MAX_BLOCKS = 127;
+
+// A direct-mapped cache of 64 long words in LINES lines of LONGS long words, with a tag per line and a valid bit per
+// long word; long word n holds the address with bits 7-2 = n. The 68020's instruction cache is <64, 1> (UM 4-1); the
+// 68030's two caches will be <16, 4>. The tag is address bits 31-8 and the function code bits that the cache compares.
+template <int LINES, int LONGS> struct DirectCache {
+    static constexpr int SLOTS = 64;
+    static_assert(LINES > 0 && LONGS > 0 && LONGS < 64 && LINES * LONGS == SLOTS, "64 long words in whole lines");
+    void clear() {
+        for (int i = 0; i < LINES; i++) tag[i] = 0;
+        for (int i = 0; i < SLOTS; i++) data[i] = 0;
+        valid = 0;
+    }
+    uint32_t tag[LINES];
+    uint32_t data[SLOTS];
+    uint64_t valid;
+    static int slot(uint32_t addr) { return (int)((addr >> 2) & (SLOTS - 1)); }
+    bool hit(uint32_t addr, uint32_t t) const {
+        const int s = slot(addr);
+        return ((valid >> s) & 1) && tag[s / LONGS] == t;
+    }
+    // Store a long word; a new tag invalidates the other long words of the line
+    void store(uint32_t addr, uint32_t t, uint32_t v) {
+        const int s = slot(addr), line = s / LONGS;
+        if (tag[line] != t) {
+            valid &= ~((((uint64_t)1 << LONGS) - 1) << (line * LONGS));
+            tag[line] = t;
+        }
+        data[s] = v;
+        valid |= (uint64_t)1 << s;
+    }
+};
 
 // The state of the CPU, shared by all models, and the functions that only read or write the state. The instruction
 // code is in the class template Core<MODEL> (src/m68k_core.h), derived from this class without data members of its
@@ -305,6 +360,7 @@ public:
     }
     void updateAttention() { attention_ = computeAttention(); }
     bool inGroup0_ = false;
+    bool busLocked_ = false; // between Bus::busLock(true) and busLock(false) (CAS, CAS2)
     static constexpr uint32_t NO_FAULT_PC = 0xffffffff;
     uint32_t faultPc_ = 0;     // PC pushed by a group 0 exception if faultPcSet_ (else pc_ + 2)
     bool faultPcSet_ = false;  // reset per instruction
@@ -352,13 +408,13 @@ public:
     uint8_t rerunDepth_ = 0; // RTEs running an instruction again, one in the other (the instruction was an RTE)
     enum : uint8_t { FAULT_NONE, FAULT_RERUN, FAULT_DONE, FAULT_SKIP_WRITE };
     uint8_t replayLeft_ = 0; // completed cycles still to replay
-    uint32_t replayFrame_ = 0; // where RTE read the frame: a completed write there is done again
     uint8_t replayPos_ = 0, replayN_ = 0;
-    static constexpr int REPLAY_LOG = 18; // words: FRAME8_LOG for the 68010, 9 long words for the 68020's $B frame
+    static constexpr int REPLAY_LOG = 64; // words: FRAME8_LOG for the 68010, up to 32 long words for the 68020
     uint16_t replayLog_[REPLAY_LOG] = {};
     uint8_t faultMode_ = FAULT_NONE; // the faulted cycle, after the replayed ones
     bool rmwDone_ = false;           // FAULT_DONE on the read of TAS: its write is done too
     uint32_t faultAddr_ = 0;
+    uint32_t writeLog_[64] = {}; // 68010: the addresses of the instruction's completed writes (noteWrite)
     uint16_t faultValue_ = 0;
     // MOVEM to registers keeps the registers it has loaded and the frame its progress, not their data
     bool movemResume_ = false;
@@ -425,6 +481,29 @@ public:
     uint32_t cacr_ = 0, caar_ = 0;
     static constexpr uint32_t CACR_BITS = 3; // E and F: the bits of CACR that are stored
     uint32_t addrMask_ = 0xffffff; // address bits on the bus: 32 on the 68020 (Core<2> only; the others mask 24)
+    // The instruction cache and its holding register (src/m68020_cache.inc). The 68030's two caches will share this
+    // storage (cache_ is a union: a core is one model at a time)
+    union CacheStore {
+        DirectCache<64, 1> inst020; // 68020: 64 entries of one long word
+    } cache_;                       // cleared by the constructor, with clear() (no memset call on bare metal)
+    uint32_t holdKey_ = 0;  // the holding register: long word address | HOLD_VALID | FC2 (bit 0); 0 = empty
+    uint32_t holdData_ = 0;
+    static constexpr uint32_t HOLD_VALID = 2;
+    bool cacheDisabled_ = false; // the CDIS input
+    // MOVEC to CACR (UM 4-3, 4-4): C clears all entries, CE the entry of CAAR bits 7-2, whatever E and F are; both
+    // read 0. E and F are kept
+    void writeCacr(uint32_t v) {
+        if (v & 8) cache_.inst020.valid = 0;
+        if (v & 4) cache_.inst020.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
+        cacr_ = v & CACR_BITS;
+    }
+    void invalidateCache() { // all entries and the holding register
+        cache_.inst020.valid = 0;
+        holdKey_ = holdData_ = 0;
+    }
+    void saveCacheState(CacheState& s) const;
+    static bool validCacheState(const CacheState& s);
+    void assignCacheState(const CacheState& s);
     unsigned char* extMem_ = nullptr; // the memory of the extension block, or nullptr (used by the 68020 only)
     // 68020 exceptions (src/m68020_exc.inc), set and used within one instruction: its address for the format $2
     // frame (kept apart from instrPc_, which other code may move), flow_ when it changed the flow of control (jump()),
@@ -441,9 +520,13 @@ public:
     // RTE of a $B frame: the faulted operand had faultSkip_ bytes done, those read in faultPart_; faultData_ is the
     // data input buffer (DF clear on a read)
     uint32_t faultPart_ = 0, faultData_ = 0;
+    uint32_t snapOtherSsp_ = 0; // the SSP that M did not select at the start (the snapshot has the two others)
     uint8_t faultSkip_ = 0;
-    // An odd branch target: the address error is taken at the instruction boundary, as a $A frame
-    bool pipeFault_ = false;
+    // An odd branch target (pipeOdd_): the address error is taken at the instruction boundary, as a $A frame. Marked
+    // long words of the instruction stream whose fetch had a bus error (pfMark_, src/m68020_fault.inc). pipeFault_:
+    // either, for attend(). prefetchRerun_: the instruction is to run again after a fetch fault was deferred
+    bool pipeFault_ = false, pipeOdd_ = false, pfUsed_ = false, prefetchRerun_ = false;
+    uint32_t pfMark_[2] = {}, pfWord_ = 0;
 };
 
 } // namespace detail
@@ -562,6 +645,13 @@ public:
     // too (Registers::ssp is the one that the M bit selects; of setRegisters() and this, the later call wins).
     void getControlRegisters(ControlRegisters& r) const { core()->getControlRegisters(r); }
     YAC68K_NODISCARD bool setControlRegisters(const ControlRegisters& r);
+    // The 68020's instruction cache (README, "CPU model"). setCacheDisabled() is the CDIS input: while true the cache
+    // is not used and keeps its entries. The state functions save and restore the entries; restore them after
+    // loadState(). All three return false, and change nothing, on a model without the cache; loadCacheState() also
+    // for another VERSION or model, or a tag with bits 7-1 set.
+    bool setCacheDisabled(bool disabled);
+    bool saveCacheState(CacheState& s) const;
+    YAC68K_NODISCARD bool loadCacheState(const CacheState& s);
 
     uint64_t cycles() const { return core()->cycles_; }
     // Add wait states (n >= 0). run() stops correctly as long as one instruction, with its exception processing and
@@ -583,7 +673,7 @@ public:
     // byte at the page's first address; big-endian like the 68000), the CPU reads and writes it directly without
     // calling the Bus. nullptr pages (the default) go through the Bus.
     // Use it only for memory without side effects that never gives a bus error (RAM, ROM reads).
-    // TAS and the 68010's MOVES never use the pages and always call the Bus.
+    // TAS and MOVES (68010, 68020) never use the pages and always call the Bus.
     // The pages cover the first 16 MB: on the 68020, an access at or above 16 MB always calls the Bus.
     // supervisor: separate tables for supervisor (FC 5, 6) and user (FC 1, 2) accesses.
     // The tables may be changed inside a Bus callback (in the middle of an instruction).

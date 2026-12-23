@@ -85,6 +85,8 @@ public:
     template <int S> void writeLongLowFirst(uint32_t addr, uint32_t v);
     template <int S> YAC68K_HOT void writeBack(uint32_t addr, uint32_t v);
     YAC68K_HOT uint16_t fetch(uint32_t addr);
+    uint16_t fetch020(uint32_t addr);
+    uint32_t fetchLong020(uint32_t addr, int fc);
     // 68020 bus cycles (src/m68020_bus.inc)
     struct CycleClass {
         int width;           // 8, 16, 32, or 0: no class width
@@ -133,9 +135,15 @@ public:
             istate_ = st + (IS_CYCLE | IS_READ);
         }
     }
-    void noteWrite() {
-        if (MODEL == 1) istate_ += IS_CYCLE;
+    // 68010: a completed write, and its address (for where the frame of a later fault in the instruction goes)
+    void noteWrite(uint32_t a) {
+        if (MODEL == 1) {
+            const uint32_t st = istate_;
+            writeLog_[(st - (st >> 8)) & 63] = a; // the writes so far: bus cycles (bits 0-7) minus reads (8-15)
+            istate_ = st + IS_CYCLE;
+        }
     }
+    int writeNo() const { return (cycleNo() - readNo()) & 0xff; }
     int cycleNo() const { return (int)(istate_ & 0xff); }
     int readNo() const { return (int)((istate_ >> 8) & 0xff); }
     int inInstr() const { return (int)((istate_ >> 16) & 0xff); }
@@ -226,10 +234,18 @@ public:
     void opDivL(uint16_t op);
     void opChkL(uint16_t op);
     template <int S> void opChk2(uint16_t op);
+    template <int S> void opCas(uint16_t op);
+    template <int S> void opCas2(uint16_t op);
+    void lockBus(bool locked);
     void opLinkL(uint16_t op);
     void opExtb(uint16_t op);
     void opTrapcc(uint16_t op);
     void bccLong(uint16_t op);
+    void opBitField(uint16_t op);
+    uint32_t bfReadPart(uint32_t addr, int n, int fc);
+    void bfWritePart(uint32_t addr, int n, uint32_t v, int fc);
+    uint64_t bfRead(uint32_t addr, int n, int fc);
+    void bfWrite(uint32_t addr, int n, uint64_t v);
     template <bool UNPK> void opPack(uint16_t op);
     void movesWrite(uint32_t addr, int size, uint16_t v, int fc);
     void opNop(uint16_t op);
@@ -278,15 +294,24 @@ public:
     void writeRest020(int n, uint32_t addr, uint32_t v, int fc);
     bool gateRead020(int size, uint32_t addr, int fc, uint32_t& v);
     bool gateWrite020(int size, uint32_t addr, uint32_t v, int fc);
-    void lockBegin020(uint32_t addr);
+    bool lockBegin020(uint32_t addr, uint8_t& v);
     void lockWrite020(uint32_t v);
-    void lockEnd020();
+    bool lockStart020();
+    template <int S> uint32_t lockedRead020(uint32_t addr);
+    template <int S> void lockedWrite020(uint32_t addr, uint32_t v);
+    void lockEnd020(uint8_t v);
     void oddTarget020(uint32_t addr);
-    void pipeFault020();
+    bool pfMarked020(uint32_t addr, int fc) const;
+    void useWord020(uint32_t addr);
+    bool pipeBoundary020();
+    void deferFetch020(uint32_t addr, int fc);
+    void rerunFetch020();
+    void frameA020(int vector, uint16_t ssw);
     [[noreturn]] void fault020(int vector, uint32_t addr, bool write, int fc, uint16_t old);
     void rteA020(uint32_t sp, uint32_t hi, uint32_t lo);
     void rteB020(uint32_t sp, uint32_t hi, uint32_t lo);
     YAC68K_ALWAYS_INLINE void beginInstr020(uint16_t op);
+    void beginSnap020();
     static bool srWrite020(uint16_t op);
     bool traced020() const;
     static int format020(int vector);

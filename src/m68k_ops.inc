@@ -177,10 +177,12 @@ template <int MODEL> template <int OP> void Core<MODEL>::opImmSr(uint16_t op) {
     else
         setCCR((uint8_t)v);
     idle(8);
+    if (MODEL >= 2 && toSr)
+        refetch(); // 68020: the pipe is refilled after ANDI, EORI, ORI to SR (UM 2-3)
     // 68010: 16(2/0), without the refetch of the 68000's 20(3/0) (Table 9-18). A choice the manuals leave open: the
     // next opcode was read by readExt() before SR changed (with the old FC), only the word after it with the new one;
     // the other order that gives 16(2/0), SR first and both words with the new FC, is as possible
-    if (MODEL >= 1)
+    else if (MODEL >= 1)
         prefetch();
     else
         refetch();
@@ -409,11 +411,16 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     uint32_t a = addr;
     uint16_t g;
     uint8_t v;
-    if (MODEL >= 2) lockBegin020(a); // a bus error in the locked sequence (src/m68020_fault.inc)
+    if (MODEL >= 2 && lockBegin020(a, v)) { // completed before a bus error after it (src/m68020_fault.inc)
+        logic<1>(v);
+        prefetch();
+        return;
+    }
     if (MODEL == 1 && replaying() && gateRead(a, g, false)) {
         v = (uint8_t)g;
     } else {
         cycles_ += 4;
+        if (MODEL >= 2) lockBus(true); // 68020: a read-modify-write cycle with RMC (UM 5-39, Figure 5-30)
         if (MODEL >= 2) tasWaits(a, false);
         v = bus_->tasRead(a & busMask(), fcData());
         noteRead(v);
@@ -430,9 +437,10 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
         cycles_ += 4;
         if (MODEL >= 2) tasWaits(a, true);
         bus_->tasWrite(a & busMask(), v | 0x80, fcData());
-        noteWrite();
+        noteWrite(a & 0xffffff);
     }
-    if (MODEL >= 2) lockEnd020();
+    if (MODEL >= 2) lockBus(false);
+    if (MODEL >= 2) lockEnd020(v);
     prefetch();
 }
 
@@ -611,7 +619,7 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
         case 0x001: dfc_ = v & 7; break;
         case 0x800: inactiveSp_ = v; break; // in supervisor mode, the USP is the inactive stack pointer
         case 0x801: vbr_ = v; break;
-        case 0x002: cacr_ = v & 3; break; // C and CE (bits 3, 2) only act and read as 0; F and E (bits 1, 0) stay
+        case 0x002: writeCacr(v); break;
         case 0x802: caar_ = v; break;
         case 0x803: (mflag_ ? a_[7] : otherSsp_) = v; break; // in supervisor mode, M selects the active one
         default: (mflag_ ? otherSsp_ : a_[7]) = v; break;    // ISP
@@ -665,7 +673,7 @@ template <int MODEL> void Core<MODEL>::movesWrite(uint32_t addr, int size, uint1
     } else {
         bus_->write16(addr, v, fc);
     }
-    noteWrite();
+    noteWrite(addr);
 }
 
 // MOVES on the 68020: the operand in one piece through the 68020 bus cycles (split by the port width, ascending, no
@@ -846,10 +854,15 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovemToReg(uint16_t op
 template <int MODEL> template <int S> void Core<MODEL>::opMovep(uint16_t op) {
     int dx = REG9, ay = REG;
     uint32_t addr = a_[ay] + sext16(readExt());
-    // 68010: the bytes from bits 15-8 of a word of the register (i even) are marked HB in a bus error frame
+    // 68010: the bytes from bits 15-8 of a word of the register (i even) are marked HB in a bus error frame. The
+    // 68020 makes its own bus cycles (read<1>, write<1>)
     if (!(op & 0x80)) { // memory to register
         uint32_t v = 0;
         for (int i = 0; i < S; i++) {
+            if (MODEL >= 2) {
+                v = (v << 8) | read<1>(addr + 2 * i);
+                continue;
+            }
             if (MODEL == 1) cycleKind_ = CYCLE_DATA | CYCLE_BYTE | (i & 1 ? 0 : CYCLE_HB);
             v = (v << 8) | readByteRaw(addr + 2 * i, fcData());
         }
@@ -857,6 +870,10 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovep(uint16_t op) {
     } else {
         uint32_t v = d_[dx];
         for (int i = 0; i < S; i++) {
+            if (MODEL >= 2) {
+                write<1>(addr + 2 * i, v >> (8 * (S - 1 - i)));
+                continue;
+            }
             if (MODEL == 1) cycleKind_ = CYCLE_BYTE | (i & 1 ? 0 : CYCLE_HB);
             writeByteRaw(addr + 2 * i, (uint8_t)(v >> (8 * (S - 1 - i))), fcData());
         }
@@ -970,6 +987,7 @@ template <int MODEL> void Core<MODEL>::opJsr(uint16_t op) {
     setFaultPc(ret);
     // First word of the target, push of the return address, second word of the target.
     // An odd target or a bus error on the first word comes before the push (the stacked PC is the return address)
+    if (MODEL >= 2) holdKey_ = 0; // a change of flow, as in jump()
     if (MODEL >= 2 && (t & 1)) { // the push is made; the address error comes at the boundary (src/m68020_fault.inc)
         push32(ret);
         return oddTarget020(t);
@@ -1104,7 +1122,7 @@ template <int MODEL> void Core<MODEL>::opIllegal(uint16_t op) {
 // a read of size 2 at address 0 through Bus::cpuSpaceRead(); its value and result are ignored, and Cpu::busError()
 // in it is caught as in interrupt acknowledge. Cycles: UM Table 9-19 prints 45(5/4), which cannot be (odd); 46 is
 // taken here, as for an interrupt, the other exception with a 4-clock acknowledge cycle and 5 reads and 4 writes
-// On the 68020 (UM 6.3.5) the cycle has the number on A4-A2 (address n << 2), and when it ends normally, the word
+// On the 68020 (UM 5.4.2 on 5-50, 6.1.10 on 6-18) the cycle has the number on A4-A2 (address n << 2), and when it ends normally, the word
 // that it read is executed in place of BKPT (the debugger's copy of the instruction that BKPT replaced; its extension
 // words follow BKPT in memory). A bus error ends it with the illegal instruction exception, as on the 68010
 template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {

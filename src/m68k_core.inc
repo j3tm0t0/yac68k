@@ -49,7 +49,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::writeWordRaw(uint32_t addr, ui
     } else {
         bus_->write16(addr, v, fc);
     }
-    noteWrite();
+    noteWrite(addr);
 }
 
 template <int MODEL> YAC68K_HOT uint8_t Core<MODEL>::readByteRaw(uint32_t addr, int fc) {
@@ -72,7 +72,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::writeByteRaw(uint32_t addr, ui
         p[addr & 0xffff] = v;
     else
         bus_->write8(addr, v, fc);
-    noteWrite();
+    noteWrite(addr);
 }
 
 // prog = true: a PC-relative operand read (with the program space FC)
@@ -153,13 +153,14 @@ template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::writeBack(uin
 template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::fetch(uint32_t addr) {
     if (MODEL == 1) cycleKind_ = 0; // an instruction fetch
     if (addr & 1) addressError(addr, false, true);
-    if (MODEL >= 2) return (uint16_t)readCycles<2>(addr, fcProg()); // one word per fetch until the cache (M10.9)
+    if (MODEL >= 2) return fetch020(addr); // the holding register and the cache (src/m68020_cache.inc)
     return readWordRaw(addr, fcProg());
 }
 
 // Take the extension word in IRC and read the next word into IRC
 template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::readExt() {
     uint16_t v = irc_;
+    if (MODEL >= 2 && pipeFault_) useWord020(pc_ + 2); // a word whose fetch failed (src/m68020_fault.inc)
     pc_ += 2;
     irc_ = fetch(pc_ + 2);
     return v;
@@ -177,8 +178,10 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::prefetch() {
     irc_ = fetch(pc_ + 2);
 }
 
-// Read again from the next instruction (after an instruction that changed SR, for example)
+// Read again from the next instruction (after an instruction that changed SR, for example). The 68020 refills its pipe
+// from the space that the new SR selects (UM 2-3), so its holding register is emptied
 template <int MODEL> void Core<MODEL>::refetch() {
+    if (MODEL >= 2) holdKey_ = 0;
     pc_ += 2;
     ird_ = fetch(pc_);
     irc_ = fetch(pc_ + 2);
@@ -192,6 +195,7 @@ template <int MODEL> void Core<MODEL>::jump(uint32_t addr, int gap) {
     if (MODEL >= 2 && (addr & 1)) return oddTarget020(addr); // src/m68020_fault.inc
     noteCycle(0); // an instruction fetch
     if (addr & 1) addressError(addr, false, true);
+    if (MODEL >= 2) holdKey_ = 0; // a change of flow empties the 68020's holding register (README: our choice)
     pc_ = addr;
     ird_ = fetch(addr);
     idle(gap);
@@ -312,6 +316,7 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
 
 // Group 0 (bus error, address error). Abort the instruction with longjmp
 template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool write, int fc) {
+    if (MODEL >= 2 && busLocked_) lockBus(false); // a bus error in CAS or CAS2 ends the locked sequence
     if (inGroup0_) {
         // Another one during exception processing is a double fault: the CPU halts
         halted_ = true;
@@ -374,6 +379,7 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     const uint16_t op = instrOp_;
     const bool restart = (istate_ & IS_RESTART) != 0, inMovem = (istate_ & IS_MOVEM) != 0;
     const int n = restart ? 0 : cycleNo();
+    const int writes = restart ? 0 : writeNo() & 63; // at most 32 (MOVEM.L): the log of 64 does not wrap
     // The data of the completed reads, but those of MOVEM's transfers before the current one
     uint16_t reads[64];
     int logN = 0;
@@ -406,6 +412,27 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     tflag_ = false;
     // In supervisor mode throughout, the frame goes below both: an (A7)+ operand above it is not overwritten
     if (wasSuper && superNow && startSsp < a_[7]) a_[7] = startSsp;
+    // The frame does not go over what the instruction has written (operands below SP: -(A7), MOVEM to -(A7), which
+    // moves A7 at its end, a negative displacement, MOVE -(A7),(A7)+), nor over the faulted word and the one below it
+    // (the other word of a long, still to be read or written): while a written word or the faulted one would be under
+    // the frame, its end goes down to it (to the word below the faulted one). The manuals say nothing (on the chip the
+    // frame goes below SP)
+    if (wasSuper && superNow) {
+        uint32_t end = a_[7] & 0xffffff;
+        const uint32_t fault = addr & 0xfffffe;
+        for (bool moved = true; moved;) {
+            moved = false;
+            for (int i = -1; i < writes; i++) {
+                const uint32_t w = i < 0 ? fault : writeLog_[i] & 0xfffffe;
+                const uint32_t d = (end - w) & 0xffffff;
+                if (d >= 1 && d <= 59) {
+                    end = i < 0 ? (fault - 2) & 0xffffff : w;
+                    moved = true;
+                }
+            }
+        }
+        a_[7] -= ((a_[7] & 0xffffff) - end) & 0xffffff;
+    }
     if (frameKind != 4) {
         for (int i = 0; i < 8; i++) d_[i] = snapD_[i];
         for (int i = 0; i < 7; i++) a_[i] = snapA_[i];
@@ -491,11 +518,7 @@ template <int MODEL> bool Core<MODEL>::gateRead(uint32_t& addr, uint16_t& v, boo
 template <int MODEL> bool Core<MODEL>::gateWrite(uint32_t& addr, bool word) {
     if (replayLeft_) {
         replayLeft_--;
-        // A completed write that the frame has overwritten since (below SP, as MOVEM to -(A7) or MOVE.L to -(A7)
-        // write before SP is moved): done again
-        const uint32_t a = addr & busMask();
-        if (a + (word ? 2 : 1) > replayFrame_ && a < replayFrame_ + 58) return false;
-        noteWrite();
+        noteWrite(addr & 0xffffff);
         return true;
     }
     const uint8_t mode = faultMode_;
@@ -505,7 +528,7 @@ template <int MODEL> bool Core<MODEL>::gateWrite(uint32_t& addr, bool word) {
     }
     faultMode_ = FAULT_NONE;
     if (mode == FAULT_DONE) idle(2); // done by the handler (FAULT_SKIP_WRITE: with the read of TAS, counted there)
-    noteWrite();
+    noteWrite((mode == FAULT_DONE ? faultAddr_ : addr) & 0xffffff);
     return true;
 }
 
@@ -605,7 +628,6 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
     const bool rr = (ssw & 0x8000) != 0, rm = (ssw & 0x0800) != 0, read = (ssw & 0x0100) != 0;
     beginInstruction();
     replayLeft_ = (uint8_t)n;
-    replayFrame_ = sp & busMask();
     replayN_ = (uint8_t)logN;
     replayPos_ = 0;
     for (int i = 0; i < logN; i++) replayLog_[i] = w[8 + first + i];
@@ -613,9 +635,9 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
     movemBase_ = (uint32_t)w[8] << 16 | w[9];
     movemSkip_ = (uint8_t)movemDone;
     rmwDone_ = false;
+    faultAddr_ = fault; // RR set: where the handler did the cycle (for the frame of a later fault)
     if (!rr) {
-        faultMode_ = FAULT_RERUN;
-        faultAddr_ = fault; // the raw accesses put 24 bits on the bus
+        faultMode_ = FAULT_RERUN; // at faultAddr_: the raw accesses put 24 bits on the bus
         if (rm && !read && n > 0) {
             replayLeft_--;
             if (replayN_) replayN_--;
@@ -662,7 +684,10 @@ template <int MODEL> void Core<MODEL>::reset() {
     halted_ = stopped_ = false;
     inGroup0_ = false;
     if (MODEL >= 1) endContinuation();
-    if (MODEL >= 2) pipeFault_ = false;
+    if (MODEL >= 2) {
+        pipeFault_ = pipeOdd_ = prefetchRerun_ = false;
+        pfMark_[0] = pfMark_[1] = 0;
+    }
     faultPcSet_ = false;
     faultNotInstr_ = false;
     tflag_ = false;
@@ -672,6 +697,7 @@ template <int MODEL> void Core<MODEL>::reset() {
         t0flag_ = false;
         setMaster(false);
         cacr_ = 0;
+        invalidateCache(); // UM 4-3: all valid bits cleared; and the holding register
     }
     setSupervisor(true);
     imask_ = 7;
@@ -718,8 +744,8 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         cycles_ += 4;
         return ATTEND_DONE;
     }
-    if (MODEL >= 2 && pipeFault_) { // src/m68020_fault.inc
-        pipeFault020();
+    if (MODEL >= 2 && pipeOdd_) { // src/m68020_fault.inc
+        frameA020(3, 0x3000); // an odd PC: RC, RB
         return ATTEND_DONE;
     }
     // Interrupts: level 7 is taken on the edge (NMI)
@@ -743,6 +769,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         idle(4);
         return ATTEND_DONE;
     }
+    if (MODEL >= 2 && pipeFault_ && pipeBoundary020()) return ATTEND_DONE; // src/m68020_fault.inc
     return ATTEND_EXECUTE;
 }
 
@@ -765,7 +792,11 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     noTrace_ = false;
     faultPcSet_ = false;
     if (MODEL == 1) setInInstr(IS_INSTR);
+    const uint64_t start = MODEL >= 2 ? cycles_ : 0;
     handlers_[index_[op]](this, op);
+    // 68020, until its timing (M10.10): at least 2 clocks, the shortest time in the cache case column of UM section 8
+    // (MOVEQ, NOP). Without it, a loop served by the cache would take no time and run() would not return
+    if (MODEL >= 2 && cycles_ - start < 2) cycles_ = start + 2;
     if (trace && !noTrace_) {
         if (MODEL == 1) {
             beginInstruction(); // a fault in it: the instruction is done; RTE goes on after it, with the trace
@@ -782,7 +813,10 @@ template <int MODEL> int64_t Core<MODEL>::run(int64_t cycles) {
     const uint64_t n = (uint64_t)cycles;
     running_ = true; // endRun() works from here on
     // When a group 0 exception aborts an instruction, execution comes back here and continues
-    if (YAC68K_SETJMP(abort_)) inGroup0_ = false;
+    if (YAC68K_SETJMP(abort_)) {
+        inGroup0_ = false;
+        if (MODEL >= 2 && prefetchRerun_) rerunFetch020(); // src/m68020_fault.inc
+    }
     // If the last instruction's overrun past the end (less than RUN_SLACK, with addCycles()) cannot wrap the counter,
     // the fast loop compares with the end value. If it can wrap, the elapsed cycles are compared
     if (start <= ~(uint64_t)0 - RUN_SLACK - n)
@@ -891,7 +925,12 @@ template <int MODEL> uint32_t Core<MODEL>::eaControlJump(int mode, int reg) {
             return (uint32_t)(int32_t)(int16_t)irc_;
         case 1: {
             uint32_t hi = irc_;
-            return (hi << 16) | fetch(pc_ + 4);
+            const uint32_t lo = fetch(pc_ + 4);
+            if (MODEL >= 2 && pipeFault_) {
+                useWord020(pc_ + 2);
+                useWord020(pc_ + 4);
+            }
+            return (hi << 16) | lo;
         }
         case 2:
             idle(2);
@@ -1042,6 +1081,7 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 } // namespace m68k
 
 #include "m68020_bus.inc"
+#include "m68020_cache.inc"
 #include "m68020_ea.inc"
 #include "m68020_exc.inc"
 #include "m68020_fault.inc"

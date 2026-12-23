@@ -180,13 +180,23 @@ static H decodeLine0(uint16_t op) {
         }
         return nullptr;
     }
-    if (MODEL >= 2 && sz == 3 && k <= 2 && !(op & 0x0100)) { // CHK2 / CMP2 (68020; $06C0 is CALLM)
+    // CAS $0AC0 / $0CC0 / $0EC0 and CAS2 $0CFC / $0EFC (68020; bit 8 set returned above)
+    if (MODEL >= 2 && sz == 3 && k >= 5) {
+        if ((op & 0x3f) == 0x3c) {
+            if (k == 5) return nullptr; // no CAS2.B
+            return k == 6 ? &C::template thunk<&C::template opCas2<2>> : &C::template thunk<&C::template opCas2<4>>;
+        }
+        if (!eaOk(op, EA_MALT)) return nullptr;
+        return k == 5 ? &C::template thunk<&C::template opCas<1>>
+                      : k == 6 ? &C::template thunk<&C::template opCas<2>> : &C::template thunk<&C::template opCas<4>>;
+    }
+    if (MODEL >= 2 && sz == 3 && k <= 2) { // CHK2 / CMP2 (68020; bit 8 set returned above; $06C0 is CALLM)
         if (!eaOk(op, EA_CTRL)) return nullptr;
         return k == 0 ? &C::template thunk<&C::template opChk2<1>>
                       : k == 1 ? &C::template thunk<&C::template opChk2<2>> : &C::template thunk<&C::template opChk2<4>>;
     }
-    // CMPI on the 68020 also takes PC-relative destinations (PRM 4-80)
-    if (MODEL >= 2 && k == 6 && sz != 3 && eaOk(op, EA_PCD | EA_PCX)) return imm<IMM_CMPI>(sz);
+    // CMPI on the 68020 also takes PC-relative destinations (PRM 4-80); size 3 with k = 6 returned above (CAS)
+    if (MODEL >= 2 && k == 6 && eaOk(op, EA_PCD | EA_PCX)) return imm<IMM_CMPI>(sz);
     if (MODEL >= 1 && k == 7) { // MOVES (68010)
         if (sz == 3 || !eaOk(op, EA_MALT)) return nullptr;
         if (sz == 0) return &C::template thunk<&C::template opMoves<1>>;
@@ -362,6 +372,13 @@ static H decodeLineC(uint16_t op) {
 static H decodeLineE(uint16_t op) {
     int sz = (op >> 6) & 3;
     bool left = (op & 0x100) != 0;
+    if (MODEL >= 2 && (op & 0xf8c0) == 0xe8c0) { // the bit field instructions (68020; PRM 4-33 to 4-52)
+        // Dn or control modes; the ones that write (BFCHG, BFCLR, BFSET, BFINS) need a control alterable mode
+        const int k = (op >> 8) & 7;
+        const bool writes = k == 2 || k == 4 || k == 6 || k == 7;
+        const int modes = EA_DN | (writes ? EA_CTRL & ~(EA_PCD | EA_PCX) : EA_CTRL);
+        return eaOk(op, modes) ? &C::template thunk<&C::opBitField> : nullptr;
+    }
     if (sz == 3) {
         if (op & 0x0800) return nullptr;
         if (!eaOk(op, EA_MALT)) return nullptr;

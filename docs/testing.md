@@ -59,7 +59,9 @@ cd build && ctest
   RTE. The handler is an RTE, with RR clear, or after doing the cycle itself with RR set. The registers after the RTE
   and the bus cycles from the faulted one on must be those of the run without a fault, and the log must fit the frame.
   Left out: the opcodes whose run without a fault halts, takes an address error or leaves SSP odd or low, and the runs
-  where the continued instruction reads memory that the frame has overwritten (as on the chip).
+  where the continued instruction reads memory under the frame that it has not written before (an operand below SP that
+  an interrupt's frame would overwrite too, on the chip as well). What it has written before the fault is compared: the
+  frame goes below it.
 - `m68010_exception_test`, `m68010_fault_test`, `m68010_loop_test`, `m68010_timing_test`,
   `m68010_timing_tables_test` (with `YAC68K_WITH_68010`, in `tests/m68010/`): tests of the 68010 written from the
   manuals alone, apart from the core. Each runs in named groups (`--all`, a list of groups, `--no-clocks`); without
@@ -74,6 +76,11 @@ cd build && ctest
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
   from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
   MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code
+- `m68020_instruction_test` (with `YAC68K_WITH_68020`): the integer instructions that the 68020 adds or extends, MOVES and
+  BKPT, with random operands and addressing modes, compared with the same model. Results that the manual leaves
+  undefined are not compared
+- `m68020_cpu_space_test` (with `YAC68K_WITH_68020`): the cycles of MOVES and BKPT in CPU space get no wait states from
+  the bus classes
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7
@@ -118,6 +125,11 @@ cd build && ctest
   machine disturbs less than the time.
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
   the test data is given with `YAC68K_SST_DIR`.
+- `itest`: `itest` of Motorola's M68060 Software Package on the 68020 (64-bit multiply and divide, CMP2 / CHK2,
+  MOVEP, addressing modes, CAS, CAS2; [THIRD_PARTY.md](../THIRD_PARTY.md)). `tests/itest/fetch.sh` downloads the image
+  at a pinned commit and checksum; the test is added only when it is given with `-DYAC68K_ITEST_SA=FILE` (with
+  `YAC68K_WITH_68020`). It was written for the 68060's emulation package, so it is a cross-check of the 68020, not a
+  reference: the main tests of each 68020 instruction are the models written from the manuals.
 
 What the expected values rest on, where SingleStepTests/m68000 has no data:
 

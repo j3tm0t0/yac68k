@@ -41,6 +41,17 @@ the changes listed under "Unreleased".
   EXTB.L, TRAPcc, PACK, UNPK, and Bcc / BRA / BSR with a 32-bit displacement; CMPI, TST and MOVEM as on the 68020.
   MOVES makes the 68020's bus cycles, and in CPU space one `cpuSpaceRead` / `cpuSpaceWrite` call per operand (size
   up to 4). BKPT executes the instruction that the breakpoint acknowledge cycle returns (#36).
+- The 68020's bit field instructions: BFTST, BFEXTU, BFEXTS, BFFFO, BFCHG, BFCLR, BFSET and BFINS, on a data register
+  or in memory, where only the bytes that hold the field are read and written (#37).
+- The 68020's CAS and CAS2, and `Bus::busLock()`, the bus lock (RMC) around their accesses and those of TAS on
+  memory. It has a default that does
+  nothing; as with `read32`, the new virtual function changes the vtable of `Bus`, so recompile code that derives from
+  `Bus` (#38).
+- The 68020's instruction cache and cache holding register: instructions are fetched as aligned long words, the
+  cache is used while CACR.E is set, CACR.C and CE clear it (also through `setControlRegisters()`), and
+  `Cpu::setCacheDisabled()` is the CDIS input. `CpuState` version 5 adds `holdAddr`, `holdData`, `holdValid` and
+  `cacheDisabled`; the entries are saved with `Cpu::saveCacheState()` / `loadCacheState()` and `m68k::CacheState`
+  (`VERSION` 1). `sizeof(Cpu)` grows by 536 bytes on a 64-bit host (#41).
 - The 68020's exceptions: frames $0, $1 (throwaway, for an interrupt with M = 1) and $2, written as ascending long
   words, RTE of these frames with the format error for others, and the trace of a change of flow (T0).
   `sizeof(Cpu)` grows by 8 bytes (#39).
