@@ -157,7 +157,7 @@ bool compareStep(Fpu040& fpu, State& s, uint16_t word, const uint32_t in[3], uin
     if (!wrong) wrong = difference(fpu, s);
     // The integer bit of an infinity in the result is open, but FSAVE stores it later if this is an operand then
     const int n = word >> 7 & 7;
-    if (!wrong && !equal(s.fp[n], before.fp[n])) s.fp[n] = get(fpu, n);
+    if (!wrong && word >> 13 != 3 && model040::tagOf(s.fp[n]) == kTagInfinity) s.fp[n] = get(fpu, n);
     if (!wrong) return true;
     report(wrong, word, in, before, fpu, s);
     return false;
