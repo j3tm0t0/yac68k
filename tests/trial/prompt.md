@@ -8,14 +8,17 @@ missing or unclear in the documentation. Whether the program works comes second.
 
 All of it is in the working directory (`<DIR>`):
 
-- `README.md` and `docs/`: the library's documentation.
+- `README.md` and `docs/`: the library's documentation (without the release notes for the maintainers).
 - `include/yac68k/m68k.h`: the library's header.
 - `prefix/`: the library, built and installed with `cmake --install` (headers, static library, CMake package).
 - `board.md`: the description of the board and of the program to write.
 - `rom.bin` and `rom.lst`: the ROM and a listing of its program.
 
-Use nothing else: no web, no other files on this machine, no source code of the library. The README links to files
-that are not here (examples, sources, tests). Do not look for them; if you wanted one, write that in the report.
+Work only in `<DIR>` and use nothing else. Do not read the library's repository or any other copy of it, GitHub or
+any other web site, other directories on this machine (other checkouts, temporary or scratch directories), or the
+source code of the library. The README links to files that are not here (examples, sources, tests). Do not look for
+them; if you wanted one, write that in the report. Nobody will answer questions while you work: write them in the
+report and decide as well as you can.
 
 Build with CMake and `find_package(yac68k)`, with `-DCMAKE_PREFIX_PATH=<DIR>/prefix`, not with `FetchContent`. A C++
 compiler and CMake are installed.

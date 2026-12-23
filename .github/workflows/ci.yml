@@ -45,6 +45,12 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Use from other projects (add_subdirectory, find_package, FetchContent, yac68k.cmake, yac68k.mk, sources)
         run: tests/consumer/run.sh
+      - name: README trial material (the reference against itself)
+        if: matrix.os == 'ubuntu-latest'
+        # tests/trial/README.md: the ROM, the reference emulator and the evaluation script still agree with the core
+        run: |
+          c++ -std=c++11 -O2 -Wall -Wextra -Werror -Iinclude src/*.cpp tests/trial/reference.cpp -o build/trial_reference
+          tests/trial/evaluate.sh build/trial_reference
       - name: Build as C++11, and with YAC68K_SETJMP_HEADER
         run: |
           c++ -std=c++11 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Iinclude \
