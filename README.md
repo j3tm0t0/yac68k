@@ -6,9 +6,9 @@ Status: 0.x. The API may still change between 0.x versions.
 
 - The 68000 instruction set, with the cycles of each instruction and the prefetch (IRD / IRC). Every bus access is
   a call to your code, unless you map the memory as a [fast page](#fast-pages).
-- Exceptions: bus error and address error (with the 7-word frame; the 68010's format $8 frame), double fault (halt), trace, interrupts
-  (autovectored, vectored, spurious, level 7 edge), STOP, RESET, privilege violation, line A / line F, TRAP, TRAPV,
-  CHK, divide by zero.
+- Exceptions: bus error and address error (with the 7-word frame; the 68010's format $8 frame), double fault (halt),
+  trace, interrupts (autovectored, vectored, spurious, level 7 edge), STOP, RESET, privilege violation, line A /
+  line F, TRAP, TRAPV, CHK, divide by zero.
 - No C++ exceptions, RTTI, heap or iostream in the core. It builds for bare-metal targets without a libc
   ([Platforms](docs/platforms.md)).
 - All 317,500 tests of [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) pass (registers, memory,
