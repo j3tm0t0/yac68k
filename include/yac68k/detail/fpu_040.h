@@ -83,6 +83,7 @@ public:
     // - kOperandOut: also for exceptions that are not enabled, if the result is not that of an MC68881
     // For a result in an FP register it returns 0, and the exception is pending.
     // If nothing is pending, kIllegal returns 11, and kRegistersIn and kRegistersOut return 0; all change nothing.
+    // What an earlier instruction left for FSAVE is gone afterwards, except after kControlOut and those three.
     int execute(const Command& c, uint32_t address, uint32_t data[3]);
 
     // After execute() of kOperandOut: whether data is to be stored. False for vector 55, and for SNAN and OPERR with
