@@ -625,6 +625,10 @@ void Cpu::opPea(uint16_t op) {
         return;
     }
     prefetch();
+    // The push is not an access to the operand, so the value ea() set for the displacement and index modes does not
+    // apply: a fault on the push stacks the start + 2 + 2 per word fetched (extension words and the prefetch), as
+    // MOVE.W (d16,An),-(An) with an odd -(An) does in SingleStepTests (start + 6).
+    faultPcSet_ = false;
     push32(addr);
 }
 
@@ -1007,6 +1011,7 @@ template <bool SUB> void Cpu::opBcd(uint16_t op) {
         return;
     }
     idle(2);
+    setFaultPc(pc_ + 4); // as ADDX / SUBX -(An) (bytes have no address errors; this is for bus errors)
     a_[ry] -= (ry == 7) ? 2 : 1;
     uint8_t s = (uint8_t)read<1>(a_[ry]);
     a_[rx] -= (rx == 7) ? 2 : 1;

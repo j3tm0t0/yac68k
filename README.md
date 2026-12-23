@@ -414,11 +414,12 @@ core does:
   frame, the vector and the 2 prefetches with 2 internal cycles between them: 58 cycles from the faulting access, not
   the manual's 50.
 - The stacked PC is the start of the instruction + 2 + 2 per word fetched so far (extension words, and the next
-  instruction for a MOVE to -(An), which prefetches before it writes), except: + 0 instead of the first + 2 after a
-  (d16, An), (d8, An, Xn), (d16, PC) or (d8, PC, Xn) operand; + 4 for a word -(An) operand, ADDX / SUBX -(An), CMPM,
-  MOVEM (any mode), UNLK and a MOVE write to (An) or (An)+ (a MOVE write to another mode, -(An) included, uses + 2
-  whatever the source mode); DBcc stacks the start + 4, JSR its return address, BSR the (odd) branch target; other
-  branches (Bcc, JMP, RTS, RTR, RTE) the start + 2.
+  instruction for a MOVE to -(An), which prefetches before it writes), except: + 0 instead of the first + 2 for an
+  access to a (d16, An), (d8, An, Xn), (d16, PC) or (d8, PC, Xn) operand itself (this does not carry over to an access
+  to another operand: MOVE.W (d16, An),-(An) stacks + 6 for an odd -(An), extension word and prefetch); + 4 for a word
+  -(An) operand, ADDX / SUBX -(An), CMPM, MOVEM (any mode), UNLK and a MOVE write to (An) or (An)+ (a MOVE write to
+  another mode, -(An) included, uses + 2 whatever the source mode); DBcc stacks the start + 4, JSR its return address,
+  BSR the (odd) branch target; other branches (Bcc, JMP, RTS, RTR, RTE) the start + 2.
 - The I/N bit of the status word is 0, also for a branch to an odd address. A MOVE.W to -(An) stacks the next
   instruction (already prefetched) as IR and in the upper bits of the status word.
 - An after a faulting (An)+ or -(An) operand: a word access has already changed An. A long (An)+ has not; a long
@@ -432,10 +433,15 @@ core does:
   the flags as usual; with a memory source, N and Z come from the low word for (An), (An)+ and (xxx).l, from the high
   word for the other modes, and V and C are cleared.
 
-Bus errors use the same exception processing (8 internal cycles and the same stacked PC and IR) after the faulting
-bus cycle; a byte -(An) operand or MOVE.B to -(An) is treated like the word one there, and a bus error on either
-fetch at a branch target stacks what an odd branch target would (on the fetches of an exception handler, the
-handler's address). A bus error later in an instruction stacks the PC set up for its earlier accesses. The address
+Bus errors use the same exception processing (8 internal cycles and the same stacked PC and IR) after the faulting bus
+cycle. A byte -(An) operand or MOVE.B to -(An) is treated like the word one there, and ABCD / SBCD -(An) like ADDX /
+SUBX -(An). A bus error on either fetch at a branch target stacks what an odd branch target would (on the fetches of
+an exception handler, the handler's address). A bus error on an access that has no address-error case of its own (a
+byte access, an even address where only an odd one is in the data, or an instruction fetch) stacks the last value that
+the rules above set up during the instruction so far, and the start + 2 + 2 per word fetched if none was set up. A
+MOVE memory destination and the push of PEA start afresh (they are not accesses to the earlier operand). For example,
+ADD.W D0,(d16,A0) stacks the start + 2 for a bus error on its write and ADD.W (d16,A0),D0 for one on its prefetch (the
+value of the (d16, An) operand), and ADD.W D0,(A0) the start + 4 on its write (opcode and prefetch). The address
 register and MOVE.L flag rules above are applied only for odd addresses, so after a bus error An and the flags can
 differ from an address error at the same point. The data has no bus errors and no odd stack pointer (pushes by BSR,
 JSR, PEA, LINK or exception processing), so these cases are not tested against it. An odd vector in exception
@@ -447,7 +453,9 @@ JSR the first word at the target, for PEA the prefetch, except that it comes aft
 [YACHT](https://gist.github.com/cbmeeks/e759c7061d61ec4ac354a7df44a4a8f1), a cycle table that names Motorola's manuals
 and US patent 4,325,121 as its basis, lists the same order. So the core reports the address error at SP - 4, after
 those accesses. The rest is only what the core does: A7 already holds SP - 4 in the handler, and PEA stacks the
-start + 4 for (An) and (xxx).w, + 6 for (xxx).l and + 2 for the modes with a displacement or an index.
+start + 2 + 2 per word fetched before the push (the push is not an access to the operand): + 4 for (An) (prefetch)
+and (xxx).w (extension word), + 6 for (xxx).l (two extension words) and for the modes with a displacement or an index
+(extension word and prefetch).
 
 #### Bus accesses
 
