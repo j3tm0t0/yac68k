@@ -6,6 +6,7 @@
 #include "mc68881_sequence.h"
 
 using namespace m68k::fpu;
+using m68k::FpuModel;
 using m68k::Mc68881;
 using m68k::Mc68881State;
 using mc68881_sequence::Driver;
@@ -43,10 +44,10 @@ bool same(const FpuState& a, const FpuState& b) {
 }
 
 bool same(const Mc68881State& a, const Mc68881State& b) {
-    return a.version == b.version && same(a.fpu, b.fpu) && a.phase == b.phase && a.longs == b.longs &&
-           a.registers == b.registers && a.vector == b.vector && a.word == b.word && a.primitive == b.primitive &&
-           a.restore == b.restore && a.dn == b.dn && a.data[0] == b.data[0] && a.data[1] == b.data[1] &&
-           a.data[2] == b.data[2] && a.fpsr == b.fpsr && a.frameLongs == b.frameLongs &&
+    return a.version == b.version && a.model == b.model && same(a.fpu, b.fpu) && a.phase == b.phase &&
+           a.longs == b.longs && a.registers == b.registers && a.vector == b.vector && a.word == b.word &&
+           a.primitive == b.primitive && a.restore == b.restore && a.dn == b.dn && a.data[0] == b.data[0] &&
+           a.data[1] == b.data[1] && a.data[2] == b.data[2] && a.fpsr == b.fpsr && a.frameLongs == b.frameLongs &&
            memcmp(a.frame, b.frame, sizeof a.frame) == 0;
 }
 
@@ -462,7 +463,7 @@ struct ByteBus {
 };
 
 // FSAVE and FRESTORE as a 68020 does them (UM 6-35 to 6-37). The first long word has the format word.
-int saveFrame(Mc68881& d, uint32_t frame[46]) {
+int saveFrame(Mc68881& d, uint32_t frame[54]) {
     const uint16_t format = d.read16(kSave);
     frame[0] = (uint32_t)format << 16;
     const int longs = format >> 8 ? (format & 0xff) / 4 : 0;
@@ -470,7 +471,7 @@ int saveFrame(Mc68881& d, uint32_t frame[46]) {
     return longs;
 }
 
-bool restoreFrame(Mc68881& d, const uint32_t frame[46]) {
+bool restoreFrame(Mc68881& d, const uint32_t frame[54]) {
     const uint16_t format = (uint16_t)(frame[0] >> 16);
     d.write16(kRestore, format);
     if (d.read16(kRestore) != format) return false;
@@ -505,7 +506,7 @@ void loadModel(Mc68881& d, const Model& c) {
 }
 
 void testFrames() {
-    uint32_t f[46];
+    uint32_t f[54];
     // Null: nothing was executed (UM 6-31). It changes nothing
     Mc68881 d;
     CHECK_EQ(saveFrame(d, f), 0);
@@ -539,7 +540,7 @@ void testFrames() {
     d.write16(kCommand, 0x0000);
     CHECK_EQ(d.read16(kResponse), 0x1c32);
     // Saved again before the acknowledge it is still pending, and the refused command is not
-    uint32_t again[46];
+    uint32_t again[54];
     CHECK_EQ(saveFrame(d, again), 6);
     CHECK_EQ(again[6], 0x7400ffff);
     // The handler of UM Figure 5-6 sets bit 27
@@ -649,7 +650,7 @@ void testFrames() {
     } kDamages[] = {{1, 0}, {1, 0x0b000000}, {1, 0x0c000000}, {1, 0x02000000}, {1, 0x04000000}, {1, 0x09030000},
                     {1, 0x09000100}, {1, 0x09000001}, {2, 0x60000000}, {7, 1}, {1, 0xffffffff}};
     for (const auto& t : kDamages) {
-        uint32_t damaged[46];
+        uint32_t damaged[54];
         memcpy(damaged, f, sizeof damaged);
         damaged[t.position] = t.value;
         CHECK_EQ(restoreFrame(d, damaged), true);
@@ -721,9 +722,10 @@ void testFrames() {
 }
 
 // A state that is saved in the middle of a frame: another device goes on after every access
-void testFrameState() {
+void testFrameState(FpuModel model) {
+    const int unit = model == FpuModel::MC68882 ? 8 : 0;
     for (int busy = 0; busy < 2; busy++) {
-        Mc68881 d;
+        Mc68881 d(model);
         loadLong(d, 0, 9);
         d.write16(kCommand, busy ? 0x4822 : 0x0004);
         if (busy) {
@@ -732,9 +734,9 @@ void testFrameState() {
             writeLong(d, kOperand, 0x87654321);
         }
         const Mc68881State before = stateOf(d);
-        uint32_t want[46], got[46];
+        uint32_t want[54], got[54];
         const int longs = saveFrame(d, want);
-        CHECK_EQ(longs, busy ? 45 : 6);
+        CHECK_EQ(longs, (busy ? 45 : 6) + unit);
         CHECK_EQ(d.loadState(before), true);
         d.read16(kSave);
         const auto move = [&d] {
@@ -767,26 +769,142 @@ void testFrameState() {
     }
 }
 
+// What differs on the MC68882 (UM 5.2.2, 7.2.2 and Figure 6-5)
+void testMc68882() {
+    Mc68881 d(FpuModel::MC68882), other;
+    CHECK_EQ(other.loadState(stateOf(d)), false);
+    CHECK_EQ(d.loadState(stateOf(other)), false);
+    uint32_t f[54];
+    CHECK_EQ(saveFrame(d, f), 0);
+
+    // The frame of a pending exception
+    writeFpcr(d, 0x2000);
+    loadLong(d, 0, -5u);
+    d.write16(kCommand, 0x0004); // FSQRT FP0
+    CHECK_EQ(d.read16(kResponse), 0x4900);
+    CHECK_EQ(d.read16(kResponse), 0x0802);
+    d.write16(kCommand, 0x0000);
+    CHECK_EQ(d.read16(kResponse), 0x1c34);
+    // The acknowledge does not clear it (UM 7-29)
+    d.write16(kControl, 2);
+    CHECK_EQ(d.read16(kResponse), 0x1c34);
+    d.write16(kCommand, 0x0000);
+    CHECK_EQ(d.read16(kResponse), 0x1c34);
+    d.write16(kControl, 2);
+    CHECK_EQ(saveFrame(d, f), 14);
+    CHECK_EQ(f[0], 0x1f380000);
+    CHECK_EQ(f[1], 0x0000ffff);
+    for (int i = 2; i < 10; i++) CHECK_EQ(f[i], 0);
+    CHECK_EQ(f[10], 0xc0010000); // -5
+    CHECK_EQ(f[11], 0xa0000000);
+    CHECK_EQ(f[12], 0);
+    CHECK_EQ(f[13], 0);
+    CHECK_EQ(f[14], 0x7400ffff);
+    CHECK_EQ(d.read16(kResponse), 0x0802);
+    // FRESTORE brings it back, unless the handler sets bit 27 (UM Figure 5-6). The other long words do not matter.
+    CHECK_EQ(restoreFrame(d, f), true);
+    d.write16(kCommand, 0x0000);
+    CHECK_EQ(d.read16(kResponse), 0x1c34);
+    d.write16(kControl, 2);
+    CHECK_EQ(saveFrame(d, f), 14);
+    for (int i = 2; i < 10; i++) f[i] = 0xffffffff;
+    f[14] |= 0x08000000;
+    CHECK_EQ(restoreFrame(d, f), true);
+    CHECK_EQ(stateOf(d).fpu.exceptional.signExp, 0xc001);
+    CHECK_EQ(stateOf(d).fpu.exceptional.mant, 0xa000000000000000ULL);
+    d.write16(kCommand, 0x0000);
+    CHECK_EQ(d.read16(kResponse), 0x4900);
+
+    // The exception of a store is pending as well
+    loadLong(d, 0, 1000);
+    d.write16(kCommand, 0x7800); // FMOVE.B FP0,<ea>
+    d.read16(kResponse);
+    d.read16(kResponse);
+    d.read16(kOperand);
+    CHECK_EQ(d.read16(kResponse), 0x1d34);
+    d.write16(kControl, 2);
+    CHECK_EQ(d.read16(kResponse), 0x1d34);
+    d.write16(kCommand, 0x0000);
+    CHECK_EQ(d.read16(kResponse), 0x1c34);
+    // FMOVEM and the moves of control registers do not report it (UM 4-68)
+    writeFpcr(d, 0x8000);
+    // BSUN
+    d.write16(kCommand, 0x8800); // FPSR: NAN
+    d.read16(kResponse);
+    writeLong(d, kOperand, 0x01000000);
+    d.write16(kCondition, 0x0010);
+    CHECK_EQ(d.read16(kResponse), 0x5c30);
+    d.write16(kControl, 2);
+    CHECK_EQ(d.read16(kResponse), 0x5c30);
+    d.write16(kCommand, 0x0000);
+    CHECK_EQ(d.read16(kResponse), 0x1c30);
+    CHECK_EQ(saveFrame(d, f), 14);
+    CHECK_EQ(f[14], 0x7400ffff);
+    d.write16(kCondition, 0x0000);
+    CHECK_EQ(d.read16(kResponse), 0x0800);
+    // A null frame ends it too
+    d.write16(kCondition, 0x0010);
+    d.read16(kResponse);
+    d.write16(kRestore, 0);
+    CHECK_EQ(d.read16(kResponse), 0x0802);
+    CHECK_EQ(d.read16(kSave), 0);
+
+    // The acknowledge ends the other exceptions and a dialog
+    d.write16(kCommand, 0x2000);
+    CHECK_EQ(d.read16(kResponse), 0x5c0b);
+    d.write16(kControl, 2);
+    CHECK_EQ(d.read16(kResponse), 0x0802);
+    d.write16(kSelect, 0);
+    CHECK_EQ(d.read16(kResponse), 0x1d0d);
+    d.write16(kControl, 2);
+    CHECK_EQ(d.read16(kResponse), 0x0802);
+    CHECK_EQ(stateOf(d).fpu.pending, 0);
+    d.write16(kCommand, 0x4800);
+    d.read16(kResponse);
+    d.write16(kControl, 1);
+    CHECK_EQ(d.read16(kResponse), 0x0802);
+
+    // Busy
+    d.write16(kCommand, 0x4000);
+    d.read16(kResponse);
+    d.write16(kOperand, 0x0001);
+    CHECK_EQ(saveFrame(d, f), 53);
+    CHECK_EQ(f[0], 0x1fd40000);
+    CHECK_EQ(restoreFrame(d, f), true);
+    d.write16(kOperand + 2, 0);
+    CHECK_EQ(d.read16(kResponse), 0x0900);
+    CHECK_EQ(stateOf(d).fpu.fp[0].signExp, 0x3fff + 16);
+    // The frames of the MC68881 are not valid
+    static const uint16_t kOtherFormats[] = {0x1f18, 0x1fb4};
+    for (uint16_t format : kOtherFormats) {
+        d.write16(kRestore, format);
+        CHECK_EQ(d.read16(kRestore), 0x0200);
+    }
+    d.reset();
+    CHECK_EQ((int)stateOf(d).model, (int)FpuModel::MC68882);
+}
+
 // Generated dialogs on two devices. On one of them, another program uses the FPU between any two accesses, with the
 // context switch of UM Figure 6-7
-void testContextSwitch() {
-    Mc68881 a, b;
-    uint32_t random = 1, f[46];
-    Model model;
+void testContextSwitch(FpuModel model) {
+    const int idleLongs = model == FpuModel::MC68882 ? 14 : 6;
+    Mc68881 a(model), b(model);
+    uint32_t random = 1, f[54];
+    Model registers;
     int frames[3] = {};
     for (int i = 0; i < 100000 && failures < 10; i++) {
         random = random * 1103515245 + 12345;
         const uint32_t r = random >> 8;
         const Mc68881State s = stateOf(a);
         const int longs = saveFrame(b, f);
-        frames[longs == 0 ? 0 : longs == 6 ? 1 : 2]++;
-        if (longs) saveModel(b, model);
+        frames[longs == 0 ? 0 : longs == idleLongs ? 1 : 2]++;
+        if (longs) saveModel(b, registers);
         if (r & 1) b.write16(kRestore, 0); // a new program, or one that goes on
         loadLong(b, r >> 4 & 7, r);
         writeFpcr(b, r & 0xfff0);
         if (r & 2) b.write16(kCommand, 0x4822);
         b.write16(kRestore, 0);
-        if (longs) loadModel(b, model);
+        if (longs) loadModel(b, registers);
         CHECK_EQ(restoreFrame(b, f), true);
 
         // As in testState()
@@ -804,6 +922,14 @@ void testContextSwitch() {
         // The exceptions that FSAVE does not keep: line F, and the vector of the others is reported by the next command
         const bool reported = s.phase == 2 && s.primitive != 0x1d0d;
         if (reported) {
+            if (idleLongs == 14) { // the handler that the MC68882 needs
+                Mc68881* const both[] = {&a, &b};
+                for (Mc68881* d : both) {
+                    CHECK_EQ(saveFrame(*d, f), idleLongs);
+                    f[idleLongs] |= 0x08000000;
+                    CHECK_EQ(restoreFrame(*d, f), true);
+                }
+            }
             write = true;
             address = kControl;
         }
@@ -825,21 +951,24 @@ void testContextSwitch() {
 }
 
 // Frames that a program changed or invented (sanitizers)
-void testArbitraryFrames() {
-    uint32_t random = 5, f[46];
+void testArbitraryFrames(FpuModel model) {
+    const uint32_t unit = model == FpuModel::MC68882 ? 8 : 0;
+    uint32_t random = 5, f[54];
     const auto next = [&random] { return (random = random * 1103515245 + 12345) >> 8; };
     int busy = 0;
     for (int i = 0; i < 100000 && failures < 10; i++) {
-        Mc68881 d;
+        Mc68881 d(model);
         d.write16(kCommand, (uint16_t)next());
         for (uint32_t n = next() % 8; n > 0; n--) d.read16(next() % 2 ? kResponse : kSelect);
         saveFrame(d, f);
-        if (f[0] == 0 || next() % 8 == 0) f[0] = next() % 2 ? 0x1f180000 : 0x1fb40000;
-        for (uint32_t n = next() % 4; n > 0; n--) f[1 + next() % 11] ^= next() % 2 ? 1u << (next() % 32) : next() << 8;
+        if (f[0] == 0 || next() % 8 == 0) f[0] = (next() % 2 ? 0x1f180000 : 0x1fb40000) + (unit << 18);
+        for (uint32_t n = next() % 4; n > 0; n--) {
+            f[1 + next() % (11 + unit)] ^= next() % 2 ? 1u << (next() % 32) : next() << 8;
+        }
         CHECK_EQ(restoreFrame(d, f), true);
         busy += stateOf(d).phase >= 5;
         for (int j = 0; j < 20; j++) {
-            Mc68881 copy;
+            Mc68881 copy(model);
             CHECK_EQ(copy.loadState(stateOf(d)), true);
             const uint32_t expected = next() % 2 ? (uint32_t)kResponse : kOperand + (j & 1) * 2;
             const uint32_t address = next() % 4 ? expected : next() & 0x1e;
@@ -951,15 +1080,16 @@ void testRegisters() {
 }
 
 // Every state that loadState() accepts can go on with any accesses (sanitizers), and stays one that can be loaded
-void testArbitraryStates() {
+void testArbitraryStates(FpuModel model) {
+    const int unit = model == FpuModel::MC68882 ? 8 : 0;
     uint32_t random = 9;
     const auto next = [&random] { return (random = random * 1103515245 + 12345) >> 8; };
     int accepted = 0;
     for (int i = 0; i < 100000 && failures < 10; i++) {
-        Mc68881State s = stateOf(Mc68881());
+        Mc68881State s = stateOf(Mc68881(model));
         s.phase = (uint8_t)(next() % 13);
-        s.longs = (uint8_t)(next() % (s.phase > 10 ? 46 : 4));
-        s.frameLongs = next() % 2 ? 6 : 45;
+        s.longs = (uint8_t)(next() % (s.phase > 10 ? 46 + unit : 4));
+        s.frameLongs = (uint8_t)((next() % 2 ? 6 : 45) + unit);
         for (uint32_t& x : s.frame) x = next() << 8 ^ next();
         if (next() % 2) s.frame[0] = (next() % 11) << 24 | (next() % 4) << 16 | (next() % 9) << 8 | (next() % 2) * 52;
         s.registers = (uint8_t)(next() % 10);
@@ -972,7 +1102,7 @@ void testArbitraryStates() {
         s.fpu.pending = next() % 4 == 0;
         s.fpu.fpsr = next() & 0xfff8;
         s.fpu.used = next() % 2;
-        Mc68881 d;
+        Mc68881 d(model);
         if (!d.loadState(s)) continue;
         accepted++;
         for (int j = 0; j < 40; j++) {
@@ -993,7 +1123,7 @@ void testArbitraryStates() {
             } else {
                 d.read16(address);
             }
-            Mc68881 copy;
+            Mc68881 copy(model);
             CHECK_EQ(copy.loadState(stateOf(d)), true);
         }
     }
@@ -1155,11 +1285,15 @@ int main() {
     testBytes();
     testHalves();
     testRegisters();
-    testArbitraryStates();
     testFrames();
-    testFrameState();
-    testContextSwitch();
-    testArbitraryFrames();
+    testMc68882();
+    static const FpuModel kModels[] = {FpuModel::MC68881, FpuModel::MC68882};
+    for (FpuModel model : kModels) {
+        testFrameState(model);
+        testArbitraryStates(model);
+        testContextSwitch(model);
+        testArbitraryFrames(model);
+    }
     testState();
     CHECK_EQ(mc68881_sequence::checksum(mc68881_sequence::kSteps), mc68881_sequence::kChecksum);
     printf(failures ? "%d failures\n" : "OK\n", failures);

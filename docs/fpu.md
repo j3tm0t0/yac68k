@@ -104,6 +104,17 @@ not in the frames, so a context switch also needs FMOVEM (UM Figure 6-7). A fram
 change, so a busy frame is checked like the state for `loadState()`. A frame that is rejected leaves no instruction in
 progress; one that is damaged but valid continues with another instruction or operand.
 
+`Mc68881(FpuModel::MC68882)` is the MC68882. Two things differ:
+
+- The idle and busy frames ($1F38 and $1FD4) are 32 bytes longer. These bytes follow the first long word after the
+  format word. They belong to a unit that is not modelled, so they are written as zero and ignored.
+- A write to the control register does not clear an exception. The handler has to do it: FSAVE, set bit 27 of the BIU
+  flags, FRESTORE (UM 5.2.2). Without FSAVE, the next instruction reports the same exception again.
+
+The MC68882 is not faster here and does not work on two instructions at once. Its dialogs are those of the MC68881, so
+it asks for S, D and X operands with the CA bit set ($9504 instead of $1504, UM 7-21 and 7-23), and it reports no
+protocol violation if the driver does not write the instruction address (UM 7-7).
+
 ## Transcendental functions
 
 They are more accurate than the chip, not bit-exact. The manual promises an error of at most 4096 units in the last

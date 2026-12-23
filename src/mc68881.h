@@ -13,12 +13,16 @@
 
 namespace m68k {
 
+// The MC68882 has other state frames, and a write to the control register does not clear its exceptions (UM 5.2.2).
+enum class FpuModel : uint8_t { MC68881, MC68882 };
+
 // The state for saveState() and loadState(). The layout in a file is up to the user.
 struct Mc68881State {
     // Changes when fields are added or their meaning changes, from the first release with the FPU on
     static constexpr uint32_t VERSION = 1;
     uint32_t version;                      // saveState() writes VERSION; loadState() rejects other values
     fpu::FpuState fpu;
+    FpuModel model;     // loadState() rejects the other one
     uint8_t phase;      // of the dialog
     uint8_t longs;      // long words of the operand that are transferred
     uint8_t registers;  // FP registers of FMOVEM that are transferred
@@ -35,7 +39,7 @@ struct Mc68881State {
 
 class Mc68881 {
 public:
-    Mc68881() { reset(); }
+    explicit Mc68881(FpuModel model = FpuModel::MC68881) : model_(model) { reset(); }
 
     // The RESET pin
     void reset();
@@ -73,6 +77,7 @@ private:
         kPhases
     };
 
+    FpuModel model_;
     fpu::Fpu fpu_;
     Phase phase_;
     uint8_t longs_, registers_, vector_;
@@ -98,6 +103,8 @@ private:
     uint16_t exception(uint16_t primitive);
     void violation();
     void stop();
+    int unitLongs() const;
+    int framePosition() const;
     uint16_t save();
     void restore(uint16_t format);
     void restoreIdle();

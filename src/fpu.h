@@ -125,6 +125,8 @@ public:
     void setInstructionAddress(uint32_t address) { fpiar_ = address; }
     bool used() const { return used_; } // an instruction was executed since the reset
 
+    // The MC68882: a reported exception stays pending until FSAVE
+    void keepException() { pending_ = true; }
     // FRESTORE of a frame that is not null: the exceptional operand, and whether an exception is pending
     void restore(const uint32_t exceptional[3], bool pending);
 
