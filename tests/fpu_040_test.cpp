@@ -127,6 +127,7 @@ bool compareStep(Fpu040& fpu, State& s, uint16_t word, const uint32_t in[3], uin
     cases++;
     const State before = s;
     uint32_t data[3] = {in[0], in[1], in[2]};
+    for (int i = 0; i < 3 && word >> 13 == 3; i++) data[i] = 0xa5a5a5a5; // to see what a store writes
     const Command c = fpu.decode(word);
     const int vector = fpu.execute(c, address, data);
     const char* wrong = nullptr;
@@ -136,7 +137,8 @@ bool compareStep(Fpu040& fpu, State& s, uint16_t word, const uint32_t in[3], uin
         const model040::Outcome out = model040::store(s, word, address);
         if (vector != out.vector) wrong = "vector";
         else if (fpu.storesData() != out.stores) wrong = "storesData()";
-        else if (out.stores && (data[0] != out.data[0] || data[1] != out.data[1] || data[2] != out.data[2])) {
+        else if (out.stores && (data[0] != out.data[0] || (c.length > 4 && data[1] != out.data[1]) ||
+                                (c.length > 8 && data[2] != out.data[2]))) {
             const bool infinite = c.length == 12 && (data[0] & 0x7fff0000) == 0x7fff0000 && data[0] == out.data[0] &&
                                   !(data[1] << 1) && !data[2] && !(out.data[1] << 1) && !out.data[2];
             if (!infinite) {
