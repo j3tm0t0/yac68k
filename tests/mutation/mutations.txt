@@ -221,8 +221,10 @@
 - stopped_ = false;
 - updateAttention();
 - setFaultPc(pc_);
+- uint16_t old = getSR();
 + updateAttention();
 + setFaultPc(pc_);
++ uint16_t old = getSR();
 
 [Exceptions: T is not cleared]
 - setSupervisor(true);
@@ -936,3 +938,8 @@
 - (writes ? EA_CTRL & ~(EA_PCD | EA_PCX) : EA_CTRL)
 + EA_CTRL
 @ m68020/instruction_test
+
+[68020: an exception does not end STOP]
+- if (vector == 9 && !traced020()) return;
+- stopped_ = false;
++ if (vector == 9 && !traced020()) return;
