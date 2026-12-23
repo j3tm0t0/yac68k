@@ -1096,16 +1096,24 @@ private:
 
 // --- State frames
 
+void fill(uint32_t frame[Fpu040::kLongestFrame]) { // to see what is written
+    for (int i = 0; i < Fpu040::kLongestFrame; i++) frame[i] = 0xa5a5a5a5;
+}
+
 // saveFrame() against the model. Undefined fields of a packed source are not compared
 bool compareFrame(const Fpu040& fpu, const State& s, uint32_t frame[Fpu040::kLongestFrame]) {
-    for (int i = 0; i < Fpu040::kLongestFrame; i++) frame[i] = 0xa5a5a5a5;
+    fill(frame);
     const int length = fpu.saveFrame(frame);
     const model040::Frame want = model040::frameOf(s);
     bool same = length == want.length;
     const int etemp = want.length - 3, fptemp = want.length - 6;
     for (int i = 0; same && i < length; i++) {
-        const bool undefined = s.frame != kFrameNull && s.packed && (i == etemp || i == fptemp || i == fptemp + 1);
-        if (!undefined && frame[i] != want.w[i]) same = false;
+        uint32_t defined = 0xffffffff;
+        if (s.frame != kFrameNull && s.packed) {
+            if (i == etemp || i == fptemp) defined = 0xffff; // the reserved half is 0
+            if (i == fptemp + 1) defined = 0;
+        }
+        if ((frame[i] ^ want.w[i]) & defined) same = false;
     }
     if (same) return true;
     if (++failures > 60) return false;
@@ -1187,7 +1195,7 @@ void testFrames() {
           0x3fff0000, 0x80000000, 0, 0x80000000, 0, 9}},
         {"FMUL, UNFL: BUSY with E3, WBTE15, guard, round and sticky", 1 << 10 | 2 << 7 | 0x23, {0x8001, ~(uint64_t)0},
          {0x0001, 0x8000000000000005ULL}, 0, 51, 25,
-         // ($8000000000000005 * (2^64 - 1)) = $8000000000000004 7FFFFFFFFFFFFFFB; the exponent is 1 + 1 - $3fff + 0
+         // ($8000000000000005 * (2^64 - 1)) = $8000000000000004 7FFFFFFFFFFFFFFB; the exponent is 1 + 1 - $3fff + 1
          {0x41600000, 0, 0, 0, 0, 0, 0xc0040000, 0x80000000, 4, 0, kAddress, 0, 0, 0x01130000, 0, 0x01800000, 0,
           0x00100000, 0x02000000, 0x80010000, 0xffffffff, 0xffffffff, 0x00010000, 0x80000000, 5}},
         {"FMOVE.S to memory, OVFL: UNIMP with E1 and T", 0x6400 | 1 << 7, kX1, {0xc7ff, 0xffffffffffffffffULL}, 0, 53,
@@ -1207,6 +1215,7 @@ void testFrames() {
         writeControl(fpu, t.fpcr, 0, 0);
         run(fpu, t.word);
         uint32_t w[Fpu040::kLongestFrame];
+        fill(w);
         CHECK_EQ(fpu.saveFrame(w), t.length);
         for (int i = 0; i < t.length; i++) {
             if (w[i] != t.w[i]) {
@@ -1280,8 +1289,9 @@ void testFrames() {
         }
         // FSAVE gives the same fields, with 0 in the reserved ones
         uint32_t back[Fpu040::kLongestFrame];
-        const int length = fpu.saveFrame(back);
-        CHECK_EQ(length, model040::lengthOf(w[0] >> 16));
+        fill(back);
+        const int length = model040::lengthOf(w[0] >> 16);
+        CHECK_EQ(fpu.saveFrame(back), length);
         const uint32_t* mask = length == 25 ? model040::kBusyMask : model040::kUnimplementedMask;
         bool same = true;
         for (int k = 0; k < length; k++) same = same && back[k] == (w[k] & mask[k]);
