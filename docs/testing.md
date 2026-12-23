@@ -30,20 +30,19 @@ cd build && ctest
 - `table_thread_test`: eight threads construct the first `Cpu` of the process at the same time; they must all run the
   same program to the same result, and the opcode table must match the decoder for every opcode. Without the one-time
   guard it fails in most runs, and ThreadSanitizer reports data races; with it, ThreadSanitizer reports none.
-- `m68010_test` (with `YAC68K_WITH_68010`): changing the model keeps the state (registers, cycles, interrupt
-  level, fast pages), `loadState()` changes the model and a rejected state does not, VBR / SFC / DFC, reset, the
-  format $0 frame of TRAP, ILLEGAL and an interrupt, RTE with format $0 and the format error for other formats;
-  MOVEC with each control register to and from each register, and with other codes (illegal instruction) or in user
-  mode (privilege violation); RTD; MOVE from CCR and MOVE from SR (privileged) to a register and to memory in each
-  mode, with their cycles and bus cycles from UM Tables 9-1 and 9-18 and without a read of the operand; MOVES in
-  each size, direction, function code (7: the CPU space functions) and general register, with fast pages that
-  must not be used, in each addressing mode with the cycles and bus cycles of UM Table 9-16 and the order of the
-  words of a long word, `MOVES An,(An)+ / -(An)`, and its faults (user mode, odd addresses, CPU space cycles
-  refused at the first or second word); BKPT with each number and each end of its CPU space cycle (answered,
-  refused, the default of `Bus`, `Cpu::busError()`); CLR to an odd address (an address error on the write); the format $8 frame of a bus error on writes, reads,
-  fetches, MOVEP bytes (HB) and TAS (RM), with its buffers, version, internal words and the five-word limit of the
-  stacked PC, and the 126 cycles of the bus and address errors. Only the documented results: the order of the frame accesses
-  is not given by the manuals.
+- `m68010_test` (with `YAC68K_WITH_68010`): changing the model keeps the state (registers, cycles, interrupt level, fast
+  pages), `loadState()` changes the model and a rejected state does not, VBR / SFC / DFC, reset, the format $0 frame of
+  TRAP, ILLEGAL and an interrupt, RTE with format $0 and the format error for other formats; MOVEC with each control
+  register to and from each register, and with other codes (illegal instruction) or in user mode (privilege violation);
+  RTD; MOVE from CCR and MOVE from SR (privileged) to a register and to memory in each mode, with their cycles and bus
+  cycles from UM Tables 9-1 and 9-18 and without a read of the operand; MOVES in each size, direction, function code (7:
+  the CPU space functions) and general register, with fast pages that must not be used, in each addressing mode with the
+  cycles and bus cycles of UM Table 9-16 and the order of the words of a long word, `MOVES An,(An)+ / -(An)`, and its
+  faults (user mode, odd addresses, CPU space cycles refused at the first or second word); BKPT with each number and
+  each end of its CPU space cycle (answered, refused, the default of `Bus`, `Cpu::busError()`); CLR to an odd address
+  (an address error on the write); the format $8 frame of a bus error on writes, reads, fetches, MOVEP bytes (HB) and
+  TAS (RM), with its buffers, version, internal words and the five-word limit of the stacked PC, and the 126 cycles of
+  the bus and address errors. Only the documented results: the order of the frame accesses is not given by the manuals.
 - `m68010_exception_test`, `m68010_fault_test`, `m68010_loop_test`, `m68010_timing_test`,
   `m68010_timing_tables_test` (with `YAC68K_WITH_68010`, in `tests/m68010/`): tests of the 68010 written from the
   manuals alone, apart from the core. Each runs in named groups (`--all`, a list of groups, `--no-clocks`); without
