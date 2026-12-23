@@ -1,0 +1,760 @@
+// The extension block of the MC68020 (M10.2b): bus classes (port width and wait states per 64 KB page), fast pages
+// above 16 MB, and the detail blocks that they take.
+//
+// Sources: the interface on yac68k issue #34 ("M10.2b: extension block, bus classes, fast pages above 16 MB") and the
+// public comments of include/yac68k/m68k.h and README ("CPU model"). Not taken from the core. Wait states are whole
+// clocks (UM 5-24). The splitting of operands into bus cycles is that of M10.2a (UM Table 5-6, tests/m68020/
+// bus_test.cpp on its own branch).
+//
+// The tests see the block only from outside: what the Bus gets, the cycles, and the results of the functions. That a
+// detail block was or was not taken is seen from whether the next one is still free.
+#include <stdio.h>
+#include <string.h>
+
+#include "yac68k/m68k.h"
+
+namespace {
+
+int failures = 0;
+
+#define CHECK(cond, ...)                                                                                              \
+    do {                                                                                                              \
+        if (!(cond)) {                                                                                                \
+            printf("FAIL %s:%d: ", __FILE__, __LINE__);                                                               \
+            printf(__VA_ARGS__);                                                                                      \
+            printf("\n");                                                                                             \
+            failures++;                                                                                               \
+        }                                                                                                             \
+    } while (0)
+
+// ---- The Bus ----
+// Memory of 256 KB, mirrored over the whole space. Bus::portWidth() answers by address bits 19-16: 32 bits, except
+// $2xxxx: 16 and $3xxxx: 8 (as in bus_test.cpp).
+const uint32_t CODE = 0x1000, CODE_END = 0x1100, HANDLER = 0x2000;
+
+uint8_t pattern(uint32_t a) { return (uint8_t)(a * 7 + 0x35 + (a >> 8)); }
+
+struct Call {
+    char kind; // P portWidth, r read, w write, T tasRead, U tasWrite, I interruptAck
+    int size;
+    uint32_t addr;
+    int fc;
+};
+
+class TestBus : public m68k::Bus {
+public:
+    uint8_t mem[0x40000];
+    Call log[512];
+    int n = 0;
+    m68k::Cpu* cpu = nullptr;
+    int addInRead = 0; // cycles that each read16 adds with addCycles()
+
+    TestBus() { clear(); }
+    void clear() {
+        for (uint32_t a = 0; a < sizeof mem; a++) mem[a] = pattern(a);
+        n = 0;
+        addInRead = 0;
+    }
+    uint8_t& at(uint32_t a) { return mem[a % sizeof mem]; }
+    void put16(uint32_t a, uint16_t v) {
+        at(a) = (uint8_t)(v >> 8);
+        at(a + 1) = (uint8_t)v;
+    }
+    uint32_t get(uint32_t a, int size) {
+        uint32_t v = 0;
+        for (int i = 0; i < size; i++) v = v << 8 | at(a + (uint32_t)i);
+        return v;
+    }
+    void add(char kind, int size, uint32_t addr, int fc) {
+        if (n < 512) log[n++] = Call{kind, size, addr, fc};
+    }
+    uint8_t read8(uint32_t a, int fc) override {
+        add('r', 1, a, fc);
+        return at(a);
+    }
+    uint16_t read16(uint32_t a, int fc) override {
+        add('r', 2, a, fc);
+        if (addInRead && cpu) cpu->addCycles(addInRead);
+        return (uint16_t)get(a, 2);
+    }
+    uint32_t read32(uint32_t a, int fc) override {
+        add('r', 4, a, fc);
+        return get(a, 4);
+    }
+    void write8(uint32_t a, uint8_t v, int fc) override {
+        add('w', 1, a, fc);
+        at(a) = v;
+    }
+    void write16(uint32_t a, uint16_t v, int fc) override {
+        add('w', 2, a, fc);
+        put16(a, v);
+    }
+    void write32(uint32_t a, uint32_t v, int fc) override {
+        add('w', 4, a, fc);
+        put16(a, (uint16_t)(v >> 16));
+        put16(a + 2, (uint16_t)v);
+    }
+    uint8_t tasRead(uint32_t a, int fc) override {
+        add('T', 1, a, fc);
+        return at(a);
+    }
+    void tasWrite(uint32_t a, uint8_t v, int fc) override {
+        add('U', 1, a, fc);
+        at(a) = v;
+    }
+    int interruptAck(int level) override {
+        add('I', 0, (uint32_t)level, 7);
+        return -1;
+    }
+    int portWidth(uint32_t a, int fc) override {
+        add('P', 0, a, fc);
+        const int region = (int)((a >> 16) & 15);
+        return region == 2 ? 16 : region == 3 ? 8 : 32;
+    }
+};
+
+// ---- Extension blocks ----
+
+// Memory for an extension block with up to 8 detail blocks, aligned for a pointer
+struct ExtMemory {
+    alignas(void*) unsigned char bytes[m68k::Cpu::extensionSize(8) + 16];
+};
+
+// ---- Running one instruction ----
+
+const uint16_t MOVE_L_READ = 0x2210;  // MOVE.L (A0),D1
+const uint16_t MOVE_L_WRITE = 0x2081; // MOVE.L D1,(A0)
+const uint16_t MOVE_W_READ = 0x3210;  // MOVE.W (A0),D1
+const uint16_t MOVE_B_READ = 0x1210;  // MOVE.B (A0),D1
+const uint16_t TAS_A0 = 0x4ad0;       // TAS (A0)
+const uint32_t D1 = 0x8899aabb;
+
+void setup(TestBus& bus, uint16_t op) {
+    bus.clear();
+    for (uint32_t i = 0; i < 0x400; i++) bus.at(i) = 0;
+    bus.at(2) = 0x80; // SSP $8000
+    bus.at(6) = 0x10; // PC $1000
+    for (int v = 24; v < 32; v++) bus.put16((uint32_t)v * 4 + 2, (uint16_t)HANDLER); // spurious and autovectors
+    for (uint32_t a = CODE; a < CODE_END; a += 2) bus.put16(a, 0x4e71);             // NOP
+    bus.put16(CODE, op);
+    for (uint32_t a = HANDLER; a < HANDLER + 0x40; a += 2) bus.put16(a, 0x4e71);
+}
+
+struct Result {
+    int cycles;
+    uint32_t d1;
+    Call calls[512]; // outside the code: the data accesses
+    int n;
+};
+
+// Reset, set A0, D1 and SR, run one instruction
+void runOne(m68k::Cpu& cpu, TestBus& bus, uint32_t a0, uint16_t sr, Result& res) {
+    cpu.reset();
+    m68k::Registers r;
+    cpu.getRegisters(r);
+    r.a[0] = a0;
+    r.d[1] = D1;
+    r.sr = sr;
+    r.usp = 0x7000;
+    cpu.setRegisters(r);
+    bus.n = 0;
+    res.cycles = cpu.step();
+    cpu.getRegisters(r);
+    res.d1 = r.d[1];
+    res.n = 0;
+    for (int i = 0; i < bus.n; i++)
+        if (bus.log[i].addr < CODE || bus.log[i].addr >= CODE_END) res.calls[res.n++] = bus.log[i];
+}
+
+// The calls as text: P<addr> portWidth, r<size>@<addr>, w<size>@<addr>, T / U tas, I interrupt acknowledge
+void callsText(const Result& res, char* out, size_t size) {
+    size_t k = 0;
+    out[0] = 0;
+    for (int i = 0; i < res.n && k + 24 < size; i++) {
+        const Call& c = res.calls[i];
+        if (c.kind == 'P')
+            k += (size_t)snprintf(out + k, size - k, "%sP%lx", k ? " " : "", (unsigned long)c.addr);
+        else
+            k += (size_t)snprintf(out + k, size - k, "%s%c%d@%lx", k ? " " : "", c.kind, c.size, (unsigned long)c.addr);
+    }
+}
+
+void expectCalls(const char* name, const Result& res, const char* want) {
+    char got[2048];
+    callsText(res, got, sizeof got);
+    if (strcmp(got, want) == 0) return;
+    printf("FAIL %s: bus calls\n  want: %s\n  got:  %s\n", name, want, got);
+    failures++;
+}
+
+bool make020(m68k::Cpu& cpu) {
+    if (cpu.setModel(m68k::Model::M68020)) return true;
+    printf("FAIL: no MC68020 in this build\n");
+    failures++;
+    return false;
+}
+
+m68k::BusClass busClass(int width, int r8 = 0, int r16 = 0, int r32 = 0, int w8 = 0, int w16 = 0, int w32 = 0) {
+    m68k::BusClass c;
+    c.portWidth = (uint8_t)width;
+    c.waits.read8 = (uint8_t)r8;
+    c.waits.read16 = (uint8_t)r16;
+    c.waits.read32 = (uint8_t)r32;
+    c.waits.write8 = (uint8_t)w8;
+    c.waits.write16 = (uint8_t)w16;
+    c.waits.write32 = (uint8_t)w32;
+    return c;
+}
+
+// Whether an access at addr asks Bus::portWidth() (its page is in a class with width 0, and not a fast page)
+bool asksPortWidth(m68k::Cpu& cpu, TestBus& bus, uint32_t addr) {
+    static Result res;
+    setup(bus, MOVE_B_READ);
+    runOne(cpu, bus, addr, 0x2700, res);
+    for (int i = 0; i < res.n; i++)
+        if (res.calls[i].kind == 'P' && res.calls[i].addr == addr) return true;
+    return false;
+}
+
+// Whether an access at addr goes to the Bus at all (not a fast page)
+bool onBus(m68k::Cpu& cpu, TestBus& bus, uint32_t addr, uint16_t sr = 0x2700) {
+    static Result res;
+    setup(bus, MOVE_B_READ);
+    runOne(cpu, bus, addr, sr, res);
+    for (int i = 0; i < res.n; i++)
+        if (res.calls[i].kind == 'r' && res.calls[i].addr == addr) return true;
+    return false;
+}
+
+// ---- extensionSize(), setExtension() ----
+
+void testSizes() {
+    const size_t s0 = m68k::Cpu::extensionSize(0), s1 = m68k::Cpu::extensionSize(1);
+    CHECK(s0 > 0 && m68k::Cpu::extensionSize() == s0, "extensionSize(0) %zu", s0);
+    // 512 class bytes (a class per page of the first 16 MB, a class per 16 MB area) and 16 classes at least
+    CHECK(s0 >= 512 + 16 * sizeof(m68k::BusClass), "extensionSize(0) %zu is too small", s0);
+    // A detail block: a class byte and four fast page pointers per page of its area
+    CHECK(s1 - s0 >= 256 + 4 * 256 * sizeof(void*), "a detail block takes %zu bytes", s1 - s0);
+    CHECK(m68k::Cpu::extensionSize(127) == s0 + 127 * (s1 - s0), "extensionSize(127) %zu",
+          m68k::Cpu::extensionSize(127));
+    CHECK(m68k::Cpu::extensionSize(-1) == 0 && m68k::Cpu::extensionSize(128) == 0, "extensionSize() outside 0..127");
+    static_assert(m68k::Cpu::extensionSize(1) > 0, "extensionSize() is constexpr");
+}
+
+void testSetExtension() {
+    static TestBus bus;
+    static ExtMemory mem;
+    m68k::Cpu cpu(&bus);
+    if (!make020(cpu)) return;
+    const size_t s0 = m68k::Cpu::extensionSize(0);
+
+    // No block: the other functions return false; setFastPage32() below page 256 works as setFastPage()
+    CHECK(!cpu.setBusClass(1, busClass(16)), "setBusClass() without a block");
+    CHECK(!cpu.setPageClass(1, 1, 0), "setPageClass() without a block");
+    CHECK(!cpu.setFastPage32(true, 0x100, mem.bytes, mem.bytes), "setFastPage32() above 16 MB without a block");
+    CHECK(onBus(cpu, bus, 0x01000000), "a failed setFastPage32() mapped the page");
+    CHECK(cpu.setFastPage32(true, 1, bus.mem + 0x10000, bus.mem + 0x10000), "setFastPage32(page 1) without a block");
+    CHECK(!onBus(cpu, bus, 0x10100), "setFastPage32(page 1) did not map the page");
+    cpu.clearFastPages();
+
+    // Bad memory
+    CHECK(!cpu.setExtension(mem.bytes + 1, s0), "setExtension() at an odd address");
+    CHECK(!cpu.setExtension(mem.bytes, s0 - 1), "setExtension() below extensionSize(0)");
+    CHECK(!cpu.setBusClass(1, busClass(16)), "a refused setExtension() set a block");
+
+    // A good block, then a refused one: the first stays
+    CHECK(cpu.setExtension(mem.bytes, s0), "setExtension(extensionSize(0))");
+    CHECK(cpu.setBusClass(1, busClass(16)) && cpu.setPageClass(1, 1, 1), "setBusClass() / setPageClass()");
+    CHECK(!asksPortWidth(cpu, bus, 0x10100), "page 1 in a class of 16 bits asks portWidth()");
+    static ExtMemory other;
+    CHECK(!cpu.setExtension(other.bytes + 2, s0), "setExtension() at a misaligned address");
+    CHECK(!asksPortWidth(cpu, bus, 0x10100), "a refused setExtension() changed the block in use");
+
+    // setExtension() again resets everything: classes, pages, fast pages above 16 MB, detail blocks
+    CHECK(cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(1)), "setExtension(extensionSize(1))");
+    CHECK(asksPortWidth(cpu, bus, 0x10100), "setExtension() kept the page class");
+    CHECK(cpu.setPageClass(1, 1, 1), "setPageClass() after setExtension()");
+    CHECK(asksPortWidth(cpu, bus, 0x10100), "setExtension() kept class 1 (it must be the default again)");
+    CHECK(cpu.setFastPage32(true, 0x100, bus.mem, bus.mem), "setFastPage32() above 16 MB with a detail block");
+    CHECK(!onBus(cpu, bus, 0x01000000), "the fast page at $01000000 is not used");
+    CHECK(!cpu.setFastPage32(true, 0x200, bus.mem, bus.mem), "a second detail block from extensionSize(1)");
+    CHECK(cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(1)), "setExtension() again");
+    CHECK(onBus(cpu, bus, 0x01000000), "setExtension() kept a fast page above 16 MB");
+    CHECK(cpu.setFastPage32(true, 0x200, bus.mem, bus.mem), "setExtension() did not give the detail block back");
+
+    // Removing the block
+    CHECK(cpu.setExtension(nullptr, 0), "setExtension(nullptr, 0)");
+    CHECK(onBus(cpu, bus, 0x02000000), "a fast page above 16 MB stayed after the block was removed");
+    CHECK(!cpu.setBusClass(1, busClass(16)), "setBusClass() after the block was removed");
+}
+
+// ---- setBusClass(), setPageClass() ----
+
+void testBusClassArguments() {
+    static TestBus bus;
+    static ExtMemory mem;
+    m68k::Cpu cpu(&bus);
+    if (!make020(cpu) || !cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(0))) return;
+    CHECK(cpu.setBusClass(1, busClass(8)), "setBusClass(1, 8 bits)");
+    CHECK(cpu.setPageClass(1, 1, 1), "setPageClass(1, 1, 1)");
+    const int badWidths[] = {1, 4, 7, 9, 15, 24, 31, 33, 64, 255};
+    for (int w : badWidths) CHECK(!cpu.setBusClass(1, busClass(w)), "setBusClass() with port width %d", w);
+    CHECK(!cpu.setBusClass(-1, busClass(16)) && !cpu.setBusClass(16, busClass(16)), "setBusClass() n outside 0..15");
+    CHECK(!cpu.setPageClass(1, 1, -1) && !cpu.setPageClass(1, 1, 16), "setPageClass() n outside 0..15");
+    CHECK(!cpu.setPageClass(0xffff, 2, 0) && !cpu.setPageClass(0x10000, 1, 0), "setPageClass() above page 65535");
+    CHECK(!cpu.setPageClass(0xfff0, 0xffffffffu, 0), "setPageClass() with a count that wraps");
+    CHECK(!cpu.setFastPage32(true, 0x10000, bus.mem, bus.mem), "setFastPage32(page 65536)");
+    // After all these, page 1 is still in class 1 with 8 bits: a long is four byte cycles without portWidth()
+    static Result res;
+    setup(bus, MOVE_L_READ);
+    runOne(cpu, bus, 0x10100, 0x2700, res);
+    expectCalls("class 1 after refused calls", res, "r1@10100 r1@10101 r1@10102 r1@10103");
+    CHECK(cpu.setPageClass(0, 65536, 0) && cpu.setPageClass(0xffff, 1, 0), "setPageClass() of the whole space");
+}
+
+// A class with a port width: every cycle uses it, Bus::portWidth() is not asked, also for a fast page. A fast page in
+// a class of width 0 is a 32-bit port. The calls and the cycles are those of a Bus that answers that width.
+void testClassPortWidth() {
+    static TestBus bus;
+    static ExtMemory mem;
+    static Result res, ref;
+    const int widths[] = {8, 16, 32};
+    for (int w : widths) {
+        m68k::Cpu cpu(&bus);
+        if (!make020(cpu)) return;
+        // The reference: the same long at 4n+1, on the Bus's own port of that width (region 1: 32, 2: 16, 3: 8)
+        const uint32_t refAddr = (w == 32 ? 0x10100u : w == 16 ? 0x20100u : 0x30100u) + 1;
+        setup(bus, MOVE_L_READ);
+        runOne(cpu, bus, refAddr, 0x2700, ref);
+
+        CHECK(cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(0)) && cpu.setBusClass(5, busClass(w)) &&
+                  cpu.setPageClass(4, 1, 5), "class 5 of %d bits on page 4", w);
+        setup(bus, MOVE_L_READ);
+        runOne(cpu, bus, 0x40101, 0x2700, res);
+        char name[64];
+        snprintf(name, sizeof name, "long at 4n+1 in a class of %d bits", w);
+        // The reference's calls without portWidth(), moved to $40101
+        char want[256];
+        size_t k = 0;
+        want[0] = 0;
+        for (int i = 0; i < ref.n; i++) {
+            if (ref.calls[i].kind == 'P') continue;
+            k += (size_t)snprintf(want + k, sizeof want - k, "%sr%d@%lx", k ? " " : "", ref.calls[i].size,
+                                  (unsigned long)(ref.calls[i].addr - refAddr + 0x40101));
+        }
+        expectCalls(name, res, want);
+        CHECK(res.cycles == ref.cycles, "%s: %d cycles, %d on a %d-bit port of the Bus", name, res.cycles, ref.cycles,
+              w);
+        CHECK(res.d1 == bus.get(0x40101, 4), "%s: d1 %lx", name, (unsigned long)res.d1);
+
+        // A fast page in that class: no call, the same cycles
+        cpu.setFastPage(true, 4, bus.mem + 0x00000, bus.mem + 0x00000);
+        setup(bus, MOVE_L_READ);
+        runOne(cpu, bus, 0x40101, 0x2700, res);
+        snprintf(name, sizeof name, "fast page in a class of %d bits", w);
+        expectCalls(name, res, "");
+        CHECK(res.cycles == ref.cycles, "%s: %d cycles, %d on a %d-bit port", name, res.cycles, ref.cycles, w);
+        CHECK(res.d1 == bus.get(0x101, 4), "%s: d1 %lx", name, (unsigned long)res.d1);
+        cpu.clearFastPages();
+    }
+
+    // Class 0 (the default) changes nothing: Bus::portWidth() is asked, a fast page is 32 bits
+    m68k::Cpu cpu(&bus);
+    if (!make020(cpu)) return;
+    setup(bus, MOVE_L_READ);
+    runOne(cpu, bus, 0x20101, 0x2700, ref);
+    CHECK(cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(0)), "setExtension()");
+    setup(bus, MOVE_L_READ);
+    runOne(cpu, bus, 0x20101, 0x2700, res);
+    expectCalls("class 0 asks portWidth()", res, "P20101 r1@20101 P20102 r2@20102 P20104 r1@20104");
+    CHECK(res.cycles == ref.cycles, "class 0: %d cycles, %d without a block", res.cycles, ref.cycles);
+    cpu.setFastPage(true, 2, bus.mem, bus.mem);
+    setup(bus, MOVE_L_READ);
+    runOne(cpu, bus, 0x20101, 0x2700, res);
+    m68k::Cpu plain(&bus);
+    if (!make020(plain)) return;
+    plain.setFastPage(true, 2, bus.mem, bus.mem);
+    setup(bus, MOVE_L_READ);
+    runOne(plain, bus, 0x20101, 0x2700, ref);
+    expectCalls("fast page in class 0", res, "");
+    CHECK(res.cycles == ref.cycles, "fast page in class 0: %d cycles, %d without a block", res.cycles, ref.cycles);
+}
+
+// ---- Wait states ----
+
+// Distinct waits per cycle size, so that every sum tells which were added
+const int R8 = 1, R16 = 2, R32 = 4, W8 = 8, W16 = 16, W32 = 32;
+
+struct WaitCase {
+    const char* name;
+    uint16_t op;
+    uint32_t addr; // on page 4, whose class has `width`
+    int width;
+    int waits; // the sum of the waits of its bus cycles
+};
+
+void testWaitStates() {
+    static TestBus bus;
+    static ExtMemory mem;
+    static Result res, ref;
+    const WaitCase cases[] = {
+        // long at 4n+1: 32 bits: a 3-byte cycle (read8 + read16, one cycle) and a 1-byte cycle
+        {"long read at 4n+1, 32-bit class", MOVE_L_READ, 0x40101, 32, R32 + R8},
+        {"long write at 4n+1, 32-bit class", MOVE_L_WRITE, 0x40101, 32, W32 + W8},
+        // 16 bits: 1, 2, 1 bytes
+        {"long read at 4n+1, 16-bit class", MOVE_L_READ, 0x40101, 16, R8 + R16 + R8},
+        {"long write at 4n+1, 16-bit class", MOVE_L_WRITE, 0x40101, 16, W8 + W16 + W8},
+        // 8 bits: four 1-byte cycles
+        {"long read at 4n+1, 8-bit class", MOVE_L_READ, 0x40101, 8, 4 * R8},
+        // aligned: one 4-byte cycle; 16 bits: two 2-byte cycles
+        {"aligned long read, 32-bit class", MOVE_L_READ, 0x40100, 32, R32},
+        {"aligned long write, 16-bit class", MOVE_L_WRITE, 0x40100, 16, 2 * W16},
+        // long at 4n+3, 32 bits: 1 byte, then 3 bytes (read16 + read8)
+        {"long read at 4n+3, 32-bit class", MOVE_L_READ, 0x40103, 32, R8 + R32},
+        // word at 4n+1, 32 bits: one 2-byte cycle of two read8 calls
+        {"word read at 4n+1, 32-bit class", MOVE_W_READ, 0x40101, 32, R16},
+        {"byte read, 32-bit class", MOVE_B_READ, 0x40102, 32, R8},
+        // TAS: a 1-byte read and a 1-byte write
+        {"TAS, 32-bit class", TAS_A0, 0x40102, 32, R8 + W8},
+    };
+    for (const WaitCase& c : cases) {
+        for (int fast = 0; fast < 2; fast++) {
+            if (fast && c.op == TAS_A0) continue; // TAS never uses the fast pages: below
+            m68k::Cpu cpu(&bus);
+            if (!make020(cpu) || !cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(0))) return;
+            if (fast) cpu.setFastPage(true, 4, bus.mem, bus.mem);
+            CHECK(cpu.setBusClass(3, busClass(c.width)) && cpu.setPageClass(4, 1, 3), "class without waits");
+            setup(bus, c.op);
+            runOne(cpu, bus, c.addr, 0x2700, ref);
+            CHECK(cpu.setBusClass(3, busClass(c.width, R8, R16, R32, W8, W16, W32)), "class with waits");
+            setup(bus, c.op);
+            runOne(cpu, bus, c.addr, 0x2700, res);
+            CHECK(res.cycles - ref.cycles == c.waits, "%s%s: %d wait cycles, want %d", c.name,
+                  fast ? ", fast page" : "", res.cycles - ref.cycles, c.waits);
+        }
+    }
+
+    // TAS on a fast page: TAS still calls the Bus, and the waits of its page's class apply
+    {
+        m68k::Cpu cpu(&bus);
+        if (!make020(cpu) || !cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(0))) return;
+        cpu.setFastPage(true, 4, bus.mem, bus.mem);
+        CHECK(cpu.setBusClass(3, busClass(32)) && cpu.setPageClass(4, 1, 3), "class without waits");
+        setup(bus, TAS_A0);
+        runOne(cpu, bus, 0x40102, 0x2700, ref);
+        expectCalls("TAS on a fast page", ref, "T1@40102 U1@40102");
+        CHECK(cpu.setBusClass(3, busClass(32, R8, R16, R32, W8, W16, W32)), "class with waits");
+        setup(bus, TAS_A0);
+        runOne(cpu, bus, 0x40102, 0x2700, res);
+        CHECK(res.cycles - ref.cycles == R8 + W8, "TAS on a fast page: %d wait cycles, want %d",
+              res.cycles - ref.cycles, R8 + W8);
+    }
+
+    // A long across two pages of different classes: each cycle takes the waits of its own page
+    {
+        m68k::Cpu cpu(&bus);
+        if (!make020(cpu) || !cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(0))) return;
+        CHECK(cpu.setBusClass(3, busClass(32)) && cpu.setBusClass(4, busClass(16)) && cpu.setPageClass(4, 1, 3) &&
+                  cpu.setPageClass(5, 1, 4), "two classes");
+        setup(bus, MOVE_L_READ);
+        runOne(cpu, bus, 0x4fffd, 0x2700, ref);
+        expectCalls("long across a 32- and a 16-bit class", ref, "r1@4fffd r2@4fffe r1@50000");
+        CHECK(cpu.setBusClass(3, busClass(32, 0, 0, R32)) && cpu.setBusClass(4, busClass(16, R8 * 3)), "waits");
+        setup(bus, MOVE_L_READ);
+        runOne(cpu, bus, 0x4fffd, 0x2700, res);
+        CHECK(res.cycles - ref.cycles == R32 + 3 * R8, "long across two classes: %d wait cycles, want %d",
+              res.cycles - ref.cycles, R32 + 3 * R8);
+    }
+
+    // addCycles() in a callback adds on top of the waits
+    {
+        m68k::Cpu cpu(&bus);
+        if (!make020(cpu) || !cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(0))) return;
+        CHECK(cpu.setBusClass(3, busClass(16, 0, R16)) && cpu.setPageClass(4, 1, 3), "class");
+        bus.cpu = &cpu;
+        setup(bus, MOVE_L_READ);
+        runOne(cpu, bus, 0x40100, 0x2700, ref);
+        const int withWaits = ref.cycles;
+        setup(bus, MOVE_L_READ);
+        bus.addInRead = 5; // per read16; code fetches are read16 too, so compare with the same Bus
+        runOne(cpu, bus, 0x40100, 0x2700, res);
+        // The code page (page 0, class 0) has no waits. Each read16 adds 5: the data's two and the fetches.
+        int reads = 0;
+        for (int i = 0; i < bus.n; i++) reads += bus.log[i].kind == 'r' && bus.log[i].size == 2;
+        CHECK(res.cycles - withWaits == 5 * reads, "addCycles() with waits: %d more cycles, want %d",
+              res.cycles - withWaits, 5 * reads);
+        bus.addInRead = 0;
+        bus.cpu = nullptr;
+    }
+}
+
+// No waits for interrupt acknowledge: the whole CPU space ($FFxxxxxx area included) has waits, the interrupt takes no
+// more cycles. The vector and the stack are in page 0, class 0.
+void testNoWaitsForInterruptAck() {
+    static TestBus bus;
+    static ExtMemory mem;
+    int cycles[2] = {0, 0};
+    for (int waits = 0; waits < 2; waits++) {
+        m68k::Cpu cpu(&bus);
+        if (!make020(cpu) || !cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(0))) return;
+        const int w = waits ? 9 : 0;
+        CHECK(cpu.setBusClass(6, busClass(0, w, w, w, w, w, w)), "class 6");
+        // Every page outside page 0 (vectors, code, stack) and the handler
+        CHECK(cpu.setPageClass(1, 65535, 6), "setPageClass(1, 65535)");
+        setup(bus, 0x4e71);
+        cpu.reset();
+        m68k::Registers r;
+        cpu.getRegisters(r);
+        r.sr = 0x2000;
+        cpu.setRegisters(r);
+        cpu.setIPL(3);
+        bus.n = 0;
+        cycles[waits] = cpu.step(); // the interrupt (with or without the NOP before it)
+        cpu.getRegisters(r);
+        bool acked = false;
+        for (int i = 0; i < bus.n; i++) acked = acked || bus.log[i].kind == 'I';
+        if (!acked) {
+            cycles[waits] += cpu.step();
+            for (int i = 0; i < bus.n; i++) acked = acked || bus.log[i].kind == 'I';
+        }
+        CHECK(acked, "the interrupt was not taken");
+        cpu.setIPL(0);
+    }
+    CHECK(cycles[0] == cycles[1], "interrupt acknowledge with waits on all other pages: %d cycles, %d without",
+          cycles[1], cycles[0]);
+}
+
+// ---- Fast pages above 16 MB, detail blocks ----
+
+void testFastPagesAbove16MB() {
+    static TestBus bus;
+    static ExtMemory mem;
+    static Result res;
+    static uint8_t host[0x10000];
+    for (uint32_t i = 0; i < sizeof host; i++) host[i] = (uint8_t)(i ^ 0x5a);
+    m68k::Cpu cpu(&bus);
+    if (!make020(cpu) || !cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(1))) return;
+
+    // Supervisor only: a user access goes to the Bus
+    CHECK(cpu.setFastPage32(true, 0x1234, host, host), "setFastPage32(supervisor, $1234)");
+    setup(bus, MOVE_L_READ);
+    runOne(cpu, bus, 0x12340101, 0x2700, res);
+    expectCalls("fast page at $12340101", res, "");
+    CHECK(res.d1 == (uint32_t)(host[0x101] << 24 | host[0x102] << 16 | host[0x103] << 8 | host[0x104]),
+          "fast page at $12340101: d1 %lx", (unsigned long)res.d1);
+    CHECK(onBus(cpu, bus, 0x12340100, 0x0000), "a supervisor fast page used for a user access");
+    // The user table, in the same area: no further detail block
+    CHECK(cpu.setFastPage32(false, 0x1235, host, host), "setFastPage32(user, $1235)");
+    CHECK(!onBus(cpu, bus, 0x12350100, 0x0000), "the user fast page at $12350000 is not used");
+    // A write
+    setup(bus, MOVE_L_WRITE);
+    runOne(cpu, bus, 0x12340102, 0x2700, res);
+    expectCalls("write to a fast page at $12340102", res, "");
+    CHECK(host[0x102] == 0x88 && host[0x105] == 0xbb, "the write did not reach the fast page");
+    // A long across the end of the fast page into a page of the Bus: one cycle each side, the second on the Bus
+    setup(bus, MOVE_L_READ);
+    runOne(cpu, bus, 0x1234fffe, 0x2700, res);
+    expectCalls("long from a fast page above 16 MB into the Bus", res, "P12350000 r2@12350000");
+
+    // The single detail block is in use: another area fails and changes nothing
+    CHECK(!cpu.setFastPage32(true, 0x2000, host, host), "a second detail block from extensionSize(1)");
+    CHECK(onBus(cpu, bus, 0x20000100), "a refused setFastPage32() mapped the page");
+    // Unmapping in an area without a detail block takes none and is true
+    CHECK(cpu.setFastPage32(true, 0x3000, nullptr, nullptr), "unmapping in an area without a detail block");
+    // clearFastPages() clears the pages above 16 MB too
+    cpu.clearFastPages();
+    CHECK(onBus(cpu, bus, 0x12340100), "clearFastPages() kept a fast page above 16 MB");
+    // The 68EC020 has 24 address bits: $12340100 is $340100, not the fast page
+    CHECK(cpu.setFastPage32(true, 0x1234, host, host) && cpu.setModel(m68k::Model::M68EC020), "68EC020");
+    setup(bus, MOVE_L_READ);
+    runOne(cpu, bus, 0x12340100, 0x2700, res);
+    expectCalls("68EC020 at $12340100", res, "P340100 r4@340100");
+}
+
+void testUnmapTakesNoBlock() {
+    static TestBus bus;
+    static ExtMemory mem;
+    static uint8_t host[0x10000];
+    m68k::Cpu cpu(&bus);
+    if (!make020(cpu) || !cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(1))) return;
+    CHECK(cpu.setFastPage32(true, 0x0500, nullptr, nullptr) && cpu.setFastPage32(false, 0x0600, nullptr, nullptr),
+          "unmapping above 16 MB");
+    // The only detail block is still free
+    CHECK(cpu.setFastPage32(true, 0x0700, host, host), "unmapping took the detail block");
+    CHECK(!cpu.setFastPage32(true, 0x0800, host, host), "a second detail block");
+}
+
+// setPageClass(): a detail block only for an area above 16 MB that is given another class in part
+void testPageClassBlocks() {
+    static TestBus bus;
+    static ExtMemory mem;
+    // The first 16 MB never take a block, and whole areas above take none
+    {
+        m68k::Cpu cpu(&bus);
+        if (!make020(cpu) || !cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(0))) return;
+        CHECK(cpu.setBusClass(2, busClass(16)), "class 2");
+        CHECK(cpu.setPageClass(0x0001, 0x00ff, 2), "pages 1-255 with extensionSize(0)");
+        CHECK(cpu.setPageClass(0x0100, 0x0100, 2), "a whole area above 16 MB with extensionSize(0)");
+        CHECK(cpu.setPageClass(0x0300, 0x0300, 2), "three whole areas with extensionSize(0)");
+        CHECK(!asksPortWidth(cpu, bus, 0x01000100) && !asksPortWidth(cpu, bus, 0x05ff0100),
+              "whole areas in class 2 ask portWidth()");
+        CHECK(asksPortWidth(cpu, bus, 0x02000100), "area 2 is not in class 2");
+        // A part of an area needs a block: false, and nothing changes
+        CHECK(!cpu.setPageClass(0x0210, 0x10, 2), "part of an area with extensionSize(0)");
+        CHECK(asksPortWidth(cpu, bus, 0x02100100), "a refused setPageClass() changed a page");
+        // Over the 16 MB border, ending in a part of area 2: false, and the low pages keep their class
+        CHECK(cpu.setPageClass(0x00f0, 0x10, 0), "pages $F0-$FF back to class 0");
+        CHECK(!cpu.setPageClass(0x00f0, 0x0120, 2), "over the 16 MB border into a part of an area");
+        CHECK(asksPortWidth(cpu, bus, 0x00f00100), "a refused setPageClass() changed a page below 16 MB");
+        CHECK(asksPortWidth(cpu, bus, 0x02000100), "a refused setPageClass() changed area 2");
+        // Over the border, whole areas only: true without a block
+        CHECK(cpu.setPageClass(0x00f0, 0x0210, 2), "pages $F0 to $2FF (whole areas 1 and 2)");
+        CHECK(!asksPortWidth(cpu, bus, 0x00f00100) && !asksPortWidth(cpu, bus, 0x02ff0100), "$F0-$2FF not in class 2");
+        CHECK(!asksPortWidth(cpu, bus, 0x00ef0100), "page $EF lost class 2");
+    }
+    // Over several areas, partly: area 1 in part, area 2 whole, area 3 in part: two blocks
+    {
+        m68k::Cpu cpu(&bus);
+        if (!make020(cpu) || !cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(3))) return;
+        CHECK(cpu.setBusClass(2, busClass(16)), "class 2");
+        CHECK(cpu.setPageClass(0x0180, 0x0200, 2), "pages $180-$37F");
+        CHECK(!asksPortWidth(cpu, bus, 0x01800100) && !asksPortWidth(cpu, bus, 0x02800100) &&
+                  !asksPortWidth(cpu, bus, 0x037f0100), "$180-$37F not in class 2");
+        CHECK(asksPortWidth(cpu, bus, 0x017f0100) && asksPortWidth(cpu, bus, 0x03800100), "outside $180-$37F changed");
+        // Area 2 (whole) took no block: one is left
+        CHECK(cpu.setPageClass(0x0410, 1, 2), "the third detail block");
+        CHECK(!cpu.setPageClass(0x0510, 1, 2), "a fourth detail block");
+        // Areas that have a block take no further one
+        CHECK(cpu.setPageClass(0x0100, 0x10, 2) && cpu.setPageClass(0x0300, 0x10, 2), "areas with a block");
+        // setFastPage32() in an area with a block (from setPageClass()) takes none
+        CHECK(cpu.setFastPage32(true, 0x0105, bus.mem, bus.mem), "setFastPage32() in an area with a block");
+        CHECK(!cpu.setFastPage32(true, 0x0605, bus.mem, bus.mem), "setFastPage32() with no block left");
+        // Part of an area given the class it already has is no other class: no block needed
+        CHECK(cpu.setPageClass(0x0710, 0x10, 0), "part of area 7 to class 0, which it has");
+        // A failed call over several areas changes none of them: area 4 (has a block), areas 5 and 6 (whole), then
+        // a part of area 7 (would need a block)
+        CHECK(!cpu.setPageClass(0x04f0, 0x0220, 2), "pages $4F0-$70F");
+        CHECK(asksPortWidth(cpu, bus, 0x04f00100) && asksPortWidth(cpu, bus, 0x05000100) &&
+                  asksPortWidth(cpu, bus, 0x06ff0100) && asksPortWidth(cpu, bus, 0x07000100),
+              "a refused setPageClass() changed a page");
+    }
+}
+
+// The block of one Cpu does not affect another
+void testTwoCpus() {
+    static TestBus bus;
+    static ExtMemory memA, memB;
+    static Result a, b;
+    m68k::Cpu cpuA(&bus), cpuB(&bus);
+    if (!make020(cpuA) || !make020(cpuB)) return;
+    CHECK(cpuA.setExtension(memA.bytes, m68k::Cpu::extensionSize(0)) &&
+              cpuB.setExtension(memB.bytes, m68k::Cpu::extensionSize(0)), "two blocks");
+    CHECK(cpuA.setBusClass(1, busClass(8)) && cpuA.setPageClass(1, 1, 1), "cpu A: page 1 8 bits");
+    CHECK(cpuB.setBusClass(1, busClass(16)) && cpuB.setPageClass(1, 1, 1), "cpu B: page 1 16 bits");
+    setup(bus, MOVE_L_READ);
+    runOne(cpuA, bus, 0x10100, 0x2700, a);
+    setup(bus, MOVE_L_READ);
+    runOne(cpuB, bus, 0x10100, 0x2700, b);
+    expectCalls("cpu A", a, "r1@10100 r1@10101 r1@10102 r1@10103");
+    expectCalls("cpu B", b, "r2@10100 r2@10102");
+    m68k::Cpu cpuC(&bus);
+    if (!make020(cpuC)) return;
+    setup(bus, MOVE_L_READ);
+    runOne(cpuC, bus, 0x10100, 0x2700, a);
+    expectCalls("cpu C without a block", a, "P10100 r4@10100");
+}
+
+// The 68000 and 68010 ignore the block. It can be set before setModel(), and stays across model changes.
+void testModels() {
+    static TestBus bus;
+    static ExtMemory mem;
+    static Result res, ref;
+    const m68k::Model old[] = {m68k::Model::M68000, m68k::Model::M68010};
+    for (m68k::Model model : old) {
+        if (!m68k::Cpu::modelAvailable(model)) {
+            printf("skipped: model %d is not in this build\n", (int)model);
+            continue;
+        }
+        m68k::Cpu plain(&bus);
+        if (!plain.setModel(model)) continue;
+        setup(bus, MOVE_L_READ);
+        runOne(plain, bus, 0x10100, 0x2700, ref);
+
+        m68k::Cpu cpu(&bus);
+        if (!cpu.setModel(model)) continue;
+        CHECK(cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(1)), "setExtension() on model %d", (int)model);
+        CHECK(cpu.setBusClass(1, busClass(8, 3, 3, 3, 3, 3, 3)) && cpu.setPageClass(0, 0x10, 1),
+              "classes on model %d", (int)model);
+        CHECK(cpu.setFastPage32(true, 0x0100, bus.mem, bus.mem), "setFastPage32() on model %d", (int)model);
+        setup(bus, MOVE_L_READ);
+        runOne(cpu, bus, 0x10100, 0x2700, res);
+        char got[256], want[256];
+        callsText(res, got, sizeof got);
+        callsText(ref, want, sizeof want);
+        CHECK(strcmp(got, want) == 0 && res.cycles == ref.cycles,
+              "model %d with a block: calls %s, %d cycles; without: %s, %d", (int)model, got, res.cycles, want,
+              ref.cycles);
+
+        // Then the 68020: the block set before setModel() is used
+        CHECK(cpu.setModel(m68k::Model::M68020), "setModel(68020)");
+        setup(bus, MOVE_L_READ);
+        runOne(cpu, bus, 0x10100, 0x2700, res);
+        expectCalls("block set before setModel(68020)", res, "r1@10100 r1@10101 r1@10102 r1@10103");
+        CHECK(!onBus(cpu, bus, 0x01000100), "the fast page above 16 MB set on model %d is not used", (int)model);
+        // And back and forth: it stays
+        CHECK(cpu.setModel(model) && cpu.setModel(m68k::Model::M68020), "setModel() back and forth");
+        setup(bus, MOVE_L_READ);
+        runOne(cpu, bus, 0x10100, 0x2700, res);
+        expectCalls("block after a change of model", res, "r1@10100 r1@10101 r1@10102 r1@10103");
+    }
+
+    // Set after setModel(68020), then the 68EC020: it stays
+    m68k::Cpu cpu(&bus);
+    if (!make020(cpu)) return;
+    CHECK(cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(0)) && cpu.setBusClass(1, busClass(16)) &&
+              cpu.setPageClass(1, 1, 1), "block after setModel()");
+    CHECK(cpu.setModel(m68k::Model::M68EC020), "setModel(68EC020)");
+    setup(bus, MOVE_L_READ);
+    runOne(cpu, bus, 0x10100, 0x2700, res);
+    expectCalls("68EC020 with the block", res, "r2@10100 r2@10102");
+}
+
+// The block is not part of CpuState: loadState() does not remove or change it
+void testNotInState() {
+    static TestBus bus;
+    static ExtMemory mem;
+    static Result res;
+    m68k::Cpu cpu(&bus);
+    if (!make020(cpu)) return;
+    m68k::CpuState s;
+    cpu.saveState(s);
+    CHECK(cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(0)) && cpu.setBusClass(1, busClass(16)) &&
+              cpu.setPageClass(1, 1, 1), "block");
+    CHECK(cpu.loadState(s), "loadState()");
+    setup(bus, MOVE_L_READ);
+    runOne(cpu, bus, 0x10100, 0x2700, res);
+    expectCalls("block after loadState()", res, "r2@10100 r2@10102");
+}
+
+} // namespace
+
+int main() {
+    testSizes();
+    testSetExtension();
+    testBusClassArguments();
+    testClassPortWidth();
+    testWaitStates();
+    testNoWaitsForInterruptAck();
+    testFastPagesAbove16MB();
+    testUnmapTakesNoBlock();
+    testPageClassBlocks();
+    testTwoCpus();
+    testModels();
+    testNotInState();
+    if (failures) {
+        printf("%d failures\n", failures);
+        return 1;
+    }
+    printf("m68020 extension test: ok\n");
+    return 0;
+}
