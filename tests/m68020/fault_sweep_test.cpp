@@ -582,15 +582,51 @@ int main() {
     }
     // 68EC020, SSP above 16 MB: the frame of MOVEM to -(A7) goes below the operand it was writing, on that SSP
     {
+        // (SSP $01000000: the transfers are below A24, at $00FFFFxx)
         Test t = {"MOVEM.L D0-D3,-(A7)", {0x48e7, 0xf000}, 0, 0};
         gModel = Model::M68EC020;
-        gSspHigh = 0x01000000;
-        setup(t, 0x2700, 32);
-        b.failAt = 2; b.dataCalls = 0; // D3 at $7FFC written, D2 at $7FF8 fails
-        cpu.step();
-        Registers q; cpu.getRegisters(q);
-        cases++;
-        if (q.pc != HANDLER + 32 || q.ssp != 0x01007ff8 - 92) { printf("  68EC020 MOVEM -(A7): pc %x ssp %x\n", q.pc, q.ssp); fails++; }
+        // df 2: DF set, and the write fails again in the run by RTE: the second frame where the first was. df 3: the
+        // handler does D2, and the write of D1 fails in that run: the second frame below D1
+        for (uint32_t ssp : {0x01008000u, 0x01000000u}) for (int df = 0; df < 4; df++) {
+            gSspHigh = ssp & 0xff000000u;
+            setup(t, 0x2700, 32);
+            Registers q; cpu.getRegisters(q);
+            q.ssp = ssp;
+            cpu.setRegisters(q);
+            const uint32_t d3 = q.d[3], d2 = q.d[2], d1 = q.d[1];
+            b.failAt = 2; b.dataCalls = 0; // D3 at SSP - 4 written, D2 at SSP - 8 fails
+            cpu.step();
+            cpu.getRegisters(q);
+            cases++;
+            if (q.pc != HANDLER + 32 || q.ssp != ssp - 8 - 92) { printf("  68EC020 MOVEM -(A7) at %x: pc %x ssp %x\n", ssp, q.pc, q.ssp); fails++; continue; }
+            if (df == 0 || df == 3) {
+                b.w32(ssp - 8, d2);
+                b.w16(q.ssp + 0xa, b.r16(q.ssp + 0xa) & ~0x100);
+            }
+            if (df == 3) {
+                b.failAt = 24; b.dataCalls = 0;
+                cpu.step(); // RTE, the write of D1 fails
+                cpu.getRegisters(q);
+                if (q.pc != HANDLER + 32 || q.ssp != ssp - 12 - 92 || b.r32(ssp - 4) != d3 || b.r32(ssp - 8) != d2) {
+                    printf("  68EC020 MOVEM -(A7) at %x, D1: pc %x ssp %x d3 %x/%x d2 %x/%x\n", ssp, q.pc, q.ssp, b.r32(ssp - 4), d3, b.r32(ssp - 8), d2); fails++; continue;
+                }
+                b.w32(ssp - 12, d1);
+                b.w16(q.ssp + 0xa, b.r16(q.ssp + 0xa) & ~0x100);
+            }
+            if (df == 2) {
+                b.failAt = 24; b.dataCalls = 0; // after the 23 long words of the frame that RTE reads
+                cpu.step(); // RTE, the write of D2 fails again
+                cpu.getRegisters(q);
+                if (q.pc != HANDLER + 32 || q.ssp != ssp - 8 - 92 || b.r32(ssp - 4) != d3) {
+                    printf("  68EC020 MOVEM -(A7) at %x, again: pc %x ssp %x d3 %x/%x\n", ssp, q.pc, q.ssp, b.r32(ssp - 4), d3); fails++; continue;
+                }
+            }
+            cpu.step(); // RTE
+            cpu.getRegisters(q);
+            if (q.pc != 0x1004 || q.ssp != ssp - 16 || b.r32(ssp - 4) != d3 || b.r32(ssp - 8) != d2) {
+                printf("  68EC020 MOVEM -(A7) at %x (DF %d): pc %x ssp %x d3 %x/%x d2 %x/%x\n", ssp, df, q.pc, q.ssp, b.r32(ssp - 4), d3, b.r32(ssp - 8), d2); fails++;
+            }
+        }
         gModel = Model::M68020;
         gSspHigh = 0;
     }
