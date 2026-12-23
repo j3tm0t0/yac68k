@@ -155,6 +155,7 @@ template <int MODEL> void Core<MODEL>::jump(uint32_t addr, int gap) {
     ird_ = fetch(addr);
     idle(gap);
     irc_ = fetch(addr + 2);
+    if (MODEL >= 2) flow_ = true; // a change of flow, for the 68020's trace (src/m68020_exc.inc)
 }
 
 // Branch to a vector's address in exception processing. An odd address causes an address error that stacks the
@@ -199,6 +200,7 @@ template <int MODEL> uint32_t Core<MODEL>::pop32() {
 
 // Group 1 / 2 exceptions (traps, illegal instructions; interrupts have their own)
 template <int MODEL> void Core<MODEL>::exception(int vector, uint32_t pushPc, int idleBefore) {
+    if (MODEL >= 2) return exception020(vector, pushPc, idleBefore, format020(vector)); // src/m68020_exc.inc
     stopped_ = false; // exception processing ends the stopped state (e.g. a trace during STOP)
     updateAttention();
     setFaultPc(pc_);   // PC stacked by an address or bus error on the stack writes (not the value the instruction left)
@@ -229,6 +231,7 @@ template <int MODEL> void Core<MODEL>::privilegeViolation() {
 template <int MODEL> void Core<MODEL>::illegal(uint16_t) { exception(4, pc_, 4); }
 
 template <int MODEL> void Core<MODEL>::interrupt(int level) {
+    if (MODEL >= 2) return interrupt020(level); // src/m68020_exc.inc
     setFaultPc(pc_);
     uint16_t old = getSR();
     setSupervisor(true);
@@ -402,10 +405,10 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
         int r = attend();
         if (r != ATTEND_EXECUTE) return r == ATTEND_DONE;
     }
-    bool trace = tflag_;
+    bool trace = MODEL >= 2 ? tflag_ || t0flag_ : tflag_; // 68020: T1 or T0 (beginInstr020())
     uint16_t op = ird_;
     curOp_ = op;
-    if (MODEL >= 2) instrPc_ = pc_;
+    if (MODEL >= 2) beginInstr020();
     noTrace_ = false;
     faultPcSet_ = false;
     handlers_[index_[op]](this, op);
@@ -680,5 +683,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 
 #include "m68020_bus.inc"
 #include "m68020_ea.inc"
+#include "m68020_exc.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

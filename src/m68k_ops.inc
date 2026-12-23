@@ -917,6 +917,7 @@ template <int MODEL> void Core<MODEL>::opRte(uint16_t) {
         privilegeViolation();
         return;
     }
+    if (MODEL >= 2) return rte020(); // src/m68020_exc.inc
     uint32_t sp = a_[7];
     if (MODEL >= 1) {
         // 68010: the format word decides the frame. Only format $0 so far; any other format takes the format error
