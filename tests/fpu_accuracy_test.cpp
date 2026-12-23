@@ -61,7 +61,8 @@ const struct {
     {kLognp1, "FLOGNP1", m68k::fpu::lognp1, mpfr_log1p},  {kLog2, "FLOG2", m68k::fpu::log2, mpfr_log2},
     {kLog10, "FLOG10", m68k::fpu::log10, mpfr_log10},     {kAtanh, "FATANH", m68k::fpu::atanh, mpfr_atanh},
     {kAtan, "FATAN", m68k::fpu::atan, mpfr_atan},         {kAsin, "FASIN", m68k::fpu::asin, mpfr_asin},
-    {kAcos, "FACOS", m68k::fpu::acos, mpfr_acos},
+    {kAcos, "FACOS", m68k::fpu::acos, mpfr_acos},         {kSin, "FSIN", m68k::fpu::sin, mpfr_sin},
+    {kCos, "FCOS", m68k::fpu::cos, mpfr_cos},             {kTan, "FTAN", m68k::fpu::tan, mpfr_tan},
 };
 const int kCount = (int)(sizeof kFunctions / sizeof kFunctions[0]);
 

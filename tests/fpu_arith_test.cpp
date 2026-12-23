@@ -798,6 +798,69 @@ void testLogarithms() {
     }
 }
 
+void testTrigonometric() {
+    using m68k::fpu::sin;
+    using m68k::fpu::cos;
+    using m68k::fpu::tan;
+    const Extended one = ext(0x3fff, kOne), nan = ext(0x7fff, kOnes);
+    // The operation tables of the PRM, and the largest number. The values were computed with MPFR.
+    const struct {
+        Extended x, sine, cosine, tangent;
+        uint8_t exc;
+    } kTable[] = {
+        {kZero, kZero, one, kZero, 0},
+        {kMinusZero, kMinusZero, one, kMinusZero, 0},
+        {kInf, nan, nan, nan, kOperr},
+        {kMinusInf, nan, nan, nan, kOperr},
+        {ext(0xffff, 5), ext(0xffff, 0x4000000000000005ULL), ext(0xffff, 0x4000000000000005ULL),
+         ext(0xffff, 0x4000000000000005ULL), kSnan},
+        {one, ext(0x3ffe, 0xd76aa47848677021ULL), ext(0x3ffe, 0x8a51407da8345c92ULL),
+         ext(0x3fff, 0xc75922e5f71d2dc5ULL), kInex2},
+        {ext(0x7ffe, kOnes), ext(0x3ffe, 0xfdfd9d4b6d0e5f7cULL), ext(0xbffc, 0x800bbd0061d4f543ULL),
+         ext(0xc001, 0xfde654994ce86fdbULL), kInex2},
+        // The number next to a multiple of pi / 2, printed by fpu_reduction_proof.py
+        {ext(0x6961, 0xf28ab66522546ee1ULL), ext(0xbfff, kOne), ext(0xbfb3, 0xb05944258a463fafULL),
+         ext(0x404a, 0xb9d04d43b965fb2cULL), kInex2}};
+    for (const auto& t : kTable) {
+        Context c = ctx();
+        CHECK_X(sin(c, t.x), t.sine.signExp, t.sine.mant);
+        CHECK_EQ(c.exc, t.exc);
+        c.exc = 0;
+        CHECK_X(cos(c, t.x), t.cosine.signExp, t.cosine.mant);
+        CHECK_EQ(c.exc, t.exc);
+        c.exc = 0;
+        CHECK_X(tan(c, t.x), t.tangent.signExp, t.tangent.mant);
+        CHECK_EQ(c.exc, t.exc);
+    }
+
+    // Next to the operand and to 1
+    const Extended small = ext(0x1000, kOne), below = ext(0x0fff, kOnes);
+    Context c = ctx(kToZero);
+    CHECK_X(sin(c, small), below.signExp, below.mant);
+    CHECK_X(cos(c, small), 0x3ffe, kOnes);
+    CHECK_X(tan(c, small), small.signExp, small.mant);
+    CHECK_EQ(c.exc, kInex2);
+    c = ctx(kToMinusInfinity);
+    CHECK_X(tan(c, ext(0x9000, kOne)), 0x9000, kOne + 1);
+    c = ctx(kToNearest, kSingle);
+    CHECK_X(sin(c, small), 0, 0);
+    CHECK_EQ(c.exc, kUnfl | kInex2);
+
+    // FSINCOS gives the results and the exceptions of both
+    fpu_cases::Generator g(1);
+    for (int i = 0; i < 100000; i++) {
+        const fpu_cases::Case t = g.next();
+        if (t.op != fpu_cases::kSin) continue;
+        Context a = ctx(t.rounding, t.precision), b = a;
+        const Extended sine = sin(a, t.src), cosine = cos(a, t.src);
+        Extended s, co;
+        sincos(b, t.src, s, co);
+        CHECK_X(s, sine.signExp, sine.mant);
+        CHECK_X(co, cosine.signExp, cosine.mant);
+        CHECK_EQ(b.exc, a.exc);
+    }
+}
+
 void testChoices() {
     // Smallest extended precision numbers: exponents 0 and 1 have the same bias
     Context c = ctx();
@@ -1028,6 +1091,10 @@ void testChoices() {
     CHECK_X(m68k::fpu::atanh(c, fromInteger(-1)), 0x7fff, 0);
     CHECK_EQ(c.exc, kDz);
 
+    // FSIN of a large angle: 2^100, compared with MPFR
+    c = ctx();
+    CHECK_X(m68k::fpu::sin(c, ext(0x4063, kOne)), 0xbffe, 0xdf476cbd60fac5f5ULL);
+
     // FLOGNP1 of -1
     c = ctx();
     CHECK_X(lognp1(c, fromInteger(-1)), 0xffff, 0);
@@ -1056,6 +1123,7 @@ int main() {
     testPackedHard();
     testExponential();
     testLogarithms();
+    testTrigonometric();
     testChoices();
     CHECK_EQ(fpu_cases::checksum(fpu_cases::kChecksumCases), fpu_cases::kChecksum);
     printf(failures ? "FAILED: %d\n" : "OK\n", failures);

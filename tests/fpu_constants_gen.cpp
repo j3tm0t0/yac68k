@@ -91,7 +91,20 @@ int printTables() {
         mpfr_atan(v, v, MPFR_RNDN);
         printConstant("    ", v, ",");
     }
-    printf("};\n");
+    // For an operand of mant * 2^e, bits from e - 1 to e + 269 are used; e is at most 16320
+    const int kWords = 519;
+    printf("};\n// 2 / pi: the bits after the binary point, most significant word first\n"
+           "const uint32_t kTwoOverPi[%d] = {", kWords);
+    mpfr_set_prec(v, 32 * kWords + 100);
+    mpfr_const_pi(v, MPFR_RNDN);
+    mpfr_ui_div(v, 2, v, MPFR_RNDN);
+    for (int i = 0; i < kWords; i++) {
+        mpfr_mul_2ui(v, v, 32, MPFR_RNDN);
+        const unsigned long word = mpfr_get_ui(v, MPFR_RNDZ);
+        printf("%s0x%08lx,", i % 8 ? " " : "\n    ", word);
+        mpfr_sub_ui(v, v, word, MPFR_RNDN);
+    }
+    printf("\n};\n");
     mpfr_clears(v, w, (mpfr_ptr)0);
     mpfr_free_cache();
     return 0;

@@ -150,6 +150,8 @@ jobs:
         run: |
           python3 tests/fpu_decimal_proof.py table | diff - src/fpu_powers.inc
           python3 tests/fpu_decimal_proof.py
+      - name: The reduction of angles keeps its accuracy
+        run: python3 tests/fpu_reduction_proof.py
       - name: Compare
         run: |
           status=0

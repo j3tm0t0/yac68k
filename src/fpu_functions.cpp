@@ -380,6 +380,92 @@ Extended logarithm(Context& c, Extended src, Base base) {
     return finish(c, l.natural() * real(kLog10E));
 }
 
+// |x| = (n + r / (pi / 2)) * pi / 2 with |r| <= pi / 4; only n modulo 4 is known
+struct Quadrant {
+    int n;
+    Real r;
+};
+
+// Any x, by multiplication with those bits of 2 / pi that matter (Payne and Hanek). No operand comes closer to a
+// multiple of pi / 2 than 2^-77 quarter turns (tests/fpu_reduction_proof.py), so the relative error of r is below
+// 2^-124.
+Quadrant reduce(const Real& x) {
+    Quadrant result = {0, absolute(x)};
+    if (x.exp < -1) return result;
+    // |x| = mant * 2^e. Bits of 2 / pi above 2^(2 - e) contribute multiples of 4 to the product: start at the word with
+    // the first bit after them. Ten words leave an error below 2^-223.
+    const uint32_t mant[] = {(uint32_t)x.m.hi, (uint32_t)(x.m.hi >> 32)};
+    const int e = x.exp - 63;
+    const int start = e < 2 ? 0 : (e - 2) / 32;
+    uint32_t p[13]; // the product, least significant word first
+    uint64_t carry = 0;
+    for (int i = 0; i < 12; i++) {
+        // Two words of mant: the sum of two products and the carry can have 66 bits, so add them in halves
+        uint64_t low = carry & 0xffffffff, high = carry >> 32;
+        for (int j = 0; j < 2; j++) {
+            if (i - j < 0 || i - j > 9) continue;
+            const uint64_t product = (uint64_t)mant[j] * kTwoOverPi[start + 9 - (i - j)];
+            low += product & 0xffffffff;
+            high += product >> 32;
+        }
+        p[i] = (uint32_t)low;
+        carry = high + (low >> 32);
+    }
+    p[12] = 0;
+    // The product counts 2^(e - 32 * (start + 10)). Shift the binary point to between p[11] and p[12].
+    const int shift = 64 + e - 32 * start;
+    const int words = shift / 32, bits = shift % 32;
+    for (int i = 12; i >= 0; i--) {
+        const uint32_t upper = i >= words ? p[i - words] : 0, lower = i > words ? p[i - words - 1] : 0;
+        p[i] = upper << bits | (bits ? lower >> (32 - bits) : 0);
+    }
+    result.n = (int)(p[12] & 3);
+    const bool above = (p[11] >> 31) != 0;
+    if (above) {
+        // Nearer to the next multiple: 1 - fraction. The lowest words are 0 or do not matter
+        result.n++;
+        for (int i = 0; i < 12; i++) p[i] = ~p[i];
+    }
+    int top = 11;
+    while (p[top] == 0) top--; // at least 9
+    U128 m = {(uint64_t)p[top] << 32 | p[top - 1], (uint64_t)p[top - 2] << 32 | p[top - 3]};
+    const int zeros = leadingZeros(m.hi);
+    m = shiftLeft(m, zeros);
+    m.lo |= (uint64_t)p[top - 4] << zeros >> 32;
+    result.r = real(above, -1 - 32 * (11 - top) - zeros, m.hi, m.lo) * real(kHalfPi);
+    return result;
+}
+
+// sin(r) and cos(r) for |r| <= pi / 4, 16 terms each. Relative error below 2^-123
+Real sineSeries(const Real& r) {
+    const Real square = r * r;
+    Real h = real(false, 0, 0);
+    for (uint32_t k = 32; k >= 2; k -= 2) h = divide(square * (kOneReal - h), k * (k + 1));
+    return r - r * h;
+}
+
+Real cosineSeries(const Real& r) {
+    const Real square = r * r;
+    Real h = real(false, 0, 0);
+    for (uint32_t k = 32; k >= 2; k -= 2) h = divide(square * (kOneReal - h), k * (k - 1));
+    return kOneReal - h;
+}
+
+// sin(q.r + n * pi / 2)
+Real sine(const Quadrant& q, int n) {
+    Real v = n & 1 ? cosineSeries(q.r) : sineSeries(q.r);
+    if (n & 2) v.sign = !v.sign;
+    return v;
+}
+
+Real sineOf(const Number& s, const Quadrant& q) {
+    Real v = sine(q, q.n);
+    if (s.sign) v.sign = !v.sign;
+    return v;
+}
+
+Real cosineOf(const Quadrant& q) { return sine(q, q.n + 1); }
+
 } // namespace
 
 Extended twotox(Context& c, Extended src) { return power(c, src, kBase2); }
@@ -507,6 +593,46 @@ Extended acos(Context& c, Extended src) {
     if (order == 0) return s.sign ? finish(c, scaled(real(kHalfPi), 1)) : zero(false);
     const Real x = real(s);
     return finish(c, scaled(arcTangent(root((kOneReal - x) / (kOneReal + x))), 1));
+}
+
+void sincos(Context& c, Extended src, Extended& sine, Extended& cosine) {
+    const Number s = unpack(src);
+    if (s.kind != kFinite) {
+        sine = s.kind == kNan ? quiet(c, src) : s.kind == kInfinity ? operandError(c) : zero(s.sign);
+        cosine = s.kind == kZeroNumber ? kOneExtended : sine;
+        return;
+    }
+    const Quadrant q = reduce(real(s));
+    sine = finish(c, sineOf(s, q));
+    cosine = finish(c, cosineOf(q));
+}
+
+Extended sin(Context& c, Extended src) {
+    const Number s = unpack(src);
+    if (s.kind == kNan) return quiet(c, src);
+    if (s.kind == kInfinity) return operandError(c);
+    if (s.kind == kZeroNumber) return zero(s.sign);
+    return finish(c, sineOf(s, reduce(real(s))));
+}
+
+Extended cos(Context& c, Extended src) {
+    const Number s = unpack(src);
+    if (s.kind == kNan) return quiet(c, src);
+    if (s.kind == kInfinity) return operandError(c);
+    if (s.kind == kZeroNumber) return kOneExtended;
+    const Quadrant q = reduce(real(s));
+    return finish(c, cosineOf(q));
+}
+
+Extended tan(Context& c, Extended src) {
+    const Number s = unpack(src);
+    if (s.kind == kNan) return quiet(c, src);
+    if (s.kind == kInfinity) return operandError(c);
+    if (s.kind == kZeroNumber) return zero(s.sign);
+    const Real x = real(s);
+    if (tiny(x)) return finish(c, x + divide(x * x * x, 3));
+    const Quadrant q = reduce(x);
+    return finish(c, sineOf(s, q) / cosineOf(q));
 }
 
 } // namespace fpu

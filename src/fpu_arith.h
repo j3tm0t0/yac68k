@@ -97,6 +97,10 @@ Extended atanh(Context& c, Extended src);
 Extended atan(Context& c, Extended src);
 Extended asin(Context& c, Extended src);
 Extended acos(Context& c, Extended src);
+Extended sin(Context& c, Extended src);
+Extended cos(Context& c, Extended src);
+Extended tan(Context& c, Extended src);
+void sincos(Context& c, Extended src, Extended& sine, Extended& cosine);
 
 // The condition codes for the result of an operation
 uint8_t conditionCodes(Extended result);
