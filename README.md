@@ -283,7 +283,8 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     Registers that the instruction changed before (an (An)+ source, for example) keep the change. The manuals do not
     define these values; this is a choice.
   - With the PC as base (suppressed or not), the pointer of a memory indirect mode is read from program space, as the
-    operand is (PRM 2-1, MC68020 UM 2.8.7).
+    operand is. PRM 2-1 calls PC-relative references program references, but no manual we have names the space of
+    this pointer read: this is a choice.
 - CLR does not read its operand, as on the 68010, and MOVEM to registers reads no word after the last register. The
   68000 does both reads.
 - Not yet: the new instructions, the long-word instruction prefetch (instructions are still fetched a word at a time),
