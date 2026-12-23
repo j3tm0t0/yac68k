@@ -41,6 +41,16 @@ if(YAC68K_BUILD_TESTS)
   target_link_libraries(yac68k_cpu_divbcd_test PRIVATE yac68k::yac68k)
   add_test(NAME cpu_divbcd_test COMMAND yac68k_cpu_divbcd_test)
 
+  # SingleStepTests/m68000 (README, Tests). The runner is always built; the test is added only when the data
+  # directory (tests/sst/fetch.sh) is given, so that ctest does not report it as skipped without the data.
+  add_executable(yac68k_sst_runner tests/sst/sst_runner.cpp)
+  target_link_libraries(yac68k_sst_runner PRIVATE yac68k::yac68k)
+  set(YAC68K_SST_DIR "" CACHE PATH "SingleStepTests/m68000 checkout (tests/sst/fetch.sh); empty: no sst test")
+  if(YAC68K_SST_DIR)
+    add_test(NAME sst COMMAND yac68k_sst_runner --baseline ${CMAKE_CURRENT_SOURCE_DIR}/tests/sst/baseline.txt
+                              ${YAC68K_SST_DIR}/v1)
+  endif()
+
   if(YAC68K_BUILD_EXAMPLES)
     add_test(NAME hello COMMAND yac68k_hello)
   endif()

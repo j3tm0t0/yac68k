@@ -46,10 +46,59 @@ jobs:
           c++ -std=c++11 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Iinclude \
             src/m68k.cpp src/m68k_state.cpp examples/hello.cpp -o build/hello11
           build/hello11
-          for f in tests/cpu_test.cpp tests/cpu_divbcd_test.cpp; do
+          for f in tests/cpu_test.cpp tests/cpu_divbcd_test.cpp tests/sst/sst_runner.cpp; do
             c++ -std=c++11 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Iinclude -fsyntax-only "$f"
           done
           cmake -S . -B build-setjmp -DCMAKE_BUILD_TYPE=Release -DYAC68K_SETJMP_HEADER='"yac68k_test_setjmp.h"' \
             -DCMAKE_CXX_FLAGS="-I$PWD/tests/setjmp -DYAC68K_EXPECT_TEST_SETJMP_HEADER"
           cmake --build build-setjmp --parallel
           (cd build-setjmp && ctest --output-on-failure)
+
+  # Unit tests and the SingleStepTests/m68000 comparison (README, Tests) with GCC and Clang.
+  # Fails when the pass count of any file drops below tests/sst/baseline.txt.
+  sst:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: gcc
+            cc: gcc
+            cxx: g++
+          - compiler: clang
+            cc: clang
+            cxx: clang++
+    name: sst (${{ matrix.compiler }})
+    runs-on: ubuntu-latest
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache SingleStepTests/m68000
+        uses: actions/cache@v4
+        with:
+          path: build-sst/m68000
+          # the pinned commit is in fetch.sh
+          key: sst-m68000-${{ hashFiles('tests/sst/fetch.sh') }}
+      - name: Fetch SingleStepTests/m68000
+        run: tests/sst/fetch.sh
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DYAC68K_SST_DIR="$PWD/build-sst/m68000"
+          cmake --build build --parallel
+      - name: Test (unit tests and SingleStepTests)
+        run: |
+          set -o pipefail
+          cd build
+          ctest --output-on-failure | tee ctest.log
+          if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
+          grep -q 'sst .*Passed' ctest.log
+      - name: SingleStepTests results
+        if: always()
+        run: |
+          {
+            echo '### SingleStepTests/m68000 (${{ matrix.compiler }})'
+            echo '```'
+            build/yac68k_sst_runner --baseline tests/sst/baseline.txt build-sst/m68000/v1 || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

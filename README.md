@@ -188,15 +188,38 @@ cd build && ctest
   register-direct cases taken from [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) (MIT, see
   [THIRD_PARTY.md](THIRD_PARTY.md)).
 - `hello`: the example.
+- `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
+  the test data is given with `YAC68K_SST_DIR`.
 
-Tests against a full external test set are not part of this repository yet and will be added later.
+### SingleStepTests/m68000
 
-### Results against SingleStepTests/m68000 (measured locally)
+The test data is not part of this repository. `tests/sst/fetch.sh` fetches it with git at the pinned commit
+(into `build-sst/m68000` by default, ignored by git); CI caches it. `yac68k_sst_runner` (`tests/sst/sst_runner.cpp`)
+reads the `v1/*.json.bin` files directly (no conversion to JSON) and prints the pass counts per file and in total.
+
+```sh
+tests/sst/fetch.sh
+cmake -S . -B build -DYAC68K_SST_DIR="$PWD/build-sst/m68000" && cmake --build build
+(cd build && ctest)                                       # includes the sst test
+build/yac68k_sst_runner build-sst/m68000/v1               # the table only
+build/yac68k_sst_runner --fails 5 build-sst/m68000/v1/LINK.json.bin   # with the differences of failed tests
+```
+
+`tests/sst/baseline.txt` holds the pass count of each file (`<file> <pass> <compared>`). The `sst` test (and CI, with
+GCC and Clang) fails when a file passes fewer tests than the baseline or compares a different number of tests.
+A file that passes more is reported as `IMPROVED` but does not fail. When a change fixes tests (or intentionally
+changes the counts), regenerate the baseline and commit it with the change:
+
+```sh
+build/yac68k_sst_runner --write-baseline tests/sst/baseline.txt build-sst/m68000/v1
+```
+
+### Results against SingleStepTests/m68000
 
 [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) at commit
 `64b253116a3de04aaac4346c43680960dc9b67e5` (`v1`, 127 files, 317,500 tests), compared on registers, prefetch words,
-memory and the total cycle count of each test. The order and timing of individual bus accesses are not compared.
-The converter and runner used for this are not in this repository yet.
+memory and the total cycle count of each test. A test also fails if the core writes to an address that is not in the
+test's final memory. The order and timing of individual bus accesses are not compared.
 
 | Tests | Count | Pass |
 | --- | ---: | ---: |

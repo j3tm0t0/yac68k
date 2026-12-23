@@ -203,6 +203,10 @@ struct Diff {
         if (len >= sizeof text - 96) return;
         len += (size_t)snprintf(text + len, sizeof text - len, "    %s: got %08x, want %08x\n", what, got, want);
     }
+    void addCycles(uint32_t got, uint32_t want) {
+        if (len >= sizeof text - 96) return;
+        len += (size_t)snprintf(text + len, sizeof text - len, "    cycles: got %u, want %u\n", got, want);
+    }
     void addWrite(uint32_t addr, uint8_t v) {
         if (len >= sizeof text - 96) return;
         len += (size_t)snprintf(text + len, sizeof text - len, "    wrote %02x to %06x (not in the final RAM)\n", v,
@@ -267,7 +271,10 @@ bool runTest(m68k::Cpu& cpu, Mem& mem, const Test& t, Diff* diff) {
             if (diff) diff->addWrite(a, mem.peek(a));
         }
     }
-    cmp("cycles", cycles, t.length);
+    if (cycles != t.length) {
+        pass = false;
+        if (diff) diff->addCycles(cycles, t.length);
+    }
     return pass;
 }
 
@@ -441,6 +448,11 @@ int main(int argc, char** argv) {
         } else files.push_back(a);
     }
     if (files.empty()) return usage();
+    if (!writePath.empty() && (!wholeDir || files.size() != 127)) {
+        // 一部のファイルだけで書くと、ほかのファイルの行が消える
+        fprintf(stderr, "--write-baseline needs the whole v1 directory (127 files)\n");
+        return 2;
+    }
 
     std::vector<BaselineEntry> baseline;
     if (!baselinePath.empty() && !readBaseline(baselinePath, baseline)) return 2;
