@@ -277,13 +277,15 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   MSP and USP keep their values: the manual does not say, and this is our choice.
 - The addressing modes of the 68020 (PRM 2.2): the scale of the index in the brief extension word, and the full
   extension word with base and outer displacements, suppressed base or index, and memory indirect pre- and
-  post-indexed. Two choices where the manuals say nothing:
+  post-indexed.
   - A full extension word with a reserved value (bit 3 set, base displacement size 00, I/IS 100, or I/IS 101 to 111
     with the index suppressed) is an illegal instruction exception that stacks the address of the instruction.
-    Registers that the instruction changed before (an (An)+ source, for example) keep the change.
+    Registers that the instruction changed before (an (An)+ source, for example) keep the change. The manuals do not
+    define these values; this is a choice.
   - With the PC as base (suppressed or not), the pointer of a memory indirect mode is read from program space, as the
-    operand is (PRM 2-1: PC relative references are program references).
-- CLR does not read its operand, and MOVEM to registers reads no word after the last register, as the 68000 does.
+    operand is (PRM 2-1, MC68020 UM 2.8.7).
+- CLR does not read its operand, as on the 68010, and MOVEM to registers reads no word after the last register. The
+  68000 does both reads.
 - Not yet: the new instructions, the long-word instruction prefetch (instructions are still fetched a word at a time),
   the 68020's bus cycles for MOVES (it still makes the 68010's word cycles, with an address error at an odd address),
   BKPT as on the 68020 (the breakpoint cycle that can return an instruction; it acts as on the 68010), the 68020
