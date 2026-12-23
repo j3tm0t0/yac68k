@@ -6,8 +6,8 @@
 #   = equivalent: reason       the change makes no difference that a test could notice
 #   @ test                     this test has to notice it (for example m68010_timing_test), not just any test
 #
-# The old text has to be in the sources exactly once: add lines around it if it is not. Line breaks, indentation and
-# // comments do not matter; leave comments out.
+# The old text has to be in the sources exactly once: add lines around it if it is not. Spaces, line breaks
+# and comments do not matter: the C++ tokens are compared.
 
 [ADD/SUB.L: idle cycles do not depend on the source]
 - idle(OP == OP_CMP ? 2 : (isRegOrImm(mode, reg) ? 4 : 2))

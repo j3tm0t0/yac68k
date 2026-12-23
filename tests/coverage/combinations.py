@@ -20,12 +20,14 @@ import sys
 MODES = ["Dn", "An", "(An)", "(An)+", "-(An)", "(d16,An)", "(d8,An,Xn)"]
 MODES7 = ["(xxx).W", "(xxx).L", "(d16,PC)", "(d8,PC,Xn)", "#<data>"]
 CONDITIONS = "RA SR HI LS CC CS NE EQ VC VS PL MI GE LT GT LE".split()
-# Forms without an effective address, by the start of the name. Every such form must be in one of the lists, and every
-# name in the lists must belong to a form: otherwise the script stops
-ONE_KIND = ("ORI to", "ANDI to", "EORI to", "MOVEP", "SWAP", "EXT", "TRAP", "LINK", "UNLK", "MOVE to USP",
-            "MOVE from USP", "RESET", "NOP", "STOP", "RTE", "RTS", "RTR", "DBcc", "MOVEQ", "CMPM", "EXG")
-TWO_MODES = ("ADDX", "SUBX", "ABCD", "SBCD")  # Dn,Dn or -(An),-(An): bit 3
-SHIFTS = ("ASR.", "ASL.", "LSR.", "LSL.", "ROXR.", "ROXL.", "ROR.", "ROL.")
+# The forms without an effective address, by their name in tests/opcode_map.h. The script stops if one of them is in no
+# list, and if a list has a name that is not (or no longer) such a form
+ONE_KIND = {"ORI to CCR", "ORI to SR", "ANDI to CCR", "ANDI to SR", "EORI to CCR", "EORI to SR", "MOVEP.W to Dn",
+            "MOVEP.L to Dn", "MOVEP.W to memory", "MOVEP.L to memory", "SWAP", "EXT.W", "EXT.L", "TRAP", "TRAPV",
+            "LINK", "UNLK", "MOVE to USP", "MOVE from USP", "RESET", "NOP", "STOP", "RTE", "RTS", "RTR", "DBcc",
+            "MOVEQ", "CMPM.B", "CMPM.W", "CMPM.L", "EXG Dx,Dy", "EXG Ax,Ay", "EXG Dx,Ay"}
+TWO_MODES = {"ADDX.B", "ADDX.W", "ADDX.L", "SUBX.B", "SUBX.W", "SUBX.L", "ABCD", "SBCD"}  # bit 3: Dn,Dn or -(An),-(An)
+SHIFTS = {f"{name}.{size}" for name in "ASR ASL LSR LSL ROXR ROXL ROR ROL".split() for size in "BWL"}
 BRANCH = "BRA/BSR/Bcc"
 
 
@@ -36,11 +38,11 @@ def combination(op, ea, name):
     if name == BRANCH:
         low = op & 0xFF
         return f"B{CONDITIONS[op >> 8 & 15]}", "word" if low == 0 else "odd byte" if low & 1 else "even byte"
-    if name.startswith(TWO_MODES):
+    if name in TWO_MODES:
         return name, "-(An),-(An)" if op & 8 else "Dn,Dn"
-    if name.startswith(SHIFTS):
+    if name in SHIFTS:
         return name, "count in Dn" if op & 0x20 else "immediate count"
-    if name.startswith(ONE_KIND):
+    if name in ONE_KIND:
         return name, ""
     sys.exit(f"{name} has no effective address: add it to one of the lists in {__file__}")
 
@@ -61,10 +63,9 @@ def main():
         opcodes[combination(int(op, 16), ea == "ea", name)].append(int(op, 16))
         if ea == "-":
             names.add(name)
-    for start in (*ONE_KIND, *TWO_MODES, *SHIFTS, BRANCH):
-        if not any(name.startswith(start) for name in names):
-            sys.exit(f"no instruction without an effective address starts with \"{start}\": "
-                     f"correct the list in {__file__}")
+    gone = (ONE_KIND | TWO_MODES | SHIFTS | {BRANCH}) - names
+    if gone:
+        sys.exit(f"no longer forms without an effective address, correct the lists in {__file__}: {sorted(gone)}")
 
     executed = {}
     for name in ("sst", "unit"):

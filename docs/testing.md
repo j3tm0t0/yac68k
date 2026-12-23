@@ -116,12 +116,12 @@ change of the structure of the core or of the tests, and for a new CPU model. Th
 
 To add one, write a name for what is then wrong, the lines to replace (`-`) and their replacement (`+`; none to delete
 the lines). The old text has to be in `src/` and `include/` exactly once: add a line before or after it if it is not.
-Line breaks, indentation and `//` comments make no difference, and the file is not named, so code can move without a
-change here. Check in the output that the place it was found at is the one you mean. Good errors are small and
-plausible: a wrong limit, a missing step, two steps exchanged. For a new CPU model, add some for each rule that differs
-from the other models. Code that the models share is also run by the tests of the older ones, so "noticed" alone does
-not show that the new model has a test: name the test that has to notice the error in a line `@ m68010_timing_test` (the
-path below `tests/`, with `_` for `/`).
+The C++ tokens are compared, without comments: line breaks and spaces make no difference, and the file is not named, so
+code can move without a change here. Check in the output that the place it was found at is the one you mean. Good errors
+are small and plausible: a wrong limit, a missing step, two steps exchanged. For a new CPU model, add some for each rule
+that differs from the other models. Code that the models share is also run by the tests of the older ones, so "noticed"
+alone does not show that the new model has a test: name the test that has to notice the error in a line `@
+m68010_timing_test` (the path below `tests/`, with `_` for `/`).
 
 The check fails, with status 1, for each of these:
 

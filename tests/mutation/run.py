@@ -27,7 +27,7 @@ SUFFIXES = (".cpp", ".h", ".hpp", ".inc")
 
 class Mutation:
     def __init__(self, name, line):
-        self.name, self.line, self.old, self.new, self.equivalent, self.test = name, line, [], [], None, None
+        self.name, self.line, self.old, self.new, self.equivalent, self.test = name, line, "", "", None, None
 
 
 def read_mutations(path):
@@ -41,22 +41,25 @@ def read_mutations(path):
             sys.exit(f"{path}:{n}: expected \"[name]\", \"- old\", \"+ new\", \"= equivalent: reason\", "
                      "\"@ test\" or \"# comment\"")
         elif line[0] == "-":
-            mutations[-1].old.append(line[1:].strip())
+            mutations[-1].old += line[1:].strip() + "\n"
         elif line[0] == "+":
-            mutations[-1].new.append(line[1:].strip())
-        elif line[0] == "@":
-            mutations[-1].test = line[1:].strip()
+            mutations[-1].new += line[1:].strip() + "\n"
         else:
-            reason = re.fullmatch(r"= equivalent: (.+)", line)
-            if not reason:
-                sys.exit(f"{path}:{n}: expected \"= equivalent: reason\"")
-            mutations[-1].equivalent = reason[1]
+            rule = re.fullmatch(r"= equivalent: (\S.*)|@ (\w+)", line)
+            if not rule:
+                sys.exit(f"{path}:{n}: expected \"= equivalent: reason\" or \"@ test\"")
+            if mutations[-1].equivalent or mutations[-1].test:
+                sys.exit(f"{path}:{n}: more than one \"=\" or \"@\" line in an entry")
+            mutations[-1].equivalent, mutations[-1].test = rule.groups()
     if not mutations:
         sys.exit(f"{path}: no mutations")
     names = [m.name for m in mutations]
     for m in mutations:
-        if not m.old:
-            sys.exit(f"{path}:{m.line}: [{m.name}] has no \"-\" line")
+        old, new = ([t for t, _, _ in tokens(text)] for text in (m.old, m.new))
+        if not old:
+            sys.exit(f"{path}:{m.line}: [{m.name}] has no old text")
+        if old == new:
+            sys.exit(f"{path}:{m.line}: [{m.name}] changes nothing")
         if names.count(m.name) > 1:
             sys.exit(f"{path}:{m.line}: [{m.name}] is there twice")
     return mutations
@@ -66,16 +69,32 @@ def sources():
     return sorted(p for d in ("src", "include") for p in (ROOT / d).rglob("*") if p.suffix in SUFFIXES)
 
 
-def find(mutation, texts):
-    """The only place of the old text, as (path, match); otherwise a message. Line breaks, indentation and // comments
-    between the words do not matter, so moving code or changing a comment does not break an entry."""
-    words = " ".join(mutation.old).split()
-    pattern = re.compile(r"(?:\s|//[^\n]*\n)+".join(re.escape(w) for w in words))
-    places = [(p, m) for p, text in texts.items() for m in pattern.finditer(text)]
+# Comments, strings and characters, words and numbers; any other character is a token by itself
+TOKEN = re.compile(r'''(//[^\n]*|/\*.*?\*/)|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\w+|\S''', re.DOTALL)
+
+
+def tokens(text):
+    """The C++ tokens without the comments, as [(token, start, end)]"""
+    return [(m[0], m.start(), m.end()) for m in TOKEN.finditer(text) if not m[1]]
+
+
+def find(mutation, sources):
+    """The only place of the old text in the code, as (path, start, end); otherwise a message. Tokens are compared, so
+    spaces, line breaks and comments make no difference, and a comment, a string or a part of a name is no match."""
+    old = [t for t, _, _ in tokens(mutation.old)]
+    places = []
+    for path, code in sources.items():
+        names = [t for t, _, _ in code]
+        places += [(path, code[i][1], code[i + len(old) - 1][2]) for i in range(len(names) - len(old) + 1)
+                   if names[i:i + len(old)] == old]
     if len(places) == 1:
         return places[0], None
-    where = ", ".join(f"{p.relative_to(ROOT)}:{texts[p].count(chr(10), 0, m.start()) + 1}" for p, m in places)
+    where = ", ".join(position(*p[:2]) for p in places)
     return None, f"found at {len(places)} places ({where}), must be 1" if places else "not found in src/ and include/"
+
+
+def position(path, start):
+    return f"{path.relative_to(ROOT)}:{path.read_text(encoding='utf-8').count(chr(10), 0, start) + 1}"
 
 
 class Builder:
@@ -141,10 +160,11 @@ def main():
 
     mutations = read_mutations(pathlib.Path(__file__).with_name("mutations.txt"))
     texts = {p: p.read_text(encoding="utf-8") for p in sources()}
+    code = {p: tokens(text) for p, text in texts.items()}
     # All entries are looked up first, also those that --only leaves out
     places, bad = {}, 0
     for m in mutations:
-        places[m.name], error = find(m, texts)
+        places[m.name], error = find(m, code)
         if error:
             print(f"DOES NOT APPLY  [{m.name}] (mutations.txt:{m.line}): {error}")
             bad += 1
@@ -167,11 +187,11 @@ def main():
 
         def check(item):
             number, m = item
-            path, match = places[m.name]
+            path, start, end = places[m.name]
             tree = builder.tree(str(number))
             relative = path.relative_to(ROOT)
             text = texts[path]
-            (tree / relative).write_text(text[:match.start()] + "\n".join(m.new) + text[match.end():], encoding="utf-8")
+            (tree / relative).write_text(text[:start] + m.new.rstrip() + text[end:], encoding="utf-8")
             # A change of a header is also one for the test programs
             objects, error = original, None
             if relative.parts[0] == "include":
@@ -201,9 +221,7 @@ def main():
                     print(f"SURVIVED        [{m.name}] (mutations.txt:{m.line}): no test notices it")
                     bad += 1
                 else:
-                    path, match = places[m.name]
-                    place = f"{path.relative_to(ROOT)}:{texts[path].count(chr(10), 0, match.start()) + 1}"
-                    print(f"noticed         [{m.name}] ({place}): {', '.join(failed)}")
+                    print(f"noticed         [{m.name}] ({position(*places[m.name][:2])}): {', '.join(failed)}")
                     noticed += 1
     left_out = len(mutations) - len(selected) - sum(not p for p in places.values())
     print(f"{'FAIL' if bad else 'PASS'}: {len(mutations)} mutations: {noticed} noticed, {equivalent} equivalent, "
