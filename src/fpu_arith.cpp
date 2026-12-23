@@ -314,6 +314,10 @@ Extended multiplyNumbers(Context& c, const Format& f, const Number& d, const Num
     return finish(c, f, sign, exp, m);
 }
 
+// The second bit after a mantissa of 64 bits. Rounding does not need it, but the MC68040 shows it in its state frames,
+// so a quotient or root has it in Context::intermediate.
+const uint64_t kRound = (uint64_t)1 << 62;
+
 // d / s, neither a NAN
 Extended divideNumbers(Context& c, const Format& f, const Number& d, const Number& s) {
     const bool sign = d.sign != s.sign;
@@ -345,10 +349,17 @@ Extended divideNumbers(Context& c, const Format& f, const Number& d, const Numbe
             q |= 1;
         }
     }
-    // The rest of the quotient is rest / s.mant. It is never exactly 1/2: that quotient would have 65 bits, and its
-    // product with s.mant more than the 64 bits of d.mant.
+    // The rest of the quotient is rest / s.mant. It is never a multiple of 1/4: a quotient of 65 or 66 bits times
+    // s.mant would have more than the 64 bits of d.mant.
     U128 m = {q, 0};
-    if (rest) m.lo = rest > s.mant - rest ? kTop | 1 : 1;
+    if (rest) {
+        const uint64_t other = s.mant - rest;
+        m.lo = rest > other ? kTop | 1 : 1;
+        if (c.intermediate) {
+            rest = rest > other ? rest - other : rest << 1;
+            if (rest > s.mant - rest) m.lo |= kRound;
+        }
+    }
     return finish(c, f, sign, exp, m);
 }
 
@@ -527,12 +538,23 @@ Extended sqrt(Context& c, Extended src) {
             root |= 1;
         }
     }
-    // The exact root is above root + 1/2 if rest > root, and never equal to it
+    // The exact root is above root + 1/2 if rest > root, and never equal to it. The same for the next bit, after one
+    // more step: the square of a root of 65 or 66 bits has more bits than the radicand.
     U128 m = {root, 0};
     if (rest.hi || rest.lo > root) {
         m.lo = kTop | 1;
     } else if (rest.lo) {
         m.lo = 1;
+    }
+    if (c.intermediate && m.lo) {
+        const uint64_t guard = m.lo >> 63;
+        rest = shiftLeft(rest, 2);
+        if (guard) {
+            const U128 trial = {root >> 62, (root << 2) | 1};
+            rest = subtract(rest, trial);
+        }
+        const U128 longer = {root >> 63, (root << 1) | guard};
+        if (less(longer, rest)) m.lo |= kRound;
     }
     return finish(c, c.precision, false, e >> 1, m);
 }
