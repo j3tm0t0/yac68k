@@ -93,13 +93,16 @@ computed from, and aborts if it does not. CI runs the unit tests and SingleStepT
 
 ## Sanitizers
 
-CI runs the unit tests and the examples with AddressSanitizer and UndefinedBehaviorSanitizer (Clang). To do the same:
+CI runs the unit tests, SingleStepTests/m68000 (see below) and the examples with AddressSanitizer and
+UndefinedBehaviorSanitizer (Clang 18 on Linux, where AddressSanitizer also finds memory leaks). Locally:
 
 ```sh
 cmake -S . -B build-san -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug \
-  "-DCMAKE_CXX_FLAGS=-O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+  "-DCMAKE_CXX_FLAGS=-O1 -fsanitize=address,undefined,local-bounds -fno-sanitize-recover=all -fno-omit-frame-pointer"
 cmake --build build-san && cd build-san && ctest --output-on-failure
 ```
+
+With `-DYAC68K_SST_DIR=DIR` for SingleStepTests/m68000.
 
 ## Coverage
 
