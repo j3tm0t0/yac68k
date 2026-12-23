@@ -85,8 +85,8 @@ add_subdirectory(external/yac68k)
 target_link_libraries(your_emulator PRIVATE yac68k::yac68k)
 ```
 
-With FetchContent, as in the [quick start](#quick-start). Tests and examples are not built when yac68k is a
-subdirectory or fetched with FetchContent (`YAC68K_BUILD_TESTS` / `YAC68K_BUILD_EXAMPLES` are `ON` only for a
+With FetchContent, as in the [quick start](#quick-start). By default, tests and examples are not built when yac68k is a
+subdirectory or fetched with FetchContent (`YAC68K_BUILD_TESTS` / `YAC68K_BUILD_EXAMPLES` default to `ON` only in a
 top-level build).
 
 Installed with `cmake --install` (CMake 3.15 or later; static library, headers and a CMake package config), then found
@@ -104,8 +104,8 @@ target_link_libraries(your_emulator PRIVATE yac68k::yac68k)
 ```
 
 While the version is 0.x, `find_package` accepts only the same minor version (0.1.x for 0.1), because a new minor
-version may change the API. The install rules exist only in a top-level build (`YAC68K_INSTALL`, `ON` only for a
-top-level build). A `YAC68K_SETJMP_HEADER` given at build time is part of the installed target, so that header must
+version may change the API. The install rules are added by default only in a top-level build (`YAC68K_INSTALL`
+defaults to `ON` only there). A `YAC68K_SETJMP_HEADER` given at build time is part of the installed target, so that header must
 also be on the include path of the projects that use it.
 
 Or compile `src/*.cpp` as part of your own target, with your own flags and `include/` on the include path.
@@ -169,12 +169,13 @@ class Board : public m68k::Bus {
 
 - `Cpu cpu(&bus)` does not reset the CPU and makes no bus access. It starts with SR = $2700 and all registers 0.
 - `reset()` does the reset exception: it reads the initial SSP from address 0 and the PC from address 4, then
-  fetches the first two words of the program. It takes 40 cycles and adds them to the cycle counter (it does not set
+  fetches the first two words of the program. It takes 40 cycles (without wait states) and adds them to the cycle counter (it does not set
   the counter to 0). It sets S, clears T and sets the interrupt mask to 7. D0-D7, A0-A6, USP and the condition codes
   keep their values. It does not call `resetDevices()`. A bus error or an odd initial PC during the reset halts the
   CPU.
 - `step()` executes one instruction, or takes one exception, and returns the cycles used. With T set it also takes
-  the trace exception that follows the instruction. The return value is an `int`, so it is correct while one step
+  the trace exception that follows the instruction (there is none after an illegal instruction, line A / line F, a
+  privilege violation, or a bus or address error). The return value is an `int`, so it is correct while one step
   takes less than 2^31 cycles.
 - `run(n)` executes instructions until at least `n` cycles have passed, and returns the cycles used. It usually
   runs a little longer than `n`, because it stops only between instructions. `run(n)` with `n <= 0` returns 0 and
@@ -185,10 +186,13 @@ class Board : public m68k::Bus {
 - `halted()` is true after a double fault (a bus or address error during the processing of another one, or during
   the reset). A halted CPU executes nothing; each `step()` takes 4 cycles. `reset()` and `setRegisters()` end
   the halted state; `loadState()` sets it as saved.
-- `stopped()` is true while the CPU waits in STOP. Each `step()` then takes 4 cycles. `waitingInStop()` is true while
+- `stopped()` is true while the CPU waits in STOP. STOP fetches nothing. While no interrupt wakes the CPU, each
+  `step()` takes 4 cycles. `waitingInStop()` is true while
   stopped and the current interrupt level would not wake the CPU, so the host can skip ahead to the next device
   event (see [examples/board.cpp](examples/board.cpp)).
 - The RESET instruction calls `resetDevices()` at its start and takes 132 cycles.
+- Cycle counts in this README are without wait states. Instruction counts in the [tables](#differences-from-the-manual)
+  are without the effective address time, as in the manual.
 
 ### Interrupts
 
@@ -208,7 +212,8 @@ Call `cpu.busError(addr, write, fc)` from a Bus callback, with the address, the 
 that access. The CPU aborts the instruction and takes the bus error exception (vector 2). A bus error during the
 processing of another bus or address error halts the CPU (double fault).
 
-`busError()` does not return. It leaves the callback with `longjmp` to `step()`, `run()` or `reset()`. So:
+`busError()` does not return. It leaves the callback with `longjmp` to `step()`, `run()` or `reset()` (from
+`interruptAck()`, back into the interrupt processing, which then takes a spurious interrupt). So:
 
 - Call it only inside a bus access that the CPU made, never from outside (for example from a debugger that reads
   memory).
@@ -220,9 +225,10 @@ processing of another bus or address error halts the CPU (double fault).
 
 ### Callbacks
 
-From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions),
-`setFastPage()` / `clearFastPages()`, and `busError()`. Do not call `step()`, `run()`, `reset()`, `saveState()` or
-`loadState()`.
+From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions) and
+`setFastPage()` / `clearFastPages()`. Call `busError()` only from the memory callbacks (`read8`, `read16`, `write8`,
+`write16`, `tasRead`, `tasWrite`) and from `interruptAck()`, not from `resetDevices()`. Do not call `step()`, `run()`,
+`reset()`, `saveState()` or `loadState()`.
 
 ### Registers and STOP
 
@@ -231,10 +237,12 @@ From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes
   if you change the PC, also load the two words at the new PC.
 - `setRegisters()` also ends the halted and stopped states.
 - While stopped, `getRegisters()` gives the address of the STOP instruction as PC, and the STOP and its immediate
-  as the prefetch words. Passing those registers back to `setRegisters()` leaves the stopped state, so the CPU
-  executes the STOP again. An interrupt taken before that returns to the STOP; in user mode the STOP is a privilege
-  violation; with T set by the STOP, the trace exception follows it. Use `saveState()` / `loadState()` to keep the
-  stopped state.
+  as the prefetch words.
+- Passing those registers back to `setRegisters()` leaves the stopped state, so the CPU executes the STOP again:
+  - an interrupt taken before that returns to the STOP;
+  - in user mode the STOP is a privilege violation;
+  - with T set by the STOP, the trace exception follows it.
+- Use `saveState()` / `loadState()` to keep the stopped state.
 - An interrupt or trace exception that ends the stopped state stacks the address of the instruction after the
   STOP.
 
@@ -242,12 +250,12 @@ From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes
 
 `cpu.setFastPage(supervisor, page, read, write)` maps a 64 KB page (address bits 23-16, `page` 0-255) to host
 memory, which holds the bytes in 68000 order (big-endian). The CPU then reads or writes that page directly, without
-calling the Bus. This is for plain RAM and ROM.
+calling the Bus. Use it only for memory without side effects and without bus errors: plain RAM and ROM.
 
 - `read` and `write` are separate. `nullptr` means "call the Bus" (the default). For ROM, give `read` and leave
   `write` as `nullptr`, so that writes still reach the Bus.
 - User (FC 1, 2) and supervisor (FC 5, 6) accesses have separate tables. Map both if both see the same memory.
-- Fast pages are used for every access by the CPU, including instruction fetches and the vector reads of the reset
+- All memory accesses except TAS use the tables, including instruction fetches and the vector reads of the reset
   and of exceptions.
 - An access through a fast page still counts 4 cycles, but cannot have wait states or a bus error.
 - TAS does not use the table: it always calls `tasRead()` / `tasWrite()` (by default `read8()` / `write8()`). If
@@ -288,17 +296,18 @@ and timing of the bus accesses match in 99.8% of them. Details: [docs/accuracy.m
 - SST: the value of SingleStepTests/m68000. No other evidence.
 - Inferred: SingleStepTests has no such case. The rule is extended from similar cases in the data.
 - Approximation: no data. A simple choice: a fixed value, or one that gives the manual's total.
-- None: no data and no source in this repository. Only what the core does.
+- WinUAE: chosen to match the behaviour of the WinUAE emulator. SingleStepTests has no such case, so the values are
+  not confirmed by data. No hardware measurement or document was found.
 
 Where the manual gives a different value:
 
 | What | Manual | yac68k | Source |
 | --- | --- | --- | --- |
-| ADDQ.W #,An | 4 cycles (Table 8-5) | 8, like SUBQ.W #,An | SST |
+| ADDQ.W #,An | 4 cycles (Table 8-5) | 8, like SUBQ.W #,An and the long forms (8 in the manual too) | SST |
 | ANDI.L #,Dn | 14 cycles (Table 8-5) | 16 | SST |
 | TAS to memory | 14+ cycles (Table 8-6) | 10 + effective address time | SST |
 | BTST Dn,#data (immediate destination) | 8 cycles (Tables 8-1, 8-8) | 10 | SST |
-| CHK, trap taken | 40 cycles (Table 8-14) | 38 if Dn > bound; if Dn < 0, 40, but 38 when the 16-bit Dn - bound overflows to a positive value | SST |
+| CHK, trap taken | 40 cycles (Table 8-14) | 38 if Dn > bound (checked first); otherwise, for Dn < 0, 40, or 38 when the 16-bit Dn - bound overflows to a positive value | SST |
 | LINK A7 | SP - 4 -> SP; An -> (SP), so it pushes the new A7 | pushes A7 as it was before the decrement | SST |
 | UNLK A7 | An -> SP; (SP) -> An; SP + 4 -> SP, so A7 = value read + 4 | A7 = the value read | SST |
 | Address error | 50 cycles (Table 8-14) | 58 from the faulting access (4 for that access, 8 internal, 7 writes, the vector, 2 fetches with 2 internal cycles between them) | SST |
@@ -310,10 +319,10 @@ Where the manual gives only a maximum, or leaves the value undefined:
 | What | Manual | yac68k | Source |
 | --- | --- | --- | --- |
 | BCHG, BCLR, BSET with a Dn destination | maximum (Table 8-8) | 2 cycles less for bit numbers 0-15 | SST |
-| DIVU, DIVS | maximum 140 / 158 (Table 8-4) | exact count per operand, from a formula fitted to the data: at most 136 / 156; overflow: DIVU 10, DIVS 16 (18 with a negative dividend) | SST |
-| DIVS overflow that the early check does not catch | not given | the cycles of the normal formula | SST |
+| DIVU, DIVS | maximum 140 / 158 (Table 8-4) | an operand-dependent count, from a formula fitted to the data: at most 136 / 156; DIVU overflow 10; DIVS overflow found by the first check (upper word of \|dividend\| >= \|divisor\|) 16, 18 with a negative dividend | SST |
+| DIVS overflow with the upper word of \|dividend\| < \|divisor\| | not given | the cycles of the normal formula | SST |
 | DIVU, DIVS overflow flags | N, Z undefined | N = 1, Z = 0 | SST |
-| DIVU, DIVS divide by zero flags | N, Z undefined | DIVU: N = bit 31 of Dn, Z = (upper word of Dn = 0); DIVS: N = 0, Z = 1 | None |
+| DIVU, DIVS divide by zero flags | N, Z, V undefined; C cleared | DIVU: N = bit 31 of Dn, Z = (upper word of Dn = 0); DIVS: N = 0, Z = 1; V = C = 0 | WinUAE |
 | CHK flags | N set if Dn < 0, cleared if Dn > bound, otherwise undefined; Z, V, C undefined | N = Dn < 0 (also without a trap), Z = (Dn = 0), V = C = 0 | SST |
 | ABCD, SBCD, NBCD flags | N, V undefined | N = bit 7 of the result; V set when the decimal correction changes bit 7 from 0 to 1 (ABCD) or from 1 to 0 (SBCD, NBCD) | SST |
 | Address error: stacked PC, IR, status word, An after (An)+ / -(An), flags of MOVE.L | not given | rules in [docs/accuracy.md](docs/accuracy.md#address-errors) | SST |
