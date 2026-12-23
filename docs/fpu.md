@@ -157,8 +157,9 @@ progress; one that is damaged but valid continues with another instruction or op
 ### Timing
 
 After `setTiming(true)`, an instruction takes the time of the section [Execution times](#execution-times). An operand
-from the CPU first needs 3 clocks to get to the inside of the FPU, or 5 for D (UM 8-24). The class has no clock. Tell
-it with `addCycles()` how much time has passed, in clocks of the FPU, before each access to it, for example:
+from the CPU first needs 3 clocks to get to the inside of the FPU, or 5 for D (UM 8-24); the k-factor from a data
+register adds nothing. The class has no clock. Tell it with `addCycles()` how much time has passed, in clocks of the
+FPU, before each access to it, for example:
 
 ```cpp
 void syncFpu() { // the CPU runs at 8 MHz, the FPU at 16 MHz. now(): clocks of the CPU since the start
@@ -177,14 +178,15 @@ Without these calls the time does not pass, and a program that waits for the FPU
   FMOVEM and the moves of control registers. An exception of the earlier instruction is reported after that time, as
   the response to the command that waits, except to FMOVEM and moves of control registers.
 - FMOVE to memory answers $8900 during the conversion, then asks for the transfer.
-- FSAVE gets the format word $0100 (come again) until the instruction is complete.
+- FSAVE gets the format word $0100 (come again) until the instruction is complete, or for FMOVE to memory until the
+  conversion is.
 - An abort (a write to the control register) ends the instruction on the MC68881. The MC68882 only aborts an
   instruction for which the driver still has accesses to make, such as the read of the response after an operand or
   the write of the instruction address. After that the effect is undefined (UM 7-4); here the instruction completes. A
   protocol violation, FRESTORE and a reset end it on both.
 
-Commands that move registers or control registers, and conditions, take no time of their own. The time that is left is in
-`Mc68881State`; whether there are execution times is not, so call `setTiming()` before `loadState()`.
+Commands that move registers or control registers, and conditions, take no time of their own. The time that is left is
+in `Mc68881State`; whether there are execution times is not, so call `setTiming()` before `loadState()`.
 
 The MC68882 has a conversion unit besides its arithmetic unit, so it can begin an instruction while it is busy with
 another one (UM 5.1.1.2). What the second instruction does while the first one is in the arithmetic unit:
@@ -320,7 +322,7 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Peripheral: abort during the transfer of a frame | not stated | no instruction is in progress and no exception is pending |
 | Time of FADD, FCMP, FDIV, FMOD, FMUL, FREM, FSCALE, FSGLDIV, FSGLMUL and FSUB with two normalized numbers | Table 8-14 refers to footnotes that are not in the first edition | from the typical total (Table 8-2), less the other parts, see [Execution times](#execution-times) |
 | Time of an operand error, or of an operation with a NAN in the destination, with an unnormalized source | longer for a denormalized source (Table 8-19), which UM 3.2.2 distinguishes from an unnormalized one | as with a normalized source, unless the number becomes denormalized with the conversion of the operand. FMOVE.X to memory makes the same distinction |
-| Timing: abort while the MC68881 is busy | the destination register is undefined (UM 7-4) | it has the new result. FPSR is as before the instruction |
+| Timing: an abort, protocol violation or FRESTORE that ends an instruction before its time is over | the destination register is undefined after an abort, and no other registers are disturbed (UM 7-4) | it has the new result, if the instruction has one. FPSR is as before the instruction. The exceptional operand of an idle frame can be the new one |
 | Timing: FSAVE while the FPU is busy | transcendental functions, FMOD, FREM and packed decimal stop at checkpoints and give a busy frame, others end first (UM 6-36) | every instruction ends first, so FSAVE waits longer |
 | Timing, MC68882: an exception is enabled | instructions overlap, and exceptions are reported one after the other (UM 5-6) | no overlap, so a program can take longer than on the chip |
 | Timing, MC68882: FMOVE with the precision single or double | from one FP register to another one, no concurrency (UM 8-32); Table 5-5 has partial concurrency | Table 5-5 |

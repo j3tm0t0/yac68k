@@ -767,6 +767,23 @@ void testOverlapInteger() {
     d.write16(kCommand, 0x5cba);
     CHECK_EQ(d.read16(kResponse), 0x0900);
     CHECK_EQ(stateOf(d).written, 2);
+    // The registers of other commands
+    static const struct {
+        uint16_t word;
+        uint8_t written;
+    } kCommands[] = {{0x41b0, 1 | 1 << 3}, {0x41b7, 1 << 3 | 1 << 7},              // FSINCOS.L
+                     {0x41b8, 0}, {0x41ba, 0}, {0x1db8, 0}, {0x1da2, 1 << 3}, {0x1db1, 1 << 3 | 1 << 1}}; // FCMP, FTST
+    for (const auto& c : kCommands) {
+        Mc68881 e(FpuModel::MC68882);
+        e.setTiming(true);
+        e.write16(kCommand, c.word);
+        if (e.read16(kResponse) == 0x9504) {
+            writeLong(e, kOperand, 1);
+            e.read16(kResponse);
+        }
+        CHECK_EQ(stateOf(e).written, c.written);
+        CHECK_EQ(stateOf(e).clocks != 0, 1);
+    }
 }
 
 // Saved states with two instructions in progress
@@ -865,6 +882,12 @@ void testOverlapState() {
     s.waitClocks = s.clocks;
     CHECK_EQ(accepted(s), false);
     s.waitClocks++;
+    CHECK_EQ(accepted(s), true);
+    s.waitClocks--;
+    s.word = 0x6680; // FMOVE.S FP5,<ea>
+    s.written = 1 << 5;
+    CHECK_EQ(accepted(s), false);
+    s.written = 1 << 6;
     CHECK_EQ(accepted(s), true);
     // The longest times: FMOVE.P to memory, and two instructions
     s = transfer;
@@ -2278,6 +2301,14 @@ void testState(uint32_t clocks) {
         s.address = 1;
         CHECK_EQ(d.loadState(s), phase == 0);
     }
+    // FMOVE.L to memory asks for the address during the conversion, and the state is valid without it
+    s = stateOf(Mc68881(FpuModel::MC68882));
+    s.phase = 6;
+    s.word = 0x6000;
+    s.fpu.used = true;
+    s.waitClocks = 1;
+    s.address = 1;
+    CHECK_EQ(Mc68881(FpuModel::MC68882).loadState(s), true);
     // Clocks only where the FPU can be busy
     static const struct {
         uint8_t phase;

@@ -113,8 +113,8 @@ uint16_t Mc68881::read16(uint32_t address) {
 void Mc68881::write16(uint32_t address, uint16_t value) {
     switch (address & 0x1e) {
     case 0x02: { // control: any value aborts and acknowledges (UM 7-4)
-        // The MC68882 completes an earlier instruction. The last one can be aborted until the driver has made all of its
-        // accesses, also the read of the response after the operand and the write of the instruction address.
+        // The MC68882 completes an earlier instruction. The last one can be aborted until the driver has made all of
+        // its accesses, also the read of the response after the operand and the write of the instruction address.
         const bool last = phase_ == kRelease ? readsAgain(command()) : phase_ == kIdle && address_;
         address_ = 0;
         if (keepsException()) break;
@@ -706,7 +706,9 @@ bool Mc68881::loadState(const Mc68881State& s) {
     case kRelease: valid = c.transfer == kOperandIn; break;
     case kException: valid = isException(s.primitive); break;
     case kConverting: valid = c.transfer == kOperandOut && c.dataRegister != kNoRegister; break;
-    case kRequest: valid = c.transfer == kOperandOut || (isRegisters(c.transfer) && c.dataRegister != kNoRegister); break;
+    case kRequest:
+        valid = c.transfer == kOperandOut || (isRegisters(c.transfer) && c.dataRegister != kNoRegister);
+        break;
     case kRegister: valid = c.dataRegister != kNoRegister && s.longs == 0; break;
     case kSelect: valid = isRegisters(c.transfer); break;
     case kTransferIn:

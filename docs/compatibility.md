@@ -147,5 +147,5 @@ These rules also hold for the 68010 and later models:
   defaults, so adding one is a minor change.
 - The FPU, the MMU and the contents of the caches get structs of their own, each with its own `VERSION` and the same
   rules. `Mc68881State` is the first one. It contains a `FpuState`, and its `VERSION` changes whenever that of
-  `FpuState` does, so one `static_assert` is enough. For an older state, fill in both `version` fields as saved. Its model is fixed when the object is constructed, so
-  `loadState()` rejects the state of the other model.
+  `FpuState` does, so one `static_assert` is enough. For an older state, fill in both `version` fields as saved. Its
+  model is fixed when the object is constructed, so `loadState()` rejects the state of the other model.
