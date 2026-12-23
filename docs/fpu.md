@@ -17,7 +17,8 @@ heap, no libc. They are not in `yac68k.cmake` or `yac68k.mk`. Every platform giv
 - FABS, FNEG, FINT, FINTRZ, FGETEXP, FGETMAN, FSCALE, FSGLMUL, FSGLDIV
 - FTST, the condition codes, the 32 conditions with BSUN, and FMOVECR
 - Conversion from and to packed decimal, with the k-factor
-- FETOX, FETOXM1, FTWOTOX, FTENTOX, FSINH, FCOSH, FTANH (`src/fpu_functions.cpp`)
+- FETOX, FETOXM1, FTWOTOX, FTENTOX, FSINH, FCOSH, FTANH, FLOGN, FLOGNP1, FLOG2, FLOG10, FATANH, FATAN, FASIN, FACOS
+  (`src/fpu_functions.cpp`)
 
 What differs from x87 and from most IEEE 754 libraries:
 
@@ -47,8 +48,12 @@ units of a rounding boundary, for random operands about once in 10^13. In the co
 - Exponential functions: x is split into a multiple of ln 2 / 32 and a rest below 0.011. A table has the powers of
   2^(1/32), and a Taylor series of 14 terms gives e^rest - 1.
 - FSINH, FCOSH and FTANH come from e^x - 1 or e^x. Below 2^-40 two terms of their own series are enough.
+- Logarithms: x = 2^e * m, with m next to a multiple f of 1/32. A table has ln f, and a series of 11 terms gives
+  ln(m / f) = 2 atanh((m - f) / (m + f)). FATANH comes from ln(1 + x).
+- FATAN: 1/x for x of 1 and more, then a table of atan(i / 32) and a series of 12 terms. FASIN and FACOS use FATAN and
+  a square root, in forms without cancellation.
 - Measured by `fpu_accuracy_test` before rounding (10 million operands): 2^-113.6 for FTENTOX, 2^-113.7 for FETOX,
-  FETOXM1, FSINH and FCOSH, 2^-122.9 for FTANH, 2^-125.2 for FTWOTOX.
+  FETOXM1, FSINH and FCOSH, 2^-121.0 for FATANH, 2^-122.9 for FTANH, 2^-124.8 or less for the others.
 - The constants and tables are in `src/fpu_tables.inc`, computed by `tests/fpu_constants_gen.cpp` with MPFR.
 
 ## Where the manuals contradict each other or say nothing
@@ -87,6 +92,8 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Integer digit when an infinity or a NAN is stored as packed decimal | don't care | 0 |
 | Exponent when zero is stored as packed decimal | $000 to $999 | +000 |
 | INEX2 after a transcendental function with an exact result, such as 10^2 | may be set (UM 4-7) | not set |
+| FATANH of 1 and -1 | minus infinity for 1 and plus infinity for -1 (UM 4-26, 6-13, and later manuals), although the limits of the function have the opposite signs | as in the manuals |
+| FLOGNP1 of -1 | UM 4-58: DZ and a NAN; UM 6-13: DZ and minus infinity | minus infinity |
 
 The constants of FMOVECR are in `src/fpu_constants.inc`, which `tests/fpu_constants_gen.cpp` computes with GNU MPFR.
 

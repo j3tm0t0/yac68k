@@ -18,6 +18,7 @@ enum Op {
     kTest, kConstant,
     kFromPacked, kToPacked,
     kEtox, kEtoxm1, kTwotox, kTentox, kSinh, kCosh, kTanh,
+    kLogn, kLognp1, kLog2, kLog10, kAtanh, kAtan, kAsin, kAcos,
     kOps
 };
 
@@ -92,6 +93,14 @@ inline Result run(const Case& t) {
     case kSinh: r.x = m68k::fpu::sinh(c, t.src); break;
     case kCosh: r.x = m68k::fpu::cosh(c, t.src); break;
     case kTanh: r.x = m68k::fpu::tanh(c, t.src); break;
+    case kLogn: r.x = m68k::fpu::logn(c, t.src); break;
+    case kLognp1: r.x = m68k::fpu::lognp1(c, t.src); break;
+    case kLog2: r.x = m68k::fpu::log2(c, t.src); break;
+    case kLog10: r.x = m68k::fpu::log10(c, t.src); break;
+    case kAtanh: r.x = m68k::fpu::atanh(c, t.src); break;
+    case kAtan: r.x = m68k::fpu::atan(c, t.src); break;
+    case kAsin: r.x = m68k::fpu::asin(c, t.src); break;
+    case kAcos: r.x = m68k::fpu::acos(c, t.src); break;
     default: break;
     }
     r.exc = c.exc;
@@ -251,7 +260,24 @@ private:
 
     // Operands of the transcendental functions
     void forFunction(Case& t, uint32_t how) {
+        if (t.op >= kLogn && t.op <= kLog10 && below(16)) t.src.signExp &= 0x7fff;
         if (how == 0) return;
+        if (t.op >= kLogn && how >= 6) {
+            if (how == 6 && below(2)) {
+                // Next to 1, where logarithms are 0 and the inverse functions end
+                t.src.mant = shifted(0, 64);
+                t.src.mant |= (uint64_t)1 << 63;
+                if (below(2)) t.src.mant = 0 - (t.src.mant << 1 >> 1);
+                setExp(t.src, t.src.mant << 1 >> 1 > (uint64_t)1 << 62 ? 0x3ffe : 0x3fff);
+            } else {
+                // Powers of ten and two, and their neighbours
+                m68k::fpu::Context c = {m68k::fpu::kToNearest, m68k::fpu::kExtended, 0};
+                const m68k::fpu::Extended n = m68k::fpu::fromInteger((int32_t)below(30));
+                t.src = below(2) ? tentox(c, n) : twotox(c, n);
+                if (below(2)) t.src.mant = near(t.src.mant);
+            }
+            return;
+        }
         if (how < 5) {
             // Where the functions are interesting
             setExp(t.src, 0x3fff - 8 + (int)below(23));
@@ -392,6 +418,6 @@ inline uint64_t checksum(uint32_t cases) {
 
 // The value of checksum(kChecksumCases). fpu_oracle_test checks these cases, and then this value.
 const uint32_t kChecksumCases = 20000;
-const uint64_t kChecksum = 0x3d2ce97e48d4d4aaULL;
+const uint64_t kChecksum = 0xa49c024ca4847f4aULL;
 
 } // namespace fpu_cases

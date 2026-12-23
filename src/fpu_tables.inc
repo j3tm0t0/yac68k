@@ -3,6 +3,8 @@ const Constant kLnTwo = {-1, 0xb17217f7d1cf79abULL, 0xc9e3b39803f2f6afULL};
 const Constant kLog2E = {0, 0xb8aa3b295c17f0bbULL, 0xbe87fed0691d3e89ULL};
 const Constant kLnTen = {1, 0x935d8dddaaa8ac16ULL, 0xea56d62b82d30a29ULL};
 const Constant kLog2Ten = {1, 0xd49a784bcd1b8afeULL, 0x492bf6ff4dafdb4dULL};
+const Constant kLog10E = {-2, 0xde5bd8a937287195ULL, 0x355baaafad33dc32ULL};
+const Constant kHalfPi = {0, 0xc90fdaa22168c234ULL, 0xc4c6628b80dc1cd1ULL};
 // 2^(i / 32) for i = -16 to 15
 const Constant kPowersOfTwo[32] = {
     {-1, 0xb504f333f9de6484ULL, 0x597d89b3754abe9fULL},
@@ -37,4 +39,67 @@ const Constant kPowersOfTwo[32] = {
     {0, 0xa9a15ab4ea7c0ef8ULL, 0x541e24ec3531fa73ULL},
     {0, 0xad583eea42a14ac6ULL, 0x4980a8c8f59a2ec4ULL},
     {0, 0xb123f581d2ac258fULL, 0x87d037e96d215d8eULL},
+};
+// |ln(i / 32)| for i = 23 to 46
+const Constant kLogarithms[24] = {
+    {-2, 0xa9157039c51ebe70ULL, 0x8164c759686a2209ULL},
+    {-2, 0x934b1089a6dc93c1ULL, 0xdf5bb3b60554e152ULL},
+    {-3, 0xfcc8e3659d9bcbecULL, 0xca0cdf301431b60fULL},
+    {-3, 0xd49f69e456cf1b79ULL, 0x5f53bd2e406e66e7ULL},
+    {-3, 0xadfa035aa1ed8fdcULL, 0x149767e410316d2cULL},
+    {-3, 0x88bc74113f23def1ULL, 0x9c5a0fe396f40f1eULL},
+    {-4, 0xc99af2eaca4c4570ULL, 0xeaf51f66692844baULL},
+    {-4, 0x842cc5acf1d03445ULL, 0x1fecdfa819b96098ULL},
+    {-5, 0x820aec4f3a222380ULL, 0xb9e3aea6c444ef07ULL},
+    {0, 0, 0},
+    {-6, 0xfc14d873c1980267ULL, 0xc7e09e3de453f5d6ULL},
+    {-5, 0xf85186008b15330bULL, 0xe64b8b775997898dULL},
+    {-4, 0xb78694572b5a5cdfULL, 0x24cdcf68cdb20673ULL},
+    {-4, 0xf1383b7157972f4fULL, 0x543fff0ff4f0aaeeULL},
+    {-3, 0x94aa97c0ffa91a60ULL, 0x2ee3880fb7d34428ULL},
+    {-3, 0xaff983853c9e9e43ULL, 0x9f105039091dd7f3ULL},
+    {-3, 0xca92d4e7a2b5a3b2ULL, 0x0983a9c5c4b3b133ULL},
+    {-3, 0xe47fbe3cd4d10d61ULL, 0x2ec0f797fdcd1257ULL},
+    {-3, 0xfdc8c36af1f1546aULL, 0xaa3361bca6965049ULL},
+    {-2, 0x8b3ae55d5d30701cULL, 0xe63eab883717047eULL},
+    {-2, 0x974715d708e984e1ULL, 0x6648d42840d9e6f7ULL},
+    {-2, 0xa30c5e10e2f613e8ULL, 0x5bd9bd99e39a20afULL},
+    {-2, 0xae8dedfac04e5284ULL, 0x6c707b8ffc22b3e7ULL},
+    {-2, 0xb9cebfb5de8034e7ULL, 0x12629fd69f7bcb56ULL},
+};
+// atan(i / 32) for i = 0 to 32
+const Constant kArcTangents[33] = {
+    {0, 0, 0},
+    {-6, 0xffeaaddd4bb12542ULL, 0x779d776dda8c6214ULL},
+    {-5, 0xffaaddb967ef4e36ULL, 0xcb2792dc0e2e0d51ULL},
+    {-4, 0xbf70c13017887460ULL, 0x93567e784cf83676ULL},
+    {-4, 0xfeadd4d5617b6e32ULL, 0xc897989f3e888ef8ULL},
+    {-3, 0x9eb77746331362c3ULL, 0x47619d250360fe85ULL},
+    {-3, 0xbdcbda5e72d81134ULL, 0x7b0b4f881c9c7488ULL},
+    {-3, 0xdc86ba9493051022ULL, 0xf621a5c1cb552f03ULL},
+    {-3, 0xfadbafc96406eb15ULL, 0x6dc79ef5f7a217e6ULL},
+    {-2, 0x8c5fad185f8bc130ULL, 0xca4748b1bf88298dULL},
+    {-2, 0x9b13b9b83f5e5e69ULL, 0xc5abb498d27af328ULL},
+    {-2, 0xa9856cca8e6a4edaULL, 0x99b7f77bf7d9e8c1ULL},
+    {-2, 0xb7b0ca0f26f78473ULL, 0x8aa32122dcfe4483ULL},
+    {-2, 0xc59269ca50d92b6dULL, 0xa1746e91f50a28deULL},
+    {-2, 0xd327761e611fe5b6ULL, 0x427c95e9001e7136ULL},
+    {-2, 0xe06da64a764f7c67ULL, 0xc631ed96798cb804ULL},
+    {-2, 0xed63382b0dda7b45ULL, 0x6fe445ecbc3a8d03ULL},
+    {-2, 0xfa06e85aa0a0be5cULL, 0x66d23c7d5dc8ecc2ULL},
+    {-1, 0x832bf4a6d9867e2aULL, 0x4b6a09cb61a515c1ULL},
+    {-1, 0x892aecdfde9547b5ULL, 0x094478fc472b4afcULL},
+    {-1, 0x8f005d5ef7f59f9bULL, 0x5c835e1665c43748ULL},
+    {-1, 0x94ac72c9847186f6ULL, 0x18c4f393f78a32f9ULL},
+    {-1, 0x9a2f80e671bdda20ULL, 0x4226f8e2204ff3bdULL},
+    {-1, 0x9f89fdc4f4b7a1ecULL, 0xf8b492644f0701e0ULL},
+    {-1, 0xa4bc7d1934f70924ULL, 0x19a87f2a457dac9fULL},
+    {-1, 0xa9c7abdc4830f5c8ULL, 0x916a84b5be7933f6ULL},
+    {-1, 0xaeac4c38b4d8c080ULL, 0x14725e2f3e52070aULL},
+    {-1, 0xb36b31c91f043691ULL, 0x590141744462f93aULL},
+    {-1, 0xb8053e2bc2319e73ULL, 0xcb2da55210a4443dULL},
+    {-1, 0xbc7b5deae98af280ULL, 0xd4113006e80fb290ULL},
+    {-1, 0xc0ce85b8ac526640ULL, 0x89dd62c46e92fa25ULL},
+    {-1, 0xc4ffaffabf8fbd54ULL, 0x8cb43d10bc9e0221ULL},
+    {-1, 0xc90fdaa22168c234ULL, 0xc4c6628b80dc1cd1ULL},
 };
