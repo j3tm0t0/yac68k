@@ -20,22 +20,41 @@ public:
     uint64_t wrong = 0;
     uint32_t clocks = 0; // that pass before each access
     int waits = 0;       // responses that told the CPU to wait
+    bool coprocessor = false; // the accesses of a 68020 on a 32-bit bus
 
     uint16_t read(uint32_t address) {
         device_.addCycles(clocks);
-        const uint16_t value = device_.read16(misplace(address));
+        address = misplace(address);
+        uint32_t wide = 0;
+        if (coprocessor && !device_.cpuSpaceRead(0x22000 | address, 2, wide)) return 0;
+        const uint16_t value = coprocessor ? (uint16_t)wide : device_.read16(address);
         sum = fpu_sequence::add(sum, value);
         return value;
     }
     void write(uint32_t address, uint16_t value) {
         device_.addCycles(clocks);
-        device_.write16(misplace(address), value);
+        address = misplace(address);
+        if (!coprocessor) {
+            device_.write16(address, value);
+        } else if (!device_.cpuSpaceWrite(0x22000 | address, 2, value)) {
+            sum++;
+        }
     }
     uint32_t readLong() {
+        uint32_t value = 0;
+        if (coprocessor) {
+            if (!device_.cpuSpaceRead(0x22010, 4, value)) return 0;
+            sum = fpu_sequence::add(fpu_sequence::add(sum, value >> 16), value & 0xffff);
+            return value;
+        }
         const uint32_t upper = read(0x10); // a statement of its own: the order matters
         return upper << 16 | read(0x12);
     }
     void writeLong(uint32_t address, uint32_t value) {
+        if (coprocessor) {
+            if (!device_.cpuSpaceWrite(0x22000 | address, 4, value)) sum++;
+            return;
+        }
         write(address, (uint16_t)(value >> 16));
         write(address + 2, (uint16_t)value);
     }

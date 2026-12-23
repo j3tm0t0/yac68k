@@ -2531,6 +2531,207 @@ void testState(FpuModel model, uint32_t clocks) {
     }
 }
 
+// The registers on the 32-bit bus of a 68020 (UM 7.2, Tables 7-2 and 9-3; MC68020 User's Manual 7.1.4)
+void testCpuSpace() {
+    Mc68881 d;
+    uint32_t v = 0x55;
+    // Only CPU space type 2 with the ID, with any value in A31-A20 and A12-A5
+    for (uint32_t bits = 0; bits < 128; bits++) {
+        for (int id = 0; id < 8; id++) {
+            const bool hit = bits == (0x10u | (uint32_t)id);
+            v = 0x55;
+            CHECK_EQ(d.cpuSpaceRead(bits << 13, 2, v, id), hit);
+            CHECK_EQ(v, hit ? 0x0802 : 0x55);
+            const Mc68881State before = stateOf(d);
+            CHECK_EQ(d.cpuSpaceWrite(bits << 13 | kSelect, 2, 0, id), hit); // a protocol violation
+            CHECK_EQ(same(before, stateOf(d)), !hit);
+            d.reset();
+        }
+    }
+    for (int id : {-1, 8, 16}) CHECK_EQ(d.cpuSpaceRead(0x20000 | (uint32_t)id << 13, 2, v, id), false);
+    CHECK_EQ(d.cpuSpaceRead(0xfff23fe0, 2, v), true);
+    CHECK_EQ(d.cpuSpaceRead(0x20000, 2, v), false); // the default is ID 1
+    CHECK_EQ(d.cpuSpaceWrite(0x20000, 2, 0), false);
+
+    // An operand of 1 or 2 bytes is in the upper part of the operand register, whatever the size of the access
+    const auto read = [&d](uint32_t address, int size) {
+        uint32_t value = 0;
+        CHECK_EQ(d.cpuSpaceRead(0x22000 | address, size, value), true);
+        return value;
+    };
+    const auto write = [&d](uint32_t address, int size, uint32_t value) {
+        CHECK_EQ(d.cpuSpaceWrite(0x22000 | address, size, value), true);
+    };
+    const struct {
+        int size;
+        uint32_t byte, word; // -2 as the operand
+    } kSizes[] = {{1, 0xfe, 0}, {2, 0xfe00, 0xfffe}, {4, 0xfe000000, 0xfffe0000}};
+    for (const auto& s : kSizes) {
+        for (int word = 0; word < 2; word++) {
+            if (word && s.size == 1) continue;
+            write(kCommand, 2, word ? 0x5000 : 0x5800); // FMOVE.W or FMOVE.B <ea>,FP0
+            CHECK_EQ(read(kResponse, 2), word ? 0x9502 : 0x9501);
+            write(kOperand, s.size, word ? s.word : s.byte);
+            CHECK_EQ(read(kResponse, 2), 0x0900);
+            CHECK_EQ(stateOf(d).fpu.fp[0].signExp, 0xc000);
+            CHECK_EQ(stateOf(d).fpu.fp[0].mant, 0x8000000000000000);
+            write(kCommand, 2, word ? 0x7000 : 0x7800);
+            CHECK_EQ(read(kResponse, 2), 0x8900);
+            CHECK_EQ(read(kResponse, 2), word ? 0xb102 : 0xb101);
+            const uint32_t got = read(kOperand, s.size);
+            CHECK_EQ(word ? got >> 8 * (s.size - 2) : got >> 8 * (s.size - 1), word ? 0xfffe : 0xfe);
+            CHECK_EQ(read(kResponse, 2), 0x0802);
+        }
+    }
+    // A long word is one access, of any size: the CPU repeats the bytes that it writes on the others
+    const struct {
+        uint32_t address;
+        int size;
+        uint32_t value, operand;
+    } kWrites[] = {{0x10, 4, 0x12345678, 0x12345678}, {0x10, 2, 0x1234, 0x12341234}, {0x12, 2, 0x1234, 0x12341234},
+                   {0x10, 1, 0x12, 0x12121212},       {0x13, 1, 0x12, 0x12121212},
+                   {0x11, 3, 0x345678, 0x78345678}};
+    for (const auto& w : kWrites) {
+        write(kCommand, 2, 0x8400); // FMOVE.L <ea>,FPIAR
+        CHECK_EQ(read(kResponse, 2), 0x9704);
+        write(w.address, w.size, w.value);
+        CHECK_EQ(read(kResponse, 2), 0x0802);
+        CHECK_EQ(stateOf(d).fpu.fpiar, w.operand);
+        write(kAddress, 4, 0);
+        write(w.address + 8, w.size, w.value);
+        CHECK_EQ(stateOf(d).fpu.fpiar, w.operand);
+    }
+    const struct {
+        uint32_t address;
+        int size;
+        uint32_t value;
+    } kReads[] = {{0x10, 4, 0x12345678}, {0x10, 2, 0x1234}, {0x12, 2, 0x5678}, {0x10, 1, 0x12},
+                  {0x11, 1, 0x34},       {0x12, 1, 0x56},   {0x13, 1, 0x78},   {0x11, 3, 0x345678}};
+    write(kAddress, 4, 0x12345678);
+    for (const auto& r : kReads) {
+        write(kCommand, 2, 0xa400); // FMOVE.L FPIAR,<ea>
+        CHECK_EQ(read(kResponse, 2), 0xb304);
+        CHECK_EQ(read(r.address, r.size), r.value);
+        CHECK_EQ(read(kResponse, 2), 0x0802);
+    }
+    // 16-bit registers: bytes, and more than one register
+    write(kCommand, 1, 0x20); // on both halves: $2020
+    CHECK_EQ(read(kResponse, 1), 0x5c);
+    CHECK_EQ(read(kResponse + 1, 1), 0x0b);
+    CHECK_EQ(read(kResponse, 4), 0x5c0bffff);
+    write(kControl + 1, 1, 0);
+    CHECK_EQ(read(kResponse, 2), 0x0802);
+    CHECK_EQ(read(kResponse + 1, 2), 0x02ff);
+    write(kCommand, 4, 0x20001234); // the command, and a register that does not exist
+    CHECK_EQ(read(kResponse, 2), 0x5c0b);
+    write(kControl, 2, 1);
+    write(0x08, 4, 0x12342000); // the other way round
+    CHECK_EQ(read(kResponse, 2), 0x5c0b);
+    write(0x00, 4, 0x00000001); // read-only, then the control register
+    CHECK_EQ(read(kResponse, 2), 0x0802);
+    write(kCondition, 4, 0x000f0000); // a condition, then the operand register: a protocol violation
+    CHECK_EQ(read(kResponse, 2), 0x1d0d);
+    write(kControl, 2, 2);
+    // The register list
+    for (uint32_t address : {0x14u, 0x15u, 0x16u}) {
+        write(kCommand, 2, 0xf081); // FMOVEM FP0/FP7,<ea>
+        CHECK_EQ(read(kResponse, 2), 0xa10c);
+        const uint32_t list = read(address, 1);
+        CHECK_EQ(list, address == 0x14 ? 0x81 : address == 0x15 ? 0 : 0xff);
+        CHECK_EQ(stateOf(d).phase == 10, address != 0x16); // kTransferOut
+        write(kControl, 2, 1);
+    }
+    write(kCommand, 2, 0xf081);
+    CHECK_EQ(read(kResponse, 2), 0xa10c);
+    CHECK_EQ(read(kSelect, 4), 0x8100ffff);
+    write(kControl, 2, 1);
+    CHECK_EQ(read(0x0c, 2), 0xffff);
+    CHECK_EQ(read(kAddress, 4), 0xffffffff);
+    CHECK_EQ(read(0x1c, 4), 0xffffffff);
+    write(0x1c, 4, 0);
+    write(0x16, 2, 0);
+    CHECK_EQ(read(kResponse, 2), 0x0802);
+}
+
+// The dialogs of a 68020 give the same results as those on a 16-bit bus
+void testCpuSpaceDialogs(FpuModel model) {
+    Mc68881 a(model), b(model);
+    Driver narrow(a), wide(b);
+    wide.coprocessor = true;
+    fpu_sequence::Generator g(11);
+    uint32_t in[24];
+    for (uint32_t& v : in) v = 0;
+    for (int i = 0; i < 100000 && !failures; i++) {
+        const fpu_sequence::Step s = g.next();
+        for (int j = 23; j >= 3; j--) in[j] = in[j - 3];
+        for (int j = 0; j < 3; j++) in[j] = s.data[j];
+        const uint16_t r = narrow.run(s.conditional, s.word, s.address, s.dn, in);
+        CHECK_EQ(wide.run(s.conditional, s.word, s.address, s.dn, in), r);
+        CHECK_EQ(wide.outLongs, narrow.outLongs);
+        for (int j = 0; j < narrow.outLongs; j++) CHECK_EQ(wide.out[j], narrow.out[j]);
+        const bool exception = (r & 0x1c00) == 0x1c00;
+        for (Driver* driver : {&narrow, &wide}) {
+            if (i % 5 == 0) driver->saveAndRestore(false);
+            if (exception) driver->write(0x02, 1);
+            if (exception && model == FpuModel::MC68882) driver->saveAndRestore(true);
+        }
+        CHECK_EQ(wide.sum, narrow.sum);
+        CHECK_EQ(same(stateOf(a), stateOf(b)), true);
+    }
+}
+
+// An access that the dialog does not expect does the same on both buses. A long word is two accesses on the 16-bit one.
+void testCpuSpaceViolations(FpuModel model) {
+    static const uint16_t kWords[] = {0x4000, 0x5800, 0x4800, 0x6000, 0x7800, 0x6800, 0x7c90, 0x9c00, 0xbc00,
+                                      0xd0c0, 0xf0c0, 0xd810, 0xf810, 0x0422, 0x2000};
+    for (uint16_t word : kWords) {
+        for (int accesses = 0; accesses < 8; accesses++) {
+            Mc68881 start(model);
+            start.write16(kCommand, word);
+            // Goes on with the dialog, up to this access
+            for (int i = 0; i < accesses; i++) {
+                const uint8_t phase = stateOf(start).phase;
+                if (stateOf(start).address) {
+                    writeLong(start, kAddress, 0x1234);
+                } else if (phase == 8) { // kSelect
+                    start.read16(kSelect);
+                } else if (phase == 7 || phase == 9) { // kRegister, kTransferIn
+                    writeLong(start, kOperand, 0x01000000);
+                } else if (phase == 10) {
+                    readLong(start, kOperand);
+                } else {
+                    start.read16(kResponse);
+                }
+            }
+            const Mc68881State s = stateOf(start);
+            const Command c = Fpu().decode(s.word);
+            const bool transfer = s.phase == 9 || s.phase == 10;
+            const bool upperOnly = transfer && c.length - 4 * s.longs <= 2;
+            for (uint32_t address = 0; address < 0x20; address += 2) {
+                const bool isLong = address >= 0x10 && (address & 6) == 0;
+                if (address >= 0x10 && (address & 2)) continue;
+                for (int write = 0; write < 2; write++) {
+                    Mc68881 narrow = start, wide = start;
+                    const int size = isLong ? 4 : 2;
+                    const bool both = isLong && !(address == kOperand && upperOnly);
+                    uint32_t got = 0, want = 0;
+                    if (write) {
+                        narrow.write16(address, 0x0100);
+                        if (both) narrow.write16(address + 2, 0);
+                        CHECK_EQ(wide.cpuSpaceWrite(0x22000 | address, size, isLong ? 0x01000000 : 0x0100), true);
+                    } else {
+                        want = narrow.read16(address);
+                        if (isLong) want = want << 16 | (both ? narrow.read16(address + 2) : 0xffff);
+                        CHECK_EQ(wide.cpuSpaceRead(0x22000 | address, size, got), true);
+                        CHECK_EQ(got, want);
+                    }
+                    CHECK_EQ(same(stateOf(narrow), stateOf(wide)), true);
+                }
+            }
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -2541,6 +2742,7 @@ int main() {
     testRestore();
     testBytes();
     testHalves();
+    testCpuSpace();
     testRegisters();
     testFrames();
     testMc68882();
@@ -2559,6 +2761,8 @@ int main() {
         testInstructions(model, 8);
         testInstructions(model, 100000);
         testTimingAbort(model);
+        testCpuSpaceDialogs(model);
+        testCpuSpaceViolations(model);
         testFrameState(model);
         testArbitraryStates(model);
         testContextSwitch(model);

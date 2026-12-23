@@ -20,6 +20,8 @@ the changes listed under "Unreleased".
   `YAC68K_MC68881_SOURCES` in `yac68k.cmake`, `YAC68K_MC68881_SRCS` in `yac68k.mk`. Nothing changes for programs that do
   not use it, except that a build of all of `src/*.cpp` now compiles these files too; use `YAC68K_SOURCES` /
   `YAC68K_SRCS` to leave them out. `Mc68881State::VERSION` and `FpuState::VERSION` start at 1 (#96).
+- `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation
+  for the coprocessor instructions of that CPU (#89).
 
 ## 1.0.0 (2026-12-24)
 
