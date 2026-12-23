@@ -230,6 +230,7 @@ static H decodeLine4(uint16_t op) {
     }
     if (MODEL >= 1) { // the 68010's new instructions (PRM Table A-1)
         if (op == 0x4e74) return &C::template thunk<&C::opRtd>;
+        if ((op & 0xfff8) == 0x4848) return &C::template thunk<&C::opBkpt>;
         if (op == 0x4e7a || op == 0x4e7b) return &C::template thunk<&C::opMovec>;
         if ((op & 0xffc0) == 0x42c0) return eaOk(op, EA_DALT) ? &C::template thunk<&C::opMoveFromCcr> : nullptr;
     }

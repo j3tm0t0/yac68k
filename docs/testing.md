@@ -39,15 +39,16 @@ cd build && ctest
   each size, direction, function code (7: the CPU space functions) and general register, with fast pages that
   must not be used, in each addressing mode with the cycles and bus cycles of UM Table 9-16 and the order of the
   words of a long word, `MOVES An,(An)+ / -(An)`, and its faults (user mode, odd addresses, CPU space cycles
-  refused at the first or second word). Only the documented results: the order of the frame accesses is not given
-  by the manuals.
+  refused at the first or second word); BKPT with each number and each end of its CPU space cycle (answered,
+  refused, the default of `Bus`, `Cpu::busError()`). Only the documented results: the order of the frame accesses
+  is not given by the manuals.
 - `m68010_exception_test`, `m68010_fault_test`, `m68010_loop_test`, `m68010_timing_test`,
   `m68010_timing_tables_test` (with `YAC68K_WITH_68010`, in `tests/m68010/`): tests of the 68010 written from the
   manuals alone, apart from the core. Each runs in named groups (`--all`, a list of groups, `--no-clocks`); without
   arguments it leaves out the groups listed in `tests/m68010/pending.h`, the features the core does not have yet.
   Whoever adds a feature removes its lines there.
 - `opcode_test` also checks the 68010's table in a build with it: the 68000's instructions plus MOVE from CCR, RTD,
-  MOVEC and MOVES (45,994 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others.
+  MOVEC, MOVES and BKPT (46,002 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others.
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7

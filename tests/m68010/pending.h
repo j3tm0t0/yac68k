@@ -9,7 +9,6 @@ namespace m68010 {
 const char* const kPending[] = {
     "clocks",
     "exception_test/testMovesCpuSpaceFault", // also needs the format $8 frame
-    "exception_test/testBreakpoint",
     "timing_test",
     "fault_test",
     "loop_test",

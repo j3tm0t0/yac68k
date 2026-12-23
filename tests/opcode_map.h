@@ -229,6 +229,7 @@ const Form kForms68010[] = {
     {"MOVES.B", 0xffc0, 0x0e00, EA_MEM_ALT}, // PRM 6-24
     {"MOVES.W", 0xffc0, 0x0e40, EA_MEM_ALT},
     {"MOVES.L", 0xffc0, 0x0e80, EA_MEM_ALT},
+    {"BKPT", 0xfff8, 0x4848, nullptr}, // PRM 4-53: the illegal instruction exception after a CPU space cycle
 };
 
 bool eaAllowed(const char* ea, int op) {
