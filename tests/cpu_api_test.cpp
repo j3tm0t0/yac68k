@@ -549,9 +549,86 @@ void testControlRegisters() {
     CHECK_EQ(sameState(after, before), true);
 }
 
+// Checks in every bus access that Cpu::pc() is the PC that getRegisters() gives there
+class PcMem : public Mem {
+public:
+    m68k::Cpu* cpu = nullptr;
+    int checks = 0;
+    void check() {
+        if (!cpu) return;
+        CHECK_EQ(cpu->pc(), regs(*cpu).pc);
+        checks++;
+    }
+    uint8_t read8(uint32_t a, int fc) override {
+        check();
+        return Mem::read8(a, fc);
+    }
+    uint16_t read16(uint32_t a, int fc) override {
+        check();
+        return Mem::read16(a, fc);
+    }
+    void write8(uint32_t a, uint8_t v, int fc) override {
+        check();
+        Mem::write8(a, v, fc);
+    }
+    void write16(uint32_t a, uint16_t v, int fc) override {
+        check();
+        Mem::write16(a, v, fc);
+    }
+};
+
+// Cpu::pc() is Registers::pc of getRegisters(): after reset(), after each step() through instructions with extension
+// words, an exception (TRAP), STOP and the interrupt that ends it, and after loadState(); and inside the Bus callbacks
+void testPc(m68k::Model model) {
+    static PcMem mem;
+    static m68k::Cpu cpu(&mem);
+    CHECK_EQ(cpu.setModel(model), true);
+    mem.init();
+    mem.cpu = nullptr;
+    mem.w16(0x1000, 0x203c); // MOVE.L #$12345678,D0
+    mem.w32(0x1002, 0x12345678);
+    mem.w16(0x1006, 0x4e40); // TRAP #0 (vector 32 -> 0x4200)
+    mem.w16(0x4200, 0x4e72); // STOP #$2000
+    mem.w16(0x4202, 0x2000);
+    cpu.setIPL(0);
+    mem.cpu = &cpu;
+    cpu.reset();
+    CHECK_EQ(cpu.pc(), 0x1000);
+    CHECK_EQ(cpu.pc(), regs(cpu).pc);
+
+    const uint32_t want[] = {0x1006, 0x4200, 0x4200, 0x4200};
+    m68k::CpuState stopped;
+    for (uint32_t w : want) {
+        cpu.step();
+        CHECK_EQ(cpu.pc(), w);
+        CHECK_EQ(cpu.pc(), regs(cpu).pc);
+    }
+    CHECK_EQ(cpu.stopped(), true);
+    cpu.saveState(stopped);
+
+    cpu.setIPL(1); // above the mask 0: the autovectored interrupt ends STOP (vector 25 -> 0x4190)
+    cpu.step();
+    CHECK_EQ(cpu.stopped(), false);
+    CHECK_EQ(cpu.pc(), 0x4190);
+    CHECK_EQ(cpu.pc(), regs(cpu).pc);
+    cpu.step(); // NOP
+    CHECK_EQ(cpu.pc(), 0x4192);
+    CHECK_EQ(cpu.pc(), regs(cpu).pc);
+
+    CHECK_EQ(cpu.loadState(stopped), true);
+    CHECK_EQ(cpu.stopped(), true);
+    CHECK_EQ(cpu.pc(), 0x4200);
+    CHECK_EQ(cpu.pc(), regs(cpu).pc);
+    CHECK_EQ(mem.checks > 0, true);
+    mem.cpu = nullptr;
+    cpu.setIPL(0);
+}
+
 } // namespace
 
 int main() {
+    testPc(m68k::Model::M68000);
+    if (m68k::Cpu::modelAvailable(m68k::Model::M68010)) testPc(m68k::Model::M68010);
     testModels();
     testControlRegisters();
     testFastPages();

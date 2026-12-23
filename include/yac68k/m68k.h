@@ -172,6 +172,10 @@ public:
     void assignState(const CpuState& s);
     void getRegisters(Registers& r) const;
     void setRegisters(const Registers& r);
+    // Registers::pc of getRegisters(). While stopped by STOP, pc_ points at the next instruction and IRD / IRC still
+    // hold STOP and its immediate: give the address of the STOP, so that PC and the two prefetch words agree
+    // (setRegisters() with them runs STOP again)
+    uint32_t pc() const { return stopped_ ? pc_ - 4 : pc_; }
     bool waitingInStop() const {
         return stopped_ && !halted_ && !(ipl_ > imask_ || (ipl_ == 7 && (nmiPending_ || lastIpl_ != 7)));
     }
@@ -352,6 +356,12 @@ public:
 
     void getRegisters(Registers& r) const { core()->getRegisters(r); }
     void setRegisters(const Registers& r) { core()->setRegisters(r); }
+    // The program counter alone, without copying the other registers: always the same value as Registers::pc after
+    // getRegisters(), on every model. Between instructions, the address of the next instruction (while stopped, of
+    // the STOP instruction). Inside a Bus callback it is also what getRegisters() gives there: a value that moves
+    // as the instruction reads its extension words and prefetches, and during exception processing. It is not the
+    // address of the instruction being executed.
+    uint32_t pc() const { return core()->pc(); }
     // Control registers (68010 and later). On the 68000, getControlRegisters() gives all 0, and setControlRegisters()
     // returns false. It also returns false for sfc or dfc above 7; false changes nothing.
     void getControlRegisters(ControlRegisters& r) const {
