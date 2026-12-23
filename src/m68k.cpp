@@ -51,6 +51,8 @@ void switchTo(unsigned char* storage, Model model) {
     if (model == Model::M68010) return switchCore<1>(storage, model);
 #endif
     switchCore<0>(storage, model);
+    detail::CpuCore* c = YAC68K_LAUNDER(reinterpret_cast<detail::CpuCore*>(storage));
+    c->vbr_ = c->sfc_ = c->dfc_ = 0; // the 68000 has none (and CpuState requires 0 for it)
 }
 
 } // namespace

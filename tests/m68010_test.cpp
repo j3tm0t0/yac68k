@@ -201,6 +201,22 @@ void testControlRegisters() {
     CHECK_EQ(cpu.loadState(s), false);
 }
 
+// Switching to the 68000 clears the control registers, so that its state can be loaded again
+void testSwitchTo68000ClearsControl() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    CHECK_EQ(cpu.setModel(m68k::Model::M68010), true);
+    cpu.setRegisters(startRegs(mem, 0x2700));
+    setControl(cpu, 0x3000, 1, 2);
+    CHECK_EQ(cpu.setModel(m68k::Model::M68000), true);
+    CHECK_EQ(ctrl(cpu).vbr, 0u);
+    CHECK_EQ(ctrl(cpu).sfc, 0u);
+    CHECK_EQ(ctrl(cpu).dfc, 0u);
+    m68k::CpuState s;
+    cpu.saveState(s);
+    CHECK_EQ(cpu.loadState(s), true);
+}
+
 // reset() sets VBR to 0 and reads the vectors from address 0; SFC and DFC keep their values
 void testReset() {
     static Mem mem;
@@ -351,6 +367,7 @@ int main() {
     testSetModelKeepsState();
     testLoadStateSwitchesModel();
     testControlRegisters();
+    testSwitchTo68000ClearsControl();
     testReset();
     testFormat0Frames();
     testRte();

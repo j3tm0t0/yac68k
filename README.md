@@ -170,7 +170,7 @@ class Board : public m68k::Bus {
 `Cpu cpu(&bus)` is an MC68000. `m68k::Model` lists the models; `Cpu::modelAvailable(model)` tells whether the build
 has one, and `cpu.setModel(model)` switches to it, keeping the registers and the rest of the state. `setModel()`
 returns false and changes nothing if the build does not have the model, so check its result (GCC and Clang, and MSVC
-from C++17, warn when it is ignored).
+from C++17, warn when it is ignored). A switch to the 68000 clears VBR, SFC and DFC, which it does not have.
 
 The MC68010 (`Model::M68010`) is in the build when the core's sources are compiled with `YAC68K_WITH_68010` defined.
 It is off by default in every kind of build, because the 68010 is not finished:
