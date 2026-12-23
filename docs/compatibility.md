@@ -93,7 +93,7 @@ from the library version. It changes only in a minor or major version, and the c
 changed.
 
 `VERSION` increases at most once per release. All changes of `CpuState` between two releases share one new value,
-so each `VERSION` belongs to one release. A state saved by a build of `main` between two releases may already carry
+so each new `VERSION` comes with one release. A state saved by a build of `main` between two releases may already carry
 the new value without all of the release's fields, and these rules do not cover it.
 
 ### Storing a state
