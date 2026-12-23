@@ -12,7 +12,8 @@
 # 5. yac68k.mk                 tests/consumer/Makefile
 # 6. plain source files        c++ on the command line
 #
-# It also checks that a program does not link with a library that was compiled with another jmp_buf.
+# It also checks that a program built with RTTI links with a core built without it (tests/consumer/rtti_bus.cpp), and
+# that a program does not link with a library that was compiled with another jmp_buf.
 set -eu
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -89,6 +90,15 @@ mkdir -p "$work/plain"
 "$cxx" -std=c++11 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -I"$root/include" \
     "$root/src/m68k.cpp" "$root/src/m68k_state.cpp" "$root/examples/hello.cpp" -o "$work/plain/consumer"
 run "plain source files" "$work/plain/consumer"
+
+echo "== a program with RTTI and a core without it"
+"$cxx" -std=c++11 -O2 -fno-exceptions -fno-rtti -I"$root/include" -c "$root/src/m68k.cpp" -o "$work/plain/m68k_nortti.o"
+"$cxx" -std=c++11 -O2 -fno-exceptions -fno-rtti -I"$root/include" -c "$root/src/m68k_state.cpp" \
+    -o "$work/plain/m68k_state_nortti.o"
+"$cxx" -std=c++11 -O2 -Wall -Wextra -Werror -I"$root/include" "$root/tests/consumer/rtti_bus.cpp" \
+    "$work/plain/m68k_nortti.o" "$work/plain/m68k_state_nortti.o" -o "$work/plain/rtti_bus" ||
+    fail "a program with RTTI did not link with a core without it (does Bus have a virtual function defined out of line?)"
+"$work/plain/rtti_bus" || fail "rtti_bus"
 
 echo "== a library built with other settings"
 echo 'typedef long jmp_buf[1000];' >"$work/plain/other_setjmp.h"
