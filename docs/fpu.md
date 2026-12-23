@@ -68,7 +68,7 @@ of control registers and FMOVEM do not report a pending exception, and writing F
 
 `exceptionalOperand()` has the value that the chip keeps for the handler (UM 6-8 to 6-13): the source operand, or after
 an overflow or underflow the result before it was made to fit. If the destination is an FP register, the exponent is
-wrapped as in IEEE 754. FSAVE, FRESTORE and the exception frames do not exist yet.
+wrapped as in IEEE 754. The exception frames of the CPU do not exist yet; for FSAVE and FRESTORE see the next section.
 
 ## As a peripheral of a 68000 or 68010
 
@@ -90,8 +90,19 @@ then $01 gets the upper byte of one response and the lower byte of the next one.
 are right for the control register, where any write counts, and for operands of one byte. Such an operand is in the
 upper half of the word, so it has to be read at $10; with a read at $11 it is lost.
 
-FSAVE and FRESTORE have no frames yet. The save register returns the null format word if nothing was executed since the
-reset, and the invalid one ($0200) otherwise. The restore register accepts the null format word, which resets the FPU.
+FSAVE and FRESTORE use the save and restore registers and the frames of UM 6.4. The format word tells the size, then the
+frame goes through the operand register: from its last long word to the first for FSAVE, and the other way for FRESTORE.
+
+| Frame | Format word | When | Contents |
+|---|---|---|---|
+| null | $0000 | nothing was executed since the reset | none. FRESTORE resets the FPU |
+| idle | $1F18 | between instructions, or before the first response to one | as in UM Figure 6-4: command or condition, exceptional operand, operand register, BIU flags. Handlers may read it and change bit 27 of the BIU flags (UM 5.2, 6-33) |
+| busy | $1FB4 | in the middle of a dialog | own layout, only for FRESTORE |
+
+FSAVE ends the instruction and clears a pending exception; FRESTORE brings both back. The FP and control registers are
+not in the frames, so a context switch also needs FMOVEM (UM Figure 6-7). A frame comes from memory that any program can
+change, so a busy frame is checked like the state for `loadState()`. A frame that is rejected leaves no instruction in
+progress; one that is damaged but valid continues with another instruction or operand.
 
 ## Transcendental functions
 
@@ -174,6 +185,15 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Peripheral: abort of FMOVE to memory after the conversion | "no other user visible registers are disturbed" (UM 7-4) | FPSR as before the instruction, until the operand was read |
 | Peripheral: order of the halves of the operand register | not stated | the half with the last byte of the operand completes the transfer: the upper one for 1 or 2 bytes, else the lower one |
 | Peripheral: the operand register, read when it is not expected | "inconsistent data" (UM 6-20) | ones |
+| Peripheral: version number in the format word | depends on the mask, $1F in the example (UM 6-28) | $1F is written, and only $1F accepted |
+| Peripheral: operand register of an idle frame, and the internal bits 16 to 19, 24 and 25 of the BIU flags | valid if bits 20 to 23 are set; not described | all 0 |
+| Peripheral: BIU flags 30 to 28 with a combination that UM Table 6-4 does not use for a pending command or condition | "should not be modified" | no instruction is pending |
+| Peripheral: exception of an illegal command in an idle frame | not stated | not in the frame: it belongs to the instruction, not to the FPU |
+| Peripheral: contents of a busy frame | internal registers (UM 6-28) | an own layout. After FRESTORE of a rejected one no instruction is in progress and no exception is pending |
+| Peripheral: FSAVE when the response with an exception after FMOVE to memory, or the last response of an instruction ($0900), was not read yet | an idle frame (UM 6-31), which has no bit for it | after FRESTORE the next instruction reports the exception ($1Cxx instead of $1Dxx), and the response is $0802 |
+| Peripheral: response register during the transfer of a frame | not stated | $8900, come again |
+| Peripheral: FSAVE if only the instruction address was written since the reset | null if no instruction was executed (UM 6-31) | null, so FPIAR is not kept |
+| Peripheral: abort during the transfer of a frame | not stated | no instruction is in progress and no exception is pending |
 | FLOGNP1 of -1 | UM 4-58: DZ and a NAN; UM 6-13: DZ and minus infinity | minus infinity |
 
 The constants of FMOVECR are in `src/fpu_constants.inc`, which `tests/fpu_constants_gen.cpp` computes with GNU MPFR.

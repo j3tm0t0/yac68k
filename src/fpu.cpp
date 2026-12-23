@@ -333,6 +333,13 @@ void Fpu::writeRegister(int n, const uint32_t data[3]) {
     fp_[n].mant = (uint64_t)data[1] << 32 | data[2];
 }
 
+void Fpu::restore(const uint32_t exceptional[3], bool pending) {
+    exceptional_.signExp = (uint16_t)(exceptional[0] >> 16);
+    exceptional_.mant = (uint64_t)exceptional[1] << 32 | exceptional[2];
+    pending_ = pending;
+    used_ = true;
+}
+
 void Fpu::saveState(FpuState& s) const {
     s.version = FpuState::VERSION;
     for (int i = 0; i < 8; i++) s.fp[i] = fp_[i];
