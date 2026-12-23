@@ -432,8 +432,8 @@ void testTrace() {
             checkStacks(c.name, USP + 4, sp, MSP);
         } else if (c.code[0] == 0x6106 || c.code[0] == 0x4e90) {
             // BSR and JSR pushed the return address on the stack they ran on
-            check(c.name, "USP", s.r.usp, USP - 4);
             check(c.name, "return address", mem.r32(USP - 4), CODE + 2);
+            checkStacks(c.name, USP - 4, sp, MSP);
         } else {
             checkFrameWrites(c.name, sp, sp + 12);
             checkStacks(c.name, USP, sp, MSP);
@@ -518,6 +518,22 @@ void testTrace() {
         check(name, "trace frame: format / vector offset", mem.r16(sp + 6), 0x2000 | TRACE * 4);
         check(name, "PC", state().r.pc, handler(TRACE));
         checkStacks(name, USP, sp, MSP);
+    }
+
+    // T0 decides by the instruction that runs, not by the one after it: a MOVE.W D0,-(A0) followed by a MOVE to SR is
+    // not traced; the MOVE to SR is (UM 6-9)
+    {
+        const char* name = "T0: MOVE.W D0,-(A0) before MOVE to SR";
+        const uint16_t code[] = {0x3100, 0x46fc, 0x6700}; // MOVE.W D0,-(A0); MOVE.W #$6700,SR
+        load(0x6000, code, 3);
+        cpu.step();
+        check(name, "PC after the MOVE", state().r.pc, CODE + 2);
+        check(name, "SR after the MOVE", state().r.sr, 0x6000);
+        checkStacks(name, USP, ISP, MSP);
+        cpu.step();
+        checkFrame(name, ISP - 12, 2, TRACE, 0x6700, CODE + 6, CODE + 2);
+        check(name, "PC", state().r.pc, handler(TRACE));
+        checkStacks(name, USP, ISP - 12, MSP);
     }
 
     // RTE is a return: traced in both modes by the T bits it began with; the trace frame holds the SR that RTE loaded
@@ -709,6 +725,32 @@ void testRte() {
         check(name, "SR", state().r.sr, 0x2015);
         check(name, "PC", state().r.pc, target);
         checkStacks(name, USP, ISP, MSP);
+    }
+    // $1 with S = 0 in its SR: RTE goes on with the frame on top of the USP, now the active stack (UM 6-20: the second
+    // frame "may reside on any of the three system stacks"), read in user mode
+    {
+        const char* name = "RTE, $1 on the ISP, then $0 on the USP";
+        load(0x2700, rte, 1);
+        putFrame(ISP - 8, 1, 0x0000, 0x11111110);
+        putFrame(USP - 8, 0, 0x0004, target);
+        m68k::Registers r;
+        cpu.getRegisters(r);
+        r.ssp = ISP - 8;
+        r.usp = USP - 8;
+        cpu.setRegisters(r);
+        mem.count = 0;
+        cpu.step();
+        check(name, "SR", state().r.sr, 0x0004);
+        check(name, "PC", state().r.pc, target);
+        checkStacks(name, USP, ISP, MSP);
+        bool userRead = false;
+        for (int i = 0; i < mem.count; i++) {
+            const Access& x = mem.log[i];
+            if (x.write || x.addr < USP - 8 || x.addr >= USP) continue;
+            check(name, "FC of a read of the frame on the USP", (unsigned long)x.fc, 1);
+            userRead = true;
+        }
+        expect(name, "the frame on the USP was not read", userRead);
     }
     // Two throwaway frames, then $0
     {
