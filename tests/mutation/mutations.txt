@@ -1100,3 +1100,9 @@
 - d_[dc] = (d_[dc] & ~m) | v;
 + d_[dc] = v;
 @ m68040/model_test
+
+
+[68040: a failed CAS writes back to the user's data space]
+- if (MODEL == 4) writeCycles<S, false>(addr, v, fcData());
++ if (MODEL == 4) writeCycles<S, false>(addr, v, 1);
+@ m68040/model_test

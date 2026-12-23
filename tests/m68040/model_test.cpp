@@ -1515,6 +1515,13 @@ void testOperands() {
     expect("extension", "not removed", cpu40.setExtension(nullptr, 0));
 }
 
+// The condition codes of a comparison, destination - Dc: N Z V C (X is not affected, PRM 4-66)
+uint16_t compareCodes(uint32_t destination, uint32_t compare, int size) {
+    const uint32_t sign = 0x80000000u >> (32 - 8 * size), mask = 0xffffffffu >> (32 - 8 * size);
+    const uint32_t d = destination & mask, c = compare & mask, r = (d - c) & mask;
+    return (uint16_t)((r & sign ? 8 : 0) | (r == 0 ? 4 : 0) | ((d ^ c) & (d ^ r) & sign ? 2 : 0) | (d < c ? 1 : 0));
+}
+
 // CAS and CAS2 without a match write the value read, for CAS2 the second one (UM40 7-26), as the last locked access
 void testCas() {
     fill(mem40);
@@ -1528,12 +1535,13 @@ void testCas() {
             program(mem40, w, 2);
             mem40.put(0x3000, 4, 0x81828384);
             const uint32_t value = mem40.get(0x3000, kSize[s]), mask = 0xffffffffu >> (32 - 8 * kSize[s]);
-            start(cpu40, mem40, 0x2000);
+            start(cpu40, mem40, 0x2010); // X set
             Registers r;
             cpu40.getRegisters(r);
             const uint32_t upper = 0x5a5a5a5a & ~mask; // stays in D1
             r.d[1] = upper | (match ? value : value ^ 1);
             r.d[2] = 0x11223344;
+            const uint16_t codes = compareCodes(value, r.d[1], kSize[s]);
             cpu40.setRegisters(r);
             cpu40.step();
             cpu40.getRegisters(r);
@@ -1543,6 +1551,7 @@ void testCas() {
                 for (int i = 0; i < 2; i++) {
                     check(name, "address", mem40.log[i].addr, 0x3000);
                     check(name, "size", (unsigned long long)mem40.log[i].size, (unsigned long long)kSize[s]);
+                    check(name, "function code", (unsigned long long)mem40.log[i].fc, 5);
                 }
                 check(name, "value written", mem40.log[1].value, written);
             }
@@ -1550,7 +1559,7 @@ void testCas() {
             check(name, "busLock(false)", (unsigned long long)mem40.unlocks, 1);
             check(name, "calls before busLock(true)", (unsigned long long)mem40.callsAtLock, 0);
             check(name, "calls before busLock(false)", (unsigned long long)mem40.callsAtUnlock, 2);
-            check(name, "Z", (r.sr >> 2) & 1u, (unsigned long long)match);
+            check(name, "SR", r.sr, 0x2010u | codes);
             check(name, "D1 (the value read)", r.d[1], upper | value);
             mem40.undo();
         }
@@ -1565,13 +1574,15 @@ void testCas() {
             mem40.put(0x3000, 4, 0x81828384);
             mem40.put(0x3100, 4, 0x91929394);
             const uint32_t v1 = mem40.get(0x3000, size), v2 = mem40.get(0x3100, size);
-            start(cpu40, mem40, 0x2000);
+            start(cpu40, mem40, 0x2010); // X set
             Registers r;
             cpu40.getRegisters(r);
             const uint32_t mask = 0xffffffffu >> (32 - 8 * size);
             const uint32_t upper1 = 0x5a5a5a5a & ~mask, upper2 = 0x3c3c3c3c & ~mask;
-            r.d[1] = upper1 | (which & 1 ? v1 : v1 ^ 1);
-            r.d[2] = upper2 | (which & 2 ? v2 : v2 ^ 1);
+            r.d[1] = upper1 | (which & 1 ? v1 : (v1 - 1) & mask);
+            // v2 - (v2 + 1) sets N and C, v1 - (v1 - 1) neither: the codes tell which comparison counted
+            r.d[2] = upper2 | (which & 2 ? v2 : (v2 + 1) & mask);
+            const uint16_t codes = which & 1 ? compareCodes(v2, r.d[2], size) : compareCodes(v1, r.d[1], size);
             r.d[3] = 0x33343536;
             r.d[4] = 0x44454647;
             cpu40.setRegisters(r);
@@ -1581,10 +1592,11 @@ void testCas() {
                 const bool second = which == 3 || i < 2 ? (i & 1) != 0 : true;
                 check(name, "address", mem40.log[i].addr, second ? 0x3100 : 0x3000);
                 check(name, "size", (unsigned long long)mem40.log[i].size, (unsigned long long)size);
+                check(name, "function code", (unsigned long long)mem40.log[i].fc, 5);
             }
             check(name, "D1 (the first value read)", r.d[1], upper1 | v1);
             check(name, "D2 (the second value read)", r.d[2], upper2 | v2);
-            check(name, "Z", (r.sr >> 2) & 1u, which == 3);
+            check(name, "SR", r.sr, 0x2010u | codes);
             check(name, "busLock(true)", (unsigned long long)mem40.locks, 1);
             check(name, "calls before busLock(true)", (unsigned long long)mem40.callsAtLock, 0);
             if (which == 3) {
