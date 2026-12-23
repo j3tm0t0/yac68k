@@ -20,6 +20,9 @@ template class detail::Core<0>;
 #ifdef YAC68K_WITH_68010
 template class detail::Core<1>;
 #endif
+#ifdef YAC68K_WITH_68020
+template class detail::Core<2>;
+#endif
 #endif
 
 namespace {
@@ -46,13 +49,29 @@ template <int MODEL> void switchCore(unsigned char* storage, Model model) {
     new (storage) Core<MODEL>(saved);
 }
 
+// Clear the registers that the new model does not have (CpuState requires 0 for them). A7 keeps its value: the
+// active stack stays the active one
+void clearMissing(detail::CpuCore* c) {
+    if (c->model_ == Model::M68000) c->vbr_ = c->sfc_ = c->dfc_ = 0;
+    if (!c->hasMaster()) {
+        c->t0flag_ = c->mflag_ = false;
+        c->otherSsp_ = c->cacr_ = c->caar_ = 0;
+    }
+    // The 68EC020 puts only 24 address bits on the bus (Core<2> masks with addrMask_; the other cores with 0xffffff)
+    c->addrMask_ = c->model_ == Model::M68020 ? 0xffffffff : 0xffffff;
+}
+
 void switchTo(unsigned char* storage, Model model) {
+    // An if chain, not a switch: coverage would count the #ifdef lines between the cases as code that never runs
+    void (*make)(unsigned char*, Model) = &switchCore<0>;
 #ifdef YAC68K_WITH_68010
-    if (model == Model::M68010) return switchCore<1>(storage, model);
+    if (model == Model::M68010) make = &switchCore<1>;
 #endif
-    switchCore<0>(storage, model);
-    detail::CpuCore* c = YAC68K_LAUNDER(reinterpret_cast<detail::CpuCore*>(storage));
-    c->vbr_ = c->sfc_ = c->dfc_ = 0; // the 68000 has none (and CpuState requires 0 for it)
+#ifdef YAC68K_WITH_68020
+    if (model == Model::M68020 || model == Model::M68EC020) make = &switchCore<2>;
+#endif
+    make(storage, model);
+    clearMissing(YAC68K_LAUNDER(reinterpret_cast<detail::CpuCore*>(storage)));
 }
 
 } // namespace
@@ -60,8 +79,21 @@ void switchTo(unsigned char* storage, Model model) {
 #ifdef YAC68K_WITH_68010
 static_assert(sizeof(Core<1>) == sizeof(detail::CpuCore) && alignof(Core<1>) == alignof(detail::CpuCore),
               "Core<MODEL> must not add data members");
-// Calls f on the core of the current model
+#endif
+#ifdef YAC68K_WITH_68020
+static_assert(sizeof(Core<2>) == sizeof(detail::CpuCore) && alignof(Core<2>) == alignof(detail::CpuCore),
+              "Core<MODEL> must not add data members");
+#endif
+// Calls f on the core of the current model, the 68000 first
+#if defined(YAC68K_WITH_68010) && defined(YAC68K_WITH_68020)
+#define YAC68K_DISPATCH(f)                                                                                             \
+    (core()->model_ == Model::M68000   ? coreAs<0>(storage_)->f                                                       \
+     : core()->model_ == Model::M68010 ? coreAs<1>(storage_)->f                                                       \
+                                       : coreAs<2>(storage_)->f)
+#elif defined(YAC68K_WITH_68010)
 #define YAC68K_DISPATCH(f) (core()->model_ == Model::M68000 ? coreAs<0>(storage_)->f : coreAs<1>(storage_)->f)
+#elif defined(YAC68K_WITH_68020)
+#define YAC68K_DISPATCH(f) (core()->model_ == Model::M68000 ? coreAs<0>(storage_)->f : coreAs<2>(storage_)->f)
 #else
 #define YAC68K_DISPATCH(f) (coreAs<0>(storage_)->f)
 #endif
@@ -75,6 +107,9 @@ bool Cpu::modelAvailable(Model model) {
 #ifdef YAC68K_WITH_68010
     if (model == Model::M68010) return true;
 #endif
+#ifdef YAC68K_WITH_68020
+    if (model == Model::M68020 || model == Model::M68EC020) return true;
+#endif
     return model == Model::M68000;
 }
 
@@ -85,22 +120,22 @@ bool Cpu::setModel(Model model) {
 }
 
 bool Cpu::loadState(const CpuState& s) {
+    // Version 4 (1.0) lacks the fields of the 68020: validState() and assignState() take them as 0. (No copy of s: a
+    // struct copy can call a memcpy variant that a target without a C library does not have)
+    if (s.version == 4) {
+        if (s.model != Model::M68000 && s.model != Model::M68010) return false; // version 4 had no other model
+    } else if (s.version != CpuState::VERSION) {
+        return false;
+    }
     // Everything is checked before anything changes; the model is checked here, where setModel() checks it (after the
     // version: another version may not have it)
-    if (s.version != CpuState::VERSION || !modelAvailable(s.model) || !detail::CpuCore::validState(s)) return false;
+    if (!modelAvailable(s.model) || !detail::CpuCore::validState(s)) return false;
     if (s.model != core()->model_) switchTo(storage_, s.model);
     core()->assignState(s);
     return true;
 }
 
-bool Cpu::setControlRegisters(const ControlRegisters& r) {
-    detail::CpuCore* c = core();
-    if (c->model_ == Model::M68000 || r.sfc > 7 || r.dfc > 7) return false; // the 68000 has none
-    c->vbr_ = r.vbr;
-    c->sfc_ = r.sfc;
-    c->dfc_ = r.dfc;
-    return true;
-}
+bool Cpu::setControlRegisters(const ControlRegisters& r) { return core()->setControlRegisters(r); }
 
 void Cpu::reset() { YAC68K_DISPATCH(reset()); }
 
@@ -118,8 +153,17 @@ template <int MODEL> int stepCore(Core<MODEL>* c) {
 } // namespace
 
 int Cpu::step() {
-#ifdef YAC68K_WITH_68010
-    if (core()->model_ != Model::M68000) return stepCore(coreAs<1>(storage_));
+#if defined(YAC68K_WITH_68010) || defined(YAC68K_WITH_68020)
+    if (core()->model_ != Model::M68000) {
+#if defined(YAC68K_WITH_68010) && defined(YAC68K_WITH_68020)
+        if (core()->model_ == Model::M68010) return stepCore(coreAs<1>(storage_));
+        return stepCore(coreAs<2>(storage_));
+#elif defined(YAC68K_WITH_68010)
+        return stepCore(coreAs<1>(storage_));
+#else
+        return stepCore(coreAs<2>(storage_));
+#endif
+    }
 #endif
     // The 68000 here, not through stepCore(): compilers do not inline a function that calls setjmp
     Core<0>* c = coreAs<0>(storage_);
