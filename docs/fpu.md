@@ -12,6 +12,7 @@ M68000 Family Programmer's Reference Manual (PRM).
 heap, no libc. They are not in `yac68k.cmake` or `yac68k.mk`. Every platform gives the same results.
 
 - Conversion of byte, word, long, single, double and extended, with rounding (four modes, three precisions)
+- Add, subtract, multiply, compare
 
 What differs from x87 and from most IEEE 754 libraries:
 
@@ -21,6 +22,7 @@ What differs from x87 and from most IEEE 754 libraries:
   rounding. The accrued bit needs INEX2 as well.
 - INEX2 means that rounding lost something. An overflow alone does not set it.
 - Single and double rounding precision limit the exponent range too, not only the mantissa.
+- When both operands are NANs, the result is the one in the destination.
 
 ## Where the manuals contradict each other or say nothing
 
@@ -32,7 +34,10 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Smallest extended precision numbers | PRM Table 1-6 and UM Table 3-3 print different approximate values | the formula of the same tables: 2^-16383 normalized, 2^-16446 denormalized |
 | Rounding precision 11 | undefined | extended |
 | Integer bit of a NAN loaded from single or double precision | not stated | 1 |
+| Sign of the NAN that an operand error creates | not stated | positive |
 | INEX2 when an integer is too large for the destination | not stated | set if a fraction was lost |
+| N after FCMP of two equal negative numbers | the table (UM 4-30) sets N for -0 and -infinity, and leaves the other numbers open | set |
+| N after FCMP with a NAN | not stated | the sign of the NAN that an arithmetic instruction would return |
 
 ## Tests
 

@@ -125,7 +125,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
-  # The FPU arithmetic against GNU MPFR (docs/testing.md)
+  # The FPU arithmetic against GNU MPFR, and on amd64 against the x87 FPU of the machine (docs/testing.md)
   fpu-oracle:
     strategy:
       fail-fast: false

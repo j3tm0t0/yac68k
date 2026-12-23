@@ -36,8 +36,9 @@ cd build && ctest
   bus error frames, `run()` across a bus error, `loadState()` checks.
 - `fpu_arith_test`: the arithmetic of a future MC68881/MC68882 (`src/fpu_arith.cpp`, internal, see
   [fpu.md](fpu.md)): cases from its User's Manual, and a checksum over 20,000 generated cases.
-- `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/). Added only
-  with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4 (LGPL), which nothing else uses.
+- `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
+  x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4
+  (LGPL), which nothing else uses. The x87 part needs a real x86-64 processor: an emulated x87 may round wrongly.
 - `hello`, `board`, `fastpages_savestate`: the examples.
 - `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per instruction)
   and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles]` runs

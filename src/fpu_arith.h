@@ -30,6 +30,9 @@ enum : uint8_t {
     kInex2 = 0x02
 };
 
+// The FPSR condition codes, shifted down to bits 3-0
+enum : uint8_t { kCcN = 8, kCcZ = 4, kCcI = 2, kCcNan = 1 };
+
 struct Context {
     Rounding rounding;
     Precision precision; // of results in FP registers; stores to memory round to the format of the destination
@@ -50,6 +53,13 @@ uint32_t toInteger(Context& c, Extended src, int bits);
 uint32_t toSingle(Context& c, Extended src);
 uint64_t toDouble(Context& c, Extended src);
 Extended toExtended(Context& c, Extended src);
+
+Extended add(Context& c, Extended dst, Extended src);
+Extended sub(Context& c, Extended dst, Extended src); // dst - src
+Extended mul(Context& c, Extended dst, Extended src);
+
+// FCMP: the condition codes for dst - src. The I bit is never set.
+uint8_t compare(Context& c, Extended dst, Extended src);
 
 } // namespace fpu
 } // namespace m68k
