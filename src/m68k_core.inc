@@ -408,7 +408,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     bool trace = MODEL >= 2 ? tflag_ || t0flag_ : tflag_; // 68020: T1 or T0 (beginInstr020())
     uint16_t op = ird_;
     curOp_ = op;
-    if (MODEL >= 2) beginInstr020();
+    if (MODEL >= 2) beginInstr020(op);
     noTrace_ = false;
     faultPcSet_ = false;
     handlers_[index_[op]](this, op);

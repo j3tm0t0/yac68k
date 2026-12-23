@@ -1032,6 +1032,7 @@ template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
             return;
         }
         curOp_ = o;
+        if (traceFlow_ && srWrite020(o)) traceFlow_ = false; // T0: the replacement writes the SR (src/m68020_exc.inc)
         handlers_[index_[o]](this, o);
         return;
     }
