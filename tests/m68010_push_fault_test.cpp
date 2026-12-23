@@ -1,11 +1,11 @@
 // A push to -(A7) on the MC68010 and the MC68EC020 that the bus error handler finishes, and then a second fault in the
 // same instruction. The first fault is on a write of the push (each in turn); the handler does that write itself and
 // sets RR (68010 UM 6.3.9.2: RR = 1, the software has done the cycle) or clears DF (MC68020 UM 6-25: the remaining
-// bytes from the data output buffer, +$18, at the fault address), then RTE. A later bus cycle of the same instruction (the rest of the push,
-// a fetch at a JSR / BSR target, ...) faults again; that handler is a plain RTE. The frame of the second fault must not
-// go over what the instruction pushes (#125: the frame goes below the start SSP minus the bytes pushed by the
-// instruction, modulo 2^32), so the instruction ends as without the faults: registers, the pushed bytes, and no other
-// write apart from frames below the stack. SSP at $8000, at $00000000 (the push wraps to $FFFFFFFC) and at $01000000.
+// bytes from the data output buffer, +$18, at the fault address), then RTE. A later bus cycle of the same instruction
+// (the rest of the push, a fetch at a JSR / BSR target, ...) faults again; that handler is a plain RTE. The frame of
+// the second fault must not go over what the instruction pushes (#125: the frame goes below the start SSP minus the
+// bytes pushed by the instruction, modulo 2^32), so the instruction ends as without the faults: the registers and the
+// pushed bytes. SSP at $8000, $00000000 (the push wraps to $FFFFFFFC), $01000000 and $00000004.
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
