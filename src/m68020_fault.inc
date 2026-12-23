@@ -14,8 +14,8 @@
 //   reads give the logged value, writes are not made again. The faulted operand: DF set, its remaining bytes are run
 //   again at the frame's fault address; DF clear, they count as done (UM 6-25: the handler moved the "properly sized
 //   data" of SIZE, the remaining bytes, to or from the data buffers).
-// - A completed write that the frame has overwritten since (below an SP that the instruction had not yet moved) is
-//   made again.
+// - Every completed read and write is on the bus once: none is made again. The frame goes below what the instruction
+//   has pushed with -(A7) (fault020()); other data below the supervisor SP is not kept.
 // - A read-modify-write (TAS) runs again whole with DF set (UM 6-26), the bus locked again; with DF clear the handler
 //   emulated the whole instruction (UM 6-25): RTE goes on after it with the SR of the frame.
 // - Instruction fetches are not logged: the rerun fetches the words again.
@@ -130,23 +130,16 @@ template <int MODEL> bool Core<MODEL>::gateRead020(int size, uint32_t addr, int 
 }
 
 template <int MODEL> bool Core<MODEL>::gateWrite020(int size, uint32_t addr, uint32_t v, int fc) {
+    (void)addr;
     if (replayLeft_) {
         replayLeft_--;
-        const uint32_t a = addr & busMask();
-        if (a + (uint32_t)size > replayFrame_ && a < replayFrame_ + FRAME_B_SIZE) return false; // under the frame
         istate_ += IS_CYCLE;
         return true;
     }
     const uint8_t mode = faultMode_;
     faultMode_ = FAULT_NONE;
     if (mode == FAULT_RERUN) {
-        int skip = faultSkip_ < size ? faultSkip_ : 0;
-        // Bytes done before the fault that the frame has overwritten since: the whole operand is written again
-        const uint32_t start = (faultAddr_ - (uint32_t)skip) & busMask();
-        if (skip && start < replayFrame_ + FRAME_B_SIZE && start + (uint32_t)skip > replayFrame_) {
-            faultAddr_ = start;
-            skip = 0;
-        }
+        const int skip = faultSkip_ < size ? faultSkip_ : 0;
         const int rest = size - skip;
         opAddr_ = faultAddr_ - (uint32_t)skip;
         opSize_ = (uint8_t)size;
@@ -289,10 +282,13 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     // The registers go back to their values at the start (MOVEM to registers keeps those it has loaded). The frame goes
     // below that SSP as it was then, or as it is, whichever is lower
     if (startHere < a_[7]) a_[7] = startHere;
-    // A write just below SP (MOVEM to -(A7) moves A7 at its end): the frame goes below it, so that a handler that makes
-    // the write itself (DF cleared) does not write into the frame (a choice; the UM puts the frame at SP)
+    // MOVEM to -(A7) moves A7 at its end: the frame goes below the operand it was writing, so that it overwrites none
+    // of the registers pushed so far, nor the bytes of that operand (a choice; the UM puts the frame at SP). Other
+    // pushes with -(A7) move A7 first. Data written below the supervisor SP in other ways is not kept, as with an
+    // interrupt
     const uint32_t below = opAddr_ & busMask() & ~3u;
-    if (data && opWrite_ && wasSuper && superNow && below < a_[7] && a_[7] - below <= 64) a_[7] = below;
+    if (data && opWrite_ && (instrOp_ & 0xffbf) == 0x48a7 && wasSuper && superNow && sameM && below < a_[7])
+        a_[7] = below;
     if (kind != 4) {
         for (int i = 0; i < 8; i++) d_[i] = snapD_[i];
         for (int i = 0; i < 7; i++) a_[i] = snapA_[i];
@@ -462,7 +458,6 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     irc_ = w[0x0c / 2];
     if (kind == 3) return; // nothing had changed: the next step runs it
     replayLeft_ = (uint8_t)n;
-    replayFrame_ = sp & busMask();
     replayN_ = (uint8_t)logN;
     replayPos_ = 0;
     for (int i = 0; i < 2 * logN; i++) replayLog_[i] = w[0x38 / 2 + first + i];
