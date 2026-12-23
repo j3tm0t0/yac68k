@@ -617,6 +617,19 @@ void testChoices() {
     c = ctx(kToNearest, kSingle);
     CHECK_X(romConstant(c, 0x3f), 0x7fff, 0);
     CHECK_EQ(c.exc & kOvfl, kOvfl);
+    // The last power in the range of single and double precision, and the first one outside
+    c = ctx(kToZero, kSingle);
+    CHECK_X(romConstant(c, 0x38), 0x4069, 0x9dc5ad0000000000ULL);
+    CHECK_EQ(c.exc, kInex2);
+    c.exc = 0;
+    CHECK_X(romConstant(c, 0x39), 0x407e, 0xffffff0000000000ULL);
+    CHECK_EQ(c.exc, kOvfl | kInex2);
+    c = ctx(kToZero, kDouble);
+    CHECK_X(romConstant(c, 0x3b), 0x4351, 0xaa7eebfb9df9d800ULL);
+    CHECK_EQ(c.exc, kInex2);
+    c.exc = 0;
+    CHECK_X(romConstant(c, 0x3c), 0x43fe, 0xfffffffffffff800ULL);
+    CHECK_EQ(c.exc, kOvfl | kInex2);
 
     // Undefined offsets
     c = ctx();

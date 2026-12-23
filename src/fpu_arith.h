@@ -70,7 +70,7 @@ Extended div(Context& c, Extended dst, Extended src); // dst / src
 Extended sqrt(Context& c, Extended src);
 
 // FSGLMUL and FSGLDIV: operands and result with a mantissa of 24 bits and the range of extended precision.
-// c.precision is ignored.
+// Denormalized results and the largest number have 64 bits. c.precision is ignored.
 Extended singleMul(Context& c, Extended dst, Extended src);
 Extended singleDiv(Context& c, Extended dst, Extended src);
 
