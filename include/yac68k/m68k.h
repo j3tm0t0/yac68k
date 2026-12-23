@@ -20,7 +20,8 @@
 // header are used. Otherwise _setjmp/_longjmp on Unix systems (POSIX setjmp may save the signal mask with a
 // system call), and setjmp/longjmp elsewhere.
 // jmp_buf is a member of the CPU state (detail::CpuCore, which sets the size of Cpu), so the library and every file
-// that includes this header must see the same definitions.
+// that includes this header must see the same definitions. If the sizes differ, the program does not link
+// (detail::LibraryBuiltWithOtherSettings).
 #if defined(YAC68K_SETJMP) && defined(YAC68K_LONGJMP)
 #elif defined(YAC68K_SETJMP) || defined(YAC68K_LONGJMP)
 #error "define both YAC68K_SETJMP and YAC68K_LONGJMP"
@@ -270,6 +271,14 @@ public:
 #endif
 #endif
 
+namespace detail {
+// The constructor of Cpu passes this, with the sizes that the program sees. The library defines the constructor only
+// for its own sizes. So a program and a library that were compiled with different settings (another jmp_buf, for
+// example) do not link: the linker reports an undefined symbol with this name. Nothing is compared at run time.
+template <size_t SIZE_OF_CPU, size_t ALIGN_OF_CPU, size_t SIZE_OF_CPU_STATE> struct LibraryBuiltWithOtherSettings {};
+typedef LibraryBuiltWithOtherSettings<sizeof(CpuCore), alignof(CpuCore), sizeof(CpuState)> SameSettings;
+} // namespace detail
+
 // A Cpu cannot be copied or moved. To snapshot or duplicate a CPU, use saveState() into a CpuState and loadState()
 // from it, into the same Cpu or another one.
 class Cpu {
@@ -281,7 +290,7 @@ public:
     void saveState(CpuState& s) const { core()->saveState(s); }
     YAC68K_NODISCARD bool loadState(const CpuState& s);
     // An MC68000. Choose another model with setModel().
-    explicit Cpu(Bus* bus);
+    explicit Cpu(Bus* bus) : Cpu(bus, detail::SameSettings()) {}
     Cpu(const Cpu&) = delete;
     Cpu& operator=(const Cpu&) = delete;
 
@@ -358,6 +367,8 @@ public:
     void clearFastPages() { core()->clearFastPages(); }
 
 private:
+    Cpu(Bus* bus, detail::SameSettings);
+
     // The core (Core<MODEL>, src/m68k_core.h), constructed here with placement new. It is reached at a fixed offset
     // from this, without a pointer to load, which matters when step() is called per instruction.
     alignas(detail::CpuCore) unsigned char storage_[sizeof(detail::CpuCore)];

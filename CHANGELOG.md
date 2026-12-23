@@ -28,6 +28,8 @@ Not in a release yet. These go into 1.0. The emulated behaviour does not change.
   runtime now need `__cxa_guard_acquire` / `__cxa_guard_release`, or must build the core with
   `-fno-threadsafe-statics`. With `-fno-threadsafe-statics`, construct the first `Cpu` before other threads construct
   one ([docs/platforms.md](docs/platforms.md#bare-metal), #66).
+- A program does not link with a library that was compiled with another `jmp_buf`, or with another size of the CPU state
+  for another reason ([docs/compatibility.md](docs/compatibility.md), #101).
 - `YAC68K_LAUNDER(p)` can be defined, for a compiler without `__has_builtin` that claims GCC 7 or later but has no
   `__builtin_launder` ([docs/platforms.md](docs/platforms.md#compilers), #62).
 - The unused public member `Cpu::traceAtStart_` is removed (#65).

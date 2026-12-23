@@ -48,6 +48,12 @@ The size and layout of `Cpu`, `Bus`, `Registers`, `ControlRegisters` and `CpuSta
 in a patch version. Build the library with the same compiler, the same C++ version and the same `YAC68K_*` definitions
 as your program. With `find_package`, this means the installed library too.
 
+The linker finds the usual mistake: a program that constructs a `Cpu` does not link with a library for which
+`detail::CpuCore` (the state of the CPU inside `Cpu`) has another size or alignment, or `CpuState` another size, for
+example because of another `jmp_buf`. It reports an undefined constructor of `Cpu` with `LibraryBuiltWithOtherSettings`
+in its name; the numbers there are the program's. Other differences are not detected, and neither are files of one
+program that were compiled with different settings.
+
 Source compatibility holds for code that uses the API as documented. It does not cover code that:
 
 - initializes `Registers`, `ControlRegisters` or `CpuState` by position, or takes them apart with structured bindings
