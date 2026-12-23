@@ -279,9 +279,9 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 
 ### Threads
 
-The opcode table (65,536 function pointers, static) is built when the first `Cpu` is constructed. Construct the first
-`Cpu` before you start other threads that construct one. After that, separate `Cpu` objects can run on separate
-threads.
+The opcode table (static) is built when the first `Cpu` is constructed. Construct the first `Cpu` before you start
+other threads that construct one: two constructors that build the table at the same time corrupt it. After that,
+separate `Cpu` objects can run on separate threads.
 
 ## Accuracy
 

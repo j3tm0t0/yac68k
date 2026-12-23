@@ -48,11 +48,11 @@ the microcode).
   "SP - 4 -> SP; An -> (SP)" read literally pushes the decremented value (as some emulators do), so the core differs
   from that reading of the manual.
 - `CHK`: the condition codes that the manual leaves undefined follow the data: N is set if Dn < 0 and cleared otherwise
-  (also when there is no trap), Z is set if Dn = 0, V and C are cleared. The manual gives 40(4/3)+ for the trap (Table
-  8-14). In the data a trap because Dn > bound takes 38 (this is checked first, so it also applies when Dn is
-  negative); otherwise a trap because Dn < 0 takes 40, but 38 when the 16-bit subtraction Dn - bound gives a positive result
-  (it overflows: Dn is negative and the bound positive). The core follows the data in all of these; the 38-cycle cases
-  and the N flag without a trap differ from the manual or are not given by it.
+  (also when there is no trap), Z is set if Dn = 0, V and C are cleared. The manual gives 40(4/3)+ for the trap
+  (Table 8-14). In the data a trap because Dn > bound takes 38 (this is checked first, so it also applies when Dn is
+  negative); otherwise a trap because Dn < 0 takes 40, but 38 when the 16-bit subtraction Dn - bound gives a positive
+  result (it overflows: Dn is negative and the bound positive). The core follows the data in all of these; the
+  38-cycle cases and the N flag without a trap differ from the manual or are not given by it.
 
 ## Address errors
 
