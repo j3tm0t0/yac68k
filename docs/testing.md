@@ -97,8 +97,9 @@ computed from, and aborts if it does not. CI runs the unit tests and SingleStepT
 ## Coverage
 
 `tests/coverage/run.sh SST_DIR` measures the line and branch coverage of `src/` and `include/` with Clang and llvm-cov,
-and which of the instruction opcodes were executed: once for the unit tests alone (without `hello`) and once for
-the unit tests and SingleStepTests/m68000 together. The report goes to `build-coverage/report`: `summary.md`, the
+and which of the instruction opcodes were executed (of the 68000's table; the 68010's instructions are seen only in
+the line and branch coverage): once for the unit tests alone (without `hello`) and once for the unit tests and
+SingleStepTests/m68000 together. The report goes to `build-coverage/report`: `summary.md`, the
 annotated source as HTML and text, and `gaps-*.txt` with every line, branch outcome (of the lines that were executed)
 and opcode that was not reached.
 

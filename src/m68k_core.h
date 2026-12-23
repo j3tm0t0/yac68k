@@ -21,7 +21,7 @@
 namespace m68k {
 namespace detail {
 
-// MODEL: 0 for the MC68000 (the only model so far). Core<MODEL> adds no data members to CpuCore, so that Cpu can hold
+// MODEL: 0 for the MC68000, 1 for the MC68010 (in builds with YAC68K_WITH_68010). Core<MODEL> adds no data members to CpuCore, so that Cpu can hold
 // any model's core in the same storage.
 template <int MODEL> class Core : public CpuCore {
 public:
@@ -189,7 +189,8 @@ struct Table68000 {
     static Handler lineF();
 };
 
-// The same for the MC68010, in builds with YAC68K_WITH_68010. The table is built when a Cpu first becomes a 68010
+// The same for the MC68010. Declared in every build, defined only in builds with YAC68K_WITH_68010. The table is built
+// when a Cpu first becomes a 68010
 struct Table68010 {
     using Handler = Core<1>::Handler;
     static uint16_t* index();

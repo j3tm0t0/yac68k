@@ -479,6 +479,8 @@ void testMovecIllegal() {
             CHECK_EQ(regs(cpu).ssp, SSP - 8);
             checkFrame0(mem, SSP - 8, 0xa700, CODE, 4);
             CHECK_EQ(cycles <= 46, true); // UM Table 9-19: 46 at most
+            CHECK_EQ(cycles, 38);         // here (a choice): no bus cycle before the exception, as ILLEGAL
+            CHECK_EQ(mem.readAt(CODE + 4), false);
             CHECK_EQ(regs(cpu).d[1], 0x11111111u);
             CHECK_EQ(ctrl(cpu).vbr, 0u);
 
@@ -488,7 +490,7 @@ void testMovecIllegal() {
             checkFrame0(mem, SSP - 8, 0x0000, CODE, 8);
         }
     }
-    start010(cpu, mem, 0x0000, {0x4e7b, 0x0801}); // MOVEC D0,VBR in user mode
+    start010(cpu, mem, 0x0000, {0x4e7b, 0x1801}); // MOVEC D1,VBR in user mode (D1 = $11111111)
     cpu.step();
     CHECK_EQ(regs(cpu).pc, Mem::handler(8));
     CHECK_EQ(ctrl(cpu).vbr, 0u);
@@ -557,7 +559,8 @@ void testMoveFromCcrSr() {
             }
         }
     }
-    // To memory, every mode, without reading the operand. A0 = RESULT, D2 = 0x10 (index)
+    // To memory, every mode, without reading the operand. A0 = RESULT, D2 = 0x10 (index). In user mode MOVE from CCR
+    // is the same, and MOVE from SR is a privilege violation before the address calculation (A0 is not changed)
     struct Case {
         uint16_t op, ext[2];
         int words, cycles;
@@ -574,17 +577,26 @@ void testMoveFromCcrSr() {
         {0x42f9, {0x0000, 0x3200}, 2, 16, 0x3200, RESULT},          // (xxx).L
     };
     for (const Case& c : kCases) {
-        for (int sr = 0; sr < 2; sr++) {
+        for (int k = 0; k < 4; k++) {
+            const int sr = k & 1;
+            const uint16_t start = (k & 2) ? 0x0015 : 0x2715; // user mode, supervisor mode
             const uint16_t op = (uint16_t)(sr ? c.op - 0x0200 : c.op); // MOVE from SR: $40xx
-            if (c.words == 0) start010(cpu, mem, 0x2715, {op});
-            else if (c.words == 1) start010(cpu, mem, 0x2715, {op, c.ext[0]});
-            else start010(cpu, mem, 0x2715, {op, c.ext[0], c.ext[1]});
+            if (c.words == 0) start010(cpu, mem, start, {op});
+            else if (c.words == 1) start010(cpu, mem, start, {op, c.ext[0]});
+            else start010(cpu, mem, start, {op, c.ext[0], c.ext[1]});
             m68k::Registers r = regs(cpu);
             r.a[0] = RESULT;
             r.d[2] = 0x10;
             cpu.setRegisters(r);
             mem.w16(c.addr, 0xffff);
             mem.clearLog();
+            if (sr && (k & 2)) {
+                cpu.step();
+                CHECK_EQ(regs(cpu).pc, Mem::handler(8));
+                CHECK_EQ(regs(cpu).a[0], RESULT);
+                CHECK_EQ(mem.r16(c.addr), 0xffffu);
+                continue;
+            }
             CHECK_EQ(cpu.step(), c.cycles);
             CHECK_EQ(mem.r16(c.addr), sr ? 0x2715u : 0x15u);
             CHECK_EQ(mem.readAt(c.addr), false);
