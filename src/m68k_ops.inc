@@ -629,9 +629,9 @@ void Cpu::opPea(uint16_t op) {
         return;
     }
     prefetch();
-    // The push comes after the prefetch, so a fault on it stacks the PC as for any access after the prefetch: the
-    // start + 2 + 2 per word fetched. The (d16, An) / (d8, An, Xn) / PC-relative rule set by ea() is for faults on
-    // the operand itself (MOVE.W (d16,An),(An) with an odd (An) stacks the start + 6 in SingleStepTests).
+    // The push is not an access to the operand, so the value ea() set for the displacement and index modes does not
+    // apply: a fault on the push stacks the start + 2 + 2 per word fetched (extension words and the prefetch), as
+    // MOVE.W (d16,An),-(An) with an odd -(An) does in SingleStepTests (start + 6).
     faultPcSet_ = false;
     push32(addr);
 }

@@ -686,8 +686,9 @@ void testBusOrder() {
 // Push to an odd stack pointer (odd USP, even SSP). SingleStepTests has no such case. The expected values follow from
 // the order of the accesses that it has with an even stack pointer: the high word is written first, so the address error
 // is at SP - 4, after the accesses that come before the push. Each row says which ones.
-// Not derived from anything, only fixing what the core does: A7 already holds SP - 4, and PEA with a displacement or an
-// index stacks the PC set by the address calculation, although it has prefetched since (README, Address errors).
+// Not derived from anything, only fixing what the core does: A7 already holds SP - 4. The stacked PC is the start + 2 +
+// 2 per word fetched before the push; the push is not an access to the PEA operand, so the + 0 of the displacement and
+// index modes does not apply (as MOVE.W (d16,An),-(An) in SingleStepTests; README, Address errors).
 void testOddStackPush() {
     struct {
         const char* name;
@@ -761,7 +762,6 @@ void testUserFunctionCodes() {
     CHECK_EQ(mem.lastFc, m68k::FC_USER_PROG);
 }
 
-// saveState() で取った状態から loadState() でやり直すと、同じ結果とサイクル数になる
 // ABCD / SBCD -(Ay),-(Ax): a bus error on either read or on the write stacks the start + 4, as ADDX / SUBX -(An)
 // (the same rule; byte accesses have no address errors, so SingleStepTests has no case for it)
 void testBcdPredecBusError() {
@@ -800,6 +800,39 @@ void testBcdPredecBusError() {
     }
 }
 
+// Bus errors that no address-error rule covers (README, Bus errors): the examples given there, and a bus error on the
+// push of PEA with a displacement (even SP)
+void testBusErrorStackedPcExamples() {
+    struct {
+        const char* name;
+        uint16_t code[2];
+        uint32_t faultAddr;
+        bool write;
+        uint32_t pc; // stacked PC - start of the instruction
+    } const cases[] = {
+        {"ADD.W D0,16(A0) write", {0xd168, 0x0010}, 0x2010, true, 2}, // the value of its (d16, An) operand
+        {"ADD.W D0,(A0) write", {0xd150}, 0x2000, true, 4},            // opcode and prefetch
+        {"PEA 16(A0) push", {0x4868, 0x0010}, 0x7ffc, true, 6},        // extension word and prefetch
+    };
+    for (const auto& c : cases) {
+        const int before = failures;
+        m68k::Cpu& cpu = setup();
+        for (int i = 0; i < 2; i++) mem.w16(0x1000 + 2 * (uint32_t)i, c.code[i]);
+        mem.busErrorAddr = c.faultAddr;
+        mem.busErrorOnWriteOnly = c.write;
+        startAt(cpu, 0x2700);
+        m68k::Registers r = regs(cpu);
+        r.a[0] = 0x2000;
+        cpu.setRegisters(r);
+        cpu.step();
+        r = regs(cpu);
+        CHECK_EQ(r.pc, 0x4000 + 2 * 0x10);
+        CHECK_EQ(mem.r32(r.ssp + 2), c.faultAddr);
+        CHECK_EQ(mem.r32(r.ssp + 10), 0x1000 + c.pc);
+        if (failures != before) printf("  in %s\n", c.name);
+    }
+}
+
 // reset() forgets the stacked-PC value an instruction set up: saveState() right after it has no fault PC
 void testResetClearsFaultPc() {
     m68k::Cpu& cpu = setup();
@@ -818,6 +851,7 @@ void testResetClearsFaultPc() {
     CHECK_EQ(s.faultPc, 0xffffffff);
 }
 
+// saveState() で取った状態から loadState() でやり直すと、同じ結果とサイクル数になる
 void testSaveLoadState() {
     m68k::Cpu& cpu = setup();
     // 0x1000: MOVEQ #5,D0 / loop: ADD.L D0,D1 / SUBQ.W #1,D0 / BNE loop / STOP #$2700
@@ -1001,6 +1035,7 @@ int main() {
         {"double fault", testDoubleFault},
         {"user function codes", testUserFunctionCodes},
         {"ABCD/SBCD -(An) bus error", testBcdPredecBusError},
+        {"bus error stacked PC examples", testBusErrorStackedPcExamples},
         {"reset clears fault PC", testResetClearsFaultPc},
         {"save / load state", testSaveLoadState},
         {"save / load in STOP", testSaveLoadStopped},
