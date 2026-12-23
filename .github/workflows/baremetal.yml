@@ -5,6 +5,15 @@ on:
     branches: [main]
   pull_request:
 
+# A new push to a pull request cancels the runs of the old one. Runs on main are never cancelled. A run that is started
+# again by hand is in a group of its own: it could be one of an older commit, and must not cancel that of the newest.
+# The -ok job must keep "if: always()": it then also runs in a cancelled run, and fails unless every job had passed.
+# With "!cancelled()" it would be skipped, and a skipped job counts as passed for a required check.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.run_attempt > 1 && github.run_id || github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
