@@ -18,6 +18,8 @@ the changes listed under "Unreleased".
 - The first part of the 68020 and 68EC020 (`Model::M68020`, `Model::M68EC020`), with `YAC68K_WITH_68020` (off by
   default): 32 address bits on the 68020, the T0 and M bits of SR with the master and interrupt stack pointers, and
   CACR, CAAR, MSP and ISP in `ControlRegisters` and for MOVEC. Not complete yet ([README](README.md#cpu-model), #33).
+- The 68020's bus cycles: `Bus::read32`, `Bus::write32` and `Bus::portWidth`, with defaults, called only by the 68020.
+  Operands are split into bus cycles by port width and address, and data at odd addresses is no error (#34).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
 
