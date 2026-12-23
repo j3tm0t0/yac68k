@@ -48,7 +48,8 @@ void Fpu::reset() {
     fpcr_ = fpsr_ = fpiar_ = 0;
     exceptional_ = fp_[0];
     pending_ = used_ = false;
-    clocks_ = 0;
+    clocks_ = arithmeticUnitClocks_ = 0;
+    plainMove_ = false;
 }
 
 Command Fpu::decode(uint16_t word) const {
@@ -236,6 +237,9 @@ void Fpu::operate(Context& c, int operation, int n, Extended src, int format, co
     const Operand source = classifySource(format, data, src), destination = classify(dst);
     clocks_ = inputClocks(format, source, hasTwoOperands(operation) ? &destination : nullptr) +
               operationClocks(operation, destination, source, src, r, c);
+    arithmeticUnitClocks_ = fpu::arithmeticUnitClocks(operation, format, clocks_);
+    const bool real = format == kFromRegister || format == 1 || format == 2 || format == 5;
+    plainMove_ = operation == 0 && real && c.precision == kExtended && isOrdinary(source);
     // With one of these exceptions enabled the instruction ends without a result (UM 6-7, 6-8, 6-13)
     if (c.exc & (kSnan | kOperr | kDz) & fpcr_ >> 8) return;
     if (store) {
@@ -252,7 +256,8 @@ void Fpu::keepExceptional(const Context& c, Extended source) {
 }
 
 int Fpu::execute(const Command& c, uint32_t address, uint32_t dn, uint32_t data[3]) {
-    clocks_ = 0;
+    clocks_ = arithmeticUnitClocks_ = 0;
+    plainMove_ = false;
     if (c.transfer == kControlIn || c.transfer == kControlOut) {
         moveControl(c, data);
         return kNoException;
@@ -268,6 +273,7 @@ int Fpu::execute(const Command& c, uint32_t address, uint32_t dn, uint32_t data[
         data[0] = data[1] = data[2] = 0;
         store(context, c.word, dn, data);
         clocks_ = outputClocks(c.word >> 10 & 7, fp_[c.word >> 7 & 7], context);
+        arithmeticUnitClocks_ = arithmeticUnitOutputClocks(c.word >> 10 & 7, clocks_);
         keepExceptional(context, fp_[c.word >> 7 & 7]);
         return raise(context.exc);
     }
@@ -280,6 +286,7 @@ int Fpu::execute(const Command& c, uint32_t address, uint32_t dn, uint32_t data[
     } else if (c.word & 0x4000) { // FMOVECR
         fp_[n] = romConstant(context, c.word & 0x7f);
         clocks_ = constantClocks(context.precision);
+        arithmeticUnitClocks_ = arithmeticUnitConstantClocks(clocks_);
         fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)conditionCodes(fp_[n]) << 24;
         keepExceptional(context, fp_[n]);
     } else {
