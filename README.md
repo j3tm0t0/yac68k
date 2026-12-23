@@ -256,9 +256,9 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
 - Reset clears T1, T0 and M, sets S and the mask 7, clears VBR and CACR, and loads the ISP from vector 0. SFC, DFC, CAAR,
   MSP and USP keep their values: the manual does not say, and this is our choice.
 - Not yet: the new instructions and addressing modes, wait states per address range and fast pages above 16 MB, the
-  long-word instruction prefetch (instructions are still fetched a word at a time), the 68020 exception frames (an
-  interrupt with M = 1 does not yet clear M and stack a throwaway frame on the ISP) and trace modes (T0 is kept but does
-  not trace), the instruction cache, and the 68020 timing.
+  long-word instruction prefetch (instructions are still fetched a word at a time), the 68020's bus cycles for MOVES
+  (it still makes the 68010's word cycles, with an address error at an odd address), the 68020 exception frames and
+  trace modes, the instruction cache, and the 68020 timing.
 
 ### Running: reset(), step() and run()
 
