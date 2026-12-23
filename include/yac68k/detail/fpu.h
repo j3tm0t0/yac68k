@@ -125,6 +125,11 @@ public:
     // calculation and rounding, without any transfer (UM 8.5.2). 0 if execute() reported an exception of an earlier
     // command or did no arithmetic. Not part of the saved state: read it right after execute().
     uint32_t clocks() const { return clocks_; }
+    // The same for the arithmetic unit of an MC68882
+    uint32_t arithmeticUnitClocks() const { return arithmeticUnitClocks_; }
+    // Whether the MC68882 can do the last command, an FMOVE to an FP register, without its arithmetic unit
+    // (UM Table 5-5)
+    bool isPlainMove() const { return plainMove_; }
 
     // FBcc, FScc, FDBcc, FTRAPcc, FNOP: whether the condition is true (predicate: bits 5-0 of the word). Returns the
     // vector of an exception to take instead, or 0.
@@ -167,7 +172,8 @@ private:
     uint32_t fpcr_, fpsr_, fpiar_;
     Extended exceptional_;
     bool pending_, used_;
-    uint32_t clocks_;
+    uint32_t clocks_, arithmeticUnitClocks_;
+    bool plainMove_;
 
     void moveControl(const Command& c, uint32_t* data);
     int raise(uint8_t exc);

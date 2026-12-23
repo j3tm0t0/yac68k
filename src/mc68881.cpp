@@ -51,6 +51,17 @@ const int kUnitData = kFrameData; // index in frame_ of the first long word of t
 
 int longsOf(int bytes) { return (bytes + 3) / 4; }
 
+// Formats S, X and D
+bool isReal(int format) { return format == 1 || format == 2 || format == 5; }
+
+// Clocks of the MC68882 besides those of its arithmetic unit
+const uint32_t kConversionClocks = 5;    // from the last write of an S, D or X operand to the arithmetic unit
+const uint32_t kPrefetchClocks = 6;      // the same with an FP register, from the first response
+const uint32_t kMoveClocks = 9;          // FMOVE.S, .D or .X to an FP register, from the last write of the operand
+const uint32_t kConflictClocks = 6;      // the same after the end of an instruction that writes this register
+const uint32_t kRegisterMoveClocks = 10; // FMOVE from one FP register to another one
+const uint32_t kStoreClocks = 8;         // FMOVE.S, .D or .X to memory, from the first response to the request
+
 bool isRegisters(Transfer t) { return t == kRegistersIn || t == kRegistersOut; }
 
 // Moves of control registers and FMOVEM do not report exceptions (UM 4-68)
@@ -64,6 +75,9 @@ bool isException(uint16_t primitive) {
            ((primitive & 0xfe00) == kPreInstruction && isArithmeticVector(primitive & 0xff));
 }
 
+// The code that converts a state of an older VERSION has to look at both
+static_assert(Mc68881State::VERSION == 1 && FpuState::VERSION == 1, "change both, Mc68881State contains FpuState");
+
 } // namespace
 
 void Mc68881::reset() {
@@ -75,12 +89,13 @@ void Mc68881::reset() {
     dn_ = data_[0] = data_[1] = data_[2] = fpsr_ = 0;
     frameLongs_ = 0;
     for (uint32_t& x : frame_) x = 0;
-    busy_ = 0;
+    busy_ = wait_ = 0;
+    written_ = 0;
 }
 
 void Mc68881::setTiming(bool on) {
     timing_ = on;
-    if (!on) busy_ = 0;
+    if (!on) busy_ = wait_ = 0;
 }
 
 uint16_t Mc68881::read16(uint32_t address) {
@@ -107,7 +122,7 @@ void Mc68881::write16(uint32_t address, uint16_t value) {
         if (model_ == FpuModel::MC68881 || (phase_ == kException && primitive_ == kProtocolViolation)) {
             fpu_.acknowledgeException();
         }
-        stop(model_ == FpuModel::MC68881 || last);
+        stop(model_ == FpuModel::MC68881 ? kAllInstructions : last ? kLastInstruction : kDialog);
         break;
     }
     case 0x06: restore(value); break;
@@ -140,6 +155,7 @@ void Mc68881::start(Phase phase, uint16_t word) {
     if (phase_ > kException || address_) {
         violation(); // UM 7-5
     } else if (!keepsException() && (phase_ != kException || primitive_ != kProtocolViolation)) {
+        if (phase_ == kRelease) release();
         phase_ = phase;
         word_ = word;
     }
@@ -168,7 +184,7 @@ bool Mc68881::writeAddress(bool lower) {
 // MC68882 leaves that out for S, X and D, unless FMOVE to memory may still have an exception to report (UM 7-24).
 bool Mc68881::readsAgain(const Command& c) const {
     const int format = c.word >> 10 & 7;
-    if (model_ == FpuModel::MC68881 || (format != 1 && format != 2 && format != 5)) return true;
+    if (model_ == FpuModel::MC68881 || !isReal(format)) return true;
     if (c.transfer == kOperandIn) return false;
     uint32_t x[3];
     fpu_.readRegister(c.word >> 7 & 7, x);
@@ -181,25 +197,38 @@ bool Mc68881::readsAgain(const Command& c) const {
     return format != 2 && ((fpu_.status() & (kOvfl | kUnfl) << 8) || (fpu_.control() & kInex2 << 8));
 }
 
+// Whether the MC68882 can begin the instruction while its arithmetic unit is busy (UM 5-2 to 5-5). With an exception
+// enabled it never does here, because results and exceptions are those of one instruction after the other.
+bool Mc68881::overlaps(const Fpu& fpu, const Command& c) {
+    if (fpu.control() & 0xff00) return false;
+    const int format = c.word >> 10 & 7;
+    if (c.transfer == kOperandIn) return format != 3;
+    if (c.transfer == kOperandOut) return isReal(format);
+    return c.transfer == kNoTransfer && !(c.word & 0x4000); // not FMOVECR
+}
+
+// Whether a command has to wait for an earlier instruction (UM 8-6). The MC68881 can only do one: busy_ equals wait_.
+bool Mc68881::waits(const Command& c) const { return wait_ || (busy_ && !overlaps(fpu_, c)); }
+
 uint16_t Mc68881::nextResponse() {
-    if (busy_) {
-        switch (phase_) {
-        case kCommand:
-        case kCondition: // waits for the earlier instruction (UM 8-6)
-        case kRequest: return kNullComeAgain;
-        case kRelease: phase_ = kIdle; return kNullExecuting;
-        case kIdle: return kNullExecuting;
-        default: break;
-        }
-    }
     switch (phase_) {
-    case kIdle: return kNullIdle;
-    case kRelease: phase_ = kIdle; return kNullExecuting;
+    case kIdle: return busy_ ? kNullExecuting : kNullIdle;
+    case kRelease:
+        // On the MC68882, an integer waits for the arithmetic unit, and the CPU with it
+        if (model_ == FpuModel::MC68882 && wait_ && readsAgain(command())) return kNullComeAgain;
+        release();
+        return kNullExecuting;
     case kException: return primitive_;
-    case kCommand: return firstResponse();
-    case kCondition: return evaluate();
+    case kCommand:
+        if (waits(command())) return kNullComeAgain;
+        return firstResponse();
+    case kCondition:
+        if (busy_) return kNullComeAgain;
+        return evaluate();
     case kConverting: phase_ = kRequest; return kNullComeAgain;
-    case kRequest: return request();
+    case kRequest:
+        if (wait_) return kNullComeAgain;
+        return request();
     default: return kNullComeAgain; // the last request was not served yet
     }
 }
@@ -267,10 +296,71 @@ int Mc68881::execute(const Command& c) {
     const uint32_t before = fpu_.status();
     const int vector = fpu_.execute(c, 0, dn_, data_);
     if (timing_) {
-        busy_ = fpu_.clocks();
         fpsr_ = before;
+        startClocks(c);
     }
     return vector;
+}
+
+// The FP registers that an instruction for the arithmetic unit writes, a bit for each
+uint8_t Mc68881::destinations(uint16_t word) {
+    const int operation = word & 0x7f, n = word >> 7 & 7;
+    if ((word & 0x4000) && (word >> 10 & 7) == 7) return (uint8_t)(1 << n); // FMOVECR
+    if (operation >= 0x38) return 0;                                        // FCMP, FTST
+    const int cosine = operation >= 0x30 ? operation & 7 : n;               // FSINCOS
+    return (uint8_t)(1 << n | 1 << cosine);
+}
+
+// The end of the dialog of an instruction with an operand from the CPU
+void Mc68881::release() {
+    // Until here, an integer could still be aborted, and then only the instruction before it counts
+    if (readsAgain(command())) written_ = destinations(word_);
+    phase_ = kIdle;
+}
+
+// Starts the time of an instruction. An operand from the CPU needs 3 clocks to get from the operand register to the
+// inside of the FPU, or 5 for D (UM 8-24).
+void Mc68881::startClocks(const Command& c) {
+    const bool in = c.transfer == kOperandIn, out = c.transfer == kOperandOut;
+    const int format = c.word >> 10 & 7;
+    if (model_ == FpuModel::MC68881) {
+        wait_ = fpu_.clocks() + (!in ? 0 : c.length == 8 ? 5 : 3);
+        if (!out) busy_ = wait_;
+        return;
+    }
+    // The MC68882: busy_ is what the arithmetic unit still has to do. These times come from UM Table 8-3 (docs/fpu.md).
+    const auto conflict = [this](int n) { return busy_ && (written_ >> n & 1); };
+    const int n = c.word >> 7 & 7;
+    if (out) {
+        if (!isReal(format)) {
+            wait_ = fpu_.arithmeticUnitClocks();
+        } else if (readsAgain(c)) { // for the arithmetic unit
+            wait_ = busy_ + fpu_.arithmeticUnitClocks();
+        } else {
+            wait_ = (conflict(n) ? busy_ : 0) + kStoreClocks;
+        }
+        return;
+    }
+    const bool constant = !in && (c.word & 0x4000);
+    if (constant || (in && !isReal(format))) { // the arithmetic unit does the conversion too
+        wait_ = busy_;
+        busy_ += fpu_.arithmeticUnitClocks();
+        if (in && !wait_) busy_ += 3;
+        if (in) return; // release() sets written_
+    } else if (fpu_.isPlainMove()) {
+        if (conflict(n) || (!in && conflict(format))) {
+            wait_ = busy_ + (in ? kConflictClocks : kRegisterMoveClocks);
+        } else {
+            wait_ = in ? kMoveClocks : kRegisterMoveClocks;
+        }
+        if (busy_ < wait_) busy_ = wait_;
+        return; // the instruction in the arithmetic unit stays the same
+    } else {
+        const uint32_t ready = in ? kConversionClocks : kPrefetchClocks;
+        wait_ = busy_ > ready ? busy_ : ready;
+        busy_ = wait_ + fpu_.arithmeticUnitClocks();
+    }
+    written_ = destinations(c.word);
 }
 
 // FMOVE to memory: the whole instruction, before the operand is requested
@@ -365,8 +455,6 @@ void Mc68881::received(const Command& c) {
         }
         execute(c);
         phase_ = kRelease;
-        // The operand needs some more clocks to get from the operand register to the inside of the FPU (UM 8-24)
-        if (timing_) busy_ += c.length == 8 ? 5 : 3;
     }
 }
 
@@ -414,22 +502,26 @@ bool Mc68881::keepsException() const {
 }
 
 void Mc68881::violation() {
-    stop(true);
+    stop(kAllInstructions);
     exception(kProtocolViolation);
 }
 
-// Ends the dialog. FMOVE to memory changed nothing if its operand was not read to the end (UM 7-4). earlier: also ends
-// an instruction without a dialog that the FPU is still busy with. Of that one only the FP register has changed.
-void Mc68881::stop(bool earlier) {
+// Ends the dialog. FMOVE to memory changed nothing if its operand was not read to the end (UM 7-4). extent: also ends
+// the last instruction, or all, that the FPU is still busy with. Of the last one only the FP register has changed.
+void Mc68881::stop(Stop extent) {
     const bool converted = phase_ == kConverting || phase_ == kRequest || phase_ == kTransferOut;
     if (converted && command().transfer == kOperandOut) {
         fpu_.setStatus(fpsr_);
-        busy_ = 0;
-    } else if (busy_ && earlier) {
+        wait_ = 0;
+    } else if (busy_ && extent != kDialog) {
         fpu_.setStatus(fpsr_);
         fpu_.acknowledgeException(); // the instruction did not get as far as its exception
-        busy_ = 0;
+        // An integer waits for the instruction before it, if there is one. The other instructions that can be aborted
+        // here have an exception enabled, so there is none.
+        busy_ = phase_ == kRelease ? wait_ : 0;
+        wait_ = 0;
     }
+    if (extent == kAllInstructions) busy_ = 0;
     phase_ = kIdle;
     address_ = 0;
 }
@@ -451,7 +543,7 @@ int Mc68881::framePosition() const {
 // instruction is in progress and no exception is pending.
 uint16_t Mc68881::save() {
     if (phase_ == kSaveFrame || phase_ == kRestoreFrame) return kInvalidFormat;
-    if (busy_) return kComeAgainFormat;
+    if (busy_ || wait_) return kComeAgainFormat;
     if (phase_ == kIdle && !fpu_.used()) {
         address_ = 0;
         return 0;
@@ -497,7 +589,7 @@ void Mc68881::restore(uint16_t format) {
         restore_ = format;
         return;
     }
-    stop(true);
+    stop(kAllInstructions);
     restore_ = kInvalidFormat;
     const int unit = unitLongs();
     if (format != kIdleFormat + 4 * unit && format != kBusyFormat + 4 * unit) return;
@@ -539,7 +631,7 @@ void Mc68881::restoreBusy() {
     s.dn = frame_[2];
     for (int i = 0; i < 3; i++) s.data[i] = frame_[3 + i];
     s.fpsr = frame_[6];
-    loadState(s);
+    if (!loadState(s)) return;
 }
 
 void Mc68881::saveState(Mc68881State& s) const {
@@ -560,6 +652,38 @@ void Mc68881::saveState(Mc68881State& s) const {
     s.frameLongs = frameLongs_;
     for (int i = 0; i <= kUnitData; i++) s.frame[i] = frame_[i];
     s.clocks = busy_;
+    s.waitClocks = wait_;
+    s.written = model_ == FpuModel::MC68882 && busy_ ? written_ : 0;
+}
+
+// Whether the FPU can be busy like that in the phase of the dialog
+bool Mc68881::validClocks(const Mc68881State& s, const Command& c) {
+    const bool one = s.model == FpuModel::MC68881;
+    // Two instructions can be in progress: the second one begins its part in the arithmetic unit after waitClocks
+    const uint32_t longest = one ? kMaximumClocks : kMaximumClocks82;
+    if (s.waitClocks > longest || (s.clocks > s.waitClocks && s.clocks - s.waitClocks > longest)) return false;
+    const int others = s.written & (s.written - 1); // without one of the registers
+    if (others & (others - 1)) return false;        // not even FSINCOS writes three
+    if (s.written && (one || !s.clocks)) return false;
+    if (!s.clocks && !s.waitClocks) return true;
+    if (!s.fpu.used || s.phase == kException) return false;
+    // The instruction address has to come before any other access
+    if (s.address && s.phase > kIdle && (s.phase <= kCondition || c.dataRegister != kNoRegister)) return false;
+    // After the dialog. Another command may wait already.
+    if (s.phase <= kCondition) {
+        if (one) return s.clocks == s.waitClocks;
+        // An integer still has its own time after the instruction it waits for
+        const bool integer = s.phase == kRelease && !isReal(s.word >> 10 & 7);
+        return s.clocks > s.waitClocks || (!integer && s.clocks == s.waitClocks);
+    }
+    // In the dialog of a command that the MC68882 has begun
+    Fpu fpu;
+    fpu.loadState(s.fpu);
+    if (s.clocks && (one || !overlaps(fpu, c))) return false;
+    // FMOVE to memory from a register that is not written yet
+    if (c.transfer == kOperandOut && (s.written >> (s.word >> 7 & 7) & 1) && s.clocks >= s.waitClocks) return false;
+    if (s.phase == kConverting || s.phase == kRequest) return c.transfer == kOperandOut;
+    return !s.waitClocks && s.phase < kSaveFrame;
 }
 
 bool Mc68881::loadState(const Mc68881State& s) {
@@ -576,11 +700,7 @@ bool Mc68881::loadState(const Mc68881State& s) {
     const bool dialog = s.phase >= kConverting && s.phase <= kTransferOut;
     if (dialog && reportsExceptions(c.transfer) && fpu.pendingException()) valid = false;
     if (s.address > (model_ == FpuModel::MC68882)) valid = false;
-    // Before the transfer of an operand from the FPU, or after the dialog. Another command may wait already.
-    const bool converted = (s.phase == kConverting || s.phase == kRequest) && c.transfer == kOperandOut;
-    if (s.clocks > kMaximumClocks) valid = false;
-    if (s.clocks && (!s.fpu.used || (s.address && s.phase != kIdle && !converted))) valid = false;
-    if (s.clocks && !converted && (s.phase == kException || s.phase > kCondition)) valid = false;
+    if (!validClocks(s, c)) valid = false;
     if (!valid) return false;
     switch (s.phase) {
     case kRelease: valid = c.transfer == kOperandIn; break;
@@ -620,6 +740,8 @@ bool Mc68881::loadState(const Mc68881State& s) {
     frameLongs_ = s.frameLongs;
     for (int i = 0; i <= kUnitData; i++) frame_[i] = s.frame[i];
     busy_ = timing_ ? s.clocks : 0;
+    wait_ = timing_ ? s.waitClocks : 0;
+    written_ = s.written;
     return true;
 }
 

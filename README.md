@@ -460,7 +460,7 @@ uint16_t read16(uint32_t address);  // address bits 4-1 select the register
 void write16(uint32_t address, uint16_t value);
 void reset();
 void saveState(m68k::Mc68881State& s) const;
-bool loadState(const m68k::Mc68881State& s);
+bool loadState(const m68k::Mc68881State& s); // false: nothing changed
 void setTiming(bool on);            // execution times, off by default
 void addCycles(uint32_t clocks);    // time that has passed, in clocks of the FPU
 ```
@@ -472,11 +472,16 @@ transcendental functions are more accurate than the chip, so they are not equal 
 `setTiming(true)`. Then arithmetic and FMOVE take the clocks of the manual, and you have to call `addCycles()` with
 the time that passes ([details](docs/fpu.md#timing)).
 
+The rules for saved states are those of `CpuState`: write the fields one by one, with `version`, and check
+`Mc68881State::VERSION` with a `static_assert` ([docs/compatibility.md](docs/compatibility.md#saved-states)).
+`loadState()` returns false and changes nothing if the state is not valid or from the other model.
+
 ### Threads
 
 Separate `Cpu` objects can run on separate threads. The opcode table (static) is built once, by the first `Cpu`
 constructor; threads that construct a `Cpu` at the same time wait for it (on bare metal, see
-[Platforms](docs/platforms.md)). One `Cpu`, and its `Bus`, must not be used by two threads at once.
+[Platforms](docs/platforms.md)). One `Cpu`, and its `Bus`, must not be used by two threads at once. The same holds for
+`Mc68881` objects, which share nothing.
 
 ## Accuracy
 

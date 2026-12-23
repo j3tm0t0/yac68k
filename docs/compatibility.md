@@ -43,10 +43,10 @@ for the exact version (`find_package(yac68k 1.2.3 EXACT)`).
 Not part of it: `m68k::detail`, `m68k::fpu`, `include/yac68k/m68k_internal.h`, `include/yac68k/detail/`, the files in
 `src/` and their names, the test and bench programs, and the SingleStepTests baselines.
 
-The size and layout of `Cpu`, `Bus`, `Registers`, `ControlRegisters`, `CpuState`, `Mc68881`, `Mc68881State` and
-`FpuState` may change in a minor version, not in a patch version. Build the library with the same compiler, the same
-C++ version and the same `YAC68K_*` definitions as your program. With `find_package`, this means the installed
-library too.
+The size and layout of `Cpu`, `Bus`, `Registers`, `ControlRegisters`, `CpuState`, `Mc68881`, `Mc68881State`,
+`FpuState` and `FpuExtended` may change in a minor version, not in a patch version. Build the library with the same
+compiler, the same C++ version and the same `YAC68K_*` definitions as your program. With `find_package`, this means
+the installed library too.
 
 The linker finds the usual mistake: a program that constructs a `Cpu` does not link with a library for which
 `detail::CpuCore` (the state of the CPU inside `Cpu`) has another size or alignment, or `CpuState` another size, for
@@ -72,7 +72,8 @@ Source compatibility holds for code that uses the API as documented. It does not
   exceptions, RTTI, the heap or other parts of the C++ library in the core.
 - Removing a way to add the library (`add_subdirectory`, `FetchContent`, `find_package`, `yac68k.cmake`,
   `yac68k.mk`, the source files).
-- A change of `CpuState` that the [saved states](#saved-states) rules do not allow in a minor version.
+- A change of `CpuState`, `Mc68881State` or `FpuState` that the [saved states](#saved-states) rules do not allow in a
+  minor version.
 
 ## Changes in a minor version
 
@@ -83,7 +84,7 @@ Source compatibility holds for code that uses the API as documented. It does not
   yourself (`m68k::Registers r{};`), or start from `getRegisters()`.
 - New fields in `ControlRegisters`, for the registers that MOVEC reaches on later models. Each field has a default
   member initializer that means the old behaviour.
-- New fields in `CpuState`, under the [saved states](#saved-states) rules.
+- New fields in `CpuState`, `Mc68881State` or `FpuState`, under the [saved states](#saved-states) rules.
 - New source files. Use the variables of `yac68k.cmake` / `yac68k.mk`, or all of `src/*.cpp`, not a list of your own.
   `src/*.cpp` also has the sources of peripherals such as the MC68881, which a program without them does not need.
 - Changes of the emulated behaviour.
@@ -92,7 +93,13 @@ Source compatibility holds for code that uses the API as documented. It does not
 
 `CpuState::VERSION` counts the changes of `CpuState`: fields added, removed, or changed in meaning. It is separate
 from the library version. It changes only in a minor or major version, and the changelog lists each value and what
-changed.
+changed. The same rules hold for `Mc68881State` with the `FpuState` in it, and the text below means them too:
+
+| State | First `VERSION` covered |
+|---|---|
+| `CpuState` | 4, from 1.0 |
+| `Mc68881State` | 1, from 1.1 |
+| `FpuState` | 1, from 1.1 |
 
 `VERSION` increases at most once per release. All changes of `CpuState` between two releases share one new value,
 so each new `VERSION` comes with one release. A state saved by a build of `main` between two releases may already carry
@@ -112,7 +119,7 @@ field then stops the build, so it is not left out of your files.
 the fields that its `VERSION` had, leave the others value-initialized (`m68k::CpuState s{};`), and set `version` to
 the value it was saved with.
 
-- The first `VERSION` covered is the one that 1.0 ships. States with an earlier `VERSION`, from before 1.0, are not
+- The first `VERSION` covered is the one in the table. `CpuState`s with an earlier `VERSION`, from before 1.0, are not
   accepted. The changelog says how to convert them by hand.
 - A new field needs a value that means "as before". `loadState()` gives it that value for older states, so the
   conversion needs nothing but the state. A change that cannot be converted from the state alone, such as the change
@@ -140,5 +147,5 @@ These rules also hold for the 68010 and later models:
   defaults, so adding one is a minor change.
 - The FPU, the MMU and the contents of the caches get structs of their own, each with its own `VERSION` and the same
   rules. `Mc68881State` is the first one. It contains a `FpuState`, and its `VERSION` changes whenever that of
-  `FpuState` does, so one `static_assert` is enough. Its model is fixed when the object is constructed, so
+  `FpuState` does, so one `static_assert` is enough. For an older state, fill in both `version` fields as saved. Its model is fixed when the object is constructed, so
   `loadState()` rejects the state of the other model.

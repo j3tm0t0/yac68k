@@ -72,7 +72,7 @@ wrapped as in IEEE 754. The exception frames of the CPU do not exist yet; for FS
 
 ## Execution times
 
-`clocks()` of the FPU class has the time that an MC68881 needs for the last instruction: conversion of the operand,
+`clocks()` of the FPU class (`Fpu`) has the time that an MC68881 needs for the last instruction: conversion of the operand,
 calculation and rounding, from the detailed tables of UM 8.5.2. They depend on the format, on the type of the operands
 (normalized or not, zero, infinity, NAN), on the precision, and on overflow and underflow. Transfers over the bus are
 not included, because they depend on the CPU. The manual calls these times "reasonably accurate" (UM 8-1), not exact.
@@ -156,9 +156,9 @@ progress; one that is damaged but valid continues with another instruction or op
 
 ### Timing
 
-After `setTiming(true)`, an instruction takes the time of the section [Execution times](#execution-times), and before
-that 3 clocks for the operand to get to the inside of the FPU, or 5 for D (UM 8-24). The class has no clock. Tell it with
-`addCycles()` how much time has passed, in clocks of the FPU, before each access to it, for example:
+After `setTiming(true)`, an instruction takes the time of the section [Execution times](#execution-times). An operand
+from the CPU first needs 3 clocks to get to the inside of the FPU, or 5 for D (UM 8-24). The class has no clock. Tell
+it with `addCycles()` how much time has passed, in clocks of the FPU, before each access to it, for example:
 
 ```cpp
 void syncFpu() { // the CPU runs at 8 MHz, the FPU at 16 MHz. now(): clocks of the CPU since the start
@@ -173,20 +173,52 @@ Without these calls the time does not pass, and a program that waits for the FPU
   then $0802. The CPU does not have to wait for that. The first read gets $0900 even if the instruction is complete
   already. It is part of the dialog, except after S, D and X operands on the MC68882. As a response to a command, $0900
   and $8900 can also have the PC bit ($4900, $C900).
-- A command or condition that comes earlier waits, with the response $8900 (come again). That includes FMOVEM and the
-  moves of control registers. An exception of the earlier instruction is reported after that time, as the response to
-  the command that waits, except to FMOVEM and moves of control registers.
+- On the MC68881, a command or condition that comes earlier waits, with the response $8900 (come again). That includes
+  FMOVEM and the moves of control registers. An exception of the earlier instruction is reported after that time, as
+  the response to the command that waits, except to FMOVEM and moves of control registers.
 - FMOVE to memory answers $8900 during the conversion, then asks for the transfer.
 - FSAVE gets the format word $0100 (come again) until the instruction is complete.
-- An abort (a write to the control register) ends the instruction on the MC68881. The MC68882 only aborts
-  an instruction for which the driver still has accesses to make, such as the read of the response after an operand or
+- An abort (a write to the control register) ends the instruction on the MC68881. The MC68882 only aborts an
+  instruction for which the driver still has accesses to make, such as the read of the response after an operand or
   the write of the instruction address. After that the effect is undefined (UM 7-4); here the instruction completes. A
   protocol violation, FRESTORE and a reset end it on both.
 
 Commands that move registers or control registers, and conditions, take no time of their own. The time that is left is in
 `Mc68881State`; whether there are execution times is not, so call `setTiming()` before `loadState()`.
 
-The MC68882 has the times of the MC68881 and does not work on two instructions at once.
+The MC68882 has a conversion unit besides its arithmetic unit, so it can begin an instruction while it is busy with
+another one (UM 5.1.1.2). What the second instruction does while the first one is in the arithmetic unit:
+
+| Second instruction | |
+|---|---|
+| FMOVE.S, .D or .X to an FP register or to memory, FMOVE from one FP register to another one | runs to its end in the conversion unit. If the first instruction writes a register that it uses, it waits for that result |
+| the same with a NAN, a denormalized or unnormalized number, or, to an FP register, with the precision single or double in FPCR; to memory also with an overflow or underflow | needs the arithmetic unit, so it waits for that before its last part |
+| other arithmetic with an S, D or X operand or an FP register | gets its operand converted, then waits for the arithmetic unit. The CPU can go on |
+| arithmetic and FMOVE with an L, W or B operand | gets its operand, then waits for the arithmetic unit, and the CPU with it (response $8900) |
+| P operands, FMOVE.L, .W, .B or .P to memory, FMOVECR, FMOVEM, moves of control registers, conditions, FSAVE | waits until the FPU has finished everything |
+
+A third instruction waits until the conversion unit is free. The results are always those of one instruction after the
+other. **With an exception enabled in FPCR, nothing overlaps.** The chip would overlap there too, and report the
+exceptions one after the other (UM 5-6). Here the instructions only take longer; the exceptions are the same.
+
+The manual has no detailed tables for the MC68882. The times come from the difference between the overall times of the
+two chips (Tables 8-2 and 8-3) and from the head times in Table 8-3:
+
+| Part of an instruction on the MC68882 | Clocks |
+|---|---|
+| S, D or X operand, from its last write to the arithmetic unit | 5 |
+| FP register, from the first response to the arithmetic unit | 6 |
+| arithmetic unit, operand S, D, X or FP register | as on the MC68881 without the conversion, plus 11 with one operand, plus 13 with two |
+| arithmetic unit, operand L, W or B | as on the MC68881, plus 6 with one operand, plus 14 with two; FMOVE minus 12 |
+| arithmetic unit, operand P | as on the MC68881, plus 21 |
+| FMOVE.S, .D or .X to an FP register, from the last write | 9, or 6 after a result that it waits for |
+| FMOVE from one FP register to another one, from the first response | 10 |
+| FMOVE.S, .D or .X to memory, from the first response to the request | 8; if it needs the arithmetic unit, as on the MC68881 |
+| other FMOVE to memory | as on the MC68881, plus 10 (L, W, B) or 4 (P) |
+| FMOVECR | as on the MC68881, plus 3 |
+
+With the bus times of an MC68020 this gives all totals of Table 8-3, and the 331 clocks of the example in Table 8-5.
+That table has 593 clocks for the MC68881, but its column adds up to 626 (590 + 36, not 557 + 36).
 
 ## Transcendental functions
 
@@ -290,6 +322,12 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Time of an operand error, or of an operation with a NAN in the destination, with an unnormalized source | longer for a denormalized source (Table 8-19), which UM 3.2.2 distinguishes from an unnormalized one | as with a normalized source, unless the number becomes denormalized with the conversion of the operand. FMOVE.X to memory makes the same distinction |
 | Timing: abort while the MC68881 is busy | the destination register is undefined (UM 7-4) | it has the new result. FPSR is as before the instruction |
 | Timing: FSAVE while the FPU is busy | transcendental functions, FMOD, FREM and packed decimal stop at checkpoints and give a busy frame, others end first (UM 6-36) | every instruction ends first, so FSAVE waits longer |
+| Timing, MC68882: an exception is enabled | instructions overlap, and exceptions are reported one after the other (UM 5-6) | no overlap, so a program can take longer than on the chip |
+| Timing, MC68882: FMOVE with the precision single or double | from one FP register to another one, no concurrency (UM 8-32); Table 5-5 has partial concurrency | Table 5-5 |
+| Timing, MC68882: FMOVE.S or .D to memory | no overlap (UM 8-32); fully concurrent in Table 5-5, with a head time in Table 8-3 | Tables 5-5 and 8-3 |
+| Timing, MC68882: FMOVE from an FP register that the first instruction writes | the conversion unit waits for the register (UM 5-3, 5-4); no time is given | the time of the instruction begins with that result |
+| Time of FSINCOS with a round overflow | not stated for two results | added once if one of them has it |
+| Time of an operand error or division by zero that depends on the value, such as FASIN of 2 or FATANH of 1 | not stated | the calculation time, then rounding, as for other numbers |
 | Time of FINT and FINTRZ of infinity | 60 clocks (Table 8-15), ten times that of zero; possibly a misprint | 60, as printed |
 | Time of FSGLDIV and FSGLMUL in single or double precision | not stated | the rounding time for extended precision |
 | Time of an overflow with a "round overflow not caused by rounding" | 2 clocks more (Table 8-18), without an explanation | as without a round overflow |
