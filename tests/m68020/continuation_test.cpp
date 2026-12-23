@@ -101,9 +101,24 @@ public:
     }
     bool cycleStart = false; // portWidth() was asked: the next call starts a bus cycle
     // tas: a call of tasRead / tasWrite, a byte cycle of its own (m68k.h busLock()), for which portWidth() is not needed
+    // The second fault (testSecondFault): every call counted, data and program; the call with number failAllAt fails if
+    // it starts a bus cycle and is not a read of the frame [frameLo, frameLo + 92) that RTE is reading
+    long allCount = 0, failAllAt = -1;
+    bool secondFailed = false, trace = false;
+    uint32_t frameLo = 0;
     void note(char kind, int size, uint32_t a, uint32_t v, int fc, bool tas = false) {
         const bool first = cycleStart || tas;
         cycleStart = false;                   // also after a program fetch, whose portWidth() does not reach a data call
+        if (trace) printf("TRACE %ld %c%d %lx %lx fc%d first%d\n", allCount, kind, size, (unsigned long)a,
+                          (unsigned long)v, fc, first);
+        if (allCount++ == failAllAt) {
+            failAllAt = -1;
+            const bool frame = kind == 'r' && fc == 5 && a - frameLo < 92;
+            if (first && (fc & 3) != 3 && !frame) {
+                secondFailed = true;
+                cpu->busError(a, kind == 'w', fc);
+            }
+        }
         if ((fc & 3) != 1) return; // program and CPU space: not logged, never failed
         if (count == failAt) {
             failAt = -1;
@@ -310,7 +325,8 @@ const uint32_t* expAddr;
 const uint8_t* expVal;
 int expN;
 bool rerunRef;
-bool sameMemory(uint32_t f, const uint32_t* addr, const uint8_t* val, int n) {
+uint32_t skipLo, skipN; // one more range not compared: the frame of a second fault (testSecondFault)
+bool sameMemory(uint32_t f, const uint32_t* addr, const uint8_t* val, int n, uint32_t span = 92) {
     for (int i = 0; i < n; i++)
         if (mem.m[addr[i]] != val[i]) return false;
     stampNow++;
@@ -318,7 +334,7 @@ bool sameMemory(uint32_t f, const uint32_t* addr, const uint8_t* val, int n) {
     // Written only by the faulted run (the first journal entry of a byte has its value before): unchanged
     for (int i = 0; i < mem.jN; i++) {
         const uint32_t a = mem.jAddr[i];
-        if (stamp[a] == stampNow || a - f < 92) continue;
+        if (stamp[a] == stampNow || a - f < span || a - skipLo < skipN) continue;
         stamp[a] = stampNow;
         if (mem.m[a] != mem.jOld[i]) return false;
     }
@@ -589,10 +605,118 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
     }
 }
 
-// CAS and CAS2 whose compare succeeds, so that they write: CAS with Dc = D5, Du = D1 (extension $0045; D5,
-// not D0, which a brief extension word of the EA, the same word, takes as its index), CAS2 with (A2) against D0
-// updated from D1 and (A3) against D2 updated from D3 (extensions $A040 and $B0C2; PRM 4-66 to 4-68). The compare
-// operands are set to the operands, found by a first run. 1: CAS, 2: CAS2, 0: another opcode
+// A second fault while the RTE continues the instruction (#181, round 3 of its review: a second $B before the rerun
+// reached the completed operands wrote to a wrong address): after the first data fault, whose handler leaves DF set
+// (or repairs the operand and clears it), each call of the RTE's step fails in turn that starts a bus cycle, data or
+// program (an extension word, the next opcode); not the RTE's reads of its frame. Every handler from there is an RTE
+// that leaves its frame as it is (UM 6-25, 6-26: DF set, the cycle run again). Then the steps go on until the
+// instruction is done: the registers and the memory have to be those of the run without a fault (the frames below the
+// SSP not compared). The bus calls are not compared here. Run for the 32-bit port, supervisor mode, even address
+// registers
+long secondRuns, secondTaken, secondLeftOut;
+void testSecondFault(uint16_t op, uint16_t ext) {
+    const uint16_t sr = 0x2700;
+    start(op, sr, ext, false);
+    mem.failAt = -1;
+    cpu.step();
+    cpu.getRegisters(want);
+    cycles = mem.count;
+    keepClean();
+    mem.undo();
+    const bool exception = want.pc >= handler(0) && want.pc < handler(256) && (want.pc & 15) == 0;
+    if (cpu.halted() || exception || cycles > 2048 || mem.overflow) {
+        mem.overflow = false;
+        if (cpu.halted()) cpu.reset();
+        return;
+    }
+    memcpy(clean, mem.log, sizeof(Access) * (size_t)cycles);
+    const int locked = lockedStart(op);
+    for (int n = 0; n < cycles; n++) {
+        if (!clean[n].first) continue;
+        const bool inLocked = locked >= 0 && n >= locked;
+        bool written = false; // a locked sequence run again after a completed write: another result (testOpcode)
+        for (int k = locked; inLocked && k < n; k++) written = written || clean[k].kind == 'w';
+        for (int df = 0; df < 2; df++) {
+            if (df && written) continue;
+            if (!df && inLocked && want.ssp != SSP) continue; // a repair that moves its own frame (testOpcode)
+            for (long j = 0; j < 400; j++) {
+                start(op, sr, ext, false);
+                mem.failAt = n;
+                cpu.step();
+                m68k::Registers r;
+                cpu.getRegisters(r);
+                const uint32_t f = r.ssp;
+                if (cpu.halted() || r.pc != handler(2) || belowSp(f, sr, n)) {
+                    if (cpu.halted()) cpu.reset();
+                    mem.undo();
+                    break; // the first fault alone: testOpcode reports it
+                }
+                int next = n;
+                if (!df) repair(f, n, &next);
+                if (next < 0) {
+                    mem.undo();
+                    break;
+                }
+                mem.frameLo = f;
+                mem.secondFailed = false;
+                mem.failAllAt = mem.allCount + j;
+                mem.trace = getenv("TRACE") && j == atol(getenv("TRACE")); // the calls of the RTE's step
+                cpu.step(); // RTE, and the second fault in it
+                const bool reached = mem.failAllAt < 0;
+                mem.failAllAt = -1;
+                if (!reached) { // the step made j calls or fewer: each of them has been tried
+                    mem.undo();
+                    break;
+                }
+                if (!mem.secondFailed) { // not the start of a bus cycle, or a read of the frame
+                    mem.undo();
+                    continue;
+                }
+                secondRuns++;
+                uint32_t low = f;
+                int steps = 0;
+                skipN = 0;
+                cpu.getRegisters(r);
+                if (r.pc == handler(2)) {
+                    secondTaken++;
+                    // A second frame over bytes that the instruction wrote below its final SP (a push, or a move to
+                    // (A7)+ in supervisor mode): taken at the end of the instruction (a $A frame of a prefetch), it may
+                    // overwrite them. Left out, counted
+                    const uint32_t f2 = r.ssp, size2 = (mem.get(f2 + 6, 2) >> 12) == 0xa ? 32 : 92;
+                    skipLo = f2 & MASK; // the bytes as the journal keeps them
+                    skipN = size2;
+                    bool over = false;
+                    for (int i = 0; i < cleanN; i++)
+                        over = over || (cleanAddr[i] < want.ssp && cleanAddr[i] - f2 < size2);
+                    if (over) {
+                        secondLeftOut++;
+                        mem.undo();
+                        mem.trace = false;
+                        continue;
+                    }
+                }
+                while (!cpu.halted() && !(r.pc == want.pc && r.ssp == want.ssp) && steps < 12) {
+                    if (r.ssp < low) low = r.ssp;
+                    cpu.step();
+                    cpu.getRegisters(r);
+                    steps++;
+                }
+                char what[96];
+                const char* e = cpu.halted() ? "halted" : !same(r, want) ? "registers differ" :
+                                !sameMemory(low, cleanAddr, cleanVal, cleanN, SSP - low) ? "memory differs" : nullptr;
+                if (e) {
+                    snprintf(what, sizeof what, "second fault at call %ld of the RTE's step: %s", j, e);
+                    fail(op, n, df, what);
+                }
+                if (cpu.halted()) cpu.reset();
+                mem.undo();
+                mem.trace = false;
+                skipN = 0;
+            }
+        }
+    }
+}
+
 int casKind(uint16_t op) {
     if ((op & 0xf9ff) == 0x08fc && (op & 0x0600) >= 0x0400) return 2;
     if ((op & 0xf9c0) == 0x08c0 && (op & 0x0600) && (op & 0x38) >= 0x10 && (op & 0x3f) < 0x3a) return 1;
@@ -677,6 +801,18 @@ int main(int argc, char** argv) {
                     testCasSuccess((uint16_t)o, sr, odd != 0);
                 }
     }
+    // The second fault: a sample of the opcodes, every 61st (all of them with SECOND=1), and those around the
+    // regression of round 3 (a register list or extension words before the operands: MOVEM, CAS2, MOVE with two
+    // extensions)
+    mem.width = 32;
+    const bool all = getenv("SECOND") != nullptr;
+    for (unsigned o = first; o <= last; o++) {
+        const bool pick = all || o % 61 == 0 || (o & 0xfb80) == 0x4880 || (o & 0xf9ff) == 0x08fc ||
+                          (o & 0xc1ff) == 0x01f9 || (o & 0xfff8) == 0x21e8;
+        if (pick) testSecondFault((uint16_t)o, 0x3000);
+    }
+    printf("second fault: %ld runs, %ld of them taken in the RTE's step, %ld left out (a frame over a "
+           "push)\n", secondRuns, secondTaken, secondLeftOut);
     // The runs left out may not grow unnoticed: a bug could hide there. The bound holds for the full run (all opcodes,
     // as ctest runs it); 1488 at the time of writing (1376, and 112 handler repairs of CAS (A7)+ / -(A7) that writes)
     const long kExcludedMax = 1500;

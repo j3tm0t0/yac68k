@@ -665,6 +665,81 @@ void testExtensionWordFault() {
     }
 }
 
+// A second fault while RTE continues an instruction (#181, round 3 of its review): the first fault on a data cycle
+// of MOVE.L (xxx).L,(xxx).L, DF left set (RTE runs the cycle again) or the cycle completed by the handler (DF cleared,
+// UM 6-25: the read's input buffer, or the write done by the handler); then a long word of the program that the RTE
+// may fetch again cannot be read: if that fault comes before the instruction is done, the operand that the first
+// handler gave or the CPU had read is not yet used. Each handler from there is an RTE that leaves its frame as it is,
+// the program readable again. The instruction has to end as without the faults: the destination written with the
+// operand (the handler's for a repaired read), the write made once (not at all by the CPU after a repaired write), no
+// other data written apart from the frames, D0-D7 / A0-A7 / SR as without a fault
+void testSecondFault() {
+    const uint32_t src = DATA, dst = DATA + 0x100;
+    const uint16_t code[] = {0x23f9, 0x0000, (uint16_t)src, 0x0000, (uint16_t)dst, NOP}; // MOVE.L (src).L,(dst).L
+    const char* kinds[] = {"read fault, rerun by RTE", "read fault, handler repair", "write fault, rerun by RTE",
+                           "write fault, handler repair"};
+    for (int kind = 0; kind < 4; kind++) {
+        const bool write = kind >= 2, repair = (kind & 1) != 0;
+        bool second = false; // a second fault seen for some long word
+        for (uint32_t bad = CODE; bad <= CODE + 0x0c; bad += 4) {
+            char name[128];
+            snprintf(name, sizeof name, "MOVE.L (xxx).L,(xxx).L, %s, then the long word at CODE + %u unreadable",
+                     kinds[kind], (unsigned)(bad - CODE));
+            fill();
+            mem.put(src, 4, 0xcafef00d);
+            mem.put(dst, 4, 0);
+            start(code, 6, 0x2700);
+            const m68k::Registers r0 = regs();
+            mem.failKind = write ? 'w' : 'r';
+            mem.failAddr = write ? dst : src;
+            cpu.step();
+            const uint32_t f = inHandler(name, 2, 0xb);
+            if (!f) continue;
+            const uint32_t want = repair && !write ? 0x0badbeef : 0xcafef00d;
+            if (repair) {
+                if (write) mem.put(dst, 4, mem.get(f + 0x18, 4));
+                else mem.put(f + 0x2c, 4, 0x0badbeef);
+                mem.put(f + 0x0a, 2, mem.get(f + 0x0a, 2) & ~S_DF);
+            }
+            mem.count = 0;
+            mem.badCode = bad;
+            cpu.step(); // RTE
+            int n = 0;
+            while (n < 6 && !cpu.halted() && regs().pc != CODE + 10) {
+                if (regs().pc == handler(2) && mem.badCode) {
+                    second = true;
+                    mem.badCode = 0;
+                }
+                cpu.step();
+                n++;
+            }
+            mem.badCode = 0;
+            const m68k::Registers r = regs();
+            if (!expect(name, "halted", !cpu.halted())) {
+                cpu.reset();
+                continue;
+            }
+            if (!check(name, "PC (the instruction done)", r.pc, CODE + 10)) continue;
+            check(name, "the destination", mem.get(dst, 4), want);
+            check(name, "bytes of the destination written by the CPU after the first handler",
+                  (unsigned long)completed('w', dst, 4), write && repair ? 0 : 4);
+            bool other = false;
+            for (int i = 0; i < mem.count; i++) {
+                const Call& c = mem.log[i];
+                if (c.kind == 'w' && (c.fc & 3) == 1 && c.addr - dst >= 4 && c.addr - (SSP - 92) >= 92) other = true;
+            }
+            expect(name, "data written other than the destination and the frames", !other);
+            for (int k = 0; k < 8; k++) {
+                check(name, "D0-D7", r.d[k], r0.d[k]);
+                if (k < 7) check(name, "A0-A6", r.a[k], r0.a[k]);
+            }
+            check(name, "SSP", r.ssp, SSP);
+            check(name, "SR (N Z V C of the operand moved)", r.sr, (unsigned long)(0x2700 | (want >> 28 & 8)));
+        }
+        expect(kinds[kind], "no second fault for any of the long words (the case shows nothing)", second);
+    }
+}
+
 // An odd target: address error (vector 3), $A, no bus cycle at the target; the instruction completes (JSR has pushed
 // its return address); stacked PC = the target; RC set, FC FB clear (UM 6.1.3, 6-22; decision 1)
 void testOddTarget() {
@@ -791,6 +866,7 @@ int main() {
     testSkippedPrefetchFault();
     testBoundaryFault();
     testExtensionWordFault();
+    testSecondFault();
     testOddTarget();
     testBadFrame();
     testDoubleFault();
