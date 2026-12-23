@@ -2,6 +2,7 @@
 #include "yac68k/detail/fpu.h"
 
 #include "fpu_arith.h"
+#include "fpu_clocks.h"
 
 namespace m68k {
 namespace fpu {
@@ -47,6 +48,7 @@ void Fpu::reset() {
     fpcr_ = fpsr_ = fpiar_ = 0;
     exceptional_ = fp_[0];
     pending_ = used_ = false;
+    clocks_ = 0;
 }
 
 Command Fpu::decode(uint16_t word) const {
@@ -178,8 +180,8 @@ void Fpu::store(Context& c, uint16_t word, uint32_t dn, uint32_t data[3]) const 
     }
 }
 
-// The arithmetic instructions: fp_[n] is the destination
-void Fpu::operate(Context& c, int operation, int n, Extended src) {
+// The arithmetic instructions: fp_[n] is the destination. format and data: where src comes from, for the execution time
+void Fpu::operate(Context& c, int operation, int n, Extended src, int format, const uint32_t data[3]) {
     const Extended dst = fp_[n];
     Extended r = {0, 0}, cosine = {0, 0};
     uint8_t quotient = (uint8_t)(fpsr_ >> 16);
@@ -231,6 +233,9 @@ void Fpu::operate(Context& c, int operation, int n, Extended src) {
         break;
     default: sincos(c, src, r, cosine); break; // 0x30-0x37
     }
+    const Operand source = classifySource(format, data, src), destination = classify(dst);
+    clocks_ = inputClocks(format, source, hasTwoOperands(operation) ? &destination : nullptr) +
+              operationClocks(operation, destination, source, src, r, c);
     // With one of these exceptions enabled the instruction ends without a result (UM 6-7, 6-8, 6-13)
     if (c.exc & (kSnan | kOperr | kDz) & fpcr_ >> 8) return;
     if (store) {
@@ -247,6 +252,7 @@ void Fpu::keepExceptional(const Context& c, Extended source) {
 }
 
 int Fpu::execute(const Command& c, uint32_t address, uint32_t dn, uint32_t data[3]) {
+    clocks_ = 0;
     if (c.transfer == kControlIn || c.transfer == kControlOut) {
         moveControl(c, data);
         return kNoException;
@@ -261,6 +267,7 @@ int Fpu::execute(const Command& c, uint32_t address, uint32_t dn, uint32_t data[
     if (c.transfer == kOperandOut) {
         data[0] = data[1] = data[2] = 0;
         store(context, c.word, dn, data);
+        clocks_ = outputClocks(c.word >> 10 & 7, fp_[c.word >> 7 & 7], context);
         keepExceptional(context, fp_[c.word >> 7 & 7]);
         return raise(context.exc);
     }
@@ -268,15 +275,16 @@ int Fpu::execute(const Command& c, uint32_t address, uint32_t dn, uint32_t data[
     const int format = c.word >> 10 & 7;
     if (c.transfer == kOperandIn) {
         const Extended src = load(context, format, data);
-        operate(context, kOperations[c.word & 0x3f], n, src);
+        operate(context, kOperations[c.word & 0x3f], n, src, format, data);
         keepExceptional(context, src);
     } else if (c.word & 0x4000) { // FMOVECR
         fp_[n] = romConstant(context, c.word & 0x7f);
+        clocks_ = constantClocks(context.precision);
         fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)conditionCodes(fp_[n]) << 24;
         keepExceptional(context, fp_[n]);
     } else {
         const Extended src = fp_[format];
-        operate(context, kOperations[c.word & 0x3f], n, src);
+        operate(context, kOperations[c.word & 0x3f], n, src, kFromRegister, data);
         keepExceptional(context, src);
     }
     pending_ = raise(context.exc) != kNoException;

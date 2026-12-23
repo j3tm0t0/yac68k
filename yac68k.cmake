@@ -10,6 +10,7 @@ set(YAC68K_SOURCES
 set(YAC68K_MC68881_SOURCES
   "${YAC68K_ROOT}/src/fpu_arith.cpp"
   "${YAC68K_ROOT}/src/fpu_functions.cpp"
+  "${YAC68K_ROOT}/src/fpu_clocks.cpp"
   "${YAC68K_ROOT}/src/fpu.cpp"
   "${YAC68K_ROOT}/src/mc68881.cpp")
 set(YAC68K_INCLUDE_DIRS "${YAC68K_ROOT}/include")

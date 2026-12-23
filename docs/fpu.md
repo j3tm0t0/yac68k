@@ -46,7 +46,7 @@ precision (UM 4-7). The last digit can therefore differ from that of a real chip
 five of 192 bits; `tests/fpu_decimal_proof.py` prints the table of powers and proves that this is enough.
 
 Stack use on a Cortex-M3, measured by `tests/baremetal` with generated operands: up to 600 bytes for the arithmetic and
-1070 bytes for the transcendental functions, depending on the compiler (GCC and Clang with `-O2`, GCC with `-Os`). This
+1100 bytes for the transcendental functions, depending on the compiler (GCC and Clang with `-O2`, GCC with `-Os`). This
 is a measurement, not a proven limit. The test fails above 2048 bytes.
 
 A program that does not use the FPU does not pay for it: the FPU is a library of its own, and no code or table of
@@ -69,6 +69,37 @@ of control registers and FMOVEM do not report a pending exception, and writing F
 `exceptionalOperand()` has the value that the chip keeps for the handler (UM 6-8 to 6-13): the source operand, or after
 an overflow or underflow the result before it was made to fit. If the destination is an FP register, the exponent is
 wrapped as in IEEE 754. The exception frames of the CPU do not exist yet; for FSAVE and FRESTORE see the next section.
+
+## Execution times
+
+`clocks()` of the FPU class has the time that an MC68881 needs for the last instruction: conversion of the operand,
+calculation and rounding, from the detailed tables of UM 8.5.2. They depend on the format, on the type of the operands
+(normalized or not, zero, infinity, NAN), on the precision, and on overflow and underflow. Transfers over the bus are
+not included, because they depend on the CPU. The manual calls these times "reasonably accurate" (UM 8-1), not exact.
+Nothing uses them yet: the peripheral still finishes every instruction at once.
+
+The manual has only a typical value for packed decimal numbers, FMOD and FREM, although the time depends on the
+operands. The typical value is used for all of them. For packed decimal it also has the longest times, which are not
+used.
+
+**Values that are not in the manual directly.** For an operation on two normalized numbers, Table 8-14 only refers to
+footnotes, and the first edition does not have them. The calculation times below are derived instead: the typical
+total of Table 8-2 for a source in an FP register, less 11 clocks for the start, 14 for the conversion of the operand
+and, except for FCMP, 6 for rounding. If you have an edition with the footnotes, compare them with this table, and
+please report any difference. The values are in `kNumbers`, `kFrem` and `kCmp` in
+[src/fpu_clocks.cpp](../src/fpu_clocks.cpp).
+
+| Instruction | Total (Table 8-2) | Calculation, derived |
+|---|---|---|
+| FADD, FSUB | 51 | 20 |
+| FCMP, same signs (6 for opposite signs is in Table 8-14) | 33 | 8 |
+| FDIV | 103 | 72 |
+| FMOD | 70 | 39 |
+| FMUL | 71 | 40 |
+| FREM | 100 | 69 |
+| FSCALE | 41 | 10 |
+| FSGLDIV | 69 | 38 |
+| FSGLMUL | 59 | 28 |
 
 ## As a peripheral of a 68000 or 68010
 
@@ -223,10 +254,16 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Peripheral: response register during the transfer of a frame | not stated | $8900, come again |
 | Peripheral: FSAVE if only the instruction address was written since the reset | null if no instruction was executed (UM 6-31) | null, so FPIAR is not kept |
 | Peripheral: abort during the transfer of a frame | not stated | no instruction is in progress and no exception is pending |
+| Time of FADD, FCMP, FDIV, FMOD, FMUL, FREM, FSCALE, FSGLDIV, FSGLMUL and FSUB with two normalized numbers | Table 8-14 refers to footnotes that are not in the first edition | from the typical total (Table 8-2), less the other parts, see [Execution times](#execution-times) |
+| Time of an operand error, or of an operation with a NAN in the destination, with an unnormalized source | longer for a denormalized source (Table 8-19), which UM 3.2.2 distinguishes from an unnormalized one | as with a normalized source, unless the number becomes denormalized with the conversion of the operand. FMOVE.X to memory makes the same distinction |
+| Time of FINT and FINTRZ of infinity | 60 clocks (Table 8-15), ten times that of zero; possibly a misprint | 60, as printed |
+| Time of FSGLDIV and FSGLMUL in single or double precision | not stated | the rounding time for extended precision |
+| Time of an overflow with a "round overflow not caused by rounding" | 2 clocks more (Table 8-18), without an explanation | as without a round overflow |
+| Time of FSIN, FCOS, FSINCOS and FTAN outside of -9 to 9 | "the appropriate REM calculation time" is added (UM 8-30) | 69 clocks more |
 | FLOGNP1 of -1 | UM 4-58: DZ and a NAN; UM 6-13: DZ and minus infinity | minus infinity |
 
 The constants of FMOVECR are in `src/fpu_constants.inc`, which `tests/fpu_constants_gen.cpp` computes with GNU MPFR.
 
 ## Tests
 
-`fpu_arith_test`, `fpu_test`, `mc68881_test`, `fpu_oracle_test` and `fpu_accuracy_test`, see [testing.md](testing.md).
+`fpu_arith_test`, `fpu_test`, `fpu_clocks_test`, `mc68881_test`, `fpu_oracle_test` and `fpu_accuracy_test`, see [testing.md](testing.md).

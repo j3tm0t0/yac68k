@@ -203,9 +203,12 @@ Extended finish(Context& c, Format f, bool sign, int exp, U128 m) {
             if (m.hi == 0) {
                 m.hi = kTop;
                 exp++;
+                c.roundOverflow = true;
             }
         }
     }
+    // A denormalized mantissa that becomes a normalized one
+    if (exactExp < f.minExp && (m.hi & kTop)) c.roundOverflow = true;
     if (exp > f.maxExp) {
         // INEX2 is not set for the overflow itself (UM 6-17)
         c.exc |= kOvfl;
