@@ -602,7 +602,7 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
 // ordinary data and program spaces. CPU space (fc 7) goes to Bus::cpuSpaceRead / cpuSpaceWrite
 template <int MODEL> uint16_t Core<MODEL>::movesRead(uint32_t addr, int size, int fc) {
     cycles_ += 4;
-    addr &= 0xffffff;
+    addr &= busMask(); // 24 bits on the 68010 and 68EC020, 32 on the 68020
     if (fc == 7) {
         uint32_t v = 0;
         if (!bus_->cpuSpaceRead(addr, size, v)) busError(addr, false, 7);
@@ -613,7 +613,7 @@ template <int MODEL> uint16_t Core<MODEL>::movesRead(uint32_t addr, int size, in
 
 template <int MODEL> void Core<MODEL>::movesWrite(uint32_t addr, int size, uint16_t v, int fc) {
     cycles_ += 4;
-    addr &= 0xffffff;
+    addr &= busMask(); // 24 bits on the 68010 and 68EC020, 32 on the 68020
     if (fc == 7) {
         if (!bus_->cpuSpaceWrite(addr, size, size == 1 ? (v & 0xffu) : v)) busError(addr, true, 7);
         return;
