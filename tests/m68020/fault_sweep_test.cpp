@@ -244,6 +244,12 @@ int main() {
         {"CHK.W (A0)+,D1", {0x4398}, 0, 0},
         {"DIVU.W (A0)+,D1 by zero", {0x82d8}, 0x100, 0},
         {"NOP", {0x4e71}, 0, 0},
+        {"MOVE.L (A0),(xxx).L", {0x23d0, 0x0002, 0x0100}, 0, 0},
+        {"BRA.W", {0x6000, 0x0010}, 0, 0},
+        {"DBF D0", {0x51c8, 0x0010}, 0, 0},
+        {"RTD #8", {0x4e74, 0x0008}, 0, 0},
+        {"STOP #$2700", {0x4e72, 0x2700}, 0, 0},
+        {"JMP (d16,A0)", {0x4ee8, 0x0010}, 0, 0},
         {"MOVES.L D0,(A0) CPU space", {0x0e90, 0x0800}, 0, 0},
         {"MOVES.L (A0),D1 CPU space", {0x0e90, 0x1000}, 0, 0},
         {"CAS.L D1,D2,(A0)", {0x0ed0, 0x0081}, 0, 0},
@@ -356,6 +362,119 @@ int main() {
         setup(t3, 0x2700, 32); b.failProg = 0x1004;
         cpu.step(); cpu.step(); cpu.step(); cpu.getRegisters(q);
         if (q.pc != 0x100a || q.ssp != 0x8000) { printf("  skipped by a branch: pc %x ssp %x\n", q.pc, q.ssp); fails++; }
+    }
+    // A fetch fault while RTE of $B runs the instruction, before it reaches the faulted operand: the operand stays the
+    // faulted one (here done by the handler: not written again). Each time from a saved state: no RTE nesting is left
+    {
+        Test t = {"MOVE.L D0,(d16,A0)", {0x2140, 0x0010}, 0, 0};
+        for (int round = 0; round < 10; round++) {
+            setup(t, 0x2700, 32);
+            b.failAt = 1; b.dataCalls = 0;
+            cpu.step(); // the write fails: $B
+            Registers q; cpu.getRegisters(q);
+            uint32_t sp = q.ssp;
+            cases++;
+            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008) { printf("  pending operand: no $B, pc %x\n", q.pc); fails++; break; }
+            b.w32(0x20010, b.r32(sp + 0x18)); // the handler writes the data output buffer
+            b.w16(sp + 0xa, b.r16(sp + 0xa) & ~0x100);
+            CpuState st; cpu.saveState(st);
+            if (!cpu.loadState(st)) { printf("  pending operand: loadState\n"); fails++; }
+            b.w32(0x20010, 0); // a write after RTE would show
+            b.log.clear();
+            b.failProg = 0x1004; // the long word after the extension word (CODE + 4)
+            cpu.step(); // RTE: the fetch fails while the MOVE runs again; it runs once more, then $A for that opcode
+            cpu.getRegisters(q);
+            bool wrote = false;
+            for (auto& c : b.log) if (c.w && c.a == 0x20010) wrote = true;
+            sp = q.ssp;
+            if (wrote || q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xa008 || b.r32(sp + 2) != 0x1004 || sp != 0x8000 - 32) {
+                printf("  pending operand (round %d): wrote %d pc %x format %04x pc %x\n", round, wrote, q.pc, b.r16(sp + 6), b.r32(sp + 2));
+                fails++;
+                break;
+            }
+        }
+    }
+    // The same, where the failed fetch is of an extension word that the run needs: a second $B, which keeps the
+    // faulted operand of the first; after both RTEs the write done by the handler is not made
+    {
+        Test t = {"MOVE.L D0,(xxx).L", {0x23c0, 0x0002, 0x0100}, 0, 0};
+        for (int df = 0; df < 2; df++) {
+            setup(t, 0x2700, 32);
+            b.failAt = 1; b.dataCalls = 0;
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            uint32_t sp = q.ssp;
+            cases++;
+            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008) { printf("  second $B: no first $B, pc %x\n", q.pc); fails++; continue; }
+            if (!df) {
+                b.w32(0x20100, b.r32(sp + 0x18));
+                b.w16(sp + 0xa, b.r16(sp + 0xa) & ~0x100);
+            }
+            b.log.clear();
+            b.failProg = 0x1004;
+            cpu.step(); // RTE: the low address word cannot be fetched: $B again
+            cpu.getRegisters(q);
+            sp = q.ssp;
+            const uint16_t ssw = b.r16(sp + 0xa);
+            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || !(ssw & 0x8000) || ((ssw & 0x100) != 0) != (df != 0)) {
+                printf("  second $B (DF %d): pc %x format %04x ssw %04x\n", df, q.pc, b.r16(sp + 6), ssw); fails++; continue;
+            }
+            cpu.step(); // RTE
+            cpu.getRegisters(q);
+            int writes = 0;
+            for (auto& c : b.log) if (c.w && c.a >= 0x20100 && c.a < 0x20104) writes++;
+            if (q.pc != 0x1006 || q.ssp != 0x8000 || b.r32(0x20100) != q.d[0] || writes != (df ? 1 : 0)) {
+                printf("  second $B (DF %d): pc %x ssp %x memory %x writes %d\n", df, q.pc, q.ssp, b.r32(0x20100), writes); fails++;
+            }
+        }
+    }
+    // An extension word that the instruction takes from IRC without readExt(), whose fetch failed: $B before it is used
+    {
+        struct Ext { const char* name; std::vector<uint16_t> code; uint32_t bad, instr; };
+        const Ext exts[] = {
+            {"MOVE.L (A0),(xxx).L, low address word", {0x4e71, 0x4e71, 0x23d0, 0x0002, 0x0100}, 0x1008, 0x1004},
+            {"BRA.W", {0x4e71, 0x6000, 0x0010}, 0x1004, 0x1002},
+            {"DBF D0", {0x4e71, 0x51c8, 0x0010}, 0x1004, 0x1002},
+            {"RTD", {0x4e71, 0x4e74, 0x0008}, 0x1004, 0x1002},
+            {"STOP", {0x4e71, 0x4e72, 0x2700}, 0x1004, 0x1002},
+            {"JMP (d16,A0)", {0x4e71, 0x4ee8, 0x0010}, 0x1004, 0x1002},
+            {"MOVEC", {0x4e71, 0x4e7a, 0x0801}, 0x1004, 0x1002},
+        };
+        for (const Ext& e : exts) {
+            Test t = {e.name, e.code, 0, 0};
+            setup(t, 0x2700, 32);
+            b.failProg = e.bad;
+            b.log.clear();
+            Registers q;
+            for (int i = 0; i < 4; i++) {
+                cpu.step();
+                cpu.getRegisters(q);
+                if (q.pc >= HANDLER) break;
+            }
+            bool wrote = false;
+            for (auto& c : b.log) if (c.w && c.a != 0 && (c.a < q.ssp || c.a >= 0x8000)) wrote = true;
+            cases++;
+            if (q.pc != HANDLER + 32 || b.r16(q.ssp + 6) != 0xb008 || b.r32(q.ssp + 2) != e.instr || wrote) {
+                printf("  %s: pc %x format %04x pc %x wrote %d\n", e.name, q.pc, b.r16(q.ssp + 6), b.r32(q.ssp + 2), wrote);
+                fails++;
+            }
+        }
+    }
+    // An interrupt whose handler's second long word cannot be fetched: the first instruction there runs, then $A
+    {
+        Test t = {"NOP", {0x4e71}, 0, 0};
+        setup(t, 0x2000, 32);
+        b.w32(27 * 4, 0x4002); b.w16(0x4002, 0x7007); // MOVEQ #7,D0
+        b.failProg = 0x4004;
+        cpu.setIPL(3);
+        cpu.step(); // the interrupt
+        cpu.setIPL(0);
+        cpu.step(); // MOVEQ, then $A for the opcode at $4004
+        Registers q; cpu.getRegisters(q);
+        cases++;
+        if (q.d[0] != 7 || q.pc != HANDLER + 32 || b.r16(q.ssp + 6) != 0xa008 || b.r32(q.ssp + 2) != 0x4004) {
+            printf("  handler's second long word: d0 %x pc %x format %04x pc %x\n", q.d[0], q.pc, b.r16(q.ssp + 6), b.r32(q.ssp + 2)); fails++;
+        }
     }
     // A $B frame with another version: format error, the frame stays
     {

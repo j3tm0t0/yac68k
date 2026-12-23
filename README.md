@@ -383,8 +383,10 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   word of `value` is executed in place of BKPT; if it returns false or calls `Cpu::busError()`, BKPT is an illegal
   instruction exception, as on the 68010.
 - The bit field instructions (BFTST, BFEXTU, BFEXTS, BFFFO, BFCHG, BFCLR, BFSET, BFINS) read in memory only the 1 to 5
-  bytes that hold the field, as one operand of that size (5 bytes: split at the long word boundary inside them), and
-  write the same bytes back. On a data register the field wraps from bit 0 to bit 31.
+  bytes that hold the field, as one operand of that size, and write the same bytes back. On a data register the field
+  wraps from bit 0 to bit 31. The manuals do not give the bus cycles; this library's choices, which the tests check:
+  - 5 bytes are split at the long word boundary inside them, so that a 32-bit port sees one bus cycle per long word.
+  - All reads come before the writes. BFINS, BFCHG, BFCLR and BFSET also read bytes that they replace completely.
 - CAS, CAS2 and TAS on memory are locked sequences (read-modify-write cycles with RMC, UM 5-39 and Figure 5-30):
   `Bus::busLock(true)` before the first read, `busLock(false)` after the last access (also when a bus error ends the
   instruction). CAS and CAS2 make ordinary calls in between and never use a fast page; TAS calls `tasRead()` /
@@ -449,8 +451,8 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   - The frame goes on the supervisor stack below what the instruction had pushed: MOVEM to -(A7), which moves A7 only
     at its end, puts it below the lowest byte it was writing. Other data that an instruction wrote below the supervisor
     SP is overwritten by the frame (this is not kept).
-  - The words that the manual calls internal (+$08, +$14, +$1C to +$22, +$28 to +$34, +$36 bits 11-0 and +$38 to
-    +$57) are this library's own: the state of the instruction, its log of up to 9 long words of reads, and the change
+  - The words that the manual calls internal (+$08, +$14, +$1C to +$22, +$28 to +$2A, +$30 to +$34, +$36 bits 11-0
+    and +$38 to +$5B) are this library's own: the state of the instruction, its log of up to 9 long words of reads, and the change
     of the SP. Bits 15-12 of +$36 hold version 1; RTE of a $B frame of another version, or with values that do not fit,
     is a format error. An instruction whose log does not fit takes the format error at its RTE, except RTE, which
     runs again from its start. A fault in exception processing (writing a frame, reading a vector) stacks $B with the
@@ -460,8 +462,10 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   - A bus error on an instruction fetch is taken only if the word is used (UM 5-55, 6-22): the long word is marked
     (at most two), the instruction runs again from its start with the marked long word giving no bus cycle, and the
     fault comes when a marked word is used: as an extension word, $B with FC and RC (stage C is that word); as the
-    next opcode, $A (32 bytes) at the end of the instruction, stacked PC that opcode, with FC, RC and RB. A branch
-    away from it takes no exception. The marks are in `CpuState` (`failedFetch`).
+    next opcode, $A (32 bytes) at the end of the instruction, stacked PC that opcode, with FC, RC and RB. There FC
+    and RC name the word at the stacked PC, not at PC + 2 as stage C would (the frame has no stage D): RTE fetches
+    the opcode again whatever RC says, so a handler repairs it by removing the cause. A branch away from it takes
+    no exception. The marks are in `CpuState` (`failedFetch`).
   - An odd branch target (jump, branch, return, RTE, JSR after pushing its return address) is an address error at the
     end of that instruction, before the next fetch: $A, stacked PC the odd target, RC and RB set (UM 6-22), no bus
     cycle at the target.

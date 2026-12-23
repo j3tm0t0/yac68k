@@ -321,6 +321,11 @@ public:
     bool pfMarked020(uint32_t addr, int fc) const;
     void useWord020(uint32_t addr);
     bool pipeBoundary020();
+    // 68020: the instruction takes the word in IRC as data without readExt() (src/m68020_fault.inc: its fetch may
+    // have failed)
+    void useIrc() {
+        if (MODEL >= 2 && pipeFault_) useWord020(pc_ + 2);
+    }
     bool fetchSpecial020(uint32_t addr, int fc, uint32_t& v);
     void deferFetch020(uint32_t addr, int fc);
     void rerunFetch020();

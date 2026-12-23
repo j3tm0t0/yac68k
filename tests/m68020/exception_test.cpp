@@ -95,8 +95,11 @@ public:
         note(a, 4, true, fc);
         w32(a, v);
     }
+    m68k::Cpu* cpu = nullptr;
+    bool ackBusError = false; // a bus error in the acknowledge cycle
     int interruptAck(int) override {
         acks++;
+        if (ackBusError) cpu->busError(0xfffffff6, false, 7);
         return ackResult;
     }
     // BKPT's breakpoint acknowledge (m68k.h): if bkptValid, the word to execute in place of BKPT
@@ -168,6 +171,7 @@ void load(uint16_t sr, const uint16_t* code, int words) {
     mem.count = 0;
     mem.acks = 0;
     mem.ackResult = -1;
+    mem.ackBusError = false;
 }
 
 // ISP and MSP, after load()
@@ -418,6 +422,14 @@ void testTrace() {
         {"T0: MOVE to SR clearing T0", {0x46fc, 0x2000}, 2, 0x6000, true, CODE + 4, 0x2000},
         {"no trace: MOVE to SR setting T0", {0x46fc, 0x6000}, 2, 0x2000, false, CODE + 4, 0x6000},
         {"T0: ORI to SR", {0x007c, 0x0001}, 2, 0x6000, true, CODE + 4, 0x6001},
+        {"T0: ANDI to SR", {0x027c, 0xfffe}, 2, 0x6001, true, CODE + 4, 0x6000},
+        {"T0: EORI to SR", {0x0a7c, 0x0001}, 2, 0x6000, true, CODE + 4, 0x6001},
+        // STOP and RTE write SR too (UM 6-9: "SR manipulations"; README "CPU model"): STOP takes the trace and does
+        // not stop, as with T1
+        {"T0: STOP", {0x4e72, 0x2000}, 2, 0x6700, true, CODE + 4, 0x2000},
+        // T1 T0 = 11 is reserved (UM Table 6-2); yac68k traces every instruction, as 10 (README "CPU model")
+        {"T1 T0 = 11: NOP", {NOP}, 1, 0xc000, true, CODE + 2, 0xc000},
+        {"T1 T0 = 11: ORI to SR", {0x007c, 0x0001}, 2, 0xe000, true, CODE + 4, 0xe001},
         // STOP with T1 = 1 loads SR, takes the trace and does not stop (UM 6-10)
         {"T1: STOP", {0x4e72, 0xa000}, 2, 0xa700, true, CODE + 4, 0xa000},
     };
@@ -650,6 +662,24 @@ void testInterrupts() {
         check(name, "SR", state().r.sr, 0x2500);
     }
 
+    // A spurious interrupt: the device answers so (m68k.h interruptAck() returns -2), or ends the acknowledge cycle
+    // with a bus error (UM 5-48, 6-17; m68k.h): vector 24, a format $0 frame
+    for (int busError = 0; busError < 2; busError++) {
+        const char* name = busError ? "spurious interrupt: bus error in the acknowledge cycle"
+                                    : "spurious interrupt: interruptAck() -2";
+        load(0x2000, nop, 1);
+        mem.ackResult = busError ? 0x40 : -2;
+        mem.ackBusError = busError != 0;
+        cpu.setIPL(3);
+        cpu.step();
+        check(name, "acknowledge cycles", (unsigned long)mem.acks, 1);
+        checkFrame(name, ISP - 8, 0, 24, 0x2000, CODE);
+        checkVectorRead(name, 24);
+        check(name, "PC", state().r.pc, handler(24));
+        check(name, "SR", state().r.sr, 0x2300);
+        checkStacks(name, USP, ISP - 8, MSP);
+    }
+
     // M = 1: the frame on the master stack, then M cleared and a throwaway frame $1 on the interrupt stack with the
     // same PC and vector offset, its SR copy with S set (UM 6-17). S in the copy on the master stack may be either
     for (uint16_t sr : {(uint16_t)0x3015, (uint16_t)0x1015}) {
@@ -725,6 +755,30 @@ void testRte() {
                 checkStacks(full, USP, ISP, MSP);
                 for (int i = 0; i < mem.count; i++) expect(full, "a write", !mem.log[i].write);
             }
+        }
+    }
+
+    // Throwaway frames in a row: at most 8, a ninth is the format error, its frame below the ninth (README "CPU
+    // model": a choice, so that a forged chain ends)
+    for (int n = 8; n <= 9; n++) {
+        const char* name = n == 8 ? "RTE, 8 throwaway frames, then $0" : "RTE, 9 throwaway frames";
+        load(0x2700, rte, 1);
+        const uint32_t base = ISP - 8 * 10;
+        for (int i = 0; i < n; i++) putFrame(base + 8 * (uint32_t)i, 1, (uint16_t)(0x2700 | i), 0x11111110);
+        putFrame(base + 8 * (uint32_t)n, 0, 0x0004, target);
+        setSupervisorStacks(base, MSP);
+        cpu.step();
+        if (n == 8) {
+            check(name, "SR", state().r.sr, 0x0004);
+            check(name, "PC", state().r.pc, target);
+            checkStacks(name, USP, base + 72, MSP);
+        } else {
+            const uint32_t ninth = base + 64;
+            check(name, "PC", state().r.pc, handler(FORMAT_ERROR));
+            check(name, "SR (that of the eighth frame, supervisor)", state().r.sr, 0x2707);
+            checkFrame(name, ninth - 8, 0, FORMAT_ERROR, 0x2707, CODE);
+            check(name, "the ninth frame left as it was: format word", mem.r16(ninth + 6), 0x1010);
+            checkStacks(name, USP, ninth - 8, MSP);
         }
     }
 
@@ -903,6 +957,7 @@ void testStackSelect() {
 } // namespace
 
 int main() {
+    mem.cpu = &cpu;
     if (!cpu.setModel(m68k::Model::M68020)) {
         printf("FAIL: the library was built without the MC68020\n");
         return 1;
