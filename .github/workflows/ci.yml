@@ -51,7 +51,8 @@ jobs:
 
   # Unit tests and the SingleStepTests/m68000 comparison (README, Tests) with GCC and Clang on Linux amd64 and arm64,
   # and with Apple Clang on macOS arm64.
-  # Fails when the pass count of any file drops below tests/sst/baseline.txt.
+  # Fails when the pass count of any file drops below tests/sst/baseline.txt, or that of its bus
+  # accesses below tests/sst/bus_order_baseline.txt / bus_timing_baseline.txt.
   sst:
     strategy:
       fail-fast: false
