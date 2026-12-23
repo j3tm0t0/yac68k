@@ -187,6 +187,17 @@ template <int S> void Cpu::writeLongLowFirst(uint32_t addr, uint32_t v) {
     writeWordRaw(addr, (uint16_t)(v >> 16), fcData());
 }
 
+// Write a modified value back to the address it was read from, a long word low word first.
+// That read has already checked that the address is even
+template <int S> M68K_HOT void Cpu::writeBack(uint32_t addr, uint32_t v) {
+    if (S == 4) {
+        writeWordRaw(addr + 2, (uint16_t)v, fcData());
+        writeWordRaw(addr, (uint16_t)(v >> 16), fcData());
+    } else {
+        write<S>(addr, v);
+    }
+}
+
 M68K_HOT uint16_t Cpu::fetch(uint32_t addr) {
     if (addr & 1) addressError(addr, false, true);
     return readWordRaw(addr, fcProg());
@@ -247,9 +258,10 @@ void Cpu::push16(uint16_t v) {
     write<2>(a_[7], v);
 }
 
+// High word (lower address) first, unlike the frame of an exception
 void Cpu::push32(uint32_t v) {
     a_[7] -= 4;
-    writeLongLowFirst<4>(a_[7], v);
+    write<4>(a_[7], v);
 }
 
 uint32_t Cpu::readPredecLong(int reg) {
@@ -469,7 +481,8 @@ uint32_t Cpu::indexValue(uint16_t ext) {
     return x + (uint32_t)(int32_t)(int8_t)(ext & 0xff);
 }
 
-template <int S> uint32_t Cpu::ea(int mode, int reg, int idxIdle, int pdIdle) {
+// pdIdle: idle cycles of -(An). idxIdle: idle cycles after the extension word of the indexed modes (LEA / PEA only)
+template <int S> uint32_t Cpu::ea(int mode, int reg, int pdIdle, int idxIdle) {
     switch (mode) {
     case 2:
         return a_[reg];
@@ -492,10 +505,11 @@ template <int S> uint32_t Cpu::ea(int mode, int reg, int idxIdle, int pdIdle) {
         return a;
     }
     case 6: {
-        idle(idxIdle);
+        idle(2);
         uint32_t base = a_[reg];
         uint32_t a = base + indexValue(readExt());
         setFaultPc(pc_);
+        idle(idxIdle);
         return a;
     }
     case 7:
@@ -511,10 +525,11 @@ template <int S> uint32_t Cpu::ea(int mode, int reg, int idxIdle, int pdIdle) {
             return a;
         }
         case 3: {
-            idle(idxIdle);
+            idle(2);
             uint32_t base = pc_ + 2;
             uint32_t a = base + indexValue(readExt());
             setFaultPc(pc_);
+            idle(idxIdle);
             return a;
         }
         }

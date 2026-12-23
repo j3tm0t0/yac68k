@@ -395,6 +395,14 @@ differ from an address error at the same point. The data has no bus errors and n
 JSR, PEA, LINK or exception processing), so these cases are not tested against it. An odd vector in exception
 processing still stacks the vector - 4 with I/N = 1, as before (its cycles changed like every address error).
 
+What BSR, JSR, PEA and LINK do with an odd stack pointer is inferred, not covered by the data. With an even stack
+pointer, the data shows that they push the high word (at SP - 4) first, and which accesses come before the push: for
+JSR the first word at the target, for PEA the prefetch, except that it comes after the push with an absolute address.
+[YACHT](https://gist.github.com/cbmeeks/e759c7061d61ec4ac354a7df44a4a8f1), a cycle table that names Motorola's manuals
+and US patent 4,325,121 as its basis, lists the same order. So the core reports the address error at SP - 4, after
+those accesses. The rest is only what the core does: A7 already holds SP - 4 in the handler, and PEA stacks the
+start + 4 for (An) and (xxx).w, + 6 for (xxx).l and + 2 for the modes with a displacement or an index.
+
 #### Bus accesses
 
 The data lists the bus cycles of each test. The runner records every access of the core and compares them at two
@@ -413,21 +421,21 @@ the total cycle count is not compared.
 
 | Tests | Compared | Order | Timing |
 | --- | ---: | ---: | ---: |
-| Without an address error | 261,894 | 244,507 (93.4%) | 243,468 (93.0%) |
-| With an address error | 55,606 | 54,335 (97.7%) | 54,335 (97.7%) |
-| Run again with the trace exception | 122,838 | 114,080 (92.9%) | 113,549 (92.4%) |
+| Without an address error | 261,894 | 261,271 (99.8%) | 261,271 (99.8%) |
+| With an address error | 55,606 | 55,606 (100%) | 55,606 (100%) |
+| Run again with the trace exception | 122,838 | 122,521 (99.7%) | 122,521 (99.7%) |
 
-With an address error, only `BSR` differs (all 1,271 tests), for the reason given in the table below. Without an address
-error, every test of 109 of the 127 files passes at both levels. The others (the runner prints the
-counts per file):
+Every test of 126 of the 127 files passes at both levels. The exception is `TRAPV`: when the trap is taken from user
+mode (623 tests, and 317 of the runs with the trace exception), the data has the supervisor program function code (6)
+on the prefetch before the exception, the core the user one (2). The core keeps the user function code, because that
+prefetch belongs to the instruction as we read the manual, which sets the S bit during exception processing (6.1.3,
+6.2). The README of SingleStepTests/m68000 says that its `TRAPV` tests are not verified and that something about them
+seems to depend on the S bit.
 
-| Files | Difference |
-| --- | --- |
-| `ADD.l`, `SUB.l`, `AND.l`, `OR.l`, `EOR.l`, `CLR.l`, `NEG.l`, `NEGX.l`, `NOT.l` | order: read-modify-write of a long word writes the low word first in the data, the high word first in the core |
-| `ADDX.l`, `SUBX.l` | order: `-(Ay),-(Ax)` in the data writes the low word, prefetches, then writes the high word |
-| `BSR`, `LINK`, `PEA`, `JSR` | order: the data pushes the high word first, the core the low word; `JSR` fetches the first word at the target before the push, `PEA` with an absolute address prefetches after it |
-| `CHK`, `LEA` | timing only: position of the idle cycles |
-| `TRAPV` | order: when the trap is taken from user mode, the data has the supervisor function code on the prefetch before the exception (623 tests) |
+SingleStepTests has no interrupts. The core stacks the low word of the PC, runs the interrupt acknowledge cycle, then
+stacks the rest of the frame and reads the vector, as in Figure 5-11 of the manual. The order of the rest (SR, then the
+high word of the PC) is that of the other exceptions in the data, and the positions of the idle cycles are an
+approximation that gives the manual's total (44, Table 8-14).
 
 ## License
 

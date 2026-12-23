@@ -227,6 +227,7 @@ public: // internal
     template <int S> uint32_t read(uint32_t addr, bool prog = false);
     template <int S> void write(uint32_t addr, uint32_t v);
     template <int S> void writeLongLowFirst(uint32_t addr, uint32_t v);
+    template <int S> void writeBack(uint32_t addr, uint32_t v);
     uint16_t fetch(uint32_t addr);
     uint16_t readExt();
     uint32_t readExtLong();
@@ -249,7 +250,7 @@ public: // internal
 
     // ---- effective addresses ----
     uint32_t indexValue(uint16_t ext);
-    template <int S> uint32_t ea(int mode, int reg, int idxIdle = 2, int pdIdle = 2);
+    template <int S> uint32_t ea(int mode, int reg, int pdIdle = 2, int idxIdle = 0);
     uint32_t eaControlJump(int mode, int reg);
     template <int S> uint32_t readOperand(int mode, int reg, uint32_t& addr);
     template <int S> void writeOperand(int mode, int reg, uint32_t addr, uint32_t v);

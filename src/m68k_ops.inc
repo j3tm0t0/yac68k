@@ -52,7 +52,7 @@ template <int S, int OP> void Cpu::opArithDnEa(uint16_t op) {
     case OP_EOR: r = logic<S>(d ^ s); break;
     }
     prefetch();
-    write<S>(addr, r);
+    writeBack<S>(addr, r);
 }
 
 template <int S, bool SUB> void Cpu::opAddxSubx(uint16_t op) {
@@ -78,6 +78,13 @@ template <int S, bool SUB> void Cpu::opAddxSubx(uint16_t op) {
         d = read<S>(a_[rx]);
     }
     uint32_t r = SUB ? sub<S>(s, d, flagX_, true) : add<S>(s, d, flagX_, true);
+    if (S == 4) {
+        // Low word, prefetch, high word
+        write<2>(a_[rx] + 2, r & 0xffff);
+        prefetch();
+        write<2>(a_[rx], r >> 16);
+        return;
+    }
     prefetch();
     write<S>(a_[rx], r);
 }
@@ -142,7 +149,7 @@ template <int S, int OP> void Cpu::opImm(uint16_t op) {
         if (S == 4) idle(OP == IMM_CMPI ? 2 : 4);
         if (OP != IMM_CMPI) setD<S>(reg, r);
     } else if (OP != IMM_CMPI) {
-        write<S>(addr, r);
+        writeBack<S>(addr, r);
     }
 }
 
@@ -189,7 +196,7 @@ template <int S> void Cpu::opAddq(uint16_t op) {
     uint32_t d = read<S>(addr);
     uint32_t r = add<S>(q, d, 0, false);
     prefetch();
-    write<S>(addr, r);
+    writeBack<S>(addr, r);
 }
 
 template <int S> void Cpu::opSubq(uint16_t op) {
@@ -213,7 +220,7 @@ template <int S> void Cpu::opSubq(uint16_t op) {
     uint32_t d = read<S>(addr);
     uint32_t r = sub<S>(q, d, 0, false);
     prefetch();
-    write<S>(addr, r);
+    writeBack<S>(addr, r);
 }
 
 // ---------------------------------------------------------------- 転送
@@ -287,7 +294,7 @@ template <int S> void Cpu::opMove(uint16_t op) {
         writeLongLowFirst<4>(a_[dreg], v);
         return;
     }
-    uint32_t daddr = ea<S>(dmode, dreg, 2, 0);
+    uint32_t daddr = ea<S>(dmode, dreg, 0);
     if (dmode != 2) faultPcSet_ = false;
     if (S == 4 && (daddr & 1)) moveLongWriteFault(daddr, v, smode, sreg, dmode, false);
     setNZ<S>(v);
@@ -348,7 +355,7 @@ template <int S, int OP> void Cpu::opUnary(uint16_t op) {
         if (S == 4) idle(2);
         setD<S>(reg, r);
     } else {
-        write<S>(addr, r);
+        writeBack<S>(addr, r);
     }
 }
 
@@ -609,12 +616,18 @@ void Cpu::opDbcc(uint16_t op) {
 }
 
 void Cpu::opLea(uint16_t op) {
-    a_[REG9] = ea<4>(MODE, REG, 4);
+    a_[REG9] = ea<4>(MODE, REG, 2, 2);
     prefetch();
 }
 
 void Cpu::opPea(uint16_t op) {
-    uint32_t addr = ea<4>(MODE, REG, 4);
+    int mode = MODE, reg = REG;
+    uint32_t addr = ea<4>(mode, reg, 2, 2);
+    if (mode == 7 && reg <= 1) { // absolute: the push comes before the prefetch
+        push32(addr);
+        prefetch();
+        return;
+    }
     prefetch();
     push32(addr);
 }
@@ -636,8 +649,13 @@ void Cpu::opJsr(uint16_t op) {
     uint32_t ret = pc_ + 2 + 2 * jumpExtWords(mode, reg);
     setFaultPc(ret);
     if (t & 1) jump(t); // 分岐先が奇数ならリターンアドレスを積む前にアドレスエラー (積む PC はリターンアドレス)
+    // First word of the target, push of the return address, second word of the target.
+    // If the first word takes a bus error, the return address is not pushed yet
+    uint16_t first = fetch(t);
     push32(ret);
-    jump(t);
+    pc_ = t;
+    ird_ = first;
+    irc_ = fetch(t + 2);
 }
 
 void Cpu::opRts(uint16_t) {
@@ -678,8 +696,7 @@ void Cpu::opLink(uint16_t op) {
     uint32_t disp = sext16(readExt());
     // LINK A7 は減らす前の A7 を積む (SingleStepTests/m68000 と同じ。README の Tests)
     uint32_t v = a_[an];
-    a_[7] -= 4;
-    writeLongLowFirst<4>(a_[7], v);
+    push32(v);
     a_[an] = a_[7];
     a_[7] += disp;
     prefetch();
@@ -978,8 +995,8 @@ void Cpu::opChk(uint16_t op) {
         exception(6, pc_ + 2, diff > 0 ? 8 : 10);
         return;
     }
-    prefetch();
     idle(6);
+    prefetch();
 }
 
 // ---------------------------------------------------------------- BCD
