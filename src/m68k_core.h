@@ -4,6 +4,20 @@
 #include "yac68k/m68k.h"
 #include "yac68k/m68k_internal.h"
 
+// Compiler-specific function attributes. MSVC (cl) has no __attribute__; clang-cl defines _MSC_VER too, but
+// understands the GCC form.
+#if defined(_MSC_VER) && !defined(__clang__)
+#define YAC68K_ALWAYS_INLINE __forceinline
+#define YAC68K_NOINLINE __declspec(noinline)
+#else
+#define YAC68K_ALWAYS_INLINE inline __attribute__((always_inline))
+#define YAC68K_NOINLINE __attribute__((noinline))
+#endif
+
+// Small functions used by every instruction are always inlined into the instruction handlers (the call overhead is
+// a large part of an instruction's run time otherwise)
+#define YAC68K_HOT YAC68K_ALWAYS_INLINE
+
 namespace m68k {
 
 // MODEL: 0 for the MC68000 (the only model so far). Core<MODEL> adds no data members to CpuCore, so that Cpu can hold
@@ -25,9 +39,9 @@ public:
     static bool tableReady_;
     static void buildTable();
     static Handler decode(uint16_t op);
-    void execOne();
-    void runUntil(uint64_t end);
-    void runElapsed(uint64_t start, uint64_t n);
+    inline void execOne();
+    YAC68K_NOINLINE void runUntil(uint64_t end);
+    YAC68K_NOINLINE void runElapsed(uint64_t start, uint64_t n);
     // Bound on how far one instruction (with its exception processing and addCycles() calls) can run past the end
     // of run(). Below 2^64 - RUN_SLACK the end is compared directly; closer to the wrap, the elapsed cycles are.
     static constexpr uint64_t RUN_SLACK = (uint64_t)1 << 62;
@@ -39,18 +53,18 @@ public:
     [[noreturn]] void busError(uint32_t addr, bool write, int fc);
 
     // ---- bus access ----
-    uint16_t readWordRaw(uint32_t addr, int fc);
-    void writeWordRaw(uint32_t addr, uint16_t v, int fc);
-    uint8_t readByteRaw(uint32_t addr, int fc);
-    void writeByteRaw(uint32_t addr, uint8_t v, int fc);
-    template <int S> uint32_t read(uint32_t addr, bool prog = false);
-    template <int S> void write(uint32_t addr, uint32_t v);
+    YAC68K_HOT uint16_t readWordRaw(uint32_t addr, int fc);
+    YAC68K_HOT void writeWordRaw(uint32_t addr, uint16_t v, int fc);
+    YAC68K_HOT uint8_t readByteRaw(uint32_t addr, int fc);
+    YAC68K_HOT void writeByteRaw(uint32_t addr, uint8_t v, int fc);
+    template <int S> YAC68K_HOT uint32_t read(uint32_t addr, bool prog = false);
+    template <int S> YAC68K_HOT void write(uint32_t addr, uint32_t v);
     template <int S> void writeLongLowFirst(uint32_t addr, uint32_t v);
-    template <int S> void writeBack(uint32_t addr, uint32_t v);
-    uint16_t fetch(uint32_t addr);
-    uint16_t readExt();
+    template <int S> YAC68K_HOT void writeBack(uint32_t addr, uint32_t v);
+    YAC68K_HOT uint16_t fetch(uint32_t addr);
+    YAC68K_HOT uint16_t readExt();
     uint32_t readExtLong();
-    void prefetch();
+    YAC68K_HOT void prefetch();
     void refetch();
     void jump(uint32_t addr, int gap = 0);
     void jumpVector(uint32_t addr);

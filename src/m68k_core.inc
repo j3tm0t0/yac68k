@@ -1,20 +1,6 @@
 // MC68000 CPU core: registers, bus access, exceptions, effective addresses, execution loop (included from m68k.cpp)
 #include "m68k_core.h"
 
-// Compiler-specific function attributes. MSVC (cl) has no __attribute__; clang-cl defines _MSC_VER too, but
-// understands the GCC form.
-#if defined(_MSC_VER) && !defined(__clang__)
-#define YAC68K_ALWAYS_INLINE __forceinline
-#define YAC68K_NOINLINE __declspec(noinline)
-#else
-#define YAC68K_ALWAYS_INLINE inline __attribute__((always_inline))
-#define YAC68K_NOINLINE __attribute__((noinline))
-#endif
-
-// Small functions used by every instruction are always inlined into the instruction handlers (the call overhead is
-// a large part of an instruction's run time otherwise)
-#define YAC68K_HOT YAC68K_ALWAYS_INLINE
-
 namespace m68k {
 
 template <int MODEL> uint16_t Core<MODEL>::index_[65536];
