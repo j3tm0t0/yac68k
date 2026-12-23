@@ -377,7 +377,7 @@ bool sameState(const m68k::CpuState& a, const m68k::CpuState& b) {
            a.faultNotInstr == b.faultNotInstr && a.noTrace == b.noTrace && a.inIack == b.inIack && a.curOp == b.curOp;
 }
 
-// loadState() accepts or rejects s as ok says, and when it rejects, nothing of the current state changes.
+// loadState() returns ok, and when it rejects s, nothing of the current state changes.
 // Every field of s differs from the current state
 void checkLoad(m68k::Cpu& cpu, const m68k::CpuState& s, bool ok) {
     m68k::CpuState before, after;

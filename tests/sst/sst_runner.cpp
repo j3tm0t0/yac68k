@@ -12,7 +12,7 @@
 // instruction:
 //   1. With T cleared; the result of the instruction alone is compared with the data's final state (withoutT()).
 //      This decides pass or fail above
-//   2. With T set; compared with the data's final state plus the trace exception (traceExpected()). Counted apart
+//   2. With T set; compared with the data's final state plus the trace exception (traceExpected()). Counted separately
 // A test that takes no trace exception (an address error, an instruction that is not executed) runs once, with T set.
 //
 // Usage:
@@ -392,9 +392,9 @@ void withoutT(const Test& t, Test& out) {
 //     STOP the data's PC is the next instruction). If the instruction took an exception, the SR and PC after that
 //     processing (the start of the handler)
 //   - The frame goes on the supervisor stack, then the CPU jumps through vector 9 (0x24) and prefetches 2 words
-//   - If the SSP after the instruction is odd, pushing the frame takes an address error, whose frame goes to the same
-//     odd SSP: a double fault, and the CPU halts. Only the halt and that D0-D7, A0-A6, USP and memory are as after
-//     the instruction are compared (HALT)
+//   - If the SSP after the instruction is odd, pushing the frame takes an address error. Pushing the address error
+//     frame to the same odd SSP also fails: a double fault, and the CPU halts. Only the halt and that D0-D7, A0-A6,
+//     USP and memory are unchanged since the instruction are compared (HALT)
 //   - The bus accesses of the trace exception have the order of the other exceptions in the data (TRAP etc.). In a
 //     double fault, the accesses to odd addresses do not reach the Bus, so only those of the instruction remain
 // Writes the expected values to want / length / bus

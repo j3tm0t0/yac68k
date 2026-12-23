@@ -1,4 +1,4 @@
-"""Summarize the coverage measured by run.sh and compare the gaps with gaps.txt (see docs/testing.md, Coverage).
+"""Summarize the coverage measured by run.sh and compare the gaps with gaps.txt (see README, Coverage).
 
 Input:  REPORT/<set>.txt   llvm-cov show -show-branches=count -show-expansions -show-instantiations=false
         DATA/opcodes.txt   yac68k_opcode_test --list: every opcode that is a 68000 instruction

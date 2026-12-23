@@ -256,7 +256,7 @@ void testAutovectorInterrupt() {
 void testVectoredInterrupt() {
     m68k::Cpu& cpu = setup();
     mem.w16(0x1000, 0x4e71);
-    mem.ackVector = 0x40; // returns a vector number, as a vectored interrupt device does
+    mem.ackVector = 0x40; // returns a vector number, like an MC68901 MFP
     startAt(cpu, 0x0000, 0x7000);
     cpu.setIPL(6);
     CHECK_EQ(cpu.step(), 44); // as in the manual's table (with a 4-cycle IACK)
@@ -533,7 +533,7 @@ void testUnlkOddAn() {
         CHECK_EQ(mem.r32(r.ssp + 10), 0x1004);                    // stacked PC: start of the instruction + 4
     }
 
-    // UNLK A7 with an odd SSP: the exception frame also goes to the odd SSP, so it is a double fault
+    // UNLK A7 with an odd SSP: pushing the exception frame to the odd SSP also fails, so it is a double fault
     m68k::Cpu& cpu = setup();
     mem.w16(0x1000, 0x4e5f); // UNLK A7
     startAt(cpu, 0x2700);
@@ -972,7 +972,7 @@ void testRunEdges() {
     CHECK_EQ(regs(cpu).pc, 0x100a);
 }
 
-// run() stops where the counter wraps, also with a long wait added by addCycles()
+// run() stops even when a long wait added by addCycles() makes the counter wrap
 class WaitBus : public m68k::Bus {
 public:
     m68k::Cpu* cpu = nullptr;
