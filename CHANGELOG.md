@@ -11,8 +11,10 @@ the changes listed under "Unreleased".
 
 - The 68010, not complete yet: it is in the library only when that is built with `YAC68K_WITH_68010` (off by default).
   So far: the vector base register, SFC and DFC, exception frames with a format word, all new instructions (MOVEC,
-  MOVES, RTD, BKPT, MOVE from CCR), MOVE from SR as a privileged instruction, and the timing outside loop mode
-  ([README](README.md#cpu-model), #81, #98, #105, #108, #110).
+  MOVES, RTD, BKPT, MOVE from CCR), MOVE from SR as a privileged instruction, the timing outside loop mode, and the
+  frame of bus and address errors, and RTE of that frame continuing the instruction ([README](README.md#cpu-model), #81,
+  #98, #105, #108, #110, #125). The 68010 runs slower than the 68000 for the same work (`yac68k_bench fixed`): +34 %
+  instructions and +70 % cycles through the bus, +36 % and +124 % with fast pages. The 68000 is unchanged.
 - `Bus::cpuSpaceRead()` and `Bus::cpuSpaceWrite()`, for the CPU space cycles of the 68010 and later models. They have
   defaults, so a class derived from `Bus` needs no change (#105).
 - An MC68881 or MC68882 as a memory-mapped peripheral: `m68k::Mc68881` in `yac68k/mc68881.h`, with FSAVE, FRESTORE,
