@@ -56,6 +56,22 @@ jobs:
             inc=-Iinclude; [ "$f" = tests/opcode_test.cpp ] && inc="$inc -Isrc"
             c++ -std=c++11 -Wall -Wextra -Werror -fno-exceptions -fno-rtti $inc -fsyntax-only "$f"
           done
+          # Ignoring the result of setModel() or loadState() must give a warning (here an error), in C++11 and in C++17;
+          # using it must not
+          printf '#include "yac68k/m68k.h"\nbool f(m68k::Cpu& c, const m68k::CpuState& s) {\n#ifdef IGNORE\n  c.%s;\n#endif\n  return c.setModel(m68k::Model::M68010) && c.loadState(s);\n}\n' \
+            'setModel(m68k::Model::M68010)' > build/nodiscard_setmodel.cpp
+          sed 's/c\.setModel(m68k::Model::M68010);$/c.loadState(s);/' build/nodiscard_setmodel.cpp > build/nodiscard_loadstate.cpp
+          for std in c++11 c++17; do
+            for f in build/nodiscard_setmodel.cpp build/nodiscard_loadstate.cpp; do
+              # -c, not -fsyntax-only: GCC reports warn_unused_result only when it compiles
+              c++ -std=$std -Wall -Werror -Iinclude -c -o build/nodiscard.o $f
+              if c++ -std=$std -Wall -Werror -Iinclude -c -o build/nodiscard.o -DIGNORE $f 2> build/nodiscard.log; then
+                echo "$f: ignoring the result gives no warning with -std=$std"
+                exit 1
+              fi
+              grep -Eq 'unused-result|warn_unused_result' build/nodiscard.log
+            done
+          done
           cmake -S . -B build-setjmp -DCMAKE_BUILD_TYPE=Release -DYAC68K_SETJMP_HEADER='"yac68k_test_setjmp.h"' \
             -DCMAKE_CXX_FLAGS="-I$PWD/tests/setjmp -DYAC68K_EXPECT_TEST_SETJMP_HEADER"
           cmake --build build-setjmp --parallel
