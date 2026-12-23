@@ -209,7 +209,8 @@ It is off by default in every kind of build, because the 68010 is not finished:
 
 The MC68020 (`Model::M68020`) and the MC68EC020 (`Model::M68EC020`, the same CPU with 24 address bits) are in the build
 with `YAC68K_WITH_68020`, in the same ways (`-DYAC68K_WITH_68020=ON` in CMake). It is independent of
-`YAC68K_WITH_68010`. Both share one opcode table.
+`YAC68K_WITH_68010`. Both share one opcode table. The MC68030 (`Model::M68030`) is in the build with
+`YAC68K_WITH_68030` (`-DYAC68K_WITH_68030=ON`), independent of the other two.
 
 Each model adds its code and a 128 KB opcode table ([Platforms](docs/platforms.md)). In a build with more than one
 model, `step()` checks the model each time: with the 68000, `step()` takes 2-3% more instructions than in a build
@@ -405,6 +406,33 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   bus cycles and the internal cycles of the 68010, and a cache hit takes none; until then every 68020 instruction takes
   at least 2 clocks, the shortest cache-case time in UM section 8, so that a loop served by the cache still advances
   `run()`).
+
+The 68030 is at its start (#16); for now it runs as the 68020 above, with these differences (MC68030 User's Manual,
+third edition, "UM30"):
+
+- Coprocessor ID 0 is its MMU, not a coprocessor (UM30 1-13, 10-4): no line F word with ID 0 makes a coprocessor
+  access. None of them is a PMMU instruction yet. Each takes the rule for the encodings that the 68030 does not
+  support (UM30 8-10, 9-64, 12-4): a privilege violation in user mode, a line F exception in supervisor mode. A frame
+  $9 or a saved state with a dialog of coprocessor 0 is refused (format error, `loadState()` false). The other IDs
+  reach coprocessors as on the 68020.
+- CACR keeps EI (bit 0), FI (1), IBE (4), ED (8), FD (9), DBE (12) and WA (13); the other bits read 0 (UM30 6-20).
+  The caches themselves are not there yet: the bits have no effect.
+- The MMU registers TC, CRP, SRP, TT0, TT1 and MMUSR, in `m68k::MmuRegisters` with `getMmuRegisters()` and
+  `setMmuRegisters()`. The layouts are those of UM30 Figures 9-35 to 9-38; bits that the manual shows as 0 are 0.
+  - `setMmuRegisters()` returns false and changes nothing on another model, for such a bit, and for a register it
+    changes to a value that PMOVE would load with the MMU configuration exception: a TC with E = 1 that fails the
+    consistency check (PS 8 or more, and PS, IS and the TIx fields up to the first 0 add up to 32; UM30 9-54), or a CRP
+    or SRP with DT = 0 (UM30 9-53). A register that keeps its value is not checked, so that the values after a change
+    of model (all 0, DT = 0) can be read, changed and written back. Bits 3-0 of CRP and SRP are ignored, as PMOVE
+    ignores them.
+  - Reset clears E of TC, TT0 and TT1 (UM30 9-55, 9-57); their other bits, CRP, SRP and MMUSR keep their values.
+  - A change of model clears all of them, to the 68030 and from it.
+  - They are not part of `CpuState` (a later `MmuState` will hold them with the ATC): `loadState()` of a 68030
+    state into a `Cpu` that is already a 68030 keeps them, and into any other `Cpu` gives 0.
+  - Addresses are not translated yet: the registers have no effect.
+- 32 address bits on the bus, as the 68020.
+- Not yet: translation (TTx, TC, the table walk and the ATC), the PMMU instructions and the MMU configuration
+  exception (vector 56), the instruction and data caches and burst fills, and the 68030 timing. The design is in #16.
 
 ### Running: reset(), step() and run()
 
@@ -613,9 +641,9 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 - `saveState()` sets `version` to `m68k::CpuState::VERSION` (5) and `model` to the current model. `loadState()`
   accepts versions 4 (1.0.0, a 68000 or 68010 state; the fields that 5 adds are taken as 0) and 5. It returns false
   and changes nothing if the version is another one, the build does not have the model, or a value is out of range
-  (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc` or `dfc` above 7, CACR bits other than E
-  and F, a holding register address with bit 1 set, or a register that the model does not have other than 0).
-  Otherwise it also switches to the model.
+  (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc` or `dfc` above 7, CACR bits that the
+  model does not keep, a holding register address with bit 1 set, or a register that the model does not have other
+  than 0). Otherwise it also switches to the model.
   The comment on `CpuState` in `yac68k/m68k.h` says how to convert a state of an older version.
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
 - How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler.

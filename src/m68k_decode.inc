@@ -392,6 +392,8 @@ static H decodeLineE(uint16_t op) {
 // Line F on the 68020: the coprocessor instructions by the type in bits 8-6 (UM20 7.2, 7.5.2.2). An encoding that fits
 // none of them, and types 6 and 7, take the line F exception without any access to a coprocessor
 static H decodeLineF(uint16_t op) {
+    // 68030: coprocessor ID 0 is the MMU (src/m68030_mmu.inc)
+    if (MODEL >= 3 && (op & 0x0e00) == 0) return &C::template thunk<&C::opMmu>;
     switch ((op >> 6) & 7) {
     case 0: return &C::template thunk<&C::opCpGen>; // bits 5-0 matter only if the coprocessor asks for the ea
     case 1:

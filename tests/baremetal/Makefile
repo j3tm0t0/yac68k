@@ -14,7 +14,10 @@ CXXSTD ?= -std=c++11
 QEMU ?= qemu-system-arm
 # CPU models besides the 68000, as -D flags (e.g. -DYAC68K_WITH_68020); each set gets its own build directory
 MODELS ?=
-BUILD := build-$(COMPILER)$(subst -std=,-,$(CXXSTD))$(subst -DYAC68K_WITH_,-,$(MODELS))
+# (spaces between several flags become nothing: "-DYAC68K_WITH_68020 -DYAC68K_WITH_68030" builds in ...-68020-68030)
+empty :=
+space := $(empty) $(empty)
+BUILD := build-$(COMPILER)$(subst -std=,-,$(CXXSTD))$(subst $(space),,$(subst -DYAC68K_WITH_,-,$(MODELS)))
 
 ARCH := -mcpu=cortex-m3 -mthumb -mfloat-abi=soft
 ifeq ($(COMPILER),clang)
