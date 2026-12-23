@@ -30,7 +30,7 @@ const uint32_t TT_FC6 = 0x00ff8160;
 struct Call {
     uint32_t address, value;
     bool write;
-    int fc, size;
+    int fc, size; // size 0: Bus::busLock(write)
 };
 
 // The memory of mmu_tables.h (long words) with byte, word and long word calls. failAt: the access with this number in
@@ -91,6 +91,7 @@ public:
     void busLock(bool on) override {
         locked = on;
         (on ? locks : unlocks)++;
+        calls.push_back(Call{0, 0, on, 0, 0});
     }
 };
 
@@ -198,16 +199,27 @@ void runOne(uint64_t seed, Counts& n) {
         mmu_model::Result alt[2];
         for (int k = 0; k < 2; k++) alt[k] = others[k]->access(la, fc, kind);
 
-        // The core: the search (FC 5, before anything else), then the access or the frame
+        // The core: busLock(true), the search, busLock(false) (all or nothing, first), then the access or the frame
         mmu_model::Walk walk;
         size_t i = 0;
-        for (; i < bus.calls.size() && bus.calls[i].fc == 5 && bus.calls[i].size == 4; i++) {
-            if (cpu.pc() == HANDLER && i >= want.walk.size()) break; // the frame, which also uses FC 5
-            walk.push_back(mmu_model::WalkAccess{bus.calls[i].address, bus.calls[i].write, bus.calls[i].value});
+        bool ok = bus.locks == (want.walk.empty() ? 0 : 1) && bus.unlocks == bus.locks;
+        if (ok && bus.locks) {
+            ok = bus.calls[0].size == 0 && bus.calls[0].write;
+            for (i = 1; ok && i < bus.calls.size() && bus.calls[i].size != 0; i++) {
+                const Call& x = bus.calls[i];
+                ok = x.fc == 5 && x.size == 4;
+                walk.push_back(mmu_model::WalkAccess{x.address, x.write, x.value});
+            }
+            ok = ok && i < bus.calls.size() && !bus.calls[i].write; // busLock(false)
+            i++;
         }
         const bool faulted = cpu.pc() == HANDLER;
-        bool ok = walk == want.walk && faulted == want.fault;
-        ok = ok && bus.locks == (want.walk.empty() ? 0 : 1) && bus.unlocks == bus.locks;
+        ok = ok && walk == want.walk && faulted == want.fault;
+        if (ok && faulted) { // the frame: FC 5 to the stack, and the vector
+            for (size_t k = i; ok && k < bus.calls.size(); k++)
+                ok = bus.calls[k].fc == 5 && (bus.calls[k].address == 8 || (bus.calls[k].address >= STACK - 14 &&
+                                                                              bus.calls[k].address < STACK));
+        }
         if (ok && !faulted) {
             ok = i < bus.calls.size() && bus.calls[i].fc == fc && bus.calls[i].write == write &&
                  bus.calls[i].address == want.physical && bus.calls[i].size == 4 && i + 1 == bus.calls.size();
@@ -223,8 +235,10 @@ void runOne(uint64_t seed, Counts& n) {
                 for (const mmu_model::WalkAccess& w : want.walk)
                     printf("    %s %08x %08x\n", w.write ? "w" : "r", w.address, w.value);
                 printf("  core: fault %d, %d busLock(true)\n", faulted, bus.locks);
-                for (const Call& x : bus.calls)
-                    printf("    %s%d %08x %08x fc%d\n", x.write ? "w" : "r", x.size * 8, x.address, x.value, x.fc);
+                for (const Call& x : bus.calls) {
+                    if (!x.size) printf("    busLock(%s)\n", x.write ? "true" : "false");
+                    else printf("    %s%d %08x %08x fc%d\n", x.write ? "w" : "r", x.size * 8, x.address, x.value, x.fc);
+                }
             }
             return; // the states differ from here on
         }
@@ -246,9 +260,19 @@ void runOne(uint64_t seed, Counts& n) {
 
 int main(int argc, char** argv) {
     const long runs = argc > 1 ? atol(argv[1]) : 20000;
+    if (runs < 1) {
+        printf("usage: %s [runs, from 1]\n", argv[0]);
+        return 2;
+    }
     Counts n;
     for (long seed = 1; seed <= runs; seed++) runOne((uint64_t)seed, n);
-    printf("%ld runs, %ld steps: %ld with a table search, %ld bus error exceptions, %ld with a bus error in the search\n",
+    // The default run must reach every kind of result
+    if (argc == 1 && (n.walks < 10000 || n.faults < 10000 || n.steps - n.faults < 10000 || n.busErrors < 1000)) {
+        printf("FAIL: too few searches, faults, translations or bus errors in the search\n");
+        failures++;
+    }
+    printf("%ld runs, %ld steps: %ld with a table search, %ld bus error exceptions, %ld with a bus error in the "
+           "search\n",
            runs, n.steps, n.walks, n.faults, n.busErrors);
     printf("runs that differ with the model's defaults (not checked): usedInViolatingDescriptor %ld, "
            "initialShiftInOffset %ld\n",

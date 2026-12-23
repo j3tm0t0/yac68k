@@ -455,6 +455,9 @@ third edition, "UM30"):
     supervisor violation, or `Cpu::busError()` during the search loads the entry with B (UM30 9-19, 9-32).
   - Where the manual is unclear (the limit of an early termination, the address of an early termination with an
     initial shift, U and M after S or WP, indirect descriptors), the choices are listed in `src/m68030_mmu.inc`.
+  - A root pointer with DT = 1 maps the logical address to its table address plus the page address bits of the logical
+    address; the bits of the table address below the page size have no effect, as the processor "internally calculates
+    an ATC entry (page descriptor) ... within the current page" (UM30 9-53) and an ATC entry holds a page frame only.
 - 32 address bits on the bus, as the 68020.
 - Not yet: the PMMU instructions and the MMU configuration exception (vector 56), the bus error frames of the 68030
   (a fault stacks the 68000's frame for now, as the 68020 does), the instruction and data caches and burst fills,
