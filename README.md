@@ -189,6 +189,11 @@ and is not available yet.
 - `run(n)` executes instructions until at least `n` cycles have passed, and returns the cycles used. It usually
   runs a little longer than `n`, because it stops only between instructions. `run(n)` with `n <= 0` returns 0 and
   does nothing. A bus error or address error does not stop `run()`; the CPU takes the exception and goes on.
+- `endRun()`, called from a Bus callback during `run()`, ends `run()` after the current instruction and its exception
+  processing (a trace exception or a bus error that follows included). `run()` then returns the cycles used so far,
+  which may be fewer than asked, and the next `run()` goes on from there. Use it when a device changes what the host
+  loop must do next, for example when the program sets a timer (see [examples/board.cpp](examples/board.cpp)).
+  Outside `run()` it does nothing. Like the other calls, it must come from the thread that runs the CPU.
 - `cycles()` is a 64-bit counter. `setCycles(c)` replaces it, for example to move to another time base. `run()`
   works across a wrap of the counter, as long as one instruction with its exception processing and all wait states
   takes less than 2^62 cycles.
