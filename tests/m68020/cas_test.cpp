@@ -70,7 +70,7 @@ public:
         if (count < 512) log[count++] = Call{kind, size, a, v, fc};
         if (kind == failKind && failAddr - a < (uint32_t)size) {
             failKind = 0; // once
-            cpu->busError(a, kind == 'w', fc);
+            cpu->busError(a, kind == 'w' || kind == 'T', fc);
         }
     }
     uint32_t in(uint32_t a, int size, int fc) {
@@ -607,6 +607,87 @@ void testCas2() {
     }
 }
 
+// ---- TAS: a read-modify-write cycle with RMC on the 68020 (UM 5.3.3, page 5-39, and figure 5-30 on 5-41) ----
+
+// One busLock(true) before tasRead, one busLock(false) after tasWrite (or after the access that failed), nothing else
+// inside. kinds: the TAS calls expected inside the lock
+void checkTasLock(const char* name, const char* kinds) {
+    char got[16];
+    int n = 0, locks = 0, unlocks = 0;
+    bool inside = false;
+    for (int i = 0; i < mem.count; i++) {
+        const Call& c = mem.log[i];
+        if (c.kind == 'L') {
+            locks++;
+            inside = true;
+        } else if (c.kind == 'U') {
+            unlocks++;
+            inside = false;
+        } else if (inside && n < 15) {
+            got[n++] = c.kind;
+        } else if (c.kind == 't' || c.kind == 'T') {
+            expect(name, "tasRead / tasWrite outside the lock", false);
+        }
+    }
+    got[n] = 0;
+    check(name, "busLock(true) calls", (unsigned long)locks, 1);
+    check(name, "busLock(false) calls", (unsigned long)unlocks, 1);
+    if (strcmp(got, kinds) != 0) {
+        printf("  %s: calls inside the lock: got \"%s\", want \"%s\"\n", name, got, kinds);
+        failures++;
+    }
+}
+
+void testTas() {
+    const uint16_t tas[] = {0x4ad0}; // TAS (A0)
+    for (uint32_t addr : {DATA, DATA + 1}) {
+        for (uint8_t v : {(uint8_t)0x00, (uint8_t)0x80, (uint8_t)0x41}) {
+            char name[64];
+            snprintf(name, sizeof name, "TAS ($%lx) of %02x", (unsigned long)addr, v);
+            Regs in = defaults();
+            in.a[0] = addr;
+            mem.put(addr, 1, v);
+            run(tas, 1, in);
+            checkTasLock(name, "tT");
+            check(name, "memory", mem.get(addr, 1), (unsigned long)(v | 0x80));
+            check(name, "N Z", regs().sr & 0x0c, (unsigned long)((v & 0x80 ? 8 : 0) | (v ? 0 : 4)));
+        }
+    }
+    // A bus error on the read or on the write: the lock is released after the failed access
+    for (int onWrite = 0; onWrite < 2; onWrite++) {
+        const char* name = onWrite ? "TAS (A0), bus error on the write" : "TAS (A0), bus error on the read";
+        mem.put(DATA, 1, 0);
+        mem.failAddr = DATA;
+        mem.failKind = onWrite ? 'T' : 't';
+        run(tas, 1, defaults());
+        mem.failKind = 0;
+        checkTasLock(name, onWrite ? "tT" : "t");
+        check(name, "PC", regs().pc, handler(BUS_ERROR));
+    }
+    // TAS on a data register has no bus cycle and no lock
+    {
+        const uint16_t tasD0[] = {0x4ac0};
+        run(tasD0, 1, defaults());
+        checkNoLock("TAS D0");
+    }
+    // The 68000 and 68010 never call busLock() (m68k.h)
+    const m68k::Model old[] = {m68k::Model::M68000, m68k::Model::M68010};
+    for (m68k::Model model : old) {
+        const char* name = model == m68k::Model::M68000 ? "TAS (A0) on the 68000" : "TAS (A0) on the 68010";
+        if (!m68k::Cpu::modelAvailable(model)) {
+            printf("  skipped: %s (not in this build)\n", name);
+            continue;
+        }
+        if (!expect(name, "setModel() refused", cpu.setModel(model))) continue;
+        run(tas, 1, defaults());
+        checkNoLock(name);
+        const uint16_t cas[] = {0x0ed0, 0x0081}; // not an instruction there
+        run(cas, 2, defaults());
+        checkNoLock(model == m68k::Model::M68000 ? "$0ED0 on the 68000" : "$0ED0 on the 68010");
+    }
+    if (!cpu.setModel(m68k::Model::M68020)) expect("TAS", "setModel(68020) refused", false);
+}
+
 // ---- Other instructions do not lock ----
 
 void testNoLock() {
@@ -616,7 +697,6 @@ void testNoLock() {
         int words;
     };
     const Other others[] = {
-        {"TAS (A0)", {0x4ad0}, 1},      // keeps tasRead / tasWrite
         {"MOVE.L (A0),D1", {0x2210}, 1},
         {"ADDQ.L #1,(A0)", {0x5290}, 1}, // read and write, not locked
         {"NOP", {NOP}, 1},
@@ -643,6 +723,7 @@ int main() {
     }
     testCas();
     testCas2();
+    testTas();
     testNoLock();
     if (failures) {
         printf("FAIL: m68020 CAS (%d failures)\n", failures);
