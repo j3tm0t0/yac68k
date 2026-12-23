@@ -21,8 +21,9 @@
 namespace m68k {
 namespace detail {
 
-// MODEL: 0 for the MC68000, 1 for the MC68010 (in builds with YAC68K_WITH_68010). Core<MODEL> adds no data members
-// to CpuCore, so that Cpu can hold any model's core in the same storage.
+// MODEL: 0 for the MC68000, 1 for the MC68010, 2 for the MC68020 and MC68EC020. Core<MODEL> adds no data members to
+// CpuCore, so that Cpu can hold any model's core in the same storage. MODEL >= 1 is code for the 68010 and later;
+// where the 68020 differs from the 68010, the code tests MODEL == 1 or MODEL >= 2.
 template <int MODEL> class Core : public CpuCore {
 public:
     explicit Core(Bus* bus) : CpuCore(bus) {}
@@ -33,6 +34,25 @@ public:
     // 68010 and later: the format / vector offset word of an exception stack frame (format in bits 15-12, then the
     // vector offset, 4 * vector)
     static uint16_t formatWord(int format, int v) { return (uint16_t)((format << 12) | (((uint32_t)v * 4) & 0x0fff)); }
+
+    // SR: T0 and M exist on the 68020 only (CpuCore::getSR() / setSR() decide at run time, for the state functions)
+    uint16_t getSR() const { return MODEL >= 2 ? CpuCore::getSR() : getSR68000(); }
+    void setSR(uint16_t sr) {
+        if (MODEL >= 2) setSR68020(sr);
+        setSR68000(sr);
+    }
+
+    // Address bits on the bus: 24 on the 68000 and 68010 (a constant), 32 on the 68020, 24 on the 68EC020
+    uint32_t busMask() const { return MODEL >= 2 ? addrMask_ : 0xffffff; }
+    // The fast page tables cover the first 16 MB. On the 68020 an address above goes to the Bus
+    const uint8_t* fastPageRead(uint32_t addr, int fc) const {
+        if (MODEL >= 2 && addr >= 0x1000000) return nullptr;
+        return fastRead_[(fc >> 2) & 1][addr >> 16];
+    }
+    uint8_t* fastPageWrite(uint32_t addr, int fc) const {
+        if (MODEL >= 2 && addr >= 0x1000000) return nullptr;
+        return fastWrite_[(fc >> 2) & 1][addr >> 16];
+    }
 
     // Instruction handler. Cheaper to call than a pointer to member function, and the table is half the size
     using Handler = void (*)(Core*, uint16_t);

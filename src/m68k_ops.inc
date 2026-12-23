@@ -393,11 +393,11 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     uint32_t addr = ea<1>(mode, reg);
     if (MODEL >= 1) idle(noFetchIdle(mode)); // 68010: 14(2/1) and the "no fetch" address calculation (Table 9-9)
     cycles_ += 4;
-    uint8_t v = bus_->tasRead(addr & 0xffffff, fcData());
+    uint8_t v = bus_->tasRead(addr & busMask(), fcData());
     logic<1>(v);
     idle(2);
     cycles_ += 4;
-    bus_->tasWrite(addr & 0xffffff, v | 0x80, fcData());
+    bus_->tasWrite(addr & busMask(), v | 0x80, fcData());
     prefetch();
 }
 
@@ -559,7 +559,10 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
     }
     uint16_t ext = irc_;
     int code = ext & 0xfff;
-    if (code != 0x000 && code != 0x001 && code != 0x800 && code != 0x801) {
+    // The 68020 adds CACR ($002), CAAR ($802), MSP ($803) and ISP ($804)
+    const bool known = code == 0x000 || code == 0x001 || code == 0x800 || code == 0x801 ||
+                       (MODEL >= 2 && (code == 0x002 || (code >= 0x802 && code <= 0x804)));
+    if (!known) {
         noTrace_ = true;
         illegal(op);
         return;
@@ -572,7 +575,11 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
         case 0x000: sfc_ = v & 7; break;
         case 0x001: dfc_ = v & 7; break;
         case 0x800: inactiveSp_ = v; break; // in supervisor mode, the USP is the inactive stack pointer
-        default: vbr_ = v; break;
+        case 0x801: vbr_ = v; break;
+        case 0x002: cacr_ = v & 3; break; // C and CE (bits 3, 2) only act and read as 0; F and E (bits 1, 0) stay
+        case 0x802: caar_ = v; break;
+        case 0x803: (mflag_ ? a_[7] : otherSsp_) = v; break; // in supervisor mode, M selects the active one
+        default: (mflag_ ? otherSsp_ : a_[7]) = v; break;    // ISP
         }
         idle(4);
     } else {
@@ -580,7 +587,11 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
         case 0x000: rn = sfc_; break;
         case 0x001: rn = dfc_; break;
         case 0x800: rn = inactiveSp_; break;
-        default: rn = vbr_; break;
+        case 0x801: rn = vbr_; break;
+        case 0x002: rn = cacr_; break;
+        case 0x802: rn = caar_; break;
+        case 0x803: rn = mflag_ ? a_[7] : otherSsp_; break;
+        default: rn = mflag_ ? otherSsp_ : a_[7]; break; // ISP
         }
         idle(2);
     }
@@ -591,7 +602,7 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
 // ordinary data and program spaces. CPU space (fc 7) goes to Bus::cpuSpaceRead / cpuSpaceWrite
 template <int MODEL> uint16_t Core<MODEL>::movesRead(uint32_t addr, int size, int fc) {
     cycles_ += 4;
-    addr &= 0xffffff;
+    addr &= busMask(); // 24 bits on the 68010 and 68EC020, 32 on the 68020
     if (fc == 7) {
         uint32_t v = 0;
         if (!bus_->cpuSpaceRead(addr, size, v)) busError(addr, false, 7);
@@ -602,7 +613,7 @@ template <int MODEL> uint16_t Core<MODEL>::movesRead(uint32_t addr, int size, in
 
 template <int MODEL> void Core<MODEL>::movesWrite(uint32_t addr, int size, uint16_t v, int fc) {
     cycles_ += 4;
-    addr &= 0xffffff;
+    addr &= busMask(); // 24 bits on the 68010 and 68EC020, 32 on the 68020
     if (fc == 7) {
         if (!bus_->cpuSpaceWrite(addr, size, size == 1 ? (v & 0xffu) : v)) busError(addr, true, 7);
         return;
