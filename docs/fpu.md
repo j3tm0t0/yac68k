@@ -14,6 +14,7 @@ heap, no libc. They are not in `yac68k.cmake` or `yac68k.mk`. Every platform giv
 - Conversion of byte, word, long, single, double and extended, with rounding (four modes, three precisions)
 - Add, subtract, multiply, compare
 - Divide, square root, FREM and FMOD with the quotient byte
+- FABS, FNEG, FINT, FINTRZ, FGETEXP, FGETMAN, FSCALE, FSGLMUL, FSGLDIV
 
 What differs from x87 and from most IEEE 754 libraries:
 
@@ -42,6 +43,13 @@ These choices hold until results from real hardware show otherwise. Each has its
 | INEX2 after FREM | UM 4-85 says cleared; the note on 4-84 says that an inexact result is possible | set if rounding to single or double precision lost something |
 | OVFL after FREM and FMOD | UM 4-60 and 4-84 say cleared, and the note for FMOD says that an overflow is possible | set if the result exceeds the selected precision |
 | Quotient byte when FREM or FMOD has an operand error or a NAN | not stated | not changed |
+| INEX2 after FABS, FNEG, FGETMAN and FSCALE | the instruction pages say cleared; the note for FSCALE (UM 4-90) says that an inexact result is possible, and UM 4-14 rounds every result | set if rounding to single or double precision lost something |
+| OVFL after FABS, FNEG, FINT and FINTRZ | the instruction pages say cleared; UM 4-15 and 6-9 check every result against the selected precision | set if the result exceeds the selected precision |
+| FGETEXP and FGETMAN of a denormalized number | not stated | as if it were normalized: 2^-16446 gives -16446 and 1 |
+| INEX2 when FSCALE drops the fraction of the source | cleared (UM 4-90), but not mentioned with the truncation | not set |
+| FSCALE by 2^14 or more | "an overflow or underflow always results" (UM 4-90), but some products would be in range | treated like an infinite power of two: overflow, or underflow to zero or the smallest number |
+| Operands of FSGLMUL and FSGLDIV with more than 24 bits | UM 4-15 and PRM 5-112, 5-115 truncate them; PRM 5-112 also says that they do not affect the accuracy of FSGLDIV | truncated |
+| Results of FSGLMUL and FSGLDIV below the normalized numbers | UM 4-15: extended precision mantissa; UM 6-11: rounded to the selected precision | rounded as extended precision |
 
 ## Tests
 

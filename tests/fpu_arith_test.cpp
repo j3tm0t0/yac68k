@@ -319,6 +319,103 @@ void testRemainder() {
     CHECK_EQ(c.exc, kOperr);
 }
 
+void testParts() {
+    Context c = ctx();
+    CHECK_X(absolute(c, fromInteger(-5)), 0x4001, 0xa000000000000000ULL);
+    CHECK_X(absolute(c, kMinusInf), 0x7fff, 0);
+    CHECK_X(absolute(c, ext(0xffff, kOnes)), 0xffff, kOnes); // a NAN keeps its sign
+    CHECK_X(negate(c, fromInteger(5)), 0xc001, 0xa000000000000000ULL);
+    CHECK_X(negate(c, kZero), 0x8000, 0);
+    CHECK_X(negate(c, ext(0x7fff, kOnes)), 0x7fff, kOnes);
+    CHECK_EQ(c.exc, 0);
+
+    // The examples of UM 4-48 and 4-50: 137.57 and 12.45
+    const Extended v = ext(0x4006, 0x8991eb851eb851ecULL);
+    CHECK_X(integerPart(c, v), 0x4006, 0x8a00000000000000ULL); // 138
+    CHECK_EQ(c.exc, kInex2);
+    CHECK_X(truncate(c, v), 0x4006, 0x8900000000000000ULL);
+    CHECK_X(truncate(c, ext(0x4002, 0xc733333333333333ULL)), 0x4002, 0xc000000000000000ULL);
+    c = ctx(kToMinusInfinity);
+    CHECK_X(integerPart(c, v), 0x4006, 0x8900000000000000ULL);
+    c = ctx(kToPlusInfinity);
+    CHECK_X(truncate(c, v), 0x4006, 0x8900000000000000ULL);
+    CHECK_X(integerPart(c, ext(0xbffe, kOne)), 0x8000, 0); // -0.5: the zero keeps the sign
+    CHECK_X(integerPart(c, ext(0, 1)), 0x3fff, kOne);
+    c = ctx();
+    CHECK_X(integerPart(c, ext(0x4000, 0xa000000000000000ULL)), 0x4000, kOne); // 2.5: even
+    CHECK_X(integerPart(c, ext(0x4000, 0xe000000000000000ULL)), 0x4001, kOne); // 3.5
+    CHECK_X(truncate(c, ext(0x3fff + 62, kOnes)), 0x3fff + 62, kOnes - 1);
+    c.exc = 0;
+    CHECK_X(integerPart(c, ext(0x7000, kOnes)), 0x7000, kOnes);
+    CHECK_X(integerPart(c, kMinusInf), 0xffff, 0);
+    CHECK_X(integerPart(c, kMinusZero), 0x8000, 0);
+    CHECK_X(integerPart(c, fromInteger(-7)), 0xc001, 0xe000000000000000ULL);
+    CHECK_EQ(c.exc, 0);
+
+    CHECK_X(getExponent(c, fromInteger(-1)), 0, 0);
+    CHECK_X(getExponent(c, fromInteger(-300)), 0x4002, kOne); // 8
+    CHECK_X(getExponent(c, ext(0x3ff0, kOnes)), 0xc002, 0xf000000000000000ULL);
+    CHECK_X(getExponent(c, kMinusZero), 0x8000, 0);
+    CHECK_X(getMantissa(c, fromInteger(-6)), 0xbfff, 0xc000000000000000ULL);
+    CHECK_X(getMantissa(c, kMinusZero), 0x8000, 0);
+    CHECK_EQ(c.exc, 0);
+    CHECK_X(getExponent(c, kMinusInf), 0x7fff, kOnes);
+    CHECK_EQ(c.exc, kOperr);
+    c.exc = 0;
+    CHECK_X(getMantissa(c, kInf), 0x7fff, kOnes);
+    CHECK_EQ(c.exc, kOperr);
+    c.exc = 0;
+    CHECK_X(getExponent(c, ext(0xffff, kOne + 1)), 0xffff, 0xc000000000000001ULL);
+    CHECK_X(getMantissa(c, ext(0xffff, kOne + 1)), 0xffff, 0xc000000000000001ULL);
+    CHECK_EQ(c.exc, kSnan);
+}
+
+void testScale() {
+    Context c = ctx();
+    CHECK_X(scale(c, fromInteger(-3), fromInteger(4)), 0xc004, 0xc000000000000000ULL);
+    CHECK_X(scale(c, fromInteger(3), ext(0xc000, 0xffffffffffffffffULL)), 0x3ffd, 0xc000000000000000ULL); // -3.99...
+    CHECK_X(scale(c, fromInteger(3), ext(0xbffe, kOnes)), 0x4000, 0xc000000000000000ULL);                 // -0.99...
+    CHECK_X(scale(c, fromInteger(3), kMinusZero), 0x4000, 0xc000000000000000ULL);
+    CHECK_X(scale(c, kMinusZero, fromInteger(20000)), 0x8000, 0);
+    CHECK_X(scale(c, kMinusInf, fromInteger(-20000)), 0xffff, 0);
+    CHECK_X(scale(c, ext(0x7fff, kOnes), kInf), 0x7fff, kOnes);
+    CHECK_X(scale(c, fromInteger(1), ext(0xffff, kOnes)), 0xffff, kOnes);
+    CHECK_EQ(c.exc, 0);
+    CHECK_X(scale(c, ext(0x3fff - 63, kOne), fromInteger(-16383)), 0, 1);
+    CHECK_EQ(c.exc, kUnfl);
+    c.exc = 0;
+    CHECK_X(scale(c, fromInteger(2), fromInteger(16383)), 0x7fff, 0);
+    CHECK_EQ(c.exc, kOvfl);
+    c.exc = 0;
+    CHECK_X(scale(c, kZero, kMinusInf), 0x7fff, kOnes);
+    CHECK_EQ(c.exc, kOperr);
+}
+
+void testSingle() {
+    Context c = ctx(kToNearest, kDouble); // the precision is ignored
+    CHECK_X(singleMul(c, fromInteger(-6), fromInteger(7)), 0xc004, 0xa800000000000000ULL);
+    CHECK_X(singleDiv(c, fromInteger(42), fromInteger(-7)), 0xc001, 0xc000000000000000ULL);
+    CHECK_X(singleMul(c, ext(0x6000, kOne), ext(0x5ffe, kOne)), 0x7fff, 0);
+    CHECK_EQ(c.exc, kOvfl);
+    c.exc = 0;
+    CHECK_X(singleMul(c, ext(0x5000, kOne), ext(0x5000, kOne)), 0x6001, kOne); // far above single precision
+    CHECK_X(singleMul(c, ext(0x7fff, kOnes), kInf), 0x7fff, kOnes);
+    CHECK_X(singleDiv(c, kInf, ext(0xffff, kOnes)), 0xffff, kOnes);
+    CHECK_EQ(c.exc, 0);
+    CHECK_X(singleDiv(c, fromInteger(1), fromInteger(3)), 0x3ffd, 0xaaaaab0000000000ULL);
+    CHECK_EQ(c.exc, kInex2);
+    c.exc = 0;
+    CHECK_X(singleDiv(c, fromInteger(1), kZero), 0x7fff, 0);
+    CHECK_EQ(c.exc, kDz);
+    c.exc = 0;
+    CHECK_X(singleMul(c, kInf, kZero), 0x7fff, kOnes);
+    CHECK_EQ(c.exc, kOperr);
+    // The largest number has an extended precision mantissa (UM 4-15)
+    c = ctx(kToZero);
+    CHECK_X(singleMul(c, ext(0x7000, kOne), ext(0xf000, kOne)), 0xfffe, kOnes);
+    CHECK_EQ(c.exc, kOvfl);
+}
+
 // One test for each row of the table in docs/fpu.md, in the same order
 void testChoices() {
     // Smallest extended precision numbers: exponents 0 and 1 have the same bias
@@ -384,6 +481,71 @@ void testChoices() {
     remainder(c, fromInteger(3), ext(0x7fff, kOnes), false, q);
     CHECK_EQ(c.exc, 0);
     CHECK_EQ(q, 0x5a);
+
+    // INEX2 after FABS, FNEG, FGETMAN and FSCALE
+    const Extended longNumber = ext(0x3fff, kOne + 1);
+    c = ctx(kToNearest, kSingle);
+    CHECK_X(absolute(c, longNumber), 0x3fff, kOne);
+    CHECK_EQ(c.exc, kInex2);
+    c.exc = 0;
+    CHECK_X(negate(c, longNumber), 0xbfff, kOne);
+    CHECK_EQ(c.exc, kInex2);
+    c.exc = 0;
+    CHECK_X(getMantissa(c, ext(0x5000, kOnes)), 0x4000, kOne); // even 2
+    CHECK_EQ(c.exc, kInex2);
+    c.exc = 0;
+    CHECK_X(scale(c, longNumber, fromInteger(1)), 0x4000, kOne);
+    CHECK_EQ(c.exc, kInex2);
+
+    // OVFL after FABS, FNEG, FINT and FINTRZ
+    const Extended large = ext(0x5000, kOne);
+    c.exc = 0;
+    CHECK_X(absolute(c, large), 0x7fff, 0);
+    CHECK_EQ(c.exc, kOvfl);
+    c.exc = 0;
+    CHECK_X(negate(c, large), 0xffff, 0);
+    CHECK_EQ(c.exc, kOvfl);
+    c.exc = 0;
+    CHECK_X(integerPart(c, large), 0x7fff, 0);
+    CHECK_EQ(c.exc, kOvfl);
+    c.exc = 0;
+    CHECK_X(truncate(c, large), 0x7fff, 0);
+    CHECK_EQ(c.exc, kOvfl);
+
+    // FGETEXP and FGETMAN of a denormalized number
+    c = ctx();
+    CHECK_X(getExponent(c, ext(0, 1)), 0xc00d, 0x807c000000000000ULL); // -16446
+    CHECK_X(getMantissa(c, ext(0, 3)), 0x3fff, 0xc000000000000000ULL);
+    CHECK_EQ(c.exc, 0);
+
+    // INEX2 when FSCALE drops the fraction of the source
+    CHECK_X(scale(c, fromInteger(1), ext(0x3fff, 0xc000000000000000ULL)), 0x4000, kOne); // 2^1.5
+    CHECK_EQ(c.exc, 0);
+
+    // FSCALE by 2^14 or more
+    CHECK_X(scale(c, ext(0, kOne), fromInteger(16383)), 0x3fff, kOne);
+    CHECK_EQ(c.exc, 0);
+    CHECK_X(scale(c, ext(0, kOne), fromInteger(16384)), 0x7fff, 0);
+    CHECK_EQ(c.exc, kOvfl);
+    c.exc = 0;
+    CHECK_X(scale(c, ext(0x7ffe, kOne), fromInteger(-16384)), 0, 0);
+    CHECK_EQ(c.exc, kUnfl | kInex2);
+
+    // Operands of FSGLMUL and FSGLDIV: only 24 bits count
+    const Extended cut = ext(0x3fff, 0x800000ffffffffffULL);
+    c = ctx();
+    CHECK_X(singleMul(c, cut, cut), 0x3fff, kOne);
+    CHECK_X(singleDiv(c, cut, fromInteger(1)), 0x3fff, kOne);
+    CHECK_X(singleDiv(c, fromInteger(1), cut), 0x3fff, kOne);
+    CHECK_EQ(c.exc, 0);
+
+    // Results of FSGLMUL and FSGLDIV below the normalized numbers: (1 + 2^-23)^2 * 2^-16384
+    const Extended odd = ext(0x3fff, 0x8000010000000000ULL);
+    CHECK_X(singleMul(c, ext(0, 0x8000010000000000ULL), ext(0x3ffe, 0x8000010000000000ULL)), 0, 0x4000010000010000ULL);
+    CHECK_EQ(c.exc, kUnfl);
+    c.exc = 0;
+    CHECK_X(singleMul(c, odd, odd), 0x3fff, 0x8000020000000000ULL); // the same mantissa, normalized
+    CHECK_EQ(c.exc, kInex2);
 }
 
 } // namespace
@@ -399,6 +561,9 @@ int main() {
     testDivide();
     testSqrt();
     testRemainder();
+    testParts();
+    testScale();
+    testSingle();
     testChoices();
     CHECK_EQ(fpu_cases::checksum(fpu_cases::kChecksumCases), fpu_cases::kChecksum);
     printf(failures ? "FAILED: %d\n" : "OK\n", failures);

@@ -14,6 +14,7 @@ enum Op {
     kMove, kToSingle, kToDouble, kToExtended, kToByte, kToWord, kToLong, kFromSingle, kFromDouble, kFromLong,
     kAdd, kSub, kMul, kCompare,
     kDiv, kSqrt, kRem, kMod,
+    kAbs, kNeg, kInt, kIntrz, kGetExp, kGetMan, kScale, kSglMul, kSglDiv,
     kOps
 };
 
@@ -57,6 +58,15 @@ inline Result run(const Case& t) {
     case kCompare: r.bits = compare(c, t.dst, t.src); break;
     case kRem: r.x = remainder(c, t.dst, t.src, true, r.quotient); break;
     case kMod: r.x = remainder(c, t.dst, t.src, false, r.quotient); break;
+    case kAbs: r.x = absolute(c, t.src); break;
+    case kNeg: r.x = negate(c, t.src); break;
+    case kInt: r.x = integerPart(c, t.src); break;
+    case kIntrz: r.x = truncate(c, t.src); break;
+    case kGetExp: r.x = getExponent(c, t.src); break;
+    case kGetMan: r.x = getMantissa(c, t.src); break;
+    case kScale: r.x = scale(c, t.dst, t.src); break;
+    case kSglMul: r.x = singleMul(c, t.dst, t.src); break;
+    case kSglDiv: r.x = singleDiv(c, t.dst, t.src); break;
     default: break;
     }
     r.exc = c.exc;
@@ -158,11 +168,20 @@ private:
         int target = kLimits[below(6)]; // exponent of the result
         target += (int)below(131) - 65;
         switch (t.op) {
-        case kMul: setExp(t.dst, target - s + 0x3fff); break;
-        case kDiv: setExp(t.dst, target + s - 0x3fff); break;
+        case kMul:
+        case kSglMul: setExp(t.dst, target - s + 0x3fff); break;
+        case kDiv:
+        case kSglDiv: setExp(t.dst, target + s - 0x3fff); break;
         case kSqrt:
             t.src.signExp &= 0x7fff;
             setExp(t.src, 2 * target - 0x3fff + (int)below(2));
+            break;
+        case kInt:
+        case kIntrz: setExp(t.src, 0x3fff - 3 + (int)below(70)); break;
+        case kScale:
+            if ((t.src.signExp & 0x7fff) == 0x7fff) break;
+            t.src = m68k::fpu::fromInteger(target - (t.dst.signExp & 0x7fff));
+            t.src.mant |= random() >> (1 + below(63)); // mostly with a fraction
             break;
         default:
             // Close exponents: cancellation, ties, small quotients
@@ -196,6 +215,11 @@ private:
             t.dst.mant = a << 32;
             t.src.mant = (b << 32) | (uint64_t)(below(3) ? 0 : 0x80000000u);
             break;
+        case kSglMul: // 27 bits, for 24 in the result
+            t.dst.mant = a << 32 & ~(uint64_t)0 << 40;
+            t.src.mant = (uint64_t)(4 + below(4)) << 61;
+            break;
+        case kScale: setExp(t.src, 0x3fff - 1 + (int)below(18)); break;
         default: break;
         }
     }
@@ -252,6 +276,6 @@ inline uint64_t checksum(uint32_t cases) {
 
 // The value of checksum(kChecksumCases). fpu_oracle_test checks these cases, and then this value.
 const uint32_t kChecksumCases = 20000;
-const uint64_t kChecksum = 0xc076f43c4f32ced9ULL;
+const uint64_t kChecksum = 0xa393086a08924522ULL;
 
 } // namespace fpu_cases
