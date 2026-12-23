@@ -539,6 +539,52 @@ void testDbccExpiredOddTarget() {
     CHECK_EQ(mem.r16(r.ssp) & 0x1f, 0x16);          // 読み出し、スーパーバイザプログラム、I/N = 0
 }
 
+// LINK A7: 減らす前の A7 を積む (SingleStepTests/m68000 と同じ)
+void testLinkA7() {
+    m68k::Cpu& cpu = setup();
+    mem.w16(0x1000, 0x4e57); // LINK A7,#-8
+    mem.w16(0x1002, 0xfff8);
+    startAt(cpu, 0x2700);
+    CHECK_EQ(cpu.step(), 16);
+    m68k::Registers r = regs(cpu);
+    CHECK_EQ(mem.r32(0x7ffc), 0x8000);
+    CHECK_EQ(r.ssp, 0x7ffc - 8);
+    CHECK_EQ(r.pc, 0x1004);
+}
+
+// CHK D1,D0 (D0 = 上限と比べる値)。未定義の N は Dn < 0、Dn < 0 のトラップのサイクル数は Dn - 上限で変わる
+void testChk() {
+    struct {
+        uint16_t dn, bound;
+        int cycles;
+        bool trap;
+        uint16_t ccr;
+    } const cases[] = {
+        {0x0005, 0x0010, 10, false, 0x00}, // トラップしない: N = 0 (元の N=1 を消す)
+        {0x0000, 0x0010, 10, false, 0x04}, // Z = Dn が 0
+        {0x0020, 0x0010, 38, true, 0x00},  // Dn > 上限
+        {0xfff0, 0xffe0, 38, true, 0x08},  // Dn > 上限 (どちらも負): N = 1
+        {0x7000, 0x8000, 38, true, 0x00},  // Dn > 上限 (Dn - 上限がオーバーフローして負)
+        {0x8000, 0x7000, 38, true, 0x08},  // Dn < 0、Dn - 上限 = 0x1000 (正): 38 サイクル
+        {0xfff0, 0x0010, 40, true, 0x08},  // Dn < 0、Dn - 上限 = 0xffe0 (負): 40 サイクル
+        {0xfff0, 0xfff0, 40, true, 0x08},  // Dn < 0、Dn - 上限 = 0: 40 サイクル
+    };
+    for (const auto& c : cases) {
+        m68k::Cpu& cpu = setup();
+        mem.w16(0x1000, 0x4181); // CHK D1,D0
+        startAt(cpu, 0x271f);    // X N Z V C をすべて立てておく
+        m68k::Registers r = regs(cpu);
+        r.d[0] = 0x55550000u | c.dn;
+        r.d[1] = 0xaaaa0000u | c.bound;
+        cpu.setRegisters(r);
+        CHECK_EQ(cpu.step(), c.cycles);
+        r = regs(cpu);
+        CHECK_EQ(r.sr & 0x1f, 0x10 | c.ccr); // X は変えない、V と C は 0
+        CHECK_EQ(r.pc, c.trap ? 0x4000 + 6 * 0x10 : 0x1002);
+        if (c.trap) checkFrame(r.ssp, 0x2710 | c.ccr, 0x1002);
+    }
+}
+
 void testDoubleFault() {
     m68k::Cpu& cpu = setup();
     mem.w16(0x1000, 0x3010); // MOVE.W (A0),D0  A0 は奇数
@@ -739,6 +785,8 @@ int main() {
         {"unlk", testUnlk},
         {"unlk odd An", testUnlkOddAn},
         {"dbcc expired odd target", testDbccExpiredOddTarget},
+        {"link A7", testLinkA7},
+        {"chk", testChk},
         {"double fault", testDoubleFault},
         {"user function codes", testUserFunctionCodes},
         {"save / load state", testSaveLoadState},

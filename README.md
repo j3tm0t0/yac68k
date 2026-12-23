@@ -277,12 +277,13 @@ tests/sst/fetch.sh
 cmake -S . -B build -DYAC68K_SST_DIR="$PWD/build-sst/m68000" && cmake --build build
 (cd build && ctest)                                       # includes the sst test
 build/yac68k_sst_runner build-sst/m68000/v1               # the table only
-build/yac68k_sst_runner --fails 5 build-sst/m68000/v1/LINK.json.bin   # with the differences of failed tests
+build/yac68k_sst_runner --fails 5 build-sst/m68000/v1/UNLINK.json.bin # with the differences of failed tests
 ```
 
-`tests/sst/baseline.txt` holds the pass counts of each file (all tests and the tests with an address error). The `sst`
-test (and CI, with GCC and Clang) fails when a file passes fewer tests with or without an address error than the
-baseline, or compares a different number of tests. A file that passes more is reported as `IMPROVED` but does not
+`tests/sst/baseline.txt` holds the pass counts of each file (all tests, the tests with an address error, and the runs
+with the trace exception described below). The `sst` test (and CI, with GCC and Clang) fails when a file passes fewer
+tests with or without an address error, or fewer runs with the trace exception, than the baseline, or compares a
+different number of them. A file that passes more is reported as `IMPROVED` but does not
 fail. Only counts are compared, so a change that fixes some tests of a file and breaks as many others of the same kind
 is not detected. When a change fixes tests (or intentionally changes the counts), regenerate the baseline and commit it
 with the change:
@@ -301,25 +302,55 @@ changing the pinned commit in `tests/sst/fetch.sh`, delete the old baseline firs
 memory and the total cycle count of each test. A test also fails if the core writes to an address that is not in the
 test's final memory. The order and timing of individual bus accesses are not compared.
 
+The data of a test that starts with the T (trace) bit set stops right after the instruction, without the trace
+exception that follows it. The runner runs these tests twice:
+
+1. With T cleared, so that `step()` ends at the instruction boundary. The result is compared with the data's own final
+   state and cycle count, and this decides whether the test passes. Only the places that hold T are adjusted: the final
+   SR (ORI / EORI to SR from the immediate; unchanged for MOVE to SR, RTE and STOP, which replace the whole SR), the SR
+   stacked by an exception that the instruction forces, and the result of MOVE from SR.
+2. With T set. This is counted separately, because the expected values are a model of the trace exception, not
+   independent data: the data's final state plus a 6-byte frame (the SR after the instruction and the address of the
+   next instruction) on the supervisor stack, S set and T cleared, the PC and prefetch words from vector 9 (almost
+   always 0, as the tests rarely hold that address in memory), and 34 more cycles (Table 8-14). After an instruction
+   that forces an exception (TRAP, TRAPV, CHK, divide by zero) the trace exception follows that exception's processing
+   (manual 6.3.8) and stacks its SR and PC (the start of the handler). When the SSP after the instruction is odd (686
+   tests), stacking the trace frame takes an address error, whose own frame goes to the same odd SSP: a double fault.
+   For these the runner checks that the CPU is halted and that D0-D7, A0-A6, USP and memory are as after the instruction,
+   but not the SSP, SR, PC, prefetch words or cycles.
+
+No trace exception follows an address error (the "re" / "we" bus cycles) or an instruction that is not executed: an
+illegal instruction, line A / line F or a privilege violation (the last seven bus accesses of the data are the
+processing of exception 4, 10, 11 or 8). These tests run once, with T set, and are compared with the data as it is.
+
 | Tests | Count | Pass |
 | --- | ---: | ---: |
-| Start with the T (trace) bit set: excluded, because the data does not take the trace exception that follows | 158,894 | - |
-| Compared | 158,606 | 158,301 (99.8%) |
-| - with an address error (the data has "re" / "we" bus cycles) | 27,811 | 27,811 (100%) |
-| - without an address error | 130,795 | 130,490 (99.8%) |
+| Compared (all tests) | 317,500 | 317,500 (100%) |
+| - with an address error (the data has "re" / "we" bus cycles) | 55,606 | 55,606 (100%) |
+| - without an address error | 261,894 | 261,894 (100%) |
+| Run again with the trace exception | 122,838 | 122,838 (100%) |
+| - of these, with an odd SSP (double fault) | 686 | 686 (100%) |
 
-Of the compared tests without an address error, every test of 125 of the 127 files passes. The 305 others:
+Every test passes. Three differences were resolved by following the data: address errors (see
+[below](#address-errors)), `LINK A7` and `CHK`. None of them is confirmed by real hardware or by a primary source in
+this repository: the only evidence is SingleStepTests/m68000, which was generated with MAME's 68000 core (built from
+the microcode).
 
-| File | Fails | Difference |
-| --- | ---: | --- |
-| `LINK` | 156 of 1,273 | `LINK A7`: the data pushes A7 before the decrement, the core after it |
-| `CHK` | 149 of 793 | trap because Dn < 0 (Dn not above the bound): the core takes 2 cycles more (98 tests); N flag, undefined in the manual, when there is no trap (51 tests) |
+- `LINK A7` pushes the value of A7 before the decrement, as in the data. The manual's operation
+  "SP - 4 -> SP; An -> (SP)" read literally pushes the decremented value (as the core did before, and as some
+  emulators do), so the core differs from that reading of the manual.
+- `CHK`: the condition codes that the manual leaves undefined follow the data: N is set if Dn < 0 and cleared
+  otherwise (also when there is no trap), Z is set if Dn = 0, V and C are cleared. The manual gives 40(4/3)+ for
+  the trap (Table 8-14). In the data a trap because Dn > bound takes 38; a trap because Dn < 0 takes 40, but 38
+  when the 16-bit subtraction Dn - bound gives a positive result (it overflows: Dn is negative and the bound
+  positive). The core follows the data in all of these; the 38-cycle cases and the N flag without a trap differ
+  from the manual or are not given by it.
 
 ### Address errors
 
-The data was generated with MAME's microcoded 68000, and the core follows it for address errors (all 27,811 compared
-tests pass; the 27,795 tests with an address error that start with the T bit set, excluded above, also pass, as the
-exception clears T before a trace exception would be taken). What the core does:
+The data was generated with MAME's microcoded 68000, and the core follows it for address errors (all 55,606 tests
+pass, 27,795 of them with the T bit set at the start: the exception clears T, so no trace exception follows). What the
+core does:
 
 - The access to the odd address takes a 4-cycle bus cycle without AS, then 8 internal cycles, the 7 writes of the
   frame, the vector and the 2 prefetches with 2 internal cycles between them: 58 cycles from the faulting access, not
