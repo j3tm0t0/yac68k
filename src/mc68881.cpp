@@ -126,7 +126,9 @@ uint16_t Mc68881::response() {
 
 uint16_t Mc68881::firstResponse() {
     const Command c = command();
-    if (reportsExceptions(c.transfer) && fpu_.pendingException()) return exception((uint16_t)(kPreInstruction | fpu_.pendingException()));
+    if (reportsExceptions(c.transfer) && fpu_.pendingException()) {
+        return exception((uint16_t)(kPreInstruction | fpu_.pendingException()));
+    }
     const uint16_t pass = fpu_.decode(word_).passAddress ? kPassAddress : 0;
     switch (c.transfer) {
     case kIllegal: return exception(kPreInstruction | kPassAddress | kVectorLineF);

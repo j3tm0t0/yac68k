@@ -248,7 +248,7 @@ Extended round(Context& c, Precision precision, Extended src) {
     return finish(c, precision, s.sign, s.exp, m);
 }
 
-// round() for a store to memory
+// round() for a store to memory. The context must have no exceptions yet
 Extended roundStored(Context& c, Precision precision, Extended src) {
     const Extended result = round(c, precision, src);
     if (c.exc & (kOvfl | kUnfl)) {

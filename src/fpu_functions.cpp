@@ -197,7 +197,7 @@ struct Exponential {
 
 enum Base { kBase2, kBaseE, kBase10 };
 
-// |x| < 2^15
+// |x| < 2^16 for base 2, else 2^15
 Exponential exponential(const Real& x, Base base) {
     // The nearest integer to 32 * log2(base) * |x|
     Real y = absolute(x);

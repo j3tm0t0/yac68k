@@ -45,7 +45,10 @@ const uint8_t kUnchanged = 0x55;
 inline Result run(const Case& t) {
     using namespace m68k::fpu;
     Context c = {t.rounding, t.precision, 0};
-    Result r = {{0, 0}, 0, 0, kUnchanged, {0, 0}};
+    Result r; // an initializer can become a call of memset
+    r.x = Extended{0, 0};
+    r.bits = 0;
+    r.quotient = kUnchanged;
     switch (t.op) {
     case kMove: r.x = move(c, t.src); break;
     case kToSingle: r.bits = toSingle(c, t.src); break;

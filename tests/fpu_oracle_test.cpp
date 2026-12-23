@@ -518,7 +518,8 @@ Result expect(const Case& t) {
 }
 
 void print(const char* name, const Result& r) {
-    printf("  %s: x %04x %016llx bits %llx exc %02x quotient %02x exceptional %04x %016llx\n", name, r.x.signExp, (unsigned long long)r.x.mant,
+    printf("  %s: x %04x %016llx bits %llx exc %02x quotient %02x exceptional %04x %016llx\n", name,
+           r.x.signExp, (unsigned long long)r.x.mant,
            (unsigned long long)r.bits, r.exc, r.quotient, r.exceptional.signExp,
            (unsigned long long)r.exceptional.mant);
 }

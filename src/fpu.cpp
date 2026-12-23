@@ -271,6 +271,7 @@ int Fpu::execute(const Command& c, uint32_t address, uint32_t dn, uint32_t data[
     } else if (c.word & 0x4000) { // FMOVECR
         fp_[n] = romConstant(context, c.word & 0x7f);
         fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)conditionCodes(fp_[n]) << 24;
+        keepExceptional(context, fp_[n]);
     } else {
         const Extended src = fp_[format];
         operate(context, kOperations[c.word & 0x3f], n, src);

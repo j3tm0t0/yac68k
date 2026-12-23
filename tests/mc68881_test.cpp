@@ -682,8 +682,8 @@ void testState() {
     static const struct {
         uint16_t primitive;
         bool valid;
-    } kPrimitives[] = {{0x1d0d, true}, {0x5c0b, true}, {0x5c30, true}, {0x1c31, true}, {0x1d36, true}, {0x1c30, true}, {0x1d30, false},
-                       {0x1c37, false}, {0x1e31, false}, {0x5c31, false}, {0x0000, false},
+    } kPrimitives[] = {{0x1d0d, true}, {0x5c0b, true}, {0x5c30, true}, {0x1c31, true}, {0x1d36, true}, {0x1c30, true},
+                       {0x1d30, false}, {0x1c37, false}, {0x1e31, false}, {0x5c31, false}, {0x0000, false},
                        {0x9c31, false}, {0x1cb1, false}};
     for (const auto& p : kPrimitives) {
         s = good;
