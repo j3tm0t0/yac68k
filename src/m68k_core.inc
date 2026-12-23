@@ -153,7 +153,7 @@ template <int MODEL> void Core<MODEL>::refetch() {
 template <int MODEL> void Core<MODEL>::jump(uint32_t addr, int gap) {
     if (!faultPcSet_) setFaultPc(pc_ + 2);
     if (addr & 1) addressError(addr, false, true);
-    if (MODEL >= 2) holdKey_ = 0; // a change of flow empties the 68020's holding register (README: our choice)
+    flowChanged(); // 68020: empties the holding register (README: our choice)
     pc_ = addr;
     ird_ = fetch(addr);
     idle(gap);
