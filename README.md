@@ -311,8 +311,10 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   wraps from bit 0 to bit 31. The manuals do not give the bus cycles; this library's choices, which the tests check:
   - 5 bytes are split at the long word boundary inside them, so that a 32-bit port sees one bus cycle per long word.
   - All reads come before the writes. BFINS, BFCHG, BFCLR and BFSET also read bytes that they replace completely.
-- CAS and CAS2 are a locked sequence: `Bus::busLock(true)` before the first read, `busLock(false)` after the last
-  access (also when a bus error ends the instruction), with ordinary calls in between and never a fast page. When the
+- CAS, CAS2 and TAS on memory are locked sequences (read-modify-write cycles with RMC, UM 5-39 and Figure 5-30):
+  `Bus::busLock(true)` before the first read, `busLock(false)` after the last access (also when a bus error ends the
+  instruction). CAS and CAS2 make ordinary calls in between and never use a fast page; TAS calls `tasRead()` /
+  `tasWrite()` in between, as on the other models, which do not call `busLock()`. When the
   comparison fails, nothing is written (UM 5-39 and the timing table on UM 8-38, which has no write cycle for an
   unsuccessful compare; the PRM gives the write-back as a 68040 feature). CAS2 reads operand 1, then
   operand 2, and on success writes operand 1, then operand 2 (the order of the writes is not in the PRM). Operands at

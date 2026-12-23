@@ -113,9 +113,10 @@ public:
         (void)fc;
         return 32;
     }
-    // The RMC signal (bus lock) of CAS and CAS2: busLock(true) before their first read, busLock(false) after their
-    // last access, also when a bus error ends the instruction. The reads and writes in between are ordinary calls.
-    // TAS keeps tasRead / tasWrite. By default nothing.
+    // The RMC signal (bus lock) of the 68020's read-modify-write cycles (UM 5-39): busLock(true) before the first
+    // read, busLock(false) after the last access, also when a bus error ends the instruction. CAS and CAS2 make
+    // ordinary calls in between; TAS on memory calls tasRead / tasWrite in between (TAS Dn makes no bus cycle). The
+    // 68000 and 68010 never call it. By default nothing.
     virtual void busLock(bool locked) { (void)locked; }
 
 protected:
