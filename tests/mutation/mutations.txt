@@ -605,6 +605,7 @@
 
 [MC68040 FPU frames: undoStore() loses CU_SAVEPC]
 - to.cuSavepc = s.cuSavepc;
+@ fpu_040_test
 
 [MC68040 FPU: FMOVE to a control register leaves the frame of an unimplemented instruction]
 - if (c.transfer == kControlIn) trap_ = kFrameNull;

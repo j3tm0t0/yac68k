@@ -34,11 +34,6 @@ Extended get(const Fpu040& fpu, int n) {
     return Extended{(uint16_t)(d[0] >> 16), (uint64_t)d[1] << 32 | d[2]};
 }
 bool equal(Extended a, Extended b) { return a.signExp == b.signExp && a.mant == b.mant; }
-// As equal(), but the integer bit of an infinity does not matter (PRM 1-19)
-bool sameResult(Extended a, Extended b) {
-    if (model040::tagOf(a) == kTagInfinity && model040::tagOf(b) == kTagInfinity) return a.signExp == b.signExp;
-    return equal(a, b);
-}
 
 int run(Fpu040& fpu, uint16_t word, uint32_t* data = nullptr, uint32_t address = kAddress) {
     uint32_t none[3] = {0, 0, 0};
@@ -54,7 +49,7 @@ void writeControl(Fpu040& fpu, uint32_t fpcr, uint32_t fpsr, uint32_t fpiar) {
 // The names of what differs, or null
 const char* difference(const Fpu040& fpu, const State& s) {
     for (int i = 0; i < 8; i++) {
-        if (!sameResult(get(fpu, i), s.fp[i])) return "FP register";
+        if (!equal(get(fpu, i), s.fp[i])) return "FP register";
     }
     if (fpu.control() != s.fpcr) return "FPCR";
     if (fpu.status() != s.fpsr) return "FPSR";
@@ -136,22 +131,15 @@ bool compareStep(Fpu040& fpu, State& s, uint16_t word, const uint32_t in[3], uin
         else if (fpu.storesData() != out.stores) wrong = "storesData()";
         else if (out.stores && (data[0] != out.data[0] || (length > 4 && data[1] != out.data[1]) ||
                                 (length > 8 && data[2] != out.data[2]))) {
-            const bool infinite = length == 12 && (data[0] & 0x7fff0000) == 0x7fff0000 && data[0] == out.data[0] &&
-                                  !(data[1] << 1) && !data[2] && !(out.data[1] << 1) && !out.data[2];
-            if (!infinite) {
-                wrong = "stored data";
-                printf("  got %08x %08x %08x, want %08x %08x %08x\n", (unsigned)data[0], (unsigned)data[1],
-                       (unsigned)data[2], (unsigned)out.data[0], (unsigned)out.data[1], (unsigned)out.data[2]);
-            }
+            wrong = "stored data";
+            printf("  got %08x %08x %08x, want %08x %08x %08x\n", (unsigned)data[0], (unsigned)data[1],
+                   (unsigned)data[2], (unsigned)out.data[0], (unsigned)out.data[1], (unsigned)out.data[2]);
         }
     } else {
         const int want = model040::operate(s, word, address, in);
         if (vector != want) wrong = "vector";
     }
     if (!wrong) wrong = difference(fpu, s);
-    // The integer bit of an infinity in the result is open, but FSAVE stores it later if this is an operand then
-    const int n = word >> 7 & 7;
-    if (!wrong && word >> 13 != 3 && model040::tagOf(s.fp[n]) == kTagInfinity) s.fp[n] = get(fpu, n);
     if (!wrong) return true;
     report(wrong, word, in, before, fpu, s);
     return false;
@@ -464,7 +452,7 @@ void testRegisterTraps() {
         CHECK_EQ(fpu.status() & 0x00ffffff, 0x770000 | t.exc);
         CHECK_EQ(fpu.instructionAddress(), kAddress);
         if (t.stored) {
-            CHECK_EQ(sameResult(get(fpu, 2), t.result), 1);
+            CHECK_EQ(equal(get(fpu, 2), t.result), 1);
             CHECK_EQ(fpu.status() >> 24, model040::codesOf(t.result));
         } else {
             CHECK_EQ(equal(get(fpu, 2), t.dst), 1);
@@ -684,7 +672,6 @@ void testStoreTraps() {
         CHECK_EQ(fpu.instructionAddress(), kAddress);
         CHECK_EQ(fpu.storesData(), t.stores);
         CHECK_EQ(equal(get(fpu, 7), t.x), 1);
-        if (t.format == 2 && t.x.signExp << 1 == 0xfffe && !t.x.mant) data[1] &= 0x7fffffff; // as sameResult()
         for (int i = 0; t.stores && i * 4 < kLengths[t.format]; i++) CHECK_EQ(data[i], t.data[i]);
         if (t.vector) checkFields(t.name, fpu.trapState(), Fields{word, 0, t.stag, 0, 1, 0, 1, t.x, t.fptemp, kX0,
                                                                      0, 0});
@@ -955,16 +942,24 @@ void testConditions() {
 
 // --- State frames
 
+void fill(uint32_t frame[Fpu040::kLongestFrame]) { // to see what is written
+    for (int i = 0; i < Fpu040::kLongestFrame; i++) frame[i] = 0xa5a5a5a5;
+}
+
 // saveFrame() against the model. Undefined fields of a packed source are not compared
 bool compareFrame(const Fpu040& fpu, const State& s, uint32_t frame[Fpu040::kLongestFrame]) {
-    for (int i = 0; i < Fpu040::kLongestFrame; i++) frame[i] = 0xa5a5a5a5;
+    fill(frame);
     const int length = fpu.saveFrame(frame);
     const model040::Frame want = model040::frameOf(s);
     bool same = length == want.length;
     const int etemp = want.length - 3, fptemp = want.length - 6;
     for (int i = 0; same && i < length; i++) {
-        const bool undefined = s.frame != kFrameNull && s.packed && (i == etemp || i == fptemp || i == fptemp + 1);
-        if (!undefined && frame[i] != want.w[i]) same = false;
+        uint32_t defined = 0xffffffff;
+        if (s.frame != kFrameNull && s.packed) {
+            if (i == etemp || i == fptemp) defined = 0xffff; // the reserved half is 0
+            if (i == fptemp + 1) defined = 0;
+        }
+        if ((frame[i] ^ want.w[i]) & defined) same = false;
     }
     if (same) return true;
     if (++failures > 60) return false;
@@ -1046,7 +1041,7 @@ void testFrames() {
           0x3fff0000, 0x80000000, 0, 0x80000000, 0, 9}},
         {"FMUL, UNFL: BUSY with E3, WBTE15, guard, round and sticky", 1 << 10 | 2 << 7 | 0x23, {0x8001, ~(uint64_t)0},
          {0x0001, 0x8000000000000005ULL}, 0, 51, 25,
-         // ($8000000000000005 * (2^64 - 1)) = $8000000000000004 7FFFFFFFFFFFFFFB; the exponent is 1 + 1 - $3fff + 0
+         // ($8000000000000005 * (2^64 - 1)) = $8000000000000004 7FFFFFFFFFFFFFFB; the exponent is 1 + 1 - $3fff + 1
          {0x41600000, 0, 0, 0, 0, 0, 0xc0040000, 0x80000000, 4, 0, kAddress, 0, 0, 0x01130000, 0, 0x01800000, 0,
           0x00100000, 0x02000000, 0x80010000, 0xffffffff, 0xffffffff, 0x00010000, 0x80000000, 5}},
         {"FMOVE.S to memory, OVFL: UNIMP with E1 and T", 0x6400 | 1 << 7, kX1, {0xc7ff, 0xffffffffffffffffULL}, 0, 53,
@@ -1066,6 +1061,7 @@ void testFrames() {
         writeControl(fpu, t.fpcr, 0, 0);
         run(fpu, t.word);
         uint32_t w[Fpu040::kLongestFrame];
+        fill(w);
         CHECK_EQ(fpu.saveFrame(w), t.length);
         for (int i = 0; i < t.length; i++) {
             if (w[i] != t.w[i]) {
@@ -1139,8 +1135,9 @@ void testFrames() {
         }
         // FSAVE gives the same fields, with 0 in the reserved ones
         uint32_t back[Fpu040::kLongestFrame];
-        const int length = fpu.saveFrame(back);
-        CHECK_EQ(length, model040::lengthOf(w[0] >> 16));
+        fill(back);
+        const int length = model040::lengthOf(w[0] >> 16);
+        CHECK_EQ(fpu.saveFrame(back), length);
         const uint32_t* mask = length == 25 ? model040::kBusyMask : model040::kUnimplementedMask;
         bool same = true;
         for (int k = 0; k < length; k++) same = same && back[k] == (w[k] & mask[k]);
