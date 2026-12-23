@@ -107,9 +107,9 @@ target_link_libraries(your_emulator PRIVATE yac68k::yac68k)
 ```
 
 `find_package` accepts the same major version (1.x for 1.0), which keeps source compatibility
-([docs/compatibility.md](docs/compatibility.md)). The install rules are added by default only in a top-level build (`YAC68K_INSTALL` defaults
-to `ON` only there). A `YAC68K_SETJMP_HEADER` given at build time is part of the installed target, so that header must
-also be on the include path of the projects that use it.
+([docs/compatibility.md](docs/compatibility.md)). The install rules are added by default only in a top-level build
+(`YAC68K_INSTALL` defaults to `ON` only there). A `YAC68K_SETJMP_HEADER` given at build time is part of the installed
+target, so that header must also be on the include path of the projects that use it.
 
 Build the library with the same compiler, the same C++ version and the same `YAC68K_*` definitions as your program
 ([docs/compatibility.md](docs/compatibility.md)).
