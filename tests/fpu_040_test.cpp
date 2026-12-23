@@ -826,6 +826,95 @@ void testStickyBits() {
     }
 }
 
+// --- What the core needs besides (yac68k #161): undoStore() after other transfers, writes from outside, post-instruction
+
+void testForCore() {
+    // An access of FMOVE or FMOVEM of control registers to memory, or of FMOVEM of FP registers, fails: the NULL state,
+    // the frame of an unimplemented instruction, and a state without a frame are as before
+    static const uint16_t kWords[] = {0xa400, 0xa800, 0xb000, 0xbc00, 0xf0ff, 0xe0ff, 0xd0ff, 0xf000};
+    for (uint16_t word : kWords) {
+        for (int state = 0; state < 3; state++) {
+            cases++;
+            Fpu040 fpu;
+            State s = model040::resetState();
+            if (state) {
+                for (Extended& x : s.fp) x = k3;
+                s.fpcr = 0x00f0;
+                s.fpsr = 0x08345678;
+                s.fpiar = 0x89abcdef;
+                load(fpu, s);
+            }
+            const uint32_t none[3] = {0, 0, 0};
+            if (state == 2) compareStep(fpu, s, 0x000e, none, kAddress);
+            uint32_t data[3] = {0, 0, 0};
+            uint8_t list[8];
+            const Command c = fpu.decode(word);
+            if (word >= 0xc000) {
+                fpu.registerList(c, 0, list);
+            } else {
+                CHECK_EQ(fpu.execute(c, 9, data), 0);
+            }
+            CHECK_EQ(fpu.used(), 1);
+            fpu.undoStore();
+            const char* wrong = difference(fpu, s);
+            if (wrong && ++failures < 60) printf("  undoStore() after %04x, state %d: %s\n", word, state, wrong);
+        }
+    }
+    // setControlRegisters(): no other bits than the registers have; the rule of FMOVE to a control register
+    static const uint32_t kBad[][2] = {{0x00010000, 0}, {0x00000001, 0}, {0x00000008, 0}, {0x80000000, 0},
+                                       {0, 0x10000000}, {0, 0x80000000}, {0, 0x00000001}, {0, 0x00000004}};
+    for (int state = 0; state < 3; state++) { // NULL; the frame of FSIN; a pending exception
+        Fpu040 fpu;
+        State s = model040::resetState();
+        const uint32_t none[3] = {0, 0, 0};
+        if (state == 1) compareStep(fpu, s, 0x000e, none, kAddress);
+        if (state == 2) {
+            set(fpu, 0, k3);
+            s.fp[0] = k3;
+            compareStep(fpu, s, 0x6c00, none, kAddress);
+        }
+        for (const uint32_t* bad : kBad) {
+            cases++;
+            CHECK_EQ(fpu.setControlRegisters(bad[0], bad[1], 5), 0);
+            CHECK_EQ(difference(fpu, s) == nullptr, 1);
+        }
+        cases++;
+        CHECK_EQ(fpu.setControlRegisters(0xfff0, 0x0ffffff8, 0xffffffff), 1);
+        s.fpcr = 0xfff0;
+        s.fpsr = 0x0ffffff8;
+        s.fpiar = 0xffffffff;
+        s.used = true;
+        if (!s.pending) s.frameSaved();
+        CHECK_EQ(difference(fpu, s) == nullptr, 1);
+        CHECK_EQ(fpu.pendingException(), state == 2 ? 55 : 0);
+    }
+    // pendingPostInstruction(): only an exception of FMOVE to memory (T, UM 9-43), and only while it is pending
+    cases += 4;
+    Fpu040 fpu;
+    CHECK_EQ(fpu.pendingPostInstruction(), 0);
+    set(fpu, 0, kInf);
+    CHECK_EQ(run(fpu, 0x6000), 52); // FMOVE.L
+    CHECK_EQ(fpu.pendingPostInstruction(), 52);
+    uint32_t frame[Fpu040::kLongestFrame];
+    fpu.saveFrame(frame);
+    fpu.frameSaved();
+    CHECK_EQ(fpu.pendingPostInstruction(), 0);
+    fpu.restoreFrame(frame);
+    CHECK_EQ(fpu.pendingPostInstruction(), 52);
+    writeControl(fpu, 0, 0, 0); // reports it, and changes nothing
+    CHECK_EQ(fpu.pendingPostInstruction(), 52);
+    fpu.frameSaved();
+    writeControl(fpu, 0, 0, 0);
+    fpu.restoreFrame(frame); // T, but OPERR is no longer in FPSR
+    CHECK_EQ(fpu.pendingException(), 0);
+    CHECK_EQ(fpu.pendingPostInstruction(), 0);
+    writeControl(fpu, 0, 0, 0);
+    set(fpu, 1, Extended{0, 1});
+    run(fpu, 0x0400); // FMOVE.X FP1,FP0
+    CHECK_EQ(fpu.pendingException(), 55);
+    CHECK_EQ(fpu.pendingPostInstruction(), 0);
+}
+
 // --- Pending exceptions
 
 void testPending() {
@@ -1451,7 +1540,7 @@ int main() {
         {"reset", testReset},           {"decode", testDecode},
         {"register traps", testRegisterTraps}, {"memory traps", testMemoryTraps},
         {"unimplemented", testUnimplemented},  {"store traps", testStoreTraps},
-        {"sticky bits", testStickyBits}, {"pending", testPending},
+        {"sticky bits", testStickyBits}, {"for the core", testForCore}, {"pending", testPending},
         {"moves", testMoves},           {"conditions", testConditions},
         {"operand types", testOperandTypes}, {"store types", testStoreTypes},
         {"frames", testFrames},         {"sequence", testSequence},
