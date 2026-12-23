@@ -1,0 +1,40 @@
+name: Install Ubuntu packages
+description: >-
+  Installs packages from the .deb files in the Actions cache, without the network. Downloads them if there are none or
+  they cannot be used. A problem with the cache never fails the job.
+inputs:
+  packages:
+    description: Names of the packages, separated by spaces
+    required: true
+runs:
+  using: composite
+  steps:
+    # The month is in the key so that the packages get updates. An image has its own packages, as what it already
+    # contains decides which ones are downloaded; the cache of another image of the same month is tried too. The key
+    # ends with a digest of the files, so that a cache that cannot be used is replaced: a key cannot be saved twice.
+    - id: key
+      shell: bash
+      run: |
+        list=$(echo "$PACKAGES" | sha256sum | cut -c1-16)
+        echo "month=apt-${ImageOS:-unknown}-$RUNNER_ARCH-$list-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+        echo "image=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+      env:
+        PACKAGES: ${{ inputs.packages }}
+    - uses: actions/cache/restore@v4
+      continue-on-error: true
+      with:
+        path: ~/.cache/ci-debs
+        key: ${{ steps.key.outputs.month }}-${{ steps.key.outputs.image }}-
+        restore-keys: |
+          ${{ steps.key.outputs.month }}-
+    - id: install
+      shell: bash
+      run: DEB_CACHE=~/.cache/ci-debs .github/scripts/apt-install.sh $PACKAGES
+      env:
+        PACKAGES: ${{ inputs.packages }}
+    - if: steps.install.outputs.digest != ''
+      uses: actions/cache/save@v4
+      continue-on-error: true
+      with:
+        path: ~/.cache/ci-debs
+        key: ${{ steps.key.outputs.month }}-${{ steps.key.outputs.image }}-${{ steps.install.outputs.digest }}
