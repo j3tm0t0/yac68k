@@ -128,13 +128,13 @@ template <int MODEL> int Core<MODEL>::eaKind020(int mode, int reg, int size, int
     case 3: return EK_PI;
     case 4: return EK_PD;
     case 5: return EK_DI;
-    case 6: return slot < t020_.ixCount ? t020_.ixKind[slot] : EK_IX8;
+    case 6: return slot < t020_.ixCount ? (int)t020_.ixKind[slot] : (int)EK_IX8;
     }
     switch (reg) {
     case 0: return EK_AW;
     case 1: return EK_AL;
     case 2: return EK_DI;
-    case 3: return slot < t020_.ixCount ? t020_.ixKind[slot] : EK_IX8;
+    case 3: return slot < t020_.ixCount ? (int)t020_.ixKind[slot] : (int)EK_IX8;
     }
     return size == 4 ? EK_IMML : EK_IMMW;
 }
