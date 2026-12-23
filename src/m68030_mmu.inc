@@ -39,6 +39,10 @@
 // - An indirect descriptor (DT 2 or 3 at the last level) has no status bits (figures 9-17, 9-18): it is not written
 //   and its bits do not count; the page descriptor it points to is updated as any page descriptor.
 // - A root pointer with DT = 1 has no descriptor to hold M: the entry gets M = 1 for a write or read-modify-write.
+//   Its table address is added to the page address bits of the logical address; its bits below the page size are
+//   not used, as an ATC entry holds a page frame and the page offset is not translated (UM30 9-18 to 9-20, 9-53
+//   "an ATC entry ... within the current page").
+// - A root pointer with DT = 0 (possible only as the zero CRP / SRP after a change of model) gives B.
 // - An entry with M = 0 that a write finds is replaced in place by the new search.
 
 namespace m68k {
@@ -151,6 +155,9 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables(uint32_t la, int fc, boo
     const uint64_t rp = (fc & 4) && (tc & TC_SRE) ? srp_ : crp_; // UM30 9-28, table 9-2
     uint32_t hi = (uint32_t)(rp >> 32), addr = (uint32_t)rp & 0xfffffff0u;
     int used = is; // logical address bits used so far, from the top: the initial shift, then the index fields
+    // A root pointer with DT = 0 cannot be loaded (UM30 9-53), but the zero CRP and SRP of a change of model can stay
+    // while TC is enabled (Cpu::setMmuRegisters() does not check a register it does not change): no search
+    if ((hi & 3) == 0) return ATC_B;
     if ((hi & 3) == 1) {
         // Early termination at the root: physical = table address + logical address (UM30 9-34, 9-53)
         if (mmu::outOfLimit(hi, (la << is) >> (32 - ti[0]))) return ATC_B;

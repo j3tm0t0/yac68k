@@ -37,7 +37,8 @@ const uint32_t HANDLER = 0x3000, STACK = 0x8000;
 const char* const LOCK = "lock";
 const char* const UNLOCK = "unlock";
 
-// 16 MB of memory, mirrored; 32-bit ports. berrAt: Cpu::busError() at the next access there
+// 16 MB of memory, mirrored; 32-bit ports. berrAt: Cpu::busError() at the next access there (only a write with
+// berrOnWriteOnly)
 class TestBus : public m68k::Bus {
 public:
     std::vector<uint8_t> mem = std::vector<uint8_t>(1 << 24);
@@ -45,6 +46,7 @@ public:
     bool logging = false;
     m68k::Cpu* cpu = nullptr;
     uint32_t berrAt = 0xffffffff;
+    bool berrOnWriteOnly = false;
 
     uint32_t get(uint32_t a, int n) const {
         uint32_t v = 0;
@@ -61,7 +63,7 @@ public:
         log.push_back(b);
     }
     void fault(uint32_t a, bool write, int fc) {
-        if (a != berrAt) return;
+        if (a != berrAt || (berrOnWriteOnly && !write)) return;
         berrAt = 0xffffffff;
         record("berr", a, 0, fc);
         cpu->busError(a, write, fc);
@@ -323,10 +325,25 @@ void rootPage() {
         }
     }
     // Initial shift: the IS bits are added too (a choice, src/m68030_mmu.inc)
-    Rig r;
-    CHECK(r.mmu(tcOf(false, false, 12, 4, 8, 8), root(false, NO_LIMIT, 1, 0x00300000)), "IS 4");
-    same("root DT 1 with IS", movesRead(r, 0x40000044), {LOCK, UNLOCK, r32(0x40300044, 0)});
-    (void)tc;
+    {
+        Rig r;
+        CHECK(r.mmu(tcOf(false, false, 12, 4, 8, 8), root(false, NO_LIMIT, 1, 0x00300000)), "IS 4");
+        same("root DT 1 with IS", movesRead(r, 0x40000044), {LOCK, UNLOCK, r32(0x40300044, 0)});
+    }
+    // Table address bits below the page size are not used: the entry holds a page frame (a choice,
+    // src/m68030_mmu.inc)
+    {
+        Rig r;
+        CHECK(r.mmu(tc, root(false, NO_LIMIT, 1, 0x00200f00)), "unaligned");
+        same("root DT 1, table address not page aligned", movesRead(r, 0x40000234), {LOCK, UNLOCK, r32(0x40200234, 0)});
+    }
+    // The zero CPU root pointer of a change of model (DT = 0) with TC enabled: no search, B
+    {
+        Rig r;
+        CHECK(r.mmu(tc, 0), "CRP 0 kept");
+        same("root DT 0", withoutFrame(movesRead(r, 0x40000234)), {LOCK, UNLOCK});
+        CHECK(r.faulted() && r.faultAddress() == 0x40000234, "root DT 0: bus error");
+    }
 }
 
 // ---- Short tables: PS 4 KB, TIA 10, TIB 10; root at $10000 ----
@@ -399,6 +416,23 @@ void shortTables() {
         // The entry keeps B until it is flushed
         same("entry with B", withoutFrame(movesRead(t.r, ShortTables::LA)), {});
         CHECK(t.r.faulted(), "entry with B: bus error");
+    }
+    // Cpu::busError() at the write of U and M ends the search the same way; after a flush the search runs again
+    {
+        ShortTables t;
+        t.r.bus.put(ShortTables::ROOT + 0x102 * 4, 4, ShortTables::B | 0xa); // U set: no write there
+        t.r.bus.berrAt = 0x11004;
+        t.r.bus.berrOnWriteOnly = true;
+        same("bus error at the write of U and M", withoutFrame(movesWrite(t.r, ShortTables::LA, 6)),
+             {LOCK, r32(0x10408, 0x1100a), r32(0x11004, 0x222001), call("berr", 0x11004, 0, 5), UNLOCK});
+        CHECK(t.r.faulted() && t.r.faultAddress() == ShortTables::LA, "bus error at the write: logical address");
+        t.r.bus.berrOnWriteOnly = false;
+        same("its entry has B", withoutFrame(movesWrite(t.r, ShortTables::LA, 6)), {});
+        CHECK(t.r.faulted(), "entry with B after a write fault");
+        CHECK(t.r.mmu(tcOf(false, false, 12, 0, 10, 10), root(false, NO_LIMIT, 2, ShortTables::ROOT)), "flush");
+        same("after a flush", movesWrite(t.r, ShortTables::LA, 6),
+             {LOCK, r32(0x10408, 0x1100a), r32(0x11004, 0x222001), w32(0x11004, 0x222019), UNLOCK,
+              w32(0x222234, 6)});
     }
     // An operand across two pages: each bus cycle is translated, the second page searched between the cycles
     {
@@ -497,6 +531,11 @@ void longTables() {
              {LOCK, r32(0x10518, 0x7fff7c03), r32(0x1051c, 0x12000), w32(0x10518, 0x7fff7c0b), r32(0x12228, 0xfd01),
               r32(0x1222c, 0x444000), UNLOCK});
         CHECK(r.faulted(), "S page: bus error");
+        r.spaces(1, 1); // a user write: no M either
+        same("user write to an S page", withoutFrame(movesWrite(r, la, 8)),
+             {LOCK, r32(0x10518, 0x7fff7c0b), r32(0x1051c, 0x12000), r32(0x12228, 0xfd01), r32(0x1222c, 0x444000),
+              UNLOCK});
+        CHECK(r.faulted(), "S page, write: bus error");
     }
     // Limits of a long table descriptor on the next index, upper and lower; without FCL the root's limit on TIA
     struct Limit {
@@ -637,6 +676,34 @@ void readModifyWrite() {
               r32(0x222234, 0), r32(0x10408, 0x1100a), r32(0x11008, 0x555001), w32(0x11008, 0x555019),
               r32(0x555234, 0), w32(0x222234, 1), w32(0x555234, 2), UNLOCK});
     }
+    // Cpu::busError() in the search for the second operand of CAS2: B, a bus error at its logical address, one pair
+    // of lock calls; the entry keeps B until a flush
+    {
+        ShortTables t;
+        t.r.bus.put(ShortTables::B + 2 * 4, 4, 0x00555001);
+        t.r.bus.berrAt = 0x11008;
+        t.r.reg(false, 2, 0);
+        t.r.reg(false, 4, 0);
+        t.r.reg(false, 3, 1);
+        t.r.reg(false, 5, 2);
+        t.r.reg(true, 0, ShortTables::LA);
+        t.r.reg(true, 1, ShortTables::LA + 0x1000);
+        same("CAS2, bus error in the second search", withoutFrame(t.r.run({0x0efc, 0x80c2, 0x9144})),
+             {LOCK, r32(0x10408, 0x11002), w32(0x10408, 0x1100a), r32(0x11004, 0x222001), w32(0x11004, 0x222019),
+              r32(0x222234, 0), r32(0x10408, 0x1100a), call("berr", 0x11008, 0, 5), UNLOCK});
+        CHECK(t.r.faulted() && t.r.faultAddress() == ShortTables::LA + 0x1000, "CAS2: bus error at operand 2");
+        t.r.reg(true, 0, ShortTables::LA);
+        t.r.reg(true, 1, ShortTables::LA + 0x1000);
+        same("CAS2, operand 2 with B", withoutFrame(t.r.run({0x0efc, 0x80c2, 0x9144})),
+             {LOCK, r32(0x222234, 0), UNLOCK});
+        CHECK(t.r.mmu(tcOf(false, false, 12, 0, 10, 10), root(false, NO_LIMIT, 2, ShortTables::ROOT)), "flush");
+        t.r.reg(true, 0, ShortTables::LA);
+        t.r.reg(true, 1, ShortTables::LA + 0x1000);
+        same("CAS2 after a flush", t.r.run({0x0efc, 0x80c2, 0x9144}),
+             {LOCK, r32(0x10408, 0x1100a), r32(0x11004, 0x222019), r32(0x222234, 0), r32(0x10408, 0x1100a),
+              r32(0x11008, 0x555001), w32(0x11008, 0x555019), r32(0x555234, 0), w32(0x222234, 1), w32(0x555234, 2),
+              UNLOCK});
+    }
     // A read-modify-write on a WP page: a bus error at the read, and the lock is released
     {
         ShortTables t(0x00222005);
@@ -661,18 +728,17 @@ void atc() {
     for (uint32_t i = 0; i < 22; i++) CHECK(!searched(i), "page %u: hit", i);
     // All entries valid and used: the pointer clears every history bit and comes back to entry 0, page 0
     CHECK(searched(22), "page 22: search");
-    for (uint32_t i = 1; i < 22; i++) CHECK(!searched(i), "page %u: still there", i);
-    CHECK(searched(0), "page 0: replaced");
-    // Page 0 went to entry 1 (the next with a clear bit), so page 1 is gone and page 2 is not
-    CHECK(!searched(2), "page 2: still there");
-    CHECK(searched(1), "page 1: replaced");
+    // Page 1 used again: the next search skips entry 1 (clearing its bit) and replaces entry 2, page 2. Round-robin
+    // would replace page 1
+    CHECK(!searched(1), "page 1: hit");
+    CHECK(searched(0), "page 0: replaced by page 22");
+    CHECK(!searched(1), "page 1: kept");
+    CHECK(searched(2), "page 2: replaced by page 0");
     // setMmuRegisters() flushes it (UM30 9-61)
     CHECK(t.r.mmu(tcOf(false, false, 12, 0, 10, 10), root(false, NO_LIMIT, 2, ShortTables::ROOT)), "flush");
     CHECK(searched(2), "after a flush: search");
-    // A change of model flushes it too
-    CHECK(t.r.cpu.setModel(m68k::Model::M68000) && t.r.cpu.setModel(m68k::Model::M68030), "setModel");
-    CHECK(t.r.mmu(tcOf(false, false, 12, 0, 10, 10), root(false, NO_LIMIT, 2, ShortTables::ROOT)), "again");
-    CHECK(searched(2), "after a change of model: search");
+    // (A change of model flushes it too, but cannot be seen here: it clears the registers, and only
+    // setMmuRegisters(), which flushes, can enable translation again until PMOVE comes with M12.4)
     // Entries per function code: the same page in another space is another entry
     t.r.spaces(1, 1);
     CHECK(searched(2), "FC 1: search");
