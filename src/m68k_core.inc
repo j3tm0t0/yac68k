@@ -331,6 +331,7 @@ template <int MODEL> void Core<MODEL>::reset() {
         setMaster(false);
         cacr_ = 0;
         invalidateCache(); // UM 4-3: all valid bits cleared; and the holding register
+        copState_ = COP_NONE; // a coprocessor instruction that waited is given up
     }
     setSupervisor(true);
     imask_ = 7;
@@ -382,7 +383,8 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         if (ipl_ == 7) nmiPending_ = true;
         lastIpl_ = ipl_;
     }
-    if (ipl_ > imask_ || nmiPending_) {
+    // 68020: a coprocessor instruction that waits with IA = 0 takes no interrupt before it goes on
+    if ((ipl_ > imask_ || nmiPending_) && !(MODEL >= 2 && copState_ && !copInterrupts_)) {
         if (ipl_ == 7) nmiPending_ = false;
         if (ipl_ > imask_ || ipl_ == 7) {
             stopped_ = false;
@@ -394,6 +396,10 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
     updateAttention();
     if (stopped_) {
         idle(4);
+        return ATTEND_DONE;
+    }
+    if (MODEL >= 2 && copState_) { // the next step of a coprocessor instruction (src/m68020_cop.inc)
+        copResume();
         return ATTEND_DONE;
     }
     return ATTEND_EXECUTE;
@@ -693,5 +699,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68020_cache.inc"
 #include "m68020_ea.inc"
 #include "m68020_exc.inc"
+#include "m68020_cop.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"
