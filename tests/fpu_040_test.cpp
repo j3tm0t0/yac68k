@@ -738,7 +738,8 @@ void testStoreTraps() {
         CHECK_EQ(fpu.instructionAddress(), kAddress);
         CHECK_EQ(fpu.storesData(), t.stores);
         CHECK_EQ(equal(get(fpu, 7), t.x), 1);
-        for (int i = 0; i < 3 && t.stores; i++) CHECK_EQ(data[i], t.data[i]);
+        if (t.format == 2 && t.x.signExp << 1 == 0xfffe && !t.x.mant) data[1] &= 0x7fffffff; // as sameResult()
+        for (int i = 0; t.stores && i * 4 < fpu.decode(word).length; i++) CHECK_EQ(data[i], t.data[i]);
         if (t.vector) checkFields(t.name, fpu.trapState(), Fields{word, 0, t.stag, 0, 1, 0, 1, t.x, t.fptemp, kX0,
                                                                      0, 0});
         if (failures != before) printf("  in \"%s\"\n", t.name);
@@ -897,6 +898,8 @@ void testPending() {
     const uint32_t none[3] = {0, 0, 0};
     compareStep(fpu, s, 1 << 10 | 0x0e, none, kAddress);
     CHECK_EQ(run(fpu, 0x0029, nullptr, 9), 11);
+    CHECK_EQ(run(fpu, 0xd001, nullptr, 9), 0); // nor for FMOVEM of FP registers, which the CPU executes
+    CHECK_EQ(run(fpu, 0xf001, nullptr, 9), 0);
     CHECK_EQ(fpu.frameKind(), kFrameUnimplemented);
     CHECK_EQ(difference(fpu, s) == nullptr, 1);
     fpu.reset();
