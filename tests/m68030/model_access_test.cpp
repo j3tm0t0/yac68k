@@ -405,11 +405,12 @@ void runOne(uint64_t seed, Counts& n) {
         // CAS2 only, and their lock one busLock(true) before the first data call and one busLock(false) after the last
         // (m68k.h busLock()); none for the others
         {
-            int lockCalls = 0;
+            int lockCalls = 0, lockOns = 0;
             size_t firstData = rb.calls.size(), lastData = 0;
             for (size_t q = 0; q < rb.calls.size(); q++) {
                 const Call& c = rb.calls[q].call;
                 if (c.size == 0) lockCalls++;
+                if (c.size == 0 && c.write) lockOns++;
                 if (c.size > 0) {
                     ownLock = ownLock && c.locked == rmwInstruction && c.fc == (user ? 1 : fc);
                     if (firstData == rb.calls.size()) firstData = q;
@@ -419,7 +420,7 @@ void runOne(uint64_t seed, Counts& n) {
             if (!rmwInstruction) {
                 ownLock = ownLock && lockCalls == 0;
             } else {
-                ownLock = ownLock && lockCalls == 2 && firstData < rb.calls.size();
+                ownLock = ownLock && lockCalls == 2 && lockOns == 1 && firstData < rb.calls.size();
                 for (size_t q = 0; ownLock && q < rb.calls.size(); q++) {
                     const Call& c = rb.calls[q].call;
                     if (c.size == 0) ownLock = c.write ? q < firstData : q > lastData;
