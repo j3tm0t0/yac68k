@@ -1,8 +1,8 @@
 # FPU
 
-The library has the MC68881 as a peripheral of a 68000 or 68010 (`yac68k/mc68881.h`). A CPU with the coprocessor
-instructions does not exist yet: on the 68000, line F opcodes take the line F exception. This file describes the FPU and
-the decisions behind it.
+The library has the MC68881 as a peripheral of a 68000 or 68010 (`yac68k/mc68881.h`), and
+[the FPU of the MC68040](#the-fpu-of-the-mc68040) for `Model::M68040` (`yac68k/m68040_fpu.h`). This file describes both
+and the decisions behind them.
 
 The model is the MC68881/MC68882. The sources are the MC68881/MC68882 User's Manual, first edition, 1987 (UM), and the
 M68000 Family Programmer's Reference Manual (PRM).
@@ -54,8 +54,8 @@ the FPU gets into the program. CI checks this with the map file (`make -C tests/
 
 ## The FPU of the MC68040
 
-`yac68k/detail/fpu_040.h` (internal, no CPU uses it yet) has the FPU on the chip of the MC68040, with the same registers
-and the same arithmetic. It executes only FMOVE, FABS, FNEG, FADD, FSUB, FMUL, FDIV, FSQRT, FSGLMUL, FSGLDIV, FCMP and
+`yac68k/detail/fpu_040.h` (internal) has the FPU on the chip of the MC68040, with the same registers and the same
+arithmetic. It executes only FMOVE, FABS, FNEG, FADD, FSUB, FMUL, FDIV, FSQRT, FSGLMUL, FSGLDIV, FCMP and
 FTST, and the forms that round to single or double precision (FSADD, FDADD and so on). For the other instructions of
 the MC68881, for denormalized and packed operands, and for every overflow and underflow it causes an exception. It
 keeps the operands or the exact result for the software that finishes the instruction (M68040 User's Manual, section 9).
@@ -64,6 +64,9 @@ keeps the operands or the exact result for the software that finishes the instru
 When FMOVE to a byte, word or long word traps with SNAN or OPERR, the destination stays unchanged. The M68040 User's
 Manual does not say what the chip writes there. Table C-2 of the M68060 User's Manual says that the MC68040 writes an
 undefined result. The handler of the exception has to store the result in either case.
+
+A program gives a `Cpu` this FPU as an `M68040Fpu` ([README](../README.md#cpu-model)). The core calls it through
+pointers that its constructor sets, so a 68040 build of the core does not need the library `yac68k::fpu_040` to link.
 
 A program that uses only this FPU does not link the transcendental functions, packed decimal or the constants of FMOVECR.
 
