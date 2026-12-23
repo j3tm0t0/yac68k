@@ -655,6 +655,40 @@ void testAddresses() {
     }
 }
 
+// Bytes and TAS, and the fast pages: those cover the first 16 MB, and what is above goes to the Bus (header)
+void testAccessSizes() {
+    const uint16_t codes[] = {0x1290, 0x3290, 0x4ad0}; // MOVE.B (A0),(A1); MOVE.W (A0),(A1); TAS (A0)
+    static uint8_t fast[0x10000];
+    for (Model model : MODELS) {
+        const bool full = model == Model::M68020;
+        for (int k = 0; k < 6; k++) {
+            const bool pages = k >= 3, tas = k % 3 == 2;
+            for (uint32_t high = 0; high < 2; high++) {
+                Machine m(model);
+                const uint32_t from = (high ? 0x81000000 : 0) + 0x00459000, to = tas ? from : from + 0x100;
+                const uint32_t mask = full ? 0xffffffff : 0xffffff;
+                m.bus.put16(CODE, codes[k % 3]);
+                m.bus.put16(0x9000, 0x1234);
+                memset(fast, 0x56, sizeof fast);
+                if (pages) m.cpu.setFastPage(true, 0x45, fast, fast);
+                m.set(S, USP, ISP, MSP);
+                Registers r = m.registers();
+                r.a[0] = from;
+                r.a[1] = to;
+                m.cpu.setRegisters(r);
+                m.bus.count = 0;
+                m.cpu.step();
+                const bool direct = pages && !tas && !(full && high); // TAS never uses the pages
+                CHECK_EQ(m.bus.accessed(from & mask, false, 5), !direct);
+                CHECK_EQ(m.bus.accessed(to & mask, true, 5), !direct);
+                CHECK_EQ(m.bus.mem[to & 0xffff], direct ? 0 : tas ? 0x92 : 0x12);
+                CHECK_EQ(fast[0x9100], 0x56);
+                CHECK_EQ(m.registers().pc, CODE + 2);
+            }
+        }
+    }
+}
+
 // ---- State ----
 
 bool same(const CpuState& a, const CpuState& b) {
@@ -731,6 +765,15 @@ void testState() {
             CHECK_EQ(o.cpu.setModel(old), true);
             CpuState good;
             o.cpu.saveState(good);
+            // Version 4 did not have the fields: they count as 0, whatever they are
+            bad = good;
+            bad.version = 4;
+            bad.t0flag = bad.mflag = true;
+            bad.otherSsp = bad.cacr = bad.caar = 0xffffffff;
+            CHECK_EQ(o.cpu.loadState(bad), true);
+            CpuState again;
+            o.cpu.saveState(again);
+            CHECK_EQ(same(again, good), true);
             CHECK_EQ(good.t0flag || good.mflag || good.otherSsp || good.cacr || good.caar, false);
             for (int i = 0; i < 5; i++) {
                 bad = good;
@@ -794,6 +837,7 @@ const Group kGroups[] = {{"testStatusRegister", testStatusRegister},
                          {"testMovec", testMovec},
                          {"testReset", testReset},
                          {"testAddresses", testAddresses},
+                         {"testAccessSizes", testAccessSizes},
                          {"testState", testState},
                          {"testSetModel", testSetModel}};
 
