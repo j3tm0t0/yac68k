@@ -13,7 +13,9 @@
 
 namespace m68k {
 
-// The MC68882 has other state frames, and a write to the control register does not clear its exceptions (UM 5.2.2).
+// The MC68882 has other state frames, and a write to the control register does not clear its exceptions (UM 5.2.2). It
+// insists on the address of the instruction when it asks for it, and does not ask to read the response register again
+// after S, D and X operands (UM 7.2.10, 7.5.1).
 enum class FpuModel : uint8_t { MC68881, MC68882 };
 
 // The state for saveState() and loadState(). The layout in a file is up to the user.
@@ -27,6 +29,7 @@ struct Mc68881State {
     uint8_t longs;      // long words of the operand that are transferred
     uint8_t registers;  // FP registers of FMOVEM that are transferred
     uint8_t vector;     // exception to report after the operand was read, or 0
+    uint8_t address;    // MC68882: 1 if the address of the instruction was requested and not written yet
     uint16_t word;      // command word or condition
     uint16_t primitive; // of an exception
     uint16_t restore;   // what the restore register returns
@@ -34,7 +37,7 @@ struct Mc68881State {
     uint32_t data[3];   // the operand
     uint32_t fpsr;      // before FMOVE to memory
     uint8_t frameLongs; // size of the state frame that is transferred
-    uint32_t frame[10]; // its contents, without the long words that have no meaning
+    uint32_t frame[11]; // its contents, without the long words that have no meaning
 };
 
 class Mc68881 {
@@ -81,14 +84,17 @@ private:
     FpuModel model_;
     fpu::Fpu fpu_;
     Phase phase_;
-    uint8_t longs_, registers_, vector_;
+    uint8_t longs_, registers_, vector_, address_;
     uint16_t word_, primitive_, restore_;
     uint32_t dn_, data_[3], fpsr_;
     uint8_t frameLongs_;
-    uint32_t frame_[10];
+    uint32_t frame_[11];
 
     fpu::Command command() const;
     uint16_t response();
+    uint16_t nextResponse();
+    bool writeAddress(bool lower);
+    bool readsAgain(const fpu::Command& c) const;
     uint16_t firstResponse();
     uint16_t evaluate();
     uint16_t request();
