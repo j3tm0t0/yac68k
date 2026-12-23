@@ -76,21 +76,21 @@ $(BUILD)/libyac68k.a: $(addprefix $(BUILD)/,$(addsuffix .o,$(notdir $(CORE_SRCS)
 	rm -f $@
 	$(AR) rcs $@ $^
 
-$(BUILD)/main_without_fpu.o: main.cpp $(HDRS) | $(BUILD)
+$(BUILD)/main_cpu_only.o: main.cpp $(HDRS) | $(BUILD)
 	$(CXX) $(CXXFLAGS) -DWITHOUT_FPU -c -o $@ $<
 
 TEST_OBJS := $(addprefix $(BUILD)/,startup.cpp.o runtime.cpp.o setjmp.S.o)
-$(BUILD)/without_fpu.elf: $(BUILD)/main_without_fpu.o $(TEST_OBJS) $(BUILD)/libyac68k.a link.ld
+$(BUILD)/cpu_only.elf: $(BUILD)/main_cpu_only.o $(TEST_OBJS) $(BUILD)/libyac68k.a link.ld
 	$(LD) $(LDFLAGS) -Wl,-Map=$(@:.elf=.map) -o $@ $(filter-out link.ld,$^) $(LDLIBS)
 $(BUILD)/with_fpu.elf: $(BUILD)/main.cpp.o $(TEST_OBJS) $(BUILD)/libyac68k.a link.ld
 	$(LD) $(LDFLAGS) -Wl,-Map=$(@:.elf=.map) -o $@ $(filter-out link.ld,$^) $(LDLIBS)
 
-FPU_IN_MAP := fpu_[a-z]*\.cpp\.o|N4m68k3fpu
-check-without-fpu: $(BUILD)/without_fpu.elf $(BUILD)/with_fpu.elf
+# grep must end with status 1 (nothing found), not with an error
+check-without-fpu: $(BUILD)/cpu_only.elf $(BUILD)/with_fpu.elf
 	$(CROSS)size $^
-	grep -qE '$(FPU_IN_MAP)' $(BUILD)/with_fpu.map
-	! grep -E '$(FPU_IN_MAP)' $(BUILD)/without_fpu.map
-	! $(CROSS)nm $(BUILD)/without_fpu.elf | grep -i fpu
+	grep -qi fpu $(BUILD)/with_fpu.map
+	$(CROSS)nm $(BUILD)/cpu_only.elf > $(BUILD)/cpu_only.nm
+	grep -i fpu $(BUILD)/cpu_only.map $(BUILD)/cpu_only.nm; test $$? -eq 1
 	@echo "no FPU code or data in the program without the FPU"
 
 clean:
