@@ -98,7 +98,8 @@ struct CpuState {
     bool nmiPending;
     bool halted, stopped;
     bool inGroup0; // always false outside step() / run() / reset(); loadState() ignores it
-    // PC that a bus or address error would stack, as set by the last instruction (kept until the next one starts);
+    // PC that a bus or address error would stack, as set by the last instruction or exception processing (kept
+    // until the next instruction starts);
     // 0xffffffff = none set, the default rule applies
     uint32_t faultPc;
     bool faultNotInstr;

@@ -764,6 +764,7 @@ void testUserFunctionCodes() {
 
 // ABCD / SBCD -(Ay),-(Ax): a bus error on either read or on the write stacks the start + 4, as ADDX / SUBX -(An)
 // (the same rule; byte accesses have no address errors, so SingleStepTests has no case for it)
+// (the write rows pass with the default rule too, as the write comes after the prefetch; the read rows are the change)
 void testBcdPredecBusError() {
     struct {
         const char* name;
@@ -813,6 +814,10 @@ void testBusErrorStackedPcExamples() {
         {"ADD.W D0,16(A0) write", {0xd168, 0x0010}, 0x2010, true, 2}, // the value of its (d16, An) operand
         {"ADD.W D0,(A0) write", {0xd150}, 0x2000, true, 4},            // opcode and prefetch
         {"PEA 16(A0) push", {0x4868, 0x0010}, 0x7ffc, true, 6},        // extension word and prefetch
+        // the last prefetch (the first word after the instruction is fetched while reading the extension word)
+        {"ADD.W 16(A0),D0 prefetch", {0xd068, 0x0010}, 0x1006, false, 2}, // the value of the (d16, An) operand
+        {"ADD.W -(A0),D0 prefetch", {0xd060}, 0x1004, false, 4},          // the value of the -(An) operand
+        {"PEA 16(A0) prefetch", {0x4868, 0x0010}, 0x1006, false, 2},      // the value of the (d16, An) operand
     };
     for (const auto& c : cases) {
         const int before = failures;
