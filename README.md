@@ -85,9 +85,9 @@ add_subdirectory(external/yac68k)
 target_link_libraries(your_emulator PRIVATE yac68k::yac68k)
 ```
 
-With FetchContent, as in the [quick start](#quick-start). By default, tests and examples are not built when yac68k is a
-subdirectory or fetched with FetchContent (`YAC68K_BUILD_TESTS` / `YAC68K_BUILD_EXAMPLES` default to `ON` only in a
-top-level build).
+With FetchContent, as in the [quick start](#quick-start). By default, tests and examples are not built when yac68k is
+a subdirectory or fetched with FetchContent (`YAC68K_BUILD_TESTS` / `YAC68K_BUILD_EXAMPLES` default to `ON` only in
+a top-level build).
 
 Installed with `cmake --install` (CMake 3.15 or later; static library, headers and a CMake package config), then found
 with `find_package`:
@@ -104,8 +104,8 @@ target_link_libraries(your_emulator PRIVATE yac68k::yac68k)
 ```
 
 While the version is 0.x, `find_package` accepts only the same minor version (0.1.x for 0.1), because a new minor
-version may change the API. The install rules are added by default only in a top-level build (`YAC68K_INSTALL`
-defaults to `ON` only there). A `YAC68K_SETJMP_HEADER` given at build time is part of the installed target, so that header must
+version may change the API. The install rules are added by default only in a top-level build (`YAC68K_INSTALL` defaults
+to `ON` only there). A `YAC68K_SETJMP_HEADER` given at build time is part of the installed target, so that header must
 also be on the include path of the projects that use it.
 
 Or compile `src/*.cpp` as part of your own target, with your own flags and `include/` on the include path.
@@ -168,11 +168,11 @@ class Board : public m68k::Bus {
 ### Running: reset(), step() and run()
 
 - `Cpu cpu(&bus)` does not reset the CPU and makes no bus access. It starts with SR = $2700 and all registers 0.
-- `reset()` does the reset exception: it reads the initial SSP from address 0 and the PC from address 4, then
-  fetches the first two words of the program. It takes 40 cycles (without wait states) and adds them to the cycle counter (it does not set
-  the counter to 0). It sets S, clears T and sets the interrupt mask to 7. D0-D7, A0-A6, USP and the condition codes
-  keep their values. It does not call `resetDevices()`. A bus error or an odd initial PC during the reset halts the
-  CPU.
+- `reset()` does the reset exception: it reads the initial SSP from address 0 and the PC from address 4, then fetches
+  the first two words of the program. It takes 40 cycles (without wait states) and adds them to the cycle counter (it
+  does not set the counter to 0). It sets S, clears T and sets the interrupt mask to 7. D0-D7, A0-A6, USP and the
+  condition codes keep their values. It does not call `resetDevices()`. A bus error or an odd initial PC during the
+  reset halts the CPU.
 - `step()` executes one instruction, or takes one exception, and returns the cycles used. With T set it also takes
   the trace exception that follows the instruction (there is none after an illegal instruction, line A / line F, a
   privilege violation, or a bus or address error). The return value is an `int`, so it is correct while one step
@@ -184,15 +184,14 @@ class Board : public m68k::Bus {
   works across a wrap of the counter, as long as one instruction with its exception processing and all wait states
   takes less than 2^62 cycles.
 - `halted()` is true after a double fault (a bus or address error during the processing of another one, or during
-  the reset). A halted CPU executes nothing; each `step()` takes 4 cycles. `reset()` and `setRegisters()` end
-  the halted state; `loadState()` sets it as saved.
+  the reset). A halted CPU executes nothing; each `step()` takes 4 cycles. `reset()` and `setRegisters()` end the
+  halted state; `loadState()` sets it as saved.
 - `stopped()` is true while the CPU waits in STOP. STOP fetches nothing. While no interrupt wakes the CPU, each
-  `step()` takes 4 cycles. `waitingInStop()` is true while
-  stopped and the current interrupt level would not wake the CPU, so the host can skip ahead to the next device
-  event (see [examples/board.cpp](examples/board.cpp)).
+  `step()` takes 4 cycles. `waitingInStop()` is true while stopped and the current interrupt level would not wake the
+  CPU, so the host can skip ahead to the next device event (see [examples/board.cpp](examples/board.cpp)).
 - The RESET instruction calls `resetDevices()` at its start and takes 132 cycles.
 - Cycle counts in this README are without wait states. Instruction counts in the [tables](#differences-from-the-manual)
-  are without the effective address time, as in the manual.
+  are without the effective address time, as in the manual, unless a row says otherwise.
 
 ### Interrupts
 
@@ -306,7 +305,7 @@ Where the manual gives a different value:
 | ADDQ.W #,An | 4 cycles (Table 8-5) | 8, like SUBQ.W #,An and the long forms (8 in the manual too) | SST |
 | ANDI.L #,Dn | 14 cycles (Table 8-5) | 16 | SST |
 | TAS to memory | 14+ cycles (Table 8-6) | 10 + effective address time | SST |
-| BTST Dn,#data (immediate destination) | 8 cycles (Tables 8-1, 8-8) | 10 | SST |
+| BTST Dn,#data (immediate destination) | 8 cycles, with the immediate (Tables 8-1, 8-8) | 10, with the immediate | SST |
 | CHK, trap taken | 40 cycles (Table 8-14) | 38 if Dn > bound (checked first); otherwise, for Dn < 0, 40, or 38 when the 16-bit Dn - bound overflows to a positive value | SST |
 | LINK A7 | SP - 4 -> SP; An -> (SP), so it pushes the new A7 | pushes A7 as it was before the decrement | SST |
 | UNLK A7 | An -> SP; (SP) -> An; SP + 4 -> SP, so A7 = value read + 4 | A7 = the value read | SST |

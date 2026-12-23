@@ -15,23 +15,44 @@ cd build && ctest
   their addressing modes written from the M68000 Family Programmer's Reference Manual, independently of the decoder.
   45,815 are instructions. The 19,721 others (with `ILLEGAL`, 4AFC) are executed, and must take the illegal
   instruction, line A or line F exception.
-- `instruction_test`: executes the instruction opcodes (all but the BRA / BSR opcodes with an odd 8-bit
-  displacement), each with 8 sets of random registers, memory, flags and extension words, in user and supervisor
-  mode. Registers, SR, PC, prefetch, memory writes and cycles are compared with a model written from the programmer's
-  reference manual and the timing tables of the MC68000 User's Manual; where the core follows SingleStepTests instead
-  (a few cycle counts, LINK A7 and UNLK A7, marked `[SST]` in the source), the model does too. Not checked: undefined
-  flags, address errors, the order, timing and function codes of bus accesses, execution with T set, BCD instructions on
-  values that are not BCD; the cycles of DIVU / DIVS are only checked against a range.
+- `instruction_test`: executes the instruction opcodes (all but the BRA / BSR opcodes with an odd 8-bit displacement),
+  each with 8 sets (256 for an instruction with a single opcode) of random registers, memory, flags and extension
+  words, in user and supervisor mode. Registers, SR, PC, prefetch, memory writes and cycles are compared with a model
+  written from the programmer's reference manual and the timing tables of the MC68000 User's Manual; where the core
+  follows SingleStepTests instead (a few cycle counts, LINK A7 and UNLK A7, marked `[SST]` in the source), the model
+  does too. Not checked: undefined flags, address errors, the order, timing and function codes of bus accesses,
+  execution with T set, BCD instructions on values that are not BCD; the cycles of DIVU / DIVS are only checked
+  against a range.
 - `address_error_test`: 51 instructions with an odd operand address or branch target, in user and supervisor mode (RTE
   only in supervisor mode), with T clear and set. Registers, frame, memory and cycles are compared with the rules under
-  [Address errors](accuracy.md#address-errors). Also an odd exception vector, and an odd PC set by the caller (without
-  the stacked PC, which nothing defines).
+  [Address errors](accuracy.md#address-errors). The same for all 256 BRA / BSR opcodes with an odd 8-bit displacement.
+  Also an odd exception vector, and an odd PC set by the caller (without the stacked PC, which nothing defines).
+- `trace_test`: the trace exception after executed instructions and after those that force an exception, none after
+  illegal, privilege-violating or aborted ones, its order relative to interrupts, STOP, changes of T, single-stepping
+  with RTE.
+- `bus_order_test`: order and timing of the bus accesses for the 43 combinations of instruction, size and addressing
+  modes (of 1,457) that SingleStepTests do not run to the end.
 - `cpu_api_test`: fast pages, `waitingInStop()`, the halted state, spurious and autovectored interrupts,
   bus error frames, `run()` across a bus error, `loadState()` checks.
 - `hello`, `board`, `fastpages_savestate`: the examples.
 - `yac68k_bench` (not a ctest test): run speed and the cost of a bus error ([Compilers](platforms.md#compilers)).
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
   the test data is given with `YAC68K_SST_DIR`.
+
+What the expected values rest on, where SingleStepTests/m68000 has no data:
+
+| Area | Basis |
+| --- | --- |
+| Trace: when, stacked SR and PC, order with other exceptions, 34 cycles | User's Manual 6.2.3, 6.3.8, Table 8-14 |
+| Trace and STOP | Programmer's Reference Manual (STOP); that the stacked SR is the operand and the stacked PC the next instruction follows from the general rule |
+| Order of the bus accesses of the trace exception | analogy with TRAP and the other exceptions in the data |
+| Interrupts: frame, mask, 44 cycles | User's Manual 6.3.2, Table 8-14 |
+| Order of the bus accesses of an interrupt | Figure 5-11 for the acknowledge cycle, the rest by analogy; idle cycles approximate |
+| 4 more cycles for an autovectored interrupt | approximation |
+| Bus errors: frame, status bits, access address, IR (the first word of the instruction) | User's Manual 6.3.9 |
+| Bus errors: exact stacked PC (the manual generally gives a range), IR for MOVE to -(An), cycles | analogy with the address errors in the data |
+| Address errors: odd exception vector, odd stack pointer | inferred ([Address errors](accuracy.md#address-errors)) |
+| Bus accesses of the 43 combinations in `bus_order_test` | inferred from the same operands in other combinations; totals from section 8 |
 
 ## Coverage
 
@@ -54,9 +75,9 @@ remove. The result depends on the LLVM version: the list is for LLVM 18 (`clang-
 - Lines and branches of a template are counted once, as covered if any instantiation covers them. The opcode count
   shows whether each size and addressing mode was used. Templates that nothing instantiates do not appear at all.
 - An opcode counts as executed when the instruction ran to its end, not when it ended in a bus error, an address error
-  or a privilege violation. The 256 BRA and BSR opcodes with an odd 8-bit displacement always end in an address error
-  and are left out, which leaves 45,559. `opcode_test` does not execute valid opcodes, so that it does not hide
-  missing tests.
+  or a privilege violation. The 256 BRA and BSR opcodes with an odd 8-bit displacement always end in an address error;
+  they count when they start with an even stack pointer. `opcode_test` does not execute valid opcodes, so that it does
+  not hide missing tests.
 - Coverage counts what was executed, also by SingleStepTests that fail and are accepted by `tests/sst/baseline.txt`.
 
 ## SingleStepTests/m68000
