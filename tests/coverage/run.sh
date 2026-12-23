@@ -1,0 +1,90 @@
+#!/bin/sh
+# Measure the line and branch coverage of src/ and include/ and the executed opcodes, for the unit tests alone and for
+# the unit tests + SingleStepTests/m68000, and compare the result with tests/coverage/baseline.txt.
+#
+#   tests/coverage/run.sh SST_DIR [BUILD_DIR] [--write-baseline]     (BUILD_DIR default: build-coverage)
+#
+# SST_DIR is the checkout made by tests/sst/fetch.sh. The report is written to BUILD_DIR/report.
+# The numbers depend on the LLVM version, so the baseline holds for LLVM 18 (as in CI) only. Other tools can be given
+# with CXX, LLVM_COV and LLVM_PROFDATA, but then the comparison with the baseline is not meaningful.
+set -eu
+
+CXX=${CXX:-clang++-18}
+LLVM_COV=${LLVM_COV:-llvm-cov-18}
+LLVM_PROFDATA=${LLVM_PROFDATA:-llvm-profdata-18}
+
+write=
+sst=
+build=
+for arg in "$@"; do
+    case $arg in
+    --write-baseline) write=--write-baseline ;;
+    -*) echo "unknown option $arg" >&2; exit 2 ;;
+    *) if [ -z "$sst" ]; then sst=$arg; elif [ -z "$build" ]; then build=$arg; else echo "too many arguments" >&2; exit 2; fi ;;
+    esac
+done
+if [ -z "$sst" ]; then
+    echo "usage: $0 SST_DIR [BUILD_DIR] [--write-baseline]" >&2
+    exit 2
+fi
+root=$(cd "$(dirname "$0")/../.." && pwd)
+sst=$(cd "$sst" && pwd)
+mkdir -p "${build:=$root/build-coverage}"
+build=$(cd "$build" && pwd)
+report=$build/report
+rm -rf "$report" "$build/data"
+mkdir -p "$report"
+
+# The counters are inserted before optimization, so -O1 changes only the run time
+cmake -S "$root" -B "$build" -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS=-O1 \
+    -DYAC68K_COVERAGE=ON -DYAC68K_BUILD_EXAMPLES=OFF -DYAC68K_SST_DIR="$sst"
+cmake --build "$build" --parallel
+
+# $1: name of the set, rest: ctest arguments
+run() {
+    dir=$build/data/$1
+    mkdir -p "$dir"
+    shift
+    (cd "$build" && LLVM_PROFILE_FILE="$dir/%p.profraw" YAC68K_OPCODE_DIR="$dir" ctest --output-on-failure "$@")
+}
+run unit -E '^sst$'
+run sst -R '^sst$' --no-tests=error
+
+LLVM_PROFILE_FILE=/dev/null "$build/yac68k_opcode_test" --list > "$build/data/opcodes.txt"
+
+# The test programs, as arguments of llvm-cov
+objects=
+for program in "$build"/yac68k_*_test "$build"/yac68k_sst_runner; do
+    objects="$objects -object $program"
+done
+objects=${objects# -object }
+
+# $1: name of the set, rest: directories with its data
+cover() {
+    set_name=$1
+    shift
+    profraw=
+    for d in "$@"; do profraw="$profraw $d/*.profraw"; done
+    # shellcheck disable=SC2086 # word splitting intended; the paths of the build directory must not contain spaces
+    "$LLVM_PROFDATA" merge -o "$build/data/$set_name.profdata" $profraw
+    # llvm-cov warns about "mismatched data" and drops the counts of those functions. That is harmless for functions of
+    # the test programs and for hash 0 (an inline function of the header that one of the programs does not use), but
+    # it would falsify the result for a function of the core.
+    # shellcheck disable=SC2086
+    if "$LLVM_COV" report $objects -instr-profile="$build/data/$set_name.profdata" -dump 2>&1 |
+        grep 'hash-mismatch.*4m68k' | grep -v 'hash = 0x0$'; then
+        echo "coverage data does not match the programs" >&2
+        exit 1
+    fi
+    # shellcheck disable=SC2086
+    "$LLVM_COV" show $objects -instr-profile="$build/data/$set_name.profdata" -show-branches=count \
+        -show-instantiations=false "$root/src" "$root/include" > "$report/$set_name.txt"
+    # shellcheck disable=SC2086
+    "$LLVM_COV" show $objects -instr-profile="$build/data/$set_name.profdata" -show-branches=count \
+        -show-instantiations=false -format=html -output-dir="$report/$set_name-html" "$root/src" "$root/include"
+}
+cover unit "$build/data/unit"
+cover unit+sst "$build/data/unit" "$build/data/sst"
+
+python3 "$root/tests/coverage/report.py" $write --root "$root" --data "$build/data" --report "$report" \
+    --baseline "$root/tests/coverage/baseline.txt"

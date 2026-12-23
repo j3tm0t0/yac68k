@@ -28,6 +28,12 @@ if(YAC68K_SETJMP_HEADER)
 endif()
 # The core does not use exceptions or RTTI (it must build for bare-metal targets without them)
 target_compile_options(yac68k PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)
+# Source-based coverage with Clang and a record of the executed opcodes (tests/coverage/run.sh)
+option(YAC68K_COVERAGE "Instrument the core and the tests for coverage (Clang only)" OFF)
+if(YAC68K_COVERAGE)
+  target_compile_options(yac68k PUBLIC -fprofile-instr-generate -fcoverage-mapping)
+  target_link_options(yac68k PUBLIC -fprofile-instr-generate)
+endif()
 
 if(YAC68K_INSTALL)
   # cmake --install (CMake 3.15 or later) installs the library, the headers and a package config:
@@ -70,6 +76,9 @@ if(YAC68K_BUILD_TESTS)
   add_executable(yac68k_cpu_divbcd_test tests/cpu_divbcd_test.cpp)
   target_link_libraries(yac68k_cpu_divbcd_test PRIVATE yac68k::yac68k)
   add_test(NAME cpu_divbcd_test COMMAND yac68k_cpu_divbcd_test)
+  add_executable(yac68k_opcode_test tests/opcode_test.cpp)
+  target_link_libraries(yac68k_opcode_test PRIVATE yac68k::yac68k)
+  add_test(NAME opcode_test COMMAND yac68k_opcode_test)
 
   # SingleStepTests/m68000 (README, Tests). The runner (POSIX <dirent.h>) is built where that header exists; the test
   # is added only when the data directory (tests/sst/fetch.sh) is given, so that ctest does not report it as skipped.
@@ -90,5 +99,15 @@ if(YAC68K_BUILD_TESTS)
 
   if(YAC68K_BUILD_EXAMPLES)
     add_test(NAME hello COMMAND yac68k_hello)
+  endif()
+
+  if(YAC68K_COVERAGE)
+    # Every test that executes instructions. Not opcode_test: it looks at the opcode table that the recorder replaces
+    # and executes invalid opcodes only.
+    foreach(test yac68k_cpu_test yac68k_cpu_divbcd_test yac68k_sst_runner)
+      if(TARGET ${test})
+        target_sources(${test} PRIVATE tests/coverage/opcode_recorder.cpp)
+      endif()
+    endforeach()
   endif()
 endif()
