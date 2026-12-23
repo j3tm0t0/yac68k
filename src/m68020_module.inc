@@ -67,6 +67,7 @@ static inline bool moduleKindValid(uint32_t head) {
 }
 
 template <int MODEL> void Core<MODEL>::opCallm(uint16_t op) {
+    t020_.var = 0; // type $00 for the timing, until a type $01 call sets more
     const uint32_t count = readExt() & 0xff;
     const int mode = MODE, reg = REG;
     const uint32_t desc = ea<4>(mode, reg);
@@ -128,6 +129,7 @@ template <int MODEL> void Core<MODEL>::opCallm(uint16_t op) {
 }
 
 template <int MODEL> void Core<MODEL>::opRtm(uint16_t op) {
+    t020_.var = 0;
     const int rn = op & 15;
     const uint32_t sp = a_[7];
     const uint32_t head = read<4>(sp);

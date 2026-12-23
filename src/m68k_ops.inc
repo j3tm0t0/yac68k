@@ -1040,7 +1040,7 @@ template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
             return;
         }
         curOp_ = o;
-        t020_.bkpt = true; // the timing adds BKPT's row to the time of o
+        t020_.bkpt = t020_.special = true; // the timing adds BKPT's row to the time of o
         handlers_[index_[o]](this, o);
         return;
     }

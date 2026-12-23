@@ -211,7 +211,10 @@ template <int MODEL> void Core<MODEL>::exception(int vector, uint32_t pushPc, in
     tflag_ = false;
     if (MODEL >= 2) t0flag_ = false;
     idle(idleBefore);
-    if (MODEL >= 2 && t020_.exc < 0) t020_.exc = (int16_t)vector; // the unit's time (src/m68020_timing.inc)
+    if (MODEL >= 2 && t020_.exc < 0) { // the unit's time (src/m68020_timing.inc)
+        t020_.exc = (int16_t)vector;
+        t020_.special = true;
+    }
     if (MODEL >= 1) {
         // 68010: the 4-word format $0 frame, with the format / vector offset word at SP + 6. The manuals do not give
         // the order of the writes; the extra word is written first, then the 68000's order (inferred)

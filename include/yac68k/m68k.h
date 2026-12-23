@@ -471,17 +471,20 @@ public:
     struct Timing020 {
         uint16_t reads = 0, writes = 0;           // data cycles
         uint16_t fetchLongs = 0, fetchCycles = 0; // long words prefetched from the Bus, and their bus cycles
-        uint16_t n = 0;                           // from the handler: MOVEM's registers, CALLM's copied bytes
         int16_t exc = -1;                         // the vector of the first exception in the unit, or -1
         int16_t row = -1;                         // the row of an interrupt or trace unit, or -1
-        uint8_t var = 0; // from the handler: the case of the instruction (bit field of 5 bytes, CALLM / RTM type ...)
-        uint8_t lastWriteWaits = 0;              // of the last data cycle, if it was a write
-        uint8_t carry = 0;                       // the overlap that the last unit leaves to the next (clocks)
-        uint8_t ixCount = 0, ixKind[2] = {0, 0}; // the kinds of the indexed modes used, in their order
-        bool lastIsWrite = false;                // the last data cycle was a write
-        bool fetching = false;                   // a prefetch is on the Bus
-        bool counting = false;                   // a unit is running
-        bool bkpt = false;                       // BKPT runs the instruction that its acknowledge cycle gave
+        uint8_t ixCount = 0, ixKind[2] = {0, 0};  // the kinds of the indexed modes used, in their order
+        uint8_t carryNext = 0; // the overlap that the unit leaves: 1 + the wait states if its last data cycle is a write
+        uint8_t carry = 0;     // the overlap that the last unit left to this one (clocks)
+        bool special = false;  // exc, row or bkpt is set
+        bool bkpt = false;     // BKPT runs the instruction that its acknowledge cycle gave
+        bool fetching = false; // a prefetch is on the Bus
+        bool counting = false; // a unit is running
+        // Set by the handlers that have several rows, whenever they run (not cleared by a unit's start): the case of
+        // the instruction (CHK2, DIVS.L, MOVES to memory, a bit field of 5 bytes, CALLM / RTM type, RTE format), and
+        // MOVEM's registers or CALLM's copied bytes
+        uint8_t var = 0;
+        uint16_t n = 0;
     } t020_;
 };
 

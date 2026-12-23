@@ -40,11 +40,13 @@
 namespace m68k {
 namespace detail {
 
-struct T020 {
-    uint16_t bc, cc, wc; // clocks: best case, cache case, worst case
-    uint8_t r, p, w;     // reads and writes of the cache case, prefetches of the worst case
-};
-static const T020 NONE_T = {0xffff, 0xffff, 0xffff, 0, 0, 0};
+// A table cell in one word, so that a sum of cells is a sum of words: the clocks of the best case, the cache case and
+// the worst case (12 bits each), the prefetches of the worst case (8 bits) and the reads and writes of the cache case
+// (12 bits). No sum in the tables comes near these limits
+static constexpr uint64_t T020(unsigned bc, unsigned cc, unsigned wc, unsigned r, unsigned p, unsigned w) {
+    return (uint64_t)bc | (uint64_t)cc << 12 | (uint64_t)wc << 24 | (uint64_t)p << 36 | (uint64_t)(r + w) << 44;
+}
+static constexpr uint64_t NONE_T = 0xfff; // a best case that no instruction has, so that a check finds its use
 
 enum EaKind020 {
     EK_DN, EK_AN, EK_AI, EK_PI, EK_PD, EK_DI, EK_AW, EK_AL, EK_IMMW, EK_IMML, EK_IX8, EK_IX16, EK_B, EK_D16B, EK_D32B,
@@ -58,33 +60,17 @@ enum EaTable020 { EA_NONE, EA_FETCH, EA_FETCH_IMM, EA_CALC, EA_CALC_IMM, EA_JUMP
 
 // A sum of table cells
 struct Time020 {
-    int bc = 0, cc = 0, wc = 0, r = 0, p = 0, w = 0;
+    uint64_t t = 0;
     bool known = true;
-    void add(const T020& t, int times = 1) {
-        if (t.cc == 0xffff) {
-            known = false;
-            return;
-        }
-        bc += t.bc * times;
-        cc += t.cc * times;
-        wc += t.wc * times;
-        r += t.r * times;
-        p += t.p * times;
-        w += t.w * times;
-    }
-    void addRow(int row) { add(instr020[row]); }
+    void add(uint64_t cell, unsigned times = 1) { t += cell * times; }
+    void addRow(int row) { t += instr020[row]; }
 };
 
-// An immediate table, or for a kind it leaves out (UM 8-15, 8-18), the table without immediate and the immediate's
-// row with Dn
-static inline void addImm020(Time020& t, const T020* imm, const T020* plain, int kind) {
-    if (imm[kind].cc != 0xffff) {
-        t.add(imm[kind]);
-        return;
-    }
-    t.add(plain[kind]);
-    t.add(imm[EK_DN]);
-}
+// The effective address tables by footnote (EaTable020) and the size of the immediate (.W, .L)
+static const uint64_t noEa020[EK_COUNT] = {};
+static const uint64_t* const eaTables020[6][2] = {
+    {noEa020, noEa020},           {fetchEa020, fetchEa020}, {fetchImmW020, fetchImmL020},
+    {calcEa020, calcEa020},       {calcImmW020, calcImmL020}, {jumpEa020, jumpEa020}};
 
 // The kind of an indexed mode that indexed020() decoded (UM 8-13: B = base, I = index), once it is known valid
 template <int MODEL> void Core<MODEL>::noteIndexed020(uint16_t ext) {
@@ -119,35 +105,35 @@ template <int MODEL> void Core<MODEL>::busCycle020(int waits, bool write) {
         t.fetchCycles++;
         return;
     }
-    if (write)
+    if (write) {
         t.writes++;
-    else
+        t.carryNext = (uint8_t)(waits < 254 ? 1 + waits : 255);
+    } else {
         t.reads++;
-    t.lastIsWrite = write;
-    t.lastWriteWaits = (uint8_t)(waits < 255 ? waits : 255);
+        t.carryNext = 0;
+    }
 }
 
 template <int MODEL> void Core<MODEL>::beginTiming020() {
     Timing020& t = t020_;
     t.reads = t.writes = t.fetchLongs = t.fetchCycles = 0;
-    t.n = 0;
     t.exc = t.row = -1;
-    t.var = 0;
     t.ixCount = 0;
-    t.lastIsWrite = false;
-    t.fetching = false;
-    t.bkpt = false;
+    t.carryNext = 0;
+    t.special = t.bkpt = t.fetching = false;
     t.counting = true;
 }
 
 template <int MODEL> void Core<MODEL>::beginInterrupt020() {
     beginTiming020();
     t020_.row = mflag_ ? R_INTERRUPT_M_STACK : R_INTERRUPT_I_STACK; // the stack in use when the interrupt came
+    t020_.special = true;
 }
 
 template <int MODEL> void Core<MODEL>::beginTrace020() {
     beginTiming020();
     t020_.row = R_TRACE;
+    t020_.special = true;
 }
 
 // A group 0 exception: the unit becomes its exception processing. What the ended instruction did is not counted,
@@ -155,35 +141,41 @@ template <int MODEL> void Core<MODEL>::beginTrace020() {
 template <int MODEL> void Core<MODEL>::faultTiming020(int vector) {
     Timing020& t = t020_;
     t.reads = t.writes = t.fetchLongs = t.fetchCycles = 0;
-    t.lastIsWrite = false;
+    t.carryNext = 0;
     t.fetching = false;
     t.exc = (int16_t)vector;
     t.bkpt = false;
-    t.counting = true;
+    t.special = t.counting = true;
 }
 
 // The end of a unit: its time, less the wait states already in cycles_
 template <int MODEL> void Core<MODEL>::finishTiming020() {
     Timing020& t = t020_;
     Time020 s;
-    if (t.exc == 2 || t.exc == 3)
-        s.addRow(R_BUS_CYCLE_FAULT_SHORT);
-    else if (t.row >= 0)
-        s.addRow(t.row);
-    else if (t.exc >= 0)
-        exceptionTime020(s, t.exc, curOp_);
-    else
+    if (!t.special) {
         timeOf020(s, curOp_);
-    if (t.bkpt) s.addRow(R_BKPT);
+    } else {
+        if (t.exc == 2 || t.exc == 3)
+            s.addRow(R_BUS_CYCLE_FAULT_SHORT);
+        else if (t.row >= 0)
+            s.addRow(t.row);
+        else if (t.exc >= 0)
+            exceptionTime020(s, t.exc, curOp_);
+        else
+            timeOf020(s, curOp_);
+        if (t.bkpt) s.addRow(R_BKPT);
+    }
     int64_t total;
     if (s.known) {
-        total = s.cc;
+        const int bc = (int)(s.t & 0xfff), cc = (int)(s.t >> 12 & 0xfff), wc = (int)(s.t >> 24 & 0xfff);
+        const int p = (int)(s.t >> 36 & 0xff), rw = (int)(s.t >> 44 & 0xfff);
+        total = cc;
         // The prefetches that went to the Bus, each with its share of the worst case's extra time
-        if (s.p > 0 && s.wc > s.cc) total += (int64_t)(s.wc - s.cc) * t.fetchLongs / s.p;
+        if (t.fetchLongs && p > 0 && wc > cc) total += (int64_t)(wc - cc) * t.fetchLongs / p;
         const int data = t.reads + t.writes;
-        if (data > s.r + s.w) total += 3 * (int64_t)(data - s.r - s.w);
+        if (data > rw) total += 3 * (int64_t)(data - rw);
         total -= t.carry;
-        if (total < s.bc) total = s.bc;
+        if (total < bc) total = bc;
     } else {
         total = 3 * (int64_t)(t.reads + t.writes + t.fetchLongs); // no row: the bus cycles alone
     }
@@ -192,7 +184,7 @@ template <int MODEL> void Core<MODEL>::finishTiming020() {
     // a write has a best case above 0 in every row, so time always advances over two units
     if (total < 1 && t.carry == 0) total = 1;
     cycles_ += (uint64_t)total;
-    t.carry = t.lastIsWrite ? (uint8_t)(t.lastWriteWaits < 254 ? 1 + t.lastWriteWaits : 255) : 0;
+    t.carry = t.carryNext;
     t.counting = false;
 }
 
@@ -516,17 +508,9 @@ template <int MODEL> void Core<MODEL>::timeOf020(Time020& s, uint16_t op) {
         default: s.known = false; return;
         }
     }
-    s.add(instr020[row]);
+    s.t += instr020[row];
     const int mark = instrEa020[row];
-    if (mark == EA_NONE) return;
-    const int kind = eaKind020(op, 0, (code & T_IMM_EA) != 0);
-    switch (mark) {
-    case EA_FETCH: s.add(fetchEa020[kind]); break;
-    case EA_FETCH_IMM: addImm020(s, (code & T_IMM_L) ? fetchImmL020 : fetchImmW020, fetchEa020, kind); break;
-    case EA_CALC: s.add(calcEa020[kind]); break;
-    case EA_CALC_IMM: addImm020(s, calcImmW020, calcEa020, kind); break;
-    default: s.add(jumpEa020[kind]); break;
-    }
+    if (mark != EA_NONE) s.t += eaTables020[mark][(code & T_IMM_L) != 0][eaKind020(op, 0, (code & T_IMM_EA) != 0)];
 }
 
 } // namespace detail
