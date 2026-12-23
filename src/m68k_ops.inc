@@ -70,7 +70,8 @@ template <int MODEL> template <int S, bool SUB> void Core<MODEL>::opAddxSubx(uin
     setFaultPc(pc_ + 4);
     uint32_t s, d;
     if (S == 4) {
-        // long -(An) reads the low word, then the high word, decrementing by 2 bytes each time
+        // long -(An): the 68000 and 68010 read the low word, then the high word, decrementing by 2 bytes each time
+        // (the 68020 reads the long at once: readPredecLong())
         s = readPredecLong(ry);
         d = readPredecLong(rx);
     } else {
