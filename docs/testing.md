@@ -84,13 +84,20 @@ cd build && ctest
   least once), every access in every phase of the dialogs, exceptions, saved state in the middle of dialogs, the
   frames of FSAVE and FRESTORE, with another program between any two accesses and with damaged frames, the MC68882,
   and a checksum.
+- `fpu_040_test`: the FPU of the MC68040 without a CPU (`src/fpu_040.cpp`), written from the M68040 User's Manual by an
+  author who did not know the code. `tests/fpu_040_model.h` is a model of the whole unit with an exact arithmetic of its
+  own; where the manual is open, the choice is marked. All 65,536 command words, every operation with every pair of
+  operand types and every FMOVE to memory with exceptions off and on, tables of literal cases with all fields that FSAVE
+  stores (among them bits far below the 67 bits of the intermediate result), pending exceptions, conditions, and
+  1.5 million generated steps on one FPU.
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
   (LGPL), which nothing else uses. Many operands are next to the hard places: table entries and the midpoints between
   them, multiples of pi/4, 1 for the logarithms, the ends of the range, denormalized numbers. Every result must be equal
   to MPFR's. If a transcendental function ever differs because the exact value is too close to a rounding boundary (see
   [fpu.md](fpu.md#transcendental-functions)), that operand is recorded as a known case with its reason; the comparison
-  is not loosened. There is none so far. The x87 part needs a real x86-64 processor: an emulated x87 may round wrongly.
+  is not loosened. There is none so far. The forms of the MC68040 that round to single or double precision
+  whatever FPCR says are compared too. The x87 part needs a real x86-64 processor: an emulated x87 may round wrongly.
 - `fpu_accuracy_test`: measures the error of the transcendental functions before the final rounding, also against MPFR and
   with the same option.
 - `tests/fpu_decimal_proof.py` (not a ctest test; Python 3, runs in CI): proves that the conversions from and to packed
