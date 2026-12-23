@@ -38,13 +38,14 @@ Deliberate differences from the chip, where the results here are more accurate:
   [Transcendental functions](#transcendental-functions).
 - Packed decimal can differ in the last digit, see the next paragraph.
 
-Stack use on a Cortex-M3, measured by `tests/baremetal` with generated operands: 464 bytes for the arithmetic and 1052
-bytes for the transcendental functions (GCC 16, `-O2`), 600 and 1024 bytes with `-Os`. The test fails above 2048 bytes.
-
 Packed decimal is correctly rounded in both directions, in every rounding mode and over the whole range. The manual
 promises less: 0.97 units in the last digit to nearest and 1.47 in the other modes, and only in the range of double
 precision (UM 4-7). The last digit can therefore differ from that of a real chip. The conversions multiply by a power of
 five of 192 bits; `tests/fpu_decimal_proof.py` prints the table of powers and proves that this is enough.
+
+Stack use on a Cortex-M3, measured by `tests/baremetal` with generated operands: up to 600 bytes for the arithmetic and
+1070 bytes for the transcendental functions, depending on the compiler (GCC and Clang with `-O2`, GCC with `-Os`). This
+is a measurement, not a proven limit. The test fails above 2048 bytes.
 
 ## Transcendental functions
 

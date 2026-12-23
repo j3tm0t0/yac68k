@@ -262,6 +262,20 @@ private:
         }
     }
 
+    // x, or the number before or after it. x is 0 or normalized.
+    Extended neighbour(Extended x) {
+        const uint32_t which = below(3);
+        if (x.mant == 0) return x;
+        if (which == 0 && x.mant-- == (uint64_t)1 << 63) {
+            x.mant = ~(uint64_t)0;
+            x.signExp--;
+        } else if (which == 1 && ++x.mant == 0) {
+            x.mant = (uint64_t)1 << 63;
+            x.signExp++;
+        }
+        return x;
+    }
+
     // n / 64 as seen by the tables of fpu_functions.cpp, which have steps of 1/32: entries (even n) and the midpoints
     // between two of them. Only arithmetic from fpu_arith.cpp is used, because fpu_accuracy_test redirects the rounding
     // of the functions.
@@ -300,12 +314,12 @@ private:
         }
         default: break;
         }
-        f.mant = near(f.mant);
+        f = neighbour(f);
         if (negative && !(t.op >= kLogn && t.op <= kLog10)) f.signExp ^= 0x8000;
         t.src = f;
     }
 
-    // The last operands whose results are in the range of a format, and the first ones outside
+    // Operands next to the ends of the range of a format: overflow, and for FETOX, FTWOTOX and FTENTOX also underflow
     void rangeEnd(Case& t) {
         using namespace m68k::fpu;
         static const int16_t kExponents[] = {16384, 1024, 128, -16383, -1022, -126, -16446, -16447, -1074, -1075,
@@ -315,7 +329,7 @@ private:
         if (t.op == kSinh || t.op == kCosh) e++; // half of e^x
         t.src = fromInteger(e);
         if (t.op != kTwotox) t.src = mul(c, t.src, romConstant(c, t.op == kTentox ? 0x0b : 0x30));
-        t.src.mant = near(t.src.mant);
+        t.src = neighbour(t.src);
     }
 
     // Operands of the transcendental functions
@@ -512,6 +526,6 @@ inline uint64_t checksum(uint32_t cases) {
 
 // The value of checksum(kChecksumCases). fpu_oracle_test checks these cases, and then this value.
 const uint32_t kChecksumCases = 20000;
-const uint64_t kChecksum = 0x99deb37329fd2c60ULL;
+const uint64_t kChecksum = 0x3a7849fa13ba3e7cULL;
 
 } // namespace fpu_cases
