@@ -75,6 +75,9 @@ Motorola's software package. So with an enabled INEX exception, the result of an
 does not get into the FP register (M68060 User's Manual, C-19; 6-34 says that it does), and FMUL takes the UNFL
 exception for a normalized result with the exponent 0 (6-31).
 
+`saveFrame()` and `restoreFrame()` have the NULL, IDLE and EXCP frames of FSAVE and FRESTORE. FRESTORE of an EXCP frame
+makes the exception in the frame pending, whatever FPSR and FPCR contain.
+
 Choices where that manual is open. They hold until results from real hardware show otherwise.
 
 | Case | Manual | Here |
@@ -85,6 +88,8 @@ Choices where that manual is open. They hold until results from real hardware sh
 | FMOVE to memory or Dn with an arithmetic exception | an undefined result is stored (6-28 and 6-31 for OVFL and UNFL, Table C-2); the default result is not stored (C-18, C-19) | the result of the MC68881 is stored |
 | UNFL for a result with the exponent 0 | "a floating-point multiply" (6-31) | also for FSGLMUL; the exponent after rounding counts |
 | Operand in the state frame of an exception | the source operand (C-18, C-19), but not correct for some operands in memory; not valid if INEX is the only exception (6-34); not provided for OVFL and UNFL | the correct source operand in extended precision, and 0 for BSUN and a packed source (`frameOperand()`) |
+| End of the NULL state | an "implemented" instruction except FSAVE (6-36) | every instruction except FSAVE and those with vector 60. Unimplemented ones change FPIAR, so an operating system has to save the registers |
+| Operand in NULL and IDLE frames | not described | 0 |
 
 ## Registers and command words
 

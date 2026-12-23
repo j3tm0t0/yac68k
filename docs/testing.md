@@ -91,6 +91,9 @@ cd build && ctest
   stores (among them bits far below the 67 bits of the intermediate result), pending exceptions, conditions, and
   1.5 million generated steps on one FPU. State frames (`src/fpu_040_frame.cpp`): all format words, literal frames,
   random frames, and in the generated steps a change of tasks at any point that the program must not notice.
+- `fpu_060_test`: the same for the FPU of the MC68060 (`src/fpu_060.cpp`), written from the M68060 User's Manual.
+  `tests/fpu_060_model.h` uses the arithmetic of the other model; the two choices that a test on a chip may change are
+  one function each there. State frames and changes of tasks are included.
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
   (LGPL), which nothing else uses. Many operands are next to the hard places: table entries and the midpoints between

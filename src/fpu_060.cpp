@@ -281,5 +281,40 @@ int Fpu060::unimplementedCondition(uint32_t address) {
     return kVectorLineF;
 }
 
+// ---- State frames (UM 6.7). The first long word has the sign and exponent of the operand in its upper half, the
+// format in bits 15-8, and the exception in bits 2-0, as its vector - 48 (Figure 6-11)
+
+namespace {
+
+enum FrameFormat : uint32_t { kFrameNull = 0x00, kFrameIdle = 0x60, kFrameException = 0xe0 };
+
+} // namespace
+
+void Fpu060::saveFrame(uint32_t frame[kFrameLength]) const {
+    frame[0] = (pending_ ? kFrameException : used_ ? kFrameIdle : kFrameNull) << 8;
+    if (pending_) frame[0] |= (uint32_t)operand_.signExp << 16 | (uint32_t)(pending_ - kVectorBsun);
+    frame[1] = (uint32_t)(operand_.mant >> 32); // 0 if nothing is pending
+    frame[2] = (uint32_t)operand_.mant;
+}
+
+int Fpu060::frameLength(uint32_t first) {
+    const uint32_t format = first >> 8 & 0xff;
+    return format == kFrameNull || format == kFrameIdle || format == kFrameException ? kFrameLength : 0;
+}
+
+void Fpu060::restoreFrame(const uint32_t frame[kFrameLength]) {
+    const uint32_t format = frame[0] >> 8 & 0xff;
+    if (format == kFrameNull) {
+        reset();
+        return;
+    }
+    used_ = true;
+    clearException();
+    if (format != kFrameException) return;
+    pending_ = (uint8_t)(kVectorBsun + (frame[0] & 7));
+    operand_.signExp = (uint16_t)(frame[0] >> 16);
+    operand_.mant = (uint64_t)frame[1] << 32 | frame[2];
+}
+
 } // namespace fpu
 } // namespace m68k
