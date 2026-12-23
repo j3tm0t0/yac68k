@@ -17,7 +17,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Linux amd64, Linux arm64, macOS arm64 (default compilers: GCC on Linux, Apple Clang on macOS)
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -46,10 +47,87 @@ jobs:
           c++ -std=c++11 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Iinclude \
             src/m68k.cpp src/m68k_state.cpp examples/hello.cpp -o build/hello11
           build/hello11
-          for f in tests/cpu_test.cpp tests/cpu_divbcd_test.cpp; do
+          for f in tests/cpu_test.cpp tests/cpu_divbcd_test.cpp tests/sst/sst_runner.cpp; do
             c++ -std=c++11 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Iinclude -fsyntax-only "$f"
           done
           cmake -S . -B build-setjmp -DCMAKE_BUILD_TYPE=Release -DYAC68K_SETJMP_HEADER='"yac68k_test_setjmp.h"' \
             -DCMAKE_CXX_FLAGS="-I$PWD/tests/setjmp -DYAC68K_EXPECT_TEST_SETJMP_HEADER"
           cmake --build build-setjmp --parallel
           (cd build-setjmp && ctest --output-on-failure)
+
+  # Unit tests and the SingleStepTests/m68000 comparison (README, Tests) with GCC and Clang on Linux amd64 and arm64,
+  # and with Apple Clang on macOS arm64.
+  # Fails when the pass count of any file drops below tests/sst/baseline.txt.
+  sst:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        compiler: [gcc, clang]
+        include:
+          - compiler: gcc
+            cc: gcc
+            cxx: g++
+          - compiler: clang
+            cc: clang
+            cxx: clang++
+        exclude:
+          # gcc on macOS is Apple Clang
+          - os: macos-latest
+            compiler: gcc
+    name: sst (${{ matrix.os }}, ${{ matrix.compiler }})
+    runs-on: ${{ matrix.os }}
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache SingleStepTests/m68000
+        uses: actions/cache@v4
+        with:
+          path: build-sst/m68000
+          # the pinned commit is in fetch.sh
+          key: sst-m68000-${{ hashFiles('tests/sst/fetch.sh') }}
+      - name: Fetch SingleStepTests/m68000
+        run: tests/sst/fetch.sh
+      - name: Build
+        id: build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DYAC68K_SST_DIR="$PWD/build-sst/m68000"
+          cmake --build build --parallel
+      - name: Unit tests
+        run: |
+          set -o pipefail
+          cd build
+          ctest --output-on-failure -E '^sst$' | tee ctest.log
+          if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
+      - name: SingleStepTests
+        # also when the unit tests failed
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          cd build
+          status=0
+          ctest -V -R '^sst$' --no-tests=error | tee sst.log || status=$?
+          {
+            echo '### SingleStepTests/m68000 (${{ matrix.os }}, ${{ matrix.compiler }})'
+            echo '```'
+            sed -n 's/^[0-9]*: //p' sst.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+  # Single required check for branch protection: fails unless every job above succeeded.
+  ci-ok:
+    needs: [build, sst]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: All jobs succeeded
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+        run: |
+          echo 'results: ${{ join(needs.*.result, ', ') }}'
+          exit 1
+      - name: Results
+        run: |
+          echo 'results: ${{ join(needs.*.result, ', ') }}'
