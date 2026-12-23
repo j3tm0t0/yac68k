@@ -245,6 +245,9 @@ cd build && ctest
   (a few cycle counts, LINK A7 and UNLK A7, marked `[SST]` in the source), the model does too. Not checked: undefined flags,
   address errors, the order, timing and function codes of bus accesses, execution with T set, BCD instructions on
   values that are not BCD; the cycles of DIVU / DIVS are only checked against a range.
+- `address_error_test`: 41 instructions with an odd operand address or branch target, in user and supervisor mode, with
+  T clear and set; an odd exception vector and an odd PC set by the caller. Registers, frame, memory and cycles are
+  compared with the rules under [Address errors](#address-errors).
 - `cpu_api_test`: fast pages, `waitingInStop()`, the halted state, spurious and autovectored interrupts,
   bus error frames, `run()` across a bus error, `loadState()` checks.
 - `hello`, `board`, `fastpages_savestate`: the examples.

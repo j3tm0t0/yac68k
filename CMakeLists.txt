@@ -89,6 +89,9 @@ if(YAC68K_BUILD_TESTS)
   add_executable(yac68k_cpu_api_test tests/cpu_api_test.cpp)
   target_link_libraries(yac68k_cpu_api_test PRIVATE yac68k::yac68k)
   add_test(NAME cpu_api_test COMMAND yac68k_cpu_api_test)
+  add_executable(yac68k_address_error_test tests/address_error_test.cpp)
+  target_link_libraries(yac68k_address_error_test PRIVATE yac68k::yac68k)
+  add_test(NAME address_error_test COMMAND yac68k_address_error_test)
 
   # SingleStepTests/m68000 (README, Tests). The runner (POSIX <dirent.h>) is built where that header exists; the test
   # is added only when the data directory (tests/sst/fetch.sh) is given, so that ctest does not report it as skipped.
@@ -118,7 +121,8 @@ if(YAC68K_BUILD_TESTS)
   if(YAC68K_COVERAGE)
     # Every test that executes instructions. Not opcode_test: it looks at the opcode table that the recorder replaces
     # and executes invalid opcodes only.
-    foreach(test yac68k_cpu_test yac68k_cpu_api_test yac68k_cpu_divbcd_test yac68k_instruction_test yac68k_sst_runner)
+    foreach(test yac68k_cpu_test yac68k_cpu_api_test yac68k_cpu_divbcd_test yac68k_instruction_test
+                 yac68k_address_error_test yac68k_sst_runner)
       if(TARGET ${test})
         target_sources(${test} PRIVATE tests/coverage/opcode_recorder.cpp)
       endif()
