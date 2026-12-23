@@ -885,7 +885,7 @@ template <int MODEL> void Core<MODEL>::opJsr(uint16_t op) {
     setFaultPc(ret);
     // First word of the target, push of the return address, second word of the target.
     // An odd target or a bus error on the first word comes before the push (the stacked PC is the return address)
-    if (MODEL >= 2) holdKey_ = 0; // a change of flow, as in jump()
+    flowChanged(); // JSR loads the PC itself, not through jump()
     uint16_t first = fetch(t);
     push32(ret);
     pc_ = t;

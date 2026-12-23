@@ -109,6 +109,12 @@ public:
     YAC68K_HOT void prefetch();
     void refetch();
     void jump(uint32_t addr, int gap = 0);
+    // 68020 and later: every load of the PC other than the sequential advance calls this first: jump() (branches,
+    // returns, exceptions) and JSR, which loads the PC itself to keep its order of accesses. It empties the holding
+    // register (src/m68020_cache.inc); the T0 trace of a change of flow (M10.7) and later models' needs belong here too
+    void flowChanged() {
+        if (MODEL >= 2) holdKey_ = 0;
+    }
     void jumpVector(uint32_t addr);
     void push32(uint32_t v);
     uint32_t pop32();
