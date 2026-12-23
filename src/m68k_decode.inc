@@ -1,5 +1,6 @@
-// オペコード → 命令実装の表を作る (m68k.cpp から include する)
-// 68000 で不当なアドレッシングモードの組み合わせは、ILLEGAL / LINE-A / LINE-F の例外にする。
+// Builds the table from opcodes to instruction handlers (included from m68k.cpp)
+// Opcodes and addressing mode combinations that are illegal on the 68000 give the illegal instruction exception;
+// opcodes $Axxx and $Fxxx give the line A and line F exceptions.
 
 namespace m68k {
 
@@ -37,7 +38,7 @@ bool eaOk(uint16_t op, int set) { return (eaBit((op >> 3) & 7, op & 7) & set) !=
 
 using H = Cpu::Handler;
 
-// switch の最後の場合は default にする: 呼び出し側は 2 ビットの値を渡し、サイズでは 3 を除いてある
+// The last case of a switch is the default: the caller passes a 2-bit value, and size 3 has been excluded
 template <int OP> H arithEaDn(int sz) {
     switch (sz) {
     case 0: return &Cpu::thunk<&Cpu::opArithEaDn<1, OP>>;
@@ -141,8 +142,9 @@ H bitImm(int t) {
     }
 }
 
-// 加減算・論理演算 (0x8, 0x9, 0xC, 0xD 系の共通部分)
-// OP_EA_DN: <ea>,Dn  OP_DN_EA: Dn,<ea>。opmode の 3 と 7 (ワードとロングの別の命令) は呼び出し側で処理してある
+// Add / subtract / logic (common part of lines 0x8, 0x9, 0xC, 0xD)
+// OP_EA_DN: <ea>,Dn  OP_DN_EA: Dn,<ea>. opmodes 3 and 7 (other instructions: ADDA / SUBA, MULU / MULS, DIVU / DIVS)
+// are handled by the caller
 template <int OP> H arith(uint16_t op, int eaDnSet) {
     int opmode = (op >> 6) & 7;
     int sz = opmode & 3;
@@ -228,8 +230,8 @@ H decodeLine4(uint16_t op) {
     if ((op & 0xffc0) == 0x40c0) return eaOk(op, EA_DALT) ? &Cpu::thunk<&Cpu::opMoveFromSr> : nullptr;
     if ((op & 0xffc0) == 0x44c0) return eaOk(op, EA_DATA) ? &Cpu::thunk<&Cpu::opMoveToCcr> : nullptr;
     if ((op & 0xffc0) == 0x46c0) return eaOk(op, EA_DATA) ? &Cpu::thunk<&Cpu::opMoveToSr> : nullptr;
-    // ここから先の 0x40、0x44、0x46、0x4a では、サイズの 3 は上の命令 (0x4a は TAS) として処理してある。
-    // 0x42 (CLR) のサイズの 3 は 68000 では不当命令なので、条件が要る
+    // From here on, for 0x40, 0x44, 0x46 and 0x4a, size 3 has been handled as the instructions above (0x4a: TAS).
+    // Size 3 of 0x42 (CLR) is illegal on the 68000, so it needs the condition
     if ((op & 0xff00) == 0x4000) return eaOk(op, EA_DALT) ? unary<UN_NEGX>(sz) : nullptr;
     if ((op & 0xff00) == 0x4200 && sz != 3) return eaOk(op, EA_DALT) ? unary<UN_CLR>(sz) : nullptr;
     if ((op & 0xff00) == 0x4400) return eaOk(op, EA_DALT) ? unary<UN_NEG>(sz) : nullptr;
@@ -239,7 +241,7 @@ H decodeLine4(uint16_t op) {
     if ((op & 0xffc0) == 0x4840) return eaOk(op, EA_CTRL) ? &Cpu::thunk<&Cpu::opPea> : nullptr;
     if ((op & 0xfff8) == 0x4880) return &Cpu::thunk<&Cpu::opExt<2>>;
     if ((op & 0xfff8) == 0x48c0) return &Cpu::thunk<&Cpu::opExt<4>>;
-    if ((op & 0xff80) == 0x4880) { // モード 0 は EXT
+    if ((op & 0xff80) == 0x4880) { // mode 0 is EXT
         if (!eaOk(op, EA_AI | EA_PD | EA_DI | EA_IX | EA_AW | EA_AL)) return nullptr;
         return (op & 0x40) ? &Cpu::thunk<&Cpu::opMovemToMem<4>> : &Cpu::thunk<&Cpu::opMovemToMem<2>>;
     }
