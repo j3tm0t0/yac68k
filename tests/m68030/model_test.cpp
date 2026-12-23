@@ -736,6 +736,120 @@ void testNoCache() {
     expect(name, "loadCacheState() accepted", !cpu.loadCacheState(cs));
 }
 
+// ---- A coprocessor dialog of ID 0 is refused: frame $9 in RTE, copState in loadState() (README, the 68030) ----
+
+// Memory and coprocessor 1, which answers each read of its response register with the next queued primitive. An
+// interrupt acknowledge drops the request
+class CopBus : public m68k::Bus {
+public:
+    uint8_t m[MASK + 1];
+    m68k::Cpu* cpu = nullptr;
+    uint16_t responses[8];
+    int nResponses = 0, nextResponse = 0;
+    uint32_t get(uint32_t a, int size) const {
+        uint32_t v = 0;
+        for (int i = 0; i < size; i++) v = v << 8 | m[(a + (uint32_t)i) & MASK];
+        return v;
+    }
+    void put(uint32_t a, int size, uint32_t v) {
+        for (int i = 0; i < size; i++) m[(a + (uint32_t)i) & MASK] = (uint8_t)(v >> (8 * (size - 1 - i)));
+    }
+    uint8_t read8(uint32_t a, int) override { return (uint8_t)get(a, 1); }
+    uint16_t read16(uint32_t a, int) override { return (uint16_t)get(a, 2); }
+    uint32_t read32(uint32_t a, int) override { return get(a, 4); }
+    void write8(uint32_t a, uint8_t v, int) override { put(a, 1, v); }
+    void write16(uint32_t a, uint16_t v, int) override { put(a, 2, v); }
+    void write32(uint32_t a, uint32_t v, int) override { put(a, 4, v); }
+    int interruptAck(int) override {
+        cpu->setIPL(0);
+        return -1;
+    }
+    // CPU space type 2, coprocessor 1 (UM30 10-4: A19-A16 = 2, A15-A13 the ID, A4-A0 the register)
+    static bool mine(uint32_t a) { return a >> 16 == 2 && (a >> 13 & 7) == 1; }
+    bool cpuSpaceRead(uint32_t a, int, uint32_t& value) override {
+        if (!mine(a)) return false;
+        value = (a & 0x1f) == 0 && nextResponse < nResponses ? responses[nextResponse++] : 0;
+        return true;
+    }
+    bool cpuSpaceWrite(uint32_t a, int, uint32_t) override { return mine(a); }
+};
+
+void testCpId0Dialog() {
+    static CopBus bus;
+    m68k::Cpu cpu(&bus);
+    bus.cpu = &cpu;
+    if (!cpu.setModel(Model::M68030)) return;
+    // cpGEN of coprocessor 1 ($F200, command $1234); the response "busy, interrupts allowed" ($8900: null, CA, IA)
+    // makes it wait between two steps (README "CPU model")
+    for (int variant = 0; variant < 3; variant++) {
+        const char* name = variant == 0   ? "frame $9 of coprocessor 1, RTE"
+                           : variant == 1 ? "frame $9 with the operation word of coprocessor 0, RTE"
+                                          : "saved state of a dialog, coprocessor 1 and 0";
+        for (uint32_t a = 0; a <= MASK; a += 2) bus.put(a, 2, NOP);
+        for (int v = 2; v < 256; v++) {
+            bus.put(4 * (uint32_t)v, 4, handler(v));
+            bus.put(handler(v), 2, RTE);
+        }
+        bus.put(CODE, 2, 0xf200);
+        bus.put(CODE + 2, 2, 0x1234);
+        bus.responses[0] = 0x8900; // busy
+        bus.responses[1] = 0x0802; // done (null, PF)
+        bus.nResponses = 2;
+        bus.nextResponse = 0;
+        Registers r;
+        memset(&r, 0, sizeof r);
+        r.ssp = SSP;
+        r.usp = USP;
+        r.sr = 0x2000;
+        r.pc = CODE;
+        r.prefetch[0] = 0xf200;
+        r.prefetch[1] = 0x1234;
+        cpu.setRegisters(r);
+        ControlRegisters c;
+        cpu.getControlRegisters(c);
+        c.vbr = 0;
+        c.isp = SSP;
+        expect(name, "setControlRegisters()", cpu.setControlRegisters(c));
+        cpu.setRegisters(r);
+        cpu.setIPL(0);
+        cpu.step(); // waits
+        if (variant == 2) {
+            static CpuState st;
+            cpu.saveState(st);
+            if (!check(name, "copState (waiting)", st.copState, 1)) continue;
+            static Mem m2;
+            m68k::Cpu other(&m2);
+            expect(name, "loadState() of coprocessor 1's dialog refused", other.loadState(st));
+            st.copOp = (uint16_t)(st.copOp & ~0x0e00); // coprocessor 0
+            expect(name, "loadState() of coprocessor 0's dialog accepted", !other.loadState(st));
+            continue;
+        }
+        cpu.setIPL(3);
+        cpu.step(); // the interrupt, with frame $9 (UM30 8-27: mid-instruction)
+        cpu.getRegisters(r);
+        if (!check(name, "PC (the interrupt handler)", r.pc, handler(27))) continue;
+        const uint32_t f = r.ssp;
+        check(name, "format $9", bus.get(f + 6, 2), 0x9000 | 27 * 4);
+        check(name, "operation word in the frame", bus.get(f + 0x0e, 2), 0xf200);
+        if (variant == 1) bus.put(f + 0x0e, 2, 0xf000);
+        cpu.step(); // RTE
+        cpu.getRegisters(r);
+        if (variant == 0) {
+            // Back in the dialog: the response is read again, in the RTE or in the next step (not compared)
+            for (int i = 0; i < 2 && r.pc == CODE; i++) {
+                cpu.step();
+                cpu.getRegisters(r);
+            }
+            check(name, "responses read", (unsigned long long)bus.nextResponse, 2);
+            check(name, "PC (the instruction done)", r.pc, CODE + 4);
+            check(name, "SSP", r.ssp, SSP);
+        } else {
+            check(name, "PC (the format error)", r.pc, handler(14));
+            check(name, "format error: vector offset", bus.get(r.ssp + 6, 2), 14 * 4);
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -752,6 +866,7 @@ int main() {
     testMmuRegisters();
     testMmuState();
     testNoCache();
+    testCpId0Dialog();
     printf(failures ? "FAIL: m68030 model (%d failures)\n" : "PASS: m68030 model (%d failures)\n", failures);
     return failures ? 1 : 0;
 }
