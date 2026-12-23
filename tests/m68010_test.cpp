@@ -1009,6 +1009,28 @@ void testBkpt() {
     }
 }
 
+// ---------------------------------------------------------------- M9.5: cycles (the tables: tests/m68010/timing_test)
+
+// CLR on the 68010 writes without reading (UM Table 9-10): an odd address gives an address error on the write, at the
+// first word written (the low word of a long word, which goes first, as on the 68000), with no read of the operand
+void testClrOdd() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    const uint16_t kOps[] = {0x4250, 0x4290}; // CLR.W (A0), CLR.L (A0)
+    for (uint16_t op : kOps) {
+        start010(cpu, mem, 0x2700, {op});
+        m68k::Registers r = regs(cpu);
+        r.a[0] = DATA + 1;
+        cpu.setRegisters(r);
+        mem.clearLog();
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+        CHECK_EQ(mem.r16(SSP - 14) & 0x10, 0u); // a write
+        CHECK_EQ(mem.r32(SSP - 12), op == 0x4290 ? DATA + 3 : DATA + 1);
+        for (int i = 0; i < mem.count && i < 64; i++) CHECK_EQ((mem.log[i].addr & ~3u) == DATA, false);
+    }
+}
+
 // The 68000 keeps its 3-word frame and reads the vectors from address 0
 void testM68000Unchanged() {
     static Mem mem;
@@ -1044,6 +1066,7 @@ int main() {
     testMovesFaults();
     testMovesCallbacks();
     testBkpt();
+    testClrOdd();
     printf(failures ? "FAILED (%d failures)\n" : "PASSED (%d failures)\n", failures);
     return failures ? 1 : 0;
 }

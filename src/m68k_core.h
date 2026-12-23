@@ -160,6 +160,11 @@ public:
     void opMoveFromSr(uint16_t op);
     void opMoveFromCcr(uint16_t op);
     void moveFromStatus(uint16_t op, uint16_t v);
+    // 68010: the internal cycles of the "no fetch" address calculation (UM Table 9-1) beyond those of ea(), by mode
+    static int noFetchIdle(int mode) {
+        static const int8_t kIdle[8] = {0, 0, 2, 4, 2, 0, 2, 0};
+        return kIdle[mode];
+    }
     void opMoveToCcr(uint16_t op);
     void opMoveToSr(uint16_t op);
     template <int S> void opMovemToMem(uint16_t op);
