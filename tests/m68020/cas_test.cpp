@@ -705,6 +705,12 @@ void testTas() {
         const uint16_t tasD0[] = {0x4ac0};
         run(tasD0, 1, defaults());
         checkNoLock("TAS D0");
+        // and no operand access: no tasRead / tasWrite, no data space access (instruction fetches only)
+        for (int i = 0; i < mem.count; i++) {
+            const Call& c = mem.log[i];
+            expect("TAS D0", "tasRead / tasWrite called", c.kind != 't' && c.kind != 'T');
+            if (c.kind == 'r' || c.kind == 'w') expect("TAS D0", "a data space access", c.fc != 1 && c.fc != 5);
+        }
     }
     // The 68000 and 68010 never call busLock() (m68k.h)
     const m68k::Model old[] = {m68k::Model::M68000, m68k::Model::M68010};
