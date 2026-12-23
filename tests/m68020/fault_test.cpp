@@ -671,8 +671,9 @@ void testExtensionWordFault() {
 // may fetch again cannot be read: if that fault comes before the instruction is done, the operand that the first
 // handler gave or the CPU had read is not yet used. Each handler from there is an RTE that leaves its frame as it is,
 // the program readable again. The instruction has to end as without the faults: the destination written with the
-// operand (the handler's for a repaired read), the write made once (not at all by the CPU after a repaired write), no
-// other data written apart from the frames, D0-D7 / A0-A7 / SR as without a fault
+// operand (the handler's for a repaired read), the write made once (not at all by the CPU after a repaired write), the
+// source read once (not at all after a repaired read or in the write cases), no other data written apart from the
+// frames, D0-D7 / A0-A7 / SR as without a fault
 void testSecondFault() {
     const uint32_t src = DATA, dst = DATA + 0x100;
     const uint16_t code[] = {0x23f9, 0x0000, (uint16_t)src, 0x0000, (uint16_t)dst, NOP}; // MOVE.L (src).L,(dst).L
@@ -723,6 +724,9 @@ void testSecondFault() {
             check(name, "the destination", mem.get(dst, 4), want);
             check(name, "bytes of the destination written by the CPU after the first handler",
                   (unsigned long)completed('w', dst, 4), write && repair ? 0 : 4);
+            // A read is made once (decision c on #40): again only if it was the one that failed and was not repaired
+            check(name, "bytes of the source read by the CPU after the first handler",
+                  (unsigned long)completed('r', src, 4), !write && !repair ? 4 : 0);
             bool other = false;
             for (int i = 0; i < mem.count; i++) {
                 const Call& c = mem.log[i];
