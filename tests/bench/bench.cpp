@@ -4,6 +4,10 @@
 // Not a pass/fail test: CI runs it on each compiler and prints the numbers (README, Compilers).
 //
 //   yac68k_bench [seconds per measurement, default 1]
+//   yac68k_bench fixed bus|fast|step [million cycles, default 300]
+// The second form runs the mixed loop for a fixed number of emulated cycles and prints nothing else, for comparing
+// builds with a fixed amount of work (for example with the instructions retired that `/usr/bin/time -l` or
+// `perf stat` report), which a shared or noisy machine does not disturb as much as the time.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -156,7 +160,31 @@ uint64_t loopCycles(m68k::Cpu& cpu, uint32_t loopPc) {
 
 } // namespace
 
+int fixedWork(const char* mode, double mcycles) {
+    m68k::Cpu cpu(&board);
+    board.cpu = &cpu;
+    load(kWork, sizeof kWork / sizeof kWork[0]);
+    bool step = strcmp(mode, "step") == 0;
+    if (step || strcmp(mode, "fast") == 0) {
+        cpu.setFastPage(false, 0, board.ram, board.ram);
+        cpu.setFastPage(true, 0, board.ram, board.ram);
+    } else if (strcmp(mode, "bus") != 0) {
+        fprintf(stderr, "fixed: mode is bus, fast or step\n");
+        return 2;
+    }
+    cpu.reset();
+    const uint64_t total = (uint64_t)(mcycles * 1e6);
+    if (step) {
+        while (cpu.cycles() < total) cpu.step();
+    } else {
+        while (cpu.cycles() < total) cpu.run(100000);
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && strcmp(argv[1], "fixed") == 0)
+        return fixedWork(argc > 2 ? argv[2] : "bus", argc > 3 ? atof(argv[3]) : 300);
     double seconds = argc > 1 ? atof(argv[1]) : 1.0;
     if (seconds <= 0) seconds = 1.0;
     m68k::Cpu cpu(&board);
