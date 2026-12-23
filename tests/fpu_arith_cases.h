@@ -199,7 +199,10 @@ private:
         }
         if (how < 6) digits &= ~(uint64_t)0 << (4 * below(16));
         if (how >= 10) first &= 0xf00fffff; // exponents up to 99 in most cases, for exact results and ties
-        if (how >= 13) first &= 0xf000ffff | below(4) << 16 | below(4) << 20;
+        if (how >= 13) {
+            first &= 0xf003ffff;
+            first |= below(4) << 20;
+        }
         if (how == 1) digits = 0;
         if (how == 2) first |= 0x7fff0000;                // infinity or NAN
         if (how == 3) first |= 0x0fff0000;                // like it, but a number
@@ -218,7 +221,8 @@ private:
         if (how == 0) t.first = below(128);
         if (how >= 4) {
             // An integer with a few binary digits after the point: exact results, and ties
-            t.src.mant = random() >> below(64);
+            t.src.mant = random(); // the order of two calls in one expression is not defined
+            t.src.mant >>= below(64);
             setExp(t.src, 0x3fff + 63 - (int)below(8));
             if (how >= 6) t.first = 64 - below(8);
         } else if (how == 3) {
@@ -346,6 +350,6 @@ inline uint64_t checksum(uint32_t cases) {
 
 // The value of checksum(kChecksumCases). fpu_oracle_test checks these cases, and then this value.
 const uint32_t kChecksumCases = 20000;
-const uint64_t kChecksum = 0xb97a636128750d43ULL;
+const uint64_t kChecksum = 0x258074a6b8dc6b82ULL;
 
 } // namespace fpu_cases
