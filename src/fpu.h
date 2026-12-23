@@ -42,6 +42,19 @@ enum EaClass : uint8_t {
 
 const uint8_t kNoRegister = 0xff;
 
+// Exception vectors (UM Table 7-6)
+enum Vector {
+    kNoException = 0,
+    kVectorLineF = 11,
+    kVectorBsun = 48,
+    kVectorInexact = 49,
+    kVectorDivideByZero = 50,
+    kVectorUnderflow = 51,
+    kVectorOperandError = 52,
+    kVectorOverflow = 53,
+    kVectorSignalingNan = 54
+};
+
 // What a command word needs from the caller
 struct Command {
     uint16_t word;
@@ -58,7 +71,8 @@ struct FpuState {
     uint32_t version;                      // saveState() writes VERSION; loadState() rejects other values
     Extended fp[8];
     uint32_t fpcr, fpsr, fpiar;
-    bool used; // an instruction was executed since the reset
+    int pending; // vector of an exception that was not reported yet, or 0
+    bool used;   // an instruction was executed since the reset
 };
 
 class Fpu {
@@ -70,12 +84,25 @@ public:
 
     Command decode(uint16_t word) const;
 
-    // Executes a command, except FMOVEM of FP registers. So far only moves of control registers: the arithmetic is not
-    // connected yet, and its commands do nothing.
+    // Executes a command, except FMOVEM of FP registers. Returns the vector of an exception to take now, or 0.
+    // address: of the instruction, used if passAddress is set. dn: the data register that decode() asked for.
     // data: the operand, up to three long words. The first byte in memory is the most significant byte of data[0], so
-    // an operand of one or two bytes is in the upper part (UM Figure 7-4). Written for kOperandOut and kControlOut:
-    // as many long words as the operand has, with zeros after a short one.
-    void execute(const Command& c, uint32_t data[3]);
+    // an operand of one or two bytes is in the upper part (UM Figure 7-4). Written for kOperandOut (all
+    // three, zero where the operand has nothing) and kControlOut. Not used for kNoTransfer and kIllegal.
+    //
+    // Exceptions that are enabled in FPCR: for a result in an FP register the exception stays pending, and the next
+    // execute() or condition() returns it instead of doing anything; only moves of control registers and FMOVEM ignore
+    // it. For kOperandOut execute() returns the exception at once, and data has to be stored all the same.
+    int execute(const Command& c, uint32_t address, uint32_t dn, uint32_t data[3]);
+
+    // FBcc, FScc, FDBcc, FTRAPcc, FNOP: whether the condition is true (predicate: bits 5-0 of the word). Returns the
+    // vector of an exception to take instead, or 0.
+    int condition(uint16_t predicate, uint32_t address, bool& result);
+
+    // The pending exception, or 0. A caller can ask before it reads an operand. After taking the exception it has to
+    // acknowledge it (UM 7.2.2).
+    int pendingException() const { return pending_; }
+    void acknowledgeException() { pending_ = kNoException; }
 
     // FMOVEM of FP registers. dn: the data register that decode() asked for. Returns the number of registers and
     // their numbers in the order of the transfer: ascending addresses, but descending ones for -(An).
@@ -90,7 +117,14 @@ public:
 private:
     Extended fp_[8];
     uint32_t fpcr_, fpsr_, fpiar_;
+    int pending_;
     bool used_;
+
+    void moveControl(const Command& c, uint32_t* data);
+    int raise(uint8_t exc);
+    Extended load(Context& c, int format, const uint32_t data[3]) const;
+    void operate(Context& c, int operation, int n, Extended src);
+    void store(Context& c, uint16_t word, uint32_t dn, uint32_t data[3]) const;
 };
 
 } // namespace fpu

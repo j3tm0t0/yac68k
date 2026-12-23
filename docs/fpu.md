@@ -56,8 +56,11 @@ FPU gets into the program. CI checks this with the map file (`make -C tests/bare
 `decode()` says what a command needs from the caller: the length of the operand, the allowed addressing modes, a data
 register, the instruction address. `execute()` then does the whole operation. Between the two the FPU keeps no state, so
 a bus error while the caller reads an operand leaves it unchanged, and the caller can start again. Only FMOVEM of FP
-registers goes register by register: those already written stay. The arithmetic is not
-connected yet: `execute()` knows only the control registers so far.
+registers goes register by register: those already written stay.
+
+`condition()` evaluates the condition of FBcc, FScc, FDBcc and FTRAPcc. An exception that is enabled in FPCR stays
+pending after a result in an FP register, and the next instruction returns its vector; after a store it is returned at
+once. FSAVE, FRESTORE and the exception frames do not exist yet.
 
 ## Transcendental functions
 
@@ -124,6 +127,10 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Move of control registers with an empty list | as FPIAR, but reserved (UM 4-127) | as FPIAR |
 | FMOVEM from memory to FP registers with the list of -(An) | not useful, transferred in the order FP7 to FP0 (UM 4-128) | as stated |
 | Bits of the command word that should be zero in FMOVE to memory and in FMOVEM | ignored for FMOVE and control registers (UM 4-125, 4-126), not stated for FMOVEM of FP registers | ignored |
+| Operation codes $05, $07, $0B, $13, $17, $1B, $29 to $2F, $39 and $3B to $3F | "redundant with valid instructions", without telling which (UM 4-123) | a guess: the next lower valid code, such as FSQRT for $05 |
+| Conditions 32 to 63 | redundant with 0 to 31 (UM 4-130) | bit 5 is ignored |
+| BSUN after a conditional instruction that does not set it | "set if ..." (UM 4-28), not whether it is cleared otherwise | not changed |
+| Condition codes after an exception that leaves the destination register unchanged | not stated | not changed, also for FCMP and FTST |
 | FLOGNP1 of -1 | UM 4-58: DZ and a NAN; UM 6-13: DZ and minus infinity | minus infinity |
 
 The constants of FMOVECR are in `src/fpu_constants.inc`, which `tests/fpu_constants_gen.cpp` computes with GNU MPFR.

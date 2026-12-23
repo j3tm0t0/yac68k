@@ -46,7 +46,7 @@ OBJS := $(addprefix $(BUILD)/,$(addsuffix .o,$(notdir $(SRCS))))
 HDRS := baremetal_setjmp.h semihost.h $(YAC68K_DEPS) $(YAC68K_DIR)/src/fpu.h $(YAC68K_DIR)/src/fpu_arith.h \
         $(YAC68K_DIR)/src/fpu_internal.h $(YAC68K_DIR)/src/fpu_tables.inc \
         $(YAC68K_DIR)/src/fpu_constants.inc $(YAC68K_DIR)/src/fpu_powers.inc \
-        $(YAC68K_DIR)/tests/fpu_arith_cases.h
+        $(YAC68K_DIR)/tests/fpu_arith_cases.h $(YAC68K_DIR)/tests/fpu_sequence.h
 
 vpath %.cpp $(YAC68K_DIR)/src .
 
