@@ -597,8 +597,8 @@ template <int MODEL> void Core<MODEL>::movesWrite(uint32_t addr, int size, uint1
 // MOVES Rn,<ea> / <ea>,Rn (PRM 6-24): the operand in the address space of DFC (writes) or SFC (reads). Cycles from UM
 // Table 9-16: its totals less 4 per bus cycle (and the 2 that ea() adds for -(An) and (d8,An,Xn)) are internal
 // cycles, placed after the address calculation and before the check for an odd address and the operand access (the
-// manuals do not say where). Wait states added by the Bus (addCycles()) come on top, as for any instruction. A long word
-// takes the order of MOVE.L: high word first, but low word first for a write to -(An). The register is read after
+// manuals do not say where). Wait states added by the Bus (addCycles()) come on top, as for any instruction. A long
+// word takes the order of MOVE.L: high word first, but low word first for a write to -(An). The register is read after
 // the address calculation, so MOVES An,(An)+ / -(An) stores the changed An, as PRM 6-26 says of the MC68010
 template <int MODEL> template <int S> void Core<MODEL>::opMoves(uint16_t op) {
     if (!sflag_) {
