@@ -11,14 +11,16 @@
 //
 // Also tested: the tables themselves, the examples on 8-4 to 8-8, and that Cpu::cycles() never goes back.
 //
-// Choices of yac68k (README): the traps of CHK, CHK2 and a division by zero have no row, and take the time of the
-// instruction and of the trap of TRAPcc. A BKPT that nothing answers takes its row and that of the illegal instruction.
+// Choices of yac68k (README), where the tables have no row:
+// - The traps of CHK, CHK2 and a division by zero take the time of the instruction and of the trap of TRAPcc.
+// - A BKPT that nothing answers takes its row and that of the illegal instruction.
+// - Effective addresses with an immediate that have no row, or only one whose label is misprinted, take the row without
+//   the immediate and that of the immediate with Dn.
 //
 // Where the manual has two rows for the same thing, (d16,An,Xn) and (d16,B) with B = An + Xn, both are accepted.
 //
 // Not tested:
 // - The worst case where the table has less than for the cache case (MOVE #,<ea> and some of MOVE to ([B],I))
-// - What has no row: MOVES, MOVEM and CAS with -(An)
 // - CMPI and BTST #,<ea> with the PC: the rows of 8.2.2 contradict each other
 // - RTE of other frames than format $0
 #include <stdint.h>
@@ -1002,6 +1004,48 @@ void testUnits() {
     }
 }
 
+// Effective addresses with an immediate that have no row of their own: ([d16,B],I,d32) (8-14, 8-15), and -(An) where
+// the address is calculated (8-17). The choice of the README
+void testCellsWithoutRow() {
+    for (int size = 1; size < 3; size++) {
+        const Rows ea = Rows(FETCH[MI5]) + (size == 2 ? FETCH_IMM_L : FETCH_IMM_W)[DN];
+        Code c = Code().add(0x0600 | size << 6); // ADDI #1,([d16,A0],I,d32)
+        if (size == 2) c.addLong(1);
+        else c.add(1);
+        const int field = addEa(c, MI5, 0, 0, 0);
+        c.w[0] = (uint16_t)(c.w[0] | field);
+        testUnit(size == 2 ? "ADDI.L #,([d16,B],I,d32)" : "ADDI.W #,([d16,B],I,d32)", c, usual(),
+                 Rows(find("ADDI #,Mem")) + ea);
+    }
+    const Rows ea = Rows(CALC[PRE]) + CALC_IMM_W[DN];
+    testUnit("MOVES.L -(A0),D1", Code().add(0x0ea0).add(0x1000), usual(), Rows(find("MOVES EA,Rn")) + ea);
+    testUnit("MOVES.L D1,-(A0)", Code().add(0x0ea0).add(0x1800), usual(), Rows(find("MOVES Rn,EA")) + ea);
+    State s = usual();
+    s.r.a[0] += 4;
+    s.r.d[1] = FILL;
+    testUnit("CAS.L D1,D2,-(A0)", Code().add(0x0ee0).add(0x0081), s, Rows(find("CAS (Successful Compare)")) + ea);
+    testUnit("CAS.L D3,D2,-(A0)", Code().add(0x0ee0).add(0x0083), s, Rows(find("CAS (Unsuccessful Compare)")) + ea);
+    const Line* const movem = find("MOVEM RL,EA");
+    const Time registers = {3 * movem->perItem, 0, 0, 3};
+    testUnit("MOVEM.L D5-D7,-(A1)", Code().add(0x48e1).add(0x0700), usual(),
+             Rows(movem) + ea + Rows(registers, registers));
+}
+
+// The time does not depend on the next instruction, also where MOVE to -(An) prefetches it before the write
+void testNext() {
+    static const uint16_t next[] = {NOP, 0x7000, 0xc1c1, 0x81c1, 0x4e40, 0x4e75, 0x50d6, 0xe9c1}; // MULS, DIVS, ...
+    static const uint16_t moves[] = {0x1310, 0x3310, 0x2310, 0x1301, 0x3301, 0x2301}; // (A0),-(A1) and D1,-(A1)
+    for (uint16_t move : moves) {
+        int first = 0;
+        for (uint16_t n : next) {
+            const int clocks = measure("MOVE to -(An)", Code().add(move).add(n), usual(), true, 0, NOTHING, 0).clocks;
+            if (n == NOP) first = clocks;
+            expect(clocks == first, "MOVE to -(An)", "clocks depend on the next instruction", clocks, first);
+            runs++;
+        }
+    }
+}
+
 // run() and the overlap: a loop in the cache whose units follow writes makes progress, and the overlap is saved
 void testOverlap() {
     // ST (A6); MOVEQ #0,D0; ST (A6); BRA.B to the start
@@ -1042,6 +1086,11 @@ void testOverlap() {
         measure("overlap", Code().add(0x4e40), usual(), true, 0, NOTHING, w);
         cpu.saveState(state);
         expect(state.overlap == 0, "overlap", "CpuState after TRAP #0", state.overlap, 0);
+        // A change of model ends the overlap, also for the way back
+        measure("overlap", Code().add(0x50d6), usual(), true, 0, NOTHING, w);
+        expect(cpu.setModel(m68k::Model::M68000) && cpu.setModel(m68k::Model::M68020), "overlap", "setModel()");
+        cpu.saveState(state);
+        expect(state.overlap == 0, "overlap", "CpuState after a change of model and back", state.overlap, 0);
         // The 68000 and 68010 have none
         static const m68k::Model others[] = {m68k::Model::M68000, m68k::Model::M68010};
         for (m68k::Model m : others) {
@@ -1108,6 +1157,8 @@ int main() {
     testExceptions();
     testExamples();
     testUnits();
+    testCellsWithoutRow();
+    testNext();
     testOverlap();
     expect(!bus.backwards, "all", "cycles() went back between two calls of the Bus");
     expect(!bus.wrong, "all", "cycles() in a call of the Bus is not the start and the wait states so far");

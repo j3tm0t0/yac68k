@@ -189,7 +189,8 @@ bool sameState(const m68k::CpuState& x, const m68k::CpuState& y) {
                 x.noTrace == y.noTrace && x.inIack == y.inIack && x.curOp == y.curOp && x.vbr == y.vbr &&
                 x.sfc == y.sfc && x.dfc == y.dfc && x.t0flag == y.t0flag && x.mflag == y.mflag &&
                 x.otherSsp == y.otherSsp && x.cacr == y.cacr && x.caar == y.caar && x.holdAddr == y.holdAddr &&
-                x.holdData == y.holdData && x.holdValid == y.holdValid && x.cacheDisabled == y.cacheDisabled;
+                x.holdData == y.holdData && x.holdValid == y.holdValid && x.cacheDisabled == y.cacheDisabled &&
+                x.overlap == y.overlap;
     for (int i = 0; i < 8; i++) same = same && x.d[i] == y.d[i] && x.a[i] == y.a[i];
     return same;
 }

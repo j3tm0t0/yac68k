@@ -1193,3 +1193,9 @@
 - t020_.var = 2;
 + t020_.var = 1;
 @ m68020/timing_test
+
+
+[68020 clocks: the overlap survives a change of model]
+- c->t020_.carry = 0;
++
+@ m68020/timing_test
