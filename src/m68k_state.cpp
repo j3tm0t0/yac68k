@@ -15,6 +15,7 @@ CpuCore::CpuCore(Bus* bus) : bus_(bus) {
     sflag_ = true;
     tflag_ = false;
     imask_ = 7;
+    updateAttention();
 }
 
 void CpuCore::getRegisters(Registers& r) const {
@@ -54,6 +55,7 @@ void CpuCore::setRegisters(const Registers& r) {
     ird_ = r.prefetch[0];
     irc_ = r.prefetch[1];
     halted_ = stopped_ = false;
+    updateAttention();
     inGroup0_ = false;
     faultPcSet_ = false;
     faultNotInstr_ = false;
@@ -133,6 +135,7 @@ bool CpuCore::loadState(const CpuState& s) {
     nmiPending_ = s.nmiPending;
     halted_ = s.halted;
     stopped_ = s.stopped;
+    updateAttention();
     inGroup0_ = false; // only true inside step() / run() / reset()
     faultPc_ = s.faultPc;
     faultPcSet_ = s.faultPc != NO_FAULT_PC;

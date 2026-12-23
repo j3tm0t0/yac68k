@@ -38,7 +38,12 @@ public:
     static int handlerCount_;
     static void buildTable(); // once, before the first Core of this model (Cpu::Cpu())
     static Handler decode(uint16_t op);
-    inline void execOne();
+    YAC68K_ALWAYS_INLINE bool execOne();
+    enum { ATTEND_EXECUTE, ATTEND_DONE, ATTEND_END_RUN };
+    YAC68K_NOINLINE int attend(); // the slow path of execOne(), kept out of the instruction loop
+#ifdef YAC68K_CHECK_ATTENTION
+    static void attentionMismatch();
+#endif
     YAC68K_NOINLINE void runUntil(uint64_t end);
     YAC68K_NOINLINE void runElapsed(uint64_t start, uint64_t n);
     // Bound on how far one instruction (with its exception processing and addCycles() calls) can run past the end
