@@ -21,7 +21,7 @@ namespace detail {
 // T1 T0 = 10 traces every instruction, 01 only a change of flow. 11 is reserved in the manual: here it traces every
 // instruction, as T1 alone does (a choice)
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr020() {
-    instrPc_ = pc_;
+    instrPc_ = frameInstr_ = pc_;
     flow_ = false;
     traceFlow_ = t0flag_ && !tflag_;
 }
@@ -35,7 +35,10 @@ template <int MODEL> int Core<MODEL>::format020(int vector) { return (vector >= 
 // change of flow (UM 6.1.7): a branch taken, a jump, a return, an instruction trap (all of these go through jump(),
 // which sets flow_), and an instruction that writes the SR: MOVE to SR, ANDI / ORI / EORI to SR, STOP and RTE. An
 // instruction that writes only the CCR (MOVE to CCR, ANDI / ORI / EORI to CCR) is not a change of flow here: the
-// manual names SR manipulations only (a choice). A BKPT whose replacement word is executed is traced as that word
+// manual names SR manipulations only (a choice). STOP is one of the SR writes, so under 01 it is traced and does not
+// stop; UM 6-10 says so for 10 only (a choice). A BKPT whose replacement word is executed is traced as that word.
+// A trap taken by the instruction is stacked first, then the trace frame on top of it, so the trace handler runs
+// first (UM 6-20, 6.1.11; UM 6-6 reads as if the trace came after the RTE of the trap handler)
 template <int MODEL> bool Core<MODEL>::traced020() const {
     if (!traceFlow_ || flow_) return true;
     const uint16_t op = curOp_;
@@ -48,7 +51,7 @@ template <int MODEL> void Core<MODEL>::writeFrame020(int format, int vector, uin
     const uint32_t sp = a_[7];
     write<4>(sp, (uint32_t)sr << 16 | pc >> 16);
     write<4>(sp + 4, pc << 16 | formatWord(format, vector));
-    if (format == 2) write<4>(sp + 8, instrPc_);
+    if (format == 2) write<4>(sp + 8, frameInstr_);
 }
 
 // A group 1 or 2 exception (exception() with MODEL >= 2): frame $0 or $2 on the active supervisor stack, the MSP if
@@ -107,7 +110,8 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
 // RTE on the 68020 (UM 6.1.12, Figure 6-7), in supervisor mode. Reads the SR, PC and format word as two long words.
 // - $0: SR and PC, SP + 8. $2: SR and PC, SP + 12 (the instruction address is not read).
 // - $1 (throwaway): SP + 8 on the stack that holds the frame, then the SR, which may select another stack; then RTE
-//   starts again with the frame on top of the stack now active.
+//   starts again with the frame on top of the stack now active. If that SR has S = 0, it is the USP, read with the
+//   user data function code (UM 6-20: the next frame may be on any of the three stacks).
 // - Any other format, and $9, $A, $B until the coprocessor interface and the bus fault frames exist: the format error
 //   exception (vector 14, frame $0 with the address of the RTE) below the frame, which stays (UM 6-22).
 // A chain of throwaway frames is followed at most 8 deep; a ninth is a format error. The manual sets no limit, but a
@@ -131,7 +135,7 @@ template <int MODEL> void Core<MODEL>::rte020() {
             jump(hi << 16 | lo >> 16);
             return;
         }
-        exception(14, instrPc_, 4);
+        exception(14, frameInstr_, 4);
         return;
     }
 }
