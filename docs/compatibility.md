@@ -94,6 +94,10 @@ Source compatibility holds for code that uses the API as documented. It does not
 from the library version. It changes only in a minor or major version, and the changelog lists each value and what
 changed.
 
+`VERSION` increases at most once per release. All changes of `CpuState` between two releases share one new value,
+so each new `VERSION` comes with one release. A state saved by a build of `main` between two releases may already carry
+the new value without all of the release's fields, and these rules do not cover it.
+
 ### Storing a state
 
 How a state is written to a file is up to you. Write the fields one by one, together with `version`, and read them
@@ -104,7 +108,7 @@ field then stops the build, so it is not left out of your files.
 
 ### Loading older states
 
-`loadState()` accepts a state saved by any earlier version with the same major version. To load one, fill
+`loadState()` accepts a state saved by any earlier release with the same major version. To load one, fill
 the fields that its `VERSION` had, leave the others value-initialized (`m68k::CpuState s{};`), and set `version` to
 the value it was saved with.
 
