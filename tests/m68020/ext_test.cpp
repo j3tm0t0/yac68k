@@ -145,6 +145,7 @@ struct Result {
     uint32_t d1;
     Call calls[512]; // outside the code: the data accesses
     int n;
+    uint16_t sr; // the SR the instruction ran with
 };
 
 // Reset, set A0, D1 and SR, run one instruction
@@ -158,6 +159,7 @@ void runOne(m68k::Cpu& cpu, TestBus& bus, uint32_t a0, uint16_t sr, Result& res)
     r.usp = 0x7000;
     cpu.setRegisters(r);
     bus.n = 0;
+    res.sr = sr;
     res.cycles = cpu.step();
     cpu.getRegisters(r);
     res.d1 = r.d[1];
@@ -187,12 +189,22 @@ void callsText(const Result& res, char* out, size_t size) {
     }
 }
 
+// The calls, and their function code: every operand access and portWidth() has the data FC of the mode, 5 in
+// supervisor mode, 1 in user mode (UM 5.1.1)
 void expectCalls(const char* name, const Result& res, const char* want) {
     char got[2048];
     callsText(res, got, sizeof got);
-    if (strcmp(got, want) == 0) return;
-    printf("FAIL %s: bus calls\n  want: %s\n  got:  %s\n", name, want, got);
-    failures++;
+    if (strcmp(got, want) != 0) {
+        printf("FAIL %s: bus calls\n  want: %s\n  got:  %s\n", name, want, got);
+        failures++;
+    }
+    const int fc = (res.sr & 0x2000) ? 5 : 1;
+    for (int i = 0; i < res.n; i++) {
+        if (res.calls[i].fc == fc) continue;
+        printf("FAIL %s: call %d (%c at $%lx) with FC %d, want %d\n", name, i, res.calls[i].kind,
+               (unsigned long)res.calls[i].addr, res.calls[i].fc, fc);
+        failures++;
+    }
 }
 
 bool make020(m68k::Cpu& cpu) {
@@ -238,9 +250,14 @@ bool onBus(m68k::Cpu& cpu, TestBus& bus, uint32_t addr, uint16_t sr = 0x2700) {
     static Result res;
     setup(bus, MOVE_B_READ);
     runOne(cpu, bus, addr, sr, res);
-    for (int i = 0; i < res.n; i++)
-        if (res.calls[i].kind == 'r' && res.calls[i].addr == addr) return true;
-    return false;
+    const int fc = (sr & 0x2000) ? 5 : 1;
+    bool found = false;
+    for (int i = 0; i < res.n; i++) {
+        if (res.calls[i].kind != 'r' || res.calls[i].addr != addr) continue;
+        CHECK(res.calls[i].fc == fc, "read at $%lx with FC %d, want %d", (unsigned long)addr, res.calls[i].fc, fc);
+        found = true;
+    }
+    return found;
 }
 
 // ---- extensionSize(), setExtension() ----
@@ -292,6 +309,10 @@ void testSetExtension() {
     // setExtension() again resets everything: classes, pages, fast pages above 16 MB, detail blocks
     CHECK(cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(1)), "setExtension(extensionSize(1))");
     CHECK(asksPortWidth(cpu, bus, 0x10100), "setExtension() kept the page class");
+    // Page 1 is in class 0 again: giving class 1 a width does not move page 1 back to it
+    CHECK(cpu.setBusClass(1, busClass(16)), "setBusClass(1) after setExtension()");
+    CHECK(asksPortWidth(cpu, bus, 0x10100), "setExtension() kept page 1 in class 1");
+    CHECK(cpu.setBusClass(1, busClass(0)), "class 1 back to the default");
     CHECK(cpu.setPageClass(1, 1, 1), "setPageClass() after setExtension()");
     CHECK(asksPortWidth(cpu, bus, 0x10100), "setExtension() kept class 1 (it must be the default again)");
     CHECK(cpu.setFastPage32(true, 0x100, bus.mem, bus.mem), "setFastPage32() above 16 MB with a detail block");
@@ -319,6 +340,14 @@ void testBusClassArguments() {
     const int badWidths[] = {1, 4, 7, 9, 15, 24, 31, 33, 64, 255};
     for (int w : badWidths) CHECK(!cpu.setBusClass(1, busClass(w)), "setBusClass() with port width %d", w);
     CHECK(!cpu.setBusClass(-1, busClass(16)) && !cpu.setBusClass(16, busClass(16)), "setBusClass() n outside 0..15");
+    // Class 15, the last one, is usable
+    CHECK(cpu.setBusClass(15, busClass(16)) && cpu.setPageClass(5, 1, 15), "class 15");
+    {
+        static Result res15;
+        setup(bus, MOVE_L_READ);
+        runOne(cpu, bus, 0x50100, 0x2700, res15);
+        expectCalls("page 5 in class 15", res15, "r2@50100 r2@50102");
+    }
     CHECK(!cpu.setPageClass(1, 1, -1) && !cpu.setPageClass(1, 1, 16), "setPageClass() n outside 0..15");
     CHECK(!cpu.setPageClass(0xffff, 2, 0) && !cpu.setPageClass(0x10000, 1, 0), "setPageClass() above page 65535");
     CHECK(!cpu.setPageClass(0xfff0, 0xffffffffu, 0), "setPageClass() with a count that wraps");
@@ -430,6 +459,7 @@ void testWaitStates() {
         {"long read at 4n+1, 8-bit class", MOVE_L_READ, 0x40101, 8, 4 * R8},
         // aligned: one 4-byte cycle; 16 bits: two 2-byte cycles
         {"aligned long read, 32-bit class", MOVE_L_READ, 0x40100, 32, R32},
+        {"aligned long write, 32-bit class", MOVE_L_WRITE, 0x40100, 32, W32},
         {"aligned long write, 16-bit class", MOVE_L_WRITE, 0x40100, 16, 2 * W16},
         // long at 4n+3, 32 bits: 1 byte, then 3 bytes (read16 + read8)
         {"long read at 4n+3, 32-bit class", MOVE_L_READ, 0x40103, 32, R8 + R32},
@@ -729,8 +759,9 @@ void testUnmapTakesNoBlock() {
     // The area that has the block can still be mapped again
     CHECK(cpu.setFastPage32(true, 0x0701, host, host), "mapping in the area that keeps its block");
 
+    static ExtMemory mem2; // a block belongs to one Cpu
     m68k::Cpu cpu2(&bus);
-    if (!make020(cpu2, mem.bytes, 1)) return;
+    if (!make020(cpu2, mem2.bytes, 1)) return;
     CHECK(cpu2.setBusClass(2, busClass(16)) && cpu2.setPageClass(0x0110, 0x10, 2), "part of area 1");
     CHECK(cpu2.setPageClass(0x0100, 0x0100, 0), "the whole of area 1 back to class 0");
     CHECK(asksPortWidth(cpu2, bus, 0x01100100), "area 1 is not in class 0 again");
@@ -808,8 +839,9 @@ void testFailedCallKeepsBlocks() {
     // The one block is still there: for area 9, and for area 1 or 3 too
     CHECK(cpu.setPageClass(0x0910, 1, 2), "a refused setPageClass() used up the detail block");
     // The same with setFastPage32() after a refused call
+    static ExtMemory mem2; // a block belongs to one Cpu
     m68k::Cpu cpu2(&bus);
-    if (!make020(cpu2, mem.bytes, 1)) return;
+    if (!make020(cpu2, mem2.bytes, 1)) return;
     CHECK(cpu2.setBusClass(2, busClass(16)), "class 2");
     CHECK(!cpu2.setPageClass(0x01f0, 0x0120, 2), "pages $1F0-$30F with one detail block");
     CHECK(cpu2.setFastPage32(true, 0x0a00, bus.mem, bus.mem), "a refused setPageClass() used up the detail block");
@@ -915,6 +947,28 @@ void testNotInState() {
     setup(bus, MOVE_L_READ);
     runOne(cpu, bus, 0x10100, 0x2700, res);
     expectCalls("block after loadState()", res, "r2@10100 r2@10102");
+
+    // A state saved with one configuration of the block does not bring it back: the classes, page classes and fast
+    // pages above 16 MB set after saveState() stay
+    static ExtMemory mem1;
+    static uint8_t host[0x10000];
+    m68k::Cpu cpu2(&bus);
+    if (!make020(cpu2, mem1.bytes, 1)) return;
+    CHECK(cpu2.setBusClass(1, busClass(16)) && cpu2.setPageClass(1, 1, 1) && cpu2.setPageClass(2, 1, 1),
+          "first configuration");
+    CHECK(cpu2.setFastPage32(true, 0x0100, host, host), "fast page at $01000000");
+    m68k::CpuState s2;
+    cpu2.saveState(s2);
+    CHECK(cpu2.setBusClass(1, busClass(8)) && cpu2.setPageClass(2, 1, 0), "second configuration");
+    CHECK(cpu2.setFastPage32(true, 0x0100, nullptr, nullptr) && cpu2.setFastPage32(true, 0x0101, host, host),
+          "fast pages of the second configuration");
+    CHECK(cpu2.loadState(s2), "loadState() of the first configuration");
+    setup(bus, MOVE_L_READ);
+    runOne(cpu2, bus, 0x10100, 0x2700, res);
+    expectCalls("class 1 after loadState()", res, "r1@10100 r1@10101 r1@10102 r1@10103");
+    CHECK(asksPortWidth(cpu2, bus, 0x20100), "page 2 went back to class 1 with loadState()");
+    CHECK(onBus(cpu2, bus, 0x01000100), "the fast page at $01000000 came back with loadState()");
+    CHECK(!onBus(cpu2, bus, 0x01010100), "loadState() removed the fast page at $01010000");
 }
 
 } // namespace
