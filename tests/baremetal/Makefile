@@ -38,16 +38,10 @@ CXXFLAGS := $(ARCH) $(TARGET_FLAGS) $(CXXSTD) -O2 -Wall -Wextra -Werror -ffreest
 LDFLAGS := $(ARCH) -nostdlib -nostartfiles -T link.ld
 LDLIBS := -lgcc
 
-# The FPU is not in YAC68K_SRCS yet
-CORE_SRCS := $(YAC68K_SRCS) $(YAC68K_DIR)/src/fpu_arith.cpp $(YAC68K_DIR)/src/fpu_functions.cpp \
-             $(YAC68K_DIR)/src/fpu.cpp $(YAC68K_DIR)/src/mc68881.cpp
+CORE_SRCS := $(YAC68K_SRCS) $(YAC68K_MC68881_SRCS)
 SRCS := $(CORE_SRCS) main.cpp startup.cpp runtime.cpp setjmp.S
 OBJS := $(addprefix $(BUILD)/,$(addsuffix .o,$(notdir $(SRCS))))
-HDRS := baremetal_setjmp.h semihost.h $(YAC68K_DEPS) $(YAC68K_DIR)/src/fpu.h $(YAC68K_DIR)/src/fpu_arith.h \
-        $(YAC68K_DIR)/src/fpu_internal.h $(YAC68K_DIR)/src/fpu_tables.inc \
-        $(YAC68K_DIR)/src/fpu_constants.inc $(YAC68K_DIR)/src/fpu_powers.inc \
-        $(YAC68K_DIR)/tests/fpu_arith_cases.h $(YAC68K_DIR)/tests/fpu_sequence.h \
-        $(YAC68K_DIR)/src/mc68881.h $(YAC68K_DIR)/tests/mc68881_sequence.h
+HDRS := baremetal_setjmp.h semihost.h $(YAC68K_DEPS) $(wildcard $(YAC68K_DIR)/tests/*.h)
 
 vpath %.cpp $(YAC68K_DIR)/src .
 

@@ -1,7 +1,8 @@
 # FPU
 
-In development. The library has no FPU yet: line F opcodes take the line F exception. This file describes the parts that
-exist as internal code, and the decisions behind them.
+The library has the MC68881 as a peripheral of a 68000 or 68010 (`yac68k/mc68881.h`). A CPU with the coprocessor
+instructions does not exist yet: on the 68000, line F opcodes take the line F exception. This file describes the FPU and
+the decisions behind it.
 
 The model is the MC68881/MC68882. The sources are the MC68881/MC68882 User's Manual, first edition, 1987 (UM), and the
 M68000 Family Programmer's Reference Manual (PRM).
@@ -9,8 +10,7 @@ M68000 Family Programmer's Reference Manual (PRM).
 ## Arithmetic
 
 `src/fpu_arith.h`, `src/fpu_arith.cpp` and `src/fpu_functions.cpp` compute in extended precision with integers only: no
-host floating point, no heap, no libc. They are not in `yac68k.cmake` or `yac68k.mk`. Every platform gives the same
-results.
+host floating point, no heap, no libc. Every platform gives the same results.
 
 - Conversion of byte, word, long, single, double and extended, with rounding (four modes, three precisions)
 - Add, subtract, multiply, compare
@@ -49,16 +49,16 @@ Stack use on a Cortex-M3, measured by `tests/baremetal` with generated operands:
 1070 bytes for the transcendental functions, depending on the compiler (GCC and Clang with `-O2`, GCC with `-Os`). This
 is a measurement, not a proven limit. The test fails above 2048 bytes.
 
-A program that does not use the FPU does not pay for it: when the core is linked as a static library, no code or table of
+A program that does not use the FPU does not pay for it: the FPU is a library of its own, and no code or table of
 the FPU gets into the program. CI checks this with the map file (`make -C tests/baremetal check-without-fpu`).
 
 ## Registers and command words
 
-`src/fpu.h` has the FPU without a CPU: the registers, and the command words, the second word of an FPU instruction.
-`decode()` says what a command needs from the caller: the length of the operand, the allowed addressing modes, a data
-register, the instruction address. `execute()` then does the whole operation. Between the two the FPU keeps no state, so
-a bus error while the caller reads an operand leaves it unchanged, and the caller can start again. Only FMOVEM of FP
-registers goes register by register: those already written stay.
+`yac68k/detail/fpu.h` (internal) has the FPU without a CPU: the registers, and the command words, the second word of an
+FPU instruction. `decode()` says what a command needs from the caller: the length of the operand, the allowed addressing
+modes, a data register, the instruction address. `execute()` then does the whole operation. Between the two the FPU
+keeps no state, so a bus error while the caller reads an operand leaves it unchanged, and the caller can start again.
+Only FMOVEM of FP registers goes register by register: those already written stay.
 
 `condition()` evaluates the condition of FBcc, FScc, FDBcc and FTRAPcc. An exception that is enabled in FPCR stays
 pending after a result in an FP register, and the next instruction returns its vector; after a store it is returned at
@@ -72,11 +72,12 @@ wrapped as in IEEE 754. The exception frames of the CPU do not exist yet; for FS
 
 ## As a peripheral of a 68000 or 68010
 
-`src/mc68881.h` has the MC68881 on a 16-bit bus (UM 11.2.1), for a CPU without a coprocessor interface: software writes
-a command word, reads the response register, and does what the response asks for (UM section 7). `read16()` and
+`yac68k/mc68881.h` has the MC68881 on a 16-bit bus (UM 11.2.1), for a CPU without a coprocessor interface: software
+writes a command word, reads the response register, and does what the response asks for (UM section 7). `read16()` and
 `write16()` access the register that address bits 4-1 select. The dialogs follow UM 7.5, the responses UM Table 7-7. An
 instruction is executed at once, so the FPU is never busy, but the responses still come in the order of the manual. A
 driver has to poll as the manual describes, because execution times may be added later.
+[examples/mc68881.cpp](../examples/mc68881.cpp) is a small 68000 program with such a driver.
 
 The chip sees only address bits 4-1 on this bus, so every byte access is an access to the whole word:
 

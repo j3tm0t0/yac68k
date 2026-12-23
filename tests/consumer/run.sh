@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds and runs examples/hello.cpp in each supported way of adding yac68k to a project. Used by CI.
+# Builds and runs examples/hello.cpp, and in most of them examples/mc68881.cpp, in each supported way of adding yac68k
+# to a project. Used by CI.
 #
 #   tests/consumer/run.sh [WORKDIR]    (default: build-consumer under the repository root)
 #
@@ -43,6 +44,20 @@ run() {
     esac
 }
 
+# run_fpu NAME EXECUTABLE: examples/mc68881.cpp, linked with the library of the MC68881
+run_fpu() {
+    echo "== $1, MC68881"
+    out=$("$2") || fail "$1: exit code $? (output: $out)"
+    [ "$out" = 1.4142135623730950 ] || fail "$1: unexpected output $out"
+}
+
+# run_state NAME EXECUTABLE: tests/consumer/fpu_state.cpp, linked with the library of the MC68881 only
+run_state() {
+    echo "== $1, MC68881 without the CPU"
+    out=$("$2") || fail "$1: exit code $? (output: $out)"
+    [ "$out" = 12345 ] || fail "$1: unexpected output $out"
+}
+
 no_tests() {
     n=$(cd "$1" && ctest -N | sed -n 's/^Total Tests: //p')
     [ "$n" = 0 ] || fail "$1: $n tests were added by yac68k"
@@ -52,6 +67,7 @@ cmake -S "$root/tests/consumer" -B "$work/subdirectory" -DCMAKE_BUILD_TYPE=Relea
 cmake --build "$work/subdirectory" --parallel
 no_tests "$work/subdirectory"
 run add_subdirectory "$work/subdirectory/consumer"
+run_fpu add_subdirectory "$work/subdirectory/consumer_fpu"
 
 cmake -S "$root" -B "$work/lib" -DCMAKE_BUILD_TYPE=Release -DYAC68K_BUILD_TESTS=OFF -DYAC68K_BUILD_EXAMPLES=OFF
 cmake --build "$work/lib" --parallel
@@ -62,6 +78,8 @@ cmake -S "$root/tests/consumer/find_package" -B "$work/find_package" -DCMAKE_BUI
     -Dyac68k_DIR="$(dirname "$config")"
 cmake --build "$work/find_package" --parallel
 run find_package "$work/find_package/consumer"
+run_fpu find_package "$work/find_package/consumer_fpu"
+run_state find_package "$work/find_package/consumer_state"
 # from 1.0 on, another major version is not compatible, newer or older
 for other in 2.0 0.1; do
     if cmake -S "$root/tests/consumer/find_package" -B "$work/find_package_$other" -Dyac68k_DIR="$(dirname "$config")" \
@@ -76,14 +94,19 @@ cmake -S "$root/tests/consumer/fetchcontent" -B "$work/fetchcontent" -DCMAKE_BUI
     -DYAC68K_GIT_REPOSITORY="$root" -DYAC68K_GIT_TAG="$(git -C "$root" rev-parse HEAD)"
 cmake --build "$work/fetchcontent" --parallel
 no_tests "$work/fetchcontent"
+[ -z "$(find "$work/fetchcontent" -name "*yac68k_mc68881.a")" ] ||
+    fail "FetchContent: built the MC68881, which nothing uses"
 run FetchContent "$work/fetchcontent/consumer"
 
 cmake -S "$root/tests/consumer/sources" -B "$work/sources" -DCMAKE_BUILD_TYPE=Release
 cmake --build "$work/sources" --parallel
 run yac68k.cmake "$work/sources/consumer"
+run_fpu yac68k.cmake "$work/sources/consumer_fpu"
+run_state yac68k.cmake "$work/sources/consumer_state"
 
 make -C "$root/tests/consumer" CONSUMER="$work/make/consumer"
 run yac68k.mk "$work/make/consumer"
+run_fpu yac68k.mk "$work/make/consumer_fpu"
 
 mkdir -p "$work/plain"
 "$cxx" -std=c++11 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -I"$root/include" \

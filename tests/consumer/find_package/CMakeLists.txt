@@ -7,3 +7,8 @@ set(YAC68K_REQUIRED_VERSION 1.0 CACHE STRING "version given to find_package (run
 find_package(yac68k ${YAC68K_REQUIRED_VERSION} REQUIRED)
 add_executable(consumer ../../../examples/hello.cpp)
 target_link_libraries(consumer PRIVATE yac68k::yac68k)
+add_executable(consumer_fpu ../../../examples/mc68881.cpp)
+target_link_libraries(consumer_fpu PRIVATE yac68k::yac68k yac68k::mc68881)
+# without the CPU
+add_executable(consumer_state ../fpu_state.cpp)
+target_link_libraries(consumer_state PRIVATE yac68k::mc68881)

@@ -1,5 +1,5 @@
-// yac68k: coprocessor interface registers and dialogs of the MC68881 (see mc68881.h)
-#include "mc68881.h"
+// yac68k: coprocessor interface registers and dialogs of the MC68881 (see yac68k/mc68881.h)
+#include "yac68k/mc68881.h"
 
 namespace m68k {
 
@@ -564,5 +564,10 @@ bool Mc68881::loadState(const Mc68881State& s) {
     for (int i = 0; i <= kUnitData; i++) frame_[i] = s.frame[i];
     return true;
 }
+
+#if __cplusplus < 201703L
+// Before C++17, odr-used static constexpr members need a definition outside the class
+constexpr uint32_t Mc68881State::VERSION;
+#endif
 
 } // namespace m68k

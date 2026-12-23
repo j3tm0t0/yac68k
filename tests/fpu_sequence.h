@@ -1,7 +1,7 @@
 // A generated sequence of commands for src/fpu.cpp, used by fpu_test.cpp and on bare metal: every command word, enabled
 // exceptions, conditions, FMOVEM. The checksum over everything that the FPU returns must be the same on all platforms.
 #pragma once
-#include "../src/fpu.h"
+#include "yac68k/detail/fpu.h"
 #include "fpu_arith_cases.h"
 
 namespace fpu_sequence {
