@@ -449,9 +449,11 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     DF set, the bus locked again (UM 6-26); with DF clear the handler emulated the whole instruction, and RTE goes on
     after it with the SR of the frame (UM 6-25). So every completed read and write is on the bus once (the operands of
     a locked sequence, with DF set, are the exception).
-  - The frame goes on the supervisor stack below what the instruction had pushed: MOVEM to -(A7), which moves A7 only
-    at its end, puts it below the lowest byte it was writing. Other data that an instruction wrote below the supervisor
-    SP is overwritten by the frame (this is not kept).
+  - The frame goes on the supervisor stack below the SSP at the start of the instruction, less the bytes that the
+    instruction pushes with -(A7) (all registers of MOVEM to -(A7), which moves A7 only at its end; 4 for any other
+    push), as for the 68010: neither what it pushed nor what the handler pushed for it is overwritten, also by a second
+    frame of the run after RTE. Other data that an instruction wrote below the supervisor SP is overwritten by the frame
+    (this is not kept).
   - The words that the manual calls internal (+$08, +$14, +$1C to +$22, +$28 to +$2A, +$30 to +$34, +$36 bits 11-0
     and +$38 to +$5B) are this library's own: the state of the instruction, its log of up to 9 long words of reads, and the change
     of the SP. Bits 15-12 of +$36 hold version 1; RTE of a $B frame of another version, or with values that do not fit,

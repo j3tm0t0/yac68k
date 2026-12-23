@@ -151,14 +151,21 @@ public:
     // The bytes that an instruction's -(A7) operands take below SP at most (4 for each; MOVEM: its transfers, the mask
     // is the extension word). Also counts a few opcodes whose bits only look like -(A7), such as Bcc with displacement
     // $27: their frame then goes a little lower, which RTE undoes
+    // The bytes that an instruction pushes with -(A7) (4 for each, whatever the size; an opcode of another kind whose
+    // bits match counts too: the frame only goes lower). 68010 and 68020
     static uint32_t predecA7Bytes(uint16_t op, uint16_t ext) {
         if ((op & 0xffbf) == 0x48a7) { // MOVEM regs,-(A7)
             uint32_t n = 0;
             for (uint16_t m = ext; m; m &= (uint16_t)(m - 1)) n++;
             return n * ((op & 0x40) ? 4 : 2);
         }
-        // The effective address field (MOVE to -(A7) moves A7 before its write: the frame goes below it anyway)
+        // The effective address field, and MOVE's destination
         uint32_t bytes = (op & 0x3f) == 0x27 ? 4 : 0;
+        if ((op & 0xc000) == 0 && (op & 0x3000) != 0 && (op & 0x0fc0) == 0x0f00) bytes += 4;
+        // PEA, JSR, BSR, LINK.W, LINK.L: the return address or An
+        if ((op & 0xffc0) == 0x4840 || (op & 0xffc0) == 0x4e80 || (op & 0xff00) == 0x6100 || (op & 0xfff0) == 0x4e50 ||
+            (op & 0xfff8) == 0x4808)
+            bytes += 4;
         // ADDX, SUBX, ABCD, SBCD -(Ay),-(Ax)
         if ((op & 0xa000) == 0x8000 && (op & 0x0138) == 0x0108 && (op & 0xc0) != 0xc0) {
             if ((op & 7) == 7) bytes += 4;

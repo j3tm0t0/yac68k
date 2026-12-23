@@ -580,13 +580,13 @@ int main() {
         gModel = Model::M68020;
         gSspHigh = 0;
     }
-    // 68EC020, SSP above 16 MB: the frame of MOVEM to -(A7) goes below the operand it was writing, on that SSP
+    // 68EC020, SSP above 16 MB: the frame of MOVEM to -(A7) goes below all that it pushes, on that SSP
     {
         // (SSP $01000000: the transfers are below A24, at $00FFFFxx)
         Test t = {"MOVEM.L D0-D3,-(A7)", {0x48e7, 0xf000}, 0, 0};
         gModel = Model::M68EC020;
         // df 2: DF set, and the write fails again in the run by RTE: the second frame where the first was. df 3: the
-        // handler does D2, and the write of D1 fails in that run: the second frame below D1
+        // handler does D2, and the write of D1 fails in that run: again below all four
         for (uint32_t ssp : {0x01008000u, 0x01000000u}) for (int df = 0; df < 4; df++) {
             gSspHigh = ssp & 0xff000000u;
             setup(t, 0x2700, 32);
@@ -598,7 +598,7 @@ int main() {
             cpu.step();
             cpu.getRegisters(q);
             cases++;
-            if (q.pc != HANDLER + 32 || q.ssp != ssp - 8 - 92) { printf("  68EC020 MOVEM -(A7) at %x: pc %x ssp %x\n", ssp, q.pc, q.ssp); fails++; continue; }
+            if (q.pc != HANDLER + 32 || q.ssp != ssp - 16 - 92) { printf("  68EC020 MOVEM -(A7) at %x: pc %x ssp %x\n", ssp, q.pc, q.ssp); fails++; continue; }
             if (df == 0 || df == 3) {
                 b.w32(ssp - 8, d2);
                 b.w16(q.ssp + 0xa, b.r16(q.ssp + 0xa) & ~0x100);
@@ -607,7 +607,7 @@ int main() {
                 b.failAt = 24; b.dataCalls = 0;
                 cpu.step(); // RTE, the write of D1 fails
                 cpu.getRegisters(q);
-                if (q.pc != HANDLER + 32 || q.ssp != ssp - 12 - 92 || b.r32(ssp - 4) != d3 || b.r32(ssp - 8) != d2) {
+                if (q.pc != HANDLER + 32 || q.ssp != ssp - 16 - 92 || b.r32(ssp - 4) != d3 || b.r32(ssp - 8) != d2) {
                     printf("  68EC020 MOVEM -(A7) at %x, D1: pc %x ssp %x d3 %x/%x d2 %x/%x\n", ssp, q.pc, q.ssp, b.r32(ssp - 4), d3, b.r32(ssp - 8), d2); fails++; continue;
                 }
                 b.w32(ssp - 12, d1);
@@ -617,7 +617,7 @@ int main() {
                 b.failAt = 24; b.dataCalls = 0; // after the 23 long words of the frame that RTE reads
                 cpu.step(); // RTE, the write of D2 fails again
                 cpu.getRegisters(q);
-                if (q.pc != HANDLER + 32 || q.ssp != ssp - 8 - 92 || b.r32(ssp - 4) != d3) {
+                if (q.pc != HANDLER + 32 || q.ssp != ssp - 16 - 92 || b.r32(ssp - 4) != d3) {
                     printf("  68EC020 MOVEM -(A7) at %x, again: pc %x ssp %x d3 %x/%x\n", ssp, q.pc, q.ssp, b.r32(ssp - 4), d3); fails++; continue;
                 }
             }
@@ -630,13 +630,13 @@ int main() {
         gModel = Model::M68020;
         gSspHigh = 0;
     }
-    // The SSP wraps: MOVEM to -(A7) from SSP 0, CMPI.L #,-(A7) from SSP 0 with a second fault, and the lowest transfer
-    // of MOVEM 64 bytes below an SSP that is not long-aligned: the frames stay below what was pushed
+    // The SSP wraps: MOVEM to -(A7) from SSP 0, CMPI.L #,-(A7) from SSP 0 with a second fault, and MOVEM of 16
+    // registers from an SSP that is not long-aligned: the frames go right below all that the instruction pushes
     {
-        struct W { const char* name; std::vector<uint16_t> code; uint32_t ssp; long failAt; uint32_t keep, keepLen; };
+        struct W { const char* name; std::vector<uint16_t> code; uint32_t ssp; long failAt; uint32_t keep, keepLen, pushed; };
         const W ws[] = {
-            {"MOVEM.L D0-D3,-(A7) from SSP 0", {0x48e7, 0xf000}, 0, 2, 0xfffffffc, 4},
-            {"MOVEM.L D0-D7/A0-A7,-(A7) from $8002", {0x48e7, 0xffff}, 0x8002, 31, 0x7fc6, 60},
+            {"MOVEM.L D0-D3,-(A7) from SSP 0", {0x48e7, 0xf000}, 0, 2, 0xfffffffc, 4, 16},
+            {"MOVEM.L D0-D7/A0-A7,-(A7) from $8002", {0x48e7, 0xffff}, 0x8002, 31, 0x7fc6, 60, 64},
         };
         for (const W& w : ws) for (int ec = 0; ec < 2; ec++) {
             gModel = ec ? Model::M68EC020 : Model::M68020;
@@ -656,7 +656,7 @@ int main() {
             cpu.step();
             cpu.getRegisters(q);
             cases++;
-            const bool ok = q.pc == HANDLER + 32 && keep - (q.ssp + 92) < 8; // the frame right below the pushed data and the faulted operand
+            const bool ok = q.pc == HANDLER + 32 && q.ssp + 92 == keep + w.keepLen - w.pushed; // below all that MOVEM pushes
             cpu.step(); // RTE, DF set
             Registers r; cpu.getRegisters(r);
             bool kept = true;

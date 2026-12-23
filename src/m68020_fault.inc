@@ -444,7 +444,6 @@ template <int MODEL> void Core<MODEL>::rerunFetch020() {
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;
     movemResume_ = false;
-    rerunLowSet_ = false;
     if (trace && !noTrace_) exception(9, pc_, 4);
     imgKey_[0] = imgKey_[1] = 0; // the images of a $B frame were for this run only
     fetchHook_ = pfMark_[0] != 0;
@@ -491,8 +490,6 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     if (!data && !used) deferFetch020(addr, fc); // returns if the fault is taken now
     const bool locked = data && opLock_ != 0xffff;
     const uint16_t lock = opLock_;
-    const bool lowSet = rerunLowSet_ && rerunLowM_ == mflag_;
-    const uint32_t low = rerunLow_;
     keepMovem020();
     clearFaults020();
     updateAttention();
@@ -547,19 +544,16 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     tflag_ = t0flag_ = false;
     const uint32_t here = a_[7]; // MOVEM to registers that has loaded A7 in supervisor mode goes on with it
     // The registers go back to their values at the start (MOVEM to registers keeps those it has loaded). The frame goes
-    // below that SSP as it was then, or as it is, whichever is lower
-    // (Distances on the SP wrap: a push from SSP 0 is below it)
-    if ((int32_t)(startHere - a_[7]) < 0) a_[7] = startHere;
-    // In a run by RTE of $B: no higher than that frame, which was below the operands of the instruction's -(A7) (the
-    // run may not have reached them yet; the handler may have done one)
-    if (lowSet && inInstr && a_[7] - low - 1 < 64 + 3) a_[7] = low; // (that frame: at most 67 bytes below)
-    // MOVEM to -(A7) moves A7 at its end: the frame goes below the operand it was writing, so that it overwrites none
-    // of the registers pushed so far, nor the bytes of that operand (a choice; the UM puts the frame at SP). Other
-    // pushes with -(A7) move A7 first. Data written below the supervisor SP in other ways is not kept, as with an
-    // interrupt
-    // (opAddr_: the transfer's address as the instruction has it, all 32 bits; at most 64 bytes below A7, which wraps)
-    if (data && opWrite_ && (instrOp_ & 0xffbf) == 0x48a7 && wasSuper && superNow && sameM && a_[7] - opAddr_ - 1 < 64)
-        a_[7] = opAddr_ & ~3u;
+    // below the SSP at the start, or as it is if lower (an (A7)+ operand above it is not overwritten), and below the
+    // bytes that the instruction pushes with -(A7) from there (predecA7Bytes(): MOVEM to -(A7) moves A7 at its end; a
+    // run by RTE has the same start SSP and pushes the same): so it overwrites neither what was pushed, by the
+    // instruction or by the handler, nor what is still to be pushed. Other data below the SP is not kept, as with an
+    // interrupt (the UM puts the frame at SP). Distances from the start SSP, modulo 2^32: the SSP can wrap
+    if ((int32_t)(a_[7] - startHere) > 0) a_[7] = startHere;
+    if (wasSuper && superNow && sameM) {
+        const uint32_t pushed = predecA7Bytes(instrOp_, snapIrc_);
+        if (startHere - a_[7] < pushed) a_[7] = startHere - pushed;
+    }
     if (kind != 4) {
         for (int i = 0; i < 8; i++) d_[i] = snapD_[i];
         for (int i = 0; i < 7; i++) a_[i] = snapA_[i];
@@ -665,7 +659,6 @@ template <int MODEL> void Core<MODEL>::rteA020(uint32_t sp, uint32_t hi, uint32_
 // RTE of a $B frame (92 bytes at sp; the first two long words read). The version and the last long word are read
 // first: up to there a bus error is an ordinary one (the faulty frame stays). After it, one is a double fault
 template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_t lo) {
-    const bool frameM = mflag_;
     if (rerunDepth_ >= 8) {
         noTrace_ = true;
         exception(14, frameInstr_, 4);
@@ -767,20 +760,12 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         faultSsw_ = (uint16_t)(ssw & 0x01ff);
         faultOut_ = (uint32_t)w[0x18 / 2] << 16 | w[0x1a / 2];
     }
-    const uint32_t outerLow = rerunLow_;
-    const bool outerSet = rerunLowSet_, outerM = rerunLowM_;
-    rerunLow_ = sp + FRAME_B_SIZE; // an SP (all 32 bits, also on the 68EC020)
-    rerunLowSet_ = true;
-    rerunLowM_ = frameM;
     rerunDepth_++;
     noTrace_ = false;
     const uint16_t op = ird_;
     beginInstr020(op);
     handlers_[index_[op]](this, op);
     rerunDepth_--;
-    rerunLow_ = outerLow;
-    rerunLowSet_ = outerSet;
-    rerunLowM_ = outerM;
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;
     movemResume_ = false;
