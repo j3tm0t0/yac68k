@@ -127,7 +127,8 @@ struct Touch {
     bool optional;
     bool operator<(const Touch& o) const {
         if (write != o.write) return o.write;
-        return addr != o.addr ? addr < o.addr : optional < o.optional;
+        if (addr != o.addr) return addr < o.addr;
+        return fc != o.fc ? fc < o.fc : optional < o.optional;
     }
 };
 
@@ -145,7 +146,7 @@ public:
         int size;
         bool write;
         uint32_t value;
-        bool watched; // the byte at `watch` was read before this call
+        bool watched; // the byte at `watch` was read before this call, and after `watchFrom` calls
     };
     Call calls[8] = {};
     int callCount = 0;
@@ -157,6 +158,7 @@ public:
     uint8_t currentLevel = 0, accessStatus = 0;
     uint32_t failAt = 0;
     uint32_t watch = 0;
+    int watchFc = 0, watchFrom = 0;
     bool watched = false, wrongSize = false; // a size that is not 1, 2 or 4 in CPU space
 
     uint8_t read8(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
@@ -190,7 +192,7 @@ private:
         for (int i = 0; i < size && count < 1024; i++) {
             const Touch t = {a + (uint32_t)i, write, fc, false};
             log[count++] = t;
-            if (!write && t.addr == watch) watched = true;
+            if (!write && t.addr == watch && fc == watchFc && callCount >= watchFrom) watched = true;
         }
         if (fc != portFc) wrongPort = true; // the port was asked for with another function code
     }
@@ -626,6 +628,10 @@ private:
         while (i < n || k < m.count) {
             if (i < n && k < m.count && got[i].addr == m.touched[k].addr && got[i].write == m.touched[k].write) {
                 if (got[i].fc != m.touched[k].fc) {
+                    if (m.touched[k].optional) {
+                        k++;
+                        continue;
+                    }
                     check(name, "function code", (unsigned long)got[i].fc, (unsigned long)m.touched[k].fc);
                     return;
                 }

@@ -8,7 +8,8 @@
 // - The value of the reserved word of the module frame (+6), the access level in the frame of type $00, and the saved
 //   stack pointer in the frame of type $00 with the arguments on the stack ("does not save the stack pointer", 9-19).
 //   These bytes may also stay as they are
-// - How many bytes the read at the stack pointer has, by which CALLM verifies the caller's right to read there
+// - How many bytes the read at the stack pointer has, by which CALLM verifies the caller's right to read there: 1 to 4.
+//   If the arguments are copied, this read may also be the one of the first arguments
 // - The size of the accesses to the access level registers, which are bytes on D31-D24
 // - Whether the reserved fields are read, and what else is read before a format error is found
 // Not tested: an odd entry address or return address (address error), and bits that are not 0 in the reserved fields of
@@ -109,7 +110,15 @@ void rtm(Model& m, int field) {
     const uint32_t first = m.read(frame, 1);
     const bool levels = (first & 31) == 1;
     if (!recognized(first) || (levels && refused(false))) {
-        m.mayRead(frame + 1, 23);
+        if (recognized(first)) { // all that 9.8.2 names is read before the hardware is asked
+            m.read(frame + 1, 1);
+            m.mayRead(frame + 2, 1);
+            m.read(frame + 3, 1);
+            m.mayRead(frame + 4, 8);
+            m.touch(frame + 12, 12, false, m.fc(1));
+        } else {
+            m.mayRead(frame + 1, 23);
+        }
         m.exception(14, 0);
         return;
     }
@@ -150,7 +159,7 @@ void checkCalls(const char* name, bool call, bool levels, uint32_t descriptor, i
         const Bus::Call& c = b.calls[i];
         if (c.size < 1 || c.size > 4) continue; // Tester has counted a failure
         const uint32_t top = c.value >> (8 * (c.size - 1)) & 0xff;
-        if (call && c.write && !c.watched) early++;
+        if (c.write && !c.watched) early++;
         if (c.addr == STATUS && !c.write && status < 0) status = i;
         else if (call && c.addr == CAL && !c.write && cal < 0) cal = i;
         else if (c.addr == (call ? IAL : DAL) && c.write && top == level && access < 0) access = i;
@@ -168,8 +177,11 @@ void checkCalls(const char* name, bool call, bool levels, uint32_t descriptor, i
     if (!b.failAt || b.failAt == STATUS) {
         t.expect(b.callCount == all, name, "all calls in CPU space");
         t.expect(status == last, name, "the access status comes last");
+    } else {
+        t.expect(status < 0, name, "no access status before a call that fails");
     }
-    t.expect(early == 0, name, "the right to read the stack is verified before the hardware is asked");
+    // CALLM: the read at the stack pointer, after the current access level. RTM: the saved stack pointer
+    t.expect(early == 0, name, "the stack is read before the hardware is asked");
     if (call) t.expect(cal == 0, name, "the current access level comes first");
 }
 
@@ -217,6 +229,8 @@ bool runCallm(uint32_t seed, int field, uint32_t first, uint32_t arguments, int 
     t.m.m.write(entry, 2, (uint32_t)(reg < 0 ? (int)rnd.below(16) : reg) << 12);
     const int fc = t.m.fc(o.space);
     t.bus().watch = t.m.a[7];
+    t.bus().watchFc = t.m.fc(1);
+    t.bus().watchFrom = 1;
     setHardware(hardware, (uint8_t)current);
     if (!t.run("CALLM", [&](Model& m) { callm(m, field); })) return false;
     checkCalls("CALLM", true, recognized(first) && (first & 31) == 1, o.addr, fc, level);
@@ -238,6 +252,9 @@ bool runRtm(uint32_t seed, int reg, uint32_t first, uint32_t arguments, const Ha
     t.m.m.write(frame + 12, 4, randomPc());
     t.m.m.write(frame + 16, 4, rnd.value());
     t.m.m.write(frame + 20, 4, rnd.next());
+    t.bus().watch = frame + 20;
+    t.bus().watchFc = t.m.fc(1);
+    t.bus().watchFrom = 0;
     setHardware(hardware, 0);
     if (!t.run("RTM", [&](Model& m) { rtm(m, reg); })) return false;
     checkCalls("RTM", false, recognized(first) && (first & 31) == 1, 0, 0, level);
