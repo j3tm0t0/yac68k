@@ -529,6 +529,8 @@ public:
     // The memory comes from the user and must stay valid while it is set: at least extensionSize(n) bytes, aligned
     // for a pointer, with n detail blocks (0 to 127) for 16 MB areas above the first. The CPU never allocates or frees
     // it. The block is configuration, not part of CpuState, and stays set across setModel().
+    // A detail block, once taken by an area, stays with it until the next setExtension(): unmapping its fast pages,
+    // clearFastPages() or giving the whole area one class again does not give it back.
     //   alignas(void*) static unsigned char ext[m68k::Cpu::extensionSize(1)];
     //   cpu.setExtension(ext, sizeof ext);
     static constexpr size_t extensionSize(int detailBlocks = 0) {
