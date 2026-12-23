@@ -734,6 +734,7 @@ public:
 
 private:
     Cpu(Bus* bus, detail::SameSettings);
+    int stepOther(); // step() of the models other than the 68000 (src/m68k.cpp)
 
     // The core (Core<MODEL>, src/m68k_core.h), constructed here with placement new. It is reached at a fixed offset
     // from this, without a pointer to load, which matters when step() is called per instruction.

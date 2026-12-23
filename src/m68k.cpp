@@ -229,11 +229,15 @@ template <int MODEL> int stepCore(Core<MODEL>* c) {
 }
 } // namespace
 
+#ifdef YAC68K_OTHER_MODELS
 #define YAC68K_STEP(N, f) stepCore(coreAs<N>(storage_))
+// step() of the models other than the 68000, out of line: the choice among them stays out of the 68000's path
+YAC68K_NOINLINE int Cpu::stepOther() { return YAC68K_PICK1(YAC68K_STEP, _); }
+#endif
 
 int Cpu::step() {
 #ifdef YAC68K_OTHER_MODELS
-    if (core()->model_ != Model::M68000) return YAC68K_PICK1(YAC68K_STEP, _);
+    if (core()->model_ != Model::M68000) return stepOther();
 #endif
     // The 68000 here, not through stepCore(): compilers do not inline a function that calls setjmp
     Core<0>* c = coreAs<0>(storage_);
