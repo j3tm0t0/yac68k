@@ -159,6 +159,10 @@ jobs:
           cmake --build build --parallel --target yac68k_fpu_oracle_test yac68k_fpu_constants_gen
       - name: The generated constants are up to date
         run: build/yac68k_fpu_constants_gen | diff - src/fpu_constants.inc
+      - name: Packed decimal rounds correctly
+        run: |
+          python3 tests/fpu_decimal_proof.py table | diff - src/fpu_powers.inc
+          python3 tests/fpu_decimal_proof.py
       - name: Compare
         run: |
           status=0

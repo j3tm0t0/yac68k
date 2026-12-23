@@ -16,6 +16,7 @@ heap, no libc. They are not in `yac68k.cmake` or `yac68k.mk`. Every platform giv
 - Divide, square root, FREM and FMOD with the quotient byte
 - FABS, FNEG, FINT, FINTRZ, FGETEXP, FGETMAN, FSCALE, FSGLMUL, FSGLDIV
 - FTST, the condition codes, the 32 conditions with BSUN, and FMOVECR
+- Conversion from and to packed decimal, with the k-factor
 
 What differs from x87 and from most IEEE 754 libraries:
 
@@ -26,6 +27,11 @@ What differs from x87 and from most IEEE 754 libraries:
 - INEX2 means that rounding lost something. An overflow alone does not set it.
 - Single and double rounding precision limit the exponent range too, not only the mantissa.
 - When both operands are NANs, the result is the one in the destination.
+
+Packed decimal is correctly rounded in both directions, in every rounding mode and over the whole range. The manual
+promises less: 0.97 units in the last digit to nearest and 1.47 in the other modes, and only in the range of double
+precision (UM 4-7). The last digit can therefore differ from that of a real chip. The conversions multiply by a power of
+five of 192 bits; `tests/fpu_decimal_proof.py` prints the table of powers and proves that this is enough.
 
 ## Where the manuals contradict each other or say nothing
 
@@ -55,6 +61,13 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Bits of the FMOVECR constants, and INEX2 | the contents of the ROM are not stated | the exact constant, rounded once with the selected mode and precision; INEX2 if that is inexact, also in extended precision |
 | OVFL after FMOVECR | UM 4-70 says cleared; 10^64 and more exceed single precision, 10^512 and more double precision | set |
 | Undefined offsets of FMOVECR | reserved, "may be different on various mask sets" (UM 4-71); PRM 5-84: 0.0 in the software for the MC68040 | 0.0 |
+| k-factor up to 0 that asks for more than 17 digits | not stated | 17 digits, OPERR not set |
+| k-factor up to 0, and the number is smaller than the last digit asked for | not stated | rounded there as well, to 0 or 1 unit |
+| k-factor above 17 for zero, infinity or a NAN | "set if the k-factor > +17" (UM 4-65), no exception named | OPERR set |
+| Packed decimal input with the exponent $FFF, but not both SE and the YY bits set | not stated | a number (or zero) with digits above 9, which count with their value |
+| Packed decimal NAN with only the most significant bit of the fraction set | a NAN (UM Table 3-4), but that bit does not matter in the extended precision mantissa, to which it is moved | moved, which gives an infinity |
+| Integer digit when an infinity or a NAN is stored as packed decimal | don't care | 0 |
+| Exponent when zero is stored as packed decimal | $000 to $999 | +000 |
 
 The constants of FMOVECR are in `src/fpu_constants.inc`, which `tests/fpu_constants_gen.cpp` computes with GNU MPFR.
 
