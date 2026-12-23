@@ -1,0 +1,760 @@
+// Tests of the MC68020's instruction cache and cache holding register (M10.9).
+//
+// Sources: the MC68020/MC68EC020 User's Manual (UM): 1.6 and 1.7 (1-12, 1-13: the pipe and the cache holding register),
+// section 4 (4-1 to 4-4: organization, reset, CACR, CAAR, CDIS), 3-7 (CDIS keeps the entries) and 5-21 (instruction
+// fetches are aligned long words); the design on yac68k issue #41 and the public interface in yac68k/m68k.h
+// (setCacheDisabled(), CacheState, the CpuState fields of the holding register).
+//
+// How far ahead the CPU prefetches is not in the manual, so it is not compared: a "pass" of a loop is checked by
+// whether it reads its code from the Bus at all, or which long words it reads.
+#include <stdio.h>
+#include <string.h>
+
+#include <initializer_list>
+
+#include "yac68k/m68k.h"
+
+namespace {
+
+int failures = 0;
+
+bool check(const char* name, const char* what, unsigned long got, unsigned long want) {
+    if (got == want) return true;
+    if (++failures <= 300) printf("  %s: %s: got %lx, want %lx\n", name, what, got, want);
+    return false;
+}
+bool expect(const char* name, const char* what, bool ok) {
+    if (ok) return true;
+    if (++failures <= 300) printf("  %s: %s\n", name, what);
+    return false;
+}
+
+// CODE2 is at entries 32 and up, apart from the loop's entries 0-2
+const uint32_t CODE = 0x1000, CODE2 = 0x2080, STACK = 0x20000, USTACK = 0x30000;
+const uint16_t NOP = 0x4e71;
+uint32_t handler(int vector) { return 0x6000 + (uint32_t)vector * 0x10; }
+
+// ---- The bus: 1 MB, mirrored, 32-bit ports. Logs reads and writes; can fail one read with a bus error ----
+
+struct Call {
+    bool write;
+    int size;
+    uint32_t addr;
+    int fc;
+};
+
+class Mem : public m68k::Bus {
+public:
+    m68k::Cpu* cpu = nullptr; // the Cpu that runs, for busError()
+    uint8_t m[0x100000];
+    Call log[2048];
+    int count = 0;
+    uint32_t failAddr = 0xffffffff; // the next read that includes this byte fails, once
+
+    uint8_t& at(uint32_t a) { return m[a & 0xfffff]; }
+    uint32_t get(uint32_t a, int size) {
+        uint32_t v = 0;
+        for (int i = 0; i < size; i++) v = v << 8 | at(a + (uint32_t)i);
+        return v;
+    }
+    void put(uint32_t a, int size, uint32_t v) {
+        for (int i = 0; i < size; i++) at(a + (uint32_t)i) = (uint8_t)(v >> (8 * (size - 1 - i)));
+    }
+    uint32_t in(uint32_t a, int size, int fc) {
+        if (count < 2048) log[count++] = Call{false, size, a, fc};
+        if (failAddr - a < (uint32_t)size) {
+            failAddr = 0xffffffff;
+            cpu->busError(a, false, fc);
+        }
+        return get(a, size);
+    }
+    void out(uint32_t a, int size, uint32_t v, int fc) {
+        if (count < 2048) log[count++] = Call{true, size, a, fc};
+        put(a, size, v);
+    }
+    uint8_t read8(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
+    uint16_t read16(uint32_t a, int fc) override { return (uint16_t)in(a, 2, fc); }
+    uint32_t read32(uint32_t a, int fc) override { return in(a, 4, fc); }
+    void write8(uint32_t a, uint8_t v, int fc) override { out(a, 1, v, fc); }
+    void write16(uint32_t a, uint16_t v, int fc) override { out(a, 2, v, fc); }
+    void write32(uint32_t a, uint32_t v, int fc) override { out(a, 4, v, fc); }
+};
+
+Mem mem;
+
+// ---- The program ----
+
+// At CODE: L: NOP; ADDQ.L #1,D1; NOP; DBF D0,L; then NOPs. Ten bytes, the long words CODE, CODE + 4 and CODE + 8. A
+// pass is four instructions; with D0 = n the loop makes n + 1 passes
+const uint16_t LOOP[] = {NOP, 0x5281, NOP, 0x51c8, 0xfff8};
+const int PASS = 4;
+
+// Memory: vectors at 0 (VBR = 0), a handler of NOPs for each vector, the loop at base, NOPs around it
+void fill(uint32_t base = CODE) {
+    for (uint32_t a = 0; a < sizeof mem.m; a += 2) mem.put(a, 2, NOP);
+    mem.put(0, 4, STACK);
+    mem.put(4, 4, CODE);
+    for (int v = 2; v < 256; v++) mem.put((uint32_t)v * 4, 4, handler(v));
+    for (int i = 0; i < 5; i++) mem.put(base + 2 * (uint32_t)i, 2, LOOP[i]);
+    mem.failAddr = 0xffffffff;
+}
+
+// Registers: PC, SR, D0 (passes - 1), D1 = 0; the prefetch words from memory
+void start(m68k::Cpu& cpu, uint32_t pc, uint16_t sr, uint32_t d0) {
+    mem.cpu = &cpu;
+    m68k::Registers r;
+    cpu.getRegisters(r);
+    r.pc = pc;
+    r.sr = sr;
+    r.ssp = STACK;
+    r.usp = USTACK;
+    r.d[0] = d0;
+    r.d[1] = 0;
+    r.prefetch[0] = (uint16_t)mem.get(pc, 2);
+    r.prefetch[1] = (uint16_t)mem.get(pc + 2, 2);
+    cpu.setRegisters(r);
+    mem.count = 0;
+}
+
+void steps(m68k::Cpu& cpu, int n) {
+    mem.cpu = &cpu;
+    for (int i = 0; i < n; i++) cpu.step();
+}
+
+// CACR and CAAR through setControlRegisters() (read, change, write; m68k.h)
+void setCacr(m68k::Cpu& cpu, uint32_t cacr, uint32_t caar = 0) {
+    m68k::ControlRegisters c;
+    cpu.getControlRegisters(c);
+    c.cacr = cacr;
+    c.caar = caar;
+    if (!cpu.setControlRegisters(c)) expect("setCacr", "setControlRegisters() refused", false);
+}
+uint32_t cacr(const m68k::Cpu& cpu) {
+    m68k::ControlRegisters c;
+    cpu.getControlRegisters(c);
+    return c.cacr;
+}
+
+// Program reads (FC 2 or 6) since mem.count was cleared, of the long words in [lo, hi)
+int codeReads(uint32_t lo = 0, uint32_t hi = 0xffffffff) {
+    int n = 0;
+    for (int i = 0; i < mem.count; i++) {
+        const Call& c = mem.log[i];
+        if (!c.write && (c.fc & 3) == 2 && c.addr >= lo && c.addr < hi) n++;
+    }
+    return n;
+}
+bool readLong(uint32_t a) { return codeReads(a, a + 4) > 0; }
+
+// Runs one pass of the loop (from the branch back to L) and returns the program reads it made of the loop's three long
+// words (the last pass falls through and may read on, which is not counted)
+int pass(m68k::Cpu& cpu) {
+    mem.count = 0;
+    steps(cpu, PASS);
+    return codeReads(CODE, CODE + 12);
+}
+
+const uint32_t E = 1, F = 2, CE = 4, C = 8;
+
+// ---- Hits and misses (UM 4-1, 4-2) ----
+
+void testHitsAndMisses() {
+    static m68k::Cpu cpu(&mem);
+    if (!cpu.setModel(m68k::Model::M68020)) return;
+    // Enabled: the first pass fills the entries, the following passes read nothing from the Bus
+    {
+        const char* name = "cache enabled";
+        fill();
+        cpu.reset();
+        setCacr(cpu, E);
+        start(cpu, CODE, 0x2700, 3);
+        steps(cpu, PASS);
+        expect(name, "the first pass did not read its code", readLong(CODE) && readLong(CODE + 4));
+        for (int p = 2; p <= 4; p++) check(name, "program reads in a later pass", (unsigned long)pass(cpu), 0);
+        m68k::Registers r;
+        cpu.getRegisters(r);
+        check(name, "D1 (ADDQ ran each pass)", r.d[1], 4);
+        check(name, "D0", r.d[0], 0xffff);
+        check(name, "PC", r.pc, CODE + 10);
+    }
+    // Disabled (E = 0, as after reset): every pass reads its code; the holding register holds one long word only
+    {
+        const char* name = "cache disabled";
+        fill();
+        cpu.reset();
+        check(name, "CACR after reset", cacr(cpu), 0);
+        start(cpu, CODE, 0x2700, 3);
+        steps(cpu, PASS);
+        for (int p = 2; p <= 4; p++) {
+            const int reads = pass(cpu);
+            expect(name, "a later pass read fewer than two long words of its code", reads >= 2);
+        }
+    }
+    // Data reads are never cached (UM 4-2): reading the code with MOVE.L does not fill the entry
+    {
+        const char* name = "data reads of the code";
+        fill();
+        mem.put(CODE2, 2, 0x2410);     // MOVE.L (A0),D2
+        mem.put(CODE2 + 2, 2, 0x2428); // MOVE.L 4(A0),D2
+        mem.put(CODE2 + 4, 2, 0x0004);
+        mem.put(CODE2 + 6, 2, 0x4ef8); // JMP CODE.W
+        mem.put(CODE2 + 8, 2, (uint16_t)CODE);
+        cpu.reset();
+        setCacr(cpu, E);
+        start(cpu, CODE2, 0x2700, 0);
+        m68k::Registers r;
+        cpu.getRegisters(r);
+        r.a[0] = CODE;
+        cpu.setRegisters(r);
+        steps(cpu, 2);
+        mem.count = 0;
+        steps(cpu, 1 + PASS); // JMP, then the loop once
+        expect(name, "the code was not read as instructions after the data reads",
+               readLong(CODE) && readLong(CODE + 4));
+    }
+}
+
+// ---- Fetches are long words, and the holding register (UM 5-21, 1-12, 1-13) ----
+
+void testLongFetches() {
+    static m68k::Cpu cpu(&mem);
+    if (!cpu.setModel(m68k::Model::M68020)) return;
+    for (uint32_t cacrValue : {0u, E}) {
+        const char* name = cacrValue ? "fetches, cache enabled" : "fetches, cache disabled";
+        fill();
+        for (uint32_t a = CODE; a < CODE + 0x40; a += 2) mem.put(a, 2, NOP);
+        cpu.reset();
+        setCacr(cpu, cacrValue);
+        start(cpu, CODE, 0x2700, 0);
+        steps(cpu, 16); // 16 NOPs: 8 long words
+        int longs = 0;
+        uint32_t seen[64];
+        for (int i = 0; i < mem.count; i++) {
+            const Call& c = mem.log[i];
+            if (c.write || (c.fc & 3) != 2) continue;
+            check(name, "size of a program read (32-bit port)", (unsigned long)c.size, 4);
+            check(name, "address of a program read: bits 1-0", c.addr & 3, 0);
+            check(name, "FC of a program read", (unsigned long)c.fc, 6);
+            for (int k = 0; k < longs; k++) expect(name, "a long word read twice in straight code", seen[k] != c.addr);
+            if (longs < 64) seen[longs++] = c.addr;
+        }
+        // start() gives the words at CODE in Registers::prefetch; the long words after it are read
+        for (uint32_t a = CODE + 4; a < CODE + 32; a += 4) expect(name, "a long word of the code not read", readLong(a));
+    }
+    // A jump to a word at 4n+2: the whole aligned long word at 4n is read (UM 5-21)
+    {
+        const char* name = "a jump to 4n+2";
+        fill();
+        mem.put(CODE2, 2, 0x4ef8); // JMP (CODE + 2).W
+        mem.put(CODE2 + 2, 2, (uint16_t)(CODE + 2));
+        cpu.reset();
+        start(cpu, CODE2, 0x2700, 0);
+        mem.count = 0;
+        steps(cpu, 2);
+        expect(name, "the long word at 4n was not read", readLong(CODE));
+        for (int i = 0; i < mem.count; i++)
+            if (!mem.log[i].write && (mem.log[i].fc & 3) == 2) check(name, "bits 1-0", mem.log[i].addr & 3, 0);
+    }
+}
+
+// ---- CACR: F, C, CE, read back; CAAR (UM 4-3, 4-4) ----
+
+void testCacr() {
+    static m68k::Cpu cpu(&mem);
+    if (!cpu.setModel(m68k::Model::M68020)) return;
+
+    // F: a miss is not stored; entries filled before still hit
+    {
+        const char* name = "F set from the start";
+        fill();
+        cpu.reset();
+        setCacr(cpu, E | F);
+        start(cpu, CODE, 0x2700, 3);
+        steps(cpu, PASS);
+        for (int p = 2; p <= 3; p++) expect(name, "a later pass hit an entry that F kept out", pass(cpu) >= 2);
+    }
+    {
+        const char* name = "F set after a fill";
+        fill();
+        cpu.reset();
+        setCacr(cpu, E);
+        start(cpu, CODE, 0x2700, 3);
+        steps(cpu, PASS);
+        setCacr(cpu, E | F);
+        check(name, "CACR", cacr(cpu), E | F);
+        for (int p = 2; p <= 3; p++) check(name, "program reads in a later pass", (unsigned long)pass(cpu), 0);
+    }
+
+    // C: all entries invalid; reads as 0
+    {
+        const char* name = "C";
+        fill();
+        cpu.reset();
+        setCacr(cpu, E);
+        start(cpu, CODE, 0x2700, 3);
+        steps(cpu, PASS);
+        setCacr(cpu, E | C);
+        check(name, "CACR (C reads as 0)", cacr(cpu), E);
+        mem.count = 0;
+        steps(cpu, PASS);
+        expect(name, "the pass after C did not read the long words at CODE and CODE + 4",
+               readLong(CODE) && readLong(CODE + 4));
+        check(name, "the pass after that", (unsigned long)pass(cpu), 0);
+    }
+
+    // CE: only the entry that CAAR bits 7-2 select, whatever E and F are; reads as 0
+    for (uint32_t other : {E, F, 0u}) {
+        char name[64];
+        snprintf(name, sizeof name, "CE with CACR %lx", (unsigned long)other);
+        fill();
+        cpu.reset();
+        setCacr(cpu, E);
+        start(cpu, CODE, 0x2700, 3);
+        steps(cpu, PASS);
+        // CAAR = CODE + 4 with the other bits set as well: only bits 7-2 select the entry
+        setCacr(cpu, other | CE, (CODE + 4) | 0xffffff03);
+        check(name, "CACR (CE reads as 0)", cacr(cpu), other);
+        setCacr(cpu, E);
+        mem.count = 0;
+        steps(cpu, PASS);
+        expect(name, "the cleared entry (CODE + 4) was not read again", readLong(CODE + 4));
+        expect(name, "the entry of CODE was read again", !readLong(CODE));
+        expect(name, "the entry of CODE + 8 was read again", !readLong(CODE + 8));
+        check(name, "the pass after that", (unsigned long)pass(cpu), 0);
+    }
+
+    // MOVEC: CACR keeps E and F only (bits 31-4 read as zero; C and CE read as zero)
+    {
+        const char* name = "MOVEC to and from CACR";
+        fill();
+        mem.put(CODE2, 2, 0x4e7b); // MOVEC D1,CACR
+        mem.put(CODE2 + 2, 2, 0x1002);
+        mem.put(CODE2 + 4, 2, 0x4e7a); // MOVEC CACR,D2
+        mem.put(CODE2 + 6, 2, 0x2002);
+        cpu.reset();
+        start(cpu, CODE2, 0x2700, 0);
+        m68k::Registers r;
+        cpu.getRegisters(r);
+        r.d[1] = 0xfffffff3; // all but C and CE
+        r.d[2] = 0x12345678;
+        cpu.setRegisters(r);
+        steps(cpu, 2);
+        cpu.getRegisters(r);
+        check(name, "D2", r.d[2], E | F);
+        check(name, "CACR", cacr(cpu), E | F);
+    }
+    // MOVEC: C and CE as instructions, as setControlRegisters() does
+    {
+        const char* name = "MOVEC with C";
+        fill();
+        mem.put(CODE2, 2, 0x4e7b); // MOVEC D1,CACR
+        mem.put(CODE2 + 2, 2, 0x1002);
+        mem.put(CODE2 + 4, 2, 0x4ef8); // JMP CODE.W
+        mem.put(CODE2 + 6, 2, (uint16_t)CODE);
+        cpu.reset();
+        setCacr(cpu, E);
+        start(cpu, CODE, 0x2700, 3);
+        steps(cpu, PASS);
+        start(cpu, CODE2, 0x2700, 3);
+        m68k::Registers r;
+        cpu.getRegisters(r);
+        r.d[1] = E | C;
+        cpu.setRegisters(r);
+        steps(cpu, 1); // MOVEC
+        mem.count = 0;
+        steps(cpu, 1 + PASS); // JMP (it fetches its target), a pass
+        expect(name, "the pass after MOVEC with C did not read its code", readLong(CODE) && readLong(CODE + 4));
+    }
+    {
+        const char* name = "MOVEC with CE";
+        fill();
+        mem.put(CODE2, 2, 0x4e7b); // MOVEC D2,CAAR
+        mem.put(CODE2 + 2, 2, 0x2802);
+        mem.put(CODE2 + 4, 2, 0x4e7b); // MOVEC D1,CACR
+        mem.put(CODE2 + 6, 2, 0x1002);
+        mem.put(CODE2 + 8, 2, 0x4ef8); // JMP CODE.W
+        mem.put(CODE2 + 10, 2, (uint16_t)CODE);
+        cpu.reset();
+        setCacr(cpu, E);
+        start(cpu, CODE, 0x2700, 3);
+        steps(cpu, PASS);
+        start(cpu, CODE2, 0x2700, 3);
+        m68k::Registers r;
+        cpu.getRegisters(r);
+        r.d[1] = E | CE;
+        r.d[2] = CODE + 8;
+        cpu.setRegisters(r);
+        steps(cpu, 2); // MOVEC, MOVEC
+        mem.count = 0;
+        steps(cpu, 1 + PASS); // JMP, a pass
+        expect(name, "the cleared entry (CODE + 8) was not read again", readLong(CODE + 8));
+        expect(name, "the entry of CODE was read again", !readLong(CODE));
+        expect(name, "the entry of CODE + 4 was read again", !readLong(CODE + 4));
+    }
+
+    // Reset clears E, F and all entries (UM 4-3)
+    {
+        const char* name = "reset";
+        fill();
+        cpu.reset();
+        setCacr(cpu, E | F);
+        setCacr(cpu, E);
+        start(cpu, CODE, 0x2700, 3);
+        steps(cpu, PASS);
+        setCacr(cpu, E | F);
+        cpu.reset();
+        check(name, "CACR", cacr(cpu), 0);
+        setCacr(cpu, E);
+        start(cpu, CODE, 0x2700, 3);
+        mem.count = 0;
+        steps(cpu, PASS);
+        expect(name, "a pass after reset did not read its code", readLong(CODE) && readLong(CODE + 4));
+    }
+    // Clearing E keeps the entries (UM 4-4)
+    {
+        const char* name = "E cleared and set again";
+        fill();
+        cpu.reset();
+        setCacr(cpu, E);
+        start(cpu, CODE, 0x2700, 5);
+        steps(cpu, PASS);
+        setCacr(cpu, 0);
+        expect(name, "a pass with E = 0 did not read its code", pass(cpu) >= 2);
+        setCacr(cpu, E);
+        check(name, "program reads with E = 1 again", (unsigned long)pass(cpu), 0);
+    }
+}
+
+// ---- CDIS (UM 3-7, 4-3) ----
+
+void testCdis() {
+    static m68k::Cpu cpu(&mem);
+    if (!cpu.setModel(m68k::Model::M68020)) return;
+    const char* name = "CDIS";
+    fill();
+    cpu.reset();
+    setCacr(cpu, E);
+    start(cpu, CODE, 0x2700, 7);
+    steps(cpu, PASS);
+    // Asserted: the cache is not used, whatever E says; the entries stay
+    check(name, "setCacheDisabled(true)", cpu.setCacheDisabled(true), 1);
+    expect(name, "a pass with CDIS did not read its code", pass(cpu) >= 2);
+    check(name, "CACR", cacr(cpu), E);
+    check(name, "setCacheDisabled(false)", cpu.setCacheDisabled(false), 1);
+    check(name, "program reads after CDIS is negated", (unsigned long)pass(cpu), 0);
+    // While asserted, a miss fills nothing
+    setCacr(cpu, E | C);
+    check(name, "setCacheDisabled(true)", cpu.setCacheDisabled(true), 1);
+    pass(cpu);
+    check(name, "setCacheDisabled(false)", cpu.setCacheDisabled(false), 1);
+    expect(name, "a pass after a CDIS pass found the code in the cache", pass(cpu) >= 2);
+    // CDIS is an input: reset does not change it
+    check(name, "setCacheDisabled(true)", cpu.setCacheDisabled(true), 1);
+    cpu.reset();
+    setCacr(cpu, E);
+    start(cpu, CODE, 0x2700, 3);
+    steps(cpu, PASS);
+    expect(name, "a pass after reset with CDIS asserted used the cache", pass(cpu) >= 2);
+    check(name, "setCacheDisabled(false)", cpu.setCacheDisabled(false), 1);
+    // Models without the cache
+    static m68k::Cpu old(&mem);
+    check("CDIS on the 68000", "setCacheDisabled(true)", old.setCacheDisabled(true), 0);
+}
+
+// ---- FC2 in the tag (UM 4-1, 4-2) ----
+
+void testFc2() {
+    static m68k::Cpu cpu(&mem);
+    if (!cpu.setModel(m68k::Model::M68020)) return;
+    const char* name = "FC2 in the tag";
+    fill();
+    cpu.reset();
+    setCacr(cpu, E);
+    // Supervisor fills the entries
+    start(cpu, CODE, 0x2700, 1);
+    steps(cpu, 2 * PASS);
+    // The same code in user mode misses, and reads with FC 2; then it hits in user mode
+    start(cpu, CODE, 0x0000, 1);
+    mem.count = 0;
+    steps(cpu, PASS);
+    expect(name, "user mode found the supervisor's entries", readLong(CODE) && readLong(CODE + 4));
+    for (int i = 0; i < mem.count; i++)
+        if (!mem.log[i].write && (mem.log[i].fc & 3) == 2) check(name, "FC in user mode", mem.log[i].fc, 2);
+    check(name, "a second user pass", (unsigned long)pass(cpu), 0);
+    // Supervisor again: the user entries replaced its own (direct mapped, same index)
+    start(cpu, CODE, 0x2700, 1);
+    mem.count = 0;
+    steps(cpu, PASS);
+    expect(name, "supervisor mode found the user's entries", readLong(CODE) && readLong(CODE + 4));
+}
+
+// ---- The 68EC020: A31-A24 are in the tag, not on the bus (UM 4-1, 4-2) ----
+
+void testEc020Tags() {
+    static m68k::Cpu cpu(&mem);
+    if (!cpu.setModel(m68k::Model::M68EC020)) return;
+    const char* name = "68EC020 tags";
+    fill();
+    cpu.reset();
+    setCacr(cpu, E);
+    start(cpu, CODE, 0x2700, 1);
+    steps(cpu, 2 * PASS);
+    // $01001000 is $001000 on the bus, but another tag: a miss, read at the 24-bit address
+    start(cpu, 0x01000000 | CODE, 0x2700, 1);
+    mem.count = 0;
+    steps(cpu, PASS);
+    expect(name, "$01001000 hit the entries of $00001000", readLong(CODE) && readLong(CODE + 4));
+    for (int i = 0; i < mem.count; i++) check(name, "bus address above 24 bits", mem.log[i].addr >> 24, 0);
+    check(name, "a second pass at $01001000", (unsigned long)pass(cpu), 0);
+    m68k::Registers r;
+    cpu.getRegisters(r);
+    check(name, "PC keeps A31-A24", r.pc >> 24, 1);
+    // Back at $00001000: replaced, a miss again
+    start(cpu, CODE, 0x2700, 1);
+    mem.count = 0;
+    steps(cpu, PASS);
+    expect(name, "$00001000 hit the entries of $01001000", readLong(CODE) && readLong(CODE + 4));
+}
+
+// ---- Stale code: data writes do not change the cache (UM 4-2: data accesses are not cached) ----
+
+void testStaleCode() {
+    static m68k::Cpu cpu(&mem);
+    if (!cpu.setModel(m68k::Model::M68020)) return;
+    // At CODE2: MOVE.W #$4E71,(A1) with A1 = CODE + 2 (the ADDQ becomes a NOP), then JMP CODE
+    const uint16_t patch[] = {0x32bc, NOP, 0x4ef8, (uint16_t)CODE};
+    for (int mode = 0; mode < 4; mode++) { // cache off; cache on; cache on, then C; cache on, then CE
+        static const char* const names[] = {"patched code, cache off", "patched code, cache on",
+                                            "patched code, then C", "patched code, then CE"};
+        const char* name = names[mode];
+        fill();
+        for (int i = 0; i < 4; i++) mem.put(CODE2 + 2 * (uint32_t)i, 2, patch[i]);
+        cpu.reset();
+        setCacr(cpu, mode ? E : 0);
+        start(cpu, CODE, 0x2700, 0);
+        steps(cpu, PASS); // one pass: D1 = 1, then on at CODE + 10
+        start(cpu, CODE2, 0x2700, 1);
+        m68k::Registers r;
+        cpu.getRegisters(r);
+        r.a[1] = CODE + 2;
+        cpu.setRegisters(r);
+        steps(cpu, 1); // the patch
+        check(name, "memory", mem.get(CODE + 2, 2), NOP);
+        if (mode == 2) setCacr(cpu, E | C);
+        if (mode == 3) setCacr(cpu, E | CE, CODE);
+        steps(cpu, 1 + 2 * PASS); // the JMP, two passes
+        cpu.getRegisters(r);
+        // Cache on without clearing: the ADDQ still runs from the cache in both passes
+        check(name, "D1", r.d[1], mode == 1 ? 2 : 0);
+    }
+}
+
+// ---- A bus error while a long word is fetched leaves the entry as it was (design on #41) ----
+
+void testBusErrorInFill() {
+    static m68k::Cpu cpu(&mem);
+    if (!cpu.setModel(m68k::Model::M68020)) return;
+    const char* name = "bus error in a fill";
+    fill();
+    cpu.reset();
+    setCacr(cpu, E);
+    mem.failAddr = CODE + 4;
+    start(cpu, CODE, 0x2700, 1);
+    steps(cpu, PASS);
+    m68k::Registers r;
+    cpu.getRegisters(r);
+    expect(name, "no bus error was taken", r.pc >= handler(2) && r.pc < handler(3));
+    // Again from CODE: the long word at CODE + 4 is read again, and then cached with the right data
+    start(cpu, CODE, 0x2700, 1);
+    steps(cpu, PASS);
+    expect(name, "the failed long word was not read again", readLong(CODE + 4));
+    check(name, "a second pass", (unsigned long)pass(cpu), 0);
+    cpu.getRegisters(r);
+    check(name, "D1", r.d[1], 2);
+}
+
+// ---- Save and restore (m68k.h: CpuState, CacheState) ----
+
+void testState() {
+    static m68k::Cpu a(&mem), b(&mem);
+    if (!a.setModel(m68k::Model::M68020) || !b.setModel(m68k::Model::M68020)) return;
+    fill();
+    a.reset();
+    setCacr(a, E);
+    start(a, CODE, 0x2700, 5);
+    steps(a, PASS);
+    m68k::CacheState cs;
+    memset(&cs, 0x55, sizeof cs);
+    {
+        const char* name = "saveCacheState()";
+        check(name, "result", a.saveCacheState(cs), 1);
+        check(name, "version", cs.version, m68k::CacheState::VERSION);
+        check(name, "model", (unsigned long)cs.model, (unsigned long)m68k::Model::M68020);
+        // Entries 0, 1, 2: CODE, CODE + 4, CODE + 8; tag A31-A8 with FC2 = 1 (supervisor) in bit 0; the data with the
+        // word at the lower address in bits 31-16
+        for (uint32_t n = 0; n < 3; n++) {
+            check(name, "valid", (unsigned long)(cs.instValid >> n & 1), 1);
+            check(name, "tag", cs.instTag[n], (CODE & 0xffffff00) | 1);
+            check(name, "data", cs.instData[n], mem.get(CODE + 4 * n, 4));
+        }
+    }
+    // A second Cpu takes CpuState and CacheState and goes on as the first: the same Bus calls
+    m68k::CpuState st;
+    a.saveState(st);
+    {
+        const char* name = "loadState() and loadCacheState()";
+        check(name, "loadState()", b.loadState(st), 1);
+        check(name, "loadCacheState()", b.loadCacheState(cs), 1);
+        static Call first[2048];
+        mem.count = 0;
+        steps(a, 2 * PASS);
+        const int n = mem.count;
+        memcpy(first, mem.log, sizeof(Call) * (size_t)n);
+        mem.count = 0;
+        steps(b, 2 * PASS);
+        check(name, "Bus calls", (unsigned long)mem.count, (unsigned long)n);
+        for (int i = 0; i < n && i < mem.count; i++) {
+            const Call& x = first[i];
+            const Call& y = mem.log[i];
+            if (x.write != y.write || x.size != y.size || x.addr != y.addr || x.fc != y.fc) {
+                expect(name, "another Bus call than the first Cpu's", false);
+                break;
+            }
+        }
+        check(name, "program reads (all from the cache)", (unsigned long)codeReads(), 0);
+    }
+    // The holding register and CDIS go with CpuState
+    {
+        const char* name = "CpuState: CDIS";
+        check(name, "setCacheDisabled(true)", a.setCacheDisabled(true), 1);
+        a.saveState(st);
+        check(name, "CpuState::cacheDisabled", st.cacheDisabled, 1);
+        check(name, "loadState()", b.loadState(st), 1);
+        check(name, "loadCacheState()", b.loadCacheState(cs), 1);
+        expect(name, "the restored Cpu used the cache with CDIS", pass(b) >= 2);
+        check(name, "setCacheDisabled(false)", a.setCacheDisabled(false), 1);
+        check(name, "setCacheDisabled(false)", b.setCacheDisabled(false), 1);
+    }
+    // With the cache off, the holding register goes with CpuState: stopped after a word at 4n, both Cpus take the word
+    // at 4n+2 from it and make the same Bus calls
+    {
+        const char* name = "CpuState: holding register";
+        fill();
+        for (uint32_t x = CODE; x < CODE + 0x40; x += 2) mem.put(x, 2, NOP);
+        a.reset();
+        start(a, CODE, 0x2700, 0);
+        steps(a, 5);
+        a.saveState(st);
+        check(name, "loadState()", b.loadState(st), 1);
+        static Call first[2048];
+        mem.count = 0;
+        steps(a, 8);
+        const int n = mem.count;
+        memcpy(first, mem.log, sizeof(Call) * (size_t)n);
+        mem.count = 0;
+        steps(b, 8);
+        check(name, "Bus calls", (unsigned long)mem.count, (unsigned long)n);
+        for (int i = 0; i < n && i < mem.count; i++)
+            if (first[i].write != mem.log[i].write || first[i].addr != mem.log[i].addr) {
+                expect(name, "another Bus call than the first Cpu's", false);
+                break;
+            }
+        // The restored state is the first Cpu's: refill a's cache state for the checks below
+        fill();
+        a.reset();
+        setCacr(a, E);
+        start(a, CODE, 0x2700, 5);
+        steps(a, PASS);
+        a.saveState(st);
+        check(name, "loadState()", b.loadState(st), 1);
+        check(name, "loadCacheState()", b.loadCacheState(cs), 1);
+    }
+    // Refused, and nothing changed: another version, another model, a tag with a bit of 7-1 set
+    {
+        const char* name = "loadCacheState() refused";
+        m68k::CacheState bad = cs;
+        bad.version = m68k::CacheState::VERSION + 1;
+        check(name, "another version", b.loadCacheState(bad), 0);
+        bad = cs;
+        bad.model = m68k::Model::M68EC020;
+        check(name, "another model", b.loadCacheState(bad), 0);
+        for (uint32_t bit = 1; bit < 8; bit++) {
+            bad = cs;
+            bad.instTag[5] |= 1u << bit;
+            check(name, "a tag with a bit of 7-1 set", b.loadCacheState(bad), 0);
+        }
+        // An empty cache, refused: b still has the entries of cs
+        bad = cs;
+        bad.instValid = 0;
+        bad.instTag[0] |= 2;
+        check(name, "refused", b.loadCacheState(bad), 0);
+        start(b, CODE, 0x2700, 3);
+        check(name, "program reads after the refused loads", (unsigned long)pass(b), 0);
+        static m68k::Cpu old(&mem);
+        m68k::CacheState any;
+        check(name, "saveCacheState() on the 68000", old.saveCacheState(any), 0);
+        check(name, "loadCacheState() on the 68000", old.loadCacheState(cs), 0);
+    }
+    // A cache state with chosen contents: an entry with other code than memory is used as it is
+    {
+        const char* name = "loadCacheState() with chosen data";
+        m68k::CacheState mine = cs;
+        mine.instData[1] = 0x528151c8; // ADDQ.L #1,D1; DBF at CODE + 4 (memory has NOP; DBF)
+        check(name, "loadCacheState()", b.loadCacheState(mine), 1);
+        start(b, CODE, 0x2700, 0);
+        steps(b, PASS);
+        m68k::Registers r;
+        b.getRegisters(r);
+        check(name, "D1 (two ADDQ from the cache)", r.d[1], 2);
+        check(name, "program reads", (unsigned long)codeReads(CODE, CODE + 12), 0);
+    }
+    // loadState() rejects a holding register address with bit 1 set (README, "Saving and restoring")
+    {
+        const char* name = "CpuState: holding register address";
+        a.saveState(st);
+        st.holdAddr |= 2;
+        check(name, "loadState() with bit 1 set", b.loadState(st), 0);
+    }
+}
+
+// ---- A change of model clears the entries (design on #41) ----
+
+void testModelChange() {
+    static m68k::Cpu cpu(&mem);
+    if (!cpu.setModel(m68k::Model::M68020)) return;
+    const char* name = "setModel()";
+    fill();
+    cpu.reset();
+    setCacr(cpu, E);
+    start(cpu, CODE, 0x2700, 1);
+    steps(cpu, PASS);
+    m68k::CacheState cs;
+    if (!cpu.setModel(m68k::Model::M68EC020) || !cpu.setModel(m68k::Model::M68020)) return;
+    check(name, "saveCacheState()", cpu.saveCacheState(cs), 1);
+    check(name, "valid entries after a change of model", (unsigned long)(cs.instValid != 0), 0);
+}
+
+} // namespace
+
+int main() {
+    if (!m68k::Cpu::modelAvailable(m68k::Model::M68020)) {
+        printf("FAIL: the library was built without the MC68020\n");
+        return 1;
+    }
+    testHitsAndMisses();
+    testLongFetches();
+    testCacr();
+    testCdis();
+    testFc2();
+    testEc020Tags();
+    testStaleCode();
+    testBusErrorInFill();
+    testState();
+    testModelChange();
+    if (failures) {
+        printf("FAIL: m68020 cache (%d failures)\n", failures);
+        return 1;
+    }
+    printf("PASS: m68020 cache\n");
+    return 0;
+}
