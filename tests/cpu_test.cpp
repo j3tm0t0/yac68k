@@ -762,9 +762,9 @@ void testUserFunctionCodes() {
     CHECK_EQ(mem.lastFc, m68k::FC_USER_PROG);
 }
 
-// ABCD / SBCD -(Ay),-(Ax): a bus error on either read or on the write stacks the start + 4, as ADDX / SUBX -(An)
-// (the same rule; byte accesses have no address errors, so SingleStepTests has no case for it)
-// (the write rows pass with the default rule too, as the write comes after the prefetch; the read rows are the change)
+// ABCD / SBCD -(Ay),-(Ax): a bus error on either read or on the write stacks the start + 4, as ADDX / SUBX -(An).
+// Byte accesses have no address errors, so SingleStepTests has no case for it. The write rows also pass with the
+// default rule, since the write comes after the prefetch; the read rows test the change.
 void testBcdPredecBusError() {
     struct {
         const char* name;
@@ -806,7 +806,7 @@ void testBcdPredecBusError() {
 void testBusErrorStackedPcExamples() {
     struct {
         const char* name;
-        uint16_t code[2];
+        uint16_t code[3];
         uint32_t faultAddr;
         bool write;
         uint32_t pc; // stacked PC - start of the instruction
@@ -818,16 +818,19 @@ void testBusErrorStackedPcExamples() {
         {"ADD.W 16(A0),D0 prefetch", {0xd068, 0x0010}, 0x1006, false, 2}, // the value of the (d16, An) operand
         {"ADD.W -(A0),D0 prefetch", {0xd060}, 0x1004, false, 4},          // the value of the -(An) operand
         {"PEA 16(A0) prefetch", {0x4868, 0x0010}, 0x1006, false, 2},      // the value of the (d16, An) operand
+        {"ADD.W (A0),D0 prefetch", {0xd050}, 0x1004, false, 4},           // nothing set up: opcode and prefetch
+        {"MOVE.B 16(A0),16(A1) write", {0x1368, 0x0010, 0x0010}, 0x3010, true, 6}, // destination starts afresh
     };
     for (const auto& c : cases) {
         const int before = failures;
         m68k::Cpu& cpu = setup();
-        for (int i = 0; i < 2; i++) mem.w16(0x1000 + 2 * (uint32_t)i, c.code[i]);
+        for (int i = 0; i < 3; i++) mem.w16(0x1000 + 2 * (uint32_t)i, c.code[i]);
         mem.busErrorAddr = c.faultAddr;
         mem.busErrorOnWriteOnly = c.write;
         startAt(cpu, 0x2700);
         m68k::Registers r = regs(cpu);
         r.a[0] = 0x2000;
+        r.a[1] = 0x3000;
         cpu.setRegisters(r);
         cpu.step();
         r = regs(cpu);

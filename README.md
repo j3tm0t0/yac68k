@@ -401,19 +401,19 @@ core does:
   the flags as usual; with a memory source, N and Z come from the low word for (An), (An)+ and (xxx).l, from the high
   word for the other modes, and V and C are cleared.
 
-Bus errors use the same exception processing (8 internal cycles and the same stacked PC and IR) after the faulting
-bus cycle. A byte -(An) operand or MOVE.B to -(An) is treated like the word one there, and ABCD / SBCD -(An) like
-ADDX / SUBX -(An). A bus error on either fetch at a branch target stacks what an odd branch target would (on the
-fetches of an exception handler, the handler's address). A bus error on an access that has no address-error case of
-its own (a byte access, an even address where only an odd one is in the data, or an instruction fetch) stacks the
-last value that the rules above set up during the instruction so far, and the start + 2 + 2 per word fetched if none
-was set up. A MOVE destination and the push of PEA start afresh (they are not accesses to the earlier operand). For
-example, ADD.W D0,(d16,A0) stacks the start + 2 for a bus error on its write and ADD.W (d16,A0),D0 for one on its
-prefetch (the value of the (d16, An) operand), and ADD.W D0,(A0) the start + 4 on its write (opcode and prefetch).
-The address register and MOVE.L flag rules above are applied only for odd addresses, so after a bus error An and the flags can
-differ from an address error at the same point. The data has no bus errors and no odd stack pointer (pushes by BSR,
-JSR, PEA, LINK or exception processing), so these cases are not tested against it. An odd vector in exception
-processing still stacks the vector - 4 with I/N = 1, as before (its cycles changed like every address error).
+Bus errors use the same exception processing (8 internal cycles and the same stacked PC and IR) after the faulting bus
+cycle. A byte -(An) operand or MOVE.B to -(An) is treated like the word one there, and ABCD / SBCD -(An) like ADDX /
+SUBX -(An). A bus error on either fetch at a branch target stacks what an odd branch target would (on the fetches of
+an exception handler, the handler's address). A bus error on an access that has no address-error case of its own (a
+byte access, an even address where only an odd one is in the data, or an instruction fetch) stacks the last value that
+the rules above set up during the instruction so far, and the start + 2 + 2 per word fetched if none was set up. A
+MOVE destination and the push of PEA start afresh (they are not accesses to the earlier operand). For example, ADD.W
+D0,(d16,A0) stacks the start + 2 for a bus error on its write and ADD.W (d16,A0),D0 for one on its prefetch (the value
+of the (d16, An) operand), and ADD.W D0,(A0) the start + 4 on its write (opcode and prefetch). The address register
+and MOVE.L flag rules above are applied only for odd addresses, so after a bus error An and the flags can differ from
+an address error at the same point. The data has no bus errors and no odd stack pointer (pushes by BSR, JSR, PEA, LINK
+or exception processing), so these cases are not tested against it. An odd vector in exception processing still stacks
+the vector - 4 with I/N = 1, as before (its cycles changed like every address error).
 
 What BSR, JSR, PEA and LINK do with an odd stack pointer is inferred, not covered by the data. With an even stack
 pointer, the data shows that they push the high word (at SP - 4) first, and which accesses come before the push: for
