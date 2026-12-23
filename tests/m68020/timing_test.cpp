@@ -16,7 +16,7 @@
 // - A BKPT that nothing answers takes its row and that of the illegal instruction.
 // - Effective addresses with an immediate that have no row, or only one whose label is misprinted, take the row without
 //   the immediate and that of the immediate with Dn.
-// - The format error of RTE with a format that the MC68020 does not have: 3 clocks for each data cycle, and nothing for
+// - The format error of RTE with a format that the MC68020 does not have: 3 clocks for each bus cycle, and nothing for
 //   a BKPT that gave the RTE.
 //
 // Where the manual has two rows for the same thing, (d16,An,Xn) and (d16,B) with B = An + Xn, both are accepted.
@@ -905,6 +905,11 @@ void testUnits() {
             m68k::Registers now;
             cpu.getRegisters(now);
             expect(now.pc == HANDLER, name, "no exception", (long)now.pc, HANDLER);
+            // Without the cache: 3 clocks for each cycle of the program too
+            const Result u = measure(name, Code().add(bkpt ? 0x4848 : 0x4e73), t, false, 0, NOTHING, 0);
+            const int cycles = u.data + u.program + bus.spaceCalls;
+            expect(u.program > 0, name, "no program cycles without the cache");
+            expect(u.clocks == 3 * cycles, name, "clocks without the cache", u.clocks, 3 * cycles);
         }
         bus.answer = -1;
     }

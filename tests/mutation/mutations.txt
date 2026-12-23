@@ -1201,3 +1201,9 @@
 - c->t020_.carry = 0;
 +
 @ m68020/timing_test
+
+
+[68020 clocks: a unit without a row does not count the program cycles]
+- total = 3 * (int64_t)(t.reads + t.writes + t.fetchCycles);
++ total = 3 * (int64_t)(t.reads + t.writes);
+@ m68020/timing_test
