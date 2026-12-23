@@ -65,8 +65,8 @@ When FMOVE to a byte, word or long word traps with SNAN or OPERR, the destinatio
 Manual does not say what the chip writes there. Table C-2 of the M68060 User's Manual says that the MC68040 writes an
 undefined result. The handler of the exception has to store the result in either case.
 
-A program gives a `Cpu` this FPU as an `M68040Fpu` ([README](../README.md#cpu-model)). The core calls it through pointers
-that its constructor sets, so a 68040 build of the core does not need the library `yac68k::fpu_040` to link.
+A program gives a `Cpu` this FPU as an `M68040Fpu` ([README](../README.md#cpu-model)). The core calls it through
+pointers that its constructor sets, so a 68040 build of the core does not need the library `yac68k::fpu_040` to link.
 
 A program that uses only this FPU does not link the transcendental functions, packed decimal or the constants of FMOVECR.
 
