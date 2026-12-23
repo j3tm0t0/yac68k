@@ -178,6 +178,22 @@ bool stepsToBusError(m68k::Cpu& cpu, int n, uint32_t failAddr, const char* name)
     expect(name, "the long word to fail was not read", false);
     return false;
 }
+// Two saved states field by field (memcmp would compare the padding too)
+bool sameState(const m68k::CpuState& x, const m68k::CpuState& y) {
+    bool same = x.version == y.version && x.model == y.model && x.inactiveSp == y.inactiveSp && x.pc == y.pc &&
+                x.ird == y.ird && x.irc == y.irc && x.flagX == y.flagX && x.flagN == y.flagN && x.flagZ == y.flagZ &&
+                x.flagV == y.flagV && x.flagC == y.flagC && x.sflag == y.sflag && x.tflag == y.tflag &&
+                x.imask == y.imask && x.cycles == y.cycles && x.ipl == y.ipl && x.lastIpl == y.lastIpl &&
+                x.nmiPending == y.nmiPending && x.halted == y.halted && x.stopped == y.stopped &&
+                x.inGroup0 == y.inGroup0 && x.faultPc == y.faultPc && x.faultNotInstr == y.faultNotInstr &&
+                x.noTrace == y.noTrace && x.inIack == y.inIack && x.curOp == y.curOp && x.vbr == y.vbr &&
+                x.sfc == y.sfc && x.dfc == y.dfc && x.t0flag == y.t0flag && x.mflag == y.mflag &&
+                x.otherSsp == y.otherSsp && x.cacr == y.cacr && x.caar == y.caar && x.holdAddr == y.holdAddr &&
+                x.holdData == y.holdData && x.holdValid == y.holdValid && x.cacheDisabled == y.cacheDisabled;
+    for (int i = 0; i < 8; i++) same = same && x.d[i] == y.d[i] && x.a[i] == y.a[i];
+    return same;
+}
+
 m68k::CacheState cacheState(const m68k::Cpu& cpu) {
     m68k::CacheState s;
     memset(&s, 0, sizeof s);
@@ -365,6 +381,7 @@ void testCacr() {
         start(cpu, CODE, 0x2700, 3);
         steps(cpu, PASS);
         for (int p = 2; p <= 3; p++) expect(name, "a later pass hit an entry that F kept out", pass(cpu) >= 1);
+        check(name, "entries stored while F was set", cacheState(cpu).instValid, 0);
     }
     {
         const char* name = "F set after a fill";
@@ -944,7 +961,7 @@ void testState() {
         const m68k::CacheState cacheBefore = cacheState(b);
         check(name, "loadState() with bit 1 set", b.loadState(st), 0);
         b.saveState(after);
-        if (memcmp(&before, &after, sizeof before) != 0) expect(name, "a refused loadState() changed the Cpu", false);
+        expect(name, "a refused loadState() changed the Cpu", sameState(before, after));
         const m68k::CacheState cacheAfter = cacheState(b);
         bool sameCache = cacheAfter.instValid == cacheBefore.instValid;
         for (int n = 0; n < 64; n++)
@@ -1043,8 +1060,7 @@ void testOldModelStateFields() {
             if (target.loadState(bad)) expect(name, what[field], false);
             target.saveState(after);
             // Refused: nothing changed (m68k.h, loadState())
-            if (memcmp(&before, &after, sizeof before) != 0)
-                expect(name, "a refused loadState() changed the Cpu", false);
+            expect(name, "a refused loadState() changed the Cpu", sameState(before, after));
         }
     }
 }
