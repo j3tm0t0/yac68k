@@ -120,6 +120,16 @@ bool Cpu::setModel(Model model) {
     return true;
 }
 
+uint32_t Bus::readTwo16(uint32_t addr, int fc) {
+    uint32_t hi = read16(addr, fc);
+    return (hi << 16) | read16(addr + 2, fc);
+}
+
+void Bus::writeTwo16(uint32_t addr, uint32_t value, int fc) {
+    write16(addr, (uint16_t)(value >> 16), fc);
+    write16(addr + 2, (uint16_t)value, fc);
+}
+
 bool Cpu::loadState(const CpuState& s) {
     // Version 4 (1.0) lacks the fields of the 68020: validState() and assignState() take them as 0. (No copy of s: a
     // struct copy can call a memcpy variant that a target without a C library does not have)

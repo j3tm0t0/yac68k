@@ -48,7 +48,7 @@ enum : int {
 };
 
 // The bus as the CPU sees it. Addresses are masked to 24 bits (32 on the MC68020).
-// The CPU adds 4 cycles per access. To add wait states, call Cpu::addCycles(). To signal a bus error, call
+// The CPU adds 4 cycles per access (on the 68020: per bus cycle). To add wait states, call Cpu::addCycles(). To signal a bus error, call
 // Cpu::busError() (it does not return).
 // Notes:
 // - Call busError() only inside a bus access made from Cpu::step() / run() / reset()
@@ -71,6 +71,28 @@ public:
     virtual int interruptAck(int level) { (void)level; return -1; }
     // The RESET instruction asserted the RESET line
     virtual void resetDevices() {}
+
+    // MC68020 only (the 68000 and 68010 never call these; README, "CPU model"). The 68020 splits each operand into
+    // bus cycles by the port width and the address, and passes each cycle as one call or, if no single call fits,
+    // two: read16 / write16 get even addresses, read32 / write32 multiples of 4.
+    // One 32-bit bus cycle. By default two 16-bit calls, high word first. A wait added with Cpu::addCycles() in
+    // read16 / write16 then counts twice for one cycle: to avoid that, override these, or give the area a 16-bit port.
+    virtual uint32_t read32(uint32_t addr, int fc) { return readTwo16(addr, fc); }
+    virtual void write32(uint32_t addr, uint32_t value, int fc) { writeTwo16(addr, value, fc); }
+    // The port width in bits (8, 16 or 32) of what is at addr, as the device signals it in each bus cycle
+    // (DSACK1/DSACK0). Asked once per bus cycle, but not for fast pages (32 bits). Other values count as 32.
+    virtual int portWidth(uint32_t addr, int fc) {
+        (void)addr;
+        (void)fc;
+        return 32;
+    }
+
+protected:
+    // The defaults of read32 / write32: two 16-bit calls, high word first. In the library, so that the compiler does not
+    // see these calls of read16 / write16 when it builds your Bus (Bus has no virtual function defined out of line:
+    // its vtable and type info are emitted where it is used, with or without RTTI)
+    uint32_t readTwo16(uint32_t addr, int fc);
+    void writeTwo16(uint32_t addr, uint32_t value, int fc);
 };
 
 struct Registers {
