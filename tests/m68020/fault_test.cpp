@@ -17,6 +17,7 @@
 //   order and number of the reads of RTE, whether RTE runs a prefetch whose RB / RC is set without FB / FC (6-26),
 //   which of FB / FC is set for an instruction fault, the order of the frame writes, clocks.
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "yac68k/m68k.h"
@@ -68,6 +69,8 @@ public:
     uint32_t failAddr = 0;
     // Every program read that includes a byte of [badCode, badCode + 4) fails (while badCode != 0)
     uint32_t badCode = 0;
+    // The same for up to three more long words of the program (0: none)
+    uint32_t badCodes[3] = {0, 0, 0};
     // Every write that includes a byte of [badLo, badHi) fails (while badHi != 0)
     uint32_t badLo = 0, badHi = 0;
 
@@ -93,6 +96,8 @@ public:
             fail = true;
         }
         if (badCode && prog && kind == 'r' && touches(a, size, badCode, 4)) fail = true;
+        for (uint32_t b : badCodes)
+            if (b && prog && kind == 'r' && touches(a, size, b, 4)) fail = true;
         if (badHi && kind == 'w' && touches(a, size, badLo, badHi - badLo)) fail = true;
         if (fail) {
             log[count - 1].kind = kind == 'r' ? 'R' : 'W'; // a failed call: 'R' / 'W'
@@ -117,6 +122,27 @@ public:
     uint8_t tasRead(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
     void tasWrite(uint32_t a, uint8_t v, int fc) override { out(a, 1, v, fc); }
     int portWidth(uint32_t, int) override { return width; }
+    // CPU space: the next cpuFails calls end with a bus error (return false), the others give or take cpuValue
+    int cpuFails = 0, cpuCalls = 0;
+    uint32_t cpuValue = 0;
+    bool cpuSpaceRead(uint32_t, int, uint32_t& v) override {
+        cpuCalls++;
+        if (cpuFails > 0) {
+            cpuFails--;
+            return false;
+        }
+        v = cpuValue;
+        return true;
+    }
+    bool cpuSpaceWrite(uint32_t, int, uint32_t v) override {
+        cpuCalls++;
+        if (cpuFails > 0) {
+            cpuFails--;
+            return false;
+        }
+        cpuValue = v;
+        return true;
+    }
     // The bus lock (m68k.h, busLock()): its state, and the calls made while it was held
     bool locked = false;
     int lockedCalls = 0, lockOns = 0;
@@ -141,7 +167,9 @@ void fill() {
     }
     mem.failKind = 0;
     mem.badCode = 0;
+    for (uint32_t& b : mem.badCodes) b = 0;
     mem.badHi = 0;
+    mem.cpuFails = 0;
     mem.width = 32;
     mem.locked = false;
 }
@@ -853,6 +881,865 @@ void testDoubleFault() {
     expect(name, "running again without a reset", cpu.halted());
 }
 
+// ---- Paths named by the coverage of the fault code (#176): each case with what the manual or README promises ----
+
+bool inHandlers(uint32_t pc) { return pc >= handler(0) && pc < handler(256); }
+
+// Steps until the PC is in a handler (at most n steps); returns whether it is
+bool stepToHandler(int n) {
+    for (int i = 0; i < n && !cpu.halted(); i++) {
+        cpu.step();
+        if (inHandlers(regs().pc)) return true;
+    }
+    return false;
+}
+
+// The handler's repair of a read with DF set (UM 6-25): the bytes still to do (SIZE, from the fault address) into the
+// data input buffer, right-justified, and DF cleared
+void repairRead(uint32_t f) {
+    const uint16_t ssw = (uint16_t)mem.get(f + 0x0a, 2);
+    const int size = (ssw >> 4 & 3) ? (ssw >> 4 & 3) : 4;
+    mem.put(f + 0x2c, 4, mem.get(mem.get(f + 0x10, 4), size));
+    mem.put(f + 0x0a, 2, ssw & ~S_DF);
+}
+
+// RTE of throwaway frames ($1, MC68030 UM 8-25: RTE loads its SR, which selects the master stack, and goes on with the
+// frame there) onto a $A frame: 8 or 16 + 32 bytes read by one RTE, more than the 9 long words that the frame of a
+// fault in it can
+// log with two of them (README: such an RTE runs again from its start). A read fails; DF left set, or the handler does
+// the read
+void testRteThroughThrowaway() {
+    const uint32_t isp = 0x18000;
+    for (int v = 0; v < 6; v++) {
+        const int k = 1 + v / 3, where = v % 3; // k throwaway frames; the read that fails
+        for (int repair = 0; repair < 2; repair++) {
+            char name[128];
+            const char* wh[] = {"the last read of the $A frame", "the first read of the $A frame",
+                                "the read of the first $1 frame"};
+            snprintf(name, sizeof name, "RTE of %s onto $A, fault on %s, %s", k == 2 ? "$1, $1" : "$1", wh[where],
+                     repair ? "handler repair" : "rerun by RTE");
+            fill();
+            // A $A frame on the master stack: the next opcode at CODE + 4 cannot be fetched (M set)
+            const uint16_t code[] = {0x7203, 0x5481}; // MOVEQ #3,D1; ADDQ.L #2,D1
+            start(code, 2, 0x3700);
+            mem.put(CODE + 4, 2, 0x5281); // ADDQ.L #1,D1
+            mem.badCode = CODE + 4;
+            if (!expect(name, "no fault on the next opcode", stepToHandler(4))) continue;
+            const uint32_t f = inHandler(name, 2, 0xa);
+            if (!f) continue;
+            mem.badCode = 0;
+            // The interrupt stack gets k $1 frames, the last one's SR with M set (UM 8-25: the second frame may be
+            // another throwaway frame); the CPU goes on in the handler with M clear
+            const uint32_t t = isp - 8 * (uint32_t)k;
+            for (int j = 0; j < k; j++) {
+                mem.put(t + 8 * (uint32_t)j, 2, j == k - 1 ? 0x3700 : 0x2700);
+                mem.put(t + 8 * (uint32_t)j + 2, 4, 0xdeadbee0);
+                mem.put(t + 8 * (uint32_t)j + 6, 2, 0x1000 | 25 * 4);
+            }
+            m68k::Registers r = regs();
+            r.sr = 0x2700;
+            r.ssp = t;
+            cpu.setRegisters(r);
+            m68k::ControlRegisters c;
+            cpu.getControlRegisters(c);
+            if (!check(name, "MSP after the M change (the $A frame)", c.msp, f)) continue;
+            const uint32_t failAddr = where == 0 ? f + 31 : where == 1 ? f : t + 7;
+            mem.failKind = 'r';
+            mem.failAddr = failAddr;
+            mem.count = 0;
+            cpu.step(); // RTE: the fault
+            if (getenv("TRACE"))
+                for (int i = 0; i < mem.count; i++)
+                    printf("TRACE %c%d %lx fc%d\n", mem.log[i].kind, mem.log[i].size, (unsigned long)mem.log[i].addr,
+                           mem.log[i].fc);
+            const uint32_t g = inHandler(name, 2, 0xb);
+            if (!g) continue;
+            check(name, "stacked PC (the RTE)", mem.get(g + 2, 4), handler(2));
+            if (repair) repairRead(g);
+            int n = 0;
+            while (n < 4 && regs().pc != CODE + 4 && !cpu.halted()) {
+                cpu.step(); // the RTE of the $B, the RTE run again
+                n++;
+            }
+            r = regs();
+            cpu.getControlRegisters(c);
+            expect(name, "halted", !cpu.halted());
+            check(name, "PC after the RTEs (the opcode of the $A frame)", r.pc, CODE + 4);
+            check(name, "SR after the RTEs (the $A frame's)", r.sr, 0x3700);
+            check(name, "MSP after the RTEs", c.msp, SSP);
+            check(name, "ISP after the RTEs (the $1 frame popped)", c.isp, isp);
+            cpu.step();
+            check(name, "D1 after the instruction at CODE + 4", regs().d[1], 6);
+        }
+    }
+}
+
+// RTE of frames with their internal words changed (README: those of a $B frame are the library's own; RTE of one
+// "with values that do not fit" is a format error). Values at random, on frames of several kinds of fault: RTE either
+// takes the format error (vector 14, its $0 frame below the bad frame, the bad frame left as it was), or goes on. It
+// never halts (a double fault needs a fault in exception processing). Both outcomes have to happen
+void testChangedInternalWords() {
+    const char* name = "RTE of $B frames with changed internal words";
+    struct Source {
+        const char* name;
+        uint16_t code[4];
+        int n;
+        char kind;      // the data call that fails: 'r' / 'w', or 'p' a program long word, 'v' the vector read
+        uint32_t addr;  // its address
+    } sources[] = {
+        {"MOVE.L (A0),D1", {0x2210}, 1, 'r', DATA},
+        {"MOVE.L D1,4(A0)", {0x2141, 0x0004}, 2, 'w', DATA + 4},
+        {"MOVEM.L (A0),D0-D7, 6. long", {0x4cd0, 0x00ff}, 2, 'r', DATA + 20},
+        {"MOVEM.L D0-D7,(A0), 6. long", {0x48d0, 0x00ff}, 2, 'w', DATA + 20},
+        {"MOVE.L D1,-(A7)", {0x2f01}, 1, 'w', SSP - 4},
+        {"CAS.L D0,D1,(A0)", {0x0ed0, 0x0040}, 2, 'w', DATA},
+        {"CAS2.W D0:D2,D1:D3,(A0):(A1)", {0x0cfc, 0x8040, 0x90c2}, 3, 'r', DATA + 0x40},
+        {"TAS (A0)", {0x4ad0}, 1, 'w', DATA},
+        {"MOVE.L #imm,D1, immediate unreadable", {NOP, 0x223c, 0x1234, 0x5678}, 4, 'p', CODE + 4},
+        {"TRAP #0, vector unreadable", {0x4e40}, 1, 'v', 32 * 4},
+        {"MOVE.W (A0),D1, 8-bit port would split", {0x3210}, 1, 'r', DATA},
+    };
+    const uint8_t offsets[] = {0x08, 0x09, 0x14, 0x15, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x28, 0x29,
+                               0x2a, 0x2b, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x37};
+    uint32_t seed = 12345;
+    auto rnd = [&seed]() {
+        seed = seed * 1103515245u + 12345u;
+        return seed >> 16;
+    };
+    long formatErrors = 0, accepted = 0;
+    for (int trial = 0; trial < 6000; trial++) {
+        const Source& src = sources[trial % (sizeof sources / sizeof sources[0])];
+        fill();
+        for (uint32_t a = 0; a < 0x80; a += 4) mem.put(DATA + a, 4, 0x01020304u * (a / 4 + 1));
+        start(src.code, src.n, 0x2700);
+        m68k::Registers r0 = regs();
+        r0.a[1] = DATA + 0x60;
+        r0.d[0] = mem.get(DATA, 4); // CAS: Dc equal to the operand, so it writes
+        cpu.setRegisters(r0);
+        if (src.kind == 'p') {
+            mem.badCode = src.addr;
+        } else {
+            mem.failKind = src.kind == 'v' ? 'r' : src.kind;
+            mem.failAddr = src.addr;
+        }
+        if (!stepToHandler(3)) continue;
+        mem.badCode = 0;
+        mem.failKind = 0;
+        const uint32_t f = regs().ssp;
+        if ((mem.get(f + 6, 2) >> 12) != 0xb) continue;
+        // 1 to 4 changes: a random byte, or a word of the internal area set to 0, $FFFF or a small number
+        const int changes = 1 + (int)(rnd() % 4);
+        for (int k = 0; k < changes; k++) {
+            const uint32_t o = offsets[rnd() % sizeof offsets];
+            switch (rnd() % 4) {
+            case 0: mem.at(f + o) = (uint8_t)rnd(); break;
+            case 1: mem.put(f + (o & ~1u), 2, 0); break;
+            case 2: mem.put(f + (o & ~1u), 2, 0xffff); break;
+            default: mem.put(f + (o & ~1u), 2, rnd() % 40); break;
+            }
+        }
+        if (rnd() % 3 == 0) mem.at(f + 0x38 + rnd() % 36) = (uint8_t)rnd(); // the log
+        uint8_t copy[92];
+        for (int i = 0; i < 92; i++) copy[i] = mem.at(f + (uint32_t)i);
+        mem.put(handler(14), 2, 0x60fe); // BRA.S * (stays there)
+        cpu.step(); // RTE
+        if (!expect(name, "halted", !cpu.halted())) {
+            printf("    (%s, trial %d)\n", src.name, trial);
+            cpu.reset();
+            continue;
+        }
+        const m68k::Registers r = regs();
+        if (r.pc == handler(14)) {
+            formatErrors++;
+            check(name, "format error frame below the bad frame", r.ssp, f - 8);
+            check(name, "its stacked PC (the RTE)", mem.get(f - 6, 4), handler(2));
+            bool intact = true;
+            for (int i = 0; i < 92; i++) intact = intact && mem.at(f + (uint32_t)i) == copy[i];
+            if (!expect(name, "the bad frame was changed", intact)) printf("    (%s, trial %d)\n", src.name, trial);
+        } else {
+            accepted++;
+            // Going on: a few more steps must not halt either
+            for (int i = 0; i < 4 && !cpu.halted(); i++) cpu.step();
+        }
+    }
+    printf("RTE of changed $B frames: %ld format errors, %ld accepted\n", formatErrors, accepted);
+    expect(name, "no format error", formatErrors > 100);
+    expect(name, "no frame accepted", accepted > 100);
+}
+
+// Faults in a chain of RTEs: the first fault on a data read; each handler is the RTE at handler(2), and its read of
+// the last byte of the frame fails, d times. Then the RTEs go through. The frame of each fault goes below the frame
+// that RTE was reading (6-21), so the chain unwinds to the instruction, which completes (README: an RTE whose log does
+// not fit runs again from its start). The library may refuse a deep chain with a format error (vector 14); not one
+// of 7 or fewer
+void testRteChain() {
+    for (int d = 1; d <= 12; d++) {
+        for (int repair = 0; repair < 2; repair++) {
+            char name[96];
+            snprintf(name, sizeof name, "chain of %d faults in RTE, %s", d, repair ? "handler repair" : "rerun");
+            fill();
+            mem.put(DATA, 4, 0xcafef00d);
+            const uint16_t code[] = {0x2210}; // MOVE.L (A0),D1
+            start(code, 1, 0x2700);
+            mem.failKind = 'r';
+            mem.failAddr = DATA;
+            cpu.step();
+            uint32_t f = inHandler(name, 2, 0xb);
+            bool ok = f != 0;
+            for (int k = 0; k < d && ok; k++) {
+                mem.failKind = 'r';
+                mem.failAddr = f + 91;
+                cpu.step();
+                const uint32_t g = inHandler(name, 2, 0xb);
+                ok = g != 0 && expect(name, "the new frame is not below the frame read", g + 92 <= f);
+                if (ok && repair) repairRead(g);
+                f = g;
+            }
+            if (!ok) continue;
+            mem.failKind = 0;
+            mem.put(handler(14), 2, 0x60fe);
+            int n = 0;
+            while (n < d + 3 && regs().pc != CODE + 2 && regs().pc != handler(14) && !cpu.halted()) {
+                cpu.step();
+                n++;
+            }
+            const m68k::Registers r = regs();
+            expect(name, "halted", !cpu.halted());
+            if (r.pc == handler(14) && d >= 8) continue;
+            check(name, "PC after the chain", r.pc, CODE + 2);
+            check(name, "D1 after the chain", r.d[1], 0xcafef00d);
+            check(name, "SSP after the chain", r.ssp, SSP);
+        }
+    }
+}
+
+// The handler clears RC and / or RB of a $B frame and puts other words in the stage C / B images (+$0C, +$0E): RTE
+// uses the images in place of the words at stage C and B (UM 6-24, 6-26; README). Stage C is the word after the
+// instruction here, so it is the next opcode; the images straddle a long word boundary or lie in one long word
+void testStageImages() {
+    for (int at = 0; at < 2; at++) {
+        for (int which = 1; which < 4; which++) {
+            char name[128];
+            snprintf(name, sizeof name, "$B, the handler clears%s%s, MOVE at CODE + %d", which & 1 ? " RC" : "",
+                     which & 2 ? " RB" : "", at ? 4 : 2);
+            fill();
+            mem.put(DATA, 4, 0xcafef00d);
+            const uint32_t p = CODE + (at ? 4u : 2u);
+            mem.put(CODE, 2, NOP);
+            mem.put(CODE + 2, 2, NOP);
+            mem.put(p, 2, 0x2210);     // MOVE.L (A0),D1
+            mem.put(p + 2, 2, 0x7401); // MOVEQ #1,D2   (image: MOVEQ #5,D2)
+            mem.put(p + 4, 2, 0x7602); // MOVEQ #2,D3   (image: MOVEQ #6,D3)
+            start(nullptr, 0, 0x2700);
+            mem.failKind = 'r';
+            mem.failAddr = DATA;
+            if (!stepToHandler(3)) {
+                expect(name, "no fault", false);
+                continue;
+            }
+            const uint32_t f = inHandler(name, 2, 0xb);
+            if (!f) continue;
+            if (!check(name, "stacked PC", mem.get(f + 2, 4), p)) continue;
+            if (!check(name, "stage B address (+$24)", mem.get(f + 0x24, 4), p + 4)) continue;
+            uint16_t ssw = (uint16_t)mem.get(f + 0x0a, 2);
+            if (which & 1) {
+                mem.put(f + 0x0c, 2, 0x7405);
+                ssw = (uint16_t)(ssw & ~S_RC);
+            }
+            if (which & 2) {
+                mem.put(f + 0x0e, 2, 0x7606);
+                ssw = (uint16_t)(ssw & ~S_RB);
+            }
+            mem.put(f + 0x0a, 2, ssw);
+            cpu.step(); // RTE
+            for (int i = 0; i < 3 && regs().pc < p + 6; i++) cpu.step();
+            const m68k::Registers r = regs();
+            expect(name, "halted", !cpu.halted());
+            check(name, "PC", r.pc, p + 6);
+            check(name, "D1", r.d[1], 0xcafef00d);
+            check(name, "D2 (stage C)", r.d[2], which & 1 ? 5 : 1);
+            check(name, "D3 (stage B)", r.d[3], which & 2 ? 6 : 2);
+        }
+    }
+}
+
+// $A of a next opcode whose fetch failed; the handler removes the cause and clears FC and RC, with the image of stage
+// C (+$0C) the same as the words of the program there (both words around the stacked PC are the same instruction, so
+// whichever word stage C names, the result is the same): the program goes on as without the fault
+void testAImageCleared() {
+    const char* name = "$A, the handler clears FC and RC";
+    fill();
+    const uint16_t code[] = {0x7203, 0x5481, 0x5281, 0x5281, NOP}; // MOVEQ #3,D1; ADDQ.L #2,D1; ADDQ.L #1,D1 x 2
+    start(code, 5, 0x2700);
+    mem.badCode = CODE + 4;
+    if (!expect(name, "no fault", stepToHandler(4))) return;
+    const uint32_t f = inHandler(name, 2, 0xa);
+    if (!f) return;
+    mem.badCode = 0;
+    mem.put(f + 0x0a, 2, mem.get(f + 0x0a, 2) & ~(S_FC | S_RC));
+    mem.put(f + 0x0c, 2, 0x5281);
+    cpu.step(); // RTE
+    for (int i = 0; i < 3 && regs().pc < CODE + 8; i++) cpu.step();
+    const m68k::Registers r = regs();
+    check(name, "PC", r.pc, CODE + 8);
+    check(name, "D1", r.d[1], 7);
+    check(name, "SSP", r.ssp, SSP);
+}
+
+// The fetch of the long word after CAS / CAS2 / TAS fails while the instruction runs: the fault comes when that word
+// is used (UM 5-55), after the instruction; its locked write made once (README: completed writes are on the bus
+// once), the bus not left locked
+void testLockedThenFetchFault() {
+    const struct {
+        const char* name;
+        uint16_t code[5];
+        int n;
+        uint32_t next; // the next opcode
+        int bytes;     // the bytes written to DATA..
+    } cases[] = {
+        {"CAS.W D0,D1,(A0) at CODE", {0x0cd0, 0x0040}, 2, CODE + 4, 2},
+        {"CAS.L D0,D1,(A0) at CODE + 4", {NOP, NOP, 0x0ed0, 0x0040}, 4, CODE + 8, 4},
+        {"CAS2.W at CODE + 2", {NOP, 0x0cfc, 0x8040, 0x90c2}, 4, CODE + 8, 2},
+        {"CAS2.L at CODE + 2", {NOP, 0x0efc, 0x8040, 0x90c2}, 4, CODE + 8, 4},
+        {"TAS (A0) at CODE + 2", {NOP, 0x4ad0}, 2, CODE + 4, 1},
+    };
+    for (const auto& c : cases) {
+        const char* name = c.name;
+        fill();
+        mem.put(DATA, 4, 0x00112233);
+        mem.put(DATA + 0x40, 4, 0x44556677);
+        start(c.code, c.n, 0x2700);
+        mem.put(c.next, 2, 0x5282); // ADDQ.L #1,D2
+        m68k::Registers r = regs();
+        r.a[1] = DATA + 0x40;
+        r.d[0] = c.bytes == 2 ? 0x0011 : 0x00112233; // Dc1 equal to the operand
+        r.d[2] = c.bytes == 2 ? 0x4455 : 0x44556677; // Dc2
+        r.d[1] = 0xa1a2a3a4;
+        r.d[3] = 0xb1b2b3b4;
+        cpu.setRegisters(r);
+        mem.badCode = c.next;
+        if (!expect(name, "no fault", stepToHandler(6))) continue;
+        const uint32_t f = inHandler(name, 2, 0xa);
+        if (!f) continue;
+        check(name, "stacked PC (the next opcode)", mem.get(f + 2, 4), c.next);
+        expect(name, "the bus left locked", !mem.locked);
+        check(name, "bytes written to the operand", (unsigned long)completed('w', DATA, 4), (unsigned long)c.bytes);
+        const uint32_t want = c.bytes == 1 ? 0x80112233 : c.bytes == 2 ? 0xa3a40011 >> 0 : 0xa1a2a3a4;
+        if (c.bytes == 2) check(name, "operand", mem.get(DATA, 2), 0xa3a4);
+        else check(name, "operand", mem.get(DATA, 4), want);
+        mem.badCode = 0;
+        mem.count = 0;
+        cpu.step(); // RTE
+        cpu.step();
+        check(name, "PC", regs().pc, c.next + 2);
+        check(name, "D2 (the next instruction once)", regs().d[2], (c.bytes == 2 ? 0x4455u : 0x44556677u) + 1);
+        check(name, "bytes written after RTE", (unsigned long)completed('w', DATA, 4), 0);
+    }
+}
+
+// Fetch faults of several long words before one is used (README: at most two are marked; a branch away takes no
+// exception)
+void testSeveralFetchFaults() {
+    // A long word skipped by a branch, the branch target unreadable: $A at the target
+    {
+        const char* name = "skipped long word, then the branch target";
+        fill();
+        const uint16_t code[] = {NOP, 0x601c, 0x5283, 0x5283}; // NOP; BRA.S CODE + $20; ADDQ.L #1,D3 x 2
+        start(code, 4, 0x2700);
+        mem.put(CODE + 0x20, 2, 0x5282); // ADDQ.L #1,D2
+        mem.badCode = CODE + 4;
+        mem.badCodes[0] = CODE + 0x20;
+        if (expect(name, "no fault", stepToHandler(4))) {
+            const uint32_t f = inHandler(name, 2, 0xa);
+            if (f) {
+                check(name, "stacked PC (the target)", mem.get(f + 2, 4), CODE + 0x20);
+                mem.badCode = 0;
+                mem.badCodes[0] = 0;
+                cpu.step();
+                cpu.step();
+                check(name, "PC", regs().pc, CODE + 0x22);
+                check(name, "D2", regs().d[2], 0x02020203);
+                check(name, "D3 (the skipped words not run)", regs().d[3], 0x03030303);
+            }
+        }
+    }
+    // A loop prefetching the same unreadable long word each time round; the fault when the loop ends
+    {
+        const char* name = "the same long word fails in each round of a loop";
+        fill();
+        // ADDQ.L #1,D2; DBF D3,CODE; NOP; then CODE + 8: ADDQ.L #1,D4
+        const uint16_t code[] = {0x5282, 0x51cb, 0xfffc, NOP, 0x5284, NOP};
+        start(code, 6, 0x2700);
+        m68k::Registers r = regs();
+        r.d[3] = 3;
+        cpu.setRegisters(r);
+        mem.badCode = CODE + 8;
+        if (expect(name, "no fault", stepToHandler(12))) {
+            const uint32_t f = inHandler(name, 2, 0xa);
+            if (f) {
+                check(name, "stacked PC", mem.get(f + 2, 4), CODE + 8);
+                check(name, "D2 (four rounds)", regs().d[2], 0x02020202 + 4);
+                mem.badCode = 0;
+                cpu.step();
+                cpu.step();
+                check(name, "PC", regs().pc, CODE + 10);
+                check(name, "D4", regs().d[4], 0x04040405);
+            }
+        }
+    }
+    // Three long words fail before one is used: two skipped, then the target of a second branch
+    {
+        const char* name = "three long words fail";
+        fill();
+        const uint16_t code[] = {NOP, 0x601c, 0x5283, 0x5283}; // NOP; BRA.S CODE + $20
+        start(code, 4, 0x2700);
+        mem.put(CODE + 0x20, 2, 0x601e);  // BRA.S CODE + $40
+        mem.put(CODE + 0x22, 2, NOP);
+        mem.put(CODE + 0x24, 2, 0x5283);  // ADDQ.L #1,D3 (skipped)
+        mem.put(CODE + 0x40, 2, 0x5282);  // ADDQ.L #1,D2
+        mem.badCode = CODE + 4;
+        mem.badCodes[0] = CODE + 0x24;
+        mem.badCodes[1] = CODE + 0x40;
+        if (expect(name, "no fault", stepToHandler(5))) {
+            const m68k::Registers r = regs();
+            check(name, "PC (the bus error handler)", r.pc, handler(2));
+            const uint32_t f = r.ssp;
+            const int format = (int)(mem.get(f + 6, 2) >> 12);
+            expect(name, "format neither $A nor $B", format == 0xa || format == 0xb);
+            check(name, "stacked PC (the second target)", mem.get(f + 2, 4), format == 0xa ? CODE + 0x40 : CODE + 0x20);
+            mem.badCode = 0;
+            mem.badCodes[0] = 0;
+            mem.badCodes[1] = 0;
+            for (int i = 0; i < 4 && regs().pc != CODE + 0x42; i++) cpu.step();
+            check(name, "PC", regs().pc, CODE + 0x42);
+            check(name, "D2", regs().d[2], 0x02020203);
+            check(name, "D3 (the skipped words not run)", regs().d[3], 0x03030303);
+        }
+    }
+}
+
+// MOVEM whose next long word of the program fails while it moves registers: the fault when that word is used, after
+// MOVEM, each byte read or written once (README)
+void testMovemThenFetchFault() {
+    const struct {
+        const char* name;
+        uint16_t code[4];
+        int n;
+        uint32_t next;
+        bool write;
+        uint32_t lo; // the bytes moved: [lo, lo + 32)
+        uint32_t a0; // A0 after
+    } cases[] = {
+        {"MOVEM.L (A0)+,D0-D7 at CODE", {0x4cd8, 0x00ff}, 2, CODE + 4, false, DATA, DATA + 32},
+        {"MOVEM.L (A0),D0-D7 at CODE + 4", {NOP, NOP, 0x4cd0, 0x00ff}, 4, CODE + 8, false, DATA, DATA},
+        {"MOVEM.L D0-D7,-(A0) at CODE", {0x48e0, 0xff00}, 2, CODE + 4, true, DATA + 0x20, DATA + 0x20},
+        {"MOVEM.L D0-D7,(A0) at CODE + 4", {NOP, NOP, 0x48d0, 0x00ff}, 4, CODE + 8, true, DATA, DATA},
+    };
+    for (int run = 0; run < 2; run++) {
+        for (const auto& c : cases) {
+            char name[128];
+            snprintf(name, sizeof name, "%s, the next long word fails, %s", c.name, run ? "run()" : "step()");
+            fill();
+            for (uint32_t a = 0; a < 0x80; a += 4) mem.put(DATA + a, 4, 0x10203040u + a);
+            start(c.code, c.n, 0x2700);
+            m68k::Registers r = regs();
+            if (c.write && c.code[0] == 0x48e0) r.a[0] = DATA + 0x40;
+            cpu.setRegisters(r);
+            const m68k::Registers r0 = r;
+            mem.put(c.next, 2, 0x5289); // ADDQ.L #1,A1
+            mem.badCode = c.next;
+            bool reached = false;
+            for (int i = 0; i < 6 && !reached; i++) {
+                if (run) cpu.run(1);
+                else cpu.step();
+                reached = inHandlers(regs().pc);
+            }
+            if (!expect(name, "no fault", reached)) continue;
+            const uint32_t f = inHandler(name, 2, 0xa);
+            if (!f) continue;
+            check(name, "stacked PC", mem.get(f + 2, 4), c.next);
+            r = regs();
+            check(name, "A0", r.a[0], c.a0);
+            check(name, "bytes moved", (unsigned long)completed(c.write ? 'w' : 'r', c.lo, 32), 32);
+            for (int i = 0; i < 8; i++) {
+                if (c.write) check(name, "memory", mem.get(c.lo + 4 * (uint32_t)i, 4), r0.d[i]);
+                else check(name, "Dn", r.d[i], 0x10203040u + 4 * (uint32_t)i);
+            }
+            mem.badCode = 0;
+            if (run) {
+                cpu.run(1);
+                cpu.run(1);
+            } else {
+                cpu.step();
+                cpu.step();
+            }
+            check(name, "PC", regs().pc, c.next + 2);
+            check(name, "A1", regs().a[1], r0.a[1] + 1);
+        }
+    }
+}
+
+// Trace and runs again (UM 6-15: the trace exception comes after the instruction, here once it has completed)
+void testTraceRerun() {
+    // T1, a data fault, RTE: the instruction completes, then the trace exception (format $2, the next PC)
+    {
+        const char* name = "T1, data fault, RTE";
+        fill();
+        mem.put(DATA, 4, 0xcafef00d);
+        const uint16_t code[] = {0x2210};
+        start(code, 1, 0xa700);
+        mem.failKind = 'r';
+        mem.failAddr = DATA;
+        cpu.step();
+        const uint32_t f = inHandler(name, 2, 0xb);
+        if (f) {
+            cpu.step(); // RTE, MOVE, trace
+            const uint32_t g = inHandler(name, 9, 2);
+            if (g) {
+                check(name, "trace frame's PC (the next instruction)", mem.get(g + 2, 4), CODE + 2);
+                check(name, "D1", regs().d[1], 0xcafef00d);
+            }
+        }
+    }
+    // T0, RTS reading an unreadable return address, RTE: RTS completes, then the trace (a change of flow)
+    {
+        const char* name = "T0, RTS with a fault on the stack, RTE";
+        fill();
+        const uint16_t code[] = {0x4e75}; // RTS
+        start(code, 1, 0x6700);
+        mem.put(SSP, 4, CODE + 0x40);
+        m68k::Registers r = regs();
+        cpu.setRegisters(r);
+        mem.failKind = 'r';
+        mem.failAddr = SSP;
+        cpu.step();
+        const uint32_t f = inHandler(name, 2, 0xb);
+        if (f) {
+            cpu.step();
+            const uint32_t g = inHandler(name, 9, 2);
+            if (g) check(name, "trace frame's PC (the return address)", mem.get(g + 2, 4), CODE + 0x40);
+        }
+    }
+    // T1 and a fetch fault inside the instruction: the instruction once, its trace, and the fault on the next opcode
+    {
+        const char* name = "T1, the next long word fails";
+        fill();
+        const uint16_t code[] = {0x7203, 0x5481, 0x5281, NOP}; // MOVEQ #3,D1; ADDQ.L #2,D1; ADDQ.L #1,D1
+        start(code, 4, 0xa700);
+        mem.badCode = CODE + 4;
+        bool sawA = false, sawTraceAt4 = false;
+        int n = 0;
+        while (n++ < 16 && !cpu.halted() && regs().pc != CODE + 6) {
+            cpu.step();
+            const m68k::Registers r = regs();
+            if (r.pc == handler(2)) {
+                const uint32_t f = r.ssp;
+                if (mem.get(f + 6, 2) >> 12 == 0xa && mem.get(f + 2, 4) == CODE + 4) sawA = true;
+                expect(name, "D1 at the fault", r.d[1] == 5);
+                mem.badCode = 0;
+            }
+            if (r.pc == handler(9) && mem.get(r.ssp + 2, 4) == CODE + 4) sawTraceAt4 = true;
+        }
+        expect(name, "no $A at CODE + 4", sawA);
+        expect(name, "no trace after the ADDQ at CODE + 2", sawTraceAt4);
+        check(name, "D1 at the end", regs().d[1], 6);
+    }
+}
+
+// The handler changes the stacked SR: RTE of a bus fault frame "restores the entire saved processor state from the
+// stack" (MC68030 UM 4-4, the same RTE as the 68020's), so the instruction completes, or goes on, with that SR: X
+// (which MOVE keeps), the interrupt mask, M
+void testStackedSrChanged() {
+    const struct {
+        const char* name;
+        uint16_t sr, edited; // the SR of the run, the handler's
+    } cases[] = {
+        {"user mode, M set", 0x0000, 0x1000},
+        {"user mode, X set", 0x0000, 0x0010},
+        {"supervisor, M set", 0x2700, 0x3700},
+        {"supervisor, mask 7 -> 3", 0x2700, 0x2300},
+        {"supervisor, X set", 0x2700, 0x2710},
+    };
+    for (int a = 0; a < 2; a++) {
+        for (const auto& c : cases) {
+            char name[128];
+            snprintf(name, sizeof name, "%s, the handler changes the stacked SR, %s", a ? "$A" : "$B", c.name);
+            fill();
+            mem.put(DATA, 4, 0xcafef00d);
+            const uint16_t code[] = {0x2210, NOP, NOP}; // MOVE.L (A0),D1
+            start(code, 3, c.sr);
+            if (a) mem.badCode = CODE + 4; // the NOP at CODE + 4: $A after the NOP at CODE + 2
+            else {
+                mem.failKind = 'r';
+                mem.failAddr = DATA;
+            }
+            if (!stepToHandler(3)) {
+                expect(name, "no fault", false);
+                continue;
+            }
+            const uint32_t f = inHandler(name, 2, a ? 0xa : 0xb);
+            if (!f) continue;
+            mem.badCode = 0;
+            mem.put(f, 2, (mem.get(f, 2) & 0x000f) | c.edited); // the condition codes left as stacked
+            cpu.step(); // RTE ($B: and MOVE)
+            const m68k::Registers r = regs();
+            m68k::ControlRegisters cr;
+            cpu.getControlRegisters(cr);
+            check(name, "PC", r.pc, a ? CODE + 4 : CODE + 2);
+            check(name, "D1", r.d[1], 0xcafef00d);
+            check(name, "SR (apart from N Z V C)", r.sr & 0xfff0, c.edited);
+            check(name, "ISP", cr.isp, SSP);
+            if (c.sr & 0x2000) check(name, "SSP", r.ssp, c.edited & 0x1000 ? 0x28000 : SSP);
+        }
+    }
+}
+
+// MOVEM that loads A7 in supervisor mode, and a fetch fault: of its own mask (used before A7 is loaded: $B), or of the
+// next opcode (used after: $A, on the new SSP)
+void testMovemA7() {
+    {
+        const char* name = "MOVEM.L (A0),D0/A7, its mask unreadable";
+        fill();
+        const uint16_t code[] = {NOP, 0x4cd0, 0x8001, NOP}; // NOP; MOVEM.L (A0),D0/A7
+        start(code, 4, 0x2700);
+        mem.put(DATA, 4, 0x12345678);
+        mem.put(DATA + 4, 4, 0x24000);
+        mem.badCode = CODE + 4;
+        if (expect(name, "no fault", stepToHandler(3))) {
+            const uint32_t f = inHandler(name, 2, 0xb);
+            if (f) {
+                check(name, "frame address", f, SSP - 92);
+                check(name, "stacked PC", mem.get(f + 2, 4), CODE + 2);
+                mem.badCode = 0;
+                cpu.step();
+                const m68k::Registers r = regs();
+                check(name, "PC", r.pc, CODE + 6);
+                check(name, "D0", r.d[0], 0x12345678);
+                check(name, "SSP", r.ssp, 0x24000);
+            }
+        }
+    }
+    {
+        const char* name = "MOVEM.L (A0),D0/A7, the next opcode unreadable";
+        fill();
+        const uint16_t code[] = {0x4cd0, 0x8001, 0x5282, NOP}; // MOVEM.L (A0),D0/A7; ADDQ.L #1,D2
+        start(code, 4, 0x2700);
+        mem.put(DATA, 4, 0x12345678);
+        mem.put(DATA + 4, 4, 0x24000);
+        mem.badCode = CODE + 4;
+        if (expect(name, "no fault", stepToHandler(3))) {
+            const uint32_t f = inHandler(name, 2, 0xa);
+            if (f) {
+                check(name, "frame address (below the loaded SSP)", f, 0x24000 - 32);
+                check(name, "stacked PC", mem.get(f + 2, 4), CODE + 4);
+                check(name, "D0", regs().d[0], 0x12345678);
+                mem.badCode = 0;
+                cpu.step();
+                cpu.step();
+                const m68k::Registers r = regs();
+                check(name, "PC", r.pc, CODE + 6);
+                check(name, "D2", r.d[2], 0x02020203);
+                check(name, "SSP", r.ssp, 0x24000);
+            }
+        }
+    }
+}
+
+// An interrupt request while the next opcode's long word has failed: the interrupt is taken at the boundary, and the
+// fault when the opcode is used (UM 5-55); the program goes on once, whichever comes first
+void testInterruptAndFetchFault() {
+    const char* name = "interrupt pending, the next opcode unreadable";
+    fill();
+    const uint16_t code[] = {0x7203, 0x5481, 0x5281, NOP}; // MOVEQ #3,D1; ADDQ.L #2,D1; ADDQ.L #1,D1
+    start(code, 4, 0x2000);
+    mem.badCode = CODE + 4;
+    cpu.step(); // MOVEQ
+    cpu.setIPL(3);
+    bool sawInt = false, sawA = false;
+    int n = 0;
+    while (n++ < 12 && !cpu.halted() && regs().pc != CODE + 6) {
+        cpu.step();
+        const m68k::Registers r = regs();
+        if (r.pc == handler(27)) {
+            sawInt = true;
+            cpu.setIPL(0);
+        }
+        if (r.pc == handler(2)) {
+            sawA = sawA || mem.get(r.ssp + 6, 2) >> 12 == 0xa;
+            mem.badCode = 0;
+        }
+    }
+    expect(name, "no interrupt", sawInt);
+    expect(name, "no $A", sawA);
+    check(name, "PC", regs().pc, CODE + 6);
+    check(name, "D1", regs().d[1], 6);
+    check(name, "SSP", regs().ssp, SSP);
+}
+
+// MOVES in CPU space (SFC / DFC = 7) whose cpuSpaceRead / cpuSpaceWrite returns false: $B with FC 7 (README), RTE
+// makes the call again
+void testCpuSpaceFault() {
+    for (int write = 0; write < 2; write++) {
+        const char* name = write ? "MOVES.L D1,(A0) in CPU space, the call fails" :
+                                   "MOVES.L (A0),D1 in CPU space, the call fails";
+        fill();
+        const uint16_t code[] = {0x0e90, (uint16_t)(write ? 0x1800 : 0x1000), NOP};
+        start(code, 3, 0x2700);
+        m68k::ControlRegisters c;
+        cpu.getControlRegisters(c);
+        c.sfc = c.dfc = 7;
+        if (!cpu.setControlRegisters(c)) expect(name, "setControlRegisters() refused SFC / DFC 7", false);
+        mem.cpuValue = 0x5a5a1234;
+        mem.cpuFails = 1;
+        mem.cpuCalls = 0;
+        cpu.step();
+        const uint32_t f = inHandler(name, 2, 0xb);
+        if (!f) continue;
+        check(name, "SSW: FC2-FC0", mem.get(f + 0x0a, 2) & 7, 7);
+        check(name, "SSW: RW", mem.get(f + 0x0a, 2) & S_RW, write ? 0 : S_RW);
+        cpu.step(); // RTE
+        check(name, "PC", regs().pc, CODE + 4);
+        check(name, "calls (the failed one and one more)", (unsigned long)mem.cpuCalls, 2);
+        if (write) check(name, "value written", mem.cpuValue, 0x11223344);
+        else check(name, "D1", regs().d[1], 0x5a5a1234);
+    }
+}
+
+// The program in [CODE, CODE + $60) with some long words unreadable, run until a PC is reached: each handler of a bus
+// error removes the causes and returns (RTE). An unreadable long word that is never used gives no exception, one that
+// is used gives one before its word is used (UM 5-55). The instruction at the end of the path (ADDQ.L #1,D2) runs
+// once, the words off the path (MOVEQ #1,D3) not at all, and the data written to [DATA, DATA + $40) is written once
+// (README: completed writes are on the bus once). Returns the number of bus errors
+int runSweep(const char* name, const uint16_t* words, uint32_t stop, const uint32_t* bad, int nBad, uint16_t sr,
+             int wantWritten, bool useRun) {
+    fill();
+    for (uint32_t i = 0; i < 0x30; i++) mem.put(CODE + 2 * i, 2, words[i]);
+    for (uint32_t a = 0; a < 0x40; a += 4) mem.put(DATA + a, 4, 0x01000000u * (a / 4 + 1));
+    start(nullptr, 0, sr);
+    m68k::Registers r = regs();
+    r.d[2] = r.d[3] = 0;
+    r.a[1] = DATA + 0x20;
+    r.d[0] = mem.get(DATA, 4);        // CAS, CAS2: Dc equal to the operands, so they write
+    r.d[4] = mem.get(DATA + 0x20, 4);
+    cpu.setRegisters(r);
+    for (int i = 0; i < nBad; i++) mem.badCodes[i] = bad[i];
+    int faults = 0, n = 0;
+    while (n++ < 40 && !cpu.halted() && regs().pc != stop) {
+        if (useRun) cpu.run(1);
+        else cpu.step();
+        if (regs().pc == handler(2)) {
+            faults++;
+            for (uint32_t& b : mem.badCodes) b = 0;
+        }
+    }
+    r = regs();
+    expect(name, "halted", !cpu.halted());
+    check(name, "PC at the end", r.pc, stop);
+    check(name, "D2 (the instruction at the end of the path once)", r.d[2], 1);
+    check(name, "D3 (words off the path)", r.d[3], 0);
+    check(name, "SSP", r.ssp, SSP);
+    check(name, "bytes written to the data", (unsigned long)completed('w', DATA, 0x40), (unsigned long)wantWritten);
+    return faults;
+}
+
+// Branches, MOVEM, CAS and CAS2 at each alignment, with the long words after them and at a branch target unreadable in
+// every combination; with T1 also (the handlers: RTE for the trace too)
+void testFetchFaultSweep() {
+    long runs = 0, faults = 0;
+    for (int kind = 0; kind < 7; kind++) {
+        for (int align = 0; align < 4; align++) {
+            for (int trace = 0; trace < 2; trace++) {
+                uint16_t w[0x30];
+                for (uint16_t& x : w) x = NOP;
+                const int at = align; // word index of the instruction
+                int len = 0;          // its words
+                uint32_t target = 0;  // the next instruction's address
+                const char* kname = "";
+                int written = 0; // bytes written to the data
+                switch (kind) {
+                case 0: // BRA.S to CODE + $40
+                    kname = "BRA.S";
+                    w[at] = (uint16_t)(0x6000 | ((0x40 - 2 * at - 2) & 0xff));
+                    len = 1;
+                    target = CODE + 0x40;
+                    break;
+                case 1: // BRA.W to CODE + $40
+                    kname = "BRA.W";
+                    w[at] = 0x6000;
+                    w[at + 1] = (uint16_t)(0x40 - 2 * at - 2);
+                    len = 2;
+                    target = CODE + 0x40;
+                    break;
+                case 2: // BRA.S into the words just after it (+6): into a long word prefetched already
+                    kname = "BRA.S +6";
+                    w[at] = 0x6004;
+                    len = 1;
+                    target = CODE + 2 * (uint32_t)at + 6;
+                    break;
+                case 3: // MOVEM.L (A0),D4-D7/A2-A5
+                    kname = "MOVEM.L (A0),regs";
+                    w[at] = 0x4cd0;
+                    w[at + 1] = 0x3cf0;
+                    len = 2;
+                    break;
+                case 4: // MOVEM.L D4-D7/A2-A5,(A0)
+                    kname = "MOVEM.L regs,(A0)";
+                    written = 32;
+                    w[at] = 0x48d0;
+                    w[at + 1] = 0x3cf0;
+                    len = 2;
+                    break;
+                case 5: // CAS.L D0,D1,(A0) (D0 is the operand: it writes)
+                    kname = "CAS.L";
+                    written = 4;
+                    w[at] = 0x0ed0;
+                    w[at + 1] = 0x0040;
+                    len = 2;
+                    break;
+                default: // CAS2.L D0:D4,D1:D5,(A0):(A1)
+                    kname = "CAS2.L";
+                    written = 8;
+                    w[at] = 0x0efc;
+                    w[at + 1] = 0x8040;
+                    w[at + 2] = 0x9144;
+                    len = 3;
+                    break;
+                }
+                const uint32_t after = CODE + 2 * (uint32_t)(at + len);
+                if (!target) target = after;
+                // The next instruction: ADDQ.L #1,D2, then the stop; off the path (branches): MOVEQ #1,D3
+                const int ti = (int)(target - CODE) / 2;
+                for (int i = at + len; i < ti; i++) w[i] = 0x7601;
+                w[ti] = 0x5282;
+                const uint32_t stop = target + 2;
+                // The candidates: the long words after the instruction and at and after the target
+                uint32_t cand[4] = {(after & ~3u), (after & ~3u) + 4, target & ~3u, (target & ~3u) + 4};
+                for (int set = 1; set < 16; set++) {
+                    uint32_t bad[3];
+                    int nBad = 0;
+                    for (int i = 0; i < 4; i++) {
+                        if (!(set >> i & 1)) continue;
+                        bool dup = false;
+                        for (int k = 0; k < nBad; k++) dup = dup || bad[k] == cand[i];
+                        if (!dup && nBad < 3) bad[nBad++] = cand[i];
+                    }
+                    for (int useRun = 0; useRun < 2; useRun++) {
+                        char name[128];
+                        snprintf(name, sizeof name, "fetch fault sweep: %s at CODE + %d, bad set %d%s%s", kname,
+                                 2 * at, set, trace ? ", T1" : "", useRun ? ", run()" : "");
+                        const int f = runSweep(name, w, stop, bad, nBad, (uint16_t)(trace ? 0xa700 : 0x2700), written,
+                                               useRun != 0);
+                        runs++;
+                        faults += f;
+                    }
+                }
+            }
+        }
+    }
+    printf("fetch fault sweep: %ld runs, %ld bus errors\n", runs, faults);
+    expect("fetch fault sweep", "no bus errors", faults > 100);
+}
+
 } // namespace
 
 int main() {
@@ -874,6 +1761,20 @@ int main() {
     testOddTarget();
     testBadFrame();
     testDoubleFault();
+    testRteThroughThrowaway();
+    testChangedInternalWords();
+    testRteChain();
+    testStageImages();
+    testAImageCleared();
+    testLockedThenFetchFault();
+    testSeveralFetchFaults();
+    testMovemThenFetchFault();
+    testTraceRerun();
+    testStackedSrChanged();
+    testMovemA7();
+    testInterruptAndFetchFault();
+    testCpuSpaceFault();
+    testFetchFaultSweep();
     if (failures) {
         printf("FAIL: m68020 faults (%d failures)\n", failures);
         return 1;
