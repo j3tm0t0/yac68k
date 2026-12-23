@@ -423,7 +423,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     if (!(replaying() && gateWrite(a, false))) {
         cycles_ += 4;
         bus_->tasWrite(a & busMask(), v | 0x80, fcData());
-        noteWrite(a & 0xffffff);
+        noteWrite();
     }
     prefetch();
 }
@@ -657,7 +657,7 @@ template <int MODEL> void Core<MODEL>::movesWrite(uint32_t addr, int size, uint1
     } else {
         bus_->write16(addr, v, fc);
     }
-    noteWrite(addr);
+    noteWrite();
 }
 
 // MOVES Rn,<ea> / <ea>,Rn (PRM 6-24): the operand in the address space of DFC (writes) or SFC (reads). Cycles from UM

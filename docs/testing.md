@@ -56,12 +56,12 @@ cd build && ctest
 - `m68010_continuation_test` (with `YAC68K_WITH_68010`): every opcode in the supervisor and the user mode, MOVEM to
   registers with masks that hold A7 and MOVES in both directions, run on the 68010 once without a fault, then once for
   each of its bus cycles with that cycle failed, and again with each later cycle failed a second time after the first
-  RTE. The handler is an RTE, with RR clear, or after doing the cycle itself with RR set. The registers after the RTE
-  and the bus cycles from the faulted one on must be those of the run without a fault, and the log must fit the frame.
-  Left out: the opcodes whose run without a fault halts, takes an address error or leaves SSP odd or low, and the runs
-  where the continued instruction reads memory under the frame that it has not written before (an operand below SP that
-  an interrupt's frame would overwrite too, on the chip as well). What it has written before the fault is compared: the
-  frame goes below it.
+  RTE. The handler is an RTE, with RR clear, or after doing the cycle itself with RR set. The registers after the RTE,
+  the bus cycles from the faulted one on, and the memory that the instruction writes must be those of the run without a
+  fault, and the log must fit the frame. Left out: the opcodes whose run without a fault halts, takes an address error
+  or leaves SSP odd or low, and the runs where the instruction reads or writes data below SP under the frame that it has
+  not pushed with -(A7) (README: the frame overwrites it, as an interrupt's would). Its -(A7) operands are compared: the
+  frame goes below them.
 - `m68010_exception_test`, `m68010_fault_test`, `m68010_loop_test`, `m68010_timing_test`,
   `m68010_timing_tables_test` (with `YAC68K_WITH_68010`, in `tests/m68010/`): tests of the 68010 written from the
   manuals alone, apart from the core. Each runs in named groups (`--all`, a list of groups, `--no-clocks`); without

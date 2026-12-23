@@ -60,11 +60,13 @@ jobs:
             -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
           cmake --build build-san --parallel --target yac68k_m68010_random_frame_test yac68k_m68010_test \
             yac68k_m68010_continuation_test
-          build-san/yac68k_m68010_random_frame_test
+          build-san/yac68k_m68010_random_frame_test 100000 100000
           build-san/yac68k_m68010_test
-          # The exhaustive test takes minutes under the sanitizers: MOVEM, MOVES and the misc group only
-          build-san/yac68k_m68010_continuation_test 4800 4fff
+          # The exhaustive test takes more than the job may under the sanitizers on arm (about 0.6 ms a run there):
+          # MOVEM to -(An) and (An), MOVES, and RTE/RTD/RTR only (the job "sanitizers" runs other parts)
+          build-san/yac68k_m68010_continuation_test 48a0 48ff
           build-san/yac68k_m68010_continuation_test 0e00 0eff
+          build-san/yac68k_m68010_continuation_test 4e70 4e7f
       - name: Bench
         run: |
           {
@@ -277,8 +279,14 @@ jobs:
         run: |
           set -o pipefail
           cd build
-          ctest --no-tests=error --output-on-failure | tee ctest.log
+          # The exhaustive continuation test takes about 15 minutes here (the job's limit): parts of it below. The
+          # build jobs run it whole without the sanitizers
+          ctest --no-tests=error --output-on-failure -E '^m68010_continuation_test$' | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
+          ./yac68k_m68010_continuation_test 4ca0 4cff
+          ./yac68k_m68010_continuation_test 0000 00ff
+          ./yac68k_m68010_continuation_test 2e00 2eff
+          ./yac68k_m68010_continuation_test 4e70 4e7f
 
   # Line and branch coverage of src/ and include/, and the opcodes executed (docs/testing.md).
   # Fails when something is not covered that tests/coverage/gaps.txt does not list. The report is in the artifact "coverage".
