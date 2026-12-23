@@ -641,7 +641,7 @@ int compareForced(unsigned long cases, uint64_t seed) {
         }
         const int code = twice ? kForced[k].twice : kForced[k].single;
         fpu.execute(fpu.decode((uint16_t)(1 << 7 | code)), 0, control); // FP0,FP1
-        uint32_t d[3];
+        uint32_t d[3] = {0x5a5a5a5a, 0x5a5a5a5a, 0x5a5a5a5a};
         fpu.readRegister(1, d);
         const Extended x = {(uint16_t)(d[0] >> 16), (uint64_t)d[1] << 32 | d[2]};
         // OVFL and UNFL always trap and leave the register (68040UM 9-31, 9-34)

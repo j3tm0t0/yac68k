@@ -29,5 +29,10 @@ all src/m68k_decode.inc line 1 continue;
 # usesWriteBack() is asked only after OVFL, UNFL or INEX2, which FCMP and FTST (above $28) never set.
 all src/fpu_040.cpp never-false@074 1 bool usesWriteBack(int base) { return base == kFsqrt || (base >= 0x20 && base <= 0x28); }
 
-# A NAN is stored as an integer with its quiet bit (bit 62) set, so it is never the largest negative integer.
+# The conversion of a NAN to an integer takes its upper bits after it was made quiet. Bit 62 is set then, so the value is
+# never the largest negative integer.
 all src/fpu_040.cpp never-false@038 1 if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= kOperr;
+
+# The CPU executes FMOVEM of FP registers itself, with registerList(); the header excludes it from execute().
+all src/fpu_040.cpp never-true@009 1 if (c.transfer == kRegistersIn || c.transfer == kRegistersOut) return kNoException; // not for execute()
+all src/fpu_040.cpp never-true@039 1 if (c.transfer == kRegistersIn || c.transfer == kRegistersOut) return kNoException; // not for execute()

@@ -33,7 +33,7 @@ struct Words {
 Words wordsOf(Extended x) { return Words{{(uint32_t)x.signExp << 16, (uint32_t)(x.mant >> 32), (uint32_t)x.mant}}; }
 void set(Fpu040& fpu, int n, Extended x) { fpu.writeRegister(n, wordsOf(x).w); }
 Extended get(const Fpu040& fpu, int n) {
-    uint32_t d[3];
+    uint32_t d[3] = {0x5a5a5a5a, 0x5a5a5a5a, 0x5a5a5a5a};
     fpu.readRegister(n, d);
     return Extended{(uint16_t)(d[0] >> 16), (uint64_t)d[1] << 32 | d[2]};
 }
@@ -897,10 +897,6 @@ void testPending() {
     CHECK_EQ(run(fpu, 0x0029, nullptr, 9), 11);
     CHECK_EQ(fpu.frameKind(), kFrameUnimplemented);
     CHECK_EQ(difference(fpu, s) == nullptr, 1);
-    // FMOVEM of FP registers is not for execute() either; it does nothing (choice)
-    CHECK_EQ(run(fpu, 0xd001), 0);
-    CHECK_EQ(run(fpu, 0xf001), 0);
-    CHECK_EQ(difference(fpu, s) == nullptr, 1);
     fpu.reset();
     CHECK_EQ(run(fpu, 0x0029), 11);
     CHECK_EQ(fpu.used(), 0);
@@ -923,6 +919,7 @@ void testMoves() {
         load(fpu, s);
         for (int i = 0; i < 2; i++) { // in, then out
             uint32_t a[3] = {0x40, 0x80, 0x100}, b[3] = {0x40, 0x80, 0x100};
+            for (int k = 0; k < 3 && i; k++) a[k] = b[k] = 0xa5a5a5a5 + (uint32_t)k; // to see what is written
             const uint16_t word = (uint16_t)((i ? 0xa000 : 0x8000) | list << 10);
             CHECK_EQ(run(fpu, word, a), 0);
             model040::moveControl(s, word, b);
@@ -1116,8 +1113,9 @@ void testSequence() {
             s.frameSaved();
         }
         if (kind == 0) { // new modes, and at times other condition codes
-            uint32_t data[3] = {(uint32_t)(g.below(2) ? g.below(256) : 0) << 8 | g.below(3) << 6 | g.below(4) << 4,
-                                (uint32_t)r & 0x0ffffff8, 0};
+            const uint32_t enable = g.below(2) ? g.below(256) : 0;
+            const uint32_t precision = g.below(3);
+            uint32_t data[3] = {enable << 8 | precision << 6 | g.below(4) << 4, (uint32_t)r & 0x0ffffff8, 0};
             uint32_t copy[3] = {data[0], data[1], data[2]};
             const uint16_t word = r >> 63 ? 0x9800 : 0x9000;
             const int vector = run(fpu, word, data, address);

@@ -182,7 +182,7 @@ inline Rounded roundTo(Exact e, Format f, int mode) {
         r.exc |= kOvfl;
         const bool infinite = mode == kRn || mode == (e.sign ? kRm : kRp);
         r.x.signExp = (uint16_t)(sign | (infinite ? 0x7fff : f.max));
-        // OVFL always traps, so the MC68040 stores neither this number nor an infinity
+        // OVFL always traps, so this number or infinity never gets to a register, only to memory (FMOVE)
         r.x.mant = infinite ? 0 : ~below;
     }
     return r;
