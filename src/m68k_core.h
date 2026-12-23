@@ -1,0 +1,180 @@
+// yac68k internal: the instruction code of one CPU model, as a class template over the model
+#pragma once
+
+#include "yac68k/m68k.h"
+#include "yac68k/m68k_internal.h"
+
+// Compiler-specific function attributes. MSVC (cl) has no __attribute__; clang-cl defines _MSC_VER too, but
+// understands the GCC form.
+#if defined(_MSC_VER) && !defined(__clang__)
+#define YAC68K_ALWAYS_INLINE __forceinline
+#define YAC68K_NOINLINE __declspec(noinline)
+#else
+#define YAC68K_ALWAYS_INLINE inline __attribute__((always_inline))
+#define YAC68K_NOINLINE __attribute__((noinline))
+#endif
+
+// Small functions used by every instruction are always inlined into the instruction handlers (the call overhead is
+// a large part of an instruction's run time otherwise)
+#define YAC68K_HOT YAC68K_ALWAYS_INLINE
+
+namespace m68k {
+
+// MODEL: 0 for the MC68000 (the only model so far). Core<MODEL> adds no data members to CpuCore, so that Cpu can hold
+// any model's core in the same storage.
+template <int MODEL> class Core : public detail::CpuCore {
+public:
+    explicit Core(Bus* bus) : CpuCore(bus) {}
+
+    // Instruction handler. Cheaper to call than a pointer to member function, and the table is half the size
+    using Handler = void (*)(Core*, uint16_t);
+    template <void (Core::*M)(uint16_t)> static void thunk(Core* c, uint16_t op) { (c->*M)(op); }
+
+    // Opcode table: a 16-bit index per opcode into the distinct handlers (128 KB and a small array, instead of 65536
+    // pointers). The 68000 has fewer than 200 distinct handlers; MAX_HANDLERS leaves room for later models.
+    static constexpr int MAX_HANDLERS = 512;
+    static uint16_t index_[65536];
+    static Handler handlers_[MAX_HANDLERS];
+    static int handlerCount_;
+    static bool tableReady_;
+    static void buildTable();
+    static Handler decode(uint16_t op);
+    inline void execOne();
+    YAC68K_NOINLINE void runUntil(uint64_t end);
+    YAC68K_NOINLINE void runElapsed(uint64_t start, uint64_t n);
+    // Bound on how far one instruction (with its exception processing and addCycles() calls) can run past the end
+    // of run(). Below 2^64 - RUN_SLACK the end is compared directly; closer to the wrap, the elapsed cycles are.
+    static constexpr uint64_t RUN_SLACK = (uint64_t)1 << 62;
+
+    void reset();
+    // step() is Cpu::step() (src/m68k.cpp): the setjmp has to be in the function that the caller calls, which
+    // cannot be inlined
+    int64_t run(int64_t cycles);
+    [[noreturn]] void busError(uint32_t addr, bool write, int fc);
+
+    // ---- bus access ----
+    YAC68K_HOT uint16_t readWordRaw(uint32_t addr, int fc);
+    YAC68K_HOT void writeWordRaw(uint32_t addr, uint16_t v, int fc);
+    YAC68K_HOT uint8_t readByteRaw(uint32_t addr, int fc);
+    YAC68K_HOT void writeByteRaw(uint32_t addr, uint8_t v, int fc);
+    template <int S> YAC68K_HOT uint32_t read(uint32_t addr, bool prog = false);
+    template <int S> YAC68K_HOT void write(uint32_t addr, uint32_t v);
+    template <int S> void writeLongLowFirst(uint32_t addr, uint32_t v);
+    template <int S> YAC68K_HOT void writeBack(uint32_t addr, uint32_t v);
+    YAC68K_HOT uint16_t fetch(uint32_t addr);
+    YAC68K_HOT uint16_t readExt();
+    uint32_t readExtLong();
+    YAC68K_HOT void prefetch();
+    void refetch();
+    void jump(uint32_t addr, int gap = 0);
+    void jumpVector(uint32_t addr);
+    void push32(uint32_t v);
+    uint32_t pop32();
+    uint32_t readPredecLong(int reg);
+
+    // ---- exceptions ----
+    void exception(int vector, uint32_t pushPc, int idleBefore);
+    [[noreturn]] void addressError(uint32_t addr, bool write, bool prog);
+    [[noreturn]] void group0(int vector, uint32_t addr, bool write, int fc);
+    void interrupt(int level);
+    void privilegeViolation();
+    void illegal(uint16_t op);
+
+    // ---- effective addresses ----
+    uint32_t indexValue(uint16_t ext);
+    template <int S> uint32_t ea(int mode, int reg, int pdIdle = 2, int idxIdle = 0);
+    uint32_t eaControlJump(int mode, int reg);
+    template <int S> uint32_t readOperand(int mode, int reg, uint32_t& addr);
+    template <int S> void writeOperand(int mode, int reg, uint32_t addr, uint32_t v);
+    template <int S> uint32_t readImm();
+    template <int S> void setD(int r, uint32_t v);
+    bool cond(int cc) const;
+    template <int S> void setNZ(uint32_t v);
+
+    // ---- arithmetic ----
+    template <int S> uint32_t add(uint32_t s, uint32_t d, uint32_t x, bool addx);
+    template <int S> uint32_t sub(uint32_t s, uint32_t d, uint32_t x, bool subx);
+    template <int S> void cmp(uint32_t s, uint32_t d);
+    template <int S> uint32_t logic(uint32_t v);
+
+    // ---- instructions ----
+    template <int S, int OP> void opArithEaDn(uint16_t op);
+    template <int S, int OP> void opArithDnEa(uint16_t op);
+    template <int S, bool SUB> void opAddxSubx(uint16_t op);
+    template <int S, bool SUB> void opAdda(uint16_t op);
+    template <int S> void opCmpa(uint16_t op);
+    template <int S> void opCmpm(uint16_t op);
+    template <int S, int OP> void opImm(uint16_t op);
+    template <int OP> void opImmSr(uint16_t op);
+    template <int S> void opAddq(uint16_t op);
+    template <int S> void opSubq(uint16_t op);
+    template <int S> void opMove(uint16_t op);
+    [[noreturn]] void moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int sreg, int dmode, bool absLongMem);
+    template <int S> void opMovea(uint16_t op);
+    void opMoveq(uint16_t op);
+    template <int S, int OP> void opUnary(uint16_t op);
+    template <int S> void opTst(uint16_t op);
+    void opTas(uint16_t op);
+    void opScc(uint16_t op);
+    void opDbcc(uint16_t op);
+    void opBcc(uint16_t op);
+    void opLea(uint16_t op);
+    void opPea(uint16_t op);
+    void opJmp(uint16_t op);
+    void opJsr(uint16_t op);
+    void opRts(uint16_t op);
+    void opRtr(uint16_t op);
+    void opRte(uint16_t op);
+    void opTrap(uint16_t op);
+    void opTrapv(uint16_t op);
+    void opLink(uint16_t op);
+    void opUnlk(uint16_t op);
+    void opMoveUsp(uint16_t op);
+    void opNop(uint16_t op);
+    void opReset(uint16_t op);
+    void opStop(uint16_t op);
+    void opIllegal(uint16_t op);
+    void opLineA(uint16_t op);
+    void opLineF(uint16_t op);
+    void opSwap(uint16_t op);
+    template <int S> void opExt(uint16_t op);
+    void opExg(uint16_t op);
+    void opMoveFromSr(uint16_t op);
+    void opMoveToCcr(uint16_t op);
+    void opMoveToSr(uint16_t op);
+    template <int S> void opMovemToMem(uint16_t op);
+    template <int S> void opMovemToReg(uint16_t op);
+    template <int S> void opMovep(uint16_t op);
+    template <int OP> void opBitDyn(uint16_t op);
+    template <int OP> void opBitImm(uint16_t op);
+    template <int S, int TYPE, bool LEFT> void opShiftReg(uint16_t op);
+    template <int TYPE, bool LEFT> void opShiftMem(uint16_t op);
+    template <int S, int TYPE, bool LEFT> uint32_t shift(uint32_t v, int count);
+    template <bool SIGNED> void opMul(uint16_t op);
+    template <bool SIGNED> void opDiv(uint16_t op);
+    void opChk(uint16_t op);
+    template <bool SUB> void opBcd(uint16_t op);
+    void opNbcd(uint16_t op);
+    uint8_t abcd(uint8_t s, uint8_t d);
+    uint8_t sbcd(uint8_t s, uint8_t d);
+};
+
+namespace detail {
+
+// For the tests (opcode_test, the coverage recorder): the MC68000's opcode table. These are plain functions defined in
+// src/m68k.cpp, so that a test does not depend on which template members the library's object file happens to emit.
+struct Table68000 {
+    using Handler = Core<0>::Handler;
+    static uint16_t* index();       // 65536 entries
+    static Handler* handlers();     // count() entries in use
+    static int count();
+    static int maxHandlers();
+    static Handler decode(uint16_t op);
+    static Handler illegal();
+    static Handler lineA();
+    static Handler lineF();
+};
+
+} // namespace detail
+
+} // namespace m68k

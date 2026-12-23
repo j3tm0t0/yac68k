@@ -13,8 +13,8 @@ c++ -DYAC68K_SETJMP_HEADER='"my_setjmp.h"' ...       # without CMake
 ```
 
 To use other functions, define both `YAC68K_SETJMP(buf)` and `YAC68K_LONGJMP(buf, value)`.
-`jmp_buf` is a member of `m68k::Cpu`, so every file that includes `yac68k/m68k.h` (the library and your code) must be
-compiled with the same definitions.
+`jmp_buf` is a member of the CPU state (`m68k::detail::CpuCore`, which sets the size of `m68k::Cpu`), so every file that
+includes `yac68k/m68k.h` (the library and your code) must be compiled with the same definitions.
 
 ## Bare metal
 

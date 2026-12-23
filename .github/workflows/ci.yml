@@ -51,7 +51,9 @@ jobs:
           for f in tests/cpu_test.cpp tests/cpu_divbcd_test.cpp tests/opcode_test.cpp tests/instruction_test.cpp \
                    tests/cpu_api_test.cpp tests/address_error_test.cpp tests/trace_test.cpp \
                    tests/bus_order_test.cpp tests/sst/sst_runner.cpp examples/*.cpp; do
-            c++ -std=c++11 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Iinclude -fsyntax-only "$f"
+            # opcode_test includes src/m68k_core.h (the opcode table); the other files must not need src/
+            inc=-Iinclude; [ "$f" = tests/opcode_test.cpp ] && inc="$inc -Isrc"
+            c++ -std=c++11 -Wall -Wextra -Werror -fno-exceptions -fno-rtti $inc -fsyntax-only "$f"
           done
           cmake -S . -B build-setjmp -DCMAKE_BUILD_TYPE=Release -DYAC68K_SETJMP_HEADER='"yac68k_test_setjmp.h"' \
             -DCMAKE_CXX_FLAGS="-I$PWD/tests/setjmp -DYAC68K_EXPECT_TEST_SETJMP_HEADER"

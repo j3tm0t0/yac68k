@@ -73,9 +73,13 @@ def read_show(path, root):
     expected = {str(p.relative_to(root)) for p in sources if p.suffix in (".cpp", ".inc", ".h")}
     if not files or files.keys() != expected:
         sys.exit(f"{path}: coverage data for {sorted(files)}, but the source files are {sorted(expected)}")
+    # A file may have no branches (src/m68k_core.h: only the class definition), but every file has lines, and the
+    # files together have branches
     for name, f in files.items():
-        if not f.lines or not f.branches:
-            sys.exit(f"{path}: no line or branch data for {name}")
+        if not f.lines:
+            sys.exit(f"{path}: no line data for {name}")
+    if not any(f.branches for f in files.values()):
+        sys.exit(f"{path}: no branch data")
     return files
 
 
