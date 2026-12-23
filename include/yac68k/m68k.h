@@ -8,6 +8,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "detail/nodiscard.h"
+
 #ifdef YAC68K_SETJMP_HEADER
 // Without a libc: name a header that declares jmp_buf, setjmp and longjmp (e.g. -DYAC68K_SETJMP_HEADER='"my_setjmp.h"')
 #include YAC68K_SETJMP_HEADER
@@ -102,7 +104,8 @@ public:
     virtual uint32_t read32(uint32_t addr, int fc) { return readTwo16(addr, fc); }
     virtual void write32(uint32_t addr, uint32_t value, int fc) { writeTwo16(addr, value, fc); }
     // The port width in bits (8, 16 or 32) of what is at addr, as the device signals it in each bus cycle
-    // (DSACK1/DSACK0). Asked once per bus cycle, before its calls, but not for fast pages (32 bits): addr is the
+    // (DSACK1/DSACK0). Asked once per bus cycle, before its calls, unless the page's bus class gives a width
+    // (Cpu::setBusClass()) or it is a fast page (then 32 bits): addr is the
     // address of the cycle's first byte (not rounded down to a multiple of 4; 24 bits on the 68EC020), fc the
     // function code of the cycle. Other values count as 32.
     virtual int portWidth(uint32_t addr, int fc) {
@@ -117,6 +120,17 @@ protected:
     // its vtable and type info are emitted where it is used, with or without RTTI)
     uint32_t readTwo16(uint32_t addr, int fc);
     void writeTwo16(uint32_t addr, uint32_t value, int fc);
+};
+
+// MC68020 bus classes (Cpu::setBusClass(), README "CPU model"). Wait states in clocks, added to each bus cycle by its
+// size: a 1-byte cycle uses read8 / write8, a 2-byte cycle read16 / write16, a 3- or 4-byte cycle read32 / write32.
+struct WaitStates {
+    uint8_t read8 = 0, read16 = 0, read32 = 0, write8 = 0, write16 = 0, write32 = 0;
+};
+// A class of 64 KB pages. portWidth: 8, 16 or 32 bits, or 0 (the default) to ask Bus::portWidth() for each bus cycle
+struct BusClass {
+    uint8_t portWidth = 0;
+    WaitStates waits;
 };
 
 struct Registers {
@@ -204,6 +218,30 @@ struct CpuState {
 
 namespace detail {
 
+// The extension block (Cpu::setExtension()), in memory that the user gives. Internal layout: a header, then the detail
+// blocks, each at a byte offset. setExtension() constructs the header there and takeDetail() each block when it is
+// taken (placement new: their lifetime begins there); they are reached through YAC68K_LAUNDER
+struct ExtDetail { // one 16 MB area above the first
+    static void* operator new(size_t, void* p) noexcept { return p; }
+    static void operator delete(void*, void*) noexcept {}
+    uint8_t pageClass[256];
+    const uint8_t* fastRead[2][256]; // [0] user, [1] supervisor, as CpuCore::fastRead_
+    uint8_t* fastWrite[2][256];
+};
+struct ExtHeader {
+    static void* operator new(size_t, void* p) noexcept { return p; }
+    static void operator delete(void*, void*) noexcept {}
+    static constexpr int CLASSES = 16;
+    static constexpr uint8_t AREA_DETAIL = 0x80; // area[]: AREA_DETAIL + the number of its detail block
+    uint8_t classWidth[CLASSES];                 // BusClass::portWidth
+    uint8_t classWaits[CLASSES][6];              // WaitStates: read8, read16, read32, write8, write16, write32
+    uint8_t lowClass[256];                       // the class of each page of the first 16 MB
+    uint8_t area[256];                           // per 16 MB area ([0] unused): its class, or AREA_DETAIL + block
+    uint8_t blocks, used;                        // detail blocks in the memory, and taken
+};
+constexpr size_t EXT_HEADER_SIZE = (sizeof(ExtHeader) + alignof(ExtDetail) - 1) / alignof(ExtDetail) * alignof(ExtDetail);
+constexpr int EXT_MAX_BLOCKS = 127;
+
 // The state of the CPU, shared by all models, and the functions that only read or write the state. The instruction
 // code is in the class template Core<MODEL> (src/m68k_core.h), derived from this class without data members of its
 // own. Internal: use Cpu.
@@ -231,6 +269,13 @@ public:
     static constexpr int FAST_PAGES = 256;
     void setFastPage(bool supervisor, int page, const uint8_t* read, uint8_t* write);
     void clearFastPages();
+    bool setExtension(void* memory, size_t size);
+    bool setBusClass(int n, const BusClass& c);
+    bool setPageClass(uint32_t firstPage, uint32_t count, int n);
+    bool setFastPage32(bool supervisor, uint32_t page, const uint8_t* read, uint8_t* write);
+    ExtDetail* takeDetail(int area);
+    ExtHeader* ext() const; // the header of the extension block (only when extMem_ is set)
+    ExtDetail* extDetail(int block) const;
 
     uint32_t d_[8];
     uint32_t a_[8];       // a_[7] is the active SP
@@ -332,6 +377,7 @@ public:
     uint32_t cacr_ = 0, caar_ = 0;
     static constexpr uint32_t CACR_BITS = 3; // E and F: the bits of CACR that are stored
     uint32_t addrMask_ = 0xffffff; // address bits on the bus: 32 on the 68020 (Core<2> only; the others mask 24)
+    unsigned char* extMem_ = nullptr; // the memory of the extension block, or nullptr (used by the 68020 only)
 };
 
 } // namespace detail
@@ -353,19 +399,12 @@ public:
 #define YAC68K_LAUNDER(p) (p)
 #endif
 
-// For functions whose result says whether they did anything (setModel(), setControlRegisters(), loadState()): a
-// warning when it is ignored.
-// [[nodiscard]] from C++17 (MSVC: with /std:c++17 or later), warn_unused_result with GCC and Clang before that.
-// GCC's warn_unused_result is not silenced by a cast to void. Define YAC68K_NODISCARD to override.
-#ifndef YAC68K_NODISCARD
-#if __cplusplus >= 201703L || (defined(_MSVC_LANG) && _MSVC_LANG >= 201703L)
-#define YAC68K_NODISCARD [[nodiscard]]
-#elif defined(__GNUC__) || defined(__clang__)
-#define YAC68K_NODISCARD __attribute__((warn_unused_result))
-#else
-#define YAC68K_NODISCARD
-#endif
-#endif
+namespace detail {
+inline ExtHeader* CpuCore::ext() const { return YAC68K_LAUNDER(reinterpret_cast<ExtHeader*>(extMem_)); }
+inline ExtDetail* CpuCore::extDetail(int block) const {
+    return YAC68K_LAUNDER(reinterpret_cast<ExtDetail*>(extMem_ + EXT_HEADER_SIZE + (size_t)block * sizeof(ExtDetail)));
+}
+} // namespace detail
 
 namespace detail {
 // The constructor of Cpu passes this, with the sizes that the program sees. The library defines the constructor only
@@ -471,6 +510,40 @@ public:
         core()->setFastPage(supervisor, page, read, write);
     }
     void clearFastPages() { core()->clearFastPages(); }
+
+    // The extension block of the MC68020 (README, "CPU model"): bus classes (port width and wait states per 64 KB page)
+    // and fast pages above the first 16 MB. Optional: without it the 68020 asks Bus::portWidth() for each bus cycle,
+    // adds no wait states, and has fast pages only below 16 MB. Other models ignore it.
+    // The memory comes from the user and must stay valid while it is set: at least extensionSize(n) bytes, aligned
+    // for a pointer, with n detail blocks (0 to 127) for 16 MB areas above the first. The CPU never allocates or frees
+    // it. The block is configuration, not part of CpuState, and stays set across setModel().
+    // A detail block, once taken by an area, stays with it until the next setExtension(): unmapping its fast pages,
+    // clearFastPages() or giving the whole area one class again does not give it back.
+    //   alignas(void*) static unsigned char ext[m68k::Cpu::extensionSize(1)];
+    //   cpu.setExtension(ext, sizeof ext);
+    static constexpr size_t extensionSize(int detailBlocks = 0) {
+        return detailBlocks < 0 || detailBlocks > detail::EXT_MAX_BLOCKS
+                   ? 0
+                   : detail::EXT_HEADER_SIZE + (size_t)detailBlocks * sizeof(detail::ExtDetail);
+    }
+    // Sets the block: every class to the default (BusClass{}), every page to class 0, no fast pages above 16 MB.
+    // False if memory is not aligned for a pointer or size is below extensionSize(0). setExtension(nullptr, 0) removes it.
+    // memory: an array of unsigned char (as in the example above) that is not used otherwise while it is set; the Cpu
+    // creates its objects in it.
+    bool setExtension(void* memory, size_t size) { return core()->setExtension(memory, size); }
+    // Class n (0 to 15). False without an extension block, for another n, or a port width other than 0, 8, 16, 32
+    bool setBusClass(int n, const BusClass& c) { return core()->setBusClass(n, c); }
+    // Pages firstPage to firstPage + count - 1 (64 KB pages, 0 to 65535) get class n. False, and nothing changes, without
+    // an extension block, for a bad range or n, or if a 16 MB area above the first needs a detail block and none is left
+    bool setPageClass(uint32_t firstPage, uint32_t count, int n) { return core()->setPageClass(firstPage, count, n); }
+    // A fast page, page 0 to 65535: below 256 as setFastPage() (true, also without an extension block); above, it takes
+    // the detail block of its 16 MB area. Unmapping (read and write nullptr) in an area without a detail block takes no
+    // block. False for page 65536 and above, or above 255 without an extension block or with no detail block left.
+    // Fast pages above 16 MB are used by the 68020 only. (A Cpu is not copied; saveState() / loadState() do not
+    // carry the block, which belongs to the Cpu it was given to.)
+    bool setFastPage32(bool supervisor, uint32_t page, const uint8_t* read, uint8_t* write) {
+        return core()->setFastPage32(supervisor, page, read, write);
+    }
 
 private:
     Cpu(Bus* bus, detail::SameSettings);

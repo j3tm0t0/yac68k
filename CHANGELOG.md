@@ -29,8 +29,13 @@ the changes listed under "Unreleased".
   Operands are split into bus cycles by port width and address, and data at odd addresses is no error (#34). The new
   virtual functions change the vtable of `Bus`: recompile code that derives from `Bus` against the new header (a
   library and a program built from different headers do not fit, as for any change of the header).
+- The 68020's extension block, in memory from the user: `Cpu::extensionSize()`, `setExtension()`, bus classes
+  (`BusClass`, `WaitStates`, `setBusClass()`, `setPageClass()`) with port width and wait states per 64 KB page, and
+  `setFastPage32()` for fast pages above 16 MB. `sizeof(Cpu)` grows by one pointer (#34).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
+- `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation
+  for the coprocessor instructions of that CPU (#89).
 
 ## 1.0.0 (2026-12-24)
 
