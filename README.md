@@ -166,9 +166,10 @@ class Board : public m68k::Bus {
 };
 ```
 
-- Addresses are 24 bits (A23-A0); on the MC68020 32 bits ([CPU model](#cpu-model)). `read16` and `write16` always
-  get an even address: the core takes an address
-  error before it calls them with an odd one.
+- These rules are for the 68000 and 68010; the MC68020 splits operands into bus cycles of its own
+  ([CPU model](#cpu-model)).
+- Addresses are 24 bits (A23-A0). `read16` and `write16` always get an even address: the core takes an address error
+  before it calls them with an odd one.
 - A long word is two word accesses, usually high word first. Some go low word first, as in the SingleStepTests
   data: the write-back of a read-modify-write instruction, MOVE.L and MOVEM.L to -(An), the reads of ADDX.L /
   SUBX.L -(An), and the exception frames. If the second access takes a bus error, the first one has been made.

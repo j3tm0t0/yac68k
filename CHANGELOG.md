@@ -26,7 +26,9 @@ the changes listed under "Unreleased".
   default): 32 address bits on the 68020, the T0 and M bits of SR with the master and interrupt stack pointers, and
   CACR, CAAR, MSP and ISP in `ControlRegisters` and for MOVEC. Not complete yet ([README](README.md#cpu-model), #33).
 - The 68020's bus cycles: `Bus::read32`, `Bus::write32` and `Bus::portWidth`, with defaults, called only by the 68020.
-  Operands are split into bus cycles by port width and address, and data at odd addresses is no error (#34).
+  Operands are split into bus cycles by port width and address, and data at odd addresses is no error (#34). The new
+  virtual functions change the vtable of `Bus`: recompile code that derives from `Bus` against the new header (a
+  library and a program built from different headers do not fit, as for any change of the header).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
 
