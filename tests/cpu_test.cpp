@@ -957,7 +957,7 @@ void testLoadStateChecks() {
     CHECK_EQ(regs(cpu).d[0], 0);
 }
 
-// run(): does nothing for 0 or less. Also where the counter wraps, it runs the given cycles and stops
+// run(): does nothing for 0 or less. It runs the requested cycles and stops even if the counter wraps
 void testRunEdges() {
     m68k::Cpu& cpu = setup();
     for (uint32_t a = 0x1000; a < 0x1100; a += 2) mem.w16(a, 0x4e71); // NOP

@@ -740,7 +740,7 @@ private:
                 addr += step;
             }
         }
-        if (mode == 3 || mode == 4) a[reg] = addr; // for (An)+, An ends at the last address, even if An was loaded
+        if (mode == 3 || mode == 4) a[reg] = addr; // An gets the final address, for (An)+ also when An was loaded
         // Table 8-10. The increments from (An), (An)+, -(An) are those of Table 8-1 (none for -(An))
         cycles = (restIs("to memory") ? 8 : 12) + perRegister * count;
         if (mode > 4) cycles += eaTime(mode, reg, 2) - 4;

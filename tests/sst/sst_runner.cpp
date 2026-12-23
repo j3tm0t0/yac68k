@@ -393,8 +393,8 @@ void withoutT(const Test& t, Test& out) {
 //     processing (the start of the handler)
 //   - The frame goes on the supervisor stack, then the CPU jumps through vector 9 (0x24) and prefetches 2 words
 //   - If the SSP after the instruction is odd, pushing the frame takes an address error. Pushing the address error
-//     frame to the same odd SSP also fails: a double fault, and the CPU halts. Only the halt and that D0-D7, A0-A6,
-//     USP and memory are unchanged since the instruction are compared (HALT)
+//     frame to the same odd SSP also fails: a double fault, and the CPU halts. Only checks that the CPU halted and
+//     that D0-D7, A0-A6, USP and memory are unchanged since the instruction (HALT)
 //   - The bus accesses of the trace exception have the order of the other exceptions in the data (TRAP etc.). In a
 //     double fault, the accesses to odd addresses do not reach the Bus, so only those of the instruction remain
 // Writes the expected values to want / length / bus
