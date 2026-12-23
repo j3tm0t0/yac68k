@@ -278,7 +278,7 @@
 
 # The 68020 (M10.1)
 
-[68020: the older models read T0 and M]
+[68020: instructions read SR without T0 and M]
 - uint16_t getSR() const { return MODEL >= 2 ? CpuCore::getSR() : getSR68000(); }
 + uint16_t getSR() const { return getSR68000(); }
 @ m68020/registers_test
@@ -324,6 +324,12 @@
 - if (MODEL >= 2) t0flag_ = false;
 - idle(idleBefore);
 + idle(idleBefore);
+@ m68020/registers_test
+
+[68020: a bus error keeps T0]
+- if (MODEL >= 2) t0flag_ = false;
+- idle(8);
++ idle(8);
 @ m68020/registers_test
 
 [68020: an interrupt keeps T0]
@@ -405,6 +411,7 @@
 [68010: setControlRegisters() accepts the registers of the 68020]
 - if (!hasMaster() && (r.cacr | r.caar | r.msp | r.isp) != 0) return false;
 +
+@ m68020/registers_test
 
 [68020: loadState() accepts any CACR]
 - if ((s.cacr & ~CACR_BITS) != 0) return false;
@@ -414,10 +421,12 @@
 [68020: loadState() accepts T0 and M on the older models]
 - if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 only
 + if (!m68020 && (s.otherSsp | s.cacr | s.caar) != 0) return false; // 68020 only
+@ m68020/registers_test
 
 [68020: loadState() accepts a version 4 state]
 - if (s.model != Model::M68000 && s.model != Model::M68010) return false; // version 4 had no other model
 +
+@ m68020/registers_test
 
 [68020: version 4 states take the new fields as they are]
 - bool v5 = s.version != 4; // version 4 has no fields of the 68020: 0
@@ -427,7 +436,9 @@
 [68020: setModel() keeps T0 and M for an older model]
 - c->t0flag_ = c->mflag_ = false;
 +
+@ m68020/registers_test
 
 [68020: setModel() keeps the other SSP, CACR and CAAR for an older model]
 - c->otherSsp_ = c->cacr_ = c->caar_ = 0;
 +
+@ m68020/registers_test

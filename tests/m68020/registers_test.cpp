@@ -481,12 +481,14 @@ void testExceptions() {
             CHECK_EQ(m.bus.accessed(sp & mask, true, 5), true);
             if (sr & M) continue; // an interrupt with M set makes two frames: a later step
             m.set(sr, USP, ISP, MSP);
+            for (uint32_t i = 0; i < 8; i += 2) m.bus.put16(sp + i, 0xeeee); // not what the ILLEGAL left there
             m.cpu.setIPL(5);
             m.cpu.step();
             m.cpu.setIPL(0);
             CHECK_EQ(m.registers().sr, S | 0x0515);
             CHECK_EQ(m.registers().pc, HANDLER + 0x100);
             CHECK_EQ(m.bus.get16(sp), sr);
+            CHECK_EQ(m.bus.get32(sp + 2), CODE);
             CHECK_EQ(m.bus.get16(sp + 6), 29 * 4);
             m.checkStacks(USP, sp, MSP);
         }
@@ -717,7 +719,7 @@ void testAddresses() {
     }
 }
 
-// Bytes and TAS, and the fast pages: those cover the first 16 MB, and what is above goes to the Bus (header)
+// Bytes and TAS, and the fast pages: those cover the first 16 MB, and what is above goes to the Bus (#33)
 void testAccessSizes() {
     const uint16_t codes[] = {0x1290, 0x3290, 0x4ad0}; // MOVE.B (A0),(A1); MOVE.W (A0),(A1); TAS (A0)
     static uint8_t fast[0x10000];
@@ -860,8 +862,11 @@ void testState() {
 
 // setModel(): what the header promises
 void testSetModel() {
-    for (uint32_t bits = 0; bits < 16; bits++) {
-        const uint16_t sr = (uint16_t)(bits << 12 | 0x0304);
+    const Model older[] = {Model::M68000, Model::M68010};
+    for (uint32_t k = 0; k < 32; k++) {
+        const Model old = older[k >> 4];
+        if (!m68k::Cpu::modelAvailable(old)) continue;
+        const uint16_t sr = (uint16_t)(k << 12 | 0x0304);
         const uint32_t ssp = sr & M ? MSP : ISP;
         Machine m(Model::M68020);
         CHECK_EQ(m.cpu.setControlRegisters(someControl()), true);
@@ -873,22 +878,23 @@ void testSetModel() {
         checkControl(m.control(), all);
         CHECK_EQ(m.cpu.setModel(Model::M68020), true);
         checkControl(m.control(), all);
-        const Model older[] = {Model::M68010, Model::M68000};
-        for (Model old : older) {
-            if (!m68k::Cpu::modelAvailable(old)) continue;
-            CHECK_EQ(m.cpu.setModel(old), true);
-            CHECK_EQ(m.registers().sr, sr & ~(T0 | M));
-            CHECK_EQ(m.registers().ssp, ssp);
-            CHECK_EQ(m.registers().usp, USP);
-            CHECK_EQ(m.control().vbr, old == Model::M68000 ? 0 : all.vbr);
+        ControlRegisters left; // what the older model has
+        if (old == Model::M68010) {
+            left.vbr = all.vbr;
+            left.sfc = all.sfc;
+            left.dfc = all.dfc;
         }
+        CHECK_EQ(m.cpu.setModel(old), true);
+        CHECK_EQ(m.registers().sr, sr & ~(T0 | M));
+        CHECK_EQ(m.registers().ssp, ssp);
+        CHECK_EQ(m.registers().usp, USP);
+        checkControl(m.control(), left);
         // And back: the 68020 starts in the interrupt mode, with nothing left of the registers that were cleared
         CHECK_EQ(m.cpu.setModel(Model::M68020), true);
         CHECK_EQ(m.registers().sr, sr & ~(T0 | M));
         m.checkStacks(USP, ssp, 0);
-        ControlRegisters none;
-        none.isp = ssp;
-        checkControl(m.control(), none);
+        left.isp = ssp;
+        checkControl(m.control(), left);
     }
 }
 
