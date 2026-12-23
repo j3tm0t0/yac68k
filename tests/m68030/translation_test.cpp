@@ -670,7 +670,7 @@ void atc() {
     CHECK(t.r.mmu(tcOf(false, false, 12, 0, 10, 10), root(false, NO_LIMIT, 2, ShortTables::ROOT)), "flush");
     CHECK(searched(2), "after a flush: search");
     // A change of model flushes it too
-    CHECK(t.r.cpu.setModel(m68k::Model::M68020) && t.r.cpu.setModel(m68k::Model::M68030), "setModel");
+    CHECK(t.r.cpu.setModel(m68k::Model::M68000) && t.r.cpu.setModel(m68k::Model::M68030), "setModel");
     CHECK(t.r.mmu(tcOf(false, false, 12, 0, 10, 10), root(false, NO_LIMIT, 2, ShortTables::ROOT)), "again");
     CHECK(searched(2), "after a change of model: search");
     // Entries per function code: the same page in another space is another entry
