@@ -198,7 +198,7 @@ public: // internal
     jmp_buf abort_;
 
     // Opcode table: a 16-bit index per opcode into the distinct handlers (128 KB and a small array, instead of 65536
-    // pointers). The 68000 has 176 distinct handlers; MAX_HANDLERS leaves room for later models.
+    // pointers). The 68000 has fewer than 200 distinct handlers; MAX_HANDLERS leaves room for later models.
     static constexpr int MAX_HANDLERS = 512;
     static uint16_t index_[65536];
     static Handler handlers_[MAX_HANDLERS];

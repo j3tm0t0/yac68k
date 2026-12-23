@@ -5,7 +5,8 @@
 //
 //   yac68k_bench [seconds per measurement, default 1]
 //   yac68k_bench fixed bus|fast|step [million cycles, default 300]
-// The second form runs the mixed loop for a fixed number of emulated cycles and prints nothing else, for comparing
+// The second form runs the mixed loop for a fixed number of emulated cycles (run() through the Bus, run() with fast
+// pages, or step() with fast pages) and prints nothing else, for comparing
 // builds with a fixed amount of work (for example with the instructions retired that `/usr/bin/time -l` or
 // `perf stat` report), which a shared or noisy machine does not disturb as much as the time.
 #include <stdio.h>
@@ -158,19 +159,22 @@ uint64_t loopCycles(m68k::Cpu& cpu, uint32_t loopPc) {
     return cpu.cycles() - c0;
 }
 
-} // namespace
-
 int fixedWork(const char* mode, double mcycles) {
+    bool step = strcmp(mode, "step") == 0, fast = step || strcmp(mode, "fast") == 0;
+    if (!fast && strcmp(mode, "bus") != 0) {
+        fprintf(stderr, "fixed: mode is bus, fast or step\n");
+        return 2;
+    }
+    if (!(mcycles > 0 && mcycles < 1e9)) {
+        fprintf(stderr, "fixed: million cycles must be a positive number\n");
+        return 2;
+    }
     m68k::Cpu cpu(&board);
     board.cpu = &cpu;
     load(kWork, sizeof kWork / sizeof kWork[0]);
-    bool step = strcmp(mode, "step") == 0;
-    if (step || strcmp(mode, "fast") == 0) {
+    if (fast) {
         cpu.setFastPage(false, 0, board.ram, board.ram);
         cpu.setFastPage(true, 0, board.ram, board.ram);
-    } else if (strcmp(mode, "bus") != 0) {
-        fprintf(stderr, "fixed: mode is bus, fast or step\n");
-        return 2;
     }
     cpu.reset();
     const uint64_t total = (uint64_t)(mcycles * 1e6);
@@ -181,6 +185,8 @@ int fixedWork(const char* mode, double mcycles) {
     }
     return 0;
 }
+
+} // namespace
 
 int main(int argc, char** argv) {
     if (argc > 1 && strcmp(argv[1], "fixed") == 0)

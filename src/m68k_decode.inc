@@ -355,7 +355,8 @@ Cpu::Handler Cpu::decode(uint16_t op) {
 // small open-addressed hash of the handler pointers finds the index; it is static so that a bare-metal stack does not
 // need room for it.
 void Cpu::buildTable() {
-    static const int HASH = 1024; // a power of two, more than MAX_HANDLERS
+    static const int HASH = 1024; // a power of two; at most half full, so a probe always finds a free slot quickly
+    static_assert(HASH >= 2 * MAX_HANDLERS && (HASH & (HASH - 1)) == 0, "HASH too small or not a power of two");
     static uint16_t slot[HASH];
     const uint16_t EMPTY = 0xffff;
     for (int i = 0; i < HASH; i++) slot[i] = EMPTY;
@@ -366,7 +367,7 @@ void Cpu::buildTable() {
         unsigned i = (unsigned)((k >> 2) ^ (k >> 12)) & (HASH - 1);
         while (slot[i] != EMPTY && handlers_[slot[i]] != h) i = (i + 1) & (HASH - 1);
         if (slot[i] == EMPTY) {
-            // The decoder has a fixed set of handlers; opcode_test checks that it stays below MAX_HANDLERS
+            // The decoder has a fixed set of handlers; opcode_test checks that there are at most MAX_HANDLERS
             slot[i] = (uint16_t)handlerCount_;
             handlers_[handlerCount_++] = h;
         }
