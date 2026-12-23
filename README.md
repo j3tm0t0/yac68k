@@ -309,7 +309,12 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
 - The bit field instructions (BFTST, BFEXTU, BFEXTS, BFFFO, BFCHG, BFCLR, BFSET, BFINS) read in memory only the 1 to 5
   bytes that hold the field, as one operand of that size (5 bytes: split at the long word boundary inside them), and
   write the same bytes back. On a data register the field wraps from bit 0 to bit 31.
-- Not yet: CAS and CAS2, CALLM and RTM, the coprocessor interface, the long-word instruction
+- CAS and CAS2 are a locked sequence: `Bus::busLock(true)` before the first read, `busLock(false)` after the last
+  access (also when a bus error ends the instruction), with ordinary calls in between and never a fast page. When the
+  comparison fails, nothing is written (the PRM gives the write-back as a 68040 feature). CAS2 reads operand 1, then
+  operand 2, and on success writes operand 1, then operand 2 (the order of the writes is not in the PRM). Operands at
+  odd addresses are no error.
+- Not yet: CALLM and RTM, the coprocessor interface, the long-word instruction
   prefetch (instructions are still fetched a word at a time), the 68020 exception frames (an interrupt with M = 1 does
   not yet clear M and stack a throwaway frame on the ISP; the exceptions above still stack the 68010's format $0 frame)
   and trace modes (T0 is kept but does not trace), the instruction cache, and the 68020 timing (the new instructions

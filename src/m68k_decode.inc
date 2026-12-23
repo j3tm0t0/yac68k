@@ -180,6 +180,16 @@ static H decodeLine0(uint16_t op) {
         }
         return nullptr;
     }
+    // CAS $0AC0 / $0CC0 / $0EC0 and CAS2 $0CFC / $0EFC (68020)
+    if (MODEL >= 2 && sz == 3 && k >= 5 && !(op & 0x0100)) {
+        if ((op & 0x3f) == 0x3c) {
+            if (k == 5) return nullptr; // no CAS2.B
+            return k == 6 ? &C::template thunk<&C::template opCas2<2>> : &C::template thunk<&C::template opCas2<4>>;
+        }
+        if (!eaOk(op, EA_MALT)) return nullptr;
+        return k == 5 ? &C::template thunk<&C::template opCas<1>>
+                      : k == 6 ? &C::template thunk<&C::template opCas<2>> : &C::template thunk<&C::template opCas<4>>;
+    }
     if (MODEL >= 2 && sz == 3 && k <= 2 && !(op & 0x0100)) { // CHK2 / CMP2 (68020; $06C0 is CALLM)
         if (!eaOk(op, EA_CTRL)) return nullptr;
         return k == 0 ? &C::template thunk<&C::template opChk2<1>>

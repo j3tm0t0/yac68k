@@ -41,6 +41,9 @@ the changes listed under "Unreleased".
   up to 4). BKPT executes the instruction that the breakpoint acknowledge cycle returns (#36).
 - The 68020's bit field instructions: BFTST, BFEXTU, BFEXTS, BFFFO, BFCHG, BFCLR, BFSET and BFINS, on a data register
   or in memory, where only the bytes that hold the field are read and written (#37).
+- The 68020's CAS and CAS2, and `Bus::busLock()`, the bus lock (RMC) around their accesses. It has a default that does
+  nothing; as with `read32`, the new virtual function changes the vtable of `Bus`, so recompile code that derives from
+  `Bus` (#38).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
 
