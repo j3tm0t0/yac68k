@@ -256,9 +256,9 @@ void Cpu::jump(uint32_t addr, int gap) {
     irc_ = fetch(addr + 2);
 }
 
-// Branch to a vector's address in exception processing. If odd, an address error that stacks the target - 4 with
-// I/N = 1 (not an instruction). If even and the first fetch of the handler gives a bus error, the stacked PC is the
-// target (not the PC set during the exception processing)
+// Branch to a vector's address in exception processing. An odd address causes an address error that stacks the
+// target - 4 with I/N = 1 (not an instruction). If even and the first fetch of the handler gives a bus error, the
+// stacked PC is the target (not the PC set during the exception processing)
 void Cpu::jumpVector(uint32_t addr) {
     if (addr & 1) {
         setFaultPc(addr - 4);
@@ -465,8 +465,8 @@ int64_t Cpu::run(int64_t cycles) {
     const uint64_t n = (uint64_t)cycles;
     // When a group 0 exception aborts an instruction, execution comes back here and continues
     if (YAC68K_SETJMP(abort_)) inGroup0_ = false;
-    // If adding what the last instruction can run past the end (less than RUN_SLACK, with addCycles()) cannot wrap the
-    // counter, the fast loop compares with the end value. If it can wrap, the elapsed cycles are compared
+    // If the last instruction's overrun past the end (less than RUN_SLACK, with addCycles()) cannot wrap the counter,
+    // the fast loop compares with the end value. If it can wrap, the elapsed cycles are compared
     if (start <= ~(uint64_t)0 - RUN_SLACK - n)
         runUntil(start + n);
     else
@@ -503,7 +503,8 @@ template <int S> uint32_t Cpu::ea(int mode, int reg, int pdIdle, int idxIdle) {
         return a_[reg];
     case 3: {
         uint32_t a = a_[reg];
-        // Long (An)+ advances after the reads. If odd, the read that follows gives an address error with An unchanged
+        // Long (An)+ with an odd address: An is not advanced, and the read that follows gives an address error with An
+        // unchanged
         if (S == 4 && (a & 1)) return a;
         a_[reg] += (S == 1 && reg == 7) ? 2 : S;
         return a;
@@ -551,7 +552,7 @@ template <int S> uint32_t Cpu::ea(int mode, int reg, int pdIdle, int idxIdle) {
     }
 }
 
-// JMP/JSR: the extension words are read from IRC, without the refill read
+// JMP/JSR: the first extension word is taken from IRC without the refill read ((xxx).L fetches its second word)
 uint32_t Cpu::eaControlJump(int mode, int reg) {
     switch (mode) {
     case 2:

@@ -112,7 +112,7 @@ template <int S> void Cpu::opCmpa(uint16_t op) {
 template <int S> void Cpu::opCmpm(uint16_t op) {
     int ax = REG9, ay = REG;
     setFaultPc(pc_ + 4);
-    // On an address error, Ay has advanced by 2 (even for long) and Ax has not
+    // On an address error on the source, Ay has advanced by 2 (even for long) and Ax has not
     uint32_t as = a_[ay];
     if (S != 1 && (as & 1)) {
         a_[ay] += 2;
@@ -736,8 +736,8 @@ void Cpu::opStop(uint16_t) {
         return;
     }
     // The immediate is in IRC, so there is no bus access (4 cycles). PC points at the next instruction, but IRD / IRC
-    // are not read again. The stopped state ends with an interrupt or a trace exception; both stack the next
-    // instruction as PC and read the new instruction with jump()
+    // are not read again. The stopped state ends with an interrupt or a trace exception; both stack the address
+    // of the next instruction and read the new instruction with jump()
     setSR(irc_);
     pc_ += 4;
     idle(4);

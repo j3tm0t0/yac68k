@@ -142,8 +142,8 @@ H bitImm(int t) {
 }
 
 // Add / subtract / logic (common part of lines 0x8, 0x9, 0xC, 0xD)
-// OP_EA_DN: <ea>,Dn  OP_DN_EA: Dn,<ea>. opmodes 3 and 7 (the word and long forms of another instruction) are handled
-// by the caller
+// OP_EA_DN: <ea>,Dn  OP_DN_EA: Dn,<ea>. opmodes 3 and 7 (other instructions: ADDA / SUBA / CMPA, MULU / MULS,
+// DIVU / DIVS) are handled by the caller
 template <int OP> H arith(uint16_t op, int eaDnSet) {
     int opmode = (op >> 6) & 7;
     int sz = opmode & 3;
