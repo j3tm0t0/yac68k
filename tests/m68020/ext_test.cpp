@@ -240,9 +240,13 @@ bool asksPortWidth(m68k::Cpu& cpu, TestBus& bus, uint32_t addr) {
     static Result res;
     setup(bus, MOVE_B_READ);
     runOne(cpu, bus, addr, 0x2700, res);
-    for (int i = 0; i < res.n; i++)
-        if (res.calls[i].kind == 'P' && res.calls[i].addr == addr) return true;
-    return false;
+    bool found = false;
+    for (int i = 0; i < res.n; i++) {
+        if (res.calls[i].kind != 'P' || res.calls[i].addr != addr) continue;
+        CHECK(res.calls[i].fc == 5, "portWidth($%lx) with FC %d, want 5", (unsigned long)addr, res.calls[i].fc);
+        found = true;
+    }
+    return found;
 }
 
 // Whether an access at addr goes to the Bus at all (not a fast page)
@@ -307,14 +311,27 @@ void testSetExtension() {
     CHECK(!asksPortWidth(cpu, bus, 0x10100), "a refused setExtension() changed the block in use");
 
     // setExtension() again resets everything: classes, pages, fast pages above 16 MB, detail blocks
+    CHECK(cpu.setBusClass(1, busClass(16, 7, 7, 7, 7, 7, 7)), "class 1 with waits");
     CHECK(cpu.setExtension(mem.bytes, m68k::Cpu::extensionSize(1)), "setExtension(extensionSize(1))");
     CHECK(asksPortWidth(cpu, bus, 0x10100), "setExtension() kept the page class");
-    // Page 1 is in class 0 again: giving class 1 a width does not move page 1 back to it
+    // Class 1 is the default again (width 0, no waits): page 7 put into it asks portWidth() and costs what page 6
+    // in class 0 costs
+    CHECK(cpu.setPageClass(7, 1, 1), "setPageClass() after setExtension()");
+    CHECK(asksPortWidth(cpu, bus, 0x70100), "setExtension() kept the width of class 1");
+    {
+        static Result in0, in1;
+        setup(bus, MOVE_L_READ);
+        runOne(cpu, bus, 0x60100, 0x2700, in0);
+        setup(bus, MOVE_L_READ);
+        runOne(cpu, bus, 0x70100, 0x2700, in1);
+        expectCalls("class 1 after setExtension()", in1, "P70100 r4@70100");
+        CHECK(in1.cycles == in0.cycles, "setExtension() kept the waits of class 1: %d cycles, %d in class 0",
+              in1.cycles, in0.cycles);
+    }
+    // Page 1 is in class 0 again: giving class 1 a width changes page 7, not page 1
     CHECK(cpu.setBusClass(1, busClass(16)), "setBusClass(1) after setExtension()");
     CHECK(asksPortWidth(cpu, bus, 0x10100), "setExtension() kept page 1 in class 1");
-    CHECK(cpu.setBusClass(1, busClass(0)), "class 1 back to the default");
-    CHECK(cpu.setPageClass(1, 1, 1), "setPageClass() after setExtension()");
-    CHECK(asksPortWidth(cpu, bus, 0x10100), "setExtension() kept class 1 (it must be the default again)");
+    CHECK(!asksPortWidth(cpu, bus, 0x70100), "page 7 is not in class 1");
     CHECK(cpu.setFastPage32(true, 0x100, bus.mem, bus.mem), "setFastPage32() above 16 MB with a detail block");
     CHECK(!onBus(cpu, bus, 0x01000000), "the fast page at $01000000 is not used");
     CHECK(!cpu.setFastPage32(true, 0x200, bus.mem, bus.mem), "a second detail block from extensionSize(1)");
@@ -490,6 +507,8 @@ void testWaitStates() {
             runOne(cpu, bus, c.addr, 0x2700, res);
             CHECK(res.cycles - ref.cycles == c.waits, "%s%s: %d wait cycles, want %d", c.name,
                   fast ? ", fast page" : "", res.cycles - ref.cycles, c.waits);
+            for (int i = 0; i < res.n; i++)
+                CHECK(res.calls[i].fc == 5, "%s: call %d with FC %d", c.name, i, res.calls[i].fc);
             if (fast) {
                 // Still read and written directly, with and without waits
                 expectCalls(c.name, ref, "");
@@ -847,6 +866,146 @@ void testFailedCallKeepsBlocks() {
     CHECK(cpu2.setFastPage32(true, 0x0a00, bus.mem, bus.mem), "a refused setPageClass() used up the detail block");
 }
 
+// All 127 detail blocks can be used, one per 16 MB area; the 128th area finds none
+void testAllDetailBlocks() {
+    static TestBus bus;
+    alignas(void*) static unsigned char mem[m68k::Cpu::extensionSize(127)];
+    static uint8_t host[0x10000];
+    m68k::Cpu cpu(&bus);
+    if (!make020(cpu)) return;
+    CHECK(cpu.setExtension(mem, sizeof mem), "setExtension(extensionSize(127))");
+    int taken = 0;
+    for (uint32_t area = 1; area <= 127; area++) taken += cpu.setFastPage32(true, area << 8, host, host) ? 1 : 0;
+    CHECK(taken == 127, "%d of 127 detail blocks", taken);
+    CHECK(!cpu.setFastPage32(true, 128u << 8, host, host), "a 128th detail block");
+    CHECK(!onBus(cpu, bus, 0x7f000100) && onBus(cpu, bus, 0x80000100), "the fast pages of areas 127 and 128");
+}
+
+// Program accesses (FC 6 and 2) use the fast pages above 16 MB and the waits of the class, as data accesses do.
+// The code runs from $01010000; on the Bus it is the mirror of $10000 (a 32-bit region).
+void runCode(m68k::Cpu& cpu, TestBus& bus, uint16_t sr, Result& res) {
+    setup(bus, MOVE_L_READ);
+    for (uint32_t a = 0x10000; a < 0x10040; a += 2) bus.put16(a, 0x4e71);
+    bus.put16(0x10000, MOVE_L_READ);
+    cpu.reset();
+    m68k::Registers r;
+    cpu.getRegisters(r);
+    r.pc = 0x01010000;
+    r.a[0] = 0x40100;
+    r.d[1] = D1;
+    r.sr = sr;
+    r.usp = 0x7000;
+    cpu.setRegisters(r);
+    bus.n = 0;
+    res.sr = sr;
+    res.cycles = cpu.step();
+    cpu.getRegisters(r);
+    res.d1 = r.d[1];
+    res.n = 0;
+    for (int i = 0; i < bus.n; i++) res.calls[res.n++] = bus.log[i];
+}
+
+// The waits of the program reads in res, for a 32-bit class with the waits R8, R16, R32
+int fetchWaits(const Result& res, int& fetches) {
+    int w = 0;
+    fetches = 0;
+    for (int i = 0; i < res.n; i++) {
+        const Call& c = res.calls[i];
+        if (c.kind != 'r' || c.addr < 0x01010000 || c.addr >= 0x01020000) continue;
+        fetches++;
+        w += c.size == 4 ? R32 : c.size == 2 ? R16 : R8;
+    }
+    return w;
+}
+
+void testProgramAccesses() {
+    static TestBus bus;
+    static ExtMemory mem;
+    static uint8_t host[0x10000];
+    static Result res, ref;
+    for (uint32_t a = 0; a < sizeof host; a += 2) {
+        host[a] = 0x4e;
+        host[a + 1] = 0x71;
+    }
+    host[0] = (uint8_t)(MOVE_L_READ >> 8);
+    host[1] = (uint8_t)MOVE_L_READ;
+    m68k::Cpu cpu(&bus);
+    if (!make020(cpu, mem.bytes, 1)) return;
+    CHECK(cpu.setFastPage32(true, 0x0101, host, nullptr), "supervisor fast page at $01010000, read only");
+
+    // Supervisor: the code comes from the fast page, no program read on the Bus
+    runCode(cpu, bus, 0x2700, res);
+    expectCalls("code on a fast page above 16 MB", res, "P40100 r4@40100");
+    CHECK(res.d1 == bus.get(0x40100, 4), "code on a fast page: d1 %lx", (unsigned long)res.d1);
+    // User: no user fast page there, the code is read from the Bus with FC 2
+    runCode(cpu, bus, 0x0000, res);
+    bool userFetch = false;
+    for (int i = 0; i < res.n; i++) {
+        const Call& c = res.calls[i];
+        const bool program = c.addr >= 0x01010000 && c.addr < 0x01020000;
+        if (program && c.kind == 'r') userFetch = true;
+        CHECK(c.fc == (program ? 2 : 1), "user mode: %c at $%lx with FC %d", c.kind, (unsigned long)c.addr, c.fc);
+    }
+    CHECK(userFetch, "user mode: the code was not read from the Bus");
+
+    // Program reads on the Bus in a 32-bit class with waits: R16 or R32 per read, as the cycles show
+    CHECK(cpu.setFastPage32(true, 0x0101, nullptr, nullptr), "unmapping $01010000");
+    CHECK(cpu.setBusClass(4, busClass(32)) && cpu.setPageClass(0x0101, 1, 4), "page $0101 in class 4");
+    runCode(cpu, bus, 0x2700, ref);
+    CHECK(cpu.setBusClass(4, busClass(32, R8, R16, R32, W8, W16, W32)), "class 4 with waits");
+    runCode(cpu, bus, 0x2700, res);
+    int fetches = 0;
+    const int waits = fetchWaits(res, fetches);
+    CHECK(fetches > 0, "no program read on the Bus");
+    for (int i = 0; i < res.n; i++) {
+        const Call& c = res.calls[i];
+        if (c.addr >= 0x01010000 && c.addr < 0x01020000)
+            CHECK(c.fc == 6, "program read at $%lx with FC %d", (unsigned long)c.addr, c.fc);
+    }
+    CHECK(res.cycles - ref.cycles == waits, "program reads: %d wait cycles, want %d", res.cycles - ref.cycles, waits);
+    CHECK(res.d1 == bus.get(0x40100, 4), "program reads with waits: d1 %lx", (unsigned long)res.d1);
+
+    // The same code on a fast page in that class: no call, and the same waits (a fast page is a 32-bit port)
+    static Result fastRef, fast;
+    CHECK(cpu.setFastPage32(true, 0x0101, host, nullptr), "fast page at $01010000 again");
+    CHECK(cpu.setBusClass(4, busClass(32)), "class 4 without waits");
+    runCode(cpu, bus, 0x2700, fastRef);
+    CHECK(cpu.setBusClass(4, busClass(32, R8, R16, R32, W8, W16, W32)), "class 4 with waits");
+    runCode(cpu, bus, 0x2700, fast);
+    expectCalls("code on a fast page with waits", fast, "P40100 r4@40100");
+    CHECK(fast.cycles - fastRef.cycles == waits, "program reads from a fast page: %d wait cycles, want %d",
+          fast.cycles - fastRef.cycles, waits);
+}
+
+// CLR.W and CLR.L at an odd data address: the 68020 has no address error for operands (UM 5.2), it writes the
+// bytes, on every port width
+void testClrOdd() {
+    static TestBus bus;
+    static Result res;
+    const uint16_t ops[] = {0x4250, 0x4290}; // CLR.W (A0), CLR.L (A0)
+    const int sizes[] = {2, 4};
+    const uint32_t addrs[] = {0x50101, 0x50103, 0x20101, 0x20103, 0x30101}; // $5xxxx: 32 bits
+    for (int k = 0; k < 2; k++) {
+        for (uint32_t a : addrs) {
+            m68k::Cpu cpu(&bus);
+            if (!make020(cpu)) return;
+            setup(bus, ops[k]);
+            runOne(cpu, bus, a, 0x2700, res);
+            m68k::Registers r;
+            cpu.getRegisters(r);
+            CHECK(r.pc == CODE + 2, "CLR.%c at $%lx: pc %lx (an exception?)", k ? 'L' : 'W', (unsigned long)a,
+                  (unsigned long)r.pc);
+            CHECK(bus.get(a, sizes[k]) == 0, "CLR.%c at $%lx: memory %lx", k ? 'L' : 'W', (unsigned long)a,
+                  (unsigned long)bus.get(a, sizes[k]));
+            CHECK(bus.at(a - 1) == pattern(a - 1) && bus.at(a + (uint32_t)sizes[k]) == pattern(a + (uint32_t)sizes[k]),
+                  "CLR.%c at $%lx: a byte next to the operand changed", k ? 'L' : 'W', (unsigned long)a);
+            for (int i = 0; i < res.n; i++)
+                CHECK(res.calls[i].addr >= 0x400, "CLR.%c at $%lx: access to $%lx (a vector)", k ? 'L' : 'W',
+                      (unsigned long)a, (unsigned long)res.calls[i].addr);
+        }
+    }
+}
+
 // The block of one Cpu does not affect another
 void testTwoCpus() {
     static TestBus bus;
@@ -984,6 +1143,9 @@ int main() {
     testUnmapTakesNoBlock();
     testPageClassBlocks();
     testFailedCallKeepsBlocks();
+    testAllDetailBlocks();
+    testProgramAccesses();
+    testClrOdd();
     testTwoCpus();
     testModels();
     testNotInState();
