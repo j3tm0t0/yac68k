@@ -395,13 +395,13 @@ inline void extensionWords(Code& c, Random& rnd, uint32_t e) {
 enum { MODES = 12 };
 const unsigned DATA_MODES = 0xffd, CONTROL = 0x7e4, CONTROL_ALTERABLE = 0x1e4, MEMORY_ALTERABLE = 0x1fc, ALL = 0xfff;
 
-// Adds the extension words of a random mode among `modes`, and returns the 6-bit field. The registers are
-// first .. first + 3
-inline int randomEa(Code& c, Random& rnd, unsigned modes, int size, int first = 0) {
+// Adds the extension words of a random mode among `modes`, and returns the 6-bit field. The register is
+// any, or with `first` one of the four from there
+inline int randomEa(Code& c, Random& rnd, unsigned modes, int size, int first = -1) {
     int mode;
     do mode = (int)rnd.below(MODES);
     while (!(modes >> mode & 1));
-    const int r = mode < 7 ? first + (int)rnd.below(4) : mode - 7;
+    const int any = (int)rnd.below(8), r = mode >= 7 ? mode - 7 : first < 0 ? any : first + any % 4;
     if (mode == 5 || mode == 7 || mode == 9) c.add(rnd.next());
     if (mode == 8) c.addLong(rnd.next());
     if (mode == 6 || mode == 10) {

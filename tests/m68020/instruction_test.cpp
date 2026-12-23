@@ -22,8 +22,8 @@ namespace {
 
 Tester t;
 
-int coverage[8]; // how often special results came up, so that the test can't lose them unnoticed
-enum { MUL_OVERFLOW, DIV_OVERFLOW, DIV_RESULT, DIV_ZERO, CHECK_TRAP, CHECK_PASS, BOUNDS_IN, BOUNDS_OUT };
+int coverage[10]; // how often special results came up, so that the test can't lose them unnoticed
+enum { MUL_OVERFLOW, DIV_OVERFLOW, DIV_RESULT, DIV_ZERO, CHECK_TRAP, CHECK_PASS, CMP2_IN, CMP2_OUT, CHK2_IN, CHK2_OUT };
 
 void testMultiply() {
     for (uint32_t seed = 1; seed <= 20000; seed++) {
@@ -180,7 +180,10 @@ void testBounds() {
                 defined = again.ea(field, size).addr == at;
             }
         }
-        if (!defined) continue;
+        if (!defined) {
+            t.skipped++; // the bounds would hit the code (mostly PC-relative ones), or change their own address
+            continue;
+        }
         t.run(chk2 ? "CHK2" : "CMP2", [&](Model& m) {
             m.word();
             const Operand o = m.ea(field, size);
@@ -194,7 +197,7 @@ void testBounds() {
                 const int32_t s = (int32_t)extend(v, width);
                 out = s < (int32_t)extend(lower, width) || s > (int32_t)extend(upper, width);
             }
-            coverage[out ? BOUNDS_OUT : BOUNDS_IN]++;
+            coverage[(chk2 ? CHK2_IN : CMP2_IN) + (out ? 1 : 0)]++;
             m.undefined = N | V;
             m.setFlags(Z | C, (v == lower || v == upper ? Z : 0) | (out ? C : 0));
             if (chk2 && out) m.exception(6, 2);
@@ -209,7 +212,7 @@ void testBranches() {
             const uint32_t d = rnd.chance(4) ? rnd.below(256) * 2 - 256 + 0x1000 : rnd.next() & ~1u;
             t.prepare(Code().add(0x60ff | cc << 8).addLong(d), seed * 16 + cc);
             t.run("Bcc.L", [&](Model& m) {
-                const uint32_t target = m.pc + m.longWord();
+                const uint32_t base = m.pc, target = base + m.longWord();
                 if (cc == 1) {
                     m.a[7] -= 4;
                     m.write(m.a[7], 4, m.pc);
@@ -518,8 +521,8 @@ int main() {
     testBreakpoint();
     testBreakpointChainAndPages();
     testIllegal();
-    for (int i = 0; i < 8; i++) {
-        if (coverage[i] >= 100) continue;
+    for (int i = 0; i < 10; i++) {
+        if (coverage[i] >= 500) continue;
         printf("  special result %d came up only %d times\n", i, coverage[i]);
         t.failures++;
     }
