@@ -162,7 +162,20 @@ public:
     void beginInstruction();
     void rteLong(uint32_t sp);
     // 68010: no instruction is being continued (a halt or a reset in the middle of one)
+    // 68010 loop mode (UM appendix A): the instructions of table A-1 in their one-word forms; the clocks of a pass,
+    // the instruction and the DBcc together (Tables 9-3, 9-5, 9-7, 9-11, 9-13, 9-17); its end
+    static bool loopable(uint16_t op);
+    static int loopClocks(uint16_t op, int end); // end: 0 the loop goes on, 1 terminated by cc true, 2 count expired
+    void endLoop() { loopActive_ = loopArmed_ = loopEnding_ = false; }
+    // The rest of the pass's clocks (none after an RTE that took longer)
+    void loopIdle(int end) {
+        const uint64_t at = loopStart_ + (uint64_t)loopClocks(loopOp_, end);
+        if (at > cycles_) idle((int)(at - cycles_));
+    }
+    void opDbccLoop(uint16_t op);
+    void dbccBack(uint16_t op, uint32_t target);
     void endContinuation() {
+        endLoop();
         rerunDepth_ = 0;
         replayLeft_ = 0;
         faultMode_ = FAULT_NONE;

@@ -466,3 +466,37 @@
 [68010 frame below ADDX/SUBX/ABCD/SBCD -(A7),-(A7): destination not counted]
 - if ((op & 0x0e00) == 0x0e00) bytes += 4;
 + if (false) bytes += 4;
+
+[68010 loop mode: never starts]
+- loopArmed_ = loopable(ird_);
++ loopArmed_ = false;
+@ m68010/loop_test
+
+[68010 loop mode: the looped instruction's prefetch makes a bus cycle]
+- if (MODEL == 1 && loopActive_) {
+-     irc_ = 0xfffc;
+-     return;
+- }
+@ m68010/loop_test
+
+[68010 loop mode: MULU and MULS loopable]
+- if (opmode == 3 || opmode == 7) return hi == 9 || hi == 11 || hi == 13;
++ if (opmode == 3 || opmode == 7) return true;
+@ m68010_test
+
+[68010 loop mode: -(An) takes the clocks of (An)]
+- add = opmode == 4 ? 2 : 0;
++ add = 0;
+@ m68010/loop_test
+
+[68010 loop mode: an interrupt after the looped instruction is taken before the DBcc]
+- if (MODEL == 1 && (ird_ & 0xf0f8) == 0x50c8 && irc_ == 0xfffc && !tflag_ && loopable(curOp_)) {
++ if (false) {
+
+[68010 loop mode: not kept in the frame of a bus error]
+- const int loopMarks = (frameKind == 0 || frameKind == 3) ? loopState : 0;
++ const int loopMarks = 0;
+
+[68010 loop mode: RTE takes a frame armed for another instruction]
+- (loopMarks == 2 && looped != w[2]));
++ false);

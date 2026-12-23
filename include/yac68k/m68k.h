@@ -200,6 +200,12 @@ struct CpuState {
     bool t0flag, mflag;
     uint32_t otherSsp;
     uint32_t cacr, caar;
+    // Also version 5, the 68010's loop mode. Value-initialized for the other models and when not in a loop:
+    // loopArmed, a DBcc has branched back to a loopable instruction (loop mode begins at its next branch); loopActive,
+    // in loop mode, with loopOp the looped instruction and loopStart the cycle count at the start of the pass
+    bool loopArmed, loopActive;
+    uint16_t loopOp;
+    uint64_t loopStart;
 };
 
 namespace detail {
@@ -310,6 +316,11 @@ public:
     uint8_t replayPos_ = 0, replayN_ = 0;
     uint16_t replayLog_[FRAME8_LOG] = {};
     uint8_t faultMode_ = FAULT_NONE; // the faulted cycle, after the replayed ones
+    // 68010 loop mode (CpuState::loopArmed and the others)
+    bool loopActive_ = false, loopArmed_ = false;
+    bool loopEnding_ = false; // the DBcc that ends loop mode reads the words after it (a fault: it was in loop mode)
+    uint16_t loopOp_ = 0;
+    uint64_t loopStart_ = 0;
     bool rmwDone_ = false;           // FAULT_DONE on the read of TAS: its write is done too
     uint32_t faultAddr_ = 0;
     uint16_t faultValue_ = 0;

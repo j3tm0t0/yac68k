@@ -174,6 +174,11 @@ template <int MODEL> uint32_t Core<MODEL>::readExtLong() {
 template <int MODEL> YAC68K_HOT void Core<MODEL>::prefetch() {
     pc_ += 2;
     ird_ = irc_;
+    // 68010 loop mode: the looped instruction's prefetch, of the DBcc's displacement, makes no bus cycle
+    if (MODEL == 1 && loopActive_) {
+        irc_ = 0xfffc;
+        return;
+    }
     irc_ = fetch(pc_ + 2);
 }
 
@@ -241,6 +246,7 @@ template <int MODEL> uint32_t Core<MODEL>::pop32() {
 
 // Group 1 / 2 exceptions (traps, illegal instructions; interrupts have their own)
 template <int MODEL> void Core<MODEL>::exception(int vector, uint32_t pushPc, int idleBefore) {
+    if (MODEL == 1) endLoop();
     stopped_ = false; // exception processing ends the stopped state (e.g. a trace during STOP)
     updateAttention();
     setFaultPc(pc_);   // PC stacked by an address or bus error on the stack writes (not the value the instruction left)
@@ -272,6 +278,7 @@ template <int MODEL> void Core<MODEL>::privilegeViolation() {
 template <int MODEL> void Core<MODEL>::illegal(uint16_t) { exception(4, pc_, 4); }
 
 template <int MODEL> void Core<MODEL>::interrupt(int level) {
+    if (MODEL == 1) endLoop();
     setFaultPc(pc_);
     uint16_t old = getSR();
     if (MODEL == 1) saveSys();
@@ -351,6 +358,10 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
 // the internal information (+28 to +56) is this library's own (README). 126 cycles after the faulting access: 26
 // writes, 4 reads and 6 internal (UM Table 9-19)
 template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool write, int fc, uint16_t old) {
+    // Loop mode as at the start of the instruction: only the DBcc changes it, before its words are read
+    const int loopState = (loopActive_ || loopEnding_) | loopArmed_ << 1;
+    endLoop();
+    loopEnding_ = false;
     const uint8_t kind = cycleKind_;
     uint16_t ssw = (uint16_t)(fc | (write ? 0 : 0x0100) | (kind & CYCLE_BYTE ? 0x0200 : 0) |
                               (kind & CYCLE_HB ? 0x0400 : 0) | (kind & CYCLE_RMW ? 0x0800 : 0));
@@ -422,6 +433,10 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
         data[k++] = (uint16_t)movemBase_;
     }
     for (int i = 0; i < kept; i++) data[k++] = reads[i];
+    // Loop mode: an instruction that RTE runs again, or that runs again whole, goes on in it. For the DBcc, the last
+    // word of the log holds the looped instruction (it has read at most one word before)
+    const int loopMarks = (frameKind == 0 || frameKind == 3) ? loopState : 0;
+    if ((loopMarks & 1) && (op & 0xf0f8) == 0x50c8) data[FRAME8_LOG - 1] = loopOp_;
     istate_ = 0;
     movemResume_ = false;
     rerunDepth_ = 0; // a fault in an instruction that RTE ran again ends it
@@ -446,7 +461,7 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     // Kind 1: bit 9 out of STOP, RTE reads the instruction at the PC (IRD and IRC are STOP's); bit 4 an NMI, RTE makes
     // it pending again
     const int marks = (frameKind == 4 ? movemDone_ << 4 : 0) | (traceAgain ? 8 : 0) |
-                      (frameKind == 1 && fromStop ? 0x200 : 0) | (frameKind == 1 && nmi ? 0x10 : 0);
+                      (frameKind == 1 && fromStop ? 0x200 : 0) | (frameKind == 1 && nmi ? 0x10 : 0) | loopMarks << 14;
     this->write<2>(sp + 26, (uint16_t)(FRAME8_VERSION << 10 | marks | frameKind));
     this->write<2>(sp + 24, irc_);  // instruction input buffer
     this->write<2>(sp + 20, 0);     // data input buffer
@@ -566,8 +581,13 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
     const bool traceAgain = (version & 8) != 0, fromStop = (version & 0x200) != 0;
     const int n = w[7] & 0xff, logN = w[7] >> 8, movemDone = (version >> 4) & 31;
     const int first = frameKind == 4 ? 2 : 0; // the log after the address of MOVEM's first transfer
+    // Loop mode (bit 14 in it, bit 15 armed): of a loopable instruction, or of the DBcc after one
+    const int loopMarks = version >> 14;
+    const uint16_t looped = (w[2] & 0xf0f8) == 0x50c8 ? w[14] : w[2];
+    const bool loopBad = loopMarks && (loopMarks == 3 || (frameKind != 0 && frameKind != 3) || !loopable(looped) ||
+                                       (loopMarks == 2 && looped != w[2]));
     if (frameKind == 2 || frameKind > 4 || logN > FRAME8_LOG - first || movemDone > 16 ||
-        ((traceAgain || fromStop) && frameKind != 1)) {
+        ((traceAgain || fromStop) && frameKind != 1) || loopBad) {
         // not a frame this library can continue: SP unchanged
         noTrace_ = true;
         exception(14, pc_, 4);
@@ -596,6 +616,12 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
         beginInstruction();
         setInInstr(IS_TRACE);
         exception(9, pc_, 4);
+    }
+    if (loopMarks) {
+        loopActive_ = loopMarks == 1;
+        loopArmed_ = loopMarks == 2;
+        loopOp_ = looped;
+        loopStart_ = cycles_; // the pass's clocks count from here
     }
     if (frameKind == 1 || frameKind == 3) return;
     // Run the instruction again: its first n bus cycles are replayed, then the faulted one is run again (RR clear) at
@@ -721,7 +747,20 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         if (ipl_ == 7) nmiPending_ = true;
         lastIpl_ = ipl_;
     }
+    bool ranDbcc = false;
     if (ipl_ > imask_ || nmiPending_) {
+        // 68010: not between a loopable instruction and a DBcc that branches back to it (UM appendix A): the DBcc
+        // runs first, in the same step
+        if (MODEL == 1 && (ird_ & 0xf0f8) == 0x50c8 && irc_ == 0xfffc && !tflag_ && loopable(curOp_)) {
+            const uint16_t op = ird_;
+            curOp_ = op;
+            noTrace_ = false;
+            faultPcSet_ = false;
+            setInInstr(IS_INSTR);
+            handlers_[index_[op]](this, op);
+            beginInstruction();
+            ranDbcc = true;
+        }
         nmiPending_ = false; // an NMI whose request has gone (68010: made pending again by RTE) is lost
         if (ipl_ > imask_ || ipl_ == 7) {
             if (MODEL == 1 && stopped_) istate_ |= IS_FROM_STOP;
@@ -733,6 +772,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         }
     }
     updateAttention();
+    if (MODEL == 1 && ranDbcc) return ATTEND_DONE; // an NMI whose request had gone: the step was the DBcc
     if (stopped_) {
         idle(4);
         return ATTEND_DONE;

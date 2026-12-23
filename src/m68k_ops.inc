@@ -853,9 +853,134 @@ template <int MODEL> void Core<MODEL>::opBcc(uint16_t op) {
     prefetch();
 }
 
+// ---------------------------------------------------------------- 68010 loop mode
+
+// Table A-1: MOVE between (Ay), (Ay)+, -(Ay) or Ry and (Ax), (Ax)+, -(Ax), but Ry to -(Ax); ADD, AND, CMP, OR, SUB
+// <ea>,Dx; ADDA, CMPA, SUBA <ea>,Ax; ADD, AND, EOR, OR, SUB Dx,<ea>; ABCD, SBCD, ADDX, SUBX -(Ay),-(Ax); CMPM; CLR,
+// NEG, NEGX, NOT, TST, NBCD <ea>; the shifts and rotates of a memory word. <ea> is (An), (An)+ or -(An)
+template <int MODEL> bool Core<MODEL>::loopable(uint16_t op) {
+    const int hi = op >> 12, mode = (op >> 3) & 7, size = (op >> 6) & 3, opmode = (op >> 6) & 7;
+    const bool mem = mode >= 2 && mode <= 4;
+    if (hi >= 1 && hi <= 3) // MOVE (not MOVEA; MOVE.B has no An source)
+        return opmode >= 2 && opmode <= 4 && (mem || ((mode == 0 || (mode == 1 && hi != 1)) && opmode != 4));
+    if (hi == 4) // NEGX, CLR, NEG, NOT, TST; NBCD
+        return mem && ((((op & 0x0900) == 0 || (op & 0x0f00) == 0x0a00) && size != 3) || (op & 0x0fc0) == 0x0800);
+    if (hi == 14) return mem && (op & 0x08c0) == 0x00c0; // a memory word shifted or rotated by one
+    if (hi != 8 && hi != 9 && hi != 11 && hi != 12 && hi != 13) return false;
+    if ((op & 0x0138) == 0x0108) // ADDX, SUBX, CMPM; ABCD, SBCD (other sizes: EXG and PACK, UNPK)
+        return (hi == 12 || hi == 8) ? size == 0 : size != 3;
+    if (!mem) return false;
+    if (opmode == 3 || opmode == 7) return hi == 9 || hi == 11 || hi == 13; // SUBA, CMPA, ADDA (not MULx, DIVx)
+    return true;                                                            // to Dx, or Dx to <ea> (EOR for CMP)
+}
+
+// The clocks of a pass in loop mode, for the three ends. (An) and (An)+ take the same, -(An) 2 more (MOVE: as source
+// or destination). CMP.W count expired: 16(3/0), not the printed 16(4/0), as in the An column (tests/m68010/
+// timing_tables.h lists this and the other cells taken as misprints)
+template <int MODEL> int Core<MODEL>::loopClocks(uint16_t op, int end) {
+    struct Cells {
+        uint8_t c[3];
+    };
+    static const Cells kMove[2][3] = {{{{10, 18, 16}}, {{14, 20, 18}}, {{16, 22, 20}}},  // 9-3: Rn, (An), -(An)
+                                      {{{14, 20, 18}}, {{22, 28, 24}}, {{24, 30, 26}}}}; // 9-5
+    const int hi = op >> 12, mode = (op >> 3) & 7, opmode = (op >> 6) & 7;
+    const bool isLong = ((op >> 6) & 3) == 2, pre = mode == 4;
+    Cells v;
+    int add = pre ? 2 : 0;
+    if (hi <= 3) { // MOVE (hi is not 0: not loopable)
+        v = kMove[hi == 2][mode <= 1 ? 0 : pre ? 2 : 1];
+        add = opmode == 4 ? 2 : 0;
+    } else if (hi == 4) { // 9-11
+        if ((op & 0x0f00) == 0x0800)
+            v = {{18, 24, 22}}; // NBCD
+        else if ((op & 0x0f00) == 0x0200)
+            v = isLong ? Cells{{14, 22, 20}} : Cells{{10, 18, 16}}; // CLR
+        else if ((op & 0x0f00) == 0x0a00)
+            v = isLong ? Cells{{18, 24, 20}} : Cells{{12, 18, 16}}; // TST
+        else
+            v = isLong ? Cells{{24, 30, 28}} : Cells{{16, 22, 20}}; // NEG, NEGX, NOT
+    } else if (hi == 14) {
+        v = {{18, 24, 22}}; // 9-13
+    } else if ((op & 0x0138) == 0x0108) { // 9-17
+        add = 0;
+        if (hi == 11)
+            v = isLong ? Cells{{24, 30, 26}} : Cells{{14, 20, 18}}; // CMPM
+        else if (hi == 12 || hi == 8)
+            v = {{24, 30, 28}}; // ABCD, SBCD
+        else
+            v = isLong ? Cells{{32, 38, 36}} : Cells{{22, 28, 26}}; // ADDX, SUBX
+    } else if (opmode == 3 || opmode == 7) { // 9-7, <ea>,An
+        v = hi == 11 ? (opmode == 7 ? Cells{{18, 24, 20}} : Cells{{12, 18, 16}})
+                     : (opmode == 7 ? Cells{{22, 28, 26}} : Cells{{18, 24, 22}});
+    } else if (opmode >= 4) { // Dn,<M>
+        v = opmode == 6 ? Cells{{24, 30, 28}} : Cells{{16, 22, 20}};
+    } else if (opmode == 2) { // <ea>,Dn, long
+        v = hi == 11 ? Cells{{18, 24, 20}} : hi == 9 ? Cells{{20, 26, 24}} : Cells{{22, 28, 26}};
+    } else {
+        v = hi == 11 ? Cells{{12, 18, 16}} : Cells{{16, 22, 20}};
+    }
+    return v.c[end] + add;
+}
+
+// DBcc in loop mode: no instruction words are read while the loop goes on, and a pass (the instruction and the DBcc)
+// takes the clocks of the tables from loopStart_
+template <int MODEL> void Core<MODEL>::opDbccLoop(uint16_t op) {
+    const int reg = REG;
+    const uint32_t loop = pc_ - 2; // a displacement of -4
+    if (cond((op >> 8) & 15)) {
+        loopActive_ = false;
+        loopEnding_ = true;
+        readExt();
+        prefetch();
+        loopEnding_ = false;
+        loopIdle(1);
+        return;
+    }
+    const uint16_t cnt = (uint16_t)(d_[reg] - 1);
+    setD<2>(reg, cnt);
+    if (cnt == 0xffff) { // the two words after the DBcc are read
+        loopActive_ = false;
+        loopEnding_ = true;
+        setFaultPc(pc_ + 4);
+        readExt();
+        prefetch();
+        loopEnding_ = false;
+        loopIdle(2);
+        return;
+    }
+    pc_ = loop;
+    ird_ = loopOp_;
+    irc_ = op;
+    loopIdle(0);
+    loopStart_ = cycles_;
+}
+
+// 68010: DBcc branching back to the instruction before it (displacement -4). Not traced, the first branch reads it and
+// arms the loop if it is loopable; the next one starts loop mode, without reading the two words
+template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::dbccBack(uint16_t op, uint32_t target) {
+    if (loopArmed_) { // only a DBcc that does not branch, or an exception, ends it (not set when traced)
+        loopArmed_ = false;
+        loopActive_ = true;
+        pc_ = target;
+        ird_ = loopOp_;
+        irc_ = op;
+        idle(8); // as when the words are read
+        loopStart_ = cycles_;
+        return;
+    }
+    jump(target);
+    loopArmed_ = loopable(ird_); // when traced, the trace exception after the DBcc ends it
+    loopOp_ = ird_;
+}
+
 template <int MODEL> void Core<MODEL>::opDbcc(uint16_t op) {
+    if (MODEL == 1 && loopActive_) {
+        opDbccLoop(op);
+        return;
+    }
     int reg = REG;
     if (cond((op >> 8) & 15)) {
+        if (MODEL == 1) loopArmed_ = false; // the loop ends before loop mode
         idle(MODEL >= 1 ? 2 : 4); // 68010: 10 (Table 9-15)
         readExt();
         prefetch();
@@ -868,12 +993,17 @@ template <int MODEL> void Core<MODEL>::opDbcc(uint16_t op) {
         setFaultPc(pc_ + 4);
         if (target & 1) jump(target); // an odd target gives an address error, and Dn is not decremented
         setD<2>(reg, cnt);
+        if (MODEL == 1 && irc_ == 0xfffc) {
+            dbccBack(op, target);
+            return;
+        }
         jump(target);
         return;
     }
     // When the count runs out, one word at the target is still read. If odd, an address error, with Dn not decremented
     // as when branching (SingleStepTests/m68000 has no such case). On a bus error on an even read, Dn has been
     // decremented. 68010: 16 (Table 9-15)
+    if (MODEL == 1) loopArmed_ = false;
     idle(MODEL >= 1 ? 4 : 2);
     setFaultPc(pc_ + 4);
     noteCycle(0); // an instruction fetch

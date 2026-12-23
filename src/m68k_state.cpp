@@ -57,6 +57,7 @@ void CpuCore::setRegisters(const Registers& r) {
     ird_ = r.prefetch[0];
     irc_ = r.prefetch[1];
     halted_ = stopped_ = false;
+    loopArmed_ = loopActive_ = false; // the next pass of a loop reads its words again
     updateAttention();
     inGroup0_ = false;
     faultPcSet_ = false;
@@ -149,6 +150,10 @@ void CpuCore::saveState(CpuState& s) const {
     s.otherSsp = otherSsp_;
     s.cacr = cacr_;
     s.caar = caar_;
+    s.loopArmed = loopArmed_;
+    s.loopActive = loopActive_;
+    s.loopOp = loopOp_;
+    s.loopStart = loopStart_;
 }
 
 bool CpuCore::validState(const CpuState& s) {
@@ -161,6 +166,8 @@ bool CpuCore::validState(const CpuState& s) {
     bool m68020 = s.model == Model::M68020 || s.model == Model::M68EC020;
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 only
     if ((s.cacr & ~CACR_BITS) != 0) return false;
+    // Loop mode: the 68010 only (the loop state comes from saveState(); not checked against the instruction words)
+    if (s.model != Model::M68010 && (s.loopArmed || s.loopActive || s.loopOp != 0 || s.loopStart != 0)) return false;
     return true;
 }
 
@@ -204,6 +211,11 @@ void CpuCore::assignState(const CpuState& s) {
     otherSsp_ = v5 ? s.otherSsp : 0;
     cacr_ = v5 ? s.cacr : 0;
     caar_ = v5 ? s.caar : 0;
+    loopArmed_ = v5 && s.loopArmed;
+    loopActive_ = v5 && s.loopActive;
+    loopOp_ = v5 ? s.loopOp : 0;
+    loopStart_ = v5 ? s.loopStart : 0;
+    loopEnding_ = false;
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
 }
 

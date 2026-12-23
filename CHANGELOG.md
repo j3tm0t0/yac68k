@@ -31,7 +31,9 @@ the changes listed under "Unreleased".
   Operands are split into bus cycles by port width and address, and data at odd addresses is no error (#34). The new
   virtual functions change the vtable of `Bus`: recompile code that derives from `Bus` against the new header (a
   library and a program built from different headers do not fit, as for any change of the header).
-- `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
+- The 68010's loop mode (#78).
+- `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr`, `caar`, and for the 68010's loop mode `loopArmed`,
+  `loopActive`, `loopOp` and `loopStart`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
 
 ## 1.0.0 (2026-12-24)
