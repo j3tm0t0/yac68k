@@ -6,7 +6,8 @@
 // Programmer's Reference Manual (PRM). Bus error and address error frames ($A, $B) and the coprocessor frame ($9) are
 // not tested here: they belong to M10.8 and M10.12.
 //
-// Not compared: clocks.
+// Not compared, as the manual leaves them open: the order and the size of the writes of a frame (UM 6-26), T1 T0 = 11
+// (reserved, UM table 6-2), and S in the SR copy on the master stack for an interrupt with M = 1 (UM 6-17). Nor clocks.
 #include <stdio.h>
 #include <string.h>
 
@@ -199,22 +200,16 @@ void checkVectorRead(const char* name, int vector) {
     expect(name, "no long read of the vector with FC 5", read);
 }
 
-// The frames are written in supervisor data space, as long words in ascending order when the stack pointer is a
-// multiple of 4 (UM 6.4, page 6-26: long-word transfers wherever possible), and nothing else is written.
-// [lo, hi): the bytes of the frames
+// The frame is written in supervisor data space, and nothing else is written. [lo, hi): the bytes of the frame. The
+// order and the size of the writes are not compared: the manual does not fix them (UM 6.4, page 6-26)
 void checkFrameWrites(const char* name, uint32_t lo, uint32_t hi) {
-    uint32_t next = lo;
     for (int i = 0; i < mem.count; i++) {
         const Access& x = mem.log[i];
         if (!x.write) continue;
         char what[96];
         snprintf(what, sizeof what, "write of %d bytes at $%lx with FC %d", x.size, (unsigned long)x.addr, x.fc);
-        if (!expect(name, what, x.fc == 5 && x.addr >= lo && x.addr + (uint32_t)x.size <= hi)) continue;
-        snprintf(what, sizeof what, "write of %d bytes at $%lx: want 4 bytes at $%lx", x.size, (unsigned long)x.addr,
-                 (unsigned long)next);
-        if (expect(name, what, x.size == 4 && x.addr == next)) next += 4;
+        expect(name, what, x.fc == 5 && x.addr >= lo && x.addr + (uint32_t)x.size <= hi);
     }
-    check(name, "frame bytes written as ascending long words up to", next, hi);
 }
 
 // The SR after exception processing: S set, T1 and T0 clear, M and the mask kept (UM 6.1.4 to 6.1.6)
@@ -417,7 +412,10 @@ void testTrace() {
     }
 
     // A traced TRAP: the trap's frame, then the trace's on top of it, whose PC is the trap handler; the trace
-    // handler runs first (UM 6-20). Both stacked SRs as described in 6.1.4 and 6.1.7
+    // handler runs first. This follows the example on UM 6-20 ("if simultaneous trap, trace, and interrupt exceptions
+    // are pending, the exception processing for the trap occurs first, followed immediately by exception processing
+    // for the trace"). UM 6-6 says instead that "a trace exception is taken after the RTE instruction from the trap
+    // handler is executed"; we follow 6-20, and do not compare the instruction address of the trace frame
     for (uint16_t sr : {(uint16_t)0x8000, (uint16_t)0x4000}) {
         const char* name = sr == 0x8000 ? "T1: TRAP #0" : "T0: TRAP #0";
         const uint16_t trap[] = {0x4e40};
@@ -498,17 +496,14 @@ void testInterrupts() {
         check(name, "SR", state().r.sr, 0x2315);
         check(name, "PC", state().r.pc, handler(AUTOVECTOR_3));
         checkStacks(name, USP, ISP - 8, MSP - 8);
-        // Two frames of two long words each, nothing else written
-        int writes = 0;
+        // Nothing is written outside the two frames (order and size of the writes are open: UM 6-26)
         for (int i = 0; i < mem.count; i++) {
             const Access& x = mem.log[i];
             if (!x.write) continue;
-            writes++;
-            const bool inFrame = (x.addr >= MSP - 8 && x.addr < MSP) || (x.addr >= ISP - 8 && x.addr < ISP);
-            expect(name, "a write outside the two frames, or not a long word with FC 5",
-                   inFrame && x.size == 4 && x.fc == 5 && (x.addr & 3) == 0);
+            const uint32_t end = x.addr + (uint32_t)x.size;
+            const bool inFrame = (x.addr >= MSP - 8 && end <= MSP) || (x.addr >= ISP - 8 && end <= ISP);
+            expect(name, "a write outside the two frames, or not with FC 5", inFrame && x.fc == 5);
         }
-        check(name, "writes", (unsigned long)writes, 4);
 
         // RTE goes through both: $1 on the ISP loads SR (M = 1 again), then $0 on the MSP (UM 6-20, figure 6-7)
         snprintf(name, sizeof name, "RTE after an interrupt with M = 1, SR %04x", sr);
