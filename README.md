@@ -251,8 +251,9 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   ```
 
   The wait states of a class are added once per bus cycle, by its size (1, 2, or 3 and 4 bytes), also for fast pages
-  and TAS. A fast page in class 0 is a 32-bit port. `extensionSize(n)` has room for `n` detail blocks (0 to 127): a
-  16 MB area above the first takes one when its pages differ in class, or for its fast pages. The functions return
+  and TAS. A class's port width applies to fast pages too; a fast page whose class has width 0 is a 32-bit port.
+  `extensionSize(n)` has room for `n` detail blocks (0 to 127): a 16 MB area above the first takes one when its pages
+  differ in class, or for its fast pages. Detail blocks are not given back until the next `setExtension()`. The functions return
   false without a block or when no detail block is left. The block is configuration like the fast pages: it is not
   part of `CpuState`, stays set across `setModel()`, and other models ignore it. `extensionSize(0)` is about 630 bytes,
   each detail block 4.4 KB with 32-bit pointers (8.4 KB with 64-bit).
