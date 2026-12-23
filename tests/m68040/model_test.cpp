@@ -345,11 +345,8 @@ bool readsWithin(const Mem& a, const Mem& b) {
 }
 
 void testOpcodeMap() {
-    if (!has(Model::M68030)) {
-        printf("  (the opcode map against the 68030: not in this build)\n");
-        return;
-    }
-    if (!expect("opcode map", "setModel(68030)", cpu30.setModel(Model::M68030))) return;
+    const bool with30 = has(Model::M68030); // without it, only the exceptions that rule040() names
+    if (with30 && !expect("opcode map", "setModel(68030)", cpu30.setModel(Model::M68030))) return;
     fill(mem30);
     fill(mem40);
     const uint16_t kSr[] = {0x2700, 0x0700};
@@ -365,6 +362,7 @@ void testOpcodeMap() {
                         later++;
                         continue;
                     }
+                    if (e.rule == kAs030 && !with30) continue;
                     char name[96];
                     snprintf(name, sizeof name, "opcode %04x, ext %04x, SR %04x%s", op, ext, sr, odd ? ", odd An" : "");
                     program(mem40, op, ext);
@@ -814,17 +812,43 @@ void testSetModel() {
         expect(name, "set68040()", attach(cpu, storage));
         st.cacr = CACR40;
         expect(name, "refused with DE and IE", cpu.loadState(st));
+        // A refusal changes nothing, though the state refused has other registers too
+        Registers before, after;
+        ControlRegisters control, now;
+        Mmu mmu, mmuNow;
+        mmu.urp = 0x1200;
+        expect(name, "MMU registers refused", setMmu(cpu, mmu));
+        cpu.getRegisters(before);
+        cpu.getControlRegisters(control);
+        const uint64_t cycles = cpu.cycles();
+        for (int i = 0; i < 8; i++) st.d[i] ^= 0x55555555, st.a[i] ^= 0x5554;
+        st.pc ^= 0x5554, st.vbr ^= 0x4400, st.sfc ^= 1, st.otherSsp ^= 0x5554, st.cycles += 1000;
+        const auto unchanged = [&](const char* what) {
+            cpu.getRegisters(after);
+            cpu.getControlRegisters(now);
+            getMmu(cpu, mmuNow);
+            const bool same1 = memcmp(before.d, after.d, sizeof before.d) == 0 &&
+                               memcmp(before.a, after.a, sizeof before.a) == 0 && before.usp == after.usp &&
+                               before.ssp == after.ssp && before.pc == after.pc && before.sr == after.sr;
+            const bool same2 = control.vbr == now.vbr && control.sfc == now.sfc && control.dfc == now.dfc &&
+                               control.cacr == now.cacr && control.caar == now.caar && control.msp == now.msp &&
+                               control.isp == now.isp;
+            expect(name, what, same1 && same2 && same(mmu, mmuNow) && cpu.cycles() == cycles && cpu.model() == k040);
+        };
         for (int b = 0; b < 32; b++) {
             if (CACR40 >> b & 1) continue;
             st.cacr = 1u << b;
             expect(name, "a reserved bit of CACR accepted", !cpu.loadState(st));
+            unchanged("a reserved bit of CACR: the Cpu changed");
         }
         st.cacr = 0;
         st.caar = 4;
         expect(name, "CAAR accepted", !cpu.loadState(st));
+        unchanged("CAAR: the Cpu changed");
         st.caar = 0;
         st.cacheDisabled = true; // Cpu::setCacheDisabled() is for the 68020 only
         expect(name, "cacheDisabled accepted", !cpu.loadState(st));
+        unchanged("cacheDisabled: the Cpu changed");
         st.cacheDisabled = false;
         expect(name, "refused after all that", cpu.loadState(st));
         mem40.undo();
@@ -1528,7 +1552,8 @@ void testCas() {
     const uint16_t kCas[] = {0x0ad0, 0x0cd0, 0x0ed0}; // CAS.B, .W, .L D1,D2,(A0)
     const int kSize[] = {1, 2, 4};
     for (int s = 0; s < 3; s++)
-        for (int match = 0; match < 2; match++) {
+        for (int kind = 0; kind < 3; kind++) { // no match, a match, no match with an overflow
+            const bool match = kind == 1;
             char name[64];
             snprintf(name, sizeof name, "CAS of %d bytes%s", kSize[s], match ? "" : " without a match");
             const uint16_t w[] = {kCas[s], 0x0081}; // Du = D2, Dc = D1
@@ -1539,7 +1564,7 @@ void testCas() {
             Registers r;
             cpu40.getRegisters(r);
             const uint32_t upper = 0x5a5a5a5a & ~mask; // stays in D1
-            r.d[1] = upper | (match ? value : value ^ 1);
+            r.d[1] = upper | (match ? value : kind == 2 ? mask >> 1 : value ^ 1); // the operand is negative
             r.d[2] = 0x11223344;
             const uint16_t codes = compareCodes(value, r.d[1], kSize[s]);
             cpu40.setRegisters(r);
@@ -1579,8 +1604,8 @@ void testCas() {
             cpu40.getRegisters(r);
             const uint32_t mask = 0xffffffffu >> (32 - 8 * size);
             const uint32_t upper1 = 0x5a5a5a5a & ~mask, upper2 = 0x3c3c3c3c & ~mask;
-            r.d[1] = upper1 | (which & 1 ? v1 : (v1 - 1) & mask);
-            // v2 - (v2 + 1) sets N and C, v1 - (v1 - 1) neither: the codes tell which comparison counted
+            r.d[1] = upper1 | (which & 1 ? v1 : which == 0 ? mask >> 1 : (v1 - 1) & mask);
+            // v2 - (v2 + 1) sets N and C, v1 - (v1 - 1) neither, v1 - $7F.. sets V: they tell which comparison counted
             r.d[2] = upper2 | (which & 2 ? v2 : (v2 + 1) & mask);
             const uint16_t codes = which & 1 ? compareCodes(v2, r.d[2], size) : compareCodes(v1, r.d[1], size);
             r.d[3] = 0x33343536;
