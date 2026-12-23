@@ -181,9 +181,13 @@ if(YAC68K_BUILD_TESTS)
     add_test(NAME m68020_ext_limits_test COMMAND yac68k_m68020_ext_limits_test)
   endif()
   # The reference model of the MC68040's MMU against the manual. It has no code of the library
+  # The reference model of the MMU of the MC68040 and the MC68060 against the manuals. It has no code of the library
   add_executable(yac68k_m68040_mmu_model_test tests/m68040/mmu_model_test.cpp)
   target_compile_features(yac68k_m68040_mmu_model_test PRIVATE cxx_std_11)
   add_test(NAME m68040_mmu_model_test COMMAND yac68k_m68040_mmu_model_test)
+  add_executable(yac68k_m68060_mmu_model_test tests/m68040/mmu060_model_test.cpp)
+  target_compile_features(yac68k_m68060_mmu_model_test PRIVATE cxx_std_11)
+  add_test(NAME m68060_mmu_model_test COMMAND yac68k_m68060_mmu_model_test)
   add_executable(yac68k_run_control_test tests/run_control_test.cpp)
   target_link_libraries(yac68k_run_control_test PRIVATE yac68k::yac68k)
   add_test(NAME run_control_test COMMAND yac68k_run_control_test)
