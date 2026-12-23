@@ -266,9 +266,11 @@ CI prints its output for each platform in the job summary. One run, in ns (CI ma
 | FMOVE.P to memory, 17 digits | 244 | 234 | 363 | 173 |
 | FMOVE.X from memory, all accesses to the peripheral | 98 | 85 | 113 | 108 |
 
-Each instruction works on numbers between 1/8 and 8 (FASIN: 1/2 to 1) in FP registers. The last row has the 9 accesses
-of one instruction (the command, two reads of the response, six words), without the CPU that makes them. For
-comparison: an MC68881 at 16 MHz needs about 3,200 ns for FADD (51 clocks in UM Table 8-2).
+The operands are extended precision numbers in FP registers, with magnitudes between 1/8 and 8 and either sign, but only
+positive for FSQRT and FLOGN, and between 1/2 and 1 for FASIN. The time to load the registers is subtracted, except for
+FMOVE.P, where it is a small part. The last row has the 9 accesses of one instruction (the command, two reads of the
+response, six words), without the CPU that makes them. For comparison: an MC68881 at 16 MHz needs about 3,200 ns for
+FADD (51 clocks in UM Table 8-2).
 
 ## Where the manuals contradict each other or say nothing
 

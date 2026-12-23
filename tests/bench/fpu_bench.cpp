@@ -23,14 +23,16 @@ double now() {
 template <typename F> double measure(double seconds, F f) {
     double best = 0;
     for (int slice = 0; slice < 10; slice++) {
-        uint32_t count = 0;
+        uint32_t i = 0;
+        double calls = 0;
         const double start = now();
-        double t = start;
-        while (t < start + seconds / 10) {
-            for (int i = 0; i < 1024; i++) f(count++);
+        double t;
+        do {
+            for (int j = 0; j < 1024; j++) f(i++);
+            calls += 1024;
             t = now();
-        }
-        const double each = (t - start) * 1e9 / count;
+        } while (t < start + seconds / 10);
+        const double each = (t - start) * 1e9 / calls;
         if (!slice || each < best) best = each;
     }
     return best;
