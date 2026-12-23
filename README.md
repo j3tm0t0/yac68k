@@ -1,0 +1,202 @@
+# yac68k
+
+A cycle-counting MC68000 CPU core in C++, made to be embedded in emulators.
+
+Status: 0.x. The API described here may still change between 0.x versions.
+
+- Runs the 68000 instruction set and counts cycles per instruction, with the prefetch (IRD/IRC) and the bus
+  accesses of each instruction modelled. The tests in this repository cover exceptions, interrupts, STOP, trace,
+  RESET, bus errors, state save/load, `run()` edge cases and DIV / BCD only (see [Tests](#tests)); the order and timing of individual
+  bus accesses are not tested.
+- Group 0 exceptions (bus error, address error) with the 7-word frame, double fault (halt), trace, interrupts
+  (autovector, vectored, spurious, NMI edge on level 7), STOP, RESET, privilege violation, line A / line F.
+- No exceptions, no RTTI, no heap, no iostream in the core, so it can be built for bare-metal targets without a libc
+  (see [setjmp](#setjmp-without-a-libc); such a build is not tested in this repository).
+- Optional direct-access page table ("fast pages") so plain RAM and ROM reads and writes skip the bus callbacks.
+
+Not supported: 68010 and later CPUs (68020/030/040/060 instructions, VBR, MOVEC), FPU, MMU, bus arbitration (BR/BG).
+The 68000 E-clock / VPA synchronisation of autovectored interrupts is an approximation (a fixed number of cycles).
+
+Choices where test data or references disagree: ADDQ.L / SUBQ.L #,An take 8 cycles; DIVS that overflows although
+the upper word of |dividend| is below |divisor| takes the cycles of the normal formula (as in SingleStepTests/m68000).
+See also the known differences under [Tests](#tests).
+
+Known differences from the MC68000 user's manual, to be fixed:
+
+- STOP takes 8 cycles (4 in the manual's table).
+- An interrupt with a vector number from `interruptAck()` takes 40 cycles (44 in the manual's table).
+- UNLK with an odd An halts the CPU (double fault) instead of taking a normal address error.
+
+Requires GCC or Clang (C++11 or later; the core uses `__attribute__((always_inline))`).
+
+## Adding it to a project
+
+As a git submodule with CMake:
+
+```sh
+git submodule add https://github.com/j3tm0t0/yac68k.git external/yac68k
+```
+
+```cmake
+add_subdirectory(external/yac68k)
+target_link_libraries(your_emulator PRIVATE yac68k::yac68k)
+```
+
+Tests and examples are not built when yac68k is a subdirectory
+(`YAC68K_BUILD_TESTS` / `YAC68K_BUILD_EXAMPLES`, both `ON` only for a top-level build).
+
+Without CMake, compile the sources in `src/*.cpp` with `include/` on the include path.
+`yac68k.cmake` (CMake variables `YAC68K_SOURCES`, `YAC68K_INCLUDE_DIRS`) and `yac68k.mk`
+(Make variables `YAC68K_SRCS`, `YAC68K_INCLUDES`, `YAC68K_DEPS`) list them:
+
+```make
+YAC68K_DIR := external/yac68k
+include $(YAC68K_DIR)/yac68k.mk
+CXXFLAGS += $(YAC68K_INCLUDES)
+```
+
+```sh
+c++ -O2 -fno-exceptions -fno-rtti -Iexternal/yac68k/include \
+    external/yac68k/src/m68k.cpp external/yac68k/src/m68k_state.cpp your_code.cpp
+```
+
+The header is `yac68k/m68k.h`. `yac68k/m68k_internal.h` has small inline helpers (operand size masks, sign
+extension) that other code may reuse. Everything is in namespace `m68k`.
+
+The API is what this README describes. Everything else that is public in `m68k::Cpu` (data members whose names end
+in `_`, the bus access, addressing and instruction functions) is internal and may change. Most of those functions are
+defined inline in `src/m68k.cpp` and cannot be called from other files.
+
+## Connecting memory and I/O
+
+Derive from `m68k::Bus` and pass it to `m68k::Cpu`. See [examples/hello.cpp](examples/hello.cpp) for a complete program.
+
+```cpp
+class Board : public m68k::Bus {
+    uint8_t read8(uint32_t addr, int fc) override;
+    uint16_t read16(uint32_t addr, int fc) override;   // addr is even
+    void write8(uint32_t addr, uint8_t value, int fc) override;
+    void write16(uint32_t addr, uint16_t value, int fc) override;
+    // optional:
+    uint8_t tasRead(uint32_t addr, int fc) override;    // TAS read-modify-write cycle
+    void tasWrite(uint32_t addr, uint8_t value, int fc) override;
+    int interruptAck(int level) override;               // vector number 0-255, -1 = autovector, -2 = spurious
+    void resetDevices() override;                       // RESET instruction
+};
+
+Board board;
+m68k::Cpu cpu(&board);
+cpu.reset();            // reads SSP and PC from vectors 0 and 1
+cpu.run(16000);         // runs at least this many cycles, returns the cycles used (0 if the argument is <= 0)
+cpu.step();             // one instruction (or one exception), returns the cycles used
+                        // (with the T flag set, also the trace exception that follows the instruction)
+```
+
+- Addresses passed to the bus are 24 bits. `fc` is the function code (`m68k::FC_USER_DATA`, `FC_USER_PROG`,
+  `FC_SUPER_DATA`, `FC_SUPER_PROG`). `m68k::FC_IACK` is for the `fc` argument of `busError()` during `interruptAck()`.
+- Each bus access adds 4 cycles. `cpu.cycles()` already includes the current access when a callback runs.
+  Add wait states from a callback with `cpu.addCycles(n)` (n >= 0; `run()` stops correctly as long as one
+  instruction, with its exception processing and all waits, takes less than 2^62 cycles; `step()` returns the
+  cycles as an `int`).
+- Bus error: call `cpu.busError(addr, write, fc)` from a callback. It does not return (it unwinds with `longjmp`
+  to `step()` / `run()` / `reset()`), so do not hold locks or objects with destructors at that point, and do not call
+  it outside a bus access made by the CPU. A bus error during `interruptAck()` becomes a spurious interrupt.
+- Do not call `step()`, `run()` or `reset()` from a callback.
+- Interrupts: `cpu.setIPL(level)` (0-7) whenever the interrupt lines change. Level 7 is edge-triggered and is sampled
+  between instructions, so a 7 -> 0 change inside one instruction is missed.
+- `halted()` is true after a double fault; `stopped()` while waiting in STOP. `waitingInStop()` is true while
+  stopped and the current IPL would not wake the CPU, so a caller can skip ahead to the next device event.
+- `getRegisters()` / `setRegisters()` read and write `m68k::Registers` (D0-D7, A0-A6, USP, SSP, SR, PC and the two
+  prefetch words). `setRegisters()` also clears the halted and stopped states. `setCycles()` replaces the cycle counter.
+
+### Fast pages
+
+`cpu.setFastPage(supervisor, page, read, write)` maps a 64 KB page (address bits 23-16) to host memory
+(big-endian, as on the 68000). The CPU then reads or writes that page directly without calling the bus.
+Use it only for memory without side effects and without bus errors. `nullptr` means "call the bus" (the default).
+User (FC 1, 2) and supervisor (FC 5, 6) accesses have separate tables. The table can be changed from a bus callback.
+TAS does not use the table: it always calls `tasRead()` / `tasWrite()` (by default `read8()` / `write8()`), so the bus
+must also handle memory that is mapped as a fast page if programs use TAS on it.
+
+### Saving and restoring state
+
+`cpu.saveState(m68k::CpuState&)` and `cpu.loadState(const m68k::CpuState&)` copy the whole CPU state, including the
+internal state needed to continue exactly (pending NMI, STOP, cycle counter, and so on). Call them outside
+`step()` / `run()` / `reset()`. The fast page tables and the bus pointer are not part of the state.
+`saveState()` sets `version` to `m68k::CpuState::VERSION`. `loadState()` returns false and changes nothing if the
+version differs or a value is out of range (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7).
+It always clears `inIack` and `inGroup0`, which are only true inside `step()` / `run()` / `reset()`.
+The byte layout on disk is up to you; writing the struct as raw memory depends on the compiler.
+
+### setjmp without a libc
+
+The core uses `setjmp` / `longjmp` to abort an instruction on a bus or address error. On macOS and other Unix
+systems it uses `_setjmp` / `_longjmp` (no signal mask save). Without a libc, give a header that declares `jmp_buf`,
+`setjmp` and `longjmp`; the core then calls `setjmp` / `longjmp` (also on Unix systems, where `setjmp` may
+save the signal mask with a system call). The header must be on the include path of the library and of your code:
+
+```sh
+cmake -DYAC68K_SETJMP_HEADER='<my_setjmp.h>' ...     # passed on to targets that link yac68k::yac68k
+c++ -DYAC68K_SETJMP_HEADER='"my_setjmp.h"' ...       # without CMake
+```
+
+To use other functions, define both `YAC68K_SETJMP(buf)` and `YAC68K_LONGJMP(buf, value)`.
+`jmp_buf` is a member of `m68k::Cpu`, so every file that includes `yac68k/m68k.h` (the library and your code) must be
+compiled with the same definitions.
+
+Other things a bare-metal build is expected to need (not tested here): `m68k::Bus` has a virtual destructor, so the
+runtime must provide `operator delete` (it is not called unless you delete a bus) and `__cxa_pure_virtual`; the
+compiler may also emit calls to `memset` / `memcpy`. The opcode table is a static array
+filled when the first `Cpu` is constructed, so it takes RAM (`.bss`): 256 KB with 32-bit pointers, 512 KB with 64-bit
+pointers.
+
+### Threads
+
+The opcode table (`65536` function pointers, static) is built when the first `Cpu` is constructed. Construct the first
+`Cpu` before starting other threads that construct one. Separate `Cpu` objects can then run on separate threads.
+
+## Tests
+
+```sh
+cmake -S . -B build && cmake --build build
+cd build && ctest
+```
+
+- `cpu_test`: exceptions, interrupts, STOP, trace, RESET, bus errors, state save/load, `run()` edge cases.
+- `cpu_divbcd_test`: DIVU / DIVS cycle counts and ABCD / SBCD / NBCD results and flags. Most expected values are
+  register-direct cases taken from [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) (MIT, see
+  [THIRD_PARTY.md](THIRD_PARTY.md)).
+- `hello`: the example.
+
+Tests against a full external test set are not part of this repository yet and will be added later.
+
+### Results against SingleStepTests/m68000 (measured locally)
+
+[SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) at commit
+`64b253116a3de04aaac4346c43680960dc9b67e5` (`v1`, 127 files, 317,500 tests), compared on registers, prefetch words,
+memory and the total cycle count of each test. The order and timing of individual bus accesses are not compared.
+The converter and runner used for this are not in this repository yet.
+
+| Tests | Count | Pass |
+| --- | ---: | ---: |
+| Start with the T (trace) bit set: excluded, because the data does not take the trace exception that follows | 158,894 | - |
+| Compared | 158,606 | 129,858 (81.9%) |
+| - with an address error (the data has "re" / "we" bus cycles) | 27,811 | 0 (0%) |
+| - without an address error | 130,795 | 129,858 (99.3%) |
+
+Of the compared tests without an address error, every test of 124 of the 127 files passes. The 937 others:
+
+| File | Fails | Difference |
+| --- | ---: | --- |
+| `STOP` | 632 of 1,267 | the data keeps PC and the prefetch words and takes 4 cycles; the core moves PC past the immediate word and takes 8 |
+| `LINK` | 156 of 1,273 | `LINK A7`: the data pushes A7 before the decrement, the core after it |
+| `CHK` | 149 of 793 | trap because Dn < 0 (Dn not above the bound): the core takes 2 cycles more (98 tests); N flag, undefined in the manual, when there is no trap (51 tests) |
+
+In the address error tests, 27,554 of the 27,811 take 8 cycles more in the data than in the core, and many have a
+different PC or access information in the exception frame or a different address register after (An)+ / -(An).
+
+These differences are not classified yet; some may be errors in the core, others in the data or undefined behaviour.
+
+## License
+
+MIT. See [LICENSE](LICENSE). Test values from third parties: [THIRD_PARTY.md](THIRD_PARTY.md).
