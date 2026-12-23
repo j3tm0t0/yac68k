@@ -69,14 +69,22 @@ A program that uses only this FPU does not link the transcendental functions, pa
 
 ## The FPU of the MC68060
 
-`yac68k/detail/fpu_060.h` (internal, no CPU uses it yet) is the same for the MC68060. It has FINT and FINTRZ in addition,
-but no FScc, FDBcc and FTRAPcc, and some addressing modes trap as well. It is the chip alone, without Motorola's software
-package. So an enabled INEX exception keeps the result of an instruction with an operand in memory out of the FP register
-(M68060 User's Manual, C-19), and FMUL takes the UNFL exception for a normalized result with the exponent 0 (6-31).
+`yac68k/detail/fpu_060.h` (internal, no CPU uses it yet) is the same for the MC68060. It has FINT and FINTRZ in
+addition, but no FScc, FDBcc and FTRAPcc, and some addressing modes trap as well. It is the chip alone, without
+Motorola's software package. So with an enabled INEX exception, the result of an instruction with an operand in memory
+does not get into the FP register (M68060 User's Manual, C-19; 6-34 says that it does), and FMUL takes the UNFL
+exception for a normalized result with the exponent 0 (6-31).
 
-Choices where the manual is open, each in one function of `src/fpu_060.cpp`: with two FP registers, the result is stored
-although INEX traps (`storesInexact()`); the operand of the exception for FSAVE is the correct value of the source operand,
-also where the chip converts it wrongly (`frameOperand()`).
+Choices where that manual is open. They hold until results from real hardware show otherwise.
+
+| Case | Manual | Here |
+| --- | --- | --- |
+| FSGLDIV, FSGLMUL | unimplemented by Table 6-12 and page D-3; execution times in Table 10-25 | in the hardware |
+| Packed operand | vector 55; the stack frame is not clear | frame `$2`, for both directions. The operand is not read |
+| INEX traps, source and destination are FP registers | the result is written (6-34); not stored "for opclass two", with a source in memory or Dn (C-19) | the result is stored (`storesInexact()` in `src/fpu_060.cpp`) |
+| FMOVE to memory or Dn with an arithmetic exception | an undefined result is stored (6-28 and 6-31 for OVFL and UNFL, Table C-2); the default result is not stored (C-18, C-19) | the result of the MC68881 is stored |
+| UNFL for a result with the exponent 0 | "a floating-point multiply" (6-31) | also for FSGLMUL; the exponent after rounding counts |
+| Operand in the state frame of an exception | the source operand (C-18, C-19), but not correct for some operands in memory; not valid if INEX is the only exception (6-34); not provided for OVFL and UNFL | the correct source operand in extended precision, and 0 for BSUN and a packed source (`frameOperand()`) |
 
 ## Registers and command words
 

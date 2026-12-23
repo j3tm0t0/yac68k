@@ -89,7 +89,7 @@ private:
     void start(uint32_t address);
     void operate(const Command& c, const uint32_t data[3]);
     int store(const Command& c, uint32_t data[3]);
-    void trap(int vector, Extended operand);
+    void trap(int vector, uint16_t word, Extended source);
     void clearException();
 };
 

@@ -33,13 +33,15 @@ bool isRegisterToRegister(uint16_t word) { return word >> 13 == 0; }
 // memory or a data register. Table C-2 does not make a difference between that and two FP registers.
 bool storesInexact(uint16_t word) { return isRegisterToRegister(word); }
 
-// The source operand of opclass 2 as the EXCP state frame has it. The chip does not convert some values correctly (UM
-// C-18, C-19): zeros, infinities, NANs and denormalized numbers in single and double precision, and long words. What it
-// stores for them is not described; here it is the correct value.
-Extended frameOperand(int format, const uint32_t data[3], Extended converted) {
-    (void)format;
-    (void)data;
-    return converted;
+// The operand of the EXCP state frame. word: the command word. source: the source operand, converted to extended
+// precision. By the manual (UM C-18, C-19) the chip does not convert some sources in memory correctly: zeros,
+// infinities, NANs and denormalized numbers in single and double precision, and long words with INEX; and it does not
+// provide the operand for OVFL and UNFL. What it stores then is not described; here it is always the correct value.
+Extended frameOperand(int vector, uint16_t word, Extended source) {
+    const Extended none = {0, 0};
+    if (vector == kVectorBsun) return none;                                                // there is no operand
+    if (vector == kVectorUnsupportedType && word >> 13 == 2 && isPacked(word)) return none; // it was not read
+    return source;
 }
 
 // ----
@@ -122,9 +124,9 @@ bool Fpu060::unimplementedAddress(const Command& c, bool immediate) {
 
 bool Fpu060::readsOperand(const Command& c) { return c.transfer == kOperandIn && !isPacked(c.word); }
 
-void Fpu060::trap(int vector, Extended operand) {
+void Fpu060::trap(int vector, uint16_t word, Extended source) {
     pending_ = (uint8_t)vector;
-    operand_ = operand;
+    operand_ = frameOperand(vector, word, source);
 }
 
 // What every instruction of opclass 0, 2 and 3 does first
@@ -154,7 +156,7 @@ int Fpu060::execute(const Command& c, uint32_t address, uint32_t data[3]) {
     if (isPacked(c.word)) { // the operand was not read
         const Extended none = {0, 0};
         frameFormat_ = 2;
-        trap(kVectorUnsupportedType, none);
+        trap(kVectorUnsupportedType, c.word, none);
         return kVectorUnsupportedType;
     }
     operate(c, data);
@@ -165,17 +167,16 @@ void Fpu060::operate(const Command& c, const uint32_t data[3]) {
     const int operation = c.word & 0x7f, base = baseOperation(operation);
     const int n = c.word >> 7 & 7, format = c.word >> 10 & 7;
     const Extended dst = fp_[n];
-    Extended src, frame;
+    Extended src;
     bool unsupported;
     if (isRegisterToRegister(c.word)) {
-        src = frame = fp_[format];
+        src = fp_[format];
         unsupported = isUnsupported(src);
     } else {
         src = loadOperand(format, data, unsupported);
-        frame = frameOperand(format, data, src);
     }
     if (unsupported || (readsDestination(base) && isUnsupported(dst))) {
-        trap(kVectorUnsupportedType, frame);
+        trap(kVectorUnsupportedType, c.word, src);
         return;
     }
     Context context = {(Rounding)(fpcr_ >> 4 & 3), precisionOf(operation, fpcr_), 0};
@@ -214,7 +215,7 @@ void Fpu060::operate(const Command& c, const uint32_t data[3]) {
         }
         fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)codes << 24;
     }
-    if (trapping) trap(vectorOf(trapping), frame);
+    if (trapping) trap(vectorOf(trapping), c.word, src);
 }
 
 int Fpu060::store(const Command& c, uint32_t data[3]) {
@@ -225,7 +226,7 @@ int Fpu060::store(const Command& c, uint32_t data[3]) {
     frameFormat_ = packed ? 2 : 3;
     storesData_ = !packed && !isUnsupported(x);
     if (!storesData_) {
-        trap(kVectorUnsupportedType, x);
+        trap(kVectorUnsupportedType, c.word, x);
         return kVectorUnsupportedType;
     }
     Context context = {(Rounding)(fpcr_ >> 4 & 3), kExtended, 0};
@@ -252,7 +253,7 @@ int Fpu060::store(const Command& c, uint32_t data[3]) {
     const uint8_t trapping = (uint8_t)(context.exc & (fpcr_ >> 8 | kOvfl | kUnfl));
     if (!trapping) return kNoException;
     const int vector = vectorOf(trapping);
-    trap(vector, x);
+    trap(vector, c.word, x);
     return vector;
 }
 
@@ -268,7 +269,7 @@ int Fpu060::condition(uint16_t predicate, bool& result) {
     used_ = true;
     if (!evaluate(predicate, result) || !(fpcr_ >> 8 & kBsun)) return kNoException;
     const Extended none = {0, 0};
-    trap(kVectorBsun, none);
+    trap(kVectorBsun, 0, none);
     return kVectorBsun;
 }
 
