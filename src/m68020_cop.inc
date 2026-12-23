@@ -294,7 +294,7 @@ template <int MODEL> void Core<MODEL>::copResume() {
     instrPc_ = frameInstr_ = copPc_;
     const bool t1 = (copInternal_ & COP_T1) != 0, t0 = (copInternal_ & COP_T0) != 0;
     flow_ = false;
-    traceFlow_ = t0 && !t1;
+    traceFlow_ = (copInternal_ & (COP_T1 | COP_T0)) == COP_T0; // T1 T0 = 01 (11 traces all: beginInstr020())
     noTrace_ = false;
     faultPcSet_ = false;
     if (state == COP_RESTORE)
