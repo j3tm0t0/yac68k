@@ -23,7 +23,8 @@ Choices where test data or references disagree: ADDQ.L / SUBQ.L #,An take 8 cycl
 the upper word of |dividend| is below |divisor| takes the cycles of the normal formula (as in SingleStepTests/m68000).
 See also the known differences under [Tests](#tests).
 
-Requires GCC or Clang (C++11 or later; the core uses `__attribute__((always_inline))`).
+Requires C++11 or later. Tested in CI with GCC and Clang (Linux amd64 / arm64, macOS arm64) and with MSVC and
+clang-cl (Windows x64); see [Compilers](#compilers).
 
 ## Adding it to a project
 
@@ -141,8 +142,9 @@ cpu.step();             // one instruction (or one exception), returns the cycle
   instruction, with its exception processing and all waits, takes less than 2^62 cycles; `step()` returns the
   cycles as an `int`).
 - Bus error: call `cpu.busError(addr, write, fc)` from a callback. It does not return (it unwinds with `longjmp`
-  to `step()` / `run()` / `reset()`), so do not hold locks or objects with destructors at that point, and do not call
-  it outside a bus access made by the CPU. A bus error during `interruptAck()` becomes a spurious interrupt.
+  to `step()` / `run()` / `reset()`), so do not hold locks or objects with destructors at that point (whether their
+  destructors run depends on the compiler, see [Compilers](#compilers)), and do not call it outside a bus access made
+  by the CPU. A bus error during `interruptAck()` becomes a spurious interrupt.
 - Do not call `step()`, `run()` or `reset()` from a callback.
 - Interrupts: `cpu.setIPL(level)` (0-7) whenever the interrupt lines change. Level 7 is edge-triggered and is sampled
   between instructions, so a 7 -> 0 change inside one instruction is missed.
@@ -223,6 +225,34 @@ The opcode table is a static array filled when the first `Cpu` is constructed, s
 The opcode table (`65536` function pointers, static) is built when the first `Cpu` is constructed. Construct the first
 `Cpu` before starting other threads that construct one. Separate `Cpu` objects can then run on separate threads.
 
+### Compilers
+
+CI builds and tests the core with GCC and Clang on Linux (amd64, arm64), Apple Clang on macOS (arm64), and MSVC
+(`cl`) and clang-cl on Windows x64 (Visual Studio generator). On Windows, the SingleStepTests runner (it needs
+`<dirent.h>`) and the consumer tests in `tests/consumer` (shell scripts) are not run. The core is built with
+`/W4 /EHs-c- /GR-` by MSVC and clang-cl, and with `-Wall -Wextra -fno-exceptions -fno-rtti` otherwise.
+
+Bus errors and address errors on Windows: the core leaves the Bus callback and the instruction with `longjmp`, and
+`longjmp` of the Microsoft C runtime (used by MSVC and clang-cl) unwinds the stack like a C++ exception.
+
+- The core's own frames have nothing to destroy, so unwinding through them is safe.
+- In your Bus callback, the destructors of local objects run when the callback was compiled with `/EHsc` (CMake's
+  default), and do not run with `/EHs-c-`. With GCC and Clang on Linux and macOS (`_longjmp`) they never run. Do not
+  rely on either: keep objects with destructors out of the scope that calls `busError()`.
+- The unwinding makes a bus or address error slow: about 1.0 to 1.4 µs each in CI, against 40 to 50 ns on Linux and
+  macOS. This matters only for programs that take very many bus errors (e.g. probing memory in a loop).
+
+`tests/bench/bench.cpp` (`yac68k_bench`, built with the tests, not run by ctest) measures this; CI prints its output
+for each platform in the job summary. In one run (CI machines, so only a rough comparison):
+
+| Platform | Mixed loop, emulated cycles/s | Bus error |
+| --- | ---: | ---: |
+| Linux amd64, GCC | 944 M | 39 ns |
+| Linux arm64, GCC | 970 M | 49 ns |
+| macOS arm64, Apple Clang | 561 M | 51 ns |
+| Windows x64, MSVC | 836 M | 1,374 ns |
+| Windows x64, clang-cl | 871 M | 1,153 ns |
+
 ## Tests
 
 ```sh
@@ -252,6 +282,7 @@ cd build && ctest
 - `cpu_api_test`: fast pages, `waitingInStop()`, the halted state, spurious and autovectored interrupts,
   bus error frames, `run()` across a bus error, `loadState()` checks.
 - `hello`, `board`, `fastpages_savestate`: the examples.
+- `yac68k_bench` (not a ctest test): run speed and the cost of a bus error ([Compilers](#compilers)).
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
   the test data is given with `YAC68K_SST_DIR`.
 
