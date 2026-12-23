@@ -350,7 +350,7 @@ template <int MODEL> template <int S, int OP> void Core<MODEL>::opUnary(uint16_t
     } else {
         addr = ea<S>(mode, reg);
         // The 68010 (UM Table 9-10) and the 68020 (PRM, CLR: only the MC68000 and MC68008 read first): CLR does not
-        // read. 68010: 2 more for (d8,An,Xn)
+        // read. 68010: 2 more for (d8,An,Xn) (the 68020 takes them too until its timing, M10.10)
         if (OP == UN_CLR && MODEL >= 1) {
             if (mode == 6) idle(2);
             if (S != 1 && oddFault(addr)) addressError(S == 4 ? addr + 2 : addr, true, false); // the first word written
