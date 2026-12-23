@@ -268,9 +268,9 @@ bool tiny(const Real& x) { return x.exp < -40; }
 // The square root of a > 0. Relative error below 2^-125
 Real root(const Real& a) {
     // a = m * 4^n with 1 <= m < 4. 1 + (m - 1) / 3 is off by up to 6 %, and each step of Newton's method squares the
-    // error and halves it: 2^-9, 2^-19, 2^-39, 2^-80, 2^-161
+    // error and halves it: 2^-9, 2^-19, 2^-39, 2^-80, 2^-161. What remains is the rounding error of the last step.
     Real m = a;
-    m.exp = a.exp & 1;
+    m.exp = a.exp % 2 ? 1 : 0;
     Real r = divide(m + kTwoReal, 3);
     for (int i = 0; i < 5; i++) r = scaled(r + m / r, -1);
     return scaled(r, (a.exp - m.exp) / 2);

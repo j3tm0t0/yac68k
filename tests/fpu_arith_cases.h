@@ -272,8 +272,13 @@ private:
             } else {
                 // Powers of ten and two, and their neighbours
                 m68k::fpu::Context c = {m68k::fpu::kToNearest, m68k::fpu::kExtended, 0};
-                const m68k::fpu::Extended n = m68k::fpu::fromInteger((int32_t)below(30));
-                t.src = below(2) ? tentox(c, n) : twotox(c, n);
+                const uint32_t n = below(30);
+                t.src = m68k::fpu::fromInteger(1);
+                if (below(2)) {
+                    for (uint32_t i = 0; i < n; i++) t.src = mul(c, t.src, m68k::fpu::fromInteger(10));
+                } else {
+                    setExp(t.src, 0x3fff + (int)n);
+                }
                 if (below(2)) t.src.mant = near(t.src.mant);
             }
             return;
