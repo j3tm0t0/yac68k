@@ -102,7 +102,9 @@ public:
     virtual uint32_t read32(uint32_t addr, int fc) { return readTwo16(addr, fc); }
     virtual void write32(uint32_t addr, uint32_t value, int fc) { writeTwo16(addr, value, fc); }
     // The port width in bits (8, 16 or 32) of what is at addr, as the device signals it in each bus cycle
-    // (DSACK1/DSACK0). Asked once per bus cycle, but not for fast pages (32 bits). Other values count as 32.
+    // (DSACK1/DSACK0). Asked once per bus cycle, before its calls, but not for fast pages (32 bits): addr is the
+    // address of the cycle's first byte (not rounded down to a multiple of 4; 24 bits on the 68EC020), fc the
+    // function code of the cycle. Other values count as 32.
     virtual int portWidth(uint32_t addr, int fc) {
         (void)addr;
         (void)fc;
