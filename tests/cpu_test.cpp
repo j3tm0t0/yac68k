@@ -544,6 +544,31 @@ void testSaveLoadState() {
     CHECK_EQ(cpu.stopped(), true);
 }
 
+// 停止中に saveState() した状態は、loadState() のあとも停止したまま。割り込みで STOP の次から再開する
+void testSaveLoadStopped() {
+    m68k::Cpu& cpu = setup();
+    mem.w16(0x1000, 0x4e72); // STOP #$2000
+    mem.w16(0x1002, 0x2000);
+    startAt(cpu, 0x2700);
+    cpu.step();
+    m68k::CpuState saved;
+    cpu.saveState(saved);
+    startAt(cpu, 0x2700); // 別の状態にしてから戻す
+    CHECK_EQ(cpu.loadState(saved), true);
+    CHECK_EQ(cpu.stopped(), true);
+    m68k::Registers r = regs(cpu);
+    CHECK_EQ(r.pc, 0x1000);
+    CHECK_EQ(r.prefetch[0], 0x4e72);
+    CHECK_EQ(r.prefetch[1], 0x2000);
+    CHECK_EQ(cpu.step(), 4);
+    cpu.setIPL(1);
+    cpu.step();
+    r = regs(cpu);
+    CHECK_EQ(r.pc, 0x4000 + 25 * 0x10);
+    checkFrame(r.ssp, 0x2000, 0x1004);
+    cpu.setIPL(0);
+}
+
 // loadState() は版や範囲の外の値を受け付けず、何も変えない。実行中だけ立つフラグは落とす
 void testLoadStateChecks() {
     m68k::Cpu& cpu = setup();
@@ -662,6 +687,7 @@ int main() {
         {"double fault", testDoubleFault},
         {"user function codes", testUserFunctionCodes},
         {"save / load state", testSaveLoadState},
+        {"save / load in STOP", testSaveLoadStopped},
         {"load state checks", testLoadStateChecks},
         {"run edges", testRunEdges},
         {"run with a large wait", testRunLargeWait},

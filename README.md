@@ -103,7 +103,8 @@ cpu.step();             // one instruction (or one exception), returns the cycle
   address of the STOP instruction as PC and the STOP and its immediate as the prefetch words (STOP fetches nothing);
   an interrupt or trace exception stacks the address of the next instruction. Passing those registers to
   `setRegisters()` leaves the stopped state, so the CPU executes the STOP again (an interrupt taken before that
-  returns to the STOP; in user mode the STOP is a privilege violation). Use `saveState()` / `loadState()` to keep the
+  returns to the STOP; in user mode the STOP is a privilege violation; with T set by the STOP, the trace exception
+  follows it). Use `saveState()` / `loadState()` to keep the
   stopped state. `waitingInStop()` is true while
   stopped and the current IPL would not wake the CPU, so a caller can skip ahead to the next device event.
 - `getRegisters()` / `setRegisters()` read and write `m68k::Registers` (D0-D7, A0-A6, USP, SSP, SR, PC and the two
