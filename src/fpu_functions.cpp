@@ -55,7 +55,7 @@ Real scaled(Real a, int n) {
     return a;
 }
 
-// Relative error below 2^-126, always toward zero
+// Relative error below 6 * 2^-128 < 2^-125, always toward zero
 Real operator*(const Real& a, const Real& b) {
     if (!(a.m.hi & b.m.hi & kTop)) return real(false, 0, 0); // one of them is 0
     // Without a.m.lo * b.m.lo
@@ -76,8 +76,8 @@ Real operator*(const Real& a, const Real& b) {
     return real(a.sign != b.sign, exp, p.hi, p.lo);
 }
 
-// The error is below 2^-127 times the larger operand. Bit 0 of the result is set if anything was lost, so that
-// 1 + tiny still rounds like the exact sum.
+// The error is below 2^-126 times the larger one of the operands and the result. If bit 0 of the larger operand is 0,
+// as in 1 + tiny, the result is not exact when something was lost, and it is on the right side of that operand.
 Real operator+(const Real& x, const Real& y) {
     if (x.m.hi == 0) return y;
     if (y.m.hi == 0) return x;
@@ -177,6 +177,11 @@ Real smallExponential(const Real& r) {
 }
 
 // base^x = 2^n * 2^(i / 32) * (1 + s)
+//
+// The relative error is that of 1 + s, 2^-123 or less, plus the absolute error of r. r is the difference of at most two
+// rounded products (2^-125 each, and 2^-129 for the constant) with a size of |x| * ln(base). Results in the range of
+// extended precision have |x| * ln(base) < 11400 < 2^13.5, so the error of r is below 2^-110.5, and the total below
+// 2^-110. FETOXM1 subtracts 1 only for |x| > 0.0108; that multiplies errors of 2^-123 by less than 100.
 struct Exponential {
     int n;  // |n| < 2^17
     int i;  // -16 to 15
@@ -198,7 +203,6 @@ Exponential exponential(const Real& x, Base base) {
     const int kOffset = 1 << 20; // makes the dividend positive
     e.n = (steps + 16 + 32 * kOffset) / 32 - kOffset;
     e.i = steps - 32 * e.n;
-    // The rest, with an error below 2^-127 times |x| * ln(base)
     const Real part = scaled(fromInt(steps), -5);
     if (base == kBase2) {
         e.s = smallExponential((x - part) * real(kLnTwo));

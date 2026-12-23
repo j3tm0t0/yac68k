@@ -141,6 +141,14 @@ private:
         return state_ * 0x2545f4914f6cdd1dULL;
     }
     uint32_t below(uint32_t n) { return (uint32_t)((random() >> 32) % n); }
+    // Never use two random numbers in one expression: the order of the calls would not be defined.
+    // random() >> (first to first + n - 1)
+    uint64_t shifted(uint32_t first, uint32_t n) {
+        const uint64_t v = random();
+        return v >> (first + below(n));
+    }
+    // m, or the number before or after it
+    uint64_t near(uint64_t m) { return m + below(3) - 1; }
 
     // Infinities and NANs stay as they are
     static void setExp(Extended& x, int exp) {
@@ -231,8 +239,7 @@ private:
         if (how == 0) t.first = below(128);
         if (how >= 4) {
             // An integer with a few binary digits after the point: exact results, and ties
-            t.src.mant = random(); // the order of two calls in one expression is not defined
-            t.src.mant >>= below(64);
+            t.src.mant = shifted(0, 64);
             setExp(t.src, 0x3fff + 63 - (int)below(8));
             if (how >= 6) t.first = 64 - below(8);
         } else if (how == 3) {
@@ -255,7 +262,7 @@ private:
             // Integers, and multiples of 1/32 with a tiny difference
             t.src = m68k::fpu::fromInteger((int32_t)below(1 << (1 + below(20))));
             if (below(2)) t.src.signExp |= 0x8000;
-            if (below(2)) t.src.mant += below(3) - 1;
+            if (below(2)) t.src.mant = near(t.src.mant);
             if (below(2) && t.src.signExp & 0x7fff) setExp(t.src, (t.src.signExp & 0x7fff) - 5);
         } else {
             // Around the ends of the range: 2^14 * log(2), and the same for single and double precision
@@ -263,7 +270,7 @@ private:
                                              11399, 744, 103, 4950, 323, 45};
             t.src = m68k::fpu::fromInteger(kEnds[below(18)]);
             if (below(2)) t.src.signExp |= 0x8000;
-            t.src.mant += random() >> (6 + below(58));
+            t.src.mant += shifted(6, 58);
         }
     }
 
@@ -385,6 +392,6 @@ inline uint64_t checksum(uint32_t cases) {
 
 // The value of checksum(kChecksumCases). fpu_oracle_test checks these cases, and then this value.
 const uint32_t kChecksumCases = 20000;
-const uint64_t kChecksum = 0x0443e5f9d0dd1339ULL;
+const uint64_t kChecksum = 0x3d2ce97e48d4d4aaULL;
 
 } // namespace fpu_cases

@@ -40,8 +40,9 @@ They are more accurate than the chip, not bit-exact. The manual promises an erro
 place of extended precision and names 64 units as typical (UM 4-7), without telling which bits the chip returns.
 
 Each function computes 128 bits with a relative error below 2^-110 and rounds once. The error of the result is therefore
-below 0.5 + 2^-46 units in the last place to nearest, and below 1 + 2^-46 in the other modes. For all but about one in
-10^13 random operands that is the correctly rounded result. In the comparison with MPFR every case was equal.
+below 0.5 + 2^-46 units in the last place to nearest, and below 1 + 2^-46 in the other modes. The derivation of the
+bound is in the comments of the code. Correct rounding is not proved. It fails only if the exact value is within 2^-46
+units of a rounding boundary, for random operands about once in 10^13. In the comparison with MPFR every case was equal.
 
 - Exponential functions: x is split into a multiple of ln 2 / 32 and a rest below 0.011. A table has the powers of
   2^(1/32), and a Taylor series of 14 terms gives e^rest - 1.

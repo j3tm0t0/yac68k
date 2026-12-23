@@ -17,11 +17,13 @@ namespace detail {
 namespace {
 
 bool gCaptured;
+bool gSign;
 int gExp;
 U128 gMantissa;
 
-Extended capture(Context&, Precision, bool, int exp, U128 m) {
+Extended capture(Context&, Precision, bool sign, int exp, U128 m) {
     gCaptured = true;
+    gSign = sign;
     gExp = exp - kBias - 127;
     gMantissa = m;
     return zero(false);
@@ -79,18 +81,19 @@ int main(int argc, char** argv) {
         m68k::fpu::detail::gCaptured = false;
         m68k::fpu::Context c = {t.rounding, t.precision, 0};
         kFunctions[f].function(c, t.src);
-        // Special operands need no calculation, and far outside the range any large or small number will do
+        // Special operands need no calculation
+        if (!m68k::fpu::detail::gCaptured) continue;
         const int exp = m68k::fpu::detail::gExp;
-        if (!m68k::fpu::detail::gCaptured || exp > 17000 || exp < -17000) continue;
         const int operandExp = (t.src.signExp & 0x7fff) - 16383 - 63;
         mpfr_set_uj_2exp(x, t.src.mant, operandExp, MPFR_RNDN);
         if (t.src.signExp & 0x8000) mpfr_neg(x, x, MPFR_RNDN);
         kFunctions[f].reference(exact, x, MPFR_RNDN);
-        mpfr_abs(exact, exact, MPFR_RNDN);
-        if (mpfr_inf_p(exact) || mpfr_get_exp(exact) > 17000) continue;
+        // Outside the range of extended precision any large or small number will do
+        if (!mpfr_regular_p(exact) || mpfr_get_exp(exact) > 16384 || mpfr_get_exp(exact) < -16446) continue;
         mpfr_set_uj_2exp(computed, m68k::fpu::detail::gMantissa.hi, exp + 64, MPFR_RNDN);
         mpfr_set_uj_2exp(low, m68k::fpu::detail::gMantissa.lo, exp, MPFR_RNDN);
         mpfr_add(computed, computed, low, MPFR_RNDN);
+        if (m68k::fpu::detail::gSign) mpfr_neg(computed, computed, MPFR_RNDN);
         mpfr_reldiff(computed, exact, computed, MPFR_RNDN);
         count[f]++;
         if (mpfr_zero_p(computed)) continue;
