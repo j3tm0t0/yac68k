@@ -19,7 +19,9 @@
 
 namespace m68k {
 
-Cpu::Handler Cpu::table_[65536];
+uint16_t Cpu::index_[65536];
+Cpu::Handler Cpu::handlers_[Cpu::MAX_HANDLERS];
+int Cpu::handlerCount_ = 0;
 bool Cpu::tableReady_ = false;
 
 Cpu::Cpu(Bus* bus) : bus_(bus) {
@@ -439,7 +441,7 @@ inline void Cpu::execOne() {
     curOp_ = op;
     noTrace_ = false;
     faultPcSet_ = false;
-    table_[op](this, op);
+    handlers_[index_[op]](this, op);
     if (trace && !noTrace_) exception(9, pc_, 4); // トレース例外は 34 サイクル
 }
 

@@ -1,8 +1,14 @@
-// Measures the run speed of the core and the cost of a bus error, and reports whether the destructor of a local
+// Measures the run speed of the core (run() through the Bus, run() with fast pages, and step() per instruction) and
+// the cost of a bus error, and reports whether the destructor of a local
 // object in a Bus callback runs when the callback calls busError() (it leaves the callback with longjmp).
 // Not a pass/fail test: CI runs it on each compiler and prints the numbers (README, Compilers).
 //
 //   yac68k_bench [seconds per measurement, default 1]
+//   yac68k_bench fixed bus|fast|step [million cycles, default 300]
+// The second form runs the mixed loop for a fixed number of emulated cycles (run() through the Bus, run() with fast
+// pages, or step() with fast pages) and prints nothing else, for comparing
+// builds with a fixed amount of work (for example with the instructions retired that `/usr/bin/time -l` or
+// `perf stat` report), which a shared or noisy machine does not disturb as much as the time.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -123,6 +129,18 @@ Rate measure(m68k::Cpu& cpu, double seconds, uint64_t cyclesPerLoop) {
     return r;
 }
 
+// The same with one step() call per instruction, as embedders that interleave other work per instruction do
+double measureStep(m68k::Cpu& cpu, double seconds) {
+    cpu.reset();
+    double start = now(), end = start + seconds, t = start;
+    uint64_t c0 = cpu.cycles();
+    while (t < end) {
+        for (int i = 0; i < 100000; i++) cpu.step();
+        t = now();
+    }
+    return (double)(cpu.cycles() - c0) / (t - start);
+}
+
 // Cycles of one iteration of the loop, measured with step()
 uint64_t loopCycles(m68k::Cpu& cpu, uint32_t loopPc) {
     cpu.reset();
@@ -141,9 +159,38 @@ uint64_t loopCycles(m68k::Cpu& cpu, uint32_t loopPc) {
     return cpu.cycles() - c0;
 }
 
+int fixedWork(const char* mode, double mcycles) {
+    bool step = strcmp(mode, "step") == 0, fast = step || strcmp(mode, "fast") == 0;
+    if (!fast && strcmp(mode, "bus") != 0) {
+        fprintf(stderr, "fixed: mode is bus, fast or step\n");
+        return 2;
+    }
+    if (!(mcycles > 0 && mcycles < 1e9)) {
+        fprintf(stderr, "fixed: million cycles must be a positive number\n");
+        return 2;
+    }
+    m68k::Cpu cpu(&board);
+    board.cpu = &cpu;
+    load(kWork, sizeof kWork / sizeof kWork[0]);
+    if (fast) {
+        cpu.setFastPage(false, 0, board.ram, board.ram);
+        cpu.setFastPage(true, 0, board.ram, board.ram);
+    }
+    cpu.reset();
+    const uint64_t total = (uint64_t)(mcycles * 1e6);
+    if (step) {
+        while (cpu.cycles() < total) cpu.step();
+    } else {
+        while (cpu.cycles() < total) cpu.run(100000);
+    }
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1 && strcmp(argv[1], "fixed") == 0)
+        return fixedWork(argc > 2 ? argv[2] : "bus", argc > 3 ? atof(argv[3]) : 300);
     double seconds = argc > 1 ? atof(argv[1]) : 1.0;
     if (seconds <= 0) seconds = 1.0;
     m68k::Cpu cpu(&board);
@@ -153,6 +200,15 @@ int main(int argc, char** argv) {
     Rate work = measure(cpu, seconds, 1);
     printf("mixed loop:              %8.1f M emulated cycles/s (%.0fx an 8 MHz 68000)\n", work.cyclesPerSec / 1e6,
            work.cyclesPerSec / 8e6);
+    double stepped = measureStep(cpu, seconds);
+    printf("mixed loop, step():      %8.1f M emulated cycles/s\n", stepped / 1e6);
+    cpu.setFastPage(false, 0, board.ram, board.ram);
+    cpu.setFastPage(true, 0, board.ram, board.ram);
+    Rate fast = measure(cpu, seconds, 1);
+    double fastStepped = measureStep(cpu, seconds);
+    cpu.clearFastPages();
+    printf("mixed loop, fast pages:  %8.1f M emulated cycles/s, %.1f M with step()\n", fast.cyclesPerSec / 1e6,
+           fastStepped / 1e6);
 
     load(kFault, sizeof kFault / sizeof kFault[0]);
     board.faults = false;

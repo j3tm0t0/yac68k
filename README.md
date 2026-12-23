@@ -217,13 +217,15 @@ the core is linked (no `--gc-sections`), also those the test does not call. What
 - Only because the test has a global `Bus` subclass with a non-trivial destructor, depending on the compiler and
   options: `__cxa_atexit` (Clang) or `__aeabi_atexit` (GCC), and `__dso_handle`.
 
-The opcode table is a static array filled when the first `Cpu` is constructed, so it takes RAM (`.bss`): 256 KB with
-32-bit pointers, 512 KB with 64-bit pointers.
+The opcode table is static and filled when the first `Cpu` is constructed, so it takes RAM (`.bss`): a 16-bit index
+per opcode (128 KB) into an array of the distinct handlers (512 entries: 2 KB with 32-bit pointers, 4 KB with 64-bit
+pointers), and a 2 KB hash used only while it is built (also static, so it stays allocated).
 
 ### Threads
 
-The opcode table (`65536` function pointers, static) is built when the first `Cpu` is constructed. Construct the first
-`Cpu` before starting other threads that construct one. Separate `Cpu` objects can then run on separate threads.
+The opcode table (static) is built when the first `Cpu` is constructed. Construct the first `Cpu` before starting
+other threads that construct one: two constructors that build the table at the same time corrupt it. Separate `Cpu`
+objects can then run on separate threads.
 
 ### Compilers
 
@@ -288,7 +290,11 @@ cd build && ctest
 - `cpu_api_test`: fast pages, `waitingInStop()`, the halted state, spurious and autovectored interrupts,
   bus error frames, `run()` across a bus error, `loadState()` checks.
 - `hello`, `board`, `fastpages_savestate`: the examples.
-- `yac68k_bench` (not a ctest test): run speed and the cost of a bus error ([Compilers](#compilers)).
+- `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per
+  instruction) and the cost of a bus error ([Compilers](#compilers)). `yac68k_bench fixed bus|fast|step [M cycles]`
+  runs a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast
+  pages), to compare two builds by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux),
+  which a busy machine disturbs less than the time.
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
   the test data is given with `YAC68K_SST_DIR`.
 
