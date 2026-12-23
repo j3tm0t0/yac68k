@@ -503,6 +503,77 @@ int main() {
             }
         }
     }
+    // MOVEM to registers whose run by RTE fails on an extension word before it reaches its transfers: the registers it
+    // had loaded stay loaded (the second frame is a MOVEM one again), and are not read again
+    {
+        Test t = {"MOVEM.L ($0100,A0),D0-D2", {0x4ce8, 0x0007, 0x0100}, 0, 0};
+        for (int df = 0; df < 2; df++) {
+            setup(t, 0x2700, 32);
+            const uint32_t v0 = b.r32(0x20100), v1 = b.r32(0x20104), v2 = b.r32(0x20108);
+            b.failAt = 3; b.dataCalls = 0;
+            cpu.step(); // D0, D1 loaded; the read of D2 fails
+            Registers q; cpu.getRegisters(q);
+            uint32_t sp = q.ssp;
+            cases++;
+            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008) { printf("  MOVEM load second $B: no first $B, pc %x\n", q.pc); fails++; continue; }
+            const uint16_t kind = b.r16(sp + 8), n1 = b.r16(sp + 0x28);
+            if (!df) {
+                b.w32(sp + 0x2c, v2); // the data input buffer
+                b.w16(sp + 0xa, b.r16(sp + 0xa) & ~0x100);
+            }
+            b.log.clear();
+            b.failProg = 0x1004; // the displacement
+            cpu.step(); // RTE: $B again
+            cpu.getRegisters(q);
+            sp = q.ssp;
+            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || b.r16(sp + 8) != kind || b.r16(sp + 0x28) != n1) {
+                printf("  MOVEM load second $B (DF %d): pc %x internal %04x/%04x count %x/%x\n", df, q.pc, b.r16(sp + 8), kind, b.r16(sp + 0x28), n1); fails++; continue;
+            }
+            cpu.step();
+            cpu.getRegisters(q);
+            int reads = 0;
+            for (auto& c : b.log) if (!c.w && c.a >= 0x20100 && c.a < 0x20108 && c.fc != 2 && c.fc != 6) reads++;
+            if (q.pc != 0x1006 || q.d[0] != v0 || q.d[1] != v1 || q.d[2] != v2 || reads != 0) {
+                printf("  MOVEM load second $B (DF %d): pc %x d0 %x/%x d1 %x/%x d2 %x/%x reads %d\n", df, q.pc, q.d[0], v0, q.d[1], v1, q.d[2], v2, reads); fails++;
+            }
+        }
+    }
+    // A second frame in a run by RTE, before the instruction's -(A7): it goes below the first, which was below that
+    // operand (CMPI.L #,-(A7) in supervisor mode: the read of -(A7) fails, then the immediate's second word)
+    {
+        Test t = {"CMPI.L #imm,-(A7)", {0x0ca7, 0x1234, 0x5678}, 0, 0};
+        for (int df = 0; df < 2; df++) {
+            setup(t, 0x2700, 32);
+            b.w32(0x7ffc, 0x12345678);
+            cpu.step();
+            Registers ref; cpu.getRegisters(ref);
+            setup(t, 0x2700, 32);
+            b.w32(0x7ffc, 0x12345678);
+            b.failAt = 1; b.dataCalls = 0;
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            uint32_t sp = q.ssp;
+            cases++;
+            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || sp + 92 > 0x7ffc) { printf("  -(A7) second $B: first $B pc %x sp %x\n", q.pc, sp); fails++; continue; }
+            const uint32_t first = sp;
+            if (!df) {
+                b.w32(sp + 0x2c, 0x12345678);
+                b.w16(sp + 0xa, b.r16(sp + 0xa) & ~0x100);
+            }
+            b.failProg = 0x1004;
+            cpu.step(); // RTE: the immediate's second word fails
+            cpu.getRegisters(q);
+            sp = q.ssp;
+            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || sp != first || b.r32(0x7ffc) != 0x12345678) {
+                printf("  -(A7) second $B (DF %d): pc %x sp %x/%x operand %x\n", df, q.pc, sp, first, b.r32(0x7ffc)); fails++; continue;
+            }
+            cpu.step();
+            cpu.getRegisters(q);
+            if (q.pc != ref.pc || q.sr != ref.sr || q.ssp != ref.ssp) {
+                printf("  -(A7) second $B (DF %d): pc %x/%x sr %x/%x ssp %x/%x\n", df, q.pc, ref.pc, q.sr, ref.sr, q.ssp, ref.ssp); fails++;
+            }
+        }
+    }
     // An extension word that the instruction takes from IRC without readExt(), whose fetch failed: $B before it is used
     {
         struct Ext { const char* name; std::vector<uint16_t> code; uint32_t bad, instr; };

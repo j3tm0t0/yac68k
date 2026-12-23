@@ -341,6 +341,7 @@ public:
     bool fetchSpecial020(uint32_t addr, int fc, uint32_t& v);
     void deferFetch020(uint32_t addr, int fc);
     void rerunFetch020();
+    void keepMovem020();
     void frameA020(int vector, uint16_t ssw);
     [[noreturn]] void fault020(int vector, uint32_t addr, bool write, int fc, uint16_t old);
     void rteA020(uint32_t sp, uint32_t hi, uint32_t lo);

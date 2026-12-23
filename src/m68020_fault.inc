@@ -346,6 +346,18 @@ template <int MODEL> bool Core<MODEL>::pipeBoundary020() {
     return false;
 }
 
+// MOVEM to registers run by RTE of $B (or after a deferred fetch fault) that faults before it has taken its resume state
+// (an extension word, the fetch of the next long word): that state stays, as if the fault were in its transfers. The
+// registers it had loaded are not loaded again, and their completed reads are still counted
+template <int MODEL> void Core<MODEL>::keepMovem020() {
+    if (!movemResume_) return;
+    movemResume_ = false;
+    movemDone_ = movemSkip_;
+    movemA7_ = false; // (A7 is the same at the start: in that run it had been loaded already)
+    movemFirst_ = movemReg_ = (uint8_t)readNo(); // no transfer of this run
+    istate_ |= IS_MOVEM;
+}
+
 // A bus error on an instruction fetch (fault020()): mark the long word and go on without the exception. In an
 // instruction, the instruction runs again from its start (rerunFetch020(): completed operands from the log, the marked
 // long word without a bus cycle). In exception processing, which ends with the fetch of the handler, it is done. Returns
@@ -354,6 +366,7 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
     const uint32_t key = (addr & busMask() & ~3u) | 1 | (uint32_t)((fc >> 2) & 1) << 1;
     const int slot = !pfMark_[0] ? 0 : !pfMark_[1] ? 1 : -1;
     if (slot < 0 || pfMark_[0] == key || pfMark_[1] == key) return;
+    keepMovem020();
     const uint32_t st = istate_;
     if (((st >> 16) & 0xff) == 1) {
         const bool inMovem = (st & IS_MOVEM) != 0;
@@ -426,6 +439,7 @@ template <int MODEL> void Core<MODEL>::rerunFetch020() {
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;
     movemResume_ = false;
+    rerunLowSet_ = false;
     if (trace && !noTrace_) exception(9, pc_, 4);
     imgKey_[0] = imgKey_[1] = 0; // the images of a $B frame were for this run only
     fetchHook_ = pfMark_[0] != 0;
@@ -472,6 +486,9 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     if (!data && !used) deferFetch020(addr, fc); // returns if the fault is taken now
     const bool locked = data && opLock_ != 0xffff;
     const uint16_t lock = opLock_;
+    const bool lowSet = rerunLowSet_ && rerunLowM_ == mflag_;
+    const uint32_t low = rerunLow_;
+    keepMovem020();
     clearFaults020();
     updateAttention();
     // Operands of a replay (RTE of $B) not given yet: completed, after those of this run
@@ -527,6 +544,9 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     // The registers go back to their values at the start (MOVEM to registers keeps those it has loaded). The frame goes
     // below that SSP as it was then, or as it is, whichever is lower
     if (startHere < a_[7]) a_[7] = startHere;
+    // In a run by RTE of $B: no higher than that frame, which was below the operands of the instruction's -(A7) (the
+    // run may not have reached them yet; the handler may have done one)
+    if (lowSet && inInstr && low < a_[7]) a_[7] = low;
     // MOVEM to -(A7) moves A7 at its end: the frame goes below the operand it was writing, so that it overwrites none
     // of the registers pushed so far, nor the bytes of that operand (a choice; the UM puts the frame at SP). Other
     // pushes with -(A7) move A7 first. Data written below the supervisor SP in other ways is not kept, as with an
@@ -639,6 +659,7 @@ template <int MODEL> void Core<MODEL>::rteA020(uint32_t sp, uint32_t hi, uint32_
 // RTE of a $B frame (92 bytes at sp; the first two long words read). The version and the last long word are read
 // first: up to there a bus error is an ordinary one (the faulty frame stays). After it, one is a double fault
 template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_t lo) {
+    const bool frameM = mflag_;
     if (rerunDepth_ >= 8) {
         noTrace_ = true;
         exception(14, frameInstr_, 4);
@@ -740,12 +761,20 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         faultSsw_ = (uint16_t)(ssw & 0x01ff);
         faultOut_ = (uint32_t)w[0x18 / 2] << 16 | w[0x1a / 2];
     }
+    const uint32_t outerLow = rerunLow_;
+    const bool outerSet = rerunLowSet_, outerM = rerunLowM_;
+    rerunLow_ = (sp + FRAME_B_SIZE) & busMask();
+    rerunLowSet_ = true;
+    rerunLowM_ = frameM;
     rerunDepth_++;
     noTrace_ = false;
     const uint16_t op = ird_;
     beginInstr020(op);
     handlers_[index_[op]](this, op);
     rerunDepth_--;
+    rerunLow_ = outerLow;
+    rerunLowSet_ = outerSet;
+    rerunLowM_ = outerM;
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;
     movemResume_ = false;

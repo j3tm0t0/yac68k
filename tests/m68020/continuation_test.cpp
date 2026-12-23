@@ -681,15 +681,18 @@ void testSecondFault(uint16_t op, uint16_t ext) {
                 cpu.getRegisters(r);
                 if (r.pc == handler(2)) {
                     secondTaken++;
-                    // A second frame over bytes that the instruction wrote below its final SP (a push, or a move to
-                    // (A7)+ in supervisor mode): taken at the end of the instruction (a $A frame of a prefetch), it may
-                    // overwrite them. Left out, counted
+                    // A second frame over bytes that the instruction wrote below its final SP: only a destination
+                    // (A7)+ in supervisor mode, which A7 has passed (ORI / BCHG / MOVE ... to (A7)+; 288 runs). They
+                    // are popped, below the SP when the $A frame of the next opcode's fetch is taken at the end of the
+                    // instruction, as under an interrupt. A push (-(A7)) stays above the final SP and is compared.
+                    // Left out, counted; LEFTOUT=1 lists them
                     const uint32_t f2 = r.ssp, size2 = (mem.get(f2 + 6, 2) >> 12) == 0xa ? 32 : 92;
                     skipLo = f2 & MASK; // the bytes as the journal keeps them
                     skipN = size2;
                     bool over = false;
                     for (int i = 0; i < cleanN && size2 == 32; i++)
                         over = over || (cleanAddr[i] < want.ssp && cleanAddr[i] - f2 < size2);
+                    if (over && getenv("LEFTOUT")) printf("LEFTOUT %04x cycle %d df %d call %ld\n", op, n, df, j);
                     if (over) {
                         secondLeftOut++;
                         mem.undo();
@@ -806,8 +809,8 @@ int main(int argc, char** argv) {
     // The second fault: every opcode (32-bit port, supervisor mode)
     mem.width = 32;
     for (unsigned o = first; o <= last; o++) testSecondFault((uint16_t)o, 0x3000);
-    printf("second fault: %ld runs, %ld of them taken in the RTE's step, %ld left out (a $A frame over a "
-           "push)\n", secondRuns, secondTaken, secondLeftOut);
+    printf("second fault: %ld runs, %ld of them taken in the RTE's step, %ld left out (a $A frame over bytes "
+           "written to (A7)+)\n", secondRuns, secondTaken, secondLeftOut);
     const long kSecondLeftOutMax = 300; // 288 at the time of writing
     if (first == 0 && last == 0xffff && secondLeftOut > kSecondLeftOutMax) {
         printf("  %ld second-fault runs left out, more than the bound %ld\n", secondLeftOut, kSecondLeftOutMax);

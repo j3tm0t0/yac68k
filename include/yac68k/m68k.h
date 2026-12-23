@@ -546,6 +546,10 @@ public:
     // either, for attend(). prefetchRerun_: the instruction is to run again after a fetch fault was deferred
     bool pipeFault_ = false, pipeOdd_ = false, pfUsed_ = false, prefetchRerun_ = false;
     uint32_t pfMark_[2] = {}, pfWord_ = 0;
+    // A run by RTE of $B: where that frame began (the SSP of the fault, below the instruction's own -(A7) operand), so
+    // that a second frame of the same instruction goes no higher; rerunLowM_: on the MSP (else the ISP)
+    uint32_t rerunLow_ = 0;
+    bool rerunLowSet_ = false, rerunLowM_ = false;
     // RTE of a $B frame: the stage C and B images (+$0C, +$0E) that the frame gives in place of a fetch (RC, RB clear):
     // imgKey_ the word's address | 1, or 0. fetchHook_: a mark or an image is there (the fetch path looks)
     uint32_t imgKey_[2] = {};
@@ -557,6 +561,7 @@ public:
         pfMark_[0] = pfMark_[1] = imgKey_[0] = imgKey_[1] = 0;
         opLock_ = 0xffff;
         rerunDepth_ = 0;
+        rerunLowSet_ = false;
     }
 };
 
