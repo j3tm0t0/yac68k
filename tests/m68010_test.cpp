@@ -2005,6 +2005,18 @@ void testLoopState() {
         CHECK_EQ(regs(cpu).d[6], 5u - (unsigned)pass - (loop ? 1 : 0));
         cpu.setIPL(0);
     }
+    // In loop mode, an interrupt requested after the DBcc is taken before the looped instruction, and ends the loop
+    startLoop(cpu, mem, 0xfffc);
+    for (int i = 0; i < 4; i++) cpu.step(); // the DBcc that starts loop mode
+    cpu.setIPL(3);
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(27));
+    CHECK_EQ(mem.r32(regs(cpu).ssp + 2), CODE);
+    CHECK_EQ(regs(cpu).d[6], 3u);
+    cpu.setIPL(0);
+    mem.clearLog();
+    cpu.step(); // RTE, then the MOVE is read again
+    CHECK_EQ(mem.readAt(CODE), true);
     // In loop mode, a level 7 request that has gone (an NMI made pending by RTE): the step is the DBcc alone
     startLoop(cpu, mem, 0xfffc);
     for (int i = 0; i < 5; i++) cpu.step(); // the MOVE of pass 2, in loop mode
