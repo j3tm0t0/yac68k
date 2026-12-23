@@ -453,6 +453,8 @@ void testLoadStateRanges() {
     // Version 4 (1.0) is accepted, without the fields that 5 adds; older versions are not
     m68k::CpuState s = other;
     s.version = 4;
+    s.otherSsp = 0x1234; // not in version 4: taken as 0
+    s.cacr = 1;
     m68k::CpuState before, after;
     cpu.saveState(before);
     CHECK_EQ(cpu.loadState(s), true);

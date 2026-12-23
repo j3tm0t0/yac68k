@@ -47,7 +47,7 @@ enum : int {
     FC_IACK = 7,
 };
 
-// The bus as the CPU sees it. Addresses are masked to 24 bits.
+// The bus as the CPU sees it. Addresses are masked to 24 bits (32 on the MC68020).
 // The CPU adds 4 cycles per access. To add wait states, call Cpu::addCycles(). To signal a bus error, call
 // Cpu::busError() (it does not return).
 // Notes:
@@ -113,14 +113,14 @@ enum class Model : uint8_t {
 // The whole CPU state (Cpu::saveState() / loadState()): the registers, the model and the internal state needed to
 // continue exactly. Use it outside step() / run() / reset(). The fast page tables and the Bus are not included.
 // The byte layout in a file is up to the user (writing the struct as raw memory depends on the compiler).
-// VERSION changes when fields are added or their meaning changes. loadState() accepts only VERSION; to load an older
-// state, convert it first:
+// VERSION changes when fields are added or their meaning changes. loadState() accepts VERSION and 4 (1.0.0); to load
+// an older state, convert it to 4 first:
 // - Version 1 to 2: version 1 had, while stopped (by STOP), the two words at pc in ird and irc. Version 2 has the
 //   STOP opcode (0x4E72) and its immediate, the two words at pc - 4. If stopped, load ird and irc from the words at
 //   pc - 4 and pc - 2; otherwise nothing changes.
 // - Version 2 to 3: version 3 adds model. Set model to Model::M68000 (the only model before version 3).
 // - Version 3 to 4: version 4 adds vbr, sfc and dfc. Set them to 0.
-// Then set version to VERSION. loadState() also accepts version 4 (the fields that 5 adds are then taken as 0).
+// Then set version to 4. A version 4 state is a 68000 or 68010 one; the fields that 5 adds are taken as 0.
 struct CpuState {
     static constexpr uint32_t VERSION = 5;
     uint32_t version; // saveState() writes VERSION; loadState() accepts 4 and 5
@@ -259,10 +259,6 @@ public:
         }
     }
     bool hasMaster() const { return model_ == Model::M68020 || model_ == Model::M68EC020; }
-    void setSR(uint16_t sr) {
-        if (hasMaster()) setSR68020(sr); // T0 and M: the 68000 and 68010 ignore them
-        setSR68000(sr);
-    }
     void setSR68020(uint16_t sr) {
         t0flag_ = (sr & 0x4000) != 0;
         setMaster((sr & 0x1000) != 0);
