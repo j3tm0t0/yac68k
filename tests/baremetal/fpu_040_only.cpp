@@ -1,0 +1,17 @@
+// A program with only the FPU of the MC68040, for "make check-without-fpu": the map file must not have the parts of the
+// MC68881 that this chip leaves to software. Linked, not run.
+#include "yac68k/detail/fpu_040.h"
+
+int testMain() {
+    static m68k::fpu::Fpu040 fpu;
+    uint32_t data[3] = {0x3f800000, 0, 0};
+    int vectors = 0;
+    for (int word = 0; word < 0x10000; word++) {
+        bool result;
+        vectors += fpu.pendingException();
+        vectors += fpu.execute(fpu.decode((uint16_t)word), 0, data);
+        vectors += fpu.condition((uint16_t)word, result);
+        fpu.frameSaved();
+    }
+    return vectors;
+}

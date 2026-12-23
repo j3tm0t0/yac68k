@@ -9,8 +9,8 @@ M68000 Family Programmer's Reference Manual (PRM).
 
 ## Arithmetic
 
-`src/fpu_arith.h`, `src/fpu_arith.cpp` and `src/fpu_functions.cpp` compute in extended precision with integers only: no
-host floating point, no heap, no libc. Every platform gives the same results.
+`src/fpu_arith.h`, `src/fpu_arith.cpp`, `src/fpu_decimal.cpp` and `src/fpu_functions.cpp` compute in extended precision
+with integers only: no host floating point, no heap, no libc. Every platform gives the same results.
 
 - Conversion of byte, word, long, single, double and extended, with rounding (four modes, three precisions)
 - Add, subtract, multiply, compare
@@ -46,11 +46,24 @@ precision (UM 4-7). The last digit can therefore differ from that of a real chip
 five of 192 bits; `tests/fpu_decimal_proof.py` prints the table of powers and proves that this is enough.
 
 Stack use on a Cortex-M3, measured by `tests/baremetal` with generated operands: up to 600 bytes for the arithmetic and
-1100 bytes for the transcendental functions, depending on the compiler (GCC and Clang with `-O2`, GCC with `-Os`). This
+1150 bytes for the transcendental functions, depending on the compiler (GCC and Clang with `-O2`, GCC with `-Os`). This
 is a measurement, not a proven limit. The test fails above 2048 bytes.
 
 A program that does not use the FPU does not pay for it: the FPU is a library of its own, and no code or table of
 the FPU gets into the program. CI checks this with the map file (`make -C tests/baremetal check-without-fpu`).
+
+## The FPU of the MC68040
+
+`yac68k/detail/fpu_040.h` (internal, no CPU uses it yet) has the FPU on the chip of the MC68040, with the same registers
+and the same arithmetic. It executes only FMOVE, FABS, FNEG, FADD, FSUB, FMUL, FDIV, FSQRT, FSGLMUL, FSGLDIV, FCMP and
+FTST, and the forms that round to single or double precision (FSADD, FDADD and so on). For the other instructions of
+the MC68881, for denormalized and packed operands, and for every overflow and underflow it causes an exception. It
+keeps the operands or the exact result for the software that finishes the instruction (M68040 User's Manual, section 9).
+When FMOVE to a byte, word or long word traps with SNAN or OPERR, the destination stays unchanged. The M68040 User's
+Manual does not say what the chip writes there. Table C-2 of the M68060 User's Manual says that the MC68040 writes an
+undefined result. The handler of the exception has to store the result in either case.
+
+A program that uses only this FPU does not link the transcendental functions, packed decimal or the constants of FMOVECR.
 
 ## Registers and command words
 
