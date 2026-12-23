@@ -551,6 +551,53 @@ void testWriteOrder() {
     compareCalls("MOVEM.L D1-D2,-(A0)", got, ngot, want, 8);
 }
 
+// ADDX.L -(A0),-(A1): the source long at A0 - 4 and the destination long at A1 - 4 are each read as one operand,
+// split by the port and in ascending order, and the result is written back the same way (UM 5.2.1, 5.2.2; the
+// interface of #34: all longs in ascending order). The source is read before the destination (PRM ADDX: the
+// operation reads -(Ay) and -(Ax), source first, as on the 68000).
+void testAddxPredecrement() {
+    static TestBus bus;
+    m68k::Cpu cpu(&bus);
+    if (!setModel(cpu, m68k::Model::M68020)) return;
+    struct Case {
+        const char* name;
+        uint32_t src, dst; // the operands' addresses (A0 - 4, A1 - 4)
+        const char* calls; // of one operand, offsets from its address rounded down to 4
+    };
+    const Case cases[] = {
+        {"ADDX.L -(A0),-(A1), 16-bit port", PORT16 + OPERAND, PORT16 + OPERAND + 0x100, "P0 W0 P2 W2"},
+        {"ADDX.L -(A0),-(A1), 8-bit port", PORT8 + OPERAND, PORT8 + OPERAND + 0x100, "P0 B0 P1 B1 P2 B2 P3 B3"},
+        {"ADDX.L -(A0),-(A1), 32-bit port, 4n+1", PORT32 + OPERAND + 1, PORT32 + OPERAND + 0x101, "P1 B1 W2 P4 B4"},
+        {"ADDX.L -(A0),-(A1), 16-bit port, 4n+3", PORT16 + OPERAND + 3, PORT16 + OPERAND + 0x103, "P3 B3 P4 W4 P6 B6"},
+    };
+    for (const Case& c : cases) {
+        bus.clear();
+        setVectors(bus);
+        const uint16_t code[] = {0xd388}; // ADDX.L -(A0),-(A1)
+        putCode(bus, CODE, code, 1);
+        const uint32_t src = bus.get(c.src, 4), dst = bus.get(c.dst, 4), result = src + dst; // X is clear
+        cpu.reset();
+        m68k::Registers r;
+        cpu.getRegisters(r);
+        r.a[0] = c.src + 4;
+        r.a[1] = c.dst + 4;
+        r.sr = 0x2700;
+        cpu.setRegisters(r);
+        bus.n = 0;
+        cpu.step();
+        Call got[512], want[64];
+        const int ngot = dataCalls(bus.log, bus.n, got);
+        int nwant = expand(c.calls, 'r', c.src & ~3u, m68k::FC_SUPER_DATA, 0, 4, (int)(c.src & 3), want);
+        nwant += expand(c.calls, 'r', c.dst & ~3u, m68k::FC_SUPER_DATA, 0, 4, (int)(c.dst & 3), want + nwant);
+        nwant += expand(c.calls, 'w', c.dst & ~3u, m68k::FC_SUPER_DATA, result, 4, (int)(c.dst & 3), want + nwant);
+        compareCalls(c.name, got, ngot, want, nwant);
+        cpu.getRegisters(r);
+        CHECK(bus.get(c.dst, 4) == result && r.a[0] == c.src && r.a[1] == c.dst && r.pc == CODE + 2,
+              "%s: memory %lx (want %lx), a0 %lx, a1 %lx", c.name, (unsigned long)bus.get(c.dst, 4),
+              (unsigned long)result, (unsigned long)r.a[0], (unsigned long)r.a[1]);
+    }
+}
+
 // A PC relative operand at an odd address: no address error (UM 5-14), and a program reference (PRM 2-1, 2-13)
 void testPcRelative() {
     static TestBus bus;
@@ -958,6 +1005,7 @@ int main() {
     testOtherPortWidths();
     testOperandAcrossPorts();
     testWriteOrder();
+    testAddxPredecrement();
     testPcRelative();
     testOddInstruction();
     testFetchPorts();
