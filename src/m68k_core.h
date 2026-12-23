@@ -44,15 +44,6 @@ public:
 
     // Address bits on the bus: 24 on the 68000 and 68010 (a constant), 32 on the 68020, 24 on the 68EC020
     uint32_t busMask() const { return MODEL >= 2 ? addrMask_ : 0xffffff; }
-    // The fast page tables cover the first 16 MB. On the 68020 an address above goes to the Bus
-    const uint8_t* fastPageRead(uint32_t addr, int fc) const {
-        if (MODEL >= 2 && addr >= 0x1000000) return nullptr;
-        return fastRead_[(fc >> 2) & 1][addr >> 16];
-    }
-    uint8_t* fastPageWrite(uint32_t addr, int fc) const {
-        if (MODEL >= 2 && addr >= 0x1000000) return nullptr;
-        return fastWrite_[(fc >> 2) & 1][addr >> 16];
-    }
 
     // Instruction handler. Cheaper to call than a pointer to member function, and the table is half the size
     using Handler = void (*)(Core*, uint16_t);
@@ -94,12 +85,22 @@ public:
     template <int S> void writeLongLowFirst(uint32_t addr, uint32_t v);
     template <int S> YAC68K_HOT void writeBack(uint32_t addr, uint32_t v);
     YAC68K_HOT uint16_t fetch(uint32_t addr);
+    uint16_t fetch020(uint32_t addr);
+    uint32_t fetchLong020(uint32_t addr, int fc);
     // 68020 bus cycles (src/m68020_bus.inc)
-    int cycleBytes(uint32_t addr, int fc, bool fast);
+    struct CycleClass {
+        int width;           // 8, 16, 32, or 0: no class width
+        const uint8_t* waits; // the class's 6 wait states, or nullptr without an extension block
+    };
+    uint8_t* cyclePage(uint32_t addr, int fc, bool write, CycleClass& c);
+    int cycleBytes(uint32_t addr, int fc, bool fast, int width);
+    void chargeCycle(const CycleClass& c, int n, bool write);
+    void tasWaits(uint32_t addr, bool write);
     uint32_t busReadCycle(uint32_t addr, int n, int fc);
     void busWriteCycle(uint32_t addr, int n, uint32_t v, int fc);
-    template <int S> uint32_t readCycles(uint32_t addr, int fc);
-    template <int S> void writeCycles(uint32_t addr, uint32_t v, int fc);
+    // FAST = false: never through a fast page (MOVES, whose space need not be the one of the page)
+    template <int S, bool FAST = true> uint32_t readCycles(uint32_t addr, int fc);
+    template <int S, bool FAST = true> void writeCycles(uint32_t addr, uint32_t v, int fc);
     // A word or long access at an odd address is an address error on the 68000 and 68010, but not on the 68020
     // (UM 5-14). An odd instruction fetch is one on all models
     static bool oddFault(uint32_t addr) { return MODEL < 2 && (addr & 1); }
@@ -108,6 +109,16 @@ public:
     YAC68K_HOT void prefetch();
     void refetch();
     void jump(uint32_t addr, int gap = 0);
+    // 68020 and later: every load of the PC other than the sequential advance calls this first: jump() (branches,
+    // returns, exceptions) and JSR, which loads the PC itself to keep its order of accesses. It empties the holding
+    // register (src/m68020_cache.inc) and marks the instruction for the T0 trace of a change of flow
+    // (src/m68020_exc.inc); later models' needs belong here too
+    void flowChanged() {
+        if (MODEL >= 2) {
+            holdKey_ = 0;
+            flow_ = true;
+        }
+    }
     void jumpVector(uint32_t addr);
     void push32(uint32_t v);
     uint32_t pop32();
@@ -184,6 +195,8 @@ public:
 
     // ---- effective addresses ----
     uint32_t indexValue(uint16_t ext);
+    uint32_t indexed020(uint32_t base, bool pc); // src/m68020_ea.inc
+    [[noreturn]] void reservedEa();
     template <int S> uint32_t ea(int mode, int reg, int pdIdle = 2, int idxIdle = 0);
     uint32_t eaControlJump(int mode, int reg);
     template <int S> uint32_t readOperand(int mode, int reg, uint32_t& addr);
@@ -237,6 +250,25 @@ public:
     template <int S> void opMoves(uint16_t op);
     void opBkpt(uint16_t op);
     uint16_t movesRead(uint32_t addr, int size, int fc);
+    template <int S> void moves020(uint32_t addr, uint16_t ext, bool toMem, int fc);
+    // src/m68020_ops.inc
+    void opMulL(uint16_t op);
+    void opDivL(uint16_t op);
+    void opChkL(uint16_t op);
+    template <int S> void opChk2(uint16_t op);
+    template <int S> void opCas(uint16_t op);
+    template <int S> void opCas2(uint16_t op);
+    void lockBus(bool locked);
+    void opLinkL(uint16_t op);
+    void opExtb(uint16_t op);
+    void opTrapcc(uint16_t op);
+    void bccLong(uint16_t op);
+    void opBitField(uint16_t op);
+    uint32_t bfReadPart(uint32_t addr, int n, int fc);
+    void bfWritePart(uint32_t addr, int n, uint32_t v, int fc);
+    uint64_t bfRead(uint32_t addr, int n, int fc);
+    void bfWrite(uint32_t addr, int n, uint64_t v);
+    template <bool UNPK> void opPack(uint16_t op);
     void movesWrite(uint32_t addr, int size, uint16_t v, int fc);
     void opNop(uint16_t op);
     void opReset(uint16_t op);
@@ -272,6 +304,45 @@ public:
     void opNbcd(uint16_t op);
     uint8_t abcd(uint8_t s, uint8_t d);
     uint8_t sbcd(uint8_t s, uint8_t d);
+
+    // ---- 68020 exceptions (src/m68020_exc.inc) ----
+    YAC68K_ALWAYS_INLINE void beginInstr020(uint16_t op);
+    static bool srWrite020(uint16_t op);
+    bool traced020() const;
+    static int format020(int vector);
+    void writeFrame020(int format, int vector, uint16_t sr, uint32_t pc);
+    void exception020(int vector, uint32_t pushPc, int idleBefore, int format);
+    void interrupt020(int level);
+    void rte020();
+
+    // ---- 68020 coprocessor interface (src/m68020_cop.inc) ----
+    void opCpGen(uint16_t op);
+    void opCpBcc(uint16_t op);
+    void opCpScc(uint16_t op);
+    void opCpDbcc(uint16_t op);
+    void opCpTrapcc(uint16_t op);
+    void opCpSave(uint16_t op);
+    void opCpRestore(uint16_t op);
+    void copBegin(uint16_t op);
+    uint32_t copAddr(int cir) const;
+    bool copFirstAccess(int cir, bool write, uint32_t& v);
+    uint32_t copRead(int cir, int size);
+    void copWrite(int cir, int size, uint32_t v);
+    void copDialog();
+    void copSuspend(int state, bool interrupts);
+    void copResume();
+    void copEndGeneral();
+    void copEndConditional(bool tf);
+    bool copEaTransfer(uint16_t w);
+    void copRegister(uint16_t w);
+    bool copMultiple(uint16_t w);
+    void copMove(uint32_t addr, int len, bool toMem, bool prog);
+    void copRestoreWait();
+    void copAbortLineF();
+    void copFormatError();
+    void copTake(int vector, int format);
+    void copWriteFrame9(int vector, uint16_t sr);
+    void rteCop(uint32_t sp, uint32_t hi, uint32_t lo);
 };
 
 // For the tests (opcode_test, the coverage recorder): the MC68000's opcode table. These are plain functions defined in
