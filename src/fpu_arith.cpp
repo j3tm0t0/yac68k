@@ -387,7 +387,8 @@ struct Wide {
 
 // a * b, truncated
 Wide times(const Wide& a, const Wide& b) {
-    uint32_t p[12] = {};
+    uint32_t p[12];
+    for (int i = 0; i < 6; i++) p[i] = 0; // an initializer can become a call of memset
     for (int i = 0; i < 6; i++) {
         uint64_t carry = 0;
         for (int j = 0; j < 6; j++) {
