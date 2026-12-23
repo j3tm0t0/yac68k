@@ -176,7 +176,9 @@ template <int MODEL> template <int OP> void Core<MODEL>::opImmSr(uint16_t op) {
     else
         setCCR((uint8_t)v);
     idle(8);
-    if (MODEL >= 1)
+    if (MODEL >= 2 && toSr)
+        refetch(); // 68020: the pipe is refilled after ANDI, EORI, ORI to SR (UM 2-3)
+    else if (MODEL >= 1)
         prefetch(); // 68010: 16(2/0), without the refetch of the 68000's 20(3/0) (Table 9-18)
     else
         refetch();
@@ -582,7 +584,7 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
         case 0x001: dfc_ = v & 7; break;
         case 0x800: inactiveSp_ = v; break; // in supervisor mode, the USP is the inactive stack pointer
         case 0x801: vbr_ = v; break;
-        case 0x002: cacr_ = v & 3; break; // C and CE (bits 3, 2) only act and read as 0; F and E (bits 1, 0) stay
+        case 0x002: writeCacr(v); break;
         case 0x802: caar_ = v; break;
         case 0x803: (mflag_ ? a_[7] : otherSsp_) = v; break; // in supervisor mode, M selects the active one
         default: (mflag_ ? otherSsp_ : a_[7]) = v; break;    // ISP

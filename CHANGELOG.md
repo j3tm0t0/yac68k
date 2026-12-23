@@ -44,6 +44,11 @@ the changes listed under "Unreleased".
 - The 68020's CAS and CAS2, and `Bus::busLock()`, the bus lock (RMC) around their accesses. It has a default that does
   nothing; as with `read32`, the new virtual function changes the vtable of `Bus`, so recompile code that derives from
   `Bus` (#38).
+- The 68020's instruction cache and cache holding register: instructions are fetched as aligned long words, the
+  cache is used while CACR.E is set, CACR.C and CE clear it (also through `setControlRegisters()`), and
+  `Cpu::setCacheDisabled()` is the CDIS input. `CpuState` version 5 adds `holdAddr`, `holdData`, `holdValid` and
+  `cacheDisabled`; the entries are saved with `Cpu::saveCacheState()` / `loadCacheState()` and `m68k::CacheState`
+  (`VERSION` 1). `sizeof(Cpu)` grows by 536 bytes on a 64-bit host (#41).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
 
