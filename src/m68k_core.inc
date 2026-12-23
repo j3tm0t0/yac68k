@@ -190,11 +190,18 @@ template <int MODEL> void Core<MODEL>::exception(int vector, uint32_t pushPc, in
     setSupervisor(true);
     tflag_ = false;
     idle(idleBefore);
-    a_[7] -= 6;
+    if (MODEL >= 1) {
+        // 68010: the 4-word format $0 frame, with the format / vector offset word at SP + 6. The manuals do not give
+        // the order of the writes; the extra word is written first, then the 68000's order (inferred)
+        a_[7] -= 8;
+        write<2>(a_[7] + 6, formatWord(0, vector));
+    } else {
+        a_[7] -= 6;
+    }
     write<2>(a_[7] + 4, pushPc & 0xffff);
     write<2>(a_[7], old);
     write<2>(a_[7] + 2, pushPc >> 16);
-    uint32_t v = read<4>(vector * 4);
+    uint32_t v = read<4>(vectorAddress(vector));
     jumpVector(v);
 }
 
@@ -212,7 +219,7 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
     imask_ = level;
     updateAttention();
     idle(6);
-    a_[7] -= 6;
+    a_[7] -= MODEL >= 1 ? 8 : 6; // 68010: format $0 frame, its format word written once the vector is known
     write<2>(a_[7] + 4, pc_ & 0xffff);
     cycles_ += 4; // IACK cycle
     int vec;
@@ -230,9 +237,10 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
     } else if (vec < 0) {
         vec = 24;
     }
+    if (MODEL >= 1) write<2>(a_[7] + 6, formatWord(0, vec));
     write<2>(a_[7], old);
     write<2>(a_[7] + 2, pc_ >> 16);
-    uint32_t v = read<4>(vec * 4);
+    uint32_t v = read<4>(vectorAddress(vec));
     jumpVector(v);
 }
 
@@ -265,7 +273,7 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
     this->write<2>(a_[7] + 4, addr & 0xffff);
     this->write<2>(a_[7] + 0, status);
     this->write<2>(a_[7] + 2, addr >> 16);
-    uint32_t v = read<4>(vector * 4);
+    uint32_t v = read<4>(vectorAddress(vector));
     jumpVector(v);
     inGroup0_ = false;
     YAC68K_LONGJMP(abort_, 1);
@@ -284,6 +292,7 @@ template <int MODEL> void Core<MODEL>::busError(uint32_t addr, bool write, int f
 // ---------------------------------------------------------------- execution
 
 template <int MODEL> void Core<MODEL>::reset() {
+    vbr_ = 0; // 68010: the vectors are read from address 0 (SFC and DFC: the manuals say nothing, they keep their values)
     halted_ = stopped_ = false;
     inGroup0_ = false;
     faultPcSet_ = false;

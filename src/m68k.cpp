@@ -17,35 +17,78 @@ static_assert(sizeof(Core<0>) == sizeof(detail::CpuCore) && alignof(Core<0>) == 
 // Other builds instantiate what is used: an explicit instantiation makes every member an exported weak symbol, which
 // costs a call through a stub per instruction on some platforms
 template class detail::Core<0>;
+#ifdef YAC68K_WITH_68010
+template class detail::Core<1>;
+#endif
 #endif
 
 namespace {
-// The core that the constructor made in storage_ (YAC68K_LAUNDER: include/yac68k/m68k.h)
-Core<0>* core68000(unsigned char* storage) { return YAC68K_LAUNDER(reinterpret_cast<Core<0>*>(storage)); }
+
+// The core that the constructor or the last change of model made in storage_ (YAC68K_LAUNDER: include/yac68k/m68k.h)
+template <int MODEL> Core<MODEL>* coreAs(unsigned char* storage) {
+    return YAC68K_LAUNDER(reinterpret_cast<Core<MODEL>*>(storage));
+}
+
+// The opcode table of a model is built once, before its first core. C++11 initializes a function-local static once,
+// also when several threads get here at the same time (the compiler guards it, with __cxa_guard_acquire and
+// __cxa_guard_release on GCC and Clang: docs/platforms.md).
+template <int MODEL> void buildTableOnce() {
+    static const bool tableBuilt = (Core<MODEL>::buildTable(), true);
+    (void)tableBuilt;
+}
+
+// Replace the core in storage by one of MODEL with the same state. The state is copied out first: constructing the new
+// core ends the old one, and its values cannot be read after that.
+template <int MODEL> void switchCore(unsigned char* storage, Model model) {
+    buildTableOnce<MODEL>();
+    detail::CpuCore saved(*YAC68K_LAUNDER(reinterpret_cast<detail::CpuCore*>(storage)));
+    saved.model_ = model;
+    new (storage) Core<MODEL>(saved);
+}
+
+void switchTo(unsigned char* storage, Model model) {
+#ifdef YAC68K_WITH_68010
+    if (model == Model::M68010) return switchCore<1>(storage, model);
+#endif
+    switchCore<0>(storage, model);
+}
+
 } // namespace
 
+#ifdef YAC68K_WITH_68010
+static_assert(sizeof(Core<1>) == sizeof(detail::CpuCore) && alignof(Core<1>) == alignof(detail::CpuCore),
+              "Core<MODEL> must not add data members");
+// Calls f on the core of the current model
+#define YAC68K_DISPATCH(f) (core()->model_ == Model::M68000 ? coreAs<0>(storage_)->f : coreAs<1>(storage_)->f)
+#else
+#define YAC68K_DISPATCH(f) (coreAs<0>(storage_)->f)
+#endif
+
 Cpu::Cpu(Bus* bus) {
-    // The opcode table is built once, by the first constructor. C++11 initializes a function-local static once, also
-    // when several threads construct the first Cpu at the same time (the compiler guards it, with __cxa_guard_acquire
-    // and __cxa_guard_release on GCC and Clang: docs/platforms.md).
-    static const bool tableBuilt = (Core<0>::buildTable(), true);
-    (void)tableBuilt;
+    buildTableOnce<0>();
     new (storage_) Core<0>(bus);
 }
 
-bool Cpu::modelAvailable(Model model) { return model == Model::M68000; }
+bool Cpu::modelAvailable(Model model) {
+#ifdef YAC68K_WITH_68010
+    if (model == Model::M68010) return true;
+#endif
+    return model == Model::M68000;
+}
 
 bool Cpu::setModel(Model model) {
     if (!modelAvailable(model)) return false;
-    core68000(storage_)->model_ = model;
+    if (model != core()->model_) switchTo(storage_, model);
     return true;
 }
 
 bool Cpu::loadState(const CpuState& s) {
-    // The model is checked here, where setModel() checks it (after the version: another version may not have it);
-    // the core checks the rest and changes the model with it
-    if (s.version != CpuState::VERSION || !modelAvailable(s.model)) return false;
-    return core68000(storage_)->loadState(s);
+    // Everything is checked before anything changes; the model is checked here, where setModel() checks it (after the
+    // version: another version may not have it)
+    if (s.version != CpuState::VERSION || !modelAvailable(s.model) || !detail::CpuCore::validState(s)) return false;
+    if (s.model != core()->model_) switchTo(storage_, s.model);
+    core()->assignState(s);
+    return true;
 }
 
 bool Cpu::setControlRegisters(const ControlRegisters& r) {
@@ -57,10 +100,27 @@ bool Cpu::setControlRegisters(const ControlRegisters& r) {
     return true;
 }
 
-void Cpu::reset() { core68000(storage_)->reset(); }
+void Cpu::reset() { YAC68K_DISPATCH(reset()); }
+
+namespace {
+// step() of the other models (not inlined: it calls setjmp)
+template <int MODEL> int stepCore(Core<MODEL>* c) {
+    uint64_t start = c->cycles_;
+    if (YAC68K_SETJMP(c->abort_)) {
+        c->inGroup0_ = false;
+        return (int)(c->cycles_ - start);
+    }
+    c->execOne();
+    return (int)(c->cycles_ - start);
+}
+} // namespace
 
 int Cpu::step() {
-    Core<0>* c = core68000(storage_);
+#ifdef YAC68K_WITH_68010
+    if (core()->model_ != Model::M68000) return stepCore(coreAs<1>(storage_));
+#endif
+    // The 68000 here, not through stepCore(): compilers do not inline a function that calls setjmp
+    Core<0>* c = coreAs<0>(storage_);
     uint64_t start = c->cycles_;
     if (YAC68K_SETJMP(c->abort_)) {
         c->inGroup0_ = false;
@@ -70,9 +130,14 @@ int Cpu::step() {
     return (int)(c->cycles_ - start);
 }
 
-int64_t Cpu::run(int64_t cycles) { return core68000(storage_)->run(cycles); }
+int64_t Cpu::run(int64_t cycles) { return YAC68K_DISPATCH(run(cycles)); }
 
-void Cpu::busError(uint32_t addr, bool write, int fc) { core68000(storage_)->busError(addr, write, fc); }
+void Cpu::busError(uint32_t addr, bool write, int fc) {
+#ifdef YAC68K_WITH_68010
+    if (core()->model_ != Model::M68000) coreAs<1>(storage_)->busError(addr, write, fc);
+#endif
+    coreAs<0>(storage_)->busError(addr, write, fc);
+}
 
 namespace detail {
 uint16_t* Table68000::index() { return Core<0>::index_; }

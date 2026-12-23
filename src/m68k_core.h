@@ -26,6 +26,13 @@ namespace detail {
 template <int MODEL> class Core : public CpuCore {
 public:
     explicit Core(Bus* bus) : CpuCore(bus) {}
+    explicit Core(const CpuCore& state) : CpuCore(state) {} // another model's state (Cpu::setModel())
+
+    // Address of exception vector v: from address 0 on the 68000, from VBR on the 68010 and later
+    uint32_t vectorAddress(int v) const { return (MODEL >= 1 ? vbr_ : 0) + (uint32_t)v * 4; }
+    // 68010 and later: the format / vector offset word of an exception stack frame (format in bits 15-12, then the
+    // vector offset, 4 * vector)
+    static uint16_t formatWord(int format, int v) { return (uint16_t)((format << 12) | (((uint32_t)v * 4) & 0x0fff)); }
 
     // Instruction handler. Cheaper to call than a pointer to member function, and the table is half the size
     using Handler = void (*)(Core*, uint16_t);

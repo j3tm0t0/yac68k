@@ -685,9 +685,21 @@ template <int MODEL> void Core<MODEL>::opRte(uint16_t) {
         return;
     }
     uint32_t sp = a_[7];
+    if (MODEL >= 1) {
+        // 68010: the format word decides the frame. Only format $0 so far; any other format takes the format error
+        // exception (vector 14) with SP unchanged. The manuals do not give the order of the reads, nor the stacked PC
+        // of the format error: the format word is read first, and the format error stacks the address of the RTE
+        // (as the other exceptions of an instruction that is not executed)
+        uint16_t format = (uint16_t)read<2>(sp + 6);
+        if ((format >> 12) != 0) {
+            noTrace_ = true;
+            exception(14, pc_, 4);
+            return;
+        }
+    }
     uint16_t sr = (uint16_t)read<2>(sp);
     uint32_t pc = read<4>(sp + 2);
-    a_[7] = sp + 6;
+    a_[7] = sp + (MODEL >= 1 ? 8 : 6);
     setSR(sr);
     jump(pc);
 }
