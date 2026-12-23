@@ -57,6 +57,7 @@ public:
     // - packed decimal: 55
     // - kOperandOut: 55 for a denormalized or unnormalized number, and the arithmetic exceptions
     // For other exceptions with a result in an FP register it returns 0, and the exception is pending.
+    // If nothing is pending, kIllegal returns 11, and kRegistersIn and kRegistersOut return 0; all three change nothing.
     int execute(const Command& c, uint32_t address, uint32_t data[3]);
     // The stack frame, 2 or 3, for the vector that execute() or unimplementedCondition() has just returned. Not for a
     // vector that was pending before, and not for kIllegal: these have frame 0
