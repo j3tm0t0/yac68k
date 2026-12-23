@@ -31,3 +31,40 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## M68060 Software Package (itest)
+
+`tests/itest/fetch.sh` downloads `itest.sa`, the integer test of Motorola's M68060 Software Package, from NetBSD's source
+tree (`sys/arch/m68k/060sp/dist/itest.sa`, commit ec66300d5cdda1bd868c6964ade3fc0c5f3d567f, SHA-256
+c9619f5aa938d2406695fef8617a3ab45f9eeb693416b3175a50b2f28c268395), and `tests/itest/itest_runner.cpp` runs it on the
+68020. The file is not in this repository and is not changed; the runner holds only the lines that the test prints when
+every group passes. Its notice allows this:
+
+```
+M68060 Software Package Copyright (C) 1993, 1994, 1995, 1996 Motorola Inc.
+All rights reserved.
+
+THE SOFTWARE is provided on an "AS IS" basis and without warranty.
+To the maximum extent permitted by applicable law,
+MOTOROLA DISCLAIMS ALL WARRANTIES WHETHER EXPRESS OR IMPLIED,
+INCLUDING IMPLIED WARRANTIES OF MERCHANTABILITY OR FITNESS
+FOR A PARTICULAR PURPOSE and any warranty against infringement with
+regard to the SOFTWARE (INCLUDING ANY MODIFIED VERSIONS THEREOF)
+and any accompanying written materials.
+
+To the maximum extent permitted by applicable law,
+IN NO EVENT SHALL MOTOROLA BE LIABLE FOR ANY DAMAGES WHATSOEVER
+(INCLUDING WITHOUT LIMITATION, DAMAGES FOR LOSS OF BUSINESS PROFITS,
+BUSINESS INTERRUPTION, LOSS OF BUSINESS INFORMATION, OR OTHER PECUNIARY LOSS)
+ARISING OF THE USE OR INABILITY TO USE THE SOFTWARE.
+
+Motorola assumes no responsibility for the maintenance and support
+of the SOFTWARE.
+
+You are hereby granted a copyright license to use, modify, and distribute the
+SOFTWARE so long as this entire notice is retained without alteration
+in any modified and/or redistributed versions, and that such modified
+versions are clearly identified as such.
+No licenses are granted by implication, estoppel or otherwise under any
+patents or trademarks of Motorola, Inc.
+```

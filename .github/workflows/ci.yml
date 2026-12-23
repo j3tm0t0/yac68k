@@ -43,12 +43,14 @@ jobs:
           cd build-010
           ctest --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
-      - name: With the 68020 (YAC68K_WITH_68020, off by default), alone and with the 68010
+      - name: Fetch itest of the M68060 Software Package
+        run: tests/itest/fetch.sh
+      - name: With the 68020 (YAC68K_WITH_68020, off by default), alone and with the 68010, and itest
         run: |
           set -o pipefail
           for with010 in OFF ON; do
             cmake -S . -B build-020-$with010 -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68020=ON \
-              -DYAC68K_WITH_68010=$with010
+              -DYAC68K_WITH_68010=$with010 -DYAC68K_ITEST_SA="$PWD/build-itest/itest.sa"
             cmake --build build-020-$with010 --parallel
             (cd build-020-$with010 && ctest --no-tests=error --output-on-failure | tee ctest.log)
             if grep -q 'Skipped' build-020-$with010/ctest.log; then echo "a test was skipped"; exit 1; fi

@@ -105,6 +105,11 @@ cd build && ctest
   machine disturbs less than the time.
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
   the test data is given with `YAC68K_SST_DIR`.
+- `itest`: `itest` of Motorola's M68060 Software Package on the 68020 (64-bit multiply and divide, CMP2 / CHK2,
+  MOVEP, addressing modes, CAS, CAS2; [THIRD_PARTY.md](../THIRD_PARTY.md)). `tests/itest/fetch.sh` downloads the image
+  at a pinned commit and checksum; the test is added only when it is given with `-DYAC68K_ITEST_SA=FILE` (with
+  `YAC68K_WITH_68020`). It was written for the 68060's emulation package, so it is a cross-check of the 68020, not a
+  reference: the main tests of each 68020 instruction are the models written from the manuals.
 
 What the expected values rest on, where SingleStepTests/m68000 has no data:
 

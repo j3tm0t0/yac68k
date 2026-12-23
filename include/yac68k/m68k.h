@@ -113,6 +113,10 @@ public:
         (void)fc;
         return 32;
     }
+    // The RMC signal (bus lock) of CAS and CAS2: busLock(true) before their first read, busLock(false) after their
+    // last access, also when a bus error ends the instruction. The reads and writes in between are ordinary calls.
+    // TAS keeps tasRead / tasWrite. By default nothing.
+    virtual void busLock(bool locked) { (void)locked; }
 
 protected:
     // The defaults of read32 / write32: two 16-bit calls, high word first. In the library, so that the compiler does not
@@ -305,6 +309,7 @@ public:
     }
     void updateAttention() { attention_ = computeAttention(); }
     bool inGroup0_ = false;
+    bool busLocked_ = false; // between Bus::busLock(true) and busLock(false) (CAS, CAS2)
     static constexpr uint32_t NO_FAULT_PC = 0xffffffff;
     uint32_t faultPc_ = 0;     // PC pushed by a group 0 exception if faultPcSet_ (else pc_ + 2)
     bool faultPcSet_ = false;  // reset per instruction
