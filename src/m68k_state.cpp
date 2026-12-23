@@ -217,6 +217,8 @@ bool CpuCore::setFastPage32(bool supervisor, uint32_t page, const uint8_t* read,
         return true;
     }
     if (page > 0xffff || !ext_) return false;
+    // Unmapping a page of an area without a detail block changes nothing: no block is taken for it
+    if (!read && !write && !(ext_->area[page >> 8] & ExtHeader::AREA_DETAIL)) return true;
     ExtDetail* d = takeDetail((int)(page >> 8));
     if (!d) return false;
     d->fastRead[supervisor ? 1 : 0][page & 255] = read;

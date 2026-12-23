@@ -522,8 +522,10 @@ public:
     // an extension block, for a bad range or n, or if a 16 MB area above the first needs a detail block and none is left
     bool setPageClass(uint32_t firstPage, uint32_t count, int n) { return core()->setPageClass(firstPage, count, n); }
     // A fast page, page 0 to 65535: below 256 as setFastPage() (true, also without an extension block); above, it takes
-    // the detail block of its 16 MB area. False for page 65536 and above, or above 255 without an extension block or
-    // with no detail block left. Fast pages above 16 MB are used by the 68020 only.
+    // the detail block of its 16 MB area. Unmapping (read and write nullptr) in an area without a detail block takes no
+    // block. False for page 65536 and above, or above 255 without an extension block or with no detail block left.
+    // Fast pages above 16 MB are used by the 68020 only. (A Cpu is not copied; saveState() / loadState() do not
+    // carry the block, which belongs to the Cpu it was given to.)
     bool setFastPage32(bool supervisor, uint32_t page, const uint8_t* read, uint8_t* write) {
         return core()->setFastPage32(supervisor, page, read, write);
     }
