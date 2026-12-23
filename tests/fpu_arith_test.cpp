@@ -1024,7 +1024,9 @@ void testChoices() {
     // FATANH of 1 and -1
     CHECK_X(m68k::fpu::atanh(c, fromInteger(1)), 0xffff, 0);
     CHECK_EQ(c.exc, kDz);
+    c.exc = 0;
     CHECK_X(m68k::fpu::atanh(c, fromInteger(-1)), 0x7fff, 0);
+    CHECK_EQ(c.exc, kDz);
 
     // FLOGNP1 of -1
     c = ctx();
