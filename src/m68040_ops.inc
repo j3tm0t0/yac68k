@@ -50,11 +50,13 @@ template <int MODEL> void Core<MODEL>::movec040(uint16_t op) {
 template <int MODEL> void Core<MODEL>::bkpt040(uint16_t op) {
     cycles_ += 4;
     uint32_t value = 0;
-    if (!YAC68K_SETJMP(iackAbort_)) {
+    if (YAC68K_SETJMP(iackAbort_)) {
+        inIack_ = false; // Cpu::busError() in the cycle: no difference
+    } else {
         inIack_ = true;
         bus_->cpuSpaceRead(0, 1, value);
+        inIack_ = false;
     }
-    inIack_ = false; // also after Cpu::busError() in the cycle
     opIllegal(op);
 }
 

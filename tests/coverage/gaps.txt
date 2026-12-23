@@ -27,3 +27,8 @@ all include/yac68k/m68k.h line 1-2,4 static void operator delete(void*, void*) n
 all src/m68k_decode.inc never-true@017 1 if (handlerCount_ == MAX_HANDLERS) {
 all src/m68k_decode.inc line 1 index_[op] = 0;
 all src/m68k_decode.inc line 1 continue;
+
+# The privileged line F instructions of the 68040 do nothing yet in supervisor mode but take the line F exception. A test
+# of that would only hold until they exist (#164, #167).
+all src/m68040_ops.inc never-false@009 1 if (!sflag_) return privilegeViolation();
+all src/m68040_ops.inc line 1 opLineF(op);
