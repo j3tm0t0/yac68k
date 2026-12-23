@@ -1,0 +1,16 @@
+# Builds the example with yac68k fetched by FetchContent. Used by CI with the repository being tested:
+#   cmake -S tests/consumer/fetchcontent -B build-fc -DYAC68K_GIT_REPOSITORY=$PWD -DYAC68K_GIT_TAG=$(git rev-parse HEAD)
+# A project would give the URL of the repository and a tag or commit instead.
+cmake_minimum_required(VERSION 3.14...3.31)
+project(yac68k_consumer_fetchcontent CXX)
+set(YAC68K_GIT_REPOSITORY "https://github.com/j3tm0t0/yac68k.git" CACHE STRING "yac68k repository")
+set(YAC68K_GIT_TAG "main" CACHE STRING "yac68k tag or commit")
+enable_testing()
+include(FetchContent)
+FetchContent_Declare(yac68k GIT_REPOSITORY "${YAC68K_GIT_REPOSITORY}" GIT_TAG "${YAC68K_GIT_TAG}")
+FetchContent_MakeAvailable(yac68k)
+add_executable(consumer ../../../examples/hello.cpp)
+target_link_libraries(consumer PRIVATE yac68k::yac68k)
+if(TARGET yac68k_cpu_test OR TARGET yac68k_hello)
+  message(FATAL_ERROR "tests or examples were built for a FetchContent build")
+endif()

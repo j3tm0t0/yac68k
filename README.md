@@ -26,6 +26,8 @@ Requires GCC or Clang (C++11 or later; the core uses `__attribute__((always_inli
 
 ## Adding it to a project
 
+Each way below is built and run in CI ([tests/consumer/run.sh](tests/consumer/run.sh)).
+
 As a git submodule with CMake:
 
 ```sh
@@ -37,12 +39,46 @@ add_subdirectory(external/yac68k)
 target_link_libraries(your_emulator PRIVATE yac68k::yac68k)
 ```
 
-Tests and examples are not built when yac68k is a subdirectory
+With CMake's FetchContent (give a tag or a commit):
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(yac68k GIT_REPOSITORY https://github.com/j3tm0t0/yac68k.git GIT_TAG <tag or commit>)
+FetchContent_MakeAvailable(yac68k)
+target_link_libraries(your_emulator PRIVATE yac68k::yac68k)
+```
+
+Tests and examples are not built when yac68k is a subdirectory or fetched with FetchContent
 (`YAC68K_BUILD_TESTS` / `YAC68K_BUILD_EXAMPLES`, both `ON` only for a top-level build).
 
-Without CMake, compile the sources in `src/*.cpp` with `include/` on the include path.
+Installed with `cmake --install` (static library, headers and a CMake package config), then found with
+`find_package`:
+
+```sh
+cmake -S yac68k -B build-yac68k -DYAC68K_BUILD_TESTS=OFF -DYAC68K_BUILD_EXAMPLES=OFF
+cmake --build build-yac68k
+cmake --install build-yac68k --prefix /path/to/prefix
+```
+
+```cmake
+find_package(yac68k 0.1 REQUIRED)     # with -DCMAKE_PREFIX_PATH=/path/to/prefix if it is not a default location
+target_link_libraries(your_emulator PRIVATE yac68k::yac68k)
+```
+
+While the version is 0.x, `find_package` accepts only the same minor version (0.1.x for 0.1), because a new minor
+version may change the API. The install rules are added for a top-level build (`YAC68K_INSTALL`, `ON` only for a
+top-level build). A `YAC68K_SETJMP_HEADER` given at build time is part of the installed target, so the header must
+also be on the include path of the projects that use it.
+
+Without CMake, compile the sources in `src/*.cpp` with `include/` on the include path, with your own flags.
 `yac68k.cmake` (CMake variables `YAC68K_SOURCES`, `YAC68K_INCLUDE_DIRS`) and `yac68k.mk`
 (Make variables `YAC68K_SRCS`, `YAC68K_INCLUDES`, `YAC68K_DEPS`) list them:
+
+```cmake
+include(external/yac68k/yac68k.cmake)
+target_sources(your_emulator PRIVATE ${YAC68K_SOURCES})
+target_include_directories(your_emulator PRIVATE ${YAC68K_INCLUDE_DIRS})
+```
 
 ```make
 YAC68K_DIR := external/yac68k

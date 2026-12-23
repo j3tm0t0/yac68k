@@ -1,0 +1,8 @@
+# Builds the example against an installed yac68k (cmake --install), found with find_package(). Used by CI:
+#   cmake -S . -B build && cmake --build build && cmake --install build --prefix <prefix>
+#   cmake -S tests/consumer/find_package -B build-fp -DCMAKE_PREFIX_PATH=<prefix>
+cmake_minimum_required(VERSION 3.14...3.31)
+project(yac68k_consumer_find_package CXX)
+find_package(yac68k 0.1 REQUIRED)
+add_executable(consumer ../../../examples/hello.cpp)
+target_link_libraries(consumer PRIVATE yac68k::yac68k)
