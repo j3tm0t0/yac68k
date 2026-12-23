@@ -852,6 +852,19 @@ void testMc68882() {
     CHECK_EQ(d.read16(kResponse), 0x0802);
     d.write16(kCommand, 0x0000);
     CHECK_EQ(d.read16(kResponse), 0x4900);
+    // That of an illegal command does not. The pending exception is reported first, unless it is not enabled just then
+    CHECK_EQ(restoreFrame(d, f), true);
+    d.write16(kCommand, 0x8800); // FPSR: OPERR again, which the last instruction has cleared
+    d.read16(kResponse);
+    writeLong(d, kOperand, 0x2000);
+    writeFpcr(d, 0);
+    d.write16(kCommand, 0x2000);
+    CHECK_EQ(d.read16(kResponse), 0x5c0b);
+    d.write16(kControl, 2);
+    writeFpcr(d, 0x2000);
+    d.write16(kCommand, 0x2000);
+    CHECK_EQ(d.read16(kResponse), 0x1c34);
+    CHECK_EQ(saveFrame(d, f), 14);
     writeFpcr(d, 0x8000);
     // BSUN
     d.write16(kCommand, 0x8800); // FPSR: NAN

@@ -90,7 +90,9 @@ void Mc68881::write16(uint32_t address, uint16_t value) {
     case 0x02: // control: any value aborts and acknowledges (UM 7-4)
         if (keepsException()) break;
         // The MC68882 clears a pending exception only with that of a protocol violation (UM 6-20, 7-4)
-        if (model_ == FpuModel::MC68881 || phase_ == kException) fpu_.acknowledgeException();
+        if (model_ == FpuModel::MC68881 || (phase_ == kException && primitive_ == kProtocolViolation)) {
+            fpu_.acknowledgeException();
+        }
         stop();
         break;
     case 0x06: restore(value); break;
