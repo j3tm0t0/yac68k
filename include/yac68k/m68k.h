@@ -538,6 +538,8 @@ public:
     }
     // Sets the block: every class to the default (BusClass{}), every page to class 0, no fast pages above 16 MB.
     // False if memory is not aligned for a pointer or size is below extensionSize(0). setExtension(nullptr, 0) removes it.
+    // memory: an array of unsigned char (as in the example above) that is not used otherwise while it is set; the Cpu
+    // creates its objects in it.
     bool setExtension(void* memory, size_t size) { return core()->setExtension(memory, size); }
     // Class n (0 to 15). False without an extension block, for another n, or a port width other than 0, 8, 16, 32
     bool setBusClass(int n, const BusClass& c) { return core()->setBusClass(n, c); }
