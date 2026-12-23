@@ -433,9 +433,11 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     under 01 is traced like every SR write, so it does not stop (UM 6-10 says this for 10 only). A trap's frame is
     stacked before the trace frame, so the trace handler runs first and returns to the trap handler (UM 6-20; UM 6-6
     says instead that the trace comes after the RTE of the trap handler).
-- Not yet: CALLM and RTM, the coprocessor interface, the bus and address error frames $A and $B (bus and address errors
-  still stack the 68000's frame), and the 68020 timing (the new instructions and the exceptions take only their bus
-  cycles and the internal cycles of the 68010, and a cache hit takes none).
+- Not yet: CALLM and RTM, the coprocessor interface, the bus and address error frames $A and $B (bus and address
+  errors still stack the 68000's frame), and the 68020 timing (the new instructions and the exceptions take only their
+  bus cycles and the internal cycles of the 68010, and a cache hit takes none; until then every 68020 instruction takes
+  at least 2 clocks, the shortest cache-case time in UM section 8, so that a loop served by the cache still advances
+  `run()`).
 
 ### Running: reset(), step() and run()
 

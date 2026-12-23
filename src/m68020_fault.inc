@@ -244,7 +244,7 @@ template <int MODEL> template <int S> void Core<MODEL>::lockedWrite020(uint32_t 
 template <int MODEL> void Core<MODEL>::oddTarget020(uint32_t addr) {
     pc_ = addr;
     ird_ = irc_ = 0;
-    flow_ = true;
+    flowChanged();
     noTrace_ = true; // the address error comes first (UM 6.1.3: exception processing begins immediately)
     pipeOdd_ = true;
     pipeFault_ = true;
@@ -267,9 +267,34 @@ template <int MODEL> void Core<MODEL>::useWord020(uint32_t addr) {
     group0(2, addr, false, fcProg());
 }
 
-// At an instruction boundary with marks: the opcode is a marked word, the $A frame; no marked word left in the pipe
-// (the opcode and the word after it), the marks go, and the next fetch of those words makes a bus cycle again
+// The fetch of the long word at addr when fetchHook_ is set: a marked one gives 0 without a bus cycle; one with
+// images from a $B frame takes them in place of its words (a word without an image is read from the Bus: the whole
+// long word, which can fault again). Neither goes into the cache
+template <int MODEL> bool Core<MODEL>::fetchSpecial020(uint32_t addr, int fc, uint32_t& v) {
+    if (pfMark_[0] && pfMarked020(addr, fc)) {
+        v = 0;
+        return true;
+    }
+    int hi = -1, lo = -1;
+    for (int i = 0; i < 2; i++) {
+        if (imgKey_[i] == ((addr & busMask()) | 1)) hi = i;
+        if (imgKey_[i] == (((addr + 2) & busMask()) | 1)) lo = i;
+    }
+    if (hi < 0 && lo < 0) return false;
+    v = hi >= 0 && lo >= 0 ? 0 : readCycles<4>(addr, fc);
+    if (hi >= 0) v = (v & 0xffff) | (uint32_t)imgVal_[hi] << 16;
+    if (lo >= 0) v = (v & 0xffff0000u) | imgVal_[lo];
+    return true;
+}
+
+// At an instruction boundary with marks: an odd PC (vector 3) or a marked opcode (vector 2), the $A frame. No marked
+// word left in the pipe (the opcode and the word after it): the marks go, and the next fetch of those words makes a
+// bus cycle again
 template <int MODEL> bool Core<MODEL>::pipeBoundary020() {
+    if (pipeOdd_) {
+        frameA020(3, 0x3000); // an odd PC: RC, RB
+        return true;
+    }
     const int fc = fcProg();
     if (pfMarked020(pc_, fc)) {
         frameA020(2, 0xb000); // FC, RC, RB: the opcode is not in the frame (no stage D); RTE fetches it again
@@ -277,8 +302,9 @@ template <int MODEL> bool Core<MODEL>::pipeBoundary020() {
     }
     if (!pfMarked020(pc_ + 2, fc)) {
         pfMark_[0] = pfMark_[1] = 0;
+        fetchHook_ = imgKey_[0] || imgKey_[1];
         holdKey_ = 0;
-        pipeFault_ = pipeOdd_;
+        pipeFault_ = false;
         updateAttention();
     }
     return false;
@@ -330,6 +356,7 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
         ird_ = irc_ = 0; // pc_ is the handler's address (jump())
     }
     pfMark_[slot] = key;
+    fetchHook_ = true;
     holdKey_ = 0;
     opLock_ = 0xffff;
     istate_ = 0;
@@ -353,13 +380,15 @@ template <int MODEL> void Core<MODEL>::rerunFetch020() {
     faultMode_ = FAULT_NONE;
     movemResume_ = false;
     if (trace && !noTrace_) exception(9, pc_, 4);
+    imgKey_[0] = imgKey_[1] = 0; // the images of a $B frame were for this run only
+    fetchHook_ = pfMark_[0] != 0;
+    if (pipeFault_) pipeBoundary020();
 }
 
 // The $A frame at the instruction boundary (vector 2 or 3), stacked PC the next instruction. An odd PC: RC and RB set
 // (UM 6-22: "either RB and RC are set, or only RC"), FC and FB clear (address errors set no fault bit)
 template <int MODEL> void Core<MODEL>::frameA020(int vector, uint16_t ssw) {
-    pipeOdd_ = pipeFault_ = false;
-    pfMark_[0] = pfMark_[1] = 0;
+    clearFaults020();
     updateAttention();
     istate_ = 0;
     snapSys_ = getSR();
@@ -395,12 +424,9 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     const bool data = opActive_, used = pfUsed_;
     opActive_ = pfUsed_ = false;
     if (!data && !used) deferFetch020(addr, fc); // returns if the fault is taken now
-    pfMark_[0] = pfMark_[1] = 0;
-    pipeOdd_ = false;
     const bool locked = data && opLock_ != 0xffff;
     const uint16_t lock = opLock_;
-    opLock_ = 0xffff;
-    pipeFault_ = false;
+    clearFaults020();
     updateAttention();
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;
@@ -471,7 +497,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     // Bit 9: kind 1, the trace exception, taken again by RTE (+$30: the address of the traced instruction)
     w[0x08 / 2] = (uint16_t)(kind | (data ? 8 : 0) | (kind == 4 ? movemDone_ << 4 : 0) | (inTrace ? 0x200 : 0));
     w[0x0a / 2] = ssw;
-    w[0x0c / 2] = snapIrc_; // stage C: the word after the first, as at the start of the instruction
+    w[0x0c / 2] = used ? 0 : snapIrc_; // stage C: the word after the first, as at the start; a failed word: 0
     w[0x10 / 2] = (uint16_t)(faultAddr >> 16);
     w[0x12 / 2] = (uint16_t)faultAddr;
     w[0x14 / 2] = (uint16_t)(instr >> 16);
@@ -609,10 +635,23 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         }
         return;
     }
+    // The pipe: stage C and B from their images where RC / RB are clear (the handler may have filled them), else
+    // fetched again. The rerun reads its extension words from there
+    const uint32_t stageB = ((uint32_t)w[0x24 / 2] << 16 | w[0x26 / 2]) & busMask();
+    imgKey_[0] = (ssw & 0x2000) ? 0 : ((stageB - 2) & busMask()) | 1;
+    imgKey_[1] = (ssw & 0x1000) ? 0 : stageB | 1;
+    imgVal_[0] = w[0x0c / 2];
+    imgVal_[1] = w[0x0e / 2];
+    fetchHook_ = pfMark_[0] || imgKey_[0] || imgKey_[1];
+    holdKey_ = 0;
     pc_ = instr;
     ird_ = w[0x1e / 2];
-    irc_ = w[0x0c / 2];
-    if (kind == 3) return; // nothing had changed: the next step runs it
+    irc_ = imgKey_[0] == (((instr + 2) & busMask()) | 1) ? imgVal_[0] : fetch(instr + 2);
+    if (kind == 3) { // nothing had changed: the next step runs it
+        imgKey_[0] = imgKey_[1] = 0;
+        fetchHook_ = pfMark_[0] != 0;
+        return;
+    }
     replayLeft_ = (uint8_t)n;
     replayN_ = (uint8_t)logN;
     replayPos_ = 0;
@@ -637,8 +676,11 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;
     movemResume_ = false;
+    imgKey_[0] = imgKey_[1] = 0;
+    fetchHook_ = pfMark_[0] != 0;
     if ((startSr & 0xc000) && !noTrace_) exception(9, pc_, 4); // traced as it was at its start
     noTrace_ = true;
+    if (pipeFault_) pipeBoundary020();
 }
 
 } // namespace detail

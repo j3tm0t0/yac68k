@@ -25,11 +25,14 @@ template <int MODEL> uint16_t Core<MODEL>::fetch020(uint32_t addr) {
 
 // The long word at addr (a multiple of 4): from the cache, or from the Bus. A bus error leaves the entry as it was
 template <int MODEL> uint32_t Core<MODEL>::fetchLong020(uint32_t addr, int fc) {
+    if (fetchHook_) { // a long word whose fetch failed, or images from a $B frame (src/m68020_fault.inc)
+        uint32_t v;
+        if (fetchSpecial020(addr, fc, v)) return v;
+    }
     DirectCache<64, 1>& c = cache_.inst020;
     const uint32_t tag = (addr & ~0xffu) | (uint32_t)(fc >> 2);
     const bool on = (cacr_ & 1) && !cacheDisabled_;
     if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
-    if (pfMark_[0] && pfMarked020(addr, fc)) return 0; // its fetch failed: no bus cycle (src/m68020_fault.inc)
     const uint32_t v = readCycles<4>(addr, fc);
     if (on && !(cacr_ & 2)) c.store(addr, tag, v);
     return v;

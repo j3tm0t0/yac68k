@@ -195,12 +195,11 @@ template <int MODEL> void Core<MODEL>::jump(uint32_t addr, int gap) {
     if (MODEL >= 2 && (addr & 1)) return oddTarget020(addr); // src/m68020_fault.inc
     noteCycle(0); // an instruction fetch
     if (addr & 1) addressError(addr, false, true);
-    if (MODEL >= 2) holdKey_ = 0; // a change of flow empties the 68020's holding register (README: our choice)
+    flowChanged(); // 68020: empties the holding register (README: our choice), T0 traces
     pc_ = addr;
     ird_ = fetch(addr);
     idle(gap);
     irc_ = fetch(addr + 2);
-    if (MODEL >= 2) flow_ = true; // a change of flow, for the 68020's trace (src/m68020_exc.inc)
 }
 
 // Branch to a vector's address in exception processing. An odd address causes an address error that stacks the
@@ -685,8 +684,7 @@ template <int MODEL> void Core<MODEL>::reset() {
     inGroup0_ = false;
     if (MODEL >= 1) endContinuation();
     if (MODEL >= 2) {
-        pipeFault_ = pipeOdd_ = prefetchRerun_ = false;
-        pfMark_[0] = pfMark_[1] = 0;
+        clearFaults020();
     }
     faultPcSet_ = false;
     faultNotInstr_ = false;
@@ -742,10 +740,6 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
     if (endRequest_) return ATTEND_END_RUN;
     if (halted_) {
         cycles_ += 4;
-        return ATTEND_DONE;
-    }
-    if (MODEL >= 2 && pipeOdd_) { // src/m68020_fault.inc
-        frameA020(3, 0x3000); // an odd PC: RC, RB
         return ATTEND_DONE;
     }
     // Interrupts: level 7 is taken on the edge (NMI)
@@ -804,6 +798,8 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
         }
         exception(9, pc_, 4);               // the trace exception takes 34 cycles
     }
+    // 68020: an odd target, or the next opcode whose fetch failed, takes its exception now (UM 6.1.3)
+    if (MODEL >= 2 && pipeFault_) pipeBoundary020();
     return true;
 }
 

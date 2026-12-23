@@ -15,6 +15,7 @@ CpuCore::CpuCore(Bus* bus) : bus_(bus) {
     sflag_ = true;
     tflag_ = false;
     imask_ = 7;
+    new (&cache_.inst020) DirectCache<64, 1>; // the active member of the union from here on
     cache_.inst020.clear();
     updateAttention();
 }
@@ -58,6 +59,7 @@ void CpuCore::setRegisters(const Registers& r) {
     ird_ = r.prefetch[0];
     irc_ = r.prefetch[1];
     holdKey_ = 0; // the next fetch comes from the new PC
+    clearFaults020(); // no odd target or failed fetch of the old PC is left
     halted_ = stopped_ = false;
     updateAttention();
     inGroup0_ = false;
@@ -285,6 +287,7 @@ bool CpuCore::validState(const CpuState& s) {
 }
 
 void CpuCore::assignState(const CpuState& s) {
+    clearFaults020(); // a pending fault is not part of the state (68020: README)
     for (int i = 0; i < 8; i++) {
         d_[i] = s.d[i];
         a_[i] = s.a[i];

@@ -272,6 +272,9 @@ constexpr int EXT_MAX_BLOCKS = 127;
 template <int LINES, int LONGS> struct DirectCache {
     static constexpr int SLOTS = 64;
     static_assert(LINES > 0 && LONGS > 0 && LONGS < 64 && LINES * LONGS == SLOTS, "64 long words in whole lines");
+    // Placement form only: CpuCore starts the union member's lifetime with it (no <new>, and no memset call)
+    static void* operator new(size_t, void* p) noexcept { return p; }
+    static void operator delete(void*, void*) noexcept {}
     void clear() {
         for (int i = 0; i < LINES; i++) tag[i] = 0;
         for (int i = 0; i < SLOTS; i++) data[i] = 0;
@@ -527,6 +530,17 @@ public:
     // either, for attend(). prefetchRerun_: the instruction is to run again after a fetch fault was deferred
     bool pipeFault_ = false, pipeOdd_ = false, pfUsed_ = false, prefetchRerun_ = false;
     uint32_t pfMark_[2] = {}, pfWord_ = 0;
+    // RTE of a $B frame: the stage C and B images (+$0C, +$0E) that the frame gives in place of a fetch (RC, RB clear):
+    // imgKey_ the word's address | 1, or 0. fetchHook_: a mark or an image is there (the fetch path looks)
+    uint32_t imgKey_[2] = {};
+    uint16_t imgVal_[2] = {};
+    bool fetchHook_ = false;
+    // No bus fault in progress or pending (setRegisters(), loadState(), reset())
+    void clearFaults020() {
+        pipeFault_ = pipeOdd_ = pfUsed_ = prefetchRerun_ = opActive_ = fetchHook_ = false;
+        pfMark_[0] = pfMark_[1] = imgKey_[0] = imgKey_[1] = 0;
+        opLock_ = 0xffff;
+    }
 };
 
 } // namespace detail
