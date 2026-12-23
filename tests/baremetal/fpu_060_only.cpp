@@ -12,6 +12,10 @@ int testMain() {
         vectors += fpu.execute(fpu.decode((uint16_t)word), 0, data);
         vectors += fpu.condition((uint16_t)word, result);
         vectors += fpu.unimplementedCondition(0);
+        uint32_t frame[m68k::fpu::Fpu060::kFrameLength];
+        fpu.saveFrame(frame);
+        fpu.frameSaved();
+        if (m68k::fpu::Fpu060::frameLength(frame[0])) fpu.restoreFrame(frame);
         fpu.undoStore();
     }
     return vectors;

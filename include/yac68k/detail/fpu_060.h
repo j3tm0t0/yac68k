@@ -20,6 +20,9 @@
 // or writeRegister(). FBcc and FNOP: pendingException(), then condition(). FScc, FDBcc and FTRAPcc: pendingException(),
 // then unimplementedCondition(). FSAVE and FRESTORE never ask for the exception.
 //
+// FSAVE: saveFrame(), write the frame, then frameSaved(). FRESTORE: read the first long word; frameLength() 0 is a
+// format error (vector 14); otherwise read the rest of the frame, then restoreFrame().
+//
 // Internal, as everything in yac68k/detail: it may change in any version.
 #pragma once
 #include "fpu.h"
@@ -76,6 +79,20 @@ public:
 
     // The operand that FSAVE stores with a pending exception. Without one it is 0
     Extended exceptionOperand() const { return operand_; }
+
+    static const int kFrameLength = 3; // long words, for all frames
+    // The frame for FSAVE, frame[0] at the lowest address: EXCP with a pending exception, otherwise IDLE or NULL
+    void saveFrame(uint32_t frame[kFrameLength]) const;
+    // FSAVE has written the frame: nothing is pending any more. Not before the last write, which can fail
+    void frameSaved() { clearException(); }
+
+    // kFrameLength, or 0 if the MC68060 does not have the format. first: the whole first long word of the frame. The
+    // format is in bits 15-8, not in the upper half as on the other chips.
+    static int frameLength(uint32_t first);
+    // FRESTORE of a frame for which frameLength() is not 0. NULL: reset(). The others do not change the registers.
+    // EXCP: the exception of the frame is pending, whatever FPSR and FPCR contain, and saveFrame() gives the operand
+    // back.
+    void restoreFrame(const uint32_t frame[kFrameLength]);
 
 private:
     Extended operand_;
