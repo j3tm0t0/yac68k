@@ -9,6 +9,10 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- The first part of the 68010: the vector base register, SFC and DFC, and exception frames with a format word. It is in
+  the library only when that is built with `YAC68K_WITH_68010` (off by default), and is not complete yet
+  ([README](README.md#cpu-model), #81).
+
 ## 1.0.0 (2026-12-24)
 
 The first stable version: the API follows [docs/compatibility.md](docs/compatibility.md) from here on, and

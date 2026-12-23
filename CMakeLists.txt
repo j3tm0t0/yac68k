@@ -27,6 +27,13 @@ set(YAC68K_SETJMP_HEADER "" CACHE STRING "Header for setjmp/longjmp, e.g. <my_se
 if(YAC68K_SETJMP_HEADER)
   target_compile_definitions(yac68k PUBLIC "YAC68K_SETJMP_HEADER=${YAC68K_SETJMP_HEADER}")
 endif()
+# CPU models besides the MC68000 (README, "CPU model"). Off by default: the 68010 is not finished. Each model adds its
+# code and a 128 KB opcode table (.bss). PUBLIC: code that links yac68k sees the same macro. A build from the plain
+# source lists (yac68k.mk, yac68k.cmake) has the 68000 only, unless YAC68K_WITH_68010 is defined.
+option(YAC68K_WITH_68010 "Include the MC68010 (Cpu::setModel(m68k::Model::M68010)); not finished" OFF)
+if(YAC68K_WITH_68010)
+  target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68010)
+endif()
 # The core does not use exceptions or RTTI (it must build for bare-metal targets without them)
 if(MSVC)
   # MSVC and clang-cl. /EHs-c- /GR-: no C++ exceptions or RTTI. C4324: Cpu is padded because jmp_buf is 16-byte
@@ -109,6 +116,13 @@ if(YAC68K_BUILD_TESTS)
   add_executable(yac68k_cpu_api_test tests/cpu_api_test.cpp)
   target_link_libraries(yac68k_cpu_api_test PRIVATE yac68k::yac68k)
   add_test(NAME cpu_api_test COMMAND yac68k_cpu_api_test)
+  # Whether the library has the 68010: the test checks that Cpu::modelAvailable() and setModel() agree with the build
+  target_compile_definitions(yac68k_cpu_api_test PRIVATE YAC68K_TEST_HAS_68010=$<BOOL:${YAC68K_WITH_68010}>)
+  if(YAC68K_WITH_68010)
+    add_executable(yac68k_m68010_test tests/m68010_test.cpp)
+    target_link_libraries(yac68k_m68010_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68010_test COMMAND yac68k_m68010_test)
+  endif()
   add_executable(yac68k_run_control_test tests/run_control_test.cpp)
   target_link_libraries(yac68k_run_control_test PRIVATE yac68k::yac68k)
   add_test(NAME run_control_test COMMAND yac68k_run_control_test)
