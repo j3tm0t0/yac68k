@@ -67,6 +67,12 @@ cd build && ctest
   conditional instructions, cpSAVE and cpRESTORE, frames $0, $2 and $9 with RTE, trace, interrupts while the
   coprocessor is busy, bus errors and saving the state in the middle of a dialog. All accesses to the coprocessor are
   compared in their order
+- `m68020_coprocessor_model_change_test` (with `YAC68K_WITH_68020`): a change of model while a coprocessor instruction
+  waits, between every pair of models: the instruction is given up and runs again from its first word; `setModel()` to
+  the same model changes nothing
+- `m68020_bitfield_test` (with `YAC68K_WITH_68020`): the bit field instructions, compared with the same model: every
+  offset and width in a data register and in memory, offsets of all 32 bits, and that only the bytes of the field are
+  read and written (BFINS may leave out the read of a byte that it replaces completely)
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7

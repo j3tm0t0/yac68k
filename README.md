@@ -308,8 +308,10 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   word of `value` is executed in place of BKPT; if it returns false or calls `Cpu::busError()`, BKPT is an illegal
   instruction exception, as on the 68010.
 - The bit field instructions (BFTST, BFEXTU, BFEXTS, BFFFO, BFCHG, BFCLR, BFSET, BFINS) read in memory only the 1 to 5
-  bytes that hold the field, as one operand of that size (5 bytes: split at the long word boundary inside them), and
-  write the same bytes back. On a data register the field wraps from bit 0 to bit 31.
+  bytes that hold the field, as one operand of that size, and write the same bytes back. On a data register the field
+  wraps from bit 0 to bit 31. The manuals do not give the bus cycles; this library's choices, which the tests check:
+  - 5 bytes are split at the long word boundary inside them, so that a 32-bit port sees one bus cycle per long word.
+  - All reads come before the writes. BFINS, BFCHG, BFCLR and BFSET also read bytes that they replace completely.
 - CAS, CAS2 and TAS on memory are locked sequences (read-modify-write cycles with RMC, UM 5-39 and Figure 5-30):
   `Bus::busLock(true)` before the first read, `busLock(false)` after the last access (also when a bus error ends the
   instruction). CAS and CAS2 make ordinary calls in between and never use a fast page; TAS calls `tasRead()` /
@@ -386,8 +388,8 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     FSAVE that reads "not ready" from the save register starts again, so that interrupts in between use frame $0. While
     an instruction waits, `pc()` and `Registers::pc` give its address and `Registers::prefetch` its first two words, and
     `CpuState` holds the dialog (`copState` and the fields after it): a state saved then continues in another `Cpu`
-    with the same coprocessor state. `setRegisters()`, `reset()` and a change to a model without the interface give
-    the waiting instruction up; a change of model runs it again from its start.
+    with the same coprocessor state. `setRegisters()`, `reset()` and any change of model (also between the 68020 and
+    the 68EC020) give the waiting instruction up: it runs again from its start.
   - With T1 set, an instruction is traced when the coprocessor has finished it; a post-instruction exception is
     stacked below the trace frame, as a trap is. With T0 only, cpGEN is never traced (UM20 7.5.2.5: only the transfer
     status register and scanPC primitive, which is not served, would make it a change of flow), and a conditional
