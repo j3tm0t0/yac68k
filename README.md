@@ -416,7 +416,9 @@ third edition, "UM30"):
   $9 or a saved state with a dialog of coprocessor 0 is refused (format error, `loadState()` false). The other IDs
   reach coprocessors as on the 68020.
 - CACR keeps EI (bit 0), FI (1), IBE (4), ED (8), FD (9), DBE (12) and WA (13); the other bits read 0 (UM30 6-20).
-  The caches themselves are not there yet: the bits have no effect.
+  The caches themselves are not there yet: the bits have no effect, and `setCacheDisabled()`, `saveCacheState()` and
+  `loadCacheState()` return false. Instructions are fetched as long words through the holding register, as on the
+  68020, but never from a cache.
 - The MMU registers TC, CRP, SRP, TT0, TT1 and MMUSR, in `m68k::MmuRegisters` with `getMmuRegisters()` and
   `setMmuRegisters()`. The layouts are those of UM30 Figures 9-35 to 9-38; bits that the manual shows as 0 are 0.
   - `setMmuRegisters()` returns false and changes nothing on another model, for such a bit, and for a register it
