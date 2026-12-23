@@ -91,17 +91,25 @@ cd build && ctest
 - `fpu_clocks_test`: the execution times (`src/fpu_clocks.cpp`) against the detailed tables of the manual, for all formats
   and types of operands, and against its table of typical times.
 - `mc68881_test`: the MC68881 as a peripheral (`src/mc68881.cpp`): the first responses to all 65,536 command words
-  against a table written from the manual, 100,000 generated instructions through a driver against the FPU used directly,
-  every access in every phase of the dialogs, exceptions, saved state in the middle of dialogs, the frames of FSAVE and
-  FRESTORE, with another program between any two accesses and with damaged frames, the MC68882, and a
-  checksum.
+  against a table written from the manual, 100,000 generated instructions through a driver against the FPU used
+  directly (every operation with every format and register as the source, and every kind of move, runs to its end at
+  least once), every access in every phase of the dialogs, exceptions, saved state in the middle of dialogs, the
+  frames of FSAVE and FRESTORE, with another program between any two accesses and with damaged frames, the MC68882,
+  and a checksum.
+- `fpu_040_test`: the FPU of the MC68040 without a CPU (`src/fpu_040.cpp`), written from the M68040 User's Manual by an
+  author who did not know the code. `tests/fpu_040_model.h` is a model of the whole unit with an exact arithmetic of its
+  own; where the manual is open, the choice is marked. All 65,536 command words, every operation with every pair of
+  operand types and every FMOVE to memory with exceptions off and on, tables of literal cases with all fields that FSAVE
+  stores (among them bits far below the 67 bits of the intermediate result), pending exceptions, conditions, and
+  1.5 million generated steps on one FPU.
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
   (LGPL), which nothing else uses. Many operands are next to the hard places: table entries and the midpoints between
   them, multiples of pi/4, 1 for the logarithms, the ends of the range, denormalized numbers. Every result must be equal
   to MPFR's. If a transcendental function ever differs because the exact value is too close to a rounding boundary (see
   [fpu.md](fpu.md#transcendental-functions)), that operand is recorded as a known case with its reason; the comparison
-  is not loosened. There is none so far. The x87 part needs a real x86-64 processor: an emulated x87 may round wrongly.
+  is not loosened. There is none so far. The forms of the MC68040 that round to single or double precision
+  whatever FPCR says are compared too. The x87 part needs a real x86-64 processor: an emulated x87 may round wrongly.
 - `fpu_accuracy_test`: measures the error of the transcendental functions before the final rounding, also against MPFR and
   with the same option.
 - `tests/fpu_decimal_proof.py` (not a ctest test; Python 3, runs in CI): proves that the conversions from and to packed
@@ -112,6 +120,8 @@ cd build && ctest
   a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages), to
   compare two builds by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux), which a busy
   machine disturbs less than the time.
+- `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
+  ([Speed](fpu.md#speed)).
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
   the test data is given with `YAC68K_SST_DIR`.
 - `itest`: `itest` of Motorola's M68060 Software Package on the 68020 (64-bit multiply and divide, CMP2 / CHK2,
@@ -156,11 +166,11 @@ With `-DYAC68K_SST_DIR=DIR` for SingleStepTests/m68000.
 ## Coverage
 
 `tests/coverage/run.sh SST_DIR` measures the line and branch coverage of `src/` and `include/` with Clang and llvm-cov,
-and which of the instruction opcodes were executed (of the 68000's table; the 68010's instructions are seen only in
-the line and branch coverage): once for the unit tests alone (without `hello`) and once for the unit tests and
-SingleStepTests/m68000 together. The report goes to `build-coverage/report`: `summary.md`, the
-annotated source as HTML and text, and `gaps-*.txt` with every line, branch outcome (of the lines that were executed)
-and opcode that was not reached.
+and which of the instruction opcodes were executed (of the 68000's table; the 68010's instructions are seen only in the
+line and branch coverage; for the FPU, `mc68881_test` checks itself that every kind of command ran, not every command
+word): once for the unit tests alone (without `hello`) and once for the unit tests and SingleStepTests/m68000 together.
+The report goes to `build-coverage/report`: `summary.md`, the annotated source as HTML and text, and `gaps-*.txt` with
+every line, branch outcome (of the lines that were executed) and opcode that was not reached.
 
 ```sh
 tests/sst/fetch.sh

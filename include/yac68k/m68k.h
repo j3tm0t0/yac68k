@@ -8,6 +8,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "detail/nodiscard.h"
+
 #ifdef YAC68K_SETJMP_HEADER
 // Without a libc: name a header that declares jmp_buf, setjmp and longjmp (e.g. -DYAC68K_SETJMP_HEADER='"my_setjmp.h"')
 #include YAC68K_SETJMP_HEADER

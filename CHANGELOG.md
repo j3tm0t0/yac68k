@@ -72,6 +72,8 @@ the changes listed under "Unreleased".
   coprocessor makes `step()` return between two reads of its response. `CpuState` version 5 adds `copState`,
   `copInterrupts`, `copOp`, `copIrc`, `copInternal`, `copFormat`, `copPc` and `copEa` for that; the 68020 is not complete, so
   these fields may still change. `sizeof(Cpu)` grows by 16 bytes (#44).
+- `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation
+  for the coprocessor instructions of that CPU (#89).
 
 ## 1.0.0 (2026-12-24)
 

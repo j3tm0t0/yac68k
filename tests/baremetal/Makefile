@@ -45,7 +45,8 @@ CXXFLAGS := $(ARCH) $(TARGET_FLAGS) $(CXXSTD) -O2 -Wall -Wextra -Werror -ffreest
 LDFLAGS := $(ARCH) -nostdlib -nostartfiles -T link.ld
 LDLIBS := -lgcc
 
-CORE_SRCS := $(YAC68K_SRCS) $(YAC68K_MC68881_SRCS)
+# sort: without the duplicates
+CORE_SRCS := $(sort $(YAC68K_SRCS) $(YAC68K_MC68881_SRCS) $(YAC68K_FPU_040_SRCS))
 SRCS := $(CORE_SRCS) main.cpp startup.cpp runtime.cpp setjmp.S
 OBJS := $(addprefix $(BUILD)/,$(addsuffix .o,$(notdir $(SRCS))))
 HDRS := baremetal_setjmp.h semihost.h $(YAC68K_DEPS) $(wildcard $(YAC68K_DIR)/tests/*.h)
@@ -88,13 +89,22 @@ $(BUILD)/cpu_only.elf: $(BUILD)/main_cpu_only.o $(TEST_OBJS) $(BUILD)/libyac68k.
 $(BUILD)/with_fpu.elf: $(BUILD)/main.cpp.o $(TEST_OBJS) $(BUILD)/libyac68k.a link.ld
 	$(LD) $(LDFLAGS) -Wl,-Map=$(@:.elf=.map) -o $@ $(filter-out link.ld,$^) $(LDLIBS)
 
+$(BUILD)/fpu_040_only.elf: $(BUILD)/fpu_040_only.cpp.o $(TEST_OBJS) $(BUILD)/libyac68k.a link.ld
+	$(LD) $(LDFLAGS) -Wl,-Map=$(@:.elf=.map) -o $@ $(filter-out link.ld,$^) $(LDLIBS)
+# What the FPU of the MC68040 does not have: transcendental functions, packed decimal, FMOVECR, the MC68881 itself
+NOT_IN_040 := (fpu|fpu_functions|fpu_decimal|fpu_clocks|mc68881)\.cpp\.o
+
 # grep must end with status 1 (nothing found), not with an error
-check-without-fpu: $(BUILD)/cpu_only.elf $(BUILD)/with_fpu.elf
+check-without-fpu: $(BUILD)/cpu_only.elf $(BUILD)/with_fpu.elf $(BUILD)/fpu_040_only.elf
 	$(CROSS)size $^
 	grep -Eqi 'fpu|mc68881' $(BUILD)/with_fpu.map
 	$(CROSS)nm $(BUILD)/cpu_only.elf > $(BUILD)/cpu_only.nm
 	grep -Ei 'fpu|mc68881' $(BUILD)/cpu_only.map $(BUILD)/cpu_only.nm; test $$? -eq 1
 	@echo "no FPU code or data in the program without the FPU"
+	test $$(grep -Eo '$(NOT_IN_040)' $(BUILD)/with_fpu.map | sort -u | wc -l) -eq 5
+	grep -q 'fpu_040\.cpp\.o' $(BUILD)/fpu_040_only.map
+	grep -E '$(NOT_IN_040)' $(BUILD)/fpu_040_only.map; test $$? -eq 1
+	@echo "only the arithmetic and the registers in the program with the FPU of the MC68040"
 
 clean:
 	rm -rf build-*
