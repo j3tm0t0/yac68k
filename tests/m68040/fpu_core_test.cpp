@@ -487,6 +487,9 @@ void testLiteral() {
         // Conditional instructions (UM 9-26): BSUN with frame $0 before the instruction, FPIAR stays
         {"FBOGT.W, NAN, BSUN enabled", 0x2000, 0x8000, 0x01000000, kX0, kX0, {0xf292, 0x0101}, 2, {0, 0, 0}, 48, 0, 0, 0,
          0x01008080, false, 0x3000, 0x300c, kUnimp},
+        // Illegal, as for the integer instructions (choice), and FPSR as before it
+        {"FSOGT, reserved extension word", 0x2000, 0, 0x01000000, kX0, kX0, {0xf270, 0x0012, 0x0108}, 3, {0, 0, 0}, 4, 0,
+         0, 0, 0x01000000, false, 0x3000, 0x300c, 1},
         {"FSOGT (A0)+, NAN, BSUN enabled: A0 stays", 0x2000, 0x8000, 0x01000000, kX0, kX0, {0xf258, 0x0012}, 2,
          {0, 0, 0}, 48, 0, 0, 0, 0x01008080, false, 0x3000, 0x300c, kUnimp},
         // FTRAPcc: vector 7, frame $2 with its own address (UM 8-22), PC after the operand

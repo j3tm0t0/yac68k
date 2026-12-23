@@ -1447,7 +1447,7 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FBcc.L with a word]
-- target += (uint32_t)irc_ << 16 | fetch(pc_ + 4);
+- target += (uint32_t)irc_ << 16 | low;
 + target += sext16(irc_);
 @ m68040/fpu_core_test
 
@@ -1621,4 +1621,18 @@
 + M68040Fpu& f = *fpu040_;
 + const uint32_t addr = fpAddress040(op, 0);
 + const bool prog
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FScc reads the pointer before BSUN]
+- bool result = false;
+- if (!fpCondition040(predicate, result)) return;
+- const uint32_t v = result ? 0xff : 0;
++ bool result = false;
++ if (MODE == 6) fpAddress040(op, 1);
++ if (!fpCondition040(predicate, result)) return;
++ const uint32_t v = result ? 0xff : 0;
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FScc with a reserved extension word changes the FPU]
+- if (MODEL == 4 && fpu040_->undo_) fpUndo040();
 @ m68040/fpu_core_test

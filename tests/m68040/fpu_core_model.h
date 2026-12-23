@@ -307,10 +307,8 @@ struct Machine {
         if (fpu.pending) return exception(fpu.pending, 0, start), false;
         // Choice: the bits above the 32 conditions are ignored
         const uint16_t predicate = type == 1 ? word() : op;
-        // FScc: the pointer of a memory indirect mode is read before BSUN is looked for (choice). UM 9-26 only has the
-        // order of BSUN and "the conditional instruction"; an access error has the higher priority (UM 8-19)
-        Operand o = {Operand::kData, 0, 0, 0};
-        if (type == 1 && !counts && !traps) o = ea(op, 1);
+        // BSUN comes before the conditional instruction (UM 9-26). Choice: with FScc also before the extension words and
+        // the pointer of its addressing mode
         bool result = false;
         const int bsun = model040::conditional(fpu, predicate & 31, result);
         if (bsun) return exception(bsun, 0, start), false;
@@ -337,6 +335,7 @@ struct Machine {
             if (result) exception(7, 2, pc, start);
             return false;
         }
+        const Operand o = ea(op, 1);
         const uint32_t data[3] = {result ? 0xff000000 : 0, 0, 0};
         store(o, 1, data);
         finish(o);
