@@ -58,6 +58,7 @@ public:
     bool timed = false, wrong = false;
     uint64_t start = 0;
     int waits = 0, done = 0; // wait states of one bus cycle, and the cycles before this one
+    bool failed = false;     // one of them failed: whether it has its wait states is left open too
 
     uint32_t failAt = 1;    // a data call at this address ends with a bus error (1: none)
     int answer = -1;        // the word that answers a breakpoint cycle (-1: a bus error)
@@ -97,13 +98,17 @@ public:
         if (now < last) backwards = true;
         last = now;
         const uint64_t before = start + (uint64_t)(waits * done);
-        if (timed && now != before && now != before + (uint64_t)waits) wrong = true;
+        const uint64_t w = (uint64_t)waits;
+        if (timed && now != before && now != before + w && !(failed && now + w == before)) wrong = true;
     }
     uint32_t in(uint32_t a, int size, int fc) {
         clock();
         done++;
         (isData(a, size, fc) ? data : program)++;
-        if (a == failAt && isData(a, size, fc)) cpu->busError(a, false, fc);
+        if (a == failAt && isData(a, size, fc)) {
+            failed = true;
+            cpu->busError(a, false, fc);
+        }
         uint32_t v = 0;
         for (int i = 0; i < size; i++) v = v << 8 | mem[(a + (uint32_t)i) % sizeof mem];
         return v;
@@ -112,7 +117,10 @@ public:
         clock();
         done++;
         data++;
-        if (a == failAt) cpu->busError(a, true, 5);
+        if (a == failAt) {
+            failed = true;
+            cpu->busError(a, true, 5);
+        }
         for (int i = 0; i < size; i++) mem[(a + (uint32_t)i) % sizeof mem] = (uint8_t)(v >> (8 * (size - 1 - i)));
     }
     uint8_t read8(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
@@ -269,6 +277,7 @@ Result measure(const char* name, const Code& code, const State& s, bool cache, i
         bus.start = start;
         bus.waits = waits;
         bus.done = 0;
+        bus.failed = false;
         bus.timed = true;
         const int clocks = cpu.step();
         bus.timed = false;
