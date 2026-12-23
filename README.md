@@ -253,7 +253,8 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   MSP and USP keep their values: the manual does not say, and this is our choice.
 - Not yet: the new instructions and addressing modes, wait states per address range and fast pages above 16 MB, the
   long-word instruction prefetch (instructions are still fetched a word at a time), the 68020's bus cycles for MOVES
-  (it still makes the 68010's word cycles, with an address error at an odd address), the 68020 exception frames and
+  (it still makes the 68010's word cycles, with an address error at an odd address), BKPT as on the 68020 (the
+  breakpoint cycle that can return an instruction; it acts as on the 68010), the 68020 exception frames and
   trace modes, the instruction cache, and the 68020 timing.
 
 ### Running: reset(), step() and run()
@@ -404,8 +405,9 @@ processing of another bus or address error halts the CPU (double fault).
 From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions),
 `endRun()`, `setFastPage()` / `clearFastPages()`, and the functions that only read, such as `halted()` or
 `getRegisters()`. Call `busError()` only from the memory callbacks (`read8`, `read16`, `write8`, `write16`, `tasRead`,
-`tasWrite`, and on the 68010 `cpuSpaceRead`, `cpuSpaceWrite`) and from `interruptAck()`, not from `resetDevices()`. Do
-not call `step()`, `run()`, `reset()`, `saveState()` or `loadState()`.
+`tasWrite`, on the 68010 and 68020 `cpuSpaceRead`, `cpuSpaceWrite`, and on the 68020 `read32`, `write32`) and from
+`interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not call `step()`, `run()`, `reset()`, `saveState()`
+or `loadState()`.
 
 ### Registers and STOP
 
