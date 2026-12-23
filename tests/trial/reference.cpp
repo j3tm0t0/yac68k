@@ -50,7 +50,8 @@ public:
         cpu->busError(addr, false, fc);
     }
     uint16_t read16(uint32_t addr, int fc) override {
-        if (addr < ROM_SIZE || addr - RAM_BASE < RAM_SIZE) return (uint16_t)(read8(addr, fc) << 8 | read8(addr + 1, fc));
+        if (addr < ROM_SIZE || addr - RAM_BASE < RAM_SIZE)
+            return (uint16_t)(read8(addr, fc) << 8 | read8(addr + 1, fc));
         cpu->busError(addr, false, fc);
     }
     void write8(uint32_t addr, uint8_t value, int fc) override {
@@ -179,6 +180,7 @@ int main(int argc, char** argv) {
     }
     Result second = run(saved, cpu2, 0, nullptr, nullptr, nullptr);
     bool ok = first.out.substr(outAt) == second.out.substr(outAt) && first.cycles == second.cycles;
-    printf("%scycles=%llu\n%s\n", first.out.c_str(), (unsigned long long)first.cycles, ok ? "state ok" : "state differs");
+    printf("%scycles=%llu\n%s\n", first.out.c_str(), (unsigned long long)first.cycles,
+           ok ? "state ok" : "state differs");
     return ok ? 0 : 1;
 }

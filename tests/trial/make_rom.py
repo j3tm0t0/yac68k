@@ -105,7 +105,8 @@ def program(a):
     ins("clr.l ticks ; ticks and buserrs", [0x42B9, hi(V_TICKS), lo(V_TICKS)])
     lea_pc("hello", 0)
     bra(0x6100, "bsr", "puts")
-    ins("move.b #%d,$%06X ; timer vector" % (VECTOR, TIMER_VECTOR), [0x13FC, VECTOR, hi(TIMER_VECTOR), lo(TIMER_VECTOR)])
+    ins("move.b #%d,$%06X ; timer vector" % (VECTOR, TIMER_VECTOR),
+        [0x13FC, VECTOR, hi(TIMER_VECTOR), lo(TIMER_VECTOR)])
     ins("move.w #%d,$%06X ; timer period, starts the timer" % (PERIOD, TIMER_PERIOD),
         [0x33FC, PERIOD, hi(TIMER_PERIOD), lo(TIMER_PERIOD)])
     a.label("wait")
