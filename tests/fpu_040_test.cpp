@@ -829,18 +829,18 @@ void testStickyBits() {
 // --- What the core needs besides (yac68k #161): undoStore() after other transfers, writes from outside, post-instruction
 
 void testForCore() {
-    // An access of FMOVE or FMOVEM of control registers to memory, or of FMOVEM of FP registers, fails: the NULL state,
-    // the frame of an unimplemented instruction, and a state without a frame are as before
-    static const uint16_t kWords[] = {0xa400, 0xa800, 0xb000, 0xbc00, 0xf0ff, 0xe0ff, 0xd0ff, 0xf000};
+    // An access of FMOVE or FMOVEM of control registers to memory, of FMOVEM of FP registers, or of FScc (here the word
+    // 0) fails: the NULL state, the frame of an unimplemented instruction, and a state without a frame are as before
+    static const uint16_t kWords[] = {0xa400, 0xa800, 0xb000, 0xbc00, 0xf0ff, 0xe0ff, 0xd0ff, 0xf000, 0};
     for (uint16_t word : kWords) {
-        for (int state = 0; state < 3; state++) {
+        for (int state = word ? 0 : 1; state < 3; state++) {
             cases++;
             Fpu040 fpu;
             State s = model040::resetState();
             if (state) {
                 for (Extended& x : s.fp) x = k3;
                 s.fpcr = 0x00f0;
-                s.fpsr = 0x08345678;
+                s.fpsr = 0x09345678; // NAN
                 s.fpiar = 0x89abcdef;
                 load(fpu, s);
             }
@@ -849,7 +849,12 @@ void testForCore() {
             uint32_t data[3] = {0, 0, 0};
             uint8_t list[8];
             const Command c = fpu.decode(word);
-            if (word >= 0xc000) {
+            if (!word) {
+                bool result = false;
+                CHECK_EQ(fpu.condition(0x1f, result), 0);
+                CHECK_EQ(fpu.status() >> 15 & 1, 1); // BSUN
+                CHECK_EQ(fpu.frameKind(), kFrameIdle);
+            } else if (word >= 0xc000) {
                 fpu.registerList(c, 0, list);
             } else {
                 CHECK_EQ(fpu.execute(c, 9, data), 0);

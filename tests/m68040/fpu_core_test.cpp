@@ -59,9 +59,16 @@ public:
     int writes = 0;
     bool fail = false;  // a bus error at the access to the byte at failAt
     uint32_t failAt = 0;
+    bool failFetch = false; // the same for an instruction word
 
     void access(uint32_t a, int size, bool write, int fc) {
-        if ((fc & 3) == 2) return; // program space
+        if ((fc & 3) == 2) { // program space
+            if (failFetch && failAt >= a && failAt < a + (uint32_t)size) {
+                failFetch = false;
+                cpu->busError(a, write, fc);
+            }
+            return;
+        }
         for (int i = 0; i < size; i++) {
             if (fail && a + (uint32_t)i == failAt) {
                 fail = false;
@@ -597,6 +604,40 @@ void testNull() {
     }
 }
 
+// A bus error in the fetch of the last extension word: the state is as before the instruction
+void testFetch() {
+    static const Step kCases[] = {
+        {"FMOVE.X FP0,(xxx).L", {0xf239, 0x6800, 0, 0x3000}, 4},   {"FMOVEM.X FP0-FP7,(xxx).L", {0xf239, 0xf0ff, 0, 0x3000}, 4},
+        {"FMOVEM.L FPCR/FPSR,(xxx).L", {0xf239, 0xb800, 0, 0x3000}, 4}, {"FMOVE.L #1,FPCR", {0xf23c, 0x9000, 0, 0x10}, 4},
+        {"FADD.S #1,FP0", {0xf23c, 0x4422, 0x3f80, 0}, 4},         {"FSIN.X (xxx).L,FP0", {0xf239, 0x480e, 0, 0x3000}, 4},
+        {"FSSEQ (xxx).L", {0xf279, 0x0011, 0, 0x3000}, 4},         {"FTRAPSEQ.L", {0xf27b, 0x0011, 0, 0}, 4},
+        {"FDBSF D1", {0xf249, 0x0010, 0x0010}, 3},                 {"FBSEQ.L", {0xf2d1, 0, 0x0010}, 3},
+        {"FSAVE (xxx).L", {0xf339, 0, 0x3000}, 3},                 {"FRESTORE (xxx).L", {0xf379, 0, 0x3000}, 3},
+    };
+    for (const Step& s : kCases) {
+        cases++;
+        t.reset();
+        Extended fp[8];
+        for (Extended& x : fp) x = kX1;
+        t.setFpu(fp, 0, 0x01000000, 7); // NAN, so that some conditions set BSUN
+        m68k::Registers r;
+        const uint16_t sine[] = {0xf200, 0x000e};
+        check(s.name, "vector of FSIN", runWords(sine, 2, 0x2000, r), 11);
+        model040::State want = t.m.fpu;
+        const uint32_t none[3] = {0, 0, 0};
+        model040::operate(want, 0x000e, kCode, none);
+        t.bus.failFetch = true;
+        t.bus.failAt = kCode + 2 * (uint32_t)s.length - 1;
+        check(s.name, "vector", runWords(s.words, s.length, 0x2000, r), 2);
+        check(s.name, "bus error taken", t.bus.failFetch, 0);
+        t.bus.failFetch = false;
+        t.compareFpu(s.name, want);
+        check(s.name, "D1", r.d[1], 5);
+        check(s.name, "FSAVE", frameWord(), 0x41300000);
+        t.settle();
+    }
+}
+
 // The order in which FSAVE writes: from the lowest address up, also for -(An) (choice)
 void testSaveOrder() {
     const uint16_t kWords[] = {0xf310, 0xf320};
@@ -1061,6 +1102,7 @@ int main() {
     testLiteral();
     testPending();
     testNull();
+    testFetch();
     testSaveOrder();
     testReturn();
     testTrace();

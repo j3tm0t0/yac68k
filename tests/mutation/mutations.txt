@@ -1003,7 +1003,9 @@
 
 [MC68040 FPU: a pending exception is not reported by a condition]
 - if (pending_) return pending_;
+- remember();
 - trap_ = kFrameNull;
++ remember();
 + trap_ = kFrameNull;
 @ fpu_040_test
 
@@ -1378,7 +1380,7 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: a pending exception after the operand is read]
-- if (pending) return exception(pending, frameInstr_, 4);
+- if (fpPending040()) return;
 - readExt();
 - if (list) return fpMovem040(op, word);
 + readExt();
@@ -1450,11 +1452,9 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FDBcc counts from the predicate]
-- readExt();
 - const uint32_t target = pc_ + 2 + sext16(irc_);
 - bool taken = false;
 - if (!result) {
-+ readExt();
 + const uint32_t target = pc_ + sext16(irc_);
 + bool taken = false;
 + if (!result) {
@@ -1565,3 +1565,34 @@
 [MC68040 FPU object: setRegisters() with the same values ends the NULL state]
 - if (same) return true;
 @ m68040/fpu_core_test
+
+[MC68040 core FP: FSF and so on without the exception of an earlier instruction]
+- if (fpPending040()) return;
+- const uint16_t predicate = readExt();
+- const uint32_t addr
++ const uint16_t predicate = readExt();
++ const uint32_t addr
+@ m68040/fpu_core_test
+
+[MC68040 core FP: a failed FScc stays in the FPU]
+- fpu040_->undo_ = true;
+- write<1>(addr, v);
++ write<1>(addr, v);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FScc finds its address after the condition]
+- const uint32_t addr = MODE == 0 ? 0 : fpAddress040(op, 1);
+- bool result = false;
+- if (!fpCondition040(predicate, result)) return;
++ bool result = false;
++ if (!fpCondition040(predicate, result)) return;
++ const uint32_t addr = MODE == 0 ? 0 : fpAddress040(op, 1);
+@ m68040/fpu_core_test
+
+[MC68040 FPU: undoStore() knows nothing of a condition]
+- remember();
+- trap_ = kFrameNull;
+- if (!evaluate(predicate, result)
++ trap_ = kFrameNull;
++ if (!evaluate(predicate, result)
+@ fpu_040_test
