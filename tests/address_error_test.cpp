@@ -1,9 +1,10 @@
-// アドレスエラーのテスト。各命令を、ユーザ / スーパーバイザ (RTE はスーパーバイザだけ)、T = 0 / 1 で実行し、すべてのレジスタ、
-// 例外フレーム、メモリ全体、サイクル数を比べる。
-// 期待値: フレームの形は MC68000 User's Manual の 6 章、マニュアルが決めていないもの (積む PC、状態の語の上位、An、
-// フラグ、サイクル数) は README の "Address errors" の規則 (SingleStepTests/m68000 に合わせたもの)。
-// 奇数の例外ベクタと、呼び出し側が置いた奇数の PC は SingleStepTests にない。
-// UNLK と、カウンタが尽きた DBcc は cpu_test にある。
+// Address error tests. Each instruction runs in user and supervisor mode (RTE only in supervisor mode), with T = 0
+// and 1, and all registers, the exception frame, all of memory and the cycles are compared.
+// Expected values: the frame layout from chapter 6 of the MC68000 User's Manual; what the manual does not define (the
+// stacked PC, the upper bits of the status word, An, the flags, the cycles) from the rules in docs/accuracy.md,
+// "Address errors" (which follow SingleStepTests/m68000).
+// SingleStepTests has no odd exception vector and no odd PC set by the caller.
+// UNLK and DBcc with an expired counter are in cpu_test.
 #include <stdio.h>
 #include <string.h>
 
@@ -22,7 +23,7 @@ int failures = 0;
         }                                                                                                 \
     } while (0)
 
-// 24 ビットのアドレスを 64 KB で折り返すメモリ
+// Memory that mirrors the 24-bit address space every 64 KB
 class Mem : public m68k::Bus {
 public:
     uint8_t m[0x10000];
@@ -43,33 +44,34 @@ public:
 
 const uint32_t PC = 0x1000, USP = 0x7000, SSP = 0x8000, HANDLER = 0x4000;
 const uint16_t NOP = 0x4e71;
-const uint32_t ENTRY = HANDLER + 3 * 0x10;             // アドレスエラーの処理ルーチン
-const uint16_t ENTRY0 = 0x7003, ENTRY1 = 0x7205; // その先頭の 2 語 (ほかの場所にない値)
+const uint32_t ENTRY = HANDLER + 3 * 0x10;             // the address error handler
+const uint16_t ENTRY0 = 0x7003, ENTRY1 = 0x7205; // its first 2 words (values found nowhere else)
 
-// CCR の初期値と、MOVE.L が残すフラグ。D2 = 00008000、(A2) = 00008001 なので、どの規則に従ったかがすべて違う値になる
-const int KEEP = 0x1b;     // 変わらない (X N V C)
-const int REG_HIGH = 0x17; // 転送元がレジスタ: N と Z を上位語 (0) で決め、V と C は元のまま
-const int REG_ALL = 0x10;  // 転送元がレジスタ: 普通に決める (正で 0 でない)
-const int MEM_LOW = 0x18;  // 転送元がメモリ: 下位語 (8001) で決め、V = C = 0
-const int MEM_HIGH = 0x14; // 転送元がメモリ: 上位語 (0) で決め、V = C = 0
+// The initial CCR, and the flags that MOVE.L leaves. With D2 = 00008000 and (A2) = 00008001, each rule gives a
+// different value
+const int KEEP = 0x1b;     // unchanged (X N V C)
+const int REG_HIGH = 0x17; // register source: N and Z from the high word (0), V and C kept
+const int REG_ALL = 0x10;  // register source: set as usual (positive, not 0)
+const int MEM_LOW = 0x18;  // memory source: from the low word (8001), V = C = 0
+const int MEM_HIGH = 0x14; // memory source: from the high word (0), V = C = 0
 
 enum Access { READ, WRITE, PROG };
 
 struct Case {
     const char* name;
     uint16_t code[3];
-    uint32_t a0, a1;  // 実行前
-    uint32_t addr;    // 積むアドレス
+    uint32_t a0, a1;  // before execution
+    uint32_t addr;    // stacked address
     Access access;
-    uint32_t pc;      // 積む PC の、命令の先頭からの差
-    int cycles;       // エラーになるアクセスより前のサイクル数
-    int a0Diff, a1Diff; // 実行後の変化
+    uint32_t pc;      // stacked PC minus the start of the instruction
+    int cycles;       // cycles before the faulting access
+    int a0Diff, a1Diff; // change after execution
     int ccr;
-    uint32_t ret; // 0 でなければ、エラーの前に積むリターンアドレス
+    uint32_t ret; // if not 0, the return address pushed before the error
 };
 
 const Case kCases[] = {
-    // 転送元 (読み出し)
+    // source (read)
     {"MOVE.W (A0),D0", {0x3010}, 0x2001, 0x3000, 0x2001, READ, 2, 0, 0, 0, KEEP, 0},
     {"MOVE.W (A0)+,D0", {0x3018}, 0x2001, 0x3000, 0x2001, READ, 2, 0, 2, 0, KEEP, 0},
     {"MOVE.L (A0)+,D0", {0x2018}, 0x2001, 0x3000, 0x2001, READ, 2, 0, 0, 0, KEEP, 0},
@@ -77,12 +79,12 @@ const Case kCases[] = {
     {"MOVE.L -(A0),D0", {0x2020}, 0x2001, 0x3000, 0x1ffd, READ, 2, 2, -4, 0, KEEP, 0},
     {"MOVE.W 16(A0),D0", {0x3028, 0x0010}, 0x2001, 0x3000, 0x2011, READ, 2, 4, 0, 0, KEEP, 0},
     {"MOVE.W 0(A0,D3.W),D0", {0x3030, 0x3000}, 0x2001, 0x3000, 0x2001, READ, 2, 6, 0, 0, KEEP, 0},
-    // PC 相対のオペランドはプログラム空間
+    // PC-relative operands are in program space
     {"MOVE.W 15(PC),D0", {0x303a, 0x000f}, 0x2000, 0x3000, 0x1011, PROG, 2, 4, 0, 0, KEEP, 0},
     {"MOVE.W 15(PC,D3.W),D0", {0x303b, 0x300f}, 0x2000, 0x3000, 0x1011, PROG, 2, 6, 0, 0, KEEP, 0},
     {"MOVE.W $2001.W,D0", {0x3038, 0x2001}, 0x2000, 0x3000, 0x2001, READ, 4, 4, 0, 0, KEEP, 0},
     {"MOVE.W $2001.L,D0", {0x3039, 0x0000, 0x2001}, 0x2000, 0x3000, 0x2001, READ, 6, 8, 0, 0, KEEP, 0},
-    // MOVE.L の書き込み。転送元がレジスタ
+    // MOVE.L write, register source
     {"MOVE.L D2,(A0)", {0x2082}, 0x2001, 0x3000, 0x2001, WRITE, 4, 0, 0, 0, KEEP, 0},
     {"MOVE.L D2,(A0)+", {0x20c2}, 0x2001, 0x3000, 0x2001, WRITE, 4, 0, 0, 0, KEEP, 0},
     {"MOVE.L D2,-(A0)", {0x2102}, 0x2001, 0x3000, 0x1fff, WRITE, 4, 4, 0, 0, REG_ALL, 0},
@@ -91,14 +93,14 @@ const Case kCases[] = {
     {"MOVE.L D2,$2001.W", {0x21c2, 0x2001}, 0x2000, 0x3000, 0x2001, WRITE, 4, 4, 0, 0, REG_ALL, 0},
     {"MOVE.L D2,$2001.L", {0x23c2, 0x0000, 0x2001}, 0x2000, 0x3000, 0x2001, WRITE, 6, 8, 0, 0, REG_ALL, 0},
     {"MOVE.L #$8000,(A0)", {0x20bc, 0x0000, 0x8000}, 0x2001, 0x3000, 0x2001, WRITE, 8, 8, 0, 0, KEEP, 0},
-    // MOVE.L の書き込み。転送元がメモリ
+    // MOVE.L write, memory source
     {"MOVE.L (A2),(A0)", {0x2092}, 0x2001, 0x3000, 0x2001, WRITE, 4, 8, 0, 0, MEM_LOW, 0},
     {"MOVE.L (A2),(A0)+", {0x20d2}, 0x2001, 0x3000, 0x2001, WRITE, 4, 8, 0, 0, MEM_LOW, 0},
     {"MOVE.L (A2),-(A0)", {0x2112}, 0x2001, 0x3000, 0x1fff, WRITE, 4, 12, 0, 0, MEM_HIGH, 0},
     {"MOVE.L (A2),16(A0)", {0x2152, 0x0010}, 0x2001, 0x3000, 0x2011, WRITE, 4, 12, 0, 0, MEM_HIGH, 0},
     {"MOVE.L (A2),$2001.W", {0x21d2, 0x2001}, 0x2000, 0x3000, 0x2001, WRITE, 4, 12, 0, 0, MEM_HIGH, 0},
     {"MOVE.L (A2),$2001.L", {0x23d2, 0x0000, 0x2001}, 0x2000, 0x3000, 0x2001, WRITE, 4, 12, 0, 0, MEM_LOW, 0},
-    // CMPM、ADDX、MOVEM (積む PC は先頭 + 4 に、読んだ拡張語の分を足す)
+    // CMPM, ADDX, MOVEM (stacked PC: start + 4, plus the extension words read)
     {"CMPM.W (A0)+,(A1)+ Ay", {0xb348}, 0x2001, 0x3001, 0x2001, READ, 4, 0, 2, 0, KEEP, 0},
     {"CMPM.L (A0)+,(A1)+ Ay", {0xb388}, 0x2001, 0x3001, 0x2001, READ, 4, 0, 2, 0, KEEP, 0},
     {"CMPM.W (A0)+,(A1)+ Ax", {0xb348}, 0x2000, 0x3001, 0x3001, READ, 4, 4, 2, 0, KEEP, 0},
@@ -112,7 +114,7 @@ const Case kCases[] = {
     {"MOVEM.W (A0)+,D0-D1", {0x4c98, 0x0003}, 0x2001, 0x3000, 0x2001, READ, 6, 4, 0, 0, KEEP, 0},
     {"MOVEM.L (A0)+,D0-D1", {0x4cd8, 0x0003}, 0x2001, 0x3000, 0x2001, READ, 6, 4, 0, 0, KEEP, 0},
     {"MOVEM.L D0,-(A0)", {0x48e0, 0x8000}, 0x2001, 0x3000, 0x1fff, WRITE, 6, 4, 0, 0, KEEP, 0},
-    // 分岐
+    // branches
     {"BRA.S *+5", {0x6003}, 0x2000, 0x3000, 0x1005, PROG, 2, 2, 0, 0, KEEP, 0},
     {"BRA.W *+5", {0x6000, 0x0003}, 0x2000, 0x3000, 0x1005, PROG, 2, 2, 0, 0, KEEP, 0},
     {"BCS.S *+5", {0x6503}, 0x2000, 0x3000, 0x1005, PROG, 2, 2, 0, 0, KEEP, 0},
@@ -127,7 +129,7 @@ const Case kCases[] = {
 Mem mem, want;
 m68k::Cpu cpu(&mem);
 
-// メモリを NOP で埋め、ベクタ v を HANDLER + v * 0x10 に向ける
+// Fills memory with NOP and points vector v to HANDLER + v * 0x10
 void init() {
     for (uint32_t a = 0; a < sizeof mem.m; a += 2) mem.w16(a, NOP);
     for (uint32_t v = 2; v < 256; v++) mem.w32(v * 4, HANDLER + v * 0x10);
@@ -154,7 +156,8 @@ m68k::Registers start(uint16_t sr, uint32_t pc = PC) {
     return r;
 }
 
-// グループ 0 のフレーム。状態の語: 上位 11 ビットは IR (マニュアルは決めていない)、ビット 4 = 読み出し、ビット 3 = I/N、ビット 2-0 = FC
+// A group 0 frame. Status word: the upper 11 bits are IR (not defined by the manual), bit 4 = read, bit 3 = I/N,
+// bits 2-0 = FC
 void frame(uint32_t sp, uint16_t ir, int low, uint32_t addr, uint16_t sr, uint32_t pc) {
     want.w16(sp, (uint16_t)((ir & 0xffe0) | low));
     want.w32(sp + 2, addr);
@@ -184,7 +187,7 @@ void compare(const char* name, const m68k::Registers& e) {
     compareMemory(name);
 }
 
-// アドレスエラーの処理ルーチンに入ったところ
+// The state on entry to the address error handler
 void enterHandler(m68k::Registers& e, int ccr) {
     e.sr = (uint16_t)(0x2000 | (e.sr & 0x0700) | ccr);
     e.pc = ENTRY;
@@ -198,7 +201,7 @@ const char* label(const char* name, int mode) {
     return buf;
 }
 
-// ir は積む命令の語
+// ir is the stacked instruction word
 void runCase(const Case& c, uint16_t ir) {
     for (int mode = 0; mode < 4; mode++) {
         const bool super = (mode & 1) != 0;
@@ -228,14 +231,14 @@ void runCase(const Case& c, uint16_t ir) {
     }
 }
 
-// MOVE.W の -(An) への書き込みは、プリフェッチした次の命令を IR として積む
+// A MOVE.W write to -(An) stacks the next instruction, already prefetched, as IR
 void testMoveWordPredecrement() {
-    // ワード 8000 のフラグ: N だけ
+    // flags of the word 8000: N only
     const Case c = {"MOVE.W D2,-(A0)", {0x3102, 0x5341}, 0x2001, 0x3000, 0x1fff, WRITE, 4, 4, -2, 0, 0x18, 0};
     runCase(c, 0x5341);
 }
 
-// 8 ビットの変位が奇数の BRA と BSR、256 個のすべて。instruction_test はこれらを除いている
+// All 256 BRA and BSR opcodes with an odd 8-bit displacement. instruction_test leaves them out
 int testShortBranches() {
     int count = 0;
     for (int sub = 0; sub < 2; sub++) {
@@ -253,12 +256,13 @@ int testShortBranches() {
     return count;
 }
 
-// 戻り先が奇数の RTS、RTR、RTE: スタックは読んだ分だけ進み、積む PC は先頭 + 2。RTR は CCR、RTE は SR を変えたあと
+// RTS, RTR, RTE with an odd return address: the stack moves by what was read, the stacked PC is the start + 2.
+// RTR has already changed the CCR and RTE the SR
 void testReturn() {
     for (int kind = 0; kind < 3; kind++) {
         for (int mode = 0; mode < 4; mode++) {
             const bool super = (mode & 1) != 0;
-            if (kind == 2 && !super) continue; // RTE は特権命令
+            if (kind == 2 && !super) continue; // RTE is privileged
             const uint16_t kCode[] = {0x4e75, 0x4e77, 0x4e73};
             const char* const kNames[] = {"RTS", "RTR", "RTE"};
             const uint16_t sr = (uint16_t)((super ? 0x2000 : 0) | (mode & 2 ? 0x8000 : 0) | 0x0300 | KEEP);
@@ -284,7 +288,7 @@ void testReturn() {
     }
 }
 
-// 例外ベクタが奇数: 例外のフレームを積んだあとでアドレスエラー。積む PC はベクタ - 4、I/N = 1
+// Odd exception vector: address error after the exception frame is pushed. Stacked PC = vector - 4, I/N = 1
 void testOddVector() {
     for (int mode = 0; mode < 4; mode++) {
         const uint16_t sr = (uint16_t)((mode & 1 ? 0x2300 : 0x0300) | (mode & 2 ? 0x8000 : 0) | KEEP);
@@ -300,13 +304,13 @@ void testOddVector() {
         want.w32(r.ssp + 2, PC + 2);
         r.ssp -= 14;
         frame(r.ssp, 0x4e40, 0x10 | 0x08 | 6, 0x5001, (uint16_t)(0x2300 | KEEP), 0x5001 - 4);
-        // TRAP の 34 サイクルのうち、ベクタを読んだあとのプリフェッチ 2 回とその間の 2 を除いた 24
+        // 24 of TRAP's 34 cycles: all but the 2 prefetches after the vector read and the 2 idle between them
         CHECK_EQ(name, cpu.step(), 24 + 58);
         enterHandler(r, KEEP);
         compare(name, r);
     }
 
-    // アドレスエラーのベクタが奇数: 1 つめのフレームを積んだあとでダブルフォルト
+    // Odd address error vector: a double fault after the first frame is pushed
     init();
     mem.w16(PC, 0x3010); // MOVE.W (A0),D0
     mem.w32(3 * 4, 0x5001);
@@ -322,7 +326,7 @@ void testOddVector() {
     compareMemory("odd address error vector");
 }
 
-// 呼び出し側が置いた奇数の PC: 次のプリフェッチでアドレスエラー。積む PC は決めていないので、確かめない
+// An odd PC set by the caller: address error on the next prefetch. The stacked PC is not defined, so not checked
 void testOddPc() {
     init();
     cpu.setRegisters(start(0x2700, PC + 1)); // NOP
@@ -333,7 +337,7 @@ void testOddPc() {
     CHECK_EQ("odd PC", r.ssp, SSP - 14);
     CHECK_EQ("odd PC", mem.r16(r.ssp), (NOP & 0xffe0) | 0x16);
     CHECK_EQ("odd PC", mem.r16(r.ssp + 2), 0);
-    CHECK_EQ("odd PC", mem.r16(r.ssp + 4), PC + 1 + 4); // NOP のプリフェッチが読む語
+    CHECK_EQ("odd PC", mem.r16(r.ssp + 4), PC + 1 + 4); // the word that the NOP's prefetch reads
     CHECK_EQ("odd PC", mem.r16(r.ssp + 6), NOP);
     CHECK_EQ("odd PC", mem.r16(r.ssp + 8), 0x2700);
 }

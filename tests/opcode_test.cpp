@@ -1,12 +1,14 @@
-// 65,536 個のオペコードすべてについて、68000 の命令かどうかの判定を確かめるテスト。
+// Checks, for all 65,536 opcodes, whether the core treats each one as a 68000 instruction or not.
 //
-// - 期待値の表は opcode_map.h (M68000 Family Programmer's Reference Manual から、コアの decode とは独立に書いたもの)。
-// - 命令でないオペコードは 1 個ずつ実行し、不当命令 / ライン A / ライン F の例外の結果 (ベクタ、フレーム、SR、
-//   レジスタ、サイクル数) を確かめる。
-// - 命令であるオペコードは、不当命令などの処理に割り当てられていないことだけを確かめ、実行はしない
-//   (tests/coverage で「実行された」と数えるのを、結果を確かめるテストと SingleStepTests に限るため)。
+// - The expected table is opcode_map.h (written from the M68000 Family Programmer's Reference Manual, independently
+//   of the core's decoder).
+// - Each opcode that is not an instruction is executed, and the result of the illegal instruction / line A / line F
+//   exception (vector, frame, SR, registers, cycles) is checked.
+// - For opcodes that are instructions, the test only checks that they are not mapped to the illegal instruction,
+//   line A or line F handlers, and does not execute them (so that tests/coverage counts an opcode as executed only
+//   from tests that check its result, and from SingleStepTests).
 //
-// 使い方: yac68k_opcode_test [--list]    --list は「オペコード 命令名」を全部の命令について出力する
+// Usage: yac68k_opcode_test [--list]    --list prints "opcode name" for every instruction
 #include <stdio.h>
 #include <string.h>
 
@@ -19,7 +21,8 @@ namespace {
 
 int failures = 0;
 
-// 命令のオペコードの数 (不当命令の例外を起こすための命令 ILLEGAL、4AFC は含めない)。tests/coverage/report.py と README にもある
+// The number of instruction opcodes (without ILLEGAL, 4AFC, the instruction that takes the illegal instruction
+// exception). Also in tests/coverage/report.py and docs/testing.md
 const int kInstructions = 45815;
 
 #define CHECK_OP(op, a, b)                                                                                \
@@ -50,9 +53,10 @@ public:
 
 Mem mem;
 
-// 命令でないオペコードを実行する。MC68000 User's Manual の 6 章 (例外処理) と表 8-14 (不当命令は 34 サイクル):
-// フレームは SR と、その命令自身の PC の 3 ワード。S = 1、T = 0。命令は実行されないので、T = 1 でもトレース例外は
-// 起きない (起きればサイクル数と SSP が変わる)
+// Executes an opcode that is not an instruction. From chapter 6 (exception processing) and Table 8-14 (34 cycles for
+// an illegal instruction) of the MC68000 User's Manual: the frame is 3 words, the SR and the PC of the opcode itself.
+// S = 1, T = 0. The instruction is not executed, so no trace exception follows even with T = 1 (one would change the
+// cycles and the SSP)
 void checkTrap(m68k::Cpu& cpu, int op, int vector, uint16_t sr) {
     const uint32_t kPc = 0x1000, kSsp = 0x8000, kUsp = 0x7000;
     mem.write16(kPc, (uint16_t)op, 0);
@@ -138,14 +142,14 @@ int main(int argc, char** argv) {
             }
             continue;
         }
-        // ILLEGAL (4AFC) もここに入る (ベクタ 4)
+        // ILLEGAL (4AFC) is here too (vector 4)
         int line = op >> 12;
         int vector = line == 10 ? 10 : line == 15 ? 11 : 4;
         invalid[line == 10 ? 1 : line == 15 ? 2 : 0]++;
         static const uint16_t kSr[4] = {0x2700, 0x0000, 0xa71f, 0x8015};
         for (uint16_t sr : kSr) checkTrap(cpu, op, vector, sr);
     }
-    // README とカバレッジの分母にある数。ライン A とライン F は 4,096 個ずつ
+    // The numbers in docs/testing.md and in the coverage denominators. Line A and line F have 4,096 opcodes each
     CHECK_OP(0, valid, kInstructions);
     CHECK_OP(0xa000, invalid[1], 4096);
     CHECK_OP(0xf000, invalid[2], 4096);
