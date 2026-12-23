@@ -175,7 +175,9 @@ uint16_t cmpFlags(uint32_t dst, uint32_t src, int size, uint16_t x) {
 // accesses that lie wholly in the operands; outside them no access that touches an operand byte; each operand access
 // with FC 5; no tasRead / tasWrite. What the operands must see:
 // SUCCESS: every byte read and every byte written; FAILURE: every byte read, nothing written (UM 5-39, 8-38);
-// READS: every byte read, writes not counted; FAULT: a bus error ended the instruction, coverage not counted
+// READS: every byte read, writes not counted; FAULT: a bus error ended the instruction, coverage not counted.
+// For operands that do not overlap, SUCCESS and FAILURE also want each byte read once and written at most once (the
+// transfers of UM 8-38: one read and one write per operand)
 enum Expect { SUCCESS, FAILURE, READS, FAULT };
 struct Range {
     uint32_t addr;
@@ -197,7 +199,7 @@ void checkLock(const char* name, std::initializer_list<Range> operands, Expect e
     check(name, "busLock(false) calls", (unsigned long)unlocks, 1);
     if (locks != 1 || unlocks != 1) return;
     expect(name, "busLock(false) before busLock(true)", lock < unlock);
-    bool read[2][4] = {}, written[2][4] = {};
+    int read[2][4] = {}, written[2][4] = {};
     int writes = 0;
     for (int i = 0; i < mem.count; i++) {
         const Call& c = mem.log[i];
@@ -212,7 +214,7 @@ void checkLock(const char* name, std::initializer_list<Range> operands, Expect e
             for (const Range& o : operands) {
                 if (a - o.addr < (uint32_t)o.size && k < 2) {
                     in = true;
-                    (c.kind == 'r' ? read : written)[k][a - o.addr] = true;
+                    (c.kind == 'r' ? read : written)[k][a - o.addr]++;
                 }
                 k++;
             }
@@ -229,14 +231,25 @@ void checkLock(const char* name, std::initializer_list<Range> operands, Expect e
     }
     if (e == FAULT) return;
     if (e == FAILURE) check(name, "operand writes after a failed comparison (UM 5-39, 8-38)", (unsigned long)writes, 0);
+    bool overlap = false;
+    if (operands.size() == 2) {
+        const Range& p = *operands.begin();
+        const Range& q = *(operands.begin() + 1);
+        overlap = q.addr - p.addr < (uint32_t)p.size || p.addr - q.addr < (uint32_t)q.size;
+    }
     int k = 0;
     for (const Range& o : operands) {
         for (int b = 0; b < o.size && k < 2; b++) {
             char what[64];
             snprintf(what, sizeof what, "byte $%lx not read", (unsigned long)(o.addr + (uint32_t)b));
-            expect(name, what, read[k][b]);
+            expect(name, what, read[k][b] > 0);
             snprintf(what, sizeof what, "byte $%lx not written", (unsigned long)(o.addr + (uint32_t)b));
-            if (e == SUCCESS) expect(name, what, written[k][b]);
+            if (e == SUCCESS) expect(name, what, written[k][b] > 0);
+            if (overlap || e == READS) continue;
+            snprintf(what, sizeof what, "byte $%lx read more than once", (unsigned long)(o.addr + (uint32_t)b));
+            expect(name, what, read[k][b] <= 1);
+            snprintf(what, sizeof what, "byte $%lx written more than once", (unsigned long)(o.addr + (uint32_t)b));
+            expect(name, what, written[k][b] <= 1);
         }
         k++;
     }
@@ -460,7 +473,9 @@ void testCas2() {
             check(name, "Du1", r.d[3], c.du1);
             check(name, "Du2", r.d[4], c.du2);
             check(name, "A0", r.a[0], DATA);
+            check(name, "A1", r.a[1], DATA2);
             check(name, "D5", r.d[5], DATA);
+            check(name, "D6", r.d[6], DATA2);
             checkLock(name, {{DATA, c.size}, {DATA2, c.size}}, eq1 && eq2 ? SUCCESS : FAILURE);
         }
     }
@@ -493,7 +508,7 @@ void testCas2() {
         check(name, "CCR", regs().sr & 0x1f, 0x14);
         check(name, "D1", regs().d[1], 0x5555aaaa);
         check(name, "D2", regs().d[2], 0x5555aaaa);
-        checkLock(name, {{DATA, 4}}, READS);
+        checkLock(name, {{DATA, 4}, {DATA, 4}}, READS);
     }
     {
         const char* name = "CAS2.W (A0):(A0), different compare values";
@@ -507,7 +522,7 @@ void testCas2() {
         check(name, "CCR", regs().sr & 0x1f, cmpFlags(0x1234, 0x1235, 2, 0x10));
         check(name, "D1", regs().d[1], 0xffff1234);
         check(name, "D2", regs().d[2], 0xffff1234);
-        checkLock(name, {{DATA, 2}}, FAILURE);
+        checkLock(name, {{DATA, 2}, {DATA, 2}}, FAILURE);
     }
     {
         // The same address through two registers, A0 and A1
@@ -523,7 +538,7 @@ void testCas2() {
         check(name, "D1", regs().d[1], 0);
         check(name, "D2", regs().d[2], 0);
         check(name, "memory", mem.get(DATA, 4), 0);
-        checkLock(name, {{DATA, 4}}, FAILURE);
+        checkLock(name, {{DATA, 4}, {DATA, 4}}, FAILURE);
     }
 
     // Odd and misaligned operands
@@ -616,28 +631,39 @@ void testCas2() {
 // ---- TAS: a read-modify-write cycle with RMC on the 68020 (UM 5.3.3, page 5-39, and figure 5-30 on 5-41) ----
 
 // One busLock(true) before tasRead, one busLock(false) after tasWrite (or after the access that failed), nothing else
-// inside. kinds: the TAS calls expected inside the lock
-void checkTasLock(const char* name, const char* kinds) {
+// inside; tasRead and tasWrite at the operand with FC 5; no other access to the operand. kinds: the TAS calls
+// expected inside the lock
+void checkTasLock(const char* name, const char* kinds, uint32_t addr) {
     char got[16];
-    int n = 0, locks = 0, unlocks = 0;
+    int n = 0, locks = 0, unlocks = 0, lock = -1, unlock = -1;
     bool inside = false;
     for (int i = 0; i < mem.count; i++) {
         const Call& c = mem.log[i];
         if (c.kind == 'L') {
             locks++;
+            lock = i;
             inside = true;
         } else if (c.kind == 'U') {
             unlocks++;
+            unlock = i;
             inside = false;
         } else if (inside && n < 15) {
             got[n++] = c.kind;
         } else if (c.kind == 't' || c.kind == 'T') {
             expect(name, "tasRead / tasWrite outside the lock", false);
         }
+        if (c.kind == 't' || c.kind == 'T') {
+            check(name, "address of tasRead / tasWrite", c.addr, addr);
+            check(name, "FC of tasRead / tasWrite", (unsigned long)c.fc, 5);
+        }
+        if ((c.kind == 'r' || c.kind == 'w') && addr - c.addr < (uint32_t)c.size)
+            expect(name, "read or write of the operand besides tasRead / tasWrite", false);
     }
     got[n] = 0;
     check(name, "busLock(true) calls", (unsigned long)locks, 1);
     check(name, "busLock(false) calls", (unsigned long)unlocks, 1);
+    expect(name, "busLock(false) before busLock(true)", lock < unlock);
+    expect(name, "the bus is still locked at the end", !inside);
     if (strcmp(got, kinds) != 0) {
         printf("  %s: calls inside the lock: got \"%s\", want \"%s\"\n", name, got, kinds);
         failures++;
@@ -650,13 +676,17 @@ void testTas() {
         for (uint8_t v : {(uint8_t)0x00, (uint8_t)0x80, (uint8_t)0x41}) {
             char name[64];
             snprintf(name, sizeof name, "TAS ($%lx) of %02x", (unsigned long)addr, v);
-            Regs in = defaults();
-            in.a[0] = addr;
-            mem.put(addr, 1, v);
-            run(tas, 1, in);
-            checkTasLock(name, "tT");
-            check(name, "memory", mem.get(addr, 1), (unsigned long)(v | 0x80));
-            check(name, "N Z", regs().sr & 0x0c, (unsigned long)((v & 0x80 ? 8 : 0) | (v ? 0 : 4)));
+            for (uint16_t ccr : {(uint16_t)0x13, (uint16_t)0x00}) {
+                Regs in = defaults();
+                in.a[0] = addr;
+                in.ccr = ccr; // TAS keeps X and clears V and C (PRM 4-186)
+                mem.put(addr, 1, v);
+                run(tas, 1, in);
+                checkTasLock(name, "tT", addr);
+                check(name, "memory", mem.get(addr, 1), (unsigned long)(v | 0x80));
+                check(name, "CCR", regs().sr & 0x1f,
+                      (unsigned long)((ccr & 0x10) | (v & 0x80 ? 8 : 0) | (v ? 0 : 4)));
+            }
         }
     }
     // A bus error on the read or on the write: the lock is released after the failed access
@@ -667,7 +697,7 @@ void testTas() {
         mem.failKind = onWrite ? 'T' : 't';
         run(tas, 1, defaults());
         mem.failKind = 0;
-        checkTasLock(name, onWrite ? "tT" : "t");
+        checkTasLock(name, onWrite ? "tT" : "t", DATA);
         check(name, "PC", regs().pc, handler(BUS_ERROR));
     }
     // TAS on a data register has no bus cycle and no lock
