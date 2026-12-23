@@ -254,6 +254,15 @@ c_kind_table('calcImmL020', calc_imm['L'], 'Calculate immediate effective addres
 c_kind_table('jumpEa020', jump_ea, 'Jump effective address (8.2.5, 8-19)')
 print('// MOVE (8.2.6, 8-20 to 8-28): [source][destination]. Sources: Rn, #<data>.B/W, #<data>.L, then the kinds from')
 print('// (An) to (xxx).L and from (d8,An,Xn) on; destinations: Dn, An, then the same kinds')
+# The core relies on this: a unit without overlap takes at least 1 clock (src/m68020_timing.inc, chargeUnit020)
+for s, line in zip(MOVE_SRC, move):
+    for c in line:
+        if c is not NONE and not c[1][0] >= 1:
+            sys.exit('a MOVE cell with a cache case below 1: ' + s)
+for name, p, label, r, mark in instr:
+    c = cell(r)
+    if c[1][0] is not None and c[1][0] < 1:
+        sys.exit('a row with a cache case below 1: ' + name)
 print('static const uint64_t move020[23][22] = {')
 for s, line in zip(MOVE_SRC, move):
     cells = [c_cell(c) for c in line]

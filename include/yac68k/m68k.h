@@ -432,7 +432,6 @@ public:
     }
     int fcData() const { return sflag_ ? FC_SUPER_DATA : FC_USER_DATA; }
     int fcProg() const { return sflag_ ? FC_SUPER_PROG : FC_USER_PROG; }
-    void idle(int n) { cycles_ += n; }
     const uint8_t* fastRead_[2][FAST_PAGES]; // [0] user, [1] supervisor
     uint8_t* fastWrite_[2][FAST_PAGES];
     // 68020. 0 / false on the other models. After the fast page tables, so that the members that the 68000 uses in
@@ -472,7 +471,7 @@ public:
     struct Timing020 {
         uint16_t reads = 0, writes = 0;           // data cycles
         uint16_t fetchLongs = 0, fetchCycles = 0; // long words prefetched from the Bus, and their bus cycles
-        int16_t exc = -1;                         // the vector of the first exception in the unit, or -1
+        int16_t exc = -1;                         // the vector of the exception that the unit took, or -1
         int16_t row = -1;                         // the row of an interrupt or trace unit, or -1
         uint8_t ixCount = 0, ixKind[2] = {0, 0};  // the kinds of the indexed modes used, in their order
         uint8_t carryNext = 0; // the overlap that the unit leaves: 1 + the wait states if its last data cycle is a write

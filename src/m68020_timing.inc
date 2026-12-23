@@ -19,7 +19,8 @@
 // they happen and the instruction times are approximate.
 //
 // cycles_ never goes back: in a unit only wait states are added; at its end, 0 or more. A unit takes at least 1
-// clock unless the overlap took it all (UM 8-5: ADD #2 takes 0); every row with a write has a best case above 0, so
+// clock unless the overlap took it all (UM 8-5: ADD #2 takes 0): every row and MOVE cell has a cache case of 1 or more
+// (gen.py checks it), and a unit without a row has bus cycles. Every row with a write has a best case above 0, so
 // time advances over any two units.
 //
 // Cases the tables do not give, and the choices made here (README, "CPU model"):
@@ -62,7 +63,6 @@ enum EaTable020 { EA_NONE, EA_FETCH, EA_FETCH_IMM, EA_CALC, EA_CALC_IMM, EA_JUMP
 struct Time020 {
     uint64_t t = 0;
     void add(uint64_t cell, unsigned times = 1) { t += cell * times; }
-    void addRow(int row) { t += instr020[row]; }
 };
 
 // The effective address tables by footnote (EaTable020) and the size of the immediate (.W, .L)
@@ -169,9 +169,8 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::chargeUnit020(uint64
     } else {
         total = 3 * (int64_t)(t.reads + t.writes + t.fetchCycles); // no row: the bus cycles alone
     }
-    // At least 1 clock, unless the overlap with the last unit's write took it all (UM 8-5: ADD #2 takes 0). A unit with
+    // Without overlap, at least 1 clock: the cache case of every row is 1 or more. A unit with
     // a write has a best case above 0 in every row, so time always advances over two units
-    if (total < 1 && t.carry == 0) total = 1;
     cycles_ += (uint64_t)total;
     t.carry = t.carryNext;
     t.counting = false;
@@ -217,7 +216,7 @@ template <int MODEL> uint64_t Core<MODEL>::exceptionTime020(int vector, uint16_t
         default: return instr020[R_TRAPCC_L_TRAP];
         }
     }
-    if (vector >= 32 && vector < 48) return instr020[R_TRAP_N];
+    if ((vector & ~15) == 32) return instr020[R_TRAP_N]; // TRAP #0 to #15
     // Taken by an instruction after it started (CHK, CHK2, division by zero, the format error): its time and the
     // trap time of TRAPcc
     const uint64_t v = rowTime020(op);
@@ -282,11 +281,11 @@ template <int MODEL> uint16_t Core<MODEL>::classify020(uint16_t op) {
             return S_CMP2;
         }
         if (k == 7) return S_MOVES;
-        static const int16_t dn[8] = {R_ORI_DATA_DN, R_ANDI_DATA_DN, R_SUBI_DATA_DN, R_ADDI_DATA_DN, -1,
-                                      R_EORI_DATA_DN, R_CMPI_DATA_EA, -1};
-        static const int16_t mm[8] = {R_ORI_DATA_MEM, R_ANDI_DATA_MEM, R_SUBI_DATA_MEM, R_ADDI_DATA_MEM, -1,
-                                      R_EORI_DATA_MEM, R_CMPI_DATA_EA, -1};
-        if (dn[k] < 0) return S_UNKNOWN;
+        // k is 0 to 3, 5 or 6 here (4 and 7 returned above)
+        static const int16_t dn[8] = {R_ORI_DATA_DN, R_ANDI_DATA_DN, R_SUBI_DATA_DN, R_ADDI_DATA_DN, 0,
+                                      R_EORI_DATA_DN, R_CMPI_DATA_EA, 0};
+        static const int16_t mm[8] = {R_ORI_DATA_MEM, R_ANDI_DATA_MEM, R_SUBI_DATA_MEM, R_ADDI_DATA_MEM, 0,
+                                      R_EORI_DATA_MEM, R_CMPI_DATA_EA, 0};
         return (uint16_t)((mem ? mm[k] : dn[k]) | (sz == 2 ? T_IMM_L | T_IMM_EA : 0)); // CMPI #,#: PC-relative only
     }
     case 0x1:
@@ -421,9 +420,8 @@ template <int MODEL> uint16_t Core<MODEL>::classify020(uint16_t op) {
         }
     }
     case 0xa: return R_A_LINE_TRAP;
-    case 0xf: return R_F_LINE_TRAP;
+    default: return R_F_LINE_TRAP; // 0xf (every other value of op >> 12 has its case)
     }
-    return S_UNKNOWN;
 }
 
 // The kinds of the effective address modes other than the indexed ones and the immediate, by mode and register
@@ -438,7 +436,7 @@ static const uint8_t eaKinds020[64] = {
 // instruction; immLong: an immediate operand is a long word
 template <int MODEL> int Core<MODEL>::eaKind020(int f, int slot, bool immLong) const {
     const int k = eaKinds020[f & 63];
-    if (k == EK_IX8) return slot < t020_.ixCount ? (int)t020_.ixKind[slot] : (int)EK_IX8;
+    if (k == EK_IX8) return t020_.ixKind[slot]; // noteIndexed020() recorded it when the handler took the address
     if (k == EK_IMMW && immLong) return EK_IMML;
     return k;
 }

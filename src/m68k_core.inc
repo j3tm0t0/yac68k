@@ -211,7 +211,7 @@ template <int MODEL> void Core<MODEL>::exception(int vector, uint32_t pushPc, in
     tflag_ = false;
     if (MODEL >= 2) t0flag_ = false;
     idle(idleBefore);
-    if (MODEL >= 2 && t020_.exc < 0) { // the unit's time (src/m68020_timing.inc)
+    if (MODEL >= 2) { // the unit's time (src/m68020_timing.inc); a unit takes at most one exception here
         t020_.exc = (int16_t)vector;
         t020_.special = true;
     }
