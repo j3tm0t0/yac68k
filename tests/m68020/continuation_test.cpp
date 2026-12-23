@@ -612,7 +612,8 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
 // that leaves its frame as it is (UM 6-25, 6-26: DF set, the cycle run again). Then the steps go on until the
 // instruction is done: the registers and the memory have to be those of the run without a fault (the frames below the
 // SSP not compared). The bus calls are not compared here. Run for the 32-bit port, supervisor mode, even address
-// registers
+// registers; a run whose second frame, a $A at the end of the instruction, lies over bytes that the instruction wrote
+// below its final SP is left out
 long secondRuns, secondTaken, secondLeftOut;
 void testSecondFault(uint16_t op, uint16_t ext) {
     const uint16_t sr = 0x2700;
@@ -661,6 +662,7 @@ void testSecondFault(uint16_t op, uint16_t ext) {
                 mem.secondFailed = false;
                 mem.failAllAt = mem.allCount + j;
                 mem.trace = getenv("TRACE") && j == atol(getenv("TRACE")); // the calls of the RTE's step
+                if (mem.trace) printf("TRACE opcode %04x cycle %d df %d f %lx\n", op, n, df, (unsigned long)f);
                 cpu.step(); // RTE, and the second fault in it
                 const bool reached = mem.failAllAt < 0;
                 mem.failAllAt = -1;
@@ -686,7 +688,7 @@ void testSecondFault(uint16_t op, uint16_t ext) {
                     skipLo = f2 & MASK; // the bytes as the journal keeps them
                     skipN = size2;
                     bool over = false;
-                    for (int i = 0; i < cleanN; i++)
+                    for (int i = 0; i < cleanN && size2 == 32; i++)
                         over = over || (cleanAddr[i] < want.ssp && cleanAddr[i] - f2 < size2);
                     if (over) {
                         secondLeftOut++;
@@ -801,18 +803,16 @@ int main(int argc, char** argv) {
                     testCasSuccess((uint16_t)o, sr, odd != 0);
                 }
     }
-    // The second fault: a sample of the opcodes, every 61st (all of them with SECOND=1), and those around the
-    // regression of round 3 (a register list or extension words before the operands: MOVEM, CAS2, MOVE with two
-    // extensions)
+    // The second fault: every opcode (32-bit port, supervisor mode)
     mem.width = 32;
-    const bool all = getenv("SECOND") != nullptr;
-    for (unsigned o = first; o <= last; o++) {
-        const bool pick = all || o % 61 == 0 || (o & 0xfb80) == 0x4880 || (o & 0xf9ff) == 0x08fc ||
-                          (o & 0xc1ff) == 0x01f9 || (o & 0xfff8) == 0x21e8;
-        if (pick) testSecondFault((uint16_t)o, 0x3000);
-    }
-    printf("second fault: %ld runs, %ld of them taken in the RTE's step, %ld left out (a frame over a "
+    for (unsigned o = first; o <= last; o++) testSecondFault((uint16_t)o, 0x3000);
+    printf("second fault: %ld runs, %ld of them taken in the RTE's step, %ld left out (a $A frame over a "
            "push)\n", secondRuns, secondTaken, secondLeftOut);
+    const long kSecondLeftOutMax = 300; // 288 at the time of writing
+    if (first == 0 && last == 0xffff && secondLeftOut > kSecondLeftOutMax) {
+        printf("  %ld second-fault runs left out, more than the bound %ld\n", secondLeftOut, kSecondLeftOutMax);
+        failures++;
+    }
     // The runs left out may not grow unnoticed: a bug could hide there. The bound holds for the full run (all opcodes,
     // as ctest runs it); 1488 at the time of writing (1376, and 112 handler repairs of CAS (A7)+ / -(A7) that writes)
     const long kExcludedMax = 1500;
