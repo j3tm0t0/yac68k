@@ -1,0 +1,1106 @@
+// Tests of the MC68020's coprocessor dialogs (M10.12): what the CPU does for each response primitive, the conditional
+// instructions, cpSAVE and cpRESTORE, exceptions with the frames $0, $2 and $9, RTE, trace and interrupts. The
+// coprocessor is a script (coprocessor_bus.h), so nothing here depends on an FPU.
+//
+// The expected values come from the MC68020/MC68EC020 User's Manual (UM), section 7. "Choice" marks what the manual
+// leaves open and the design of this library decides (issue #89, "M11.9 design").
+//
+// Compared: all accesses to the coprocessor, in their order; the registers; the operands and frames in memory. Not
+// compared, as the manual does not fix them: the order of the accesses to memory among those to the coprocessor, how a
+// frame is written, and clocks.
+//
+// Not in CMakeLists.txt yet: the core has no coprocessor instructions until M10.12 is written, so all of this fails.
+#include <stdio.h>
+#include <string.h>
+
+#include "coprocessor_bus.h"
+
+using namespace coprocessor;
+
+namespace {
+
+int failures = 0;
+char test[96]; // the name of the running test
+
+bool check(const char* what, unsigned long got, unsigned long want) {
+    if (got == want) return true;
+    if (++failures <= 100) printf("  %s: %s: got %lx, want %lx\n", test, what, got, want);
+    return false;
+}
+#define NAME(...) snprintf(test, sizeof test, __VA_ARGS__)
+
+const uint32_t kCode = 0x1000, kData = 0x8000, kStack = 0x20000, kMaster = 0x28000, kUserStack = 0x30000;
+const uint32_t kHandlers = 0x6000; // + 16 * vector
+const uint16_t kNop = 0x4e71, kRte = 0x4e73;
+const uint16_t kWord = 0x1234, kCond = 0x0034; // the command; the condition, which has only bits 5-0 (UM 7.2.2)
+const uint16_t kGen = 0xf200, kDone = 0x0802, kFalse = 0x0800, kTrue = 0x0801, kBusy = 0x8900, kExecuting = 0x0900;
+const int kLineFVector = 11, kTrapVector = 7, kTrace = 9, kViolation = 13, kFormatError = 14;
+const int kAutovector3 = 27;
+
+ScriptedBus bus;
+m68k::Cpu cpu(&bus);
+
+typedef std::vector<uint16_t> Words;
+typedef std::vector<Access> Dialog;
+
+uint32_t handler(int vector) { return kHandlers + 16 * (uint32_t)vector; }
+
+m68k::Registers registers() {
+    m68k::Registers r;
+    cpu.getRegisters(r);
+    return r;
+}
+
+// The words at kCode, then NOPs. Every handler is an RTE. A0-A6 = kData, D0 = 4, the other data registers different
+void start(const Words& words, uint16_t sr = 0x2700) {
+    bus.clear();
+    for (uint32_t a = 0; a < 0x40000; a++) bus.memory[a] = (uint8_t)(a * 7 + (a >> 8) * 3 + 1);
+    for (int v = 0; v < 256; v++) {
+        bus.poke(4 * (uint32_t)v, 4, handler(v));
+        bus.poke(handler(v), 2, kRte);
+        for (uint32_t i = 2; i < 16; i += 2) bus.poke(handler(v) + i, 2, kNop);
+    }
+    bus.poke(0, 4, kStack);
+    bus.poke(4, 4, kCode);
+    for (uint32_t a = kCode; a < kCode + 0x400; a += 2) bus.poke(a, 2, kNop);
+    for (size_t i = 0; i < words.size(); i++) bus.poke(kCode + 2 * (uint32_t)i, 2, words[i]);
+    cpu.setIPL(0);
+    cpu.reset();
+    m68k::ControlRegisters c;
+    cpu.getControlRegisters(c);
+    c.isp = kStack;
+    c.msp = kMaster;
+    check("setControlRegisters()", cpu.setControlRegisters(c), true);
+    m68k::Registers r = registers();
+    for (int i = 0; i < 8; i++) r.d[i] = i ? 0x80a1b2c0u + 0x01010101u * (uint32_t)i : 4;
+    for (uint32_t& a : r.a) a = kData;
+    r.usp = kUserStack;
+    r.ssp = sr & 0x1000 ? kMaster : kStack;
+    r.sr = sr;
+    cpu.setRegisters(r);
+    bus.log.clear();
+}
+
+// Expected accesses, for the coprocessor with ID 1
+Access to(uint32_t reg, int size, uint32_t value) { return Access{0x22000 | reg, size, true, 7, value}; }
+Access from(uint32_t reg, int size, uint32_t value) { return Access{0x22000 | reg, size, false, 7, value}; }
+Access response(uint32_t value) { return from(kResponse, 2, value); }
+Access command() { return to(kCommand, 2, kWord); }
+const Access kAbort = {0x22002, 2, true, 7, 1}, kAcknowledge = {0x22002, 2, true, 7, 2};
+
+// all: the script must be used up as well
+void checkDialog(const Dialog& want, bool all = true) {
+    const Dialog got = bus.dialog();
+    bool same = got.size() == want.size();
+    for (size_t i = 0; same && i < want.size(); i++) {
+        Access a = got[i];
+        // The bits of the control register besides XA and AB are undefined (UM 7.3.2)
+        if (a.write && a.address == kAbort.address) a.value &= 3;
+        same = a == want[i];
+    }
+    if (!same && ++failures <= 100) {
+        printf("  %s: the dialog differs\n", test);
+        for (size_t i = 0; i < want.size() || i < got.size(); i++) {
+            for (const Dialog* d : {&want, &got}) {
+                printf(d == &want ? "    want " : "  got ");
+                if (i < d->size()) {
+                    const Access& a = (*d)[i];
+                    printf("%s $%02lx.%d %8lx", a.write ? "write" : "read ", (unsigned long)a.address & 0x1fff, a.size,
+                           (unsigned long)a.value);
+                } else {
+                    printf("%-20s", "-");
+                }
+            }
+            printf("\n");
+        }
+    }
+    if (same && all) check("script used up", bus.finished(), true);
+}
+
+void checkPc(uint32_t want) { check("PC", registers().pc, want); }
+
+// Steps until the instruction is over, with its PC there. A busy response may end a step (choice, see testBusy()): the
+// PC is then the address of the instruction. Handlers may run before (in one test with an RTE at + 4). Any other PC on
+// the way is wrong, so that an instruction that ends at the wrong place cannot reach the right one through the NOPs.
+void runTo(uint32_t pc, int limit = 40) {
+    uint32_t at = 0;
+    for (int i = 0; i < limit; i++) {
+        cpu.step();
+        at = registers().pc;
+        const bool inHandler = at >= kHandlers && at < kHandlers + 16 * 256 && (at % 16 == 0 || at % 16 == 4);
+        if (at == pc || (at != kCode && !inHandler)) break;
+    }
+    check("PC", at, pc);
+}
+
+// An operand register transfer in long words, then the rest (UM 7.3.8 and 7.4.9: "long-word transfers whenever
+// possible"). The bytes come from `bytes`. A rest of 3 bytes begins at the most significant byte as well (UM Figure
+// 7-21). Choice: it is a word at $10 and a byte at $12, the bus cycles on a 16-bit port, as Bus has no size 3.
+void addTransfers(Dialog& d, const std::vector<uint8_t>& bytes, bool toCoprocessor) {
+    for (size_t i = 0; i < bytes.size();) {
+        const size_t left = bytes.size() - i, n = left >= 4 ? 4 : left >= 2 ? 2 : 1;
+        const uint32_t reg = kOperand + (uint32_t)(i & 3);
+        uint32_t v = 0;
+        for (size_t j = 0; j < n; j++) v = v << 8 | bytes[i++];
+        d.push_back(toCoprocessor ? to(reg, (int)n, v) : from(reg, (int)n, v));
+        if (!toCoprocessor) bus.reads[reg].push_back(v);
+    }
+}
+
+std::vector<uint8_t> pattern(int length) {
+    std::vector<uint8_t> v;
+    for (int i = 0; i < length; i++) v.push_back((uint8_t)(0xc3 + 0x1d * i));
+    return v;
+}
+
+void answers(std::initializer_list<uint32_t> values) { bus.answer(kResponse, values); }
+
+// ---- Frames ----
+
+const uint32_t kAnyPc = 1; // the stacked PC is not compared
+
+// SP is where the frame begins, which must be the top of the stack
+void checkFrame(int format, int vector, uint16_t sr, uint32_t pc, uint32_t top = kStack) {
+    const uint32_t size = format == 0 ? 8 : format == 2 ? 12 : 20;
+    const uint32_t sp = registers().ssp;
+    checkPc(handler(vector));
+    check("SP", sp, top - size);
+    check("stacked SR", bus.peek(sp, 2), sr);
+    if (pc != kAnyPc) check("stacked PC", bus.peek(sp + 2, 4), pc);
+    check("format and vector offset", bus.peek(sp + 6, 2), (unsigned long)(format << 12 | vector * 4));
+    if (format != 0) check("instruction address", bus.peek(sp + 8, 4), kCode);
+}
+
+// Format $9 (UM Figure 7-43). ea: 0 if none was evaluated, the field is then undefined
+void checkMidFrame(int vector, uint16_t sr, uint32_t scanPc, uint16_t word, uint32_t ea, uint32_t top = kStack) {
+    checkFrame(9, vector, sr, scanPc, top);
+    check("operation word", bus.peek(top - 20 + 0x0e, 2), word);
+    if (ea) check("effective address", bus.peek(top - 20 + 0x10, 4), ea);
+}
+
+// ---- Addressing modes ----
+
+struct Ea {
+    const char* name;
+    int field; // bits 5-0
+    Words extension;
+    uint32_t address; // 0: a register or immediate data
+    int kind;         // the column of Form::modes
+};
+
+// D0 = 4, A0 = kData, and the extension words begin at kCode + 4
+const Ea kEas[] = {
+    {"D3", 0x03, {}, 0, 0},
+    {"A3", 0x0b, {}, 0, 1},
+    {"(A0)", 0x10, {}, kData, 2},
+    {"(A0)+", 0x18, {}, kData, 3},
+    {"-(A0)", 0x20, {}, kData, 4}, // before it is decremented
+    {"(d16,A0)", 0x28, {0xfff0}, kData - 0x10, 5},
+    {"(d8,A0,D0.W)", 0x30, {0x0010}, kData + 0x14, 6},
+    {"(bd.W,A0,D0.W*2)", 0x30, {0x0320, 0x0100}, kData + 0x108, 6},
+    {"(xxx).W", 0x38, {0x7ffe}, 0x7ffe, 7},
+    {"(xxx).L", 0x39, {0x0000, 0x9002}, 0x9002, 8},
+    {"(d16,PC)", 0x3a, {0x0200}, kCode + 0x204, 9},
+    {"(d8,PC,D0.W)", 0x3b, {0x0070}, kCode + 0x78, 10},
+    {"#<data>", 0x3c, {}, 0, 11},
+    {"(A7)+", 0x1f, {}, kStack, 3},
+    {"-(A7)", 0x27, {}, kStack, 4},
+};
+
+// Categories (UM Table 7-4), in the order of the codes
+const char* const kClasses[] = {
+    "--1--1111---", // control alterable
+    "1-1111111---", // data alterable
+    "--1111111---", // memory alterable
+    "111111111---", // alterable
+    "--1--111111-", // control
+    "1-1111111111", // data
+    "--1111111111", // memory
+    "111111111111", // any
+};
+const char* const kAlterable = kClasses[3];
+
+int stepOf(const Ea& ea, int length) { return (ea.field & 7) == 7 && length == 1 ? 2 : length; } // A7 stays even
+
+uint32_t addressRegister(const Ea& ea, const m68k::Registers& r) { return (ea.field & 7) == 7 ? r.ssp : r.a[0]; }
+
+// ---- Evaluate effective address and transfer data (UM 7.4.9) ----
+
+void testTransferIn(const Ea& ea, int length, bool again, bool pass) {
+    NAME("%d bytes from %s, CA %d, PC %d", length, ea.name, again, pass);
+    Words words = {(uint16_t)(kGen | ea.field), kWord};
+    words.insert(words.end(), ea.extension.begin(), ea.extension.end());
+    std::vector<uint8_t> operand = pattern(length);
+    if (ea.kind == 11) { // a byte is the lower half of a word
+        if (length == 1) words.push_back((uint16_t)(0xee00 | operand[0]));
+        for (int i = 0; i + 1 < length; i += 2) words.push_back((uint16_t)(operand[i] << 8 | operand[i + 1]));
+    }
+    start(words);
+    if (ea.address) {
+        const uint32_t a = ea.address - (ea.kind == 4 ? (uint32_t)stepOf(ea, length) : 0);
+        for (int i = 0; i < length; i++) operand[i] = bus.memory[a + (uint32_t)i];
+        if (ea.address < kCode + 0x400 && ea.address >= kCode) { // NOPs there: use the pattern
+            operand = pattern(length);
+            for (int i = 0; i < length; i++) bus.memory[a + (uint32_t)i] = operand[i];
+        }
+    } else if (ea.kind < 2) {
+        const uint32_t v = ea.kind ? kData : registers().d[3];
+        for (int i = 0; i < length; i++) operand[i] = (uint8_t)(v >> 8 * (length - 1 - i));
+    }
+    const m68k::Registers before = registers();
+    const uint32_t primitive = 0x1700u | (uint32_t)length | (again ? 0x8000 : 0) | (pass ? 0x4000 : 0);
+    Dialog want = {command(), response(primitive)};
+    answers({primitive});
+    if (pass) want.push_back(to(kInstructionAddress, 4, kCode));
+    addTransfers(want, operand, true);
+    if (again) {
+        answers({kDone});
+        want.push_back(response(kDone));
+    }
+    cpu.step();
+    checkDialog(want);
+    checkPc(kCode + 2 * (uint32_t)words.size());
+    const m68k::Registers r = registers();
+    const int step = ea.kind == 3 ? stepOf(ea, length) : ea.kind == 4 ? -stepOf(ea, length) : 0;
+    check("An", addressRegister(ea, r), addressRegister(ea, before) + (uint32_t)step);
+    check("D3", r.d[3], before.d[3]);
+    check("SR", r.sr, 0x2700);
+}
+
+void testTransferOut(const Ea& ea, int length, bool again, bool pass) {
+    NAME("%d bytes to %s, CA %d, PC %d", length, ea.name, again, pass);
+    Words words = {(uint16_t)(kGen | ea.field), kWord};
+    words.insert(words.end(), ea.extension.begin(), ea.extension.end());
+    start(words);
+    const m68k::Registers before = registers();
+    const std::vector<uint8_t> operand = pattern(length); // the first byte has its sign bit set
+    const uint32_t primitive = 0x3700u | (uint32_t)length | (again ? 0x8000 : 0) | (pass ? 0x4000 : 0);
+    Dialog want = {command(), response(primitive)};
+    answers({primitive});
+    if (pass) want.push_back(to(kInstructionAddress, 4, kCode));
+    addTransfers(want, operand, false);
+    if (again) {
+        answers({kDone});
+        want.push_back(response(kDone));
+    }
+    const uint32_t a = ea.address - (ea.kind == 4 ? (uint32_t)stepOf(ea, length) : 0);
+    const uint32_t below = bus.peek(a - 4, 4), above = bus.peek(a + (uint32_t)length, 4);
+    cpu.step();
+    checkDialog(want);
+    checkPc(kCode + 2 * (uint32_t)words.size());
+    const m68k::Registers r = registers();
+    if (ea.kind < 2) {
+        uint32_t v = 0;
+        for (uint8_t b : operand) v = v << 8 | b;
+        const uint32_t mask = length == 4 ? 0xffffffff : (1u << 8 * length) - 1;
+        // An gets the operand with its sign extended, Dn keeps the upper bytes
+        check("register", ea.kind ? r.a[3] : r.d[3], v | (ea.kind ? ~mask : before.d[3] & ~mask));
+        return;
+    }
+    for (int i = 0; i < length; i++) check("operand in memory", bus.memory[a + (uint32_t)i], operand[(size_t)i]);
+    check("memory below", bus.peek(a - 4, 4), below);
+    check("memory above", bus.peek(a + (uint32_t)length, 4), above);
+    const int step = ea.kind == 3 ? stepOf(ea, length) : ea.kind == 4 ? -stepOf(ea, length) : 0;
+    check("An", addressRegister(ea, r), addressRegister(ea, before) + (uint32_t)step);
+}
+
+void testTransfers() {
+    static const int kLengths[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 96, 255};
+    for (const Ea& ea : kEas) {
+        for (int length : kLengths) {
+            // See testViolations(). 0 bytes of immediate data: the manual does not say whether 0 is "an even number"
+            if (ea.kind < 2 && length != 1 && length != 2 && length != 4) continue;
+            if (ea.kind == 11 && length != 1 && (length % 2 || !length)) continue;
+            for (int bits = 0; bits < 4; bits++) {
+                testTransferIn(ea, length, bits & 1, bits & 2);
+                if (ea.kind < 9) testTransferOut(ea, length, bits & 1, bits & 2);
+            }
+        }
+    }
+    // Two of them in one instruction: the address is calculated again, with new extension words (UM 7-38)
+    NAME("two transfers");
+    start({(uint16_t)(kGen | 0x28), kWord, 0x0010, 0x0020});
+    answers({0x9504, 0x9504, kDone});
+    const uint32_t first = bus.peek(kData + 0x10, 4), second = bus.peek(kData + 0x20, 4);
+    cpu.step();
+    checkDialog({command(), response(0x9504), to(kOperand, 4, first), response(0x9504), to(kOperand, 4, second),
+                 response(kDone)});
+    checkPc(kCode + 8);
+}
+
+// Every class of modes with every mode: allowed, line F, or a protocol violation (UM 7-37)
+void testClasses() {
+    for (int field = 0; field < 64; field++) {
+        const int column = field < 0x38 ? field >> 3 : 7 + (field & 7);
+        for (int c = 0; c < 8; c++) {
+            // A mode that does not exist is in no category. For "any" the manual does not say what happens
+            if (column >= 12 && c == 7) continue;
+            for (int out = 0; out < 2; out++) {
+                NAME("class %d, mode %02x, DR %d", c, field, out);
+                const uint16_t word = (uint16_t)(kGen | field);
+                start({word, kWord, 0x0000, 0x0000});
+                bus.answer(kOperand, {0x12345678});
+                const uint32_t primitive = 0x9004u | (uint32_t)c << 8 | (out ? 0x2000 : 0);
+                answers({primitive, kDone});
+                const m68k::Registers before = registers();
+                cpu.step();
+                const Dialog d = bus.dialog();
+                if (column >= 12 || kClasses[c][column] != '1') {
+                    checkDialog({command(), response(primitive), kAbort}, false);
+                    checkFrame(0, kLineFVector, 0x2700, kCode);
+                    check("A0", registers().a[0], before.a[0]);
+                } else if (out && kAlterable[column] != '1') {
+                    checkDialog({command(), response(primitive)}, false); // the CPU writes nothing (UM 7-55)
+                    // scanPC is not compared: the manual does not say whether the address was evaluated before
+                    checkMidFrame(kViolation, 0x2700, kAnyPc, word, 0);
+                } else {
+                    if (!check("accesses", d.size(), 4)) continue;
+                    check("operand", d[2].address, 0x22000 | kOperand);
+                    check("operand size", (unsigned long)d[2].size, 4);
+                    check("operand direction", d[2].write, !out);
+                    check("no exception", registers().ssp >= kStack - 4, true);
+                }
+            }
+        }
+    }
+}
+
+// ---- Protocol violations that the CPU finds (UM Table 7-6), with frame $9 ----
+
+void testViolations() {
+    const struct {
+        const char* name;
+        Words words;
+        uint32_t primitive;
+        uint32_t scanPc;
+    } kCases[] = {
+        {"0 bytes from Dn", {kGen, kWord}, 0x9700, kCode + 4},
+        {"3 bytes from Dn", {kGen, kWord}, 0x9703, kCode + 4},
+        {"8 bytes from Dn", {kGen, kWord}, 0x9708, kCode + 4},
+        {"8 bytes to An", {kGen | 0x08, kWord}, 0xb708, kCode + 4},
+        {"3 bytes of immediate data", {kGen | 0x3c, kWord, 1, 2}, 0x9703, kCode + 4},
+        {"registers of 11 bytes", {kGen | 0x10, kWord}, 0x810b, kCode + 4},
+        {"an operand for cpBcc", {0xf280, 0x0010}, 0x9504, kCode + 2},
+        {"an operand for cpScc", {0xf250, kCond}, 0x9504, kCode + 4},
+        {"registers for cpDBcc", {0xf248, kCond, 0x0010}, 0x810c, kCode + 4},
+        {"registers for cpTRAPcc", {0xf27c, kCond}, 0xa10c, kCode + 4},
+        {"a CPU register for cpBcc without CA", {0xf280, 0x0010}, 0x0c00, kCode + 2},
+        // Primitives of the interface that this CPU does not have (choice)
+        {"busy", {kGen, kWord}, 0xa400, kCode + 4},
+        {"supervisor check", {kGen, kWord}, 0x8400, kCode + 4},
+        {"transfer operation word", {kGen, kWord}, 0x8700, kCode + 4},
+        {"transfer from the instruction stream", {kGen, kWord}, 0x8f02, kCode + 4},
+        {"evaluate and transfer address", {kGen | 0x10, kWord}, 0x8a00, kCode + 4},
+        {"write to the evaluated address", {kGen | 0x10, kWord}, 0xa004, kCode + 4},
+        {"take address and transfer data", {kGen, kWord}, 0x8504, kCode + 4},
+        {"top of stack", {kGen, kWord}, 0x8e04, kCode + 4},
+        {"control register", {kGen, kWord}, 0x8d00, kCode + 4},
+        {"several CPU registers", {kGen, kWord}, 0x8600, kCode + 4},
+        {"SR and scanPC", {kGen, kWord}, 0x8200, kCode + 4},
+        // Bits 13-8 that have no meaning (UM 7.6)
+        {"$8000", {kGen, kWord}, 0x8000, kCode + 4},
+        {"$8b00", {kGen, kWord}, 0x8b00, kCode + 4},
+        {"$9800", {kGen, kWord}, 0x9800, kCode + 4},
+        {"$9f00", {kGen, kWord}, 0x9f00, kCode + 4},
+        {"$a800", {kGen, kWord}, 0xa800, kCode + 4},
+        {"$b800", {kGen, kWord}, 0xb800, kCode + 4},
+        {"$bf00", {kGen, kWord}, 0xbf00, kCode + 4},
+    };
+    for (const auto& c : kCases) {
+        for (int pass = 0; pass < 2; pass++) {
+            NAME("violation: %s, PC %d", c.name, pass);
+            const uint32_t primitive = c.primitive | (pass ? 0x4000 : 0);
+            start(c.words);
+            answers({primitive});
+            const bool branch = (c.words[0] & 0x180) == 0x080;
+            const Access first = branch ? to(kCondition, 2, c.words[0])
+                                        : to(c.words[0] & 0x40 ? kCondition : kCommand, 2, c.words[1]);
+            Dialog want = {first, response(primitive)};
+            if (pass) want.push_back(to(kInstructionAddress, 4, kCode)); // before the exception (UM 7-30)
+            cpu.step();
+            checkDialog(want);
+            checkMidFrame(kViolation, 0x2700, c.scanPc, c.words[0], 0);
+        }
+    }
+}
+
+// ---- Transfer single main processor register (UM 7.4.13) ----
+
+void testSingleRegister() {
+    for (int reg = 0; reg < 16; reg++) {
+        for (int out = 0; out < 2; out++) {
+            for (int conditional = 0; conditional < 2; conditional++) {
+                NAME("register %d, DR %d, conditional %d", reg, out, conditional);
+                start({(uint16_t)(conditional ? 0xf280 : kGen), conditional ? (uint16_t)0x0040 : kWord});
+                m68k::Registers r = registers();
+                for (int i = 0; i < 7; i++) r.a[i] = kData + 0x100 * (uint32_t)i;
+                cpu.setRegisters(r);
+                bus.log.clear();
+                const uint32_t primitive = 0x8c00u | (uint32_t)reg | (out ? 0x2000 : 0);
+                const uint32_t end = conditional ? kFalse : kDone;
+                answers({primitive, end});
+                const uint32_t old = reg < 8 ? r.d[reg] : reg < 15 ? r.a[reg - 8] : r.ssp;
+                if (out) bus.answer(kOperand, {0x0001fffc});
+                cpu.step();
+                checkDialog({conditional ? to(kCondition, 2, 0xf280) : command(), response(primitive),
+                             out ? from(kOperand, 4, 0x0001fffc) : to(kOperand, 4, old), response(end)});
+                r = registers();
+                check("register", reg < 8 ? r.d[reg] : reg < 15 ? r.a[reg - 8] : r.ssp, out ? 0x0001fffc : old);
+                checkPc(kCode + 4);
+            }
+        }
+    }
+}
+
+// ---- Transfer multiple coprocessor registers (UM 7.4.16) ----
+
+int ones(uint32_t mask) {
+    int n = 0;
+    for (; mask; mask &= mask - 1) n++;
+    return n;
+}
+
+void testRegisters() {
+    static const uint16_t kMasks[] = {0x0000, 0x0100, 0x8100, 0xff00, 0xffff, 0x0a05};
+    static const int kLengths[] = {12, 4, 6};
+    for (const Ea& ea : kEas) {
+        for (int out = 0; out < 2; out++) {
+            // Control and (An)+ to the coprocessor, control alterable and -(An) from it
+            const bool valid = (out ? "--1-11111---" : "--11-111111-")[ea.kind] == '1';
+            for (uint16_t mask : kMasks) {
+                for (int length : kLengths) {
+                    NAME("registers of %d bytes, mask %04x, %s, DR %d", length, mask, ea.name, out);
+                    Words words = {(uint16_t)(kGen | ea.field), kWord};
+                    words.insert(words.end(), ea.extension.begin(), ea.extension.end());
+                    start(words);
+                    const m68k::Registers before = registers();
+                    const uint32_t primitive = 0x8100u | (uint32_t)length | (out ? 0x2000 : 0);
+                    answers({primitive});
+                    Dialog want = {command(), response(primitive)};
+                    if (!valid) {
+                        want.push_back(kAbort);
+                        cpu.step();
+                        checkDialog(want);
+                        checkFrame(0, kLineFVector, 0x2700, kCode);
+                        continue;
+                    }
+                    const int count = ones(mask);
+                    bus.answer(kSelect, {mask});
+                    answers({kDone});
+                    want.push_back(from(kSelect, 2, mask));
+                    std::vector<uint8_t> all = pattern(count * length);
+                    for (int i = 0; i < count; i++) {
+                        std::vector<uint8_t> one(all.begin() + i * length, all.begin() + (i + 1) * length);
+                        const uint32_t a = ea.address + (uint32_t)(i * length);
+                        for (int j = 0; !out && j < length; j++) bus.memory[a + (uint32_t)j] = one[(size_t)j];
+                        addTransfers(want, one, !out);
+                    }
+                    want.push_back(response(kDone));
+                    // The program is in the way of a long list for the PC-relative modes, which have no more than 192
+                    // bytes from kCode + $78: nothing runs there
+                    cpu.step();
+                    checkDialog(want);
+                    checkPc(kCode + 2 * (uint32_t)words.size());
+                    const int total = count * length;
+                    check("An", addressRegister(ea, registers()),
+                          addressRegister(ea, before) + (uint32_t)(ea.kind == 3 ? total : ea.kind == 4 ? -total : 0));
+                    for (int i = 0; out && i < count; i++) {
+                        // -(An): the first operand is at the highest address, its bytes go up (UM Figure 7-38)
+                        const uint32_t a = ea.address + (uint32_t)(ea.kind == 4 ? -(i + 1) * length : i * length);
+                        for (int j = 0; j < length; j++) {
+                            check("register in memory", bus.memory[a + (uint32_t)j], all[(size_t)(i * length + j)]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- Conditional instructions (UM 7.2.2) ----
+
+void testConditional() {
+    // before: responses that come before the result
+    for (int before = 0; before < 2; before++) {
+        for (int result = 0; result < 2; result++) {
+            const uint32_t end = result ? kTrue : kFalse;
+            // The selector goes to the condition register, the PC bit asks for the address of the instruction
+            const auto dialog = [&](uint32_t selector) {
+                Dialog d = {to(kCondition, 2, selector)};
+                if (before) {
+                    answers({0xc900, kBusy});
+                    d.push_back(response(0xc900));
+                    d.push_back(to(kInstructionAddress, 4, kCode));
+                    d.push_back(response(kBusy));
+                }
+                answers({end});
+                d.push_back(response(end));
+                return d;
+            };
+            // cpBcc: the displacement counts from its own address
+            for (int isLong = 0; isLong < 2; isLong++) {
+                for (int back = 0; back < 2; back++) {
+                    NAME("cpBcc.%c, result %d, before %d", isLong ? 'L' : 'W', result, before);
+                    const uint16_t word = (uint16_t)(isLong ? 0xf2d5 : 0xf295);
+                    const uint16_t offset = back ? 0xff00 : 0x0100;
+                    start(isLong ? Words{word, (uint16_t)(back ? 0xffff : 0), offset} : Words{word, offset});
+                    const Dialog want = dialog(word);
+                    const uint32_t next = kCode + (isLong ? 6 : 4), target = kCode + 2 + (back ? -0x100 : 0x100);
+                    runTo(result ? target : next);
+                    checkDialog(want);
+                }
+            }
+            // cpDBcc
+            for (uint32_t counter : {0x00010000u, 0x00010001u, 0xffff8000u}) {
+                NAME("cpDBcc, counter %lx, result %d, before %d", (unsigned long)counter, result, before);
+                start({0xf24b, kCond, 0xff00});
+                m68k::Registers r = registers();
+                r.d[3] = counter;
+                cpu.setRegisters(r);
+                bus.log.clear();
+                const Dialog want = dialog(kCond);
+                const bool loop = !result && (counter & 0xffff) != 0;
+                runTo(loop ? kCode + 4 - 0x100 : kCode + 6);
+                checkDialog(want);
+                check("counter", registers().d[3],
+                      result ? counter : (counter & 0xffff0000) | ((counter - 1) & 0xffff));
+            }
+            // cpTRAPcc, without and with operand words
+            for (int words = 0; words < 3; words++) {
+                NAME("cpTRAPcc with %d words, result %d, before %d", words, result, before);
+                start({(uint16_t)(words ? 0xf279 + words : 0xf27c), kCond});
+                const Dialog want = dialog(kCond);
+                const uint32_t next = kCode + 4 + 2 * (uint32_t)words;
+                runTo(result ? handler(kTrapVector) : next);
+                checkDialog(want);
+                if (result) checkFrame(2, kTrapVector, 0x2700, next);
+            }
+            // cpScc
+            for (const Ea& ea : kEas) {
+                if (ea.kind == 1 || ea.kind > 8) continue;
+                NAME("cpScc %s, result %d, before %d", ea.name, result, before);
+                Words words = {(uint16_t)(0xf240 | ea.field), kCond};
+                words.insert(words.end(), ea.extension.begin(), ea.extension.end());
+                start(words);
+                const m68k::Registers old = registers();
+                const Dialog want = dialog(kCond);
+                runTo(kCode + 2 * (uint32_t)words.size());
+                checkDialog(want);
+                const uint8_t flag = result ? 0xff : 0;
+                const m68k::Registers r = registers();
+                const uint32_t step = (uint32_t)stepOf(ea, 1);
+                if (ea.kind == 0) {
+                    check("D3", r.d[3], (old.d[3] & 0xffffff00) | flag);
+                } else {
+                    check("flag", bus.memory[ea.address - (ea.kind == 4 ? step : 0)], flag);
+                    check("An", addressRegister(ea, r),
+                          addressRegister(ea, old) + (ea.kind == 3 ? step : ea.kind == 4 ? 0 - step : 0));
+                }
+            }
+        }
+    }
+}
+
+// ---- Exceptions that the coprocessor asks for (UM 7.4.18 to 7.4.20), and RTE ----
+
+struct Instruction {
+    const char* name;
+    Words words;
+    Register reg;
+    uint16_t selector;
+    uint32_t scanPc;
+    uint32_t end, next; // the response that ends it, and where it goes on
+};
+
+const Instruction kInstructions[] = {
+    {"cpGEN", {kGen | 0x18, kWord}, kCommand, kWord, kCode + 4, kDone, kCode + 4},
+    {"cpBcc.W", {0xf295, 0x0100}, kCondition, 0xf295, kCode + 2, kTrue, kCode + 0x102},
+    {"cpBcc.L", {0xf2d5, 0x0000, 0x0100}, kCondition, 0xf2d5, kCode + 2, kTrue, kCode + 0x102},
+    {"cpScc (A0)+", {0xf258, kCond}, kCondition, kCond, kCode + 4, kTrue, kCode + 4},
+    {"cpDBcc", {0xf24b, kCond, 0x0100}, kCondition, kCond, kCode + 4, kFalse, kCode + 0x104},
+    {"cpTRAPcc.W", {0xf27a, kCond, 0}, kCondition, kCond, kCode + 4, kFalse, kCode + 6},
+};
+
+void testExceptions() {
+    for (const Instruction& in : kInstructions) {
+        for (int kind = 0; kind < 3; kind++) { // before, in the middle of and after the instruction
+            for (int pass = 0; pass < 2; pass++) {
+                for (int vector : {48, 52, 64, 255}) {
+                    NAME("%s, exception %d, vector %d, PC %d", in.name, kind, vector, pass);
+                    start(in.words);
+                    const m68k::Registers before = registers();
+                    const uint32_t primitive = 0x1c00u | (uint32_t)kind << 8 | (uint32_t)vector | (pass ? 0x4000 : 0);
+                    answers({primitive});
+                    Dialog want = {to(in.reg, 2, in.selector), response(primitive)};
+                    if (pass) want.push_back(to(kInstructionAddress, 4, kCode));
+                    want.push_back(kAcknowledge);
+                    cpu.step();
+                    checkDialog(want);
+                    if (kind == 0) checkFrame(0, vector, 0x2700, kCode);
+                    if (kind == 1) checkMidFrame(vector, 0x2700, in.scanPc, in.words[0], 0);
+                    if (kind == 2) checkFrame(2, vector, 0x2700, in.scanPc);
+                    check("A0", registers().a[0], before.a[0]); // cpScc: the address comes after the condition
+                    check("D3", registers().d[3], before.d[3]);
+                    if (kind == 2) {
+                        cpu.step(); // goes on at scanPC, with whatever is there
+                        checkPc(in.scanPc);
+                        checkDialog(want);
+                        continue;
+                    }
+                    // RTE: begins again after $0, reads the response again after $9
+                    answers({in.end});
+                    if (kind == 0) want.push_back(to(in.reg, 2, in.selector));
+                    want.push_back(response(in.end));
+                    runTo(in.next);
+                    checkDialog(want);
+                    check("SP", registers().ssp, kStack);
+                }
+            }
+        }
+    }
+
+    // In the middle, after the effective address: scanPC is after the extension words, and the address is in the frame
+    NAME("exception after a store");
+    start({kGen | 0x28, kWord, 0x0040});
+    answers({0xb504, 0x1d34, kDone});
+    bus.answer(kOperand, {0x11223344});
+    Dialog want = {command(), response(0xb504), from(kOperand, 4, 0x11223344), response(0x1d34), kAcknowledge};
+    cpu.step();
+    check("operand", bus.peek(kData + 0x40, 4), 0x11223344);
+    checkMidFrame(0x34, 0x2700, kCode + 6, kGen | 0x28, kData + 0x40);
+    runTo(kCode + 6);
+    want.push_back(response(kDone));
+    checkDialog(want);
+
+    // The program runs in user mode, the frame is on the supervisor stack. The CPU keeps nothing outside of the frame:
+    // another cpBcc in the handler does not disturb the first one
+    NAME("a coprocessor instruction in the handler");
+    start({0xf295, 0x0100}, 0x0015);
+    bus.poke(handler(0x34), 2, 0xf28e); // cpBcc.W, not taken
+    bus.poke(handler(0x34) + 2, 2, 0x0004);
+    bus.poke(handler(0x34) + 4, 2, kRte);
+    answers({0x1d34, kFalse, kTrue});
+    cpu.step();
+    checkMidFrame(0x34, 0x0015, kCode + 2, 0xf295, 0);
+    runTo(kCode + 0x102);
+    checkDialog({to(kCondition, 2, 0xf295), response(0x1d34), kAcknowledge, to(kCondition, 2, 0xf28e),
+                 response(kFalse), response(kTrue)});
+    check("SR", registers().sr, 0x0015);
+
+    // Another coprocessor: the ID comes from the operation word in the frame
+    NAME("ID 5 in the frame");
+    start({0xfa95, 0x0100});
+    bus.present = 0x22;
+    answers({0x1d34, kTrue});
+    cpu.step();
+    runTo(kCode + 0x102);
+    const Dialog d = bus.dialog();
+    for (const Access& a : d) check("address", a.address & 0xfffe000, 0x2a000);
+    check("accesses", d.size(), 4);
+    bus.present = 0x02;
+
+    // The words of the frame decide, also if the handler has changed them
+    NAME("a changed scanPC");
+    start({0xf295, 0x0100});
+    answers({0x1d34, kTrue});
+    cpu.step();
+    bus.poke(kCode + 0x20, 2, 0x0200); // the displacement
+    bus.poke(kStack - 18, 4, kCode + 0x20);
+    runTo(kCode + 0x220);
+
+    // Choice: a format $9 frame of no cpGEN or conditional instruction is a format error, without an access
+    for (uint16_t word : {0x4e71, 0xf310, 0xf350, 0xf380, 0xf27d, 0xf3fa}) {
+        NAME("frame $9 with $%04x", word);
+        start({kGen, kWord});
+        answers({0x1d34});
+        cpu.step();
+        bus.poke(kStack - 6, 2, word);
+        cpu.step();
+        checkPc(handler(kFormatError));
+        check("SP", registers().ssp, kStack - 28); // the frame at fault stays (UM 6.1.12)
+        check("format and vector offset", bus.peek(kStack - 22, 2), kFormatError * 4);
+        check("stacked PC", bus.peek(kStack - 26, 4), handler(0x34));
+        checkDialog({command(), response(0x1d34), kAcknowledge});
+    }
+}
+
+// A protocol violation that the CPU found: RTE reads the response again, so the handler can do the service (UM 7-55)
+void testViolationReturn() {
+    NAME("return from a protocol violation");
+    start({kGen, kWord});
+    answers({0x8400, 0x8c03, kDone});
+    cpu.step();
+    checkFrame(9, kViolation, 0x2700, kCode + 4);
+    const uint32_t d3 = registers().d[3];
+    runTo(kCode + 4);
+    checkDialog({command(), response(0x8400), response(0x8c03), to(kOperand, 4, d3), response(kDone)});
+}
+
+// ---- cpSAVE and cpRESTORE (UM 7.2.3) ----
+
+// $00FF: UM Table 7-2 gives the empty/reset format no length ("$xx"), so the low byte is stored and passed on as it is
+// (choice), and moves nothing.
+void testSave() {
+    for (const Ea& ea : kEas) {
+        if ("--1-11111---"[ea.kind] != '1') continue;
+        for (uint16_t format : {0x0000, 0x00ff, 0x1f18, 0x1fd4, 0xff04, 0x3000}) {
+            NAME("cpSAVE %s, format %04x", ea.name, format);
+            Words words = {(uint16_t)(0xf300 | ea.field)};
+            words.insert(words.end(), ea.extension.begin(), ea.extension.end());
+            start(words);
+            const m68k::Registers before = registers();
+            const uint32_t length = format >> 8 ? format & 0xff : 0;
+            const uint32_t a = ea.address - (ea.kind == 4 ? length + 4 : 0);
+            bus.answer(kSave, {0x0100, 0x0100, format}); // not ready at first
+            Dialog want = {from(kSave, 2, 0x0100), from(kSave, 2, 0x0100), from(kSave, 2, format)};
+            for (uint32_t i = 0; i < length; i += 4) {
+                bus.answer(kOperand, {0x5a000000 | i});
+                want.push_back(from(kOperand, 4, 0x5a000000 | i));
+            }
+            const uint32_t above = bus.peek(a + length + 4, 4);
+            runTo(kCode + 2 * (uint32_t)words.size());
+            checkDialog(want);
+            check("format word", bus.peek(a, 2), format);
+            // The first long word is at the highest address
+            for (uint32_t i = 0; i < length; i += 4) check("frame", bus.peek(a + length - i, 4), 0x5a000000 | i);
+            check("memory above", bus.peek(a + length + 4, 4), above);
+            check("An", addressRegister(ea, registers()),
+                  addressRegister(ea, before) - (ea.kind == 4 ? length + 4 : 0));
+        }
+    }
+    // $02 is invalid, and so is a length that is no multiple of 4. $03 to $0F are reserved (UM Table 7-2)
+    for (uint16_t format : {0x0200, 0x0218, 0x0304, 0x0f18, 0x1f17, 0x1f1a}) {
+        NAME("cpSAVE, invalid format %04x", format);
+        start({0xf320});
+        bus.answer(kSave, {format});
+        const uint32_t old = bus.peek(kData - 4, 4);
+        cpu.step();
+        checkDialog({from(kSave, 2, format), kAbort});
+        checkFrame(0, kFormatError, 0x2700, kCode);
+        check("A0", registers().a[0], kData);
+        check("memory", bus.peek(kData - 4, 4), old);
+    }
+}
+
+void testRestore() {
+    for (const Ea& ea : kEas) {
+        if ("--11-111111-"[ea.kind] != '1') continue;
+        for (uint16_t format : {0x0000, 0x00ff, 0x1f18, 0x1fd4}) {
+            NAME("cpRESTORE %s, format %04x", ea.name, format);
+            Words words = {(uint16_t)(0xf340 | ea.field)};
+            words.insert(words.end(), ea.extension.begin(), ea.extension.end());
+            start(words);
+            // The extension words come right after the operation word here
+            const uint32_t a = ea.address - (ea.kind == 9 || ea.kind == 10 ? 2 : 0);
+            const m68k::Registers before = registers();
+            const uint32_t length = format >> 8 ? format & 0xff : 0;
+            bus.poke(a, 2, format);
+            bus.answer(kRestore, {0x0100, format}); // not ready: read again (UM 7-20)
+            Dialog want = {to(kRestore, 2, format), from(kRestore, 2, 0x0100), from(kRestore, 2, format)};
+            for (uint32_t i = 0; i < length; i += 4) want.push_back(to(kOperand, 4, bus.peek(a + 4 + i, 4)));
+            runTo(kCode + 2 * (uint32_t)words.size());
+            checkDialog(want);
+            check("An", addressRegister(ea, registers()),
+                  addressRegister(ea, before) + (ea.kind == 3 ? length + 4 : 0));
+        }
+    }
+    const struct {
+        uint16_t memory, answer;
+    } kInvalid[] = {{0x1f18, 0x0200}, {0x1f1a, 0x1f1a}, {0x1f17, 0x0200}};
+    for (const auto& f : kInvalid) {
+        NAME("cpRESTORE, format %04x, answer %04x", f.memory, f.answer);
+        start({0xf358});
+        bus.poke(kData, 2, f.memory);
+        bus.answer(kRestore, {f.answer});
+        cpu.step();
+        checkDialog({to(kRestore, 2, f.memory), from(kRestore, 2, f.answer), kAbort});
+        checkFrame(0, kFormatError, 0x2700, kCode);
+        check("A0", registers().a[0], kData);
+    }
+}
+
+// ---- Trace (UM 7.5.2.5) ----
+
+void testTrace() {
+    const uint16_t kT1 = 0xa700, kT0 = 0x6700;
+    // Every instruction: the CPU reads on until the coprocessor has finished, also after a primitive without CA
+    const struct {
+        const char* name;
+        std::initializer_list<uint32_t> responses;
+        bool operand;
+    } kCases[] = {{"at once", {kDone}, false},
+                  {"executing", {kExecuting, kExecuting, 0x0800, kDone}, false},
+                  {"an operand without CA", {0x1504, kExecuting, kDone}, true}};
+    for (const auto& c : kCases) {
+        NAME("T1, cpGEN, %s", c.name);
+        start({kGen | 0x10, kWord}, kT1);
+        const uint32_t operand = bus.peek(kData, 4);
+        answers(c.responses);
+        Dialog want = {command()};
+        for (uint32_t r : c.responses) {
+            want.push_back(response(r));
+            if (r == 0x1504) want.push_back(to(kOperand, 4, operand));
+        }
+        runTo(handler(kTrace));
+        checkDialog(want);
+        checkFrame(2, kTrace, kT1, kCode + 4);
+
+        // On a change of flow only: cpGEN is none, and ends with the first response without CA
+        NAME("T0, cpGEN, %s", c.name);
+        start({kGen | 0x10, kWord}, kT0);
+        const uint32_t first = *c.responses.begin();
+        answers({first});
+        want = {command(), response(first)};
+        if (c.operand) want.push_back(to(kOperand, 4, operand));
+        cpu.step();
+        checkDialog(want);
+        checkPc(kCode + 4);
+    }
+    for (int t0 = 0; t0 < 2; t0++) {
+        const uint16_t sr = t0 ? kT0 : kT1;
+        for (const Instruction& in : kInstructions) {
+            if (in.reg == kCommand) continue;
+            for (int result = 0; result < 2; result++) {
+                NAME("T%d, %s, result %d", t0 ? 0 : 1, in.name, result);
+                start(in.words, sr);
+                const uint32_t end = result ? kTrue : kFalse;
+                answers({end});
+                const bool trap = in.words[0] == 0xf27a;
+                if (trap && result) continue; // M10.7 has the trace of a TRAPcc that is taken
+                const bool other = end == in.end && !trap && in.words[0] != 0xf258; // the PC changes
+                const uint32_t last = kCode + 2 * (uint32_t)in.words.size();
+                cpu.step();
+                if (!t0 || other) {
+                    checkFrame(2, kTrace, sr, other ? in.next : last);
+                } else {
+                    checkPc(last);
+                }
+                checkDialog({to(in.reg, 2, in.selector), response(end)});
+            }
+        }
+        NAME("T%d, cpSAVE", t0 ? 0 : 1);
+        start({0xf320}, sr);
+        bus.answer(kSave, {0});
+        cpu.step();
+        if (t0) checkPc(kCode + 2);
+        else checkFrame(2, kTrace, sr, kCode + 2);
+    }
+}
+
+// ---- A busy coprocessor, and interrupts (UM 7.4.4, 7.5.2.6) ----
+
+void testBusy() {
+    // Choice: step() returns after each busy response, so that it always ends. The next step only reads the response
+    NAME("busy");
+    for (int byRun = 0; byRun < 2; byRun++) {
+        start({kGen, kWord});
+        for (int i = 0; i < 100; i++) answers({kBusy});
+        Dialog want = {command(), response(kBusy)};
+        for (int i = 0; i < 100; i++) {
+            if (byRun) check("run() makes progress", cpu.run(1) > 0, true);
+            else check("step() takes time", cpu.step() > 0, true);
+            check("accesses", bus.dialog().size(), (unsigned long)i + 2);
+        }
+        for (int i = 1; i < 100; i++) want.push_back(response(kBusy));
+        answers({kDone});
+        want.push_back(response(kDone));
+        runTo(kCode + 4);
+        checkDialog(want);
+    }
+
+    // Interrupts, with M = 0 and M = 1, for every instruction
+    for (int m = 0; m < 2; m++) {
+        const uint16_t sr = m ? 0x3000 : 0x2000;
+        for (const Instruction& in : kInstructions) {
+            NAME("interrupt while busy, %s, M %d", in.name, m);
+            start(in.words, sr);
+            bus.interruptAfter = 3;
+            bus.interruptLevel = 3;
+            answers({kBusy, kBusy, kBusy, in.end});
+            for (int i = 0; i < 10 && !bus.acknowledged; i++) cpu.step();
+            const size_t reads = bus.dialog().size();
+            check("taken in the middle", reads == 3 || reads == 4, true);
+            if (m) { // the frame on the master stack, and a throwaway frame on the interrupt stack (UM 6-17)
+                checkPc(handler(kAutovector3));
+                check("SP", registers().ssp, kStack - 8);
+                check("SR in format $1", bus.peek(kStack - 8, 2), sr);
+                check("SR in format $9", bus.peek(kMaster - 20, 2), sr);
+                check("format $1", bus.peek(kStack - 2, 2), 0x1000 | kAutovector3 * 4);
+                check("PC in format $1", bus.peek(kStack - 6, 4), in.scanPc);
+                check("format $9", bus.peek(kMaster - 14, 2), 0x9000 | kAutovector3 * 4);
+                check("scanPC", bus.peek(kMaster - 18, 4), in.scanPc);
+                check("instruction address", bus.peek(kMaster - 12, 4), kCode);
+                check("operation word", bus.peek(kMaster - 6, 2), in.words[0]);
+            } else {
+                checkMidFrame(kAutovector3, sr, in.scanPc, in.words[0], 0);
+            }
+            runTo(in.next);
+            checkDialog({to(in.reg, 2, in.selector), response(kBusy), response(kBusy), response(kBusy),
+                         response(in.end)});
+            check("SP", registers().ssp, m ? kMaster : kStack);
+            check("SR", registers().sr, sr);
+        }
+    }
+
+    // Without IA the interrupt waits for the end of the instruction
+    NAME("interrupt without IA");
+    start({kGen, kWord}, 0x2000);
+    bus.interruptAfter = 2;
+    bus.interruptLevel = 3;
+    answers({0x8800, 0x8800, kDone});
+    for (int i = 0; i < 10 && !bus.acknowledged; i++) cpu.step();
+    checkDialog({command(), response(0x8800), response(0x8800), response(kDone)});
+    checkFrame(0, kAutovector3, 0x2000, kCode + 4);
+
+    // A traced cpGEN lets interrupts in while the coprocessor executes, then goes on to the trace exception
+    NAME("interrupt while traced");
+    start({kGen, kWord}, 0xa000);
+    bus.interruptAfter = 2;
+    bus.interruptLevel = 3;
+    answers({kExecuting, kExecuting, kDone});
+    for (int i = 0; i < 10 && !bus.acknowledged; i++) cpu.step();
+    checkMidFrame(kAutovector3, 0xa000, kCode + 4, kGen, 0);
+    runTo(handler(kTrace));
+    checkDialog({command(), response(kExecuting), response(kExecuting), response(kDone)});
+    checkFrame(2, kTrace, 0xa000, kCode + 4);
+
+    // cpSAVE that is not ready: a $0 frame, and it begins again
+    NAME("interrupt in cpSAVE");
+    start({0xf320}, 0x2000);
+    bus.interruptAfter = 1;
+    bus.interruptLevel = 3;
+    bus.answer(kSave, {0x0100, 0x0100, 0x0000});
+    for (int i = 0; i < 10 && !bus.acknowledged; i++) cpu.step();
+    checkFrame(0, kAutovector3, 0x2000, kCode);
+    runTo(kCode + 2);
+    checkDialog({from(kSave, 2, 0x0100), from(kSave, 2, 0x0100), from(kSave, 2, 0x0000)});
+    check("A0", registers().a[0], kData - 4);
+}
+
+// ---- Bus errors, and odd addresses (UM 7.5.2.8) ----
+
+// Which exception is taken, and that the dialog stops there: line F for the first access to the coprocessor, a bus
+// error for every other one, also for the format word that cpRESTORE reads from memory before. The frames ($A, $B) and
+// going on after RTE belong to the tests of the bus faults of the 68020 (#40).
+void testBusErrors() {
+    const struct {
+        const char* name;
+        Words words;
+        std::initializer_list<uint32_t> responses;
+    } kCases[] = {{"operand in", {kGen | 0x10, kWord}, {0xd50c, kDone}},
+                  {"operand out", {kGen | 0x10, kWord}, {0xf50c, kDone}},
+                  {"CPU register", {kGen, kWord}, {0x8c03, kDone}},
+                  {"registers in", {kGen | 0x18, kWord}, {0x810c, kDone}},
+                  {"registers out", {kGen | 0x20, kWord}, {0xa10c, kDone}},
+                  {"exception", {kGen, kWord}, {0x1c40}},
+                  {"cpBcc", {0xf295, 0x0100}, {0x8900, kTrue}},
+                  {"cpScc", {0xf250, kCond}, {kTrue}},
+                  {"cpSAVE", {0xf320}, {}},
+                  {"cpRESTORE", {0xf350}, {}}};
+    for (const auto& c : kCases) {
+        // First (-1) without a fault, to count the accesses. A later step has none: the instruction is over
+        int count = 0, first = -1;
+        for (int i = -1; i < count; i++) {
+            for (int byCall = 0; byCall < 2; byCall++) {
+                NAME("bus error at access %d, %s, by call %d", i, c.name, byCall);
+                start(c.words);
+                bus.failByCall = byCall;
+                answers(c.responses);
+                bus.answer(kSelect, {0x8100});
+                bus.answer(kSave, {0x1f08});
+                bus.answer(kRestore, {0x1f08});
+                bus.answer(kOperand, {1, 2, 3, 4, 5, 6});
+                bus.poke(kData, 2, 0x1f08);
+                bus.failAt = i;
+                for (int s = 0; s < 4 && registers().pc == kCode; s++) cpu.step();
+                if (i < 0) {
+                    // The frame of the exception that the coprocessor asks for is not an operand of the instruction
+                    for (const Access& a : bus.log) {
+                        if (a.write && a.fc == 5 && a.address >= kStack - 0x100 && a.address < kStack) break;
+                        if (a.fc == 7 && first < 0) first = count;
+                        count++;
+                    }
+                    check("accesses to the coprocessor", first >= 0 && count > first + 1, true);
+                    break;
+                }
+                checkPc(handler(i == first ? kLineFVector : 2));
+                if (!check("the access at fault", bus.log.size() > (size_t)i, true)) continue;
+                bool more = false;
+                for (size_t j = (size_t)i + 1; j < bus.log.size(); j++) more = more || bus.log[j].fc == 7;
+                check("coprocessor accesses after the fault", more, false);
+            }
+        }
+    }
+    const struct {
+        const char* name;
+        Words words;
+        uint32_t end;
+    } kOdd[] = {{"cpBcc.W", {0xf295, 0x0101}, kTrue},
+                {"cpBcc.L", {0xf2d5, 0x0000, 0x0101}, kTrue},
+                {"cpDBcc", {0xf24b, kCond, 0x0101}, kFalse}};
+    for (const auto& c : kOdd) {
+        NAME("%s to an odd address", c.name);
+        start(c.words);
+        answers({c.end});
+        cpu.step();
+        if (registers().pc != handler(3)) cpu.step(); // the prefetch may belong to the next step
+        checkPc(handler(3));
+    }
+}
+
+// The dialog goes on in another Cpu that has loaded the state (choice: the fields are in CpuState)
+void testState() {
+    for (const Instruction& in : kInstructions) {
+        NAME("saved state, %s", in.name);
+        start(in.words);
+        answers({kBusy, kBusy, kBusy, in.end});
+        m68k::Cpu other(&bus);
+        check("setModel()", other.setModel(cpu.model()), true);
+        for (int i = 0; i < 3; i++) {
+            m68k::CpuState s;
+            if (i & 1) {
+                other.step();
+                other.saveState(s);
+                check("loadState()", cpu.loadState(s), true);
+            } else {
+                cpu.step();
+                cpu.saveState(s);
+                check("loadState()", other.loadState(s), true);
+            }
+        }
+        other.step();
+        m68k::Registers r;
+        other.getRegisters(r);
+        check("PC", r.pc, in.next);
+        checkDialog({to(in.reg, 2, in.selector), response(kBusy), response(kBusy), response(kBusy), response(in.end)});
+    }
+}
+
+} // namespace
+
+int main() {
+    if (!cpu.setModel(m68k::Model::M68020)) {
+        printf("no 68020\n");
+        return 1;
+    }
+    bus.cpu = &cpu;
+    const struct {
+        const char* name;
+        void (*run)();
+    } kTests[] = {{"evaluate and transfer data", testTransfers}, {"classes of modes", testClasses},
+                  {"protocol violations", testViolations},       {"single register", testSingleRegister},
+                  {"multiple registers", testRegisters},         {"conditional instructions", testConditional},
+                  {"exceptions and RTE", testExceptions},        {"violation and RTE", testViolationReturn},
+                  {"cpSAVE", testSave},                          {"cpRESTORE", testRestore},
+                  {"trace", testTrace},                          {"busy and interrupts", testBusy},
+                  {"bus errors", testBusErrors},                 {"saved state", testState}};
+    int total = 0;
+    for (const auto& t : kTests) {
+        failures = 0;
+        t.run();
+        printf("%-28s %d failures\n", t.name, failures);
+        total += failures;
+    }
+    printf(total ? "%d failures\n" : "OK\n", total);
+    return total ? 1 : 0;
+}
