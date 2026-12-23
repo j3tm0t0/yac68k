@@ -126,8 +126,8 @@ public:
     }
     void note(char kind, int size, uint32_t a, uint32_t v, int fc) {
         if ((fc & 3) == 2) return;
-        if (count < 256) log[count] = Call{kind, size, a, v, fc};
-        count++;
+        if (count < 256) log[count++] = Call{kind, size, a, v, fc};
+        else expect("memory", "log full", false);
     }
     uint32_t in(uint32_t a, int size, int fc) {
         const uint32_t v = get(a, size);
@@ -1590,6 +1590,7 @@ void testCas() {
             cpu40.getRegisters(r);
             for (int i = 0; i < mem40.count && i < 4; i++) { // both operands read, and written: the first, the second
                 const bool second = which == 3 || i < 2 ? (i & 1) != 0 : true;
+                expect(name, "two reads, then the writes", mem40.log[i].kind == (i < 2 ? 'r' : 'w'));
                 check(name, "address", mem40.log[i].addr, second ? 0x3100 : 0x3000);
                 check(name, "size", (unsigned long long)mem40.log[i].size, (unsigned long long)size);
                 check(name, "function code", (unsigned long long)mem40.log[i].fc, 5);
