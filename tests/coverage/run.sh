@@ -66,6 +66,14 @@ for program in "$build"/yac68k_*_test "$build"/yac68k_sst_runner; do
 done
 objects=${objects# -object }
 
+# $1: exit status, rest: the LLVM command that failed. The shell adds 128 to the number of a signal
+failed() {
+    status=$1
+    shift
+    echo "failed with exit status $status: $*" >&2
+    exit "$status"
+}
+
 # $1: name of the set, rest: directories with its data
 cover() {
     set_name=$1
@@ -73,22 +81,27 @@ cover() {
     profraw=
     for d in "$@"; do profraw="$profraw $d/*.profraw"; done
     # shellcheck disable=SC2086 # word splitting intended; the paths of the build directory must not contain spaces
-    "$LLVM_PROFDATA" merge -o "$build/data/$set_name.profdata" $profraw
-    # llvm-cov warns about "mismatched data" and drops the counts of those functions. That is harmless for functions of
+    "$LLVM_PROFDATA" merge -o "$build/data/$set_name.profdata" $profraw || failed $? "$LLVM_PROFDATA merge ($set_name)"
+    # -dump names the functions with "mismatched data", whose counts llvm-cov drops. That is harmless for functions of
     # the test programs and for hash 0 (an inline function of the header that one of the programs does not use), but
-    # it would falsify the result for a function of the core.
+    # it would falsify the result for a function of the core. Use -dump only with one thread: "llvm-cov report -dump"
+    # writes the messages from several threads without a lock, which garbles them and crashes or hangs it at times.
     # shellcheck disable=SC2086
-    "$LLVM_COV" report $objects -instr-profile="$build/data/$set_name.profdata" -dump > "$build/data/dump.txt" 2>&1
+    "$LLVM_COV" show $objects -instr-profile="$build/data/$set_name.profdata" -show-branches=count -show-expansions \
+        -show-instantiations=false -dump -num-threads=1 "$root/src" "$root/include" \
+        > "$report/$set_name.txt" 2> "$build/data/dump.txt" || {
+        status=$?
+        tail -n 40 "$build/data/dump.txt" >&2
+        failed $status "$LLVM_COV show -dump ($set_name)"
+    }
     if grep 'hash-mismatch.*4m68k' "$build/data/dump.txt" | grep -v 'hash = 0x0$'; then
         echo "coverage data does not match the programs" >&2
         exit 1
     fi
     # shellcheck disable=SC2086
     "$LLVM_COV" show $objects -instr-profile="$build/data/$set_name.profdata" -show-branches=count -show-expansions \
-        -show-instantiations=false "$root/src" "$root/include" > "$report/$set_name.txt"
-    # shellcheck disable=SC2086
-    "$LLVM_COV" show $objects -instr-profile="$build/data/$set_name.profdata" -show-branches=count -show-expansions \
-        -show-instantiations=false -format=html -output-dir="$report/$set_name-html" "$root/src" "$root/include"
+        -show-instantiations=false -format=html -output-dir="$report/$set_name-html" "$root/src" "$root/include" ||
+        failed $? "$LLVM_COV show -format=html ($set_name)"
 }
 cover unit "$build/data/unit"
 cover unit+sst "$build/data/unit" "$build/data/sst"
