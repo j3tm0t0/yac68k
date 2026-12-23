@@ -9,9 +9,9 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
-- The first part of the 68010: the vector base register, SFC and DFC, and exception frames with a format word. It is in
-  the library only when that is built with `YAC68K_WITH_68010` (off by default), and is not complete yet
-  ([README](README.md#cpu-model), #81).
+- The 68010, not complete yet: it is in the library only when that is built with `YAC68K_WITH_68010` (off by default).
+  So far: the vector base register, SFC and DFC, exception frames with a format word, MOVEC, RTD, MOVE from CCR, and
+  MOVE from SR as a privileged instruction ([README](README.md#cpu-model), #81, #98).
 
 ## 1.0.0 (2026-12-24)
 

@@ -32,8 +32,18 @@ cd build && ctest
   guard it fails in most runs, and ThreadSanitizer reports data races; with it, ThreadSanitizer reports none.
 - `m68010_test` (with `YAC68K_WITH_68010`): changing the model keeps the state (registers, cycles, interrupt
   level, fast pages), `loadState()` changes the model and a rejected state does not, VBR / SFC / DFC, reset, the
-  format $0 frame of TRAP, ILLEGAL and an interrupt, RTE with format $0 and the format error for other formats. Only
-  the documented results: the order of the frame accesses is not given by the manuals.
+  format $0 frame of TRAP, ILLEGAL and an interrupt, RTE with format $0 and the format error for other formats;
+  MOVEC with each control register to and from each register, and with other codes (illegal instruction) or in user
+  mode (privilege violation); RTD; MOVE from CCR and MOVE from SR (privileged) to a register and to memory in each
+  mode, with their cycles and bus cycles from UM Tables 9-1 and 9-18 and without a read of the operand. Only the
+  documented results: the order of the frame accesses is not given by the manuals.
+- `m68010_exception_test`, `m68010_fault_test`, `m68010_loop_test`, `m68010_timing_test`,
+  `m68010_timing_tables_test` (with `YAC68K_WITH_68010`, in `tests/m68010/`): tests of the 68010 written from the
+  manuals alone, apart from the core. Each runs in named groups (`--all`, a list of groups, `--no-clocks`); without
+  arguments it leaves out the groups listed in `tests/m68010/pending.h`, the features the core does not have yet.
+  Whoever adds a feature removes its lines there.
+- `opcode_test` also checks the 68010's table in a build with it: the 68000's instructions plus MOVE from CCR, RTD and
+  MOVEC (45,868 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others.
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7
@@ -113,8 +123,9 @@ With `-DYAC68K_SST_DIR=DIR` for SingleStepTests/m68000.
 ## Coverage
 
 `tests/coverage/run.sh SST_DIR` measures the line and branch coverage of `src/` and `include/` with Clang and llvm-cov,
-and which of the instruction opcodes were executed: once for the unit tests alone (without `hello`) and once for
-the unit tests and SingleStepTests/m68000 together. The report goes to `build-coverage/report`: `summary.md`, the
+and which of the instruction opcodes were executed (of the 68000's table; the 68010's instructions are seen only in
+the line and branch coverage): once for the unit tests alone (without `hello`) and once for the unit tests and
+SingleStepTests/m68000 together. The report goes to `build-coverage/report`: `summary.md`, the
 annotated source as HTML and text, and `gaps-*.txt` with every line, branch outcome (of the lines that were executed)
 and opcode that was not reached.
 

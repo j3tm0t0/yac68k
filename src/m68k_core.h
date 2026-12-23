@@ -21,8 +21,8 @@
 namespace m68k {
 namespace detail {
 
-// MODEL: 0 for the MC68000 (the only model so far). Core<MODEL> adds no data members to CpuCore, so that Cpu can hold
-// any model's core in the same storage.
+// MODEL: 0 for the MC68000, 1 for the MC68010 (in builds with YAC68K_WITH_68010). Core<MODEL> adds no data members
+// to CpuCore, so that Cpu can hold any model's core in the same storage.
 template <int MODEL> class Core : public CpuCore {
 public:
     explicit Core(Bus* bus) : CpuCore(bus) {}
@@ -136,12 +136,14 @@ public:
     void opJsr(uint16_t op);
     void opRts(uint16_t op);
     void opRtr(uint16_t op);
+    void opRtd(uint16_t op);
     void opRte(uint16_t op);
     void opTrap(uint16_t op);
     void opTrapv(uint16_t op);
     void opLink(uint16_t op);
     void opUnlk(uint16_t op);
     void opMoveUsp(uint16_t op);
+    void opMovec(uint16_t op);
     void opNop(uint16_t op);
     void opReset(uint16_t op);
     void opStop(uint16_t op);
@@ -152,6 +154,8 @@ public:
     template <int S> void opExt(uint16_t op);
     void opExg(uint16_t op);
     void opMoveFromSr(uint16_t op);
+    void opMoveFromCcr(uint16_t op);
+    void moveFromStatus(uint16_t op, uint16_t v);
     void opMoveToCcr(uint16_t op);
     void opMoveToSr(uint16_t op);
     template <int S> void opMovemToMem(uint16_t op);
@@ -177,6 +181,20 @@ struct Table68000 {
     using Handler = Core<0>::Handler;
     static uint16_t* index();       // 65536 entries
     static Handler* handlers();     // count() entries in use
+    static int count();
+    static int maxHandlers();
+    static Handler decode(uint16_t op);
+    static Handler illegal();
+    static Handler lineA();
+    static Handler lineF();
+};
+
+// The same for the MC68010. Declared in every build, defined only in builds with YAC68K_WITH_68010. The table is built
+// when a Cpu first becomes a 68010
+struct Table68010 {
+    using Handler = Core<1>::Handler;
+    static uint16_t* index();
+    static Handler* handlers();
     static int count();
     static int maxHandlers();
     static Handler decode(uint16_t op);

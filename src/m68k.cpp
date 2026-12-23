@@ -137,14 +137,19 @@ int64_t Cpu::run(int64_t cycles) { return YAC68K_DISPATCH(run(cycles)); }
 void Cpu::busError(uint32_t addr, bool write, int fc) { YAC68K_DISPATCH(busError(addr, write, fc)); }
 
 namespace detail {
-uint16_t* Table68000::index() { return Core<0>::index_; }
-Table68000::Handler* Table68000::handlers() { return Core<0>::handlers_; }
-int Table68000::count() { return Core<0>::handlerCount_; }
-int Table68000::maxHandlers() { return Core<0>::MAX_HANDLERS; }
-Table68000::Handler Table68000::decode(uint16_t op) { return Core<0>::decode(op); }
-Table68000::Handler Table68000::illegal() { return &Core<0>::thunk<&Core<0>::opIllegal>; }
-Table68000::Handler Table68000::lineA() { return &Core<0>::thunk<&Core<0>::opLineA>; }
-Table68000::Handler Table68000::lineF() { return &Core<0>::thunk<&Core<0>::opLineF>; }
+#define YAC68K_TABLE_HOOK(T, M)                                                                 \
+    uint16_t* T::index() { return Core<M>::index_; }                                            \
+    T::Handler* T::handlers() { return Core<M>::handlers_; }                                     \
+    int T::count() { return Core<M>::handlerCount_; }                                            \
+    int T::maxHandlers() { return Core<M>::MAX_HANDLERS; }                                       \
+    T::Handler T::decode(uint16_t op) { return Core<M>::decode(op); }                            \
+    T::Handler T::illegal() { return &Core<M>::thunk<&Core<M>::opIllegal>; }                     \
+    T::Handler T::lineA() { return &Core<M>::thunk<&Core<M>::opLineA>; }                         \
+    T::Handler T::lineF() { return &Core<M>::thunk<&Core<M>::opLineF>; }
+YAC68K_TABLE_HOOK(Table68000, 0)
+#ifdef YAC68K_WITH_68010
+YAC68K_TABLE_HOOK(Table68010, 1)
+#endif
 } // namespace detail
 
 } // namespace m68k
