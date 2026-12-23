@@ -795,6 +795,15 @@ void ptestLevels() {
               r.regs().a[4]);
         r.run({EA_A0, ptest(7, true, fcImm(5))});
         CHECK(r.mmu().mmusr == 2, "S, supervisor: %04x", r.mmu().mmusr);
+        // Level 2 ending at an indirect descriptor below it: S as well for FC2 = 0
+        r.bus.put(0x11000 + 4, 4, 0x12002);
+        r.bus.put(0x12000, 4, 0x00222001);
+        r.run({EA_A0, ptest(2, true, fcImm(1), 4)});
+        CHECK(r.mmu().mmusr == (SR_S | 2) && r.regs().a[4] == 0x11004, "S, indirect, user: %04x %08x", r.mmu().mmusr,
+              r.regs().a[4]);
+        r.run({EA_A0, ptest(2, true, fcImm(5))});
+        CHECK(r.mmu().mmusr == 2, "S, indirect, supervisor: %04x", r.mmu().mmusr);
+        r.bus.put(0x11000 + 4, 4, 0x00222001);
         // A limit in the long table descriptor: L and I, N = 1
         r.bus.put(0x10000 + 0x102 * 8, 4, 0x00000102); // upper limit 0: index 1 is out
         r.run({EA_A0, ptest(7, true, fcImm(1), 4)});
@@ -849,17 +858,23 @@ void ptestLevels() {
 // PLOAD and PTEST with a TC that PMOVE cannot load with E = 1 (E = 0): no crash or shift by 32. The results are not
 // defined by the manual; only that they end is checked (and UBSan, when the tests run with it). With `chain`, every
 // descriptor that a search can read from $10000 to $2ffff is a short table descriptor for $10000, so that the search
-// goes through all the levels and past 32 bits of address
+// goes through all the levels and past 32 bits of address. With `early`, the third table holds page descriptors, so
+// that a search that has used more than 32 bits ends early at level C
 void oddTc() {
     const uint32_t tcs[] = {0x00000000, 0x000f0000, 0x00f0ffff, 0x000ff000, 0x00800000, 0x00000f00,
                             0x003fffff, 0x008ffff0, 0x008fffff, 0x00cfffff, 0x00f8ffff};
     for (uint32_t tc : tcs) {
-        for (int dt = 1; dt <= 4; dt++) {
-            const bool chain = dt == 4;
+        for (int dt = 1; dt <= 5; dt++) {
+            const bool chain = dt == 4, early = dt == 5;
             Rig r;
-            CHECK(r.mmu(tc, root(false, NO_LIMIT, chain ? 2 : dt, 0x10000)), "TC %08x", tc);
+            CHECK(r.mmu(tc, root(false, NO_LIMIT, chain || early ? 2 : dt, 0x10000)), "TC %08x", tc);
             if (chain) {
                 for (uint32_t a = 0x10000; a < 0x30000; a += 4) r.bus.put(a, 4, 0x00010002);
+            }
+            if (early) {
+                for (uint32_t a = 0x10000; a < 0x30000; a += 4) r.bus.put(a, 4, 0x00030002);
+                for (uint32_t a = 0x30000; a < 0x50000; a += 4) r.bus.put(a, 4, 0x00050002);
+                for (uint32_t a = 0x50000; a < 0x70000; a += 4) r.bus.put(a, 4, 0x00222001);
             }
             for (uint32_t la : {0u, 0xffffffffu, 0x12345678u}) {
                 r.reg(true, 0, la);
