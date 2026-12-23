@@ -75,7 +75,8 @@ Source compatibility holds for code that uses the API as documented. It does not
 - New fields in `Registers`, where 0 means the old behaviour, for registers that all models have. Registers of later
   models go into separate structs (see [CPU models](#cpu-models)). Value-initialize a `Registers` that you fill
   yourself (`m68k::Registers r{};`), or start from `getRegisters()`.
-- New fields in `ControlRegisters` and the other register structs of later models, where 0 means the old behaviour.
+- New fields in `ControlRegisters`, for the registers that MOVEC reaches on later models. Each field has a default
+  member initializer that means the old behaviour.
 - New fields in `CpuState`, under the [saved states](#saved-states) rules.
 - New source files. Use the variables of `yac68k.cmake` / `yac68k.mk`, or all of `src/*.cpp`, not a list of your own.
 - Changes of the emulated behaviour.
@@ -121,8 +122,10 @@ These rules also hold for the 68010 and later models:
   and returns false and changes nothing if the build does not have it (`Cpu::modelAvailable()`).
 - The few registers that the 68010 adds (VBR, SFC, DFC) are fields of `CpuState` itself, so that `saveState()` is
   complete for the 68010. On the 68000 they are 0.
-- `Registers` does not grow for later models: their registers are read and written through separate structs, such
-  as `ControlRegisters` with `getControlRegisters()` / `setControlRegisters()`. Existing code may pass a `Registers`
-  that it did not initialize, so new fields there could set registers by accident.
-- The large parts of later models (FPU, MMU, caches) get their own state structs, each with its own `VERSION` and the
-  same rules.
+- `Registers` does not grow for the registers of later models. Code written for the 68000 may fill a `Registers`
+  field by field without value-initializing it, and would then set those registers by accident.
+- The registers that MOVEC reaches (VBR, SFC, DFC, and on later models CACR, CAAR, MSP, ISP and so on) are fields of
+  `ControlRegisters`, read and written with `getControlRegisters()` / `setControlRegisters()`. Its fields have
+  defaults, so adding one is a minor change.
+- The FPU, the MMU and the contents of the caches get structs of their own, each with its own `VERSION` and the same
+  rules.

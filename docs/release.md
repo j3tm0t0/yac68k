@@ -148,8 +148,8 @@ another value that does not.
   prints `state ok` for both values of N. In the code, RAM and ROM are mapped with `setFastPage()`, and the state
   check loads the saved state into a new `Cpu`.
 - **On a mismatch,** the evaluator finds the cause by comparing traces of the two programs. A cause in the README,
-  `docs/` or the header is a finding. A cause in the reference or the board description is fixed there, and the trial is
-  evaluated again.
+  `docs/` or the header is a finding. A cause in the reference or the board description is fixed there, and the
+  trial is evaluated again.
 - **What it reports.** Besides the program: every point where it had to guess, every question it would have asked,
   every compile or run error caused by the documents, and what it looked for and did not find.
 - **Gate.** The release can go on when the program passes, and every reported point is fixed or answered in #7 with a
