@@ -35,6 +35,10 @@ the changes listed under "Unreleased".
 - The 68020's addressing modes: scaled index, base and outer displacements, memory indirect. Reserved full extension
   words are an illegal instruction exception. `sizeof(Cpu)` grows by 4 bytes plus padding (8 on Cortex-M3)
   (the address of the current instruction) (#35).
+- The 68020's integer instructions: MULU.L, MULS.L, DIVU.L, DIVS.L, DIVUL.L, DIVSL.L, CHK.L, CHK2, CMP2, LINK.L,
+  EXTB.L, TRAPcc, PACK, UNPK, and Bcc / BRA / BSR with a 32-bit displacement; CMPI, TST and MOVEM as on the 68020.
+  MOVES makes the 68020's bus cycles, and in CPU space one `cpuSpaceRead` / `cpuSpaceWrite` call per operand (size
+  up to 4). BKPT executes the instruction that the breakpoint acknowledge cycle returns (#36).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
 

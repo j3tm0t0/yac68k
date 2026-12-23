@@ -74,12 +74,14 @@ public:
     virtual int interruptAck(int level) { (void)level; return -1; }
     // The RESET instruction asserted the RESET line
     virtual void resetDevices() {}
-    // CPU space (function code 7), on the 68010: the cycles of MOVES with SFC / DFC = 7. One call per bus cycle;
-    // size is 1 or 2 (bytes), with the value in the low bits. A long word is two calls of size 2, in the order of
-    // MOVE.L. Return false to end the cycle with a bus error, as the default does (nothing answers in CPU space).
-    // Calling Cpu::busError() here works as well.
-    // BKPT #n calls cpuSpaceRead(0, 2, value) once for its breakpoint acknowledge cycle (the number n is not on the
-    // address bus of the 68010). Its value and result are ignored: the illegal instruction exception follows.
+    // CPU space (function code 7), on the 68010 and 68020: the cycles of MOVES with SFC / DFC = 7, with the value in
+    // the low bits. 68010: one call per bus cycle, size 1 or 2 (bytes); a long word is two calls of size 2, in the
+    // order of MOVE.L. 68020: one call per operand, size 1, 2 or 4. Return false to end the cycle with a bus error, as
+    // the default does (nothing answers in CPU space). Calling Cpu::busError() here works as well.
+    // BKPT #n calls cpuSpaceRead() once with size 2 for its breakpoint acknowledge cycle. 68010: at address 0 (n is
+    // not on its address bus); the value and result are ignored and the illegal instruction exception follows.
+    // 68020: at address n << 2; if it returns true, the low word of value is executed in place of BKPT, otherwise
+    // the illegal instruction exception follows.
     virtual bool cpuSpaceRead(uint32_t addr, int size, uint32_t& value) {
         (void)addr;
         (void)size;

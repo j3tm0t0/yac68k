@@ -287,11 +287,29 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     this pointer read: this is a choice.
 - CLR does not read its operand, as on the 68010, and MOVEM to registers reads no word after the last register. The
   68000 does both reads.
-- Not yet: the new instructions, the long-word instruction prefetch (instructions are still fetched a word at a time),
-  the 68020's bus cycles for MOVES (it still makes the 68010's word cycles, with an address error at an odd address),
-  BKPT as on the 68020 (the breakpoint cycle that can return an instruction; it acts as on the 68010), the 68020
-  exception frames (an interrupt with M = 1 does not yet clear M and stack a throwaway frame on the ISP) and trace modes
-  (T0 is kept but does not trace), the instruction cache, and the 68020 timing.
+- The new integer instructions (PRM section 4): MULU.L, MULS.L, DIVU.L, DIVS.L, DIVUL.L, DIVSL.L, CHK.L, CHK2, CMP2,
+  LINK.L, EXTB.L, TRAPcc, PACK, UNPK, and Bcc / BRA / BSR with a 32-bit displacement. Also on the 68020: CMPI with a
+  PC-relative destination; TST with An, PC-relative and immediate operands; MOVEM to -(An) with An in the list stores
+  the initial An minus the operand size. Where the manual leaves a result undefined:
+  - MULU.L / MULS.L with a 64-bit result and Dh = Dl: the register holds the high half.
+  - DIVx.L: on overflow V = 1, C = 0, and N, Z and the registers are unchanged; on division by zero C = 0, and N, Z
+    and V are unchanged. With Dr = Dq only the quotient is kept.
+  - CHK.L sets N, Z, V and C as CHK.W does (N from Dn, Z if Dn = 0, V = C = 0). CHK2 and CMP2 leave N and V unchanged.
+  - CHK2 / CMP2: the range goes up from the lower bound to the upper bound, so a lower bound above the upper one (as
+    unsigned numbers) is a signed range across zero.
+  - PACK and UNPK on memory move bytes: the word side is two byte accesses, low-order byte first (at the higher
+    address).
+- MOVES makes the 68020's bus cycles in the space of SFC / DFC (split by port width, no error at an odd address, never
+  a fast page). In CPU space (FC 7) it makes one `cpuSpaceRead` / `cpuSpaceWrite` call per operand, of size 1, 2 or
+  4.
+- BKPT #n reads the breakpoint acknowledge cycle with `cpuSpaceRead(n << 2, 2, value)`. If it returns true, the low
+  word of `value` is executed in place of BKPT; if it returns false or calls `Cpu::busError()`, BKPT is an illegal
+  instruction exception, as on the 68010.
+- Not yet: the bit field instructions, CAS and CAS2, CALLM and RTM, the coprocessor interface, the long-word instruction
+  prefetch (instructions are still fetched a word at a time), the 68020 exception frames (an interrupt with M = 1 does
+  not yet clear M and stack a throwaway frame on the ISP; the exceptions above still stack the 68010's format $0 frame)
+  and trace modes (T0 is kept but does not trace), the instruction cache, and the 68020 timing (the new instructions
+  take only their bus cycles).
 
 ### Running: reset(), step() and run()
 

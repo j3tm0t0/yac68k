@@ -96,8 +96,9 @@ public:
     void tasWaits(uint32_t addr, bool write);
     uint32_t busReadCycle(uint32_t addr, int n, int fc);
     void busWriteCycle(uint32_t addr, int n, uint32_t v, int fc);
-    template <int S> uint32_t readCycles(uint32_t addr, int fc);
-    template <int S> void writeCycles(uint32_t addr, uint32_t v, int fc);
+    // FAST = false: never through a fast page (MOVES, whose space need not be the one of the page)
+    template <int S, bool FAST = true> uint32_t readCycles(uint32_t addr, int fc);
+    template <int S, bool FAST = true> void writeCycles(uint32_t addr, uint32_t v, int fc);
     // A word or long access at an odd address is an address error on the 68000 and 68010, but not on the 68020
     // (UM 5-14). An odd instruction fetch is one on all models
     static bool oddFault(uint32_t addr) { return MODEL < 2 && (addr & 1); }
@@ -176,6 +177,17 @@ public:
     template <int S> void opMoves(uint16_t op);
     void opBkpt(uint16_t op);
     uint16_t movesRead(uint32_t addr, int size, int fc);
+    template <int S> void moves020(uint32_t addr, uint16_t ext, bool toMem, int fc);
+    // src/m68020_ops.inc
+    void opMulL(uint16_t op);
+    void opDivL(uint16_t op);
+    void opChkL(uint16_t op);
+    template <int S> void opChk2(uint16_t op);
+    void opLinkL(uint16_t op);
+    void opExtb(uint16_t op);
+    void opTrapcc(uint16_t op);
+    void bccLong(uint16_t op);
+    template <bool UNPK> void opPack(uint16_t op);
     void movesWrite(uint32_t addr, int size, uint16_t v, int fc);
     void opNop(uint16_t op);
     void opReset(uint16_t op);
