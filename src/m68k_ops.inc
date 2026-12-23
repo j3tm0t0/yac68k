@@ -633,10 +633,10 @@ void Cpu::opLink(uint16_t op) {
 
 void Cpu::opUnlk(uint16_t op) {
     int an = REG;
-    a_[7] = a_[an];
-    uint32_t v = read<4>(a_[7]);
-    a_[7] += 4;
-    a_[an] = v;
+    // An から読んでから A7 を変える。An が奇数ならアドレスエラーで、A7 は元のまま (SingleStepTests/m68000 と同じ)
+    uint32_t v = read<4>(a_[an]);
+    a_[7] = a_[an] + 4;
+    a_[an] = v; // UNLK A7 では A7 = 読んだ値
     prefetch();
 }
 
@@ -657,9 +657,11 @@ void Cpu::opStop(uint16_t) {
         privilegeViolation();
         return;
     }
-    uint16_t imm = readExt();
-    setSR(imm);
-    prefetch();
+    // 即値は IRC にあるのでバスアクセスはない (4 サイクル)。PC は次の命令を指すが、IRD / IRC は読み直さない。
+    // 停止状態から抜けるのは割り込みかトレース例外で、どちらも積む PC は次の命令、新しい命令は jump() で読む
+    setSR(irc_);
+    pc_ += 4;
+    idle(4);
     stopped_ = true;
 }
 

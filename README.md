@@ -15,17 +15,12 @@ Status: 0.x. The API described here may still change between 0.x versions.
 - Optional direct-access page table ("fast pages") so plain RAM and ROM reads and writes skip the bus callbacks.
 
 Not supported: 68010 and later CPUs (68020/030/040/060 instructions, VBR, MOVEC), FPU, MMU, bus arbitration (BR/BG).
-The 68000 E-clock / VPA synchronisation of autovectored interrupts is an approximation (a fixed number of cycles).
+The 68000 E-clock / VPA synchronisation of autovectored interrupts is an approximation (a fixed number of cycles:
+an autovectored interrupt takes 48 cycles, 4 more than the manual's 44, which assumes a 4-cycle IACK).
 
 Choices where test data or references disagree: ADDQ.L / SUBQ.L #,An take 8 cycles; DIVS that overflows although
 the upper word of |dividend| is below |divisor| takes the cycles of the normal formula (as in SingleStepTests/m68000).
 See also the known differences under [Tests](#tests).
-
-Known differences from the MC68000 user's manual, to be fixed:
-
-- STOP takes 8 cycles (4 in the manual's table).
-- An interrupt with a vector number from `interruptAck()` takes 40 cycles (44 in the manual's table).
-- UNLK with an odd An halts the CPU (double fault) instead of taking a normal address error.
 
 Requires GCC or Clang (C++11 or later; the core uses `__attribute__((always_inline))`).
 
@@ -104,7 +99,13 @@ cpu.step();             // one instruction (or one exception), returns the cycle
 - Do not call `step()`, `run()` or `reset()` from a callback.
 - Interrupts: `cpu.setIPL(level)` (0-7) whenever the interrupt lines change. Level 7 is edge-triggered and is sampled
   between instructions, so a 7 -> 0 change inside one instruction is missed.
-- `halted()` is true after a double fault; `stopped()` while waiting in STOP. `waitingInStop()` is true while
+- `halted()` is true after a double fault; `stopped()` while waiting in STOP. While stopped, `getRegisters()` gives the
+  address of the STOP instruction as PC and the STOP and its immediate as the prefetch words (STOP fetches nothing);
+  an interrupt or trace exception stacks the address of the next instruction. Passing those registers to
+  `setRegisters()` leaves the stopped state, so the CPU executes the STOP again (an interrupt taken before that
+  returns to the STOP; in user mode the STOP is a privilege violation; with T set by the STOP, the trace exception
+  follows it). Use `saveState()` / `loadState()` to keep the
+  stopped state. `waitingInStop()` is true while
   stopped and the current IPL would not wake the CPU, so a caller can skip ahead to the next device event.
 - `getRegisters()` / `setRegisters()` read and write `m68k::Registers` (D0-D7, A0-A6, USP, SSP, SR, PC and the two
   prefetch words). `setRegisters()` also clears the halted and stopped states. `setCycles()` replaces the cycle counter.
@@ -180,15 +181,14 @@ The converter and runner used for this are not in this repository yet.
 | Tests | Count | Pass |
 | --- | ---: | ---: |
 | Start with the T (trace) bit set: excluded, because the data does not take the trace exception that follows | 158,894 | - |
-| Compared | 158,606 | 129,858 (81.9%) |
+| Compared | 158,606 | 130,490 (82.3%) |
 | - with an address error (the data has "re" / "we" bus cycles) | 27,811 | 0 (0%) |
-| - without an address error | 130,795 | 129,858 (99.3%) |
+| - without an address error | 130,795 | 130,490 (99.8%) |
 
-Of the compared tests without an address error, every test of 124 of the 127 files passes. The 937 others:
+Of the compared tests without an address error, every test of 125 of the 127 files passes. The 305 others:
 
 | File | Fails | Difference |
 | --- | ---: | --- |
-| `STOP` | 632 of 1,267 | the data keeps PC and the prefetch words and takes 4 cycles; the core moves PC past the immediate word and takes 8 |
 | `LINK` | 156 of 1,273 | `LINK A7`: the data pushes A7 before the decrement, the core after it |
 | `CHK` | 149 of 793 | trap because Dn < 0 (Dn not above the bound): the core takes 2 cycles more (98 tests); N flag, undefined in the manual, when there is no trap (51 tests) |
 

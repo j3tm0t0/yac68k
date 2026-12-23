@@ -69,7 +69,9 @@ void Cpu::getRegisters(Registers& r) const {
         r.ssp = inactiveSp_;
     }
     r.sr = getSR();
-    r.pc = pc_;
+    // STOP で停止中は pc_ が次の命令を指し、IRD / IRC は STOP とその即値のまま。PC は STOP の番地を返し、
+    // PC とプリフェッチの 2 語を合わせる (setRegisters() に戻すと STOP をもう一度実行する)
+    r.pc = stopped_ ? pc_ - 4 : pc_;
     r.prefetch[0] = ird_;
     r.prefetch[1] = irc_;
 }
@@ -294,6 +296,7 @@ void Cpu::interrupt(int level) {
         vec = bus_->interruptAck(level);
     }
     inIack_ = false;
+    idle(4); // マニュアルの 44 サイクル (IACK を 4 サイクルとして) に合わせる
     if (vec == -1) {
         vec = 24 + level;
         idle(4); // VPA 同期 (概算)

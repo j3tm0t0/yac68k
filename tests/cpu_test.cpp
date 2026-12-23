@@ -224,6 +224,14 @@ void testAutovectorInterrupt() {
     CHECK_EQ(r.sr, 0x2300);
     checkFrame(r.ssp, 0x2200, 0x1002);
     cpu.setIPL(0);
+
+    // サイクル数: マニュアルの 44 に VPA 同期の概算 4 を足す
+    setup();
+    mem.w16(0x1000, 0x4e71);
+    startAt(cpu, 0x2000);
+    cpu.setIPL(3);
+    CHECK_EQ(cpu.step(), 48);
+    cpu.setIPL(0);
 }
 
 void testVectoredInterrupt() {
@@ -232,7 +240,7 @@ void testVectoredInterrupt() {
     mem.ackVector = 0x40; // MFP のようにベクタ番号を返す
     startAt(cpu, 0x0000, 0x7000);
     cpu.setIPL(6);
-    cpu.step();
+    CHECK_EQ(cpu.step(), 44); // マニュアルの表と同じ (IACK を 4 サイクルとして)
     m68k::Registers r = regs(cpu);
     CHECK_EQ(r.pc, 0x4000 + 0x40 * 0x10);
     CHECK_EQ(r.sr, 0x2600);
@@ -258,19 +266,56 @@ void testStop() {
     mem.w16(0x1000, 0x4e72); // STOP #$2000
     mem.w16(0x1002, 0x2000);
     mem.w16(0x1004, 0x4e71);
+    mem.busErrorAddr = 0x1004; // STOP は次の命令を読まない (読むとバスエラーになる)
     startAt(cpu, 0x2700);
-    cpu.step();
+    CHECK_EQ(cpu.step(), 4); // マニュアルの表と同じ。即値は IRC にあるのでバスアクセスはない
     CHECK_EQ(cpu.stopped(), true);
-    CHECK_EQ(regs(cpu).sr, 0x2000);
-    uint32_t pc = regs(cpu).pc;
-    cpu.step();
-    CHECK_EQ(regs(cpu).pc, pc); // 停止中は進まない
+    m68k::Registers r = regs(cpu);
+    CHECK_EQ(r.sr, 0x2000);
+    // 停止中の PC は STOP の番地、プリフェッチは STOP とその即値 (SingleStepTests/m68000 と同じ)
+    CHECK_EQ(r.pc, 0x1000);
+    CHECK_EQ(r.prefetch[0], 0x4e72);
+    CHECK_EQ(r.prefetch[1], 0x2000);
+    CHECK_EQ(cpu.step(), 4);
+    CHECK_EQ(regs(cpu).pc, 0x1000); // 停止中は進まない
     cpu.setIPL(1);
     cpu.step();
     CHECK_EQ(cpu.stopped(), false);
-    m68k::Registers r = regs(cpu);
+    r = regs(cpu);
     CHECK_EQ(r.pc, 0x4000 + 25 * 0x10);
     checkFrame(r.ssp, 0x2000, 0x1004); // STOP の次から再開する
+    cpu.setIPL(0);
+}
+
+// 停止中に getRegisters() / setRegisters() すると、STOP をもう一度実行して止まる。再開する PC は変わらない。
+// STOP を実行する前に割り込みが入れば、積む PC は STOP の番地 (レジスタの PC から実行を始める CPU と同じ)
+void testStopRegistersRoundTrip() {
+    m68k::Cpu& cpu = setup();
+    mem.w16(0x1000, 0x4e72); // STOP #$2000
+    mem.w16(0x1002, 0x2000);
+    startAt(cpu, 0x2700);
+    cpu.step();
+    m68k::Registers r = regs(cpu);
+    cpu.setRegisters(r);
+    CHECK_EQ(cpu.stopped(), false);
+    CHECK_EQ(cpu.step(), 4);
+    CHECK_EQ(cpu.stopped(), true);
+    CHECK_EQ(regs(cpu).pc, 0x1000);
+    cpu.setIPL(1);
+    cpu.step();
+    r = regs(cpu);
+    CHECK_EQ(r.pc, 0x4000 + 25 * 0x10);
+    checkFrame(r.ssp, 0x2000, 0x1004);
+    cpu.setIPL(0);
+
+    startAt(cpu, 0x2700);
+    cpu.step();
+    cpu.setRegisters(regs(cpu));
+    cpu.setIPL(1);
+    cpu.step();
+    r = regs(cpu);
+    CHECK_EQ(r.pc, 0x4000 + 25 * 0x10);
+    checkFrame(r.ssp, 0x2000, 0x1000);
     cpu.setIPL(0);
 }
 
@@ -326,9 +371,10 @@ void testTraceStop() {
     mem.w16(0x1000, 0x4e72); // STOP #$A700 (T=1 のまま)
     mem.w16(0x1002, 0xa700);
     startAt(cpu, 0xa700);
-    cpu.step(); // STOP のあとトレース例外に入り、停止状態から抜ける
+    CHECK_EQ(cpu.step(), 4 + 34); // STOP のあとトレース例外に入り、停止状態から抜ける
     CHECK_EQ(cpu.stopped(), false);
     CHECK_EQ(regs(cpu).pc, 0x4000 + 9 * 0x10);
+    checkFrame(regs(cpu).ssp, 0xa700, 0x1004); // 積む PC は STOP の次
     cpu.step(); // ハンドラの NOP が実行される
     CHECK_EQ(regs(cpu).pc, 0x4000 + 9 * 0x10 + 2);
 }
@@ -348,7 +394,7 @@ void testSpuriousInterrupt() {
     mem.berrOnAck = true;
     startAt(cpu, 0x2000);
     cpu.setIPL(3);
-    cpu.step();
+    CHECK_EQ(cpu.step(), 44);
     m68k::Registers r = regs(cpu);
     CHECK_EQ(r.pc, 0x4000 + 24 * 0x10);
     CHECK_EQ(r.ssp, 0x8000 - 6);
@@ -392,6 +438,53 @@ void testBusError() {
     CHECK_EQ(mem.r32(r.ssp + 2), 0xe80000); // アクセスしたアドレス
     CHECK_EQ(mem.r16(r.ssp + 6), 0x3039);   // 命令
     CHECK_EQ(mem.r16(r.ssp) & 0x1f, 0x15);  // 読み出し、スーパーバイザデータ
+}
+
+void testUnlk() {
+    m68k::Cpu& cpu = setup();
+    mem.w16(0x1000, 0x4e5e); // UNLK A6
+    mem.w32(0x6000, 0x12345678);
+    startAt(cpu, 0x2700);
+    m68k::Registers r = regs(cpu);
+    r.a[6] = 0x6000;
+    cpu.setRegisters(r);
+    CHECK_EQ(cpu.step(), 12);
+    r = regs(cpu);
+    CHECK_EQ(r.ssp, 0x6004);
+    CHECK_EQ(r.a[6], 0x12345678);
+    CHECK_EQ(r.pc, 0x1002);
+}
+
+// UNLK An で An が奇数: (An) の読み出しでアドレスエラー。A7 は An にならず、スタックフレームは元の SSP に積む
+void testUnlkOddAn() {
+    for (int user = 0; user < 2; user++) {
+        m68k::Cpu& cpu = setup();
+        mem.w16(0x1000, 0x4e58); // UNLK A0
+        startAt(cpu, user ? 0x0000 : 0x2700);
+        m68k::Registers r = regs(cpu);
+        r.a[0] = 0x3001;
+        cpu.setRegisters(r);
+        CHECK_EQ(cpu.step(), 50); // SingleStepTests/m68000 は 58 (アドレスエラー全般の差。README の Tests)
+        CHECK_EQ(cpu.halted(), false);
+        r = regs(cpu);
+        CHECK_EQ(r.pc, 0x4000 + 3 * 0x10);
+        CHECK_EQ(r.ssp, 0x8000 - 14);
+        CHECK_EQ(r.usp, 0x7000);
+        CHECK_EQ(r.a[0], 0x3001);
+        CHECK_EQ(mem.r32(r.ssp + 2), 0x3001);                     // アクセスしたアドレス
+        CHECK_EQ(mem.r16(r.ssp + 6), 0x4e58);                     // 命令
+        CHECK_EQ(mem.r16(r.ssp) & 0x1f, user ? 0x11 : 0x15);       // 読み出し、データ空間
+    }
+
+    // UNLK A7 で SSP が奇数: 例外フレームも奇数の SSP に積もうとするのでダブルフォルトになる
+    m68k::Cpu& cpu = setup();
+    mem.w16(0x1000, 0x4e5f); // UNLK A7
+    startAt(cpu, 0x2700);
+    m68k::Registers r = regs(cpu);
+    r.ssp = 0x7001;
+    cpu.setRegisters(r);
+    cpu.step();
+    CHECK_EQ(cpu.halted(), true);
 }
 
 void testDoubleFault() {
@@ -449,6 +542,31 @@ void testSaveLoadState() {
     CHECK_EQ(second.sr, first.sr);
     CHECK_EQ(cpu.cycles(), firstCycles);
     CHECK_EQ(cpu.stopped(), true);
+}
+
+// 停止中に saveState() した状態は、loadState() のあとも停止したまま。割り込みで STOP の次から再開する
+void testSaveLoadStopped() {
+    m68k::Cpu& cpu = setup();
+    mem.w16(0x1000, 0x4e72); // STOP #$2000
+    mem.w16(0x1002, 0x2000);
+    startAt(cpu, 0x2700);
+    cpu.step();
+    m68k::CpuState saved;
+    cpu.saveState(saved);
+    startAt(cpu, 0x2700); // 別の状態にしてから戻す
+    CHECK_EQ(cpu.loadState(saved), true);
+    CHECK_EQ(cpu.stopped(), true);
+    m68k::Registers r = regs(cpu);
+    CHECK_EQ(r.pc, 0x1000);
+    CHECK_EQ(r.prefetch[0], 0x4e72);
+    CHECK_EQ(r.prefetch[1], 0x2000);
+    CHECK_EQ(cpu.step(), 4);
+    cpu.setIPL(1);
+    cpu.step();
+    r = regs(cpu);
+    CHECK_EQ(r.pc, 0x4000 + 25 * 0x10);
+    checkFrame(r.ssp, 0x2000, 0x1004);
+    cpu.setIPL(0);
 }
 
 // loadState() は版や範囲の外の値を受け付けず、何も変えない。実行中だけ立つフラグは落とす
@@ -554,6 +672,7 @@ int main() {
         {"vectored interrupt", testVectoredInterrupt},
         {"nmi", testNmi},
         {"stop", testStop},
+        {"stop registers", testStopRegistersRoundTrip},
         {"trace", testTrace},
         {"trace not after line F", testTraceNotAfterLineF},
         {"divide by zero", testDivideByZero},
@@ -563,9 +682,12 @@ int main() {
         {"pc-relative fc", testPcRelativeFc},
         {"reset instruction", testResetInstruction},
         {"bus error", testBusError},
+        {"unlk", testUnlk},
+        {"unlk odd An", testUnlkOddAn},
         {"double fault", testDoubleFault},
         {"user function codes", testUserFunctionCodes},
         {"save / load state", testSaveLoadState},
+        {"save / load in STOP", testSaveLoadStopped},
         {"load state checks", testLoadStateChecks},
         {"run edges", testRunEdges},
         {"run with a large wait", testRunLargeWait},
