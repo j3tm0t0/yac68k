@@ -15,6 +15,7 @@ CpuCore::CpuCore(Bus* bus) : bus_(bus) {
     sflag_ = true;
     tflag_ = false;
     imask_ = 7;
+    new (&cache_.inst020) DirectCache<64, 1>; // the active member of the union from here on
     cache_.inst020.clear();
     updateAttention();
 }

@@ -339,7 +339,8 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
 - Not yet: CALLM and RTM, the coprocessor interface, the 68020 exception frames (an interrupt with M = 1 does
   not yet clear M and stack a throwaway frame on the ISP; the exceptions above still stack the 68010's format $0 frame)
   and trace modes (T0 is kept but does not trace), and the 68020 timing (the new instructions take only their bus
-  cycles, and a cache hit takes none).
+  cycles, and a cache hit takes none; until then every 68020 instruction takes at least 2 clocks, the shortest
+  cache-case time in UM section 8, so that a loop served by the cache still advances `run()`).
 
 ### Running: reset(), step() and run()
 
