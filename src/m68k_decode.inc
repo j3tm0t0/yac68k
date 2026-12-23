@@ -160,7 +160,8 @@ template <int OP> static H arith(uint16_t op, int eaDnSet) {
 
 static H decodeLine0(uint16_t op) {
     int sz = (op >> 6) & 3;
-    if ((op & 0x0138) == 0x0108) return (op & 0x40) ? &C::template thunk<&C::template opMovep<4>> : &C::template thunk<&C::template opMovep<2>>;
+    if ((op & 0x0138) == 0x0108)
+        return (op & 0x40) ? &C::template thunk<&C::template opMovep<4>> : &C::template thunk<&C::template opMovep<2>>;
     if (op & 0x0100) {
         int t = (op >> 6) & 3;
         return eaOk(op, t == 0 ? EA_DATA : EA_DALT) ? bitDyn(t) : nullptr;
@@ -245,11 +246,15 @@ static H decodeLine4(uint16_t op) {
     if ((op & 0xfff8) == 0x48c0) return &C::template thunk<&C::template opExt<4>>;
     if ((op & 0xff80) == 0x4880) { // mode 0 is EXT
         if (!eaOk(op, EA_AI | EA_PD | EA_DI | EA_IX | EA_AW | EA_AL)) return nullptr;
-        return (op & 0x40) ? &C::template thunk<&C::template opMovemToMem<4>> : &C::template thunk<&C::template opMovemToMem<2>>;
+        return (op & 0x40)
+                ? &C::template thunk<&C::template opMovemToMem<4>>
+                : &C::template thunk<&C::template opMovemToMem<2>>;
     }
     if ((op & 0xff80) == 0x4c80) {
         if (!eaOk(op, EA_AI | EA_PI | EA_DI | EA_IX | EA_AW | EA_AL | EA_PCD | EA_PCX)) return nullptr;
-        return (op & 0x40) ? &C::template thunk<&C::template opMovemToReg<4>> : &C::template thunk<&C::template opMovemToReg<2>>;
+        return (op & 0x40)
+                ? &C::template thunk<&C::template opMovemToReg<4>>
+                : &C::template thunk<&C::template opMovemToReg<2>>;
     }
     if ((op & 0xffc0) == 0x4ac0) return eaOk(op, EA_DALT) ? &C::template thunk<&C::opTas> : nullptr;
     if ((op & 0xff00) == 0x4a00) return eaOk(op, EA_DALT) ? tst(sz) : nullptr;
@@ -283,11 +288,15 @@ static H decodeAddSub(uint16_t op, bool sub) {
     int mode = (op >> 3) & 7;
     if (opmode == 3) {
         if (!eaOk(op, EA_ALL)) return nullptr;
-        return sub ? &C::template thunk<&C::template opAdda<2, true>> : &C::template thunk<&C::template opAdda<2, false>>;
+        return sub
+                ? &C::template thunk<&C::template opAdda<2, true>>
+                : &C::template thunk<&C::template opAdda<2, false>>;
     }
     if (opmode == 7) {
         if (!eaOk(op, EA_ALL)) return nullptr;
-        return sub ? &C::template thunk<&C::template opAdda<4, true>> : &C::template thunk<&C::template opAdda<4, false>>;
+        return sub
+                ? &C::template thunk<&C::template opAdda<4, true>>
+                : &C::template thunk<&C::template opAdda<4, false>>;
     }
     if (opmode >= 4 && mode <= 1) return sub ? addxSubx<true>(opmode & 3) : addxSubx<false>(opmode & 3);
     return sub ? arith<OP_SUB>(op, EA_ALL) : arith<OP_ADD>(op, EA_ALL);
@@ -312,7 +321,8 @@ static H decodeLineC(uint16_t op) {
     int mode = (op >> 3) & 7;
     if (opmode == 3) return eaOk(op, EA_DATA) ? &C::template thunk<&C::template opMul<false>> : nullptr;
     if (opmode == 7) return eaOk(op, EA_DATA) ? &C::template thunk<&C::template opMul<true>> : nullptr;
-    if ((op & 0xf1f8) == 0xc140 || (op & 0xf1f8) == 0xc148 || (op & 0xf1f8) == 0xc188) return &C::template thunk<&C::opExg>;
+    if ((op & 0xf1f8) == 0xc140 || (op & 0xf1f8) == 0xc148 || (op & 0xf1f8) == 0xc188)
+        return &C::template thunk<&C::opExg>;
     if (opmode == 4 && mode <= 1) return &C::template thunk<&C::template opBcd<false>>;
     return arith<OP_AND>(op, EA_DATA);
 }

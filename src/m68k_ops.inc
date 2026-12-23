@@ -232,7 +232,8 @@ template <int MODEL> template <int S> void Core<MODEL>::opSubq(uint16_t op) {
 //   the high word and leave V and C unchanged. The other modes set them as usual
 // - Memory source: (An) and (An)+ (and an absolute long write done before the extension words are refilled) set N and Z
 //   from the last word read, the other modes from the first word read (the high word), and clear V and C
-template <int MODEL> void Core<MODEL>::moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int sreg, int dmode, bool absLongMem) {
+template <int MODEL>
+void Core<MODEL>::moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int sreg, int dmode, bool absLongMem) {
     if (!isRegOrImm(smode, sreg)) {
         bool last = absLongMem || dmode == 2 || dmode == 3; // reads the high word first, then the low word
         setNZ<2>(last ? v & 0xffff : v >> 16);

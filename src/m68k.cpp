@@ -7,10 +7,21 @@
 
 namespace m68k {
 
-static_assert(sizeof(Core<0>) == sizeof(detail::CpuCore), "Core<MODEL> must not add data members");
+static_assert(sizeof(Core<0>) == sizeof(detail::CpuCore) && alignof(Core<0>) == alignof(detail::CpuCore),
+              "Core<MODEL> must not add data members");
+
+#ifdef YAC68K_INSTANTIATE_ALL
+// Coverage builds only: other builds instantiate what is used, and an explicit instantiation makes every member an
+// exported weak symbol, which costs a call through a stub per instruction on some platforms
+template class Core<0>;
+#endif
 
 namespace {
-Core<0>* core68000(unsigned char* storage) { return static_cast<Core<0>*>(reinterpret_cast<detail::CpuCore*>(storage)); }
+// The core was constructed in storage_ by placement new and is reached through the storage (std::launder would be the
+// C++17 form; the core has no const or reference members, and <new> is not available without a C++ library)
+Core<0>* core68000(unsigned char* storage) {
+    return static_cast<Core<0>*>(reinterpret_cast<detail::CpuCore*>(storage));
+}
 } // namespace
 
 Cpu::Cpu(Bus* bus) {
