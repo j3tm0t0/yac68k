@@ -24,7 +24,7 @@ namespace {
 Core<0>* core68000(unsigned char* storage) { return YAC68K_LAUNDER(reinterpret_cast<Core<0>*>(storage)); }
 } // namespace
 
-Cpu::Cpu(Bus* bus) {
+Cpu::Cpu(Bus* bus, detail::SameSettings) {
     // The opcode table is built once, by the first constructor. C++11 initializes a function-local static once, also
     // when several threads construct the first Cpu at the same time (the compiler guards it, with __cxa_guard_acquire
     // and __cxa_guard_release on GCC and Clang: docs/platforms.md).

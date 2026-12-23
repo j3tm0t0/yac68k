@@ -11,6 +11,8 @@
 # 4. yac68k.cmake source list  tests/consumer/sources
 # 5. yac68k.mk                 tests/consumer/Makefile
 # 6. plain source files        c++ on the command line
+#
+# It also checks that a program does not link with a library that was compiled with another jmp_buf.
 set -eu
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -83,4 +85,17 @@ mkdir -p "$work/plain"
 "$cxx" -std=c++11 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -I"$root/include" \
     "$root/src/m68k.cpp" "$root/src/m68k_state.cpp" "$root/examples/hello.cpp" -o "$work/plain/consumer"
 run "plain source files" "$work/plain/consumer"
+
+echo "== a library built with other settings"
+echo 'typedef long jmp_buf[1000];' >"$work/plain/other_setjmp.h"
+"$cxx" -std=c++11 -I"$root/include" -c "$root/src/m68k.cpp" -o "$work/plain/m68k.o"
+"$cxx" -std=c++11 -I"$root/include" -c "$root/src/m68k_state.cpp" -o "$work/plain/m68k_state.o"
+"$cxx" -std=c++11 -I"$root/include" -I"$work/plain" -DYAC68K_SETJMP_HEADER='"other_setjmp.h"' \
+    -c "$root/examples/hello.cpp" -o "$work/plain/hello.o"
+if "$cxx" "$work/plain/m68k.o" "$work/plain/m68k_state.o" "$work/plain/hello.o" -o "$work/plain/mismatch" \
+    >"$work/plain/link.log" 2>&1; then
+    fail "a program linked with a library that has another jmp_buf"
+fi
+grep LibraryBuiltWithOtherSettings "$work/plain/link.log" ||
+    fail "the linker failed for another reason: $(cat "$work/plain/link.log")"
 echo "all consumers OK"
