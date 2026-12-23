@@ -508,8 +508,8 @@ bool start040(m68k::Cpu& cpu) {
     frame $0. An exception of the instruction itself comes after it: frame $2 with vector 11 for an instruction that the
     chip leaves to software (UM40 9-21), $3 for FMOVE to memory or Dn (UM40 8-23). +$08 is the address of the operand; 0
     without one in memory, and that of the first extension word if it is immediate (choices).
-  - After a bus error An, the registers and the state for FSAVE are as before the instruction. FMOVEM reads all of
-    memory before it changes a register. FScc has set BSUN in FPSR already when its write fails.
+  - After a bus error in an extension word or an operand, An, the registers and the state for FSAVE are as before the
+    instruction. FMOVEM reads all of memory before it changes a register.
   - FBcc with an odd target takes the address error also when it does not branch (UM40 8-8), and so does FDBcc (a
     choice).
   - FSAVE writes its frame from the lowest address up (a choice). FRESTORE of an unknown format is a format error, which
@@ -521,8 +521,8 @@ bool start040(m68k::Cpu& cpu) {
   - The registers are also in `m68k::M68040FpuRegisters`, with `M68040Fpu::getRegisters()` and `setRegisters()`, which
     returns false and changes nothing for a bit that does not exist. They are not part of `CpuState`. `reset()` and a
     change to the 68040 reset the FPU.
-- Not yet: translation, the MMU and cache instructions, MOVE16, the caches, the state of the FPU, the access error frame
-  $7 (a bus error still stacks the 68000's frame), and the 68040 timing. The design is in #17.
+- Not yet: translation, the MMU and cache instructions, MOVE16, the caches, saving the state of the FPU, the access
+  error frame $7 (a bus error still stacks the 68000's frame), and the 68040 timing. The design is in #17.
 
 ### Running: reset(), step() and run()
 

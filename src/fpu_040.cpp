@@ -433,6 +433,7 @@ void Fpu040::frameSaved() {
 
 int Fpu040::condition(uint16_t predicate, bool& result) {
     if (pending_) return pending_;
+    remember();
     trap_ = kFrameNull;
     if (!evaluate(predicate, result) || !(fpcr_ >> 8 & kBsun)) return kNoException;
     // Nothing in the frame is of use to the handler (UM 9-26), but FSAVE has to end the exception

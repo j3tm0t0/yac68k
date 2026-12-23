@@ -289,6 +289,7 @@ public:
     uint32_t fpRead040(uint16_t op, int len, uint32_t* data);
     void fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data);
     void fpMovem040(uint16_t op, uint16_t word);
+    bool fpPending040();
     bool fpCondition040(uint16_t predicate, bool& result);
     void opFpGeneral040(uint16_t op);
     void opFpBcc040(uint16_t op);
