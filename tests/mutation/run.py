@@ -15,6 +15,7 @@ import argparse
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -105,9 +106,10 @@ class Builder:
         self.tests = sorted((ROOT / "tests").glob("*_test.cpp")) + sorted((ROOT / "tests").glob("*/*_test.cpp"))
         self.units = sorted((ROOT / "src").glob("*.cpp"))
 
-    def compile(self, source, include, out):
-        command = [self.cxx, "-std=c++11", "-O1", "-I", str(include), "-c", str(source), "-o", str(out)]
-        return self.error(command)
+    def compile(self, source, tree, out):
+        """Compiles with the headers of `tree`, and writes the names of the files used to a .d file next to `out`"""
+        return self.error([self.cxx, "-std=c++11", "-O1", "-I", str(tree / "include"), "-I", str(tree / "src"),
+                           "-MMD", "-MF", str(out.with_suffix(".d")), "-c", str(source), "-o", str(out)])
 
     @staticmethod
     def error(command):
@@ -115,31 +117,43 @@ class Builder:
         r = subprocess.run(command, capture_output=True, text=True)
         return (r.stderr or f"exit status {r.returncode}") if r.returncode else None
 
-    def compile_tests(self, include, out):
+    def compile_original(self, tree):
+        """Compiles the tests with the unchanged headers, and notes which files of src/ and include/ each one uses"""
+        self.original, self.uses = tree, []
         for i, t in enumerate(self.tests):
-            error = self.compile(t, include, out / f"test{i}.o")
+            error = self.compile(t, tree, tree / f"test{i}.o")
             if error:
                 return error
+            rule = (tree / f"test{i}.d").read_text(encoding="utf-8")
+            files = [pathlib.Path(f).resolve() for f in shlex.split(rule.split(": ", 1)[1])]
+            for f in files:
+                if ROOT / "src" in f.parents or ROOT / "include" in f.parents:
+                    return f"{t} includes {f} by a path that does not depend on -I: it would not see the change"
+            self.uses.append({f.relative_to(tree.resolve()) for f in files if tree.resolve() in f.parents})
         return None
 
     @staticmethod
     def name(test):
         return test.relative_to(ROOT / "tests").with_suffix("").as_posix()
 
-    def run(self, tree, test_objects):
-        """Builds the core of `tree` and runs the tests. Returns {name: how it ended} of those that fail, or a compiler
-        error"""
+    def run(self, tree, changed=None):
+        """Builds the core of `tree`, where the file `changed` differs from the original, and runs the tests. Returns
+        {name: how it ended} of those that fail, or a compiler error"""
         core = []
         for unit in self.units:
             out = tree / f"core_{unit.stem}.o"
-            error = self.compile(tree / "src" / unit.name, tree / "include", out)
+            error = self.compile(tree / "src" / unit.name, tree, out)
             if error:
                 return None, error
             core.append(str(out))
         failed = {}
         for i, t in enumerate(self.tests):
-            program = tree / f"test{i}"
-            error = self.error([self.cxx, str(test_objects / f"test{i}.o"), *core, "-o", str(program)])
+            program, test_object = tree / f"test{i}", self.original / f"test{i}.o"
+            error = None
+            if changed in self.uses[i]:
+                test_object = tree / f"test{i}.o"
+                error = self.compile(t, tree, test_object)
+            error = error or self.error([self.cxx, str(test_object), *core, "-o", str(program)])
             if error:
                 return None, error
             try:
@@ -191,10 +205,9 @@ def main():
             if m.test and m.test not in map(builder.name, builder.tests):
                 sys.exit(f"mutations.txt:{m.line}: there is no test {m.test}")
         original = builder.tree("original")
-        error = builder.compile_tests(original / "include", original)
-        failed = None
+        failed, error = None, builder.compile_original(original)
         if not error:
-            failed, error = builder.run(original, original)
+            failed, error = builder.run(original)
         if error or failed:
             sys.exit(f"the unchanged core fails: {error or ', '.join(failed)}")
 
@@ -205,13 +218,7 @@ def main():
             relative = path.relative_to(ROOT)
             text = texts[path]
             (tree / relative).write_text(text[:start] + m.new + text[end:], encoding="utf-8")
-            # A change of a header is also one for the test programs
-            objects, error = original, None
-            if relative.parts[0] == "include":
-                objects, error = tree, builder.compile_tests(tree / "include", tree)
-            failed = None
-            if not error:
-                failed, error = builder.run(tree, objects)
+            failed, error = builder.run(tree, relative)
             shutil.rmtree(tree)
             return m, failed, error
 
