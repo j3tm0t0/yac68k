@@ -94,6 +94,15 @@ public:
     template <int S> void writeLongLowFirst(uint32_t addr, uint32_t v);
     template <int S> YAC68K_HOT void writeBack(uint32_t addr, uint32_t v);
     YAC68K_HOT uint16_t fetch(uint32_t addr);
+    // 68020 bus cycles (src/m68020_bus.inc)
+    int cycleBytes(uint32_t addr, int fc, bool fast);
+    uint32_t busReadCycle(uint32_t addr, int n, int fc);
+    void busWriteCycle(uint32_t addr, int n, uint32_t v, int fc);
+    template <int S> uint32_t readCycles(uint32_t addr, int fc);
+    template <int S> void writeCycles(uint32_t addr, uint32_t v, int fc);
+    // A word or long access at an odd address is an address error on the 68000 and 68010, but not on the 68020
+    // (UM 5-14). An odd instruction fetch is one on all models
+    static bool oddFault(uint32_t addr) { return MODEL < 2 && (addr & 1); }
     YAC68K_HOT uint16_t readExt();
     uint32_t readExtLong();
     YAC68K_HOT void prefetch();
