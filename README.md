@@ -135,9 +135,8 @@ c++ -O2 -fno-exceptions -fno-rtti -Iexternal/yac68k/include \
 The header is `yac68k/m68k.h`; everything is in namespace `m68k`. `yac68k/m68k_internal.h` has small inline helpers
 (operand size masks, sign extension) that other code may reuse.
 
-The API is what this section describes. Everything else that is public in `m68k::Cpu` (data members whose names end
-in `_`, and the bus access, addressing and instruction functions) is internal and may change. Most of those functions
-are defined inline in `src/m68k.cpp` and cannot be called from other files.
+The API is what this section describes. `m68k::detail` (the state of the CPU in `detail::CpuCore`) is internal and
+may change; the instruction code is in the class template `Core` in `src/m68k_core.h`, which is not installed.
 
 ### Memory map: the Bus
 
