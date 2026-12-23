@@ -130,10 +130,62 @@ void testRandom() {
     }
 }
 
+// A 32-bit port that counts the bus cycles for data
+class CycleBus : public Bus {
+public:
+    int cycles = 0;
+    int portWidth(uint32_t a, int fc) override {
+        Bus::portWidth(a, fc);
+        if ((fc & 3) == 1) cycles++;
+        return 32;
+    }
+};
+
+// Decisions of yac68k (issue #37), as the manuals don't give the bus cycles: the bytes of the field are read with as
+// few cycles as a 32-bit port allows, that is one per long word, and all reads come before the writes
+void testBusCycles() {
+    for (uint32_t k = 0; k < 4 * 5 * 2; k++) {
+        const uint32_t start = k & 3, bytes = k / 4 % 5 + 1;
+        const bool writes = k >= 20;
+        CycleBus bus;
+        Cpu cpu(&bus);
+        bus.cpu = &cpu;
+        bus.m.clear(k);
+        // BFSET or BFTST (A0){4:width}: up to 5 bytes, as the field begins inside the first one
+        const uint32_t op = writes ? 0xeed0 : 0xe8d0, width = bytes == 5 ? 32 : bytes * 8 - 4;
+        const uint32_t ext = 4 << 6 | (width & 31);
+        bus.m.write(CODE, 2, op);
+        bus.m.write(CODE + 2, 2, ext);
+        m68k::Registers r;
+        memset(&r, 0, sizeof r);
+        r.sr = 0x2000;
+        r.ssp = 0x00500000;
+        r.pc = CODE;
+        r.a[0] = 0x00600000 + start;
+        r.prefetch[0] = (uint16_t)op;
+        r.prefetch[1] = (uint16_t)ext;
+        cpu.setRegisters(r);
+        cpu.step();
+        const int longs = start + bytes > 4 ? 2 : 1;
+        t.expect(bus.cycles == longs * (writes ? 2 : 1), writes ? "BFSET" : "BFTST", "number of bus cycles");
+        bool wrote = false, order = true;
+        int data = 0;
+        for (int i = 0; i < bus.count; i++) {
+            if ((bus.log[i].fc & 3) != 1) continue;
+            data++;
+            if (bus.log[i].write) wrote = true;
+            else order = order && !wrote;
+        }
+        t.expect(order, "BFSET", "a read after a write");
+        t.expect(data == (int)bytes * (writes ? 2 : 1), writes ? "BFSET" : "BFTST", "number of bytes");
+    }
+}
+
 } // namespace
 
 int main() {
     testAllFields();
     testRandom();
+    testBusCycles();
     return t.finish("m68020 bitfield_test");
 }
