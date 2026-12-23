@@ -49,6 +49,15 @@ cd build && ctest
   Whoever adds a feature removes its lines there.
 - `opcode_test` also checks the 68010's table in a build with it: the 68000's instructions plus MOVE from CCR, RTD,
   MOVEC, MOVES and BKPT (46,002 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others.
+- `m68020_registers_test` (with `YAC68K_WITH_68020`; `tests/m68020/registers_test.cpp`): SR with T0 and M, USP, ISP and
+  MSP, the control registers, reset, 32 and 24 address bits, and saving and restoring the state. Written from the
+  manuals. Random programs that switch S and M are compared with a small model. `--all` also runs the parts that wait
+  for a later step of the 68020; without it they are listed as `pending`.
+- `m68030_mmu_model_test` (in every build; `tests/m68030/`): the reference model of the MC68030's MMU
+  (`mmu_model.h`) checked against the example trees, flowcharts and access counts of the User's Manual, and against
+  40,000 random trees with a bus error at each access. The model was written from the manual, has no code of the library,
+  and does not test it: the tests of the 68030 will compare the core with it. Its `Options` list what the manual leaves
+  open.
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7
@@ -185,10 +194,11 @@ tests/mutation/run.py --only MOVEM    # those with MOVEM in the name
 tests/mutation/run.py --check         # no mutation, only the unchanged core
 ```
 
-It needs Python 3.8 and a C++ compiler (`--cxx`; default `$CXX`, or `c++`). Run it by hand after a change of the structure
-of the core or of the tests, and for a new CPU model. CI runs only `--check`: the unchanged core must pass, so that the
-script keeps working. Entries that no longer fit the source, or name a test that does not run, give a warning there, not a
-failure. The entries are in `tests/mutation/mutations.txt`:
+It needs Python 3.8 and a C++ compiler (`--cxx`; default `$CXX`, or `c++`). Run it by hand after a change of the
+structure of the core or of the tests, and for a new CPU model. CI runs only `--check`: the unchanged core must pass, so
+that the script keeps working. Entries that no longer fit the source, or name a test that does not run, fail it too, so
+that a change of the core that moves an entry's text corrects the entry in the same pull request. The entries are in
+`tests/mutation/mutations.txt`:
 
 ```
 [CHK: exception for a value equal to the bound]

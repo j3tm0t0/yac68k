@@ -21,8 +21,9 @@
 namespace m68k {
 namespace detail {
 
-// MODEL: 0 for the MC68000, 1 for the MC68010 (in builds with YAC68K_WITH_68010). Core<MODEL> adds no data members
-// to CpuCore, so that Cpu can hold any model's core in the same storage.
+// MODEL: 0 for the MC68000, 1 for the MC68010, 2 for the MC68020 and MC68EC020. Core<MODEL> adds no data members to
+// CpuCore, so that Cpu can hold any model's core in the same storage. MODEL >= 1 is code for the 68010 and later;
+// where the 68020 differs from the 68010, the code tests MODEL == 1 or MODEL >= 2.
 template <int MODEL> class Core : public CpuCore {
 public:
     explicit Core(Bus* bus) : CpuCore(bus) {}
@@ -33,6 +34,16 @@ public:
     // 68010 and later: the format / vector offset word of an exception stack frame (format in bits 15-12, then the
     // vector offset, 4 * vector)
     static uint16_t formatWord(int format, int v) { return (uint16_t)((format << 12) | (((uint32_t)v * 4) & 0x0fff)); }
+
+    // SR: T0 and M exist on the 68020 only (CpuCore::getSR() / setSR() decide at run time, for the state functions)
+    uint16_t getSR() const { return MODEL >= 2 ? CpuCore::getSR() : getSR68000(); }
+    void setSR(uint16_t sr) {
+        if (MODEL >= 2) setSR68020(sr);
+        setSR68000(sr);
+    }
+
+    // Address bits on the bus: 24 on the 68000 and 68010 (a constant), 32 on the 68020, 24 on the 68EC020
+    uint32_t busMask() const { return MODEL >= 2 ? addrMask_ : 0xffffff; }
 
     // Instruction handler. Cheaper to call than a pointer to member function, and the table is half the size
     using Handler = void (*)(Core*, uint16_t);
@@ -74,6 +85,22 @@ public:
     template <int S> void writeLongLowFirst(uint32_t addr, uint32_t v);
     template <int S> YAC68K_HOT void writeBack(uint32_t addr, uint32_t v);
     YAC68K_HOT uint16_t fetch(uint32_t addr);
+    // 68020 bus cycles (src/m68020_bus.inc)
+    struct CycleClass {
+        int width;           // 8, 16, 32, or 0: no class width
+        const uint8_t* waits; // the class's 6 wait states, or nullptr without an extension block
+    };
+    uint8_t* cyclePage(uint32_t addr, int fc, bool write, CycleClass& c);
+    int cycleBytes(uint32_t addr, int fc, bool fast, int width);
+    void chargeCycle(const CycleClass& c, int n, bool write);
+    void tasWaits(uint32_t addr, bool write);
+    uint32_t busReadCycle(uint32_t addr, int n, int fc);
+    void busWriteCycle(uint32_t addr, int n, uint32_t v, int fc);
+    template <int S> uint32_t readCycles(uint32_t addr, int fc);
+    template <int S> void writeCycles(uint32_t addr, uint32_t v, int fc);
+    // A word or long access at an odd address is an address error on the 68000 and 68010, but not on the 68020
+    // (UM 5-14). An odd instruction fetch is one on all models
+    static bool oddFault(uint32_t addr) { return MODEL < 2 && (addr & 1); }
     YAC68K_HOT uint16_t readExt();
     uint32_t readExtLong();
     YAC68K_HOT void prefetch();

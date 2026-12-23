@@ -1,0 +1,161 @@
+// MC68020 bus cycles: Core<MODEL> with MODEL >= 2 (included from m68k_core.inc).
+// UM 5-5 to 5-21 and Table 5-6. Each operand is split into bus cycles. A cycle moves the bytes from its address up to
+// the next boundary of the port width (the device's, from Bus::portWidth(); 32 bits for a fast page), at most the rest
+// of the operand, in ascending address order. A cycle is one call, or two if no single call can make it (3 bytes, or
+// 2 bytes at 4n+1); it costs one bus cycle (4 clocks, until the 68020 timing). The Bus never gets a misaligned read16,
+// read32, write16 or write32.
+
+namespace m68k {
+namespace detail {
+
+// The page of a bus cycle at addr: its fast page (nullptr if none), and with an extension block its class's port width
+// and wait states. The read and write pointers of a page are the same kind of pointer here; a read only reads
+template <int MODEL> uint8_t* Core<MODEL>::cyclePage(uint32_t addr, int fc, bool write, CycleClass& c) {
+    int s = (fc >> 2) & 1;
+    uint32_t page = addr >> 16;
+    uint8_t* p = nullptr;
+    const ExtHeader* e = extMem_ ? ext() : nullptr;
+    int cls = 0;
+    if (page < (uint32_t)FAST_PAGES) {
+        p = write ? fastWrite_[s][page] : const_cast<uint8_t*>(fastRead_[s][page]);
+        if (e) cls = e->lowClass[page];
+    } else if (e) {
+        uint8_t a = e->area[page >> 8];
+        if (a & ExtHeader::AREA_DETAIL) {
+            const ExtDetail* d = extDetail(a & 0x7f);
+            cls = d->pageClass[page & 255];
+            p = write ? d->fastWrite[s][page & 255] : const_cast<uint8_t*>(d->fastRead[s][page & 255]);
+        } else {
+            cls = a;
+        }
+    }
+    if (e) {
+        c.width = e->classWidth[cls];
+        c.waits = e->classWaits[cls];
+    } else {
+        c.width = 0;
+        c.waits = nullptr;
+    }
+    return p;
+}
+
+// Bytes that a bus cycle at addr moves at most: up to the next boundary of the port. Width 0: a fast page is a 32-bit
+// port, otherwise the Bus says
+template <int MODEL> int Core<MODEL>::cycleBytes(uint32_t addr, int fc, bool fast, int width) {
+    if (width == 0) width = fast ? 32 : bus_->portWidth(addr, fc);
+    int port = width == 8 ? 1 : width == 16 ? 2 : 4;
+    return port - (int)(addr & (uint32_t)(port - 1));
+}
+
+// The cost of a bus cycle of n bytes: 4 clocks (until the 68020 timing) and the wait states of its class
+template <int MODEL> void Core<MODEL>::chargeCycle(const CycleClass& c, int n, bool write) {
+    cycles_ += 4;
+    if (c.waits) cycles_ += c.waits[(write ? 3 : 0) + (n == 1 ? 0 : n == 2 ? 1 : 2)];
+}
+
+// One bus cycle of n bytes (1 to 4, inside one long word) through the Bus
+template <int MODEL> uint32_t Core<MODEL>::busReadCycle(uint32_t addr, int n, int fc) {
+    switch (n) {
+    case 1:
+        return bus_->read8(addr, fc);
+    case 2:
+        if (!(addr & 1)) return bus_->read16(addr, fc);
+        {
+            uint32_t hi = bus_->read8(addr, fc); // 4n+1: two bytes on the middle lanes
+            return (hi << 8) | bus_->read8((addr + 1) & busMask(), fc);
+        }
+    case 3:
+        if (addr & 1) {
+            uint32_t hi = bus_->read8(addr, fc);
+            return (hi << 16) | bus_->read16((addr + 1) & busMask(), fc);
+        } else {
+            uint32_t hi = bus_->read16(addr, fc);
+            return (hi << 8) | bus_->read8((addr + 2) & busMask(), fc);
+        }
+    default:
+        return bus_->read32(addr, fc);
+    }
+}
+
+template <int MODEL> void Core<MODEL>::busWriteCycle(uint32_t addr, int n, uint32_t v, int fc) {
+    switch (n) {
+    case 1:
+        bus_->write8(addr, (uint8_t)v, fc);
+        return;
+    case 2:
+        if (!(addr & 1)) {
+            bus_->write16(addr, (uint16_t)v, fc);
+        } else {
+            bus_->write8(addr, (uint8_t)(v >> 8), fc);
+            bus_->write8((addr + 1) & busMask(), (uint8_t)v, fc);
+        }
+        return;
+    case 3:
+        if (addr & 1) {
+            bus_->write8(addr, (uint8_t)(v >> 16), fc);
+            bus_->write16((addr + 1) & busMask(), (uint16_t)v, fc);
+        } else {
+            bus_->write16(addr, (uint16_t)(v >> 8), fc);
+            bus_->write8((addr + 2) & busMask(), (uint8_t)v, fc);
+        }
+        return;
+    default:
+        bus_->write32(addr, v, fc);
+    }
+}
+
+// An operand of S bytes at any address
+template <int MODEL> template <int S> uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
+    uint32_t v = 0;
+    for (int left = S; left > 0;) {
+        uint32_t a = addr & busMask();
+        CycleClass c;
+        const uint8_t* p = cyclePage(a, fc, false, c);
+        int n = cycleBytes(a, fc, p != nullptr, c.width);
+        if (n > left) n = left;
+        chargeCycle(c, n, false);
+        uint32_t part;
+        if (p) {
+            p += a & 0xffff; // a cycle stays inside its long word, so inside the page
+            part = p[0];
+            for (int i = 1; i < n; i++) part = (part << 8) | p[i];
+        } else {
+            part = busReadCycle(a, n, fc);
+        }
+        v = n == 4 ? part : (v << (8 * n)) | part; // n = 4 only for a whole long, when v is still 0
+        addr += (uint32_t)n;
+        left -= n;
+    }
+    return v;
+}
+
+template <int MODEL> template <int S> void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
+    for (int left = S; left > 0;) {
+        uint32_t a = addr & busMask();
+        CycleClass c;
+        uint8_t* p = cyclePage(a, fc, true, c);
+        int n = cycleBytes(a, fc, p != nullptr, c.width);
+        if (n > left) n = left;
+        chargeCycle(c, n, true);
+        uint32_t part = v >> (8 * (left - n));
+        if (n < 4) part &= (1u << (8 * n)) - 1;
+        if (p) {
+            p += a & 0xffff;
+            for (int i = n - 1; i >= 0; i--, part >>= 8) p[i] = (uint8_t)part;
+        } else {
+            busWriteCycle(a, n, part, fc);
+        }
+        addr += (uint32_t)n;
+        left -= n;
+    }
+}
+
+// The wait states of the class of TAS's byte (the fast pages do not matter: TAS always calls the Bus)
+template <int MODEL> void Core<MODEL>::tasWaits(uint32_t addr, bool write) {
+    CycleClass c;
+    cyclePage(addr & busMask(), fcData(), write, c);
+    if (c.waits) cycles_ += c.waits[write ? 3 : 0];
+}
+
+} // namespace detail
+} // namespace m68k

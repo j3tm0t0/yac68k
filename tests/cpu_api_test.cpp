@@ -17,6 +17,13 @@
 #define YAC68K_TEST_HAS_68010 0
 #endif
 #endif
+#ifndef YAC68K_TEST_HAS_68020 // the same for YAC68K_WITH_68020
+#ifdef YAC68K_WITH_68020
+#define YAC68K_TEST_HAS_68020 1
+#else
+#define YAC68K_TEST_HAS_68020 0
+#endif
+#endif
 
 // A Cpu holds its core in its own storage: it cannot be copied or moved (saveState / loadState duplicate a CPU)
 static_assert(!std::is_copy_constructible<m68k::Cpu>::value && !std::is_copy_assignable<m68k::Cpu>::value &&
@@ -390,7 +397,8 @@ bool sameState(const m68k::CpuState& a, const m68k::CpuState& b) {
            a.cycles == b.cycles && a.ipl == b.ipl && a.lastIpl == b.lastIpl && a.nmiPending == b.nmiPending &&
            a.halted == b.halted && a.stopped == b.stopped && a.inGroup0 == b.inGroup0 && a.faultPc == b.faultPc &&
            a.faultNotInstr == b.faultNotInstr && a.noTrace == b.noTrace && a.inIack == b.inIack && a.curOp == b.curOp &&
-           a.model == b.model && a.vbr == b.vbr && a.sfc == b.sfc && a.dfc == b.dfc;
+           a.model == b.model && a.vbr == b.vbr && a.sfc == b.sfc && a.dfc == b.dfc && a.t0flag == b.t0flag &&
+           a.mflag == b.mflag && a.otherSsp == b.otherSsp && a.cacr == b.cacr && a.caar == b.caar;
 }
 
 // loadState() returns ok. When it rejects s, the current state stays unchanged.
@@ -442,9 +450,22 @@ void testLoadStateRanges() {
     other.noTrace = !now.noTrace;
     other.curOp = (uint16_t)~now.curOp;
     checkLoad(cpu, other, true);
+    // Version 4 (1.0) is accepted, without the fields that 5 adds; older versions are not
     m68k::CpuState s = other;
-    s.version = m68k::CpuState::VERSION - 1;
+    s.version = 4;
+    s.otherSsp = 0x1234; // not in version 4: taken as 0
+    s.cacr = 1;
+    m68k::CpuState before, after;
+    cpu.saveState(before);
+    CHECK_EQ(cpu.loadState(s), true);
+    cpu.saveState(after);
+    CHECK_EQ(sameState(after, other), true);
+    CHECK_EQ(cpu.loadState(before), true);
+    s.version = 3;
     checkLoad(cpu, s, false);
+    s.version = m68k::CpuState::VERSION + 1;
+    checkLoad(cpu, s, false);
+    s = other;
     // The 68010 only in builds that have it; no model at all
     s = other;
     s.model = m68k::Model::M68010;
@@ -501,6 +522,8 @@ void testModels() {
     mem.init();
     CHECK_EQ(m68k::Cpu::modelAvailable(m68k::Model::M68000), true);
     CHECK_EQ(m68k::Cpu::modelAvailable(m68k::Model::M68010), YAC68K_TEST_HAS_68010);
+    CHECK_EQ(m68k::Cpu::modelAvailable(m68k::Model::M68020), YAC68K_TEST_HAS_68020);
+    CHECK_EQ(m68k::Cpu::modelAvailable(m68k::Model::M68EC020), YAC68K_TEST_HAS_68020);
     CHECK_EQ(m68k::Cpu::modelAvailable(static_cast<m68k::Model>(200)), false);
     CHECK_EQ(cpu.model() == m68k::Model::M68000, true);
     start(cpu, mem, 0x2700);
@@ -549,9 +572,86 @@ void testControlRegisters() {
     CHECK_EQ(sameState(after, before), true);
 }
 
+// Checks in every bus access that Cpu::pc() is the PC that getRegisters() gives there
+class PcMem : public Mem {
+public:
+    m68k::Cpu* cpu = nullptr;
+    int checks = 0;
+    void check() {
+        if (!cpu) return;
+        CHECK_EQ(cpu->pc(), regs(*cpu).pc);
+        checks++;
+    }
+    uint8_t read8(uint32_t a, int fc) override {
+        check();
+        return Mem::read8(a, fc);
+    }
+    uint16_t read16(uint32_t a, int fc) override {
+        check();
+        return Mem::read16(a, fc);
+    }
+    void write8(uint32_t a, uint8_t v, int fc) override {
+        check();
+        Mem::write8(a, v, fc);
+    }
+    void write16(uint32_t a, uint16_t v, int fc) override {
+        check();
+        Mem::write16(a, v, fc);
+    }
+};
+
+// Cpu::pc() is Registers::pc of getRegisters(): after reset(), after each step() through instructions with extension
+// words, an exception (TRAP), STOP and the interrupt that ends it, and after loadState(); and inside the Bus callbacks
+void testPc(m68k::Model model) {
+    static PcMem mem;
+    static m68k::Cpu cpu(&mem);
+    CHECK_EQ(cpu.setModel(model), true);
+    mem.init();
+    mem.cpu = nullptr;
+    mem.w16(0x1000, 0x203c); // MOVE.L #$12345678,D0
+    mem.w32(0x1002, 0x12345678);
+    mem.w16(0x1006, 0x4e40); // TRAP #0 (vector 32 -> 0x4200)
+    mem.w16(0x4200, 0x4e72); // STOP #$2000
+    mem.w16(0x4202, 0x2000);
+    cpu.setIPL(0);
+    mem.cpu = &cpu;
+    cpu.reset();
+    CHECK_EQ(cpu.pc(), 0x1000);
+    CHECK_EQ(cpu.pc(), regs(cpu).pc);
+
+    const uint32_t want[] = {0x1006, 0x4200, 0x4200, 0x4200};
+    m68k::CpuState stopped;
+    for (uint32_t w : want) {
+        cpu.step();
+        CHECK_EQ(cpu.pc(), w);
+        CHECK_EQ(cpu.pc(), regs(cpu).pc);
+    }
+    CHECK_EQ(cpu.stopped(), true);
+    cpu.saveState(stopped);
+
+    cpu.setIPL(1); // above the mask 0: the autovectored interrupt ends STOP (vector 25 -> 0x4190)
+    cpu.step();
+    CHECK_EQ(cpu.stopped(), false);
+    CHECK_EQ(cpu.pc(), 0x4190);
+    CHECK_EQ(cpu.pc(), regs(cpu).pc);
+    cpu.step(); // NOP
+    CHECK_EQ(cpu.pc(), 0x4192);
+    CHECK_EQ(cpu.pc(), regs(cpu).pc);
+
+    CHECK_EQ(cpu.loadState(stopped), true);
+    CHECK_EQ(cpu.stopped(), true);
+    CHECK_EQ(cpu.pc(), 0x4200);
+    CHECK_EQ(cpu.pc(), regs(cpu).pc);
+    CHECK_EQ(mem.checks > 0, true);
+    mem.cpu = nullptr;
+    cpu.setIPL(0);
+}
+
 } // namespace
 
 int main() {
+    testPc(m68k::Model::M68000);
+    if (m68k::Cpu::modelAvailable(m68k::Model::M68010)) testPc(m68k::Model::M68010);
     testModels();
     testControlRegisters();
     testFastPages();

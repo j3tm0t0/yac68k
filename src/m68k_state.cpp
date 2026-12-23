@@ -29,10 +29,7 @@ void CpuCore::getRegisters(Registers& r) const {
         r.ssp = inactiveSp_;
     }
     r.sr = getSR();
-    // While stopped by STOP, pc_ points at the next instruction and IRD / IRC still hold STOP and its immediate.
-    // Return the address of the STOP as PC, so that PC and the two prefetch words agree (setRegisters() with them runs
-    // STOP again)
-    r.pc = stopped_ ? pc_ - 4 : pc_;
+    r.pc = pc(); // the address of the STOP while stopped
     r.prefetch[0] = ird_;
     r.prefetch[1] = irc_;
 }
@@ -41,6 +38,11 @@ void CpuCore::setRegisters(const Registers& r) {
     for (int i = 0; i < 8; i++) d_[i] = r.d[i];
     for (int i = 0; i < 7; i++) a_[i] = r.a[i];
     tflag_ = (r.sr & 0x8000) != 0;
+    if (hasMaster()) {
+        // The SSP that the new M selects is r.ssp; the other one keeps its value (setMaster() moves it to otherSsp_)
+        t0flag_ = (r.sr & 0x4000) != 0;
+        setMaster((r.sr & 0x1000) != 0);
+    }
     sflag_ = (r.sr & 0x2000) != 0;
     imask_ = (r.sr >> 8) & 7;
     setCCR((uint8_t)r.sr);
@@ -61,6 +63,38 @@ void CpuCore::setRegisters(const Registers& r) {
     faultNotInstr_ = false;
 }
 
+// The SSP that M selects is in a_[7] if S = 1, else in inactiveSp_; the other one is in otherSsp_
+void CpuCore::getControlRegisters(ControlRegisters& r) const {
+    r.vbr = vbr_;
+    r.sfc = sfc_;
+    r.dfc = dfc_;
+    r.cacr = cacr_;
+    r.caar = caar_;
+    if (hasMaster()) {
+        uint32_t selected = sflag_ ? a_[7] : inactiveSp_;
+        r.msp = mflag_ ? selected : otherSsp_;
+        r.isp = mflag_ ? otherSsp_ : selected;
+    } else {
+        r.msp = r.isp = 0;
+    }
+}
+
+bool CpuCore::setControlRegisters(const ControlRegisters& r) {
+    if (model_ == Model::M68000 || r.sfc > 7 || r.dfc > 7) return false; // the 68000 has none
+    if (!hasMaster() && (r.cacr | r.caar | r.msp | r.isp) != 0) return false;
+    vbr_ = r.vbr;
+    sfc_ = r.sfc;
+    dfc_ = r.dfc;
+    if (hasMaster()) {
+        cacr_ = r.cacr & CACR_BITS; // C and CE read 0 (their effect on the cache: M10.9), the other bits do not exist
+        caar_ = r.caar;
+        uint32_t& selected = sflag_ ? a_[7] : inactiveSp_;
+        selected = mflag_ ? r.msp : r.isp;
+        otherSsp_ = mflag_ ? r.isp : r.msp;
+    }
+    return true;
+}
+
 void CpuCore::setFastPage(bool supervisor, int page, const uint8_t* read, uint8_t* write) {
     page &= FAST_PAGES - 1;
     fastRead_[supervisor ? 1 : 0][page] = read;
@@ -74,6 +108,119 @@ void CpuCore::clearFastPages() {
             fastWrite_[s][i] = nullptr;
         }
     }
+    if (extMem_) {
+        for (int b = 0; b < ext()->used; b++) {
+            ExtDetail* d = extDetail(b);
+            for (int s = 0; s < 2; s++) {
+                for (int i = 0; i < 256; i++) {
+                    d->fastRead[s][i] = nullptr;
+                    d->fastWrite[s][i] = nullptr;
+                }
+            }
+        }
+    }
+}
+
+// ---- the extension block (68020): bus classes and fast pages above 16 MB
+
+bool CpuCore::setExtension(void* memory, size_t size) {
+    if (!memory) {
+        if (size != 0) return false;
+        extMem_ = nullptr;
+        return true;
+    }
+    if ((uintptr_t)memory % alignof(ExtDetail) != 0 || size < EXT_HEADER_SIZE) return false;
+    ExtHeader* e = new (memory) ExtHeader; // default-initialized: the loops below give the values
+    for (int c = 0; c < ExtHeader::CLASSES; c++) {
+        e->classWidth[c] = 0;
+        for (int w = 0; w < 6; w++) e->classWaits[c][w] = 0;
+    }
+    for (int i = 0; i < 256; i++) e->lowClass[i] = e->area[i] = 0;
+    size_t blocks = (size - EXT_HEADER_SIZE) / sizeof(ExtDetail);
+    e->blocks = (uint8_t)(blocks > (size_t)EXT_MAX_BLOCKS ? EXT_MAX_BLOCKS : blocks);
+    e->used = 0;
+    extMem_ = static_cast<unsigned char*>(memory);
+    return true;
+}
+
+bool CpuCore::setBusClass(int n, const BusClass& c) {
+    if (!extMem_ || n < 0 || n >= ExtHeader::CLASSES) return false;
+    if (c.portWidth != 0 && c.portWidth != 8 && c.portWidth != 16 && c.portWidth != 32) return false;
+    ext()->classWidth[n] = c.portWidth;
+    const WaitStates& w = c.waits;
+    uint8_t* d = ext()->classWaits[n];
+    d[0] = w.read8;
+    d[1] = w.read16;
+    d[2] = w.read32;
+    d[3] = w.write8;
+    d[4] = w.write16;
+    d[5] = w.write32;
+    return true;
+}
+
+// The detail block of a 16 MB area above the first (area 1 to 255); a new one has the area's class on every page and
+// no fast pages. nullptr if none is left
+ExtDetail* CpuCore::takeDetail(int area) {
+    uint8_t a = ext()->area[area];
+    if (a & ExtHeader::AREA_DETAIL) return extDetail(a & 0x7f);
+    if (ext()->used >= ext()->blocks) return nullptr;
+    int b = ext()->used++;
+    ExtDetail* d = new (extMem_ + EXT_HEADER_SIZE + (size_t)b * sizeof(ExtDetail)) ExtDetail;
+    for (int i = 0; i < 256; i++) {
+        d->pageClass[i] = a;
+        for (int s = 0; s < 2; s++) {
+            d->fastRead[s][i] = nullptr;
+            d->fastWrite[s][i] = nullptr;
+        }
+    }
+    ext()->area[area] = (uint8_t)(ExtHeader::AREA_DETAIL | b);
+    return d;
+}
+
+bool CpuCore::setPageClass(uint32_t firstPage, uint32_t count, int n) {
+    if (!extMem_ || n < 0 || n >= ExtHeader::CLASSES || firstPage > 0xffff || count > 0x10000 - firstPage) return false;
+    if (count == 0) return true;
+    uint32_t last = firstPage + count - 1;
+    // First count the detail blocks that are needed, so that nothing changes if there are not enough
+    int needed = 0;
+    for (uint32_t area = firstPage >> 8 ? firstPage >> 8 : 1; area <= last >> 8; area++) {
+        uint8_t a = ext()->area[area];
+        bool whole = firstPage <= area << 8 && last >= (area << 8) + 255;
+        if (!(a & ExtHeader::AREA_DETAIL) && !whole && a != n) needed++;
+    }
+    if (needed > ext()->blocks - ext()->used) return false;
+    for (uint32_t page = firstPage; page <= last;) {
+        uint32_t area = page >> 8, end = (area << 8) + 255 < last ? (area << 8) + 255 : last;
+        if (area == 0) {
+            for (; page <= end; page++) ext()->lowClass[page] = (uint8_t)n;
+            continue;
+        }
+        uint8_t a = ext()->area[area];
+        bool whole = page == area << 8 && end == (area << 8) + 255;
+        if (!(a & ExtHeader::AREA_DETAIL) && (whole || a == n)) {
+            if (whole) ext()->area[area] = (uint8_t)n;
+            page = end + 1;
+            continue;
+        }
+        ExtDetail* d = takeDetail((int)area); // counted above: not nullptr
+        for (; page <= end; page++) d->pageClass[page & 255] = (uint8_t)n;
+    }
+    return true;
+}
+
+bool CpuCore::setFastPage32(bool supervisor, uint32_t page, const uint8_t* read, uint8_t* write) {
+    if (page < (uint32_t)FAST_PAGES) {
+        setFastPage(supervisor, (int)page, read, write);
+        return true;
+    }
+    if (page > 0xffff || !extMem_) return false;
+    // Unmapping a page of an area without a detail block changes nothing: no block is taken for it
+    if (!read && !write && !(ext()->area[page >> 8] & ExtHeader::AREA_DETAIL)) return true;
+    ExtDetail* d = takeDetail((int)(page >> 8));
+    if (!d) return false;
+    d->fastRead[supervisor ? 1 : 0][page & 255] = read;
+    d->fastWrite[supervisor ? 1 : 0][page & 255] = write;
+    return true;
 }
 
 void CpuCore::saveState(CpuState& s) const {
@@ -110,6 +257,11 @@ void CpuCore::saveState(CpuState& s) const {
     s.vbr = vbr_;
     s.sfc = sfc_;
     s.dfc = dfc_;
+    s.t0flag = t0flag_;
+    s.mflag = mflag_;
+    s.otherSsp = otherSsp_;
+    s.cacr = cacr_;
+    s.caar = caar_;
 }
 
 bool CpuCore::validState(const CpuState& s) {
@@ -118,6 +270,10 @@ bool CpuCore::validState(const CpuState& s) {
     if (s.imask < 0 || s.imask > 7 || s.ipl < 0 || s.ipl > 7 || s.lastIpl < 0 || s.lastIpl > 7) return false;
     if (s.sfc > 7 || s.dfc > 7) return false;
     if (s.model == Model::M68000 && (s.vbr | s.sfc | s.dfc) != 0) return false; // the 68000 has none
+    if (s.version == 4) return true; // without the fields below
+    bool m68020 = s.model == Model::M68020 || s.model == Model::M68EC020;
+    if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 only
+    if ((s.cacr & ~CACR_BITS) != 0) return false;
     return true;
 }
 
@@ -155,13 +311,20 @@ void CpuCore::assignState(const CpuState& s) {
     vbr_ = s.vbr;
     sfc_ = s.sfc;
     dfc_ = s.dfc;
-    // model_ is set by Cpu, which constructs the core of that model
+    bool v5 = s.version != 4; // version 4 has no fields of the 68020: 0
+    t0flag_ = v5 && s.t0flag;
+    mflag_ = v5 && s.mflag;
+    otherSsp_ = v5 ? s.otherSsp : 0;
+    cacr_ = v5 ? s.cacr : 0;
+    caar_ = v5 ? s.caar : 0;
+    // model_ and addrMask_ are set by Cpu, which constructs the core of that model
 }
 
 #if __cplusplus < 201703L
 // Before C++17, odr-used static constexpr members need a definition outside the class
 constexpr int CpuCore::FAST_PAGES;
 constexpr uint32_t CpuCore::NO_FAULT_PC;
+constexpr uint32_t CpuCore::CACR_BITS;
 #endif
 
 } // namespace detail
