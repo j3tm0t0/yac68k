@@ -252,7 +252,7 @@ template <int MODEL> void Core<MODEL>::bfWrite(uint32_t addr, int n, uint64_t v)
 // BFTST, BFEXTU, BFCHG, BFEXTS, BFCLR, BFFFO, BFSET, BFINS (PRM 4-33 to 4-52), opcode bits 10-8 in that order.
 // Extension word: 14-12 Dn, 11 Do, 10-6 offset or its register, 5 Dw, 4-0 width or its register.
 // - Offset: 0 to 31, or Dn as a signed 32-bit number. Width: 1 to 32 (0 means 32); from Dn, modulo 32.
-// - Bit 0 of the offset is the most significant bit: of Dn (the field wraps from bit 0 to bit 31 of the register), or
+// - Offset 0 is the most significant bit: of Dn (the field wraps from bit 0 to bit 31 of the register), or
 //   of the byte at the address (in memory the offset moves the address by offset / 8, rounded down, which can be
 //   below it). In memory only the bytes that hold the field are read and written: 1 to 5.
 // - Flags from the field (BFINS: from the inserted value): N its most significant bit, Z if all zero, V = C = 0, X
