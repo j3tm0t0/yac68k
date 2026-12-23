@@ -142,7 +142,7 @@ public:
         bool write;
         uint32_t value;
     };
-    Call calls[8];
+    Call calls[8] = {};
     int callCount = 0;
     Answer answer = REFUSE;
     uint32_t answerValue = 0;
