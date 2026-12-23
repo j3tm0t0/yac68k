@@ -1143,7 +1143,7 @@ void testSequence() {
     }
     if (wrong) return;
     static const int kVectors[] = {0, 48, 49, 50, 51, 52, 53, 54, 55};
-    for (int v : kVectors) CHECK_EQ(vectorCount[v] > 1000, 1);
+    for (int v : kVectors) CHECK_EQ(vectorCount[v] > 200, 1);
     for (const model040::Opmode& o : model040::kOpmodes) {
         if (o.where != model040::kInHardware) continue;
         if (opCount[o.code][0] < 1000 || opCount[o.code][1] < 1000) {

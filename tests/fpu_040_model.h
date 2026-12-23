@@ -302,8 +302,9 @@ inline bool isDyadic(Operation op) { return op >= kDiv && op <= kCmp; }
 // FADD, FSUB, FMUL, FDIV, FSQRT end in the write-back unit (UM 9-42). Choice: FSGLMUL and FSGLDIV as well
 inline bool isWriteBack(Operation op) { return op == kSqrt || (op >= kDiv && op <= kSub); }
 
-inline uint16_t commandForConversion(uint16_t word) { // CMDREG1B (UM 9-42)
-    return (word & 0x7f) == 0x04 && word >> 14 == 0 ? word | 1 : (word & 0xe07f) == 0x4004 ? word | 1 : word;
+inline uint16_t commandForConversion(uint16_t word) { // CMDREG1B (UM 9-42): FSQRT, but not offset $04 of FMOVECR
+    const bool root = (word & 0xa07f) == 0x04 && word >> 10 != 0x17;
+    return (uint16_t)(word | (root ? 1 : 0));
 }
 inline uint16_t commandForWriteBack(uint16_t word) { // CMDREG3B (UM Figure 9-11)
     const uint16_t w = commandForConversion(word);
