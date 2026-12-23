@@ -288,7 +288,9 @@ public:
     // From a Bus callback inside run(): end run() after the current instruction, with its exception processing (a
     // following trace exception included). run() then returns the cycles used so far, which may be fewer than asked;
     // the next run() continues from there. Also works when busError() follows in the same callback. Outside run()
-    // (in step(), reset() or between calls) it does nothing. Not for use from another thread.
+    // (in step(), reset() or between calls) it does nothing. Not for use from another thread. run() must return
+    // normally: if a callback leaves it with a C++ exception, the CPU still counts as inside run(), and an endRun()
+    // before the next run() makes step() return 0 without executing anything until then.
     void endRun() {
         detail::CpuCore* c = core();
         if (c->running_) c->endRequest_ = c->attention_ = true;
