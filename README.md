@@ -313,7 +313,8 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   - All reads come before the writes. BFINS, BFCHG, BFCLR and BFSET also read bytes that they replace completely.
 - CAS and CAS2 are a locked sequence: `Bus::busLock(true)` before the first read, `busLock(false)` after the last
   access (also when a bus error ends the instruction), with ordinary calls in between and never a fast page. When the
-  comparison fails, nothing is written (the PRM gives the write-back as a 68040 feature). CAS2 reads operand 1, then
+  comparison fails, nothing is written (UM 5-39 and the timing table on UM 8-38, which has no write cycle for an
+  unsuccessful compare; the PRM gives the write-back as a 68040 feature). CAS2 reads operand 1, then
   operand 2, and on success writes operand 1, then operand 2 (the order of the writes is not in the PRM). Operands at
   odd addresses are no error.
 - Not yet: CALLM and RTM, the coprocessor interface, the long-word instruction
