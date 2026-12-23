@@ -1,19 +1,12 @@
 // yac68k: extended precision arithmetic of the MC68881/MC68882. See fpu_arith.h.
-#include "fpu_arith.h"
+#include "fpu_internal.h"
 
 namespace m68k {
 namespace fpu {
 
-namespace {
-
-const int kBias = 16383;
-const int kMaxExp = 0x7fff; // exponent of infinities and NANs
-const uint64_t kTop = (uint64_t)1 << 63;
 const uint64_t kQuiet = (uint64_t)1 << 62; // MSB of the fraction: clear in a signaling NAN
 
-struct U128 {
-    uint64_t hi, lo;
-};
+namespace detail {
 
 U128 multiply(uint64_t a, uint64_t b) {
     uint64_t a1 = a >> 32, a0 = a & 0xffffffff, b1 = b >> 32, b0 = b & 0xffffffff;
@@ -31,15 +24,12 @@ U128 subtract(U128 a, U128 b) {
 
 bool less(U128 a, U128 b) { return a.hi != b.hi ? a.hi < b.hi : a.lo < b.lo; }
 
-// n: 0-63
 U128 shiftLeft(U128 a, int n) {
     if (n == 0) return a;
     U128 r = {(a.hi << n) | (a.lo >> (64 - n)), a.lo << n};
     return r;
 }
 
-// Shift right by n >= 0. Bit 0 of the result is also set if any 1 is shifted out, so that the result still rounds
-// like the exact value.
 U128 shiftRightSticky(U128 a, int n) {
     if (n == 0) return a;
     U128 r;
@@ -60,7 +50,6 @@ U128 shiftRightSticky(U128 a, int n) {
     return r;
 }
 
-// Leading zeros; v is not 0
 int leadingZeros(uint64_t v) {
     int n = 0;
     for (int s = 32; s; s >>= 1) {
@@ -71,17 +60,6 @@ int leadingZeros(uint64_t v) {
     }
     return n;
 }
-
-enum Kind { kZeroNumber, kFinite, kInfinity, kNan };
-
-// An operand taken apart. A finite one has bit 63 of mant set and the value mant * 2^(exp - kBias - 63); exp is
-// negative for denormalized numbers.
-struct Number {
-    Kind kind;
-    bool sign;
-    int exp;
-    uint64_t mant;
-};
 
 Number unpack(Extended x) {
     Number n;
@@ -117,12 +95,17 @@ Extended operandError(Context& c) {
     return pack(false, kMaxExp, ~(uint64_t)0);
 }
 
-// Make a NAN operand non-signaling
 Extended quiet(Context& c, Extended x) {
     if (!(x.mant & kQuiet)) c.exc |= kSnan;
     x.mant |= kQuiet;
     return x;
 }
+
+} // namespace detail
+
+using namespace detail;
+
+namespace {
 
 // The result when at least one operand is a NAN: that NAN, or the destination if both are (UM 4.5.4)
 Extended propagateNan(Context& c, const Number& d, Extended dst, const Number& s, Extended src) {
@@ -163,8 +146,7 @@ Format format(Precision p) {
     return kFormats[p & 3];
 }
 
-// The end of every operation (UM 4.5.5.2): check for underflow, round, check for overflow. The exact result is
-// m * 2^(exp - kBias - 127), with bit 63 of m.hi set and any lost bits collected in bit 0 of m.lo.
+// See detail::finish()
 Extended finish(Context& c, Format f, bool sign, int exp, U128 m) {
     if (exp < f.minExp) {
         // Tiny before rounding. UNFL does not depend on a loss of accuracy (UM 6-13).
@@ -207,9 +189,13 @@ Extended finish(Context& c, Format f, bool sign, int exp, U128 m) {
     return pack(sign, exp, m.hi);
 }
 
-Extended finish(Context& c, Precision precision, bool sign, int exp, U128 m) {
+} // namespace
+
+Extended detail::finish(Context& c, Precision precision, bool sign, int exp, U128 m) {
     return finish(c, format(precision), sign, exp, m);
 }
+
+namespace {
 
 Extended finish(Context& c, bool sign, int exp, uint64_t mant) {
     U128 m = {mant, 0};
