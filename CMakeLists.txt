@@ -169,6 +169,8 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68020_cache_test tests/m68020/cache_test.cpp)
     target_link_libraries(yac68k_m68020_cache_test PRIVATE yac68k::yac68k)
     add_test(NAME m68020_cache_test COMMAND yac68k_m68020_cache_test)
+    # run() of a loop served by the cache must come back (a regression of #153): a hang fails here
+    set_tests_properties(m68020_cache_test PROPERTIES TIMEOUT 60)
     # The addressing modes of the MC68020, compared with a model (tests/m68020/model.h)
     add_executable(yac68k_m68020_ea_test tests/m68020/ea_test.cpp)
     target_link_libraries(yac68k_m68020_ea_test PRIVATE yac68k::yac68k)
