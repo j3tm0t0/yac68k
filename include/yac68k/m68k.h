@@ -202,13 +202,14 @@ public:
 
 // std::launder without <new> (not available without a C++ library): Cpu reaches the core that it constructed in its
 // storage through a pointer to the storage. For a compiler that claims GCC 7 or later without __builtin_launder,
-// define YAC68K_LAUNDER(p) (e.g. as p) for the library and every file that includes this header.
+// define YAC68K_LAUNDER(p) (e.g. as p) for the library and every file that includes this header. MSVC (cl), which has
+// __builtin_launder only in C++17 mode, uses p as it is.
 #ifndef YAC68K_LAUNDER
 #if defined(__has_builtin)
 #if __has_builtin(__builtin_launder)
 #define YAC68K_LAUNDER(p) __builtin_launder(p)
 #endif
-#elif (defined(__GNUC__) && __GNUC__ >= 7) || (defined(_MSC_VER) && _MSC_VER >= 1914)
+#elif defined(__GNUC__) && __GNUC__ >= 7
 #define YAC68K_LAUNDER(p) __builtin_launder(p)
 #endif
 #endif

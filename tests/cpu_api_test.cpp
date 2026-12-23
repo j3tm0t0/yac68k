@@ -12,7 +12,7 @@
 
 // A Cpu holds its core in its own storage: it cannot be copied or moved (saveState / loadState duplicate a CPU)
 static_assert(!std::is_copy_constructible<m68k::Cpu>::value && !std::is_copy_assignable<m68k::Cpu>::value &&
-                  !std::is_move_constructible<m68k::Cpu>::value,
+                  !std::is_move_constructible<m68k::Cpu>::value && !std::is_move_assignable<m68k::Cpu>::value,
               "m68k::Cpu must not be copyable or movable");
 
 namespace {
