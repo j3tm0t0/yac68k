@@ -58,6 +58,13 @@ cd build && ctest
   40,000 random trees with a bus error at each access. The model was written from the manual, has no code of the library,
   and does not test it: the tests of the 68030 will compare the core with it. Its `Options` list what the manual leaves
   open.
+- `m68040_mmu_model_test` (in every build; `tests/m68040/`): the reference model of the MC68040's MMU
+  (`mmu_model.h`) checked against the example trees and flowcharts of the User's Manual, all rows of its Table 3-1, and
+  40,000 random trees with a bus error at each access. The model was written from the manual, has no code of the library,
+  and does not test it: the tests of the 68040 will compare the core with it. Its `Options` and the
+  comment at its top list the choices where the manual is open, and what must not be compared.
+- `m68060_mmu_model_test` (in every build; `tests/m68040/`): the MC68060 mode of the same model, against section 4 of its
+  User's Manual: Table 4-1, failed searches and the FSLW, the bits of TC, PLPA, and 40,000 random trees.
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
   from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
   MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code
@@ -95,13 +102,20 @@ cd build && ctest
   least once), every access in every phase of the dialogs, exceptions, saved state in the middle of dialogs, the
   frames of FSAVE and FRESTORE, with another program between any two accesses and with damaged frames, the MC68882,
   and a checksum.
+- `fpu_040_test`: the FPU of the MC68040 without a CPU (`src/fpu_040.cpp`), written from the M68040 User's Manual by an
+  author who did not know the code. `tests/fpu_040_model.h` is a model of the whole unit with an exact arithmetic of its
+  own; where the manual is open, the choice is marked. All 65,536 command words, every operation with every pair of
+  operand types and every FMOVE to memory with exceptions off and on, tables of literal cases with all fields that FSAVE
+  stores (among them bits far below the 67 bits of the intermediate result), pending exceptions, conditions, and
+  1.5 million generated steps on one FPU.
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
   (LGPL), which nothing else uses. Many operands are next to the hard places: table entries and the midpoints between
   them, multiples of pi/4, 1 for the logarithms, the ends of the range, denormalized numbers. Every result must be equal
   to MPFR's. If a transcendental function ever differs because the exact value is too close to a rounding boundary (see
   [fpu.md](fpu.md#transcendental-functions)), that operand is recorded as a known case with its reason; the comparison
-  is not loosened. There is none so far. The x87 part needs a real x86-64 processor: an emulated x87 may round wrongly.
+  is not loosened. There is none so far. The forms of the MC68040 that round to single or double precision
+  whatever FPCR says are compared too. The x87 part needs a real x86-64 processor: an emulated x87 may round wrongly.
 - `fpu_accuracy_test`: measures the error of the transcendental functions before the final rounding, also against MPFR and
   with the same option.
 - `tests/fpu_decimal_proof.py` (not a ctest test; Python 3, runs in CI): proves that the conversions from and to packed
