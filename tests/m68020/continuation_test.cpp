@@ -135,7 +135,11 @@ public:
         return width;
     }
     bool locked = false; // busLock() (m68k.h)
-    void busLock(bool l) override { locked = l; }
+    int lockOns = 0;     // busLock(true) calls while not locked: one per locked sequence held without a break
+    void busLock(bool l) override {
+        if (l && !locked) lockOns++;
+        locked = l;
+    }
     // Back to journal entry j: the bytes written since
     void undoTo(int j) {
         while (jN > j) {
@@ -179,6 +183,7 @@ m68k::Registers start(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
     if (useExt2) mem.put(CODE + 4, 2, ext2);
     mem.put(CODE, 2, op);
     mem.locked = false;
+    mem.lockOns = 0;
     m68k::Registers r;
     memset(&r, 0, sizeof r);
     for (int i = 0; i < 8; i++) r.d[i] = 0x00020000u * (uint32_t)i + 2u * (uint32_t)i + 0x40;
@@ -378,6 +383,7 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
     cpu.getRegisters(want);
     cycles = mem.count;
     const bool lockHeld = mem.locked;
+    const int lockOns = mem.lockOns;
     keepClean();
     mem.undo();
     // An exception taken by the instruction: the PC at a handler
@@ -393,6 +399,7 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
     // The bus lock of the run without a fault (UM 5-39, m68k.h busLock()): held from the first call of the locked
     // sequence to its end, for nothing else, released after the instruction
     if (lockHeld) fail(op, -1, 0, "the bus lock is held after the instruction");
+    if (lockOns != (locked >= 0 ? 1 : 0)) fail(op, -1, 0, "the locked sequence is not held by one busLock(true)");
     for (int k = 0; k < cycles; k++)
         if (clean[k].lock != (locked >= 0 && k >= locked)) {
             fail(op, -1, 0, "the bus lock of the run without a fault is not that of the locked sequence");
@@ -439,6 +446,8 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
                     break;
                 }
             if (mem.locked) fail(op, n, df, "the bus lock is held in the handler (m68k.h busLock())");
+            if (mem.lockOns != (locked >= 0 && n >= locked ? 1 : 0))
+                fail(op, n, df, "the locked sequence before the fault is not held by one busLock(true)");
             // Between the fault and the handler: only the frame's writes and the vector's read, not locked
             for (int i = n + 1; i < mem.count; i++) {
                 const Access& a = mem.log[i];
@@ -529,6 +538,7 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
                 continue;
             }
             const int from = mem.count;
+            mem.lockOns = 0;
             cpu.step(); // RTE
             cpu.getRegisters(r);
             if (cpu.halted()) {
@@ -538,6 +548,8 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
                 continue;
             }
             if (mem.locked) fail(op, n, df, "the bus lock is held after the RTE");
+            if (mem.lockOns != (df && inLocked ? 1 : 0))
+                fail(op, n, df, "the locked sequence run again is not held by one busLock(true)");
             if (!same(r, *expRegs))
                 fail(op, n, df, rerunRef ? "registers differ from the run again" : "registers differ from the run "
                                                                                    "without a fault");

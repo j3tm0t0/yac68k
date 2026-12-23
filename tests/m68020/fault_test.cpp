@@ -432,6 +432,61 @@ void testReadModifyWrite() {
     }
 }
 
+// Split operands of CAS and CAS2 (RM): SIZE is all remaining bytes of the operand at the faulted cycle, as for other
+// instructions (UM Table 5-2, decision a on #40). RTE with DF set runs the instruction again; the result is that of a
+// run without a fault (a read fault, or a write fault before any byte was written)
+void testLockedSplit() {
+    const struct {
+        const char* name;
+        uint16_t code[3];
+        int width;
+        char kind;
+        uint32_t failAddr;
+        int rest;
+    } cases[] = {
+        // CAS.L D2,D1,(A0) with A0 = DATA+1 (PRM 4-66): 3 + 1 bytes at a 32-bit port, 1 + 1 + 1 + 1 at an 8-bit one
+        {"CAS.L, 32-bit port, read of the second cycle", {0x0ed0, 0x0042, NOP}, 32, 'r', DATA + 4, 1},
+        {"CAS.L, 8-bit port, read of the second byte", {0x0ed0, 0x0042, NOP}, 8, 'r', DATA + 2, 3},
+        {"CAS.L, 32-bit port, write of the first cycle", {0x0ed0, 0x0042, NOP}, 32, 'w', DATA + 1, 4},
+        // CAS2.L D2:D4,D1:D3,(A0):(A1) with A0 = DATA+2, A1 = DATA+$100 (PRM 4-66): (A0) as two words at a 16-bit port
+        {"CAS2.L, 16-bit port, read of the second word", {0x0efc, 0x8042, 0x90c4}, 16, 'r', DATA + 4, 2},
+    };
+    for (const auto& c : cases) {
+        const char* name = c.name;
+        fill();
+        mem.width = c.width;
+        const bool cas2 = c.code[0] == 0x0efc;
+        const uint32_t op1 = cas2 ? DATA + 2 : DATA + 1, op2 = DATA + 0x100;
+        mem.put(op1, 4, 0xa1b2c3d4);
+        mem.put(op2, 4, 0x55667788);
+        start(c.code, 3, 0x2700);
+        m68k::Registers r0 = regs();
+        r0.a[0] = op1;
+        r0.a[1] = op2;
+        r0.d[2] = 0xa1b2c3d4; // Dc (1): equal, so that the operands are written
+        r0.d[4] = 0x55667788; // Dc2
+        r0.d[1] = 0x11223344; // Du (1)
+        r0.d[3] = 0x99aabbcc; // Du2
+        cpu.setRegisters(r0);
+        mem.count = 0;
+        mem.failKind = c.kind;
+        mem.failAddr = c.failAddr;
+        cpu.step();
+        const uint32_t f = inHandler(name, 2, 0xb);
+        if (!f) continue;
+        const uint16_t ssw = (uint16_t)mem.get(f + 0x0a, 2);
+        check(name, "SSW: DF RM RW SIZE FC2-FC0", ssw & 0x01f7,
+              (unsigned long)(S_DF | S_RM | (c.kind == 'r' ? S_RW : 0) | sizeField(c.rest) | 5));
+        check(name, "data cycle fault address", mem.get(f + 0x10, 4), c.failAddr);
+        cpu.step(); // RTE, DF set
+        const m68k::Registers r = regs();
+        check(name, "PC after RTE", r.pc, CODE + (cas2 ? 6u : 4u));
+        check(name, "Z after RTE (the compare succeeded)", r.sr >> 2 & 1, 1);
+        check(name, "operand 1 after RTE", mem.get(op1, 4), 0x11223344);
+        if (cas2) check(name, "operand 2 after RTE", mem.get(op2, 4), 0x99aabbcc);
+    }
+}
+
 // Pushes with -(A7) in the supervisor mode: the frame goes below the pushed data (decision b on #40), at least below
 // the bytes written before the fault and the whole faulted operand (a handler repair writes the rest of it). Where
 // exactly below is not compared. RTE then completes the push (rerun or repair) and the stack is that of the run
@@ -454,6 +509,9 @@ void testPushFault() {
         // MOVEM.L D0-D3,-(A7) writes D3 first, at SSP-4 (PRM 4-128); the fault on the write of D1 at SSP-12
         {"MOVEM.L D0-D3,-(A7), first write", {0x48e7, 0xf000}, 32, SSP - 4, SSP - 4, SSP - 16, SSP - 4, 4},
         {"MOVEM.L D0-D3,-(A7), write of D1", {0x48e7, 0xf000}, 32, SSP - 12, SSP - 12, SSP - 16, SSP - 12, 4},
+        // LINK pushes A6 and then moves A7 by the displacement (PRM 4-111): also upwards, above the pushed long word
+        {"LINK.W A6,#-8", {0x4e56, 0xfff8}, 32, SSP - 4, SSP - 4, SSP - 12, SSP - 4, 4},
+        {"LINK.W A6,#$100", {0x4e56, 0x0100}, 32, SSP - 4, SSP - 4, SSP + 0xfc, SSP - 4, 4},
     };
     for (const auto& c : cases) {
         for (int repair = 0; repair < 2; repair++) {
@@ -483,6 +541,9 @@ void testPushFault() {
             check(name, "A7 after RTE", r.ssp, c.sp);
             if (c.code[0] == 0x2f01) {
                 check(name, "the pushed long word", mem.get(SSP - 4, 4), 0x11223344);
+            } else if (c.code[0] == 0x4e56) {
+                check(name, "the pushed A6", mem.get(SSP - 4, 4), 0);
+                check(name, "A6 after RTE", r.a[6], SSP - 4);
             } else {
                 check(name, "D0 pushed", mem.get(SSP - 16, 4), 0);
                 check(name, "D1 pushed", mem.get(SSP - 12, 4), 0x11223344);
@@ -726,6 +787,7 @@ int main() {
     testSplitOperand();
     testReadModifyWrite();
     testPushFault();
+    testLockedSplit();
     testSkippedPrefetchFault();
     testBoundaryFault();
     testExtensionWordFault();
