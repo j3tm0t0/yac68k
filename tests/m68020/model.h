@@ -110,14 +110,16 @@ private:
 
 const uint32_t CODE = 0x00410000, HANDLERS = 0x00420000, VECTORS = 0x00430000;
 inline uint32_t handler(int vector) { return HANDLERS + (uint32_t)vector * 16; }
-// Operands must stay out of here
+// Writes must stay out of here
 inline bool reserved(uint32_t a) { return a >= CODE - 0x100 && a < VECTORS + 0x500; }
 
-// A byte that an instruction reads or writes. space: 1 data, 2 program, 3 the manual doesn't say
+// A byte that an instruction reads or writes. space: 1 data, 2 program, 3 the manual doesn't say. super: with a
+// function code of the supervisor
 struct Touch {
     uint32_t addr;
     bool write;
     int space;
+    bool super;
     bool operator<(const Touch& o) const { return write != o.write ? o.write : addr < o.addr; }
 };
 
@@ -126,7 +128,7 @@ public:
     Space m;
     Touch log[1024];
     int count = 0;
-    bool super = false, wrongMode = false, usedSuper = false;
+    bool badSpace = false;
 
     uint8_t read8(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
     uint16_t read16(uint32_t a, int fc) override { return (uint16_t)in(a, 2, fc); }
@@ -138,13 +140,10 @@ public:
 private:
     void note(uint32_t a, int size, bool write, int fc) {
         for (int i = 0; i < size && count < 1024; i++) {
-            const Touch t = {a + (uint32_t)i, write, fc & 3};
+            const Touch t = {a + (uint32_t)i, write, fc & 3, (fc & 4) != 0};
             log[count++] = t;
         }
-        // User mode uses 1 and 2, supervisor mode 5 and 6. Exception processing changes the mode
-        if (!(fc & 4) && super) wrongMode = true;
-        if (fc & 4) usedSuper = true;
-        if ((fc & 3) == 0 || (fc & 3) == 3) wrongMode = true;
+        if ((fc & 3) == 0 || (fc & 3) == 3) badSpace = true; // user mode uses 1 and 2, supervisor mode 5 and 6
     }
     uint32_t in(uint32_t a, int size, int fc) {
         note(a, size, false, fc);
@@ -189,7 +188,7 @@ struct Model {
 
     void touch(uint32_t addr, int size, bool write, int space) {
         for (int i = 0; i < size; i++) {
-            const Touch t = {addr + (uint32_t)i, write, space};
+            const Touch t = {addr + (uint32_t)i, write, space, super()};
             if (count < 1024) touched[count++] = t;
         }
     }
@@ -414,7 +413,8 @@ public:
     }
 
     // Runs the instruction on the core, and `instruction(m)` on the model with the PC after the first word
-    template <class F> void run(const char* name, F instruction) {
+    // Returns false if the case is left out: it would write to the code, or continue at an odd address
+    template <class F> bool run(const char* name, F instruction) {
         m.count = 0;
         m.undefined = 0;
         m.trapped = m.optionalReads = false;
@@ -423,15 +423,14 @@ public:
         m.pc += 2;
         instruction(m);
         for (int i = 0; i < m.count; i++) {
-            const uint32_t a = m.touched[i].addr;
-            if (reserved(a) && !(m.trapped && a >= VECTORS && a < VECTORS + 0x30)) {
+            if (m.touched[i].write && reserved(m.touched[i].addr)) {
                 skipped++;
-                return;
+                return false;
             }
         }
         if (m.pc & 1) { // an address error, not tested here
             skipped++;
-            return;
+            return false;
         }
         runs++;
 
@@ -450,8 +449,7 @@ public:
         cpu_.setRegisters(r);
         cpu_.setVbr(VECTORS);
         bus_.count = 0;
-        bus_.super = before.super();
-        bus_.wrongMode = bus_.usedSuper = false;
+        bus_.badSpace = false;
         cpu_.step();
         cpu_.getRegisters(r);
 
@@ -474,10 +472,11 @@ public:
             for (int i = 0; i < 12; i++) printf(" %04x", (unsigned)before.m.read(CODE + 2 * (uint32_t)i, 2));
             printf(", SR %04x\n", before.sr);
         }
+        return true;
     }
 
     int finish(const char* test) {
-        // The addresses are random, so a few percent may hit the code
+        // The addresses are random, so a few percent may hit the code or be odd
         if (skipped > runs / 10) {
             printf("  too many cases left out\n");
             failures++;
@@ -511,26 +510,36 @@ private:
             }
         }
     }
-    // The bytes read and written are those of the model, each once. Fetches of instruction words are left out: at the
-    // old and at the new PC
+    // The bytes read and written are those of the model, each once, with the function code of the mode. The program
+    // reads at the old and at the new PC are left out, as they can be fetches of instruction words: how far the core
+    // reads ahead is not compared. That includes an operand there, whose value is still checked by its effect
     void checkAccesses(const char* name, const Model& before) {
+        const auto fetch = [&](const Touch& t, bool& wrongMode) {
+            if (t.write || t.space != 2) return false;
+            const bool atOld = t.addr - (before.pc & ~3u) < 64, atNew = t.addr - (m.pc & ~3u) < 16;
+            if ((atOld && t.super == before.super()) || (atNew && t.super == m.super())) return true;
+            wrongMode = wrongMode || atOld || atNew;
+            return atOld || atNew;
+        };
         Touch* const got = bus_.log;
-        int n = 0;
-        for (int i = 0; i < bus_.count; i++) {
-            const Touch t = got[i];
-            const uint32_t fromOld = t.addr - (before.pc & ~3u), fromNew = t.addr - (m.pc & ~3u);
-            const bool operand = std::any_of(m.touched, m.touched + m.count,
-                                             [&](const Touch& o) { return !o.write && o.addr == t.addr; });
-            if (!t.write && t.space == 2 && !operand && (fromOld < 64 || fromNew < 16)) continue;
-            got[n++] = t;
-        }
+        int n = 0, wanted = 0;
+        bool wrongMode = false, ignored = false;
+        for (int i = 0; i < bus_.count; i++)
+            if (!fetch(got[i], wrongMode)) got[n++] = got[i];
+        for (int i = 0; i < m.count; i++)
+            if (!fetch(m.touched[i], ignored)) m.touched[wanted++] = m.touched[i];
+        m.count = wanted;
         std::sort(got, got + n);
         std::sort(m.touched, m.touched + m.count);
-        const bool privileged = bus_.usedSuper && !before.super() && !m.trapped;
-        check(name, "function code of the other mode", bus_.wrongMode || privileged, 0);
+        check(name, "function code of a fetch in the other mode", wrongMode, 0);
+        check(name, "function code that no memory access has", bus_.badSpace, 0);
         int i = 0, k = 0;
         while (i < n || k < m.count) {
             if (i < n && k < m.count && got[i].addr == m.touched[k].addr && got[i].write == m.touched[k].write) {
+                if (got[i].super != m.touched[k].super) {
+                    check(name, "supervisor access", got[i].super, m.touched[k].super);
+                    return;
+                }
                 if (!(got[i].space & m.touched[k].space)) {
                     check(name, "address space of an operand", (unsigned long)got[i].space,
                           (unsigned long)m.touched[k].space);

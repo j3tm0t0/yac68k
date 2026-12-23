@@ -6,7 +6,8 @@
 //   and those of the address
 //
 // Two points that the manuals leave open follow the decisions of yac68k (issue #35): a reserved value in the full
-// extension word gives an illegal instruction exception, and with the PC as base the pointer is read from program space.
+// extension word gives an illegal instruction exception, and with the PC as base the pointer is read from program
+// space.
 // Left out: an extension word with all four elements left out, which the PRM does not define.
 #include "model.h"
 
@@ -28,7 +29,8 @@ void testExtensionWords() {
             Random words(e * 2 + (uint32_t)pc);
             extensionWords(c, words, e);
             t.prepare(c, e + 0x10000 * (uint32_t)pc);
-            t.run("LEA", [&](Model& m) { m.a[2] = m.ea(field, 4).addr; });
+            // It writes nothing, so that no case can be left out
+            if (!t.run("LEA", [&](Model& m) { m.a[2] = m.ea(field, 4).addr; })) t.failures++;
         }
     }
     // 32768 brief ones; full: 128 with other D/A, register, W/L and scale, for each defined BS, IS, BD size, I/IS
@@ -50,8 +52,12 @@ void testReservedWords() {
             if (k < 2) c.add(k ? 0x45fb : 0x45f1); // LEA with the PC or A1 as base
             else c.add(0x33bc).add(0x4321);        // MOVE.W #,<ea>: another word before the reserved one
             c.add(e).add(0x1234).add(0x5678);
-            t.prepare(c, e + 0x10000 * (uint32_t)k);
-            t.run("a reserved extension word", [](Model& m) { m.exception(4, 0); });
+            // Another seed if the frame would hit the code
+            bool ran = false;
+            for (uint32_t seed = e + 0x10000 * (uint32_t)k; !ran; seed += 0x40000) {
+                t.prepare(c, seed);
+                ran = t.run("a reserved extension word", [](Model& m) { m.exception(4, 0); });
+            }
         }
     }
     const int allowed = 2 * 3 * (7 + 4); // as in testExtensionWords(), with the 2 that leave everything out
