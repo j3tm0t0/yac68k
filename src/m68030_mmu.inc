@@ -50,9 +50,9 @@ template <int MODEL> void Core<MODEL>::opMmu(uint16_t op) {
 }
 
 // The physical address of a bus cycle at the logical address la in the space fc. write: the cycle writes; rmw: it
-// belongs to a read-modify-write sequence
+// belongs to a read-modify-write sequence. CPU space (FC 7) never comes here: it has its own Bus calls
 template <int MODEL> YAC68K_HOT uint32_t Core<MODEL>::translate(uint32_t la, int fc, bool write, bool rmw) {
-    if (fc == 7 || ((tc_ & TC_E) | ((tt0_ | tt1_) & TT_E)) == 0) return la;
+    if (((tc_ & TC_E) | ((tt0_ | tt1_) & TT_E)) == 0) return la;
     return translateSlow(la, fc, write, rmw);
 }
 
@@ -145,6 +145,7 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables(uint32_t la, int fc, boo
     const uint32_t tc = tc_;
     const uint32_t page = ~(((uint32_t)1 << ((tc >> 20) & 15)) - 1);
     const int is = (tc >> 16) & 15;
+    // TIA to TID, and 0 after TID: a level is the last when the next field is 0
     const int ti[5] = {(int)(tc >> 12) & 15, (int)(tc >> 8) & 15, (int)(tc >> 4) & 15, (int)tc & 15, 0};
     const bool user = !(fc & 4);
     const uint64_t rp = (fc & 4) && (tc & TC_SRE) ? srp_ : crp_; // UM30 9-28, table 9-2
@@ -167,31 +168,23 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables(uint32_t la, int fc, boo
             if (limit && mmu::outOfLimit(hi, index)) return ATC_B;
             used += ti[x];
         }
-        const uint32_t pa = addr + index * (uint32_t)size;
-        const uint32_t d = walkRead(pa);
-        const uint32_t lo = size == 8 ? walkRead(pa + 4) : d;
-        const uint32_t dt = d & 3;
-        if (dt == 0) return ATC_B;
-        const bool last = x == 3 || ti[x + 1] == 0;
-        if (dt != 1 && last) {
-            // An indirect descriptor: the page descriptor at its address (UM30 9-34, 9-37)
-            const uint32_t ia = lo & 0xfffffffcu;
-            size = dt == 2 ? 4 : 8;
-            const uint32_t pd = walkRead(ia);
-            const uint32_t plo = size == 8 ? walkRead(ia + 4) : pd;
-            if ((pd & 3) != 1) return ATC_B;
-            wp = wp || (pd & mmu::WP);
-            s = s || (size == 8 && (pd & mmu::S));
-            const bool denied = user && s;
-            const uint32_t nd = pd | mmu::U | (wr && !wp && !denied ? (uint32_t)mmu::M : 0u);
-            if (!denied && nd != pd) walkWrite(ia, nd);
-            if (denied) return ATC_B;
-            return (plo & page) | atcBits(nd, wp);
+        uint32_t pa = addr + index * (uint32_t)size;
+        uint32_t d = walkRead(pa);
+        uint32_t lo = size == 8 ? walkRead(pa + 4) : d;
+        if ((d & 3) == 0) return ATC_B;
+        const bool last = ti[x + 1] == 0;
+        if ((d & 3) != 1 && last) {
+            // An indirect descriptor: the page descriptor at its address, handled below (UM30 9-34, 9-37)
+            size = (d & 3) == 2 ? 4 : 8;
+            pa = lo & 0xfffffffcu;
+            d = walkRead(pa);
+            lo = size == 8 ? walkRead(pa + 4) : d;
+            if ((d & 3) != 1) return ATC_B;
         }
         wp = wp || (d & mmu::WP);
         s = s || (size == 8 && (d & mmu::S));
         const bool denied = user && s;
-        if (dt == 1) {
+        if ((d & 3) == 1) {
             // A page descriptor: at the last level a normal one, above it an early termination (UM30 9-33)
             const uint32_t nd = d | mmu::U | (wr && !wp && !denied ? (uint32_t)mmu::M : 0u);
             if (!denied && nd != d) walkWrite(pa, nd);
@@ -207,7 +200,7 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables(uint32_t la, int fc, boo
         limit = size == 8;
         hi = d;
         addr = lo & 0xfffffff0u;
-        size = dt == 2 ? 4 : 8;
+        size = (d & 3) == 2 ? 4 : 8;
     }
 }
 

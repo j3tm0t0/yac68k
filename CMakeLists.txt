@@ -206,6 +206,12 @@ if(YAC68K_BUILD_TESTS)
     target_link_libraries(yac68k_m68020_cas_test PRIVATE yac68k::yac68k)
     add_test(NAME m68020_cas_test COMMAND yac68k_m68020_cas_test)
   endif()
+  if(YAC68K_WITH_68030)
+    # The MC68030's address translation: TTx, the table search and the ATC, against lists computed from UM30 section 9
+    add_executable(yac68k_m68030_translation_test tests/m68030/translation_test.cpp)
+    target_link_libraries(yac68k_m68030_translation_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_translation_test COMMAND yac68k_m68030_translation_test)
+  endif()
   if(YAC68K_WITH_68020)
     # The coprocessor interface of the MC68020 with a scripted coprocessor (tests/m68020/coprocessor_bus.h): the first
     # access of all line F words, and the dialogs of each primitive, frames, RTE, trace, interrupts and the saved state
