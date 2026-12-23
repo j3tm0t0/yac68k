@@ -381,7 +381,7 @@ void testCacr() {
         start(cpu, CODE, 0x2700, 3);
         steps(cpu, PASS);
         for (int p = 2; p <= 3; p++) expect(name, "a later pass hit an entry that F kept out", pass(cpu) >= 1);
-        check(name, "entries stored while F was set", cacheState(cpu).instValid, 0);
+        check(name, "entries stored while F was set", cacheState(cpu).instValid != 0, 0);
     }
     {
         const char* name = "F set after a fill";
