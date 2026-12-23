@@ -5,7 +5,10 @@
 // 各テストで比べるもの: D0-D7、A0-A6、USP、SSP、SR、PC、プリフェッチの 2 語、final の RAM、全体のサイクル数 (length)。
 // final の RAM にないアドレスに CPU が書いたら不合格にする。
 // 個々のバスアクセスの順序とタイミングは比べない。
-// 初期状態で T ビットが立っているテストは除く (データは命令のあとのトレース例外を含まないが、step() は含める)。
+// 初期状態で T ビットが立っているテストは、データが命令のあとのトレース例外を含まないので、2 回実行する:
+//   1. T を消して実行し、命令だけの結果をデータの final と比べる (withoutT())。上の合否はこれで決まる
+//   2. T を立てたまま実行し、データの final にトレース例外を足したものと比べる (traceExpected())。別に数える
+// トレース例外の起きないテスト (アドレスエラー、実行されない命令) は、T を立てたまま 1 回だけ実行する。
 //
 // 使い方:
 //   yac68k_sst_runner [options] <v1 ディレクトリ | .json.bin ファイル>...
@@ -22,6 +25,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -47,11 +51,21 @@ struct State {
     std::vector<RamWord> ram;
 };
 
+// データにあるバスアクセス 1 回。バイトのアクセスは UDS / LDS からアドレスを、データバスの使う側の 8 ビットから値を作る
+struct BusAccess {
+    bool write;
+    uint8_t size; // 1 か 2
+    uint8_t fc;
+    uint32_t addr;
+    uint16_t data;
+};
+
 struct Test {
     std::string name;
     State initial, final;
     uint32_t length; // 全体のサイクル数
     bool addressError; // "re" / "we" のバスサイクル (アドレスエラー) を含む
+    std::vector<BusAccess> bus; // "re" / "we" は入れない
 };
 
 class Reader {
@@ -154,13 +168,30 @@ void readTest(Reader& r, Test& t) {
     t.length = r.u32();
     uint32_t n = r.u32();
     t.addressError = false;
+    t.bus.clear();
     for (uint32_t i = 0; i < n && r.ok(); i++) {
         uint8_t kind = r.u8();
         r.u32(); // サイクル数
         if (kind == 0) continue; // idle
-        r.skip(20); // fc、アドレス、データ、UDS、LDS
-        if (kind == 4 || kind == 5) t.addressError = true;
-        else if (kind > 3) r.fail(); // 知らない種類
+        uint32_t fc = r.u32(), addr = r.u32(), data = r.u32(), uds = r.u32(), lds = r.u32();
+        // 1 = 書き込み、2 = 読み出し、4 / 5 = アドレスエラーの読み出し / 書き込み。
+        // 3 (TAS) は形式にはあるが、データには出てこない (TAS も読み出しと書き込みに分かれている)
+        if (kind == 4 || kind == 5) {
+            t.addressError = true;
+            continue;
+        }
+        if ((kind != 1 && kind != 2) || fc > 7 || (addr & 1) || addr > 0xffffff || data > 0xffff || uds > 1 ||
+            lds > 1 || uds + lds == 0) {
+            r.fail(); // 知らない種類か、範囲外の値
+            break;
+        }
+        BusAccess b;
+        b.write = kind == 1;
+        b.size = (uint8_t)(uds + lds);
+        b.fc = (uint8_t)fc;
+        b.addr = uds ? addr : addr + 1;
+        b.data = (uint16_t)(b.size == 2 ? data : uds ? data >> 8 : data & 0xff);
+        t.bus.push_back(b);
     }
     r.end(start, len);
     r.end(testStart, testLen);
@@ -231,6 +262,10 @@ struct Diff {
         if (len >= sizeof text - 96) return;
         len += (size_t)snprintf(text + len, sizeof text - len, "    cycles: got %u, want %u\n", got, want);
     }
+    void addHalted(bool got) {
+        if (len >= sizeof text - 96) return;
+        len += (size_t)snprintf(text + len, sizeof text - len, "    halted: got %d, want %d\n", got, !got);
+    }
     void addWrite(uint32_t addr, uint8_t v) {
         if (len >= sizeof text - 96) return;
         len += (size_t)snprintf(text + len, sizeof text - len, "    wrote %02x to %06x (not in the final RAM)\n", v,
@@ -238,8 +273,110 @@ struct Diff {
     }
 };
 
-// 合格なら true。diff があれば違いを書く
-bool runTest(m68k::Cpu& cpu, Mem& mem, const Test& t, Diff* diff) {
+// 命令が例外処理 (グループ 1 / 2) で終わっていれば、そのベクタ番号。なければ -1。
+// 最後の 7 回のバスアクセスが例外処理の並びになっているかで決める: フレーム 3 語 (PC の下位、SR、PC の上位) を
+// final の SSP に積み、ベクタ 2 語を読み、その先の 2 語をプリフェッチする
+int exceptionVector(const Test& t) {
+    if (t.addressError || t.bus.size() < 7) return -1;
+    const BusAccess* b = &t.bus[t.bus.size() - 7];
+    const uint32_t handler = t.final.pc - 4, vectorAddr = b[3].addr;
+    const uint32_t addr[7] = {t.final.ssp + 4, t.final.ssp, t.final.ssp + 2, vectorAddr, vectorAddr + 2,
+                              handler, handler + 2};
+    for (int i = 0; i < 7; i++)
+        if (b[i].write != (i < 3) || b[i].size != 2 || b[i].fc != (i < 5 ? m68k::FC_SUPER_DATA : m68k::FC_SUPER_PROG) ||
+            b[i].addr != (addr[i] & 0xffffff))
+            return -1;
+    if (vectorAddr >= 0x400 || (vectorAddr & 3) || (((uint32_t)b[3].data << 16) | b[4].data) != handler) return -1;
+    return (int)(vectorAddr >> 2);
+}
+
+// 命令のあとにトレース例外が起きるテストか (マニュアル 6.3.8)。
+// T が立っていても、アドレスエラー (グループ 0) と、実行されない命令 (不当命令 4、特権違反 8、A ライン 10、F ライン 11)
+// のあとはトレースしない。TRAP、TRAPV、CHK、ゼロ除算の例外のあとはトレースする
+bool traceFollows(const Test& t) {
+    if (!(t.initial.sr & 0x8000) || t.addressError) return false;
+    int v = exceptionVector(t);
+    return v != 4 && v != 8 && v != 10 && v != 11;
+}
+
+void clearBit15(std::vector<RamWord>& ram, uint32_t addr) {
+    for (RamWord& w : ram)
+        if ((w.addr & 0xfffffe) == (addr & 0xfffffe)) w.data &= 0x7fff;
+}
+
+// トレース例外の起きるテスト t から、T を消して命令だけを実行するテストを作る。
+// 期待値はデータの final のままで、SR の T が入るところだけを変える:
+//   - 命令のあとの SR。ORI / EORI to SR は即値で決まる。MOVE to SR、RTE、STOP は SR を全部入れ替えるので変えない
+//   - 命令が起こした例外 (TRAP など) で積んだ SR
+//   - MOVE from SR の結果
+void withoutT(const Test& t, Test& out) {
+    out = t;
+    out.initial.sr &= 0x7fff;
+    const uint32_t op = t.initial.prefetch[0], imm = t.initial.prefetch[1];
+    if (op == 0x007c) // ORI to SR
+        out.final.sr = (t.final.sr & 0x7fff) | (imm & 0x8000);
+    else if (op == 0x0a7c) // EORI to SR
+        out.final.sr ^= 0x8000;
+    else if ((op & 0xffc0) != 0x46c0 && op != 0x4e73 && op != 0x4e72) // MOVE to SR、RTE、STOP のほか
+        out.final.sr &= 0x7fff;
+    if (exceptionVector(t) >= 0) clearBit15(out.final.ram, t.final.ssp);
+    if ((op & 0xffc0) == 0x40c0) { // MOVE from SR
+        if ((op & 0x38) == 0)
+            out.final.d[op & 7] &= ~0x8000u;
+        else
+            for (const BusAccess& b : t.bus)
+                if (b.write) clearBit15(out.final.ram, b.addr);
+    }
+}
+
+// トレース例外の起きるテストを T を立てたまま実行したときの期待値。データの final にトレース例外 (34 サイクル) を足す。
+//   - 積む SR は命令のあとの SR、積む PC は次の命令 (データの PC - 4。STOP ではデータの PC がそのまま次の命令)。
+//     命令が例外を起こしたときは、その処理のあとの SR と PC (ハンドラの先頭)
+//   - フレームはスーパーバイザスタックに積み、ベクタ 9 (0x24) の先に飛んで 2 語をプリフェッチする
+//   - 命令のあとの SSP が奇数なら、フレームを積むところでアドレスエラーになり、そのアドレスエラーのフレームも
+//     同じ奇数の SSP に積もうとしてダブルフォルトで止まる。止まることと、命令のあとの D0-D7、A0-A6、USP、メモリが
+//     変わらないことだけを比べる (HALT)
+// 期待値を want / length に書く
+enum class Expect { FULL, HALT };
+Expect traceExpected(const Test& t, State& want, uint32_t& length) {
+    want = t.final;
+    length = t.length;
+    if (t.final.ssp & 1) return Expect::HALT;
+    // 命令のあとのメモリ: initial に final を重ねる (どちらにもないアドレスは 0。Mem と同じ)
+    std::map<uint32_t, uint16_t> words;
+    for (const RamWord& w : t.initial.ram) words[w.addr & 0xfffffe] = w.data;
+    for (const RamWord& w : t.final.ram) words[w.addr & 0xfffffe] = w.data;
+    auto word = [&](uint32_t a) -> uint32_t {
+        auto it = words.find(a & 0xfffffe);
+        return it == words.end() ? 0 : it->second;
+    };
+    bool stop = t.initial.prefetch[0] == 0x4e72;
+    uint32_t pc = stop ? t.final.pc : t.final.pc - 4;
+    uint32_t sp = t.final.ssp - 6;
+    uint16_t frame[3] = {(uint16_t)t.final.sr, (uint16_t)(pc >> 16), (uint16_t)pc};
+    for (int k = 0; k < 3; k++) {
+        uint32_t a = (sp + 2 * k) & 0xfffffe;
+        words[a] = frame[k];
+        bool found = false;
+        for (RamWord& w : want.ram)
+            if ((w.addr & 0xfffffe) == a) {
+                w.data = frame[k];
+                found = true;
+            }
+        if (!found) want.ram.push_back(RamWord{a, frame[k]});
+    }
+    want.ssp = sp;
+    want.sr = (t.final.sr | 0x2000) & 0x7fff;
+    uint32_t handler = (word(9 * 4) << 16) | word(9 * 4 + 2);
+    want.pc = handler + 4;
+    want.prefetch[0] = word(handler);
+    want.prefetch[1] = word(handler + 2);
+    length += 34;
+    return Expect::FULL;
+}
+
+// t.initial から 1 回 step() して want / length と比べる。合格なら true。diff があれば違いを書く
+bool runTest(m68k::Cpu& cpu, Mem& mem, const Test& t, const State& want, uint32_t length, Expect expect, Diff* diff) {
     mem.clear();
     for (const RamWord& w : t.initial.ram) {
         mem.poke(w.addr, (uint8_t)(w.data >> 8));
@@ -270,15 +407,26 @@ bool runTest(m68k::Cpu& cpu, Mem& mem, const Test& t, Diff* diff) {
     };
     static const char* const dn[8] = {"d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7"};
     static const char* const an[7] = {"a0", "a1", "a2", "a3", "a4", "a5", "a6"};
-    for (int i = 0; i < 8; i++) cmp(dn[i], r.d[i], t.final.d[i]);
-    for (int i = 0; i < 7; i++) cmp(an[i], r.a[i], t.final.a[i]);
-    cmp("usp", r.usp, t.final.usp);
-    cmp("ssp", r.ssp, t.final.ssp);
-    cmp("sr", r.sr, t.final.sr);
-    cmp("pc", r.pc + 4, t.final.pc);
-    cmp("prefetch[0]", r.prefetch[0], t.final.prefetch[0]);
-    cmp("prefetch[1]", r.prefetch[1], t.final.prefetch[1]);
-    for (const RamWord& w : t.final.ram) {
+    for (int i = 0; i < 8; i++) cmp(dn[i], r.d[i], want.d[i]);
+    for (int i = 0; i < 7; i++) cmp(an[i], r.a[i], want.a[i]);
+    cmp("usp", r.usp, want.usp);
+    const bool halt = expect == Expect::HALT;
+    if (cpu.halted() != halt) {
+        pass = false;
+        if (diff) diff->addHalted(cpu.halted());
+    }
+    if (!halt) {
+        cmp("ssp", r.ssp, want.ssp);
+        cmp("sr", r.sr, want.sr);
+        cmp("pc", r.pc + 4, want.pc);
+        cmp("prefetch[0]", r.prefetch[0], want.prefetch[0]);
+        cmp("prefetch[1]", r.prefetch[1], want.prefetch[1]);
+        if (cycles != length) {
+            pass = false;
+            if (diff) diff->addCycles(cycles, length);
+        }
+    }
+    for (const RamWord& w : want.ram) {
         uint32_t got = (uint32_t)((mem.peek(w.addr) << 8) | mem.peek(w.addr | 1));
         char what[32];
         snprintf(what, sizeof what, "ram[%06x]", w.addr & 0xffffff);
@@ -288,16 +436,12 @@ bool runTest(m68k::Cpu& cpu, Mem& mem, const Test& t, Diff* diff) {
     for (size_t i = 0; i < mem.cpuWrites(); i++) {
         uint32_t a = mem.cpuWrite(i);
         bool listed = false;
-        for (const RamWord& w : t.final.ram)
+        for (const RamWord& w : want.ram)
             if ((w.addr & 0xfffffe) == (a & 0xfffffe)) listed = true;
         if (!listed) {
             pass = false;
             if (diff) diff->addWrite(a, mem.peek(a));
         }
-    }
-    if (cycles != t.length) {
-        pass = false;
-        if (diff) diff->addCycles(cycles, t.length);
     }
     return pass;
 }
@@ -306,8 +450,11 @@ bool runTest(m68k::Cpu& cpu, Mem& mem, const Test& t, Diff* diff) {
 
 struct FileResult {
     std::string name; // "ABCD" など (.json.bin を除いたもの)
-    uint32_t tests = 0, traced = 0, compared = 0, pass = 0;
+    // 命令だけの結果 (データの final)。すべてのテスト
+    uint32_t compared = 0, pass = 0;
     uint32_t addrErr = 0, addrErrPass = 0;
+    // トレース例外を足した結果。traceHalt は、そのうちダブルフォルトで止まるもの
+    uint32_t trace = 0, tracePass = 0, traceHalt = 0, traceHaltPass = 0;
     bool error = false;
 };
 
@@ -337,7 +484,7 @@ FileResult runFile(m68k::Cpu& cpu, Mem& mem, const std::string& path, int showFa
         res.error = true;
         return res;
     }
-    Test t;
+    Test t, noT;
     int shown = 0;
     for (uint32_t i = 0; i < n; i++) {
         readTest(r, t);
@@ -346,22 +493,41 @@ FileResult runFile(m68k::Cpu& cpu, Mem& mem, const std::string& path, int showFa
             res.error = true;
             return res;
         }
-        res.tests++;
-        if (t.initial.sr & 0x8000) {
-            res.traced++;
-            continue;
-        }
+        auto run = [&](const Test& test, const State& want, uint32_t length, Expect expect, const char* note) {
+            Diff d;
+            bool pass = runTest(cpu, mem, test, want, length, expect, shown < showFails ? &d : nullptr);
+            if (!pass && shown < showFails) {
+                shown++;
+                printf("  FAIL %s: %s%s%s\n%.*s", res.name.c_str(), t.name.c_str(),
+                       t.addressError ? " (address error)" : "", note, (int)d.len, d.text);
+            }
+            return pass;
+        };
+        const bool trace = traceFollows(t);
         res.compared++;
         if (t.addressError) res.addrErr++;
-        Diff d;
-        bool pass = runTest(cpu, mem, t, shown < showFails ? &d : nullptr);
+        bool pass;
+        if (trace) {
+            withoutT(t, noT);
+            pass = run(noT, noT.final, noT.length, Expect::FULL, " (T bit cleared)");
+        } else {
+            pass = run(t, t.final, t.length, Expect::FULL, "");
+        }
         if (pass) {
             res.pass++;
             if (t.addressError) res.addrErrPass++;
-        } else if (shown < showFails) {
-            shown++;
-            printf("  FAIL %s: %s%s\n%.*s", res.name.c_str(), t.name.c_str(),
-                   t.addressError ? " (address error)" : "", (int)d.len, d.text);
+        }
+        if (trace) {
+            State want;
+            uint32_t length;
+            Expect expect = traceExpected(t, want, length);
+            bool tracePass = run(t, want, length, expect, " (with the trace exception)");
+            res.trace++;
+            if (tracePass) res.tracePass++;
+            if (expect == Expect::HALT) {
+                res.traceHalt++;
+                if (tracePass) res.traceHaltPass++;
+            }
         }
     }
     if (r.pos() != buf.size()) {
@@ -373,11 +539,12 @@ FileResult runFile(m68k::Cpu& cpu, Mem& mem, const std::string& path, int showFa
 
 // ---- ベースライン ----
 
-// 1 行 = 1 ファイル: <file> <pass> <compared> <addr-err pass> <addr-err compared>
-// アドレスエラーのあるテストとないテストの合格数を別々に比べる (片方が増えて片方が減ったのを見逃さないため)
+// 1 行 = 1 ファイル: <file> <pass> <compared> <addr-err pass> <addr-err compared> <trace pass> <trace compared>
+// アドレスエラーのあるテスト、ないテスト、トレース例外を足した実行の合格数を別々に比べる
+// (片方が増えて片方が減ったのを見逃さないため)
 struct BaselineEntry {
     std::string name;
-    uint32_t pass, compared, aePass, aeCompared;
+    uint32_t pass, compared, aePass, aeCompared, tracePass, traceCompared;
     bool seen;
 };
 
@@ -411,16 +578,19 @@ bool readBaseline(const std::string& path, std::vector<BaselineEntry>& out) {
         while (*p == ' ' || *p == '\t') p++;
         if (*p == '#' || *p == '\n' || *p == '\r' || *p == 0) continue;
         char name[256];
-        uint32_t v[4] = {0, 0, 0, 0};
+        uint32_t v[6] = {0, 0, 0, 0, 0, 0};
         int nameLen = 0;
         bool good = sscanf(p, "%255s%n", name, &nameLen) == 1;
         p += nameLen;
-        for (int i = 0; i < 4 && good; i++) good = parseCount(p, v[i]);
+        for (int i = 0; i < 6 && good; i++) good = parseCount(p, v[i]);
         while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
         const uint32_t pass = v[0], compared = v[1], aePass = v[2], aeCompared = v[3];
+        const uint32_t tracePass = v[4], traceCompared = v[5];
         if (!good || *p != 0 || pass > compared || aePass > aeCompared || aePass > pass || aeCompared > compared ||
-            pass - aePass > compared - aeCompared) {
-            fprintf(stderr, "%s:%d: expected \"<file> <pass> <compared> <addr-err pass> <addr-err compared>\"\n",
+            pass - aePass > compared - aeCompared || tracePass > traceCompared) {
+            fprintf(stderr,
+                    "%s:%d: expected \"<file> <pass> <compared> <addr-err pass> <addr-err compared> <trace pass> "
+                    "<trace compared>\"\n",
                     path.c_str(), lineNo);
             ok = false;
             continue;
@@ -430,7 +600,7 @@ bool readBaseline(const std::string& path, std::vector<BaselineEntry>& out) {
                 fprintf(stderr, "%s:%d: %s appears twice\n", path.c_str(), lineNo, name);
                 ok = false;
             }
-        out.push_back(BaselineEntry{name, pass, compared, aePass, aeCompared, false});
+        out.push_back(BaselineEntry{name, pass, compared, aePass, aeCompared, tracePass, traceCompared, false});
     }
     if (ferror(f)) {
         fprintf(stderr, "%s: read error\n", path.c_str());
@@ -454,11 +624,13 @@ bool writeBaseline(const std::string& path, const std::vector<FileResult>& resul
     }
     fprintf(f,
             "# Pass counts of yac68k against SingleStepTests/m68000 (commit in tests/sst/fetch.sh), one line per file:\n"
-            "# <file> <pass> <compared> <pass with an address error> <compared with an address error>.\n"
-            "# The sst test fails when the pass count of the tests with or without an address error drops below\n"
-            "# this, or a compared count differs. Regenerate it with yac68k_sst_runner --write-baseline (README, Tests).\n");
+            "# <file> <pass> <compared> <pass with an address error> <compared with an address error>\n"
+            "# <pass with the trace exception> <compared with the trace exception>.\n"
+            "# The sst test fails when the pass count of the tests with or without an address error, or with the trace\n"
+            "# exception, drops below this, or a compared count differs. Regenerate it with yac68k_sst_runner --write-baseline (README, Tests).\n");
     for (const FileResult& r : results)
-        fprintf(f, "%s %u %u %u %u\n", r.name.c_str(), r.pass, r.compared, r.addrErrPass, r.addrErr);
+        fprintf(f, "%s %u %u %u %u %u %u\n", r.name.c_str(), r.pass, r.compared, r.addrErrPass, r.addrErr, r.tracePass,
+                r.trace);
     bool ok = !ferror(f);
     ok = fclose(f) == 0 && ok;
     if (ok && rename(tmp.c_str(), path.c_str()) != 0) ok = false;
@@ -573,15 +745,17 @@ int main(int argc, char** argv) {
     std::vector<FileResult> results;
     bool error = false;
     FileResult total;
-    if (!quiet) printf("%-13s %7s %7s %8s %7s %8s %8s\n", "file", "tests", "T-bit", "compared", "pass", "addr-err",
-                       "baseline");
+    if (!quiet) printf("%-13s %8s %7s %8s %8s %7s %8s\n", "file", "compared", "pass", "addr-err", "baseline",
+                       "trace", "pass");
     bool regress = false;
     for (const std::string& path : files) {
         FileResult r = runFile(cpu, mem, path, showFails);
         error |= r.error;
         results.push_back(r);
-        total.tests += r.tests;
-        total.traced += r.traced;
+        total.trace += r.trace;
+        total.tracePass += r.tracePass;
+        total.traceHalt += r.traceHalt;
+        total.traceHaltPass += r.traceHaltPass;
         total.compared += r.compared;
         total.pass += r.pass;
         total.addrErr += r.addrErr;
@@ -599,24 +773,29 @@ int main(int argc, char** argv) {
                 b->seen = true;
                 snprintf(base, sizeof base, "%u", b->pass);
                 uint32_t noAePass = r.pass - r.addrErrPass, bNoAePass = b->pass - b->aePass;
-                if (r.compared != b->compared || r.addrErr != b->aeCompared) {
-                    printf("REGRESSION %s: compared %u tests (%u with an address error), the baseline has %u (%u)\n",
-                           r.name.c_str(), r.compared, r.addrErr, b->compared, b->aeCompared);
+                if (r.compared != b->compared || r.addrErr != b->aeCompared || r.trace != b->traceCompared) {
+                    printf("REGRESSION %s: compared %u tests (%u with an address error) and %u with the trace exception, "
+                           "the baseline has %u (%u) and %u\n",
+                           r.name.c_str(), r.compared, r.addrErr, r.trace, b->compared, b->aeCompared,
+                           b->traceCompared);
                     regress = true;
-                } else if (noAePass < bNoAePass || r.addrErrPass < b->aePass) {
-                    printf("REGRESSION %s: %u pass without and %u with an address error, the baseline has %u and %u\n",
-                           r.name.c_str(), noAePass, r.addrErrPass, bNoAePass, b->aePass);
-                    regress = true;
-                } else if (noAePass > bNoAePass || r.addrErrPass > b->aePass) {
-                    printf("IMPROVED %s: %u pass without and %u with an address error, the baseline has %u and %u "
-                           "(update the baseline)\n",
-                           r.name.c_str(), noAePass, r.addrErrPass, bNoAePass, b->aePass);
+                } else {
+                    const bool below =
+                        noAePass < bNoAePass || r.addrErrPass < b->aePass || r.tracePass < b->tracePass;
+                    const bool above =
+                        noAePass > bNoAePass || r.addrErrPass > b->aePass || r.tracePass > b->tracePass;
+                    if (below || above)
+                        printf("%s %s: %u pass without and %u with an address error, %u with the trace exception, "
+                               "the baseline has %u, %u and %u%s\n",
+                               below ? "REGRESSION" : "IMPROVED", r.name.c_str(), noAePass, r.addrErrPass, r.tracePass,
+                               bNoAePass, b->aePass, b->tracePass, below ? "" : " (update the baseline)");
+                    regress |= below;
                 }
             }
         }
         if (!quiet)
-            printf("%-13s %7u %7u %8u %7u %8u %8s\n", r.name.c_str(), r.tests, r.traced, r.compared, r.pass,
-                   r.addrErr, base);
+            printf("%-13s %8u %7u %8u %8s %7u %8u\n", r.name.c_str(), r.compared, r.pass, r.addrErr, base, r.trace,
+                   r.tracePass);
     }
     if (!baselinePath.empty()) {
         // ディレクトリ全体を実行したときは、ベースラインにあって実行しなかったファイルも失敗にする
@@ -629,11 +808,14 @@ int main(int argc, char** argv) {
     }
 
     uint32_t noAe = total.compared - total.addrErr, noAePass = total.pass - total.addrErrPass;
-    printf("\nfiles: %zu, tests: %u, excluded (T bit set): %u\n", results.size(), total.tests, total.traced);
-    printf("compared: %u, pass: %u (%.1f%%)\n", total.compared, total.pass, percent(total.pass, total.compared));
+    printf("\nfiles: %zu\ncompared: %u, pass: %u (%.1f%%)\n", results.size(), total.compared, total.pass, percent(total.pass, total.compared));
     printf("  with an address error: %u, pass: %u (%.1f%%)\n", total.addrErr, total.addrErrPass,
            percent(total.addrErrPass, total.addrErr));
     printf("  without an address error: %u, pass: %u (%.1f%%)\n", noAe, noAePass, percent(noAePass, noAe));
+    printf("run again with the trace exception (T bit set): %u, pass: %u (%.1f%%)\n", total.trace, total.tracePass,
+           percent(total.tracePass, total.trace));
+    printf("  odd SSP, only the double fault checked: %u, pass: %u (%.1f%%)\n", total.traceHalt, total.traceHaltPass,
+           percent(total.traceHaltPass, total.traceHalt));
 
     if (!writePath.empty() && !error && !writeBaseline(writePath, results)) error = true;
     if (error) return 2;

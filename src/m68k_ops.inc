@@ -676,8 +676,10 @@ void Cpu::opTrapv(uint16_t) {
 void Cpu::opLink(uint16_t op) {
     int an = REG;
     uint32_t disp = sext16(readExt());
+    // LINK A7 は減らす前の A7 を積む (SingleStepTests/m68000 と同じ。README の Tests)
+    uint32_t v = a_[an];
     a_[7] -= 4;
-    writeLongLowFirst<4>(a_[7], a_[an]);
+    writeLongLowFirst<4>(a_[7], v);
     a_[an] = a_[7];
     a_[7] += disp;
     prefetch();
@@ -961,18 +963,19 @@ void Cpu::opChk(uint16_t op) {
     uint32_t addr = 0;
     int16_t bound = (int16_t)readOperand<2>(MODE, REG, addr);
     int16_t v = (int16_t)d_[REG9];
-    // 未定義フラグ: Z/V/C は 0 (Z は Dn=0 のとき 1)、トラップしないとき N は変えない
-    // (SingleStepTests/m68000 とは N が違う件がある。README の Tests)
+    // 未定義フラグ: N は Dn < 0 (トラップしないときも)、Z は Dn = 0、V/C は 0 (SingleStepTests/m68000 と同じ)
+    flagN_ = v < 0;
     flagZ_ = v == 0;
     flagV_ = flagC_ = 0;
     if (v > bound) { // 上限の比較が先
-        flagN_ = v < 0;
         exception(6, pc_ + 2, 8);
         return;
     }
     if (v < 0) {
-        flagN_ = 1;
-        exception(6, pc_ + 2, 10);
+        // Dn - <ea> (16 ビット) が正 (オーバーフローで正になった) なら 38 サイクル、0 か負なら 40 サイクル
+        // (SingleStepTests/m68000 と同じ。README の Tests)
+        int16_t diff = (int16_t)(uint16_t)((uint16_t)v - (uint16_t)bound);
+        exception(6, pc_ + 2, diff > 0 ? 8 : 10);
         return;
     }
     prefetch();

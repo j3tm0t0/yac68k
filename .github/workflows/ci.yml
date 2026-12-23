@@ -20,6 +20,7 @@ jobs:
         # Linux amd64, Linux arm64, macOS arm64 (default compilers: GCC on Linux, Apple Clang on macOS)
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Build
@@ -70,6 +71,7 @@ jobs:
             compiler: gcc
     name: sst (${{ matrix.os }}, ${{ matrix.compiler }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
@@ -114,6 +116,7 @@ jobs:
   # Fails when something is not covered that tests/coverage/gaps.txt does not list. The report is in the artifact "coverage".
   coverage:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Install LLVM 18
@@ -149,6 +152,7 @@ jobs:
     needs: [build, sst, coverage]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: All jobs succeeded
         if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
