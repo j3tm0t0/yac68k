@@ -490,6 +490,12 @@ void testLiteral() {
         // Illegal, as for the integer instructions (choice), and FPSR as before it
         {"FSOGT, reserved extension word", 0x2000, 0, 0x01000000, kX0, kX0, {0xf270, 0x0012, 0x0108}, 3, {0, 0, 0}, 4, 0,
          0, 0, 0x01000000, false, 0x3000, 0x300c, 1},
+        {"FMOVE.X FP0, reserved extension word", 0x2000, 0, 0, kX0, kX0, {0xf230, 0x6800, 0x0108}, 3, {0, 0, 0}, 4, 0, 0,
+         0, 0, false, 0x3000, 0x300c, 1},
+        // BSUN comes first (choice). Not tested: BSUN with a bus error in the fetch of this word. UM 8-6 defers it until
+        // the word is used, which is a rule for all instructions, for M13.8 (#165); the core fetches one word ahead
+        {"FSOGT, reserved extension word, BSUN enabled", 0x2000, 0x8000, 0x01000000, kX0, kX0, {0xf270, 0x0012, 0x0108},
+         3, {0, 0, 0}, 48, 0, 0, 0, 0x01008080, false, 0x3000, 0x300c, kUnimp},
         {"FSOGT (A0)+, NAN, BSUN enabled: A0 stays", 0x2000, 0x8000, 0x01000000, kX0, kX0, {0xf258, 0x0012}, 2,
          {0, 0, 0}, 48, 0, 0, 0, 0x01008080, false, 0x3000, 0x300c, kUnimp},
         // FTRAPcc: vector 7, frame $2 with its own address (UM 8-22), PC after the operand
@@ -730,6 +736,23 @@ void testFetch() {
         t.compareFpu(s.name, want);
         check(s.name, "D1", r.d[1], 5);
         check(s.name, "FSAVE", frameWord(), 0x41300000);
+        t.settle();
+    }
+}
+
+// setRegisters() with a bit that does not exist changes nothing
+void testBadRegisters() {
+    for (int i = 0; i < 2; i++) {
+        cases++;
+        t.reset();
+        M68040FpuRegisters f;
+        t.fpu.getRegisters(f);
+        f.fp[3] = kX1;
+        f.fpiar = 0x1234;
+        (i ? f.fpsr : f.fpcr) = 1;
+        check("setRegisters()", "accepted", t.fpu.setRegisters(f), 0);
+        t.compareFpu("setRegisters()", model040::resetState());
+        check("setRegisters()", "frame", frameWord(), 0);
         t.settle();
     }
 }
@@ -1148,10 +1171,40 @@ void print(const Program& p, const Machine& before) {
            (unsigned)before.fpu.fpsr);
 }
 
+// The instruction transfers groups of bytes (registers, or the long words of a state frame) one after the other: `group`
+// bytes each, from the lowest address up, or if negative from the highest down; 0: the order is not known. The first
+// `count` accesses of the Cpu must be in this order. With a bus error in one group, all of those before it are complete
+void checkOrder(const char* name, int group, int count, const Access* failed) {
+    if (!group) return;
+    const int size = group < 0 ? -group : group;
+    uint32_t low = ~0u;
+    for (int i = 0; i < t.m.body; i++) low = std::min(low, t.m.touched[i].addr);
+    const int groups = t.m.body / size;
+    int last = 0;
+    static int bytes[32];
+    memset(bytes, 0, sizeof bytes);
+    for (int i = 0; i < count; i++) {
+        const uint32_t offset = t.bus.log[i].addr - low;
+        if (offset >= (uint32_t)t.m.body) continue; // compareAccesses() reports it
+        const int up = (int)offset / size, now = group < 0 ? groups - 1 - up : up;
+        check(name, "group of a transfer, not before the last one", now >= last, 1);
+        last = now;
+        bytes[now]++;
+    }
+    int complete = groups;
+    if (failed) {
+        const int up = (int)(failed->addr - low) / size;
+        complete = group < 0 ? groups - 1 - up : up;
+        for (int i = complete + 1; i < groups; i++) check(name, "bytes of a later group", (unsigned)bytes[i], 0);
+    }
+    for (int i = 0; i < complete; i++) check(name, "bytes of an earlier group", (unsigned)bytes[i], (unsigned)size);
+}
+
 // The Cpu and the model are ready for an instruction, and the model has executed it from `before` on. The Cpu does it
 // with a bus error at the byte `at`, which must change nothing. Afterwards either FSAVE, as a handler does it, or
 // everything is ready for the instruction to run again on the Cpu
-void stepFails(const Machine& before, const Access& at, bool save) {
+// `group`: see checkOrder()
+void stepFails(const Machine& before, const Access& at, bool save, int group) {
     const Machine after = t.m;
     t.bus.fail = true;
     t.bus.failProgram = (at.fc & 3) == 2;
@@ -1168,6 +1221,7 @@ void stepFails(const Machine& before, const Access& at, bool save) {
     for (int n = 0; n < 7; n++) check("bus error", "An", r.a[n], before.a[n]);
     if (!(before.sr & kS)) check("bus error", "USP", r.usp, before.usp);
     t.compareFpu("bus error", before.fpu);
+    checkOrder("order before a bus error", group, t.bus.atFailure, &at);
     t.compareFailed("bus error", before, before.sr & kM ? c.msp : c.isp);
     t.bus.memory.undo();
     t.m = before;
@@ -1182,23 +1236,30 @@ void stepFails(const Machine& before, const Access& at, bool save) {
 
 // A bus error at every byte of the operands, one after the other, with each kind of state frame inside
 void testEveryAccess() {
-    static const Step kSteps[] = {
-        {"FMOVE.X (A0)+,FP2", {0xf218, 0x4900}, 2},
-        {"FMOVE.D -(A0),FP2", {0xf220, 0x5500}, 2},
-        {"FMOVE.X FP1,(A0)+", {0xf218, 0x6880}, 2},
-        {"FMOVE.D FP1,-(A0)", {0xf220, 0x7480}, 2},
-        {"FMOVE.S FP1,([$10,A0])", {0xf230, 0x6480, 0x0161, 0x0010}, 4},
-        {"FMOVE.L (A0)+,FPCR", {0xf218, 0x9000}, 2},
-        {"FMOVE.L FPSR,-(A0)", {0xf220, 0xa800}, 2},
-        {"FMOVEM.L (A0)+,FPCR/FPSR/FPIAR", {0xf218, 0x9c00}, 2},
-        {"FMOVEM.L FPCR/FPSR/FPIAR,-(A0)", {0xf220, 0xbc00}, 2},
-        {"FMOVEM.X (A0)+,FP0-FP7", {0xf218, 0xd0ff}, 2},
-        {"FMOVEM.X FP0-FP7,-(A0)", {0xf220, 0xe0ff}, 2},
-        {"FMOVEM.X FP0-FP7,(A0)", {0xf210, 0xf0ff}, 2},
-        {"FSAVE (A0)", {0xf310}, 1},
-        {"FSAVE -(A0)", {0xf320}, 1},
-        {"FRESTORE (A0)", {0xf350}, 1},
-        {"FRESTORE (A0)+", {0xf358}, 1},
+    // The order of FMOVEM of FP registers is in PRM 5-86, of control registers in PRM 5-92; of FSAVE a choice
+    static const struct {
+        Step s;
+        int group; // of checkOrder()
+    } kSteps[] = {
+        {{"FMOVE.X (A0)+,FP2", {0xf218, 0x4900}, 2}, 0},
+        {{"FMOVE.D -(A0),FP2", {0xf220, 0x5500}, 2}, 0},
+        {{"FMOVE.X FP1,(A0)+", {0xf218, 0x6880}, 2}, 0},
+        {{"FMOVE.D FP1,-(A0)", {0xf220, 0x7480}, 2}, 0},
+        {{"FMOVE.S FP1,([$10,A0])", {0xf230, 0x6480, 0x0161, 0x0010}, 4}, 0},
+        {{"FMOVE.L (A0)+,FPCR", {0xf218, 0x9000}, 2}, 0},
+        {{"FMOVE.L FPSR,-(A0)", {0xf220, 0xa800}, 2}, 0},
+        {{"FMOVEM.L (A0)+,FPCR/FPSR/FPIAR", {0xf218, 0x9c00}, 2}, 4},
+        {{"FMOVEM.L FPCR/FPSR/FPIAR,-(A0)", {0xf220, 0xbc00}, 2}, 4},
+        {{"FMOVEM.X (A0)+,FP0-FP7", {0xf218, 0xd0ff}, 2}, 12},
+        {{"FMOVEM.X FP0-FP7,-(A0)", {0xf220, 0xe0ff}, 2}, -12},
+        {{"FMOVEM.X FP0-FP7,($10,A0)", {0xf228, 0xf0ff, 0x0010}, 3}, 12},
+        {{"FMOVEM.X (A0),FP0-FP7", {0xf210, 0xd0ff}, 2}, 12},
+        {{"FMOVEM.L FPCR/FPIAR,(A0)", {0xf210, 0xb400}, 2}, 4},
+        {{"FMOVEM.X FP0-FP7,(A0)", {0xf210, 0xf0ff}, 2}, 12},
+        {{"FSAVE (A0)", {0xf310}, 1}, 4},
+        {{"FSAVE -(A0)", {0xf320}, 1}, 4},
+        {{"FRESTORE (A0)", {0xf350}, 1}, 0},
+        {{"FRESTORE (A0)+", {0xf358}, 1}, 0},
     };
     // The state before: NULL, IDLE, UNIMP, and BUSY with a pending exception. The latter two only for FSAVE and
     // FRESTORE, as the others report it
@@ -1211,7 +1272,9 @@ void testEveryAccess() {
     static const uint32_t kFrames[] = {0, 0x41000000, 0x41300000, 0x41600000};
     memcpy(modelMemory.m, t.bus.memory.m, sizeof modelMemory.m); // the cases above ran on the Cpu alone
     Machine& m = t.m;
-    for (const Step& s : kSteps) {
+    for (const auto& c : kSteps) {
+        const Step& s = c.s;
+        const int group = c.group;
         const bool frames = (s.words[0] & 0xff00) == 0xf300;
         for (int state = 0; state < (frames ? 4 : 2); state++) {
             for (int source = 0; source < ((s.words[0] & 0xffc0) == 0xf340 ? 4 : 1); source++) { // frame to restore
@@ -1240,10 +1303,11 @@ void testEveryAccess() {
                                 check(s.name, "vector of the model", (unsigned)m.vector, 0);
                                 length = m.body;
                                 const Access at = m.touched[k];
-                                stepFails(before, at, save != 0);
+                                stepFails(before, at, save != 0, group);
                                 if (save) break;
                             }
                             t.cpu.step();
+                            if (run) checkOrder(s.name, group, t.bus.count, nullptr);
                             t.compare(now.name);
                         }
                     }
@@ -1344,7 +1408,7 @@ void testRandom() {
             failCount++;
             if ((at.fc & 3) == 2) failProgramCount++;
             const bool save = g.below(2) != 0;
-            stepFails(before, at, save);
+            stepFails(before, at, save, 0);
             if (failures != stage) print(p, before);
             if (save) continue;
         }
@@ -1373,6 +1437,7 @@ int main() {
     testPending();
     testNull();
     testFetch();
+    testBadRegisters();
     testSaveOrder();
     testListOrder();
     testReturn();

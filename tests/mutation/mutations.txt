@@ -1580,15 +1580,6 @@
 + write<1>(addr, v);
 @ m68040/fpu_core_test
 
-[MC68040 core FP: FScc finds its address after the condition]
-- const uint32_t addr = MODE == 0 ? 0 : fpAddress040(op, 1);
-- bool result = false;
-- if (!fpCondition040(predicate, result)) return;
-+ bool result = false;
-+ if (!fpCondition040(predicate, result)) return;
-+ const uint32_t addr = MODE == 0 ? 0 : fpAddress040(op, 1);
-@ m68040/fpu_core_test
-
 [MC68040 FPU: undoStore() knows nothing of a condition]
 - remember();
 - trap_ = kFrameNull;
@@ -1623,16 +1614,45 @@
 + const bool prog
 @ m68040/fpu_core_test
 
-[MC68040 core FP: FScc reads the pointer before BSUN]
+[MC68040 core FP: FScc finds its address before BSUN]
 - bool result = false;
 - if (!fpCondition040(predicate, result)) return;
 - const uint32_t v = result ? 0xff : 0;
+- if (MODE == 0) {
+- setD<1>(REG, v);
+- } else {
+- fpu040_->undo_ = true;
+- const uint32_t addr = fpAddress040(op, 1);
++ const uint32_t addr = MODE == 0 ? 0 : fpAddress040(op, 1);
 + bool result = false;
-+ if (MODE == 6) fpAddress040(op, 1);
 + if (!fpCondition040(predicate, result)) return;
 + const uint32_t v = result ? 0xff : 0;
++ if (MODE == 0) {
++ setD<1>(REG, v);
++ } else {
++ fpu040_->undo_ = true;
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FScc with a reserved extension word changes the FPU]
 - if (MODEL == 4 && fpu040_->undo_) fpUndo040();
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FMOVEM from memory with the last register first]
+- for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i, prog);
++ for (int i = 3 * n - 1; i >= 0; i--) data[i] = read<4>(addr + 4 * (uint32_t)i, prog);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FMOVEM to memory in ascending modes with the last register first]
+- for (int i = 0; i < n; i++) {
+- uint32_t data[3];
+- f.calls_->readRegister(f, list[i], data);
++ for (int j = 0; j < n; j++) {
++ const int i = MODE == 4 ? j : n - 1 - j;
++ uint32_t data[3];
++ f.calls_->readRegister(f, list[i], data);
+@ m68040/fpu_core_test
+
+[MC68040 FPU: setRegisters() takes FPCR and FPSR as they are]
+- if (!fpu_.setControlRegisters(r.fpcr, r.fpsr, r.fpiar)) return false;
++ if (!fpu_.setControlRegisters(r.fpcr, r.fpsr, r.fpiar)) return true;
 @ m68040/fpu_core_test

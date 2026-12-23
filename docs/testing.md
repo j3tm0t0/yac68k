@@ -105,7 +105,7 @@ cd build && ctest
   random frames, and in the generated steps a change of tasks at any point that the program must not notice.
 - `m68040_fpu_core_test` (with `YAC68K_WITH_68040`): the FP instructions in the core, against a model of the whole
   instruction (`tests/m68040/fpu_core_model.h`) written from the manuals by an author who did not know the code. Literal
-  cases for each exception with its frame, then 600,000 random instructions on one FPU: all command words, addressing
+  cases for each exception with its frame, then 600,000 random instructions on one FPU: random command words, addressing
   modes, conditions, FSAVE, FRESTORE, RTE and trace, many with a bus error at any byte that the instruction uses, and
   with a change of tasks in between that the program must not notice
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
