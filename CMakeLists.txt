@@ -27,7 +27,14 @@ if(YAC68K_SETJMP_HEADER)
   target_compile_definitions(yac68k PUBLIC "YAC68K_SETJMP_HEADER=${YAC68K_SETJMP_HEADER}")
 endif()
 # The core does not use exceptions or RTTI (it must build for bare-metal targets without them)
-target_compile_options(yac68k PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)
+if(MSVC)
+  # MSVC and clang-cl. /EHs-c- /GR-: no C++ exceptions or RTTI. C4324: Cpu is padded because jmp_buf is 16-byte
+  # aligned on x64. C4611: setjmp and C++ object destruction (the core has no objects with destructors in the frames
+  # between setjmp and longjmp; see the README for the Bus callbacks).
+  target_compile_options(yac68k PRIVATE /W4 /EHs-c- /GR- /wd4324 /wd4611)
+else()
+  target_compile_options(yac68k PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)
+endif()
 # Source-based coverage with Clang and a record of the executed opcodes (tests/coverage/run.sh)
 option(YAC68K_COVERAGE "Instrument the core and the tests for coverage (Clang only)" OFF)
 if(YAC68K_COVERAGE)
@@ -92,6 +99,9 @@ if(YAC68K_BUILD_TESTS)
   add_executable(yac68k_address_error_test tests/address_error_test.cpp)
   target_link_libraries(yac68k_address_error_test PRIVATE yac68k::yac68k)
   add_test(NAME address_error_test COMMAND yac68k_address_error_test)
+  # Speed and bus error cost (README, Compilers); not a test
+  add_executable(yac68k_bench tests/bench/bench.cpp)
+  target_link_libraries(yac68k_bench PRIVATE yac68k::yac68k)
 
   # SingleStepTests/m68000 (README, Tests). The runner (POSIX <dirent.h>) is built where that header exists; the test
   # is added only when the data directory (tests/sst/fetch.sh) is given, so that ctest does not report it as skipped.

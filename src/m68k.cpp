@@ -3,8 +3,19 @@
 
 #include "yac68k/m68k_internal.h"
 
-// よく使う小さな関数は、命令の実装の中に必ず展開させる (呼び出しの手間が命令の実行時間の大きな部分を占めるため)
-#define M68K_HOT inline __attribute__((always_inline))
+// Compiler-specific function attributes. MSVC (cl) has no __attribute__; clang-cl defines _MSC_VER too, but
+// understands the GCC form.
+#if defined(_MSC_VER) && !defined(__clang__)
+#define YAC68K_ALWAYS_INLINE __forceinline
+#define YAC68K_NOINLINE __declspec(noinline)
+#else
+#define YAC68K_ALWAYS_INLINE inline __attribute__((always_inline))
+#define YAC68K_NOINLINE __attribute__((noinline))
+#endif
+
+// Small functions used by every instruction are always inlined into the instruction handlers (the call overhead is
+// a large part of an instruction's run time otherwise)
+#define YAC68K_HOT YAC68K_ALWAYS_INLINE
 
 namespace m68k {
 
@@ -103,7 +114,7 @@ void Cpu::setRegisters(const Registers& r) {
 
 // 表 (setFastPage) にあるページは Bus を呼ばずにホストのメモリを直接読み書きする。
 // fc の bit2 がスーパーバイザ (5, 6) かユーザ (1, 2) かを表す
-M68K_HOT uint16_t Cpu::readWordRaw(uint32_t addr, int fc) {
+YAC68K_HOT uint16_t Cpu::readWordRaw(uint32_t addr, int fc) {
     cycles_ += 4;
     addr &= 0xffffff;
     if (const uint8_t* p = fastRead_[(fc >> 2) & 1][addr >> 16]) {
@@ -113,7 +124,7 @@ M68K_HOT uint16_t Cpu::readWordRaw(uint32_t addr, int fc) {
     return bus_->read16(addr, fc);
 }
 
-M68K_HOT void Cpu::writeWordRaw(uint32_t addr, uint16_t v, int fc) {
+YAC68K_HOT void Cpu::writeWordRaw(uint32_t addr, uint16_t v, int fc) {
     cycles_ += 4;
     addr &= 0xffffff;
     if (uint8_t* p = fastWrite_[(fc >> 2) & 1][addr >> 16]) {
@@ -125,14 +136,14 @@ M68K_HOT void Cpu::writeWordRaw(uint32_t addr, uint16_t v, int fc) {
     bus_->write16(addr, v, fc);
 }
 
-M68K_HOT uint8_t Cpu::readByteRaw(uint32_t addr, int fc) {
+YAC68K_HOT uint8_t Cpu::readByteRaw(uint32_t addr, int fc) {
     cycles_ += 4;
     addr &= 0xffffff;
     if (const uint8_t* p = fastRead_[(fc >> 2) & 1][addr >> 16]) return p[addr & 0xffff];
     return bus_->read8(addr, fc);
 }
 
-M68K_HOT void Cpu::writeByteRaw(uint32_t addr, uint8_t v, int fc) {
+YAC68K_HOT void Cpu::writeByteRaw(uint32_t addr, uint8_t v, int fc) {
     cycles_ += 4;
     addr &= 0xffffff;
     if (uint8_t* p = fastWrite_[(fc >> 2) & 1][addr >> 16]) {
@@ -158,7 +169,7 @@ void Cpu::clearFastPages() {
 }
 
 // prog=true は PC 相対のオペランド読み出し (プログラム空間の FC を出す)
-template <int S> M68K_HOT uint32_t Cpu::read(uint32_t addr, bool prog) {
+template <int S> YAC68K_HOT uint32_t Cpu::read(uint32_t addr, bool prog) {
     int fc = prog ? fcProg() : fcData();
     if (S == 1) return readByteRaw(addr, fc);
     if (addr & 1) addressError(addr, false, prog);
@@ -167,7 +178,7 @@ template <int S> M68K_HOT uint32_t Cpu::read(uint32_t addr, bool prog) {
     return (hi << 16) | readWordRaw(addr + 2, fc);
 }
 
-template <int S> M68K_HOT void Cpu::write(uint32_t addr, uint32_t v) {
+template <int S> YAC68K_HOT void Cpu::write(uint32_t addr, uint32_t v) {
     if (S == 1) {
         writeByteRaw(addr, (uint8_t)v, fcData());
         return;
@@ -189,7 +200,7 @@ template <int S> void Cpu::writeLongLowFirst(uint32_t addr, uint32_t v) {
 
 // Write a modified value back to the address it was read from, a long word low word first.
 // That read has already checked that the address is even
-template <int S> M68K_HOT void Cpu::writeBack(uint32_t addr, uint32_t v) {
+template <int S> YAC68K_HOT void Cpu::writeBack(uint32_t addr, uint32_t v) {
     if (S == 4) {
         writeWordRaw(addr + 2, (uint16_t)v, fcData());
         writeWordRaw(addr, (uint16_t)(v >> 16), fcData());
@@ -198,13 +209,13 @@ template <int S> M68K_HOT void Cpu::writeBack(uint32_t addr, uint32_t v) {
     }
 }
 
-M68K_HOT uint16_t Cpu::fetch(uint32_t addr) {
+YAC68K_HOT uint16_t Cpu::fetch(uint32_t addr) {
     if (addr & 1) addressError(addr, false, true);
     return readWordRaw(addr, fcProg());
 }
 
 // IRC にある拡張語を取り出し、次の語を IRC に読み込む
-M68K_HOT uint16_t Cpu::readExt() {
+YAC68K_HOT uint16_t Cpu::readExt() {
     uint16_t v = irc_;
     pc_ += 2;
     irc_ = fetch(pc_ + 2);
@@ -217,7 +228,7 @@ uint32_t Cpu::readExtLong() {
 }
 
 // 命令の最後のプリフェッチ: 次の命令を IRD に、その次の語を IRC に置く
-M68K_HOT void Cpu::prefetch() {
+YAC68K_HOT void Cpu::prefetch() {
     pc_ += 2;
     ird_ = irc_;
     irc_ = fetch(pc_ + 2);
@@ -463,12 +474,12 @@ int64_t Cpu::run(int64_t cycles) {
 }
 
 // run() の命令のループ。setjmp と同じ関数に置くと、this などをレジスタに置けず毎回メモリから読み直すので分ける
-__attribute__((noinline)) void Cpu::runUntil(uint64_t end) {
+YAC68K_NOINLINE void Cpu::runUntil(uint64_t end) {
     while (cycles_ < end) execOne();
 }
 
 // カウンタが一周しうるときのループ。経過したサイクル数で比べる
-__attribute__((noinline)) void Cpu::runElapsed(uint64_t start, uint64_t n) {
+YAC68K_NOINLINE void Cpu::runElapsed(uint64_t start, uint64_t n) {
     while (cycles_ - start < n) execOne();
 }
 

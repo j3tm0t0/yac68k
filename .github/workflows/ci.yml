@@ -33,6 +33,14 @@ jobs:
           cd build
           ctest --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
+      - name: Bench
+        run: |
+          {
+            echo '### Bench (${{ matrix.os }})'
+            echo '```'
+            build/yac68k_bench 1
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Use from other projects (add_subdirectory, find_package, FetchContent, yac68k.cmake, yac68k.mk, sources)
         run: tests/consumer/run.sh
       - name: Build as C++11, and with YAC68K_SETJMP_HEADER
@@ -147,9 +155,60 @@ jobs:
           name: coverage
           path: build-coverage/report
 
+  # Windows x64 with MSVC (cl) and with clang-cl, both through the Visual Studio generator (README, Compilers).
+  # The SingleStepTests runner needs <dirent.h> and is not built here. The bench prints the speed and the cost of a
+  # bus error, and whether a destructor in a Bus callback runs on busError(), for the test code built with /EHsc
+  # (CMake's default) and with /EHs-c-.
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [msvc, clang-cl]
+        include:
+          - compiler: msvc
+            toolset: ""
+          - compiler: clang-cl
+            toolset: -T ClangCL
+    name: windows (${{ matrix.compiler }})
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      # Git Bash: do not turn the /-options of cl into paths
+      MSYS_NO_PATHCONV: 1
+      MSYS2_ARG_CONV_EXCL: "*"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S . -B build ${{ matrix.toolset }}
+          cmake --build build --config Release --parallel
+      - name: Test
+        run: |
+          set -o pipefail
+          cd build
+          ctest -C Release --output-on-failure | tee ctest.log
+          if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
+      - name: Bench
+        run: |
+          {
+            echo '### Bench (windows, ${{ matrix.compiler }}, test code /EHsc)'
+            echo '```'
+            build/Release/yac68k_bench.exe 1
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          cmake -S . -B build-noeh ${{ matrix.toolset }} -DYAC68K_BUILD_EXAMPLES=OFF \
+            "-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /EHs-c- /GR-"
+          cmake --build build-noeh --config Release --target yac68k_bench --parallel
+          {
+            echo '### Bench (windows, ${{ matrix.compiler }}, test code /EHs-c-)'
+            echo '```'
+            build-noeh/Release/yac68k_bench.exe 1
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
   # Single required check for branch protection: fails unless every job above succeeded.
   ci-ok:
-    needs: [build, sst, coverage]
+    needs: [build, sst, coverage, windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15
