@@ -7,7 +7,7 @@
 namespace fpu_sequence {
 
 const uint32_t kSteps = 20000;
-const uint64_t kChecksum = 0xbdb31d58f6f7bac6ULL;
+const uint64_t kChecksum = 0xf3dafd2836f4a414ULL;
 
 struct Step {
     uint16_t word;       // command word, or predicate
@@ -105,7 +105,9 @@ inline uint64_t add(uint64_t sum, const m68k::fpu::Fpu& fpu) {
         sum = add(sum, s.fp[i].mant);
     }
     sum = add(sum, (uint64_t)s.fpcr << 32 | s.fpsr);
-    return add(sum, (uint64_t)s.fpiar << 8 | (uint32_t)s.pending << 1 | (s.used ? 1 : 0));
+    sum = add(sum, s.exceptional.signExp);
+    sum = add(sum, s.exceptional.mant);
+    return add(sum, (uint64_t)s.fpiar << 8 | (uint32_t)fpu.pendingException() << 2 | (uint32_t)s.pending << 1 | s.used);
 }
 
 inline uint64_t checksum(uint32_t steps) {

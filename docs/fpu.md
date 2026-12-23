@@ -62,8 +62,12 @@ registers goes register by register: those already written stay.
 
 `condition()` evaluates the condition of FBcc, FScc, FDBcc and FTRAPcc. An exception that is enabled in FPCR stays
 pending after a result in an FP register, and the next instruction returns its vector; after a store it is returned at
-once. Moves of control registers and FMOVEM do not report a pending exception, and writing FPCR or FPSR does not
-create one (UM 4-68). One that is already pending stays. FSAVE, FRESTORE and the exception frames do not exist yet.
+once. FPSR and FPCR decide at the time of the report which vector that is, so software can change it (UM 6-33). Moves of control registers and FMOVEM do not report a pending exception, and writing FPCR or FPSR does not
+create one (UM 4-68). One that is already pending stays.
+
+`exceptionalOperand()` has the value that the chip keeps for the handler (UM 6-8 to 6-13): the source operand, or after
+an overflow or underflow the result before it was made to fit, with a wrapped exponent. FSAVE, FRESTORE and the
+exception frames do not exist yet.
 
 ## As a peripheral of a 68000 or 68010
 
@@ -158,6 +162,10 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Conditions 32 to 63 | redundant with 0 to 31 (UM 4-130) | bit 5 is ignored |
 | BSUN after a conditional instruction that does not set it | "set if ..." (UM 4-28), not whether it is cleared otherwise | not changed |
 | Condition codes after an exception that leaves the destination register unchanged | not stated | not changed, also for FCMP and FTST |
+| Exceptional operand if the inexact exception is the only one | not defined (UM 6-17) | the source operand, as after a signaling NAN, an operand error or a divide by zero |
+| Exceptional operand of FMOVE to memory after a signaling NAN or an operand error | not stated | the number in the FP register |
+| Exceptional operand of FSCALE by 2^14 or more | the exponent is 0 if the intermediate result is outside of -$9FFE to $A000 (UM 6-10, 6-13), and always an overflow or underflow (UM 4-90) | exponent 0 |
+| A pending exception that is not enabled any more when the next instruction starts | not stated | not reported, and gone |
 | Peripheral: response to an illegal command | UM 7-16: the PC bit is one; Table 7-7: $1C0B, where it is zero. The table also has "PC=0" next to $5C30, where the bit is one | $5C0B |
 | Peripheral: how long the response of an exception stays | returned "only once", and discarded by the acknowledge (UM 7-15) | until the write to the control register |
 | Peripheral: a new command after an exception without an acknowledge | not stated | accepted, and a pending exception is reported again. After a protocol violation it is ignored |

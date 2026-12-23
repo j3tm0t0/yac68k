@@ -141,6 +141,24 @@ void operandError(Result& e) {
     e.x.mant = ~(uint64_t)0;
 }
 
+// The exceptional operand (UM 6-10, 6-13), from the exact result. bits: precision of the destination
+void expectExceptional(const Case& t, int bits, Result& e) {
+    const bool memory = t.op == kToSingle || t.op == kToDouble || t.op == kToExtended;
+    mpfr_set_prec(gTrunc, memory ? bits : 64);
+    evaluate(t.op, gTrunc, kModes[t.rounding]);
+    const long exp = (long)mpfr_get_exp(gTrunc) - 1; // up to 17 bits
+    mpfr_abs(gTrunc, gTrunc, MPFR_RNDN);
+    mpfr_mul_2si(gTrunc, gTrunc, 63 - exp, MPFR_RNDN);
+    e.exceptional.mant = mpfr_get_uj(gTrunc, MPFR_RNDN);
+    mpfr_set_prec(gTrunc, 64);
+    long biased = exp + 0x3fff;
+    if (!memory) {
+        biased += e.exc & 0x10 ? -0x6000 : 0x6000;
+        if (exp > 0xa000 || exp <= 0x16001 - 0x20000) biased = 0;
+    }
+    e.exceptional.signExp = (uint16_t)((mpfr_signbit(gRound) ? 0x8000 : 0) | (biased & 0x7fff));
+}
+
 // The operation in the MC68881's range. bits, minExp, maxExp: precision and exponents of 1.f * 2^exp
 void expectRounded(const Case& t, int bits, int minExp, int maxExp, Result& e) {
     const mpfr_rnd_t mode = kModes[t.rounding];
@@ -193,6 +211,7 @@ void expectRounded(const Case& t, int bits, int minExp, int maxExp, Result& e) {
             if (sign < 0) mpfr_neg(gRound, gRound, MPFR_RNDN);
         }
     }
+    if (e.exc & 0x18) expectExceptional(t, bits, e);
     e.x = store(gRound);
 }
 
@@ -352,7 +371,7 @@ void expectToPacked(const Case& t, Result& e) {
 }
 
 Result expect(const Case& t) {
-    Result e = {{0, 0}, 0, 0, kUnchanged};
+    Result e = {{0, 0}, 0, 0, kUnchanged, {0, 0}};
     if (t.op == kFromPacked) {
         expectFromPacked(t, e);
         return e;
@@ -499,13 +518,16 @@ Result expect(const Case& t) {
 }
 
 void print(const char* name, const Result& r) {
-    printf("  %s: x %04x %016llx bits %llx exc %02x quotient %02x\n", name, r.x.signExp, (unsigned long long)r.x.mant,
-           (unsigned long long)r.bits, r.exc, r.quotient);
+    printf("  %s: x %04x %016llx bits %llx exc %02x quotient %02x exceptional %04x %016llx\n", name, r.x.signExp, (unsigned long long)r.x.mant,
+           (unsigned long long)r.bits, r.exc, r.quotient, r.exceptional.signExp,
+           (unsigned long long)r.exceptional.mant);
 }
 
 bool same(const Result& a, const Result& b) {
+    // With an exponent of 0 the mantissa has no meaning: the code and MPFR replace very large operands by others
     return a.x.signExp == b.x.signExp && a.x.mant == b.x.mant && a.bits == b.bits && a.exc == b.exc &&
-           a.quotient == b.quotient;
+           a.quotient == b.quotient && a.exceptional.signExp == b.exceptional.signExp &&
+           ((b.exceptional.signExp & 0x7fff) == 0 || a.exceptional.mant == b.exceptional.mant);
 }
 
 #if defined(__x86_64__) && defined(__GNUC__)

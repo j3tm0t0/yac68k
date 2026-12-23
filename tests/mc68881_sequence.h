@@ -87,7 +87,7 @@ private:
 };
 
 const uint32_t kSteps = 5000;
-const uint64_t kChecksum = 0x91a586fbaedc5492ULL;
+const uint64_t kChecksum = 0xba2826152652c14bULL;
 
 inline uint64_t checksum(uint32_t steps) {
     m68k::Mc68881 device;

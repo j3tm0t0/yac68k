@@ -32,7 +32,8 @@ bool same(const FpuState& a, const FpuState& b) {
         if (a.fp[i].signExp != b.fp[i].signExp || a.fp[i].mant != b.fp[i].mant) return false;
     }
     return a.version == b.version && a.fpcr == b.fpcr && a.fpsr == b.fpsr && a.fpiar == b.fpiar && a.pending == b.pending &&
-           a.used == b.used;
+           a.used == b.used && a.exceptional.signExp == b.exceptional.signExp &&
+           a.exceptional.mant == b.exceptional.mant;
 }
 
 void writeControl(Fpu& fpu, uint32_t fpcr, uint32_t fpsr, uint32_t fpiar) {
@@ -265,17 +266,20 @@ void testState() {
     s.fpsr = 4;
     CHECK_EQ(b.loadState(s), 0);
     s.fpsr = 0;
-    static const int kPending[] = {-1, 1, 11, 48, 55};
-    for (int pending : kPending) {
-        s.pending = pending;
-        CHECK_EQ(b.loadState(s), 0);
-    }
+    s.pending = 2;
+    CHECK_EQ(b.loadState(s), 0);
+    s.pending = 1;
+    s.used = 2;
+    CHECK_EQ(b.loadState(s), 0);
     CHECK_EQ(same(clean, stateOf(b)), 1);
-    s.pending = kVectorSignalingNan;
+    s.used = 1;
+    s.fpcr = 0xff00;
+    s.fpsr = 0x4000;
+    s.exceptional = {0x1234, 5};
     CHECK_EQ(b.loadState(s), 1);
     CHECK_EQ(b.pendingException(), kVectorSignalingNan);
-    s.pending = kVectorInexact;
-    CHECK_EQ(b.loadState(s), 1);
+    CHECK_EQ(b.exceptionalOperand().signExp, 0x1234);
+    CHECK_EQ(b.exceptionalOperand().mant, 5);
 }
 
 // --- Arithmetic. The expected values come from the functions of fpu_arith.h, called as in fpu_oracle_test, which
@@ -285,6 +289,7 @@ const uint32_t kAddress = 0x00123456;
 const uint64_t kOne = 0x8000000000000000ULL;
 const Extended kSnanX = {0x7fff, 0x8000000000000001ULL};
 const Extended kZeroX = {0, 0};
+const Extended kOneX = {0x3fff, kOne};
 const Extended kInfX = {0x7fff, 0};
 const Extended kLargest = {0x7ffe, 0xffffffffffffffffULL};
 const Extended kSmallest = {0, kOne};
@@ -366,7 +371,10 @@ void testOperations() {
         const fpu_cases::Result r = fpu_cases::run(t);
         want.fpsr = (before & 0x0fff00f8) | (uint32_t)r.exc << 8 | accruedOf(r.exc);
         want.fpiar = enable & 0x7f ? kAddress : 7;
-        want.pending = vectorOf(r.exc, enable);
+        const int vector = vectorOf(r.exc, enable);
+        want.pending = vector != 0;
+        CHECK_EQ(fpu.pendingException(), vector);
+        if (r.exc) want.exceptional = r.exc & 0x18 ? r.exceptional : t.src;
         if (!(r.exc & enable & 0x64)) {
             const bool flagsOnly = t.op == fpu_cases::kCompare || t.op == fpu_cases::kTest;
             if (!flagsOnly) want.fp[destination] = r.x;
@@ -469,6 +477,7 @@ void testStoreFormats() {
         for (int i = 0; i < 3; i++) CHECK_EQ(data[i], st.data[i]);
         FpuState want = before; // condition codes and quotient stay
         want.fpsr |= st.exc << 8 | accruedOf(st.exc);
+        if (st.exc) want.exceptional = x;
         CHECK_EQ(same(want, stateOf(fpu)), 1);
     }
     // An enabled exception: the operand is stored, the exception is returned at once and not again
@@ -559,7 +568,7 @@ void testExceptions() {
         writeControl(fpu, t.enable, 0x0f330000, 0);
         CHECK_EQ(runWord(fpu, (uint16_t)(3 << 10 | 4 << 7 | t.code)), 0);
         const FpuState s = stateOf(fpu);
-        CHECK_EQ(s.pending, t.vector);
+        CHECK_EQ(fpu.pendingException(), t.vector);
         CHECK_EQ(equal(s.fp[4], t.dst), !t.stored);
         CHECK_EQ(s.fpsr >> 24 == 0x0f, !t.stored); // the condition codes go with the result
     }
@@ -661,6 +670,78 @@ void testSequence() {
     CHECK_EQ(fpu_sequence::checksum(fpu_sequence::kSteps), fpu_sequence::kChecksum);
 }
 
+// The exceptional operand (UM 6-8 to 6-17)
+void testExceptionalOperand() {
+    Fpu fpu;
+    // The source operand in extended precision, also if the exception is not enabled
+    uint32_t data[3] = {0x7f800001, 0, 0}; // a signaling NAN in single precision
+    runWord(fpu, 0x4422, data);            // FADD.S
+    CHECK_EQ(equal(fpu.exceptionalOperand(), Extended{0x7fff, 0x8000010000000000ULL}), 1);
+    set(fpu, 1, kOneX);
+    data[0] = 0;
+    runWord(fpu, 0x4020 | 1 << 7, data); // FDIV.L #0,FP1
+    CHECK_EQ(equal(fpu.exceptionalOperand(), kZeroX), 1);
+    set(fpu, 1, Extended{0xc000, kOne});
+    runWord(fpu, 1 << 10 | 0x04); // FSQRT of -2
+    CHECK_EQ(equal(fpu.exceptionalOperand(), Extended{0xc000, kOne}), 1);
+    // An instruction without an exception leaves it
+    set(fpu, 2, kOneX);
+    runWord(fpu, 2 << 10 | 0x04);
+    CHECK_EQ(equal(fpu.exceptionalOperand(), Extended{0xc000, kOne}), 1);
+    // A store: the register, or the rounded number
+    set(fpu, 3, kInfX);
+    runWord(fpu, 0x6000 | 3 << 7, data);
+    CHECK_EQ(equal(fpu.exceptionalOperand(), kInfX), 1);
+    set(fpu, 3, kLargest);
+    runWord(fpu, 0x6400 | 3 << 7, data); // to single precision
+    CHECK_EQ(equal(fpu.exceptionalOperand(), Extended{0x7fff, kOne}), 1);
+    fpu.reset();
+    CHECK_EQ(equal(fpu.exceptionalOperand(), Extended{0x7fff, ~(uint64_t)0}), 1);
+}
+
+// EXC and ENABLE decide at the time of the report which exception is pending (UM 6-33, 6-34)
+void testPendingVector() {
+    Fpu fpu;
+    const uint16_t divide = 1 << 10 | 2 << 7 | 0x20;
+    for (int i = 0; i < 2; i++) {
+        set(fpu, 1, kZeroX);
+        set(fpu, 2, kOneX);
+        writeControl(fpu, 0x0400, 0, 0);
+        runWord(fpu, divide);
+        CHECK_EQ(fpu.pendingException(), kVectorDivideByZero);
+        writeControl(fpu, 0x4400, 0x4400, 0); // a signaling NAN as well, which has priority
+        CHECK_EQ(fpu.pendingException(), kVectorSignalingNan);
+        CHECK_EQ(runWord(fpu, 0x0000), kVectorSignalingNan);
+        writeControl(fpu, 0, 0x4400, 0); // none enabled: nothing to report, and the next instruction runs
+        CHECK_EQ(fpu.pendingException(), 0);
+        CHECK_EQ(stateOf(fpu).pending, 1);
+        set(fpu, 0, kOneX);
+        bool result;
+        if (i == 0) {
+            CHECK_EQ(runWord(fpu, 0x0080), 0); // FMOVE FP0,FP1
+            CHECK_EQ(equal(stateOf(fpu).fp[1], kOneX), 1);
+        } else {
+            CHECK_EQ(fpu.condition(0, 0, result), 0);
+        }
+        // It is gone for good
+        CHECK_EQ(stateOf(fpu).pending, 0);
+        writeControl(fpu, 0xff00, 0xff00, 0);
+        CHECK_EQ(fpu.pendingException(), 0);
+    }
+    // The same with a store
+    FpuState s = stateOf(fpu);
+    s.pending = 1;
+    s.fpcr = 0;
+    CHECK_EQ(fpu.loadState(s), 1);
+    uint32_t data[3];
+    CHECK_EQ(runWord(fpu, 0x6000, data), 0);
+    CHECK_EQ(stateOf(fpu).pending, 0);
+    // An exception made by software: only BSUN cannot come from an arithmetic instruction
+    s.fpcr = s.fpsr = 0x8000;
+    CHECK_EQ(fpu.loadState(s), 1);
+    CHECK_EQ(runWord(fpu, 0x0000), kVectorBsun);
+}
+
 } // namespace
 
 int main() {
@@ -676,6 +757,8 @@ int main() {
     testConditions();
     testSincos();
     testRedundantCodes();
+    testExceptionalOperand();
+    testPendingVector();
     testSequence();
     if (failures) {
         printf("%d failures\n", failures);

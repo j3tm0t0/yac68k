@@ -43,8 +43,8 @@ void Fpu::reset() {
         x.mant = ~(uint64_t)0;
     }
     fpcr_ = fpsr_ = fpiar_ = 0;
-    pending_ = kNoException;
-    used_ = false;
+    exceptional_ = fp_[0];
+    pending_ = used_ = false;
 }
 
 Command Fpu::decode(uint16_t word) const {
@@ -105,8 +105,7 @@ Command Fpu::decode(uint16_t word) const {
     return c;
 }
 
-// Sets EXC to exc, collects it in AEXC, and returns the vector of the exception with the highest priority that is
-// enabled, or 0 (UM 6-18, 6-19)
+// Sets EXC to exc, collects it in AEXC, and returns the vector of the exception to take, or 0
 int Fpu::raise(uint8_t exc) {
     uint32_t accrued = 0;
     if (exc & (kBsun | kSnan | kOperr)) accrued |= 0x80;
@@ -116,6 +115,12 @@ int Fpu::raise(uint8_t exc) {
     if (exc & (kInex1 | kInex2 | kOvfl)) accrued |= 0x08;
     fpsr_ = (fpsr_ & ~(uint32_t)0xff00) | (uint32_t)exc << 8 | accrued;
 
+    return enabledException();
+}
+
+// The exception in EXC with the highest priority that is enabled (UM 6-18, 6-19)
+int Fpu::enabledException() const {
+    uint8_t exc = (uint8_t)(fpsr_ >> 8);
     if (exc & kOvfl) exc |= kInex2; // an overflow also causes the inexact exception, without INEX2 in EXC (UM 6-17)
     const uint8_t enabled = (uint8_t)(exc & fpcr_ >> 8);
     if (enabled & kBsun) return kVectorBsun;
@@ -234,38 +239,50 @@ void Fpu::operate(Context& c, int operation, int n, Extended src) {
     fpsr_ = (fpsr_ & 0x0000ffff) | (uint32_t)codes << 24 | (uint32_t)quotient << 16;
 }
 
+// source: of the instruction
+void Fpu::keepExceptional(const Context& c, Extended source) {
+    if (c.exc) exceptional_ = c.exc & (kOvfl | kUnfl) ? c.exceptional : source;
+}
+
 int Fpu::execute(const Command& c, uint32_t address, uint32_t dn, uint32_t data[3]) {
     if (c.transfer == kControlIn || c.transfer == kControlOut) {
         moveControl(c, data);
         return kNoException;
     }
     if (c.transfer == kRegistersIn || c.transfer == kRegistersOut) return kNoException; // not for execute()
-    if (pending_) return pending_;
+    if (const int vector = pendingException()) return vector;
     if (c.passAddress) fpiar_ = address;
     if (c.transfer == kIllegal) return kVectorLineF;
     used_ = true;
+    pending_ = false; // it can only be one that is not enabled any more
     Context context = {(Rounding)(fpcr_ >> 4 & 3), (Precision)(fpcr_ >> 6 & 3), 0};
     if (c.transfer == kOperandOut) {
         data[0] = data[1] = data[2] = 0;
         store(context, c.word, dn, data);
+        keepExceptional(context, fp_[c.word >> 7 & 7]);
         return raise(context.exc);
     }
     const int n = c.word >> 7 & 7;
     const int format = c.word >> 10 & 7;
     if (c.transfer == kOperandIn) {
-        operate(context, kOperations[c.word & 0x3f], n, load(context, format, data));
+        const Extended src = load(context, format, data);
+        operate(context, kOperations[c.word & 0x3f], n, src);
+        keepExceptional(context, src);
     } else if (c.word & 0x4000) { // FMOVECR
         fp_[n] = romConstant(context, c.word & 0x7f);
         fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)conditionCodes(fp_[n]) << 24;
     } else {
-        operate(context, kOperations[c.word & 0x3f], n, fp_[format]);
+        const Extended src = fp_[format];
+        operate(context, kOperations[c.word & 0x3f], n, src);
+        keepExceptional(context, src);
     }
-    pending_ = raise(context.exc);
+    pending_ = raise(context.exc) != kNoException;
     return kNoException;
 }
 
 int Fpu::condition(uint16_t predicate, uint32_t address, bool& result) {
-    if (pending_) return pending_;
+    if (const int vector = pendingException()) return vector;
+    pending_ = false;
     used_ = true;
     // Only BSUN can change (UM 4-28), and it is not cleared
     Context c = {kToNearest, kExtended, 0};
@@ -321,6 +338,7 @@ void Fpu::saveState(FpuState& s) const {
     s.fpcr = fpcr_;
     s.fpsr = fpsr_;
     s.fpiar = fpiar_;
+    s.exceptional = exceptional_;
     s.pending = pending_;
     s.used = used_;
 }
@@ -329,15 +347,16 @@ bool Fpu::isStatus(uint32_t value) { return !(value & ~kFpsrBits); }
 
 bool Fpu::loadState(const FpuState& s) {
     if (s.version != FpuState::VERSION || (s.fpcr & ~kFpcrBits) || !isStatus(s.fpsr) ||
-        (s.pending != kNoException && (s.pending < kVectorInexact || s.pending > kVectorSignalingNan))) {
+        s.pending > 1 || s.used > 1) {
         return false;
     }
     for (int i = 0; i < 8; i++) fp_[i] = s.fp[i];
     fpcr_ = s.fpcr;
     fpsr_ = s.fpsr;
     fpiar_ = s.fpiar;
-    pending_ = s.pending;
-    used_ = s.used;
+    exceptional_ = s.exceptional;
+    pending_ = s.pending != 0;
+    used_ = s.used != 0;
     return true;
 }
 

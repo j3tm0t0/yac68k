@@ -38,7 +38,8 @@ bool same(const FpuState& a, const FpuState& b) {
     for (int i = 0; i < 8; i++) {
         if (a.fp[i].signExp != b.fp[i].signExp || a.fp[i].mant != b.fp[i].mant) return false;
     }
-    return a.fpcr == b.fpcr && a.fpsr == b.fpsr && a.fpiar == b.fpiar && a.pending == b.pending && a.used == b.used;
+    return a.fpcr == b.fpcr && a.fpsr == b.fpsr && a.fpiar == b.fpiar && a.pending == b.pending && a.used == b.used &&
+           a.exceptional.signExp == b.exceptional.signExp && a.exceptional.mant == b.exceptional.mant;
 }
 
 bool same(const Mc68881State& a, const Mc68881State& b) {
@@ -288,6 +289,8 @@ void testAccesses() {
         t.enter(prepared);
         const Mc68881State state = stateOf(prepared);
         const bool executed = !strcmp(t.name, "executed"); // that instruction is complete, the others have changed nothing
+        FpuState afterAbort = executed ? state.fpu : base;
+        afterAbort.exceptional = state.fpu.exceptional; // has no meaning without an exception
         for (int address = 0; address < 0x20; address += 2) {
             for (int write = 0; write < 2; write++) {
                 Mc68881 d;
@@ -315,7 +318,7 @@ void testAccesses() {
                     unchanged = true;
                 } else if (address == kControl && write) {
                     CHECK_EQ(d.read16(kResponse), 0x0802);
-                    CHECK_EQ(same(stateOf(d).fpu, executed ? state.fpu : base), 1);
+                    CHECK_EQ(same(stateOf(d).fpu, afterAbort), 1);
                     continue;
                 } else if (address == kCommand || address == kCondition) {
                     violation = write && !t.idle;
@@ -339,7 +342,7 @@ void testAccesses() {
                 if (unchanged) CHECK_EQ(same(stateOf(d), state), 1);
                 CHECK_EQ(d.read16(kResponse) == 0x1d0d, violation);
                 if (violation) {
-                    CHECK_EQ(same(stateOf(d).fpu, executed ? state.fpu : base), 1);
+                    CHECK_EQ(same(stateOf(d).fpu, afterAbort), 1);
                     // It stays until the write to the control register
                     d.write16(kCommand, 0);
                     CHECK_EQ(d.read16(kResponse), 0x1d0d);
@@ -389,6 +392,14 @@ void testExceptions() {
     CHECK_EQ(stateOf(d).fpu.fpiar, 0);
     writeLong(d, kAddress, 0x2468);
     CHECK_EQ(stateOf(d).fpu.fpiar, 0x2468);
+
+    // An exception that software made pending (UM 6-33): BSUN before an instruction that cannot cause it
+    Mc68881State made = stateOf(d);
+    made.phase = 0;
+    made.fpu.pending = 1;
+    CHECK_EQ(d.loadState(made), true);
+    d.write16(kCommand, 0x0000);
+    CHECK_EQ(d.read16(kResponse), 0x1c30);
 
     // FMOVE to memory: the operand first, then the exception
     d.reset();
@@ -549,7 +560,8 @@ void testArbitraryStates() {
         s.primitive = 0x1d34;
         s.fpsr = next() & 0x0ffffff8;
         s.fpu.fpcr = next() & 0xfff0;
-        if (next() % 4 == 0) s.fpu.pending = (int)(49 + next() % 6);
+        s.fpu.pending = next() % 4 == 0;
+        s.fpu.fpsr = next() & 0xfff8;
         s.fpu.used = next() % 2;
         Mc68881 d;
         if (!d.loadState(s)) continue;
@@ -633,6 +645,19 @@ void testState() {
     s = good;
     s.fpsr = 1; // comes back with an abort
     CHECK_EQ(rejected(s), 1);
+    // In the middle of a dialog nothing is pending, except for FMOVEM and the moves of control registers
+    s = good;
+    s.phase = 7;
+    s.word = 0x7c00;
+    s.fpu.fpcr = s.fpu.fpsr = 0x8000;
+    CHECK_EQ(rejected(s), 0);
+    s.fpu.pending = 1;
+    CHECK_EQ(rejected(s), 1);
+    s.phase = 3;
+    CHECK_EQ(rejected(s), 0);
+    s.phase = 7;
+    s.word = 0xf800;
+    CHECK_EQ(rejected(s), 0);
     // The position in the list from an earlier state does not matter before the transfer
     s = good;
     s.phase = 8;
@@ -657,7 +682,7 @@ void testState() {
     static const struct {
         uint16_t primitive;
         bool valid;
-    } kPrimitives[] = {{0x1d0d, true}, {0x5c0b, true}, {0x5c30, true}, {0x1c31, true}, {0x1d36, true}, {0x1c30, false},
+    } kPrimitives[] = {{0x1d0d, true}, {0x5c0b, true}, {0x5c30, true}, {0x1c31, true}, {0x1d36, true}, {0x1c30, true}, {0x1d30, false},
                        {0x1c37, false}, {0x1e31, false}, {0x5c31, false}, {0x0000, false},
                        {0x9c31, false}, {0x1cb1, false}};
     for (const auto& p : kPrimitives) {

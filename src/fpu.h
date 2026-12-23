@@ -71,8 +71,9 @@ struct FpuState {
     uint32_t version;                      // saveState() writes VERSION; loadState() rejects other values
     Extended fp[8];
     uint32_t fpcr, fpsr, fpiar;
-    int pending; // vector of an exception that was not reported yet, or 0
-    bool used;   // an instruction was executed since the reset
+    Extended exceptional; // see Fpu::exceptionalOperand()
+    uint8_t pending;      // 1: an exception was not reported yet
+    uint8_t used;         // 1: an instruction was executed since the reset
 };
 
 class Fpu {
@@ -100,9 +101,14 @@ public:
     int condition(uint16_t predicate, uint32_t address, bool& result);
 
     // The pending exception, or 0. A caller can ask before it reads an operand. After taking the exception it has to
-    // acknowledge it (UM 7.2.2).
-    int pendingException() const { return pending_; }
-    void acknowledgeException() { pending_ = kNoException; }
+    // acknowledge it (UM 7.2.2). EXC in FPSR and ENABLE in FPCR decide which one it is at the time of the report, so
+    // that software can change it in between (UM 6-33).
+    int pendingException() const { return pending_ ? enabledException() : kNoException; }
+    void acknowledgeException() { pending_ = false; }
+
+    // What the last instruction with an exception in EXC leaves for the handler: the source operand in extended
+    // precision, or after an overflow or underflow Context::exceptional
+    Extended exceptionalOperand() const { return exceptional_; }
 
     // FMOVEM of FP registers. dn: the data register that decode() asked for. Returns the number of registers and
     // their numbers in the order of the transfer: ascending addresses, but descending ones for -(An).
@@ -125,11 +131,13 @@ public:
 private:
     Extended fp_[8];
     uint32_t fpcr_, fpsr_, fpiar_;
-    int pending_;
-    bool used_;
+    Extended exceptional_;
+    bool pending_, used_;
 
     void moveControl(const Command& c, uint32_t* data);
     int raise(uint8_t exc);
+    int enabledException() const;
+    void keepExceptional(const Context& c, Extended source);
     Extended load(Context& c, int format, const uint32_t data[3]) const;
     void operate(Context& c, int operation, int n, Extended src);
     void store(Context& c, uint16_t word, uint32_t dn, uint32_t data[3]) const;
