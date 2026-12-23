@@ -104,10 +104,15 @@ int main(int argc, char** argv) {
     const m68k::Cpu::Handler illegal = &m68k::Cpu::thunk<&m68k::Cpu::opIllegal>;
     const m68k::Cpu::Handler lineA = &m68k::Cpu::thunk<&m68k::Cpu::opLineA>;
     const m68k::Cpu::Handler lineF = &m68k::Cpu::thunk<&m68k::Cpu::opLineF>;
+    // The opcode table holds each distinct handler once; buildTable() relies on there being fewer than MAX_HANDLERS
+    if (m68k::Cpu::handlerCount_ >= m68k::Cpu::MAX_HANDLERS) {
+        printf("  %d distinct handlers, MAX_HANDLERS is %d\n", m68k::Cpu::handlerCount_, m68k::Cpu::MAX_HANDLERS);
+        failures++;
+    }
     int valid = 0, invalid[3] = {0, 0, 0};
     for (int op = 0; op < 65536; op++) {
         const Form* f = findForm(op);
-        m68k::Cpu::Handler h = cpu.table_[op];
+        m68k::Cpu::Handler h = m68k::Cpu::handlers_[m68k::Cpu::index_[op]];
         if (f == &kAmbiguous) {
             printf("  opcode %04x: more than one entry in opcode_map.h\n", op);
             failures++;

@@ -197,7 +197,12 @@ public: // internal
     bool traceAtStart_ = false; // not used by the core
     jmp_buf abort_;
 
-    static Handler table_[65536];
+    // Opcode table: a 16-bit index per opcode into the distinct handlers (128 KB and a small array, instead of 65536
+    // pointers). The 68000 has 176 distinct handlers; MAX_HANDLERS leaves room for later models.
+    static constexpr int MAX_HANDLERS = 512;
+    static uint16_t index_[65536];
+    static Handler handlers_[MAX_HANDLERS];
+    static int handlerCount_;
     static bool tableReady_;
     static void buildTable();
     static Handler decode(uint16_t op);

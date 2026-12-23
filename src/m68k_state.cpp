@@ -75,6 +75,7 @@ bool Cpu::loadState(const CpuState& s) {
 // Before C++17, odr-used static constexpr members need a definition outside the class
 constexpr uint32_t CpuState::VERSION;
 constexpr int Cpu::FAST_PAGES;
+constexpr int Cpu::MAX_HANDLERS;
 constexpr uint32_t Cpu::NO_FAULT_PC;
 constexpr uint64_t Cpu::RUN_SLACK;
 #endif

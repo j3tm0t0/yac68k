@@ -1,5 +1,5 @@
 // どのオペコードが実行されたかを記録する (カバレッジ用のビルドだけでテストにリンクする。YAC68K_COVERAGE)。
-// コアもテストも変更せずに、オペコードの表 (Cpu::table_) の全項目を記録用の関数に置き換える。
+// コアもテストも変更せずに、オペコードの表 (Cpu::handlers_) の全項目を記録用の関数に置き換える。
 // 終了時に環境変数 YAC68K_OPCODE_DIR のディレクトリへ <pid>.ops を書く。中身は 65,536 文字で、
 //   0: 実行されていない
 //   1: 始まったが、バスエラー、アドレスエラー、特権違反で実行されなかった
@@ -47,10 +47,11 @@ struct Recorder {
         static NoBus bus;
         static m68k::Cpu cpu(&bus); // 表は最初の Cpu が作る
         for (int op = 0; op < 65536; op++) {
-            original[op] = m68k::Cpu::table_[op];
-            m68k::Cpu::table_[op] = record;
+            original[op] = m68k::Cpu::handlers_[m68k::Cpu::index_[op]];
             seen[op] = '0';
         }
+        // record() gets the opcode, so every handler of the table can be replaced by it
+        for (int i = 0; i < m68k::Cpu::handlerCount_; i++) m68k::Cpu::handlers_[i] = record;
         atexit(dump);
     }
 } recorder;

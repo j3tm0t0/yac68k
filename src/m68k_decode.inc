@@ -351,8 +351,27 @@ Cpu::Handler Cpu::decode(uint16_t op) {
     return h ? h : &Cpu::thunk<&Cpu::opIllegal>;
 }
 
+// Decodes every opcode and stores, per opcode, the index of its handler in handlers_ (each distinct handler once). A
+// small open-addressed hash of the handler pointers finds the index; it is static so that a bare-metal stack does not
+// need room for it.
 void Cpu::buildTable() {
-    for (int op = 0; op < 65536; op++) table_[op] = decode((uint16_t)op);
+    static const int HASH = 1024; // a power of two, more than MAX_HANDLERS
+    static uint16_t slot[HASH];
+    const uint16_t EMPTY = 0xffff;
+    for (int i = 0; i < HASH; i++) slot[i] = EMPTY;
+    handlerCount_ = 0;
+    for (int op = 0; op < 65536; op++) {
+        Handler h = decode((uint16_t)op);
+        uintptr_t k = (uintptr_t)h;
+        unsigned i = (unsigned)((k >> 2) ^ (k >> 12)) & (HASH - 1);
+        while (slot[i] != EMPTY && handlers_[slot[i]] != h) i = (i + 1) & (HASH - 1);
+        if (slot[i] == EMPTY) {
+            // The decoder has a fixed set of handlers; opcode_test checks that it stays below MAX_HANDLERS
+            slot[i] = (uint16_t)handlerCount_;
+            handlers_[handlerCount_++] = h;
+        }
+        index_[op] = slot[i];
+    }
 }
 
 } // namespace m68k
