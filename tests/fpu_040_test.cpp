@@ -121,12 +121,16 @@ void load(Fpu040& fpu, State& s) {
     s.used = true;
 }
 
+// Bytes of an operand by its format (PRM 5-27, 5-79)
+const uint8_t kLengths[8] = {4, 4, 12, 12, 2, 8, 1, 12};
+
 // One command word of the opclasses 0, 2 or 3 on both. Returns whether they agree
 bool compareStep(Fpu040& fpu, State& s, uint16_t word, const uint32_t in[3], uint32_t address) {
     cases++;
     const State before = s;
     uint32_t data[3] = {in[0], in[1], in[2]};
     for (int i = 0; i < 3 && word >> 13 == 3; i++) data[i] = 0xa5a5a5a5; // to see what a store writes
+    const int length = kLengths[word >> 10 & 7];
     const Command c = fpu.decode(word);
     const int vector = fpu.execute(c, address, data);
     const char* wrong = nullptr;
@@ -136,9 +140,9 @@ bool compareStep(Fpu040& fpu, State& s, uint16_t word, const uint32_t in[3], uin
         const model040::Outcome out = model040::store(s, word, address);
         if (vector != out.vector) wrong = "vector";
         else if (fpu.storesData() != out.stores) wrong = "storesData()";
-        else if (out.stores && (data[0] != out.data[0] || (c.length > 4 && data[1] != out.data[1]) ||
-                                (c.length > 8 && data[2] != out.data[2]))) {
-            const bool infinite = c.length == 12 && (data[0] & 0x7fff0000) == 0x7fff0000 && data[0] == out.data[0] &&
+        else if (out.stores && (data[0] != out.data[0] || (length > 4 && data[1] != out.data[1]) ||
+                                (length > 8 && data[2] != out.data[2]))) {
+            const bool infinite = length == 12 && (data[0] & 0x7fff0000) == 0x7fff0000 && data[0] == out.data[0] &&
                                   !(data[1] << 1) && !data[2] && !(out.data[1] << 1) && !out.data[2];
             if (!infinite) {
                 wrong = "stored data";
@@ -151,6 +155,9 @@ bool compareStep(Fpu040& fpu, State& s, uint16_t word, const uint32_t in[3], uin
         if (vector != want) wrong = "vector";
     }
     if (!wrong) wrong = difference(fpu, s);
+    // The integer bit of an infinity in the result is open, but FSAVE stores it later if this is an operand then
+    const int n = word >> 7 & 7;
+    if (!wrong && !equal(s.fp[n], before.fp[n])) s.fp[n] = get(fpu, n);
     if (!wrong) return true;
     report(wrong, word, in, before, fpu, s);
     return false;
@@ -184,8 +191,6 @@ void testReset() {
 // --- decode() (2.1)
 
 void testDecode() {
-    // Length and addressing modes of a source or destination operand (PRM 5-27, 5-79)
-    static const uint8_t kLengths[8] = {4, 4, 12, 12, 2, 8, 1, 12};
     // The control registers, as on the MC68881 (PRM 5-85, 5-90): number of registers in the list; none means FPIAR
     static const uint8_t kCount[8] = {1, 1, 1, 2, 1, 2, 2, 3};
     int hardware = 0, software = 0, illegal = 0;
@@ -740,7 +745,7 @@ void testStoreTraps() {
         CHECK_EQ(fpu.storesData(), t.stores);
         CHECK_EQ(equal(get(fpu, 7), t.x), 1);
         if (t.format == 2 && t.x.signExp << 1 == 0xfffe && !t.x.mant) data[1] &= 0x7fffffff; // as sameResult()
-        for (int i = 0; t.stores && i * 4 < fpu.decode(word).length; i++) CHECK_EQ(data[i], t.data[i]);
+        for (int i = 0; t.stores && i * 4 < kLengths[t.format]; i++) CHECK_EQ(data[i], t.data[i]);
         if (t.vector) checkFields(t.name, fpu.trapState(), Fields{word, 0, t.stag, 0, 1, 0, 1, t.x, t.fptemp, kX0,
                                                                      0, 0});
         if (failures != before) printf("  in \"%s\"\n", t.name);
@@ -1040,8 +1045,8 @@ public:
 
     // Biased, near a limit of a format in most cases
     int exponent() {
-        static const int kLimits[] = {0, 0x3fff - 1022, 0x3fff - 126, 0x3fff, 0x3fff, 0x3fff + 127, 0x3fff + 1023,
-        0x7ffe};
+        static const int kLimits[] = {0,      0x3fff - 1022, 0x3fff - 126,  0x3fff,
+                                      0x3fff, 0x3fff + 127,  0x3fff + 1023, 0x7ffe};
         const uint32_t i = below(9);
         return i == 8 ? (int)below(0x7fff) : kLimits[i] + (int)below(9) - 4;
     }
