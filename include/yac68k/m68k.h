@@ -408,13 +408,13 @@ public:
     uint8_t rerunDepth_ = 0; // RTEs running an instruction again, one in the other (the instruction was an RTE)
     enum : uint8_t { FAULT_NONE, FAULT_RERUN, FAULT_DONE, FAULT_SKIP_WRITE };
     uint8_t replayLeft_ = 0; // completed cycles still to replay
-    uint32_t replayFrame_ = 0; // where RTE read the frame: a completed write there is done again
     uint8_t replayPos_ = 0, replayN_ = 0;
     static constexpr int REPLAY_LOG = 18; // words: FRAME8_LOG for the 68010, 9 long words for the 68020's $B frame
     uint16_t replayLog_[REPLAY_LOG] = {};
     uint8_t faultMode_ = FAULT_NONE; // the faulted cycle, after the replayed ones
     bool rmwDone_ = false;           // FAULT_DONE on the read of TAS: its write is done too
     uint32_t faultAddr_ = 0;
+    uint32_t writeLog_[64] = {}; // 68010: the addresses of the instruction's completed writes (noteWrite)
     uint16_t faultValue_ = 0;
     // MOVEM to registers keeps the registers it has loaded and the frame its progress, not their data
     bool movemResume_ = false;

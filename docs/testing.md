@@ -59,7 +59,9 @@ cd build && ctest
   RTE. The handler is an RTE, with RR clear, or after doing the cycle itself with RR set. The registers after the RTE
   and the bus cycles from the faulted one on must be those of the run without a fault, and the log must fit the frame.
   Left out: the opcodes whose run without a fault halts, takes an address error or leaves SSP odd or low, and the runs
-  where the continued instruction reads memory that the frame has overwritten (as on the chip).
+  where the continued instruction reads memory under the frame that it has not written before (an operand below SP that
+  an interrupt's frame would overwrite too, on the chip as well). What it has written before the fault is compared: the
+  frame goes below it.
 - `m68010_exception_test`, `m68010_fault_test`, `m68010_loop_test`, `m68010_timing_test`,
   `m68010_timing_tables_test` (with `YAC68K_WITH_68010`, in `tests/m68010/`): tests of the 68010 written from the
   manuals alone, apart from the core. Each runs in named groups (`--all`, a list of groups, `--no-clocks`); without

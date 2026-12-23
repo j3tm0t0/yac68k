@@ -187,11 +187,18 @@ int nextCycle(int n, int rr) {
     return rr ? n + 1 : n;
 }
 
-// A read after the fault of memory that the frame has overwritten (an operand just below SP, as with -(A7)) sees the
-// frame, as on the chip: such a run is not compared
+// A read after the fault of memory that the frame has overwritten, and that the instruction has not written before (an
+// operand just below SP, as ORI to -(A7) after a fault on its immediate word): it sees the frame, as it would see
+// that of an interrupt, on the chip too. Such a run is not compared. What the instruction has written there before is
+// compared: the frame goes below it
 bool clobbered(int next, uint32_t frame) {
-    for (int k = next; k < cycles; k++)
-        if (!clean[k].write && clean[k].addr + 1 >= frame && clean[k].addr < frame + 58) return true;
+    for (int k = next; k < cycles; k++) {
+        if (clean[k].write || clean[k].addr + 1 < frame || clean[k].addr >= frame + 58) continue;
+        bool written = false; // by the instruction itself, before: then the frame must not have overwritten it
+        for (int j = 0; j < k && !written; j++)
+            written = clean[j].write && (clean[j].addr & ~1u) == (clean[k].addr & ~1u);
+        if (!written) return true;
+    }
     return false;
 }
 
@@ -207,31 +214,19 @@ uint32_t inHandler(uint16_t op, int n, int rr) {
     if ((mem.r16(frame + 26) & 7) == 2) fail(op, n, rr, "the log does not fit the frame");
     if ((mem.r16(frame + 42) & 0xff) >= 64) fail(op, n, rr, "64 bus cycles or more before the fault");
     if ((mem.r16(frame + 42) >> 8) > maxLog) maxLog = mem.r16(frame + 42) >> 8;
-    // A write that the handler would do into the frame itself (MOVEM to -(A7) writes below SP, where the frame is,
-    // as on the chip): not compared
-    if (rr && clean[n].write && clean[n].addr + 1 >= frame && clean[n].addr < frame + 58) {
-        skipped++;
-        return 0;
-    }
+    // The frame goes below the faulted write: the handler can do it (RR set) without writing into its own frame
+    if (rr && clean[n].write && clean[n].addr + 1 >= frame && clean[n].addr < frame + 58)
+        fail(op, n, rr, "the faulted write is in the frame");
     if (rr) complete(frame, clean[n]);
     return frame;
 }
 
-// The completed writes before clean cycle next (a fault in cycle n) that the frame at f has overwritten (below SP, as
-// MOVEM to -(A7) writes before SP is moved): RTE does them again, in their order. Their number; out gets them
-int redone(int n, int next, uint32_t f, const Access** out) {
-    int c = 0;
-    for (int i = 0; i < n && i < next; i++)
-        if (clean[i].write && clean[i].addr + (clean[i].size == 1 ? 1 : 2) > f && clean[i].addr < f + 58) {
-            if (out) out[c] = &clean[i];
-            c++;
-        }
-    return c;
-}
+// The memory that the run without a fault has written, as it has left it
+uint8_t written[1024 * 2];
 
-// After the last RTE (of the frame at f), which started at bus cycle from and goes on at clean cycle next: the
-// registers and the cycles
-void compareEnd(uint16_t op, int n, int rr, int from, int next, uint32_t f) {
+// After the last RTE, which started at bus cycle from and goes on at clean cycle next: the registers, the cycles, and
+// the memory that the instruction writes (a frame over what it had written before the fault would show there)
+void compareEnd(uint16_t op, int n, int rr, int from, int next) {
     m68k::Registers r;
     cpu.getRegisters(r);
     if (cpu.halted()) {
@@ -239,18 +234,17 @@ void compareEnd(uint16_t op, int n, int rr, int from, int next, uint32_t f) {
         return;
     }
     if (!same(r, want)) fail(op, n, rr, "registers differ from the run without a fault");
-    static const Access* again[64];
-    const int a = redone(n, next, f, again);
-    if (mem.count - from - 26 - a != cycles - next) {
+    for (int k = 0; k < cycles; k++)
+        if (clean[k].write && (mem.m[clean[k].addr & 0xffff] != written[2 * k] ||
+                               (clean[k].size != 1 && mem.m[(clean[k].addr + 1) & 0xffff] != written[2 * k + 1]))) {
+            fail(op, n, rr, "memory written by the instruction differs from the run without a fault");
+            break;
+        }
+    if (mem.count - from - 26 != cycles - next) {
         fail(op, n, rr, "number of bus cycles after the RTE");
         return;
     }
-    for (int k = 0; k < a; k++)
-        if (!(mem.log[from + 26 + k] == *again[k])) {
-            fail(op, n, rr, "writes done again after the RTE differ");
-            return;
-        }
-    for (int k = next, i = from + 26 + a; k < cycles; k++, i++)
+    for (int k = next, i = from + 26; k < cycles; k++, i++)
         if (!(mem.log[i] == clean[k])) {
             fail(op, n, rr, "bus cycles after the RTE differ");
             return;
@@ -267,6 +261,10 @@ long testAll(unsigned first, unsigned last, uint16_t sr, uint16_t ext, uint16_t 
         cpu.step();
         cpu.getRegisters(want);
         cycles = mem.count;
+        for (int k = 0; k < cycles; k++) {
+            written[2 * k] = mem.m[mem.log[k].addr & 0xffff];
+            written[2 * k + 1] = mem.m[(mem.log[k].addr + 1) & 0xffff];
+        }
         mem.undo();
         // Also left out: an SSP at the end that is odd (MOVEA to A7 from memory full of NOPs: a fault then is a double
         // fault) or low (MOVEA, EXG to A7 from a data register: the frame would overwrite the vectors)
@@ -299,7 +297,7 @@ long testAll(unsigned first, unsigned last, uint16_t sr, uint16_t ext, uint16_t 
                 }
                 const int from = mem.count;
                 cpu.step(); // RTE
-                compareEnd(op, n, rr, from, next, frame);
+                compareEnd(op, n, rr, from, next);
                 mem.undo();
                 // A second fault, in a cycle after the first one, in the instruction that RTE runs again
                 for (int k = next; k < cycles; k++) {
@@ -309,7 +307,7 @@ long testAll(unsigned first, unsigned last, uint16_t sr, uint16_t ext, uint16_t 
                         mem.failAt = n;
                         cpu.step();
                         const uint32_t f1 = inHandler(op, n, rr);
-                        mem.failAt = mem.count + 26 + redone(n, next, f1, nullptr) + (k - next);
+                        mem.failAt = mem.count + 26 + (k - next);
                         cpu.step(); // RTE, a fault in clean cycle k
                         const uint32_t f2 = f1 ? inHandler(op, k, rr2) : 0;
                         const int next2 = nextCycle(k, rr2);
@@ -319,7 +317,7 @@ long testAll(unsigned first, unsigned last, uint16_t sr, uint16_t ext, uint16_t 
                         }
                         const int from2 = mem.count;
                         cpu.step(); // RTE
-                        compareEnd(op, k, rr2, from2, next2, f2);
+                        compareEnd(op, k, rr2, from2, next2);
                         mem.undo();
                     }
                 }
@@ -370,8 +368,8 @@ int main(int argc, char** argv) {
             if (lo <= hi) left += testAll(lo, hi, sr, ext, 0);
         }
     }
-    printf("%ld runs (%ld not compared: the frame's memory read or written by the instruction), %ld opcodes left out, "
-           "at most %ld words of read data in a frame\n",
+    printf("%ld runs (%ld not compared: memory under the frame read before the instruction writes it), %ld opcodes "
+           "left out, at most %ld words of read data in a frame\n",
            runs, skipped, left, maxLog);
     printf(failures ? "FAIL: m68010 continuation (%d failures)\n" : "PASS: m68010 continuation (%d failures)\n",
            failures);

@@ -135,9 +135,15 @@ public:
             istate_ = st + (IS_CYCLE | IS_READ);
         }
     }
-    void noteWrite() {
-        if (MODEL == 1) istate_ += IS_CYCLE;
+    // 68010: a completed write, and its address (for where the frame of a later fault in the instruction goes)
+    void noteWrite(uint32_t a) {
+        if (MODEL == 1) {
+            const uint32_t st = istate_;
+            writeLog_[(st - (st >> 8)) & 63] = a; // the writes so far: bus cycles (bits 0-7) minus reads (8-15)
+            istate_ = st + IS_CYCLE;
+        }
     }
+    int writeNo() const { return (cycleNo() - readNo()) & 0xff; }
     int cycleNo() const { return (int)(istate_ & 0xff); }
     int readNo() const { return (int)((istate_ >> 8) & 0xff); }
     int inInstr() const { return (int)((istate_ >> 16) & 0xff); }
