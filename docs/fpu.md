@@ -55,7 +55,8 @@ FPU gets into the program. CI checks this with the map file (`make -C tests/bare
 `src/fpu.h` has the FPU without a CPU: the registers, and the command words, the second word of an FPU instruction.
 `decode()` says what a command needs from the caller: the length of the operand, the allowed addressing modes, a data
 register, the instruction address. `execute()` then does the whole operation. Between the two the FPU keeps no state, so
-a bus error while the caller reads an operand leaves it unchanged, and the caller can start again. The arithmetic is not
+a bus error while the caller reads an operand leaves it unchanged, and the caller can start again. Only FMOVEM of FP
+registers goes register by register: those already written stay. The arithmetic is not
 connected yet: `execute()` knows only the control registers so far.
 
 ## Transcendental functions

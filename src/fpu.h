@@ -70,7 +70,8 @@ public:
 
     Command decode(uint16_t word) const;
 
-    // Executes a command, except FMOVEM of FP registers.
+    // Executes a command, except FMOVEM of FP registers. So far only moves of control registers: the arithmetic is not
+    // connected yet, and its commands do nothing.
     // data: the operand, up to three long words. The first byte in memory is the most significant byte of data[0], so
     // an operand of one or two bytes is in the upper part (UM Figure 7-4). Written for kOperandOut and kControlOut:
     // as many long words as the operand has, with zeros after a short one.

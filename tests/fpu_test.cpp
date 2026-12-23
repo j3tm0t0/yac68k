@@ -184,6 +184,10 @@ void testControlRegisters() {
         while (n < 3) CHECK_EQ(out[n++], 0xdead);
         CHECK_EQ(same(s, stateOf(fpu)), 1);
     }
+    // The arithmetic is not connected yet
+    const FpuState s = stateOf(fpu);
+    fpu.execute(fpu.decode(0x0000), data);
+    CHECK_EQ(same(s, stateOf(fpu)), 1);
 }
 
 void testRegisters() {
@@ -219,6 +223,22 @@ void testRegisters() {
         CHECK_EQ(list[1], fromFp0 ? 7 : 0);
         CHECK_EQ(fpu.registerList(dynamic, 0xff, list), 8);
         for (int i = 0; i < 8; i++) CHECK_EQ(list[i], fromFp0 ? i : 7 - i);
+    }
+    // Command words as an assembler encodes them (UM 4-71 to 4-74)
+    const struct {
+        uint16_t word;
+        int count, first, last;
+    } kExamples[] = {
+        {0xe003, 2, 1, 0}, // FMOVEM.X FP0-FP1,-(A7): FP1 goes to the higher address, first
+        {0xd0c0, 2, 0, 1}, // FMOVEM.X (A7)+,FP0-FP1
+        {0xf0c0, 2, 0, 1}, // FMOVEM.X FP0-FP1,(A0)
+        {0xe0fc, 6, 7, 2}, // FMOVEM.X FP2-FP7,-(A7)
+        {0xd03f, 6, 2, 7}, // FMOVEM.X (A7)+,FP2-FP7
+    };
+    for (const auto& e : kExamples) {
+        CHECK_EQ(fpu.registerList(fpu.decode(e.word), 0, list), e.count);
+        CHECK_EQ(list[0], e.first);
+        CHECK_EQ(list[e.count - 1], e.last);
     }
     // FMOVEM is an instruction, also with an empty list
     fpu.reset();
