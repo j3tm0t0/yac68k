@@ -936,3 +936,125 @@
 - (writes ? EA_CTRL & ~(EA_PCD | EA_PCX) : EA_CTRL)
 + EA_CTRL
 @ m68020/instruction_test
+
+# CALLM and RTM (M10.11)
+
+[68020: modules: every option is valid]
+- return (opt == 0 || opt == 4) && type <= 1;
++ return type <= 1;
+@ m68020/module_test
+
+
+[68020: modules: type $02 is valid]
+- return (opt == 0 || opt == 4) && type <= 1;
++ return (opt == 0 || opt == 4) && type <= 2;
+@ m68020/module_test
+
+
+[68020: modules: CALLM takes an access status above 7]
+- if (status == 0 || status > 7) return moduleFormatError(); // Table 9-6: invalid or undefined
+- level = cal;
++ if (status == 0) return moduleFormatError();
++ level = cal;
+@ m68020/module_test
+
+
+[68020: modules: RTM takes an access status above 7]
+- if (status == 0 || status > 7) return moduleFormatError();
+- }
+- if (rn & 8)
++ if (status == 0) return moduleFormatError();
++ }
++ if (rn & 8)
+@ m68020/module_test
+
+
+[68020: modules: access status 4 keeps the stack]
+- if (status >= 4) {
++ if (status > 4) {
+@ m68020/module_test
+
+
+[68020: modules: the arguments are copied with option 100]
+- if ((head >> 29) == 0) {
++ if (true) {
+@ m68020/module_test
+
+
+[68020: modules: the arguments are not copied]
+- for (uint32_t i = 0; i < count; i++) write<1>(sp + i, read<1>(oldSp + i));
++
+@ m68020/module_test
+
+
+[68020: modules: the stack is not read before the change]
+- (void)read<1>(oldSp);
++
+@ m68020/module_test
+
+
+[68020: modules: the descriptor address always as data]
+- (prog ? fcProg() : fcData()), 4, true, da)
++ fcData(), 4, true, da)
+@ m68020/module_test
+
+
+[68020: modules: the saved access level is the new one]
+- level = cal;
++ level = ial;
+@ m68020/module_test
+
+
+[68020: modules: the saved stack pointer is the new one]
+- write<4>(sp + 20, oldSp);
++ write<4>(sp + 20, sp);
+@ m68020/module_test
+
+
+[68020: modules: the saved PC is that of CALLM]
+- write<4>(sp + 12, next);
++ write<4>(sp + 12, instrPc_);
+@ m68020/module_test
+
+
+[68020: modules: A7 gets the data area pointer]
+- if ((rn & 7) != 7) a_[rn & 7] = data;
++ a_[rn & 7] = data;
+@ m68020/module_test
+
+
+[68020: modules: the module starts at the entry word]
+- jump(entry + 2);
++ jump(entry);
+@ m68020/module_test
+
+
+[68020: modules: RTM keeps the arguments]
+- a_[7] = newSp + count;
++ a_[7] = newSp;
+@ m68020/module_test
+
+
+[68020: modules: RTM keeps the flags]
+- setCCR((uint8_t)head);
+- jump(pc);
++ jump(pc);
+@ m68020/module_test
+
+
+[68020: modules: RTM of type $01 ignores the saved stack pointer]
+- newSp = read<4>(sp + 20);
++ read<4>(sp + 20);
+@ m68020/module_test
+
+
+[68020: modules: RTM does not ask for the access level]
+- if (!moduleAccess(0x0c, 1, true, dal)) return moduleFormatError();
++ (void)dal;
+@ m68020/module_test
+
+
+[68020: modules: no answer is taken as one]
+- if (!answered) return false;
++
+@ m68020/module_test

@@ -194,7 +194,7 @@ static H decodeLine0(uint16_t op) {
         if (((op >> 3) & 7) <= 1) return &C::template thunk<&C::opRtm>;
         return eaOk(op, EA_CTRL) ? &C::template thunk<&C::opCallm> : nullptr;
     }
-    if (MODEL >= 2 && sz == 3 && k <= 2) { // CHK2 / CMP2 (68020; bit 8 set returned above)
+    if (MODEL >= 2 && sz == 3) { // CHK2 / CMP2 (68020; bit 8 set and k == 3 returned above, so k is 0 to 2)
         if (!eaOk(op, EA_CTRL)) return nullptr;
         return k == 0 ? &C::template thunk<&C::template opChk2<1>>
                       : k == 1 ? &C::template thunk<&C::template opChk2<2>> : &C::template thunk<&C::template opChk2<4>>;

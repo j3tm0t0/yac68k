@@ -119,13 +119,17 @@ inline uint32_t handler(int vector) { return HANDLERS + (uint32_t)vector * 16; }
 inline bool reserved(uint32_t a) { return a >= CODE - 0x100 && a < VECTORS + 0x500; }
 
 // A byte that an instruction reads or writes, with the function code: 1 data and 2 program in user mode, 5 and 6 in
-// supervisor mode, any with MOVES. optional: the model's, if the instruction may leave the read out
+// supervisor mode, any with MOVES. optional: the model's, if the instruction may leave the access out
 struct Touch {
     uint32_t addr;
     bool write;
     int fc;
     bool optional;
-    bool operator<(const Touch& o) const { return write != o.write ? o.write : addr < o.addr; }
+    bool operator<(const Touch& o) const {
+        if (write != o.write) return o.write;
+        if (addr != o.addr) return addr < o.addr;
+        return fc != o.fc ? fc < o.fc : optional < o.optional;
+    }
 };
 
 class Bus : public m68k::Bus {
@@ -142,11 +146,21 @@ public:
         int size;
         bool write;
         uint32_t value;
+        uint32_t watched; // bit i: the byte at watch + i was read before this call, and after `watchFrom` calls
     };
     Call calls[8] = {};
     int callCount = 0;
     Answer answer = REFUSE;
     uint32_t answerValue = 0;
+    // The registers of the access level hardware (UM figure 9-13), if it is there: bytes on D31-D24, at any size of the
+    // access. The call at failAt fails as `answer` says
+    bool accessLevels = false;
+    uint8_t currentLevel = 0, accessStatus = 0;
+    uint32_t failAt = 0;
+    uint32_t watch = 0;
+    int watchFc = 0, watchFrom = 0;
+    uint32_t watched = 0;
+    bool wrongSize = false; // a size that is not 1, 2 or 4 in CPU space
 
     uint8_t read8(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
     uint16_t read16(uint32_t a, int fc) override { return (uint16_t)in(a, 2, fc); }
@@ -160,6 +174,8 @@ public:
     }
     bool cpuSpaceRead(uint32_t a, int size, uint32_t& value) override {
         value = answerValue;
+        if (accessLevels && (a == 0x10000 || a == 0x10004) && size >= 1 && size <= 4)
+            value = (uint32_t)(a == 0x10000 ? currentLevel : accessStatus) << (8 * (size - 1));
         return call(a, size, false, 0);
     }
     bool cpuSpaceWrite(uint32_t a, int size, uint32_t value) override { return call(a, size, true, value); }
@@ -167,7 +183,9 @@ public:
 private:
     int portFc = 0;
     bool call(uint32_t a, int size, bool write, uint32_t value) {
-        if (callCount < 8) calls[callCount++] = Call{a, size, write, value};
+        if (callCount < 8) calls[callCount++] = Call{a, size, write, value, watched};
+        if (size != 1 && size != 2 && size != 4) wrongSize = true;
+        if (accessLevels && a != failAt) return true;
         if (answer == BUS_ERROR) cpu->busError(a, write, 7);
         return answer == VALUE;
     }
@@ -175,6 +193,8 @@ private:
         for (int i = 0; i < size && count < 1024; i++) {
             const Touch t = {a + (uint32_t)i, write, fc, false};
             log[count++] = t;
+            if (!write && t.addr - watch < 32 && fc == watchFc && callCount >= watchFrom)
+                watched |= 1u << (t.addr - watch);
         }
         if (fc != portFc) wrongPort = true; // the port was asked for with another function code
     }
@@ -215,6 +235,8 @@ struct Model {
     uint16_t undefined; // flags that the PRM calls undefined
     uint32_t stackedSr; // address of the SR in the frame, if there is one
     bool trapped;
+    uint32_t anyValue[16]; // bytes whose value after the instruction the manuals leave open
+    int anyCount;
 
     bool super() const { return sr & 0x2000; }
 
@@ -232,6 +254,16 @@ struct Model {
     void write(uint32_t addr, int size, uint32_t v) {
         touch(addr, size, true, fc(1));
         m.write(addr, size, v);
+    }
+    // Reads and writes that the instruction may do or leave out
+    void mayRead(uint32_t addr, int size, int space = 1) {
+        touch(addr, size, false, fc(space));
+        for (int i = 1; i <= size && i <= count; i++) touched[count - i].optional = true;
+    }
+    void writeAny(uint32_t addr, int size) {
+        write(addr, size, 0);
+        for (int i = 1; i <= size && i <= count; i++) touched[count - i].optional = true;
+        for (int i = 0; i < size && anyCount < 16; i++) anyValue[anyCount++] = addr + (uint32_t)i;
     }
     // The next words of the instruction
     uint16_t word() {
@@ -448,6 +480,7 @@ public:
         m.pc = m.start = CODE;
         for (int i = 0; i < c.n; i++) m.m.write(CODE + 2 * (uint32_t)i, 2, c.w[i]);
         for (int v = 2; v < 12; v++) m.m.write(VECTORS + 4 * (uint32_t)v, 4, handler(v));
+        m.m.write(VECTORS + 4 * 14, 4, handler(14)); // format error
         m.m.write(VECTORS + 4 * 35, 4, handler(35)); // TRAP #3
     }
 
@@ -457,6 +490,7 @@ public:
         m.count = 0;
         m.undefined = 0;
         m.trapped = false;
+        m.anyCount = 0;
         m.stackedSr = 0;
         const Model before = m;
         m.pc += 2;
@@ -546,6 +580,8 @@ private:
         bus_.count = 0;
         bus_.wrongPort = false;
         bus_.callCount = 0;
+        bus_.watched = 0;
+        bus_.wrongSize = false;
     }
     void check(const char* name, const char* what, unsigned long got, unsigned long want) {
         if (got == want) return;
@@ -556,6 +592,7 @@ private:
         for (const Space* s : both) {
             for (int i = 0; i < s->count; i++) {
                 const uint32_t a = s->addr[i];
+                if (std::find(m.anyValue, m.anyValue + m.anyCount, a) != m.anyValue + m.anyCount) continue;
                 // The low byte of the stacked SR has the flags
                 const unsigned ignore = m.trapped && a == m.stackedSr + 1 ? m.undefined : 0;
                 if ((bus_.m.get(a) & ~ignore) == (m.m.get(a) & ~ignore)) continue;
@@ -589,10 +626,15 @@ private:
         std::sort(m.touched, m.touched + m.count);
         check(name, "function code of a fetch in the other mode", wrongMode, 0);
         check(name, "function code of portWidth()", bus_.wrongPort, 0);
+        check(name, "size in CPU space", bus_.wrongSize, 0);
         int i = 0, k = 0;
         while (i < n || k < m.count) {
             if (i < n && k < m.count && got[i].addr == m.touched[k].addr && got[i].write == m.touched[k].write) {
                 if (got[i].fc != m.touched[k].fc) {
+                    if (m.touched[k].optional) {
+                        k++;
+                        continue;
+                    }
                     check(name, "function code", (unsigned long)got[i].fc, (unsigned long)m.touched[k].fc);
                     return;
                 }

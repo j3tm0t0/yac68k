@@ -51,7 +51,7 @@ template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::moduleAccess(uint32_t reg
         inIack_ = false;
     }
     if (!answered) return false;
-    if (!w) *out = n == 4 ? value : value & 0xffu;
+    if (!w) *out = value & 0xffu; // every read is of size 1 (the only access of size 4 writes the descriptor address)
     return true;
 }
 
