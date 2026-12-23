@@ -91,6 +91,7 @@ jobs:
       - name: Fetch SingleStepTests/m68000
         run: tests/sst/fetch.sh
       - name: Build
+        id: build
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DYAC68K_SST_DIR="$PWD/build-sst/m68000"
           cmake --build build --parallel
@@ -100,9 +101,9 @@ jobs:
           cd build
           ctest --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
-          grep -q 'sst .*Passed' ctest.log
+          ctest -R '^sst$' --no-tests=error >/dev/null   # the sst test exists and passes
       - name: SingleStepTests results
-        if: always()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           {
             echo '### SingleStepTests/m68000 (${{ matrix.os }}, ${{ matrix.compiler }})'

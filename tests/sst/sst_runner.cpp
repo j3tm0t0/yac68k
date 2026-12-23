@@ -51,7 +51,7 @@ struct Test {
 
 class Reader {
 public:
-    Reader(const std::vector<uint8_t>& b) : buf_(b) {}
+    explicit Reader(const std::vector<uint8_t>& b) : buf_(b) {}
     bool ok() const { return ok_; }
     size_t pos() const { return pos_; }
     uint32_t u32() {
@@ -344,9 +344,11 @@ FileResult runFile(m68k::Cpu& cpu, Mem& mem, const std::string& path, int showFa
 
 // ---- ベースライン ----
 
+// 1 行 = 1 ファイル: <file> <pass> <compared> <addr-err pass> <addr-err compared>
+// アドレスエラーのあるテストとないテストの合格数を別々に比べる (片方が増えて片方が減ったのを見逃さないため)
 struct BaselineEntry {
     std::string name;
-    uint32_t pass, compared;
+    uint32_t pass, compared, aePass, aeCompared;
     bool seen;
 };
 
@@ -365,13 +367,15 @@ bool readBaseline(const std::string& path, std::vector<BaselineEntry>& out) {
         while (*p == ' ' || *p == '\t') p++;
         if (*p == '#' || *p == '\n' || *p == '\r' || *p == 0) continue;
         char name[256];
-        unsigned pass, compared;
-        if (sscanf(p, "%255s %u %u", name, &pass, &compared) != 3) {
-            fprintf(stderr, "%s:%d: expected \"<file> <pass> <compared>\"\n", path.c_str(), lineNo);
+        unsigned pass, compared, aePass, aeCompared;
+        if (sscanf(p, "%255s %u %u %u %u", name, &pass, &compared, &aePass, &aeCompared) != 5 || pass > compared ||
+            aePass > aeCompared || aePass > pass || aeCompared > compared) {
+            fprintf(stderr, "%s:%d: expected \"<file> <pass> <compared> <addr-err pass> <addr-err compared>\"\n",
+                    path.c_str(), lineNo);
             ok = false;
             continue;
         }
-        out.push_back(BaselineEntry{name, pass, compared, false});
+        out.push_back(BaselineEntry{name, pass, compared, aePass, aeCompared, false});
     }
     fclose(f);
     return ok;
@@ -385,9 +389,11 @@ bool writeBaseline(const std::string& path, const std::vector<FileResult>& resul
     }
     fprintf(f,
             "# Pass counts of yac68k against SingleStepTests/m68000 (commit in tests/sst/fetch.sh), one line per file:\n"
-            "# <file> <pass> <compared>. The SST test fails when a pass count drops below this or a compared count\n"
-            "# differs. Regenerate it with yac68k_sst_runner --write-baseline (see README, Tests).\n");
-    for (const FileResult& r : results) fprintf(f, "%s %u %u\n", r.name.c_str(), r.pass, r.compared);
+            "# <file> <pass> <compared> <pass with an address error> <compared with an address error>.\n"
+            "# The sst test fails when the pass count of the tests with or without an address error drops below\n"
+            "# this, or a compared count differs. Regenerate it with yac68k_sst_runner --write-baseline (README, Tests).\n");
+    for (const FileResult& r : results)
+        fprintf(f, "%s %u %u %u %u\n", r.name.c_str(), r.pass, r.compared, r.addrErrPass, r.addrErr);
     bool ok = fclose(f) == 0;
     if (!ok) fprintf(stderr, "%s: write failed\n", path.c_str());
     return ok;
@@ -487,16 +493,19 @@ int main(int argc, char** argv) {
             } else {
                 b->seen = true;
                 snprintf(base, sizeof base, "%u", b->pass);
-                if (r.compared != b->compared) {
-                    printf("REGRESSION %s: compared %u tests, the baseline has %u\n", r.name.c_str(), r.compared,
-                           b->compared);
+                uint32_t noAePass = r.pass - r.addrErrPass, bNoAePass = b->pass - b->aePass;
+                if (r.compared != b->compared || r.addrErr != b->aeCompared) {
+                    printf("REGRESSION %s: compared %u tests (%u with an address error), the baseline has %u (%u)\n",
+                           r.name.c_str(), r.compared, r.addrErr, b->compared, b->aeCompared);
                     regress = true;
-                } else if (r.pass < b->pass) {
-                    printf("REGRESSION %s: %u pass, the baseline has %u\n", r.name.c_str(), r.pass, b->pass);
+                } else if (noAePass < bNoAePass || r.addrErrPass < b->aePass) {
+                    printf("REGRESSION %s: %u pass without and %u with an address error, the baseline has %u and %u\n",
+                           r.name.c_str(), noAePass, r.addrErrPass, bNoAePass, b->aePass);
                     regress = true;
-                } else if (r.pass > b->pass) {
-                    printf("IMPROVED %s: %u pass, the baseline has %u (update the baseline)\n", r.name.c_str(),
-                           r.pass, b->pass);
+                } else if (noAePass > bNoAePass || r.addrErrPass > b->aePass) {
+                    printf("IMPROVED %s: %u pass without and %u with an address error, the baseline has %u and %u "
+                           "(update the baseline)\n",
+                           r.name.c_str(), noAePass, r.addrErrPass, bNoAePass, b->aePass);
                 }
             }
         }
