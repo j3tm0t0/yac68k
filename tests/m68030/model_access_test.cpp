@@ -401,6 +401,31 @@ void runOne(uint64_t seed, Counts& n) {
         std::vector<Call> want;
         uint32_t cycleLa = 0, cyclePa = 0, faultLa = 0;
         bool fault = false, casWrite = false, held = false, heldAtFault = false, ownLock = true;
+        // The run without translation on its own: every data call with the instruction's FC, locked for TAS / CAS /
+        // CAS2 only, and their lock one busLock(true) before the first data call and one busLock(false) after the last
+        // (m68k.h busLock()); none for the others
+        {
+            int lockCalls = 0;
+            size_t firstData = rb.calls.size(), lastData = 0;
+            for (size_t q = 0; q < rb.calls.size(); q++) {
+                const Call& c = rb.calls[q].call;
+                if (c.size == 0) lockCalls++;
+                if (c.size > 0) {
+                    ownLock = ownLock && c.locked == rmwInstruction && c.fc == (user ? 1 : fc);
+                    if (firstData == rb.calls.size()) firstData = q;
+                    lastData = q;
+                }
+            }
+            if (!rmwInstruction) {
+                ownLock = ownLock && lockCalls == 0;
+            } else {
+                ownLock = ownLock && lockCalls == 2 && firstData < rb.calls.size();
+                for (size_t q = 0; ownLock && q < rb.calls.size(); q++) {
+                    const Call& c = rb.calls[q].call;
+                    if (c.size == 0) ownLock = c.write ? q < firstData : q > lastData;
+                }
+            }
+        }
         auto translate = [&](const Call& d) {
             const mmu_model::Kind kind = rmwInstruction ? mmu_model::kReadModifyWrite :
                                          d.write        ? mmu_model::kWrite :
@@ -448,7 +473,6 @@ void runOne(uint64_t seed, Counts& n) {
                 want.push_back(pw);
                 continue;
             }
-            ownLock = ownLock && c.call.locked == rmwInstruction && c.call.fc == (user ? 1 : fc);
             casWrite = casWrite || (c.call.locked && c.call.write && what >= 2);
             const bool afterWidth = q > 0 && rb.calls[q - 1].call.size < 0;
             if (c.cycleStart && !afterWidth && !translate(c.call)) break; // TAS: no portWidth()
@@ -490,17 +514,24 @@ void runOne(uint64_t seed, Counts& n) {
             if (heldAtFault) ok = ok && q < got.size() && got[q].size == 0 && !got[q].write;
             if (heldAtFault) q++;
             bool vector = false;
-            int frameBytes = 0;
+            int frameBytes[14] = {0};
             for (; ok && q < got.size(); q++) {
                 const Call& c = got[q];
                 ok = c.size != 0 && c.fc == 5 && !c.locked &&
                      (c.address == 8 || (c.address >= STACK - 14 && c.address < STACK));
                 vector = vector || (c.size > 0 && !c.write && c.address == 8);
-                if (c.size > 0 && c.write) frameBytes += c.size;
+                if (c.size > 0 && c.write) {
+                    for (int b = 0; b < c.size; b++) {
+                        const uint32_t at = c.address + (uint32_t)b - (STACK - 14);
+                        if (at < 14) frameBytes[at]++;
+                        else ok = false; // a write past the frame
+                    }
+                }
             }
             m68k::Registers h;
             cpu.getRegisters(h);
-            ok = ok && vector && frameBytes == 14 && h.ssp == STACK - 14 && bus.b.get(h.ssp + 2, 4) == faultLa;
+            for (int b = 0; b < 14; b++) ok = ok && frameBytes[b] == 1; // each byte of the frame written once
+            ok = ok && vector && h.ssp == STACK - 14 && bus.b.get(h.ssp + 2, 4) == faultLa;
         } else if (ok) {
             ok = !faulted && got.size() == want.size();
         }
