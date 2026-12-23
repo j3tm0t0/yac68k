@@ -19,11 +19,18 @@ namespace detail {
 
 // Before each instruction: the address of the instruction, and what the trace bits ask for (UM 6.1.7, Table 6-2).
 // T1 T0 = 10 traces every instruction, 01 only a change of flow. 11 is reserved in the manual: here it traces every
-// instruction, as T1 alone does (a choice)
-template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr020() {
+// instruction, as T1 alone does (a choice). op is the instruction's opcode: an instruction that writes the SR is a
+// change of flow, so traceFlow_ is left clear for it here, while the opcode is known (curOp_ may be changed later in
+// the instruction)
+template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr020(uint16_t op) {
     instrPc_ = frameInstr_ = pc_;
     flow_ = false;
-    traceFlow_ = t0flag_ && !tflag_;
+    traceFlow_ = t0flag_ && !tflag_ && !srWrite020(op);
+}
+
+// Whether op writes the SR: MOVE to SR, ANDI / ORI / EORI to SR, STOP and RTE
+template <int MODEL> bool Core<MODEL>::srWrite020(uint16_t op) {
+    return op == 0x007c || op == 0x027c || op == 0x0a7c || (op & 0xffc0) == 0x46c0 || op == 0x4e72 || op == 0x4e73;
 }
 
 // The frame format of an exception that exception() takes on the 68020: $2 for the instruction traps that UM Table
@@ -36,13 +43,12 @@ template <int MODEL> int Core<MODEL>::format020(int vector) { return (vector >= 
 // JSR, which loads the PC itself), and an instruction that writes the SR: MOVE to SR, ANDI / ORI / EORI to SR, STOP and RTE. An
 // instruction that writes only the CCR (MOVE to CCR, ANDI / ORI / EORI to CCR) is not a change of flow here: the
 // manual names SR manipulations only (a choice). STOP is one of the SR writes, so under 01 it is traced and does not
-// stop; UM 6-10 says so for 10 only (a choice). A BKPT whose replacement word is executed is traced as that word.
+// stop; UM 6-10 says so for 10 only (a choice). A BKPT whose replacement word is executed is traced as that word
+// (opBkpt() clears traceFlow_ when the word writes the SR).
 // A trap taken by the instruction is stacked first, then the trace frame on top of it, so the trace handler runs
 // first (UM 6-20, 6.1.11; UM 6-6 reads as if the trace came after the RTE of the trap handler)
 template <int MODEL> bool Core<MODEL>::traced020() const {
-    if (!traceFlow_ || flow_) return true;
-    const uint16_t op = curOp_;
-    return op == 0x007c || op == 0x027c || op == 0x0a7c || (op & 0xffc0) == 0x46c0 || op == 0x4e72 || op == 0x4e73;
+    return !traceFlow_ || flow_;
 }
 
 // Write a frame at a_[7] (already lowered by its size) in ascending long words. The instruction address is used by
