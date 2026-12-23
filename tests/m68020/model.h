@@ -42,8 +42,8 @@ struct Cpu : m68k::Cpu {
 };
 // The interrupt stack pointer: A7 in supervisor mode with M clear. The tests don't set M
 inline uint32_t& isp(m68k::Registers& r) { return r.ssp; }
-// Traps that have a frame of format 2 (UM table 6-5) push one of format 0 until the core has the other formats (M10.7)
-const bool FORMAT_2 = false;
+// Traps that have a frame of format 2 (UM table 6-5) push it since M10.7 (#39)
+const bool FORMAT_2 = true;
 
 // ---- Random numbers. Always the same: no expression takes two of them, as compilers differ in the order ----
 
