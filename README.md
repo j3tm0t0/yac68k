@@ -262,8 +262,8 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
 - SR has T1 (bit 15), T0 (14), S (13) and M (12). `Registers::ssp` is the supervisor stack pointer that M selects:
   the ISP if M = 0, the MSP if M = 1. A write to SR that changes S or M switches A7 between USP, ISP and MSP.
 - MOVEC also reaches CACR ($002), CAAR ($802), MSP ($803) and ISP ($804).
-- `ControlRegisters` has CACR (bits E and F are kept; C and CE act as with MOVEC), CAAR, MSP and ISP. On the 68020 every field of
-  `ControlRegisters` is a register, so read, change and write them:
+- `ControlRegisters` has CACR (bits E and F are kept; C and CE act as with MOVEC), CAAR, MSP and ISP. On the 68020
+  every field of `ControlRegisters` is a register, so read, change and write them:
 
   ```cpp
   m68k::ControlRegisters c;
@@ -547,7 +547,8 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   accepts versions 4 (1.0.0, a 68000 or 68010 state; the fields that 5 adds are taken as 0) and 5. It returns false
   and changes nothing if the version is another one, the build does not have the model, or a value is out of range
   (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc` or `dfc` above 7, CACR bits other than E
-  and F, a holding register address with bit 1 set, or a register that the model does not have other than 0). Otherwise it also switches to the model.
+  and F, a holding register address with bit 1 set, or a register that the model does not have other than 0).
+  Otherwise it also switches to the model.
   The comment on `CpuState` in `yac68k/m68k.h` says how to convert a state of an older version.
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
 - How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler.
