@@ -11,7 +11,8 @@
 // - yac68k issue #40 and its decisions: $B for every data fault, $A only at an instruction boundary (a prefetch fault
 //   of the next instruction, an odd target); with DF cleared the rest of a split operand counts as done, SIZE and the
 //   buffers being the remaining bytes, right-justified; completed reads and writes are on the bus exactly once; the
-//   frame goes below operands pushed with -(A7). The version of $B is 1 (+$36 bits 15-12; README).
+//   frame goes below operands pushed with -(A7). The value of the version (+$36 bits 15-12) is not promised: only
+//   that RTE refuses a frame whose version was changed (6-22).
 // - Not compared (the manual leaves them open or they are the library's own): the internal words of the frames, the
 //   order and number of the reads of RTE, whether RTE runs a prefetch whose RB / RC is set without FB / FC (6-26),
 //   which of FB / FC is set for an instruction fault, the order of the frame writes, clocks.
@@ -84,6 +85,7 @@ public:
     }
     void note(char kind, int size, uint32_t a, uint32_t v, int fc) {
         if (count < 4096) log[count++] = Call{kind, size, a, v, fc};
+        if (locked && (fc & 3) == 1) lockedCalls++; // data calls (a prefetch may come in between)
         const bool prog = (fc & 3) == 2;
         bool fail = false;
         if (failKind == kind && !prog && touches(a, size, failAddr, 1)) {
@@ -115,6 +117,13 @@ public:
     uint8_t tasRead(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
     void tasWrite(uint32_t a, uint8_t v, int fc) override { out(a, 1, v, fc); }
     int portWidth(uint32_t, int) override { return width; }
+    // The bus lock (m68k.h, busLock()): its state, and the calls made while it was held
+    bool locked = false;
+    int lockedCalls = 0, lockOns = 0;
+    void busLock(bool l) override {
+        if (l && !locked) lockOns++;
+        locked = l;
+    }
 };
 
 Mem mem;
@@ -134,6 +143,7 @@ void fill() {
     mem.badCode = 0;
     mem.badHi = 0;
     mem.width = 32;
+    mem.locked = false;
 }
 
 // The code at CODE, registers: A0 = DATA, D1 = $11223344, SR as given; ISP = SSP, USP
@@ -180,7 +190,7 @@ uint32_t inHandler(const char* name, int vector, int format) {
 }
 
 // The frame of a data fault: $B (decision 1 on #40), its stacked SR and PC, the SSW's data half, the fault address,
-// the version (README), and the frame's size (92 bytes below the SSP of the fault)
+// and the frame's size (92 bytes below the SSP of the fault)
 void checkDataFrame(const char* name, uint32_t f, uint32_t sp, uint16_t sr, uint32_t pc, uint16_t ssw,
                     uint32_t faultAddr) {
     check(name, "frame address (92 bytes)", f, sp - 92);
@@ -189,7 +199,6 @@ void checkDataFrame(const char* name, uint32_t f, uint32_t sp, uint16_t sr, uint
     check(name, "SSW: DF RM RW SIZE FC2-FC0", mem.get(f + 0x0a, 2) & 0x01f7, ssw);
     check(name, "SSW: RB (set in every frame, decision 2 on #40)", mem.get(f + 0x0a, 2) & S_RB, S_RB);
     check(name, "data cycle fault address", mem.get(f + 0x10, 4), faultAddr);
-    check(name, "version (+$36 bits 15-12)", mem.get(f + 0x36, 2) >> 12, 1);
 }
 
 // The bytes of [a, a + n) that completed data calls (FC 1 or 5) of a kind moved since mem.count was last cleared,
@@ -293,20 +302,25 @@ void testSplitOperand() {
     const struct {
         const char* name;
         int width;
-        uint32_t addr; // the operand
-        uint32_t second; // the address of its second bus cycle
-        int rest;        // the bytes of the second cycle
+        uint32_t addr;   // the operand
+        uint32_t second; // the address of the faulted bus cycle (not the first)
+        int rest;        // the operand's bytes from there on: all of them, not only those of the faulted cycle
     } cases[] = {
         {"long at 4n+1, 32-bit port", 32, DATA + 1, DATA + 4, 1},
         {"long at 4n+3, 32-bit port", 32, DATA + 3, DATA + 4, 3},
         {"long at 4n, 16-bit port", 16, DATA, DATA + 2, 2},
         {"long at 4n+2, 16-bit port", 16, DATA + 2, DATA + 4, 2},
+        {"long at 4n+1, 16-bit port, the middle cycle", 16, DATA + 1, DATA + 2, 3},
+        {"long at 4n, 8-bit port, byte 2", 8, DATA, DATA + 1, 3},
+        {"long at 4n, 8-bit port, byte 3", 8, DATA, DATA + 2, 2},
+        {"long at 4n, 8-bit port, byte 4", 8, DATA, DATA + 3, 1},
+        {"long at 4n+3, 8-bit port, byte 2", 8, DATA + 3, DATA + 4, 3},
     };
     for (const auto& c : cases) {
         for (int write = 0; write < 2; write++) {
             for (int repair = 0; repair < 2; repair++) {
                 char name[128];
-                snprintf(name, sizeof name, "%s %s, fault on the second cycle, %s", write ? "MOVE.L D1,(A0)" :
+                snprintf(name, sizeof name, "%s %s, fault on a later cycle, %s", write ? "MOVE.L D1,(A0)" :
                          "MOVE.L (A0),D1", c.name, repair ? "handler repair" : "rerun by RTE");
                 fill();
                 mem.width = c.width;
@@ -377,9 +391,16 @@ void testReadModifyWrite() {
             start(code, 1, 0x2713);
             mem.failKind = onWrite ? 'w' : 'r';
             mem.failAddr = DATA;
+            mem.lockedCalls = mem.lockOns = 0;
             cpu.step();
             const uint32_t f = inHandler(name, 2, 0xb);
             if (!f) continue;
+            // The bus lock (m68k.h, busLock(); decision c on #40): held for TAS's operand, released by the bus error
+            // before the frame is written
+            check(name, "busLock(true) before the fault", (unsigned long)mem.lockOns, 1);
+            check(name, "calls under the lock before the handler", (unsigned long)mem.lockedCalls,
+                  onWrite ? 2 : 1);
+            expect(name, "the lock is released in the handler", !mem.locked);
             check(name, "SSW: DF RM", mem.get(f + 0x0a, 2) & (S_DF | S_RM), S_DF | S_RM);
             check(name, "SSW: RW", mem.get(f + 0x0a, 2) & S_RW, onWrite ? 0 : S_RW);
             check(name, "SSW: SIZE FC2-FC0", mem.get(f + 0x0a, 2) & 0x37, sizeField(1) | 5);
@@ -390,8 +411,13 @@ void testReadModifyWrite() {
                 mem.put(f + 0x0a, 2, mem.get(f + 0x0a, 2) & ~S_DF);
             }
             mem.count = 0;
+            mem.lockedCalls = mem.lockOns = 0;
             cpu.step(); // RTE
             const m68k::Registers r = regs();
+            expect(name, "the lock is released after RTE", !mem.locked);
+            // Run again: the lock is taken again for the read and the write, and for nothing else
+            check(name, "busLock(true) at RTE", (unsigned long)mem.lockOns, repair ? 0 : 1);
+            check(name, "calls under the lock at RTE", (unsigned long)mem.lockedCalls, repair ? 0 : 2);
             check(name, "memory after RTE", mem.get(DATA, 1), 0xc1);
             check(name, "CCR after RTE", r.sr & 0x1f, 0x10);
             check(name, "PC after RTE", r.pc, CODE + 2);
@@ -401,6 +427,67 @@ void testReadModifyWrite() {
                 check(name, "reads of the operand after RTE (the instruction again)",
                       (unsigned long)completed('r', DATA, 1), 1);
                 check(name, "writes of the operand after RTE", (unsigned long)completed('w', DATA, 1), 1);
+            }
+        }
+    }
+}
+
+// Pushes with -(A7) in the supervisor mode: the frame goes below the pushed data (decision b on #40), at least below
+// the bytes written before the fault and the whole faulted operand (a handler repair writes the rest of it). Where
+// exactly below is not compared. RTE then completes the push (rerun or repair) and the stack is that of the run
+// without a fault
+void testPushFault() {
+    const struct {
+        const char* name;
+        uint16_t code[2];
+        int width;
+        uint32_t failAddr; // the faulted cycle
+        uint32_t lowest;   // the lowest byte that the frame must stay below
+        uint32_t sp;       // A7 after the instruction
+        uint32_t restAddr; // the faulted operand's remaining bytes
+        int rest;
+    } cases[] = {
+        {"MOVE.L D1,-(A7), first cycle", {0x2f01, NOP}, 32, SSP - 4, SSP - 4, SSP - 4, SSP - 4, 4},
+        {"MOVE.L D1,-(A7), 8-bit port, byte 1", {0x2f01, NOP}, 8, SSP - 4, SSP - 4, SSP - 4, SSP - 4, 4},
+        {"MOVE.L D1,-(A7), 8-bit port, byte 3", {0x2f01, NOP}, 8, SSP - 2, SSP - 4, SSP - 4, SSP - 2, 2},
+        {"MOVE.L D1,-(A7), 16-bit port, second word", {0x2f01, NOP}, 16, SSP - 2, SSP - 4, SSP - 4, SSP - 2, 2},
+        // MOVEM.L D0-D3,-(A7) writes D3 first, at SSP-4 (PRM 4-128); the fault on the write of D1 at SSP-12
+        {"MOVEM.L D0-D3,-(A7), first write", {0x48e7, 0xf000}, 32, SSP - 4, SSP - 4, SSP - 16, SSP - 4, 4},
+        {"MOVEM.L D0-D3,-(A7), write of D1", {0x48e7, 0xf000}, 32, SSP - 12, SSP - 12, SSP - 16, SSP - 12, 4},
+    };
+    for (const auto& c : cases) {
+        for (int repair = 0; repair < 2; repair++) {
+            char name[128];
+            snprintf(name, sizeof name, "%s, %s", c.name, repair ? "handler repair" : "rerun by RTE");
+            fill();
+            mem.width = c.width;
+            start(c.code, 2, 0x2700);
+            mem.failKind = 'w';
+            mem.failAddr = c.failAddr;
+            cpu.step();
+            const uint32_t f = inHandler(name, 2, 0xb);
+            if (!f) continue;
+            expect(name, "the frame lies below the pushed bytes and the faulted operand (decision b on #40)",
+                   f + 92 <= c.lowest);
+            const uint16_t ssw = (uint16_t)mem.get(f + 0x0a, 2);
+            check(name, "SSW: DF RW SIZE FC2-FC0", ssw & 0x0177, (unsigned long)(S_DF | sizeField(c.rest) | 5));
+            check(name, "data cycle fault address", mem.get(f + 0x10, 4), c.restAddr);
+            if (repair) {
+                const uint32_t mask = c.rest == 4 ? 0xffffffff : (1u << (8 * c.rest)) - 1;
+                mem.put(c.restAddr, c.rest, mem.get(f + 0x18, 4) & mask);
+                mem.put(f + 0x0a, 2, ssw & ~S_DF);
+            }
+            cpu.step(); // RTE
+            const m68k::Registers r = regs();
+            check(name, "PC after RTE", r.pc, CODE + (c.code[0] == 0x2f01 ? 2u : 4u));
+            check(name, "A7 after RTE", r.ssp, c.sp);
+            if (c.code[0] == 0x2f01) {
+                check(name, "the pushed long word", mem.get(SSP - 4, 4), 0x11223344);
+            } else {
+                check(name, "D0 pushed", mem.get(SSP - 16, 4), 0);
+                check(name, "D1 pushed", mem.get(SSP - 12, 4), 0x11223344);
+                check(name, "D2 pushed", mem.get(SSP - 8, 4), 0x02020202);
+                check(name, "D3 pushed", mem.get(SSP - 4, 4), 0x03030303);
             }
         }
     }
@@ -638,6 +725,7 @@ int main() {
     testDataWrite();
     testSplitOperand();
     testReadModifyWrite();
+    testPushFault();
     testSkippedPrefetchFault();
     testBoundaryFault();
     testExtensionWordFault();
