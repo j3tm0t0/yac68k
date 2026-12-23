@@ -478,7 +478,7 @@ template <int S> uint32_t Cpu::ea(int mode, int reg, int idxIdle, int pdIdle) {
     case 4:
         idle(pdIdle);
         a_[reg] -= (S == 1 && reg == 7) ? 2 : S;
-        if (S == 2) faultPc_ = pc_ + 4; // バイト・ワードの -(An) は減らす間に PC も進む
+        if (S != 4) faultPc_ = pc_ + 4; // バイト・ワードの -(An) は減らす間に PC も進む (バイトはバスエラーのときだけ)
         return a_[reg];
     case 5: {
         uint32_t base = a_[reg];

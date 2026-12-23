@@ -294,7 +294,7 @@ template <int S> void Cpu::opMove(uint16_t op) {
         if (S == 4) {
             writeLongLowFirst<4>(daddr, v);
         } else {
-            curOp_ = ird_; // ワードの -(An): アドレスエラーで積む IR (と状態語の上位) はプリフェッチした次の命令
+            curOp_ = ird_; // バイト・ワードの -(An): グループ 0 で積む IR (と状態語の上位) はプリフェッチした次の命令
             write<S>(daddr, v);
         }
     } else {

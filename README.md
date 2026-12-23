@@ -247,23 +247,32 @@ tests pass; the 27,795 tests with an address error that start with the T bit set
 exception clears T before a trace exception would be taken). What the core does:
 
 - The access to the odd address takes a 4-cycle bus cycle without AS, then 8 internal cycles, the 7 writes of the
-  frame, the vector and the 2 prefetches: 58 cycles from the faulting access, not the manual's 50.
-- The stacked PC is the start of the instruction + 2 + 2 per extension word read so far, except: + 0 instead of the
-  first + 2 after a (d16, An), (d8, An, Xn), (d16, PC) or (d8, PC, Xn) operand; + 4 for a word -(An) operand, ADDX /
-  SUBX -(An), CMPM, MOVEM, UNLK and a MOVE write to (An) or (An)+; DBcc stacks the start + 4, JSR its return
-  address, BSR the (odd) branch target; other branches (Bcc, JMP, RTS, RTR, RTE) the start + 2.
+  frame, the vector and the 2 prefetches with 2 internal cycles between them: 58 cycles from the faulting access, not
+  the manual's 50.
+- The stacked PC is the start of the instruction + 2 + 2 per word fetched so far (extension words, and the next
+  instruction for a MOVE to -(An), which prefetches before it writes), except: + 0 instead of the first + 2 after a
+  (d16, An), (d8, An, Xn), (d16, PC) or (d8, PC, Xn) operand; + 4 for a word -(An) operand, ADDX / SUBX -(An), CMPM,
+  MOVEM (any mode), UNLK and a MOVE write to (An) or (An)+ (a MOVE write to another mode uses + 2 whatever the
+  source mode); DBcc stacks the start + 4, JSR its return address, BSR the (odd) branch target; other branches (Bcc,
+  JMP, RTS, RTR, RTE) the start + 2.
 - The I/N bit of the status word is 0, also for a branch to an odd address. A MOVE.W to -(An) stacks the next
   instruction (already prefetched) as IR and in the upper bits of the status word.
-- An after a faulting (An)+ or -(An): a word access has already changed An. A long (An)+ has not; a long -(An) has
-  (An - 4), except that ADDX / SUBX -(An) and MOVE.L to -(An) leave An unchanged. CMPM moves Ay by 2 and leaves Ax.
-  DBcc does not decrement Dn when the branch target is odd.
+- An after a faulting (An)+ or -(An) operand: a word access has already changed An. A long (An)+ has not; a long
+  -(An) has (An - 4), except that ADDX / SUBX -(An) and MOVE.L to -(An) leave An unchanged. A MOVE write to (An)+
+  and MOVEM leave An unchanged. CMPM: a fault on Ay moves Ay by 2 (also for a long), a fault on Ax leaves Ax (Ay has
+  moved by the size).
+- A taken DBcc does not decrement Dn when the branch target is odd. The core does the same when the counter expires
+  and the branch target (read once and discarded) is odd; the data has no such case.
 - MOVE.L with a faulting write leaves the flags half set: with a register or immediate source, (An) and (An)+ do not
   change them and (d16, An) and (d8, An, Xn) set N and Z from the upper word; with a memory source, N and Z come from
   the low word for (An), (An)+ and (xxx).l, from the high word for the other modes, and V and C are cleared.
 
 Bus errors use the same exception processing (8 internal cycles and the same stacked PC and IR) after the faulting
-bus cycle. The data has no bus errors, so this is not tested against it. An odd vector in exception processing
-still stacks the vector - 4 with I/N = 1, as before (not in the data either).
+bus cycle. The address register and MOVE.L flag rules above are applied only for odd addresses, so after a bus error
+An and the flags can differ from an address error at the same point. The data has no bus errors and no odd stack
+pointer (pushes by BSR, JSR, PEA, LINK or exception processing), so these cases are not tested against it. An odd
+vector in exception processing still stacks the vector - 4 with I/N = 1, as before (its cycles changed like every
+address error).
 
 ## License
 
