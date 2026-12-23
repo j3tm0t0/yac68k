@@ -400,6 +400,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     if (MODEL >= 1) idle(noFetchIdle(mode)); // 68010: 14(2/1) and the "no fetch" address calculation (Table 9-9)
     cycles_ += 4;
     if (MODEL >= 2) lockBus(true); // 68020: a read-modify-write cycle with RMC (UM 5-39, Figure 5-30)
+    if (MODEL >= 3) addr = translate(addr, fcData(), false, true); // 68030: one translation for both cycles
     if (MODEL >= 2) tasWaits(addr, false);
     uint8_t v = bus_->tasRead(addr & busMask(), fcData());
     logic<1>(v);

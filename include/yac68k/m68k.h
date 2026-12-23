@@ -527,13 +527,42 @@ public:
     uint32_t tc_ = 0, tt0_ = 0, tt1_ = 0;
     uint64_t crp_ = 0, srp_ = 0;
     uint16_t mmusr_ = 0;
-    enum : uint32_t { TC_BITS = 0x83ffffffu, TC_E = 0x80000000u, TT_BITS = 0xffff8777u, TT_E = 0x8000u };
+    enum : uint32_t {
+        TC_BITS = 0x83ffffffu,
+        TC_E = 0x80000000u,
+        TC_SRE = 0x02000000u,
+        TC_FCL = 0x01000000u,
+        TT_BITS = 0xffff8777u,
+        TT_E = 0x8000u,
+        TT_RW = 0x200u,
+        TT_RWM = 0x100u
+    };
     static constexpr uint64_t RP_BITS = 0xffff0003fffffff0ull; // CRP / SRP: bits 3-0 are not used
     enum : uint16_t { MMUSR_BITS = 0xee47 };
     static bool tcValid(uint32_t tc); // the consistency check of a TC with E = 1 (UM 9-54)
     void getMmuRegisters(MmuRegisters& r) const;
     bool setMmuRegisters(const MmuRegisters& r);
-    void clearMmu() { tc_ = tt0_ = tt1_ = 0, crp_ = srp_ = 0, mmusr_ = 0; }
+    void clearMmu() {
+        tc_ = tt0_ = tt1_ = 0, crp_ = srp_ = 0, mmusr_ = 0;
+        flushAtc();
+    }
+    // The 68030's address translation cache (UM 9-17 to 9-20; src/m68030_mmu.inc): 22 entries, fully associative.
+    // atcTag_: logical address bits 31-8, FC in bits 3-1, V in bit 0 (0: the entry is invalid). atcData_: physical
+    // address bits 31-8, B in bit 3, CI 2, WP 1, M 0. Replacement: an invalid entry first, otherwise the first entry
+    // from atcNext_ on whose bit in atcUsed_ is clear; the bits are cleared as atcNext_ passes them (one history bit
+    // per entry, UM 9-18). Not part of CpuState
+    static constexpr int ATC_ENTRIES = 22;
+    enum : uint32_t { ATC_V = 1, ATC_M = 1, ATC_WP = 2, ATC_CI = 4, ATC_B = 8 };
+    uint32_t atcTag_[ATC_ENTRIES] = {};
+    uint32_t atcData_[ATC_ENTRIES] = {};
+    uint32_t atcUsed_ = 0;
+    uint8_t atcNext_ = 0;
+    bool inWalk_ = false; // in a table search: Cpu::busError() ends the search (src/m68030_mmu.inc)
+    void flushAtc() {
+        for (int i = 0; i < ATC_ENTRIES; i++) atcTag_[i] = 0;
+        atcUsed_ = 0;
+        atcNext_ = 0;
+    }
 };
 
 } // namespace detail

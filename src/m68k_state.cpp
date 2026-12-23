@@ -360,6 +360,7 @@ void CpuCore::assignState(const CpuState& s) {
     faultNotInstr_ = s.faultNotInstr;
     noTrace_ = s.noTrace;
     inIack_ = false; // only true inside step() / run() / reset(); its jmp_buf is not part of the state
+    inWalk_ = false;
     curOp_ = s.curOp;
     vbr_ = s.vbr;
     sfc_ = s.sfc;
@@ -455,6 +456,7 @@ bool CpuCore::setMmuRegisters(const MmuRegisters& r) {
     tt0_ = r.tt0;
     tt1_ = r.tt1;
     mmusr_ = r.mmusr;
+    flushAtc(); // as PMOVE to TC, CRP, SRP, TT0 or TT1 without FD (UM 9-61)
     return true;
 }
 
@@ -464,6 +466,7 @@ constexpr int CpuCore::FAST_PAGES;
 constexpr uint32_t CpuCore::NO_FAULT_PC;
 constexpr uint32_t CpuCore::HOLD_VALID;
 constexpr uint64_t CpuCore::RP_BITS;
+constexpr int CpuCore::ATC_ENTRIES;
 #endif
 
 } // namespace detail
