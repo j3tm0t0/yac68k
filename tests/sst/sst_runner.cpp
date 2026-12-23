@@ -27,6 +27,9 @@
 
 namespace {
 
+// v1 のファイル数。tests/sst/fetch.sh の SST_FILES と同じにする
+const size_t SST_FILES = 127;
+
 // ---- .json.bin の読み込み ----
 
 struct RamWord {
@@ -84,6 +87,16 @@ public:
         if (u32() != want) ok_ = false;
     }
     void fail() { ok_ = false; }
+    // 各レコードの先頭にある、ヘッダを含むバイト数。end() で実際に読んだ長さと比べる
+    size_t begin() {
+        size_t start = pos_;
+        len_ = u32();
+        return start;
+    }
+    void end(size_t start, uint32_t len) {
+        if (pos_ - start != len) ok_ = false;
+    }
+    uint32_t len() const { return len_; }
 
 private:
     bool need(size_t n) {
@@ -95,11 +108,13 @@ private:
     }
     const std::vector<uint8_t>& buf_;
     size_t pos_ = 0;
+    uint32_t len_ = 0;
     bool ok_ = true;
 };
 
 void readState(Reader& r, State& s) {
-    r.u32(); // バイト数
+    size_t start = r.begin();
+    uint32_t len = r.len();
     r.magic(0x01234567);
     for (int i = 0; i < 8; i++) s.d[i] = r.u32();
     for (int i = 0; i < 7; i++) s.a[i] = r.u32();
@@ -117,17 +132,22 @@ void readState(Reader& r, State& s) {
         w.data = r.u16();
         s.ram.push_back(w);
     }
+    r.end(start, len);
 }
 
 void readTest(Reader& r, Test& t) {
-    r.u32();
+    size_t testStart = r.begin();
+    uint32_t testLen = r.len();
     r.magic(0xABC12367);
-    r.u32();
+    size_t start = r.begin();
+    uint32_t len = r.len();
     r.magic(0x89ABCDEF);
     t.name = r.str(r.u32());
+    r.end(start, len);
     readState(r, t.initial);
     readState(r, t.final);
-    r.u32();
+    start = r.begin();
+    len = r.len();
     r.magic(0x456789AB);
     t.length = r.u32();
     uint32_t n = r.u32();
@@ -140,6 +160,8 @@ void readTest(Reader& r, Test& t) {
         if (kind == 4 || kind == 5) t.addressError = true;
         else if (kind > 3) r.fail(); // 知らない種類
     }
+    r.end(start, len);
+    r.end(testStart, testLen);
 }
 
 bool readFile(const std::string& path, std::vector<uint8_t>& out) {
@@ -357,6 +379,16 @@ struct BaselineEntry {
     bool seen;
 };
 
+// 空白に続く 10 進の数 (9 桁まで) を読み、p を進める
+bool parseCount(char*& p, uint32_t& v) {
+    if (*p != ' ' && *p != '\t') return false;
+    while (*p == ' ' || *p == '\t') p++;
+    int digits = 0;
+    v = 0;
+    while (*p >= '0' && *p <= '9' && digits < 10) v = v * 10 + (uint32_t)(*p++ - '0'), digits++;
+    return digits > 0 && digits <= 9;
+}
+
 bool readBaseline(const std::string& path, std::vector<BaselineEntry>& out) {
     FILE* f = fopen(path.c_str(), "r");
     if (!f) {
@@ -372,9 +404,15 @@ bool readBaseline(const std::string& path, std::vector<BaselineEntry>& out) {
         while (*p == ' ' || *p == '\t') p++;
         if (*p == '#' || *p == '\n' || *p == '\r' || *p == 0) continue;
         char name[256];
-        unsigned pass, compared, aePass, aeCompared;
-        if (strchr(p + strcspn(p, " \t"), '-') || sscanf(p, "%255s %u %u %u %u", name, &pass, &compared, &aePass, &aeCompared) != 5 || pass > compared ||
-            aePass > aeCompared || aePass > pass || aeCompared > compared) {
+        uint32_t v[4];
+        int nameLen = 0;
+        bool good = sscanf(p, "%255s%n", name, &nameLen) == 1;
+        p += nameLen;
+        for (int i = 0; i < 4 && good; i++) good = parseCount(p, v[i]);
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        const uint32_t pass = v[0], compared = v[1], aePass = v[2], aeCompared = v[3];
+        if (!good || *p != 0 || pass > compared || aePass > aeCompared || aePass > pass || aeCompared > compared ||
+            pass - aePass > compared - aeCompared) {
             fprintf(stderr, "%s:%d: expected \"<file> <pass> <compared> <addr-err pass> <addr-err compared>\"\n",
                     path.c_str(), lineNo);
             ok = false;
@@ -391,10 +429,12 @@ bool readBaseline(const std::string& path, std::vector<BaselineEntry>& out) {
     return ok;
 }
 
+// 一時ファイルに書いてから置き換える (途中で失敗しても元のベースラインは残る)
 bool writeBaseline(const std::string& path, const std::vector<FileResult>& results) {
-    FILE* f = fopen(path.c_str(), "w");
+    const std::string tmp = path + ".tmp";
+    FILE* f = fopen(tmp.c_str(), "w");
     if (!f) {
-        fprintf(stderr, "%s: cannot write\n", path.c_str());
+        fprintf(stderr, "%s: cannot write\n", tmp.c_str());
         return false;
     }
     fprintf(f,
@@ -404,8 +444,13 @@ bool writeBaseline(const std::string& path, const std::vector<FileResult>& resul
             "# this, or a compared count differs. Regenerate it with yac68k_sst_runner --write-baseline (README, Tests).\n");
     for (const FileResult& r : results)
         fprintf(f, "%s %u %u %u %u\n", r.name.c_str(), r.pass, r.compared, r.addrErrPass, r.addrErr);
-    bool ok = fclose(f) == 0;
-    if (!ok) fprintf(stderr, "%s: write failed\n", path.c_str());
+    bool ok = !ferror(f);
+    ok = fclose(f) == 0 && ok;
+    if (ok && rename(tmp.c_str(), path.c_str()) != 0) ok = false;
+    if (!ok) {
+        fprintf(stderr, "%s: write failed\n", path.c_str());
+        remove(tmp.c_str());
+    }
     return ok;
 }
 
@@ -476,9 +521,10 @@ int main(int argc, char** argv) {
             }
     // ディレクトリ 1 つだけを実行したとき (fetch.sh がファイル数を確かめた v1 全体)
     const bool wholeDir = dirs == 1 && plainFiles == 0;
-    if (!writePath.empty() && !wholeDir) {
+    if (!writePath.empty() && (!wholeDir || files.size() != SST_FILES)) {
         // 一部のファイルだけで書くと、ほかのファイルの行が消える
-        fprintf(stderr, "--write-baseline needs exactly one argument, the whole v1 directory\n");
+        fprintf(stderr, "--write-baseline needs exactly one argument, the whole v1 directory (%zu files, found %zu)\n",
+                SST_FILES, files.size());
         return 2;
     }
 

@@ -11,7 +11,7 @@ set -eu
 
 SST_URL=https://github.com/SingleStepTests/m68000.git
 SST_COMMIT=64b253116a3de04aaac4346c43680960dc9b67e5
-SST_FILES=127
+SST_FILES=127 # also SST_FILES in sst_runner.cpp
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 dir=${1:-$root/build-sst/m68000}
@@ -29,7 +29,8 @@ if check; then
 fi
 
 if [ -e "$dir" ] && [ -n "$(ls -A "$dir")" ]; then
-    echo "$dir exists and is not a clean checkout of SingleStepTests/m68000 $SST_COMMIT; remove it first" >&2
+    echo "$dir exists and is not a clean checkout of SingleStepTests/m68000 $SST_COMMIT" >&2
+    echo "remove it first (rm -rf '$dir') or give another directory" >&2
     exit 1
 fi
 mkdir -p "$dir"
