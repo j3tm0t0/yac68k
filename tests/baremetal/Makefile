@@ -28,10 +28,12 @@ LD := $(CROSS)g++
 # -nostdinc keeps the C library's headers out: only the compiler's own freestanding headers (stdint.h, stddef.h)
 # can be included.
 CXXFLAGS := $(ARCH) $(TARGET_FLAGS) $(CXXSTD) -O2 -Wall -Wextra -Werror -ffreestanding -fno-exceptions -fno-rtti \
-	-ffunction-sections -fdata-sections -nostdinc -isystem $(FREESTANDING_INCLUDE) \
+	-nostdinc -isystem $(FREESTANDING_INCLUDE) \
 	$(YAC68K_INCLUDES) -I . -DYAC68K_SETJMP_HEADER='"baremetal_setjmp.h"'
-# Only libgcc (the compiler's helper routines, here 64-bit division) is linked: no libc, no libstdc++
-LDFLAGS := $(ARCH) -nostdlib -nostartfiles -T link.ld -Wl,--gc-sections
+# Only libgcc (the compiler's helper routines, here 64-bit division) is linked: no libc, no libstdc++.
+# No --gc-sections: every function of the core is linked, also those the test does not call, so each symbol they
+# refer to must be defined.
+LDFLAGS := $(ARCH) -nostdlib -nostartfiles -T link.ld
 LDLIBS := -lgcc
 
 SRCS := $(YAC68K_SRCS) main.cpp startup.cpp runtime.cpp setjmp.S

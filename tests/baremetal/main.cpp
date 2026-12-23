@@ -1,6 +1,7 @@
 // Bare-metal test: runs a small 68000 program with the core on an ARM Cortex-M3 without a libc and checks the
-// result. The program sums 1..10, prints "Hi" through a port, takes a bus error (longjmp out of a Bus callback)
-// and an address error, and stops. It runs once with step() and once with run(). Output goes through semihosting.
+// result. The program sums 1..10, divides with DIVS (64-bit division in the core, from libgcc), prints "Hi" through
+// a port, takes a bus error (longjmp out of a Bus callback) and an address error, and stops. It runs once with step()
+// and once with run(), each with a new Cpu. Output goes through semihosting.
 #include <stdint.h>
 
 #include "semihost.h"
@@ -13,7 +14,8 @@ public:
     uint8_t ram[0x10000];
     m68k::Cpu* cpu = nullptr;
 
-    // $000000-$00FFFF: RAM (mirrored up to $EFFFFF), $F00000-$FEFFFF: bus error, $FF0000: output port
+    // $000000-$00FFFF: RAM (mirrored up to $EFFFFF). Byte writes to $FF0000: output port. Everything else from
+    // $F00000 up: bus error.
     uint8_t read8(uint32_t addr, int fc) override {
         check(addr, false, fc);
         return ram[addr & 0xffff];
@@ -21,7 +23,7 @@ public:
     uint16_t read16(uint32_t addr, int fc) override {
         check(addr, false, fc);
         addr &= 0xffff;
-        return (uint16_t)((ram[addr] << 8) | ram[addr + 1]);
+        return (uint16_t)((ram[addr] << 8) | ram[(addr + 1) & 0xffff]);
     }
     void write8(uint32_t addr, uint8_t value, int fc) override {
         if (addr == 0xff0000) {
@@ -65,11 +67,13 @@ const uint16_t kMain[] = {
     0x0c81, 0x0000, 0x000b,         // $1008  cmpi.l  #11,d1
     0x66f4,                         // $100e  bne.s   loop
     0x23c0, 0x0000, 0x2000,         // $1010  move.l  d0,$2000
-    0x13fc, 0x0048, 0x00ff, 0x0000, // $1016  move.b  #'H',$ff0000
-    0x13fc, 0x0069, 0x00ff, 0x0000, // $101e  move.b  #'i',$ff0000
-    0x13fc, 0x000a, 0x00ff, 0x0000, // $1026  move.b  #'\n',$ff0000
-    0x2439, 0x00f0, 0x0000,         // $102e  move.l  $f00000,d2   (bus error)
-    0x4e72, 0x2700,                 // $1034  stop    #$2700       (not reached)
+    0x81fc, 0xfff9,                 // $1016  divs.w  #-7,d0       (55 / -7 = -7 remainder 6)
+    0x23c0, 0x0000, 0x2004,         // $101a  move.l  d0,$2004
+    0x13fc, 0x0048, 0x00ff, 0x0000, // $1020  move.b  #'H',$ff0000
+    0x13fc, 0x0069, 0x00ff, 0x0000, // $1028  move.b  #'i',$ff0000
+    0x13fc, 0x000a, 0x00ff, 0x0000, // $1030  move.b  #'\n',$ff0000
+    0x2439, 0x00f0, 0x0000,         // $1038  move.l  $f00000,d2   (bus error)
+    0x4e72, 0x2700,                 // $103e  stop    #$2700       (not reached)
 };
 
 const uint16_t kBusErrorHandler[] = {
@@ -110,15 +114,23 @@ void putDec(uint64_t v) {
     while (n) semihostPutc(buf[--n]);
 }
 
-bool check(m68k::Cpu& cpu, const char* name) {
+uint32_t peek32(uint32_t addr) {
+    return ((uint32_t)board.ram[addr] << 24) | ((uint32_t)board.ram[addr + 1] << 16) |
+           ((uint32_t)board.ram[addr + 2] << 8) | board.ram[addr + 3];
+}
+
+bool check(m68k::Cpu& cpu, const char* name, uint64_t cycles) {
     m68k::Registers r;
     cpu.getRegisters(r);
-    uint32_t sum = ((uint32_t)board.ram[0x2000] << 24) | ((uint32_t)board.ram[0x2001] << 16) |
-                   ((uint32_t)board.ram[0x2002] << 8) | board.ram[0x2003];
-    bool ok = cpu.stopped() && !cpu.halted() && sum == 55 && r.d[7] == 1 && r.d[6] == 2 && r.pc == 0x3106;
+    uint32_t sum = peek32(0x2000);
+    uint32_t div = peek32(0x2004);
+    bool ok = cpu.stopped() && !cpu.halted() && sum == 55 && div == 0x0006fff9 && r.d[7] == 1 && r.d[6] == 2 &&
+              r.pc == 0x3106 && cpu.cycles() == cycles;
     semihostPuts(name);
     semihostPuts(": sum=");
     putDec(sum);
+    semihostPuts(" div=");
+    putDec(div);
     semihostPuts(" d7=");
     putDec(r.d[7]);
     semihostPuts(" d6=");
@@ -129,27 +141,34 @@ bool check(m68k::Cpu& cpu, const char* name) {
     return ok;
 }
 
-} // namespace
+// Cycle counts from reset, the same as in a host build of this program
+const uint64_t kStepCycles = 834;  // until the CPU stops
+const int64_t kRunLength = 20000;
+const uint64_t kRunCycles = 20042; // after run(kRunLength): the CPU waits in STOP (4 cycles per step) after it stops
 
-// Called from Reset_Handler (startup.cpp). Not named main: in a freestanding build main is an ordinary function.
-int testMain() {
+// Runs the program from reset on a new Cpu, with step() or with run()
+bool runProgram(bool useRun) {
     m68k::Cpu cpu(&board);
     board.cpu = &cpu;
     // Page 0 ($000000-$00FFFF) is plain RAM: read and write it directly
     cpu.setFastPage(false, 0, board.ram, board.ram);
     cpu.setFastPage(true, 0, board.ram, board.ram);
-
     load();
     cpu.reset();
+    if (useRun) {
+        cpu.run(kRunLength);
+        return check(cpu, "run", kRunCycles);
+    }
     while (!cpu.stopped() && !cpu.halted() && cpu.cycles() < 100000) cpu.step();
-    bool ok = check(cpu, "step");
+    return check(cpu, "step", kStepCycles);
+}
 
-    load();
-    cpu.reset();
-    cpu.setCycles(0);
-    cpu.run(20000);
-    ok = check(cpu, "run") && ok;
+} // namespace
 
+// Called from Reset_Handler (startup.cpp). Not named main: in a freestanding build main is an ordinary function.
+int testMain() {
+    bool ok = runProgram(false);
+    ok = runProgram(true) && ok;
     semihostPuts(ok ? "PASS\n" : "FAIL\n");
     return ok ? 0 : 1;
 }

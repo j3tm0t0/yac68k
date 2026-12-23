@@ -20,6 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         compiler: [gcc, clang]
+        std: [c++11, c++17]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,19 +32,21 @@ jobs:
           clang++ --version | head -1
           qemu-system-arm --version | head -1
       - name: Build
-        run: make -C tests/baremetal COMPILER=${{ matrix.compiler }}
+        run: make -C tests/baremetal COMPILER=${{ matrix.compiler }} CXXSTD=-std=${{ matrix.std }}
       - name: List the symbols the core needs from outside
         run: |
-          # setjmp / longjmp (YAC68K_SETJMP_HEADER), libgcc helpers (__aeabi_*) and memset / memcpy only
+          # setjmp / longjmp (YAC68K_SETJMP_HEADER), libgcc's integer division and memset / memcpy only.
+          # The link (without --gc-sections) also fails if any of them is missing.
           b=tests/baremetal/build-${{ matrix.compiler }}
           undef=$(arm-none-eabi-nm -u "$b/m68k.cpp.o" "$b/m68k_state.cpp.o" | awk 'NF == 2 && $1 == "U" {print $2}' | sort -u)
           echo "$undef"
-          if echo "$undef" | grep -Ev '^(setjmp|longjmp|memset|memcpy|__aeabi_[a-z0-9_]+)$'; then
+          if echo "$undef" | grep -Ev '^(setjmp|longjmp|memset|memcpy|__aeabi_u?(i|l)div(mod)?)$'; then
             echo "unexpected symbols"
             exit 1
           fi
       - name: Run on QEMU
         run: |
           set -o pipefail
-          timeout 60 make -C tests/baremetal run COMPILER=${{ matrix.compiler }} 2>&1 | tee baremetal.log
+          timeout 60 make -C tests/baremetal run COMPILER=${{ matrix.compiler }} CXXSTD=-std=${{ matrix.std }} 2>&1 | tee baremetal.log
           grep -qx PASS baremetal.log
+          test "$(grep -cx Hi baremetal.log)" = 2
