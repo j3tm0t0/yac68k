@@ -1,0 +1,96 @@
+// yac68k: the MC68881 as a peripheral on a 16-bit bus (internal until it gets a public header)
+//
+// For a CPU without a coprocessor interface, such as the 68000 or 68010. Software does the dialog that a 68020 does by
+// itself: it writes the command word to a register, reads the response register, does what the response asks for, and
+// so on. Mc68881 has these registers (CIR, coprocessor interface registers) and the dialog; Fpu does the instructions.
+// Written from the MC68881/MC68882 User's Manual (UM), section 7 and 11.2.
+//
+// Not included yet: the frames of FSAVE and FRESTORE, and the time that an instruction takes.
+#pragma once
+#include <stdint.h>
+
+#include "fpu.h"
+
+namespace m68k {
+
+// The state for saveState() and loadState(). The layout in a file is up to the user.
+struct Mc68881State {
+    static constexpr uint32_t VERSION = 1; // changes when fields are added or their meaning changes
+    uint32_t version;                      // saveState() writes VERSION; loadState() rejects other values
+    fpu::FpuState fpu;
+    uint8_t phase;      // of the dialog
+    uint8_t longs;      // long words of the operand that are transferred
+    uint8_t registers;  // FP registers of FMOVEM that are transferred
+    uint8_t vector;     // exception to report after the operand was read, or 0
+    uint16_t word;      // command word or condition
+    uint16_t primitive; // of an exception
+    uint16_t restore;   // what the restore register returns
+    uint32_t dn;        // data register with the k-factor or the register list
+    uint32_t data[3];   // the operand
+    uint32_t fpsr;      // before FMOVE to memory
+};
+
+class Mc68881 {
+public:
+    Mc68881() { reset(); }
+
+    // The RESET pin
+    void reset();
+
+    // An access to the register that bits 4-1 of the address select. The other bits are ignored. The registers are
+    // 16 bits wide on this bus (the 32-bit ones take two accesses), and the chip does not see which byte the CPU wants:
+    // an access to one byte has the effect of an access to the whole word. In particular each byte that is read from
+    // the response register moves the dialog on. So for a byte the user calls read16() too and takes one half, or
+    // write16() with the byte in both halves, as the 68000 puts it on the bus:
+    //   read8:  (uint8_t)(address & 1 ? read16(address) : read16(address) >> 8)
+    //   write8: write16(address, (uint16_t)(value * 0x0101))
+    uint16_t read16(uint32_t address);
+    void write16(uint32_t address, uint16_t value);
+
+    void saveState(Mc68881State& s) const;
+    // Returns false and changes nothing if the version or a value is not valid
+    bool loadState(const Mc68881State& s);
+
+private:
+    // What the dialog waits for. In the phases marked with R, the next read of the response register goes on.
+    enum Phase : uint8_t {
+        kIdle,        // a command or a condition
+        kRelease,     // the same; R returns once more that an instruction is being executed
+        kException,   // the acknowledge
+        kCommand,     // R: the first response to a command
+        kCondition,   // R: the result of a condition
+        kConverting,  // R: the k-factor has arrived, the next response is kRequest
+        kRequest,     // R: the request to transfer the operand or the FP registers
+        kRegister,    // the data register, written to the operand register
+        kSelect,      // a read of the register list
+        kTransferIn,  // writes of the operand register
+        kTransferOut, // reads of the operand register
+        kPhases
+    };
+
+    fpu::Fpu fpu_;
+    Phase phase_;
+    uint8_t longs_, registers_, vector_;
+    uint16_t word_, primitive_, restore_;
+    uint32_t dn_, data_[3], fpsr_;
+
+    fpu::Command command() const;
+    uint16_t response();
+    uint16_t firstResponse();
+    uint16_t evaluate();
+    uint16_t request();
+    uint16_t readSelect();
+    uint16_t readOperand(bool lower);
+    void writeOperand(bool lower, uint16_t value);
+    void start(Phase phase, uint16_t word);
+    void convert();
+    void beginTransfer(Phase phase);
+    bool nextLong(bool lower, int length);
+    void received(const fpu::Command& c);
+    void sent(const fpu::Command& c);
+    uint16_t exception(uint16_t primitive);
+    void violation();
+    void stop();
+};
+
+} // namespace m68k

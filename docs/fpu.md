@@ -65,6 +65,29 @@ pending after a result in an FP register, and the next instruction returns its v
 once. Moves of control registers and FMOVEM do not report a pending exception, and writing FPCR or FPSR does not
 create one (UM 4-68). One that is already pending stays. FSAVE, FRESTORE and the exception frames do not exist yet.
 
+## As a peripheral of a 68000 or 68010
+
+`src/mc68881.h` has the MC68881 on a 16-bit bus (UM 11.2.1), for a CPU without a coprocessor interface: software writes
+a command word, reads the response register, and does what the response asks for (UM section 7). `read16()` and
+`write16()` access the register that address bits 4-1 select. The dialogs follow UM 7.5, the responses UM Table 7-7. An
+instruction is executed at once, so the FPU is never busy, but the responses still come in the order of the manual. A
+driver has to poll as the manual describes, because execution times may be added later.
+
+The chip sees only address bits 4-1 on this bus, so every byte access is an access to the whole word:
+
+```cpp
+uint8_t read8(uint32_t a) { return (uint8_t)(a & 1 ? fpu.read16(a) : fpu.read16(a) >> 8); }
+void write8(uint32_t a, uint8_t v) { fpu.write16(a, (uint16_t)(v * 0x0101)); } // the 68000 puts it on both halves
+```
+
+Each read of a byte of the response register moves the dialog on, at $00 as well as at $01. A driver that reads $00 and
+then $01 gets the upper byte of one response and the lower byte of the next one. It has to read the word. Byte accesses
+are right for the control register, where any write counts, and for operands of one byte. Such an operand is in the
+upper half of the word, so it has to be read at $10; with a read at $11 it is lost.
+
+FSAVE and FRESTORE have no frames yet. The save register returns the null format word if nothing was executed since the
+reset, and the invalid one ($0200) otherwise. The restore register accepts the null format word, which resets the FPU.
+
 ## Transcendental functions
 
 They are more accurate than the chip, not bit-exact. The manual promises an error of at most 4096 units in the last
@@ -92,7 +115,7 @@ units of a rounding boundary, for random operands about once in 10^13. In the co
 ## Where the manuals contradict each other or say nothing
 
 These choices hold until results from real hardware show otherwise. Each has its own test, in `testChoices()` in
-`tests/fpu_arith_test.cpp` or in `tests/fpu_test.cpp`.
+`tests/fpu_arith_test.cpp`, in `tests/fpu_test.cpp`, or, for the peripheral, in `tests/mc68881_test.cpp`.
 
 | Subject | The manuals | Chosen |
 | --- | --- | --- |
@@ -135,10 +158,16 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Conditions 32 to 63 | redundant with 0 to 31 (UM 4-130) | bit 5 is ignored |
 | BSUN after a conditional instruction that does not set it | "set if ..." (UM 4-28), not whether it is cleared otherwise | not changed |
 | Condition codes after an exception that leaves the destination register unchanged | not stated | not changed, also for FCMP and FTST |
+| Peripheral: response to an illegal command | UM 7-16: the PC bit is one; Table 7-7: $1C0B, where it is zero. The table also has "PC=0" next to $5C30, where the bit is one | $5C0B |
+| Peripheral: how long the response of an exception stays | returned "only once", and discarded by the acknowledge (UM 7-15) | until the write to the control register |
+| Peripheral: a new command after an exception without an acknowledge | not stated | accepted, and a pending exception is reported again. After a protocol violation it is ignored |
+| Peripheral: abort of FMOVE to memory after the conversion | "no other user visible registers are disturbed" (UM 7-4) | FPSR as before the instruction, until the operand was read |
+| Peripheral: order of the halves of the operand register | not stated | the half with the last byte of the operand completes the transfer: the upper one for 1 or 2 bytes, else the lower one |
+| Peripheral: the operand register, read when it is not expected | "inconsistent data" (UM 6-20) | ones |
 | FLOGNP1 of -1 | UM 4-58: DZ and a NAN; UM 6-13: DZ and minus infinity | minus infinity |
 
 The constants of FMOVECR are in `src/fpu_constants.inc`, which `tests/fpu_constants_gen.cpp` computes with GNU MPFR.
 
 ## Tests
 
-`fpu_arith_test`, `fpu_test`, `fpu_oracle_test` and `fpu_accuracy_test`, see [testing.md](testing.md).
+`fpu_arith_test`, `fpu_test`, `mc68881_test`, `fpu_oracle_test` and `fpu_accuracy_test`, see [testing.md](testing.md).

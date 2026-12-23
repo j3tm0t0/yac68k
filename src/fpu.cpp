@@ -325,8 +325,10 @@ void Fpu::saveState(FpuState& s) const {
     s.used = used_;
 }
 
+bool Fpu::isStatus(uint32_t value) { return !(value & ~kFpsrBits); }
+
 bool Fpu::loadState(const FpuState& s) {
-    if (s.version != FpuState::VERSION || (s.fpcr & ~kFpcrBits) || (s.fpsr & ~kFpsrBits) ||
+    if (s.version != FpuState::VERSION || (s.fpcr & ~kFpcrBits) || !isStatus(s.fpsr) ||
         (s.pending != kNoException && (s.pending < kVectorInexact || s.pending > kVectorSignalingNan))) {
         return false;
     }
