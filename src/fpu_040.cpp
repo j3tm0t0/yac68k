@@ -128,6 +128,24 @@ void clear(TrapState& s) {
     s.wbte15 = s.wbtm66 = s.guard = s.round = s.sticky = false;
 }
 
+void copy(TrapState& to, const TrapState& s) {
+    to.cmdreg1b = s.cmdreg1b;
+    to.cmdreg3b = s.cmdreg3b;
+    to.stag = s.stag;
+    to.dtag = s.dtag;
+    to.e1 = s.e1;
+    to.e3 = s.e3;
+    to.t = s.t;
+    to.etemp = s.etemp;
+    to.fptemp = s.fptemp;
+    to.wbtemp = s.wbtemp;
+    to.wbte15 = s.wbte15;
+    to.wbtm66 = s.wbtm66;
+    to.guard = s.guard;
+    to.round = s.round;
+    to.sticky = s.sticky;
+}
+
 } // namespace
 
 void Fpu040::reset() {
@@ -138,6 +156,8 @@ void Fpu040::reset() {
     storesData_ = false;
     before_.fpsr = before_.fpiar = 0;
     before_.used = false;
+    before_.trap = kFrameNull;
+    clear(before_.state);
 }
 
 Command Fpu040::decode(uint16_t word) const {
@@ -178,9 +198,13 @@ int Fpu040::execute(const Command& c, uint32_t address, uint32_t data[3]) {
         moveControl(c, data);
         return kNoException;
     }
-    before_.fpsr = fpsr_;
-    before_.fpiar = fpiar_;
-    before_.used = used_;
+    if (c.transfer == kOperandOut) {
+        before_.fpsr = fpsr_;
+        before_.fpiar = fpiar_;
+        before_.used = used_;
+        before_.trap = trap_;
+        if (trap_ != kFrameNull) copy(before_.state, state_);
+    }
     fpiar_ = address;
     used_ = true;
     trap_ = kFrameNull; // a frame of an unimplemented instruction that nobody saved
@@ -372,7 +396,9 @@ void Fpu040::undoStore() {
     fpsr_ = before_.fpsr;
     fpiar_ = before_.fpiar;
     used_ = before_.used;
-    frameSaved();
+    trap_ = before_.trap; // of an unimplemented instruction, or none: with a pending exception nothing is executed
+    if (trap_ != kFrameNull) copy(state_, before_.state);
+    pending_ = 0;
 }
 
 void Fpu040::frameSaved() {

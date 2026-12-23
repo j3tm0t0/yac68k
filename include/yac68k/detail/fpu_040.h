@@ -11,7 +11,8 @@
 //   v = fpu.pendingException(): if not 0, take it before the instruction: frame $0, PC of this instruction
 //   read the operand (c.length bytes), if transfer is kOperandIn, kControlIn or kUnimplemented
 //   v = fpu.execute(c, address, data);
-//   store data, if transfer is kControlOut, or kOperandOut and fpu.storesData(); after a fault: fpu.undoStore()
+//   store data, if transfer is kControlOut, or kOperandOut and fpu.storesData()
+//   the store of kOperandOut fails: fpu.undoStore(), and the instruction starts again later
 //   v not 0: take it after the instruction, PC of the next one: frame $3, or $2 for kUnimplemented
 //
 // FMOVEM of FP registers: pendingException(), then registerList() with readRegister() or writeRegister().
@@ -82,8 +83,8 @@ public:
     // After execute() of kOperandOut: whether data is to be stored. False for vector 55, and for SNAN and OPERR with
     // an integer.
     bool storesData() const { return storesData_; }
-    // After execute() of kOperandOut, if the store failed and the instruction will start again: FPSR, FPIAR and the
-    // exceptions are as before it
+    // After execute() of kOperandOut, if the store failed and the instruction will start again: FPSR, FPIAR, used(), the
+    // exceptions and the frame are as before it. Not for kControlOut, which needs no undo
     void undoStore();
 
     // FBcc, FScc, FDBcc, FTRAPcc, FNOP: as Fpu::condition(). BSUN does not change FPIAR. Call it only if
@@ -104,6 +105,8 @@ private:
     struct {
         uint32_t fpsr, fpiar;
         bool used;
+        FrameKind trap;
+        TrapState state; // only if trap is not kFrameNull
     } before_; // the last kOperandOut
 
     int unimplemented(const Command& c, const uint32_t data[3]);
