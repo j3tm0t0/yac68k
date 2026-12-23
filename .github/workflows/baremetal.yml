@@ -45,5 +45,5 @@ jobs:
       - name: Run on QEMU
         run: |
           set -o pipefail
-          timeout 60 make -C tests/baremetal run COMPILER=${{ matrix.compiler }} | tee baremetal.log
+          timeout 60 make -C tests/baremetal run COMPILER=${{ matrix.compiler }} 2>&1 | tee baremetal.log
           grep -qx PASS baremetal.log
