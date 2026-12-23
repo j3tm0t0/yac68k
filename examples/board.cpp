@@ -13,10 +13,15 @@
 //   $F00030          SWITCHES (word, read): a value set by the host (here: how many timer ticks to count).
 //   anything else    bus error.
 //
+// The word registers can also be read a byte at a time. Byte writes to them, and reads of CONSOLE and EXIT, are bus
+// errors.
+//
 // The timer interrupt is level 6 and autovectored (vector 30, address $78): Bus::interruptAck() is not overridden,
 // and its default returns -1 (autovector). A board with vectored interrupts returns the vector number there.
 //
-// The 68000 program in ROM enables the timer, then waits for interrupts with STOP. The interrupt handler counts
+// The 68000 program in ROM enables the timer, then waits for interrupts with STOP. It checks the tick counter
+// before each STOP, so a tick that comes while it prints is not lost (more than one tick may pass between checks;
+// it then prints the latest). The interrupt handler counts
 // ticks in RAM and acknowledges the timer. After each tick the program prints "tick N"; after SWITCHES ticks (1 to
 // 9, one digit) it stops the timer and writes to ROM on purpose. That write is a bus error; the bus error handler
 // prints "bus error" and writes 0 to EXIT.
@@ -138,25 +143,26 @@ const uint16_t kMain[] = {
     0x3628, 0x0030,         // $0410        move.w  $30(a0),d3       ; d3 = SWITCHES (ticks to count)
     0x317c, 0x07d0, 0x0010, // $0414        move.w  #2000,$10(a0)    ; TIMER_PERIOD = 2000 cycles
     0x46fc, 0x2000,         // $041a        move.w  #$2000,sr        ; supervisor, interrupt mask 0
-    0x4e72, 0x2000,         // $041e loop:  stop    #$2000           ; wait for an interrupt
-    0xb451,                 // $0422        cmp.w   (a1),d2
-    0x67f8,                 // $0424        beq.s   loop             ; no new tick
-    0x3411,                 // $0426        move.w  (a1),d2
-    0x45fa, 0x0022,         // $0428        lea     text(pc),a2
-    0x101a,                 // $042c print: move.b  (a2)+,d0
-    0x6704,                 // $042e        beq.s   digit
-    0x1080,                 // $0430        move.b  d0,(a0)          ; CONSOLE
-    0x60f8,                 // $0432        bra.s   print
-    0x7030,                 // $0434 digit: moveq   #'0',d0
-    0xd002,                 // $0436        add.b   d2,d0
-    0x1080,                 // $0438        move.b  d0,(a0)
-    0x10bc, 0x000a,         // $043a        move.b  #10,(a0)         ; newline
-    0xb443,                 // $043e        cmp.w   d3,d2
-    0x65dc,                 // $0440        bcs.s   loop             ; d2 < d3: more ticks to count
-    0x4268, 0x0010,         // $0442        clr.w   $10(a0)          ; stop the timer
-    0x11c0, 0x0100,         // $0446        move.b  d0,$0100.w       ; write to ROM: bus error
-    0x60fe,                 // $044a        bra.s   *                ; (not reached)
-    0x7469, 0x636b, 0x2000, // $044c text:  dc.b    "tick ",0
+    0xb451,                 // $041e loop:  cmp.w   (a1),d2          ; a tick since the last check?
+    0x6606,                 // $0420        bne.s   new
+    0x4e72, 0x2000,         // $0422        stop    #$2000           ; no: wait for an interrupt
+    0x60f6,                 // $0426        bra.s   loop
+    0x3411,                 // $0428 new:   move.w  (a1),d2
+    0x45fa, 0x0022,         // $042a        lea     text(pc),a2
+    0x101a,                 // $042e print: move.b  (a2)+,d0
+    0x6704,                 // $0430        beq.s   digit
+    0x1080,                 // $0432        move.b  d0,(a0)          ; CONSOLE
+    0x60f8,                 // $0434        bra.s   print
+    0x7030,                 // $0436 digit: moveq   #'0',d0
+    0xd002,                 // $0438        add.b   d2,d0
+    0x1080,                 // $043a        move.b  d0,(a0)
+    0x10bc, 0x000a,         // $043c        move.b  #10,(a0)         ; newline
+    0xb443,                 // $0440        cmp.w   d3,d2
+    0x65da,                 // $0442        bcs.s   loop             ; d2 < d3: more ticks to count
+    0x4268, 0x0010,         // $0444        clr.w   $10(a0)          ; stop the timer (CLR reads before it writes)
+    0x11c0, 0x0100,         // $0448        move.b  d0,$0100.w       ; write to ROM: bus error
+    0x60fe,                 // $044c        bra.s   *                ; (not reached)
+    0x7469, 0x636b, 0x2000, // $044e text:  dc.b    "tick ",0
 };
 
 // The interrupt handler uses a0 and a1 as set by the main program, to stay short.

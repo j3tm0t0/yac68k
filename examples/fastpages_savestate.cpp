@@ -138,7 +138,7 @@ int main() {
     m68k::Cpu cpu1(&board);
     cpu1.reset();
     Outcome bus = finish(cpu1, board);
-    printf("bus only:    checksum $%08x, %llu cycles, %lu bus calls\n", bus.checksum,
+    printf("bus only:    checksum $%08x, %llu cycles, %lu bus calls\n", (unsigned)bus.checksum,
            (unsigned long long)bus.cycles, bus.busCalls);
 
     // 2. With fast pages
@@ -147,7 +147,7 @@ int main() {
     mapFastPages(cpu2, board);
     cpu2.reset();
     Outcome fast = finish(cpu2, board);
-    printf("fast pages:  checksum $%08x, %llu cycles, %lu bus calls\n", fast.checksum,
+    printf("fast pages:  checksum $%08x, %llu cycles, %lu bus calls\n", (unsigned)fast.checksum,
            (unsigned long long)fast.cycles, fast.busCalls);
     ok &= bus.checksum == want && fast.checksum == want && fast.cycles == bus.cycles && fast.busCalls == 0;
 
@@ -156,7 +156,7 @@ int main() {
     m68k::Cpu cpu3(&board);
     mapFastPages(cpu3, board);
     cpu3.reset();
-    cpu3.run(bus.cycles / 2);
+    cpu3.run((int64_t)(bus.cycles / 2));
 
     m68k::CpuState saved;
     cpu3.saveState(saved);
@@ -173,8 +173,8 @@ int main() {
         return 1;
     }
     Outcome second = finish(cpu4, board2);
-    printf("restored:    checksum $%08x, %llu cycles (first run: $%08x, %llu cycles)\n", second.checksum,
-           (unsigned long long)second.cycles, first.checksum, (unsigned long long)first.cycles);
+    printf("restored:    checksum $%08x, %llu cycles (first run: $%08x, %llu cycles)\n", (unsigned)second.checksum,
+           (unsigned long long)second.cycles, (unsigned)first.checksum, (unsigned long long)first.cycles);
     ok &= first.checksum == want && second.checksum == want && second.cycles == first.cycles &&
           first.cycles == bus.cycles;
 
