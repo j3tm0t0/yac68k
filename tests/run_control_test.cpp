@@ -162,6 +162,19 @@ void testEndRunFromAccesses() {
     checkEndRunIn("read, user", {0x3238, HOOK}, 0x0000, 12);     // the same in user mode
 }
 
+// endRun() when the cycle counter is about to wrap (run() then compares the elapsed cycles instead of an end value)
+void testEndRunNearWrap() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.code(CODE + 6, {0x3238, HOOK}); // 3 NOPs, MOVE.W $3000.W,D1
+    start(cpu, mem, 0x2700);
+    mem.onHook = [&] { cpu.endRun(); };
+    cpu.setCycles(~(uint64_t)0 - 20);
+    CHECK_EQ(cpu.run(100000), 3 * 4 + 12);
+    CHECK_EQ(cpu.cycles(), (uint64_t)3); // wrapped: 2^64 - 21 + 24
+    CHECK_EQ(pc(cpu), CODE + 10); // the instruction after the MOVE
+}
+
 // endRun() in the instruction that a trace exception follows: run() returns after the trace exception
 void testEndRunWithTrace() {
     static Mem mem;
@@ -440,6 +453,7 @@ void testLoadStatePending() {
 
 int main() {
     testEndRunFromAccesses();
+    testEndRunNearWrap();
     testEndRunWithTrace();
     testEndRunFromInterruptAck();
     testEndRunFromResetDevices();
