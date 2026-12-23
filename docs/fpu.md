@@ -247,6 +247,29 @@ units of a rounding boundary, for random operands about once in 10^13. In the co
   FETOXM1, FSINH and FCOSH, 2^-121.0 for FATANH, 2^-122.9 for FTANH, 2^-124.5 for FTAN, less for the others.
 - The constants and tables are in `src/fpu_tables.inc`, computed by `tests/fpu_constants_gen.cpp` with MPFR.
 
+## Speed
+
+`tests/bench/fpu_bench.cpp` (`yac68k_fpu_bench`, built with the tests, not run by ctest) measures the time on the host;
+CI prints its output for each platform in the job summary. One run, in ns (CI machines, so only a rough comparison):
+
+| | Linux amd64, GCC | Linux arm64, GCC | macOS arm64, Apple Clang | Windows x64, MSVC |
+|---|---:|---:|---:|---:|
+| FADD | 47 | 37 | 75 | 68 |
+| FMUL | 54 | 44 | 66 | 54 |
+| FDIV | 108 | 101 | 210 | 103 |
+| FSQRT | 249 | 96 | 266 | 154 |
+| FETOX | 719 | 676 | 886 | 837 |
+| FSIN | 983 | 918 | 1,179 | 952 |
+| FLOGN | 1,515 | 1,031 | 1,274 | 1,495 |
+| FATAN | 2,138 | 1,465 | 1,920 | 2,149 |
+| FASIN | 7,434 | 5,269 | 7,151 | 7,986 |
+| FMOVE.P to memory, 17 digits | 244 | 234 | 363 | 173 |
+| FMOVE.X from memory, all accesses to the peripheral | 98 | 85 | 113 | 108 |
+
+Each instruction works on numbers between 1/8 and 8 (FASIN: 1/2 to 1) in FP registers. The last row has the 9 accesses
+of one instruction (the command, two reads of the response, six words), without the CPU that makes them. For
+comparison: an MC68881 at 16 MHz needs about 3,200 ns for FADD (51 clocks in UM Table 8-2).
+
 ## Where the manuals contradict each other or say nothing
 
 These choices hold until results from real hardware show otherwise. Each has its own test, in `testChoices()` in
