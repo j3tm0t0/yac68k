@@ -413,7 +413,11 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     if (MODEL >= 2) instrPc_ = pc_;
     noTrace_ = false;
     faultPcSet_ = false;
+    const uint64_t start = MODEL >= 2 ? cycles_ : 0;
     handlers_[index_[op]](this, op);
+    // 68020, until its timing (M10.10): at least 2 clocks, the shortest time in the cache case column of UM section 8
+    // (MOVEQ, NOP). Without it, a loop served by the cache would take no time and run() would not return
+    if (MODEL >= 2 && cycles_ - start < 2) cycles_ = start + 2;
     if (trace && !noTrace_) exception(9, pc_, 4); // the trace exception takes 34 cycles
     return true;
 }
