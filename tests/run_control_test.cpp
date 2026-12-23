@@ -418,7 +418,8 @@ void testStop() {
     CHECK_EQ(pc(cpu), autovector(3));
 }
 
-// loadState() with an interrupt to take, a level 7 edge, or the halted state: the next step() acts on it
+// loadState() with an interrupt to take, a level 7 edge (unsampled or pending), or the halted state: the next
+// step() acts on it
 void testLoadStatePending() {
     static Mem mem;
     static m68k::Cpu cpu(&mem);
@@ -437,6 +438,17 @@ void testLoadStatePending() {
     s.imask = 7;
     s.ipl = 7;
     s.lastIpl = 0; // an edge not sampled yet
+    CHECK_EQ(cpu.loadState(s), true);
+    CHECK_EQ(cpu.step(), 48);
+    CHECK_EQ(pc(cpu), autovector(7));
+
+    // A level 7 edge sampled but not yet taken (nmiPending), which only a saved state can hold
+    cpu.setIPL(0);
+    cpu.step();
+    cpu.saveState(s);
+    s.imask = 7;
+    s.ipl = s.lastIpl = 7;
+    s.nmiPending = true;
     CHECK_EQ(cpu.loadState(s), true);
     CHECK_EQ(cpu.step(), 48);
     CHECK_EQ(pc(cpu), autovector(7));
