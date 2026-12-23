@@ -10,6 +10,8 @@ How to release a version. The version rules are in [compatibility.md](compatibil
    - Change the version in every place in the [table below](#where-the-version-is).
    - Rename "Unreleased" in the changelog to the version and the date, and start a new empty "Unreleased".
    - Compile the Quick start code of the README by hand. CI does not compile the README.
+   - Run `tests/mutation/run.py` ([testing.md](testing.md#mutation-check)); it must end with `PASS`. CI runs only its
+     `--check`, which makes no mutation and only warns about entries that no longer fit the source.
 3. Merge it when CI and the reviews pass.
 4. Wait until `ci-ok` and `baremetal-ok` have passed on the merge commit on `main`. Pushing a tag does not run CI: the
    workflows run only for pull requests and pushes to `main`.
@@ -69,6 +71,7 @@ Both workflows run for every pull request and every push to `main`. Branch prote
 `build`, on Linux amd64, Linux arm64 and macOS arm64 with the default compilers:
 
 - a Release build, and the unit tests (the job fails if a test is skipped);
+- `tests/mutation/run.py --check`: the script of the mutation check works with the unchanged core;
 - the bench runs;
 - every way of adding the library, and that `find_package` rejects an incompatible version (`tests/consumer/run.sh`);
 - the core and `examples/hello.cpp` built as C++11 with `-Wall -Wextra -Werror` and run; the other examples and the

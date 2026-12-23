@@ -33,6 +33,8 @@ jobs:
           cd build
           ctest --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
+      - name: The script of the mutation check works (the mutations are run by hand, docs/testing.md)
+        run: tests/mutation/run.py --check
       - name: Bench
         run: |
           {

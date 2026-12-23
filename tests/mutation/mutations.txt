@@ -217,7 +217,9 @@
 
 [STOP: an exception does not end it]
 - stopped_ = false;
+- updateAttention();
 - setFaultPc(pc_);
++ updateAttention();
 + setFaultPc(pc_);
 
 [Exceptions: T is not cleared]

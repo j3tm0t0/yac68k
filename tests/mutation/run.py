@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Mutation check: do the unit tests notice when the core is wrong?
 
-    tests/mutation/run.py [--only TEXT] [--jobs N] [--cxx c++]
+    tests/mutation/run.py [--only TEXT | --check] [--jobs N] [--cxx c++]
 
 Each entry of tests/mutation/mutations.txt changes one place of src/ or include/. The core is built with that change
 (in a temporary directory; the source tree is not touched) and every unit test (tests/*_test.cpp and
-tests/*/*_test.cpp) runs with it. A change that no test notices is a gap in the tests.
+tests/*/*_test.cpp, except those that need GNU MPFR) runs with it. A change that no test notices is a gap in the tests.
 
 Exit status 1 if a mutation survives, no longer fits the source, does not compile, is in code that is not compiled, is
-marked as equivalent but is noticed, or is not noticed by the test that the entry names. Run by hand, not in CI: after
-a change of the structure of the core, after a change of the tests, and for a new CPU model. See docs/testing.md.
+marked as equivalent but is noticed, or is not noticed by the test that the entry names. Run by hand: after a change of
+the structure of the core, after a change of the tests, and for a new CPU model. CI runs only --check, which
+builds and tests the unchanged core, so that the script keeps working. It lists entries that no longer fit the source,
+but does not fail for them. See docs/testing.md.
 """
 import argparse
 import os
@@ -103,18 +105,22 @@ def position(path, start):
 class Builder:
     def __init__(self, cxx, tmp):
         self.cxx, self.tmp = cxx, tmp
-        self.tests = sorted((ROOT / "tests").glob("*_test.cpp")) + sorted((ROOT / "tests").glob("*/*_test.cpp"))
+        tests = sorted((ROOT / "tests").glob("*_test.cpp")) + sorted((ROOT / "tests").glob("*/*_test.cpp"))
+        # Not the comparisons with GNU MPFR, which need that library
+        self.tests = [t for t in tests if "<mpfr.h>" not in t.read_text(encoding="utf-8")]
+        self.left_out = [self.name(t) for t in tests if t not in self.tests]
         self.units = sorted((ROOT / "src").glob("*.cpp"))
 
     def compile(self, source, tree, out, optimize="-O1"):
-        """Compiles with the headers of `tree`, and writes the names of the files used to a .d file next to `out`"""
-        return self.error([self.cxx, "-std=c++11", optimize, "-I", str(tree / "include"), "-I",
-                           str(tree / "src"), "-MMD", "-MF", str(out.with_suffix(".d")), "-c", str(source), "-o", str(out)])
+        """Compiles the copy in `tree` of a file of src/ or tests/, and writes the names of the files used to a .d file
+        next to `out`. All names are relative to the tree, so that the code does not depend on where it is"""
+        return self.error([self.cxx, "-std=c++11", optimize, "-I", "include", "-I", "src", "-MMD", "-MF",
+                           str(out.with_suffix(".d")), "-c", str(source.relative_to(ROOT)), "-o", str(out)], tree)
 
     @staticmethod
-    def error(command):
+    def error(command, directory=None):
         """Runs a compiler or linker. Returns its message if it fails, and None if not"""
-        r = subprocess.run(command, capture_output=True, text=True)
+        r = subprocess.run(command, capture_output=True, text=True, cwd=directory)
         return (r.stderr or f"exit status {r.returncode}") if r.returncode else None
 
     def compile_original(self, tree):
@@ -125,27 +131,38 @@ class Builder:
             if error:
                 return error
             rule = (tree / f"test{i}.d").read_text(encoding="utf-8")
-            files = [pathlib.Path(f).resolve() for f in shlex.split(rule.split(": ", 1)[1].replace("\\\n", " "))]
+            files = [(tree / f).resolve() for f in shlex.split(rule.split(": ", 1)[1].replace("\\\n", " "))]
             for f in files:
                 if ROOT / "src" in f.parents or ROOT / "include" in f.parents:
-                    return f"{t} includes {f} by a path that does not depend on -I: it would not see the change"
+                    return f"{t} includes {f} by an absolute path: it would not see the change"
             self.uses.append({f.relative_to(tree.resolve()) for f in files if tree.resolve() in f.parents})
         return None
 
-    def same_code(self, tree):
-        """Whether the core of `tree` compiles to the same code as the original. Without optimization, so that a change
+    def code(self, tree, source):
+        """The object code of a file of src/ or tests/ with the core of `tree`. Without optimization, so that a change
         without effect is still seen, but one in code that is not compiled (an unused file or template) is not"""
-        for unit in self.units:
-            objects = []
-            for t in (self.original, tree):
-                out = tree / f"compare_{t.name}.o"
-                error = self.compile(t / "src" / unit.name, t, out, "-O0")
-                if error:
-                    sys.exit(error)
-                objects.append(out.read_bytes())
-            if objects[0] != objects[1]:
-                return False
-        return True
+        out = tree / "compare.o"
+        error = self.compile(source, tree, out, "-O0")
+        if error:
+            sys.exit(error)
+        return out.read_bytes()
+
+    def compile_reference(self, copy):
+        """Notes the code of the original for same_code(). Returns a message if the code of `copy`, a second copy of the
+        original, differs from it: then same_code() could never find a change that is not compiled"""
+        self.reference = {}
+        for source in self.units + self.tests:
+            self.reference[source] = self.code(self.original, source)
+            if self.code(copy, source) != self.reference[source]:
+                return (f"two copies of the unchanged core give different code for {source.relative_to(ROOT)} (is the "
+                        "path of the directory in it?)")
+        return None
+
+    def same_code(self, tree, changed):
+        """Whether the core of `tree`, where the file `changed` differs from the original, compiles to the same code.
+        The tests that use the file count too: inline functions of the header may be called only there"""
+        users = [t for t, uses in zip(self.tests, self.uses) if changed in uses]
+        return all(self.code(tree, source) == self.reference[source] for source in self.units + users)
 
     @staticmethod
     def name(test):
@@ -157,7 +174,7 @@ class Builder:
         core = []
         for unit in self.units:
             out = tree / f"core_{unit.stem}.o"
-            error = self.compile(tree / "src" / unit.name, tree, out)
+            error = self.compile(unit, tree, out)
             if error:
                 return None, error
             core.append(str(out))
@@ -168,7 +185,7 @@ class Builder:
             if changed in self.uses[i]:
                 test_object = tree / f"test{i}.o"
                 error = self.compile(t, tree, test_object)
-            error = error or self.error([self.cxx, str(test_object), *core, "-o", str(program)])
+            error = error or self.error([self.cxx, "-pthread", str(test_object), *core, "-o", str(program)])
             if error:
                 return None, error
             try:
@@ -182,20 +199,25 @@ class Builder:
         return failed, None
 
     def tree(self, name):
+        """A copy of the core, and of the tests, which may include files of src/ by a relative path"""
         tree = self.tmp / name
-        for d in ("src", "include"):
-            shutil.copytree(ROOT / d, tree / d)
+        for d in ("src", "include", "tests"):
+            shutil.copytree(ROOT / d, tree / d, ignore=lambda directory, names: [
+                n for n in names if not n.endswith(SUFFIXES) and not os.path.isdir(os.path.join(directory, n))])
         return tree
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--only", metavar="TEXT", help="only the mutations with TEXT in the name")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--only", metavar="TEXT", help="only the mutations with TEXT in the name")
+    group.add_argument("--check", action="store_true", help="no mutation, only test the unchanged core")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     parser.add_argument("--cxx", default=os.environ.get("CXX") or "c++")
     args = parser.parse_args()
 
-    if not shutil.which(args.cxx):
+    cxx = shutil.which(args.cxx)
+    if not cxx:
         sys.exit(f"there is no compiler \"{args.cxx}\" (one command, without options)")
     if args.jobs < 1:
         sys.exit("--jobs must be at least 1")
@@ -203,28 +225,48 @@ def main():
     mutations = read_mutations(pathlib.Path(__file__).with_name("mutations.txt"))
     texts = {p: p.read_text(encoding="utf-8") for p in sources()}
     code = {p: tokens(text) for p, text in texts.items()}
+
+    def stale(m, error):
+        print(f"DOES NOT APPLY  [{m.name}] (mutations.txt:{m.line}): {error}")
+        if args.check and os.environ.get("GITHUB_ACTIONS") == "true":  # shown with the pull request
+            print(f"::warning file=tests/mutation/mutations.txt,line={m.line}::[{m.name}] does not apply: {error}")
+
     # All entries are looked up first, also those that --only leaves out
     places, bad = {}, 0
     for m in mutations:
         places[m.name], error = find(m, code)
         if error:
-            print(f"DOES NOT APPLY  [{m.name}] (mutations.txt:{m.line}): {error}")
+            stale(m, error)
             bad += 1
     selected = [m for m in mutations if places[m.name] and (not args.only or args.only in m.name)]
     if args.only and not selected:
         sys.exit(f"no mutation that applies has \"{args.only}\" in its name")
 
     with tempfile.TemporaryDirectory(prefix="yac68k-mutation-") as tmp:
-        builder = Builder(args.cxx, pathlib.Path(tmp))
+        builder = Builder(os.path.abspath(cxx), pathlib.Path(tmp))  # absolute, as it runs in other directories
+        if builder.left_out:
+            print(f"left out, as they need GNU MPFR: {', '.join(builder.left_out)}")
         for m in mutations:
-            if m.test and m.test not in map(builder.name, builder.tests):
-                sys.exit(f"mutations.txt:{m.line}: there is no test {m.test}")
+            if not m.test or m.test in map(builder.name, builder.tests):
+                continue
+            error = f"the test {m.test} {'is left out' if m.test in builder.left_out else 'does not exist'}"
+            if not args.check:
+                sys.exit(f"mutations.txt:{m.line}: {error}")
+            stale(m, error)
+            bad += places[m.name] is not None  # otherwise it is counted already
         original = builder.tree("original")
         failed, error = None, builder.compile_original(original)
         if not error:
             failed, error = builder.run(original)
         if error or failed:
             sys.exit(f"it does not work with the unchanged core: {error or ', '.join(failed)}")
+        error = builder.compile_reference(builder.tree("copy"))
+        if error:
+            sys.exit(error)
+        if args.check:
+            print(f"PASS: {len(builder.tests)} tests pass with the unchanged core" +
+                  (f"; {bad} of {len(mutations)} entries no longer apply" if bad else ""))
+            return 0
 
         def check(item):
             number, m = item
@@ -234,7 +276,7 @@ def main():
             text = texts[path]
             (tree / relative).write_text(text[:start] + m.new + text[end:], encoding="utf-8")
             failed, error = builder.run(tree, relative)
-            unused = not error and not failed and builder.same_code(tree)
+            unused = not error and not failed and builder.same_code(tree, relative)
             shutil.rmtree(tree)
             return m, failed, error, unused
 
@@ -247,7 +289,7 @@ def main():
                     print(f"DOES NOT BUILD  {what}:\n{error[:2000]}")
                     bad += 1
                 elif unused:
-                    print(f"NOT COMPILED    {what}: the compiled core is the same as without the change")
+                    print(f"NOT COMPILED    {what}: the compiled code is the same as without the change")
                     bad += 1
                 elif m.equivalent and failed:
                     print(f"NOT EQUIVALENT  {what}: noticed by {tests}")

@@ -141,17 +141,19 @@ SingleStepTests do not have. That test has no other check that the list is still
 ## Mutation check
 
 `tests/mutation/run.py` checks the tests: it makes one deliberate error at a time in a copy of the core, builds it, and
-runs all unit tests with it. An error that no test notices is a gap in the tests. Coverage does not show such gaps,
-because it only counts what was executed, not what was compared. SingleStepTests are not used.
+runs all unit tests with it, except those that need MPFR. An error that no test notices is a gap in the tests. Coverage
+does not show such gaps, because it only counts what was executed, not what was compared. SingleStepTests are not used.
 
 ```sh
 tests/mutation/run.py                 # all; about half a minute with 8 jobs
 tests/mutation/run.py --only MOVEM    # those with MOVEM in the name
+tests/mutation/run.py --check         # no mutation, only the unchanged core
 ```
 
-It needs Python 3.8 and a C++ compiler (`--cxx`; default `$CXX`, or `c++`), and is run by hand, not in CI: after a
-change of the structure of the core or of the tests, and for a new CPU model. The errors are in
-`tests/mutation/mutations.txt`:
+It needs Python 3.8 and a C++ compiler (`--cxx`; default `$CXX`, or `c++`). Run it by hand after a change of the structure
+of the core or of the tests, and for a new CPU model. CI runs only `--check`: the unchanged core must pass, so that the
+script keeps working. Entries that no longer fit the source, or name a test that does not run, give a warning there, not a
+failure. The entries are in `tests/mutation/mutations.txt`:
 
 ```
 [CHK: exception for a value equal to the bound]
@@ -178,11 +180,12 @@ The check fails, with status 1, for each of these:
 - `DOES NOT APPLY`: the old text is not in the sources, or more than once. The code was rewritten: adapt the entry to
   the new code, or remove it if the rule is gone.
 - `DOES NOT BUILD`: the changed core does not compile.
-- `NOT COMPILED`: the compiled core is the same with and without the change. The text is in code that is not used, such as
-  an old file or template (move the entry to the code that is used), or the new text means the same as the old one.
+- `NOT COMPILED`: the core and the tests compile to the same code with and without the change. The text is in code that is
+  not used, such as an old file or template: move the entry to the code that is used. Or the new text means the same as
+  the old one: write a real error, or remove the entry. `= equivalent` is only for a change that gives other code.
 
-It also stops if the unchanged core does not pass the tests, or if a test includes a file of `src/` or `include/` by a
-path that does not depend on `-I`.
+It also stops if the unchanged core does not pass the tests, if two copies of it compile to different code (then
+`NOT COMPILED` could not be found), or if a test includes a file of `src/` or `include/` by an absolute path.
 
 ## SingleStepTests/m68000
 
