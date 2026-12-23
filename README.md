@@ -249,7 +249,7 @@ exception clears T before a trace exception would be taken). What the core does:
 - The access to the odd address takes a 4-cycle bus cycle without AS, then 8 internal cycles, the 7 writes of the
   frame, the vector and the 2 prefetches: 58 cycles from the faulting access, not the manual's 50.
 - The stacked PC is the start of the instruction + 2 + 2 per extension word read so far, except: + 0 instead of the
-  first + 2 after a (d16, An), (d8, An, Xn), (d16, PC) or (d8, PC, Xn) operand; + 4 for a byte / word -(An) operand, ADDX /
+  first + 2 after a (d16, An), (d8, An, Xn), (d16, PC) or (d8, PC, Xn) operand; + 4 for a word -(An) operand, ADDX /
   SUBX -(An), CMPM, MOVEM, UNLK and a MOVE write to (An) or (An)+; DBcc stacks the start + 4, JSR its return
   address, BSR the (odd) branch target; other branches (Bcc, JMP, RTS, RTR, RTE) the start + 2.
 - The I/N bit of the status word is 0, also for a branch to an odd address. A MOVE.W to -(An) stacks the next
