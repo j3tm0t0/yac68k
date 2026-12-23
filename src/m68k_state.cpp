@@ -108,7 +108,7 @@ void CpuCore::saveState(CpuState& s) const {
 }
 
 bool CpuCore::loadState(const CpuState& s) {
-    if (s.version != CpuState::VERSION) return false; // the model: Cpu::loadState()
+    // The version and the model are checked by Cpu::loadState(), the only caller
     if ((s.flagX | s.flagN | s.flagZ | s.flagV | s.flagC) > 1) return false;
     if (s.imask < 0 || s.imask > 7 || s.ipl < 0 || s.ipl > 7 || s.lastIpl < 0 || s.lastIpl > 7) return false;
     for (int i = 0; i < 8; i++) {
