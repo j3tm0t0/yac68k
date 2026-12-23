@@ -2,8 +2,8 @@
 
 A cycle-counting MC68000 CPU core in C++11, for use in emulators. MIT license.
 
-Status: 1.0, the MC68000 only. The 68010 and FPU instructions come in later versions. The API follows the rules in
-[docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+Status: 1.0, the MC68000 only. The 68010 and the FPU as a peripheral come with later versions. The API follows the
+rules in [docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 - The 68000 instruction set, with the cycles of each instruction and the prefetch (IRD / IRC). Every bus access is
   a call to your code, unless you map the memory as a [fast page](#fast-pages).
@@ -14,10 +14,11 @@ Status: 1.0, the MC68000 only. The 68010 and FPU instructions come in later vers
   ([Platforms](docs/platforms.md)).
 - All 317,500 tests of [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) pass (registers, memory,
   cycles). See [Accuracy](#accuracy).
-- An MC68881 or MC68882 as a memory-mapped peripheral, in a library of its own ([MC68881](#mc68881)).
+- An MC68881 or MC68882 as a memory-mapped peripheral, in a library of its own ([MC68881](#mc68881)): all instructions
+  and data formats, exceptions, FSAVE and FRESTORE, and optional execution times.
 
-Not supported: the 68020 and later CPUs, FPU instructions (in development: [docs/fpu.md](docs/fpu.md)), MMU, bus
-arbitration (BR / BG). The 68010 is in progress, and off by default (see [CPU model](#cpu-model)).
+Not supported: the 68020 and later CPUs, FPU instructions of the CPU (they need the coprocessor interface of the
+68020), MMU, bus arbitration (BR / BG). The 68010 is in progress, and off by default (see [CPU model](#cpu-model)).
 
 Requires C++11 or later. CI builds and tests it with GCC and Clang (Linux amd64 / arm64, macOS arm64) and with MSVC
 and clang-cl (Windows x64).
@@ -228,8 +229,8 @@ address errors (they still push the 68000's frame, with its timing), and loop mo
 
 The 68020 is at its start (#14); for now it runs as the 68010 above, with these differences:
 
-- 32 address bits on the Bus (24 on the 68EC020). The fast pages cover the first 16 MB: on the 68020, an access above
-  them always goes to the Bus.
+- 32 address bits on the Bus (24 on the 68EC020). `setFastPage()` covers the first 16 MB; above, the 68020 has
+  `setFastPage32()` with an extension block (below).
 - Bus cycles as on the chip (UM 5-5 to 5-21, Table 5-6): each operand is split into bus cycles by the port width of the
   device, which `Bus::portWidth(addr, fc)` returns (8, 16 or 32; default 32; a fast page counts as 32), and by the
   address. A cycle moves the bytes up to the next boundary of the port, in ascending address order. It is one call of
@@ -237,6 +238,26 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   an address 4n+1. `read16` / `write16` always get an even address, `read32` / `write32` a multiple of 4. The default
   `read32` / `write32` make two 16-bit calls, high word first: a wait added with `addCycles()` in `read16` then counts
   twice for one cycle, so override `read32` or give the area a 16-bit port. Each bus cycle costs 4 clocks for now.
+- Bus classes and fast pages above 16 MB need an extension block, memory that you give the CPU (optional):
+
+  ```cpp
+  alignas(void*) static unsigned char ext[m68k::Cpu::extensionSize(1)]; // 1 detail block for an area above 16 MB
+  cpu.setExtension(ext, sizeof ext);
+  m68k::BusClass rom;   // the default class 0: Bus::portWidth() decides, no wait states
+  rom.portWidth = 16;   // 8, 16 or 32 bits; Bus::portWidth() is then not asked
+  rom.waits.read16 = 2; // clocks added to each 2-byte read cycle
+  cpu.setBusClass(1, rom);              // classes 0 to 15
+  cpu.setPageClass(0x00f0, 16, 1);      // 64 KB pages $00F0-$00FF ($00F00000-$00FFFFFF)
+  cpu.setFastPage32(false, 0x0100, ram, ram); // a fast page at $01000000
+  ```
+
+  The wait states of a class are added once per bus cycle, by its size (1, 2, or 3 and 4 bytes), also for fast pages
+  and TAS. A class's port width applies to fast pages too; a fast page whose class has width 0 is a 32-bit port.
+  `extensionSize(n)` has room for `n` detail blocks (0 to 127): a 16 MB area above the first takes one when its pages
+  differ in class, or for its fast pages. Detail blocks are not given back until the next `setExtension()`. The functions return
+  false without a block or when no detail block is left. The block is configuration like the fast pages: it is not
+  part of `CpuState`, stays set across `setModel()`, and other models ignore it. `extensionSize(0)` is about 630 bytes,
+  each detail block 4.4 KB with 32-bit pointers (8.4 KB with 64-bit).
 - Words and longs may be at any address: only an instruction fetch from an odd address is an address error. Every long
   is written in ascending address order (the 68000 writes some low word first).
 - SR has T1 (bit 15), T0 (14), S (13) and M (12). `Registers::ssp` is the supervisor stack pointer that M selects:
@@ -255,12 +276,11 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   `setRegisters()` writes `Registers::ssp`, `setControlRegisters()` writes ISP and MSP: the later call wins.
 - Reset clears T1, T0 and M, sets S and the mask 7, clears VBR and CACR, and loads the ISP from vector 0. SFC, DFC, CAAR,
   MSP and USP keep their values: the manual does not say, and this is our choice.
-- Not yet: the new instructions and addressing modes, wait states per address range and fast pages above 16 MB, the
-  long-word instruction prefetch (instructions are still fetched a word at a time), the 68020's bus cycles for MOVES (it
-  still makes the 68010's word cycles, with an address error at an odd address), BKPT as on the 68020 (the breakpoint
-  cycle that can return an instruction; it acts as on the 68010), the 68020 exception frames (an interrupt with M = 1
-  does not yet clear M and stack a throwaway frame on the ISP) and trace modes (T0 is kept but does not trace), the
-  instruction cache, and the 68020 timing.
+- Not yet: the new instructions and addressing modes, the long-word instruction prefetch (instructions are still fetched
+  a word at a time), the 68020's bus cycles for MOVES (it still makes the 68010's word cycles, with an address error at
+  an odd address), BKPT as on the 68020 (the breakpoint cycle that can return an instruction; it acts as on the 68010),
+  the 68020 exception frames (an interrupt with M = 1 does not yet clear M and stack a throwaway frame on the ISP) and
+  trace modes (T0 is kept but does not trace), the instruction cache, and the 68020 timing.
 
 ### Running: reset(), step() and run()
 
@@ -507,9 +527,12 @@ Mc68881();                          // an MC68881
 explicit Mc68881(m68k::FpuModel model); // or FpuModel::MC68882
 uint16_t read16(uint32_t address);  // address bits 4-1 select the register
 void write16(uint32_t address, uint16_t value);
+// The same registers in the CPU space of a 68020; false if the address is not that of coprocessor `id`
+bool cpuSpaceRead(uint32_t address, int size, uint32_t& value, int id = 1);
+bool cpuSpaceWrite(uint32_t address, int size, uint32_t value, int id = 1);
 void reset();
 void saveState(m68k::Mc68881State& s) const;
-bool loadState(const m68k::Mc68881State& s);
+bool loadState(const m68k::Mc68881State& s); // false: nothing changed
 void setTiming(bool on);            // execution times, off by default
 void addCycles(uint32_t clocks);    // time that has passed, in clocks of the FPU
 ```
@@ -521,11 +544,20 @@ transcendental functions are more accurate than the chip, so they are not equal 
 `setTiming(true)`. Then arithmetic and FMOVE take the clocks of the manual, and you have to call `addCycles()` with
 the time that passes ([details](docs/fpu.md#timing)).
 
+`cpuSpaceRead()` and `cpuSpaceWrite()` are for the functions of the same name in `Bus`
+([details](docs/fpu.md#on-the-bus-of-a-68020)). They are preparation for the 68020, whose coprocessor instructions are
+not in the library yet.
+
+The rules for saved states are those of `CpuState`: write the fields one by one, with `version`, and check
+`Mc68881State::VERSION` with a `static_assert` ([docs/compatibility.md](docs/compatibility.md#saved-states)).
+`loadState()` returns false and changes nothing if the state is not valid or from the other model.
+
 ### Threads
 
 Separate `Cpu` objects can run on separate threads. The opcode table (static) is built once, by the first `Cpu`
 constructor; threads that construct a `Cpu` at the same time wait for it (on bare metal, see
-[Platforms](docs/platforms.md)). One `Cpu`, and its `Bus`, must not be used by two threads at once.
+[Platforms](docs/platforms.md)). One `Cpu`, and its `Bus`, must not be used by two threads at once. The same holds for
+`Mc68881` objects, which share nothing.
 
 ## Accuracy
 
