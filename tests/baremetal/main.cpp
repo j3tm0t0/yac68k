@@ -5,7 +5,9 @@
 // semihosting.
 #include <stdint.h>
 
+#ifndef WITHOUT_FPU
 #include "../fpu_arith_cases.h"
+#endif
 #include "semihost.h"
 #include "yac68k/m68k.h"
 
@@ -167,6 +169,8 @@ bool runProgram(bool useRun) {
     return check(cpu, "step", kStepCycles);
 }
 
+#ifndef WITHOUT_FPU
+
 // Stack use of the FPU arithmetic: the stack below this function is filled with a pattern, and after each operation the
 // words that changed are counted.
 const uint32_t kStackLimit = 2048; // bytes, as in docs/fpu.md
@@ -198,15 +202,9 @@ __attribute__((noinline)) uint32_t stackUse(fpu_cases::Op first, fpu_cases::Op l
     return most;
 }
 
-} // namespace
-
-// Called from Reset_Handler (startup.cpp). Not named main: in a freestanding build main is an ordinary function.
-int testMain() {
-    bool ok = runProgram(false);
-    ok = runProgram(true) && ok;
-    const bool fpuOk = fpu_cases::checksum(fpu_cases::kChecksumCases) == fpu_cases::kChecksum;
-    semihostPuts(fpuOk ? "fpu ok\n" : "fpu FAILED\n");
-    ok = fpuOk && ok;
+bool checkFpu() {
+    const bool ok = fpu_cases::checksum(fpu_cases::kChecksumCases) == fpu_cases::kChecksum;
+    semihostPuts(ok ? "fpu ok\n" : "fpu FAILED\n");
     const uint32_t arithmetic = stackUse(fpu_cases::kMove, fpu_cases::kToPacked);
     const uint32_t functions = stackUse(fpu_cases::kEtox, fpu_cases::kTan);
     semihostPuts("fpu stack: arithmetic ");
@@ -214,7 +212,22 @@ int testMain() {
     semihostPuts(", functions ");
     putDec(functions);
     semihostPuts(" bytes\n");
-    ok = arithmetic <= kStackLimit && functions <= kStackLimit && ok;
+    return ok && arithmetic <= kStackLimit && functions <= kStackLimit;
+}
+
+#else
+
+bool checkFpu() { return true; }
+
+#endif
+
+} // namespace
+
+// Called from Reset_Handler (startup.cpp). Not named main: in a freestanding build main is an ordinary function.
+int testMain() {
+    bool ok = runProgram(false);
+    ok = runProgram(true) && ok;
+    ok = checkFpu() && ok;
     semihostPuts(ok ? "PASS\n" : "FAIL\n");
     return ok ? 0 : 1;
 }
