@@ -1,11 +1,10 @@
 # Compatibility
 
-What may change between versions from 1.0 on. Before 1.0 (0.x), any minor version may change the API.
+What may change between versions. These rules hold from 1.0 on; before 1.0 (0.x), any minor version could change
+the API.
 
 yac68k keeps source compatibility, not binary compatibility: within a major version your code keeps compiling and
 working, but you build it with the library again.
-
-> These rules take effect with 1.0.
 
 ## Two kinds of behaviour
 
@@ -103,7 +102,7 @@ field then stops the build, so it is not left out of your files.
 
 ### Loading older states
 
-From 1.0 on, `loadState()` accepts a state saved by any earlier version with the same major version. To load one, fill
+`loadState()` accepts a state saved by any earlier version with the same major version. To load one, fill
 the fields that its `VERSION` had, leave the others value-initialized (`m68k::CpuState s{};`), and set `version` to
 the value it was saved with.
 
@@ -117,8 +116,8 @@ the value it was saved with.
 - A state saved by one version and loaded into a later one continues with the later version's emulated behaviour. It
   is the same CPU state, not a promise of the same results afterwards.
 
-Today (0.x) `loadState()` accepts only the current `VERSION`. The code that accepts older ones comes with the first
-change of `VERSION` after 1.0.
+1.0.0 ships `VERSION` 4, so today `loadState()` accepts only 4. The code that accepts older ones comes with the
+first change of `VERSION` after 1.0.
 
 ### CPU models
 

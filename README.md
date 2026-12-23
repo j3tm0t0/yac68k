@@ -2,8 +2,8 @@
 
 A cycle-counting MC68000 CPU core in C++11, for use in emulators. MIT license.
 
-Status: 0.x. The API may still change between 0.x versions. From 1.0 on, the rules in
-[docs/compatibility.md](docs/compatibility.md) apply. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+Status: 1.0, the MC68000 only. The 68010 and the FPU come in later versions. The API follows the rules in
+[docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 - The 68000 instruction set, with the cycles of each instruction and the prefetch (IRD / IRC). Every bus access is
   a call to your code, unless you map the memory as a [fast page](#fast-pages).
@@ -102,12 +102,12 @@ cmake --install build-yac68k --prefix /path/to/prefix
 ```
 
 ```cmake
-find_package(yac68k 0.1 REQUIRED)     # with -DCMAKE_PREFIX_PATH=/path/to/prefix if it is not a default location
+find_package(yac68k 1.0 REQUIRED)     # with -DCMAKE_PREFIX_PATH=/path/to/prefix if it is not a default location
 target_link_libraries(your_emulator PRIVATE yac68k::yac68k)
 ```
 
-While the version is 0.x, `find_package` accepts only the same minor version (0.1.x for 0.1), because a new minor
-version may change the API. The install rules are added by default only in a top-level build (`YAC68K_INSTALL` defaults
+`find_package` accepts the same major version (1.x for 1.0), which keeps source compatibility
+([docs/compatibility.md](docs/compatibility.md)). The install rules are added by default only in a top-level build (`YAC68K_INSTALL` defaults
 to `ON` only there). A `YAC68K_SETJMP_HEADER` given at build time is part of the installed target, so that header must
 also be on the include path of the projects that use it.
 

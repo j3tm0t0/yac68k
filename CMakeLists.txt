@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14...3.31)
-project(yac68k VERSION 0.1.0 LANGUAGES CXX)
+project(yac68k VERSION 1.0.0 LANGUAGES CXX)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(YAC68K_TOP_LEVEL ON)
@@ -47,7 +47,7 @@ endif()
 
 if(YAC68K_INSTALL)
   # cmake --install (CMake 3.15 or later) installs the library, the headers and a package config:
-  #   find_package(yac68k 0.1 REQUIRED)
+  #   find_package(yac68k 1.0 REQUIRED)
   #   target_link_libraries(your_target PRIVATE yac68k::yac68k)
   include(GNUInstallDirs)
   include(CMakePackageConfigHelpers)
@@ -60,8 +60,8 @@ if(YAC68K_INSTALL)
   install(EXPORT yac68kTargets NAMESPACE yac68k:: DESTINATION "${YAC68K_CMAKE_DIR}")
   configure_package_config_file(cmake/yac68kConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/yac68kConfig.cmake"
                                 INSTALL_DESTINATION "${YAC68K_CMAKE_DIR}")
-  # While the version is 0.x, a new minor version may break the API (README), so only the same minor version is
-  # compatible; from 1.0 on, the same major version.
+  # While the version is 0.x, a new minor version may break the API (docs/compatibility.md), so only the same minor
+  # version is compatible; from 1.0 on, the same major version.
   if(yac68k_VERSION_MAJOR EQUAL 0)
     set(YAC68K_COMPATIBILITY SameMinorVersion)
   else()

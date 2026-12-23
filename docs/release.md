@@ -35,29 +35,16 @@ tests that must agree with it.
 | Place | What to change |
 |---|---|
 | `CMakeLists.txt`, `project(yac68k VERSION ...)` | The version. `yac68kConfigVersion.cmake` is made from it. |
-| `CMakeLists.txt`, the comment `find_package(yac68k 0.1 REQUIRED)` | The new `MAJOR.MINOR`. |
-| `README.md`, the example `find_package(yac68k 0.1 REQUIRED)` | The new `MAJOR.MINOR`. |
-| `README.md`, "(0.1.x for 0.1)" under `find_package` | The new version. |
-| `tests/consumer/find_package/CMakeLists.txt`, `YAC68K_REQUIRED_VERSION`: the default and the "0.2" in its help text | The new `MAJOR.MINOR`, and the version that `run.sh` rejects. |
-| `tests/consumer/run.sh`, the check that an incompatible version is rejected: `-DYAC68K_REQUIRED_VERSION=0.2`, the directory and log names, the message | A version that the new one must reject: the next minor while 0.x, the next major from 1.0 on (2.0 for 1.x). |
+| `CMakeLists.txt`, the comment `find_package(yac68k 1.0 REQUIRED)` | The new `MAJOR.MINOR`. |
+| `README.md`, the example `find_package(yac68k 1.0 REQUIRED)` | The new `MAJOR.MINOR`. |
+| `README.md`, "(1.x for 1.0)" under `find_package` | For a new major version. |
+| `tests/consumer/find_package/CMakeLists.txt`, `YAC68K_REQUIRED_VERSION`: the default and the versions in its help text | The new `MAJOR.MINOR`, and the versions that `run.sh` rejects. |
+| `tests/consumer/run.sh`, the loop over versions that must be rejected (`for other in 2.0 0.1`) | For a new major version: the next major and an older one. |
 | `CHANGELOG.md` | The heading of the new version. |
 
-Once, for 1.0:
-
-| Place | What to change |
-|---|---|
-| `README.md`, the status line and the paragraph about 0.x under `find_package` | Say that the API follows [compatibility.md](compatibility.md), and that `find_package` accepts the same major version. |
-| `CMakeLists.txt`, the comment above `YAC68K_COMPATIBILITY` | Nothing in the code: it already uses `SameMajorVersion` from 1.0. Check that the comment is still true. |
-| `tests/consumer/run.sh`, the comment above the incompatible-version check | From 1.0, another major version is not compatible. |
-| `docs/compatibility.md` | Remove the note that the rules take effect with 1.0. |
-
-Then search for the old version and for "0.x": `git grep -nE '0\.x|0\.[0-9]+'` for 0.x versions (`\b` does not
-work in `git grep -E` on every system). What is left should be only the older changelog entries, the examples in this
-file, the sentences about 0.x in `docs/compatibility.md` and in the comment above `YAC68K_COMPATIBILITY` in
-`CMakeLists.txt`, and numbers that are not versions (`0.0` in `1.0.0`, and in `tests/sst/sst_runner.cpp`).
-
-Checked once by hand: with only `project(yac68k VERSION 1.0.0)` changed, `tests/consumer/run.sh` fails, because the
-consumer still asks for 0.1. With the consumer at 1.0 and 2.0 as the rejected version, it passes.
+Then search for the old `MAJOR.MINOR` with `git grep -nF` (for example `git grep -nF '1.0'`). What is left should be
+only the older changelog entries, the examples in this file, and the sentences that name 1.0 as the version from
+which the rules hold.
 
 Not the library version, and not changed by a release: `CpuState::VERSION` (it changes only with `CpuState`, see
 [compatibility.md](compatibility.md#saved-states)), `cmake_minimum_required`, the LLVM version of the coverage job,
