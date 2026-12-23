@@ -1,4 +1,5 @@
-// Measures the run speed of the core and the cost of a bus error, and reports whether the destructor of a local
+// Measures the run speed of the core (run() through the Bus, run() with fast pages, and step() per instruction) and
+// the cost of a bus error, and reports whether the destructor of a local
 // object in a Bus callback runs when the callback calls busError() (it leaves the callback with longjmp).
 // Not a pass/fail test: CI runs it on each compiler and prints the numbers (README, Compilers).
 //
@@ -123,6 +124,18 @@ Rate measure(m68k::Cpu& cpu, double seconds, uint64_t cyclesPerLoop) {
     return r;
 }
 
+// The same with one step() call per instruction, as embedders that interleave other work per instruction do
+double measureStep(m68k::Cpu& cpu, double seconds) {
+    cpu.reset();
+    double start = now(), end = start + seconds, t = start;
+    uint64_t c0 = cpu.cycles();
+    while (t < end) {
+        for (int i = 0; i < 100000; i++) cpu.step();
+        t = now();
+    }
+    return (double)(cpu.cycles() - c0) / (t - start);
+}
+
 // Cycles of one iteration of the loop, measured with step()
 uint64_t loopCycles(m68k::Cpu& cpu, uint32_t loopPc) {
     cpu.reset();
@@ -153,6 +166,15 @@ int main(int argc, char** argv) {
     Rate work = measure(cpu, seconds, 1);
     printf("mixed loop:              %8.1f M emulated cycles/s (%.0fx an 8 MHz 68000)\n", work.cyclesPerSec / 1e6,
            work.cyclesPerSec / 8e6);
+    double stepped = measureStep(cpu, seconds);
+    printf("mixed loop, step():      %8.1f M emulated cycles/s\n", stepped / 1e6);
+    cpu.setFastPage(false, 0, board.ram, board.ram);
+    cpu.setFastPage(true, 0, board.ram, board.ram);
+    Rate fast = measure(cpu, seconds, 1);
+    double fastStepped = measureStep(cpu, seconds);
+    cpu.clearFastPages();
+    printf("mixed loop, fast pages:  %8.1f M emulated cycles/s, %.1f M with step()\n", fast.cyclesPerSec / 1e6,
+           fastStepped / 1e6);
 
     load(kFault, sizeof kFault / sizeof kFault[0]);
     board.faults = false;
