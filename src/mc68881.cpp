@@ -44,6 +44,7 @@ const uint32_t kNoOperandPending = 0x04000000;
 const uint32_t kUndefinedFlags = 0x0000ffff; // written as ones
 
 const int kFrameData = 10; // long words of a frame that have a meaning
+const int kUnitData = kFrameData; // index in frame_ of the first long word of the conversion unit
 
 int longsOf(int bytes) { return (bytes + 3) / 4; }
 
@@ -65,7 +66,7 @@ bool isException(uint16_t primitive) {
 void Mc68881::reset() {
     fpu_.reset();
     phase_ = kIdle;
-    longs_ = registers_ = vector_ = 0;
+    longs_ = registers_ = vector_ = address_ = 0;
     word_ = primitive_ = 0;
     restore_ = kInvalidFormat;
     dn_ = data_[0] = data_[1] = data_[2] = fpsr_ = 0;
@@ -88,6 +89,7 @@ uint16_t Mc68881::read16(uint32_t address) {
 void Mc68881::write16(uint32_t address, uint16_t value) {
     switch (address & 0x1e) {
     case 0x02: // control: any value aborts and acknowledges (UM 7-4)
+        address_ = 0;
         if (keepsException()) break;
         // The MC68882 clears a pending exception only with that of a protocol violation (UM 6-20, 7-4)
         if (model_ == FpuModel::MC68881 || (phase_ == kException && primitive_ == kProtocolViolation)) {
@@ -101,8 +103,14 @@ void Mc68881::write16(uint32_t address, uint16_t value) {
     case 0x10: writeOperand(false, value); break;
     case 0x12: writeOperand(true, value); break;
     case 0x14: violation(); break; // the only read-only register where a write matters (UM 6-20)
-    case 0x18: fpu_.setInstructionAddress((fpu_.instructionAddress() & 0xffff) | (uint32_t)value << 16); break;
-    case 0x1a: fpu_.setInstructionAddress((fpu_.instructionAddress() & 0xffff0000) | value); break;
+    case 0x18:
+        if (writeAddress(false)) {
+            fpu_.setInstructionAddress((fpu_.instructionAddress() & 0xffff) | (uint32_t)value << 16);
+        }
+        break;
+    case 0x1a:
+        if (writeAddress(true)) fpu_.setInstructionAddress((fpu_.instructionAddress() & 0xffff0000) | value);
+        break;
     default: break; // read-only or not implemented
     }
 }
@@ -116,7 +124,7 @@ Command Mc68881::command() const {
 }
 
 void Mc68881::start(Phase phase, uint16_t word) {
-    if (phase_ > kException) {
+    if (phase_ > kException || address_) {
         violation(); // UM 7-5
     } else if (!keepsException() && (phase_ != kException || primitive_ != kProtocolViolation)) {
         phase_ = phase;
@@ -125,6 +133,42 @@ void Mc68881::start(Phase phase, uint16_t word) {
 }
 
 uint16_t Mc68881::response() {
+    const uint16_t r = nextResponse();
+    if (model_ == FpuModel::MC68882 && (r & kPassAddress)) address_ = 1;
+    return r;
+}
+
+// An access to the instruction address register. The one to the lower half completes it. The MC68881 accepts it at any
+// time, the MC68882 only when it has asked for it (UM 6-20, 7-7).
+bool Mc68881::writeAddress(bool lower) {
+    if (model_ == FpuModel::MC68882) {
+        if (!address_) {
+            violation();
+            return false;
+        }
+        if (lower) address_ = 0;
+    }
+    return true;
+}
+
+// Whether the request for the operand has the CA bit: the driver reads the response again after the transfer. The
+// MC68882 leaves that out for S, X and D, unless FMOVE to memory may still have an exception to report (UM 7-24).
+bool Mc68881::readsAgain(const Command& c) const {
+    const int format = c.word >> 10 & 7;
+    if (model_ == FpuModel::MC68881 || (format != 1 && format != 2 && format != 5)) return true;
+    if (c.transfer == kOperandIn) return false;
+    uint32_t x[3];
+    fpu_.readRegister(c.word >> 7 & 7, x);
+    const uint32_t exponent = x[0] >> 16 & 0x7fff;
+    if (exponent == 0x7fff) {
+        if ((x[1] << 1) | x[2]) return true; // a NAN
+    } else if (!(x[1] >> 31) && (exponent | x[1] | x[2])) {
+        return true; // denormalized or unnormalized
+    }
+    return format != 2 && ((fpu_.status() & (kOvfl | kUnfl) << 8) || (fpu_.control() & kInex2 << 8));
+}
+
+uint16_t Mc68881::nextResponse() {
     switch (phase_) {
     case kIdle: return kNullIdle;
     case kRelease: phase_ = kIdle; return kNullExecuting;
@@ -177,6 +221,7 @@ uint16_t Mc68881::evaluate() {
 // The primitive that asks for the transfer
 uint16_t Mc68881::request() {
     const Command c = command();
+    const bool again = c.transfer == kControlIn || c.transfer == kControlOut || readsAgain(c);
     switch (c.transfer) {
     case kRegistersIn: phase_ = kSelect; return kMultipleIn;
     case kRegistersOut: phase_ = kSelect; return kMultipleOut;
@@ -184,14 +229,14 @@ uint16_t Mc68881::request() {
     case kControlIn:
         registers_ = 0;
         beginTransfer(kTransferIn);
-        return (uint16_t)(kEvaluateIn | c.ea << 8 | c.length);
+        return (uint16_t)((kEvaluateIn | c.ea << 8 | c.length) & (again ? 0xffff : 0x7fff));
     case kControlOut: fpu_.execute(c, 0, 0, data_); break;
     default: break; // kOperandOut: converted already
     }
     longs_ = 0;
     registers_ = 0;
     phase_ = kTransferOut;
-    return (uint16_t)(kEvaluateOut | c.ea << 8 | c.length);
+    return (uint16_t)((kEvaluateOut | c.ea << 8 | c.length) & (again ? 0xffff : 0x7fff));
 }
 
 // FMOVE to memory: the whole instruction, before the operand is requested
@@ -201,7 +246,7 @@ void Mc68881::convert() {
 }
 
 uint16_t Mc68881::readSelect() {
-    if (phase_ != kSelect) {
+    if (phase_ != kSelect || address_) {
         violation();
         return 0xffff;
     }
@@ -245,10 +290,13 @@ void Mc68881::writeOperand(bool lower, uint16_t value) {
             } else {
                 restoreBusy();
             }
+            // A busy frame that was rejected leaves nothing
+            const bool valid = frameLongs_ != kBusyLongs + unitLongs() || phase_ != kIdle;
+            if (model_ == FpuModel::MC68882 && valid) address_ = frame_[kUnitData] & 1;
         }
         return;
     }
-    if (phase_ != kRegister && phase_ != kTransferIn) {
+    if ((phase_ != kRegister && phase_ != kTransferIn) || address_) {
         violation();
         return;
     }
@@ -288,7 +336,7 @@ uint16_t Mc68881::readOperand(bool lower) {
         if (nextLong(lower, 4 * frameLongs_)) phase_ = kIdle;
         return (uint16_t)(lower ? data : data >> 16);
     }
-    if (phase_ != kTransferOut) {
+    if (phase_ != kTransferOut || address_) {
         violation();
         return 0xffff;
     }
@@ -334,6 +382,7 @@ void Mc68881::stop() {
     const bool converted = phase_ == kConverting || phase_ == kRequest || phase_ == kTransferOut;
     if (converted && command().transfer == kOperandOut) fpu_.setStatus(fpsr_);
     phase_ = kIdle;
+    address_ = 0;
 }
 
 int Mc68881::unitLongs() const { return model_ == FpuModel::MC68882 ? kUnitLongs : 0; }
@@ -344,7 +393,7 @@ int Mc68881::framePosition() const {
     int position = phase_ == kSaveFrame ? frameLongs_ - 1 - longs_ : longs_;
     if (position > 0) {
         position -= unitLongs();
-        if (position <= 0) return -1;
+        if (position <= 0) return position == 1 - unitLongs() ? kUnitData : -1;
     }
     return position < kFrameData ? position : -1;
 }
@@ -353,7 +402,10 @@ int Mc68881::framePosition() const {
 // instruction is in progress and no exception is pending.
 uint16_t Mc68881::save() {
     if (phase_ == kSaveFrame || phase_ == kRestoreFrame) return kInvalidFormat;
-    if (phase_ == kIdle && !fpu_.used()) return 0;
+    if (phase_ == kIdle && !fpu_.used()) {
+        address_ = 0;
+        return 0;
+    }
     FpuState s;
     fpu_.saveState(s);
     const uint32_t exceptional[3] = {(uint32_t)s.exceptional.signExp << 16, (uint32_t)(s.exceptional.mant >> 32),
@@ -379,6 +431,8 @@ uint16_t Mc68881::save() {
                     (pending ? 0 : kNoExceptionPending) |
                     (phase_ == kCommand ? kCommandPending : phase_ == kCondition ? kConditionPending : kNoInstruction);
     }
+    frame_[kUnitData] = address_;
+    address_ = 0;
     fpu_.acknowledgeException();
     phase_ = kSaveFrame;
     longs_ = 0;
@@ -446,6 +500,7 @@ void Mc68881::saveState(Mc68881State& s) const {
     s.longs = longs_;
     s.registers = registers_;
     s.vector = vector_;
+    s.address = address_;
     s.word = word_;
     s.primitive = primitive_;
     s.restore = restore_;
@@ -453,7 +508,7 @@ void Mc68881::saveState(Mc68881State& s) const {
     for (int i = 0; i < 3; i++) s.data[i] = data_[i];
     s.fpsr = fpsr_;
     s.frameLongs = frameLongs_;
-    for (int i = 0; i < kFrameData; i++) s.frame[i] = frame_[i];
+    for (int i = 0; i <= kUnitData; i++) s.frame[i] = frame_[i];
 }
 
 bool Mc68881::loadState(const Mc68881State& s) {
@@ -469,6 +524,7 @@ bool Mc68881::loadState(const Mc68881State& s) {
     // The dialog of a command starts only after the report of a pending exception
     const bool dialog = s.phase >= kConverting && s.phase <= kTransferOut;
     if (dialog && reportsExceptions(c.transfer) && fpu.pendingException()) valid = false;
+    if (s.address > (model_ == FpuModel::MC68882)) valid = false;
     if (!valid) return false;
     switch (s.phase) {
     case kException: valid = isException(s.primitive); break;
@@ -487,7 +543,7 @@ bool Mc68881::loadState(const Mc68881State& s) {
     case kSaveFrame:
     case kRestoreFrame:
         valid = (s.frameLongs == kIdleLongs + unitLongs() || s.frameLongs == kBusyLongs + unitLongs()) &&
-                s.longs < s.frameLongs;
+                s.longs < s.frameLongs && !s.address;
         break;
     default: break;
     }
@@ -497,6 +553,7 @@ bool Mc68881::loadState(const Mc68881State& s) {
     longs_ = s.longs;
     registers_ = s.registers;
     vector_ = s.vector;
+    address_ = s.address;
     word_ = s.word;
     primitive_ = s.primitive;
     restore_ = s.restore;
@@ -504,7 +561,7 @@ bool Mc68881::loadState(const Mc68881State& s) {
     for (int i = 0; i < 3; i++) data_[i] = s.data[i];
     fpsr_ = s.fpsr;
     frameLongs_ = s.frameLongs;
-    for (int i = 0; i < kFrameData; i++) frame_[i] = s.frame[i];
+    for (int i = 0; i <= kUnitData; i++) frame_[i] = s.frame[i];
     return true;
 }
 

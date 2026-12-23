@@ -118,6 +118,7 @@ public:
     void writeRegister(int n, const uint32_t data[3]);
 
     // For a CPU or a device that has its own way to FPSR and FPIAR, outside of any command
+    uint32_t control() const { return fpcr_; }
     uint32_t status() const { return fpsr_; }
     static bool isStatus(uint32_t value); // only bits that FPSR has
     void setStatus(uint32_t fpsr) { fpsr_ = fpsr; } // a value for which isStatus() is true

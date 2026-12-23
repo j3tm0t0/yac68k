@@ -104,19 +104,25 @@ not in the frames, so a context switch also needs FMOVEM (UM Figure 6-7). A fram
 change, so a busy frame is checked like the state for `loadState()`. A frame that is rejected leaves no instruction in
 progress; one that is damaged but valid continues with another instruction or operand.
 
-`Mc68881(FpuModel::MC68882)` is the MC68882. Two things differ:
+`Mc68881(FpuModel::MC68882)` is the MC68882. These things differ:
 
 - The idle and busy frames ($1F38 and $1FD4) are 32 bytes longer. These bytes follow the first long word after the
-  format word. They belong to a unit that is not modelled, so they are written as zero and ignored.
+  format word. They belong to a unit that is not modelled. The first long word tells whether the
+  address of the instruction is still missing (see below), the others are written as zero and ignored.
 - A write to the control register does not clear a floating-point exception (vectors 48 to 54). The response register
   keeps it, and every instruction except FSAVE and FRESTORE gets the same response again, also FMOVEM (UM 7-30). The
   handler has to clear it: FSAVE, set bit 27 of the BIU flags, FRESTORE (UM 5.2.2). A driver for the MC68881 that waits
   for the null response after the write would wait forever. An illegal command and a protocol violation end with the
   write.
+- If a response asks for the address of the instruction (the PC bit), the driver has to write it before it accesses
+  the command, condition, operand or register select register, and must not write it otherwise. Both are protocol
+  violations (UM 6-20, 7-7). The MC68881 does not mind.
+- The requests for S, D and X operands have no CA bit ($1504 instead of $9504): the driver does not read the response
+  register again after the transfer. FMOVE to memory still has the bit if the number is a
+  NAN, denormalized or unnormalized, and for S and D also after an overflow or underflow or with INEX2 enabled
+  (UM 7-24).
 
-The MC68882 is not faster here and does not work on two instructions at once. Its dialogs are those of the MC68881, so
-it asks for S, D and X operands with the CA bit set ($9504 instead of $1504, UM 7-21 and 7-23), and it reports no
-protocol violation if the driver does not write the instruction address (UM 7-7).
+The MC68882 is not faster here and does not work on two instructions at once.
 
 ## Transcendental functions
 
@@ -205,6 +211,13 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Peripheral: exception of an illegal command in an idle frame | not stated | not in the frame: it belongs to the instruction, not to the FPU |
 | Peripheral: contents of a busy frame | internal registers (UM 6-28) | an own layout. After FRESTORE of a rejected one no instruction is in progress and no exception is pending |
 | Peripheral: FSAVE when the response with an exception after FMOVE to memory, or the last response of an instruction ($0900), was not read yet | an idle frame (UM 6-31), which has no bit for it | after FRESTORE the next instruction reports the exception ($1Cxx instead of $1Dxx), and the response is $0802 |
+| Peripheral, MC68882: a response with the PC bit that is read again | the bit is in "only one" response of a dialog (UM 7-7) | it can only be the response with an exception. It asks for the address again |
+| Peripheral, MC68882: the response register read while the address is missing | always valid (UM 6-20), without a value | the next response of the dialog; the address is still required, and accepted, before the operand |
+| Peripheral, MC68882: the instruction address written without a request while an operand to the FPU is expected | the list of UM 6-20 names the write for the other phases, and here a read, which "always" returns ones | a write is a protocol violation in every phase, a read is not |
+| Peripheral, MC68882: the operand register read before FMOVE or FMOVEM to memory asks for the transfer | ignored, until the bus error of a watchdog timer (UM 6-20) | a protocol violation, as in the other cases |
+| Peripheral, MC68882: which half of the instruction address completes it | not stated | the lower one |
+| Peripheral, MC68882: $3104, $3208 and $320C | "PC=1" in UM Table 7-7, but the bit is zero, and Figure 7-21 has PC=0 | without the PC bit |
+| Peripheral, MC68882: FRESTORE while the response with an exception stays | the null frame ends it (UM 7-30); others are not mentioned, but FRESTORE aborts any operation (UM 6-37) | every FRESTORE ends it, also one with an invalid format word |
 | Peripheral, MC68882: acknowledge of an illegal command | the response stays until FSAVE (UM 7-15), but handlers for line F need no FSAVE (UM 5-10) | it ends the exception |
 | Peripheral: response register during the transfer of a frame | not stated | $8900, come again |
 | Peripheral: FSAVE if only the instruction address was written since the reset | null if no instruction was executed (UM 6-31) | null, so FPIAR is not kept |
