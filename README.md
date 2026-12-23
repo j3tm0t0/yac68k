@@ -209,8 +209,10 @@ RTE with format $0, the format error exception for other formats, MOVEC, RTD, MO
 privileged instruction (MOVE from SR and MOVE from CCR write their operand without reading it first, with the cycles of
 the 68010's tables), MOVES (cycles of UM Table 9-16; it never uses the fast pages), and BKPT (a breakpoint
 acknowledge cycle through `cpuSpaceRead()`, then the illegal instruction exception; 46 cycles, where UM Table 9-19
-prints an impossible 45). Not yet: the 68010 timing of the other instructions, the format $8 frame of bus and address
-errors (they still push the 68000's frame), and loop mode.
+prints an impossible 45). The cycles of the 68010 follow UM Tables 9-1 to 9-19 outside loop mode, as corrected
+in `tests/m68010/timing_tables.h`. Where the tables give only a maximum or a single value, it is the time for any
+operand here: MULS 42, MULU 40, DIVU 108, DIVS 122 (also on overflow). Not yet: the format $8 frame of bus and
+address errors (they still push the 68000's frame, with its timing), and loop mode.
 
 ### Running: reset(), step() and run()
 

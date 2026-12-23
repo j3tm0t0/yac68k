@@ -10,7 +10,7 @@
 # and comments do not matter: the C++ tokens are compared.
 
 [ADD/SUB.L: idle cycles do not depend on the source]
-- idle(OP == OP_CMP ? 2 : (isRegOrImm(mode, reg) ? 4 : 2))
+- idle(OP == OP_CMP || MODEL >= 1 ? 2 : (isRegOrImm(mode, reg) ? 4 : 2))
 + idle(2)
 
 [UNLK: wrong An]

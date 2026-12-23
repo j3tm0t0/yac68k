@@ -218,7 +218,7 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
     tflag_ = false;
     imask_ = level;
     updateAttention();
-    idle(6);
+    idle(MODEL >= 1 ? 4 : 6); // 68010: 46 with the extra write of the format word (UM Table 9-19)
     a_[7] -= MODEL >= 1 ? 8 : 6; // 68010: format $0 frame, its format word written once the vector is known
     write<2>(a_[7] + 4, pc_ & 0xffff);
     cycles_ += 4; // IACK cycle
