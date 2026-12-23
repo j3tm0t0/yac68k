@@ -413,10 +413,25 @@ The 68030 is at its start (#16); for now it runs as the 68020 above, with these 
 third edition, "UM30"):
 
 - Coprocessor ID 0 is its MMU, not a coprocessor (UM30 1-13, 10-4): no line F word with ID 0 makes a coprocessor
-  access. None of them is a PMMU instruction yet. Each takes the rule for the encodings that the 68030 does not
-  support (UM30 8-10, 9-64, 12-4): a privilege violation in user mode, a line F exception in supervisor mode. A frame
-  $9 or a saved state with a dialog of coprocessor 0 is refused (format error, `loadState()` false). The other IDs
-  reach coprocessors as on the 68020.
+  access. A frame $9 or a saved state with a dialog of coprocessor 0 is refused (format error, `loadState()` false).
+  The other IDs reach coprocessors as on the 68020.
+- The PMMU instructions (UM30 9.8; PRM 6-32 to 6-34, 6-43 to 6-50, 6-63 to 6-67), all privileged: in user mode every
+  word with ID 0 takes the privilege violation. In supervisor mode the words that the 68030 does not support take the
+  line F exception (UM30 9-64, 9-65): the MC68851's instructions and registers, the other instruction types, an
+  effective address that is not control alterable, an FC operand that does not exist, PTEST with level 0 and an
+  address register, and (choices) a form with other bits than the PRM's format shows as 0.
+  - PMOVE to and from TC, TT0, TT1 (long), CRP, SRP (quad) and MMUSR (word). FD = 0 flushes the ATC. A TC with E = 1
+    that fails the consistency check is loaded with E cleared, a CRP or SRP with DT = 0 as it is, and the MMU
+    configuration exception follows (vector 56, frame $2 with the next PC and the PMOVE's address; UM30 8-21, 8-22,
+    9-54, 9-62). Its flush comes before the exception (a choice).
+  - PFLUSHA, PFLUSH FC,#mask and PFLUSH FC,#mask,<ea>; PLOADR and PLOADW, which search the tables as an access would
+    and load the entry whatever TC.E and TTx are (UM30 9-55).
+  - PTEST: level 0 reads the ATC (or reports T for a TTx match) and changes nothing else, not even the history bits
+    (a choice); levels 1 to 7 search the tables without writing U or M or loading the ATC, and stop after that many
+    descriptors. The MMUSR bits that the manual leaves undefined when I is set are 0. With an address register: the
+    last descriptor read completely, 0 for a root pointer with DT = 1 (PRM 6-64) and 0 if none was read (a choice).
+  - The search with a TC that PMOVE cannot enable (PLOAD and PTEST also run with E = 0) is defined but not from the
+    manual: see `src/m68030_mmu.inc`.
 - CACR keeps EI (bit 0), FI (1), IBE (4), ED (8), FD (9), DBE (12) and WA (13); the other bits read 0 (UM30 6-20).
   The caches themselves are not there yet: the bits have no effect, and `setCacheDisabled()`, `saveCacheState()` and
   `loadCacheState()` return false. Instructions are fetched as long words through the holding register, as on the
@@ -446,20 +461,20 @@ third edition, "UM30"):
     one, and to an entry with M = 0 searches the tables again to set M (UM30 9-15, 9-19). The bus error frame holds the
     logical address. TAS, CAS and CAS2 search the tables like any access, also when their page is not in the ATC
     (UM30 8-7, 9-4; the example handler of UM30 9-85 is not needed).
-  - The table search: FC 5, physical addresses, `Bus::busLock(true)` before its first access and `busLock(false)`
-    after its last (none for a search that reads nothing; inside TAS, CAS and CAS2, whose lock is held, it makes no
-    calls of its own). SRP for supervisor
-    accesses with SRE, function code lookup with FCL, short and long descriptors, limits, early termination at any
-    level, indirect descriptors. U is written back in every descriptor met and M in the page descriptor for a write,
-    one long write of the long word that holds them, only when they change. An invalid descriptor, a limit or
-    supervisor violation, or `Cpu::busError()` during the search loads the entry with B (UM30 9-19, 9-32).
+  - The table search: FC 5, physical addresses, `Bus::busLock(true)` before its first access and `busLock(false)` after
+    its last (none for a search that reads nothing; inside TAS, CAS and CAS2, whose lock is held, it makes no calls of
+    its own). SRP for supervisor accesses with SRE, function code lookup with FCL, short and long descriptors, limits,
+    early termination at any level, indirect descriptors. U is written back in every descriptor met and M in the page
+    descriptor for a write, one long write of the long word that holds them, only when they change. An invalid
+    descriptor, a limit or supervisor violation, or `Cpu::busError()` during the search loads the entry with B (UM30
+    9-19, 9-32).
   - Where the manual is unclear (the limit of an early termination, the address of an early termination with an
     initial shift, U and M after S or WP, indirect descriptors), the choices are listed in `src/m68030_mmu.inc`.
   - A root pointer with DT = 1 maps the logical address to its table address plus the page address bits of the logical
     address; the bits of the table address below the page size have no effect, as the processor "internally calculates
     an ATC entry (page descriptor) ... within the current page" (UM30 9-53) and an ATC entry holds a page frame only.
 - 32 address bits on the bus, as the 68020.
-- Not yet: the PMMU instructions and the MMU configuration exception (vector 56), the bus error frames of the 68030
+- Not yet: the bus error frames of the 68030
   (a fault stacks the 68000's frame for now, as the 68020 does), the instruction and data caches and burst fills,
   and the 68030 timing (a table search takes its bus cycles only). The design is in #16.
 

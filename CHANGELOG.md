@@ -55,6 +55,10 @@ the changes listed under "Unreleased".
   `sizeof(Cpu)` grows by 8 bytes (#39).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
+- The 68030's PMMU instructions: PMOVE (and PMOVEFD) to and from TC, CRP, SRP, TT0, TT1 and MMUSR, PFLUSHA and
+  PFLUSH, PLOADR and PLOADW, PTESTR and PTESTW with levels 0 to 7 and an address register, and the MMU configuration
+  exception (vector 56, frame $2). The other line F words with coprocessor ID 0 take the line F exception in
+  supervisor mode. `sizeof(Cpu)` does not change ([README](README.md#cpu-model), #139).
 - 68030 address translation: TT0 and TT1, the table search on the bus (FC 5, `busLock`, U and M written back,
   function code lookup, limits, early termination, indirect descriptors) and the 22-entry address translation cache,
   for every bus cycle except CPU space. A fault is a bus error at the logical address. `setMmuRegisters()` flushes the

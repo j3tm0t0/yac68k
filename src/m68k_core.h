@@ -265,14 +265,29 @@ public:
     void opCpSave(uint16_t op);
     void opCpRestore(uint16_t op);
     // 68030 MMU (src/m68030_mmu.inc)
+    // What PTEST with a level of 1 to 7 asks of a table search, and what it gets: the search reads only and stops
+    // after `level` descriptors. Kept by the caller of searchCaught(), outside its setjmp
+    struct MmuProbe {
+        int level;
+        int tables;      // N of the MMUSR: the descriptors read, also one whose read ended with a bus error
+        uint16_t status; // B, L, S, W, I and M of the MMUSR
+        uint32_t last;   // the address of the last descriptor read completely (0: none, or a root pointer with DT 1)
+    };
     void opMmu(uint16_t op);
+    bool mmuSupported(uint16_t op, uint16_t w) const;
+    int mmuFc(uint16_t w) const;
+    void opPmove(uint16_t op, uint16_t w);
+    void opPflush(uint16_t op, uint16_t w);
+    void opPload(uint16_t op, uint16_t w);
+    void opPtest(uint16_t op, uint16_t w);
+    int atcFind(uint32_t la, int fc) const;
     YAC68K_HOT uint32_t translate(uint32_t la, int fc, bool write, bool rmw);
     YAC68K_NOINLINE uint32_t translateSlow(uint32_t la, int fc, bool write, bool rmw);
     static bool ttMatch(uint32_t tt, uint32_t la, int fc, bool write, bool rmw);
     int atcVictim();
     int atcLoad(uint32_t la, int fc, bool wr, int slot);
-    YAC68K_NOINLINE uint32_t searchCaught(uint32_t la, int fc, bool wr);
-    YAC68K_NOINLINE uint32_t searchTables(uint32_t la, int fc, bool wr);
+    YAC68K_NOINLINE uint32_t searchCaught(uint32_t la, int fc, bool wr, MmuProbe* probe = nullptr);
+    YAC68K_NOINLINE uint32_t searchTables(uint32_t la, int fc, bool wr, MmuProbe* probe);
     static uint32_t atcBits(uint32_t pd, bool wp);
     // The accesses of a table search. The first one takes the bus lock unless TAS, CAS or CAS2 holds it
     void walkLock() {

@@ -79,8 +79,14 @@ cd build && ctest
   ATC, TAS / CAS / CAS2), each case against a list of Bus calls computed by hand from the User's Manual
 - `m68030_model_comparison_test` (with `YAC68K_WITH_68030`): the same against the reference model, on 20,000 random
   trees with 12 reads and writes each, some with a bus error in the search: the accesses of the search with their
-  values between the lock calls, the bus error or the physical address. The model's options are set to the core's choices; the
-  runs that its other defaults would change are counted, not checked
+  values between the lock calls, the bus error or the physical address. The model's options are set to the core's
+  choices; the runs that its other defaults would change are counted, not checked
+- `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every
+  command word with a control and a non-control address mode against the PRM's formats (line F or not, the exact number
+  of instructions), privilege violations, PMOVE of each register both ways with its masks and flush, the MMU
+  configuration exception and its frame, PFLUSH by function code, mask and address, PLOAD with and without
+  translation, PTEST at level 0 and down the tables (MMUSR, N, the address register, bus errors, limits, S, WP, M,
+  indirect descriptors, FC lookup), and searches with TC values that PMOVE cannot enable
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7

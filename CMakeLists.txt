@@ -218,6 +218,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68030_model_comparison_test tests/m68030/model_comparison_test.cpp)
     target_link_libraries(yac68k_m68030_model_comparison_test PRIVATE yac68k::yac68k)
     add_test(NAME m68030_model_comparison_test COMMAND yac68k_m68030_model_comparison_test)
+    # The PMMU instructions: PMOVE, PFLUSH, PLOAD, PTEST, the words that are not supported and the configuration exception
+    add_executable(yac68k_m68030_pmmu_test tests/m68030/pmmu_test.cpp)
+    target_link_libraries(yac68k_m68030_pmmu_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_pmmu_test COMMAND yac68k_m68030_pmmu_test)
   endif()
   if(YAC68K_WITH_68020)
     # The coprocessor interface of the MC68020 with a scripted coprocessor (tests/m68020/coprocessor_bus.h): the first
