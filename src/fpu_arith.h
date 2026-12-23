@@ -1,0 +1,55 @@
+// yac68k: extended precision arithmetic of the MC68881/MC68882 (internal, not part of the 68000 build)
+//
+// Integer code only: no host floating point, no heap, no libc. Written from the MC68881/MC68882 User's Manual (UM)
+// and the M68000 Family Programmer's Reference Manual (PRM). The caller owns FPCR, FPSR and the traps: every function
+// returns what the FPU delivers with the trap disabled and adds the exceptions to Context::exc.
+#pragma once
+#include <stdint.h>
+
+namespace m68k {
+namespace fpu {
+
+// A number in extended precision: sign and 15-bit exponent (bias 16383), 64-bit mantissa with an explicit integer bit.
+// Unlike x87, exponent 0 has the same bias, so a normalized number may have exponent 0 (PRM Table 1-6).
+struct Extended {
+    uint16_t signExp;
+    uint64_t mant;
+};
+
+// RND and PREC as encoded in FPCR. Precision 3 is undefined on the chip and rounds as extended here.
+enum Rounding { kToNearest = 0, kToZero = 1, kToMinusInfinity = 2, kToPlusInfinity = 3 };
+enum Precision { kExtended = 0, kSingle = 1, kDouble = 2 };
+
+// The FPSR exception status byte (EXC)
+enum : uint8_t {
+    kSnan = 0x40,
+    kOperr = 0x20,
+    kOvfl = 0x10,
+    kUnfl = 0x08,
+    kDz = 0x04,
+    kInex2 = 0x02
+};
+
+struct Context {
+    Rounding rounding;
+    Precision precision; // of results in FP registers; stores to memory round to the format of the destination
+    uint8_t exc;         // exceptions are ORed into this
+};
+
+// Operands to extended precision. Always exact. A signaling NAN stays one until an operation uses it.
+Extended fromInteger(int32_t v);
+Extended fromSingle(uint32_t v);
+Extended fromDouble(uint64_t v);
+
+// FMOVE to an FP register: normalizes the operand and rounds it to the selected precision
+Extended move(Context& c, Extended src);
+
+// FMOVE from an FP register to memory or a data register. c.precision is ignored.
+// toInteger: bits is 8, 16 or 32; the result is in the low bits.
+uint32_t toInteger(Context& c, Extended src, int bits);
+uint32_t toSingle(Context& c, Extended src);
+uint64_t toDouble(Context& c, Extended src);
+Extended toExtended(Context& c, Extended src);
+
+} // namespace fpu
+} // namespace m68k

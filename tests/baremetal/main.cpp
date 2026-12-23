@@ -1,9 +1,11 @@
 // Bare-metal test: runs a small 68000 program with the core on an ARM Cortex-M3 without a libc and checks the
 // result. The program sums 1..10, divides with DIVS (64-bit division in the core, from libgcc), prints "Hi" through
 // a port, takes a bus error (longjmp out of a Bus callback) and an address error, and stops. It runs once with step()
-// and once with run(), each with a new Cpu. Output goes through semihosting.
+// and once with run(), each with a new Cpu. Then the FPU arithmetic is checked with a checksum. Output goes through
+// semihosting.
 #include <stdint.h>
 
+#include "../fpu_arith_cases.h"
 #include "semihost.h"
 #include "yac68k/m68k.h"
 
@@ -171,6 +173,9 @@ bool runProgram(bool useRun) {
 int testMain() {
     bool ok = runProgram(false);
     ok = runProgram(true) && ok;
+    const bool fpuOk = fpu_cases::checksum(fpu_cases::kChecksumCases) == fpu_cases::kChecksum;
+    semihostPuts(fpuOk ? "fpu ok\n" : "fpu FAILED\n");
+    ok = fpuOk && ok;
     semihostPuts(ok ? "PASS\n" : "FAIL\n");
     return ok ? 0 : 1;
 }
