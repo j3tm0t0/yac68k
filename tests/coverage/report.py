@@ -1,9 +1,9 @@
-"""Summarize the coverage measured by run.sh and compare it with the baseline (see README, Coverage).
+"""Summarize the coverage measured by run.sh and compare the gaps with gaps.txt (see README, Coverage).
 
 Input:  REPORT/<set>.txt   llvm-cov show -show-branches=count -show-expansions -show-instantiations=false
         DATA/opcodes.txt   yac68k_opcode_test --list: every opcode that is a 68000 instruction
         DATA/<dir>/*.ops   opcode_recorder.cpp
-Output: REPORT/summary.md, REPORT/gaps-<set>.txt; exit status 1 if something got worse than the baseline.
+Output: REPORT/summary.md, REPORT/gaps-<set>.txt; exit status 1 if the gaps differ from gaps.txt.
 
 Lines and branch outcomes are counted once per source location. Code in a template counts as covered when any
 instantiation covers it; a condition that is constant in every instantiation is not counted. Whether every size and
@@ -50,7 +50,7 @@ def read_show(path, root):
         if m:
             n = line = int(m[1])
             cur.source[n] = m[3].strip()
-            if m[2]:
+            if m[2] and cur.source[n].strip("}; "):  # a line with only a closing brace holds no code
                 cur.lines[n] = cur.lines.get(n, False) or m[2] != "0"
             continue
         if re.match(r"^ *\d+\|", raw):
@@ -69,10 +69,12 @@ def read_show(path, root):
             hits = cur.branches.setdefault(key, [False, False])
             hits[0] = hits[0] or counts[1] != "0"
             hits[1] = hits[1] or counts[2] != "0"
-    if not files:
-        sys.exit(f"{path}: no coverage data")
+    sources = [*root.glob("src/*"), *root.glob("include/**/*.h")]
+    expected = {str(p.relative_to(root)) for p in sources if p.suffix in (".cpp", ".inc", ".h")}
+    if not files or files.keys() != expected:
+        sys.exit(f"{path}: coverage data for {sorted(files)}, but the source files are {sorted(expected)}")
     for name, f in files.items():
-        if not f.lines or (name.startswith("src/") and not f.branches):
+        if not f.lines or not f.branches:
             sys.exit(f"{path}: no line or branch data for {name}")
     return files
 
@@ -110,57 +112,72 @@ def percent(missed, total):
     return f"{int(10000 * (total - missed) / total) / 100:.2f}%" if total else "-"
 
 
-def write_gaps(path, files, valid, missing):
-    with path.open("w", encoding="utf-8") as out:
-        for name, f in files.items():
-            for n in f.missed_lines():
-                out.write(f"{name}:{n}: not executed: {f.source[n]}\n")
-            for line, col, outcome in f.missed_branches():
-                if f.lines.get(line):  # else the whole line is listed above
-                    out.write(f"{name}:{line}:{col}: never {outcome}: {f.source[line]}\n")
-        by_name = collections.defaultdict(list)
-        for op in missing:
-            by_name[valid[op]].append(op)
-        totals = collections.Counter(valid.values())
-        for name, ops in by_name.items():
-            out.write(f"opcodes: {name}: {len(ops)} of {totals[name]} not executed: "
-                      f"{' '.join(f'{op:04x}' for op in ops)}\n")
+def find_gaps(files, valid, missing):
+    """Returns {(file, kind, which, text): location for people}. The key is what gaps.txt lists. It has no line numbers,
+    so that changes elsewhere in the file do not matter: `which` counts the lines of the file with the same text."""
+    gaps = {}
+    for name, f in files.items():
+        which = {}
+        seen = collections.Counter()
+        for n, text in sorted(f.source.items()):
+            seen[text] += 1
+            which[n] = str(seen[text])
+        for n in f.missed_lines():
+            gaps[(name, "line", which[n], f.source[n])] = f"{name}:{n}"
+        for line, position, outcome in f.missed_branches():
+            if f.lines.get(line) is not False:  # else the whole line is listed above
+                gaps[(name, f"never-{outcome}@{position}", which[line], f.source[line])] = f"{name}:{line}"
+    for op in missing:
+        gaps[("opcodes", "not-executed", f"{op:04x}", valid[op])] = f"{op:04x}"
+    return gaps
 
 
-def read_baseline(path):
-    base = {}
-    for n, line in enumerate(path.read_text().splitlines(), 1):
-        if not line.strip() or line.startswith("#"):
-            continue
-        try:
-            key, value = line.rsplit(" ", 1)
-            count = int(value)
-        except ValueError:
-            count = -1
-        if count < 0:
-            sys.exit(f"{path}:{n}: expected \"<set> <kind> [<file>] <count>\"")
-        if key in base:
-            sys.exit(f"{path}:{n}: {key} appears twice")
-        base[key] = count
-    return base
+def expand(which):
+    """1-3,5 -> 1 2 3 5. Opcodes (hexadecimal) are single."""
+    out = []
+    for part in which.split(","):
+        m = re.match(r"^(\d+)-(\d+)$", part)
+        numbers = [str(n) for n in range(int(m[1]), int(m[2]) + 1)] if m else [part]
+        if not numbers or not part:
+            return []
+        out += numbers
+    return out
 
 
-HEADER = """\
-# Coverage not reached by the tests, measured by tests/coverage/run.sh with LLVM 18 (README, Coverage):
-# <set> lines|branches <file> <lines or branch outcomes not executed>, <set> opcodes <instructions not executed>.
-# CI fails when a count goes up. Regenerate the file with run.sh --write-baseline when a count goes down.
-"""
+def read_expected(path):
+    """Parse gaps.txt: blocks separated by blank lines, each a reason (lines with #) and then its gaps."""
+    expected = {name: set() for name in SETS}
+    reason = False
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            reason = False
+        elif line.startswith("#"):
+            reason = reason or bool(line.lstrip("#").strip())
+        else:
+            m = re.match(r"^(\S+) (\S+) (line|never-(?:true|false)@\S+|not-executed) ([0-9a-f,-]+) (.+)$", line)
+            if not m or (m[1] != "all" and m[1] not in SETS) or not expand(m[4]):
+                sys.exit(f"{path}:{n}: expected \"all|<set> <file>|opcodes <kind> <which> <source text>\"")
+            if not reason:
+                sys.exit(f"{path}:{n}: no reason (a line with #) above this gap")
+            for which in expand(m[4]):
+                key = (m[2], m[3], which, m[5])
+                for name in SETS if m[1] == "all" else [m[1]]:
+                    if key in expected[name]:
+                        sys.exit(f"{path}:{n}: {which} listed twice for {name}")
+                    expected[name].add(key)
+    return expected
 
 
 def main():
     ap = argparse.ArgumentParser()
-    for arg in ("--root", "--data", "--report", "--baseline"):
+    for arg in ("--root", "--data", "--report", "--gaps"):
         ap.add_argument(arg, type=pathlib.Path, required=True)
-    ap.add_argument("--write-baseline", action="store_true")
     args = ap.parse_args()
 
     valid = read_opcodes(args.data / "opcodes.txt")
-    result = {}  # baseline key -> count
+    expected = read_expected(args.gaps)
+    unlisted = []
+    closed = []
     md = ["### Coverage", "",
           "| Tests | File | Lines | Lines missed | Branch outcomes | Outcomes missed |",
           "| --- | --- | ---: | ---: | ---: | ---: |"]
@@ -172,45 +189,34 @@ def main():
         for file, f in files.items():
             row = [len(f.missed_lines()), len(f.lines), len(f.missed_branches()), 2 * len(f.branches)]
             total = [a + b for a, b in zip(total, row)]
-            result[f"{name} lines {file}"] = row[0]
-            result[f"{name} branches {file}"] = row[2]
             md.append(f"| {name} | {file} | {percent(row[0], row[1])} | {row[0]} of {row[1]} "
                       f"| {percent(row[2], row[3])} | {row[2]} of {row[3]} |")
         md.append(f"| **{name}** | **total** | **{percent(total[0], total[1])}** | {total[0]} of {total[1]} "
                   f"| **{percent(total[2], total[3])}** | {total[2]} of {total[3]} |")
         executed = read_executed([args.data / d for d in dirs])
         missing = [op for op in valid if op not in executed]
-        result[f"{name} opcodes"] = len(missing)
         opcodes.append(f"| {name} | {len(valid) - len(missing)} ({percent(len(missing), len(valid))}) "
                        f"| {len(missing)} |")
-        write_gaps(args.report / f"gaps-{name}.txt", files, valid, missing)
+        gaps = find_gaps(files, valid, missing)
+        with (args.report / f"gaps-{name}.txt").open("w", encoding="utf-8") as out:
+            for (_, kind, _, text), where in gaps.items():
+                out.write(f"{where}: {kind}: {text}\n")
+        unlisted += [f"- `{name} {' '.join(key)}` ({where})" for key, where in gaps.items() if key not in expected[name]]
+        closed += [f"- `{name} {' '.join(key)}`" for key in sorted(expected[name] - gaps.keys())]
 
-    if args.write_baseline:
-        args.baseline.write_text(HEADER + "".join(f"{k} {v}\n" for k, v in result.items()))
-        print(f"{args.baseline}: written")
-    base = read_baseline(args.baseline)
-    worse = []
-    better = []
-    for key in sorted(result.keys() | base.keys()):
-        if key not in base:
-            worse.append(f"{key}: not in the baseline ({result[key]} missed)")
-        elif key not in result:
-            worse.append(f"{key}: in the baseline, but not measured")
-        elif result[key] > base[key]:
-            worse.append(f"{key}: {result[key]} missed, baseline {base[key]}")
-        elif result[key] < base[key]:
-            better.append(f"{key}: {result[key]} missed, baseline {base[key]}")
     status = []
-    if worse:
-        status += ["", "**Worse than the baseline** (tests/coverage/baseline.txt):", ""] + [f"- {w}" for w in worse]
-    if better:
-        status += ["", "Better than the baseline; regenerate it to keep the gain:", ""] + [f"- {b}" for b in better]
+    if unlisted:
+        status += ["", "**Not covered and not in tests/coverage/gaps.txt.** Add a test, or an entry with the reason:",
+                   ""] + unlisted
+    if closed:
+        status += ["", "**Covered now, or changed: remove or correct the entry in tests/coverage/gaps.txt**:",
+                   ""] + closed
     if not status:
-        status = ["", "Same as the baseline."]
+        status = ["", "Every gap is in tests/coverage/gaps.txt with its reason."]
     text = "\n".join(md + opcodes + status) + "\n"
     (args.report / "summary.md").write_text(text)
     print(text)
-    return 1 if worse else 0
+    return 1 if unlisted or closed else 0
 
 
 if __name__ == "__main__":

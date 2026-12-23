@@ -1,12 +1,12 @@
 #!/bin/sh
 # Measure the line and branch coverage of src/ and include/ and the executed opcodes, for the unit tests alone and for
-# the unit tests + SingleStepTests/m68000, and compare the result with tests/coverage/baseline.txt.
+# the unit tests + SingleStepTests/m68000, and compare what is not covered with tests/coverage/gaps.txt.
 #
-#   tests/coverage/run.sh SST_DIR [BUILD_DIR] [--write-baseline]     (BUILD_DIR default: build-coverage)
+#   tests/coverage/run.sh SST_DIR [BUILD_DIR]     (BUILD_DIR default: build-coverage)
 #
 # SST_DIR is the checkout made by tests/sst/fetch.sh. The report is written to BUILD_DIR/report.
-# The numbers depend on the LLVM version, so the baseline holds for LLVM 18 (as in CI) only. Other tools can be given
-# with CXX, LLVM_COV and LLVM_PROFDATA, but then the comparison with the baseline is not meaningful.
+# The numbers depend on the LLVM version, so gaps.txt holds for LLVM 18 (as in CI) only. Other tools can be given
+# with CXX, LLVM_COV and LLVM_PROFDATA, but then the comparison with gaps.txt is not meaningful.
 set -eu
 
 CXX=${CXX:-clang++-18}
@@ -15,21 +15,19 @@ LLVM_PROFDATA=${LLVM_PROFDATA:-llvm-profdata-18}
 
 case $("$LLVM_COV" --version) in
 *"LLVM version 18."*) ;;
-*) echo "warning: not LLVM 18, the comparison with the baseline is not meaningful" >&2 ;;
+*) echo "warning: not LLVM 18, the comparison with gaps.txt is not meaningful" >&2 ;;
 esac
 
-write=
 sst=
 build=
 for arg in "$@"; do
     case $arg in
-    --write-baseline) write=--write-baseline ;;
     -*) echo "unknown option $arg" >&2; exit 2 ;;
     *) if [ -z "$sst" ]; then sst=$arg; elif [ -z "$build" ]; then build=$arg; else echo "too many arguments" >&2; exit 2; fi ;;
     esac
 done
 if [ -z "$sst" ]; then
-    echo "usage: $0 SST_DIR [BUILD_DIR] [--write-baseline]" >&2
+    echo "usage: $0 SST_DIR [BUILD_DIR]" >&2
     exit 2
 fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -46,7 +44,7 @@ mkdir -p "$report"
 
 # The counters are inserted before optimization, so -O1 changes only the run time
 cmake -S "$root" -B "$build" -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS=-O1 \
-    -DYAC68K_COVERAGE=ON -DYAC68K_BUILD_EXAMPLES=OFF -DYAC68K_SST_DIR="$sst"
+    -DYAC68K_COVERAGE:BOOL=ON -DYAC68K_BUILD_EXAMPLES=OFF -DYAC68K_SST_DIR="$sst"
 cmake --build "$build" --parallel
 
 # $1: name of the set, rest: ctest arguments
@@ -95,5 +93,5 @@ cover() {
 cover unit "$build/data/unit"
 cover unit+sst "$build/data/unit" "$build/data/sst"
 
-python3 "$root/tests/coverage/report.py" $write --root "$root" --data "$build/data" --report "$report" \
-    --baseline "$root/tests/coverage/baseline.txt"
+python3 "$root/tests/coverage/report.py" --root "$root" --data "$build/data" --report "$report" \
+    --gaps "$root/tests/coverage/gaps.txt"
