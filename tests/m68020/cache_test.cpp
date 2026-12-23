@@ -163,8 +163,9 @@ void putOther() {
     mem.put(OTHER + 4, 2, 0x5282);
 }
 // Steps up to n instructions until one reads the long word at failAddr (mem.failAddr set: that read fails). The bus
-// error is taken at once (README, "CPU model"): right after that step the PC is the handler's. Returns whether it
-// happened
+// error is taken when a word of that long word is used (MC68020 User's Manual 6.1.2; README, "Bus and address
+// errors"): here the next instruction runs, and its end needs the opcode at failAddr, so the step after the one with
+// the failed fetch ends at the handler, with a $A frame. Returns whether it happened
 bool stepsToBusError(m68k::Cpu& cpu, int n, uint32_t failAddr, const char* name) {
     for (int i = 0; i < n; i++) {
         mem.count = 0;
@@ -172,7 +173,12 @@ bool stepsToBusError(m68k::Cpu& cpu, int n, uint32_t failAddr, const char* name)
         if (codeReads(failAddr, failAddr + 4) == 0) continue;
         m68k::Registers r;
         cpu.getRegisters(r);
-        check(name, "PC right after the step with the failed fetch (the bus error at once)", r.pc, handler(2));
+        if (r.pc != handler(2)) {
+            steps(cpu, 1);
+            cpu.getRegisters(r);
+        }
+        check(name, "PC after the step that needs the failed long word", r.pc, handler(2));
+        check(name, "frame format", (unsigned long)(mem.get(r.ssp + 6, 2) >> 12), 0xa);
         return true;
     }
     expect(name, "the long word to fail was not read", false);
