@@ -1023,6 +1023,12 @@ template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
     if (MODEL >= 2 && answered) {
         const uint16_t o = (uint16_t)value;
         ird_ = o;
+        if ((o & 0xfff8) == 0x4848) {
+            // Another BKPT: it runs as the next instruction, so that a Bus that always answers with BKPT does not
+            // recurse here; step() and run() see one instruction per breakpoint cycle
+            noTrace_ = true;
+            return;
+        }
         curOp_ = o;
         handlers_[index_[o]](this, o);
         return;

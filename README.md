@@ -295,8 +295,9 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   - DIVx.L: on overflow V = 1, C = 0, and N, Z and the registers are unchanged; on division by zero C = 0, and N, Z
     and V are unchanged. With Dr = Dq only the quotient is kept.
   - CHK.L sets N, Z, V and C as CHK.W does (N from Dn, Z if Dn = 0, V = C = 0). CHK2 and CMP2 leave N and V unchanged.
-  - CHK2 / CMP2: the range goes up from the lower bound to the upper bound, so a lower bound above the upper one (as
-    unsigned numbers) is a signed range across zero.
+  - CHK2 / CMP2: the manual asks for the lower bound to be the smaller one (signed or unsigned, as the program
+    means them). The range is taken as going up from the lower bound to the upper bound with wraparound, which is
+    right for both kinds; bounds in the other order give that wrapped range.
   - PACK and UNPK on memory move bytes: the word side is two byte accesses, low-order byte first (at the higher
     address).
 - MOVES makes the 68020's bus cycles in the space of SFC / DFC (split by port width, no error at an odd address, never

@@ -97,8 +97,9 @@ template <int MODEL> void Core<MODEL>::opChkL(uint16_t op) {
 
 // CHK2 / CMP2 <ea>,Rn (PRM 4-71, 4-82): the lower bound at ea, the upper bound after it. For a data register the low
 // S bytes are compared; for An the bounds are sign-extended and all 32 bits compared. The range goes up from the
-// lower bound to the upper bound, so a lower bound above the upper one (as unsigned numbers) is a range of signed
-// numbers across zero. Z: equal to a bound; C: out of the range. N and V are left unchanged (undefined)
+// lower bound to the upper bound with wraparound, which is right for signed and for unsigned bounds (the manual asks
+// for the smaller one as the lower bound). Z: equal to a bound; C: out of the range. N and V are left unchanged
+// (undefined)
 template <int MODEL> template <int S> void Core<MODEL>::opChk2(uint16_t op) {
     const uint16_t ext = readExt();
     const int mode = MODE, reg = REG;
