@@ -32,8 +32,13 @@ cd build && ctest
   guard it fails in most runs, and ThreadSanitizer reports data races; with it, ThreadSanitizer reports none.
 - `m68010_test` (with `YAC68K_WITH_68010`): changing the model keeps the state (registers, cycles, interrupt
   level, fast pages), `loadState()` changes the model and a rejected state does not, VBR / SFC / DFC, reset, the
-  format $0 frame of TRAP, ILLEGAL and an interrupt, RTE with format $0 and the format error for other formats. Only
-  the documented results: the order of the frame accesses is not given by the manuals.
+  format $0 frame of TRAP, ILLEGAL and an interrupt, RTE with format $0 and the format error for other formats;
+  MOVEC with each control register to and from each register, and with other codes (illegal instruction) or in user
+  mode (privilege violation); RTD; MOVE from CCR and MOVE from SR (privileged) to a register and to memory in each
+  mode, with their cycles and bus cycles from UM Tables 9-1 and 9-18 and without a read of the operand. Only the
+  documented results: the order of the frame accesses is not given by the manuals.
+- `opcode_test` also checks the 68010's table in a build with it: the 68000's instructions plus MOVE from CCR, RTD and
+  MOVEC (45,868 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others.
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7

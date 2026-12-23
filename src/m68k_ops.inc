@@ -450,6 +450,15 @@ template <int MODEL> void Core<MODEL>::opExg(uint16_t op) {
 }
 
 template <int MODEL> void Core<MODEL>::opMoveFromSr(uint16_t op) {
+    if (MODEL >= 1) {
+        // 68010: privileged (PRM 6-17), and no read before the write
+        if (!sflag_) {
+            privilegeViolation();
+            return;
+        }
+        moveFromStatus(op, getSR());
+        return;
+    }
     int mode = MODE, reg = REG;
     uint16_t v = getSR();
     if (mode == 0) {
@@ -460,6 +469,29 @@ template <int MODEL> void Core<MODEL>::opMoveFromSr(uint16_t op) {
     }
     uint32_t addr = ea<2>(mode, reg);
     read<2>(addr);
+    prefetch();
+    write<2>(addr, v);
+}
+
+// 68010: MOVE from CCR (PRM 4-121), not privileged; the CCR zero-extended to a word
+template <int MODEL> void Core<MODEL>::opMoveFromCcr(uint16_t op) { moveFromStatus(op, (uint16_t)(getSR() & 0x1f)); }
+
+// 68010: MOVE from SR and MOVE from CCR. The operand is written without being read first, and the cycles are those of
+// UM Table 9-18 with the "no fetch" column of Table 9-1: 4(1/0) to Dn, 8(1/1) plus the address calculation to memory.
+// The manual does not say where in the instruction the internal cycles fall: here, before the prefetch and the write
+template <int MODEL> void Core<MODEL>::moveFromStatus(uint16_t op, uint16_t v) {
+    int mode = MODE, reg = REG;
+    if (mode == 0) {
+        prefetch();
+        setD<2>(reg, v);
+        return;
+    }
+    // Internal cycles beyond the bus cycles of the address calculation, by mode: (An) 2, (An)+ 4, -(An) 2 + 2,
+    // (d16,An) 0, (d8,An,Xn) 2 + 2, (xxx).W and (xxx).L 0. Table 9-1 prints 4(0/0) for (d16,An); the extension word
+    // makes it 4(1/0), as in the long column
+    static const int8_t kIdle[8] = {0, 0, 2, 4, 2, 0, 2, 0};
+    uint32_t addr = ea<2>(mode, reg);
+    idle(kIdle[mode]);
     prefetch();
     write<2>(addr, v);
 }
@@ -493,6 +525,48 @@ template <int MODEL> void Core<MODEL>::opMoveUsp(uint16_t op) {
         a_[REG] = inactiveSp_;
     else
         inactiveSp_ = a_[REG];
+    prefetch();
+}
+
+// 68010: MOVEC (PRM 6-22). $4E7A: control register to Rn, $4E7B: Rn to control register. The control registers of the
+// 68010 are SFC ($000), DFC ($001), USP ($800) and VBR ($801); SFC and DFC keep the low 3 bits. Another code takes the
+// illegal instruction exception, with the address of the MOVEC stacked. Cycles (UM Table 9-18): 10(2/0) to Rn,
+// 12(2/0) to the control register: the extension word and the prefetch, and 2 or 4 internal cycles.
+// The manuals do not say whether the privilege or the control register code is checked first, nor which bus cycles
+// come before the illegal instruction exception: here the privilege first, and the code is taken from IRC, so the
+// exception comes before any bus cycle
+template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
+    if (!sflag_) {
+        privilegeViolation();
+        return;
+    }
+    uint16_t ext = irc_;
+    int code = ext & 0xfff;
+    if (code != 0x000 && code != 0x001 && code != 0x800 && code != 0x801) {
+        noTrace_ = true;
+        illegal(op);
+        return;
+    }
+    uint32_t& rn = (ext & 0x8000) ? a_[(ext >> 12) & 7] : d_[(ext >> 12) & 7];
+    readExt();
+    if (op & 1) { // Rn to the control register
+        uint32_t v = rn;
+        switch (code) {
+        case 0x000: sfc_ = v & 7; break;
+        case 0x001: dfc_ = v & 7; break;
+        case 0x800: inactiveSp_ = v; break; // in supervisor mode, the USP is the inactive stack pointer
+        default: vbr_ = v; break;
+        }
+        idle(4);
+    } else {
+        switch (code) {
+        case 0x000: rn = sfc_; break;
+        case 0x001: rn = dfc_; break;
+        case 0x800: rn = inactiveSp_; break;
+        default: rn = vbr_; break;
+        }
+        idle(2);
+    }
     prefetch();
 }
 
@@ -668,6 +742,15 @@ template <int MODEL> void Core<MODEL>::opJsr(uint16_t op) {
 
 template <int MODEL> void Core<MODEL>::opRts(uint16_t) {
     uint32_t t = pop32();
+    jump(t);
+}
+
+// 68010: RTD #d16 (PRM 4-166): PC from the stack, then SP += 4 + d16. 16(4/0) (UM Table 9-18): the two words of the
+// return address and the two words at the target; the displacement is already in IRC, so it costs no bus cycle
+template <int MODEL> void Core<MODEL>::opRtd(uint16_t) {
+    uint32_t disp = sext16(irc_);
+    uint32_t t = pop32();
+    a_[7] += disp;
     jump(t);
 }
 

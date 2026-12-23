@@ -1,5 +1,6 @@
-// The MC68010 so far (M9.1): choosing the model, VBR / SFC / DFC, the format $0 exception frame, and RTE with the
-// format word. Only in builds with the 68010 (CMake option YAC68K_WITH_68010).
+// The MC68010 so far: choosing the model, VBR / SFC / DFC, the format $0 exception frame, RTE with the format word
+// (M9.1), MOVEC, RTD, MOVE from CCR and the privileged MOVE from SR (M9.2). Only in builds with the 68010 (CMake option
+// YAC68K_WITH_68010).
 //
 // Expected values: M68000 Family Programmer's Reference Manual (RTE; Table 1-1 and section 1.3.3 for VBR / SFC / DFC;
 // Figure B-3 for the format $0 frame) and the M68000 User's Manual, section 6 (vectors at VBR + 4 * vector, the
@@ -35,10 +36,44 @@ public:
     Mem() {
         for (uint32_t a = 0; a < sizeof m; a += 2) w16(a, 0x4e71);
     }
-    uint8_t read8(uint32_t a, int) override { return m[a & 0xffff]; }
-    uint16_t read16(uint32_t a, int) override { return r16(a); }
-    void write8(uint32_t a, uint8_t v, int) override { m[a & 0xffff] = v; }
-    void write16(uint32_t a, uint16_t v, int) override { w16(a, v); }
+    // The bus cycles since clearLog(): address and direction (the first 64)
+    struct Access {
+        uint32_t addr;
+        bool write;
+    };
+    Access log[64];
+    int count = 0;
+    void clearLog() { count = 0; }
+    void note(uint32_t a, bool write) {
+        if (count < 64) log[count] = Access{a & 0xffffff, write};
+        count++;
+    }
+    int writes() const {
+        int n = 0;
+        for (int i = 0; i < count && i < 64; i++) n += log[i].write;
+        return n;
+    }
+    bool readAt(uint32_t a) const {
+        for (int i = 0; i < count && i < 64; i++)
+            if (!log[i].write && log[i].addr == (a & 0xffffff)) return true;
+        return false;
+    }
+    uint8_t read8(uint32_t a, int) override {
+        note(a, false);
+        return m[a & 0xffff];
+    }
+    uint16_t read16(uint32_t a, int) override {
+        note(a, false);
+        return r16(a);
+    }
+    void write8(uint32_t a, uint8_t v, int) override {
+        note(a, true);
+        m[a & 0xffff] = v;
+    }
+    void write16(uint32_t a, uint16_t v, int) override {
+        note(a, true);
+        w16(a, v);
+    }
     uint16_t r16(uint32_t a) const { return (uint16_t)((m[a & 0xffff] << 8) | m[(a + 1) & 0xffff]); }
     uint32_t r32(uint32_t a) const { return ((uint32_t)r16(a) << 16) | r16(a + 2); }
     void w16(uint32_t a, uint16_t v) {
@@ -364,6 +399,203 @@ void testRunNearWrap() {
     CHECK_EQ(regs(cpu).pc, CODE + 6);
 }
 
+// ---------------------------------------------------------------- M9.2: MOVEC, RTD, MOVE from CCR, MOVE from SR
+
+// A 68010 at CODE with the given code, SR and VBR = 0; vectors at 0
+void start010(m68k::Cpu& cpu, Mem& mem, uint16_t sr, std::initializer_list<uint16_t> code) {
+    mem.vectors(0);
+    uint32_t a = CODE;
+    for (uint16_t w : code) {
+        mem.w16(a, w);
+        a += 2;
+    }
+    mem.w16(a, 0x4e71);
+    mem.w16(a + 2, 0x4e71);
+    CHECK_EQ(cpu.setModel(m68k::Model::M68010), true);
+    cpu.setRegisters(startRegs(mem, sr));
+    setControl(cpu, 0);
+    mem.clearLog();
+}
+
+// MOVEC (PRM 6-22): SFC $000, DFC $001, USP $800, VBR $801, to and from every general register. SFC and DFC keep the
+// low 3 bits. Cycles and bus cycles from UM Table 9-18: 12(2/0) to the control register, 10(2/0) from it
+void testMovec() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    const uint16_t kCodes[] = {0x000, 0x001, 0x800, 0x801};
+    const uint32_t value = 0x89abcdef;
+    for (uint16_t code : kCodes) {
+        for (int reg = 0; reg < 16; reg++) {
+            const uint16_t ext = (uint16_t)(reg << 12 | code);
+            // Rn to the control register
+            start010(cpu, mem, 0x2700, {0x4e7b, ext});
+            m68k::Registers r = regs(cpu);
+            if (reg < 8) r.d[reg] = value;
+            else if (reg < 15) r.a[reg - 8] = value;
+            else r.ssp = value; // A7 in supervisor mode
+            cpu.setRegisters(r);
+            mem.clearLog();
+            CHECK_EQ(cpu.step(), 12);
+            CHECK_EQ(mem.count, 2);
+            CHECK_EQ(mem.writes(), 0);
+            m68k::Registers after = regs(cpu);
+            m68k::ControlRegisters c = ctrl(cpu);
+            CHECK_EQ(after.pc, CODE + 4);
+            CHECK_EQ(c.sfc, code == 0x000 ? (value & 7) : 0u);
+            CHECK_EQ(c.dfc, code == 0x001 ? (value & 7) : 0u);
+            CHECK_EQ(c.vbr, code == 0x801 ? value : 0u);
+            CHECK_EQ(after.usp, code == 0x800 ? value : r.usp);
+            CHECK_EQ(after.sr, 0x2700u); // flags unchanged
+
+            // The control register to Rn
+            start010(cpu, mem, 0x271f, {0x4e7a, ext});
+            setControl(cpu, 0x00123456, 5, 2);
+            r = regs(cpu);
+            r.usp = 0x00654320;
+            cpu.setRegisters(r);
+            mem.clearLog();
+            CHECK_EQ(cpu.step(), 10);
+            CHECK_EQ(mem.count, 2);
+            after = regs(cpu);
+            const uint32_t want = code == 0x000 ? 5 : code == 0x001 ? 2 : code == 0x800 ? 0x00654320 : 0x00123456;
+            CHECK_EQ(reg < 8 ? after.d[reg] : reg < 15 ? after.a[reg - 8] : after.ssp, want);
+            CHECK_EQ(after.sr, 0x271fu);
+            CHECK_EQ(after.pc, CODE + 4);
+        }
+    }
+}
+
+// MOVEC with another control register code: the illegal instruction exception, with the address of the MOVEC stacked
+// (chosen: the manuals do not say). In user mode, MOVEC is a privilege violation whatever the code (chosen order)
+void testMovecIllegal() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    const uint16_t kBad[] = {0x002, 0x003, 0x7ff, 0x802, 0x803, 0xfff};
+    for (uint16_t code : kBad) {
+        for (uint16_t op : {0x4e7a, 0x4e7b}) {
+            start010(cpu, mem, 0xa700, {op, (uint16_t)(0x1000 | code)}); // T set: no trace after it
+            int cycles = cpu.step();
+            CHECK_EQ(regs(cpu).pc, Mem::handler(4));
+            CHECK_EQ(regs(cpu).ssp, SSP - 8);
+            checkFrame0(mem, SSP - 8, 0xa700, CODE, 4);
+            CHECK_EQ(cycles <= 46, true); // UM Table 9-19: 46 at most
+            CHECK_EQ(regs(cpu).d[1], 0x11111111u);
+            CHECK_EQ(ctrl(cpu).vbr, 0u);
+
+            start010(cpu, mem, 0x0000, {op, (uint16_t)(0x1000 | code)});
+            cpu.step();
+            CHECK_EQ(regs(cpu).pc, Mem::handler(8));
+            checkFrame0(mem, SSP - 8, 0x0000, CODE, 8);
+        }
+    }
+    start010(cpu, mem, 0x0000, {0x4e7b, 0x0801}); // MOVEC D0,VBR in user mode
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(8));
+    CHECK_EQ(ctrl(cpu).vbr, 0u);
+}
+
+// RTD #d (PRM 4-166): PC from the stack, then SP += 4 + d. 16(4/0) (UM Table 9-18). Not privileged: A7 is the USP in
+// user mode
+void testRtd() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    const uint16_t kDisp[] = {0, 2, 0x10, 0x7ffe, 0x8000, 0xfffc};
+    for (int user = 0; user < 2; user++) {
+        for (uint16_t d : kDisp) {
+            start010(cpu, mem, user ? 0x001f : 0x2700, {0x4e74, d});
+            m68k::Registers r = regs(cpu);
+            uint32_t& sp = user ? r.usp : r.ssp;
+            sp -= 4;
+            mem.w32(sp, CODE + 0x200);
+            cpu.setRegisters(r);
+            mem.clearLog();
+            CHECK_EQ(cpu.step(), 16);
+            CHECK_EQ(mem.count, 4);
+            m68k::Registers after = regs(cpu);
+            CHECK_EQ(after.pc, CODE + 0x200);
+            CHECK_EQ(user ? after.usp : after.ssp, sp + 4 + (uint32_t)(int32_t)(int16_t)d);
+            CHECK_EQ(user ? after.ssp : after.usp, user ? r.ssp : r.usp);
+            CHECK_EQ(after.sr, r.sr);
+        }
+    }
+    // An odd return address: address error, as for RTS
+    start010(cpu, mem, 0x2700, {0x4e74, 0});
+    m68k::Registers r = regs(cpu);
+    r.ssp -= 4;
+    mem.w32(r.ssp, CODE + 0x201);
+    cpu.setRegisters(r);
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+}
+
+// MOVE from CCR (PRM 4-121): the CCR zero-extended to a word, also in user mode; the operand is written without a read
+// before. MOVE from SR is privileged on the 68010 (PRM 6-17) and gives all of SR. Cycles: 4(1/0) to Dn, 8(1/1) plus
+// the "no fetch" column of UM Table 9-1 to memory
+void testMoveFromCcrSr() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    const uint32_t RESULT = 0x3000;
+    for (int super = 0; super < 2; super++) {
+        for (uint16_t ccr = 0; ccr < 32; ccr++) {
+            const uint16_t sr = (uint16_t)(ccr | (super ? 0x2300 : 0));
+            start010(cpu, mem, sr, {0x42c0}); // MOVE CCR,D0
+            CHECK_EQ(cpu.step(), 4);
+            CHECK_EQ(regs(cpu).d[0], 0u | ccr); // D0 was 0
+            CHECK_EQ(regs(cpu).sr, sr);
+            start010(cpu, mem, sr, {0x42c1}); // MOVE CCR,D1: the upper word stays
+            cpu.step();
+            CHECK_EQ(regs(cpu).d[1], 0x11110000u | ccr);
+            start010(cpu, mem, sr, {0x40c1}); // MOVE SR,D1
+            cpu.step();
+            if (super) {
+                CHECK_EQ(regs(cpu).d[1], 0x11110000u | sr);
+                CHECK_EQ(regs(cpu).pc, CODE + 2);
+            } else {
+                CHECK_EQ(regs(cpu).pc, Mem::handler(8));
+                checkFrame0(mem, SSP - 8, sr, CODE, 8);
+                CHECK_EQ(regs(cpu).d[1], 0x11111111u);
+            }
+        }
+    }
+    // To memory, every mode, without reading the operand. A0 = RESULT, D2 = 0x10 (index)
+    struct Case {
+        uint16_t op, ext[2];
+        int words, cycles;
+        uint32_t addr;
+        uint32_t a0; // A0 afterwards
+    };
+    const Case kCases[] = {
+        {0x42d0, {0, 0}, 0, 10, RESULT, RESULT},                    // (A0)
+        {0x42d8, {0, 0}, 0, 12, RESULT, RESULT + 2},                // (A0)+
+        {0x42e0, {0, 0}, 0, 12, RESULT - 2, RESULT - 2},            // -(A0)
+        {0x42e8, {0x0040, 0}, 1, 12, RESULT + 0x40, RESULT},        // (d16,A0)
+        {0x42f0, {0x2006, 0}, 1, 16, RESULT + 0x16, RESULT},        // (6,A0,D2.W)
+        {0x42f8, {0x3100, 0}, 1, 12, 0x3100, RESULT},               // (xxx).W
+        {0x42f9, {0x0000, 0x3200}, 2, 16, 0x3200, RESULT},          // (xxx).L
+    };
+    for (const Case& c : kCases) {
+        for (int sr = 0; sr < 2; sr++) {
+            const uint16_t op = (uint16_t)(sr ? c.op - 0x0200 : c.op); // MOVE from SR: $40xx
+            if (c.words == 0) start010(cpu, mem, 0x2715, {op});
+            else if (c.words == 1) start010(cpu, mem, 0x2715, {op, c.ext[0]});
+            else start010(cpu, mem, 0x2715, {op, c.ext[0], c.ext[1]});
+            m68k::Registers r = regs(cpu);
+            r.a[0] = RESULT;
+            r.d[2] = 0x10;
+            cpu.setRegisters(r);
+            mem.w16(c.addr, 0xffff);
+            mem.clearLog();
+            CHECK_EQ(cpu.step(), c.cycles);
+            CHECK_EQ(mem.r16(c.addr), sr ? 0x2715u : 0x15u);
+            CHECK_EQ(mem.readAt(c.addr), false);
+            CHECK_EQ(mem.writes(), 1);
+            CHECK_EQ(mem.count, 2 + c.words);
+            CHECK_EQ(regs(cpu).a[0], c.a0);
+            CHECK_EQ(regs(cpu).pc, CODE + 2 + 2 * (uint32_t)c.words);
+        }
+    }
+}
+
 // The 68000 keeps its 3-word frame and reads the vectors from address 0
 void testM68000Unchanged() {
     static Mem mem;
@@ -389,6 +621,10 @@ int main() {
     testBusError();
     testRunNearWrap();
     testM68000Unchanged();
+    testMovec();
+    testMovecIllegal();
+    testRtd();
+    testMoveFromCcrSr();
     printf(failures ? "FAILED (%d failures)\n" : "PASSED (%d failures)\n", failures);
     return failures ? 1 : 0;
 }

@@ -1,4 +1,5 @@
-// The 68000 instructions. Each instruction form has its opcode bits and the addressing modes it allows.
+// The 68000 instructions, and those that the 68010 adds. Each instruction form has its opcode bits and the addressing
+// modes it allows.
 //
 // Written from the instruction formats in section 8.2 and the addressing mode tables of each instruction in chapter 4
 // (those that apply to the 68000) of the M68000 Family Programmer's Reference Manual (M68000PM/AD). Kept independent
@@ -219,6 +220,14 @@ const Form kForms[] = {
     SHIFT_FORMS("L", 0x80),
 };
 
+// The forms that the 68010 adds (PRM Table A-1 and the instruction pages; MOVES and BKPT follow with their step of #13)
+const Form kForms68010[] = {
+    {"MOVE from CCR", 0xffc0, 0x42c0, EA_DATA_ALT}, // PRM 4-121
+    {"RTD", 0xffff, 0x4e74, nullptr},               // PRM 4-166
+    {"MOVEC Rc,Rn", 0xffff, 0x4e7a, nullptr},       // PRM 6-22
+    {"MOVEC Rn,Rc", 0xffff, 0x4e7b, nullptr},
+};
+
 bool eaAllowed(const char* ea, int op) {
     int mode = (op >> 3) & 7, reg = op & 7;
     if (mode == 7 && reg > 4) return false; // undefined
@@ -227,10 +236,17 @@ bool eaAllowed(const char* ea, int op) {
 
 const Form kAmbiguous = {"(two forms)", 0, 0, nullptr};
 
-// The instruction form that matches op. nullptr if none; &kAmbiguous if more than one (an error in the table)
-const Form* findForm(int op) {
+// The instruction form that matches op on the 68000, or with m68010 on the 68010. nullptr if none; &kAmbiguous if more
+// than one (an error in the table)
+const Form* findForm(int op, bool m68010 = false) {
     const Form* found = nullptr;
     for (const Form& f : kForms) {
+        if ((op & f.mask) != f.value || (f.ea && !eaAllowed(f.ea, op))) continue;
+        if (found) return &kAmbiguous;
+        found = &f;
+    }
+    if (!m68010) return found;
+    for (const Form& f : kForms68010) {
         if ((op & f.mask) != f.value || (f.ea && !eaAllowed(f.ea, op))) continue;
         if (found) return &kAmbiguous;
         found = &f;

@@ -186,9 +186,10 @@ with the 68000 only (`run()` checks once per call and is unchanged).
 
 The 68010 is still being written (#13). So far: VBR, SFC and DFC (`ControlRegisters`, `CpuState`), vectors read at VBR +
 4 × vector, reset sets VBR to 0, the 4-word format $0 frame for interrupts and for the exceptions of groups 1 and 2,
-RTE with format $0, and the format error exception for other formats. Not yet: the new instructions (MOVEC, MOVES,
-RTD, MOVE from CCR, BKPT, MOVE from SR privileged), the 68010 timing, the format $8 frame of bus and address errors
-(they still push the 68000's frame), and loop mode.
+RTE with format $0, the format error exception for other formats, MOVEC, RTD, MOVE from CCR, and MOVE from SR as a
+privileged instruction (MOVE from SR and MOVE from CCR write their operand without reading it first, with the cycles of
+the 68010's tables). Not yet: MOVES and BKPT, the 68010 timing of the other instructions, the format $8 frame of bus
+and address errors (they still push the 68000's frame), and loop mode.
 
 ### Running: reset(), step() and run()
 

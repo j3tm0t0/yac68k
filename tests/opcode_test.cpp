@@ -1,4 +1,5 @@
-// Checks, for all 65,536 opcodes, whether the core treats each one as a 68000 instruction or not.
+// Checks, for all 65,536 opcodes, whether the core treats each one as a 68000 instruction or not, and the same for the
+// 68010 in builds with YAC68K_WITH_68010.
 //
 // - The expected table is opcode_map.h (written from the M68000 Family Programmer's Reference Manual, independently
 //   of the core's decoder).
@@ -26,6 +27,8 @@ int failures = 0;
 // The number of instruction opcodes (without ILLEGAL, 4AFC, the instruction that takes the illegal instruction
 // exception). Also in tests/coverage/report.py and docs/testing.md
 const int kInstructions = 45815;
+// The 68010 adds MOVE from CCR (50 opcodes: the data alterable modes), RTD and the two MOVEC opcodes
+const int kInstructions68010 = kInstructions + 50 + 1 + 2;
 
 #define CHECK_OP(op, a, b)                                                                                \
     do {                                                                                                  \
@@ -59,12 +62,14 @@ Mem mem;
 // an illegal instruction) of the MC68000 User's Manual: the frame is 3 words, the SR and the PC of the opcode itself.
 // S = 1, T = 0. The instruction is not executed, so no trace exception follows even with T = 1 (one would change the
 // cycles and the SSP)
-void checkTrap(m68k::Cpu& cpu, int op, int vector, uint16_t sr) {
+// On the 68010 (m68010): the 4-word frame with the format / vector offset word ($0, UM 6.3.10) and 38 cycles (UM
+// Table 9-19 gives 38 for an illegal instruction; it has no line A or line F entry, and they take 38 here too)
+void checkTrap(m68k::Cpu& cpu, int op, int vector, uint16_t sr, bool m68010) {
     const uint32_t kPc = 0x1000, kSsp = 0x8000, kUsp = 0x7000;
     mem.write16(kPc, (uint16_t)op, 0);
     mem.write16(kPc + 2, 0x1234, 0);
-    mem.w32(kSsp - 6, 0xffffffff);
-    mem.write16(kSsp - 2, 0xffff, 0);
+    mem.w32(kSsp - 8, 0xffffffff);
+    mem.w32(kSsp - 4, 0xffffffff);
     m68k::Registers r;
     for (int i = 0; i < 8; i++) r.d[i] = 0x11111110u + (uint32_t)i;
     for (int i = 0; i < 7; i++) r.a[i] = 0x6000u + 0x10u * (uint32_t)i;
@@ -79,43 +84,37 @@ void checkTrap(m68k::Cpu& cpu, int op, int vector, uint16_t sr) {
     m68k::Registers a;
     cpu.getRegisters(a);
     CHECK_OP(op, a.pc, 0x4000u + 0x10u * (uint32_t)vector);
-    CHECK_OP(op, a.ssp, kSsp - 6);
+    const uint32_t frame = m68010 ? kSsp - 8 : kSsp - 6;
+    CHECK_OP(op, a.ssp, frame);
     CHECK_OP(op, a.usp, kUsp);
     CHECK_OP(op, a.sr, (sr & 0x5fff) | 0x2000);
-    CHECK_OP(op, mem.read16(kSsp - 6, 0), sr);
-    CHECK_OP(op, mem.read16(kSsp - 4, 0), 0);
-    CHECK_OP(op, mem.read16(kSsp - 2, 0), kPc);
-    CHECK_OP(op, cycles, 34);
+    CHECK_OP(op, mem.read16(frame, 0), sr);
+    CHECK_OP(op, mem.read16(frame + 2, 0), 0);
+    CHECK_OP(op, mem.read16(frame + 4, 0), kPc);
+    if (m68010)
+        CHECK_OP(op, mem.read16(kSsp - 2, 0), (uint32_t)vector * 4); // the format / vector offset word
+    else
+        CHECK_OP(op, mem.read16(kSsp - 8, 0), 0xffff); // below the 3-word frame: untouched
+    CHECK_OP(op, cycles, m68010 ? 38 : 34);
     CHECK_OP(op, memcmp(a.d, r.d, sizeof r.d), 0);
     CHECK_OP(op, memcmp(a.a, r.a, sizeof r.a), 0);
 }
 
-} // namespace
-
-int main(int argc, char** argv) {
-    if (argc == 2 && strcmp(argv[1], "--list") == 0) {
-        int listed = 0;
-        for (int op = 0; op < 65536; op++) {
-            const Form* f = findForm(op);
-            if (!f) continue;
-            printf("%04x %s %s\n", op, f->ea ? "ea" : "-", f->name);
-            listed++;
-        }
-        return failures || listed != kInstructions ? 1 : 0;
-    }
-
+// The checks for one model's table: T is Table68000 or Table68010
+template <typename T> void checkModel(bool m68010, int instructions) {
+    typedef typename T::Handler Handler;
     static m68k::Cpu cpu(&mem);
+    if (m68010 && !cpu.setModel(m68k::Model::M68010)) failures++; // also builds its table
     for (int v = 2; v < 64; v++) {
         mem.w32((uint32_t)v * 4, 0x4000u + 0x10u * (uint32_t)v);
         mem.write16(0x4000u + 0x10u * (uint32_t)v, 0x4e71, 0);
     }
-    typedef m68k::detail::Table68000 T;
-    const T::Handler illegal = T::illegal();
-    const T::Handler lineA = T::lineA();
-    const T::Handler lineF = T::lineF();
+    const Handler illegal = T::illegal();
+    const Handler lineA = T::lineA();
+    const Handler lineF = T::lineF();
     // The opcode table holds each distinct handler once. buildTable() relies on there being at most MAX_HANDLERS of
     // them: count them from decode() here, and check that the table gives the handler decode() gives for every opcode.
-    std::set<T::Handler> distinct;
+    std::set<Handler> distinct;
     for (int op = 0; op < 65536; op++) distinct.insert(T::decode((uint16_t)op));
     if (distinct.size() > (size_t)T::maxHandlers() || (size_t)T::count() != distinct.size()) {
         printf("  %d distinct handlers from decode(), %d in the table, MAX_HANDLERS is %d\n", (int)distinct.size(),
@@ -130,8 +129,8 @@ int main(int argc, char** argv) {
     }
     int valid = 0, invalid[3] = {0, 0, 0};
     for (int op = 0; op < 65536; op++) {
-        const Form* f = findForm(op);
-        T::Handler h = T::handlers()[T::index()[op]];
+        const Form* f = findForm(op, m68010);
+        Handler h = T::handlers()[T::index()[op]];
         if (f == &kAmbiguous) {
             printf("  opcode %04x: more than one entry in opcode_map.h\n", op);
             failures++;
@@ -149,13 +148,34 @@ int main(int argc, char** argv) {
         int vector = line == 10 ? 10 : line == 15 ? 11 : 4;
         invalid[line == 10 ? 1 : line == 15 ? 2 : 0]++;
         static const uint16_t kSr[4] = {0x2700, 0x0000, 0xa71f, 0x8015};
-        for (uint16_t sr : kSr) checkTrap(cpu, op, vector, sr);
+        for (uint16_t sr : kSr) checkTrap(cpu, op, vector, sr, m68010);
     }
     // The numbers in docs/testing.md and in the coverage denominators. Line A and line F have 4,096 opcodes each
-    CHECK_OP(0, valid, kInstructions);
+    CHECK_OP(0, valid, instructions);
     CHECK_OP(0xa000, invalid[1], 4096);
     CHECK_OP(0xf000, invalid[2], 4096);
-    printf("instructions: %d, illegal: %d, line A: %d, line F: %d\n", valid, invalid[0], invalid[1], invalid[2]);
+    printf("%s: instructions: %d, illegal: %d, line A: %d, line F: %d\n", m68010 ? "68010" : "68000", valid,
+           invalid[0], invalid[1], invalid[2]);
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc == 2 && strcmp(argv[1], "--list") == 0) {
+        int listed = 0;
+        for (int op = 0; op < 65536; op++) {
+            const Form* f = findForm(op);
+            if (!f) continue;
+            printf("%04x %s %s\n", op, f->ea ? "ea" : "-", f->name);
+            listed++;
+        }
+        return failures || listed != kInstructions ? 1 : 0;
+    }
+
+    checkModel<m68k::detail::Table68000>(false, kInstructions);
+#ifdef YAC68K_WITH_68010
+    checkModel<m68k::detail::Table68010>(true, kInstructions68010);
+#endif
     printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
     return failures ? 1 : 0;
 }
