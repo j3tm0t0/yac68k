@@ -28,9 +28,9 @@ int failures = 0;
 // exception). Also in tests/coverage/report.py and docs/testing.md
 const int kInstructions = 45815;
 #ifdef YAC68K_WITH_68010
-// The 68010 adds MOVE from CCR (50 opcodes: the data alterable modes), RTD, the two MOVEC opcodes and MOVES (42
-// memory alterable modes in 3 sizes)
-const int kInstructions68010 = kInstructions + 50 + 1 + 2 + 3 * 42;
+// The 68010 adds MOVE from CCR (50 opcodes: the data alterable modes), RTD, the two MOVEC opcodes, MOVES (42
+// memory alterable modes in 3 sizes) and BKPT (8)
+const int kInstructions68010 = kInstructions + 50 + 1 + 2 + 3 * 42 + 8;
 #endif
 
 #define CHECK_OP(op, a, b)                                                                                \

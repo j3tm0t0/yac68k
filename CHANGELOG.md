@@ -10,8 +10,8 @@ the changes listed under "Unreleased".
 ## Unreleased
 
 - The 68010, not complete yet: it is in the library only when that is built with `YAC68K_WITH_68010` (off by default).
-  So far: the vector base register, SFC and DFC, exception frames with a format word, MOVEC, MOVES, RTD, MOVE from
-  CCR, and MOVE from SR as a privileged instruction ([README](README.md#cpu-model), #81, #98, #105).
+  So far: the vector base register, SFC and DFC, exception frames with a format word, MOVEC, MOVES, RTD, BKPT, MOVE
+  from CCR, and MOVE from SR as a privileged instruction ([README](README.md#cpu-model), #81, #98, #105, #108).
 - `Bus::cpuSpaceRead()` and `Bus::cpuSpaceWrite()`, for the CPU space cycles of the 68010 and later models. They have
   defaults, so a class derived from `Bus` needs no change (#105).
 

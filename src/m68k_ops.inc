@@ -918,6 +918,25 @@ template <int MODEL> void Core<MODEL>::opIllegal(uint16_t op) {
     noTrace_ = true;
     illegal(op);
 }
+
+// BKPT #n on the 68010 (PRM 4-53, UM 5.1.4 and the note in 6.3.6): a breakpoint acknowledge cycle in CPU space with
+// all address lines low, before the stacking, then the illegal instruction exception whatever ended the cycle. Here
+// a read of size 2 at address 0 through Bus::cpuSpaceRead(); its value and result are ignored, and Cpu::busError()
+// in it is caught as in interrupt acknowledge. Cycles: UM Table 9-19 prints 45(5/4), which cannot be (odd); 46 is
+// taken here, as for an interrupt, the other exception with a 4-clock acknowledge cycle and 5 reads and 4 writes
+template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
+    cycles_ += 4;
+    if (YAC68K_SETJMP(iackAbort_)) {
+        inIack_ = false; // Cpu::busError() in the cycle: the same as a refused cycle
+    } else {
+        inIack_ = true;
+        uint32_t ignored = 0;
+        (void)bus_->cpuSpaceRead(0, 2, ignored);
+        inIack_ = false;
+    }
+    idle(4);
+    opIllegal(op);
+}
 template <int MODEL> void Core<MODEL>::opLineA(uint16_t) {
     noTrace_ = true;
     exception(10, pc_, 4);

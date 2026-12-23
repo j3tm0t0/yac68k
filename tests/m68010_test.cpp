@@ -958,6 +958,57 @@ void testMovesCallbacks() {
     CHECK_EQ(mem.r32(SSP - 12), DATA);
 }
 
+// ---------------------------------------------------------------- M9.4: BKPT
+
+// A Bus whose CPU space reads can end with Cpu::busError() (BERR), when cpu is set
+class BerrCpuSpaceMem : public Mem {
+public:
+    m68k::Cpu* cpu = nullptr;
+    bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override {
+        const bool ok = Mem::cpuSpaceRead(a, size, v);
+        if (cpu) cpu->busError(a, false, 7);
+        return ok;
+    }
+};
+
+// BKPT #n (PRM 4-53; UM 5.1.4 and 6.3.6): one breakpoint acknowledge cycle, a word read in CPU space at address 0
+// whatever n, before any write; then the illegal instruction exception (format $0 frame, the PC of the BKPT, no trace
+// after it) whether the cycle ends normally, refused (false), by the default of Bus, or by Cpu::busError(). 46 cycles:
+// UM Table 9-19 prints 45(5/4), which cannot be; 46 as for an interrupt (also 5 reads with an acknowledge cycle)
+void testBkpt() {
+    static BerrCpuSpaceMem mem;
+    static m68k::Cpu cpu(&mem);
+    for (int n = 0; n < 8; n++) {
+        for (int how = 0; how < 4; how++) { // answered, refused, default of Bus, busError()
+            const uint16_t sr = (n & 1) ? 0xa000 : 0x0015; // T set: no trace after it; user mode
+            start010(cpu, mem, sr, {(uint16_t)(0x4848 | n)});
+            mem.cpuSpaceFailAt = how == 1 ? 0 : -1;
+            mem.cpuSpaceDefault = how == 2;
+            mem.cpu = how == 3 ? &cpu : nullptr;
+            mem.clearLog();
+            CHECK_EQ(cpu.step(), 46);
+            CHECK_EQ(regs(cpu).pc, Mem::handler(4));
+            checkFrame0(mem, SSP - 8, sr, CODE, 4);
+            int found = 0, at = -1;
+            for (int i = 0; i < mem.count && i < 64; i++) {
+                if (mem.log[i].fc != 7) continue;
+                found++;
+                at = i;
+                CHECK_EQ(mem.log[i].addr, 0u);
+                CHECK_EQ(mem.log[i].size, 2);
+                CHECK_EQ(mem.log[i].write, false);
+            }
+            CHECK_EQ(found, how == 2 ? 0 : 1); // the default of Bus is not logged
+            for (int i = 0; i < at; i++) CHECK_EQ(mem.log[i].write, false);
+            CHECK_EQ(mem.count, (how == 2 ? 4 : 5) + 4);
+            mem.cpuSpaceFailAt = -1;
+            mem.cpuSpaceDefault = false;
+            mem.cpu = nullptr;
+            CHECK_EQ(cpu.step(), 4); // the handler's NOP: the CPU goes on normally
+        }
+    }
+}
+
 // The 68000 keeps its 3-word frame and reads the vectors from address 0
 void testM68000Unchanged() {
     static Mem mem;
@@ -992,6 +1043,7 @@ int main() {
     testMovesSameRegister();
     testMovesFaults();
     testMovesCallbacks();
+    testBkpt();
     printf(failures ? "FAILED (%d failures)\n" : "PASSED (%d failures)\n", failures);
     return failures ? 1 : 0;
 }
