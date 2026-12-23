@@ -7,6 +7,7 @@
 #endif
 
 namespace m68k {
+namespace detail {
 
 template <int MODEL> uint16_t Core<MODEL>::index_[65536];
 template <int MODEL> typename Core<MODEL>::Handler Core<MODEL>::handlers_[Core<MODEL>::MAX_HANDLERS];
@@ -631,6 +632,7 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
     return r;
 }
 
+} // namespace detail
 } // namespace m68k
 
 #include "m68k_ops.inc"

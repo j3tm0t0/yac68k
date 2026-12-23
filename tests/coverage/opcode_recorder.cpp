@@ -20,7 +20,7 @@ typedef m68k::detail::Table68000 T;
 T::Handler original[65536];
 char seen[65536];
 
-void record(m68k::Core<0>* cpu, uint16_t op) {
+void record(m68k::detail::Core<0>* cpu, uint16_t op) {
     if (seen[op] == '0') seen[op] = '1';
     if ((op & 0xfe01) == 0x6001 && !(cpu->a_[7] & 1)) seen[op] = '2';
     original[op](cpu, op); // a group 0 exception leaves with longjmp and does not return here

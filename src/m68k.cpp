@@ -7,6 +7,8 @@
 
 namespace m68k {
 
+using detail::Core;
+
 static_assert(sizeof(Core<0>) == sizeof(detail::CpuCore) && alignof(Core<0>) == alignof(detail::CpuCore),
               "Core<MODEL> must not add data members");
 
@@ -14,7 +16,7 @@ static_assert(sizeof(Core<0>) == sizeof(detail::CpuCore) && alignof(Core<0>) == 
 // Coverage builds only: instantiate every non-template member, so that one that nothing calls shows as not covered.
 // Other builds instantiate what is used: an explicit instantiation makes every member an exported weak symbol, which
 // costs a call through a stub per instruction on some platforms
-template class Core<0>;
+template class detail::Core<0>;
 #endif
 
 namespace {

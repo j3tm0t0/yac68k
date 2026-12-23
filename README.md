@@ -136,7 +136,7 @@ The header is `yac68k/m68k.h`; everything is in namespace `m68k`. `yac68k/m68k_i
 (operand size masks, sign extension) that other code may reuse.
 
 The API is what this section describes. `m68k::detail` (the state of the CPU in `detail::CpuCore`) is internal and
-may change; the instruction code is in the class template `Core` in `src/m68k_core.h`, which is not installed.
+may change; the instruction code is in the class template `detail::Core` in `src/m68k_core.h`, which is not installed.
 
 ### Memory map: the Bus
 

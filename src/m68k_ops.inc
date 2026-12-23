@@ -4,6 +4,7 @@
 // The cycles are 4 per bus access plus the internal cycles added with idle().
 
 namespace m68k {
+namespace detail {
 
 #define MODE ((op >> 3) & 7)
 #define REG (op & 7)
@@ -1055,4 +1056,5 @@ template <int MODEL> void Core<MODEL>::opNbcd(uint16_t op) {
 #undef REG
 #undef REG9
 
+} // namespace detail
 } // namespace m68k

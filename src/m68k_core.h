@@ -19,10 +19,11 @@
 #define YAC68K_HOT YAC68K_ALWAYS_INLINE
 
 namespace m68k {
+namespace detail {
 
 // MODEL: 0 for the MC68000 (the only model so far). Core<MODEL> adds no data members to CpuCore, so that Cpu can hold
 // any model's core in the same storage.
-template <int MODEL> class Core : public detail::CpuCore {
+template <int MODEL> class Core : public CpuCore {
 public:
     explicit Core(Bus* bus) : CpuCore(bus) {}
 
@@ -163,8 +164,6 @@ public:
     uint8_t sbcd(uint8_t s, uint8_t d);
 };
 
-namespace detail {
-
 // For the tests (opcode_test, the coverage recorder): the MC68000's opcode table. These are plain functions defined in
 // src/m68k.cpp, so that a test does not depend on which template members the library's object file happens to emit.
 struct Table68000 {
@@ -180,5 +179,4 @@ struct Table68000 {
 };
 
 } // namespace detail
-
 } // namespace m68k
