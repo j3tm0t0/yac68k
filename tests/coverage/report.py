@@ -1,6 +1,6 @@
 """Summarize the coverage measured by run.sh and compare it with the baseline (see README, Coverage).
 
-Input:  REPORT/<set>.txt   llvm-cov show -show-branches=count -show-instantiations=false
+Input:  REPORT/<set>.txt   llvm-cov show -show-branches=count -show-expansions -show-instantiations=false
         DATA/opcodes.txt   yac68k_opcode_test --list: every opcode that is a 68000 instruction
         DATA/<dir>/*.ops   opcode_recorder.cpp
 Output: REPORT/summary.md, REPORT/gaps-<set>.txt; exit status 1 if something got worse than the baseline.
@@ -16,16 +16,17 @@ import pathlib
 import re
 import sys
 
+INSTRUCTIONS = 45815  # opcodes in the list of opcode_test, which checks the same number
 SETS = {"unit": ["unit"], "unit+sst": ["unit", "sst"]}
 LINE = re.compile(r"^ *(\d+)\| *([0-9.]+[kMGTPEZY]?)?\|(.*)$")
-BRANCH = re.compile(r"^ *(?:\| *)*Branch \((\d+):(\d+)\): \[(.*)\]$")
+BRANCH = re.compile(r"^ *((?:\| *)*)Branch \((\d+):(\d+)\): \[(.*)\]$")
 COUNTS = re.compile(r"^(?:True: ([0-9.]+[kMGTPEZY]?|\d+), False: ([0-9.]+[kMGTPEZY]?|\d+)|Folded - Ignored)$")
 
 
 class File:
     def __init__(self):
         self.lines = {}  # line -> executed
-        self.branches = {}  # (line, column) -> [true taken, false taken]
+        self.branches = {}  # (line, position) -> [true taken, false taken]
         self.source = {}  # line -> text
 
     def missed_lines(self):
@@ -40,13 +41,14 @@ def read_show(path, root):
     """Parse the text output of llvm-cov show. Returns {relative file name: File}."""
     files = {}
     cur = None
+    line = 0  # last line of the file itself, as opposed to the body of a macro shown below it
     for raw in path.read_text(encoding="utf-8").splitlines():
         if raw.startswith("/") and raw.endswith(":"):
             cur = files.setdefault(str(pathlib.Path(raw[:-1]).relative_to(root)), File())
             continue
         m = LINE.match(raw)
         if m:
-            n = int(m[1])
+            n = line = int(m[1])
             cur.source[n] = m[3].strip()
             if m[2]:
                 cur.lines[n] = cur.lines.get(n, False) or m[2] != "0"
@@ -55,12 +57,16 @@ def read_show(path, root):
             sys.exit(f"{path}: cannot parse: {raw}")
         if "Branch (" in raw:
             m = BRANCH.match(raw)
-            counts = m and COUNTS.match(m[3])
+            counts = m and COUNTS.match(m[4])
             if not counts:
                 sys.exit(f"{path}: cannot parse: {raw}")
             if counts[1] is None:
                 continue  # constant condition in this instantiation
-            hits = cur.branches.setdefault((int(m[1]), int(m[2])), [False, False])
+            if m[1].count("|") > 1:  # in a macro: belongs to the line that uses it, not to the #define
+                key = (line, f"macro:{m[2]}:{m[3]}")
+            else:
+                key = (int(m[2]), f"{int(m[3]):03d}")
+            hits = cur.branches.setdefault(key, [False, False])
             hits[0] = hits[0] or counts[1] != "0"
             hits[1] = hits[1] or counts[2] != "0"
     if not files or not all(f.lines for f in files.values()):
@@ -72,7 +78,11 @@ def read_opcodes(path):
     valid = {}
     for line in path.read_text().splitlines():
         op, name = line.split(" ", 1)
+        if int(op, 16) in valid:
+            sys.exit(f"{path}: {op} appears twice")
         valid[int(op, 16)] = name
+    if len(valid) != INSTRUCTIONS or not all(0 <= op < 65536 for op in valid):
+        sys.exit(f"{path}: {len(valid)} opcodes, expected {INSTRUCTIONS}")
     return valid
 
 

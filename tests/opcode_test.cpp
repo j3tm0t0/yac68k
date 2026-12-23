@@ -17,6 +17,9 @@ namespace {
 
 int failures = 0;
 
+// 命令のオペコードの数 (不当命令の例外を起こすための命令 ILLEGAL、4AFC は含めない)。tests/coverage/report.py と README にもある
+const int kInstructions = 45815;
+
 #define CHECK_OP(op, a, b)                                                                                \
     do {                                                                                                  \
         unsigned long long va_ = (unsigned long long)(a), vb_ = (unsigned long long)(b);                 \
@@ -313,11 +316,14 @@ void checkTrap(m68k::Cpu& cpu, int op, int vector, uint16_t sr) {
 
 int main(int argc, char** argv) {
     if (argc == 2 && strcmp(argv[1], "--list") == 0) {
+        int listed = 0;
         for (int op = 0; op < 65536; op++) {
             const Form* f = findForm(op);
-            if (f) printf("%04x %s\n", op, f->name);
+            if (!f) continue;
+            printf("%04x %s\n", op, f->name);
+            listed++;
         }
-        return failures ? 1 : 0;
+        return failures || listed != kInstructions ? 1 : 0;
     }
 
     static m68k::Cpu cpu(&mem);
@@ -348,7 +354,7 @@ int main(int argc, char** argv) {
         for (uint16_t sr : kSr) checkTrap(cpu, op, vector, sr);
     }
     // README とカバレッジの分母にある数。ライン A とライン F は 4,096 個ずつ
-    CHECK_OP(0, valid, 45815);
+    CHECK_OP(0, valid, kInstructions);
     CHECK_OP(0xa000, invalid[1], 4096);
     CHECK_OP(0xf000, invalid[2], 4096);
     printf("instructions: %d, illegal: %d, line A: %d, line F: %d\n", valid, invalid[0], invalid[1], invalid[2]);

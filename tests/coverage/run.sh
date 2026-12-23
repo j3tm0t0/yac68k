@@ -37,6 +37,10 @@ sst=$(cd "$sst" && pwd)
 mkdir -p "${build:=$root/build-coverage}"
 build=$(cd "$build" && pwd)
 report=$build/report
+if [ -n "$(ls -A "$build")" ] && ! grep -qs '^YAC68K_COVERAGE:BOOL=ON' "$build/CMakeCache.txt"; then
+    echo "$build is not empty and not a build directory of this script" >&2
+    exit 1
+fi
 rm -rf "$report" "$build/data"
 mkdir -p "$report"
 
@@ -76,16 +80,16 @@ cover() {
     # the test programs and for hash 0 (an inline function of the header that one of the programs does not use), but
     # it would falsify the result for a function of the core.
     # shellcheck disable=SC2086
-    if "$LLVM_COV" report $objects -instr-profile="$build/data/$set_name.profdata" -dump 2>&1 |
-        grep 'hash-mismatch.*4m68k' | grep -v 'hash = 0x0$'; then
+    "$LLVM_COV" report $objects -instr-profile="$build/data/$set_name.profdata" -dump > "$build/data/dump.txt" 2>&1
+    if grep 'hash-mismatch.*4m68k' "$build/data/dump.txt" | grep -v 'hash = 0x0$'; then
         echo "coverage data does not match the programs" >&2
         exit 1
     fi
     # shellcheck disable=SC2086
-    "$LLVM_COV" show $objects -instr-profile="$build/data/$set_name.profdata" -show-branches=count \
+    "$LLVM_COV" show $objects -instr-profile="$build/data/$set_name.profdata" -show-branches=count -show-expansions \
         -show-instantiations=false "$root/src" "$root/include" > "$report/$set_name.txt"
     # shellcheck disable=SC2086
-    "$LLVM_COV" show $objects -instr-profile="$build/data/$set_name.profdata" -show-branches=count \
+    "$LLVM_COV" show $objects -instr-profile="$build/data/$set_name.profdata" -show-branches=count -show-expansions \
         -show-instantiations=false -format=html -output-dir="$report/$set_name-html" "$root/src" "$root/include"
 }
 cover unit "$build/data/unit"

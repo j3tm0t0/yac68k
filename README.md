@@ -225,7 +225,8 @@ cd build && ctest
   [THIRD_PARTY.md](THIRD_PARTY.md)).
 - `opcode_test`: the opcode map. Each of the 65,536 opcodes is compared with a table of the 68000 instructions and
   their addressing modes written from the M68000 Family Programmer's Reference Manual, independently of the decoder.
-  The 19,721 others are executed, and must take the illegal instruction, line A or line F exception.
+  45,815 are instructions. The 19,721 others (with `ILLEGAL`, 4AFC) are executed, and must take the illegal
+  instruction, line A or line F exception.
 - `hello`: the example.
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
   the test data is given with `YAC68K_SST_DIR`.
@@ -253,8 +254,8 @@ regenerate the baseline then, too. The numbers depend on the LLVM version: the b
 - Lines and branches of a template are counted once, as covered if any instantiation covers them. The opcode count
   shows whether each size and addressing mode was used.
 - An opcode counts as executed when the instruction ran to its end, not when it ended in a bus error, an address error
-  or a privilege violation (except BRA and BSR with an odd 8-bit displacement, which always end in an address error). `opcode_test` does not
-  execute valid opcodes, so that it does not hide missing tests.
+  or a privilege violation (except BRA and BSR with an odd 8-bit displacement, which always end in an address error).
+  `opcode_test` does not execute valid opcodes, so that it does not hide missing tests.
 - Coverage counts what was executed, also by SingleStepTests that fail and are accepted by `tests/sst/baseline.txt`.
 
 ### SingleStepTests/m68000
