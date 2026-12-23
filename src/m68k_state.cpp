@@ -441,7 +441,7 @@ void CpuCore::getMmuRegisters(MmuRegisters& r) const {
 
 // Everything is checked before anything changes. A changed register is checked as PMOVE checks it (UM 9-53, 9-54);
 // an unchanged one is not, so that the values after reset (CRP and SRP with DT = 0) can be written back. PMOVE without
-// FD also flushes the ATC; this will too, when the ATC exists (M12.3)
+// FD also flushes the ATC, and so does this, whatever changed
 bool CpuCore::setMmuRegisters(const MmuRegisters& r) {
     if (!hasMmu()) return false;
     if ((r.tc & ~TC_BITS) != 0 || ((r.tt0 | r.tt1) & ~TT_BITS) != 0 || (r.mmusr & ~MMUSR_BITS) != 0) return false;
