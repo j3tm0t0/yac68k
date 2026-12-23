@@ -27,8 +27,10 @@ int failures = 0;
 // The number of instruction opcodes (without ILLEGAL, 4AFC, the instruction that takes the illegal instruction
 // exception). Also in tests/coverage/report.py and docs/testing.md
 const int kInstructions = 45815;
+#ifdef YAC68K_WITH_68010
 // The 68010 adds MOVE from CCR (50 opcodes: the data alterable modes), RTD and the two MOVEC opcodes
 const int kInstructions68010 = kInstructions + 50 + 1 + 2;
+#endif
 
 #define CHECK_OP(op, a, b)                                                                                \
     do {                                                                                                  \
