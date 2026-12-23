@@ -409,7 +409,11 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     uint32_t a = addr;
     uint16_t g;
     uint8_t v;
-    if (MODEL >= 2) lockBegin020(a); // a bus error in the locked sequence (src/m68020_fault.inc)
+    if (MODEL >= 2 && lockBegin020(a, v)) { // completed before a bus error after it (src/m68020_fault.inc)
+        logic<1>(v);
+        prefetch();
+        return;
+    }
     if (MODEL == 1 && replaying() && gateRead(a, g, false)) {
         v = (uint8_t)g;
     } else {
@@ -432,7 +436,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
         bus_->tasWrite(a & busMask(), v | 0x80, fcData());
         noteWrite();
     }
-    if (MODEL >= 2) lockEnd020();
+    if (MODEL >= 2) lockEnd020(v);
     prefetch();
 }
 

@@ -441,6 +441,7 @@ public:
     // RTE of a $B frame: the faulted operand had faultSkip_ bytes done, those read in faultPart_; faultData_ is the
     // data input buffer (DF clear on a read)
     uint32_t faultPart_ = 0, faultData_ = 0;
+    uint32_t snapOtherSsp_ = 0; // the SSP that M did not select at the start (the snapshot has the two others)
     uint8_t faultSkip_ = 0;
     // An odd branch target: the address error is taken at the instruction boundary, as a $A frame
     bool pipeFault_ = false;

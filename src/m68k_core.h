@@ -278,15 +278,16 @@ public:
     void writeRest020(int n, uint32_t addr, uint32_t v, int fc);
     bool gateRead020(int size, uint32_t addr, int fc, uint32_t& v);
     bool gateWrite020(int size, uint32_t addr, uint32_t v, int fc);
-    void lockBegin020(uint32_t addr);
+    bool lockBegin020(uint32_t addr, uint8_t& v);
     void lockWrite020(uint32_t v);
-    void lockEnd020();
+    void lockEnd020(uint8_t v);
     void oddTarget020(uint32_t addr);
     void pipeFault020();
     [[noreturn]] void fault020(int vector, uint32_t addr, bool write, int fc, uint16_t old);
     void rteA020(uint32_t sp, uint32_t hi, uint32_t lo);
     void rteB020(uint32_t sp, uint32_t hi, uint32_t lo);
     YAC68K_ALWAYS_INLINE void beginInstr020(uint16_t op);
+    void beginSnap020();
     static bool srWrite020(uint16_t op);
     bool traced020() const;
     static int format020(int vector);
