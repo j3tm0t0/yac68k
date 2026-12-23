@@ -289,6 +289,8 @@ void testFormat2() {
         // CHK: X kept, N set as Dn < 0; Z, V, C undefined (PRM 4-69)
         {"CHK.W D0,D2", {0x4580}, 1, 0x10, CHK, 0x18, 0x18},
         {"CHK.L D0,D2", {0x4500}, 1, 0x10, CHK, 0x18, 0x18},
+        // Above the bound: D0 = 5 > D1 = 0, N cleared
+        {"CHK.W D1,D0 above the bound", {0x4181}, 1, 0x18, CHK, 0x18, 0x10},
         // CHK2: X kept, Z clear (not equal to a bound), C set (out of bounds); N, V undefined (PRM 4-71)
         {"CHK2.L (A0),D2", {0x04d0, 0x2800}, 2, 0x14, CHK, 0x15, 0x11},
         // TRAPV, TRAPcc: the CCR is not changed (PRM 4-188 ff.)
@@ -412,6 +414,8 @@ void testTrace() {
         if (!c.traced) {
             check(c.name, "PC", s.r.pc, c.pc);
             check(c.name, "SR", s.r.sr, c.srAfter);
+            checkStacks(c.name, USP, ISP, MSP);
+            for (int i = 0; i < mem.count; i++) expect(c.name, "a write", !mem.log[i].write);
             continue;
         }
         // Format $2: the next instruction and the address of the traced one (UM table 6-5)
@@ -478,11 +482,12 @@ void testTrace() {
         load(sr, chk, 1);
         cpu.step();
         if (state().r.pc == handler(CHK)) cpu.step();
-        check(name, "CHK frame: stacked SR without the CCR", mem.r16(ISP - 12) & 0xff00, sr);
+        // X clear and kept, N set (D2 < 0); Z, V, C undefined (PRM 4-69)
+        check(name, "CHK frame: stacked SR (defined bits)", mem.r16(ISP - 12) & 0xff18, sr | 0x08);
         mem.w16(ISP - 12, sr);
         checkFrame(name, ISP - 12, 2, CHK, sr, CODE + 2, CODE);
         const uint32_t sp = ISP - 12 - 12;
-        check(name, "trace frame: stacked SR without the CCR", mem.r16(sp) & 0xff00, 0x2000);
+        check(name, "trace frame: stacked SR (defined bits)", mem.r16(sp) & 0xff18, 0x2008);
         check(name, "trace frame: stacked PC", mem.r32(sp + 2), handler(CHK));
         check(name, "trace frame: format / vector offset", mem.r16(sp + 6), 0x2000 | TRACE * 4);
         check(name, "PC", state().r.pc, handler(TRACE));
@@ -666,10 +671,14 @@ void testRte() {
     {
         const char* name = "RTE, $1 on the ISP, then format $3 on the MSP";
         load(0x2700, rte, 1);
-        putFrame(ISP - 8, 1, 0x3700, 0x11111110);
+        putFrame(ISP - 8, 1, 0x3215, 0x11111110);
         putFrame(MSP - 8, 3, 0x0004, target);
         setSupervisorStacks(ISP - 8, MSP - 8);
         cpu.step();
+        // The throwaway frame's SR is loaded before the next frame is examined (UM 6-20, figure 6-7): the format
+        // error happens with it
+        check(name, "SR", state().r.sr, 0x3215);
+        check(name, "stacked SR", mem.r16(MSP - 16), 0x3215);
         check(name, "PC", state().r.pc, handler(FORMAT_ERROR));
         check(name, "stacked PC", mem.r32(MSP - 14), CODE);
         check(name, "format / vector offset", mem.r16(MSP - 10), FORMAT_ERROR * 4);
