@@ -108,6 +108,7 @@ class Builder:
         tests = sorted((ROOT / "tests").glob("*_test.cpp")) + sorted((ROOT / "tests").glob("*/*_test.cpp"))
         # Not the comparisons with GNU MPFR, which need that library
         self.tests = [t for t in tests if "<mpfr.h>" not in t.read_text(encoding="utf-8")]
+        self.left_out = [self.name(t) for t in tests if t not in self.tests]
         self.units = sorted((ROOT / "src").glob("*.cpp"))
 
     def compile(self, source, tree, out, optimize="-O1"):
@@ -184,7 +185,7 @@ class Builder:
             if changed in self.uses[i]:
                 test_object = tree / f"test{i}.o"
                 error = self.compile(t, tree, test_object)
-            error = error or self.error([self.cxx, str(test_object), *core, "-o", str(program)])
+            error = error or self.error([self.cxx, "-pthread", str(test_object), *core, "-o", str(program)])
             if error:
                 return None, error
             try:
@@ -224,14 +225,18 @@ def main():
     mutations = read_mutations(pathlib.Path(__file__).with_name("mutations.txt"))
     texts = {p: p.read_text(encoding="utf-8") for p in sources()}
     code = {p: tokens(text) for p, text in texts.items()}
+
+    def stale(m, error):
+        print(f"DOES NOT APPLY  [{m.name}] (mutations.txt:{m.line}): {error}")
+        if args.check and os.environ.get("GITHUB_ACTIONS") == "true":  # shown with the pull request
+            print(f"::warning file=tests/mutation/mutations.txt,line={m.line}::[{m.name}] does not apply: {error}")
+
     # All entries are looked up first, also those that --only leaves out
     places, bad = {}, 0
     for m in mutations:
         places[m.name], error = find(m, code)
         if error:
-            print(f"DOES NOT APPLY  [{m.name}] (mutations.txt:{m.line}): {error}")
-            if args.check and os.environ.get("GITHUB_ACTIONS") == "true":  # shown with the pull request
-                print(f"::warning file=tests/mutation/mutations.txt,line={m.line}::[{m.name}] does not apply: {error}")
+            stale(m, error)
             bad += 1
     selected = [m for m in mutations if places[m.name] and (not args.only or args.only in m.name)]
     if args.only and not selected:
@@ -239,9 +244,16 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="yac68k-mutation-") as tmp:
         builder = Builder(os.path.abspath(cxx), pathlib.Path(tmp))  # absolute, as it runs in other directories
+        if builder.left_out:
+            print(f"left out, as they need GNU MPFR: {', '.join(builder.left_out)}")
         for m in mutations:
-            if m.test and m.test not in map(builder.name, builder.tests):
-                sys.exit(f"mutations.txt:{m.line}: there is no test {m.test}")
+            if not m.test or m.test in map(builder.name, builder.tests):
+                continue
+            error = f"the test {m.test} {'is left out' if m.test in builder.left_out else 'does not exist'}"
+            if not args.check:
+                sys.exit(f"mutations.txt:{m.line}: {error}")
+            stale(m, error)
+            bad += places[m.name] is not None  # otherwise it is counted already
         original = builder.tree("original")
         failed, error = None, builder.compile_original(original)
         if not error:

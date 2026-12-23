@@ -149,8 +149,8 @@ tests/mutation/run.py --check         # no mutation, only the unchanged core
 
 It needs Python 3.8 and a C++ compiler (`--cxx`; default `$CXX`, or `c++`). Run it by hand after a change of the structure
 of the core or of the tests, and for a new CPU model. CI runs only `--check`: the unchanged core must pass, so that the
-script keeps working. Entries that no longer fit the source give a warning there, not a failure. The entries are in
-`tests/mutation/mutations.txt`:
+script keeps working. Entries that no longer fit the source, or name a test that does not run, give a warning there, not a
+failure. The entries are in `tests/mutation/mutations.txt`:
 
 ```
 [CHK: exception for a value equal to the bound]
