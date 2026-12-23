@@ -72,8 +72,9 @@ Source compatibility holds for code that uses the API as documented. It does not
 
 - New types, functions and CPU models.
 - New `Bus` methods with a default that keeps the old behaviour.
-- New fields in `Registers`, where 0 means the old behaviour. Value-initialize a `Registers` that you fill yourself
-  (`m68k::Registers r{};`), or start from `getRegisters()`.
+- New fields in `Registers`, where 0 means the old behaviour, for registers that all models have. Registers of later
+  models go into separate structs (see [CPU models](#cpu-models)). Value-initialize a `Registers` that you fill
+  yourself (`m68k::Registers r{};`), or start from `getRegisters()`.
 - New fields in `CpuState`, under the [saved states](#saved-states) rules.
 - New source files. Use the variables of `yac68k.cmake` / `yac68k.mk`, or all of `src/*.cpp`, not a list of your own.
 - Changes of the emulated behaviour.
