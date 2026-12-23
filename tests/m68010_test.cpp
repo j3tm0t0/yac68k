@@ -1427,6 +1427,26 @@ void testRteSecondFault() {
                 CHECK_EQ(mem.r32(base + 4 * k), k < 8 ? r.d[k] : r.a[k - 8]);
         }
     }
+    // MOVEM.L D0-D1,-(A7) with SSP 0 (the stack wraps to the top of memory): the first write of D0 fails, after D1
+    // is written. The frame goes below both
+    {
+        start010(cpu, mem, 0x2700, {0x48e7, 0xc000});
+        mem.w16(Mem::handler(2), 0x4e73);
+        m68k::Registers r = regs(cpu);
+        r.ssp = 0;
+        r.d[0] = 0x01234567;
+        r.d[1] = 0x89abcdef;
+        cpu.setRegisters(r);
+        mem.clearLog();
+        mem.failAt = 2; // D1 low, D1 high, then D0 low
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+        CHECK_EQ(regs(cpu).ssp, 0u - 8 - 58);
+        cpu.step(); // RTE
+        CHECK_EQ(regs(cpu).ssp, 0u - 8);
+        CHECK_EQ(mem.r32(0xfff8), 0x01234567u);
+        CHECK_EQ(mem.r32(0xfffc), 0x89abcdefu);
+    }
     // The same to an odd PC: an address error, kind 0; its RTE runs the RTE again, and takes the address error again
     start010(cpu, mem, 0x2700, {0x4e73});
     mem.w16(Mem::handler(3), 0x4e73);
