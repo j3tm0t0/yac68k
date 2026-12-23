@@ -5,8 +5,8 @@
 // The FPU is called through the pointers in it, and no function here has "fpu" in its name or a type of the FPU among
 // its parameters, so that a program without the FPU has none of its symbols (tests/baremetal, check-without-fpu).
 //
-// Sources: M68040 User's Manual (UM40) section 9 and 8.4.4, and the PRM, section 5 and 6. The choices are in README,
-// "CPU model".
+// Sources: M68040 User's Manual (UM40) section 9 and 8.4.4, and the PRM, section 5 and 6. The choices are in
+// docs/fpu.md, "In the CPU".
 //
 // - An addressing mode that the instruction does not have, as an unknown command word: line F, frame $0, with nothing
 //   before it (UM40 9-20).

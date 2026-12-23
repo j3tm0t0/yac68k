@@ -77,12 +77,15 @@ returns false and changes nothing for a bit that does not exist. `Cpu::reset()` 
 "UM40" is the M68040 User's Manual. The order of an instruction (`src/m68040_fp.inc`):
 
 1. A command word or an addressing mode that does not exist is a line F exception with frame $0, before anything else.
+   (A reserved format of an indexed mode's extension word is an illegal instruction, as elsewhere.)
 2. An exception of an earlier instruction comes next, with frame $0 and the address of this instruction. FSAVE and
    FRESTORE do not report it.
 3. Extension words and operands are read. After a bus error in them, or in a write of the operand, An, the registers and
    the state for FSAVE are as before the instruction. FMOVEM reads all of memory before it changes a register. The fetch
    of the words after the instruction comes last, when it is complete, as for the integer instructions.
-4. An exception of the instruction itself has the address of the next one: frame $2 with vector 11 for an instruction
+4. BSUN is taken before the conditional instruction does anything, also before FScc reads a pointer of its addressing
+   mode: frame $0 with the address of this instruction (UM40 9-26).
+5. Another exception of the instruction itself has the address of the next one: frame $2 with vector 11 for an instruction
    that the chip leaves to software (UM40 9-21), $3 for FMOVE to memory or a data register (UM40 8-23). No trace
    exception follows.
 
