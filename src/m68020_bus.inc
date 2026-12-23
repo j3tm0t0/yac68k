@@ -14,7 +14,7 @@ template <int MODEL> uint8_t* Core<MODEL>::cyclePage(uint32_t addr, int fc, bool
     int s = (fc >> 2) & 1;
     uint32_t page = addr >> 16;
     uint8_t* p = nullptr;
-    const ExtHeader* e = ext_;
+    const ExtHeader* e = extMem_ ? ext() : nullptr;
     int cls = 0;
     if (page < (uint32_t)FAST_PAGES) {
         p = write ? fastWrite_[s][page] : const_cast<uint8_t*>(fastRead_[s][page]);

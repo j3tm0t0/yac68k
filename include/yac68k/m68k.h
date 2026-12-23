@@ -102,7 +102,8 @@ public:
     virtual uint32_t read32(uint32_t addr, int fc) { return readTwo16(addr, fc); }
     virtual void write32(uint32_t addr, uint32_t value, int fc) { writeTwo16(addr, value, fc); }
     // The port width in bits (8, 16 or 32) of what is at addr, as the device signals it in each bus cycle
-    // (DSACK1/DSACK0). Asked once per bus cycle, before its calls, but not for fast pages (32 bits): addr is the
+    // (DSACK1/DSACK0). Asked once per bus cycle, before its calls, unless the page's bus class gives a width
+    // (Cpu::setBusClass()) or it is a fast page (then 32 bits): addr is the
     // address of the cycle's first byte (not rounded down to a multiple of 4; 24 bits on the 68EC020), fc the
     // function code of the cycle. Other values count as 32.
     virtual int portWidth(uint32_t addr, int fc) {
@@ -216,13 +217,18 @@ struct CpuState {
 namespace detail {
 
 // The extension block (Cpu::setExtension()), in memory that the user gives. Internal layout: a header, then the detail
-// blocks. Only trivial types, so that the bytes need no construction
+// blocks, each at a byte offset. setExtension() constructs the header there and takeDetail() each block when it is
+// taken (placement new: their lifetime begins there); they are reached through YAC68K_LAUNDER
 struct ExtDetail { // one 16 MB area above the first
+    static void* operator new(size_t, void* p) noexcept { return p; }
+    static void operator delete(void*, void*) noexcept {}
     uint8_t pageClass[256];
     const uint8_t* fastRead[2][256]; // [0] user, [1] supervisor, as CpuCore::fastRead_
     uint8_t* fastWrite[2][256];
 };
 struct ExtHeader {
+    static void* operator new(size_t, void* p) noexcept { return p; }
+    static void operator delete(void*, void*) noexcept {}
     static constexpr int CLASSES = 16;
     static constexpr uint8_t AREA_DETAIL = 0x80; // area[]: AREA_DETAIL + the number of its detail block
     uint8_t classWidth[CLASSES];                 // BusClass::portWidth
@@ -262,9 +268,8 @@ public:
     bool setPageClass(uint32_t firstPage, uint32_t count, int n);
     bool setFastPage32(bool supervisor, uint32_t page, const uint8_t* read, uint8_t* write);
     ExtDetail* takeDetail(int area);
-    ExtDetail* extDetail(int block) const {
-        return reinterpret_cast<ExtDetail*>(reinterpret_cast<unsigned char*>(ext_) + EXT_HEADER_SIZE) + block;
-    }
+    ExtHeader* ext() const; // the header of the extension block (only when extMem_ is set)
+    ExtDetail* extDetail(int block) const;
 
     uint32_t d_[8];
     uint32_t a_[8];       // a_[7] is the active SP
@@ -366,7 +371,7 @@ public:
     uint32_t cacr_ = 0, caar_ = 0;
     static constexpr uint32_t CACR_BITS = 3; // E and F: the bits of CACR that are stored
     uint32_t addrMask_ = 0xffffff; // address bits on the bus: 32 on the 68020 (Core<2> only; the others mask 24)
-    ExtHeader* ext_ = nullptr;     // the extension block, or nullptr (used by the 68020 only)
+    unsigned char* extMem_ = nullptr; // the memory of the extension block, or nullptr (used by the 68020 only)
 };
 
 } // namespace detail
@@ -387,6 +392,13 @@ public:
 #ifndef YAC68K_LAUNDER
 #define YAC68K_LAUNDER(p) (p)
 #endif
+
+namespace detail {
+inline ExtHeader* CpuCore::ext() const { return YAC68K_LAUNDER(reinterpret_cast<ExtHeader*>(extMem_)); }
+inline ExtDetail* CpuCore::extDetail(int block) const {
+    return YAC68K_LAUNDER(reinterpret_cast<ExtDetail*>(extMem_ + EXT_HEADER_SIZE + (size_t)block * sizeof(ExtDetail)));
+}
+} // namespace detail
 
 // For functions whose result says whether they did anything (setModel(), setControlRegisters(), loadState()): a
 // warning when it is ignored.
