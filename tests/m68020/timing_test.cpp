@@ -171,7 +171,7 @@ struct State {
     m68k::Registers r;
     uint32_t stack[4]; // on the stack
     int stackCount;
-    uint32_t data; // all of the memory from DATA to DATA + 0x400
+    uint32_t data; // all of the memory from DATA - 4 to DATA + 0x400
 };
 
 State usual() {
@@ -212,7 +212,7 @@ Result measure(const char* name, const Code& code, const State& s, bool cache, i
     expect(cpu.setControlRegisters(control), name, "setControlRegisters()");
     for (int pass = cache ? 0 : 1; pass < 2; pass++) {
         for (uint32_t a = 0; a < sizeof bus.mem; a += 4) bus.put32(a, FILL);
-        for (uint32_t a = DATA; a < DATA + 0x400; a += 4) bus.put32(a, s.data);
+        for (uint32_t a = DATA - 4; a < DATA + 0x400; a += 4) bus.put32(a, s.data);
         for (uint32_t a = CODE; a < HANDLER + 0x40; a += 2) bus.put16(a, NOP);
         for (uint32_t v = 0; v < 256; v++) bus.put32(VECTORS + 4 * v, HANDLER);
         uint32_t at = CODE + 2 + 2 * (uint32_t)shift;
@@ -715,7 +715,8 @@ void testControl() {
         testRow("CHK2 EA,Rn", 0x00c0 | size << 9, CONTROL, PC_RELATIVE | COUNTS_OPEN, Code().add(0x1800), 0, s);
     }
     // FILL is also a descriptor and a frame of type $00
-    testRow("CALLM (Type 0)", 0x06c0, CONTROL, PC_RELATIVE | COUNTS_OPEN, Code().add(0));
+    // Not with the PC: the Bus could not tell the descriptor from the first instruction of the module
+    testRow("CALLM (Type 0)", 0x06c0, CONTROL, COUNTS_OPEN, Code().add(0));
     testPlain("RTM (Type 0)", 0x06c1, COUNTS_OPEN);
     testRow("JMP", 0x4ec0, CONTROL, PC_RELATIVE);
     testRow("JSR", 0x4e80, CONTROL, PC_RELATIVE);
