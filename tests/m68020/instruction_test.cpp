@@ -59,7 +59,9 @@ void testDivide() {
         const int dq = (int)rnd.below(8), dr = (int)rnd.below(8);
         Code c;
         c.add(0).add((uint32_t)(dq << 12 | (sgn ? 0x800 : 0) | (quad ? 0x400 : 0) | dr));
-        const uint32_t divisor = rnd.value();
+        // One case in 16: -2^63 / -1, whose quotient does not fit into 64 bits either
+        const bool limit = built && sgn && quad && dq != dr && rnd.chance(2);
+        const uint32_t divisor = limit ? 0xffffffff : rnd.value();
         int field = 0x3c;
         if (built) c.addLong(divisor);
         else field = randomEa(c, rnd, DATA_MODES, 4);
@@ -69,8 +71,8 @@ void testDivide() {
         const uint64_t dividend = q * (sgn ? (uint64_t)(int64_t)(int32_t)divisor : divisor) + rnd.below(5) - 2;
         t.prepare(c, seed);
         if (built) {
-            t.m.d[dr] = (uint32_t)(dividend >> 32);
-            t.m.d[dq] = (uint32_t)dividend;
+            t.m.d[dr] = limit ? 0x80000000 : (uint32_t)(dividend >> 32);
+            t.m.d[dq] = limit ? 0 : (uint32_t)dividend;
         }
         t.run("DIV.L", [&](Model& m) {
             m.word();

@@ -612,6 +612,11 @@
 @ m68020/instruction_test
 
 
+[68020: DIVS.L: -2^63 / -1 is not looked for]
+- if ((v == -1 && n == INT64_MIN) || n / v < INT32_MIN || n / v > INT32_MAX) {
++ if ((v == -1 && n == INT64_MIN) ? false : n / v < INT32_MIN || n / v > INT32_MAX) {
+@ m68020/instruction_test
+
 [68020: long DIV with Dr = Dq keeps the remainder]
 - d_[dr] = rem;
 - d_[dq] = q;
