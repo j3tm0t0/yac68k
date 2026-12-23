@@ -58,7 +58,8 @@ public:
     // - kOperandOut: 55 for a denormalized or unnormalized number, and the arithmetic exceptions
     // For other exceptions with a result in an FP register it returns 0, and the exception is pending.
     int execute(const Command& c, uint32_t address, uint32_t data[3]);
-    // The stack frame for the vector that the last execute() returned: 2 or 3
+    // The stack frame, 2 or 3, for the vector that execute() or unimplementedCondition() has just returned. Not for a
+    // vector that was pending before, and not for kIllegal: these have frame 0
     int frameFormat() const { return frameFormat_; }
 
     // After execute() of kOperandOut: whether data is to be stored. False only for vector 55
