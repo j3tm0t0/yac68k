@@ -73,7 +73,7 @@ a command word, reads the response register, and does what the response asks for
 instruction is executed at once, so the FPU is never busy, but the responses still come in the order of the manual. A
 driver has to poll as the manual describes, because execution times may be added later.
 
-The chip sees only address bits 4-1 on this bus, so every byte access is an access to the whole register:
+The chip sees only address bits 4-1 on this bus, so every byte access is an access to the whole word:
 
 ```cpp
 uint8_t read8(uint32_t a) { return (uint8_t)(a & 1 ? fpu.read16(a) : fpu.read16(a) >> 8); }
@@ -82,7 +82,8 @@ void write8(uint32_t a, uint8_t v) { fpu.write16(a, (uint16_t)(v * 0x0101)); } /
 
 Each read of a byte of the response register moves the dialog on, at $00 as well as at $01. A driver that reads $00 and
 then $01 gets the upper byte of one response and the lower byte of the next one. It has to read the word. Byte accesses
-are right for operands of one byte, and for the control register, where any write counts.
+are right for the control register, where any write counts, and for operands of one byte. Such an operand is in the
+upper half of the word, so it has to be read at $10; with a read at $11 it is lost.
 
 FSAVE and FRESTORE have no frames yet. The save register returns the null format word if nothing was executed since the
 reset, and the invalid one ($0200) otherwise. The restore register accepts the null format word, which resets the FPU.

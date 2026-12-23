@@ -39,7 +39,7 @@ public:
 
     // An access to the register that bits 4-1 of the address select. The other bits are ignored. The registers are
     // 16 bits wide on this bus (the 32-bit ones take two accesses), and the chip does not see which byte the CPU wants:
-    // an access to one byte has the effect of an access to the whole word, in particular each byte that is read from
+    // an access to one byte has the effect of an access to the whole word. In particular each byte that is read from
     // the response register moves the dialog on. So for a byte the user calls read16() too and takes one half, or
     // write16() with the byte in both halves, as the 68000 puts it on the bus:
     //   read8:  (uint8_t)(address & 1 ? read16(address) : read16(address) >> 8)

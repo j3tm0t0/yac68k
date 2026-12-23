@@ -284,9 +284,10 @@ void testAccesses() {
         prepared.read16(kResponse);
         writeLong(prepared, kOperand, kFpsr);
         writeLong(prepared, kOperand, 0xabcdef98);
+        const FpuState base = stateOf(prepared).fpu;
         t.enter(prepared);
         const Mc68881State state = stateOf(prepared);
-        const uint32_t fpsr = strcmp(t.name, "executed") ? kFpsr : 0x00000008; // that instruction is complete
+        const bool executed = !strcmp(t.name, "executed"); // that instruction is complete, the others have changed nothing
         for (int address = 0; address < 0x20; address += 2) {
             for (int write = 0; write < 2; write++) {
                 Mc68881 d;
@@ -314,7 +315,7 @@ void testAccesses() {
                     unchanged = true;
                 } else if (address == kControl && write) {
                     CHECK_EQ(d.read16(kResponse), 0x0802);
-                    CHECK_EQ(stateOf(d).fpu.fpsr, fpsr); // not that of the conversion
+                    CHECK_EQ(same(stateOf(d).fpu, executed ? state.fpu : base), 1);
                     continue;
                 } else if (address == kCommand || address == kCondition) {
                     violation = write && !t.idle;
@@ -338,7 +339,7 @@ void testAccesses() {
                 if (unchanged) CHECK_EQ(same(stateOf(d), state), 1);
                 CHECK_EQ(d.read16(kResponse) == 0x1d0d, violation);
                 if (violation) {
-                    CHECK_EQ(stateOf(d).fpu.fpsr, fpsr);
+                    CHECK_EQ(same(stateOf(d).fpu, executed ? state.fpu : base), 1);
                     // It stays until the write to the control register
                     d.write16(kCommand, 0);
                     CHECK_EQ(d.read16(kResponse), 0x1d0d);
@@ -498,6 +499,76 @@ void testHalves() {
     CHECK_EQ(d.read16(kResponse), 0x0802);
 }
 
+// FMOVEM with values and bus accesses written out
+void testRegisters() {
+    Mc68881 d;
+    d.write16(kCommand, 0xd810); // FMOVEM.X (An)+,D1: the list $A0 is FP0 and FP2
+    CHECK_EQ(d.read16(kResponse), 0x8c01);
+    writeLong(d, kOperand, 0x123456a0);
+    CHECK_EQ(d.read16(kResponse), 0x810c);
+    CHECK_EQ(d.read16(kSelect), 0xa000);
+    static const uint32_t kValues[] = {0x3fff0000, 0x80000000, 0, 0xc0000000, 0xa0000000, 1};
+    for (int i = 0; i < 6; i++) {
+        CHECK_EQ(d.read16(kResponse), 0x8900);
+        writeLong(d, kOperand, kValues[i]);
+        const FpuState s = stateOf(d).fpu; // each register changes with its last long word
+        CHECK_EQ(s.fp[0].signExp, i < 2 ? 0x7fff : 0x3fff);
+        CHECK_EQ(s.fp[2].signExp, i < 5 ? 0x7fff : 0xc000);
+        CHECK_EQ(s.fp[1].signExp, 0x7fff);
+    }
+    CHECK_EQ(d.read16(kResponse), 0x0802);
+    CHECK_EQ(stateOf(d).fpu.fp[2].mant, 0xa000000000000001ULL);
+    d.write16(kCommand, 0xe005); // FMOVEM.X FP0/FP2,-(An): in this order of the list FP2 comes first
+    CHECK_EQ(d.read16(kResponse), 0xa10c);
+    CHECK_EQ(d.read16(kSelect), 0x0500);
+    for (int i = 0; i < 6; i++) CHECK_EQ(readLong(d, kOperand), kValues[(i + 3) % 6]);
+    CHECK_EQ(d.read16(kResponse), 0x0802);
+    // An abort after the first register: that one stays
+    d.write16(kCommand, 0xd0c0); // FP0 and FP1
+    d.read16(kResponse);
+    d.read16(kSelect);
+    for (int i = 0; i < 4; i++) writeLong(d, kOperand, 0);
+    d.write16(kControl, 1);
+    CHECK_EQ(stateOf(d).fpu.fp[0].signExp, 0);
+    CHECK_EQ(stateOf(d).fpu.fp[1].signExp, 0x7fff);
+}
+
+// Every state that loadState() accepts can go on with any accesses (sanitizers), and stays one that can be loaded
+void testArbitraryStates() {
+    uint32_t random = 9;
+    const auto next = [&random] { return (random = random * 1103515245 + 12345) >> 8; };
+    int accepted = 0;
+    for (int i = 0; i < 100000 && failures < 10; i++) {
+        Mc68881State s = stateOf(Mc68881());
+        s.phase = (uint8_t)(next() % 11);
+        s.longs = (uint8_t)(next() % 4);
+        s.registers = (uint8_t)(next() % 10);
+        s.word = (uint16_t)next();
+        s.dn = next();
+        if (next() % 2) s.vector = 52;
+        s.primitive = 0x1d34;
+        s.fpsr = next() & 0x0ffffff8;
+        s.fpu.fpcr = next() & 0xfff0;
+        Mc68881 d;
+        if (!d.loadState(s)) continue;
+        accepted++;
+        for (int j = 0; j < 40; j++) {
+            const uint32_t r = next();
+            const uint32_t address = r & 7 ? (r >> 3 & 1 ? kResponse : kOperand + (j & 1) * 2) : r >> 4 & 0x1e;
+            if (stateOf(d).phase == 8 && (r & 3)) {
+                d.read16(kSelect);
+            } else if (address >= kOperand && stateOf(d).phase != 10) {
+                d.write16(address, (uint16_t)(r >> 9));
+            } else {
+                d.read16(address);
+            }
+            Mc68881 copy;
+            CHECK_EQ(copy.loadState(stateOf(d)), true);
+        }
+    }
+    CHECK_EQ(accepted > 10000, 1);
+}
+
 void testState() {
     // After every access of generated dialogs, a copy made with saveState() and loadState() goes on in the same way
     Mc68881 a;
@@ -546,6 +617,21 @@ void testState() {
     s = good;
     s.fpu.fpcr = 1;
     CHECK_EQ(rejected(s), 1);
+    s = good;
+    s.fpu.fpsr = 1;
+    CHECK_EQ(rejected(s), 1);
+    s = good;
+    s.fpsr = 1; // comes back with an abort
+    CHECK_EQ(rejected(s), 1);
+    // The position in the list from an earlier state does not matter before the transfer
+    s = good;
+    s.phase = 8;
+    s.word = 0xd001;
+    s.registers = 8;
+    Mc68881 d;
+    CHECK_EQ(d.loadState(s), true);
+    CHECK_EQ(d.read16(kSelect), 0x0100);
+    CHECK_EQ(stateOf(d).registers, 0);
     s = good;
     s.phase = 11;
     CHECK_EQ(rejected(s), 1);
@@ -610,6 +696,8 @@ int main() {
     testRestore();
     testBytes();
     testHalves();
+    testRegisters();
+    testArbitraryStates();
     testState();
     CHECK_EQ(mc68881_sequence::checksum(mc68881_sequence::kSteps), mc68881_sequence::kChecksum);
     printf(failures ? "%d failures\n" : "OK\n", failures);

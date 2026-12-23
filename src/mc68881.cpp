@@ -105,7 +105,6 @@ void Mc68881::start(Phase phase, uint16_t word) {
     } else if (phase_ != kException || primitive_ != kProtocolViolation) {
         phase_ = phase;
         word_ = word;
-        registers_ = 0;
     }
 }
 
@@ -166,11 +165,15 @@ uint16_t Mc68881::request() {
     case kRegistersIn: phase_ = kSelect; return kMultipleIn;
     case kRegistersOut: phase_ = kSelect; return kMultipleOut;
     case kOperandIn:
-    case kControlIn: beginTransfer(kTransferIn); return (uint16_t)(kEvaluateIn | c.ea << 8 | c.length);
+    case kControlIn:
+        registers_ = 0;
+        beginTransfer(kTransferIn);
+        return (uint16_t)(kEvaluateIn | c.ea << 8 | c.length);
     case kControlOut: fpu_.execute(c, 0, 0, data_); break;
     default: break; // kOperandOut: converted already
     }
     longs_ = 0;
+    registers_ = 0;
     phase_ = kTransferOut;
     return (uint16_t)(kEvaluateOut | c.ea << 8 | c.length);
 }
@@ -188,6 +191,7 @@ uint16_t Mc68881::readSelect() {
     }
     const Command c = command();
     uint8_t list[8];
+    registers_ = 0;
     if (fpu_.registerList(c, dn_, list) == 0) {
         phase_ = kIdle;
     } else if (c.transfer == kRegistersIn) {
@@ -306,7 +310,10 @@ void Mc68881::saveState(Mc68881State& s) const {
 
 bool Mc68881::loadState(const Mc68881State& s) {
     Fpu fpu;
-    if (s.version != Mc68881State::VERSION || s.phase >= kPhases || !fpu.loadState(s.fpu)) return false;
+    if (s.version != Mc68881State::VERSION || s.phase >= kPhases) return false;
+    FpuState earlier = s.fpu;
+    earlier.fpsr = s.fpsr; // stop() can bring it back, so it has to be valid too
+    if (!fpu.loadState(earlier) || !fpu.loadState(s.fpu)) return false;
     // The position in a transfer has to fit the command, because it is an index
     const Command c = fpu.decode(s.word);
     uint8_t list[8];
