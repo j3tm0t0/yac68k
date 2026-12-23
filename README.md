@@ -332,8 +332,9 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   long-word instruction prefetch (instructions are still fetched a word at a time), the 68020's bus cycles for MOVES (it
   still makes the 68010's word cycles, with an address error at an odd address), BKPT as on the 68020 (the breakpoint
   cycle that can return an instruction; it acts as on the 68010), the 68020 exception frames (an interrupt with M = 1
-  does not yet clear M and stack a throwaway frame on the ISP) and trace modes (T0 is kept but does not trace), the
-  instruction cache, and the 68020 timing.
+  does not yet clear M and stack a throwaway frame on the ISP; a bus error stacks the 68000's 7-word frame, and RTE of a
+  format $8 frame is the format error: the 68010's continuation is not used) and trace modes (T0 is kept but does not
+  trace), the instruction cache, and the 68020 timing.
 
 ### Running: reset(), step() and run()
 

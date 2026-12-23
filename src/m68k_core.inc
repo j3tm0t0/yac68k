@@ -389,9 +389,8 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     // The registers go back to their values at the start of the instruction. The supervisor stack cannot: the frame
     // goes below where it is, and the frame keeps the difference
     const uint32_t sys = istate_ & ISTATE_SYS ? snapSys_ : sysBits();
-    // 68020 (until its own frames, M10.7): T0 and M as they are
     const uint16_t snapSr = (uint16_t)(sys | snapFlags_[0] << 4 | snapFlags_[1] << 3 | snapFlags_[2] << 2 |
-                                       snapFlags_[3] << 1 | snapFlags_[4] | (MODEL >= 2 ? old & 0x5000 : 0));
+                                       snapFlags_[3] << 1 | snapFlags_[4]);
     const bool wasSuper = (snapSr & 0x2000) != 0;
     const uint32_t startSsp = wasSuper ? snapA_[7] : snapInactiveSp_;
     faultPcSet_ = false;
@@ -400,7 +399,6 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     const uint32_t movemSsp = a_[7]; // A7 before the frame goes below it
     setSupervisor(true);
     tflag_ = false;
-    if (MODEL >= 2) t0flag_ = false;
     // In supervisor mode throughout, the frame goes below both: an (A7)+ operand above it is not overwritten
     if (wasSuper && superNow && startSsp < a_[7]) a_[7] = startSsp;
     if (frameKind != 4) {
