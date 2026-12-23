@@ -15,6 +15,7 @@ template <int MODEL> int Core<MODEL>::handlerCount_ = 0;
 #if __cplusplus < 201703L
 template <int MODEL> constexpr int Core<MODEL>::MAX_HANDLERS;
 template <int MODEL> constexpr uint64_t Core<MODEL>::RUN_SLACK;
+template <int MODEL> constexpr bool Core<MODEL>::HAS_COP;
 #endif
 
 // ---------------------------------------------------------------- bus access
@@ -305,6 +306,7 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
 }
 
 template <int MODEL> void Core<MODEL>::addressError(uint32_t addr, bool write, bool prog) {
+    if (MODEL == 4 && !inGroup0_) addressError040(addr); // src/m68040_core.inc
     cycles_ += 4; // a bus cycle to an odd address takes 4 cycles too, without asserting AS
     group0(3, addr, write, prog ? fcProg() : fcData());
 }
@@ -333,7 +335,8 @@ template <int MODEL> void Core<MODEL>::reset() {
         invalidateCache(); // UM 4-3: all valid bits cleared; and the holding register
         copState_ = COP_NONE; // a coprocessor instruction that waited is given up
     }
-    if (MODEL >= 3) {
+    if (MODEL == 4) reset040(); // src/m68040_core.inc
+    if (MODEL == 3) {
         // 68030 (UM 9-61, 9-57): E of TC, TT0 and TT1 cleared, so that addresses are not translated. CACR's enable,
         // freeze, burst and write allocate bits are cleared above (UM 6-20). The other MMU fields keep their values,
         // and the ATC is not flushed (UM 9-61)
@@ -392,7 +395,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         lastIpl_ = ipl_;
     }
     // 68020: a coprocessor instruction that waits with IA = 0 takes no interrupt before it goes on
-    if ((ipl_ > imask_ || nmiPending_) && !(MODEL >= 2 && copState_ && !copInterrupts_)) {
+    if ((ipl_ > imask_ || nmiPending_) && !(HAS_COP && copState_ && !copInterrupts_)) {
         if (ipl_ == 7) nmiPending_ = false;
         if (ipl_ > imask_ || ipl_ == 7) {
             stopped_ = false;
@@ -406,7 +409,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         idle(4);
         return ATTEND_DONE;
     }
-    if (MODEL >= 2 && copState_) { // the next step of a coprocessor instruction (src/m68020_cop.inc)
+    if (HAS_COP && copState_) { // the next step of a coprocessor instruction (src/m68020_cop.inc)
         copResume();
         return ATTEND_DONE;
     }
@@ -709,5 +712,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68020_exc.inc"
 #include "m68020_cop.inc"
 #include "m68030_mmu.inc"
+#include "m68040_core.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

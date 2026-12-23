@@ -112,7 +112,7 @@ template <int MODEL> template <int S, bool FAST> uint32_t Core<MODEL>::readCycle
         CycleClass c;
         const uint8_t* p = cyclePage(a, fc, false, c);
         if (!FAST) p = nullptr;
-        int n = cycleBytes(a, fc, p != nullptr, c.width);
+        int n = MODEL == 4 ? pieceBytes040(a, left) : cycleBytes(a, fc, p != nullptr, c.width);
         if (n > left) n = left;
         chargeCycle(c, n, false);
         uint32_t part;
@@ -136,7 +136,7 @@ template <int MODEL> template <int S, bool FAST> void Core<MODEL>::writeCycles(u
         CycleClass c;
         uint8_t* p = cyclePage(a, fc, true, c);
         if (!FAST) p = nullptr;
-        int n = cycleBytes(a, fc, p != nullptr, c.width);
+        int n = MODEL == 4 ? pieceBytes040(a, left) : cycleBytes(a, fc, p != nullptr, c.width);
         if (n > left) n = left;
         chargeCycle(c, n, true);
         uint32_t part = v >> (8 * (left - n));

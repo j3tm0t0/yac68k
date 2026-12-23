@@ -30,7 +30,7 @@ endif()
 # CPU models besides the MC68000 (README, "CPU model"). Off by default: they are not finished. Each model adds its
 # code and a 128 KB opcode table (.bss); the 68020 and the 68EC020 share one. PUBLIC: code that links yac68k sees the
 # same macro. A build from the plain source lists (yac68k.mk, yac68k.cmake) has the 68000 only, unless
-# YAC68K_WITH_68010, YAC68K_WITH_68020 or YAC68K_WITH_68030 is defined.
+# YAC68K_WITH_68010, YAC68K_WITH_68020, YAC68K_WITH_68030 or YAC68K_WITH_68040 is defined.
 option(YAC68K_WITH_68010 "Include the MC68010 (Cpu::setModel(m68k::Model::M68010)); not finished" OFF)
 if(YAC68K_WITH_68010)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68010)
@@ -42,6 +42,10 @@ endif()
 option(YAC68K_WITH_68030 "Include the MC68030 (Model::M68030); not finished" OFF)
 if(YAC68K_WITH_68030)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68030)
+endif()
+option(YAC68K_WITH_68040 "Include the MC68040 (Model::M68040, with Cpu::set68040()); not finished" OFF)
+if(YAC68K_WITH_68040)
+  target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68040)
 endif()
 # The core does not use exceptions or RTTI (it must build for bare-metal targets without them)
 if(MSVC)
@@ -147,7 +151,8 @@ if(YAC68K_BUILD_TESTS)
   # Whether the library has the 68010: the test checks that Cpu::modelAvailable() and setModel() agree with the build
   target_compile_definitions(yac68k_cpu_api_test PRIVATE YAC68K_TEST_HAS_68010=$<BOOL:${YAC68K_WITH_68010}>
                                                       YAC68K_TEST_HAS_68020=$<BOOL:${YAC68K_WITH_68020}>
-                                                      YAC68K_TEST_HAS_68030=$<BOOL:${YAC68K_WITH_68030}>)
+                                                      YAC68K_TEST_HAS_68030=$<BOOL:${YAC68K_WITH_68030}>
+                                                      YAC68K_TEST_HAS_68040=$<BOOL:${YAC68K_WITH_68040}>)
   if(YAC68K_WITH_68010)
     add_executable(yac68k_m68010_test tests/m68010_test.cpp)
     target_link_libraries(yac68k_m68010_test PRIVATE yac68k::yac68k)

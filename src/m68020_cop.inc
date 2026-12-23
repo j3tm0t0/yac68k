@@ -177,7 +177,7 @@ template <int MODEL> void Core<MODEL>::rteCop(uint32_t sp, uint32_t hi, uint32_t
     const uint32_t ea = read<4>(sp + 16);
     const uint16_t op = (uint16_t)w, internal = (uint16_t)(w >> 16);
     // On the 68030 coprocessor ID 0 is the MMU, which has no dialog (src/m68030_mmu.inc)
-    if (!copResumable(op, internal) || (MODEL >= 3 && (op & 0x0e00) == 0)) {
+    if (!copResumable(op, internal) || (MODEL == 3 && (op & 0x0e00) == 0)) {
         exception(14, frameInstr_, 4);
         return;
     }

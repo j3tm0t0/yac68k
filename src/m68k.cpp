@@ -26,6 +26,9 @@ template class detail::Core<2>;
 #ifdef YAC68K_WITH_68030
 template class detail::Core<3>;
 #endif
+#ifdef YAC68K_WITH_68040
+template class detail::Core<4>;
+#endif
 #endif
 
 namespace {
@@ -63,15 +66,20 @@ void clearMissing(detail::CpuCore* c) {
         c->copInterrupts_ = false;
     }
     // The 68030's CpID 0 is its MMU: an instruction for coprocessor 0 that waited runs again from its start
-    if (c->model_ >= Model::M68030 && (c->copOp_ & 0x0e00) == 0) c->copGiveUp();
+    if (c->model_ == Model::M68030 && (c->copOp_ & 0x0e00) == 0) c->copGiveUp();
+    if (c->model_ == Model::M68040) { // no coprocessor interface (as above) and no CAAR
+        c->copGiveUp();
+        c->copInterrupts_ = false;
+        c->caar_ = 0;
+    }
     c->cacr_ &= detail::CpuCore::cacrBits(c->model_);
     if (!c->has020Cache()) c->cacheDisabled_ = false; // CDIS: only the 68020 has a cache so far
     // The MMU registers: 0 on the other models, and 0 after a change to the 68030
     c->clearMmu();
     c->invalidateCache(); // the entries belong to the old model (the 68020 and 68EC020 differ in addresses)
-    // The 68EC020 puts only 24 address bits on the bus (Core<2> and Core<3> mask with addrMask_; the other cores with
+    // The 68EC020 puts only 24 address bits on the bus (Core<2> and later mask with addrMask_; the other cores with
     // 0xffffff)
-    c->addrMask_ = c->model_ == Model::M68020 || c->model_ == Model::M68030 ? 0xffffffff : 0xffffff;
+    c->addrMask_ = c->hasMaster() && c->model_ != Model::M68EC020 ? 0xffffffff : 0xffffff;
 }
 
 void switchTo(unsigned char* storage, Model model) {
@@ -86,8 +94,14 @@ void switchTo(unsigned char* storage, Model model) {
 #ifdef YAC68K_WITH_68030
     if (model == Model::M68030) make = &switchCore<3>;
 #endif
+#ifdef YAC68K_WITH_68040
+    if (model == Model::M68040) make = &switchCore<4>;
+#endif
     make(storage, model);
     clearMissing(YAC68K_LAUNDER(reinterpret_cast<detail::CpuCore*>(storage)));
+#ifdef YAC68K_WITH_68040
+    if (model == Model::M68040) coreAs<4>(storage)->powerOn040();
+#endif
 }
 
 } // namespace
@@ -104,29 +118,40 @@ static_assert(sizeof(Core<2>) == sizeof(detail::CpuCore) && alignof(Core<2>) == 
 static_assert(sizeof(Core<3>) == sizeof(detail::CpuCore) && alignof(Core<3>) == alignof(detail::CpuCore),
               "Core<MODEL> must not add data members");
 #endif
+#ifdef YAC68K_WITH_68040
+static_assert(sizeof(Core<4>) == sizeof(detail::CpuCore) && alignof(Core<4>) == alignof(detail::CpuCore),
+              "Core<MODEL> must not add data members");
+#endif
 
 // G(N, f) on the core of the current model, Core<N>: the 68000 first, then the models of the build in order. The
 // last model of the build is taken without a test, so that no test is left that can never be false (coverage).
 // YAC68K_PICK3(G, f) is the choice among the cores from Core<3> on, YAC68K_PICK2 from Core<2> on, and so on
 #define YAC68K_IS_020 (core()->model_ == Model::M68020 || core()->model_ == Model::M68EC020)
-#ifdef YAC68K_WITH_68030
-#define YAC68K_PICK3(G, f) G(3, f)
+#ifdef YAC68K_WITH_68040
+#define YAC68K_PICK4(G, f) G(4, f)
 #endif
-#if defined(YAC68K_WITH_68020) && defined(YAC68K_WITH_68030)
+#if defined(YAC68K_WITH_68030) && defined(YAC68K_PICK4)
+#define YAC68K_PICK3(G, f) (core()->model_ == Model::M68030 ? G(3, f) : YAC68K_PICK4(G, f))
+#elif defined(YAC68K_WITH_68030)
+#define YAC68K_PICK3(G, f) G(3, f)
+#elif defined(YAC68K_PICK4)
+#define YAC68K_PICK3(G, f) YAC68K_PICK4(G, f)
+#endif
+#if defined(YAC68K_WITH_68020) && defined(YAC68K_PICK3)
 #define YAC68K_PICK2(G, f) (YAC68K_IS_020 ? G(2, f) : YAC68K_PICK3(G, f))
 #elif defined(YAC68K_WITH_68020)
 #define YAC68K_PICK2(G, f) G(2, f)
-#elif defined(YAC68K_WITH_68030)
+#elif defined(YAC68K_PICK3)
 #define YAC68K_PICK2(G, f) YAC68K_PICK3(G, f)
 #endif
-#if defined(YAC68K_WITH_68010) && (defined(YAC68K_WITH_68020) || defined(YAC68K_WITH_68030))
+#if defined(YAC68K_WITH_68010) && defined(YAC68K_PICK2)
 #define YAC68K_PICK1(G, f) (core()->model_ == Model::M68010 ? G(1, f) : YAC68K_PICK2(G, f))
 #elif defined(YAC68K_WITH_68010)
 #define YAC68K_PICK1(G, f) G(1, f)
-#elif defined(YAC68K_WITH_68020) || defined(YAC68K_WITH_68030)
+#elif defined(YAC68K_PICK2)
 #define YAC68K_PICK1(G, f) YAC68K_PICK2(G, f)
 #endif
-#if defined(YAC68K_WITH_68010) || defined(YAC68K_WITH_68020) || defined(YAC68K_WITH_68030)
+#ifdef YAC68K_PICK1
 #define YAC68K_OTHER_MODELS 1
 #endif
 #define YAC68K_CALL(N, f) coreAs<N>(storage_)->f
@@ -152,11 +177,24 @@ bool Cpu::modelAvailable(Model model) {
 #ifdef YAC68K_WITH_68030
     if (model == Model::M68030) return true;
 #endif
+#ifdef YAC68K_WITH_68040
+    if (model == Model::M68040) return true;
+#endif
     return model == Model::M68000;
 }
 
+// Whether the Cpu has the objects that the model needs (Cpu::set68040()); in a build without the 68040, always
+static bool objectsSet(const detail::CpuCore* c, Model model) {
+#ifdef YAC68K_WITH_68040
+    return model != Model::M68040 || (c->unit040_ && c->fpu040_);
+#else
+    (void)c, (void)model;
+    return true;
+#endif
+}
+
 bool Cpu::setModel(Model model) {
-    if (!modelAvailable(model)) return false;
+    if (!modelAvailable(model) || !objectsSet(core(), model)) return false;
     if (model != core()->model_) switchTo(storage_, model);
     return true;
 }
@@ -181,7 +219,7 @@ bool Cpu::loadState(const CpuState& s) {
     }
     // Everything is checked before anything changes; the model is checked here, where setModel() checks it (after the
     // version: another version may not have it)
-    if (!modelAvailable(s.model) || !detail::CpuCore::validState(s)) return false;
+    if (!modelAvailable(s.model) || !objectsSet(core(), s.model) || !detail::CpuCore::validState(s)) return false;
     if (s.model != core()->model_) switchTo(storage_, s.model);
     core()->assignState(s);
     return true;
@@ -273,6 +311,9 @@ YAC68K_TABLE_HOOK(Table68020, 2)
 #endif
 #ifdef YAC68K_WITH_68030
 YAC68K_TABLE_HOOK(Table68030, 3)
+#endif
+#ifdef YAC68K_WITH_68040
+YAC68K_TABLE_HOOK(Table68040, 4)
 #endif
 } // namespace detail
 

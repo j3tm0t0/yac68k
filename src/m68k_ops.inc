@@ -567,6 +567,7 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
         privilegeViolation();
         return;
     }
+    if (MODEL == 4) return movec040(op); // src/m68040_ops.inc
     uint16_t ext = irc_;
     int code = ext & 0xfff;
     // The 68020 adds CACR ($002), CAAR ($802), MSP ($803) and ISP ($804)
@@ -639,9 +640,12 @@ template <int MODEL> template <int S> void Core<MODEL>::moves020(uint32_t addr, 
     const int r = (ext >> 12) & 7;
     const uint32_t a = addr & busMask();
     const uint32_t mask = S == 1 ? 0xff : S == 2 ? 0xffff : 0xffffffff;
+    // 68040 (src/m68040_ops.inc): the program spaces become the data spaces, and no function code is a CPU space access
+    if (MODEL == 4 && (fc == FC_USER_PROG || fc == FC_SUPER_PROG)) fc--;
+    const bool cpuSpace = MODEL != 4 && fc == 7;
     if (toMem) {
         const uint32_t v = ((ext & 0x8000) ? a_[r] : d_[r]) & mask;
-        if (fc != 7) {
+        if (!cpuSpace) {
             writeCycles<S, false>(a, v, fc);
         } else {
             cycles_ += 4;
@@ -650,7 +654,7 @@ template <int MODEL> template <int S> void Core<MODEL>::moves020(uint32_t addr, 
         return;
     }
     uint32_t v = 0;
-    if (fc != 7) {
+    if (!cpuSpace) {
         v = readCycles<S, false>(a, fc);
     } else {
         cycles_ += 4;
@@ -800,6 +804,7 @@ template <int MODEL> void Core<MODEL>::opBcc(uint16_t op) {
         jump(target);
         return;
     }
+    if (MODEL == 4 && (target & 1)) addressError(target, false, true); // also when not taken (src/m68040_core.inc)
     if (cond(cc)) {
         idle(2);
         jump(target);
@@ -811,6 +816,7 @@ template <int MODEL> void Core<MODEL>::opBcc(uint16_t op) {
 }
 
 template <int MODEL> void Core<MODEL>::opDbcc(uint16_t op) {
+    if (MODEL == 4) return dbcc040(op); // src/m68040_ops.inc
     int reg = REG;
     if (cond((op >> 8) & 15)) {
         idle(MODEL >= 1 ? 2 : 4); // 68010: 10 (Table 9-15)
@@ -881,6 +887,10 @@ template <int MODEL> void Core<MODEL>::opJsr(uint16_t op) {
     } else {
         t = eaControlJump(mode, reg);
         ret = pc_ + 2 + 2 * jumpExtWords(mode, reg);
+    }
+    if (MODEL == 4 && (t & 1)) { // the push is done when the address error is taken (src/m68040_core.inc)
+        push32(ret);
+        addressError(t, false, true);
     }
     setFaultPc(ret);
     // First word of the target, push of the return address, second word of the target.
@@ -1016,6 +1026,7 @@ template <int MODEL> void Core<MODEL>::opIllegal(uint16_t op) {
 // that it read is executed in place of BKPT (the debugger's copy of the instruction that BKPT replaced; its extension
 // words follow BKPT in memory). A bus error ends it with the illegal instruction exception, as on the 68010
 template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
+    if (MODEL == 4) return bkpt040(op); // src/m68040_ops.inc
     cycles_ += 4;
     volatile bool answered = false; // set between setjmp and a possible longjmp
     uint32_t value = 0;
@@ -1354,6 +1365,7 @@ template <int MODEL> void Core<MODEL>::opNbcd(uint16_t op) {
 } // namespace m68k
 
 #include "m68020_ops.inc" // the 68020's instructions, with the macros above
+#include "m68040_ops.inc"
 
 #undef MODE
 #undef REG

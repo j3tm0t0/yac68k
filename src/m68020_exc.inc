@@ -25,7 +25,7 @@ namespace detail {
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr020(uint16_t op) {
     instrPc_ = frameInstr_ = pc_;
     flow_ = false;
-    traceFlow_ = t0flag_ && !tflag_ && !srWrite020(op);
+    traceFlow_ = t0flag_ && !tflag_ && !srWrite020(op) && !(MODEL == 4 && syncTraced040(op));
 }
 
 // Whether op writes the SR: MOVE to SR, ANDI / ORI / EORI to SR, STOP and RTE
@@ -64,6 +64,9 @@ template <int MODEL> void Core<MODEL>::writeFrame020(int format, int vector, uin
 // M = 1 (only interrupts change M). pushPc is the stacked PC
 template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc, int idleBefore, int format) {
     if (vector == 9 && !traced020()) return;
+    // 68040: no trace exception after a trap or a format error; its handler has to look at the stacked SR (UM40 8-20).
+    // The 68020 stacks both
+    if (MODEL == 4 && vector != 9) noTrace_ = true;
     stopped_ = false; // exception processing ends the stopped state (e.g. a trace of STOP: UM 6-10)
     updateAttention();
     setFaultPc(pc_); // PC stacked by an address or bus error on the stack writes
@@ -81,8 +84,9 @@ template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc,
 // goes on the ISP, its copy of the SR with S set (UM 6-17). The handler runs on the ISP with M = 0
 template <int MODEL> void Core<MODEL>::interrupt020(int level) {
     // Between two reads of the response CIR of a coprocessor instruction: frame $9, which RTE continues (UM20 7.5.2.6)
-    const bool cop = copState_ == COP_RESPONSE;
+    const bool cop = HAS_COP && copState_ == COP_RESPONSE;
     copState_ = COP_NONE;
+    if (MODEL == 4) frameInstr_ = pc_; // for an address error at an odd vector (src/m68040_core.inc)
     setFaultPc(pc_);
     const uint16_t old = getSR();
     setSupervisor(true);
@@ -116,7 +120,11 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
     if (mflag_) {
         setMaster(false);
         a_[7] -= 8;
-        writeFrame020(1, vec, (uint16_t)(old | 0x2000), cop ? pc_ + 2 : pc_); // frame $9: the scanPC
+        uint16_t sr = (uint16_t)(old | 0x2000);
+        // 68040: also the new interrupt mask (UM40 8-15). M stays 1, so that RTE goes to the frame on the MSP, as UM40
+        // 8-21 describes it; 8-15 calls the M bit of this copy clear (a choice)
+        if (MODEL == 4) sr = (uint16_t)((sr & ~0x0700) | level << 8);
+        writeFrame020(1, vec, sr, cop ? pc_ + 2 : pc_); // frame $9: the scanPC
     }
     jumpVector(read<4>(vectorAddress(vec)));
 }
@@ -144,9 +152,10 @@ template <int MODEL> void Core<MODEL>::rte020() {
             setSR(sr);
             continue;
         }
-        if (format == 9) return rteCop(sp, hi, lo); // src/m68020_cop.inc
-        if (format == 0 || format == 2) {
-            a_[7] = sp + (format == 2 ? 12 : 8);
+        if (HAS_COP && format == 9) return rteCop(sp, hi, lo); // src/m68020_cop.inc
+        // 68040: also $3 (floating-point post-instruction), as long as $2 (UM40 8-23)
+        if (format == 0 || format == 2 || (MODEL == 4 && format == 3)) {
+            a_[7] = sp + (format == 0 ? 8 : 12);
             setSR(sr);
             jump(hi << 16 | lo >> 16);
             return;
