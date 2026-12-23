@@ -34,7 +34,11 @@ void bitField(Model& m, int op, uint32_t ext, int field) {
     const uint32_t base = o.addr + (uint32_t)((offset - (offset & 7)) / 8);
     uint8_t bytes[5] = {0, 0, 0, 0, 0};
     const int count = memory ? (start + width + 7) / 8 : 0;
-    for (int i = 0; i < count; i++) bytes[i] = (uint8_t)m.read(base + (uint32_t)i, 1, o.space);
+    for (int i = 0; i < count; i++) {
+        bytes[i] = (uint8_t)m.read(base + (uint32_t)i, 1, o.space);
+        // BFINS replaces this byte completely?
+        if (op == INS && start <= 8 * i && start + width >= 8 * i + 8) m.touched[m.count - 1].optional = true;
+    }
 
     uint32_t value = 0, reg = memory ? 0 : m.d[o.reg];
     const uint32_t insert = m.d[dn];
@@ -53,7 +57,6 @@ void bitField(Model& m, int op, uint32_t ext, int field) {
         for (int i = 0; i < count; i++) m.write(base + (uint32_t)i, 1, bytes[i]);
         if (!memory) m.d[o.reg] = reg;
     }
-    m.optionalReads = op == INS;
 
     const uint32_t top = 1u << (width - 1);
     m.setFlags(N | Z | V | C, (value & top ? N : 0) | (value ? 0 : Z));
@@ -64,10 +67,10 @@ void bitField(Model& m, int op, uint32_t ext, int field) {
     if (op == FFO) m.d[dn] = (uint32_t)offset + (uint32_t)first;
 }
 
-void run(int op, uint32_t ext, int field, Code& c) {
+bool run(int op, uint32_t ext, int field, Code& c) {
     c.w[0] = (uint16_t)(0xe8c0 | op << 8 | field);
     c.w[1] = (uint16_t)ext;
-    t.run(names[op], [&](Model& m) { bitField(m, op, ext, field); });
+    return t.run(names[op], [&](Model& m) { bitField(m, op, ext, field); });
 }
 
 // Bits 14 to 12 are zero in the instructions without a data register
@@ -103,7 +106,7 @@ void testAllFields() {
                         if (memory) t.m.m.write(t.m.a[0], 4, v), t.m.m.write(t.m.a[0] + 4, 4, 0);
                         if (op == INS && !inRegisters && (ext >> 12 & 7) > 2) t.m.d[ext >> 12 & 7] = rnd.below(2);
                     }
-                    run(op, ext, field, c);
+                    t.expect(run(op, ext, field, c), names[op], "every case has run");
                 }
             }
         }
