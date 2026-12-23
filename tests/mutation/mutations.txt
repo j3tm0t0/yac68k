@@ -516,7 +516,7 @@
 + kE1 = 1u << 25, kE3 = 1u << 26,
 @ fpu_040_test
 
-[MC68040 FPU frames: WBTEMP at another place, in both directions]
+[MC68040 FPU frames: WBTEMP is saved at another place]
 - put(frame + 6, s.wbtemp);
 + put(frame + 7, s.wbtemp);
 @ fpu_040_test
@@ -605,4 +605,7 @@
 
 [MC68040 FPU frames: undoStore() loses CU_SAVEPC]
 - to.cuSavepc = s.cuSavepc;
+
+[MC68040 FPU: FMOVE to a control register leaves the frame of an unimplemented instruction]
+- if (c.transfer == kControlIn) trap_ = kFrameNull;
 @ fpu_040_test

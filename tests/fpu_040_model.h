@@ -653,6 +653,7 @@ inline void moveControl(State& s, uint16_t word, uint32_t* data) {
     const int list = word >> 10 & 7 ? word >> 10 & 7 : 1;
     const bool in = !(word & 0x2000);
     s.used = true;
+    if (in) s.frameSaved(); // choice: an UNIMP frame belongs to the last instruction (UM 9-39)
     if (list & 4) {
         if (in) s.fpcr = *data & 0xfff0; else *data = s.fpcr;
         data++;
