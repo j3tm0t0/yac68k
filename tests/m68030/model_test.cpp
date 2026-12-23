@@ -227,11 +227,16 @@ void testOpcodeMap() {
                 for (unsigned o = 0; o <= 0xffff; o++) {
                     const uint16_t op = (uint16_t)o;
                     const int rule = rule030(op, (sr & 0x2000) != 0);
-                    if (rule < 0) continue;
                     char name[96];
                     snprintf(name, sizeof name, "opcode %04x, ext %04x, SR %04x%s", op, ext, sr, odd ? ", odd An" : "");
                     start(cpu30, mem30, op, ext, sr, odd != 0);
                     cpu30.step();
+                    if (rule < 0) { // PMMU instructions: only that they make no coprocessor cycle (UM30 10-4, README)
+                        check(name, "CPU space calls", (unsigned long long)mem30.cpuCalls, 0);
+                        if (cpu30.halted() || cpu30.stopped()) cpu30.reset();
+                        mem30.undo();
+                        continue;
+                    }
                     if (rule) {
                         own++;
                         if (expect(name, "the 68030 halted", !cpu30.halted()))
