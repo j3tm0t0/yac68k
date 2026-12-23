@@ -27,7 +27,9 @@ run() {
 cleanup() {
     sudo pkill -KILL -x apt-get || true
     sudo pkill -KILL -f '^/usr/lib/apt/methods/' || true
-    sudo dpkg --configure -a || true
+    # A dpkg that apt-get has started keeps its lock when apt-get is killed
+    sudo pkill -KILL -x dpkg || true
+    run 60 dpkg --configure -a || true
 }
 installed() {
     local package
