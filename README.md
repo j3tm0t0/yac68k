@@ -242,12 +242,13 @@ cd build && ctest
   displacement), each with 8 sets of random registers, memory, flags and extension words, in user and supervisor
   mode. Registers, SR, PC, prefetch, memory writes and cycles are compared with a model written from the programmer's
   reference manual and the timing tables of the MC68000 User's Manual; where the core follows SingleStepTests instead
-  (a few cycle counts, LINK A7 and UNLK A7, marked `[SST]` in the source), the model does too. Not checked: undefined flags,
-  address errors, the order, timing and function codes of bus accesses, execution with T set, BCD instructions on
+  (a few cycle counts, LINK A7 and UNLK A7, marked `[SST]` in the source), the model does too. Not checked: undefined
+  flags, address errors, the order, timing and function codes of bus accesses, execution with T set, BCD instructions on
   values that are not BCD; the cycles of DIVU / DIVS are only checked against a range.
-- `address_error_test`: 41 instructions with an odd operand address or branch target, in user and supervisor mode, with
-  T clear and set; an odd exception vector and an odd PC set by the caller. Registers, frame, memory and cycles are
-  compared with the rules under [Address errors](#address-errors).
+- `address_error_test`: 51 instructions with an odd operand address or branch target, in user and supervisor mode (RTE
+  only in supervisor mode), with T clear and set. Registers, frame, memory and cycles are compared with the rules
+  under [Address errors](#address-errors). Also an odd exception vector, and an odd PC set by the caller (without the
+  stacked PC, which nothing defines).
 - `cpu_api_test`: fast pages, `waitingInStop()`, the halted state, spurious and autovectored interrupts,
   bus error frames, `run()` across a bus error, `loadState()` checks.
 - `hello`, `board`, `fastpages_savestate`: the examples.
