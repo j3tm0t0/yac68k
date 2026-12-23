@@ -7,10 +7,12 @@
 //   written in data space
 // - the same with a bus error in one of the accesses: FP registers, FPCR, FPSR, FPIAR, Dn, An and what FSAVE writes are
 //   as before the instruction. The frame of the bus error itself is not looked at (M13.8)
+// - a bus error at every byte of the operands of FMOVE, FMOVEM, FSAVE and FRESTORE, one after the other
+// - a change of tasks at every step of a program, and at random before the random instructions
 //
 // "Choice" marks what the manuals leave open; those rules are from yac68k issue #161. Not compared: clocks, instruction
-// fetches, the size and order of the accesses (but the order of FSAVE), the function code of operands relative to the
-// PC, and FMOVEM with a list of the other direction than its addressing mode, which the PRM does not describe.
+// fetches, the size and order of the accesses (but the order of FSAVE and FMOVEM), what RTE reads, and FMOVEM with a
+// list of the other direction than its addressing mode, which the PRM does not describe.
 #include <stdio.h>
 #include <string.h>
 
@@ -57,33 +59,39 @@ public:
     int count = 0;
     uint32_t order[64]; // the addresses of the writes
     int writes = 0;
-    bool fail = false;  // a bus error at the access to the byte at failAt
+    bool fail = false; // a bus error at the access to the byte at failAt
+    bool failProgram = false; // in program space
     uint32_t failAt = 0;
-    bool failFetch = false; // the same for an instruction word
+    int atFailure = 0, programAtFailure = 0; // the lengths of the logs then
+    Access program[kLog]; // reads in program space: instruction words, and operands relative to the PC
+    int programCount = 0;
 
-    void access(uint32_t a, int size, bool write, int fc) {
-        if ((fc & 3) == 2) { // program space
-            if (failFetch && failAt >= a && failAt < a + (uint32_t)size) {
-                failFetch = false;
+    void access(uint32_t a, int size, bool write, int fc, uint32_t v) {
+        const bool inProgram = (fc & 3) == 2;
+        for (int i = 0; i < size; i++) {
+            if (fail && inProgram == failProgram && a + (uint32_t)i == failAt) {
+                fail = false;
+                atFailure = count;
+                programAtFailure = programCount;
                 cpu->busError(a, write, fc);
             }
-            return;
         }
         for (int i = 0; i < size; i++) {
-            if (fail && a + (uint32_t)i == failAt) {
-                fail = false;
-                cpu->busError(a, write, fc);
+            const Access x = {a + (uint32_t)i, write, fc, (uint8_t)(v >> (8 * (size - 1 - i)))};
+            if (inProgram && !write) {
+                if (programCount < kLog) program[programCount++] = x;
+            } else if (count < kLog) {
+                log[count++] = x;
             }
         }
-        for (int i = 0; i < size && count < kLog; i++) log[count++] = Access{a + (uint32_t)i, write, fc};
         if (write && writes < 64) order[writes++] = a;
     }
     uint32_t in(uint32_t a, int size, int fc) {
-        access(a, size, false, fc);
+        access(a, size, false, fc, 0);
         return memory.get(a, size);
     }
     void out(uint32_t a, int size, uint32_t v, int fc) {
-        access(a, size, true, fc);
+        access(a, size, true, fc, v);
         memory.put(a, size, v);
     }
     uint8_t read8(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
@@ -160,7 +168,7 @@ struct Tester {
         c.msp = m.msp;
         check("load", "setControlRegisters()", cpu.setControlRegisters(c), 1);
         cpu.setRegisters(r);
-        bus.count = bus.writes = 0;
+        bus.count = bus.writes = bus.programCount = 0;
     }
     // FP registers from outside. With new values the frame is no NULL frame any more, and one with nothing pending is
     // dropped (choice)
@@ -230,10 +238,34 @@ struct Tester {
     // of the mantissa of FPTEMP are undefined (UM 9-42, 9-43)
     void takeUndefined() {
         const uint32_t etemp = m.savedAt + 4 * (uint32_t)(m.savedLength - 3), fptemp = etemp - 12;
-        const uint32_t undefined[] = {etemp, etemp + 1, fptemp, fptemp + 1, fptemp + 4, fptemp + 5, fptemp + 6, fptemp + 7};
+        const uint32_t undefined[] = {etemp,      etemp + 1,  fptemp,     fptemp + 1,
+                                      fptemp + 4, fptemp + 5, fptemp + 6, fptemp + 7};
         for (uint32_t a : undefined) modelMemory.put(a, 1, bus.memory.get(a, 1));
     }
+    // Whether the core may read here because of the instruction words, those after the instruction or of the handler
+    bool isFetch(const Access& x) const {
+        if (x.write || (x.fc & 3) != 2) return false;
+        return x.addr - kCode < 64 || x.addr - (m.pc & ~3u) < 16 || x.addr - (m.flowPc & ~3u) < 16;
+    }
+    // Takes the reads near instruction words out of both lists, and puts the others together
+    void prepareLists() {
+        for (int i = 0; i < bus.programCount && bus.count < Bus::kLog; i++) {
+            if (!isFetch(bus.program[i])) bus.log[bus.count++] = bus.program[i];
+        }
+        int n = 0, own = 0;
+        for (int i = 0; i < m.touches; i++) {
+            if (isFetch(m.touched[i])) continue;
+            if (i < m.body) own++;
+            m.touched[n++] = m.touched[i];
+        }
+        m.touches = n;
+        m.body = own;
+        if (!m.savedPacked) return; // otherwise some of the bytes written are undefined: takeUndefined()
+        for (int i = 0; i < bus.count; i++) bus.log[i].value = 0;
+        for (int i = 0; i < m.touches; i++) m.touched[i].value = 0;
+    }
     void compareAccesses(const char* name) {
+        prepareLists();
         std::sort(bus.log, bus.log + bus.count);
         std::sort(m.touched, m.touched + m.touches);
         for (int i = 0; i < bus.count || i < m.touches; i++) {
@@ -241,11 +273,29 @@ struct Tester {
             const bool extra = i >= m.touches || (i < bus.count && bus.log[i] < m.touched[i]);
             const Access& x = extra ? bus.log[i] : m.touched[i];
             if (++failures <= 60) {
-                printf("  %s: byte at %08x is %s %s with FC %d\n", name, (unsigned)x.addr, extra ? "also" : "not",
-                       x.write ? "written" : "read", x.fc);
+                printf("  %s: byte at %08x is %s %s with FC %d (%02x)\n", name, (unsigned)x.addr, extra ? "also" : "not",
+                       x.write ? "written" : "read", x.fc, x.value);
             }
             return;
         }
+    }
+    // After a bus error: before it the Cpu has made only accesses that belong to the instruction, and after it only
+    // those of the exception: the frame, whose length is not looked at, and the vector. `before`: the state of the model
+    // before the instruction, which it has executed since
+    void compareFailed(const char* name, const Machine& before, uint32_t ssp) {
+        for (int i = bus.atFailure; i < bus.count; i++) {
+            const Access& x = bus.log[i];
+            const uint32_t top = before.sr & kM ? before.msp : before.isp;
+            const bool good = x.write ? x.addr - ssp < top - ssp : x.addr - 8 < 4;
+            if (!good) check(name, "address of an access after the bus error", x.addr, 0);
+        }
+        bus.count = bus.atFailure;
+        bus.programCount = bus.programAtFailure;
+        prepareLists();
+        std::sort(bus.log, bus.log + bus.count);
+        std::sort(m.touched, m.touched + m.body);
+        const bool own = std::includes(m.touched, m.touched + m.body, bus.log, bus.log + bus.count);
+        check(name, "only accesses of the instruction before the bus error", own, 1);
     }
     // FSAVE (A6) in supervisor mode, on both
     bool compareFrames(const char* name) {
@@ -264,12 +314,88 @@ struct Tester {
 
 Tester t;
 
+// Another program runs in between, on the Cpu alone, as an operating system does it: FSAVE; if the frame is not NULL,
+// FMOVEM of all registers; FRESTORE of a NULL frame; the other program, which leaves an exception pending; and the
+// same back. All with instructions, in memory whose contents come back afterwards
+void changeTask(const char* name) {
+    const Machine before = t.m;
+    t.settle();
+    t.m.sr = 0x2700;
+    t.m.isp = kIsp;
+    t.m.a[6] = 0x6000;
+    t.m.a[5] = 0x6010;
+    t.bus.memory.put(0x6000, 4, 0); // a NULL frame
+    t.bus.memory.put(0x6010, 4, 0x7fff0000);
+    t.bus.memory.put(0x6014, 4, 0x80000000);
+    t.bus.memory.put(0x6018, 4, 1); // a signaling NAN
+    static const struct {
+        uint16_t w[4];
+        int length;
+        bool registers; // not with a NULL frame
+    } kSteps[] = {
+        {{0xf327}, 1, false},                 // FSAVE -(A7)
+        {{0xf227, 0xe0ff}, 2, true},          // FMOVEM.X FP0-FP7,-(A7)
+        {{0xf227, 0xbc00}, 2, true},          // FMOVEM.L FPCR/FPSR/FPIAR,-(A7)
+        {{0xf356}, 1, false},                 // FRESTORE (A6)
+        {{0xf23c, 0x9000, 0, 0xff00}, 4, false}, // FMOVE.L #$FF00,FPCR
+        {{0xf215, 0xd0ff}, 2, false},         // FMOVEM.X (A5),FP0-FP7
+        {{0xf215, 0x4822}, 2, false},         // FADD.X (A5),FP0: SNAN is pending
+        {{0xf356}, 1, false},                 // FRESTORE (A6)
+        {{0xf21f, 0x9c00}, 2, true},          // FMOVEM.L (A7)+,FPCR/FPSR/FPIAR
+        {{0xf21f, 0xd0ff}, 2, true},          // FMOVEM.X (A7)+,FP0-FP7
+        {{0xf35f}, 1, false},                 // FRESTORE (A7)+
+    };
+    bool null = false;
+    for (const auto& s : kSteps) {
+        if (s.registers && null) continue;
+        for (int i = 0; i < s.length; i++) t.bus.memory.put(kCode + 2 * (uint32_t)i, 2, s.w[i]);
+        t.m.pc = kCode;
+        t.load();
+        t.cpu.step();
+        m68k::Registers r;
+        t.cpu.getRegisters(r);
+        check(name, "PC after an instruction of the task change", r.pc, kCode + 2 * (uint32_t)s.length);
+        t.m.isp = r.ssp;
+        if (&s == kSteps) null = t.bus.memory.get(r.ssp, 1) == 0;
+    }
+    check(name, "SSP after the task change", t.m.isp, kIsp);
+    t.bus.memory.undo();
+    t.m = before;
+}
+
+struct Step { // one instruction of a short program
+    const char* name;
+    uint16_t words[6];
+    int length;
+};
+
+// Runs the words at kCode on the Cpu alone, with A0 = $3000 and D1 = 5; returns the vector or 0
+int runWords(const uint16_t* words, int length, uint16_t sr, m68k::Registers& r) {
+    t.code(words, length);
+    t.m.sr = sr;
+    t.m.pc = kCode;
+    t.m.isp = kIsp;
+    t.m.a[0] = 0x3000;
+    t.m.a[6] = 0x5000;
+    t.m.d[1] = 5;
+    t.load();
+    t.cpu.step();
+    t.cpu.getRegisters(r);
+    return r.pc >= handler(2) && r.pc < handler(256) ? (int)((r.pc - handler(0)) / 16) : 0;
+}
+uint32_t frameWord() { // FSAVE (A6)
+    m68k::Registers r;
+    const uint16_t save[] = {0xf316};
+    t.both(0x5000, 4, 0xdeadbeef);
+    check("FSAVE (A6)", "vector", runWords(save, 1, 0x2700, r), 0);
+    return t.bus.memory.get(0x5000, 4);
+}
+
 // --- Literal cases
 
 const uint64_t kOne = 0x8000000000000000ULL;
-const Extended kX0 = {0, 0}, kX1 = {0x3fff, kOne}, kX3 = {0x4000, 0xc000000000000000ULL};
+const Extended kX0 = {0, 0}, kX1 = {0x3fff, kOne};
 const Extended kSn = {0x7fff, 0x8000000000000001ULL}, kInf = {0x7fff, 0}, kDen = {0, 1};
-const Extended kLarge = {0x7ffe, kOne}, kSmall = {1, kOne};
 
 const int kIdle = 1, kUnimp = 13, kBusy = 25; // long words of the state frame
 
@@ -436,46 +562,13 @@ void testLiteral() {
             check(c.name, "FP0, exponent", f.fp[0].signExp, c.fp0.signExp);
             check(c.name, "FP0, mantissa", f.fp[0].mant, c.fp0.mant);
             // What FSAVE of the handler writes
-            const uint16_t save[] = {0xf316};
-            t.code(save, 1);
-            t.m.sr = 0x2700;
-            t.m.a[6] = 0x5000;
-            t.load();
-            t.cpu.step();
-            const uint32_t word = mem.get(0x5000, 4);
+            const uint32_t word = frameWord();
             check(c.name, "format word of FSAVE", word,
                   c.frame == kBusy ? 0x41600000 : c.frame == kUnimp ? 0x41300000 : 0x41000000);
             if (failures != before) printf("  in \"%s\"%s\n", c.name, trace ? ", traced" : "");
             t.settle();
         }
     }
-}
-
-struct Step { // one instruction of a short program
-    const char* name;
-    uint16_t words[6];
-    int length;
-};
-
-// Runs the words at kCode on the Cpu alone, with A0 = $3000 and D1 = 5; returns the vector or 0
-int runWords(const uint16_t* words, int length, uint16_t sr, m68k::Registers& r) {
-    t.code(words, length);
-    t.m.sr = sr;
-    t.m.pc = kCode;
-    t.m.isp = kIsp;
-    t.m.a[0] = 0x3000;
-    t.m.a[6] = 0x5000;
-    t.m.d[1] = 5;
-    t.load();
-    t.cpu.step();
-    t.cpu.getRegisters(r);
-    return r.pc >= handler(2) && r.pc < handler(256) ? (int)((r.pc - handler(0)) / 16) : 0;
-}
-uint32_t frameWord() { // FSAVE (A6)
-    m68k::Registers r;
-    const uint16_t save[] = {0xf316};
-    runWords(save, 1, 0x2700, r);
-    return t.bus.memory.get(0x5000, 4);
 }
 
 // What a pending exception holds up, and what comes before it
@@ -493,7 +586,7 @@ void testPending() {
     };
     static const Step kFirst[] = {
         // Not FP instructions, so vector 11 comes first (UM 9-20)
-        {"opmode $05", {0xf200, 0x0005}, 2}, {"FADD.X D0,FP0", {0xf200, 0x4822}, 2}, {"FScc A7 as #", {0xf27d, 0}, 2},
+        {"opmode $05", {0xf200, 0x0005}, 2}, {"FADD.X D0,FP0", {0xf200, 0x4822}, 2}, {"FScc, mode 7, register 5", {0xf27d, 0}, 2},
     };
     for (int reporting = 1; reporting >= 0; reporting--) {
         for (int i = 0; i < (reporting ? 15 : 3); i++) {
@@ -608,7 +701,7 @@ void testNull() {
 void testFetch() {
     static const Step kCases[] = {
         {"FMOVE.X FP0,(xxx).L", {0xf239, 0x6800, 0, 0x3000}, 4},   {"FMOVEM.X FP0-FP7,(xxx).L", {0xf239, 0xf0ff, 0, 0x3000}, 4},
-        {"FMOVEM.L FPCR/FPSR,(xxx).L", {0xf239, 0xb800, 0, 0x3000}, 4}, {"FMOVE.L #1,FPCR", {0xf23c, 0x9000, 0, 0x10}, 4},
+        {"FMOVEM.L FPCR/FPSR,(xxx).L", {0xf239, 0xb800, 0, 0x3000}, 4}, {"FMOVE.L #$10,FPCR", {0xf23c, 0x9000, 0, 0x10}, 4},
         {"FADD.S #1,FP0", {0xf23c, 0x4422, 0x3f80, 0}, 4},         {"FSIN.X (xxx).L,FP0", {0xf239, 0x480e, 0, 0x3000}, 4},
         {"FSSEQ (xxx).L", {0xf279, 0x0011, 0, 0x3000}, 4},         {"FTRAPSEQ.L", {0xf27b, 0x0011, 0, 0}, 4},
         {"FDBSF D1", {0xf249, 0x0010, 0x0010}, 3},                 {"FBSEQ.L", {0xf2d1, 0, 0x0010}, 3},
@@ -626,11 +719,11 @@ void testFetch() {
         model040::State want = t.m.fpu;
         const uint32_t none[3] = {0, 0, 0};
         model040::operate(want, 0x000e, kCode, none);
-        t.bus.failFetch = true;
+        t.bus.fail = t.bus.failProgram = true;
         t.bus.failAt = kCode + 2 * (uint32_t)s.length - 1;
         check(s.name, "vector", runWords(s.words, s.length, 0x2000, r), 2);
-        check(s.name, "bus error taken", t.bus.failFetch, 0);
-        t.bus.failFetch = false;
+        check(s.name, "bus error taken", t.bus.fail, 0);
+        t.bus.fail = t.bus.failProgram = false;
         t.compareFpu(s.name, want);
         check(s.name, "D1", r.d[1], 5);
         check(s.name, "FSAVE", frameWord(), 0x41300000);
@@ -661,6 +754,25 @@ void testSaveOrder() {
     }
 }
 
+// FMOVEM to -(An): FP7 first, to the highest address (PRM 5-86)
+void testListOrder() {
+    cases++;
+    const char* const name = "order of FMOVEM.X FP0/FP3/FP7,-(A0)";
+    t.reset();
+    m68k::Registers r;
+    const uint16_t move[] = {0xf220, 0xe089};
+    check(name, "vector", runWords(move, 2, 0x2000, r), 0);
+    check(name, "bytes", t.bus.count, 36);
+    int last = 0;
+    for (int i = 0; i < t.bus.count; i++) {
+        const int slot = (int)(0x3000 - 1 - t.bus.log[i].addr) / 12;
+        check(name, "a register before the last one", slot >= last, 1);
+        last = slot;
+    }
+    check(name, "registers", last, 2);
+    t.settle();
+}
+
 // RTE from a frame $3 while a post-instruction exception is pending again: a new one at once (UM 8-23)
 void testReturn() {
     const char* const name = "RTE with a post-instruction exception";
@@ -682,7 +794,7 @@ void testReturn() {
             const uint32_t sp = kIsp - 0x40;
             t.both(sp, 2, 0x0015);
             t.both(sp + 2, 4, 0x2000);
-            t.both(sp + 6, 2, (uint32_t)format << 12 | 52 * 4);
+            t.both(sp + 6, 2, (uint32_t)format << 12 | 53 * 4); // another vector than the pending one
             t.both(sp + 8, 4, 0x12345678);
             const uint16_t rte[] = {0x4e73};
             t.code(rte, 1);
@@ -695,6 +807,9 @@ void testReturn() {
             const uint32_t after = sp + (format ? 12 : 8);
             if (format == 3 && how != 2) {
                 const Memory& mem = t.bus.memory;
+                int written = 0;
+                for (int i = 0; i < t.bus.count; i++) written += t.bus.log[i].write && t.bus.log[i].addr - sp < 12;
+                check(name, "bytes of the new frame", written, 12);
                 check(name, "PC", r.pc, handler(52));
                 check(name, "SR", r.sr, 0x2015);
                 check(name, "SSP", r.ssp, sp);
@@ -710,6 +825,63 @@ void testReturn() {
             t.settle();
         }
     }
+}
+
+// A program with a change of tasks at every step: the same exceptions, registers and results as without one
+void testTasks() {
+    static const Step kProgram[] = {
+        {"FNOP", {0xf280, 0}, 2},                         {"FMOVE.L #2,FP0", {0xf23c, 0x4000, 0, 2}, 4},
+        {"FMOVE.L #$0400,FPCR", {0xf23c, 0x9000, 0, 0x0400}, 4}, {"FMOVE.L #0,FP1", {0xf23c, 0x4080, 0, 0}, 4},
+        {"FDIV.X FP1,FP0", {0xf200, 0x0420}, 2},          {"FMOVE.X FP0,FP2", {0xf200, 0x0100}, 2},
+        {"FSAVE (A0)", {0xf310}, 1},                      {"FSIN.X FP0,FP3", {0xf200, 0x018e}, 2},
+        {"FSAVE (A0)", {0xf310}, 1},                      {"FSQRT.X FP0,FP4", {0xf200, 0x0204}, 2},
+        {"FMOVE.P FP4,(A0)", {0xf210, 0x6e00}, 2},        {"FTST.X FP0", {0xf200, 0x003a}, 2},
+        {"FSAVE (A0)", {0xf310}, 1},                      {"FADD.X FP0,FP4", {0xf200, 0x0222}, 2},
+        {"FMOVE.S #denormalized,FP5", {0xf23c, 0x4680, 0, 1}, 4}, {"FBT.W", {0xf28f, 0x0010}, 2},
+        {"FRESTORE (A6), NULL", {0xf356}, 1},             {"FNOP", {0xf280, 0}, 2},
+        {"FSAVE (A0)", {0xf310}, 1},
+    };
+    const int kCount = (int)(sizeof kProgram / sizeof kProgram[0]);
+    static int vectors[32];
+    static M68040FpuRegisters registers[32];
+    static uint32_t frames[32];
+    for (int change = -1; change < kCount; change++) {
+        cases++;
+        t.reset();
+        for (int i = 0; i < kCount; i++) {
+            const char* const name = kProgram[i].name;
+            if (i == change) changeTask(name);
+            t.both(0x5000, 4, 0); // (A6): NULL
+            t.both(0x3000, 4, 0);
+            m68k::Registers r;
+            const int v = runWords(kProgram[i].words, kProgram[i].length, 0x2000, r);
+            M68040FpuRegisters f;
+            t.fpu.getRegisters(f);
+            const uint32_t frame = t.bus.memory.get(0x3000, 4);
+            if (change < 0) {
+                vectors[i] = v;
+                registers[i] = f;
+                frames[i] = frame;
+                continue;
+            }
+            check(name, "vector after a task change", v, vectors[i]);
+            check(name, "frame after a task change", frame, frames[i]);
+            const M68040FpuRegisters& w = registers[i];
+            bool same = f.fpcr == w.fpcr && f.fpsr == w.fpsr && f.fpiar == w.fpiar;
+            for (int n = 0; n < 8; n++) same = same && f.fp[n].signExp == w.fp[n].signExp && f.fp[n].mant == w.fp[n].mant;
+            check(name, "same FP registers after a task change", same, 1);
+        }
+    }
+    // The program has all kinds of frames in it
+    check("tasks", "vector of the instruction after the division", vectors[5], 50);
+    check("tasks", "vector of FSIN", vectors[7], 11);
+    check("tasks", "vector of FMOVE.P", vectors[10], 55);
+    check("tasks", "vector of FTST after it", vectors[11], 55);
+    check("tasks", "vector of FBT after a denormalized operand", vectors[15], 55);
+    check("tasks", "FSAVE of UNIMP", frames[8], 0x41300000);
+    check("tasks", "FSAVE of BUSY", frames[12], 0x41600000);
+    check("tasks", "FSAVE of NULL", frames[18], 0);
+    t.settle();
 }
 
 // Trace on change of flow (UM 8-10)
@@ -795,7 +967,7 @@ struct Program {
     void add(uint32_t v) { w[n++] = (uint16_t)v; }
 };
 
-unsigned long vectorCount[64], kindCount[8], frameCount[3], failCount;
+unsigned long vectorCount[64], kindCount[8], frameCount[3], failCount, failProgramCount, replacedCount;
 
 // The extension words of a mode; op gets the mode
 void addMode(Generator& g, Program& p, int col, int size) {
@@ -928,7 +1100,7 @@ void makeInstruction(Generator& g, Program& p, bool pending, uint32_t w[25], int
         }
         kindCount[5]++;
     } else if (kind < 31) { // FSAVE, FRESTORE
-        const bool save = pending || g.below(2);
+        const bool save = g.below(pending ? 3 : 2) != 0; // FRESTORE also replaces a pending exception
         p.add(save ? 0xf300 : 0xf340);
         addMode(g, p, pick(g, save ? kControlAlterable | 1u << kPredecrement : kControlModes | 1u << kPostincrement), 4);
         if (!save) {
@@ -973,6 +1145,114 @@ void print(const Program& p, const Machine& before) {
            (unsigned)before.fpu.fpsr);
 }
 
+// The Cpu and the model are ready for an instruction, and the model has executed it from `before` on. The Cpu does it
+// with a bus error at the byte `at`, which must change nothing. Afterwards either FSAVE, as a handler does it, or
+// everything is ready for the instruction to run again on the Cpu
+void stepFails(const Machine& before, const Access& at, bool save) {
+    const Machine after = t.m;
+    t.bus.fail = true;
+    t.bus.failProgram = (at.fc & 3) == 2;
+    t.bus.failAt = at.addr;
+    t.cpu.step();
+    check("bus error", "taken", t.bus.fail, 0);
+    t.bus.fail = t.bus.failProgram = false;
+    m68k::Registers r;
+    t.cpu.getRegisters(r);
+    m68k::ControlRegisters c;
+    t.cpu.getControlRegisters(c);
+    check("bus error", "PC", r.pc, handler(2));
+    for (int n = 0; n < 8; n++) check("bus error", "Dn", r.d[n], before.d[n]);
+    for (int n = 0; n < 7; n++) check("bus error", "An", r.a[n], before.a[n]);
+    if (!(before.sr & kS)) check("bus error", "USP", r.usp, before.usp);
+    t.compareFpu("bus error", before.fpu);
+    t.compareFailed("bus error", before, before.sr & kM ? c.msp : c.isp);
+    t.bus.memory.undo();
+    t.m = before;
+    if (save) {
+        modelMemory.undo();
+        t.compareFrames("FSAVE after a bus error");
+    } else {
+        t.load();
+        t.m = after;
+    }
+}
+
+// A bus error at every byte of the operands, one after the other, with each kind of state frame inside
+void testEveryAccess() {
+    static const Step kSteps[] = {
+        {"FMOVE.X (A0)+,FP2", {0xf218, 0x4900}, 2},
+        {"FMOVE.D -(A0),FP2", {0xf220, 0x5500}, 2},
+        {"FMOVE.X FP1,(A0)+", {0xf218, 0x6880}, 2},
+        {"FMOVE.D FP1,-(A0)", {0xf220, 0x7480}, 2},
+        {"FMOVE.S FP1,([$10,A0])", {0xf230, 0x6480, 0x0161, 0x0010}, 4},
+        {"FMOVE.L (A0)+,FPCR", {0xf218, 0x9000}, 2},
+        {"FMOVE.L FPSR,-(A0)", {0xf220, 0xa800}, 2},
+        {"FMOVEM.L (A0)+,FPCR/FPSR/FPIAR", {0xf218, 0x9c00}, 2},
+        {"FMOVEM.L FPCR/FPSR/FPIAR,-(A0)", {0xf220, 0xbc00}, 2},
+        {"FMOVEM.X (A0)+,FP0-FP7", {0xf218, 0xd0ff}, 2},
+        {"FMOVEM.X FP0-FP7,-(A0)", {0xf220, 0xe0ff}, 2},
+        {"FMOVEM.X FP0-FP7,(A0)", {0xf210, 0xf0ff}, 2},
+        {"FSAVE (A0)", {0xf310}, 1},
+        {"FSAVE -(A0)", {0xf320}, 1},
+        {"FRESTORE (A0)", {0xf350}, 1},
+        {"FRESTORE (A0)+", {0xf358}, 1},
+    };
+    // The state before: NULL, IDLE, UNIMP, and BUSY with a pending exception. The latter two only for FSAVE and
+    // FRESTORE, as the others report it
+    static const Step kStates[] = {
+        {"FNOP", {0xf280, 0}, 2},
+        {"FMOVE.X FP0,FP0", {0xf200, 0x0000}, 2},
+        {"FSIN.X FP0,FP3", {0xf200, 0x018e}, 2},
+        {"FMOVE.P FP0,(A0)", {0xf210, 0x6c00}, 2},
+    };
+    static const uint32_t kFrames[] = {0, 0x41000000, 0x41300000, 0x41600000};
+    memcpy(modelMemory.m, t.bus.memory.m, sizeof modelMemory.m); // the cases above ran on the Cpu alone
+    Machine& m = t.m;
+    for (const Step& s : kSteps) {
+        const bool frames = (s.words[0] & 0xff00) == 0xf300;
+        for (int state = 0; state < (frames ? 4 : 2); state++) {
+            for (int source = 0; source < ((s.words[0] & 0xffc0) == 0xf340 ? 4 : 1); source++) { // frame to restore
+                int length = 1;
+                for (int k = 0; k < length; k++) {
+                    for (int save = 0; save < 2; save++) {
+                        cases++;
+                        t.settle();
+                        t.reset();
+                        for (uint32_t a = 0; a < 0x68; a += 4) t.both(0x3000 + a, 4, 0x3f000000 + a);
+                        t.both(0x3010, 4, 0x3800); // the pointer
+                        if (source) t.both(0x3000, 4, kFrames[source]);
+                        else if ((s.words[0] & 0xffc0) == 0xf340) t.both(0x3000, 4, 0);
+                        for (int run = 0; run < 2; run++) {
+                            const Step& now = run ? s : kStates[state];
+                            t.code(now.words, now.length);
+                            m.sr = 0x2000;
+                            m.pc = kCode;
+                            m.isp = kIsp;
+                            m.a[0] = run ? 0x3000 : 0x5000;
+                            t.settle();
+                            const Machine before = m;
+                            t.load();
+                            check(s.name, "documented", tryModel(m), 1);
+                            if (run) {
+                                check(s.name, "vector of the model", (unsigned)m.vector, 0);
+                                length = m.body;
+                                const Access at = m.touched[k];
+                                stepFails(before, at, save != 0);
+                                if (save) break;
+                            }
+                            t.cpu.step();
+                            t.compare(now.name);
+                        }
+                    }
+                }
+                check(s.name, "bytes with a bus error: at least 1", length >= 1, 1);
+                if (failures > 40) return;
+            }
+        }
+    }
+    t.settle();
+}
+
 void testRandom() {
     Generator g(161);
     memcpy(modelMemory.m, t.bus.memory.m, sizeof modelMemory.m); // the cases above ran on the Cpu alone
@@ -983,15 +1263,18 @@ void testRandom() {
         t.settle();
         const int stage = failures;
         if (g.chance(2000)) t.reset(); // back to the NULL state
-        // FP registers, on both sides through the interface for debuggers
+        // FP registers, on both sides through the interface for debuggers. FPCR and FPSR not while an exception is
+        // pending, as no program can do that, and FRESTORE looks at them
         if (g.chance(3)) {
             Extended fp[8];
             for (int n = 0; n < 8; n++) fp[n] = g.chance(3) ? g.operand() : t.m.fpu.fp[n];
-            const uint32_t fpcr = g.chance(3) ? (g.chance(2) ? g.word() & 0xff00 : 0) | (g.word() & 0xb0) : t.m.fpu.fpcr;
-            const uint32_t fpsr = g.chance(3) ? g.word() & 0x0ffffff8 : t.m.fpu.fpsr;
+            const bool free = !t.m.fpu.pending;
+            const uint32_t fpcr = free && g.chance(3) ? (g.chance(2) ? g.word() & 0xff00 : 0) | (g.word() & 0xb0) : t.m.fpu.fpcr;
+            const uint32_t fpsr = free && g.chance(3) ? g.word() & 0x0ffffff8 : t.m.fpu.fpsr;
             t.setFpu(fp, fpcr, fpsr, t.m.fpu.fpiar);
         }
-        Program p;
+        if (g.chance(8)) changeTask("random");
+        Program p = Program();
         uint32_t w[25];
         int longs;
         makeInstruction(g, p, t.m.fpu.pending != 0, w, longs);
@@ -1023,7 +1306,7 @@ void testRandom() {
                 const int bytes = p.w[0] < 0xf300 && longs == 1 ? 0 : size;
                 probe.touches = 0;
                 // -(An) with a list of control registers: by the length of the list
-                const uint32_t list = p.w[1] >> 10 & 7;
+                const uint32_t list = longs == 1 ? p.w[1] >> 10 & 7 : 0;
                 const int all = longs == 1 ? 4 * (int)((list & 1) + (list >> 1 & 1) + (list >> 2)) : bytes;
                 const uint32_t at = probe.ea(p.w[0], all).addr;
                 for (int k = 0; k < longs; k++) t.both(at + 4 * (uint32_t)k, 4, w[k]);
@@ -1051,45 +1334,29 @@ void testRandom() {
         // A bus error at one of the bytes that the instruction itself reads or writes
         // (not with a frame that could reach the vectors, whose length is not known here)
         const uint32_t stack = (before.sr & kM ? before.msp : before.isp) & fpucore::kMask;
-        const bool fits = !(before.sr & (kT1 | kT0)) && stack > 0x800;
-        if (m.body > 0 && !m.looseAccesses && fits && g.chance(3)) {
-            const uint32_t at = m.touched[g.below((uint32_t)m.body)].addr;
-            t.bus.fail = true;
-            t.bus.failAt = at;
+        const bool fits = !m.looseAccesses && !(before.sr & (kT1 | kT0)) && stack > 0x800;
+        const bool failing = m.body > 0 && fits && g.chance(3);
+        const Access at = failing ? m.touched[g.below((uint32_t)m.body)] : Access();
+        if (failing && !t.isFetch(at)) {
             failCount++;
-            t.cpu.step();
-            check("bus error", "taken", t.bus.fail, 0);
-            t.bus.fail = false;
-            m68k::Registers r;
-            t.cpu.getRegisters(r);
-            check("bus error", "PC", r.pc, handler(2));
-            for (int n = 0; n < 8; n++) check("bus error", "Dn", r.d[n], before.d[n]);
-            for (int n = 0; n < 7; n++) check("bus error", "An", r.a[n], before.a[n]);
-            if (!(before.sr & kS)) check("bus error", "USP", r.usp, before.usp);
-            t.compareFpu("bus error", before.fpu);
-            // The handler saves the state, or the instruction runs again
-            t.bus.memory.undo();
-            if (g.below(2)) {
-                modelMemory.undo();
-                m = before;
-                t.compareFrames("FSAVE after a bus error");
-                if (failures != stage) print(p, before);
-                continue;
-            }
-            const Machine after = m;
-            m = before;
-            t.load();
-            m = after;
+            if ((at.fc & 3) == 2) failProgramCount++;
+            const bool save = g.below(2) != 0;
+            stepFails(before, at, save);
+            if (failures != stage) print(p, before);
+            if (save) continue;
         }
         t.cpu.step();
         if (!t.compare("random")) print(p, before);
         vectorCount[m.vector & 63]++;
+        if (before.fpu.pending && !m.vector && (p.w[0] & 0xffc0) == 0xf340) replacedCount++;
         if (m.savedLength) frameCount[m.savedLength == 1 ? 0 : m.savedLength == 13 ? 1 : 2]++;
     }
     check("random", "cases left out", (unsigned long)left < (unsigned long)kSteps / 50, 1);
     static const int kVectors[] = {0, 3, 7, 8, 9, 11, 14, 48, 49, 50, 51, 52, 53, 54, 55};
     for (int v : kVectors) check("random", "exceptions of a vector: at least 100", vectorCount[v] >= 100, 1);
     for (unsigned long n : frameCount) check("random", "state frames of a kind: at least 500", n >= 500, 1);
+    check("random", "bus errors relative to the PC: at least 500", failProgramCount >= 500, 1);
+    check("random", "FRESTORE with an exception pending: at least 500", replacedCount >= 500, 1);
     printf("  random: %ld left out, %lu bus errors, frames %lu %lu %lu; vectors", left, failCount, frameCount[0],
            frameCount[1], frameCount[2]);
     for (int v : kVectors) printf(" %d:%lu", v, vectorCount[v]);
@@ -1104,8 +1371,11 @@ int main() {
     testNull();
     testFetch();
     testSaveOrder();
+    testListOrder();
     testReturn();
+    testTasks();
     testTrace();
+    testEveryAccess();
     if (!failures) testRandom();
     printf("%s: %lu cases, %d failures\n", failures ? "FAIL" : "PASS", cases, failures);
     return failures != 0;

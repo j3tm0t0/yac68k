@@ -1428,7 +1428,7 @@
 + }
 @ m68040/fpu_core_test
 
-[MC68040 core FP: FMOVEM to -(An) writes upwards]
+[MC68040 core FP: FMOVEM to -(An) with the registers in the other order]
 - MODE == 4 ? addr - 12 * (uint32_t)(i + 1) : addr + 12 * (uint32_t)i;
 + MODE == 4 ? addr - 12 * (uint32_t)(n - i) : addr + 12 * (uint32_t)i;
 @ m68040/fpu_core_test
@@ -1596,3 +1596,29 @@
 + trap_ = kFrameNull;
 + if (!evaluate(predicate, result)
 @ fpu_040_test
+
+[MC68040 core FP: FMOVEM to -(An) from the lowest address up]
+- for (int i = 0; i < n; i++) {
+- uint32_t data[3];
+- f.calls_->readRegister(f, list[i], data);
++ for (int i = n - 1; i >= 0; i--) {
++ uint32_t data[3];
++ f.calls_->readRegister(f, list[i], data);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: an operand relative to the PC in data space]
+- const uint32_t addr = fpAddress040(op, len);
+- const bool prog = MODE == 7 && REG >= 2;
++ const uint32_t addr = fpAddress040(op, len);
++ const bool prog = false;
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FRESTORE reports a pending exception]
+- M68040Fpu& f = *fpu040_;
+- const uint32_t addr = fpAddress040(op, 0);
+- const bool prog
++ if (fpPending040()) return;
++ M68040Fpu& f = *fpu040_;
++ const uint32_t addr = fpAddress040(op, 0);
++ const bool prog
+@ m68040/fpu_core_test

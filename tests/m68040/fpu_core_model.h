@@ -58,10 +58,11 @@ struct Access { // one byte
     uint32_t addr;
     bool write;
     int fc;
+    uint8_t value; // of a write, otherwise 0
     bool operator<(const Access& o) const {
-        return addr != o.addr ? addr < o.addr : write != o.write ? o.write : fc < o.fc;
+        return addr != o.addr ? addr < o.addr : write != o.write ? o.write : fc != o.fc ? fc < o.fc : value < o.value;
     }
-    bool operator==(const Access& o) const { return addr == o.addr && write == o.write && fc == o.fc; }
+    bool operator==(const Access& o) const { return !(*this < o) && !(o < *this); }
 };
 
 struct Operand {
@@ -90,7 +91,10 @@ struct Machine {
     // What step() did
     uint32_t start;
     int vector;             // of the exception, or 0
-    bool looseAccesses;     // not compared: an operand relative to the PC (function code), RTE (what it reads)
+    bool looseAccesses;     // not compared: RTE (what it reads of the frame)
+    bool program;           // the operand and its pointers are in program space: relative to the PC (PRM 2-21 ff.; for the
+                            // pointers a choice)
+    uint32_t flowPc;        // the PC after the instruction itself, where it may have fetched already
     bool undocumented;      // the manuals don't say what this instruction does
     uint32_t savedAt;       // where FSAVE has written
     bool savedPacked;       // a frame with undefined fields
@@ -102,17 +106,18 @@ struct Machine {
     uint32_t& sp() { return !(sr & kS) ? usp : sr & kM ? msp : isp; }
     uint32_t& an(int r) { return r == 7 ? sp() : a[r]; }
 
-    void touch(uint32_t addr, int size, bool write) {
+    void touch(uint32_t addr, int size, bool write, uint32_t v) {
+        const int fc = (sr & kS ? 5 : 1) + (program && !write ? 1 : 0);
         for (int i = 0; i < size && touches < kTouched; i++) {
-            touched[touches++] = Access{addr + (uint32_t)i, write, sr & kS ? 5 : 1};
+            touched[touches++] = Access{addr + (uint32_t)i, write, fc, (uint8_t)(v >> (8 * (size - 1 - i)))};
         }
     }
     uint32_t read(uint32_t addr, int size) {
-        touch(addr, size, false);
+        touch(addr, size, false, 0);
         return mem->get(addr, size);
     }
     void write(uint32_t addr, int size, uint32_t v) {
-        touch(addr, size, true);
+        touch(addr, size, true, v);
         mem->put(addr, size, v);
     }
     uint16_t word() {
@@ -166,10 +171,10 @@ struct Machine {
         case kLong: o.addr = longWord(); break;
         case kPcDisplacement:
             o.addr = base + extend(word());
-            looseAccesses = true;
+            program = true;
             break;
         case kPcIndexed:
-            looseAccesses = true;
+            program = true;
             o.addr = indexed(base);
             break;
         default: // #<data>: a byte is the lower half of a word
@@ -211,6 +216,8 @@ struct Machine {
     // UM 8-21 to 8-23. format 2 and 3 have an address after the format word
     void exception(int v, int format, uint32_t stacked, uint32_t address = 0) {
         body = touches;
+        flowPc = pc;
+        program = false;
         const uint16_t old = sr;
         sr = (uint16_t)((sr & ~(kT1 | kT0)) | kS);
         uint32_t& stack = sp();
@@ -241,13 +248,16 @@ struct Machine {
     void step() {
         start = pc;
         vector = 0;
-        looseAccesses = undocumented = savedPacked = false;
+        looseAccesses = program = undocumented = savedPacked = false;
         savedLength = touches = 0;
         body = -1;
         const uint16_t traceBits = sr & (kT1 | kT0);
         const uint16_t op = word();
         const bool flow = op == 0x4e73 ? returnFromException() : instruction(op);
-        if (body < 0) body = touches;
+        if (body < 0) {
+            body = touches;
+            flowPc = pc;
+        }
         // UM 8-10; 8-20: not after another exception. T1 T0 = 11 is reserved; as T1 (choice)
         if (!vector && ((traceBits & kT1) || (traceBits && flow))) {
             const int own = body;
