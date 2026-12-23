@@ -119,6 +119,13 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68010_test tests/m68010_test.cpp)
     target_link_libraries(yac68k_m68010_test PRIVATE yac68k::yac68k)
     add_test(NAME m68010_test COMMAND yac68k_m68010_test)
+    # Tests of the 68010 written from the manuals alone (tests/m68010). Without arguments each leaves out the groups
+    # listed in tests/m68010/pending.h, the features not written yet
+    foreach(t exception_test fault_test loop_test timing_test timing_tables_test)
+      add_executable(yac68k_m68010_${t} tests/m68010/${t}.cpp)
+      target_link_libraries(yac68k_m68010_${t} PRIVATE yac68k::yac68k)
+      add_test(NAME m68010_${t} COMMAND yac68k_m68010_${t})
+    endforeach()
   endif()
   add_executable(yac68k_run_control_test tests/run_control_test.cpp)
   target_link_libraries(yac68k_run_control_test PRIVATE yac68k::yac68k)

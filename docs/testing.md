@@ -37,6 +37,11 @@ cd build && ctest
   mode (privilege violation); RTD; MOVE from CCR and MOVE from SR (privileged) to a register and to memory in each
   mode, with their cycles and bus cycles from UM Tables 9-1 and 9-18 and without a read of the operand. Only the
   documented results: the order of the frame accesses is not given by the manuals.
+- `m68010_exception_test`, `m68010_fault_test`, `m68010_loop_test`, `m68010_timing_test`,
+  `m68010_timing_tables_test` (with `YAC68K_WITH_68010`, in `tests/m68010/`): tests of the 68010 written from the
+  manuals alone, apart from the core. Each runs in named groups (`--all`, a list of groups, `--no-clocks`); without
+  arguments it leaves out the groups listed in `tests/m68010/pending.h`, the features the core does not have yet.
+  Whoever adds a feature removes its lines there.
 - `opcode_test` also checks the 68010's table in a build with it: the 68000's instructions plus MOVE from CCR, RTD and
   MOVEC (45,868 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others.
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
