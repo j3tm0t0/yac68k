@@ -8,7 +8,7 @@ M68000 Family Programmer's Reference Manual (PRM).
 
 ## Arithmetic
 
-`src/fpu_arith.h` and `src/fpu_arith.cpp` compute in extended precision with integers only: no host floating point, no
+`src/fpu_arith.h`, `src/fpu_arith.cpp` and `src/fpu_functions.cpp` compute in extended precision with integers only: no host floating point, no
 heap, no libc. They are not in `yac68k.cmake` or `yac68k.mk`. Every platform gives the same results.
 
 - Conversion of byte, word, long, single, double and extended, with rounding (four modes, three precisions)
@@ -17,6 +17,7 @@ heap, no libc. They are not in `yac68k.cmake` or `yac68k.mk`. Every platform giv
 - FABS, FNEG, FINT, FINTRZ, FGETEXP, FGETMAN, FSCALE, FSGLMUL, FSGLDIV
 - FTST, the condition codes, the 32 conditions with BSUN, and FMOVECR
 - Conversion from and to packed decimal, with the k-factor
+- FETOX, FETOXM1, FTWOTOX, FTENTOX, FSINH, FCOSH, FTANH (`src/fpu_functions.cpp`)
 
 What differs from x87 and from most IEEE 754 libraries:
 
@@ -32,6 +33,22 @@ Packed decimal is correctly rounded in both directions, in every rounding mode a
 promises less: 0.97 units in the last digit to nearest and 1.47 in the other modes, and only in the range of double
 precision (UM 4-7). The last digit can therefore differ from that of a real chip. The conversions multiply by a power of
 five of 192 bits; `tests/fpu_decimal_proof.py` prints the table of powers and proves that this is enough.
+
+## Transcendental functions
+
+They are more accurate than the chip, not bit-exact. The manual promises an error of at most 4096 units in the last
+place of extended precision and names 64 units as typical (UM 4-7), without telling which bits the chip returns.
+
+Each function computes 128 bits with a relative error below 2^-110 and rounds once. The error of the result is therefore
+below 0.5 + 2^-46 units in the last place to nearest, and below 1 + 2^-46 in the other modes. For all but about one in
+10^13 random operands that is the correctly rounded result. In the comparison with MPFR every case was equal.
+
+- Exponential functions: x is split into a multiple of ln 2 / 32 and a rest below 0.011. A table has the powers of
+  2^(1/32), and a Taylor series of 14 terms gives e^rest - 1.
+- FSINH, FCOSH and FTANH come from e^x - 1 or e^x. Below 2^-40 two terms of their own series are enough.
+- Measured by `fpu_accuracy_test` before rounding (10 million operands): 2^-113.6 for FTENTOX, 2^-113.7 for FETOX,
+  FETOXM1, FSINH and FCOSH, 2^-122.9 for FTANH, 2^-125.2 for FTWOTOX.
+- The constants and tables are in `src/fpu_tables.inc`, computed by `tests/fpu_constants_gen.cpp` with MPFR.
 
 ## Where the manuals contradict each other or say nothing
 
@@ -68,6 +85,7 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Packed decimal NAN with only the most significant bit of the fraction set | a NAN (UM Table 3-4), but that bit does not matter in the extended precision mantissa, to which it is moved | moved, which gives an infinity |
 | Integer digit when an infinity or a NAN is stored as packed decimal | don't care | 0 |
 | Exponent when zero is stored as packed decimal | $000 to $999 | +000 |
+| INEX2 after a transcendental function with an exact result, such as 10^2 | may be set (UM 4-7) | not set |
 
 The constants of FMOVECR are in `src/fpu_constants.inc`, which `tests/fpu_constants_gen.cpp` computes with GNU MPFR.
 

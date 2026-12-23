@@ -17,6 +17,7 @@ enum Op {
     kAbs, kNeg, kInt, kIntrz, kGetExp, kGetMan, kScale, kSglMul, kSglDiv,
     kTest, kConstant,
     kFromPacked, kToPacked,
+    kEtox, kEtoxm1, kTwotox, kTentox, kSinh, kCosh, kTanh,
     kOps
 };
 
@@ -84,6 +85,13 @@ inline Result run(const Case& t) {
         r.bits = (uint64_t)p[1] << 32 | p[2];
         break;
     }
+    case kEtox: r.x = etox(c, t.src); break;
+    case kEtoxm1: r.x = etoxm1(c, t.src); break;
+    case kTwotox: r.x = twotox(c, t.src); break;
+    case kTentox: r.x = tentox(c, t.src); break;
+    case kSinh: r.x = m68k::fpu::sinh(c, t.src); break;
+    case kCosh: r.x = m68k::fpu::cosh(c, t.src); break;
+    case kTanh: r.x = m68k::fpu::tanh(c, t.src); break;
     default: break;
     }
     r.exc = c.exc;
@@ -109,6 +117,8 @@ public:
         const uint32_t how = below(8);
         if (t.op == kToPacked) {
             toDecimal(t, how);
+        } else if (t.op >= kEtox) {
+            forFunction(t, how);
         } else if (how < 3) {
             relate(t);
         } else if (how == 3) {
@@ -232,6 +242,31 @@ private:
         }
     }
 
+    // Operands of the transcendental functions
+    void forFunction(Case& t, uint32_t how) {
+        if (how == 0) return;
+        if (how < 5) {
+            // Where the functions are interesting
+            setExp(t.src, 0x3fff - 8 + (int)below(23));
+        } else if (how == 5) {
+            // Small ones: the result is next to 0, 1 or the operand
+            setExp(t.src, 0x3fff - 140 + (int)below(141));
+        } else if (how == 6) {
+            // Integers, and multiples of 1/32 with a tiny difference
+            t.src = m68k::fpu::fromInteger((int32_t)below(1 << (1 + below(20))));
+            if (below(2)) t.src.signExp |= 0x8000;
+            if (below(2)) t.src.mant += below(3) - 1;
+            if (below(2) && t.src.signExp & 0x7fff) setExp(t.src, (t.src.signExp & 0x7fff) - 5);
+        } else {
+            // Around the ends of the range: 2^14 * log(2), and the same for single and double precision
+            static const uint16_t kEnds[] = {16384, 1024, 128, 11356, 710, 89, 4932, 308, 38, 16446, 1074, 149,
+                                             11399, 744, 103, 4950, 323, 45};
+            t.src = m68k::fpu::fromInteger(kEnds[below(18)]);
+            if (below(2)) t.src.signExp |= 0x8000;
+            t.src.mant += random() >> (6 + below(58));
+        }
+    }
+
     // Operands in a relation that matters for the operation
     void relate(Case& t) {
         const int s = t.src.signExp & 0x7fff;
@@ -350,6 +385,6 @@ inline uint64_t checksum(uint32_t cases) {
 
 // The value of checksum(kChecksumCases). fpu_oracle_test checks these cases, and then this value.
 const uint32_t kChecksumCases = 20000;
-const uint64_t kChecksum = 0x258074a6b8dc6b82ULL;
+const uint64_t kChecksum = 0x0443e5f9d0dd1339ULL;
 
 } // namespace fpu_cases

@@ -113,6 +113,13 @@ int evaluate(Op op, mpfr_t r, mpfr_rnd_t mode) {
     case kSglMul: return mpfr_mul(r, gDst, gSrc, mode);
     case kSglDiv: return mpfr_div(r, gDst, gSrc, mode);
     case kConstant: return evaluateConstant(r, mode);
+    case kEtox: return mpfr_exp(r, gSrc, mode);
+    case kEtoxm1: return mpfr_expm1(r, gSrc, mode);
+    case kTwotox: return mpfr_exp2(r, gSrc, mode);
+    case kTentox: return mpfr_exp10(r, gSrc, mode);
+    case kSinh: return mpfr_sinh(r, gSrc, mode);
+    case kCosh: return mpfr_cosh(r, gSrc, mode);
+    case kTanh: return mpfr_tanh(r, gSrc, mode);
     default: return mpfr_set(r, gSrc, mode);
     }
 }
@@ -427,6 +434,20 @@ Result expect(const Case& t) {
             mpfr_set_exp(gSrc, 1);
         }
         break;
+    case kEtox:
+    case kEtoxm1:
+    case kTwotox:
+    case kTentox:
+    case kSinh:
+    case kCosh:
+    case kTanh:
+        // Keep the results within MPFR's range: 2^17 is as good as any larger number
+        if (mpfr_regular_p(gSrc) && mpfr_cmpabs_ui(gSrc, 1 << 17) > 0) {
+            const bool integer = mpfr_integer_p(gSrc) != 0, negative = mpfr_signbit(gSrc) != 0;
+            mpfr_set_d(gSrc, integer ? 131072 : 131072.5, MPFR_RNDN);
+            if (negative) mpfr_neg(gSrc, gSrc, MPFR_RNDN);
+        }
+        break;
     case kScale:
         if (mpfr_inf_p(gSrc)) {
             operandError(e);
@@ -537,7 +558,8 @@ int main(int argc, char** argv) {
     static const char* const kNames[] = {"move", "toS", "toD", "toX", "toB", "toW", "toL", "fromS", "fromD", "fromL",
                                          "add", "sub", "mul", "cmp", "div", "sqrt", "rem", "mod",
                                          "abs", "neg", "int", "intrz", "getexp", "getman", "scale", "sglmul", "sgldiv",
-                                         "tst", "const", "fromP", "toP"};
+                                         "tst", "const", "fromP", "toP",
+                                         "etox", "etoxm1", "twotox", "tentox", "sinh", "cosh", "tanh"};
     unsigned long count[kOps] = {}, special[kOps][8] = {}, x87[kOps] = {};
     int failures = 0;
     Generator g(seed);
