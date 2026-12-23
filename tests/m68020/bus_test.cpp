@@ -11,9 +11,11 @@
 //   portWidth(), their defaults, and how the bytes of one bus cycle become calls:
 //     4 bytes at 4n: read32          2 bytes at an even address: read16    2 bytes at 4n+1: read8, read8
 //     3 bytes at 4n: read16, read8   3 bytes at 4n+1: read8, read16        1 byte: read8
-//   portWidth() is asked once per bus cycle, before its calls, and never for a fast page. Each bus cycle takes 4
-//   clocks (a placeholder until the 68020 timing). Instruction fetches are not compared here beyond "one word, split by
-//   the port width": the 68020's long prefetch (UM Table 5-6, footnote) comes later with the cache.
+//   portWidth() is asked once per bus cycle, and never for a fast page. Each bus cycle takes 4 clocks (a placeholder
+//   until the 68020 timing). Instruction fetches are not compared here beyond "one word, split by the port width":
+//   the 68020's long prefetch (UM Table 5-6, "Instruction" row and footnote, 5-20, 5-21) comes later with the cache.
+// - Assumed here, beyond the interface text: portWidth() comes before the calls of its cycle, with the cycle's first
+//   address (unaligned; 24 bits on the 68EC020) and the cycle's function code; addresses wrap at 2^32 on the 68020.
 //
 // Not taken from the core: the expected calls are written out by hand for every row of UM Table 5-6, and the
 // number of bus cycles in each is checked against the table.
@@ -59,7 +61,7 @@ class TestBus : public m68k::Bus {
 public:
     uint8_t mem[0x40000]; // regions 0-3; other addresses are mirrored
     int port[16];         // port width of each region
-    Call log[64];
+    Call log[512]; // room for an exception frame too
     int n = 0;
 
     TestBus() { clear(); }
@@ -86,7 +88,7 @@ public:
         return v;
     }
     void add(char kind, int size, uint32_t addr, int fc, uint32_t value) {
-        if (n < 64) log[n++] = Call{kind, size, addr, fc, value};
+        if (n < 512) log[n++] = Call{kind, size, addr, fc, value};
     }
 
     uint8_t read8(uint32_t a, int fc) override {
@@ -363,7 +365,7 @@ void testTable56() {
                     su.d1 = write ? D1 : D1_BEFORE_READ;
                     const int cycles = runOne(cpu, bus, su);
 
-                    Call got[64], want[64];
+                    Call got[512], want[64];
                     const int ngot = dataCalls(bus.log, bus.n, got);
                     const int nwant = expand(kCalls[s][o][p], write ? 'w' : 'r', base - (uint32_t)o,
                                              m68k::FC_SUPER_DATA, D1 & sizeMask(size), size, o, want);
@@ -409,7 +411,7 @@ void testUserFc() {
         su.d1 = D1;
         su.sr = 0x0000;
         runOne(cpu, bus, su);
-        Call got[64], want[64];
+        Call got[512], want[64];
         const int ngot = dataCalls(bus.log, bus.n, got);
         const int nwant = expand(kCalls[2][1][1], write ? 'w' : 'r', su.a0 - 1, m68k::FC_USER_DATA, D1, 4, 1,
                                  want);
@@ -432,7 +434,7 @@ void testOtherPortWidths() {
         Setup su;
         su.a0 = PORT16 + OPERAND + 1;
         runOne(cpu, bus, su);
-        Call got[64], want[64];
+        Call got[512], want[64];
         const int ngot = dataCalls(bus.log, bus.n, got);
         const int nwant = expand(kCalls[2][1][0], 'r', su.a0 - 1, m68k::FC_SUPER_DATA, 0, 4, 1, want);
         char name[64];
@@ -468,7 +470,7 @@ void testOperandAcrossPorts() {
             su.a0 = c.addr;
             su.d1 = D1;
             runOne(cpu, bus, su);
-            Call got[64], want[64];
+            Call got[512], want[64];
             const int ngot = dataCalls(bus.log, bus.n, got);
             const int nwant = expand(c.calls, write ? 'w' : 'r', c.addr, m68k::FC_SUPER_DATA, D1, 4, 0, want);
             char name[64];
@@ -512,7 +514,7 @@ void testWriteOrder() {
         su.d1 = D1;
         runOne(cpu, bus, su);
         const uint32_t result = c.reads[0] ? before + D1 : D1;
-        Call got[64], want[64];
+        Call got[512], want[64];
         const int ngot = dataCalls(bus.log, bus.n, got);
         // Offsets from the 4-aligned base, the operand being at base + (at & 3)
         int nwant = expand(c.reads, 'r', at & ~3u, m68k::FC_SUPER_DATA, 0, 4, (int)(at & 3), want);
@@ -532,7 +534,7 @@ void testWriteOrder() {
     su.d1 = D1;
     su.d2 = D2;
     runOne(cpu, bus, su);
-    Call got[64];
+    Call got[512];
     const int ngot = dataCalls(bus.log, bus.n, got);
     const Call want[] = {
         {'P', 0, base + 4, 5, 0},      {'w', 2, base + 4, 5, D2 >> 16}, {'P', 0, base + 6, 5, 0},
@@ -554,7 +556,7 @@ void testPcRelative() {
     putCode(bus, CODE, code, 2);
     Setup su;
     runOne(cpu, bus, su);
-    Call got[64], want[64];
+    Call got[512], want[64];
     const int ngot = dataCalls(bus.log, bus.n, got);
     const int nwant = expand("P1 B1 B2", 'r', 0x1104, m68k::FC_SUPER_PROG, 0, 2, 1, want);
     compareCalls("MOVE.W (d16,PC),D1 at an odd address", got, ngot, want, nwant);
@@ -574,8 +576,8 @@ void testOddInstruction() {
     setVectors(bus);
     const uint16_t code[] = {0x4ed0}; // JMP (A0)
     putCode(bus, CODE, code, 1);
-    const uint16_t handler[] = {0x7e01, 0x4e71, 0x4e71}; // MOVEQ #1,D7
-    for (int i = 0; i < 3; i++) bus.put16(HANDLER + (uint32_t)i * 2, handler[i]);
+    bus.put16(HANDLER, 0x7e01); // MOVEQ #1,D7, then NOPs
+    for (uint32_t a = HANDLER + 2; a < HANDLER + 0x40; a += 2) bus.put16(a, 0x4e71);
     Setup su;
     su.a0 = 0x1041;
     runOne(cpu, bus, su);
@@ -643,7 +645,7 @@ void testReset() {
         putCode(bus, CODE, code, 1);
         bus.n = 0;
         cpu.reset();
-        Call got[64], want[64];
+        Call got[512], want[64];
         int ngot = 0;
         for (int i = 0; i < bus.n; i++)
             if (bus.log[i].addr < 8) got[ngot++] = bus.log[i];
@@ -705,7 +707,7 @@ void testFastPages() {
         const int cycles = runOne(cpu, bus, su);
         cpu.clearFastPages();
 
-        Call got[64], want[64];
+        Call got[512], want[64];
         const int ngot = dataCalls(bus.log, bus.n, got);
         const int nwant = expand(c.calls, write ? 'w' : 'r', c.a0, m68k::FC_SUPER_DATA, D1, size, 0, want);
         compareCalls(c.name, got, ngot, want, nwant);
@@ -753,17 +755,25 @@ void testDefaults() {
         runOne(cpu, bus, su);
         const bool write = c.op == kMoveWrite[2];
         const uint32_t base = c.a0 & ~3u;
-        Call got[64], want[64];
+        Call got[512], want[64];
         const int ngot = dataCalls(bus.log, bus.n, got);
         const int nwant = expand(c.calls, write ? 'w' : 'r', base, m68k::FC_SUPER_DATA, D1 & sizeMask(c.size), c.size,
                                  (int)(c.a0 - base), want);
         compareCalls(c.name, got, ngot, want, nwant);
+        if (!write) {
+            m68k::Registers r;
+            cpu.getRegisters(r);
+            const uint32_t value = (uint32_t)bus.at(c.a0) << 24 | (uint32_t)bus.at(c.a0 + 1) << 16 |
+                                   (uint32_t)bus.at(c.a0 + 2) << 8 | bus.at(c.a0 + 3);
+            const uint32_t want1 = c.size == 4 ? value : (D1 & 0xffff0000u) | value >> 16;
+            CHECK(r.d[1] == want1, "%s: d1 %lx, want %lx", c.name, (unsigned long)r.d[1], (unsigned long)want1);
+        }
     }
 
     // Reset with the default read32: read16 at 0, 2, 4, 6
     bus.n = 0;
     cpu.reset();
-    Call got[64], want[64];
+    Call got[512], want[64];
     int ngot = 0;
     for (int i = 0; i < bus.n; i++)
         if (bus.log[i].addr < 8) got[ngot++] = bus.log[i];
@@ -793,7 +803,10 @@ void testOldModels() {
     static NewFunctionsBus bus;
     const m68k::Model models[] = {m68k::Model::M68000, m68k::Model::M68010};
     for (m68k::Model model : models) {
-        if (!m68k::Cpu::modelAvailable(model)) continue; // the 68010 needs YAC68K_WITH_68010
+        if (!m68k::Cpu::modelAvailable(model)) { // the 68010 needs YAC68K_WITH_68010
+            printf("skipped: model %d is not in this build\n", (int)model);
+            continue;
+        }
         m68k::Cpu cpu(&bus);
         if (!setModel(cpu, model)) continue;
         for (int write = 0; write < 2; write++) {
@@ -811,7 +824,7 @@ void testOldModels() {
                       (int)model, kSizes[s], write ? "write" : "read", bus.newCalls);
                 // and the long is still two words
                 if (s == 2) {
-                    Call got[64], want[64];
+                    Call got[512], want[64];
                     const int ngot = dataCalls(bus.log, bus.n, got);
                     const int nwant = expand("W0 W2", 'r', su.a0, m68k::FC_SUPER_DATA, D1, 4, 0, want);
                     char name[64];
@@ -849,7 +862,7 @@ void testAddressWidth() {
         Setup su;
         su.a0 = c.a0;
         runOne(cpu, bus, su);
-        Call got[64], want[64];
+        Call got[512], want[64];
         int ngot = 0;
         for (int i = 0; i < bus.n; i++)
             if (bus.log[i].addr < CODE || bus.log[i].addr >= CODE_END) got[ngot++] = bus.log[i];
