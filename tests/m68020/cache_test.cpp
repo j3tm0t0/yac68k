@@ -162,6 +162,44 @@ void putOther() {
     putLoop(OTHER);
     mem.put(OTHER + 4, 2, 0x5282);
 }
+// Steps up to n instructions until one reads the long word at failAddr (mem.failAddr set: that read fails). The bus
+// error is taken when a word of that long word is used (MC68020 User's Manual 6.1.2; README, "Bus and address
+// errors"): here the next instruction runs, and its end needs the opcode at failAddr, so the step after the one with
+// the failed fetch ends at the handler, with a $A frame. Returns whether it happened
+bool stepsToBusError(m68k::Cpu& cpu, int n, uint32_t failAddr, const char* name) {
+    for (int i = 0; i < n; i++) {
+        mem.count = 0;
+        steps(cpu, 1);
+        if (codeReads(failAddr, failAddr + 4) == 0) continue;
+        m68k::Registers r;
+        cpu.getRegisters(r);
+        if (r.pc != handler(2)) {
+            steps(cpu, 1);
+            cpu.getRegisters(r);
+        }
+        check(name, "PC after the step that needs the failed long word", r.pc, handler(2));
+        check(name, "frame format", (unsigned long)(mem.get(r.ssp + 6, 2) >> 12), 0xa);
+        return true;
+    }
+    expect(name, "the long word to fail was not read", false);
+    return false;
+}
+// Two saved states field by field (memcmp would compare the padding too)
+bool sameState(const m68k::CpuState& x, const m68k::CpuState& y) {
+    bool same = x.version == y.version && x.model == y.model && x.inactiveSp == y.inactiveSp && x.pc == y.pc &&
+                x.ird == y.ird && x.irc == y.irc && x.flagX == y.flagX && x.flagN == y.flagN && x.flagZ == y.flagZ &&
+                x.flagV == y.flagV && x.flagC == y.flagC && x.sflag == y.sflag && x.tflag == y.tflag &&
+                x.imask == y.imask && x.cycles == y.cycles && x.ipl == y.ipl && x.lastIpl == y.lastIpl &&
+                x.nmiPending == y.nmiPending && x.halted == y.halted && x.stopped == y.stopped &&
+                x.inGroup0 == y.inGroup0 && x.faultPc == y.faultPc && x.faultNotInstr == y.faultNotInstr &&
+                x.noTrace == y.noTrace && x.inIack == y.inIack && x.curOp == y.curOp && x.vbr == y.vbr &&
+                x.sfc == y.sfc && x.dfc == y.dfc && x.t0flag == y.t0flag && x.mflag == y.mflag &&
+                x.otherSsp == y.otherSsp && x.cacr == y.cacr && x.caar == y.caar && x.holdAddr == y.holdAddr &&
+                x.holdData == y.holdData && x.holdValid == y.holdValid && x.cacheDisabled == y.cacheDisabled;
+    for (int i = 0; i < 8; i++) same = same && x.d[i] == y.d[i] && x.a[i] == y.a[i];
+    return same;
+}
+
 m68k::CacheState cacheState(const m68k::Cpu& cpu) {
     m68k::CacheState s;
     memset(&s, 0, sizeof s);
@@ -349,6 +387,7 @@ void testCacr() {
         start(cpu, CODE, 0x2700, 3);
         steps(cpu, PASS);
         for (int p = 2; p <= 3; p++) expect(name, "a later pass hit an entry that F kept out", pass(cpu) >= 1);
+        check(name, "entries stored while F was set", cacheState(cpu).instValid != 0, 0);
     }
     {
         const char* name = "F set after a fill";
@@ -685,10 +724,8 @@ void testBusErrorInFill() {
     setCacr(cpu, E);
     mem.failAddr = CODE + 4;
     start(cpu, CODE, 0x2700, 1);
-    steps(cpu, PASS);
+    stepsToBusError(cpu, PASS, CODE + 4, name);
     m68k::Registers r;
-    cpu.getRegisters(r);
-    expect(name, "no bus error was taken", r.pc >= handler(2) && r.pc < handler(3));
     // Again from CODE: the long word at CODE + 4 is read again, and then cached with the right data
     start(cpu, CODE, 0x2700, 1);
     steps(cpu, PASS);
@@ -705,15 +742,12 @@ void testBusErrorInFill() {
     setCacr(cpu, E);
     start(cpu, OTHER, 0x2700, 1);
     steps(cpu, 2 * PASS);
-    m68k::CacheState before, after;
-    check(name2, "saveCacheState()", cpu.saveCacheState(before), 1);
+    const m68k::CacheState before = cacheState(cpu);
     check(name2, "entry 1 valid before", (unsigned long)(before.instValid >> 1 & 1), 1);
     mem.failAddr = CODE + 4;
     start(cpu, CODE, 0x2700, 1);
-    steps(cpu, PASS);
-    cpu.getRegisters(r);
-    expect(name2, "no bus error was taken", r.pc >= handler(2) && r.pc < handler(3));
-    check(name2, "saveCacheState()", cpu.saveCacheState(after), 1);
+    stepsToBusError(cpu, PASS, CODE + 4, name2);
+    const m68k::CacheState after = cacheState(cpu);
     check(name2, "entry 1 valid", (unsigned long)(after.instValid >> 1 & 1), 1);
     check(name2, "entry 1 tag", after.instTag[1], before.instTag[1]);
     check(name2, "entry 1 data", after.instData[1], before.instData[1]);
@@ -843,7 +877,8 @@ void testState() {
         check(name, "D1 of the first Cpu", ra.d[1], 28);
         check(name, "D2 of the first Cpu", ra.d[2], 6);
         for (int i = 0; i < n && i < mem.count; i++)
-            if (first[i].write != mem.log[i].write || first[i].addr != mem.log[i].addr) {
+            if (first[i].write != mem.log[i].write || first[i].addr != mem.log[i].addr ||
+                first[i].size != mem.log[i].size || first[i].fc != mem.log[i].fc) {
                 expect(name, "another Bus call than the first Cpu's", false);
                 break;
             }
@@ -860,22 +895,46 @@ void testState() {
     // Refused, and nothing changed: another version, another model, a tag with a bit of 7-1 set
     {
         const char* name = "loadCacheState() refused";
+        // Each bad state also has other entries, data and valid bits than cs: a load that copied any of them before
+        // refusing shows in the state saved after it
+        const m68k::CacheState good = cacheState(b);
+        auto unchanged = [&](const char* what) {
+            const m68k::CacheState now = cacheState(b);
+            bool same = now.instValid == good.instValid;
+            for (int n = 0; n < 64; n++)
+                same = same && now.instTag[n] == good.instTag[n] && now.instData[n] == good.instData[n];
+            if (!same) expect(name, what, false);
+        };
+        auto spoil = [](m68k::CacheState& x) {
+            for (int n = 0; n < 64; n++) {
+                x.instTag[n] = 0x00abcd00 | (x.instTag[n] & 1);
+                x.instData[n] ^= 0x5a5a5a5a;
+            }
+            x.instValid = ~x.instValid;
+        };
         m68k::CacheState bad = cs;
+        spoil(bad);
         bad.version = m68k::CacheState::VERSION + 1;
         check(name, "another version", b.loadCacheState(bad), 0);
+        unchanged("another version: the cache changed");
         bad = cs;
+        spoil(bad);
         bad.model = m68k::Model::M68EC020;
         check(name, "another model", b.loadCacheState(bad), 0);
+        unchanged("another model: the cache changed");
         for (uint32_t bit = 1; bit < 8; bit++) {
             bad = cs;
+            spoil(bad);
             bad.instTag[5] |= 1u << bit;
             check(name, "a tag with a bit of 7-1 set", b.loadCacheState(bad), 0);
+            unchanged("a tag with a bit of 7-1 set: the cache changed");
         }
         // An empty cache, refused: b still has the entries of cs
         bad = cs;
         bad.instValid = 0;
         bad.instTag[0] |= 2;
         check(name, "refused", b.loadCacheState(bad), 0);
+        unchanged("an empty cache with a bad tag: the cache changed");
         start(b, CODE, 0x2700, 3);
         check(name, "program reads after the refused loads", (unsigned long)pass(b), 0);
         static m68k::Cpu old(&mem);
@@ -901,7 +960,20 @@ void testState() {
         const char* name = "CpuState: holding register address";
         a.saveState(st);
         st.holdAddr |= 2;
+        m68k::CpuState before, after;
+        memset(&before, 0, sizeof before);
+        memset(&after, 0, sizeof after);
+        b.saveState(before);
+        const m68k::CacheState cacheBefore = cacheState(b);
         check(name, "loadState() with bit 1 set", b.loadState(st), 0);
+        b.saveState(after);
+        expect(name, "a refused loadState() changed the Cpu", sameState(before, after));
+        const m68k::CacheState cacheAfter = cacheState(b);
+        bool sameCache = cacheAfter.instValid == cacheBefore.instValid;
+        for (int n = 0; n < 64; n++)
+            sameCache = sameCache && cacheAfter.instTag[n] == cacheBefore.instTag[n] &&
+                        cacheAfter.instData[n] == cacheBefore.instData[n];
+        expect(name, "a refused loadState() changed the cache", sameCache);
     }
 }
 
@@ -916,10 +988,9 @@ void testModelChange() {
     setCacr(cpu, E);
     start(cpu, CODE, 0x2700, 1);
     steps(cpu, PASS);
-    m68k::CacheState cs;
     if (!expect(name, "setModel() refused", cpu.setModel(m68k::Model::M68EC020) && cpu.setModel(m68k::Model::M68020)))
         return;
-    check(name, "saveCacheState()", cpu.saveCacheState(cs), 1);
+    const m68k::CacheState cs = cacheState(cpu);
     check(name, "valid entries after a change of model", (unsigned long)(cs.instValid != 0), 0);
 }
 
@@ -949,6 +1020,96 @@ void testStateAfterModelChange() {
             check(name, "model", (unsigned long)st.model, (unsigned long)models[j]);
             check(name, "loadState() into the same Cpu", cpu.loadState(st), 1);
             check(name, "loadState() into another Cpu", other.loadState(st), 1);
+        }
+    }
+}
+
+// ---- CpuState of a 68000 or 68010 with the 68020's fields set (README, "Saving and restoring": a register that the
+// model does not have, other than 0, is refused) ----
+
+void testOldModelStateFields() {
+    const m68k::Model models[] = {m68k::Model::M68000, m68k::Model::M68010};
+    static m68k::Cpu cpu(&mem), target(&mem);
+    for (m68k::Model model : models) {
+        if (!m68k::Cpu::modelAvailable(model)) continue;
+        const char* name =
+            model == m68k::Model::M68000 ? "68000 state with 68020 fields" : "68010 state with 68020 fields";
+        if (!expect(name, "setModel() refused", cpu.setModel(model))) continue;
+        fill();
+        cpu.reset();
+        steps(cpu, 2);
+        m68k::CpuState good;
+        cpu.saveState(good);
+        check(name, "the state as saved", target.loadState(good), 1);
+        // The target's registers differ from those in the states to refuse: a load that copied some of them before
+        // refusing shows
+        {
+            m68k::Registers r;
+            target.getRegisters(r);
+            for (int i = 0; i < 8; i++) r.d[i] = 0xdead0000u + (uint32_t)i;
+            for (int i = 0; i < 7; i++) r.a[i] = 0x00be0000u + 2 * (uint32_t)i;
+            r.sr = (uint16_t)(r.sr ^ 0x001f);
+            target.setRegisters(r);
+        }
+        for (int field = 0; field < 4; field++) {
+            static const char* const what[] = {"holdValid set", "cacheDisabled set", "holdAddr not 0",
+                                               "holdData not 0"};
+            m68k::CpuState bad = good;
+            if (field == 0) bad.holdValid = true;
+            if (field == 1) bad.cacheDisabled = true;
+            if (field == 2) bad.holdAddr = 0x1000 | 1;
+            if (field == 3) bad.holdData = 0x4e714e71;
+            m68k::CpuState before, after;
+            memset(&before, 0, sizeof before);
+            memset(&after, 0, sizeof after);
+            target.saveState(before);
+            if (target.loadState(bad)) expect(name, what[field], false);
+            target.saveState(after);
+            // Refused: nothing changed (m68k.h, loadState())
+            expect(name, "a refused loadState() changed the Cpu", sameState(before, after));
+        }
+    }
+}
+
+// ---- ANDI, ORI and EORI to CCR on the 68020 (PRM 4-20, 4-155, 4-104): the CCR, and the code after them runs ----
+
+void testCcrImmediates() {
+    static m68k::Cpu cpu(&mem);
+    if (!expect("setModel()", "the 68020 refused", cpu.setModel(m68k::Model::M68020))) return;
+    const struct {
+        const char* name;
+        uint16_t op, imm, ccr, want;
+    } cases[] = {
+        {"ANDI #$15,CCR", 0x023c, 0x0015, 0x1f, 0x15},
+        {"ANDI #$0E,CCR", 0x023c, 0x000e, 0x1a, 0x0a}, // overlapping: X cleared, only V and N stay
+        {"ORI #$0A,CCR", 0x003c, 0x000a, 0x11, 0x1b},
+        {"ORI #$06,CCR", 0x003c, 0x0006, 0x05, 0x07}, // overlapping (Z in both), X stays clear
+        {"EORI #$1F,CCR", 0x0a3c, 0x001f, 0x05, 0x1a},
+        {"EORI #$13,CCR", 0x0a3c, 0x0013, 0x15, 0x06}, // a partial mask: X and C toggled off, V on, Z kept
+    };
+    for (uint32_t cacrValue : {0u, E}) {
+        for (const auto& c : cases) {
+            char name[64];
+            snprintf(name, sizeof name, "%s, cache %s", c.name, cacrValue ? "on" : "off");
+            fill();
+            // The instruction, then MOVEQ #3,D1 and ADDQ.L #2,D1 (the code after it is fetched right)
+            mem.put(CODE, 2, c.op);
+            mem.put(CODE + 2, 2, c.imm);
+            mem.put(CODE + 4, 2, 0x7203);
+            mem.put(CODE + 6, 2, 0x5481);
+            cpu.reset();
+            setCacr(cpu, cacrValue);
+            start(cpu, CODE, (uint16_t)(0x2700 | c.ccr), 0);
+            steps(cpu, 1);
+            m68k::Registers r;
+            cpu.getRegisters(r);
+            check(name, "CCR", r.sr & 0x1f, c.want);
+            check(name, "SR above the CCR", r.sr & 0xff00, 0x2700);
+            check(name, "PC", r.pc, CODE + 4);
+            steps(cpu, 2);
+            cpu.getRegisters(r);
+            check(name, "D1 after the next two instructions", r.d[1], 5);
+            check(name, "PC after them", r.pc, CODE + 8);
         }
     }
 }
@@ -1066,6 +1227,8 @@ int main() {
     testStateAfterModelChange();
     testHoldingRegisterAndFlow();
     testRunFromCache();
+    testOldModelStateFields();
+    testCcrImmediates();
     if (failures) {
         printf("FAIL: m68020 cache (%d failures)\n", failures);
         return 1;

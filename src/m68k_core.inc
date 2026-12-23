@@ -49,7 +49,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::writeWordRaw(uint32_t addr, ui
     } else {
         bus_->write16(addr, v, fc);
     }
-    noteWrite(addr);
+    noteWrite();
 }
 
 template <int MODEL> YAC68K_HOT uint8_t Core<MODEL>::readByteRaw(uint32_t addr, int fc) {
@@ -72,7 +72,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::writeByteRaw(uint32_t addr, ui
         p[addr & 0xffff] = v;
     else
         bus_->write8(addr, v, fc);
-    noteWrite(addr);
+    noteWrite();
 }
 
 // prog = true: a PC-relative operand read (with the program space FC)
@@ -378,7 +378,6 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     const uint16_t op = instrOp_;
     const bool restart = (istate_ & IS_RESTART) != 0, inMovem = (istate_ & IS_MOVEM) != 0;
     const int n = restart ? 0 : cycleNo();
-    const int writes = restart ? 0 : writeNo() & 63; // at most 32 (MOVEM.L): the log of 64 does not wrap
     // The data of the completed reads, but those of MOVEM's transfers before the current one
     uint16_t reads[64];
     int logN = 0;
@@ -411,26 +410,13 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     tflag_ = false;
     // In supervisor mode throughout, the frame goes below both: an (A7)+ operand above it is not overwritten
     if (wasSuper && superNow && startSsp < a_[7]) a_[7] = startSsp;
-    // The frame does not go over what the instruction has written (operands below SP: -(A7), MOVEM to -(A7), which
-    // moves A7 at its end, a negative displacement, MOVE -(A7),(A7)+), nor over the faulted word and the one below it
-    // (the other word of a long, still to be read or written): while a written word or the faulted one would be under
-    // the frame, its end goes down to it (to the word below the faulted one). The manuals say nothing (on the chip the
-    // frame goes below SP)
+    // An instruction that pushes onto its own stack with -(A7) (and MOVEM to -(A7), which moves A7 at its end): the
+    // frame goes below the operands, so that it overwrites neither what the instruction has pushed nor what it has
+    // still to push or read there (4 bytes for each -(A7), whatever the size). Other data below SP is not kept, as
+    // with an interrupt (on the chip the frame always goes below SP; the manuals say nothing)
     if (wasSuper && superNow) {
-        uint32_t end = a_[7] & 0xffffff;
-        const uint32_t fault = addr & 0xfffffe;
-        for (bool moved = true; moved;) {
-            moved = false;
-            for (int i = -1; i < writes; i++) {
-                const uint32_t w = i < 0 ? fault : writeLog_[i] & 0xfffffe;
-                const uint32_t d = (end - w) & 0xffffff;
-                if (d >= 1 && d <= 59) {
-                    end = i < 0 ? (fault - 2) & 0xffffff : w;
-                    moved = true;
-                }
-            }
-        }
-        a_[7] -= ((a_[7] & 0xffffff) - end) & 0xffffff;
+        const uint32_t low = startSsp - predecA7Bytes(op, snapIrc_);
+        if (low < a_[7]) a_[7] = low;
     }
     if (frameKind != 4) {
         for (int i = 0; i < 8; i++) d_[i] = snapD_[i];
@@ -517,7 +503,7 @@ template <int MODEL> bool Core<MODEL>::gateRead(uint32_t& addr, uint16_t& v, boo
 template <int MODEL> bool Core<MODEL>::gateWrite(uint32_t& addr, bool word) {
     if (replayLeft_) {
         replayLeft_--;
-        noteWrite(addr & 0xffffff);
+        noteWrite();
         return true;
     }
     const uint8_t mode = faultMode_;
@@ -527,7 +513,7 @@ template <int MODEL> bool Core<MODEL>::gateWrite(uint32_t& addr, bool word) {
     }
     faultMode_ = FAULT_NONE;
     if (mode == FAULT_DONE) idle(2); // done by the handler (FAULT_SKIP_WRITE: with the read of TAS, counted there)
-    noteWrite((mode == FAULT_DONE ? faultAddr_ : addr) & 0xffffff);
+    noteWrite();
     return true;
 }
 
@@ -634,9 +620,9 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
     movemBase_ = (uint32_t)w[8] << 16 | w[9];
     movemSkip_ = (uint8_t)movemDone;
     rmwDone_ = false;
-    faultAddr_ = fault; // RR set: where the handler did the cycle (for the frame of a later fault)
     if (!rr) {
-        faultMode_ = FAULT_RERUN; // at faultAddr_: the raw accesses put 24 bits on the bus
+        faultMode_ = FAULT_RERUN;
+        faultAddr_ = fault; // the raw accesses put 24 bits on the bus
         if (rm && !read && n > 0) {
             replayLeft_--;
             if (replayN_) replayN_--;
