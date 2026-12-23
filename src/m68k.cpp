@@ -30,6 +30,14 @@ Cpu::Cpu(Bus* bus) {
     new (storage_) Core<0>(bus);
 }
 
+bool Cpu::modelAvailable(Model model) { return model == Model::M68000; }
+
+bool Cpu::setModel(Model model) {
+    if (!modelAvailable(model)) return false;
+    core68000(storage_)->model_ = model;
+    return true;
+}
+
 void Cpu::reset() { core68000(storage_)->reset(); }
 
 int Cpu::step() {

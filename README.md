@@ -165,6 +165,14 @@ class Board : public m68k::Bus {
 - Each access takes 4 cycles. To add wait states, call `cpu.addCycles(n)` (n >= 0) from the callback.
   `cpu.cycles()` already includes the current access when the callback runs.
 
+### CPU model
+
+`Cpu cpu(&bus)` is an MC68000. `m68k::Model` lists the models; `Cpu::modelAvailable(model)` tells whether the build
+has one, and `cpu.setModel(model)` switches to it, keeping the registers and the rest of the state. `setModel()`
+returns false and changes nothing if the build does not have the model, so check its result (it is marked so that
+compilers warn when it is ignored). Only the 68000 is available so far; `Model::M68010` is listed for the 68010 work
+and is not available yet.
+
 ### Running: reset(), step() and run()
 
 - `Cpu cpu(&bus)` does not reset the CPU and makes no bus access. It starts with SR = $2700 and all other registers
@@ -271,8 +279,10 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 
 - Call them outside `step()`, `run()` and `reset()`.
 - The fast page tables and the Bus pointer are not part of the state.
-- `saveState()` sets `version` to `m68k::CpuState::VERSION`. `loadState()` returns false and changes nothing if the
-  version differs or a value is out of range (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7).
+- `saveState()` sets `version` to `m68k::CpuState::VERSION` (3) and `model` to the current model. `loadState()`
+  returns false and changes nothing if the version differs, the build does not have the model, or a value is out of
+  range (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7). Otherwise it also switches to the model.
+  The comment on `CpuState` in `yac68k/m68k.h` says how to convert a state of an older version.
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
 - How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler.
 - A `Cpu` cannot be copied or moved. To snapshot a CPU, or to start a second one from the same point, save the state

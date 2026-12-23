@@ -381,7 +381,8 @@ bool sameState(const m68k::CpuState& a, const m68k::CpuState& b) {
            a.flagC == b.flagC && a.sflag == b.sflag && a.tflag == b.tflag && a.imask == b.imask &&
            a.cycles == b.cycles && a.ipl == b.ipl && a.lastIpl == b.lastIpl && a.nmiPending == b.nmiPending &&
            a.halted == b.halted && a.stopped == b.stopped && a.inGroup0 == b.inGroup0 && a.faultPc == b.faultPc &&
-           a.faultNotInstr == b.faultNotInstr && a.noTrace == b.noTrace && a.inIack == b.inIack && a.curOp == b.curOp;
+           a.faultNotInstr == b.faultNotInstr && a.noTrace == b.noTrace && a.inIack == b.inIack && a.curOp == b.curOp &&
+           a.model == b.model;
 }
 
 // loadState() returns ok. When it rejects s, the current state stays unchanged.
@@ -435,6 +436,13 @@ void testLoadStateRanges() {
     m68k::CpuState s = other;
     s.version = m68k::CpuState::VERSION - 1;
     checkLoad(cpu, s, false);
+    // A model that the build does not have
+    const m68k::Model kModels[] = {m68k::Model::M68010, static_cast<m68k::Model>(200)};
+    for (m68k::Model model : kModels) {
+        s = other;
+        s.model = model;
+        checkLoad(cpu, s, m68k::Cpu::modelAvailable(model));
+    }
     int m68k::CpuState::*const kLevels[] = {&m68k::CpuState::imask, &m68k::CpuState::ipl, &m68k::CpuState::lastIpl};
     for (auto field : kLevels) {
         for (int value = -1; value <= 8; value++) {
@@ -454,9 +462,28 @@ void testLoadStateRanges() {
     }
 }
 
+// The model: a Cpu starts as a 68000, and setModel() refuses a model that the build does not have
+void testModels() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.init();
+    CHECK_EQ(m68k::Cpu::modelAvailable(m68k::Model::M68000), true);
+    CHECK_EQ(m68k::Cpu::modelAvailable(m68k::Model::M68010), false); // not implemented yet
+    CHECK_EQ(m68k::Cpu::modelAvailable(static_cast<m68k::Model>(200)), false);
+    CHECK_EQ(cpu.model() == m68k::Model::M68000, true);
+    CHECK_EQ(cpu.setModel(m68k::Model::M68010), false);
+    CHECK_EQ(cpu.model() == m68k::Model::M68000, true);
+    CHECK_EQ(cpu.setModel(m68k::Model::M68000), true);
+    CHECK_EQ(cpu.model() == m68k::Model::M68000, true);
+    m68k::CpuState s;
+    cpu.saveState(s);
+    CHECK_EQ(s.model == m68k::Model::M68000, true);
+}
+
 } // namespace
 
 int main() {
+    testModels();
     testFastPages();
     testWaitingInStop();
     testHalted();

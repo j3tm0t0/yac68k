@@ -55,6 +55,14 @@ jobs:
             inc=-Iinclude; [ "$f" = tests/opcode_test.cpp ] && inc="$inc -Isrc"
             c++ -std=c++11 -Wall -Wextra -Werror -fno-exceptions -fno-rtti $inc -fsyntax-only "$f"
           done
+          # Ignoring the result of setModel() must give a warning (here an error), in C++11 and in C++17
+          printf '#include "yac68k/m68k.h"\nvoid f(m68k::Cpu& c) { c.setModel(m68k::Model::M68010); }\n' > build/nodiscard.cpp
+          for std in c++11 c++17; do
+            if c++ -std=$std -Wall -Werror -Iinclude -fsyntax-only build/nodiscard.cpp 2> /dev/null; then
+              echo "ignoring the result of setModel() gives no warning with -std=$std"
+              exit 1
+            fi
+          done
           cmake -S . -B build-setjmp -DCMAKE_BUILD_TYPE=Release -DYAC68K_SETJMP_HEADER='"yac68k_test_setjmp.h"' \
             -DCMAKE_CXX_FLAGS="-I$PWD/tests/setjmp -DYAC68K_EXPECT_TEST_SETJMP_HEADER"
           cmake --build build-setjmp --parallel
