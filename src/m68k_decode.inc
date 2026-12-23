@@ -141,7 +141,7 @@ H bitImm(int t) {
     }
 }
 
-// 加減算・論理演算 (0x8, 0x9, 0xB, 0xC, 0xD 系の共通部分)
+// 加減算・論理演算 (0x8, 0x9, 0xC, 0xD 系の共通部分)
 // OP_EA_DN: <ea>,Dn  OP_DN_EA: Dn,<ea>。opmode の 3 と 7 (ワードとロングの別の命令) は呼び出し側で処理してある
 template <int OP> H arith(uint16_t op, int eaDnSet) {
     int opmode = (op >> 6) & 7;
@@ -228,7 +228,8 @@ H decodeLine4(uint16_t op) {
     if ((op & 0xffc0) == 0x40c0) return eaOk(op, EA_DALT) ? &Cpu::thunk<&Cpu::opMoveFromSr> : nullptr;
     if ((op & 0xffc0) == 0x44c0) return eaOk(op, EA_DATA) ? &Cpu::thunk<&Cpu::opMoveToCcr> : nullptr;
     if ((op & 0xffc0) == 0x46c0) return eaOk(op, EA_DATA) ? &Cpu::thunk<&Cpu::opMoveToSr> : nullptr;
-    // ここから先の 0x40、0x44、0x46、0x4a では、サイズの 3 は上の命令 (0x4a は TAS) として処理してある
+    // ここから先の 0x40、0x44、0x46、0x4a では、サイズの 3 は上の命令 (0x4a は TAS) として処理してある。
+    // 0x42 (CLR) のサイズの 3 は 68000 では不当命令なので、条件が要る
     if ((op & 0xff00) == 0x4000) return eaOk(op, EA_DALT) ? unary<UN_NEGX>(sz) : nullptr;
     if ((op & 0xff00) == 0x4200 && sz != 3) return eaOk(op, EA_DALT) ? unary<UN_CLR>(sz) : nullptr;
     if ((op & 0xff00) == 0x4400) return eaOk(op, EA_DALT) ? unary<UN_NEG>(sz) : nullptr;

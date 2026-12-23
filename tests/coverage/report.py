@@ -88,8 +88,7 @@ def read_opcodes(path):
         valid[int(op, 16)] = name
     if len(valid) != INSTRUCTIONS or not all(0 <= op < 65536 for op in valid):
         sys.exit(f"{path}: {len(valid)} opcodes, expected {INSTRUCTIONS}")
-    # BRA and BSR with an odd 8-bit displacement always end in an address error, so they never run to the end
-    return {op: name for op, name in valid.items() if (op & 0xFE01) != 0x6001}
+    return valid
 
 
 def read_executed(dirs):
@@ -181,7 +180,7 @@ def main():
     md = ["### Coverage", "",
           "| Tests | File | Lines | Lines missed | Branch outcomes | Outcomes missed |",
           "| --- | --- | ---: | ---: | ---: | ---: |"]
-    opcodes = ["", f"Opcodes executed, of the {len(valid)} instruction opcodes that can run to the end:", "",
+    opcodes = ["", f"Opcodes executed, of the {len(valid)} instruction opcodes:", "",
                "| Tests | Executed | Not executed |", "| --- | ---: | ---: |"]
     for name, dirs in SETS.items():
         files = dict(sorted(read_show(args.report / f"{name}.txt", args.root).items()))

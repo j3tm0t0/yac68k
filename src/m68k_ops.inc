@@ -432,7 +432,7 @@ void Cpu::opExg(uint16_t op) {
         a_[rx] = a_[ry];
         a_[ry] = t;
         break;
-    default: // 0x11: Dx,Ay
+    default: // 0x11: Dx,Ay (デコードの表はこの 3 つだけを EXG にする)
         t = d_[rx];
         d_[rx] = a_[ry];
         a_[ry] = t;
