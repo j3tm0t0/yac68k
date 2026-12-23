@@ -887,6 +887,9 @@ void testUnits() {
     testUnit("BKPT, answered with ADD.L", Code().add(0x4848), s, Rows(find("BKPT")) + find("ADD EA,Dn"));
     bus.answer = -1;
 
+    // Line F without a coprocessor: nothing answers its first cycle in CPU space
+    testUnit("line F, no coprocessor", Code().add(0xf200).add(0), s, find("F-Line Trap"));
+
     // CALLM and RTM of type $01. The descriptor (UM 9-15) and the module frame (9-17) are on the stack, at (A0) too
     for (int kind = 0; kind < 4; kind++) { // no change of stack; a change, without and with a copy of 4 bytes; RTM
         static const char* const names[] = {"CALLM, type $01", "CALLM, type $01, new stack",
@@ -1064,12 +1067,13 @@ void testOverlap() {
         runs++;
     }
     // Save and load after the write: the next instruction takes the same time in another Cpu
-    static const int waits[] = {0, 5};
+    static const int waits[] = {0, 5, 253, 254, 255}; // the overlap is one byte, and stays at 255
     for (int w : waits) {
         measure("overlap", Code().add(0x50d6).add(0xd281).add(0xd281), usual(), true, 0, NOTHING, w);
         static m68k::CpuState state;
         cpu.saveState(state);
-        expect(state.overlap == 1 + w, "overlap", "CpuState after a write", state.overlap, 1 + w);
+        const int left = w < 254 ? 1 + w : 255;
+        expect(state.overlap == left, "overlap", "CpuState after a write", state.overlap, left);
         static m68k::CacheState cacheState;
         expect(cpu.saveCacheState(cacheState), "overlap", "saveCacheState()");
         const int here = cpu.step();
