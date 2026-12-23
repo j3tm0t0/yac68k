@@ -81,6 +81,3 @@ all src/m68k.cpp never-true@076 1 uint16_t status = (uint16_t)((curOp_ & 0xffe0)
 # An instruction fetch from an odd address without a jump: only when the caller sets an odd PC with setRegisters() or
 # loadState(), because jumps check the address themselves. The unit test follows in the next pull request of issue #12.
 all src/m68k.cpp never-true@009 1 if (addr & 1) addressError(addr, false, true);
-
-# LINK A7: the unit test follows when the value it pushes (issue #4) is settled.
-unit opcodes not-executed 4e57 LINK

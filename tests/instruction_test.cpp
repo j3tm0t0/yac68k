@@ -10,7 +10,7 @@
 // 計算の仕方はコアと別にしてある (シフトはループでなく式、フラグは符号付きの範囲で判定するなど)。
 //
 // ここで確かめないもの: アドレスエラー、バスアクセスの順序とタイミングとファンクションコード、T = 1 での実行 (トレース)、
-// DIVU / DIVS と CHK のトラップの正確なサイクル数 (前者は cpu_divbcd_test)、BCD でない値の ABCD / SBCD / NBCD
+// DIVU / DIVS の正確なサイクル数 (cpu_divbcd_test)、BCD でない値の ABCD / SBCD / NBCD
 // (レジスタの形は cpu_divbcd_test)。
 #include <stdio.h>
 #include <stdlib.h>
@@ -125,7 +125,6 @@ public:
     uint16_t undefined = 0; // 未定義で、比べない CCR のビット
     int cycles = 0;
     int cyclesMin = 0; // 0 でなければ、cyclesMin から cycles までのどれでもよい (DIVU、DIVS)
-    int cyclesOr = 0;  // 0 でなければ、cycles のほかにこの値でもよい (CHK のトラップ)
     bool stopped = false;
     int resets = 0;
     // 期待する書き込み (バイト単位)
@@ -703,9 +702,10 @@ private:
             return;
         }
         setFlag(N, v < 0);
-        // 表 8-14 は 40。Dn が上限を超えたときは 2 少ない [SST]
-        cyclesOr = cycles + 38;
-        exception(6, pc, 40);
+        // [SST] 40 cycles as in Table 8-14 only if Dn - bound, as a signed word, is not positive because Dn < 0;
+        // 38 if Dn > bound, or if that subtraction overflows to a positive value
+        const bool full = v <= bound && v - bound >= -32768;
+        exception(6, pc, full ? 40 : 38);
     }
 
     void moveMultiple() {
@@ -819,7 +819,7 @@ private:
             if (flag(V)) exception(7, pc, 34);
             else cycles = 4;
         } else if (is("LINK")) {
-            push32(a[ry]);
+            push32(a[ry]); // [SST] LINK A7 pushes A7 as it was before the decrement
             a[ry] = a[7];
             a[7] += extend(fetch16(), 2);
             cycles = 16;
@@ -937,9 +937,8 @@ bool runOne(m68k::Cpu& cpu, uint16_t op, const Form& f, int variant) {
     check("bad bus access", mem.bad, false);
     mem.bad = false;
     const bool inRange = m.cyclesMin && cycles >= m.cyclesMin && cycles <= m.cycles;
-    if (cycles != m.cycles && !inRange && !(m.cyclesOr && cycles == m.cyclesOr))
-        reportCycles(op, f.name, cycles, m.cyclesMin ? m.cyclesMin : m.cyclesOr ? m.cyclesOr : m.cycles,
-                     m.cyclesMin ? "to" : "or", m.cycles);
+    if (cycles != m.cycles && !inRange)
+        reportCycles(op, f.name, cycles, m.cyclesMin ? m.cyclesMin : m.cycles, "to", m.cycles);
     for (int i = 0; i < m.wCount; i++) {
         if ((mem.peek(m.wAddr[i], 1) ^ m.wValue[i]) & ~m.wIgnore[i])
             report(op, f.name, "memory", mem.peek(m.wAddr[i], 1), m.wValue[i]);
@@ -961,9 +960,7 @@ bool runOne(m68k::Cpu& cpu, uint16_t op, const Form& f, int variant) {
 // 確かめないオペコード
 bool skipped(int op) {
     // BRA と BSR の奇数の 8 ビット変位: 必ずアドレスエラーになる
-    if ((op & 0xfe00) == 0x6000 && (op & 1)) return true;
-    // LINK A7: issue #4
-    return op == 0x4e57;
+    return (op & 0xfe00) == 0x6000 && (op & 1);
 }
 
 } // namespace

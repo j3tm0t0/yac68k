@@ -227,13 +227,13 @@ cd build && ctest
   their addressing modes written from the M68000 Family Programmer's Reference Manual, independently of the decoder.
   45,815 are instructions. The 19,721 others (with `ILLEGAL`, 4AFC) are executed, and must take the illegal
   instruction, line A or line F exception.
-- `instruction_test`: executes the instruction opcodes (all but LINK A7 and the BRA / BSR opcodes with an odd 8-bit
+- `instruction_test`: executes the instruction opcodes (all but the BRA / BSR opcodes with an odd 8-bit
   displacement), each with 8 sets of random registers, memory, flags and extension words, in user and supervisor
   mode. Registers, SR, PC, prefetch, memory writes and cycles are compared with a model written from the programmer's
   reference manual and the timing tables of the MC68000 User's Manual; where the core follows SingleStepTests instead
-  (a few cycle counts and UNLK A7, marked `[SST]` in the source), the model does too. Not checked: undefined flags,
+  (a few cycle counts, LINK A7 and UNLK A7, marked `[SST]` in the source), the model does too. Not checked: undefined flags,
   address errors, the order, timing and function codes of bus accesses, execution with T set, BCD instructions on
-  values that are not BCD; the cycles of DIVU / DIVS and of CHK traps are only checked against a range or two values.
+  values that are not BCD; the cycles of DIVU / DIVS are only checked against a range.
 - `cpu_api_test`: fast pages, `waitingInStop()`, the halted state, spurious and autovectored interrupts,
   bus error frames, `run()` across a bus error, `loadState()` checks.
 - `hello`: the example.
