@@ -35,25 +35,41 @@ public:
     int writes = 0;
     uint32_t fcProbeAddr = 0xffffffff;
     int fcProbe = -1;
+    // Log of the accesses (while logging is set): "start cycle:kind and address", separated by spaces
+    bool logging = false;
+    uint64_t logBase = 0;
+    size_t logLen = 0;
+    char log[512];
+
+    void record(char kind, uint32_t a) {
+        if (!logging || logLen >= sizeof log - 40) return;
+        // cycles() already includes the 4 cycles of this access
+        logLen += (size_t)snprintf(log + logLen, sizeof log - logLen, "%s%d:%c%x", logLen ? " " : "",
+                                   (int)(cpu->cycles() - 4 - logBase), kind, (unsigned)a);
+    }
 
     uint8_t read8(uint32_t a, int fc) override {
         lastFc = fc;
+        record('r', a);
         if (a == busErrorAddr) cpu->busError(a, false, fc);
         return m[a];
     }
     uint16_t read16(uint32_t a, int fc) override {
         lastFc = fc;
+        record('r', a);
         if (a == fcProbeAddr) fcProbe = fc;
         if (a == busErrorAddr) cpu->busError(a, false, fc);
         return (uint16_t)((m[a] << 8) | m[a + 1]);
     }
     void write8(uint32_t a, uint8_t v, int fc) override {
         lastFc = fc;
+        record('w', a);
         if (a == busErrorAddr) cpu->busError(a, true, fc);
         m[a] = v;
     }
     void write16(uint32_t a, uint16_t v, int fc) override {
         lastFc = fc;
+        record('w', a);
         writes++;
         if (a == busErrorAddr) cpu->busError(a, true, fc);
         m[a] = (uint8_t)(v >> 8);
@@ -61,6 +77,7 @@ public:
     }
     int interruptAck(int level) override {
         lastAckLevel = level;
+        record('i', (uint32_t)level);
         if (berrOnAck) cpu->busError(0xfffff0 | (level << 1), false, m68k::FC_IACK);
         return ackVector;
     }
@@ -585,6 +602,139 @@ void testChk() {
     }
 }
 
+// Bus error on the first word of the target of JSR: it comes before the push of the return address
+void testJsrTargetBusError() {
+    m68k::Cpu& cpu = setup();
+    mem.w16(0x1000, 0x4e90); // JSR (A0)
+    startAt(cpu, 0x2700);
+    m68k::Registers r = regs(cpu);
+    r.a[0] = 0x2000;
+    cpu.setRegisters(r);
+    mem.busErrorAddr = 0x2000;
+    cpu.step();
+    r = regs(cpu);
+    CHECK_EQ(r.pc, 0x4000 + 2 * 0x10);
+    CHECK_EQ(r.ssp, 0x8000 - 14); // only the bus error frame
+    CHECK_EQ(mem.r32(r.ssp + 2), 0x2000);
+    CHECK_EQ(mem.r32(r.ssp + 10), 0x1002); // the return address
+}
+
+// Order and start cycles of the bus accesses of one step()
+void checkBus(m68k::Cpu& cpu, const char* name, const char* want) {
+    mem.logging = true;
+    mem.logLen = 0;
+    mem.log[0] = 0;
+    mem.logBase = cpu.cycles();
+    cpu.step();
+    mem.logging = false;
+    if (strcmp(mem.log, want) != 0) {
+        printf("  %s:\n    got  %s\n    want %s\n", name, mem.log, want);
+        failures++;
+    }
+}
+
+// The same order as in SingleStepTests/m68000: one case of each kind, so that it is tested without that data, too
+void testBusOrder() {
+    struct {
+        const char* name;
+        uint16_t code[3];
+        const char* want;
+    } const cases[] = {
+        {"ADD.L D0,(A0)", {0xd190}, "0:r2000 4:r2002 8:r1004 12:w2002 16:w2000"},
+        {"ADDI.L #1,(A0)", {0x0690, 0, 1}, "0:r1004 4:r1006 8:r2000 12:r2002 16:r1008 20:w2002 24:w2000"},
+        {"ADDQ.L #1,(A0)", {0x5290}, "0:r2000 4:r2002 8:r1004 12:w2002 16:w2000"},
+        {"SUBQ.L #1,(A0)", {0x5390}, "0:r2000 4:r2002 8:r1004 12:w2002 16:w2000"},
+        {"NOT.L (A0)", {0x4690}, "0:r2000 4:r2002 8:r1004 12:w2002 16:w2000"},
+        {"ADDX.L -(A1),-(A0)", {0xd189}, "2:r2ffe 6:r2ffc 10:r1ffe 14:r1ffc 18:w1ffe 22:r1004 26:w1ffc"},
+        {"MOVE.L D0,(A0)", {0x2080}, "0:w2000 4:w2002 8:r1004"},
+        {"MOVE.L D0,-(A0)", {0x2100}, "0:r1004 4:w1ffe 8:w1ffc"},
+        {"BSR *+$12", {0x6110}, "2:w7ffc 6:w7ffe 10:r1012 14:r1014"},
+        {"JSR (A0)", {0x4e90}, "0:r2000 4:w7ffc 8:w7ffe 12:r2002"},
+        {"JSR $3000.L", {0x4eb9, 0, 0x3000}, "0:r1004 4:r3000 8:w7ffc 12:w7ffe 16:r3002"},
+        {"PEA (A0)", {0x4850}, "0:r1004 4:w7ffc 8:w7ffe"},
+        {"PEA $3000.W", {0x4878, 0x3000}, "0:r1004 4:w7ffc 8:w7ffe 12:r1006"},
+        {"PEA 0(A0,D0.W)", {0x4870, 0x0000}, "2:r1004 8:r1006 12:w7ffc 16:w7ffe"},
+        {"LEA 0(A0,D0.W),A1", {0x43f0, 0x0000}, "2:r1004 8:r1006"},
+        {"LINK A0,#0", {0x4e50, 0}, "0:r1004 4:w7ffc 8:w7ffe 12:r1006"},
+        {"CHK D0,D0", {0x4180}, "6:r1004"},
+    };
+    for (const auto& c : cases) {
+        m68k::Cpu& cpu = setup();
+        for (int i = 0; i < 3; i++) mem.w16(0x1000 + 2 * (uint32_t)i, c.code[i]);
+        startAt(cpu, 0x2700);
+        m68k::Registers r = regs(cpu);
+        r.a[0] = 0x2000;
+        r.a[1] = 0x3000;
+        cpu.setRegisters(r);
+        checkBus(cpu, c.name, c.want);
+    }
+
+    // Interrupt: PC low is pushed, IACK gets the vector number, then SR and PC high are pushed.
+    // PC low before IACK is from Figure 5-11 of the user's manual. SingleStepTests has no interrupts, so SR before PC
+    // high follows the other exceptions. The places of the idle cycles are approximate; the total is 44 (Table 8-14)
+    m68k::Cpu& cpu = setup();
+    mem.w16(0x1000, 0x4e71);
+    mem.ackVector = 0x40;
+    startAt(cpu, 0x2000);
+    cpu.setIPL(6);
+    checkBus(cpu, "interrupt", "6:w7ffe 10:i6 18:w7ffa 22:w7ffc 26:r100 30:r102 34:r4400 40:r4402");
+    cpu.setIPL(0);
+}
+
+// Push to an odd stack pointer (odd USP, even SSP). SingleStepTests has no such case. The expected values follow from
+// the order of the accesses that it has with an even stack pointer: the high word is written first, so the address error
+// is at SP - 4, after the accesses that come before the push. Each row says which ones.
+// Not derived from anything, only fixing what the core does: A7 already holds SP - 4, and PEA with a displacement or an
+// index stacks the PC set by the address calculation, although it has prefetched since (README, Address errors).
+void testOddStackPush() {
+    struct {
+        const char* name;
+        uint16_t code[3];
+        uint32_t pc; // stacked PC - start of the instruction
+        int cycles;  // before the faulting access
+    } const cases[] = {
+        {"BSR.S", {0x6110}, 2, 2},                  // idle 2
+        {"BSR.W", {0x6100, 0x0010}, 2, 2},          // idle 2
+        {"JSR (A0)", {0x4e90}, 2, 4},               // first word of the target
+        {"JSR 16(A0)", {0x4ea8, 0x0010}, 4, 6},     // idle 2, target
+        {"JSR 0(A0,D0.W)", {0x4eb0, 0}, 4, 10},     // idle 6, target
+        {"JSR $3000.W", {0x4eb8, 0x3000}, 4, 6},    // idle 2, target
+        {"JSR $3000.L", {0x4eb9, 0, 0x3000}, 6, 8}, // low word of the address, target
+        {"PEA (A0)", {0x4850}, 4, 4},               // prefetch
+        {"PEA 16(A0)", {0x4868, 0x0010}, 2, 8},     // extension word, prefetch
+        {"PEA 0(A0,D0.W)", {0x4870, 0}, 2, 12},     // idle 2, extension word, idle 2, prefetch
+        {"PEA 16(PC)", {0x487a, 0x0010}, 2, 8},     // extension word, prefetch
+        {"PEA 0(PC,D0.W)", {0x487b, 0}, 2, 12},     // idle 2, extension word, idle 2, prefetch
+        {"PEA $3000.W", {0x4878, 0x3000}, 4, 4},    // extension word; the prefetch comes after the push
+        {"PEA $3000.L", {0x4879, 0, 0x3000}, 6, 8}, // two extension words; the prefetch comes after the push
+        {"LINK A0,#-8", {0x4e50, 0xfff8}, 4, 4},    // extension word
+        {"LINK A7,#-8", {0x4e57, 0xfff8}, 4, 4},    // extension word
+    };
+    for (const auto& c : cases) {
+        const int before = failures;
+        m68k::Cpu& cpu = setup();
+        for (int i = 0; i < 3; i++) mem.w16(0x1000 + 2 * (uint32_t)i, c.code[i]);
+        startAt(cpu, 0x0015, 0x7001);
+        m68k::Registers r = regs(cpu);
+        r.a[0] = 0x2000;
+        cpu.setRegisters(r);
+        mem.writes = 0;
+        CHECK_EQ(cpu.step(), c.cycles + 58); // 58: the faulting access and the exception (README, Address errors)
+        CHECK_EQ(mem.writes, 7);             // only the frame
+        r = regs(cpu);
+        CHECK_EQ(r.pc, 0x4000 + 3 * 0x10);
+        CHECK_EQ(r.a[0], 0x2000);
+        CHECK_EQ(r.usp, 0x7001 - 4);
+        CHECK_EQ(r.ssp, 0x8000 - 14);
+        CHECK_EQ(mem.r16(r.ssp), (c.code[0] & 0xffe0) | m68k::FC_USER_DATA); // a write
+        CHECK_EQ(mem.r32(r.ssp + 2), 0x7001 - 4);
+        CHECK_EQ(mem.r16(r.ssp + 6), c.code[0]);
+        CHECK_EQ(mem.r16(r.ssp + 8), 0x0015);
+        CHECK_EQ(mem.r32(r.ssp + 10), 0x1000 + c.pc);
+        if (failures != before) printf("  in %s\n", c.name);
+    }
+}
+
 void testDoubleFault() {
     m68k::Cpu& cpu = setup();
     mem.w16(0x1000, 0x3010); // MOVE.W (A0),D0  A0 は奇数
@@ -787,6 +937,9 @@ int main() {
         {"dbcc expired odd target", testDbccExpiredOddTarget},
         {"link A7", testLinkA7},
         {"chk", testChk},
+        {"bus order", testBusOrder},
+        {"jsr target bus error", testJsrTargetBusError},
+        {"odd stack push", testOddStackPush},
         {"double fault", testDoubleFault},
         {"user function codes", testUserFunctionCodes},
         {"save / load state", testSaveLoadState},
