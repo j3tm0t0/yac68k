@@ -304,6 +304,34 @@ void testRte() {
     }
 }
 
+// A bus error on the 68010: from step() and from run(), the vector is read at VBR. (The frame is still the 68000's
+// until M9.6, so only the vector and the PC are checked)
+class BusErrorMem : public Mem {
+public:
+    m68k::Cpu* cpu = nullptr;
+    uint16_t read16(uint32_t a, int fc) override {
+        if ((a & 0xffff) == 0x3000) cpu->busError(a, false, fc);
+        return Mem::read16(a, fc);
+    }
+};
+
+void testBusError() {
+    const uint32_t vbr = 0x2000;
+    static BusErrorMem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.cpu = &cpu;
+    mem.vectors(vbr);
+    mem.w16(CODE, 0x3238); // MOVE.W $3000.W,D1
+    mem.w16(CODE + 2, 0x3000);
+    CHECK_EQ(cpu.setModel(m68k::Model::M68010), true);
+    cpu.setRegisters(startRegs(mem, 0x2700, vbr));
+    CHECK_EQ(cpu.step() > 0, true);
+    CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+    cpu.setRegisters(startRegs(mem, 0x2700, vbr));
+    CHECK_EQ(cpu.run(1) > 0, true);
+    CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+}
+
 // The 68000 keeps its 3-word frame and reads the vectors from address 0
 void testM68000Unchanged() {
     static Mem mem;
@@ -325,6 +353,7 @@ int main() {
     testReset();
     testFormat0Frames();
     testRte();
+    testBusError();
     testM68000Unchanged();
     printf(failures ? "FAILED (%d failures)\n" : "PASSED (%d failures)\n", failures);
     return failures ? 1 : 0;
