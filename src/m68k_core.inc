@@ -401,6 +401,12 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     tflag_ = false;
     // In supervisor mode throughout, the frame goes below both: an (A7)+ operand above it is not overwritten
     if (wasSuper && superNow && startSsp < a_[7]) a_[7] = startSsp;
+    // An operand just below SP (-(A7), MOVEM to -(A7), which moves A7 at its end, a negative displacement): the frame
+    // goes 4 bytes below the faulted word (the other word of a long), so that it overwrites neither what the
+    // instruction has written above it nor what it has still to read there. Within 256 bytes below SP; the manuals say
+    // nothing (on the chip the frame goes below SP)
+    const uint32_t below = (a_[7] - (addr & ~1u)) & 0xffffff;
+    if (wasSuper && superNow && below > 0 && below <= 256) a_[7] -= below + 4;
     if (frameKind != 4) {
         for (int i = 0; i < 8; i++) d_[i] = snapD_[i];
         for (int i = 0; i < 7; i++) a_[i] = snapA_[i];
@@ -486,10 +492,6 @@ template <int MODEL> bool Core<MODEL>::gateRead(uint32_t& addr, uint16_t& v, boo
 template <int MODEL> bool Core<MODEL>::gateWrite(uint32_t& addr, bool word) {
     if (replayLeft_) {
         replayLeft_--;
-        // A completed write that the frame has overwritten since (below SP, as MOVEM to -(A7) or MOVE.L to -(A7)
-        // write before SP is moved): done again
-        const uint32_t a = addr & busMask();
-        if (a + (word ? 2 : 1) > replayFrame_ && a < replayFrame_ + 58) return false;
         noteWrite();
         return true;
     }
@@ -600,7 +602,6 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
     const bool rr = (ssw & 0x8000) != 0, rm = (ssw & 0x0800) != 0, read = (ssw & 0x0100) != 0;
     beginInstruction();
     replayLeft_ = (uint8_t)n;
-    replayFrame_ = sp & busMask();
     replayN_ = (uint8_t)logN;
     replayPos_ = 0;
     for (int i = 0; i < logN; i++) replayLog_[i] = w[8 + first + i];

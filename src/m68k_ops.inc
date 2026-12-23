@@ -800,10 +800,15 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovemToReg(uint16_t op
 template <int MODEL> template <int S> void Core<MODEL>::opMovep(uint16_t op) {
     int dx = REG9, ay = REG;
     uint32_t addr = a_[ay] + sext16(readExt());
-    // 68010: the bytes from bits 15-8 of a word of the register (i even) are marked HB in a bus error frame
+    // 68010: the bytes from bits 15-8 of a word of the register (i even) are marked HB in a bus error frame. The
+    // 68020 makes its own bus cycles (read<1>, write<1>)
     if (!(op & 0x80)) { // memory to register
         uint32_t v = 0;
         for (int i = 0; i < S; i++) {
+            if (MODEL >= 2) {
+                v = (v << 8) | read<1>(addr + 2 * i);
+                continue;
+            }
             if (MODEL == 1) cycleKind_ = CYCLE_DATA | CYCLE_BYTE | (i & 1 ? 0 : CYCLE_HB);
             v = (v << 8) | readByteRaw(addr + 2 * i, fcData());
         }
@@ -811,6 +816,10 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovep(uint16_t op) {
     } else {
         uint32_t v = d_[dx];
         for (int i = 0; i < S; i++) {
+            if (MODEL >= 2) {
+                write<1>(addr + 2 * i, v >> (8 * (S - 1 - i)));
+                continue;
+            }
             if (MODEL == 1) cycleKind_ = CYCLE_BYTE | (i & 1 ? 0 : CYCLE_HB);
             writeByteRaw(addr + 2 * i, (uint8_t)(v >> (8 * (S - 1 - i))), fcData());
         }

@@ -307,7 +307,6 @@ public:
     uint8_t rerunDepth_ = 0; // RTEs running an instruction again, one in the other (the instruction was an RTE)
     enum : uint8_t { FAULT_NONE, FAULT_RERUN, FAULT_DONE, FAULT_SKIP_WRITE };
     uint8_t replayLeft_ = 0; // completed cycles still to replay
-    uint32_t replayFrame_ = 0; // where RTE read the frame: a completed write there is done again
     uint8_t replayPos_ = 0, replayN_ = 0;
     uint16_t replayLog_[FRAME8_LOG] = {};
     uint8_t faultMode_ = FAULT_NONE; // the faulted cycle, after the replayed ones
