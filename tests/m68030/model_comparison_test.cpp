@@ -219,7 +219,8 @@ void runOne(uint64_t seed, Counts& n) {
             ok = bus.calls.size() > i + 1;
             for (size_t k = i; ok && k + 1 < bus.calls.size(); k++) {
                 const Call& x = bus.calls[k];
-                ok = x.size != 0 && x.write && x.fc == 5 && x.address >= STACK - 14 && x.address + (uint32_t)x.size <= STACK;
+                ok = x.size != 0 && x.write && x.fc == 5 && x.address >= STACK - 14 &&
+                     x.address + (uint32_t)x.size <= STACK;
             }
             const Call& v = bus.calls.back();
             ok = ok && v.size == 4 && !v.write && v.fc == 5 && v.address == 8;
