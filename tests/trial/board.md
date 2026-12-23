@@ -15,7 +15,8 @@ TB-1 is an invented single-board computer with an MC68000. Write an emulator for
 | `$E00020` | byte or word, write | End: the emulation stops after the instruction that writes here. |
 
 Every other access gives a bus error: other addresses, and other sizes or directions at the addresses above (for
-example a word at `$E00012`, a byte at `$E00010`, or a read of `$E00001`). RAM and ROM have no wait states.
+example a word at `$E00012`, a byte at `$E00010`, or a read of `$E00001`). A long-word access is two word accesses,
+and each is handled as above. RAM and ROM have no wait states.
 
 ## Timing
 
@@ -38,7 +39,7 @@ All times are values of the CPU's cycle counter (`cycles()`), which starts at 0 
 `board rom.bin` runs the ROM until it writes to `$E00020`. Then it prints `cycles=` and the cycle count in decimal,
 on a line of its own, after what the ROM printed.
 
-`board rom.bin --state-check N`:
+`board rom.bin --state-check N`, with N in decimal:
 
 1. Runs the ROM until the cycle count first reaches N at an instruction boundary. If the ROM ends first, the end is
    the save point.

@@ -168,7 +168,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    uint64_t at = strtoull(argv[3], nullptr, 0);
+    uint64_t at = strtoull(argv[3], nullptr, 10);
     static Board saved;
     memcpy(saved.rom, board.rom, ROM_SIZE);
     m68k::CpuState state;

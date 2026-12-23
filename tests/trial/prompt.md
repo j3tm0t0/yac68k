@@ -28,7 +28,8 @@ compiler and CMake are installed.
 
 In `<DIR>/work/`:
 
-1. The source of the emulator and its `CMakeLists.txt`. The program is `board`, used as `board.md` says.
+1. The source of the emulator and its `CMakeLists.txt`, built in `<DIR>/work/build`, so that the program is
+   `<DIR>/work/build/board`. Use it as `board.md` says.
 2. `report.md`, written while you work, not only at the end:
    - every point where you had to guess how the library behaves, and what you guessed;
    - every question you would have asked the authors;

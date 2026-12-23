@@ -88,16 +88,22 @@ def program(a):
         n = size if size is not None else 2 * len(words() if callable(words) else words)
         a.emit(src, n, words if callable(words) else (lambda w=words: w))
 
-    def rel(target, size):  # 16-bit displacement from the extension word
+    def rel(target):  # 16-bit displacement from the extension word
         here = a.pc
-        return lambda: (a.addr(target) - (here + 2)) & 0xFFFF
+
+        def d():
+            v = a.addr(target) - (here + 2)
+            assert -0x8000 <= v < 0x8000, "displacement out of range: " + target
+            return v & 0xFFFF
+
+        return d
 
     def bra(op, name, target):  # Bcc.W / BSR.W
-        d = rel(target, 4)
+        d = rel(target)
         ins("%s.w %s" % (name, target), lambda: [op, d()], 4)
 
     def lea_pc(target, an):  # LEA (d16,PC),An
-        d = rel(target, 4)
+        d = rel(target)
         ins("lea %s(pc),a%d" % (target, an), lambda: [0x41FA | an << 9, d()], 4)
 
     a.org(0x400)
@@ -227,4 +233,5 @@ def main():
                 % (V_TICKS, V_BUSERR, V_RESUME))
 
 
-main()
+if __name__ == "__main__":
+    main()
