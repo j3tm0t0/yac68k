@@ -56,6 +56,7 @@ public:
     int count = 0;
     uint32_t failAddr = 0xffffffff; // a read or write whose bytes include this address ends with a bus error
     char failKind = 0;              // 'r' or 'w'
+    int faultIndex = -1;            // the log index of the access that failed
 
     uint8_t& at(uint32_t a) { return m[a & 0xfffff]; }
     uint32_t get(uint32_t a, int size) {
@@ -70,6 +71,7 @@ public:
         if (count < 512) log[count++] = Call{kind, size, a, v, fc};
         if (kind == failKind && failAddr - a < (uint32_t)size) {
             failKind = 0; // once
+            faultIndex = count - 1;
             cpu->busError(a, kind == 'w' || kind == 'T', fc);
         }
     }
@@ -372,16 +374,14 @@ void testCas() {
         mem.put(DATA, 4, 0x12345678); // equal: there is a write
         mem.failAddr = DATA;
         mem.failKind = onWrite ? 'w' : 'r';
+        mem.faultIndex = -1;
         run(code, 2, in);
         mem.failKind = 0;
         checkLock(name, {{DATA, 4}}, FAULT);
-        // The failed access is the last one inside the lock
-        int unlock = -1, last = -1;
-        for (int i = 0; i < mem.count; i++) {
-            if (mem.log[i].kind == 'U') unlock = i;
-            if (mem.log[i].kind == (onWrite ? 'w' : 'r') && mem.log[i].addr == DATA && unlock < 0) last = i;
-        }
-        expect(name, "the failed access is not the last one before busLock(false)", last >= 0 && unlock == last + 1);
+        // The failed access is the last one inside the lock: busLock(false) comes right after it
+        const int last = mem.faultIndex;
+        const bool unlocked = last >= 0 && last + 1 < mem.count && mem.log[last + 1].kind == 'U';
+        expect(name, "the failed access is not the last one before busLock(false)", unlocked);
         check(name, "PC", regs().pc, handler(BUS_ERROR));
         check(name, "memory", mem.get(DATA, 4), 0x12345678);
     }
@@ -395,6 +395,7 @@ struct Cas2Case {
     uint32_t mem1, mem2; // at DATA (A0) and DATA2 (A1)
     uint32_t dc1, dc2;   // D1, D2
     uint32_t du1, du2;   // D3, D4
+    bool sameDu;         // Du2 is D3 as well (D4 is left alone)
 };
 
 void testCas2() {
@@ -412,7 +413,10 @@ void testCas2() {
         // Both fail with different flags: those of the first (N C), not of the second (V)
         {"CAS2.L both differ, N C", 4, 0x00000000, 0x80000000, 0x00000001, 0x00000001, 0x33333333, 0x44444444},
         // Du1 = Du2 with different destinations: both written with it
-        {"CAS2.L equal, Du1 = Du2", 4, 0x11111111, 0x22222222, 0x11111111, 0x22222222, 0x55555555, 0x55555555},
+        // Du1 = Du2, one register (D3 in both extension words): both destinations get it; D4 is not used
+        {"CAS2.L equal, Du1 = Du2", 4, 0x11111111, 0x22222222, 0x11111111, 0x22222222, 0x55555555, 0x66666666, true},
+        {"CAS2.L first differs, Du1 = Du2", 4, 0x11111111, 0x22222222, 0x11111110, 0x22222222, 0x55555555, 0x66666666,
+         true},
     };
     for (const Cas2Case& c : cases) {
         for (int dataRegs = 0; dataRegs < 2; dataRegs++) {
@@ -422,7 +426,8 @@ void testCas2() {
             const uint16_t op = c.size == 2 ? 0x0cfc : 0x0efc;
             // CAS2 D1:D2,D3:D4,(Rn1):(Rn2)
             const uint16_t r1 = dataRegs ? 0x5000 : 0x8000, r2 = dataRegs ? 0x6000 : 0x9000;
-            const uint16_t code[] = {op, (uint16_t)(r1 | 3 << 6 | 1), (uint16_t)(r2 | 4 << 6 | 2)};
+            const uint16_t du2 = c.sameDu ? 3 : 4;
+            const uint16_t code[] = {op, (uint16_t)(r1 | 3 << 6 | 1), (uint16_t)(r2 | du2 << 6 | 2)};
             Regs in = defaults();
             in.ccr = dataRegs ? 0x0f : 0x10;
             in.d[5] = DATA;
@@ -443,7 +448,7 @@ void testCas2() {
             check(name, "CCR", r.sr & 0x1f, flags);
             if (eq1 && eq2) {
                 check(name, "memory 1", mem.get(DATA, c.size), c.du1 & m);
-                check(name, "memory 2", mem.get(DATA2, c.size), c.du2 & m);
+                check(name, "memory 2", mem.get(DATA2, c.size), (c.sameDu ? c.du1 : c.du2) & m);
                 check(name, "Dc1", r.d[1], c.dc1);
                 check(name, "Dc2", r.d[2], c.dc2);
             } else {
@@ -584,16 +589,17 @@ void testCas2() {
         mem.put(f.a1, 4, 0x22222222); // both equal: both are written
         mem.failAddr = f.failAddr;
         mem.failKind = f.kind;
+        mem.faultIndex = -1;
         run(code, 3, in);
         const bool failedOnce = mem.failKind == 0;
         mem.failKind = 0;
         expect(f.name, "the access to fail did not happen", failedOnce);
         checkLock(f.name, {{f.a0, 4}, {f.a1, 4}}, FAULT);
-        int unlock = -1, failed = -1, operandWrites = 0;
+        int unlock = -1, operandWrites = 0;
+        const int failed = mem.faultIndex;
         for (int i = 0; i < mem.count; i++) {
             const Call& c = mem.log[i];
-            if (c.kind == 'U') unlock = i;
-            if (c.kind == f.kind && f.failAddr - c.addr < (uint32_t)c.size && unlock < 0) failed = i;
+            if (c.kind == 'U' && unlock < 0) unlock = i;
             if (c.kind == 'w' && (c.addr - f.a0 < 4 || c.addr - f.a1 < 4)) operandWrites++;
         }
         expect(f.name, "the failed access is not the last one before busLock(false)",
