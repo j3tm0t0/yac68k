@@ -57,6 +57,7 @@ void clearMissing(detail::CpuCore* c) {
         c->t0flag_ = c->mflag_ = false;
         c->otherSsp_ = c->cacr_ = c->caar_ = 0;
         c->cacheDisabled_ = false;
+        c->t020_.carry = 0; // the overlap after a write (CpuState::overlap) is the 68020's
     }
     c->invalidateCache(); // the entries belong to the old model (the 68020 and 68EC020 differ in addresses)
     // The 68EC020 puts only 24 address bits on the bus (Core<2> masks with addrMask_; the other cores with 0xffffff)

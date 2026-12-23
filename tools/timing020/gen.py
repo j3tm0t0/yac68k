@@ -2,8 +2,10 @@
 # Turns the transcription of the MC68020 User's Manual's timing tables (section 8.2, pages 8-13 to 8-40), in
 # um20-section8.tsv, into src/m68020_timing_data.inc. The transcription is by hand, one line per printed table cell,
 # with the page, and doubtful cells checked against the page image (column "note"). This script only reorders it.
-# Rows whose label is misprinted are placed by their position in the table, as noted below; a cell the manual does
-# not give is NONE (0xffff), and the core then uses the rule that the README names.
+# Rows whose label cannot say which cell they are are not used (UNUSED_IMM). A cell of an immediate table that the
+# manual does not give is filled here by the rule that the README names (the table without immediate plus the
+# immediate's row with Dn); only the cells in EXPECTED_FILLS may be filled, so a cell left out of the transcription
+# stops the script. Any other cell the manual does not give is NONE (0xffff).
 #
 #   python3 tools/timing020/gen.py > src/m68020_timing_data.inc
 import csv
@@ -75,13 +77,15 @@ jump_ea = kind_table(page('8-19'), plain)
 
 
 # The immediate tables (8-14/15 fetch, 8-17/18 calculate): one row per immediate size (.W, .L) and kind, in the order
-# of 8-13. Rows whose label cannot say which cell they are are not used; their cells stay NONE, and the core adds the
-# table without immediate and the immediate's row with Dn instead (for the two rows of 8-18, that sum is what they
+# of 8-13. Rows whose label cannot say which cell they are are not used; fill_imm() below gives their cells the
+# table without immediate plus the immediate's row with Dn instead (for the two rows of 8-18, that sum is what they
 # print):
 # - 8-15: after "#<data>.W,([B],I,d32)" comes "#<data>.L,([d16,B],I,d32)"; the table has no other row for either
 #   ([B],I,d32).L or ([d16,B],I,d32), so the label of this row, or the rows themselves, are misprinted.
+# - 8-17: the same as 8-15: after "#<data>.W,([B],I,d32)" comes "#<data>.L,([d16,B],I,d32)".
 # - 8-18: "#<data>.([d16,B],I,d32)" twice, without the size.
-UNUSED_IMM = {('8-15', '#<data>.L,([d16,B],I,d32)'), ('8-18', '#<data>.([d16,B],I,d32)')}
+UNUSED_IMM = {('8-15', '#<data>.L,([d16,B],I,d32)'), ('8-17', '#<data>.L,([d16,B],I,d32)'),
+              ('8-18', '#<data>.([d16,B],I,d32)')}
 
 
 def imm_tables(rs):
@@ -135,6 +139,16 @@ def fill_imm(imm, plain):
 
 fetch_filled = fill_imm(fetch_imm, fetch_ea)
 calc_filled = fill_imm(calc_imm, calc_ea)
+# The cells that the immediate tables do not have: An (no immediate form is listed), -(An) in 8-17/18, and the
+# cells of the rows in UNUSED_IMM
+UNUSED_KINDS = [('W', '([d16,B],I,d32)'), ('L', '([d16,B],I,d32)'), ('L', '([B],I,d32)')]
+EXPECTED_FILLS = {
+    'fetch': {(sz, K[k]) for sz, k in [('W', 'An'), ('L', 'An')] + UNUSED_KINDS},
+    'calc': {(sz, K[k]) for sz, k in [('W', 'An'), ('L', 'An'), ('W', '-(An)'), ('L', '-(An)')] + UNUSED_KINDS},
+}
+for name, got in (('fetch', fetch_filled), ('calc', calc_filled)):
+    if set(got) != EXPECTED_FILLS[name]:
+        sys.exit('%s immediate: filled cells %s, expected %s' % (name, sorted(got), sorted(EXPECTED_FILLS[name])))
 
 # MOVE: 23 source rows x 22 destination columns (8-20 to 8-28)
 MOVE_SRC = ['Rn', '#W', '#L'] + KINDS[2:8] + KINDS[10:]

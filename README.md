@@ -241,20 +241,36 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   and a worst case. yac68k charges an instruction (or the processing of an interrupt or trace) when it ends: the
   cache-case time of its row and of its effective address, for each long word of code really fetched from the Bus a
   share of the worst case's extra time, 3 clocks for each bus cycle beyond the table's (a misaligned operand, a
-  narrow port), less 1 clock of overlap after an instruction whose last bus cycle was a write, and never below the best
-  case. Wait states are added to `cycles()` when their bus cycle happens. So the bus cycles, their order and the cache
-  hits are exact, but the times of single instructions are approximate: the four examples of UM 8-4 to 8-11 take
-  15, 16, 13 and 14 clocks here, 16, 16, 12 and 13 in the manual. In a Bus call during an instruction, `cycles()` is
-  the time at the start of the instruction plus the wait states so far.
+  narrow port), less an overlap after an instruction whose last data bus cycle was a write (1 clock plus the wait
+  states of that write; the fetches of code after it do not count), and never below the best case. Wait states are
+  added to `cycles()` when their bus cycle happens. So the bus cycles, their order and the cache hits are exact, but
+  the times of single instructions are approximate. In a Bus call during an instruction, `cycles()` is the time at the
+  start of the instruction plus the wait states so far.
+  - The examples of UM 8-4 to 8-11 (Table 8-1: `MOVE.L D4,(A1)+`, `ADD.L D4,D5`, `MOVE.L (A1),-(A2)`,
+    `ADD.L D5,D6`; 32-bit memory) in clocks, for each instruction:
+
+    | Example | Manual | yac68k | The rule behind the difference |
+    | --- | --- | --- | --- |
+    | 1: no cache, odd word | 6 0 9 1 = 16 | 4 2 7 2 = 15 | A long word of code costs the share (WC - CC) / p of the instruction that fetches it (ADD #2 and ADD #4, 1 clock each); in the manual a prefetch takes its 3 bus clocks where it falls, and delays the data cycles of MOVE #1 and MOVE #3. The overlap is 1 clock; the manual's write of MOVE #1 hides all of ADD #2 |
+    | 2: no cache, even word | 4 3 6 3 = 16 | 5 1 9 1 = 16 | The same total. The long words of code are fetched by the MOVEs here (1 and 2 clocks), by the ADDs in the manual; the overlap after each MOVE is 1 clock |
+    | 3: cache | 4 0 7 1 = 12 | 4 1 7 1 = 13 | The overlap after the write of MOVE #1 is 1 clock; in the manual ADD #2 (2 clocks) runs entirely during the 3 clocks of that write |
+    | 4: cache, 1 wait state | 5 0 8 0 = 13 | 5 0 9 0 = 14 | Every wait state is added when its bus cycle happens; in the manual the waits fall where the bus would be idle anyway (UM 8-8), so 1 of the 2 waits of MOVE #3 adds no time |
+
+    None of these is a slip in a rule: each follows from charging an instruction by its own table row and bus cycles,
+    which the timeline of the examples does not do (UM 8-9: exact timing from the tables is impossible). The overlap of
+    1 clock fits the four totals best: they are off by 3 clocks in all, by 9, 7 and 9 with 0, 2 and 3. Hiding wait
+    states as in example 4 would need the internal steps of each instruction, which the tables do not give.
   - `cycles()` never goes back, between any two Bus calls or instructions, the overlap included: an instruction adds
     0 clocks or more. One that follows a write may add 0 (UM 8-5); time advances over any two instructions.
   - Choices where the tables say nothing: an exception that an instruction takes after it started (CHK, CHK2,
     division by zero, the format error) adds the trap time of TRAPcc (UM 8-39) to the instruction's; a bus or
     address error takes the short bus fault time (UM 8-40) in place of the instruction it ends; NBCD in memory is
     timed as NEG, EXTB.L and CHK.L as EXT and CHK, MOVE from CCR as MOVE from SR; the two CALLM rows that UM 8-38
-    prints alike are told apart by their reads (5: no change of stack, 6: a change). Two rows of the immediate tables
-    are misprinted (UM 8-15, 8-18; `tools/timing020/gen.py` names them): for those cases the time is the table
-    without immediate plus the immediate's row. The tables are in `tools/timing020/um20-section8.tsv`.
+    prints alike are told apart by their reads (5: no change of stack, 6: a change). Four rows of the immediate tables
+    have labels that do not say which cell they are (UM 8-15, 8-17, 8-18; `tools/timing020/gen.py` names them) and
+    are not used; for those cells, and for the kinds the immediate tables do not list (An, and -(An) in the calculate
+    tables), the time is the table without immediate plus the immediate's row with Dn. The tables are in
+    `tools/timing020/um20-section8.tsv`.
   - Outside an instruction (reset, a halted or stopped CPU) a bus cycle takes 4 clocks, as before.
 - Bus classes and fast pages above 16 MB need an extension block, memory that you give the CPU (optional):
 

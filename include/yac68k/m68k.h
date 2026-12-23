@@ -48,7 +48,8 @@ enum : int {
 };
 
 // The bus as the CPU sees it. Addresses are masked to 24 bits (32 on the MC68020).
-// The CPU adds 4 cycles per access (on the 68020: per bus cycle). To add wait states, call Cpu::addCycles(). To signal a bus error, call
+// The 68000 and 68010 add 4 cycles per access; the 68020 times each instruction from the tables of its manual (see
+// "Time (UM section 8)" in the README). To add wait states, call Cpu::addCycles(). To signal a bus error, call
 // Cpu::busError() (it does not return).
 // Notes:
 // - Call busError() only inside a bus access made from Cpu::step() / run() / reset()

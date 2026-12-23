@@ -165,7 +165,7 @@ static const uint64_t calcImmL020[EK_COUNT] = {
     T020(11, 17, 21, 1, 3, 0), // ([B],I,d32) (not in the table: the kind without immediate + Dn)
     T020(11, 17, 20, 1, 2, 0), // ([d16,B],I)
     T020(13, 19, 23, 1, 3, 0), // ([d16,B],I,d16)
-    T020(11, 17, 21, 1, 3, 0), // ([d16,B],I,d32)
+    T020(13, 19, 24, 1, 3, 0), // ([d16,B],I,d32) (not in the table: the kind without immediate + Dn)
     T020(15, 21, 24, 1, 3, 0), // ([d32,B],I)
     T020(17, 23, 26, 1, 3, 0), // ([d32,B],I,d16)
     T020(17, 23, 29, 1, 4, 0), // ([d32,B],I,d32)
