@@ -1046,6 +1046,7 @@ template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
         return;
     }
     idle(4);
+    if (MODEL >= 2) t020_.bkpt = t020_.special = true; // the time: BKPT's row + the illegal instruction exception's
     opIllegal(op);
 }
 template <int MODEL> void Core<MODEL>::opLineA(uint16_t) {

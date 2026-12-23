@@ -264,7 +264,9 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     0 clocks or more. One that follows a write may add 0 (UM 8-5); time advances over any two instructions.
   - Choices where the tables say nothing: an exception that an instruction takes after it started (CHK, CHK2,
     division by zero, the format error) adds the trap time of TRAPcc (UM 8-39) to the instruction's; a bus or
-    address error takes the short bus fault time (UM 8-40) in place of the instruction it ends; NBCD in memory is
+    address error takes the short bus fault time (UM 8-40) in place of the instruction it ends; BKPT adds its row
+    (UM 8-39) to the time of the instruction that its breakpoint cycle gives, or, when nothing answers, to the time of
+    the illegal instruction exception; NBCD in memory is
     timed as NEG, EXTB.L and CHK.L as EXT and CHK, MOVE from CCR as MOVE from SR; the two CALLM rows that UM 8-38
     prints alike are told apart by their reads (5: no change of stack, 6: a change). Four rows of the immediate tables
     have labels that do not say which cell they are (UM 8-15, 8-17, 8-18; `tools/timing020/gen.py` names them) and
