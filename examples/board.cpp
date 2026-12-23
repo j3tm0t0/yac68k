@@ -13,8 +13,8 @@
 //   $F00030          SWITCHES (word, read): a value set by the host (here: how many timer ticks to count).
 //   anything else    bus error.
 //
-// The word registers can also be read a byte at a time. Byte writes to them, and reads of CONSOLE and EXIT, are bus
-// errors.
+// The readable word registers (TIMER_PERIOD, SWITCHES) can also be read a byte at a time. Byte writes to the word
+// registers, and reads of CONSOLE, TIMER_ACK and EXIT, are bus errors.
 //
 // The timer interrupt is level 6 and autovectored (vector 30, address $78): Bus::interruptAck() is not overridden,
 // and its default returns -1 (autovector). A board with vectored interrupts returns the vector number there.
@@ -242,7 +242,7 @@ int main() {
     // slice length.
 
     uint16_t ticks = (uint16_t)((board.ram[0] << 8) | board.ram[1]);
-    printf("exit code %d, %u ticks, %d bus error(s), %llu cycles\n", board.exitCode, ticks, board.busErrors,
+    printf("exit code %d, %u ticks, %d bus error(s), %llu cycles\n", board.exitCode, (unsigned)ticks, board.busErrors,
            (unsigned long long)cpu.cycles());
     return board.exited && board.exitCode == 0 && ticks == board.switches && board.busErrors == 1 ? 0 : 1;
 }

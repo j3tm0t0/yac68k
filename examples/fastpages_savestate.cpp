@@ -115,11 +115,12 @@ struct Outcome {
     uint32_t checksum;
     uint64_t cycles;
     unsigned long busCalls;
+    bool stopped; // ended at the program's STOP (not halted, not out of cycles)
 };
 
 Outcome finish(m68k::Cpu& cpu, Board& b) {
     runToStop(cpu);
-    Outcome o = {result(b), cpu.cycles(), b.busCalls};
+    Outcome o = {result(b), cpu.cycles(), b.busCalls, cpu.stopped() && !cpu.halted()};
     return o;
 }
 
@@ -149,7 +150,7 @@ int main() {
     Outcome fast = finish(cpu2, board);
     printf("fast pages:  checksum $%08x, %llu cycles, %lu bus calls\n", (unsigned)fast.checksum,
            (unsigned long long)fast.cycles, fast.busCalls);
-    ok &= bus.checksum == want && fast.checksum == want && fast.cycles == bus.cycles && fast.busCalls == 0;
+    ok &= bus.stopped && fast.stopped && bus.checksum == want && fast.checksum == want && fast.cycles == bus.cycles && fast.busCalls == 0;
 
     // 3. Save in the middle, finish, then restore into a new Cpu and finish again
     load(board);
@@ -175,7 +176,7 @@ int main() {
     Outcome second = finish(cpu4, board2);
     printf("restored:    checksum $%08x, %llu cycles (first run: $%08x, %llu cycles)\n", (unsigned)second.checksum,
            (unsigned long long)second.cycles, (unsigned)first.checksum, (unsigned long long)first.cycles);
-    ok &= first.checksum == want && second.checksum == want && second.cycles == first.cycles &&
+    ok &= first.stopped && second.stopped && first.checksum == want && second.checksum == want && second.cycles == first.cycles &&
           first.cycles == bus.cycles;
 
     printf("%s\n", ok ? "OK" : "FAILED");
