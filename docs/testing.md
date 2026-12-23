@@ -61,6 +61,9 @@ cd build && ctest
   undefined are not compared
 - `m68020_cpu_space_test` (with `YAC68K_WITH_68020`): the cycles of MOVES and BKPT in CPU space get no wait states from
   the bus classes
+- `m68020_bitfield_test` (with `YAC68K_WITH_68020`): the bit field instructions, compared with the same model: every
+  offset and width in a data register and in memory, offsets of all 32 bits, and that only the bytes of the field are
+  read and written
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7
