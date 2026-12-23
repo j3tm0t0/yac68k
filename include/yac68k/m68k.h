@@ -181,7 +181,12 @@ public: // internal
     bool stopped_ = false;
     bool inGroup0_ = false;
     static constexpr uint32_t NO_FAULT_PC = 0xffffffff;
-    uint32_t faultPc_ = NO_FAULT_PC; // PC pushed by a group 0 exception (pc_ + 2 if NO_FAULT_PC); reset per instruction
+    uint32_t faultPc_ = 0;     // PC pushed by a group 0 exception if faultPcSet_ (else pc_ + 2)
+    bool faultPcSet_ = false;  // reset per instruction
+    void setFaultPc(uint32_t pc) {
+        faultPc_ = pc;
+        faultPcSet_ = true;
+    }
     bool faultNotInstr_ = false;
     bool noTrace_ = false;
     bool inIack_ = false; // in interrupt acknowledge (a bus error here gives a spurious interrupt)
