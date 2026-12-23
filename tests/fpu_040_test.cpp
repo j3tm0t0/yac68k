@@ -633,7 +633,8 @@ void testUnimplemented() {
             checkFields(t.name, fpu.trapState(), t.f);
         }
     }
-    // The frame of an unimplemented instruction: until FSAVE, or until the next arithmetic or conditional instruction
+    // The frame of an unimplemented instruction: until FSAVE or the next instruction (UM 9-39: "if the last instruction
+    // was an unimplemented floating-point instruction"). Choice: what only reads registers leaves it
     for (int next = 0; next < 7; next++) {
         cases++;
         Fpu040 fpu;
@@ -648,8 +649,8 @@ void testUnimplemented() {
         case 1: run(fpu, 0x6400, data); break; // FMOVE.S FP0,<ea>
         case 2: fpu.condition(0, result); break;
         case 3: fpu.frameSaved(); break;
-        case 4: run(fpu, 0xbc00, data); stays = true; break; // choice: moves without arithmetic leave it
-        case 5: run(fpu, 0x9000, data); stays = true; break;
+        case 4: run(fpu, 0xbc00, data); stays = true; break;
+        case 5: run(fpu, 0x9000, data); break;
         default: fpu.registerList(fpu.decode(0xf0ff), 0, list); stays = true; break;
         }
         CHECK_EQ(fpu.frameKind(), stays ? kFrameUnimplemented : kFrameIdle);

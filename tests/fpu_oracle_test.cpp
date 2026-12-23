@@ -650,7 +650,8 @@ int compareForced(unsigned long cases, uint64_t seed) {
         count[k][twice]++;
         if (!vector) stored[k][twice]++;
         // The integer bit of an infinity in the result does not matter (PRM 1-19)
-        const uint64_t ignored = !vector && (want.signExp & 0x7fff) == 0x7fff && !(want.mant << 1) ? (uint64_t)1 << 63 : 0;
+        const bool infinite = !vector && (want.signExp & 0x7fff) == 0x7fff && !(want.mant << 1);
+        const uint64_t ignored = (uint64_t)infinite << 63;
         if (x.signExp == want.signExp && (x.mant | ignored) == (want.mant | ignored) &&
             fpu.pendingException() == vector && (fpu.status() >> 8 & 0xff) == e.exc) {
             continue;

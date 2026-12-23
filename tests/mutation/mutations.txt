@@ -498,3 +498,7 @@
 [MC68040 FPU: no exact round bit of a root]
 - if (less(longer, rest)) m.lo |= kRound;
 @ fpu_040_test
+
+[MC68040 FPU: FMOVE to a control register leaves the frame of an unimplemented instruction]
+- if (c.transfer == kControlIn) trap_ = kFrameNull;
+@ fpu_040_test
