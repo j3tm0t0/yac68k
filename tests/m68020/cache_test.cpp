@@ -941,9 +941,16 @@ void testState() {
         memset(&before, 0, sizeof before);
         memset(&after, 0, sizeof after);
         b.saveState(before);
+        const m68k::CacheState cacheBefore = cacheState(b);
         check(name, "loadState() with bit 1 set", b.loadState(st), 0);
         b.saveState(after);
         if (memcmp(&before, &after, sizeof before) != 0) expect(name, "a refused loadState() changed the Cpu", false);
+        const m68k::CacheState cacheAfter = cacheState(b);
+        bool sameCache = cacheAfter.instValid == cacheBefore.instValid;
+        for (int n = 0; n < 64; n++)
+            sameCache = sameCache && cacheAfter.instTag[n] == cacheBefore.instTag[n] &&
+                        cacheAfter.instData[n] == cacheBefore.instData[n];
+        expect(name, "a refused loadState() changed the cache", sameCache);
     }
 }
 
@@ -1011,6 +1018,16 @@ void testOldModelStateFields() {
         m68k::CpuState good;
         cpu.saveState(good);
         check(name, "the state as saved", target.loadState(good), 1);
+        // The target's registers differ from those in the states to refuse: a load that copied some of them before
+        // refusing shows
+        {
+            m68k::Registers r;
+            target.getRegisters(r);
+            for (int i = 0; i < 8; i++) r.d[i] = 0xdead0000u + (uint32_t)i;
+            for (int i = 0; i < 7; i++) r.a[i] = 0x00be0000u + 2 * (uint32_t)i;
+            r.sr = (uint16_t)(r.sr ^ 0x001f);
+            target.setRegisters(r);
+        }
         for (int field = 0; field < 4; field++) {
             static const char* const what[] = {"holdValid set", "cacheDisabled set", "holdAddr not 0",
                                                "holdData not 0"};
