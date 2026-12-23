@@ -93,10 +93,13 @@ public:
         }
         overflow = false;
     }
+    m68k::Cpu* cpu = nullptr;
+    uint32_t failAddr = 1; // a data call at this address ends with a bus error (odd: none of the tests)
     void note(char kind, int size, uint32_t a, uint32_t v, int fc) {
         if ((fc & 3) != 1) return;
         if (count < 256) log[count] = Call{kind, size, a, v, fc};
         count++;
+        if (a == failAddr && cpu) cpu->busError(a, kind == 'w', fc);
     }
     uint32_t in(uint32_t a, int size, int fc) {
         const uint32_t v = get(a, size);
@@ -722,6 +725,83 @@ void testMmuState() {
 
 // ---- The 68030 and the 68020's cache functions (README: its caches are not there yet) ----
 
+// ---- Running a 68030: run(), a bus error, 32 address bits (README: as the 68020) ----
+
+void testRunning() {
+    static Mem mem;
+    m68k::Cpu cpu(&mem);
+    mem.cpu = &cpu;
+    if (!cpu.setModel(Model::M68030)) return;
+    fill(mem);
+    // MOVE.L $01000010,D0: the address is not cut to 24 bits (the bus mask is 1 MB here, the call has all bits)
+    {
+        const char* name = "68030: an address above 16 MB";
+        start(cpu, mem, 0x2039, 0x0100, 0x2700, false);
+        mem.put(CODE + 4, 2, 0x0010);
+        cpu.step();
+        if (check(name, "data calls", (unsigned long long)mem.count, 1))
+            check(name, "address", mem.log[0].addr, 0x01000010);
+        mem.undo();
+    }
+    // A bus error on a data read: the bus error exception (vector 2)
+    {
+        const char* name = "68030: a bus error";
+        start(cpu, mem, 0x2010, NOP, 0x2700, false); // MOVE.L (A0),D0, A0 = $3000
+        mem.failAddr = 0x3000;
+        cpu.step();
+        mem.failAddr = 1;
+        Registers r;
+        cpu.getRegisters(r);
+        expect(name, "halted", !cpu.halted());
+        check(name, "PC (the bus error handler)", r.pc, handler(2));
+        if (cpu.halted()) cpu.reset();
+        mem.undo();
+    }
+    // run(): NOPs until the cycles have passed
+    {
+        const char* name = "68030: run()";
+        start(cpu, mem, NOP, NOP, 0x2700, false);
+        const int64_t used = cpu.run(40);
+        expect(name, "cycles used", used >= 40);
+        Registers r;
+        cpu.getRegisters(r);
+        expect(name, "PC did not advance", r.pc > CODE && r.pc < CODE + 0x100);
+        mem.undo();
+    }
+    // loadState() checks CACR by model (m68k.h CpuState): the 68030's bits on the 68030 only, no clear bit
+    {
+        const char* name = "68030: loadState() and CACR";
+        start(cpu, mem, NOP, NOP, 0x2700, false);
+        ControlRegisters c;
+        cpu.getControlRegisters(c);
+        c.cacr = CACR30;
+        expect(name, "setControlRegisters()", cpu.setControlRegisters(c));
+        static CpuState st;
+        cpu.saveState(st);
+        static Mem m2;
+        m68k::Cpu other(&m2);
+        expect(name, "the 68030's state refused", other.loadState(st));
+        CpuState bad = st;
+        bad.cacr = CACR30 | 0x0008; // CI, which reads 0
+        expect(name, "a clear bit accepted", !other.loadState(bad));
+        bad.cacr = CACR30 | 0x4000; // reserved
+        expect(name, "a reserved bit accepted", !other.loadState(bad));
+        if (has(Model::M68020)) {
+            bad = st;
+            bad.model = Model::M68020;
+            expect(name, "the 68030's CACR bits accepted on a 68020", !other.loadState(bad));
+            bad.cacr = CACR20;
+            expect(name, "a 68020 state with its CACR bits refused", other.loadState(bad));
+        }
+        mem.undo();
+    }
+}
+
+// ---- setModel() while a coprocessor instruction waits (README: a change of model runs it again from its start; the
+// 68030 has no coprocessor 0) ----
+
+void testModelChangeInDialog();
+
 void testNoCache() {
     static Mem mem;
     m68k::Cpu cpu(&mem);
@@ -765,13 +845,19 @@ public:
         return -1;
     }
     // CPU space type 2, coprocessor 1 (UM30 10-4: A19-A16 = 2, A15-A13 the ID, A4-A0 the register)
-    static bool mine(uint32_t a) { return a >> 16 == 2 && (a >> 13 & 7) == 1; }
+    int present = 1 << 1; // the coprocessor IDs that answer
+    int calls = 0;        // CPU space calls
+    bool mine(uint32_t a) const { return a >> 16 == 2 && (present >> (a >> 13 & 7) & 1); }
     bool cpuSpaceRead(uint32_t a, int, uint32_t& value) override {
+        calls++;
         if (!mine(a)) return false;
         value = (a & 0x1f) == 0 && nextResponse < nResponses ? responses[nextResponse++] : 0;
         return true;
     }
-    bool cpuSpaceWrite(uint32_t a, int, uint32_t) override { return mine(a); }
+    bool cpuSpaceWrite(uint32_t a, int, uint32_t) override {
+        calls++;
+        return mine(a);
+    }
 };
 
 void testCpId0Dialog() {
@@ -781,6 +867,7 @@ void testCpId0Dialog() {
     if (!cpu.setModel(Model::M68030)) return;
     // cpGEN of coprocessor 1 ($F200, command $1234); the response "busy, interrupts allowed" ($8900: null, CA, IA)
     // makes it wait between two steps (README "CPU model")
+    bus.present = 1 << 1;
     for (int variant = 0; variant < 3; variant++) {
         const char* name = variant == 0   ? "frame $9 of coprocessor 1, RTE"
                            : variant == 1 ? "frame $9 with the operation word of coprocessor 0, RTE"
@@ -850,6 +937,66 @@ void testCpId0Dialog() {
     }
 }
 
+// A 68020 whose cpGEN waits for coprocessor 1 or 0, changed to a 68030
+void testModelChangeInDialog() {
+    if (!has(Model::M68020)) return;
+    static CopBus bus;
+    m68k::Cpu cpu(&bus);
+    bus.cpu = &cpu;
+    for (int id = 1; id >= 0; id--) {
+        const char* name = id ? "setModel() to the 68030 while coprocessor 1 is busy"
+                              : "setModel() to the 68030 while coprocessor 0 is busy";
+        if (!cpu.setModel(Model::M68020)) return;
+        bus.present = 1 << id;
+        for (uint32_t a = 0; a <= MASK; a += 2) bus.put(a, 2, NOP);
+        for (int v = 2; v < 256; v++) {
+            bus.put(4 * (uint32_t)v, 4, handler(v));
+            bus.put(handler(v), 2, RTE);
+        }
+        const uint16_t op = (uint16_t)(0xf000 | id << 9);
+        bus.put(CODE, 2, op);
+        bus.put(CODE + 2, 2, 0x1234);
+        bus.responses[0] = 0x8900; // busy
+        bus.responses[1] = 0x0802; // done
+        bus.nResponses = 2;
+        bus.nextResponse = 0;
+        Registers r;
+        memset(&r, 0, sizeof r);
+        r.ssp = SSP;
+        r.usp = USP;
+        r.sr = 0x2700;
+        r.pc = CODE;
+        r.prefetch[0] = op;
+        r.prefetch[1] = 0x1234;
+        cpu.setRegisters(r);
+        ControlRegisters c;
+        cpu.getControlRegisters(c);
+        c.vbr = 0;
+        c.isp = SSP;
+        expect(name, "setControlRegisters()", cpu.setControlRegisters(c));
+        cpu.setRegisters(r);
+        cpu.step();
+        static CpuState st;
+        cpu.saveState(st);
+        if (!check(name, "copState on the 68020 (waiting)", st.copState, 1)) continue;
+        if (!expect(name, "setModel() refused", cpu.setModel(Model::M68030))) continue;
+        bus.calls = 0;
+        cpu.saveState(st);
+        if (id) {
+            // Run again from its start: the command again, then "done"
+            cpu.step();
+            cpu.getRegisters(r);
+            expect(name, "no access to coprocessor 1 after the change", bus.calls > 0);
+            check(name, "PC (done)", r.pc, CODE + 4);
+        } else {
+            check(name, "copState (given up)", st.copState, 0);
+            cpu.step();
+            check(name, "CPU space calls after the change", (unsigned long long)bus.calls, 0);
+        }
+        if (cpu.halted()) cpu.reset();
+    }
+}
+
 } // namespace
 
 int main() {
@@ -867,6 +1014,8 @@ int main() {
     testMmuState();
     testNoCache();
     testCpId0Dialog();
+    testRunning();
+    testModelChangeInDialog();
     printf(failures ? "FAIL: m68030 model (%d failures)\n" : "PASS: m68030 model (%d failures)\n", failures);
     return failures ? 1 : 0;
 }
