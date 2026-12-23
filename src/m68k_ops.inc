@@ -1366,6 +1366,7 @@ template <int MODEL> void Core<MODEL>::opNbcd(uint16_t op) {
 
 #include "m68020_ops.inc" // the 68020's instructions, with the macros above
 #include "m68040_ops.inc"
+#include "m68040_fp.inc"
 
 #undef MODE
 #undef REG

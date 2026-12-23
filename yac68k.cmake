@@ -15,10 +15,12 @@ set(YAC68K_MC68881_SOURCES
   "${YAC68K_ROOT}/src/fpu_clocks.cpp"
   "${YAC68K_ROOT}/src/fpu.cpp"
   "${YAC68K_ROOT}/src/mc68881.cpp")
-# Internal, for the tests: the FPU of the MC68040, which no CPU uses yet. The first two files are in the list above too.
+# The FPU of the MC68040 (yac68k/m68040_fpu.h), only if you use Model::M68040. The first two files are in the list above
+# too: with both lists, remove the duplicates (list(REMOVE_DUPLICATES)).
 set(YAC68K_FPU_040_SOURCES
   "${YAC68K_ROOT}/src/fpu_arith.cpp"
   "${YAC68K_ROOT}/src/fpu_registers.cpp"
   "${YAC68K_ROOT}/src/fpu_040.cpp"
-  "${YAC68K_ROOT}/src/fpu_040_frame.cpp")
+  "${YAC68K_ROOT}/src/fpu_040_frame.cpp"
+  "${YAC68K_ROOT}/src/m68040_fpu.cpp")
 set(YAC68K_INCLUDE_DIRS "${YAC68K_ROOT}/include")

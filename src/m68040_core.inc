@@ -49,9 +49,13 @@ template <int MODEL> void Core<MODEL>::addressError040(uint32_t addr) {
 }
 
 // A Cpu that becomes a 68040: the objects as after power-on
-template <int MODEL> void Core<MODEL>::powerOn040() { unit040_->mmu_ = Mmu040Registers(); }
+template <int MODEL> void Core<MODEL>::powerOn040() {
+    unit040_->mmu_ = Mmu040Registers();
+    fpu040_->calls_->reset(*fpu040_);
+}
 
-// Reset (UM40 3-31): the MMUs and the transparent translation are off. The other bits keep their values
+// Reset (UM40 3-31, 9-39): the MMUs and the transparent translation are off, their other bits keep their values. The FPU
+// is in its reset state, of which FSAVE writes a null frame
 template <int MODEL> void Core<MODEL>::reset040() {
     Mmu040Registers& m = unit040_->mmu_;
     m.tc &= ~(uint32_t)TC040_E;
@@ -59,6 +63,7 @@ template <int MODEL> void Core<MODEL>::reset040() {
     m.itt1 &= ~(uint32_t)TT040_E;
     m.dtt0 &= ~(uint32_t)TT040_E;
     m.dtt1 &= ~(uint32_t)TT040_E;
+    fpu040_->calls_->reset(*fpu040_);
 }
 
 } // namespace detail

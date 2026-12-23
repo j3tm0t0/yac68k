@@ -135,7 +135,7 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
 //   starts again with the frame on top of the stack now active. If that SR has S = 0, it is the USP, read with the
 //   user data function code (UM 6-20: the next frame may be on any of the three stacks).
 // - $9: the coprocessor dialog goes on (rteCop(), src/m68020_cop.inc). A format error on the 68040.
-// - $3, on the 68040 only: as $2.
+// - $3, on the 68040 only: as $2, unless another floating-point post-instruction exception is pending.
 // - Any other format, and $A, $B until the bus fault frames exist: the format error
 //   exception (vector 14, frame $0 with the address of the RTE) below the frame, which stays (UM 6-22).
 // A chain of throwaway frames is followed at most 8 deep; a ninth is a format error. The manual sets no limit, but a
@@ -156,6 +156,7 @@ template <int MODEL> void Core<MODEL>::rte020() {
         }
         if (HAS_COP && format == 9) return rteCop(sp, hi, lo); // src/m68020_cop.inc
         // 68040: also $3 (floating-point post-instruction), as long as $2 (UM40 8-23)
+        if (MODEL == 4 && format == 3 && fpRte040(sp, sr, hi << 16 | lo >> 16)) return; // src/m68040_fp.inc
         if (format == 0 || format == 2 || (MODEL == 4 && format == 3)) {
             a_[7] = sp + (format == 0 ? 8 : 12);
             setSR(sr);

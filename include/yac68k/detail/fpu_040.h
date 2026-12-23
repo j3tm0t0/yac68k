@@ -12,10 +12,11 @@
 //   read the operand (c.length bytes), if transfer is kOperandIn, kControlIn or kUnimplemented
 //   v = fpu.execute(c, address, data);
 //   store data, if transfer is kControlOut, or kOperandOut and fpu.storesData()
-//   the store of kOperandOut fails: fpu.undoStore(), and the instruction starts again later
+//   the store fails: fpu.undoStore(), and the instruction starts again later
 //   v not 0: take it after the instruction, PC of the next one: frame $3, or $2 for kUnimplemented
 //
-// FMOVEM of FP registers: pendingException(), then registerList() with readRegister() or writeRegister().
+// FMOVEM of FP registers: pendingException(), then registerList() with readRegister() or writeRegister(). An access
+// fails: fpu.undoStore(), which does not take back a writeRegister().
 // Conditional instructions: pendingException(), then condition(). FSAVE and FRESTORE never ask for the exception:
 //
 //   FSAVE: n = fpu.saveFrame(frame); write n long words; frameSaved(). Nothing has changed if a write fails
@@ -77,6 +78,9 @@ public:
     // The vector of the exception to take before the next FP instruction other than FSAVE and FRESTORE, or 0. It stays
     // until FSAVE, because every other FP instruction reports it again (68040UM 9-39).
     int pendingException() const { return pending_; }
+    // The same if it is a post-instruction exception (T is set), otherwise 0: RTE from a frame $3 takes it at once
+    // (68040UM 8-23)
+    int pendingPostInstruction() const { return trap_ != kFrameNull && state_.t ? pending_ : 0; }
 
     // Executes a command, except FMOVEM of FP registers. Call it only if pendingException() is 0; otherwise it changes
     // nothing and returns that vector. address: of the instruction. data: as for Fpu::execute().
@@ -91,13 +95,21 @@ public:
     // After execute() of kOperandOut: whether data is to be stored. False for vector 55, and for SNAN and OPERR with
     // an integer.
     bool storesData() const { return storesData_; }
-    // After execute() of kOperandOut, if the store failed and the instruction will start again: FPSR, FPIAR, used(),
-    // the exceptions and the frame are as before it. Not for kControlOut, which needs no undo
+    // After execute() of kOperandOut or kControlOut, or registerList(), if an access failed and the instruction will
+    // start again: FPSR, FPIAR, used(), the exceptions and the frame are as before it. So FSAVE in the handler of the
+    // failed access still writes a null frame if this was the first instruction
     void undoStore();
+    int registerList(const Command& c, uint32_t dn, uint8_t list[8]);
 
     // FBcc, FScc, FDBcc, FTRAPcc, FNOP: as Fpu::condition(). BSUN does not change FPIAR. Call it only if
     // pendingException() is 0; otherwise it changes nothing and returns that vector.
     int condition(uint16_t predicate, bool& result);
+
+    // Writes FPCR, FPSR and FPIAR from outside of any instruction, as a debugger does, with the rule of kControlIn: a
+    // frame that nobody saved is dropped if nothing is pending. A pending exception stays, with its vector. Returns
+    // false and changes nothing if a value has bits that the register does not have.
+    bool setControlRegisters(uint32_t fpcr, uint32_t fpsr, uint32_t fpiar);
+    void setStatus(uint32_t) = delete; // it would not follow that rule
 
     // For FSAVE: which frame to write, and its fields for kFrameUnimplemented and kFrameBusy
     FrameKind frameKind() const { return trap_ != kFrameNull ? trap_ : used_ ? kFrameIdle : kFrameNull; }
@@ -128,8 +140,9 @@ private:
         bool used;
         FrameKind trap;
         TrapState state; // only if trap is not kFrameNull
-    } before_; // the last kOperandOut
+    } before_; // the last instruction that undoStore() can take back
 
+    void remember();
     int unimplemented(const Command& c, const uint32_t data[3]);
     int store(const Command& c, uint32_t data[3]);
     void operate(const Command& c, const uint32_t data[3]);
