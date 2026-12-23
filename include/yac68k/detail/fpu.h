@@ -73,7 +73,7 @@ enum Transfer : uint8_t {
     kRegistersIn,  // FMOVEM of FP registers: registerList(), then writeRegister() or readRegister() for each
     kRegistersOut,
     kIllegal,      // line F exception
-    kUnimplemented // only the MC68040: length and ea are of the source operand; length 0 if it is not in memory
+    kUnimplemented // not the MC68881: length and ea are of the source operand; length 0 if it is not in memory
 };
 
 // Classes of addressing modes, with the codes of the response primitives (UM Table 7-4)
@@ -100,7 +100,8 @@ enum Vector {
     kVectorUnderflow = 51,
     kVectorOperandError = 52,
     kVectorOverflow = 53,
-    kVectorSignalingNan = 54
+    kVectorSignalingNan = 54,
+    kVectorUnsupportedType = 55 // only the MC68040 and MC68060
 };
 
 // What a command word needs from the caller
