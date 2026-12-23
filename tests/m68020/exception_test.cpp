@@ -163,6 +163,15 @@ void load(uint16_t sr, const uint16_t* code, int words) {
     mem.ackResult = -1;
 }
 
+// ISP and MSP, after load()
+void setSupervisorStacks(uint32_t isp, uint32_t msp) {
+    m68k::ControlRegisters c;
+    cpu.getControlRegisters(c);
+    c.isp = isp;
+    c.msp = msp;
+    if (!cpu.setControlRegisters(c)) expect("setSupervisorStacks", "setControlRegisters() refused", false);
+}
+
 // The three stack pointers after the step
 void checkStacks(const char* name, uint32_t usp, uint32_t isp, uint32_t msp) {
     const State s = state();
@@ -268,47 +277,57 @@ struct Case2 {
     const char* name;
     uint16_t code[3];
     int words;
-    uint16_t ccr;
+    uint16_t ccr;     // before
     int vector;
+    uint16_t defined; // the CCR bits that the PRM defines for this case ...
+    uint16_t want;    // ... and their values after it
 };
 
 void testFormat2() {
     // D0 = 5, D1 = 0, D2 = $FFFF8000 (negative as a word and as a long), A0 = DATA with the bounds 0 and 4
     const Case2 cases[] = {
-        {"CHK.W D0,D2", {0x4580}, 1, 0, CHK},
-        {"CHK.L D0,D2", {0x4500}, 1, 0, CHK},
-        {"CHK2.L (A0),D2", {0x04d0, 0x2800}, 2, 0, CHK},
-        {"TRAPV", {0x4e76}, 1, 0x02, TRAPCC},
-        {"TRAPT", {0x50fc}, 1, 0, TRAPCC},
-        {"TRAPT.W #", {0x50fa, 0x1234}, 2, 0, TRAPCC},
-        {"TRAPT.L #", {0x50fb, 0x1234, 0x5678}, 3, 0, TRAPCC},
-        {"TRAPEQ with Z", {0x57fc}, 1, 0x04, TRAPCC},
-        {"DIVU.W D1,D0", {0x80c1}, 1, 0, ZERO_DIVIDE},
-        {"DIVS.W D1,D0", {0x81c1}, 1, 0, ZERO_DIVIDE},
-        {"DIVU.L D1,D0", {0x4c41, 0x0000}, 2, 0, ZERO_DIVIDE},
-        {"DIVS.L D1,D0", {0x4c41, 0x0800}, 2, 0, ZERO_DIVIDE},
+        // CHK: X kept, N set as Dn < 0; Z, V, C undefined (PRM 4-69)
+        {"CHK.W D0,D2", {0x4580}, 1, 0x10, CHK, 0x18, 0x18},
+        {"CHK.L D0,D2", {0x4500}, 1, 0x10, CHK, 0x18, 0x18},
+        // CHK2: X kept, Z clear (not equal to a bound), C set (out of bounds); N, V undefined (PRM 4-71)
+        {"CHK2.L (A0),D2", {0x04d0, 0x2800}, 2, 0x14, CHK, 0x15, 0x11},
+        // TRAPV, TRAPcc: the CCR is not changed (PRM 4-188 ff.)
+        {"TRAPV", {0x4e76}, 1, 0x1a, TRAPCC, 0x1f, 0x1a},
+        {"TRAPT", {0x50fc}, 1, 0x15, TRAPCC, 0x1f, 0x15},
+        {"TRAPT.W #", {0x50fa, 0x1234}, 2, 0x09, TRAPCC, 0x1f, 0x09},
+        {"TRAPT.L #", {0x50fb, 0x1234, 0x5678}, 3, 0x00, TRAPCC, 0x1f, 0x00},
+        {"TRAPEQ with Z", {0x57fc}, 1, 0x14, TRAPCC, 0x1f, 0x14},
+        // DIV by zero: X kept, C cleared; N, Z, V undefined (PRM 4-92, 4-96)
+        {"DIVU.W D1,D0", {0x80c1}, 1, 0x11, ZERO_DIVIDE, 0x11, 0x10},
+        {"DIVS.W D1,D0", {0x81c1}, 1, 0x11, ZERO_DIVIDE, 0x11, 0x10},
+        {"DIVU.L D1,D0", {0x4c41, 0x0000}, 2, 0x01, ZERO_DIVIDE, 0x11, 0x00},
+        {"DIVS.L D1,D0", {0x4c41, 0x0800}, 2, 0x11, ZERO_DIVIDE, 0x11, 0x10},
     };
     for (const Case2& c : cases) {
-        for (int user = 0; user < 2; user++) {
+        for (int mode = 0; mode < 4; mode++) { // supervisor, user; each with M = 0 and M = 1
+            const bool user = mode & 1, master = mode & 2;
             char name[96];
-            snprintf(name, sizeof name, "%s, %s", c.name, user ? "user" : "supervisor");
-            const uint16_t sr = (uint16_t)((user ? 0x0000 : 0x2000) | 0x0200 | c.ccr);
+            snprintf(name, sizeof name, "%s, %s, M = %d", c.name, user ? "user" : "supervisor", master ? 1 : 0);
+            const uint16_t sr = (uint16_t)((user ? 0x0000 : 0x2000) | (master ? 0x1000 : 0) | 0x0200 | c.ccr);
             load(sr, c.code, c.words);
             cpu.step();
-            // Six words: the next instruction, and the address of this one at +$08 (UM table 6-5, 6-7)
-            const uint32_t sp = ISP - 12;
+            // Six words: the next instruction, and the address of this one at +$08 (UM table 6-5, 6-7), on the stack
+            // that M selects
+            const uint32_t sp = (master ? MSP : ISP) - 12;
             const uint32_t next = CODE + 2 * (uint32_t)c.words;
-            // The undefined flags of CHK, CHK2 and DIV (PRM 4-69, 4-71, 4-92) are not compared: mask the CCR
+            // The CCR after the instruction: its defined bits only
+            const uint16_t mask = (uint16_t)(0xff00 | c.defined);
+            const uint16_t srAfter = (uint16_t)((sr & 0xff00) | c.want);
             const uint16_t stacked = mem.r16(sp);
-            check(name, "stacked SR without the CCR", stacked & 0xff00, sr & 0xff00);
-            mem.w16(sp, sr);
-            checkFrame(name, sp, 2, c.vector, sr, next, CODE);
+            check(name, "stacked SR (defined bits)", stacked & mask, srAfter);
+            mem.w16(sp, srAfter);
+            checkFrame(name, sp, 2, c.vector, srAfter, next, CODE);
             checkVectorRead(name, c.vector);
             checkFrameWrites(name, sp, sp + 12);
             const State s = state();
-            check(name, "SR without the CCR", s.r.sr & 0xff00, afterException(sr) & 0xff00);
+            check(name, "SR (defined bits)", s.r.sr & mask, afterException(srAfter));
             check(name, "PC", s.r.pc, handler(c.vector));
-            checkStacks(name, USP, sp, MSP);
+            checkStacks(name, USP, master ? ISP : sp, master ? sp : MSP);
         }
     }
     // Not taken: no frame
@@ -329,6 +348,13 @@ void testFormat2() {
 }
 
 // ---- Trace (UM 6.1.7, pages 6-9 and 6-10; table 6-2) ----
+
+// A format $0 frame at `at`, built by hand
+void putFrameAt(uint32_t at, uint16_t sr, uint32_t pc) {
+    mem.w16(at, sr);
+    mem.w32(at + 2, pc);
+    mem.w16(at + 6, 0x0010);
+}
 
 struct TraceCase {
     const char* name;
@@ -357,6 +383,11 @@ void testTrace() {
         {"T0: JMP (A0)", {0x4ed0}, 1, 0x4000, true, DATA, 0x4000},
         {"T0: DBF taken", {0x51cb, 0x0006}, 2, 0x4000, true, CODE + 8, 0x4000},
         {"T0: BSR.S", {0x6106}, 1, 0x4000, true, CODE + 8, 0x4000},
+        {"T0: RTS", {0x4e75}, 1, 0x4000, true, CODE + 0x20, 0x4000},
+        // A branch not taken goes on to the next instruction as any other: no trace (UM 6-9: "instructions that
+        // increment the PC normally do not take the trace exception")
+        {"T0: BEQ.S not taken", {0x6706}, 1, 0x4000, false, CODE + 2, 0x4000},
+        {"T0: DBF at its end", {0x51cc, 0x0006}, 2, 0x4000, false, CODE + 4, 0x4000},
         // An instruction that writes SR is traced by the T bits it began with: MOVE to SR that clears T0 is traced
         {"T0: MOVE to SR keeping T0", {0x46fc, 0x6000}, 2, 0x6000, true, CODE + 4, 0x6000},
         {"T0: MOVE to SR clearing T0", {0x46fc, 0x2000}, 2, 0x6000, true, CODE + 4, 0x2000},
@@ -368,6 +399,13 @@ void testTrace() {
     for (const TraceCase& c : cases) {
         load(c.sr, c.code, c.words);
         mem.w32(DATA, (uint32_t)NOP << 16 | NOP);
+        mem.w32(USP, CODE + 0x20); // for RTS
+        if (c.code[0] == 0x51cc) {
+            m68k::Registers r;
+            cpu.getRegisters(r);
+            r.d[4] = 0; // DBF D4 ends: D4 becomes -1
+            cpu.setRegisters(r);
+        }
         cpu.step();
         const State s = state();
         const bool userAfter = !(c.srAfter & 0x2000);
@@ -383,7 +421,10 @@ void testTrace() {
         check(c.name, "PC", s.r.pc, handler(TRACE));
         check(c.name, "SR", s.r.sr, (uint16_t)((c.srAfter & 0x17ff) | 0x2000));
         check(c.name, "stopped", cpu.waitingInStop(), 0);
-        if (c.code[0] == 0x6106) {
+        if (c.code[0] == 0x4e75) {
+            check(c.name, "USP after RTS", s.r.usp, USP + 4);
+            checkStacks(c.name, USP + 4, sp, MSP);
+        } else if (c.code[0] == 0x6106) {
             // BSR pushed the return address on the stack it ran on
             check(c.name, "USP", s.r.usp, USP - 4);
             check(c.name, "return address", mem.r32(USP - 4), CODE + 2);
@@ -470,6 +511,22 @@ void testTrace() {
         check(name, "trace frame: format / vector offset", mem.r16(sp + 6), 0x2000 | TRACE * 4);
         check(name, "PC", state().r.pc, handler(TRACE));
         checkStacks(name, USP, sp, MSP);
+    }
+
+    // RTE is a return: traced in both modes by the T bits it began with; the trace frame holds the SR that RTE loaded
+    for (uint16_t sr : {(uint16_t)0xa700, (uint16_t)0x6700}) {
+        const char* name = sr == 0xa700 ? "T1: RTE" : "T0: RTE";
+        const uint16_t rte[] = {RTE};
+        load(sr, rte, 1);
+        putFrameAt(ISP - 8, 0x0004, CODE + 0x40);
+        m68k::Registers r;
+        cpu.getRegisters(r);
+        r.ssp = ISP - 8;
+        cpu.setRegisters(r);
+        cpu.step();
+        checkFrame(name, ISP - 12, 2, TRACE, 0x0004, CODE + 0x40, CODE);
+        check(name, "PC", state().r.pc, handler(TRACE));
+        checkStacks(name, USP, ISP - 12, MSP);
     }
 
     // A traced instruction that lowers the mask below a pending interrupt: the trace first, then the interrupt, whose
@@ -575,18 +632,20 @@ void testRte() {
         for (uint16_t sr : {(uint16_t)0x0015, (uint16_t)0x2715, (uint16_t)0x3715, (uint16_t)0x1004}) {
             char name[64];
             snprintf(name, sizeof name, "RTE, format $%d, to SR %04x", format, sr);
-            load(0x2700, rte, 1);
-            putFrame(ISP - size, format, sr, target);
-            mem.count = 0;
-            m68k::Registers r;
-            cpu.getRegisters(r);
-            r.ssp = ISP - size;
-            cpu.setRegisters(r);
-            cpu.step();
-            check(name, "SR", state().r.sr, sr);
-            check(name, "PC", state().r.pc, target);
-            checkStacks(name, USP, ISP, MSP);
-            for (int i = 0; i < mem.count; i++) expect(name, "a write", !mem.log[i].write);
+            // From the ISP (M = 0) and from the MSP (M = 1)
+            for (int m = 0; m < 2; m++) {
+                char full[80];
+                snprintf(full, sizeof full, "%s, from the %s", name, m ? "MSP" : "ISP");
+                load(m ? 0x3700 : 0x2700, rte, 1);
+                putFrame((m ? MSP : ISP) - size, format, sr, target);
+                setSupervisorStacks(m ? ISP : ISP - size, m ? MSP - size : MSP);
+                mem.count = 0;
+                cpu.step();
+                check(full, "SR", state().r.sr, sr);
+                check(full, "PC", state().r.pc, target);
+                checkStacks(full, USP, ISP, MSP);
+                for (int i = 0; i < mem.count; i++) expect(full, "a write", !mem.log[i].write);
+            }
         }
     }
 
@@ -596,14 +655,26 @@ void testRte() {
         load(0x2700, rte, 1);
         putFrame(ISP - 8, 1, 0x3700, 0x11111110);
         putFrame(MSP - 8, 0, 0x0004, target);
-        m68k::Registers r;
-        cpu.getRegisters(r);
-        r.ssp = ISP - 8;
-        cpu.setRegisters(r);
+        setSupervisorStacks(ISP - 8, MSP - 8);
         cpu.step();
         check(name, "SR", state().r.sr, 0x0004);
         check(name, "PC", state().r.pc, target);
         checkStacks(name, USP, ISP, MSP);
+    }
+    // $1 with M = 1, then a bad format on the MSP: the format error frame lies below the bad frame, on the MSP that
+    // the throwaway frame selected (UM 6-20, 6-22). Its stacked SR is not compared
+    {
+        const char* name = "RTE, $1 on the ISP, then format $3 on the MSP";
+        load(0x2700, rte, 1);
+        putFrame(ISP - 8, 1, 0x3700, 0x11111110);
+        putFrame(MSP - 8, 3, 0x0004, target);
+        setSupervisorStacks(ISP - 8, MSP - 8);
+        cpu.step();
+        check(name, "PC", state().r.pc, handler(FORMAT_ERROR));
+        check(name, "stacked PC", mem.r32(MSP - 14), CODE);
+        check(name, "format / vector offset", mem.r16(MSP - 10), FORMAT_ERROR * 4);
+        check(name, "bad frame: format word", mem.r16(MSP - 2), 0x3010);
+        checkStacks(name, USP, ISP, MSP - 16);
     }
     // $1 with M = 0: the next frame is on the same stack; it may be any format
     for (int format : {0, 2}) {
