@@ -927,6 +927,13 @@ bool pending(const char* name) {
 // [--all | GROUP ...]
 int main(int argc, char** argv) {
     const bool all = argc > 1 && !strcmp(argv[1], "--all");
+    for (int i = 1; i < argc && !all; i++) {
+        bool known = false;
+        for (const Group& g : kGroups) known = known || !strcmp(argv[i], g.name);
+        if (known) continue;
+        printf("unknown group: %s\n", argv[i]);
+        return 2;
+    }
     int total = 0;
     for (const Group& g : kGroups) {
         bool chosen = all || (argc < 2 && !pending(g.name));
