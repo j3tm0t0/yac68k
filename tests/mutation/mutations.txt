@@ -1104,8 +1104,10 @@
 
 
 [68020 clocks: the overlap is not left out of cycles(), which goes back]
-- if (total < 1 && t.carry == 0) total = 1;
-+ total -= 2 * t.carry;
+- cycles_ += (uint64_t)total;
+- t.carry = t.carryNext;
++ cycles_ += (uint64_t)(total - 2 * t.carry);
++ t.carry = t.carryNext;
 @ m68020/timing_test
 
 
