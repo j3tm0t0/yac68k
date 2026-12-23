@@ -55,6 +55,10 @@ the changes listed under "Unreleased".
   `sizeof(Cpu)` grows by 8 bytes (#39).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
+- 68030 address translation: TT0 and TT1, the table search on the bus (FC 5, `busLock`, U and M written back,
+  function code lookup, limits, early termination, indirect descriptors) and the 22-entry address translation cache,
+  for every bus cycle except CPU space. A fault is a bus error at the logical address. `setMmuRegisters()` flushes the
+  cache. `sizeof(Cpu)` grows by 184 bytes ([README](README.md#cpu-model), #138).
 - The first part of the 68030 (`Model::M68030`), with `YAC68K_WITH_68030` (off by default): it runs as the 68020,
   except that coprocessor ID 0 is its MMU (no PMMU instruction yet: a privilege violation in user mode, line F in
   supervisor mode) and CACR keeps the 68030's bits. Its MMU registers are in the new `m68k::MmuRegisters`, with
