@@ -79,8 +79,8 @@ template <int MODEL> template <int S, bool SUB> void Core<MODEL>::opAddxSubx(uin
         d = read<S>(a_[rx]);
     }
     uint32_t r = SUB ? sub<S>(s, d, flagX_, true) : add<S>(s, d, flagX_, true);
-    if (S == 4) {
-        // Low word, prefetch, high word
+    if (S == 4 && MODEL < 2) {
+        // Low word, prefetch, high word (the 68020 writes the long in ascending order, below)
         write<2>(a_[rx] + 2, r & 0xffff);
         prefetch();
         write<2>(a_[rx], r >> 16);
