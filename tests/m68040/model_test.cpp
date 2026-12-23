@@ -18,15 +18,20 @@
 // - CINV and CPUSH with scope 0 take vector 11 as every other invalid line F word (UM40 9-20; PRM 6-4 calls it an
 //   "illegal instruction trap").
 // - Reserved bits of the registers that MOVEC reaches read 0 (PRM 6-22; UM40 4-5 calls those of CACR undefined).
+// - What an address error leaves (testAddressErrors() and testRte()).
+// - FSAVE and FRESTORE in user mode are a privilege violation although they have no function yet (UM40 8-9), with an
+//   addressing mode that they don't have a line F word.
 // - Reset keeps what the manual does not name: SFC, DFC, MSP, USP, URP, SRP, MMUSR and the other bits of the TTRs.
 //
 // Written without reading the core. Not compared: clocks, instruction fetches, the order in which a frame is written
-// (UM40 8-20), an untaken DBcc with an odd target (UM40 8-8 speaks of "a conditional branch"), and the instructions
-// of later steps (FPU, PFLUSH, PTEST, CINV, CPUSH, MOVE16) where they don't take an exception.
+// (UM40 8-20), and the instructions of later steps (FPU, PFLUSH, PTEST, CINV, CPUSH, MOVE16) where they don't take an
+// exception.
 #include <stdio.h>
 #include <string.h>
 
 #include "yac68k/m68k.h"
+#include "yac68k/m68040.h"
+#include "yac68k/m68040_fpu.h"
 
 namespace {
 
@@ -56,7 +61,7 @@ struct Storage {
     m68k::M68040Unit unit;
     m68k::M68040Fpu fpu;
 };
-void attach(m68k::Cpu& cpu, Storage& s) { cpu.set68040(&s.unit, &s.fpu); }
+bool attach(m68k::Cpu& cpu, Storage& s) { return cpu.set68040(&s.unit, &s.fpu); }
 bool setMmu(m68k::Cpu& cpu, const Mmu& m) { return cpu.setMmu040Registers(m); }
 void getMmu(const m68k::Cpu& cpu, Mmu& m) { cpu.getMmu040Registers(m); }
 
@@ -274,6 +279,12 @@ Expected rule040(uint16_t op, bool supervisor) {
     if (op < 0xf000) return {kAs030, 0, 0};
     // No coprocessors but the FPU, ID 1 (PRM 5-1); the 68030's MMU instructions (ID 0) are line F words in both modes
     // (UM40 3-33, 3-34)
+    if (op >= 0xf300 && op <= 0xf37f && !supervisor) { // FSAVE, FRESTORE with a mode that they have (PRM 6-16, 6-13)
+        const int mode = op >> 3 & 7, reg = op & 7;
+        const bool restore = op & 0x40;
+        const bool control = mode == 2 || mode == 5 || mode == 6 || (mode == 7 && reg <= (restore ? 3 : 1));
+        return control || mode == (restore ? 3 : 4) ? privileged : lineF;
+    }
     if (op >= 0xf200 && op <= 0xf3ff) return later;
     if (op >= 0xf400 && op <= 0xf4ff) // CINV, CPUSH (PRM 6-4, 6-9). Scope 0: a choice (above)
         return (op & 0x18) ? privileged : lineF;
@@ -362,7 +373,7 @@ void testOpcodeMap() {
                         check(name, "CPU space calls", (unsigned long long)mem40.cpuCalls, 0);
                     } else if (e.rule == kAddressError) {
                         own++;
-                        // Whether BSR has pushed its return address is not compared
+                        // testAddressErrors() has the return address of BSR
                         checkFrame(name, cpu40, mem40, b.ssp, 2, 3, sr, CODE, e.target & ~1u);
                     } else {
                         program(mem30, op, ext);
@@ -538,6 +549,31 @@ void testMovec() {
         checkFrame("MOVEC in user mode", cpu40, mem40, SSP - 8, 0, 8, 0x0000, CODE);
         mem40.undo();
     }
+    // setMmu040Registers() refuses each bit that a register does not have, and changes nothing then
+    {
+        static uint32_t Mmu::*const kFields[] = {&Mmu::tc,   &Mmu::itt0, &Mmu::itt1, &Mmu::dtt0,
+                                                 &Mmu::dtt1, &Mmu::urp,  &Mmu::srp,  &Mmu::mmusr};
+        const uint32_t kBits[] = {TC40, TTR40, TTR40, TTR40, TTR40, ROOT40, ROOT40, MMUSR40};
+        start(cpu40, mem40, 0x2700);
+        Mmu old;
+        old.urp = 0x1200;
+        expect("MMU registers", "refused", setMmu(cpu40, old));
+        for (int f = 0; f < 8; f++)
+            for (int b = 0; b < 32; b++) {
+                char name[64];
+                snprintf(name, sizeof name, "MMU registers, field %d, bit %d", f, b);
+                Mmu m, now;
+                m.srp = 0x3400;
+                m.*kFields[f] = 1u << b;
+                const bool ok = setMmu(cpu40, m), exists = kBits[f] >> b & 1;
+                expect(name, exists ? "refused" : "accepted", ok == exists);
+                getMmu(cpu40, now);
+                check(name, "value", now.*kFields[f], exists ? 1u << b : old.*kFields[f]);
+                check(name, "URP", now.urp, exists ? m.urp : old.urp);
+                expect(name, "refused", setMmu(cpu40, old));
+            }
+        clearMmu(cpu40);
+    }
     // setControlRegisters(): no CAAR, and SFC and DFC up to 7 (m68k.h)
     ControlRegisters c;
     start(cpu40, mem40, 0x2700);
@@ -608,6 +644,27 @@ void testSetModel() {
         expect(name, "MMU registers not 0", zero(m));
         expect(name, "MMU registers set on a 68000", !setMmu(cpu, m));
     }
+    {
+        // Both objects are needed, and a Cpu that is a 68040 keeps them. A refusal changes nothing
+        const char* name = "set68040()";
+        static Storage a, b;
+        m68k::Cpu cpu(&mem);
+        expect(name, "refused with the unit alone", cpu.set68040(&a.unit, nullptr));
+        expect(name, "setModel() without the FPU accepted", !cpu.setModel(k040));
+        expect(name, "refused with the FPU alone", cpu.set68040(nullptr, &a.fpu));
+        expect(name, "setModel() without the unit accepted", !cpu.setModel(k040));
+        expect(name, "refused with both", attach(cpu, a));
+        expect(name, "setModel() refused", cpu.setModel(k040));
+        Mmu m, now;
+        m.urp = 0x1200;
+        expect(name, "MMU registers refused", setMmu(cpu, m));
+        expect(name, "accepted on a 68040", !attach(cpu, b) && !cpu.set68040(nullptr, nullptr));
+        getMmu(cpu, now);
+        check(name, "URP after the refusal", now.urp, 0x1200);
+        expect(name, "setModel(68000)", cpu.setModel(Model::M68000));
+        expect(name, "not detached", cpu.set68040(nullptr, nullptr));
+        expect(name, "setModel() after detaching accepted", !cpu.setModel(k040));
+    }
     const struct {
         const char* name;
         Model model;
@@ -625,7 +682,7 @@ void testSetModel() {
             snprintf(name, sizeof name, "setModel() %s to %s", from.name, to.name);
             static Storage storage;
             m68k::Cpu cpu(&mem);
-            attach(cpu, storage);
+            expect(name, "set68040()", attach(cpu, storage));
             if (!expect(name, "setModel(from)", cpu.setModel(from.model))) continue;
             Registers r;
             cpu.getRegisters(r);
@@ -705,7 +762,7 @@ void testSetModel() {
             static Mem mem2;
             static Storage storage2;
             m68k::Cpu other(&mem2);
-            attach(other, storage2);
+            expect(name, "set68040()", attach(other, storage2));
             expect(name, "loadState() of the state saved after setModel()", other.loadState(st));
             check(name, "model after loadState()", (unsigned long long)other.model(), (unsigned long long)to.model);
         }
@@ -721,7 +778,7 @@ void testSetModel() {
         check(name, "model after the refusal", (unsigned long long)bare.model(), (unsigned long long)Model::M68000);
         static Storage storage;
         m68k::Cpu cpu(&mem);
-        attach(cpu, storage);
+        expect(name, "set68040()", attach(cpu, storage));
         st.cacr = CACR40;
         expect(name, "refused with DE and IE", cpu.loadState(st));
         for (int b = 0; b < 32; b++) {
@@ -794,7 +851,7 @@ const Trap kTraps[] = {
     {"DIVU.L #0,D1", 0x2000, 5, 2, 8, 0, true, 4, {0x4c7c, 0x1001, 0x0000, 0x0000}},
     {"DIVS.L #0,D1", 0x2000, 5, 2, 8, 0, true, 4, {0x4c7c, 0x1801, 0x0000, 0x0000}},
     // Address errors: the PC of the instruction, the address with bit 0 cleared (UM40 8-8, 8-22, 8-28). A0 = $3001,
-    // D1 = $20042. Whether a push or pull was done is not compared
+    // D1 = $20042. testAddressErrors() has what the instruction did before
     {"BRA.B, odd", 0x2000, 3, 2, 0, 2, true, 1, {0x6001}},
     {"BRA.W, odd, user", 0x0000, 3, 2, 0, 0x104, true, 2, {0x6000, 0x0103}},
     {"BRA.L, odd", 0x2000, 3, 2, 0, 0x104, true, 3, {0x60ff, 0x0000, 0x0103}},
@@ -815,6 +872,77 @@ void checkHandlerRuns(const char* name, m68k::Cpu& cpu, int v, uint32_t sp) {
     cpu.getRegisters(r);
     check(name, "PC after the first instruction of the handler", r.pc, handler(v) + 2);
     check(name, "SSP after the first instruction of the handler", r.ssp, sp);
+}
+
+// Address errors, as far as UM40 8-8 leaves them open. Choices: the instruction completes first ("after the currently
+// executing instructions have completed"), so BSR and JSR have pushed the return address and DBcc has counted; a DBcc
+// that does not branch takes it too, as a "conditional branch"; and after an odd vector the PC is that of the
+// instruction that caused the first exception, for an interrupt that of the next instruction
+void testAddressErrors() {
+    const struct {
+        const char* name;
+        uint16_t sr;
+        int pushed;    // the length of the instruction if it pushes the return address
+        uint32_t d1, d1After;
+        uint32_t target;
+        uint16_t words[2];
+    } kCases[] = {
+        {"BSR.W, odd, pushed", 0x2000, 4, 5, 5, 0x104, {0x6100, 0x0103}},
+        {"BSR.W, odd, pushed, user", 0x0000, 4, 5, 5, 0x104, {0x6100, 0x0103}},
+        {"JSR (A0), odd, pushed", 0x2000, 2, 5, 5, 0x2000, {0x4e90, NOP}},
+        {"DBF, odd, taken", 0x2000, 0, 5, 4, 0x104, {0x51c9, 0x0103}},
+        {"DBF, odd, count expired", 0x2000, 0, 0, 0xffff, 0x104, {0x51c9, 0x0103}},
+        {"DBT, odd", 0x2000, 0, 5, 5, 0x104, {0x50c9, 0x0103}},
+        {"DBEQ, odd, true", 0x2004, 0, 5, 5, 0x104, {0x57c9, 0x0103}},
+    };
+    for (const auto& k : kCases)
+        for (int trace = 0; trace < 2; trace++) {
+            const uint16_t sr = (uint16_t)(k.sr | (trace ? T1 : 0));
+            program(mem40, k.words, 2);
+            start(cpu40, mem40, sr, true);
+            Registers r;
+            cpu40.getRegisters(r);
+            r.d[1] = k.d1;
+            cpu40.setRegisters(r);
+            cpu40.step();
+            cpu40.getRegisters(r);
+            const uint32_t push = k.pushed ? 4 : 0, sp = SSP - 12 - (sr & S ? push : 0);
+            checkFrame(k.name, cpu40, mem40, sp, 2, 3, sr, CODE, CODE + k.target);
+            check(k.name, "D1", r.d[1], k.d1After);
+            if (push) {
+                check(k.name, "return address", mem40.get((sr & S ? SSP : USP) - 4, 4), CODE + (uint32_t)k.pushed);
+                check(k.name, "USP", r.usp, sr & S ? USP : USP - 4);
+            }
+            checkHandlerRuns(k.name, cpu40, 3, sp);
+            mem40.undo();
+        }
+    // An odd vector: the first frame, then the address error
+    for (int interrupt = 0; interrupt < 2; interrupt++) {
+        const char* name = interrupt ? "odd vector of an interrupt" : "odd vector of TRAP #0";
+        const int v = interrupt ? 27 : 32;
+        program(mem40, interrupt ? NOP : 0x4e40, NOP);
+        mem40.put(4 * (uint32_t)v, 4, 0x41235);
+        start(cpu40, mem40, 0x2000);
+        mem40.cpu = &cpu40;
+        if (interrupt) cpu40.setIPL(3);
+        cpu40.step();
+        mem40.cpu = nullptr;
+        checkFrame(name, cpu40, mem40, SSP - 20, 2, 3, interrupt ? 0x2300 : 0x2000, CODE, 0x41234);
+        check(name, "first frame: SR", mem40.get(SSP - 8, 2), 0x2000);
+        check(name, "first frame: PC", mem40.get(SSP - 6, 4), interrupt ? CODE : CODE + 2);
+        check(name, "first frame: format and vector offset", mem40.get(SSP - 2, 2), vbrFrame(0, v));
+        mem40.undo();
+    }
+    // The vector of the address error itself is odd: a double bus fault
+    {
+        const char* name = "odd vector of the address error";
+        program(mem40, 0x6001, NOP);
+        mem40.put(4 * 3, 4, 0x41235);
+        start(cpu40, mem40, 0x2000);
+        cpu40.step();
+        expect(name, "not halted", cpu40.halted());
+        mem40.undo();
+    }
 }
 
 void testTraps() {
@@ -839,7 +967,8 @@ void testTraps() {
             checkHandlerRuns(name, cpu40, t.vector, sp);
             mem40.undo();
         }
-    // RTS, RTR and RTD to an odd address, and VBR in use
+    testAddressErrors();
+    // RTS, RTR and RTD to an odd address
     const uint16_t kReturns[][2] = {{0x4e75, NOP}, {0x4e77, NOP}, {0x4e74, 0x0010}};
     for (const auto& w : kReturns) {
         const char* name = "return to an odd address";
@@ -849,7 +978,8 @@ void testTraps() {
         cpu40.step();
         Registers r;
         cpu40.getRegisters(r);
-        checkFrame(name, cpu40, mem40, r.ssp, 2, 3, (uint16_t)mem40.get(r.ssp, 2), CODE, 0x2344);
+        const uint32_t popped = w[0] == 0x4e77 ? 6 : w[0] == 0x4e74 ? 4 + 0x10 : 4; // a choice, as above
+        checkFrame(name, cpu40, mem40, SSP + popped - 12, 2, 3, 0x2000, CODE, 0x2344);
         mem40.undo();
     }
 }
@@ -970,7 +1100,7 @@ void testRte() {
         mem40.undo();
     }
     // An odd PC: the address error exception. If the SR read has S clear and tracing on, S is set in the SR that the
-    // address error stacks (UM40 8-20); nothing is said about the other cases
+    // address error stacks (UM40 8-20). Otherwise the SR that RTE loaded, and the frame is popped: a choice, as above
     const uint16_t kOdd[] = {0x2000, 0x0000, T1, T0, 0x2000 | T1};
     for (uint16_t next : kOdd)
         for (int format = 0; format <= 3; format++) {
@@ -981,10 +1111,9 @@ void testRte() {
             putFrame(mem40, SSP, next, 0x2345, format, 33);
             start(cpu40, mem40, 0x2000);
             cpu40.step();
-            Registers r;
-            cpu40.getRegisters(r);
-            checkFrame(name, cpu40, mem40, r.ssp, 2, 3, (uint16_t)mem40.get(r.ssp, 2), CODE, 0x2344);
-            if (!(next & S) && (next & (T1 | T0))) check(name, "S in the stacked SR", mem40.get(r.ssp, 2) & S, S);
+            const bool sSet = !(next & S) && (next & (T1 | T0));
+            checkFrame(name, cpu40, mem40, SSP + (format ? 12 : 8) - 12, 2, 3, (uint16_t)(next | (sSet ? S : 0)), CODE,
+                       0x2344);
             mem40.undo();
         }
 }
@@ -1254,6 +1383,31 @@ void testOperands() {
                 }
     }
     mem40.port = 32;
+    // The wait states of a class count, for each access by its size
+    {
+        m68k::BusClass b;
+        b.waits.read8 = 3, b.waits.read16 = 5, b.waits.read32 = 7;
+        expect("bus class", "refused", cpu40.setBusClass(2, b) && cpu40.setBusClass(3, m68k::BusClass()));
+        for (uint32_t offset = 0; offset < 4; offset++) {
+            int cycles[2];
+            for (int slow = 0; slow < 2; slow++) {
+                expect("bus class", "setPageClass()", cpu40.setPageClass(1, 1, slow ? 2 : 3));
+                program(mem40, kRead[2], NOP); // MOVE.L (A0),D1
+                start(cpu40, mem40, 0x2000);
+                Registers r;
+                cpu40.getRegisters(r);
+                r.a[0] = 0x10000 + offset;
+                cpu40.setRegisters(r);
+                cycles[slow] = cpu40.step();
+                mem40.undo();
+            }
+            int waits = 0;
+            const int n = split(0x10000 + offset, 4, want);
+            for (int i = 0; i < n; i++) waits += want[i].size == 1 ? 3 : want[i].size == 2 ? 5 : 7;
+            check("wait states of a read", "clocks", (unsigned long long)(cycles[1] - cycles[0]),
+                  (unsigned long long)waits);
+        }
+    }
     expect("extension", "not removed", cpu40.setExtension(nullptr, 0));
 }
 
@@ -1386,8 +1540,7 @@ int main() {
         printf("FAIL: the library was built without the MC68040\n");
         return 1;
     }
-    attach(cpu40, storage40);
-    if (!cpu40.setModel(k040)) {
+    if (!attach(cpu40, storage40) || !cpu40.setModel(k040)) {
         printf("FAIL: setModel() refused the MC68040\n");
         return 1;
     }
