@@ -35,11 +35,6 @@ Extended get(const Fpu060& fpu, int n) {
     return Extended{(uint16_t)(d[0] >> 16), (uint64_t)d[1] << 32 | d[2]};
 }
 bool equal(Extended a, Extended b) { return a.signExp == b.signExp && a.mant == b.mant; }
-bool isInfinity(Extended x) { return model040::tagOf(x) == kTagInfinity; }
-// As equal(), but the integer bit of an infinity does not matter (PRM 1-19)
-bool sameResult(Extended a, Extended b) {
-    return isInfinity(a) && isInfinity(b) ? a.signExp == b.signExp : equal(a, b);
-}
 
 int run(Fpu060& fpu, uint16_t word, uint32_t* data = nullptr, uint32_t address = kAddress) {
     uint32_t none[3] = {0, 0, 0};
@@ -55,7 +50,7 @@ void writeControl(Fpu060& fpu, uint32_t fpcr, uint32_t fpsr, uint32_t fpiar) {
 // The name of what differs, or null
 const char* difference(const Fpu060& fpu, const State& s) {
     for (int i = 0; i < 8; i++) {
-        if (!sameResult(get(fpu, i), s.fp[i])) return "FP register";
+        if (!equal(get(fpu, i), s.fp[i])) return "FP register";
     }
     if (fpu.control() != s.fpcr) return "FPCR";
     if (fpu.status() != s.fpsr) return "FPSR";
@@ -101,7 +96,7 @@ void load(Fpu060& fpu, State& s) {
 bool compareStep(Fpu060& fpu, State& s, uint16_t word, const uint32_t in[3], uint32_t address) {
     cases++;
     const State before = s;
-    const int opclass = word >> 13, length = kLengths[word >> 10 & 7], n = word >> 7 & 7;
+    const int opclass = word >> 13, length = kLengths[word >> 10 & 7];
     uint32_t data[3] = {in[0], in[1], in[2]};
     for (int i = 0; i < 3 && opclass == 3; i++) data[i] = kUnwritten;
     const int vector = fpu.execute(fpu.decode(word), address, data);
@@ -115,7 +110,6 @@ bool compareStep(Fpu060& fpu, State& s, uint16_t word, const uint32_t in[3], uin
         else if (vector && fpu.frameFormat() != out.frame) wrong = "frameFormat()";
         else if (opclass == 3 && fpu.storesData() != out.stores) wrong = "storesData()";
         else if (out.stores) {
-            if (length == 12 && isInfinity(s.fp[n])) data[1] = (data[1] & 0x7fffffff) | (out.data[1] & 0x80000000);
             for (int i = 0; i * 4 < length; i++) {
                 if (data[i] == out.data[i]) continue;
                 wrong = "stored data";
@@ -124,11 +118,7 @@ bool compareStep(Fpu060& fpu, State& s, uint16_t word, const uint32_t in[3], uin
         }
     }
     if (!wrong) wrong = difference(fpu, s);
-    if (!wrong) {
-        // The integer bit of an infinity in the result is open, but this may be an operand of the frame later
-        if (opclass != 3 && isInfinity(s.fp[n])) s.fp[n] = get(fpu, n);
-        return true;
-    }
+    if (!wrong) return true;
     report(wrong, word, in, before, fpu, s);
     return false;
 }
@@ -233,7 +223,9 @@ void testDecode() {
             printf("  command word %04x: unimplementedAddress()\n", (unsigned)w);
             failures++;
         }
-        if (transfer == kOperandIn && Fpu060::readsOperand(c) != (format != 3)) {
+        // The software fetches the operand of the others itself (UM 6-21)
+        if ((transfer == kOperandIn || transfer == kUnimplemented) &&
+            Fpu060::readsOperand(c) != (transfer == kOperandIn && format != 3)) {
             printf("  command word %04x: readsOperand()\n", (unsigned)w);
             failures++;
         }

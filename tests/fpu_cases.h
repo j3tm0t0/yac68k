@@ -13,7 +13,9 @@ struct Words {
     uint32_t w[3];
 };
 
-inline Words wordsOf(Extended x) { return Words{{(uint32_t)x.signExp << 16, (uint32_t)(x.mant >> 32), (uint32_t)x.mant}}; }
+inline Words wordsOf(Extended x) {
+    return Words{{(uint32_t)x.signExp << 16, (uint32_t)(x.mant >> 32), (uint32_t)x.mant}};
+}
 
 // Bytes of an operand by its format (PRM 5-27, 5-79)
 const uint8_t kLengths[8] = {4, 4, 12, 12, 2, 8, 1, 12};
