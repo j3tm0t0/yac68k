@@ -1,6 +1,8 @@
 // yac68k: coprocessor interface registers and dialogs of the MC68881 (see yac68k/mc68881.h)
 #include "yac68k/mc68881.h"
 
+#include "fpu_clocks.h"
+
 namespace m68k {
 
 using namespace fpu;
@@ -576,6 +578,7 @@ bool Mc68881::loadState(const Mc68881State& s) {
     if (s.address > (model_ == FpuModel::MC68882)) valid = false;
     // Before the transfer of an operand from the FPU, or after the dialog. Another command may wait already.
     const bool converted = (s.phase == kConverting || s.phase == kRequest) && c.transfer == kOperandOut;
+    if (s.clocks > kMaximumClocks) valid = false;
     if (s.clocks && (!s.fpu.used || (s.address && s.phase != kIdle && !converted))) valid = false;
     if (s.clocks && !converted && (s.phase == kException || s.phase > kCondition)) valid = false;
     if (!valid) return false;

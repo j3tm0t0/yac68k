@@ -42,5 +42,8 @@ uint32_t constantClocks(Precision precision);
 // FMOVE to memory: conversion to the format of the destination (Tables 8-16, 8-17). c: with the exceptions.
 uint32_t outputClocks(int format, Extended src, const Context& c);
 
+// The longest time of all instructions: FMOVE.P to memory
+const uint32_t kMaximumClocks = 1942;
+
 } // namespace fpu
 } // namespace m68k

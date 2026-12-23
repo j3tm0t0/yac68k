@@ -1749,6 +1749,12 @@ void testState(uint32_t clocks) {
         CHECK_EQ(rejected(s), 1); // no instruction since the reset
         s.fpu.used = true;
         CHECK_EQ(rejected(s), !b.valid);
+        s.clocks = 1942; // the longest time, that of FMOVE.P to memory
+        CHECK_EQ(rejected(s), !b.valid);
+        s.clocks = 1943;
+        CHECK_EQ(rejected(s), 1);
+        s.clocks = 0xffffffff;
+        CHECK_EQ(rejected(s), 1);
     }
     for (int phase = 11; phase <= 12; phase++) {
         static const struct {
