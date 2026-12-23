@@ -420,10 +420,11 @@ third edition, "UM30"):
   line F exception (UM30 9-64, 9-65): the MC68851's instructions and registers, the other instruction types, an
   effective address that is not control alterable, an FC operand that does not exist, PTEST with level 0 and an
   address register, and (choices) a form with other bits than the PRM's format shows as 0.
-  - PMOVE to and from TC, TT0, TT1 (long), CRP, SRP (quad) and MMUSR (word). FD = 0 flushes the ATC. A TC with E = 1
-    that fails the consistency check is loaded with E cleared, a CRP or SRP with DT = 0 as it is, and the MMU
-    configuration exception follows (vector 56, frame $2 with the next PC and the PMOVE's address; UM30 8-21, 8-22,
-    9-54, 9-62). Its flush comes before the exception (a choice).
+  - PMOVE to and from TC, TT0, TT1 (long), CRP, SRP (quad) and MMUSR (word). A load of TC, TT0, TT1, CRP or SRP
+    with FD = 0 flushes the ATC (transfers to memory and MMUSR do not). A TC with E = 1 that fails the consistency
+    check is loaded with E cleared, a CRP or SRP with DT = 0 as it is, and the MMU configuration exception follows
+    (vector 56, frame $2 with the next PC and the PMOVE's address; UM30 8-21, 8-22, 9-54, 9-62). Its flush comes before
+    the exception (a choice).
   - PFLUSHA, PFLUSH FC,#mask and PFLUSH FC,#mask,<ea>; PLOADR and PLOADW, which search the tables as an access would
     and load the entry whatever TC.E and TTx are (UM30 9-55).
   - PTEST: level 0 reads the ATC (or reports T for a TTx match) and changes nothing else, not even the history bits
@@ -469,7 +470,10 @@ third edition, "UM30"):
     descriptor, a limit or supervisor violation, or `Cpu::busError()` during the search loads the entry with B (UM30
     9-19, 9-32).
   - Where the manual is unclear (the limit of an early termination, the address of an early termination with an
-    initial shift, U and M after S or WP, indirect descriptors), the choices are listed in `src/m68030_mmu.inc`.
+    initial shift, U and M after S or WP, indirect descriptors), the choices are listed in `src/m68030_mmu.inc`. Two
+    of them can be read either way in the manual: the initial shift bits stay in the address of an early termination
+    (UM30 9-34; 9-33 and 9-10 can be read as clearing them), and a user access sets no U in a descriptor with S = 1
+    (UM30 9-21; figure 9-29 can be read as setting it).
   - A root pointer with DT = 1 maps the logical address to its table address plus the page address bits of the logical
     address; the bits of the table address below the page size have no effect, as the processor "internally calculates
     an ATC entry (page descriptor) ... within the current page" (UM30 9-53) and an ATC entry holds a page frame only.

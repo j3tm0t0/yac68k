@@ -487,7 +487,8 @@ void configuration() {
         CHECK(r.stacked(6, 2) == 0x20e0, "%s: format and vector %04x", c.name, r.stacked(6, 2));
         CHECK(r.stacked(8, 4) == CODE, "%s: address of the PMOVE %08x", c.name, r.stacked(8, 4));
     }
-    // The register is loaded, and FD = 0 has flushed, before the exception (a choice: the manual does not order them)
+    // The register is loaded and FD = 0 has flushed when the exception has been taken. In which order the two come is
+    // not visible here (src/m68030_mmu.inc flushes first; the manual does not order them)
     {
         ShortTables t;
         Rig& r = t.r;
@@ -730,6 +731,7 @@ void ptestLevels() {
         r.reg(true, 3, 0x55555555);
         r.run({EA_A0, ptest(7, false, fcImm(1))});
         CHECK(r.regs().a[3] == 0x55555555 && r.mmu().mmusr == 2, "no An: A3 kept");
+        CHECK(r.regs().a[0] == ShortTables::LA, "no An: A0 (register field 0) kept: %08x", r.regs().a[0]);
         // A register field without A: line F (a choice: the PRM says it must be 0)
         r.run({EA_A0, (uint16_t)(ptest(7, true, fcImm(1)) | 3 << 5)});
         CHECK(r.vector() == 11, "register without A: line F");
@@ -845,13 +847,20 @@ void ptestLevels() {
 }
 
 // PLOAD and PTEST with a TC that PMOVE cannot load with E = 1 (E = 0): no crash or shift by 32. The results are not
-// defined by the manual; only that they end is checked (and UBSan, when the tests run with it)
+// defined by the manual; only that they end is checked (and UBSan, when the tests run with it). With `chain`, every
+// descriptor that a search can read from $10000 to $2ffff is a short table descriptor for $10000, so that the search
+// goes through all the levels and past 32 bits of address
 void oddTc() {
-    const uint32_t tcs[] = {0x00000000, 0x000f0000, 0x00f0ffff, 0x000ff000, 0x00800000, 0x00000f00, 0x003fffff};
+    const uint32_t tcs[] = {0x00000000, 0x000f0000, 0x00f0ffff, 0x000ff000, 0x00800000, 0x00000f00,
+                            0x003fffff, 0x008ffff0, 0x008fffff, 0x00cfffff, 0x00f8ffff};
     for (uint32_t tc : tcs) {
-        for (int dt = 1; dt <= 3; dt++) {
+        for (int dt = 1; dt <= 4; dt++) {
+            const bool chain = dt == 4;
             Rig r;
-            CHECK(r.mmu(tc, root(false, NO_LIMIT, dt, 0x10000)), "TC %08x", tc);
+            CHECK(r.mmu(tc, root(false, NO_LIMIT, chain ? 2 : dt, 0x10000)), "TC %08x", tc);
+            if (chain) {
+                for (uint32_t a = 0x10000; a < 0x30000; a += 4) r.bus.put(a, 4, 0x00010002);
+            }
             for (uint32_t la : {0u, 0xffffffffu, 0x12345678u}) {
                 r.reg(true, 0, la);
                 r.run({EA_A0, pload(false, fcImm(1))});

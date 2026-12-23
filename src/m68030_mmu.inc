@@ -65,9 +65,11 @@
 //   A root pointer with DT = 1 checks its limit against the TIA field whatever FCL is (UM30 9-53).
 // - Physical address of an early termination: the page address plus the logical address with the bits of the index
 //   fields used so far and the page offset cleared (UM30 9-34, figure 9-27); the initial shift bits are not used in
-//   the search, so they stay in that sum. The page offset comes from the logical address (UM30 9-20).
+//   the search, so they stay in that sum. The page offset comes from the logical address (UM30 9-20). A choice:
+//   UM30 9-33 and 9-10 can be read as clearing the initial shift bits as well.
 // - WP and S of a descriptor count from that descriptor on: a user access does not set U (or M) in a descriptor with
-//   S = 1, nor in any later one; M is not set in a page descriptor whose own WP is set (UM30 9-21, 9-22, 9-32).
+//   S = 1, nor in any later one; M is not set in a page descriptor whose own WP is set (UM30 9-21, 9-22, 9-32). A
+//   choice for U: the flowchart of figure 9-29 can be read as setting U in the descriptor with S = 1 as well.
 // - An indirect descriptor (DT 2 or 3 at the last level) has no status bits (figures 9-17, 9-18): it is not written
 //   and its bits do not count; the page descriptor it points to is updated as any page descriptor.
 // - A root pointer with DT = 1 has no descriptor to hold M: the entry gets M = 1 for a write or read-modify-write.

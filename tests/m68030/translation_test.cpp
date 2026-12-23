@@ -495,7 +495,8 @@ void longTables() {
         CHECK(r.faulted() && r.faultAddress() == la, "FC level limit: bus error");
     }
     // A long table descriptor with S = 1 at level A: a user access sets no U from there on and gets B; the page
-    // descriptor below is still read (UM30 9-21, figure 9-25)
+    // descriptor below is still read (UM30 9-21, figure 9-25). No U in the descriptor with S = 1 is a choice (figure
+    // 9-29 can be read as setting it; README, the table search)
     {
         Rig r;
         CHECK(r.mmu(tcOf(false, true, 12, 4, 8, 8), root(false, NO_LIMIT, 3, 0x10000)), "S");
@@ -595,7 +596,8 @@ void earlyTermination() {
         const bool fault = status != 0x80457c01u;
         Log got = withoutFrame(movesRead(r, 0x5a345678));
         Log want = {LOCK, r32(0x10518, status), r32(0x1051c, 0x600000), w32(0x10518, status | 8), UNLOCK};
-        if (!fault) want.push_back(r32(0x50645678, 0)); // the IS bits stay (a choice, src/m68030_mmu.inc)
+        // The IS bits stay (a choice: UM30 9-34; 9-33 and 9-10 can be read as clearing them; README, the table search)
+        if (!fault) want.push_back(r32(0x50645678, 0));
         same("early, long", got, want);
         CHECK(r.faulted() == fault, "early long %08x: fault", status);
     }
