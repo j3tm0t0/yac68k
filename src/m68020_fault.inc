@@ -548,18 +548,18 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     const uint32_t here = a_[7]; // MOVEM to registers that has loaded A7 in supervisor mode goes on with it
     // The registers go back to their values at the start (MOVEM to registers keeps those it has loaded). The frame goes
     // below that SSP as it was then, or as it is, whichever is lower
-    if (startHere < a_[7]) a_[7] = startHere;
+    // (Distances on the SP wrap: a push from SSP 0 is below it)
+    if ((int32_t)(startHere - a_[7]) < 0) a_[7] = startHere;
     // In a run by RTE of $B: no higher than that frame, which was below the operands of the instruction's -(A7) (the
     // run may not have reached them yet; the handler may have done one)
-    if (lowSet && inInstr && low < a_[7]) a_[7] = low;
+    if (lowSet && inInstr && a_[7] - low - 1 < 64 + 3) a_[7] = low; // (that frame: at most 67 bytes below)
     // MOVEM to -(A7) moves A7 at its end: the frame goes below the operand it was writing, so that it overwrites none
     // of the registers pushed so far, nor the bytes of that operand (a choice; the UM puts the frame at SP). Other
     // pushes with -(A7) move A7 first. Data written below the supervisor SP in other ways is not kept, as with an
     // interrupt
-    const uint32_t below = opAddr_ & ~3u; // the transfer's address as the instruction has it (all 32 bits)
-    if (data && opWrite_ && (instrOp_ & 0xffbf) == 0x48a7 && wasSuper && superNow && sameM && below < a_[7] &&
-        a_[7] - below <= 64)
-        a_[7] = below;
+    // (opAddr_: the transfer's address as the instruction has it, all 32 bits; at most 64 bytes below A7, which wraps)
+    if (data && opWrite_ && (instrOp_ & 0xffbf) == 0x48a7 && wasSuper && superNow && sameM && a_[7] - opAddr_ - 1 < 64)
+        a_[7] = opAddr_ & ~3u;
     if (kind != 4) {
         for (int i = 0; i < 8; i++) d_[i] = snapD_[i];
         for (int i = 0; i < 7; i++) a_[i] = snapA_[i];

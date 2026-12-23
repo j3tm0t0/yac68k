@@ -683,7 +683,7 @@ template <int MODEL> void Core<MODEL>::movesWrite(uint32_t addr, int size, uint1
 // cpuSpaceWrite with the size of the operand (1, 2 or 4)
 template <int MODEL> template <int S> void Core<MODEL>::moves020(uint32_t addr, uint16_t ext, bool toMem, int fc) {
     const int r = (ext >> 12) & 7;
-    const uint32_t a = addr & busMask();
+    const uint32_t a = addr; // (the bus masks it)
     const uint32_t mask = S == 1 ? 0xff : S == 2 ? 0xffff : 0xffffffff;
     if (toMem) {
         const uint32_t v = ((ext & 0x8000) ? a_[r] : d_[r]) & mask;
