@@ -15,6 +15,7 @@ CpuCore::CpuCore(Bus* bus) : bus_(bus) {
     sflag_ = true;
     tflag_ = false;
     imask_ = 7;
+    cache_.inst020.clear();
     updateAttention();
 }
 

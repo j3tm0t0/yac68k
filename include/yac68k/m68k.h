@@ -272,6 +272,11 @@ constexpr int EXT_MAX_BLOCKS = 127;
 template <int LINES, int LONGS> struct DirectCache {
     static constexpr int SLOTS = 64;
     static_assert(LINES > 0 && LONGS > 0 && LONGS < 64 && LINES * LONGS == SLOTS, "64 long words in whole lines");
+    void clear() {
+        for (int i = 0; i < LINES; i++) tag[i] = 0;
+        for (int i = 0; i < SLOTS; i++) data[i] = 0;
+        valid = 0;
+    }
     uint32_t tag[LINES];
     uint32_t data[SLOTS];
     uint64_t valid;
@@ -432,7 +437,7 @@ public:
     // storage (cache_ is a union: a core is one model at a time)
     union CacheStore {
         DirectCache<64, 1> inst020; // 68020: 64 entries of one long word
-    } cache_ = {};                  // the first member, all zero
+    } cache_;                       // cleared by the constructor, with clear() (no memset call on bare metal)
     uint32_t holdKey_ = 0;  // the holding register: long word address | HOLD_VALID | FC2 (bit 0); 0 = empty
     uint32_t holdData_ = 0;
     static constexpr uint32_t HOLD_VALID = 2;
