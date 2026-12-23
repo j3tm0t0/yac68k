@@ -230,6 +230,8 @@ def main():
         places[m.name], error = find(m, code)
         if error:
             print(f"DOES NOT APPLY  [{m.name}] (mutations.txt:{m.line}): {error}")
+            if args.check and os.environ.get("GITHUB_ACTIONS") == "true":  # shown with the pull request
+                print(f"::warning file=tests/mutation/mutations.txt,line={m.line}::[{m.name}] does not apply: {error}")
             bad += 1
     selected = [m for m in mutations if places[m.name] and (not args.only or args.only in m.name)]
     if args.only and not selected:
