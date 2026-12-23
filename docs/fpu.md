@@ -237,8 +237,8 @@ This is preparation: the library has no 68020 yet. On a 68010 use `read16()` and
 bus and splits a long word into two accesses.
 
 - They answer addresses with CPU space type 2 (A19-A16) and the ID of the coprocessor (A15-A13), 1 unless the last
-  argument says otherwise. For others they return false, which the CPU takes as a bus error: no coprocessor. A31-A20 and
-  A12-A5 are ignored; they are 0 for coprocessor instructions.
+  argument says otherwise. For others they return false, which the CPU takes as a bus error: no coprocessor. A read that
+  returns false leaves the value as it was. A31-A20 and A12-A5 are ignored; they are 0 for coprocessor instructions.
 - $00 to $0F is a 16-bit port, $10 to $1F a 32-bit port (UM Table 9-3). One bus cycle of any size at the operand
   register transfers one long word of the operand. If only 1 or 2 bytes are left, they are in the upper part of the
   register.

@@ -86,12 +86,13 @@ public:
     void write16(uint32_t address, uint16_t value);
 
     // The chip on the 32-bit bus of a 68020, for a CPU that does the dialog by itself: Bus::cpuSpaceRead() and
-    // Bus::cpuSpaceWrite() can forward to these. They return false and do nothing if A19-A13 of the address do not
-    // select the coprocessor with this ID (CPU space type 2; the MC68020 User's Manual, 7.1.4.2). $10 to $1F is a
-    // 32-bit port here (UM Table 9-3): one bus cycle of any size at the operand register transfers one long word of
-    // the operand, or its last bytes, which are in the upper part. size is 1 to 4, with the value in the low bits. An
-    // access that the 68020 makes in several bus cycles acts on the registers in ascending order. If it leaves the addresses
-    // of the coprocessor, it returns false there; what came before has taken effect, as with a bus error on the chip.
+    // Bus::cpuSpaceWrite() can forward to these. size is 1 to 4, with the value in the low bits. They return false and
+    // do nothing for another size, or if A19-A13 of the address do not select the coprocessor with this ID (CPU space
+    // type 2; the MC68020 User's Manual, 7.1.4.2). A read that returns false leaves `value` as it was.
+    // $10 to $1F is a 32-bit port here (UM Table 9-3): one bus cycle of any size at the operand register transfers one
+    // long word of the operand, or its last bytes, which are in the upper part. An access that the 68020 makes in
+    // several bus cycles acts on the registers in ascending order. If it leaves the addresses of the coprocessor, it
+    // returns false there; what came before has taken effect, as with a bus error on the chip.
     bool cpuSpaceRead(uint32_t address, int size, uint32_t& value, int id = 1);
     bool cpuSpaceWrite(uint32_t address, int size, uint32_t value, int id = 1);
 

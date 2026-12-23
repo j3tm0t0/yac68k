@@ -2583,7 +2583,7 @@ void testCpuSpace() {
             CHECK_EQ(read(kResponse, 2), 0x0802);
         }
     }
-    // A long word is one access, of any size: the CPU repeats the bytes that it writes on the others
+    // A long word is one bus cycle, of any size. The other bytes: MC68020 User's Manual, Table 5-5
     const struct {
         uint32_t address;
         int size;
@@ -2654,7 +2654,14 @@ void testCpuSpace() {
         CHECK_EQ(v, second ? 0x5c0b : 0x55);
         v = 0x55;
     }
-    CHECK_EQ(d.cpuSpaceRead(0x22000, 2, v, 2), false); // also a register whose read changes the state
+    for (int size : {-1, 0, 5}) {
+        const Mc68881State before = stateOf(d);
+        v = 0x55;
+        CHECK_EQ(d.cpuSpaceRead(0x22014, size, v), false);
+        CHECK_EQ(d.cpuSpaceWrite(0x22014, size, 0), false);
+        CHECK_EQ(v, 0x55);
+        CHECK_EQ(same(before, stateOf(d)), true);
+    }
 
     // 16-bit registers: bytes, and more than one register
     write(kCommand, 1, 0x20); // on both halves: $2020

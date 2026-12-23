@@ -164,6 +164,7 @@ const uint8_t kWriteBus[4][4][4] = {
 } // namespace
 
 bool Mc68881::cpuSpaceRead(uint32_t address, int size, uint32_t& value, int id) {
+    if (size < 1 || size > 4) return false;
     uint32_t result = 0;
     while (size > 0) { // the bus cycles
         if (!selects(address, id)) return false;
@@ -179,6 +180,7 @@ bool Mc68881::cpuSpaceRead(uint32_t address, int size, uint32_t& value, int id) 
 }
 
 bool Mc68881::cpuSpaceWrite(uint32_t address, int size, uint32_t value, int id) {
+    if (size < 1 || size > 4) return false;
     while (size > 0) {
         if (!selects(address, id)) return false;
         const int port = portBytes(address), offset = (int)(address & (uint32_t)(port - 1));
