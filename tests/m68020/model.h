@@ -5,6 +5,8 @@
 // (instructions), and from the MC68020 User's Manual (UM), 6.1.4, 6.1.5 and table 6-5 (frames). It is simple and slow
 // on purpose, and not taken from the core.
 //
+// The Bus has ports of 8, 16 and 32 bits, chosen by the address.
+//
 // Compared: data and address registers, stack pointers, SR, PC, all of the memory, and which bytes the core reads and
 // writes, with their function code, each exactly once. Not compared: the size and the order of the bus accesses, the
 // instruction prefetch, clocks, and flags that the PRM calls undefined.
@@ -40,6 +42,8 @@ struct Cpu : m68k::Cpu {
 };
 // The interrupt stack pointer: A7 in supervisor mode with M clear. The tests don't set M
 inline uint32_t& isp(m68k::Registers& r) { return r.ssp; }
+// Traps that have a frame of format 2 (UM table 6-5) push one of format 0 until the core has the other formats (M10.7)
+const bool FORMAT_2 = false;
 
 // ---- Random numbers. Always the same: no expression takes two of them, as compilers differ in the order ----
 
@@ -114,13 +118,12 @@ inline uint32_t handler(int vector) { return HANDLERS + (uint32_t)vector * 16; }
 // Writes must stay out of here
 inline bool reserved(uint32_t a) { return a >= CODE - 0x100 && a < VECTORS + 0x500; }
 
-// A byte that an instruction reads or writes. space: 1 data, 2 program, 3 the manual doesn't say. super: with a
-// function code of the supervisor
+// A byte that an instruction reads or writes, with the function code: 1 data and 2 program in user mode, 5 and 6 in
+// supervisor mode, any with MOVES
 struct Touch {
     uint32_t addr;
     bool write;
-    int space;
-    bool super;
+    int fc;
     bool operator<(const Touch& o) const { return write != o.write ? o.write : addr < o.addr; }
 };
 
@@ -129,7 +132,20 @@ public:
     Space m;
     Touch log[1024];
     int count = 0;
-    bool badSpace = false;
+    m68k::Cpu* cpu = nullptr;
+    bool wrongPort = false;
+    // Calls in CPU space, and what they answer: a value, false, or busError()
+    enum Answer { VALUE, REFUSE, BUS_ERROR };
+    struct Call {
+        uint32_t addr;
+        int size;
+        bool write;
+        uint32_t value;
+    };
+    Call calls[8];
+    int callCount = 0;
+    Answer answer = REFUSE;
+    uint32_t answerValue = 0;
 
     uint8_t read8(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
     uint16_t read16(uint32_t a, int fc) override { return (uint16_t)in(a, 2, fc); }
@@ -137,14 +153,29 @@ public:
     void write8(uint32_t a, uint8_t v, int fc) override { out(a, 1, v, fc); }
     void write16(uint32_t a, uint16_t v, int fc) override { out(a, 2, v, fc); }
     void write32(uint32_t a, uint32_t v, int fc) override { out(a, 4, v, fc); }
+    int portWidth(uint32_t a, int fc) override {
+        portFc = fc;
+        return 8 << ((a >> 16) * 2654435761u >> 20) % 3;
+    }
+    bool cpuSpaceRead(uint32_t a, int size, uint32_t& value) override {
+        value = answerValue;
+        return call(a, size, false, 0);
+    }
+    bool cpuSpaceWrite(uint32_t a, int size, uint32_t value) override { return call(a, size, true, value); }
 
 private:
+    int portFc = 0;
+    bool call(uint32_t a, int size, bool write, uint32_t value) {
+        if (callCount < 8) calls[callCount++] = Call{a, size, write, value};
+        if (answer == BUS_ERROR) cpu->busError(a, write, 7);
+        return answer == VALUE;
+    }
     void note(uint32_t a, int size, bool write, int fc) {
         for (int i = 0; i < size && count < 1024; i++) {
-            const Touch t = {a + (uint32_t)i, write, fc & 3, (fc & 4) != 0};
+            const Touch t = {a + (uint32_t)i, write, fc};
             log[count++] = t;
         }
-        if ((fc & 3) == 0 || (fc & 3) == 3) badSpace = true; // user mode uses 1 and 2, supervisor mode 5 and 6
+        if (fc != portFc) wrongPort = true; // the port was asked for with another function code
     }
     uint32_t in(uint32_t a, int size, int fc) {
         note(a, size, false, fc);
@@ -187,18 +218,19 @@ struct Model {
 
     bool super() const { return sr & 0x2000; }
 
-    void touch(uint32_t addr, int size, bool write, int space) {
+    int fc(int space) const { return space + (super() ? 4 : 0); }
+    void touch(uint32_t addr, int size, bool write, int fc) {
         for (int i = 0; i < size; i++) {
-            const Touch t = {addr + (uint32_t)i, write, space, super()};
+            const Touch t = {addr + (uint32_t)i, write, fc};
             if (count < 1024) touched[count++] = t;
         }
     }
     uint32_t read(uint32_t addr, int size, int space = 1) {
-        touch(addr, size, false, space);
+        touch(addr, size, false, fc(space));
         return m.read(addr, size);
     }
     void write(uint32_t addr, int size, uint32_t v) {
-        touch(addr, size, true, 1);
+        touch(addr, size, true, fc(1));
         m.write(addr, size, v);
     }
     // The next words of the instruction
@@ -303,6 +335,7 @@ struct Model {
     void exception(int vector, int format) {
         const uint16_t old = sr;
         const uint32_t stacked = format == 2 ? pc : start;
+        if (!FORMAT_2) format = 0;
         if (!super()) std::swap(a[7], otherSp);
         sr = (uint16_t)((sr & 0x3fff) | 0x2000);
         if (format == 2) {
@@ -390,9 +423,13 @@ inline int randomEa(Code& c, Random& rnd, unsigned modes, int size, int first = 
 
 class Tester {
 public:
-    Tester() : cpu_(&bus_), rnd(1) {}
+    Tester() : cpu_(&bus_), rnd(1) { bus_.cpu = &cpu_; }
 
     Random& random() { return rnd; }
+    Bus& bus() { return bus_; }
+    Cpu& cpu() { return cpu_; }
+    // Counts as one failure if `ok` is false
+    void expect(bool ok, const char* name, const char* what) { check(name, what, ok, true); }
     int failures = 0, runs = 0, skipped = 0;
     Model m; // the state before the instruction; tests may change it between prepare() and run()
 
@@ -411,6 +448,7 @@ public:
         m.pc = m.start = CODE;
         for (int i = 0; i < c.n; i++) m.m.write(CODE + 2 * (uint32_t)i, 2, c.w[i]);
         for (int v = 2; v < 12; v++) m.m.write(VECTORS + 4 * (uint32_t)v, 4, handler(v));
+        m.m.write(VECTORS + 4 * 35, 4, handler(35)); // TRAP #3
     }
 
     // Runs the instruction on the core, and `instruction(m)` on the model with the PC after the first word
@@ -435,22 +473,8 @@ public:
         }
         runs++;
 
-        bus_.m = before.m;
+        load(before);
         m68k::Registers r;
-        memset(&r, 0, sizeof r);
-        memcpy(r.d, before.d, sizeof r.d);
-        memcpy(r.a, before.a, sizeof r.a);
-        r.usp = before.super() ? before.otherSp : before.a[7];
-        isp(r) = before.super() ? before.a[7] : before.otherSp;
-        r.sr = before.sr;
-        r.pc = before.pc;
-        r.prefetch[0] = (uint16_t)bus_.m.read(CODE, 2);
-        r.prefetch[1] = (uint16_t)bus_.m.read(CODE + 2, 2);
-        cpu_.setIPL(0);
-        cpu_.setRegisters(r);
-        cpu_.setVbr(VECTORS);
-        bus_.count = 0;
-        bus_.badSpace = false;
         cpu_.step();
         cpu_.getRegisters(r);
 
@@ -476,6 +500,18 @@ public:
         return true;
     }
 
+    // Runs the instruction on the core only. For exceptions whose frame the core doesn't have yet: the vector, and that
+    // the handler runs in supervisor mode without trace
+    void runToVector(const char* name, int vector) {
+        load(m);
+        runs++;
+        cpu_.step();
+        m68k::Registers r;
+        cpu_.getRegisters(r);
+        check(name, "PC", r.pc, handler(vector));
+        check(name, "SR", r.sr & 0xf000, 0x2000);
+    }
+
     int finish(const char* test) {
         // The addresses are random, so a few percent may hit the code or be odd
         if (skipped > runs / 10) {
@@ -492,6 +528,25 @@ private:
     Cpu cpu_;
     Random rnd;
 
+    void load(const Model& before) {
+        bus_.m = before.m;
+        m68k::Registers r;
+        memset(&r, 0, sizeof r);
+        memcpy(r.d, before.d, sizeof r.d);
+        memcpy(r.a, before.a, sizeof r.a);
+        r.usp = before.super() ? before.otherSp : before.a[7];
+        isp(r) = before.super() ? before.a[7] : before.otherSp;
+        r.sr = before.sr;
+        r.pc = before.pc;
+        r.prefetch[0] = (uint16_t)bus_.m.read(CODE, 2);
+        r.prefetch[1] = (uint16_t)bus_.m.read(CODE + 2, 2);
+        cpu_.setIPL(0);
+        cpu_.setRegisters(r);
+        cpu_.setVbr(VECTORS);
+        bus_.count = 0;
+        bus_.wrongPort = false;
+        bus_.callCount = 0;
+    }
     void check(const char* name, const char* what, unsigned long got, unsigned long want) {
         if (got == want) return;
         if (++failures <= 40) printf("  %s: %s: got %lx, want %lx\n", name, what, got, want);
@@ -516,9 +571,9 @@ private:
     // reads ahead is not compared. That includes an operand there, whose value is still checked by its effect
     void checkAccesses(const char* name, const Model& before) {
         const auto fetch = [&](const Touch& t, bool& wrongMode) {
-            if (t.write || t.space != 2) return false;
+            if (t.write || (t.fc & 3) != 2) return false;
             const bool atOld = t.addr - (before.pc & ~3u) < 64, atNew = t.addr - (m.pc & ~3u) < 16;
-            if ((atOld && t.super == before.super()) || (atNew && t.super == m.super())) return true;
+            if ((atOld && t.fc == before.fc(2)) || (atNew && t.fc == m.fc(2))) return true;
             wrongMode = wrongMode || atOld || atNew;
             return atOld || atNew;
         };
@@ -533,17 +588,12 @@ private:
         std::sort(got, got + n);
         std::sort(m.touched, m.touched + m.count);
         check(name, "function code of a fetch in the other mode", wrongMode, 0);
-        check(name, "function code that no memory access has", bus_.badSpace, 0);
+        check(name, "function code of portWidth()", bus_.wrongPort, 0);
         int i = 0, k = 0;
         while (i < n || k < m.count) {
             if (i < n && k < m.count && got[i].addr == m.touched[k].addr && got[i].write == m.touched[k].write) {
-                if (got[i].super != m.touched[k].super) {
-                    check(name, "supervisor access", got[i].super, m.touched[k].super);
-                    return;
-                }
-                if (!(got[i].space & m.touched[k].space)) {
-                    check(name, "address space of an operand", (unsigned long)got[i].space,
-                          (unsigned long)m.touched[k].space);
+                if (got[i].fc != m.touched[k].fc) {
+                    check(name, "function code", (unsigned long)got[i].fc, (unsigned long)m.touched[k].fc);
                     return;
                 }
                 i++, k++;

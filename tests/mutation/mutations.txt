@@ -554,3 +554,247 @@
 - uint32_t t = MODEL >= 2 ? ea<4>(MODE, REG) : eaControlJump(MODE, REG);
 + uint32_t t = eaControlJump(MODE, REG);
 @ m68020/ea_test
+
+# The integer instructions of the 68020, MOVES and BKPT (M10.4)
+
+[68020: long MULS as MULU]
+- const uint64_t r = sgn ? (uint64_t)((int64_t)(int32_t)s * (int64_t)(int32_t)d) : (uint64_t)s * d;
++ const uint64_t r = (uint64_t)s * d;
+@ m68020/instruction_test
+
+
+[68020: long MUL never sets V]
+- flagV_ = sgn ? (int64_t)r != (int64_t)(int32_t)lo : (r >> 32) != 0;
++ flagV_ = 0;
+@ m68020/instruction_test
+
+
+[68020: long MULS sets V as MULU]
+- flagV_ = sgn ? (int64_t)r != (int64_t)(int32_t)lo : (r >> 32) != 0;
++ flagV_ = (r >> 32) != 0;
+@ m68020/instruction_test
+
+
+[68020: long MUL with a 64-bit product: N from the low half]
+- flagN_ = (uint32_t)(r >> 63);
++ flagN_ = (uint32_t)(r >> 31) & 1;
+@ m68020/instruction_test
+
+
+[68020: long MUL with a 64-bit product: Z from the low half]
+- flagZ_ = r == 0;
++ flagZ_ = (uint32_t)r == 0;
+@ m68020/instruction_test
+
+
+[68020: long DIV by zero keeps C]
+- flagC_ = 0;
+- exception(5, pc_ + 2, 0);
++ exception(5, pc_ + 2, 0);
+@ m68020/instruction_test
+
+
+[68020: DIVU.L: the limit is one too low]
+- if (q64 > 0xffffffffu) {
++ if (q64 >= 0xffffffffu) {
+@ m68020/instruction_test
+
+
+[68020: DIVS.L: the lowest quotient overflows]
+- n / v < INT32_MIN
++ n / v <= INT32_MIN
+@ m68020/instruction_test
+
+
+[68020: DIVS.L: the highest quotient overflows]
+- n / v > INT32_MAX
++ n / v >= INT32_MAX
+@ m68020/instruction_test
+
+
+[68020: long DIV with Dr = Dq keeps the remainder]
+- d_[dr] = rem;
+- d_[dq] = q;
++ d_[dq] = q;
++ d_[dr] = rem;
+@ m68020/instruction_test
+
+
+[68020: CHK.L: no trap for a negative value]
+- if (v > bound || v < 0) {
++ if (v > bound) {
+@ m68020/instruction_test
+
+
+[68020: CHK.L: a trap at the bound]
+- if (v > bound || v < 0) {
++ if (v >= bound || v < 0) {
+@ m68020/instruction_test
+
+
+[68020: CHK2 and CMP2: byte bounds are not extended for An]
+- lo = sext8(lo);
+- hi = sext8(hi);
++
+@ m68020/instruction_test
+
+
+[68020: CHK2 and CMP2: word bounds are not extended for An]
+- lo = sext16(lo);
+- hi = sext16(hi);
++
+@ m68020/instruction_test
+
+
+[68020: CHK2 and CMP2: Z only for the lower bound]
+- flagZ_ = v == lo || v == hi;
++ flagZ_ = v == lo;
+@ m68020/instruction_test
+
+
+[68020: CHK2 and CMP2: the upper bound is outside]
+- flagC_ = ((v - lo) & m) > ((hi - lo) & m);
++ flagC_ = ((v - lo) & m) >= ((hi - lo) & m);
+@ m68020/instruction_test
+
+
+[68020: CHK2 and CMP2 compare as unsigned]
+- flagC_ = ((v - lo) & m) > ((hi - lo) & m);
++ flagC_ = v < lo || v > hi;
+@ m68020/instruction_test
+
+
+[68020: CMP2 traps]
+- if ((ext & 0x0800) && flagC_) {
++ if (flagC_) {
+@ m68020/instruction_test
+
+
+[68020: CHK2 and CMP2: PC-relative bounds from data space]
+- uint32_t lo = read<S>(addr, prog), hi = read<S>(addr + S, prog);
++ uint32_t lo = read<S>(addr), hi = read<S>(addr + S);
+@ m68020/instruction_test
+
+
+[68020: BSR.L pushes the address of BSR.W]
+- push32(pc_ + 6);
++ push32(pc_ + 4);
+@ m68020/instruction_test
+
+
+[68020: Bcc.L is always taken]
+- if (cond(cc)) {
+- jump(target);
+- return;
+- }
+- pc_ += 2;
++ if (true) {
++ jump(target);
++ return;
++ }
++ pc_ += 2;
+@ m68020/instruction_test
+
+
+[68020: LINK.L extends only a word]
+- const uint32_t disp = readExtLong();
+- push32(a_[an]);
++ const uint32_t disp = sext16(readExtLong());
++ push32(a_[an]);
+@ m68020/instruction_test
+
+
+[68020: EXTB.L as EXT.L]
+- d_[dn] = logic<4>(sext8(d_[dn]));
++ d_[dn] = logic<4>(sext16(d_[dn]));
+@ m68020/instruction_test
+
+
+[68020: TRAPcc.L skips one word]
+- (op & 7) == 3 ? 2 : 0;
++ (op & 7) == 3 ? 1 : 0;
+@ m68020/instruction_test
+
+
+[68020: TRAPcc: the stacked PC is that of the instruction]
+- if (cond((op >> 8) & 15)) exception(7, pc_, 0);
++ if (cond((op >> 8) & 15)) exception(7, instrPc_, 0);
+@ m68020/instruction_test
+
+
+[68020: PACK adds the adjustment after packing]
+- const uint32_t v = (d_[x] + adj) & 0xffff;
+- setD<1>(y, ((v >> 4) & 0xf0) | (v & 0x0f));
++ const uint32_t v = d_[x] & 0xffff;
++ setD<1>(y, (((v >> 4) & 0xf0) | (v & 0x0f)) + adj);
+@ m68020/instruction_test
+
+
+[68020: PACK to -(A7) by one byte]
+- a_[y] -= y == 7 ? 2 : 1;
++ a_[y] -= 1;
+@ m68020/instruction_test
+
+
+[68020: UNPK from -(A7) by one byte]
+- a_[x] -= x == 7 ? 2 : 1;
++ a_[x] -= 1;
+@ m68020/instruction_test
+
+
+[68020: CMPI with a PC-relative operand reads data space]
+- d = read<S>(addr, MODEL >= 2 && OP == IMM_CMPI && mode == 7 && reg >= 2);
++ d = read<S>(addr);
+@ m68020/instruction_test
+
+
+[68020: MOVEM to -(An) stores An as the 68000]
+- if (MODEL >= 2 && r == reg + 8) v = a_[reg] - S;
++
+@ m68020/instruction_test
+
+
+[68020: MOVES reads through the fast pages]
+- v = readCycles<S, false>(a, fc);
++ v = readCycles<S, true>(a, fc);
+@ m68020/instruction_test
+
+
+[68020: MOVES writes through the fast pages]
+- writeCycles<S, false>(a, v, fc);
++ writeCycles<S, true>(a, v, fc);
+@ m68020/instruction_test
+
+
+[68020: MOVES to An does not extend a byte]
+- v &= mask;
+- }
+- if (ext & 0x8000) a_[r] = S == 1 ? sext8(v) :
++ v &= mask;
++ }
++ if (ext & 0x8000) a_[r] = S == 1 ? v :
+@ m68020/instruction_test
+
+
+[68020: MOVES ignores a refused read in CPU space]
+- if (!bus_->cpuSpaceRead(a, S, v)) busError(a, false, 7);
++ bus_->cpuSpaceRead(a, S, v);
+@ m68020/instruction_test
+
+
+[68020: MOVES ignores a refused write in CPU space]
+- if (!bus_->cpuSpaceWrite(a, S, v)) busError(a, true, 7);
++ bus_->cpuSpaceWrite(a, S, v);
+@ m68020/instruction_test
+
+
+[68020: BKPT: the cycle has no number]
+- bus_->cpuSpaceRead(MODEL >= 2 ? (uint32_t)(op & 7) << 2 : 0, 2, value)
++ bus_->cpuSpaceRead(0, 2, value)
+@ m68020/instruction_test
+
+
+[68020: BKPT ignores the word of the Bus]
+- if (MODEL >= 2 && answered) {
++ if (false) {
+@ m68020/instruction_test
