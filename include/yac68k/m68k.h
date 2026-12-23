@@ -95,7 +95,7 @@ public:
         return false;
     }
 
-    // MC68020 only (the 68000 and 68010 never call these; README, "CPU model"). The 68020 splits each operand into
+    // MC68020 and MC68030 only (the 68000 and 68010 never call these; README, "CPU model"). The 68020 splits each operand into
     // bus cycles by the port width and the address, and passes each cycle as one call or, if no single call fits,
     // two: read16 / write16 get even addresses, read32 / write32 multiples of 4.
     // One 32-bit bus cycle. By default two 16-bit calls, high word first: in ascending address order, so a device
@@ -464,7 +464,7 @@ public:
     bool t0flag_ = false, mflag_ = false; // SR bits T0 and M
     uint32_t otherSsp_ = 0;               // the supervisor SP that M does not select (ISP if M = 1, else MSP)
     uint32_t cacr_ = 0, caar_ = 0;
-    uint32_t addrMask_ = 0xffffff; // address bits on the bus: 32 on the 68020 (Core<2> only; the others mask 24)
+    uint32_t addrMask_ = 0xffffff; // address bits on the bus: 32 on the 68020 and 68030 (Core<2>, Core<3>; others 24)
     // The instruction cache and its holding register (src/m68020_cache.inc). The 68030's two caches will share this
     // storage (cache_ is a union: a core is one model at a time)
     union CacheStore {
@@ -492,7 +492,7 @@ public:
     void saveCacheState(CacheState& s) const;
     static bool validCacheState(const CacheState& s);
     void assignCacheState(const CacheState& s);
-    unsigned char* extMem_ = nullptr; // the memory of the extension block, or nullptr (used by the 68020 only)
+    unsigned char* extMem_ = nullptr; // the memory of the extension block, or nullptr (used by the 68020 and 68030)
     uint32_t instrPc_ = 0;            // 68020: the address of the instruction being executed (set before each)
     // 68020 exceptions (src/m68020_exc.inc), set and used within one instruction: its address for the format $2
     // frame (kept apart from instrPc_, which other code may move), flow_ when it changed the flow of control (jump()),
@@ -726,7 +726,7 @@ public:
     // A fast page, page 0 to 65535: below 256 as setFastPage() (true, also without an extension block); above, it takes
     // the detail block of its 16 MB area. Unmapping (read and write nullptr) in an area without a detail block takes no
     // block. False for page 65536 and above, or above 255 without an extension block or with no detail block left.
-    // Fast pages above 16 MB are used by the 68020 only. (A Cpu is not copied; saveState() / loadState() do not
+    // Fast pages above 16 MB are used by the 68020 and 68030 only. (A Cpu is not copied; saveState() / loadState() do not
     // carry the block, which belongs to the Cpu it was given to.)
     bool setFastPage32(bool supervisor, uint32_t page, const uint8_t* read, uint8_t* write) {
         return core()->setFastPage32(supervisor, page, read, write);

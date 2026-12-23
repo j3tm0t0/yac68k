@@ -1,8 +1,7 @@
 // Tests of the MC68020's coprocessor interface (M10.12), with a scripted coprocessor (coprocessor_bus.h). The expected
 // values come from the MC68020/MC68EC020 User's Manual (UM), section 7.
 //
-// So far: the first access of all 4,096 line F operation words. Not in CMakeLists.txt yet, because the core takes the
-// line F exception for all of them until M10.12 is written.
+// The first access of all 4,096 line F operation words. The rest of each dialog: coprocessor_dialog_test.cpp.
 #include <stdio.h>
 #include <string.h>
 
