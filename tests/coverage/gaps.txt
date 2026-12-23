@@ -7,12 +7,9 @@
 # <set> is unit (unit tests alone), unit+sst (with SingleStepTests) or all (both). There are no line numbers: <which>
 # counts the lines with the same text in the file, "2,5-7" being the second and the fifth to seventh.
 
-# A pending NMI is taken by the same step() that samples it, so nmiPending_ is still set afterwards only in a state
-# that the caller made up for loadState().
-all src/m68k_core.inc never-false@030 1 if (ipl_ > imask_ || ipl_ == 7) {
-
-# As above for nmiPending_. "Stopped and halted" also exists only in a made-up state: a STOP ends (stopped_ = false)
-# before the exception processing that could halt the CPU begins.
+# A pending NMI is taken, or dropped, by the step() that samples it, so nmiPending_ is still set between steps only in a
+# state that the caller made up for loadState(). "Stopped and halted" also exists only in a made-up state: a STOP ends
+# (stopped_ = false) before the exception processing that could halt the CPU begins.
 all include/yac68k/m68k.h never-false@028 1 return stopped_ && !halted_ && !(ipl_ > imask_ || (ipl_ == 7 && (nmiPending_ || lastIpl_ != 7)));
 all include/yac68k/m68k.h never-true@074 1 return stopped_ && !halted_ && !(ipl_ > imask_ || (ipl_ == 7 && (nmiPending_ || lastIpl_ != 7)));
 
@@ -26,3 +23,8 @@ all include/yac68k/m68k.h line 1-3 static void operator delete(void*, void*) noe
 all src/m68k_decode.inc never-true@017 1 if (handlerCount_ == MAX_HANDLERS) {
 all src/m68k_decode.inc line 1 index_[op] = 0;
 all src/m68k_decode.inc line 1 continue;
+
+# On the 68010 the log of an instruction always fits its format $8 frame (tests/m68010_continuation_test fails each bus
+# cycle of every opcode): frame kind 2, RTE's format error for it, is a safeguard.
+all src/m68k_core.inc never-false@022 1 const int kept = fits ? logN : 0;
+all src/m68k_core.inc never-true@062 1 const int frameKind = inInstr() != 1 ? 1 : restart ? 3 : !fits ? 2 : inMovem ? 4 : 0;

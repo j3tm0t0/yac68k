@@ -53,6 +53,18 @@ jobs:
             (cd build-020-$with010 && ctest --no-tests=error --output-on-failure | tee ctest.log)
             if grep -q 'Skipped' build-020-$with010/ctest.log; then echo "a test was skipped"; exit 1; fi
           done
+      - name: The 68010 under AddressSanitizer and UndefinedBehaviorSanitizer (frames a program can change)
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S . -B build-san -DCMAKE_BUILD_TYPE=RelWithDebInfo -DYAC68K_WITH_68010=ON \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+          cmake --build build-san --parallel --target yac68k_m68010_random_frame_test yac68k_m68010_test \
+            yac68k_m68010_continuation_test
+          build-san/yac68k_m68010_random_frame_test
+          build-san/yac68k_m68010_test
+          # The exhaustive test takes minutes under the sanitizers: MOVEM, MOVES and the misc group only
+          build-san/yac68k_m68010_continuation_test 4800 4fff
+          build-san/yac68k_m68010_continuation_test 0e00 0eff
       - name: Bench
         run: |
           {

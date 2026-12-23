@@ -165,8 +165,8 @@
 + write<S>(daddr, v);
 
 [Long write, low word first, at an odd address: wrong access address]
-- addressError(addr + 2, true, false);
-+ addressError(addr, true, false);
+- if ((addr & 1) && !replaying()) addressError(addr + 2, true, false);
++ if ((addr & 1) && !replaying()) addressError(addr, true, false);
 
 [Long read at -(An), odd: wrong access address]
 - addressError(a_[reg] - 2, false, false);
@@ -209,8 +209,14 @@
 + if (trace)
 
 [Trace: 2 cycles too many]
-- if (trace && !noTrace_) exception(9, pc_, 4)
-+ if (trace && !noTrace_) exception(9, pc_, 6)
+- }
+- exception(9, pc_, 4);               // the trace exception takes 34 cycles
+- }
+- return true;
++ }
++ exception(9, pc_, 6);
++ }
++ return true;
 
 [Privilege violation: is traced]
 - noTrace_ = true;
@@ -306,13 +312,13 @@
 @ m68020/registers_test
 
 [68020: TAS reads with 24 address bits]
-- uint8_t v = bus_->tasRead(addr & busMask(), fcData());
-+ uint8_t v = bus_->tasRead(addr & 0xffffff, fcData());
+- v = bus_->tasRead(a & busMask(), fcData());
++ v = bus_->tasRead(a & 0xffffff, fcData());
 @ m68020/registers_test
 
 [68020: TAS writes with 24 address bits]
-- bus_->tasWrite(addr & busMask(), v | 0x80, fcData());
-+ bus_->tasWrite(addr & 0xffffff, v | 0x80, fcData());
+- bus_->tasWrite(a & busMask(), v | 0x80, fcData());
++ bus_->tasWrite(a & 0xffffff, v | 0x80, fcData());
 @ m68020/registers_test
 
 [68020: an exception keeps T0]

@@ -30,18 +30,36 @@ cd build && ctest
 - `table_thread_test`: eight threads construct the first `Cpu` of the process at the same time; they must all run the
   same program to the same result, and the opcode table must match the decoder for every opcode. Without the one-time
   guard it fails in most runs, and ThreadSanitizer reports data races; with it, ThreadSanitizer reports none.
-- `m68010_test` (with `YAC68K_WITH_68010`): changing the model keeps the state (registers, cycles, interrupt
-  level, fast pages), `loadState()` changes the model and a rejected state does not, VBR / SFC / DFC, reset, the
-  format $0 frame of TRAP, ILLEGAL and an interrupt, RTE with format $0 and the format error for other formats;
-  MOVEC with each control register to and from each register, and with other codes (illegal instruction) or in user
-  mode (privilege violation); RTD; MOVE from CCR and MOVE from SR (privileged) to a register and to memory in each
-  mode, with their cycles and bus cycles from UM Tables 9-1 and 9-18 and without a read of the operand; MOVES in
-  each size, direction, function code (7: the CPU space functions) and general register, with fast pages that
-  must not be used, in each addressing mode with the cycles and bus cycles of UM Table 9-16 and the order of the
-  words of a long word, `MOVES An,(An)+ / -(An)`, and its faults (user mode, odd addresses, CPU space cycles
-  refused at the first or second word); BKPT with each number and each end of its CPU space cycle (answered,
-  refused, the default of `Bus`, `Cpu::busError()`); CLR to an odd address (an address error on the write). Only the documented results: the order of the frame accesses
-  is not given by the manuals.
+- `m68010_test` (with `YAC68K_WITH_68010`): changing the model keeps the state (registers, cycles, interrupt level, fast
+  pages), `loadState()` changes the model and a rejected state does not, VBR / SFC / DFC, reset, the format $0 frame of
+  TRAP, ILLEGAL and an interrupt, RTE with format $0 and the format error for other formats; MOVEC with each control
+  register to and from each register, and with other codes (illegal instruction) or in user mode (privilege violation);
+  RTD; MOVE from CCR and MOVE from SR (privileged) to a register and to memory in each mode, with their cycles and bus
+  cycles from UM Tables 9-1 and 9-18 and without a read of the operand; MOVES in each size, direction, function code (7:
+  the CPU space functions) and general register, with fast pages that must not be used, in each addressing mode with the
+  cycles and bus cycles of UM Table 9-16 and the order of the words of a long word, `MOVES An,(An)+ / -(An)`, and its
+  faults (user mode, odd addresses, CPU space cycles refused at the first or second word); BKPT with each number and
+  each end of its CPU space cycle (answered, refused, the default of `Bus`, `Cpu::busError()`); CLR to an odd address
+  (an address error on the write); the format $8 frame of a bus error on writes, reads, fetches, MOVEP bytes (HB) and
+  TAS (RM), with its buffers, version, internal words and the five-word limit of the stacked PC, and the 126 cycles of
+  the bus and address errors; RTE of that frame after a fault while an interrupt or a trace is stacked, of frames it
+  cannot continue (the format error), of frames with less logged data than they need, and of MOVE.L to an odd address
+  repaired word by word. Only the documented results: the order of the frame accesses is not given by the manuals.
+- `m68010_random_frame_test` (with `YAC68K_WITH_68010`): RTE of format $8 frames that a program has changed. First
+  frames with random contents (any field, often a valid version word with the rest random, fault addresses at the end
+  of a fast page or in the Bus); then runs of real faults (an instruction of each group that reads or writes memory,
+  its address registers around the end of the page, odd or even, in the bus error area or with the high byte set),
+  whose handlers change one or two fields of each frame (most often RR) before RTE. Arguments: the number of each
+  (300000). The results do not matter; each `step()` has to end, and no access may leave the memory: the page is on
+  the heap, so AddressSanitizer finds it (a CI step on Linux, with UndefinedBehaviorSanitizer), and without the
+  sanitizer guard bytes after it are checked after each run.
+- `m68010_continuation_test` (with `YAC68K_WITH_68010`): every opcode in the supervisor and the user mode, MOVEM to
+  registers with masks that hold A7 and MOVES in both directions, run on the 68010 once without a fault, then once for
+  each of its bus cycles with that cycle failed, and again with each later cycle failed a second time after the first
+  RTE. The handler is an RTE, with RR clear, or after doing the cycle itself with RR set. The registers after the RTE
+  and the bus cycles from the faulted one on must be those of the run without a fault, and the log must fit the frame.
+  Left out: the opcodes whose run without a fault halts, takes an address error or leaves SSP odd or low, and the runs
+  where the continued instruction reads memory that the frame has overwritten (as on the chip).
 - `m68010_exception_test`, `m68010_fault_test`, `m68010_loop_test`, `m68010_timing_test`,
   `m68010_timing_tables_test` (with `YAC68K_WITH_68010`, in `tests/m68010/`): tests of the 68010 written from the
   manuals alone, apart from the core. Each runs in named groups (`--all`, a list of groups, `--no-clocks`); without
