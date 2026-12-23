@@ -436,12 +436,12 @@ void testLoadStateRanges() {
     m68k::CpuState s = other;
     s.version = m68k::CpuState::VERSION - 1;
     checkLoad(cpu, s, false);
-    // A model that the build does not have
+    // A model that the build does not have (M68010: not implemented yet), or no model at all
     const m68k::Model kModels[] = {m68k::Model::M68010, static_cast<m68k::Model>(200)};
     for (m68k::Model model : kModels) {
         s = other;
         s.model = model;
-        checkLoad(cpu, s, m68k::Cpu::modelAvailable(model));
+        checkLoad(cpu, s, false);
     }
     int m68k::CpuState::*const kLevels[] = {&m68k::CpuState::imask, &m68k::CpuState::ipl, &m68k::CpuState::lastIpl};
     for (auto field : kLevels) {

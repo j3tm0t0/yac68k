@@ -38,6 +38,12 @@ bool Cpu::setModel(Model model) {
     return true;
 }
 
+bool Cpu::loadState(const CpuState& s) {
+    // The model is checked here, where setModel() checks it; the core checks the rest and changes the model with it
+    if (!modelAvailable(s.model)) return false;
+    return core68000(storage_)->loadState(s);
+}
+
 void Cpu::reset() { core68000(storage_)->reset(); }
 
 int Cpu::step() {

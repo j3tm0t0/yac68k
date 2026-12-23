@@ -81,9 +81,6 @@ struct Registers {
     uint16_t prefetch[2]; // [0] = IRD (the word at pc), [1] = IRC (the word at pc + 2)
 };
 
-// The whole CPU state (Cpu::saveState() / loadState()): the registers and the internal state needed to continue
-// exactly. Use it outside step() / run() / reset(). The fast page tables and the Bus are not included.
-// The byte layout in a file is up to the user (writing the struct as raw memory depends on the compiler).
 // CPU models. Cpu(Bus*) gives an MC68000; Cpu::setModel() chooses another one if the build has it
 // (Cpu::modelAvailable()). The values are stored in CpuState and do not change.
 enum class Model : uint8_t {
@@ -91,7 +88,9 @@ enum class Model : uint8_t {
     M68010 = 1, // not implemented yet: modelAvailable() returns false
 };
 
-// The whole state of a Cpu, for saving and restoring it (Cpu::saveState(), Cpu::loadState()).
+// The whole CPU state (Cpu::saveState() / loadState()): the registers, the model and the internal state needed to
+// continue exactly. Use it outside step() / run() / reset(). The fast page tables and the Bus are not included.
+// The byte layout in a file is up to the user (writing the struct as raw memory depends on the compiler).
 // VERSION changes when fields are added or their meaning changes. loadState() accepts only VERSION; to load an older
 // state, convert it first:
 // - Version 1 to 2: version 1 had, while stopped (by STOP), the two words at pc in ird and irc. Version 2 has the
@@ -232,23 +231,28 @@ public:
 #define YAC68K_LAUNDER(p) (p)
 #endif
 
-// warn_unused_result: ignoring the result of setModel() would hide that the model is not in the build
-#if (defined(__cplusplus) && __cplusplus >= 201703L) || (defined(_MSVC_LANG) && _MSVC_LANG >= 201703L)
+// For functions whose result says whether they did anything (setModel(), loadState()): a warning when it is ignored.
+// [[nodiscard]] from C++17 (MSVC: with /std:c++17 or later), warn_unused_result with GCC and Clang before that.
+// GCC's warn_unused_result is not silenced by a cast to void. Define YAC68K_NODISCARD to override.
+#ifndef YAC68K_NODISCARD
+#if __cplusplus >= 201703L || (defined(_MSVC_LANG) && _MSVC_LANG >= 201703L)
 #define YAC68K_NODISCARD [[nodiscard]]
 #elif defined(__GNUC__)
 #define YAC68K_NODISCARD __attribute__((warn_unused_result))
 #else
 #define YAC68K_NODISCARD
 #endif
+#endif
 
 // A Cpu cannot be copied or moved. To snapshot or duplicate a CPU, use saveState() into a CpuState and loadState()
 // from it, into the same Cpu or another one.
 class Cpu {
 public:
-    // Save and restore the state. loadState() returns false and changes nothing if the version or a value is out
-    // of range (flags other than 0 / 1, imask / ipl / lastIpl outside 0..7).
+    // Save and restore the state. loadState() returns false and changes nothing if the version differs, the build
+    // does not have the model, or a value is out of range (flags other than 0 / 1, imask / ipl / lastIpl outside
+    // 0..7). Otherwise it also switches to the state's model.
     void saveState(CpuState& s) const { core()->saveState(s); }
-    bool loadState(const CpuState& s) { return core()->loadState(s); }
+    YAC68K_NODISCARD bool loadState(const CpuState& s);
     // An MC68000. Choose another model with setModel().
     explicit Cpu(Bus* bus);
     Cpu(const Cpu&) = delete;

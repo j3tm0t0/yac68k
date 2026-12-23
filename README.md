@@ -169,8 +169,8 @@ class Board : public m68k::Bus {
 
 `Cpu cpu(&bus)` is an MC68000. `m68k::Model` lists the models; `Cpu::modelAvailable(model)` tells whether the build
 has one, and `cpu.setModel(model)` switches to it, keeping the registers and the rest of the state. `setModel()`
-returns false and changes nothing if the build does not have the model, so check its result (it is marked so that
-compilers warn when it is ignored). Only the 68000 is available so far; `Model::M68010` is listed for the 68010 work
+returns false and changes nothing if the build does not have the model, so check its result (GCC and Clang, and MSVC
+from C++17, warn when it is ignored). Only the 68000 is available so far; `Model::M68010` is listed for the 68010 work
 and is not available yet.
 
 ### Running: reset(), step() and run()
