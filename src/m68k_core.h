@@ -111,9 +111,13 @@ public:
     void jump(uint32_t addr, int gap = 0);
     // 68020 and later: every load of the PC other than the sequential advance calls this first: jump() (branches,
     // returns, exceptions) and JSR, which loads the PC itself to keep its order of accesses. It empties the holding
-    // register (src/m68020_cache.inc); the T0 trace of a change of flow (M10.7) and later models' needs belong here too
+    // register (src/m68020_cache.inc) and marks the instruction for the T0 trace of a change of flow
+    // (src/m68020_exc.inc); later models' needs belong here too
     void flowChanged() {
-        if (MODEL >= 2) holdKey_ = 0;
+        if (MODEL >= 2) {
+            holdKey_ = 0;
+            flow_ = true;
+        }
     }
     void jumpVector(uint32_t addr);
     void push32(uint32_t v);

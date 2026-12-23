@@ -153,12 +153,11 @@ template <int MODEL> void Core<MODEL>::refetch() {
 template <int MODEL> void Core<MODEL>::jump(uint32_t addr, int gap) {
     if (!faultPcSet_) setFaultPc(pc_ + 2);
     if (addr & 1) addressError(addr, false, true);
-    flowChanged(); // 68020: empties the holding register (README: our choice)
+    flowChanged(); // 68020: empties the holding register (README: our choice), T0 traces
     pc_ = addr;
     ird_ = fetch(addr);
     idle(gap);
     irc_ = fetch(addr + 2);
-    if (MODEL >= 2) flow_ = true; // a change of flow, for the 68020's trace (src/m68020_exc.inc)
 }
 
 // Branch to a vector's address in exception processing. An odd address causes an address error that stacks the
