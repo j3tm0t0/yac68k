@@ -427,7 +427,10 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     if (MODEL >= 2) instrPc_ = pc_;
     noTrace_ = false;
     faultPcSet_ = false;
-    if (MODEL >= 2) beginTiming020();
+    if (MODEL >= 2) {
+        beginTiming020();
+        t020_.op = op;
+    }
     handlers_[index_[op]](this, op);
     if (MODEL >= 2) endInstr020();
     if (trace && !noTrace_) {

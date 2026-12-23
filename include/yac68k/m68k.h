@@ -486,6 +486,7 @@ public:
         // MOVEM's registers or CALLM's copied bytes
         uint8_t var = 0;
         uint16_t n = 0;
+        uint16_t op = 0; // the opcode whose row the unit takes (not curOp_: MOVE.B/W to -(An) sets that to the next)
     } t020_;
 };
 

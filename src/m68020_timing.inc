@@ -183,7 +183,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr020() {
         finishTiming020();
         return;
     }
-    chargeUnit020(rowTime020(curOp_));
+    chargeUnit020(rowTime020(t020_.op));
 }
 
 template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming020() {
@@ -194,9 +194,9 @@ template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming020() {
     } else if (t.row >= 0) {
         v = instr020[t.row];
     } else if (t.exc >= 0) {
-        v = exceptionTime020(t.exc, curOp_);
+        v = exceptionTime020(t.exc, t.op);
     } else {
-        v = rowTime020(curOp_);
+        v = rowTime020(t.op);
     }
     if (t.bkpt && v != UNKNOWN_T) v += instr020[R_BKPT];
     chargeUnit020(v);
