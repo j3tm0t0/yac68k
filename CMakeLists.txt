@@ -39,7 +39,10 @@ endif()
 # Source-based coverage with Clang and a record of the executed opcodes (tests/coverage/run.sh)
 option(YAC68K_COVERAGE "Instrument the core and the tests for coverage (Clang only)" OFF)
 if(YAC68K_COVERAGE)
-  target_compile_options(yac68k PUBLIC -fprofile-instr-generate -fcoverage-mapping)
+  # -fprofile-update=atomic: table_thread_test runs the core in several threads. Plain counter updates from them get
+  # lost, and a count that llvm-cov derives by subtraction (the false or true side of a condition) can then come out
+  # one too low or too high, so that a covered condition shows as never true or never false at random.
+  target_compile_options(yac68k PUBLIC -fprofile-instr-generate -fcoverage-mapping -fprofile-update=atomic)
   # Instantiate every non-template member of the core, so that one that nothing calls shows as not covered
   target_compile_definitions(yac68k PRIVATE YAC68K_INSTANTIATE_ALL)
   target_link_options(yac68k PUBLIC -fprofile-instr-generate)
@@ -127,7 +130,7 @@ if(YAC68K_BUILD_TESTS)
     target_compile_options(yac68k_fpu_arith PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)
   endif()
   if(YAC68K_COVERAGE)
-    target_compile_options(yac68k_fpu_arith PUBLIC -fprofile-instr-generate -fcoverage-mapping)
+    target_compile_options(yac68k_fpu_arith PUBLIC -fprofile-instr-generate -fcoverage-mapping -fprofile-update=atomic)
     target_link_options(yac68k_fpu_arith PUBLIC -fprofile-instr-generate)
   endif()
   add_executable(yac68k_fpu_arith_test tests/fpu_arith_test.cpp)
