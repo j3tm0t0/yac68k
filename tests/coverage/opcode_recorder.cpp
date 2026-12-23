@@ -1,7 +1,7 @@
 // Records which opcodes were executed (linked into the tests only in the coverage build, YAC68K_COVERAGE).
-// Without changing the core or the tests, it replaces every entry of the opcode table (Cpu::handlers_) with a recording
-// function. At exit it writes <pid>.ops into the directory in the environment variable YAC68K_OPCODE_DIR: 65,536
-// characters,
+// Without changing the core or the tests, it replaces every entry of the opcode table (Cpu::handlers_) with a
+// recording function. At exit it writes <pid>.ops into the directory in the environment variable YAC68K_OPCODE_DIR:
+// 65,536 characters,
 //   0: not executed
 //   1: started, but not completed because of a bus error, an address error or a privilege violation
 //   2: executed to the end. BRA and BSR with an odd 8-bit displacement always end in an address error, so they count
