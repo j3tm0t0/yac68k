@@ -1,0 +1,39 @@
+name: Bare metal
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Freestanding build (no libc, no libstdc++) for ARM Cortex-M3, run on QEMU mps2-an385 with semihosting.
+  # See tests/baremetal/.
+  arm-cortex-m3:
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi qemu-system-arm clang
+          arm-none-eabi-g++ --version | head -1
+          clang++ --version | head -1
+          qemu-system-arm --version | head -1
+      - name: Build
+        run: make -C tests/baremetal COMPILER=${{ matrix.compiler }}
+      - name: Run on QEMU
+        run: |
+          set -o pipefail
+          timeout 60 make -C tests/baremetal run COMPILER=${{ matrix.compiler }} | tee baremetal.log
+          grep -qx PASS baremetal.log

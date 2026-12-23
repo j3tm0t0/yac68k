@@ -11,7 +11,7 @@ Status: 0.x. The API described here may still change between 0.x versions.
 - Group 0 exceptions (bus error, address error) with the 7-word frame, double fault (halt), trace, interrupts
   (autovector, vectored, spurious, NMI edge on level 7), STOP, RESET, privilege violation, line A / line F.
 - No exceptions, no RTTI, no heap, no iostream in the core, so it can be built for bare-metal targets without a libc
-  (see [setjmp](#setjmp-without-a-libc); such a build is not tested in this repository).
+  (see [setjmp](#setjmp-without-a-libc); CI builds and runs one for ARM Cortex-M3, see [Bare metal](#bare-metal)).
 - Optional direct-access page table ("fast pages") so plain RAM and ROM reads and writes skip the bus callbacks.
 
 Not supported: 68010 and later CPUs (68020/030/040/060 instructions, VBR, MOVEC), FPU, MMU, bus arbitration (BR/BG).
@@ -145,11 +145,26 @@ To use other functions, define both `YAC68K_SETJMP(buf)` and `YAC68K_LONGJMP(buf
 `jmp_buf` is a member of `m68k::Cpu`, so every file that includes `yac68k/m68k.h` (the library and your code) must be
 compiled with the same definitions.
 
-Other things a bare-metal build is expected to need (not tested here): `m68k::Bus` has a virtual destructor, so the
-runtime must provide `operator delete` (it is not called unless you delete a bus) and `__cxa_pure_virtual`; the
-compiler may also emit calls to `memset` / `memcpy`. The opcode table is a static array
-filled when the first `Cpu` is constructed, so it takes RAM (`.bss`): 256 KB with 32-bit pointers, 512 KB with 64-bit
-pointers.
+### Bare metal
+
+CI builds the core for ARM Cortex-M3 with `-ffreestanding -nostdinc -nostdlib` (only the compiler's own `stdint.h` /
+`stddef.h`, no libc, no libstdc++), with GCC (`arm-none-eabi-g++`) and with Clang (`--target=thumbv7m-none-eabi`),
+and runs a test on QEMU (`mps2-an385`) with semihosting: a small 68000 program that takes a bus error (`longjmp` out of
+a bus callback) and an address error, once with `step()` and once with `run()`. See
+[tests/baremetal](tests/baremetal) (`make -C tests/baremetal run`, `COMPILER=clang` for Clang). What the build needed:
+
+- `setjmp` / `longjmp` through `YAC68K_SETJMP_HEADER` (a few lines of assembly for ARMv7-M:
+  [setjmp.S](tests/baremetal/setjmp.S), [baremetal_setjmp.h](tests/baremetal/baremetal_setjmp.h)).
+- libgcc for 64-bit division (`__aeabi_ldivmod`); the core's objects refer to nothing else outside themselves.
+- `operator delete(void*)`, because `m68k::Bus` has a virtual destructor (the deleting destructor of a `Bus` subclass
+  refers to it; it is not called unless you delete a bus).
+- Only because the test has a global `Bus` subclass with a non-trivial destructor: `__aeabi_atexit` (GCC) or
+  `__cxa_atexit` (Clang), and `__dso_handle`.
+
+[runtime.cpp](tests/baremetal/runtime.cpp) also defines `__cxa_pure_virtual` and `memset` / `memcpy`; neither
+compiler referred to them in this build at `-O2`, but other compilers or options may. The opcode table is a static
+array filled when the first `Cpu` is constructed, so it takes RAM (`.bss`): 256 KB with 32-bit pointers, 512 KB with
+64-bit pointers.
 
 ### Threads
 
