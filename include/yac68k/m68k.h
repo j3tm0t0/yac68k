@@ -699,8 +699,8 @@ public:
     // 68040. A change to the 68040 sets them to their state after power-on. A change to another model leaves them set.
     bool set68040(M68040Unit* unit, M68040Fpu* fpu) { return core()->set68040(unit, fpu); }
     // The MMU registers of the 68040 (Mmu040Registers), which are not part of CpuState. getMmu040Registers() gives 0 on
-    // the other models. setMmu040Registers() writes all of them; it returns false, and changes nothing, on another model
-    // or for a bit that the register does not have.
+    // the other models. setMmu040Registers() writes all of them; it returns false, and changes nothing, on another
+    // model or for a bit that the register does not have.
     void getMmu040Registers(Mmu040Registers& r) const { core()->getMmu040Registers(r); }
     YAC68K_NODISCARD bool setMmu040Registers(const Mmu040Registers& r) { return core()->setMmu040Registers(r); }
 

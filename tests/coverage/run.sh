@@ -45,7 +45,7 @@ mkdir -p "$report"
 # The counters are inserted before optimization, so -O1 changes only the run time
 cmake -S "$root" -B "$build" -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS=-O1 \
     -DYAC68K_COVERAGE:BOOL=ON -DYAC68K_BUILD_EXAMPLES=OFF -DYAC68K_SST_DIR="$sst" \
-    -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON -DYAC68K_WITH_68030=ON
+    -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON -DYAC68K_WITH_68030=ON -DYAC68K_WITH_68040=ON
 cmake --build "$build" --parallel
 
 # $1: name of the set, rest: ctest arguments

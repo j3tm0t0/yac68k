@@ -389,9 +389,9 @@ static H decodeLineE(uint16_t op) {
     return left ? shiftRegType<true>(type, sz) : shiftRegType<false>(type, sz);
 }
 
-// The line F instructions of the 68040 that are privileged: in user mode a privilege violation (UM40 8-9; PRM section 6).
-// PFLUSH $F500-$F51F, PTEST $F548-$F54F and $F568-$F56F, CINV and CPUSH with a scope (bits 4-3) other than 00, which UM40
-// 9-20 gives to line F, and FSAVE and FRESTORE with a valid addressing mode
+// The line F instructions of the 68040 that are privileged: in user mode a privilege violation (UM40 8-9; PRM section
+// 6). PFLUSH $F500-$F51F, PTEST $F548-$F54F and $F568-$F56F, CINV and CPUSH with a scope (bits 4-3) other than 00,
+// which UM40 9-20 gives to line F, and FSAVE and FRESTORE with a valid addressing mode
 static bool privileged040(uint16_t op) {
     if ((op & 0xffe0) == 0xf500 || (op & 0xffd8) == 0xf548) return true;
     if ((op & 0xff00) == 0xf400) return (op & 0x18) != 0;
