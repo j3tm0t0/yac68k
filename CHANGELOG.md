@@ -5,9 +5,20 @@ how a version is released is in [docs/release.md](docs/release.md).
 
 ## Unreleased
 
+Not in a release yet. These go into 1.0.
+
+- A `Cpu` can no longer be copied or moved. To snapshot or duplicate a CPU, use `saveState()` and `loadState()`
+  (#62).
+- The internal members that were public in `Cpu` (data members whose names end in `_`, the bus access, addressing and
+  instruction functions, the opcode table) are no longer part of `Cpu`. The CPU state is in `m68k::detail::CpuCore`,
+  which is internal (#62).
+- `YAC68K_LAUNDER(p)` can be defined, for a compiler that claims GCC 7 or later but has no `__builtin_launder`
+  ([docs/platforms.md](docs/platforms.md#compilers), #62).
+- The comments in `src/` are in English (#50).
+
 ## 0.1.0 (not tagged)
 
-The first version. It was never tagged: it is the state of `main` before 1.0.
+The first version: `main` up to commit `e231ac9` (#46). It was never tagged.
 
 - A cycle-counting MC68000 core: the whole instruction set with the cycles of each instruction and the prefetch,
   bus and address errors, double fault, trace, interrupts (autovectored, vectored, spurious, level 7 edge), STOP,
@@ -18,8 +29,8 @@ The first version. It was never tagged: it is the state of `main` before 1.0.
 - No C++ exceptions, RTTI or heap. C++11. Replaceable `setjmp` / `longjmp` for targets without a libc.
 - Ways to add it: `add_subdirectory`, `FetchContent`, `find_package` after `cmake --install`, `yac68k.cmake`,
   `yac68k.mk`, or the source files. While the version is 0.x, `find_package` accepts only the same minor version.
-- CI: GCC and Clang on Linux (amd64, arm64) and macOS (arm64), MSVC and clang-cl on Windows, and a bare-metal build
-  for ARM Cortex-M3 run on QEMU.
+- CI: GCC and Clang on Linux (amd64, arm64), Apple Clang on macOS (arm64), MSVC and clang-cl on Windows, and a
+  bare-metal build for ARM Cortex-M3 run on QEMU.
 
 ### `CpuState` versions
 
@@ -30,7 +41,8 @@ current value.
 |---|---|---|
 | `pc` while stopped | the instruction after STOP | the same |
 | `ird`, `irc` while stopped | the two words at `pc` | the STOP opcode (`0x4E72`) and its immediate, the two words at `pc - 4` |
-| not stopped | - | no change in meaning |
+
+When the CPU is not stopped, nothing changed.
 
 To convert a version 1 state: if `stopped` is set, load `ird` / `irc` from the words at `pc - 4` and `pc - 2`; then
-set `version` to 2.
+set `version` to 2. This reads the memory saved with the state, so the STOP instruction must still be there.
