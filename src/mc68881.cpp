@@ -34,7 +34,7 @@ const int kIdleLongs = 6, kBusyLongs = 45;
 
 // The BIU flags of an idle frame (UM 6-31 to 6-33)
 const uint32_t kViolationPending = 0x80000000;
-const uint32_t kInstruction = 0x70000000; // UM Table 6-4
+const uint32_t kInstructionMask = 0x70000000; // UM Table 6-4
 const uint32_t kNoInstruction = 0x70000000;
 const uint32_t kCommandPending = 0x30000000;
 const uint32_t kConditionPending = 0x10000000;
@@ -334,6 +334,7 @@ uint16_t Mc68881::save() {
     const uint32_t exceptional[3] = {(uint32_t)s.exceptional.signExp << 16, (uint32_t)(s.exceptional.mant >> 32),
                                      (uint32_t)s.exceptional.mant};
     const bool busy = phase_ >= kConverting;
+    for (uint32_t& x : frame_) x = 0;
     if (busy) {
         // UM Figure 6-4 does not tell what is in it
         frame_[0] = (uint32_t)phase_ << 24 | (uint32_t)longs_ << 16 | (uint32_t)registers_ << 8 | vector_;
@@ -348,7 +349,7 @@ uint16_t Mc68881::save() {
         const bool pending = s.pending || (phase_ == kException && (primitive_ & 0xff) >= kVectorBsun);
         frame_[0] = (uint32_t)word_ << 16 | 0xffff;
         for (int i = 0; i < 3; i++) frame_[1 + i] = exceptional[i];
-        frame_[4] = 0; // the operand register, marked as not valid
+        // The operand register, frame_[4], is marked as not valid
         frame_[5] = kUndefinedFlags | kNoOperandPending | (violation ? kViolationPending : 0) |
                     (pending ? 0 : kNoExceptionPending) |
                     (phase_ == kCommand ? kCommandPending : phase_ == kCondition ? kConditionPending : kNoInstruction);
@@ -385,9 +386,9 @@ void Mc68881::restoreIdle() {
     fpu_.restore(&frame_[1], !(flags & kNoExceptionPending));
     if (flags & kViolationPending) {
         exception(kProtocolViolation);
-    } else if ((flags & kInstruction) == kCommandPending) {
+    } else if ((flags & kInstructionMask) == kCommandPending) {
         start(kCommand, (uint16_t)(frame_[0] >> 16));
-    } else if ((flags & kInstruction) == kConditionPending) {
+    } else if ((flags & kInstructionMask) == kConditionPending) {
         start(kCondition, (uint16_t)(frame_[0] >> 16));
     }
 }

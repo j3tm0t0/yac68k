@@ -720,6 +720,53 @@ void testFrames() {
     }
 }
 
+// A state that is saved in the middle of a frame: another device goes on after every access
+void testFrameState() {
+    for (int busy = 0; busy < 2; busy++) {
+        Mc68881 d;
+        loadLong(d, 0, 9);
+        d.write16(kCommand, busy ? 0x4822 : 0x0004);
+        if (busy) {
+            d.read16(kResponse);
+            writeLong(d, kOperand, 0x40010000);
+            writeLong(d, kOperand, 0x87654321);
+        }
+        const Mc68881State before = stateOf(d);
+        uint32_t want[46], got[46];
+        const int longs = saveFrame(d, want);
+        CHECK_EQ(longs, busy ? 45 : 6);
+        CHECK_EQ(d.loadState(before), true);
+        d.read16(kSave);
+        const auto move = [&d] {
+            const Mc68881State s = stateOf(d);
+            d.reset();
+            CHECK_EQ(d.loadState(s), true);
+        };
+        for (int i = longs; i > 0; i--) {
+            move();
+            got[i] = (uint32_t)d.read16(kOperand) << 16;
+            move();
+            got[i] |= d.read16(kOperand + 2);
+            CHECK_EQ(got[i], want[i]);
+        }
+        CHECK_EQ(stateOf(d).phase, 0);
+        d.write16(kRestore, (uint16_t)(want[0] >> 16));
+        for (int i = 1; i <= longs; i++) {
+            move();
+            d.write16(kOperand, (uint16_t)(want[i] >> 16));
+            move();
+            CHECK_EQ(d.read16(kRestore), want[0] >> 16);
+            d.write16(kOperand + 2, (uint16_t)want[i]);
+        }
+        const Mc68881State after = stateOf(d);
+        CHECK_EQ(after.phase, before.phase);
+        CHECK_EQ(after.word, before.word);
+        if (busy) CHECK_EQ(after.longs, before.longs);
+        for (int i = 0; i < 3; i++) CHECK_EQ(after.data[i], before.data[i]);
+        CHECK_EQ(same(after.fpu, before.fpu), 1);
+    }
+}
+
 // Generated dialogs on two devices. On one of them, another program uses the FPU between any two accesses, with the
 // context switch of UM Figure 6-7
 void testContextSwitch() {
@@ -747,7 +794,7 @@ void testContextSwitch() {
         bool write = false;
         if (s.phase >= 7 && (r & 7)) {
             write = s.phase == 7 || s.phase == 9;
-            address = s.phase == 8 ? kSelect : kOperand + (r >> 3 & 2);
+            address = s.phase == 8 ? (uint32_t)kSelect : kOperand + (r >> 3 & 2);
         } else if (s.phase <= 2 || (r & 7) == 0) {
             static const uint8_t kReads[] = {0x00, 0x00, 0x00, 0x10, 0x12, 0x14};
             static const uint8_t kWrites[] = {0x0a, 0x0a, 0x0e, 0x02, 0x10, 0x12};
@@ -794,7 +841,8 @@ void testArbitraryFrames() {
         for (int j = 0; j < 20; j++) {
             Mc68881 copy;
             CHECK_EQ(copy.loadState(stateOf(d)), true);
-            const uint32_t address = next() % 4 ? (next() % 2 ? kResponse : kOperand + (j & 1) * 2) : next() & 0x1e;
+            const uint32_t expected = next() % 2 ? (uint32_t)kResponse : kOperand + (j & 1) * 2;
+            const uint32_t address = next() % 4 ? expected : next() & 0x1e;
             if (stateOf(d).phase == 9 || next() % 4 == 0) {
                 const uint16_t value = (uint16_t)next();
                 d.write16(address, value);
@@ -1109,6 +1157,7 @@ int main() {
     testRegisters();
     testArbitraryStates();
     testFrames();
+    testFrameState();
     testContextSwitch();
     testArbitraryFrames();
     testState();

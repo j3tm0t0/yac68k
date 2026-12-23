@@ -96,12 +96,13 @@ frame goes through the operand register: from its last long word to the first fo
 | Frame | Format word | When | Contents |
 |---|---|---|---|
 | null | $0000 | nothing was executed since the reset | none. FRESTORE resets the FPU |
-| idle | $1F18 | between instructions, or before the first response to one | as in UM Figure 6-4: command or condition, exceptional operand, BIU flags. Handlers may read and change them (UM 5.2, 6-33) |
+| idle | $1F18 | between instructions, or before the first response to one | as in UM Figure 6-4: command or condition, exceptional operand, operand register, BIU flags. Handlers may read it and change bit 27 of the BIU flags (UM 5.2, 6-33) |
 | busy | $1FB4 | in the middle of a dialog | own layout, only for FRESTORE |
 
 FSAVE ends the instruction and clears a pending exception; FRESTORE brings both back. The FP and control registers are
 not in the frames, so a context switch also needs FMOVEM (UM Figure 6-7). A frame comes from memory that any program can
-change, so everything in a busy frame is checked, as by `loadState()`.
+change, so a busy frame is checked like the state for `loadState()`. A frame that is rejected leaves no instruction in
+progress; one that is damaged but valid continues with another instruction or operand.
 
 ## Transcendental functions
 
@@ -185,10 +186,13 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Peripheral: order of the halves of the operand register | not stated | the half with the last byte of the operand completes the transfer: the upper one for 1 or 2 bytes, else the lower one |
 | Peripheral: the operand register, read when it is not expected | "inconsistent data" (UM 6-20) | ones |
 | Peripheral: version number in the format word | depends on the mask, $1F in the example (UM 6-28) | $1F is written, and only $1F accepted |
-| Peripheral: operand register and the undefined bits of an idle frame | valid if bits 20 to 23 of the BIU flags are set; the undefined bits are ones | the operand register is 0 and those four bits are 0 |
+| Peripheral: operand register of an idle frame, and the internal bits 16 to 19, 24 and 25 of the BIU flags | valid if bits 20 to 23 are set; not described | all 0 |
 | Peripheral: BIU flags 30 to 28 with a combination that UM Table 6-4 does not use for a pending command or condition | "should not be modified" | no instruction is pending |
 | Peripheral: exception of an illegal command in an idle frame | not stated | not in the frame: it belongs to the instruction, not to the FPU |
-| Peripheral: contents of a busy frame | internal registers (UM 6-28) | an own layout. After FRESTORE of a damaged one no instruction is in progress and no exception is pending |
+| Peripheral: contents of a busy frame | internal registers (UM 6-28) | an own layout. After FRESTORE of a rejected one no instruction is in progress and no exception is pending |
+| Peripheral: FSAVE when the response with an exception after FMOVE to memory, or the last response of an instruction ($0900), was not read yet | an idle frame (UM 6-31), which has no bit for it | after FRESTORE the next instruction reports the exception ($1Cxx instead of $1Dxx), and the response is $0802 |
+| Peripheral: response register during the transfer of a frame | not stated | $8900, come again |
+| Peripheral: FSAVE if only the instruction address was written since the reset | null if no instruction was executed (UM 6-31) | null, so FPIAR is not kept |
 | Peripheral: abort during the transfer of a frame | not stated | no instruction is in progress and no exception is pending |
 | FLOGNP1 of -1 | UM 4-58: DZ and a NAN; UM 6-13: DZ and minus infinity | minus infinity |
 
