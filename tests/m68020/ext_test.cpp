@@ -480,6 +480,7 @@ void testWaitStates() {
         CHECK(cpu.setBusClass(3, busClass(32, R8, R16, R32, W8, W16, W32)), "class with waits");
         setup(bus, TAS_A0);
         runOne(cpu, bus, 0x40102, 0x2700, res);
+        expectCalls("TAS on a fast page, with waits", res, "T1@40102 U1@40102");
         CHECK(res.cycles - ref.cycles == R8 + W8, "TAS on a fast page: %d wait cycles, want %d",
               res.cycles - ref.cycles, R8 + W8);
     }
@@ -610,6 +611,33 @@ void testFastPagesAbove16MB() {
     setup(bus, MOVE_L_READ);
     runOne(cpu, bus, 0x1234fffe, 0x2700, res);
     expectCalls("long from a fast page above 16 MB into the Bus", res, "P12350000 r2@12350000");
+    CHECK(res.d1 == ((uint32_t)host[0xfffe] << 24 | (uint32_t)host[0xffff] << 16 | bus.get(0x12350000, 2)),
+          "long from a fast page into the Bus: d1 %lx", (unsigned long)res.d1);
+
+    // A fast page above 16 MB in a 16-bit class with waits: no call, the data, and the waits of three cycles
+    {
+        static Result plain;
+        CHECK(cpu.setFastPage32(true, 0x1239, host, host), "setFastPage32($1239)");
+        CHECK(cpu.setBusClass(7, busClass(16)) && cpu.setPageClass(0x1239, 1, 7), "page $1239 in a 16-bit class");
+        setup(bus, MOVE_L_READ);
+        runOne(cpu, bus, 0x12390101, 0x2700, plain);
+        CHECK(cpu.setBusClass(7, busClass(16, R8, R16, R32, W8, W16, W32)), "waits for class 7");
+        setup(bus, MOVE_L_READ);
+        runOne(cpu, bus, 0x12390101, 0x2700, res);
+        expectCalls("16-bit fast page above 16 MB", res, "");
+        CHECK(res.d1 == (uint32_t)(host[0x101] << 24 | host[0x102] << 16 | host[0x103] << 8 | host[0x104]),
+              "16-bit fast page above 16 MB: d1 %lx", (unsigned long)res.d1);
+        CHECK(res.cycles - plain.cycles == R8 + R16 + R8, "16-bit fast page above 16 MB: %d wait cycles, want %d",
+              res.cycles - plain.cycles, R8 + R16 + R8);
+        // 16 bits give 3 bus cycles, a 32-bit class 2: one more cycle (4 clocks)
+        static Result wide;
+        CHECK(cpu.setBusClass(7, busClass(32)), "class 7 32 bits");
+        setup(bus, MOVE_L_READ);
+        runOne(cpu, bus, 0x12390101, 0x2700, wide);
+        CHECK(plain.cycles - wide.cycles == 4, "fast page above 16 MB: %d cycles in 16 bits, %d in 32", plain.cycles,
+              wide.cycles);
+        CHECK(cpu.setPageClass(0x1239, 1, 0) && cpu.setFastPage32(true, 0x1239, nullptr, nullptr), "page $1239 back");
+    }
 
     // Separate read and write memory; a read-only and a write-only page
     static uint8_t rd[0x10000], wr[0x10000];
@@ -655,6 +683,13 @@ void testFastPagesAbove16MB() {
     // clearFastPages() clears the pages above 16 MB too
     cpu.clearFastPages();
     CHECK(onBus(cpu, bus, 0x12340100), "clearFastPages() kept a fast page above 16 MB");
+    {
+        const uint8_t before = host[0x500];
+        setup(bus, MOVE_L_WRITE);
+        runOne(cpu, bus, 0x12340500, 0x2700, res);
+        expectCalls("write after clearFastPages()", res, "P12340500 w4@12340500");
+        CHECK(host[0x500] == before, "a write after clearFastPages() reached the host memory");
+    }
     // The 68EC020 has 24 address bits: $12340100 is $340100, not the fast page
     CHECK(cpu.setFastPage32(true, 0x1234, host, host) && cpu.setModel(m68k::Model::M68EC020), "68EC020");
     setup(bus, MOVE_L_READ);
@@ -678,6 +713,14 @@ void testUnmapTakesNoBlock() {
     // giving a whole area one class again
     CHECK(cpu.setFastPage32(true, 0x0700, nullptr, nullptr), "unmapping the page at $07000000");
     CHECK(onBus(cpu, bus, 0x07000100), "the page at $07000000 is still mapped");
+    {
+        static Result res;
+        const uint8_t before = host[0x200];
+        setup(bus, MOVE_L_WRITE);
+        runOne(cpu, bus, 0x07000200, 0x2700, res);
+        expectCalls("write after unmapping", res, "P7000200 w4@7000200");
+        CHECK(host[0x200] == before, "a write after unmapping reached the host memory");
+    }
     CHECK(!cpu.setFastPage32(true, 0x0800, host, host), "unmapping gave the detail block back");
     cpu.clearFastPages();
     CHECK(!cpu.setFastPage32(true, 0x0800, host, host), "clearFastPages() gave the detail block back");
