@@ -1,6 +1,52 @@
-// yac68k: the MC68000 core
+// yac68k: Cpu and the MC68000 core
 #include "yac68k/m68k.h"
 
 #include "yac68k/m68k_internal.h"
 
 #include "m68k_core.inc"
+
+namespace m68k {
+
+static_assert(sizeof(Core<0>) == sizeof(detail::CpuCore), "Core<MODEL> must not add data members");
+
+namespace {
+Core<0>* core68000(unsigned char* storage) { return static_cast<Core<0>*>(reinterpret_cast<detail::CpuCore*>(storage)); }
+} // namespace
+
+Cpu::Cpu(Bus* bus) {
+    if (!Core<0>::tableReady_) {
+        Core<0>::buildTable();
+        Core<0>::tableReady_ = true;
+    }
+    new (storage_) Core<0>(bus);
+}
+
+void Cpu::reset() { core68000(storage_)->reset(); }
+
+int Cpu::step() {
+    Core<0>* c = core68000(storage_);
+    uint64_t start = c->cycles_;
+    if (YAC68K_SETJMP(c->abort_)) {
+        c->inGroup0_ = false;
+        return (int)(c->cycles_ - start);
+    }
+    c->execOne();
+    return (int)(c->cycles_ - start);
+}
+
+int64_t Cpu::run(int64_t cycles) { return core68000(storage_)->run(cycles); }
+
+void Cpu::busError(uint32_t addr, bool write, int fc) { core68000(storage_)->busError(addr, write, fc); }
+
+namespace detail {
+uint16_t* Table68000::index() { return Core<0>::index_; }
+Table68000::Handler* Table68000::handlers() { return Core<0>::handlers_; }
+int Table68000::count() { return Core<0>::handlerCount_; }
+int Table68000::maxHandlers() { return Core<0>::MAX_HANDLERS; }
+Table68000::Handler Table68000::decode(uint16_t op) { return Core<0>::decode(op); }
+Table68000::Handler Table68000::illegal() { return &Core<0>::thunk<&Core<0>::opIllegal>; }
+Table68000::Handler Table68000::lineA() { return &Core<0>::thunk<&Core<0>::opLineA>; }
+Table68000::Handler Table68000::lineF() { return &Core<0>::thunk<&Core<0>::opLineF>; }
+} // namespace detail
+
+} // namespace m68k

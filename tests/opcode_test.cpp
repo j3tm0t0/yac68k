@@ -14,6 +14,7 @@
 
 #include <set>
 
+#include "m68k_core.h" // src/: the opcode table
 #include "opcode_map.h"
 #include "yac68k/m68k.h"
 
@@ -107,21 +108,21 @@ int main(int argc, char** argv) {
         mem.w32((uint32_t)v * 4, 0x4000u + 0x10u * (uint32_t)v);
         mem.write16(0x4000u + 0x10u * (uint32_t)v, 0x4e71, 0);
     }
-    const m68k::Cpu::Handler illegal = &m68k::Cpu::thunk<&m68k::Cpu::opIllegal>;
-    const m68k::Cpu::Handler lineA = &m68k::Cpu::thunk<&m68k::Cpu::opLineA>;
-    const m68k::Cpu::Handler lineF = &m68k::Cpu::thunk<&m68k::Cpu::opLineF>;
+    typedef m68k::detail::Table68000 T;
+    const T::Handler illegal = T::illegal();
+    const T::Handler lineA = T::lineA();
+    const T::Handler lineF = T::lineF();
     // The opcode table holds each distinct handler once. buildTable() relies on there being at most MAX_HANDLERS of
     // them: count them from decode() here, and check that the table gives the handler decode() gives for every opcode.
-    std::set<m68k::Cpu::Handler> distinct;
-    for (int op = 0; op < 65536; op++) distinct.insert(m68k::Cpu::decode((uint16_t)op));
-    if (distinct.size() > (size_t)m68k::Cpu::MAX_HANDLERS || (size_t)m68k::Cpu::handlerCount_ != distinct.size()) {
+    std::set<T::Handler> distinct;
+    for (int op = 0; op < 65536; op++) distinct.insert(T::decode((uint16_t)op));
+    if (distinct.size() > (size_t)T::maxHandlers() || (size_t)T::count() != distinct.size()) {
         printf("  %d distinct handlers from decode(), %d in the table, MAX_HANDLERS is %d\n", (int)distinct.size(),
-               m68k::Cpu::handlerCount_, m68k::Cpu::MAX_HANDLERS);
+               T::count(), T::maxHandlers());
         failures++;
     }
     for (int op = 0; op < 65536; op++) {
-        if (m68k::Cpu::index_[op] >= m68k::Cpu::handlerCount_ ||
-            m68k::Cpu::handlers_[m68k::Cpu::index_[op]] != m68k::Cpu::decode((uint16_t)op)) {
+        if (T::index()[op] >= T::count() || T::handlers()[T::index()[op]] != T::decode((uint16_t)op)) {
             printf("  opcode %04x: the table does not give the handler that decode() gives\n", op);
             failures++;
         }
@@ -129,7 +130,7 @@ int main(int argc, char** argv) {
     int valid = 0, invalid[3] = {0, 0, 0};
     for (int op = 0; op < 65536; op++) {
         const Form* f = findForm(op);
-        m68k::Cpu::Handler h = m68k::Cpu::handlers_[m68k::Cpu::index_[op]];
+        T::Handler h = T::handlers()[T::index()[op]];
         if (f == &kAmbiguous) {
             printf("  opcode %04x: more than one entry in opcode_map.h\n", op);
             failures++;

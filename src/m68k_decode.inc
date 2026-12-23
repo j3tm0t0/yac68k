@@ -36,80 +36,82 @@ int eaBit(int mode, int reg) {
 
 bool eaOk(uint16_t op, int set) { return (eaBit((op >> 3) & 7, op & 7) & set) != 0; }
 
-using H = Cpu::Handler;
+template <int MODEL> struct Decoder {
+using C = Core<MODEL>;
+using H = typename C::Handler;
 
 // The last case of a switch is the default: the caller passes a 2-bit value, and size 3 has been excluded
-template <int OP> H arithEaDn(int sz) {
+template <int OP> static H arithEaDn(int sz) {
     switch (sz) {
-    case 0: return &Cpu::thunk<&Cpu::opArithEaDn<1, OP>>;
-    case 1: return &Cpu::thunk<&Cpu::opArithEaDn<2, OP>>;
-    default: return &Cpu::thunk<&Cpu::opArithEaDn<4, OP>>;
+    case 0: return &C::template thunk<&C::template opArithEaDn<1, OP>>;
+    case 1: return &C::template thunk<&C::template opArithEaDn<2, OP>>;
+    default: return &C::template thunk<&C::template opArithEaDn<4, OP>>;
     }
 }
-template <int OP> H arithDnEa(int sz) {
+template <int OP> static H arithDnEa(int sz) {
     switch (sz) {
-    case 0: return &Cpu::thunk<&Cpu::opArithDnEa<1, OP>>;
-    case 1: return &Cpu::thunk<&Cpu::opArithDnEa<2, OP>>;
-    default: return &Cpu::thunk<&Cpu::opArithDnEa<4, OP>>;
+    case 0: return &C::template thunk<&C::template opArithDnEa<1, OP>>;
+    case 1: return &C::template thunk<&C::template opArithDnEa<2, OP>>;
+    default: return &C::template thunk<&C::template opArithDnEa<4, OP>>;
     }
 }
-template <bool SUB> H addxSubx(int sz) {
+template <bool SUB> static H addxSubx(int sz) {
     switch (sz) {
-    case 0: return &Cpu::thunk<&Cpu::opAddxSubx<1, SUB>>;
-    case 1: return &Cpu::thunk<&Cpu::opAddxSubx<2, SUB>>;
-    default: return &Cpu::thunk<&Cpu::opAddxSubx<4, SUB>>;
+    case 0: return &C::template thunk<&C::template opAddxSubx<1, SUB>>;
+    case 1: return &C::template thunk<&C::template opAddxSubx<2, SUB>>;
+    default: return &C::template thunk<&C::template opAddxSubx<4, SUB>>;
     }
 }
-template <int OP> H imm(int sz) {
+template <int OP> static H imm(int sz) {
     switch (sz) {
-    case 0: return &Cpu::thunk<&Cpu::opImm<1, OP>>;
-    case 1: return &Cpu::thunk<&Cpu::opImm<2, OP>>;
-    default: return &Cpu::thunk<&Cpu::opImm<4, OP>>;
+    case 0: return &C::template thunk<&C::template opImm<1, OP>>;
+    case 1: return &C::template thunk<&C::template opImm<2, OP>>;
+    default: return &C::template thunk<&C::template opImm<4, OP>>;
     }
 }
-template <int OP> H unary(int sz) {
+template <int OP> static H unary(int sz) {
     switch (sz) {
-    case 0: return &Cpu::thunk<&Cpu::opUnary<1, OP>>;
-    case 1: return &Cpu::thunk<&Cpu::opUnary<2, OP>>;
-    default: return &Cpu::thunk<&Cpu::opUnary<4, OP>>;
+    case 0: return &C::template thunk<&C::template opUnary<1, OP>>;
+    case 1: return &C::template thunk<&C::template opUnary<2, OP>>;
+    default: return &C::template thunk<&C::template opUnary<4, OP>>;
     }
 }
-H addq(int sz) {
+static H addq(int sz) {
     switch (sz) {
-    case 0: return &Cpu::thunk<&Cpu::opAddq<1>>;
-    case 1: return &Cpu::thunk<&Cpu::opAddq<2>>;
-    default: return &Cpu::thunk<&Cpu::opAddq<4>>;
+    case 0: return &C::template thunk<&C::template opAddq<1>>;
+    case 1: return &C::template thunk<&C::template opAddq<2>>;
+    default: return &C::template thunk<&C::template opAddq<4>>;
     }
 }
-H subq(int sz) {
+static H subq(int sz) {
     switch (sz) {
-    case 0: return &Cpu::thunk<&Cpu::opSubq<1>>;
-    case 1: return &Cpu::thunk<&Cpu::opSubq<2>>;
-    default: return &Cpu::thunk<&Cpu::opSubq<4>>;
+    case 0: return &C::template thunk<&C::template opSubq<1>>;
+    case 1: return &C::template thunk<&C::template opSubq<2>>;
+    default: return &C::template thunk<&C::template opSubq<4>>;
     }
 }
-H tst(int sz) {
+static H tst(int sz) {
     switch (sz) {
-    case 0: return &Cpu::thunk<&Cpu::opTst<1>>;
-    case 1: return &Cpu::thunk<&Cpu::opTst<2>>;
-    default: return &Cpu::thunk<&Cpu::opTst<4>>;
+    case 0: return &C::template thunk<&C::template opTst<1>>;
+    case 1: return &C::template thunk<&C::template opTst<2>>;
+    default: return &C::template thunk<&C::template opTst<4>>;
     }
 }
-H cmpm(int sz) {
+static H cmpm(int sz) {
     switch (sz) {
-    case 0: return &Cpu::thunk<&Cpu::opCmpm<1>>;
-    case 1: return &Cpu::thunk<&Cpu::opCmpm<2>>;
-    default: return &Cpu::thunk<&Cpu::opCmpm<4>>;
+    case 0: return &C::template thunk<&C::template opCmpm<1>>;
+    case 1: return &C::template thunk<&C::template opCmpm<2>>;
+    default: return &C::template thunk<&C::template opCmpm<4>>;
     }
 }
-template <int TYPE, bool LEFT> H shiftReg(int sz) {
+template <int TYPE, bool LEFT> static H shiftReg(int sz) {
     switch (sz) {
-    case 0: return &Cpu::thunk<&Cpu::opShiftReg<1, TYPE, LEFT>>;
-    case 1: return &Cpu::thunk<&Cpu::opShiftReg<2, TYPE, LEFT>>;
-    default: return &Cpu::thunk<&Cpu::opShiftReg<4, TYPE, LEFT>>;
+    case 0: return &C::template thunk<&C::template opShiftReg<1, TYPE, LEFT>>;
+    case 1: return &C::template thunk<&C::template opShiftReg<2, TYPE, LEFT>>;
+    default: return &C::template thunk<&C::template opShiftReg<4, TYPE, LEFT>>;
     }
 }
-template <bool LEFT> H shiftRegType(int type, int sz) {
+template <bool LEFT> static H shiftRegType(int type, int sz) {
     switch (type) {
     case SH_AS: return shiftReg<SH_AS, LEFT>(sz);
     case SH_LS: return shiftReg<SH_LS, LEFT>(sz);
@@ -117,35 +119,35 @@ template <bool LEFT> H shiftRegType(int type, int sz) {
     default: return shiftReg<SH_RO, LEFT>(sz);
     }
 }
-template <bool LEFT> H shiftMemType(int type) {
+template <bool LEFT> static H shiftMemType(int type) {
     switch (type) {
-    case SH_AS: return &Cpu::thunk<&Cpu::opShiftMem<SH_AS, LEFT>>;
-    case SH_LS: return &Cpu::thunk<&Cpu::opShiftMem<SH_LS, LEFT>>;
-    case SH_ROX: return &Cpu::thunk<&Cpu::opShiftMem<SH_ROX, LEFT>>;
-    default: return &Cpu::thunk<&Cpu::opShiftMem<SH_RO, LEFT>>;
+    case SH_AS: return &C::template thunk<&C::template opShiftMem<SH_AS, LEFT>>;
+    case SH_LS: return &C::template thunk<&C::template opShiftMem<SH_LS, LEFT>>;
+    case SH_ROX: return &C::template thunk<&C::template opShiftMem<SH_ROX, LEFT>>;
+    default: return &C::template thunk<&C::template opShiftMem<SH_RO, LEFT>>;
     }
 }
-H bitDyn(int t) {
+static H bitDyn(int t) {
     switch (t) {
-    case 0: return &Cpu::thunk<&Cpu::opBitDyn<BIT_TST>>;
-    case 1: return &Cpu::thunk<&Cpu::opBitDyn<BIT_CHG>>;
-    case 2: return &Cpu::thunk<&Cpu::opBitDyn<BIT_CLR>>;
-    default: return &Cpu::thunk<&Cpu::opBitDyn<BIT_SET>>;
+    case 0: return &C::template thunk<&C::template opBitDyn<BIT_TST>>;
+    case 1: return &C::template thunk<&C::template opBitDyn<BIT_CHG>>;
+    case 2: return &C::template thunk<&C::template opBitDyn<BIT_CLR>>;
+    default: return &C::template thunk<&C::template opBitDyn<BIT_SET>>;
     }
 }
-H bitImm(int t) {
+static H bitImm(int t) {
     switch (t) {
-    case 0: return &Cpu::thunk<&Cpu::opBitImm<BIT_TST>>;
-    case 1: return &Cpu::thunk<&Cpu::opBitImm<BIT_CHG>>;
-    case 2: return &Cpu::thunk<&Cpu::opBitImm<BIT_CLR>>;
-    default: return &Cpu::thunk<&Cpu::opBitImm<BIT_SET>>;
+    case 0: return &C::template thunk<&C::template opBitImm<BIT_TST>>;
+    case 1: return &C::template thunk<&C::template opBitImm<BIT_CHG>>;
+    case 2: return &C::template thunk<&C::template opBitImm<BIT_CLR>>;
+    default: return &C::template thunk<&C::template opBitImm<BIT_SET>>;
     }
 }
 
 // Add / subtract / logic (common part of lines 0x8, 0x9, 0xC, 0xD)
 // OP_EA_DN: <ea>,Dn  OP_DN_EA: Dn,<ea>. opmodes 3 and 7 (other instructions: ADDA / SUBA, MULU / MULS, DIVU / DIVS)
 // are handled by the caller
-template <int OP> H arith(uint16_t op, int eaDnSet) {
+template <int OP> static H arith(uint16_t op, int eaDnSet) {
     int opmode = (op >> 6) & 7;
     int sz = opmode & 3;
     if (opmode < 3) {
@@ -156,9 +158,9 @@ template <int OP> H arith(uint16_t op, int eaDnSet) {
     return eaOk(op, EA_MALT) ? arithDnEa<OP>(sz) : nullptr;
 }
 
-H decodeLine0(uint16_t op) {
+static H decodeLine0(uint16_t op) {
     int sz = (op >> 6) & 3;
-    if ((op & 0x0138) == 0x0108) return (op & 0x40) ? &Cpu::thunk<&Cpu::opMovep<4>> : &Cpu::thunk<&Cpu::opMovep<2>>;
+    if ((op & 0x0138) == 0x0108) return (op & 0x40) ? &C::template thunk<&C::template opMovep<4>> : &C::template thunk<&C::template opMovep<2>>;
     if (op & 0x0100) {
         int t = (op >> 6) & 3;
         return eaOk(op, t == 0 ? EA_DATA : EA_DALT) ? bitDyn(t) : nullptr;
@@ -170,9 +172,9 @@ H decodeLine0(uint16_t op) {
     int k = (op >> 9) & 7;
     if ((op & 0xff) == 0x3c || (op & 0xff) == 0x7c) {
         switch (k) {
-        case 0: return &Cpu::thunk<&Cpu::opImmSr<IMM_ORI>>;
-        case 1: return &Cpu::thunk<&Cpu::opImmSr<IMM_ANDI>>;
-        case 5: return &Cpu::thunk<&Cpu::opImmSr<IMM_EORI>>;
+        case 0: return &C::template thunk<&C::template opImmSr<IMM_ORI>>;
+        case 1: return &C::template thunk<&C::template opImmSr<IMM_ANDI>>;
+        case 5: return &C::template thunk<&C::template opImmSr<IMM_EORI>>;
         }
         return nullptr;
     }
@@ -188,7 +190,7 @@ H decodeLine0(uint16_t op) {
     return nullptr;
 }
 
-H decodeMove(uint16_t op) {
+static H decodeMove(uint16_t op) {
     int line = op >> 12;
     int S = line == 1 ? 1 : line == 3 ? 2 : 4;
     int dm = (op >> 6) & 7, dr = (op >> 9) & 7;
@@ -197,69 +199,69 @@ H decodeMove(uint16_t op) {
     if (!eaOk(op, srcSet)) return nullptr;
     if (dm == 1) {
         if (S == 1) return nullptr;
-        return S == 2 ? &Cpu::thunk<&Cpu::opMovea<2>> : &Cpu::thunk<&Cpu::opMovea<4>>;
+        return S == 2 ? &C::template thunk<&C::template opMovea<2>> : &C::template thunk<&C::template opMovea<4>>;
     }
     if (!(eaBit(dm, dr) & EA_DALT)) return nullptr;
     switch (S) {
-    case 1: return &Cpu::thunk<&Cpu::opMove<1>>;
-    case 2: return &Cpu::thunk<&Cpu::opMove<2>>;
-    default: return &Cpu::thunk<&Cpu::opMove<4>>;
+    case 1: return &C::template thunk<&C::template opMove<1>>;
+    case 2: return &C::template thunk<&C::template opMove<2>>;
+    default: return &C::template thunk<&C::template opMove<4>>;
     }
 }
 
-H decodeLine4(uint16_t op) {
+static H decodeLine4(uint16_t op) {
     int sz = (op >> 6) & 3;
     switch (op) {
-    case 0x4afc: return &Cpu::thunk<&Cpu::opIllegal>;
-    case 0x4e70: return &Cpu::thunk<&Cpu::opReset>;
-    case 0x4e71: return &Cpu::thunk<&Cpu::opNop>;
-    case 0x4e72: return &Cpu::thunk<&Cpu::opStop>;
-    case 0x4e73: return &Cpu::thunk<&Cpu::opRte>;
-    case 0x4e75: return &Cpu::thunk<&Cpu::opRts>;
-    case 0x4e76: return &Cpu::thunk<&Cpu::opTrapv>;
-    case 0x4e77: return &Cpu::thunk<&Cpu::opRtr>;
+    case 0x4afc: return &C::template thunk<&C::opIllegal>;
+    case 0x4e70: return &C::template thunk<&C::opReset>;
+    case 0x4e71: return &C::template thunk<&C::opNop>;
+    case 0x4e72: return &C::template thunk<&C::opStop>;
+    case 0x4e73: return &C::template thunk<&C::opRte>;
+    case 0x4e75: return &C::template thunk<&C::opRts>;
+    case 0x4e76: return &C::template thunk<&C::opTrapv>;
+    case 0x4e77: return &C::template thunk<&C::opRtr>;
     }
-    if ((op & 0xfff0) == 0x4e40) return &Cpu::thunk<&Cpu::opTrap>;
-    if ((op & 0xfff8) == 0x4e50) return &Cpu::thunk<&Cpu::opLink>;
-    if ((op & 0xfff8) == 0x4e58) return &Cpu::thunk<&Cpu::opUnlk>;
-    if ((op & 0xfff0) == 0x4e60) return &Cpu::thunk<&Cpu::opMoveUsp>;
-    if ((op & 0xffc0) == 0x4e80) return eaOk(op, EA_CTRL) ? &Cpu::thunk<&Cpu::opJsr> : nullptr;
-    if ((op & 0xffc0) == 0x4ec0) return eaOk(op, EA_CTRL) ? &Cpu::thunk<&Cpu::opJmp> : nullptr;
-    if ((op & 0xf1c0) == 0x41c0) return eaOk(op, EA_CTRL) ? &Cpu::thunk<&Cpu::opLea> : nullptr;
-    if ((op & 0xf1c0) == 0x4180) return eaOk(op, EA_DATA) ? &Cpu::thunk<&Cpu::opChk> : nullptr;
-    if ((op & 0xffc0) == 0x40c0) return eaOk(op, EA_DALT) ? &Cpu::thunk<&Cpu::opMoveFromSr> : nullptr;
-    if ((op & 0xffc0) == 0x44c0) return eaOk(op, EA_DATA) ? &Cpu::thunk<&Cpu::opMoveToCcr> : nullptr;
-    if ((op & 0xffc0) == 0x46c0) return eaOk(op, EA_DATA) ? &Cpu::thunk<&Cpu::opMoveToSr> : nullptr;
+    if ((op & 0xfff0) == 0x4e40) return &C::template thunk<&C::opTrap>;
+    if ((op & 0xfff8) == 0x4e50) return &C::template thunk<&C::opLink>;
+    if ((op & 0xfff8) == 0x4e58) return &C::template thunk<&C::opUnlk>;
+    if ((op & 0xfff0) == 0x4e60) return &C::template thunk<&C::opMoveUsp>;
+    if ((op & 0xffc0) == 0x4e80) return eaOk(op, EA_CTRL) ? &C::template thunk<&C::opJsr> : nullptr;
+    if ((op & 0xffc0) == 0x4ec0) return eaOk(op, EA_CTRL) ? &C::template thunk<&C::opJmp> : nullptr;
+    if ((op & 0xf1c0) == 0x41c0) return eaOk(op, EA_CTRL) ? &C::template thunk<&C::opLea> : nullptr;
+    if ((op & 0xf1c0) == 0x4180) return eaOk(op, EA_DATA) ? &C::template thunk<&C::opChk> : nullptr;
+    if ((op & 0xffc0) == 0x40c0) return eaOk(op, EA_DALT) ? &C::template thunk<&C::opMoveFromSr> : nullptr;
+    if ((op & 0xffc0) == 0x44c0) return eaOk(op, EA_DATA) ? &C::template thunk<&C::opMoveToCcr> : nullptr;
+    if ((op & 0xffc0) == 0x46c0) return eaOk(op, EA_DATA) ? &C::template thunk<&C::opMoveToSr> : nullptr;
     // From here on, for 0x40, 0x44, 0x46 and 0x4a, size 3 has been handled as the instructions above (0x4a: TAS).
     // Size 3 of 0x42 (CLR) is illegal on the 68000, so it needs the condition
     if ((op & 0xff00) == 0x4000) return eaOk(op, EA_DALT) ? unary<UN_NEGX>(sz) : nullptr;
     if ((op & 0xff00) == 0x4200 && sz != 3) return eaOk(op, EA_DALT) ? unary<UN_CLR>(sz) : nullptr;
     if ((op & 0xff00) == 0x4400) return eaOk(op, EA_DALT) ? unary<UN_NEG>(sz) : nullptr;
     if ((op & 0xff00) == 0x4600) return eaOk(op, EA_DALT) ? unary<UN_NOT>(sz) : nullptr;
-    if ((op & 0xffc0) == 0x4800) return eaOk(op, EA_DALT) ? &Cpu::thunk<&Cpu::opNbcd> : nullptr;
-    if ((op & 0xfff8) == 0x4840) return &Cpu::thunk<&Cpu::opSwap>;
-    if ((op & 0xffc0) == 0x4840) return eaOk(op, EA_CTRL) ? &Cpu::thunk<&Cpu::opPea> : nullptr;
-    if ((op & 0xfff8) == 0x4880) return &Cpu::thunk<&Cpu::opExt<2>>;
-    if ((op & 0xfff8) == 0x48c0) return &Cpu::thunk<&Cpu::opExt<4>>;
+    if ((op & 0xffc0) == 0x4800) return eaOk(op, EA_DALT) ? &C::template thunk<&C::opNbcd> : nullptr;
+    if ((op & 0xfff8) == 0x4840) return &C::template thunk<&C::opSwap>;
+    if ((op & 0xffc0) == 0x4840) return eaOk(op, EA_CTRL) ? &C::template thunk<&C::opPea> : nullptr;
+    if ((op & 0xfff8) == 0x4880) return &C::template thunk<&C::template opExt<2>>;
+    if ((op & 0xfff8) == 0x48c0) return &C::template thunk<&C::template opExt<4>>;
     if ((op & 0xff80) == 0x4880) { // mode 0 is EXT
         if (!eaOk(op, EA_AI | EA_PD | EA_DI | EA_IX | EA_AW | EA_AL)) return nullptr;
-        return (op & 0x40) ? &Cpu::thunk<&Cpu::opMovemToMem<4>> : &Cpu::thunk<&Cpu::opMovemToMem<2>>;
+        return (op & 0x40) ? &C::template thunk<&C::template opMovemToMem<4>> : &C::template thunk<&C::template opMovemToMem<2>>;
     }
     if ((op & 0xff80) == 0x4c80) {
         if (!eaOk(op, EA_AI | EA_PI | EA_DI | EA_IX | EA_AW | EA_AL | EA_PCD | EA_PCX)) return nullptr;
-        return (op & 0x40) ? &Cpu::thunk<&Cpu::opMovemToReg<4>> : &Cpu::thunk<&Cpu::opMovemToReg<2>>;
+        return (op & 0x40) ? &C::template thunk<&C::template opMovemToReg<4>> : &C::template thunk<&C::template opMovemToReg<2>>;
     }
-    if ((op & 0xffc0) == 0x4ac0) return eaOk(op, EA_DALT) ? &Cpu::thunk<&Cpu::opTas> : nullptr;
+    if ((op & 0xffc0) == 0x4ac0) return eaOk(op, EA_DALT) ? &C::template thunk<&C::opTas> : nullptr;
     if ((op & 0xff00) == 0x4a00) return eaOk(op, EA_DALT) ? tst(sz) : nullptr;
     return nullptr;
 }
 
-H decodeLine5(uint16_t op) {
+static H decodeLine5(uint16_t op) {
     int sz = (op >> 6) & 3;
     int mode = (op >> 3) & 7;
     if (sz == 3) {
-        if (mode == 1) return &Cpu::thunk<&Cpu::opDbcc>;
-        return eaOk(op, EA_DALT) ? &Cpu::thunk<&Cpu::opScc> : nullptr;
+        if (mode == 1) return &C::template thunk<&C::opDbcc>;
+        return eaOk(op, EA_DALT) ? &C::template thunk<&C::opScc> : nullptr;
     }
     int set = EA_ALT;
     if (sz == 0) set &= ~EA_AN;
@@ -267,35 +269,35 @@ H decodeLine5(uint16_t op) {
     return (op & 0x100) ? subq(sz) : addq(sz);
 }
 
-H decodeLine8(uint16_t op) {
+static H decodeLine8(uint16_t op) {
     int opmode = (op >> 6) & 7;
     int mode = (op >> 3) & 7;
-    if (opmode == 3) return eaOk(op, EA_DATA) ? &Cpu::thunk<&Cpu::opDiv<false>> : nullptr;
-    if (opmode == 7) return eaOk(op, EA_DATA) ? &Cpu::thunk<&Cpu::opDiv<true>> : nullptr;
-    if (opmode == 4 && mode <= 1) return &Cpu::thunk<&Cpu::opBcd<true>>;
+    if (opmode == 3) return eaOk(op, EA_DATA) ? &C::template thunk<&C::template opDiv<false>> : nullptr;
+    if (opmode == 7) return eaOk(op, EA_DATA) ? &C::template thunk<&C::template opDiv<true>> : nullptr;
+    if (opmode == 4 && mode <= 1) return &C::template thunk<&C::template opBcd<true>>;
     return arith<OP_OR>(op, EA_DATA);
 }
 
-H decodeAddSub(uint16_t op, bool sub) {
+static H decodeAddSub(uint16_t op, bool sub) {
     int opmode = (op >> 6) & 7;
     int mode = (op >> 3) & 7;
     if (opmode == 3) {
         if (!eaOk(op, EA_ALL)) return nullptr;
-        return sub ? &Cpu::thunk<&Cpu::opAdda<2, true>> : &Cpu::thunk<&Cpu::opAdda<2, false>>;
+        return sub ? &C::template thunk<&C::template opAdda<2, true>> : &C::template thunk<&C::template opAdda<2, false>>;
     }
     if (opmode == 7) {
         if (!eaOk(op, EA_ALL)) return nullptr;
-        return sub ? &Cpu::thunk<&Cpu::opAdda<4, true>> : &Cpu::thunk<&Cpu::opAdda<4, false>>;
+        return sub ? &C::template thunk<&C::template opAdda<4, true>> : &C::template thunk<&C::template opAdda<4, false>>;
     }
     if (opmode >= 4 && mode <= 1) return sub ? addxSubx<true>(opmode & 3) : addxSubx<false>(opmode & 3);
     return sub ? arith<OP_SUB>(op, EA_ALL) : arith<OP_ADD>(op, EA_ALL);
 }
 
-H decodeLineB(uint16_t op) {
+static H decodeLineB(uint16_t op) {
     int opmode = (op >> 6) & 7;
     int mode = (op >> 3) & 7;
-    if (opmode == 3) return eaOk(op, EA_ALL) ? &Cpu::thunk<&Cpu::opCmpa<2>> : nullptr;
-    if (opmode == 7) return eaOk(op, EA_ALL) ? &Cpu::thunk<&Cpu::opCmpa<4>> : nullptr;
+    if (opmode == 3) return eaOk(op, EA_ALL) ? &C::template thunk<&C::template opCmpa<2>> : nullptr;
+    if (opmode == 7) return eaOk(op, EA_ALL) ? &C::template thunk<&C::template opCmpa<4>> : nullptr;
     if (opmode < 3) {
         int set = EA_ALL;
         if (opmode == 0) set &= ~EA_AN;
@@ -305,17 +307,17 @@ H decodeLineB(uint16_t op) {
     return eaOk(op, EA_DALT) ? arithDnEa<OP_EOR>(opmode & 3) : nullptr;
 }
 
-H decodeLineC(uint16_t op) {
+static H decodeLineC(uint16_t op) {
     int opmode = (op >> 6) & 7;
     int mode = (op >> 3) & 7;
-    if (opmode == 3) return eaOk(op, EA_DATA) ? &Cpu::thunk<&Cpu::opMul<false>> : nullptr;
-    if (opmode == 7) return eaOk(op, EA_DATA) ? &Cpu::thunk<&Cpu::opMul<true>> : nullptr;
-    if ((op & 0xf1f8) == 0xc140 || (op & 0xf1f8) == 0xc148 || (op & 0xf1f8) == 0xc188) return &Cpu::thunk<&Cpu::opExg>;
-    if (opmode == 4 && mode <= 1) return &Cpu::thunk<&Cpu::opBcd<false>>;
+    if (opmode == 3) return eaOk(op, EA_DATA) ? &C::template thunk<&C::template opMul<false>> : nullptr;
+    if (opmode == 7) return eaOk(op, EA_DATA) ? &C::template thunk<&C::template opMul<true>> : nullptr;
+    if ((op & 0xf1f8) == 0xc140 || (op & 0xf1f8) == 0xc148 || (op & 0xf1f8) == 0xc188) return &C::template thunk<&C::opExg>;
+    if (opmode == 4 && mode <= 1) return &C::template thunk<&C::template opBcd<false>>;
     return arith<OP_AND>(op, EA_DATA);
 }
 
-H decodeLineE(uint16_t op) {
+static H decodeLineE(uint16_t op) {
     int sz = (op >> 6) & 3;
     bool left = (op & 0x100) != 0;
     if (sz == 3) {
@@ -327,36 +329,39 @@ H decodeLineE(uint16_t op) {
     int type = (op >> 3) & 3;
     return left ? shiftRegType<true>(type, sz) : shiftRegType<false>(type, sz);
 }
+};
 
 } // namespace
 
-Cpu::Handler Cpu::decode(uint16_t op) {
+template <int MODEL> typename Core<MODEL>::Handler Core<MODEL>::decode(uint16_t op) {
+    using C = Core;
+    using H = Handler;
     H h = nullptr;
     switch (op >> 12) {
-    case 0x0: h = decodeLine0(op); break;
+    case 0x0: h = Decoder<MODEL>::decodeLine0(op); break;
     case 0x1:
     case 0x2:
-    case 0x3: h = decodeMove(op); break;
-    case 0x4: h = decodeLine4(op); break;
-    case 0x5: h = decodeLine5(op); break;
-    case 0x6: h = &Cpu::thunk<&Cpu::opBcc>; break;
-    case 0x7: h = (op & 0x100) ? nullptr : &Cpu::thunk<&Cpu::opMoveq>; break;
-    case 0x8: h = decodeLine8(op); break;
-    case 0x9: h = decodeAddSub(op, true); break;
-    case 0xa: return &Cpu::thunk<&Cpu::opLineA>;
-    case 0xb: h = decodeLineB(op); break;
-    case 0xc: h = decodeLineC(op); break;
-    case 0xd: h = decodeAddSub(op, false); break;
-    case 0xe: h = decodeLineE(op); break;
-    default: return &Cpu::thunk<&Cpu::opLineF>;
+    case 0x3: h = Decoder<MODEL>::decodeMove(op); break;
+    case 0x4: h = Decoder<MODEL>::decodeLine4(op); break;
+    case 0x5: h = Decoder<MODEL>::decodeLine5(op); break;
+    case 0x6: h = &C::template thunk<&C::opBcc>; break;
+    case 0x7: h = (op & 0x100) ? nullptr : &C::template thunk<&C::opMoveq>; break;
+    case 0x8: h = Decoder<MODEL>::decodeLine8(op); break;
+    case 0x9: h = Decoder<MODEL>::decodeAddSub(op, true); break;
+    case 0xa: return &C::template thunk<&C::opLineA>;
+    case 0xb: h = Decoder<MODEL>::decodeLineB(op); break;
+    case 0xc: h = Decoder<MODEL>::decodeLineC(op); break;
+    case 0xd: h = Decoder<MODEL>::decodeAddSub(op, false); break;
+    case 0xe: h = Decoder<MODEL>::decodeLineE(op); break;
+    default: return &C::template thunk<&C::opLineF>;
     }
-    return h ? h : &Cpu::thunk<&Cpu::opIllegal>;
+    return h ? h : &C::template thunk<&C::opIllegal>;
 }
 
 // Decodes every opcode and stores, per opcode, the index of its handler in handlers_ (each distinct handler once). A
 // small open-addressed hash of the handler pointers finds the index; it is static so that a bare-metal stack does not
 // need room for it.
-void Cpu::buildTable() {
+template <int MODEL> void Core<MODEL>::buildTable() {
     static const int HASH = 1024; // a power of two; at most half full, so a probe always finds a free slot quickly
     static_assert(HASH >= 2 * MAX_HANDLERS && (HASH & (HASH - 1)) == 0, "HASH too small or not a power of two");
     static uint16_t slot[HASH];

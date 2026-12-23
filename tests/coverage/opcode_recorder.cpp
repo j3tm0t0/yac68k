@@ -1,5 +1,5 @@
 // Records which opcodes were executed (linked into the tests only in the coverage build, YAC68K_COVERAGE).
-// Without changing the core or the tests, it replaces every entry of the opcode table (Cpu::handlers_) with a
+// Without changing the core or the tests, it replaces every entry of the opcode table (Core<0>::handlers_, through detail::Table68000) with a
 // recording function. At exit it writes <pid>.ops into the directory in the environment variable YAC68K_OPCODE_DIR:
 // 65,536 characters,
 //   0: not executed
@@ -10,14 +10,16 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#include "m68k_core.h" // src/: the opcode table
 #include "yac68k/m68k.h"
 
 namespace {
 
-m68k::Cpu::Handler original[65536];
+typedef m68k::detail::Table68000 T;
+T::Handler original[65536];
 char seen[65536];
 
-void record(m68k::Cpu* cpu, uint16_t op) {
+void record(m68k::Core<0>* cpu, uint16_t op) {
     if (seen[op] == '0') seen[op] = '1';
     if ((op & 0xfe01) == 0x6001 && !(cpu->a_[7] & 1)) seen[op] = '2';
     original[op](cpu, op); // a group 0 exception leaves with longjmp and does not return here
@@ -48,11 +50,11 @@ struct Recorder {
         static NoBus bus;
         static m68k::Cpu cpu(&bus); // the first Cpu builds the table
         for (int op = 0; op < 65536; op++) {
-            original[op] = m68k::Cpu::handlers_[m68k::Cpu::index_[op]];
+            original[op] = T::handlers()[T::index()[op]];
             seen[op] = '0';
         }
         // record() gets the opcode, so every handler of the table can be replaced by it
-        for (int i = 0; i < m68k::Cpu::handlerCount_; i++) m68k::Cpu::handlers_[i] = record;
+        for (int i = 0; i < T::count(); i++) T::handlers()[i] = record;
         atexit(dump);
     }
 } recorder;

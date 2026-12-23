@@ -1,9 +1,80 @@
-// yac68k: saving and restoring the CPU state (CpuState)
+// yac68k: the functions of CpuCore that only read or write the state (registers, CpuState, fast pages)
 #include "yac68k/m68k.h"
 
 namespace m68k {
 
-void Cpu::saveState(CpuState& s) const {
+namespace detail {
+
+CpuCore::CpuCore(Bus* bus) : bus_(bus) {
+    clearFastPages();
+    for (int i = 0; i < 8; i++) d_[i] = a_[i] = 0;
+    inactiveSp_ = 0;
+    pc_ = 0;
+    ird_ = irc_ = 0;
+    flagX_ = flagN_ = flagZ_ = flagV_ = flagC_ = 0;
+    sflag_ = true;
+    tflag_ = false;
+    imask_ = 7;
+}
+
+void CpuCore::getRegisters(Registers& r) const {
+    for (int i = 0; i < 8; i++) r.d[i] = d_[i];
+    for (int i = 0; i < 7; i++) r.a[i] = a_[i];
+    if (sflag_) {
+        r.ssp = a_[7];
+        r.usp = inactiveSp_;
+    } else {
+        r.usp = a_[7];
+        r.ssp = inactiveSp_;
+    }
+    r.sr = getSR();
+    // While stopped by STOP, pc_ points at the next instruction and IRD / IRC still hold STOP and its immediate.
+    // Return the address of the STOP as PC, so that PC and the two prefetch words agree (setRegisters() with them runs
+    // STOP again)
+    r.pc = stopped_ ? pc_ - 4 : pc_;
+    r.prefetch[0] = ird_;
+    r.prefetch[1] = irc_;
+}
+
+void CpuCore::setRegisters(const Registers& r) {
+    for (int i = 0; i < 8; i++) d_[i] = r.d[i];
+    for (int i = 0; i < 7; i++) a_[i] = r.a[i];
+    tflag_ = (r.sr & 0x8000) != 0;
+    sflag_ = (r.sr & 0x2000) != 0;
+    imask_ = (r.sr >> 8) & 7;
+    setCCR((uint8_t)r.sr);
+    if (sflag_) {
+        a_[7] = r.ssp;
+        inactiveSp_ = r.usp;
+    } else {
+        a_[7] = r.usp;
+        inactiveSp_ = r.ssp;
+    }
+    pc_ = r.pc;
+    ird_ = r.prefetch[0];
+    irc_ = r.prefetch[1];
+    halted_ = stopped_ = false;
+    inGroup0_ = false;
+    faultPcSet_ = false;
+    faultNotInstr_ = false;
+}
+
+void CpuCore::setFastPage(bool supervisor, int page, const uint8_t* read, uint8_t* write) {
+    page &= FAST_PAGES - 1;
+    fastRead_[supervisor ? 1 : 0][page] = read;
+    fastWrite_[supervisor ? 1 : 0][page] = write;
+}
+
+void CpuCore::clearFastPages() {
+    for (int s = 0; s < 2; s++) {
+        for (int i = 0; i < FAST_PAGES; i++) {
+            fastRead_[s][i] = nullptr;
+            fastWrite_[s][i] = nullptr;
+        }
+    }
+}
+
+void CpuCore::saveState(CpuState& s) const {
     s.version = CpuState::VERSION;
     for (int i = 0; i < 8; i++) {
         s.d[i] = d_[i];
@@ -35,7 +106,7 @@ void Cpu::saveState(CpuState& s) const {
     s.curOp = curOp_;
 }
 
-bool Cpu::loadState(const CpuState& s) {
+bool CpuCore::loadState(const CpuState& s) {
     if (s.version != CpuState::VERSION) return false;
     if ((s.flagX | s.flagN | s.flagZ | s.flagV | s.flagC) > 1) return false;
     if (s.imask < 0 || s.imask > 7 || s.ipl < 0 || s.ipl > 7 || s.lastIpl < 0 || s.lastIpl > 7) return false;
@@ -73,11 +144,15 @@ bool Cpu::loadState(const CpuState& s) {
 
 #if __cplusplus < 201703L
 // Before C++17, odr-used static constexpr members need a definition outside the class
+constexpr int CpuCore::FAST_PAGES;
+constexpr uint32_t CpuCore::NO_FAULT_PC;
+#endif
+
+} // namespace detail
+
+#if __cplusplus < 201703L
 constexpr uint32_t CpuState::VERSION;
 constexpr int Cpu::FAST_PAGES;
-constexpr int Cpu::MAX_HANDLERS;
-constexpr uint32_t Cpu::NO_FAULT_PC;
-constexpr uint64_t Cpu::RUN_SLACK;
 #endif
 
 } // namespace m68k

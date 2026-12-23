@@ -13,7 +13,7 @@ static inline bool isRegOrImm(int mode, int reg) { return mode <= 1 || (mode == 
 
 // ---------------------------------------------------------------- arithmetic and logic
 
-template <int S, int OP> void Cpu::opArithEaDn(uint16_t op) {
+template <int MODEL> template <int S, int OP> void Core<MODEL>::opArithEaDn(uint16_t op) {
     int mode = MODE, reg = REG, dn = REG9;
     uint32_t addr = 0;
     uint32_t s = readOperand<S>(mode, reg, addr);
@@ -31,7 +31,7 @@ template <int S, int OP> void Cpu::opArithEaDn(uint16_t op) {
     if (OP != OP_CMP) setD<S>(dn, r);
 }
 
-template <int S, int OP> void Cpu::opArithDnEa(uint16_t op) {
+template <int MODEL> template <int S, int OP> void Core<MODEL>::opArithDnEa(uint16_t op) {
     int mode = MODE, reg = REG, dn = REG9;
     uint32_t s = d_[dn] & Mask<S>::v;
     if (mode == 0) { // EOR Dn,Dn
@@ -55,7 +55,7 @@ template <int S, int OP> void Cpu::opArithDnEa(uint16_t op) {
     writeBack<S>(addr, r);
 }
 
-template <int S, bool SUB> void Cpu::opAddxSubx(uint16_t op) {
+template <int MODEL> template <int S, bool SUB> void Core<MODEL>::opAddxSubx(uint16_t op) {
     int rx = REG9, ry = REG;
     if (!(op & 8)) {
         uint32_t r = SUB ? sub<S>(d_[ry], d_[rx], flagX_, true) : add<S>(d_[ry], d_[rx], flagX_, true);
@@ -89,7 +89,7 @@ template <int S, bool SUB> void Cpu::opAddxSubx(uint16_t op) {
     write<S>(a_[rx], r);
 }
 
-template <int S, bool SUB> void Cpu::opAdda(uint16_t op) {
+template <int MODEL> template <int S, bool SUB> void Core<MODEL>::opAdda(uint16_t op) {
     int mode = MODE, reg = REG, an = REG9;
     uint32_t addr = 0;
     uint32_t s = readOperand<S>(mode, reg, addr);
@@ -99,7 +99,7 @@ template <int S, bool SUB> void Cpu::opAdda(uint16_t op) {
     idle(S == 2 ? 4 : (isRegOrImm(mode, reg) ? 4 : 2));
 }
 
-template <int S> void Cpu::opCmpa(uint16_t op) {
+template <int MODEL> template <int S> void Core<MODEL>::opCmpa(uint16_t op) {
     int mode = MODE, reg = REG, an = REG9;
     uint32_t addr = 0;
     uint32_t s = readOperand<S>(mode, reg, addr);
@@ -109,7 +109,7 @@ template <int S> void Cpu::opCmpa(uint16_t op) {
     idle(2);
 }
 
-template <int S> void Cpu::opCmpm(uint16_t op) {
+template <int MODEL> template <int S> void Core<MODEL>::opCmpm(uint16_t op) {
     int ax = REG9, ay = REG;
     setFaultPc(pc_ + 4);
     // On an address error on the source, Ay has advanced by 2 (even for long); on the destination, Ay has advanced by
@@ -126,7 +126,7 @@ template <int S> void Cpu::opCmpm(uint16_t op) {
     prefetch();
 }
 
-template <int S, int OP> void Cpu::opImm(uint16_t op) {
+template <int MODEL> template <int S, int OP> void Core<MODEL>::opImm(uint16_t op) {
     int mode = MODE, reg = REG;
     uint32_t imm = readImm<S>();
     uint32_t d, addr = 0;
@@ -154,7 +154,7 @@ template <int S, int OP> void Cpu::opImm(uint16_t op) {
     }
 }
 
-template <int OP> void Cpu::opImmSr(uint16_t op) {
+template <int MODEL> template <int OP> void Core<MODEL>::opImmSr(uint16_t op) {
     bool toSr = (op & 0x40) != 0;
     if (toSr && !sflag_) {
         privilegeViolation();
@@ -177,7 +177,7 @@ template <int OP> void Cpu::opImmSr(uint16_t op) {
 
 // ADDQ and SUBQ are separate functions rather than one with a bool template parameter (a compiler, Apple clang 15,
 // miscompiled the combined form)
-template <int S> void Cpu::opAddq(uint16_t op) {
+template <int MODEL> template <int S> void Core<MODEL>::opAddq(uint16_t op) {
     int mode = MODE, reg = REG;
     uint32_t q = REG9;
     if (q == 0) q = 8;
@@ -201,7 +201,7 @@ template <int S> void Cpu::opAddq(uint16_t op) {
     writeBack<S>(addr, r);
 }
 
-template <int S> void Cpu::opSubq(uint16_t op) {
+template <int MODEL> template <int S> void Core<MODEL>::opSubq(uint16_t op) {
     int mode = MODE, reg = REG;
     uint32_t q = REG9;
     if (q == 0) q = 8;
@@ -232,7 +232,7 @@ template <int S> void Cpu::opSubq(uint16_t op) {
 //   the high word and leave V and C unchanged. The other modes set them as usual
 // - Memory source: (An) and (An)+ (and an absolute long write done before the extension words are refilled) set N and Z
 //   from the last word read, the other modes from the first word read (the high word), and clear V and C
-void Cpu::moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int sreg, int dmode, bool absLongMem) {
+template <int MODEL> void Core<MODEL>::moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int sreg, int dmode, bool absLongMem) {
     if (!isRegOrImm(smode, sreg)) {
         bool last = absLongMem || dmode == 2 || dmode == 3; // reads the high word first, then the low word
         setNZ<2>(last ? v & 0xffff : v >> 16);
@@ -247,7 +247,7 @@ void Cpu::moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int sreg, int
     addressError(addr, true, false);
 }
 
-template <int S> void Cpu::opMove(uint16_t op) {
+template <int MODEL> template <int S> void Core<MODEL>::opMove(uint16_t op) {
     int smode = MODE, sreg = REG;
     int dmode = (op >> 6) & 7, dreg = REG9;
     uint32_t addr = 0;
@@ -314,7 +314,7 @@ template <int S> void Cpu::opMove(uint16_t op) {
     }
 }
 
-template <int S> void Cpu::opMovea(uint16_t op) {
+template <int MODEL> template <int S> void Core<MODEL>::opMovea(uint16_t op) {
     int smode = MODE, sreg = REG;
     uint32_t addr = 0;
     uint32_t v = readOperand<S>(smode, sreg, addr);
@@ -323,7 +323,7 @@ template <int S> void Cpu::opMovea(uint16_t op) {
     prefetch();
 }
 
-void Cpu::opMoveq(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opMoveq(uint16_t op) {
     uint32_t v = sext8(op);
     d_[REG9] = v;
     setNZ<4>(v);
@@ -331,7 +331,7 @@ void Cpu::opMoveq(uint16_t op) {
     prefetch();
 }
 
-template <int S, int OP> void Cpu::opUnary(uint16_t op) {
+template <int MODEL> template <int S, int OP> void Core<MODEL>::opUnary(uint16_t op) {
     int mode = MODE, reg = REG;
     uint32_t d, addr = 0;
     if (mode == 0)
@@ -360,14 +360,14 @@ template <int S, int OP> void Cpu::opUnary(uint16_t op) {
     }
 }
 
-template <int S> void Cpu::opTst(uint16_t op) {
+template <int MODEL> template <int S> void Core<MODEL>::opTst(uint16_t op) {
     uint32_t addr = 0;
     uint32_t v = readOperand<S>(MODE, REG, addr);
     logic<S>(v);
     prefetch();
 }
 
-void Cpu::opTas(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     int mode = MODE, reg = REG;
     if (mode == 0) {
         logic<1>(d_[reg]);
@@ -385,7 +385,7 @@ void Cpu::opTas(uint16_t op) {
     prefetch();
 }
 
-void Cpu::opScc(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opScc(uint16_t op) {
     int mode = MODE, reg = REG;
     bool t = cond((op >> 8) & 15);
     uint32_t v = t ? 0xff : 0;
@@ -401,7 +401,7 @@ void Cpu::opScc(uint16_t op) {
     write<1>(addr, v);
 }
 
-void Cpu::opSwap(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opSwap(uint16_t op) {
     uint32_t v = d_[REG];
     v = (v >> 16) | (v << 16);
     d_[REG] = v;
@@ -409,7 +409,7 @@ void Cpu::opSwap(uint16_t op) {
     prefetch();
 }
 
-template <int S> void Cpu::opExt(uint16_t op) {
+template <int MODEL> template <int S> void Core<MODEL>::opExt(uint16_t op) {
     int reg = REG;
     if (S == 2) {
         uint32_t v = sext8(d_[reg]) & 0xffff;
@@ -423,7 +423,7 @@ template <int S> void Cpu::opExt(uint16_t op) {
     prefetch();
 }
 
-void Cpu::opExg(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opExg(uint16_t op) {
     int rx = REG9, ry = REG;
     uint32_t t;
     switch ((op >> 3) & 0x1f) {
@@ -447,7 +447,7 @@ void Cpu::opExg(uint16_t op) {
     idle(2);
 }
 
-void Cpu::opMoveFromSr(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opMoveFromSr(uint16_t op) {
     int mode = MODE, reg = REG;
     uint16_t v = getSR();
     if (mode == 0) {
@@ -462,7 +462,7 @@ void Cpu::opMoveFromSr(uint16_t op) {
     write<2>(addr, v);
 }
 
-void Cpu::opMoveToCcr(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opMoveToCcr(uint16_t op) {
     uint32_t addr = 0;
     uint32_t v = readOperand<2>(MODE, REG, addr);
     setCCR((uint8_t)v);
@@ -470,7 +470,7 @@ void Cpu::opMoveToCcr(uint16_t op) {
     refetch();
 }
 
-void Cpu::opMoveToSr(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opMoveToSr(uint16_t op) {
     if (!sflag_) {
         privilegeViolation();
         return;
@@ -482,7 +482,7 @@ void Cpu::opMoveToSr(uint16_t op) {
     refetch();
 }
 
-void Cpu::opMoveUsp(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opMoveUsp(uint16_t op) {
     if (!sflag_) {
         privilegeViolation();
         return;
@@ -494,7 +494,7 @@ void Cpu::opMoveUsp(uint16_t op) {
     prefetch();
 }
 
-template <int S> void Cpu::opMovemToMem(uint16_t op) {
+template <int MODEL> template <int S> void Core<MODEL>::opMovemToMem(uint16_t op) {
     int mode = MODE, reg = REG;
     uint16_t mask = readExt();
     setFaultPc(pc_ + 4);
@@ -524,7 +524,7 @@ template <int S> void Cpu::opMovemToMem(uint16_t op) {
     prefetch();
 }
 
-template <int S> void Cpu::opMovemToReg(uint16_t op) {
+template <int MODEL> template <int S> void Core<MODEL>::opMovemToReg(uint16_t op) {
     int mode = MODE, reg = REG;
     uint16_t mask = readExt();
     uint32_t addr = (mode == 3) ? a_[reg] : ea<S>(mode, reg);
@@ -548,7 +548,7 @@ template <int S> void Cpu::opMovemToReg(uint16_t op) {
     prefetch();
 }
 
-template <int S> void Cpu::opMovep(uint16_t op) {
+template <int MODEL> template <int S> void Core<MODEL>::opMovep(uint16_t op) {
     int dx = REG9, ay = REG;
     uint32_t addr = a_[ay] + sext16(readExt());
     if (!(op & 0x80)) { // memory to register
@@ -564,7 +564,7 @@ template <int S> void Cpu::opMovep(uint16_t op) {
 
 // ---------------------------------------------------------------- program control
 
-void Cpu::opBcc(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opBcc(uint16_t op) {
     int cc = (op >> 8) & 15;
     uint32_t disp = sext8(op);
     bool word = (op & 0xff) == 0;
@@ -588,7 +588,7 @@ void Cpu::opBcc(uint16_t op) {
     prefetch();
 }
 
-void Cpu::opDbcc(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opDbcc(uint16_t op) {
     int reg = REG;
     if (cond((op >> 8) & 15)) {
         idle(4);
@@ -618,12 +618,12 @@ void Cpu::opDbcc(uint16_t op) {
     prefetch();
 }
 
-void Cpu::opLea(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opLea(uint16_t op) {
     a_[REG9] = ea<4>(MODE, REG, 2, 2);
     prefetch();
 }
 
-void Cpu::opPea(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opPea(uint16_t op) {
     int mode = MODE, reg = REG;
     uint32_t addr = ea<4>(mode, reg, 2, 2);
     if (mode == 7 && reg <= 1) { // absolute: the push comes before the prefetch
@@ -639,7 +639,7 @@ void Cpu::opPea(uint16_t op) {
     push32(addr);
 }
 
-void Cpu::opJmp(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opJmp(uint16_t op) {
     uint32_t t = eaControlJump(MODE, REG);
     jump(t);
 }
@@ -650,7 +650,7 @@ static inline int jumpExtWords(int mode, int reg) {
     return 1;
 }
 
-void Cpu::opJsr(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opJsr(uint16_t op) {
     int mode = MODE, reg = REG;
     uint32_t t = eaControlJump(mode, reg);
     uint32_t ret = pc_ + 2 + 2 * jumpExtWords(mode, reg);
@@ -665,12 +665,12 @@ void Cpu::opJsr(uint16_t op) {
     irc_ = fetch(t + 2);
 }
 
-void Cpu::opRts(uint16_t) {
+template <int MODEL> void Core<MODEL>::opRts(uint16_t) {
     uint32_t t = pop32();
     jump(t);
 }
 
-void Cpu::opRtr(uint16_t) {
+template <int MODEL> void Core<MODEL>::opRtr(uint16_t) {
     uint16_t ccr = (uint16_t)read<2>(a_[7]);
     a_[7] += 2;
     uint32_t t = pop32();
@@ -678,7 +678,7 @@ void Cpu::opRtr(uint16_t) {
     jump(t);
 }
 
-void Cpu::opRte(uint16_t) {
+template <int MODEL> void Core<MODEL>::opRte(uint16_t) {
     if (!sflag_) {
         privilegeViolation();
         return;
@@ -691,14 +691,14 @@ void Cpu::opRte(uint16_t) {
     jump(pc);
 }
 
-void Cpu::opTrap(uint16_t op) { exception(32 + (op & 15), pc_ + 2, 4); }
+template <int MODEL> void Core<MODEL>::opTrap(uint16_t op) { exception(32 + (op & 15), pc_ + 2, 4); }
 
-void Cpu::opTrapv(uint16_t) {
+template <int MODEL> void Core<MODEL>::opTrapv(uint16_t) {
     prefetch();
     if (flagV_) exception(7, pc_, 0);
 }
 
-void Cpu::opLink(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opLink(uint16_t op) {
     int an = REG;
     uint32_t disp = sext16(readExt());
     // LINK A7 pushes the value A7 had before the decrement (as SingleStepTests/m68000; README, Tests)
@@ -709,7 +709,7 @@ void Cpu::opLink(uint16_t op) {
     prefetch();
 }
 
-void Cpu::opUnlk(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opUnlk(uint16_t op) {
     int an = REG;
     // Read from An before changing A7. If An is odd, an address error with A7 unchanged (as SingleStepTests/m68000)
     setFaultPc(pc_ + 4);
@@ -719,9 +719,9 @@ void Cpu::opUnlk(uint16_t op) {
     prefetch();
 }
 
-void Cpu::opNop(uint16_t) { prefetch(); }
+template <int MODEL> void Core<MODEL>::opNop(uint16_t) { prefetch(); }
 
-void Cpu::opReset(uint16_t) {
+template <int MODEL> void Core<MODEL>::opReset(uint16_t) {
     if (!sflag_) {
         privilegeViolation();
         return;
@@ -731,7 +731,7 @@ void Cpu::opReset(uint16_t) {
     prefetch();
 }
 
-void Cpu::opStop(uint16_t) {
+template <int MODEL> void Core<MODEL>::opStop(uint16_t) {
     if (!sflag_) {
         privilegeViolation();
         return;
@@ -746,15 +746,15 @@ void Cpu::opStop(uint16_t) {
 }
 
 // No trace exception after an instruction that was not executed (illegal, line A / F, privilege violation)
-void Cpu::opIllegal(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opIllegal(uint16_t op) {
     noTrace_ = true;
     illegal(op);
 }
-void Cpu::opLineA(uint16_t) {
+template <int MODEL> void Core<MODEL>::opLineA(uint16_t) {
     noTrace_ = true;
     exception(10, pc_, 4);
 }
-void Cpu::opLineF(uint16_t) {
+template <int MODEL> void Core<MODEL>::opLineF(uint16_t) {
     noTrace_ = true;
     exception(11, pc_, 4);
 }
@@ -776,7 +776,7 @@ static inline int bitRegIdle(int op, int bit) {
     return op == BIT_CLR ? n + 2 : n;
 }
 
-template <int OP> void Cpu::opBitDyn(uint16_t op) {
+template <int MODEL> template <int OP> void Core<MODEL>::opBitDyn(uint16_t op) {
     int mode = MODE, reg = REG;
     uint32_t bitsrc = d_[REG9];
     if (mode == 0) {
@@ -799,7 +799,7 @@ template <int OP> void Cpu::opBitDyn(uint16_t op) {
     write<1>(addr, bitOp<OP>(v, bit));
 }
 
-template <int OP> void Cpu::opBitImm(uint16_t op) {
+template <int MODEL> template <int OP> void Core<MODEL>::opBitImm(uint16_t op) {
     int mode = MODE, reg = REG;
     int bitsrc = readExt() & 0xff;
     if (mode == 0) {
@@ -820,7 +820,7 @@ template <int OP> void Cpu::opBitImm(uint16_t op) {
 
 // ---------------------------------------------------------------- shifts and rotates
 
-template <int S, int TYPE, bool LEFT> uint32_t Cpu::shift(uint32_t v, int count) {
+template <int MODEL> template <int S, int TYPE, bool LEFT> uint32_t Core<MODEL>::shift(uint32_t v, int count) {
     const uint32_t m = Mask<S>::v, msb = Msb<S>::v;
     v &= m;
     flagV_ = 0;
@@ -854,7 +854,7 @@ template <int S, int TYPE, bool LEFT> uint32_t Cpu::shift(uint32_t v, int count)
     return v;
 }
 
-template <int S, int TYPE, bool LEFT> void Cpu::opShiftReg(uint16_t op) {
+template <int MODEL> template <int S, int TYPE, bool LEFT> void Core<MODEL>::opShiftReg(uint16_t op) {
     int reg = REG;
     int count = (op & 0x20) ? (int)(d_[REG9] & 63) : (REG9 ? REG9 : 8);
     uint32_t r = shift<S, TYPE, LEFT>(d_[reg], count);
@@ -863,7 +863,7 @@ template <int S, int TYPE, bool LEFT> void Cpu::opShiftReg(uint16_t op) {
     setD<S>(reg, r);
 }
 
-template <int TYPE, bool LEFT> void Cpu::opShiftMem(uint16_t op) {
+template <int MODEL> template <int TYPE, bool LEFT> void Core<MODEL>::opShiftMem(uint16_t op) {
     uint32_t addr = ea<2>(MODE, REG);
     uint32_t v = read<2>(addr);
     uint32_t r = shift<2, TYPE, LEFT>(v, 1);
@@ -873,7 +873,7 @@ template <int TYPE, bool LEFT> void Cpu::opShiftMem(uint16_t op) {
 
 // ---------------------------------------------------------------- multiply and divide
 
-template <bool SIGNED> void Cpu::opMul(uint16_t op) {
+template <int MODEL> template <bool SIGNED> void Core<MODEL>::opMul(uint16_t op) {
     uint32_t addr = 0;
     uint32_t s = readOperand<2>(MODE, REG, addr);
     int dn = REG9;
@@ -937,7 +937,7 @@ static int divsCycles(int32_t dividend, int16_t divisor) {
     return 150 + sign - 2 * popcount16((num / den) & 0xfffe);
 }
 
-template <bool SIGNED> void Cpu::opDiv(uint16_t op) {
+template <int MODEL> template <bool SIGNED> void Core<MODEL>::opDiv(uint16_t op) {
     uint32_t addr = 0;
     uint32_t s = readOperand<2>(MODE, REG, addr);
     int dn = REG9;
@@ -988,7 +988,7 @@ template <bool SIGNED> void Cpu::opDiv(uint16_t op) {
     prefetch();
 }
 
-void Cpu::opChk(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opChk(uint16_t op) {
     uint32_t addr = 0;
     int16_t bound = (int16_t)readOperand<2>(MODE, REG, addr);
     int16_t v = (int16_t)d_[REG9];
@@ -1013,7 +1013,7 @@ void Cpu::opChk(uint16_t op) {
 
 // ---------------------------------------------------------------- BCD
 
-template <bool SUB> void Cpu::opBcd(uint16_t op) {
+template <int MODEL> template <bool SUB> void Core<MODEL>::opBcd(uint16_t op) {
     int rx = REG9, ry = REG;
     if (!(op & 8)) {
         uint8_t r = SUB ? sbcd((uint8_t)d_[ry], (uint8_t)d_[rx]) : abcd((uint8_t)d_[ry], (uint8_t)d_[rx]);
@@ -1033,7 +1033,7 @@ template <bool SUB> void Cpu::opBcd(uint16_t op) {
     write<1>(a_[rx], r);
 }
 
-void Cpu::opNbcd(uint16_t op) {
+template <int MODEL> void Core<MODEL>::opNbcd(uint16_t op) {
     int mode = MODE, reg = REG;
     if (mode == 0) {
         uint8_t r = sbcd((uint8_t)d_[reg], 0);

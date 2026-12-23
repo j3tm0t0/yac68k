@@ -5,6 +5,7 @@
 // instruction with setjmp/longjmp.
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef YAC68K_SETJMP_HEADER
@@ -107,58 +108,29 @@ struct CpuState {
     uint16_t curOp;
 };
 
-class Cpu {
+namespace detail {
+
+// The state of the CPU, shared by all models, and the functions that only read or write the state. The instruction
+// code is in the class template Core<MODEL> (src/m68k_core.h), derived from this class without data members of its
+// own. Internal: use Cpu.
+class CpuCore {
 public:
-    // Save and restore the state. loadState() returns false and changes nothing if the version or a value is out
-    // of range (flags other than 0 / 1, imask / ipl / lastIpl outside 0..7).
+    explicit CpuCore(Bus* bus);
+    // Placement form only: Cpu constructs a model's core in its own storage (no heap, and no need for <new>)
+    static void* operator new(size_t, void* p) noexcept { return p; }
+    static void operator delete(void*, void*) noexcept {}
+
     void saveState(CpuState& s) const;
     bool loadState(const CpuState& s);
-    explicit Cpu(Bus* bus);
-
-    // Power-on / reset: read SSP and PC from vectors 0 and 1
-    void reset();
-    // Execute one instruction (or one exception) and return the cycles used (correct while that is below 2^31)
-    int step();
-    // Run until at least `cycles` cycles have passed and return the cycles used (usually a little more than asked).
-    // Returns 0 without running for cycles <= 0. The cycle counter may wrap around.
-    int64_t run(int64_t cycles);
-
-    // Interrupt request level (0..7). Set it whenever it changes.
-    // The rising edge to level 7 (NMI) is sampled only between instructions; going 7 -> 0 within one instruction
-    // loses it.
-    void setIPL(int level) { ipl_ = level & 7; }
-
     void getRegisters(Registers& r) const;
     void setRegisters(const Registers& r);
-
-    uint64_t cycles() const { return cycles_; }
-    // Add wait states (n >= 0). run() stops correctly as long as one instruction, with its exception processing and
-    // all waits, takes less than 2^62 cycles.
-    void addCycles(int n) { cycles_ += n; }
-    // Replace the cycle counter (e.g. to convert to the host's time base when the CPU clock changes)
-    void setCycles(uint64_t c) { cycles_ = c; }
-    bool halted() const { return halted_; }
-    bool stopped() const { return stopped_; }
-    // Stopped by STOP and the current interrupt request does not wake it (the next step() only waits 4 cycles).
-    // Same condition as interrupt acceptance: a level above the mask, or a rising edge to level 7 (NMI), wakes it.
     bool waitingInStop() const {
         return stopped_ && !halted_ && !(ipl_ > imask_ || (ipl_ == 7 && (nmiPending_ || lastIpl_ != 7)));
     }
-
-    [[noreturn]] void busError(uint32_t addr, bool write, int fc);
-
-    // Fast memory pages. The 24-bit space is split into 64 KB pages. For a page that points to host memory (the
-    // byte at the page's first address; big-endian like the 68000), the CPU reads and writes it directly without
-    // calling the Bus. nullptr pages (the default) go through the Bus.
-    // Use it only for memory without side effects that never gives a bus error (RAM, ROM reads).
-    // TAS never uses the pages and always calls the Bus.
-    // supervisor: separate tables for supervisor (FC 5, 6) and user (FC 1, 2) accesses.
-    // The tables may be changed inside a Bus callback (in the middle of an instruction).
     static constexpr int FAST_PAGES = 256;
     void setFastPage(bool supervisor, int page, const uint8_t* read, uint8_t* write);
     void clearFastPages();
 
-    // Everything below is internal (used by the instruction handlers) and may change between 0.x versions.
     uint32_t d_[8];
     uint32_t a_[8];       // a_[7] is the active SP
     uint32_t inactiveSp_; // USP if S = 1, else SSP
@@ -169,11 +141,6 @@ public:
     bool sflag_, tflag_;
     int imask_;
 
-    // Instruction handler. Cheaper to call than a pointer to member function, and the table is half the size
-    using Handler = void (*)(Cpu*, uint16_t);
-    template <void (Cpu::*M)(uint16_t)> static void thunk(Cpu* c, uint16_t op) { (c->*M)(op); }
-
-public: // internal
     Bus* bus_;
     uint64_t cycles_ = 0;
     int ipl_ = 0;
@@ -197,140 +164,98 @@ public: // internal
     bool traceAtStart_ = false; // not used by the core
     jmp_buf abort_;
 
-    // Opcode table: a 16-bit index per opcode into the distinct handlers (128 KB and a small array, instead of 65536
-    // pointers). The 68000 has fewer than 200 distinct handlers; MAX_HANDLERS leaves room for later models.
-    static constexpr int MAX_HANDLERS = 512;
-    static uint16_t index_[65536];
-    static Handler handlers_[MAX_HANDLERS];
-    static int handlerCount_;
-    static bool tableReady_;
-    static void buildTable();
-    static Handler decode(uint16_t op);
-    void execOne();
-    void runUntil(uint64_t end);
-    void runElapsed(uint64_t start, uint64_t n);
-    // Bound on how far one instruction (with its exception processing and addCycles() calls) can run past the end
-    // of run(). Below 2^64 - RUN_SLACK the end is compared directly; closer to the wrap, the elapsed cycles are.
-    static constexpr uint64_t RUN_SLACK = (uint64_t)1 << 62;
-
     // ---- SR ----
-public: // internal (use getRegisters() / setRegisters())
-    uint16_t getSR() const;
-    void setSR(uint16_t sr);
-    void setCCR(uint8_t ccr);
-public: // internal
-    void setSupervisor(bool s);
+    uint16_t getSR() const {
+        return (uint16_t)((tflag_ ? 0x8000 : 0) | (sflag_ ? 0x2000 : 0) | (imask_ << 8) | (flagX_ << 4) |
+                          (flagN_ << 3) | (flagZ_ << 2) | (flagV_ << 1) | flagC_);
+    }
+    void setCCR(uint8_t ccr) {
+        flagX_ = (ccr >> 4) & 1;
+        flagN_ = (ccr >> 3) & 1;
+        flagZ_ = (ccr >> 2) & 1;
+        flagV_ = (ccr >> 1) & 1;
+        flagC_ = ccr & 1;
+    }
+    void setSupervisor(bool s) {
+        if (s != sflag_) {
+            uint32_t t = a_[7];
+            a_[7] = inactiveSp_;
+            inactiveSp_ = t;
+            sflag_ = s;
+        }
+    }
+    void setSR(uint16_t sr) {
+        tflag_ = (sr & 0x8000) != 0;
+        setSupervisor((sr & 0x2000) != 0);
+        imask_ = (sr >> 8) & 7;
+        setCCR((uint8_t)sr);
+    }
     int fcData() const { return sflag_ ? FC_SUPER_DATA : FC_USER_DATA; }
     int fcProg() const { return sflag_ ? FC_SUPER_PROG : FC_USER_PROG; }
-
-    // ---- bus access ----
     void idle(int n) { cycles_ += n; }
     const uint8_t* fastRead_[2][FAST_PAGES]; // [0] user, [1] supervisor
     uint8_t* fastWrite_[2][FAST_PAGES];
-    uint16_t readWordRaw(uint32_t addr, int fc);
-    void writeWordRaw(uint32_t addr, uint16_t v, int fc);
-    uint8_t readByteRaw(uint32_t addr, int fc);
-    void writeByteRaw(uint32_t addr, uint8_t v, int fc);
-    template <int S> uint32_t read(uint32_t addr, bool prog = false);
-    template <int S> void write(uint32_t addr, uint32_t v);
-    template <int S> void writeLongLowFirst(uint32_t addr, uint32_t v);
-    template <int S> void writeBack(uint32_t addr, uint32_t v);
-    uint16_t fetch(uint32_t addr);
-    uint16_t readExt();
-    uint32_t readExtLong();
-    void prefetch();
-    void refetch();
-    void jump(uint32_t addr, int gap = 0);
-    void jumpVector(uint32_t addr);
-    void push32(uint32_t v);
-    uint32_t pop32();
-    uint32_t readPredecLong(int reg);
+};
 
-    // ---- exceptions ----
-    void exception(int vector, uint32_t pushPc, int idleBefore);
-    [[noreturn]] void addressError(uint32_t addr, bool write, bool prog);
-    [[noreturn]] void group0(int vector, uint32_t addr, bool write, int fc);
-    void interrupt(int level);
-    void privilegeViolation();
-    void illegal(uint16_t op);
+} // namespace detail
 
-    // ---- effective addresses ----
-    uint32_t indexValue(uint16_t ext);
-    template <int S> uint32_t ea(int mode, int reg, int pdIdle = 2, int idxIdle = 0);
-    uint32_t eaControlJump(int mode, int reg);
-    template <int S> uint32_t readOperand(int mode, int reg, uint32_t& addr);
-    template <int S> void writeOperand(int mode, int reg, uint32_t addr, uint32_t v);
-    template <int S> uint32_t readImm();
-    template <int S> void setD(int r, uint32_t v);
-    bool cond(int cc) const;
-    template <int S> void setNZ(uint32_t v);
+class Cpu {
+public:
+    // Save and restore the state. loadState() returns false and changes nothing if the version or a value is out
+    // of range (flags other than 0 / 1, imask / ipl / lastIpl outside 0..7).
+    void saveState(CpuState& s) const { core()->saveState(s); }
+    bool loadState(const CpuState& s) { return core()->loadState(s); }
+    explicit Cpu(Bus* bus);
 
-    // ---- arithmetic ----
-    template <int S> uint32_t add(uint32_t s, uint32_t d, uint32_t x, bool addx);
-    template <int S> uint32_t sub(uint32_t s, uint32_t d, uint32_t x, bool subx);
-    template <int S> void cmp(uint32_t s, uint32_t d);
-    template <int S> uint32_t logic(uint32_t v);
+    // Power-on / reset: read SSP and PC from vectors 0 and 1
+    void reset();
+    // Execute one instruction (or one exception) and return the cycles used (correct while that is below 2^31)
+    int step();
+    // Run until at least `cycles` cycles have passed and return the cycles used (usually a little more than asked).
+    // Returns 0 without running for cycles <= 0. The cycle counter may wrap around.
+    int64_t run(int64_t cycles);
 
-    // ---- instructions ----
-    template <int S, int OP> void opArithEaDn(uint16_t op);
-    template <int S, int OP> void opArithDnEa(uint16_t op);
-    template <int S, bool SUB> void opAddxSubx(uint16_t op);
-    template <int S, bool SUB> void opAdda(uint16_t op);
-    template <int S> void opCmpa(uint16_t op);
-    template <int S> void opCmpm(uint16_t op);
-    template <int S, int OP> void opImm(uint16_t op);
-    template <int OP> void opImmSr(uint16_t op);
-    template <int S> void opAddq(uint16_t op);
-    template <int S> void opSubq(uint16_t op);
-    template <int S> void opMove(uint16_t op);
-    [[noreturn]] void moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int sreg, int dmode, bool absLongMem);
-    template <int S> void opMovea(uint16_t op);
-    void opMoveq(uint16_t op);
-    template <int S, int OP> void opUnary(uint16_t op);
-    template <int S> void opTst(uint16_t op);
-    void opTas(uint16_t op);
-    void opScc(uint16_t op);
-    void opDbcc(uint16_t op);
-    void opBcc(uint16_t op);
-    void opLea(uint16_t op);
-    void opPea(uint16_t op);
-    void opJmp(uint16_t op);
-    void opJsr(uint16_t op);
-    void opRts(uint16_t op);
-    void opRtr(uint16_t op);
-    void opRte(uint16_t op);
-    void opTrap(uint16_t op);
-    void opTrapv(uint16_t op);
-    void opLink(uint16_t op);
-    void opUnlk(uint16_t op);
-    void opMoveUsp(uint16_t op);
-    void opNop(uint16_t op);
-    void opReset(uint16_t op);
-    void opStop(uint16_t op);
-    void opIllegal(uint16_t op);
-    void opLineA(uint16_t op);
-    void opLineF(uint16_t op);
-    void opSwap(uint16_t op);
-    template <int S> void opExt(uint16_t op);
-    void opExg(uint16_t op);
-    void opMoveFromSr(uint16_t op);
-    void opMoveToCcr(uint16_t op);
-    void opMoveToSr(uint16_t op);
-    template <int S> void opMovemToMem(uint16_t op);
-    template <int S> void opMovemToReg(uint16_t op);
-    template <int S> void opMovep(uint16_t op);
-    template <int OP> void opBitDyn(uint16_t op);
-    template <int OP> void opBitImm(uint16_t op);
-    template <int S, int TYPE, bool LEFT> void opShiftReg(uint16_t op);
-    template <int TYPE, bool LEFT> void opShiftMem(uint16_t op);
-    template <int S, int TYPE, bool LEFT> uint32_t shift(uint32_t v, int count);
-    template <bool SIGNED> void opMul(uint16_t op);
-    template <bool SIGNED> void opDiv(uint16_t op);
-    void opChk(uint16_t op);
-    template <bool SUB> void opBcd(uint16_t op);
-    void opNbcd(uint16_t op);
-    uint8_t abcd(uint8_t s, uint8_t d);
-    uint8_t sbcd(uint8_t s, uint8_t d);
+    // Interrupt request level (0..7). Set it whenever it changes.
+    // The rising edge to level 7 (NMI) is sampled only between instructions; going 7 -> 0 within one instruction
+    // loses it.
+    void setIPL(int level) { core()->ipl_ = level & 7; }
+
+    void getRegisters(Registers& r) const { core()->getRegisters(r); }
+    void setRegisters(const Registers& r) { core()->setRegisters(r); }
+
+    uint64_t cycles() const { return core()->cycles_; }
+    // Add wait states (n >= 0). run() stops correctly as long as one instruction, with its exception processing and
+    // all waits, takes less than 2^62 cycles.
+    void addCycles(int n) { core()->cycles_ += n; }
+    // Replace the cycle counter (e.g. to convert to the host's time base when the CPU clock changes)
+    void setCycles(uint64_t c) { core()->cycles_ = c; }
+    bool halted() const { return core()->halted_; }
+    bool stopped() const { return core()->stopped_; }
+    // Stopped by STOP and the current interrupt request does not wake it (the next step() only waits 4 cycles).
+    // Same condition as interrupt acceptance: a level above the mask, or a rising edge to level 7 (NMI), wakes it.
+    bool waitingInStop() const { return core()->waitingInStop(); }
+
+    [[noreturn]] void busError(uint32_t addr, bool write, int fc);
+
+    // Fast memory pages. The 24-bit space is split into 64 KB pages. For a page that points to host memory (the
+    // byte at the page's first address; big-endian like the 68000), the CPU reads and writes it directly without
+    // calling the Bus. nullptr pages (the default) go through the Bus.
+    // Use it only for memory without side effects that never gives a bus error (RAM, ROM reads).
+    // TAS never uses the pages and always calls the Bus.
+    // supervisor: separate tables for supervisor (FC 5, 6) and user (FC 1, 2) accesses.
+    // The tables may be changed inside a Bus callback (in the middle of an instruction).
+    static constexpr int FAST_PAGES = detail::CpuCore::FAST_PAGES;
+    void setFastPage(bool supervisor, int page, const uint8_t* read, uint8_t* write) {
+        core()->setFastPage(supervisor, page, read, write);
+    }
+    void clearFastPages() { core()->clearFastPages(); }
+
+private:
+    // The core (Core<MODEL>, src/m68k_core.h), constructed here with placement new. It is reached at a fixed offset
+    // from this, without a pointer to load, which matters when step() is called per instruction.
+    alignas(detail::CpuCore) unsigned char storage_[sizeof(detail::CpuCore)];
+    detail::CpuCore* core() { return reinterpret_cast<detail::CpuCore*>(storage_); }
+    const detail::CpuCore* core() const { return reinterpret_cast<const detail::CpuCore*>(storage_); }
 };
 
 } // namespace m68k
