@@ -23,8 +23,8 @@ template <int MODEL> constexpr uint64_t Core<MODEL>::RUN_SLACK;
 // Bit 2 of fc tells supervisor (5, 6) from user (1, 2)
 template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::readWordRaw(uint32_t addr, int fc) {
     cycles_ += 4;
-    addr &= 0xffffff;
-    if (const uint8_t* p = fastRead_[(fc >> 2) & 1][addr >> 16]) {
+    addr &= busMask();
+    if (const uint8_t* p = fastPageRead(addr, fc)) {
         p += addr & 0xffff;
         return (uint16_t)((p[0] << 8) | p[1]);
     }
@@ -33,8 +33,8 @@ template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::readWordRaw(uint32_t addr,
 
 template <int MODEL> YAC68K_HOT void Core<MODEL>::writeWordRaw(uint32_t addr, uint16_t v, int fc) {
     cycles_ += 4;
-    addr &= 0xffffff;
-    if (uint8_t* p = fastWrite_[(fc >> 2) & 1][addr >> 16]) {
+    addr &= busMask();
+    if (uint8_t* p = fastPageWrite(addr, fc)) {
         p += addr & 0xffff;
         p[0] = (uint8_t)(v >> 8);
         p[1] = (uint8_t)v;
@@ -45,15 +45,15 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::writeWordRaw(uint32_t addr, ui
 
 template <int MODEL> YAC68K_HOT uint8_t Core<MODEL>::readByteRaw(uint32_t addr, int fc) {
     cycles_ += 4;
-    addr &= 0xffffff;
-    if (const uint8_t* p = fastRead_[(fc >> 2) & 1][addr >> 16]) return p[addr & 0xffff];
+    addr &= busMask();
+    if (const uint8_t* p = fastPageRead(addr, fc)) return p[addr & 0xffff];
     return bus_->read8(addr, fc);
 }
 
 template <int MODEL> YAC68K_HOT void Core<MODEL>::writeByteRaw(uint32_t addr, uint8_t v, int fc) {
     cycles_ += 4;
-    addr &= 0xffffff;
-    if (uint8_t* p = fastWrite_[(fc >> 2) & 1][addr >> 16]) {
+    addr &= busMask();
+    if (uint8_t* p = fastPageWrite(addr, fc)) {
         p[addr & 0xffff] = v;
         return;
     }
@@ -189,6 +189,7 @@ template <int MODEL> void Core<MODEL>::exception(int vector, uint32_t pushPc, in
     uint16_t old = getSR();
     setSupervisor(true);
     tflag_ = false;
+    if (MODEL >= 2) t0flag_ = false;
     idle(idleBefore);
     if (MODEL >= 1) {
         // 68010: the 4-word format $0 frame, with the format / vector offset word at SP + 6. The manuals do not give
@@ -216,6 +217,7 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
     uint16_t old = getSR();
     setSupervisor(true);
     tflag_ = false;
+    if (MODEL >= 2) t0flag_ = false; // the M bit and the throwaway frame: M10.7
     imask_ = level;
     updateAttention();
     idle(6);
@@ -264,6 +266,7 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
     faultNotInstr_ = false;
     setSupervisor(true);
     tflag_ = false;
+    if (MODEL >= 2) t0flag_ = false;
     idle(8);
     a_[7] -= 14;
     this->write<2>(a_[7] + 12, pushPc & 0xffff);
@@ -299,6 +302,13 @@ template <int MODEL> void Core<MODEL>::reset() {
     faultPcSet_ = false;
     faultNotInstr_ = false;
     tflag_ = false;
+    if (MODEL >= 2) {
+        // 68020 (UM 6-4): T0 and M cleared, so that A7 is the ISP, which vector 0 loads; CACR E and F cleared. CAAR
+        // and MSP keep their values (the manual says nothing)
+        t0flag_ = false;
+        setMaster(false);
+        cacr_ = 0;
+    }
     setSupervisor(true);
     imask_ = 7;
     updateAttention();

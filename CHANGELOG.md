@@ -12,6 +12,11 @@ the changes listed under "Unreleased".
 - The first part of the 68010: the vector base register, SFC and DFC, and exception frames with a format word. It is in
   the library only when that is built with `YAC68K_WITH_68010` (off by default), and is not complete yet
   ([README](README.md#cpu-model), #81).
+- The first part of the 68020 and 68EC020 (`Model::M68020`, `Model::M68EC020`), with `YAC68K_WITH_68020` (off by
+  default): 32 address bits on the 68020, the T0 and M bits of SR with the master and interrupt stack pointers, and
+  CACR, CAAR, MSP and ISP in `ControlRegisters`. Not complete yet ([README](README.md#cpu-model), #33).
+- `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
+  with these fields 0 (#33).
 
 ## 1.0.0 (2026-12-24)
 
@@ -63,9 +68,8 @@ The first version: `main` up to commit `e231ac9` (#46). It was never tagged.
 
 ## `CpuState` versions
 
-`CpuState::VERSION` counts changes of `CpuState`. It is not the library version. Until the first change of `VERSION`
-after 1.0, `loadState()` accepts only the current value; convert an older state as below, then set `version` to the new
-value.
+`CpuState::VERSION` counts changes of `CpuState`. It is not the library version. `loadState()` accepts the current
+value and every value from 4 (1.0.0) on; convert an older state as below, then set `version` to 4.
 
 | | Version 1 | Version 2 (since #11) |
 |---|---|---|
@@ -77,3 +81,5 @@ value.
   there.
 - Version 2 to 3 (#65): set `model` to `m68k::Model::M68000`.
 - Version 3 to 4 (#83): set `vbr`, `sfc` and `dfc` to 0.
+- Version 4 to 5 (#33): `loadState()` does it. `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar` are 0, as for a
+  68000 or 68010; a version 4 state of another model does not exist.

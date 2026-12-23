@@ -379,11 +379,11 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     }
     uint32_t addr = ea<1>(mode, reg);
     cycles_ += 4;
-    uint8_t v = bus_->tasRead(addr & 0xffffff, fcData());
+    uint8_t v = bus_->tasRead(addr & busMask(), fcData());
     logic<1>(v);
     idle(2);
     cycles_ += 4;
-    bus_->tasWrite(addr & 0xffffff, v | 0x80, fcData());
+    bus_->tasWrite(addr & busMask(), v | 0x80, fcData());
     prefetch();
 }
 
