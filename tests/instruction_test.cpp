@@ -973,7 +973,9 @@ int main() {
         const Form* f = findForm(op);
         if (!f || skipped(op)) continue;
         opcodes++;
-        for (int v = 0; v < VARIANTS; v++) {
+        // An instruction with a single opcode (ORI to SR, RTE, STOP ...) gets more cases, because no other opcode tests it
+        const int variants = f->mask == 0xffff ? 32 * VARIANTS : VARIANTS;
+        for (int v = 0; v < variants; v++) {
             int tries = 0;
             while (!runOne(cpu, (uint16_t)op, *f, v)) {
                 mem.undo();

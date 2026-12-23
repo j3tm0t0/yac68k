@@ -49,7 +49,8 @@ jobs:
             src/m68k.cpp src/m68k_state.cpp examples/hello.cpp -o build/hello11
           build/hello11
           for f in tests/cpu_test.cpp tests/cpu_divbcd_test.cpp tests/opcode_test.cpp tests/instruction_test.cpp \
-                   tests/cpu_api_test.cpp tests/address_error_test.cpp tests/sst/sst_runner.cpp examples/*.cpp; do
+                   tests/cpu_api_test.cpp tests/address_error_test.cpp tests/trace_test.cpp \
+                   tests/bus_order_test.cpp tests/sst/sst_runner.cpp examples/*.cpp; do
             c++ -std=c++11 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Iinclude -fsyntax-only "$f"
           done
           cmake -S . -B build-setjmp -DCMAKE_BUILD_TYPE=Release -DYAC68K_SETJMP_HEADER='"yac68k_test_setjmp.h"' \
