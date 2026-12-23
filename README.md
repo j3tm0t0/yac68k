@@ -223,9 +223,41 @@ cd build && ctest
 - `cpu_divbcd_test`: DIVU / DIVS cycle counts and ABCD / SBCD / NBCD results and flags. Most expected values are
   register-direct cases taken from [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) (MIT, see
   [THIRD_PARTY.md](THIRD_PARTY.md)).
+- `opcode_test`: the opcode map. Each of the 65,536 opcodes is compared with a table of the 68000 instructions and
+  their addressing modes written from the M68000 Family Programmer's Reference Manual, independently of the decoder.
+  45,815 are instructions. The 19,721 others (with `ILLEGAL`, 4AFC) are executed, and must take the illegal
+  instruction, line A or line F exception.
 - `hello`: the example.
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
   the test data is given with `YAC68K_SST_DIR`.
+
+### Coverage
+
+`tests/coverage/run.sh SST_DIR` measures the line and branch coverage of `src/` and `include/` with Clang and llvm-cov,
+and which of the instruction opcodes were executed: once for the unit tests alone (without `hello`) and once for
+the unit tests and SingleStepTests/m68000 together. The report goes to `build-coverage/report`: `summary.md`, the
+annotated source as HTML and text, and `gaps-*.txt` with every line, branch outcome (of the lines that were executed)
+and opcode that was not reached.
+
+```sh
+tests/sst/fetch.sh
+tests/coverage/run.sh build-sst/m68000
+```
+
+`tests/coverage/baseline.txt` holds the number of lines, branch outcomes and opcodes missed. CI fails when one of them
+goes up, or when the source files differ from those in the baseline; add tests, or regenerate the file with
+`--write-baseline` and explain the increase in the pull request. Only counts per file are compared, so a new gap that
+is offset by a closed one in the same file is not detected, and a count that goes down is reported but does not fail:
+regenerate the baseline then, too. The numbers depend on the LLVM version: the baseline is for LLVM 18
+(`clang-18` and `llvm-18` of Ubuntu 24.04).
+
+- Lines and branches of a template are counted once, as covered if any instantiation covers them. The opcode count
+  shows whether each size and addressing mode was used.
+- An opcode counts as executed when the instruction ran to its end, not when it ended in a bus error, an address error
+  or a privilege violation. The 256 BRA and BSR opcodes with an odd 8-bit displacement always end in an address error
+  and are left out, which leaves 45,559. `opcode_test` does not execute valid opcodes, so that it does not hide
+  missing tests.
+- Coverage counts what was executed, also by SingleStepTests that fail and are accepted by `tests/sst/baseline.txt`.
 
 ### SingleStepTests/m68000
 

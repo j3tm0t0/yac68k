@@ -39,7 +39,7 @@ jobs:
           c++ -std=c++11 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Iinclude \
             src/m68k.cpp src/m68k_state.cpp examples/hello.cpp -o build/hello11
           build/hello11
-          for f in tests/cpu_test.cpp tests/cpu_divbcd_test.cpp tests/sst/sst_runner.cpp; do
+          for f in tests/cpu_test.cpp tests/cpu_divbcd_test.cpp tests/opcode_test.cpp tests/sst/sst_runner.cpp; do
             c++ -std=c++11 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -Iinclude -fsyntax-only "$f"
           done
           cmake -S . -B build-setjmp -DCMAKE_BUILD_TYPE=Release -DYAC68K_SETJMP_HEADER='"yac68k_test_setjmp.h"' \
@@ -109,9 +109,43 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
+  # Line and branch coverage of src/ and include/, and the opcodes executed (README, Coverage).
+  # Fails when more is missed than in tests/coverage/baseline.txt. The report is in the artifact "coverage".
+  coverage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LLVM 18
+        # the version that tests/coverage/baseline.txt was measured with
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 llvm-18 libclang-rt-18-dev
+      - name: Cache SingleStepTests/m68000
+        uses: actions/cache@v4
+        with:
+          path: build-sst/m68000
+          key: sst-m68000-${{ hashFiles('tests/sst/fetch.sh') }}
+      - name: Fetch SingleStepTests/m68000
+        run: tests/sst/fetch.sh
+      - name: Measure
+        run: tests/coverage/run.sh build-sst/m68000
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          # missing if the build or a test failed
+          if [ -f build-coverage/report/summary.md ]; then
+            cat build-coverage/report/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: build-coverage/report
+
   # Single required check for branch protection: fails unless every job above succeeded.
   ci-ok:
-    needs: [build, sst]
+    needs: [build, sst, coverage]
     if: always()
     runs-on: ubuntu-latest
     steps:
