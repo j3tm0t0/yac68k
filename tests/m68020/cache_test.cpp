@@ -958,7 +958,13 @@ void testState() {
         m68k::CpuState before, after;
         memset(&before, 0, sizeof before);
         memset(&after, 0, sizeof after);
+        // The overlap (CpuState::overlap) differs, and is not 0 in either: neither cleared nor copied
         b.saveState(before);
+        before.overlap = 3;
+        check(name, "loadState() with an overlap", b.loadState(before), 1);
+        b.saveState(before);
+        check(name, "overlap", before.overlap, 3);
+        st.overlap = 7;
         const m68k::CacheState cacheBefore = cacheState(b);
         check(name, "loadState() with bit 1 set", b.loadState(st), 0);
         b.saveState(after);

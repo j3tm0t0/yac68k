@@ -16,13 +16,15 @@
 // - A BKPT that nothing answers takes its row and that of the illegal instruction.
 // - Effective addresses with an immediate that have no row, or only one whose label is misprinted, take the row without
 //   the immediate and that of the immediate with Dn.
+// - The format error of RTE with a format that the MC68020 does not have: 3 clocks for each data cycle, and nothing for
+//   a BKPT that gave the RTE.
 //
 // Where the manual has two rows for the same thing, (d16,An,Xn) and (d16,B) with B = An + Xn, both are accepted.
 //
 // Not tested:
 // - The worst case where the table has less than for the cache case (MOVE #,<ea> and some of MOVE to ([B],I))
 // - CMPI and BTST #,<ea> with the PC: the rows of 8.2.2 contradict each other
-// - RTE of other frames than format $0
+// - RTE of other frames than format $0, but for the format error of those that no MC68020 has
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -886,6 +888,26 @@ void testUnits() {
     bus.answer = 0xd281; // ADD.L D1,D1
     testUnit("BKPT, answered with ADD.L", Code().add(0x4848), s, Rows(find("BKPT")) + find("ADD EA,Dn"));
     bus.answer = -1;
+
+    // RTE of a format that the 68020 does not have, also as the answer to BKPT
+    for (int format = 3; format < 16; format++) {
+        if (format >= 9 && format <= 11) continue;
+        State t = usual();
+        t.r.ssp -= 0x100;
+        t.stackCount = 2;
+        t.stack[0] = 0x27000000;
+        t.stack[1] = TARGET << 16 | (uint32_t)format << 12;
+        const Time none = {0, 0, 0, 0};
+        for (int bkpt = 0; bkpt < 2; bkpt++) {
+            const char* const name = bkpt ? "BKPT, answered with RTE, format error" : "RTE, format error";
+            bus.answer = bkpt ? 0x4e73 : -1;
+            testUnit(name, Code().add(bkpt ? 0x4848 : 0x4e73), t, Rows(none, none));
+            m68k::Registers now;
+            cpu.getRegisters(now);
+            expect(now.pc == HANDLER, name, "no exception", (long)now.pc, HANDLER);
+        }
+        bus.answer = -1;
+    }
 
     // Line F without a coprocessor: nothing answers its first cycle in CPU space
     testUnit("line F, no coprocessor", Code().add(0xf200).add(0), s, find("F-Line Trap"));
