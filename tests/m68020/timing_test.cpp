@@ -53,6 +53,11 @@ public:
     int program = 0, data = 0; // bus cycles
     uint64_t last = 0;         // the clock at the last call
     bool backwards = false;
+    // During an instruction: cycles() is the time at its start plus the wait states so far (README). Whether those of
+    // the present cycle are in it is left open
+    bool timed = false, wrong = false;
+    uint64_t start = 0;
+    int waits = 0, done = 0; // wait states of one bus cycle, and the cycles before this one
 
     uint32_t failAt = 1;    // a data call at this address ends with a bus error (1: none)
     int answer = -1;        // the word that answers a breakpoint cycle (-1: a bus error)
@@ -61,7 +66,7 @@ public:
     bool cpuSpaceRead(uint32_t a, int, uint32_t& v) override {
         clock();
         spaceCalls++;
-        if (a >= 0x10000) { // access level control (UM 9-13)
+        if (a >= 0x10000) { // access level control (UM figure 9-13, 9-18)
             v = (uint32_t)moduleStatus;
             return true;
         }
@@ -91,9 +96,12 @@ public:
         const uint64_t now = cpu->cycles();
         if (now < last) backwards = true;
         last = now;
+        const uint64_t before = start + (uint64_t)(waits * done);
+        if (timed && now != before && now != before + (uint64_t)waits) wrong = true;
     }
     uint32_t in(uint32_t a, int size, int fc) {
         clock();
+        done++;
         (isData(a, size, fc) ? data : program)++;
         if (a == failAt && isData(a, size, fc)) cpu->busError(a, false, fc);
         uint32_t v = 0;
@@ -102,6 +110,7 @@ public:
     }
     void out(uint32_t a, int size, uint32_t v) {
         clock();
+        done++;
         data++;
         if (a == failAt) cpu->busError(a, true, 5);
         for (int i = 0; i < size; i++) mem[(a + (uint32_t)i) % sizeof mem] = (uint8_t)(v >> (8 * (size - 1 - i)));
@@ -257,7 +266,12 @@ Result measure(const char* name, const Code& code, const State& s, bool cache, i
         cpu.setIPL(level);
         bus.program = bus.data = bus.spaceCalls = 0;
         const uint64_t start = cpu.cycles();
+        bus.start = start;
+        bus.waits = waits;
+        bus.done = 0;
+        bus.timed = true;
         const int clocks = cpu.step();
+        bus.timed = false;
         bus.clock();
         cpu.setIPL(0);
         expect((uint64_t)clocks == cpu.cycles() - start, name, "step() against cycles()", clocks,
@@ -790,18 +804,33 @@ void testExceptions() {
 
 // ---- Interrupts, trace, faults, and exceptions that an instruction takes after it started ----
 
+// The rows that a unit adds up
+struct Rows {
+    Time cache, worst;
+    Rows(const Line* l) : cache(l->cache), worst(l->worst) {}
+    Rows(const Line& l) : cache(l.cache), worst(l.worst) {}
+    Rows(const Time& c, const Time& w) : cache(c), worst(w) {}
+};
+Rows operator+(const Rows& a, const Rows& b) { return Rows(sum(a.cache, b.cache), sum(a.worst, b.worst)); }
+
 // From the cache: the sum of the cells, and 3 clocks for each data cycle beyond them. The number of cycles is not
-// compared. With wait states, those of every bus cycle more
-void testUnit(const char* name, const Code& code, const State& s, const Time& t, int level = 0) {
+// compared. With wait states, those of every bus cycle more. Without the cache, the share of each long word
+void testUnit(const char* name, const Code& code, const State& s, const Rows& rows, int level = 0) {
+    const Time& t = rows.cache;
     const Result r = measure(name, code, s, true, 0, NOTHING, 0, level);
     const int data = r.data + bus.spaceCalls;
     const int want = t.clocks + 3 * larger(0, data - t.reads - t.writes);
+    expect(r.program == 0, name, "program cycles from the cache", r.program);
     expect(r.clocks == want, name, "clocks, cache case", r.clocks, want);
     const Result slow = measure(name, code, s, true, 0, NOTHING, 5, level);
     expect(slow.clocks == want + 5 * slow.data, name, "clocks with 5 waits", slow.clocks, want + 5 * slow.data);
-    // Without the cache: not less, and the share of the prefetches is not more than the whole of the worst case
     const Result u = measure(name, code, s, false, 0, NOTHING, 0, level);
-    expect(u.clocks >= want && u.clocks <= want + 16, name, "clocks without the cache", u.clocks, want);
+    const int p = rows.worst.prefetches, product = (rows.worst.clocks - t.clocks) * u.program;
+    if (p) {
+        const int least = want + product / p, most = want + (product + p - 1) / p;
+        expect(u.program > 0, name, "no program cycles without the cache");
+        expect(u.clocks >= least && u.clocks <= most, name, "clocks without the cache", u.clocks, least);
+    }
     runs++;
 }
 
@@ -809,42 +838,42 @@ void testUnits() {
     const Code nop = Code().add(NOP);
     State s = usual();
     s.r.sr = 0x2000;
-    testUnit("interrupt, I stack", nop, s, find("Interrupt (I-Stack)")->cache, 3);
+    testUnit("interrupt, I stack", nop, s, find("Interrupt (I-Stack)"), 3);
     s.r.sr = 0x3000;
-    testUnit("interrupt, M stack", nop, s, find("Interrupt (M-Stack)")->cache, 3);
+    testUnit("interrupt, M stack", nop, s, find("Interrupt (M-Stack)"), 3);
     s.r.sr = 0x2700;
 
-    const Time trap = find("TRAPcc (Trap)")->cache;
+    const Rows trap = find("TRAPcc (Trap)");
     s.r.d[1] = 5;
-    testUnit("CHK.W D2,D1, trap", Code().add(0x4382), s, sum(find("CHK")->cache, trap));
-    testUnit("CHK.L D2,D1, trap", Code().add(0x4302), s, sum(find("CHK")->cache, trap));
+    testUnit("CHK.W D2,D1, trap", Code().add(0x4382), s, Rows(find("CHK")) + trap);
+    testUnit("CHK.L D2,D1, trap", Code().add(0x4302), s, Rows(find("CHK")) + trap);
     s.r.d[1] = 0xffff; // outside FILL's words 1 and $8000
     testUnit("CHK2.W (A0),D1, trap", Code().add(0x02d0).add(0x1800), s,
-             sum(sum(find("CHK2 EA,Rn")->cache, FETCH_IMM_W[IND].cache), trap));
+             Rows(find("CHK2 EA,Rn")) + FETCH_IMM_W[IND] + trap);
     // Four data cycles: the rows of CHK2 and CMP2 differ only in the number of reads
     {
         State t = usual();
         t.r.a[0] += 2;
         t.r.d[1] = 0x80000001; // both bounds, FILL from its middle
         testUnit("CHK2.L (A0),D1, not aligned", Code().add(0x04d0).add(0x1800), t,
-                 sum(find("CHK2 EA,Rn")->cache, FETCH_IMM_W[IND].cache));
+                 Rows(find("CHK2 EA,Rn")) + FETCH_IMM_W[IND]);
         testUnit("CMP2.L (A0),D1, not aligned", Code().add(0x04d0).add(0x1000), t,
-                 sum(find("CMP2 EA,Rn")->cache, FETCH_IMM_W[IND].cache));
+                 Rows(find("CMP2 EA,Rn")) + FETCH_IMM_W[IND]);
     }
     s.r.d[2] = 0;
-    testUnit("DIVU.W D2,D1, zero", Code().add(0x82c2), s, sum(find("DIVU.W EA,Dn")->cache, trap));
-    testUnit("DIVS.W D2,D1, zero", Code().add(0x83c2), s, sum(find("DIVS.W EA,Dn")->cache, trap));
+    testUnit("DIVU.W D2,D1, zero", Code().add(0x82c2), s, Rows(find("DIVU.W EA,Dn")) + trap);
+    testUnit("DIVS.W D2,D1, zero", Code().add(0x83c2), s, Rows(find("DIVS.W EA,Dn")) + trap);
     testUnit("DIVU.L D2,D1, zero", Code().add(0x4c42).add(0x1001), s,
-             sum(sum(find("DIVU.L EA,Dn")->cache, FETCH_IMM_W[DN].cache), trap));
+             Rows(find("DIVU.L EA,Dn")) + FETCH_IMM_W[DN] + trap);
     testUnit("DIVS.L D2,D1, zero", Code().add(0x4c42).add(0x1801), s,
-             sum(sum(find("DIVS.L EA,Dn")->cache, FETCH_IMM_W[DN].cache), trap));
+             Rows(find("DIVS.L EA,Dn")) + FETCH_IMM_W[DN] + trap);
 
     // BKPT: its own row and the illegal instruction, or the instruction that the cycle gives
     s = usual();
     testUnit("BKPT, not answered", Code().add(0x4848), s,
-             sum(find("BKPT")->cache, find("Illegal Instruction")->cache));
+             Rows(find("BKPT")) + find("Illegal Instruction"));
     bus.answer = 0xd281; // ADD.L D1,D1
-    testUnit("BKPT, answered with ADD.L", Code().add(0x4848), s, sum(find("BKPT")->cache, find("ADD EA,Dn")->cache));
+    testUnit("BKPT, answered with ADD.L", Code().add(0x4848), s, Rows(find("BKPT")) + find("ADD EA,Dn"));
     bus.answer = -1;
 
     // CALLM and RTM of type $01. The descriptor (UM 9-15) and the module frame (9-17) are on the stack, at (A0) too
@@ -862,50 +891,63 @@ void testUnits() {
         const Line* row = find(kind == 3 ? "RTM (Type 1)" : kind == 2 ? "CALLM (Type 1), Stack Copy"
                                                                       : "CALLM (Type 1), No Stack Copy");
         if (kind == 1) row++; // the manual has two rows of this name; the second has one read more, the new pointer
-        Time want = row->cache;
-        if (kind == 2) want = sum(want, Time{4 * row->perItem, 4, 0, 4}); // 65 + 6n (7 + n/0/8 + n)
-        if (kind != 3) want = sum(want, FETCH_IMM_W[IND].cache);
+        Rows want = row;
+        const Time copied = {4 * row->perItem, 4, 0, 4}; // 6n (n/0/n)
+        if (kind == 2) want = want + Rows(copied, copied);
+        if (kind != 3) want = want + FETCH_IMM_W[IND];
         testUnit(names[kind], kind == 3 ? Code().add(0x06c1) : Code().add(0x06d0).add(4), s, want);
         expect(bus.spaceCalls == (kind == 3 ? 2 : 4), names[kind], "access level cycles", bus.spaceCalls);
     }
     s = usual();
 
-    // A bus error and an address error end the instruction: the short bus fault in its place
-    for (int write = 0; write < 2; write++) {
-        bus.failAt = DATA + 0x40;
-        const Code c = write ? Code().add(0x2281) : Code().add(0x2211); // MOVE.L D1,(A1); MOVE.L (A1),D1
-        const char* const name = write ? "bus error, write" : "bus error, read";
-        const Time fault = find("Bus Cycle Fault (Short)")->cache;
+    // A bus error and an address error end the instruction: the short bus fault in its place. Its row has one read and
+    // ten writes; frames of this size or less add nothing
+    const int fault = find("Bus Cycle Fault (Short)")->cache.clocks;
+    for (int kind = 0; kind < 3; kind++) {
+        static const char* const names[] = {"bus error, read", "bus error, write", "address error"};
+        Code c = Code().add(0x2211);                     // MOVE.L (A1),D1
+        if (kind == 1) c = Code().add(0x2281);           // MOVE.L D1,(A1)
+        if (kind == 2) c = Code().add(0x4ef8).add(TARGET + 1); // JMP to an odd address
+        const char* const name = names[kind];
+        bus.failAt = kind < 2 ? DATA + 0x40 : 1;
         const Result r = measure(name, c, s, true, 0, NOTHING, 0);
-        expect(r.clocks >= fault.clocks && r.clocks <= fault.clocks + 3 * larger(0, r.data - 10), name, "clocks",
-               r.clocks, fault.clocks);
+        m68k::Registers now;
+        cpu.getRegisters(now);
+        expect(now.pc == HANDLER && !cpu.halted(), name, "no exception", (long)now.pc, HANDLER);
+        // The cycle that failed is not one of the exception's
+        const int extra = 3 * larger(0, r.data - (kind < 2) - 11);
+        expect(r.clocks == fault + extra, name, "clocks", r.clocks, fault + extra);
+        // Whether the cycle that fails has its wait states is left open
+        const Result slow = measure(name, c, s, true, 0, NOTHING, 5);
+        const int most = fault + extra + 5 * slow.data, least = most - (kind < 2 ? 5 : 0);
+        expect(slow.clocks == most || slow.clocks == least, name, "clocks with 5 waits", slow.clocks, most);
         measure(name, c, s, true, 0, WRITE, 5); // cycles() does not go back
         bus.failAt = 1;
         runs++;
     }
-    measure("address error", Code().add(0x4eb8).add(TARGET + 1), s, true, 0, WRITE, 5); // JSR to an odd address
-    runs++;
 
-    // A trace, right after an instruction whose SR has T1 set: LEA, which changes no flag and leaves no overlap
+    // A trace, after a NOP, in the same step or in one of its own
     {
         const char* const name = "trace";
         measure(name, nop, s, true, 0, NOTHING, 0); // sets the memory and fills the cache
         m68k::Registers r = s.r;
-        const uint64_t start = cpu.cycles();
         for (int pass = 0; pass < 2; pass++) {
             r.pc = CODE;
             r.sr = 0xa700;
             r.prefetch[0] = r.prefetch[1] = NOP;
             cpu.setRegisters(r);
-            const int clocks = cpu.step();
+            bus.data = 0;
+            int clocks = cpu.step();
             m68k::Registers now;
             cpu.getRegisters(now);
-            if (now.pc != HANDLER) cpu.step(); // the trace as a step of its own
+            if (now.pc != HANDLER) clocks += cpu.step();
             if (!pass) continue;               // the handler comes into the cache
-            const int want = find("NOP")->cache.clocks + find("Trace")->cache.clocks;
-            expect(clocks >= want && clocks <= want + 9, name, "clocks of NOP and the trace", clocks, want);
+            cpu.getRegisters(now);
+            expect(now.pc == HANDLER, name, "no trace exception", (long)now.pc, HANDLER);
+            const Time t = find("Trace")->cache;
+            const int want = find("NOP")->cache.clocks + t.clocks + 3 * larger(0, bus.data - t.reads - t.writes);
+            expect(clocks == want, name, "clocks of NOP and the trace", clocks, want);
         }
-        expect(cpu.cycles() > start, name, "no time passed");
         runs++;
     }
 
@@ -1013,15 +1055,23 @@ void testOverlap() {
 void testExamples() {
     static const struct {
         bool cache;
-        int shift, waits, total;
-    } examples[] = {{false, 1, 0, 16}, {false, 0, 0, 16}, {true, 0, 0, 12}, {true, 0, 1, 13}};
+        int shift, waits, total; // of the manual
+        int each[4];             // yac68k's: this formula with the rows of the four instructions, as in the README
+    } examples[] = {{false, 1, 0, 16, {4, 2, 7, 2}},
+                    {false, 0, 0, 16, {5, 1, 9, 1}},
+                    {true, 0, 0, 12, {4, 1, 7, 1}},
+                    {true, 0, 1, 13, {5, 0, 9, 0}}};
     for (const auto& e : examples) {
         Code c;
         // MOVE.L D4,(A1)+, ADD.L D4,D5, MOVE.L (A1),-(A2), ADD.L D5,D6
         c.add(0x22c4).add(0xda84).add(0x2511).add(0xdc85);
         const char* const name = e.cache ? "example 3 or 4" : "example 1 or 2";
-        int total = measure(name, c, usual(), e.cache, e.shift, NOTHING, e.waits).clocks;
-        for (int i = 0; i < 3; i++) total += cpu.step();
+        int total = 0;
+        for (int i = 0; i < 4; i++) {
+            const int clocks = i ? cpu.step() : measure(name, c, usual(), e.cache, e.shift, NOTHING, e.waits).clocks;
+            expect(clocks == e.each[i], name, "clocks of an instruction", clocks, e.each[i]);
+            total += clocks;
+        }
         expect(total >= e.total - 1 && total <= e.total + 1, name, "total clocks", total, e.total);
         runs++;
     }
@@ -1051,6 +1101,7 @@ int main() {
     testUnits();
     testOverlap();
     expect(!bus.backwards, "all", "cycles() went back between two calls of the Bus");
+    expect(!bus.wrong, "all", "cycles() in a call of the Bus is not the start and the wait states so far");
     printf("%s: m68020 timing_test (%d instructions, %d failures)\n", failures ? "FAIL" : "PASS", runs, failures);
     return failures ? 1 : 0;
 }

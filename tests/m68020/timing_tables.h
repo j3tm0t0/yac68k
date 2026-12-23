@@ -163,6 +163,8 @@ const Line CALC_IMM_W[FORMS] = {
     {"#.W,([B],I,d32)", NONE, 0, {10, 1, 0, 0}, {15, 1, 0, 0}, {19, 1, 2, 0}}, // MI2
     {"#.W,([d16,B],I)", NONE, 0, {10, 1, 0, 0}, {15, 1, 0, 0}, {18, 1, 2, 0}}, // MI3
     {"#.W,([d16,B],I,d16)", NONE, 0, {12, 1, 0, 0}, {17, 1, 0, 0}, {21, 1, 2, 0}}, // MI4
+    // 8-18 has two rows with this label, without a size. The first is taken as .W, by its place among the .W rows, and
+    // agrees with yac68k's rule for it: the row without an immediate, and that of the immediate with Dn
     {"#.([d16,B],I,d32)", NONE, 0, {12, 1, 0, 0}, {17, 1, 0, 0}, {22, 1, 3, 0}}, // MI5
     {"#.W,([d32,B],I)", NONE, 0, {14, 1, 0, 0}, {19, 1, 0, 0}, {22, 1, 3, 0}}, // MI6
     {"#.W,([d32,B],I,d16)", NONE, 0, {16, 1, 0, 0}, {21, 1, 0, 0}, {24, 1, 3, 0}}, // MI7

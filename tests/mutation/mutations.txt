@@ -1177,6 +1177,12 @@
 @ m68020/timing_test
 
 
+[68020 clocks: an address error takes the time of the instruction]
+- if (t.exc == 2 || t.exc == 3) {
++ if (t.exc == 2) {
+@ m68020/timing_test
+
+
 [68020 clocks: BKPT adds nothing to the instruction that it runs]
 - if (t.bkpt && v != UNKNOWN_T) v += instr020[R_BKPT];
 +
