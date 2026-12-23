@@ -32,8 +32,8 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr020() {
 template <int MODEL> int Core<MODEL>::format020(int vector) { return (vector >= 5 && vector <= 7) || vector == 9 ? 2 : 0; }
 
 // Whether the trace exception is taken after this instruction. With T1 set (10 or 11): always. With 01 only after a
-// change of flow (UM 6.1.7): a branch taken, a jump, a return, an instruction trap (all of these go through jump(),
-// which sets flow_), and an instruction that writes the SR: MOVE to SR, ANDI / ORI / EORI to SR, STOP and RTE. An
+// change of flow (UM 6.1.7): a branch taken, a jump, a return, an instruction trap (jump() sets flow_, and so does
+// JSR, which loads the PC itself), and an instruction that writes the SR: MOVE to SR, ANDI / ORI / EORI to SR, STOP and RTE. An
 // instruction that writes only the CCR (MOVE to CCR, ANDI / ORI / EORI to CCR) is not a change of flow here: the
 // manual names SR manipulations only (a choice). STOP is one of the SR writes, so under 01 it is traced and does not
 // stop; UM 6-10 says so for 10 only (a choice). A BKPT whose replacement word is executed is traced as that word.
