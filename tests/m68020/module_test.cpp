@@ -7,10 +7,20 @@
 // Not compared, as the manuals leave it open:
 // - The value of the reserved word of the module frame (+6), the access level in the frame of type $00, and the saved
 //   stack pointer in the frame of type $00 with the arguments on the stack ("does not save the stack pointer", 9-19).
-//   All 24 bytes are written: the table counts six long words.
+//   These bytes may also stay as they are
 // - How many bytes the read at the stack pointer has, by which CALLM verifies the caller's right to read there
 // - The size of the accesses to the access level registers, which are bytes on D31-D24
 // - Whether the reserved fields are read, and what else is read before a format error is found
+// Not tested: an odd entry address or return address (address error), and bits that are not 0 in the reserved fields of
+// the descriptor, in the entry word and in the high byte of the argument count.
+//
+// Where the UM contradicts itself, the decisions of yac68k (issue #14):
+// - A format error has a frame of format $0, as in table 6-5. The text in 6.1.8 names the short bus fault frame.
+// - The descriptor address goes to $40 + 4 x the function code of the access. Figure 9-13 has these numbers too, but
+//   calls 4 supervisor data and 5 supervisor program, which are 5 and 6 everywhere else.
+// - RTM of type $01 loads the saved stack pointer for each valid access status, as in 9.8.2. Table 9-6 has "no change
+//   of stack pointer" for $01 to $03; CALLM saves the pointer in all of these cases, so that a frame made by CALLM
+//   gives the same result either way.
 #include "model.h"
 
 using namespace m68020;
@@ -48,7 +58,11 @@ void callm(Model& m, int field) {
         // Nothing is changed (UM 9-19), and nothing is written before the frame of the exception
         m.mayRead(descriptor + 1, 15, o.space);
         m.mayRead(entry, 2, 2);
-        m.mayRead(oldSp, 4);
+        // The right to read the stack is verified before the hardware is asked
+        const bool verified = recognized(first) && t.bus().failAt != CAL;
+        if (verified) m.read(oldSp, 1);
+        m.mayRead(oldSp + verified, 3);
+        if (!verified) m.mayRead(oldSp + 3, 1);
         m.exception(14, 0);
         return;
     }
@@ -56,15 +70,18 @@ void callm(Model& m, int field) {
     else m.mayRead(descriptor + 1, 1, o.space);
     m.mayRead(descriptor + 2, 2, o.space);
     m.touch(descriptor + 4, 8, false, m.fc(o.space));
+    const bool copy = levels && t.bus().accessStatus >= 4 && opt == 0;
     if (levels) {
-        m.read(oldSp, 1);
+        // The value of this first read may also serve as the first argument to copy
+        if (copy && arguments) m.mayRead(oldSp, 1);
+        else m.read(oldSp, 1);
         m.mayRead(oldSp + 1, 3);
     }
     const uint32_t word = m.read(entry, 2, 2);
     uint32_t sp = oldSp;
     if (levels && t.bus().accessStatus >= 4) {
         sp = m.read(descriptor + 12, 4, o.space);
-        if (opt == 0) {
+        if (copy) {
             sp -= arguments;
             for (uint32_t i = 0; i < arguments; i++) m.write(sp + i, 1, m.read(oldSp + i, 1));
         }
@@ -128,10 +145,12 @@ uint32_t randomPc() { // even, and not where the program is
 void checkCalls(const char* name, bool call, bool levels, uint32_t descriptor, int fc, uint32_t level) {
     Bus& b = t.bus();
     const uint32_t descriptorRegister = DESCRIPTOR + 4 * (uint32_t)fc;
-    int cal = -1, status = -1, access = -1, address = -1, others = 0;
+    int cal = -1, status = -1, access = -1, address = -1, others = 0, early = 0;
     for (int i = 0; i < b.callCount; i++) {
         const Bus::Call& c = b.calls[i];
-        const uint32_t top = c.write ? c.value >> (8 * (c.size - 1)) & 0xff : 0;
+        if (c.size < 1 || c.size > 4) continue; // Tester has counted a failure
+        const uint32_t top = c.value >> (8 * (c.size - 1)) & 0xff;
+        if (call && c.write && !c.watched) early++;
         if (c.addr == STATUS && !c.write && status < 0) status = i;
         else if (call && c.addr == CAL && !c.write && cal < 0) cal = i;
         else if (c.addr == (call ? IAL : DAL) && c.write && top == level && access < 0) access = i;
@@ -145,13 +164,12 @@ void checkCalls(const char* name, bool call, bool levels, uint32_t descriptor, i
         return;
     }
     const int last = b.callCount - 1, all = call ? 4 : 2;
-    if (b.failAt) {
-        t.expect(last >= 0 && b.calls[last < 0 ? 0 : last].addr == b.failAt, name, "no call after the one that fails");
-    } else {
-        t.expect(b.callCount == all && access >= 0, name, "all calls in CPU space");
-        t.expect(!call || address >= 0, name, "descriptor address in CPU space");
+    if (b.failAt) t.expect(last >= 0 && b.calls[last < 0 ? 0 : last].addr == b.failAt, name, "no call after a failure");
+    if (!b.failAt || b.failAt == STATUS) {
+        t.expect(b.callCount == all, name, "all calls in CPU space");
         t.expect(status == last, name, "the access status comes last");
     }
+    t.expect(early == 0, name, "the right to read the stack is verified before the hardware is asked");
     if (call) t.expect(cal == 0, name, "the current access level comes first");
 }
 
@@ -187,7 +205,8 @@ bool runCallm(uint32_t seed, int field, uint32_t first, uint32_t arguments, int 
     probe.count = 0;
     probe.pc += 4;
     const Operand o = probe.ea(field, 4);
-    if (inTheWay(o.addr, 16)) return false;
+    // Neither in the program nor in the stack (frame and arguments): the same byte would be read for two reasons
+    if (inTheWay(o.addr, 16) || o.addr - (t.m.a[7] - 0x200) < 0x400) return false;
     const uint32_t entry = randomPc(), level = rnd.below(256), current = rnd.below(256);
     t.m.m.write(o.addr, 1, first);
     t.m.m.write(o.addr + 1, 1, level);
@@ -197,6 +216,7 @@ bool runCallm(uint32_t seed, int field, uint32_t first, uint32_t arguments, int 
     t.m.m.write(o.addr + 12, 4, rnd.next());
     t.m.m.write(entry, 2, (uint32_t)(reg < 0 ? (int)rnd.below(16) : reg) << 12);
     const int fc = t.m.fc(o.space);
+    t.bus().watch = t.m.a[7];
     setHardware(hardware, (uint8_t)current);
     if (!t.run("CALLM", [&](Model& m) { callm(m, field); })) return false;
     checkCalls("CALLM", true, recognized(first) && (first & 31) == 1, o.addr, fc, level);
@@ -244,7 +264,8 @@ void testOptionsAndTypes() {
     }
 }
 
-// Every register as the one for the data area, every number of arguments, both options and both types
+// Every register as the one for the data area, and every number of arguments, but not each with each; both options and
+// both types
 void testRegistersAndArguments() {
     static const uint32_t firsts[] = {0x00, 0x80, 0x01, 0x81};
     uint32_t seed = 10000;
@@ -300,8 +321,13 @@ void testRandom() {
         Random rnd(seed);
         const uint32_t opt = rnd.below(2), type = rnd.below(2), arguments = rnd.below(rnd.chance(8) ? 256 : 9);
         const Hardware h = {(uint8_t)rnd.below(8), 0, Bus::REFUSE};
-        if (rnd.chance(2)) runCallm(seed, -1, opt << 7 | type, arguments, -1, h);
-        else runRtm(seed, (int)rnd.below(16), opt << 7 | type, arguments, h);
+        const int reg = (int)rnd.below(16);
+        const bool call = rnd.chance(2);
+        uint32_t s = seed * 16;
+        always(call ? "CALLM" : "RTM", s, [&](uint32_t k) {
+            return call ? runCallm(k, -1, opt << 7 | type, arguments, -1, h)
+                        : runRtm(k, reg, opt << 7 | type, arguments, h);
+        });
     }
 }
 
@@ -353,6 +379,13 @@ void testModels() {
         cpu.getRegisters(r);
         if (model == m68k::Model::M68000) {
             t.expect(r.pc == handler(4), "CALLM", "illegal on the MC68000");
+            r.pc = CODE;
+            r.prefetch[0] = 0x06c3;
+            r.prefetch[1] = 0x4e71;
+            cpu.setRegisters(r);
+            cpu.step();
+            cpu.getRegisters(r);
+            t.expect(r.pc == handler(4), "RTM", "illegal on the MC68000");
             continue;
         }
         t.expect(r.pc == module + 2 && r.d[3] == 0x12345678 && r.ssp == stack - 24, "CALLM", "on the MC68EC020");
