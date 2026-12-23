@@ -14,6 +14,7 @@
 #endif
 
 #include "fpu_arith_cases.h"
+#include "yac68k/detail/fpu_040.h"
 
 using namespace fpu_cases;
 using namespace m68k::fpu;
@@ -601,6 +602,79 @@ const bool kHaveX87 = false;
 bool runX87(const Case&, const Result&, Extended&, uint8_t&, int&) { return false; }
 #endif
 
+// The instructions of the MC68040 that round to single or double precision whatever FPCR says (68040UM 9-13), with the
+// operands of the same cases. The precision in FPCR is always another one. Returns the number of failures.
+int compareForced(unsigned long cases, uint64_t seed) {
+    static const struct {
+        Op op;
+        int single, twice; // PRM section 5
+    } kForced[] = {{kMove, 0x40, 0x44}, {kSqrt, 0x41, 0x45}, {kAbs, 0x58, 0x5c}, {kNeg, 0x5a, 0x5e},
+                   {kDiv, 0x60, 0x64}, {kAdd, 0x62, 0x66}, {kMul, 0x63, 0x67}, {kSub, 0x68, 0x6c}};
+    const int kinds = (int)(sizeof kForced / sizeof kForced[0]);
+    unsigned long count[kinds][2] = {}, stored[kinds][2] = {};
+    int failures = 0;
+    Generator g(seed);
+    for (unsigned long i = 0; i < cases && failures < 20; i++) {
+        Case t = g.next();
+        int k = 0;
+        while (k < kinds && kForced[k].op != t.op) k++;
+        if (k == kinds) continue;
+        const bool twice = (i & 1) != 0;
+        t.precision = twice ? kDouble : kSingle;
+        // Denormalized and unnormalized operands are not for the hardware (68040UM 9-22)
+        const Extended operands[] = {t.src, dyadic(t.op) ? t.dst : t.src};
+        bool supported = true;
+        for (const Extended& x : operands) {
+            const int exp = x.signExp & 0x7fff;
+            if (exp != 0x7fff && !(x.mant >> 63) && (exp || x.mant)) supported = false;
+        }
+        if (!supported) continue;
+        const Result e = expect(t);
+        m68k::fpu::Fpu040 fpu;
+        uint32_t control[3] = {(uint32_t)(twice ? i >> 1 & 1 : i & 2) << 6 | (uint32_t)t.rounding << 4, 0, 0};
+        fpu.execute(fpu.decode(0x9000), 0, control);
+        const Extended before[] = {t.src, t.dst};
+        for (int n = 0; n < 2; n++) {
+            const uint32_t d[3] = {(uint32_t)before[n].signExp << 16, (uint32_t)(before[n].mant >> 32),
+                                   (uint32_t)before[n].mant};
+            fpu.writeRegister(n, d);
+        }
+        const int code = twice ? kForced[k].twice : kForced[k].single;
+        fpu.execute(fpu.decode((uint16_t)(1 << 7 | code)), 0, control); // FP0,FP1
+        uint32_t d[3] = {0x5a5a5a5a, 0x5a5a5a5a, 0x5a5a5a5a};
+        fpu.readRegister(1, d);
+        const Extended x = {(uint16_t)(d[0] >> 16), (uint64_t)d[1] << 32 | d[2]};
+        // OVFL and UNFL always trap and leave the register (68040UM 9-31, 9-34)
+        const int vector = e.exc & 0x10 ? 53 : e.exc & 0x08 ? 51 : 0;
+        const Extended want = vector ? t.dst : e.x;
+        count[k][twice]++;
+        if (!vector) stored[k][twice]++;
+        // The integer bit of an infinity in the result does not matter (PRM 1-19)
+        const bool infinite = !vector && (want.signExp & 0x7fff) == 0x7fff && !(want.mant << 1);
+        const uint64_t ignored = (uint64_t)infinite << 63;
+        if (x.signExp == want.signExp && (x.mant | ignored) == (want.mant | ignored) &&
+            fpu.pendingException() == vector && (fpu.status() >> 8 & 0xff) == e.exc) {
+            continue;
+        }
+        failures++;
+        printf("MC68040, code %02x, rounding %d: dst %04x %016llx src %04x %016llx\n", code, t.rounding, t.dst.signExp,
+               (unsigned long long)t.dst.mant, t.src.signExp, (unsigned long long)t.src.mant);
+        printf("  got  %04x %016llx EXC %02x vector %d\n", x.signExp, (unsigned long long)x.mant,
+               (unsigned)(fpu.status() >> 8 & 0xff), fpu.pendingException());
+        printf("  want %04x %016llx EXC %02x vector %d\n", want.signExp, (unsigned long long)want.mant, e.exc, vector);
+    }
+    printf("MC68040, forms with forced precision (cases, and those with a result), %d failures\n", failures);
+    for (int k = 0; k < kinds; k++) {
+        printf("  %02x %9lu %9lu  %02x %9lu %9lu\n", kForced[k].single, count[k][0], stored[k][0], kForced[k].twice,
+               count[k][1], stored[k][1]);
+        if (cases >= 1000000 && (stored[k][0] < 1000 || stored[k][1] < 1000)) {
+            printf("too few cases\n");
+            failures++;
+        }
+    }
+    return failures;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -656,6 +730,7 @@ int main(int argc, char** argv) {
         if (x87[op]) printf("  x87: %lu", x87[op]);
         printf("\n");
     }
+    failures += compareForced(cases, seed + 1);
     mpfr_clears(gDst, gSrc, gTrunc, gRound, gLimit, (mpfr_ptr)0);
     mpfr_free_cache();
     if (failures) return 1;
