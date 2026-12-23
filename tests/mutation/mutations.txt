@@ -489,8 +489,8 @@
 + add = 0;
 @ m68010/loop_test
 
-[68010 loop mode: an interrupt after the looped instruction is taken before the DBcc]
-- if (MODEL == 1 && (ird_ & 0xf0f8) == 0x50c8 && irc_ == 0xfffc && !tflag_ && loopable(curOp_)) {
+[68010 loop mode: an interrupt in loop mode is taken between the looped instruction and the DBcc]
+- if (MODEL == 1 && loopActive_ && (ird_ & 0xf0f8) == 0x50c8) {
 + if (false) {
 
 [68010 loop mode: not kept in the frame of a bus error]
@@ -510,24 +510,8 @@
 - c->loopOp_ = 0;
 @ m68010_test
 
-[68010 loop mode: a handler that starts with the DBcc runs it before an interrupt]
-- endLoop();
-- curOp_ = 0;
-+ endLoop();
-@ m68010_test
 
-[68010 loop mode: after RTE ran the looped instruction again, an interrupt comes before the DBcc]
-- curOp_ = op;
-- handlers_[index_[op]](this, op);
-- rerunDepth_--;
-+ handlers_[index_[op]](this, op);
-+ rerunDepth_--;
-@ m68010_test
 
-[68010 loop mode: MOVE to -(An) loses the looped instruction for an interrupt]
-- if (MODEL != 1) curOp_ = ird_;
-+ curOp_ = ird_;
-@ m68010_test
 
 [68010 loop mode: armed although the word after the looped instruction is no longer the DBcc]
 - loopArmed_ = irc_ == op && loopable(ird_);
@@ -543,3 +527,7 @@
 + return;
 + }
 @ m68010_test
+
+[68010 loop mode: an interrupt before loop mode waits for the DBcc]
+- if (MODEL == 1 && loopActive_ && (ird_ & 0xf0f8) == 0x50c8) {
++ if (MODEL == 1 && (loopActive_ || loopArmed_ || irc_ == 0xfffc) && (ird_ & 0xf0f8) == 0x50c8) {

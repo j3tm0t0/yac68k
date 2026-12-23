@@ -243,7 +243,8 @@ uint64_t reference(Registers& r) {
     return cpu.cycles() - before;
 }
 
-// An interrupt is taken after the DBcc, not between it and the looped instruction, and the loop goes on after RTE
+// In loop mode an interrupt is taken after the DBcc, not between it and the looped instruction (UM appendix A); before
+// loop mode (passes 0 and 1) the two are ordinary instructions, and it is taken between them. The loop goes on after RTE
 void testInterrupt() {
     const char* name = "interrupt in a loop";
     Registers want;
@@ -263,9 +264,11 @@ void testInterrupt() {
             cpu.setIPL(0);
             const uint32_t pc = mem.r32(SUPER_STACK - 6);
             const bool last = (registers(cpu).d[6] & 0xffff) == 0xffff;
-            check(name, "stacked PC", pc, last ? END : LOOP);
+            const uint32_t moves = (registers(cpu).a[1] - (DATA + 0x200)) / 2;
+            const bool ordinary = moves <= 2; // the MOVE of pass 0 or 1: the DBcc has not run
+            check(name, "stacked PC", pc, ordinary ? LOOP + 2 : last ? END : LOOP);
             check(name, "D6 and A1 belong to the same pass", (COUNT - registers(cpu).d[6]) & 0xffff,
-                  (registers(cpu).a[1] - (DATA + 0x200)) / 2);
+                  ordinary ? moves - 1 : moves);
         }
         mem.irqAt = -1;
         cpu.setIPL(0);

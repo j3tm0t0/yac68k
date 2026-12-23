@@ -246,7 +246,7 @@ template <int MODEL> uint32_t Core<MODEL>::pop32() {
 
 // Group 1 / 2 exceptions (traps, illegal instructions; interrupts have their own)
 template <int MODEL> void Core<MODEL>::exception(int vector, uint32_t pushPc, int idleBefore) {
-    if (MODEL == 1) exceptionEndsLoop();
+    if (MODEL == 1) endLoop();
     stopped_ = false; // exception processing ends the stopped state (e.g. a trace during STOP)
     updateAttention();
     setFaultPc(pc_);   // PC stacked by an address or bus error on the stack writes (not the value the instruction left)
@@ -278,7 +278,7 @@ template <int MODEL> void Core<MODEL>::privilegeViolation() {
 template <int MODEL> void Core<MODEL>::illegal(uint16_t) { exception(4, pc_, 4); }
 
 template <int MODEL> void Core<MODEL>::interrupt(int level) {
-    if (MODEL == 1) exceptionEndsLoop();
+    if (MODEL == 1) endLoop();
     setFaultPc(pc_);
     uint16_t old = getSR();
     if (MODEL == 1) saveSys();
@@ -360,7 +360,7 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
 template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool write, int fc, uint16_t old) {
     // Loop mode as at the start of the instruction: only the DBcc changes it, before its words are read
     const int loopState = (loopActive_ || loopEnding_) | loopArmed_ << 1;
-    exceptionEndsLoop();
+    endLoop();
     loopEnding_ = false;
     const uint8_t kind = cycleKind_;
     uint16_t ssw = (uint16_t)(fc | (write ? 0 : 0x0100) | (kind & CYCLE_BYTE ? 0x0200 : 0) |
@@ -655,7 +655,6 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
     rerunDepth_++;
     noTrace_ = false;
     const uint16_t op = ird_;
-    curOp_ = op;
     handlers_[index_[op]](this, op);
     rerunDepth_--;
     replayLeft_ = 0;
@@ -687,10 +686,7 @@ template <int MODEL> void Core<MODEL>::reset() {
               // manuals say nothing, they keep their values)
     halted_ = stopped_ = false;
     inGroup0_ = false;
-    if (MODEL == 1) {
-        endContinuation();
-        curOp_ = 0; // no loopable instruction has just ended (attend())
-    }
+    if (MODEL == 1) endContinuation();
     faultPcSet_ = false;
     faultNotInstr_ = false;
     tflag_ = false;
@@ -753,9 +749,9 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
     }
     bool ranDbcc = false;
     if (ipl_ > imask_ || nmiPending_) {
-        // 68010: not between a loopable instruction and a DBcc that branches back to it (UM appendix A): the DBcc
-        // runs first, in the same step (curOp_: the instruction that ended last, 0 after exception processing)
-        if (MODEL == 1 && (ird_ & 0xf0f8) == 0x50c8 && irc_ == 0xfffc && !tflag_ && loopable(curOp_)) {
+        // 68010 loop mode: not between the looped instruction and the DBcc (UM appendix A); the DBcc runs first, in
+        // the same step. Before loop mode the two are ordinary instructions
+        if (MODEL == 1 && loopActive_ && (ird_ & 0xf0f8) == 0x50c8) {
             const uint16_t op = ird_;
             curOp_ = op;
             noTrace_ = false;

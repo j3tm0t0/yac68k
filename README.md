@@ -305,11 +305,12 @@ the acknowledge loses it.
 Loop mode (UM appendix A): a DBcc that branches back to the instruction just before it (displacement -4), not traced,
 with an instruction of UM Table A-1 there. The first such branch reads the two words as usual; the next one starts loop
 mode, with the same 8 cycles but no bus cycle. In loop mode the looped instruction and the DBcc make no instruction
-fetch, and each pass takes the cycles of the loop mode tables (waits added with `addCycles()` come on top). The loop ends when the DBcc does not branch (it then
-reads the two words after it), and on any exception. The manuals leave open, and this core chooses: an interrupt
-requested after the looped instruction is taken after the DBcc of the same pass (also before loop mode starts, so that
-the loop does not stop for it in the middle); a bus or address error in loop mode stores the loop state in the frame
-(bits 14 and 15 of the word at +26, and for the DBcc the looped instruction at +56), and RTE goes on in loop mode.
+fetch, and each pass takes the cycles of the loop mode tables (waits added with `addCycles()` come on top). The loop
+ends when the DBcc does not branch (it then reads the two words after it), and on any exception. The manuals leave
+open, and this core chooses: in loop mode, an interrupt requested after the looped instruction is taken after the DBcc
+of the same pass (before loop mode starts, the two are ordinary instructions, and it is taken between them); a bus or
+address error in loop mode stores the loop state in the frame (bits 14 and 15 of the word at +26, and for the DBcc the
+looped instruction at +56), and RTE goes on in loop mode.
 `CpuState` keeps the loop state; `setRegisters()`, `reset()` and `setModel()` to another model end the loop. The loop
 is armed only when the words read at the branch target are a loopable instruction and the same DBcc, so code that the
 looped instruction changes is not looped.

@@ -324,8 +324,8 @@ template <int MODEL> template <int S> void Core<MODEL>::opMove(uint16_t op) {
     if (dmode == 4) {
         prefetch();
         // byte / word -(An): the IR stacked by a group 0 exception (and the high part of the status word) is the
-        // prefetched next instruction (68000; the 68010's frame has instrOp_, and curOp_ stays for attend())
-        if (MODEL != 1) curOp_ = ird_;
+        // prefetched next instruction
+        curOp_ = ird_;
         write<S>(daddr, v);
     } else {
         write<S>(daddr, v);

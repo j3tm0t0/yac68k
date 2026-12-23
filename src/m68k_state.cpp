@@ -58,7 +58,6 @@ void CpuCore::setRegisters(const Registers& r) {
     irc_ = r.prefetch[1];
     halted_ = stopped_ = false;
     loopArmed_ = loopActive_ = false; // the next pass of a loop reads its words again
-    if (model_ == Model::M68010) curOp_ = 0; // no loopable instruction has just ended (attend())
     updateAttention();
     inGroup0_ = false;
     faultPcSet_ = false;
