@@ -59,6 +59,8 @@ and the same arithmetic. It executes only FMOVE, FABS, FNEG, FADD, FSUB, FMUL, F
 FTST, and the forms that round to single or double precision (FSADD, FDADD and so on). For the other instructions of
 the MC68881, for denormalized and packed operands, and for every overflow and underflow it causes an exception. It
 keeps the operands or the exact result for the software that finishes the instruction (M68040 User's Manual, section 9).
+`saveFrame()` and `restoreFrame()` have the NULL, IDLE, UNIMP and BUSY frames of FSAVE and FRESTORE (`src/fpu_040_frame.cpp`).
+
 When FMOVE to a byte, word or long word traps with SNAN or OPERR, the destination stays unchanged. The M68040 User's
 Manual does not say what the chip writes there. Table C-2 of the M68060 User's Manual says that the MC68040 writes an
 undefined result. The handler of the exception has to store the result in either case.

@@ -16,7 +16,11 @@
 //   v not 0: take it after the instruction, PC of the next one: frame $3, or $2 for kUnimplemented
 //
 // FMOVEM of FP registers: pendingException(), then registerList() with readRegister() or writeRegister().
-// Conditional instructions: pendingException(), then condition(). FSAVE and FRESTORE never ask for the exception.
+// Conditional instructions: pendingException(), then condition(). FSAVE and FRESTORE never ask for the exception:
+//
+//   FSAVE: n = fpu.saveFrame(frame); write n long words; frameSaved(). Nothing has changed if a write fails
+//   FRESTORE: read a long word; n = Fpu040::frameLength(its upper word); 0: format error (vector 14)
+//             read the other n - 1 long words; restoreFrame(frame). Nothing has changed if a read fails
 //
 // Internal, as everything in yac68k/detail: it may change in any version.
 #pragma once
@@ -52,6 +56,8 @@ struct TrapState {
     bool wbte15;          // bit 15 of that exponent
     bool wbtm66;          // overflow of the mantissa; never set here
     bool guard, round, sticky; // WBTM1, WBTM0 and SBIT
+    uint32_t fpiarcu;     // the address of the instruction. Only in the BUSY frame, as wbtemp
+    uint8_t cuSavepc;     // 7 bits without a described meaning: 0, or from FRESTORE. Only in the BUSY frame
 };
 
 enum FrameKind : uint8_t { kFrameNull, kFrameIdle, kFrameUnimplemented, kFrameBusy };
@@ -96,8 +102,21 @@ public:
     // For FSAVE: which frame to write, and its fields for kFrameUnimplemented and kFrameBusy
     FrameKind frameKind() const { return trap_ != kFrameNull ? trap_ : used_ ? kFrameIdle : kFrameNull; }
     const TrapState& trapState() const { return state_; }
+
+    static const int kLongestFrame = 25; // long words
+    // The frame for FSAVE, frame[0] with the format word in its upper half at the lowest address. Returns its length in
+    // long words: 1 (NULL and IDLE), 13 (UNIMP) or 25 (BUSY). Reserved fields are 0
+    int saveFrame(uint32_t frame[kLongestFrame]) const;
     // FSAVE has written the frame: nothing is pending any more. Not before the last write, which can fail
     void frameSaved();
+
+    // The length in long words of the frame with this format word, or 0 if the MC68040 does not have it
+    static int frameLength(uint16_t format);
+    // FRESTORE of a frame for which frameLength() is not 0. NULL: reset(). The others do not change the registers.
+    // Exceptions of the frame (E1, E3) are pending again: vector 55 if a BUSY frame without E3 has an unsupported
+    // operand, otherwise the vector that FPSR and FPCR give now. That can be none, although E1 or E3 is set. The other
+    // fields come back with the next saveFrame(), unless an instruction is executed before.
+    void restoreFrame(const uint32_t frame[kLongestFrame]);
 
 private:
     TrapState state_;
@@ -117,6 +136,7 @@ private:
     void captureOperands(const Command& c, const uint32_t data[3]);
     void captureResult(const Intermediate& exact, const Context& c, bool writeBack);
     uint8_t enabled(uint8_t exc, uint8_t always) const;
+    int restoredException() const;
     void trap(FrameKind frame, int vector, bool post);
 };
 

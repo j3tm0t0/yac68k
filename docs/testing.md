@@ -104,7 +104,8 @@ cd build && ctest
   own; where the manual is open, the choice is marked. All 65,536 command words, every operation with every pair of
   operand types and every FMOVE to memory with exceptions off and on, tables of literal cases with all fields that FSAVE
   stores (among them bits far below the 67 bits of the intermediate result), pending exceptions, conditions, and
-  1.5 million generated steps on one FPU.
+  1.5 million generated steps on one FPU. State frames (`src/fpu_040_frame.cpp`): all format words, literal frames,
+  random frames, and in the generated steps a change of tasks at any point that the program must not notice.
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
   (LGPL), which nothing else uses. Many operands are next to the hard places: table entries and the midpoints between

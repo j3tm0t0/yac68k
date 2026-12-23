@@ -222,7 +222,7 @@ if(YAC68K_BUILD_TESTS)
   target_link_libraries(yac68k_fpu_clocks_test PRIVATE yac68k::mc68881)
   add_test(NAME fpu_clocks_test COMMAND yac68k_fpu_clocks_test)
   # The FPU of the MC68040, internal and in no library yet: with the arithmetic and the registers from the library
-  add_executable(yac68k_fpu_040_test tests/fpu_040_test.cpp src/fpu_040.cpp)
+  add_executable(yac68k_fpu_040_test tests/fpu_040_test.cpp src/fpu_040.cpp src/fpu_040_frame.cpp)
   target_link_libraries(yac68k_fpu_040_test PRIVATE yac68k::mc68881)
   add_test(NAME fpu_040_test COMMAND yac68k_fpu_040_test)
   add_executable(yac68k_mc68881_test tests/mc68881_test.cpp)
