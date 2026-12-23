@@ -544,6 +544,9 @@ void testChoices() {
     CHECK_X(singleMul(c, ext(0, 0x8000010000000000ULL), ext(0x3ffe, 0x8000010000000000ULL)), 0, 0x4000010000010000ULL);
     CHECK_EQ(c.exc, kUnfl);
     c.exc = 0;
+    CHECK_X(singleDiv(c, ext(0, kOne), fromInteger(3)), 0, 0x2aaaaaaaaaaaaaabULL);
+    CHECK_EQ(c.exc, kUnfl | kInex2);
+    c.exc = 0;
     CHECK_X(singleMul(c, odd, odd), 0x3fff, 0x8000020000000000ULL); // the same mantissa, normalized
     CHECK_EQ(c.exc, kInex2);
 }

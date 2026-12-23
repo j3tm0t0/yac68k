@@ -167,6 +167,7 @@ private:
         static const int kLimits[] = {0, 0x3fff - 1022, 0x3fff - 126, 0x3fff + 127, 0x3fff + 1023, 0x7ffe};
         int target = kLimits[below(6)]; // exponent of the result
         target += (int)below(131) - 65;
+        uint64_t fraction;
         switch (t.op) {
         case kMul:
         case kSglMul: setExp(t.dst, target - s + 0x3fff); break;
@@ -181,7 +182,8 @@ private:
         case kScale:
             if ((t.src.signExp & 0x7fff) == 0x7fff) break;
             t.src = m68k::fpu::fromInteger(target - (t.dst.signExp & 0x7fff));
-            t.src.mant |= random() >> (1 + below(63)); // mostly with a fraction
+            fraction = random(); // the order of two calls in one expression is not defined
+            t.src.mant |= fraction >> (1 + below(63));
             break;
         default:
             // Close exponents: cancellation, ties, small quotients
