@@ -20,11 +20,12 @@ template <int MODEL> constexpr uint64_t Core<MODEL>::RUN_SLACK;
 // ---------------------------------------------------------------- bus access
 
 // Pages in the table (setFastPage) are read and written directly in host memory, without calling the Bus.
-// Bit 2 of fc tells supervisor (5, 6) from user (1, 2)
+// Bit 2 of fc tells supervisor (5, 6) from user (1, 2). The 68000 and 68010 only: the 68020 has its own bus cycles
+// (src/m68020_bus.inc)
 template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::readWordRaw(uint32_t addr, int fc) {
     cycles_ += 4;
-    addr &= busMask();
-    if (const uint8_t* p = fastPageRead(addr, fc)) {
+    addr &= 0xffffff;
+    if (const uint8_t* p = fastRead_[(fc >> 2) & 1][addr >> 16]) {
         p += addr & 0xffff;
         return (uint16_t)((p[0] << 8) | p[1]);
     }
@@ -33,8 +34,8 @@ template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::readWordRaw(uint32_t addr,
 
 template <int MODEL> YAC68K_HOT void Core<MODEL>::writeWordRaw(uint32_t addr, uint16_t v, int fc) {
     cycles_ += 4;
-    addr &= busMask();
-    if (uint8_t* p = fastPageWrite(addr, fc)) {
+    addr &= 0xffffff;
+    if (uint8_t* p = fastWrite_[(fc >> 2) & 1][addr >> 16]) {
         p += addr & 0xffff;
         p[0] = (uint8_t)(v >> 8);
         p[1] = (uint8_t)v;
@@ -45,15 +46,15 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::writeWordRaw(uint32_t addr, ui
 
 template <int MODEL> YAC68K_HOT uint8_t Core<MODEL>::readByteRaw(uint32_t addr, int fc) {
     cycles_ += 4;
-    addr &= busMask();
-    if (const uint8_t* p = fastPageRead(addr, fc)) return p[addr & 0xffff];
+    addr &= 0xffffff;
+    if (const uint8_t* p = fastRead_[(fc >> 2) & 1][addr >> 16]) return p[addr & 0xffff];
     return bus_->read8(addr, fc);
 }
 
 template <int MODEL> YAC68K_HOT void Core<MODEL>::writeByteRaw(uint32_t addr, uint8_t v, int fc) {
     cycles_ += 4;
-    addr &= busMask();
-    if (uint8_t* p = fastPageWrite(addr, fc)) {
+    addr &= 0xffffff;
+    if (uint8_t* p = fastWrite_[(fc >> 2) & 1][addr >> 16]) {
         p[addr & 0xffff] = v;
         return;
     }
