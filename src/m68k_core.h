@@ -298,8 +298,12 @@ public:
     static constexpr int FRAME_A_SIZE = 32, FRAME_B_SIZE = 92, FRAME_B_LOG = 9; // FRAME_B_LOG: long words of reads
     static constexpr uint16_t FRAME_B_VERSION = 1;
     void noteRead020(uint32_t v);
-    template <int S> uint32_t readOp020(uint32_t addr, int fc);
-    template <int S> void writeOp020(uint32_t addr, uint32_t v, int fc);
+    template <int S, bool FAST = true> uint32_t readOp020(uint32_t addr, int fc);
+    template <int S, bool FAST = true> void writeOp020(uint32_t addr, uint32_t v, int fc);
+    // A data operand in CPU space (fc 7): one Bus::cpuSpaceRead / cpuSpaceWrite call of size 1, 2 or 4, which a bus
+    // error continues as any other operand (MOVES; the coprocessor interface)
+    uint32_t cpuRead020(uint32_t addr, int size);
+    void cpuWrite020(uint32_t addr, int size, uint32_t v);
     uint32_t readRest020(int n, uint32_t addr, int fc);
     void writeRest020(int n, uint32_t addr, uint32_t v, int fc);
     bool gateRead020(int size, uint32_t addr, int fc, uint32_t& v);
