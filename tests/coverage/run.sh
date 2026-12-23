@@ -77,8 +77,10 @@ cover() {
     # llvm-cov warns about "mismatched data" and drops the counts of those functions. That is harmless for functions of
     # the test programs and for hash 0 (an inline function of the header that one of the programs does not use), but
     # it would falsify the result for a function of the core.
+    # One thread: with more, LLVM 18 mixes up the output of -dump, and sometimes crashes or hangs.
     # shellcheck disable=SC2086
-    "$LLVM_COV" report $objects -instr-profile="$build/data/$set_name.profdata" -dump > "$build/data/dump.txt" 2>&1
+    "$LLVM_COV" report $objects -instr-profile="$build/data/$set_name.profdata" -dump -num-threads=1 \
+        > "$build/data/dump.txt" 2>&1
     if grep 'hash-mismatch.*4m68k' "$build/data/dump.txt" | grep -v 'hash = 0x0$'; then
         echo "coverage data does not match the programs" >&2
         exit 1
