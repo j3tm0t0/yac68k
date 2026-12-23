@@ -604,6 +604,33 @@ void testOthers() {
     check("reset", 0, 0, 0, fpu.clocks(), 0);
 }
 
+// No instruction takes longer than what Mc68881::loadState() accepts, with the clocks that an operand needs besides
+// (UM 8-24)
+void testMaximum() {
+    const Extended large = {0x7ffe, kOnes}, tiny = {0, 1}, reduced = {0x4010, kTopBit};
+    uint32_t longest = 0, data[3];
+    const auto add = [&longest](uint32_t clocks) { longest = clocks > longest ? clocks : longest; };
+    for (uint32_t fpcr = 0; fpcr < 0x100; fpcr += 0x10) {
+        for (int src = 0; src < kTypes + 3; src++) {
+            const Extended extra = src == kTypes ? large : src == kTypes + 1 ? tiny : reduced;
+            const Extended x = src < kTypes ? extendedOf(src, false) : extra;
+            for (int operation = 0; operation < 0x40; operation++) {
+                for (int dst = 0; dst < kTypes; dst++) {
+                    for (int format = 0; format < 8; format++) {
+                        if (format != kRegister && (src >= kTypes || !operand(format, src, false, data))) continue;
+                        prepare(fpcr, extendedOf(dst, false), x);
+                        add(operate(operation, format, data) + 5);
+                    }
+                }
+            }
+            for (int format = 0; format < 8; format++) add(storeClocks(format, fpcr, x, 17));
+        }
+        prepare(fpcr, tiny, tiny);
+        add(run(0x5c80, data)); // FMOVECR
+    }
+    check("maximum", 0, 0, 0, longest, 1942); // FMOVE.P to memory
+}
+
 } // namespace
 
 int main() {
@@ -615,6 +642,7 @@ int main() {
     testStores();
     testTypical();
     testOthers();
+    testMaximum();
     if (failures) {
         printf("%d failures\n", failures);
         return 1;

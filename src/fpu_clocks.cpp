@@ -295,7 +295,7 @@ uint32_t outputClocks(int format, Extended src, const Context& c) {
     case 3:
     case 7: // typical: up to 3674
         if (o.type == kNanOperand) return nanClocks(28, o); // NAN2
-        return o.type == kNumberOperand ? 1942 : 24;
+        return o.type == kNumberOperand ? kMaximumClocks : 24;
     default: break;
     }
     // Integers
