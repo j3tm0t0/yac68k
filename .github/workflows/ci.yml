@@ -31,7 +31,7 @@ jobs:
         run: |
           set -o pipefail
           cd build
-          ctest --output-on-failure | tee ctest.log
+          ctest --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
       - name: Bench
         run: |
@@ -78,7 +78,7 @@ jobs:
           cmake -S . -B build-setjmp -DCMAKE_BUILD_TYPE=Release -DYAC68K_SETJMP_HEADER='"yac68k_test_setjmp.h"' \
             -DCMAKE_CXX_FLAGS="-I$PWD/tests/setjmp -DYAC68K_EXPECT_TEST_SETJMP_HEADER"
           cmake --build build-setjmp --parallel
-          (cd build-setjmp && ctest --output-on-failure)
+          (cd build-setjmp && ctest --no-tests=error --output-on-failure)
 
   # Unit tests and the SingleStepTests/m68000 comparison (docs/testing.md) with GCC and Clang on Linux amd64 and arm64,
   # and with Apple Clang on macOS arm64.
@@ -134,7 +134,7 @@ jobs:
         run: |
           set -o pipefail
           cd build
-          ctest --output-on-failure -E '^sst$' | tee ctest.log
+          ctest --no-tests=error --output-on-failure -E '^sst$' | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
       - name: SingleStepTests
         # also when the unit tests failed
@@ -193,9 +193,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
-  # All unit tests and examples with AddressSanitizer (with leak detection) and UndefinedBehaviorSanitizer. Any finding
-  # ends the program, so the test fails. Nothing is suppressed: ASan intercepts the longjmp() of a bus error and clears
-  # the marks of the stack frames it skips. Not run here: SingleStepTests/m68000 and the comparison of the FPU with MPFR.
+  # All unit tests, SingleStepTests/m68000 and the examples with AddressSanitizer (with leak detection) and
+  # UndefinedBehaviorSanitizer. Any finding ends the program, so the test fails; local-bounds, which "undefined" does not
+  # include, does it without a message. Not run here: the comparison of the FPU with MPFR.
+  # Nothing is suppressed. ASan intercepts the longjmp() of a bus error (_longjmp() on Linux) and then removes its marks
+  # from the whole stack, not only from the frames that are skipped. So after a bus error it does not find an overflow
+  # of a local array in the functions that are still running, until they are called again.
   sanitizers:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -203,10 +206,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Clang 18
         run: .github/scripts/apt-install.sh clang-18 libclang-rt-18-dev
+      - name: Cache SingleStepTests/m68000
+        uses: actions/cache@v4
+        with:
+          path: build-sst/m68000
+          key: sst-m68000-${{ hashFiles('tests/sst/fetch.sh') }}
+      - name: Fetch SingleStepTests/m68000
+        run: tests/sst/fetch.sh
       - name: Build
         run: |
-          cmake -S . -B build -DCMAKE_CXX_COMPILER=clang++-18 -DCMAKE_BUILD_TYPE=Debug \
-            "-DCMAKE_CXX_FLAGS=-O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+          flags="-O1 -fsanitize=address,undefined,local-bounds -fno-sanitize-recover=all -fno-omit-frame-pointer"
+          cmake -S . -B build -DCMAKE_CXX_COMPILER=clang++-18 -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_CXX_FLAGS=$flags" \
+            -DYAC68K_SST_DIR="$PWD/build-sst/m68000"
           cmake --build build --parallel
       - name: Test
         env:
@@ -214,7 +225,7 @@ jobs:
         run: |
           set -o pipefail
           cd build
-          ctest --output-on-failure | tee ctest.log
+          ctest --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
 
   # Line and branch coverage of src/ and include/, and the opcodes executed (docs/testing.md).
@@ -283,7 +294,7 @@ jobs:
         run: |
           set -o pipefail
           cd build
-          ctest -C Release --output-on-failure | tee ctest.log
+          ctest -C Release --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
       - name: Bench
         run: |
