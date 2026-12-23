@@ -399,6 +399,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     uint32_t addr = ea<1>(mode, reg);
     if (MODEL >= 1) idle(noFetchIdle(mode)); // 68010: 14(2/1) and the "no fetch" address calculation (Table 9-9)
     cycles_ += 4;
+    if (MODEL >= 2) lockBus(true); // 68020: a read-modify-write cycle with RMC (UM 5-39, Figure 5-30)
     if (MODEL >= 2) tasWaits(addr, false);
     uint8_t v = bus_->tasRead(addr & busMask(), fcData());
     logic<1>(v);
@@ -406,6 +407,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     cycles_ += 4;
     if (MODEL >= 2) tasWaits(addr, true);
     bus_->tasWrite(addr & busMask(), v | 0x80, fcData());
+    if (MODEL >= 2) lockBus(false);
     prefetch();
 }
 
@@ -883,6 +885,7 @@ template <int MODEL> void Core<MODEL>::opJsr(uint16_t op) {
     setFaultPc(ret);
     // First word of the target, push of the return address, second word of the target.
     // An odd target or a bus error on the first word comes before the push (the stacked PC is the return address)
+    if (MODEL >= 2) holdKey_ = 0; // a change of flow, as in jump()
     uint16_t first = fetch(t);
     push32(ret);
     pc_ = t;

@@ -309,8 +309,10 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
 - The bit field instructions (BFTST, BFEXTU, BFEXTS, BFFFO, BFCHG, BFCLR, BFSET, BFINS) read in memory only the 1 to 5
   bytes that hold the field, as one operand of that size (5 bytes: split at the long word boundary inside them), and
   write the same bytes back. On a data register the field wraps from bit 0 to bit 31.
-- CAS and CAS2 are a locked sequence: `Bus::busLock(true)` before the first read, `busLock(false)` after the last
-  access (also when a bus error ends the instruction), with ordinary calls in between and never a fast page. When the
+- CAS, CAS2 and TAS on memory are locked sequences (read-modify-write cycles with RMC, UM 5-39 and Figure 5-30):
+  `Bus::busLock(true)` before the first read, `busLock(false)` after the last access (also when a bus error ends the
+  instruction). CAS and CAS2 make ordinary calls in between and never use a fast page; TAS calls `tasRead()` /
+  `tasWrite()` in between, as on the other models, which do not call `busLock()`. When the
   comparison fails, nothing is written (UM 5-39 and the timing table on UM 8-38, which has no write cycle for an
   unsuccessful compare; the PRM gives the write-back as a 68040 feature). CAS2 reads operand 1, then
   operand 2, and on success writes operand 1, then operand 2 (the order of the writes is not in the PRM). Operands at

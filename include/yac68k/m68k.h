@@ -113,9 +113,10 @@ public:
         (void)fc;
         return 32;
     }
-    // The RMC signal (bus lock) of CAS and CAS2: busLock(true) before their first read, busLock(false) after their
-    // last access, also when a bus error ends the instruction. The reads and writes in between are ordinary calls.
-    // TAS keeps tasRead / tasWrite. By default nothing.
+    // The RMC signal (bus lock) of the 68020's read-modify-write cycles (UM 5-39): busLock(true) before the first
+    // read, busLock(false) after the last access, also when a bus error ends the instruction. CAS and CAS2 make
+    // ordinary calls in between; TAS on memory calls tasRead / tasWrite in between (TAS Dn makes no bus cycle). The
+    // 68000 and 68010 never call it. By default nothing.
     virtual void busLock(bool locked) { (void)locked; }
 
 protected:
@@ -270,6 +271,12 @@ constexpr int EXT_MAX_BLOCKS = 127;
 // 68030's two caches will be <16, 4>. The tag is address bits 31-8 and the function code bits that the cache compares.
 template <int LINES, int LONGS> struct DirectCache {
     static constexpr int SLOTS = 64;
+    static_assert(LINES > 0 && LONGS > 0 && LONGS < 64 && LINES * LONGS == SLOTS, "64 long words in whole lines");
+    void clear() {
+        for (int i = 0; i < LINES; i++) tag[i] = 0;
+        for (int i = 0; i < SLOTS; i++) data[i] = 0;
+        valid = 0;
+    }
     uint32_t tag[LINES];
     uint32_t data[SLOTS];
     uint64_t valid;
@@ -287,11 +294,6 @@ template <int LINES, int LONGS> struct DirectCache {
         }
         data[s] = v;
         valid |= (uint64_t)1 << s;
-    }
-    void clear() {
-        for (int i = 0; i < LINES; i++) tag[i] = 0;
-        for (int i = 0; i < SLOTS; i++) data[i] = 0;
-        valid = 0;
     }
 };
 
@@ -435,7 +437,7 @@ public:
     // storage (cache_ is a union: a core is one model at a time)
     union CacheStore {
         DirectCache<64, 1> inst020; // 68020: 64 entries of one long word
-    } cache_;
+    } cache_;                       // cleared by the constructor, with clear() (no memset call on bare metal)
     uint32_t holdKey_ = 0;  // the holding register: long word address | HOLD_VALID | FC2 (bit 0); 0 = empty
     uint32_t holdData_ = 0;
     static constexpr uint32_t HOLD_VALID = 2;
@@ -449,7 +451,7 @@ public:
     }
     void invalidateCache() { // all entries and the holding register
         cache_.inst020.valid = 0;
-        holdKey_ = 0;
+        holdKey_ = holdData_ = 0;
     }
     void saveCacheState(CacheState& s) const;
     static bool validCacheState(const CacheState& s);
