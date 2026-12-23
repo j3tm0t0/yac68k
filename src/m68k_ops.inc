@@ -351,7 +351,7 @@ template <int MODEL> template <int S, int OP> void Core<MODEL>::opUnary(uint16_t
         addr = ea<S>(mode, reg);
         if (OP == UN_CLR && MODEL >= 1) { // 68010: CLR does not read (Table 9-10); 2 more for (d8,An,Xn)
             if (mode == 6) idle(2);
-            if (S != 1 && (addr & 1)) addressError(S == 4 ? addr + 2 : addr, true, false); // the first word written
+            if (S != 1 && oddFault(addr)) addressError(S == 4 ? addr + 2 : addr, true, false); // the first word written
         } else {
             d = read<S>(addr);
         }
