@@ -59,6 +59,7 @@ and the same arithmetic. It executes only FMOVE, FABS, FNEG, FADD, FSUB, FMUL, F
 FTST, and the forms that round to single or double precision (FSADD, FDADD and so on). For the other instructions of
 the MC68881, for denormalized and packed operands, and for every overflow and underflow it causes an exception. It
 keeps the operands or the exact result for the software that finishes the instruction (M68040 User's Manual, section 9).
+`saveFrame()` and `restoreFrame()` have the NULL, IDLE, UNIMP and BUSY frames of FSAVE and FRESTORE (`src/fpu_040_frame.cpp`).
 A program that uses only this FPU does not link the transcendental functions, packed decimal or the constants of FMOVECR.
 
 ## Registers and command words

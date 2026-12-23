@@ -126,6 +126,8 @@ void clear(TrapState& s) {
     s.etemp.signExp = s.fptemp.signExp = s.wbtemp.signExp = 0;
     s.etemp.mant = s.fptemp.mant = s.wbtemp.mant = 0;
     s.wbte15 = s.wbtm66 = s.guard = s.round = s.sticky = false;
+    s.fpiarcu = 0;
+    s.cuSavepc = 0;
 }
 
 void copy(TrapState& to, const TrapState& s) {
@@ -144,6 +146,8 @@ void copy(TrapState& to, const TrapState& s) {
     to.guard = s.guard;
     to.round = s.round;
     to.sticky = s.sticky;
+    to.fpiarcu = s.fpiarcu;
+    to.cuSavepc = s.cuSavepc;
 }
 
 } // namespace
@@ -187,6 +191,7 @@ uint8_t Fpu040::enabled(uint8_t exc, uint8_t always) const { return (uint8_t)(ex
 void Fpu040::trap(FrameKind frame, int vector, bool post) {
     trap_ = frame;
     pending_ = (uint8_t)vector;
+    state_.fpiarcu = fpiar_;
     state_.t = post;
 }
 
