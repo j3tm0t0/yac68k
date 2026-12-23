@@ -68,7 +68,8 @@ Complete programs, built and run by `ctest`:
   autovectored), console output, a switch input and bus errors for unmapped addresses. The host loop runs the CPU up
   to the next device event, updates the interrupt line, and skips ahead while the CPU waits in STOP.
 - [examples/fastpages_savestate.cpp](examples/fastpages_savestate.cpp): the same program with and without fast
-  pages, and a saved state restored into a new `Cpu`.
+  pages (same result and cycle count, no bus calls for the mapped page), and a saved state restored into a new `Cpu`
+  that finishes with the same result and cycle count.
 
 ## Adding it to a project
 
@@ -167,12 +168,13 @@ class Board : public m68k::Bus {
 
 ### Running: reset(), step() and run()
 
-- `Cpu cpu(&bus)` does not reset the CPU and makes no bus access. It starts with SR = $2700 and all registers 0.
+- `Cpu cpu(&bus)` does not reset the CPU and makes no bus access. It starts with SR = $2700 and all other registers
+  zero.
 - `reset()` does the reset exception: it reads the initial SSP from address 0 and the PC from address 4, then fetches
-  the first two words of the program. It takes 40 cycles (without wait states) and adds them to the cycle counter (it
-  does not set the counter to 0). It sets S, clears T and sets the interrupt mask to 7. D0-D7, A0-A6, USP and the
-  condition codes keep their values. It does not call `resetDevices()`. A bus error or an odd initial PC during the
-  reset halts the CPU.
+  the first two words of the program. A successful reset takes 40 cycles (without wait states) and adds them to the
+  cycle counter (it does not set the counter to 0). It sets S, clears T and sets the interrupt mask to 7. D0-D7, A0-A6,
+  USP and the condition codes keep their values. It does not call `resetDevices()`. A bus error or an odd initial PC
+  during the reset halts the CPU.
 - `step()` executes one instruction, or takes one exception, and returns the cycles used. With T set it also takes
   the trace exception that follows the instruction (there is none after an illegal instruction, line A / line F, a
   privilege violation, or a bus or address error). The return value is an `int`, so it is correct while one step
@@ -190,8 +192,9 @@ class Board : public m68k::Bus {
   `step()` takes 4 cycles. `waitingInStop()` is true while stopped and the current interrupt level would not wake the
   CPU, so the host can skip ahead to the next device event (see [examples/board.cpp](examples/board.cpp)).
 - The RESET instruction calls `resetDevices()` at its start and takes 132 cycles.
-- Cycle counts in this README are without wait states. Instruction counts in the [tables](#differences-from-the-manual)
-  are without the effective address time, as in the manual, unless a row says otherwise.
+- Cycle counts in this README are without wait states. Instruction cycle counts in the
+  [tables](#differences-from-the-manual) are without the effective address time, as in the manual, unless a row says
+  otherwise.
 
 ### Interrupts
 
@@ -217,8 +220,8 @@ processing of another bus or address error halts the CPU (double fault).
 - Call it only inside a bus access that the CPU made, never from outside (for example from a debugger that reads
   memory).
 - Do not hold locks or objects with destructors in the callback when you call it. In C++, a `longjmp` that skips a
-  destructor is undefined behaviour. In CI the destructors ran with some compilers and options and not with others
-  ([Compilers](docs/platforms.md#compilers)).
+  non-trivial destructor is undefined behaviour. In CI the destructors ran with some compilers and options and not with
+  others ([Compilers](docs/platforms.md#compilers)).
 - A bus error costs roughly 1 µs on Windows (the C runtime's `longjmp` unwinds the stack) and tens of ns on Linux and
   macOS. Address errors use the same `longjmp`; their cost was not measured.
 
