@@ -10,13 +10,14 @@
 #include <stdint.h>
 
 #include "detail/fpu.h"
+#include "detail/nodiscard.h"
 #include "fpu_state.h"
 
 namespace m68k {
 
 // The MC68882 has other state frames, and a write to the control register does not clear its exceptions (UM 5.2.2). It
 // insists on the address of the instruction when it asks for it, and does not ask to read the response register again
-// after S, D and X operands (UM 7.2.10, 7.5.1).
+// after S, D and X operands, except after an FMOVE to memory that may have an exception to report (UM 7.2.10, 7.5.1).
 enum class FpuModel : uint8_t { MC68881, MC68882 };
 
 // The state for saveState() and loadState(). The layout in a file is up to the user.
@@ -39,7 +40,15 @@ struct Mc68881State {
     uint32_t fpsr;      // before FMOVE to memory or, with setTiming(), the last arithmetic instruction
     uint8_t frameLongs; // size of the state frame that is transferred
     uint32_t frame[11]; // its contents, without the long words that have no meaning
-    uint32_t clocks;    // until the FPU has finished the instruction in progress; 0 without setTiming()
+    // With setTiming(), else 0:
+    uint32_t clocks;     // until the FPU has finished all instructions, except FMOVE to memory
+    uint32_t waitClocks; // until it can begin another instruction, or transfer the operand of FMOVE to memory
+    // MC68882: a bit for each FP register that the last instruction for the arithmetic unit writes. While the driver
+    // still has to read the response after an L, W, B or P operand, it is the instruction before that one.
+    uint8_t written;
+    // MC68882: 1 if the last instruction was an FMOVE that does not need to wait for the end of `clocks`. When it is
+    // complete, an instruction before it can still be in the arithmetic unit.
+    uint8_t moved;
 };
 
 class Mc68881 {
@@ -50,15 +59,20 @@ public:
     // The RESET pin. The choice of setTiming() stays.
     void reset();
 
-    // With true, an arithmetic instruction or an FMOVE takes the time that the manual gives for its operands on the
-    // MC68881 (UM 8.5.2), also with the model MC68882. Conditions, FMOVEM and moves of control registers take none. Until
-    // the time is over, the responses tell the CPU to wait or to go on without the result. The class has no clock of its own: addCycles()
-    // must be called with the time that has passed, or a program that polls the response register never gets out of its
-    // loop. With false, the default, every instruction is complete at once, and addCycles() does nothing.
+    // With true, an arithmetic instruction or an FMOVE takes the time that the manual gives for its operands (UM 8.5).
+    // For the MC68882 it is derived from the total times, because the manual has no detailed tables (docs/fpu.md).
+    // The MC68882 can begin an instruction while it is busy with another one (UM 5.1.1.2). Conditions, FMOVEM and moves
+    // of control registers take no time. Until the time is over, the responses tell the CPU to wait or to go on without
+    // the result. The class has no clock of its own: addCycles() must be called with the time that has passed, or a
+    // program that polls the response register never gets out of its loop. With false, the default, every instruction
+    // is complete at once, and addCycles() does nothing.
     // It is not part of the saved state. Without it, loadState() completes an instruction in progress at once.
     void setTiming(bool on);
     // Time that has passed, in clocks of the FPU, which need not be those of the CPU
-    void addCycles(uint32_t clocks) { busy_ -= clocks < busy_ ? clocks : busy_; }
+    void addCycles(uint32_t clocks) {
+        busy_ -= clocks < busy_ ? clocks : busy_;
+        wait_ -= clocks < wait_ ? clocks : wait_;
+    }
 
     // An access to the register that bits 4-1 of the address select. The other bits are ignored. The registers are
     // 16 bits wide on this bus (the 32-bit ones take two accesses), and the chip does not see which byte the CPU wants:
@@ -72,7 +86,7 @@ public:
 
     void saveState(Mc68881State& s) const;
     // Returns false and changes nothing if the version or a value is not valid
-    bool loadState(const Mc68881State& s);
+    YAC68K_NODISCARD bool loadState(const Mc68881State& s);
 
 private:
     // What the dialog waits for. In the phases marked with R, the next read of the response register goes on.
@@ -102,13 +116,17 @@ private:
     uint8_t frameLongs_;
     uint32_t frame_[11];
     bool timing_;
-    uint32_t busy_; // clocks
+    uint32_t busy_; // clocks until the results of all instructions are there
+    uint32_t wait_; // clocks until the next instruction can begin, or until the operand of FMOVE to memory is ready
+    uint8_t written_;
+    uint8_t moved_;
 
     fpu::Command command() const;
     uint16_t response();
     uint16_t nextResponse();
     bool writeAddress(bool lower);
-    bool readsAgain(const fpu::Command& c) const;
+    static bool readsAgain(const fpu::Fpu& fpu, FpuModel model, const fpu::Command& c);
+    bool readsAgain(const fpu::Command& c) const { return readsAgain(fpu_, model_, c); }
     uint16_t firstResponse();
     uint16_t evaluate();
     uint16_t request();
@@ -125,7 +143,14 @@ private:
     uint16_t exception(uint16_t primitive);
     bool keepsException() const;
     void violation();
-    void stop(bool earlier);
+    static uint8_t destinations(uint16_t word);
+    void release();
+    static bool validClocks(const Mc68881State& s, const fpu::Command& c);
+    static bool overlaps(const fpu::Fpu& fpu, const fpu::Command& c);
+    bool waits(const fpu::Command& c) const;
+    void startClocks(const fpu::Command& c);
+    enum Stop { kDialog, kLastInstruction, kAllInstructions };
+    void stop(Stop extent);
     int unitLongs() const;
     int framePosition() const;
     uint16_t save();
