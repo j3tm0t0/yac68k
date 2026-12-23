@@ -8,6 +8,7 @@
 
 #include <vector>
 
+#include "mmu_check.h"
 #include "mmu_model.h"
 #include "mmu_tables.h"
 
@@ -15,48 +16,6 @@ using namespace mmu040;
 
 namespace {
 
-int failures = 0;
-char test[160]; // the name of the running test
-
-bool check(const char* what, unsigned long got, unsigned long want) {
-    if (got == want) return true;
-    if (++failures <= 60) printf("  %s: %s: got %lx, want %lx\n", test, what, got, want);
-    return false;
-}
-#define NAME(...) snprintf(test, sizeof test, __VA_ARGS__)
-
-void checkWalk(const Walk& got, const Walk& want) {
-    if (got == want || ++failures > 60) return;
-    printf("  %s: the accesses differ\n", test);
-    for (size_t i = 0; i < got.size() || i < want.size(); i++) {
-        for (const Walk* w : {&want, &got}) {
-            printf(w == &want ? "    want " : "  got ");
-            if (i < w->size()) {
-                const WalkAccess& a = (*w)[i];
-                printf("%s%s %08lx %08lx", a.locked ? "L" : " ", a.write ? "write" : "read ", (unsigned long)a.address,
-                       (unsigned long)a.value);
-            } else {
-                printf("%-24s", "-");
-            }
-        }
-        printf("\n");
-    }
-}
-
-WalkAccess rd(uint32_t address, uint32_t value) { return WalkAccess{address, false, false, value}; }
-WalkAccess wr(uint32_t address, uint32_t value) { return WalkAccess{address, true, false, value}; }
-WalkAccess lockedRd(uint32_t address, uint32_t value) { return WalkAccess{address, false, true, value}; }
-WalkAccess lockedWr(uint32_t address, uint32_t value) { return WalkAccess{address, true, true, value}; }
-
-void checkHit(const Result& r, uint32_t physical, const Walk& walk) {
-    check("fault", r.fault, kNone);
-    check("physical address", r.physical, physical);
-    checkWalk(r.walk, walk);
-}
-void checkFault(const Result& r, Fault fault, const Walk& walk) {
-    check("fault", r.fault, fault);
-    checkWalk(r.walk, walk);
-}
 void checkTest(const TestResult& t, uint32_t status, uint32_t defined, const Walk& walk) {
     check("defined bits of the MMUSR", t.defined, defined);
     check("MMUSR", t.status & defined, status);
@@ -349,16 +308,6 @@ void testSupervisorOnly() {
 }
 
 // ---- The ATCs ----
-
-int entries(const Mmu& mmu) {
-    int n = 0;
-    for (const auto& cache : mmu.atc) {
-        for (const auto& ways : cache) {
-            for (const Entry& e : ways) n += e.valid;
-        }
-    }
-    return n;
-}
 
 void testAtc() {
     {

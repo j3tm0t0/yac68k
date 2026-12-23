@@ -58,6 +58,8 @@ cd build && ctest
   40,000 random trees with a bus error at each access. The model was written from the manual, has no code of the library,
   and does not test it: the tests of the 68040 will compare the core with it. Its `Options` and the
   comment at its top list the choices where the manual is open, and what must not be compared.
+- `m68060_mmu_model_test` (in every build; `tests/m68040/`): the MC68060 mode of the same model, against section 4 of its
+  User's Manual: Table 4-1, failed searches and the FSLW, the bits of TC, PLPA, and 40,000 random trees.
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7
