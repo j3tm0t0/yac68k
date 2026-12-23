@@ -38,11 +38,6 @@ Extended get(const Fpu040& fpu, int n) {
     return Extended{(uint16_t)(d[0] >> 16), (uint64_t)d[1] << 32 | d[2]};
 }
 bool equal(Extended a, Extended b) { return a.signExp == b.signExp && a.mant == b.mant; }
-// As equal(), but the integer bit of an infinity does not matter (PRM 1-19)
-bool sameResult(Extended a, Extended b) {
-    if (model040::tagOf(a) == kTagInfinity && model040::tagOf(b) == kTagInfinity) return a.signExp == b.signExp;
-    return equal(a, b);
-}
 
 int run(Fpu040& fpu, uint16_t word, uint32_t* data = nullptr, uint32_t address = kAddress) {
     uint32_t none[3] = {0, 0, 0};
@@ -58,7 +53,7 @@ void writeControl(Fpu040& fpu, uint32_t fpcr, uint32_t fpsr, uint32_t fpiar) {
 // The names of what differs, or null
 const char* difference(const Fpu040& fpu, const State& s) {
     for (int i = 0; i < 8; i++) {
-        if (!sameResult(get(fpu, i), s.fp[i])) return "FP register";
+        if (!equal(get(fpu, i), s.fp[i])) return "FP register";
     }
     if (fpu.control() != s.fpcr) return "FPCR";
     if (fpu.status() != s.fpsr) return "FPSR";
@@ -142,22 +137,15 @@ bool compareStep(Fpu040& fpu, State& s, uint16_t word, const uint32_t in[3], uin
         else if (fpu.storesData() != out.stores) wrong = "storesData()";
         else if (out.stores && (data[0] != out.data[0] || (length > 4 && data[1] != out.data[1]) ||
                                 (length > 8 && data[2] != out.data[2]))) {
-            const bool infinite = length == 12 && (data[0] & 0x7fff0000) == 0x7fff0000 && data[0] == out.data[0] &&
-                                  !(data[1] << 1) && !data[2] && !(out.data[1] << 1) && !out.data[2];
-            if (!infinite) {
-                wrong = "stored data";
-                printf("  got %08x %08x %08x, want %08x %08x %08x\n", (unsigned)data[0], (unsigned)data[1],
-                       (unsigned)data[2], (unsigned)out.data[0], (unsigned)out.data[1], (unsigned)out.data[2]);
-            }
+            wrong = "stored data";
+            printf("  got %08x %08x %08x, want %08x %08x %08x\n", (unsigned)data[0], (unsigned)data[1],
+                   (unsigned)data[2], (unsigned)out.data[0], (unsigned)out.data[1], (unsigned)out.data[2]);
         }
     } else {
         const int want = model040::operate(s, word, address, in);
         if (vector != want) wrong = "vector";
     }
     if (!wrong) wrong = difference(fpu, s);
-    // The integer bit of an infinity in the result is open, but FSAVE stores it later if this is an operand then
-    const int n = word >> 7 & 7;
-    if (!wrong && word >> 13 != 3 && model040::tagOf(s.fp[n]) == kTagInfinity) s.fp[n] = get(fpu, n);
     if (!wrong) return true;
     report(wrong, word, in, before, fpu, s);
     return false;
@@ -524,7 +512,7 @@ void testRegisterTraps() {
         CHECK_EQ(fpu.status() & 0x00ffffff, 0x770000 | t.exc);
         CHECK_EQ(fpu.instructionAddress(), kAddress);
         if (t.stored) {
-            CHECK_EQ(sameResult(get(fpu, 2), t.result), 1);
+            CHECK_EQ(equal(get(fpu, 2), t.result), 1);
             CHECK_EQ(fpu.status() >> 24, model040::codesOf(t.result));
         } else {
             CHECK_EQ(equal(get(fpu, 2), t.dst), 1);
@@ -744,7 +732,6 @@ void testStoreTraps() {
         CHECK_EQ(fpu.instructionAddress(), kAddress);
         CHECK_EQ(fpu.storesData(), t.stores);
         CHECK_EQ(equal(get(fpu, 7), t.x), 1);
-        if (t.format == 2 && t.x.signExp << 1 == 0xfffe && !t.x.mant) data[1] &= 0x7fffffff; // as sameResult()
         for (int i = 0; t.stores && i * 4 < kLengths[t.format]; i++) CHECK_EQ(data[i], t.data[i]);
         if (t.vector) checkFields(t.name, fpu.trapState(), Fields{word, 0, t.stag, 0, 1, 0, 1, t.x, t.fptemp, kX0,
                                                                      0, 0});

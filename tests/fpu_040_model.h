@@ -2,6 +2,8 @@
 // - UM: M68040 User's Manual (M68040UM/AD Rev. 1), section 9
 // - PRM: M68000 Family Programmer's Reference Manual (M68000PM/AD Rev. 1)
 // "Choice" marks what the manuals leave open or contradict; the rule is then that of the design in issue #17.
+// One choice for all results, conversions and stores: the integer bit of an infinity is 0. PRM 1-19 has "don't care";
+// the MC68881 model of the library gives 0 (fpu_arith_test.cpp), so the tests compare it like every other bit.
 // The arithmetic is computed here too, exactly in 128 bits, and uses nothing of src/.
 #pragma once
 #include <stdint.h>
