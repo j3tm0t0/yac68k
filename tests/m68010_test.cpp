@@ -2120,6 +2120,37 @@ void testLoopSetModel() {
     }
 }
 
+// Code changed by the looped instruction: the loop is armed only if the words read after the branch are the looped
+// instruction and the same DBcc, and only for that DBcc's next run
+void testLoopChangedCode() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    // MOVE.W (A0)+,(A1)+ writes NOP over the DBcc, then a DBcc after the NOP (it branches to the NOP)
+    start010(cpu, mem, 0x2000, {0x32d8, 0x51ce, 0xfffc, 0xfffc});
+    m68k::Registers r = regs(cpu);
+    r.a[0] = DATA;
+    r.a[1] = CODE + 2;
+    r.d[6] = 5;
+    cpu.setRegisters(r);
+    mem.w16(DATA, 0x4e71);
+    mem.w16(DATA + 2, 0x51ce);
+    for (int i = 0; i < 6; i++) cpu.step(); // MOVE, DBcc, MOVE, NOP, DBcc at +4, NOP
+    CHECK_EQ(regs(cpu).a[1], CODE + 6);
+    CHECK_EQ(regs(cpu).a[0], DATA + 4);
+    // MOVE.W (A0)+,(A1) changes the DBcc's displacement to +2, to a DBcc -4 whose target is not loopable
+    start010(cpu, mem, 0x2000, {0x3298, 0x51ce, 0xfffc, 0x51ce, 0xfffc});
+    r = regs(cpu);
+    r.a[0] = DATA;
+    r.a[1] = CODE + 4;
+    r.d[6] = 5;
+    cpu.setRegisters(r);
+    mem.w16(DATA, 0xfffc);
+    mem.w16(DATA + 2, 0x0002);
+    for (int i = 0; i < 6; i++) cpu.step(); // MOVE, DBcc, MOVE, DBcc +2, DBcc -4, ORI.B #$51ce,D2
+    CHECK_EQ(regs(cpu).a[0], DATA + 4);
+    CHECK_EQ(regs(cpu).pc, CODE + 8); // after the ORI.B
+}
+
 // A frame of a fault in loop mode: RTE takes the loop state only for a loopable instruction, or the DBcc after one
 // (its looped instruction at +56); an armed loop only for the instruction itself
 void testLoopFrame() {
@@ -2185,6 +2216,7 @@ int main() {
     testLoopable();
     testLoopClocks();
     testLoopSetModel();
+    testLoopChangedCode();
     testLoopFrame();
     printf(failures ? "FAILED (%d failures)\n" : "PASSED (%d failures)\n", failures);
     return failures ? 1 : 0;

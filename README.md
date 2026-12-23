@@ -310,7 +310,9 @@ reads the two words after it), and on any exception. The manuals leave open, and
 requested after the looped instruction is taken after the DBcc of the same pass (also before loop mode starts, so that
 the loop does not stop for it in the middle); a bus or address error in loop mode stores the loop state in the frame
 (bits 14 and 15 of the word at +26, and for the DBcc the looped instruction at +56), and RTE goes on in loop mode.
-`CpuState` keeps the loop state.
+`CpuState` keeps the loop state; `setRegisters()`, `reset()` and `setModel()` to another model end the loop. The loop
+is armed only when the words read at the branch target are a loopable instruction and the same DBcc, so code that the
+looped instruction changes is not looped.
 
 The 68020 is at its start (#14); for now it runs as the 68010 above, with these differences:
 

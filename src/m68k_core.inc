@@ -687,7 +687,10 @@ template <int MODEL> void Core<MODEL>::reset() {
               // manuals say nothing, they keep their values)
     halted_ = stopped_ = false;
     inGroup0_ = false;
-    if (MODEL == 1) endContinuation();
+    if (MODEL == 1) {
+        endContinuation();
+        curOp_ = 0; // no loopable instruction has just ended (attend())
+    }
     faultPcSet_ = false;
     faultNotInstr_ = false;
     tflag_ = false;

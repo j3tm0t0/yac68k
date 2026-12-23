@@ -468,7 +468,7 @@
 + if (false) bytes += 4;
 
 [68010 loop mode: never starts]
-- loopArmed_ = loopable(ird_);
+- loopArmed_ = irc_ == op && loopable(ird_);
 + loopArmed_ = false;
 @ m68010/loop_test
 
@@ -527,4 +527,19 @@
 [68010 loop mode: MOVE to -(An) loses the looped instruction for an interrupt]
 - if (MODEL != 1) curOp_ = ird_;
 + curOp_ = ird_;
+@ m68010_test
+
+[68010 loop mode: armed although the word after the looped instruction is no longer the DBcc]
+- loopArmed_ = irc_ == op && loopable(ird_);
++ loopArmed_ = loopable(ird_);
+@ m68010_test
+
+[68010 loop mode: a DBcc with another displacement keeps the loop armed]
+- dbccBack(op, target);
+- return;
+- }
+- loopArmed_ = false;
++ dbccBack(op, target);
++ return;
++ }
 @ m68010_test

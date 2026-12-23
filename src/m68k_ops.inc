@@ -969,7 +969,9 @@ template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::dbccBack(uint16_t op, uin
         return;
     }
     jump(target);
-    loopArmed_ = loopable(ird_); // when traced, the trace exception after the DBcc ends it
+    // Armed if what was read is the loopable instruction and this DBcc again (an instruction that changed the code
+    // before it was read is not looped). When traced, the trace exception after the DBcc ends it
+    loopArmed_ = irc_ == op && loopable(ird_);
     loopOp_ = ird_;
 }
 
@@ -993,9 +995,12 @@ template <int MODEL> void Core<MODEL>::opDbcc(uint16_t op) {
         setFaultPc(pc_ + 4);
         if (target & 1) jump(target); // an odd target gives an address error, and Dn is not decremented
         setD<2>(reg, cnt);
-        if (MODEL == 1 && irc_ == 0xfffc) {
-            dbccBack(op, target);
-            return;
+        if (MODEL == 1) {
+            if (irc_ == 0xfffc) {
+                dbccBack(op, target);
+                return;
+            }
+            loopArmed_ = false; // armed only for the next run of the same DBcc
         }
         jump(target);
         return;
