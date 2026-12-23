@@ -83,7 +83,7 @@ Choices where that manual is open. They hold until results from real hardware sh
 | Case | Manual | Here |
 | --- | --- | --- |
 | FSGLDIV, FSGLMUL | unimplemented by Table 6-12 and page D-3; execution times in Table 10-25 | in the hardware |
-| Packed operand | vector 55; the stack frame is not clear | frame `$2`, for both directions. The operand is not read |
+| Packed operand | vector 55; the stack frame is not clear | frame `$2`, for both directions. A source in memory is not read, and a destination is not written |
 | INEX traps, source and destination are FP registers | the result is written (6-34); not stored "for opclass two", with a source in memory or Dn (C-19) | the result is stored (`storesInexact()` in `src/fpu_060.cpp`) |
 | FMOVE to memory or Dn with an arithmetic exception | an undefined result is stored (6-28 and 6-31 for OVFL and UNFL, Table C-2); the default result is not stored (C-18, C-19) | the result of the MC68881 is stored |
 | UNFL for a result with the exponent 0 | "a floating-point multiply" (6-31) | also for FSGLMUL; the exponent after rounding counts |
