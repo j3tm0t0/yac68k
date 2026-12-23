@@ -827,3 +827,118 @@
 - if (MODEL >= 2 && answered) {
 + if (false) {
 @ m68020/instruction_test
+
+# The bit field instructions of the 68020 (M10.5)
+
+[68020: bit fields: width 0 is not 32]
+- if (width == 0) width = 32;
+- const uint32_t ones
++ if (width == 0) width = 1;
++ const uint32_t ones
+@ m68020/bitfield_test
+
+
+[68020: bit fields: an offset in a register counts modulo 32]
+- const int32_t offset = (ext & 0x0800) ? (int32_t)d_[(ext >> 6) & 7] : (ext >> 6) & 31;
++ const int32_t offset = ((ext & 0x0800) ? (int32_t)d_[(ext >> 6) & 7] : ext >> 6) & 31;
+@ m68020/bitfield_test
+
+
+[68020: bit fields: a negative offset is rounded towards zero]
+- const int64_t bytes = o >= 0 ? o / 8 : -((-o + 7) / 8);
++ const int64_t bytes = o / 8;
+@ m68020/bitfield_test
+
+
+[68020: bit fields: the offset has no sign]
+- const int64_t o = offset;
++ const int64_t o = (uint32_t)offset;
+@ m68020/bitfield_test
+
+
+[68020: bit fields: one byte too many]
+- n = (bit + width + 7) / 8;
++ n = (bit + width + 8) / 8 > 5 ? 5 : (bit + width + 8) / 8;
+@ m68020/bitfield_test
+
+
+[68020: bit fields: PC-relative fields come from data space]
+- data = bfRead(addr, n, prog ? fcProg() : fcData());
++ data = bfRead(addr, n, fcData());
+@ m68020/bitfield_test
+
+
+[68020: bit fields: BFEXTS as BFEXTU]
+- d_[dn] = width == 32 ? field : (uint32_t)(((int32_t)(field << (32 - width))) >> (32 - width));
++ d_[dn] = field;
+@ m68020/bitfield_test
+
+
+[68020: bit fields: BFFFO gives the position in the field]
+- d_[dn] = (uint32_t)offset + (uint32_t)pos;
++ d_[dn] = (uint32_t)pos;
+@ m68020/bitfield_test
+
+
+[68020: bit fields: BFFFO without a one gives the last position]
+- while (pos < width && !
++ while (pos < width - 1 && !
+@ m68020/bitfield_test
+
+
+[68020: bit fields: BFINS sets the flags from the old field]
+- case 7: result = flagsFrom = d_[dn] & ones; break;
++ case 7: result = d_[dn] & ones; break;
+@ m68020/bitfield_test
+
+
+[68020: bit fields: BFSET sets the flags from the new field]
+- case 6: result = ones; break;
++ case 6: result = flagsFrom = ones; break;
+@ m68020/bitfield_test
+
+
+[68020: bit fields: BFCHG does nothing]
+- case 2: result = ~field & ones; break;
++ case 2: break;
+@ m68020/bitfield_test
+
+
+[68020: bit fields: BFCLR does nothing]
+- case 4: result = 0; break;
++ case 4: break;
+@ m68020/bitfield_test
+
+
+[68020: bit fields: N from bit 31]
+- flagN_ = (flagsFrom >> (width - 1)) & 1;
++ flagN_ = flagsFrom >> 31;
+@ m68020/bitfield_test
+
+
+[68020: bit fields: C is kept]
+- flagV_ = flagC_ = 0;
+- if (kind == 2 ||
++ flagV_ = 0;
++ if (kind == 2 ||
+@ m68020/bitfield_test
+
+
+[68020: bit fields: 5 bytes as 4 and 1]
+- const int first = 4 - (int)(addr & 3);
+- const uint64_t hi
++ const int first = 4;
++ const uint64_t hi
+@ m68020/bitfield_test
+
+
+[68020: bit fields: 5 bytes are written as 4 and 1]
+- const int first = 4 - (int)(addr & 3), rest = 5 - first;
++ const int first = 4, rest = 5 - first;
+@ m68020/bitfield_test
+
+
+[68020: bit fields: BFSET takes PC-relative modes]
+- (writes ? EA_CTRL & ~(EA_PCD | EA_PCX) : EA_CTRL)
++ EA_CTRL
+@ m68020/instruction_test
