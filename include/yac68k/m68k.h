@@ -289,7 +289,8 @@ public:
     // Change the model, keeping the registers and the rest of the state (also the cycle counter, the interrupt level
     // and the fast pages). Returns false, and changes nothing, if the build does not have the model: check the
     // result. Call it outside step() / run() / reset(), normally before reset(). Changing the model copies the
-    // CPU's state on the stack (about 4 KB with 32-bit pointers, 8 KB with 64-bit ones).
+    // CPU's state on the stack (about 4 KB with 32-bit pointers, 8 KB with 64-bit ones). A change to the 68000 clears
+    // VBR, SFC and DFC (ControlRegisters), which it does not have.
     // The 68010 needs the core built with YAC68K_WITH_68010 (off by default; README, "CPU model").
     YAC68K_NODISCARD bool setModel(Model model);
     Model model() const { return core()->model_; }

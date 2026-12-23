@@ -516,7 +516,6 @@ void testModels() {
     CHECK_EQ(after.model == (YAC68K_TEST_HAS_68010 ? m68k::Model::M68010 : m68k::Model::M68000), true);
     after.model = before.model;
     CHECK_EQ(sameState(after, before), true); // everything else kept
-    if (YAC68K_TEST_HAS_68010) CHECK_EQ(cpu.setModel(m68k::Model::M68000), true);
     CHECK_EQ(cpu.setModel(m68k::Model::M68000), true);
     CHECK_EQ(cpu.model() == m68k::Model::M68000, true);
     m68k::CpuState s;

@@ -321,7 +321,7 @@ void testRte() {
 }
 
 // A bus error on the 68010: from step() and from run(), the vector is read at VBR. (The frame is still the 68000's
-// until M9.6, so only the vector and the PC are checked)
+// until M9.6: only the vector, the PC and the size of the frame are checked)
 class BusErrorMem : public Mem {
 public:
     m68k::Cpu* cpu = nullptr;
@@ -352,6 +352,18 @@ void testBusError() {
     CHECK_EQ(regs(cpu).ssp, SSP - 14);
 }
 
+// run() on the 68010 when the cycle counter is about to wrap (the loop that compares the elapsed cycles)
+void testRunNearWrap() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    CHECK_EQ(cpu.setModel(m68k::Model::M68010), true);
+    cpu.setRegisters(startRegs(mem, 0x2700)); // NOPs
+    cpu.setCycles(~(uint64_t)0 - 5);
+    CHECK_EQ(cpu.run(12), 12);
+    CHECK_EQ(cpu.cycles(), (uint64_t)6); // wrapped: 2^64 - 6 + 12
+    CHECK_EQ(regs(cpu).pc, CODE + 6);
+}
+
 // The 68000 keeps its 3-word frame and reads the vectors from address 0
 void testM68000Unchanged() {
     static Mem mem;
@@ -375,6 +387,7 @@ int main() {
     testFormat0Frames();
     testRte();
     testBusError();
+    testRunNearWrap();
     testM68000Unchanged();
     printf(failures ? "FAILED (%d failures)\n" : "PASSED (%d failures)\n", failures);
     return failures ? 1 : 0;

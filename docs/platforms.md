@@ -5,7 +5,9 @@
 The core uses `setjmp` / `longjmp` to abort an instruction on a bus or address error. On macOS and other Unix
 systems it uses `_setjmp` / `_longjmp` (no signal mask save). Without a libc, give a header that declares `jmp_buf`,
 `setjmp` and `longjmp`; the core then calls `setjmp` / `longjmp` (also on Unix systems, where `setjmp` may
-save the signal mask with a system call). The header must be on the include path of the library and of your code:
+save the signal mask with a system call). Its `jmp_buf` must be an array (or another type that can be
+value-initialized and copied), as in the C library: the CPU state holds two and copies them when the model changes.
+The header must be on the include path of the library and of your code:
 
 ```sh
 cmake -DYAC68K_SETJMP_HEADER='<my_setjmp.h>' ...     # passed on to targets that link yac68k::yac68k

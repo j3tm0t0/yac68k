@@ -14,7 +14,8 @@ Status: 0.x. The API may still change between 0.x versions.
 - All 317,500 tests of [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) pass (registers, memory,
   cycles). See [Accuracy](#accuracy).
 
-Not supported: the 68010 and later CPUs (VBR, MOVEC and the 68020+ instructions), FPU, MMU, bus arbitration (BR / BG).
+Not supported: the 68020 and later CPUs, FPU, MMU, bus arbitration (BR / BG). The 68010 is in progress, and off by
+default (see [CPU model](#cpu-model)).
 
 Requires C++11 or later. CI builds and tests it with GCC and Clang (Linux amd64 / arm64, macOS arm64) and with MSVC
 and clang-cl (Windows x64).
