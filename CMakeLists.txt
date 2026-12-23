@@ -186,7 +186,7 @@ if(YAC68K_BUILD_TESTS)
     target_link_libraries(yac68k_fpu_oracle_test PRIVATE yac68k::mc68881 ${YAC68K_MPFR_LIBRARY} ${YAC68K_GMP_LIBRARY})
     add_test(NAME fpu_oracle_test COMMAND yac68k_fpu_oracle_test)
     # Includes src/fpu_functions.cpp itself, so not with the library
-    add_executable(yac68k_fpu_accuracy_test tests/fpu_accuracy_test.cpp src/fpu_arith.cpp)
+    add_executable(yac68k_fpu_accuracy_test tests/fpu_accuracy_test.cpp src/fpu_arith.cpp src/fpu_decimal.cpp)
     target_compile_features(yac68k_fpu_accuracy_test PRIVATE cxx_std_11)
     target_include_directories(yac68k_fpu_accuracy_test PRIVATE ${YAC68K_INCLUDE_DIRS} ${YAC68K_MPFR_INCLUDE_DIR})
     target_link_libraries(yac68k_fpu_accuracy_test PRIVATE ${YAC68K_MPFR_LIBRARY} ${YAC68K_GMP_LIBRARY})

@@ -38,6 +38,15 @@ enum : uint8_t {
 // The FPSR condition codes, shifted down to bits 3-0
 enum : uint8_t { kCcN = 8, kCcZ = 4, kCcI = 2, kCcNan = 1 };
 
+// The exact result of an operation before it was made to fit: m * 2^(exp - $3FFF - 127), with m = hi:lo, bit 63 of hi
+// set, and any lost bits collected in bit 0 of lo. bits: the length of the mantissa to which it is rounded.
+struct Intermediate {
+    bool sign;
+    int exp;
+    uint64_t hi, lo;
+    int bits;
+};
+
 struct Context {
     Rounding rounding;
     Precision precision; // of results in FP registers; stores to memory round to the format of the destination
@@ -48,9 +57,11 @@ struct Context {
     // $A000 or below -$9FFE. For memory it is rounded to the precision of the destination, with the normal bias.
     Extended exceptional;
     bool roundOverflow;    // set if rounding carried into the next exponent; only for the execution time
+    // If not null: written by each operation that ends with rounding, so always with OVFL, UNFL or INEX2
+    Intermediate* intermediate;
 
     Context(Rounding r, Precision p, uint8_t e)
-        : rounding(r), precision(p), exc(e), exceptional(), roundOverflow(false) {}
+        : rounding(r), precision(p), exc(e), exceptional(), roundOverflow(false), intermediate(nullptr) {}
 };
 
 enum Transfer : uint8_t {
@@ -61,7 +72,8 @@ enum Transfer : uint8_t {
     kControlOut,
     kRegistersIn,  // FMOVEM of FP registers: registerList(), then writeRegister() or readRegister() for each
     kRegistersOut,
-    kIllegal       // line F exception
+    kIllegal,      // line F exception
+    kUnimplemented // only the MC68040: length and ea are of the source operand; length 0 if it is not in memory
 };
 
 // Classes of addressing modes, with the codes of the response primitives (UM Table 7-4)
@@ -101,7 +113,44 @@ struct Command {
     bool passAddress;     // the FPU wants the address of the instruction for FPIAR
 };
 
-class Fpu {
+// The registers, and what the FPUs do alike with them
+class FpuRegisters {
+public:
+    // FMOVEM of FP registers. dn: the data register that decode() asked for. Returns the number of registers and
+    // their numbers in the order of the transfer: ascending addresses, but descending ones for -(An).
+    int registerList(const Command& c, uint32_t dn, uint8_t list[8]);
+    void readRegister(int n, uint32_t data[3]) const;
+    void writeRegister(int n, const uint32_t data[3]);
+
+    // For a CPU or a device that has its own way to FPSR and FPIAR, outside of any command
+    uint32_t control() const { return fpcr_; }
+    uint32_t status() const { return fpsr_; }
+    static bool isStatus(uint32_t value); // only bits that FPSR has
+    void setStatus(uint32_t fpsr) { fpsr_ = fpsr; } // a value for which isStatus() is true
+    uint32_t instructionAddress() const { return fpiar_; }
+    void setInstructionAddress(uint32_t address) { fpiar_ = address; }
+    bool used() const { return used_; } // an instruction was executed since the reset
+
+protected:
+    Extended fp_[8];
+    uint32_t fpcr_, fpsr_, fpiar_;
+    bool used_;
+
+    void resetRegisters();
+    static bool isControl(uint32_t value); // only bits that FPCR has
+    // The command words that are the same everywhere, by c.word: FMOVE to memory, control registers and FMOVEM. Sets
+    // the other fields as needed, and kIllegal for the undefined opclass 1
+    static void decodeMove(Command& c);
+    void moveControl(const Command& c, uint32_t* data);
+    // Sets EXC to exc and collects it in AEXC
+    void setExceptions(uint8_t exc);
+    // The exception with the highest priority (UM 6-18, 6-19), or 0
+    static int vectorOf(uint8_t exc);
+    // Evaluates a condition. Sets BSUN if it applies, and returns whether it does
+    bool evaluate(uint16_t predicate, bool& result);
+};
+
+class Fpu : public FpuRegisters {
 public:
     Fpu() { reset(); }
 
@@ -145,21 +194,6 @@ public:
     // precision, or after an overflow or underflow Context::exceptional
     Extended exceptionalOperand() const { return exceptional_; }
 
-    // FMOVEM of FP registers. dn: the data register that decode() asked for. Returns the number of registers and
-    // their numbers in the order of the transfer: ascending addresses, but descending ones for -(An).
-    int registerList(const Command& c, uint32_t dn, uint8_t list[8]);
-    void readRegister(int n, uint32_t data[3]) const;
-    void writeRegister(int n, const uint32_t data[3]);
-
-    // For a CPU or a device that has its own way to FPSR and FPIAR, outside of any command
-    uint32_t control() const { return fpcr_; }
-    uint32_t status() const { return fpsr_; }
-    static bool isStatus(uint32_t value); // only bits that FPSR has
-    void setStatus(uint32_t fpsr) { fpsr_ = fpsr; } // a value for which isStatus() is true
-    uint32_t instructionAddress() const { return fpiar_; }
-    void setInstructionAddress(uint32_t address) { fpiar_ = address; }
-    bool used() const { return used_; } // an instruction was executed since the reset
-
     // FRESTORE of a frame that is not null: the exceptional operand, and whether an exception is pending
     void restore(const uint32_t exceptional[3], bool pending);
 
@@ -168,14 +202,11 @@ public:
     bool loadState(const FpuState& s);
 
 private:
-    Extended fp_[8];
-    uint32_t fpcr_, fpsr_, fpiar_;
     Extended exceptional_;
-    bool pending_, used_;
+    bool pending_;
     uint32_t clocks_, arithmeticUnitClocks_;
     bool plainMove_;
 
-    void moveControl(const Command& c, uint32_t* data);
     int raise(uint8_t exc);
     int enabledException() const;
     void keepExceptional(const Context& c, Extended source);
