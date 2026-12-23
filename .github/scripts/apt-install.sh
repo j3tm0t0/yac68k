@@ -7,7 +7,7 @@
 # an earlier run and their SHA256SUMS. If they are there and intact, they are installed without the network. If that
 # fails for any reason, everything comes from the mirror, and DEB_CACHE then has the files just downloaded; in that case
 # "digest=..." is written to GITHUB_OUTPUT. The sums find damage, not manipulation: whoever can write the cache is
-# trusted (for main, that is only a run on main).
+# trusted (for main, that is only a run on main). The directory is for this alone: it is deleted and made again.
 #
 # The network steps (update, download) are limited to APT_TIMEOUT seconds each (default 120), the install from the
 # downloaded packages to 300 s, and the whole sequence is tried up to 3 times. A download goes on where it stopped.
@@ -63,12 +63,13 @@ if installed "$@"; then
     exit 0
 fi
 suffix=
-if [ -n "$cache" ] && [ -f "$cache/SHA256SUMS" ]; then
+if [ -n "$cache" ] && [ -e "$cache" ]; then
     if intact && install_cached "$@"; then
         echo "installed from the cache, without the network"
         exit 0
     fi
-    echo "the cached packages cannot be used, downloading" >&2
+    echo "::warning::the cached packages cannot be used, downloading: $*"
+    rm -rf "$cache" # the download needs the space
     # The same files may come again, but their key is taken by the cache that failed
     suffix=-${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-0}
     cleanup
@@ -78,7 +79,8 @@ for try in 1 2 3; do
     if run "$limit" apt-get update &&
         run "$limit" apt-get install -y --no-install-recommends --download-only \
             -o Dir::Cache::archives="$archives" "$@" &&
-        run 300 apt-get install -y --no-install-recommends -o Dir::Cache::archives="$archives" "$@"; then
+        run 300 apt-get install -y --no-install-recommends -o APT::Keep-Downloaded-Packages=true \
+            -o Dir::Cache::archives="$archives" "$@"; then
         [ -z "$cache" ] || keep
         exit 0
     fi

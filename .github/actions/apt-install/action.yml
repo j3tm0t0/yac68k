@@ -23,6 +23,8 @@ runs:
         PACKAGES: ${{ inputs.packages }}
     - uses: actions/cache/restore@v4
       continue-on-error: true
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: 2 # give up on a stuck download; the default is 10
       with:
         path: ~/.cache/ci-debs
         key: ${{ steps.key.outputs.month }}-${{ steps.key.outputs.image }}-
