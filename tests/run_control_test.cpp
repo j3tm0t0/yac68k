@@ -409,13 +409,31 @@ void testStop() {
     CHECK_EQ(cpu.stopped(), true);
     CHECK_EQ(cpu.waitingInStop(), true); // level 2 is not above the mask 2
     CHECK_EQ(cpu.step(), 4);
+    CHECK_EQ(pc(cpu), CODE); // still at the STOP: nothing after it was executed (a NOP would also take 4)
     CHECK_EQ(cpu.run(20) >= 20, true);
     CHECK_EQ(cpu.stopped(), true);
+    CHECK_EQ(pc(cpu), CODE);
     cpu.setIPL(3);
     CHECK_EQ(cpu.waitingInStop(), false);
     CHECK_EQ(cpu.step(), 48);
     CHECK_EQ(cpu.stopped(), false);
     CHECK_EQ(pc(cpu), autovector(3));
+}
+
+// setRegisters() that lowers the mask below a level already requested: the next step() takes the interrupt
+void testSetRegistersPendingIpl() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.code(CODE, {0x4e71, 0x4e71}); // NOP, NOP
+    start(cpu, mem, 0x2700);
+    cpu.setIPL(3);
+    CHECK_EQ(cpu.step(), 4); // masked: the NOP
+    m68k::Registers r = regs(cpu);
+    r.sr = 0x2000;
+    cpu.setRegisters(r);
+    CHECK_EQ(cpu.step(), 48);
+    CHECK_EQ(pc(cpu), autovector(3));
+    CHECK_EQ(mask(cpu), 3);
 }
 
 // loadState() with an interrupt to take, a level 7 edge (unsampled or pending), or the halted state: the next
@@ -485,6 +503,7 @@ int main() {
     testRteLowersMask();
     testLevelRaisedDuringInterrupt();
     testStop();
+    testSetRegistersPendingIpl();
     testLoadStatePending();
     printf(failures ? "FAILED (%d failures)\n" : "PASSED (%d failures)\n", failures);
     return failures ? 1 : 0;
