@@ -195,8 +195,8 @@ static H decodeLine0(uint16_t op) {
         return k == 0 ? &C::template thunk<&C::template opChk2<1>>
                       : k == 1 ? &C::template thunk<&C::template opChk2<2>> : &C::template thunk<&C::template opChk2<4>>;
     }
-    // CMPI on the 68020 also takes PC-relative destinations (PRM 4-80)
-    if (MODEL >= 2 && k == 6 && sz != 3 && eaOk(op, EA_PCD | EA_PCX)) return imm<IMM_CMPI>(sz);
+    // CMPI on the 68020 also takes PC-relative destinations (PRM 4-80); size 3 with k = 6 returned above (CAS)
+    if (MODEL >= 2 && k == 6 && eaOk(op, EA_PCD | EA_PCX)) return imm<IMM_CMPI>(sz);
     if (MODEL >= 1 && k == 7) { // MOVES (68010)
         if (sz == 3 || !eaOk(op, EA_MALT)) return nullptr;
         if (sz == 0) return &C::template thunk<&C::template opMoves<1>>;
