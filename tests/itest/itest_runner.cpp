@@ -58,13 +58,19 @@ struct ItestBus : m68k::Bus {
                 return;
             }
             uint32_t value = ioHigh << 16 | v;
+            const size_t shown = out.size();
             switch (a & ~3u) {
             case IO + 0:
                 for (uint32_t p = value; p < MEM_SIZE && mem[p]; p++) out += (char)mem[p];
                 break;
             case IO + 4: out += std::to_string(value); break;
-            default: done = true;
+            case IO + 8:
+                if (value == 1) done = true;
+                break;
+            default: out += "[write to an unknown I/O address]"; // makes the comparison fail
             }
+            fputs(out.c_str() + shown, stdout); // as it comes, so that a crash keeps what was printed
+            fflush(stdout);
             return;
         }
         write8(a, (uint8_t)(v >> 8), f);
@@ -155,7 +161,6 @@ int main(int argc, char** argv) {
             break;
         }
     }
-    printf("%s", bus.out.c_str());
     if (!bus.done) {
         printf("FAIL: itest did not return\n");
         return 1;
