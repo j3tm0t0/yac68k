@@ -20,7 +20,7 @@ Not in a release yet. These go into 1.0. The emulated behaviour does not change.
 - `CpuState` version 3 adds `model`; version 4 adds `vbr`, `sfc` and `dfc` (#65, #83). See [below](#cpustate-versions).
 - `setModel()`, `setControlRegisters()` and `loadState()` give a compiler warning when their result is ignored, with
   GCC and Clang, and with MSVC from C++17 (`YAC68K_NODISCARD`, which can be defined) (#65, #83).
-- `Cpu::endRun()`: a Bus callback can end `run()` after the current instruction (#69).
+- `Cpu::endRun()`: a Bus callback can end `run()` after the current instruction (#83).
 - Several threads can construct the first `Cpu` at the same time. Bare-metal programs that link without a C++
   runtime now need `__cxa_guard_acquire` / `__cxa_guard_release`, or must build the core with
   `-fno-threadsafe-statics`; then the first `Cpu` must be constructed before other threads construct one
@@ -29,6 +29,8 @@ Not in a release yet. These go into 1.0. The emulated behaviour does not change.
   `__builtin_launder` ([docs/platforms.md](docs/platforms.md#compilers), #62).
 - `traceAtStart_` is removed (#65).
 - The comments in `src/` are in English (#50).
+- Internal code for a future MC68881/MC68882 FPU ([docs/fpu.md](docs/fpu.md)). It is not used yet: line F opcodes
+  still take the line F exception (#51, #63, #64, #70, #82, #88, #92).
 
 ## 0.1.0 (not tagged)
 
