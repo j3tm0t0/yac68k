@@ -684,8 +684,7 @@ template <int MODEL> void Core<MODEL>::reset() {
     inGroup0_ = false;
     if (MODEL >= 1) endContinuation();
     if (MODEL >= 2) {
-        pipeFault_ = pipeOdd_ = prefetchRerun_ = false;
-        pfMark_[0] = pfMark_[1] = 0;
+        clearFaults020();
     }
     faultPcSet_ = false;
     faultNotInstr_ = false;
@@ -741,10 +740,6 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
     if (endRequest_) return ATTEND_END_RUN;
     if (halted_) {
         cycles_ += 4;
-        return ATTEND_DONE;
-    }
-    if (MODEL >= 2 && pipeOdd_) { // src/m68020_fault.inc
-        frameA020(3, 0x3000); // an odd PC: RC, RB
         return ATTEND_DONE;
     }
     // Interrupts: level 7 is taken on the edge (NMI)
@@ -803,6 +798,8 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
         }
         exception(9, pc_, 4);               // the trace exception takes 34 cycles
     }
+    // 68020: an odd target, or the next opcode whose fetch failed, takes its exception now (UM 6.1.3)
+    if (MODEL >= 2 && pipeFault_) pipeBoundary020();
     return true;
 }
 

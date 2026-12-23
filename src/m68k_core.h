@@ -314,6 +314,7 @@ public:
     bool pfMarked020(uint32_t addr, int fc) const;
     void useWord020(uint32_t addr);
     bool pipeBoundary020();
+    bool fetchSpecial020(uint32_t addr, int fc, uint32_t& v);
     void deferFetch020(uint32_t addr, int fc);
     void rerunFetch020();
     void frameA020(int vector, uint16_t ssw);
