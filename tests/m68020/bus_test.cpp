@@ -12,8 +12,9 @@
 //     4 bytes at 4n: read32          2 bytes at an even address: read16    2 bytes at 4n+1: read8, read8
 //     3 bytes at 4n: read16, read8   3 bytes at 4n+1: read8, read16        1 byte: read8
 //   portWidth() is asked once per bus cycle, and never for a fast page. Each bus cycle takes 4 clocks (a placeholder
-//   until the 68020 timing). Instruction fetches are not compared here beyond "one word, split by the port width":
-//   the 68020's long prefetch (UM Table 5-6, "Instruction" row and footnote, 5-20, 5-21) comes later with the cache.
+//   until the 68020 timing). Instruction fetches are compared in testFetchPorts() only: each is the aligned long word
+//   (UM Table 5-6, "Instruction" row and footnote, 5-20, 5-21), split by the port width; the cache itself is tested in
+//   cache_test.cpp.
 // - Assumed here, beyond the interface text: portWidth() comes before the calls of its cycle, with the cycle's first
 //   address (unaligned; 24 bits on the 68EC020) and the cycle's function code; addresses wrap at 2^32 on the 68020.
 //
@@ -649,10 +650,10 @@ void testOddInstruction() {
     CHECK(vector, "JMP to an odd address: vector 3 was not read as a long from $C");
 }
 
-// Instruction fetches: one word, split by the port width of the code (UM 5.2.1), with FC 6. Only checked loosely (see
-// the top): which words are fetched, and in which order, is not compared. Each fetch is portWidth() and read16 at an
-// even address (16- and 32-bit ports; until the long prefetch of M10.9 on the 32-bit port), or portWidth() and read8
-// twice, at an even address and the next one (8-bit port).
+// Instruction fetches: the aligned long word that holds the word, whatever the port width (UM 5-21 and Table 5-6,
+// "Instruction" row), split by the port width as any long operand at 4n (UM 5.2.1), with FC 6. With the cache off
+// (after reset, UM 4-3), a straight run of code reads each of its long words once: the second word comes from the cache
+// holding register (UM 1-12, 1-13). How far ahead the CPU fetches is not compared.
 void testFetchPorts() {
     static TestBus bus;
     m68k::Cpu cpu(&bus);
@@ -662,43 +663,54 @@ void testFetchPorts() {
         bus.clear();
         bus.port[0] = width;
         setVectors(bus);
-        const uint16_t code[] = {0x7205, 0x5281, 0x5281}; // MOVEQ #5,D1; ADDQ.L #1,D1; ADDQ.L #1,D1
-        putCode(bus, CODE, code, 3);
+        // MOVEQ #5,D1; ADDQ.L #1,D1 (x 4): five words, three long words from CODE
+        const uint16_t code[] = {0x7205, 0x5281, 0x5281, 0x5281, 0x5281};
+        putCode(bus, CODE, code, 5);
         cpu.reset();
-        for (int i = 0; i < 3; i++) cpu.step();
+        for (int i = 0; i < 5; i++) cpu.step();
         m68k::Registers r;
         cpu.getRegisters(r);
-        CHECK(r.d[1] == 7 && r.pc == CODE + 6, "code on a %d-bit port: d1 %lx pc %lx", width, (unsigned long)r.d[1],
+        CHECK(r.d[1] == 9 && r.pc == CODE + 10, "code on a %d-bit port: d1 %lx pc %lx", width, (unsigned long)r.d[1],
               (unsigned long)r.pc);
         Call fetch[512];
-        int n = 0, fetches = 0;
+        int n = 0;
         for (int i = 0; i < bus.n; i++)
             if (bus.log[i].addr >= CODE && bus.log[i].addr < CODE_END) fetch[n++] = bus.log[i];
+        // The calls of one long word at a = 4n: portWidth() and the reads of each bus cycle
+        char want[64];
+        const int cycles = 32 / width, bytes = width / 8;
+        uint32_t seen[64];
+        int longs = 0;
         char buf[64];
         for (int i = 0; i < n;) {
             const Call& c = fetch[i];
             const uint32_t a = c.addr;
-            bool ok = c.kind == 'P' && !(a & 1);
-            int len = width == 8 ? 4 : 2;
-            if (ok && i + len <= n) {
-                const Call* f = fetch + i;
-                for (int k = 0; k < len; k++) ok = ok && f[k].fc == m68k::FC_SUPER_PROG;
-                if (width == 8)
-                    ok = ok && f[1].kind == 'r' && f[1].size == 1 && f[1].addr == a && f[2].kind == 'P' &&
-                         f[2].addr == a + 1 && f[3].kind == 'r' && f[3].size == 1 && f[3].addr == a + 1;
-                else
-                    ok = ok && f[1].kind == 'r' && f[1].size == 2 && f[1].addr == a;
-            } else {
-                ok = false;
+            bool ok = c.kind == 'P' && (a & 3) == 0 && i + 2 * cycles <= n;
+            for (int k = 0; ok && k < cycles; k++) {
+                const Call& p = fetch[i + 2 * k];
+                const Call& rd = fetch[i + 2 * k + 1];
+                const uint32_t at = a + (uint32_t)(k * bytes);
+                ok = p.kind == 'P' && p.addr == at && p.fc == m68k::FC_SUPER_PROG && rd.kind == 'r' &&
+                     rd.size == bytes && rd.addr == at && rd.fc == m68k::FC_SUPER_PROG;
             }
             if (!ok) {
-                CHECK(false, "code on a %d-bit port: not a word fetch at %s", width, callText(c, buf));
+                snprintf(want, sizeof want, "%d x (portWidth, read%d)", cycles, width);
+                CHECK(false, "code on a %d-bit port: not an aligned long fetch (%s) at %s", width, want,
+                      callText(c, buf));
                 break;
             }
-            fetches++;
-            i += len;
+            for (int k = 0; k < longs; k++)
+                CHECK(seen[k] != a, "code on a %d-bit port: the long word at %lx read twice", width,
+                      (unsigned long)a);
+            if (longs < 64) seen[longs++] = a;
+            i += 2 * cycles;
         }
-        CHECK(fetches >= 3, "code on a %d-bit port: %d word fetches", width, fetches);
+        // The three long words that hold the five words were all read
+        for (uint32_t a = CODE; a < CODE + 12; a += 4) {
+            bool found = false;
+            for (int k = 0; k < longs; k++) found = found || seen[k] == a;
+            CHECK(found, "code on a %d-bit port: the long word at %lx not read", width, (unsigned long)a);
+        }
     }
 }
 
