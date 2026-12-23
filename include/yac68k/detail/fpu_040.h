@@ -111,7 +111,8 @@ public:
     // The length in long words of the frame with this format word, or 0 if the MC68040 does not have it
     static int frameLength(uint16_t format);
     // FRESTORE of a frame for which frameLength() is not 0. NULL: reset(). The others do not change the registers.
-    // Exceptions of the frame (E1, E3) are pending again, with the vector that FPSR and FPCR give now. The other
+    // Exceptions of the frame (E1, E3) are pending again: vector 55 if a BUSY frame without E3 has an unsupported
+    // operand, otherwise the vector that FPSR and FPCR give now. That can be none, although E1 or E3 is set. The other
     // fields come back with the next saveFrame(), unless an instruction is executed before.
     void restoreFrame(const uint32_t frame[kLongestFrame]);
 
