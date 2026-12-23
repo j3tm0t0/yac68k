@@ -29,6 +29,8 @@ All times are values of the CPU's cycle counter (`cycles()`), which starts at 0 
   writes V, V is 15 (the uninitialized interrupt vector).
 - A period of 0 stops the timer. Writing P while the timer runs starts it again with the new period.
 - If several deadlines have passed at one boundary, the timer requests once and the next deadline moves by P once.
+- The timer has one request, not a count. Writing P does not change it. While the interrupt mask blocks it, it stays,
+  and later deadlines add nothing.
 - While the CPU waits in STOP, time passes as the CPU counts it: do not skip ahead to the next deadline.
 
 ## The program
