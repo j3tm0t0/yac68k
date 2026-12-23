@@ -1,9 +1,9 @@
 // The clocks of the MC68020, compared with the tables of its User's Manual (UM), section 8, in timing_tables.h.
 //
-// The manual says that exact times cannot be computed from the tables (8-1, 8-12). yac68k has a formula for them, its own
-// decision (issue #42), and this test has the same one, but its own copy of the tables:
-// - Everything in the cache, nothing left from the instruction before: the cache case. Each data cycle beyond those of the
-//   table costs 3 clocks.
+// The manual says that exact times cannot be computed from the tables (8-1, 8-12). yac68k has a formula for them, its
+// own decision (issue #42), and this test has the same one, but its own copy of the tables:
+// - Everything in the cache, nothing left from the instruction before: the cache case. Each data cycle beyond those of
+//   the table costs 3 clocks.
 // - Each long word fetched from the bus adds its share of (worst case - cache case). Rounding is left open: 1 clock.
 // - Wait states add to the bus cycles that have them.
 // - An instruction that ends with a write leaves 1 clock and the waits of the write, which the next one may absorb, but
@@ -284,7 +284,8 @@ const Line* find(const char* name) {
 const unsigned MEMORY_ALTERABLE = 1u << IND | 1u << POST | 1u << PRE | 1u << D16 | 1u << ABSW | 1u << ABSL |
                                   ((1u << FORMS) - (1u << D8));
 const unsigned CONTROL = MEMORY_ALTERABLE & ~(1u << POST | 1u << PRE);
-const unsigned MEMORY = MEMORY_ALTERABLE, DATA_W = MEMORY | 1u << DN | 1u << IMMW, DATA_L = MEMORY | 1u << DN | 1u << IMML;
+const unsigned MEMORY = MEMORY_ALTERABLE;
+const unsigned DATA_W = MEMORY | 1u << DN | 1u << IMMW, DATA_L = MEMORY | 1u << DN | 1u << IMML;
 
 const Line* eaTable(EaTable t, bool longImmediate) {
     switch (t) {
@@ -333,8 +334,8 @@ void testRow(const char* row, uint32_t op, unsigned forms, int flags = 0, const 
             }
             if (!count) continue; // no row
             char name[160];
-            snprintf(name, sizeof name, "%s, %s, variant %d, %04x", row, table[form].name ? table[form].name : "-", variant,
-                     c.w[0]);
+            const char* const address = table[form].name ? table[form].name : "-";
+            snprintf(name, sizeof name, "%s, %s, variant %d, %04x", row, address, variant, c.w[0]);
             compare(name, c, s, both, count, flags);
             d6 = 0;
             pcRelative = false;
@@ -383,10 +384,12 @@ void testTables() {
     for (const auto& m : moves) {
         for (int row = 3; row < MOVE_SOURCES; row++) {
             for (int column = 0; column < MOVE_DESTINATIONS; column++) {
-                // Compared with the row (d8,An,Xn), or (B) for its own cells, and with the column (An)+
+                // Compared with the row (B) and the column (An)+
                 const int row0 = 11, column0 = 3;
-                const Time &a = m.t[row][column], &b = m.t[row][column0], &c = m.t[row0][column], &d = m.t[row0][column0];
-                const bool good = a.clocks - b.clocks == c.clocks - d.clocks && a.reads - b.reads == c.reads - d.reads &&
+                const Time &a = m.t[row][column], &b = m.t[row][column0];
+                const Time &c = m.t[row0][column], &d = m.t[row0][column0];
+                const bool good = a.clocks - b.clocks == c.clocks - d.clocks &&
+                                  a.reads - b.reads == c.reads - d.reads &&
                                   a.writes - b.writes == c.writes - d.writes &&
                                   a.prefetches - b.prefetches == c.prefetches - d.prefetches;
                 bool known = false;
@@ -430,7 +433,8 @@ void testMove() {
                     c.w[0] = (uint16_t)(sizes[size] << 12 | (uint32_t)(destination & 7) << 9 |
                                         (uint32_t)(destination >> 3) << 6 | (uint32_t)source);
                     char name[96];
-                    snprintf(name, sizeof name, "MOVE %04x, row %d, column %d, variant %d", c.w[0], row, column, variant);
+                    snprintf(name, sizeof name, "MOVE %04x, row %d, column %d, variant %d", c.w[0], row, column,
+                             variant);
                     Line l = {name, NONE, 0, MOVE_BEST[row][column], MOVE_CACHE[row][column], MOVE_WORST[row][column]};
                     if (from == D16) l.cache.reads = l.best.reads; // a misprint: 12(2/0/1) to (d16,An,Xn)
                     compare(name, c, usual(), &l, 1);
@@ -728,7 +732,8 @@ void testExamples() {
     } examples[] = {{false, 1, 0, 16}, {false, 0, 0, 16}, {true, 0, 0, 12}, {true, 0, 1, 13}};
     for (const auto& e : examples) {
         Code c;
-        c.add(0x22c4).add(0xda84).add(0x2511).add(0xdc85); // MOVE.L D4,(A1)+, ADD.L D4,D5, MOVE.L (A1),-(A2), ADD.L D5,D6
+        // MOVE.L D4,(A1)+, ADD.L D4,D5, MOVE.L (A1),-(A2), ADD.L D5,D6
+        c.add(0x22c4).add(0xda84).add(0x2511).add(0xdc85);
         const char* const name = e.cache ? "example 3 or 4" : "example 1 or 2";
         int total = measure(name, c, usual(), e.cache, e.shift, NOTHING, e.waits).clocks;
         for (int i = 0; i < 3; i++) total += cpu.step();
