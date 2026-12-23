@@ -312,7 +312,8 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     interrupts, and that of the instruction itself for illegal instructions, line A, line F, privilege violations and
     the format error.
   - An interrupt taken with M = 1 stacks its frame on the MSP, clears M and stacks a format $1 (throwaway) frame with
-    the same PC and vector offset on the ISP, with S set in its copy of the SR. The handler runs on the ISP.
+    the same PC and vector offset on the ISP, with S set in its copy of the SR. The SR on the MSP is the SR before the
+    interrupt, S as it was (UM 6-17 allows either: a choice). The handler runs on the ISP.
   - Each frame is written as long words in ascending address order. The manual gives no order (UM 6-1, 6-26): this is
     a choice.
   - RTE takes formats $0, $1 and $2. After a $1 frame it loads the SR and starts again with the frame on the stack
