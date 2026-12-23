@@ -1014,6 +1014,14 @@ int main(int argc, char** argv) {
     printf("  odd SSP, only the double fault checked: %u, pass: %u (%.1f%%)\n", total.traceHalt, total.traceHaltPass,
            percent(total.traceHaltPass, total.traceHalt));
     printBusTable(results, total, quiet);
+    // The last line: whether every state comparison above passed (the bus table is not included; the odd SSP cases are
+    // part of the trace run)
+    uint32_t stateFailed = (total.compared - pass) + (total.trace - total.tracePass[STATE]);
+    char last[128];
+    if (stateFailed == 0)
+        snprintf(last, sizeof last, "ALL PASS: the final state of every test, also with the trace exception (bus accesses: the table above)");
+    else
+        snprintf(last, sizeof last, "NOT ALL PASS: %u tests or trace runs end in a wrong state", stateFailed);
 
     for (int l = 0; l < LEVELS; l++)
         if (!writePath[l].empty() && !error && !writeBaseline(writePath[l], results, (Level)l)) error = true;
@@ -1026,7 +1034,7 @@ int main(int argc, char** argv) {
         printf("FAILED: %s below the baseline (%s)\n", LEVEL_INFO[l].name, baselinePath[l].c_str());
         failed = true;
     }
-    if (failed) return 1;
-    if (checked) printf("OK: no file below the baseline\n");
-    return 0;
+    if (!failed && checked) printf("OK: no file below the baseline\n");
+    printf("%s\n", last);
+    return failed ? 1 : 0;
 }
