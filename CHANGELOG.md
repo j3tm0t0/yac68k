@@ -39,6 +39,8 @@ the changes listed under "Unreleased".
   EXTB.L, TRAPcc, PACK, UNPK, and Bcc / BRA / BSR with a 32-bit displacement; CMPI, TST and MOVEM as on the 68020.
   MOVES makes the 68020's bus cycles, and in CPU space one `cpuSpaceRead` / `cpuSpaceWrite` call per operand (size
   up to 4). BKPT executes the instruction that the breakpoint acknowledge cycle returns (#36).
+- The 68020's exceptions: frames $0, $1 (throwaway, for an interrupt with M = 1) and $2, written as ascending long
+  words, RTE of these frames with the format error for others, and the trace of a change of flow (T0) (#39).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
 

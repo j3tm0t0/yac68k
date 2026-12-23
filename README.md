@@ -306,11 +306,27 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
 - BKPT #n reads the breakpoint acknowledge cycle with `cpuSpaceRead(n << 2, 2, value)`. If it returns true, the low
   word of `value` is executed in place of BKPT; if it returns false or calls `Cpu::busError()`, BKPT is an illegal
   instruction exception, as on the 68010.
+- Exceptions (UM section 6, Table 6-5):
+  - Format $2 (6 words, the address of the instruction at +$08) for CHK, CHK2, TRAPcc, TRAPV, trace and zero divide;
+    format $0 for the others. The stacked PC is that of the next instruction for those and for TRAP #n and
+    interrupts, and that of the instruction itself for illegal instructions, line A, line F, privilege violations and
+    the format error.
+  - An interrupt taken with M = 1 stacks its frame on the MSP, clears M and stacks a format $1 (throwaway) frame with
+    the same PC and vector offset on the ISP, with S set in its copy of the SR. The handler runs on the ISP.
+  - Each frame is written as long words in ascending address order. The manual gives no order (UM 6-1, 6-26): this is
+    a choice.
+  - RTE takes formats $0, $1 and $2. After a $1 frame it loads the SR and starts again with the frame on the stack
+    that is then active, at most 8 throwaway frames in a row (a choice, so that a forged chain ends); a ninth, and
+    every other format, is the format error exception, whose frame goes below the faulty one. As TRAP, a traced RTE
+    that takes the format error is followed by the trace exception (UM Table 6-4 puts both in group 2).
+  - Trace (UM 6.1.7): T1 T0 = 10 traces every instruction, 01 only a change of flow: a branch taken, a jump, a return,
+    TRAP and a trap that is taken, and MOVE to SR, ANDI / ORI / EORI to SR, STOP and RTE. Instructions that write only
+    the CCR are not a change of flow, and the reserved 11 traces every instruction, as 10 does (both choices). A
+    trap's frame is stacked before the trace frame, so the trace handler runs first (UM 6-20).
 - Not yet: the bit field instructions, CAS and CAS2, CALLM and RTM, the coprocessor interface, the long-word instruction
-  prefetch (instructions are still fetched a word at a time), the 68020 exception frames (an interrupt with M = 1 does
-  not yet clear M and stack a throwaway frame on the ISP; the exceptions above still stack the 68010's format $0 frame)
-  and trace modes (T0 is kept but does not trace), the instruction cache, and the 68020 timing (the new instructions
-  take only their bus cycles).
+  prefetch (instructions are still fetched a word at a time), the bus and address error frames $A and $B (bus and
+  address errors still stack the 68000's frame), the instruction cache, and the 68020 timing (the new instructions
+  and the exceptions take only their bus cycles and the internal cycles of the 68010).
 
 ### Running: reset(), step() and run()
 
