@@ -328,7 +328,8 @@ template <int MODEL> void Core<MODEL>::lockBus(bool locked) {
 // CAS Dc,Du,<ea> (PRM 4-66 to 4-68). Extension word: 8-6 Du, 2-0 Dc (the other bits are not checked). The operand is
 // read and compared as CMP does (ea - Dc); if equal, Du is written to it, otherwise it goes to the low part of Dc.
 // The accesses are a locked sequence (busLock()); they always call the Bus, never a fast page, as TAS. When the
-// comparison fails, no write cycle follows: the PRM (4-68) names writing the operand back as a 68040 feature.
+// comparison fails, no write cycle follows (UM 5-39; UM 8-38 gives CAS 12(1/0/0) and CAS2 19(2/0/0) for an
+// unsuccessful compare, with no write; the PRM, 4-68, names writing the operand back as a 68040 feature).
 template <int MODEL> template <int S> void Core<MODEL>::opCas(uint16_t op) {
     if (MODEL < 2) return; // decoded for the 68020 only
     const uint16_t ext = readExt();
