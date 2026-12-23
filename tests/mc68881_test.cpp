@@ -2590,7 +2590,7 @@ void testCpuSpace() {
         uint32_t value, operand;
     } kWrites[] = {{0x10, 4, 0x12345678, 0x12345678}, {0x10, 2, 0x1234, 0x12341234}, {0x12, 2, 0x1234, 0x12341234},
                    {0x10, 1, 0x12, 0x12121212},       {0x13, 1, 0x12, 0x12121212},
-                   {0x11, 3, 0x345678, 0x78345678}};
+                   {0x11, 3, 0x345678, 0x34345678}};
     for (const auto& w : kWrites) {
         write(kCommand, 2, 0x8400); // FMOVE.L <ea>,FPIAR
         CHECK_EQ(read(kResponse, 2), 0x9704);
@@ -2614,6 +2614,48 @@ void testCpuSpace() {
         CHECK_EQ(read(r.address, r.size), r.value);
         CHECK_EQ(read(kResponse, 2), 0x0802);
     }
+    // What the CPU puts on the bytes that a write does not address: MC68020 User's Manual, Table 5-5, with the bytes
+    // OP0 to OP3 as $12 to $78. By size, then by A1-A0
+    static const uint32_t kBus[4][4] = {
+        {0x78787878, 0x78787878, 0x78787878, 0x78787878},
+        {0x56785678, 0x56567856, 0x56785678, 0x56567856},
+        {0x34567812, 0x34345678, 0x34563456, 0x34345634},
+        {0x12345678, 0x12123456, 0x12341234, 0x12123412},
+    };
+    for (int size = 1; size <= 4; size++) {
+        for (uint32_t offset = 0; offset < 4; offset++) {
+            write(kAddress, 4, 0);
+            write(kAddress + offset, size, 0x12345678); // any other bus cycle is at $1C, which has no register
+            CHECK_EQ(stateOf(d).fpu.fpiar, kBus[size - 1][offset]);
+            write(0x14 + offset, size, 0x12345678); // up to $1A: a violation, and maybe a second bus cycle at $18
+            const int left = size - 4 + (int)offset;
+            CHECK_EQ(stateOf(d).fpu.fpiar, left > 0 ? kBus[left - 1][0] : kBus[size - 1][offset]);
+            write(kControl, 2, 1);
+        }
+    }
+    write(kCommand + 1, 2, 0x2034); // a 16-bit register at an odd address: the upper byte on both halves
+    CHECK_EQ(stateOf(d).word, 0x2020);
+    CHECK_EQ(read(kResponse, 2), 0x5c0b);
+    write(kControl, 2, 1);
+
+    // From one coprocessor to the next: the bus cycles up to there count
+    v = 0x55;
+    CHECK_EQ(d.cpuSpaceWrite(0x23ffa, 4, 0x11223344), true);
+    CHECK_EQ(stateOf(d).fpu.fpiar, 0x11221122);
+    for (int coprocessor = 1; coprocessor < 3; coprocessor++) {
+        Mc68881 other;
+        other.write16(kCommand, 0x2000);
+        const bool second = coprocessor == 2; // its registers come after the end
+        CHECK_EQ(other.cpuSpaceRead(0x23fff, 4, v, coprocessor), false);
+        CHECK_EQ(v, 0x55);
+        CHECK_EQ(other.cpuSpaceWrite(0x23fff, 4, 0x12345678, coprocessor), false);
+        CHECK_EQ(stateOf(other).phase, 3); // the command still waits for the first response
+        CHECK_EQ(other.cpuSpaceRead(0x24000, 2, v, coprocessor), second);
+        CHECK_EQ(v, second ? 0x5c0b : 0x55);
+        v = 0x55;
+    }
+    CHECK_EQ(d.cpuSpaceRead(0x22000, 2, v, 2), false); // also a register whose read changes the state
+
     // 16-bit registers: bytes, and more than one register
     write(kCommand, 1, 0x20); // on both halves: $2020
     CHECK_EQ(read(kResponse, 1), 0x5c);

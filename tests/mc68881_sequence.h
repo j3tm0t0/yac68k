@@ -43,6 +43,7 @@ public:
     uint32_t readLong() {
         uint32_t value = 0;
         if (coprocessor) {
+            device_.addCycles(clocks);
             if (!device_.cpuSpaceRead(0x22010, 4, value)) return 0;
             sum = fpu_sequence::add(fpu_sequence::add(sum, value >> 16), value & 0xffff);
             return value;
@@ -52,6 +53,7 @@ public:
     }
     void writeLong(uint32_t address, uint32_t value) {
         if (coprocessor) {
+            device_.addCycles(clocks);
             if (!device_.cpuSpaceWrite(0x22000 | address, 4, value)) sum++;
             return;
         }
