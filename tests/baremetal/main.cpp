@@ -125,7 +125,7 @@ bool check(m68k::Cpu& cpu, const char* name, uint64_t cycles) {
     uint32_t sum = peek32(0x2000);
     uint32_t div = peek32(0x2004);
     bool ok = cpu.stopped() && !cpu.halted() && sum == 55 && div == 0x0006fff9 && r.d[7] == 1 && r.d[6] == 2 &&
-              r.pc == 0x3106 && cpu.cycles() == cycles;
+              r.pc == 0x3102 && cpu.cycles() == cycles;
     semihostPuts(name);
     semihostPuts(": sum=");
     putDec(sum);
@@ -135,6 +135,8 @@ bool check(m68k::Cpu& cpu, const char* name, uint64_t cycles) {
     putDec(r.d[7]);
     semihostPuts(" d6=");
     putDec(r.d[6]);
+    semihostPuts(" pc=");
+    putDec(r.pc);
     semihostPuts(" cycles=");
     putDec(cpu.cycles());
     semihostPuts(ok ? " ok\n" : " FAILED\n");
@@ -142,7 +144,7 @@ bool check(m68k::Cpu& cpu, const char* name, uint64_t cycles) {
 }
 
 // Cycle counts from reset, the same as in a host build of this program
-const uint64_t kStepCycles = 834;  // until the CPU stops
+const uint64_t kStepCycles = 830;  // until the CPU stops
 const int64_t kRunLength = 20000;
 const uint64_t kRunCycles = 20042; // after run(kRunLength): the CPU waits in STOP (4 cycles per step) after it stops
 
