@@ -179,10 +179,12 @@ bool stepsToBusError(m68k::Cpu& cpu, int n, uint32_t failAddr, const char* name)
         }
         check(name, "PC after the step that needs the failed long word", r.pc, handler(2));
         check(name, "frame format", (unsigned long)(mem.get(r.ssp + 6, 2) >> 12), 0xa);
-        // Taken when the word is used, not before (UM 5-55): the instructions before failAddr all ran, the stacked PC is
-        // the one at failAddr (decision 1 on #40); the SSW names the failed stage (FC or FB, UM 6-24)
+        // Taken when the word is used, not before (UM 5-55): the instructions before failAddr all ran (the callers
+        // start the loop from CODE with D1 = 0 and fail CODE + 4: ADDQ.L #1,D1 at CODE + 2 is done), the stacked PC is
+        // the one at failAddr (decision 1 on #40); the SSW has FC, RC and RB (README, "Bus and address errors")
+        check(name, "D1 (ADDQ.L #1,D1 before the failed long word ran)", r.d[1], 1);
         check(name, "stacked PC (the instruction at the failed long word)", mem.get(r.ssp + 2, 4), failAddr);
-        expect(name, "SSW: neither FC nor FB", (mem.get(r.ssp + 0x0a, 2) & 0xc000) != 0);
+        check(name, "SSW: FC, RC and RB", mem.get(r.ssp + 0x0a, 2) & 0xb000, 0xb000);
         return true;
     }
     expect(name, "the long word to fail was not read", false);
