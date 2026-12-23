@@ -116,8 +116,7 @@ the value it was saved with.
 - A state saved by one version and loaded into a later one continues with the later version's emulated behaviour. It
   is the same CPU state, not a promise of the same results afterwards.
 
-1.0.0 ships `VERSION` 4, so today `loadState()` accepts only 4. The code that accepts older ones comes with the
-first change of `VERSION` after 1.0.
+1.0.0 ships `VERSION` 4. The next release has 5 and also accepts 4.
 
 ### CPU models
 
