@@ -11,8 +11,9 @@
 // error, or the physical address (UM30 9-15, Figure 9-8; the search is physical, FC 5, UM30 9-30). The core's calls
 // have to be: those of the cycles at the physical addresses, with their values and lock state; before a cycle the
 // accesses of the model's search, inside busLock(true) / busLock(false) of their own outside TAS / CAS / CAS2 and
-// without lock calls inside them (#206); after a bus error only the frame (FC 5, stack and vector), and the bus lock
-// released (m68k.h, busLock()). Sometimes one access of a search ends with Cpu::busError().
+// without lock calls inside them (#206); each cycle after its portWidth() with the physical address (m68k.h); after a
+// bus error the bus lock released (m68k.h, busLock()) and the frame with the logical address. Sometimes one access of
+// a search ends with Cpu::busError().
 //
 // Two kinds of runs:
 // - supervisor mode, MOVES.B / .W / .L reads and writes with SFC / DFC from 3 random function codes of 0 to 5; TT1 is
@@ -40,7 +41,7 @@ const uint32_t HANDLER = 0x3000, STACK = 0x8000, CODE = 0x1000;
 struct Call {
     uint32_t address, value;
     bool write;
-    int fc, size; // size 0: Bus::busLock(write)
+    int fc, size; // size 0: Bus::busLock(write); -1: Bus::portWidth()
     bool locked;  // the bus lock held during the call
 };
 
@@ -111,6 +112,11 @@ public:
         locked = on;
         calls.push_back(Call{0, 0, on, 0, 0, on});
     }
+    // Asked with the physical address (m68k.h): logged
+    int portWidth(uint32_t a, int fc) override {
+        if (fc != 6 && fc != programFc) calls.push_back(Call{a, 0, false, fc, -1, locked});
+        return 32;
+    }
 };
 
 // The bus of the run without translation: a data read at a logical address gives the bytes at the physical addresses
@@ -126,7 +132,7 @@ public:
     int dataFc = 0, programFc = 6;
     std::vector<RefCall> calls;
     std::map<uint32_t, uint8_t> written;
-    bool locked = false, cycleStart = false;
+    bool locked = false, cycleStart = false, rmwAccesses = false; // rmwAccesses: TAS / CAS / CAS2
 
     // kind: a read of a read-modify-write sequence does not match a TTx without RWM (UM30 9-16)
     uint32_t byteAt(uint32_t a, int fc, bool rmw) {
@@ -138,7 +144,7 @@ public:
     }
     uint32_t in(uint32_t a, int n, int fc) {
         uint32_t v = 0;
-        for (int i = 0; i < n; i++) v = v << 8 | byteAt(a + (uint32_t)i, fc, locked);
+        for (int i = 0; i < n; i++) v = v << 8 | byteAt(a + (uint32_t)i, fc, rmwAccesses);
         if (fc != 6 && fc != programFc) calls.push_back(RefCall{Call{a, v, false, fc, n, locked}, cycleStart});
         cycleStart = false;
         return v;
@@ -163,8 +169,9 @@ public:
         cycleStart = true;
         write8(a, v, fc);
     }
-    int portWidth(uint32_t, int) override {
+    int portWidth(uint32_t a, int fc) override {
         cycleStart = true;
+        if (fc != 6 && fc != programFc) calls.push_back(RefCall{Call{a, 0, false, fc, -1, locked}, false});
         return 32;
     }
     void busLock(bool on) override {
@@ -175,6 +182,7 @@ public:
 
 bool same(const Call& a, const Call& b) {
     if (a.size != b.size || a.write != b.write) return false;
+    if (a.size < 0) return a.address == b.address && a.fc == b.fc && a.locked == b.locked;
     return a.size == 0 || (a.address == b.address && a.value == b.value && a.fc == b.fc && a.locked == b.locked);
 }
 
@@ -184,6 +192,7 @@ void print(const char* who, const std::vector<Call>& calls, size_t faultAt) {
         const Call& x = calls[i];
         if (i == faultAt) printf("    (bus error exception)\n");
         if (!x.size) printf("    busLock(%s)\n", x.write ? "true" : "false");
+        else if (x.size < 0) printf("    portWidth(%08x, fc%d)%s\n", x.address, x.fc, x.locked ? " locked" : "");
         else printf("    %s%d %08x %08x fc%d%s\n", x.write ? "w" : "r", x.size * 8, x.address, x.value, x.fc,
                     x.locked ? " locked" : "");
     }
@@ -242,7 +251,8 @@ void runOne(uint64_t seed, Counts& n) {
         e1 = true;
         rw1 = rw1 || !rwm1;
     }
-    m.tt1 = tt(r.next() & mask1, mask1, e1, rw1, rwm1, fcBase1, fcMask1);
+    // In supervisor mode the base is random in the compared bits too
+    m.tt1 = tt(user ? r.next() & mask1 : r.next() & 0xff, mask1, e1, rw1, rwm1, fcBase1, fcMask1);
 
     const uint32_t pageSize = 1u << (m.tc >> 20 & 15);
     int fcs[3] = {1, 1, 1};
@@ -303,6 +313,7 @@ void runOne(uint64_t seed, Counts& n) {
             code[2] = 0x90c2; // (A1): D2 compare, D3 update
         }
         const int failAt = r.chance(15) ? r.below(10) : -1;
+        const int otherFc = (fc + 1 + r.below(6)) % 7; // in the register that MOVES does not use
 
         // The same memory for the model, and a copy of it with the model's ATC for the run without translation
         modelMem.words = bus.b.mem.words;
@@ -324,6 +335,7 @@ void runOne(uint64_t seed, Counts& n) {
         rb.real = &bus.b;
         rb.map = &preview;
         rb.dataFc = user ? 1 : fc;
+        rb.rmwAccesses = user && what >= 1;
         rb.programFc = bus.programFc;
         // D0 / D2: half the time the operand as it is, so that CAS and CAS2 write
         auto operand = [&](uint32_t a) {
@@ -362,7 +374,8 @@ void runOne(uint64_t seed, Counts& n) {
             c.setRegisters(regs);
             m68k::ControlRegisters cr;
             c.getControlRegisters(cr);
-            cr.sfc = cr.dfc = (uint32_t)fc;
+            cr.sfc = (uint32_t)(write ? otherFc : fc); // MOVES reads with SFC, writes with DFC (PRM 6-25)
+            cr.dfc = (uint32_t)(write ? fc : otherFc);
             cr.vbr = 0;
             cr.isp = STACK;
             return c.setControlRegisters(cr);
@@ -377,50 +390,78 @@ void runOne(uint64_t seed, Counts& n) {
         }
         refCpu.step();
 
-        // The expected calls: a search outside a held lock in a lock of its own, inside one without lock calls
+        // The expected calls. Before a bus cycle (before its portWidth()) the model's search: outside a held lock in a
+        // lock of its own, inside one without lock calls; each of its accesses a long word cycle with its portWidth().
+        // TAS, CAS and CAS2 are read-modify-write accesses (UM30 9-16, 9-22), whatever lock the run without translation
+        // took; that lock is checked on its own
+        const bool rmwInstruction = user && what >= 1;
+        const uint32_t pageMask = ~(pageSize - 1);
+        auto spans = [&](uint32_t a, int bytes) { return (a & pageMask) != ((a + (uint32_t)bytes - 1) & pageMask); };
+        const bool crossed = spans(la, opSize) || (user && what == 3 && spans(la2, opSize));
         std::vector<Call> want;
-        uint32_t cycleLa = 0, cyclePa = 0;
-        bool fault = false, crossed = false, rmw = false, casWrite = false, held = false, firstCycle = true;
-        uint32_t firstPage = 0;
-        for (const RefCall& c : rb.calls) {
+        uint32_t cycleLa = 0, cyclePa = 0, faultLa = 0;
+        bool fault = false, casWrite = false, held = false, heldAtFault = false, ownLock = true;
+        auto translate = [&](const Call& d) {
+            const mmu_model::Kind kind = rmwInstruction ? mmu_model::kReadModifyWrite :
+                                         d.write        ? mmu_model::kWrite :
+                                                          mmu_model::kRead;
+            const mmu_model::Result x = model.access(d.address, d.fc, kind);
+            if (!x.walk.empty()) {
+                if (!held) want.push_back(Call{0, 0, true, 0, 0, true});
+                for (const mmu_model::WalkAccess& w : x.walk) {
+                    want.push_back(Call{w.address, 0, false, 5, -1, true});
+                    want.push_back(Call{w.address, w.value, w.write, 5, 4, true});
+                }
+                if (!held) want.push_back(Call{0, 0, false, 0, 0, false});
+                n.searches++;
+                if (held) n.rmwSearches++;
+            }
+            if (x.transparent) {
+                n.transparent++;
+                if (d.fc < 4) n.transparentFc0to3++;
+            }
+            if (x.fault) {
+                fault = true;
+                heldAtFault = held;
+                faultLa = d.address;
+                return false;
+            }
+            cycleLa = d.address;
+            cyclePa = x.physical;
+            return true;
+        };
+        for (size_t q = 0; q < rb.calls.size() && !fault; q++) {
+            const RefCall& c = rb.calls[q];
             if (c.call.size == 0) {
                 want.push_back(c.call);
                 held = c.call.write;
                 continue;
             }
-            const mmu_model::Kind kind = c.call.locked ? mmu_model::kReadModifyWrite :
-                                         c.call.write  ? mmu_model::kWrite :
-                                                         mmu_model::kRead;
-            rmw = rmw || c.call.locked;
-            casWrite = casWrite || (c.call.locked && c.call.write && what >= 2);
-            if (c.cycleStart) {
-                const mmu_model::Result x = model.access(c.call.address, c.call.fc, kind);
-                if (!x.walk.empty()) {
-                    if (!held) want.push_back(Call{0, 0, true, 0, 0, true});
-                    for (const mmu_model::WalkAccess& w : x.walk) want.push_back(Call{w.address, w.value, w.write, 5,
-                                                                                      4, true});
-                    if (!held) want.push_back(Call{0, 0, false, 0, 0, false});
-                    n.searches++;
-                    if (held) n.rmwSearches++;
-                }
-                if (x.transparent) {
-                    n.transparent++;
-                    if (c.call.fc < 4) n.transparentFc0to3++;
-                }
-                const uint32_t page = c.call.address & ~(pageSize - 1);
-                if (firstCycle) firstPage = page;
-                crossed = crossed || page != firstPage;
-                firstCycle = false;
-                if (x.fault) {
-                    fault = true;
+            if (c.call.size < 0) { // the cycle's data call follows
+                if (q + 1 == rb.calls.size() || rb.calls[q + 1].call.size <= 0) {
+                    ownLock = false;
                     break;
                 }
-                cycleLa = c.call.address;
-                cyclePa = x.physical;
+                if (!translate(rb.calls[q + 1].call)) break;
+                Call pw = c.call;
+                pw.address = cyclePa;
+                want.push_back(pw);
+                continue;
             }
+            ownLock = ownLock && c.call.locked == rmwInstruction && c.call.fc == (user ? 1 : fc);
+            casWrite = casWrite || (c.call.locked && c.call.write && what >= 2);
+            const bool afterWidth = q > 0 && rb.calls[q - 1].call.size < 0;
+            if (c.cycleStart && !afterWidth && !translate(c.call)) break; // TAS: no portWidth()
             Call d = c.call;
             d.address = cyclePa + (c.call.address - cycleLa);
             want.push_back(d);
+        }
+        if (!ownLock) {
+            printf("FAIL seed %llu step %d: the run without translation: lock or FC of a data call not that of the "
+                   "instruction (code %04x)\n",
+                   (unsigned long long)seed, step, code[0]);
+            failures++;
+            return;
         }
 
         // The core
@@ -441,14 +482,25 @@ void runOne(uint64_t seed, Counts& n) {
         bool ok = got.size() >= want.size();
         for (size_t e = 0; ok && e < want.size(); e++) ok = same(got[e], want[e]);
         if (ok && fault) {
+            // The lock released if it was held, then the frame with the logical address of the cycle and the vector.
+            // The 68030 stacks the 68000's 14-byte frame for now (README, the 68030's "Not yet"; its own frames come
+            // later): the access address at +2
             ok = faulted && !bus.locked;
             size_t q = want.size();
-            if (q < got.size() && got[q].size == 0 && !got[q].write) q++;
+            if (heldAtFault) ok = ok && q < got.size() && got[q].size == 0 && !got[q].write;
+            if (heldAtFault) q++;
+            bool vector = false;
+            int frameBytes = 0;
             for (; ok && q < got.size(); q++) {
                 const Call& c = got[q];
                 ok = c.size != 0 && c.fc == 5 && !c.locked &&
-                     (c.address == 8 || (c.address >= STACK - 0x60 && c.address < STACK));
+                     (c.address == 8 || (c.address >= STACK - 14 && c.address < STACK));
+                vector = vector || (c.size > 0 && !c.write && c.address == 8);
+                if (c.size > 0 && c.write) frameBytes += c.size;
             }
+            m68k::Registers h;
+            cpu.getRegisters(h);
+            ok = ok && vector && frameBytes == 14 && h.ssp == STACK - 14 && bus.b.get(h.ssp + 2, 4) == faultLa;
         } else if (ok) {
             ok = !faulted && got.size() == want.size();
         }
@@ -468,8 +520,8 @@ void runOne(uint64_t seed, Counts& n) {
         n.steps++;
         n.faults += fault;
         n.searchBusErrors += failAt >= 0 && failAt < modelMem.accesses;
-        n.crossings += crossed;
-        n.rmw += rmw;
+        n.crossings += crossed && !fault;
+        n.rmw += rmwInstruction;
         n.casWrites += casWrite && !fault;
     }
 }
