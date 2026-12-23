@@ -17,6 +17,7 @@ import re
 import sys
 
 INSTRUCTIONS = 45815  # opcodes in the list of opcode_test, which checks the same number
+NO_CODE = {"src/fpu_arith.h"}  # declarations only, so llvm-cov does not list them
 SETS = {"unit": ["unit"], "unit+sst": ["unit", "sst"]}
 LINE = re.compile(r"^ *(\d+)\| *([0-9.]+[kMGTPEZY]?)?\|(.*)$")
 BRANCH = re.compile(r"^ *((?:\| *)*)Branch \((\d+):(\d+)\): \[(.*)\]$")
@@ -70,7 +71,7 @@ def read_show(path, root):
             hits[0] = hits[0] or counts[1] != "0"
             hits[1] = hits[1] or counts[2] != "0"
     sources = [*root.glob("src/*"), *root.glob("include/**/*.h")]
-    expected = {str(p.relative_to(root)) for p in sources if p.suffix in (".cpp", ".inc", ".h")}
+    expected = {str(p.relative_to(root)) for p in sources if p.suffix in (".cpp", ".inc", ".h")} - NO_CODE
     if not files or files.keys() != expected:
         sys.exit(f"{path}: coverage data for {sorted(files)}, but the source files are {sorted(expected)}")
     # A file may have no branches (src/m68k_core.h: only the class definition), but every file has lines, and the

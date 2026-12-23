@@ -1,0 +1,186 @@
+// Generated test cases for src/fpu_arith.cpp. fpu_oracle_test.cpp checks them against GNU MPFR; fpu_arith_test.cpp and
+// the bare-metal test compare a checksum of the same results, so that platforms without MPFR are covered as well.
+// Freestanding: no libc.
+#pragma once
+#include <stdint.h>
+
+#include "../src/fpu_arith.h"
+
+namespace fpu_cases {
+
+using m68k::fpu::Extended;
+
+enum Op {
+    kMove, kToSingle, kToDouble, kToExtended, kToByte, kToWord, kToLong, kFromSingle, kFromDouble, kFromLong,
+    kOps
+};
+
+struct Case {
+    Op op;
+    m68k::fpu::Rounding rounding;
+    m68k::fpu::Precision precision;
+    Extended src;
+    uint64_t bits;     // operand of kFrom...
+};
+
+struct Result {
+    Extended x;       // in an FP register or stored as X
+    uint64_t bits;    // stored in another format
+    uint8_t exc;
+};
+
+inline Result run(const Case& t) {
+    using namespace m68k::fpu;
+    Context c = {t.rounding, t.precision, 0};
+    Result r = {{0, 0}, 0, 0};
+    switch (t.op) {
+    case kMove: r.x = move(c, t.src); break;
+    case kToSingle: r.bits = toSingle(c, t.src); break;
+    case kToDouble: r.bits = toDouble(c, t.src); break;
+    case kToExtended: r.x = toExtended(c, t.src); break;
+    case kToByte: r.bits = toInteger(c, t.src, 8); break;
+    case kToWord: r.bits = toInteger(c, t.src, 16); break;
+    case kToLong: r.bits = toInteger(c, t.src, 32); break;
+    case kFromSingle: r.x = fromSingle((uint32_t)t.bits); break;
+    case kFromDouble: r.x = fromDouble(t.bits); break;
+    case kFromLong: r.x = fromInteger((int32_t)(uint32_t)t.bits); break;
+    default: break;
+    }
+    r.exc = c.exc;
+    return r;
+}
+
+// Plain random operands almost never give ties, exact results or results near the limits of a format, so most
+// operands are built for one of these.
+class Generator {
+public:
+    explicit Generator(uint64_t seed) : state_(seed) {}
+
+    Case next() {
+        Case t;
+        t.op = (Op)below(kOps);
+        t.rounding = (m68k::fpu::Rounding)below(4);
+        t.precision = (m68k::fpu::Precision)below(3);
+        t.src = operand();
+        t.bits = shortFormat(t.op);
+        if (t.op >= kToByte && t.op <= kToLong && below(4)) {
+            // Around the range of the integers
+            setExp(t.src, (int)(0x3fff - 3 + below(38)));
+        }
+        return t;
+    }
+
+private:
+    uint64_t state_;
+
+    uint64_t random() { // xorshift64*
+        state_ ^= state_ >> 12;
+        state_ ^= state_ << 25;
+        state_ ^= state_ >> 27;
+        return state_ * 0x2545f4914f6cdd1dULL;
+    }
+    uint32_t below(uint32_t n) { return (uint32_t)((random() >> 32) % n); }
+
+    static void setExp(Extended& x, int exp) {
+        if (exp < 0) exp = 0;
+        if (exp > 0x7fff) exp = 0x7fff;
+        x.signExp = (uint16_t)((x.signExp & 0x8000) | exp);
+    }
+
+    uint64_t mantissa() {
+        uint64_t m = random();
+        switch (below(8)) {
+        case 0: m = 0; break;                                  // powers of two
+        case 1: m = ~(uint64_t)0; break;
+        case 2: m &= ~(uint64_t)0 << (1 + below(63)); break;   // few bits
+        case 3: m |= ~(uint64_t)0 >> (1 + below(63)); break;
+        case 4: m = (uint64_t)1 << below(64); break;           // two bits
+        case 5: {                                              // at and next to a tie for 24 or 53 bits
+            const int bits = below(2) ? 24 : 53;
+            m = (m >> (64 - bits) << (64 - bits)) + ((uint64_t)1 << (63 - bits)) + below(3) - 1;
+            break;
+        }
+        default: break;
+        }
+        return m | (uint64_t)1 << 63;
+    }
+
+    int exponent() {
+        // The limits of the formats, zero (the bias) and everything
+        static const int kCenters[] = {0, 0x3fff - 1022, 0x3fff - 126, 0x3fff, 0x3fff + 127, 0x3fff + 1023, 0x7ffe};
+        const uint32_t i = below(10);
+        int exp = i < 7 ? kCenters[i] + (int)below(141) - 70 : (int)below(0x7fff);
+        return exp < 0 ? 0 : exp > 0x7ffe ? 0x7ffe : exp;
+    }
+
+    Extended operand() {
+        Extended x;
+        x.mant = mantissa();
+        int exp = exponent();
+        switch (below(24)) {
+        case 0: x.mant = 0; exp = below(2) ? 0 : exp; break;           // zero, also with a nonzero exponent
+        case 1: x.mant = below(2) ? (uint64_t)1 << 63 : 0; exp = 0x7fff; break; // infinity
+        case 2: exp = 0x7fff; x.mant = random(); break;                // NAN
+        case 3: exp = 0; x.mant >>= 1 + below(63); break;              // denormalized
+        case 4: x.mant >>= 1 + below(63); break;                       // unnormalized
+        default: break;
+        }
+        x.signExp = (uint16_t)((below(2) ? 0x8000 : 0) | exp);
+        return x;
+    }
+
+    uint64_t shortFormat(Op op) {
+        const uint64_t v = random();
+        const uint32_t how = below(8);
+        if (op == kFromDouble) {
+            if (how == 0) return v & 0x800fffffffffffffULL; // zero exponent
+            if (how == 1) return (v & 0x8000000000000000ULL) | 0x7ff0000000000000ULL | (below(2) ? 0 : v >> 12);
+            if (how == 2) return (v & 0x8000000000000000ULL) | (v & 0xfffffffffffffULL) >> below(53);
+            return v;
+        }
+        const uint32_t w = (uint32_t)(v >> 32);
+        if (op == kFromSingle) {
+            if (how == 0) return w & 0x807fffffu;
+            if (how == 1) return (w & 0x80000000u) | 0x7f800000u | (below(2) ? 0 : w >> 9);
+            if (how == 2) return (w & 0x80000000u) | (w & 0x7fffffu) >> below(24);
+            return w;
+        }
+        if (how == 0) return 0;
+        if (how == 1) return 0x80000000u;
+        const uint32_t v32 = w >> below(32);
+        return how & 1 ? 0 - v32 : v32;
+    }
+};
+
+class Checksum { // FNV-1a over 64-bit words
+public:
+    void add(const Result& r) {
+        word(r.x.signExp);
+        word(r.x.mant);
+        word(r.bits);
+        word(r.exc);
+    }
+    uint64_t value() const { return h_; }
+
+private:
+    uint64_t h_ = 0xcbf29ce484222325ULL;
+    void word(uint64_t v) {
+        h_ = (h_ ^ v) * 0x100000001b3ULL;
+        h_ ^= h_ >> 32;
+    }
+};
+
+const uint64_t kSeed = 0x68881;
+
+inline uint64_t checksum(uint32_t cases) {
+    Generator g(kSeed);
+    Checksum sum;
+    for (uint32_t i = 0; i < cases; i++) sum.add(run(g.next()));
+    return sum.value();
+}
+
+// The value of checksum(kChecksumCases). fpu_oracle_test checks these cases, and then this value.
+const uint32_t kChecksumCases = 20000;
+const uint64_t kChecksum = 0x053e5c310331db84ULL;
+
+} // namespace fpu_cases

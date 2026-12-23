@@ -36,9 +36,11 @@ CXXFLAGS := $(ARCH) $(TARGET_FLAGS) $(CXXSTD) -O2 -Wall -Wextra -Werror -ffreest
 LDFLAGS := $(ARCH) -nostdlib -nostartfiles -T link.ld
 LDLIBS := -lgcc
 
-SRCS := $(YAC68K_SRCS) main.cpp startup.cpp runtime.cpp setjmp.S
+# The FPU arithmetic is not in YAC68K_SRCS yet
+CORE_SRCS := $(YAC68K_SRCS) $(YAC68K_DIR)/src/fpu_arith.cpp
+SRCS := $(CORE_SRCS) main.cpp startup.cpp runtime.cpp setjmp.S
 OBJS := $(addprefix $(BUILD)/,$(addsuffix .o,$(notdir $(SRCS))))
-HDRS := baremetal_setjmp.h semihost.h $(YAC68K_DEPS)
+HDRS := baremetal_setjmp.h semihost.h $(YAC68K_DEPS) $(YAC68K_DIR)/src/fpu_arith.h $(YAC68K_DIR)/tests/fpu_arith_cases.h
 
 vpath %.cpp $(YAC68K_DIR)/src .
 
@@ -56,7 +58,7 @@ $(BUILD):
 
 # The core's objects, for the symbol check in CI
 core-objs:
-	@echo $(addprefix $(BUILD)/,$(addsuffix .o,$(notdir $(YAC68K_SRCS))))
+	@echo $(addprefix $(BUILD)/,$(addsuffix .o,$(notdir $(CORE_SRCS))))
 
 run: $(BUILD)/baremetal.elf
 	$(QEMU) -M mps2-an385 -cpu cortex-m3 -nographic -monitor none -serial none \
