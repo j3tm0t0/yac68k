@@ -284,7 +284,10 @@ cd build && ctest
 - `cpu_api_test`: fast pages, `waitingInStop()`, the halted state, spurious and autovectored interrupts,
   bus error frames, `run()` across a bus error, `loadState()` checks.
 - `hello`, `board`, `fastpages_savestate`: the examples.
-- `yac68k_bench` (not a ctest test): run speed and the cost of a bus error ([Compilers](#compilers)).
+- `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per
+  instruction) and the cost of a bus error ([Compilers](#compilers)). `yac68k_bench fixed bus|fast|step [M cycles]`
+  runs a fixed amount of work instead, to compare two builds by the instructions retired (`/usr/bin/time -l` on
+  macOS, `perf stat` on Linux), which a busy machine disturbs less than the time.
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
   the test data is given with `YAC68K_SST_DIR`.
 
