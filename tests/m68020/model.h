@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <utility>
 
 #include "yac68k/m68k.h"
 
