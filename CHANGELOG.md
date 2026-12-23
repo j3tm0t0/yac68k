@@ -4,6 +4,9 @@ Changes that users of the library can see. The version rules are in [docs/compat
 how a version is released is in [docs/release.md](docs/release.md). From 1.0 on, each change of the emulated
 behaviour (cycles, flags, the order or timing of bus accesses) gets its own line under "Emulated behaviour".
 
+The version number changes only at a release. A build of `main` between releases reports the last release, and has
+the changes listed under "Unreleased".
+
 ## Unreleased
 
 Not in a release yet. These go into 1.0. The emulated behaviour does not change.

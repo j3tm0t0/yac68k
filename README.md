@@ -163,7 +163,7 @@ class Board : public m68k::Bus {
   error before it calls them with an odd one.
 - A long word is two word accesses, usually high word first. Some go low word first, as in the SingleStepTests
   data: the write-back of a read-modify-write instruction, MOVE.L and MOVEM.L to -(An), the reads of ADDX.L /
-  SUBX.L -(An), and the exception frames.
+  SUBX.L -(An), and the exception frames. If the second access takes a bus error, the first one has been made.
 - `fc` is the function code: `m68k::FC_USER_DATA` (1), `FC_USER_PROG` (2), `FC_SUPER_DATA` (5) or `FC_SUPER_PROG`
   (6). During `interruptAck()` there is no memory access; `m68k::FC_IACK` (7) is for the `fc` argument of
   `busError()` there.
@@ -195,9 +195,11 @@ and is not available yet.
   the trace exception that follows the instruction (there is none after an illegal instruction, line A / line F, a
   privilege violation, or a bus or address error). The return value is an `int`, so it is correct while one step
   takes less than 2^31 cycles.
-- `run(n)` executes instructions until at least `n` cycles have passed, and returns the cycles used. It usually
-  runs a little longer than `n`, because it stops only between instructions. `run(n)` with `n <= 0` returns 0 and
-  does nothing. A bus error or address error does not stop `run()`; the CPU takes the exception and goes on.
+- `run(n)` executes instructions until at least `n` cycles have passed, and returns the cycles used. It stops at the
+  first instruction boundary where at least `n` cycles have passed, so it usually runs a little longer than `n`. `n` is
+  an `int64_t`: `run(n)` with `n <= 0` returns 0 and does nothing. When you compute `n` from the unsigned `cycles()`,
+  keep it below `INT64_MAX`, or it becomes negative. A bus error or address error does not stop `run()`; the CPU takes
+  the exception and goes on.
 - `endRun()`, called from a Bus callback during `run()`, ends `run()` after the current instruction and its exception
   processing (a trace exception or a bus error that follows included). `run()` then returns the cycles used so far,
   which may be fewer than asked, and the next `run()` goes on from there. Use it when a device changes what the host
@@ -226,7 +228,8 @@ and is not available yet.
   one instruction is lost.
 - When the CPU takes an interrupt, it calls `interruptAck(level)`. Return a vector number (0-255), `-1` for an
   autovector (vector 24 + level) or `-2` for a spurious interrupt (vector 24). A bus error during `interruptAck()`
-  also gives a spurious interrupt.
+  also gives a spurious interrupt. A device that drops its request on the acknowledge calls `setIPL()` from
+  `interruptAck()`; this does not change the interrupt being taken.
 - A vectored interrupt takes 44 cycles and an autovectored one 48 (see [Differences from the
   manual](#differences-from-the-manual)).
 - The level you set is part of the saved state: after `loadState()`, you do not need to call `setIPL()` again.
@@ -245,6 +248,13 @@ if (addr == IO_TIMER_PERIOD) {
     // cpu->cycles() includes this bus access, so the period counts from the end of the write
     nextEvent = cpu->cycles() + value;
     cpu->endRun(); // the host loop computes the next run() from the new event
+    return;
+}
+
+// in Board::write16(): the handler acknowledges the timer
+if (addr == IO_TIMER_ACK) {
+    irq = false;
+    cpu->setIPL(0);
     return;
 }
 
@@ -285,15 +295,16 @@ while (!board.exited && !cpu.halted() && cpu.cycles() < limit) {
 An instruction boundary is where `step()` returns, and the only place where `run()` stops:
 
 - after an instruction, together with the exception it causes (such as a bus error, TRAP or divide by zero) and the
-  trace exception that follows when T is set;
+  trace exception that follows, if any;
 - after the processing of an interrupt. Taking an interrupt is a step of its own: the handler's first instruction is
   the next step, and `run()` can stop in between;
 - after one 4-cycle wait, while the CPU is stopped or halted. An interrupt that ends STOP costs only its own
   processing.
 
-The CPU samples the interrupt level at each boundary. So the loop above requests the timer interrupt at the first
-boundary at or after `nextEvent`, whether it uses `run()` or `step()`. Skipping ahead with `setCycles()` while the CPU
-waits in STOP changes the cycle count compared with waiting in 4-cycle steps, unless the event falls on such a step.
+Unless the CPU is halted, it samples the interrupt level at each boundary. So the loop above requests the timer
+interrupt at the first boundary at or after `nextEvent`, whether it uses `run()` or `step()`. Skipping ahead with
+`setCycles()` while the CPU waits in STOP changes the cycle count compared with waiting in 4-cycle steps, unless the
+event falls on such a step.
 
 ### Bus errors
 
@@ -315,8 +326,9 @@ processing of another bus or address error halts the CPU (double fault).
 
 ### Callbacks
 
-From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions) and
-`setFastPage()` / `clearFastPages()`. Call `busError()` only from the memory callbacks (`read8`, `read16`, `write8`,
+From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions),
+`endRun()`, `setFastPage()` / `clearFastPages()`, and the functions that only read, such as `halted()` or
+`getRegisters()`. Call `busError()` only from the memory callbacks (`read8`, `read16`, `write8`,
 `write16`, `tasRead`, `tasWrite`) and from `interruptAck()`, not from `resetDevices()`. Do not call `step()`, `run()`,
 `reset()`, `saveState()` or `loadState()`.
 
@@ -343,7 +355,8 @@ From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes
 ### Fast pages
 
 `cpu.setFastPage(supervisor, page, read, write)` maps a 64 KB page (address bits 23-16, `page` 0-255) to host
-memory, which holds the bytes in 68000 order (big-endian). The CPU then reads or writes that page directly, without
+memory, which holds the bytes in 68000 order (big-endian). `read` and `write` point to the byte at the page's first
+address (`page << 16`). The CPU then reads or writes that page directly, without
 calling the Bus. Use it only for memory without side effects and without bus errors: plain RAM and ROM.
 
 - `read` and `write` are separate. `nullptr` means "call the Bus" (the default). For ROM, give `read` and leave
