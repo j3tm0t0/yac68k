@@ -20,8 +20,8 @@ add_library(yac68k STATIC ${YAC68K_SOURCES})
 add_library(yac68k::yac68k ALIAS yac68k)
 target_include_directories(yac68k PUBLIC $<BUILD_INTERFACE:${YAC68K_INCLUDE_DIRS}>)
 target_compile_features(yac68k PUBLIC cxx_std_11)
-# Header that declares jmp_buf, setjmp and longjmp, for targets without a libc (README). PUBLIC, because jmp_buf is
-# a member of m68k::Cpu and every file that includes yac68k/m68k.h must see the same definition.
+# Header that declares jmp_buf, setjmp and longjmp, for targets without a libc (docs/platforms.md). PUBLIC, because
+# jmp_buf is a member of m68k::Cpu and every file that includes yac68k/m68k.h must see the same definition.
 set(YAC68K_SETJMP_HEADER "" CACHE STRING "Header for setjmp/longjmp, e.g. <my_setjmp.h> (empty: <setjmp.h>)")
 if(YAC68K_SETJMP_HEADER)
   target_compile_definitions(yac68k PUBLIC "YAC68K_SETJMP_HEADER=${YAC68K_SETJMP_HEADER}")
@@ -105,11 +105,11 @@ if(YAC68K_BUILD_TESTS)
   add_executable(yac68k_bus_order_test tests/bus_order_test.cpp)
   target_link_libraries(yac68k_bus_order_test PRIVATE yac68k::yac68k)
   add_test(NAME bus_order_test COMMAND yac68k_bus_order_test)
-  # Speed and bus error cost (README, Compilers); not a test
+  # Speed and bus error cost (docs/platforms.md, Compilers); not a test
   add_executable(yac68k_bench tests/bench/bench.cpp)
   target_link_libraries(yac68k_bench PRIVATE yac68k::yac68k)
 
-  # SingleStepTests/m68000 (README, Tests). The runner (POSIX <dirent.h>) is built where that header exists; the test
+  # SingleStepTests/m68000 (docs/testing.md). The runner (POSIX <dirent.h>) is built where that header exists; the test
   # is added only when the data directory (tests/sst/fetch.sh) is given, so that ctest does not report it as skipped.
   include(CheckIncludeFileCXX)
   check_include_file_cxx(dirent.h YAC68K_HAVE_DIRENT_H)

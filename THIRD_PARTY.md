@@ -6,7 +6,7 @@ Some expected values in `tests/cpu_divbcd_test.cpp` (operands, flags, results an
 DIVU, DIVS, ABCD, SBCD and NBCD tests) are taken from SingleStepTests/m68000
 (https://github.com/SingleStepTests/m68000, commit 64b253116a3de04aaac4346c43680960dc9b67e5, files `v1/*.json.bin`).
 The test data itself is not in this repository: `tests/sst/fetch.sh` downloads it at that commit for the `sst` test
-(README, Tests).
+(docs/testing.md).
 
 ```
 MIT License
