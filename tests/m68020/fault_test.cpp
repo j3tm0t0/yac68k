@@ -187,6 +187,7 @@ void checkDataFrame(const char* name, uint32_t f, uint32_t sp, uint16_t sr, uint
     check(name, "stacked SR", mem.get(f, 2), sr);
     check(name, "stacked PC (the instruction)", mem.get(f + 2, 4), pc);
     check(name, "SSW: DF RM RW SIZE FC2-FC0", mem.get(f + 0x0a, 2) & 0x01f7, ssw);
+    check(name, "SSW: RB (set in every frame, decision 2 on #40)", mem.get(f + 0x0a, 2) & S_RB, S_RB);
     check(name, "data cycle fault address", mem.get(f + 0x10, 4), faultAddr);
     check(name, "version (+$36 bits 15-12)", mem.get(f + 0x36, 2) >> 12, 1);
 }
@@ -361,7 +362,9 @@ void testSplitOperand() {
 }
 
 // TAS (A0): a read-modify-write fault (RM, UM 6-25). The handler repair emulates the whole instruction; RTE then goes
-// on at the next instruction with the frame's SR
+// on at the next instruction with the frame's SR. With DF set RTE runs the whole instruction again (UM 6-26:
+// "reruns the entire instruction"), so its read comes again even after a fault on the write: the one exception to
+// "completed reads are on the bus once", as the locked sequence is one unit
 void testReadModifyWrite() {
     for (int onWrite = 0; onWrite < 2; onWrite++) {
         for (int repair = 0; repair < 2; repair++) {
@@ -409,12 +412,19 @@ void testReadModifyWrite() {
 void testSkippedPrefetchFault() {
     const char* name = "prefetch fault skipped by BRA";
     fill();
-    const uint16_t code[] = {0x6006}; // BRA.S CODE + 8
-    start(code, 1, 0x2700);
-    mem.badCode = CODE + 4;
-    for (int i = 0; i < 3; i++) cpu.step();
+    // NOP x 3, BRA.S at CODE + 6 to CODE + $10: the long word at CODE + 8 is prefetched while the NOPs and BRA run,
+    // and never used
+    const uint16_t code[] = {NOP, NOP, NOP, 0x6008};
+    start(code, 4, 0x2700);
+    mem.badCode = CODE + 8;
+    for (int i = 0; i < 5; i++) cpu.step();
     const m68k::Registers r = regs();
-    check(name, "PC (the NOPs at the target)", r.pc, CODE + 12);
+    // The poisoned long word was fetched (and failed): otherwise the case shows nothing
+    bool failedFetch = false;
+    for (int i = 0; i < mem.count; i++)
+        if (mem.log[i].kind == 'R' && (mem.log[i].fc & 3) == 2) failedFetch = true;
+    expect(name, "the long word at CODE + 8 was not fetched (no fault to skip)", failedFetch);
+    check(name, "PC (a NOP at the target run)", r.pc, CODE + 0x12);
     check(name, "SSP (no frame)", r.ssp, SSP);
     expect(name, "halted", !cpu.halted());
 }
@@ -444,6 +454,7 @@ void testBoundaryFault() {
         if (ssw & S_FC) expect(name, "SSW: FC without RC", (ssw & S_RC) != 0);
         if (ssw & S_FB) expect(name, "SSW: FB without RB", (ssw & S_RB) != 0);
         check(name, "SSW: DF", ssw & S_DF, 0);
+        check(name, "SSW: RB (set in every frame, decision 2 on #40)", ssw & S_RB, S_RB);
         if (!repair) {
             // RTE runs the prefetch again (FC / FB with RC / RB set, 6-25): the fault again, a new frame
             cpu.step();
@@ -484,6 +495,7 @@ void testExtensionWordFault() {
         if (ssw & S_FC) expect(name, "SSW: FC without RC", (ssw & S_RC) != 0);
         if (ssw & S_FB) expect(name, "SSW: FB without RB", (ssw & S_RB) != 0);
         check(name, "SSW: DF", ssw & S_DF, 0);
+        check(name, "SSW: RB (set in every frame, decision 2 on #40)", ssw & S_RB, S_RB);
         check(name, "D1 in the handler", regs().d[1], 0x11223344);
         if (repair) {
             // Stage B at +$24, stage C two bytes below (6-22); images at +$0E and +$0C (6-24)
@@ -533,6 +545,7 @@ void testOddTarget() {
         check(name, "stacked PC (the target)", mem.get(f + 2, 4), DATA + 0x101);
         const uint16_t ssw = (uint16_t)mem.get(f + 0x0a, 2);
         check(name, "SSW: RC", ssw & S_RC, S_RC);
+        check(name, "SSW: RB (set in every frame, decision 2 on #40)", ssw & S_RB, S_RB);
         check(name, "SSW: FC FB DF", ssw & (S_FC | S_FB | S_DF), 0);
         for (int i = 0; i < mem.count; i++)
             if ((mem.log[i].fc & 3) == 2 && Mem::touches(mem.log[i].addr, mem.log[i].size, DATA + 0x100, 4))

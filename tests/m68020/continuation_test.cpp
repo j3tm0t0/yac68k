@@ -21,6 +21,11 @@
 // (UM 6-26), so its reads come again.
 // Ports of 32, 16 and 8 bits, even and odd address registers (misaligned operands). DBG=1 in the environment prints
 // the calls of a failing run.
+// Also checked in each run: between the fault and the handler only the frame is written and the vector read; the frame
+// does not overlap data pushed before the fault; the fault address, RW and FC2-FC0 are those of the faulted cycle; RM
+// is set exactly for a fault in the locked sequence of TAS / CAS / CAS2 (found from the opcode and the clean calls);
+// SIZE covers whole cycles of one operand. Bus cycles are found by portWidth(), which m68k.h asks once per cycle before
+// its calls (a cycle of 2 or 3 bytes can be two calls): only the first call of a cycle is failed.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,13 +41,15 @@ uint32_t handler(int v) { return 0x40000 + 0x10 * (uint32_t)v; }
 const uint16_t S_DF = 0x0100, S_RM = 0x0080, S_RW = 0x0040;
 
 struct Access {
-    char kind; // 'r' or 'w'
+    char kind; // 'r' or 'w'; 'R' / 'W' for the call that failed
     int size;
     uint32_t addr;
     uint32_t value;
     int fc;
+    bool first; // the first call of a bus cycle (portWidth() came before it)
     bool operator==(const Access& o) const {
-        return kind == o.kind && size == o.size && addr == o.addr && value == o.value && fc == o.fc;
+        return kind == o.kind && size == o.size && addr == o.addr && value == o.value && fc == o.fc &&
+               first == o.first;
     }
 };
 
@@ -84,15 +91,18 @@ public:
             m[jAddr[jN]] = jOld[jN];
         }
     }
+    bool cycleStart = false; // portWidth() was asked: the next call starts a bus cycle
     void note(char kind, int size, uint32_t a, uint32_t v, int fc) {
         if ((fc & 3) != 1) return; // program and CPU space: not logged, never failed
+        const bool first = cycleStart;
+        cycleStart = false;
         if (count == failAt) {
             failAt = -1;
-            if (count < 2048) log[count] = Access{kind == 'r' ? 'R' : 'W', size, a, v, fc}; // the failed call
+            if (count < 2048) log[count] = Access{kind == 'r' ? 'R' : 'W', size, a, v, fc, first}; // the failed call
             count++;
             cpu->busError(a, kind == 'w', fc);
         }
-        if (count < 2048) log[count] = Access{kind, size, a, v, fc};
+        if (count < 2048) log[count] = Access{kind, size, a, v, fc, first};
         count++;
     }
     uint32_t in(uint32_t a, int size, int fc) {
@@ -112,7 +122,11 @@ public:
     void write32(uint32_t a, uint32_t v, int fc) override { out(a, 4, v, fc); }
     uint8_t tasRead(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
     void tasWrite(uint32_t a, uint8_t v, int fc) override { out(a, 1, v, fc); }
-    int portWidth(uint32_t, int) override { return width; }
+    // Asked once per bus cycle, before its calls (m68k.h): the cycle boundaries
+    int portWidth(uint32_t, int) override {
+        cycleStart = true;
+        return width;
+    }
 };
 
 Mem mem;
@@ -179,25 +193,40 @@ void keepClean() {
     }
 }
 
-// Whether clean call n starts a bus cycle. One cycle of 2 or 3 bytes that no single call fits is two calls (m68k.h,
-// Bus): the second follows at the next address, within the same port-aligned block. Only the first call of a cycle
-// is failed: a bus error ends the cycle as a whole
-bool startsCycle(int n) {
-    if (n == 0) return true;
-    const Access& p = clean[n - 1];
-    const Access& c = clean[n];
-    const uint32_t block = (uint32_t)mem.width / 8;
-    const bool second = c.kind == p.kind && c.fc == p.fc && c.addr == p.addr + (uint32_t)p.size &&
-                        c.addr / block == p.addr / block && p.size + c.size <= 3;
-    return !second;
-}
-
-// The clean call index that comes first after the faulted operand: the calls from n that hold the SIZE remaining
-// bytes (decision a on #40)
+// The clean call index after the faulted operand, whose remaining SIZE bytes (decision a on #40) begin at clean call
+// n: the calls from n that hold them. They have to be one operand's: the same kind and function code, at ascending
+// addresses one after the other, whole bus cycles. Returns -1 if the SIZE of the frame does not fit the calls
 int afterOperand(int n, int rest) {
     int k = n, bytes = 0;
-    while (k < cycles && bytes < rest) bytes += clean[k++].size;
+    while (k < cycles && bytes < rest) {
+        const Access& c = clean[k];
+        if (k > n && (c.kind != clean[n].kind || c.fc != clean[n].fc || c.addr != clean[k - 1].addr +
+                      (uint32_t)clean[k - 1].size))
+            return -1;
+        bytes += c.size;
+        k++;
+    }
+    if (bytes != rest || (k < cycles && !clean[k].first)) return -1;
     return k;
+}
+
+// The locked sequence of a read-modify-write instruction (TAS, CAS, CAS2): the first clean call of it, or -1 for
+// another instruction. CAS2: all of its data calls. TAS and CAS: the calls of the operand, whose last read is the last
+// read of the instruction (a memory indirect EA reads its pointer before)
+int lockedStart(uint16_t op) {
+    int size = 0;
+    if ((op & 0xffc0) == 0x4ac0 && (op & 0x38) != 0 && op != 0x4afc) size = 1;        // TAS <ea>
+    else if ((op & 0xf9ff) == 0x08fc && (op & 0x0600) >= 0x0400) return 0;              // CAS2.W / CAS2.L
+    else if ((op & 0xf9c0) == 0x08c0 && (op & 0x0600) && (op & 0x38) >= 0x10) size = 1 << (((op >> 9) & 3) - 1); // CAS
+    if (!size) return -1;
+    int last = -1;
+    for (int k = 0; k < cycles; k++)
+        if (clean[k].kind == 'r') last = k;
+    if (last < 0) return -1;
+    const uint32_t end = clean[last].addr + (uint32_t)clean[last].size, begin = end - (uint32_t)size;
+    for (int k = 0; k < cycles; k++)
+        if (clean[k].addr < end && begin < clean[k].addr + (uint32_t)clean[k].size) return k;
+    return -1;
 }
 
 // The handler's repair with DF cleared (UM 6-25)
@@ -226,6 +255,7 @@ void repair(uint32_t f, int n, int* next) {
         mem.put(addr, rest, mem.get(f + 0x18, 4) & (rest == 4 ? 0xffffffff : (1u << (8 * rest)) - 1));
         *next = afterOperand(n, rest);
     }
+
     mem.put(f + 0x0a, 2, ssw & ~S_DF);
 }
 
@@ -247,6 +277,17 @@ bool sameMemory(uint32_t f) {
     return true;
 }
 
+// Bytes written by a push of the instruction that was complete before clean call n: a write with FC 5 below the SSP
+// at the start that stays above the SSP at the end
+bool pushed(uint32_t a, int size, int n) {
+    for (int k = 0; k < n; k++) {
+        const Access& c = clean[k];
+        if (c.kind != 'w' || (c.fc & 4) == 0 || c.addr < want.ssp || c.addr >= SSP) continue;
+        if (c.addr < a + (uint32_t)size && a < c.addr + (uint32_t)c.size) return true;
+    }
+    return false;
+}
+
 // Memory below the supervisor SP where the frame f lies, which the instruction uses other than by pushing: a write
 // below its SP at its end, or a read from cycle n on (not yet done at the fault) below the SP at its start, as
 // SUBX -(A0),-(A7) reads. The frame overwrites such memory on the chip too
@@ -256,10 +297,11 @@ bool belowSp(uint32_t f, uint16_t sr, int n) {
         const Access& c = clean[k];
         if ((c.fc & 4) == 0 || c.addr + (uint32_t)c.size <= f || c.addr >= f + 92) continue;
         if (c.kind == 'w' && c.addr < want.ssp) return true;
-        if (c.kind == 'r' && k >= n && c.addr < SSP) return true;
+        if (c.kind == 'r' && k >= n && c.addr < SSP && !pushed(c.addr, c.size, n)) return true;
     }
     return false;
 }
+
 
 void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
     start(op, sr, ext, odd);
@@ -269,15 +311,18 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
     cycles = mem.count;
     keepClean();
     mem.undo();
-    if (cpu.halted() || want.pc >= handler(0) || cycles > 2048 || mem.overflow) {
+    // An exception taken by the instruction: the PC at a handler
+    const bool exception = want.pc >= handler(0) && want.pc < handler(256) && (want.pc & 15) == 0;
+    if (cpu.halted() || exception || cycles > 2048 || mem.overflow) {
         leftOut++;
         mem.overflow = false;
         if (cpu.halted()) cpu.reset(); // not reached in practice: the vectors are valid
         return;
     }
     memcpy(clean, mem.log, sizeof(Access) * (size_t)cycles);
+    const int locked = lockedStart(op);
     for (int n = 0; n < cycles; n++) {
-        if (!startsCycle(n)) continue;
+        if (!clean[n].first) continue; // a bus error ends a cycle as a whole: only its first call fails
         for (int df = 0; df < 2; df++) {
             runs++;
             start(op, sr, ext, odd);
@@ -288,14 +333,20 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
             if (getenv("DBG") && (cpu.halted() || r.pc != handler(2))) {
                 printf("DBG halted %d pc %lx count %d sr %x ssp %lx\n", cpu.halted(), (unsigned long)r.pc, mem.count,
                        r.sr, (unsigned long)r.ssp);
-                for (int i = 0; i < mem.count && i < 40; i++)
-                    printf("DBG call %c%d %lx %lx fc%d\n", mem.log[i].kind, mem.log[i].size,
-                           (unsigned long)mem.log[i].addr, (unsigned long)mem.log[i].value, mem.log[i].fc);
+                for (int i = 0; i < mem.count && i < 40 && i < 2048; i++)
+                    printf("DBG call %c%d %lx %lx fc%d first%d\n", mem.log[i].kind, mem.log[i].size,
+                           (unsigned long)mem.log[i].addr, (unsigned long)mem.log[i].value, mem.log[i].fc,
+                           mem.log[i].first);
             }
             if (cpu.halted() || r.pc != handler(2)) {
                 fail(op, n, df, cpu.halted() ? "halted" : "not in the bus error handler");
                 mem.undo();
                 if (cpu.halted()) cpu.reset();
+                continue;
+            }
+            if (mem.count > 2048) {
+                fail(op, n, df, "more than 2048 data calls");
+                mem.undo();
                 continue;
             }
             const uint32_t f = r.ssp;
@@ -305,13 +356,30 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
                     fail(op, n, df, "data cycles before the fault differ");
                     break;
                 }
+            // Between the fault and the handler: only the frame's writes and the vector's read
+            for (int i = n + 1; i < mem.count; i++) {
+                const Access& a = mem.log[i];
+                const bool frame = a.kind == 'w' && a.fc == 5 && a.addr - f < 92;
+                const bool vector = a.kind == 'r' && a.fc == 5 && a.addr - 8 < 4;
+                if (!frame && !vector) {
+                    fail(op, n, df, "a data call between the fault and the handler other than the frame and vector");
+                    break;
+                }
+            }
+            if (pushed(f, 92, n)) fail(op, n, df, "the frame overlaps data pushed before the fault (decision b, #40)");
+            const uint16_t ssw0 = (uint16_t)mem.get(f + 0x0a, 2);
+            if (mem.get(f + 0x10, 4) != clean[n].addr) fail(op, n, df, "fault address is not the faulted cycle's");
+            if (((ssw0 & S_RW) != 0) != (clean[n].kind == 'r')) fail(op, n, df, "SSW RW is not the cycle's direction");
+            if ((ssw0 & 7) != clean[n].fc) fail(op, n, df, "SSW FC2-FC0 is not the cycle's function code");
+            const bool inLocked = locked >= 0 && n >= locked;
+            if (((ssw0 & S_RM) != 0) != inLocked) fail(op, n, df, "SSW RM does not match a locked sequence");
             if (belowSp(f, sr, n)) {
                 excluded++;
                 mem.undo();
                 continue;
             }
-            int next = n;
-            const bool rm = (mem.get(f + 0x0a, 2) & S_RM) != 0;
+            int next = inLocked ? locked : n; // RTE runs a locked sequence again as a whole (UM 6-26)
+            const bool rm = inLocked;
             // A handler that completes TAS (A7)+ or -(A7) in supervisor mode would have to move its own frame: such a
             // repair is left out (counted with the runs not compared)
             if (!df && rm && (sr & 0x2000) && want.ssp != SSP) {
@@ -320,6 +388,11 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
                 continue;
             }
             if (!df) repair(f, n, &next);
+            if (next < 0) {
+                fail(op, n, df, "SIZE of the frame does not fit the calls of the faulted operand");
+                mem.undo();
+                continue;
+            }
             const int from = mem.count;
             cpu.step(); // RTE
             cpu.getRegisters(r);
@@ -331,21 +404,17 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
             }
             if (!same(r, want)) fail(op, n, df, "registers differ from the run without a fault");
             // The data calls after the RTE, without the RTE's reads of its frame: those of the run without a fault from
-            // next on. A read-modify-write with DF set is run again as a whole (UM 6-26): from its start, which may be
-            // before n (a CAS ([bd,An]) may or may not read its pointer again: any start up to n is taken)
-            int k = 0;
-            bool ok = false;
-            for (int start = next; start >= (rm && df ? 0 : next) && !ok; start--) {
-                k = start;
-                ok = true;
-                for (int i = from; i < mem.count && ok; i++) {
-                    const Access& a = mem.log[i];
-                    if (a.kind == 'r' && (a.fc & 4) && a.addr - f < 92) continue;
-                    ok = k < cycles && a == clean[k];
-                    k++;
-                }
-                ok = ok && k == cycles;
+            // next on: the faulted cycle (DF set), the cycle after the faulted operand (DF cleared), the start of the
+            // locked sequence (a read-modify-write with DF set, UM 6-26), the end (one completed by the handler)
+            int k = next;
+            bool ok = mem.count <= 2048;
+            for (int i = from; i < mem.count && ok; i++) {
+                const Access& a = mem.log[i];
+                if (a.kind == 'r' && (a.fc & 4) && a.addr - f < 92) continue;
+                ok = k < cycles && a == clean[k];
+                k++;
             }
+            ok = ok && k == cycles;
             if (!ok || k != cycles) fail(op, n, df, "data cycles after the RTE differ from the run without a fault");
             if (getenv("DBG") && (!ok || k != cycles)) {
                 printf("DBG ssw %04lx addr %lx next %d f %lx\n", (unsigned long)mem.get(f + 0x0a, 2),
@@ -353,9 +422,10 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
                 for (int i = 0; i < cycles; i++)
                     printf("DBG clean %c%d %lx %lx fc%d\n", clean[i].kind, clean[i].size, (unsigned long)clean[i].addr,
                            (unsigned long)clean[i].value, clean[i].fc);
-                for (int i = from; i < mem.count; i++)
-                    printf("DBG after %c%d %lx %lx fc%d\n", mem.log[i].kind, mem.log[i].size,
-                           (unsigned long)mem.log[i].addr, (unsigned long)mem.log[i].value, mem.log[i].fc);
+                for (int i = from; i < mem.count && i < 2048; i++)
+                    printf("DBG after %c%d %lx %lx fc%d first%d\n", mem.log[i].kind, mem.log[i].size,
+                           (unsigned long)mem.log[i].addr, (unsigned long)mem.log[i].value, mem.log[i].fc,
+                           mem.log[i].first);
             }
             if (!sameMemory(f)) fail(op, n, df, "memory differs from the run without a fault");
             mem.undo();
