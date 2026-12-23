@@ -110,6 +110,8 @@ Derive from `m68k::Bus` and pass it to `m68k::Cpu`. Complete programs, built and
   pages (same result and cycle count, no bus calls for the mapped page), and a save state restored into a new
   `Cpu` that finishes with the same result and cycle count.
 
+The shape of a `Bus` and the main calls:
+
 ```cpp
 class Board : public m68k::Bus {
     uint8_t read8(uint32_t addr, int fc) override;

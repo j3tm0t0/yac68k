@@ -125,6 +125,7 @@ Outcome finish(m68k::Cpu& cpu, Board& b) {
 
 Board board;
 Board board2;
+uint8_t savedRam[RAM_SIZE]; // the rest of the save state: the memory (and, on a real board, the devices)
 
 } // namespace
 
@@ -148,7 +149,7 @@ int main() {
     Outcome fast = finish(cpu2, board);
     printf("fast pages:  checksum $%08x, %llu cycles, %lu bus calls\n", fast.checksum,
            (unsigned long long)fast.cycles, fast.busCalls);
-    ok &= bus.checksum == want && fast.checksum == want && fast.cycles == bus.cycles && fast.busCalls < bus.busCalls;
+    ok &= bus.checksum == want && fast.checksum == want && fast.cycles == bus.cycles && fast.busCalls == 0;
 
     // 3. Save in the middle, finish, then restore into a new Cpu and finish again
     load(board);
@@ -159,7 +160,6 @@ int main() {
 
     m68k::CpuState saved;
     cpu3.saveState(saved);
-    static uint8_t savedRam[RAM_SIZE]; // the rest of the save state: the memory (and, on a real board, the devices)
     memcpy(savedRam, board.ram, sizeof savedRam);
     printf("saved at:    %llu cycles\n", (unsigned long long)saved.cycles);
 

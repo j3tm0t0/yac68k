@@ -13,11 +13,13 @@
 //   $F00030          SWITCHES (word, read): a value set by the host (here: how many timer ticks to count).
 //   anything else    bus error.
 //
-// The timer interrupt is level 6 and autovectored (vector 30, address $78).
+// The timer interrupt is level 6 and autovectored (vector 30, address $78): Bus::interruptAck() is not overridden,
+// and its default returns -1 (autovector). A board with vectored interrupts returns the vector number there.
 //
 // The 68000 program in ROM enables the timer, then waits for interrupts with STOP. The interrupt handler counts
-// ticks in RAM and acknowledges the timer. After each tick the program prints "tick N"; after SWITCHES ticks it
-// stops the timer and writes 0 to EXIT.
+// ticks in RAM and acknowledges the timer. After each tick the program prints "tick N"; after SWITCHES ticks (1 to
+// 9, one digit) it stops the timer and writes to ROM on purpose. That write is a bus error; the bus error handler
+// prints "bus error" and writes 0 to EXIT.
 //
 // The host loop shows how to run the CPU between device events: run the CPU up to the next timer event, then
 // update the timer and the interrupt line. While the CPU waits in STOP, it skips ahead to the next event.
@@ -51,18 +53,20 @@ public:
     uint16_t switches = 0;
     bool exited = false;
     int exitCode = 0;
+    int busErrors = 0;
 
+    // "addr - BASE < SIZE" is an unsigned range check: true for BASE <= addr < BASE + SIZE.
     uint8_t read8(uint32_t addr, int fc) override {
         if (addr - ROM_BASE < ROM_SIZE) return rom[addr - ROM_BASE];
         if (addr - RAM_BASE < RAM_SIZE) return ram[addr - RAM_BASE];
         // A byte read of an I/O register reads one half of the word register
-        uint16_t w = readIo(addr & ~1u, false, fc);
+        uint16_t w = readIo(addr, fc);
         return (addr & 1) ? (uint8_t)w : (uint8_t)(w >> 8);
     }
     uint16_t read16(uint32_t addr, int fc) override { // addr is even
         if (addr - ROM_BASE < ROM_SIZE) return (uint16_t)((rom[addr - ROM_BASE] << 8) | rom[addr - ROM_BASE + 1]);
         if (addr - RAM_BASE < RAM_SIZE) return (uint16_t)((ram[addr - RAM_BASE] << 8) | ram[addr - RAM_BASE + 1]);
-        return readIo(addr, false, fc);
+        return readIo(addr, fc);
     }
     void write8(uint32_t addr, uint8_t value, int fc) override {
         if (addr - RAM_BASE < RAM_SIZE) {
@@ -78,6 +82,7 @@ public:
             exitCode = value;
             return;
         }
+        busErrors++;
         cpu->busError(addr, true, fc); // ROM, unmapped or a word-only register: does not return
     }
     void write16(uint32_t addr, uint16_t value, int fc) override { // addr is even
@@ -97,6 +102,7 @@ public:
             cpu->setIPL(0);
             return;
         }
+        busErrors++;
         cpu->busError(addr, true, fc);
     }
 
@@ -111,10 +117,12 @@ public:
     }
 
 private:
-    uint16_t readIo(uint32_t addr, bool write, int fc) {
-        if (addr == IO_TIMER_PERIOD) return timerPeriod;
-        if (addr == IO_SWITCHES) return switches;
-        cpu->busError(addr, write, fc); // does not return
+    // A read of the word register at addr (or of one of its bytes)
+    uint16_t readIo(uint32_t addr, int fc) {
+        if ((addr & ~1u) == IO_TIMER_PERIOD) return timerPeriod;
+        if ((addr & ~1u) == IO_SWITCHES) return switches;
+        busErrors++;
+        cpu->busError(addr, false, fc); // does not return
         return 0;
     }
 };
@@ -134,7 +142,7 @@ const uint16_t kMain[] = {
     0xb451,                 // $0422        cmp.w   (a1),d2
     0x67f8,                 // $0424        beq.s   loop             ; no new tick
     0x3411,                 // $0426        move.w  (a1),d2
-    0x45fa, 0x0024,         // $0428        lea     text(pc),a2
+    0x45fa, 0x0022,         // $0428        lea     text(pc),a2
     0x101a,                 // $042c print: move.b  (a2)+,d0
     0x6704,                 // $042e        beq.s   digit
     0x1080,                 // $0430        move.b  d0,(a0)          ; CONSOLE
@@ -144,22 +152,33 @@ const uint16_t kMain[] = {
     0x1080,                 // $0438        move.b  d0,(a0)
     0x10bc, 0x000a,         // $043a        move.b  #10,(a0)         ; newline
     0xb443,                 // $043e        cmp.w   d3,d2
-    0x66dc,                 // $0440        bne.s   loop
+    0x65dc,                 // $0440        bcs.s   loop             ; d2 < d3: more ticks to count
     0x4268, 0x0010,         // $0442        clr.w   $10(a0)          ; stop the timer
-    0x117c, 0x0000, 0x0020, // $0446        move.b  #0,$20(a0)       ; EXIT 0
-    0x60fe,                 // $044c        bra.s   *
-    0x7469, 0x636b, 0x2000, // $044e text:  dc.b    "tick ",0
+    0x11c0, 0x0100,         // $0446        move.b  d0,$0100.w       ; write to ROM: bus error
+    0x60fe,                 // $044a        bra.s   *                ; (not reached)
+    0x7469, 0x636b, 0x2000, // $044c text:  dc.b    "tick ",0
 };
 
+// The interrupt handler uses a0 and a1 as set by the main program, to stay short.
 const uint16_t kTimerHandler[] = {
     0x5251,                 // $0500        addq.w  #1,(a1)          ; count the tick
     0x317c, 0x0001, 0x0012, // $0502        move.w  #1,$12(a0)       ; TIMER_ACK
     0x4e73,                 // $0508        rte
 };
 
+// The bus error handler does not return (the 68000 bus error frame is not meant for RTE): it prints a message and
+// ends the emulation.
 const uint16_t kBusErrorHandler[] = {
-    0x13fc, 0x0002, 0x00f0, 0x0020, // $0600 move.b  #2,$f00020      ; EXIT 2
-    0x60fe,                         // $0608 bra.s   *
+    0x41f9, 0x00f0, 0x0000, // $0600        lea     $f00000,a0
+    0x45fa, 0x0012,         // $0606        lea     msg(pc),a2
+    0x101a,                 // $060a print: move.b  (a2)+,d0
+    0x6704,                 // $060c        beq.s   done
+    0x1080,                 // $060e        move.b  d0,(a0)          ; CONSOLE
+    0x60f8,                 // $0610        bra.s   print
+    0x117c, 0x0000, 0x0020, // $0612 done:  move.b  #0,$20(a0)       ; EXIT 0
+    0x60fe,                 // $0618        bra.s   *
+    0x6275, 0x7320, 0x6572, // $061a msg:   dc.b    "bus error",10,0
+    0x726f, 0x720a, 0x0000,
 };
 
 void romPut16(uint32_t addr, uint16_t v) {
@@ -194,24 +213,30 @@ int main() {
     cpu.reset();
 
     const uint64_t limit = 1000000; // give up after this many cycles
+    // The longest time the CPU runs before the host looks at the devices again. A device event that the CPU itself
+    // causes in the middle of run() (here: a write to TIMER_PERIOD) is seen only after that, so this is also the
+    // largest delay of such an event. The core has no call to end run() early from a Bus callback.
+    const int64_t maxSlice = 1000;
     while (!board.exited && !cpu.halted() && cpu.cycles() < limit) {
-        // Run up to the next device event. run() finishes the instruction in progress, so it may run a little
-        // longer; the interrupt is then taken after that instruction, as on real hardware.
-        int64_t budget = 1000;
-        if (board.timerPeriod != 0 && board.nextEvent > cpu.cycles()) {
-            uint64_t untilEvent = board.nextEvent - cpu.cycles();
-            if (untilEvent < (uint64_t)budget) budget = (int64_t)untilEvent;
-        }
-        if (cpu.waitingInStop() && board.timerPeriod != 0 && board.nextEvent > cpu.cycles()) {
+        bool timerPending = board.timerPeriod != 0 && board.nextEvent > cpu.cycles();
+        if (cpu.waitingInStop() && timerPending) {
             // Nothing can happen before the next event: skip the idle cycles
             cpu.setCycles(board.nextEvent);
         } else {
+            // Run up to the next device event. run() finishes the instruction in progress, so it may run a little
+            // longer; the interrupt is then taken after that instruction, as on real hardware.
+            int64_t budget = maxSlice;
+            if (timerPending && board.nextEvent - cpu.cycles() < (uint64_t)budget)
+                budget = (int64_t)(board.nextEvent - cpu.cycles());
             cpu.run(budget);
         }
         board.updateTimer();
     }
+    // After the write to EXIT, the CPU ran to the end of that run() call, so the cycle count below depends on the
+    // slice length.
 
     uint16_t ticks = (uint16_t)((board.ram[0] << 8) | board.ram[1]);
-    printf("exit code %d, %u ticks, %llu cycles\n", board.exitCode, ticks, (unsigned long long)cpu.cycles());
-    return board.exited && board.exitCode == 0 && ticks == board.switches ? 0 : 1;
+    printf("exit code %d, %u ticks, %d bus error(s), %llu cycles\n", board.exitCode, ticks, board.busErrors,
+           (unsigned long long)cpu.cycles());
+    return board.exited && board.exitCode == 0 && ticks == board.switches && board.busErrors == 1 ? 0 : 1;
 }
