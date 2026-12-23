@@ -45,9 +45,9 @@ struct B : Bus {
     int portWidth(uint32_t, int) override { return width; }
     bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override { curSize = size; hit(a, false, 7); v = cpuReg; return true; }
     bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override { curSize = size; hit(a, true, 7); cpuReg = v; return true; }
-    void w16(uint32_t a, uint16_t v) { m[a] = v >> 8; m[a + 1] = (uint8_t)v; }
+    void w16(uint32_t a, uint16_t v) { m[a & 0xfffff] = v >> 8; m[(a + 1) & 0xfffff] = (uint8_t)v; }
     void w32(uint32_t a, uint32_t v) { w16(a, v >> 16); w16(a + 2, (uint16_t)v); }
-    uint16_t r16(uint32_t a) { return (uint16_t)(m[a] << 8 | m[a + 1]); }
+    uint16_t r16(uint32_t a) { return (uint16_t)(m[a & 0xfffff] << 8 | m[(a + 1) & 0xfffff]); }
     uint32_t r32(uint32_t a) { return (uint32_t)r16(a) << 16 | r16(a + 2); }
 };
 static B b;
@@ -55,6 +55,8 @@ static Cpu cpu(&b);
 static int fails = 0, cases = 0, deferred = 0;
 struct Test { const char* name; std::vector<uint16_t> code; uint32_t a0off, a1off; };
 static const uint32_t HANDLER = 0x3000, CODE = 0x1000;
+static Model gModel = Model::M68020;
+static uint32_t gSspHigh = 0; // A31-A24 of the SSPs (the 68EC020 does not put them on the bus)
 static void setup(const Test& t, uint16_t sr, int width) {
     memset(b.m, 0, sizeof b.m);
     for (uint32_t i = 0; i < 0x2000; i++) b.m[0x20000 + i] = (uint8_t)(i * 7 + 3);
@@ -65,13 +67,13 @@ static void setup(const Test& t, uint16_t sr, int width) {
     b.w16(CODE + 2 * t.code.size(), 0x4e71);
     b.w16(CODE + 2 * t.code.size() + 2, 0x4e71);
     b.width = width;
-    if (!cpu.setModel(Model::M68020)) printf("no 68020\n");
-    ControlRegisters c; cpu.getControlRegisters(c); c.vbr = 0; c.sfc = c.dfc = 7; b.cpuReg = 0x5a5aa5a5; c.isp = 0x8000; c.msp = 0x9000; if (!cpu.setControlRegisters(c)) printf("control\n");
+    if (!cpu.setModel(gModel)) printf("no 68020\n");
+    ControlRegisters c; cpu.getControlRegisters(c); c.vbr = 0; c.sfc = c.dfc = 7; b.cpuReg = 0x5a5aa5a5; c.isp = gSspHigh | 0x8000; c.msp = gSspHigh | 0x9000; if (!cpu.setControlRegisters(c)) printf("control\n");
     Registers r; cpu.getRegisters(r);
     for (int i = 0; i < 8; i++) r.d[i] = 0x11111111u * (i + 1) ^ 0x80402010u;
     for (int i = 0; i < 7; i++) r.a[i] = 0x23000 + 0x100 * i;
     r.a[0] = 0x20000 + t.a0off; r.a[1] = 0x21000 + t.a1off;
-    r.usp = 0x7000; r.sr = sr; r.ssp = 0x8000;
+    r.usp = 0x7000; r.sr = sr; r.ssp = gSspHigh | 0x8000;
     r.pc = CODE; r.prefetch[0] = b.r16(CODE); r.prefetch[1] = b.r16(CODE + 2);
     cpu.setRegisters(r);
 }
@@ -542,7 +544,9 @@ int main() {
     // operand (CMPI.L #,-(A7) in supervisor mode: the read of -(A7) fails, then the immediate's second word)
     {
         Test t = {"CMPI.L #imm,-(A7)", {0x0ca7, 0x1234, 0x5678}, 0, 0};
-        for (int df = 0; df < 2; df++) {
+        for (int ec = 0; ec < 2; ec++) for (int df = 0; df < 2; df++) {
+            gModel = ec ? Model::M68EC020 : Model::M68020; // 68EC020: an SSP above 16 MB keeps A31-A24
+            gSspHigh = ec ? 0x01000000 : 0;
             setup(t, 0x2700, 32);
             b.w32(0x7ffc, 0x12345678);
             cpu.step();
@@ -554,7 +558,7 @@ int main() {
             Registers q; cpu.getRegisters(q);
             uint32_t sp = q.ssp;
             cases++;
-            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || sp + 92 > 0x7ffc) { printf("  -(A7) second $B: first $B pc %x sp %x\n", q.pc, sp); fails++; continue; }
+            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || sp + 92 > (gSspHigh | 0x7ffc)) { printf("  -(A7) second $B: first $B pc %x sp %x\n", q.pc, sp); fails++; continue; }
             const uint32_t first = sp;
             if (!df) {
                 b.w32(sp + 0x2c, 0x12345678);
@@ -573,6 +577,22 @@ int main() {
                 printf("  -(A7) second $B (DF %d): pc %x/%x sr %x/%x ssp %x/%x\n", df, q.pc, ref.pc, q.sr, ref.sr, q.ssp, ref.ssp); fails++;
             }
         }
+        gModel = Model::M68020;
+        gSspHigh = 0;
+    }
+    // 68EC020, SSP above 16 MB: the frame of MOVEM to -(A7) goes below the operand it was writing, on that SSP
+    {
+        Test t = {"MOVEM.L D0-D3,-(A7)", {0x48e7, 0xf000}, 0, 0};
+        gModel = Model::M68EC020;
+        gSspHigh = 0x01000000;
+        setup(t, 0x2700, 32);
+        b.failAt = 2; b.dataCalls = 0; // D3 at $7FFC written, D2 at $7FF8 fails
+        cpu.step();
+        Registers q; cpu.getRegisters(q);
+        cases++;
+        if (q.pc != HANDLER + 32 || q.ssp != 0x01007ff8 - 92) { printf("  68EC020 MOVEM -(A7): pc %x ssp %x\n", q.pc, q.ssp); fails++; }
+        gModel = Model::M68020;
+        gSspHigh = 0;
     }
     // An extension word that the instruction takes from IRC without readExt(), whose fetch failed: $B before it is used
     {

@@ -551,7 +551,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     // of the registers pushed so far, nor the bytes of that operand (a choice; the UM puts the frame at SP). Other
     // pushes with -(A7) move A7 first. Data written below the supervisor SP in other ways is not kept, as with an
     // interrupt
-    const uint32_t below = opAddr_ & busMask() & ~3u;
+    const uint32_t below = (a_[7] & ~busMask()) | (opAddr_ & busMask() & ~3u); // (an SP: the 68EC020's A31-A24 kept)
     if (data && opWrite_ && (instrOp_ & 0xffbf) == 0x48a7 && wasSuper && superNow && sameM && below < a_[7])
         a_[7] = below;
     if (kind != 4) {
@@ -763,7 +763,7 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     }
     const uint32_t outerLow = rerunLow_;
     const bool outerSet = rerunLowSet_, outerM = rerunLowM_;
-    rerunLow_ = (sp + FRAME_B_SIZE) & busMask();
+    rerunLow_ = sp + FRAME_B_SIZE; // an SP (all 32 bits, also on the 68EC020)
     rerunLowSet_ = true;
     rerunLowM_ = frameM;
     rerunDepth_++;
