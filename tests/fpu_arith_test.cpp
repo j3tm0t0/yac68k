@@ -416,6 +416,60 @@ void testSingle() {
     CHECK_EQ(c.exc, kOvfl);
 }
 
+void testConditions() {
+    Context c = ctx();
+    CHECK_EQ(conditionCodes(fromInteger(7)), 0);
+    CHECK_EQ(conditionCodes(ext(0x8000, 1)), kCcN);
+    CHECK_EQ(conditionCodes(ext(0xc000, 0)), kCcN | kCcZ); // unnormalized zero
+    CHECK_EQ(conditionCodes(kInf), kCcI);
+    CHECK_EQ(conditionCodes(ext(0xffff, kOnes)), kCcN | kCcNan);
+    CHECK_EQ(test(c, kMinusInf), kCcN | kCcI);
+    CHECK_EQ(test(c, ext(0x0001, 1)), 0);
+    CHECK_EQ(test(c, ext(0x7fff, kOnes)), kCcNan);
+    CHECK_EQ(c.exc, 0);
+    CHECK_EQ(test(c, ext(0x7fff, 1)), kCcNan);
+    CHECK_EQ(c.exc, kSnan);
+
+    // Bits 0-3 of the predicate stand for equal, greater, less and unordered: the condition is true if the bit of the
+    // relation is set. Bit 4 selects BSUN.
+    const Extended nan = ext(0x7fff, kOnes), minusNan = ext(0xffff, kOnes);
+    const struct {
+        Extended dst, src;
+        int relation;
+    } kPairs[] = {{kZero, kMinusZero, 1},          {kMinusInf, kMinusInf, 1},        {fromInteger(2), kMinusInf, 2},
+                  {fromInteger(-2), kMinusInf, 2}, {fromInteger(-2), kInf, 4},
+                  {fromInteger(2), fromInteger(3), 4}, {nan, kZero, 8}, {kZero, minusNan, 8}};
+    for (const auto& p : kPairs) {
+        const uint8_t codes = compare(c, p.dst, p.src);
+        for (int predicate = 0; predicate < 32; predicate++) {
+            c.exc = 0;
+            CHECK_EQ(condition(c, predicate, codes), (predicate & p.relation) != 0);
+            CHECK_EQ(c.exc, p.relation == 8 && predicate >= 16 ? kBsun : 0);
+        }
+    }
+    // Codes that no operation gives, but a write to FPSR can: the equations of PRM Table 3-23 with NAN and Z
+    for (int predicate = 0; predicate < 32; predicate++) {
+        CHECK_EQ(condition(c, predicate, kCcNan | kCcZ), 0xbf2a >> (predicate & 15) & 1);
+        CHECK_EQ(condition(c, predicate, kCcNan | kCcZ | kCcN), 0xbf2a >> (predicate & 15) & 1);
+    }
+}
+
+void testConstants() {
+    Context c = ctx();
+    CHECK_X(romConstant(c, 0x0f), 0, 0);
+    CHECK_X(romConstant(c, 0x32), 0x3fff, kOne);
+    CHECK_X(romConstant(c, 0x33), 0x4002, 0xa000000000000000ULL);
+    CHECK_X(romConstant(c, 0x36), 0x4019, 0xbebc200000000000ULL);
+    CHECK_X(romConstant(c, 0x37), 0x4034, 0x8e1bc9bf04000000ULL);
+    CHECK_EQ(c.exc, 0);
+    CHECK_X(romConstant(c, 0x00), 0x4000, 0xc90fdaa22168c235ULL);
+    CHECK_EQ(c.exc, kInex2);
+    c = ctx(kToZero, kSingle);
+    CHECK_X(romConstant(c, 0x00), 0x4000, 0xc90fda0000000000ULL);
+    c = ctx(kToPlusInfinity, kDouble);
+    CHECK_X(romConstant(c, 0x00), 0x4000, 0xc90fdaa22168c800ULL);
+}
+
 // One test for each row of the table in docs/fpu.md, in the same order
 void testChoices() {
     // Smallest extended precision numbers: exponents 0 and 1 have the same bias
@@ -549,6 +603,26 @@ void testChoices() {
     c.exc = 0;
     CHECK_X(singleMul(c, odd, odd), 0x3fff, 0x8000020000000000ULL); // the same mantissa, normalized
     CHECK_EQ(c.exc, kInex2);
+
+    // The equation of UGE: false for a negative number only
+    CHECK_EQ(condition(c, 11, kCcN), 0);
+    CHECK_EQ(condition(c, 11, 0), 1);
+
+    // FMOVECR: rounded from the exact constant
+    c = ctx(kToMinusInfinity);
+    CHECK_X(romConstant(c, 0x00), 0x4000, 0xc90fdaa22168c234ULL);
+    CHECK_EQ(c.exc, kInex2);
+
+    // OVFL after FMOVECR
+    c = ctx(kToNearest, kSingle);
+    CHECK_X(romConstant(c, 0x3f), 0x7fff, 0);
+    CHECK_EQ(c.exc & kOvfl, kOvfl);
+
+    // Undefined offsets
+    c = ctx();
+    CHECK_X(romConstant(c, 0x01), 0, 0);
+    CHECK_X(romConstant(c, 0x7f), 0, 0);
+    CHECK_EQ(c.exc, 0);
 }
 
 } // namespace
@@ -567,6 +641,8 @@ int main() {
     testParts();
     testScale();
     testSingle();
+    testConditions();
+    testConstants();
     testChoices();
     CHECK_EQ(fpu_cases::checksum(fpu_cases::kChecksumCases), fpu_cases::kChecksum);
     printf(failures ? "FAILED: %d\n" : "OK\n", failures);

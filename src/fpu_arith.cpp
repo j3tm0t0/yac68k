@@ -542,6 +542,58 @@ Extended sqrt(Context& c, Extended src) {
     return finish(c, c.precision, false, e >> 1, m);
 }
 
+uint8_t conditionCodes(Extended result) {
+    static const uint8_t kCodes[] = {kCcZ, 0, kCcI, kCcNan}; // by Kind
+    const Number n = unpack(result);
+    return (uint8_t)(kCodes[n.kind] | (n.sign ? kCcN : 0));
+}
+
+uint8_t test(Context& c, Extended src) {
+    if (unpack(src).kind == kNan) src = quiet(c, src);
+    return conditionCodes(src);
+}
+
+bool condition(Context& c, int predicate, uint8_t codes) {
+    const bool n = (codes & kCcN) != 0, z = (codes & kCcZ) != 0, nan = (codes & kCcNan) != 0;
+    if ((predicate & 0x10) && nan) c.exc |= kBsun;
+    // The equations of UM 4-9 and 4-10 (PRM Table 3-23)
+    switch (predicate & 0xf) {
+    case 0x0: return false;            // F, SF
+    case 0x1: return z;                // EQ, SEQ
+    case 0x2: return !(nan || z || n); // OGT, GT
+    case 0x3: return z || !(nan || n); // OGE, GE
+    case 0x4: return n && !(nan || z); // OLT, LT
+    case 0x5: return z || (n && !nan); // OLE, LE
+    case 0x6: return !(nan || z);      // OGL, GL
+    case 0x7: return !nan;             // OR, GLE
+    case 0x8: return nan;              // UN, NGLE
+    case 0x9: return nan || z;         // UEQ, NGL
+    case 0xa: return nan || !(n || z); // UGT, NLE
+    case 0xb: return nan || z || !n;   // UGE, NLT; the bar over N is missing in the equation of UGE
+    case 0xc: return nan || (n && !z); // ULT, NGE
+    case 0xd: return nan || z || n;    // ULE, NGT
+    case 0xe: return !z;               // NE, SNE
+    default: return true;              // T, ST
+    }
+}
+
+Extended romConstant(Context& c, int offset) {
+    static const struct {
+        uint8_t offset;
+        int16_t exp;
+        uint64_t high, low;
+    } kConstants[] = {
+#include "fpu_constants.inc"
+    };
+    for (const auto& k : kConstants) {
+        if (k.offset == offset) {
+            const U128 m = {k.high, k.low};
+            return finish(c, c.precision, false, k.exp + kBias, m);
+        }
+    }
+    return zero(false); // 0.0 at offset 0x0f, and undefined offsets
+}
+
 uint8_t compare(Context& c, Extended dst, Extended src) {
     const Number d = unpack(dst), s = unpack(src);
     if (d.kind == kNan || s.kind == kNan) {

@@ -156,7 +156,9 @@ jobs:
       - name: Build
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DYAC68K_FPU_ORACLE=ON -DYAC68K_BUILD_EXAMPLES=OFF
-          cmake --build build --parallel --target yac68k_fpu_oracle_test
+          cmake --build build --parallel --target yac68k_fpu_oracle_test yac68k_fpu_constants_gen
+      - name: The generated constants are up to date
+        run: build/yac68k_fpu_constants_gen | diff - src/fpu_constants.inc
       - name: Compare
         run: |
           status=0

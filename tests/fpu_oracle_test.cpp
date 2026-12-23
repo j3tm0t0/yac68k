@@ -65,6 +65,38 @@ Extended store(const mpfr_t r) {
 long gQuotient;
 long gScale;
 
+int gOffset;
+
+// The constants of FMOVECR (UM 4-71), without a table in between
+int evaluateConstant(mpfr_t r, mpfr_rnd_t mode) {
+    if (gOffset == 0x00) return mpfr_const_pi(r, mode);
+    if (gOffset == 0x30) return mpfr_const_log2(r, mode);
+    if (gOffset >= 0x32 && gOffset <= 0x3f) {
+        return mpfr_ui_pow_ui(r, 10, gOffset == 0x32 ? 0 : 1ul << (gOffset - 0x33), mode);
+    }
+    // log2(e) = 1 / ln(2) and log10(e) = 1 / ln(10), with enough bits for one correct rounding
+    mpfr_t v;
+    mpfr_init2(v, 300);
+    mpfr_set_ui(v, gOffset == 0x0b || gOffset == 0x0d ? 2 : gOffset == 0x0c ? 1 : 10, MPFR_RNDN);
+    int inexact;
+    switch (gOffset) {
+    case 0x0b: inexact = mpfr_log10(r, v, mode); break;
+    case 0x0c: inexact = mpfr_exp(r, v, mode); break;
+    case 0x31: inexact = mpfr_log(r, v, mode); break;
+    case 0x0d:
+    case 0x0e:
+        mpfr_log(v, v, MPFR_RNDN);
+        inexact = mpfr_ui_div(r, 1, v, mode);
+        break;
+    default:
+        mpfr_set_zero(r, 1);
+        inexact = 0;
+        break;
+    }
+    mpfr_clear(v);
+    return inexact;
+}
+
 // The operation itself, rounded by MPFR to the precision of r
 int evaluate(Op op, mpfr_t r, mpfr_rnd_t mode) {
     switch (op) {
@@ -80,6 +112,7 @@ int evaluate(Op op, mpfr_t r, mpfr_rnd_t mode) {
     case kScale: return mpfr_mul_2si(r, gDst, gScale, mode);
     case kSglMul: return mpfr_mul(r, gDst, gSrc, mode);
     case kSglDiv: return mpfr_div(r, gDst, gSrc, mode);
+    case kConstant: return evaluateConstant(r, mode);
     default: return mpfr_set(r, gSrc, mode);
     }
 }
@@ -157,6 +190,12 @@ void expectSingle(const Case& t, Result& e) {
     mpfr_set_prec(gSrc, 64);
 }
 
+void expectConstant(const Case& t, Result& e) {
+    static const int kBits[] = {64, 24, 53}, kMax[] = {16383, 127, 1023};
+    gOffset = (int)t.bits;
+    expectRounded(t, kBits[t.precision], -1022, kMax[t.precision], e); // nothing is near an underflow
+}
+
 void expectInteger(const Case& t, int bits, Result& e) {
     mpfr_set_prec(gRound, 64);
     const uint64_t mask = ((uint64_t)1 << bits) - 1;
@@ -197,7 +236,7 @@ uint64_t encode(const Extended& x, Op op) {
     return v;
 }
 
-bool dyadic(Op op) { return (op >= kAdd && op <= kMod && op != kSqrt) || op >= kScale; }
+bool dyadic(Op op) { return (op >= kAdd && op <= kMod && op != kSqrt) || (op >= kScale && op <= kSglDiv); }
 
 void expectNan(const Case& t, Result& e) {
     Extended nan = t.src;
@@ -216,7 +255,8 @@ void expectNan(const Case& t, Result& e) {
         break;
     case kToSingle: e.bits = sign << 31 | 0x7f800000 | (nan.mant << 1 >> 41); break;
     case kToDouble: e.bits = sign << 63 | 0x7ff0000000000000ULL | (nan.mant << 1 >> 12); break;
-    case kCompare: e.bits = 1 | sign << 3; break;
+    case kCompare:
+    case kTest: e.bits = 1 | sign << 3; break;
     default: e.x = nan; break;
     }
 }
@@ -252,6 +292,10 @@ Result expect(const Case& t) {
         e.x = store(gRound);
         return e;
     }
+    if (t.op == kConstant) {
+        expectConstant(t, e);
+        return e;
+    }
     if (isNan(t.src) || (dyadic(t.op) && isNan(t.dst))) {
         expectNan(t, e);
         return e;
@@ -277,6 +321,9 @@ Result expect(const Case& t) {
         e.bits = order < 0 ? 8 : order > 0 ? 0 : 4 | (mpfr_signbit(gDst) ? 8 : 0);
         return e;
     }
+    case kTest:
+        e.bits = (mpfr_signbit(gSrc) ? 8 : 0) | (mpfr_zero_p(gSrc) ? 4 : 0) | (mpfr_inf_p(gSrc) ? 2 : 0);
+        return e;
     case kSglMul:
     case kSglDiv: expectSingle(t, e); return e;
     case kInt:
@@ -409,7 +456,8 @@ int main(int argc, char** argv) {
     mpfr_inits2(64, gDst, gSrc, gTrunc, gRound, gLimit, (mpfr_ptr)0);
     static const char* const kNames[] = {"move", "toS", "toD", "toX", "toB", "toW", "toL", "fromS", "fromD", "fromL",
                                          "add", "sub", "mul", "cmp", "div", "sqrt", "rem", "mod",
-                                         "abs", "neg", "int", "intrz", "getexp", "getman", "scale", "sglmul", "sgldiv"};
+                                         "abs", "neg", "int", "intrz", "getexp", "getman", "scale", "sglmul", "sgldiv",
+                                         "tst", "const"};
     unsigned long count[kOps] = {}, special[kOps][8] = {}, x87[kOps] = {};
     int failures = 0;
     Generator g(seed);
