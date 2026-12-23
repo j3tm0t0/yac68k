@@ -86,8 +86,8 @@
 + 0xcc33, 0x33cd
 
 [Index: word and long are exchanged]
-- if (!(ext & 0x0800))
-+ if (ext & 0x0800)
+- if (!(ext & 0x0800)) x = (uint32_t)(int32_t)(int16_t)x;
++ if (ext & 0x0800) x = (uint32_t)(int32_t)(int16_t)x;
 
 [ADDX: Z is not sticky]
 - flagV_ = ((s ^ r) & (d ^ r) & Msb<S>::v) ? 1 : 0;
@@ -152,7 +152,7 @@
 + push32(ret);
 
 [MOVEM to registers, odd (An)+: An changes]
-- if (mode == 3 && !(addr & 1)) a_[reg] = addr + 2;
+- if (mode == 3 && !oddFault(addr)) a_[reg] = addr + 2;
 + if (mode == 3) a_[reg] = addr + 2;
 
 [MOVE.L to -(An) at an odd address: wrong access address]
@@ -173,7 +173,7 @@
 + addressError(a_[reg] - 4, false, false);
 
 [Long read at (An)+, odd: An changes]
-- if (S == 4 && (a & 1)) return a;
+- if (S == 4 && oddFault(a)) return a;
 
 [Odd exception vector: wrong stacked PC]
 - setFaultPc(addr - 4);
@@ -298,16 +298,11 @@
 + c->addrMask_ = 0xffffffff;
 @ m68020/registers_test
 
-[68020: fast pages repeat above 16 MB, read]
-- if (MODEL >= 2 && addr >= 0x1000000) return nullptr;
-- return fastRead_[(fc >> 2) & 1][addr >> 16];
-+ return fastRead_[(fc >> 2) & 1][addr >> 16 & 0xff];
-@ m68020/registers_test
-
-[68020: fast pages repeat above 16 MB, write]
-- if (MODEL >= 2 && addr >= 0x1000000) return nullptr;
-- return fastWrite_[(fc >> 2) & 1][addr >> 16];
-+ return fastWrite_[(fc >> 2) & 1][addr >> 16 & 0xff];
+[68020: fast pages repeat above 16 MB]
+- uint32_t page = addr >> 16;
+- uint8_t* p = nullptr;
++ uint32_t page = addr >> 16 & 0xff;
++ uint8_t* p = nullptr;
 @ m68020/registers_test
 
 [68020: TAS reads with 24 address bits]
@@ -452,3 +447,111 @@
 - uint32_t& rn = (ext & 0x8000) ? a_[(ext >> 12) & 7] : d_[(ext >> 12) & 7];
 + uint32_t& rn = d_[(ext >> 12) & 7];
 @ m68020/registers_test
+
+# The addressing modes of the 68020 (M10.3)
+
+[68020: the index has no scale]
+- x <<= (ext >> 9) & 3;
++
+@ m68020/ea_test
+
+
+[68020: a word index is not extended]
+- if (!(ext & 0x0800)) x = sext16(x);
+- x <<= (ext >> 9) & 3;
++ if (!(ext & 0x0800)) x &= 0xffff;
++ x <<= (ext >> 9) & 3;
+@ m68020/ea_test
+
+
+[68020: the scale comes before the extension of a word index]
+- if (!(ext & 0x0800)) x = sext16(x);
+- x <<= (ext >> 9) & 3;
++ x <<= (ext >> 9) & 3;
++ if (!(ext & 0x0800)) x = sext16(x);
+@ m68020/ea_test
+
+
+[68020: BS does not suppress the base]
+- if (ext & 0x0080) base = 0;
++
+@ m68020/ea_test
+
+
+[68020: IS does not suppress the index]
+- if (indexSuppressed) x = 0;
++
+@ m68020/ea_test
+
+
+[68020: the word base displacement is not extended]
+- if ((ext & 0x0030) == 0x0020) bd = sext16(readExt());
++ if ((ext & 0x0030) == 0x0020) bd = readExt();
+@ m68020/ea_test
+
+
+[68020: the word outer displacement is not extended]
+- if ((iis & 3) == 2) od = sext16(readExt());
++ if ((iis & 3) == 2) od = readExt();
+@ m68020/ea_test
+
+
+[68020: postindexed as preindexed]
+- if (iis & 4) return read<4>(base + bd, pc) + x + od; // postindexed
++
+@ m68020/ea_test
+
+
+[68020: the outer displacement counts before the pointer]
+- return read<4>(base + bd + x, pc) + od;             // preindexed, or no index
++ return read<4>(base + bd + x + od, pc);
+@ m68020/ea_test
+
+
+[68020: the pointer of a PC mode comes from data space, postindexed]
+- if (iis & 4) return read<4>(base + bd, pc) + x + od;
++ if (iis & 4) return read<4>(base + bd, false) + x + od;
+@ m68020/ea_test
+
+
+[68020: the pointer of a PC mode comes from data space, preindexed]
+- return read<4>(base + bd + x, pc) + od;
++ return read<4>(base + bd + x, false) + od;
+@ m68020/ea_test
+
+
+[68020: bit 3 of the extension word is not reserved]
+- if ((ext & 0x0008) || (ext & 0x0030) == 0 ||
++ if ((ext & 0x0030) == 0 ||
+@ m68020/ea_test
+
+
+[68020: base displacement size 0 is not reserved]
+- if ((ext & 0x0008) || (ext & 0x0030) == 0 ||
++ if ((ext & 0x0008) ||
+@ m68020/ea_test
+
+
+[68020: I/IS 4 is not reserved]
+- iis == 4 || (indexSuppressed && iis > 4)
++ (indexSuppressed && iis > 4)
+@ m68020/ea_test
+
+
+[68020: I/IS 5 to 7 without index are not reserved]
+- iis == 4 || (indexSuppressed && iis > 4)
++ iis == 4
+@ m68020/ea_test
+
+
+[68020: a reserved extension word stacks the current PC]
+- exception(4, instrPc_, 4);
++ exception(4, pc_, 4);
+@ m68020/ea_test
+
+
+[68020: JMP and JSR ignore the full extension word]
+- uint32_t t = MODEL >= 2 ? ea<4>(MODE, REG) : eaControlJump(MODE, REG);
++ uint32_t t = eaControlJump(MODE, REG);
+@ m68020/ea_test
+
