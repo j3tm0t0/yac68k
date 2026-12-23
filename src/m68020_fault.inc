@@ -140,7 +140,14 @@ template <int MODEL> bool Core<MODEL>::gateWrite020(int size, uint32_t addr, uin
     const uint8_t mode = faultMode_;
     faultMode_ = FAULT_NONE;
     if (mode == FAULT_RERUN) {
-        const int skip = faultSkip_ < size ? faultSkip_ : 0, rest = size - skip;
+        int skip = faultSkip_ < size ? faultSkip_ : 0;
+        // Bytes done before the fault that the frame has overwritten since: the whole operand is written again
+        const uint32_t start = (faultAddr_ - (uint32_t)skip) & busMask();
+        if (skip && start < replayFrame_ + FRAME_B_SIZE && start + (uint32_t)skip > replayFrame_) {
+            faultAddr_ = start;
+            skip = 0;
+        }
+        const int rest = size - skip;
         opAddr_ = faultAddr_ - (uint32_t)skip;
         opSize_ = (uint8_t)size;
         opDone_ = (uint8_t)skip;
@@ -264,6 +271,10 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     tflag_ = t0flag_ = false;
     if (kind != 1) {
         if (wasSuper && superNow && startSsp < a_[7]) a_[7] = startSsp;
+        // A write just below SP (MOVEM to -(A7) moves A7 at its end): the frame goes below it, so that a handler that
+        // makes the write itself (DF cleared) does not write into the frame (a choice; the UM puts the frame at SP)
+        const uint32_t below = opAddr_ & busMask() & ~3u;
+        if (data && opWrite_ && wasSuper && superNow && below < a_[7] && a_[7] - below <= 64) a_[7] = below;
         if (kind != 4) {
             for (int i = 0; i < 8; i++) d_[i] = snapD_[i];
             for (int i = 0; i < 7; i++) a_[i] = snapA_[i];
