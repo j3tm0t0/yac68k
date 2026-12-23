@@ -1,0 +1,53 @@
+name: Bare metal
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Freestanding build (no libc, no libstdc++) for ARM Cortex-M3, run on QEMU mps2-an385 with semihosting.
+  # See tests/baremetal/.
+  arm-cortex-m3:
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+        std: [c++11, c++17]
+        host: [ubuntu-24.04, ubuntu-24.04-arm] # amd64 and arm64
+    runs-on: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi qemu-system-arm clang
+          arm-none-eabi-g++ --version | head -1
+          clang++ --version | head -1
+          qemu-system-arm --version | head -1
+      - name: Build
+        run: make -C tests/baremetal COMPILER=${{ matrix.compiler }} CXXSTD=-std=${{ matrix.std }}
+      - name: List the symbols the core needs from outside
+        run: |
+          # setjmp / longjmp (YAC68K_SETJMP_HEADER), libgcc's integer division and memset / memcpy only.
+          # The link (without --gc-sections) also fails if any of them is missing.
+          objs=$(make -s -C tests/baremetal core-objs COMPILER=${{ matrix.compiler }} CXXSTD=-std=${{ matrix.std }})
+          undef=$(cd tests/baremetal && arm-none-eabi-nm -u $objs | awk 'NF == 2 && $1 == "U" {print $2}' | sort -u)
+          echo "$undef"
+          if echo "$undef" | grep -Ev '^(setjmp|longjmp|memset|memcpy|__aeabi_u?(idiv|idivmod|ldivmod))$'; then
+            echo "unexpected symbols"
+            exit 1
+          fi
+      - name: Run on QEMU
+        run: |
+          set -o pipefail
+          timeout 60 make -C tests/baremetal run COMPILER=${{ matrix.compiler }} CXXSTD=-std=${{ matrix.std }} 2>&1 | tee baremetal.log
+          grep -qx PASS baremetal.log
+          test "$(grep -cx Hi baremetal.log)" = 2
