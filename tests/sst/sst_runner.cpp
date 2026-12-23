@@ -4,7 +4,9 @@
 // 入力は v1/*.json.bin をそのまま読む (形式はデータのリポジトリの decode.py と同じ。JSON への変換は要らない)。
 // 各テストで比べるもの: D0-D7、A0-A6、USP、SSP、SR、PC、プリフェッチの 2 語、final の RAM、全体のサイクル数 (length)。
 // final の RAM にないアドレスに CPU が書いたら不合格にする。
-// 個々のバスアクセスの順序とタイミングは比べない。
+// The bus accesses are counted at two levels, apart from the pass or fail above (compareBus()):
+//   order   the same accesses in the same order: direction, address, size, FC and data
+//   timing  also the same start cycle of each access and the same total cycle count
 // 初期状態で T ビットが立っているテストは、データが命令のあとのトレース例外を含まないので、2 回実行する:
 //   1. T を消して実行し、命令だけの結果をデータの final と比べる (withoutT())。上の合否はこれで決まる
 //   2. T を立てたまま実行し、データの final にトレース例外を足したものと比べる (traceExpected())。別に数える
@@ -14,7 +16,11 @@
 //   yac68k_sst_runner [options] <v1 ディレクトリ | .json.bin ファイル>...
 //   --baseline FILE        ファイルごとの合格数を FILE と比べ、下回るか、比べた件数が違えば失敗 (終了コード 1)
 //   --write-baseline FILE  今回の結果で FILE を書く (ディレクトリ全体を実行したときに使う)
+//   --order-baseline FILE, --timing-baseline FILE, --write-order-baseline FILE, --write-timing-baseline FILE
+//                          the same for the order / timing pass counts of the bus accesses
 //   --fails N              ファイルごとに最初の N 件の不合格の差分を表示する (既定 0)
+//   --bus-fails N          print the first N runs of each file whose bus accesses differ (default 0);
+//                          of the tests with an address error, only those that differ in the order
 //   --quiet                ファイルごとの行を出さず、合計とベースラインとの差だけ出す
 #include <dirent.h>
 #include <sys/stat.h>
@@ -51,21 +57,28 @@ struct State {
     std::vector<RamWord> ram;
 };
 
-// データにあるバスアクセス 1 回。バイトのアクセスは UDS / LDS からアドレスを、データバスの使う側の 8 ビットから値を作る
+// One bus access. For a byte access in the data, the address comes from UDS / LDS and the value from the half of the
+// data bus that is used
 struct BusAccess {
     bool write;
     uint8_t size; // 1 か 2
     uint8_t fc;
     uint32_t addr;
     uint16_t data;
+    uint32_t start; // cycles since the start of the instruction
 };
+
+bool sameAccess(const BusAccess& a, const BusAccess& b) {
+    return a.write == b.write && a.size == b.size && a.fc == b.fc && a.addr == b.addr && a.data == b.data;
+}
 
 struct Test {
     std::string name;
     State initial, final;
     uint32_t length; // 全体のサイクル数
     bool addressError; // "re" / "we" のバスサイクル (アドレスエラー) を含む
-    std::vector<BusAccess> bus; // "re" / "we" は入れない
+    // Without "re" / "we": AS is not asserted (the core does not call the Bus), so they count as 4 idle cycles
+    std::vector<BusAccess> bus;
 };
 
 class Reader {
@@ -169,9 +182,11 @@ void readTest(Reader& r, Test& t) {
     uint32_t n = r.u32();
     t.addressError = false;
     t.bus.clear();
+    uint32_t cycle = 0;
     for (uint32_t i = 0; i < n && r.ok(); i++) {
         uint8_t kind = r.u8();
-        r.u32(); // サイクル数
+        const uint32_t busStart = cycle;
+        cycle += r.u32();
         if (kind == 0) continue; // idle
         uint32_t fc = r.u32(), addr = r.u32(), data = r.u32(), uds = r.u32(), lds = r.u32();
         // 1 = 書き込み、2 = 読み出し、4 / 5 = アドレスエラーの読み出し / 書き込み。
@@ -180,7 +195,7 @@ void readTest(Reader& r, Test& t) {
             t.addressError = true;
             continue;
         }
-        if ((kind != 1 && kind != 2) || fc > 7 || (addr & 1) || addr > 0xffffff || data > 0xffff || uds > 1 ||
+        if ((kind != 1 && kind != 2) || cycle - busStart != 4 || fc > 7 || (addr & 1) || addr > 0xffffff || data > 0xffff || uds > 1 ||
             lds > 1 || uds + lds == 0) {
             r.fail(); // 知らない種類か、範囲外の値
             break;
@@ -191,8 +206,10 @@ void readTest(Reader& r, Test& t) {
         b.fc = (uint8_t)fc;
         b.addr = uds ? addr : addr + 1;
         b.data = (uint16_t)(b.size == 2 ? data : uds ? data >> 8 : data & 0xff);
+        b.start = busStart;
         t.bus.push_back(b);
     }
+    if (cycle != t.length) r.fail();
     r.end(start, len);
     r.end(testStart, testLen);
 }
@@ -212,21 +229,39 @@ bool readFile(const std::string& path, std::vector<uint8_t>& out) {
 // ---- メモリ ----
 
 // 16 MB の平らなメモリ。テストごとに全体を消すと遅いので、書いたアドレスを覚えておいて、そこだけ 0 に戻す。
-// CPU が書いたアドレスは cpuWrites() で返す (final の RAM にないアドレスへの書き込みを不合格にするため)
+// CPU が書いたアドレスは cpuWrites() で返す (final の RAM にないアドレスへの書き込みを不合格にするため)。
+// The CPU's accesses after startLog() are kept in bus(), in order
 class Mem : public m68k::Bus {
 public:
     Mem() : m_(new uint8_t[1 << 24]()) {}
     ~Mem() { delete[] m_; }
-    uint8_t read8(uint32_t a, int) override { return m_[a & 0xffffff]; }
-    uint16_t read16(uint32_t a, int) override {
-        a &= 0xffffff;
-        return (uint16_t)((m_[a] << 8) | m_[(a + 1) & 0xffffff]);
+    uint8_t read8(uint32_t a, int fc) override {
+        uint8_t v = m_[a & 0xffffff];
+        log(false, 1, a, v, fc);
+        return v;
     }
-    void write8(uint32_t a, uint8_t v, int) override { poke(a, v); }
-    void write16(uint32_t a, uint16_t v, int) override {
+    uint16_t read16(uint32_t a, int fc) override {
+        uint32_t i = a & 0xffffff;
+        uint16_t v = (uint16_t)((m_[i] << 8) | m_[(i + 1) & 0xffffff]);
+        log(false, 2, a, v, fc);
+        return v;
+    }
+    void write8(uint32_t a, uint8_t v, int fc) override {
+        log(true, 1, a, v, fc);
+        poke(a, v);
+    }
+    void write16(uint32_t a, uint16_t v, int fc) override {
+        log(true, 2, a, v, fc);
         poke(a, (uint8_t)(v >> 8));
         poke(a + 1, (uint8_t)v);
     }
+    // Record the accesses that cpu makes from now on, with the present cpu.cycles() as cycle 0
+    void startLog(const m68k::Cpu& cpu) {
+        cpu_ = &cpu;
+        base_ = cpu.cycles();
+        bus_.clear();
+    }
+    const std::vector<BusAccess>& bus() const { return bus_; }
     // ここまでの書き込みを初期状態とし、以降を CPU の書き込みとして数える
     void markInitial() { initial_ = touched_.size(); }
     size_t cpuWrites() const { return touched_.size() - initial_; }
@@ -244,6 +279,14 @@ public:
     }
 
 private:
+    void log(bool write, uint8_t size, uint32_t addr, uint16_t data, int fc) {
+        // In a callback, cycles() already includes the 4 cycles of this access
+        uint32_t start = (uint32_t)(cpu_->cycles() - base_ - 4);
+        bus_.push_back(BusAccess{write, size, (uint8_t)fc, addr, data, start});
+    }
+    const m68k::Cpu* cpu_ = nullptr;
+    uint64_t base_ = 0;
+    std::vector<BusAccess> bus_;
     uint8_t* m_;
     std::vector<uint32_t> touched_;
     size_t initial_ = 0;
@@ -309,6 +352,7 @@ void clearBit15(std::vector<RamWord>& ram, uint32_t addr) {
 //   - 命令のあとの SR。ORI / EORI to SR は即値で決まる。MOVE to SR、RTE、STOP は SR を全部入れ替えるので変えない
 //   - 命令が起こした例外 (TRAP など) で積んだ SR
 //   - MOVE from SR の結果
+// The bus accesses that write the last two are adjusted, too
 void withoutT(const Test& t, Test& out) {
     out = t;
     out.initial.sr &= 0x7fff;
@@ -319,13 +363,19 @@ void withoutT(const Test& t, Test& out) {
         out.final.sr ^= 0x8000;
     else if ((op & 0xffc0) != 0x46c0 && op != 0x4e73 && op != 0x4e72) // MOVE to SR、RTE、STOP のほか
         out.final.sr &= 0x7fff;
-    if (exceptionVector(t) >= 0) clearBit15(out.final.ram, t.final.ssp);
+    if (exceptionVector(t) >= 0) {
+        clearBit15(out.final.ram, t.final.ssp);
+        out.bus[out.bus.size() - 6].data &= 0x7fff;
+    }
     if ((op & 0xffc0) == 0x40c0) { // MOVE from SR
         if ((op & 0x38) == 0)
             out.final.d[op & 7] &= ~0x8000u;
         else
-            for (const BusAccess& b : t.bus)
-                if (b.write) clearBit15(out.final.ram, b.addr);
+            for (BusAccess& b : out.bus)
+                if (b.write) {
+                    clearBit15(out.final.ram, b.addr);
+                    b.data &= 0x7fff;
+                }
     }
 }
 
@@ -336,11 +386,14 @@ void withoutT(const Test& t, Test& out) {
 //   - 命令のあとの SSP が奇数なら、フレームを積むところでアドレスエラーになり、そのアドレスエラーのフレームも
 //     同じ奇数の SSP に積もうとしてダブルフォルトで止まる。止まることと、命令のあとの D0-D7、A0-A6、USP、メモリが
 //     変わらないことだけを比べる (HALT)
-// 期待値を want / length に書く
+//   - The bus accesses of the trace exception have the order of the other exceptions in the data (TRAP etc.). In a
+//     double fault, the accesses to odd addresses do not reach the Bus, so only those of the instruction remain
+// 期待値を want / length / bus に書く
 enum class Expect { FULL, HALT };
-Expect traceExpected(const Test& t, State& want, uint32_t& length) {
+Expect traceExpected(const Test& t, State& want, uint32_t& length, std::vector<BusAccess>& bus) {
     want = t.final;
     length = t.length;
+    bus = t.bus;
     if (t.final.ssp & 1) return Expect::HALT;
     // 命令のあとのメモリ: initial に final を重ねる (どちらにもないアドレスは 0。Mem と同じ)
     std::map<uint32_t, uint16_t> words;
@@ -371,12 +424,62 @@ Expect traceExpected(const Test& t, State& want, uint32_t& length) {
     want.pc = handler + 4;
     want.prefetch[0] = word(handler);
     want.prefetch[1] = word(handler + 2);
+    // idle 4, PC low, SR, PC high, two vector words, first word of the handler, idle 2, second word
+    auto access = [&](bool write, int fc, uint32_t addr, uint32_t data, uint32_t at) {
+        bus.push_back(BusAccess{write, 2, (uint8_t)fc, addr & 0xffffff, (uint16_t)data, t.length + at});
+    };
+    access(true, m68k::FC_SUPER_DATA, sp + 4, pc, 4);
+    access(true, m68k::FC_SUPER_DATA, sp, t.final.sr, 8);
+    access(true, m68k::FC_SUPER_DATA, sp + 2, pc >> 16, 12);
+    access(false, m68k::FC_SUPER_DATA, 9 * 4, handler >> 16, 16);
+    access(false, m68k::FC_SUPER_DATA, 9 * 4 + 2, handler, 20);
+    access(false, m68k::FC_SUPER_PROG, handler, word(handler), 24);
+    access(false, m68k::FC_SUPER_PROG, handler + 2, word(handler + 2), 30);
     length += 34;
     return Expect::FULL;
 }
 
-// t.initial から 1 回 step() して want / length と比べる。合格なら true。diff があれば違いを書く
-bool runTest(m68k::Cpu& cpu, Mem& mem, const Test& t, const State& want, uint32_t length, Expect expect, Diff* diff) {
+// Result of comparing the bus accesses. TIMING passes both levels, ORDER only the order
+enum class BusMatch {
+    TIMING,    // same order, start cycles and total cycle count (the total is not compared after a double fault)
+    ORDER,     // same order, different cycles
+    REORDERED, // the same accesses in a different order
+    DIFFERENT, // different accesses
+};
+
+BusMatch compareBus(const std::vector<BusAccess>& got, uint32_t gotLength, const std::vector<BusAccess>& want,
+                    uint32_t wantLength, Expect expect) {
+    if (got.size() != want.size()) return BusMatch::DIFFERENT;
+    bool order = true, timing = gotLength == wantLength || expect == Expect::HALT;
+    for (size_t i = 0; i < got.size(); i++) {
+        if (!sameAccess(got[i], want[i])) order = false;
+        if (got[i].start != want[i].start) timing = false;
+    }
+    if (order) return timing ? BusMatch::TIMING : BusMatch::ORDER;
+    // Compare without the order (each element of want is used once)
+    std::vector<bool> used(want.size(), false);
+    for (const BusAccess& g : got) {
+        size_t i = 0;
+        while (i < want.size() && (used[i] || !sameAccess(g, want[i]))) i++;
+        if (i == want.size()) return BusMatch::DIFFERENT;
+        used[i] = true;
+    }
+    return BusMatch::REORDERED;
+}
+
+// One line of "start cycle:direction.size[FC address]=data", ending with the total cycle count
+void printBus(const char* label, const std::vector<BusAccess>& bus, uint32_t length) {
+    printf("    %s", label);
+    for (const BusAccess& b : bus)
+        printf(" %u:%s[%d %06x]=%0*x", b.start, b.write ? (b.size == 2 ? "w.w" : "w.b") : (b.size == 2 ? "r.w" : "r.b"),
+               b.fc, b.addr, b.size * 2, b.data);
+    printf(" %u:end\n", length);
+}
+
+// t.initial から 1 回 step() して want / length と比べる。合格なら true。diff があれば違いを書く。
+// The result does not include the bus accesses (the caller passes cycles and mem.bus() to compareBus())
+bool runTest(m68k::Cpu& cpu, Mem& mem, const Test& t, const State& want, uint32_t length, Expect expect, uint32_t& cycles,
+             Diff* diff) {
     mem.clear();
     for (const RamWord& w : t.initial.ram) {
         mem.poke(w.addr, (uint8_t)(w.data >> 8));
@@ -396,7 +499,8 @@ bool runTest(m68k::Cpu& cpu, Mem& mem, const Test& t, const State& want, uint32_
     r.prefetch[1] = (uint16_t)t.initial.prefetch[1];
     cpu.setRegisters(r);
     cpu.setIPL(0);
-    uint32_t cycles = (uint32_t)cpu.step();
+    mem.startLog(cpu);
+    cycles = (uint32_t)cpu.step();
     cpu.getRegisters(r);
 
     bool pass = true;
@@ -448,13 +552,32 @@ bool runTest(m68k::Cpu& cpu, Mem& mem, const Test& t, const State& want, uint32_
 
 // ---- ファイルごとの集計 ----
 
+// The three levels with their own pass counts and baselines
+enum Level { STATE, ORDER, TIMING, LEVELS };
+struct LevelInfo {
+    const char* name; // for messages
+    const char* baselineOption;
+    const char* writeOption;
+};
+const LevelInfo LEVEL_INFO[LEVELS] = {
+    {"state", "--baseline", "--write-baseline"},
+    {"bus order", "--order-baseline", "--write-order-baseline"},
+    {"bus timing", "--timing-baseline", "--write-timing-baseline"},
+};
+
+// The levels that one run passed
+struct Passed {
+    bool at[LEVELS];
+};
+
 struct FileResult {
     std::string name; // "ABCD" など (.json.bin を除いたもの)
     // 命令だけの結果 (データの final)。すべてのテスト
-    uint32_t compared = 0, pass = 0;
-    uint32_t addrErr = 0, addrErrPass = 0;
+    uint32_t compared = 0, pass[LEVELS] = {}; // pass includes addrErrPass
+    uint32_t addrErr = 0, addrErrPass[LEVELS] = {};
+    uint32_t reordered = 0, different = 0; // tests without an address error that differ in the order
     // トレース例外を足した結果。traceHalt は、そのうちダブルフォルトで止まるもの
-    uint32_t trace = 0, tracePass = 0, traceHalt = 0, traceHaltPass = 0;
+    uint32_t trace = 0, tracePass[LEVELS] = {}, traceHalt = 0, traceHaltPass = 0;
     bool error = false;
 };
 
@@ -467,7 +590,7 @@ std::string baseName(const std::string& path) {
     return n;
 }
 
-FileResult runFile(m68k::Cpu& cpu, Mem& mem, const std::string& path, int showFails) {
+FileResult runFile(m68k::Cpu& cpu, Mem& mem, const std::string& path, int showFails, int showBusFails) {
     FileResult res;
     res.name = baseName(path);
     std::vector<uint8_t> buf;
@@ -485,7 +608,7 @@ FileResult runFile(m68k::Cpu& cpu, Mem& mem, const std::string& path, int showFa
         return res;
     }
     Test t, noT;
-    int shown = 0;
+    int shown = 0, busShown = 0;
     for (uint32_t i = 0; i < n; i++) {
         readTest(r, t);
         if (!r.ok()) {
@@ -493,40 +616,59 @@ FileResult runFile(m68k::Cpu& cpu, Mem& mem, const std::string& path, int showFa
             res.error = true;
             return res;
         }
-        auto run = [&](const Test& test, const State& want, uint32_t length, Expect expect, const char* note) {
+        BusMatch match = BusMatch::DIFFERENT;
+        auto run = [&](const Test& test, const State& want, uint32_t length, const std::vector<BusAccess>& bus,
+                       Expect expect, const char* note) {
             Diff d;
-            bool pass = runTest(cpu, mem, test, want, length, expect, shown < showFails ? &d : nullptr);
-            if (!pass && shown < showFails) {
+            uint32_t cycles;
+            Passed p;
+            p.at[STATE] = runTest(cpu, mem, test, want, length, expect, cycles, shown < showFails ? &d : nullptr);
+            if (!p.at[STATE] && shown < showFails) {
                 shown++;
                 printf("  FAIL %s: %s%s%s\n%.*s", res.name.c_str(), t.name.c_str(),
                        t.addressError ? " (address error)" : "", note, (int)d.len, d.text);
             }
-            return pass;
+            match = compareBus(mem.bus(), cycles, bus, length, expect);
+            p.at[TIMING] = match == BusMatch::TIMING;
+            p.at[ORDER] = p.at[TIMING] || match == BusMatch::ORDER;
+            if (!(t.addressError ? p.at[ORDER] : p.at[TIMING]) && busShown < showBusFails) {
+                busShown++;
+                printf("  BUS %s %s: %s%s%s\n", p.at[ORDER] ? "TIMING" : "ORDER", res.name.c_str(), t.name.c_str(),
+                       t.addressError ? " (address error)" : "", note);
+                printBus("got ", mem.bus(), cycles);
+                printBus("want", bus, length);
+            }
+            return p;
         };
         const bool trace = traceFollows(t);
         res.compared++;
         if (t.addressError) res.addrErr++;
-        bool pass;
+        Passed p;
         if (trace) {
             withoutT(t, noT);
-            pass = run(noT, noT.final, noT.length, Expect::FULL, " (T bit cleared)");
+            p = run(noT, noT.final, noT.length, noT.bus, Expect::FULL, " (T bit cleared)");
         } else {
-            pass = run(t, t.final, t.length, Expect::FULL, "");
+            p = run(t, t.final, t.length, t.bus, Expect::FULL, "");
         }
-        if (pass) {
-            res.pass++;
-            if (t.addressError) res.addrErrPass++;
+        for (int l = 0; l < LEVELS; l++) {
+            res.pass[l] += p.at[l];
+            if (t.addressError) res.addrErrPass[l] += p.at[l];
+        }
+        if (!t.addressError) {
+            if (match == BusMatch::REORDERED) res.reordered++;
+            if (match == BusMatch::DIFFERENT) res.different++;
         }
         if (trace) {
             State want;
             uint32_t length;
-            Expect expect = traceExpected(t, want, length);
-            bool tracePass = run(t, want, length, expect, " (with the trace exception)");
+            std::vector<BusAccess> bus;
+            Expect expect = traceExpected(t, want, length, bus);
+            p = run(t, want, length, bus, expect, " (with the trace exception)");
             res.trace++;
-            if (tracePass) res.tracePass++;
+            for (int l = 0; l < LEVELS; l++) res.tracePass[l] += p.at[l];
             if (expect == Expect::HALT) {
                 res.traceHalt++;
-                if (tracePass) res.traceHaltPass++;
+                res.traceHaltPass += p.at[STATE];
             }
         }
     }
@@ -611,7 +753,7 @@ bool readBaseline(const std::string& path, std::vector<BaselineEntry>& out) {
 }
 
 // 一時ファイルに書いてから置き換える (途中で失敗しても元のベースラインは残る)
-bool writeBaseline(const std::string& path, const std::vector<FileResult>& results) {
+bool writeBaseline(const std::string& path, const std::vector<FileResult>& results, Level level) {
     std::string tmp = path + ".XXXXXX";
     int fd = mkstemp(&tmp[0]);
     if (fd >= 0) fchmod(fd, 0644); // mkstemp は 0600 で作る
@@ -622,15 +764,20 @@ bool writeBaseline(const std::string& path, const std::vector<FileResult>& resul
         if (fd >= 0) remove(tmp.c_str());
         return false;
     }
+    static const char* const what[LEVELS] = {
+        "", "Bus accesses in the same order (kind, address, size, function code, data).\n# ",
+        "Bus accesses in the same order and at the same cycles.\n# "};
     fprintf(f,
-            "# Pass counts of yac68k against SingleStepTests/m68000 (commit in tests/sst/fetch.sh), one line per file:\n"
+            "# %sPass counts of yac68k against SingleStepTests/m68000 (commit in tests/sst/fetch.sh), one line per file:\n"
             "# <file> <pass> <compared> <pass with an address error> <compared with an address error>\n"
             "# <pass with the trace exception> <compared with the trace exception>.\n"
             "# The sst test fails when the pass count of the tests with or without an address error, or with the trace\n"
-            "# exception, drops below this, or a compared count differs. Regenerate it with yac68k_sst_runner --write-baseline (README, Tests).\n");
+            "# exception, drops below this, or a compared count differs. Regenerate it with yac68k_sst_runner\n"
+            "# %s (README, Tests).\n",
+            what[level], LEVEL_INFO[level].writeOption);
     for (const FileResult& r : results)
-        fprintf(f, "%s %u %u %u %u %u %u\n", r.name.c_str(), r.pass, r.compared, r.addrErrPass, r.addrErr, r.tracePass,
-                r.trace);
+        fprintf(f, "%s %u %u %u %u %u %u\n", r.name.c_str(), r.pass[level], r.compared, r.addrErrPass[level], r.addrErr,
+                r.tracePass[level], r.trace);
     bool ok = !ferror(f);
     ok = fclose(f) == 0 && ok;
     if (ok && rename(tmp.c_str(), path.c_str()) != 0) ok = false;
@@ -664,9 +811,78 @@ bool listDir(const std::string& dir, std::vector<std::string>& out) {
 
 double percent(uint32_t a, uint32_t b) { return b ? 100.0 * a / b : 0.0; }
 
+// Compare the pass counts of r with the baseline and print the differences. False if one is lower or a compared count
+// differs
+bool checkBaseline(const FileResult& r, Level level, BaselineEntry* b) {
+    const char* what = LEVEL_INFO[level].name;
+    if (!b) {
+        printf("REGRESSION %s (%s): not in the baseline\n", r.name.c_str(), what);
+        return false;
+    }
+    b->seen = true;
+    const uint32_t aePass = r.addrErrPass[level], tracePass = r.tracePass[level];
+    const uint32_t noAePass = r.pass[level] - aePass, bNoAePass = b->pass - b->aePass;
+    if (r.compared != b->compared || r.addrErr != b->aeCompared || r.trace != b->traceCompared) {
+        printf("REGRESSION %s (%s): compared %u tests (%u with an address error) and %u with the trace exception, "
+               "the baseline has %u (%u) and %u\n",
+               r.name.c_str(), what, r.compared, r.addrErr, r.trace, b->compared, b->aeCompared, b->traceCompared);
+        return false;
+    }
+    const bool below = noAePass < bNoAePass || aePass < b->aePass || tracePass < b->tracePass;
+    const bool above = noAePass > bNoAePass || aePass > b->aePass || tracePass > b->tracePass;
+    if (below || above)
+        printf("%s %s (%s): %u pass without and %u with an address error, %u with the trace exception, "
+               "the baseline has %u, %u and %u%s\n",
+               below ? "REGRESSION" : "IMPROVED", r.name.c_str(), what, noAePass, aePass, tracePass, bNoAePass,
+               b->aePass, b->tracePass, below ? "" : " (update the baseline)");
+    return !below;
+}
+
+// 既存のベースラインがあれば、同じファイル名の組でなければ書かない (別のデータで上書きしないため)。
+// データのコミットを変えたときは、先にベースラインを消す
+bool canReplaceBaseline(const std::string& path, const std::vector<std::string>& files) {
+    FILE* exists = fopen(path.c_str(), "rb");
+    if (!exists) return true;
+    fclose(exists);
+    std::vector<BaselineEntry> old;
+    if (!readBaseline(path, old)) return false;
+    bool same = old.size() == files.size();
+    for (const std::string& file : files) {
+        bool found = false;
+        for (const BaselineEntry& e : old)
+            if (e.name == baseName(file)) found = true;
+        same = same && found;
+    }
+    if (!same)
+        fprintf(stderr, "%s: the files differ from the existing baseline; remove it first to start a new one\n",
+                path.c_str());
+    return same;
+}
+
+// The table of the bus accesses: order / timing pass counts of the tests without and with an address error and of the
+// runs with the trace exception
+void printBusTable(const std::vector<FileResult>& results, const FileResult& total, bool quiet) {
+    auto row = [](const FileResult& r) {
+        uint32_t noAe = r.compared - r.addrErr;
+        uint32_t order = r.pass[ORDER] - r.addrErrPass[ORDER], timing = r.pass[TIMING] - r.addrErrPass[TIMING];
+        printf("%-13s %8u %7u %5.1f%% %7u %5.1f%% %9u %9u | %7u %7u %7u | %7u %7u %7u\n", r.name.c_str(), noAe, order,
+               percent(order, noAe), timing, percent(timing, noAe), r.reordered, r.different, r.addrErr,
+               r.addrErrPass[ORDER], r.addrErrPass[TIMING], r.trace, r.tracePass[ORDER], r.tracePass[TIMING]);
+    };
+    printf("\nbus accesses (order: the same accesses in the same order; timing: also at the same cycles)\n");
+    printf("%-13s %58s | %-23s | %s\n", "", "", "with an address error", "with the trace exception");
+    printf("%-13s %8s %14s %14s %9s %9s | %7s %7s %7s | %7s %7s %7s\n", "file", "compared", "order", "timing",
+           "reordered", "different", "tests", "order", "timing", "runs", "order", "timing");
+    if (!quiet)
+        for (const FileResult& r : results) row(r);
+    row(total);
+}
+
 int usage() {
     fprintf(stderr,
-            "usage: yac68k_sst_runner [--baseline FILE] [--write-baseline FILE] [--fails N] [--quiet]\n"
+            "usage: yac68k_sst_runner [--baseline FILE] [--order-baseline FILE] [--timing-baseline FILE]\n"
+            "                         [--write-baseline FILE] [--write-order-baseline FILE]\n"
+            "                         [--write-timing-baseline FILE] [--fails N] [--bus-fails N] [--quiet]\n"
             "                         <v1 directory | file.json.bin>...\n");
     return 2;
 }
@@ -674,16 +890,21 @@ int usage() {
 } // namespace
 
 int main(int argc, char** argv) {
-    std::string baselinePath, writePath;
-    int showFails = 0;
+    std::string baselinePath[LEVELS], writePath[LEVELS];
+    int showFails = 0, showBusFails = 0;
     bool quiet = false;
     int dirs = 0, plainFiles = 0;
     std::vector<std::string> files;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
-        if (a == "--baseline" && i + 1 < argc) baselinePath = argv[++i];
-        else if (a == "--write-baseline" && i + 1 < argc) writePath = argv[++i];
+        std::string* pathOption = nullptr;
+        for (int l = 0; l < LEVELS; l++) {
+            if (a == LEVEL_INFO[l].baselineOption) pathOption = &baselinePath[l];
+            if (a == LEVEL_INFO[l].writeOption) pathOption = &writePath[l];
+        }
+        if (pathOption && i + 1 < argc) *pathOption = argv[++i];
         else if (a == "--fails" && i + 1 < argc) showFails = atoi(argv[++i]);
+        else if (a == "--bus-fails" && i + 1 < argc) showBusFails = atoi(argv[++i]);
         else if (a == "--quiet") quiet = true;
         else if (!a.empty() && a[0] == '-') return usage();
         else if (isDir(a)) {
@@ -708,36 +929,22 @@ int main(int argc, char** argv) {
             }
     // ディレクトリ 1 つだけを実行したとき (fetch.sh がファイル数を確かめた v1 全体)
     const bool wholeDir = dirs == 1 && plainFiles == 0;
-    if (!writePath.empty() && (!wholeDir || files.size() != SST_FILES)) {
-        // 一部のファイルだけで書くと、ほかのファイルの行が消える
-        fprintf(stderr, "--write-baseline needs exactly one argument, the whole v1 directory (%zu files, found %zu)\n",
-                SST_FILES, files.size());
-        return 2;
-    }
-
-    std::vector<BaselineEntry> baseline;
-    if (!baselinePath.empty() && !readBaseline(baselinePath, baseline)) return 2;
-    if (!writePath.empty()) {
-        // 既存のベースラインがあれば、同じファイル名の組でなければ書かない (別のデータで上書きしないため)。
-        // データのコミットを変えたときは、先にベースラインを消す
-        FILE* exists = fopen(writePath.c_str(), "rb");
-        if (exists) {
-            fclose(exists);
-            std::vector<BaselineEntry> old;
-            if (!readBaseline(writePath, old)) return 2;
-            bool same = old.size() == files.size();
-            for (const std::string& path : files) {
-                bool found = false;
-                for (const BaselineEntry& e : old)
-                    if (e.name == baseName(path)) found = true;
-                same = same && found;
-            }
-            if (!same) {
-                fprintf(stderr, "%s: the files differ from the existing baseline; remove it first to start a new one\n",
-                        writePath.c_str());
+    for (int l = 0; l < LEVELS; l++)
+        for (int m = l + 1; m < LEVELS; m++)
+            if (!writePath[l].empty() && writePath[l] == writePath[m]) {
+                fprintf(stderr, "%s and %s: the same file\n", LEVEL_INFO[l].writeOption, LEVEL_INFO[m].writeOption);
                 return 2;
             }
+    std::vector<BaselineEntry> baseline[LEVELS];
+    for (int l = 0; l < LEVELS; l++) {
+        if (!writePath[l].empty() && (!wholeDir || files.size() != SST_FILES)) {
+            // 一部のファイルだけで書くと、ほかのファイルの行が消える
+            fprintf(stderr, "%s needs exactly one argument, the whole v1 directory (%zu files, found %zu)\n",
+                    LEVEL_INFO[l].writeOption, SST_FILES, files.size());
+            return 2;
         }
+        if (!baselinePath[l].empty() && !readBaseline(baselinePath[l], baseline[l])) return 2;
+        if (!writePath[l].empty() && !canReplaceBaseline(writePath[l], files)) return 2;
     }
 
     static Mem mem;
@@ -745,84 +952,71 @@ int main(int argc, char** argv) {
     std::vector<FileResult> results;
     bool error = false;
     FileResult total;
+    total.name = "total";
     if (!quiet) printf("%-13s %8s %7s %8s %8s %7s %8s\n", "file", "compared", "pass", "addr-err", "baseline",
                        "trace", "pass");
-    bool regress = false;
+    bool regress[LEVELS] = {};
     for (const std::string& path : files) {
-        FileResult r = runFile(cpu, mem, path, showFails);
+        FileResult r = runFile(cpu, mem, path, showFails, showBusFails);
         error |= r.error;
         results.push_back(r);
         total.trace += r.trace;
-        total.tracePass += r.tracePass;
         total.traceHalt += r.traceHalt;
         total.traceHaltPass += r.traceHaltPass;
         total.compared += r.compared;
-        total.pass += r.pass;
         total.addrErr += r.addrErr;
-        total.addrErrPass += r.addrErrPass;
+        total.reordered += r.reordered;
+        total.different += r.different;
 
         char base[32] = "-";
-        if (!baselinePath.empty()) {
+        for (int l = 0; l < LEVELS; l++) {
+            total.pass[l] += r.pass[l];
+            total.addrErrPass[l] += r.addrErrPass[l];
+            total.tracePass[l] += r.tracePass[l];
+            if (baselinePath[l].empty()) continue;
             BaselineEntry* b = nullptr;
-            for (BaselineEntry& e : baseline)
+            for (BaselineEntry& e : baseline[l])
                 if (e.name == r.name) b = &e;
-            if (!b) {
-                printf("REGRESSION %s: not in the baseline\n", r.name.c_str());
-                regress = true;
-            } else {
-                b->seen = true;
-                snprintf(base, sizeof base, "%u", b->pass);
-                uint32_t noAePass = r.pass - r.addrErrPass, bNoAePass = b->pass - b->aePass;
-                if (r.compared != b->compared || r.addrErr != b->aeCompared || r.trace != b->traceCompared) {
-                    printf("REGRESSION %s: compared %u tests (%u with an address error) and %u with the trace exception, "
-                           "the baseline has %u (%u) and %u\n",
-                           r.name.c_str(), r.compared, r.addrErr, r.trace, b->compared, b->aeCompared,
-                           b->traceCompared);
-                    regress = true;
-                } else {
-                    const bool below =
-                        noAePass < bNoAePass || r.addrErrPass < b->aePass || r.tracePass < b->tracePass;
-                    const bool above =
-                        noAePass > bNoAePass || r.addrErrPass > b->aePass || r.tracePass > b->tracePass;
-                    if (below || above)
-                        printf("%s %s: %u pass without and %u with an address error, %u with the trace exception, "
-                               "the baseline has %u, %u and %u%s\n",
-                               below ? "REGRESSION" : "IMPROVED", r.name.c_str(), noAePass, r.addrErrPass, r.tracePass,
-                               bNoAePass, b->aePass, b->tracePass, below ? "" : " (update the baseline)");
-                    regress |= below;
-                }
-            }
+            if (b && l == STATE) snprintf(base, sizeof base, "%u", b->pass);
+            if (!checkBaseline(r, (Level)l, b)) regress[l] = true;
         }
         if (!quiet)
-            printf("%-13s %8u %7u %8u %8s %7u %8u\n", r.name.c_str(), r.compared, r.pass, r.addrErr, base, r.trace,
-                   r.tracePass);
+            printf("%-13s %8u %7u %8u %8s %7u %8u\n", r.name.c_str(), r.compared, r.pass[STATE], r.addrErr, base,
+                   r.trace, r.tracePass[STATE]);
     }
-    if (!baselinePath.empty()) {
-        // ディレクトリ全体を実行したときは、ベースラインにあって実行しなかったファイルも失敗にする
-        if (wholeDir)
-            for (const BaselineEntry& e : baseline)
+    // ディレクトリ全体を実行したときは、ベースラインにあって実行しなかったファイルも失敗にする
+    if (wholeDir)
+        for (int l = 0; l < LEVELS; l++)
+            for (const BaselineEntry& e : baseline[l])
                 if (!e.seen) {
-                    printf("REGRESSION %s: in the baseline but not run\n", e.name.c_str());
-                    regress = true;
+                    printf("REGRESSION %s (%s): in the baseline but not run\n", e.name.c_str(), LEVEL_INFO[l].name);
+                    regress[l] = true;
                 }
-    }
 
-    uint32_t noAe = total.compared - total.addrErr, noAePass = total.pass - total.addrErrPass;
-    printf("\nfiles: %zu\ncompared: %u, pass: %u (%.1f%%)\n", results.size(), total.compared, total.pass, percent(total.pass, total.compared));
-    printf("  with an address error: %u, pass: %u (%.1f%%)\n", total.addrErr, total.addrErrPass,
-           percent(total.addrErrPass, total.addrErr));
+    uint32_t pass = total.pass[STATE], addrErrPass = total.addrErrPass[STATE];
+    uint32_t noAe = total.compared - total.addrErr, noAePass = pass - addrErrPass;
+    printf("\nfiles: %zu\ncompared: %u, pass: %u (%.1f%%)\n", results.size(), total.compared, pass, percent(pass, total.compared));
+    printf("  with an address error: %u, pass: %u (%.1f%%)\n", total.addrErr, addrErrPass,
+           percent(addrErrPass, total.addrErr));
     printf("  without an address error: %u, pass: %u (%.1f%%)\n", noAe, noAePass, percent(noAePass, noAe));
-    printf("run again with the trace exception (T bit set): %u, pass: %u (%.1f%%)\n", total.trace, total.tracePass,
-           percent(total.tracePass, total.trace));
+    printf("run again with the trace exception (T bit set): %u, pass: %u (%.1f%%)\n", total.trace, total.tracePass[STATE],
+           percent(total.tracePass[STATE], total.trace));
     printf("  odd SSP, only the double fault checked: %u, pass: %u (%.1f%%)\n", total.traceHalt, total.traceHaltPass,
            percent(total.traceHaltPass, total.traceHalt));
+    printBusTable(results, total, quiet);
 
-    if (!writePath.empty() && !error && !writeBaseline(writePath, results)) error = true;
+    for (int l = 0; l < LEVELS; l++)
+        if (!writePath[l].empty() && !error && !writeBaseline(writePath[l], results, (Level)l)) error = true;
     if (error) return 2;
-    if (regress) {
-        printf("FAILED: below the baseline (%s)\n", baselinePath.c_str());
-        return 1;
+    bool failed = false, checked = false;
+    for (int l = 0; l < LEVELS; l++) {
+        if (baselinePath[l].empty()) continue;
+        checked = true;
+        if (!regress[l]) continue;
+        printf("FAILED: %s below the baseline (%s)\n", LEVEL_INFO[l].name, baselinePath[l].c_str());
+        failed = true;
     }
-    if (!baselinePath.empty()) printf("OK: no file below the baseline\n");
+    if (failed) return 1;
+    if (checked) printf("OK: no file below the baseline\n");
     return 0;
 }

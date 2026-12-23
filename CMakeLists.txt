@@ -100,6 +100,8 @@ if(YAC68K_BUILD_TESTS)
   endif()
   if(YAC68K_SST_DIR)
     add_test(NAME sst COMMAND yac68k_sst_runner --baseline ${CMAKE_CURRENT_SOURCE_DIR}/tests/sst/baseline.txt
+                              --order-baseline ${CMAKE_CURRENT_SOURCE_DIR}/tests/sst/bus_order_baseline.txt
+                              --timing-baseline ${CMAKE_CURRENT_SOURCE_DIR}/tests/sst/bus_timing_baseline.txt
                               ${YAC68K_SST_DIR}/v1)
   endif()
 

@@ -7,7 +7,8 @@ Status: 0.x. The API described here may still change between 0.x versions.
 - Runs the 68000 instruction set and counts cycles per instruction, with the prefetch (IRD/IRC) and the bus
   accesses of each instruction modelled. The tests in this repository cover exceptions, interrupts, STOP, trace,
   RESET, bus errors, state save/load, `run()` edge cases, DIV / BCD, and the results and cycles of the
-  instruction opcodes (exceptions under [Tests](#tests)); the order and timing of individual bus accesses are not tested.
+  instruction opcodes (exceptions under [Tests](#tests)). The order and timing of the individual bus accesses are
+  compared with SingleStepTests; the known differences are listed [below](#bus-accesses).
 - Group 0 exceptions (bus error, address error) with the 7-word frame, double fault (halt), trace, interrupts
   (autovector, vectored, spurious, NMI edge on level 7), STOP, RESET, privilege violation, line A / line F.
 - No exceptions, no RTTI, no heap, no iostream in the core, so it can be built for bare-metal targets without a libc
@@ -278,6 +279,7 @@ cmake -S . -B build -DYAC68K_SST_DIR="$PWD/build-sst/m68000" && cmake --build bu
 (cd build && ctest)                                       # includes the sst test
 build/yac68k_sst_runner build-sst/m68000/v1               # the table only
 build/yac68k_sst_runner --fails 5 build-sst/m68000/v1/UNLINK.json.bin # with the differences of failed tests
+build/yac68k_sst_runner --bus-fails 5 build-sst/m68000/v1/JSR.json.bin # with the bus accesses of tests where they differ
 ```
 
 `tests/sst/baseline.txt` holds the pass counts of each file (all tests, the tests with an address error, and the runs
@@ -293,14 +295,24 @@ build/yac68k_sst_runner --write-baseline tests/sst/baseline.txt build-sst/m68000
 ```
 
 `--write-baseline` needs the whole `v1` directory and refuses to replace a baseline that lists other files; after
-changing the pinned commit in `tests/sst/fetch.sh`, delete the old baseline first.
+changing the pinned commit in `tests/sst/fetch.sh`, delete the old baselines first.
+
+The [bus access](#bus-accesses) counts have their own baselines in the same format, `tests/sst/bus_order_baseline.txt`
+and `tests/sst/bus_timing_baseline.txt`, checked by the same `sst` test. The options are `--order-baseline`,
+`--timing-baseline`, `--write-order-baseline` and `--write-timing-baseline`. The counts in `baseline.txt` do not
+depend on the bus accesses, and the bus counts do not depend on the final state. To regenerate all three:
+
+```sh
+build/yac68k_sst_runner --write-baseline tests/sst/baseline.txt --write-order-baseline tests/sst/bus_order_baseline.txt \
+  --write-timing-baseline tests/sst/bus_timing_baseline.txt build-sst/m68000/v1
+```
 
 ### Results against SingleStepTests/m68000
 
 [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) at commit
 `64b253116a3de04aaac4346c43680960dc9b67e5` (`v1`, 127 files, 317,500 tests), compared on registers, prefetch words,
 memory and the total cycle count of each test. A test also fails if the core writes to an address that is not in the
-test's final memory. The order and timing of individual bus accesses are not compared.
+test's final memory. The bus accesses are counted separately, see [below](#bus-accesses).
 
 The data of a test that starts with the T (trace) bit set stops right after the instruction, without the trace
 exception that follows it. The runner runs these tests twice:
@@ -382,6 +394,40 @@ register and MOVE.L flag rules above are applied only for odd addresses, so afte
 differ from an address error at the same point. The data has no bus errors and no odd stack pointer (pushes by BSR,
 JSR, PEA, LINK or exception processing), so these cases are not tested against it. An odd vector in exception
 processing still stacks the vector - 4 with I/N = 1, as before (its cycles changed like every address error).
+
+#### Bus accesses
+
+The data lists the bus cycles of each test. The runner records every access of the core and compares them at two
+levels, apart from the pass counts above:
+
+- Order: the same accesses in the same order, each with the same direction, address, size, function code and data.
+- Timing: also each access starts at the same cycle, and the total cycle count is the same.
+
+The core never puts the access that causes an address error on the bus (on the 68000, AS is not asserted), so the
+data's "re" / "we" cycles are left out of the order and count as 4 cycles without an access in the timing.
+
+As above, a test that a trace exception follows runs with T cleared for this comparison (with the T bit cleared in the
+SR that the data writes), and again with T set. For the second run the accesses of the trace exception are added in the
+order that the other exceptions have in the data (a model); after a double fault there must be no further access, and
+the total cycle count is not compared.
+
+| Tests | Compared | Order | Timing |
+| --- | ---: | ---: | ---: |
+| Without an address error | 261,894 | 244,507 (93.4%) | 243,468 (93.0%) |
+| With an address error | 55,606 | 54,335 (97.7%) | 54,335 (97.7%) |
+| Run again with the trace exception | 122,838 | 114,080 (92.9%) | 113,549 (92.4%) |
+
+With an address error, only `BSR` differs (all 1,271 tests), for the reason given in the table below. Without an address
+error, every test of 109 of the 127 files passes at both levels. The others (the runner prints the
+counts per file):
+
+| Files | Difference |
+| --- | --- |
+| `ADD.l`, `SUB.l`, `AND.l`, `OR.l`, `EOR.l`, `CLR.l`, `NEG.l`, `NEGX.l`, `NOT.l` | order: read-modify-write of a long word writes the low word first in the data, the high word first in the core |
+| `ADDX.l`, `SUBX.l` | order: `-(Ay),-(Ax)` in the data writes the low word, prefetches, then writes the high word |
+| `BSR`, `LINK`, `PEA`, `JSR` | order: the data pushes the high word first, the core the low word; `JSR` fetches the first word at the target before the push, `PEA` with an absolute address prefetches after it |
+| `CHK`, `LEA` | timing only: position of the idle cycles |
+| `TRAPV` | order: when the trap is taken from user mode, the data has the supervisor function code on the prefetch before the exception (623 tests) |
 
 ## License
 

@@ -6,7 +6,7 @@
 # The files are then in DIR/v1. Does nothing if DIR already holds the pinned commit with no local changes;
 # otherwise DIR must not exist or be empty (the script never overwrites an existing checkout). Needs git.
 # The CI cache key hashes this file. When changing the commit, also update the README, THIRD_PARTY.md and
-# tests/sst/baseline.txt.
+# the baselines (tests/sst/*baseline.txt).
 set -eu
 
 SST_URL=https://github.com/SingleStepTests/m68000.git
