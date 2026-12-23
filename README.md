@@ -307,8 +307,10 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   word of `value` is executed in place of BKPT; if it returns false or calls `Cpu::busError()`, BKPT is an illegal
   instruction exception, as on the 68010.
 - The bit field instructions (BFTST, BFEXTU, BFEXTS, BFFFO, BFCHG, BFCLR, BFSET, BFINS) read in memory only the 1 to 5
-  bytes that hold the field, as one operand of that size (5 bytes: split at the long word boundary inside them), and
-  write the same bytes back. On a data register the field wraps from bit 0 to bit 31.
+  bytes that hold the field, as one operand of that size, and write the same bytes back. On a data register the field
+  wraps from bit 0 to bit 31. The manuals do not give the bus cycles; this library's choices, which the tests check:
+  - 5 bytes are split at the long word boundary inside them, so that a 32-bit port sees one bus cycle per long word.
+  - All reads come before the writes. BFINS, BFCHG, BFCLR and BFSET also read bytes that they replace completely.
 - CAS, CAS2 and TAS on memory are locked sequences (read-modify-write cycles with RMC, UM 5-39 and Figure 5-30):
   `Bus::busLock(true)` before the first read, `busLock(false)` after the last access (also when a bus error ends the
   instruction). CAS and CAS2 make ordinary calls in between and never use a fast page; TAS calls `tasRead()` /
