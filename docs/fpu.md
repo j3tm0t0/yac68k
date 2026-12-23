@@ -104,6 +104,20 @@ not in the frames, so a context switch also needs FMOVEM (UM Figure 6-7). A fram
 change, so a busy frame is checked like the state for `loadState()`. A frame that is rejected leaves no instruction in
 progress; one that is damaged but valid continues with another instruction or operand.
 
+`Mc68881(FpuModel::MC68882)` is the MC68882. Two things differ:
+
+- The idle and busy frames ($1F38 and $1FD4) are 32 bytes longer. These bytes follow the first long word after the
+  format word. They belong to a unit that is not modelled, so they are written as zero and ignored.
+- A write to the control register does not clear a floating-point exception (vectors 48 to 54). The response register
+  keeps it, and every instruction except FSAVE and FRESTORE gets the same response again, also FMOVEM (UM 7-30). The
+  handler has to clear it: FSAVE, set bit 27 of the BIU flags, FRESTORE (UM 5.2.2). A driver for the MC68881 that waits
+  for the null response after the write would wait forever. An illegal command and a protocol violation end with the
+  write.
+
+The MC68882 is not faster here and does not work on two instructions at once. Its dialogs are those of the MC68881, so
+it asks for S, D and X operands with the CA bit set ($9504 instead of $1504, UM 7-21 and 7-23), and it reports no
+protocol violation if the driver does not write the instruction address (UM 7-7).
+
 ## Transcendental functions
 
 They are more accurate than the chip, not bit-exact. The manual promises an error of at most 4096 units in the last
@@ -191,6 +205,7 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Peripheral: exception of an illegal command in an idle frame | not stated | not in the frame: it belongs to the instruction, not to the FPU |
 | Peripheral: contents of a busy frame | internal registers (UM 6-28) | an own layout. After FRESTORE of a rejected one no instruction is in progress and no exception is pending |
 | Peripheral: FSAVE when the response with an exception after FMOVE to memory, or the last response of an instruction ($0900), was not read yet | an idle frame (UM 6-31), which has no bit for it | after FRESTORE the next instruction reports the exception ($1Cxx instead of $1Dxx), and the response is $0802 |
+| Peripheral, MC68882: acknowledge of an illegal command | the response stays until FSAVE (UM 7-15), but handlers for line F need no FSAVE (UM 5-10) | it ends the exception |
 | Peripheral: response register during the transfer of a frame | not stated | $8900, come again |
 | Peripheral: FSAVE if only the instruction address was written since the reset | null if no instruction was executed (UM 6-31) | null, so FPIAR is not kept |
 | Peripheral: abort during the transfer of a frame | not stated | no instruction is in progress and no exception is pending |

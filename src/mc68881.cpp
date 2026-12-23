@@ -31,6 +31,7 @@ const uint16_t kInvalidFormat = 0x0200;
 const uint16_t kIdleFormat = 0x1f18;
 const uint16_t kBusyFormat = 0x1fb4;
 const int kIdleLongs = 6, kBusyLongs = 45;
+const int kUnitLongs = 8; // more in the frames of the MC68882: its conversion unit
 
 // The BIU flags of an idle frame (UM 6-31 to 6-33)
 const uint32_t kViolationPending = 0x80000000;
@@ -87,8 +88,12 @@ uint16_t Mc68881::read16(uint32_t address) {
 void Mc68881::write16(uint32_t address, uint16_t value) {
     switch (address & 0x1e) {
     case 0x02: // control: any value aborts and acknowledges (UM 7-4)
+        if (keepsException()) break;
+        // The MC68882 clears a pending exception only with that of a protocol violation (UM 6-20, 7-4)
+        if (model_ == FpuModel::MC68881 || (phase_ == kException && primitive_ == kProtocolViolation)) {
+            fpu_.acknowledgeException();
+        }
         stop();
-        fpu_.acknowledgeException();
         break;
     case 0x06: restore(value); break;
     case 0x0a: start(kCommand, value); break;
@@ -113,7 +118,7 @@ Command Mc68881::command() const {
 void Mc68881::start(Phase phase, uint16_t word) {
     if (phase_ > kException) {
         violation(); // UM 7-5
-    } else if (phase_ != kException || primitive_ != kProtocolViolation) {
+    } else if (!keepsException() && (phase_ != kException || primitive_ != kProtocolViolation)) {
         phase_ = phase;
         word_ = word;
     }
@@ -229,12 +234,13 @@ bool Mc68881::nextLong(bool lower, int length) {
 
 void Mc68881::writeOperand(bool lower, uint16_t value) {
     if (phase_ == kRestoreFrame) {
-        if (longs_ < kFrameData) {
-            uint32_t& data = frame_[longs_];
+        const int position = framePosition();
+        if (position >= 0) {
+            uint32_t& data = frame_[position];
             data = lower ? (data & 0xffff0000) | value : (data & 0xffff) | (uint32_t)value << 16;
         }
         if (nextLong(lower, 4 * frameLongs_)) {
-            if (frameLongs_ == kIdleLongs) {
+            if (frameLongs_ == kIdleLongs + unitLongs()) {
                 restoreIdle();
             } else {
                 restoreBusy();
@@ -277,8 +283,8 @@ void Mc68881::received(const Command& c) {
 
 uint16_t Mc68881::readOperand(bool lower) {
     if (phase_ == kSaveFrame) {
-        const int position = frameLongs_ - 1 - longs_;
-        const uint32_t data = position < kFrameData ? frame_[position] : 0;
+        const int position = framePosition();
+        const uint32_t data = position >= 0 ? frame_[position] : 0;
         if (nextLong(lower, 4 * frameLongs_)) phase_ = kIdle;
         return (uint16_t)(lower ? data : data >> 16);
     }
@@ -312,6 +318,12 @@ uint16_t Mc68881::exception(uint16_t primitive) {
     return primitive;
 }
 
+// After the response with a floating-point exception, the MC68882 repeats it for every instruction until FSAVE or
+// FRESTORE (UM 7-15, 7-30)
+bool Mc68881::keepsException() const {
+    return model_ == FpuModel::MC68882 && phase_ == kException && (primitive_ & 0xff) >= kVectorBsun;
+}
+
 void Mc68881::violation() {
     stop();
     exception(kProtocolViolation);
@@ -322,6 +334,19 @@ void Mc68881::stop() {
     const bool converted = phase_ == kConverting || phase_ == kRequest || phase_ == kTransferOut;
     if (converted && command().transfer == kOperandOut) fpu_.setStatus(fpsr_);
     phase_ = kIdle;
+}
+
+int Mc68881::unitLongs() const { return model_ == FpuModel::MC68882 ? kUnitLongs : 0; }
+
+// The index in frame_ of the long word that is transferred, or -1 if it has no meaning. The part of the conversion unit
+// comes after the first long word (UM 6-31).
+int Mc68881::framePosition() const {
+    int position = phase_ == kSaveFrame ? frameLongs_ - 1 - longs_ : longs_;
+    if (position > 0) {
+        position -= unitLongs();
+        if (position <= 0) return -1;
+    }
+    return position < kFrameData ? position : -1;
 }
 
 // FSAVE (UM 6.4.3, 7.5.3.1): takes the state apart, so that the operand register can deliver the frame. Afterwards no
@@ -357,8 +382,8 @@ uint16_t Mc68881::save() {
     fpu_.acknowledgeException();
     phase_ = kSaveFrame;
     longs_ = 0;
-    frameLongs_ = busy ? kBusyLongs : kIdleLongs;
-    return busy ? kBusyFormat : kIdleFormat;
+    frameLongs_ = (uint8_t)((busy ? kBusyLongs : kIdleLongs) + unitLongs());
+    return (uint16_t)((busy ? kBusyFormat : kIdleFormat) + 4 * unitLongs());
 }
 
 // FRESTORE (UM 6.4.4, 7.5.3.2), with the format word of the frame
@@ -370,12 +395,13 @@ void Mc68881::restore(uint16_t format) {
     }
     stop();
     restore_ = kInvalidFormat;
-    if (format != kIdleFormat && format != kBusyFormat) return;
+    const int unit = unitLongs();
+    if (format != kIdleFormat + 4 * unit && format != kBusyFormat + 4 * unit) return;
     restore_ = format;
     fpu_.acknowledgeException();
     phase_ = kRestoreFrame;
     longs_ = 0;
-    frameLongs_ = format == kIdleFormat ? kIdleLongs : kBusyLongs;
+    frameLongs_ = (uint8_t)((format & 0xff) / 4);
     for (uint32_t& x : frame_) x = 0;
 }
 
@@ -415,6 +441,7 @@ void Mc68881::restoreBusy() {
 void Mc68881::saveState(Mc68881State& s) const {
     s.version = Mc68881State::VERSION;
     fpu_.saveState(s.fpu);
+    s.model = model_;
     s.phase = phase_;
     s.longs = longs_;
     s.registers = registers_;
@@ -431,7 +458,7 @@ void Mc68881::saveState(Mc68881State& s) const {
 
 bool Mc68881::loadState(const Mc68881State& s) {
     Fpu fpu;
-    if (s.version != Mc68881State::VERSION || s.phase >= kPhases) return false;
+    if (s.version != Mc68881State::VERSION || s.model != model_ || s.phase >= kPhases) return false;
     // stop() can bring the earlier FPSR back
     if (!Fpu::isStatus(s.fpsr) || !fpu.loadState(s.fpu)) return false;
     // The position in a transfer has to fit the command, because it is an index
@@ -459,7 +486,8 @@ bool Mc68881::loadState(const Mc68881State& s) {
         break;
     case kSaveFrame:
     case kRestoreFrame:
-        valid = (s.frameLongs == kIdleLongs || s.frameLongs == kBusyLongs) && s.longs < s.frameLongs;
+        valid = (s.frameLongs == kIdleLongs + unitLongs() || s.frameLongs == kBusyLongs + unitLongs()) &&
+                s.longs < s.frameLongs;
         break;
     default: break;
     }
