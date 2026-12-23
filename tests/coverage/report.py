@@ -17,7 +17,7 @@ import re
 import sys
 
 INSTRUCTIONS = 45815  # opcodes in the list of opcode_test, which checks the same number
-NO_CODE = {"src/fpu_arith.h", "src/fpu_constants.inc"}  # declarations and data only, so llvm-cov does not list them
+NO_CODE = {"src/fpu_arith.h"}  # declarations only, so llvm-cov does not list them
 SETS = {"unit": ["unit"], "unit+sst": ["unit", "sst"]}
 LINE = re.compile(r"^ *(\d+)\| *([0-9.]+[kMGTPEZY]?)?\|(.*)$")
 BRANCH = re.compile(r"^ *((?:\| *)*)Branch \((\d+):(\d+)\): \[(.*)\]$")
