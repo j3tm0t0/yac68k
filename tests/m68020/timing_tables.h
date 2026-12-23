@@ -1,5 +1,6 @@
 // The instruction timing tables of the MC68020 User's Manual (M68020UM, 1992), 8.2.1 to 8.2.18, pages 8-13 to 8-40, for
-// the tests. Copied as printed, misprints included, and independently of the core's own tables.
+// the tests. Copied as printed, misprints included, and independently of the core's own tables. Left out, as no test
+// uses them: the rows #,(bd,PC) of 8.2.2 and 8.2.4, which contradict those of (d16,An), and the rows of 8.2.4 with #.L.
 #pragma once
 
 namespace m68020 {
@@ -85,7 +86,8 @@ const Line FETCH_IMM_W[FORMS] = {
     {"#.W,([d32,B],I,d16)", NONE, 0, {17, 2, 0, 0}, {22, 2, 0, 0}, {25, 2, 3, 0}}, // MI7
     {"#.W,([d32,b],I,d32)", NONE, 0, {17, 2, 0, 0}, {22, 2, 0, 0}, {27, 2, 3, 0}}, // MI8
 };
-// The same, #.L. The row for MI2 is printed as a second ([d16,B],I,d32)
+// The same, #.L. The row for MI2 is printed as ([d16,B],I,d32), which is MI5. That this is a misprint is inferred: it
+// is between the rows for MI1 and MI3, next to the #.W row for MI2, and has the clocks of #.W plus 2, as its neighbours
 const Line FETCH_IMM_L[FORMS] = {
     {"#.L,Dn", NONE, 0, {1, 0, 0, 0}, {4, 0, 0, 0}, {5, 0, 1, 0}}, // DN
     {nullptr, NONE, 0, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}}, // AN

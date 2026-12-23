@@ -16,6 +16,7 @@
 // Not tested:
 // - The worst case where the table has less than for the cache case (MOVE #,<ea> and some of MOVE to ([B],I))
 // - What has no row: MOVES, MOVEM and CAS with -(An), the traps of CHK, CHK2 and a division by zero
+// - CMPI and BTST #,<ea> with the PC: the rows of 8.2.2 contradict each other
 // - BKPT, line F, trace, interrupts, CALLM and RTM of type $01, and RTE of other frames than format $0
 #include <stdint.h>
 #include <stdio.h>
@@ -50,7 +51,11 @@ public:
     uint64_t last = 0;         // the clock at the last call
     bool backwards = false;
 
-    static bool isData(uint32_t a) { return a < CODE || a >= STACK - 0x800; }
+    bool pcOperands = false; // the instruction reads operands in program space
+    // Instruction fetches are whole long words (UM 8-2). Operands in program space are not among the code
+    bool isData(uint32_t a, int size, int fc) const {
+        return (fc & 3) != 2 || size != 4 || (pcOperands && a >= STACK - 0x800);
+    }
     void put16(uint32_t a, uint32_t v) {
         mem[a] = (uint8_t)(v >> 8);
         mem[a + 1] = (uint8_t)v;
@@ -64,9 +69,9 @@ public:
         if (now < last) backwards = true;
         last = now;
     }
-    uint32_t in(uint32_t a, int size) {
+    uint32_t in(uint32_t a, int size, int fc) {
         clock();
-        (isData(a) ? data : program)++;
+        (isData(a, size, fc) ? data : program)++;
         uint32_t v = 0;
         for (int i = 0; i < size; i++) v = v << 8 | mem[(a + (uint32_t)i) % sizeof mem];
         return v;
@@ -76,9 +81,9 @@ public:
         data++;
         for (int i = 0; i < size; i++) mem[(a + (uint32_t)i) % sizeof mem] = (uint8_t)(v >> (8 * (size - 1 - i)));
     }
-    uint8_t read8(uint32_t a, int) override { return (uint8_t)in(a, 1); }
-    uint16_t read16(uint32_t a, int) override { return (uint16_t)in(a, 2); }
-    uint32_t read32(uint32_t a, int) override { return in(a, 4); }
+    uint8_t read8(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
+    uint16_t read16(uint32_t a, int fc) override { return (uint16_t)in(a, 2, fc); }
+    uint32_t read32(uint32_t a, int fc) override { return in(a, 4, fc); }
     void write8(uint32_t a, uint8_t v, int) override { out(a, 1, v); }
     void write16(uint32_t a, uint16_t v, int) override { out(a, 2, v); }
     void write32(uint32_t a, uint32_t v, int) override { out(a, 4, v); }
@@ -103,12 +108,13 @@ struct Code {
 };
 
 // The index is D7 = 8, or D6 with the PC, which the test sets. variant 0: the base is An, the index is suppressed or
-// comes after the pointer. 1: the base is An + Xn ("Form does not affect timing"). 2: the PC for An
+// comes after the pointer. 1: the base is An + Xn ("Form does not affect timing"). 2: the PC for An. 3: PC + Xn
 uint32_t d6 = 0;
+bool jump = false;       // the instruction goes to its effective address
 bool pcRelative = false; // at another address, the operand would not be aligned
 bool possible(int form, int variant) {
     if (!variant) return true;
-    if (variant == 1) return form >= B;
+    if (variant == 1 || variant == 3) return form >= B;
     return form == D16 || form == D8;
 }
 int addEa(Code& c, int form, int reg, int variant, uint32_t at) { // returns the mode and the register
@@ -121,6 +127,13 @@ int addEa(Code& c, int form, int reg, int variant, uint32_t at) { // returns the
         d6 = DATA + 0x10 - pc;
         c.add(0x6800);
         return 073;
+    }
+    uint32_t index = variant ? 0x7000 : 0x0040;
+    int field = 060 | reg;
+    if (variant == 3) { // the displacement is 16 in all of them
+        d6 = DATA + 0x10 - (at + 2 * (uint32_t)c.n) - (form == B || (form >= MI0 && form < MI3) ? 0 : 0x10);
+        index = 0x6000;
+        field = 073;
     }
     switch (form) {
     case DN: return reg;
@@ -139,26 +152,26 @@ int addEa(Code& c, int form, int reg, int variant, uint32_t at) { // returns the
     case D16B:
     case D32B: {
         const int size = form - B;
-        c.add((variant ? 0x7900u : 0x0140u) | (uint32_t)(size + 1) << 4);
+        c.add((variant ? 0x0900u | index : 0x0100u | index) | (uint32_t)(size + 1) << 4);
         if (size == 1) c.add(0x10);
         if (size == 2) c.addLong(0x10);
-        return 060 | reg;
+        return field;
     }
     }
     const int bd = (form - MI0) / 3, od = (form - MI0) % 3;
-    c.add(0x7900u | (uint32_t)(bd + 1) << 4 | (variant ? 0u : 4u) | (uint32_t)(od + 1));
+    c.add((variant ? 0x0900u | index : 0x7904u) | (uint32_t)(bd + 1) << 4 | (uint32_t)(od + 1));
     if (bd == 1) c.add(0x10);
     if (bd == 2) c.addLong(0x10);
     if (od == 1) c.add(0x10);
     if (od == 2) c.addLong(0x10);
-    return 060 | reg;
+    return field;
 }
 
 struct State {
     m68k::Registers r;
     uint32_t stack[4]; // on the stack
     int stackCount;
-    uint32_t vbr;
+    uint32_t data; // all of the memory from DATA to DATA + 0x400
 };
 
 State usual() {
@@ -170,6 +183,7 @@ State usual() {
     s.r.ssp = STACK;
     s.r.usp = STACK - 0x400;
     s.r.sr = 0x2700;
+    s.data = FILL;
     return s;
 }
 
@@ -181,12 +195,14 @@ struct Result {
 
 enum Before { NOTHING, WRITE }; // the instruction before
 
-// Runs `code` at CODE + 4 + 2 x shift, with a NOP or MOVE.L D0,(A6) before it. With the cache, a first run fills it
+// Runs `code` at CODE + 4 + 2 x shift, with a NOP or ST (A6) before it, which leave the flags alone. With the cache, a
+// first run fills it
 Result measure(const char* name, const Code& code, const State& s, bool cache, int shift, Before before, int waits) {
     m68k::BusClass cls;
     cls.waits.read8 = cls.waits.read16 = cls.waits.read32 = (uint8_t)waits;
     cls.waits.write8 = cls.waits.write16 = cls.waits.write32 = (uint8_t)waits;
     expect(cpu.setBusClass(0, cls), name, "setBusClass()");
+    bus.pcOperands = pcRelative && !jump;
     Result result = {0, 0, 0};
     m68k::ControlRegisters control;
     cpu.getControlRegisters(control);
@@ -196,10 +212,11 @@ Result measure(const char* name, const Code& code, const State& s, bool cache, i
     expect(cpu.setControlRegisters(control), name, "setControlRegisters()");
     for (int pass = cache ? 0 : 1; pass < 2; pass++) {
         for (uint32_t a = 0; a < sizeof bus.mem; a += 4) bus.put32(a, FILL);
+        for (uint32_t a = DATA; a < DATA + 0x400; a += 4) bus.put32(a, s.data);
         for (uint32_t a = CODE; a < HANDLER + 0x40; a += 2) bus.put16(a, NOP);
         for (uint32_t v = 0; v < 256; v++) bus.put32(VECTORS + 4 * v, HANDLER);
         uint32_t at = CODE + 2 + 2 * (uint32_t)shift;
-        if (before == WRITE) bus.put16(at, 0x2c80); // MOVE.L D0,(A6)
+        if (before == WRITE) bus.put16(at, 0x50d6);
         at += 2;
         for (int i = 0; i < code.n; i++) bus.put16(at + 2 * (uint32_t)i, code.w[i]);
         m68k::Registers r = s.r;
@@ -307,17 +324,19 @@ void testRow(const char* row, uint32_t op, unsigned forms, int flags = 0, const 
     const Line* const table = eaTable(line.ea, flags & LONG_IMMEDIATE);
     for (int form = 0; form < FORMS; form++) {
         if (!(forms >> form & 1)) continue;
-        for (int variant = 0; variant < 3; variant++) {
-            if (!possible(form, variant) || (variant == 2 && !(flags & PC_RELATIVE))) continue;
+        for (int variant = 0; variant < 4; variant++) {
+            if (!possible(form, variant) || (variant >= 2 && !(flags & PC_RELATIVE))) continue;
+            if (variant == 3 && line.ea == JUMP_EA) continue;
             Code c;
             c.add(0);
             for (int i = 0; i < between.n; i++) c.add(between.w[i]);
             d6 = 0;
             c.w[0] = (uint16_t)(op | (uint32_t)addEa(c, form, 0, variant, CODE + 4));
-            pcRelative = variant == 2;
+            pcRelative = variant >= 2;
+            jump = line.ea == JUMP_EA;
             Line both[2];
             int count = 0;
-            const int candidates[] = {form, form == D16B && variant == 1 ? (int)D16X : form == D16X ? (int)D16B : -1};
+            const int candidates[] = {form, form == D16B && (variant & 1) ? (int)D16X : form == D16X ? (int)D16B : -1};
             for (int f : candidates) {
                 if (f < 0 || !table || (!table[f].name && f != form)) continue;
                 if (!table[f].name) continue;
@@ -332,13 +351,16 @@ void testRow(const char* row, uint32_t op, unsigned forms, int flags = 0, const 
                 }
                 both[count++] = l;
             }
-            if (!count) continue; // no row
+            if (!count) { // only this one has no row
+                expect(line.ea == FETCH_IMM_EA && form == MI5, row, "no row for the address", form);
+                continue;
+            }
             char name[160];
             const char* const address = table[form].name ? table[form].name : "-";
             snprintf(name, sizeof name, "%s, %s, variant %d, %04x", row, address, variant, c.w[0]);
             compare(name, c, s, both, count, flags);
             d6 = 0;
-            pcRelative = false;
+            pcRelative = jump = false;
         }
     }
 }
@@ -384,7 +406,7 @@ void testTables() {
     for (const auto& m : moves) {
         for (int row = 3; row < MOVE_SOURCES; row++) {
             for (int column = 0; column < MOVE_DESTINATIONS; column++) {
-                // Compared with the row (B) and the column (An)+
+                // Compared with the row (B) and the column (An)+, which this can't check themselves
                 const int row0 = 11, column0 = 3;
                 const Time &a = m.t[row][column], &b = m.t[row][column0];
                 const Time &c = m.t[row0][column], &d = m.t[row0][column0];
@@ -416,28 +438,36 @@ void testMove() {
     for (int size = 0; size < 3; size++) {
         for (int row = 0; row < MOVE_SOURCES; row++) {
             for (int column = 0; column < MOVE_DESTINATIONS; column++) {
-                for (int variant = 0; variant < 4; variant++) {
+                for (int variant = 0; variant < 5; variant++) {
                     const int from = sources[row], to = destinations[column];
                     if ((from == IMMW && size == 2) || (from == IMML && size != 2)) continue;
                     if (size == 0 && to == AN) continue;
-                    // 3: Rn is An
-                    if (variant == 3 ? from != DN || !size : !possible(from, variant)) continue;
-                    // (d16,An,Xn) and (d16,B) with B = An + Xn: two rows fit. Tested with the other instructions
-                    if (from == D16X || to == D16X || (from == D16B && variant == 1)) continue;
+                    // 4: Rn is An
+                    if (variant == 4 ? from != DN || !size : !possible(from, variant)) continue;
                     Code c;
                     c.add(0);
                     d6 = 0;
-                    pcRelative = variant == 2;
-                    const int source = addEa(c, variant == 3 ? (int)AN : from, 0, variant == 3 ? 0 : variant, CODE + 4);
+                    pcRelative = variant == 2 || variant == 3;
+                    const int source = addEa(c, variant == 4 ? (int)AN : from, 0, variant == 4 ? 0 : variant, CODE + 4);
                     const int destination = addEa(c, to, 1, 0, CODE + 4);
                     c.w[0] = (uint16_t)(sizes[size] << 12 | (uint32_t)(destination & 7) << 9 |
                                         (uint32_t)(destination >> 3) << 6 | (uint32_t)source);
                     char name[96];
                     snprintf(name, sizeof name, "MOVE %04x, row %d, column %d, variant %d", c.w[0], row, column,
                              variant);
-                    Line l = {name, NONE, 0, MOVE_BEST[row][column], MOVE_CACHE[row][column], MOVE_WORST[row][column]};
-                    if (from == D16) l.cache.reads = l.best.reads; // a misprint: 12(2/0/1) to (d16,An,Xn)
-                    compare(name, c, usual(), &l, 1);
+                    // (d16,An,Xn) and (d16,B) with B = An + Xn: two rows or columns fit
+                    const int rows[] = {row, from == D16X ? row + 2 : from == D16B && (variant & 1) ? row - 2 : row};
+                    const int columns[] = {column, to == D16X ? column + 2 : column};
+                    Line l[4];
+                    int count = 0;
+                    for (int i = 0; i < 4; i++) {
+                        const int y = rows[i & 1], x = columns[i >> 1];
+                        if ((i & 1 && y == row) || (i >> 1 && x == column)) continue;
+                        l[count] = Line{name, NONE, 0, MOVE_BEST[y][x], MOVE_CACHE[y][x], MOVE_WORST[y][x]};
+                        if (y == 6 && x == 9) l[count].cache.reads = 1; // 12(2/0/1): a misprint
+                        count++;
+                    }
+                    compare(name, c, usual(), l, count);
                     d6 = 0;
                     pcRelative = false;
                 }
@@ -459,7 +489,8 @@ void testSpecialMove() {
     testRow("MOVE EA,CCR", 0x44c0, DATA_W, PC_RELATIVE);
     State s = usual();
     for (int i = 0; i < 8; i++) s.r.d[i] = i == 7 ? 8 : 0x2700;
-    testRow("MOVE EA,SR", 0x46c0, 1u << DN, 0, Code(), 0, s);
+    s.data = 0x27002700; // no memory indirect modes, as it is no address
+    testRow("MOVE EA,SR", 0x46c0, 1u << DN | (MEMORY & ((1u << MI0) - 1)), 0, Code(), 0, s);
     for (int n = 1; n < 6; n++) {
         const uint32_t list = (1u << n) - 1;
         testRow("MOVEM EA,RL", 0x4cc0, CONTROL | 1u << POST, PC_RELATIVE, Code().add(list << 1), n);
@@ -686,8 +717,8 @@ void testControl() {
     // FILL is also a descriptor and a frame of type $00
     testRow("CALLM (Type 0)", 0x06c0, CONTROL, PC_RELATIVE | COUNTS_OPEN, Code().add(0));
     testPlain("RTM (Type 0)", 0x06c1, COUNTS_OPEN);
-    testRow("JMP", 0x4ec0, CONTROL);
-    testRow("JSR", 0x4e80, CONTROL);
+    testRow("JMP", 0x4ec0, CONTROL, PC_RELATIVE);
+    testRow("JSR", 0x4e80, CONTROL, PC_RELATIVE);
     testRow("LEA", 0x43c0, CONTROL, PC_RELATIVE);
     testRow("PEA", 0x4840, CONTROL, PC_RELATIVE);
     testPlain("LINK.W", Code().add(0x4e51).add(0xfff0));
