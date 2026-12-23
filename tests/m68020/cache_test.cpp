@@ -937,7 +937,13 @@ void testState() {
         const char* name = "CpuState: holding register address";
         a.saveState(st);
         st.holdAddr |= 2;
+        m68k::CpuState before, after;
+        memset(&before, 0, sizeof before);
+        memset(&after, 0, sizeof after);
+        b.saveState(before);
         check(name, "loadState() with bit 1 set", b.loadState(st), 0);
+        b.saveState(after);
+        if (memcmp(&before, &after, sizeof before) != 0) expect(name, "a refused loadState() changed the Cpu", false);
     }
 }
 
@@ -1013,7 +1019,15 @@ void testOldModelStateFields() {
             if (field == 1) bad.cacheDisabled = true;
             if (field == 2) bad.holdAddr = 0x1000 | 1;
             if (field == 3) bad.holdData = 0x4e714e71;
+            m68k::CpuState before, after;
+            memset(&before, 0, sizeof before);
+            memset(&after, 0, sizeof after);
+            target.saveState(before);
             if (target.loadState(bad)) expect(name, what[field], false);
+            target.saveState(after);
+            // Refused: nothing changed (m68k.h, loadState())
+            if (memcmp(&before, &after, sizeof before) != 0)
+                expect(name, "a refused loadState() changed the Cpu", false);
         }
     }
 }
@@ -1028,8 +1042,11 @@ void testCcrImmediates() {
         uint16_t op, imm, ccr, want;
     } cases[] = {
         {"ANDI #$15,CCR", 0x023c, 0x0015, 0x1f, 0x15},
+        {"ANDI #$0E,CCR", 0x023c, 0x000e, 0x1a, 0x0a}, // overlapping: X cleared, only V and N stay
         {"ORI #$0A,CCR", 0x003c, 0x000a, 0x11, 0x1b},
+        {"ORI #$06,CCR", 0x003c, 0x0006, 0x05, 0x07}, // overlapping (Z in both), X stays clear
         {"EORI #$1F,CCR", 0x0a3c, 0x001f, 0x05, 0x1a},
+        {"EORI #$13,CCR", 0x0a3c, 0x0013, 0x15, 0x06}, // a partial mask: X and C toggled off, V on, Z kept
     };
     for (uint32_t cacrValue : {0u, E}) {
         for (const auto& c : cases) {
