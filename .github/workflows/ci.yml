@@ -122,8 +122,7 @@ jobs:
       - name: Install LLVM 18
         # the version that tests/coverage/gaps.txt was measured with
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang-18 llvm-18 libclang-rt-18-dev
+          .github/scripts/apt-install.sh clang-18 llvm-18 libclang-rt-18-dev
       - name: Cache SingleStepTests/m68000
         uses: actions/cache@v4
         with:
