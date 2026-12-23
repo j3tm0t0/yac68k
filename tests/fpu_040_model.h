@@ -368,6 +368,7 @@ inline void trapWith(State& s, m68k::fpu::FrameKind kind, int vector, bool post)
     s.pending = vector;
     s.trap.e1 = !s.trap.e3;
     s.trap.t = post;
+    s.trap.fpiarcu = s.fpiar; // choice: UM 9-42 only has "the instruction address register" of the unit
 }
 
 // The result of an operation with operands that the hardware supports
@@ -700,6 +701,118 @@ inline int conditional(State& s, int predicate, bool& result) {
     default: result = true; break;             // T
     }
     return 0;
+}
+
+// --- State frames (UM Figure 9-10, whose offsets divided by 4 are the indexes here)
+
+struct Frame {
+    int length; // long words
+    uint32_t w[25];
+};
+
+// Offset and mask of the named fields, all others are reserved. UNIMP
+const uint32_t kUnimplementedMask[13] = {
+    0xffff0000, 0x07ff0000, 0, 0xe7800000, 0xffff0000, 0xe0100000, 0x06100000, // to T
+    0xffff0000, 0xffffffff, 0xffffffff, 0xffff0000, 0xffffffff, 0xffffffff,    // FPTEMP, ETEMP
+};
+const uint32_t kBusyMask[25] = {
+    0xffff0000, 0, 0xfe000000, 0, 0, 0, 0xffff0000, 0xffffffff, 0xffffffff, // to WBTEMP
+    0, 0xffffffff, 0, 0,                                                    // FPIARCU
+    0x07ff0000, 0, 0xe7800000, 0xffff0000, 0xe0100000, 0x06100000,          // as UNIMP
+    0xffff0000, 0xffffffff, 0xffffffff, 0xffff0000, 0xffffffff, 0xffffffff,
+};
+
+// The length for a format word, 0 for a format error (UM 9-39; choice: every size byte with version 0)
+inline int lengthOf(uint32_t format) {
+    return format < 0x100 || format == 0x4100 ? 1 : format == 0x4130 ? 13 : format == 0x4160 ? 25 : 0;
+}
+
+inline Frame frameOf(const State& s) {
+    using namespace m68k::fpu;
+    Frame f = Frame();
+    f.length = 1;
+    const FrameKind kind = s.frameKind();
+    if (kind == kFrameNull) return f;
+    f.w[0] = 0x41000000;
+    if (kind == kFrameIdle) return f;
+    const TrapState& t = s.trap;
+    const bool busy = kind == kFrameBusy;
+    f.length = busy ? 25 : 13;
+    f.w[0] = busy ? 0x41600000 : 0x41300000;
+    if (busy) {
+        f.w[2] = (uint32_t)t.cuSavepc << 25;
+        f.w[6] = (uint32_t)t.wbtemp.signExp << 16;
+        f.w[7] = (uint32_t)(t.wbtemp.mant >> 32);
+        f.w[8] = (uint32_t)t.wbtemp.mant;
+        f.w[10] = t.fpiarcu;
+    }
+    uint32_t* w = busy ? f.w + 12 : f.w; // $34 is $04 of the short frame, and so on
+    w[1] = (uint32_t)t.cmdreg3b << 16;
+    w[3] = (uint32_t)t.stag << 29 | (uint32_t)t.wbtm66 << 26 | (uint32_t)t.guard << 25 | (uint32_t)t.round << 24 |
+           (uint32_t)t.sticky << 23;
+    w[4] = (uint32_t)t.cmdreg1b << 16;
+    w[5] = (uint32_t)t.dtag << 29 | (uint32_t)t.wbte15 << 20;
+    w[6] = (uint32_t)t.e1 << 26 | (uint32_t)t.e3 << 25 | (uint32_t)t.t << 20;
+    w[7] = (uint32_t)t.fptemp.signExp << 16;
+    w[8] = (uint32_t)(t.fptemp.mant >> 32);
+    w[9] = (uint32_t)t.fptemp.mant;
+    w[10] = (uint32_t)t.etemp.signExp << 16;
+    w[11] = (uint32_t)(t.etemp.mant >> 32);
+    w[12] = (uint32_t)t.etemp.mant;
+    return f;
+}
+
+// What is pending after FRESTORE (design 2.4: found as at the first time, from the frame, FPSR and FPCR)
+inline int restoredVector(const State& s) {
+    const TrapState& t = s.trap;
+    if (!t.e1 && !t.e3) return 0;
+    const int opclass = t.cmdreg1b >> 13, format = t.cmdreg1b >> 10 & 7;
+    if (s.frame == m68k::fpu::kFrameBusy && !t.e3) {
+        const bool packed = (opclass == 2 && format == 3) || (opclass == 3 && (format == 3 || format == 7));
+        if (packed || t.stag >= 4 || t.dtag >= 4) return 55;
+    }
+    uint32_t traps = (s.fpcr >> 8 & 0xff) | kOvfl | kUnfl;
+    if (!t.e3 && opclass == 3 && (format == 0 || format == 4 || format == 6)) traps |= kSnan | kOperr;
+    const uint32_t exc = s.fpsr >> 8 & traps & 0xff;
+    return exc & 1 && !(exc & ~1u) ? 49 : vectorOf((uint8_t)exc); // INEX1 alone: only from the program
+}
+
+// FRESTORE of a frame with a valid format word
+inline void restore(State& s, const uint32_t* w) {
+    using namespace m68k::fpu;
+    if (w[0] >> 24 == 0) {
+        s = resetState();
+        return;
+    }
+    s.used = true;
+    s.frameSaved();
+    s.trap = TrapState();
+    s.packed = false;
+    const uint32_t size = w[0] >> 16 & 0xff;
+    if (!size) return;
+    TrapState& t = s.trap;
+    s.frame = size == 0x60 ? kFrameBusy : kFrameUnimplemented;
+    if (size == 0x60) {
+        t.cuSavepc = (uint8_t)(w[2] >> 25);
+        t.wbtemp = Extended{(uint16_t)(w[6] >> 16), (uint64_t)w[7] << 32 | w[8]};
+        t.fpiarcu = w[10];
+        w += 12;
+    }
+    t.cmdreg3b = (uint16_t)(w[1] >> 16 & 0x7ff);
+    t.stag = (uint8_t)(w[3] >> 29);
+    t.wbtm66 = (w[3] >> 26 & 1) != 0;
+    t.guard = (w[3] >> 25 & 1) != 0;
+    t.round = (w[3] >> 24 & 1) != 0;
+    t.sticky = (w[3] >> 23 & 1) != 0;
+    t.cmdreg1b = (uint16_t)(w[4] >> 16);
+    t.dtag = (uint8_t)(w[5] >> 29);
+    t.wbte15 = (w[5] >> 20 & 1) != 0;
+    t.e1 = (w[6] >> 26 & 1) != 0;
+    t.e3 = (w[6] >> 25 & 1) != 0;
+    t.t = (w[6] >> 20 & 1) != 0;
+    t.fptemp = Extended{(uint16_t)(w[7] >> 16), (uint64_t)w[8] << 32 | w[9]};
+    t.etemp = Extended{(uint16_t)(w[10] >> 16), (uint64_t)w[11] << 32 | w[12]};
+    s.pending = restoredVector(s);
 }
 
 } // namespace model040
