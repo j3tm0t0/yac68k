@@ -305,7 +305,7 @@ the acknowledge loses it.
 Loop mode (UM appendix A): a DBcc that branches back to the instruction just before it (displacement -4), not traced,
 with an instruction of UM Table A-1 there. The first such branch reads the two words as usual; the next one starts loop
 mode, with the same 8 cycles but no bus cycle. In loop mode the looped instruction and the DBcc make no instruction
-fetch, and each pass takes the cycles of the loop mode tables. The loop ends when the DBcc does not branch (it then
+fetch, and each pass takes the cycles of the loop mode tables (waits added with `addCycles()` come on top). The loop ends when the DBcc does not branch (it then
 reads the two words after it), and on any exception. The manuals leave open, and this core chooses: an interrupt
 requested after the looped instruction is taken after the DBcc of the same pass (also before loop mode starts, so that
 the loop does not stop for it in the middle); a bus or address error in loop mode stores the loop state in the frame
