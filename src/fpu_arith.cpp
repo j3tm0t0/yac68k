@@ -29,6 +29,8 @@ U128 subtract(U128 a, U128 b) {
     return r;
 }
 
+bool less(U128 a, U128 b) { return a.hi != b.hi ? a.hi < b.hi : a.lo < b.lo; }
+
 // n: 0-63
 U128 shiftLeft(U128 a, int n) {
     if (n == 0) return a;
@@ -367,6 +369,78 @@ Extended mul(Context& c, Extended dst, Extended src) {
     return finish(c, c.precision, sign, exp, m);
 }
 
+Extended div(Context& c, Extended dst, Extended src) {
+    const Number d = unpack(dst), s = unpack(src);
+    if (d.kind == kNan || s.kind == kNan) return propagateNan(c, d, dst, s, src);
+    const bool sign = d.sign != s.sign;
+    if (d.kind == s.kind && d.kind != kFinite) return operandError(c); // 0 / 0, infinity / infinity
+    if (d.kind == kInfinity) return infinity(sign);
+    if (s.kind == kInfinity || d.kind == kZeroNumber) return zero(sign);
+    if (s.kind == kZeroNumber) {
+        c.exc |= kDz;
+        return infinity(sign);
+    }
+    // One quotient bit per step. rest < s.mant before each step, and bit 63 of the quotient is set.
+    int exp = d.exp - s.exp + kBias;
+    uint64_t rest = d.mant;
+    uint64_t q = 0;
+    int steps = 64;
+    if (rest >= s.mant) {
+        rest -= s.mant;
+        q = 1;
+        steps = 63;
+    } else {
+        exp--;
+    }
+    while (steps--) {
+        const bool carry = (rest & kTop) != 0;
+        rest <<= 1;
+        q <<= 1;
+        if (carry || rest >= s.mant) {
+            rest -= s.mant;
+            q |= 1;
+        }
+    }
+    // The rest of the quotient is rest / s.mant. It is never exactly 1/2: that quotient would have 65 bits, and its
+    // product with s.mant more than the 64 bits of d.mant.
+    U128 m = {q, 0};
+    if (rest) m.lo = rest > s.mant - rest ? kTop | 1 : 1;
+    return finish(c, c.precision, sign, exp, m);
+}
+
+Extended sqrt(Context& c, Extended src) {
+    const Number s = unpack(src);
+    if (s.kind == kNan) return quiet(c, src);
+    if (s.kind == kZeroNumber) return zero(s.sign);
+    if (s.sign) return operandError(c);
+    if (s.kind == kInfinity) return infinity(false);
+    // The root of mant * 2^63 (even exponent) or mant * 2^64 (odd exponent), two bits of the radicand per step
+    const int e = s.exp + kBias;
+    U128 radicand = {s.mant, 0};
+    if (!(e & 1)) radicand = shiftRightSticky(radicand, 1);
+    U128 rest = {0, 0};
+    uint64_t root = 0;
+    for (int i = 0; i < 64; i++) {
+        rest = shiftLeft(rest, 2);
+        rest.lo |= radicand.hi >> 62;
+        radicand = shiftLeft(radicand, 2);
+        const U128 trial = {root >> 62, (root << 2) | 1};
+        root <<= 1;
+        if (!less(rest, trial)) {
+            rest = subtract(rest, trial);
+            root |= 1;
+        }
+    }
+    // The exact root is above root + 1/2 if rest > root, and never equal to it
+    U128 m = {root, 0};
+    if (rest.hi || rest.lo > root) {
+        m.lo = kTop | 1;
+    } else if (rest.lo) {
+        m.lo = 1;
+    }
+    return finish(c, c.precision, false, e >> 1, m);
+}
+
 uint8_t compare(Context& c, Extended dst, Extended src) {
     const Number d = unpack(dst), s = unpack(src);
     if (d.kind == kNan || s.kind == kNan) {
@@ -387,6 +461,59 @@ uint8_t compare(Context& c, Extended dst, Extended src) {
     if (bothZero || (order == 0 && d.sign == s.sign)) return (uint8_t)(kCcZ | (d.sign ? kCcN : 0));
     const bool negative = d.sign != s.sign ? d.sign : (order < 0) != d.sign;
     return (uint8_t)(negative ? kCcN : 0);
+}
+
+Extended remainder(Context& c, Extended dst, Extended src, bool nearest, uint8_t& quotient) {
+    const Number d = unpack(dst), s = unpack(src);
+    if (d.kind == kNan || s.kind == kNan) return propagateNan(c, d, dst, s, src);
+    if (d.kind == kInfinity || s.kind == kZeroNumber) return operandError(c);
+    const uint8_t quotientSign = d.sign != s.sign ? 0x80 : 0;
+    quotient = quotientSign;
+    if (d.kind == kZeroNumber) return zero(d.sign);
+    if (s.kind == kInfinity || d.exp < s.exp - 1) return finish(c, d.sign, d.exp, d.mant);
+
+    bool sign = d.sign;
+    int exp = s.exp;
+    uint64_t rest = d.mant;
+    uint32_t q = 0;
+    if (d.exp < s.exp) {
+        // 1/4 < |dst / src| < 1: the quotient is 0, or 1 if rounding to nearest and |dst| > |src| / 2
+        exp = d.exp;
+        if (nearest && rest > s.mant) {
+            rest = s.mant - (rest - s.mant);
+            q = 1;
+            sign = !sign;
+        }
+    } else {
+        for (int steps = d.exp - s.exp;; steps--) {
+            if (rest >= s.mant) {
+                rest -= s.mant;
+                q |= 1;
+            }
+            // rest < s.mant
+            if (steps == 0) break;
+            q <<= 1;
+            if (rest & kTop) {
+                // 2 * rest >= 2^64 > s.mant: subtract here, where the carry is known. The result is below s.mant.
+                rest = (rest << 1) - s.mant;
+                q |= 1;
+            } else {
+                rest <<= 1;
+            }
+        }
+        if (nearest) {
+            const uint64_t other = s.mant - rest;
+            if (rest > other || (rest == other && (q & 1))) {
+                rest = other;
+                q++;
+                sign = !sign;
+            }
+        }
+    }
+    quotient = (uint8_t)(quotientSign | (q & 0x7f));
+    if (rest == 0) return zero(d.sign);
+    const int shift = leadingZeros(rest);
+    return finish(c, sign, exp - shift, rest << shift);
 }
 
 } // namespace fpu

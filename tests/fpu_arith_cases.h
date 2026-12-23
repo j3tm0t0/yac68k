@@ -13,6 +13,7 @@ using m68k::fpu::Extended;
 enum Op {
     kMove, kToSingle, kToDouble, kToExtended, kToByte, kToWord, kToLong, kFromSingle, kFromDouble, kFromLong,
     kAdd, kSub, kMul, kCompare,
+    kDiv, kSqrt, kRem, kMod,
     kOps
 };
 
@@ -20,7 +21,7 @@ struct Case {
     Op op;
     m68k::fpu::Rounding rounding;
     m68k::fpu::Precision precision;
-    Extended dst, src; // the conversions use src only
+    Extended dst, src; // the monadic operations use src only
     uint64_t bits;     // operand of kFrom...
 };
 
@@ -28,12 +29,15 @@ struct Result {
     Extended x;       // in an FP register or stored as X
     uint64_t bits;    // stored in another format, or the condition codes of kCompare
     uint8_t exc;
+    uint8_t quotient; // kUnchanged if the operation did not set it
 };
+
+const uint8_t kUnchanged = 0x55;
 
 inline Result run(const Case& t) {
     using namespace m68k::fpu;
     Context c = {t.rounding, t.precision, 0};
-    Result r = {{0, 0}, 0, 0};
+    Result r = {{0, 0}, 0, 0, kUnchanged};
     switch (t.op) {
     case kMove: r.x = move(c, t.src); break;
     case kToSingle: r.bits = toSingle(c, t.src); break;
@@ -48,7 +52,11 @@ inline Result run(const Case& t) {
     case kAdd: r.x = add(c, t.dst, t.src); break;
     case kSub: r.x = sub(c, t.dst, t.src); break;
     case kMul: r.x = mul(c, t.dst, t.src); break;
+    case kDiv: r.x = div(c, t.dst, t.src); break;
+    case kSqrt: r.x = sqrt(c, t.src); break;
     case kCompare: r.bits = compare(c, t.dst, t.src); break;
+    case kRem: r.x = remainder(c, t.dst, t.src, true, r.quotient); break;
+    case kMod: r.x = remainder(c, t.dst, t.src, false, r.quotient); break;
     default: break;
     }
     r.exc = c.exc;
@@ -151,6 +159,11 @@ private:
         target += (int)below(131) - 65;
         switch (t.op) {
         case kMul: setExp(t.dst, target - s + 0x3fff); break;
+        case kDiv: setExp(t.dst, target + s - 0x3fff); break;
+        case kSqrt:
+            t.src.signExp &= 0x7fff;
+            setExp(t.src, 2 * target - 0x3fff + (int)below(2));
+            break;
         default:
             // Close exponents: cancellation, ties, small quotients
             setExp(t.dst, s + (int)below(141) - 70);
@@ -165,7 +178,20 @@ private:
     // Exact results and their neighbours
     void construct(Case& t) {
         const uint64_t a = (random() >> 32) | 0x80000000u, b = (random() >> 32) | 0x80000000u;
+        const uint64_t low = below(3); // -1, 0, +1 unit
         switch (t.op) {
+        case kSqrt:
+            t.src.mant = a * a + low - 1;
+            t.src.signExp &= 0x7fff;
+            break;
+        case kDiv:
+        case kRem:
+        case kMod:
+            t.dst.mant = a * b + low - 1;
+            t.src.mant = a << 32;
+            // dst / src = b / 2, a tie if b is odd
+            if (t.op != kDiv && below(2)) setExp(t.dst, (t.src.signExp & 0x7fff) + 31);
+            break;
         case kMul:
             t.dst.mant = a << 32;
             t.src.mant = (b << 32) | (uint64_t)(below(3) ? 0 : 0x80000000u);
@@ -203,7 +229,7 @@ public:
         word(r.x.signExp);
         word(r.x.mant);
         word(r.bits);
-        word(r.exc);
+        word((uint64_t)r.exc << 8 | r.quotient);
     }
     uint64_t value() const { return h_; }
 
@@ -226,6 +252,6 @@ inline uint64_t checksum(uint32_t cases) {
 
 // The value of checksum(kChecksumCases). fpu_oracle_test checks these cases, and then this value.
 const uint32_t kChecksumCases = 20000;
-const uint64_t kChecksum = 0x81ff2312d83788b9ULL;
+const uint64_t kChecksum = 0xc076f43c4f32ced9ULL;
 
 } // namespace fpu_cases

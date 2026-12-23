@@ -126,6 +126,17 @@ void testNan() {
     c.exc = 0;
     CHECK_X(sub(c, fromInteger(1), signaling), 0x7fff, 0x4000000000000789ULL);
     CHECK_EQ(c.exc, kSnan);
+    c.exc = 0;
+    CHECK_X(div(c, quietNan, signaling), 0xffff, 0x4000000000000123ULL);
+    CHECK_EQ(c.exc, kSnan);
+    c.exc = 0;
+    CHECK_X(sqrt(c, signaling), 0x7fff, 0x4000000000000789ULL);
+    CHECK_EQ(c.exc, kSnan);
+    c.exc = 0;
+    uint8_t q = 0x5a;
+    CHECK_X(remainder(c, otherNan, kZero, true, q), 0x7fff, 0xc000000000000456ULL);
+    CHECK_EQ(q, 0x5a);
+    CHECK_EQ(c.exc, 0);
 }
 
 void testStore() {
@@ -221,6 +232,41 @@ void testMultiply() {
     CHECK_EQ(c.exc, kUnfl | kInex2);
 }
 
+void testDivide() {
+    Context c = ctx();
+    CHECK_X(div(c, fromInteger(42), fromInteger(-7)), 0xc001, 0xc000000000000000ULL);
+    CHECK_X(div(c, fromInteger(-7), kInf), 0x8000, 0);
+    CHECK_X(div(c, kZero, fromInteger(-7)), 0x8000, 0);
+    CHECK_X(div(c, kInf, kMinusZero), 0xffff, 0); // no DZ: the dividend is not in range
+    CHECK_EQ(c.exc, 0);
+    CHECK_X(div(c, fromInteger(1), fromInteger(3)), 0x3ffd, 0xaaaaaaaaaaaaaaabULL);
+    CHECK_EQ(c.exc, kInex2);
+    c.exc = 0;
+    CHECK_X(div(c, fromInteger(1), kMinusZero), 0xffff, 0);
+    CHECK_EQ(c.exc, kDz);
+    c.exc = 0;
+    CHECK_X(div(c, kZero, kZero), 0x7fff, kOnes);
+    CHECK_X(div(c, kInf, kMinusInf), 0x7fff, kOnes);
+    CHECK_EQ(c.exc, kOperr);
+    c = ctx(kToZero);
+    CHECK_X(div(c, fromInteger(1), fromInteger(3)), 0x3ffd, 0xaaaaaaaaaaaaaaaaULL);
+}
+
+void testSqrt() {
+    Context c = ctx();
+    CHECK_X(sqrt(c, fromInteger(144)), 0x4002, 0xc000000000000000ULL);
+    CHECK_X(sqrt(c, ext(0, 1)), 0x3fff - 8223, kOne); // 2^-16446
+    CHECK_X(sqrt(c, kMinusZero), 0x8000, 0);
+    CHECK_X(sqrt(c, kInf), 0x7fff, 0);
+    CHECK_EQ(c.exc, 0);
+    CHECK_X(sqrt(c, fromInteger(2)), 0x3fff, 0xb504f333f9de6484ULL);
+    CHECK_EQ(c.exc, kInex2);
+    c.exc = 0;
+    CHECK_X(sqrt(c, fromInteger(-1)), 0x7fff, kOnes);
+    CHECK_X(sqrt(c, kMinusInf), 0x7fff, kOnes);
+    CHECK_EQ(c.exc, kOperr);
+}
+
 // The table of FCMP (UM 4-30). The I bit is never set.
 void testCompare() {
     const Extended v[] = {kMinusInf, fromInteger(-2), fromInteger(-1), kMinusZero,
@@ -237,6 +283,40 @@ void testCompare() {
     CHECK_EQ(compare(c, fromInteger(1), ext(0x3fff, kOne + 1)), kCcN);
     CHECK_EQ(compare(c, ext(0x4000, 0x4000000000000000ULL), fromInteger(1)), kCcZ); // unnormalized 1.0
     CHECK_EQ(c.exc, 0);
+}
+
+void testRemainder() {
+    Context c = ctx();
+    uint8_t q = 0;
+    CHECK_X(remainder(c, fromInteger(17), fromInteger(5), false, q), 0x4000, kOne); // 17 = 3 * 5 + 2
+    CHECK_EQ(q, 3);
+    CHECK_X(remainder(c, fromInteger(18), fromInteger(-5), true, q), 0xc000, kOne); // 18 = 4 * 5 - 2
+    CHECK_EQ(q, 0x84);
+    CHECK_X(remainder(c, fromInteger(18), fromInteger(-5), false, q), 0x4000, 0xc000000000000000ULL);
+    CHECK_EQ(q, 0x83);
+    CHECK_X(remainder(c, fromInteger(15), fromInteger(10), true, q), 0xc001, 0xa000000000000000ULL); // tie: N = 2
+    CHECK_EQ(q, 2);
+    CHECK_X(remainder(c, fromInteger(5), fromInteger(10), true, q), 0x4001, 0xa000000000000000ULL);  // tie: N = 0
+    CHECK_EQ(q, 0);
+    CHECK_X(remainder(c, fromInteger(25), fromInteger(10), true, q), 0x4001, 0xa000000000000000ULL); // tie: N = 2
+    CHECK_EQ(q, 2);
+    CHECK_X(remainder(c, fromInteger(6), fromInteger(10), true, q), 0xc001, kOne);
+    CHECK_EQ(q, 1);
+    CHECK_X(remainder(c, fromInteger(-1000), fromInteger(1), true, q), 0x8000, 0); // the zero has the sign of dst
+    CHECK_EQ(q, 0x80 | (1000 & 0x7f));
+    CHECK_X(remainder(c, kMinusZero, fromInteger(3), true, q), 0x8000, 0);
+    CHECK_EQ(q, 0x80);
+    CHECK_X(remainder(c, fromInteger(3), kMinusInf, false, q), 0x4000, 0xc000000000000000ULL);
+    CHECK_EQ(q, 0x80);
+    // The largest difference of exponents: 2^(16383 + 16446) is a multiple of the smallest number
+    CHECK_X(remainder(c, ext(0x7ffe, kOne), ext(0, 1), false, q), 0, 0);
+    CHECK_EQ(q, 0);
+    CHECK_EQ(c.exc, 0);
+    q = 0x5a;
+    CHECK_X(remainder(c, kInf, fromInteger(3), true, q), 0x7fff, kOnes);
+    CHECK_X(remainder(c, fromInteger(3), kZero, false, q), 0x7fff, kOnes);
+    CHECK_EQ(q, 0x5a);
+    CHECK_EQ(c.exc, kOperr);
 }
 
 // One test for each row of the table in docs/fpu.md, in the same order
@@ -281,6 +361,29 @@ void testChoices() {
     CHECK_EQ(compare(c, ext(0xffff, kOnes), ext(0x7fff, kOnes)), kCcN | kCcNan);
     CHECK_EQ(compare(c, fromInteger(-1), ext(0x7fff, kOnes)), kCcNan);
     CHECK_EQ(compare(c, fromInteger(1), ext(0xffff, kOnes)), kCcN | kCcNan);
+
+    // INEX2 after FREM
+    uint8_t q = 0;
+    c = ctx(kToNearest, kSingle);
+    CHECK_X(remainder(c, ext(0x3fff, kOne + 1), fromInteger(4), true, q), 0x3fff, kOne);
+    CHECK_EQ(c.exc, kInex2);
+
+    // OVFL after FREM and FMOD
+    for (int nearest = 0; nearest < 2; nearest++) {
+        c = ctx(kToNearest, kSingle);
+        CHECK_X(remainder(c, ext(0x5000, kOne), ext(0x5001, kOne), nearest != 0, q), 0x7fff, 0);
+        CHECK_EQ(c.exc, kOvfl);
+    }
+
+    // Quotient byte when FREM or FMOD has an operand error or a NAN
+    q = 0x5a;
+    c = ctx();
+    remainder(c, kInf, fromInteger(3), true, q);
+    CHECK_EQ(c.exc, kOperr);
+    c.exc = 0;
+    remainder(c, fromInteger(3), ext(0x7fff, kOnes), false, q);
+    CHECK_EQ(c.exc, 0);
+    CHECK_EQ(q, 0x5a);
 }
 
 } // namespace
@@ -293,6 +396,9 @@ int main() {
     testAdd();
     testMultiply();
     testCompare();
+    testDivide();
+    testSqrt();
+    testRemainder();
     testChoices();
     CHECK_EQ(fpu_cases::checksum(fpu_cases::kChecksumCases), fpu_cases::kChecksum);
     printf(failures ? "FAILED: %d\n" : "OK\n", failures);
