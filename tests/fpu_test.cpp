@@ -598,8 +598,10 @@ void testSincos() {
     CHECK_EQ(equal(stateOf(fpu).fp[2], sine), 1);
     CHECK_EQ(equal(stateOf(fpu).fp[5], cosine), 1);
     CHECK_EQ(stateOf(fpu).fpsr, 0x00000208);
+    set(fpu, 2, kZeroX);
     runWord(fpu, 1 << 10 | 2 << 7 | 0x32); // the same register: the sine stays
     CHECK_EQ(equal(stateOf(fpu).fp[2], sine), 1);
+    set(fpu, 2, kZeroX);
     runWord(fpu, 1 << 10 | 2 << 7 | 0x31); // the operand is read first
     CHECK_EQ(equal(stateOf(fpu).fp[2], sine), 1);
     CHECK_EQ(equal(stateOf(fpu).fp[1], cosine), 1);
