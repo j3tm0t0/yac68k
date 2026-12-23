@@ -100,7 +100,15 @@ defined inline in `src/m68k.cpp` and cannot be called from other files.
 
 ## Connecting memory and I/O
 
-Derive from `m68k::Bus` and pass it to `m68k::Cpu`. See [examples/hello.cpp](examples/hello.cpp) for a complete program.
+Derive from `m68k::Bus` and pass it to `m68k::Cpu`. Complete programs, built and run as tests (`ctest`):
+
+- [examples/hello.cpp](examples/hello.cpp): the smallest one. 64 KB of RAM, a short program and an output port.
+- [examples/board.cpp](examples/board.cpp): an invented board with ROM, RAM, a timer interrupt (level 6,
+  autovectored), a console output, a switch input and bus errors for unmapped addresses. Shows the host loop that
+  runs the CPU up to the next device event, updates the interrupt line, and skips ahead while the CPU waits in STOP.
+- [examples/fastpages_savestate.cpp](examples/fastpages_savestate.cpp): the same program with and without fast
+  pages (same result and cycle count, no bus calls for the mapped page), and a save state restored into a new
+  `Cpu` that finishes with the same result and cycle count.
 
 ```cpp
 class Board : public m68k::Bus {
@@ -236,7 +244,7 @@ cd build && ctest
   values that are not BCD; the cycles of DIVU / DIVS are only checked against a range.
 - `cpu_api_test`: fast pages, `waitingInStop()`, the halted state, spurious and autovectored interrupts,
   bus error frames, `run()` across a bus error, `loadState()` checks.
-- `hello`: the example.
+- `hello`, `board`, `fastpages_savestate`: the examples.
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
   the test data is given with `YAC68K_SST_DIR`.
 
