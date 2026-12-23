@@ -7,33 +7,6 @@
 # <set> is unit (unit tests alone), unit+sst (with SingleStepTests) or all (both). There are no line numbers: <which>
 # counts the lines with the same text in the file, "2,5-7" being the second and the fifth to seventh.
 
-# Unreachable: every value the switch can get has a case, so neither "no case matches" nor the return after it can
-# happen (the callers pass a 2 or 3 bit field and have excluded the other values). To be removed: issue #12.
-all src/m68k_decode.inc line 1-15 return nullptr;
-all src/m68k_decode.inc never-true@013 1-10 switch (sz) {
-all src/m68k_decode.inc never-true@013 1-2 switch (type) {
-all src/m68k_decode.inc never-true@013 1-2 switch (t) {
-all src/m68k_decode.inc never-true@013 1 switch (op >> 12) {
-all src/m68k.cpp line 1-2 return 0;
-all src/m68k.cpp never-true@013 1-2 switch (mode) {
-all src/m68k.cpp never-true@017 1-2 switch (reg) {
-all src/m68k_ops.inc never-true@013 1 switch ((op >> 3) & 0x1f) {
-
-# Unreachable: conditions that earlier returns in the same function have already decided. To be removed: issue #12.
-all src/m68k_decode.inc never-false@009 1 if (opmode >= 4 && opmode <= 6) return eaOk(op, EA_MALT) ? arithDnEa<OP>(sz) : nullptr;
-all src/m68k_decode.inc never-false@024 1 if (opmode >= 4 && opmode <= 6) return eaOk(op, EA_MALT) ? arithDnEa<OP>(sz) : nullptr;
-all src/m68k_decode.inc never-false@036 1 if ((op & 0xff00) == 0x4000 && sz != 3) return eaOk(op, EA_DALT) ? unary<UN_NEGX>(sz) : nullptr;
-all src/m68k_decode.inc never-false@036 1 if ((op & 0xff00) == 0x4400 && sz != 3) return eaOk(op, EA_DALT) ? unary<UN_NEG>(sz) : nullptr;
-all src/m68k_decode.inc never-false@036 1 if ((op & 0xff00) == 0x4600 && sz != 3) return eaOk(op, EA_DALT) ? unary<UN_NOT>(sz) : nullptr;
-all src/m68k_decode.inc never-false@036 1 if ((op & 0xff80) == 0x4880 && mode != 0) {
-all src/m68k_decode.inc never-false@036 1 if ((op & 0xff00) == 0x4a00 && sz != 3) return eaOk(op, EA_DALT) ? tst(sz) : nullptr;
-all src/m68k_ops.inc line 1 writeLongLowFirst<4>(daddr, v);
-
-# Dead code: push16() has no caller. To be removed: issue #12.
-all src/m68k.cpp line 1 void Cpu::push16(uint16_t v) {
-all src/m68k.cpp line 1 a_[7] -= 2;
-all src/m68k.cpp line 1 write<2>(a_[7], v);
-
 # A pending NMI is taken by the same step() that samples it, so nmiPending_ is still set afterwards only in a state
 # that the caller made up for loadState().
 all src/m68k.cpp never-false@030 1 if (ipl_ > imask_ || ipl_ == 7) {

@@ -37,125 +37,112 @@ bool eaOk(uint16_t op, int set) { return (eaBit((op >> 3) & 7, op & 7) & set) !=
 
 using H = Cpu::Handler;
 
+// switch の最後の場合は default にする: 呼び出し側は 2 ビットの値を渡し、サイズでは 3 を除いてある
 template <int OP> H arithEaDn(int sz) {
     switch (sz) {
     case 0: return &Cpu::thunk<&Cpu::opArithEaDn<1, OP>>;
     case 1: return &Cpu::thunk<&Cpu::opArithEaDn<2, OP>>;
-    case 2: return &Cpu::thunk<&Cpu::opArithEaDn<4, OP>>;
+    default: return &Cpu::thunk<&Cpu::opArithEaDn<4, OP>>;
     }
-    return nullptr;
 }
 template <int OP> H arithDnEa(int sz) {
     switch (sz) {
     case 0: return &Cpu::thunk<&Cpu::opArithDnEa<1, OP>>;
     case 1: return &Cpu::thunk<&Cpu::opArithDnEa<2, OP>>;
-    case 2: return &Cpu::thunk<&Cpu::opArithDnEa<4, OP>>;
+    default: return &Cpu::thunk<&Cpu::opArithDnEa<4, OP>>;
     }
-    return nullptr;
 }
 template <bool SUB> H addxSubx(int sz) {
     switch (sz) {
     case 0: return &Cpu::thunk<&Cpu::opAddxSubx<1, SUB>>;
     case 1: return &Cpu::thunk<&Cpu::opAddxSubx<2, SUB>>;
-    case 2: return &Cpu::thunk<&Cpu::opAddxSubx<4, SUB>>;
+    default: return &Cpu::thunk<&Cpu::opAddxSubx<4, SUB>>;
     }
-    return nullptr;
 }
 template <int OP> H imm(int sz) {
     switch (sz) {
     case 0: return &Cpu::thunk<&Cpu::opImm<1, OP>>;
     case 1: return &Cpu::thunk<&Cpu::opImm<2, OP>>;
-    case 2: return &Cpu::thunk<&Cpu::opImm<4, OP>>;
+    default: return &Cpu::thunk<&Cpu::opImm<4, OP>>;
     }
-    return nullptr;
 }
 template <int OP> H unary(int sz) {
     switch (sz) {
     case 0: return &Cpu::thunk<&Cpu::opUnary<1, OP>>;
     case 1: return &Cpu::thunk<&Cpu::opUnary<2, OP>>;
-    case 2: return &Cpu::thunk<&Cpu::opUnary<4, OP>>;
+    default: return &Cpu::thunk<&Cpu::opUnary<4, OP>>;
     }
-    return nullptr;
 }
 H addq(int sz) {
     switch (sz) {
     case 0: return &Cpu::thunk<&Cpu::opAddq<1>>;
     case 1: return &Cpu::thunk<&Cpu::opAddq<2>>;
-    case 2: return &Cpu::thunk<&Cpu::opAddq<4>>;
+    default: return &Cpu::thunk<&Cpu::opAddq<4>>;
     }
-    return nullptr;
 }
 H subq(int sz) {
     switch (sz) {
     case 0: return &Cpu::thunk<&Cpu::opSubq<1>>;
     case 1: return &Cpu::thunk<&Cpu::opSubq<2>>;
-    case 2: return &Cpu::thunk<&Cpu::opSubq<4>>;
+    default: return &Cpu::thunk<&Cpu::opSubq<4>>;
     }
-    return nullptr;
 }
 H tst(int sz) {
     switch (sz) {
     case 0: return &Cpu::thunk<&Cpu::opTst<1>>;
     case 1: return &Cpu::thunk<&Cpu::opTst<2>>;
-    case 2: return &Cpu::thunk<&Cpu::opTst<4>>;
+    default: return &Cpu::thunk<&Cpu::opTst<4>>;
     }
-    return nullptr;
 }
 H cmpm(int sz) {
     switch (sz) {
     case 0: return &Cpu::thunk<&Cpu::opCmpm<1>>;
     case 1: return &Cpu::thunk<&Cpu::opCmpm<2>>;
-    case 2: return &Cpu::thunk<&Cpu::opCmpm<4>>;
+    default: return &Cpu::thunk<&Cpu::opCmpm<4>>;
     }
-    return nullptr;
 }
 template <int TYPE, bool LEFT> H shiftReg(int sz) {
     switch (sz) {
     case 0: return &Cpu::thunk<&Cpu::opShiftReg<1, TYPE, LEFT>>;
     case 1: return &Cpu::thunk<&Cpu::opShiftReg<2, TYPE, LEFT>>;
-    case 2: return &Cpu::thunk<&Cpu::opShiftReg<4, TYPE, LEFT>>;
+    default: return &Cpu::thunk<&Cpu::opShiftReg<4, TYPE, LEFT>>;
     }
-    return nullptr;
 }
 template <bool LEFT> H shiftRegType(int type, int sz) {
     switch (type) {
     case SH_AS: return shiftReg<SH_AS, LEFT>(sz);
     case SH_LS: return shiftReg<SH_LS, LEFT>(sz);
     case SH_ROX: return shiftReg<SH_ROX, LEFT>(sz);
-    case SH_RO: return shiftReg<SH_RO, LEFT>(sz);
+    default: return shiftReg<SH_RO, LEFT>(sz);
     }
-    return nullptr;
 }
 template <bool LEFT> H shiftMemType(int type) {
     switch (type) {
     case SH_AS: return &Cpu::thunk<&Cpu::opShiftMem<SH_AS, LEFT>>;
     case SH_LS: return &Cpu::thunk<&Cpu::opShiftMem<SH_LS, LEFT>>;
     case SH_ROX: return &Cpu::thunk<&Cpu::opShiftMem<SH_ROX, LEFT>>;
-    case SH_RO: return &Cpu::thunk<&Cpu::opShiftMem<SH_RO, LEFT>>;
+    default: return &Cpu::thunk<&Cpu::opShiftMem<SH_RO, LEFT>>;
     }
-    return nullptr;
 }
 H bitDyn(int t) {
     switch (t) {
     case 0: return &Cpu::thunk<&Cpu::opBitDyn<BIT_TST>>;
     case 1: return &Cpu::thunk<&Cpu::opBitDyn<BIT_CHG>>;
     case 2: return &Cpu::thunk<&Cpu::opBitDyn<BIT_CLR>>;
-    case 3: return &Cpu::thunk<&Cpu::opBitDyn<BIT_SET>>;
+    default: return &Cpu::thunk<&Cpu::opBitDyn<BIT_SET>>;
     }
-    return nullptr;
 }
 H bitImm(int t) {
     switch (t) {
     case 0: return &Cpu::thunk<&Cpu::opBitImm<BIT_TST>>;
     case 1: return &Cpu::thunk<&Cpu::opBitImm<BIT_CHG>>;
     case 2: return &Cpu::thunk<&Cpu::opBitImm<BIT_CLR>>;
-    case 3: return &Cpu::thunk<&Cpu::opBitImm<BIT_SET>>;
+    default: return &Cpu::thunk<&Cpu::opBitImm<BIT_SET>>;
     }
-    return nullptr;
 }
 
 // 加減算・論理演算 (0x8, 0x9, 0xB, 0xC, 0xD 系の共通部分)
-// OP_EA_DN: <ea>,Dn  OP_DN_EA: Dn,<ea>
+// OP_EA_DN: <ea>,Dn  OP_DN_EA: Dn,<ea>。opmode の 3 と 7 (ワードとロングの別の命令) は呼び出し側で処理してある
 template <int OP> H arith(uint16_t op, int eaDnSet) {
     int opmode = (op >> 6) & 7;
     int sz = opmode & 3;
@@ -164,8 +151,7 @@ template <int OP> H arith(uint16_t op, int eaDnSet) {
         if (sz == 0) set &= ~EA_AN;
         return eaOk(op, set) ? arithEaDn<OP>(sz) : nullptr;
     }
-    if (opmode >= 4 && opmode <= 6) return eaOk(op, EA_MALT) ? arithDnEa<OP>(sz) : nullptr;
-    return nullptr;
+    return eaOk(op, EA_MALT) ? arithDnEa<OP>(sz) : nullptr;
 }
 
 H decodeLine0(uint16_t op) {
@@ -221,7 +207,6 @@ H decodeMove(uint16_t op) {
 
 H decodeLine4(uint16_t op) {
     int sz = (op >> 6) & 3;
-    int mode = (op >> 3) & 7;
     switch (op) {
     case 0x4afc: return &Cpu::thunk<&Cpu::opIllegal>;
     case 0x4e70: return &Cpu::thunk<&Cpu::opReset>;
@@ -243,16 +228,17 @@ H decodeLine4(uint16_t op) {
     if ((op & 0xffc0) == 0x40c0) return eaOk(op, EA_DALT) ? &Cpu::thunk<&Cpu::opMoveFromSr> : nullptr;
     if ((op & 0xffc0) == 0x44c0) return eaOk(op, EA_DATA) ? &Cpu::thunk<&Cpu::opMoveToCcr> : nullptr;
     if ((op & 0xffc0) == 0x46c0) return eaOk(op, EA_DATA) ? &Cpu::thunk<&Cpu::opMoveToSr> : nullptr;
-    if ((op & 0xff00) == 0x4000 && sz != 3) return eaOk(op, EA_DALT) ? unary<UN_NEGX>(sz) : nullptr;
+    // ここから先の 0x40、0x44、0x46、0x4a では、サイズの 3 は上の命令 (0x4a は TAS) として処理してある
+    if ((op & 0xff00) == 0x4000) return eaOk(op, EA_DALT) ? unary<UN_NEGX>(sz) : nullptr;
     if ((op & 0xff00) == 0x4200 && sz != 3) return eaOk(op, EA_DALT) ? unary<UN_CLR>(sz) : nullptr;
-    if ((op & 0xff00) == 0x4400 && sz != 3) return eaOk(op, EA_DALT) ? unary<UN_NEG>(sz) : nullptr;
-    if ((op & 0xff00) == 0x4600 && sz != 3) return eaOk(op, EA_DALT) ? unary<UN_NOT>(sz) : nullptr;
+    if ((op & 0xff00) == 0x4400) return eaOk(op, EA_DALT) ? unary<UN_NEG>(sz) : nullptr;
+    if ((op & 0xff00) == 0x4600) return eaOk(op, EA_DALT) ? unary<UN_NOT>(sz) : nullptr;
     if ((op & 0xffc0) == 0x4800) return eaOk(op, EA_DALT) ? &Cpu::thunk<&Cpu::opNbcd> : nullptr;
     if ((op & 0xfff8) == 0x4840) return &Cpu::thunk<&Cpu::opSwap>;
     if ((op & 0xffc0) == 0x4840) return eaOk(op, EA_CTRL) ? &Cpu::thunk<&Cpu::opPea> : nullptr;
     if ((op & 0xfff8) == 0x4880) return &Cpu::thunk<&Cpu::opExt<2>>;
     if ((op & 0xfff8) == 0x48c0) return &Cpu::thunk<&Cpu::opExt<4>>;
-    if ((op & 0xff80) == 0x4880 && mode != 0) {
+    if ((op & 0xff80) == 0x4880) { // モード 0 は EXT
         if (!eaOk(op, EA_AI | EA_PD | EA_DI | EA_IX | EA_AW | EA_AL)) return nullptr;
         return (op & 0x40) ? &Cpu::thunk<&Cpu::opMovemToMem<4>> : &Cpu::thunk<&Cpu::opMovemToMem<2>>;
     }
@@ -261,7 +247,7 @@ H decodeLine4(uint16_t op) {
         return (op & 0x40) ? &Cpu::thunk<&Cpu::opMovemToReg<4>> : &Cpu::thunk<&Cpu::opMovemToReg<2>>;
     }
     if ((op & 0xffc0) == 0x4ac0) return eaOk(op, EA_DALT) ? &Cpu::thunk<&Cpu::opTas> : nullptr;
-    if ((op & 0xff00) == 0x4a00 && sz != 3) return eaOk(op, EA_DALT) ? tst(sz) : nullptr;
+    if ((op & 0xff00) == 0x4a00) return eaOk(op, EA_DALT) ? tst(sz) : nullptr;
     return nullptr;
 }
 
@@ -359,7 +345,7 @@ Cpu::Handler Cpu::decode(uint16_t op) {
     case 0xc: h = decodeLineC(op); break;
     case 0xd: h = decodeAddSub(op, false); break;
     case 0xe: h = decodeLineE(op); break;
-    case 0xf: return &Cpu::thunk<&Cpu::opLineF>;
+    default: return &Cpu::thunk<&Cpu::opLineF>;
     }
     return h ? h : &Cpu::thunk<&Cpu::opIllegal>;
 }
