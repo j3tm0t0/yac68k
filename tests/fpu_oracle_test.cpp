@@ -9,8 +9,8 @@
 
 #define MPFR_USE_INTMAX_T // mpfr_set_uj_2exp, mpfr_get_uj, mpfr_get_sj
 #include <mpfr.h>
-#if MPFR_VERSION_MAJOR < 4
-#error MPFR 4 or later is needed
+#if MPFR_VERSION < MPFR_VERSION_NUM(4, 1, 0) // mpfr_get_str with one digit
+#error MPFR 4.1 or later is needed
 #endif
 
 #include "fpu_arith_cases.h"
@@ -65,6 +65,38 @@ Extended store(const mpfr_t r) {
 long gQuotient;
 long gScale;
 
+int gOffset;
+
+// The constants of FMOVECR (UM 4-71), without a table in between
+int evaluateConstant(mpfr_t r, mpfr_rnd_t mode) {
+    if (gOffset == 0x00) return mpfr_const_pi(r, mode);
+    if (gOffset == 0x30) return mpfr_const_log2(r, mode);
+    if (gOffset >= 0x32 && gOffset <= 0x3f) {
+        return mpfr_ui_pow_ui(r, 10, gOffset == 0x32 ? 0 : 1ul << (gOffset - 0x33), mode);
+    }
+    // log2(e) = 1 / ln(2) and log10(e) = 1 / ln(10), with enough bits for one correct rounding
+    mpfr_t v;
+    mpfr_init2(v, 300);
+    mpfr_set_ui(v, gOffset == 0x0b || gOffset == 0x0d ? 2 : gOffset == 0x0c ? 1 : 10, MPFR_RNDN);
+    int inexact;
+    switch (gOffset) {
+    case 0x0b: inexact = mpfr_log10(r, v, mode); break;
+    case 0x0c: inexact = mpfr_exp(r, v, mode); break;
+    case 0x31: inexact = mpfr_log(r, v, mode); break;
+    case 0x0d:
+    case 0x0e:
+        mpfr_log(v, v, MPFR_RNDN);
+        inexact = mpfr_ui_div(r, 1, v, mode);
+        break;
+    default:
+        mpfr_set_zero(r, 1);
+        inexact = 0;
+        break;
+    }
+    mpfr_clear(v);
+    return inexact;
+}
+
 // The operation itself, rounded by MPFR to the precision of r
 int evaluate(Op op, mpfr_t r, mpfr_rnd_t mode) {
     switch (op) {
@@ -80,6 +112,7 @@ int evaluate(Op op, mpfr_t r, mpfr_rnd_t mode) {
     case kScale: return mpfr_mul_2si(r, gDst, gScale, mode);
     case kSglMul: return mpfr_mul(r, gDst, gSrc, mode);
     case kSglDiv: return mpfr_div(r, gDst, gSrc, mode);
+    case kConstant: return evaluateConstant(r, mode);
     default: return mpfr_set(r, gSrc, mode);
     }
 }
@@ -157,6 +190,12 @@ void expectSingle(const Case& t, Result& e) {
     mpfr_set_prec(gSrc, 64);
 }
 
+void expectConstant(const Case& t, Result& e) {
+    static const int kBits[] = {64, 24, 53}, kMax[] = {16383, 127, 1023};
+    gOffset = (int)t.bits;
+    expectRounded(t, kBits[t.precision], -1022, kMax[t.precision], e); // nothing is near an underflow
+}
+
 void expectInteger(const Case& t, int bits, Result& e) {
     mpfr_set_prec(gRound, 64);
     const uint64_t mask = ((uint64_t)1 << bits) - 1;
@@ -197,7 +236,7 @@ uint64_t encode(const Extended& x, Op op) {
     return v;
 }
 
-bool dyadic(Op op) { return (op >= kAdd && op <= kMod && op != kSqrt) || op >= kScale; }
+bool dyadic(Op op) { return (op >= kAdd && op <= kMod && op != kSqrt) || (op >= kScale && op <= kSglDiv); }
 
 void expectNan(const Case& t, Result& e) {
     Extended nan = t.src;
@@ -216,13 +255,94 @@ void expectNan(const Case& t, Result& e) {
         break;
     case kToSingle: e.bits = sign << 31 | 0x7f800000 | (nan.mant << 1 >> 41); break;
     case kToDouble: e.bits = sign << 63 | 0x7ff0000000000000ULL | (nan.mant << 1 >> 12); break;
-    case kCompare: e.bits = 1 | sign << 3; break;
+    case kCompare:
+    case kTest: e.bits = 1 | sign << 3; break;
     default: e.x = nan; break;
     }
 }
 
+// MPFR's own decimal conversions, which work on strings
+void expectFromPacked(const Case& t, Result& e) {
+    const uint32_t sign = t.first >> 31;
+    if ((t.first >> 16 & 0x7fff) == 0x7fff) {
+        e.x.signExp = (uint16_t)(sign << 15 | 0x7fff);
+        e.x.mant = t.bits;
+        return;
+    }
+    uint64_t digits = t.first & 15; // 58 bits
+    for (int i = 15; i >= 0; i--) digits = digits * 10 + (t.bits >> (4 * i) & 15);
+    const int exp = (int)((t.first >> 24 & 15) * 100 + (t.first >> 20 & 15) * 10 + (t.first >> 16 & 15));
+    char s[64];
+    snprintf(s, sizeof s, "%s%llue%d", sign ? "-" : "", (unsigned long long)digits,
+             ((t.first >> 30 & 1) ? -exp : exp) - 16);
+    mpfr_set_prec(gRound, 64);
+    if (mpfr_strtofr(gRound, s, nullptr, 10, kModes[t.rounding])) e.exc |= 0x01;
+    e.x = store(gRound);
+}
+
+void expectToPacked(const Case& t, Result& e) {
+    const uint32_t sign = t.src.signExp >> 15;
+    int k = (int)t.first - 64;
+    if (k > 17) {
+        e.exc |= 0x20;
+        k = 17;
+    }
+    e.x.mant = sign << 31;
+    if (isNan(t.src)) {
+        if (!(t.src.mant >> 62 & 1)) e.exc |= 0x40;
+        e.bits = t.src.mant | (uint64_t)1 << 62;
+        e.x.mant |= 0x7fff0000;
+        return;
+    }
+    load(gSrc, t.src);
+    if (mpfr_inf_p(gSrc)) e.x.mant |= 0x7fff0000;
+    if (!mpfr_regular_p(gSrc)) return;
+    char s[32], number[48];
+    mpfr_exp_t exp; // 0.DIGITS * 10^exp
+    mpfr_get_str(s, &exp, 10, 17, gSrc, MPFR_RNDZ);
+    long n = k > 0 ? k : (long)exp - k; // digits
+    if (n > 17) n = 17;
+    const mpfr_rnd_t mode = kModes[t.rounding];
+    if (n > 0) {
+        mpfr_get_str(s, &exp, 10, (size_t)n, gSrc, mode);
+    } else {
+        // Less than one unit: 0 or 1
+        mpfr_set_prec(gRound, 64);
+        snprintf(number, sizeof number, "5e%d", k - 1);
+        // Half of the unit, truncated to 64 bits like the operand. The unit is not reached at a tie: 0 is even
+        mpfr_strtofr(gRound, number, nullptr, 10, MPFR_RNDZ);
+        const bool up = mode == MPFR_RNDN ? mpfr_cmpabs(gSrc, gRound) > 0
+                                          : mode == (sign ? MPFR_RNDD : MPFR_RNDU);
+        exp = k + 1;
+        snprintf(s, sizeof s, "%s%d", sign ? "-" : "", up ? 1 : 0);
+        if (!up) exp = 1;
+    }
+    const char* digits = s + sign;
+    // Exact? 10^4933 has fewer than 12000 bits after the powers of two are removed
+    snprintf(number, sizeof number, "%s0.%se%ld", sign ? "-" : "", digits, (long)exp);
+    mpfr_set_prec(gRound, 12000);
+    if (mpfr_strtofr(gRound, number, nullptr, 10, MPFR_RNDN) || !mpfr_equal_p(gRound, gSrc)) e.exc |= 0x02;
+    char all[18];
+    snprintf(all, sizeof all, "%s%s", digits, &"00000000000000000"[strlen(digits)]);
+    e.x.mant |= (uint64_t)(all[0] - '0');
+    for (int i = 1; i < 17; i++) e.bits = e.bits << 4 | (uint64_t)(all[i] - '0');
+    exp--;
+    if (exp < 0) e.x.mant |= 0x40000000;
+    if (exp < -999 || exp > 999) e.exc |= 0x20;
+    snprintf(number, sizeof number, "%04ld", labs((long)exp));
+    e.x.mant |= (uint64_t)strtoul(number + 1, nullptr, 16) << 16 | (uint64_t)(number[0] - '0') << 12;
+}
+
 Result expect(const Case& t) {
     Result e = {{0, 0}, 0, 0, kUnchanged};
+    if (t.op == kFromPacked) {
+        expectFromPacked(t, e);
+        return e;
+    }
+    if (t.op == kToPacked) {
+        expectToPacked(t, e);
+        return e;
+    }
     if (t.op == kFromSingle || t.op == kFromDouble) {
         mpfr_set_prec(gRound, 64);
         double d;
@@ -252,6 +372,10 @@ Result expect(const Case& t) {
         e.x = store(gRound);
         return e;
     }
+    if (t.op == kConstant) {
+        expectConstant(t, e);
+        return e;
+    }
     if (isNan(t.src) || (dyadic(t.op) && isNan(t.dst))) {
         expectNan(t, e);
         return e;
@@ -277,6 +401,9 @@ Result expect(const Case& t) {
         e.bits = order < 0 ? 8 : order > 0 ? 0 : 4 | (mpfr_signbit(gDst) ? 8 : 0);
         return e;
     }
+    case kTest:
+        e.bits = (mpfr_signbit(gSrc) ? 8 : 0) | (mpfr_zero_p(gSrc) ? 4 : 0) | (mpfr_inf_p(gSrc) ? 2 : 0);
+        return e;
     case kSglMul:
     case kSglDiv: expectSingle(t, e); return e;
     case kInt:
@@ -409,7 +536,8 @@ int main(int argc, char** argv) {
     mpfr_inits2(64, gDst, gSrc, gTrunc, gRound, gLimit, (mpfr_ptr)0);
     static const char* const kNames[] = {"move", "toS", "toD", "toX", "toB", "toW", "toL", "fromS", "fromD", "fromL",
                                          "add", "sub", "mul", "cmp", "div", "sqrt", "rem", "mod",
-                                         "abs", "neg", "int", "intrz", "getexp", "getman", "scale", "sglmul", "sgldiv"};
+                                         "abs", "neg", "int", "intrz", "getexp", "getman", "scale", "sglmul", "sgldiv",
+                                         "tst", "const", "fromP", "toP"};
     unsigned long count[kOps] = {}, special[kOps][8] = {}, x87[kOps] = {};
     int failures = 0;
     Generator g(seed);
@@ -431,9 +559,9 @@ int main(int argc, char** argv) {
         }
         if (ok && ok87) continue;
         failures++;
-        printf("case %lu: %s rounding %d precision %d dst %04x %016llx src %04x %016llx bits %llx\n", i, kNames[t.op],
-               t.rounding, t.precision, t.dst.signExp, (unsigned long long)t.dst.mant, t.src.signExp,
-               (unsigned long long)t.src.mant, (unsigned long long)t.bits);
+        printf("case %lu: %s rounding %d precision %d dst %04x %016llx src %04x %016llx bits %llx first %x\n", i,
+               kNames[t.op], t.rounding, t.precision, t.dst.signExp, (unsigned long long)t.dst.mant, t.src.signExp,
+               (unsigned long long)t.src.mant, (unsigned long long)t.bits, (unsigned)t.first);
         print("got", r);
         if (!ok) print("MPFR", e);
         if (!ok87) {
@@ -444,10 +572,11 @@ int main(int argc, char** argv) {
     }
     printf("MPFR %s, %lu cases, %d failures\n", mpfr_get_version(), cases, failures);
     if (!kHaveX87) printf("no comparison with x87: not an x86-64 build\n");
-    printf("%-6s %9s %8s %8s %8s %8s %8s %8s\n", "", "cases", "SNAN", "OPERR", "OVFL", "UNFL", "DZ", "INEX2");
+    printf("%-6s %9s %8s %8s %8s %8s %8s %8s %8s\n", "", "cases", "SNAN", "OPERR", "OVFL", "UNFL", "DZ", "INEX2",
+           "INEX1");
     for (int op = 0; op < kOps; op++) {
         printf("%-6s %9lu", kNames[op], count[op]);
-        for (int b = 6; b >= 1; b--) printf(" %8lu", special[op][b]);
+        for (int b = 6; b >= 0; b--) printf(" %8lu", special[op][b]);
         if (x87[op]) printf("  x87: %lu", x87[op]);
         printf("\n");
     }

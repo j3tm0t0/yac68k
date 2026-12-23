@@ -22,12 +22,14 @@ enum Precision { kExtended = 0, kSingle = 1, kDouble = 2 };
 
 // The FPSR exception status byte (EXC)
 enum : uint8_t {
+    kBsun = 0x80,
     kSnan = 0x40,
     kOperr = 0x20,
     kOvfl = 0x10,
     kUnfl = 0x08,
     kDz = 0x04,
-    kInex2 = 0x02
+    kInex2 = 0x02,
+    kInex1 = 0x01
 };
 
 // The FPSR condition codes, shifted down to bits 3-0
@@ -54,6 +56,12 @@ uint32_t toSingle(Context& c, Extended src);
 uint64_t toDouble(Context& c, Extended src);
 Extended toExtended(Context& c, Extended src);
 
+// Packed decimal, three long words with the first one in memory as [0]. Both directions round correctly over the whole
+// range. A signaling NAN stays one here as well, but a number is rounded to extended precision with c.rounding (INEX1).
+Extended fromPacked(Context& c, const uint32_t src[3]);
+// k: the k-factor, -64 to 63
+void toPacked(Context& c, Extended src, int k, uint32_t dst[3]);
+
 Extended absolute(Context& c, Extended src);      // FABS
 Extended negate(Context& c, Extended src);        // FNEG
 Extended integerPart(Context& c, Extended src);   // FINT: rounded to an integer with c.rounding
@@ -69,9 +77,21 @@ Extended div(Context& c, Extended dst, Extended src); // dst / src
 Extended sqrt(Context& c, Extended src);
 
 // FSGLMUL and FSGLDIV: operands and result with a mantissa of 24 bits and the range of extended precision.
-// c.precision is ignored.
+// Denormalized results and the largest number have 64 bits. c.precision is ignored.
 Extended singleMul(Context& c, Extended dst, Extended src);
 Extended singleDiv(Context& c, Extended dst, Extended src);
+
+// The condition codes for the result of an operation
+uint8_t conditionCodes(Extended result);
+
+// FTST: the condition codes for src, which is not rounded
+uint8_t test(Context& c, Extended src);
+
+// One of the 32 conditions of FBcc, FScc, FDBcc and FTRAPcc. Predicates 16-31 set BSUN if the NAN bit is set.
+bool condition(Context& c, int predicate, uint8_t codes);
+
+// FMOVECR: a constant of the ROM, offset 0-127
+Extended romConstant(Context& c, int offset);
 
 // FCMP: the condition codes for dst - src. The I bit is never set.
 uint8_t compare(Context& c, Extended dst, Extended src);

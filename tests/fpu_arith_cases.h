@@ -15,6 +15,8 @@ enum Op {
     kAdd, kSub, kMul, kCompare,
     kDiv, kSqrt, kRem, kMod,
     kAbs, kNeg, kInt, kIntrz, kGetExp, kGetMan, kScale, kSglMul, kSglDiv,
+    kTest, kConstant,
+    kFromPacked, kToPacked,
     kOps
 };
 
@@ -23,12 +25,13 @@ struct Case {
     m68k::fpu::Rounding rounding;
     m68k::fpu::Precision precision;
     Extended dst, src; // the monadic operations use src only
-    uint64_t bits;     // operand of kFrom...
+    uint64_t bits;     // operand of kFrom..., offset of kConstant
+    uint32_t first;    // first long word of kFromPacked (the others are in bits), k-factor + 64 of kToPacked
 };
 
 struct Result {
-    Extended x;       // in an FP register or stored as X
-    uint64_t bits;    // stored in another format, or the condition codes of kCompare
+    Extended x;       // in an FP register or stored as X; the mantissa is the first long word of kToPacked
+    uint64_t bits;    // stored in another format, or condition codes
     uint8_t exc;
     uint8_t quotient; // kUnchanged if the operation did not set it
 };
@@ -67,6 +70,20 @@ inline Result run(const Case& t) {
     case kScale: r.x = scale(c, t.dst, t.src); break;
     case kSglMul: r.x = singleMul(c, t.dst, t.src); break;
     case kSglDiv: r.x = singleDiv(c, t.dst, t.src); break;
+    case kTest: r.bits = test(c, t.src); break;
+    case kConstant: r.x = romConstant(c, (int)t.bits); break;
+    case kFromPacked: {
+        const uint32_t p[3] = {t.first, (uint32_t)(t.bits >> 32), (uint32_t)t.bits};
+        r.x = fromPacked(c, p);
+        break;
+    }
+    case kToPacked: {
+        uint32_t p[3];
+        toPacked(c, t.src, (int)t.first - 64, p);
+        r.x.mant = p[0];
+        r.bits = (uint64_t)p[1] << 32 | p[2];
+        break;
+    }
     default: break;
     }
     r.exc = c.exc;
@@ -87,8 +104,12 @@ public:
         t.dst = operand();
         t.src = operand();
         t.bits = shortFormat(t.op);
+        t.first = 0;
+        if (t.op == kFromPacked) packed(t);
         const uint32_t how = below(8);
-        if (how < 3) {
+        if (t.op == kToPacked) {
+            toDecimal(t, how);
+        } else if (how < 3) {
             relate(t);
         } else if (how == 3) {
             construct(t);
@@ -159,6 +180,56 @@ private:
         }
         x.signExp = (uint16_t)((below(2) ? 0x8000 : 0) | exp);
         return x;
+    }
+
+    // A packed decimal number
+    void packed(Case& t) {
+        const uint32_t how = below(16);
+        uint64_t digits = random();
+        uint32_t first = (uint32_t)(random() >> 32);
+        if (how) {
+            // Digits up to 9, and often only some of them
+            for (int i = 0; i < 64; i += 4) {
+                if ((digits >> i & 15) > 9) digits ^= (uint64_t)8 << i;
+            }
+            for (int i = 0; i < 32; i += 4) {
+                if ((first >> i & 15) > 9 && i != 28) first ^= 8u << i;
+            }
+            first &= 0xcfffffff;
+        }
+        if (how < 6) digits &= ~(uint64_t)0 << (4 * below(16));
+        if (how >= 10) first &= 0xf00fffff; // exponents up to 99 in most cases, for exact results and ties
+        if (how >= 13) {
+            first &= 0xf003ffff;
+            first |= below(4) << 20;
+        }
+        if (how == 1) digits = 0;
+        if (how == 2) first |= 0x7fff0000;                // infinity or NAN
+        if (how == 3) first |= 0x0fff0000;                // like it, but a number
+        if (how == 4) {
+            first = (first & 0x80000000) | 0x7fff0000;    // NAN with a simple fraction
+            digits = random() & (uint64_t)3 << 62;
+        }
+        if (below(8) == 0) first &= ~(uint32_t)15;
+        t.first = first;
+        t.bits = digits;
+    }
+
+    // Operand and k-factor for a conversion to packed decimal
+    void toDecimal(Case& t, uint32_t how) {
+        t.first = 64 + 1 + below(17);
+        if (how == 0) t.first = below(128);
+        if (how >= 4) {
+            // An integer with a few binary digits after the point: exact results, and ties
+            t.src.mant = random(); // the order of two calls in one expression is not defined
+            t.src.mant >>= below(64);
+            setExp(t.src, 0x3fff + 63 - (int)below(8));
+            if (how >= 6) t.first = 64 - below(8);
+        } else if (how == 3) {
+            // Digits after the point, for numbers around 1
+            setExp(t.src, 0x3fff - 100 + (int)below(150));
+            t.first = 64 - below(33);
+        }
     }
 
     // Operands in a relation that matters for the operation
@@ -235,6 +306,7 @@ private:
             if (how == 2) return (v & 0x8000000000000000ULL) | (v & 0xfffffffffffffULL) >> below(53);
             return v;
         }
+        if (op == kConstant) return how ? (v & 0x0f) | (how & 1 ? 0 : 0x30) : v & 0x7f;
         const uint32_t w = (uint32_t)(v >> 32);
         if (op == kFromSingle) {
             if (how == 0) return w & 0x807fffffu;
@@ -278,6 +350,6 @@ inline uint64_t checksum(uint32_t cases) {
 
 // The value of checksum(kChecksumCases). fpu_oracle_test checks these cases, and then this value.
 const uint32_t kChecksumCases = 20000;
-const uint64_t kChecksum = 0xa393086a08924522ULL;
+const uint64_t kChecksum = 0x258074a6b8dc6b82ULL;
 
 } // namespace fpu_cases

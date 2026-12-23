@@ -416,7 +416,236 @@ void testSingle() {
     CHECK_EQ(c.exc, kOvfl);
 }
 
+void testConditions() {
+    Context c = ctx();
+    CHECK_EQ(conditionCodes(fromInteger(7)), 0);
+    CHECK_EQ(conditionCodes(ext(0x8000, 1)), kCcN);
+    CHECK_EQ(conditionCodes(ext(0xc000, 0)), kCcN | kCcZ); // unnormalized zero
+    CHECK_EQ(conditionCodes(kInf), kCcI);
+    CHECK_EQ(conditionCodes(ext(0xffff, kOnes)), kCcN | kCcNan);
+    CHECK_EQ(test(c, kMinusInf), kCcN | kCcI);
+    CHECK_EQ(test(c, ext(0x0001, 1)), 0);
+    CHECK_EQ(test(c, ext(0x7fff, kOnes)), kCcNan);
+    CHECK_EQ(c.exc, 0);
+    CHECK_EQ(test(c, ext(0x7fff, 1)), kCcNan);
+    CHECK_EQ(c.exc, kSnan);
+
+    // Bits 0-3 of the predicate stand for equal, greater, less and unordered: the condition is true if the bit of the
+    // relation is set. Bit 4 selects BSUN.
+    const Extended nan = ext(0x7fff, kOnes), minusNan = ext(0xffff, kOnes);
+    const struct {
+        Extended dst, src;
+        int relation;
+    } kPairs[] = {{kZero, kMinusZero, 1},          {kMinusInf, kMinusInf, 1},        {fromInteger(2), kMinusInf, 2},
+                  {fromInteger(-2), kMinusInf, 2}, {fromInteger(-2), kInf, 4},
+                  {fromInteger(2), fromInteger(3), 4}, {nan, kZero, 8}, {kZero, minusNan, 8}};
+    for (const auto& p : kPairs) {
+        const uint8_t codes = compare(c, p.dst, p.src);
+        for (int predicate = 0; predicate < 32; predicate++) {
+            c.exc = 0;
+            CHECK_EQ(condition(c, predicate, codes), (predicate & p.relation) != 0);
+            CHECK_EQ(c.exc, p.relation == 8 && predicate >= 16 ? kBsun : 0);
+        }
+    }
+    // Codes that no operation gives, but a write to FPSR can: the equations of PRM Table 3-23 with NAN and Z
+    for (int predicate = 0; predicate < 32; predicate++) {
+        CHECK_EQ(condition(c, predicate, kCcNan | kCcZ), 0xbf2a >> (predicate & 15) & 1);
+        CHECK_EQ(condition(c, predicate, kCcNan | kCcZ | kCcN), 0xbf2a >> (predicate & 15) & 1);
+    }
+}
+
+void testConstants() {
+    Context c = ctx();
+    CHECK_X(romConstant(c, 0x0f), 0, 0);
+    CHECK_X(romConstant(c, 0x32), 0x3fff, kOne);
+    CHECK_X(romConstant(c, 0x33), 0x4002, 0xa000000000000000ULL);
+    CHECK_X(romConstant(c, 0x36), 0x4019, 0xbebc200000000000ULL);
+    CHECK_X(romConstant(c, 0x37), 0x4034, 0x8e1bc9bf04000000ULL);
+    CHECK_EQ(c.exc, 0);
+    CHECK_X(romConstant(c, 0x00), 0x4000, 0xc90fdaa22168c235ULL);
+    CHECK_EQ(c.exc, kInex2);
+    c = ctx(kToZero, kSingle);
+    CHECK_X(romConstant(c, 0x00), 0x4000, 0xc90fda0000000000ULL);
+    c = ctx(kToPlusInfinity, kDouble);
+    CHECK_X(romConstant(c, 0x00), 0x4000, 0xc90fdaa22168c800ULL);
+}
+
 // One test for each row of the table in docs/fpu.md, in the same order
+// Three long words of packed decimal
+struct Packed {
+    uint32_t w[3];
+};
+
+Packed toPacked(Context& c, Extended x, int k) {
+    Packed p;
+    m68k::fpu::toPacked(c, x, k, p.w);
+    return p;
+}
+
+Extended fromPacked(Context& c, uint32_t w0, uint32_t w1 = 0, uint32_t w2 = 0) {
+    const uint32_t w[3] = {w0, w1, w2};
+    return m68k::fpu::fromPacked(c, w);
+}
+
+#define CHECK_P(p, w0, w1, w2)      \
+    do {                            \
+        const Packed p_ = (p);      \
+        CHECK_EQ(p_.w[0], w0);      \
+        CHECK_EQ(p_.w[1], w1);      \
+        CHECK_EQ(p_.w[2], w2);      \
+    } while (0)
+
+void testPacked() {
+    Context c = ctx();
+    CHECK_X(fromPacked(c, 0x00000001), 0x3fff, kOne);
+    CHECK_X(fromPacked(c, 0x80000000), 0x8000, 0);
+    CHECK_X(fromPacked(c, 0xc0010005), 0xbffe, kOne);                                  // -5E-1
+    CHECK_X(fromPacked(c, 0x00160001, 0x23456789, 0x01234567), 0x4034, 0xaf715175ad2e1c00ULL); // 12345678901234567
+    CHECK_X(fromPacked(c, 0x00270001), 0x4058, 0xcecb8f27f4200f3aULL);                 // 10^27, the last exact one
+    CHECK_X(fromPacked(c, 0x00430000, 0, 1), 0x4058, 0xcecb8f27f4200f3aULL);           // the same
+    CHECK_X(fromPacked(c, 0xffff0000), 0xffff, 0);
+    CHECK_X(fromPacked(c, 0x7fff0000, 0x00000000, 0x00000001), 0x7fff, 1); // still signaling
+    CHECK_EQ(c.exc, 0);
+    // INEX1, and extended precision whatever the selected precision is
+    c = ctx(kToNearest, kSingle);
+    CHECK_X(fromPacked(c, 0x40010001), 0x3ffb, 0xcccccccccccccccdULL);
+    CHECK_EQ(c.exc, kInex1);
+    c = ctx(kToZero);
+    CHECK_X(fromPacked(c, 0xc0010001), 0xbffb, 0xccccccccccccccccULL);
+    CHECK_EQ(c.exc, kInex1);
+    c = ctx(kToMinusInfinity);
+    CHECK_X(fromPacked(c, 0xc0010001), 0xbffb, 0xcccccccccccccccdULL);
+    // The largest and the smallest number
+    c = ctx();
+    CHECK_X(fromPacked(c, 0x09990009, 0x99999999, 0x99999999), 0x4cf8, 0xf38db1f9dd3dab56ULL);
+    CHECK_X(fromPacked(c, 0x49990000, 0x00000000, 0x00000001), 0x32d3, 0x977ae278d0b9c1fbULL);
+
+    // The table of k-factors (UM 4-67, PRM 5-79)
+    const Extended x = fromPacked(c, 0x00040001, 0x23456787, 0x65000000);
+    static const struct {
+        int k;
+        uint32_t w0, w1, w2;
+    } kTable[] = {{-5, 0x00040001, 0x23456787, 0x70000000}, {-3, 0x00040001, 0x23456790, 0},
+                  {-1, 0x00040001, 0x23457000, 0},          {0, 0x00040001, 0x23460000, 0},
+                  {1, 0x00040001, 0, 0},                    {3, 0x00040001, 0x23000000, 0},
+                  {5, 0x00040001, 0x23460000, 0}};
+    for (const auto& t : kTable) {
+        c = ctx();
+        CHECK_P(toPacked(c, x, t.k), t.w0, t.w1, t.w2);
+        CHECK_EQ(c.exc, kInex2);
+    }
+    c = ctx();
+    CHECK_P(toPacked(c, fromInteger(-100), 17), 0x80020001, 0, 0);
+    CHECK_P(toPacked(c, ext(0x3ffa, kOne), 17), 0x40020003, 0x12500000, 0); // 1/32
+    CHECK_P(toPacked(c, ext(0x4058, 0xcecb8f27f4200f3aULL), 1), 0x00270001, 0, 0);
+    CHECK_P(toPacked(c, kMinusZero, 1), 0x80000000, 0, 0);
+    CHECK_P(toPacked(c, ext(0xffff, kOnes), 1), 0xffff0000, 0xffffffff, 0xffffffff);
+    CHECK_EQ(c.exc, 0);
+    CHECK_P(toPacked(c, ext(0x7fff, 1), 1), 0x7fff0000, 0x40000000, 1);
+    CHECK_EQ(c.exc, kSnan);
+    // k > 17
+    c = ctx();
+    CHECK_P(toPacked(c, fromInteger(7), 18), 0x00000007, 0, 0);
+    CHECK_EQ(c.exc, kOperr);
+    // Ties, and a carry into a new digit
+    c = ctx();
+    CHECK_P(toPacked(c, fromInteger(25), 1), 0x00010002, 0, 0);
+    CHECK_P(toPacked(c, fromInteger(35), 1), 0x00010004, 0, 0);
+    CHECK_P(toPacked(c, fromInteger(9999), 3), 0x00040001, 0, 0);
+    CHECK_P(toPacked(c, ext(0x3ffe, 0xffffffffffffffffULL), 17), 0x00000001, 0, 0);
+    c = ctx(kToMinusInfinity);
+    CHECK_P(toPacked(c, fromInteger(-21), 1), 0x80010003, 0, 0);
+    CHECK_P(toPacked(c, fromInteger(29), 1), 0x00010002, 0, 0);
+    // Exponents of four digits: the fourth one is in bits 15-12. 9.9999E999 becomes one by rounding
+    c = ctx();
+    const Extended e999 = fromPacked(c, 0x09990009, 0x99990000);
+    c.exc = 0;
+    CHECK_P(toPacked(c, e999, 5), 0x09990009, 0x99990000, 0);
+    CHECK_EQ(c.exc, kInex2);
+    CHECK_P(toPacked(c, e999, 4), 0x00001001, 0, 0);
+    CHECK_EQ(c.exc, kOperr | kInex2);
+    c = ctx();
+    CHECK_P(toPacked(c, ext(0x7ffe, kOnes), 17), 0x09324001, 0x18973149, 0x53572318);
+    CHECK_P(toPacked(c, ext(0, 1), 17), 0x49514001, 0x82259976, 0x59412373);
+    CHECK_EQ(c.exc, kOperr | kInex2);
+}
+
+// Numbers whose decimal or binary digits after the last one are almost 000..., 999... or 5000..., printed by
+// fpu_decimal_proof.py. low: rounded down; up: whether to nearest rounds up
+void testPackedHard() {
+    static const struct {
+        uint16_t signExp;
+        uint64_t mant;
+        int digits, exponent; // exponent of the first digit
+        uint64_t low;
+        int up;
+    } kToDecimal[] = {
+        // Next to an integer
+        {0x336d, 0xeb6e26bd07c289bdULL, 8, -969, 35491658ULL, 1}, // 2^-84
+        {0x336e, 0xeb6e26bd07c289bdULL, 8, -969, 70983317ULL, 1}, // 2^-83
+        {0x1449, 0xbffe6e523806e8b3ULL, 11, -3369, 44712187218ULL, 1}, // 2^-83
+        {0x336f, 0xeb6e26bd07c289bdULL, 9, -968, 141966635ULL, 1}, // 2^-82
+        {0x336c, 0xeb6e26bd07c289bdULL, 9, -969, 177458294ULL, 1}, // 2^-82
+        {0x144a, 0xbffe6e523806e8b3ULL, 11, -3369, 89424374437ULL, 1}, // 2^-82
+        // Next to a tie
+        {0x336c, 0xeb6e26bd07c289bdULL, 8, -969, 17745829ULL, 0}, // 2^-85
+        {0x1448, 0xbffe6e523806e8b3ULL, 11, -3369, 22356093609ULL, 0}, // 2^-84
+        {0x1445, 0x99985841c66bed5cULL, 11, -3370, 22356093609ULL, 0}, // 2^-84
+        {0x336b, 0xeb6e26bd07c289bdULL, 8, -970, 88729147ULL, 0}, // 2^-83
+        {0x1446, 0xe6648462a9a1e40aULL, 11, -3370, 67068280828ULL, 0}, // 2^-82
+        {0x1444, 0x99985841c66bed5cULL, 12, -3370, 111780468047ULL, 0}, // 2^-81
+    };
+    static const struct {
+        uint64_t digits;
+        int exponent;
+        uint16_t signExp;
+        uint64_t low;
+        int up;
+    } kToBinary[] = {
+        // Next to an integer
+        {99528233991125202ULL, 915, 0x4be1, 0xeb74b19e4fefd2a5ULL, 0}, // 2^-66
+        {49764116995562601ULL, 915, 0x4be0, 0xeb74b19e4fefd2a5ULL, 0}, // 2^-66
+        {77504065147723177ULL, 103, 0x4158, 0x8a6a77bad876d9b3ULL, 1}, // 2^-65
+        {77504065147723177ULL, 104, 0x415b, 0xad0515a98e949020ULL, 1}, // 2^-64
+        {30591400640209309ULL, -465, 0x39f7, 0xf19d42d76109b84aULL, 1}, // 2^-64
+        {61182801280418618ULL, -465, 0x39f8, 0xf19d42d76109b84aULL, 1}, // 2^-64
+        // Next to a tie
+        {85472084994772971ULL, -925, 0x3401, 0x9ee61fe1b2f122d8ULL, 0}, // 2^-67
+        {34742740578729299ULL, 183, 0x4260, 0xd1516bd67061a9d1ULL, 1}, // 2^-65
+        {69485481157458598ULL, 183, 0x4261, 0xd1516bd67061a9d1ULL, 1}, // 2^-65
+        {36007966905721901ULL, -829, 0x353e, 0xfab7f92b9c0c11c6ULL, 0}, // 2^-64
+        {72015933811443802ULL, -829, 0x353f, 0xfab7f92b9c0c11c6ULL, 0}, // 2^-64
+        {98135354497630679ULL, 436, 0x45aa, 0xc99c1f71aade9292ULL, 0}, // 2^-64
+    };
+    for (int mode = 0; mode < 4; mode++) {
+        for (const auto& t : kToDecimal) {
+            Context c = ctx((Rounding)mode);
+            uint64_t v = t.low + (mode == kToPlusInfinity || (mode == kToNearest && t.up) ? 1 : 0);
+            const Packed p = toPacked(c, ext(t.signExp, t.mant), t.digits);
+            uint64_t got = p.w[0] & 15;
+            const uint64_t fraction = (uint64_t)p.w[1] << 32 | p.w[2];
+            for (int i = 1; i < t.digits; i++) got = got * 10 + (fraction >> (64 - 4 * i) & 15);
+            CHECK_EQ(got, v);
+            CHECK_EQ(fraction << (4 * (t.digits - 1)), 0);
+            const int e = -t.exponent;
+            CHECK_EQ(p.w[0] >> 4, (uint32_t)(0x4000000 | e / 100 % 10 << 20 | e / 10 % 10 << 16 | e % 10 << 12 |
+                                             e / 1000 << 8));
+            CHECK_EQ(c.exc, kInex2 | (e > 999 ? kOperr : 0));
+        }
+        for (const auto& t : kToBinary) {
+            Context c = ctx((Rounding)mode);
+            const int e = t.exponent < 0 ? -t.exponent : t.exponent;
+            uint32_t w[3] = {(t.exponent < 0 ? 0x40000000u : 0) |
+                                 (uint32_t)(e / 100 << 24 | e / 10 % 10 << 20 | e % 10 << 16), 0, 0};
+            uint64_t v = t.digits;
+            for (int i = 0; i < 17; i++, v /= 10) w[2 - i / 8] |= (uint32_t)(v % 10) << i % 8 * 4;
+            CHECK_X(m68k::fpu::fromPacked(c, w), t.signExp,
+                    t.low + (mode == kToPlusInfinity || (mode == kToNearest && t.up) ? 1 : 0));
+            CHECK_EQ(c.exc, kInex1);
+        }
+    }
+}
+
 void testChoices() {
     // Smallest extended precision numbers: exponents 0 and 1 have the same bias
     Context c = ctx();
@@ -549,6 +778,77 @@ void testChoices() {
     c.exc = 0;
     CHECK_X(singleMul(c, odd, odd), 0x3fff, 0x8000020000000000ULL); // the same mantissa, normalized
     CHECK_EQ(c.exc, kInex2);
+
+    // The equation of UGE: false for a negative number only
+    CHECK_EQ(condition(c, 11, kCcN), 0);
+    CHECK_EQ(condition(c, 11, 0), 1);
+
+    // FMOVECR: rounded from the exact constant
+    c = ctx(kToMinusInfinity);
+    CHECK_X(romConstant(c, 0x00), 0x4000, 0xc90fdaa22168c234ULL);
+    CHECK_EQ(c.exc, kInex2);
+
+    // OVFL after FMOVECR
+    c = ctx(kToNearest, kSingle);
+    CHECK_X(romConstant(c, 0x3f), 0x7fff, 0);
+    CHECK_EQ(c.exc & kOvfl, kOvfl);
+    // The last power in the range of single and double precision, and the first one outside
+    c = ctx(kToZero, kSingle);
+    CHECK_X(romConstant(c, 0x38), 0x4069, 0x9dc5ad0000000000ULL);
+    CHECK_EQ(c.exc, kInex2);
+    c.exc = 0;
+    CHECK_X(romConstant(c, 0x39), 0x407e, 0xffffff0000000000ULL);
+    CHECK_EQ(c.exc, kOvfl | kInex2);
+    c = ctx(kToZero, kDouble);
+    CHECK_X(romConstant(c, 0x3b), 0x4351, 0xaa7eebfb9df9d800ULL);
+    CHECK_EQ(c.exc, kInex2);
+    c.exc = 0;
+    CHECK_X(romConstant(c, 0x3c), 0x43fe, 0xfffffffffffff800ULL);
+    CHECK_EQ(c.exc, kOvfl | kInex2);
+
+    // Undefined offsets
+    c = ctx();
+    CHECK_X(romConstant(c, 0x01), 0, 0);
+    CHECK_X(romConstant(c, 0x7f), 0, 0);
+    CHECK_EQ(c.exc, 0);
+
+    // Packed decimal: k-factors up to 0 that ask for more than 17 digits
+    c = ctx();
+    CHECK_P(toPacked(c, fromInteger(1), -64), 0x00000001, 0, 0);
+    CHECK_EQ(c.exc, 0);
+    CHECK_P(toPacked(c, fromPacked(c, 0x40010001), -17), 0x40010001, 0, 0);
+
+    // Numbers below the last digit that such a k-factor asks for: like every other digit, 0 or 1
+    c = ctx();
+    CHECK_P(toPacked(c, ext(0x3ffe, kOne), 0), 0, 0, 0); // 0.5, a tie
+    CHECK_P(toPacked(c, ext(0xbffe, kOne + 1), 0), 0x80000001, 0, 0);
+    CHECK_P(toPacked(c, ext(0xbff0, kOne), -1), 0x80000000, 0, 0);
+    CHECK_EQ(c.exc, kInex2);
+    c = ctx(kToPlusInfinity);
+    CHECK_P(toPacked(c, ext(0x3ff0, kOne), -1), 0x40010001, 0, 0);
+
+    // OPERR for k > 17 when the number needs no digits
+    const Extended kNoDigits[] = {kZero, kInf, ext(0x7fff, kOnes)};
+    for (const Extended x : kNoDigits) {
+        c = ctx();
+        toPacked(c, x, 18);
+        CHECK_EQ(c.exc, kOperr);
+    }
+
+    // The exponent $FFF without SE or one of the YY bits: a number, 1.0E1665
+    c = ctx();
+    CHECK_X(fromPacked(c, 0x3fff0001), 0x559a, 0x80ea4726cf1afd39ULL);
+    CHECK_X(fromPacked(c, 0x6fff0000), 0, 0);
+
+    // The only bit of the fraction is the one that does not matter in a NAN
+    CHECK_X(fromPacked(c, 0x7fff0000, 0x80000000), 0x7fff, kOne);
+
+    // The integer digit of an infinity or NAN is ignored when read, and written as 0
+    CHECK_X(fromPacked(c, 0x7fffffff), 0x7fff, 0);
+    CHECK_P(toPacked(c, kInf, 5), 0x7fff0000, 0, 0);
+
+    // The exponent of zero is written as 0
+    CHECK_P(toPacked(c, ext(0x1234, 0), 5), 0, 0, 0);
 }
 
 } // namespace
@@ -567,6 +867,10 @@ int main() {
     testParts();
     testScale();
     testSingle();
+    testConditions();
+    testConstants();
+    testPacked();
+    testPackedHard();
     testChoices();
     CHECK_EQ(fpu_cases::checksum(fpu_cases::kChecksumCases), fpu_cases::kChecksum);
     printf(failures ? "FAILED: %d\n" : "OK\n", failures);
