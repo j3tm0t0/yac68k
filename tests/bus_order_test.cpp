@@ -1,11 +1,11 @@
 // Order and timing of the bus accesses for the combinations of instruction, size and addressing modes that
-// SingleStepTests/m68000 does not have, or has only with an address error: 43 of 1,457, mostly MOVEs from or to absolute
+// SingleStepTests/m68000 does not have, or has only with an address error: 43 of 1,406, mostly MOVEs from or to absolute
 // addresses, some immediate operations on absolute addresses, and some Bcc with a 16-bit displacement. The SST runner
 // compares all the others.
-// A combination is an instruction with its operation, size and addressing mode ((xxx).W, (xxx).L, the PC relative
-// modes and #<data> count separately), for MOVE both modes, for Bcc the condition and the kind of displacement (word,
-// even byte, odd byte). The register numbers do not count. "Not run" was read from the opcodes that the SST runner
-// executed (tests/coverage/opcode_recorder.cpp).
+// A combination is an instruction with its operation, size and addressing mode ((xxx).W, (xxx).L, the PC relative modes
+// and #<data> count separately), for MOVE both modes, for Bcc the condition and the kind of displacement (word, even
+// byte, odd byte), for a register shift the kind of count. The register numbers do not count. "Not run" was read from
+// the opcodes that the SST runner executed (tests/coverage/combinations.py lists them).
 //
 // The expected sequences are inferred: they join the parts that SingleStepTests shows for the same source mode with
 // another destination, and for the same destination mode with another source. The totals are those of the timing

@@ -1,0 +1,269 @@
+# Changes of the core that the unit tests have to notice (tests/mutation/run.py, docs/testing.md).
+#
+#   [name]                     what is wrong in the changed core
+#   - text                     the text in src/ or include/, one or more lines
+#   + text                     what replaces it; no line to delete it
+#   = equivalent: reason       the change makes no difference that a test could notice
+#   @ test                     this test has to notice it (for example m68010/timing_test), not just any test
+#
+# The old text has to be in the sources exactly once: add lines around it if it is not. Spaces, line breaks
+# and comments do not matter: the C++ tokens are compared.
+
+[ADD/SUB.L: idle cycles do not depend on the source]
+- idle(OP == OP_CMP ? 2 : (isRegOrImm(mode, reg) ? 4 : 2))
++ idle(2)
+
+[UNLK: wrong An]
+- a_[7] = a_[an] + 4;
+- a_[an] = v;
++ a_[7] = a_[an] + 4;
++ a_[an] = v + 4;
+
+[DBcc: ends one iteration early]
+- if (cnt != 0xffff) {
++ if (cnt != 0) {
+
+[ASL: V only from the last bit]
+- if (TYPE == SH_AS && ((nv ^ v) & msb)) flagV_ = 1;
++ if (TYPE == SH_AS) flagV_ = ((nv ^ v) & msb) ? 1 : 0;
+
+[ROXd with count 0: C is not X]
+- flagC_ = (TYPE == SH_ROX) ? flagX_ : 0;
++ flagC_ = 0;
+
+[ROd: changes X]
+- if (TYPE == SH_AS || TYPE == SH_LS) flagX_ = c;
++ flagX_ = c;
+
+[MOVEM.W to registers: no sign extension]
+- if (S == 2) v = sext16(v);
+- if (r < 8)
++ if (r < 8)
+
+[Bit operations on Dn: cycles do not depend on the bit number]
+- int n = bit < 16 ? 2 : 4;
++ int n = 4;
+
+[BTST Dn,#: 2 cycles missing]
+- if (mode == 7 && reg == 4) idle(2);
+
+[MULS: cycles from the wrong bit pairs]
+- n = popcount16(s ^ (s << 1));
++ n = popcount16(s ^ (s >> 1));
+
+[DIVS: overflow for the quotient -32768]
+- if (q < -32768 || q > 32767)
++ if (q < -32767 || q > 32767)
+
+[CHK: exception for a value equal to the bound]
+- if (v > bound) {
++ if (v >= bound) {
+
+[MOVEM.W (An)+: An is not updated]
+- if (mode == 3) a_[reg] = addr;
++ if (mode == 3 && S == 4) a_[reg] = addr;
+
+[RTE: T is cleared before SR is loaded]
+= equivalent: whether the RTE is traced was decided before it, and SR is loaded right after
+- a_[7] = sp + 6;
++ a_[7] = sp + 6; tflag_ = false;
+
+[RTR: CCR is not loaded]
+- setCCR((uint8_t)ccr);
+- jump
++ jump
+
+[Byte (A7)+: A7 is not kept even]
+- a_[reg] += (S == 1 && reg == 7) ? 2 : S;
++ a_[reg] += S;
+
+[Condition table: LE is wrong]
+- 0x0c03, 0xf3fc
++ 0x0c03, 0xf3fd
+
+[Condition table: LT is wrong]
+- 0xcc33, 0x33cc
++ 0xcc33, 0x33cd
+
+[Index: word and long are exchanged]
+- if (!(ext & 0x0800))
++ if (ext & 0x0800)
+
+[ADDX: Z is not sticky]
+- flagV_ = ((s ^ r) & (d ^ r) & Msb<S>::v) ? 1 : 0;
+- flagN_ = (r & Msb<S>::v) ? 1 : 0;
+- if (addx) {
+- if (r) flagZ_ = 0;
++ flagV_ = ((s ^ r) & (d ^ r) & Msb<S>::v) ? 1 : 0;
++ flagN_ = (r & Msb<S>::v) ? 1 : 0;
++ if (addx) {
++ flagZ_ = r ? 0 : 1;
+
+[ABCD: correction one too late]
+- bool carry = sum > 0x99;
++ bool carry = sum > 0x9a;
+
+[CMPI: decoded as SUBI]
+- case 6: return imm<IMM_CMPI>(sz);
++ case 6: return imm<IMM_SUBI>(sz);
+
+[ADDQ.B: decoded as ADDQ.W]
+- (op & 0x100) ? subq(sz) : addq(sz)
++ (op & 0x100) ? subq(sz) : addq(sz == 1 ? 2 : sz)
+
+[ORI to SR: the interrupt mask is not changed]
+- case IMM_ORI: v |= imm; break;
++ case IMM_ORI: v |= imm & 0xf8ff; break;
+
+[MOVEM to memory: A3 instead of A1]
+- uint32_t v = r < 8 ? d_[r] : a_[r - 8];
+- write
++ uint32_t v = r < 8 ? d_[r] : a_[(r - 8) | (r == 9 ? 2 : 0)];
++ write
+
+[CMPM.L with an odd Ay: Ay increases by 4]
+- a_[ay] += 2;
++ a_[ay] += S;
+
+[MOVE.L write fault: N and Z from the wrong word]
+- setNZ<2>(last ? v & 0xffff : v >> 16);
++ setNZ<2>(v >> 16);
+
+[MOVE.L memory to (xxx).L write fault: N and Z from the high word]
+- bool last = absLongMem || dmode
++ bool last = dmode
+
+[MOVE.L Dn to (d8,An,Xn) write fault: N and Z as for other modes]
+- } else if (dmode == 5 || dmode == 6) {
++ } else if (dmode == 5) {
+
+[MOVE.L Dn to (d16,An) write fault: Z from the whole long word]
+- flagZ_ = (v >> 16) == 0;
++ flagZ_ = v == 0;
+
+[DBcc to an odd address: no address error before Dn changes]
+- if (target & 1) jump(target);
+- setD<2>(reg, cnt);
++ setD<2>(reg, cnt);
+
+[BSR to an odd address: wrong stacked PC]
+- push32(ret);
+- setFaultPc(target);
++ push32(ret);
+
+[MOVEM to registers, odd (An)+: An changes]
+- if (mode == 3 && !(addr & 1)) a_[reg] = addr + 2;
++ if (mode == 3) a_[reg] = addr + 2;
+
+[MOVE.L to -(An) at an odd address: wrong access address]
+- moveLongWriteFault(a_[dreg] - 2,
++ moveLongWriteFault(a_[dreg] - 4,
+
+[MOVE.B/W to -(An): stacked IR is not the next instruction]
+- curOp_ = ird_;
+- write<S>(daddr, v);
++ write<S>(daddr, v);
+
+[Long write, low word first, at an odd address: wrong access address]
+- addressError(addr + 2, true, false);
++ addressError(addr, true, false);
+
+[Long read at -(An), odd: wrong access address]
+- addressError(a_[reg] - 2, false, false);
++ addressError(a_[reg] - 4, false, false);
+
+[Long read at (An)+, odd: An changes]
+- if (S == 4 && (a & 1)) return a;
+
+[Odd exception vector: wrong stacked PC]
+- setFaultPc(addr - 4);
++ setFaultPc(addr);
+
+[Odd exception vector: I/N bit]
+- faultNotInstr_ = true;
+
+[Bus and address error: T is not cleared]
+- tflag_ = false;
+- idle(8);
++ idle(8);
+
+[(d16,PC): wrong stacked PC in an address error]
+- uint32_t base = pc_ + 2;
+- uint32_t a = base + (uint32_t)(int32_t)(int16_t)readExt();
+- setFaultPc(pc_);
++ uint32_t base = pc_ + 2;
++ uint32_t a = base + (uint32_t)(int32_t)(int16_t)readExt();
+
+[Jump: the first word comes from the next address]
+- ird_ = fetch(addr);
++ ird_ = fetch(addr + 2);
+
+[Trace: by the T bit after the instruction]
+- if (trace && !noTrace_)
++ if (tflag_ && !noTrace_)
+
+[Trace: also after an illegal or privileged instruction]
+- if (trace && !noTrace_)
++ if (trace)
+
+[Trace: 2 cycles too many]
+- if (trace && !noTrace_) exception(9, pc_, 4)
++ if (trace && !noTrace_) exception(9, pc_, 6)
+
+[Privilege violation: is traced]
+- noTrace_ = true;
+- exception(8, pc_, 4);
++ exception(8, pc_, 4);
+
+[STOP: an exception does not end it]
+- stopped_ = false;
+- setFaultPc(pc_);
++ setFaultPc(pc_);
+
+[Exceptions: T is not cleared]
+- setSupervisor(true);
+- tflag_ = false;
+- idle(idleBefore);
++ setSupervisor(true);
++ idle(idleBefore);
+
+[Interrupts: T is not cleared]
+- setSupervisor(true);
+- tflag_ = false;
+- imask_ = level;
++ setSupervisor(true);
++ imask_ = level;
+
+[JSR: pushes before it reads the target]
+- uint16_t first = fetch(t);
+- push32(ret);
++ push32(ret);
++ uint16_t first = fetch(t);
+
+[MOVE: prefetch before the write]
+- write<S>(daddr, v);
+- prefetch();
+- }
+- }
++ prefetch();
++ write<S>(daddr, v);
++ }
++ }
+
+[MOVE to (xxx).L: extension word before the write]
+- write<S>(daddr, v);
+- readExt();
+- prefetch();
++ readExt();
++ write<S>(daddr, v);
++ prefetch();
+
+[PEA: wrong stacked PC in a bus error of the push]
+- faultPcSet_ = false;
+- push32(addr);
++ push32(addr);
+
+[ABCD -(An): wrong stacked PC in a bus error]
+- setFaultPc(pc_ + 4);
+- a_[ry] -= (ry == 7) ? 2 : 1;
++ a_[ry] -= (ry == 7) ? 2 : 1;

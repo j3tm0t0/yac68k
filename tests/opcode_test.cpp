@@ -8,7 +8,8 @@
 //   line A or line F handlers, and does not execute them (so that tests/coverage counts an opcode as executed only
 //   from tests that check its result, and from SingleStepTests).
 //
-// Usage: yac68k_opcode_test [--list]    --list prints "opcode name" for every instruction
+// Usage: yac68k_opcode_test [--list]    --list prints "opcode ea name" for every instruction; ea is - if the opcode
+//        has no effective address in its low 6 bits
 #include <stdio.h>
 #include <string.h>
 
@@ -97,7 +98,7 @@ int main(int argc, char** argv) {
         for (int op = 0; op < 65536; op++) {
             const Form* f = findForm(op);
             if (!f) continue;
-            printf("%04x %s\n", op, f->name);
+            printf("%04x %s %s\n", op, f->ea ? "ea" : "-", f->name);
             listed++;
         }
         return failures || listed != kInstructions ? 1 : 0;

@@ -1,2 +1,3 @@
 build*/
 tests/consumer/consumer
+__pycache__/

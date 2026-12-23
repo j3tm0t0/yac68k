@@ -31,7 +31,8 @@ cd build && ctest
   illegal, privilege-violating or aborted ones, its order relative to interrupts, STOP, changes of T, single-stepping
   with RTE.
 - `bus_order_test`: order and timing of the bus accesses for the 43 combinations of instruction, size and addressing
-  modes (of 1,457) that SingleStepTests do not run to the end.
+  modes (of 1,406) that SingleStepTests do not run to the end
+  ([Combinations](#combinations-of-instruction-and-addressing-mode)).
 - `cpu_api_test`: fast pages, `waitingInStop()`, the halted state, spurious and autovectored interrupts,
   bus error frames, `run()` across a bus error, `loadState()` checks.
 - `fpu_arith_test`: the arithmetic of a future MC68881/MC68882 (`src/fpu_arith.cpp`, internal, see
@@ -88,6 +89,60 @@ remove. The result depends on the LLVM version: the list is for LLVM 18 (`clang-
   they count when they start with an even stack pointer. `opcode_test` does not execute valid opcodes, so that it does
   not hide missing tests.
 - Coverage counts what was executed, also by SingleStepTests that fail and are accepted by `tests/sst/baseline.txt`.
+
+### Combinations of instruction and addressing mode
+
+After `tests/coverage/run.sh`, `tests/coverage/combinations.py` lists the combinations of instruction, size and
+addressing mode (for MOVE both modes, for Bcc the condition and the kind of displacement, for register shifts the kind
+of count) that were not executed to the end: by SingleStepTests/m68000, by the unit tests, and by neither of them. Run
+it by hand after changing the pinned commit of the test data: `bus_order_test` tests the 43 combinations that
+SingleStepTests do not have. That test has no other check that the list is still right.
+
+## Mutation check
+
+`tests/mutation/run.py` checks the tests: it makes one deliberate error at a time in a copy of the core, builds it, and
+runs all unit tests with it. An error that no test notices is a gap in the tests. Coverage does not show such gaps,
+because it only counts what was executed, not what was compared. SingleStepTests are not used.
+
+```sh
+tests/mutation/run.py                 # all; about half a minute with 8 jobs
+tests/mutation/run.py --only MOVEM    # those with MOVEM in the name
+```
+
+It needs Python 3.8 and a C++ compiler (`--cxx`; default `$CXX`, or `c++`), and is run by hand, not in CI: after a
+change of the structure of the core or of the tests, and for a new CPU model. The errors are in
+`tests/mutation/mutations.txt`:
+
+```
+[CHK: exception for a value equal to the bound]
+- if (v > bound) {
++ if (v >= bound) {
+```
+
+To add one, write a name for what is then wrong, the lines to replace (`-`) and their replacement (`+`; none to delete
+the lines). The old text has to be in `src/` and `include/` exactly once: add a line before or after it if it is not.
+The C++ tokens are compared, without comments: line breaks and spaces make no difference, and the file is not named, so
+code can move without a change here. Check in the output that the place it was found at is the one you mean. Good
+errors are small and plausible: a wrong limit, a missing step, two steps exchanged. For a new CPU model, add some for
+each rule that differs from the other models. Code that the models share is also run by the tests of the older ones, so
+"noticed" alone does not show that the new model has a test: name the test that has to notice the error in a line `@
+m68010/timing_test` (the path below `tests/`).
+
+The check fails, with status 1, for each of these:
+
+- `SURVIVED`: no test notices the error. Add a test. If the change makes no difference at all, mark the entry with a line
+  `= equivalent: reason`.
+- `NOT EQUIVALENT`: a test notices an entry with that mark. The reverse can't be checked: read these entries again when
+  the code around them changes.
+- `NOT BY ...`: other tests notice the error, but not the one that the entry names.
+- `DOES NOT APPLY`: the old text is not in the sources, or more than once. The code was rewritten: adapt the entry to
+  the new code, or remove it if the rule is gone.
+- `DOES NOT BUILD`: the changed core does not compile.
+- `NOT COMPILED`: the compiled core is the same with and without the change. The text is in code that is not used, such as
+  an old file or template (move the entry to the code that is used), or the new text means the same as the old one.
+
+It also stops if the unchanged core does not pass the tests, or if a test includes a file of `src/` or `include/` by a
+path that does not depend on `-I`.
 
 ## SingleStepTests/m68000
 

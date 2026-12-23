@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Mutation check: do the unit tests notice when the core is wrong?
+
+    tests/mutation/run.py [--only TEXT] [--jobs N] [--cxx c++]
+
+Each entry of tests/mutation/mutations.txt changes one place of src/ or include/. The core is built with that change
+(in a temporary directory; the source tree is not touched) and every unit test (tests/*_test.cpp and
+tests/*/*_test.cpp) runs with it. A change that no test notices is a gap in the tests.
+
+Exit status 1 if a mutation survives, no longer fits the source, does not compile, is in code that is not compiled, is
+marked as equivalent but is noticed, or is not noticed by the test that the entry names. Run by hand, not in CI: after
+a change of the structure of the core, after a change of the tests, and for a new CPU model. See docs/testing.md.
+"""
+import argparse
+import os
+import pathlib
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SUFFIXES = (".cpp", ".h", ".hpp", ".inc")
+
+
+class Mutation:
+    def __init__(self, name, line):
+        self.name, self.line, self.old, self.new, self.equivalent, self.test = name, line, "", "", None, None
+
+
+def read_mutations(path):
+    mutations = []
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if line.startswith("[") and line.endswith("]"):
+            mutations.append(Mutation(line[1:-1], n))
+        elif not line.strip() or line.startswith("#"):
+            continue
+        elif not mutations or line[0] not in "-+=@":
+            sys.exit(f"{path}:{n}: expected \"[name]\", \"- old\", \"+ new\", \"= equivalent: reason\", "
+                     "\"@ test\" or \"# comment\"")
+        elif line[0] == "-":
+            mutations[-1].old += line[1:].strip() + "\n"
+        elif line[0] == "+":
+            mutations[-1].new += line[1:].strip() + "\n"
+        else:
+            rule = re.fullmatch(r"= equivalent: (\S.*)|@ (\S+)", line)
+            if not rule:
+                sys.exit(f"{path}:{n}: expected \"= equivalent: reason\" or \"@ test\"")
+            if mutations[-1].equivalent or mutations[-1].test:
+                sys.exit(f"{path}:{n}: more than one \"=\" or \"@\" line in an entry")
+            mutations[-1].equivalent, mutations[-1].test = rule.groups()
+    if not mutations:
+        sys.exit(f"{path}: no mutations")
+    names = [m.name for m in mutations]
+    for m in mutations:
+        old, new = ([t for t, _, _ in tokens(text)] for text in (m.old, m.new))
+        if not old:
+            sys.exit(f"{path}:{m.line}: [{m.name}] has no old text")
+        if old == new:
+            sys.exit(f"{path}:{m.line}: [{m.name}] changes nothing")
+        if names.count(m.name) > 1:
+            sys.exit(f"{path}:{m.line}: [{m.name}] is there twice")
+    return mutations
+
+
+def sources():
+    return sorted(p for d in ("src", "include") for p in (ROOT / d).rglob("*") if p.suffix in SUFFIXES)
+
+
+# Comments, strings and characters, words and numbers, operators (longest first); any other character is a token
+TOKEN = re.compile(r'''(//[^\n]*|/\*.*?\*/)|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\w+
+                   |<<=|>>=|\.\.\.|->\*|::|->|\.\*|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[-+*/%&|^]=|\#\#|\S''',
+                   re.DOTALL | re.VERBOSE)
+
+
+def tokens(text):
+    """The C++ tokens without the comments, as [(token, start, end)]"""
+    return [(m[0], m.start(), m.end()) for m in TOKEN.finditer(text) if not m[1]]
+
+
+def find(mutation, sources):
+    """The only place of the old text in the code, as (path, start, end); otherwise a message. Tokens are compared, so
+    spaces, line breaks and comments make no difference, and a comment, a string or a part of a name is no match."""
+    old = [t for t, _, _ in tokens(mutation.old)]
+    places = []
+    for path, code in sources.items():
+        names = [t for t, _, _ in code]
+        places += [(path, code[i][1], code[i + len(old) - 1][2]) for i in range(len(names) - len(old) + 1)
+                   if names[i:i + len(old)] == old]
+    if len(places) == 1:
+        return places[0], None
+    where = ", ".join(position(*p[:2]) for p in places)
+    return None, f"found at {len(places)} places ({where}), must be 1" if places else "not found in src/ and include/"
+
+
+def position(path, start):
+    return f"{path.relative_to(ROOT)}:{path.read_text(encoding='utf-8').count(chr(10), 0, start) + 1}"
+
+
+class Builder:
+    def __init__(self, cxx, tmp):
+        self.cxx, self.tmp = cxx, tmp
+        self.tests = sorted((ROOT / "tests").glob("*_test.cpp")) + sorted((ROOT / "tests").glob("*/*_test.cpp"))
+        self.units = sorted((ROOT / "src").glob("*.cpp"))
+
+    def compile(self, source, tree, out, optimize="-O1"):
+        """Compiles with the headers of `tree`, and writes the names of the files used to a .d file next to `out`"""
+        return self.error([self.cxx, "-std=c++11", optimize, "-I", str(tree / "include"), "-I",
+                           str(tree / "src"), "-MMD", "-MF", str(out.with_suffix(".d")), "-c", str(source), "-o", str(out)])
+
+    @staticmethod
+    def error(command):
+        """Runs a compiler or linker. Returns its message if it fails, and None if not"""
+        r = subprocess.run(command, capture_output=True, text=True)
+        return (r.stderr or f"exit status {r.returncode}") if r.returncode else None
+
+    def compile_original(self, tree):
+        """Compiles the tests with the unchanged headers, and notes which files of src/ and include/ each one uses"""
+        self.original, self.uses = tree, []
+        for i, t in enumerate(self.tests):
+            error = self.compile(t, tree, tree / f"test{i}.o")
+            if error:
+                return error
+            rule = (tree / f"test{i}.d").read_text(encoding="utf-8")
+            files = [pathlib.Path(f).resolve() for f in shlex.split(rule.split(": ", 1)[1].replace("\\\n", " "))]
+            for f in files:
+                if ROOT / "src" in f.parents or ROOT / "include" in f.parents:
+                    return f"{t} includes {f} by a path that does not depend on -I: it would not see the change"
+            self.uses.append({f.relative_to(tree.resolve()) for f in files if tree.resolve() in f.parents})
+        return None
+
+    def same_code(self, tree):
+        """Whether the core of `tree` compiles to the same code as the original. Without optimization, so that a change
+        without effect is still seen, but one in code that is not compiled (an unused file or template) is not"""
+        for unit in self.units:
+            objects = []
+            for t in (self.original, tree):
+                out = tree / f"compare_{t.name}.o"
+                error = self.compile(t / "src" / unit.name, t, out, "-O0")
+                if error:
+                    sys.exit(error)
+                objects.append(out.read_bytes())
+            if objects[0] != objects[1]:
+                return False
+        return True
+
+    @staticmethod
+    def name(test):
+        return test.relative_to(ROOT / "tests").with_suffix("").as_posix()
+
+    def run(self, tree, changed=None):
+        """Builds the core of `tree`, where the file `changed` differs from the original, and runs the tests. Returns
+        {name: how it ended} of those that fail, or a compiler error"""
+        core = []
+        for unit in self.units:
+            out = tree / f"core_{unit.stem}.o"
+            error = self.compile(tree / "src" / unit.name, tree, out)
+            if error:
+                return None, error
+            core.append(str(out))
+        failed = {}
+        for i, t in enumerate(self.tests):
+            program, test_object = tree / f"test{i}", self.original / f"test{i}.o"
+            error = None
+            if changed in self.uses[i]:
+                test_object = tree / f"test{i}.o"
+                error = self.compile(t, tree, test_object)
+            error = error or self.error([self.cxx, str(test_object), *core, "-o", str(program)])
+            if error:
+                return None, error
+            try:
+                status = subprocess.run([str(program)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                        timeout=300).returncode
+            except subprocess.TimeoutExpired:
+                status = "timeout"
+            if status:
+                failed[self.name(t)] = " (timeout)" if status == "timeout" else ""
+            program.unlink()
+        return failed, None
+
+    def tree(self, name):
+        tree = self.tmp / name
+        for d in ("src", "include"):
+            shutil.copytree(ROOT / d, tree / d)
+        return tree
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--only", metavar="TEXT", help="only the mutations with TEXT in the name")
+    parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    parser.add_argument("--cxx", default=os.environ.get("CXX") or "c++")
+    args = parser.parse_args()
+
+    if not shutil.which(args.cxx):
+        sys.exit(f"there is no compiler \"{args.cxx}\" (one command, without options)")
+    if args.jobs < 1:
+        sys.exit("--jobs must be at least 1")
+
+    mutations = read_mutations(pathlib.Path(__file__).with_name("mutations.txt"))
+    texts = {p: p.read_text(encoding="utf-8") for p in sources()}
+    code = {p: tokens(text) for p, text in texts.items()}
+    # All entries are looked up first, also those that --only leaves out
+    places, bad = {}, 0
+    for m in mutations:
+        places[m.name], error = find(m, code)
+        if error:
+            print(f"DOES NOT APPLY  [{m.name}] (mutations.txt:{m.line}): {error}")
+            bad += 1
+    selected = [m for m in mutations if places[m.name] and (not args.only or args.only in m.name)]
+    if args.only and not selected:
+        sys.exit(f"no mutation that applies has \"{args.only}\" in its name")
+
+    with tempfile.TemporaryDirectory(prefix="yac68k-mutation-") as tmp:
+        builder = Builder(args.cxx, pathlib.Path(tmp))
+        for m in mutations:
+            if m.test and m.test not in map(builder.name, builder.tests):
+                sys.exit(f"mutations.txt:{m.line}: there is no test {m.test}")
+        original = builder.tree("original")
+        failed, error = None, builder.compile_original(original)
+        if not error:
+            failed, error = builder.run(original)
+        if error or failed:
+            sys.exit(f"it does not work with the unchanged core: {error or ', '.join(failed)}")
+
+        def check(item):
+            number, m = item
+            path, start, end = places[m.name]
+            tree = builder.tree(str(number))
+            relative = path.relative_to(ROOT)
+            text = texts[path]
+            (tree / relative).write_text(text[:start] + m.new + text[end:], encoding="utf-8")
+            failed, error = builder.run(tree, relative)
+            unused = not error and not failed and builder.same_code(tree)
+            shutil.rmtree(tree)
+            return m, failed, error, unused
+
+        noticed = equivalent = 0
+        with ThreadPoolExecutor(args.jobs) as pool:
+            for m, failed, error, unused in pool.map(check, enumerate(selected)):
+                what = f"[{m.name}] (mutations.txt:{m.line}, {position(*places[m.name][:2])})"
+                tests = ", ".join(name + end for name, end in failed.items()) if failed else "no test"
+                if error:
+                    print(f"DOES NOT BUILD  {what}:\n{error[:2000]}")
+                    bad += 1
+                elif unused:
+                    print(f"NOT COMPILED    {what}: the compiled core is the same as without the change")
+                    bad += 1
+                elif m.equivalent and failed:
+                    print(f"NOT EQUIVALENT  {what}: noticed by {tests}")
+                    bad += 1
+                elif m.equivalent:
+                    print(f"equivalent      {what}")
+                    equivalent += 1
+                elif failed and m.test and m.test not in failed:
+                    print(f"NOT BY {m.test}  {what}: only {tests}")
+                    bad += 1
+                elif not failed:
+                    print(f"SURVIVED        {what}: no test notices it")
+                    bad += 1
+                else:
+                    print(f"noticed         {what}: {tests}")
+                    noticed += 1
+    left_out = len(mutations) - len(selected) - sum(not p for p in places.values())
+    print(f"{'FAIL' if bad else 'PASS'}: {len(mutations)} mutations: {noticed} noticed, {equivalent} equivalent, "
+          f"{bad} with a problem" + (f", {left_out} not run" if left_out else ""))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
