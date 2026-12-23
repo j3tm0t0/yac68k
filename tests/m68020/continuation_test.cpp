@@ -44,6 +44,8 @@ namespace {
 const uint32_t CODE = 0x1000, SSP = 0x8000, USP = 0x7000, MASK = 0xfffff;
 const uint16_t RTE = 0x4e73, NOP = 0x4e71;
 uint32_t handler(int v) { return 0x40000 + 0x10 * (uint32_t)v; }
+// The vector table, away from address 0, where a stack at a 16 MB boundary of the 68EC020 lies (A23-A0 = 0)
+const uint32_t VBR = 0x80000;
 
 // The 68EC020 pass (#181, round 5: a frame placed with A31-A24 of the SSP lost): A0-A6, USP, SSP / ISP, MSP and the
 // PC get other nonzero top bytes; the bus has 24 address bits (UM20 1-1), so the memory is compared with A23-A0. ec:
@@ -52,7 +54,17 @@ bool ec = false;
 long busAboveA23 = 0;
 const uint32_t TOP_A = 0x11000000, TOP_USP = 0x8b000000, TOP_SSP = 0x9a000000, TOP_MSP = 0x7c000000,
                TOP_PC = 0x6d000000;
-uint32_t B(uint32_t a) { return ec ? a & 0x00ffffff : a; }
+// Addresses are compared in the 1 MB of the memory, which every address mirrors (A19-A0): an operand or a frame may
+// wrap there, at a 16 MB boundary of a 68EC020 address (the boundary passes). B(): an address as the memory has it;
+// off(): the distance from b up to a; below(): a lies below b (by less than 512 KB); overlap(): two ranges share a byte
+uint32_t B(uint32_t a) { return a & MASK; }
+uint32_t off(uint32_t a, uint32_t b) { return (a - b) & MASK; }
+bool below(uint32_t a, uint32_t b) { return off(a, b) >= (MASK + 1) / 2; }
+bool overlap(uint32_t a, uint32_t n, uint32_t b, uint32_t m) { return off(a, b) < m || off(b, a) < n; }
+// The architectural SSP at the start (ISP, A7 in supervisor mode), and whether the address registers lie at the 16 MB
+// and 0 boundaries (the boundary passes)
+uint32_t ssp0 = 0x8000;
+bool nearBoundary = false;
 
 const uint16_t S_RB = 0x1000, S_DF = 0x0100, S_RM = 0x0080, S_RW = 0x0040;
 
@@ -118,12 +130,13 @@ public:
     void note(char kind, int size, uint32_t a, uint32_t v, int fc, bool tas = false) {
         const bool first = cycleStart || tas;
         if (ec && a > 0x00ffffff) busAboveA23++;
+        a &= MASK; // logged as the memory has it
         cycleStart = false;                   // also after a program fetch, whose portWidth() does not reach a data call
         if (trace) printf("TRACE %ld %c%d %lx %lx fc%d first%d\n", allCount, kind, size, (unsigned long)a,
                           (unsigned long)v, fc, first);
         if (allCount++ == failAllAt) {
             failAllAt = -1;
-            const bool frame = kind == 'r' && fc == 5 && a - frameLo < 92;
+            const bool frame = kind == 'r' && fc == 5 && off(a, frameLo) < 92;
             if (first && (fc & 3) != 3 && !frame) {
                 secondFailed = true;
                 cpu->busError(a, kind == 'w', fc);
@@ -204,6 +217,16 @@ uint16_t ext2;
 uint32_t dc0, dc2;
 int dcReg0;
 
+// An at the start
+uint32_t aStart(int i, bool odd) {
+    if (nearBoundary && i < 4) { // (An)+ and -(An) across $01000000 and $00000000
+        const uint32_t even[4] = {0x00fffffe, 0x01000000, 0x00000000, 0x00fffffc};
+        const uint32_t oddA[4] = {0x00ffffff, 0x01ffffff, 0xffffffff, 0x00fffffd};
+        return odd ? oddA[i] : even[i];
+    }
+    return 0x3000 + 0x100 * (uint32_t)i + (odd ? 1 : 0) + (ec ? TOP_A * (i + 1u) : 0);
+}
+
 // sr: the supervisor or the user mode. ext: the extension words. odd: the address registers odd (misaligned operands)
 m68k::Registers start(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
     for (int i = 0; i < 8; i++) mem.put(CODE + 2 + 2 * (uint32_t)i, 2, ext);
@@ -214,13 +237,13 @@ m68k::Registers start(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
     m68k::Registers r;
     memset(&r, 0, sizeof r);
     for (int i = 0; i < 8; i++) r.d[i] = 0x00020000u * (uint32_t)i + 2u * (uint32_t)i + 0x40;
-    for (int i = 0; i < 7; i++) r.a[i] = 0x3000 + 0x100 * (uint32_t)i + (odd ? 1 : 0) + (ec ? TOP_A * (i + 1u) : 0);
+    for (int i = 0; i < 7; i++) r.a[i] = aStart(i, odd);
     if (setDc) {
         r.d[dcReg0] = dc0;
         r.d[2] = dc2;
     }
     r.usp = USP | (ec ? TOP_USP : 0);
-    r.ssp = SSP | (ec ? TOP_SSP : 0);
+    r.ssp = ssp0;
     r.sr = sr;
     r.pc = CODE | (ec ? TOP_PC : 0);
     r.prefetch[0] = op;
@@ -228,10 +251,10 @@ m68k::Registers start(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
     cpu.setRegisters(r);
     m68k::ControlRegisters c;
     cpu.getControlRegisters(c);
-    c.vbr = 0;
+    c.vbr = VBR;
     c.sfc = c.dfc = 1;
     c.cacr = c.caar = 0;
-    c.isp = SSP | (ec ? TOP_SSP : 0);
+    c.isp = ssp0;
     c.msp = 0x9000 | (ec ? TOP_MSP : 0);
     if (!cpu.setControlRegisters(c)) fail(op, -1, 0, "setControlRegisters() refused");
     cpu.setRegisters(r);
@@ -268,8 +291,8 @@ int afterOperand(int n, int rest) {
     int k = n, bytes = 0;
     while (k < cycles && bytes < rest) {
         const Access& c = clean[k];
-        if (k > n && (c.kind != clean[n].kind || c.fc != clean[n].fc || c.addr != clean[k - 1].addr +
-                      (uint32_t)clean[k - 1].size))
+        if (k > n && (c.kind != clean[n].kind || c.fc != clean[n].fc || c.addr != B(clean[k - 1].addr +
+                      (uint32_t)clean[k - 1].size)))
             return -1;
         bytes += c.size;
         k++;
@@ -291,9 +314,9 @@ int lockedStart(uint16_t op) {
     for (int k = 0; k < cycles; k++)
         if (clean[k].kind == 'r') last = k;
     if (last < 0) return -1;
-    const uint32_t end = clean[last].addr + (uint32_t)clean[last].size, begin = end - (uint32_t)size;
+    const uint32_t end = clean[last].addr + (uint32_t)clean[last].size, begin = B(end - (uint32_t)size);
     for (int k = 0; k < cycles; k++)
-        if (clean[k].addr < end && begin < clean[k].addr + (uint32_t)clean[k].size) return k;
+        if (overlap(clean[k].addr, (uint32_t)clean[k].size, begin, (uint32_t)size)) return k;
     return -1;
 }
 
@@ -344,7 +367,7 @@ bool sameMemory(uint32_t f, const uint32_t* addr, const uint8_t* val, int n, uin
     // Written only by the faulted run (the first journal entry of a byte has its value before): unchanged
     for (int i = 0; i < mem.jN; i++) {
         const uint32_t a = mem.jAddr[i];
-        if (stamp[a] == stampNow || a - f < span || a - skipLo < skipN) continue;
+        if (stamp[a] == stampNow || off(a, f) < span || off(a, skipLo) < skipN) continue;
         stamp[a] = stampNow;
         if (mem.m[a] != mem.jOld[i]) return false;
     }
@@ -356,8 +379,8 @@ bool sameMemory(uint32_t f, const uint32_t* addr, const uint8_t* val, int n, uin
 bool pushed(uint32_t a, int size, int n) {
     for (int k = 0; k < n; k++) {
         const Access& c = clean[k];
-        if (c.kind != 'w' || (c.fc & 4) == 0 || c.addr < B(want.ssp) || c.addr >= SSP) continue;
-        if (c.addr < a + (uint32_t)size && a < c.addr + (uint32_t)c.size) return true;
+        if (c.kind != 'w' || (c.fc & 4) == 0 || off(c.addr, want.ssp) >= off(ssp0, want.ssp)) continue;
+        if (overlap(c.addr, (uint32_t)c.size, a, (uint32_t)size)) return true;
     }
     return false;
 }
@@ -370,10 +393,10 @@ bool pushedOrFaulted(uint32_t a, int size, int n) {
     for (int k = n; k < cycles; k++) {
         const Access& c = clean[k];
         if (k > n && (c.kind != clean[n].kind || c.fc != clean[n].fc ||
-                      c.addr != clean[k - 1].addr + (uint32_t)clean[k - 1].size))
+                      c.addr != B(clean[k - 1].addr + (uint32_t)clean[k - 1].size)))
             break;
-        if (c.kind != 'w' || (c.fc & 4) == 0 || c.addr < B(want.ssp) || c.addr >= SSP) break;
-        if (c.addr < a + (uint32_t)size && a < c.addr + (uint32_t)c.size) return true;
+        if (c.kind != 'w' || (c.fc & 4) == 0 || off(c.addr, want.ssp) >= off(ssp0, want.ssp)) break;
+        if (overlap(c.addr, (uint32_t)c.size, a, (uint32_t)size)) return true;
     }
     return false;
 }
@@ -385,9 +408,9 @@ bool belowSp(uint32_t f, uint16_t sr, int n) {
     if (!(sr & 0x2000)) return false;
     for (int k = 0; k < cycles; k++) {
         const Access& c = clean[k];
-        if ((c.fc & 4) == 0 || c.addr + (uint32_t)c.size <= f || c.addr >= f + 92) continue;
-        if (c.kind == 'w' && c.addr < B(want.ssp)) return true;
-        if (c.kind == 'r' && k >= n && c.addr < SSP && !pushed(c.addr, c.size, n)) return true;
+        if ((c.fc & 4) == 0 || !overlap(c.addr, (uint32_t)c.size, f, 92)) continue;
+        if (c.kind == 'w' && below(c.addr, want.ssp)) return true;
+        if (c.kind == 'r' && k >= n && below(c.addr, ssp0) && !pushed(c.addr, c.size, n)) return true;
     }
     return false;
 }
@@ -468,7 +491,11 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
             }
             const uint32_t f = B(r.ssp);
             if ((mem.get(f + 6, 2) >> 12) != 0xb) fail(op, n, df, "not a $B frame");
-            if (ec && (r.ssp & 0xff000000) != TOP_SSP) fail(op, n, df, "SSP A31-A24 lost in the handler");
+            // The frame lies just below the SP of the fault: all 32 bits (#181 round 5 and 6: A31-A24, a borrow
+            // from bit 24)
+            const int32_t dist = (int32_t)(ssp0 - r.ssp);
+            if (dist < -0x800000 || dist > 0x800000)
+                fail(op, n, df, "SSP in the handler not just below the SSP (A31-A24)");
             for (int i = 0; i < n; i++)
                 if (!(mem.log[i] == clean[i])) {
                     fail(op, n, df, "data cycles before the fault differ");
@@ -480,8 +507,8 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
             // Between the fault and the handler: only the frame's writes and the vector's read, not locked
             for (int i = n + 1; i < mem.count; i++) {
                 const Access& a = mem.log[i];
-                const bool frame = a.kind == 'w' && a.fc == 5 && a.addr - f < 92;
-                const bool vector = a.kind == 'r' && a.fc == 5 && a.addr - 8 < 4;
+                const bool frame = a.kind == 'w' && a.fc == 5 && off(a.addr, f) < 92;
+                const bool vector = a.kind == 'r' && a.fc == 5 && off(a.addr, VBR + 8) < 4;
                 if ((!frame && !vector) || a.lock) {
                     fail(op, n, df, "a data call between the fault and the handler other than the frame and vector, "
                                     "or locked");
@@ -493,7 +520,7 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
             const uint16_t ssw0 = (uint16_t)mem.get(f + 0x0a, 2);
             if (!(ssw0 & S_DF)) fail(op, n, df, "SSW DF is clear (UM 6-24)");
             if (!(ssw0 & S_RB)) fail(op, n, df, "SSW RB is clear (decision 2 on #40)");
-            if (mem.get(f + 0x10, 4) != clean[n].addr) fail(op, n, df, "fault address is not the faulted cycle's");
+            if (B(mem.get(f + 0x10, 4)) != clean[n].addr) fail(op, n, df, "fault address is not the faulted cycle's");
             if (((ssw0 & S_RW) != 0) != (clean[n].kind == 'r')) fail(op, n, df, "SSW RW is not the cycle's direction");
             if ((ssw0 & 7) != clean[n].fc) fail(op, n, df, "SSW FC2-FC0 is not the cycle's function code");
             const bool inLocked = locked >= 0 && n >= locked;
@@ -507,7 +534,7 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
             const bool rm = inLocked;
             // A handler that completes TAS (A7)+ or -(A7) in supervisor mode would have to move its own frame: such a
             // repair is left out (counted with the runs not compared)
-            if (!df && rm && (sr & 0x2000) && B(want.ssp) != SSP) {
+            if (!df && rm && (sr & 0x2000) && B(want.ssp) != B(ssp0)) {
                 excluded++;
                 mem.undo();
                 continue;
@@ -547,7 +574,7 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
                 mem.undoTo(j0);
                 for (int i = 0; i < j0; i++) {
                     const uint32_t a = mem.jAddr[i];
-                    if (stamp[a] == stampNow || a - f < 92) continue;
+                    if (stamp[a] == stampNow || off(a, f) < 92) continue;
                     stamp[a] = stampNow;
                     expAddrBuf[expN] = a;
                     expValBuf[expN++] = mem.m[a];
@@ -579,6 +606,14 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
             if (mem.locked) fail(op, n, df, "the bus lock is held after the RTE");
             if (mem.lockOns != (df && inLocked ? 1 : 0))
                 fail(op, n, df, "the locked sequence run again is not held by one busLock(true)");
+            if (!same(r, *expRegs) && getenv("DBG")) {
+                for (int i = 0; i < 8; i++)
+                    printf("DBG d%d %08lx/%08lx a%d %08lx/%08lx\n", i, (unsigned long)r.d[i],
+                           (unsigned long)expRegs->d[i], i, (unsigned long)r.a[i], (unsigned long)expRegs->a[i]);
+                printf("DBG usp %08lx/%08lx ssp %08lx/%08lx sr %04x/%04x pc %08lx/%08lx\n", (unsigned long)r.usp,
+                       (unsigned long)expRegs->usp, (unsigned long)r.ssp, (unsigned long)expRegs->ssp, r.sr,
+                       expRegs->sr, (unsigned long)r.pc, (unsigned long)expRegs->pc);
+            }
             if (!same(r, *expRegs))
                 fail(op, n, df, rerunRef ? "registers differ from the run again" : "registers differ from the run "
                                                                                    "without a fault");
@@ -591,7 +626,7 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
             bool ok = mem.count <= 2048;
             for (int i = from; i < mem.count && ok; i++) {
                 const Access& a = mem.log[i];
-                if (a.kind == 'r' && (a.fc & 4) && a.addr - f < 92) continue;
+                if (a.kind == 'r' && (a.fc & 4) && off(a.addr, f) < 92) continue;
                 ok = k < expCycles && a == exp[k];
                 k++;
             }
@@ -650,7 +685,7 @@ void testSecondFault(uint16_t op, uint16_t ext) {
         for (int k = locked; inLocked && k < n; k++) written = written || clean[k].kind == 'w';
         for (int df = 0; df < 2; df++) {
             if (df && written) continue;
-            if (!df && inLocked && B(want.ssp) != SSP) continue; // a repair that moves its own frame (testOpcode)
+            if (!df && inLocked && B(want.ssp) != B(ssp0)) continue; // a repair that moves its own frame (testOpcode)
             for (long j = 0; j < 400; j++) {
                 start(op, sr, ext, false);
                 mem.failAt = n;
@@ -702,7 +737,7 @@ void testSecondFault(uint16_t op, uint16_t ext) {
                     skipN = size2;
                     bool over = false;
                     for (int i = 0; i < cleanN && size2 == 32; i++)
-                        over = over || (cleanAddr[i] < B(want.ssp) && cleanAddr[i] - f2 < size2);
+                        over = over || (below(cleanAddr[i], want.ssp) && off(cleanAddr[i], f2) < size2);
                     if (over && getenv("LEFTOUT")) printf("LEFTOUT %04x cycle %d df %d call %ld\n", op, n, df, j);
                     if (over) {
                         secondLeftOut++;
@@ -712,14 +747,15 @@ void testSecondFault(uint16_t op, uint16_t ext) {
                     }
                 }
                 while (!cpu.halted() && !(r.pc == want.pc && r.ssp == want.ssp) && steps < 12) {
-                    if (B(r.ssp) < low) low = B(r.ssp);
+                    if (below(r.ssp, low)) low = B(r.ssp);
                     cpu.step();
                     cpu.getRegisters(r);
                     steps++;
                 }
                 char what[96];
                 const char* e = cpu.halted() ? "halted" : !same(r, want) ? "registers differ" :
-                                !sameMemory(low, cleanAddr, cleanVal, cleanN, SSP - low) ? "memory differs" : nullptr;
+                                !sameMemory(low, cleanAddr, cleanVal, cleanN, off(ssp0, low)) ? "memory differs"
+                                                                                              : nullptr;
                 if (e) {
                     snprintf(what, sizeof what, "second fault at call %ld of the RTE's step: %s", j, e);
                     fail(op, n, df, what);
@@ -748,8 +784,8 @@ void testCasSuccess(uint16_t op, uint16_t sr, bool odd) {
     ext2 = kind == 2 ? 0xb0c2 : ext;
     if (kind == 2) {
         const int size = (op & 0x0600) == 0x0600 ? 4 : 2;
-        dc0 = mem.get(0x3200 + (odd ? 1u : 0u), size);
-        dc2 = mem.get(0x3300 + (odd ? 1u : 0u), size);
+        dc0 = mem.get(aStart(2, odd), size); // (A2), (A3)
+        dc2 = mem.get(aStart(3, odd), size);
     } else {
         // The operand's address: the first call of the locked sequence of a first run
         start(op, sr, ext, odd);
@@ -787,10 +823,10 @@ int main(int argc, char** argv) {
     }
     for (int v = 0; v < 256; v++) {
         const uint32_t h = handler(v);
-        mem.m[4 * v] = (uint8_t)(h >> 24);
-        mem.m[4 * v + 1] = (uint8_t)(h >> 16);
-        mem.m[4 * v + 2] = (uint8_t)(h >> 8);
-        mem.m[4 * v + 3] = (uint8_t)h;
+        mem.m[VBR + 4 * v] = (uint8_t)(h >> 24);
+        mem.m[VBR + 4 * v + 1] = (uint8_t)(h >> 16);
+        mem.m[VBR + 4 * v + 2] = (uint8_t)(h >> 8);
+        mem.m[VBR + 4 * v + 3] = (uint8_t)h;
         mem.m[h] = (uint8_t)(RTE >> 8);
         mem.m[h + 1] = (uint8_t)RTE;
     }
@@ -837,31 +873,39 @@ int main(int argc, char** argv) {
     // The 68EC020 pass: every EC_STEP-th opcode (7 by default; EC_STEP=1 for all), all port widths and modes, and
     // the second fault. Its runs are not in the bounds above
     const long ecStep = getenv("EC_STEP") ? atol(getenv("EC_STEP")) : 7;
+    // Five passes: the top bytes set (SSP $9A008000); A0-A3 across $01000000 and $00000000; the SSP at a 16 MB boundary
+    // ($01000000, just above and below; #181 round 6: MOVEM -(A7) borrowing from bit 24). Not both at a boundary at
+    // once: the stack below $01000000 and the operands below it are the same memory on a 24-bit bus
+    const uint32_t kEcSsp[] = {TOP_SSP | SSP, TOP_SSP | SSP, 0x01000000, 0x01000004, 0x00fffffc};
     if (m68k::Cpu::modelAvailable(m68k::Model::M68EC020) && cpu.setModel(m68k::Model::M68EC020) && ecStep > 0) {
         ec = true;
-        const long runs0 = runs, failures0 = failures;
-        for (int width : kWidths) {
-            mem.width = width;
-            for (uint16_t sr : kModes)
-                for (int odd = 0; odd < 2; odd++)
-                    for (unsigned o = first; o <= last; o++) {
-                        if (o % (unsigned)ecStep) continue;
-                        testOpcode((uint16_t)o, sr, 0x3000, odd != 0);
-                        testCasSuccess((uint16_t)o, sr, odd != 0);
-                    }
+        for (int pass = 0; pass < 5; pass++) {
+            ssp0 = kEcSsp[pass];
+            nearBoundary = pass == 1;
+            const long runs0 = runs, failures0 = failures, second0 = secondRuns;
+            for (int width : kWidths) {
+                mem.width = width;
+                for (uint16_t sr : kModes)
+                    for (int odd = 0; odd < 2; odd++)
+                        for (unsigned o = first; o <= last; o++) {
+                            if (o % (unsigned)ecStep) continue;
+                            testOpcode((uint16_t)o, sr, 0x3000, odd != 0);
+                            testCasSuccess((uint16_t)o, sr, odd != 0);
+                        }
+            }
+            mem.width = 32;
+            for (unsigned o = first; o <= last; o++)
+                if (o % (unsigned)ecStep == 0) testSecondFault((uint16_t)o, 0x3000);
+            printf("68EC020, SSP $%08x%s (every %ld. opcode): %ld runs, %ld second-fault runs, %ld failures\n",
+                   (unsigned)ssp0, nearBoundary ? ", A0-A3 at the boundaries" : "", ecStep,
+                   runs - runs0, secondRuns - second0, (long)(failures - failures0));
         }
-        mem.width = 32;
-        const long second0 = secondRuns;
-        for (unsigned o = first; o <= last; o++)
-            if (o % (unsigned)ecStep == 0) testSecondFault((uint16_t)o, 0x3000);
         if (busAboveA23) {
             printf("  68EC020: %ld bus calls with an address above A23\n", busAboveA23);
             failures++;
         }
-        printf("68EC020 (every %ld. opcode, top address bytes set): %ld runs, %ld second-fault runs, %ld failures\n",
-               ecStep, runs - runs0, secondRuns - second0, (long)(failures - failures0));
     } else {
-        printf("68EC020 pass not run (not in the build)\n");
+        printf("68EC020 passes not run (not in the build)\n");
     }
     if (failures) {
         printf("failures by the opcode's high byte:");
