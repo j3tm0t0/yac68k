@@ -82,7 +82,7 @@ public:
     // - kUnimplemented: 11 always
     // - kOperandOut: also for exceptions that are not enabled, if the result is not that of an MC68881
     // For a result in an FP register it returns 0, and the exception is pending.
-    // If nothing is pending, kIllegal returns 11, and kRegistersIn and kRegistersOut return 0; all three change nothing.
+    // If nothing is pending, kIllegal returns 11, and kRegistersIn and kRegistersOut return 0; all change nothing.
     int execute(const Command& c, uint32_t address, uint32_t data[3]);
 
     // After execute() of kOperandOut: whether data is to be stored. False for vector 55, and for SNAN and OPERR with
