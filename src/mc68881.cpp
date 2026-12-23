@@ -311,9 +311,8 @@ void Mc68881::saveState(Mc68881State& s) const {
 bool Mc68881::loadState(const Mc68881State& s) {
     Fpu fpu;
     if (s.version != Mc68881State::VERSION || s.phase >= kPhases) return false;
-    FpuState earlier = s.fpu;
-    earlier.fpsr = s.fpsr; // stop() can bring it back, so it has to be valid too
-    if (!fpu.loadState(earlier) || !fpu.loadState(s.fpu)) return false;
+    // stop() can bring the earlier FPSR back
+    if (!Fpu::isStatus(s.fpsr) || !fpu.loadState(s.fpu)) return false;
     // The position in a transfer has to fit the command, because it is an index
     const Command c = fpu.decode(s.word);
     uint8_t list[8];

@@ -112,7 +112,8 @@ public:
 
     // For a CPU or a device that has its own way to FPSR and FPIAR, outside of any command
     uint32_t status() const { return fpsr_; }
-    void setStatus(uint32_t fpsr) { fpsr_ = fpsr; } // a value that status() returned
+    static bool isStatus(uint32_t value); // only bits that FPSR has
+    void setStatus(uint32_t fpsr) { fpsr_ = fpsr; } // a value for which isStatus() is true
     uint32_t instructionAddress() const { return fpiar_; }
     void setInstructionAddress(uint32_t address) { fpiar_ = address; }
     bool used() const { return used_; } // an instruction was executed since the reset

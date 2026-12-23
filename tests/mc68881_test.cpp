@@ -549,15 +549,25 @@ void testArbitraryStates() {
         s.primitive = 0x1d34;
         s.fpsr = next() & 0x0ffffff8;
         s.fpu.fpcr = next() & 0xfff0;
+        if (next() % 4 == 0) s.fpu.pending = (int)(49 + next() % 6);
+        s.fpu.used = next() % 2;
         Mc68881 d;
         if (!d.loadState(s)) continue;
         accepted++;
         for (int j = 0; j < 40; j++) {
+            // Mostly the access that the phase expects, so that the dialogs go on, else any access
             const uint32_t r = next();
-            const uint32_t address = r & 7 ? (r >> 3 & 1 ? kResponse : kOperand + (j & 1) * 2) : r >> 4 & 0x1e;
-            if (stateOf(d).phase == 8 && (r & 3)) {
-                d.read16(kSelect);
-            } else if (address >= kOperand && stateOf(d).phase != 10) {
+            const uint8_t phase = stateOf(d).phase;
+            uint32_t address = r & 8 ? kResponse : kOperand + (j & 1) * 2;
+            bool write = address != kResponse && phase != 10;
+            if ((r & 7) == 0) {
+                address = r >> 4 & 0x1e;
+                write = r >> 3 & 1;
+            } else if (phase == 8) {
+                address = kSelect;
+                write = false;
+            }
+            if (write) {
                 d.write16(address, (uint16_t)(r >> 9));
             } else {
                 d.read16(address);
