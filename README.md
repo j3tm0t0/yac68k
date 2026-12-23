@@ -319,7 +319,7 @@ Where the manual gives only a maximum, or leaves the value undefined:
 | Address error: stacked PC, IR, status word, An after (An)+ / -(An), flags of MOVE.L | not given | rules in [docs/accuracy.md](docs/accuracy.md#address-errors) | SST |
 | Address error on a push with an odd stack pointer (BSR, JSR, PEA, LINK) | not given | reported at SP - 4, after the same accesses as with an even SP | Inferred |
 | DBcc when the counter expires and the branch target is odd | not given | Dn is not decremented, as for a taken branch | Inferred |
-| Bus error in the middle of an instruction | not given | the same processing and stacked PC as an address error at that point | Inferred |
+| Bus error in the middle of an instruction: stacked PC and IR | not given | as for an address error at that point; for an access that has no address-error case, the rules in [docs/accuracy.md](docs/accuracy.md#address-errors) | Inferred |
 | Interrupt: order of the bus accesses | PC low word, then the acknowledge (Figure 5-11); the rest not given | then SR, PC high word (the order of the other exceptions in the data), vector | Inferred |
 | Interrupt: positions of the idle cycles | not given | placed to give the manual's total of 44 | Approximation |
 
