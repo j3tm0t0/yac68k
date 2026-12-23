@@ -321,8 +321,8 @@ public:
     void cpuWrite020(uint32_t addr, int size, uint32_t v);
     uint32_t readRest020(int n, uint32_t addr, int fc);
     void writeRest020(int n, uint32_t addr, uint32_t v, int fc);
-    bool gateRead020(int size, uint32_t addr, int fc, uint32_t& v);
-    bool gateWrite020(int size, uint32_t addr, uint32_t v, int fc);
+    uint32_t gateRead020(int size, uint32_t addr, int fc);
+    void gateWrite020(int size, uint32_t addr, uint32_t v, int fc);
     bool lockBegin020(uint32_t addr, uint8_t& v);
     void lockWrite020(uint32_t v);
     bool lockStart020();
@@ -342,6 +342,7 @@ public:
     void deferFetch020(uint32_t addr, int fc);
     void rerunFetch020();
     void keepMovem020();
+    uint32_t operandAddr020(uint32_t addr, int skip) const;
     void frameA020(int vector, uint16_t ssw);
     [[noreturn]] void fault020(int vector, uint32_t addr, bool write, int fc, uint16_t old);
     void rteA020(uint32_t sp, uint32_t hi, uint32_t lo);

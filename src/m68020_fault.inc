@@ -33,7 +33,7 @@ template <int MODEL> void Core<MODEL>::noteRead020(uint32_t v) {
 
 template <int MODEL> template <int S, bool FAST> YAC68K_HOT uint32_t Core<MODEL>::readOp020(uint32_t addr, int fc) {
     uint32_t v;
-    if (replaying() && gateRead020(S, addr, fc, v)) return v;
+    if (replaying()) return gateRead020(S, addr, fc);
     opAddr_ = addr;
     opSize_ = S;
     opDone_ = 0;
@@ -48,7 +48,7 @@ template <int MODEL> template <int S, bool FAST> YAC68K_HOT uint32_t Core<MODEL>
 }
 
 template <int MODEL> template <int S, bool FAST> YAC68K_HOT void Core<MODEL>::writeOp020(uint32_t addr, uint32_t v, int fc) {
-    if (replaying() && gateWrite020(S, addr, v, fc)) return;
+    if (replaying()) return gateWrite020(S, addr, v, fc);
     opAddr_ = addr;
     opSize_ = S;
     opDone_ = 0;
@@ -63,7 +63,7 @@ template <int MODEL> template <int S, bool FAST> YAC68K_HOT void Core<MODEL>::wr
 
 template <int MODEL> uint32_t Core<MODEL>::cpuRead020(uint32_t addr, int size) {
     uint32_t v;
-    if (replaying() && gateRead020(size, addr, 7, v)) return v;
+    if (replaying()) return gateRead020(size, addr, 7);
     opAddr_ = addr;
     opSize_ = (uint8_t)size;
     opDone_ = 0;
@@ -78,7 +78,7 @@ template <int MODEL> uint32_t Core<MODEL>::cpuRead020(uint32_t addr, int size) {
 }
 
 template <int MODEL> void Core<MODEL>::cpuWrite020(uint32_t addr, int size, uint32_t v) {
-    if (replaying() && gateWrite020(size, addr, v, 7)) return;
+    if (replaying()) return gateWrite020(size, addr, v, 7);
     opAddr_ = addr;
     opSize_ = (uint8_t)size;
     opDone_ = 0;
@@ -132,16 +132,23 @@ template <int MODEL> void Core<MODEL>::writeRest020(int n, uint32_t addr, uint32
     }
 }
 
-// The gates of a rerun, before each data operand: true if the operand is not made (replayed, or done by the handler),
-// with a read's value in v
-template <int MODEL> bool Core<MODEL>::gateRead020(int size, uint32_t addr, int fc, uint32_t& v) {
-    (void)addr;
+// The operand made again at the frame's fault address: its address as the instruction has it (all 32 bits, also on the
+// 68EC020), unless the handler moved the fault address elsewhere
+template <int MODEL> uint32_t Core<MODEL>::operandAddr020(uint32_t addr, int skip) const {
+    const uint32_t frame = faultAddr_ - (uint32_t)skip;
+    return ((frame ^ addr) & busMask()) == 0 ? addr : frame;
+}
+
+// The gates of a rerun, before each data operand: an operand replayed from the log, done by the handler, or the faulted
+// one made again at the frame's fault address; a read returns its value
+template <int MODEL> uint32_t Core<MODEL>::gateRead020(int size, uint32_t addr, int fc) {
+    uint32_t v;
     if (replayLeft_) {
         replayLeft_--;
         const int p = replayPos_++;
         v = p < replayN_ ? (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1] : 0;
         noteRead020(v);
-        return true;
+        return v;
     }
     const uint8_t mode = faultMode_;
     faultMode_ = FAULT_NONE;
@@ -150,7 +157,7 @@ template <int MODEL> bool Core<MODEL>::gateRead020(int size, uint32_t addr, int 
     if (mode == FAULT_DONE) {
         low = faultData_ & bytesMask(rest); // the data input buffer, right-justified (UM 6-25)
     } else {                                // FAULT_RERUN: the rest of the operand at the frame's fault address
-        opAddr_ = faultAddr_ - (uint32_t)skip;
+        opAddr_ = operandAddr020(addr, skip);
         opSize_ = (uint8_t)size;
         opDone_ = (uint8_t)skip;
         opPart_ = faultPart_;
@@ -162,22 +169,21 @@ template <int MODEL> bool Core<MODEL>::gateRead020(int size, uint32_t addr, int 
     }
     v = skip ? faultPart_ << (8 * rest) | low : low;
     noteRead020(v);
-    return true;
+    return v;
 }
 
-template <int MODEL> bool Core<MODEL>::gateWrite020(int size, uint32_t addr, uint32_t v, int fc) {
-    (void)addr;
+template <int MODEL> void Core<MODEL>::gateWrite020(int size, uint32_t addr, uint32_t v, int fc) {
     if (replayLeft_) {
         replayLeft_--;
         istate_ += IS_CYCLE;
-        return true;
+        return;
     }
     const uint8_t mode = faultMode_;
     faultMode_ = FAULT_NONE;
     if (mode == FAULT_RERUN) {
         const int skip = faultSkip_ < size ? faultSkip_ : 0;
         const int rest = size - skip;
-        opAddr_ = faultAddr_ - (uint32_t)skip;
+        opAddr_ = operandAddr020(addr, skip);
         opSize_ = (uint8_t)size;
         opDone_ = (uint8_t)skip;
         opValue_ = v;
@@ -188,7 +194,6 @@ template <int MODEL> bool Core<MODEL>::gateWrite020(int size, uint32_t addr, uin
         opActive_ = false;
     }
     istate_ += IS_CYCLE;
-    return true;
 }
 
 // A read-modify-write sequence (TAS) on the 68020: the operand for a fault in it, and where the sequence began. True
@@ -494,7 +499,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     // Operands of a replay (RTE of $B) not given yet: completed, after those of this run
     const int leftOps = locked ? 0 : replayLeft_, leftFrom = replayPos_, leftTo = replayN_;
     replayLeft_ = 0;
-    const uint8_t pending = data ? FAULT_NONE : faultMode_; // a faulted operand of an earlier frame, not reached yet
+    const uint8_t pending = data ? (uint8_t)FAULT_NONE : faultMode_; // a faulted operand of an earlier frame, not reached yet
     faultMode_ = FAULT_NONE;
     const uint32_t st = istate_;
     const bool inInstr = ((st >> 16) & 0xff) == 1, inTrace = ((st >> 16) & 0xff) == 2;
@@ -543,17 +548,18 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     const uint32_t here = a_[7]; // MOVEM to registers that has loaded A7 in supervisor mode goes on with it
     // The registers go back to their values at the start (MOVEM to registers keeps those it has loaded). The frame goes
     // below that SSP as it was then, or as it is, whichever is lower
-    if (startHere < a_[7]) a_[7] = startHere;
+    // (Distances on the SP wrap: a push from SSP 0 is below it)
+    if ((int32_t)(startHere - a_[7]) < 0) a_[7] = startHere;
     // In a run by RTE of $B: no higher than that frame, which was below the operands of the instruction's -(A7) (the
     // run may not have reached them yet; the handler may have done one)
-    if (lowSet && inInstr && low < a_[7]) a_[7] = low;
+    if (lowSet && inInstr && a_[7] - low - 1 < 64 + 3) a_[7] = low; // (that frame: at most 67 bytes below)
     // MOVEM to -(A7) moves A7 at its end: the frame goes below the operand it was writing, so that it overwrites none
     // of the registers pushed so far, nor the bytes of that operand (a choice; the UM puts the frame at SP). Other
     // pushes with -(A7) move A7 first. Data written below the supervisor SP in other ways is not kept, as with an
     // interrupt
-    const uint32_t below = (a_[7] & ~busMask()) | (opAddr_ & busMask() & ~3u); // (an SP: the 68EC020's A31-A24 kept)
-    if (data && opWrite_ && (instrOp_ & 0xffbf) == 0x48a7 && wasSuper && superNow && sameM && below < a_[7])
-        a_[7] = below;
+    // (opAddr_: the transfer's address as the instruction has it, all 32 bits; at most 64 bytes below A7, which wraps)
+    if (data && opWrite_ && (instrOp_ & 0xffbf) == 0x48a7 && wasSuper && superNow && sameM && a_[7] - opAddr_ - 1 < 64)
+        a_[7] = opAddr_ & ~3u;
     if (kind != 4) {
         for (int i = 0; i < 8; i++) d_[i] = snapD_[i];
         for (int i = 0; i < 7; i++) a_[i] = snapA_[i];
