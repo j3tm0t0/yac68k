@@ -268,6 +268,7 @@ uint32_t Cpu::pop32() {
 // グループ 1/2 の例外 (トラップ、不当命令、割り込み以外)
 void Cpu::exception(int vector, uint32_t pushPc, int idleBefore) {
     stopped_ = false; // STOP 中のトレースなど、例外処理に入ったら停止状態から抜ける
+    faultPc_ = pc_;   // スタックへの書き込みでのアドレスエラー・バスエラーで積む PC (命令が残した値を使わない)
     uint16_t old = getSR();
     setSupervisor(true);
     tflag_ = false;
@@ -287,6 +288,7 @@ void Cpu::privilegeViolation() {
 void Cpu::illegal(uint16_t) { exception(4, pc_, 4); }
 
 void Cpu::interrupt(int level) {
+    faultPc_ = pc_;
     uint16_t old = getSR();
     setSupervisor(true);
     tflag_ = false;

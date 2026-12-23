@@ -431,9 +431,11 @@ void testBusError() {
     mem.w32(0x1002, 0x00e80000);
     mem.busErrorAddr = 0xe80000;
     startAt(cpu, 0x2700);
-    cpu.step();
+    // 拡張語 2 語 8 + 読み出し 4 + グループ 0 の例外処理 54 (アドレスエラーと同じ内部サイクル)
+    CHECK_EQ(cpu.step(), 66);
     m68k::Registers r = regs(cpu);
     CHECK_EQ(r.pc, 0x4000 + 2 * 0x10);
+    CHECK_EQ(mem.r32(r.ssp + 10), 0x1006); // 積む PC は命令の先頭 + 2 + 読んだ拡張語
     CHECK_EQ(r.ssp, 0x8000 - 14);
     CHECK_EQ(mem.r32(r.ssp + 2), 0xe80000); // アクセスしたアドレス
     CHECK_EQ(mem.r16(r.ssp + 6), 0x3039);   // 命令
@@ -464,7 +466,7 @@ void testUnlkOddAn() {
         m68k::Registers r = regs(cpu);
         r.a[0] = 0x3001;
         cpu.setRegisters(r);
-        CHECK_EQ(cpu.step(), 50); // SingleStepTests/m68000 は 58 (アドレスエラー全般の差。README の Tests)
+        CHECK_EQ(cpu.step(), 58); // AS を出さない 4 サイクルのバスサイクルと、例外処理の 54 サイクル
         CHECK_EQ(cpu.halted(), false);
         r = regs(cpu);
         CHECK_EQ(r.pc, 0x4000 + 3 * 0x10);
@@ -474,6 +476,7 @@ void testUnlkOddAn() {
         CHECK_EQ(mem.r32(r.ssp + 2), 0x3001);                     // アクセスしたアドレス
         CHECK_EQ(mem.r16(r.ssp + 6), 0x4e58);                     // 命令
         CHECK_EQ(mem.r16(r.ssp) & 0x1f, user ? 0x11 : 0x15);       // 読み出し、データ空間
+        CHECK_EQ(mem.r32(r.ssp + 10), 0x1004);                    // 積む PC は命令の先頭 + 4
     }
 
     // UNLK A7 で SSP が奇数: 例外フレームも奇数の SSP に積もうとするのでダブルフォルトになる

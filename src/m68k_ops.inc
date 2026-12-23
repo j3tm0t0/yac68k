@@ -521,8 +521,8 @@ template <int S> void Cpu::opMovemToReg(uint16_t op) {
     const bool pcRel = mode == 7 && (reg == 2 || reg == 3);
     for (int r = 0; r < 16; r++) {
         if (!(mask & (1 << r))) continue;
-        // バスエラー時に見える An の値。最初の転送の前は元のまま (奇数の An のアドレスエラーでは変わらない)
-        if (mode == 3 && addr != a_[reg]) a_[reg] = addr + 2;
+        // バスエラー時に見える An の値。奇数の An のアドレスエラー (最初の転送で起きる) では元のまま
+        if (mode == 3 && !(addr & 1)) a_[reg] = addr + 2;
         uint32_t v = read<S>(addr, pcRel);
         if (S == 2) v = sext16(v);
         if (r < 8)
@@ -594,9 +594,12 @@ void Cpu::opDbcc(uint16_t op) {
         jump(target);
         return;
     }
-    setD<2>(reg, cnt);
+    // 回数が尽きても分岐先を 1 語読む。奇数ならアドレスエラーで、分岐する場合と同じく Dn は減らさない
+    // (SingleStepTests/m68000 にこの場合はない)
     idle(2);
+    faultPc_ = pc_ + 4;
     fetch(target);
+    setD<2>(reg, cnt);
     readExt();
     prefetch();
 }
