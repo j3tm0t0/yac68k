@@ -9,8 +9,8 @@
 
 #define MPFR_USE_INTMAX_T // mpfr_set_uj_2exp, mpfr_get_uj, mpfr_get_sj
 #include <mpfr.h>
-#if MPFR_VERSION_MAJOR < 4
-#error MPFR 4 or later is needed
+#if MPFR_VERSION < MPFR_VERSION_NUM(4, 1, 0) // mpfr_get_str with one digit
+#error MPFR 4.1 or later is needed
 #endif
 
 #include "fpu_arith_cases.h"
@@ -261,8 +261,88 @@ void expectNan(const Case& t, Result& e) {
     }
 }
 
+// MPFR's own decimal conversions, which work on strings
+void expectFromPacked(const Case& t, Result& e) {
+    const uint32_t sign = t.first >> 31;
+    if ((t.first >> 16 & 0x7fff) == 0x7fff) {
+        e.x.signExp = (uint16_t)(sign << 15 | 0x7fff);
+        e.x.mant = t.bits;
+        return;
+    }
+    uint64_t digits = t.first & 15; // 58 bits
+    for (int i = 15; i >= 0; i--) digits = digits * 10 + (t.bits >> (4 * i) & 15);
+    const int exp = (int)((t.first >> 24 & 15) * 100 + (t.first >> 20 & 15) * 10 + (t.first >> 16 & 15));
+    char s[64];
+    snprintf(s, sizeof s, "%s%llue%d", sign ? "-" : "", (unsigned long long)digits,
+             ((t.first >> 30 & 1) ? -exp : exp) - 16);
+    mpfr_set_prec(gRound, 64);
+    if (mpfr_strtofr(gRound, s, nullptr, 10, kModes[t.rounding])) e.exc |= 0x01;
+    e.x = store(gRound);
+}
+
+void expectToPacked(const Case& t, Result& e) {
+    const uint32_t sign = t.src.signExp >> 15;
+    int k = (int)t.first - 64;
+    if (k > 17) {
+        e.exc |= 0x20;
+        k = 17;
+    }
+    e.x.mant = sign << 31;
+    if (isNan(t.src)) {
+        if (!(t.src.mant >> 62 & 1)) e.exc |= 0x40;
+        e.bits = t.src.mant | (uint64_t)1 << 62;
+        e.x.mant |= 0x7fff0000;
+        return;
+    }
+    load(gSrc, t.src);
+    if (mpfr_inf_p(gSrc)) e.x.mant |= 0x7fff0000;
+    if (!mpfr_regular_p(gSrc)) return;
+    char s[32], number[48];
+    mpfr_exp_t exp; // 0.DIGITS * 10^exp
+    mpfr_get_str(s, &exp, 10, 17, gSrc, MPFR_RNDZ);
+    long n = k > 0 ? k : (long)exp - k; // digits
+    if (n > 17) n = 17;
+    const mpfr_rnd_t mode = kModes[t.rounding];
+    if (n > 0) {
+        mpfr_get_str(s, &exp, 10, (size_t)n, gSrc, mode);
+    } else {
+        // Less than one unit: 0 or 1
+        mpfr_set_prec(gRound, 64);
+        snprintf(number, sizeof number, "5e%d", k - 1);
+        // Half of the unit, truncated to 64 bits like the operand. The unit is not reached at a tie: 0 is even
+        mpfr_strtofr(gRound, number, nullptr, 10, MPFR_RNDZ);
+        const bool up = mode == MPFR_RNDN ? mpfr_cmpabs(gSrc, gRound) > 0
+                                          : mode == (sign ? MPFR_RNDD : MPFR_RNDU);
+        exp = k + 1;
+        snprintf(s, sizeof s, "%s%d", sign ? "-" : "", up ? 1 : 0);
+        if (!up) exp = 1;
+    }
+    const char* digits = s + sign;
+    // Exact? 10^4933 has fewer than 12000 bits after the powers of two are removed
+    snprintf(number, sizeof number, "%s0.%se%ld", sign ? "-" : "", digits, (long)exp);
+    mpfr_set_prec(gRound, 12000);
+    if (mpfr_strtofr(gRound, number, nullptr, 10, MPFR_RNDN) || !mpfr_equal_p(gRound, gSrc)) e.exc |= 0x02;
+    char all[18];
+    snprintf(all, sizeof all, "%s%s", digits, &"00000000000000000"[strlen(digits)]);
+    e.x.mant |= (uint64_t)(all[0] - '0');
+    for (int i = 1; i < 17; i++) e.bits = e.bits << 4 | (uint64_t)(all[i] - '0');
+    exp--;
+    if (exp < 0) e.x.mant |= 0x40000000;
+    if (exp < -999 || exp > 999) e.exc |= 0x20;
+    snprintf(number, sizeof number, "%04ld", labs((long)exp));
+    e.x.mant |= (uint64_t)strtoul(number + 1, nullptr, 16) << 16 | (uint64_t)(number[0] - '0') << 12;
+}
+
 Result expect(const Case& t) {
     Result e = {{0, 0}, 0, 0, kUnchanged};
+    if (t.op == kFromPacked) {
+        expectFromPacked(t, e);
+        return e;
+    }
+    if (t.op == kToPacked) {
+        expectToPacked(t, e);
+        return e;
+    }
     if (t.op == kFromSingle || t.op == kFromDouble) {
         mpfr_set_prec(gRound, 64);
         double d;
@@ -457,7 +537,7 @@ int main(int argc, char** argv) {
     static const char* const kNames[] = {"move", "toS", "toD", "toX", "toB", "toW", "toL", "fromS", "fromD", "fromL",
                                          "add", "sub", "mul", "cmp", "div", "sqrt", "rem", "mod",
                                          "abs", "neg", "int", "intrz", "getexp", "getman", "scale", "sglmul", "sgldiv",
-                                         "tst", "const"};
+                                         "tst", "const", "fromP", "toP"};
     unsigned long count[kOps] = {}, special[kOps][8] = {}, x87[kOps] = {};
     int failures = 0;
     Generator g(seed);
@@ -479,9 +559,9 @@ int main(int argc, char** argv) {
         }
         if (ok && ok87) continue;
         failures++;
-        printf("case %lu: %s rounding %d precision %d dst %04x %016llx src %04x %016llx bits %llx\n", i, kNames[t.op],
-               t.rounding, t.precision, t.dst.signExp, (unsigned long long)t.dst.mant, t.src.signExp,
-               (unsigned long long)t.src.mant, (unsigned long long)t.bits);
+        printf("case %lu: %s rounding %d precision %d dst %04x %016llx src %04x %016llx bits %llx first %x\n", i,
+               kNames[t.op], t.rounding, t.precision, t.dst.signExp, (unsigned long long)t.dst.mant, t.src.signExp,
+               (unsigned long long)t.src.mant, (unsigned long long)t.bits, (unsigned)t.first);
         print("got", r);
         if (!ok) print("MPFR", e);
         if (!ok87) {
@@ -492,10 +572,11 @@ int main(int argc, char** argv) {
     }
     printf("MPFR %s, %lu cases, %d failures\n", mpfr_get_version(), cases, failures);
     if (!kHaveX87) printf("no comparison with x87: not an x86-64 build\n");
-    printf("%-6s %9s %8s %8s %8s %8s %8s %8s\n", "", "cases", "SNAN", "OPERR", "OVFL", "UNFL", "DZ", "INEX2");
+    printf("%-6s %9s %8s %8s %8s %8s %8s %8s %8s\n", "", "cases", "SNAN", "OPERR", "OVFL", "UNFL", "DZ", "INEX2",
+           "INEX1");
     for (int op = 0; op < kOps; op++) {
         printf("%-6s %9lu", kNames[op], count[op]);
-        for (int b = 6; b >= 1; b--) printf(" %8lu", special[op][b]);
+        for (int b = 6; b >= 0; b--) printf(" %8lu", special[op][b]);
         if (x87[op]) printf("  x87: %lu", x87[op]);
         printf("\n");
     }

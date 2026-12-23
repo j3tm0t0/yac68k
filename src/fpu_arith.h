@@ -28,7 +28,8 @@ enum : uint8_t {
     kOvfl = 0x10,
     kUnfl = 0x08,
     kDz = 0x04,
-    kInex2 = 0x02
+    kInex2 = 0x02,
+    kInex1 = 0x01
 };
 
 // The FPSR condition codes, shifted down to bits 3-0
@@ -54,6 +55,12 @@ uint32_t toInteger(Context& c, Extended src, int bits);
 uint32_t toSingle(Context& c, Extended src);
 uint64_t toDouble(Context& c, Extended src);
 Extended toExtended(Context& c, Extended src);
+
+// Packed decimal, three long words with the first one in memory as [0]. Both directions round correctly over the whole
+// range. A signaling NAN stays one here as well, but a number is rounded to extended precision with c.rounding (INEX1).
+Extended fromPacked(Context& c, const uint32_t src[3]);
+// k: the k-factor, -64 to 63
+void toPacked(Context& c, Extended src, int k, uint32_t dst[3]);
 
 Extended absolute(Context& c, Extended src);      // FABS
 Extended negate(Context& c, Extended src);        // FNEG
