@@ -1160,6 +1160,65 @@ void testFrame8() {
     CHECK_EQ(mem.r16(F8 + 8), 1u);
     CHECK_EQ(mem.r16(F8 + 16), 0x5678);
     CHECK_EQ(mem.r32(F8 + 10), DATA + 3);
+    // Address errors found before the bus cycle: the kind of cycle and the output buffer are those of that cycle.
+    // RTS to an odd address: an instruction fetch
+    start010(cpu, mem, 0x2700, {0x4e75});
+    mem.w32(SSP, DATA + 1);
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+    CHECK_EQ(mem.r16(regs(cpu).ssp + 8), (unsigned)(IF | RW | 6));
+    CHECK_EQ(mem.r32(regs(cpu).ssp + 10), DATA + 1);
+    // MOVE.L D0,(A0) and MOVE.L D0,-(A0) to an odd address: the word that would be written first
+    const uint16_t kMoves[] = {0x2080, 0x2100};
+    for (uint16_t op : kMoves) {
+        start010(cpu, mem, 0x2700, {op});
+        r = regs(cpu);
+        r.a[0] = DATA + 5;
+        r.d[0] = 0x12345678;
+        cpu.setRegisters(r);
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+        CHECK_EQ(mem.r16(F8 + 8), 5u);
+        CHECK_EQ(mem.r16(F8 + 16), op == 0x2100 ? 0x5678 : 0x1234);
+    }
+    // CMPM.W (A0)+,(A1)+ and ADDX.L -(A0),-(A1) from an odd address: data reads
+    const uint16_t kReads[] = {0xb348, 0xd388};
+    for (uint16_t op : kReads) {
+        start010(cpu, mem, 0x2700, {op});
+        r = regs(cpu);
+        r.a[0] = DATA + 5;
+        r.a[1] = DATA + 0x10;
+        cpu.setRegisters(r);
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+        CHECK_EQ(mem.r16(F8 + 8), (unsigned)(DF | RW | 5));
+    }
+    // CLR.W to an odd address after a write of another value (MOVE.W D0,(A1)): 0
+    start010(cpu, mem, 0x2700, {0x3280, 0x4250});
+    r = regs(cpu);
+    r.a[0] = DATA + 1;
+    r.a[1] = DATA + 0x10;
+    r.d[0] = 0x12345678;
+    cpu.setRegisters(r);
+    cpu.step();
+    cpu.step();
+    CHECK_EQ(mem.r16(F8 + 8), 5u);
+    CHECK_EQ(mem.r16(F8 + 16), 0u);
+    // A bus error on the stack while an interrupt is taken: the internal words name the instruction it comes before,
+    // and the stacked PC is that of the 68000's rules
+    start010(cpu, mem, 0x2000, {0x4e71});
+    cpu.setIPL(3);
+    mem.clearLog();
+    mem.failAt = 0;
+    cpu.step();
+    mem.failAt = -1;
+    CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+    const uint32_t f = regs(cpu).ssp;
+    CHECK_EQ(mem.r16(f + 6), 0x8008);
+    CHECK_EQ(mem.r32(f + 2), CODE);
+    CHECK_EQ(mem.r32(f + 28), CODE);
+    CHECK_EQ(mem.r16(f + 32), 0x4e71);
+    cpu.setIPL(0);
     // MOVES.W A1,(A0) to an odd address: from an address register
     start010(cpu, mem, 0x2700, {0x0e50, 0x9800});
     r = regs(cpu);

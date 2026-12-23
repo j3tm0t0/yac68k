@@ -89,6 +89,14 @@ public:
     [[noreturn]] void addressError(uint32_t addr, bool write, bool prog);
     [[noreturn]] void group0(int vector, uint32_t addr, bool write, int fc);
     [[noreturn]] void frame8(int vector, uint32_t addr, bool write, int fc, uint16_t sr);
+    // 68010: the kind of the bus cycle about to be made (CYCLE_*, 0 for a write or an instruction fetch) and the value
+    // written, for the frame of a fault found before the cycle starts
+    void noteCycle(uint8_t kind, uint16_t value = 0) {
+        if (MODEL >= 1) {
+            cycleKind_ = kind;
+            cycleValue_ = value;
+        }
+    }
     static constexpr uint16_t FRAME8_VERSION = 1; // bits 13-10 of the word at +26 of a format $8 frame
     void interrupt(int level);
     void privilegeViolation();

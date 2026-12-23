@@ -151,6 +151,7 @@ template <int MODEL> void Core<MODEL>::refetch() {
 // already changed
 template <int MODEL> void Core<MODEL>::jump(uint32_t addr, int gap) {
     if (!faultPcSet_) setFaultPc(pc_ + 2);
+    noteCycle(0); // an instruction fetch
     if (addr & 1) addressError(addr, false, true);
     pc_ = addr;
     ird_ = fetch(addr);
@@ -165,6 +166,7 @@ template <int MODEL> void Core<MODEL>::jumpVector(uint32_t addr) {
     if (addr & 1) {
         setFaultPc(addr - 4);
         faultNotInstr_ = true;
+        noteCycle(0); // an instruction fetch
         addressError(addr, false, true);
     }
     setFaultPc(addr);
@@ -178,6 +180,7 @@ template <int MODEL> void Core<MODEL>::push32(uint32_t v) {
 }
 
 template <int MODEL> uint32_t Core<MODEL>::readPredecLong(int reg) {
+    noteCycle(CYCLE_DATA);
     if (a_[reg] & 1) addressError(a_[reg] - 2, false, false); // An unchanged
     a_[reg] -= 2;
     uint32_t lo = read<2>(a_[reg]);
@@ -428,6 +431,11 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
 #ifdef YAC68K_CHECK_ATTENTION
     if (attention_ != computeAttention()) attentionMismatch();
 #endif
+    // 68010: the frame of a fault records the instruction (or, for an interrupt taken before it, where it is)
+    if (MODEL >= 1) {
+        instrPc_ = pc_;
+        curOp_ = ird_;
+    }
     if (attention_) {
         int r = attend();
         if (r != ATTEND_EXECUTE) return r == ATTEND_DONE;
@@ -435,7 +443,6 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     bool trace = tflag_;
     uint16_t op = ird_;
     curOp_ = op;
-    if (MODEL >= 1) instrPc_ = pc_;
     noTrace_ = false;
     faultPcSet_ = false;
     handlers_[index_[op]](this, op);

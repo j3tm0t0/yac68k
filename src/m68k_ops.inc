@@ -117,6 +117,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opCmpm(uint16_t op) {
     // On an address error on the source, Ay has advanced by 2 (even for long); on the destination, Ay has advanced by
     // the full size. Ax is not advanced in either case
     uint32_t as = a_[ay];
+    noteCycle(CYCLE_DATA);
     if (S != 1 && (as & 1)) {
         a_[ay] += 2;
         addressError(as, false, false);
@@ -253,6 +254,7 @@ void Core<MODEL>::moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int s
         setNZ<4>(v);
         flagV_ = flagC_ = 0;
     }
+    noteCycle(0, (uint16_t)(dmode == 4 ? v : v >> 16)); // the word written first
     addressError(addr, true, false);
 }
 
@@ -350,6 +352,7 @@ template <int MODEL> template <int S, int OP> void Core<MODEL>::opUnary(uint16_t
         addr = ea<S>(mode, reg);
         if (OP == UN_CLR && MODEL >= 1) { // 68010: CLR does not read (Table 9-10); 2 more for (d8,An,Xn)
             if (mode == 6) idle(2);
+            noteCycle(0);
             if (S != 1 && (addr & 1)) addressError(S == 4 ? addr + 2 : addr, true, false); // the first word written
         } else {
             d = read<S>(addr);
@@ -792,6 +795,7 @@ template <int MODEL> void Core<MODEL>::opDbcc(uint16_t op) {
     // decremented. 68010: 16 (Table 9-15)
     idle(MODEL >= 1 ? 4 : 2);
     setFaultPc(pc_ + 4);
+    noteCycle(0); // an instruction fetch
     if (target & 1) addressError(target, false, true);
     setD<2>(reg, cnt);
     fetch(target);

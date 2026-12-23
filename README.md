@@ -214,8 +214,8 @@ IRC. The stacked PC follows the 68000's rules ([accuracy](docs/accuracy.md)), bu
 instruction, as the manual allows: a fault in the last prefetch of a 5-word instruction stacks its address + 10.
 The version number (bits 13-10 of +26) is 1. The internal information is this library's own and not that of a
 real 68010, whose frames cannot be moved between revisions either: in version 1, +28 is the address of the
-instruction and +32 its first word; the other words are 0. Not yet: RTE of a format $8 frame (it is a format error
-for now) and loop mode.
+instruction and +32 its first word (for a fault while an interrupt is taken, those of the instruction it comes
+before); the other words are 0. Not yet: RTE of a format $8 frame (it is a format error for now) and loop mode.
 
 ### Running: reset(), step() and run()
 
