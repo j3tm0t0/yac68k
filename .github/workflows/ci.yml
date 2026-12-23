@@ -58,7 +58,7 @@ jobs:
           cmake --build build-setjmp --parallel
           (cd build-setjmp && ctest --output-on-failure)
 
-  # Unit tests and the SingleStepTests/m68000 comparison (README, Tests) with GCC and Clang on Linux amd64 and arm64,
+  # Unit tests and the SingleStepTests/m68000 comparison (docs/testing.md) with GCC and Clang on Linux amd64 and arm64,
   # and with Apple Clang on macOS arm64.
   # Fails when the pass count of any file drops below tests/sst/baseline.txt, or that of its bus
   # accesses below tests/sst/bus_order_baseline.txt / bus_timing_baseline.txt.
@@ -122,7 +122,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
-  # Line and branch coverage of src/ and include/, and the opcodes executed (README, Coverage).
+  # Line and branch coverage of src/ and include/, and the opcodes executed (docs/testing.md).
   # Fails when something is not covered that tests/coverage/gaps.txt does not list. The report is in the artifact "coverage".
   coverage:
     runs-on: ubuntu-24.04
@@ -156,7 +156,8 @@ jobs:
           name: coverage
           path: build-coverage/report
 
-  # Windows x64 with MSVC (cl) and with clang-cl, both through the Visual Studio generator (README, Compilers).
+  # Windows x64 with MSVC (cl) and with clang-cl, both through the Visual Studio generator
+  # (docs/platforms.md, Compilers).
   # The SingleStepTests runner needs <dirent.h> and is not built here. The bench prints the speed and the cost of a
   # bus error, and whether a destructor in a Bus callback runs on busError(), for the test code built with /EHsc
   # (CMake's default) and with /EHs-c-.
