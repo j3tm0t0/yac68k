@@ -1021,7 +1021,7 @@ int main(int argc, char** argv) {
     if (stateFailed == 0)
         snprintf(last, sizeof last, "ALL PASS: the final state of every test, also with the trace exception (bus accesses: the table above)");
     else
-        snprintf(last, sizeof last, "NOT ALL PASS: %u tests or trace runs end in a wrong state", stateFailed);
+        snprintf(last, sizeof last, "NOT ALL PASS: wrong final state in tests or trace runs: %u", stateFailed);
 
     for (int l = 0; l < LEVELS; l++)
         if (!writePath[l].empty() && !error && !writeBaseline(writePath[l], results, (Level)l)) error = true;
