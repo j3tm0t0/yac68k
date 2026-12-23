@@ -71,6 +71,22 @@ public:
     virtual int interruptAck(int level) { (void)level; return -1; }
     // The RESET instruction asserted the RESET line
     virtual void resetDevices() {}
+    // CPU space (function code 7), on the 68010: the cycles of MOVES with SFC / DFC = 7. One call per bus cycle;
+    // size is 1 or 2 (bytes), with the value in the low bits. A long word is two calls of size 2, in the order of
+    // MOVE.L. Return false to end the cycle with a bus error, as the default does (nothing answers in CPU space).
+    // Calling Cpu::busError() here works as well.
+    virtual bool cpuSpaceRead(uint32_t addr, int size, uint32_t& value) {
+        (void)addr;
+        (void)size;
+        (void)value;
+        return false;
+    }
+    virtual bool cpuSpaceWrite(uint32_t addr, int size, uint32_t value) {
+        (void)addr;
+        (void)size;
+        (void)value;
+        return false;
+    }
 };
 
 struct Registers {
@@ -361,7 +377,7 @@ public:
     // byte at the page's first address; big-endian like the 68000), the CPU reads and writes it directly without
     // calling the Bus. nullptr pages (the default) go through the Bus.
     // Use it only for memory without side effects that never gives a bus error (RAM, ROM reads).
-    // TAS never uses the pages and always calls the Bus.
+    // TAS and the 68010's MOVES never use the pages and always call the Bus.
     // supervisor: separate tables for supervisor (FC 5, 6) and user (FC 1, 2) accesses.
     // The tables may be changed inside a Bus callback (in the middle of an instruction).
     static constexpr int FAST_PAGES = detail::CpuCore::FAST_PAGES;

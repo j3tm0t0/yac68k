@@ -220,12 +220,15 @@ const Form kForms[] = {
     SHIFT_FORMS("L", 0x80),
 };
 
-// The forms that the 68010 adds (PRM Table A-1 and the instruction pages; MOVES and BKPT follow with their step of #13)
+// The forms that the 68010 adds (PRM Table A-1 and the instruction pages; BKPT follows with its step of #13)
 const Form kForms68010[] = {
     {"MOVE from CCR", 0xffc0, 0x42c0, EA_DATA_ALT}, // PRM 4-121
     {"RTD", 0xffff, 0x4e74, nullptr},               // PRM 4-166
     {"MOVEC Rc,Rn", 0xffff, 0x4e7a, nullptr},       // PRM 6-22
     {"MOVEC Rn,Rc", 0xffff, 0x4e7b, nullptr},
+    {"MOVES.B", 0xffc0, 0x0e00, EA_MEM_ALT}, // PRM 6-24
+    {"MOVES.W", 0xffc0, 0x0e40, EA_MEM_ALT},
+    {"MOVES.L", 0xffc0, 0x0e80, EA_MEM_ALT},
 };
 
 bool eaAllowed(const char* ea, int op) {

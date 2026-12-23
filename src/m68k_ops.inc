@@ -570,6 +570,75 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
     prefetch();
 }
 
+// One bus cycle of MOVES in the address space fc (SFC or DFC). Never through the fast pages, which belong to the
+// ordinary data and program spaces. CPU space (fc 7) goes to Bus::cpuSpaceRead / cpuSpaceWrite
+template <int MODEL> uint16_t Core<MODEL>::movesRead(uint32_t addr, int size, int fc) {
+    cycles_ += 4;
+    addr &= 0xffffff;
+    if (fc == 7) {
+        uint32_t v = 0;
+        if (!bus_->cpuSpaceRead(addr, size, v)) busError(addr, false, 7);
+        return (uint16_t)(size == 1 ? v & 0xff : v);
+    }
+    return size == 1 ? bus_->read8(addr, fc) : bus_->read16(addr, fc);
+}
+
+template <int MODEL> void Core<MODEL>::movesWrite(uint32_t addr, int size, uint16_t v, int fc) {
+    cycles_ += 4;
+    addr &= 0xffffff;
+    if (fc == 7) {
+        if (!bus_->cpuSpaceWrite(addr, size, size == 1 ? (v & 0xffu) : v)) busError(addr, true, 7);
+        return;
+    }
+    if (size == 1) bus_->write8(addr, (uint8_t)v, fc);
+    else bus_->write16(addr, v, fc);
+}
+
+// MOVES Rn,<ea> / <ea>,Rn (PRM 6-24): the operand in the address space of DFC (writes) or SFC (reads). Cycles from UM
+// Table 9-16: its totals less 4 per bus cycle (and the 2 that ea() adds for -(An) and (d8,An,Xn)) are internal
+// cycles, placed after the address calculation and before the check for an odd address and the operand access (the
+// manuals do not say where). Wait states added by the Bus (addCycles()) come on top, as for any instruction. A long
+// word takes the order of MOVE.L: high word first, but low word first for a write to -(An). The register is read after
+// the address calculation, so MOVES An,(An)+ / -(An) stores the changed An, as PRM 6-26 says of the MC68010
+template <int MODEL> template <int S> void Core<MODEL>::opMoves(uint16_t op) {
+    if (!sflag_) {
+        privilegeViolation();
+        return;
+    }
+    static const int8_t kIdle[7] = {6, 8, 6, 4, 6, 4, 4}; // (An) (An)+ -(An) (d16,An) (d8,An,Xn) .W .L; any size
+    const uint16_t ext = irc_; // the bits 10-0, zero in the manual, are not checked
+    readExt();
+    const int mode = MODE, reg = REG, r = (ext >> 12) & 7;
+    const bool toMem = (ext & 0x0800) != 0;
+    const int fc = toMem ? dfc_ : sfc_;
+    uint32_t addr = ea<S>(mode, reg);
+    idle(kIdle[mode == 7 ? 5 + reg : mode - 2]);
+    if (S != 1 && (addr & 1)) {
+        cycles_ += 4;
+        group0(3, (S == 4 && toMem && mode == 4) ? addr + 2 : addr, toMem, fc);
+    }
+    if (toMem) {
+        const uint32_t v = (ext & 0x8000) ? a_[r] : d_[r];
+        if (S == 1) {
+            movesWrite(addr, 1, (uint16_t)(v & 0xff), fc);
+        } else if (S == 2) {
+            movesWrite(addr, 2, (uint16_t)v, fc);
+        } else if (mode == 4) {
+            movesWrite(addr + 2, 2, (uint16_t)v, fc);
+            movesWrite(addr, 2, (uint16_t)(v >> 16), fc);
+        } else {
+            movesWrite(addr, 2, (uint16_t)(v >> 16), fc);
+            movesWrite(addr + 2, 2, (uint16_t)v, fc);
+        }
+    } else {
+        uint32_t v = movesRead(addr, S == 1 ? 1 : 2, fc);
+        if (S == 4) v = (v << 16) | movesRead(addr + 2, 2, fc);
+        if (ext & 0x8000) a_[r] = S == 1 ? sext8(v) : S == 2 ? sext16(v) : v; // An: sign-extended
+        else setD<S>(r, v);
+    }
+    prefetch();
+}
+
 template <int MODEL> template <int S> void Core<MODEL>::opMovemToMem(uint16_t op) {
     int mode = MODE, reg = REG;
     uint16_t mask = readExt();
