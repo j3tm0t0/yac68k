@@ -65,6 +65,9 @@ cd build && ctest
   comment at its top list the choices where the manual is open, and what must not be compared.
 - `m68060_mmu_model_test` (in every build; `tests/m68040/`): the MC68060 mode of the same model, against section 4 of its
   User's Manual: Table 4-1, failed searches and the FSLW, the bits of TC, PLPA, and 40,000 random trees.
+- `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
+  from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
+  MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7

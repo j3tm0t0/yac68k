@@ -121,6 +121,8 @@ public:
 
     // ---- effective addresses ----
     uint32_t indexValue(uint16_t ext);
+    uint32_t indexed020(uint32_t base, bool pc); // src/m68020_ea.inc
+    [[noreturn]] void reservedEa();
     template <int S> uint32_t ea(int mode, int reg, int pdIdle = 2, int idxIdle = 0);
     uint32_t eaControlJump(int mode, int reg);
     template <int S> uint32_t readOperand(int mode, int reg, uint32_t& addr);

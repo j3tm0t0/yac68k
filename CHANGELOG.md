@@ -32,6 +32,9 @@ the changes listed under "Unreleased".
 - The 68020's extension block, in memory from the user: `Cpu::extensionSize()`, `setExtension()`, bus classes
   (`BusClass`, `WaitStates`, `setBusClass()`, `setPageClass()`) with port width and wait states per 64 KB page, and
   `setFastPage32()` for fast pages above 16 MB. `sizeof(Cpu)` grows by one pointer (#34).
+- The 68020's addressing modes: scaled index, base and outer displacements, memory indirect. Reserved full extension
+  words are an illegal instruction exception. `sizeof(Cpu)` grows by 4 bytes plus padding (8 on Cortex-M3)
+  (the address of the current instruction) (#35).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
 - `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation

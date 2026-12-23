@@ -349,7 +349,9 @@ template <int MODEL> template <int S, int OP> void Core<MODEL>::opUnary(uint16_t
         d = d_[reg];
     } else {
         addr = ea<S>(mode, reg);
-        if (OP == UN_CLR && MODEL >= 1) { // 68010: CLR does not read (Table 9-10); 2 more for (d8,An,Xn)
+        // The 68010 (UM Table 9-10) and the 68020 (PRM, CLR: only the MC68000 and MC68008 read first): CLR does not
+        // read. 68010: 2 more for (d8,An,Xn) (the 68020 takes them too until its timing, M10.10)
+        if (OP == UN_CLR && MODEL >= 1) {
             if (mode == 6) idle(2);
             if (S != 1 && oddFault(addr)) addressError(S == 4 ? addr + 2 : addr, true, false); // the first word written
         } else {
@@ -719,7 +721,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovemToReg(uint16_t op
             a_[r - 8] = v;
         addr += S;
     }
-    read<2>(addr, pcRel);
+    if (MODEL < 2) read<2>(addr, pcRel); // the 68000 reads one word more; the 68020 reads only the registers
     if (mode == 3) a_[reg] = addr;
     prefetch();
 }
@@ -816,7 +818,7 @@ template <int MODEL> void Core<MODEL>::opPea(uint16_t op) {
 }
 
 template <int MODEL> void Core<MODEL>::opJmp(uint16_t op) {
-    uint32_t t = eaControlJump(MODE, REG);
+    uint32_t t = MODEL >= 2 ? ea<4>(MODE, REG) : eaControlJump(MODE, REG);
     jump(t);
 }
 
@@ -828,8 +830,14 @@ static inline int jumpExtWords(int mode, int reg) {
 
 template <int MODEL> void Core<MODEL>::opJsr(uint16_t op) {
     int mode = MODE, reg = REG;
-    uint32_t t = eaControlJump(mode, reg);
-    uint32_t ret = pc_ + 2 + 2 * jumpExtWords(mode, reg);
+    uint32_t t, ret;
+    if (MODEL >= 2) { // the extension words of the new modes are read as for other instructions (timing: M10.10)
+        t = ea<4>(mode, reg);
+        ret = pc_ + 2;
+    } else {
+        t = eaControlJump(mode, reg);
+        ret = pc_ + 2 + 2 * jumpExtWords(mode, reg);
+    }
     setFaultPc(ret);
     // First word of the target, push of the return address, second word of the target.
     // An odd target or a bus error on the first word comes before the push (the stacked PC is the return address)

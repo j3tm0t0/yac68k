@@ -276,11 +276,23 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   `setRegisters()` writes `Registers::ssp`, `setControlRegisters()` writes ISP and MSP: the later call wins.
 - Reset clears T1, T0 and M, sets S and the mask 7, clears VBR and CACR, and loads the ISP from vector 0. SFC, DFC, CAAR,
   MSP and USP keep their values: the manual does not say, and this is our choice.
-- Not yet: the new instructions and addressing modes, the long-word instruction prefetch (instructions are still fetched
-  a word at a time), the 68020's bus cycles for MOVES (it still makes the 68010's word cycles, with an address error at
-  an odd address), BKPT as on the 68020 (the breakpoint cycle that can return an instruction; it acts as on the 68010),
-  the 68020 exception frames (an interrupt with M = 1 does not yet clear M and stack a throwaway frame on the ISP) and
-  trace modes (T0 is kept but does not trace), the instruction cache, and the 68020 timing.
+- The addressing modes of the 68020 (PRM 2.2): the scale of the index in the brief extension word, and the full
+  extension word with base and outer displacements, suppressed base or index, and memory indirect pre- and
+  post-indexed.
+  - A full extension word with a reserved value (bit 3 set, base displacement size 00, I/IS 100, or I/IS 101 to 111
+    with the index suppressed) is an illegal instruction exception that stacks the address of the instruction.
+    Registers that the instruction changed before (an (An)+ source, for example) keep the change. The manuals do not
+    define these values; this is a choice.
+  - With the PC as base (suppressed or not), the pointer of a memory indirect mode is read from program space, as the
+    operand is. PRM 2-1 calls PC-relative references program references, but no manual we have names the space of
+    this pointer read: this is a choice.
+- CLR does not read its operand, as on the 68010, and MOVEM to registers reads no word after the last register. The
+  68000 does both reads.
+- Not yet: the new instructions, the long-word instruction prefetch (instructions are still fetched a word at a time),
+  the 68020's bus cycles for MOVES (it still makes the 68010's word cycles, with an address error at an odd address),
+  BKPT as on the 68020 (the breakpoint cycle that can return an instruction; it acts as on the 68010), the 68020
+  exception frames (an interrupt with M = 1 does not yet clear M and stack a throwaway frame on the ISP) and trace modes
+  (T0 is kept but does not trace), the instruction cache, and the 68020 timing.
 
 ### Running: reset(), step() and run()
 
