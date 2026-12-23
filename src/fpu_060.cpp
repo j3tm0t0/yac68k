@@ -1,0 +1,284 @@
+// yac68k: the FPU of the MC68060 (see yac68k/detail/fpu_060.h). UM: the M68060 User's Manual
+#include "yac68k/detail/fpu_060.h"
+
+#include "fpu_internal.h"
+#include "fpu_onchip.h"
+#include "fpu_registers.h"
+
+namespace m68k {
+namespace fpu {
+
+using namespace detail;
+using namespace onchip;
+
+namespace {
+
+// UM Table 6-11 (6-20). FSGLDIV and FSGLMUL are not in it and have times in Table 10-25, in contrast to Table 6-12 and
+// page D-3
+Support support(int operation) {
+    return operation == kFint || operation == kFintrz ? kHardware : support040(operation);
+}
+
+bool isPacked(uint16_t word) {
+    const int opclass = word >> 13, format = word >> 10 & 7;
+    return (opclass == 2 && format == kPacked) || (opclass == 3 && (format == kPacked || format == kPackedDynamic));
+}
+
+// Whether the source operand is an FP register
+bool isRegisterToRegister(uint16_t word) { return word >> 13 == 0; }
+
+// ---- Two points that the manual leaves open. Only software for the chip can settle them.
+
+// Whether the rounded result is stored although INEX traps. UM C-19 says that it is not "for opclass two", a source in
+// memory or a data register. Table C-2 does not make a difference between that and two FP registers.
+bool storesInexact(uint16_t word) { return isRegisterToRegister(word); }
+
+// The source operand of opclass 2 as the EXCP state frame has it. The chip does not convert some values correctly (UM
+// C-18, C-19): zeros, infinities, NANs and denormalized numbers in single and double precision, and long words. What it
+// stores for them is not described; here it is the correct value.
+Extended frameOperand(int format, const uint32_t data[3], Extended converted) {
+    (void)format;
+    (void)data;
+    return converted;
+}
+
+// ----
+
+// unsupported: the operand is denormalized or unnormalized. Not for packed decimal
+Extended loadOperand(int format, const uint32_t data[3], bool& unsupported) {
+    Extended x;
+    unsupported = false;
+    switch (format) {
+    case 0: return fromInteger((int32_t)data[0]);
+    case 1:
+        unsupported = !(data[0] & 0x7f800000) && (data[0] & 0x7fffff);
+        return fromSingle(data[0]);
+    case 2:
+        x.signExp = (uint16_t)(data[0] >> 16);
+        x.mant = (uint64_t)data[1] << 32 | data[2];
+        unsupported = isUnsupported(x);
+        return x;
+    case 4: return fromInteger((int16_t)(data[0] >> 16));
+    case 5:
+        unsupported = !(data[0] & 0x7ff00000) && ((data[0] & 0xfffff) || data[1]);
+        return fromDouble((uint64_t)data[0] << 32 | data[1]);
+    default: return fromInteger((int8_t)(data[0] >> 24));
+    }
+}
+
+// The multiplier takes the UNFL exception for a normalized result with the exponent $0000, although it is not too small
+// (UM 6-31, C-17)
+bool isFalseUnderflow(int base, Extended r) {
+    return (base == kFmul || base == kFsglmul) && !(r.signExp & 0x7fff) && (r.mant & kTop);
+}
+
+} // namespace
+
+void Fpu060::clearException() {
+    pending_ = 0;
+    operand_.signExp = 0;
+    operand_.mant = 0;
+}
+
+void Fpu060::reset() {
+    resetRegisters();
+    clearException();
+    frameFormat_ = 0;
+    storesData_ = false;
+    before_.fpsr = before_.fpiar = 0;
+    before_.used = false;
+}
+
+Command Fpu060::decode(uint16_t word) const {
+    const int opclass = word >> 13, format = word >> 10 & 7;
+    Command c = {word, kIllegal, 0, kEaAny, kNoRegister, false};
+    if (opclass != 0 && opclass != 2) {
+        c.transfer = kNoTransfer;
+        decodeWord(c);
+        return c;
+    }
+    const bool rom = opclass == 2 && format == 7; // FMOVECR
+    const Support s = rom ? kSoftware : support(word & 0x7f);
+    if (s == kNone) return c;
+    const bool operand = opclass == 2 && !rom;
+    c.transfer = s == kSoftware ? kUnimplemented : operand ? kOperandIn : kNoTransfer;
+    if (operand) {
+        c.length = formatLength(format);
+        c.ea = c.length > 4 ? kEaMemory : kEaData;
+    }
+    return c;
+}
+
+bool Fpu060::unimplementedAddress(const Command& c, bool immediate) {
+    switch (c.transfer) {
+    case kOperandIn:
+    case kUnimplemented: return immediate && c.length == 12;
+    case kControlIn: return immediate && c.length > 4;
+    case kRegistersIn:
+    case kRegistersOut: return c.dataRegister != kNoRegister;
+    default: return false;
+    }
+}
+
+bool Fpu060::readsOperand(const Command& c) { return c.transfer == kOperandIn && !isPacked(c.word); }
+
+void Fpu060::trap(int vector, Extended operand) {
+    pending_ = (uint8_t)vector;
+    operand_ = operand;
+}
+
+// What every instruction of opclass 0, 2 and 3 does first
+void Fpu060::start(uint32_t address) {
+    fpiar_ = address;
+    used_ = true;
+    fpsr_ &= ~(uint32_t)0xff00; // EXC
+}
+
+int Fpu060::execute(const Command& c, uint32_t address, uint32_t data[3]) {
+    if (pending_) return pending_;
+    if (c.transfer == kIllegal) return kVectorLineF;
+    if (c.transfer == kRegistersIn || c.transfer == kRegistersOut) return kNoException; // not for execute()
+    if (c.transfer == kControlIn || c.transfer == kControlOut) {
+        moveControl(c, data);
+        return kNoException;
+    }
+    before_.fpsr = fpsr_;
+    before_.fpiar = fpiar_;
+    before_.used = used_;
+    start(address);
+    if (c.transfer == kUnimplemented) {
+        frameFormat_ = 2;
+        return kVectorLineF;
+    }
+    if (c.transfer == kOperandOut) return store(c, data);
+    if (isPacked(c.word)) { // the operand was not read
+        const Extended none = {0, 0};
+        frameFormat_ = 2;
+        trap(kVectorUnsupportedType, none);
+        return kVectorUnsupportedType;
+    }
+    operate(c, data);
+    return kNoException;
+}
+
+void Fpu060::operate(const Command& c, const uint32_t data[3]) {
+    const int operation = c.word & 0x7f, base = baseOperation(operation);
+    const int n = c.word >> 7 & 7, format = c.word >> 10 & 7;
+    const Extended dst = fp_[n];
+    Extended src, frame;
+    bool unsupported;
+    if (isRegisterToRegister(c.word)) {
+        src = frame = fp_[format];
+        unsupported = isUnsupported(src);
+    } else {
+        src = loadOperand(format, data, unsupported);
+        frame = frameOperand(format, data, src);
+    }
+    if (unsupported || (readsDestination(base) && isUnsupported(dst))) {
+        trap(kVectorUnsupportedType, frame);
+        return;
+    }
+    Context context = {(Rounding)(fpcr_ >> 4 & 3), precisionOf(operation, fpcr_), 0};
+    Extended r = {0, 0};
+    uint8_t codes = 0;
+    bool writes = true;
+    switch (base) {
+    case kFmove: r = move(context, src); break;
+    case kFint: r = integerPart(context, src); break;
+    case kFintrz: r = truncate(context, src); break;
+    case kFsqrt: r = fpu::sqrt(context, src); break;
+    case kFabs: r = absolute(context, src); break;
+    case kFneg: r = negate(context, src); break;
+    case kFdiv: r = fpu::div(context, dst, src); break;
+    case kFadd: r = add(context, dst, src); break;
+    case kFmul: r = mul(context, dst, src); break;
+    case kFsgldiv: r = singleDiv(context, dst, src); break;
+    case kFsglmul: r = singleMul(context, dst, src); break;
+    case kFsub: r = sub(context, dst, src); break;
+    case kFcmp:
+        codes = compare(context, dst, src);
+        writes = false;
+        break;
+    default: // FTST
+        codes = test(context, src);
+        writes = false;
+        break;
+    }
+    if (isFalseUnderflow(base, r)) context.exc |= kUnfl;
+    fpsr_ = withExceptions(fpsr_, context.exc);
+    const uint8_t trapping = (uint8_t)(context.exc & (fpcr_ >> 8 | kOvfl | kUnfl));
+    if (!trapping || (!(trapping & ~(kInex2 | kInex1)) && storesInexact(c.word))) {
+        if (writes) {
+            codes = conditionCodes(r);
+            fp_[n] = r;
+        }
+        fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)codes << 24;
+    }
+    if (trapping) trap(vectorOf(trapping), frame);
+}
+
+int Fpu060::store(const Command& c, uint32_t data[3]) {
+    const int format = c.word >> 10 & 7;
+    const Extended x = fp_[c.word >> 7 & 7];
+    data[0] = data[1] = data[2] = 0;
+    const bool packed = isPacked(c.word);
+    frameFormat_ = packed ? 2 : 3;
+    storesData_ = !packed && !isUnsupported(x);
+    if (!storesData_) {
+        trap(kVectorUnsupportedType, x);
+        return kVectorUnsupportedType;
+    }
+    Context context = {(Rounding)(fpcr_ >> 4 & 3), kExtended, 0};
+    switch (format) {
+    case 0: data[0] = toInteger(context, x, 32); break;
+    case 1: data[0] = toSingle(context, x); break;
+    case 2: {
+        const Extended r = toExtended(context, x);
+        data[0] = (uint32_t)r.signExp << 16;
+        data[1] = (uint32_t)(r.mant >> 32);
+        data[2] = (uint32_t)r.mant;
+        break;
+    }
+    case 4: data[0] = toInteger(context, x, 16) << 16; break;
+    case 5: {
+        const uint64_t r = toDouble(context, x);
+        data[0] = (uint32_t)(r >> 32);
+        data[1] = (uint32_t)r;
+        break;
+    }
+    default: data[0] = toInteger(context, x, 8) << 24; break;
+    }
+    fpsr_ = withExceptions(fpsr_, context.exc);
+    const uint8_t trapping = (uint8_t)(context.exc & (fpcr_ >> 8 | kOvfl | kUnfl));
+    if (!trapping) return kNoException;
+    const int vector = vectorOf(trapping);
+    trap(vector, x);
+    return vector;
+}
+
+void Fpu060::undoStore() {
+    fpsr_ = before_.fpsr;
+    fpiar_ = before_.fpiar;
+    used_ = before_.used;
+    clearException();
+}
+
+int Fpu060::condition(uint16_t predicate, bool& result) {
+    if (pending_) return pending_;
+    used_ = true;
+    if (!evaluate(predicate, result) || !(fpcr_ >> 8 & kBsun)) return kNoException;
+    const Extended none = {0, 0};
+    trap(kVectorBsun, none);
+    return kVectorBsun;
+}
+
+int Fpu060::unimplementedCondition(uint32_t address) {
+    if (pending_) return pending_;
+    fpiar_ = address;
+    used_ = true;
+    frameFormat_ = 2;
+    return kVectorLineF;
+}
+
+} // namespace fpu
+} // namespace m68k

@@ -67,6 +67,17 @@ undefined result. The handler of the exception has to store the result in either
 
 A program that uses only this FPU does not link the transcendental functions, packed decimal or the constants of FMOVECR.
 
+## The FPU of the MC68060
+
+`yac68k/detail/fpu_060.h` (internal, no CPU uses it yet) is the same for the MC68060. It has FINT and FINTRZ in addition,
+but no FScc, FDBcc and FTRAPcc, and some addressing modes trap as well. It is the chip alone, without Motorola's software
+package. So an enabled INEX exception keeps the result of an instruction with an operand in memory out of the FP register
+(M68060 User's Manual, C-19), and FMUL takes the UNFL exception for a normalized result with the exponent 0 (6-31).
+
+Choices where the manual is open, each in one function of `src/fpu_060.cpp`: with two FP registers, the result is stored
+although INEX traps (`storesInexact()`); the operand of the exception for FSAVE is the correct value of the source operand,
+also where the chip converts it wrongly (`frameOperand()`).
+
 ## Registers and command words
 
 `yac68k/detail/fpu.h` (internal) has the FPU without a CPU: the registers, and the command words, the second word of an
