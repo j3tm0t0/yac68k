@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <vector>
+
 #include "mc68881_sequence.h"
 
 using namespace m68k::fpu;
@@ -48,7 +50,8 @@ bool same(const Mc68881State& a, const Mc68881State& b) {
            a.longs == b.longs && a.registers == b.registers && a.vector == b.vector && a.address == b.address &&
            a.word == b.word && a.primitive == b.primitive && a.restore == b.restore && a.dn == b.dn &&
            a.data[0] == b.data[0] && a.data[1] == b.data[1] && a.data[2] == b.data[2] && a.fpsr == b.fpsr &&
-           a.frameLongs == b.frameLongs && a.clocks == b.clocks && memcmp(a.frame, b.frame, sizeof a.frame) == 0;
+           a.frameLongs == b.frameLongs && a.clocks == b.clocks &&
+           a.waitClocks == b.waitClocks && a.written == b.written && a.moved == b.moved && memcmp(a.frame, b.frame, sizeof a.frame) == 0;
 }
 
 void writeLong(Mc68881& d, uint32_t address, uint32_t value) {
@@ -161,7 +164,7 @@ void testFirstResponse() {
                 second = w.second;
             }
             Mc68881 d;
-            d.loadState(state);
+            CHECK_EQ(d.loadState(state), true);
             d.write16(kCommand, (uint16_t)word);
             const uint16_t got = d.read16(kResponse);
             if (got != want) printf("  command %04x\n", word);
@@ -205,6 +208,13 @@ void clearException(Mc68881& d) {
 
 // Whole instructions with a driver that follows the responses, against Fpu. clocks: that pass with each access, or 0
 // without execution times
+// The commands that differ only in the destination register, the constant of FMOVECR, the k-factor or the register list,
+// as one number. For arithmetic it has the operation and the format, or the register, of the source.
+int commandKind(const Command& c) {
+    const bool arithmetic = (c.transfer == kNoTransfer && c.word >> 10 != 0x17) || c.transfer == kOperandIn;
+    return (c.word >> 10) << 7 | (arithmetic ? c.word & 0x7f : 0);
+}
+
 void testInstructions(FpuModel model, uint32_t clocks) {
     Mc68881 device(model);
     device.setTiming(clocks != 0);
@@ -215,6 +225,7 @@ void testInstructions(FpuModel model, uint32_t clocks) {
     uint32_t in[24];
     for (uint32_t& v : in) v = 0;
     int counts[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    std::vector<bool> executed(64 * 128);
     for (int i = 0; i < (clocks ? 30000 : 100000) && failures < 10; i++) {
         const fpu_sequence::Step s = g.next();
         for (int j = 23; j >= 3; j--) in[j] = in[j - 3];
@@ -258,6 +269,7 @@ void testInstructions(FpuModel model, uint32_t clocks) {
                 counts[4]++;
             }
         }
+        if (!s.conditional && !exception) executed[commandKind(c)] = true;
         if (exception) {
             CHECK_EQ(device.read16(kResponse), r); // stays until the acknowledge
             device.write16(kControl, 2);
@@ -280,15 +292,25 @@ void testInstructions(FpuModel model, uint32_t clocks) {
         CHECK_EQ(same(stateOf(device).fpu, [&fpu] { FpuState f; fpu.saveState(f); return f; }()), 1);
     }
     for (int i = 0; i < 5; i++) CHECK_EQ(counts[i] > 50, 1);
+    // Every kind of command that is not illegal was executed to the end
+    std::vector<bool> kinds(64 * 128);
+    int missing = 0;
+    for (int word = 0; word < 0x10000; word++) {
+        const Command c = fpu.decode((uint16_t)word);
+        if (c.transfer == kIllegal || kinds[commandKind(c)]) continue;
+        kinds[commandKind(c)] = true;
+        missing += !executed[commandKind(c)];
+    }
+    CHECK_EQ(missing, 0);
     if (clocks < 1000) CHECK_EQ(counts[5] > 50, clocks != 0);
     CHECK_EQ(driver.waits > 10000, clocks != 0 && clocks < 1000);
 }
 
-// The execution times: every response while the FPU is busy, and the clock at which it is ready
-void testTiming(FpuModel model) {
-    const bool ca = model == FpuModel::MC68881; // S, D and X operands are requested with the CA bit
-    Mc68881 d(model);
+// The execution times of the MC68881: every response while it is busy, and the clock at which it is ready
+void testTiming() {
+    Mc68881 d;
     const auto busyFor = [&d](uint32_t clocks) { CHECK_EQ(stateOf(d).clocks, clocks); };
+    const auto waitFor = [&d](uint32_t clocks) { CHECK_EQ(stateOf(d).waitClocks, clocks); };
     // Without setTiming()
     loadLong(d, 0, 3);
     busyFor(0);
@@ -311,7 +333,7 @@ void testTiming(FpuModel model) {
     busyFor(0);
 
     d.write16(kCommand, 0x5480); // FMOVE.D: 5 for the transfer, 14 + 2 + 6
-    CHECK_EQ(d.read16(kResponse), ca ? 0x9608 : 0x1608);
+    CHECK_EQ(d.read16(kResponse), 0x9608);
     writeLong(d, kOperand, 0x3ff00000);
     writeLong(d, kOperand, 0);
     busyFor(27);
@@ -322,9 +344,9 @@ void testTiming(FpuModel model) {
     } kNext[] = {{kCommand, 0x0080, 0x0900}, {kCondition, 0x0f, 0x0801}, {kCommand, 0x6000, 0x8900},
                  {kCommand, 0xb000, 0xb104}, {kCommand, 0x9000, 0x9504}, {kCommand, 0xf001, 0xa10c},
                  {kCommand, 0x2000, 0x5c0b}, {kCommand, 0xf820, 0x8c02},
-                 {kCommand, 0x4400, (uint16_t)(ca ? 0x9504 : 0x1504)}};
+                 {kCommand, 0x4400, 0x9504}};
     for (const auto& n : kNext) {
-        Mc68881 copy(model);
+        Mc68881 copy;
         copy.setTiming(true);
         CHECK_EQ(copy.loadState(stateOf(d)), true);
         copy.write16(n.address, n.word);
@@ -334,15 +356,15 @@ void testTiming(FpuModel model) {
         CHECK_EQ(copy.read16(kSave), 0x0100); // also FSAVE
         CHECK_EQ(copy.read16(kResponse), 0x8900);
         copy.addCycles(1);
-        Mc68881 other(model);
+        Mc68881 other;
         CHECK_EQ(other.loadState(stateOf(copy)), true);
         CHECK_EQ(copy.read16(kResponse), n.response);
         // An idle frame with the command
-        CHECK_EQ(other.read16(kSave), ca ? 0x1f18 : 0x1f38);
+        CHECK_EQ(other.read16(kSave), 0x1f18);
     }
     {
         // Without setTiming(), a state loses the rest of the time
-        Mc68881 copy(model);
+        Mc68881 copy;
         CHECK_EQ(copy.loadState(stateOf(d)), true);
         CHECK_EQ(copy.read16(kResponse), 0x0900);
         CHECK_EQ(copy.read16(kResponse), 0x0802);
@@ -356,7 +378,8 @@ void testTiming(FpuModel model) {
     // A store: come again during the conversion, and no time for the transfer
     d.write16(kCommand, 0x6080); // FMOVE.L FP1,<ea>
     CHECK_EQ(d.read16(kResponse), 0x8900);
-    busyFor(50);
+    waitFor(50);
+    busyFor(0);
     d.addCycles(49);
     CHECK_EQ(d.read16(kResponse), 0x8900);
     CHECK_EQ(d.read16(kSave), 0x0100);
@@ -368,7 +391,7 @@ void testTiming(FpuModel model) {
     d.write16(kCommand, 0x7c90); // FMOVE.P FP1,<ea>{D1}
     CHECK_EQ(d.read16(kResponse), 0x8c01);
     writeLong(d, kOperand, 17);
-    busyFor(1942);
+    waitFor(1942);
     CHECK_EQ(d.read16(kResponse), 0x8900);
     CHECK_EQ(d.read16(kResponse), 0x8900);
     d.addCycles(2000);
@@ -378,7 +401,7 @@ void testTiming(FpuModel model) {
     d.write16(kCommand, 0x6080);
     CHECK_EQ(d.read16(kResponse), 0x8900);
     d.read16(kOperand);
-    busyFor(0);
+    waitFor(0);
     CHECK_EQ(d.read16(kResponse), 0x1d0d);
     d.write16(kControl, 1);
 
@@ -394,8 +417,662 @@ void testTiming(FpuModel model) {
     CHECK_EQ(d.read16(kResponse), 0x0802);
 }
 
+// The total times of UM Table 8-3 for the MC68882, for typical operands. The part of the CPU is subtracted: until the
+// first response to the command (11 clocks), or until the last write of the operand.
+void testTiming82() {
+    enum { kAny, kSmall, kNoInteger };
+    static const struct {
+        uint8_t operation, operand;
+        uint16_t reg, integer, single, packed;
+    } kTotals[] = {
+        {0x18, kAny, 38, 68, 51, 893},         // FABS
+        {0x1c, kSmall, 628, 658, 641, 1483},   // FACOS
+        {0x22, kAny, 56, 94, 69, 909},         // FADD
+        {0x0c, kSmall, 584, 614, 597, 1439},   // FASIN
+        {0x0a, kAny, 406, 436, 419, 1261},     // FATAN
+        {0x0d, kSmall, 696, 726, 709, 1551},   // FATANH
+        {0x38, kAny, 38, 76, 51, 891},         // FCMP
+        {0x1d, kAny, 394, 424, 407, 1249},     // FCOS
+        {0x19, kAny, 610, 640, 623, 1465},     // FCOSH
+        {0x20, kAny, 108, 146, 121, 961},      // FDIV
+        {0x10, kAny, 500, 530, 513, 1355},     // FETOX
+        {0x08, kAny, 548, 578, 561, 1403},     // FETOXM1
+        {0x1e, kAny, 48, 78, 61, 903},         // FGETEXP
+        {0x1f, kAny, 34, 64, 47, 889},         // FGETMAN
+        {0x01, kNoInteger, 58, 88, 71, 913},   // FINT
+        {0x03, kNoInteger, 58, 88, 71, 913},   // FINTRZ
+        {0x14, kAny, 528, 558, 541, 1383},     // FLOGN
+        {0x06, kAny, 574, 604, 587, 1429},     // FLOGNP1
+        {0x15, kAny, 584, 614, 597, 1439},     // FLOG10
+        {0x16, kAny, 584, 614, 597, 1439},     // FLOG2
+        {0x21, kAny, 75, 113, 88, 928},        // FMOD
+        {0x23, kAny, 76, 114, 89, 929},        // FMUL
+        {0x1a, kAny, 38, 68, 51, 893},         // FNEG
+        {0x25, kAny, 105, 143, 118, 958},      // FREM
+        {0x26, kAny, 46, 84, 59, 899},         // FSCALE
+        {0x24, kAny, 74, 112, 87, 927},        // FSGLDIV
+        {0x27, kAny, 64, 102, 77, 917},        // FSGLMUL
+        {0x0e, kAny, 394, 424, 407, 1249},     // FSIN
+        {0x33, kAny, 454, 484, 467, 1309},     // FSINCOS
+        {0x02, kAny, 690, 720, 703, 1545},     // FSINH
+        {0x04, kAny, 110, 140, 123, 965},      // FSQRT
+        {0x28, kAny, 56, 94, 69, 909},         // FSUB
+        {0x0f, kAny, 476, 506, 489, 1331},     // FTAN
+        {0x09, kAny, 664, 694, 677, 1519},     // FTANH
+        {0x12, kAny, 570, 600, 583, 1425},     // FTENTOX
+        {0x3a, kAny, 36, 66, 49, 891},         // FTST
+        {0x11, kAny, 570, 600, 583, 1425},     // FTWOTOX
+        {0x00, kAny, 21, 48, 34, 891},         // FMOVE to an FP register
+    };
+    // Formats L, S, X, P, D: the operand 3 (L), 2.5 or 0.5, and the clocks until its last write
+    static const struct {
+        int format, longs;
+        uint32_t operand[3], small[3];
+        uint32_t start, more; // more: than the total for S
+    } kFormats[] = {{0, 1, {3, 0, 0}, {0, 0, 0}, 27, 0},
+                    {1, 1, {0x40200000, 0, 0}, {0x3f000000, 0, 0}, 25, 0},
+                    {5, 2, {0x40040000, 0, 0}, {0x3fe00000, 0, 0}, 31, 6},
+                    {2, 3, {0x40000000, 0xa0000000, 0}, {0x3ffe0000, 0x80000000, 0}, 37, 12},
+                    {3, 3, {0x00000002, 0x50000000, 0}, {0x40010005, 0, 0}, 37, 0}};
+    for (const auto& t : kTotals) {
+        for (int format = -1; format < 5; format++) {
+            if (format == 0 && t.operand != kAny) continue;
+            Mc68881State s = stateOf(Mc68881(FpuModel::MC68882));
+            const bool small = t.operand == kSmall;
+            s.fpu.fp[1] = {0x4000, 0xc000000000000000ULL}; // 3
+            s.fpu.fp[2] = small ? m68k::FpuExtended{0x3ffe, 0x8000000000000000ULL} : m68k::FpuExtended{0x4000, 0xa000000000000000ULL};
+            Mc68881 d(FpuModel::MC68882);
+            d.setTiming(true);
+            CHECK_EQ(d.loadState(s), true);
+            if (format < 0) {
+                d.write16(kCommand, (uint16_t)(0x0880 | t.operation));
+                CHECK_EQ(d.read16(kResponse), 0x0900);
+                CHECK_EQ(stateOf(d).clocks, t.reg - 11);
+                CHECK_EQ(stateOf(d).waitClocks, t.operation ? 17 - 11 : 21 - 11); // the head, UM Table 8-3
+                continue;
+            }
+            const auto& f = kFormats[format];
+            d.write16(kCommand, (uint16_t)(0x4080 | f.format << 10 | t.operation));
+            d.read16(kResponse);
+            for (int i = 0; i < f.longs; i++) writeLong(d, kOperand, (small ? f.small : f.operand)[i]);
+            const uint32_t total = f.format == 0 ? t.integer : f.format == 3 ? t.packed : t.single + f.more;
+            CHECK_EQ(stateOf(d).clocks, total - f.start);
+            const bool real = f.format != 0 && f.format != 3;
+            CHECK_EQ(stateOf(d).waitClocks, !real ? 0 : t.operation ? 30 - 25 : 34 - 25); // the head
+            CHECK_EQ(d.read16(kResponse), 0x0900);
+        }
+    }
+}
+
+// Clocks until an MC68882 that is busy can go on
+struct Busy {
+    uint32_t clocks, wait;
+};
+
+const uint32_t kThree[3] = {0x40400000, 0, 0};
+
+// An MC68882 with FP0 = 2, FP1 = 3, FP2 = 5, FP3 = NAN, FP4 denormalized. FMUL FP1,FP0 has begun, and its operand is in
+// the arithmetic unit: 59 clocks to go
+void beginMultiplication(Mc68881& d, uint32_t fpcr = 0, uint16_t command = 0x0423) {
+    Mc68881State s = stateOf(Mc68881(FpuModel::MC68882));
+    s.fpu.fp[0] = {0x4000, 0x8000000000000000ULL};
+    s.fpu.fp[1] = {0x4000, 0xc000000000000000ULL};
+    s.fpu.fp[2] = {0x4001, 0xa000000000000000ULL};
+    s.fpu.fp[3] = {0x7fff, 0xc000000000000000ULL};
+    s.fpu.fp[4] = {0x0000, 0x4000000000000000ULL};
+    s.fpu.fpcr = fpcr;
+    d.setTiming(true);
+    CHECK_EQ(d.loadState(s), true);
+    d.write16(kCommand, command);
+    respond(d);
+    s = stateOf(d);
+    CHECK_EQ(s.waitClocks, 6);
+    s.waitClocks = 0;
+    s.clocks = 59; // the same for each first command
+    CHECK_EQ(d.loadState(s), true);
+}
+
+// The second instruction of the MC68882 while the first one is in its arithmetic unit (UM 5.1.1.2, Tables 5-1 to 5-5)
+void testOverlap() {
+    const struct {
+        uint16_t word;     // of the second command
+        uint32_t fpcr;
+        uint16_t response; // to it, or 0x8900 if it waits
+        Busy after;        // its operand, or its first response if there is none
+        uint16_t first;    // the first command, or 0 for FMUL FP1,FP0
+    } kCases[] = {
+        // Partially concurrent: converted at once, then the arithmetic unit
+        {0x44a2, 0, 0x1504, {59 + 20 + 19, 59}, 0},    // FADD.S <ea>,FP1
+        {0x4422, 0, 0x1504, {59 + 20 + 19, 59}, 0},    // FADD.S <ea>,FP0
+        {0x08a2, 0, 0x0900, {59 + 20 + 19, 59}, 0},    // FADD FP2,FP1
+        {0x00a2, 0, 0x0900, {59 + 20 + 19, 59}, 0},    // FADD FP0,FP1
+        {0x443a, 0, 0x1504, {59 + 8 + 11, 59}, 0},     // FTST.S
+        // Integers wait with their operand
+        {0x40a2, 0, 0x9504, {59 + 24 + 20 + 6 + 14, 59}, 0}, // FADD.L <ea>,FP1
+        {0x4100, 0, 0x9504, {59 + 22 + 2 + 6 - 12, 59}, 0},  // FMOVE.L <ea>,FP2
+        // FMOVE without the arithmetic unit
+        {0x4500, 0, 0x1504, {59, 9}, 0},               // FMOVE.S <ea>,FP2
+        {0x4400, 0, 0x1504, {59 + 6, 59 + 6}, 0},      // FMOVE.S <ea>,FP0: the other one writes it
+        {0x0900, 0, 0x0900, {59, 10}, 0},              // FMOVE FP2,FP2
+        {0x0100, 0, 0x0900, {59 + 10, 59 + 10}, 0},    // FMOVE FP0,FP2
+        {0x0800, 0, 0x0900, {59 + 10, 59 + 10}, 0},    // FMOVE FP2,FP0
+        {0x0d00, 0, 0x0900, {59 + 18 + 28 - 14 + 11, 59}, 0}, // FMOVE FP3,FP2: a NAN
+        {0x1100, 0, 0x0900, {59 + 30 + 2 + 34 - 14 + 11, 59}, 0}, // FMOVE FP4,FP2: denormalized
+        {0x4500, 0x40, 0x1504, {59 + 2 + 24 + 11, 59}, 0}, // FMOVE.S <ea>,FP2, rounding to single
+        {0x4500, 0x80, 0x1504, {59 + 2 + 24 + 11, 59}, 0}, // to double
+        // What the first instruction writes
+        {0x4500, 0, 0x1504, {59, 9}, 0x0438},          // FCMP FP1,FP0 writes nothing
+        {0x4400, 0, 0x1504, {59, 9}, 0x0438},
+        {0x4400, 0, 0x1504, {59, 9}, 0x043a},          // FTST FP1
+        {0x4500, 0, 0x1504, {59 + 6, 59 + 6}, 0x0432}, // FSINCOS FP1,FP2:FP0
+        {0x4400, 0, 0x1504, {59 + 6, 59 + 6}, 0x0432},
+        {0x4480, 0, 0x1504, {59, 9}, 0x0432},
+        {0x4780, 0, 0x1504, {59 + 6, 59 + 6}, 0x0437}, // FSINCOS FP1,FP7:FP0
+        {0x4700, 0, 0x1504, {59, 9}, 0x0437},
+        // No concurrency
+        {0x4d22, 0, 0x8900, {0, 0}, 0},                // FADD.P <ea>,FP2
+        {0x5d00, 0, 0x8900, {0, 0}, 0},                // FMOVECR
+        {0x6100, 0, 0x8900, {0, 0}, 0},                // FMOVE.L FP2,<ea>
+        {0x6d00, 0, 0x8900, {0, 0}, 0},                // FMOVE.P FP2,<ea>
+        {0x9000, 0, 0x8900, {0, 0}, 0},                // FMOVE.L <ea>,FPCR
+        {0xa800, 0, 0x8900, {0, 0}, 0},                // FMOVE.L FPSR,<ea>
+        {0xd004, 0, 0x8900, {0, 0}, 0},                // FMOVEM
+        {0xf004, 0, 0x8900, {0, 0}, 0},
+        {0x2000, 0, 0x8900, {0, 0}, 0},                // not a command
+        {0x44a2, 0x0400, 0x8900, {0, 0}, 0},           // an exception is enabled
+        {0x0900, 0x8000, 0x8900, {0, 0}, 0},
+    };
+    for (const auto& t : kCases) {
+        Mc68881 d(FpuModel::MC68882);
+        if (t.first) {
+            beginMultiplication(d, t.fpcr, t.first);
+        } else {
+            beginMultiplication(d, t.fpcr);
+        }
+        d.write16(kCommand, t.word);
+        CHECK_EQ(d.read16(kResponse), t.response);
+        if (t.response == 0x8900) {
+            d.addCycles(58);
+            CHECK_EQ(d.read16(kResponse), 0x8900);
+            d.addCycles(1);
+            CHECK_EQ(d.read16(kResponse) == 0x8900 && !stateOf(d).waitClocks, false);
+            continue;
+        }
+        const int length = t.response & 0xff;
+        if (t.response != 0x0900) writeLong(d, kOperand, length == 4 && (t.word >> 10 & 7) == 0 ? 3 : kThree[0]);
+        CHECK_EQ(stateOf(d).clocks, t.after.clocks);
+        CHECK_EQ(stateOf(d).waitClocks, t.after.wait);
+        // An integer keeps the CPU until the arithmetic unit has it
+        const bool integer = t.response == 0x9504;
+        if (integer) {
+            CHECK_EQ(d.read16(kResponse), 0x8900);
+            d.addCycles(t.after.wait - 1);
+            CHECK_EQ(d.read16(kResponse), 0x8900);
+            d.addCycles(1);
+            CHECK_EQ(d.read16(kResponse), 0x0900);
+        } else {
+            // The third instruction waits until the second one has left the conversion unit
+            d.write16(kCommand, 0x0b18); // FABS FP2,FP6
+            d.addCycles(t.after.wait - 1);
+            CHECK_EQ(d.read16(kResponse), 0x8900);
+            d.addCycles(1);
+            CHECK_EQ(d.read16(kResponse), 0x0900);
+        }
+        d.addCycles(stateOf(d).clocks - 1);
+        CHECK_EQ(d.read16(kResponse), 0x0900);
+        d.addCycles(1);
+        CHECK_EQ(d.read16(kResponse), 0x0802);
+    }
+    // An FMOVE in between does not change which registers the first instruction writes
+    Mc68881 d(FpuModel::MC68882);
+    beginMultiplication(d);
+    d.write16(kCommand, 0x0900); // FMOVE FP2,FP2
+    CHECK_EQ(d.read16(kResponse), 0x0900);
+    d.addCycles(10);
+    Mc68881 other(FpuModel::MC68882);
+    other.setTiming(true);
+    CHECK_EQ(other.loadState(stateOf(d)), true);
+    d.write16(kCommand, 0x0980); // FMOVE FP2,FP3
+    CHECK_EQ(d.read16(kResponse), 0x0900);
+    CHECK_EQ(stateOf(d).waitClocks, 10);
+    other.write16(kCommand, 0x0180); // FMOVE FP0,FP3
+    CHECK_EQ(other.read16(kResponse), 0x0900);
+    CHECK_EQ(stateOf(other).waitClocks, 49 + 10);
+
+    // Conditions and FSAVE wait for everything
+    beginMultiplication(d);
+    d.write16(kCommand, 0x08a2);
+    CHECK_EQ(d.read16(kResponse), 0x0900);
+    d.write16(kCondition, 0x0f);
+    d.addCycles(59 + 38);
+    CHECK_EQ(d.read16(kResponse), 0x8900);
+    CHECK_EQ(d.read16(kSave), 0x0100);
+    d.addCycles(1);
+    CHECK_EQ(d.read16(kResponse), 0x0801);
+
+    // FMOVE to memory
+    const struct {
+        uint16_t word, request;
+        uint32_t wait; // for the request
+    } kStores[] = {{0x6500, 0x3104, 8},      // FMOVE.S FP2,<ea>
+                   {0x7500, 0x3208, 8},      // FMOVE.D
+                   {0x6900, 0x320c, 8},      // FMOVE.X
+                   {0x6400, 0x3104, 59 + 8}, // FP0, which the other one writes
+                   {0x6800, 0x320c, 59 + 8},
+                   {0x6580, 0xb104, 59 + 22},  // a NAN
+                   {0x7580, 0xb208, 59 + 22},
+                   {0x6a00, 0xb20c, 59 + 56}}; // denormalized
+    for (const auto& t : kStores) {
+        beginMultiplication(d);
+        d.write16(kCommand, t.word);
+        CHECK_EQ(d.read16(kResponse), 0x8900);
+        CHECK_EQ(stateOf(d).waitClocks, t.wait);
+        CHECK_EQ(stateOf(d).clocks, 59);
+        d.addCycles(t.wait - 1);
+        CHECK_EQ(d.read16(kResponse), 0x8900);
+        CHECK_EQ(d.read16(kSave), 0x0100);
+        d.addCycles(1);
+        CHECK_EQ(d.read16(kResponse), t.request);
+        for (int i = t.request & 0xff; i > 0; i -= 4) readLong(d, kOperand);
+        CHECK_EQ(d.read16(kResponse), t.wait < 59 ? 0x0900 : 0x0802);
+        CHECK_EQ(stateOf(d).clocks, t.wait < 59 ? 59 - t.wait : 0);
+    }
+    // The other formats have no concurrency, but times of their own: 10 and 4 clocks more than on the MC68881
+    const uint16_t kOthers[] = {0x6100, 0x6d11, 0x7d10};
+    for (int i = 0; i < 3; i++) {
+        beginMultiplication(d);
+        d.addCycles(59);
+        d.write16(kCommand, kOthers[i]);
+        if (i == 2) { // the k-factor comes from a data register
+            CHECK_EQ(d.read16(kResponse), 0x8c01);
+            writeLong(d, kOperand, 17);
+        }
+        CHECK_EQ(d.read16(kResponse), 0x8900);
+        CHECK_EQ(stateOf(d).waitClocks, i ? 1942 + 4 : 50 + 10);
+    }
+    beginMultiplication(d);
+    d.addCycles(59);
+    d.write16(kCommand, 0x5d00); // FMOVECR
+    CHECK_EQ(d.read16(kResponse), 0x0900);
+    CHECK_EQ(stateOf(d).clocks, 18 + 3);
+}
+
+// An abort and a protocol violation with two instructions in progress: FMUL FP1,FP0 and another one
+void testOverlapAbort() {
+    for (int violation = 0; violation < 2; violation++) {
+        const uint16_t end = violation ? kSelect : kControl;
+        Mc68881 d(FpuModel::MC68882);
+        // Before the operand
+        beginMultiplication(d);
+        const uint32_t fpsr = stateOf(d).fpu.fpsr;
+        d.write16(kCommand, 0x4522); // FADD.S <ea>,FP2
+        CHECK_EQ(d.read16(kResponse), 0x1504);
+        d.write16(end, 1);
+        CHECK_EQ(stateOf(d).clocks, violation ? 0 : 59);
+        CHECK_EQ(stateOf(d).fpu.fpsr, fpsr);
+        // During FMOVE to memory, which clears INEX2 in the exception byte of FPSR
+        beginMultiplication(d);
+        d.write16(kCommand, 0x4522);
+        d.read16(kResponse);
+        writeLong(d, kOperand, 0x33800001); // 2^-24: FP2 is not a single any more
+        d.addCycles(59);
+        const Mc68881State s = stateOf(d);
+        CHECK_EQ(s.clocks, 20 + 19);
+        d.write16(kCommand, 0x6480); // FMOVE.S FP1,<ea>
+        CHECK_EQ(d.read16(kResponse), 0x8900);
+        CHECK_EQ(stateOf(d).waitClocks, 8);
+        d.write16(end, 1);
+        CHECK_EQ(stateOf(d).waitClocks, 0);
+        CHECK_EQ(stateOf(d).clocks, violation ? 0 : 20 + 19);
+        CHECK_EQ(stateOf(d).fpu.fpsr, s.fpu.fpsr);
+        // After an FMOVE, to FP2 or to memory, that is complete before FMUL
+        for (int out = 0; out < 2; out++) {
+            beginMultiplication(d);
+            Mc68881State t = stateOf(d);
+            t.fpu.fp[1].mant |= 1; // not a single: the store sets INEX2
+            CHECK_EQ(d.loadState(t), true);
+            d.write16(kCommand, out ? 0x6480 : 0x4500); // FMOVE.S FP1,<ea>; FMOVE.S #0,FP2
+            d.read16(kResponse);
+            if (!out) writeLong(d, kOperand, 0);
+            d.addCycles(9);
+            if (out) {
+                CHECK_EQ(d.read16(kResponse), 0x3104);
+                readLong(d, kOperand);
+            }
+            Mc68881 copy(FpuModel::MC68882);
+            copy.setTiming(true);
+            const Mc68881State s = stateOf(d);
+            CHECK_EQ(s.clocks, 50);
+            CHECK_EQ(s.waitClocks, 0);
+            CHECK_EQ(s.moved, 1);
+            CHECK_EQ(s.fpu.fpsr != t.fpu.fpsr, 1);
+            CHECK_EQ(copy.loadState(s), true);
+            copy.write16(end, 1);
+            CHECK_EQ(stateOf(copy).clocks, violation ? 0 : 50);
+            CHECK_EQ(stateOf(copy).fpu.fpsr, s.fpu.fpsr);
+        }
+        // An integer that waits for the arithmetic unit: only the first instruction is left
+        beginMultiplication(d);
+        d.write16(kCommand, 0x40a0); // FDIV.L #0,FP1
+        d.read16(kResponse);
+        writeLong(d, kOperand, 0);
+        CHECK_EQ(stateOf(d).fpu.fpsr, 0x02000410);
+        d.write16(end, 1);
+        CHECK_EQ(stateOf(d).clocks, violation ? 0 : 59);
+        CHECK_EQ(stateOf(d).waitClocks, 0);
+        CHECK_EQ(stateOf(d).fpu.fpsr, fpsr);
+        if (!violation) {
+            // It still writes FP0, and nothing writes FP1
+            for (int n = 0; n < 2; n++) {
+                Mc68881 copy(FpuModel::MC68882);
+                copy.setTiming(true);
+                CHECK_EQ(copy.loadState(stateOf(d)), true);
+                copy.write16(kCommand, (uint16_t)(0x6400 | n << 7)); // FMOVE.S FPn,<ea>
+                CHECK_EQ(copy.read16(kResponse), 0x8900);
+                CHECK_EQ(stateOf(copy).waitClocks, n ? 8 : 59 + 8);
+            }
+        }
+        // An S operand has no access left, so both complete
+        beginMultiplication(d);
+        d.write16(kCommand, 0x44a0);
+        d.read16(kResponse);
+        writeLong(d, kOperand, 0);
+        const uint32_t clocks = stateOf(d).clocks;
+        d.write16(end, 1);
+        CHECK_EQ(stateOf(d).clocks, violation ? 0 : clocks);
+        CHECK_EQ(stateOf(d).waitClocks, violation ? 0 : 59);
+        CHECK_EQ(stateOf(d).fpu.fpsr, violation ? fpsr : 0x02000410);
+    }
+}
+
+// The first instruction ends soon after the start of the second one, which still takes the time of its own
+void testOverlapShort() {
+    for (uint32_t left = 0; left <= 10; left++) {
+        Mc68881 d(FpuModel::MC68882);
+        beginMultiplication(d);
+        d.addCycles(59 - left);
+        d.write16(kCommand, 0x4400); // FMOVE.S <ea>,FP0
+        d.read16(kResponse);
+        writeLong(d, kOperand, 0);
+        CHECK_EQ(stateOf(d).waitClocks, left > 3 ? left + 6 : 9);
+        beginMultiplication(d);
+        d.addCycles(59);
+        d.write16(kCommand, 0x40a2); // FADD.L <ea>,FP1
+        d.read16(kResponse);
+        writeLong(d, kOperand, 1);
+        const uint32_t alone = stateOf(d).clocks;
+        beginMultiplication(d);
+        d.addCycles(59 - left);
+        d.write16(kCommand, 0x40a2);
+        d.read16(kResponse);
+        writeLong(d, kOperand, 1);
+        CHECK_EQ(stateOf(d).clocks, left > 3 ? alone + left - 3 : alone);
+    }
+}
+
+// The registers that an integer instruction writes count from the end of its dialog: the read of the response, or the
+// next command
+void testOverlapInteger() {
+    for (int skip = 0; skip < 2; skip++) {
+        for (int n = 0; n < 2; n++) {
+            Mc68881 d(FpuModel::MC68882);
+            beginMultiplication(d);
+            d.write16(kCommand, 0x40a2); // FADD.L <ea>,FP1
+            CHECK_EQ(d.read16(kResponse), 0x9504);
+            writeLong(d, kOperand, 1);
+            CHECK_EQ(stateOf(d).written, 1);
+            d.addCycles(59);
+            if (!skip) {
+                CHECK_EQ(d.read16(kResponse), 0x0900);
+                CHECK_EQ(stateOf(d).written, 2);
+            }
+            const uint32_t clocks = stateOf(d).clocks;
+            d.write16(kCommand, (uint16_t)(0x6400 | n << 7)); // FMOVE.S FPn,<ea>
+            CHECK_EQ(stateOf(d).written, 2);
+            CHECK_EQ(d.read16(kResponse), 0x8900);
+            CHECK_EQ(stateOf(d).waitClocks, n ? clocks + 8 : 8);
+        }
+    }
+    // FMOVECR writes a register, also with bits 5-3 like those of FTST
+    Mc68881 d(FpuModel::MC68882);
+    d.setTiming(true);
+    d.write16(kCommand, 0x5cba);
+    CHECK_EQ(d.read16(kResponse), 0x0900);
+    CHECK_EQ(stateOf(d).written, 2);
+    // The registers of other commands
+    static const struct {
+        uint16_t word;
+        uint8_t written;
+    } kCommands[] = {{0x41b0, 1 | 1 << 3}, {0x41b7, 1 << 3 | 1 << 7},              // FSINCOS.L
+                     {0x41b8, 0}, {0x41ba, 0}, {0x1db8, 0}, {0x1da2, 1 << 3}, {0x1db1, 1 << 3 | 1 << 1}}; // FCMP, FTST
+    for (const auto& c : kCommands) {
+        Mc68881 e(FpuModel::MC68882);
+        e.setTiming(true);
+        e.write16(kCommand, c.word);
+        if (e.read16(kResponse) == 0x9504) {
+            writeLong(e, kOperand, 1);
+            e.read16(kResponse);
+        }
+        CHECK_EQ(stateOf(e).written, c.written);
+        CHECK_EQ(stateOf(e).clocks != 0, 1);
+    }
+}
+
+// Saved states with two instructions in progress
+void testOverlapState() {
+    Mc68881 d(FpuModel::MC68882);
+    beginMultiplication(d);
+    d.write16(kCommand, 0x4522);
+    CHECK_EQ(d.read16(kResponse), 0x1504);
+    const Mc68881State transfer = stateOf(d);
+    CHECK_EQ(transfer.written, 1);
+    const auto accepted = [](const Mc68881State& s) {
+        Mc68881 copy(s.model);
+        copy.setTiming(true);
+        return copy.loadState(s);
+    };
+    CHECK_EQ(accepted(transfer), true);
+    Mc68881State out = transfer;
+    out.phase = 10;
+    out.word = 0x6500;
+    CHECK_EQ(accepted(out), true);
+    out.phase = 11; // FSAVE waits for the end of everything
+    out.frameLongs = 14;
+    CHECK_EQ(accepted(out), false);
+    out.clocks = out.written = 0;
+    CHECK_EQ(accepted(out), true);
+    Mc68881State s = transfer;
+    s.waitClocks = 1; // the operand is requested only when the conversion unit is free
+    CHECK_EQ(accepted(s), false);
+    s = transfer;
+    s.fpu.fpcr = 0x0400; // no overlap
+    CHECK_EQ(accepted(s), false);
+    s = transfer;
+    s.word = 0x9000; // FMOVE.L <ea>,FPCR never overlaps
+    CHECK_EQ(accepted(s), false);
+    s.clocks = 0;
+    CHECK_EQ(accepted(s), false); // no register without an instruction
+    s.written = 0;
+    CHECK_EQ(accepted(s), true);
+    s.waitClocks = 1;
+    CHECK_EQ(accepted(s), false);
+    s = transfer;
+    s.phase = 9;
+    s.written = 0;
+    s.clocks = 0;
+    s.waitClocks = 1;
+    CHECK_EQ(accepted(s), false);
+    // FMOVE to memory with the instruction address missing, and with a k-factor, which comes after the address
+    s.phase = 6;
+    s.word = 0x6500;
+    s.address = 1;
+    CHECK_EQ(accepted(s), true);
+    s.word = 0x7d10;
+    CHECK_EQ(accepted(s), false);
+    s.address = 0;
+    CHECK_EQ(accepted(s), true);
+    s = transfer;
+    s.phase = 0;
+    s.waitClocks = s.clocks;
+    CHECK_EQ(accepted(s), true);
+    s.waitClocks++;
+    CHECK_EQ(accepted(s), false);
+    s = transfer;
+    s.phase = 0;
+    s.model = FpuModel::MC68881;
+    CHECK_EQ(accepted(s), false);
+    s.written = 0;
+    CHECK_EQ(accepted(s), false);
+    s.waitClocks = s.clocks;
+    CHECK_EQ(accepted(s), true);
+    // At most two registers (FSINCOS)
+    for (int written = 0; written < 256; written++) {
+        int bits = 0;
+        for (int n = 0; n < 8; n++) bits += written >> n & 1;
+        s = transfer;
+        s.word = 0x4522;
+        s.phase = 0;
+        s.written = (uint8_t)written;
+        CHECK_EQ(accepted(s), bits <= 2);
+    }
+    // The flag of a complete FMOVE, and no exception of an FMOVE to memory that overlaps
+    s = transfer;
+    s.phase = 0;
+    s.moved = 1;
+    CHECK_EQ(accepted(s), true);
+    s.moved = 2;
+    CHECK_EQ(accepted(s), false);
+    s.moved = 1;
+    s.phase = 1;
+    s.word = 0x4100;
+    CHECK_EQ(accepted(s), false);
+    s.word = 0x4500;
+    CHECK_EQ(accepted(s), true);
+    s = transfer;
+    s.phase = 10;
+    s.word = 0x6680; // FMOVE.S FP5,<ea>
+    s.written = 1;
+    s.fpu.fp[5].signExp = 0x3fff;
+    s.fpu.fp[5].mant = 1ULL << 63;
+    CHECK_EQ(accepted(s), true);
+    s.vector = 50;
+    CHECK_EQ(accepted(s), false);
+    // The address of an instruction is needed only with an exception enabled
+    s.vector = 0;
+    s.address = 1;
+    CHECK_EQ(accepted(s), false);
+    s.address = 0;
+    // A NAN needs the arithmetic unit, so the first instruction is complete before the transfer
+    s.fpu.fp[5].signExp = 0x7fff;
+    s.fpu.fp[5].mant = ~0ULL;
+    CHECK_EQ(accepted(s), false);
+    s.phase = 6;
+    s.waitClocks = s.clocks + 22;
+    CHECK_EQ(accepted(s), true);
+    s.waitClocks = s.clocks;
+    CHECK_EQ(accepted(s), false);
+    // An integer has its own time after the wait, an S operand of FMOVE need not
+    s = transfer;
+    s.phase = 1;
+    s.waitClocks = s.clocks;
+    s.word = 0x4500;
+    CHECK_EQ(accepted(s), true);
+    s.word = 0x4100;
+    CHECK_EQ(accepted(s), false);
+    s.clocks++;
+    CHECK_EQ(accepted(s), true);
+    // FMOVE.S FP0,<ea> waits for the instruction that writes FP0
+    s = transfer;
+    s.phase = 10;
+    s.word = 0x6400;
+    CHECK_EQ(accepted(s), false);
+    s.phase = 6;
+    s.waitClocks = s.clocks;
+    CHECK_EQ(accepted(s), false);
+    s.waitClocks++;
+    CHECK_EQ(accepted(s), true);
+    s.waitClocks--;
+    s.word = 0x6680; // FMOVE.S FP5,<ea>
+    s.fpu.fp[5].signExp = 0x3fff;
+    s.fpu.fp[5].mant = 1ULL << 63;
+    s.written = 1 << 5;
+    CHECK_EQ(accepted(s), false);
+    s.written = 1 << 6;
+    CHECK_EQ(accepted(s), true);
+    // The longest times: FMOVE.P to memory, and two instructions
+    s = transfer;
+    s.phase = 0;
+    s.waitClocks = 1946;
+    s.clocks = 2 * 1946;
+    CHECK_EQ(accepted(s), true);
+    s.clocks++;
+    CHECK_EQ(accepted(s), false);
+    s.waitClocks++;
+    CHECK_EQ(accepted(s), false);
+    s.waitClocks = 0xffffffff;
+    CHECK_EQ(accepted(s), false);
+    // A register that the first instruction writes, also after loadState()
+    Mc68881 copy(FpuModel::MC68882);
+    copy.setTiming(true);
+    beginMultiplication(d);
+    CHECK_EQ(copy.loadState(stateOf(d)), true);
+    copy.write16(kCommand, 0x0100); // FMOVE FP0,FP2
+    CHECK_EQ(copy.read16(kResponse), 0x0900);
+    CHECK_EQ(stateOf(copy).waitClocks, 59 + 10);
+    d.setTiming(false);
+    CHECK_EQ(stateOf(d).clocks, 0);
+    CHECK_EQ(stateOf(d).written, 0);
+}
+
+// The example of UM Table 8-5, with a CPU that needs the clocks of the tables. The manual adds the times and, for the
+// MC68882, subtracts the overlaps. Here the responses decide when the CPU goes on. For the MC68881 the manual has 593:
+// its sum of the column, 557, leaves out one of the two FMOVE of 33 clocks.
+void testExample() {
+    static const uint16_t kProgram[] = {0x54a3, 0x7500, 0x54a2, 0x0100,  // FMUL.D, FMOVE.D FP2, FADD.D, FMOVE FP0,FP2
+                                        0x5523, 0x7480, 0x5522, 0x0080}; // the same with FP1 and FP2 exchanged
+    for (int m = 0; m < 2; m++) {
+        Mc68881 d(m ? FpuModel::MC68882 : FpuModel::MC68881);
+        d.setTiming(true);
+        Mc68881State s = stateOf(d);
+        for (m68k::FpuExtended& x : s.fpu.fp) x = {0x4000, 0xc000000000000000ULL};
+        CHECK_EQ(d.loadState(s), true);
+        uint32_t time = 0;
+        const auto pass = [&](uint32_t clocks) {
+            d.addCycles(clocks);
+            time += clocks;
+        };
+        for (uint16_t word : kProgram) {
+            // The table assumes that the MC68881 is ready before the next command
+            while (!m && stateOf(d).clocks) pass(1);
+            d.write16(kCommand, word);
+            pass(11);
+            uint16_t r;
+            for (int guard = 0; (r = d.read16(kResponse)) == 0x8900 && guard < 1000; guard++) pass(1);
+            const bool out = (r & 0x2000) != 0;
+            if (r == 0x0900) {
+                if (m) pass(10); // until the next instruction begins: the total less the tail
+                continue;
+            }
+            pass(out ? 31 : 26); // 6 for the address, and the transfer
+            for (int i = 0; i < 2; i++) {
+                if (out) {
+                    readLong(d, kOperand);
+                } else {
+                    writeLong(d, kOperand, i ? 0 : 0x3ff80000);
+                }
+            }
+            if (!m) d.read16(kResponse);
+            if (out && !m) pass(12); // more responses than on the MC68882
+            if (!out && m) pass(6);  // the total less the tail
+        }
+        while (stateOf(d).clocks) pass(1);
+        CHECK_EQ(time, m ? 331 : 626);
+    }
+}
+
 // An abort, a protocol violation, FRESTORE and a reset while the FPU is busy with FDIV by zero
 void testTimingAbort(FpuModel model) {
+    const uint32_t busy = 3 + 22 + 20 + (model == FpuModel::MC68881 ? 0 : 14);
     for (int enabled = 0; enabled < 2; enabled++) {
         for (int waiting = 0; waiting < 2; waiting++) {
             for (int action = 0; action < 5; action++) {
@@ -414,7 +1091,7 @@ void testTimingAbort(FpuModel model) {
                 respond(d);
                 writeLong(d, kOperand, 0);
                 CHECK_EQ(d.read16(kResponse), 0x0900);
-                CHECK_EQ(stateOf(d).clocks, 3 + 22 + 20);
+                CHECK_EQ(stateOf(d).clocks, busy);
                 CHECK_EQ(stateOf(d).fpu.pending, enabled);
                 if (waiting) d.write16(kCommand, 0x0080);
                 bool ended = true;
@@ -429,7 +1106,7 @@ void testTimingAbort(FpuModel model) {
                 default: d.reset(); break;
                 }
                 const Mc68881State s = stateOf(d);
-                CHECK_EQ(s.clocks, ended ? 0 : 45);
+                CHECK_EQ(s.clocks, ended ? 0 : busy);
                 CHECK_EQ(s.fpu.pending, ended ? 0 : enabled);
                 CHECK_EQ(s.fpu.fpsr, action == 4 ? 0 : ended ? fpsr : enabled ? 0x450 : 0x02000450);
                 CHECK_EQ(s.phase, action == 1 ? 2 : action == 2 ? 12 : 0);
@@ -437,7 +1114,7 @@ void testTimingAbort(FpuModel model) {
                     d.write16(kCommand, 0x4080); // still with execution times
                     respond(d);
                     writeLong(d, kOperand, 1);
-                    CHECK_EQ(stateOf(d).clocks, 33);
+                    CHECK_EQ(stateOf(d).clocks, model == FpuModel::MC68881 ? 33 : 21);
                 }
             }
         }
@@ -494,7 +1171,7 @@ void testTimingAbort(FpuModel model) {
     respond(d);
     writeLong(d, kOperand, 0);
     d.write16(kCommand, 0x0080);
-    d.addCycles(44);
+    d.addCycles(busy - 1);
     CHECK_EQ(d.read16(kResponse), 0x8900);
     d.addCycles(1);
     CHECK_EQ(d.read16(kResponse), 0x1c32);
@@ -1585,11 +2262,15 @@ void testArbitraryStates(FpuModel model) {
         s.word = (uint16_t)next();
         s.dn = next();
         s.clocks = next() % 2 ? next() % 200 : 0;
+        s.waitClocks = unit && next() % 2 ? next() % 200 : s.clocks;
+        if (next() % 8 == 0) s.clocks = 0;
+        s.written = unit && s.clocks ? (uint8_t)(1 << next() % 8 | 1 << next() % 8) : 0;
+        s.moved = unit && s.clocks && next() % 2;
         const bool timing = next() % 4 != 0;
         if (next() % 2) s.vector = 52;
         s.primitive = 0x1d34;
         s.fpsr = next() & 0x0ffffff8;
-        s.fpu.fpcr = next() & 0xfff0;
+        s.fpu.fpcr = next() & (next() % 2 ? 0xfff0 : 0xf0);
         s.fpu.pending = next() % 4 == 0;
         s.fpu.fpsr = next() & 0xfff8;
         s.fpu.used = next() % 2;
@@ -1598,6 +2279,7 @@ void testArbitraryStates(FpuModel model) {
         if (!d.loadState(s)) continue;
         accepted++;
         CHECK_EQ(stateOf(d).clocks, timing ? s.clocks : 0);
+        CHECK_EQ(stateOf(d).waitClocks, timing ? s.waitClocks : 0);
         for (int j = 0; j < 40; j++) {
             // Mostly the access that the phase expects, so that the dialogs go on, else any access
             const uint32_t r = next();
@@ -1631,9 +2313,10 @@ void testArbitraryStates(FpuModel model) {
 }
 
 // clocks: that pass with each access, or 0 without execution times
-void testState(uint32_t clocks) {
+void testState(FpuModel model, uint32_t clocks) {
     // After every access of generated dialogs, a copy made with saveState() and loadState() goes on in the same way
-    Mc68881 a;
+    Mc68881 a(model);
+    int overlaps = 0;
     a.setTiming(clocks != 0);
     uint32_t random = 1;
     for (int i = 0; i < 200000 && failures < 10; i++) {
@@ -1642,22 +2325,39 @@ void testState(uint32_t clocks) {
         static const uint8_t kReads[] = {0x00, 0x00, 0x00, 0x10, 0x12, 0x14};
         static const uint8_t kWrites[] = {0x0a, 0x0a, 0x0e, 0x02, 0x10, 0x12};
         a.addCycles(clocks);
+        if (i % 64 == 0) { // often without enabled exceptions, for overlapping instructions
+            Mc68881State t = stateOf(a);
+            t.fpu.fpcr &= 0xf0;
+            t.fpu.pending = 0;
+            for (int n = 0; n < 8; n++) {
+                t.fpu.fp[n].signExp = (uint16_t)(0x3fff + n);
+                t.fpu.fp[n].mant = 0xc000000000000001ULL;
+            }
+            if (!a.loadState(t)) a.reset();
+        }
         const Mc68881State s = stateOf(a);
-        Mc68881 b;
+        if (s.moved && s.clocks > s.waitClocks) overlaps++;
+        Mc68881 b(model);
         b.setTiming(clocks != 0);
         CHECK_EQ(b.loadState(s), true);
         CHECK_EQ(same(stateOf(b), s), 1);
         // Mostly what the phase expects, so that the dialogs get to their end
         uint32_t address = 0x00;
         bool write = false;
-        if (s.phase >= 7 && (r & 7)) {
+        if (s.address && (r & 7)) {
+            write = true;
+            address = kAddress + (r >> 3 & 2);
+        } else if (s.phase >= 7 && (r & 7)) {
             write = s.phase == 7 || s.phase == 9;
             address = s.phase == 8 ? 0x14 : 0x10 + (r >> 3 & 2);
         } else if (s.phase <= 2 || (r & 7) == 0) {
             write = (r >> 8 & 3) != 0;
             address = write ? kWrites[(r >> 10) % 6] : kReads[(r >> 10) % 6];
         }
-        const uint16_t value = (uint16_t)(random >> 15);
+        uint16_t value = (uint16_t)(random >> 15);
+        // FDIV FP1,FP0; FMUL FP2,FP3; FADD.L <ea>,FP2; FMOVE.S <ea>,FP4; FMOVE FP5,FP6; FMOVE.S and .D to memory
+        static const uint16_t kOverlapping[] = {0x0420, 0x09a3, 0x4122, 0x4600, 0x1700, 0x6480, 0x7480, 0x6400};
+        if (address == kCommand && (r & 0x30000)) value = kOverlapping[r >> 18 & 7];
         if (write) {
             a.write16(address, value);
             b.write16(address, value);
@@ -1667,6 +2367,7 @@ void testState(uint32_t clocks) {
         }
         CHECK_EQ(same(stateOf(a), stateOf(b)), 1);
     }
+    CHECK_EQ(overlaps > 100, model == FpuModel::MC68882 && clocks != 0);
 
     // Values that are not valid
     const auto rejected = [clocks](Mc68881State s) {
@@ -1730,6 +2431,14 @@ void testState(uint32_t clocks) {
         s.address = 1;
         CHECK_EQ(d.loadState(s), phase == 0);
     }
+    // FMOVE.L to memory asks for the address during the conversion, and the state is valid without it
+    s = stateOf(Mc68881(FpuModel::MC68882));
+    s.phase = 6;
+    s.word = 0x6000;
+    s.fpu.used = true;
+    s.waitClocks = 1;
+    s.address = 1;
+    CHECK_EQ(Mc68881(FpuModel::MC68882).loadState(s), true);
     // Clocks only where the FPU can be busy
     static const struct {
         uint8_t phase;
@@ -1745,16 +2454,18 @@ void testState(uint32_t clocks) {
         s.primitive = 0x1d0d;
         s.frameLongs = 6;
         CHECK_EQ(rejected(s), 0);
-        s.clocks = 1;
+        s.waitClocks = 1;
+        s.clocks = b.phase >= 5 ? 0 : 1; // FMOVE to memory
         CHECK_EQ(rejected(s), 1); // no instruction since the reset
         s.fpu.used = true;
         CHECK_EQ(rejected(s), !b.valid);
-        s.clocks = 1942; // the longest time, that of FMOVE.P to memory
-        CHECK_EQ(rejected(s), !b.valid);
-        s.clocks = 1943;
-        CHECK_EQ(rejected(s), 1);
-        s.clocks = 0xffffffff;
-        CHECK_EQ(rejected(s), 1);
+        // The longest time is that of FMOVE.P to memory
+        static const uint32_t kLongest[] = {1942, 1943, 0xffffffff};
+        for (uint32_t clocks : kLongest) {
+            s.waitClocks = clocks;
+            if (s.clocks) s.clocks = clocks;
+            CHECK_EQ(rejected(s), !b.valid || clocks != 1942);
+        }
     }
     for (int phase = 11; phase <= 12; phase++) {
         static const struct {
@@ -1820,6 +2531,256 @@ void testState(uint32_t clocks) {
     }
 }
 
+// The registers on the 32-bit bus of a 68020 (UM 7.2, Tables 7-2 and 9-3; MC68020 User's Manual 7.1.4)
+void testCpuSpace() {
+    Mc68881 d;
+    uint32_t v = 0x55;
+    // Only CPU space type 2 with the ID, with any value in A31-A20 and A12-A5
+    for (uint32_t bits = 0; bits < 128; bits++) {
+        for (int id = 0; id < 8; id++) {
+            const bool hit = bits == (0x10u | (uint32_t)id);
+            v = 0x55;
+            CHECK_EQ(d.cpuSpaceRead(bits << 13, 2, v, id), hit);
+            CHECK_EQ(v, hit ? 0x0802 : 0x55);
+            const Mc68881State before = stateOf(d);
+            CHECK_EQ(d.cpuSpaceWrite(bits << 13 | kSelect, 2, 0, id), hit); // a protocol violation
+            CHECK_EQ(same(before, stateOf(d)), !hit);
+            d.reset();
+        }
+    }
+    for (int id : {-1, 8, 16}) CHECK_EQ(d.cpuSpaceRead(0x20000 | (uint32_t)id << 13, 2, v, id), false);
+    CHECK_EQ(d.cpuSpaceRead(0xfff23fe0, 2, v), true);
+    CHECK_EQ(d.cpuSpaceRead(0x20000, 2, v), false); // the default is ID 1
+    CHECK_EQ(d.cpuSpaceWrite(0x20000, 2, 0), false);
+
+    // An operand of 1 or 2 bytes is in the upper part of the operand register, whatever the size of the access
+    const auto read = [&d](uint32_t address, int size) {
+        uint32_t value = 0;
+        CHECK_EQ(d.cpuSpaceRead(0x22000 | address, size, value), true);
+        return value;
+    };
+    const auto write = [&d](uint32_t address, int size, uint32_t value) {
+        CHECK_EQ(d.cpuSpaceWrite(0x22000 | address, size, value), true);
+    };
+    const struct {
+        int size;
+        uint32_t byte, word; // -2 as the operand
+    } kSizes[] = {{1, 0xfe, 0}, {2, 0xfe00, 0xfffe}, {4, 0xfe000000, 0xfffe0000}};
+    for (const auto& s : kSizes) {
+        for (int word = 0; word < 2; word++) {
+            if (word && s.size == 1) continue;
+            write(kCommand, 2, word ? 0x5000 : 0x5800); // FMOVE.W or FMOVE.B <ea>,FP0
+            CHECK_EQ(read(kResponse, 2), word ? 0x9502 : 0x9501);
+            write(kOperand, s.size, word ? s.word : s.byte);
+            CHECK_EQ(read(kResponse, 2), 0x0900);
+            CHECK_EQ(stateOf(d).fpu.fp[0].signExp, 0xc000);
+            CHECK_EQ(stateOf(d).fpu.fp[0].mant, 0x8000000000000000);
+            write(kCommand, 2, word ? 0x7000 : 0x7800);
+            CHECK_EQ(read(kResponse, 2), 0x8900);
+            CHECK_EQ(read(kResponse, 2), word ? 0xb102 : 0xb101);
+            const uint32_t got = read(kOperand, s.size);
+            CHECK_EQ(word ? got >> 8 * (s.size - 2) : got >> 8 * (s.size - 1), word ? 0xfffe : 0xfe);
+            CHECK_EQ(read(kResponse, 2), 0x0802);
+        }
+    }
+    // A long word is one bus cycle, of any size. The other bytes: MC68020 User's Manual, Table 5-5
+    const struct {
+        uint32_t address;
+        int size;
+        uint32_t value, operand;
+    } kWrites[] = {{0x10, 4, 0x12345678, 0x12345678}, {0x10, 2, 0x1234, 0x12341234}, {0x12, 2, 0x1234, 0x12341234},
+                   {0x10, 1, 0x12, 0x12121212},       {0x13, 1, 0x12, 0x12121212},
+                   {0x11, 3, 0x345678, 0x34345678}};
+    for (const auto& w : kWrites) {
+        write(kCommand, 2, 0x8400); // FMOVE.L <ea>,FPIAR
+        CHECK_EQ(read(kResponse, 2), 0x9704);
+        write(w.address, w.size, w.value);
+        CHECK_EQ(read(kResponse, 2), 0x0802);
+        CHECK_EQ(stateOf(d).fpu.fpiar, w.operand);
+        write(kAddress, 4, 0);
+        write(w.address + 8, w.size, w.value);
+        CHECK_EQ(stateOf(d).fpu.fpiar, w.operand);
+    }
+    const struct {
+        uint32_t address;
+        int size;
+        uint32_t value;
+    } kReads[] = {{0x10, 4, 0x12345678}, {0x10, 2, 0x1234}, {0x12, 2, 0x5678}, {0x10, 1, 0x12},
+                  {0x11, 1, 0x34},       {0x12, 1, 0x56},   {0x13, 1, 0x78},   {0x11, 3, 0x345678}};
+    write(kAddress, 4, 0x12345678);
+    for (const auto& r : kReads) {
+        write(kCommand, 2, 0xa400); // FMOVE.L FPIAR,<ea>
+        CHECK_EQ(read(kResponse, 2), 0xb304);
+        CHECK_EQ(read(r.address, r.size), r.value);
+        CHECK_EQ(read(kResponse, 2), 0x0802);
+    }
+    // What the CPU puts on the bytes that a write does not address: MC68020 User's Manual, Table 5-5, with the bytes
+    // OP0 to OP3 as $12 to $78. By size, then by A1-A0
+    static const uint32_t kBus[4][4] = {
+        {0x78787878, 0x78787878, 0x78787878, 0x78787878},
+        {0x56785678, 0x56567856, 0x56785678, 0x56567856},
+        {0x34567812, 0x34345678, 0x34563456, 0x34345634},
+        {0x12345678, 0x12123456, 0x12341234, 0x12123412},
+    };
+    for (int size = 1; size <= 4; size++) {
+        for (uint32_t offset = 0; offset < 4; offset++) {
+            write(kAddress, 4, 0);
+            write(kAddress + offset, size, 0x12345678); // any other bus cycle is at $1C, which has no register
+            CHECK_EQ(stateOf(d).fpu.fpiar, kBus[size - 1][offset]);
+            write(0x14 + offset, size, 0x12345678); // up to $1A: a violation, and maybe a second bus cycle at $18
+            const int left = size - 4 + (int)offset;
+            CHECK_EQ(stateOf(d).fpu.fpiar, left > 0 ? kBus[left - 1][0] : kBus[size - 1][offset]);
+            write(kControl, 2, 1);
+        }
+    }
+    write(kCommand + 1, 2, 0x2034); // a 16-bit register at an odd address: the upper byte on both halves
+    CHECK_EQ(stateOf(d).word, 0x2020);
+    CHECK_EQ(read(kResponse, 2), 0x5c0b);
+    write(kControl, 2, 1);
+
+    // From one coprocessor to the next: the bus cycles up to there count
+    v = 0x55;
+    CHECK_EQ(d.cpuSpaceWrite(0x23ffa, 4, 0x11223344), true);
+    CHECK_EQ(stateOf(d).fpu.fpiar, 0x11221122);
+    for (int coprocessor = 1; coprocessor < 3; coprocessor++) {
+        Mc68881 other;
+        other.write16(kCommand, 0x2000);
+        const bool second = coprocessor == 2; // its registers come after the end
+        CHECK_EQ(other.cpuSpaceRead(0x23fff, 4, v, coprocessor), false);
+        CHECK_EQ(v, 0x55);
+        CHECK_EQ(other.cpuSpaceWrite(0x23fff, 4, 0x12345678, coprocessor), false);
+        CHECK_EQ(stateOf(other).phase, 3); // the command still waits for the first response
+        CHECK_EQ(other.cpuSpaceRead(0x24000, 2, v, coprocessor), second);
+        CHECK_EQ(v, second ? 0x5c0b : 0x55);
+        v = 0x55;
+    }
+    for (int size : {-1, 0, 5}) {
+        const Mc68881State before = stateOf(d);
+        v = 0x55;
+        CHECK_EQ(d.cpuSpaceRead(0x22014, size, v), false);
+        CHECK_EQ(d.cpuSpaceWrite(0x22014, size, 0), false);
+        CHECK_EQ(v, 0x55);
+        CHECK_EQ(same(before, stateOf(d)), true);
+    }
+
+    // 16-bit registers: bytes, and more than one register
+    write(kCommand, 1, 0x20); // on both halves: $2020
+    CHECK_EQ(read(kResponse, 1), 0x5c);
+    CHECK_EQ(read(kResponse + 1, 1), 0x0b);
+    CHECK_EQ(read(kResponse, 4), 0x5c0bffff);
+    write(kControl + 1, 1, 0);
+    CHECK_EQ(read(kResponse, 2), 0x0802);
+    CHECK_EQ(read(kResponse + 1, 2), 0x02ff);
+    write(kCommand, 4, 0x20001234); // the command, and a register that does not exist
+    CHECK_EQ(read(kResponse, 2), 0x5c0b);
+    write(kControl, 2, 1);
+    write(0x08, 4, 0x12342000); // the other way round
+    CHECK_EQ(read(kResponse, 2), 0x5c0b);
+    write(0x00, 4, 0x00000001); // read-only, then the control register
+    CHECK_EQ(read(kResponse, 2), 0x0802);
+    write(kCondition, 4, 0x000f0000); // a condition, then the operand register: a protocol violation
+    CHECK_EQ(read(kResponse, 2), 0x1d0d);
+    write(kControl, 2, 2);
+    // The register list
+    for (uint32_t address : {0x14u, 0x15u, 0x16u}) {
+        write(kCommand, 2, 0xf081); // FMOVEM FP0/FP7,<ea>
+        CHECK_EQ(read(kResponse, 2), 0xa10c);
+        const uint32_t list = read(address, 1);
+        CHECK_EQ(list, address == 0x14 ? 0x81 : address == 0x15 ? 0 : 0xff);
+        CHECK_EQ(stateOf(d).phase == 10, address != 0x16); // kTransferOut
+        write(kControl, 2, 1);
+    }
+    write(kCommand, 2, 0xf081);
+    CHECK_EQ(read(kResponse, 2), 0xa10c);
+    CHECK_EQ(read(kSelect, 4), 0x8100ffff);
+    write(kControl, 2, 1);
+    CHECK_EQ(read(0x0c, 2), 0xffff);
+    CHECK_EQ(read(kAddress, 4), 0xffffffff);
+    CHECK_EQ(read(0x1c, 4), 0xffffffff);
+    write(0x1c, 4, 0);
+    write(0x16, 2, 0);
+    CHECK_EQ(read(kResponse, 2), 0x0802);
+}
+
+// The dialogs of a 68020 give the same results as those on a 16-bit bus
+void testCpuSpaceDialogs(FpuModel model) {
+    Mc68881 a(model), b(model);
+    Driver narrow(a), wide(b);
+    wide.coprocessor = true;
+    fpu_sequence::Generator g(11);
+    uint32_t in[24];
+    for (uint32_t& v : in) v = 0;
+    for (int i = 0; i < 100000 && !failures; i++) {
+        const fpu_sequence::Step s = g.next();
+        for (int j = 23; j >= 3; j--) in[j] = in[j - 3];
+        for (int j = 0; j < 3; j++) in[j] = s.data[j];
+        const uint16_t r = narrow.run(s.conditional, s.word, s.address, s.dn, in);
+        CHECK_EQ(wide.run(s.conditional, s.word, s.address, s.dn, in), r);
+        CHECK_EQ(wide.outLongs, narrow.outLongs);
+        for (int j = 0; j < narrow.outLongs; j++) CHECK_EQ(wide.out[j], narrow.out[j]);
+        const bool exception = (r & 0x1c00) == 0x1c00;
+        for (Driver* driver : {&narrow, &wide}) {
+            if (i % 5 == 0) driver->saveAndRestore(false);
+            if (exception) driver->write(0x02, 1);
+            if (exception && model == FpuModel::MC68882) driver->saveAndRestore(true);
+        }
+        CHECK_EQ(wide.sum, narrow.sum);
+        CHECK_EQ(same(stateOf(a), stateOf(b)), true);
+    }
+}
+
+// An access that the dialog does not expect does the same on both buses. A long word is two accesses on the 16-bit one.
+void testCpuSpaceViolations(FpuModel model) {
+    static const uint16_t kWords[] = {0x4000, 0x5800, 0x4800, 0x6000, 0x7800, 0x6800, 0x7c90, 0x9c00, 0xbc00,
+                                      0xd0c0, 0xf0c0, 0xd810, 0xf810, 0x0422, 0x2000};
+    for (uint16_t word : kWords) {
+        for (int accesses = 0; accesses < 8; accesses++) {
+            Mc68881 start(model);
+            start.write16(kCommand, word);
+            // Goes on with the dialog, up to this access
+            for (int i = 0; i < accesses; i++) {
+                const uint8_t phase = stateOf(start).phase;
+                if (stateOf(start).address) {
+                    writeLong(start, kAddress, 0x1234);
+                } else if (phase == 8) { // kSelect
+                    start.read16(kSelect);
+                } else if (phase == 7 || phase == 9) { // kRegister, kTransferIn
+                    writeLong(start, kOperand, 0x01000000);
+                } else if (phase == 10) {
+                    readLong(start, kOperand);
+                } else {
+                    start.read16(kResponse);
+                }
+            }
+            const Mc68881State s = stateOf(start);
+            const Command c = Fpu().decode(s.word);
+            const bool transfer = s.phase == 9 || s.phase == 10;
+            const bool upperOnly = transfer && c.length - 4 * s.longs <= 2;
+            for (uint32_t address = 0; address < 0x20; address += 2) {
+                const bool isLong = address >= 0x10 && (address & 6) == 0;
+                if (address >= 0x10 && (address & 2)) continue;
+                for (int write = 0; write < 2; write++) {
+                    Mc68881 narrow = start, wide = start;
+                    const int size = isLong ? 4 : 2;
+                    const bool both = isLong && !(address == kOperand && upperOnly);
+                    uint32_t got = 0, want = 0;
+                    if (write) {
+                        narrow.write16(address, 0x0100);
+                        if (both) narrow.write16(address + 2, 0);
+                        CHECK_EQ(wide.cpuSpaceWrite(0x22000 | address, size, isLong ? 0x01000000 : 0x0100), true);
+                    } else {
+                        want = narrow.read16(address);
+                        if (isLong) want = want << 16 | (both ? narrow.read16(address + 2) : 0xffff);
+                        CHECK_EQ(wide.cpuSpaceRead(0x22000 | address, size, got), true);
+                        CHECK_EQ(got, want);
+                    }
+                    CHECK_EQ(same(stateOf(narrow), stateOf(wide)), true);
+                }
+            }
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1830,24 +2791,36 @@ int main() {
     testRestore();
     testBytes();
     testHalves();
+    testCpuSpace();
     testRegisters();
     testFrames();
     testMc68882();
     testDialogs82();
+    testTiming();
+    testTiming82();
+    testOverlap();
+    testOverlapAbort();
+    testOverlapShort();
+    testOverlapInteger();
+    testOverlapState();
+    testExample();
     static const FpuModel kModels[] = {FpuModel::MC68881, FpuModel::MC68882};
     for (FpuModel model : kModels) {
         testInstructions(model, 0);
         testInstructions(model, 8);
         testInstructions(model, 100000);
-        testTiming(model);
         testTimingAbort(model);
+        testCpuSpaceDialogs(model);
+        testCpuSpaceViolations(model);
         testFrameState(model);
         testArbitraryStates(model);
         testContextSwitch(model);
         testArbitraryFrames(model);
     }
-    testState(0);
-    testState(8);
+    testState(FpuModel::MC68881, 0);
+    testState(FpuModel::MC68881, 8);
+    testState(FpuModel::MC68882, 0);
+    testState(FpuModel::MC68882, 8);
     using mc68881_sequence::kSteps;
     CHECK_EQ(mc68881_sequence::checksum(kSteps, FpuModel::MC68881), mc68881_sequence::kChecksum);
     CHECK_EQ(mc68881_sequence::checksum(kSteps, FpuModel::MC68882), mc68881_sequence::kChecksum82);
