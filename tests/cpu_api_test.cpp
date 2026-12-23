@@ -386,7 +386,7 @@ bool sameState(const m68k::CpuState& a, const m68k::CpuState& b) {
 }
 
 // loadState() returns ok. When it rejects s, the current state stays unchanged.
-// Every field of s differs from the current state
+// Every field of s that loadState() lets differ on this model differs from the current state
 void checkLoad(m68k::Cpu& cpu, const m68k::CpuState& s, bool ok) {
     m68k::CpuState before, after;
     cpu.saveState(before);
@@ -402,7 +402,8 @@ void testLoadStateRanges() {
     static m68k::Cpu cpu(&mem);
     mem.init();
     start(cpu, mem, 0x2700);
-    // A state that differs from the current one in every field (inGroup0 and inIack can only be false outside step())
+    // A state that differs from the current one in every field (inGroup0 and inIack can only be false outside step(),
+    // and vbr, sfc and dfc only 0 on the 68000)
     m68k::CpuState now, other;
     cpu.saveState(now);
     other = now;

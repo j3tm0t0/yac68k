@@ -250,6 +250,10 @@ From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes
   prefetch words (IRD, the word at PC, and IRC, the word at PC + 2). The CPU executes the instruction in IRD next, so
   if you change the PC, also load the two words at the new PC.
 - `setRegisters()` also ends the halted and stopped states.
+- `getControlRegisters()` / `setControlRegisters()` read and write `m68k::ControlRegisters`: VBR, SFC and DFC, the
+  registers that the 68010 and later models add. They are not in `Registers`. On the 68000, `getControlRegisters()`
+  gives 0 for all three and `setControlRegisters()` returns false. `setControlRegisters()` also returns false for SFC
+  or DFC above 7; when it returns false, nothing changes.
 - While stopped, `getRegisters()` gives the address of the STOP instruction as PC, and the STOP and its immediate
   as the prefetch words.
 - Passing those registers back to `setRegisters()` leaves the stopped state, so the CPU executes the STOP again:
@@ -257,10 +261,6 @@ From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes
   - in user mode the STOP is a privilege violation;
   - with T set by the STOP, the trace exception follows it.
 - Use `saveState()` / `loadState()` to keep the stopped state.
-- `getControlRegisters()` / `setControlRegisters()` read and write `m68k::ControlRegisters`: VBR, SFC and DFC, the
-  registers that the 68010 and later models add. They are not in `Registers`. On the 68000, `getControlRegisters()`
-  gives 0 for all three and `setControlRegisters()` returns false. `setControlRegisters()` also returns false for SFC
-  or DFC above 7; when it returns false, nothing changes.
 - An interrupt or trace exception that ends the stopped state stacks the address of the instruction after the
   STOP.
 
