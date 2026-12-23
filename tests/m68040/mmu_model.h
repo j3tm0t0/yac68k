@@ -28,6 +28,8 @@
 //   that was there before, for reads, stays
 // - The half size is half of the sets: the index loses its highest bit. The manual has only "32 entries"
 // - NAD also counts for PLPA
+// - S comes before W if a page descriptor has both and a user writes: SP in the FSLW, and not WP. The manual says only
+//   that they are mutually exclusive (8-26)
 //
 // The descriptors must not change during a search, other than by the search itself. Not modelled:
 // - The data cache, which a table search of the 68040 looks into (UM 3-21). The list has the accesses as if it were

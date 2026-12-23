@@ -1,6 +1,7 @@
 // Tests of the MC68060 mode of the MMU reference model (mmu_model.h). What both models have in common, such as the sets
 // of the ATCs, the TTRs and the variants of PFLUSH, is tested in mmu_model_test.cpp; here is what differs, and once
-// more the table search.
+// more the table search. Some tests also write through the instruction unit, which the chip never does: they check that
+// the model treats both units alike, and are no expectation for a core.
 //
 // The expected values come from section 4 of the M68060 User's Manual (UM), Figure 8-6 and the page of PLPA (D-23).
 #include <stdio.h>
@@ -42,7 +43,6 @@ const uint32_t kUsedTable = kU | kTable, kUsedPage = kU | kPage;
 void testRegisters() {
     NAME("Registers"); // UM 4-3 to 4-6
     Path p(false, kUsedTable, kUsedTable, 0xabcdf000 | kUsedPage);
-    check("no fault", p.mmu.access(kAddress, 1, kRead).fault, kNone);
     p.mmu.setTc(0xffffffff);
     check("TC", p.mmu.tc(), 0x0000fffe);
     p.mmu.setUrp(0xffffffff);
@@ -56,13 +56,15 @@ void testRegisters() {
     p.mmu.reset(); // "All bits are cleared by reset" (UM 4-4), also P
     check("TC after a reset", p.mmu.tc(), 0);
     for (int i = 0; i < 4; i++) check("TTR after a reset", p.mmu.tt(i >> 1, i & 1), 0xffff6364);
-    // The entries stay (UM 4-28)
-    p.mmu.setTc(0x8000);
-    checkHit(p.mmu.access(kAddress, 1, kRead), 0xabcdf210, {});
+    Path q(false, kUsedTable, kUsedTable, 0xabcdf000 | kUsedPage);
+    check("no fault", q.mmu.access(kAddress, 1, kRead).fault, kNone);
     // The 68060 has no PTEST
-    const TestResult t = p.mmu.ptest(kAddress, 1, false);
+    const TestResult t = q.mmu.ptest(kAddress, 1, false);
     check("PTEST", t.defined, 0);
-    check("PTEST: the entry", p.mmu.lookup(kAddress, 1) != nullptr, true);
+    check("PTEST: the entry", q.mmu.lookup(kAddress, 1) != nullptr, true);
+    // The entries stay (UM 4-28), although software has to flush them before it sets E again
+    q.mmu.reset();
+    check("the entry after a reset", q.mmu.lookup(kAddress, 1) != nullptr, true);
 }
 
 // ---- Table 4-1, all rows as printed. U = 0 and M = 1 must not be in a descriptor (UM 4-9) ----
@@ -206,6 +208,31 @@ void testFailedSearches() {
                 check("repaired: address", r.physical, 0xabcdf210);
             }
         }
+    }
+}
+
+// A failed search changes no entry (UM 4-26), also in a full set
+void testFullSet() {
+    for (int kind = 0; kind < 4; kind++) { // invalid, bus error, W, S
+        NAME("A failed search with a full set, kind %d", kind);
+        TableMemory m;
+        Mmu mmu(m, k68060);
+        m.words[0x10000] = 0x2000 | kUsedTable;
+        m.words[0x2000] = 0x3000 | kUsedTable;
+        for (uint32_t i = 0; i < 64; i++) m.words[0x3000 + 4 * i] = (0x01000000 + i * 0x1000) | kUsedPage;
+        m.words[0x2004] = 0x3100 | kUsedTable; // for $00040000: page 0 of this table has the same set
+        m.words[0x3100] = kind == 0 ? 0 : 0x02000000 | kUsedPage | (kind == 2 ? kW : kind == 3 ? kS : 0);
+        mmu.setTc(0x8000);
+        mmu.setUrp(0x10000);
+        for (uint32_t i = 0; i < 64; i++) mmu.access(i * 0x1000, 1, kRead);
+        m.failAt = kind == 1 ? m.accesses + 2 : -1;
+        static const uint32_t fslw[] = {0x200, 0x40, 0x80, 0x100};
+        const Result r = mmu.access(0x00040000, 1, kWrite);
+        check("fault", r.fault != kNone, true);
+        check("FSLW", r.fslw, fslw[kind]);
+        m.failAt = -1;
+        check("replaced", mmu.replaced(0, 1), false);
+        for (uint32_t i = 0; i < 64; i++) checkHit(mmu.access(i * 0x1000, 1, kRead), 0x01000000 + i * 0x1000, {});
     }
 }
 
@@ -426,6 +453,22 @@ void testPlpa() {
             }
         }
     }
+    {
+        NAME("PLPAR, then PLPAW");
+        Path p(false, kUsedTable, kUsedTable, 0xabcdf000 | kUsedPage);
+        const Walk search = {rd(0x100ec, 0x180a), rd(0x1854, 0x300a), rd(0x300c, 0xabcdf009)};
+        Walk update = search;
+        update.push_back(wr(0x300c, 0xabcdf019));
+        checkHit(p.mmu.plpa(kAddress, 1, false), 0xabcdf210, search);
+        p.m.failAt = p.m.accesses + 3; // the write of M
+        checkFail(p.mmu.plpa(kAddress, 1, true), kNotResident, 0x40, update);
+        p.m.failAt = -1;
+        check("the descriptor", p.m.words[0x300c], 0xabcdf009);
+        checkHit(p.mmu.plpa(kAddress, 1, false), 0xabcdf210, {});
+        checkHit(p.mmu.plpa(kAddress, 1, true), 0xabcdf210, update);
+        checkHit(p.mmu.plpa(kAddress, 1, true), 0xabcdf210, {});
+        check("one entry", (unsigned long)entries(p.mmu), 1);
+    }
     static const struct {
         bool alternate;
         int tm;
@@ -591,6 +634,7 @@ int main() {
     testTable41();
     testTables();
     testFailedSearches();
+    testFullSet();
     testProtection();
     testNoAllocate();
     testHalfSize();
