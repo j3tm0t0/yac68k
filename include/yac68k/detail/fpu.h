@@ -1,21 +1,55 @@
-// yac68k: the MC68881 as a unit without a CPU (internal, not part of the 68000 build)
+// yac68k: the MC68881 as a unit without a CPU (internal)
 //
 // Fpu has the registers and executes command words, the second word of an FPU instruction. It reads no memory and no
 // CPU register: decode() says what a command needs, the caller gets it, and execute() does the whole operation. The
 // FPU has no state between the two, so a caller that cannot finish reading an operand (a bus error) has changed
 // nothing and can start again. Written from the MC68881/MC68882 User's Manual (UM).
 //
-// Internal until the FPU is connected to a CPU. What may still change until then:
-// - the names, the namespace, and which part of this file becomes public
-// - FpuState: FSAVE needs more of the internal state, such as the exceptional operand
+// Internal, as everything in yac68k/detail: include yac68k/mc68881.h instead. This may change in any version:
+// - the names and the namespace
 // - execute() and decode(): the timing, and with it the concurrency of the MC68882
 #pragma once
 #include <stdint.h>
 
-#include "fpu_arith.h"
+#include "../fpu_state.h"
 
 namespace m68k {
 namespace fpu {
+
+typedef FpuExtended Extended;
+using m68k::FpuState;
+
+// RND and PREC as encoded in FPCR. Precision 3 is undefined on the chip and rounds as extended here.
+enum Rounding { kToNearest = 0, kToZero = 1, kToMinusInfinity = 2, kToPlusInfinity = 3 };
+enum Precision { kExtended = 0, kSingle = 1, kDouble = 2 };
+
+// The FPSR exception status byte (EXC)
+enum : uint8_t {
+    kBsun = 0x80,
+    kSnan = 0x40,
+    kOperr = 0x20,
+    kOvfl = 0x10,
+    kUnfl = 0x08,
+    kDz = 0x04,
+    kInex2 = 0x02,
+    kInex1 = 0x01
+};
+
+// The FPSR condition codes, shifted down to bits 3-0
+enum : uint8_t { kCcN = 8, kCcZ = 4, kCcI = 2, kCcNan = 1 };
+
+struct Context {
+    Rounding rounding;
+    Precision precision; // of results in FP registers; stores to memory round to the format of the destination
+    uint8_t exc;         // exceptions are ORed into this
+    // Written only with OVFL and UNFL: the result before it was made to fit (UM 6-10, 6-13), for the handler of the
+    // exception. For an FP register it is rounded to extended precision, and the bias of the exponent is $3FFF - $6000
+    // after an overflow and $3FFF + $6000 after an underflow, in 15 bits; the exponent is 0 if the unbiased one is above
+    // $A000 or below -$9FFE. For memory it is rounded to the precision of the destination, with the normal bias.
+    Extended exceptional;
+
+    Context(Rounding r, Precision p, uint8_t e) : rounding(r), precision(p), exc(e), exceptional() {}
+};
 
 enum Transfer : uint8_t {
     kNoTransfer,
@@ -63,18 +97,6 @@ struct Command {
     EaClass ea;           // allowed addressing modes; for kRegistersIn also (An)+, for kRegistersOut also -(An)
     uint8_t dataRegister; // number of the Dn with the k-factor or the register list, or kNoRegister
     bool passAddress;     // the FPU wants the address of the instruction for FPIAR
-};
-
-// The state for saveState() and loadState(). The layout in a file is up to the user.
-struct FpuState {
-    // Changes when fields are added or their meaning changes, from the first release with the FPU on
-    static constexpr uint32_t VERSION = 1;
-    uint32_t version;                      // saveState() writes VERSION; loadState() rejects other values
-    Extended fp[8];
-    uint32_t fpcr, fpsr, fpiar;
-    Extended exceptional; // see Fpu::exceptionalOperand()
-    uint8_t pending;      // 1: an exception was not reported yet
-    uint8_t used;         // 1: an instruction was executed since the reset
 };
 
 class Fpu {

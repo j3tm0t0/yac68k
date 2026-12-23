@@ -6,47 +6,10 @@
 #pragma once
 #include <stdint.h>
 
+#include "yac68k/detail/fpu.h" // Extended, Context
+
 namespace m68k {
 namespace fpu {
-
-// A number in extended precision: sign and 15-bit exponent (bias 16383), 64-bit mantissa with an explicit integer bit.
-// Unlike x87, exponent 0 has the same bias, so a normalized number may have exponent 0 (PRM Table 1-6).
-struct Extended {
-    uint16_t signExp;
-    uint64_t mant;
-};
-
-// RND and PREC as encoded in FPCR. Precision 3 is undefined on the chip and rounds as extended here.
-enum Rounding { kToNearest = 0, kToZero = 1, kToMinusInfinity = 2, kToPlusInfinity = 3 };
-enum Precision { kExtended = 0, kSingle = 1, kDouble = 2 };
-
-// The FPSR exception status byte (EXC)
-enum : uint8_t {
-    kBsun = 0x80,
-    kSnan = 0x40,
-    kOperr = 0x20,
-    kOvfl = 0x10,
-    kUnfl = 0x08,
-    kDz = 0x04,
-    kInex2 = 0x02,
-    kInex1 = 0x01
-};
-
-// The FPSR condition codes, shifted down to bits 3-0
-enum : uint8_t { kCcN = 8, kCcZ = 4, kCcI = 2, kCcNan = 1 };
-
-struct Context {
-    Rounding rounding;
-    Precision precision; // of results in FP registers; stores to memory round to the format of the destination
-    uint8_t exc;         // exceptions are ORed into this
-    // Written only with OVFL and UNFL: the result before it was made to fit (UM 6-10, 6-13), for the handler of the
-    // exception. For an FP register it is rounded to extended precision, and the bias of the exponent is $3FFF - $6000
-    // after an overflow and $3FFF + $6000 after an underflow, in 15 bits; the exponent is 0 if the unbiased one is above
-    // $A000 or below -$9FFE. For memory it is rounded to the precision of the destination, with the normal bias.
-    Extended exceptional;
-
-    Context(Rounding r, Precision p, uint8_t e) : rounding(r), precision(p), exc(e), exceptional() {}
-};
 
 // Operands to extended precision. Always exact. A signaling NAN stays one until an operation uses it.
 Extended fromInteger(int32_t v);

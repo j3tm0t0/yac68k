@@ -6,4 +6,10 @@ set(YAC68K_ROOT "${CMAKE_CURRENT_LIST_DIR}")
 set(YAC68K_SOURCES
   "${YAC68K_ROOT}/src/m68k.cpp"
   "${YAC68K_ROOT}/src/m68k_state.cpp")
+# The MC68881 as a peripheral (yac68k/mc68881.h), only if you use it. It does not need YAC68K_SOURCES.
+set(YAC68K_MC68881_SOURCES
+  "${YAC68K_ROOT}/src/fpu_arith.cpp"
+  "${YAC68K_ROOT}/src/fpu_functions.cpp"
+  "${YAC68K_ROOT}/src/fpu.cpp"
+  "${YAC68K_ROOT}/src/mc68881.cpp")
 set(YAC68K_INCLUDE_DIRS "${YAC68K_ROOT}/include")

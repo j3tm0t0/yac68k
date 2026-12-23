@@ -1,3 +1,4 @@
 build*/
 tests/consumer/consumer
+tests/consumer/consumer_fpu
 __pycache__/

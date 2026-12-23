@@ -1,5 +1,7 @@
-// yac68k: registers and command words of the MC68881 (see fpu.h)
-#include "fpu.h"
+// yac68k: registers and command words of the MC68881 (see yac68k/detail/fpu.h)
+#include "yac68k/detail/fpu.h"
+
+#include "fpu_arith.h"
 
 namespace m68k {
 namespace fpu {
@@ -369,4 +371,10 @@ bool Fpu::loadState(const FpuState& s) {
 }
 
 } // namespace fpu
+
+#if __cplusplus < 201703L
+// Before C++17, odr-used static constexpr members need a definition outside the class
+constexpr uint32_t FpuState::VERSION;
+#endif
+
 } // namespace m68k

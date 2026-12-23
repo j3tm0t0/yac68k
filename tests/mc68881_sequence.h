@@ -2,7 +2,7 @@
 // driver that serves what the response register asks for, with a wrong access now and then. The checksum over
 // everything that was read must be the same on all platforms.
 #pragma once
-#include "../src/mc68881.h"
+#include "yac68k/mc68881.h"
 #include "fpu_sequence.h"
 
 namespace mc68881_sequence {

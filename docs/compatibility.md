@@ -34,29 +34,30 @@ for the exact version (`find_package(yac68k 1.2.3 EXACT)`).
 
 ## The host API
 
-- The types, functions and constants in `include/yac68k/`, except `m68k::detail` and what the header marks as internal.
+- The types, functions and constants in `include/yac68k/`, except `m68k::detail` and what the headers mark as internal.
 - What the README and the header comments say about them.
-- The build interface: the CMake target `yac68k::yac68k`, the `YAC68K_*` CMake options, the variables of
-  `yac68k.cmake` and `yac68k.mk`, the macros `YAC68K_SETJMP_HEADER`, `YAC68K_SETJMP`, `YAC68K_LONGJMP`,
+- The build interface: the CMake targets `yac68k::yac68k` and `yac68k::mc68881`, the `YAC68K_*` CMake options, the
+  variables of `yac68k.cmake` and `yac68k.mk`, the macros `YAC68K_SETJMP_HEADER`, `YAC68K_SETJMP`, `YAC68K_LONGJMP`,
   `YAC68K_LAUNDER` and `YAC68K_NODISCARD`, C++11 as the minimum, and the compilers that CI tests.
 
-Not part of it: `m68k::detail`, `include/yac68k/m68k_internal.h`, the files in `src/` and their names, the test
-and bench programs, and the SingleStepTests baselines.
+Not part of it: `m68k::detail`, `m68k::fpu`, `include/yac68k/m68k_internal.h`, `include/yac68k/detail/`, the files in
+`src/` and their names, the test and bench programs, and the SingleStepTests baselines.
 
-The size and layout of `Cpu`, `Bus`, `Registers`, `ControlRegisters` and `CpuState` may change in a minor version, not
-in a patch version. Build the library with the same compiler, the same C++ version and the same `YAC68K_*` definitions
-as your program. With `find_package`, this means the installed library too.
+The size and layout of `Cpu`, `Bus`, `Registers`, `ControlRegisters`, `CpuState`, `Mc68881`, `Mc68881State` and
+`FpuState` may change in a minor version, not in a patch version. Build the library with the same compiler, the same
+C++ version and the same `YAC68K_*` definitions as your program. With `find_package`, this means the installed
+library too.
 
 The linker finds the usual mistake: a program that constructs a `Cpu` does not link with a library for which
 `detail::CpuCore` (the state of the CPU inside `Cpu`) has another size or alignment, or `CpuState` another size, for
-example because of another `jmp_buf`. It reports an undefined constructor of `Cpu` with `LibraryBuiltWithOtherSettings`
-in its name; the numbers there are the program's. Other differences are not detected, and neither are files of one
-program that were compiled with different settings.
+example because of another `jmp_buf`. (`Mc68881` does not depend on any of these settings.) It reports an undefined
+constructor of `Cpu` with `LibraryBuiltWithOtherSettings` in its name; the numbers there are the program's. Other
+differences are not detected, and neither are files of one program that were compiled with different settings.
 
 Source compatibility holds for code that uses the API as documented. It does not cover code that:
 
-- initializes `Registers`, `ControlRegisters` or `CpuState` by position, or takes them apart with structured bindings
-  (fields may be added);
+- initializes `Registers`, `ControlRegisters`, `CpuState`, `Mc68881State`, `FpuState` or `FpuExtended` by position, or
+  takes them apart with structured bindings (fields may be added);
 - depends on the size of a yac68k type;
 - has a method in a class derived from `Bus` with the same name as a method that a later version adds.
 
@@ -84,6 +85,7 @@ Source compatibility holds for code that uses the API as documented. It does not
   member initializer that means the old behaviour.
 - New fields in `CpuState`, under the [saved states](#saved-states) rules.
 - New source files. Use the variables of `yac68k.cmake` / `yac68k.mk`, or all of `src/*.cpp`, not a list of your own.
+  `src/*.cpp` also has the sources of peripherals such as the MC68881, which a program without them does not need.
 - Changes of the emulated behaviour.
 
 ## Saved states
@@ -133,4 +135,6 @@ These rules also hold for the 68010 and later models:
   `ControlRegisters`, read and written with `getControlRegisters()` / `setControlRegisters()`. Its fields have
   defaults, so adding one is a minor change.
 - The FPU, the MMU and the contents of the caches get structs of their own, each with its own `VERSION` and the same
-  rules.
+  rules. `Mc68881State` is the first one. It contains a `FpuState`, and its `VERSION` changes whenever that of
+  `FpuState` does, so one `static_assert` is enough. Its model is fixed when the object is constructed, so
+  `loadState()` rejects the state of the other model.

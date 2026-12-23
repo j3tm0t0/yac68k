@@ -2,9 +2,9 @@
 // User's Manual (UM).
 #include <stdio.h>
 
-#include "../src/fpu.h"
 #include "fpu_arith_cases.h"
 #include "fpu_sequence.h"
+#include "yac68k/detail/fpu.h"
 
 using namespace m68k::fpu;
 

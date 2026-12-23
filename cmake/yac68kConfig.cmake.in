@@ -1,4 +1,5 @@
-# Package config for find_package(yac68k), installed by cmake --install. Defines the target yac68k::yac68k.
+# Package config for find_package(yac68k), installed by cmake --install. Defines the targets
+# yac68k::yac68k and yac68k::mc68881.
 @PACKAGE_INIT@
 
 include("${CMAKE_CURRENT_LIST_DIR}/yac68kTargets.cmake")

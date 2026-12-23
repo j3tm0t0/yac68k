@@ -1,4 +1,4 @@
-// yac68k: the MC68881 as a peripheral on a 16-bit bus (internal until it gets a public header)
+// yac68k: the MC68881 as a peripheral on a 16-bit bus (library yac68k::mc68881)
 //
 // For a CPU without a coprocessor interface, such as the 68000 or 68010. Software does the dialog that a 68020 does by
 // itself: it writes the command word to a register, reads the response register, does what the response asks for, and
@@ -9,7 +9,8 @@
 #pragma once
 #include <stdint.h>
 
-#include "fpu.h"
+#include "detail/fpu.h"
+#include "fpu_state.h"
 
 namespace m68k {
 
@@ -20,10 +21,10 @@ enum class FpuModel : uint8_t { MC68881, MC68882 };
 
 // The state for saveState() and loadState(). The layout in a file is up to the user.
 struct Mc68881State {
-    // Changes when fields are added or their meaning changes, from the first release with the FPU on
+    // Changes when fields are added or their meaning changes, here or in FpuState
     static constexpr uint32_t VERSION = 1;
-    uint32_t version;                      // saveState() writes VERSION; loadState() rejects other values
-    fpu::FpuState fpu;
+    uint32_t version;   // saveState() writes VERSION; loadState() accepts only VERSION so far
+    FpuState fpu;
     FpuModel model;     // loadState() rejects the other one
     uint8_t phase;      // of the dialog
     uint8_t longs;      // long words of the operand that are transferred

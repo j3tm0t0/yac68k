@@ -2,7 +2,7 @@
 
 A cycle-counting MC68000 CPU core in C++11, for use in emulators. MIT license.
 
-Status: 1.0, the MC68000 only. The 68010 and the FPU come in later versions. The API follows the rules in
+Status: 1.0, the MC68000 only. The 68010 and FPU instructions come in later versions. The API follows the rules in
 [docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 - The 68000 instruction set, with the cycles of each instruction and the prefetch (IRD / IRC). Every bus access is
@@ -14,9 +14,10 @@ Status: 1.0, the MC68000 only. The 68010 and the FPU come in later versions. The
   ([Platforms](docs/platforms.md)).
 - All 317,500 tests of [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) pass (registers, memory,
   cycles). See [Accuracy](#accuracy).
+- An MC68881 or MC68882 as a memory-mapped peripheral, in a library of its own ([MC68881](#mc68881)).
 
-Not supported: the 68020 and later CPUs, FPU (in development: [docs/fpu.md](docs/fpu.md)), MMU, bus arbitration
-(BR / BG). The 68010 is in progress, and off by default (see [CPU model](#cpu-model)).
+Not supported: the 68020 and later CPUs, FPU instructions (in development: [docs/fpu.md](docs/fpu.md)), MMU, bus
+arbitration (BR / BG). The 68010 is in progress, and off by default (see [CPU model](#cpu-model)).
 
 Requires C++11 or later. CI builds and tests it with GCC and Clang (Linux amd64 / arm64, macOS arm64) and with MSVC
 and clang-cl (Windows x64).
@@ -69,6 +70,7 @@ Complete programs, built and run by `ctest`:
 - [examples/board.cpp](examples/board.cpp): an invented board with ROM, RAM, a timer interrupt (level 6,
   autovectored), console output, a switch input and bus errors for unmapped addresses. The host loop runs the CPU up
   to the next device event, updates the interrupt line, and skips ahead while the CPU waits in STOP.
+- [examples/mc68881.cpp](examples/mc68881.cpp): a 68000 program that computes with a memory-mapped MC68881.
 - [examples/fastpages_savestate.cpp](examples/fastpages_savestate.cpp): the same program with and without fast
   pages (same result and cycle count, no bus calls for the mapped page), and a saved state restored into a new `Cpu`
   that finishes with the same result and cycle count.
@@ -114,9 +116,10 @@ target, so that header must also be on the include path of the projects that use
 Build the library with the same compiler, the same C++ version and the same `YAC68K_*` definitions as your program
 ([docs/compatibility.md](docs/compatibility.md)).
 
-Or compile `src/*.cpp` as part of your own target, with your own flags and `include/` on the include path.
+Or compile the source files as part of your own target, with your own flags and `include/` on the include path.
 `yac68k.cmake` (CMake variables `YAC68K_SOURCES`, `YAC68K_INCLUDE_DIRS`) and `yac68k.mk` (Make variables
-`YAC68K_SRCS`, `YAC68K_INCLUDES`, `YAC68K_DEPS`) list them:
+`YAC68K_SRCS`, `YAC68K_INCLUDES`, `YAC68K_DEPS`) list those of the CPU. All of `src/*.cpp` works too, but it also
+compiles the [MC68881](#mc68881).
 
 ```cmake
 include(external/yac68k/yac68k.cmake)
@@ -139,9 +142,10 @@ c++ -O2 -fno-exceptions -fno-rtti -Iexternal/yac68k/include \
 
 The header is `yac68k/m68k.h`; everything is in namespace `m68k`.
 
-The API is what this section describes. `yac68k/m68k_internal.h` (helpers that the core uses) is installed, but it is
-internal and may change. `m68k::detail` (the state of the CPU in `detail::CpuCore`) is internal and
-may change; the instruction code is in the class template `detail::Core` in `src/m68k_core.h`, which is not installed.
+The API is what this section describes. `yac68k/m68k_internal.h` (helpers that the core uses) and `yac68k/detail/`
+(with `m68k::fpu`) are installed, but they are internal and may change. `m68k::detail` (the state of the CPU in
+`detail::CpuCore`) is internal and may change; the instruction code is in the class template `detail::Core` in
+`src/m68k_core.h`, which is not installed.
 
 ### Memory map: the Bus
 
@@ -442,6 +446,28 @@ if (!cpu4.loadState(saved)) {
     return 1;
 }
 ```
+
+### MC68881
+
+`m68k::Mc68881` (`yac68k/mc68881.h`) is an MC68881 on a 16-bit bus, for boards where a 68000 reaches it through its
+registers. It comes with version 1.1, so use `find_package(yac68k 1.1)` for it. Link `yac68k::mc68881` as well (every
+way with CMake above has this target), or add `YAC68K_MC68881_SOURCES` (`YAC68K_MC68881_SRCS` with Make).
+
+```cpp
+Mc68881();                          // an MC68881
+explicit Mc68881(m68k::FpuModel model); // or FpuModel::MC68882
+uint16_t read16(uint32_t address);  // address bits 4-1 select the register
+void write16(uint32_t address, uint16_t value);
+void reset();
+void saveState(m68k::Mc68881State& s) const;
+bool loadState(const m68k::Mc68881State& s);
+```
+
+Call `read16()` and `write16()` from your `Bus`. [docs/fpu.md](docs/fpu.md#as-a-peripheral-of-a-68000-or-68010) says
+what to do for byte accesses, and what differs with the MC68882. All results are the same on every platform. The
+transcendental functions are more accurate than the chip, so they are not equal to its results in every bit
+([details](docs/fpu.md#transcendental-functions)). There are no execution times yet: every instruction is complete at
+once.
 
 ### Threads
 
