@@ -114,7 +114,7 @@ template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::writeBack(uin
 
 template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::fetch(uint32_t addr) {
     if (addr & 1) addressError(addr, false, true);
-    if (MODEL >= 2) return (uint16_t)readCycles<2>(addr, fcProg()); // one word per fetch until the cache (M10.9)
+    if (MODEL >= 2) return fetch020(addr); // the holding register and the cache (src/m68020_cache.inc)
     return readWordRaw(addr, fcProg());
 }
 
@@ -138,8 +138,10 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::prefetch() {
     irc_ = fetch(pc_ + 2);
 }
 
-// Read again from the next instruction (after an instruction that changed SR, for example)
+// Read again from the next instruction (after an instruction that changed SR, for example). The 68020 refills its pipe
+// from the space that the new SR selects (UM 2-3), so its holding register is emptied
 template <int MODEL> void Core<MODEL>::refetch() {
+    if (MODEL >= 2) holdKey_ = 0;
     pc_ += 2;
     ird_ = fetch(pc_);
     irc_ = fetch(pc_ + 2);
@@ -151,6 +153,7 @@ template <int MODEL> void Core<MODEL>::refetch() {
 template <int MODEL> void Core<MODEL>::jump(uint32_t addr, int gap) {
     if (!faultPcSet_) setFaultPc(pc_ + 2);
     if (addr & 1) addressError(addr, false, true);
+    if (MODEL >= 2) holdKey_ = 0; // a change of flow empties the 68020's holding register (README: our choice)
     pc_ = addr;
     ird_ = fetch(addr);
     idle(gap);
@@ -325,6 +328,7 @@ template <int MODEL> void Core<MODEL>::reset() {
         t0flag_ = false;
         setMaster(false);
         cacr_ = 0;
+        invalidateCache(); // UM 4-3: all valid bits cleared; and the holding register
     }
     setSupervisor(true);
     imask_ = 7;
@@ -680,6 +684,7 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 } // namespace m68k
 
 #include "m68020_bus.inc"
+#include "m68020_cache.inc"
 #include "m68020_ea.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"
