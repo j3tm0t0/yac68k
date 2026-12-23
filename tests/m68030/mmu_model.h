@@ -321,7 +321,8 @@ private:
         for (int shift = 12, low = top; shift == 12 || (shift >= 0 && (tc_ >> shift & 15)); shift -= 4) {
             const int bits = (int)(tc_ >> shift & 15);
             low -= bits;
-            levels.push_back(Level{low < 0 || low > 31 ? 0 : logical >> low & ((1u << bits) - 1), low});
+            // low < 0 only with a TC that is not valid: PLOAD and PTEST can still be called
+            levels.push_back(Level{low < 0 || low > 31 ? 0 : logical >> low & ((1u << bits) - 1), low < 0 ? 0 : low});
         }
 
         const uint64_t rp = tc_ & kTcSre && fc & 4 ? srp_ : crp_; // UM Table 9-2
@@ -346,6 +347,8 @@ private:
                 const int bits = i == 0 ? top : levels[i - 1].low; // not used yet, from bit 0
                 if (!d.root && !options.initialShiftInOffset && bits < 32) offset &= (1u << bits) - 1;
                 if (!d.root && options.initialShiftInOffset) offset = withoutIndexes(logical, top, bits);
+                // The bits of the address field below the page size are not used. UM 9-53 adds the whole field, but the
+                // offset in the page always comes from the logical address (UM 9-20)
                 const uint32_t mask = ~(pageSize() - 1);
                 s.page = (offset & mask) + (d.address & mask);
                 return s;

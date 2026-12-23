@@ -677,7 +677,9 @@ struct Tree {
 // The upper half of a long descriptor or root pointer, for this index
 uint32_t limitFor(Random& r, uint32_t index, bool violate) {
     if (violate && index > 0 && r.chance(50)) return r.chance(50) ? index - 1 : (uint32_t)r.below((int)index);
-    if (violate) return 0x8000 | (index < 0x7fff ? index + 1 + (uint32_t)r.below((int)(0x7fff - index)) : 0);
+    // A lower limit; an index has at most 15 bits, and the largest one can only be over an upper limit
+    if (violate && index == 0x7fff) return index - 1;
+    if (violate) return 0x8000 | (index + 1 + (uint32_t)r.below((int)(0x7fff - index)));
     if (r.chance(50)) return index + (r.chance(50) ? 0 : (uint32_t)r.below((int)(0x8000 - index)));
     return 0x8000 | (r.chance(50) ? index : (uint32_t)r.below((int)index + 1));
 }
@@ -951,6 +953,10 @@ void testSeed() {
             if ((int)p.walk.size() > longest) longest = (int)p.walk.size();
         }
         check("the same memory", a.words == b.words, true);
+        // PLOAD and PTEST work with E = 0. What they find with a TC that is not valid is undefined, but they end
+        x.setTc(0x0080ffff);
+        x.pload(r.next(), 1, true);
+        check("levels", (x.ptest(r.next(), 1, false, 7).status & 7) <= 5, true);
     }
     check("faults and hits", faults > 2000 && faults < 18000, true);
     check("long searches", longest >= 12, true);
