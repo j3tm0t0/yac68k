@@ -83,8 +83,8 @@ public:
     // After execute() of kOperandOut: whether data is to be stored. False for vector 55, and for SNAN and OPERR with
     // an integer.
     bool storesData() const { return storesData_; }
-    // After execute() of kOperandOut, if the store failed and the instruction will start again: FPSR, FPIAR, used(), the
-    // exceptions and the frame are as before it. Not for kControlOut, which needs no undo
+    // After execute() of kOperandOut, if the store failed and the instruction will start again: FPSR, FPIAR, used(),
+    // the exceptions and the frame are as before it. Not for kControlOut, which needs no undo
     void undoStore();
 
     // FBcc, FScc, FDBcc, FTRAPcc, FNOP: as Fpu::condition(). BSUN does not change FPIAR. Call it only if
