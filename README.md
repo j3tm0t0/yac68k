@@ -287,7 +287,7 @@ and timing of the bus accesses match in 99.8% of them. Details: [docs/accuracy.m
 
 - SST: the value of SingleStepTests/m68000. No other evidence.
 - Inferred: SingleStepTests has no such case. The rule is extended from similar cases in the data.
-- Approximation: no data. A simple fixed value.
+- Approximation: no data. A simple choice: a fixed value, or one that gives the manual's total.
 - None: no data and no source in this repository. Only what the core does.
 
 Where the manual gives a different value:

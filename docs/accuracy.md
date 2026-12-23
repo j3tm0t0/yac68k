@@ -24,8 +24,8 @@ exception that follows it. The runner runs these tests twice:
    that forces an exception (TRAP, TRAPV, CHK, divide by zero) the trace exception follows that exception's processing
    (manual 6.3.8) and stacks its SR and PC (the start of the handler). When the SSP after the instruction is odd (686
    tests), stacking the trace frame takes an address error, whose own frame goes to the same odd SSP: a double fault.
-   For these the runner checks that the CPU is halted and that D0-D7, A0-A6, USP and memory are as after the instruction,
-   but not the SSP, SR, PC, prefetch words or cycles.
+   For these the runner checks that the CPU is halted and that D0-D7, A0-A6, USP and memory are as after the
+   instruction, but not the SSP, SR, PC, prefetch words or cycles.
 
 No trace exception follows an address error (the "re" / "we" bus cycles) or an instruction that is not executed: an
 illegal instruction, line A / line F or a privilege violation (the last seven bus accesses of the data are the
@@ -45,7 +45,8 @@ this repository: the only evidence is SingleStepTests/m68000, which was generate
 the microcode).
 
 - `LINK A7` pushes the value of A7 before the decrement, as in the data. The manual's operation
-  "SP - 4 -> SP; An -> (SP)" read literally pushes the decremented value, so the core differs from that reading of the manual.
+  "SP - 4 -> SP; An -> (SP)" read literally pushes the decremented value, so the core differs from that reading of
+  the manual.
 - `CHK`: the condition codes that the manual leaves undefined follow the data: N is set if Dn < 0 and cleared
   otherwise (also when there is no trap), Z is set if Dn = 0, V and C are cleared. The manual gives 40(4/3)+ for
   the trap (Table 8-14). In the data a trap because Dn > bound takes 38; a trap because Dn < 0 takes 40, but 38
