@@ -164,6 +164,16 @@ public:
     bool nmiPending_ = false;
     bool halted_ = false;
     bool stopped_ = false;
+    // Something to do before the next instruction: halted, stopped, an interrupt to sample or take, or endRun().
+    // One flag, so that the instruction loop tests one value. Every change of its inputs calls updateAttention()
+    // (YAC68K_CHECK_ATTENTION checks this before each instruction).
+    bool attention_ = false;
+    bool running_ = false;    // inside run()
+    bool endRequest_ = false; // endRun() was called in this run()
+    bool computeAttention() const {
+        return halted_ || stopped_ || nmiPending_ || ipl_ != lastIpl_ || ipl_ > imask_ || endRequest_;
+    }
+    void updateAttention() { attention_ = computeAttention(); }
     bool inGroup0_ = false;
     static constexpr uint32_t NO_FAULT_PC = 0xffffffff;
     uint32_t faultPc_ = 0;     // PC pushed by a group 0 exception if faultPcSet_ (else pc_ + 2)
@@ -204,6 +214,7 @@ public:
         tflag_ = (sr & 0x8000) != 0;
         setSupervisor((sr & 0x2000) != 0);
         imask_ = (sr >> 8) & 7;
+        updateAttention();
         setCCR((uint8_t)sr);
     }
     int fcData() const { return sflag_ ? FC_SUPER_DATA : FC_USER_DATA; }
@@ -272,13 +283,24 @@ public:
     // Execute one instruction (or one exception) and return the cycles used (correct while that is below 2^31)
     int step();
     // Run until at least `cycles` cycles have passed and return the cycles used (usually a little more than asked).
-    // Returns 0 without running for cycles <= 0. The cycle counter may wrap around.
+    // Returns 0 without running for cycles <= 0. The cycle counter may wrap around. Ends earlier after endRun().
     int64_t run(int64_t cycles);
+    // From a Bus callback inside run(): end run() after the current instruction, with its exception processing (a
+    // following trace exception included). run() then returns the cycles used so far, which may be fewer than asked;
+    // the next run() continues from there. Also works when busError() follows in the same callback. Outside run()
+    // (in step(), reset() or between calls) it does nothing. Not for use from another thread.
+    void endRun() {
+        detail::CpuCore* c = core();
+        if (c->running_) c->endRequest_ = c->attention_ = true;
+    }
 
     // Interrupt request level (0..7). Set it whenever it changes.
     // The rising edge to level 7 (NMI) is sampled only between instructions; going 7 -> 0 within one instruction
     // loses it.
-    void setIPL(int level) { core()->ipl_ = level & 7; }
+    void setIPL(int level) {
+        core()->ipl_ = level & 7;
+        core()->updateAttention();
+    }
 
     void getRegisters(Registers& r) const { core()->getRegisters(r); }
     void setRegisters(const Registers& r) { core()->setRegisters(r); }

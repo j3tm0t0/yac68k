@@ -743,6 +743,7 @@ template <int MODEL> void Core<MODEL>::opStop(uint16_t) {
     pc_ += 4;
     idle(4);
     stopped_ = true;
+    updateAttention();
 }
 
 // No trace exception after an instruction that was not executed (illegal, line A / F, privilege violation)
