@@ -290,9 +290,9 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 
 ### Threads
 
-The opcode table (static) is built when the first `Cpu` is constructed. Construct the first `Cpu` before you start
-other threads that construct one: two constructors that build the table at the same time corrupt it. After that,
-separate `Cpu` objects can run on separate threads.
+Separate `Cpu` objects can run on separate threads. The opcode table (static) is built once, by the first `Cpu`
+constructor; threads that construct a `Cpu` at the same time wait for it (on bare metal, see
+[Platforms](docs/platforms.md)). One `Cpu`, and its `Bus`, must not be used by two threads at once.
 
 ## Accuracy
 

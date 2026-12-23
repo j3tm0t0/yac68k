@@ -30,6 +30,12 @@ void* __dso_handle;
 int __cxa_atexit(void (*)(void*), void*, void*) { return 0; }
 int __aeabi_atexit(void*, void (*)(void*), void*) { return 0; }
 
+// One-time initialization of a function-local static (the core's opcode table, built by the first Cpu constructor).
+// ARM EABI: a 32-bit guard, bit 0 set once initialized. Single-threaded: nothing has to wait. With threads, these
+// must lock; a toolchain's C++ runtime provides them. -fno-threadsafe-statics removes the calls.
+int __cxa_guard_acquire(int* guard) { return (*guard & 1) ? 0 : 1; }
+void __cxa_guard_release(int* guard) { *guard = 1; }
+
 } // extern "C"
 
 // m68k::Bus has a virtual destructor, so the deleting destructor of a Bus subclass refers to operator delete

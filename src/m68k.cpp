@@ -23,10 +23,11 @@ Core<0>* core68000(unsigned char* storage) { return YAC68K_LAUNDER(reinterpret_c
 } // namespace
 
 Cpu::Cpu(Bus* bus) {
-    if (!Core<0>::tableReady_) {
-        Core<0>::buildTable();
-        Core<0>::tableReady_ = true;
-    }
+    // The opcode table is built once, by the first constructor. C++11 initializes a function-local static once, also
+    // when several threads construct the first Cpu at the same time (the compiler guards it, with __cxa_guard_acquire
+    // and __cxa_guard_release on GCC and Clang: docs/platforms.md).
+    static const bool tableBuilt = (Core<0>::buildTable(), true);
+    (void)tableBuilt;
     new (storage_) Core<0>(bus);
 }
 
