@@ -756,12 +756,15 @@ void testReset() {
     }
 }
 
-// ---- Addresses: 32 bits, or 24 on the 68EC020 (UM 1-4 ff.). The registers have 32 bits on both ----
+// ---- Addresses: 32 bits, or 24 on the 68EC020 (UM 1-4 ff.); 32 on the 68030 (UM30 1-1), with translation off. The
+// registers have 32 bits on all ----
 
 void testAddresses() {
-    for (Model model : MODELS) {
+    const Model models[] = {Model::M68020, Model::M68EC020, Model::M68030};
+    for (Model model : models) {
+        if (!m68k::Cpu::modelAvailable(model)) continue;
         Machine m(model);
-        const uint32_t mask = model == Model::M68020 ? 0xffffffff : 0xffffff;
+        const uint32_t mask = model == Model::M68EC020 ? 0xffffff : 0xffffffff;
         for (uint32_t bit = 24; bit < 32; bit++) {
             const uint32_t pc = CODE | 1u << bit, data = 0x9000 | 1u << bit;
             m.bus.put16(CODE, 0x3290);     // MOVE.W (A0),(A1)
