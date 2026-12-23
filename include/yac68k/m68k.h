@@ -181,7 +181,12 @@ public: // internal
     bool stopped_ = false;
     bool inGroup0_ = false;
     static constexpr uint32_t NO_FAULT_PC = 0xffffffff;
-    uint32_t faultPc_ = NO_FAULT_PC; // PC pushed by a group 0 exception (pc_ if NO_FAULT_PC)
+    uint32_t faultPc_ = 0;     // PC pushed by a group 0 exception if faultPcSet_ (else pc_ + 2)
+    bool faultPcSet_ = false;  // reset per instruction
+    void setFaultPc(uint32_t pc) {
+        faultPc_ = pc;
+        faultPcSet_ = true;
+    }
     bool faultNotInstr_ = false;
     bool noTrace_ = false;
     bool inIack_ = false; // in interrupt acknowledge (a bus error here gives a spurious interrupt)
@@ -228,6 +233,7 @@ public: // internal
     void prefetch();
     void refetch();
     void jump(uint32_t addr, int gap = 0);
+    void jumpVector(uint32_t addr);
     void push16(uint16_t v);
     void push32(uint32_t v);
     uint32_t pop32();
@@ -270,6 +276,7 @@ public: // internal
     template <int S> void opAddq(uint16_t op);
     template <int S> void opSubq(uint16_t op);
     template <int S> void opMove(uint16_t op);
+    [[noreturn]] void moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int sreg, int dmode, bool absLongMem);
     template <int S> void opMovea(uint16_t op);
     void opMoveq(uint16_t op);
     template <int S, int OP> void opUnary(uint16_t op);

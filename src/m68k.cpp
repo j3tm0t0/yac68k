@@ -95,7 +95,7 @@ void Cpu::setRegisters(const Registers& r) {
     irc_ = r.prefetch[1];
     halted_ = stopped_ = false;
     inGroup0_ = false;
-    faultPc_ = NO_FAULT_PC;
+    faultPcSet_ = false;
     faultNotInstr_ = false;
 }
 
@@ -219,17 +219,27 @@ void Cpu::refetch() {
     irc_ = fetch(pc_ + 2);
 }
 
+// 分岐先が奇数ならアドレスエラー。積む PC は faultPc_ (命令ごとに決める。既定は分岐前の pc_ + 2)、I/N ビットは 0。
+// 分岐先の読み出しでのバスエラーも、pc_ を変えたあとだが同じ PC を積む
 void Cpu::jump(uint32_t addr, int gap) {
-    if (addr & 1) {
-        // 分岐先が奇数: 積む PC は分岐先 - 4、I/N ビットは 1 (命令外)
-        faultPc_ = addr - 4;
-        faultNotInstr_ = true;
-        addressError(addr, false, true);
-    }
+    if (!faultPcSet_) setFaultPc(pc_ + 2);
+    if (addr & 1) addressError(addr, false, true);
     pc_ = addr;
     ird_ = fetch(addr);
     idle(gap);
     irc_ = fetch(addr + 2);
+}
+
+// 例外処理でベクタの番地へ分岐する。奇数ならアドレスエラーで、積む PC は分岐先 - 4、I/N ビットは 1 (命令外)
+// 偶数で、処理ルーチンの先頭の読み出しがバスエラーなら、積む PC は分岐先 (例外処理中に置いた PC を使わない)
+void Cpu::jumpVector(uint32_t addr) {
+    if (addr & 1) {
+        setFaultPc(addr - 4);
+        faultNotInstr_ = true;
+        addressError(addr, false, true);
+    }
+    setFaultPc(addr);
+    jump(addr, 2);
 }
 
 void Cpu::push16(uint16_t v) {
@@ -243,6 +253,7 @@ void Cpu::push32(uint32_t v) {
 }
 
 uint32_t Cpu::readPredecLong(int reg) {
+    if (a_[reg] & 1) addressError(a_[reg] - 2, false, false); // An は元のまま
     a_[reg] -= 2;
     uint32_t lo = read<2>(a_[reg]);
     a_[reg] -= 2;
@@ -261,6 +272,7 @@ uint32_t Cpu::pop32() {
 // グループ 1/2 の例外 (トラップ、不当命令、割り込み以外)
 void Cpu::exception(int vector, uint32_t pushPc, int idleBefore) {
     stopped_ = false; // STOP 中のトレースなど、例外処理に入ったら停止状態から抜ける
+    setFaultPc(pc_);   // スタックへの書き込みでのアドレスエラー・バスエラーで積む PC (命令が残した値を使わない)
     uint16_t old = getSR();
     setSupervisor(true);
     tflag_ = false;
@@ -270,7 +282,7 @@ void Cpu::exception(int vector, uint32_t pushPc, int idleBefore) {
     write<2>(a_[7], old);
     write<2>(a_[7] + 2, pushPc >> 16);
     uint32_t v = read<4>(vector * 4);
-    jump(v, 2);
+    jumpVector(v);
 }
 
 void Cpu::privilegeViolation() {
@@ -280,6 +292,7 @@ void Cpu::privilegeViolation() {
 void Cpu::illegal(uint16_t) { exception(4, pc_, 4); }
 
 void Cpu::interrupt(int level) {
+    setFaultPc(pc_);
     uint16_t old = getSR();
     setSupervisor(true);
     tflag_ = false;
@@ -306,7 +319,7 @@ void Cpu::interrupt(int level) {
     write<2>(a_[7], old);
     write<2>(a_[7] + 2, pc_ >> 16);
     uint32_t v = read<4>(vec * 4);
-    jump(v, 2);
+    jumpVector(v);
 }
 
 // グループ 0 (バスエラー、アドレスエラー)。命令を打ち切って longjmp する
@@ -314,19 +327,20 @@ void Cpu::group0(int vector, uint32_t addr, bool write, int fc) {
     if (inGroup0_) {
         // 例外処理中の再発生はダブルフォルト: CPU は停止する
         halted_ = true;
-        faultPc_ = NO_FAULT_PC;
+        faultPcSet_ = false;
         faultNotInstr_ = false;
         YAC68K_LONGJMP(abort_, 1);
     }
     inGroup0_ = true;
     uint16_t old = getSR();
     uint16_t status = (uint16_t)((curOp_ & 0xffe0) | (write ? 0 : 0x10) | (faultNotInstr_ ? 0x08 : 0) | fc);
-    uint32_t pushPc = faultPc_ != NO_FAULT_PC ? faultPc_ : pc_;
-    faultPc_ = NO_FAULT_PC;
+    // 積む PC は既定で pc_ + 2 (命令の先頭 + 2 + 読んだ拡張語)。実効アドレスの計算などで変わるところは faultPc_ に置く
+    uint32_t pushPc = faultPcSet_ ? faultPc_ : pc_ + 2;
+    faultPcSet_ = false;
     faultNotInstr_ = false;
     setSupervisor(true);
     tflag_ = false;
-    idle(4);
+    idle(8);
     a_[7] -= 14;
     this->write<2>(a_[7] + 12, pushPc & 0xffff);
     this->write<2>(a_[7] + 8, old);
@@ -336,12 +350,13 @@ void Cpu::group0(int vector, uint32_t addr, bool write, int fc) {
     this->write<2>(a_[7] + 0, status);
     this->write<2>(a_[7] + 2, addr >> 16);
     uint32_t v = read<4>(vector * 4);
-    jump(v, 2);
+    jumpVector(v);
     inGroup0_ = false;
     YAC68K_LONGJMP(abort_, 1);
 }
 
 void Cpu::addressError(uint32_t addr, bool write, bool prog) {
+    cycles_ += 4; // 奇数アドレスのバスサイクルも AS を出さずに 4 サイクルかかる
     group0(3, addr, write, prog ? fcProg() : fcData());
 }
 
@@ -355,7 +370,7 @@ void Cpu::busError(uint32_t addr, bool write, int fc) {
 void Cpu::reset() {
     halted_ = stopped_ = false;
     inGroup0_ = false;
-    faultPc_ = NO_FAULT_PC;
+    faultPcSet_ = false;
     faultNotInstr_ = false;
     tflag_ = false;
     setSupervisor(true);
@@ -375,6 +390,7 @@ void Cpu::reset() {
     a_[7] = sp;
     jump(pc, 0);
     inGroup0_ = false;
+    faultPcSet_ = false; // jump() が置いた値を残さない (状態保存の値をリセット前の PC によらないようにする)
 }
 
 // 1 命令 (または例外処理 1 回) を実行する。setjmp は呼び出し側で済ませておく
@@ -404,6 +420,7 @@ inline void Cpu::execOne() {
     uint16_t op = ird_;
     curOp_ = op;
     noTrace_ = false;
+    faultPcSet_ = false;
     table_[op](this, op);
     if (trace && !noTrace_) exception(9, pc_, 4); // トレース例外は 34 サイクル
 }
@@ -458,21 +475,28 @@ template <int S> uint32_t Cpu::ea(int mode, int reg, int idxIdle, int pdIdle) {
         return a_[reg];
     case 3: {
         uint32_t a = a_[reg];
+        // ロングの (An)+ は読み終えてから進める。奇数ならこのあとの読み出しでアドレスエラーになり、An は元のまま
+        if (S == 4 && (a & 1)) return a;
         a_[reg] += (S == 1 && reg == 7) ? 2 : S;
         return a;
     }
     case 4:
         idle(pdIdle);
         a_[reg] -= (S == 1 && reg == 7) ? 2 : S;
+        if (S != 4) setFaultPc(pc_ + 4); // バイト・ワードの -(An) は減らす間に PC も進む (バイトはバスエラーのときだけ)
         return a_[reg];
     case 5: {
         uint32_t base = a_[reg];
-        return base + (uint32_t)(int32_t)(int16_t)readExt();
+        uint32_t a = base + (uint32_t)(int32_t)(int16_t)readExt();
+        setFaultPc(pc_); // 変位のあるモードでは PC がまだ進んでいない
+        return a;
     }
     case 6: {
         idle(idxIdle);
         uint32_t base = a_[reg];
-        return base + indexValue(readExt());
+        uint32_t a = base + indexValue(readExt());
+        setFaultPc(pc_);
+        return a;
     }
     case 7:
         switch (reg) {
@@ -482,12 +506,16 @@ template <int S> uint32_t Cpu::ea(int mode, int reg, int idxIdle, int pdIdle) {
             return readExtLong();
         case 2: {
             uint32_t base = pc_ + 2;
-            return base + (uint32_t)(int32_t)(int16_t)readExt();
+            uint32_t a = base + (uint32_t)(int32_t)(int16_t)readExt();
+            setFaultPc(pc_);
+            return a;
         }
         case 3: {
             idle(idxIdle);
             uint32_t base = pc_ + 2;
-            return base + indexValue(readExt());
+            uint32_t a = base + indexValue(readExt());
+            setFaultPc(pc_);
+            return a;
         }
         }
     }

@@ -431,13 +431,45 @@ void testBusError() {
     mem.w32(0x1002, 0x00e80000);
     mem.busErrorAddr = 0xe80000;
     startAt(cpu, 0x2700);
-    cpu.step();
+    // 拡張語 2 語 8 + 読み出し 4 + グループ 0 の例外処理 54 (アドレスエラーと同じ内部サイクル)
+    CHECK_EQ(cpu.step(), 66);
     m68k::Registers r = regs(cpu);
     CHECK_EQ(r.pc, 0x4000 + 2 * 0x10);
+    CHECK_EQ(mem.r32(r.ssp + 10), 0x1006); // 積む PC は命令の先頭 + 2 + 読んだ拡張語
     CHECK_EQ(r.ssp, 0x8000 - 14);
     CHECK_EQ(mem.r32(r.ssp + 2), 0xe80000); // アクセスしたアドレス
     CHECK_EQ(mem.r16(r.ssp + 6), 0x3039);   // 命令
     CHECK_EQ(mem.r16(r.ssp) & 0x1f, 0x15);  // 読み出し、スーパーバイザデータ
+}
+
+// 例外処理ルーチンの先頭の読み出しでバスエラー: 積む PC は処理ルーチンの番地 (例外処理の前の命令の PC ではない)
+void testBusErrorOnHandlerFetch() {
+    m68k::Cpu& cpu = setup();
+    mem.w16(0x1000, 0x4e40); // TRAP #0
+    mem.busErrorAddr = 0x4000 + 32 * 0x10;
+    startAt(cpu, 0x2700);
+    cpu.step();
+    m68k::Registers r = regs(cpu);
+    CHECK_EQ(r.pc, 0x4000 + 2 * 0x10);
+    CHECK_EQ(r.ssp, 0x8000 - 6 - 14);
+    CHECK_EQ(mem.r32(r.ssp + 2), 0x4000 + 32 * 0x10);  // アクセスしたアドレス
+    CHECK_EQ(mem.r32(r.ssp + 10), 0x4000 + 32 * 0x10); // 積む PC
+}
+
+// 分岐先の読み出しでバスエラー: 積む PC は分岐先が奇数のアドレスエラーと同じ (JMP は命令の先頭 + 2)
+void testBusErrorOnJumpTarget() {
+    m68k::Cpu& cpu = setup();
+    mem.w16(0x1000, 0x4ed0); // JMP (A0)
+    mem.busErrorAddr = 0x5000;
+    startAt(cpu, 0x2700);
+    m68k::Registers r = regs(cpu);
+    r.a[0] = 0x5000;
+    cpu.setRegisters(r);
+    cpu.step();
+    r = regs(cpu);
+    CHECK_EQ(r.pc, 0x4000 + 2 * 0x10);
+    CHECK_EQ(mem.r32(r.ssp + 2), 0x5000);  // アクセスしたアドレス
+    CHECK_EQ(mem.r32(r.ssp + 10), 0x1002); // 積む PC
 }
 
 void testUnlk() {
@@ -464,7 +496,7 @@ void testUnlkOddAn() {
         m68k::Registers r = regs(cpu);
         r.a[0] = 0x3001;
         cpu.setRegisters(r);
-        CHECK_EQ(cpu.step(), 50); // SingleStepTests/m68000 は 58 (アドレスエラー全般の差。README の Tests)
+        CHECK_EQ(cpu.step(), 58); // AS を出さない 4 サイクルのバスサイクルと、例外処理の 54 サイクル
         CHECK_EQ(cpu.halted(), false);
         r = regs(cpu);
         CHECK_EQ(r.pc, 0x4000 + 3 * 0x10);
@@ -474,6 +506,7 @@ void testUnlkOddAn() {
         CHECK_EQ(mem.r32(r.ssp + 2), 0x3001);                     // アクセスしたアドレス
         CHECK_EQ(mem.r16(r.ssp + 6), 0x4e58);                     // 命令
         CHECK_EQ(mem.r16(r.ssp) & 0x1f, user ? 0x11 : 0x15);       // 読み出し、データ空間
+        CHECK_EQ(mem.r32(r.ssp + 10), 0x1004);                    // 積む PC は命令の先頭 + 4
     }
 
     // UNLK A7 で SSP が奇数: 例外フレームも奇数の SSP に積もうとするのでダブルフォルトになる
@@ -485,6 +518,25 @@ void testUnlkOddAn() {
     cpu.setRegisters(r);
     cpu.step();
     CHECK_EQ(cpu.halted(), true);
+}
+
+// DBcc で回数が尽き、捨てる分岐先の読み出しが奇数: アドレスエラーで Dn は減らさない (SingleStepTests/m68000 に
+// この場合はない。分岐する場合に合わせた)
+void testDbccExpiredOddTarget() {
+    m68k::Cpu& cpu = setup();
+    mem.w16(0x1000, 0x51c8); // DBF D0,$1005
+    mem.w16(0x1002, 0x0003);
+    startAt(cpu, 0x2700);
+    m68k::Registers r = regs(cpu);
+    r.d[0] = 0x12340000;
+    cpu.setRegisters(r);
+    CHECK_EQ(cpu.step(), 60); // 内部 2 + アドレスエラー 58
+    r = regs(cpu);
+    CHECK_EQ(r.pc, 0x4000 + 3 * 0x10);
+    CHECK_EQ(r.d[0], 0x12340000);
+    CHECK_EQ(mem.r32(r.ssp + 2), 0x1005);           // アクセスしたアドレス
+    CHECK_EQ(mem.r32(r.ssp + 10), 0x1004);          // 積む PC は命令の先頭 + 4
+    CHECK_EQ(mem.r16(r.ssp) & 0x1f, 0x16);          // 読み出し、スーパーバイザプログラム、I/N = 0
 }
 
 void testDoubleFault() {
@@ -682,8 +734,11 @@ int main() {
         {"pc-relative fc", testPcRelativeFc},
         {"reset instruction", testResetInstruction},
         {"bus error", testBusError},
+        {"bus error on handler fetch", testBusErrorOnHandlerFetch},
+        {"bus error on jump target", testBusErrorOnJumpTarget},
         {"unlk", testUnlk},
         {"unlk odd An", testUnlkOddAn},
+        {"dbcc expired odd target", testDbccExpiredOddTarget},
         {"double fault", testDoubleFault},
         {"user function codes", testUserFunctionCodes},
         {"save / load state", testSaveLoadState},

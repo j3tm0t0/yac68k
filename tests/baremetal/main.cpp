@@ -144,7 +144,7 @@ bool check(m68k::Cpu& cpu, const char* name, uint64_t cycles) {
 }
 
 // Cycle counts from reset, the same as in a host build of this program
-const uint64_t kStepCycles = 830;  // until the CPU stops
+const uint64_t kStepCycles = 842;  // until the CPU stops
 const int64_t kRunLength = 20000;
 const uint64_t kRunCycles = 20042; // after run(kRunLength): the CPU waits in STOP (4 cycles per step) after it stops
 

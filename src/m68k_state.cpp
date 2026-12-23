@@ -28,7 +28,7 @@ void Cpu::saveState(CpuState& s) const {
     s.halted = halted_;
     s.stopped = stopped_;
     s.inGroup0 = inGroup0_;
-    s.faultPc = faultPc_;
+    s.faultPc = faultPcSet_ ? faultPc_ : NO_FAULT_PC;
     s.faultNotInstr = faultNotInstr_;
     s.noTrace = noTrace_;
     s.inIack = inIack_;
@@ -63,6 +63,7 @@ bool Cpu::loadState(const CpuState& s) {
     stopped_ = s.stopped;
     inGroup0_ = false; // only true inside step() / run() / reset()
     faultPc_ = s.faultPc;
+    faultPcSet_ = s.faultPc != NO_FAULT_PC;
     faultNotInstr_ = s.faultNotInstr;
     noTrace_ = s.noTrace;
     inIack_ = false; // only true inside step() / run() / reset(); its jmp_buf is not part of the state

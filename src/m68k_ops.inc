@@ -65,6 +65,7 @@ template <int S, bool SUB> void Cpu::opAddxSubx(uint16_t op) {
         return;
     }
     idle(2);
+    setFaultPc(pc_ + 4);
     uint32_t s, d;
     if (S == 4) {
         // -(An) のロングは下位語、上位語の順に 2 バイトずつ減らしながら読む
@@ -103,7 +104,15 @@ template <int S> void Cpu::opCmpa(uint16_t op) {
 
 template <int S> void Cpu::opCmpm(uint16_t op) {
     int ax = REG9, ay = REG;
+    setFaultPc(pc_ + 4);
+    // アドレスエラーのとき: Ay は 2 進む (ロングでも)。Ax は進まない
+    uint32_t as = a_[ay];
+    if (S != 1 && (as & 1)) {
+        a_[ay] += 2;
+        addressError(as, false, false);
+    }
     uint32_t s = read<S>(ea<S>(3, ay));
+    if (S != 1 && (a_[ax] & 1)) addressError(a_[ax], false, false);
     uint32_t d = read<S>(ea<S>(3, ax));
     cmp<S>(s, d);
     prefetch();
@@ -209,6 +218,26 @@ template <int S> void Cpu::opSubq(uint16_t op) {
 
 // ---------------------------------------------------------------- 転送
 
+// MOVE.L の書き込みのアドレスエラー。フラグは途中までしか決まっていない (SingleStepTests/m68000 に合わせた):
+// - 転送元がレジスタか即値: (An) と (An)+ はフラグを変えない。(d16, An) と (d8, An, Xn) は上位語で N と Z を決め、
+//   V と C は元のまま。ほかのモードは普通に決める
+// - 転送元がメモリ: (An) と (An)+ (と絶対ロングの書き込みを拡張語の詰め直しの前に行う場合) は最後に読んだ語、
+//   ほかのモードは最初に読んだ語 (上位語) で N と Z を決め、V と C は 0 にする
+void Cpu::moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int sreg, int dmode, bool absLongMem) {
+    if (!isRegOrImm(smode, sreg)) {
+        bool last = absLongMem || dmode == 2 || dmode == 3; // 上位語、下位語の順に読む
+        setNZ<2>(last ? v & 0xffff : v >> 16);
+        flagV_ = flagC_ = 0;
+    } else if (dmode == 5 || dmode == 6) {
+        flagN_ = v >> 31;
+        flagZ_ = (v >> 16) == 0;
+    } else if (dmode != 2 && dmode != 3) {
+        setNZ<4>(v);
+        flagV_ = flagC_ = 0;
+    }
+    addressError(addr, true, false);
+}
+
 template <int S> void Cpu::opMove(uint16_t op) {
     int smode = MODE, sreg = REG;
     int dmode = (op >> 6) & 7, dreg = REG9;
@@ -221,10 +250,16 @@ template <int S> void Cpu::opMove(uint16_t op) {
         setD<S>(dreg, v);
         return;
     }
+    // 書き込みのアドレスエラーで積む PC: (An) と (An)+ は pc_ + 4、ほかは pc_ + 2
+    if (dmode == 2 || dmode == 3)
+        setFaultPc(pc_ + 4);
+    else
+        faultPcSet_ = false;
     if (dmode == 7 && dreg == 1 && !isRegOrImm(smode, sreg)) {
         // 転送元がメモリで転送先が絶対ロング: 下位語は IRC のまま書き込み、そのあとで詰め直す
         uint32_t hi = readExt();
         uint32_t daddr = (hi << 16) | irc_;
+        if (S == 4 && (daddr & 1)) moveLongWriteFault(daddr, v, smode, sreg, dmode, true);
         setNZ<S>(v);
         flagV_ = flagC_ = 0;
         write<S>(daddr, v);
@@ -234,6 +269,7 @@ template <int S> void Cpu::opMove(uint16_t op) {
     }
     if (dmode == 3) {
         // (An)+: 書き込みが終わってから An を進める
+        if (S == 4 && (a_[dreg] & 1)) moveLongWriteFault(a_[dreg], v, smode, sreg, dmode, false);
         setNZ<S>(v);
         flagV_ = flagC_ = 0;
         write<S>(a_[dreg], v);
@@ -242,25 +278,28 @@ template <int S> void Cpu::opMove(uint16_t op) {
         return;
     }
     if (dmode == 4 && S == 4) {
-        // -(An) のロング: 下位語の分だけ減らした時点でアドレスエラーを判定する
+        // -(An) のロング: プリフェッチのあとで下位語のアドレス (An - 2) で判定する。アドレスエラーなら An は元のまま
         setNZ<S>(v);
         flagV_ = flagC_ = 0;
         prefetch();
-        a_[dreg] -= 2;
-        if (a_[dreg] & 1) addressError(a_[dreg], true, false);
-        a_[dreg] -= 2;
+        if (a_[dreg] & 1) moveLongWriteFault(a_[dreg] - 2, v, smode, sreg, dmode, false);
+        a_[dreg] -= 4;
         writeLongLowFirst<4>(a_[dreg], v);
         return;
     }
     uint32_t daddr = ea<S>(dmode, dreg, 2, 0);
+    if (dmode != 2) faultPcSet_ = false;
+    if (S == 4 && (daddr & 1)) moveLongWriteFault(daddr, v, smode, sreg, dmode, false);
     setNZ<S>(v);
     flagV_ = flagC_ = 0;
     if (dmode == 4) {
         prefetch();
-        if (S == 4)
+        if (S == 4) {
             writeLongLowFirst<4>(daddr, v);
-        else
+        } else {
+            curOp_ = ird_; // バイト・ワードの -(An): グループ 0 で積む IR (と状態語の上位) はプリフェッチした次の命令
             write<S>(daddr, v);
+        }
     } else {
         write<S>(daddr, v);
         prefetch();
@@ -450,6 +489,7 @@ void Cpu::opMoveUsp(uint16_t op) {
 template <int S> void Cpu::opMovemToMem(uint16_t op) {
     int mode = MODE, reg = REG;
     uint16_t mask = readExt();
+    setFaultPc(pc_ + 4);
     if (mode == 4) {
         uint32_t addr = a_[reg];
         for (int i = 0; i < 16; i++) {
@@ -465,6 +505,7 @@ template <int S> void Cpu::opMovemToMem(uint16_t op) {
         a_[reg] = addr;
     } else {
         uint32_t addr = ea<S>(mode, reg);
+        setFaultPc(pc_ + 4);
         for (int r = 0; r < 16; r++) {
             if (!(mask & (1 << r))) continue;
             uint32_t v = r < 8 ? d_[r] : a_[r - 8];
@@ -479,10 +520,12 @@ template <int S> void Cpu::opMovemToReg(uint16_t op) {
     int mode = MODE, reg = REG;
     uint16_t mask = readExt();
     uint32_t addr = (mode == 3) ? a_[reg] : ea<S>(mode, reg);
+    setFaultPc(pc_ + 4);
     const bool pcRel = mode == 7 && (reg == 2 || reg == 3);
     for (int r = 0; r < 16; r++) {
         if (!(mask & (1 << r))) continue;
-        if (mode == 3) a_[reg] = addr + 2; // アドレスエラー時に見える An の値
+        // バスエラー時に見える An の値。奇数の An のアドレスエラー (最初の転送で起きる) では元のまま
+        if (mode == 3 && !(addr & 1)) a_[reg] = addr + 2;
         uint32_t v = read<S>(addr, pcRel);
         if (S == 2) v = sext16(v);
         if (r < 8)
@@ -522,6 +565,7 @@ void Cpu::opBcc(uint16_t op) {
         uint32_t ret = pc_ + (word ? 4 : 2);
         idle(2);
         push32(ret);
+        setFaultPc(target); // 分岐先が奇数なら、積む PC は分岐先
         jump(target);
         return;
     }
@@ -545,13 +589,20 @@ void Cpu::opDbcc(uint16_t op) {
     }
     uint32_t target = pc_ + 2 + sext16(irc_);
     uint16_t cnt = (uint16_t)(d_[reg] - 1);
-    setD<2>(reg, cnt);
     if (cnt != 0xffff) {
         idle(2);
+        setFaultPc(pc_ + 4);
+        if (target & 1) jump(target); // 分岐先が奇数ならアドレスエラーで、Dn は減らさない
+        setD<2>(reg, cnt);
         jump(target);
         return;
     }
+    // 回数が尽きても分岐先を 1 語読む。奇数ならアドレスエラーで、分岐する場合と同じく Dn は減らさない
+    // (SingleStepTests/m68000 にこの場合はない)。偶数の読み出しでのバスエラーでは Dn は減らしてある
     idle(2);
+    setFaultPc(pc_ + 4);
+    if (target & 1) addressError(target, false, true);
+    setD<2>(reg, cnt);
     fetch(target);
     readExt();
     prefetch();
@@ -583,7 +634,8 @@ void Cpu::opJsr(uint16_t op) {
     int mode = MODE, reg = REG;
     uint32_t t = eaControlJump(mode, reg);
     uint32_t ret = pc_ + 2 + 2 * jumpExtWords(mode, reg);
-    if (t & 1) jump(t); // 分岐先が奇数ならリターンアドレスを積む前にアドレスエラー
+    setFaultPc(ret);
+    if (t & 1) jump(t); // 分岐先が奇数ならリターンアドレスを積む前にアドレスエラー (積む PC はリターンアドレス)
     push32(ret);
     jump(t);
 }
@@ -634,6 +686,7 @@ void Cpu::opLink(uint16_t op) {
 void Cpu::opUnlk(uint16_t op) {
     int an = REG;
     // An から読んでから A7 を変える。An が奇数ならアドレスエラーで、A7 は元のまま (SingleStepTests/m68000 と同じ)
+    setFaultPc(pc_ + 4);
     uint32_t v = read<4>(a_[an]);
     a_[7] = a_[an] + 4;
     a_[an] = v; // UNLK A7 では A7 = 読んだ値
