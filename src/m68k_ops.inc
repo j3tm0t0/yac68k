@@ -174,7 +174,10 @@ template <int MODEL> template <int OP> void Core<MODEL>::opImmSr(uint16_t op) {
     else
         setCCR((uint8_t)v);
     idle(8);
-    refetch();
+    if (MODEL >= 1)
+        prefetch(); // 68010: 16(2/0), without the refetch of the 68000's 20(3/0) (Table 9-18)
+    else
+        refetch();
 }
 
 // ADDQ and SUBQ are separate functions rather than one with a bool template parameter (a compiler, Apple clang 15,
@@ -539,6 +542,7 @@ template <int MODEL> void Core<MODEL>::opMoveUsp(uint16_t op) {
     else
         inactiveSp_ = a_[REG];
     prefetch();
+    if (MODEL >= 1) idle(2); // 68010: 6 (Table 9-18)
 }
 
 // 68010: MOVEC (PRM 6-22). $4E7A: control register to Rn, $4E7B: Rn to control register. The control registers of the
@@ -741,7 +745,7 @@ template <int MODEL> void Core<MODEL>::opBcc(uint16_t op) {
         jump(target);
         return;
     }
-    idle(4);
+    idle(MODEL >= 1 ? 2 : 4); // 68010: not taken 6 (byte) and 10 (word) (Table 9-15)
     if (word) readExt();
     prefetch();
 }
@@ -749,7 +753,7 @@ template <int MODEL> void Core<MODEL>::opBcc(uint16_t op) {
 template <int MODEL> void Core<MODEL>::opDbcc(uint16_t op) {
     int reg = REG;
     if (cond((op >> 8) & 15)) {
-        idle(4);
+        idle(MODEL >= 1 ? 2 : 4); // 68010: 10 (Table 9-15)
         readExt();
         prefetch();
         return;
@@ -766,8 +770,8 @@ template <int MODEL> void Core<MODEL>::opDbcc(uint16_t op) {
     }
     // When the count runs out, one word at the target is still read. If odd, an address error, with Dn not decremented
     // as when branching (SingleStepTests/m68000 has no such case). On a bus error on an even read, Dn has been
-    // decremented
-    idle(2);
+    // decremented. 68010: 16 (Table 9-15)
+    idle(MODEL >= 1 ? 4 : 2);
     setFaultPc(pc_ + 4);
     if (target & 1) addressError(target, false, true);
     setD<2>(reg, cnt);
@@ -860,6 +864,9 @@ template <int MODEL> void Core<MODEL>::opRte(uint16_t) {
         uint16_t format = (uint16_t)read<2>(sp + 6);
         if ((format >> 12) != 0) {
             noTrace_ = true;
+            // 50 cycles (UM Table 9-19, 50(7/4)). Its two reads beyond the format word and those of the exception are
+            // not described: they are internal cycles here
+            idle(8);
             exception(14, pc_, 4);
             return;
         }
@@ -907,7 +914,7 @@ template <int MODEL> void Core<MODEL>::opReset(uint16_t) {
         return;
     }
     bus_->resetDevices();
-    idle(128);
+    idle(MODEL >= 1 ? 126 : 128); // 68010: 130 (Table 9-18)
     prefetch();
 }
 
@@ -1216,7 +1223,7 @@ template <int MODEL> void Core<MODEL>::opChk(uint16_t op) {
         exception(6, pc_ + 2, diff > 0 ? 8 : 10);
         return;
     }
-    idle(6);
+    idle(MODEL >= 1 ? 4 : 6); // 68010: 8 (Table 9-18)
     prefetch();
 }
 
