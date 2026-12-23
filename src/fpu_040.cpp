@@ -107,9 +107,10 @@ Extended loadOperand(int format, const uint32_t data[3], uint8_t& tag) {
     return x;
 }
 
-// CMDREG1B: the command word, with FSQRT as $05 (UM 9-42)
+// CMDREG1B for opclasses 0 and 2: the command word, with FSQRT as $05 (UM 9-42). $04 of FMOVECR is an offset
 uint16_t commandForFrame(uint16_t word) {
-    return (word & 0x7f) == kFsqrt && word >> 13 != 3 ? (uint16_t)(word | 1) : word;
+    const bool rom = word >> 10 == (2 << 3 | kPackedDynamic);
+    return (word & 0x7f) == kFsqrt && !rom ? (uint16_t)(word | 1) : word;
 }
 
 // CMDREG3B from CMDREG1B: bit 2 of the operation moves to bit 5, and bits 5-3 move down (UM Figure 9-11)
@@ -345,6 +346,7 @@ void Fpu040::captureResult(const Intermediate& exact, const Context& c, bool wri
     U128 m = {exact.hi, exact.lo};
     int exp = exact.exp;
     if (c.exc & kOvfl) {
+        if (exact.bits < 64 && m.lo) m.hi |= 1; // roundMantissa() does not look at m.lo then
         m.hi = roundMantissa(c.rounding, exact.bits, exact.sign, exp, m);
         m.lo = 0;
     }

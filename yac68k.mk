@@ -9,7 +9,9 @@ YAC68K_DIR := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
 endif
 YAC68K_SRCS := $(YAC68K_DIR)/src/m68k.cpp $(YAC68K_DIR)/src/m68k_state.cpp
 # The MC68881 as a peripheral (yac68k/mc68881.h), only if you use it. It does not need YAC68K_SRCS.
-YAC68K_MC68881_SRCS := $(addprefix $(YAC68K_DIR)/src/,fpu_arith.cpp fpu_decimal.cpp fpu_registers.cpp fpu_functions.cpp \
-	fpu_clocks.cpp fpu.cpp mc68881.cpp fpu_040.cpp)
+YAC68K_MC68881_SRCS := $(addprefix $(YAC68K_DIR)/src/,fpu_arith.cpp fpu_registers.cpp fpu_decimal.cpp fpu_functions.cpp \
+	fpu_clocks.cpp fpu.cpp mc68881.cpp)
+# Internal, for the tests: the FPU of the MC68040, which no CPU uses yet. The first two files are also in the list above.
+YAC68K_FPU_040_SRCS := $(addprefix $(YAC68K_DIR)/src/,fpu_arith.cpp fpu_registers.cpp fpu_040.cpp)
 YAC68K_INCLUDES := -I $(YAC68K_DIR)/include
 YAC68K_DEPS := $(wildcard $(addprefix $(YAC68K_DIR)/,include/yac68k/*.h include/yac68k/detail/*.h src/*.h src/*.inc))

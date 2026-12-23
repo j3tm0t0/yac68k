@@ -62,8 +62,9 @@ public:
     // The hardware reset, and FRESTORE of a null frame
     void reset();
 
-    // kUnimplemented for instructions of the MC68881 that the chip leaves to software. passAddress and dataRegister
-    // (the k-factor) are not needed here: execute() takes the address always, and software reads the k-factor.
+    // kUnimplemented for instructions of the MC68881 that the chip leaves to software. passAddress is always false:
+    // execute() takes the address anyway. dataRegister is as for Fpu; only registerList() needs its value here,
+    // because the software reads the k-factor of FMOVE.P.
     Command decode(uint16_t word) const;
 
     // The vector of the exception to take before the next FP instruction other than FSAVE and FRESTORE, or 0. It stays

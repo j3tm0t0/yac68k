@@ -38,18 +38,22 @@ void Fpu::reset() {
 
 Command Fpu::decode(uint16_t word) const {
     Command c = {word, kNoTransfer, 0, kEaAny, kNoRegister, (fpcr_ & kArithmeticEnables) != 0};
-    const int opclass = word >> 13, format = word >> 10 & 7;
-    if (opclass == 0 || opclass == 2) { // the source is an FP register, or an operand from the CPU
-        if (opclass == 2 && format == 7) return c; // FMOVECR
+    const int format = word >> 10 & 7;
+    switch (word >> 13) {
+    case 0: // FP register to FP register
+        if (word & 0x40) c.transfer = kIllegal;
+        break;
+    case 2: // operand to FP register
+        if (format == 7) break; // FMOVECR
         if (word & 0x40) {
             c.transfer = kIllegal;
-        } else if (opclass == 2) {
-            c.transfer = kOperandIn;
-            c.length = formatLength(format);
-            c.ea = c.length > 4 ? kEaMemory : kEaData;
+            break;
         }
-    } else {
-        decodeMove(c);
+        c.transfer = kOperandIn;
+        c.length = formatLength(format);
+        c.ea = c.length > 4 ? kEaMemory : kEaData;
+        break;
+    default: decodeMove(c); break;
     }
     if (c.transfer == kIllegal) c.passAddress = true; // the primitive for the exception asks for it (UM 7-16)
     return c;

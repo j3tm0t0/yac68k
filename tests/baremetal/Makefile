@@ -38,7 +38,8 @@ CXXFLAGS := $(ARCH) $(TARGET_FLAGS) $(CXXSTD) -O2 -Wall -Wextra -Werror -ffreest
 LDFLAGS := $(ARCH) -nostdlib -nostartfiles -T link.ld
 LDLIBS := -lgcc
 
-CORE_SRCS := $(YAC68K_SRCS) $(YAC68K_MC68881_SRCS)
+# sort: without the duplicates
+CORE_SRCS := $(sort $(YAC68K_SRCS) $(YAC68K_MC68881_SRCS) $(YAC68K_FPU_040_SRCS))
 SRCS := $(CORE_SRCS) main.cpp startup.cpp runtime.cpp setjmp.S
 OBJS := $(addprefix $(BUILD)/,$(addsuffix .o,$(notdir $(SRCS))))
 HDRS := baremetal_setjmp.h semihost.h $(YAC68K_DEPS) $(wildcard $(YAC68K_DIR)/tests/*.h)
