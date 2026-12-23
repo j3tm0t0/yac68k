@@ -198,16 +198,22 @@ template <int MODEL> void Core<MODEL>::opFpBcc040(uint16_t op) {
     if (fpPending040()) return;
     const bool isLong = (op & 0x40) != 0;
     uint32_t target = pc_ + 2;
-    if (isLong)
-        target += (uint32_t)irc_ << 16 | fetch(pc_ + 4);
-    else
+    uint16_t low = 0;
+    if (isLong) {
+        low = fetch(pc_ + 4);
+        target += (uint32_t)irc_ << 16 | low;
+    } else {
         target += sext16(irc_);
+    }
     bool result = false;
     if (!fpCondition040(op, result)) return;
     if (target & 1) addressError(target, false, true);
     if (result) return jump(target);
+    if (isLong) { // as bccLong(): past the high word, with the low word in IRC, so that it is fetched once
+        pc_ += 2;
+        irc_ = low;
+    }
     readExt();
-    if (isLong) readExt();
     prefetch();
 }
 
