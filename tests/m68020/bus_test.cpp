@@ -684,6 +684,7 @@ void testFastPages() {
         {"long write from a fast page into page 2", kMoveWrite[2], 0x1fffd, "P3 B3"},
         // 2 bytes on the Bus's 32-bit port up to $10000, then 2 in the fast page
         {"long read from page 0 into a fast page", kMoveRead[2], 0xfffe, "P0 W0"},
+        // Changes with M10.2b, which brings fast pages above 16 MB: page 1 must then not stand for $1010000
         {"long read at $1010100 (above 16 MB)", kMoveRead[2], 0x1010100, "P0 L0"},
     };
     for (const Case& c : cases) {
