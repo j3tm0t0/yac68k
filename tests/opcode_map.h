@@ -226,6 +226,9 @@ const Form kForms68010[] = {
     {"RTD", 0xffff, 0x4e74, nullptr},               // PRM 4-166
     {"MOVEC Rc,Rn", 0xffff, 0x4e7a, nullptr},       // PRM 6-22
     {"MOVEC Rn,Rc", 0xffff, 0x4e7b, nullptr},
+    {"MOVES.B", 0xffc0, 0x0e00, EA_MEM_ALT}, // PRM 6-24
+    {"MOVES.W", 0xffc0, 0x0e40, EA_MEM_ALT},
+    {"MOVES.L", 0xffc0, 0x0e80, EA_MEM_ALT},
 };
 
 bool eaAllowed(const char* ea, int op) {

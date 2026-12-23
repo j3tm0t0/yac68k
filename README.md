@@ -152,6 +152,9 @@ class Board : public m68k::Bus {
     void tasWrite(uint32_t addr, uint8_t value, int fc) override;  // (default: write8)
     int interruptAck(int level) override;              // see Interrupts (default: autovector)
     void resetDevices() override;                      // the RESET instruction (default: nothing)
+    // 68010, MOVES with function code 7 (default: false, a bus error)
+    bool cpuSpaceRead(uint32_t addr, int size, uint32_t& value) override;
+    bool cpuSpaceWrite(uint32_t addr, int size, uint32_t value) override;
 };
 ```
 
@@ -162,7 +165,12 @@ class Board : public m68k::Bus {
   SUBX.L -(An), and the exception frames.
 - `fc` is the function code: `m68k::FC_USER_DATA` (1), `FC_USER_PROG` (2), `FC_SUPER_DATA` (5) or `FC_SUPER_PROG`
   (6). During `interruptAck()` there is no memory access; `m68k::FC_IACK` (7) is for the `fc` argument of
-  `busError()` there.
+  `busError()` there. On the 68010, MOVES gives the function code of SFC or DFC, which can be any of 0 to 6 here.
+- CPU space (function code 7) on the 68010: MOVES with SFC or DFC = 7 calls `cpuSpaceRead()` / `cpuSpaceWrite()`
+  instead, once per bus cycle. `size` is in bytes (1 or 2) and the value is in the low bits; a long word is two
+  calls of size 2, in the same order as MOVE.L. Return false to end the cycle with a bus error, as the default
+  does; then there is no second call. Splitting a long word into two calls of size 2 is this library's choice:
+  the 68010 has a 16-bit data bus, and the manuals do not describe MOVES in CPU space.
 - Each access takes 4 cycles. To add wait states, call `cpu.addCycles(n)` (n >= 0) from the callback.
   `cpu.cycles()` already includes the current access when the callback runs.
 
@@ -188,8 +196,9 @@ The 68010 is still being written (#13). So far: VBR, SFC and DFC (`ControlRegist
 4 × vector, reset sets VBR to 0, the 4-word format $0 frame for interrupts and for the exceptions of groups 1 and 2,
 RTE with format $0, the format error exception for other formats, MOVEC, RTD, MOVE from CCR, and MOVE from SR as a
 privileged instruction (MOVE from SR and MOVE from CCR write their operand without reading it first, with the cycles of
-the 68010's tables). Not yet: MOVES and BKPT, the 68010 timing of the other instructions, the format $8 frame of bus
-and address errors (they still push the 68000's frame), and loop mode.
+the 68010's tables), and MOVES (cycles of UM Table 9-16; it never uses the fast pages). Not yet: BKPT, the 68010
+timing of the other instructions, the format $8 frame of bus and address errors (they still push the 68000's frame),
+and loop mode.
 
 ### Running: reset(), step() and run()
 

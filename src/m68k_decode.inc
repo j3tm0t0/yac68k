@@ -180,6 +180,11 @@ static H decodeLine0(uint16_t op) {
         }
         return nullptr;
     }
+    if (MODEL >= 1 && k == 7) { // MOVES (68010)
+        if (sz == 3 || !eaOk(op, EA_MALT)) return nullptr;
+        if (sz == 0) return &C::template thunk<&C::template opMoves<1>>;
+        return sz == 1 ? &C::template thunk<&C::template opMoves<2>> : &C::template thunk<&C::template opMoves<4>>;
+    }
     if (sz == 3 || !eaOk(op, EA_DALT)) return nullptr;
     switch (k) {
     case 0: return imm<IMM_ORI>(sz);

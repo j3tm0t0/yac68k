@@ -144,6 +144,9 @@ public:
     void opUnlk(uint16_t op);
     void opMoveUsp(uint16_t op);
     void opMovec(uint16_t op);
+    template <int S> void opMoves(uint16_t op);
+    uint16_t movesRead(uint32_t addr, int size, int fc);
+    void movesWrite(uint32_t addr, int size, uint16_t v, int fc);
     void opNop(uint16_t op);
     void opReset(uint16_t op);
     void opStop(uint16_t op);

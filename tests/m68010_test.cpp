@@ -1,6 +1,6 @@
 // The MC68010 so far: choosing the model, VBR / SFC / DFC, the format $0 exception frame, RTE with the format word
-// (M9.1), MOVEC, RTD, MOVE from CCR and the privileged MOVE from SR (M9.2). Only in builds with the 68010 (CMake option
-// YAC68K_WITH_68010).
+// (M9.1), MOVEC, RTD, MOVE from CCR and the privileged MOVE from SR (M9.2), MOVES and CPU space (M9.3). Only in builds
+// with the 68010 (CMake option YAC68K_WITH_68010).
 //
 // Expected values: M68000 Family Programmer's Reference Manual (RTE; Table 1-1 and section 1.3.3 for VBR / SFC / DFC;
 // Figure B-3 for the format $0 frame) and the M68000 User's Manual, section 6 (vectors at VBR + 4 * vector, the
@@ -29,24 +29,51 @@ int failures = 0;
 const uint32_t CODE = 0x1000;
 const uint32_t SSP = 0x8000;
 
-// 64 KB mirrored through the 24-bit space; NOP everywhere
+// 64 KB mirrored through the 24-bit space; NOP everywhere. CPU space (function code 7) is another 64 KB
 class Mem : public m68k::Bus {
 public:
     uint8_t m[0x10000];
+    uint8_t cpuSpace[0x10000];
+    // CPU space: the default of Bus (a bus error), or a bus error at the given call (0: the first) after clearLog()
+    bool cpuSpaceDefault = false;
+    int cpuSpaceFailAt = -1;
+    int cpuSpaceCalls = 0;
     Mem() {
         for (uint32_t a = 0; a < sizeof m; a += 2) w16(a, 0x4e71);
+        for (uint32_t a = 0; a < sizeof cpuSpace; a++) cpuSpace[a] = (uint8_t)(a * 7 + 3);
     }
-    // The bus cycles since clearLog(): address and direction (the first 64)
+    // The bus cycles since clearLog() (the first 64)
     struct Access {
         uint32_t addr;
         bool write;
+        int fc;
+        int size; // bytes
+        uint32_t value;
     };
     Access log[64];
     int count = 0;
-    void clearLog() { count = 0; }
-    void note(uint32_t a, bool write) {
-        if (count < 64) log[count] = Access{a & 0xffffff, write};
+    void clearLog() { count = cpuSpaceCalls = 0; }
+    void note(uint32_t a, bool write, int fc = -1, int size = 2, uint32_t value = 0) {
+        if (count < 64) log[count] = Access{a & 0xffffff, write, fc, size, value};
         count++;
+    }
+    bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override {
+        if (cpuSpaceDefault) return Bus::cpuSpaceRead(a, size, v);
+        v = size == 1 ? cpuSpace[a & 0xffff] : (uint32_t)(cpuSpace[a & 0xffff] << 8 | cpuSpace[(a + 1) & 0xffff]);
+        note(a, false, 7, size, v);
+        return cpuSpaceCalls++ != cpuSpaceFailAt;
+    }
+    bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override {
+        if (cpuSpaceDefault) return Bus::cpuSpaceWrite(a, size, v);
+        note(a, true, 7, size, v);
+        if (cpuSpaceCalls++ == cpuSpaceFailAt) return false;
+        if (size == 1) {
+            cpuSpace[a & 0xffff] = (uint8_t)v;
+        } else {
+            cpuSpace[a & 0xffff] = (uint8_t)(v >> 8);
+            cpuSpace[(a + 1) & 0xffff] = (uint8_t)v;
+        }
+        return true;
     }
     int writes() const {
         int n = 0;
@@ -58,20 +85,20 @@ public:
             if (!log[i].write && log[i].addr == (a & 0xffffff)) return true;
         return false;
     }
-    uint8_t read8(uint32_t a, int) override {
-        note(a, false);
+    uint8_t read8(uint32_t a, int fc) override {
+        note(a, false, fc, 1, m[a & 0xffff]);
         return m[a & 0xffff];
     }
-    uint16_t read16(uint32_t a, int) override {
-        note(a, false);
+    uint16_t read16(uint32_t a, int fc) override {
+        note(a, false, fc, 2, r16(a));
         return r16(a);
     }
-    void write8(uint32_t a, uint8_t v, int) override {
-        note(a, true);
+    void write8(uint32_t a, uint8_t v, int fc) override {
+        note(a, true, fc, 1, v);
         m[a & 0xffff] = v;
     }
-    void write16(uint32_t a, uint16_t v, int) override {
-        note(a, true);
+    void write16(uint32_t a, uint16_t v, int fc) override {
+        note(a, true, fc, 2, v);
         w16(a, v);
     }
     uint16_t r16(uint32_t a) const { return (uint16_t)((m[a & 0xffff] << 8) | m[(a + 1) & 0xffff]); }
@@ -608,6 +635,254 @@ void testMoveFromCcrSr() {
     }
 }
 
+// ---------------------------------------------------------------- M9.3: MOVES and CPU space
+
+const uint32_t DATA = 0x3000;
+
+// MOVES (PRM 6-24) in each size and direction, with each function code and each general register. The operand cycles
+// carry DFC (writes) or SFC (reads), never use the fast pages (here: pages with other data for every address, in
+// both modes), and function code 7 goes to the CPU space functions of the Bus. A byte or word into An is
+// sign-extended; into Dn only the low bits change. MOVES 8(A6): 20 cycles for a byte or word, 24 for a long word
+// (UM Table 9-16)
+void testMoves() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    static uint8_t page[0x10000];
+    for (int size = 0; size < 3; size++) {
+        const int bytes = 1 << size;
+        const uint32_t mask = size == 0 ? 0xff : size == 1 ? 0xffff : 0xffffffff;
+        for (int store = 0; store < 2; store++) {
+            for (int fc = 0; fc < 8; fc++) {
+                for (int reg = 0; reg < 16; reg++) {
+                    const uint16_t op = (uint16_t)(0x0e2e | size << 6), ext = (uint16_t)(reg << 12 | store << 11);
+                    start010(cpu, mem, 0x2715, {op, ext, 8}); // MOVES 8(A6),Rn / Rn,8(A6)
+                    m68k::Registers r = regs(cpu);
+                    for (int i = 0; i < 8; i++) r.d[i] = 0x8899aab0u + (uint32_t)i;
+                    for (int i = 0; i < 6; i++) r.a[i] = 0x00f0e080u + (uint32_t)i;
+                    r.a[6] = DATA;
+                    cpu.setRegisters(r);
+                    setControl(cpu, 0, (uint32_t)(store ? fc ^ 7 : fc), (uint32_t)(store ? fc : fc ^ 7));
+                    const uint32_t at = DATA + 8;
+                    mem.w32(at, 0xfedcba98);
+                    mem.w16(at + 4, 0x5a5a);
+                    uint8_t* space = fc == 7 ? mem.cpuSpace : mem.m;
+                    const uint32_t before =
+                        (uint32_t)(space[at] << 24 | space[at + 1] << 16 | space[at + 2] << 8 | space[at + 3]);
+                    const uint8_t after = space[at + 4];
+                    memset(page, 0xee, sizeof page);
+                    memcpy(page + CODE, mem.m + CODE, 0x20);
+                    cpu.setFastPage(true, 0, page, page);
+                    cpu.setFastPage(false, 0, page, page);
+                    mem.clearLog();
+                    CHECK_EQ(cpu.step(), size == 2 ? 24 : 20);
+                    cpu.clearFastPages();
+
+                    const m68k::Registers got = regs(cpu);
+                    const uint32_t source = reg < 8 ? r.d[reg] : reg < 15 ? r.a[reg - 8] : r.ssp;
+                    const uint32_t operand = before >> (32 - 8 * bytes);
+                    CHECK_EQ(got.pc, CODE + 6);
+                    CHECK_EQ(got.sr, 0x2715u);
+                    if (store) {
+                        const uint32_t stored = (uint32_t)(space[at] << 24 | space[at + 1] << 16 | space[at + 2] << 8 |
+                                                           space[at + 3]) >> (32 - 8 * bytes);
+                        CHECK_EQ(stored, source & mask);
+                        const uint8_t next =
+                            bytes == 1 ? (uint8_t)(before >> 16) : bytes == 2 ? (uint8_t)(before >> 8) : after;
+                        CHECK_EQ(space[at + (uint32_t)bytes], next); // the byte after the operand is kept
+                        CHECK_EQ(got.d[0], r.d[0]);
+                    } else {
+                        uint32_t want = operand;
+                        if (reg < 8) want = (r.d[reg] & ~mask) | operand;
+                        else if (size == 0) want = (uint32_t)(int32_t)(int8_t)operand;
+                        else if (size == 1) want = (uint32_t)(int32_t)(int16_t)operand;
+                        CHECK_EQ(reg < 8 ? got.d[reg] : reg < 15 ? got.a[reg - 8] : got.ssp, want);
+                    }
+                    CHECK_EQ(page[at] == 0xee && page[at + 1] == 0xee && page[at + 2] == 0xee && page[at + 3] == 0xee,
+                             true);
+                    // Only the operand cycles reach the Bus (the program is in the fast page)
+                    CHECK_EQ(mem.count, size == 2 ? 2 : 1);
+                    for (int i = 0; i < mem.count && i < 64; i++) {
+                        CHECK_EQ(mem.log[i].fc, fc);
+                        CHECK_EQ(mem.log[i].write, store != 0);
+                        CHECK_EQ(mem.log[i].size, bytes == 1 ? 1 : 2);
+                        CHECK_EQ(mem.log[i].addr, at + 2 * (uint32_t)i);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MOVES in each addressing mode: the cycles and bus cycles of UM Table 9-16, the operand address, An afterwards, and
+// the order of the two words of a long word (as MOVE.L: high word first, but low word first for a write to -(An))
+void testMovesModes() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    struct Mode {
+        uint16_t ea, ext[2];
+        int words;
+        int cycles, reads; // byte / word, M->R
+        uint32_t addr;     // of a word; byte: the same but for -(An), +1
+        int32_t step;      // An afterwards, per byte of the size
+    };
+    const uint32_t A0 = DATA + 0x10;
+    const Mode kModes[] = {
+        {0x10, {0, 0}, 0, 18, 3, A0, 0},                   // (A0)
+        {0x18, {0, 0}, 0, 20, 3, A0, 1},                   // (A0)+
+        {0x20, {0, 0}, 0, 20, 3, A0, -1},                  // -(A0)
+        {0x28, {0x0040, 0}, 1, 20, 4, A0 + 0x40, 0},       // (d16,A0)
+        {0x30, {0x2006, 0}, 1, 24, 4, A0 + 0x16, 0},       // (6,A0,D2.W)
+        {0x38, {0x3100, 0}, 1, 20, 4, 0x3100, 0},          // (xxx).W
+        {0x39, {0x0000, 0x3200}, 2, 24, 5, 0x3200, 0},     // (xxx).L
+    };
+    for (const Mode& m : kModes) {
+        for (int size = 0; size < 3; size++) {
+            const uint32_t bytes = 1u << size;
+            for (int store = 0; store < 2; store++) {
+                const uint16_t op = (uint16_t)(0x0e00 | size << 6 | m.ea);
+                const uint16_t ext = (uint16_t)(0x1000 | store << 11); // D1
+                if (m.words == 0) start010(cpu, mem, 0x2700, {op, ext});
+                else if (m.words == 1) start010(cpu, mem, 0x2700, {op, ext, m.ext[0]});
+                else start010(cpu, mem, 0x2700, {op, ext, m.ext[0], m.ext[1]});
+                m68k::Registers r = regs(cpu);
+                r.a[0] = A0;
+                r.d[1] = 0x12345678;
+                r.d[2] = 0x10;
+                cpu.setRegisters(r);
+                setControl(cpu, 0, 5, 5);
+                const uint32_t addr = m.step < 0 ? m.addr - bytes : m.addr;
+                mem.w32(addr, 0x9abcdef0);
+                mem.clearLog();
+                const int cycles = m.cycles + (size == 2 ? 4 : 0);
+                CHECK_EQ(cpu.step(), cycles);
+                const m68k::Registers got = regs(cpu);
+                CHECK_EQ(got.a[0], A0 + (uint32_t)(m.step * (int32_t)bytes));
+                CHECK_EQ(got.pc, CODE + 4 + 2 * (uint32_t)m.words);
+                const int operands = size == 2 ? 2 : 1;
+                // Reads: the extension words and the prefetch (and the operand, M->R); writes: the operand
+                CHECK_EQ(mem.count, store ? m.reads - 1 + operands : m.reads + (size == 2 ? 1 : 0));
+                CHECK_EQ(mem.writes(), store ? operands : 0);
+                int found = 0;
+                for (int i = 0; i < mem.count && i < 64; i++) {
+                    const Mem::Access& a = mem.log[i];
+                    if (a.fc != 5) continue;
+                    const uint32_t want = size == 2 && store && m.step < 0 ? addr + 2 - 2 * (uint32_t)found
+                                                                         : addr + 2 * (uint32_t)found;
+                    CHECK_EQ(a.addr, want);
+                    CHECK_EQ(a.write, store != 0);
+                    found++;
+                }
+                CHECK_EQ(found, operands);
+                if (store) CHECK_EQ(mem.r32(addr) >> (32 - 8 * bytes), 0x12345678u & (0xffffffffu >> (32 - 8 * bytes)));
+                else CHECK_EQ(got.d[1], size == 0 ? 0x1234569au : size == 1 ? 0x12349abcu : 0x9abcdef0u);
+            }
+        }
+    }
+}
+
+// MOVES An,(An)+ and MOVES An,-(An) store the changed An (PRM 6-26: "the current implementations of the MC68010 ...
+// store the incremented or decremented value of An"); a byte through A7 moves it by 2
+void testMovesSameRegister() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    struct Case {
+        uint16_t op, ext;
+        uint32_t a0, after, at;
+        int bytes;
+    };
+    const Case kCases[] = {
+        {0x0e98, 0x8800, DATA, DATA + 4, DATA, 4},          // MOVES.L A0,(A0)+
+        {0x0ea0, 0x8800, DATA, DATA - 4, DATA - 4, 4},      // MOVES.L A0,-(A0)
+        {0x0e58, 0x8800, DATA, DATA + 2, DATA, 2},          // MOVES.W A0,(A0)+
+        {0x0e1f, 0xf800, SSP - 0x20, SSP - 0x1e, SSP - 0x20, 1}, // MOVES.B A7,(A7)+
+        {0x0e27, 0xf800, SSP - 0x20, SSP - 0x22, SSP - 0x22, 1}, // MOVES.B A7,-(A7)
+    };
+    for (const Case& c : kCases) {
+        start010(cpu, mem, 0x2700, {c.op, c.ext});
+        m68k::Registers r = regs(cpu);
+        r.a[0] = c.a0;
+        r.ssp = c.a0;
+        cpu.setRegisters(r);
+        setControl(cpu, 0, 5, 5);
+        mem.w32(c.at, 0);
+        cpu.step();
+        const m68k::Registers got = regs(cpu);
+        CHECK_EQ((c.ext & 0x7000) ? got.ssp : got.a[0], c.after);
+        const uint32_t stored = c.bytes == 4 ? mem.r32(c.at) : c.bytes == 2 ? mem.r16(c.at) : mem.m[c.at];
+        CHECK_EQ(stored, c.after & (0xffffffffu >> (32 - 8 * c.bytes)));
+    }
+}
+
+// MOVES that do not complete: in user mode a privilege violation, before any operand cycle; an odd address gives an
+// address error with SFC / DFC as the function code; a CPU space cycle that the Bus refuses gives a bus error, and a
+// long word stops at the word that failed. (The frame of the bus and address errors is still the 68000's until M9.6)
+void testMovesFaults() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    // User mode
+    for (int store = 0; store < 2; store++) {
+        start010(cpu, mem, 0x0000, {0x0e58, (uint16_t)(0x1000 | store << 11)}); // MOVES.W (A0)+,D1 / D1,(A0)+
+        m68k::Registers r = regs(cpu);
+        r.a[0] = DATA;
+        cpu.setRegisters(r);
+        mem.clearLog();
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(8));
+        checkFrame0(mem, SSP - 8, 0x0000, CODE, 8);
+        CHECK_EQ(regs(cpu).a[0], DATA);
+        CHECK_EQ(regs(cpu).d[1], r.d[1]);
+        for (int i = 0; i < mem.count && i < 64; i++) CHECK_EQ(mem.log[i].addr == DATA, false);
+    }
+    // Odd addresses: word and long, each direction; -(A0).L written: reported at the low word, which comes first
+    struct Odd {
+        uint16_t op;
+        int store;
+        uint32_t a0, fault;
+    };
+    const Odd kOdd[] = {
+        {0x0e50, 0, DATA + 1, DATA + 1}, {0x0e50, 1, DATA + 1, DATA + 1}, {0x0e90, 0, DATA + 1, DATA + 1},
+        {0x0e90, 1, DATA + 1, DATA + 1}, {0x0ea0, 1, DATA + 5, DATA + 3},
+    };
+    for (const Odd& o : kOdd) {
+        start010(cpu, mem, 0x2700, {o.op, (uint16_t)(0x1000 | o.store << 11)});
+        m68k::Registers r = regs(cpu);
+        r.a[0] = o.a0;
+        cpu.setRegisters(r);
+        setControl(cpu, 0, 3, 4);
+        mem.clearLog();
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+        CHECK_EQ(regs(cpu).ssp, SSP - 14);
+        CHECK_EQ(mem.r16(SSP - 14) & 0x17, (o.store ? 0x00 : 0x10) | (o.store ? 4 : 3)); // R/W and the function code
+        CHECK_EQ(mem.r32(SSP - 12), o.fault);
+        CHECK_EQ(regs(cpu).d[1], r.d[1]);
+        for (int i = 0; i < mem.count && i < 64; i++) CHECK_EQ(mem.log[i].fc == 3 || mem.log[i].fc == 4, false);
+    }
+    // CPU space refused at the first or the second word of a long word, and by the default of Bus
+    for (int store = 0; store < 2; store++) {
+        for (int failAt = -1; failAt < 2; failAt++) {
+            start010(cpu, mem, 0x2700, {0x0e90, (uint16_t)(0x1000 | store << 11)}); // MOVES.L (A0),D1 / D1,(A0)
+            m68k::Registers r = regs(cpu);
+            r.a[0] = DATA;
+            cpu.setRegisters(r);
+            setControl(cpu, 0, 7, 7);
+            mem.cpuSpaceDefault = failAt < 0;
+            mem.cpuSpaceFailAt = failAt;
+            mem.clearLog();
+            cpu.step();
+            mem.cpuSpaceDefault = false;
+            mem.cpuSpaceFailAt = -1;
+            const int at = failAt < 0 ? 0 : failAt;
+            CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+            CHECK_EQ(regs(cpu).ssp, SSP - 14);
+            CHECK_EQ(mem.r16(SSP - 14) & 0x17, (store ? 0x00 : 0x10) | 7);
+            CHECK_EQ(mem.r32(SSP - 12), DATA + 2 * (uint32_t)at);
+            CHECK_EQ(mem.cpuSpaceCalls, failAt < 0 ? 0 : failAt + 1); // no cycle after the one that failed
+            CHECK_EQ(regs(cpu).d[1], r.d[1]);
+        }
+    }
+}
+
 // The 68000 keeps its 3-word frame and reads the vectors from address 0
 void testM68000Unchanged() {
     static Mem mem;
@@ -637,6 +912,10 @@ int main() {
     testMovecIllegal();
     testRtd();
     testMoveFromCcrSr();
+    testMoves();
+    testMovesModes();
+    testMovesSameRegister();
+    testMovesFaults();
     printf(failures ? "FAILED (%d failures)\n" : "PASSED (%d failures)\n", failures);
     return failures ? 1 : 0;
 }
