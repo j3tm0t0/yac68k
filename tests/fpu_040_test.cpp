@@ -343,8 +343,8 @@ void testStoreTypes() {
         {0x3ffe, kOne}, {0xbffe, kOne}, {0x3ffe, 0x8000000000000001ULL}, {0x3fff, 0xc000000000000000ULL}, // 0.5, 1.5
         {0x3000, kOne}, {0xb000, kOne}, {0x403e, kOne}, {0x4025, ~(uint64_t)0},
         {0x3fff + 127, 0xffffff7fffffffffULL}, {0x3fff + 127, 0xffffff8000000000ULL},                 // single
-        {0xbfff - 126, kOne}, {0x3fff - 127, kOne}, {0xbfff - 149, kOne}, {0x3fff - 150, kOne}, {0x3fff - 151,
-         ~(uint64_t)0},
+        {0xbfff - 126, kOne}, {0x3fff - 127, kOne}, {0xbfff - 149, kOne}, {0x3fff - 150, kOne},
+        {0x3fff - 151, ~(uint64_t)0},
         // rounds to 2^-126
         {0x3fff - 127, ~(uint64_t)0},
         {0x3fff + 1023, 0xfffffffffffffbffULL}, {0x3fff + 1023, 0xfffffffffffffc00ULL},               // double
@@ -458,19 +458,16 @@ void testRegisterTraps() {
          {w | 0x22, 0, 4, 3, 1, 0, 0, {0, 1}, kSn, kX0, 0, 0}},
         // OVFL and UNFL always trap. FMOVE, FABS and FNEG: UNIMP, E1, the intermediate result in FPTEMP (UM 9-45 to
         // 9-47)
-        {"FSMOVE, OVFL: rounded", 0x40, kX1, {0xbfff + 128, 0x8000018000000000ULL}, 0, 53, kFrameUnimplemented,
-         0x1248, false,
-         kX0, {w | 0x40, 0, 0, 0, 1, 0, 0, {0xbfff + 128, 0x8000018000000000ULL}, {0xbfff + 128,
-         0x8000020000000000ULL}, kX0, 0, 0}},
+        {"FSMOVE, OVFL: rounded", 0x40, kX1, {0xbfff + 128, 0x8000018000000000ULL}, 0, 53, kFrameUnimplemented, 0x1248,
+         false, kX0,
+         {w | 0x40, 0, 0, 0, 1, 0, 0, {0xbfff + 128, 0x8000018000000000ULL}, {0xbfff + 128, 0x8000020000000000ULL}, kX0, 0, 0}},
         {"FDNEG toward plus infinity: no OVFL", 0x5e, kX1, {0x3fff + 1023, ~(uint64_t)0}, 0x30, 0, kFrameIdle, 0x0208,
          true, {0xbfff + 1023, 0xfffffffffffff800ULL}, {}},
         {"FDABS, OVFL: the carry goes to the exponent", 0x5c, kX1, {0xbfff + 1023, ~(uint64_t)0}, 0x30, 53,
-         kFrameUnimplemented,
-         0x1248, false, kX0, {w | 0x5c, 0, 0, 0, 1, 0, 0, {0xbfff + 1023, ~(uint64_t)0}, {0x3fff + 1024, kOne}, kX0,
-         0, 0}},
-        {"FSABS, UNFL: not rounded, exact", 0x58, kX1, {0xbfff - 127, kOne}, 0, 51, kFrameUnimplemented, 0x0800,
-         false, kX0,
-         {w | 0x58, 0, 0, 0, 1, 0, 0, {0xbfff - 127, kOne}, {0x3fff - 127, kOne}, kX0, 0, 0}},
+         kFrameUnimplemented, 0x1248, false, kX0,
+         {w | 0x5c, 0, 0, 0, 1, 0, 0, {0xbfff + 1023, ~(uint64_t)0}, {0x3fff + 1024, kOne}, kX0, 0, 0}},
+        {"FSABS, UNFL: not rounded, exact", 0x58, kX1, {0xbfff - 127, kOne}, 0, 51, kFrameUnimplemented, 0x0800, false,
+         kX0, {w | 0x58, 0, 0, 0, 1, 0, 0, {0xbfff - 127, kOne}, {0x3fff - 127, kOne}, kX0, 0, 0}},
         {"FSNEG, UNFL and INEX2", 0x5a, kX1, {0x3fff - 127, ~(uint64_t)0}, 0x0200, 51, kFrameUnimplemented, 0x0a28,
          false, kX0,
          {w | 0x5a, 0, 0, 0, 1, 0, 0, {0x3fff - 127, ~(uint64_t)0}, {0xbfff - 127, ~(uint64_t)0}, kX0, 0, 0}},
@@ -478,23 +475,22 @@ void testRegisterTraps() {
          kFrameUnimplemented, 0x0208, true, {0x3fff, 0x8000010000000000ULL},
          {w | 0x00, 0, 0, 0, 1, 0, 0, {0x3fff, 0x80000080ffffffffULL}, {0x3fff, 0x80000080ffffffffULL}, kX0, 0, 0}},
         // FADD, FSUB, FMUL, FDIV, FSQRT: BUSY, E3, WBTEMP. ETEMP, FPTEMP and the tags have the operands
-        {"FMUL, OVFL: WBTE15 is 0 (UM 9-45)", 0x23, {0x7ffe, kOne}, {0xfffe, k3.mant}, 0, 53, kFrameBusy, 0x1048,
-         false, kX0,
-         {0, d | 0x13, 0, 0, 0, 1, 0, {0xfffe, k3.mant}, {0x7ffe, kOne}, {0xbffd, k3.mant}, 0, 0}}, // exponent $bffd
+        // exponent $bffd
+        {"FMUL, OVFL: WBTE15 is 0 (UM 9-45)", 0x23, {0x7ffe, kOne}, {0xfffe, k3.mant}, 0, 53, kFrameBusy, 0x1048, false,
+         kX0, {0, d | 0x13, 0, 0, 0, 1, 0, {0xfffe, k3.mant}, {0x7ffe, kOne}, {0xbffd, k3.mant}, 0, 0}},
+        // exponent -$3fff
         {"FMUL, UNFL", 0x23, {0, kOne}, {0, k3.mant}, 0, 51, kFrameBusy, 0x0a28, false, kX0,
-         {0, d | 0x13, 0, 0, 0, 1, 0, {0, k3.mant}, {0, kOne}, {0x4001, k3.mant}, 1, 0}}, // exponent -$3fff
-        {"FSMUL, UNFL: a positive exponent (choice: WBTE15 0)", 0x63, {0x3fff - 100, kOne}, {0x3fff - 100, k3.mant},
-         0, 51,
-         kFrameBusy, 0x0a28, false, kX0,
+         {0, d | 0x13, 0, 0, 0, 1, 0, {0, k3.mant}, {0, kOne}, {0x4001, k3.mant}, 1, 0}},
+        {"FSMUL, UNFL: a positive exponent (choice: WBTE15 0)", 0x63, {0x3fff - 100, kOne}, {0x3fff - 100, k3.mant}, 0,
+         51, kFrameBusy, 0x0a28, false, kX0,
          {0, d | 0x53, 0, 0, 0, 1, 0, {0x3fff - 100, k3.mant}, {0x3fff - 100, kOne}, {0x3fff - 200, k3.mant}, 0, 0}},
         {"FDIV, INEX2: 1/3 with guard, round and sticky", 0x20, kX1, k3, 0x0200, 49, kFrameBusy, 0x0208, true,
-         {0x3ffd, 0xaaaaaaaaaaaaaaabULL},
-         {0, d | 0x10, 0, 0, 0, 1, 0, k3, kX1, {0x3ffd, 0xaaaaaaaaaaaaaaaaULL}, 0, 5}},
+         {0x3ffd, 0xaaaaaaaaaaaaaaabULL}, {0, d | 0x10, 0, 0, 0, 1, 0, k3, kX1, {0x3ffd, 0xaaaaaaaaaaaaaaaaULL}, 0, 5}},
         {"FSDIV, INEX2: 64 bits, not rounded", 0x60, kX1, k3, 0x0200, 49, kFrameBusy, 0x0208, true,
-         {0x3ffd, 0xaaaaab0000000000ULL},
-         {0, d | 0x50, 0, 0, 0, 1, 0, k3, kX1, {0x3ffd, 0xaaaaaaaaaaaaaaaaULL}, 0, 5}},
+         {0x3ffd, 0xaaaaab0000000000ULL}, {0, d | 0x50, 0, 0, 0, 1, 0, k3, kX1, {0x3ffd, 0xaaaaaaaaaaaaaaaaULL}, 0, 5}},
+        // 1.6a09e667f3bcc908 b2fb1366...
         {"FSQRT(2), INEX2: CMDREG3B $21 (UM 9-42)", 0x04, kX1, {0x4000, kOne}, 0x0200, 49, kFrameBusy, 0x0208, true,
-         {0x3fff, 0xb504f333f9de6484ULL}, // 1.6a09e667f3bcc908 b2fb1366...
+         {0x3fff, 0xb504f333f9de6484ULL},
          {0, d | 0x21, 0, 0, 0, 1, 0, {0x4000, kOne}, kX0, {0x3fff, 0xb504f333f9de6484ULL}, 0, 3}},
         {"INEX1 does not enable INEX2 (UM 9-37)", 0x20, kX1, k3, 0x0100, 0, kFrameIdle, 0x0208, true,
          {0x3ffd, 0xaaaaaaaaaaaaaaabULL}, {}},
@@ -604,8 +600,8 @@ void testUnimplemented() {
         Fields f;
     } kCases[] = {
         // Choice: E1 is 0 (UM 9-42: only for a packed source), although Table 9-16 has "always 1"
-        {"FSIN of a denormalized number", w | 0x0e, {0, 0, 0}, k3, {0, 1}, {w | 0x0e, 0, 4, 0, 0, 0, 0, {0, 1}, kX0,
-         kX0, 0, 0}},
+        {"FSIN of a denormalized number", w | 0x0e, {0, 0, 0}, k3, {0, 1},
+         {w | 0x0e, 0, 4, 0, 0, 0, 0, {0, 1}, kX0, kX0, 0, 0}},
         {"FMOD: both operands", w | 0x21, {0, 0, 0}, kInf, k3, {w | 0x21, 0, 0, 2, 0, 0, 0, k3, kInf, kX0, 0, 0}},
         {"FSCALE", w | 0x26, {0, 0, 0}, {0x8000, 3}, kX0, {w | 0x26, 0, 1, 4, 0, 0, 0, kX0, {0x8000, 3}, kX0, 0, 0}},
         {"FREM.S, denormalized", 0x4425 | 2 << 7, {1, 9, 9}, kSn, kX1,
@@ -689,13 +685,12 @@ void testStoreTraps() {
         {"L, -32768", 0, {0xc00e, kOne}, 0, 0, kFrameIdle, 0, true, {0xffff8000, 0, 0}, kX0, 0},
         {"L, -2^31", 0, {0xc01e, kOne}, 0, 52, kFrameUnimplemented, 0x2080, false, {0, 0, 0}, kX0, 0},
         {"B, -127", 6, {0xc005, 0xfe00000000000000ULL}, 0, 0, kFrameIdle, 0, true, {0x81000000, 0, 0}, kX0, 0},
-        {"B, -127.75 to nearest", 6, {0xc005, 0xff80000000000000ULL}, 0, 52, kFrameUnimplemented, 0x2288, false, {0,
-         0, 0}, kX0, 0},
-        {"B, -127.75 to zero", 6, {0xc005, 0xff80000000000000ULL}, 0x10, 0, kFrameIdle, 0x0208, true, {0x81000000, 0,
-         0}, kX0, 0},
-        {"B, -128.25, INEX2 enabled: OPERR first", 6, {0xc006, 0x8040000000000000ULL}, 0x0200, 52,
-         kFrameUnimplemented, 0x2288,
-         false, {0, 0, 0}, kX0, 0},
+        {"B, -127.75 to nearest", 6, {0xc005, 0xff80000000000000ULL}, 0, 52, kFrameUnimplemented, 0x2288, false,
+         {0, 0, 0}, kX0, 0},
+        {"B, -127.75 to zero", 6, {0xc005, 0xff80000000000000ULL}, 0x10, 0, kFrameIdle, 0x0208, true,
+         {0x81000000, 0, 0}, kX0, 0},
+        {"B, -128.25, INEX2 enabled: OPERR first", 6, {0xc006, 0x8040000000000000ULL}, 0x0200, 52, kFrameUnimplemented,
+         0x2288, false, {0, 0, 0}, kX0, 0},
         {"B, 127", 6, {0x4005, 0xfe00000000000000ULL}, 0, 0, kFrameIdle, 0, true, {0x7f000000, 0, 0}, kX0, 0},
         {"B, 128", 6, {0x4006, kOne}, 0, 52, kFrameUnimplemented, 0x2080, false, {0, 0, 0}, kX0, 0},
         // NANs and infinities to an integer always trap (UM 9-27, 9-30), to S, D, X only if enabled
@@ -710,9 +705,8 @@ void testStoreTraps() {
          3},
         {"X, infinity", 2, kInf, 0xff00, 0, kFrameIdle, 0, true, {0x7fff0000, 0, 0}, kX0, 0},
         // OVFL and UNFL always trap. Choice: the value of the MC68881 is stored
-        {"S, OVFL", 1, {0x3fff + 128, 0x8000018000000000ULL}, 0, 53, kFrameUnimplemented, 0x1248, true, {0x7f800000,
-         0, 0},
-         {0x3fff + 128, 0x8000020000000000ULL}, 0},
+        {"S, OVFL", 1, {0x3fff + 128, 0x8000018000000000ULL}, 0, 53, kFrameUnimplemented, 0x1248, true,
+         {0x7f800000, 0, 0}, {0x3fff + 128, 0x8000020000000000ULL}, 0},
         {"S, OVFL to zero", 1, {0xbfff + 128, 0x8000018000000000ULL}, 0x10, 53, kFrameUnimplemented, 0x1248, true,
          {0xff7fffff, 0, 0}, {0xbfff + 128, 0x8000010000000000ULL}, 0},
         {"D, OVFL by rounding", 5, {0x3fff + 1023, ~(uint64_t)0}, 0, 53, kFrameUnimplemented, 0x1248, true,
@@ -721,12 +715,10 @@ void testStoreTraps() {
          {0x3fff - 128, kOne}, 0},
         {"D, UNFL and INEX2: not rounded", 5, {0xbfff - 1074, k3.mant}, 0, 51, kFrameUnimplemented, 0x0a28, true,
          {0x80000000, 2, 0}, {0xbfff - 1074, k3.mant}, 0},
-        {"S, INEX2", 1, {0x3fff, 0x8000018000000000ULL}, 0x0200, 49, kFrameUnimplemented, 0x0208, true, {0x3f800002,
-         0, 0},
-         {0x3fff, 0x8000018000000000ULL}, 0},
-        {"B, INEX2", 6, {0xc000, 0xa000000000000000ULL}, 0x0230, 49, kFrameUnimplemented, 0x0208, true, {0xfe000000,
-         0, 0},
-         {0xc000, 0xa000000000000000ULL}, 0},
+        {"S, INEX2", 1, {0x3fff, 0x8000018000000000ULL}, 0x0200, 49, kFrameUnimplemented, 0x0208, true,
+         {0x3f800002, 0, 0}, {0x3fff, 0x8000018000000000ULL}, 0},
+        {"B, INEX2", 6, {0xc000, 0xa000000000000000ULL}, 0x0230, 49, kFrameUnimplemented, 0x0208, true,
+         {0xfe000000, 0, 0}, {0xc000, 0xa000000000000000ULL}, 0},
     };
     for (const auto& t : kCases) {
         cases++;
@@ -805,8 +797,7 @@ void testStickyBits() {
          {0xbfff + 2000, 0x8000000000000800ULL}, 0},
         // (1 + 2^-23 + 2^-24 + 2^-60) * (1 - 2^-60) is a little less than the tie 1 + 2^-23 + 2^-24
         {"FSMUL below the tie", 0x63, {0x3fff + 100, 0x8000018000000008ULL}, {0x3fff + 100, 0xfffffffffffffff0ULL},
-         0x80, 53,
-         {0x3fff + 201, 0x8000010000000000ULL}, 0},
+         0x80, 53, {0x3fff + 201, 0x8000010000000000ULL}, 0},
         // For INEX2 and UNFL they are the sticky bit
         {"FADD", 0x22, kX1, {0x3fff - 100, kOne}, 0x0200, 49, kX1, 1},
         {"FSADD, INEX2", 0x62, kX1, {0, kOne}, 0x0280, 49, kX1, 1},

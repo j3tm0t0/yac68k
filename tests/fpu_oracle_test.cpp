@@ -654,13 +654,11 @@ int compareForced(unsigned long cases, uint64_t seed) {
             continue;
         }
         failures++;
-        printf("MC68040, code %02x,
-        rounding %d: dst %04x %016llx src %04x %016llx: got %04x %016llx EXC %02x vector %d, "
-               "MPFR %04x %016llx EXC %02x\n",
-               code, t.rounding, t.dst.signExp, (unsigned long long)t.dst.mant, t.src.signExp,
-               (unsigned long long)t.src.mant, x.signExp, (unsigned long long)x.mant,
-               (unsigned)(fpu.status() >> 8 & 0xff),
-               fpu.pendingException(), want.signExp, (unsigned long long)want.mant, e.exc);
+        printf("MC68040, code %02x, rounding %d: dst %04x %016llx src %04x %016llx\n", code, t.rounding, t.dst.signExp,
+               (unsigned long long)t.dst.mant, t.src.signExp, (unsigned long long)t.src.mant);
+        printf("  got  %04x %016llx EXC %02x vector %d\n", x.signExp, (unsigned long long)x.mant,
+               (unsigned)(fpu.status() >> 8 & 0xff), fpu.pendingException());
+        printf("  want %04x %016llx EXC %02x vector %d\n", want.signExp, (unsigned long long)want.mant, e.exc, vector);
     }
     printf("MC68040, forms with forced precision (cases, and those with a result), %d failures\n", failures);
     for (int k = 0; k < kinds; k++) {
