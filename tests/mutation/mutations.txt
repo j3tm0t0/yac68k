@@ -4,7 +4,7 @@
 #   - text                     the text in src/ or include/, one or more lines
 #   + text                     what replaces it; no line to delete it
 #   = equivalent: reason       the change makes no difference that a test could notice
-#   @ test                     this test has to notice it (for example m68010_timing_test), not just any test
+#   @ test                     this test has to notice it (for example m68010/timing_test), not just any test
 #
 # The old text has to be in the sources exactly once: add lines around it if it is not. Spaces, line breaks
 # and comments do not matter: the C++ tokens are compared.

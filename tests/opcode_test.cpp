@@ -8,8 +8,8 @@
 //   line A or line F handlers, and does not execute them (so that tests/coverage counts an opcode as executed only
 //   from tests that check its result, and from SingleStepTests).
 //
-// Usage: yac68k_opcode_test [--list]    --list prints "opcode ea name" for every instruction; ea is - if the opcode has no
-//        effective address in its low 6 bits
+// Usage: yac68k_opcode_test [--list]    --list prints "opcode ea name" for every instruction; ea is - if the opcode
+//        has no effective address in its low 6 bits
 #include <stdio.h>
 #include <string.h>
 

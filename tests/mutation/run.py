@@ -45,7 +45,7 @@ def read_mutations(path):
         elif line[0] == "+":
             mutations[-1].new += line[1:].strip() + "\n"
         else:
-            rule = re.fullmatch(r"= equivalent: (\S.*)|@ (\w+)", line)
+            rule = re.fullmatch(r"= equivalent: (\S.*)|@ (\S+)", line)
             if not rule:
                 sys.exit(f"{path}:{n}: expected \"= equivalent: reason\" or \"@ test\"")
             if mutations[-1].equivalent or mutations[-1].test:
@@ -107,42 +107,48 @@ class Builder:
 
     def compile(self, source, include, out):
         command = [self.cxx, "-std=c++11", "-O1", "-I", str(include), "-c", str(source), "-o", str(out)]
-        return subprocess.run(command, capture_output=True, text=True)
+        return self.error(command)
+
+    @staticmethod
+    def error(command):
+        """Runs a compiler or linker. Returns its message if it fails, and None if not"""
+        r = subprocess.run(command, capture_output=True, text=True)
+        return (r.stderr or f"exit status {r.returncode}") if r.returncode else None
 
     def compile_tests(self, include, out):
-        for t in self.tests:
-            r = self.compile(t, include, out / f"{self.name(t)}.o")
-            if r.returncode:
-                return r.stderr
+        for i, t in enumerate(self.tests):
+            error = self.compile(t, include, out / f"test{i}.o")
+            if error:
+                return error
         return None
 
     @staticmethod
     def name(test):
-        return "_".join(test.relative_to(ROOT / "tests").with_suffix("").parts)
+        return test.relative_to(ROOT / "tests").with_suffix("").as_posix()
 
     def run(self, tree, test_objects):
-        """Builds the core of `tree` and runs the tests. Returns the names of those that fail, or a compiler error"""
+        """Builds the core of `tree` and runs the tests. Returns {name: how it ended} of those that fail, or a compiler
+        error"""
         core = []
         for unit in self.units:
             out = tree / f"core_{unit.stem}.o"
-            r = self.compile(tree / "src" / unit.name, tree / "include", out)
-            if r.returncode:
-                return None, r.stderr
+            error = self.compile(tree / "src" / unit.name, tree / "include", out)
+            if error:
+                return None, error
             core.append(str(out))
-        failed = []
-        for t in self.tests:
-            program = tree / self.name(t)
-            r = subprocess.run([self.cxx, str(test_objects / f"{self.name(t)}.o"), *core, "-o", str(program)],
-                               capture_output=True, text=True)
-            if r.returncode:
-                return None, r.stderr
+        failed = {}
+        for i, t in enumerate(self.tests):
+            program = tree / f"test{i}"
+            error = self.error([self.cxx, str(test_objects / f"test{i}.o"), *core, "-o", str(program)])
+            if error:
+                return None, error
             try:
                 status = subprocess.run([str(program)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                         timeout=300).returncode
             except subprocess.TimeoutExpired:
                 status = "timeout"
             if status:
-                failed.append(self.name(t))
+                failed[self.name(t)] = " (timeout)" if status == "timeout" else ""
             program.unlink()
         return failed, None
 
@@ -161,7 +167,9 @@ def main():
     args = parser.parse_args()
 
     if not shutil.which(args.cxx):
-        sys.exit(f"there is no compiler \"{args.cxx}\"")
+        sys.exit(f"there is no compiler \"{args.cxx}\" (one command, without options)")
+    if args.jobs < 1:
+        sys.exit("--jobs must be at least 1")
 
     mutations = read_mutations(pathlib.Path(__file__).with_name("mutations.txt"))
     texts = {p: p.read_text(encoding="utf-8") for p in sources()}
@@ -196,7 +204,7 @@ def main():
             tree = builder.tree(str(number))
             relative = path.relative_to(ROOT)
             text = texts[path]
-            (tree / relative).write_text(text[:start] + m.new.rstrip() + text[end:], encoding="utf-8")
+            (tree / relative).write_text(text[:start] + m.new + text[end:], encoding="utf-8")
             # A change of a header is also one for the test programs
             objects, error = original, None
             if relative.parts[0] == "include":
@@ -210,23 +218,25 @@ def main():
         noticed = equivalent = 0
         with ThreadPoolExecutor(args.jobs) as pool:
             for m, failed, error in pool.map(check, enumerate(selected)):
+                what = f"[{m.name}] (mutations.txt:{m.line}, {position(*places[m.name][:2])})"
+                tests = ", ".join(name + end for name, end in failed.items()) if failed else "no test"
                 if error:
-                    print(f"DOES NOT BUILD  [{m.name}] (mutations.txt:{m.line}):\n{error[:2000]}")
+                    print(f"DOES NOT BUILD  {what}:\n{error[:2000]}")
                     bad += 1
                 elif m.equivalent and failed:
-                    print(f"NOT EQUIVALENT  [{m.name}] (mutations.txt:{m.line}): noticed by {', '.join(failed)}")
+                    print(f"NOT EQUIVALENT  {what}: noticed by {tests}")
                     bad += 1
                 elif m.equivalent:
-                    print(f"equivalent      [{m.name}]")
+                    print(f"equivalent      {what}")
                     equivalent += 1
                 elif failed and m.test and m.test not in failed:
-                    print(f"NOT BY {m.test}  [{m.name}] (mutations.txt:{m.line}): only {', '.join(failed)}")
+                    print(f"NOT BY {m.test}  {what}: only {tests}")
                     bad += 1
                 elif not failed:
-                    print(f"SURVIVED        [{m.name}] (mutations.txt:{m.line}): no test notices it")
+                    print(f"SURVIVED        {what}: no test notices it")
                     bad += 1
                 else:
-                    print(f"noticed         [{m.name}] ({position(*places[m.name][:2])}): {', '.join(failed)}")
+                    print(f"noticed         {what}: {tests}")
                     noticed += 1
     left_out = len(mutations) - len(selected) - sum(not p for p in places.values())
     print(f"{'FAIL' if bad else 'PASS'}: {len(mutations)} mutations: {noticed} noticed, {equivalent} equivalent, "

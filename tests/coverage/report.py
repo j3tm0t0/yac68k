@@ -84,12 +84,15 @@ def read_show(path, root):
 
 
 def read_opcodes(path):
+    """{opcode: (whether it has an effective address, name)}"""
     valid = {}
     for line in path.read_text().splitlines():
-        op, _, name = line.split(" ", 2)
+        op, ea, name = (line.split(" ", 2) + ["", ""])[:3]
+        if ea not in ("ea", "-"):
+            sys.exit(f"{path} is from another version: run tests/coverage/run.sh again")
         if int(op, 16) in valid:
             sys.exit(f"{path}: {op} appears twice")
-        valid[int(op, 16)] = name
+        valid[int(op, 16)] = (ea == "ea", name)
     if len(valid) != INSTRUCTIONS or not all(0 <= op < 65536 for op in valid):
         sys.exit(f"{path}: {len(valid)} opcodes, expected {INSTRUCTIONS}")
     return valid
@@ -131,7 +134,7 @@ def find_gaps(files, valid, missing):
             if f.lines.get(line) is not False:  # else the whole line is listed above
                 gaps[(name, f"never-{outcome}@{position}", which[line], f.source[line])] = f"{name}:{line}"
     for op in missing:
-        gaps[("opcodes", "not-executed", f"{op:04x}", valid[op])] = f"{op:04x}"
+        gaps[("opcodes", "not-executed", f"{op:04x}", valid[op][1])] = f"{op:04x}"
     return gaps
 
 

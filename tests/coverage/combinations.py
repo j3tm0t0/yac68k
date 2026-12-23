@@ -17,6 +17,8 @@ import collections
 import pathlib
 import sys
 
+from report import read_opcodes
+
 MODES = ["Dn", "An", "(An)", "(An)+", "-(An)", "(d16,An)", "(d8,An,Xn)"]
 MODES7 = ["(xxx).W", "(xxx).L", "(d16,PC)", "(d8,PC,Xn)", "#<data>"]
 CONDITIONS = "RA SR HI LS CC CS NE EQ VC VS PL MI GE LT GT LE".split()
@@ -56,12 +58,9 @@ def main():
         sys.exit(f"{data}/opcodes.txt is missing: run tests/coverage/run.sh first\n\n{__doc__}")
     opcodes = collections.defaultdict(list)
     names = set()  # of the forms without an effective address
-    for line in (data / "opcodes.txt").read_text().splitlines():
-        op, ea, name = (line.split(" ", 2) + [""])[:3]
-        if ea not in ("ea", "-"):
-            sys.exit(f"{data}/opcodes.txt is from another version: run tests/coverage/run.sh again")
-        opcodes[combination(int(op, 16), ea == "ea", name)].append(int(op, 16))
-        if ea == "-":
+    for op, (ea, name) in read_opcodes(data / "opcodes.txt").items():
+        opcodes[combination(op, ea, name)].append(op)
+        if not ea:
             names.add(name)
     lists = [*ONE_KIND, *TWO_MODES, *SHIFTS, BRANCH]
     twice = {name for name in lists if lists.count(name) > 1}
