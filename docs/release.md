@@ -85,9 +85,9 @@ baselines in `tests/sst/`.
 `windows`, with MSVC and clang-cl: a Release build, the unit tests, and the bench with the test code built with
 `/EHsc` and with `/EHs-c-`. SingleStepTests and the consumer tests do not run here.
 
-`arm-cortex-m3` (Bare metal), with GCC and Clang, C++11 and C++17, on amd64 and arm64 hosts: a build without a libc.
-It fails if the core needs a symbol from outside other than `setjmp`, `longjmp`, `memset`, `memcpy` and libgcc's
-integer division. It runs a small program on QEMU and checks its output.
+`arm-cortex-m3` (Bare metal), with GCC and Clang, C++11 and C++17, on amd64 and arm64 hosts: a build without a libc. It
+fails if the core needs a symbol from outside other than `setjmp`, `longjmp`, `memset`, `memcpy`, libgcc's integer
+division and `__cxa_guard_acquire` / `__cxa_guard_release`. It runs a small program on QEMU and checks its output.
 
 CI does not check that the tag matches `project(yac68k VERSION ...)`, the changelog, or the code in the README.
 
@@ -103,13 +103,14 @@ Plan for 1.0. Run it after the public API changes of #7 are merged, not before.
 
 - **Who.** A new agent with no context from this project (not a copy of an agent that worked on it), or a person who
   has not seen the code. Record the agent's model and the full prompt in #7.
-- **What it gets.** An empty directory outside the repository with `README.md`, `docs/` without this file (it
-  describes the trial), `include/yac68k/m68k.h`, yac68k built and installed with `cmake --install` into a prefix, the
-  ROM file and its listing, and the board description below. A C++ compiler and CMake are installed. No access to
-  the repository, GitHub, other directories, the examples or the web.
+- **What it gets.** An empty directory outside the repository with `README.md`, `CHANGELOG.md`, `docs/` without this
+  file (it describes the trial), `include/yac68k/m68k.h`, yac68k built and installed with `cmake --install` into a
+  prefix, the ROM file and its listing, and the board description below. A C++ compiler and CMake are installed. No
+  access to the repository, GitHub, other directories, the examples or the web.
 - **Building.** The Quick start uses `FetchContent`, which would fetch the sources. The task says to use
   `find_package` with the installed prefix instead.
-- **Links.** Links from the README to the sources or `examples/` are not followed. Each one it wanted is a finding.
+- **Links.** Links from the README or `docs/` to the sources, the tests or `examples/` are not followed. Each one it
+  wanted is a finding.
 
 ### The board
 

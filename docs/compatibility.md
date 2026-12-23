@@ -44,14 +44,14 @@ for the exact version (`find_package(yac68k 1.2.3 EXACT)`).
 Not part of it: `m68k::detail`, `include/yac68k/m68k_internal.h`, the files in `src/` and their names, the test
 and bench programs, and the SingleStepTests baselines.
 
-The size and layout of `Cpu`, `Bus`, `Registers` and `CpuState` may change in a minor version, not in a patch
-version. Build the library with the same compiler, the same C++ version and the same `YAC68K_*` definitions as your
-program. With `find_package`, this means the installed library too.
+The size and layout of `Cpu`, `Bus`, `Registers`, `ControlRegisters` and `CpuState` may change in a minor version, not
+in a patch version. Build the library with the same compiler, the same C++ version and the same `YAC68K_*` definitions
+as your program. With `find_package`, this means the installed library too.
 
 Source compatibility holds for code that uses the API as documented. It does not cover code that:
 
-- initializes `Registers` or `CpuState` by position, or takes them apart with structured bindings (fields may be
-  added);
+- initializes `Registers`, `ControlRegisters` or `CpuState` by position, or takes them apart with structured bindings
+  (fields may be added);
 - depends on the size of a yac68k type;
 - has a method in a class derived from `Bus` with the same name as a method that a later version adds.
 
@@ -75,6 +75,7 @@ Source compatibility holds for code that uses the API as documented. It does not
 - New fields in `Registers`, where 0 means the old behaviour, for registers that all models have. Registers of later
   models go into separate structs (see [CPU models](#cpu-models)). Value-initialize a `Registers` that you fill
   yourself (`m68k::Registers r{};`), or start from `getRegisters()`.
+- New fields in `ControlRegisters` and the other register structs of later models, where 0 means the old behaviour.
 - New fields in `CpuState`, under the [saved states](#saved-states) rules.
 - New source files. Use the variables of `yac68k.cmake` / `yac68k.mk`, or all of `src/*.cpp`, not a list of your own.
 - Changes of the emulated behaviour.

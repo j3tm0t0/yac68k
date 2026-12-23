@@ -19,15 +19,15 @@ Not in a release yet. These go into 1.0. The emulated behaviour does not change.
   68000 they read 0, and `setControlRegisters()` returns false (#83).
 - `CpuState` version 3 adds `model`; version 4 adds `vbr`, `sfc` and `dfc` (#65, #83). See [below](#cpustate-versions).
 - `setModel()`, `setControlRegisters()` and `loadState()` give a compiler warning when their result is ignored, with
-  GCC and Clang, and with MSVC from C++17 (`YAC68K_NODISCARD`, which can be defined) (#65, #83).
+  GCC and Clang, and with MSVC from C++17 (`YAC68K_NODISCARD`; define it to override) (#65, #83).
 - `Cpu::endRun()`: a Bus callback can end `run()` after the current instruction (#83).
 - Several threads can construct the first `Cpu` at the same time. Bare-metal programs that link without a C++
   runtime now need `__cxa_guard_acquire` / `__cxa_guard_release`, or must build the core with
-  `-fno-threadsafe-statics`; then the first `Cpu` must be constructed before other threads construct one
-  ([docs/platforms.md](docs/platforms.md#bare-metal), #66).
+  `-fno-threadsafe-statics`. With `-fno-threadsafe-statics`, construct the first `Cpu` before other threads construct
+  one ([docs/platforms.md](docs/platforms.md#bare-metal), #66).
 - `YAC68K_LAUNDER(p)` can be defined, for a compiler without `__has_builtin` that claims GCC 7 or later but has no
   `__builtin_launder` ([docs/platforms.md](docs/platforms.md#compilers), #62).
-- `traceAtStart_` is removed (#65).
+- The unused public member `Cpu::traceAtStart_` is removed (#65).
 - The comments in `src/` are in English (#50).
 - Internal code for a future MC68881/MC68882 FPU ([docs/fpu.md](docs/fpu.md)). It is not used yet: line F opcodes
   still take the line F exception (#51, #63, #64, #70, #82, #88, #92).
@@ -48,10 +48,11 @@ The first version: `main` up to commit `e231ac9` (#46). It was never tagged.
 - CI: GCC and Clang on Linux (amd64, arm64), Apple Clang on macOS (arm64), MSVC and clang-cl on Windows, and a
   bare-metal build for ARM Cortex-M3 run on QEMU.
 
-### `CpuState` versions
+## `CpuState` versions
 
-`CpuState::VERSION` counts changes of `CpuState`. It is not the library version. Up to 1.0, `loadState()` accepts
-only the current value; convert an older state as below, then set `version` to the new value.
+`CpuState::VERSION` counts changes of `CpuState`. It is not the library version. Until the first change of `VERSION`
+after 1.0, `loadState()` accepts only the current value; convert an older state as below, then set `version` to the new
+value.
 
 | | Version 1 | Version 2 (since #11) |
 |---|---|---|
