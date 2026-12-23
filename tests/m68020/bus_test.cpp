@@ -386,10 +386,10 @@ void testTable56() {
                         CHECK(r.d[1] == want1, "%s: d1 %lx, want %lx", name, (unsigned long)r.d[1],
                               (unsigned long)want1);
                     }
-                    // 4 clocks per bus cycle: the same instruction, compared with its 1-cycle form (aligned, 32-bit
-                    // port), takes 4 clocks more for each further bus cycle
+                    // 3 clocks per bus cycle (UM 5-24, 8-9): the same instruction, compared with its 1-cycle form
+                    // (aligned, 32-bit port), takes 3 clocks more for each further bus cycle
                     if (p == 0 && o == 0) referenceCycles = cycles;
-                    CHECK(cycles - referenceCycles == 4 * (kTable56[s][o][p] - 1), "%s: %d cycles, %d for one bus "
+                    CHECK(cycles - referenceCycles == 3 * (kTable56[s][o][p] - 1), "%s: %d cycles, %d for one bus "
                           "cycle", name, cycles, referenceCycles);
                 }
             }
