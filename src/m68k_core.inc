@@ -408,15 +408,16 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     const uint32_t movemSsp = a_[7]; // A7 before the frame goes below it
     setSupervisor(true);
     tflag_ = false;
-    // In supervisor mode throughout, the frame goes below both: an (A7)+ operand above it is not overwritten
-    if (wasSuper && superNow && startSsp < a_[7]) a_[7] = startSsp;
-    // An instruction that pushes onto its own stack with -(A7) (and MOVEM to -(A7), which moves A7 at its end): the
+    // In supervisor mode throughout, the frame goes below both: an (A7)+ operand above it is not overwritten. And an
+    // instruction that pushes onto its own stack with -(A7) (and MOVEM to -(A7), which moves A7 at its end): the
     // frame goes below the operands, so that it overwrites neither what the instruction has pushed nor what it has
     // still to push or read there (4 bytes for each -(A7), whatever the size). Other data below SP is not kept, as
-    // with an interrupt (on the chip the frame always goes below SP; the manuals say nothing)
+    // with an interrupt (on the chip the frame always goes below SP; the manuals say nothing). Distances from the
+    // start SSP, modulo 2^32: SSP can wrap
     if (wasSuper && superNow) {
-        const uint32_t low = startSsp - predecA7Bytes(op, snapIrc_);
-        if (low < a_[7]) a_[7] = low;
+        if ((int32_t)(a_[7] - startSsp) > 0) a_[7] = startSsp;
+        const uint32_t pushed = predecA7Bytes(op, snapIrc_);
+        if (startSsp - a_[7] < pushed) a_[7] = startSsp - pushed;
     }
     if (frameKind != 4) {
         for (int i = 0; i < 8; i++) d_[i] = snapD_[i];
