@@ -9,7 +9,11 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
-Not in a release yet. These go into 1.0. The emulated behaviour does not change.
+## 1.0.0 (2026-12-24)
+
+The first stable version: the API follows [docs/compatibility.md](docs/compatibility.md) from here on, and
+`find_package` accepts the same major version. The MC68000 only; the 68010 and the FPU come in later versions. The
+emulated behaviour does not change from 0.1.0.
 
 - A `Cpu` can no longer be copied or moved. To snapshot or duplicate a CPU, use `saveState()` and `loadState()`
   (#62).
@@ -35,7 +39,7 @@ Not in a release yet. These go into 1.0. The emulated behaviour does not change.
 - The unused public member `Cpu::traceAtStart_` is removed (#65).
 - The comments in `src/` are in English (#50).
 - Internal code for a future MC68881/MC68882 FPU ([docs/fpu.md](docs/fpu.md)). It is not used yet: line F opcodes
-  still take the line F exception (#51, #63, #64, #70, #82, #88, #92, #95).
+  still take the line F exception (#51, #63, #64, #70, #82, #88, #92, #95, #99).
 
 ## 0.1.0 (not tagged)
 

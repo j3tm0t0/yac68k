@@ -62,11 +62,15 @@ cmake -S "$root/tests/consumer/find_package" -B "$work/find_package" -DCMAKE_BUI
     -Dyac68k_DIR="$(dirname "$config")"
 cmake --build "$work/find_package" --parallel
 run find_package "$work/find_package/consumer"
-# while the version is 0.x, another minor version is not compatible
-if cmake -S "$root/tests/consumer/find_package" -B "$work/find_package_0.2" -Dyac68k_DIR="$(dirname "$config")" \
-    -DYAC68K_REQUIRED_VERSION=0.2 >"$work/find_package_0.2.log" 2>&1; then
-    fail "find_package(yac68k 0.2) accepted version 0.1"
-fi
+# from 1.0 on, another major version is not compatible, newer or older
+for other in 2.0 0.1; do
+    if cmake -S "$root/tests/consumer/find_package" -B "$work/find_package_$other" -Dyac68k_DIR="$(dirname "$config")" \
+        -DYAC68K_REQUIRED_VERSION=$other >"$work/find_package_$other.log" 2>&1; then
+        fail "find_package(yac68k $other) accepted the installed version"
+    fi
+    grep -q "not accepted\|compatible" "$work/find_package_$other.log" ||
+        fail "find_package(yac68k $other) failed for another reason: $(cat "$work/find_package_$other.log")"
+done
 
 cmake -S "$root/tests/consumer/fetchcontent" -B "$work/fetchcontent" -DCMAKE_BUILD_TYPE=Release \
     -DYAC68K_GIT_REPOSITORY="$root" -DYAC68K_GIT_TAG="$(git -C "$root" rev-parse HEAD)"
