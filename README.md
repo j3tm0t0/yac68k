@@ -166,9 +166,10 @@ class Board : public m68k::Bus {
 };
 ```
 
-- Addresses are 24 bits (A23-A0); on the MC68020 32 bits ([CPU model](#cpu-model)). `read16` and `write16` always
-  get an even address: the core takes an address
-  error before it calls them with an odd one.
+- These rules are for the 68000 and 68010; the MC68020 splits operands into bus cycles of its own
+  ([CPU model](#cpu-model)).
+- Addresses are 24 bits (A23-A0). `read16` and `write16` always get an even address: the core takes an address error
+  before it calls them with an odd one.
 - A long word is two word accesses, usually high word first. Some go low word first, as in the SingleStepTests
   data: the write-back of a read-modify-write instruction, MOVE.L and MOVEM.L to -(An), the reads of ADDX.L /
   SUBX.L -(An), and the exception frames. If the second access takes a bus error, the first one has been made.
@@ -229,6 +230,15 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
 
 - 32 address bits on the Bus (24 on the 68EC020). The fast pages cover the first 16 MB: on the 68020, an access above
   them always goes to the Bus.
+- Bus cycles as on the chip (UM 5-5 to 5-21, Table 5-6): each operand is split into bus cycles by the port width of the
+  device, which `Bus::portWidth(addr, fc)` returns (8, 16 or 32; default 32; a fast page counts as 32), and by the
+  address. A cycle moves the bytes up to the next boundary of the port, in ascending address order. It is one call of
+  `read8`, `read16` or the new `read32` (and the writes), or two calls where no single one fits: 3 bytes, or 2 bytes at
+  an address 4n+1. `read16` / `write16` always get an even address, `read32` / `write32` a multiple of 4. The default
+  `read32` / `write32` make two 16-bit calls, high word first: a wait added with `addCycles()` in `read16` then counts
+  twice for one cycle, so override `read32` or give the area a 16-bit port. Each bus cycle costs 4 clocks for now.
+- Words and longs may be at any address: only an instruction fetch from an odd address is an address error. Every long
+  is written in ascending address order (the 68000 writes some low word first).
 - SR has T1 (bit 15), T0 (14), S (13) and M (12). `Registers::ssp` is the supervisor stack pointer that M selects:
   the ISP if M = 0, the MSP if M = 1. A write to SR that changes S or M switches A7 between USP, ISP and MSP.
 - MOVEC also reaches CACR ($002), CAAR ($802), MSP ($803) and ISP ($804).
@@ -245,9 +255,12 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   `setRegisters()` writes `Registers::ssp`, `setControlRegisters()` writes ISP and MSP: the later call wins.
 - Reset clears T1, T0 and M, sets S and the mask 7, clears VBR and CACR, and loads the ISP from vector 0. SFC, DFC, CAAR,
   MSP and USP keep their values: the manual does not say, and this is our choice.
-- Not yet: the new instructions and addressing modes, 32-bit bus cycles and port widths, the 68020 exception frames
-  (an interrupt with M = 1 does not yet clear M and stack a throwaway frame on the ISP) and trace modes (T0 is kept
-  but does not trace), the instruction cache, and the 68020 timing.
+- Not yet: the new instructions and addressing modes, wait states per address range and fast pages above 16 MB, the
+  long-word instruction prefetch (instructions are still fetched a word at a time), the 68020's bus cycles for MOVES (it
+  still makes the 68010's word cycles, with an address error at an odd address), BKPT as on the 68020 (the breakpoint
+  cycle that can return an instruction; it acts as on the 68010), the 68020 exception frames (an interrupt with M = 1
+  does not yet clear M and stack a throwaway frame on the ISP) and trace modes (T0 is kept but does not trace), the
+  instruction cache, and the 68020 timing.
 
 ### Running: reset(), step() and run()
 
@@ -397,8 +410,9 @@ processing of another bus or address error halts the CPU (double fault).
 From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions),
 `endRun()`, `setFastPage()` / `clearFastPages()`, and the functions that only read, such as `halted()`, `pc()` or
 `getRegisters()`. Call `busError()` only from the memory callbacks (`read8`, `read16`, `write8`, `write16`, `tasRead`,
-`tasWrite`, and on the 68010 `cpuSpaceRead`, `cpuSpaceWrite`) and from `interruptAck()`, not from `resetDevices()`. Do
-not call `step()`, `run()`, `reset()`, `saveState()` or `loadState()`.
+`tasWrite`, on the 68010 and 68020 `cpuSpaceRead`, `cpuSpaceWrite`, and on the 68020 `read32`, `write32`) and from
+`interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not call `step()`, `run()`, `reset()`, `saveState()`
+or `loadState()`.
 
 ### Registers and STOP
 

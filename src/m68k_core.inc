@@ -20,11 +20,12 @@ template <int MODEL> constexpr uint64_t Core<MODEL>::RUN_SLACK;
 // ---------------------------------------------------------------- bus access
 
 // Pages in the table (setFastPage) are read and written directly in host memory, without calling the Bus.
-// Bit 2 of fc tells supervisor (5, 6) from user (1, 2)
+// Bit 2 of fc tells supervisor (5, 6) from user (1, 2). The 68000 and 68010 only: the 68020 has its own bus cycles
+// (src/m68020_bus.inc)
 template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::readWordRaw(uint32_t addr, int fc) {
     cycles_ += 4;
-    addr &= busMask();
-    if (const uint8_t* p = fastPageRead(addr, fc)) {
+    addr &= 0xffffff;
+    if (const uint8_t* p = fastRead_[(fc >> 2) & 1][addr >> 16]) {
         p += addr & 0xffff;
         return (uint16_t)((p[0] << 8) | p[1]);
     }
@@ -33,8 +34,8 @@ template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::readWordRaw(uint32_t addr,
 
 template <int MODEL> YAC68K_HOT void Core<MODEL>::writeWordRaw(uint32_t addr, uint16_t v, int fc) {
     cycles_ += 4;
-    addr &= busMask();
-    if (uint8_t* p = fastPageWrite(addr, fc)) {
+    addr &= 0xffffff;
+    if (uint8_t* p = fastWrite_[(fc >> 2) & 1][addr >> 16]) {
         p += addr & 0xffff;
         p[0] = (uint8_t)(v >> 8);
         p[1] = (uint8_t)v;
@@ -45,15 +46,15 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::writeWordRaw(uint32_t addr, ui
 
 template <int MODEL> YAC68K_HOT uint8_t Core<MODEL>::readByteRaw(uint32_t addr, int fc) {
     cycles_ += 4;
-    addr &= busMask();
-    if (const uint8_t* p = fastPageRead(addr, fc)) return p[addr & 0xffff];
+    addr &= 0xffffff;
+    if (const uint8_t* p = fastRead_[(fc >> 2) & 1][addr >> 16]) return p[addr & 0xffff];
     return bus_->read8(addr, fc);
 }
 
 template <int MODEL> YAC68K_HOT void Core<MODEL>::writeByteRaw(uint32_t addr, uint8_t v, int fc) {
     cycles_ += 4;
-    addr &= busMask();
-    if (uint8_t* p = fastPageWrite(addr, fc)) {
+    addr &= 0xffffff;
+    if (uint8_t* p = fastWrite_[(fc >> 2) & 1][addr >> 16]) {
         p[addr & 0xffff] = v;
         return;
     }
@@ -63,6 +64,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::writeByteRaw(uint32_t addr, ui
 // prog = true: a PC-relative operand read (with the program space FC)
 template <int MODEL> template <int S> YAC68K_HOT uint32_t Core<MODEL>::read(uint32_t addr, bool prog) {
     int fc = prog ? fcProg() : fcData();
+    if (MODEL >= 2) return readCycles<S>(addr, fc);
     if (S == 1) return readByteRaw(addr, fc);
     if (addr & 1) addressError(addr, false, prog);
     if (S == 2) return readWordRaw(addr, fc);
@@ -71,6 +73,10 @@ template <int MODEL> template <int S> YAC68K_HOT uint32_t Core<MODEL>::read(uint
 }
 
 template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::write(uint32_t addr, uint32_t v) {
+    if (MODEL >= 2) {
+        writeCycles<S>(addr, v, fcData());
+        return;
+    }
     if (S == 1) {
         writeByteRaw(addr, (uint8_t)v, fcData());
         return;
@@ -84,16 +90,21 @@ template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::write(uint32_
     writeWordRaw(addr + 2, (uint16_t)v, fcData());
 }
 
+// The 68020 writes every long in ascending order
 template <int MODEL> template <int S> void Core<MODEL>::writeLongLowFirst(uint32_t addr, uint32_t v) {
+    if (MODEL >= 2) {
+        write<4>(addr, v);
+        return;
+    }
     if (addr & 1) addressError(addr + 2, true, false); // reported at the address of the low word, written first
     writeWordRaw(addr + 2, (uint16_t)v, fcData());
     writeWordRaw(addr, (uint16_t)(v >> 16), fcData());
 }
 
-// Write a modified value back to the address it was read from, a long word low word first.
-// That read has already checked that the address is even
+// Write a modified value back to the address it was read from. 68000 and 68010: a long word low word first, and that
+// read has already checked that the address is even. 68020: as write<S>()
 template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::writeBack(uint32_t addr, uint32_t v) {
-    if (S == 4) {
+    if (S == 4 && MODEL < 2) {
         writeWordRaw(addr + 2, (uint16_t)v, fcData());
         writeWordRaw(addr, (uint16_t)(v >> 16), fcData());
     } else {
@@ -103,6 +114,7 @@ template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::writeBack(uin
 
 template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::fetch(uint32_t addr) {
     if (addr & 1) addressError(addr, false, true);
+    if (MODEL >= 2) return (uint16_t)readCycles<2>(addr, fcProg()); // one word per fetch until the cache (M10.9)
     return readWordRaw(addr, fcProg());
 }
 
@@ -165,6 +177,10 @@ template <int MODEL> void Core<MODEL>::push32(uint32_t v) {
 }
 
 template <int MODEL> uint32_t Core<MODEL>::readPredecLong(int reg) {
+    if (MODEL >= 2) {
+        a_[reg] -= 4;
+        return read<4>(a_[reg]);
+    }
     if (a_[reg] & 1) addressError(a_[reg] - 2, false, false); // An unchanged
     a_[reg] -= 2;
     uint32_t lo = read<2>(a_[reg]);
@@ -321,10 +337,16 @@ template <int MODEL> void Core<MODEL>::reset() {
     // A bus or address error during reset halts without stacking (as a double fault)
     inGroup0_ = true;
     idle(16);
-    uint32_t hi = readWordRaw(0, FC_SUPER_PROG);
-    uint32_t sp = (hi << 16) | readWordRaw(2, FC_SUPER_PROG);
-    hi = readWordRaw(4, FC_SUPER_PROG);
-    uint32_t pc = (hi << 16) | readWordRaw(6, FC_SUPER_PROG);
+    uint32_t sp, pc;
+    if (MODEL >= 2) { // two long reads
+        sp = readCycles<4>(0, FC_SUPER_PROG);
+        pc = readCycles<4>(4, FC_SUPER_PROG);
+    } else {
+        uint32_t hi = readWordRaw(0, FC_SUPER_PROG);
+        sp = (hi << 16) | readWordRaw(2, FC_SUPER_PROG);
+        hi = readWordRaw(4, FC_SUPER_PROG);
+        pc = (hi << 16) | readWordRaw(6, FC_SUPER_PROG);
+    }
     a_[7] = sp;
     jump(pc, 0);
     inGroup0_ = false;
@@ -440,7 +462,7 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::ea(int mode, int reg
     case 3: {
         uint32_t a = a_[reg];
         // Long (An)+ with an odd address: An is not advanced, and the access that follows gives an address error
-        if (S == 4 && (a & 1)) return a;
+        if (S == 4 && oddFault(a)) return a;
         a_[reg] += (S == 1 && reg == 7) ? 2 : S;
         return a;
     }
@@ -655,5 +677,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 } // namespace detail
 } // namespace m68k
 
+#include "m68020_bus.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"
