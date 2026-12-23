@@ -215,10 +215,14 @@ void runOne(uint64_t seed, Counts& n) {
         }
         const bool faulted = cpu.pc() == HANDLER;
         ok = ok && walk == want.walk && faulted == want.fault;
-        if (ok && faulted) { // the frame: FC 5 to the stack, and the vector
-            for (size_t k = i; ok && k < bus.calls.size(); k++)
-                ok = bus.calls[k].fc == 5 && (bus.calls[k].address == 8 || (bus.calls[k].address >= STACK - 14 &&
-                                                                              bus.calls[k].address < STACK));
+        if (ok && faulted) { // the frame: writes to the stack with FC 5, then one read of the vector, and nothing else
+            ok = bus.calls.size() > i + 1;
+            for (size_t k = i; ok && k + 1 < bus.calls.size(); k++) {
+                const Call& x = bus.calls[k];
+                ok = x.size != 0 && x.write && x.fc == 5 && x.address >= STACK - 14 && x.address < STACK;
+            }
+            const Call& v = bus.calls.back();
+            ok = ok && v.size == 4 && !v.write && v.fc == 5 && v.address == 8;
         }
         if (ok && !faulted) {
             ok = i < bus.calls.size() && bus.calls[i].fc == fc && bus.calls[i].write == write &&
@@ -263,6 +267,14 @@ int main(int argc, char** argv) {
     if (runs < 1) {
         printf("usage: %s [runs, from 1]\n", argv[0]);
         return 2;
+    }
+    {
+        TestBus bus;
+        m68k::Cpu cpu(&bus);
+        if (!cpu.setModel(m68k::Model::M68030)) {
+            printf("SKIP: no MC68030 in this build\n");
+            return 0;
+        }
     }
     Counts n;
     for (long seed = 1; seed <= runs; seed++) runOne((uint64_t)seed, n);
