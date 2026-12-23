@@ -369,7 +369,7 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     const uint16_t op = instrOp_;
     const bool restart = (istate_ & IS_RESTART) != 0, inMovem = (istate_ & IS_MOVEM) != 0;
     const int n = restart ? 0 : cycleNo();
-    const int writes = restart ? 0 : (writeNo() < 64 ? writeNo() : 64);
+    const int writes = restart ? 0 : writeNo() & 63; // at most 32 (MOVEM.L): the log of 64 does not wrap
     // The data of the completed reads, but those of MOVEM's transfers before the current one
     uint16_t reads[64];
     int logN = 0;
