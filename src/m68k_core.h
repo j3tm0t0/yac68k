@@ -21,8 +21,8 @@
 namespace m68k {
 namespace detail {
 
-// MODEL: 0 for the MC68000, 1 for the MC68010 (in builds with YAC68K_WITH_68010). Core<MODEL> adds no data members to CpuCore, so that Cpu can hold
-// any model's core in the same storage.
+// MODEL: 0 for the MC68000, 1 for the MC68010 (in builds with YAC68K_WITH_68010). Core<MODEL> adds no data members
+// to CpuCore, so that Cpu can hold any model's core in the same storage.
 template <int MODEL> class Core : public CpuCore {
 public:
     explicit Core(Bus* bus) : CpuCore(bus) {}
