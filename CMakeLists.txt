@@ -256,6 +256,16 @@ if(YAC68K_BUILD_TESTS)
   if(YAC68K_SST_DIR AND NOT YAC68K_HAVE_DIRENT_H)
     message(FATAL_ERROR "YAC68K_SST_DIR is set, but the SST runner needs <dirent.h>")
   endif()
+  # itest of Motorola's M68060 Software Package on the 68020 (tests/itest/fetch.sh): added only when the file is given
+  set(YAC68K_ITEST_SA "" CACHE FILEPATH "itest.sa (tests/itest/fetch.sh); empty: no itest test")
+  if(YAC68K_ITEST_SA AND NOT YAC68K_WITH_68020)
+    message(FATAL_ERROR "YAC68K_ITEST_SA is set, but itest needs YAC68K_WITH_68020")
+  endif()
+  if(YAC68K_ITEST_SA)
+    add_executable(yac68k_itest_runner tests/itest/itest_runner.cpp)
+    target_link_libraries(yac68k_itest_runner PRIVATE yac68k::yac68k)
+    add_test(NAME itest COMMAND yac68k_itest_runner ${YAC68K_ITEST_SA})
+  endif()
   if(YAC68K_SST_DIR)
     add_test(NAME sst COMMAND yac68k_sst_runner --baseline ${CMAKE_CURRENT_SOURCE_DIR}/tests/sst/baseline.txt
                               --order-baseline ${CMAKE_CURRENT_SOURCE_DIR}/tests/sst/bus_order_baseline.txt
