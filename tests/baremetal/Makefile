@@ -9,7 +9,7 @@ CROSS ?= arm-none-eabi-
 COMPILER ?= gcc
 CXXSTD ?= -std=c++11
 QEMU ?= qemu-system-arm
-BUILD := build-$(COMPILER)
+BUILD := build-$(COMPILER)$(subst -std=,-,$(CXXSTD))
 
 ARCH := -mcpu=cortex-m3 -mthumb -mfloat-abi=soft
 ifeq ($(COMPILER),clang)
@@ -54,10 +54,14 @@ $(BUILD)/setjmp.S.o: setjmp.S | $(BUILD)
 $(BUILD):
 	mkdir -p $@
 
+# The core's objects, for the symbol check in CI
+core-objs:
+	@echo $(addprefix $(BUILD)/,$(addsuffix .o,$(notdir $(YAC68K_SRCS))))
+
 run: $(BUILD)/baremetal.elf
 	$(QEMU) -M mps2-an385 -cpu cortex-m3 -nographic -monitor none -serial none \
 		-semihosting-config enable=on,target=native -kernel $<
 
 clean:
-	rm -rf build-gcc build-clang
-.PHONY: run clean
+	rm -rf build-*
+.PHONY: run clean core-objs

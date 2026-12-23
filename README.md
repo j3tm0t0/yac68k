@@ -158,7 +158,8 @@ the core is linked (no `--gc-sections`), also those the test does not call. What
   [setjmp.S](tests/baremetal/setjmp.S), [baremetal_setjmp.h](tests/baremetal/baremetal_setjmp.h)).
 - libgcc for 64-bit division (`__aeabi_ldivmod`, used by DIVS). Outside themselves, the core's objects may refer only
   to `setjmp` / `longjmp`, libgcc's integer division (`__aeabi_*div*`) and `memset` / `memcpy` (CI checks this with
-  `nm`). With the GCC and Clang versions in CI, they refer to `setjmp`, `longjmp` and `__aeabi_ldivmod` only.
+  `nm`). With the GCC and Clang versions in CI at the time of writing, they referred to `setjmp`, `longjmp` and
+  `__aeabi_ldivmod` only (CI prints the list).
 - `operator delete`, because `m68k::Bus` has a virtual destructor (the deleting destructor of a `Bus` subclass refers
   to it; it is not called unless you delete a bus). As C++14 and later, the sized `operator delete(void*, size_t)`.
 - Depending on the compiler and options, `__cxa_pure_virtual` and `memset` / `memcpy` (Clang may use

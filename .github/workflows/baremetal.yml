@@ -38,10 +38,10 @@ jobs:
         run: |
           # setjmp / longjmp (YAC68K_SETJMP_HEADER), libgcc's integer division and memset / memcpy only.
           # The link (without --gc-sections) also fails if any of them is missing.
-          b=tests/baremetal/build-${{ matrix.compiler }}
-          undef=$(arm-none-eabi-nm -u "$b/m68k.cpp.o" "$b/m68k_state.cpp.o" | awk 'NF == 2 && $1 == "U" {print $2}' | sort -u)
+          objs=$(make -s -C tests/baremetal core-objs COMPILER=${{ matrix.compiler }} CXXSTD=-std=${{ matrix.std }})
+          undef=$(cd tests/baremetal && arm-none-eabi-nm -u $objs | awk 'NF == 2 && $1 == "U" {print $2}' | sort -u)
           echo "$undef"
-          if echo "$undef" | grep -Ev '^(setjmp|longjmp|memset|memcpy|__aeabi_u?(i|l)div(mod)?)$'; then
+          if echo "$undef" | grep -Ev '^(setjmp|longjmp|memset|memcpy|__aeabi_u?(idiv|idivmod|ldivmod))$'; then
             echo "unexpected symbols"
             exit 1
           fi
