@@ -154,6 +154,9 @@ path that does not depend on `-I`.
 The test data is not part of this repository. `tests/sst/fetch.sh` fetches it with git at the pinned commit
 (into `build-sst/m68000` by default, ignored by git); CI caches it. `yac68k_sst_runner` (`tests/sst/sst_runner.cpp`)
 reads the `v1/*.json.bin` files directly (no conversion to JSON) and prints the pass counts per file and in total.
+Its last line says whether the final state of every test and of every run with the trace exception was right:
+`ALL PASS (final state): ...` or `NOT ALL PASS (final state): ...: <n>`. It does not include the bus order and timing
+columns of the table, and it does not change the exit code, which only reflects the baselines (below).
 
 ```sh
 tests/sst/fetch.sh
