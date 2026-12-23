@@ -45,6 +45,8 @@ cd build && ctest
   bus error frames, `run()` across a bus error, `loadState()` checks.
 - `fpu_arith_test`: the arithmetic of a future MC68881/MC68882 (`src/fpu_*.cpp`, internal, see
   [fpu.md](fpu.md)): cases from its User's Manual, and a checksum over 20,000 generated cases.
+- `fpu_test`: the registers and command words of the same FPU (`src/fpu.cpp`): all 65,536 command words against a table
+  written from the manual, control registers, FMOVEM, reset and saved state.
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
   (LGPL), which nothing else uses. Many operands are next to the hard places: table entries and the midpoints between
