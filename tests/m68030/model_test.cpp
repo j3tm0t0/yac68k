@@ -115,6 +115,16 @@ public:
     void write32(uint32_t a, uint32_t v, int fc) override { out(a, 4, v, fc); }
     uint8_t tasRead(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
     void tasWrite(uint32_t a, uint8_t v, int fc) override { out(a, 1, v, fc); }
+    // CPU space (coprocessor cycles among them): counted, and nothing answers, as with the default
+    int cpuCalls = 0;
+    bool cpuSpaceRead(uint32_t, int, uint32_t&) override {
+        cpuCalls++;
+        return false;
+    }
+    bool cpuSpaceWrite(uint32_t, int, uint32_t) override {
+        cpuCalls++;
+        return false;
+    }
 };
 
 // NOPs; vectors at 0 to handlers of one RTE each; what returns take from both stacks: SR or CCR $2700, an even PC,
@@ -167,6 +177,7 @@ void start(m68k::Cpu& cpu, Mem& mem, uint16_t op, uint16_t ext, uint16_t sr, boo
     expect("start", "setControlRegisters() refused", cpu.setControlRegisters(c));
     cpu.setRegisters(r);
     mem.count = 0;
+    mem.cpuCalls = 0;
 }
 
 // The step took exception v from the instruction at CODE with a format $0 frame (UM30 8-9 to 8-11): the handler, the
@@ -225,6 +236,8 @@ void testOpcodeMap() {
                         own++;
                         if (expect(name, "the 68030 halted", !cpu30.halted()))
                             checkException(name, cpu30, mem30, sr, rule);
+                        // Decoded as such: no coprocessor cycle with ID 0 (UM30 8-10, 9-64; README)
+                        check(name, "CPU space calls", (unsigned long long)mem30.cpuCalls, 0);
                     } else {
                         compared++;
                         start(cpu20, mem20, op, ext, sr, odd != 0);
@@ -234,7 +247,8 @@ void testOpcodeMap() {
                         cpu30.getRegisters(b);
                         bool same = memcmp(a.d, b.d, sizeof a.d) == 0 && memcmp(a.a, b.a, sizeof a.a) == 0 &&
                                     a.usp == b.usp && a.ssp == b.ssp && a.sr == b.sr && a.pc == b.pc &&
-                                    cpu20.halted() == cpu30.halted() && mem20.count == mem30.count;
+                                    cpu20.halted() == cpu30.halted() && cpu20.stopped() == cpu30.stopped() &&
+                                    mem20.count == mem30.count;
                         for (int i = 0; same && i < mem20.count && i < 256; i++) same = mem20.log[i] == mem30.log[i];
                         ControlRegisters c20, c30;
                         cpu20.getControlRegisters(c20);
@@ -255,6 +269,13 @@ void testOpcodeMap() {
 
 bool movecCode(uint16_t code) { return code <= 0x002 || (code >= 0x800 && code <= 0x804); }
 
+// The eight registers of MOVEC in the order of their codes, with a value to write into each
+const struct {
+    const char* name;
+    uint32_t write;
+} kMovec[] = {{"SFC", 5}, {"DFC", 2}, {"CACR", 0x2201}, {"USP", 0x00056780}, {"VBR", 0x00023450},
+              {"CAAR", 0x00fedc80}, {"MSP", 0x00067770}, {"ISP", 0x00078880}};
+
 void testMovec() {
     if (!cpu30.setModel(Model::M68030)) return;
     fill(mem30);
@@ -264,11 +285,38 @@ void testMovec() {
             snprintf(name, sizeof name, "MOVEC %s code %03x", dir ? "D1,Rc" : "Rc,D1", code);
             const uint16_t op = dir ? 0x4e7b : 0x4e7a;
             start(cpu30, mem30, op, (uint16_t)(0x1000 | code), 0x2700, false);
+            const int k = code < 0x800 ? code : code - 0x800 + 3; // the index in kMovec
+            if (movecCode(code)) {
+                // Distinct values in every control register, and in D1 one for the register written
+                ControlRegisters c;
+                cpu30.getControlRegisters(c);
+                c.sfc = 3;
+                c.dfc = 6;
+                c.cacr = 0x0101; // EI, ED
+                c.vbr = 0x00012340;
+                c.caar = 0x00abcde0;
+                c.msp = 0x00066660;
+                c.isp = SSP; // M clear: the active SSP
+                expect(name, "setControlRegisters()", cpu30.setControlRegisters(c));
+                Registers r;
+                cpu30.getRegisters(r);
+                r.usp = 0x00045670;
+                if (dir) r.d[1] = kMovec[k].write;
+                cpu30.setRegisters(r);
+            }
             cpu30.step();
             if (movecCode(code)) {
                 Registers r;
                 cpu30.getRegisters(r);
                 check(name, "PC (the next instruction)", r.pc, CODE + 4);
+                ControlRegisters c;
+                cpu30.getControlRegisters(c);
+                const uint32_t now[] = {c.sfc, c.dfc, c.cacr, r.usp, c.vbr, c.caar, c.msp, c.isp};
+                const uint32_t before[] = {3, 6, 0x0101, 0x00045670, 0x00012340, 0x00abcde0, 0x00066660, SSP};
+                if (!dir) check(name, "D1 (the register read)", r.d[1], before[k]);
+                for (int i = 0; i < 8; i++)
+                    check(name, kMovec[i].name, now[i], dir && i == k ? kMovec[k].write : before[i]);
+                if (dir && code == 0x804) check(name, "A7 (the ISP, M clear)", r.ssp, kMovec[k].write);
             } else {
                 checkException(name, cpu30, mem30, 0x2700, 4);
             }
@@ -308,6 +356,19 @@ void testCacr() {
         ControlRegisters c;
         cpu.getControlRegisters(c);
         check(name, "getControlRegisters() CACR", c.cacr, k.bits);
+        // Each bit on its own through MOVEC: a kept bit reads back, a clear or reserved bit reads 0
+        for (int b = 0; b < 16; b++) {
+            start(cpu, mem30, code[0], code[1], 0x2700, false);
+            for (int i = 0; i < 4; i++) mem30.put(CODE + 2 * (uint32_t)i, 2, code[i]);
+            cpu.getRegisters(r);
+            r.d[1] = 1u << b;
+            r.d[2] = 0x5555aaaa;
+            cpu.setRegisters(r);
+            cpu.step();
+            cpu.step();
+            cpu.getRegisters(r);
+            check(name, "MOVEC CACR,D2 after one bit written", r.d[2], k.bits & (1u << b));
+        }
         mem30.undo();
         // setControlRegisters(): the bits are kept, the clear bits read 0 (m68k.h ControlRegisters)
         c.cacr = 0;
@@ -344,6 +405,19 @@ MmuRegisters validMmu() {
     return m;
 }
 
+// Other values that it accepts, each register different from validMmu(): TC PS 12 IS 8 TIA 8 TIB 4; CRP DT 3; SRP
+// DT 1 (a page descriptor); TT0 without CI, R/W, RWM; TT1 with base $7F; MMUSR N 1
+MmuRegisters otherMmu() {
+    MmuRegisters m;
+    m.tc = 0x80c88400;
+    m.crp = (0x0123ULL << 48) | (3ULL << 32) | 0x00abc000;
+    m.srp = (0x7fffULL << 48) | (1ULL << 32) | 0x00100000;
+    m.tt0 = 0x01ff8000;
+    m.tt1 = 0x7f008107;
+    m.mmusr = 0x0001;
+    return m;
+}
+
 bool sameMmu(const MmuRegisters& a, const MmuRegisters& b) {
     return a.tc == b.tc && a.crp == b.crp && a.srp == b.srp && a.tt0 == b.tt0 && a.tt1 == b.tt1 && a.mmusr == b.mmusr;
 }
@@ -366,7 +440,7 @@ void testReset() {
     fill(mem30);
     Registers r;
     cpu.getRegisters(r);
-    r.sr = 0xd71f; // T1 T0 M, mask 7
+    r.sr = 0xd21f; // T1 T0 M, mask 2
     r.usp = 0x1234;
     cpu.setRegisters(r);
     ControlRegisters c;
@@ -481,6 +555,15 @@ void testSetModel() {
             }
             // The MMU registers: cleared by a change of model (m68k.h); 0 on a model without them
             if (from != to) expect(name, "MMU registers not 0 after the change", zeroMmu(mmuOf(cpu)));
+            // Not a change: the 68030 keeps them
+            if (from == to && to == Model::M68030)
+                expect(name, "MMU registers not kept", sameMmu(mmuOf(cpu), validMmu()));
+            // Back to the 68030: still 0 (not kept out of sight)
+            if (from == Model::M68030 && to != from) {
+                expect(name, "setModel() back to the 68030", cpu.setModel(Model::M68030));
+                expect(name, "MMU registers not 0 back on the 68030", zeroMmu(mmuOf(cpu)));
+                expect(name, "setModel() to again", cpu.setModel(to));
+            }
             // The state is one that loadState() takes again
             static CpuState st;
             cpu.saveState(st);
@@ -492,8 +575,8 @@ void testSetModel() {
 
 // ---- setMmuRegisters() (m68k.h; UM30 9-52 to 9-59) ----
 
-// One value to refuse: the valid set with one field changed (and TT1 changed to another valid value as well, which
-// must not be kept either)
+// One value to refuse: one register of validMmu() changed to a value to refuse, every other register changed to the
+// valid one of otherMmu(), which must not be kept either
 struct Refusal {
     char what[64];
     MmuRegisters m;
@@ -506,7 +589,6 @@ int refusals(Refusal* out) {
         if (bit >= 0) snprintf(out[n].what, sizeof out[n].what, "%s %d", what, bit);
         else snprintf(out[n].what, sizeof out[n].what, "%s", what);
         out[n].m = v;
-        out[n].m.tt1 = 0x00000000; // a valid change in another register
         return out[n++].m;
     };
     // Bits that the manual shows as 0 (UM30 Figures 9-35 to 9-38)
@@ -529,6 +611,17 @@ int refusals(Refusal* out) {
     // Root pointers with DT 0 (UM30 9-53)
     add("CRP: DT 0", -1).crp = v.crp & ~(3ULL << 32);
     add("SRP: DT 0", -1).srp = v.srp & ~(3ULL << 32);
+    // The other registers: valid changes
+    const MmuRegisters o = otherMmu();
+    for (int i = 0; i < n; i++) {
+        MmuRegisters& m = out[i].m;
+        if (m.tc == v.tc) m.tc = o.tc;
+        if (m.crp == v.crp) m.crp = o.crp;
+        if (m.srp == v.srp) m.srp = o.srp;
+        if (m.tt0 == v.tt0) m.tt0 = o.tt0;
+        if (m.tt1 == v.tt1) m.tt1 = o.tt1;
+        if (m.mmusr == v.mmusr) m.mmusr = o.mmusr;
+    }
     return n;
 }
 
@@ -583,6 +676,8 @@ void testMmuRegisters() {
         check(name, "TC", mmuOf(cpu).tc, m.tc);
         m.tc = 0x80c88400; // PS 12 IS 8 TIA 8 TIB 4 (IS counts)
         expect(name, "TC with IS refused", cpu.setMmuRegisters(m));
+        expect(name, "the other valid values", cpu.setMmuRegisters(otherMmu()));
+        expect(name, "the other valid values: not read back", sameMmu(mmuOf(cpu), otherMmu()));
         expect(name, "back to the valid values", cpu.setMmuRegisters(v));
     }
     // Each refusal on its own: false, and nothing changed (also the valid change of TT1 in the same call)
@@ -605,9 +700,7 @@ void testMmuState() {
     if (!a.setModel(Model::M68030) || !b.setModel(Model::M68030)) return;
     const char* name = "MMU registers and loadState()";
     const MmuRegisters v = validMmu();
-    MmuRegisters w = v;
-    w.tt0 = 0x00000000;
-    w.mmusr = 0x0001;
+    const MmuRegisters w = otherMmu(); // all six registers differ
     expect(name, "setMmuRegisters() a", a.setMmuRegisters(v));
     expect(name, "setMmuRegisters() b", b.setMmuRegisters(w));
     static CpuState st;
