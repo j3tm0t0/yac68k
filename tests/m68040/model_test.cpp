@@ -159,10 +159,12 @@ public:
     int cpuCalls = 0, cpuSize = 0;
     uint32_t cpuAddr = 0, answerValue = 0;
     bool answer = false;
+    bool fail = false; // Cpu::busError() in the call
     bool cpuSpaceRead(uint32_t a, int size, uint32_t& value) override {
         cpuCalls++;
         cpuAddr = a;
         cpuSize = size;
+        if (fail && cpu) cpu->busError(a, false, 7);
         if (answer) value = answerValue;
         return answer;
     }
@@ -540,6 +542,27 @@ void testMovec() {
             clearMmu(cpu40);
             mem40.undo();
         }
+    // With M set, A7 is the MSP
+    for (int i = 0; i < 4; i++) {
+        const char* const name = i & 1 ? "MOVEC to the ISP, M set" : "MOVEC to the MSP, M set";
+        const uint16_t w[] = {(uint16_t)(i < 2 ? 0x4e7b : 0x4e7a), (uint16_t)(0x1803 + (i & 1))};
+        program(mem40, w, 2);
+        start(cpu40, mem40, 0x3700);
+        Registers r;
+        cpu40.getRegisters(r);
+        r.d[1] = 0x6600;
+        cpu40.setRegisters(r);
+        cpu40.step();
+        cpu40.getRegisters(r);
+        ControlRegisters c;
+        cpu40.getControlRegisters(c);
+        if (i >= 2) check(i & 1 ? "MOVEC from the ISP, M set" : "MOVEC from the MSP, M set", "D1", r.d[1],
+                          i & 1 ? SSP : MSP);
+        check(name, "MSP", c.msp, i == 0 ? 0x6600 : MSP);
+        check(name, "ISP", c.isp, i == 1 ? 0x6600 : SSP);
+        check(name, "A7", r.ssp, i == 0 ? 0x6600 : MSP);
+        mem40.undo();
+    }
     // User mode: a privilege violation, whatever the code (UM40 8-9)
     const uint16_t kCodes[] = {0x000, 0x002, 0x003, 0x802, 0x807, 0xfff};
     for (uint16_t c : kCodes) {
@@ -989,16 +1012,19 @@ void testTraps() {
 void testBreakpoint() {
     fill(mem40);
     for (int n = 0; n < 8; n++)
-        for (int answered = 0; answered < 2; answered++) {
+        for (int answered = 0; answered < 3; answered++) { // 2: a bus error
             char name[64];
-            snprintf(name, sizeof name, "BKPT #%d%s", n, answered ? ", answered" : "");
+            snprintf(name, sizeof name, "BKPT #%d%s", n, answered == 2 ? ", bus error" : answered ? ", answered" : "");
             program(mem40, (uint16_t)(0x4848 + n), NOP);
             start(cpu40, mem40, 0x2000);
-            mem40.answer = answered != 0;
+            mem40.answer = answered == 1;
+            mem40.fail = answered == 2;
+            mem40.cpu = &cpu40;
             mem40.answerValue = 0x7055; // MOVEQ #$55,D0
             mem40.cpuAddr = 0xffffffff;
             cpu40.step();
-            mem40.answer = false;
+            mem40.answer = mem40.fail = false;
+            mem40.cpu = nullptr;
             checkFrame(name, cpu40, mem40, SSP - 8, 0, 4, 0x2000, CODE);
             check(name, "breakpoint cycles", (unsigned long long)mem40.cpuCalls, 1);
             check(name, "address", mem40.cpuAddr, 0);
@@ -1298,7 +1324,8 @@ void testInterrupts() {
         check(name, "master stack: SR, S may be set (UM40 8-15)", mem40.get(MSP - 8, 2) & ~S, sr & ~S);
         check(name, "master stack: PC", mem40.get(MSP - 6, 4), CODE);
         check(name, "interrupt stack: format $1", mem40.get(SSP - 2, 2), vbrFrame(1, 27));
-        check(name, "interrupt stack: S and M in the SR", mem40.get(SSP - 8, 2) & (S | M), S | M);
+        // UM40 8-15: S set and the mask of the interrupt; M: a choice
+        check(name, "interrupt stack: SR", mem40.get(SSP - 8, 2), (uint16_t)((sr & ~0x0700) | S | M | 0x0300));
         check(name, "interrupt stack: PC", mem40.get(SSP - 6, 4), CODE);
         cpu40.step(); // RTE
         cpu40.getRegisters(r);
@@ -1318,7 +1345,7 @@ void testInterrupts() {
 int split(uint32_t addr, int size, Call* out) {
     int n = 0;
     while (size > 0) {
-        const int part = (addr & 1) || size == 1 ? 1 : (addr & 2) || size == 2 ? 2 : 4;
+        const int part = (addr & 1) || size == 1 ? 1 : (addr & 2) || size < 4 ? 2 : 4;
         out[n].addr = addr;
         out[n++].size = part;
         addr += (uint32_t)part;
