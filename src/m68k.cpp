@@ -390,6 +390,7 @@ void Cpu::reset() {
     a_[7] = sp;
     jump(pc, 0);
     inGroup0_ = false;
+    faultPcSet_ = false; // jump() が置いた値を残さない (状態保存の値をリセット前の PC によらないようにする)
 }
 
 // 1 命令 (または例外処理 1 回) を実行する。setjmp は呼び出し側で済ませておく

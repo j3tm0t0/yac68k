@@ -269,13 +269,13 @@ exception clears T before a trace exception would be taken). What the core does:
   word for the other modes, and V and C are cleared.
 
 Bus errors use the same exception processing (8 internal cycles and the same stacked PC and IR) after the faulting
-bus cycle; a byte -(An) operand or MOVE.B to -(An) is treated like the word one there, and a bus error on the fetch
-at a branch target stacks what an odd branch target would (a bus error on the first fetch of an exception handler
-stacks the handler's address). The address register and
-MOVE.L flag rules above are applied only for odd addresses, so after a bus error An and the flags can differ from an
-address error at the same point. The data has no bus errors and no odd stack pointer (pushes by BSR, JSR, PEA, LINK
-or exception processing), so these cases are not tested against it. An odd vector in exception processing still
-stacks the vector - 4 with I/N = 1, as before (its cycles changed like every address error).
+bus cycle; a byte -(An) operand or MOVE.B to -(An) is treated like the word one there, and a bus error on either
+fetch at a branch target stacks what an odd branch target would (on the fetches of an exception handler, the
+handler's address). A bus error later in an instruction stacks the PC set up for its earlier accesses. The address
+register and MOVE.L flag rules above are applied only for odd addresses, so after a bus error An and the flags can
+differ from an address error at the same point. The data has no bus errors and no odd stack pointer (pushes by BSR,
+JSR, PEA, LINK or exception processing), so these cases are not tested against it. An odd vector in exception
+processing still stacks the vector - 4 with I/N = 1, as before (its cycles changed like every address error).
 
 ## License
 
