@@ -27,6 +27,7 @@ const uint16_t kVectorProtocolViolation = 13;
 const uint16_t kProtocolViolation = kMidInstruction | kVectorProtocolViolation;
 
 // Format words (UM Table 6-6): the version and the number of bytes that follow the first long word of the frame
+const uint16_t kComeAgainFormat = 0x0100;
 const uint16_t kInvalidFormat = 0x0200;
 const uint16_t kIdleFormat = 0x1f18;
 const uint16_t kBusyFormat = 0x1fb4;
@@ -72,6 +73,12 @@ void Mc68881::reset() {
     dn_ = data_[0] = data_[1] = data_[2] = fpsr_ = 0;
     frameLongs_ = 0;
     for (uint32_t& x : frame_) x = 0;
+    busy_ = 0;
+}
+
+void Mc68881::setTiming(bool on) {
+    timing_ = on;
+    if (!on) busy_ = 0;
 }
 
 uint16_t Mc68881::read16(uint32_t address) {
@@ -95,7 +102,8 @@ void Mc68881::write16(uint32_t address, uint16_t value) {
         if (model_ == FpuModel::MC68881 || (phase_ == kException && primitive_ == kProtocolViolation)) {
             fpu_.acknowledgeException();
         }
-        stop();
+        // The MC68882 completes an earlier instruction (UM 7-4)
+        stop(model_ == FpuModel::MC68881);
         break;
     case 0x06: restore(value); break;
     case 0x0a: start(kCommand, value); break;
@@ -169,6 +177,16 @@ bool Mc68881::readsAgain(const Command& c) const {
 }
 
 uint16_t Mc68881::nextResponse() {
+    if (busy_) {
+        switch (phase_) {
+        case kCommand:
+        case kCondition: // waits for the earlier instruction (UM 8-7)
+        case kRequest: return kNullComeAgain;
+        case kRelease: phase_ = kIdle; return kNullExecuting;
+        case kIdle: return kNullExecuting;
+        default: break;
+        }
+    }
     switch (phase_) {
     case kIdle: return kNullIdle;
     case kRelease: phase_ = kIdle; return kNullExecuting;
@@ -190,7 +208,7 @@ uint16_t Mc68881::firstResponse() {
     switch (c.transfer) {
     case kIllegal: return exception(kPreInstruction | kPassAddress | kVectorLineF);
     case kNoTransfer:
-        fpu_.execute(c, 0, 0, data_);
+        execute(c);
         phase_ = kIdle;
         return kNullExecuting | pass;
     case kOperandOut:
@@ -239,10 +257,21 @@ uint16_t Mc68881::request() {
     return (uint16_t)((kEvaluateOut | c.ea << 8 | c.length) & (again ? 0xffff : 0x7fff));
 }
 
+// An instruction with arithmetic. Its results are there at once, but nothing can see them before the time is over.
+int Mc68881::execute(const Command& c) {
+    const uint32_t before = fpu_.status();
+    const int vector = fpu_.execute(c, 0, dn_, data_);
+    if (timing_) {
+        busy_ = fpu_.clocks();
+        fpsr_ = before;
+    }
+    return vector;
+}
+
 // FMOVE to memory: the whole instruction, before the operand is requested
 void Mc68881::convert() {
     fpsr_ = fpu_.status();
-    vector_ = (uint8_t)fpu_.execute(command(), 0, dn_, data_);
+    vector_ = (uint8_t)execute(command());
 }
 
 uint16_t Mc68881::readSelect() {
@@ -324,8 +353,15 @@ void Mc68881::received(const Command& c) {
         fpu_.writeRegister(list[registers_++], data_);
         beginTransfer(registers_ < count ? kTransferIn : kIdle);
     } else {
-        fpu_.execute(c, 0, 0, data_);
-        phase_ = c.transfer == kOperandIn ? kRelease : kIdle;
+        if (c.transfer == kControlIn) {
+            fpu_.execute(c, 0, 0, data_);
+            phase_ = kIdle;
+            return;
+        }
+        execute(c);
+        phase_ = kRelease;
+        // The operand needs some more clocks to get from the operand register to the inside of the FPU (UM 8-24)
+        if (timing_) busy_ += c.length == 8 ? 5 : 3;
     }
 }
 
@@ -373,14 +409,22 @@ bool Mc68881::keepsException() const {
 }
 
 void Mc68881::violation() {
-    stop();
+    stop(true);
     exception(kProtocolViolation);
 }
 
-// Ends the dialog. FMOVE to memory changed nothing if its operand was not read to the end (UM 7-4)
-void Mc68881::stop() {
+// Ends the dialog. FMOVE to memory changed nothing if its operand was not read to the end (UM 7-4). earlier: also ends
+// an instruction without a dialog that the FPU is still busy with. Of that one only the FP register has changed.
+void Mc68881::stop(bool earlier) {
     const bool converted = phase_ == kConverting || phase_ == kRequest || phase_ == kTransferOut;
-    if (converted && command().transfer == kOperandOut) fpu_.setStatus(fpsr_);
+    if (converted && command().transfer == kOperandOut) {
+        fpu_.setStatus(fpsr_);
+        busy_ = 0;
+    } else if (busy_ && earlier) {
+        fpu_.setStatus(fpsr_);
+        fpu_.acknowledgeException(); // the instruction did not get as far as its exception
+        busy_ = 0;
+    }
     phase_ = kIdle;
     address_ = 0;
 }
@@ -402,6 +446,7 @@ int Mc68881::framePosition() const {
 // instruction is in progress and no exception is pending.
 uint16_t Mc68881::save() {
     if (phase_ == kSaveFrame || phase_ == kRestoreFrame) return kInvalidFormat;
+    if (busy_) return kComeAgainFormat;
     if (phase_ == kIdle && !fpu_.used()) {
         address_ = 0;
         return 0;
@@ -447,7 +492,7 @@ void Mc68881::restore(uint16_t format) {
         restore_ = format;
         return;
     }
-    stop();
+    stop(true);
     restore_ = kInvalidFormat;
     const int unit = unitLongs();
     if (format != kIdleFormat + 4 * unit && format != kBusyFormat + 4 * unit) return;
@@ -509,6 +554,7 @@ void Mc68881::saveState(Mc68881State& s) const {
     s.fpsr = fpsr_;
     s.frameLongs = frameLongs_;
     for (int i = 0; i <= kUnitData; i++) s.frame[i] = frame_[i];
+    s.clocks = busy_;
 }
 
 bool Mc68881::loadState(const Mc68881State& s) {
@@ -525,6 +571,9 @@ bool Mc68881::loadState(const Mc68881State& s) {
     const bool dialog = s.phase >= kConverting && s.phase <= kTransferOut;
     if (dialog && reportsExceptions(c.transfer) && fpu.pendingException()) valid = false;
     if (s.address > (model_ == FpuModel::MC68882)) valid = false;
+    // Before the transfer of an operand from the FPU, or after the dialog. Another command may wait already.
+    const bool converted = (s.phase == kConverting || s.phase == kRequest) && c.transfer == kOperandOut;
+    if (s.clocks && !converted && (s.phase == kException || s.phase > kCondition)) valid = false;
     if (!valid) return false;
     switch (s.phase) {
     case kException: valid = isException(s.primitive); break;
@@ -562,6 +611,7 @@ bool Mc68881::loadState(const Mc68881State& s) {
     fpsr_ = s.fpsr;
     frameLongs_ = s.frameLongs;
     for (int i = 0; i <= kUnitData; i++) frame_[i] = s.frame[i];
+    busy_ = timing_ ? s.clocks : 0;
     return true;
 }
 

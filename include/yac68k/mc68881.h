@@ -5,7 +5,7 @@
 // so on. Mc68881 has these registers (CIR, coprocessor interface registers) and the dialog; Fpu does the instructions.
 // Written from the MC68881/MC68882 User's Manual (UM), sections 6.4, 7 and 11.2.
 //
-// Not included yet: the time that an instruction takes.
+// By default every instruction is complete at once. setTiming() gives the instructions their execution times.
 #pragma once
 #include <stdint.h>
 
@@ -39,15 +39,25 @@ struct Mc68881State {
     uint32_t fpsr;      // before FMOVE to memory
     uint8_t frameLongs; // size of the state frame that is transferred
     uint32_t frame[11]; // its contents, without the long words that have no meaning
+    uint32_t clocks;    // until the FPU has finished the instruction in progress; 0 without setTiming()
 };
 
 class Mc68881 {
 public:
     Mc68881() : Mc68881(FpuModel::MC68881) {}
-    explicit Mc68881(FpuModel model) : model_(model) { reset(); }
+    explicit Mc68881(FpuModel model) : model_(model), timing_(false) { reset(); }
 
-    // The RESET pin
+    // The RESET pin. The choice of setTiming() stays.
     void reset();
+
+    // With true, an instruction takes the time that the manual gives for its operands (UM 8.5.2), and until then the
+    // responses tell the CPU to wait or to go on without the result. The class has no clock of its own: addCycles()
+    // must be called with the time that has passed, or a program that polls the response register never gets out of its
+    // loop. With false, the default, every instruction is complete at once, and addCycles() does nothing.
+    // It is not part of the saved state. Without it, loadState() completes an instruction in progress at once.
+    void setTiming(bool on);
+    // Time that has passed, in clocks of the FPU, which need not be those of the CPU
+    void addCycles(uint32_t clocks) { busy_ -= clocks < busy_ ? clocks : busy_; }
 
     // An access to the register that bits 4-1 of the address select. The other bits are ignored. The registers are
     // 16 bits wide on this bus (the 32-bit ones take two accesses), and the chip does not see which byte the CPU wants:
@@ -90,6 +100,8 @@ private:
     uint32_t dn_, data_[3], fpsr_;
     uint8_t frameLongs_;
     uint32_t frame_[11];
+    bool timing_;
+    uint32_t busy_; // clocks
 
     fpu::Command command() const;
     uint16_t response();
@@ -103,6 +115,7 @@ private:
     uint16_t readOperand(bool lower);
     void writeOperand(bool lower, uint16_t value);
     void start(Phase phase, uint16_t word);
+    int execute(const fpu::Command& c);
     void convert();
     void beginTransfer(Phase phase);
     bool nextLong(bool lower, int length);
@@ -111,7 +124,7 @@ private:
     uint16_t exception(uint16_t primitive);
     bool keepsException() const;
     void violation();
-    void stop();
+    void stop(bool earlier);
     int unitLongs() const;
     int framePosition() const;
     uint16_t save();

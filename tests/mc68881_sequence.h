@@ -18,13 +18,19 @@ public:
     int outLongs = 0;
     uint32_t accesses = 0;
     uint64_t wrong = 0;
+    uint32_t clocks = 0; // that pass before each access
+    int waits = 0;       // responses that told the CPU to wait
 
     uint16_t read(uint32_t address) {
+        device_.addCycles(clocks);
         const uint16_t value = device_.read16(misplace(address));
         sum = fpu_sequence::add(sum, value);
         return value;
     }
-    void write(uint32_t address, uint16_t value) { device_.write16(misplace(address), value); }
+    void write(uint32_t address, uint16_t value) {
+        device_.addCycles(clocks);
+        device_.write16(misplace(address), value);
+    }
     uint32_t readLong() {
         const uint32_t upper = read(0x10); // a statement of its own: the order matters
         return upper << 16 | read(0x12);
@@ -40,12 +46,15 @@ public:
         accesses = 0;
         outLongs = 0;
         write(conditional ? 0x0e : 0x0a, word);
-        for (int guard = 0; guard < 16; guard++) {
+        for (int guard = 0; guard < (clocks ? 5000 : 16); guard++) {
             const uint16_t r = read(0x00);
             if (r & 0x4000) writeLong(0x18, address);
             if ((r & 0x1c00) == 0x1c00) return r;      // take an exception
             if ((r & 0x1e00) == 0x0800) {              // null
-                if (r & 0x8000) continue;              // come again
+                if (r & 0x8000) {                      // come again
+                    waits++;
+                    continue;
+                }
                 return r;
             }
             const bool toCpu = (r & 0x2000) != 0;
@@ -65,7 +74,8 @@ public:
     // FSAVE and FRESTORE of the same frame, or of one without the pending exception
     void saveAndRestore(bool clear) {
         uint32_t frame[53];
-        const uint16_t format = read(0x04);
+        uint16_t format = read(0x04);
+        while (clocks && format == 0x0100) format = read(0x04);
         const int longs = format >> 8 ? (format & 0xff) / 4 : 0;
         if (longs > 53) return;
         for (int i = longs - 1; i >= 0; i--) frame[i] = readLong();

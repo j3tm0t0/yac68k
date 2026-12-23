@@ -48,7 +48,7 @@ bool same(const Mc68881State& a, const Mc68881State& b) {
            a.longs == b.longs && a.registers == b.registers && a.vector == b.vector && a.address == b.address &&
            a.word == b.word && a.primitive == b.primitive && a.restore == b.restore && a.dn == b.dn &&
            a.data[0] == b.data[0] && a.data[1] == b.data[1] && a.data[2] == b.data[2] && a.fpsr == b.fpsr &&
-           a.frameLongs == b.frameLongs && memcmp(a.frame, b.frame, sizeof a.frame) == 0;
+           a.frameLongs == b.frameLongs && a.clocks == b.clocks && memcmp(a.frame, b.frame, sizeof a.frame) == 0;
 }
 
 void writeLong(Mc68881& d, uint32_t address, uint32_t value) {
@@ -203,16 +203,19 @@ void clearException(Mc68881& d) {
     CHECK_EQ(restoreFrame(d, f), true);
 }
 
-// Whole instructions with a driver that follows the responses, against Fpu
-void testInstructions(FpuModel model) {
+// Whole instructions with a driver that follows the responses, against Fpu. clocks: that pass with each access, or 0
+// without execution times
+void testInstructions(FpuModel model, uint32_t clocks) {
     Mc68881 device(model);
+    device.setTiming(clocks != 0);
     Fpu fpu;
     Driver driver(device);
+    driver.clocks = clocks;
     fpu_sequence::Generator g(3);
     uint32_t in[24];
     for (uint32_t& v : in) v = 0;
     int counts[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-    for (int i = 0; i < 100000 && failures < 10; i++) {
+    for (int i = 0; i < (clocks ? 30000 : 100000) && failures < 10; i++) {
         const fpu_sequence::Step s = g.next();
         for (int j = 23; j >= 3; j--) in[j] = in[j - 3];
         for (int j = 0; j < 3; j++) in[j] = s.data[j];
@@ -261,11 +264,197 @@ void testInstructions(FpuModel model) {
             if (model == FpuModel::MC68882) clearException(device);
             fpu.acknowledgeException();
         }
-        if (stateOf(device).phase == 1) CHECK_EQ(device.read16(kResponse), 0x0900); // after a request without CA
+        // After a request without CA the response was not read yet, and with execution times the FPU may be busy. Often
+        // the next command comes before that is over.
+        if (clocks && i % 4) {
+            counts[5] += stateOf(device).clocks != 0;
+            continue;
+        }
+        if (stateOf(device).phase == 1) CHECK_EQ(device.read16(kResponse), 0x0900);
+        while (stateOf(device).clocks) {
+            CHECK_EQ(device.read16(kResponse), 0x0900);
+            device.addCycles(clocks);
+        }
         CHECK_EQ(device.read16(kResponse), 0x0802);
         CHECK_EQ(same(stateOf(device).fpu, [&fpu] { FpuState f; fpu.saveState(f); return f; }()), 1);
     }
     for (int i = 0; i < 5; i++) CHECK_EQ(counts[i] > 50, 1);
+    if (clocks < 1000) CHECK_EQ(counts[5] > 50, clocks != 0);
+    CHECK_EQ(driver.waits > 10000, clocks != 0 && clocks < 1000);
+}
+
+// The execution times: every response while the FPU is busy, and the clock at which it is ready
+void testTiming(FpuModel model) {
+    const bool ca = model == FpuModel::MC68881; // S, D and X operands are requested with the CA bit
+    Mc68881 d(model);
+    const auto busyFor = [&d](uint32_t clocks) { CHECK_EQ(stateOf(d).clocks, clocks); };
+    // Without setTiming()
+    loadLong(d, 0, 3);
+    busyFor(0);
+    d.addCycles(5);
+    CHECK_EQ(d.read16(kResponse), 0x0802);
+
+    d.setTiming(true);
+    d.write16(kCommand, 0x4080); // FMOVE.L #1,FP1: 3 for the transfer, 22 + 2 + 6
+    CHECK_EQ(d.read16(kResponse), 0x9504);
+    busyFor(0);
+    writeLong(d, kOperand, 1);
+    busyFor(33);
+    CHECK_EQ(d.read16(kResponse), 0x0900);
+    CHECK_EQ(d.read16(kResponse), 0x0900);
+    d.addCycles(32);
+    CHECK_EQ(d.read16(kResponse), 0x0900);
+    d.addCycles(1);
+    CHECK_EQ(d.read16(kResponse), 0x0802);
+    d.addCycles(100);
+    busyFor(0);
+
+    d.write16(kCommand, 0x5480); // FMOVE.D: 5 for the transfer, 14 + 2 + 6
+    CHECK_EQ(d.read16(kResponse), ca ? 0x9608 : 0x1608);
+    writeLong(d, kOperand, 0x3ff00000);
+    writeLong(d, kOperand, 0);
+    busyFor(27);
+    // The next command waits until the FPU is ready, whatever it is
+    const struct {
+        uint32_t address;
+        uint16_t word, response;
+    } kNext[] = {{kCommand, 0x0080, 0x0900}, {kCondition, 0x0f, 0x0801}, {kCommand, 0x6000, 0x8900},
+                 {kCommand, 0xb000, 0xb104}, {kCommand, 0x9000, 0x9504}, {kCommand, 0xf001, 0xa10c},
+                 {kCommand, 0x2000, 0x5c0b}, {kCommand, 0xf820, 0x8c02},
+                 {kCommand, 0x4400, (uint16_t)(ca ? 0x9504 : 0x1504)}};
+    for (const auto& n : kNext) {
+        Mc68881 copy(model);
+        copy.setTiming(true);
+        CHECK_EQ(copy.loadState(stateOf(d)), true);
+        copy.write16(n.address, n.word);
+        CHECK_EQ(copy.read16(kResponse), 0x8900);
+        copy.addCycles(26);
+        CHECK_EQ(copy.read16(kResponse), 0x8900);
+        CHECK_EQ(copy.read16(kSave), 0x0100); // also FSAVE
+        CHECK_EQ(copy.read16(kResponse), 0x8900);
+        copy.addCycles(1);
+        Mc68881 other(model);
+        CHECK_EQ(other.loadState(stateOf(copy)), true);
+        CHECK_EQ(copy.read16(kResponse), n.response);
+        // An idle frame with the command
+        CHECK_EQ(other.read16(kSave), ca ? 0x1f18 : 0x1f38);
+    }
+    {
+        // Without setTiming(), a state loses the rest of the time
+        Mc68881 copy(model);
+        CHECK_EQ(copy.loadState(stateOf(d)), true);
+        CHECK_EQ(copy.read16(kResponse), 0x0900);
+        CHECK_EQ(copy.read16(kResponse), 0x0802);
+    }
+    d.setTiming(false);
+    busyFor(0);
+    d.setTiming(true);
+    CHECK_EQ(d.read16(kResponse), 0x0900);
+    CHECK_EQ(d.read16(kResponse), 0x0802);
+
+    // A store: come again during the conversion, and no time for the transfer
+    d.write16(kCommand, 0x6080); // FMOVE.L FP1,<ea>
+    CHECK_EQ(d.read16(kResponse), 0x8900);
+    busyFor(50);
+    d.addCycles(49);
+    CHECK_EQ(d.read16(kResponse), 0x8900);
+    CHECK_EQ(d.read16(kSave), 0x0100);
+    d.addCycles(1);
+    CHECK_EQ(d.read16(kResponse), 0xb104);
+    CHECK_EQ(readLong(d, kOperand), 1);
+    busyFor(0);
+    CHECK_EQ(d.read16(kResponse), 0x0802);
+    d.write16(kCommand, 0x7c90); // FMOVE.P FP1,<ea>{D1}
+    CHECK_EQ(d.read16(kResponse), 0x8c01);
+    writeLong(d, kOperand, 17);
+    busyFor(1942);
+    CHECK_EQ(d.read16(kResponse), 0x8900);
+    CHECK_EQ(d.read16(kResponse), 0x8900);
+    d.addCycles(2000);
+    CHECK_EQ(d.read16(kResponse), 0xb20c);
+    // The operand register before the request is a protocol violation, also while the FPU is busy
+    d.write16(kControl, 1);
+    d.write16(kCommand, 0x6080);
+    CHECK_EQ(d.read16(kResponse), 0x8900);
+    d.read16(kOperand);
+    busyFor(0);
+    CHECK_EQ(d.read16(kResponse), 0x1d0d);
+    d.write16(kControl, 1);
+
+    // No time: conditions, moves of control registers, FMOVEM
+    d.write16(kCondition, 0x0f);
+    CHECK_EQ(d.read16(kResponse), 0x0801);
+    busyFor(0);
+    writeFpcr(d, 0);
+    d.write16(kCommand, 0xd080);
+    CHECK_EQ(d.read16(kResponse), 0x810c);
+    d.read16(kSelect);
+    for (int i = 0; i < 3; i++) writeLong(d, kOperand, 0);
+    CHECK_EQ(d.read16(kResponse), 0x0802);
+}
+
+// An abort, a protocol violation, FRESTORE and a reset while the FPU is busy with FDIV by zero
+void testTimingAbort(FpuModel model) {
+    for (int enabled = 0; enabled < 2; enabled++) {
+        for (int waiting = 0; waiting < 2; waiting++) {
+            for (int action = 0; action < 5; action++) {
+                Mc68881 d(model);
+                d.setTiming(true);
+                loadLong(d, 0, 1);
+                d.addCycles(100);
+                CHECK_EQ(d.read16(kResponse), 0x0802);
+                writeFpcr(d, enabled ? 0x0400 : 0);
+                d.write16(kCommand, 0x8800); // FMOVE.L <ea>,FPSR
+                CHECK_EQ(d.read16(kResponse), 0x9504);
+                writeLong(d, kOperand, 0x40);
+                const uint32_t fpsr = stateOf(d).fpu.fpsr;
+                CHECK_EQ(fpsr, 0x40);
+                d.write16(kCommand, 0x4020); // FDIV.L #0,FP0
+                respond(d);
+                writeLong(d, kOperand, 0);
+                CHECK_EQ(d.read16(kResponse), 0x0900);
+                CHECK_EQ(stateOf(d).clocks, 3 + 22 + 20);
+                CHECK_EQ(stateOf(d).fpu.pending, enabled);
+                if (waiting) d.write16(kCommand, 0x0080);
+                bool ended = true;
+                switch (action) {
+                case 0:
+                    d.write16(kControl, 1);
+                    ended = model == FpuModel::MC68881; // the MC68882 completes the instruction
+                    break;
+                case 1: d.read16(kOperand); break;
+                case 2: d.write16(kRestore, (uint16_t)(model == FpuModel::MC68881 ? 0x1f18 : 0x1f38)); break;
+                case 3: d.write16(kRestore, 0x1234); break;
+                default: d.reset(); break;
+                }
+                const Mc68881State s = stateOf(d);
+                CHECK_EQ(s.clocks, ended ? 0 : 45);
+                CHECK_EQ(s.fpu.pending, ended ? 0 : enabled);
+                CHECK_EQ(s.fpu.fpsr == (action == 4 ? 0 : fpsr), ended);
+                CHECK_EQ(s.phase, action == 1 ? 2 : action == 2 ? 12 : 0);
+                if (action == 4) {
+                    d.write16(kCommand, 0x4080); // still with execution times
+                    respond(d);
+                    writeLong(d, kOperand, 1);
+                    CHECK_EQ(stateOf(d).clocks, 33);
+                }
+            }
+        }
+    }
+    // The exception is reported when the instruction is complete, to the command that waits
+    Mc68881 d(model);
+    d.setTiming(true);
+    loadLong(d, 0, 1);
+    d.addCycles(100);
+    writeFpcr(d, 0x0400);
+    d.write16(kCommand, 0x4020);
+    respond(d);
+    writeLong(d, kOperand, 0);
+    d.write16(kCommand, 0x0080);
+    d.addCycles(44);
+    CHECK_EQ(d.read16(kResponse), 0x8900);
+    d.addCycles(1);
+    CHECK_EQ(d.read16(kResponse), 0x1c32);
 }
 
 // Every access in every phase of the dialogs
@@ -1352,6 +1541,8 @@ void testArbitraryStates(FpuModel model) {
         s.address = unit && next() % 4 == 0;
         s.word = (uint16_t)next();
         s.dn = next();
+        s.clocks = next() % 2 ? next() % 200 : 0;
+        const bool timing = next() % 4 != 0;
         if (next() % 2) s.vector = 52;
         s.primitive = 0x1d34;
         s.fpsr = next() & 0x0ffffff8;
@@ -1360,8 +1551,10 @@ void testArbitraryStates(FpuModel model) {
         s.fpu.fpsr = next() & 0xfff8;
         s.fpu.used = next() % 2;
         Mc68881 d(model);
+        d.setTiming(timing);
         if (!d.loadState(s)) continue;
         accepted++;
+        CHECK_EQ(stateOf(d).clocks, timing ? s.clocks : 0);
         for (int j = 0; j < 40; j++) {
             // Mostly the access that the phase expects, so that the dialogs go on, else any access
             const uint32_t r = next();
@@ -1384,24 +1577,31 @@ void testArbitraryStates(FpuModel model) {
             } else {
                 d.read16(address);
             }
+            d.addCycles(next() % 4 ? next() % 30 : 0);
             Mc68881 copy(model);
+            copy.setTiming(timing);
             CHECK_EQ(copy.loadState(stateOf(d)), true);
+            CHECK_EQ(same(stateOf(copy), stateOf(d)), 1);
         }
     }
     CHECK_EQ(accepted > 10000, 1);
 }
 
-void testState() {
+// clocks: that pass with each access, or 0 without execution times
+void testState(uint32_t clocks) {
     // After every access of generated dialogs, a copy made with saveState() and loadState() goes on in the same way
     Mc68881 a;
+    a.setTiming(clocks != 0);
     uint32_t random = 1;
     for (int i = 0; i < 200000 && failures < 10; i++) {
         random = random * 1103515245 + 12345;
         const uint32_t r = random >> 8;
         static const uint8_t kReads[] = {0x00, 0x00, 0x00, 0x10, 0x12, 0x14};
         static const uint8_t kWrites[] = {0x0a, 0x0a, 0x0e, 0x02, 0x10, 0x12};
+        a.addCycles(clocks);
         const Mc68881State s = stateOf(a);
         Mc68881 b;
+        b.setTiming(clocks != 0);
         CHECK_EQ(b.loadState(s), true);
         CHECK_EQ(same(stateOf(b), s), 1);
         // Mostly what the phase expects, so that the dialogs get to their end
@@ -1470,6 +1670,24 @@ void testState() {
     s = good;
     s.phase = 13;
     CHECK_EQ(rejected(s), 1);
+    // Clocks only where the FPU can be busy
+    static const struct {
+        uint8_t phase;
+        uint16_t word;
+        bool valid;
+    } kBusy[] = {{0, 0, true}, {1, 0, true}, {2, 0, false}, {3, 0, true}, {4, 0, true}, {5, 0x7c00, true},
+                 {6, 0x6000, true}, {6, 0xf800, false}, {7, 0x7c00, false}, {8, 0xd001, false}, {9, 0x4000, false},
+                 {10, 0x6000, false}, {11, 0, false}, {12, 0, false}};
+    for (const auto& b : kBusy) {
+        s = good;
+        s.phase = b.phase;
+        s.word = b.word;
+        s.primitive = 0x1d0d;
+        s.frameLongs = 6;
+        CHECK_EQ(rejected(s), 0);
+        s.clocks = 1;
+        CHECK_EQ(rejected(s), !b.valid);
+    }
     for (int phase = 11; phase <= 12; phase++) {
         static const struct {
             uint8_t size, longs;
@@ -1550,13 +1768,18 @@ int main() {
     testDialogs82();
     static const FpuModel kModels[] = {FpuModel::MC68881, FpuModel::MC68882};
     for (FpuModel model : kModels) {
-        testInstructions(model);
+        testInstructions(model, 0);
+        testInstructions(model, 8);
+        testInstructions(model, 100000);
+        testTiming(model);
+        testTimingAbort(model);
         testFrameState(model);
         testArbitraryStates(model);
         testContextSwitch(model);
         testArbitraryFrames(model);
     }
-    testState();
+    testState(0);
+    testState(8);
     using mc68881_sequence::kSteps;
     CHECK_EQ(mc68881_sequence::checksum(kSteps, FpuModel::MC68881), mc68881_sequence::kChecksum);
     CHECK_EQ(mc68881_sequence::checksum(kSteps, FpuModel::MC68882), mc68881_sequence::kChecksum82);

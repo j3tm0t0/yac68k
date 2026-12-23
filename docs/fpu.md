@@ -76,7 +76,7 @@ wrapped as in IEEE 754. The exception frames of the CPU do not exist yet; for FS
 calculation and rounding, from the detailed tables of UM 8.5.2. They depend on the format, on the type of the operands
 (normalized or not, zero, infinity, NAN), on the precision, and on overflow and underflow. Transfers over the bus are
 not included, because they depend on the CPU. The manual calls these times "reasonably accurate" (UM 8-1), not exact.
-Nothing uses them yet: the peripheral still finishes every instruction at once.
+The peripheral uses them only after `setTiming(true)`, see [below](#timing).
 
 The manual has only a typical value for packed decimal numbers, FMOD and FREM, although the time depends on the
 operands. The typical value is used for all of them. For packed decimal it also has the longest times, which are not
@@ -105,9 +105,9 @@ please report any difference. The values are in `kNumbers`, `kFrem` and `kCmp` i
 
 `yac68k/mc68881.h` has the MC68881 on a 16-bit bus (UM 11.2.1), for a CPU without a coprocessor interface: software
 writes a command word, reads the response register, and does what the response asks for (UM section 7). `read16()` and
-`write16()` access the register that address bits 4-1 select. The dialogs follow UM 7.5, the responses UM Table 7-7. An
-instruction is executed at once, so the FPU is never busy, but the responses still come in the order of the manual. A
-driver has to poll as the manual describes, because execution times may be added later.
+`write16()` access the register that address bits 4-1 select. The dialogs follow UM 7.5, the responses UM Table 7-7. By
+default an instruction is executed at once, so the FPU is never busy, but the responses still come in the order of the
+manual. A driver has to poll as the manual describes, because the FPU can also take its time ([below](#timing)).
 [examples/mc68881.cpp](../examples/mc68881.cpp) is a small 68000 program with such a driver.
 
 The chip sees only address bits 4-1 on this bus, so every byte access is an access to the whole word:
@@ -154,7 +154,35 @@ progress; one that is damaged but valid continues with another instruction or op
   NAN, denormalized or unnormalized, and for S and D also after an overflow or underflow or with INEX2 enabled
   (UM 7-24).
 
-The MC68882 is not faster here and does not work on two instructions at once.
+### Timing
+
+After `setTiming(true)`, an instruction takes the time of the section [Execution times](#execution-times), and before
+that 3 clocks for the operand to get to the inside of the FPU, or 5 for D (UM 8-24). The class has no clock. Tell it with
+`addCycles()` how much time has passed, in clocks of the FPU, before each access to it, for example:
+
+```cpp
+void syncFpu() { // the CPU runs at 8 MHz, the FPU at 16 MHz. now(): clocks of the CPU since the start
+    fpu.addCycles((uint32_t)(2 * (now() - last)));
+    last = now();
+}
+```
+
+Without these calls the time does not pass, and a program that waits for the FPU never ends. While the FPU is busy:
+
+- After the operand, or after the command if there is none, the response is $0900 until the instruction is complete,
+  then $0802. The CPU does not have to wait for that.
+- A command or condition that comes earlier waits, with the response $8900 (come again). That includes FMOVEM and the
+  moves of control registers. An exception of the earlier instruction is reported after that time, as the response to
+  the command that waits.
+- FMOVE to memory answers $8900 during the conversion, then asks for the transfer.
+- FSAVE gets the format word $0100 (come again) until the instruction is complete.
+- An abort (a write to the control register) ends the instruction on the MC68881. The MC68882 completes it, unless it is
+  the one whose operand the driver has not yet read (UM 7-4). A protocol violation, FRESTORE and a reset end it on both.
+
+Commands that move registers or control registers, and conditions, take no time of their own. The time that is left is in
+`Mc68881State`; whether there are execution times is not, so call `setTiming()` before `loadState()`.
+
+The MC68882 has the times of the MC68881 and does not work on two instructions at once.
 
 ## Transcendental functions
 
@@ -256,6 +284,8 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Peripheral: abort during the transfer of a frame | not stated | no instruction is in progress and no exception is pending |
 | Time of FADD, FCMP, FDIV, FMOD, FMUL, FREM, FSCALE, FSGLDIV, FSGLMUL and FSUB with two normalized numbers | Table 8-14 refers to footnotes that are not in the first edition | from the typical total (Table 8-2), less the other parts, see [Execution times](#execution-times) |
 | Time of an operand error, or of an operation with a NAN in the destination, with an unnormalized source | longer for a denormalized source (Table 8-19), which UM 3.2.2 distinguishes from an unnormalized one | as with a normalized source, unless the number becomes denormalized with the conversion of the operand. FMOVE.X to memory makes the same distinction |
+| Timing: abort while the MC68881 is busy | the destination register is undefined (UM 7-4) | it has the new result. FPSR is as before the instruction |
+| Timing: FSAVE while the FPU is busy | transcendental functions, FMOD, FREM and packed decimal stop at checkpoints and give a busy frame, others end first (UM 6-36) | every instruction ends first, so FSAVE waits longer |
 | Time of FINT and FINTRZ of infinity | 60 clocks (Table 8-15), ten times that of zero; possibly a misprint | 60, as printed |
 | Time of FSGLDIV and FSGLMUL in single or double precision | not stated | the rounding time for extended precision |
 | Time of an overflow with a "round overflow not caused by rounding" | 2 clocks more (Table 8-18), without an explanation | as without a round overflow |
