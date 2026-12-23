@@ -514,6 +514,12 @@ void testExceptions() {
     CHECK_EQ(fpu.condition(0x0f, 1, result), 0);
     CHECK_EQ(result, 1);
 
+    // execute() does not do FMOVEM
+    const FpuState before = stateOf(fpu);
+    CHECK_EQ(runWord(fpu, 0xd0ff, data), 0);
+    CHECK_EQ(runWord(fpu, 0xf0ff, data), 0);
+    CHECK_EQ(same(before, stateOf(fpu)), 1);
+
     // Illegal commands: line F, the address in FPIAR, nothing else, also not "used"
     static const uint16_t kIllegalWords[] = {0x0040, 0x2000, 0x3fff, 0x4040};
     for (uint16_t w : kIllegalWords) {
@@ -534,6 +540,8 @@ void testExceptions() {
     } kTraps[] = {
         {0x22, kZeroX, kSnanX, 0x4000, 54, false},
         {0x22, kZeroX, kSnanX, 0x2000, 0, true},
+        {0x38, kZeroX, kSnanX, 0x4000, 54, false}, // FCMP and FTST: the condition codes stay as well
+        {0x3a, kZeroX, kSnanX, 0x4000, 54, false},
         {0x04, kZeroX, {0xbfff, kOne}, 0x2000, 52, false},
         {0x20, {0x3fff, kOne}, kZeroX, 0x0400, 50, false},
         {0x23, kLargest, kLargest, 0x1000, 53, true},

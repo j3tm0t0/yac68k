@@ -91,7 +91,7 @@ int printTables() {
         mpfr_atan(v, v, MPFR_RNDN);
         printConstant("    ", v, ",");
     }
-    // For an operand of mant * 2^e, bits from e - 1 to e + 269 are used; e is at most 16320
+    // For an operand of mant * 2^e, reduce() uses ten words from bit e - 1 or up to 31 bits before it; e is at most 16320
     const int kWords = 519;
     printf("};\n// 2 / pi: the bits after the binary point, most significant word first\n"
            "const uint32_t kTwoOverPi[%d] = {", kWords);

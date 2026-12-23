@@ -116,7 +116,7 @@ int Fpu::raise(uint8_t exc) {
     if (exc & (kInex1 | kInex2 | kOvfl)) accrued |= 0x08;
     fpsr_ = (fpsr_ & ~(uint32_t)0xff00) | (uint32_t)exc << 8 | accrued;
 
-    if (exc & kOvfl) exc |= kInex2; // an overflow also causes the inexact exception
+    if (exc & kOvfl) exc |= kInex2; // an overflow also causes the inexact exception, without INEX2 in EXC (UM 6-17)
     const uint8_t enabled = (uint8_t)(exc & fpcr_ >> 8);
     if (enabled & kBsun) return kVectorBsun;
     if (enabled & kSnan) return kVectorSignalingNan;
@@ -239,6 +239,7 @@ int Fpu::execute(const Command& c, uint32_t address, uint32_t dn, uint32_t data[
         moveControl(c, data);
         return kNoException;
     }
+    if (c.transfer == kRegistersIn || c.transfer == kRegistersOut) return kNoException; // not for execute()
     if (pending_) return pending_;
     if (c.passAddress) fpiar_ = address;
     if (c.transfer == kIllegal) return kVectorLineF;

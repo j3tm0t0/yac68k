@@ -349,7 +349,7 @@ private:
             rangeEnd(t);
             return;
         }
-        if (t.op >= kLogn && t.op <= kLog10 && below(16)) t.src.signExp &= 0x7fff;
+        if (t.op >= kLogn && t.op <= kLog10 && t.op != kLognp1 && below(16)) t.src.signExp &= 0x7fff;
         if (how == 0) return;
         if (t.op >= kSin && how >= 5) {
             if (how == 5) {
@@ -526,6 +526,6 @@ inline uint64_t checksum(uint32_t cases) {
 
 // The value of checksum(kChecksumCases). fpu_oracle_test checks these cases, and then this value.
 const uint32_t kChecksumCases = 20000;
-const uint64_t kChecksum = 0x3a7849fa13ba3e7cULL;
+const uint64_t kChecksum = 0x21e04aa0e3ec73d4ULL;
 
 } // namespace fpu_cases

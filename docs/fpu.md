@@ -8,8 +8,9 @@ M68000 Family Programmer's Reference Manual (PRM).
 
 ## Arithmetic
 
-`src/fpu_arith.h`, `src/fpu_arith.cpp` and `src/fpu_functions.cpp` compute in extended precision with integers only: no host floating point, no
-heap, no libc. They are not in `yac68k.cmake` or `yac68k.mk`. Every platform gives the same results.
+`src/fpu_arith.h`, `src/fpu_arith.cpp` and `src/fpu_functions.cpp` compute in extended precision with integers only: no
+host floating point, no heap, no libc. They are not in `yac68k.cmake` or `yac68k.mk`. Every platform gives the same
+results.
 
 - Conversion of byte, word, long, single, double and extended, with rounding (four modes, three precisions)
 - Add, subtract, multiply, compare
@@ -26,7 +27,8 @@ What differs from x87 and from most IEEE 754 libraries:
   2^-16383, and denormalized numbers go down to 2^-16446.
 - UNFL is set for every result that is too small for a normalized number, also for an exact one. The check comes before
   rounding. The accrued bit needs INEX2 as well.
-- INEX2 means that rounding lost something. An overflow alone does not set it.
+- INEX2 means that rounding lost something. An overflow alone does not set it, but it causes the inexact exception if that is enabled
+  and the overflow exception is not (UM 6-17).
 - Single and double rounding precision limit the exponent range too, not only the mantissa.
 - When both operands are NANs, the result is the one in the destination.
 
@@ -47,8 +49,8 @@ Stack use on a Cortex-M3, measured by `tests/baremetal` with generated operands:
 1070 bytes for the transcendental functions, depending on the compiler (GCC and Clang with `-O2`, GCC with `-Os`). This
 is a measurement, not a proven limit. The test fails above 2048 bytes.
 
-A program that does not use the FPU does not pay for it: when the core is linked as a static library, no code or table of the
-FPU gets into the program. CI checks this with the map file (`make -C tests/baremetal check-without-fpu`).
+A program that does not use the FPU does not pay for it: when the core is linked as a static library, no code or table of
+the FPU gets into the program. CI checks this with the map file (`make -C tests/baremetal check-without-fpu`).
 
 ## Registers and command words
 
@@ -60,7 +62,8 @@ registers goes register by register: those already written stay.
 
 `condition()` evaluates the condition of FBcc, FScc, FDBcc and FTRAPcc. An exception that is enabled in FPCR stays
 pending after a result in an FP register, and the next instruction returns its vector; after a store it is returned at
-once. FSAVE, FRESTORE and the exception frames do not exist yet.
+once. Moves of control registers and FMOVEM do not report a pending exception, and writing FPCR or FPSR does not
+create one (UM 4-68). One that is already pending stays. FSAVE, FRESTORE and the exception frames do not exist yet.
 
 ## Transcendental functions
 
@@ -83,7 +86,7 @@ units of a rounding boundary, for random operands about once in 10^13. In the co
   the distance from the nearest quarter turn. The series have 16 terms. This is accurate for every operand;
   `tests/fpu_reduction_proof.py` shows how close an operand can be to a multiple of pi/2.
 - Measured by `fpu_accuracy_test` before rounding (10 million operands): 2^-113.6 for FTENTOX, 2^-113.7 for FETOX,
-  FETOXM1, FSINH and FCOSH, 2^-121.0 for FATANH, 2^-122.9 for FTANH, 2^-124.8 or less for the others.
+  FETOXM1, FSINH and FCOSH, 2^-121.0 for FATANH, 2^-122.9 for FTANH, 2^-124.5 for FTAN, less for the others.
 - The constants and tables are in `src/fpu_tables.inc`, computed by `tests/fpu_constants_gen.cpp` with MPFR.
 
 ## Where the manuals contradict each other or say nothing
@@ -105,10 +108,11 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Quotient byte when FREM or FMOD has an operand error or a NAN | not stated | not changed |
 | INEX2 after FABS, FNEG, FGETMAN and FSCALE | the instruction pages say cleared; the note for FSCALE (UM 4-90) says that an inexact result is possible, and UM 4-14 rounds every result | set if rounding to single or double precision lost something |
 | OVFL after FABS, FNEG, FINT and FINTRZ | the instruction pages say cleared; UM 4-15 and 6-9 check every result against the selected precision | set if the result exceeds the selected precision |
+| FINT and FINTRZ of an integer with more bits than the selected precision | the instruction pages describe only the rounding to an integer; UM 4-14 rounds every result | a second rounding to the selected precision, in the mode of FPCR also for FINTRZ; it sets INEX2 |
 | FGETEXP and FGETMAN of a denormalized number | not stated | as if it were normalized: 2^-16446 gives -16446 and 1 |
 | INEX2 when FSCALE drops the fraction of the source | cleared (UM 4-90), but not mentioned with the truncation | not set |
 | FSCALE by 2^14 or more | "an overflow or underflow always results" (UM 4-90), but some products would be in range | treated like an infinite power of two: overflow, or underflow to zero or the smallest number |
-| Operands of FSGLMUL and FSGLDIV with more than 24 bits | UM 4-15 and PRM 5-112, 5-115 truncate them; PRM 5-112 also says that they do not affect the accuracy of FSGLDIV | truncated |
+| Operands of FSGLMUL and FSGLDIV with more than 24 bits | UM 4-15 and PRM 5-112, 5-115 truncate them; PRM 5-112 also says that they do not affect the accuracy of FSGLDIV | truncated to the 24 most significant bits, not counting the leading zeros of a denormalized number |
 | Results of FSGLMUL and FSGLDIV below the normalized numbers | UM 4-15: extended precision mantissa; UM 6-11: rounded to the selected precision | rounded as extended precision |
 | Equation of the condition UGE | UM 4-10 and PRM Table 3-23 print "NAN or Z or N", which is ULE; the equation of NLT has "not N" | NAN or Z or not N |
 | Bits of the FMOVECR constants, and INEX2 | the contents of the ROM are not stated | the exact constant, rounded once with the selected mode and precision; INEX2 if that is inexact, also in extended precision |
@@ -137,4 +141,4 @@ The constants of FMOVECR are in `src/fpu_constants.inc`, which `tests/fpu_consta
 
 ## Tests
 
-`fpu_arith_test` and `fpu_oracle_test`, see [testing.md](testing.md).
+`fpu_arith_test`, `fpu_test`, `fpu_oracle_test` and `fpu_accuracy_test`, see [testing.md](testing.md).

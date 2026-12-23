@@ -464,13 +464,18 @@ void testConstants() {
     CHECK_EQ(c.exc, 0);
     CHECK_X(romConstant(c, 0x00), 0x4000, 0xc90fdaa22168c235ULL);
     CHECK_EQ(c.exc, kInex2);
+    CHECK_X(romConstant(c, 0x0b), 0x3ffd, 0x9a209a84fbcff799ULL); // log10(2)
+    CHECK_X(romConstant(c, 0x0c), 0x4000, 0xadf85458a2bb4a9bULL); // e
+    CHECK_X(romConstant(c, 0x0d), 0x3fff, 0xb8aa3b295c17f0bcULL); // log2(e)
+    CHECK_X(romConstant(c, 0x0e), 0x3ffd, 0xde5bd8a937287195ULL); // log10(e)
+    CHECK_X(romConstant(c, 0x30), 0x3ffe, 0xb17217f7d1cf79acULL); // ln(2)
+    CHECK_X(romConstant(c, 0x31), 0x4000, 0x935d8dddaaa8ac17ULL); // ln(10)
     c = ctx(kToZero, kSingle);
     CHECK_X(romConstant(c, 0x00), 0x4000, 0xc90fda0000000000ULL);
     c = ctx(kToPlusInfinity, kDouble);
     CHECK_X(romConstant(c, 0x00), 0x4000, 0xc90fdaa22168c800ULL);
 }
 
-// One test for each row of the table in docs/fpu.md, in the same order
 // Three long words of packed decimal
 struct Packed {
     uint32_t w[3];
@@ -861,6 +866,7 @@ void testTrigonometric() {
     }
 }
 
+// One test for each row of the table in docs/fpu.md, in the same order; rows without one are tested in fpu_test.cpp
 void testChoices() {
     // Smallest extended precision numbers: exponents 0 and 1 have the same bias
     Context c = ctx();
@@ -941,6 +947,15 @@ void testChoices() {
     CHECK_X(scale(c, longNumber, fromInteger(1)), 0x4000, kOne);
     CHECK_EQ(c.exc, kInex2);
 
+    // Large integers after FINT and FINTRZ: 2^24 + 1 and 2^24 + 3 in single precision
+    c = ctx(kToNearest, kSingle);
+    CHECK_X(integerPart(c, fromInteger(0x1000001)), 0x4017, kOne);
+    CHECK_EQ(c.exc, kInex2);
+    c = ctx(kToPlusInfinity, kSingle);
+    CHECK_X(truncate(c, fromInteger(0x1000001)), 0x4017, 0x8000010000000000ULL); // the mode of FPCR
+    CHECK_EQ(c.exc, kInex2);
+    c = ctx(kToNearest, kSingle);
+
     // OVFL after FABS, FNEG, FINT and FINTRZ
     const Extended large = ext(0x5000, kOne);
     c.exc = 0;
@@ -973,6 +988,9 @@ void testChoices() {
     CHECK_EQ(c.exc, kOvfl);
     c.exc = 0;
     CHECK_X(scale(c, ext(0x7ffe, kOne), fromInteger(-16384)), 0, 0);
+    CHECK_EQ(c.exc, kUnfl | kInex2);
+    c = ctx(kToPlusInfinity);
+    CHECK_X(scale(c, ext(0x7ffe, kOne), fromInteger(-16384)), 0, 1);
     CHECK_EQ(c.exc, kUnfl | kInex2);
 
     // Operands of FSGLMUL and FSGLDIV: only 24 bits count
@@ -1091,9 +1109,11 @@ void testChoices() {
     CHECK_X(m68k::fpu::atanh(c, fromInteger(-1)), 0x7fff, 0);
     CHECK_EQ(c.exc, kDz);
 
-    // FSIN of a large angle: 2^100, compared with MPFR
+    // FSIN, FCOS and FTAN of a large angle: 2^100, compared with MPFR
     c = ctx();
     CHECK_X(m68k::fpu::sin(c, ext(0x4063, kOne)), 0xbffe, 0xdf476cbd60fac5f5ULL);
+    CHECK_X(m68k::fpu::cos(c, ext(0x4063, kOne)), 0x3ffd, 0xfa759ffb371b6697ULL);
+    CHECK_X(m68k::fpu::tan(c, ext(0x4063, kOne)), 0xbfff, 0xe437dfd4676618f8ULL);
 
     // FLOGNP1 of -1
     c = ctx();
