@@ -45,6 +45,15 @@ const uint32_t CODE = 0x1000, SSP = 0x8000, USP = 0x7000, MASK = 0xfffff;
 const uint16_t RTE = 0x4e73, NOP = 0x4e71;
 uint32_t handler(int v) { return 0x40000 + 0x10 * (uint32_t)v; }
 
+// The 68EC020 pass (#181, round 5: a frame placed with A31-A24 of the SSP lost): A0-A6, USP, SSP / ISP, MSP and the
+// PC get other nonzero top bytes; the bus has 24 address bits (UM20 1-1), so the memory is compared with A23-A0. ec:
+// that pass is running. B(): an address register's value as the bus has it
+bool ec = false;
+long busAboveA23 = 0;
+const uint32_t TOP_A = 0x11000000, TOP_USP = 0x8b000000, TOP_SSP = 0x9a000000, TOP_MSP = 0x7c000000,
+               TOP_PC = 0x6d000000;
+uint32_t B(uint32_t a) { return ec ? a & 0x00ffffff : a; }
+
 const uint16_t S_RB = 0x1000, S_DF = 0x0100, S_RM = 0x0080, S_RW = 0x0040;
 
 struct Access {
@@ -108,6 +117,7 @@ public:
     uint32_t frameLo = 0;
     void note(char kind, int size, uint32_t a, uint32_t v, int fc, bool tas = false) {
         const bool first = cycleStart || tas;
+        if (ec && a > 0x00ffffff) busAboveA23++;
         cycleStart = false;                   // also after a program fetch, whose portWidth() does not reach a data call
         if (trace) printf("TRACE %ld %c%d %lx %lx fc%d first%d\n", allCount, kind, size, (unsigned long)a,
                           (unsigned long)v, fc, first);
@@ -184,8 +194,8 @@ void fail(uint16_t op, int n, int df, const char* what) {
             break;
         }
     if (reported++ < 60)
-        printf("  opcode %04x, data cycle %d, %s, %d-bit port: %s\n", op, n, df ? "DF set" : "handler repair",
-               mem.width, what);
+        printf("  %sopcode %04x, data cycle %d, %s, %d-bit port: %s\n", ec ? "68EC020 " : "", op, n,
+               df ? "DF set" : "handler repair", mem.width, what);
 }
 
 // For CAS and CAS2 that succeed: a second extension word, and their compare operands set (CAS: D5; CAS2: D0, D2)
@@ -204,15 +214,15 @@ m68k::Registers start(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
     m68k::Registers r;
     memset(&r, 0, sizeof r);
     for (int i = 0; i < 8; i++) r.d[i] = 0x00020000u * (uint32_t)i + 2u * (uint32_t)i + 0x40;
-    for (int i = 0; i < 7; i++) r.a[i] = 0x3000 + 0x100 * (uint32_t)i + (odd ? 1 : 0);
+    for (int i = 0; i < 7; i++) r.a[i] = 0x3000 + 0x100 * (uint32_t)i + (odd ? 1 : 0) + (ec ? TOP_A * (i + 1u) : 0);
     if (setDc) {
         r.d[dcReg0] = dc0;
         r.d[2] = dc2;
     }
-    r.usp = USP;
-    r.ssp = SSP;
+    r.usp = USP | (ec ? TOP_USP : 0);
+    r.ssp = SSP | (ec ? TOP_SSP : 0);
     r.sr = sr;
-    r.pc = CODE;
+    r.pc = CODE | (ec ? TOP_PC : 0);
     r.prefetch[0] = op;
     r.prefetch[1] = (uint16_t)mem.get(CODE + 2, 2);
     cpu.setRegisters(r);
@@ -221,8 +231,8 @@ m68k::Registers start(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
     c.vbr = 0;
     c.sfc = c.dfc = 1;
     c.cacr = c.caar = 0;
-    c.isp = SSP;
-    c.msp = 0x9000;
+    c.isp = SSP | (ec ? TOP_SSP : 0);
+    c.msp = 0x9000 | (ec ? TOP_MSP : 0);
     if (!cpu.setControlRegisters(c)) fail(op, -1, 0, "setControlRegisters() refused");
     cpu.setRegisters(r);
     mem.count = 0;
@@ -346,7 +356,7 @@ bool sameMemory(uint32_t f, const uint32_t* addr, const uint8_t* val, int n, uin
 bool pushed(uint32_t a, int size, int n) {
     for (int k = 0; k < n; k++) {
         const Access& c = clean[k];
-        if (c.kind != 'w' || (c.fc & 4) == 0 || c.addr < want.ssp || c.addr >= SSP) continue;
+        if (c.kind != 'w' || (c.fc & 4) == 0 || c.addr < B(want.ssp) || c.addr >= SSP) continue;
         if (c.addr < a + (uint32_t)size && a < c.addr + (uint32_t)c.size) return true;
     }
     return false;
@@ -362,7 +372,7 @@ bool pushedOrFaulted(uint32_t a, int size, int n) {
         if (k > n && (c.kind != clean[n].kind || c.fc != clean[n].fc ||
                       c.addr != clean[k - 1].addr + (uint32_t)clean[k - 1].size))
             break;
-        if (c.kind != 'w' || (c.fc & 4) == 0 || c.addr < want.ssp || c.addr >= SSP) break;
+        if (c.kind != 'w' || (c.fc & 4) == 0 || c.addr < B(want.ssp) || c.addr >= SSP) break;
         if (c.addr < a + (uint32_t)size && a < c.addr + (uint32_t)c.size) return true;
     }
     return false;
@@ -376,7 +386,7 @@ bool belowSp(uint32_t f, uint16_t sr, int n) {
     for (int k = 0; k < cycles; k++) {
         const Access& c = clean[k];
         if ((c.fc & 4) == 0 || c.addr + (uint32_t)c.size <= f || c.addr >= f + 92) continue;
-        if (c.kind == 'w' && c.addr < want.ssp) return true;
+        if (c.kind == 'w' && c.addr < B(want.ssp)) return true;
         if (c.kind == 'r' && k >= n && c.addr < SSP && !pushed(c.addr, c.size, n)) return true;
     }
     return false;
@@ -456,8 +466,9 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
                 mem.undo();
                 continue;
             }
-            const uint32_t f = r.ssp;
+            const uint32_t f = B(r.ssp);
             if ((mem.get(f + 6, 2) >> 12) != 0xb) fail(op, n, df, "not a $B frame");
+            if (ec && (r.ssp & 0xff000000) != TOP_SSP) fail(op, n, df, "SSP A31-A24 lost in the handler");
             for (int i = 0; i < n; i++)
                 if (!(mem.log[i] == clean[i])) {
                     fail(op, n, df, "data cycles before the fault differ");
@@ -496,7 +507,7 @@ void testOpcode(uint16_t op, uint16_t sr, uint16_t ext, bool odd) {
             const bool rm = inLocked;
             // A handler that completes TAS (A7)+ or -(A7) in supervisor mode would have to move its own frame: such a
             // repair is left out (counted with the runs not compared)
-            if (!df && rm && (sr & 0x2000) && want.ssp != SSP) {
+            if (!df && rm && (sr & 0x2000) && B(want.ssp) != SSP) {
                 excluded++;
                 mem.undo();
                 continue;
@@ -639,14 +650,14 @@ void testSecondFault(uint16_t op, uint16_t ext) {
         for (int k = locked; inLocked && k < n; k++) written = written || clean[k].kind == 'w';
         for (int df = 0; df < 2; df++) {
             if (df && written) continue;
-            if (!df && inLocked && want.ssp != SSP) continue; // a repair that moves its own frame (testOpcode)
+            if (!df && inLocked && B(want.ssp) != SSP) continue; // a repair that moves its own frame (testOpcode)
             for (long j = 0; j < 400; j++) {
                 start(op, sr, ext, false);
                 mem.failAt = n;
                 cpu.step();
                 m68k::Registers r;
                 cpu.getRegisters(r);
-                const uint32_t f = r.ssp;
+                const uint32_t f = B(r.ssp);
                 if (cpu.halted() || r.pc != handler(2) || belowSp(f, sr, n)) {
                     if (cpu.halted()) cpu.reset();
                     mem.undo();
@@ -686,12 +697,12 @@ void testSecondFault(uint16_t op, uint16_t ext) {
                     // are popped, below the SP when the $A frame of the next opcode's fetch is taken at the end of the
                     // instruction, as under an interrupt. A push (-(A7)) stays above the final SP and is compared.
                     // Left out, counted; LEFTOUT=1 lists them
-                    const uint32_t f2 = r.ssp, size2 = (mem.get(f2 + 6, 2) >> 12) == 0xa ? 32 : 92;
+                    const uint32_t f2 = B(r.ssp), size2 = (mem.get(f2 + 6, 2) >> 12) == 0xa ? 32 : 92;
                     skipLo = f2 & MASK; // the bytes as the journal keeps them
                     skipN = size2;
                     bool over = false;
                     for (int i = 0; i < cleanN && size2 == 32; i++)
-                        over = over || (cleanAddr[i] < want.ssp && cleanAddr[i] - f2 < size2);
+                        over = over || (cleanAddr[i] < B(want.ssp) && cleanAddr[i] - f2 < size2);
                     if (over && getenv("LEFTOUT")) printf("LEFTOUT %04x cycle %d df %d call %ld\n", op, n, df, j);
                     if (over) {
                         secondLeftOut++;
@@ -701,7 +712,7 @@ void testSecondFault(uint16_t op, uint16_t ext) {
                     }
                 }
                 while (!cpu.halted() && !(r.pc == want.pc && r.ssp == want.ssp) && steps < 12) {
-                    if (r.ssp < low) low = r.ssp;
+                    if (B(r.ssp) < low) low = B(r.ssp);
                     cpu.step();
                     cpu.getRegisters(r);
                     steps++;
@@ -822,6 +833,35 @@ int main(int argc, char** argv) {
     if (first == 0 && last == 0xffff && excluded > kExcludedMax) {
         printf("  %ld runs not compared, more than the bound %ld\n", excluded, kExcludedMax);
         failures++;
+    }
+    // The 68EC020 pass: every EC_STEP-th opcode (7 by default; EC_STEP=1 for all), all port widths and modes, and
+    // the second fault. Its runs are not in the bounds above
+    const long ecStep = getenv("EC_STEP") ? atol(getenv("EC_STEP")) : 7;
+    if (m68k::Cpu::modelAvailable(m68k::Model::M68EC020) && cpu.setModel(m68k::Model::M68EC020) && ecStep > 0) {
+        ec = true;
+        const long runs0 = runs, failures0 = failures;
+        for (int width : kWidths) {
+            mem.width = width;
+            for (uint16_t sr : kModes)
+                for (int odd = 0; odd < 2; odd++)
+                    for (unsigned o = first; o <= last; o++) {
+                        if (o % (unsigned)ecStep) continue;
+                        testOpcode((uint16_t)o, sr, 0x3000, odd != 0);
+                        testCasSuccess((uint16_t)o, sr, odd != 0);
+                    }
+        }
+        mem.width = 32;
+        const long second0 = secondRuns;
+        for (unsigned o = first; o <= last; o++)
+            if (o % (unsigned)ecStep == 0) testSecondFault((uint16_t)o, 0x3000);
+        if (busAboveA23) {
+            printf("  68EC020: %ld bus calls with an address above A23\n", busAboveA23);
+            failures++;
+        }
+        printf("68EC020 (every %ld. opcode, top address bytes set): %ld runs, %ld second-fault runs, %ld failures\n",
+               ecStep, runs - runs0, secondRuns - second0, (long)(failures - failures0));
+    } else {
+        printf("68EC020 pass not run (not in the build)\n");
     }
     if (failures) {
         printf("failures by the opcode's high byte:");
