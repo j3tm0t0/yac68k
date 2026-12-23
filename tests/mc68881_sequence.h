@@ -75,7 +75,7 @@ public:
     void saveAndRestore(bool clear) {
         uint32_t frame[53];
         uint16_t format = read(0x04);
-        while (clocks && format == 0x0100) format = read(0x04);
+        for (int guard = 0; clocks && format == 0x0100 && guard < 5000; guard++) format = read(0x04);
         const int longs = format >> 8 ? (format & 0xff) / 4 : 0;
         if (longs > 53) return;
         for (int i = longs - 1; i >= 0; i--) frame[i] = readLong();

@@ -469,8 +469,8 @@ Call `read16()` and `write16()` from your `Bus`. [docs/fpu.md](docs/fpu.md#as-a-
 what to do for byte accesses, and what differs with the MC68882. All results are the same on every platform. The
 transcendental functions are more accurate than the chip, so they are not equal to its results in every bit
 ([details](docs/fpu.md#transcendental-functions)). Every instruction is complete at once, unless you call
-`setTiming(true)`. Then it takes the clocks of the manual, and you have to call `addCycles()` with the time that
-passes ([details](docs/fpu.md#timing)).
+`setTiming(true)`. Then arithmetic and FMOVE take the clocks of the manual, and you have to call `addCycles()` with
+the time that passes ([details](docs/fpu.md#timing)).
 
 ### Threads
 

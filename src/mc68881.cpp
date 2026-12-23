@@ -102,8 +102,9 @@ void Mc68881::write16(uint32_t address, uint16_t value) {
         if (model_ == FpuModel::MC68881 || (phase_ == kException && primitive_ == kProtocolViolation)) {
             fpu_.acknowledgeException();
         }
-        // The MC68882 completes an earlier instruction (UM 7-4)
-        stop(model_ == FpuModel::MC68881);
+        // The MC68882 completes an earlier instruction. The last one can be aborted until the driver has made all of its
+        // accesses, also the read of the response after the operand (UM 7-4).
+        stop(model_ == FpuModel::MC68881 || (phase_ == kRelease && readsAgain(command())));
         break;
     case 0x06: restore(value); break;
     case 0x0a: start(kCommand, value); break;
@@ -180,7 +181,7 @@ uint16_t Mc68881::nextResponse() {
     if (busy_) {
         switch (phase_) {
         case kCommand:
-        case kCondition: // waits for the earlier instruction (UM 8-7)
+        case kCondition: // waits for the earlier instruction (UM 8-6)
         case kRequest: return kNullComeAgain;
         case kRelease: phase_ = kIdle; return kNullExecuting;
         case kIdle: return kNullExecuting;
@@ -573,9 +574,11 @@ bool Mc68881::loadState(const Mc68881State& s) {
     if (s.address > (model_ == FpuModel::MC68882)) valid = false;
     // Before the transfer of an operand from the FPU, or after the dialog. Another command may wait already.
     const bool converted = (s.phase == kConverting || s.phase == kRequest) && c.transfer == kOperandOut;
+    if (s.clocks && !s.fpu.used) valid = false;
     if (s.clocks && !converted && (s.phase == kException || s.phase > kCondition)) valid = false;
     if (!valid) return false;
     switch (s.phase) {
+    case kRelease: valid = c.transfer == kOperandIn; break;
     case kException: valid = isException(s.primitive); break;
     case kConverting: valid = c.transfer == kOperandOut && c.dataRegister != kNoRegister; break;
     case kRequest: valid = c.transfer == kOperandOut || (isRegisters(c.transfer) && c.dataRegister != kNoRegister); break;

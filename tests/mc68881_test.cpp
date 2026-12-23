@@ -264,6 +264,7 @@ void testInstructions(FpuModel model, uint32_t clocks) {
             if (model == FpuModel::MC68882) clearException(device);
             fpu.acknowledgeException();
         }
+        CHECK_EQ(same(stateOf(device).fpu, [&fpu] { FpuState f; fpu.saveState(f); return f; }()), 1);
         // After a request without CA the response was not read yet, and with execution times the FPU may be busy. Often
         // the next command comes before that is over.
         if (clocks && i % 4) {
@@ -430,7 +431,7 @@ void testTimingAbort(FpuModel model) {
                 const Mc68881State s = stateOf(d);
                 CHECK_EQ(s.clocks, ended ? 0 : 45);
                 CHECK_EQ(s.fpu.pending, ended ? 0 : enabled);
-                CHECK_EQ(s.fpu.fpsr == (action == 4 ? 0 : fpsr), ended);
+                CHECK_EQ(s.fpu.fpsr, action == 4 ? 0 : ended ? fpsr : enabled ? 0x450 : 0x02000450);
                 CHECK_EQ(s.phase, action == 1 ? 2 : action == 2 ? 12 : 0);
                 if (action == 4) {
                     d.write16(kCommand, 0x4080); // still with execution times
@@ -440,6 +441,25 @@ void testTimingAbort(FpuModel model) {
                 }
             }
         }
+    }
+    // An abort before the read of the response after the operand. That is the end of the dialog of an L operand on both
+    // models, but an S operand on the MC68882 has none, so that instruction is complete.
+    for (int single = 0; single < 2; single++) {
+        Mc68881 d(model);
+        d.setTiming(true);
+        loadLong(d, 0, 1);
+        d.addCycles(100);
+        writeFpcr(d, 0x0400);
+        const uint32_t fpsr = stateOf(d).fpu.fpsr;
+        d.write16(kCommand, single ? 0x4420 : 0x4020);
+        respond(d);
+        writeLong(d, kOperand, 0);
+        CHECK_EQ(stateOf(d).fpu.pending, true);
+        d.write16(kControl, 1);
+        const bool completes = single && model == FpuModel::MC68882;
+        CHECK_EQ(stateOf(d).clocks != 0, completes);
+        CHECK_EQ(stateOf(d).fpu.pending, completes);
+        CHECK_EQ(stateOf(d).fpu.fpsr == fpsr, !completes);
     }
     // The exception is reported when the instruction is complete, to the command that waits
     Mc68881 d(model);
@@ -1626,8 +1646,9 @@ void testState(uint32_t clocks) {
     }
 
     // Values that are not valid
-    const auto rejected = [](Mc68881State s) {
+    const auto rejected = [clocks](Mc68881State s) {
         Mc68881 d;
+        d.setTiming(clocks != 0);
         loadLong(d, 0, 5);
         const Mc68881State old = stateOf(d);
         return !d.loadState(s) && same(stateOf(d), old);
@@ -1670,12 +1691,15 @@ void testState(uint32_t clocks) {
     s = good;
     s.phase = 13;
     CHECK_EQ(rejected(s), 1);
+    s.phase = 1; // needs an operand to the FPU
+    s.word = 0;
+    CHECK_EQ(rejected(s), 1);
     // Clocks only where the FPU can be busy
     static const struct {
         uint8_t phase;
         uint16_t word;
         bool valid;
-    } kBusy[] = {{0, 0, true}, {1, 0, true}, {2, 0, false}, {3, 0, true}, {4, 0, true}, {5, 0x7c00, true},
+    } kBusy[] = {{0, 0, true}, {1, 0x4000, true}, {2, 0, false}, {3, 0, true}, {4, 0, true}, {5, 0x7c00, true},
                  {6, 0x6000, true}, {6, 0xf800, false}, {7, 0x7c00, false}, {8, 0xd001, false}, {9, 0x4000, false},
                  {10, 0x6000, false}, {11, 0, false}, {12, 0, false}};
     for (const auto& b : kBusy) {
@@ -1686,6 +1710,8 @@ void testState(uint32_t clocks) {
         s.frameLongs = 6;
         CHECK_EQ(rejected(s), 0);
         s.clocks = 1;
+        CHECK_EQ(rejected(s), 1); // no instruction since the reset
+        s.fpu.used = true;
         CHECK_EQ(rejected(s), !b.valid);
     }
     for (int phase = 11; phase <= 12; phase++) {

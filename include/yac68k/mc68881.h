@@ -5,7 +5,7 @@
 // so on. Mc68881 has these registers (CIR, coprocessor interface registers) and the dialog; Fpu does the instructions.
 // Written from the MC68881/MC68882 User's Manual (UM), sections 6.4, 7 and 11.2.
 //
-// By default every instruction is complete at once. setTiming() gives the instructions their execution times.
+// By default every instruction is complete at once. setTiming() gives arithmetic instructions their execution times.
 #pragma once
 #include <stdint.h>
 
@@ -36,7 +36,7 @@ struct Mc68881State {
     uint16_t restore;   // what the restore register returns
     uint32_t dn;        // data register with the k-factor or the register list
     uint32_t data[3];   // the operand
-    uint32_t fpsr;      // before FMOVE to memory
+    uint32_t fpsr;      // before FMOVE to memory or, with setTiming(), the last arithmetic instruction
     uint8_t frameLongs; // size of the state frame that is transferred
     uint32_t frame[11]; // its contents, without the long words that have no meaning
     uint32_t clocks;    // until the FPU has finished the instruction in progress; 0 without setTiming()
@@ -50,8 +50,9 @@ public:
     // The RESET pin. The choice of setTiming() stays.
     void reset();
 
-    // With true, an instruction takes the time that the manual gives for its operands (UM 8.5.2), and until then the
-    // responses tell the CPU to wait or to go on without the result. The class has no clock of its own: addCycles()
+    // With true, an arithmetic instruction or an FMOVE takes the time that the manual gives for its operands on the
+    // MC68881 (UM 8.5.2), also with the model MC68882. Conditions, FMOVEM and moves of control registers take none. Until
+    // the time is over, the responses tell the CPU to wait or to go on without the result. The class has no clock of its own: addCycles()
     // must be called with the time that has passed, or a program that polls the response register never gets out of its
     // loop. With false, the default, every instruction is complete at once, and addCycles() does nothing.
     // It is not part of the saved state. Without it, loadState() completes an instruction in progress at once.

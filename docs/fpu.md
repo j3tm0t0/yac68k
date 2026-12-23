@@ -169,15 +169,16 @@ void syncFpu() { // the CPU runs at 8 MHz, the FPU at 16 MHz. now(): clocks of t
 
 Without these calls the time does not pass, and a program that waits for the FPU never ends. While the FPU is busy:
 
-- After the operand, or after the command if there is none, the response is $0900 until the instruction is complete,
-  then $0802. The CPU does not have to wait for that.
+- After the operand, or after the command if there is none, the response is $0900, at least once, until the instruction
+  is complete, then $0802. The CPU does not have to wait for that. The first response to a command without an operand can
+  also have the PC bit.
 - A command or condition that comes earlier waits, with the response $8900 (come again). That includes FMOVEM and the
   moves of control registers. An exception of the earlier instruction is reported after that time, as the response to
-  the command that waits.
+  the command that waits, except to FMOVEM and moves of control registers.
 - FMOVE to memory answers $8900 during the conversion, then asks for the transfer.
 - FSAVE gets the format word $0100 (come again) until the instruction is complete.
-- An abort (a write to the control register) ends the instruction on the MC68881. The MC68882 completes it, unless it is
-  the one whose operand the driver has not yet read (UM 7-4). A protocol violation, FRESTORE and a reset end it on both.
+- An abort (a write to the control register) ends the instruction on the MC68881. The MC68882 completes it, unless
+  the driver still has accesses to make for it, such as the read of the response after an operand (UM 7-4). A protocol violation, FRESTORE and a reset end it on both.
 
 Commands that move registers or control registers, and conditions, take no time of their own. The time that is left is in
 `Mc68881State`; whether there are execution times is not, so call `setTiming()` before `loadState()`.
