@@ -3,6 +3,8 @@
 #   make -C tests/baremetal run                 # GCC (arm-none-eabi-g++)
 #   make -C tests/baremetal check-without-fpu   # a program without the FPU must not link any of it
 #   make -C tests/baremetal run COMPILER=clang  # Clang (links with arm-none-eabi-g++ for libgcc)
+#   make -C tests/baremetal run MODELS=-DYAC68K_WITH_68020   # with other CPU models in the core
+#   make -C tests/baremetal sizes               # sizeof(m68k::Cpu) and the sizes of the core's objects
 YAC68K_DIR := ../..
 include $(YAC68K_DIR)/yac68k.mk
 
@@ -10,7 +12,9 @@ CROSS ?= arm-none-eabi-
 COMPILER ?= gcc
 CXXSTD ?= -std=c++11
 QEMU ?= qemu-system-arm
-BUILD := build-$(COMPILER)$(subst -std=,-,$(CXXSTD))
+# CPU models besides the 68000, as -D flags (e.g. -DYAC68K_WITH_68020); each set gets its own build directory
+MODELS ?=
+BUILD := build-$(COMPILER)$(subst -std=,-,$(CXXSTD))$(subst -DYAC68K_WITH_,-,$(MODELS))
 
 ARCH := -mcpu=cortex-m3 -mthumb -mfloat-abi=soft
 ifeq ($(COMPILER),clang)
@@ -31,7 +35,7 @@ AR := $(CROSS)ar
 # can be included.
 CXXFLAGS := $(ARCH) $(TARGET_FLAGS) $(CXXSTD) -O2 -Wall -Wextra -Werror -ffreestanding -fno-exceptions -fno-rtti \
 	-nostdinc -isystem $(FREESTANDING_INCLUDE) \
-	$(YAC68K_INCLUDES) -I . -DYAC68K_SETJMP_HEADER='"baremetal_setjmp.h"'
+	$(YAC68K_INCLUDES) -I . -DYAC68K_SETJMP_HEADER='"baremetal_setjmp.h"' $(MODELS)
 # Only libgcc (the compiler's helper routines, here 64-bit division) is linked: no libc, no libstdc++.
 # No --gc-sections: every function of the core is linked, also those the test does not call, so each symbol they
 # refer to must be defined.
@@ -103,4 +107,13 @@ check-without-fpu: $(BUILD)/cpu_only.elf $(BUILD)/with_fpu.elf $(BUILD)/fpu_040_
 
 clean:
 	rm -rf build-*
-.PHONY: run clean core-objs check-without-fpu
+.PHONY: run clean core-objs check-without-fpu sizes
+
+# sizeof(m68k::Cpu), as the size of an array in a small object; then text, data and bss of the core's objects
+$(BUILD)/cpu_size.o: $(YAC68K_DIR)/include/yac68k/m68k.h | $(BUILD)
+	echo '#include "yac68k/m68k.h"' > $(BUILD)/cpu_size.cpp
+	echo 'char cpuSize[sizeof(m68k::Cpu)];' >> $(BUILD)/cpu_size.cpp
+	$(CXX) $(CXXFLAGS) -c -o $@ $(BUILD)/cpu_size.cpp
+sizes: $(BUILD)/cpu_size.o $(addprefix $(BUILD)/,$(addsuffix .o,$(notdir $(YAC68K_SRCS))))
+	@echo "sizeof(m68k::Cpu) = $$(( 0x$$($(CROSS)nm -S $< | awk '$$4 == "cpuSize" {print $$2}') ))"
+	$(CROSS)size -t $(filter-out $<,$^)

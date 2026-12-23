@@ -27,12 +27,17 @@ set(YAC68K_SETJMP_HEADER "" CACHE STRING "Header for setjmp/longjmp, e.g. <my_se
 if(YAC68K_SETJMP_HEADER)
   target_compile_definitions(yac68k PUBLIC "YAC68K_SETJMP_HEADER=${YAC68K_SETJMP_HEADER}")
 endif()
-# CPU models besides the MC68000 (README, "CPU model"). Off by default: the 68010 is not finished. Each model adds its
-# code and a 128 KB opcode table (.bss). PUBLIC: code that links yac68k sees the same macro. A build from the plain
-# source lists (yac68k.mk, yac68k.cmake) has the 68000 only, unless YAC68K_WITH_68010 is defined.
+# CPU models besides the MC68000 (README, "CPU model"). Off by default: they are not finished. Each model adds its
+# code and a 128 KB opcode table (.bss); the 68020 and the 68EC020 share one. PUBLIC: code that links yac68k sees the
+# same macro. A build from the plain source lists (yac68k.mk, yac68k.cmake) has the 68000 only, unless
+# YAC68K_WITH_68010 or YAC68K_WITH_68020 is defined.
 option(YAC68K_WITH_68010 "Include the MC68010 (Cpu::setModel(m68k::Model::M68010)); not finished" OFF)
 if(YAC68K_WITH_68010)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68010)
+endif()
+option(YAC68K_WITH_68020 "Include the MC68020 and MC68EC020 (Model::M68020, Model::M68EC020); not finished" OFF)
+if(YAC68K_WITH_68020)
+  target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68020)
 endif()
 # The core does not use exceptions or RTTI (it must build for bare-metal targets without them)
 if(MSVC)
@@ -136,7 +141,8 @@ if(YAC68K_BUILD_TESTS)
   target_link_libraries(yac68k_cpu_api_test PRIVATE yac68k::yac68k)
   add_test(NAME cpu_api_test COMMAND yac68k_cpu_api_test)
   # Whether the library has the 68010: the test checks that Cpu::modelAvailable() and setModel() agree with the build
-  target_compile_definitions(yac68k_cpu_api_test PRIVATE YAC68K_TEST_HAS_68010=$<BOOL:${YAC68K_WITH_68010}>)
+  target_compile_definitions(yac68k_cpu_api_test PRIVATE YAC68K_TEST_HAS_68010=$<BOOL:${YAC68K_WITH_68010}>
+                                                      YAC68K_TEST_HAS_68020=$<BOOL:${YAC68K_WITH_68020}>)
   if(YAC68K_WITH_68010)
     add_executable(yac68k_m68010_test tests/m68010_test.cpp)
     target_link_libraries(yac68k_m68010_test PRIVATE yac68k::yac68k)
@@ -148,6 +154,31 @@ if(YAC68K_BUILD_TESTS)
       target_link_libraries(yac68k_m68010_${t} PRIVATE yac68k::yac68k)
       add_test(NAME m68010_${t} COMMAND yac68k_m68010_${t})
     endforeach()
+  endif()
+  if(YAC68K_WITH_68020)
+    # The programming model of the MC68020: SR, the stack pointers, control registers, reset, saving the state
+    add_executable(yac68k_m68020_registers_test tests/m68020/registers_test.cpp)
+    target_link_libraries(yac68k_m68020_registers_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68020_registers_test COMMAND yac68k_m68020_registers_test)
+  endif()
+  if(YAC68K_WITH_68020)
+    # The bus of the MC68020: bus cycles and Bus calls per operand size, address and port width (UM Table 5-6)
+    add_executable(yac68k_m68020_bus_test tests/m68020/bus_test.cpp)
+    target_link_libraries(yac68k_m68020_bus_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68020_bus_test COMMAND yac68k_m68020_bus_test)
+  endif()
+  # The reference model of the MC68030's MMU against the manual. It has no code of the library
+  add_executable(yac68k_m68030_mmu_model_test tests/m68030/mmu_model_test.cpp)
+  target_compile_features(yac68k_m68030_mmu_model_test PRIVATE cxx_std_11)
+  add_test(NAME m68030_mmu_model_test COMMAND yac68k_m68030_mmu_model_test)
+  if(YAC68K_WITH_68020)
+    # The extension block of the MC68020: bus classes, wait states, fast pages above 16 MB
+    add_executable(yac68k_m68020_ext_test tests/m68020/ext_test.cpp)
+    target_link_libraries(yac68k_m68020_ext_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68020_ext_test COMMAND yac68k_m68020_ext_test)
+    add_executable(yac68k_m68020_ext_limits_test tests/m68020/ext_limits_test.cpp)
+    target_link_libraries(yac68k_m68020_ext_limits_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68020_ext_limits_test COMMAND yac68k_m68020_ext_limits_test)
   endif()
   add_executable(yac68k_run_control_test tests/run_control_test.cpp)
   target_link_libraries(yac68k_run_control_test PRIVATE yac68k::yac68k)
@@ -171,7 +202,7 @@ if(YAC68K_BUILD_TESTS)
   target_link_libraries(yac68k_fpu_clocks_test PRIVATE yac68k::mc68881)
   add_test(NAME fpu_clocks_test COMMAND yac68k_fpu_clocks_test)
   # The FPU of the MC68040, internal and in no library yet: with the arithmetic and the registers from the library
-  add_executable(yac68k_fpu_040_test tests/fpu_040_test.cpp src/fpu_040.cpp)
+  add_executable(yac68k_fpu_040_test tests/fpu_040_test.cpp src/fpu_040.cpp src/fpu_040_frame.cpp)
   target_link_libraries(yac68k_fpu_040_test PRIVATE yac68k::mc68881)
   add_test(NAME fpu_040_test COMMAND yac68k_fpu_040_test)
   add_executable(yac68k_mc68881_test tests/mc68881_test.cpp)

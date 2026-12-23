@@ -70,7 +70,8 @@ template <int MODEL> template <int S, bool SUB> void Core<MODEL>::opAddxSubx(uin
     setFaultPc(pc_ + 4);
     uint32_t s, d;
     if (S == 4) {
-        // long -(An) reads the low word, then the high word, decrementing by 2 bytes each time
+        // long -(An): the 68000 and 68010 read the low word, then the high word, decrementing by 2 bytes each time
+        // (the 68020 reads the long at once: readPredecLong())
         s = readPredecLong(ry);
         d = readPredecLong(rx);
     } else {
@@ -80,8 +81,8 @@ template <int MODEL> template <int S, bool SUB> void Core<MODEL>::opAddxSubx(uin
         d = read<S>(a_[rx]);
     }
     uint32_t r = SUB ? sub<S>(s, d, flagX_, true) : add<S>(s, d, flagX_, true);
-    if (S == 4) {
-        // Low word, prefetch, high word
+    if (S == 4 && MODEL < 2) {
+        // Low word, prefetch, high word (the 68020 writes the long in ascending order, below)
         write<2>(a_[rx] + 2, r & 0xffff);
         prefetch();
         write<2>(a_[rx], r >> 16);
@@ -117,12 +118,12 @@ template <int MODEL> template <int S> void Core<MODEL>::opCmpm(uint16_t op) {
     // On an address error on the source, Ay has advanced by 2 (even for long); on the destination, Ay has advanced by
     // the full size. Ax is not advanced in either case
     uint32_t as = a_[ay];
-    if (S != 1 && (as & 1)) {
+    if (S != 1 && oddFault(as)) {
         a_[ay] += 2;
         addressError(as, false, false);
     }
     uint32_t s = read<S>(ea<S>(3, ay));
-    if (S != 1 && (a_[ax] & 1)) addressError(a_[ax], false, false);
+    if (S != 1 && oddFault(a_[ax])) addressError(a_[ax], false, false);
     uint32_t d = read<S>(ea<S>(3, ax));
     cmp<S>(s, d);
     prefetch();
@@ -277,7 +278,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMove(uint16_t op) {
         // Memory source and absolute long destination: write with the low word still in IRC, then refill
         uint32_t hi = readExt();
         uint32_t daddr = (hi << 16) | irc_;
-        if (S == 4 && (daddr & 1)) moveLongWriteFault(daddr, v, smode, sreg, dmode, true);
+        if (S == 4 && oddFault(daddr)) moveLongWriteFault(daddr, v, smode, sreg, dmode, true);
         setNZ<S>(v);
         flagV_ = flagC_ = 0;
         write<S>(daddr, v);
@@ -287,7 +288,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMove(uint16_t op) {
     }
     if (dmode == 3) {
         // (An)+: advance An after the write
-        if (S == 4 && (a_[dreg] & 1)) moveLongWriteFault(a_[dreg], v, smode, sreg, dmode, false);
+        if (S == 4 && oddFault(a_[dreg])) moveLongWriteFault(a_[dreg], v, smode, sreg, dmode, false);
         setNZ<S>(v);
         flagV_ = flagC_ = 0;
         write<S>(a_[dreg], v);
@@ -302,14 +303,14 @@ template <int MODEL> template <int S> void Core<MODEL>::opMove(uint16_t op) {
         flagV_ = flagC_ = 0;
         if (MODEL >= 1 && smode <= 1) idle(2); // 68010: MOVE.L Rn,-(An) is 14(1/2) (Table 9-4)
         prefetch();
-        if (a_[dreg] & 1) moveLongWriteFault(a_[dreg] - 2, v, smode, sreg, dmode, false);
+        if (oddFault(a_[dreg])) moveLongWriteFault(a_[dreg] - 2, v, smode, sreg, dmode, false);
         a_[dreg] -= 4;
         writeLongLowFirst<4>(a_[dreg], v);
         return;
     }
     uint32_t daddr = ea<S>(dmode, dreg, 0);
     if (dmode != 2) faultPcSet_ = false;
-    if (S == 4 && (daddr & 1)) moveLongWriteFault(daddr, v, smode, sreg, dmode, false);
+    if (S == 4 && oddFault(daddr)) moveLongWriteFault(daddr, v, smode, sreg, dmode, false);
     setNZ<S>(v);
     flagV_ = flagC_ = 0;
     if (dmode == 4) {
@@ -350,7 +351,7 @@ template <int MODEL> template <int S, int OP> void Core<MODEL>::opUnary(uint16_t
         addr = ea<S>(mode, reg);
         if (OP == UN_CLR && MODEL >= 1) { // 68010: CLR does not read (Table 9-10); 2 more for (d8,An,Xn)
             if (mode == 6) idle(2);
-            if (S != 1 && (addr & 1)) addressError(S == 4 ? addr + 2 : addr, true, false); // the first word written
+            if (S != 1 && oddFault(addr)) addressError(S == 4 ? addr + 2 : addr, true, false); // the first word written
         } else {
             d = read<S>(addr);
         }
@@ -393,11 +394,13 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     uint32_t addr = ea<1>(mode, reg);
     if (MODEL >= 1) idle(noFetchIdle(mode)); // 68010: 14(2/1) and the "no fetch" address calculation (Table 9-9)
     cycles_ += 4;
-    uint8_t v = bus_->tasRead(addr & 0xffffff, fcData());
+    if (MODEL >= 2) tasWaits(addr, false);
+    uint8_t v = bus_->tasRead(addr & busMask(), fcData());
     logic<1>(v);
     idle(2);
     cycles_ += 4;
-    bus_->tasWrite(addr & 0xffffff, v | 0x80, fcData());
+    if (MODEL >= 2) tasWaits(addr, true);
+    bus_->tasWrite(addr & busMask(), v | 0x80, fcData());
     prefetch();
 }
 
@@ -559,7 +562,10 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
     }
     uint16_t ext = irc_;
     int code = ext & 0xfff;
-    if (code != 0x000 && code != 0x001 && code != 0x800 && code != 0x801) {
+    // The 68020 adds CACR ($002), CAAR ($802), MSP ($803) and ISP ($804)
+    const bool known = code == 0x000 || code == 0x001 || code == 0x800 || code == 0x801 ||
+                       (MODEL >= 2 && (code == 0x002 || (code >= 0x802 && code <= 0x804)));
+    if (!known) {
         noTrace_ = true;
         illegal(op);
         return;
@@ -572,7 +578,11 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
         case 0x000: sfc_ = v & 7; break;
         case 0x001: dfc_ = v & 7; break;
         case 0x800: inactiveSp_ = v; break; // in supervisor mode, the USP is the inactive stack pointer
-        default: vbr_ = v; break;
+        case 0x801: vbr_ = v; break;
+        case 0x002: cacr_ = v & 3; break; // C and CE (bits 3, 2) only act and read as 0; F and E (bits 1, 0) stay
+        case 0x802: caar_ = v; break;
+        case 0x803: (mflag_ ? a_[7] : otherSsp_) = v; break; // in supervisor mode, M selects the active one
+        default: (mflag_ ? otherSsp_ : a_[7]) = v; break;    // ISP
         }
         idle(4);
     } else {
@@ -580,7 +590,11 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
         case 0x000: rn = sfc_; break;
         case 0x001: rn = dfc_; break;
         case 0x800: rn = inactiveSp_; break;
-        default: rn = vbr_; break;
+        case 0x801: rn = vbr_; break;
+        case 0x002: rn = cacr_; break;
+        case 0x802: rn = caar_; break;
+        case 0x803: rn = mflag_ ? a_[7] : otherSsp_; break;
+        default: rn = mflag_ ? otherSsp_ : a_[7]; break; // ISP
         }
         idle(2);
     }
@@ -591,7 +605,7 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
 // ordinary data and program spaces. CPU space (fc 7) goes to Bus::cpuSpaceRead / cpuSpaceWrite
 template <int MODEL> uint16_t Core<MODEL>::movesRead(uint32_t addr, int size, int fc) {
     cycles_ += 4;
-    addr &= 0xffffff;
+    addr &= busMask(); // 24 bits on the 68010 and 68EC020, 32 on the 68020
     if (fc == 7) {
         uint32_t v = 0;
         if (!bus_->cpuSpaceRead(addr, size, v)) busError(addr, false, 7);
@@ -602,7 +616,7 @@ template <int MODEL> uint16_t Core<MODEL>::movesRead(uint32_t addr, int size, in
 
 template <int MODEL> void Core<MODEL>::movesWrite(uint32_t addr, int size, uint16_t v, int fc) {
     cycles_ += 4;
-    addr &= 0xffffff;
+    addr &= busMask(); // 24 bits on the 68010 and 68EC020, 32 on the 68020
     if (fc == 7) {
         if (!bus_->cpuSpaceWrite(addr, size, size == 1 ? (v & 0xffu) : v)) busError(addr, true, 7);
         return;
@@ -696,7 +710,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovemToReg(uint16_t op
         if (!(mask & (1 << r))) continue;
         // The value of An seen on a bus error. On an address error for an odd An (on the first transfer) it is
         // unchanged
-        if (mode == 3 && !(addr & 1)) a_[reg] = addr + 2;
+        if (mode == 3 && !oddFault(addr)) a_[reg] = addr + 2;
         uint32_t v = read<S>(addr, pcRel);
         if (S == 2) v = sext16(v);
         if (r < 8)

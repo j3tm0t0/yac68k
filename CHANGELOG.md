@@ -20,6 +20,20 @@ the changes listed under "Unreleased".
   `YAC68K_MC68881_SOURCES` in `yac68k.cmake`, `YAC68K_MC68881_SRCS` in `yac68k.mk`. Nothing changes for programs that do
   not use it, except that a build of all of `src/*.cpp` now compiles these files too; use `YAC68K_SOURCES` /
   `YAC68K_SRCS` to leave them out. `Mc68881State::VERSION` and `FpuState::VERSION` start at 1 (#96).
+- `Cpu::pc()`: the program counter without copying all registers, the same value as `Registers::pc` after
+  `getRegisters()` (#129).
+- The first part of the 68020 and 68EC020 (`Model::M68020`, `Model::M68EC020`), with `YAC68K_WITH_68020` (off by
+  default): 32 address bits on the 68020, the T0 and M bits of SR with the master and interrupt stack pointers, and
+  CACR, CAAR, MSP and ISP in `ControlRegisters` and for MOVEC. Not complete yet ([README](README.md#cpu-model), #33).
+- The 68020's bus cycles: `Bus::read32`, `Bus::write32` and `Bus::portWidth`, with defaults, called only by the 68020.
+  Operands are split into bus cycles by port width and address, and data at odd addresses is no error (#34). The new
+  virtual functions change the vtable of `Bus`: recompile code that derives from `Bus` against the new header (a
+  library and a program built from different headers do not fit, as for any change of the header).
+- The 68020's extension block, in memory from the user: `Cpu::extensionSize()`, `setExtension()`, bus classes
+  (`BusClass`, `WaitStates`, `setBusClass()`, `setPageClass()`) with port width and wait states per 64 KB page, and
+  `setFastPage32()` for fast pages above 16 MB. `sizeof(Cpu)` grows by one pointer (#34).
+- `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
+  with these fields 0 (#33).
 - `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation
   for the coprocessor instructions of that CPU (#89).
 
@@ -57,7 +71,9 @@ emulated behaviour does not change from 0.1.0.
 
 ## 0.1.0 (not tagged)
 
-The first version: `main` up to commit `e231ac9` (#46). It was never tagged.
+The first version: `main` up to commit `e231ac9` (#46). It was never tagged. Programs that used an earlier commit
+may see other cycle counts for interrupts with a vector number, STOP and address errors, and other results where the
+first commit was wrong (for example LINK A7, CHK and bus error frames).
 
 - A cycle-counting MC68000 core: the whole instruction set with the cycles of each instruction and the prefetch,
   bus and address errors, double fault, trace, interrupts (autovectored, vectored, spurious, level 7 edge), STOP,
@@ -73,9 +89,8 @@ The first version: `main` up to commit `e231ac9` (#46). It was never tagged.
 
 ## `CpuState` versions
 
-`CpuState::VERSION` counts changes of `CpuState`. It is not the library version. Until the first change of `VERSION`
-after 1.0, `loadState()` accepts only the current value; convert an older state as below, then set `version` to the new
-value.
+`CpuState::VERSION` counts changes of `CpuState`. It is not the library version. `loadState()` accepts the current
+value and every value from 4 (1.0.0) on; convert an older state as below, then set `version` to 4.
 
 | | Version 1 | Version 2 (since #11) |
 |---|---|---|
@@ -87,3 +102,5 @@ value.
   there.
 - Version 2 to 3 (#65): set `model` to `m68k::Model::M68000`.
 - Version 3 to 4 (#83): set `vbr`, `sfc` and `dfc` to 0.
+- Version 4 to 5 (#33): `loadState()` does it. `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar` are 0, as for a
+  68000 or 68010; a version 4 state of another model does not exist.
