@@ -268,8 +268,8 @@ processing of another bus or address error halts the CPU (double fault).
 
 From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions) and
 `setFastPage()` / `clearFastPages()`. Call `busError()` only from the memory callbacks (`read8`, `read16`, `write8`,
-`write16`, `tasRead`, `tasWrite`) and from `interruptAck()`, not from `resetDevices()`. Do not call `step()`, `run()`,
-`reset()`, `saveState()` or `loadState()`.
+`write16`, `tasRead`, `tasWrite`, and on the 68010 `cpuSpaceRead`, `cpuSpaceWrite`) and from `interruptAck()`, not
+from `resetDevices()`. Do not call `step()`, `run()`, `reset()`, `saveState()` or `loadState()`.
 
 ### Registers and STOP
 
@@ -300,11 +300,13 @@ calling the Bus. Use it only for memory without side effects and without bus err
 - `read` and `write` are separate. `nullptr` means "call the Bus" (the default). For ROM, give `read` and leave
   `write` as `nullptr`, so that writes still reach the Bus.
 - User (FC 1, 2) and supervisor (FC 5, 6) accesses have separate tables. Map both if both see the same memory.
-- All memory accesses except TAS use the tables, including instruction fetches and the vector reads of the reset
-  and of exceptions.
+- All memory accesses except TAS and the 68010's MOVES use the tables, including instruction fetches and the vector
+  reads of the reset and of exceptions.
 - An access through a fast page still counts 4 cycles, but cannot have wait states or a bus error.
 - TAS does not use the table: it always calls `tasRead()` / `tasWrite()` (by default `read8()` / `write8()`). If
-  programs use TAS on memory that is mapped as a fast page, the Bus must also handle that memory.
+  programs use TAS on memory that is mapped as a fast page, the Bus must also handle that memory. The same holds for
+  the operand of MOVES on the 68010, whatever its function code (this library's choice: SFC and DFC can name any
+  address space, and the tables cover only the user and supervisor data and program spaces).
 - The tables can be changed at any time, also from a Bus callback. `clearFastPages()` clears both tables.
 - The tables are not part of the saved state.
 

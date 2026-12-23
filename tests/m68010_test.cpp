@@ -883,6 +883,81 @@ void testMovesFaults() {
     }
 }
 
+// A Bus that calls the Cpu from its callbacks: wait states on one program read and in CPU space, Cpu::busError() in
+// a CPU space write, and other data in the high bits of the CPU space values it returns
+class CallbackMem : public Mem {
+public:
+    m68k::Cpu* cpu = nullptr;
+    uint32_t waitAt = 0xffffffff;
+    int wait = 0, cpuSpaceWait = 0;
+    bool berrOnWrite = false, garbage = false;
+    uint16_t read16(uint32_t a, int fc) override {
+        if ((a & 0xffffff) == waitAt) cpu->addCycles(wait);
+        return Mem::read16(a, fc);
+    }
+    bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override {
+        cpu->addCycles(cpuSpaceWait);
+        const bool ok = Mem::cpuSpaceRead(a, size, v);
+        if (garbage) v |= size == 1 ? 0xabcdef00u : 0xabcd0000u;
+        return ok;
+    }
+    bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override {
+        cpu->addCycles(cpuSpaceWait);
+        if (berrOnWrite) cpu->busError(a, true, 7);
+        return Mem::cpuSpaceWrite(a, size, v);
+    }
+};
+
+// Wait states and the other calls from the callbacks during MOVES: a wait state adds to the cycles of Table 9-16
+// (also in a fetch before the operand), busError() in a CPU space write gives a bus error, and only the low bits of
+// the value of cpuSpaceRead() are used
+void testMovesCallbacks() {
+    static CallbackMem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.cpu = &cpu;
+    // MOVES.W (A0),D1: 18 cycles, plus 10 in the fetch of the word after it (by readExt) or 6 in CPU space
+    for (int k = 0; k < 2; k++) {
+        start010(cpu, mem, 0x2700, {0x0e50, 0x1000});
+        m68k::Registers r = regs(cpu);
+        r.a[0] = DATA;
+        cpu.setRegisters(r);
+        setControl(cpu, 0, k ? 7 : 5, 5);
+        mem.waitAt = k ? 0xffffffff : CODE + 4;
+        mem.wait = 10;
+        mem.cpuSpaceWait = k ? 6 : 0;
+        mem.garbage = k != 0;
+        mem.clearLog();
+        CHECK_EQ(cpu.step(), k ? 18 + 6 : 18 + 10);
+        const uint16_t want = k ? (uint16_t)(mem.cpuSpace[DATA & 0xffff] << 8 | mem.cpuSpace[(DATA + 1) & 0xffff])
+                                : mem.r16(DATA);
+        CHECK_EQ(regs(cpu).d[1], (r.d[1] & 0xffff0000u) | want); // the high bits of cpuSpaceRead() not used
+    }
+    // MOVES.B (A0),A1 from CPU space: sign-extended from the low byte only
+    start010(cpu, mem, 0x2700, {0x0e10, 0x9000});
+    m68k::Registers r = regs(cpu);
+    r.a[0] = DATA;
+    cpu.setRegisters(r);
+    setControl(cpu, 0, 7, 7);
+    mem.waitAt = 0xffffffff;
+    mem.cpuSpaceWait = 0;
+    mem.garbage = true;
+    cpu.step();
+    CHECK_EQ(regs(cpu).a[1], (uint32_t)(int32_t)(int8_t)mem.cpuSpace[DATA & 0xffff]);
+    mem.garbage = false;
+    // MOVES.W D1,(A0) to CPU space ended by busError()
+    start010(cpu, mem, 0x2700, {0x0e50, 0x1800});
+    r = regs(cpu);
+    r.a[0] = DATA;
+    cpu.setRegisters(r);
+    setControl(cpu, 0, 7, 7);
+    mem.berrOnWrite = true;
+    cpu.step();
+    mem.berrOnWrite = false;
+    CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+    CHECK_EQ(mem.r16(SSP - 14) & 0x17, 7u); // a write, function code 7
+    CHECK_EQ(mem.r32(SSP - 12), DATA);
+}
+
 // The 68000 keeps its 3-word frame and reads the vectors from address 0
 void testM68000Unchanged() {
     static Mem mem;
@@ -916,6 +991,7 @@ int main() {
     testMovesModes();
     testMovesSameRegister();
     testMovesFaults();
+    testMovesCallbacks();
     printf(failures ? "FAILED (%d failures)\n" : "PASSED (%d failures)\n", failures);
     return failures ? 1 : 0;
 }

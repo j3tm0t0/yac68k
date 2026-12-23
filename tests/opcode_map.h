@@ -220,7 +220,7 @@ const Form kForms[] = {
     SHIFT_FORMS("L", 0x80),
 };
 
-// The forms that the 68010 adds (PRM Table A-1 and the instruction pages; MOVES and BKPT follow with their step of #13)
+// The forms that the 68010 adds (PRM Table A-1 and the instruction pages; BKPT follows with its step of #13)
 const Form kForms68010[] = {
     {"MOVE from CCR", 0xffc0, 0x42c0, EA_DATA_ALT}, // PRM 4-121
     {"RTD", 0xffff, 0x4e74, nullptr},               // PRM 4-166
