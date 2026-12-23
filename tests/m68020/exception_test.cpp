@@ -99,6 +99,13 @@ public:
         acks++;
         return ackResult;
     }
+    // BKPT's breakpoint acknowledge (m68k.h): if bkptValid, the word to execute in place of BKPT
+    bool bkptValid = false;
+    uint16_t bkptWord = 0;
+    bool cpuSpaceRead(uint32_t, int, uint32_t& value) override {
+        value = bkptWord;
+        return bkptValid;
+    }
 };
 
 Mem mem;
@@ -218,6 +225,20 @@ void checkFrameWrites(const char* name, uint32_t lo, uint32_t hi) {
         char what[96];
         snprintf(what, sizeof what, "write of %d bytes at $%lx with FC %d", x.size, (unsigned long)x.addr, x.fc);
         expect(name, what, x.fc == 5 && x.addr >= lo && x.addr + (uint32_t)x.size <= hi);
+    }
+}
+
+// As checkFrameWrites(), with a second range [lo2, hi2) of writes with function code fc2 (a return address pushed on
+// the stack the instruction ran on)
+void checkWritesTwo(const char* name, uint32_t lo, uint32_t hi, uint32_t lo2, uint32_t hi2, int fc2) {
+    for (int i = 0; i < mem.count; i++) {
+        const Access& x = mem.log[i];
+        if (!x.write) continue;
+        char what[96];
+        snprintf(what, sizeof what, "write of %d bytes at $%lx with FC %d", x.size, (unsigned long)x.addr, x.fc);
+        const bool frame = x.fc == 5 && x.addr >= lo && x.addr + (uint32_t)x.size <= hi;
+        const bool other = x.fc == fc2 && x.addr >= lo2 && x.addr + (uint32_t)x.size <= hi2;
+        expect(name, what, frame || other);
     }
 }
 
@@ -434,6 +455,7 @@ void testTrace() {
             // BSR and JSR pushed the return address on the stack they ran on
             check(c.name, "return address", mem.r32(USP - 4), CODE + 2);
             checkStacks(c.name, USP - 4, sp, MSP);
+            checkWritesTwo(c.name, sp, sp + 12, USP - 4, USP, 1);
         } else {
             checkFrameWrites(c.name, sp, sp + 12);
             checkStacks(c.name, USP, sp, MSP);
@@ -456,6 +478,34 @@ void testTrace() {
             cpu.step();
             check(name, "PC in the handler", state().r.pc, handler(vectors[i]) + 2);
         }
+    }
+
+    // BKPT whose acknowledge gives a word to execute (m68k.h): T0 traces it as the instruction it is. MOVE D0,SR
+    // writes the SR and is traced (format $2, instruction address = BKPT's); NOP is not
+    for (int sets = 0; sets < 2; sets++) {
+        const char* name = sets ? "T0: BKPT replaced by MOVE D0,SR" : "T0: BKPT replaced by NOP";
+        const uint16_t bkpt[] = {0x4848}; // BKPT #0
+        load(0x6000, bkpt, 1);
+        m68k::Registers r;
+        cpu.getRegisters(r);
+        r.d[0] = 0x6000;
+        cpu.setRegisters(r);
+        mem.bkptValid = true;
+        mem.bkptWord = sets ? 0x46c0 : NOP;
+        mem.count = 0;
+        cpu.step();
+        mem.bkptValid = false;
+        const State s = state();
+        if (!sets) {
+            check(name, "PC", s.r.pc, CODE + 2);
+            check(name, "SR", s.r.sr, 0x6000);
+            checkStacks(name, USP, ISP, MSP);
+            continue;
+        }
+        checkFrame(name, ISP - 12, 2, TRACE, 0x6000, CODE + 2, CODE);
+        check(name, "PC", s.r.pc, handler(TRACE));
+        checkFrameWrites(name, ISP - 12, ISP);
+        checkStacks(name, USP, ISP - 12, MSP);
     }
 
     // A traced TRAP: the trap's frame, then the trace's on top of it, whose PC is the trap handler; the trace
