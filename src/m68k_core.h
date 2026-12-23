@@ -134,6 +134,11 @@ public:
             istate_ = st + (IS_CYCLE | IS_READ);
         }
     }
+    // 68010: the lowest address written by the instruction (24 bits), for where its frame goes after a fault
+    void noteWriteAddress(uint32_t a) {
+        a &= 0xffffff;
+        if (a < lowWrite_) lowWrite_ = a;
+    }
     void noteWrite() {
         if (MODEL == 1) istate_ += IS_CYCLE;
     }

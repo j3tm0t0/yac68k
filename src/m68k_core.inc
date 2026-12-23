@@ -38,7 +38,10 @@ template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::readWordRaw(uint32_t addr,
 }
 
 template <int MODEL> YAC68K_HOT void Core<MODEL>::writeWordRaw(uint32_t addr, uint16_t v, int fc) {
-    if (MODEL == 1) cycleValue_ = v;
+    if (MODEL == 1) {
+        cycleValue_ = v;
+        noteWriteAddress(addr);
+    }
     if (replaying() && gateWrite(addr, true)) return;
     cycles_ += 4;
     addr &= 0xffffff;
@@ -64,7 +67,10 @@ template <int MODEL> YAC68K_HOT uint8_t Core<MODEL>::readByteRaw(uint32_t addr, 
 }
 
 template <int MODEL> YAC68K_HOT void Core<MODEL>::writeByteRaw(uint32_t addr, uint8_t v, int fc) {
-    if (MODEL == 1) cycleValue_ = v;
+    if (MODEL == 1) {
+        cycleValue_ = v;
+        noteWriteAddress(addr);
+    }
     if (replaying() && gateWrite(addr, false)) return;
     cycles_ += 4;
     addr &= 0xffffff;
@@ -401,12 +407,18 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     tflag_ = false;
     // In supervisor mode throughout, the frame goes below both: an (A7)+ operand above it is not overwritten
     if (wasSuper && superNow && startSsp < a_[7]) a_[7] = startSsp;
-    // An operand just below SP (-(A7), MOVEM to -(A7), which moves A7 at its end, a negative displacement): the frame
-    // goes 4 bytes below the faulted word (the other word of a long), so that it overwrites neither what the
-    // instruction has written above it nor what it has still to read there. Within 256 bytes below SP; the manuals say
-    // nothing (on the chip the frame goes below SP)
-    const uint32_t below = (a_[7] - (addr & ~1u)) & 0xffffff;
-    if (wasSuper && superNow && below > 0 && below <= 256) a_[7] -= below + 4;
+    // Operands just below SP (-(A7), MOVEM to -(A7), which moves A7 at its end, a negative displacement, or SP moved
+    // up after the write, as MOVE -(A7),(A7)+): the frame goes below what the instruction has written there, and 4
+    // bytes below the faulted word (the other word of a long), so that it overwrites neither what the instruction has
+    // written nor what it has still to read there. Within 256 bytes below SP; the manuals say nothing (on the chip the
+    // frame goes below SP)
+    if (wasSuper && superNow) {
+        uint32_t room = (a_[7] - (addr & ~1u)) & 0xffffff;
+        room = room > 0 && room <= 256 ? room + 4 : 0;
+        const uint32_t w = (a_[7] - (lowWrite_ & ~1u)) & 0xffffff;
+        if (w > room && w <= 256) room = w;
+        a_[7] -= room;
+    }
     if (frameKind != 4) {
         for (int i = 0; i < 8; i++) d_[i] = snapD_[i];
         for (int i = 0; i < 7; i++) a_[i] = snapA_[i];
@@ -522,6 +534,7 @@ template <int MODEL> void Core<MODEL>::beginInstruction() {
     snapFlags_[3] = flagV_;
     snapFlags_[4] = flagC_;
     snapIrc_ = irc_;
+    lowWrite_ = 0xffffffff;
     istate_ = 0;
 }
 

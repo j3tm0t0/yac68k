@@ -1394,6 +1394,30 @@ void testRteSecondFault() {
         CHECK_EQ(mem.r32(SSP - 4), k == 0 ? 0x33334444u : 0x11112222u);
         if (k == 0) CHECK_EQ(mem.r32(SSP - 8), 0x11112222u);
     }
+    // MOVEM.L D0-D3,-32(A7): ascending, below SP; the first write of D3 fails. The frame goes below D0
+    {
+        start010(cpu, mem, 0x2700, {0x48ef, 0x000f, 0xffe0});
+        mem.w16(Mem::handler(2), 0x4e73);
+        m68k::Registers r = regs(cpu);
+        for (int i = 0; i < 4; i++) r.d[i] = 0x11111111u * (uint32_t)(i + 1);
+        cpu.setRegisters(r);
+        mem.clearLog();
+        cpu.step();
+        int at = -1;
+        for (int i = 0; i < mem.count; i++)
+            if (mem.log[i].write && mem.log[i].addr == SSP - 32 + 12) at = i;
+        start010(cpu, mem, 0x2700, {0x48ef, 0x000f, 0xffe0});
+        mem.w16(Mem::handler(2), 0x4e73);
+        cpu.setRegisters(r);
+        mem.clearLog();
+        mem.failAt = at;
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+        CHECK_EQ(regs(cpu).ssp + 58 <= SSP - 32, true);
+        cpu.step(); // RTE
+        CHECK_EQ(regs(cpu).ssp, SSP);
+        for (int i = 0; i < 4; i++) CHECK_EQ(mem.r32(SSP - 32 + 4 * (uint32_t)i), 0x11111111u * (uint32_t)(i + 1));
+    }
     // The same to an odd PC: an address error, kind 0; its RTE runs the RTE again, and takes the address error again
     start010(cpu, mem, 0x2700, {0x4e73});
     mem.w16(Mem::handler(3), 0x4e73);

@@ -221,7 +221,11 @@ uint32_t inHandler(uint16_t op, int n, int rr) {
     return frame;
 }
 
-// After the last RTE, which started at bus cycle from and goes on at clean cycle next: the registers and the cycles
+// The memory that the run without a fault has written, as it has left it
+uint8_t written[1024 * 2];
+
+// After the last RTE, which started at bus cycle from and goes on at clean cycle next: the registers, the cycles, and
+// the memory that the instruction writes (a frame over what it had written before the fault would show there)
 void compareEnd(uint16_t op, int n, int rr, int from, int next) {
     m68k::Registers r;
     cpu.getRegisters(r);
@@ -230,6 +234,12 @@ void compareEnd(uint16_t op, int n, int rr, int from, int next) {
         return;
     }
     if (!same(r, want)) fail(op, n, rr, "registers differ from the run without a fault");
+    for (int k = 0; k < cycles; k++)
+        if (clean[k].write && (mem.m[clean[k].addr & 0xffff] != written[2 * k] ||
+                               (clean[k].size != 1 && mem.m[(clean[k].addr + 1) & 0xffff] != written[2 * k + 1]))) {
+            fail(op, n, rr, "memory written by the instruction differs from the run without a fault");
+            break;
+        }
     if (mem.count - from - 26 != cycles - next) {
         fail(op, n, rr, "number of bus cycles after the RTE");
         return;
@@ -251,6 +261,10 @@ long testAll(unsigned first, unsigned last, uint16_t sr, uint16_t ext, uint16_t 
         cpu.step();
         cpu.getRegisters(want);
         cycles = mem.count;
+        for (int k = 0; k < cycles; k++) {
+            written[2 * k] = mem.m[mem.log[k].addr & 0xffff];
+            written[2 * k + 1] = mem.m[(mem.log[k].addr + 1) & 0xffff];
+        }
         mem.undo();
         // Also left out: an SSP at the end that is odd (MOVEA to A7 from memory full of NOPs: a fault then is a double
         // fault) or low (MOVEA, EXG to A7 from a data register: the frame would overwrite the vectors)
