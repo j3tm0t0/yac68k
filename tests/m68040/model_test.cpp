@@ -150,7 +150,11 @@ public:
     void write32(uint32_t a, uint32_t v, int fc) override { out(a, 4, v, fc); }
     uint8_t tasRead(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
     void tasWrite(uint32_t a, uint8_t v, int fc) override { out(a, 1, v, fc); }
-    int portWidth(uint32_t, int) override { return port; }
+    int widthCalls = 0;
+    int portWidth(uint32_t, int) override {
+        widthCalls++;
+        return port;
+    }
     int locks = 0, unlocks = 0, callsAtLock = -1, callsAtUnlock = -1;
     void busLock(bool on) override {
         (on ? locks : unlocks)++;
@@ -643,6 +647,8 @@ void testMovec() {
         expect(name, "accepted", !cpu40.setControlRegisters(c));
         readAll(cpu40, now);
         expect(name, "a register changed", memcmp(before, now, sizeof now) == 0);
+        cpu40.getControlRegisters(c);
+        check(name, "CAAR", c.caar, 0);
     }
 }
 
@@ -1755,7 +1761,9 @@ int main() {
         printf("FAIL: setModel() refused the MC68040\n");
         return 1;
     }
+    mem40.widthCalls = 0;
     testOpcodeMap();
+    check("opcode map", "calls of Bus::portWidth()", (unsigned)mem40.widthCalls, 0); // never (README)
     testMovec();
     testReset();
     testSetModel();
@@ -1766,9 +1774,11 @@ int main() {
     testTraceReturn();
     testTraceExpired();
     testInterrupts();
+    mem40.widthCalls = 0;
     testOperands();
     testCas();
     testMoves();
+    check("operands", "calls of Bus::portWidth()", (unsigned)mem40.widthCalls, 0);
     testRunning();
     printf(failures ? "FAIL: m68040 model (%d failures)\n" : "PASS: m68040 model (%d failures)\n", failures);
     return failures ? 1 : 0;
