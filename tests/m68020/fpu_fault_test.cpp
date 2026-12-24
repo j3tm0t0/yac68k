@@ -67,6 +67,7 @@ public:
     bool failed = false;
     uint32_t failedAddress = 0;
     int failedFc = 0;
+    bool failedFirst = false; // it was the first access of an instruction to the chip
     long afterFailure = 0; // accesses to the chip since the failure, until the handler begins
 
     uint32_t get(uint32_t a, int size) const {
@@ -88,6 +89,8 @@ public:
         failed = true;
         failedAddress = a;
         failedFc = fc;
+        const uint32_t reg = a & 0x1f; // the command, condition, save and restore registers (UM 7.2)
+        failedFirst = fc == 7 && (write ? reg == 0x0a || reg == 0x0e || reg == 0x06 : reg == 0x04);
         if (fc != 7) cpu->busError(a, write, fc);
         return true;
     }
@@ -420,12 +423,12 @@ void testFaults() {
                 board.failAt = n;
                 runs++;
                 Stop stop = go(end);
-                if (stop != kNoCoprocessor) { // line F: the first access to the chip; the instruction starts again
-                    if (!check(kStops[stop], stop, kFaulted) || !checkFrame()) continue;
+                // The first access to the chip: line F, and the instruction starts again
+                if (!check(kStops[stop], stop, board.failedFirst ? kNoCoprocessor : kFaulted)) continue;
+                if (stop == kFaulted) {
+                    if (!checkFrame()) continue;
                     faults++;
                     expect("an access to the chip after the one that failed", !board.afterFailure);
-                } else {
-                    check("line F after an access to memory", (unsigned long long)board.failedFc, 7);
                 }
                 if (mode == kTaskSwitch && stop == kFaulted) {
                     taskSwitch();

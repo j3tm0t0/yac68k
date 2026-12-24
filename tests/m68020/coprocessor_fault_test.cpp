@@ -717,7 +717,7 @@ void testInterrupts() {
 // Each fetch of the program fails. The CPU takes the bus error when it needs the word, which may be in the middle of
 // the dialog (extension words of the effective address, the instruction stream), or never
 void testFetches() {
-    int taken = 0;
+    int taken = 0, inDialog = 0;
     for (const Case& c : cases()) {
         NAME("%s", c.name);
         start(c);
@@ -737,6 +737,11 @@ void testFetches() {
                 Stop stop = go(c.end);
                 if (stop == kFaulted) {
                     taken++;
+                    for (size_t i = 0; i < bus.log.size(); i++) {
+                        if (bus.log[i].fc != 7) continue;
+                        inDialog++;
+                        break;
+                    }
                     const uint32_t sp = registers().ssp, format = bus.peek(sp + 6, 2);
                     if (!expect("the frame is neither $A nor $B", format >> 13 == 5)) continue;
                     check("vector offset", format & 0xfff, kBusError * 4);
@@ -749,6 +754,56 @@ void testFetches() {
     }
     NAME("fetches");
     expect("no bus errors", taken > 0);
+    expect("none in the middle of a dialog", inDialog > 0);
+}
+
+// A handler that changes the operand and a register (issue #40): the coprocessor gets the new bytes of what was not
+// read yet, and only those; the program sees the new value of the register
+void testChanges() {
+    int changes = 0;
+    for (const Case& c : cases()) {
+        if (c.script != operandIn<12> && c.script != registersIn) continue;
+        start(c);
+        NAME("%s", c.name);
+        if (!check("the run without a fault", go(c.end), kEnd)) continue;
+        const Dialog log = bus.log;
+        size_t n = 0;
+        while (log[n].fc != 7) n++;
+        while (++n < log.size()) {
+            NAME("%s, access %d, data changed in the handler", c.name, (int)n);
+            // The lowest address that is still to be read
+            uint32_t from = 0;
+            for (size_t i = n; i < log.size(); i++)
+                if (log[i].fc != 7 && (!from || log[i].address < from)) from = log[i].address;
+            const uint32_t kFrom = kData - 0x40, kTo = kData + 0x80;
+            // As if the later bytes had been so from the start
+            start(c);
+            for (uint32_t a = kFrom; a < kTo; a++)
+                if (from && a >= from) bus.memory[a] ^= 0x5a;
+            if (!check("the run without a fault", go(c.end), kEnd)) continue;
+            Outcome want = outcome();
+            for (uint32_t a = kFrom; a < kTo; a++)
+                if (!from || a < from) want.memory[a] ^= 0x5a;
+            want.r.d[7] ^= 0x5a5a5a5a;
+
+            start(c);
+            bus.failNumber = (long)n;
+            runs++;
+            Stop stop = go(c.end);
+            if (!check(kStops[stop], stop, kFaulted)) continue;
+            for (uint32_t a = kFrom; a < kTo; a++) bus.memory[a] ^= 0x5a;
+            m68k::Registers r = registers();
+            r.d[7] ^= 0x5a5a5a5a;
+            cpu->setRegisters(r);
+            cpu->step();
+            stop = go(c.end);
+            if (!check(kStops[stop], stop, kEnd)) continue;
+            compare(want, want.dialog, false);
+            changes += from != 0;
+        }
+    }
+    NAME("changes");
+    expect("no operand changed", changes > 0);
 }
 
 // ---- Damaged frames ----
@@ -821,6 +876,7 @@ int main(int argc, char** argv) {
     } kTests[] = {{"control: interrupts", testInterrupts},
                   {"bus errors", testFaults},
                   {"bus errors on fetches", testFetches},
+                  {"data changed in the handler", testChanges},
                   {"damaged frames", testDamaged}};
     int total = 0;
     for (const auto& t : kTests) {
