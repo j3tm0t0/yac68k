@@ -54,6 +54,7 @@ template <int MODEL> template <int S, bool FAST> YAC68K_HOT void Core<MODEL>::wr
     opAddr_ = addr;
     opSize_ = S;
     opDone_ = 0;
+    opPart_ = 0; // (the frame's +$30: nothing read)
     opValue_ = v;
     opFc_ = (uint8_t)fc;
     opWrite_ = true;
@@ -86,6 +87,7 @@ template <int MODEL> void Core<MODEL>::cpuWrite020(uint32_t addr, int size, uint
     opAddr_ = addr;
     opSize_ = (uint8_t)size;
     opDone_ = 0;
+    opPart_ = 0; // (the frame's +$30: nothing read)
     opValue_ = v;
     opFc_ = 7;
     opWrite_ = true;
@@ -190,6 +192,7 @@ template <int MODEL> void Core<MODEL>::gateWrite020(int size, uint32_t addr, uin
         opAddr_ = operandAddr020(addr, skip);
         opSize_ = (uint8_t)size;
         opDone_ = (uint8_t)skip;
+        opPart_ = 0;
         opValue_ = v;
         opFc_ = (uint8_t)fc;
         opWrite_ = true;
@@ -224,6 +227,7 @@ template <int MODEL> bool Core<MODEL>::lockBegin020(uint32_t addr, uint8_t& v) {
 
 template <int MODEL> void Core<MODEL>::lockWrite020(uint32_t v) {
     opDone_ = 0;
+    opPart_ = 0; // (the frame's +$30: nothing read)
     opValue_ = v;
     opWrite_ = true;
 }
@@ -276,6 +280,7 @@ template <int MODEL> template <int S> void Core<MODEL>::lockedWrite020(uint32_t 
         opAddr_ = addr;
         opSize_ = S;
         opDone_ = 0;
+        opPart_ = 0; // (the frame's +$30: nothing read)
         opValue_ = v;
         opFc_ = (uint8_t)fcData();
         opWrite_ = true;

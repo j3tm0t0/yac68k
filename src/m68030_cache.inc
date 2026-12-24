@@ -8,7 +8,8 @@
 // (atcBlocks()). A miss is translated first; the entry is filled only if the cache is not frozen, the translation has
 // no CI (CIOUT) and CIIN is negated (cachable(): the page's bus class, a fast page, or Bus::cacheInhibit()). The
 // entry is invalid from the start of a fill until it is complete, so a bus error in the fill leaves it invalid,
-// whatever tag it had (UM30 6-15, 7-83). Every fill is a single entry (UM30 6-10); bursts come with #145. CI / CEI and
+// whatever tag it had (UM30 6-15, 7-83). A fill is a single entry (UM30 6-10), or with CBREQ (IBE / DBE) and a bus
+// class with termination 2 a burst of the whole line (burst(); UM30 6-15 to 6-19). CI / CEI and
 // CD / CED clear all entries or the long word of CAAR bits 7-2 without a tag compare, whatever the enable and freeze
 // bits are; reset clears all and CACR (UM30 6-20 to 6-23); a change of model clears all.
 //
@@ -62,22 +63,87 @@ template <int MODEL> uint32_t Core<MODEL>::fetchLong030(uint32_t addr, int fc) {
     xlatCi_ = false; // translate() sets it when TTx or the ATC translates
     const uint32_t pa = translate(addr, fc, false, false);
     const bool fill = !(cacr_ & 2) && !xlatCi_ && cachable(pa, fc, true);
-    if (fill) c.valid &= ~((uint64_t)1 << c.slot(addr)); // until the read is complete (a bus error leaves it so)
+    const bool cbreq = fill && (cacr_ & CACR_IBE) && burstLine(c, addr, tag);
+    // Invalid until the read is complete (a bus error leaves it so); with CBREQ the whole line: "If the bus error
+    // occurs during the first cycle of a burst ..., the entire associated cache line is marked 'invalid'" (UM30 6-19)
+    if (fill) c.valid &= ~(cbreq ? (uint64_t)0xf << (c.slot(addr) & ~3) : (uint64_t)1 << c.slot(addr));
     const uint32_t v = busFetch020(addr, fc); // src/m68020_cache.inc
-    if (fill) c.store(addr, tag, v);
+    if (fill) {
+        c.store(addr, tag, v);
+        if (cbreq) burst(c, addr, pa, fc, true, nullptr);
+    }
     return v;
+}
+
+// The cache's condition for CBREQ (UM30 6-15, 7-59): the line of addr has another tag, or no valid long word
+template <int MODEL> bool Core<MODEL>::burstLine(const DirectCache<16, 4>& c, uint32_t addr, uint32_t tag) {
+    const int line = c.slot(addr) / 4;
+    return c.tag[line] != tag || !((c.valid >> (line * 4)) & 0xf);
+}
+
+// The rest of a burst (UM30 6-15 to 6-19, 7-59 to 7-62, 7-88), after a first cycle that filled the long word at la
+// (physical pa) with CBREQ asserted: if that cycle's bus class says termination 2 (STERM and CBACK), the other three
+// long words of the line follow in wrap order, each a read32() at the physical line. Each fills its entry. CIIN
+// (cachable(), asked before each) keeps the data of its cycle out of the cache and ends the burst; a bus error leaves
+// its entry invalid and ends the burst, without an exception. held: where the data of the long word after la goes if
+// CIIN kept it out (nullptr: not needed); returns true then
+template <int MODEL>
+bool Core<MODEL>::burst(DirectCache<16, 4>& c, uint32_t la, uint32_t pa, int fc, bool fast, uint32_t* held) {
+    CycleClass cls;
+    const uint8_t* p = cyclePage(pa, fc, false, cls);
+    if (cls.termination != 2) return false;
+    if (!fast) p = nullptr;
+    volatile bool kept = false;
+    if (YAC68K_SETJMP(iackAbort_)) {
+        inFill_ = false;
+        return kept;
+    }
+    inFill_ = true; // Cpu::busError() ends the burst
+    for (uint32_t k = 4; k < 16; k += 4) {
+        const uint32_t off = (la + k) & 12, a = (pa & ~15u) | off;
+        const bool inhibited = !cachable(a, fc, fast);
+        chargeCycle(cls, 4, false);
+        uint32_t v;
+        if (p) {
+            const uint8_t* q = p + (a & 0xffff);
+            v = (uint32_t)q[0] << 24 | (uint32_t)q[1] << 16 | (uint32_t)q[2] << 8 | q[3];
+        } else {
+            v = bus_->read32(a, fc);
+        }
+        if (inhibited) {
+            if (held && k == 4) {
+                *held = v;
+                kept = true;
+            }
+            break;
+        }
+        const int s = c.slot((la & ~15u) | off);
+        c.data[s] = v;
+        c.valid |= (uint64_t)1 << s;
+    }
+    inFill_ = false;
+    return kept;
 }
 
 // ---- the data cache
 
 // An operand of size bytes (1 to 4) at addr: one access per long word that it touches
 template <int MODEL> uint32_t Core<MODEL>::dcRead(uint32_t addr, int size, int fc, bool fast) {
-    uint32_t v = 0;
+    uint32_t v = 0, held = 0;
+    bool kept = false;    // a burst cycle that CIIN kept out of the cache read the rest: no other cycle (UM30 6-19)
+    bool noCbreq = false; // CIIN on the first part ended the burst request: the rest is read without CBREQ (6-19)
     while (size > 0) {
         const uint32_t la = addr & busMask();
         int n = 4 - (int)(la & 3);
         if (n > size) n = size;
-        const uint32_t part = dcReadPart(la, n, fc, fast);
+        uint32_t part;
+        if (kept) { // the rest starts at byte 0 of its long word
+            part = held >> (8 * (4 - n));
+            opDone_ = (uint8_t)(opDone_ + n); // (as dcReadPart() counts; this is the operand's last part)
+            opPart_ = (opPart_ << (8 * n)) | part;
+        } else {
+            part = dcReadPart(la, n, fc, fast, size > n, kept, held, noCbreq);
+        }
         v = n == 4 ? part : (v << (8 * n)) | part; // n = 4 only for a whole aligned long, when v is still 0
         addr += (uint32_t)n;
         size -= n;
@@ -86,35 +152,51 @@ template <int MODEL> uint32_t Core<MODEL>::dcRead(uint32_t addr, int size, int f
 }
 
 // The first k of the n bytes at la that the entry of slot s holds are done: for a bus error after them, the operand's
-// bytes done (src/m68020_fault.inc), from done and before (opDone_ and opPart_ before these n bytes)
-template <int MODEL> void Core<MODEL>::dcDone(int s, uint32_t la, int k, uint8_t done, uint32_t before) {
+// bytes done (src/m68020_fault.inc), from done and part (opDone_ and opPart_ before these n bytes)
+template <int MODEL> void Core<MODEL>::dcDone(int s, uint32_t la, int k, uint8_t done, uint32_t part) {
     const uint32_t e = cache_.c030.data.data[s] >> (8 * (4 - (int)(la & 3) - k));
     opDone_ = (uint8_t)(done + k);
-    opPart_ = k == 4 ? e : (before << (8 * k)) | (e & ((1u << (8 * k)) - 1));
+    opPart_ = k == 4 ? e : (part << (8 * k)) | (e & ((1u << (8 * k)) - 1));
 }
 
-// n bytes at la, inside one long word
-template <int MODEL> uint32_t Core<MODEL>::dcReadPart(uint32_t la, int n, int fc, bool fast) {
+// n bytes at la, inside one long word. more: the operand goes on in the next long word; kept and held: as burst();
+// noCbreq: no CBREQ for this part, and set for the next part if CIIN ends this one's request
+template <int MODEL>
+uint32_t Core<MODEL>::dcReadPart(uint32_t la, int n, int fc, bool fast, bool more, bool& kept, uint32_t& held,
+                                 bool& noCbreq) {
     DirectCache<16, 4>& c = cache_.c030.data;
     const uint32_t tag = (la & ~0xffu) | (uint32_t)fc;
     const int s = c.slot(la), off = (int)(la & 3), shift = 8 * (4 - off - n);
     const uint32_t mask = n == 4 ? 0xffffffffu : (1u << (8 * n)) - 1;
     const uint8_t done = opDone_; // (plainRead() counts its bus cycles itself; a hit or a fill here)
-    const uint32_t before = opPart_;
+    const uint32_t part = opPart_;
     // The read of TAS, CAS and CAS2 always misses (UM30 6-10)
     if (!busLocked_ && c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) {
-        dcDone(s, la, n, done, before);
+        dcDone(s, la, n, done, part);
         return (c.data[s] >> shift) & mask;
     }
     xlatCi_ = false;
     const uint32_t pa = translate(la, fc, false, busLocked_);
-    if ((cacr_ & CACR_FD) || xlatCi_ || !cachable(pa, fc, fast)) return plainRead(la, n, fc, fast);
-    c.valid &= ~((uint64_t)1 << s); // until the long word is complete (a bus error leaves it so)
+    if ((cacr_ & CACR_FD) || xlatCi_) return plainRead(la, n, fc, fast);
+    // No CBREQ in a read-modify-write, nor for the first part of an operand that goes on in the next line (UM30 6-18)
+    const bool first = !(more && (la & 12) == 12);
+    if (!cachable(pa, fc, fast)) {
+        noCbreq = more && first; // "a second read cycle is initiated ... with CBREQ negated" (UM30 6-19)
+        return plainRead(la, n, fc, fast);
+    }
+    const bool cbreq = (cacr_ & CACR_DBE) && !busLocked_ && first && !noCbreq && burstLine(c, la, tag);
+    // Invalid until the long word is complete (a bus error leaves it so). With CBREQ the whole line while the cycles of
+    // the operand run: "If the bus error occurs during the first cycle of a burst ..., the entire associated cache line
+    // is marked 'invalid'" (UM30 6-19); after them only the entry, as for a bus error in a cycle that only fills it
+    // (UM30 6-15: "the corresponding entry is marked invalid")
+    const uint64_t entry = (uint64_t)1 << s, line = (uint64_t)0xf << (s & ~3), before = c.valid;
+    c.valid &= ~(cbreq ? line : entry);
     uint8_t got = 0;                // bit i: byte i of the long word is in the entry
     for (int i = off; i < off + n;) { // per bus cycle: a bus error in the next one has these bytes done
         i = (int)chunkRead(la, i, fc, fast, got);
-        dcDone(s, la, (i < off + n ? i : off + n) - off, done, before);
+        dcDone(s, la, (i < off + n ? i : off + n) - off, done, part);
     }
+    if (cbreq) c.valid |= before & line & ~entry;
     if (got == 0xf || fillRest(la, fc, fast, got)) {
         const int line = s / 4;
         if (c.tag[line] != tag) {
@@ -122,6 +204,7 @@ template <int MODEL> uint32_t Core<MODEL>::dcReadPart(uint32_t la, int n, int fc
             c.tag[line] = tag;
         }
         c.valid |= (uint64_t)1 << s;
+        if (cbreq) kept = burst(c, la, pa, fc, fast, more ? &held : nullptr);
     }
     return (c.data[s] >> shift) & mask;
 }

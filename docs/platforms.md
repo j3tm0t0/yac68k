@@ -47,17 +47,19 @@ the core is linked (no `--gc-sections`), also those the test does not call. What
   to it; it is not called unless you delete a bus). As C++14 and later, the sized `operator delete(void*, size_t)`.
 - Depending on the compiler and options, `__cxa_pure_virtual` and `memset` / `memcpy` (Clang may use
   `__aeabi_memcpy` / `__aeabi_memset` / `__aeabi_memclr` instead), which the build in CI did not refer to.
-  [runtime.cpp](../tests/baremetal/runtime.cpp) defines `__cxa_pure_virtual`, `memset` and `memcpy`.
+  [runtime.cpp](../tests/baremetal/runtime.cpp) defines `__cxa_pure_virtual`, `memset`, `memcpy` and
+  `__aeabi_memclr`. A program with an `M68040Unit` may refer to them too: the unit clears itself.
 - Only because the test has a global `Bus` subclass with a non-trivial destructor, depending on the compiler and
   options: `__cxa_atexit` (Clang) or `__aeabi_atexit` (GCC), and `__dso_handle`.
 
 Each CPU model in the build has its own opcode table (the 68000's; the 68010's with `YAC68K_WITH_68010`; one for the
-68020 and 68EC020 with `YAC68K_WITH_68020`; the 68030's with `YAC68K_WITH_68030`; the 68040's with
-`YAC68K_WITH_68040`). A table is static and filled when the first `Cpu` of that model is constructed or switched to,
-so it takes RAM (`.bss`): a 16-bit index per opcode (128 KB) into an array of the distinct handlers (512 entries: 2 KB
-with 32-bit pointers, 4 KB with 64-bit pointers), and a 2 KB hash used only while it is built (also static, so it
-stays allocated). The tables of the 68020 and later models also keep the timing of each entry (10 bytes: 5 KB).
-`Cpu::setModel()` and a `loadState()` that changes the model copy the CPU's state on the stack (about 4 KB with
+68020 and 68EC020 with `YAC68K_WITH_68020`; the 68030's with `YAC68K_WITH_68030`; the 68040's, also for the 68LC040
+and 68EC040, with `YAC68K_WITH_68040`; the 68060's with `YAC68K_WITH_68060`). A table is static and filled when the
+first `Cpu` of that model is constructed or switched to, so it takes RAM (`.bss`): a 16-bit index per opcode (128 KB)
+into an array of the distinct handlers (512 entries: 2 KB with 32-bit pointers, 4 KB with 64-bit pointers), and a 2 KB
+hash used only while it is built (also static, so it stays allocated). The tables of the 68020 and later models also
+keep the timing of each entry (10 bytes: 5 KB). `Cpu::setModel()` and a `loadState()` that changes the model copy the
+CPU's state on the stack (about 4 KB with
 32-bit pointers, mostly the fast page tables).
 
 ## Compilers

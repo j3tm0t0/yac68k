@@ -46,7 +46,7 @@ mkdir -p "$report"
 # The counters are inserted before optimization, so -O1 changes only the run time
 cmake -S "$root" -B "$build" -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS=-O1 \
     -DYAC68K_COVERAGE:BOOL=ON -DYAC68K_BUILD_EXAMPLES=OFF -DYAC68K_SST_DIR="$sst" \
-    -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON -DYAC68K_WITH_68030=ON -DYAC68K_WITH_68040=ON
+    -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON -DYAC68K_WITH_68030=ON -DYAC68K_WITH_68040=ON -DYAC68K_WITH_68060=ON
 cmake --build "$build" --parallel
 
 # $1: name of the set, rest: ctest arguments
@@ -60,7 +60,7 @@ run() {
 run unit -E '^sst$' --no-tests=error --parallel "$(getconf _NPROCESSORS_ONLN)"
 run sst -R '^sst$' --no-tests=error
 
-for model in 68000 68010 68020 68030 68040; do
+for model in 68000 68010 68020 68030 68040 68060; do
     LLVM_PROFILE_FILE=/dev/null "$build/yac68k_opcode_test" --list $model > "$build/data/opcodes-$model.txt"
 done
 

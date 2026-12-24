@@ -152,7 +152,7 @@ template <int MODEL> void Core<MODEL>::bccLong(uint16_t op) {
         jump(target);
         return;
     }
-    if (MODEL == 4 && (target & 1)) addressError(target, false, true); // also when not taken (src/m68040_core.inc)
+    if (MODEL >= 4 && (target & 1)) addressError(target, false, true); // also when not taken (src/m68040_core.inc)
     if (cond(cc)) {
         jump(target);
         return;
@@ -302,7 +302,7 @@ template <int MODEL> void Core<MODEL>::opBitField(uint16_t op) {
         t020_.var = n == 5; // the timing's case
         shift = n * 8 - bit - width;
         const bool prog = mode == 7 && (reg == 2 || reg == 3); // only for the reading ones; 68040: UM40 8-28
-        data = bfRead(addr, n, prog && MODEL != 4 ? fcProg() : fcData());
+        data = bfRead(addr, n, prog && MODEL < 4 ? fcProg() : fcData());
         field = (uint32_t)(data >> shift) & ones;
     }
     uint32_t flagsFrom = field, result = field;
@@ -364,7 +364,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opCas(uint16_t op) {
     } else {
         d_[dc] = (d_[dc] & ~m) | v;
         // 68040: the value read is written back, so that the locked sequence ends with a write (UM40 7-26)
-        if (MODEL == 4) writeCycles<S, false>(addr, v, fcData());
+        if (MODEL >= 4) writeCycles<S, false>(addr, v, fcData());
     }
     if (!again) lockBus(false);
     opLock_ = 0xffff;

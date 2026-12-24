@@ -84,7 +84,7 @@ template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc,
     t020_.special = true;
     // 68040: no trace exception after a trap or a format error; its handler has to look at the stacked SR (UM40 8-20).
     // The 68020 stacks both
-    if (MODEL == 4 && vector != 9) noTrace_ = true;
+    if (MODEL >= 4 && vector != 9) noTrace_ = true; // and the 68060 (UM60 8-11)
     // A bus error on the frame of a trap runs the instruction again; on that of a trace, RTE goes to the next one
     if (vector == 9) {
         beginSnap020();
@@ -121,9 +121,11 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
     }
     beginSnap020(); // a bus error on the frame: RTE goes back to the next instruction
     copDialog_ = cop; // (or, during that dialog, is a format error: src/m68020_fault.inc, #222)
+    if (MODEL == 6) frameInstr_ = pc_; // as for the 68040
     setFaultPc(pc_);
     const uint16_t old = getSR();
     saveSys();
+    if (MODEL == 6) mflag_ = false; // the 68060: M cleared, no throwaway frame (UM60 11-1)
     setSupervisor(true);
     tflag_ = t0flag_ = false;
     imask_ = level;
@@ -174,6 +176,7 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
 // - $9: the coprocessor dialog goes on (rteCop(), src/m68020_cop.inc). A format error on the 68040.
 // - $7, on the 68040 only: rteAccess040() (src/m68040_fault.inc).
 // - $3, on the 68040 only: as $2, unless another floating-point post-instruction exception is pending.
+// - $4, on the 68LC040 and 68EC040 only: SR and PC, SP + 16 (UM40 A-7, B-11).
 // - $A and $B: rteA020() and rteB020() (src/m68020_fault.inc). Format errors on the 68040 until its access error
 //   frame exists.
 // - Any other format: the format error exception (vector 14, frame $0 with the address of the RTE) below the frame,
@@ -185,6 +188,7 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
 static const uint8_t RTE_FORMAT_ERROR = 16; // t020_.var after RTE took the format error (src/m68020_timing.inc)
 
 template <int MODEL> void Core<MODEL>::rte020() {
+    if (MODEL == 6) return rte060(); // src/m68060_core.inc
     if (MODEL == 4) rememberSystem040(frameInstr_); // src/m68040_fault.inc
     istate_ |= IS_RESTART; // a bus error whose log does not fit (a chain of frames): RTE runs again from its start
     for (int depth = 0;; depth++) {
@@ -206,8 +210,9 @@ template <int MODEL> void Core<MODEL>::rte020() {
         if (MODEL == 4 && format == 7) return rteAccess040(sp, hi, lo); // src/m68040_fault.inc
         // 68040: also $3 (floating-point post-instruction), as long as $2 (UM40 8-23)
         if (MODEL == 4 && format == 3 && fpRte040(sp, sr, hi << 16 | lo >> 16)) return; // src/m68040_fp.inc
-        if (format == 0 || format == 2 || (MODEL == 4 && format == 3)) {
-            a_[7] = sp + (format == 0 ? 8 : 12);
+        const bool eight = MODEL == 4 && format == 4 && !hasFp040(); // words
+        if (format == 0 || format == 2 || (MODEL == 4 && format == 3) || eight) {
+            a_[7] = sp + (format == 0 ? 8 : eight ? 16 : 12);
             setSR(sr);
             jump(hi << 16 | lo >> 16);
             return;
