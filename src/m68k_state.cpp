@@ -397,6 +397,7 @@ bool CpuCore::validState(const CpuState& s) {
     if (s.version >= 6 && !marks) {
         if (s.failedFetch != 0 && !(s.failedFetch & 1)) return false;
         if (s.failedFetch != 0 && !s.halted && !prefetched(s.failedFetch, s.pc)) return false;
+        // failedFetchAtc also on the 68EC060, which has no table search: setModel() from the 68060 keeps a failed fetch
         if (s.failedFetch == 0 && s.failedFetchAtc) return false;
     }
     if (s.version >= 6 && marks && ((s.failedFetch != 0 && !(s.failedFetch & 1)) || s.failedFetchAtc)) return false;
