@@ -67,6 +67,10 @@ public:
         set8(a, (uint8_t)(v >> 8));
         set8(a + 1, (uint8_t)v);
     }
+    void base16(uint32_t a, uint16_t v) { // the base state, not journaled
+        m[a & 0xffff] = (uint8_t)(v >> 8);
+        m[(a + 1) & 0xffff] = (uint8_t)v;
+    }
     uint16_t r16(uint32_t a) const { return (uint16_t)(m[a & 0xffff] << 8 | m[(a + 1) & 0xffff]); }
     void undo() {
         while (jN > 0) {
@@ -354,13 +358,12 @@ long testAll(unsigned first, unsigned last, uint16_t sr, uint16_t ext, uint16_t 
 int main(int argc, char** argv) {
     mem.cpu = &cpu;
     memset(mem.m, 0, sizeof mem.m);
-    for (uint32_t a = 0; a < 0x10000; a += 2) mem.w16(a, NOP);
+    for (uint32_t a = 0; a < 0x10000; a += 2) mem.base16(a, NOP);
     for (int v = 2; v < 256; v++) {
-        mem.w16(4 * (uint32_t)v, (uint16_t)(handler(v) >> 16));
-        mem.w16(4 * (uint32_t)v + 2, (uint16_t)handler(v));
+        mem.base16(4 * (uint32_t)v, (uint16_t)(handler(v) >> 16));
+        mem.base16(4 * (uint32_t)v + 2, (uint16_t)handler(v));
     }
-    mem.w16(handler(2), RTE);
-    mem.jN = 0; // the base state
+    mem.base16(handler(2), RTE);
     if (!cpu.setModel(m68k::Model::M68010)) {
         printf("FAIL: no 68010\n");
         return 1;
