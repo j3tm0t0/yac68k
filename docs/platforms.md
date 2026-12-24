@@ -102,3 +102,58 @@ for each platform in the job summary. In one run (CI machines, so only a rough c
 | macOS arm64, Apple Clang | 561 M | 51 ns |
 | Windows x64, MSVC | 836 M | 1,374 ns |
 | Windows x64, clang-cl | 871 M | 1,153 ns |
+
+## Size and speed of the models
+
+Each model that a build has costs memory, and a little speed for the others. The numbers below are host instructions
+retired, from `yac68k_bench fixed bus|fast|step 300 MODEL` under `/usr/bin/time -l` (Apple Clang, arm64, Release),
+which a busy machine disturbs far less than the time: runs of the same build differ by less than 0.05%. `bus` is
+`run()` through the `Bus`, `fast` `run()` with fast pages, `step` `step()` with fast pages ([Tests](testing.md)).
+`fixed` runs a number of emulated cycles, so two builds can be compared by it only if the model has the same cycles per
+instruction in both; where they differ, the numbers are per emulated instruction. <!-- #201: final numbers after
+#195, #196, #197 and #200, at the head of M14 -->
+
+### The 68060 in a build
+
+What adding `YAC68K_WITH_68060` costs the other models, against the same build without it:
+
+| Build | Model | `run()`, through the Bus | `run()`, fast pages | `step()` |
+| --- | --- | ---: | ---: | ---: |
+| 68000 only | 68000 | (final) | (final) | (final) |
+| 68010 to 68040 | 68000, 68010 | (final) | (final) | (final) |
+| 68010 to 68040 | 68020, 68030 (each form) | (final) | (final) | (final) |
+| 68010 to 68040 | 68040 (each form) | (final) | (final) | (final) |
+
+`run()` checks the model once per call, `step()` once per instruction; so `step()` pays for each model in the build,
+2 to 3% on the 68000 in a build of the 68000 alone ([README](../README.md#cpu-model)).
+
+### Against 1.1.0
+
+A build with the 68010 and the 68020, as 1.1.0 had them, against 1.1.0 with the same options. The cycles per
+instruction of the bench's program are the same in both (68000 8.28, 68010 8.00, 68020 5.86).
+
+| Model | `run()`, through the Bus | `run()`, fast pages | `step()` |
+| --- | ---: | ---: | ---: |
+| 68000 | (final) | (final) | (final) |
+| 68010 | (final) | (final) | (final) |
+| 68020 | (final) | (final) | (final) |
+
+The 68040 runs about 23% more host instructions per emulated instruction than before its clocks (#261), which follow
+its pipeline and the writes and fetches beside it ([Time of the 68040](../README.md#time-of-the-68040)).
+<!-- #201: the 68030 and 68040 against the head before the 68060 (0d71ffaa), per emulated instruction -->
+
+### Memory
+
+| | 1.1.0 | now |
+| --- | ---: | ---: |
+| `sizeof(Cpu)`, 64-bit host | 9,656 | (final) |
+| `sizeof(Cpu)`, 32-bit host | (final) | (final) |
+| `sizeof(M68040Unit)` / `sizeof(M68040Fpu)` | - | (final) |
+| `sizeof(M68060Unit)` / `sizeof(M68060Fpu)` | - | (final) |
+| `libyac68k.a`, 68000 only | (final) | (final) |
+| `libyac68k.a`, 68000 only with the 68060 | - | (final) |
+| `libyac68k.a`, every model | (final) | (final) |
+| `libyac68k.a`, every model but the 68060 | - | (final) |
+
+The `M68040Unit` and `M68060Unit` hold the ATCs and the caches; a program that has no 68040 or 68060 does not need them,
+and `sizeof(Cpu)` is the same in every build. Each model adds its opcode table in `.bss`, 128 KB and a few KB more (above).
