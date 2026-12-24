@@ -16,10 +16,13 @@
 // - Not compared (the manual leaves them open or they are the library's own): the internal words of the frames, the
 //   order and number of the reads of RTE, whether RTE runs a prefetch whose RB / RC is set without FB / FC (6-26),
 //   which of FB / FC is set for an instruction fault, the order of the frame writes, clocks.
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "yac68k/m68040.h"
+#include "yac68k/m68060.h"
 #include "yac68k/m68k.h"
 
 namespace {
@@ -71,6 +74,9 @@ public:
     uint32_t badCode = 0;
     // The same for up to three more long words of the program (0: none)
     uint32_t badCodes[3] = {0, 0, 0};
+    // A program read that includes this byte leaves step() with longjmp (while it is not 0)
+    uint32_t leaveCode = 0;
+    jmp_buf out_;
     // Every write that includes a byte of [badLo, badHi) fails (while badHi != 0)
     uint32_t badLo = 0, badHi = 0;
 
@@ -90,6 +96,7 @@ public:
         if (count < 4096) log[count++] = Call{kind, size, a, v, fc};
         if (locked && (fc & 3) == 1) lockedCalls++; // data calls (a prefetch may come in between)
         const bool prog = (fc & 3) == 2;
+        if (leaveCode && prog && touches(a, size, leaveCode, 1)) longjmp(out_, 1);
         bool fail = false;
         if (failKind == kind && !prog && touches(a, size, failAddr, 1)) {
             failKind = 0;
@@ -169,6 +176,7 @@ void fill() {
     mem.badCode = 0;
     for (uint32_t& b : mem.badCodes) b = 0;
     mem.badHi = 0;
+    mem.leaveCode = 0;
     mem.cpuFails = 0;
     mem.width = 32;
     mem.locked = false;
@@ -2062,6 +2070,83 @@ void testHintedFetchFaults() {
     }
 }
 
+// A Bus callback leaves step() with longjmp() in the instruction that RTE of $B runs again, before the operands that
+// the frame completed. The program goes on elsewhere, on this model or another one: nothing of that run is left, so
+// MOVEM loads every register from its own address, and MOVE reads its own operand once
+void testLeftRerun() {
+    static m68k::M68040Unit unit40;
+    static m68k::M68060Unit unit60;
+    if (!cpu.set68040(&unit40, nullptr) || !cpu.set68060(&unit60, nullptr)) expect("left rerun", "the units", false);
+    using m68k::Model;
+    const Model from[] = {Model::M68020, Model::M68030};
+    const Model to[] = {Model::M68000, Model::M68010, Model::M68020, Model::M68030, Model::M68LC040, Model::M68LC060};
+    const uint16_t movem[] = {0x4ce8, 0x000f, 0x0000}; // MOVEM.L (0,A0),D0-D3
+    const uint16_t move[] = {0x2168, 0x0000, 0x0040};  // MOVE.L (0,A0),($40,A0)
+    const uint32_t kNext = CODE + 0x100, kOther = DATA + 0x100;
+    int cases = 0;
+    for (Model a : from)
+        for (Model b : to)
+            for (int c = 0; c < 4; c++) {
+                const bool isMovem = c & 1, load = c & 2;
+                if (!m68k::Cpu::modelAvailable(a) || !m68k::Cpu::modelAvailable(b)) continue;
+                char name[96];
+                snprintf(name, sizeof name, "left in the run after RTE, model %d to %d, %s, %s", (int)a, (int)b,
+                         isMovem ? "MOVEM" : "MOVE", load ? "loadState()" : "setRegisters()");
+                // The state to go on with, on model b
+                if (!cpu.setModel(b)) expect(name, "setModel", false);
+                fill();
+                for (uint32_t i = 0; i < 4; i++) {
+                    mem.put(DATA + 4 * i, 4, 0x11110000 + i);
+                    mem.put(kOther + 4 * i, 4, 0x22220000 + i);
+                }
+                mem.put(kNext, 4, isMovem ? 0x4cd0000f : 0x20104e71); // MOVEM.L (A0),D0-D3 or MOVE.L (A0),D0
+                cpu.reset();
+                m68k::Registers r = regs();
+                for (uint32_t& d : r.d) d = 0;
+                r.a[0] = kOther;
+                r.pc = kNext;
+                r.prefetch[0] = (uint16_t)mem.get(kNext, 2);
+                r.prefetch[1] = (uint16_t)mem.get(kNext + 2, 2);
+                cpu.setRegisters(r);
+                m68k::CpuState state;
+                cpu.saveState(state);
+                // The fault: the third long word of MOVEM, the write of MOVE
+                if (!cpu.setModel(a)) expect(name, "setModel", false);
+                start(isMovem ? movem : move, 3, 0x2700);
+                mem.failKind = isMovem ? 'r' : 'w';
+                mem.failAddr = isMovem ? DATA + 8 : DATA + 0x40;
+                cpu.step();
+                inHandler(name, 2, 0xb);
+                mem.leaveCode = CODE + 4;
+                if (setjmp(mem.out_) == 0) {
+                    cpu.step();
+                    expect(name, "step() was not left", false);
+                }
+                mem.leaveCode = 0;
+                if (load) {
+                    expect(name, "loadState()", cpu.loadState(state)); // changes the model, too
+                } else {
+                    if (!cpu.setModel(b)) expect(name, "setModel", false);
+                    cpu.setRegisters(r);
+                }
+                mem.count = 0;
+                cpu.step();
+                const m68k::Registers e = regs();
+                for (uint32_t i = 0; i < 4; i++) check(name, "D0 to D3", e.d[i], !isMovem && i ? 0 : 0x22220000 + i);
+                check(name, "PC", e.pc, kNext + (isMovem ? 4 : 2));
+                int bytes = 0;
+                for (int i = 0; i < mem.count; i++)
+                    if ((mem.log[i].fc & 3) == 1) bytes += mem.log[i].size;
+                // The 68000 and 68010 read one word more (MOVEM)
+                check(name, "bytes read", (unsigned long)bytes,
+                      (isMovem ? 16u : 4u) + (isMovem && (b == Model::M68000 || b == Model::M68010) ? 2 : 0));
+                cases++;
+            }
+    if (!cpu.setModel(Model::M68020)) expect("left rerun", "setModel back", false);
+    cpu.reset();
+    expect("left rerun", "no cases", cases >= 8);
+}
+
 } // namespace
 
 int main() {
@@ -2102,6 +2187,7 @@ int main() {
     testMovesFastPage();
     testFetchFaultSweep();
     testHintedFetchFaults();
+    testLeftRerun();
     if (failures) {
         printf("FAIL: m68020 faults (%d failures)\n", failures);
         return 1;

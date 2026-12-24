@@ -83,6 +83,7 @@ void CpuCore::setRegisters(const Registers& r) {
     irc_ = r.prefetch[1];
     holdKey_ = 0; // the next fetch comes from the new PC
     clearFaults020(); // no odd target or failed fetch of the old PC is left
+    clearRerun();
     forgetXlat();     // to be safe: no register here changes a translation
     halted_ = stopped_ = false;
     loopActive_ = false; // the next pass of a loop reads its words again
@@ -435,6 +436,7 @@ bool CpuCore::validState(const CpuState& s) {
 
 void CpuCore::assignState(const CpuState& s) {
     clearFaults020(); // the failed fetches are set below; nothing else of a fault is pending between instructions
+    clearRerun();
     for (int i = 0; i < 8; i++) {
         d_[i] = s.d[i];
         a_[i] = s.a[i];

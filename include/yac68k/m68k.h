@@ -851,6 +851,14 @@ public:
         rerunDepth_ = 0;
         copDialog_ = false;
     }
+    // No instruction is being run again by RTE of $8 or $B. That is so between two steps, but not after a Bus callback
+    // that left step() in the middle of one (setRegisters(), loadState(), setModel(); reset(): endContinuation()). Apart
+    // from clearFaults020(), as fault020() needs these for the frame of a second fault
+    void clearRerun() {
+        rerunDepth_ = replayLeft_ = 0;
+        faultMode_ = FAULT_NONE;
+        movemResume_ = false;
+    }
     // 68020 coprocessor interface (src/m68020_cop.inc). The fields of the instruction in progress; copState_ is set
     // only while it waits between two steps (CpuState::copState), and then the other fields are in the saved state
     // (copState_ is with the other inputs of attention_, in the padding before faultPc_)

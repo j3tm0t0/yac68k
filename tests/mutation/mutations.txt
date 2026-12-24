@@ -7468,3 +7468,34 @@
 - unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
 + unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
 @ m68060/saved_state_fields_test
+
+[68020 faults: a run by RTE that a callback has left goes on after setRegisters()]
+- clearRerun();
+- forgetXlat();
++ forgetXlat();
+@ m68020/fault_test
+
+[68020 faults: a run by RTE that a callback has left goes on after loadState()]
+- clearRerun();
+- for (int i = 0; i < 8; i++) {
++ for (int i = 0; i < 8; i++) {
+@ m68020/fault_test
+
+[68020 faults: MOVEM goes on where a run that a callback has left stood]
+- rerunDepth_ = replayLeft_ = 0;
+- faultMode_ = FAULT_NONE;
+- movemResume_ = false;
++ rerunDepth_ = replayLeft_ = 0;
++ faultMode_ = FAULT_NONE;
+@ m68020/fault_test
+
+[68020 faults: a read gets the value from the log of a run that a callback has left]
+- rerunDepth_ = replayLeft_ = 0;
++ rerunDepth_ = 0;
+@ m68020/fault_test
+
+[68020 faults: a read goes to the fault address of a run that a callback has left]
+- rerunDepth_ = replayLeft_ = 0;
+- faultMode_ = FAULT_NONE;
++ rerunDepth_ = replayLeft_ = 0;
+@ m68020/fault_test
