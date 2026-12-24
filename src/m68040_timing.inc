@@ -31,7 +31,7 @@
 // The FPU works beside the integer unit: an instruction for it waits until the one before is complete, without the
 // overlap of the FPU's own three stages. How long it takes is Fpu040::clocks() (src/fpu_040.cpp).
 //
-// What the manual does not give, and the choices here (README, "CPU model"):
+// What the manual does not give, and the choices here (README, "MC68040"):
 // - Exceptions: 16 clocks, the time of TRAP and of the unimplemented instructions, for all without a time of their own
 //   (interrupt, trace, privilege violation, access error, address error), and the bus cycles of long frames as above.
 //   CHK, CHK2, the format error and the FP exceptions as the manual has it for a division by zero (UM40 10-20): 16 and

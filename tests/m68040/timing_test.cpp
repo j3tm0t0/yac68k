@@ -11,7 +11,7 @@
 // Everything is in the caches there. Then the bus: 2 clocks for a cycle and 1 for each further long word of a line,
 // which the execute stage waits for only if it is the first cycle of a read. Then the FPU (UM 10.7.3).
 //
-// Choices of yac68k (README, "CPU model"), which the manual does not have; a check of one says "(choice)".
+// Choices of yac68k (README, "MC68040"), which the manual does not have; a check of one says "(choice)".
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>

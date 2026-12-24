@@ -1959,6 +1959,70 @@ void testPtest() {
         check("search of a load", loadSearch(at), 3);
     }
 
+    // The other forms with every register: PTESTW (An) gives what PTESTW (A0) gives. The PFLUSH forms, with the entry
+    // that PTESTR has loaded global or not, and the entries of two other pages, one of them global (PRM 6-36, 6-71):
+    // PFLUSHN (An) flushes the entry if it is not global, PFLUSH (An) flushes it, and neither the other pages; PFLUSHAN
+    // flushes the entries that are not global, PFLUSHA all (testPflush() has the modes with A0 in detail)
+    uint32_t written = 0;
+    size_t accesses = 0;
+    static const uint32_t kVariants[] = {0xf548, 0xf500, 0xf508, 0xf510, 0xf518, 0x1f500, 0x1f508, 0x1f510, 0x1f518};
+    for (const uint32_t variant : kVariants) {
+        const uint16_t form = (uint16_t)variant;
+        const uint32_t g = variant >> 16; // the entry is global
+        for (uint32_t n = 0; n < 8; n++) {
+            begin(form == 0xf548 ? "PTESTW (An)" : "PFLUSH, PFLUSHN, PFLUSHAN, PFLUSHA with each register field");
+            map(at, 5, 0x55a27009 | (g ? kG : 0), 0xb, 0xb);
+            const uint32_t plain = at ^ 0x1000, global = at ^ 0x2000;
+            t.dfc = 5;
+            t.load();
+            if (form != 0xf548) {
+                map(plain, 5, 0x00026009, 0xb, 0xb);
+                map(global, 5, 0x00028009 | kG, 0xb, 0xb);
+                loadSearch(plain);
+                loadSearch(global);
+            }
+            for (int step = form == 0xf548 ? 1 : 0; step < 2; step++) {
+                cases++;
+                m68k::Registers x;
+                memset(&x, 0, sizeof x);
+                for (uint32_t k = 0; k < 7; k++) x.a[k] = 0x00300000 * (k + 1); // others
+                x.ssp = kStack;
+                (n < 7 ? x.a[n] : x.ssp) = at;
+                x.sr = 0x2700;
+                x.pc = kCode;
+                t.both(kCode, 2, step ? form | n : 0xf568 | n); // PTESTR (An) first, to load the entry
+                x.prefetch[0] = (uint16_t)t.bus.ram.get(kCode, 2);
+                x.prefetch[1] = 0x4e71;
+                t.cpu.setRegisters(x);
+                t.clear();
+                t.cpu.step();
+                t.cpu.getRegisters(x);
+                check("the next instruction", x.pc, kCode + 2);
+                t.cpu.getMmu040Registers(r);
+                if (form == 0xf548) { // the three reads of the search and the update of the page descriptor
+                    if (n == 0) written = r.mmusr, accesses = t.bus.walk.size();
+                    check("table accesses as with A0", t.bus.walk.size(), accesses);
+                    check("MMUSR as with A0", r.mmusr, written);
+                    check("MMUSR has the page", r.mmusr >> 12, 0x55a27);
+                }
+            }
+            t.mmusr = r.mmusr;
+            t.isp = kStack;
+            if (form != 0xf548) {
+                // The reference model did not see the two steps: it loads the entry and flushes as the PRM says
+                t.mmu.ptest(at, 5, false);
+                if (form == 0xf500) t.mmu.pflushn(at, 5);
+                else if (form == 0xf508) t.mmu.pflush(at, 5);
+                else if (form == 0xf510) t.mmu.pflushan();
+                else t.mmu.pflusha();
+                const bool spares = form == 0xf500 || form == 0xf510; // the global entries
+                check("the page flushed", loadSearch(at) != 0, !(g && spares));
+                check("another page flushed", loadSearch(plain) != 0, form >= 0xf510);
+                check("a global page flushed", loadSearch(global) != 0, form == 0xf518);
+            }
+        }
+    }
+
     // Undefined function codes (PRM 6-35, 6-70): PTEST, PFLUSH (An) and PFLUSHN (An) do nothing (choice)
     static const uint16_t kWords[] = {0xf548, 0xf568, 0xf500, 0xf508};
     for (uint32_t dfc : {0u, 3u, 4u, 7u}) {
