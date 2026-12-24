@@ -721,6 +721,7 @@ template <int MODEL> void Core<MODEL>::reset() {
     halted_ = stopped_ = false;
     failedFetch_ = 0;
     failedFetchAtc_ = false;
+    writeFaults_ = 0; // of an instruction that a C++ exception out of a Bus callback has ended
     inGroup0_ = false;
     if (MODEL == 1) endContinuation();
     faultPcSet_ = false;

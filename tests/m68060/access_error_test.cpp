@@ -5,6 +5,7 @@
 // without the error: after the restart everything has to be the same, but for the writes that the manual calls
 // non-recoverable (8-25). It does so with precise writes, and with the store buffer (ESB), where the error comes after
 // the instruction and the write is lost. The other tests have literal values.
+#include <setjmp.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -44,6 +45,8 @@ struct Bus : public m68k::Bus {
     std::vector<Access> log;
     int fail = -1;           // the number of the access that fails
     uint32_t device = 1;     // or every access to this address
+    uint32_t leave = 1;      // a read of this address leaves step()
+    jmp_buf out_;
     bool locked = false;
 
     uint32_t get(uint32_t a, int size) const {
@@ -57,6 +60,7 @@ struct Bus : public m68k::Bus {
     uint32_t in(uint32_t a, int size, int fc) {
         const bool bad = (int)log.size() == fail || a == device;
         log.push_back(Access{a, get(a, size), size, fc, false, locked});
+        if (a == leave) longjmp(out_, 1);
         if (bad) cpu->busError(a, false, fc);
         return get(a, size);
     }
@@ -106,6 +110,7 @@ struct Tester {
         r.sr = 0x2700;
         bus.fail = -1;
         bus.device = 1;
+        bus.leave = 1;
     }
     void control(uint32_t cacr, uint32_t tc = 0, uint32_t dtt0 = 0, int fc = 0) {
         m68k::ControlRegisters c;
@@ -442,6 +447,57 @@ void testStoreBuffer() {
         now = t.step();
         t.frame(now, buffered ? 0xa704 : 0xa700, buffered ? kCode + 2 : kCode, kData, buffered ? w | kSbe : w);
         check("no trace frame", now.ssp, kStack - 16);
+    }
+
+    // The address error of the odd target is dropped, not stacked in addition: it comes after the restart (UM 8-28)
+    NAME("a lost push of BSR to an odd address");
+    t.control(esb);
+    t.clear();
+    t.code({0x6100, 0x003f});
+    t.r.sr = 0;
+    t.r.usp = kData + 0x100;
+    t.bus.device = kData + 0xfc;
+    t.start();
+    now = t.step();
+    t.frame(now, 0, kCode, kData + 0xfc, kWrite | kLong | tm(1) | kWe | kSbe);
+    check("one frame", now.ssp, kStack - 16);
+    check("USP", now.usp, kData + 0x100);
+    t.bus.device = 1;
+    t.step();
+    now = t.step();
+    check("then the address error", now.pc, Tester::handler(3));
+    check("its frame", now.ssp, kStack - 12);
+    check("the push", t.bus.get(kData + 0xfc, 4), kCode + 4);
+
+    // The callback of the fetch after the push leaves step(), as with a C++ exception. The lost push goes with the
+    // instruction: no access error after a reset or in another program
+    static m68k::CpuState state;
+    for (int how = 0; how < 3; how++) {
+        static const char* const names[] = {"reset()", "setRegisters()", "loadState()"};
+        NAME("a lost push, then %s", names[how]);
+        t.clear();
+        t.control(esb);
+        t.bus.put(4, 4, kCode);
+        t.code({0x4e71, 0x4e71});
+        t.start();
+        t.cpu.saveState(state);
+        t.code({0x6100, 0x003e}); // BSR to kCode + $40
+        t.bus.device = kStack - 4;
+        t.bus.leave = kCode + 0x40;
+        t.start();
+        if (!setjmp(t.bus.out_)) {
+            t.step();
+            check("step() is left", 0, 1);
+        }
+        check("the push was tried", !t.bus.log.empty() && t.bus.log[t.bus.log.size() - 2].address == kStack - 4, 1);
+        t.bus.leave = t.bus.device = 1;
+        t.code({0x4e71, 0x4e71});
+        if (how == 0) t.cpu.reset();
+        if (how == 1) t.start();
+        if (how == 2) check("loadState()", t.cpu.loadState(state), 1);
+        now = t.step();
+        check("PC after the NOP", now.pc, kCode + 2);
+        check("SSP", now.ssp, kStack);
     }
 
     NAME("a bus error on the frame of the access error of a lost write");

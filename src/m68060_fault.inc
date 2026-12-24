@@ -4,9 +4,9 @@
 // instruction, which starts again after RTE (UM60 8-21): RTE reads only the SR, the PC and the format.
 //
 // The exception is a bus error on a buffered write (writeBuffered060()): it comes after the instruction, with SBE. If
-// the instruction does not get to its end, because of another access error or an odd branch target, the error of the
-// write comes instead, and the instruction starts again, so that the other exception comes then (a choice: UM60 8-28
-// discards the other exception, and says that the PC has no relationship to the write).
+// the instruction does not get to its end, because of another access error, an odd branch target or a trap, the error
+// of the write comes instead, and the instruction starts again, so that the other exception comes then (a choice: UM60
+// 8-28 discards the other exception, and says that the PC has no relationship to the write).
 //
 // So the registers go back to what they were when the instruction began. They are all copied then
 // (rememberRegisters060()), not one by one as on the 68040, because an instruction that writes has changed its

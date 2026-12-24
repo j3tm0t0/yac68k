@@ -4853,6 +4853,22 @@
 - if (writeFaults_) restart060();
 @ m68060/access_error_test
 
+[MC68060 access error: a lost write stays pending after reset()]
+- writeFaults_ = 0;
+- inGroup0_ = false;
++ inGroup0_ = false;
+@ m68060/access_error_test
+
+[MC68060 access error: a lost write stays pending after setRegisters()]
+- if (writeFaults_) { writeFaults_ = 0; updateSlow040(); }
+@ m68060/access_error_test
+
+[MC68060 access error: a lost write stays pending after loadState()]
+- writeFaults_ = 0;
+- if (unit060_) unit060_->fetchFault_ = 0;
++ if (unit060_) unit060_->fetchFault_ = 0;
+@ m68060/access_error_test
+
 [MC68060 access error: a later access error hides the lost write]
 - fslw = u.lostStatus_;
 @ m68060/access_error_test
