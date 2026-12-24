@@ -69,6 +69,13 @@ jobs:
           make -s -C tests/baremetal sizes $args
           timeout 60 make -C tests/baremetal run $args 2>&1 | tee baremetal-020.log
           grep -qx PASS baremetal-020.log
+      - name: With the 68030 in the core (YAC68K_WITH_68030)
+        run: |
+          set -o pipefail
+          args="COMPILER=${{ matrix.compiler }} CXXSTD=-std=${{ matrix.std }} MODELS=-DYAC68K_WITH_68030"
+          make -s -C tests/baremetal sizes $args
+          timeout 60 make -C tests/baremetal run $args 2>&1 | tee baremetal-030.log
+          grep -qx PASS baremetal-030.log
 
   # Single required check for branch protection: fails unless every job above succeeded.
   baremetal-ok:
