@@ -1,8 +1,8 @@
 // Bare-metal test: runs a small 68000 program with the core on an ARM Cortex-M3 without a libc and checks the
 // result. The program sums 1..10, divides with DIVS (64-bit division in the core, from libgcc), prints "Hi" through
 // a port, takes a bus error (longjmp out of a Bus callback) and an address error, and stops. It runs once with step()
-// and once with run(), each with a new Cpu. Then the FPU arithmetic is checked with a checksum. Output goes through
-// semihosting.
+// and once with run(), each with a new Cpu. A build with the 68030 runs it on that model too, with its state saved and
+// loaded after each step. Then the FPU arithmetic is checked with a checksum. Output goes through semihosting.
 #include <stdint.h>
 
 #ifndef WITHOUT_FPU
