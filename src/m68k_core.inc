@@ -708,13 +708,9 @@ template <int MODEL> void Core<MODEL>::addressError(uint32_t addr, bool write, b
 }
 
 template <int MODEL> void Core<MODEL>::busError(uint32_t addr, bool write, int fc) {
-    if (inIack_ || (MODEL == 3 && inWalk_)) YAC68K_LONGJMP(iackAbort_, 1); // (a table search shares the jmp_buf)
-    if (MODEL == 3 && fillSlot_) {
-        // A bus error in the read that fills a cache entry marks the entry invalid (UM30 6-15, 7-83), unless CIOUT
-        // kept the cache out of it
-        if (!xlatCi_) cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
-        fillSlot_ = 0;
-    }
+    if (MODEL == 4 && unit040_->snoopAbort_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
+    // (a table search and the end of a data cache fill share the jmp_buf)
+    if (inIack_ || (MODEL == 3 && (inWalk_ || inFill_))) YAC68K_LONGJMP(iackAbort_, 1);
     group0(2, addr, write, fc);
 }
 
@@ -838,8 +834,10 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
             ranDbcc = true;
         }
         // An NMI whose request has gone (68010: made pending again by RTE) is lost. 68020: it stays pending while a
-        // coprocessor instruction holds interrupts back (as before the merge with the 68010's rule)
-        if (MODEL < 2 || ipl_ == 7) nmiPending_ = false;
+        // coprocessor instruction holds interrupts back (as before the merge with the 68010's rule). 68060: lost also
+        // when it went while the first instruction of a handler held it back (a choice: UM60 8-13 asks for the level
+        // to stay until the acknowledge)
+        if (MODEL < 2 || MODEL == 6 || ipl_ == 7) nmiPending_ = false;
         if (ipl_ > imask_ || ipl_ == 7) {
             if (MODEL == 1 && stopped_) istate_ |= IS_FROM_STOP;
             if (MODEL == 1 && ipl_ == 7) istate_ |= IS_NMI;
@@ -1186,6 +1184,7 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68040_core.inc"
 #include "m68040_fault.inc"
 #include "m68040_mmu.inc"
+#include "m68040_cache.inc"
 #include "m68060_core.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

@@ -9,6 +9,7 @@
 // - the ATC, after a table search if it has no entry or a write finds M = 0 (Figures 3-9, 3-10, 3-22)
 // A read of TAS, CAS and CAS2 counts as a write (UM40 8-28). A fault is an access error with the ATC bit
 // (src/m68040_fault.inc). A failed search makes an entry too, with which every access faults until it is flushed.
+// With the address comes the cache mode of the page, for src/m68040_cache.inc.
 //
 // Choices where the manual is open:
 // - Both pages of an operand are translated before its first bus cycle, so that no part of it is done twice. On the
@@ -69,13 +70,19 @@ template <int MODEL> uint32_t Core<MODEL>::loadAtc040(int i, uint32_t la, int fc
     return d;
 }
 
-// The physical address of la for an access with function code fc. False: an ATC fault
-template <int MODEL> bool Core<MODEL>::translate040(uint32_t la, int fc, bool write, uint32_t& pa) {
+// The physical address of la for an access with function code fc, and its cache mode. False: an ATC fault
+template <int MODEL> bool Core<MODEL>::translate040(uint32_t la, int fc, bool write, uint32_t& pa, uint8_t& mode) {
     pa = la;
+    mode = M68040Unit::BYPASS;
     const int space = fc & 3; // 1: data, 2: program
     if (space == 0 || space == 3) return true;
     M68040Unit& u = *unit040_;
-    if (const uint32_t t = matchTtr040(la, fc)) return !(write && (t & mmu040::W));
+    mode = M68040Unit::WRITE_THROUGH; // without translation (UM40 4-6)
+    if (!translate040_) return true;
+    if (const uint32_t t = matchTtr040(la, fc)) {
+        mode = (t >> 5) & 3;
+        return !(write && (t & mmu040::W));
+    }
     if (!(u.mmu_.tc & TC040_E)) return true;
 
     const uint32_t offset = pageSize040() - 1;
@@ -89,6 +96,7 @@ template <int MODEL> bool Core<MODEL>::translate040(uint32_t la, int fc, bool wr
         d = loadAtc040(i, la, fc, write);
     if (!(d & mmu040::R) || ((d & mmu040::S) && !(fc & 4)) || (write && (d & mmu040::W))) return false;
     pa = (d & ~offset) | (la & offset);
+    mode = (d >> 5) & 3;
     return true;
 }
 
@@ -104,7 +112,7 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables040(uint32_t la, int fc, 
     for (int level = 0;; level++) {
         at = table | index[level] << 2;
         bool ok = walkRead040(at, d);
-        if (used && !tryWrite040(usedAt, used, 4, FC_SUPER_DATA, true)) ok = false;
+        if (used && !walkWrite040(usedAt, used)) ok = false;
         used = 0;
         if (!ok) return mmu040::B;
         if (level == 2) break;
@@ -125,21 +133,21 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables040(uint32_t la, int fc, 
     const bool denied = (d & mmu040::S) && !(fc & 4);
     if (write && !wp && !denied && !(d & mmu040::M)) {
         d |= mmu040::U | mmu040::M;
-        if (!tryWrite040(at, d, 4, FC_SUPER_DATA, true)) return mmu040::B;
+        if (!walkWrite040(at, d)) return mmu040::B;
     } else if (!(d & mmu040::U)) {
         // A locked read-modify-write (UM40 3-21). In CAS2 the lock can be there already, if one of its operands took
         // the place of the other in the ATC
         const bool lock = !busLocked_;
         if (lock) bus_->busLock(true);
-        const bool ok = walkRead040(at, d) && tryWrite040(at, d | mmu040::U, 4, FC_SUPER_DATA, true);
+        const bool ok = walkRead040(at, d, true) && tryWrite040(at, d | mmu040::U, 4, FC_SUPER_DATA, true);
         if (lock) bus_->busLock(false);
         if (!ok) return mmu040::B;
     }
     return (d & ~offset) | (d & mmu040::KEPT) | wp | mmu040::R;
 }
 
-// A descriptor, at a physical address. False: bus error
-template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::walkRead040(uint32_t pa, uint32_t& d) {
+// A descriptor from memory, at a physical address. False: bus error
+template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::tryRead040(uint32_t pa, uint32_t& d) {
     if (YAC68K_SETJMP(iackAbort_)) {
         inIack_ = false;
         return false;
@@ -179,10 +187,11 @@ template <int MODEL> uint8_t Core<MODEL>::locate040(uint32_t addr, int size, int
     M68040Unit& u = *unit040_;
     const uint32_t room = pageSize040() - (addr & (pageSize040() - 1));
     u.firstPart_ = (uint8_t)size;
-    if (!translate040(addr, fc, write, u.physical_[0])) return M68040Unit::ATC_FAULT;
+    if (!translate040(addr, fc, write, u.physical_[0], u.mode_[0])) return M68040Unit::ATC_FAULT;
     if ((uint32_t)size <= room) return 0;
     u.firstPart_ = (uint8_t)room;
-    return translate040(addr + room, fc, write, u.physical_[1]) ? 0 : M68040Unit::ATC_FAULT | M68040Unit::SECOND_PAGE;
+    if (translate040(addr + room, fc, write, u.physical_[1], u.mode_[1])) return 0;
+    return M68040Unit::ATC_FAULT | M68040Unit::SECOND_PAGE;
 }
 
 // An ATC fault of the operand in access_, after which the instruction or the exception starts again
@@ -192,7 +201,9 @@ template <int MODEL> void Core<MODEL>::atcFault040(uint8_t why) {
     group0(2, a.addr, a.write, a.fc);
 }
 
-template <int MODEL> uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int size, int fc, bool fast) {
+// For readCycles040(), with slow040_. allocate: a miss in the data cache may make a new line
+template <int MODEL>
+uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int size, int fc, bool fast, bool allocate) {
     if (size == 3) { // of a bit field: there is no operand of 3 bytes
         const int n = pieceBytes040(addr, 3);
         const uint32_t v = readTranslated040(addr, n, fc, fast);
@@ -202,8 +213,8 @@ template <int MODEL> uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int 
     if (const uint8_t why = locate040(addr, size, fc, busLocked_)) atcFault040(why);
     const M68040Unit& u = *unit040_;
     const int rest = size - u.firstPart_;
-    const uint32_t v = readPart040(u.physical_[0], u.firstPart_, fc, fast);
-    return rest ? v << (8 * rest) | readPart040(u.physical_[1], rest, fc, fast) : v;
+    const uint32_t v = readData040(u.physical_[0], u.firstPart_, fc, fast, u.mode_[0], allocate);
+    return rest ? v << (8 * rest) | readData040(u.physical_[1], rest, fc, fast, u.mode_[1], allocate) : v;
 }
 
 // For writeCycles040(), with slow040_
@@ -213,28 +224,41 @@ template <int MODEL> void Core<MODEL>::writeSlow040(uint32_t addr, uint32_t v, i
     if (why) return addWrite040(addr, size, v, fc, why);
     const M68040Unit& u = *unit040_;
     const int rest = size - u.firstPart_;
-    if (!tryWrite040(u.physical_[0], v >> (8 * rest), u.firstPart_, fc, fast) ||
-        !tryWrite040(u.physical_[1], v, rest, fc, fast))
-        addWrite040(addr, size, v, fc);
+    Written w = writeData040(u.physical_[0], v >> (8 * rest), u.firstPart_, fc, fast, u.mode_[0]);
+    if (rest && w == Written::DONE)
+        w = writeData040(u.physical_[1], v, rest, fc, fast, u.mode_[1]);
+    else if (rest && w == Written::PUSHED)
+        w = Written::PUSH_FIRST;
+    if (w == Written::PUSHED || w == Written::PUSH_FIRST) addPush040();
+    if (w == Written::FAILED || w == Written::PUSH_FIRST) addWrite040(addr, size, v, fc);
 }
 
 // For fetchLong040(), with slow040_
 template <int MODEL> bool Core<MODEL>::fetchSlow040(uint32_t addr, int fc) {
     if (failedFetch_) return false;
     uint32_t pa;
-    const bool atc = !translate040(addr, fc, false, pa);
-    if (!atc && fetchPhysical040(pa, fc)) return true;
+    uint8_t mode;
+    const bool atc = !translate040(addr, fc, false, pa, mode);
+    if (!atc && (instCache040() && mode < M68040Unit::NONCACHABLE ? fetchCached040(pa, fc) : fetchPhysical040(pa, fc)))
+        return true;
     if (inGroup0_) group0(2, addr, false, fc);
     failFetch040(addr, fc, atc);
     return false;
 }
 
-// For writeRestart(), with the operand in access_
+// For writeRestart(), with slow040_ and the operand in access_
 template <int MODEL> void Core<MODEL>::writeRestartTranslated040() {
     const M68040Unit& u = *unit040_;
     const M68040Unit::Access& a = u.access_;
     if (const uint8_t why = locate040(a.addr, a.size, a.fc, true)) atcFault040(why);
     const int rest = a.size - u.firstPart_;
+    if (dataCache040()) {
+        Written w = writeData040(u.physical_[0], a.value >> (8 * rest), u.firstPart_, a.fc, true, u.mode_[0]);
+        if (rest && w == Written::DONE) w = writeData040(u.physical_[1], a.value, rest, a.fc, true, u.mode_[1]);
+        if (w == Written::FAILED) group0(2, a.addr, true, a.fc);
+        if (w != Written::DONE) pushFault040();
+        return;
+    }
     writeRest040(u.physical_[0], a.value >> (8 * rest), u.firstPart_, a.fc, true);
     writeRest040(u.physical_[1], a.value, rest, a.fc, true);
 }
