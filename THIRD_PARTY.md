@@ -32,13 +32,20 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## M68060 Software Package (itest)
+## M68060 Software Package (itest and ftest)
 
-`tests/itest/fetch.sh` downloads `itest.sa`, the integer test of Motorola's M68060 Software Package, from NetBSD's source
-tree (`sys/arch/m68k/060sp/dist/itest.sa`, commit ec66300d5cdda1bd868c6964ade3fc0c5f3d567f, SHA-256
-c9619f5aa938d2406695fef8617a3ab45f9eeb693416b3175a50b2f28c268395), and `tests/itest/itest_runner.cpp` runs it on the
-68020. The file is not in this repository and is not changed; the runner holds only the lines that the test prints when
-every group passes. Its notice allows this:
+`tests/itest/fetch.sh` downloads two tests of Motorola's M68060 Software Package from NetBSD's source tree
+(`sys/arch/m68k/060sp/dist/`, commit ec66300d5cdda1bd868c6964ade3fc0c5f3d567f):
+
+- `itest.sa`, the integer test, SHA-256 c9619f5aa938d2406695fef8617a3ab45f9eeb693416b3175a50b2f28c268395, which
+  `tests/itest/itest_runner.cpp` runs on the 68020
+- `ftest.sa`, the FPU test, SHA-256 d9c5adfb87f78b86d98588e7388126f89c8113c2972140a4d3fb1d74884d0166, which
+  `tests/itest/ftest_runner.cpp` runs on the 68020 and the 68030 with an MC68881 and an MC68882
+
+The files are not in this repository and are not changed. The runners hold the lines that the tests print when every
+group passes. That of `ftest` also holds the results that differ, with the reason, the first 8 bytes of the subroutine
+that compares the registers, by which it finds it, and where the subroutine has them on the stack. Their notice allows
+this:
 
 ```
 M68060 Software Package Copyright (C) 1993, 1994, 1995, 1996 Motorola Inc.

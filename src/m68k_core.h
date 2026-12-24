@@ -610,6 +610,21 @@ public:
     void opUnimplemented060(uint16_t op);
     void unimplemented060();
     void opLpstop060(uint16_t op);
+    // 68060, the FP instructions (src/m68060_fp.inc)
+    void fpException060(int format, int vector, uint32_t pc, uint32_t address);
+    void fpOwnException060(int format, int vector, uint32_t address);
+    bool fpRte060(uint32_t sp, uint16_t sr, uint32_t pc);
+    void fpUndo060();
+    bool fpDisabled060() const;
+    uint32_t fpEaOnly060(uint16_t op, int len, bool disabled, bool extended);
+    void fpDisabledTrap060(uint16_t op, int len, bool extended);
+    bool fpPending060();
+    void opFpGeneral060(uint16_t op);
+    void fpMovem060(uint16_t op, uint16_t word);
+    void opFpBcc060(uint16_t op);
+    void opFpCondition060(uint16_t op);
+    void opFsave060(uint16_t op);
+    void opFrestore060(uint16_t op);
     // 68040, bus errors (src/m68040_fault.inc)
     static constexpr uint32_t UNDO_COUNT = 3, UNDO_CCR = 0x1000, UNDO_SYSTEM = 0x2000, UNDO_TRACE = 0x4000,
                               UNDO_INTERRUPT = 0x8000, UNDO_FIELD = 0x10000, UNDO_MOVEM = 0x20000,
@@ -656,14 +671,29 @@ public:
     uint32_t atcTag040(uint32_t la, int fc) const {
         return (la & (0u - pageSize040())) | (uint32_t)(fc >> 2) << 1 | 1;
     }
-    uint32_t matchTtr040(uint32_t la, int fc);
-    int slot040(uint32_t la, int fc, bool& hit);
+    uint32_t matchTtr040(uint32_t la, int fc) const;
+    int slot040(uint32_t la, int fc, bool& hit) const;
     YAC68K_HOT int knownEntry040(uint32_t la, int fc, uint8_t need);
     void learnEntry040(int i, uint32_t la, int fc);
     YAC68K_HOT uint8_t* hostOperand040(uint32_t addr, int size, int fc, uint8_t need);
     uint32_t loadAtc040(int i, uint32_t la, int fc, bool write);
     bool translate040(uint32_t la, int fc, bool write, uint32_t& pa, uint8_t& mode);
-    uint32_t searchTables040(uint32_t la, int fc, bool write);
+    // The accesses of searchTables040(). false: a bus error, or for PeekWalk040 a descriptor that cannot be read
+    struct BusWalk040 {
+        Core* core;
+        bool read(uint32_t pa, uint32_t& d) const { return core->walkRead040(pa, d); }
+        bool write(uint32_t pa, uint32_t d) const { return core->walkWrite040(pa, d); }
+        bool setUsed(uint32_t pa, uint32_t& d) const { return core->walkSetUsed040(pa, d); }
+    };
+    struct PeekWalk040 { // writes nothing
+        const Core* core;
+        bool read(uint32_t pa, uint32_t& d) const { return core->peek040(pa, d, false); }
+        bool write(uint32_t, uint32_t) const { return true; }
+        bool setUsed(uint32_t pa, uint32_t& d) const { return core->peek040(pa, d, true); }
+    };
+    template <class WALK> uint32_t searchTables040(WALK walk, uint32_t la, int fc, bool write) const;
+    bool walkSetUsed040(uint32_t at, uint32_t& d);
+    void translateOnly040(uint32_t la, int fc, bool write, Translation& t) const;
     bool tryRead040(uint32_t pa, uint32_t& d);
     uint32_t readPart040(uint32_t pa, int left, int fc, bool fast);
     uint8_t locate040(uint32_t addr, int size, int fc, bool write);
@@ -696,6 +726,7 @@ public:
     bool fetchCached040(uint32_t pa, int fc);
     bool walkRead040(uint32_t pa, uint32_t& d, bool locked = false);
     bool walkWrite040(uint32_t pa, uint32_t d);
+    bool peek040(uint32_t pa, uint32_t& d, bool locked) const;
     static uint32_t transfer040(const M68040Unit::Access& a);
     void accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const M68040Unit::Access& a,
                         const M68040Unit::Access* w1, const M68040Unit::Access* w3);

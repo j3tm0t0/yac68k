@@ -61,7 +61,7 @@ static constexpr uint32_t C(unsigned calculate, unsigned lead, unsigned base) {
 // How a row uses the stages. LOCK: interlocks them. SYNC: also waits for the bus and starts with empty stages.
 // OWN_BUS: its time includes its operand cycles. FP_UNIT: waits for the FPU
 enum : unsigned { LOCK = 1, SYNC = 3, OWN_BUS = 4, FP_UNIT = 8, MOVE16 = 16 };
-static constexpr unsigned BUS_AHEAD = 6, AFTER_MOVE16 = 15, MAX_FP_CLOCKS = 255;
+static constexpr unsigned BUS_AHEAD = CpuCore::BUS_AHEAD040, AFTER_MOVE16 = 15, MAX_FP_CLOCKS = 255;
 static constexpr uint32_t EXCEPTION040 = C(16, 0, 16);
 
 // The columns of the tables of UM40 10.6 and 10.7 (there: the rows): the addressing modes. BR: base register; COL_BR
