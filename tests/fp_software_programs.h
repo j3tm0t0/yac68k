@@ -447,6 +447,9 @@ const Literal kLiterals[] = {
      Literal::kFp0, {0x7fff0000, 0, 0}, 0x02001048, 53, 0x0422, 0x80},
     {"FMUL, exact underflow", 0, {0, kTop}, {0x3ffe, kTop}, {0xf200, 0x0423}, 2,
      Literal::kFp0, {0, 0x40000000, 0}, 0x00000800, 51, 0, 0},
+    // The mantissa is 2^63 + 5 + 4 * 2^-63 and moves by one bit: above a half only by the last of its 127 bits
+    {"FMUL, underflow just above a half", 0, {1, kTop | 1}, {0x3ffd, kTop | 4}, {0xf200, 0x0423}, 2,
+     Literal::kFp0, {0, 0x40000000, 3}, 0x00000a28, 51, 0, 0},
     {"FSDIV, 2^-150", 0, {0x3fff - 126, kTop}, {0x3fff + 24, kTop}, {0xf200, 0x0460}, 2,
      Literal::kFp0, {0, 0, 0}, 0x04000a28, 51, 0x0420, 0x40},
     {"FSDIV, 2^-150 to +infinity", 0x30, {0x3fff - 126, kTop}, {0x3fff + 24, kTop}, {0xf200, 0x0460}, 2,
