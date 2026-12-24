@@ -16,6 +16,8 @@ the changes listed under "Unreleased".
   error with frame $4 and the fault status long word, and the instruction starts again after RTE.
   `setMmu060Registers()` flushes both ATCs. `sizeof(M68060Unit)` grows to about 1,150 bytes; `sizeof(M68040Unit)`
   and `sizeof(Cpu)` do not change on a 64-bit host ([README](README.md#cpu-model), #192).
+- `yac68k_bench` also takes the 68040 as its last argument: `68040`, with `c` for the caches and `m` for the MMU
+  (`68040c`, `68040m`, `68040cm`) (#175).
 - The first part of the 68060 (`Model::M68060`), with `YAC68K_WITH_68060` (off by default): it runs as the 68040
   without MMU, caches and FPU, with one supervisor stack, the 68060's MOVEC registers (BUSCR and PCR included), frames
   $0, $2, $3 and $4, no interrupt before the first instruction of a handler, and its line F map. The program supplies
@@ -26,6 +28,21 @@ the changes listed under "Unreleased".
   cache of the access is off. Clocks, faults, replacement counters and Bus calls stay as they were. `M68040Unit` grows
   by 1,184 bytes with 64-bit pointers and 672 with 32-bit ones, to about 12,600 bytes; `sizeof(Cpu)` stays
   ([README](README.md#cpu-model), #169).
+- The 68030's MMU registers and ATC in `m68k::MmuState` (`Cpu::saveMmuState()`, `loadMmuState()`) and its caches in
+  `m68k::Cache030State` (`saveCache030State()`, `loadCache030State()`): loaded after `loadState()`, the CPU continues
+  exactly as it would have ([README](README.md#saving-and-restoring-state), #146).
+- `Cpu::translate()` for debuggers: the physical address of an access, or why it would fail, without a bus cycle and
+  without a change; on the 68030 and the models without an MMU. `Bus::peek32()`, with a default, reads the translation
+  tables for it where there is no fast page ([README](README.md#translating-addresses-for-a-debugger), #146).
+- Burst fills of the 68030's caches (CACR's IBE and DBE, CBREQ / CBACK): a line in wrap order, as `read32()` calls,
+  from pages whose bus class has the new `BusClass::termination` 2 (synchronous with burst; 1 is synchronous). CIIN and
+  bus errors in a burst as in UM30 6-18 and 6-19. Without such a class every fill stays a single long word, with the
+  same calls (a bus error in the first cycle of a fill with IBE / DBE set invalidates the whole line, UM30 6-19). `setBusClass()` refuses a termination other than 0 without `portWidth` 32. `sizeof(BusClass)` grows by
+  one byte; `sizeof(Cpu)` and `extensionSize()` stay ([README](README.md#cpu-model), #145).
+- The 68LC040 and 68EC040 (`Model::M68LC040`, `Model::M68EC040`), in the builds with `YAC68K_WITH_68040`: the 68040
+  without its FPU, the 68EC040 also without paged translation and with access control registers. FP instructions take
+  vector 11 with frame $4. They need only the `M68040Unit`, `set68040(&unit, nullptr)`, and no library of the FPU.
+  `sizeof(Cpu)` does not change ([README](README.md#mc68040), #171).
 - A fast path for translated accesses of the 68030: an access to a page that an ATC entry has translated before usually
   needs one compare instead of a search of the 22 entries. It goes straight to the host memory of a fast page with a
   32-bit port (a write only if the page's `read` and `write` pointers are the same). Clocks, faults,
@@ -38,7 +55,7 @@ the changes listed under "Unreleased".
   keeps its entries. `sizeof(Cpu)` grows by 136 bytes, measured on a 64-bit and a 32-bit host (both caches share the
   storage of the 68020's instruction cache, in every build) ([README](README.md#mc68030), #143).
 - The 68030's instruction cache: 16 lines of 4 long words with logical tags, CACR's EI, FI, CEI and CI, CDIS
-  (`setCacheDisabled()` now also on the 68030), CIOUT from TTx and the ATC. Fills are single long words (no bursts yet).
+  (`setCacheDisabled()` now also on the 68030), CIOUT from TTx and the ATC. Fills are single long words (bursts: see above).
   The cache shares the storage of the 68020's; `sizeof(Cpu)` grows by 8 bytes ([README](README.md#mc68030), #142).
 - The 68030's PMMU instructions: PMOVE (and PMOVEFD) to and from TC, CRP, SRP, TT0, TT1 and MMUSR, PFLUSHA and
   PFLUSH, PLOADR and PLOADW, PTESTR and PTESTW with levels 0 to 7 and an address register, and the MMU configuration

@@ -38,9 +38,9 @@ template <> struct UnitOf<6> {
 };
 
 // MODEL: 0 for the MC68000, 1 for the MC68010, 2 for the MC68020 and MC68EC020, 3 for the MC68030, 4 for the MC68040,
-// 6 for the MC68060. Core<MODEL> adds no data members to
-// CpuCore, so that Cpu can hold any model's core in the same storage. MODEL >= 1 is code for the 68010 and later;
-// where the 68020 differs from the 68010, the code tests MODEL == 1 or MODEL >= 2.
+// MC68LC040 and MC68EC040, 6 for the MC68060. Core<MODEL> adds no data members to CpuCore, so that Cpu can hold any
+// model's core in the same storage. MODEL >= 1 is code for the 68010 and later; where the 68020 differs from the
+// 68010, the code tests MODEL == 1 or MODEL >= 2.
 template <int MODEL> class Core : public CpuCore {
 public:
     explicit Core(Bus* bus) : CpuCore(bus) {}
@@ -129,7 +129,9 @@ public:
     // The 68030's data cache (src/m68030_cache.inc)
     bool dataCacheOn() const { return (cacr_ & CACR_ED) && !cacheDisabled_; }
     YAC68K_NOINLINE uint32_t dcRead(uint32_t addr, int size, int fc, bool fast);
-    uint32_t dcReadPart(uint32_t la, int n, int fc, bool fast);
+    uint32_t dcReadPart(uint32_t la, int n, int fc, bool fast, bool more, bool& kept, uint32_t& held, bool& noCbreq);
+    static bool burstLine(const DirectCache<16, 4>& c, uint32_t addr, uint32_t tag);
+    bool burst(DirectCache<16, 4>& c, uint32_t la, uint32_t pa, int fc, bool fast, uint32_t* held);
     uint32_t chunkRead(uint32_t la, int off, int fc, bool fast, uint8_t& got);
     bool fillRest(uint32_t la, int fc, bool fast, uint8_t got);
     YAC68K_NOINLINE void dcWrite(uint32_t addr, int size, uint32_t v, int fc, bool fast);
@@ -142,9 +144,10 @@ public:
         int width;           // 8, 16, 32, or 0: no class width
         const uint8_t* waits; // the class's 6 wait states, or nullptr without an extension block
         int inhibit;          // BusClass::cacheInhibit, 0 without an extension block
+        int termination;      // BusClass::termination, 0 without an extension block
     };
     bool cachable(uint32_t pa, int fc, bool fast); // src/m68030_cache.inc
-    uint8_t* cyclePage(uint32_t addr, int fc, bool write, CycleClass& c);
+    uint8_t* cyclePage(uint32_t addr, int fc, bool write, CycleClass& c) const;
     int cycleBytes(uint32_t addr, int fc, bool fast, int width);
     void chargeCycle(const CycleClass& c, int n, bool write);
     void tasWaits(uint32_t addr, bool write);
@@ -443,6 +446,7 @@ public:
         int tables;      // N of the MMUSR: the descriptors read, also one whose read ended with a bus error
         uint16_t status; // B, L, S, W, I and M of the MMUSR
         uint32_t last;   // the address of the last descriptor read completely (0: none, or a root pointer with DT 1)
+        bool supervisor; // S of a descriptor read so far, whatever the function code is
     };
     void opMmu(uint16_t op);
     bool mmuSupported(uint16_t op, uint16_t w) const;
@@ -464,7 +468,30 @@ public:
     int atcVictim();
     int atcLoad(uint32_t la, int fc, bool wr, int slot);
     YAC68K_NOINLINE uint32_t searchCaught(uint32_t la, int fc, bool wr, MmuProbe* probe = nullptr);
-    YAC68K_NOINLINE uint32_t searchTables(uint32_t la, int fc, bool wr, MmuProbe* probe);
+    // The accesses of searchTables(): size 4 or 8, d the long word with DT, lo the one with the address. false: end the
+    // search with B. A bus error on the bus does not return
+    struct BusWalk {
+        Core* core;
+        bool read(uint32_t pa, int size, uint32_t& d, uint32_t& lo) const {
+            d = core->walkRead(pa);
+            lo = size == 8 ? core->walkRead(pa + 4) : d;
+            return true;
+        }
+        void write(uint32_t pa, uint32_t v) const { core->walkWrite(pa, v); }
+    };
+    struct PeekWalk { // for a search with a probe, which writes nothing
+        const Core* core;
+        bool read(uint32_t pa, int size, uint32_t& d, uint32_t& lo) const {
+            if (!core->peekLong(pa, d)) return false;
+            lo = d;
+            return size != 8 || core->peekLong(pa + 4, lo);
+        }
+        void write(uint32_t, uint32_t) const {}
+    };
+    template <class WALK>
+    YAC68K_NOINLINE uint32_t searchTables(WALK walk, uint32_t la, int fc, bool wr, MmuProbe* probe) const;
+    bool peekLong(uint32_t pa, uint32_t& v) const; // src/m68020_bus.inc
+    void translateOnly030(uint32_t la, int fc, bool write, Translation& t) const;
     static uint32_t atcBits(uint32_t pd, bool wp);
     // The accesses of a table search. The first one takes the bus lock unless TAS, CAS or CAS2 holds it
     void walkLock() {
@@ -577,7 +604,9 @@ public:
     bool dataCache040() const { return MODEL != 6 && CpuCore::dataCache040(); }
     bool instCache040() const { return MODEL != 6 && CpuCore::instCache040(); }
     // 68040, address translation (src/m68040_mmu.inc)
-    uint32_t pageSize040() const { return unit().mmu_.tc & 0x4000 ? 0x2000 : 0x1000; }
+    static uint32_t tcOf(const M68040Unit& u) { return u.tc_; }
+    static uint32_t tcOf(const M68060Unit& u) { return u.mmu_.tc; }
+    uint32_t pageSize040() const { return tcOf(unit()) & 0x4000 ? 0x2000 : 0x1000; }
     // The bits of the number of a set. 68060: half of the sets with FOTC (data, unit 0) or FITC (UM60 4-4). The manual
     // does not say which 32 entries stay: here the number loses its highest bit, and a change flushes nothing
     uint32_t atcSets040(int unit) const { return MODEL == 6 && (unit060_->mmu_.tc & (0x800u >> unit)) ? 7 : 15; }
@@ -635,9 +664,11 @@ public:
     template <int S> uint32_t movemEa040(int mode, int reg);
     void skipEa040(int mode, int reg);
     // 68040, the FP instructions (src/m68040_fp.inc)
-    void fpException040(int format, int vector, uint32_t pc, uint32_t address);
+    void fpException040(int format, int vector, uint32_t pc, uint32_t address, uint32_t faulted = 0);
+    static int fpOperand040(uint16_t word, int& modes);
+    void fpMissing040(uint16_t op);
     bool fpRte040(uint32_t sp, uint16_t sr, uint32_t pc);
-    void fpUndo040();
+    void undoFp040();
     static uint32_t fpStep040(uint16_t op, int len);
     uint32_t fpAddress040(uint16_t op, int len);
     void fpFinishAn040(uint16_t op, int len);
@@ -689,9 +720,9 @@ struct Table68000 {
     static Handler lineF();
 };
 
-// The same for the MC68010, MC68020 (and 68EC020), MC68030, MC68040 and MC68060. Declared in every build, defined only
-// in builds with YAC68K_WITH_68010, _68020, _68030, _68040 or _68060. A table is built when a Cpu first becomes that
-// model
+// The same for the MC68010, MC68020 (and 68EC020), MC68030, MC68040 (and 68LC040, 68EC040) and MC68060. Declared in
+// every build, defined only in builds with YAC68K_WITH_68010, _68020, _68030, _68040 or _68060. A table is built when a
+// Cpu first becomes that model
 #define YAC68K_TABLE_STRUCT(T, M)                                                                                      \
     struct T {                                                                                                         \
         using Handler = Core<M>::Handler;                                                                              \
