@@ -13,7 +13,8 @@
 // - FPIAR, except in a handler for an FP exception
 // - for a trace handler that comes before a pending exception is dealt with: the destination register of that
 //   instruction, and in FPSR what it still changes
-// - SSP and memory below it; the operand in the state frame if it is packed, and if only INEX is reported
+// - SSP and memory below it; the operand in the state frame if it is packed. If only INEX is reported, the result
+//   there is compared with the register, and only for what the package has calculated
 // The package gets one thing that no real handler has, Package::statusBefore.
 //
 // UM: M68040 User's Manual, UM881: MC68881/MC68882 User's Manual, PRM: M68000 Family Programmer's Reference Manual.
