@@ -730,8 +730,9 @@ public:
         updateAttention();
         setCCR((uint8_t)sr);
     }
-    int fcData() const { return sflag_ ? FC_SUPER_DATA : FC_USER_DATA; }
-    int fcProg() const { return sflag_ ? FC_SUPER_PROG : FC_USER_PROG; }
+    // From sflag_ without a choice, so that the page tables are indexed with sflag_ itself (src/m68k_core.inc)
+    int fcData() const { return FC_USER_DATA | (int)sflag_ << 2; }
+    int fcProg() const { return FC_USER_PROG | (int)sflag_ << 2; }
     const uint8_t* fastRead_[2][FAST_PAGES]; // [0] user, [1] supervisor
     uint8_t* fastWrite_[2][FAST_PAGES];
     // 68020. 0 / false on the other models. After the fast page tables, so that the members that the 68000 uses in
