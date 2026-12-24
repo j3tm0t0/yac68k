@@ -1744,6 +1744,36 @@ void testPtest() {
     t.step(Tester::make(Tester::kMovecTo, 4, 0x003));
     check("search of a load", loadSearch(at), 0);
 
+    // Every address register (the register field, PRM 6-36, 6-70)
+    for (uint32_t n = 0; n < 8; n++) {
+        begin("PTESTR (An) and PFLUSH (An)");
+        map(at, 5, 0x55a27009, 0xb, 0xb);
+        t.dfc = 5;
+        t.load();
+        for (int step = 0; step < 2; step++) {
+            cases++;
+            m68k::Registers x;
+            memset(&x, 0, sizeof x);
+            for (uint32_t k = 0; k < 7; k++) x.a[k] = 0x00300000 * (k + 1); // transparent: DTT1
+            x.ssp = kStack;
+            (n < 7 ? x.a[n] : x.ssp) = at;
+            x.sr = 0x2700;
+            x.pc = kCode;
+            t.both(kCode, 2, (step ? 0xf508 : 0xf568) | n);
+            x.prefetch[0] = (uint16_t)t.bus.ram.get(kCode, 2);
+            x.prefetch[1] = 0x4e71;
+            t.cpu.setRegisters(x);
+            t.clear();
+            t.cpu.step();
+            check("table accesses", t.bus.walk.size(), step ? 0 : 3);
+            t.cpu.getMmu040Registers(r);
+            check("MMUSR", r.mmusr, 0x55a27001);
+        }
+        t.mmusr = r.mmusr;
+        t.isp = kStack;
+        check("search of a load", loadSearch(at), 3);
+    }
+
     // Undefined function codes (PRM 6-35, 6-70): PTEST, PFLUSH (An) and PFLUSHN (An) do nothing (choice)
     static const uint16_t kWords[] = {0xf548, 0xf568, 0xf500, 0xf508};
     for (uint32_t dfc : {0u, 3u, 4u, 7u}) {
