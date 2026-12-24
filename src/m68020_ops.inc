@@ -298,8 +298,8 @@ template <int MODEL> void Core<MODEL>::opBitField(uint16_t op) {
         addr = ea<1>(mode, reg) + (uint32_t)bytes;
         n = (bit + width + 7) / 8;
         shift = n * 8 - bit - width;
-        const bool prog = mode == 7 && (reg == 2 || reg == 3); // the reading ones take PC-relative modes
-        data = bfRead(addr, n, prog ? fcProg() : fcData());
+        const bool prog = mode == 7 && (reg == 2 || reg == 3); // only for the reading ones; 68040: UM40 8-28
+        data = bfRead(addr, n, prog && MODEL != 4 ? fcProg() : fcData());
         field = (uint32_t)(data >> shift) & ones;
     }
     uint32_t flagsFrom = field, result = field;

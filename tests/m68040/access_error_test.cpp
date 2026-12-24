@@ -101,6 +101,7 @@ public:
     int count = 0, fetches = 0;
     int failAt = -1;       // the data call that fails, once
     uint32_t badCode = 0;  // each fetch that touches this long word fails, if not 0
+    int badCodeSize = 4;   // or these bytes
     uint32_t badData = 0, badSize = 0; // each data call that touches these bytes fails, if badSize is not 0
     m68k::Cpu* cpu = nullptr;
     uint32_t jAddr[8192];
@@ -132,7 +133,7 @@ public:
     void note(char kind, int size, uint32_t a, uint32_t v, int fc) {
         if ((fc & 3) == 2) { // an instruction fetch: operands are data accesses, also PC-relative ones (UM40 8-28)
             fetches++;
-            if (badCode && overlap(a, (uint32_t)size, badCode, 4)) cpu->busError(a, false, fc);
+            if (badCode && overlap(a, (uint32_t)size, badCode, (uint32_t)badCodeSize)) cpu->busError(a, false, fc);
             return;
         }
         if (count < CALLS) log[count] = Call{kind, size, a, v, fc, locked};
@@ -514,10 +515,16 @@ bool inHandler(uint32_t f) {
 // The RTE in the handler has read only the words $00 to $0D (UM40 8-30). Returns the number of its calls
 int checkRteReads(uint32_t f) {
     int i = 0;
-    while (i < mem.count && i < CALLS && mem.log[i].kind == 'r' && mem.log[i].fc == 5 && off(mem.log[i].addr, f) < 14)
+    while (i < mem.count && i < CALLS && mem.log[i].kind == 'r' && mem.log[i].fc == 5 &&
+           off(mem.log[i].addr, f) + (uint32_t)mem.log[i].size <= 14)
         i++;
     expect("RTE reads nothing of its frame", i > 0);
     return i;
+}
+// The RTE has done nothing else
+void checkOnlyRteReads(uint32_t f) {
+    const int reads = checkRteReads(f);
+    check("data calls of the RTE besides the words $00 to $0D of its frame", (unsigned)(mem.count - reads), 0);
 }
 
 // The calls from number i of the log on are the clean ones from n on
@@ -636,15 +643,21 @@ void sweep() {
         expect("the data calls up to the fault differ", same);
         checkStacking(f, n + 1);
 
-        // The registers in the handler. A MOVEM may have loaded registers, but not the An of (An)+
-        State now;
-        getState(now);
+        // The registers in the handler. MOVEM has loaded those whose transfers are complete, D0 first, but not the An
+        // of (An)+ (README, a choice). A7 would be the last one, so it is never complete before a fault
         State like = in;
         if (transfer && c.kind == 'r') {
-            for (int i = 0; i < 8; i++)
-                if (now.r.d[i] == want.r.d[i]) like.r.d[i] = want.r.d[i];
-            for (int i = 0; i < 7; i++)
-                if (now.r.a[i] == want.r.a[i] && !(mode == 3 && reg == i)) like.r.a[i] = want.r.a[i];
+            int bytes = 0; // that were read
+            for (int k = firstTransfer; k < n; k++) bytes += clean[k].size;
+            for (int i = 0; i < 15; i++) {
+                if (!(words[1] >> i & 1)) continue;
+                bytes -= words[0] & 0x40 ? 4 : 2;
+                if (bytes < 0) break;
+                if (i < 8)
+                    like.r.d[i] = want.r.d[i];
+                else if (mode != 3 || reg != i - 8)
+                    like.r.a[i - 8] = want.r.a[i - 8];
+            }
         }
         uint16_t srNow = (uint16_t)((in.r.sr | S) & ~(T1 | T0));
         if (irq) srNow = (uint16_t)((srNow & ~0x0700) | irq << 8);
@@ -830,6 +843,13 @@ const Case kCases[] = {
 const Case kFixed[] = {
     {"MOVE.L (d16,PC),D1", 2, {0x223a, 0x0100}, 1, {{'r', 4, CODE + 0x102, 0, false}}},
     {"MOVE.B (d8,PC,D0.W),D1", 2, {0x123b, 0x0010}, 1, {{'r', 1, CODE + 0x52, 0, false}}},
+    {"BFEXTU (d16,PC){7:16},D1", 3, {0xe9fa, 0x11d0, 0x0100}, 2,
+     {{'r', 2, CODE + 0x104, 0, false}, {'r', 1, CODE + 0x106, 0, false}}},
+    {"CMPI.L #2,(d16,PC)", 4, {0x0cba, 0, 2, 0x0100}, 1, {{'r', 4, CODE + 0x106, 0, false}}},
+    {"CMP2.W (d16,PC),D1", 3, {0x02fa, 0x1000, 0x0100}, 2,
+     {{'r', 2, CODE + 0x104, 0, false}, {'r', 2, CODE + 0x106, 0, false}}},
+    {"MOVE.L ([d16,PC]),D1", 3, {0x223b, 0x0161, 0x0100}, 2,
+     {{'r', 4, CODE + 0x102, 0, false}, {'r', 4, 0x4e714e71, 0, false}}},
     {"MOVEM.L (d16,PC),D0-D1", 3, {0x4cfa, 3, 0x0100}, 2,
      {{'r', 4, CODE + 0x104, 0, false}, {'r', 4, CODE + 0x108, 0, false}}},
     {"MOVEM.L (d8,A0,D0.W),D0/A0", 3, {0x4cf0, 0x0101, 0x0010}, 2,
@@ -1114,10 +1134,12 @@ void testInterrupts() {
     }
     // The request stays while its stacking fails: the interrupt is taken after the RTE; but one of level 7 that came
     // with mask 7, for which the RTE makes no new edge, at once in the handler (a choice)
-    for (int nested = 0; nested < 2; nested++) {
-        title = nested ? "a held interrupt of level 7 at mask 7" : "a held interrupt of level 7 at mask 0";
+    for (int k = 0; k < 3; k++) {
+        const bool nested = k == 2;
+        title = k == 0 ? "a held interrupt of level 4" : nested ? "a held interrupt of level 7 at mask 7"
+                                                                : "a held interrupt of level 7 at mask 0";
         sr0 = nested ? 0x2700 : 0x2000;
-        irq = 7;
+        irq = k == 0 ? 4 : 7;
         start();
         mem.failAt = 0;
         raise();
@@ -1129,7 +1151,7 @@ void testInterrupts() {
             check("PC after a step in the handler", r.pc, nested ? handler(31) : CODE);
             if (!nested) cpu.step();
             cpu.getRegisters(r);
-            check("PC", r.pc, handler(31));
+            check("PC", r.pc, handler(24 + irq));
             check("SSP", r.ssp, (nested ? SSP - FRAME : SSP) - 8);
             check("stacked PC", mem.get(r.ssp + 2, 4), nested ? handler(2) : CODE);
         }
@@ -1210,7 +1232,7 @@ void sweepFetches() {
                 mem.badCode = 0;
                 mem.count = 0;
                 cpu.step();
-                checkRteReads(frame);
+                checkOnlyRteReads(frame);
                 checkState("after the RTE of a failed fetch", before);
                 mem.count = 0;
                 cpu.step();
@@ -1320,6 +1342,26 @@ void testUnusedFetches() {
             check("the next instruction", r.pc, (c.pc ? c.pc : handler(c.v)) + 2);
             mem.undo();
         }
+    // Two long words in a row fail: the opcode at an odd word of the first one is needed first, and gives the address
+    title = "BRA.B to an odd word, the long words there and behind it fail";
+    nWords = 0;
+    sr0 = 0x2700;
+    mem.put(CODE - 2, 2, 0x6012);
+    pc0 = CODE - 2;
+    start();
+    pc0 = CODE;
+    mem.badCode = CODE + 0x10;
+    mem.badCodeSize = 8;
+    cpu.step();
+    {
+        State s;
+        getState(s);
+        check("PC", s.r.pc, CODE + 0x12);
+        cpu.step();
+        checkFetchFrame(s, CODE + 0x10);
+    }
+    mem.badCodeSize = 4;
+    mem.undo();
     // The error of a fetch stays in a saved state until the word is used
     title = "saveState() after a failed fetch";
     sr0 = 0x2700;
@@ -1387,6 +1429,48 @@ void testWaitingFetch() {
         cpu.reset();
     }
     mem.undo();
+    // STOP with a failed fetch behind it: it stops, an interrupt ends it, and the word is needed after the RTE
+    for (int change = 0; change < 2; change++) {
+        title = change ? "STOP before a failed fetch, then setModel()" : "STOP before a failed fetch";
+        words[0] = 0x7255;
+        pc0 = CODE - 4;
+        const Poke p[] = {{CODE - 4, 4, 0x4e722000}, {handler(28), 2, RTE}};
+        pokes = p;
+        nPokes = 2;
+        start();
+        nPokes = 0;
+        pc0 = CODE;
+        mem.badCode = CODE;
+        cpu.step();
+        cpu.step();
+        expect("not stopped", cpu.stopped());
+        if (change) {
+            mem.badCode = 0;
+            expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
+            cpu.step();
+            expect("not stopped after setModel()", cpu.stopped());
+        }
+        cpu.setIPL(4);
+        cpu.step();
+        cpu.setIPL(0);
+        cpu.getRegisters(s.r);
+        check("PC", s.r.pc, handler(28));
+        check("stacked PC", mem.get(s.r.ssp + 2, 4), CODE);
+        cpu.step();
+        getState(s);
+        check("PC after the RTE", s.r.pc, CODE);
+        cpu.step();
+        if (change) {
+            cpu.getRegisters(s.r);
+            check("PC", s.r.pc, CODE + 2);
+            check("D1", s.r.d[1], 0x55);
+            expect("setModel() refused", cpu.setModel(m68k::Model::M68040));
+            cpu.reset();
+        } else {
+            checkFetchFrame(s, CODE);
+        }
+        mem.undo();
+    }
     title = "loadState() with failedFetch";
     static m68k::CpuState st;
     cpu.saveState(st);
@@ -1395,6 +1479,27 @@ void testWaitingFetch() {
     expect("a value without bit 0 accepted", !cpu.loadState(st));
     st.failedFetch = 0x5001;
     expect("a value with bit 0 refused", cpu.loadState(st));
+    // Another model accepts it, as after a change from the 68040, and it changes nothing there
+    expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
+    mem.undo();
+    mem.put(CODE, 2, 0x7255);
+    cpu.getRegisters(s.r);
+    s.r.sr = 0x2700;
+    s.r.ssp = SSP;
+    s.r.pc = CODE - 2;
+    s.r.prefetch[0] = NOP;
+    s.r.prefetch[1] = 0x7255;
+    cpu.setRegisters(s.r);
+    cpu.saveState(st);
+    st.failedFetch = (CODE - 4) | 3;
+    expect("a value for the 68000 refused", cpu.loadState(st));
+    cpu.step();
+    cpu.step();
+    cpu.getRegisters(s.r);
+    check("PC of the 68000", s.r.pc, CODE + 2);
+    check("D1 of the 68000", s.r.d[1], 0x55);
+    check("SSP of the 68000", s.r.ssp, SSP);
+    expect("setModel() refused", cpu.setModel(m68k::Model::M68040));
     cpu.reset();
     mem.undo();
 }
@@ -1556,8 +1661,7 @@ void testRte() {
                 check(what, s.r.usp, USP);
                 expect("RTE changes a register", memcmp(s.r.d, s0.r.d, sizeof s.r.d) == 0 &&
                                                      memcmp(s.r.a, s0.r.a, sizeof s.r.a) == 0);
-                expect("RTE writes to memory", mem.count == 0 || mem.log[mem.count - 1].kind == 'r');
-                checkRteReads(F);
+                checkOnlyRteReads(F);
             } else {
                 // UM40 8-25: the words at $00 to $08 move to $30 to $38, the format becomes $2
                 getState(s);
