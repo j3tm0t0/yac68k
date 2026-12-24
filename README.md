@@ -412,8 +412,7 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     Registers that the instruction changed before (an (An)+ source, for example) keep the change. The manuals do not
     define these values; this is a choice.
   - With the PC as base (suppressed or not), the pointer of a memory indirect mode is read from program space, as the
-    operand is. PRM 2-1 calls PC-relative references program references, but no manual we have names the space of
-    this pointer read: this is a choice.
+    operand is (PRM 2.1; the figures of 2.2.14 and 2.2.15).
 - CLR does not read its operand, as on the 68010, and MOVEM to registers reads no word after the last register. The
   68000 does both reads.
 - The new integer instructions (PRM section 4): MULU.L, MULS.L, DIVU.L, DIVS.L, DIVUL.L, DIVSL.L, CHK.L, CHK2, CMP2,
