@@ -2136,7 +2136,7 @@
 @ m68030/translation_test
 
 [68030: loadState() accepts a dialog of coprocessor 0]
-- if (s.model == Model::M68030 && (s.copOp & 0x0e00) == 0) return false;
+- if (is030(s.model) && (s.copOp & 0x0e00) == 0) return false;
 +
 @ m68030/state_test
 
@@ -2602,8 +2602,8 @@
 @ m68030/dcache_test
 
 [68030: reset keeps the data cache]
-- if (model_ == Model::M68030) clear030(CACR_CI | CACR_CD);
-+ if (model_ == Model::M68030) clear030(CACR_CI);
+- if (is030(model_)) clear030(CACR_CI | CACR_CD);
++ if (is030(model_)) clear030(CACR_CI);
 @ m68030/dcache_test
 
 [68030: a cache hit ignores an ATC entry with B]
@@ -4114,18 +4114,18 @@
 @ m68040/cache_test
 
 [MC68030 caches: loadState() keeps the entries]
-- if (model_ == Model::M68030) clear030(CACR_CD | CACR_CI);
+- if (is030(model_)) clear030(CACR_CD | CACR_CI);
 + (void)0;
 @ m68030/dcache_test
 
 [MC68030 caches: loadState() keeps the instruction cache]
-- if (model_ == Model::M68030) clear030(CACR_CD | CACR_CI);
-+ if (model_ == Model::M68030) clear030(CACR_CD);
+- if (is030(model_)) clear030(CACR_CD | CACR_CI);
++ if (is030(model_)) clear030(CACR_CD);
 @ m68030/dcache_test
 
 [MC68030 caches: loadState() keeps the data cache]
-- if (model_ == Model::M68030) clear030(CACR_CD | CACR_CI);
-+ if (model_ == Model::M68030) clear030(CACR_CI);
+- if (is030(model_)) clear030(CACR_CD | CACR_CI);
++ if (is030(model_)) clear030(CACR_CI);
 @ m68030/dcache_test
 
 [MC68040 cache instructions: CINVL ignores the tag]
@@ -4210,6 +4210,20 @@
 - if (i >= 0 && !dropLine040(i)) pushFault040();
 - u.access_.why
 + u.access_.why
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 to a noncachable page does not push]
+- if (old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 to every page pushes]
+- if (old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
++ if (old >= 0 && !dropLine040(old)) pushFault040();
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: a failed push at the destination of MOVE16 is lost]
+- if (old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
++ if (old >= 0 && mode >= M68040Unit::NONCACHABLE) dropLine040(old);
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: MOVE16 leaves the line of its destination]
@@ -5053,10 +5067,122 @@
 - needWord040(pc_);
 + undo040_ = 0;
 + needWord040(pc_);
-@ m68060/state_test
+
+[68020 coprocessor: busy does not start the instruction again]
+- pc_ = copPc_;
+- ird_ = copOp_;
+- irc_ = copIrc_;
+- noTrace_ = true;
++ noTrace_ = true;
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: supervisor check lets the user state through]
+- if (!sflag_) {
+-     copWrite(0x02, 2, 1);
++ if (false) {
++     copWrite(0x02, 2, 1);
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: transfer operation word sends the next word]
+- copWrite(0x08, 2, copOp_);
++ copWrite(0x08, 2, copIrc_);
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: an odd length from the instruction stream]
+- if ((conditional && !ca) || (w & 1)) return copTake(13, 9);
+- copFromStream(w & 0xff);
++ if (conditional && !ca) return copTake(13, 9);
++ copFromStream(w & 0xff);
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: evaluate and transfer effective address takes the control modes]
+- if (!(copEaBit(copOp_) & CEA_CALT)) {
++ if (!(copEaBit(copOp_) & CEA_CTRL)) {
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: take address replaces the evaluated address]
+- copMove(copRead(0x1c, 4), w & 0xff, (w & 0x2000) != 0, false);
++ copEa_ = copRead(0x1c, 4);
++ copMove(copEa_, w & 0xff, (w & 0x2000) != 0, false);
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: top of stack moves A7 by 1 for a byte]
+- const uint32_t step = len == 1 ? 2 : (uint32_t)len;
++ const uint32_t step = (uint32_t)len;
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: top of stack without CA in a conditional instruction]
+- if ((conditional && !ca) || (len != 1 && len != 2 && len != 4)) return copTake(13, 9);
++ if (len != 1 && len != 2 && len != 4) return copTake(13, 9);
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: the control register USP in the user state is the inactive stack pointer]
+- case 0x800: r = sflag_ ? &inactiveSp_ : &a_[7]; break;
++ case 0x800: r = &inactiveSp_; break;
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: the control register MSP ignores M]
+- case 0x803: r = mflag_ ? &ssp : &otherSsp_; break;
++ case 0x803: r = &otherSsp_; break;
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: an unknown control register select code is VBR]
+- default: return false;
+- }
+- if (!toCpu) {
++ default: r = &vbr_; break;
++ }
++ if (!toCpu) {
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: multiple main processor registers from A0]
+- uint32_t& r = i < 8 ? d_[i] : a_[i - 8];
++ uint32_t& r = i < 8 ? a_[i] : d_[i - 8];
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: SR before the scanPC to the coprocessor]
+- if (sp) copWrite(0x18, 4, pc_ + 2);
+- copWrite(0x10, 2, getSR());
++ copWrite(0x10, 2, getSR());
++ if (sp) copWrite(0x18, 4, pc_ + 2);
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: SR from the coprocessor keeps the prefetched word]
+- pc_ = scan - 2;
+- irc_ = fetch(scan);
++ if (pc_ != scan - 2) irc_ = fetch(scan);
++ pc_ = scan - 2;
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: SR from the coprocessor is no change of flow]
+- if (scan & 1) addressError(scan, false, true);
+- flowChanged();
++ if (scan & 1) addressError(scan, false, true);
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: T0 does not trace a cpGEN after a post-instruction exception]
+- if (((copOp_ >> 6) & 7) == 0) flow_ = statusIn;
++ if (((copOp_ >> 6) & 7) == 0) flow_ = false;
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: SR and scanPC in a conditional instruction]
+- if (conditional) return copTake(13, 9);
+- copStatus((w & 0x2000) != 0, (w & 0x0100) != 0);
++ copStatus((w & 0x2000) != 0, (w & 0x0100) != 0);
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: a wait forgets the change of flow of SR and scanPC]
+- flow_ = (copInternal_ & COP_FLOW) != 0;
++ flow_ = false;
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: loadState() takes a change of flow for a conditional instruction]
+- if (internal & COP_FLOW) return false;
++
+@ m68020/coprocessor_dialog_test
 
 [MC68060: CDIS is a feature of every model from the 68020 on]
-- return m == Model::M68020 || m == Model::M68EC020 || m == Model::M68030 || is040(m);
+- return m == Model::M68020 || m == Model::M68EC020 || is030(m) || is040(m);
 + return m >= Model::M68020;
 @ m68060/state_test
 
@@ -5549,6 +5675,69 @@
 + modes = out ? CEA_ALT : CEA_ALL;
 @ m68040/lc_ec_test
 
+# The MC68EC030
+
+[MC68EC030: AC0 has only the field of TT0]
+- p >= 1 && p <= 3 && (w & 0x1ff) == 0
++ p >= 2 && p <= 3 && (w & 0x1ff) == 0
+@ m68030/ec_test
+
+[MC68EC030: AC0 does not have the field of TT0]
+- p >= 1 && p <= 3 && (w & 0x1ff) == 0
++ (p == 1 || p == 3) && (w & 0x1ff) == 0
+@ m68030/ec_test
+
+[MC68EC030: PMOVE with the field 010 goes to AC1]
+- uint32_t& tt = p == 3 ? tt1_ : tt0_;
++ uint32_t& tt = p >= 2 ? tt1_ : tt0_;
+@ m68030/ec_test
+
+[MC68EC030: PMOVE with FD exists]
+- p >= 1 && p <= 3 && (w & 0x1ff) == 0
++ p >= 1 && p <= 3 && (w & 0xff) == 0
+@ m68030/ec_test
+
+[MC68EC030: PTEST has levels and an address register]
+- (w & 0x1de0) == 0 && mmuFc(w) >= 0
++ mmuFc(w) >= 0
+@ m68030/ec_test
+
+[MC68EC030: PTEST without a match looks at the ATC]
+- } else if (model_ == Model::M68EC030) {
+- status = 0;
+- } else {
++ } else {
+@ m68030/ec_test
+
+[MC68EC030: its caches are not saved]
+- if (!detail::CpuCore::is030(core()->model_)) return false;
++ if (core()->model_ != Model::M68030) return false;
+@ m68030/ec_test
+
+[MC68EC030: its caches are not loaded]
+- if (!detail::CpuCore::is030(core()->model_) || s.model
++ if (core()->model_ != Model::M68030 || s.model
+@ m68030/ec_test
+
+[MC68EC030: loadMmuState() takes a TC]
+- if (s.model == Model::M68EC030 && ((r.tc | r.crp | r.srp) != 0 || s.atcNext != 0)) return false;
+@ m68030/ec_test
+
+[MC68EC030: loadMmuState() takes an ATC entry]
+- if (s.model == Model::M68EC030) return false;
+- const uint32_t data
++ const uint32_t data
+@ m68030/ec_test
+
+[MC68EC030: translate() does not look at AC0 and AC1]
+- else if (detail::CpuCore::is030(core()->model_)) coreAs<3>
++ else if (core()->model_ == Model::M68030) coreAs<3>
+@ m68030/ec_test
+
+[MC68EC030: setMmuRegisters() takes a TC]
+- if (model_ == Model::M68EC030 && (r.tc | r.crp | r.srp) != 0) return false;
+@ m68030/ec_test
+
 # Gaps from the reviews of #121, #123, #128, #133, #144, #154 and #177 (#45)
 
 [68020: a new detail block does not take the class of its area]
@@ -5591,8 +5780,8 @@
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: cpGEN traced under T0 after a post-instruction exception]
-- if (((copOp_ >> 6) & 7) == 0) flow_ = false;
-+ if (false) flow_ = false;
+- if (((copOp_ >> 6) & 7) == 0) flow_ = statusIn;
++ if (false) flow_ = statusIn;
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: RTE of frame $9 allows interrupts before the response]
