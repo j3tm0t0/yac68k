@@ -30,6 +30,7 @@ template <int MODEL> bool Core<MODEL>::syncTraced040(uint16_t op) {
 // While inGroup0_ is set (reset, a bus or address error in progress) it is a double fault: addressError() does not call
 // this then
 template <int MODEL> void Core<MODEL>::addressError040(uint32_t addr) {
+    if (writeFaults_) restartPush040(); // src/m68040_fault.inc
     uint16_t old = getSR();
     // RTE to an odd address with a traced user mode: the copy of the loaded SR has S set (UM40 8-20)
     if (curOp_ == 0x4e73 && (old & 0xc000)) old |= 0x2000;
@@ -39,9 +40,9 @@ template <int MODEL> void Core<MODEL>::addressError040(uint32_t addr) {
     tflag_ = t0flag_ = false;
     idle(8);
     const uint32_t sp = a_[7] -= 12;
-    write<4>(sp, (uint32_t)old << 16 | frameInstr_ >> 16);
-    write<4>(sp + 4, frameInstr_ << 16 | formatWord(2, 3));
-    write<4>(sp + 8, addr & ~1u);
+    writeRestart<4>(sp, (uint32_t)old << 16 | frameInstr_ >> 16);
+    writeRestart<4>(sp + 4, frameInstr_ << 16 | formatWord(2, 3));
+    writeRestart<4>(sp + 8, addr & ~1u);
     jumpVector(read<4>(vectorAddress(3)));
     faultPcSet_ = false;
     inGroup0_ = false;

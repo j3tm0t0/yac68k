@@ -72,6 +72,8 @@ void clearMissing(detail::CpuCore* c) {
         c->copInterrupts_ = false;
         c->caar_ = 0;
     }
+    c->failedFetch_ = 0; // the 68040 fetches the word again, another model has 0 there
+    c->updateAttention();
     c->cacr_ &= detail::CpuCore::cacrBits(c->model_);
     if (!c->has020Cache()) c->cacheDisabled_ = false; // CDIS: only the 68020 has a cache so far
     // The MMU registers: 0 on the other models, and 0 after a change to the 68030

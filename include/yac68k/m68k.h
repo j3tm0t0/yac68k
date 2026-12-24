@@ -257,6 +257,9 @@ struct CpuState {
     bool copInterrupts;
     uint16_t copOp, copIrc, copInternal, copFormat;
     uint32_t copPc, copEa;
+    // Version 5, the 68040: a long word of the instruction stream whose fetch had a bus error that has not been taken
+    // yet (README, "CPU model"): the address (a multiple of 4) | 1 | FC2 << 1, or 0
+    uint32_t failedFetch;
 };
 
 // The contents of the 68020's instruction cache (Cpu::saveCacheState() / loadCacheState()), apart from CpuState:
@@ -392,7 +395,8 @@ public:
     bool endRequest_ = false; // endRun() was called in this run()
     uint8_t copState_ = 0;    // 68020: a coprocessor instruction waits between two steps (src/m68020_cop.inc)
     bool computeAttention() const {
-        return halted_ || stopped_ || nmiPending_ || ipl_ != lastIpl_ || ipl_ > imask_ || endRequest_ || copState_;
+        return halted_ || stopped_ || nmiPending_ || ipl_ != lastIpl_ || ipl_ > imask_ || endRequest_ || copState_ ||
+               failedFetch_;
     }
     void updateAttention() { attention_ = computeAttention(); }
     bool inGroup0_ = false;
@@ -406,7 +410,9 @@ public:
     }
     bool faultNotInstr_ = false;
     bool noTrace_ = false;
-    bool inIack_ = false; // in an acknowledge cycle: interrupt (a bus error gives a spurious interrupt) or BKPT
+    // In an acknowledge cycle: interrupt (a bus error gives a spurious interrupt) or BKPT. 68040: also in a write or an
+    // instruction fetch whose bus error does not end the instruction (src/m68040_fault.inc)
+    bool inIack_ = false;
     jmp_buf iackAbort_{}; // value-initialized: a change of model copies the whole state
     uint16_t curOp_ = 0; // opcode being executed (pushed in a group 0 exception frame)
     Model model_ = Model::M68000;
@@ -522,8 +528,13 @@ public:
     static bool copRestoreOp(uint16_t op);
     // (validState() also takes FRESTORE's internal word with the trace bits only, in supervisor mode)
     bool copInterrupts_ = false;
+    uint8_t writeFaults_ = 0; // 68040, below
     uint16_t copOp_ = 0, copIrc_ = 0, copInternal_ = 0, copFormat_ = 0;
     uint32_t copPc_ = 0, copEa_ = 0;
+    // 68040 bus errors (src/m68040_fault.inc). failedFetch_: a long word of the instruction stream whose fetch failed
+    // and that has not been used yet: address | 1 | FC2 << 1, or 0. undo040_: what the instruction has changed.
+    // writeFaults_ (above, in the padding): its writes that did not happen
+    uint32_t failedFetch_ = 0, undo040_ = 0;
     // Give up an instruction that waits: the pipe as at its start, so that it runs again from the beginning
     void copGiveUp() {
         if (!copState_) return;

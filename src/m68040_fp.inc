@@ -26,14 +26,15 @@ namespace detail {
 template <int MODEL> void Core<MODEL>::fpException040(int format, int vector, uint32_t pc, uint32_t address) {
     noTrace_ = true;
     setFaultPc(pc_);
+    rememberSystem040(frameInstr_); // for a bus error on the frame (src/m68040_fault.inc)
     const uint16_t old = getSR();
     setSupervisor(true);
     tflag_ = t0flag_ = false;
     idle(4);
     const uint32_t sp = a_[7] -= 12;
-    write<4>(sp, (uint32_t)old << 16 | pc >> 16);
-    write<4>(sp + 4, pc << 16 | formatWord(format, vector));
-    write<4>(sp + 8, address);
+    writeRestart<4>(sp, (uint32_t)old << 16 | pc >> 16);
+    writeRestart<4>(sp + 4, pc << 16 | formatWord(format, vector));
+    writeRestart<4>(sp + 8, address);
     jumpVector(read<4>(vectorAddress(vector)));
 }
 
@@ -68,8 +69,9 @@ template <int MODEL> uint32_t Core<MODEL>::fpAddress040(uint16_t op, int len) {
     return ea<4>(MODE, REG);
 }
 template <int MODEL> void Core<MODEL>::fpFinishAn040(uint16_t op, int len) {
-    if (MODE == 3) a_[REG] += fpStep040(op, len);
-    if (MODE == 4) a_[REG] -= fpStep040(op, len);
+    if (MODE != 3 && MODE != 4) return;
+    remember040(REG); // for a bus error on the frame of an exception
+    a_[REG] += MODE == 3 ? fpStep040(op, len) : 0u - fpStep040(op, len);
 }
 
 // Reads the operand of len bytes to data, the first byte in the highest bits. Returns its address for the exception
@@ -107,11 +109,11 @@ template <int MODEL> void Core<MODEL>::fpWrite040(uint16_t op, int len, uint32_t
         else
             d_[REG] = v;
     } else if (len == 1) {
-        write<1>(addr, v);
+        writeRestart<1>(addr, v);
     } else if (len == 2) {
-        write<2>(addr, v);
+        writeRestart<2>(addr, v);
     } else {
-        for (int i = 0; i < len / 4; i++) write<4>(addr + 4 * (uint32_t)i, data[i]);
+        for (int i = 0; i < len / 4; i++) writeRestart<4>(addr + 4 * (uint32_t)i, data[i]);
     }
 }
 
@@ -127,6 +129,7 @@ template <int MODEL> bool Core<MODEL>::fpPending040() {
 // The general type (PRM 5-1): arithmetic, FMOVE, and FMOVE and FMOVEM of control registers
 template <int MODEL> void Core<MODEL>::opFpGeneral040(uint16_t op) {
     M68040Fpu& f = *fpu040_;
+    useWord(pc_ + 2);
     const uint16_t word = irc_;
     const fpu::Command c = f.calls_->decode(f, word);
     if (c.transfer == fpu::kIllegal) return opLineF(op);
@@ -151,7 +154,12 @@ template <int MODEL> void Core<MODEL>::opFpGeneral040(uint16_t op) {
         }
         fpFinishAn040(op, c.length);
     }
-    if (vector) return fpException040(c.transfer == fpu::kUnimplemented ? 2 : 3, vector, pc_ + 2, addr);
+    if (vector) {
+        f.undo_ = true; // a bus error on the frame: the instruction starts again, and so does its exception
+        fpException040(c.transfer == fpu::kUnimplemented ? 2 : 3, vector, pc_ + 2, addr);
+        f.undo_ = false;
+        return;
+    }
     // T1 T0 = 01 traces FMOVEM (UM40 8-10): here two or three control registers, not a single one (a choice)
     if ((c.transfer == fpu::kControlIn || c.transfer == fpu::kControlOut) && c.length > 4) flow_ = true;
     prefetch();
@@ -176,7 +184,7 @@ template <int MODEL> void Core<MODEL>::fpMovem040(uint16_t op, uint16_t word) {
             uint32_t data[3];
             f.calls_->readRegister(f, list[i], data);
             const uint32_t a = MODE == 4 ? addr - 12 * (uint32_t)(i + 1) : addr + 12 * (uint32_t)i;
-            for (int k = 0; k < 3; k++) write<4>(a + 4 * (uint32_t)k, data[k]);
+            for (int k = 0; k < 3; k++) writeRestart<4>(a + 4 * (uint32_t)k, data[k]);
         }
     }
     f.undo_ = false;
@@ -190,7 +198,11 @@ template <int MODEL> void Core<MODEL>::fpMovem040(uint16_t op, uint16_t word) {
 // except those of the addressing mode of FScc
 template <int MODEL> bool Core<MODEL>::fpCondition040(uint16_t predicate, bool& result) {
     const int vector = fpu040_->calls_->condition(*fpu040_, predicate, result);
-    if (vector) exception(vector, frameInstr_, 4);
+    if (vector) {
+        fpu040_->undo_ = true; // a bus error on the frame: the instruction starts again
+        exception(vector, frameInstr_, 4);
+        fpu040_->undo_ = false;
+    }
     return !vector;
 }
 
@@ -201,8 +213,10 @@ template <int MODEL> void Core<MODEL>::opFpBcc040(uint16_t op) {
     const bool isLong = (op & 0x40) != 0;
     uint32_t target = pc_ + 2;
     uint16_t low = 0;
+    useWord(pc_ + 2);
     if (isLong) {
         low = fetch(pc_ + 4);
+        useWord(pc_ + 4);
         target += (uint32_t)irc_ << 16 | low;
     } else {
         target += sext16(irc_);
@@ -223,6 +237,7 @@ template <int MODEL> void Core<MODEL>::opFpBcc040(uint16_t op) {
 template <int MODEL> void Core<MODEL>::opFpDbcc040(uint16_t op) {
     if (fpPending040()) return;
     const uint16_t predicate = readExt();
+    useWord(pc_ + 2);
     bool result = false;
     if (!fpCondition040(predicate, result)) return;
     const uint32_t target = pc_ + 2 + sext16(irc_);
@@ -253,7 +268,7 @@ template <int MODEL> void Core<MODEL>::opFpScc040(uint16_t op) {
         // itself (reservedEa())
         fpu040_->undo_ = true;
         const uint32_t addr = fpAddress040(op, 1);
-        write<1>(addr, v);
+        writeRestart<1>(addr, v);
         fpu040_->undo_ = false;
         fpFinishAn040(op, 1);
     }
@@ -278,7 +293,7 @@ template <int MODEL> void Core<MODEL>::opFsave040(uint16_t op) {
     uint32_t frame[fpu::Fpu040::kLongestFrame];
     const int n = f.calls_->saveFrame(f, frame);
     const uint32_t addr = fpAddress040(op, 4 * n);
-    for (int i = 0; i < n; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
+    for (int i = 0; i < n; i++) writeRestart<4>(addr + 4 * (uint32_t)i, frame[i]);
     f.calls_->frameSaved(f);
     fpFinishAn040(op, 4 * n);
     flow_ = true; // T1 T0 = 01 traces it, and FRESTORE (UM40 8-10)
