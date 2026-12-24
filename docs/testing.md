@@ -279,8 +279,9 @@ again then. The result depends on the LLVM version: the list is for LLVM 18 (`cl
 - Lines and branches of a template are counted once, as covered if any instantiation covers them. The opcode count
   shows whether each size and addressing mode was used. Templates that nothing instantiates do not appear at all.
 - An opcode counts as executed when the instruction ran to its end, not when it ended in a bus error, an address error
-  or a privilege violation. The 256 BRA and BSR opcodes with an odd 8-bit displacement always end in an address error;
-  they count when they start with an even stack pointer (on the 68020 and later, $FF is the 32-bit displacement).
+  or a privilege violation (on the 68040, in any exception but trace: TRAP never counts there). The BRA and BSR
+  opcodes with an odd 8-bit displacement (256; 254 on the 68020 and later, where $FF is the 32-bit displacement) always
+  end in an address error; they count when they start with an even stack pointer.
   `opcode_test` does not execute valid opcodes, so that it does not hide missing tests. The opcodes are recorded in
   every test that links the core, except `opcode_test` and `table_thread_test`
   (`tests/coverage/opcode_recorder.cpp`).
