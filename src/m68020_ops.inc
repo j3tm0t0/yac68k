@@ -320,5 +320,63 @@ template <int MODEL> void Core<MODEL>::opBitField(uint16_t op) {
     prefetch();
 }
 
+template <int MODEL> void Core<MODEL>::lockBus(bool locked) {
+    busLocked_ = locked;
+    bus_->busLock(locked);
+}
+
+// CAS Dc,Du,<ea> (PRM 4-66 to 4-68). Extension word: 8-6 Du, 2-0 Dc (the other bits are not checked). The operand is
+// read and compared as CMP does (ea - Dc); if equal, Du is written to it, otherwise it goes to the low part of Dc.
+// The accesses are a locked sequence (busLock()); they always call the Bus, never a fast page, as TAS. When the
+// comparison fails, no write cycle follows (UM 5-39; UM 8-38 gives CAS 12(1/0/0) and CAS2 19(2/0/0) for an
+// unsuccessful compare, with no write; the PRM, 4-68, names writing the operand back as a 68040 feature).
+template <int MODEL> template <int S> void Core<MODEL>::opCas(uint16_t op) {
+    if (MODEL < 2) return; // decoded for the 68020 only
+    const uint16_t ext = readExt();
+    const int du = (ext >> 6) & 7, dc = ext & 7;
+    const uint32_t addr = ea<S>(MODE, REG);
+    const uint32_t m = Mask<S>::v;
+    lockBus(true);
+    const uint32_t v = readCycles<S, false>(addr, fcData());
+    cmp<S>(d_[dc], v);
+    if (flagZ_)
+        writeCycles<S, false>(addr, d_[du] & m, fcData());
+    else
+        d_[dc] = (d_[dc] & ~m) | v;
+    lockBus(false);
+    prefetch();
+}
+
+// CAS2 Dc1:Dc2,Du1:Du2,(Rn1):(Rn2), word or long (PRM 4-66 to 4-68). Two extension words: 15 D/A, 14-12 Rn, 8-6 Du,
+// 2-0 Dc (the other bits are not checked). Both operands are read, operand 1 first; the flags come from comparing
+// operand 1 and, if equal, operand 2. Both equal: Du1 is written to operand 1, then Du2 to operand 2 (the order of
+// the two writes is yac68k's choice; the PRM does not give it). Otherwise both operands go to Dc1 and Dc2, Dc1 last,
+// so that operand 1 is kept when Dc1 = Dc2 (PRM 4-68). Overlapping operands are undefined in the PRM; here they are
+// read and written in the order above.
+template <int MODEL> template <int S> void Core<MODEL>::opCas2(uint16_t op) {
+    (void)op;
+    if (MODEL < 2) return; // decoded for the 68020 only
+    const uint16_t e1 = readExt();
+    const uint16_t e2 = readExt();
+    const uint32_t m = Mask<S>::v;
+    const uint32_t a1 = (e1 & 0x8000) ? a_[(e1 >> 12) & 7] : d_[(e1 >> 12) & 7];
+    const uint32_t a2 = (e2 & 0x8000) ? a_[(e2 >> 12) & 7] : d_[(e2 >> 12) & 7];
+    const int dc1 = e1 & 7, dc2 = e2 & 7, du1 = (e1 >> 6) & 7, du2 = (e2 >> 6) & 7;
+    lockBus(true);
+    const uint32_t v1 = readCycles<S, false>(a1, fcData());
+    const uint32_t v2 = readCycles<S, false>(a2, fcData());
+    cmp<S>(d_[dc1], v1);
+    if (flagZ_) cmp<S>(d_[dc2], v2);
+    if (flagZ_) {
+        writeCycles<S, false>(a1, d_[du1] & m, fcData());
+        writeCycles<S, false>(a2, d_[du2] & m, fcData());
+    } else {
+        d_[dc2] = (d_[dc2] & ~m) | v2;
+        d_[dc1] = (d_[dc1] & ~m) | v1;
+    }
+    lockBus(false);
+    prefetch();
+}
+
 } // namespace detail
 } // namespace m68k

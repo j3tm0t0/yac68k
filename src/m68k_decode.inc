@@ -180,13 +180,23 @@ static H decodeLine0(uint16_t op) {
         }
         return nullptr;
     }
+    // CAS $0AC0 / $0CC0 / $0EC0 and CAS2 $0CFC / $0EFC (68020; bit 8 set returned above)
+    if (MODEL >= 2 && sz == 3 && k >= 5) {
+        if ((op & 0x3f) == 0x3c) {
+            if (k == 5) return nullptr; // no CAS2.B
+            return k == 6 ? &C::template thunk<&C::template opCas2<2>> : &C::template thunk<&C::template opCas2<4>>;
+        }
+        if (!eaOk(op, EA_MALT)) return nullptr;
+        return k == 5 ? &C::template thunk<&C::template opCas<1>>
+                      : k == 6 ? &C::template thunk<&C::template opCas<2>> : &C::template thunk<&C::template opCas<4>>;
+    }
     if (MODEL >= 2 && sz == 3 && k <= 2) { // CHK2 / CMP2 (68020; bit 8 set returned above; $06C0 is CALLM)
         if (!eaOk(op, EA_CTRL)) return nullptr;
         return k == 0 ? &C::template thunk<&C::template opChk2<1>>
                       : k == 1 ? &C::template thunk<&C::template opChk2<2>> : &C::template thunk<&C::template opChk2<4>>;
     }
-    // CMPI on the 68020 also takes PC-relative destinations (PRM 4-80)
-    if (MODEL >= 2 && k == 6 && sz != 3 && eaOk(op, EA_PCD | EA_PCX)) return imm<IMM_CMPI>(sz);
+    // CMPI on the 68020 also takes PC-relative destinations (PRM 4-80); size 3 with k = 6 returned above (CAS)
+    if (MODEL >= 2 && k == 6 && eaOk(op, EA_PCD | EA_PCX)) return imm<IMM_CMPI>(sz);
     if (MODEL >= 1 && k == 7) { // MOVES (68010)
         if (sz == 3 || !eaOk(op, EA_MALT)) return nullptr;
         if (sz == 0) return &C::template thunk<&C::template opMoves<1>>;
