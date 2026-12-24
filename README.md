@@ -803,7 +803,8 @@ bool start040(m68k::Cpu& cpu) {
   appendices A and B). They need only the first object, `cpu.set68040(&unit, nullptr)`, and no library of the FPU; one
   that is there is not used. What is above about the 68040 holds for them too, except:
   - An FP instruction, also one that the 68040 leaves to software, takes vector 11 with frame $4 (16 bytes; UM40 A-5,
-    B-10): SR, PC of the next instruction, effective address, PC of the FP instruction. It does nothing else: the
+    B-10): SR, PC of the next instruction (+$02), format and vector offset $402C (+$06), effective address (+$08), PC
+    of the FP instruction (+$0C). It does nothing else: the
     operand is not read (a memory indirect mode reads its pointer), An keeps its value, and no trace exception follows.
     FSAVE and FRESTORE in user mode are a privilege violation. A command word or an addressing mode that does not exist
     is line F with frame $0, as on the 68040.
@@ -813,9 +814,9 @@ bool start040(m68k::Cpu& cpu) {
     says so for registers and immediate operands). For (An)+ An. For -(An) the address of the first byte: An less the
     length of the operand, of all registers in the list of FMOVEM, or 4 for FSAVE (a null frame).
   - MC68EC040: the registers ITT0, ITT1, DTT0 and DTT1 are its access control registers IACR0, IACR1, DACR0 and DACR1
-    (`Mmu040Registers::itt0` and so on), with the function of the transparent translation registers: cache mode, user
-    attributes, write protection. An address without a match is neither changed nor checked, and has the cache mode
-    writethrough.
+    (`Mmu040Registers::itt0` and so on), with the function of the transparent translation registers: cache mode and
+    write protection. The user attributes U0 and U1 are kept, but the `Bus` does not see them (UPA0, UPA1), as on the
+    68040. An address without a match is neither changed nor checked, and has the cache mode writethrough.
   - MC68EC040: TC, URP, SRP and MMUSR can be written and read and have no effect (a choice; UM40 B-12 has the codes of
     TC and MMUSR for compatibility). Pages for CINVP and CPUSHP have 4 Kbytes. PFLUSH and PTEST do nothing, but are
     privileged (PRM 6-37, 6-72).

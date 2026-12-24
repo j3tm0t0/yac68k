@@ -604,6 +604,85 @@ void testAccessControl(Tester& t) {
         check(name, "fault address", t.stacked(20, 4), 0x10003000);
         check(name, "written", t.bus.touched(0x10003000, 4), 0);
     }
+    // Which accesses match (UM B-6, B-7, figure B-4), by the write protection of DACR0, and that DACR0 counts if both do
+    const struct {
+        const char* name;
+        uint32_t dacr0, dacr1, address;
+        bool user, supervisor; // whether a write is refused
+    } kMatch[] = {
+        {"disabled", 0x10004004, 0, 0x10003000, false, false},
+        {"S field 0: user", 0x10008004, 0, 0x10003000, true, false},
+        {"S field 1: supervisor", 0x1000a004, 0, 0x10003000, false, true},
+        {"S field 3: both", 0x1000e004, 0, 0x10003000, true, true},
+        {"another base", 0x1000c004, 0, 0x11003000, false, false},
+        {"a base bit under the mask", 0x1001c004, 0, 0x11003000, true, true},
+        {"a base bit beside the mask", 0x1001c004, 0, 0x12003000, false, false},
+        {"seven mask bits", 0x11fec004, 0, 0xef003000, true, true},
+        {"DACR1 alone", 0, 0x1000c004, 0x10003000, true, true},
+        {"both, DACR0 allows", 0x1000c000, 0x1000c004, 0x10003000, false, false},
+        {"both, DACR1 allows", 0x1000c004, 0x1000c000, 0x10003000, true, true},
+        {"DACR0 of the other mode, DACR1 refuses", 0x1000a000, 0x1000c004, 0x10003000, true, false},
+    };
+    for (const auto& x : kMatch)
+        for (int user = 0; user < 2; user++) {
+            char name[96];
+            snprintf(name, sizeof name, "68EC040, DACR match, %s, %s", x.name, user ? "user" : "supervisor");
+            const uint16_t store[] = {0x2080}; // MOVE.L D0,(A0)
+            t.start(store, 1, user ? 0 : 0x2700);
+            Mmu040Registers r;
+            r.dtt0 = x.dacr0, r.dtt1 = x.dacr1;
+            t.setMmu(name, r);
+            t.r.a[0] = x.address;
+            t.load();
+            t.cpu.step();
+            Registers now;
+            t.cpu.getRegisters(now);
+            check(name, "PC", now.pc, (user ? x.user : x.supervisor) ? handler(2) : CODE + 2);
+        }
+    // IACR0 and IACR1 are for instructions only: the same address is cached or not by each. An operand relative to the PC
+    // is data (UM 8-28). The code at $1000 is noncachable in one of the two caches
+    for (int i = 0; i < 4; i++) {
+        const bool inst = i & 1, data = i & 2; // noncachable
+        char name[96];
+        snprintf(name, sizeof name, "68EC040, instructions %s, data %s", inst ? "noncachable" : "cached",
+                 data ? "noncachable" : "cached");
+        const uint16_t load[] = {0x243a, 0x00fe, 0x4e71, 0x4e71}; // MOVE.L ($1100,PC),D2
+        Registers now;
+        ControlRegisters c;
+        t.cpu.getControlRegisters(c);
+        for (int pass = 0; pass < 2; pass++) {
+            t.start(load, 4);
+            Mmu040Registers r;
+            r.itt0 = 0x0000c000u | (inst ? 0x40u : 0u);
+            r.dtt0 = 0x0000c000u | (data ? 0x40u : 0u);
+            t.setMmu(name, r);
+            c.cacr = 0x80008000;
+            check(name, "setControlRegisters()", t.cpu.setControlRegisters(c), 1);
+            t.bus.put(0x1100, 4, pass ? 0x22222222 : 0x11111111);
+            t.cpu.step();
+        }
+        t.cpu.getRegisters(now);
+        check(name, "the operand of the second time", now.d[2], data ? 0x22222222 : 0x11111111);
+        // Instructions: the word at $1200 changes in memory between two runs
+        for (int pass = 0; pass < 2; pass++) {
+            t.start(load, 4);
+            t.bus.put(0x1200, 2, pass ? 0x7002 : 0x7001); // MOVEQ #1,D0 or #2,D0
+            const uint16_t jump[] = {0x4ef8, 0x1200};
+            for (uint32_t n = 0; n < 2; n++) t.bus.put(0x2200 + 0x10 * (uint32_t)pass + 2 * n, 2, jump[n]);
+            t.r.pc = 0x2200 + 0x10 * (uint32_t)pass;
+            t.load();
+            t.cpu.step();
+            t.cpu.step();
+        }
+        t.cpu.getRegisters(now);
+        check(name, "the instruction of the second time", now.d[0], inst ? 2 : 1);
+        t.bus.put(0x1200, 2, NOP);
+        c.cacr = 0;
+        check(name, "setControlRegisters()", t.cpu.setControlRegisters(c), 1);
+        const uint16_t clear[] = {0xf4d8}; // CINVA BC
+        t.start(clear, 1);
+        t.cpu.step();
+    }
     // PFLUSH and PTEST do nothing but, in user mode, a privilege violation (PRM 6-37, 6-72)
     const uint16_t kOps[] = {0xf500, 0xf508, 0xf510, 0xf518, 0xf548, 0xf568};
     m.mmusr = 0x12345001;
