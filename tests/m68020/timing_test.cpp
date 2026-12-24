@@ -948,6 +948,22 @@ void testUnits() {
              Rows(find("BKPT")) + find("Illegal Instruction"));
     bus.answer = 0xd281; // ADD.L D1,D1
     testUnit("BKPT, answered with ADD.L", Code().add(0x4848), s, Rows(find("BKPT")) + find("ADD EA,Dn"));
+    // ... with a Bcc or a DBcc: the row of what it did, as for these instructions alone (Z is clear, D1 is 1)
+    const uint32_t there = TARGET - (CODE + 6);
+    bus.answer = (int)(0x6600 | there); // BNE.B
+    testUnit("BKPT, answered with BNE.B, taken", Code().add(0x4848), s, Rows(find("BKPT")) + find("Bcc (Taken)"));
+    bus.answer = (int)(0x6700 | there); // BEQ.B
+    testUnit("BKPT, answered with BEQ.B, not taken", Code().add(0x4848), s,
+             Rows(find("BKPT")) + find("Bcc.B (Not Taken)"));
+    bus.answer = 0x6700; // BEQ.W
+    testUnit("BKPT, answered with BEQ.W, not taken", Code().add(0x4848).add((uint16_t)there), s,
+             Rows(find("BKPT")) + find("Bcc.W (Not Taken)"));
+    bus.answer = 0x67ff; // BEQ.L
+    testUnit("BKPT, answered with BEQ.L, not taken", Code().add(0x4848).addLong(there), s,
+             Rows(find("BKPT")) + find("Bcc.L (Not Taken)"));
+    bus.answer = 0x51c9; // DBF D1
+    testUnit("BKPT, answered with DBF, branch", Code().add(0x4848).add((uint16_t)there), s,
+             Rows(find("BKPT")) + find("DBcc (cc = False, Count Not Expired)"));
     bus.answer = -1;
 
     // RTE of a format that the 68020 does not have, also as the answer to BKPT
