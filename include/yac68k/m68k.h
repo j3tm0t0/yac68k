@@ -535,8 +535,8 @@ public:
     uint32_t copPc_ = 0, copEa_ = 0;
     // 68040 bus errors (src/m68040_fault.inc). failedFetch_: a long word of the instruction stream whose fetch failed
     // and that has not been used yet: address | 1 | FC2 << 1, or 0. undo040_: what the instruction has changed.
-    // In the padding above: writeFaults_, its writes that did not happen; failedFetchAtc_, failedFetch_ is an ATC fault;
-    // translate040_, TC or a TTR is enabled (updateTranslate040())
+    // Above, with the other small members: writeFaults_, its writes that did not happen; failedFetchAtc_, failedFetch_
+    // is an ATC fault; translate040_, TC or a TTR is enabled (updateTranslate040())
     uint32_t failedFetch_ = 0, undo040_ = 0;
     // Give up an instruction that waits: the pipe as at its start, so that it runs again from the beginning
     void copGiveUp() {

@@ -63,9 +63,11 @@ the changes listed under "Unreleased".
 - The first part of the 68040 (`Model::M68040`), with `YAC68K_WITH_68040` (off by default): it runs as the 68020, with
   the 68040's MOVEC registers, bus operands, address errors, trace and privileged line F instructions. The program
   supplies the storage of its MMUs, caches and FPU with `Cpu::set68040()` (`yac68k/m68040.h`, `yac68k/m68040_fpu.h`);
-  `setModel()` returns false without it. `Cpu::getMmu040Registers()` and `setMmu040Registers()` reach its MMU registers;
-  nothing is translated yet. `sizeof(Cpu)` grows by two pointers. Not complete yet
+  `setModel()` returns false without it. `Cpu::getMmu040Registers()` and `setMmu040Registers()` reach its MMU registers.
+  `sizeof(Cpu)` grows by two pointers. Not complete yet
   ([README](README.md#cpu-model), #158).
+- Address translation of the 68040: transparent translation, table search and both ATCs; page faults in frame $7. The
+  ATCs are in `M68040Unit`. PFLUSH and PTEST do not exist yet (#163).
 - Bus errors of the 68040: the access error with frame $7 and its RTE ([README](README.md#cpu-model)). `CpuState`
   has the new field `failedFetch`, in version 5, and `sizeof(Cpu)` grows by 8 bytes (#165).
 - The FP instructions of the 68040, with its exceptions and the frames $2 and $3. `m68k::M68040Fpu` is in a library of

@@ -1406,14 +1406,14 @@
 [MC68040 access error: the trace bits stay set in the handler]
 - tflag_ = t0flag_ = false;
 - idle(8);
-- uint32_t frame[15];
+- if (a.why & M68040Unit::ATC_FAULT)
 + idle(8);
-+ uint32_t frame[15];
++ if (a.why & M68040Unit::ATC_FAULT)
 @ m68040/access_error_test
 
 [MC68040 access error: a write-back over the frame]
-- const bool writeBack = u.access_.write && !system && ssp - 1 - u.access_.addr >= 59u + u.access_.size;
-+ const bool writeBack = u.access_.write && !system;
+- ssp - 1 - u.access_.addr >= 59u + u.access_.size;
++ true;
 @ m68040/access_error_test
 
 [MC68040 access error: a write-back for the frame of an exception]
@@ -1473,10 +1473,8 @@
 @ m68040/access_error_test
 
 [MC68040 access error: a failed push of a bit field's first bytes loses the last one]
-- if (unit040_->cycleAddr_ != addr + 4) addWrite040(addr, 4, (uint32_t)(v >> 8), fc);
-- addWrite040(addr + 4, 1, lo & 0xff, fc);
-+ if (unit040_->cycleAddr_ != addr + 4) return addWrite040(addr, 4, (uint32_t)(v >> 8), fc);
-+ addWrite040(addr + 4, 1, lo & 0xff, fc);
+- if (!longDone) addWrite040(addr, 4, (uint32_t)(v >> 8), fc, why);
++ if (!longDone) return addWrite040(addr, 4, (uint32_t)(v >> 8), fc, why);
 @ m68040/access_error_test
 
 [MC68040 access error: setModel() keeps a failed fetch as an instruction]
@@ -1487,8 +1485,8 @@
 @ m68040/access_error_test
 
 [MC68040 access error: setRegisters() drops a failed fetch]
-- if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_) failedFetch_ = 0;
-+ failedFetch_ = 0;
+- if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_) failedFetch_ = 0, failedFetchAtc_ = false;
++ failedFetch_ = 0, failedFetchAtc_ = false;
 @ m68040/access_error_test
 
 [MC68040 access error: the handler of a failed interrupt has the old mask]
