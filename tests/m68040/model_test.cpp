@@ -886,6 +886,10 @@ void testSetModel() {
         expect(name, "CAAR accepted", !cpu.loadState(st));
         unchanged("CAAR: the Cpu changed");
         st.caar = 0;
+        st.failedFetchAtc = true; // without a failed fetch
+        expect(name, "failedFetchAtc alone accepted", !cpu.loadState(st));
+        unchanged("failedFetchAtc: the Cpu changed");
+        st.failedFetchAtc = false;
         st.cacheDisabled = true; // Cpu::setCacheDisabled() is for the 68020 only
         expect(name, "cacheDisabled accepted", !cpu.loadState(st));
         unchanged("cacheDisabled: the Cpu changed");
