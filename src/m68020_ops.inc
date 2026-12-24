@@ -91,6 +91,7 @@ template <int MODEL> void Core<MODEL>::opChkL(uint16_t op) {
     flagZ_ = v == 0;
     flagV_ = flagC_ = 0;
     if (v > bound || v < 0) {
+        pageEnd040(); // src/m68040_fault.inc
         exception(6, pc_ + 2, 0);
         return;
     }
