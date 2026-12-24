@@ -522,12 +522,15 @@ third edition, "UM30"):
     the bus cycles, so a bus error there leaves the new data (UM30 6-7, 7-83).
   - TAS, CAS and CAS2 (UM30 6-10): the read always misses and fills when cachable, inside the bus lock; the write is a
     write. TAS's read is `Bus::tasRead()` for its byte; when cachable, the rest of the long word follows as fill
-    cycles (ordinary read calls), still inside the lock.
+    cycles (ordinary read calls), still inside the lock. As `tasRead()` gives one byte, the fill reads the port of
+    the operand's byte again (a choice: the chip takes the whole port from the one cycle): one read call more than
+    the chip's bus cycles on a 16- or 32-bit port, counted in the time as a fill cycle.
   - CIIN, the cache inhibit input (UM30 5-7, 6-3, 6-10): `BusClass::cacheInhibit` of the page (0, the default: ask; 1
     cachable; 2 not cachable), or `Bus::cacheInhibit(addr, fc)` (default false: cachable) with the physical address
     of the first byte a fill needs. It is asked once per fill of either cache, before its first bus cycle, and not for
     writes, hits, table searches or reads that would not be stored anyway. A fast page is cachable unless its class
-    says 2.
+    says 2. The answer decides for the whole long word, so give the same one for its four bytes (the chip needs CIIN
+    alike in all cycles of an entry, UM30 6-15).
   - Every fill is a single long word: IBE and DBE are kept but have no effect yet (bursts need the synchronous bus
     cycles that come with #145). Data writes do not change the instruction cache: changed code runs stale until CI,
     CEI or a miss replaces it, as on the chip. Memory that changes behind the CPU (a host, another bus master) is

@@ -589,11 +589,16 @@ void testRmw() {
         run(m.cpu, {0x4ad0}, D16 + 0xa3);
         same("TAS: 16-bit port", calls(false), "l1 r1 500a3 r2 500a0 r2 500a2 w1 500a3 l0");
         check(name, "16-bit port: cached", cached(m.cpu, D16 + 0xa0), true);
-        // A bus error in the rest: no exception, the entry invalid
-        mem.failAddr = D32 + 0xb0;
-        run(m.cpu, {0x4ad0}, D32 + 0xb1);
+        // A bus error in the rest, on a 16-bit port with a valid entry before: no exception, the write and the unlock
+        // follow, the entry is invalid
+        rd(m.cpu, 4, D16 + 0xb0);
+        mem.put(D16 + 0xb1, 1, 0x05);
+        mem.failAddr = D16 + 0xb2;
+        run(m.cpu, {0x4ad0}, D16 + 0xb1);
+        same("TAS: bus error in the rest", calls(false), "l1 r1 500b1 r2 500b0 r2 500b2 w1 500b1 l0");
         check(name, "bus error in the rest: no exception", regs(m.cpu).pc, CODE + 2);
-        check(name, "bus error in the rest: no entry", cached(m.cpu, D32 + 0xb0), false);
+        check(name, "bus error in the rest: written", mem.get(D16 + 0xb1, 1), 0x85);
+        check(name, "bus error in the rest: the entry invalid", cached(m.cpu, D16 + 0xb0), false);
         // Not cachable (CIIN): no fill; with WA its byte write invalidates the long word of another tag
         rd(m.cpu, 4, D32 + 0xe0);
         run(m.cpu, {0x4ad0}, INH + 0xe1);

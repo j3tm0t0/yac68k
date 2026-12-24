@@ -197,7 +197,9 @@ template <int MODEL> void Core<MODEL>::dcWrite(uint32_t addr, int size, uint32_t
 
 // TAS's read (UM30 6-10): always a miss. Its byte is Bus::tasRead() at pa; when cachable (not frozen, no CIOUT: xlatCi_
 // is from TAS's one translation, CIIN negated) the rest of the long word is read as for a fill (fillRest(), inside the
-// bus lock), and the entry holds the long word, as after the read of CAS
+// bus lock), and the entry holds the long word, as after the read of CAS. The chip takes the whole port from its one
+// cycle; tasRead() gives one byte, so the fill reads the operand's port again (a choice: one call more on a 16- or
+// 32-bit port, a fill cycle in the time and for a bus error)
 template <int MODEL> uint8_t Core<MODEL>::dcTasRead(uint32_t la, uint32_t pa, int fc) {
     DirectCache<16, 4>& c = cache_.c030.data;
     const int s = c.slot(la), off = (int)(la & 3), shift = 8 * (3 - off);
