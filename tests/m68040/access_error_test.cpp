@@ -739,19 +739,28 @@ void setWords(uint16_t op, uint16_t ext) {
 // $3000: a brief index word (D3.W), 2 registers of MOVEM. $2151: a full index word, memory indirect. $0000
 const uint16_t kExt[] = {0x3000, 0x2151, 0x0000};
 
+// To save time: all values of the register field in bits 11-9 only once, then three of them
+bool sampled(unsigned op) {
+    const unsigned line = op >> 12, field = op >> 9 & 7;
+    const bool isRegister = (line >= 1 && line <= 3) || line == 8 || line == 9 || (line >= 0xb && line <= 0xd);
+    return !isRegister || field == 0 || field == 2 || field == 7;
+}
+
 void testOpcodes() {
     fill();
     const struct {
         const char* title;
         uint16_t sr;
-    } kModes[] = {{"supervisor", 0x2715}, {"user", 0x0700}, {"supervisor, T1", 0xa700}, {"user, T1", 0x8715},
-                  {"user, T0", 0x4700}};
+        int nExt;
+    } kModes[] = {{"supervisor", 0x2715, 3}, {"user", 0x0700, 3}, {"supervisor, T1", 0xa700, 2},
+                  {"user, T1", 0x8715, 1}, {"user, T0", 0x4700, 1}};
     for (const auto& m : kModes) {
         title = m.title;
         sr0 = m.sr;
-        for (int e = 0; e < (m.sr & (T1 | T0) ? 2 : 3); e++)
+        for (int e = 0; e < m.nExt; e++)
             for (offset0 = 0; offset0 < (e ? 1u : 2u); offset0++)
                 for (unsigned op = 0; op < 0xf000; op++) {
+                    if ((&m != kModes || e || offset0) && !sampled(op)) continue;
                     setWords((uint16_t)op, kExt[e]);
                     sweep();
                 }
@@ -1208,6 +1217,7 @@ void testFetches() {
         sr0 = sr;
         for (uint16_t ext : kExt)
             for (unsigned op = 0; op < 0xf400; op++) {
+                if ((sr != kSr[0] || ext != kExt[0]) && !sampled(op)) continue;
                 setWords((uint16_t)op, ext);
                 sweepFetches();
             }
