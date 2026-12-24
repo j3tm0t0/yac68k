@@ -9,11 +9,13 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- 68060 store buffer: with ESB in the CACR, a bus error on a write to a write-through or a cache-inhibited imprecise page
+  comes after the instruction, with SBE in the fault status long word ([README](README.md#cpu-model), #193).
 - 68060 address translation: the transparent translation registers, both ATCs (NAD, NAI, FOTC, FITC), the default
-  attributes of TC, the table search on the bus, PFLUSH, PLPAR and PLPAW. A page fault or a bus error is an access error
-  with frame $4 and the fault status long word, and the instruction starts again after RTE. `setMmu060Registers()`
-  flushes both ATCs. With ESB in the CACR, a bus error on a buffered write comes after the instruction (SBE, #193).
-  `sizeof(M68060Unit)` grows; `sizeof(Cpu)` does not change ([README](README.md#cpu-model), #192).
+  attributes of TC, the table search on the bus, PFLUSH, PLPAR and PLPAW. A page fault or a bus error is an access
+  error with frame $4 and the fault status long word, and the instruction starts again after RTE.
+  `setMmu060Registers()` flushes both ATCs. `sizeof(M68060Unit)` grows, `sizeof(M68040Unit)` by 4 bytes on a 64-bit
+  host; `sizeof(Cpu)` does not change ([README](README.md#cpu-model), #192).
 - The first part of the 68060 (`Model::M68060`), with `YAC68K_WITH_68060` (off by default): it runs as the 68040
   without MMU, caches and FPU, with one supervisor stack, the 68060's MOVEC registers (BUSCR and PCR included), frames
   $0, $2, $3 and $4, no interrupt before the first instruction of a handler, and its line F map. The program supplies

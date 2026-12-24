@@ -674,7 +674,7 @@ struct Programs {
     void instruction(Random& g, uint32_t& at) {
         const uint32_t n = (uint32_t)g.below(6), size = (uint32_t)g.below(3), d = g.next() & 0x3f;
         const uint32_t move = size == 0 ? 0x1000 : size == 1 ? 0x3000 : 0x2000, s = size << 6;
-        switch (g.below(28)) {
+        switch (g.below(31)) {
         case 0: return words(at, {move | 0x0140 | n, d});                // MOVE Dn,(d16,A0)
         case 1: return words(at, {move | n << 9 | 0x28, d});             // MOVE (d16,A0),Dn
         case 2: return words(at, {move | n << 9 | 0x19});                // MOVE (A1)+,Dn
@@ -702,6 +702,9 @@ struct Programs {
         case 24: return words(at, {0x4e53, 0xffe0, 0x4e5b});             // LINK A3,#-32, UNLK A3
         case 25: return words(at, {0x4e41});                             // TRAP #1
         case 26: return words(at, {0xb308 | s, 0xb509 | s});             // CMPM (A0)+,(A1)+, CMPM (A1)+,(A2)+
+        case 27: return words(at, {0x8549, g.next()});                   // PACK -(A1),-(A2),#
+        case 28: return words(at, {0x838a, g.next()});                   // UNPK -(A2),-(A1),#
+        case 29: return words(at, {0x214a, d, 0xd130 | n << 9, 0x0161, d}); // MOVE.L A2,(d16,A0), ADD.B Dn,([d16,A0])
         default: return words(at, {0x42e8, d, 0x44e8, d});               // MOVE CCR,(d16,A0), MOVE (d16,A0),CCR
         }
     }
