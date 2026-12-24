@@ -43,6 +43,8 @@ namespace m68k {
 class M68040Unit;       // yac68k/m68040.h: the parts of the MC68040 that the program supplies
 class M68040Fpu;        // yac68k/m68040_fpu.h
 struct Mmu040Registers; // yac68k/m68040.h
+struct Mmu040State;
+struct Cache040State;
 
 // Function codes (FC2..FC0)
 enum : int {
@@ -821,7 +823,15 @@ public:
     }
     bool dirtyLines040() const;
     void getMmu040Registers(Mmu040Registers& r) const;
+    static bool validMmu040Registers(const Mmu040Registers& r); // only bits that exist
     bool setMmu040Registers(const Mmu040Registers& r);
+    // src/m68k_state.cpp, only in builds with the 68040
+    void saveMmu040State(Mmu040State& s) const;
+    static bool validMmu040State(const Mmu040State& s); // except the model
+    void assignMmu040State(const Mmu040State& s);
+    void saveCache040State(Cache040State& s) const;
+    static bool validCache040State(const Cache040State& s); // except the model
+    void assignCache040State(const Cache040State& s);
 };
 
 } // namespace detail
@@ -866,10 +876,10 @@ public:
     // does not have the model, or a value is out of range (flags other than 0 / 1, imask / ipl / lastIpl outside
     // 0..7, sfc / dfc above 7, a control register other than 0 on the 68000). Otherwise it also switches to the
     // state's model.
-    // Not in the state: the MMU and the caches. Those of the 68020 and 68030 have functions of their own, below, for
-    // after loadState(). Those of the 68040 have none yet: saveState() of a 68040 loses the data of dirty lines, those
-    // that are not in memory: check hasDirtyCacheLines(). loadState() empties the caches of the 68030 and 68040, without
-    // a write of dirty lines; the 68020's keeps its entries, and the MMU stays as it is if the model does not change
+    // Not in the state: the MMU, the caches and the FPU. They have functions of their own, below (the FPU: M68040Fpu),
+    // for after loadState(). A state of a 68040 without its caches loses the data of dirty lines, those that are not in
+    // memory (hasDirtyCacheLines()). loadState() empties the caches of the 68030 and 68040, without a write of dirty
+    // lines; the 68020's keeps its entries, and the MMU and the FPU stay as they are if the model does not change
     // (README, "Saving and restoring state").
     void saveState(CpuState& s) const { core()->saveState(s); }
     YAC68K_NODISCARD bool loadState(const CpuState& s);
@@ -970,8 +980,9 @@ public:
     // otherwise from Bus::peek32(), which you have to override if your tables can be elsewhere. It also works while the
     // CPU is stopped or halted, and in a callback of the Bus; for an instruction in progress the ATC is as it is at that
     // moment.
-    // Any model: one without an MMU gives the address with the bits that the bus has. Not for the 68040 yet.
-    // Not covered: read-modify-write accesses (TAS, CAS, CAS2), which the 68030 treats as writes, except that a TTx
+    // Any model: one without an MMU gives the address with the bits that the bus has. 68040: function codes 2 and 6 are
+    // instruction fetches, as MOVES uses 1 and 5 instead; and a descriptor in the data cache is read there.
+    // Not covered: read-modify-write accesses (TAS, CAS, CAS2), which are as writes, except that a TTx of the 68030
     // matches them only with RWM = 1; a cache hit of the 68030, which needs no translation; and what the writes of U
     // and M do in a real search: one can end with a bus error, or change a descriptor that the same search reads later,
     // if tables overlap.
@@ -987,8 +998,18 @@ public:
     // model or for a bit that the register does not have. It also flushes both ATCs, which MOVEC does not.
     void getMmu040Registers(Mmu040Registers& r) const { core()->getMmu040Registers(r); }
     YAC68K_NODISCARD bool setMmu040Registers(const Mmu040Registers& r) { return core()->setMmu040Registers(r); }
+    // The state of the 68040's MMUs and caches (Mmu040State, Cache040State), with the rules of saveMmuState() and the
+    // functions beside it: after loadState(), in any order, and nothing that flushes after them (setMmu040Registers()).
+    // The FPU has M68040Fpu::saveState() and loadState(), also for after Cpu::loadState(). loadCache040State() writes no
+    // dirty line that was there before. The load functions refuse another VERSION or model, and contents that the CPU
+    // cannot have: a bit that does not exist, a counter above 3, an ATC entry in a set that is not the one of its
+    // address, two entries or lines for one address in a set, and a dirty line that is not valid or of instructions.
+    bool saveMmu040State(Mmu040State& s) const;
+    YAC68K_NODISCARD bool loadMmu040State(const Mmu040State& s);
+    bool saveCache040State(Cache040State& s) const;
+    YAC68K_NODISCARD bool loadCache040State(const Cache040State& s);
     // Whether the data cache of the 68040 holds data that is not in memory yet; false on the other models. Ask before
-    // saveState(), or before your program reads the emulated memory directly. It looks at all 256 lines, and costs
+    // saveState() without saveCache040State(), or before your program reads the emulated memory directly. It looks at all 256 lines, and costs
     // nothing while the CPU runs
     bool hasDirtyCacheLines() const { return core()->dirtyLines040(); }
 

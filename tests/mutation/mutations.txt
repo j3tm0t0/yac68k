@@ -3450,13 +3450,13 @@
 @ m68040/mmu_test
 
 [MC68040 MMU: U of a table descriptor is not written after a bus error]
-- if (used && !walkWrite040(usedAt, used)) ok = false;
-+ if (used && ok && !walkWrite040(usedAt, used)) ok = false;
+- if (used && !walk.write(usedAt, used)) ok = false;
++ if (used && ok && !walk.write(usedAt, used)) ok = false;
 @ m68040/mmu_test
 
 [MC68040 MMU: a bus error in the write of U is ignored]
-- if (used && !walkWrite040(usedAt, used)) ok = false;
-+ if (used) walkWrite040(usedAt, used);
+- if (used && !walk.write(usedAt, used)) ok = false;
++ if (used) walk.write(usedAt, used);
 @ m68040/mmu_test
 
 [MC68040 MMU: UDT 1 is resident]
@@ -3575,8 +3575,8 @@
 
 [MC68040 MMU: a table search takes the time of data cycles]
 - inWalk_ = true;
-- const uint32_t d = searchTables040(la, fc, write);
-+ const uint32_t d = searchTables040(la, fc, write);
+- const uint32_t d = searchTables040(BusWalk040{this}, la, fc, write);
++ const uint32_t d = searchTables040(BusWalk040{this}, la, fc, write);
 @ m68040/mmu_test
 
 [MC68040 MMU: the access after a table search takes the time of a search]
@@ -3682,8 +3682,8 @@
 @ m68040/mmu_test
 
 [MC68040 MMU: a bus error in the read of an indirect page descriptor is no B]
-- if (!walkRead040(at, d)) return mmu040::B;
-+ if (!walkRead040(at, d)) return 0;
+- if (!walk.read(at, d)) return mmu040::B;
++ if (!walk.read(at, d)) return 0;
 @ m68040/mmu_test
 
 [MC68040 MMU: G is not in the entry]
@@ -4220,3 +4220,99 @@
 - return valid != ((uint32_t)1 << ATC_ENTRIES) - 1 || s.atcUsed != 0;
 + return true;
 @ m68030/saved_state_test
+
+[MC68040 Mmu040State: the counters are lost]
+- u.atcCounter_[unit] = from[unit]->counter;
++ u.atcCounter_[unit] = 0;
+@ m68040/saved_state_test
+
+[MC68040 Mmu040State: translation stays off after a load]
+- u.atcCounter_[unit] = from[unit]->counter;
+- }
+- updateTranslate040();
++ u.atcCounter_[unit] = from[unit]->counter;
++ }
+@ m68040/saved_state_test
+
+[MC68040 Mmu040State: the data of an old entry is saved]
+- to[unit]->data[i] = u.atcTag_[unit][i] ? u.atcData_[unit][i] : 0;
++ to[unit]->data[i] = u.atcData_[unit][i];
+@ m68040/saved_state_test
+
+[MC68040 Mmu040State: an entry in another set is accepted]
+- if (((tag >> 12) & 15) != set && ((tag & 0x1000) != 0 || ((tag >> 13) & 15) != set)) return false;
++
+@ m68040/saved_state_test
+
+[MC68040 Mmu040State: an entry of 8 Kbytes with bit 12 is accepted]
+- ((tag & 0x1000) != 0 || ((tag >> 13) & 15) != set)
++ ((tag >> 13) & 15) != set
+@ m68040/saved_state_test
+
+[MC68040 Mmu040State: two entries for one address are accepted]
+- if (atc.tag[k] == tag) return false;
++ ;
+@ m68040/saved_state_test
+
+[MC68040 Mmu040State: B with W is accepted]
+- (data & ~(uint32_t)W) != 0 && data != B
++ (data & ~(uint32_t)(W | B)) != 0
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: the counters are lost]
+- u.cacheCounter_[cache] = from[cache]->counter;
++ u.cacheCounter_[cache] = 0;
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: a dirty instruction line is accepted]
+- if (inst & M68040Unit::LINE_DIRTY) return false;
++
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: a dirty line that is not valid is accepted]
+- if ((data & M68040Unit::LINE_DIRTY) && !(data & M68040Unit::LINE_VALID)) return false;
++
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: a clean and a dirty line for one address are accepted]
+- !((s.data.tag[k] ^ data) & ~(uint32_t)M68040Unit::LINE_DIRTY)
++ s.data.tag[k] == data
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: the pending exception is found again from the frame]
+- used_ = used;
+- pending_ = (uint8_t)pending;
++ used_ = used;
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: vector 55 with an UNIMP frame is accepted]
+- busy ? kVectorUnsupportedType : kVectorSignalingNan
++ kVectorUnsupportedType
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: an exception without one in the frame is accepted]
+- (pending && (!exception || pending < kVectorBsun || pending > last))
++ (pending && (pending < kVectorBsun || pending > last))
+@ m68040/saved_state_test
+
+[MC68040 translate(): a dirty long word is read from memory]
+- (dirty & (dirty - 1)) || (dirty & (M68040Unit::LINE_D0 << w))
++ (dirty & (dirty - 1))
+@ m68040/translate_test
+
+[MC68040 translate(): the locked read finds a clean line]
+- if (!locked || (dirty & (dirty - 1)) || (dirty & (M68040Unit::LINE_D0 << w))) {
++ {
+@ m68040/translate_test
+
+[MC68040 translate(): the write protection comes before the supervisor page]
+- if (t.supervisorOnly && !(fc & 4)) t.fault = TranslationFault::Supervisor;
+- else if (write && t.writeProtected) t.fault = TranslationFault::WriteProtected;
++ if (write && t.writeProtected) t.fault = TranslationFault::WriteProtected;
++ else if (t.supervisorOnly && !(fc & 4)) t.fault = TranslationFault::Supervisor;
+@ m68040/translate_test
+
+[MC68040 translate(): a write to an entry with M = 0 does not search]
+- if (!hit || (write && (d & (mmu040::R | mmu040::W | mmu040::M)) == mmu040::R && !hidden)) {
++ if (!hit) {
+@ m68040/translate_test

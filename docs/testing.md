@@ -125,6 +125,12 @@ cd build && ctest
   is what the core then does, and what the reference model says about the fault, WP, S and CIOUT; nothing changes, also
   when it is called in the callbacks of the access. Each field in directed cases, fast pages, `Bus::peek32()`, a stopped
   and a halted CPU, the other models
+- `m68040_saved_state_test` (with `YAC68K_WITH_68040`): the same as `m68030_saved_state_test` for the MC68040, each time
+  into a `Cpu` with an `M68040Unit` and an `M68040Fpu` of its own: copyback pages, the tables among them, MOVE16, CPUSH,
+  CINV, PFLUSH, PTEST, FP instructions with exceptions, FSAVE and FRESTORE
+- `m68040_translate_test` (with `YAC68K_WITH_68040`): `Cpu::translate()` before each access or PTEST on random trees, as
+  in `m68030_translate_test`; then with descriptors in the data cache, dirty ones and ones that differ from memory,
+  where the access of the core itself is the reference
 - `m68020_bitfield_test` (with `YAC68K_WITH_68020`): the bit field instructions, compared with the same model: every
   offset and width in a data register and in memory, offsets of all 32 bits, and that only the bytes of the field are
   read and written (BFINS may leave out the read of a byte that it replaces completely)

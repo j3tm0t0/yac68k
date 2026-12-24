@@ -620,8 +620,8 @@ bool start040(m68k::Cpu& cpu) {
   checked first. Bits that a register does not have are ignored and read 0 (a choice).
 - The MMU registers are also in `m68k::Mmu040Registers`, with `getMmu040Registers()` and `setMmu040Registers()`, which
   returns false and changes nothing on another model or for a bit that does not exist. They are not part of
-  `CpuState`. Reset clears E of TC and of the four
-  transparent translation registers and leaves the rest (UM40 3-31).
+  `CpuState`, but of `Mmu040State` ([saving and restoring state](#saving-and-restoring-state)). Reset clears E of TC
+  and of the four transparent translation registers and leaves the rest (UM40 3-31).
 - Address translation (UM40 section 3): transparent translation registers, table search with the updates of U and M,
   instruction and data ATC. The Bus and the fast pages get physical addresses. Choices:
   - An operand is translated before its first bus cycle, once for each page that it touches.
@@ -669,6 +669,8 @@ bool start040(m68k::Cpu& cpu) {
   add `YAC68K_FPU_040_SOURCES` (`YAC68K_FPU_040_SRCS` with Make). What is left to software, and the choices:
   [docs/fpu.md](docs/fpu.md#in-the-cpu). The registers of the FPU are not part of `CpuState`: `loadState()` of a 68040
   state resets the FPU when it changes the model, and leaves the FPU as it is when the `Cpu` already is a 68040.
+  `M68040Fpu::saveState()` and `loadState()` have all of it ([saving and restoring
+  state](#saving-and-restoring-state)).
 - Bus errors are access errors with frame $7 (60 bytes; UM40 8-6, 8-24 to 8-31). RTE repeats no access, so the handler
   has to do the writes that the frame lists as pending (UM40 8-29): write-back 1 is the write that failed,
   write-back 3 the one after it. The manual leaves the stacked PC to the pipeline; the first four points are choices:
@@ -992,21 +994,23 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   | 68020, 68EC020 | `CacheState` | `saveCacheState()`, `loadCacheState()` | the instruction cache |
   | 68030 | `MmuState` | `saveMmuState()`, `loadMmuState()` | the MMU registers and the ATC |
   | 68030 | `Cache030State` | `saveCache030State()`, `loadCache030State()` | both caches |
+  | 68040 | `Mmu040State` (`yac68k/m68040.h`) | `saveMmu040State()`, `loadMmu040State()` | the MMU registers and both ATCs |
+  | 68040 | `Cache040State` (`yac68k/m68040.h`) | `saveCache040State()`, `loadCache040State()` | both caches, with the dirty lines; about 10 Kbytes |
+  | 68040 | `Fpu040State` (`yac68k/m68040_fpu.h`) | `saveState()`, `loadState()` of the `M68040Fpu` | the registers, a pending exception and the frame for FSAVE |
 
-  With them, a 68030 continues exactly as without the interruption: the same bus cycles, table searches and clocks.
-  Call `loadState()` first, because it selects the model and empties the 68030's caches, then the others in any order,
-  and nothing after them that flushes (`setMmuRegisters()`). If you leave them out, a `Cpu` that was no 68030 before has
-  its MMU off; one that was keeps its MMU registers and ATC, which may not fit the memory that you restore.
-  Each function returns false and changes nothing on another model than its own, and a load function also for another
-  `VERSION`, for a state of another model, and for contents that no program can reach (the header lists them). Each
+  With them, a 68030 or 68040 continues exactly as without the interruption: the same bus cycles, table searches and
+  clocks. Call `loadState()` first, because it selects the model and empties the caches, then the others in any order,
+  and nothing after them that flushes (`setMmuRegisters()`, `setMmu040Registers()`). If you leave them out, a `Cpu` that
+  had another model before has its MMU off and its FPU as after a reset; one that had the same model keeps its MMU
+  registers, ATC and FPU, which may not fit the memory that you restore.
+  Each function of `Cpu` returns false and changes nothing on another model than its own. A load function does so for
+  another `VERSION`, for a state of another model, and for contents that no program can reach (the header lists them). Each
   checks only its own struct. If one of a group fails, load the state from before again, or use a new `Cpu`.
-- **The MMU, the caches and the FPU of the 68040 cannot be saved completely yet** (#170). Data in dirty lines of the
-  68040, which is not in memory, is lost if you save the CPU and the memory while `hasDirtyCacheLines()` is true.
+- **Data in dirty lines of the 68040 is not in memory.** It is lost if you save the CPU and the memory without
+  `Cache040State` while `hasDirtyCacheLines()` is true.
   `loadState()` of a 68030 or 68040 state empties both caches (a choice), so that the CPU reads the memory that you
   restore and nothing from after the state was saved; it does not write dirty lines to memory. The 68020's
-  instruction cache keeps its entries, as in 1.1.0. For 68040 states that can be saved at any time, the pages of the
-  program have to be write-through or noncachable, or the data cache off from the start: turning it off later leaves
-  dirty lines behind.
+  instruction cache keeps its entries, as in 1.1.0.
 - `saveState()` sets `version` to `m68k::CpuState::VERSION` (6) and `model` to the current model. `loadState()` accepts
   versions 4 (1.0.0, a 68000 or 68010 state), 5 (1.1.0, also a 68020 or 68EC020 state) and 6; the fields that a later
   version adds are taken as 0. It returns false and changes nothing if the version is another one, the build does not
@@ -1058,9 +1062,11 @@ if (cpu.translate(address, m68k::FC_USER_DATA, false, t)) show(memory + t.physic
   cycles. Descriptors are read from the fast pages for supervisor reads, and elsewhere with `Bus::peek32()`: override it
   to return memory without any side effect. Its default returns false, and the result is then `Unreadable`.
 - You can call it at any time, also while the CPU is stopped or halted and in a callback of the `Bus`.
-- On a model without an MMU the physical address is the logical one, with the bits that the model has on its bus. The
-  68040 is not covered yet: it gives the logical address (#170).
-- An access of TAS, CAS or CAS2 is like a write, except that TT0 and TT1 match it only with RWM = 1. A read that hits in
+- On a model without an MMU the physical address is the logical one, with the bits that the model has on its bus.
+- 68040: function codes 2 and 6 are instruction fetches, with their own ATC and transparent translation registers. MOVES
+  with these codes makes a data access, so ask for 1 or 5. A descriptor that is in the data cache is read there, as the
+  processor does.
+- An access of TAS, CAS or CAS2 is like a write, except that TT0 and TT1 of the 68030 match it only with RWM = 1. A read that hits in
   a cache of the 68030 needs no translation, so it can work where `translate()` reports a fault.
 - A real search writes U and M, `translate()` does not. So the two can differ if such a write ends with a bus error, or if
   tables overlap and the search reads a descriptor that it has just changed.
