@@ -187,12 +187,15 @@ if(YAC68K_BUILD_TESTS)
     target_link_libraries(yac68k_opcode_test PRIVATE yac68k::fpu_060) # M68060Fpu, to make a 68060
   endif()
   add_test(NAME opcode_test COMMAND yac68k_opcode_test)
-  # Every opcode of the 68000's forms on the 68010 to 68040 in the build, compared with a 68000 (#233)
-  if(YAC68K_WITH_68010 OR YAC68K_WITH_68020 OR YAC68K_WITH_68030 OR YAC68K_WITH_68040)
+  # Every opcode of the 68000's forms on the 68010 to 68060 in the build, compared with a 68000 (#233)
+  if(YAC68K_WITH_68010 OR YAC68K_WITH_68020 OR YAC68K_WITH_68030 OR YAC68K_WITH_68040 OR YAC68K_WITH_68060)
     add_executable(yac68k_sweep_test tests/sweep_test.cpp)
     target_link_libraries(yac68k_sweep_test PRIVATE yac68k::yac68k)
     if(YAC68K_WITH_68040)
       target_link_libraries(yac68k_sweep_test PRIVATE yac68k::fpu_040) # M68040Fpu, to make a 68040
+    endif()
+    if(YAC68K_WITH_68060)
+      target_link_libraries(yac68k_sweep_test PRIVATE yac68k::fpu_060) # M68060Fpu, to make a 68060
     endif()
     add_test(NAME sweep_test COMMAND yac68k_sweep_test)
   endif()
