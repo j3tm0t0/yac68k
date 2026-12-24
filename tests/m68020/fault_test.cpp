@@ -1039,6 +1039,14 @@ void testChangedInternalWords() {
             }
         }
         if (rnd() % 3 == 0) mem.at(f + 0x38 + rnd() % 36) = (uint8_t)rnd(); // the log
+        // Edits that the library's layout (#176) lets pass the checks: +$28 bits 7-0 the completed operands, +$2A
+        // bits 2-0 the bytes of the faulted operand done and bits 6-4 its size
+        switch (rnd() % 6) {
+        case 0: mem.at(f + 0x29) = (uint8_t)(mem.at(f + 0x29) + 1 + rnd() % 3); break; // more than were logged
+        case 1: mem.at(f + 0x2b) = (uint8_t)(0x70 | (4 + rnd() % 3)); break;          // done >= the rerun's size
+        case 2: mem.at(f + 0x29) = 1; break;                                          // (TAS: count 1)
+        default: break;
+        }
         uint8_t copy[92];
         for (int i = 0; i < 92; i++) copy[i] = mem.at(f + (uint32_t)i);
         mem.put(handler(14), 2, 0x60fe); // BRA.S * (stays there)
@@ -1740,6 +1748,114 @@ void testFetchFaultSweep() {
     expect("fetch fault sweep", "no bus errors", faults > 100);
 }
 
+// Cases for paths that #176 names (its hints): a prefetch at the end of MOVEM, after its transfers (MOVEM at 4n + 2,
+// the long word after the next one unreadable); a taken BRA.S with T1 whose next long word fails (fetched, never
+// used); the handler's RTE prefetching an unreadable long word after it (a mark left by RTE of $B); an interrupt whose
+// handler's first long word fails, with a higher interrupt pending before that handler runs
+void testHintedFetchFaults() {
+    {
+        const char* name = "MOVEM.L (A0),D0-D3 at CODE + 2, the long word at CODE + 8 unreadable";
+        fill();
+        const uint16_t code[] = {NOP, 0x4cd0, 0x000f, 0x5284, 0x5285, NOP}; // ...; ADDQ.L #1,D4; ADDQ.L #1,D5
+        start(code, 6, 0x2700);
+        for (uint32_t a = 0; a < 16; a += 4) mem.put(DATA + a, 4, 0xa0b0c0d0u + a);
+        mem.badCode = CODE + 8;
+        bool fault = false;
+        for (int i = 0; i < 8 && regs().pc != CODE + 10; i++) {
+            mem.count = 0;
+            cpu.step();
+            if (getenv("TRACE"))
+                for (int k = 0; k < mem.count; k++)
+                    printf("TRACE %d %c%d %lx fc%d\n", i, mem.log[k].kind, mem.log[k].size,
+                           (unsigned long)mem.log[k].addr, mem.log[k].fc);
+            if (regs().pc == handler(2)) {
+                fault = true;
+                check(name, "stacked PC (the opcode at CODE + 8)", mem.get(regs().ssp + 2, 4), CODE + 8);
+                check(name, "D4 at the fault", regs().d[4], 0x04040405);
+                mem.badCode = 0;
+            }
+        }
+        const m68k::Registers r = regs();
+        expect(name, "no bus error at CODE + 8", fault);
+        check(name, "PC", r.pc, CODE + 10);
+        for (int i = 0; i < 4; i++) check(name, "Dn loaded", r.d[i], 0xa0b0c0d0u + 4 * (uint32_t)i);
+        check(name, "D4 (once)", r.d[4], 0x04040405);
+        check(name, "D5 (once)", r.d[5], 0x05050506);
+        check(name, "bytes read (once)", (unsigned long)completed('r', DATA, 16), 16);
+    }
+    {
+        const char* name = "T1, BRA.S at CODE + 2 taken, the long word at CODE + 4 unreadable";
+        fill();
+        const uint16_t code[] = {NOP, 0x601c, 0x5283, 0x5283}; // NOP; BRA.S CODE + $20; ADDQ.L #1,D3 x 2
+        start(code, 4, 0xa700);
+        mem.put(CODE + 0x20, 2, 0x5282); // ADDQ.L #1,D2
+        mem.badCode = CODE + 4;
+        bool traceAtTarget = false, busError = false;
+        for (int i = 0; i < 10 && regs().pc != CODE + 0x22; i++) {
+            cpu.step();
+            const m68k::Registers r = regs();
+            if (r.pc == handler(2)) busError = true;
+            if (r.pc == handler(9) && mem.get(r.ssp + 2, 4) == CODE + 0x20) traceAtTarget = true;
+        }
+        expect(name, "a bus error (the long word is never used)", !busError);
+        expect(name, "no trace after BRA", traceAtTarget);
+        check(name, "D2", regs().d[2], 0x02020203);
+        check(name, "D3 (not run)", regs().d[3], 0x03030303);
+    }
+    {
+        const char* name = "the handler's RTE prefetches an unreadable long word";
+        fill();
+        mem.put(DATA, 4, 0xcafef00d);
+        const uint16_t code[] = {0x2210, NOP}; // MOVE.L (A0),D1
+        start(code, 2, 0x2700);
+        mem.failKind = 'r';
+        mem.failAddr = DATA;
+        cpu.step();
+        const uint32_t f = inHandler(name, 2, 0xb);
+        if (f) {
+            mem.badCode = handler(2) + 4;
+            cpu.step(); // RTE, MOVE
+            const m68k::Registers r = regs();
+            check(name, "PC", r.pc, CODE + 2);
+            check(name, "D1", r.d[1], 0xcafef00d);
+            check(name, "SSP", r.ssp, SSP);
+            cpu.step();
+            check(name, "PC after the NOP", regs().pc, CODE + 4);
+        }
+    }
+    {
+        const char* name = "interrupt 3 whose handler cannot be fetched, interrupt 5 pending before it runs";
+        fill();
+        const uint16_t code[] = {NOP, NOP, NOP, NOP};
+        start(code, 4, 0x2000);
+        mem.put(handler(27), 2, 0x5286);     // ADDQ.L #1,D6
+        mem.put(handler(27) + 2, 2, RTE);
+        mem.put(handler(29), 2, 0x5287);     // ADDQ.L #1,D7
+        mem.put(handler(29) + 2, 2, RTE);
+        mem.badCode = handler(27);
+        cpu.setIPL(3);
+        cpu.step(); // interrupt 3: its handler's first long word fails
+        cpu.setIPL(5);
+        bool took5 = false;
+        for (int i = 0; i < 12 && !(took5 && regs().pc >= CODE && regs().pc < CODE + 8 && regs().d[6] == 0x06060607);
+             i++) {
+            cpu.step();
+            const m68k::Registers r = regs();
+            if (r.pc == handler(29) || (r.d[7] == 0x07070708 && !took5)) {
+                took5 = true;
+                cpu.setIPL(0);
+            }
+            if (r.pc == handler(2)) mem.badCode = 0;
+        }
+        const m68k::Registers r = regs();
+        expect(name, "interrupt 5 not taken", took5);
+        check(name, "D6 (handler 3 once)", r.d[6], 0x06060607);
+        check(name, "D7 (handler 5 once)", r.d[7], 0x07070708);
+        check(name, "SSP", r.ssp, SSP);
+        expect(name, "not back in the program", r.pc >= CODE && r.pc < CODE + 8);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1775,6 +1891,7 @@ int main() {
     testInterruptAndFetchFault();
     testCpuSpaceFault();
     testFetchFaultSweep();
+    testHintedFetchFaults();
     if (failures) {
         printf("FAIL: m68020 faults (%d failures)\n", failures);
         return 1;
