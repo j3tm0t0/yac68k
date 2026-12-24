@@ -20,6 +20,11 @@ the changes listed under "Unreleased".
   two objects with `Cpu::set68060()` (`yac68k/m68060.h`, `yac68k/m68060_fpu.h`); the MMU registers are in
   `m68k::Mmu060Registers`, BUSCR and PCR in `m68k::Control060Registers`. `CpuState` version 6 gets `interruptHeld`.
   `sizeof(Cpu)` grows by 16 bytes. Not complete yet ([README](README.md#cpu-model), #186).
+- A fast path for translated accesses of the 68030: an access to a page that an ATC entry has translated before usually
+  needs one compare instead of a search of the 22 entries. It goes straight to the host memory of a fast page with a
+  32-bit port (a write only if the page's `read` and `write` pointers are the same). Clocks, faults,
+  history bits and Bus calls stay as they were. `sizeof(Cpu)` grows by 280 bytes with 64-bit pointers and 192 with
+  32-bit ones, in every build ([README](README.md#cpu-model), #141).
 - The 68030's data cache: 16 lines of 4 long words with logical tags (FC2-FC0), write-through, CACR's ED, FD, CED, CD
   and WA, the read-modify-write rules, and single entry fills, which read the whole long word in cycles of the
   device's port width (UM30 figures 6-5 to 6-10). CIIN for both caches, with `BusClass::cacheInhibit` and
@@ -53,14 +58,21 @@ the changes listed under "Unreleased".
 - The instruction and the data cache of the 68040, with write-through, copyback and noncachable pages, and CINV, CPUSH
   and MOVE16 (#167). The caches are not in `CpuState`: a state saved with dirty lines loses data, and `loadState()`
   empties the caches without a write to memory. New: `BusClass::cacheInhibit` and `Bus::cacheInhibit()`, with defaults,
-  and `Cpu::hasDirtyCacheLines()`. `M68040Unit` grows to about 11,500 bytes; `sizeof(Cpu)` stays. `extensionSize()`
-  grows by 16 bytes (#166).
+  `Cpu::hasDirtyCacheLines()`, and `Cpu::cacheSnoopRead()` and `cacheSnoopWrite()` for devices that use the memory
+  directly (#168); `Cpu::setCacheDisabled()` works on the 68040 too. `M68040Unit` grows to about 11,500 bytes;
+  `sizeof(Cpu)` stays. `extensionSize()` grows by 16 bytes (#166).
 - Bus errors of the 68040: the access error with frame $7 and its RTE ([README](README.md#cpu-model)). `sizeof(Cpu)`
   grows by 8 bytes (#165).
 - `CpuState` version 6, for what the models after 1.1 add: `failedFetch` (#165) and `failedFetchAtc` (#163). `loadState()`
   also accepts versions 4 and 5.
 - The FP instructions of the 68040, with its exceptions and the frames $2 and $3. `m68k::M68040Fpu` is in a library of
   its own, `yac68k::fpu_040` (`YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`) (#159, #161, #162).
+
+### Emulated behaviour
+
+- The 68020: a bus error while a long word is read for the instruction cache marks its entry invalid (UM 5-56), as on
+  the 68030. Before, the entry kept the long word of another address, which still hit. With F = 1, E = 0 or CDIS the
+  entry stays as it was ([README](README.md#cpu-model)).
 
 ## 1.1.0 (2026-12-24)
 

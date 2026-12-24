@@ -456,6 +456,11 @@ public:
     YAC68K_HOT uint32_t translate(uint32_t la, int fc, bool write, bool rmw);
     YAC68K_NOINLINE uint32_t translateSlow(uint32_t la, int fc, bool write, bool rmw);
     static bool ttMatch(uint32_t tt, uint32_t la, int fc, bool write, bool rmw);
+    // The fast path of translated accesses
+    YAC68K_HOT int knownEntry(uint32_t la, int fc, uint32_t entries) const;
+    void learnEntry(int i, uint32_t la, int fc);
+    uint8_t classOf(const CycleClass& c) const;
+    template <int S> YAC68K_HOT uint8_t* hostOperand(uint32_t addr, int fc, bool write);
     int atcVictim();
     int atcLoad(uint32_t la, int fc, bool wr, int slot);
     YAC68K_NOINLINE uint32_t searchCaught(uint32_t la, int fc, bool wr, MmuProbe* probe = nullptr);
@@ -482,6 +487,9 @@ public:
     void movec040(uint16_t op);
     void bkpt040(uint16_t op);
     void dbcc040(uint16_t op);
+    bool snoop040(uint32_t addr, uint32_t length, bool write);
+    bool snoopPush040(int i);
+    void writeDirty040(int i);
     void opCache040(uint16_t op);
     void opMove16(uint16_t op);
     void copyLine040(uint32_t from, uint32_t to);

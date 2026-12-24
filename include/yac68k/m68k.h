@@ -62,7 +62,8 @@ enum : int {
 // 68020's manual (see "Time (UM section 8)" in the README). To add wait states, call Cpu::addCycles(). To signal a bus
 // error, call Cpu::busError() (it does not return).
 // Notes:
-// - Call busError() only inside a bus access made from Cpu::step() / run() / reset()
+// - Call busError() only inside a bus access made from Cpu::step() / run() / reset() / cacheSnoopRead() /
+//   cacheSnoopWrite()
 //   (calling it from outside, e.g. from a debugger reading memory, longjmps into a function that has returned)
 // - busError() leaves the Bus function with longjmp. Do not call it while holding locks or local variables
 //   with destructors
@@ -630,6 +631,11 @@ public:
     uint32_t holdData_ = 0;
     static constexpr uint32_t HOLD_VALID = 2;
     bool cacheDisabled_ = false; // the CDIS input
+    bool hasCacheDisable() const { return cacheDisableOf(model_); }
+    // The models with CDIS: setCacheDisabled() and CpuState::cacheDisabled. Not the 68060 (until its caches, #194)
+    static bool cacheDisableOf(Model m) {
+        return m == Model::M68020 || m == Model::M68EC020 || m == Model::M68030 || m == Model::M68040;
+    }
     // The 68020's instruction cache (68020 and 68EC020); the 68030's caches
     bool has020Cache() const { return model_ == Model::M68020 || model_ == Model::M68EC020; }
     bool hasInstCache() const { return has020Cache() || model_ == Model::M68030; }
@@ -738,6 +744,12 @@ public:
         for (int i = 0; i < ATC_ENTRIES; i++) atcTag_[i] = 0;
         atcUsed_ = atcBad_ = 0;
         atcNext_ = 0;
+        forgetXlat();
+    }
+    void dropAtc(int i) { // PFLUSH and PLOAD: one entry
+        atcTag_[i] = 0;
+        atcUsed_ &= ~((uint32_t)1 << i);
+        forgetXlat((uint32_t)1 << i);
     }
     // 68040: the objects of Cpu::set68040() (yac68k/m68040.h). They stay set on the other models, which don't use them
     M68040Unit* unit040_ = nullptr;
@@ -781,6 +793,28 @@ public:
     bool setMmu060Registers(const Mmu060Registers& r);
     void getControl060Registers(Control060Registers& r) const;
     bool setControl060Registers(const Control060Registers& r);
+
+    // The fast path of translated accesses (src/m68030_mmu.inc, "The fast path"): what is known of the entries of the
+    // 68030's ATC, one bit per entry. xlatRead_ / xlatWrite_: an ordinary read / write that finds the entry needs no
+    // more checks (no TTx, no B; for a write M and not WP); hostRead_ / hostWrite_: and its page is host memory at
+    // atcHost_, with the bus class atcClass_. atcHint_: the entry that last translated a page, by a hash of the page
+    // number and the function code; the entry's tag decides. Not part of CpuState. Last, so that the other members keep
+    // their offsets
+    uint32_t xlatRead_ = 0, xlatWrite_ = 0, hostRead_ = 0, hostWrite_ = 0;
+    uint8_t* atcHost_[ATC_ENTRIES] = {};
+    uint8_t atcClass_[ATC_ENTRIES] = {};
+    static constexpr int ATC_HINTS = 64;
+    uint8_t atcHint_[ATC_HINTS] = {};
+    bool xlatOff_ = false; // nothing is noted, so every access goes the long way: for the test that compares the two
+    // Everything that can change a translation or what is behind a physical page calls this: a change of TC or TTx, of
+    // an ATC entry, of the fast pages, the bus classes and the extension block. The next access to a page finds it out
+    // again
+    void forgetXlat(uint32_t entries = 0xffffffffu) {
+        xlatRead_ &= ~entries;
+        xlatWrite_ &= ~entries;
+        hostRead_ &= ~entries;
+        hostWrite_ &= ~entries;
+    }
 };
 
 } // namespace detail
@@ -826,8 +860,9 @@ public:
     // 0..7, sfc / dfc above 7, a control register other than 0 on the 68000). Otherwise it also switches to the
     // state's model.
     // Not in the state yet: the caches of the 68030 and 68040. saveState() of a 68040 then loses the data of dirty
-    // lines, those that are not in memory: check hasDirtyCacheLines(). loadState() empties the caches of the 68030 and
-    // 68040, without a write of dirty lines; the 68020's keeps its entries (README, "Saving and restoring state").
+    // lines, those that are not in memory: call cacheSnoopRead(0, 0xffffffff) before you save the CPU and the memory,
+    // and go on only if it returns true. loadState() empties the caches of the 68030 and 68040, without a write of
+    // dirty lines; the 68020's keeps its entries (README, "Saving and restoring state").
     void saveState(CpuState& s) const { core()->saveState(s); }
     YAC68K_NODISCARD bool loadState(const CpuState& s);
     // An MC68000. Choose another model with setModel().
@@ -895,12 +930,13 @@ public:
     // 68060, isp is its one SSP and msp is 0.
     void getControlRegisters(ControlRegisters& r) const { core()->getControlRegisters(r); }
     YAC68K_NODISCARD bool setControlRegisters(const ControlRegisters& r);
-    // The instruction cache of the 68020 and 68030 (README, "CPU model"). setCacheDisabled() is the CDIS input: while
-    // true the cache is not used and keeps its entries. The state functions save and restore the entries of the
-    // 68020's cache; restore them after loadState(). All three return false, and change nothing, on a model without the
-    // cache, and the state functions on the 68030 for now; loadCacheState() also for another VERSION or model, or a tag
-    // with bits 7-1 set.
+    // The CDIS input of the 68020, 68030 and 68040 (README, "CPU model"): while true the caches are not used and keep
+    // their entries, those of the 68040 also data that is not in memory yet. Returns false, and changes nothing, on
+    // another model. Not in a Bus callback
     bool setCacheDisabled(bool disabled);
+    // The 68020's instruction cache. Save and restore the entries; restore them after loadState(). Both return false,
+    // and change nothing, on a model without this cache; loadCacheState() also for another VERSION or model, or a tag
+    // with bits 7-1 set.
     bool saveCacheState(CacheState& s) const;
     YAC68K_NODISCARD bool loadCacheState(const CacheState& s);
     // The MMU registers of the 68030 (see MmuRegisters), for debuggers, monitors and boot code. getMmuRegisters()
@@ -941,6 +977,16 @@ public:
     // saveState(), or before your program reads the emulated memory directly. It looks at all 256 lines, and costs
     // nothing while the CPU runs
     bool hasDirtyCacheLines() const { return core()->dirtyLines040(); }
+    // For a device, or your program, that uses the emulated memory directly while the 68040 has its data cache on:
+    // call cacheSnoopRead() before it reads length bytes from the physical address, cacheSnoopWrite() before it writes
+    // them. The first writes data that is only in the cache to memory; the second makes the lines there invalid in
+    // both caches, and first writes the data of a line that the range covers only in part. Also in a Bus callback, but
+    // not in one for a line that the CPU is just reading or writing. False: a write gave a bus error; no data is lost,
+    // but the device must not go on, as the data is still only in the cache. Both work on caches that are off too; a
+    // range that goes past $FFFFFFFF ends there. Up to three words at the PC are already fetched and run as they were
+    // (README, "CPU model"). On the other models true, without effect
+    YAC68K_NODISCARD bool cacheSnoopRead(uint32_t physical, uint32_t length);
+    YAC68K_NODISCARD bool cacheSnoopWrite(uint32_t physical, uint32_t length);
 
     uint64_t cycles() const { return core()->cycles_; }
     // Add wait states (n >= 0). run() stops correctly as long as one instruction, with its exception processing and
