@@ -2147,10 +2147,12 @@
 + status = (uint16_t)(probe.status);
 
 [68030 PTEST: An gets the second long word of a descriptor]
-- uint32_t lo = size == 8 ? walkRead(pa + 4) : d;
+- if (!walk.read(pa, size, d, lo)) return end.fault(mmu::SR_B);
 - if (probe) probe->last = pa;
-+ uint32_t lo = size == 8 ? walkRead(pa + 4) : d;
+- if ((d & 3) == 0)
++ if (!walk.read(pa, size, d, lo)) return end.fault(mmu::SR_B);
 + if (probe) probe->last = pa + 4;
++ if ((d & 3) == 0)
 
 [68030 PTEST: an indirect descriptor not counted]
 - pa = lo & 0xfffffffcu;
@@ -2162,8 +2164,8 @@
 + if (probe && probe->tables > probe->level) return end.good(0, denied, wp, 0);
 
 [68030 PTEST: writes U in the tables]
-- if (!probe && !denied && !(d & mmu::U)) walkWrite
-+ if (!denied && !(d & mmu::U)) walkWrite
+- if (!probe && !denied && !(d & mmu::U)) walk.write
++ if (!denied && !(d & mmu::U)) walk.write
 
 [68030 PTEST: S for a supervisor access]
 - return end.good((phys & page) | atcBits(nd, wp), denied, wp, d);
@@ -4498,6 +4500,88 @@
 + if (MODEL == 4) return bkpt040(op);
 @ m68060/exceptions_test
 
+[MC68030 MmuState: an entry with B is not noted]
+- if (s.atcData[i] & ATC_B) atcBad_ |= bit;
++
+@ m68030/saved_state_test
+
+[MC68030 MmuState: the history bits are lost]
+- atcUsed_ |= s.atcUsed & bit;
++
+@ m68030/saved_state_test
+
+[MC68030 MmuState: the replacement pointer is lost]
+- atcNext_ = s.atcNext;
++ atcNext_ = 0;
+@ m68030/saved_state_test
+
+[MC68030 MmuState: a TC that fails the consistency check is accepted]
+- ((r.tc & TC_E) != 0 && !tcValid(r.tc))
++ false
+@ m68030/saved_state_test
+
+[MC68030 MmuState: a history bit above the last entry is accepted]
+- || (s.atcUsed >> ATC_ENTRIES) != 0
++
+@ m68030/saved_state_test
+
+[MC68030 MmuState: B with other bits is accepted]
+- if ((data & ATC_B) != 0 && data != ATC_B) return false;
++
+@ m68030/saved_state_test
+
+[MC68030 MmuState: the data of an old entry is saved]
+- s.atcData[i] = atcTag_[i] ? atcData_[i] : 0;
++ s.atcData[i] = atcData_[i];
+@ m68030/saved_state_test
+
+[MC68030 Cache030State: data of CPU space is accepted]
+- || (s.data.tag[i] & 7) == 7
++
+@ m68030/saved_state_test
+
+[MC68030 Cache030State: the tag of an empty line is saved]
+- to[c]->tag[i] = (valid >> (4 * i)) & 15 ? from[c]->tag[i] : 0;
++ to[c]->tag[i] = from[c]->tag[i];
+@ m68030/saved_state_test
+
+[MC68030 translate(): a write to an entry with M = 0 does not search]
+- if (i < ATC_ENTRIES && !(write && (d & (ATC_M | ATC_WP | ATC_B)) == 0)) {
++ if (i < ATC_ENTRIES) {
+@ m68030/translate_test
+
+[MC68030 translate(): the physical address stays after a fault without one]
+- t.physical = 0;
+- t.supervisorOnly = false;
++ t.supervisorOnly = false;
+@ m68030/translate_test
+
+[MC68030 translate(): S only of a user access]
+- if (probe) probe->supervisor = s;
++ if (probe) probe->supervisor = s && user;
+@ m68030/translate_test
+
+[MC68030 translate(): the second long word of a descriptor is not needed]
+- return size != 8 || core->peekLong(pa + 4, lo);
++ if (size == 8) core->peekLong(pa + 4, lo);
++ return true;
+@ m68030/translate_test
+
+[MC68030 translate(): fast pages of user accesses]
+- const uint8_t* p = cyclePage(pa, FC_SUPER_DATA, false, c);
++ const uint8_t* p = cyclePage(pa, FC_USER_DATA, false, c);
+@ m68030/translate_test
+
+[translate(): CPU space is cachable]
+- if (fc == 7) t.cacheMode = CacheMode::Noncachable;
++ if (fc == 7) t.cacheMode = CacheMode::WriteThrough;
+@ m68030/translate_test
+
+[MC68030 MmuState: a full ATC without a history bit is accepted]
+- return valid != ((uint32_t)1 << ATC_ENTRIES) - 1 || s.atcUsed != 0;
++ return true;
+@ m68030/saved_state_test
+
 [MC68040 snooping: cacheSnoopRead() writes the clean long words too]
 - if (!(tag & (M68040Unit::LINE_D0 << n))) continue;
 @ m68040/snoop_test
@@ -4607,6 +4691,12 @@
 - return m == Model::M68020 || m == Model::M68EC020 || m == Model::M68030 || m == Model::M68040;
 + return m >= Model::M68020;
 @ m68060/state_test
+
+[translate(): the function code has more than 3 bits]
+- fc &= 7;
+- if (fc == 7) t.cacheMode
++ if (fc == 7) t.cacheMode
+@ m68030/translate_test
 
 # The fast path of translated accesses of the 68030 (M12.6): tests/m68030/fast_path_test, with and without it
 

@@ -132,7 +132,7 @@ public:
         int inhibit;          // BusClass::cacheInhibit, 0 without an extension block
     };
     bool cachable(uint32_t pa, int fc, bool fast); // src/m68030_cache.inc
-    uint8_t* cyclePage(uint32_t addr, int fc, bool write, CycleClass& c);
+    uint8_t* cyclePage(uint32_t addr, int fc, bool write, CycleClass& c) const;
     int cycleBytes(uint32_t addr, int fc, bool fast, int width);
     void chargeCycle(const CycleClass& c, int n, bool write);
     void tasWaits(uint32_t addr, bool write);
@@ -431,6 +431,7 @@ public:
         int tables;      // N of the MMUSR: the descriptors read, also one whose read ended with a bus error
         uint16_t status; // B, L, S, W, I and M of the MMUSR
         uint32_t last;   // the address of the last descriptor read completely (0: none, or a root pointer with DT 1)
+        bool supervisor; // S of a descriptor read so far, whatever the function code is
     };
     void opMmu(uint16_t op);
     bool mmuSupported(uint16_t op, uint16_t w) const;
@@ -452,7 +453,30 @@ public:
     int atcVictim();
     int atcLoad(uint32_t la, int fc, bool wr, int slot);
     YAC68K_NOINLINE uint32_t searchCaught(uint32_t la, int fc, bool wr, MmuProbe* probe = nullptr);
-    YAC68K_NOINLINE uint32_t searchTables(uint32_t la, int fc, bool wr, MmuProbe* probe);
+    // The accesses of searchTables(): size 4 or 8, d the long word with DT, lo the one with the address. false: end the
+    // search with B. A bus error on the bus does not return
+    struct BusWalk {
+        Core* core;
+        bool read(uint32_t pa, int size, uint32_t& d, uint32_t& lo) const {
+            d = core->walkRead(pa);
+            lo = size == 8 ? core->walkRead(pa + 4) : d;
+            return true;
+        }
+        void write(uint32_t pa, uint32_t v) const { core->walkWrite(pa, v); }
+    };
+    struct PeekWalk { // for a search with a probe, which writes nothing
+        const Core* core;
+        bool read(uint32_t pa, int size, uint32_t& d, uint32_t& lo) const {
+            if (!core->peekLong(pa, d)) return false;
+            lo = d;
+            return size != 8 || core->peekLong(pa + 4, lo);
+        }
+        void write(uint32_t, uint32_t) const {}
+    };
+    template <class WALK>
+    YAC68K_NOINLINE uint32_t searchTables(WALK walk, uint32_t la, int fc, bool wr, MmuProbe* probe) const;
+    bool peekLong(uint32_t pa, uint32_t& v) const; // src/m68020_bus.inc
+    void translateOnly030(uint32_t la, int fc, bool write, Translation& t) const;
     static uint32_t atcBits(uint32_t pd, bool wp);
     // The accesses of a table search. The first one takes the bus lock unless TAS, CAS or CAS2 holds it
     void walkLock() {

@@ -19,6 +19,12 @@ the changes listed under "Unreleased".
   cache of the access is off. Clocks, faults, replacement counters and Bus calls stay as they were. `M68040Unit` grows
   by 1,184 bytes with 64-bit pointers and 672 with 32-bit ones, to about 12,600 bytes; `sizeof(Cpu)` stays
   ([README](README.md#cpu-model), #169).
+- The 68030's MMU registers and ATC in `m68k::MmuState` (`Cpu::saveMmuState()`, `loadMmuState()`) and its caches in
+  `m68k::Cache030State` (`saveCache030State()`, `loadCache030State()`): loaded after `loadState()`, the CPU continues
+  exactly as it would have ([README](README.md#saving-and-restoring-state), #146).
+- `Cpu::translate()` for debuggers: the physical address of an access, or why it would fail, without a bus cycle and
+  without a change; on the 68030 and the models without an MMU. `Bus::peek32()`, with a default, reads the translation
+  tables for it where there is no fast page ([README](README.md#translating-addresses-for-a-debugger), #146).
 - A fast path for translated accesses of the 68030: an access to a page that an ATC entry has translated before usually
   needs one compare instead of a search of the 22 entries. It goes straight to the host memory of a fast page with a
   32-bit port (a write only if the page's `read` and `write` pointers are the same). Clocks, faults,

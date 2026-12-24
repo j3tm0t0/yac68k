@@ -144,6 +144,17 @@ public:
         (void)fc;
         return false;
     }
+    // For Cpu::translate() only: the long word in memory at addr, a multiple of 4, without any side effect. It is a
+    // descriptor of the MMU's translation tables; addr is physical and fc is the function code with which the model's
+    // table search reads (5, supervisor data, on the 68030). Return false if it
+    // cannot be read so (translate() then says TranslationFault::Unreadable), as the default does. Not asked for a fast
+    // page. This is not a bus cycle: do not call Cpu::busError() or Cpu::addCycles() here
+    virtual bool peek32(uint32_t addr, int fc, uint32_t& value) {
+        (void)addr;
+        (void)fc;
+        (void)value;
+        return false;
+    }
 
 protected:
     // The defaults of read32 / write32: two 16-bit calls, high word first. In the library, so that the compiler does not
@@ -193,8 +204,8 @@ struct ControlRegisters {
     // EDC 31, NAD 30, ESB 29, DPI 28, FOC 27, EBC 23, EIC 15, NAI 14 and FIC 13 (CABC 22 and CUBC 21 read 0). 68020:
     // bit 0 E (enable), bit 1 F (freeze); setControlRegisters() also acts on bit 2 CE (clear the entry that caar
     // selects, after caar is written) and bit 3 C (clear all entries), as MOVEC does. 68030: E, F, CE and C act on its
-    // instruction cache (EI, FI, CEI, CI); also bit 4 IBE, 8 ED, 9 FD, 12 DBE and 13 WA (its data cache is not there
-    // yet, so CED and CD do nothing). The other bits, the clear bits among them, read 0
+    // instruction cache (EI, FI, CEI, CI); also bit 4 IBE, and for its data cache 8 ED, 9 FD, 12 DBE and 13 WA, with
+    // the actions 10 CED and 11 CD. The other bits, the clear bits among them, read 0
     uint32_t cacr = 0;
     uint32_t caar = 0; // cache address register (68020 and 68030)
     uint32_t msp = 0;  // master stack pointer (68020 to 68040)
@@ -224,8 +235,42 @@ struct MmuRegisters {
     uint16_t mmusr = 0; // status of PTEST: B 15, L 14, S 13, W 11, I 10, M 9, T 6, N 2-0
 };
 
+// The result of Cpu::translate()
+enum class TranslationFault : uint8_t {
+    None = 0,           // the access works
+    WriteProtected = 1, // a write to a write-protected address
+    Supervisor = 2,     // a user access to a supervisor address
+    Invalid = 3,        // an invalid descriptor (or root pointer) in the tables
+    Limit = 4,          // 68030: an index outside the limit of a table
+    FailedBefore = 5,   // the ATC has an entry of a search that failed, whatever the tables say now: the processor keeps
+                        // it until it is flushed or replaced. The entry does not say why the search failed
+    Unreadable = 6,     // a descriptor is neither in a fast page nor given by Bus::peek32()
+};
+enum class TranslationSource : uint8_t {
+    None = 0,        // not translated: a model without an MMU, the MMU off, or CPU space (function code 7)
+    Transparent = 1, // a transparent translation register
+    Atc = 2,         // an entry of the address translation cache
+    Tables = 3,      // a search of the tables
+};
+enum class CacheMode : uint8_t {
+    WriteThrough = 0,          // cachable. The 68030's caches have no other mode, and it is that without translation
+    Copyback = 1,              // cachable (68040)
+    NoncachableSerialized = 2, // (68040)
+    Noncachable = 3,           // 68030: CI is set
+};
+struct Translation {
+    uint32_t physical; // 0 after a fault other than WriteProtected and Supervisor
+    TranslationFault fault;
+    TranslationSource source;
+    // Of the address, whatever the access is. After a fault other than WriteProtected and Supervisor: WriteThrough, false
+    CacheMode cacheMode;
+    bool writeProtected;
+    bool supervisorOnly; // the 68030's ATC does not have it: false there
+};
+
 // The whole CPU state (Cpu::saveState() / loadState()): the registers, the model and the internal state needed to
-// continue exactly. Use it outside step() / run() / reset(). The fast page tables and the Bus are not included.
+// continue exactly; but the caches and the MMU have structs of their own (README, "Saving and restoring state"). Use it
+// outside step() / run() / reset(). The fast page tables and the Bus are not included.
 // The byte layout in a file is up to the user (writing the struct as raw memory depends on the compiler).
 // VERSION changes when fields are added or their meaning changes. loadState() accepts 4 (1.0.0), 5 (1.1.0) and
 // VERSION; to load an older state, convert it to 4 first:
@@ -272,7 +317,7 @@ struct CpuState {
     uint32_t cacr, caar;
     // The cache holding register of the 68020 and 68030 (the last long word of instructions fetched: its address with
     // FC2 in bit 0, bit 1 clear, and its value) and the CDIS input (Cpu::setCacheDisabled()). The cache entries:
-    // CacheState (the 68020's only, for now)
+    // CacheState (68020), Cache030State (68030)
     uint32_t holdAddr, holdData;
     bool holdValid;
     bool cacheDisabled;
@@ -316,6 +361,35 @@ struct CacheState {
     uint32_t instTag[64];  // address bits 31-8 of each entry, with FC2 in bit 0 (bits 7-1 are 0)
     uint32_t instData[64]; // the long word, the word at the lower address in bits 31-16
     uint64_t instValid;    // bit n: entry n is valid
+};
+
+// The state of the 68030's MMU (Cpu::saveMmuState() / loadMmuState()), apart from CpuState: the registers and the
+// address translation cache, with what decides which entry is replaced next. Entries that are not valid are saved as 0,
+// and loadMmuState() ignores what they hold.
+struct MmuState {
+    static constexpr uint32_t VERSION = 1;
+    uint32_t version; // saveMmuState() writes VERSION; loadMmuState() accepts only it
+    Model model;      // loadMmuState() returns false for another model than the Cpu's
+    MmuRegisters registers;
+    uint32_t atcTag[22];  // logical address bits 31-8; the function code in bits 3-1; bit 0: the entry is valid
+    uint32_t atcData[22]; // physical address bits 31-8; B in bit 3, CI in bit 2, WP in bit 1, M in bit 0; only B if B is set
+    uint32_t atcUsed;     // the history bits: bit n is that of entry n
+    uint8_t atcNext;      // the entry, 0 to 21, at which the search for one to replace starts
+};
+
+// The contents of the 68030's caches (Cpu::saveCache030State() / loadCache030State()), apart from CpuState. Long word n
+// is in line n / 4 and has the address bits 7-2 = n. What is not valid is saved as 0, and loadCache030State() ignores
+// what is there.
+struct Cache030State {
+    static constexpr uint32_t VERSION = 1;
+    uint32_t version; // saveCache030State() writes VERSION; loadCache030State() accepts only it
+    Model model;      // loadCache030State() returns false for another model than the Cpu's
+    struct Lines {
+        uint32_t tag[16];  // logical address bits 31-8; instructions: FC2 in bit 0; data: the function code in bits 2-0
+        uint32_t data[64]; // the long word, the byte at the lowest address in bits 31-24
+        uint64_t valid;    // bit n: long word n is valid
+    };
+    Lines inst, data;
 };
 
 namespace detail {
@@ -664,6 +738,13 @@ public:
     void saveCacheState(CacheState& s) const;
     static bool validCacheState(const CacheState& s);
     void assignCacheState(const CacheState& s);
+    // The 68030's (src/m68k_state.cpp, only in builds with it)
+    void saveMmuState(MmuState& s) const;
+    static bool validMmuState(const MmuState& s); // except the model
+    void assignMmuState(const MmuState& s);
+    void saveCache030State(Cache030State& s) const;
+    static bool validCache030State(const Cache030State& s); // except the model
+    void assignCache030State(const Cache030State& s);
     unsigned char* extMem_ = nullptr; // the memory of the extension block, or nullptr (used by the 68020 and later)
     // 68020 coprocessor interface (src/m68020_cop.inc). The fields of the instruction in progress; copState_ is set
     // only while it waits between two steps (CpuState::copState), and then the other fields are in the saved state
@@ -728,7 +809,7 @@ public:
     // atcTag_: logical address bits 31-8, FC in bits 3-1, V in bit 0 (0: the entry is invalid). atcData_: physical
     // address bits 31-8, B in bit 3, CI 2, WP 1, M 0. Replacement: an invalid entry first, otherwise the first entry
     // from atcNext_ on whose bit in atcUsed_ is clear; the bits are cleared as atcNext_ passes them (one history bit
-    // per entry, UM 9-18). Not part of CpuState
+    // per entry, UM 9-18). Not part of CpuState, but of MmuState
     static constexpr int ATC_ENTRIES = 22;
     enum : uint32_t { ATC_V = 1, ATC_M = 1, ATC_WP = 2, ATC_CI = 4, ATC_B = 8 };
     uint32_t atcTag_[ATC_ENTRIES] = {};
@@ -859,10 +940,12 @@ public:
     // does not have the model, or a value is out of range (flags other than 0 / 1, imask / ipl / lastIpl outside
     // 0..7, sfc / dfc above 7, a control register other than 0 on the 68000). Otherwise it also switches to the
     // state's model.
-    // Not in the state yet: the caches of the 68030 and 68040. saveState() of a 68040 then loses the data of dirty
-    // lines, those that are not in memory: call cacheSnoopRead(0, 0xffffffff) before you save the CPU and the memory,
-    // and go on only if it returns true. loadState() empties the caches of the 68030 and 68040, without a write of
-    // dirty lines; the 68020's keeps its entries (README, "Saving and restoring state").
+    // Not in the state: the MMU and the caches. Those of the 68020 and 68030 have functions of their own, below, for
+    // after loadState(). Those of the 68040 have none yet: saveState() of a 68040 loses the data of dirty lines, those
+    // that are not in memory: call cacheSnoopRead(0, 0xffffffff) before you save the CPU and the memory, and go on only
+    // if it returns true. loadState() empties the caches of the 68030 and 68040, without a write of dirty lines; the
+    // 68020's keeps its entries, and the MMU stays as it is if the model does not change (README, "Saving and restoring
+    // state").
     void saveState(CpuState& s) const { core()->saveState(s); }
     YAC68K_NODISCARD bool loadState(const CpuState& s);
     // An MC68000. Choose another model with setModel().
@@ -948,6 +1031,32 @@ public:
     // values (DT = 0) can be read, changed and written. Read, change, write, as for ControlRegisters.
     void getMmuRegisters(MmuRegisters& r) const { core()->getMmuRegisters(r); }
     YAC68K_NODISCARD bool setMmuRegisters(const MmuRegisters& r) { return core()->setMmuRegisters(r); }
+    // The state of the 68030's MMU and caches, which CpuState does not have. With them the CPU continues exactly as it
+    // would have. Call them outside step() / run() / reset(), and the two load functions after loadState(), in any
+    // order: loadState() selects the model and empties the caches. Nothing after them may flush the ATC, as
+    // setMmuRegisters() does. All four return false, and change nothing, on another model; the load functions also for
+    // another VERSION or model in the state, and for contents that the CPU cannot have: a bit that does not exist, a TC
+    // with E = 1 that fails the consistency check, atcNext above 21, an entry with B and other bits, a full ATC
+    // without any history bit, or data of CPU space in the data cache. (A CRP or SRP with DT = 0 is
+    // accepted: PMOVE can load it.) The history bits and atcNext are not checked further: other combinations that this
+    // CPU never reaches are accepted, and only change which entry is replaced next.
+    bool saveMmuState(MmuState& s) const;
+    YAC68K_NODISCARD bool loadMmuState(const MmuState& s);
+    bool saveCache030State(Cache030State& s) const;
+    YAC68K_NODISCARD bool loadCache030State(const Cache030State& s);
+    // For debuggers: where a read or a write of the logical address with this function code (FC_USER_DATA and so on; only
+    // bits 2-0 count) would go now, as the MMU registers, the ATC and the tables are. Returns whether it would work,
+    // which is result.fault == TranslationFault::None. Nothing changes: not the ATC with its history bits, not U and M in
+    // the tables, not the clocks. There is no bus cycle; descriptors come from fast pages (supervisor, read) and
+    // otherwise from Bus::peek32(), which you have to override if your tables can be elsewhere. It also works while the
+    // CPU is stopped or halted, and in a callback of the Bus; for an instruction in progress the ATC is as it is at that
+    // moment.
+    // Any model: one without an MMU gives the address with the bits that the bus has. Not for the 68040 yet.
+    // Not covered: read-modify-write accesses (TAS, CAS, CAS2), which the 68030 treats as writes, except that a TTx
+    // matches them only with RWM = 1; a cache hit of the 68030, which needs no translation; and what the writes of U
+    // and M do in a real search: one can end with a bus error, or change a descriptor that the same search reads later,
+    // if tables overlap.
+    bool translate(uint32_t logical, int fc, bool write, Translation& result) const;
     // The MMU and caches, and the FPU, of the MC68040 (yac68k/m68040.h, yac68k/m68040_fpu.h). They are large, the
     // first about 12,600 bytes: better not on the stack of a small system. So the program supplies them; they must
     // exist while they are set. Call it before setModel(Model::M68040), in any build and on any other model; nullptr
