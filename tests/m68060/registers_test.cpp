@@ -19,6 +19,11 @@
 // Written without reading the core.
 #include "model_bus.h"
 
+#ifdef YAC68K_WITH_68040
+#include "yac68k/m68040.h"
+#include "yac68k/m68040_fpu.h"
+#endif
+
 namespace {
 
 using namespace m68060_test;
@@ -513,8 +518,7 @@ void testReset() {
             expect(name, "an access other than reads of the vectors", mem.log[i].kind == 'r' && mem.log[i].addr < 8);
             bytes += mem.log[i].size;
         }
-        // The vectors are fetched as data (UM 8-3) or, as on the earlier models, as program: not compared
-        expect(name, "more or less than the two vectors", bytes == 0 || bytes == 8);
+        check(name, "bytes read as data: the two vectors (UM 8-3)", (unsigned long long)bytes, 8);
         clearAll(cpu);
     }
 }
@@ -567,6 +571,18 @@ void testStorage() {
     }
 }
 
+// The storage of the 68040, in builds that have it
+void attach040(m68k::Cpu& c, int n) {
+#ifdef YAC68K_WITH_68040
+    static m68k::M68040Unit units[2];
+    static m68k::M68040Fpu fpus[2];
+    expect("setModel()", "set68040()", c.set68040(&units[n], &fpus[n]));
+#else
+    (void)c;
+    (void)n;
+#endif
+}
+
 void testSetModel() {
     static Mem other;
     fill(other);
@@ -578,7 +594,8 @@ void testSetModel() {
         uint16_t srBits;
     } kModels[] = {{"68000", Model::M68000, 0, 0, 0xa71f},      {"68010", Model::M68010, 1, 0, 0xa71f},
                    {"68020", Model::M68020, 2, 3, 0xf71f},      {"68EC020", Model::M68EC020, 2, 3, 0xf71f},
-                   {"68030", Model::M68030, 2, 0x3313, 0xf71f}, {"68060", Model::M68060, 3, CACR, SR_BITS}};
+                   {"68030", Model::M68030, 2, 0x3313, 0xf71f}, {"68040", Model::M68040, 2, 0x80008000, 0xf71f},
+                   {"68060", Model::M68060, 3, CACR, SR_BITS}};
     for (const auto& from : kModels)
         for (const auto& to : kModels)
             for (int master = 0; master < 2; master++) {
@@ -589,6 +606,7 @@ void testSetModel() {
                 static Storage storages[2];
                 m68k::Cpu c(&other);
                 expect(name, "set68060()", attach(c, storages[0]));
+                attach040(c, 0);
                 if (!expect(name, "setModel(from)", c.setModel(from.model))) continue;
                 Registers r;
                 c.getRegisters(r);
@@ -606,7 +624,7 @@ void testSetModel() {
                     k.dfc = 5;
                     if (from.rank == 2) {
                         k.cacr = from.cacr;
-                        k.caar = 0x5500;
+                        k.caar = from.model == Model::M68040 ? 0 : 0x5500;
                         k.msp = master ? 0x8800 : 0x6600; // the active SSP stays $8800
                         k.isp = master ? 0x6600 : 0x8800;
                     }
@@ -680,6 +698,7 @@ void testSetModel() {
                 static Mem mem2;
                 m68k::Cpu another(&mem2);
                 expect(name, "set68060()", attach(another, storages[1]));
+                attach040(another, 1);
                 expect(name, "loadState() of the state saved after setModel()", another.loadState(st));
                 check(name, "model after loadState()", (unsigned long long)another.model(),
                       (unsigned long long)to.model);

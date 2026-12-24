@@ -1,10 +1,12 @@
 // The exceptions of the MC68060 (M14.1): the frames $0, $2, $3 and $4, RTE, address errors, trace, interrupts and the
-// first instruction of a handler, the order of exceptions, the line F words, and the bus cycles of misaligned operands.
+// first instruction of a handler, the order of exceptions, the line F words, and the bus cycles of misaligned operands,
+// CAS and MOVES.
 //
 // Sources:
-// - UM: M68060 User's Manual (M68060UM/AD, Rev. 1): 7-9, 7-10 (misaligned operands), 7-34 (interrupts), 7-36
-//   (breakpoint cycle), 8-1 to 8-21 (exceptions, priorities, frames, RTE), 11-1, 11-2 (interrupts, one stack), 11-4,
-//   11-5 (PTEST, trace on change of flow), D-9 to D-26 (CINV, CPUSH, FRESTORE, FSAVE, MOVEC, PLPA, PFLUSH)
+// - UM: M68060 User's Manual (M68060UM/AD, Rev. 1): 4-20 (MOVES), 7-9, 7-10 (misaligned operands), 7-29 (CAS), 7-34
+//   (interrupts), 7-36 (breakpoint cycle), 8-1 to 8-21 (exceptions, priorities, frames, RTE), 11-1, 11-2 (interrupts,
+//   one stack), 11-4, 11-5 (PTEST, trace on change of flow), D-9 to D-26 (CINV, CPUSH, FRESTORE, FSAVE, MOVEC, PLPA,
+//   PFLUSH)
 // - PRM: M68000 Family Programmer's Reference Manual: the condition codes of CHK and DIV, the encodings of PFLUSH
 //   (4-26, 4-27), MOVE16 and the FP instructions
 // - The design on yac68k issue #18, sections 1 and 2, for the choices of yac68k
@@ -17,11 +19,15 @@
 // - After an odd vector the stacked PC is that of the instruction that caused the first exception, and for an interrupt
 //   that of the next instruction ("the instruction that caused the address error", UM 8-7).
 // - The encoding T = 1 with bit 14 = 1 traces: the 68060 has no bit 14, and 11-5 is about bit 14 alone.
+// - At an address error the instruction has done everything else, as in the model of the 68040 (README): BSR and JSR
+//   have pushed the return address, RTS, RTR and RTD have popped theirs, DBcc has counted. The manual says it for RTE
+//   only, which has done nothing (8-19). A Bcc or DBcc to an odd address takes the exception also when it does not
+//   branch (8-7: "in which the branch target address is odd").
+// - PC-relative operands are read as data (README; the manual gives program space to instructions only).
 //
-// Not compared, because the manual does not say it: whether BSR and JSR have pushed the return address, whether RTS,
-// RTR and RTD have popped theirs and whether DBcc has counted at an address error; a Bcc to an odd address that is not
-// taken; clocks; the order in which a frame is written (UM 8-18). Later steps: the instructions of vector 61 and
-// LPSTOP (#187), the FPU (#190), PFLUSH and PLPA (#192), access errors (#193), CINV, CPUSH and MOVE16 (#194).
+// Not compared: clocks, and the order in which a frame is written (UM 8-19: "not necessarily" in sequence). Later
+// steps: the instructions of vector 61 and LPSTOP (#187), the FPU (#190), PFLUSH and PLPA (#192), access errors (#193),
+// CINV, CPUSH and MOVE16 (#194).
 //
 // Written without reading the core.
 #include "model_bus.h"
@@ -54,6 +60,8 @@ void checkStacking(const char* name, uint32_t sp, uint32_t size, int vector, int
     for (int i = first; i < mem.count; i++) {
         const Call& c = mem.log[i];
         if (c.kind == 'r') {
+            if (vector >= 0)
+                check(name, "function code of the vector", (unsigned long long)c.fc, 5); // UM 8-3
             if (vector >= 0)
                 expect(name, "a read other than the vector's",
                        c.addr >= 4u * (uint32_t)vector && c.addr + (uint32_t)c.size <= 4u * (uint32_t)vector + 4);
@@ -204,25 +212,29 @@ void testAddressErrors() {
     const struct {
         const char* name;
         uint32_t target;
-        int stack; // the most that the instruction moves the stack pointer: not compared
+        int push, pop; // what the instruction does to the stack (choice)
         int n;
         uint16_t words[3];
     } kCases[] = {
-        {"BRA.B, odd", CODE + 3, 0, 1, {0x6001}},
-        {"BRA.B, odd, back", CODE + 2 - 15, 0, 1, {0x60f1}},
-        {"BRA.W, odd", CODE + 0x105, 0, 2, {0x6000, 0x0103}},
-        {"BRA.L, odd", CODE + 0x105, 0, 3, {0x60ff, 0x0000, 0x0103}},
-        {"BNE.B, odd, taken", CODE + 0x21, 0, 1, {0x661f}},
-        {"BNE.W, odd, taken", CODE + 0x105, 0, 2, {0x6600, 0x0103}},
-        {"DBF, odd, taken", CODE + 0x105, 0, 2, {0x51c9, 0x0103}},
-        {"JMP (A0), odd", 0x3001, 0, 1, {0x4ed0}},
-        {"JMP (xxx).L, odd", 0x12345, 0, 3, {0x4ef9, 0x0001, 0x2345}},
-        {"BSR.B, odd", CODE + 0x21, 4, 1, {0x611f}},
-        {"BSR.W, odd", CODE + 0x105, 4, 2, {0x6100, 0x0103}},
-        {"JSR (A0), odd", 0x3001, 4, 1, {0x4e90}},
-        {"RTS, odd", 0x2345, 4, 1, {0x4e75}},
-        {"RTR, odd", 0x2345, 6, 1, {0x4e77}},
-        {"RTD, odd", 0x2345, 0x14, 2, {0x4e74, 0x0010}},
+        {"BRA.B, odd", CODE + 3, 0, 0, 1, {0x6001}},
+        {"BRA.B, odd, back", CODE + 2 - 15, 0, 0, 1, {0x60f1}},
+        {"BRA.W, odd", CODE + 0x105, 0, 0, 2, {0x6000, 0x0103}},
+        {"BRA.L, odd", CODE + 0x105, 0, 0, 3, {0x60ff, 0x0000, 0x0103}},
+        {"BNE.B, odd, taken", CODE + 0x21, 0, 0, 1, {0x661f}},
+        {"BNE.W, odd, taken", CODE + 0x105, 0, 0, 2, {0x6600, 0x0103}},
+        {"BEQ.B, odd, not taken", CODE + 0x21, 0, 0, 1, {0x671f}},
+        {"BEQ.W, odd, not taken", CODE + 0x105, 0, 0, 2, {0x6700, 0x0103}},
+        {"BEQ.L, odd, not taken", CODE + 0x105, 0, 0, 3, {0x67ff, 0x0000, 0x0103}},
+        {"DBF, odd, taken", CODE + 0x105, 0, 0, 2, {0x51c9, 0x0103}},
+        {"DBT, odd, not taken", CODE + 0x105, 0, 0, 2, {0x50c9, 0x0103}},
+        {"JMP (A0), odd", 0x3001, 0, 0, 1, {0x4ed0}},
+        {"JMP (xxx).L, odd", 0x12345, 0, 0, 3, {0x4ef9, 0x0001, 0x2345}},
+        {"BSR.B, odd", CODE + 0x21, 4, 0, 1, {0x611f}},
+        {"BSR.W, odd", CODE + 0x105, 4, 0, 2, {0x6100, 0x0103}},
+        {"JSR (A0), odd", 0x3001, 4, 0, 1, {0x4e90}},
+        {"RTS, odd", 0x2345, 0, 4, 1, {0x4e75}},
+        {"RTR, odd", 0x2345, 0, 6, 1, {0x4e77}},
+        {"RTD, odd", 0x2345, 0, 0x14, 2, {0x4e74, 0x0010}},
     };
     const uint16_t kSr[] = {0x2000, 0x0000, 0x2000 | T, T, 0x3000, 0x2700};
     for (const auto& k : kCases)
@@ -241,13 +253,11 @@ void testAddressErrors() {
             cpu.step();
             Registers r;
             cpu.getRegisters(r);
-            // In user mode the frame is right below the SSP
-            uint32_t sp = SSP - 12;
-            if ((sr & S) && k.stack) {
-                const uint32_t moved = ret ? sp + (uint32_t)k.stack : sp - (uint32_t)k.stack;
-                expect(name, "SSP: neither before nor after the instruction", r.ssp == sp || r.ssp == moved);
-                sp = r.ssp;
-            }
+            const uint32_t moved = (uint32_t)(k.pop - k.push);
+            const uint32_t sp = SSP - 12 + (sr & S ? moved : 0);
+            check(name, "USP", r.usp, USP + (sr & S ? 0 : moved));
+            if (k.push) check(name, "return address", mem.get((sr & S ? SSP : USP) - 4, 4), CODE + 2 * (uint32_t)k.n);
+            check(name, "D1", r.d[1], k.words[0] == 0x51c9 ? 0x20041 : 0x20042);
             if (checkFrame(name, cpu, mem, sp, 2, 3, sr, CODE, k.target & ~1u)) checkHandlerSr(name, cpu, sr);
             checkHandlerRuns(name, 3, sp); // a traced instruction with an address error is not traced (UM 8-10)
             mem.undo();
@@ -805,6 +815,29 @@ void testFirstInstruction() {
             cpu.setIPL(0);
             mem.undo();
         }
+    // setRegisters() keeps the rule (README), and so does setModel() to the same model; another model ends it
+    {
+        const char* name = "setRegisters() in front of the first instruction";
+        startHandler(name, trap, 4, true);
+        Registers r;
+        cpu.getRegisters(r);
+        cpu.setRegisters(r);
+        expect(name, "setModel() refused", cpu.setModel(Model::M68060));
+        cpu.step();
+        check(name, "PC (the first instruction runs)", pcOf(), h + 2);
+        cpu.step();
+        checkInterrupt(name, sp - 8, 0x2000, h + 2, 4);
+        mem.undo();
+        name = "another model in front of the first instruction";
+        startHandler(name, trap, 0, false);
+        expect(name, "setModel(68000) refused", cpu.setModel(Model::M68000));
+        expect(name, "CpuState::interruptHeld on a 68000", !held(cpu));
+        expect(name, "setModel(68060) refused", cpu.setModel(Model::M68060));
+        cpu.setIPL(4);
+        cpu.step();
+        checkInterrupt(name, sp - 8, 0x2000, h, 4);
+        mem.undo();
+    }
     // A saved state carries the rule
     {
         const char* name = "a state saved in front of the first instruction";
@@ -982,9 +1015,7 @@ void testOpcodeMap() {
                     cpu.getRegisters(b);
                     if (a.pc == handler(3)) { // address errors: testAddressErrors()
                         open++;
-                        const uint8_t low = (uint8_t)op;
-                        const bool notTaken = (op & 0xf000) == 0x6000 && (low & 1) && b.pc != handler(3);
-                        expect(name, "an address error on the 68040 only", b.pc == handler(3) || notTaken);
+                        expect(name, "an address error on the 68040 only", b.pc == handler(3));
                     } else if (a.sr & (M | BIT14)) { // the 68040 has T0 and another stack: registers_test.cpp
                         own++;
                         check(name, "SR", b.sr, a.sr & SR_BITS);
@@ -1072,6 +1103,32 @@ void testOperands() {
                         mem.undo();
                     }
     mem.port = 32;
+    // An operand relative to the PC: MOVE.L (8,PC),D1 and BFEXTU (6,PC){0:32},D1
+    for (int field = 0; field < 2; field++) {
+        const char* name = field ? "BFEXTU (6,PC){0:32},D1" : "MOVE.L (8,PC),D1";
+        const uint16_t move[] = {0x223a, 0x0008}, extract[] = {0xe9fa, 0x1000, 0x0006};
+        program(mem, field ? extract : move, field ? 3 : 2);
+        mem.put(CODE + 0xa, 4, 0x81828384);
+        start(cpu, mem, 0x2000);
+        cpu.step();
+        Registers r;
+        cpu.getRegisters(r);
+        check(name, "D1", r.d[1], 0x81828384);
+        check(name, "bus cycles in data space", (unsigned long long)mem.count, 2);
+        for (int i = 0; i < mem.count; i++) check(name, "function code", (unsigned long long)mem.log[i].fc, 5);
+        mem.undo();
+    }
+    // 32 address bits
+    {
+        const char* name = "MOVE.L $81000010,D1";
+        const uint16_t w[] = {0x2239, 0x8100, 0x0010};
+        program(mem, w, 3);
+        start(cpu, mem, 0x2000);
+        cpu.step();
+        if (check(name, "bus cycles", (unsigned long long)mem.count, 1))
+            check(name, "address", mem.log[0].addr, 0x81000010);
+        mem.undo();
+    }
     // An odd stack pointer: exceptions and RTE work (UM 7-9: no alignment is enforced for data)
     for (uint32_t offset = 1; offset < 4; offset++) {
         const char* name = "TRAP #0 and RTE with a misaligned SSP";
@@ -1091,6 +1148,81 @@ void testOperands() {
         check(name, "SSP after RTE", r.ssp, SSP + offset);
         mem.undo();
     }
+}
+
+// CAS and TAS: a read and always a write; without a match CAS writes the value read (UM 7-29)
+void testLocked() {
+    fill(mem);
+    const uint16_t kCas[] = {0x0ad0, 0x0cd0, 0x0ed0}; // CAS.B, .W, .L D1,D2,(A0)
+    const int kSize[] = {1, 2, 4};
+    for (int s = 0; s < 4; s++)
+        for (int match = 0; match < 2; match++) {
+            const bool tas = s == 3;
+            const int size = tas ? 1 : kSize[s];
+            char name[64];
+            snprintf(name, sizeof name, "%s of %d bytes%s", tas ? "TAS" : "CAS", size, match ? "" : ", no match");
+            const uint16_t w[] = {(uint16_t)(tas ? 0x4ad0 : kCas[s]), (uint16_t)(tas ? NOP : 0x0081)};
+            program(mem, w, 2);
+            mem.put(0x3000, 4, 0x41424344);
+            const uint32_t value = mem.get(0x3000, size), mask = 0xffffffffu >> (32 - 8 * size);
+            start(cpu, mem, 0x2000);
+            Registers r;
+            cpu.getRegisters(r);
+            r.d[1] = match ? value : value ^ 1;
+            r.d[2] = 0x11223344;
+            cpu.setRegisters(r);
+            mem.locks = mem.unlocks = 0;
+            cpu.step();
+            cpu.getRegisters(r);
+            if (check(name, "bus cycles", (unsigned long long)mem.count, 2)) {
+                expect(name, "a read, then a write", mem.log[0].kind == 'r' && mem.log[1].kind == 'w');
+                for (int i = 0; i < 2; i++) {
+                    check(name, "address", mem.log[i].addr, 0x3000);
+                    check(name, "size", (unsigned long long)mem.log[i].size, (unsigned long long)size);
+                    check(name, "function code", (unsigned long long)mem.log[i].fc, 5);
+                }
+                check(name, "value written", mem.log[1].value, tas ? value | 0x80 : match ? 0x11223344 & mask : value);
+            }
+            if (!tas) {
+                check(name, "D1 (the value read)", r.d[1], value);
+                check(name, "Z", r.sr & 4, match ? 4 : 0);
+                check(name, "busLock() calls", (unsigned long long)(mem.locks * 16 + mem.unlocks), 0x11);
+            }
+            mem.undo();
+        }
+}
+
+// MOVES: the instruction spaces (2, 6) become data spaces (1, 5); the others stay (UM 4-20, Table 4-2), and 7 is the
+// alternate space 7 there, no CPU space cycle (choice)
+void testMoves() {
+    fill(mem);
+    const int kFc[] = {0, 1, 1, 3, 4, 5, 5, 7};
+    for (int fc = 0; fc < 8; fc++)
+        for (int write = 0; write < 2; write++) {
+            char name[64];
+            snprintf(name, sizeof name, "MOVES.L %s function code %d", write ? "to" : "from", fc);
+            const uint16_t w[] = {0x0e90, (uint16_t)(write ? 0x1800 : 0x1000)}; // (A0), D1
+            program(mem, w, 2);
+            mem.put(0x3000, 4, 0x81828384);
+            start(cpu, mem, 0x2000);
+            ControlRegisters c;
+            cpu.getControlRegisters(c);
+            c.sfc = (uint32_t)(write ? 1 : fc);
+            c.dfc = (uint32_t)(write ? fc : 1);
+            expect(name, "setControlRegisters()", cpu.setControlRegisters(c));
+            cpu.step();
+            Registers r;
+            cpu.getRegisters(r);
+            check(name, "PC", r.pc, CODE + 4);
+            check(name, "CPU space cycles", (unsigned long long)(mem.cpuReads + mem.cpuWrites), 0);
+            if (check(name, "bus cycles", (unsigned long long)mem.count, 1)) {
+                expect(name, "read or write", mem.log[0].kind == (write ? 'w' : 'r'));
+                check(name, "function code", (unsigned long long)mem.log[0].fc, (unsigned long long)kFc[fc]);
+            }
+            if (write) check(name, "memory", mem.get(0x3000, 4), 0x20042);
+            else check(name, "D1", r.d[1], 0x81828384);
+            mem.undo();
+        }
 }
 
 } // namespace
@@ -1116,5 +1248,7 @@ int main() {
     testPriorities();
     testOpcodeMap();
     testOperands();
+    testLocked();
+    testMoves();
     return summary();
 }

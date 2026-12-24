@@ -158,7 +158,7 @@ cd build && ctest
   `set68060()` and `setModel()`, the get and set functions and the saved state. The second: the frames `$0` and `$2` of
   every exception, RTE of all 16 formats, address errors, every first word with trace, interrupts (none before the
   first instruction of a handler), the order of exceptions, the line F words, every other first word against the 68040
-  (in builds that have it), BKPT and the split of misaligned operands. Both list their choices, and what they leave out
+  (in builds that have it), BKPT, CAS, MOVES and the split of misaligned operands. Both list their choices, and what they leave out
   because the manual does not say it or because it comes later
 - `m68040_access_error_test` (with `YAC68K_WITH_68040`): bus errors of the 68040, written from the M68040 User's Manual
   by an author who did not know the code. Each data access of every opcode (several extension words, both modes, traced

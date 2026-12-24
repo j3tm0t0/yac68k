@@ -146,6 +146,8 @@ public:
     void write32(uint32_t a, uint32_t v, int fc) override { out(a, 4, v, fc); }
     int port = 32;
     int portWidth(uint32_t, int) override { return port; }
+    int locks = 0, unlocks = 0;
+    void busLock(bool on) override { (on ? locks : unlocks)++; }
     // CPU space: counted. Answers with answerValue, not at all, or with Cpu::busError()
     int cpuReads = 0, cpuWrites = 0;
     uint32_t cpuAddr = 0, answerValue = 0;
