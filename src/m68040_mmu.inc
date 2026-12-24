@@ -11,6 +11,14 @@
 // (src/m68040_fault.inc). A failed search makes an entry too, with which every access faults until it is flushed.
 // With the address comes the cache mode of the page, for src/m68040_cache.inc.
 //
+// The fast path (not on the chip; the results are the same without it), as on the 68030 (src/m68030_mmu.inc). After the
+// first access that an entry translates, learnEntry040() notes that no TTR matches, that a read or a write takes no
+// fault and no search, and the host memory of a fast page. translate040() then takes the address and the cache mode
+// from the entry. While the cache of the access is off, an operand inside one page and a long word of instructions go
+// straight to the host memory (hostOperand040()). The replacement counter steps and the bus cycles count as ever.
+// The accesses of TAS, CAS and CAS2 count as writes in translate040(), and never go to the host memory.
+// CpuCore::forgetXlat() drops what is known; updateTranslate040() calls it for every change of TC and the TTRs.
+//
 // Choices where the manual is open:
 // - Both pages of an operand are translated before its first bus cycle, so that no part of it is done twice. On the
 //   chip the access to the first page "always happens twice" (UM40 4-3)
@@ -67,7 +75,65 @@ template <int MODEL> uint32_t Core<MODEL>::loadAtc040(int i, uint32_t la, int fc
     inWalk_ = false;
     unit040_->atcTag_[unit][i] = atcTag040(la, fc);
     unit040_->atcData_[unit][i] = d;
+    unit040_->known_[unit][i] = 0;
     return d;
+}
+
+// The entry for la in the ATC for fc (1, 2, 5 or 6) if the bits need of known_ are set for it, or -1. A set never has
+// two entries for one address: a new one is made only if there is none
+template <int MODEL> YAC68K_HOT int Core<MODEL>::knownEntry040(uint32_t la, int fc, uint8_t need) {
+    M68040Unit& u = *unit040_;
+    const int unit = (fc & 3) - 1, shift = u.mmu_.tc & 0x4000 ? 13 : 12, set = (int)(la >> shift) & 15;
+    const uint32_t key = atcTag040(la, fc);
+    int i = set * 4 + u.way_[unit][set];
+    if (u.atcTag_[unit][i] != key) {
+        const int end = set * 4 + 4;
+        for (i = set * 4; i < end && u.atcTag_[unit][i] != key; i++) {}
+        if (i == end) return -1;
+        u.way_[unit][set] = (uint8_t)(i & 3);
+    }
+    return u.known_[unit][i] & need ? i : -1;
+}
+
+// Entry i has just translated an access to la: note what holds for the next ones. From the registers as they are now: a
+// Bus callback in the search may have changed them
+template <int MODEL> void Core<MODEL>::learnEntry040(int i, uint32_t la, int fc) {
+    M68040Unit& u = *unit040_;
+    const int unit = (fc & 3) - 1;
+    const uint32_t d = u.atcData_[unit][i];
+    uint8_t known = 0;
+    if ((u.mmu_.tc & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
+        known = M68040Unit::KNOWN_READ;
+        if ((d & (mmu040::M | mmu040::W)) == mmu040::M) known |= M68040Unit::KNOWN_WRITE;
+        const uint32_t pa = d & (0u - pageSize040());
+        CycleClass c;
+        uint8_t* const p = cyclePage(pa, fc, false, c); // the 68040 ignores the port width of a class
+        if (p) {
+            u.host_[unit][i] = p + (pa & 0xffff);
+            const int cls = c.waits ? (int)((c.waits - ext()->classWaits[0]) / 6) : 0;
+            known = (uint8_t)(known | M68040Unit::HOST_READ | cls << 4);
+            if ((known & M68040Unit::KNOWN_WRITE) && cyclePage(pa, fc, true, c) == p) known |= M68040Unit::HOST_WRITE;
+        }
+    }
+    u.known_[unit][i] = known;
+}
+
+// The host memory of an operand of size bytes (1, 2 or 4) with function code 1, 2, 5 or 6, in a page known to be a fast
+// page, with its bus cycles counted and the replacement counter stepped; nullptr: the access goes the long way. need:
+// HOST_READ or HOST_WRITE. Only while the cache of the access is off
+template <int MODEL>
+YAC68K_HOT uint8_t* Core<MODEL>::hostOperand040(uint32_t addr, int size, int fc, uint8_t need) {
+    M68040Unit& u = *unit040_;
+    const int unit = (fc & 3) - 1, i = knownEntry040(addr, fc, need);
+    const uint32_t offset = addr & (pageSize040() - 1);
+    if (i < 0 || offset + (uint32_t)size > pageSize040() || busLocked_) return nullptr;
+    u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
+    const CycleClass c = {32, extMem_ ? ext()->classWaits[u.known_[unit][i] >> 4] : nullptr, 0};
+    for (int left = size, n; left > 0; left -= n) {
+        n = pieceBytes040(addr + (uint32_t)(size - left), left);
+        chargeCycle(c, n, need == M68040Unit::HOST_WRITE);
+    }
+    return u.host_[unit][i] + offset;
 }
 
 // The physical address of la for an access with function code fc, and its cache mode. False: an ATC fault
@@ -79,6 +145,14 @@ template <int MODEL> bool Core<MODEL>::translate040(uint32_t la, int fc, bool wr
     M68040Unit& u = *unit040_;
     mode = M68040Unit::WRITE_THROUGH; // without translation (UM40 4-6)
     if (!translate040_) return true;
+    const int k = knownEntry040(la, fc, write ? M68040Unit::KNOWN_WRITE : M68040Unit::KNOWN_READ);
+    if (k >= 0) {
+        const uint32_t e = u.atcData_[space - 1][k], in = pageSize040() - 1;
+        u.atcCounter_[space - 1] = (u.atcCounter_[space - 1] + 1) & 3;
+        pa = (e & ~in) | (la & in);
+        mode = (e >> 5) & 3;
+        return true;
+    }
     if (const uint32_t t = matchTtr040(la, fc)) {
         mode = (t >> 5) & 3;
         return !(write && (t & mmu040::W));
@@ -95,6 +169,7 @@ template <int MODEL> bool Core<MODEL>::translate040(uint32_t la, int fc, bool wr
     if (!hit || (write && (d & (mmu040::R | mmu040::W | mmu040::M)) == mmu040::R && !denied))
         d = loadAtc040(i, la, fc, write);
     if (!(d & mmu040::R) || ((d & mmu040::S) && !(fc & 4)) || (write && (d & mmu040::W))) return false;
+    learnEntry040(i, la, fc);
     pa = (d & ~offset) | (la & offset);
     mode = (d >> 5) & 3;
     return true;
@@ -209,6 +284,13 @@ uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int size, int fc, bool fa
         const uint32_t v = readTranslated040(addr, n, fc, fast);
         return v << (8 * (3 - n)) | readTranslated040(addr + (uint32_t)n, 3 - n, fc, fast);
     }
+    if (fast && translate040_ && !dataCache040()) {
+        if (const uint8_t* p = hostOperand040(addr, size, fc, M68040Unit::HOST_READ)) {
+            uint32_t v = 0;
+            for (int i = 0; i < size; i++) v = v << 8 | p[i];
+            return v;
+        }
+    }
     noteAccess040(addr, size, 0, fc, false);
     if (const uint8_t why = locate040(addr, size, fc, busLocked_)) atcFault040(why);
     const M68040Unit& u = *unit040_;
@@ -220,6 +302,12 @@ uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int size, int fc, bool fa
 // For writeCycles040(), with slow040_
 template <int MODEL> void Core<MODEL>::writeSlow040(uint32_t addr, uint32_t v, int size, int fc, bool fast) {
     if (writeFaults_) return addWrite040(addr, size, v, fc);
+    if (fast && translate040_ && !dataCache040()) {
+        if (uint8_t* p = hostOperand040(addr, size, fc, M68040Unit::HOST_WRITE)) {
+            for (int i = size - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
+            return;
+        }
+    }
     const uint8_t why = locate040(addr, size, fc, true);
     if (why) return addWrite040(addr, size, v, fc, why);
     const M68040Unit& u = *unit040_;
@@ -236,6 +324,16 @@ template <int MODEL> void Core<MODEL>::writeSlow040(uint32_t addr, uint32_t v, i
 // For fetchLong040(), with slow040_
 template <int MODEL> bool Core<MODEL>::fetchSlow040(uint32_t addr, int fc) {
     if (failedFetch_) return false;
+    if (translate040_ && !instCache040()) {
+        t020_.fetching = true; // as in fetchPhysical040()
+        const uint8_t* p = hostOperand040(addr, 4, fc, M68040Unit::HOST_READ);
+        t020_.fetching = false;
+        if (p) {
+            t020_.fetchLongs++;
+            holdData_ = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+            return true;
+        }
+    }
     uint32_t pa;
     uint8_t mode;
     const bool atc = !translate040(addr, fc, false, pa, mode);
