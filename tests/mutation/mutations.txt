@@ -2562,8 +2562,8 @@
 
 [68030: TAS's fill keeps the operand byte of the old entry]
 - c.data[s] = (c.data[s] & ~(0xffu << shift)) | ((uint32_t)v << shift);
-- tasByte_ = (uint8_t)off;
-+ tasByte_ = (uint8_t)off;
+- t020_.tasByte030 = (uint8_t)off;
++ t020_.tasByte030 = (uint8_t)off;
 = equivalent: TAS's write puts its byte into the entry right after (dcTas()), before anything can read it; and a 16- or 32-bit port reads that byte again in the fill
 
 [68030: TAS's fill keeps the other long words of another tag]

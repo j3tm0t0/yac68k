@@ -230,7 +230,6 @@ public:
     void hitRead030();
     void walkTime030(int what);
     void walkAbort030();
-    uint8_t tasByte_ = 0xff; // the byte of TAS's operand while its fill reads the rest (src/m68030_cache.inc)
     void begin030();
     void charge030(uint64_t pre, uint64_t ea, uint64_t op, unsigned how);
     void chargeUnknown030();

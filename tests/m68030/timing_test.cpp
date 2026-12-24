@@ -1219,7 +1219,8 @@ void testTrace() {
 }
 
 // An instruction of a coprocessor that waits, an interrupt with frame $9, and the RTE from it. All cycles take 3 clocks
-// here (asynchronous). The handler has a NOP before the RTE, so that nothing overlaps
+// here (asynchronous), but those in CPU space: they have no bus class, so 2 clocks and no wait state (the choice of
+// the README). The handler has a NOP before the RTE, so that nothing overlaps
 void testCoprocessorFrame() {
     const char* const name = "frame $9";
     static const uint16_t waiting[] = {0x8900, 0x8900, 0x0802};
@@ -1256,8 +1257,7 @@ void testCoprocessorFrame() {
     Model m;
     m.add(find("RTE (Coprocessor)"));
     const int more = data - m.reads(), want = m.clocksAfter(0, 1) + (more > 0 ? 3 * more : more) + 3 * space;
-    // Whether a cycle in CPU space takes 2 or 3 clocks is left open
-    expect(clocks <= want && clocks >= want - space, name, "clocks of the RTE and the response", clocks, want);
+    expect(clocks == want - space, name, "clocks of the RTE and the response", clocks, want - space);
     bus.script = nullptr;
     runs++;
 }

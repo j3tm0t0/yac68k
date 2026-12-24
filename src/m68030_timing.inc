@@ -145,7 +145,7 @@ enum Walk030 {
 enum : unsigned { H30_FETCH = 1, H30_MOVEM_R = 4, H30_MOVEM_W = 8 };
 
 static inline unsigned eaHow030(int t) {
-    return t == EA30_FETCH || t == EA30_FETCH_IMM ? H30_FETCH : 0;
+    return t == EA30_FETCH || t == EA30_FETCH_IMM ? (unsigned)H30_FETCH : 0u;
 }
 
 // ---------------------------------------------------------------- what the unit does
@@ -263,6 +263,7 @@ template <int MODEL> void Core<MODEL>::walkAbort030() {
 template <int MODEL> void Core<MODEL>::begin030() {
     Timing020& t = t020_;
     t.reads030 = t.hits030 = t.hitBits030 = t.writes030 = t.writeWait030 = 0;
+    t.tasByte030 = 0xff; // also after a bus error in TAS's fill
     t.capped030 = 0;
 }
 
@@ -505,7 +506,7 @@ template <int MODEL> uint16_t Core<MODEL>::classify030(uint16_t op) {
         }
         if ((op & 0xfff0) == 0x4e40) return R30_TRAP_N;
         if ((op & 0xf140) == 0x4100) // CHK.W 0x180, .L 0x100
-            return mode == 0 ? R30_CHK_DN_DN_NO_EXCEPTION
+            return mode == 0 ? (uint16_t)R30_CHK_DN_DN_NO_EXCEPTION
                              : (uint16_t)(R30_CHK_EA_DN_NO_EXCEPTION | ((op & 0x80) ? 0 : T30_IMM_EA));
         if ((op & 0xf1c0) == 0x41c0) return R30_LEA;
         if ((op & 0xffc0) == 0x4c00) return R30_MULU_L_EA_DN | T30_IMM_EA; // MULU.L and MULS.L: the same row
@@ -610,8 +611,8 @@ template <int MODEL> uint16_t Core<MODEL>::classify030(uint16_t op) {
         switch ((op >> 3) & 3) {
         case 0:
             if (left) return dynamic ? R30_ASL_DX_DY : R30_ASL_DATA_DY;
-            return dynamic ? S30_ASR : R30_ASR_DATA_DY;
-        case 1: return dynamic ? S30_LSD : R30_LSD_DATA_DY;
+            return dynamic ? (uint16_t)S30_ASR : (uint16_t)R30_ASR_DATA_DY;
+        case 1: return dynamic ? (uint16_t)S30_LSD : (uint16_t)R30_LSD_DATA_DY;
         case 2: return R30_ROXD_DN;
         default: return dynamic ? R30_ROD_DX_DY : R30_ROD_DATA_DY;
         }

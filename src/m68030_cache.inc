@@ -207,7 +207,7 @@ template <int MODEL> uint32_t Core<MODEL>::chunkRead(uint32_t la, int i, int fc,
     const int first = i & ~(size - 1);
     const uint32_t start = pa - (uint32_t)(i - first);
     // The read of TAS's port again (dcTasRead()) is not a bus cycle of the chip: no time
-    if ((unsigned)(tasByte_ - first) < (unsigned)size) tasByte_ = 0xff;
+    if ((unsigned)(t020_.tasByte030 - first) < (unsigned)size) t020_.tasByte030 = 0xff;
     else chargeCycle(c, size, false);
     uint32_t part;
     if (p) {
@@ -291,9 +291,9 @@ template <int MODEL> uint8_t Core<MODEL>::dcTasRead(uint32_t la, uint32_t pa, in
     const uint8_t v = bus_->tasRead(pa & busMask(), fc);
     if (fill) {
         c.data[s] = (c.data[s] & ~(0xffu << shift)) | ((uint32_t)v << shift);
-        tasByte_ = (uint8_t)off; // chunkRead(): the operand's port read again takes no time
+        t020_.tasByte030 = (uint8_t)off; // chunkRead(): the operand's port read again takes no time
         const bool done = fillRest(la, fc, false, (uint8_t)(1u << off));
-        tasByte_ = 0xff;
+        t020_.tasByte030 = 0xff;
         if (done) {
             const uint32_t tag = (la & ~0xffu) | (uint32_t)fc;
             const int line = s / 4;
