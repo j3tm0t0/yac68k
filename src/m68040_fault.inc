@@ -22,7 +22,7 @@ namespace detail {
 // which; UNDO_CCR and UNDO_SYSTEM: undoCcr_, or the SR and the stack pointers are saved; UNDO_TRACE: the exception
 // being taken is a trace; UNDO_INTERRUPT: it is an interrupt; UNDO_FIELD: fieldAddr_ is the address of a bit field
 // of 5 bytes that is being read; UNDO_MOVEM: the address of a MOVEM is in movemEa_; UNDO_RESUME: that came from a frame
-// $7
+// $7; UNDO_DOUBLE (68060): fieldAddr_ is the address of a double precision operand
 
 // Before An changes in an instruction that can still start again. At most two registers do so
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::remember040(int reg) {
@@ -55,7 +55,8 @@ template <int MODEL> void Core<MODEL>::rememberSystem040(uint32_t pc) {
 // The registers as before the instruction or the exception
 template <int MODEL> void Core<MODEL>::undoInstr040() {
     Unit& u = unit();
-    if (MODEL != 6 && fpu040_->undo_) fpUndo040(); // src/m68040_fp.inc
+    if (hasFp040() && fpu040_->undo_) undoFp040(); // src/m68040_fp.inc
+    if (MODEL == 6) fpUndo060();                   // src/m68060_fp.inc
     if (undo040_ & UNDO_SYSTEM) {
         const uint16_t sr = u.undoSr_;
         tflag_ = (sr & 0x8000) != 0;
@@ -153,19 +154,12 @@ YAC68K_NOINLINE bool Core<MODEL>::tryWrite040(uint32_t addr, uint32_t v, int lef
     }
 }
 
-// A write of the instruction that did not happen
+// A write of the instruction that did not happen. No instruction has more than two. With a push before them that makes
+// three: the two bytes of UNPK, or a bit field of 3 or 5 bytes whose page became noncachable between its read and its
+// write
 template <int MODEL> void Core<MODEL>::addWrite040(uint32_t addr, int size, uint32_t v, int fc, uint8_t why) {
     M68040Unit& u = *unit040_;
-    if (writeFaults_ > 1) { // after a push: the second byte of UNPK, below the first. Nothing else has three
-        M68040Unit::Access& first = u.writes_[1];
-        if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
-            first.addr = addr;
-            first.value |= (v & 0xff) << 8;
-            first.size = 2;
-        }
-        return;
-    }
-    M68040Unit::Access& a = u.writes_[writeFaults_ ? 1 : 0];
+    M68040Unit::Access& a = u.writes_[writeFaults_];
     a.addr = addr;
     a.value = size >= 4 ? v : v & ((1u << (8 * size)) - 1);
     a.size = (uint8_t)size;
@@ -232,13 +226,12 @@ template <int MODEL> void Core<MODEL>::tasWrite040(uint32_t addr, uint32_t pa, u
     }
 }
 
-// A part of a bit field of 5 bytes, inside a long word. False: bus error. A push cannot fail before the write is done
-// (Written::PUSH_FIRST): the read of the field has pushed the line of a noncachable operand already
+// A part of a bit field of 5 bytes, inside a long word. False: it is not written, for a bus error or a push that failed
 template <int MODEL> bool Core<MODEL>::writeField040(uint32_t pa, uint32_t v, int n, uint8_t mode) {
     unit040_->cycleAddr_ = pa; // if the line fill of a copyback write fails
     const Written w = writeData040(pa, v, n, fcData(), true, mode);
-    if (w == Written::PUSHED) addPush040();
-    return w != Written::FAILED;
+    if (w == Written::PUSHED || w == Written::PUSH_FIRST) addPush040();
+    return w == Written::DONE || w == Written::PUSHED;
 }
 
 // The n = 1 to 5 bytes of a bit field, in the cycles of bfWrite(). For a frame $7, 3 bytes are a word and a byte, or a
@@ -304,16 +297,16 @@ template <int MODEL> bool Core<MODEL>::fetchLong040(uint32_t addr, int fc) {
 template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::fetchPhysical040(uint32_t pa, int fc) {
     CycleClass c;
     const uint8_t* p = cyclePage(pa, fc, false, c);
-    t020_.fetching = true; // the timing counts it as a prefetch, as in fetchLong020()
+    t020_.fetching = true; // for the timing (src/m68040_timing.inc)
     chargeCycle(c, 4, false);
     t020_.fetching = false;
-    t020_.fetchLongs++;
+    if (MODEL == 6) t020_.fetchLongs++; // it has the 68020's times for now, as in fetchLong020()
     if (p) {
         p += pa & 0xffff;
         holdData_ = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
         return true;
     }
-    if (inGroup0_) {
+    if (inGroup0_ && !deferred060(pa)) {
         holdData_ = bus_->read32(pa, fc);
         return true;
     }
@@ -403,7 +396,8 @@ void Core<MODEL>::accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const
         frame[6] = w3->addr;
         frame[7] = w3->value;
     }
-    if (w1 && (w1->why & M68040Unit::ATC_FAULT)) { // page fault: write-back 2, its data not aligned (UM40 8-27, 8-29)
+    if (w1 && ((w1->why & M68040Unit::ATC_FAULT) || (a.why & M68040Unit::PUSH))) {
+        // Of a page fault, or the first of two after a push: write-back 2, its data not aligned (UM40 8-27, 8-29)
         frame[4] = (0x80 | transfer040(*w1)) << 16;
         frame[8] = w1->addr;
         frame[9] = w1->value;
@@ -471,11 +465,12 @@ template <int MODEL> void Core<MODEL>::restart040() {
 // The end of an instruction with a write that failed. trace: a trace exception should follow
 template <int MODEL> void Core<MODEL>::finishWrites040(bool trace) {
     M68040Unit& u = *unit040_;
-    const bool two = writeFaults_ > 1;
+    const int n = writeFaults_;
+    const bool push = (u.writes_[0].why & M68040Unit::PUSH) != 0;
     writeFaults_ = 0;
     updateSlow040();
     accessError040(pc_, (u.writeLocked_ ? SSW_LK : 0) | (trace ? SSW_CT : 0), trace ? frameInstr_ : 0, u.writes_[0],
-                   u.writes_[0].why & M68040Unit::PUSH ? nullptr : &u.writes_[0], two ? &u.writes_[1] : nullptr);
+                   !push ? &u.writes_[0] : n > 2 ? &u.writes_[1] : nullptr, n > 1 ? &u.writes_[n - 1] : nullptr);
     finishTiming020();
 }
 
@@ -490,23 +485,25 @@ template <int MODEL> void Core<MODEL>::restartPush040() {
 // ---------------------------------------------------------------- RTE
 
 // RTE of frame $7 at sp, whose first two long words are hi and lo (UM40 8-25, 8-27, 8-30). More than one continuation
-// bit is undefined; here the first of CP, CU, CT and CM counts (a choice)
+// bit is undefined; here the first of CP, CU, CT and CM counts (a choice). Without the FPU nothing is pending for CP,
+// and CU gives frame $4, whose address of the faulted instruction is not in frame $7: it gets the stacked PC (a choice)
 template <int MODEL> void Core<MODEL>::rteAccess040(uint32_t sp, uint32_t hi, uint32_t lo) {
     const uint32_t ea = read<4>(sp + 8);
     const uint32_t ssw = read<2>(sp + 12);
     int vector = 0, format = 2;
     if (ssw & SSW_CP) {
-        vector = fpu040_->calls_->pendingPostInstruction(*fpu040_);
+        if (hasFp040()) vector = fpu040_->calls_->pendingPostInstruction(*fpu040_);
         format = 3;
     } else if (ssw & SSW_CU) {
         vector = 11;
+        if (!hasFp040()) format = 4;
     } else if (ssw & SSW_CT) {
         vector = 9;
     }
     a_[7] = sp + 60;
     setSR((uint16_t)(hi >> 16));
-    if (vector) { // its frame goes where the last 6 words of this one are, if the SR has the same S and M
-        fpException040(format, vector, hi << 16 | lo >> 16, ea);
+    if (vector) { // its frame goes where the last words of this one are, if the SR has the same S and M
+        fpException040(format, vector, hi << 16 | lo >> 16, ea, hi << 16 | lo >> 16);
         return;
     }
     const bool movem = (ssw & (SSW_CP | SSW_CU | SSW_CT | SSW_CM)) == SSW_CM;
@@ -566,7 +563,9 @@ template <int MODEL> void Core<MODEL>::skipEa040(int mode, int reg) {
     if (mode < 5) return;
     const uint16_t ext = readExt();
     if (mode == 7 && reg == 1) readExt();
-    if ((mode == 6 || (mode == 7 && reg == 3)) && (ext & 0x0100)) {
+    const bool pc = mode == 7 && reg == 3;
+    if (mode == 6 || pc) noteIndexed040(ext, pc); // for the timing, as indexed020()
+    if ((mode == 6 || pc) && (ext & 0x0100)) {
         const int base = (ext >> 4) & 3, outer = ext & 3; // 0, 1: none, 2: a word, 3: a long word
         for (int n = (base > 1 ? base - 1 : 0) + (outer > 1 ? outer - 1 : 0); n > 0; n--) readExt();
     }

@@ -13,12 +13,13 @@
 //   read the operand (c.length bytes) for kControlIn, and for kOperandIn if Fpu060::readsOperand(c)
 //   v = fpu.execute(c, address, data);
 //   store data, if transfer is kControlOut, or kOperandOut and fpu.storesData()
-//   the store of kOperandOut fails: fpu.undoStore(), and the instruction starts again later
-//   v not 0: take it after the instruction, PC of the next one, frame fpu.frameFormat(): $2 or $3
+//   the store of kOperandOut or kControlOut fails: fpu.undoStore(), and the instruction starts again later
+//   v not 0: take it after the instruction, PC of the next one, frame fpu.frameFormat(): $2 or $3. If the frame cannot
+//   be written: fpu.undoStore(), as above; also for the exceptions of condition() and unimplementedCondition()
 //
 // FMOVEM of FP registers with the list in the instruction: pendingException(), then registerList() with readRegister()
-// or writeRegister(). FBcc and FNOP: pendingException(), then condition(). FScc, FDBcc and FTRAPcc: pendingException(),
-// then unimplementedCondition(). FSAVE and FRESTORE never ask for the exception.
+// or writeRegister(); a failed access: undoStore(). FBcc and FNOP: pendingException(), then condition(). FScc, FDBcc
+// and FTRAPcc: pendingException(), then unimplementedCondition(). FSAVE and FRESTORE never ask for the exception.
 //
 // FSAVE: saveFrame(), write the frame, then frameSaved(). FRESTORE: read the first long word; frameLength() 0 is a
 // format error (vector 14); otherwise read the rest of the frame, then restoreFrame().
@@ -49,9 +50,18 @@ public:
     // Whether execute() needs the operand of kOperandIn. False for packed decimal, which always traps
     static bool readsOperand(const Command& c);
 
+    // FPCR, FPSR and FPIAR at once, for a debugger: false, and nothing changes, if FPCR or FPSR has a bit that does not
+    // exist. FSAVE then writes no NULL frame, as after an instruction. A pending exception stays pending
+    bool setControlRegisters(uint32_t fpcr, uint32_t fpsr, uint32_t fpiar);
+    void setStatus(uint32_t) = delete; // it would not follow that rule
+
     // The vector of the exception to take before the next FP instruction other than FSAVE and FRESTORE, or 0. It stays
     // until FSAVE (68060UM 6-35, D-14).
     int pendingException() const { return pending_; }
+    // The same, but 0 for one that only the next FP instruction reports (a "pre-instruction exception", 68060UM 6-19):
+    // that of an instruction with an FP register as destination, BSUN and divide by zero (Table 6-10). After
+    // restoreFrame() any other than these two counts, as the frame does not have the difference. For RTE (8-20)
+    int postInstructionException() const { return waits_ ? 0 : pending_; }
 
     // Executes a command, except FMOVEM of FP registers. Call it only if pendingException() is 0; otherwise it changes
     // nothing and returns that vector. address: of the instruction. data: as for Fpu::execute().
@@ -68,13 +78,18 @@ public:
 
     // After execute() of kOperandOut: whether data is to be stored. False only for vector 55
     bool storesData() const { return storesData_; }
-    // After execute() of kOperandOut, if the store failed and the instruction will start again: FPSR, FPIAR, used() and
-    // pendingException() are as before it. Not for kControlOut, which needs no undo
+    // After execute() of kOperandOut or kControlOut, or registerList(), if an access failed and the instruction will
+    // start again; also after execute(), condition() or unimplementedCondition() has returned a vector, if the frame of
+    // that exception could not be written: FPSR, FPIAR, used() and pendingException() are as before it. So a NULL state
+    // stays NULL (UM60 6-36, D-17: the instruction has not been executed). Not after a vector that was pending before
     void undoStore();
+    // FMOVEM of FP registers: as FpuRegisters::registerList(), and remembers the state for undoStore()
+    int registerList(const Command& c, uint32_t dn, uint8_t list[8]);
 
-    // FBcc and FNOP. Returns 48 (BSUN), which is also pending then, or 0. BSUN does not change FPIAR. Call it only if
+    // FBcc and FNOP. Returns 48 (BSUN), which is also pending then, or 0. BSUN loads FPIAR with
+    // address, that of the instruction (UM 6-7, 6-24); without the exception FPIAR stays. Call it only if
     // pendingException() is 0; otherwise it changes nothing and returns that vector.
-    int condition(uint16_t predicate, bool& result);
+    int condition(uint16_t predicate, uint32_t address, bool& result);
     // FScc, FDBcc and FTRAPcc: loads FPIAR and returns 11, for a frame $2. Call it only if pendingException() is 0;
     // otherwise it changes nothing and returns that vector.
     int unimplementedCondition(uint32_t address);
@@ -99,16 +114,18 @@ public:
 private:
     Extended operand_;
     uint8_t pending_, frameFormat_;
-    bool storesData_;
+    bool storesData_, waits_; // waits_: only valid if pending_ is not 0
     struct {
         uint32_t fpsr, fpiar;
         bool used;
-    } before_; // the last kOperandOut
+    } before_; // the last execute(), registerList(), condition() or unimplementedCondition()
+
+    void remember();
 
     void start(uint32_t address);
     void operate(const Command& c, const uint32_t data[3]);
     int store(const Command& c, uint32_t data[3]);
-    void trap(int vector, uint16_t word, Extended source);
+    void trap(int vector, uint16_t word, Extended source, bool waits);
     void clearException();
 };
 

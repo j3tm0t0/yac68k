@@ -63,8 +63,8 @@ template <int MODEL> bool Core<MODEL>::modified060(uint32_t addr) const {
     if (mode == 0) return false;
     switch (op >> 12) {
     case 0x0:
-        if (op & 0x100) return mode != 1 && size != 0; // BCHG, BCLR, BSET Dn; not BTST and MOVEP
-        if ((op & 0xf00) == 0x800) return size != 0;   // the same with #n
+        if (op & 0x100) return size != 0; // BCHG, BCLR, BSET Dn; not BTST
+        if ((op & 0xf00) == 0x800) return size != 0; // the same with #n
         if (size == 3) return (op & 0x800) != 0;       // CAS; CHK2 and CMP2 have no write
         return (op & 0xf00) != 0xc00 && (op & 0xf00) != 0xe00; // ORI, ANDI, SUBI, ADDI, EORI; not CMPI and MOVES
     case 0x4:
@@ -86,8 +86,7 @@ template <int MODEL> bool Core<MODEL>::modified060(uint32_t addr) const {
         return addr == a_[x] && (x == (op & 7) ? snapA_[x] - addr > (x == 7 && size == 0 ? 2u : 1u << size)
                                               : addr != snapA_[x]);
     case 0xe:
-        if (size != 3) return false;
-        if (!(op & 0x800)) return true; // the shifts of a word
+        if (!(op & 0x800)) return true; // the shifts of a word; those of a register have no operand to ask about
         return (op & 0x700) == 0x200 || (op & 0x700) == 0x400 || (op & 0x700) >= 0x600; // BFCHG, BFCLR, BFSET, BFINS
     default: return false;
     }
@@ -96,13 +95,19 @@ template <int MODEL> bool Core<MODEL>::modified060(uint32_t addr) const {
 // For writeSlow040(): both pages of the operand are translated before its first bus cycle
 template <int MODEL> void Core<MODEL>::writeSlow060(uint32_t addr, uint32_t v, int size, int fc, bool fast) {
     noteAccess040(addr, size, v, fc, true);
-    if (!busLocked_ || addr != unit060_->lockedAddr_) // of TAS and CAS checkLocked040() has done it
+    if (!busLocked_) // of TAS and CAS checkLocked040() has done it
         if (const uint8_t why = locate040(addr, size, fc, true)) atcFault040(why);
     if (lock060_) fast = false; // an operand of the lock of BUSCR goes to the Bus, as those of CAS
     const M68060Unit& u = *unit060_;
     const int rest = size - u.firstPart_;
     writeData040(u.physical_[0], v >> (8 * rest), u.firstPart_, fc, fast, u.mode_[0]);
     if (rest) writeData040(u.physical_[1], v, rest, fc, fast, u.mode_[1]);
+}
+
+// n bytes of the operand in progress, on its first or second page, at pa: through the data cache with that page's mode
+template <int MODEL>
+void Core<MODEL>::writePart060(int page, uint32_t pa, uint32_t v, int n, int fc, bool fast) {
+    if (n > 0) writeData040(pa, v, n, fc, fast, unit060_->mode_[page]);
 }
 
 // A part of a write that goes to memory, for writeData040(). False is only for the 68040
@@ -126,7 +131,7 @@ void Core<MODEL>::writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bo
             writeRest040(pa, part, n, fc, fast); // cannot fail
         } else if (!tryWrite040(pa, part, n, fc, fast)) {
             const M68060Unit& u = *unit060_;
-            lose060(faultStatus060() | FSLW_SBE, undo040_ & UNDO_FIELD ? u.fieldAddr_ : u.access_.addr);
+            lose060(faultStatus060() | FSLW_SBE, undo040_ & (UNDO_FIELD | UNDO_DOUBLE) ? u.fieldAddr_ : u.access_.addr);
         }
         pa += (uint32_t)n;
         left -= n;
@@ -190,11 +195,17 @@ template <int MODEL> void Core<MODEL>::noteFetch060(bool atc) {
 }
 
 // The FSLW of the access in access_ (UM60 8-22 to 8-24). Choices:
-// - LK is set for every bus error of a table search, as 8-22 lists the table searches as locked
+// - LK is that of the access that failed: the operand of TAS and CAS, and of a table search only its locked
+//   read-modify-write (Figure 4-9), which searchTables040() notes. 8-22 lists "table searches" without more. The
+//   translation for TAS and CAS comes before their lock
 // - An instruction fetch has SIZE = long
 // - A copyback write whose line cannot be read has RW = write, or both, and RE
 // - A bit field in more than one byte has SIZE = long if it is not in 2 bytes; the two parts of one in 5 bytes are the
 //   first and a later access of one operand
+// - A double precision operand has SIZE = double ("the original access size"), though the core accesses it as two long
+//   words. It is misaligned if its address is not a multiple of 8; what is beyond the next one is the later access.
+//   Extended precision and packed decimal operands and FMOVEM: the manual has no size for them, so each long word is an
+//   operand
 template <int MODEL> uint32_t Core<MODEL>::faultStatus060() const {
     const M68060Unit& u = *unit060_;
     const Unit040::Access& a = u.access_;
@@ -202,19 +213,17 @@ template <int MODEL> uint32_t Core<MODEL>::faultStatus060() const {
     if ((a.fc & 3) == 2) { // MOVES has no such function code left
         uint32_t why = u.fetchFault_;
         if (!why) why = a.why ? mmu060::PF : FSLW_RE; // it came with loadState()
-        return v | why | (why & mmu060::TWE ? FSLW_LK : 0) | FSLW_READ | FSLW_LONG | FSLW_IO |
-               (u.extensionWord_ ? FSLW_MA : 0);
+        return v | why | FSLW_READ | FSLW_LONG | FSLW_IO | (u.extensionWord_ ? FSLW_MA : 0);
     }
     if ((a.fc & 3) != 1) v |= FSLW_ALTERNATE;
     v |= modified060(a.addr) ? FSLW_READ | FSLW_WRITE : a.write ? FSLW_WRITE : FSLW_READ;
     const bool field = (undo040_ & UNDO_FIELD) != 0; // of 5 bytes
     const bool line = (a.why & Unit040::LINE) != 0; // MOVE16: SIZE = 11, TT = 01
     v |= line ? FSLW_LONG | FSLW_WORD | FSLW_LINE : field || a.size > 2 ? FSLW_LONG : a.size == 2 ? FSLW_WORD : 0;
-    if (locked040() || (a.why & Unit040::LOCKED)) v |= FSLW_LK;
+    if (locked040()) v |= FSLW_LK; // not for the translation of TAS and CAS, which comes before their lock
     bool later = field && a.addr != u.fieldAddr_;
     if (a.why & Unit040::ATC_FAULT) { // a fault of the MMU
         v |= u.fault_;
-        if (u.fault_ & mmu060::TWE) v |= FSLW_LK;
         if (a.why & Unit040::SECOND_PAGE) later = true;
     } else {
         v |= a.write && !(a.why & Unit040::FILL) ? FSLW_WE : FSLW_RE;
@@ -224,7 +233,22 @@ template <int MODEL> uint32_t Core<MODEL>::faultStatus060() const {
         if (before) later = true;
         if (slow040_) v |= u.matched_[before >= u.firstPart_ ? 1 : 0];
     }
+    if (undo040_ & UNDO_DOUBLE) {
+        v |= FSLW_LONG | FSLW_WORD; // SIZE = 11
+        // The bytes of the long word in access_ before the one that failed. On the second page the difference of the
+        // physical addresses is another number, but not a small one: always a later access
+        const uint32_t done = !a.why ? u.cycleAddr_ - (slow040_ ? u.physical_[0] : a.addr)
+                              : a.why & Unit040::SECOND_PAGE ? u.firstPart_
+                              : 0;
+        later = a.addr + done - u.fieldAddr_ >= 8 - (u.fieldAddr_ & 7);
+    }
     return later ? v | FSLW_MA : v;
+}
+
+// Before the accesses to a double precision operand at addr. The caller clears UNDO_DOUBLE after them
+template <int MODEL> void Core<MODEL>::beginDouble060(uint32_t addr) {
+    unit060_->fieldAddr_ = addr;
+    undo040_ |= UNDO_DOUBLE;
 }
 
 // Frame $4 with vector 2 (UM60 8-21), and the handler
@@ -257,7 +281,7 @@ template <int MODEL> void Core<MODEL>::restart060() {
     // the opword (UM60 8-22, 8.4.4.2); MA says that it was a later bus cycle or an extension word
     uint32_t addr = u.access_.addr;
     if (fslw & FSLW_IO) addr = frameInstr_;
-    else if (undo040_ & UNDO_FIELD) addr = u.fieldAddr_;
+    else if (undo040_ & (UNDO_FIELD | UNDO_DOUBLE)) addr = u.fieldAddr_;
     if (writeFaults_) { // an earlier buffered write or push of this instruction failed: that error comes now
         fslw = u.lostStatus_;
         addr = u.lostAddr_;

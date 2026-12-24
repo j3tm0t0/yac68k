@@ -1,5 +1,5 @@
-// Tests of the MC68060 with the state of another model: a fetch that failed on a 68040 and is tried again on the
-// 68060, through setModel() and loadState(); the fields of CpuState that the 68060 does not have; the frame $4 of a
+// Tests of the MC68060 with the state of another model: a fetch that failed on a 68040 and is used on the 68060,
+// through setModel() and loadState(); the fields of CpuState that the 68060 does not have; the frame $4 of a
 // write and of a locked access that fail. Needs the 68040 in the build as well.
 #include <stdio.h>
 #include <string.h>
@@ -101,18 +101,20 @@ bool pendingFetch040() {
     return s.failedFetch != 0 && cpu.pc() == kFault - 2;
 }
 
-// The 68060 runs the last NOP, whose word was there, and then tries the fetch again; it fails, and frame $4 has the PC
-// of the instruction whose word failed (UM60 5-12, 8-21)
+// The 68060 runs the last good word. The one that failed is an access error when it is to run, with its PC (UM60 5-12)
 void checkFrame(const char* name) {
-    cpu.step();
-    cpu.step();
     printf("%s\n", name);
+    cpu.step();
+    CHECK_EQ(cpu.pc(), kFault);
+    cpu.step();
     CHECK_EQ(cpu.pc(), kHandler);
     Registers r;
     cpu.getRegisters(r);
     CHECK_EQ(r.ssp, kSsp - 16);
     CHECK_EQ(bus.get32(kSsp - 16) & 0xffff, kFault >> 16);
     CHECK_EQ(bus.get32(kSsp - 14), kFault);
+    CHECK_EQ(bus.get32(kSsp - 8), kFault);
+    CHECK_EQ(bus.get32(kSsp - 4), 0x01468020); // IO, RE; long word, FC 6
     CHECK_EQ(bus.get32(kSsp - 12) & 0xffff, 0x4008); // frame $4, vector 2
 }
 
@@ -189,6 +191,21 @@ void testOtherFields() {
         s.interruptHeld = false; // the 68060's, after reset
         CHECK_EQ(cpu.loadState(s), 1);
     }
+    // Stopped, with the first word of the 68060's LPSTOP as IRD: on another model that is no LPSTOP, so 4 bytes back
+    s = good;
+    s.model = Model::M68000;
+    s.interruptHeld = false;
+    s.vbr = s.sfc = s.dfc = s.cacr = s.holdAddr = s.holdData = 0;
+    s.holdValid = false;
+    s.overlap = 0;
+    s.stopped = true;
+    s.ird = 0xf800;
+    s.pc = 0x2006;
+    CHECK_EQ(cpu.loadState(s), 1);
+    CHECK_EQ(cpu.pc(), 0x2002);
+    s.model = Model::M68060;
+    CHECK_EQ(cpu.loadState(s), 1);
+    CHECK_EQ(cpu.pc(), 0x2000);
     s = good;
     s.t0flag = true;
     CHECK_EQ(cpu.loadState(s), 0);

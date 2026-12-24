@@ -5,6 +5,7 @@
 // without the error: after the restart everything has to be the same, but for the writes that the manual calls
 // non-recoverable (8-25). It does so with precise writes, and with the store buffer (ESB), where the error comes after
 // the instruction and the write is lost. The other tests have literal values.
+#include <setjmp.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -32,6 +33,8 @@ const uint32_t kMa = 1u << 27, kLk = 1u << 25, kRead = 1u << 24, kWrite = 1u << 
                kIo = 1u << 15, kSbe = 1u << 13, kRe = 1u << 5, kWe = 1u << 4, kTtr = 1u << 3;
 uint32_t tm(int fc) { return (uint32_t)fc << 16; }
 
+const uint32_t kNone = 0x7ffffff1; // no access goes there
+
 struct Access {
     uint32_t address, value;
     int size, fc;
@@ -43,7 +46,10 @@ struct Bus : public m68k::Bus {
     m68k::Cpu* cpu = nullptr;
     std::vector<Access> log;
     int fail = -1;           // the number of the access that fails
-    uint32_t device = 1;     // or every access to this address
+    uint32_t device[2] = {kNone, kNone}; // or every access to these addresses
+    bool writesOnly = false;             // of those, only the writes
+    uint32_t leave = kNone;              // an access to this address leaves step()
+    jmp_buf out_;
     bool locked = false;
 
     uint32_t get(uint32_t a, int size) const {
@@ -55,14 +61,16 @@ struct Bus : public m68k::Bus {
         for (int i = size - 1; i >= 0; i--, v >>= 8) ram[(a + (uint32_t)i) % kSize] = (uint8_t)v;
     }
     uint32_t in(uint32_t a, int size, int fc) {
-        const bool bad = (int)log.size() == fail || a == device;
+        const bool bad = (int)log.size() == fail || (!writesOnly && (a == device[0] || a == device[1]));
         log.push_back(Access{a, get(a, size), size, fc, false, locked});
+        if (a == leave) longjmp(out_, 1);
         if (bad) cpu->busError(a, false, fc);
         return get(a, size);
     }
     void out(uint32_t a, int size, uint32_t v, int fc) {
-        const bool bad = (int)log.size() == fail || a == device;
+        const bool bad = (int)log.size() == fail || a == device[0] || a == device[1];
         log.push_back(Access{a, v, size, fc, true, locked});
+        if (a == leave) longjmp(out_, 1);
         if (bad) cpu->busError(a, true, fc);
         put(a, size, v);
     }
@@ -105,7 +113,8 @@ struct Tester {
         r.pc = kCode;
         r.sr = 0x2700;
         bus.fail = -1;
-        bus.device = 1;
+        bus.device[0] = bus.device[1] = bus.leave = kNone;
+        bus.writesOnly = false;
     }
     void control(uint32_t cacr, uint32_t tc = 0, uint32_t dtt0 = 0, int fc = 0) {
         m68k::ControlRegisters c;
@@ -158,7 +167,7 @@ struct Counts {
 
 // The opcode with other words behind it, in user mode. kind 1: an index and misaligned operands; kind 2: the same with
 // a memory indirect mode
-void setup(uint32_t op, int kind) {
+void setup(uint32_t op, int kind, bool supervisor) {
     t.clear();
     for (uint32_t i = 0; i < 0x6000; i++) t.bus.ram[kData + i] = (uint8_t)(i * 7 + (i >> 8));
     std::vector<uint32_t> words = {op};
@@ -168,34 +177,45 @@ void setup(uint32_t op, int kind) {
     for (uint32_t i = 0; i < 8; i++) t.r.d[i] = i == 3 ? 0x12 : i == 0 ? 0x20 : 0x01010101 * (i + 1);
     for (uint32_t i = 0; i < 7; i++) t.r.a[i] = kData + 0x600 * (i + 1) + (kind ? 1 : 0);
     t.r.usp = kData + 0x5000;
-    t.r.sr = 0x0015;
+    t.r.sr = supervisor ? 0x2015 : 0x0015;
     if (kind == 2) // the pointers of ([An])
         for (uint32_t i = 0; i < 7; i++) t.bus.put(t.r.a[i], 4, kData + 0x600 * (i + 1) + 0x101);
 }
 
-// caches: both caches on, but NAD and NAI, so that every operand has its own bus cycles:
-// no line fills and no pushes
-void testEveryAccess(bool buffered, bool caches) {
+// caches: both caches on, but NAD and NAI, so that every operand has its own bus cycles: no line fills and no pushes.
+// In supervisor mode only instructions that take no exception, so that every data access is one of the instruction
+void testEveryAccess(bool buffered, bool supervisor, bool caches) {
     Counts n;
     static uint8_t after[kSize];
     const uint32_t cacr = (buffered ? 0x20000000 : 0) | (caches ? 0xc000c000 : 0);
     t.control(cacr);
     for (uint32_t opcode = 0; opcode < 0xf000 && failures < 40; opcode++) {
-        // Of the registers in bits 2-0, 0, 1, 6 and 7 are enough. $4E40-$4E7F has other instructions there
+        // Of the registers in bits 2-0, 0, 1, 6 and 7 are enough, but for MOVEM, which may load its own base register.
+        // $4E40-$4E7F has other instructions there
         const uint32_t reg = opcode & 7;
-        if (reg > 1 && reg < 6 && (opcode & 0x38) != 0x38 && (opcode & 0xffc0) != 0x4e40) continue;
+        const bool movem = (opcode & 0xfb80) == 0x4880;
+        if (reg > 1 && reg < 6 && (opcode & 0x38) != 0x38 && (opcode & 0xffc0) != 0x4e40 && !movem) continue;
+        if (supervisor && (opcode & 0xfffe) == 0x4e7a) continue; // MOVEC would change the next instructions
         for (int kind = 0; kind < 3; kind++) {
-            setup(opcode, kind);
+            setup(opcode, kind, supervisor);
             t.start();
             const m68k::Registers want = t.step();
             const std::vector<Access> log = t.bus.log;
             memcpy(after, t.bus.ram, kSize);
             if (want.pc == Tester::handler(2)) continue;
+            if (supervisor && want.pc >= Tester::handler(0) && want.pc < Tester::handler(64)) continue;
+            bool frameRead = false; // the frame of the access error is where the instruction reads
+            bool vectorWritten = false; // MOVEM with an indirect address of 0 writes the vector of the access error
+            for (const Access& a : log) {
+                frameRead = frameRead || (supervisor && !a.write && a.address < kStack && a.address + 32 > kStack);
+                vectorWritten = vectorWritten || (supervisor && a.write && a.address < 0x100);
+            }
+            if (vectorWritten) continue;
             for (int k = 0; k < (int)log.size() && failures < 40; k++) {
-                NAME("%s%s, opcode %04lx, words %d, access %d", buffered ? "buffered" : "precise", caches ? ", caches" : "",
-                     (unsigned long)opcode, kind, k);
+                NAME("%s, %s%s, opcode %04lx, words %d, access %d", buffered ? "buffered" : "precise",
+                     supervisor ? "supervisor" : "user", caches ? ", caches" : "", (unsigned long)opcode, kind, k);
                 const Access& a = log[(size_t)k];
-                setup(opcode, kind);
+                setup(opcode, kind, supervisor);
                 t.start();
                 t.bus.fail = k;
                 m68k::Registers now = t.step();
@@ -210,7 +230,8 @@ void testEveryAccess(bool buffered, bool caches) {
                     continue;
                 }
                 check("the bus is locked", t.bus.locked, 0);
-                const bool operand = a.fc == 1; // the program runs in user mode, exception processing not
+                // In user mode the accesses of exception processing have another function code
+                const bool operand = supervisor || a.fc == 1;
                 bool partly = false;
                 if ((a.fc & 3) == 2 && now.pc != Tester::handler(2)) { // a word that the instruction does not need
                     n.fetches++;
@@ -226,8 +247,9 @@ void testEveryAccess(bool buffered, bool caches) {
                 }
                 check("vector 2", now.pc, Tester::handler(2));
                 check("format", t.bus.get(sp + 6, 2), 0x4008);
-                check("SR in the frame: S", t.bus.get(sp, 2) & 0x2000, 0);
-                check("SSP", sp, kStack - 16);
+                const bool after1 = (fslw & kSbe) && want.pc != Tester::handler(3); // the instruction is complete
+                check("SR in the frame: S", t.bus.get(sp, 2) & 0x2000, (after1 ? want.sr : t.r.sr) & 0x2000);
+                check("SSP", sp, (after1 ? want.ssp : kStack) - 16);
                 if ((a.fc & 3) == 2) {
                     n.fetches++;
                     check("fault address of an instruction", address, pc);
@@ -238,7 +260,8 @@ void testEveryAccess(bool buffered, bool caches) {
                     const uint32_t bytes = size == 0 ? 1 : size == 1 ? 2 : 5; // 5: a bit field
                     check("the access is in the operand", a.address - address < bytes, 1);
                     check("RE, WE", fslw & 0x7ff0, a.write ? (fslw & kSbe) | kWe : kRe);
-                    check("TM", fslw & 0x1f0000, tm(a.fc));
+                    // MOVES has function code 0 here: TT = 10 (UM 8-22)
+                    check("TT, TM", fslw & 0x1f0000, tm(a.fc) | (a.fc & 3 ? 0 : 2u << 19));
                     check("LK", (fslw & kLk) != 0, locked);
                     check("RW", (fslw & (a.write ? kWrite : kRead)) != 0, 1);
                 }
@@ -276,10 +299,8 @@ void testEveryAccess(bool buffered, bool caches) {
                     for (int b = 0; b < x.size && !x.write; b++)
                         partly = partly || written.count((x.address + (uint32_t)b) % kSize);
                 }
-                if (partly) {
-                    n.partly++;
-                    continue;
-                }
+                if (partly) n.partly++;
+                if (partly || frameRead) continue;
                 now = t.step();
                 check("PC after RTE", now.pc, kCode);
                 check("SR after RTE", now.sr, t.r.sr);
@@ -288,20 +309,25 @@ void testEveryAccess(bool buffered, bool caches) {
                 check("PC after the restart", now.pc, want.pc);
                 check("SR after the restart", now.sr, want.sr);
                 check("SSP after the restart", now.ssp, want.ssp);
-                for (uint32_t i = want.ssp; i < kStack; i++)
-                    check("the frame of the exception", t.bus.ram[i], after[i]);
+                std::set<uint32_t> pushed; // the frame of an exception, or what the instruction writes there itself
+                for (const Access& x : log) {
+                    for (int b = 0; b < x.size && x.write; b++) pushed.insert(x.address + (uint32_t)b);
+                }
+                for (uint32_t i = want.ssp; i < kStack; i++) {
+                    if (!supervisor || pushed.count(i)) check("the stack", t.bus.ram[i], after[i]);
+                }
                 for (uint32_t i = kData; i < kSize; i++) {
                     if (!check("memory after the restart", t.bus.ram[i], after[i])) break;
                 }
             }
         }
     }
-    NAME("%s%s", buffered ? "buffered" : "precise", caches ? ", caches" : "");
+    NAME("%s, %s%s", buffered ? "buffered" : "precise", supervisor ? "supervisor" : "user", caches ? ", caches" : "");
     printf("  %s: %lu restarts (%lu in exception processing), %lu lost writes (%lu with an odd target), "
            "%lu non-recoverable, %lu fetches, %lu double faults\n",
            test, n.precise, n.frames, n.lost, n.discarded, n.partly, n.fetches, n.halts);
     check("restarts", n.precise > 50000, 1);
-    check("restarts in exception processing", n.frames > 5000, 1);
+    check("restarts in exception processing", n.frames > 5000, !supervisor);
     check("lost writes", n.lost > 5000, buffered);
     check("non-recoverable writes", n.partly > 500, !buffered);
 }
@@ -315,7 +341,7 @@ void once(const char* name, std::vector<uint32_t> words, uint32_t device, uint32
     t.r.a[0] = a0;
     t.r.a[1] = kData + 0x100;
     t.r.d[1] = 0x11223344;
-    t.bus.device = device;
+    t.bus.device[0] = device;
     t.start();
     const m68k::Registers now = t.step();
     t.frame(now, done ? now.sr : 0x2700u, done ? kCode + 2 * (uint32_t)words.size() : kCode, address, fslw);
@@ -358,8 +384,105 @@ void testStatus() {
         t.control(0, mode << 8);
         once("MOVE.L D1,(A0), no ESB", {0x2081}, d, d, false, d, w);
     }
+    // An operand on two pages, one with precise writes: each part is as its own page (UM 5-14)
+    for (int precise = 0; precise < 2; precise++) {
+        for (int part = 0; part < 2; part++) {
+            t.control(esb);
+            m68k::Mmu060Registers m;
+            memset(&m, 0, sizeof m);
+            m.dtt0 = 0x0000c000 | (precise == 0 ? 0x40 : 0); // $00xxxxxx
+            m.dtt1 = 0x0100c000 | (precise == 1 ? 0x40 : 0); // $01xxxxxx
+            check("setMmu060Registers()", t.cpu.setMmu060Registers(m), 1);
+            const bool lost = part != precise;
+            once("MOVE.L D1,(A0) on two pages", {0x2081}, part ? 0x01000000 : 0x00fffffe, 0x00fffffe, lost, 0x00fffffe,
+                 w | kTtr | (part ? kMa : 0) | (lost ? kSbe : 0));
+            NAME("BFCHG (A0){4:32} on two pages, part %d, precise %d", part, precise);
+            t.clear();
+            t.code({0xead0, 0x0100});
+            t.r.a[0] = 0x00fffffe;
+            t.bus.device[0] = part ? 0x01000000 : 0x00fffffe;
+            t.bus.writesOnly = true;
+            t.start();
+            const m68k::Registers now = t.step();
+            t.frame(now, lost ? now.sr : 0x2700u, lost ? kCode + 4 : kCode, 0x00fffffe,
+                    w | kRead | kTtr | (part ? kMa : 0) | (lost ? kSbe : 0));
+        }
+    }
     t.control(esb);
     once("TAS (A0), ESB", {0x4ad0}, d, d, false, d, kLk | kRead | kWrite | tm(5) | kRe);
+}
+
+// Operands of the FPU. A double precision operand is one access with SIZE = 11 (UM 8-23) and the address of its first
+// byte (8-22). MA: beyond the next multiple of 8, so never if it is aligned. Each other long word is an access
+void testFpOperands() {
+    const uint32_t d = kData, two = kLong | kWord | tm(5);
+    const uint32_t r = kRead | two | kRe, w = kWrite | two | kWe;
+    m68k::M68060FpuRegisters f;
+    memset(&f, 0, sizeof f);
+    f.fp[0].signExp = 0x3fff;
+    f.fp[0].mant = 0x8000000000000000ull;
+    check("setRegisters() of the FPU", t.fpu.setRegisters(f), 1);
+    static const struct {
+        uint32_t offset, device;
+        bool ma;
+    } doubles[] = {{0, 0, false}, {0, 4, false}, {4, 4, false}, {4, 8, true},  {2, 2, false},
+                   {2, 4, false}, {2, 6, false}, {2, 8, true},  {1, 1, false}, {7, 7, false},
+                   {7, 8, true},  {7, 14, true}};
+    for (const auto& c : doubles) {
+        const uint32_t ma = c.ma ? kMa : 0, at = d + c.offset;
+        t.control(0);
+        once("FMOVE.D (A0),FP1", {0xf210, 0x5480}, d + c.device, at, false, at, r | ma);
+        once("FMOVE.D FP0,(A0)", {0xf210, 0x7400}, d + c.device, at, false, at, w | ma);
+        t.control(0x20000000);
+        once("FMOVE.D FP0,(A0), ESB", {0xf210, 0x7400}, d + c.device, at, true, at, w | ma | kSbe);
+        t.control(0, 0, 0x0000c040); // the same with a TTR
+        once("FMOVE.D (A0),FP1, TTR", {0xf210, 0x5480}, d + c.device, at, false, at, r | ma | kTtr);
+    }
+    t.control(0);
+    const uint32_t rl = kRead | kLong | tm(5) | kRe, wl = kWrite | kLong | tm(5) | kWe;
+    once("FMOVE.D ([A0]),FP1, the pointer", {0xf230, 0x5480, 0x0151}, d, d, false, d, rl);
+    once("FMOVE.X (A0),FP1", {0xf210, 0x4880}, d + 8, d, false, d + 8, rl);
+    once("FMOVE.X FP0,(A0)", {0xf210, 0x6800}, d + 4, d, false, d + 4, wl);
+    once("FMOVEM.X (A0),FP1", {0xf210, 0xd040}, d + 4, d, false, d + 4, rl);
+    once("FMOVEM.L (A0),FPCR/FPSR", {0xf210, 0x9800}, d + 4, d, false, d + 4, rl);
+    once("FMOVEM.L FPCR/FPSR,(A0)", {0xf210, 0xb800}, d + 4, d, false, d + 4, wl);
+
+    NAME("FMOVE.D (A0),FP1: the second page is missing");
+    for (int first = 2; first < 8; first += 2) { // bytes on the first page
+        t.clear();
+        t.bus.put(0x4000, 4, 0x4203);
+        t.bus.put(0x4004, 4, 0x4203);
+        t.bus.put(0x4200, 4, 0x4403);
+        t.bus.put(0x4400, 4, 0x9019);
+        m68k::Mmu060Registers m;
+        memset(&m, 0, sizeof m);
+        m.tc = 0x8000;
+        m.srp = 0x4000;
+        m.itt0 = 0x00ffc000;
+        m.dtt0 = 0x0000c000;
+        check("setMmu060Registers()", t.cpu.setMmu060Registers(m), 1);
+        t.code({0xf210, 0x5480});
+        t.r.a[0] = 0x02001000 - (uint32_t)first;
+        t.start();
+        const m68k::Registers now = t.step();
+        t.frame(now, 0x2700, kCode, t.r.a[0], kMa | kRead | two | 1u << 9);
+    }
+
+    // The exception of a store comes in the same instruction: a bus error on its vector is not one of the operand
+    NAME("the vector after FMOVE.D FP0,(A0) with an overflow");
+    t.control(0);
+    f.fpcr = 0x1000;
+    f.fp[0].signExp = 0x7000;
+    check("setRegisters() of the FPU", t.fpu.setRegisters(f), 1);
+    t.clear();
+    t.code({0xf210, 0x7400});
+    t.r.a[0] = kData;
+    t.bus.device[0] = 4 * 53;
+    t.start();
+    const m68k::Registers now = t.step();
+    t.frame(now, 0x2700, kCode, 4 * 53, rl);
+    memset(&f, 0, sizeof f);
+    check("setRegisters() of the FPU", t.fpu.setRegisters(f), 1);
 }
 
 // NOP, a write to a device that is not there, NOP: the test for a device that the manual proposes (UM 8-21)
@@ -371,7 +494,7 @@ void testDevice() {
         t.code({0x4e71, 0x3081, 0x4e71});
         t.r.a[0] = kData;
         t.r.d[1] = 0x8000;
-        t.bus.device = kData;
+        t.bus.device[0] = kData;
         t.start();
         t.step();
         const m68k::Registers now = t.step();
@@ -389,7 +512,7 @@ void testStoreBuffer() {
     t.code({0x48d0, 0x000f});
     t.r.a[0] = kData + 2;
     for (uint32_t i = 0; i < 4; i++) t.r.d[i] = 0x01020304 * (i + 1);
-    t.bus.device = kData + 8;
+    t.bus.device[0] = kData + 8;
     t.start();
     m68k::Registers now = t.step();
     t.frame(now, 0x2700, kCode + 4, kData + 6, w | kSbe | kMa);
@@ -398,11 +521,22 @@ void testStoreBuffer() {
     check("D2", t.bus.get(kData + 10, 4), 0x0306090c);
     check("D3", t.bus.get(kData + 14, 4), 0x04080c10);
 
+    NAME("BFCHG (A0){4:32}, the write of the last byte: the address is that of the field");
+    t.clear();
+    t.code({0xead0, 0x0100});
+    t.r.a[0] = kData;
+    t.bus.device[0] = kData + 4;
+    t.bus.writesOnly = true;
+    t.start();
+    now = t.step();
+    t.frame(now, now.sr, kCode + 4, kData, w | kRead | kMa | kSbe);
+
     NAME("two lost writes: the first one counts");
     t.clear();
     t.code({0x48d0, 0x0003});
     t.r.a[0] = 0x9000;
-    t.bus.device = 0x9000;
+    t.bus.device[0] = 0x9000;
+    t.bus.device[1] = 0x9004;
     t.start();
     now = t.step();
     t.frame(now, 0x2700, kCode + 4, 0x9000, w | kSbe);
@@ -423,11 +557,11 @@ void testStoreBuffer() {
     t.code({0x48d0, 0x0003});
     t.r.a[0] = 0x02000ffc;
     t.r.d[0] = 1;
-    t.bus.device = 0x9ffc;
+    t.bus.device[0] = 0x9ffc;
     t.start();
     now = t.step();
     t.frame(now, 0x2700, kCode, 0x02000ffc, w | kSbe);
-    t.bus.device = 1;
+    t.bus.device[0] = kNone;
     t.step();
     now = t.step(); // now the page fault itself
     t.frame(now, 0x2700, kCode, 0x02001000, kWrite | kLong | tm(5) | 1u << 9);
@@ -440,11 +574,84 @@ void testStoreBuffer() {
         t.code({0x2081});
         t.r.a[0] = kData;
         t.r.sr = 0xa700;
-        t.bus.device = kData;
+        t.bus.device[0] = kData;
         t.start();
         now = t.step();
         t.frame(now, buffered ? 0xa704 : 0xa700, buffered ? kCode + 2 : kCode, kData, buffered ? w | kSbe : w);
         check("no trace frame", now.ssp, kStack - 16);
+    }
+
+    // The address error of the odd target is dropped, not stacked in addition: it comes after the restart (UM 8-28)
+    NAME("a lost push of BSR to an odd address");
+    t.control(esb);
+    t.clear();
+    t.code({0x6100, 0x003f});
+    t.r.sr = 0;
+    t.r.usp = kData + 0x100;
+    t.bus.device[0] = kData + 0xfc;
+    t.start();
+    now = t.step();
+    t.frame(now, 0, kCode, kData + 0xfc, kWrite | kLong | tm(1) | kWe | kSbe);
+    check("one frame", now.ssp, kStack - 16);
+    check("USP", now.usp, kData + 0x100);
+    t.bus.device[0] = kNone;
+    t.step();
+    now = t.step();
+    check("then the address error", now.pc, Tester::handler(3));
+    check("its frame", now.ssp, kStack - 12);
+    check("the push", t.bus.get(kData + 0xfc, 4), kCode + 4);
+
+    // The callback of the fetch after the push leaves step(), as with a C++ exception. The lost push goes with the
+    // instruction: no access error after a reset or in another program
+    static m68k::CpuState state;
+    for (int how = 0; how < 3; how++) {
+        static const char* const names[] = {"reset()", "setRegisters()", "loadState()"};
+        NAME("a lost push, then %s", names[how]);
+        t.clear();
+        t.control(esb);
+        t.bus.put(4, 4, kCode);
+        t.code({0x4e71, 0x4e71});
+        t.start();
+        t.cpu.saveState(state);
+        t.code({0x6100, 0x003e}); // BSR to kCode + $40
+        t.bus.device[0] = kStack - 4;
+        t.bus.leave = kCode + 0x40;
+        t.start();
+        if (!setjmp(t.bus.out_)) {
+            t.step();
+            check("step() is left", 0, 1);
+        }
+        check("the push was tried", !t.bus.log.empty() && t.bus.log[t.bus.log.size() - 2].address == kStack - 4, 1);
+        t.bus.leave = t.bus.device[0] = kNone;
+        t.code({0x4e71, 0x4e71});
+        if (how == 0) t.cpu.reset();
+        if (how == 1) t.start();
+        if (how == 2) check("loadState()", t.cpu.loadState(state), 1);
+        now = t.step();
+        check("PC after the NOP", now.pc, kCode + 2);
+        check("SSP", now.ssp, kStack);
+    }
+
+    // The same from the callback of a write: a bus error after that is one of the next instruction
+    for (int how = 0; how < 2; how++) {
+        NAME("a write that leaves step(), then %s", how ? "setRegisters()" : "reset()");
+        t.clear();
+        t.control(esb);
+        t.bus.put(4, 4, kCode);
+        t.code({0x2081});
+        t.r.a[0] = t.bus.leave = kData;
+        t.start();
+        if (!setjmp(t.bus.out_)) {
+            t.step();
+            check("step() is left", 0, 1);
+        }
+        t.bus.leave = kNone;
+        t.code({0x2038, 0x0040}); // MOVE.L ($40).W,D0
+        t.bus.device[0] = 0x40;
+        if (how == 0) t.cpu.reset();
+        else t.start();
+        now = t.step();
+        t.frame(now, now.sr, kCode, 0x40, kRead | kLong | tm(5) | kRe);
     }
 
     NAME("a bus error on the frame of the access error of a lost write");
@@ -453,7 +660,7 @@ void testStoreBuffer() {
     t.code({0x2081});
     t.r.a[0] = kData;
     t.r.ssp = kData + 16;
-    t.bus.device = kData;
+    t.bus.device[0] = kData;
     t.start();
     t.step();
     check("halted", t.cpu.halted(), 1);
@@ -464,12 +671,10 @@ void testStoreBuffer() {
 
 int main() {
     testStatus();
+    testFpOperands();
     testDevice();
     testStoreBuffer();
-    testEveryAccess(false, false);
-    testEveryAccess(true, false);
-    testEveryAccess(false, true);
-    testEveryAccess(true, true);
+    for (int i = 0; i < 6; i++) testEveryAccess(i & 1, i & 2, i & 4); // with caches only in user mode
     if (failures) printf("m68060 access_error_test: %d failures\n", failures);
     else printf("m68060 access_error_test: OK\n");
     return failures != 0;

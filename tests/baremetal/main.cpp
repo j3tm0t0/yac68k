@@ -1,8 +1,8 @@
 // Bare-metal test: runs a small 68000 program with the core on an ARM Cortex-M3 without a libc and checks the
 // result. The program sums 1..10, divides with DIVS (64-bit division in the core, from libgcc), prints "Hi" through
 // a port, takes a bus error (longjmp out of a Bus callback) and an address error, and stops. It runs once with step()
-// and once with run(), each with a new Cpu. Then the FPU arithmetic is checked with a checksum. Output goes through
-// semihosting.
+// and once with run(), each with a new Cpu. A build with the 68030 runs it on that model too, with its state saved and
+// loaded after each step. Then the FPU arithmetic is checked with a checksum. Output goes through semihosting.
 #include <stdint.h>
 
 #ifndef WITHOUT_FPU
@@ -11,6 +11,9 @@
 #include "../mc68881_sequence.h"
 #endif
 #include "semihost.h"
+#ifdef YAC68K_WITH_68040
+#include "yac68k/m68040.h"
+#endif
 #include "yac68k/m68k.h"
 
 namespace {
@@ -171,6 +174,64 @@ bool runProgram(bool useRun) {
     return check(cpu, "step", kStepCycles);
 }
 
+#ifdef YAC68K_WITH_68030
+// The program on an MC68030 with the MMU (each page maps to itself) and both caches on: once without interruption, and
+// once saved after every step and loaded into another Cpu. The clocks and registers have to be the same at the end
+struct State030 {
+    m68k::CpuState cpu;
+    m68k::MmuState mmu;
+    m68k::Cache030State cache;
+};
+State030 state030;
+
+bool start030(m68k::Cpu& cpu) {
+    board.cpu = &cpu;
+    if (!cpu.setModel(m68k::Model::M68030)) return false;
+    load();
+    cpu.reset();
+    m68k::MmuRegisters m;
+    m.tc = 0x80c08c00; // 4 KB pages
+    m.crp = 0x7fff000100000000ull;
+    m68k::ControlRegisters c;
+    cpu.getControlRegisters(c);
+    c.cacr = 0x101;
+    return cpu.setMmuRegisters(m) && cpu.setControlRegisters(c);
+}
+
+bool check030() {
+    static m68k::Cpu whole(&board), first(&board), second(&board);
+    bool ok = start030(whole);
+    while (ok && !whole.stopped() && !whole.halted() && whole.cycles() < 100000) whole.step();
+    ok = start030(first) && ok;
+    m68k::Cpu* cpu = &first;
+    m68k::Cpu* other = &second;
+    while (ok && !cpu->stopped() && !cpu->halted() && cpu->cycles() < 100000) {
+        cpu->step();
+        cpu->saveState(state030.cpu);
+        ok = cpu->saveMmuState(state030.mmu) && cpu->saveCache030State(state030.cache);
+        ok = ok && other->loadState(state030.cpu) && other->loadMmuState(state030.mmu) &&
+             other->loadCache030State(state030.cache);
+        m68k::Cpu* const last = cpu;
+        cpu = other;
+        other = last;
+        board.cpu = cpu;
+    }
+    m68k::Registers a, b;
+    whole.getRegisters(a);
+    cpu->getRegisters(b);
+    ok = ok && whole.stopped() && cpu->stopped() && whole.cycles() == cpu->cycles() && a.pc == b.pc && a.sr == b.sr &&
+         a.ssp == b.ssp;
+    for (int i = 0; i < 8; i++) ok = ok && a.d[i] == b.d[i];
+    m68k::Translation t;
+    ok = ok && cpu->translate(0x12345678, m68k::FC_USER_DATA, true, t) && t.physical == 0x12345678 &&
+         t.source == m68k::TranslationSource::Tables;
+    semihostPuts(ok ? "68030 states ok\n" : "68030 states FAILED\n");
+    return ok;
+}
+#else
+bool check030() { return true; }
+#endif
+
 #ifndef WITHOUT_FPU
 
 // Stack use of the FPU arithmetic: the stack below this function is filled with a pattern, and after each operation the
@@ -228,12 +289,37 @@ bool checkFpu() { return true; }
 
 #endif
 
+#ifdef YAC68K_WITH_68040
+// An MC68LC040, which needs no FPU: also in the program that must not link one. FNOP takes vector 11 with frame $4
+bool runLc040() {
+    static m68k::M68040Unit unit;
+    static const uint8_t kFnop[] = {0xf2, 0x80, 0x00, 0x00};
+    m68k::Cpu cpu(&board);
+    board.cpu = &cpu;
+    load();
+    for (unsigned i = 0; i < sizeof kFnop; i++) board.ram[0x1000 + i] = kFnop[i];
+    board.ram[4 * 11 + 2] = 0x20; // the handler at $2000
+    bool ok = cpu.set68040(&unit, nullptr) && cpu.setModel(m68k::Model::M68LC040);
+    if (ok) {
+        cpu.reset();
+        cpu.step();
+        ok = cpu.pc() == 0x2000 && peek32(0x7ff4) == 0x1004402c && peek32(0x7ffc) == 0x1000;
+    }
+    semihostPuts(ok ? "68LC040 ok\n" : "68LC040 FAILED\n");
+    return ok;
+}
+#else
+bool runLc040() { return true; }
+#endif
+
 } // namespace
 
 // Called from Reset_Handler (startup.cpp). Not named main: in a freestanding build main is an ordinary function.
 int testMain() {
     bool ok = runProgram(false);
     ok = runProgram(true) && ok;
+    ok = check030() && ok;
+    ok = runLc040() && ok;
     ok = checkFpu() && ok;
     semihostPuts(ok ? "PASS\n" : "FAIL\n");
     return ok ? 0 : 1;

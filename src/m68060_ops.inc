@@ -51,19 +51,13 @@ template <int MODEL> void Core<MODEL>::movec060(uint16_t op) {
 }
 
 // The line F words of the 68060 that are privileged (UM60 8-9, 8.2.5): PFLUSH $F500-$F51F, PLPAW $F588-$F58F, PLPAR
-// $F5C8-$F5CF, CINV and CPUSH with a scope (bits 4-3) other than 00, and FSAVE (control alterable or -(An)) and
-// FRESTORE (control or (An)+; D-14, D-15). Every other line F word is the line F exception: PTEST, which UM60 8-9 gives
-// as the example (11-4 calls it an illegal instruction: 8-9 defines the two exceptions, a choice), and CINV and CPUSH
-// with the scope 00 (D-12: "illegal instruction trap"; the same choice). MOVE16 is not privileged (decodeLineF()).
-// LPSTOP and the FP instructions are not there yet (#187, #190)
+// $F5C8-$F5CF, and CINV and CPUSH with a scope (bits 4-3) other than 00. The FP instructions, FSAVE and FRESTORE are
+// in decodeFp060(). Every other line F word but LPSTOP is the line F exception: PTEST, which UM60 8-9 gives as the
+// example (11-4 calls it an illegal instruction: 8-9 defines the two exceptions, a choice), and CINV and CPUSH with the
+// scope 00 (D-12: "illegal instruction trap"; the same choice). MOVE16 is not privileged (decodeLineF())
 template <int MODEL> bool Core<MODEL>::privileged060(uint16_t op) {
     if ((op & 0xffe0) == 0xf500 || (op & 0xffb8) == 0xf588) return true;
-    if ((op & 0xff00) == 0xf400) return (op & 0x18) != 0;
-    const int mode = (op >> 3) & 7, reg = op & 7;
-    const bool alterable = mode == 2 || mode == 5 || mode == 6 || (mode == 7 && reg <= 1); // control alterable
-    if ((op & 0xffc0) == 0xf300) return alterable || mode == 4;                          // FSAVE
-    if ((op & 0xffc0) == 0xf340) return alterable || mode == 3 || (mode == 7 && (reg == 2 || reg == 3)); // FRESTORE
-    return false;
+    return (op & 0xff00) == 0xf400 && (op & 0x18) != 0;
 }
 
 // The privileged line F instructions. The others do nothing yet: in supervisor mode the line F exception
@@ -73,6 +67,57 @@ template <int MODEL> void Core<MODEL>::opPrivileged060(uint16_t op) {
     if ((op & 0xffb8) == 0xf588) return opPlpa060(op);   // src/m68060_mmu.inc
     if ((op & 0xff00) == 0xf400) return opCache040(op);  // src/m68040_cache.inc
     opLineF(op);
+}
+
+// The instructions that the 68060 leaves to software (UM60 8-8, C-5): MOVEP, CHK2, CMP2, CAS2, MULU.L and MULS.L with
+// a 64-bit product, DIVU.L and DIVS.L with a 64-bit dividend, and CAS.W and CAS.L at an address that is not a multiple
+// of the size. The unimplemented integer instruction exception, vector 61, frame $0 with the address of the
+// instruction. Nothing has changed: no operand was accessed, and CAS undoes (An)+ and -(An) (a memory indirect mode has
+// read its pointer). A forbidden addressing mode is the illegal instruction exception as before (Table 8-3: 2.2
+// before 2.5). As after every exception but trace, no trace exception follows
+template <int MODEL> void Core<MODEL>::opUnimplemented060(uint16_t) {
+    unimplemented060();
+}
+
+template <int MODEL> void Core<MODEL>::unimplemented060() {
+    exception(61, frameInstr_, 0);
+}
+
+// LPSTOP #imm (UM60 D-19, D-20, 7-38): $F800, $01C0, the immediate. With another second word it is a line F word, in
+// both modes (a choice: the line F exception, 2.1 in Table 8-3, comes before the privilege violation, 2.3). In user
+// mode, or with S clear in the immediate, a privilege violation, before the bus cycle (a choice). Otherwise the
+// broadcast cycle, a write of the immediate in CPU space at $FFFFFFFE: Bus::cpuSpaceWrite(0xfffffffe, 2, imm), whose
+// result is ignored (TA and TEA both end it; Cpu::busError() there is caught). Then as STOP: the immediate goes to the
+// SR, the PC to the next instruction, and the CPU stops until an interrupt or reset. With T set at the start the trace
+// exception ends it at once. While stopped, getRegisters() gives the address of LPSTOP and its first two words, as for
+// STOP: given back to setRegisters(), they run it again
+template <int MODEL> void Core<MODEL>::opLpstop060(uint16_t op) {
+    useWord(pc_ + 2);
+    if (irc_ != 0x01c0) return opLineF(op);
+    if (!sflag_) return privilegeViolation();
+    readExt();
+    useWord(pc_ + 2);
+    const uint16_t imm = irc_;
+    if (!(imm & 0x2000)) {
+        pc_ = frameInstr_; // the stacked PC is that of LPSTOP
+        return privilegeViolation();
+    }
+    if (YAC68K_SETJMP(iackAbort_)) {
+        inIack_ = false;
+    } else {
+        inIack_ = true;
+        plainCycle(true);
+        bus_->cpuSpaceWrite(0xfffffffe, 2, imm);
+        inIack_ = false;
+    }
+    t020_.row = R_STOP; // the unit's time (src/m68020_timing.inc)
+    t020_.special = true;
+    setSR(imm);
+    pc_ += 4;
+    irc_ = 0x01c0; // the words of LPSTOP for getRegisters(); nothing reads them before the next jump()
+    idle(4);
+    stopped_ = true;
+    updateAttention();
 }
 
 } // namespace detail
