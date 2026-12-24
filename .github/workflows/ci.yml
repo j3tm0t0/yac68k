@@ -350,8 +350,10 @@ jobs:
           set -o pipefail
           cd build
           # The exhaustive continuation tests take about 15 and 6 minutes here (the job's limit is 15): parts of them
-          # below. The build jobs run them whole without the sanitizers
-          ctest --no-tests=error --output-on-failure -E '^m680[12]0_continuation_test$' | tee ctest.log
+          # below. The build jobs run them whole without the sanitizers. The others in parallel: one after the other
+          # they take more than 10 minutes with the sanitizers
+          ctest --no-tests=error --output-on-failure --parallel "$(nproc)" -E '^m680[12]0_continuation_test$' \
+            | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
           ./yac68k_m68010_continuation_test 4ca0 4cff
           ./yac68k_m68010_continuation_test 0000 00ff
