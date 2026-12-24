@@ -84,6 +84,7 @@ private:
     uint8_t cacheCounter_[2] = {};
     uint32_t fill_[4] = {};
     uint32_t cacheTag_[2][256] = {};
+    uint64_t busFree_ = 0, fpFree_ = 0; // the time when the bus and the FPU are idle again (src/m68040_timing.inc)
     uint32_t cacheData_[2][256][4]; // read only where a tag is valid, so not initialized
     void clearCaches() {
         for (int i = 0; i < 256; i++) cacheTag_[0][i] = cacheTag_[1][i] = 0;

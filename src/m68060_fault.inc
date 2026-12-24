@@ -83,7 +83,7 @@ template <int MODEL> bool Core<MODEL>::modified060(uint32_t addr) const {
 // For writeSlow040(): both pages of the operand are translated before its first bus cycle
 template <int MODEL> void Core<MODEL>::writeSlow060(uint32_t addr, uint32_t v, int size, int fc, bool fast) {
     noteAccess040(addr, size, v, fc, true);
-    if (!busLocked_ || addr != unit060_->lockedAddr_) // of TAS and CAS checkLocked040() has done it
+    if (!busLocked_) // of TAS and CAS checkLocked040() has done it
         if (const uint8_t why = locate040(addr, size, fc, true)) atcFault040(why);
     const M68060Unit& u = *unit060_;
     const int rest = size - u.firstPart_;

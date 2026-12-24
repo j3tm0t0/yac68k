@@ -251,8 +251,9 @@ if(YAC68K_BUILD_TESTS)
     endif()
   endif()
   if(YAC68K_WITH_68060)
-    # The MC68060 as a model, written from its manual alone: MOVEC, SR, reset, setModel(); frames, RTE, trace, interrupts
-    foreach(t registers_test exceptions_test)
+    # The MC68060 as a model, written from its manual alone: MOVEC, SR, reset, setModel(); frames, RTE, trace,
+    # interrupts; the instructions of vector 61, LPSTOP
+    foreach(t registers_test exceptions_test unimplemented_test)
       add_executable(yac68k_m68060_${t} tests/m68060/${t}.cpp)
       target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::yac68k)
       if(YAC68K_WITH_68040)
@@ -419,6 +420,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68040_cache_ops_test tests/m68040/cache_ops_test.cpp)
     target_link_libraries(yac68k_m68040_cache_ops_test PRIVATE yac68k::yac68k yac68k::fpu_040)
     add_test(NAME m68040_cache_ops_test COMMAND yac68k_m68040_cache_ops_test)
+    # The clocks of the MC68040 against the tables of its manual
+    add_executable(yac68k_m68040_timing_test tests/m68040/timing_test.cpp)
+    target_link_libraries(yac68k_m68040_timing_test PRIVATE yac68k::yac68k yac68k::fpu_040)
+    add_test(NAME m68040_timing_test COMMAND yac68k_m68040_timing_test)
     # cacheSnoopRead(), cacheSnoopWrite() and setCacheDisabled()
     add_executable(yac68k_m68040_snoop_test tests/m68040/snoop_test.cpp)
     target_link_libraries(yac68k_m68040_snoop_test PRIVATE yac68k::yac68k yac68k::fpu_040)

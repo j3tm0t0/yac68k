@@ -67,6 +67,9 @@ the changes listed under "Unreleased".
   `Bus::cacheInhibit()` of the 68040. `loadState()` empties both caches of the 68030, as on the 68040; the 68020's
   keeps its entries. `sizeof(Cpu)` grows by 136 bytes, measured on a 64-bit and a 32-bit host (both caches share the
   storage of the 68020's instruction cache, in every build) ([README](README.md#mc68030), #143).
+- 68060: MOVEP, CHK2, CMP2, CAS2, the 64-bit MULU.L, MULS.L, DIVU.L and DIVS.L, and misaligned CAS.W and CAS.L take
+  the unimplemented integer instruction exception (vector 61), as on the chip; LPSTOP, with its broadcast cycle through
+  `Bus::cpuSpaceWrite()` ([README](README.md#cpu-model), #187).
 - The 68030's instruction cache: 16 lines of 4 long words with logical tags, CACR's EI, FI, CEI and CI, CDIS
   (`setCacheDisabled()` now also on the 68030), CIOUT from TTx and the ATC. Fills are single long words (bursts: see above).
   The cache shares the storage of the 68020's; `sizeof(Cpu)` grows by 8 bytes ([README](README.md#mc68030), #142).
@@ -101,6 +104,9 @@ the changes listed under "Unreleased".
   grows by 8 bytes (#165).
 - `CpuState` version 6, for what the models after 1.1 add: `failedFetch` (#165) and `failedFetchAtc` (#163). `loadState()`
   also accepts versions 4 and 5.
+- The clocks of the 68040, from the tables of its manual: the two integer stages and their overlap, the FPU beside
+  them, the bus, exceptions and table searches ([README](README.md#cpu-model), #172). Until now it had the clocks of
+  the 68020. The bus cycles do not change. `sizeof(Cpu)` stays; `M68040Unit` grows by 16 bytes.
 - The FP instructions of the 68040, with its exceptions and the frames $2 and $3. `m68k::M68040Fpu` is in a library of
   its own, `yac68k::fpu_040` (`YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`) (#159, #161, #162).
 - The README has a section on the 68020 ([MC68020](README.md#mc68020)): how to switch it on, how it calls the Bus,
