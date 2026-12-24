@@ -152,13 +152,11 @@ YAC68K_NOINLINE bool Core<MODEL>::tryWrite040(uint32_t addr, uint32_t v, int lef
 // A write of the instruction that did not happen
 template <int MODEL> void Core<MODEL>::addWrite040(uint32_t addr, int size, uint32_t v, int fc, uint8_t why) {
     M68040Unit& u = *unit040_;
-    if (writeFaults_ > 1) { // after a push: the second byte of UNPK, below the first. Nothing else has three
+    if (writeFaults_ > 1) { // after a push: the second byte of UNPK, just below the first. Nothing else has three
         M68040Unit::Access& first = u.writes_[1];
-        if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
-            first.addr = addr;
-            first.value |= (v & 0xff) << 8;
-            first.size = 2;
-        }
+        first.addr = addr;
+        first.value |= (v & 0xff) << 8;
+        first.size = 2;
         return;
     }
     M68040Unit::Access& a = u.writes_[writeFaults_ ? 1 : 0];

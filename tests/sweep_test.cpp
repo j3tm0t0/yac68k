@@ -21,8 +21,8 @@
 //   (PRM 4-25, 4-55, 4-59); on the 68000 it is an odd displacement. On those models the outcome is computed: the
 //   branch is taken where the 68000 takes the address error of the odd target, and not taken where the 68000 goes on.
 // - The 68040 takes the address error of Bcc with an odd 8-bit displacement also when the branch is not taken (MC68040
-//   UM 8-8, as the README gives it). These never run to their end there (they stay in tests/coverage/gaps.txt). One
-//   run checks the same for a 16-bit displacement (oddWordBranch()).
+//   UM 8-8, as the README gives it). These never run to their end there; the address error counts for them. One run
+//   checks the same for a 16-bit displacement (oddWordBranch()).
 //
 // What the operands avoid, so that the models must agree: the scale and the full format of the extension word (bits
 // 10-8 are 0 in every extension word: PRM 2.4, the 68000 ignores them), odd data addresses (address errors on the
@@ -582,7 +582,7 @@ int main() {
             if (!later.name || later.kind != INSTRUCTION || later.ambiguous) continue;
             count++;
             if (models[i]->completed[op]) continue;
-            if (models[i]->model == m68k::Model::M68040 && oddBranch040((uint16_t)op)) { // in gaps.txt
+            if (models[i]->model == m68k::Model::M68040 && oddBranch040((uint16_t)op)) { // check() has compared its address error
                 odd++;
                 continue;
             }

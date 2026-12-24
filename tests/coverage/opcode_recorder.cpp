@@ -7,10 +7,11 @@
 //   1: started, but not completed because of a bus error, an address error or a privilege violation
 //   2: executed to the end. BRA and BSR with an odd 8-bit displacement always end in an address error, so they count
 //      as 2 if A7 was even at the start (the push of BSR does not take an address error and it reaches the branch). On
-//      the 68020 and later, $FF is the 32-bit displacement, not an odd one. The instructions whose purpose is an
-//      exception count as 2 when their handler returns: BKPT (the illegal instruction exception when no instruction is
-//      given), and on the 68040 and 68060 TRAP, TRAPcc and CHK, as there every exception but trace sets noTrace_ (no
-//      trace after it), which otherwise marks an instruction that did not end.
+//      the 68020 and later, $FF is the 32-bit displacement, not an odd one. The same for all Bcc on the 68040 and
+//      68060, which take the address error also when they do not branch (UM40 8-8). The instructions whose purpose is
+//      an exception count as 2 when their handler returns: BKPT (the illegal instruction exception when no instruction
+//      is given), and on the 68040 and 68060 TRAP, TRAPcc and CHK, as there every exception but trace sets noTrace_
+//      (no trace after it), which otherwise marks an instruction that did not end.
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -49,7 +50,7 @@ template <typename T, int M> struct Recorder {
 
     static void record(m68k::detail::Core<M>* cpu, uint16_t op) {
         if (seen[op] == '0') seen[op] = '1';
-        if ((op & 0xfe01) == 0x6001 && (M < 2 || (op & 0xff) != 0xff) && !(cpu->a_[7] & 1)) seen[op] = '2';
+        if ((op & (M < 4 ? 0xfe01 : 0xf001)) == 0x6001 && (M < 2 || (op & 0xff) != 0xff) && !(cpu->a_[7] & 1)) seen[op] = '2';
         original[op](cpu, op); // a group 0 exception leaves with longjmp and does not return here
         // A privilege violation or an illegal instruction (on the 68040 and 68060 every exception but trace) sets
         // noTrace_

@@ -506,7 +506,7 @@
 @ fpu_040_test
 
 [MC68040 FPU: FSQRT reports with E1]
-- return base == kFsqrt || (base >= 0x20 && base <= 0x28);
+- return base == kFsqrt || base >= 0x20;
 + return base >= 0x20 && base <= 0x28;
 @ fpu_040_test
 
@@ -617,7 +617,7 @@
 @ fpu_040_test
 
 [MC68040 FPU: the largest negative integer is stored without OPERR]
-- if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= kOperr;
+- if (data[0] == 0x80000000) context.exc |= kOperr;
 @ fpu_040_test
 
 [MC68040 FPU: SNAN and OPERR of an integer trap only if enabled]
@@ -4021,8 +4021,7 @@
 @ m68040/cache_test
 
 [MC68040 caches: after a push error, the second byte of UNPK is lost]
-- if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
-+ if (size == 8) {
+- first.value |= (v & 0xff) << 8;
 @ m68040/cache_test
 
 [MC68040 caches: after a push error, 3 bytes of a bit field are written as such]
