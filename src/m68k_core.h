@@ -459,6 +459,9 @@ public:
     void movec040(uint16_t op);
     void bkpt040(uint16_t op);
     void dbcc040(uint16_t op);
+    bool snoop040(uint32_t addr, uint32_t length, bool write);
+    bool snoopPush040(int i);
+    void writeDirty040(int i);
     void opCache040(uint16_t op);
     void opMove16(uint16_t op);
     void copyLine040(uint32_t from, uint32_t to);

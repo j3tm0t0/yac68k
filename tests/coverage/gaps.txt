@@ -46,19 +46,15 @@ all src/fpu_040.cpp never-false@038 1 if (data[0] == 0x80000000 && state_.stag !
 all src/m68k_core.inc never-false@022 1 const int kept = fits ? logN : 0;
 all src/m68k_core.inc never-true@062 1 const int frameKind = inInstr() != 1 ? 1 : restart ? 3 : !fits ? 2 : inMovem ? 4 : 0;
 
-# setCacheDisabled() (the CDIS input) does not take the 68040 yet (#168).
-all include/yac68k/m68k.h never-false@064 1 bool dataCache040() const { return (cacr_ & CACR040_DE) && !cacheDisabled_; }
-all include/yac68k/m68k.h never-false@064 1 bool instCache040() const { return (cacr_ & CACR040_IE) && !cacheDisabled_; }
-
 # A write after a failed push and a failed write is the second byte of UNPK, just below the first; no other instruction
 # goes on with a third.
 all src/m68040_fault.inc never-false@013 1 if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
 all src/m68040_fault.inc never-false@026 1 if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
 all src/m68040_fault.inc never-false@045 1 if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
 
-# The opcodes of the 68040 that never run to their end. Bcc with an odd 8-bit displacement takes the address error on
+# The opcodes of the 68040 that never run to their end: Bcc with an odd 8-bit displacement takes the address error on
 # the 68040 also when it does not branch (UM40 8-8; sweep_test runs and checks them all): the recorder counts no
-# exception there. CINV and CPUSH with other address registers than the tests use (#238).
+# exception there.
 all opcodes-68040 not-executed 6201,6203,6205,6207,6209,620b,620d,620f,6211,6213,6215,6217,6219,621b,621d BRA/BSR/Bcc
 all opcodes-68040 not-executed 621f,6221,6223,6225,6227,6229,622b,622d,622f,6231,6233,6235,6237,6239,623b BRA/BSR/Bcc
 all opcodes-68040 not-executed 623d,623f,6241,6243,6245,6247,6249,624b,624d,624f,6251,6253,6255,6257,6259 BRA/BSR/Bcc
@@ -178,9 +174,3 @@ all opcodes-68040 not-executed 6f95,6f97,6f99,6f9b,6f9d,6f9f,6fa1,6fa3,6fa5,6fa7
 all opcodes-68040 not-executed 6fb3,6fb5,6fb7,6fb9,6fbb,6fbd,6fbf,6fc1,6fc3,6fc5,6fc7,6fc9,6fcb,6fcd,6fcf BRA/BSR/Bcc
 all opcodes-68040 not-executed 6fd1,6fd3,6fd5,6fd7,6fd9,6fdb,6fdd,6fdf,6fe1,6fe3,6fe5,6fe7,6fe9,6feb,6fed BRA/BSR/Bcc
 all opcodes-68040 not-executed 6fef,6ff1,6ff3,6ff5,6ff7,6ff9,6ffb,6ffd BRA/BSR/Bcc
-all opcodes-68040 not-executed f40f,f44f,f48f,f4cf CINVL
-all opcodes-68040 not-executed f417,f457,f497,f4d7 CINVP
-all opcodes-68040 not-executed f41f,f45f,f49f,f4df CINVA
-all opcodes-68040 not-executed f42f,f46f,f4af,f4ef CPUSHL
-all opcodes-68040 not-executed f437,f477,f4b7,f4f7 CPUSHP
-all opcodes-68040 not-executed f43f,f47f,f4bf,f4ff CPUSHA
