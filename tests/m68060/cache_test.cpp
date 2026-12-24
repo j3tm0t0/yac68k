@@ -1338,6 +1338,8 @@ void testPushErrors() {
     check("halted", cpu.halted(), true);
     check("the push ends at once, and nothing else is written", writesTo(0, 0xffffffff), 1);
     check("the vector is not read", mem.log.empty() ? 0 : mem.log.back().kind, 'w');
+    // The frame's first long word goes to the same address: the value tells that it was the push
+    check("the push has the cached long word", mem.log.empty() ? 0 : mem.log.back().value, pattern(SSP - 16));
     cpu.reset();
     check("not halted after a reset", cpu.halted(), false);
 }
