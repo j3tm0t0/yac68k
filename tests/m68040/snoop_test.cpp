@@ -493,6 +493,21 @@ void testDisabled() {
         expect("a read made a line with CDIS", !present(CB + 0x200));
         check("the line of instructions", jump(LINE), 1);
     }
+    title = "CDIS with the MMU and all transparent translation registers off"; // the caches are the only difference
+    start();
+    m68k::Mmu040Registers off;
+    expect("setMmu040Registers()", cpu.setMmu040Registers(off));
+    load(WT);
+    for (int n = 0; n < 2; n++) {
+        expect("setCacheDisabled()", cpu.setCacheDisabled(true));
+        load(WT);
+        check("calls with CDIS", (unsigned)mem.count, 1);
+        setCacr(DE);
+        expect("setCacheDisabled()", cpu.setCacheDisabled(false));
+        load(WT);
+        none("a line that is there");
+    }
+
     title = "CPUSH with CDIS";
     setUp(0x0000f);
     expect("setCacheDisabled()", cpu.setCacheDisabled(true));
@@ -567,6 +582,5 @@ int main() {
     testOther();
     testDisabled();
     for (uint32_t seed = 1; seed <= 8; seed++) testRandom(seed * 7919);
-    printf("%s: m68040 snooping and CDIS (%ld cases, %d failures)\n", failures ? "FAIL" : "PASS", cases, failures);
-    return failures != 0;
+    return summary("m68040 snooping and CDIS");
 }
