@@ -866,18 +866,18 @@
 @ fpu_040_test
 
 [MC68040 FPU frames: a UNIMP frame with an unsupported operand has vector 55]
-- if (trap_ == kFrameBusy && !s.e3) {
-+ if (!s.e3) {
+- if (trap_ == kFrameBusy && !s.e3 && unsupported(
++ if (!s.e3 && unsupported(
 @ fpu_040_test
 
 [MC68040 FPU frames: E3 does not come before an unsupported operand]
-- if (trap_ == kFrameBusy && !s.e3) {
-+ if (trap_ == kFrameBusy) {
+- if (trap_ == kFrameBusy && !s.e3 && unsupported(
++ if (trap_ == kFrameBusy && unsupported(
 @ fpu_040_test
 
 [MC68040 FPU frames: the tag of the destination is not looked at]
-- if (packed || s.stag >= kTagDenormalized || s.dtag >= kTagDenormalized)
-+ if (packed || s.stag >= kTagDenormalized)
+- return packed || stag >= kTagDenormalized || dtag >= kTagDenormalized;
++ return packed || stag >= kTagDenormalized;
 @ fpu_040_test
 
 [MC68040 FPU frames: a packed source does not count]
@@ -4213,7 +4213,7 @@
 @ m68040/cache_test
 
 [MC68040 caches: after a push error, the second of two writes is not in the frame]
-- n > 1 ? &u.writes_[n - 1] : nullptr);
+- n > 1 ? &u.writes_[(n - 1) & 3] : nullptr);
 + n > 1 ? &u.writes_[1] : nullptr);
 @ m68040/cache_test
 
@@ -5046,8 +5046,8 @@
 @ m68040/saved_state_test
 
 [MC68040 Fpu040State: vector 55 with an UNIMP frame is accepted]
-- busy && (exception & kE1) ? kVectorUnsupportedType : kVectorSignalingNan
-+ kVectorUnsupportedType
+- const bool type = busy && (exception & kE1) && unsupported(
++ const bool type = (exception & kE1) && unsupported(
 @ m68040/saved_state_test
 
 [MC68040 Fpu040State: an exception without one in the frame is accepted]
@@ -5361,8 +5361,14 @@
 @ m68040/saved_state_test
 
 [MC68040 Fpu040State: vector 55 with E3 alone is accepted]
-- busy && (exception & kE1) ? kVectorUnsupportedType : kVectorSignalingNan
-+ busy ? kVectorUnsupportedType : kVectorSignalingNan
+- const bool type = busy && (exception & kE1) && unsupported(
++ const bool type = busy && unsupported(
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: vector 55 without an unsupported operand is accepted]
+- const int last = type ? kVectorUnsupportedType : kVectorSignalingNan;
++ (void)type;
++ const int last = busy && (exception & kE1) ? kVectorUnsupportedType : kVectorSignalingNan;
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: the registers are lost]
