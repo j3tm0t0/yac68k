@@ -77,7 +77,7 @@ cd build && ctest
   MOVEC, MOVES and BKPT (46,002 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others. In a build
   with the 68020, 68030 or 68040 it compares their tables with `kLaterForms` in `tests/opcode_map.h`: what each model
   adds or does not have, written from the PRM and the User's Manuals with the page of each form (50,003, 49,663 and
-  47,938 instructions). An instruction must not have the illegal instruction, line A or line F handler, every other
+  47,978 instructions). An instruction must not have the illegal instruction, line A or line F handler, every other
   opcode must have the one of its line. A form the core does not have yet is marked `PENDING` there (line F until it
   comes); whoever adds it removes the mark. The 68030's words of coprocessor ID 0 that are no PMMU instruction are
   `PRIVILEGED`: a privilege violation in user mode.
