@@ -3412,12 +3412,14 @@
 @ m68040/fpu_core_test
 
 [MC68040 FPU: the exception of an unimplemented instruction takes only its bus cycles]
-- template <int MODEL> void Core<MODEL>::fpException040(int format, int vector, uint32_t pc, uint32_t address) {
 - t020_.exc = (int16_t)vector;
 - t020_.special = true;
 - noTrace_ = true;
-+ template <int MODEL> void Core<MODEL>::fpException040(int format, int vector, uint32_t pc, uint32_t address) {
+- setFaultPc(pc_);
+- rememberSystem040(frameInstr_);
 + noTrace_ = true;
++ setFaultPc(pc_);
++ rememberSystem040(frameInstr_);
 @ m68040/fpu_core_test
 
 [MC68040 access error: PC of the next instruction after a failed read]
