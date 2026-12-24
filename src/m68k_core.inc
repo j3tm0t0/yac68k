@@ -849,8 +849,8 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
     }
     // 68040: an opcode whose fetch failed comes before an interrupt (UM40 Table 8-4); 68060: Table 8-3
     if (MODEL >= 4 && failedFetch_ && !stopped_) needOpcode040(); // src/m68040_fault.inc
-    // A fetch that failed on the 68040, before a change to the 68000 or 68010: that model fetches the instruction
-    // again (the 68020 and 68030 take it as their mark: clearMissing(), src/m68k.cpp)
+    // A fetch that failed on the 68040 or 68060, before a change to the 68000 or 68010: that model fetches the
+    // instruction again (the 68020 and 68030 take it as their mark: clearMissing(), src/m68k.cpp)
     if (MODEL < 2 && failedFetch_) {
         failedFetch_ = 0;
         failedFetchAtc_ = false;

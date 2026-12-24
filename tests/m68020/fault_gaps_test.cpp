@@ -14,6 +14,7 @@
 // - A halted CPU with a marked opcode, and a coprocessor instruction that waits with a mark (also traced): neither
 //   takes the mark's $A at the end of the step.
 // - MOVEM that loads A7 in a run by RTE with two marks: a third failed fetch after A7.
+// - Nested RTE of $B, a trace, and a failed fetch of the trace handler: RTE's time once.
 #include <stdio.h>
 #include <string.h>
 
@@ -639,11 +640,49 @@ void testMovemA7ThirdMark() {
     r = regs();
     if (!check(name, "the second $B at once", r.pc, 0x3022)) return;
     check(name, "kind 4: MOVEM", b.r16(r.ssp + 8) & 7, 4);
+    check(name, "one long word in the log", b.r16(r.ssp + 0x28) >> 8, 1);
+    check(name, "the log: A7's read", b.r32(r.ssp + 0x3c), 0x9000);
     check(name, "the frame below the SSP of the start, the lower one", r.ssp, SSP - 92);
     cpu.step(); // RTE: MOVEM goes on after A7
     r = regs();
     check(name, "PC", r.pc, ref.pc);
     check(name, "A7", r.ssp, ref.ssp);
+}
+
+// Traced MOVE.L (A0),D0 whose read fails; with `nested` the read of the frame by the handler's RTE fails too. RTE (of
+// the outer frame) runs the instruction again, which takes its trace; the fetch of the trace handler's second long word
+// ($3094, its opcode at $3092) fails with `failFetch` (deferred in exception processing). The clocks of that step
+int rteTraceClocks(bool nested, bool failFetch) {
+    setup({0x2010});
+    b.put(4 * 9, 4, 0x3092); // the trace handler at $3092: its jump fetches $3090 and $3094
+    b.w16(0x3092, 0x4e73);
+    Registers r = regs();
+    r.sr = 0xa700;
+    cpu.setRegisters(r);
+    b.failAt = b.dataCalls + 1;
+    cpu.step();
+    if (nested) {
+        b.failAt = b.dataCalls + 1;
+        cpu.step();
+    }
+    if (regs().pc != handler(2)) return -1;
+    b.failProg = 0x3094;
+    b.failProgCount = failFetch;
+    const int clocks = cpu.step();
+    return regs().pc == 0x3092 && b.failProgCount == 0 ? clocks : -2;
+}
+
+// The failed fetch of the trace handler costs the same after one RTE of $B as after two nested ones: the time of RTE
+// is counted once (README, "Time of the 68020")
+void testNestedRteTrace() {
+    const char* name = "nested RTE of $B, trace, a failed fetch of its handler";
+    const int one = rteTraceClocks(false, false), oneFail = rteTraceClocks(false, true);
+    const int two = rteTraceClocks(true, false), twoFail = rteTraceClocks(true, true);
+    if (!expect(name, "the trace handler in each run", one > 0 && oneFail > 0 && two > 0 && twoFail > 0)) {
+        printf("    %d %d %d %d\n", one, oneFail, two, twoFail);
+        return;
+    }
+    check(name, "the failed fetch's clocks, nested", (uint32_t)(twoFail - two), (uint32_t)(oneFail - one));
 }
 
 int main() {
@@ -666,6 +705,7 @@ int main() {
     testCopWaitWithMark(false);
     testCopWaitWithMark(true);
     testMovemA7ThirdMark();
+    testNestedRteTrace();
     printf("m68020 fault_gaps_test: %s (%d cases, %d failures)\n", fails ? "FAIL" : "PASS", cases, fails);
     return fails != 0;
 }
