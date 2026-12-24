@@ -502,7 +502,7 @@ bool saved() { // CDIS as the state has it
 
 void testDisabled() {
     title = "setCacheDisabled()"; // UM 4-5: accesses pass the caches and don't change them
-    for (int way = 0; way < 2; way++) { // by the function, or by a state
+    for (int way = 0; way < 2; way++) { // by the function, or by a state: loadState() also empties the caches
         setUp(0x0000f);
         startCode(LINE);
         jump(LINE);
@@ -521,7 +521,7 @@ void testDisabled() {
         m68k::ControlRegisters c;
         cpu.getControlRegisters(c);
         check("CACR", c.cacr, DE | IE);
-        expect("no dirty lines", cpu.hasDirtyCacheLines());
+        check("dirty lines", cpu.hasDirtyCacheLines(), !way);
         check("a read", load(kLine[0]), before[0][0]);
         calls("a read", {{'r', 4, kLine[0], before[0][0], 5, false}});
         store(kLine[0] + 4, 7);
@@ -543,11 +543,19 @@ void testDisabled() {
         check("a read after MOVEC", load(kLine[0]), before[0][0]);
         disable(false);
         check("CpuState::cacheDisabled", saved(), 0);
+        expect("a read made a line with CDIS", !present(CB + 0x200));
+        if (way) {
+            check("a read after the state", load(kLine[0]), before[0][0]);
+            check("calls of a line fill", (unsigned)mem.count, 4);
+            check("its second long word", load(kLine[0] + 4), 7);
+            none("the new line");
+            check("an instruction after the state", jump(LINE), 0x55);
+            continue;
+        }
         check("the line", load(kLine[0]), data[0][0]);
         none("the line");
         check("its second long word", load(kLine[0] + 4), data[0][1]);
         expect("TAS changed a line with CDIS", present(kLine[1]));
-        expect("a read made a line with CDIS", !present(CB + 0x200));
         check("the line of instructions", jump(LINE), 1);
     }
     title = "CDIS with the MMU and all transparent translation registers off"; // the caches are the only difference
