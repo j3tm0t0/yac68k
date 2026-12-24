@@ -202,6 +202,14 @@ void setModes(Mode one, Mode two) {
     r.dtt1 = 0x0200c000 | (uint32_t)two << 5;
     expect("setMmu060Registers() refused", cpu.setMmu060Registers(r));
 }
+// Bank 0 and 3: the default mode of TCR (DCO, UM60 4-5)
+void setDefault(Mode m) {
+    bankMode[0] = bankMode[3] = m;
+    m68k::Mmu060Registers r;
+    cpu.getMmu060Registers(r);
+    r.tc = (r.tc & ~0x300u) | (uint32_t)m << 8;
+    expect("setMmu060Registers() refused", cpu.setMmu060Registers(r));
+}
 void setMode(uint32_t a, Mode m) { setModes((a >> 24 & 3) == 1 ? m : bankMode[1], (a >> 24 & 3) == 2 ? m : bankMode[2]); }
 
 void emptyCaches() { // (choice)
@@ -215,6 +223,7 @@ uint32_t pattern(uint32_t a) { return (a & 0xffff) * 0x01010101u ^ (a >> 24) * 0
 void fresh(const char* name) {
     title = name;
     mem.fails.clear();
+    bankMode[0] = bankMode[3] = WRITETHROUGH;
     mem.inhibitLine = 1;
     mem.locked = false;
     emptyCaches();
@@ -1101,30 +1110,66 @@ void testPushErrors() {
         check("PBE", frame().fslw & KINDS, PBE | WE);
     }
     mem.fails.clear();
-    // MOVE16: its write is a push (8-27)
-    fresh("PBE: MOVE16");
-    setModes(COPYBACK, WRITETHROUGH);
+    // MOVE16: its write is a push (8-27), whatever ESB is, in every mode but cache-inhibited precise, where it is
+    // precise and starts again. MA is never set (choice)
+    for (Mode m : {WRITETHROUGH, COPYBACK, IMPRECISE, PRECISE})
+        for (uint32_t esb : {0u, ESB}) {
+            static const char* const names[] = {"MOVE16 to a writethrough page", "MOVE16 to a copyback page",
+                                                "MOVE16 to a precise page", "MOVE16 to an imprecise page"};
+            fresh(names[m]);
+            setModes(COPYBACK, m);
+            setCacr(EDC | esb);
+            const uint32_t dst = BANK2 + 0x80;
+            mem.fails.push_back({'w', dst});
+            if (!expect("the access error", runToError({0xf620, 0x9000}, A, dst))) continue; // MOVE16 (A0)+,(A1)+
+            const Frame f = frame();
+            check("MA clear (choice)", f.fslw & MA, 0);
+            if (m == PRECISE) {
+                check("stacked PC: MOVE16", f.pc, CODE);
+                check("WE only", f.fslw & KINDS, WE);
+                rte(true);
+                check("RTE: MOVE16 again", regs.pc, CODE + 4);
+                check("RTE: the line is written", mem.get(dst + 12, 4), pattern(A + 12));
+            } else {
+                check("stacked PC: the next instruction", f.pc, CODE + 4);
+                check("PBE", f.fslw & KINDS, PBE | WE);
+                check("SIZE: line", sizeOf(f.fslw), 3);
+                check("TT: MOVE16 (choice)", ttOf(f.fslw), 1);
+                check("the push ends at once (8-27)", writesTo(dst, dst + 16), 1);
+                check("the line is lost", mem.get(dst + 12, 4), pattern(dst + 12));
+                rte();
+                check("RTE: on after MOVE16", regs.pc, CODE + 4);
+            }
+        }
+    // A writethrough write that hits a dirty line pushes it first: the push fails, PBE after the instruction; the write
+    // itself is made
+    fresh("PBE: a writethrough hit on a dirty line");
+    setMode(A, COPYBACK);
     setCacr(EDC);
-    const uint32_t dst = BANK2 + 0x80;
-    mem.fails.push_back({'w', dst});
-    if (expect("the access error", runToError({0xf620, 0x9000}, A, dst))) { // MOVE16 (A0)+,(A1)+
+    writeL(A + 4, 0x44444444);
+    setMode(A, WRITETHROUGH);
+    mem.fails.push_back({'w', A});
+    if (expect("the access error", runToError({0x2081}, A + 8, 0, 0x88888888))) {
         const Frame f = frame();
-        check("stacked PC: the next instruction", f.pc, CODE + 4);
-        check("PBE (choice)", f.fslw & KINDS, PBE | WE);
-        check("SIZE: line", sizeOf(f.fslw), 3);
-        check("TT: MOVE16 (choice)", ttOf(f.fslw), 1);
+        check("stacked PC: the next instruction", f.pc, CODE + 2);
+        check("PBE", f.fslw & PBE, PBE);
+        check("the push ends at once", mem.get(A + 4, 4), pattern(A + 4));
+        check("the write is made", mem.get(A + 8, 4), 0x88888888);
     }
-    fresh("MOVE16 to a precise page");
-    setModes(COPYBACK, PRECISE);
-    setCacr(EDC | ESB);
-    mem.fails.push_back({'w', dst});
-    if (expect("the access error", runToError({0xf620, 0x9000}, A, dst))) {
+    // The frame of TRAP hits a dirty line of a writethrough stack: its push fails. PBE, and TRAP comes again after
+    // RTE (choice)
+    fresh("PBE: a push while TRAP's frame is written");
+    setCacr(EDC);
+    setDefault(COPYBACK);
+    writeL(SSP - 8, 0x12345678); // the line of the frame, dirty
+    setDefault(WRITETHROUGH);
+    mem.fails.push_back({'w', SSP - 16});
+    if (expect("the access error", runToError({0x4e40}, 0))) { // TRAP #0
         const Frame f = frame();
-        check("stacked PC: MOVE16", f.pc, CODE);
-        check("WE only (choice)", f.fslw & KINDS, WE);
+        check("PBE", f.fslw & PBE, PBE);
+        check("stacked PC: TRAP", f.pc, CODE);
         rte(true);
-        check("RTE: MOVE16 again", regs.pc, CODE + 4);
-        check("RTE: the line is written", mem.get(dst + 12, 4), pattern(A + 12));
+        check("RTE: TRAP again", regs.pc, handler(32));
     }
 }
 
@@ -1144,15 +1189,17 @@ void testReadErrors() {
             check("the fault address", f.addr, A + 8);
             check("the line is not kept", cached(A + 12), false);
         }
-        // Another long word of the line: no exception, the line is not kept
-        fresh(m == COPYBACK ? "a line read fails later, copyback" : "a line read fails later, writethrough");
-        setMode(A, m);
-        setCacr(EDC);
-        mem.fails.push_back({'r', A + 4});
-        check("the value", readL(A + 8), pattern(A + 8));
-        if (regs.pc != CODE + 2) cpu.step(), cpu.getRegisters(regs);
-        check("no exception", regs.pc, CODE + 2);
-        check("the line is not kept", cached(A + 8), false);
+        // Each other long word of the line (wrap order from $8: $C, $0, $4): no exception, the line is not kept
+        for (uint32_t k : {0xcu, 0x0u, 0x4u}) {
+            fresh(m == COPYBACK ? "a line read fails later, copyback" : "a line read fails later, writethrough");
+            setMode(A, m);
+            setCacr(EDC);
+            mem.fails.push_back({'r', A + k});
+            check("the value", readL(A + 8), pattern(A + 8));
+            if (regs.pc != CODE + 2) cpu.step(), cpu.getRegisters(regs);
+            check("no exception", regs.pc, CODE + 2);
+            check("the line is not kept", cached(A + 8), false);
+        }
     }
     // A copyback write miss whose line read fails: RE, RW = 01 (choice), restart
     fresh("RE: a copyback write miss");
@@ -1218,6 +1265,33 @@ void testOneInstruction() {
         rte(true);
         check("RTE: TRAP again", regs.pc, handler(32));
     }
+}
+
+// Rule 3 (8-28): an instruction whose push fails and that also takes an exception: that exception is discarded, the
+// access error taken. CHK.W (A0),D1 with D1 negative, its read replaces a dirty line
+void testLateErrors() {
+    fresh("PBE and CHK in one instruction");
+    setMode(A, COPYBACK);
+    setCacr(EDC);
+    for (int w = 0; w < 4; w++) writeL(way(A, w), 0xd0000000u + (uint32_t)w);
+    for (int w = 0; w < 4; w++) mem.fails.push_back({'w', way(A, w)});
+    run({0x4390}, way(A, 4), 0, 0xffff); // CHK.W (A0),D1
+    check("the access error, not CHK", regs.pc, handler(2));
+    check("PBE", frame().fslw & PBE, PBE);
+    check("one frame", regs.ssp, SSP - 16);
+    mem.fails.clear();
+    // reset() after an instruction whose buffered write failed: no access error after it
+    fresh("reset() after a late error");
+    setCacr(EDC | ESB);
+    mem.fails.push_back({'w', A});
+    run({0x2081}, A, 0, 1); // MOVE.L D1,(A0): one step
+    cpu.reset();
+    cpu.getRegisters(regs);
+    check("reset: the PC of vector 1", regs.pc, CODE);
+    mem.fails.clear();
+    cpu.step();
+    cpu.getRegisters(regs);
+    check("no access error after reset", regs.pc, CODE + 2);
 }
 
 // BUSCR.L (UM60 7-4, 5-5): operands are locked: they go past the data cache, a hit is pushed and invalidated, and
@@ -1318,6 +1392,7 @@ int main() {
     testPushErrors();
     testReadErrors();
     testOneInstruction();
+    testLateErrors();
     testBuscrLock();
     testHalfInstructionCache();
     testState();
