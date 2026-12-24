@@ -164,13 +164,9 @@
 - write<S>(daddr, v);
 + write<S>(daddr, v);
 
-[68000: a long read takes both words from the first one's fast page]
-- if ((a & 0xffff) != 0xfffe) {
-- cycles_ += 4;
-- return
-+ {
-+ cycles_ += 4;
-+ return
+[68000: a long read across two pages takes the second word from the first page]
+- return hi << 16 | readWordRaw(addr + 2, fc);
++ return hi << 16 | readWordRaw((addr & ~0xffffu) | ((addr + 2) & 0xffff), fc);
 @ cpu_api_test
 
 [68000: a long read from a fast page takes 4 cycles]
@@ -178,13 +174,9 @@
 - return (uint32_t)p[0] << 24
 + return (uint32_t)p[0] << 24
 
-[68000: a long write puts both words into the first one's fast page]
-- if ((a & 0xffff) != 0xfffe) {
-- cycles_ += 4;
-- p[2]
-+ {
-+ cycles_ += 4;
-+ p[2]
+[68000: a long write across two pages puts the second word into the first page]
+- writeWordRaw(addr + 2, (uint16_t)v, fc);
++ writeWordRaw((addr & ~0xffffu) | ((addr + 2) & 0xffff), (uint16_t)v, fc);
 @ cpu_api_test
 
 [68000: a long write to a fast page takes 4 cycles]
@@ -2533,7 +2525,7 @@
 @ m68030/dcache_test
 
 [68030: a bus error in a data fill keeps the entry]
-- c.valid &= ~(cbreq ? line : entry);
+- c.valid &= ~(cbreq ? lineBits : entry);
 - uint8_t got = 0;
 + uint8_t got = 0;
 @ m68030/dcache_test
@@ -5288,7 +5280,7 @@
 @ m68030/dcache_test
 
 [68030 burst: a data fill with CBREQ keeps the old long words until it is complete]
-- c.valid &= ~(cbreq ? line : entry);
+- c.valid &= ~(cbreq ? lineBits : entry);
 + c.valid &= ~entry;
 @ m68030/dcache_test
 
@@ -5874,7 +5866,7 @@
 @ m68030/dcache_test
 
 [68030 burst: a bus error that only completes the entry invalidates the whole line]
-- if (cbreq) c.valid |= before & line & ~entry;
+- if (cbreq) c.valid |= before & lineBits & ~entry;
 + (void)before;
 @ m68030/dcache_test
 
