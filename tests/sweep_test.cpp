@@ -9,8 +9,9 @@
 //   when an exception is taken, the vector, SR and the registers are compared, but not the supervisor stack pointer
 //   and the bytes written between its old and new value. The bus and address error
 //   frames are different again; their vector is compared the same way. The 68010's holds the internal state that RTE
-//   reloads to continue the instruction (UM 6-17, 6.3.9.2), and its address registers are those from before the
-//   instruction (docs/m68010.md): BSR to an odd address has written its return address, but A7 is back.
+//   reloads to continue the instruction (UM 6-17, 6.3.9.2); its address registers are those from before the
+//   instruction, which the manual does not say (this library's choice, docs/m68010.md): BSR to an odd address has
+//   written its return address, but A7 is back.
 // - RTE reads the format word on the 68010 and later (PRM 6-84): with format $0 the stack pointer ends 2 higher.
 // - Flags that the PRM leaves undefined: N and V of ABCD (4-2), NBCD (4-141) and SBCD (4-170); Z, V and C of CHK, and
 //   N within the bounds (4-69); N and Z of DIVS (4-92) and DIVU (4-96) on overflow, with V too on a division by zero.
@@ -151,8 +152,13 @@ const int kSetCount = (int)(sizeof kSets / sizeof kSets[0]);
 
 struct Outcome {
     m68k::Registers r;
-    int vector; // the exception taken, or -1
+    int vector = -1; // the exception taken, or -1
+    bool stopped = false, halted = false;
+    uint16_t format = 0; // with an exception: the format word of the frame (68010 and later)
     std::vector<std::pair<uint32_t, uint8_t> > writes;
+    // Expected outcomes: the stack pointer at the start of the exception processing, and the 68000's frame, whose
+    // bytes are not compared ([frameLow, frameHigh), empty if want has none)
+    uint32_t before = 0, frameLow = 0, frameHigh = 0;
 };
 
 struct Model {
@@ -212,19 +218,34 @@ Outcome run(m68k::Cpu& cpu, const m68k::CpuState& start, const Set& s, uint16_t 
     cpu.step();
     cpu.getRegisters(o.r);
     o.vector = o.r.pc >= HANDLERS && o.r.pc < HANDLERS + 0x400 && !(o.r.pc & 3) ? (int)(o.r.pc - HANDLERS) / 4 : -1;
+    o.stopped = cpu.stopped();
+    o.halted = cpu.halted();
+    if (o.vector >= 0) o.format = (uint16_t)bus.in(o.r.ssp + 6, 2);
     o.writes = bus.written();
     bus.undo();
     return o;
 }
 
-// The bytes written outside the exception frame: from the stack pointer after the exception up to 16 bytes above the
-// one before the instruction (an (A7)+ operand may have moved it up before the exception)
-std::vector<std::pair<uint32_t, uint8_t> > withoutFrame(const Outcome& o) {
-    if (o.vector < 0) return o.writes;
-    std::vector<std::pair<uint32_t, uint8_t> > w;
-    for (size_t i = 0; i < o.writes.size(); i++) {
-        const uint32_t a = o.writes[i].first;
-        if (!(a >= (o.r.ssp & 0xffffff) && a < SSP + 16)) w.push_back(o.writes[i]);
+// The size of an exception frame by its format: $0 and $8 of the 68010 (UM Figure 6-6, 6-10; Figure 6-8, 6-18), $2,
+// $A and $B of the 68020 (MC68030 UM Table 8-6, 8-33 to 8-35). -1 for another format
+int frameSize(int format) {
+    switch (format) {
+    case 0x0: return 8;
+    case 0x2: return 12;
+    case 0x8: return 58;
+    case 0xa: return 32;
+    case 0xb: return 92;
+    default: return -1;
+    }
+}
+
+// The bytes written outside two frames, [l1, h1) and [l2, h2)
+typedef std::vector<std::pair<uint32_t, uint8_t> > Writes;
+Writes without(const Writes& writes, uint32_t l1, uint32_t h1, uint32_t l2, uint32_t h2) {
+    Writes w;
+    for (size_t i = 0; i < writes.size(); i++) {
+        const uint32_t a = writes[i].first;
+        if (!(a >= l1 && a < h1) && !(a >= l2 && a < h2)) w.push_back(writes[i]);
     }
     return w;
 }
@@ -258,25 +279,57 @@ uint16_t undefinedFlags(uint16_t op, const Outcome& ref) {
     return 0;
 }
 
+// The frame formats of the model for an exception: $0, the 68010's $8 for the address error (UM 6-10, 6-18); on the
+// 68020 $2 for CHK, zero divide and TRAPV, and $A or $B for the address error (MC68030 UM Table 8-6, 8-33, 8-34)
+bool formatAllowed(const Model& m, int vector, int format) {
+    if (!m.from68020) return format == (vector == 3 ? 0x8 : 0x0);
+    if (vector == 3) return format == 0xa || format == 0xb;
+    if (vector == 5 || vector == 6 || vector == 7) return format == 0x2;
+    return format == 0x0;
+}
+
 bool same(const Model& m, uint16_t op, int set, const Outcome& got, const Outcome& want, uint16_t undefined) {
     bool ok = true;
     if (got.vector != want.vector) return report(m, op, set, "exception vector", got.vector, want.vector);
+    if (got.stopped != want.stopped) ok = report(m, op, set, "stopped", got.stopped, want.stopped);
+    if (got.halted != want.halted) ok = report(m, op, set, "halted", got.halted, want.halted);
+    uint32_t low = 0, high = 0; // the frame written
+    if (got.vector >= 0) {
+        // The frame: its format and vector offset, and the stack pointer after it
+        const int format = got.format >> 12;
+        int size = frameSize(format);
+        if (m.from68020 && got.vector == 3 && format != 0xa && format != 0xb) {
+            size = 14; // the README (68020): "Not yet: the bus and address error frames $A and $B", the 68000's frame
+        } else {
+            if (!formatAllowed(m, got.vector, format) || size < 0)
+                return report(m, op, set, "the frame's format", format, -1);
+            if ((got.format & 0xfff) != 4 * got.vector)
+                ok = report(m, op, set, "the frame's vector offset", got.format & 0xfff, 4 * got.vector);
+        }
+        if (got.r.ssp != want.before - (uint32_t)size)
+            return report(m, op, set, "SSP after the exception", got.r.ssp, want.before - (uint32_t)size);
+        low = got.r.ssp;
+        high = want.before;
+    }
     for (int i = 0; i < 8; i++)
         if (got.r.d[i] != want.r.d[i]) ok = report(m, op, set, "a data register", got.r.d[i], want.r.d[i]);
     for (int i = 0; i < 7; i++)
         if (got.r.a[i] != want.r.a[i]) ok = report(m, op, set, "an address register", got.r.a[i], want.r.a[i]);
     if (got.r.usp != want.r.usp) ok = report(m, op, set, "USP", got.r.usp, want.r.usp);
-    if (want.vector < 0 && got.r.ssp != want.r.ssp) ok = report(m, op, set, "SSP", got.r.ssp, want.r.ssp);
+    if (got.vector < 0 && got.r.ssp != want.r.ssp) ok = report(m, op, set, "SSP", got.r.ssp, want.r.ssp);
     if ((got.r.sr & ~undefined) != (want.r.sr & ~undefined)) ok = report(m, op, set, "SR", got.r.sr, want.r.sr);
     if (got.r.pc != want.r.pc) ok = report(m, op, set, "PC", got.r.pc, want.r.pc);
-    const std::vector<std::pair<uint32_t, uint8_t> > g = withoutFrame(got), w = withoutFrame(want);
+    const Writes g = without(got.writes, low, high, want.frameLow, want.frameHigh),
+                 w = without(want.writes, low, high, want.frameLow, want.frameHigh);
     if (g != w) {
         size_t i = 0;
         while (i < g.size() && i < w.size() && g[i] == w[i]) i++;
-        const unsigned long ga = i < g.size() ? g[i].first : 0, wa = i < w.size() ? w[i].first : 0;
-        ok = report(m, op, set, ga == wa ? "the byte written at the address" : "the bytes written: an address",
-                    ga == wa ? (long long)(ga << 8 | g[i].second) : (long long)ga,
-                    ga == wa ? (long long)(wa << 8 | w[i].second) : (long long)wa);
+        if (i < g.size() && i < w.size() && g[i].first == w[i].first)
+            ok = report(m, op, set, "the byte written at the address", (long long)g[i].first << 8 | g[i].second,
+                        (long long)w[i].first << 8 | w[i].second);
+        else // the first address written by only one of them; none: -1
+            ok = report(m, op, set, "the bytes written: an address", i < g.size() ? (long long)g[i].first : -1,
+                        i < w.size() ? (long long)w[i].first : -1);
     }
     return ok;
 }
@@ -296,6 +349,12 @@ void check(Model& m, uint16_t op, int set, const Outcome& ref) {
     if (ranToEnd(m, op, got)) m.completed[op]++;
     const bool user = !(s.sr & 0x2000);
     Outcome want = ref;
+    // The 68000's frame: 7 words for the address error (UM Figure 6-7, 6-17), 3 for the others (Figure 6-5, 6-10).
+    // Above it, the stack pointer when the exception processing began
+    if (ref.vector >= 0) {
+        want.frameLow = ref.r.ssp;
+        want.frameHigh = want.before = ref.r.ssp + (ref.vector == 3 ? 14 : 6);
+    }
     // MOVE from SR in user mode: a privilege violation from the 68010 on (PRM 6-17)
     if ((op & 0xffc0) == 0x40c0 && user) {
         want.vector = 8;
@@ -305,13 +364,16 @@ void check(Model& m, uint16_t op, int set, const Outcome& ref) {
         for (int i = 0; i < 8; i++) want.r.d[i] = s.d[i];
         for (int i = 0; i < 7; i++) want.r.a[i] = s.a[i];
         want.r.usp = USP;
+        want.before = SSP;
     }
     // The 68010's address error (only BRA, BSR and Bcc to an odd address take one here): the frame holds the state to
-    // continue the instruction (UM 6-17), and the address registers are those from before it. BSR has written its
-    // return address, but A7 is back (docs/m68010.md)
+    // continue the instruction (UM 6-17). The manual does not say which values the address registers have then; this
+    // library gives those from before the instruction (docs/m68010.md): BSR has written its return address, but A7 is
+    // back, also as the start of the frame
     if (!m.from68020 && ref.vector == 3 && got.vector == 3) {
         for (int i = 0; i < 7; i++) want.r.a[i] = s.a[i];
         want.r.usp = USP;
+        want.before = SSP;
     }
     // RTE: the format word (PRM 6-84)
     if (op == 0x4e73 && !user && ref.vector < 0) want.r.ssp += 2;
@@ -365,6 +427,16 @@ void check(Model& m, uint16_t op, int set, const Outcome& ref) {
 
 } // namespace
 
+#ifdef YAC68K_WITH_68010
+const bool kBuilt68010 = true;
+#else
+const bool kBuilt68010 = false;
+#endif
+#ifdef YAC68K_WITH_68020
+const bool kBuilt68020 = true;
+#else
+const bool kBuilt68020 = false;
+#endif
 Model storage[2]; // static: 262 KB each
 
 int main() {
@@ -376,12 +448,17 @@ int main() {
         m68k::Model model;
         unsigned map;
         bool from68020;
+        bool built; // YAC68K_WITH_...: the model has to be available
     } kModels[] = {
-        {"68010", m68k::Model::M68010, M68010, false},
-        {"68020", m68k::Model::M68020, M68020, true},
+        {"68010", m68k::Model::M68010, M68010, false, kBuilt68010},
+        {"68020", m68k::Model::M68020, M68020, true, kBuilt68020},
     };
     for (const auto& k : kModels) {
-        if (!m68k::Cpu::modelAvailable(k.model)) continue;
+        if (!m68k::Cpu::modelAvailable(k.model)) {
+            if (!k.built) continue;
+            printf("%s: in the build, but not available\n", k.name);
+            return 1;
+        }
         Model* m = &storage[models.size()];
         m->name = k.name;
         m->model = k.model;
@@ -396,7 +473,7 @@ int main() {
     }
     if (models.empty()) {
         printf("no model besides the 68000 in this build\n");
-        return 0;
+        return 1;
     }
     for (int set = 0; set < kSetCount; set++) {
         const Set& s = kSets[set];
