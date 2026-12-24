@@ -134,6 +134,9 @@ cd build && ctest
   same way. Every scope and cache with clean and dirty lines, MOVE16 with every state of both lines and in every cache
   mode, each form with A7 and a bus error in each long word, page faults, and random operations, half of them with bus
   errors, against a memory without caches
+- `m68040_snoop_test` (with `YAC68K_WITH_68040`): `cacheSnoopRead()`, `cacheSnoopWrite()` and `setCacheDisabled()` on
+  the MC68040, from its User's Manual and the description of the functions: ranges over lines with every mix of dirty
+  long words, a bus error in each write, calls inside a Bus callback, and a random program with a device beside it
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
   (LGPL), which nothing else uses. Many operands are next to the hard places: table entries and the midpoints between

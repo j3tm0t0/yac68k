@@ -2307,3 +2307,93 @@
 [MC68040 cache instructions: the SSW of MOVE16 has the size of a long word]
 - if (a.why & M68040Unit::LINE) return 0x68 | a.fc;
 @ m68040/cache_ops_test
+
+[MC68040 snooping: cacheSnoopRead() writes the clean long words too]
+- if (!(tag & (M68040Unit::LINE_D0 << n))) continue;
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopRead() leaves the line dirty]
+- unit040_->cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopRead() does not see a bus error]
+- inIack_ = false;
+- return false;
+- } else {
+- inIack_ = true;
+- writeDirty040(i);
++ inIack_ = false;
++ return true;
++ } else {
++ inIack_ = true;
++ writeDirty040(i);
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopWrite() makes lines invalid after a bus error]
+- pass <= (write ? 2 : 0) && ok; pass++
++ pass <= (write ? 2 : 0); pass++
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopWrite() leaves the instruction cache]
+- pass <= (write ? 2 : 0) && ok; pass++
++ pass <= (write ? 1 : 0) && ok; pass++
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopRead() makes the lines invalid]
+- pass <= (write ? 2 : 0) && ok; pass++
++ pass <= 2 && ok; pass++
+@ m68040/snoop_test
+
+[MC68040 snooping: a range of 64 lines and more looks at one set less]
+- n < lines && n < 64; n++
++ n < lines && n < 63; n++
+@ m68040/snoop_test
+
+[MC68040 snooping: a range past the end goes on at 0]
+- length - 1 > ~addr ? 0xffffffffu : addr + (length - 1);
++ addr + (length - 1);
+@ m68040/snoop_test
+
+[MC68040 snooping: a snoop takes lines of other addresses]
+- if (!(tag & M68040Unit::LINE_VALID) || (line | 15) < addr || line > last) continue;
++ if (!(tag & M68040Unit::LINE_VALID)) continue;
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopWrite() writes a line that it overwrites]
+- else if ((tag & M68040Unit::LINE_DIRTY) && !(write && line >= addr && (line | 15) <= last))
++ else if (tag & M68040Unit::LINE_DIRTY)
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopWrite() loses the end of a line]
+- && !(write && line >= addr && (line | 15) <= last))
++ && !(write && line >= addr))
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopWrite() loses the start of a line]
+- && !(write && line >= addr && (line | 15) <= last))
++ && !(write && (line | 15) <= last))
+@ m68040/snoop_test
+
+[MC68040 snooping: a snoop stops at the first bus error]
+- ok = snoopPush040(i) && ok;
++ ok = ok && snoopPush040(i);
+@ m68040/snoop_test
+
+[MC68040 snooping: a snoop forgets a bus error]
+- ok = snoopPush040(i) && ok;
++ ok = snoopPush040(i);
+@ m68040/snoop_test
+
+[MC68040 snooping: CDIS leaves the data cache on]
+- return (cacr_ & CACR040_DE) && !cacheDisabled_;
++ return cacr_ & CACR040_DE;
+@ m68040/snoop_test
+
+[MC68040 snooping: CDIS leaves the instruction cache on]
+- return (cacr_ & CACR040_IE) && !cacheDisabled_;
++ return cacr_ & CACR040_IE;
+@ m68040/snoop_test
+
+[MC68040 snooping: the end of CDIS does not reach the fast path]
+- if (core()->model_ == Model::M68040) core()->updateSlow040();
+@ m68040/snoop_test
