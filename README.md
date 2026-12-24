@@ -448,7 +448,8 @@ third edition, "UM30"):
     come with #145). Data writes do not change the instruction cache: changed code runs stale until CI, CEI or a miss
     replaces it, as on the chip.
   - CI clears all entries, CEI the long word of CAAR bits 7-2 without a tag compare, whatever EI and FI are; both read
-    0. Reset clears all entries and CACR (UM30 6-20); so does a change of model, to the 68030 and from it.
+    0. Reset clears all entries and CACR (UM30 6-20). A change of model, to the 68030 and from it, clears all entries
+    and keeps the CACR bits that the new model has.
   - `saveCacheState()` and `loadCacheState()` return false on the 68030 for now (#146).
 - The MMU registers TC, CRP, SRP, TT0, TT1 and MMUSR, in `m68k::MmuRegisters` with `getMmuRegisters()` and
   `setMmuRegisters()`. The layouts are those of UM30 Figures 9-35 to 9-38; bits that the manual shows as 0 are 0.

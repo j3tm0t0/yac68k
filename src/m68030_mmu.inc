@@ -285,9 +285,10 @@ template <int MODEL> bool Core<MODEL>::ttMatch(uint32_t tt, uint32_t la, int fc,
 }
 
 template <int MODEL> uint32_t Core<MODEL>::translateSlow(uint32_t la, int fc, bool write, bool rmw) {
-    if (ttMatch(tt0_, la, fc, write, rmw)) return xlatCi_ = (tt0_ & TT_CI) != 0, la;
-    if (ttMatch(tt1_, la, fc, write, rmw)) return xlatCi_ = (tt1_ & TT_CI) != 0, la;
-    xlatCi_ = false;
+    // TTx: CIOUT is the OR of the CI bits of the registers that match (UM30 9-16)
+    const bool t0 = ttMatch(tt0_, la, fc, write, rmw), t1 = ttMatch(tt1_, la, fc, write, rmw);
+    xlatCi_ = (((t0 ? tt0_ : 0) | (t1 ? tt1_ : 0)) & TT_CI) != 0;
+    if (t0 || t1) return la;
     if (!(tc_ & TC_E)) return la;
     const bool wr = write || rmw;
     const uint32_t page = ~(((uint32_t)1 << ((tc_ >> 20) & 15)) - 1); // the page address bits (PS = 8 to 15)

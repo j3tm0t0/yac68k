@@ -324,7 +324,9 @@ void testCdis() {
     m68k::CpuState s;
     m.cpu.saveState(s);
     check(name, "CpuState::cacheDisabled", s.cacheDisabled, true);
+    check(name, "setCacheDisabled(false)", m.cpu.setCacheDisabled(false), true);
     check(name, "loadState() with cacheDisabled", m.cpu.loadState(s), true);
+    check(name, "CDIS restored: reads", (unsigned long)pass(m.cpu), 3);
     check(name, "setCacheDisabled(false)", m.cpu.setCacheDisabled(false), true);
     check(name, "enabled: the entries", (unsigned long)pass(m.cpu), 0);
     m68k::CacheState c;
@@ -387,9 +389,9 @@ void testBusError() {
     mem.failAddr = OTHER;
     if (!check(name, "the handler", stepTo(m.cpu, handler(2)), true)) return;
     check(name, "the failed read was OTHER's", mem.failAddr, 0xffffffff);
-    start(m.cpu, CODE);
+    start(m.cpu, CODE); // the prefetch holds the first long word
     steps(m.cpu, PASS);
-    check(name, "CODE's line kept", (unsigned long)pass(m.cpu), 0);
+    check(name, "CODE's line kept", (unsigned long)codeReads(CODE + 4, CODE + 12), 0);
     // The same tag: the fetch of the long word that CEI cleared fails; the others stay valid
     setCacr(m.cpu, EI | CEI, CODE + 4);
     mem.put(CODE2, 2, 0x4ed2); // JMP (A2)
@@ -443,7 +445,7 @@ void testModels() {
 const uint32_t TABLE_A = 0x80000, TABLE_B = 0x81000;
 const uint32_t TC_ON = 0x80c0aa00;
 uint32_t pageDescriptor(uint32_t page) { return page << 12 | 1; }
-void mmuOn(m68k::Cpu& cpu, uint32_t tc = TC_ON, uint32_t tt0 = 0) {
+void mmuOn(m68k::Cpu& cpu, uint32_t tc = TC_ON, uint32_t tt0 = 0, uint32_t tt1 = 0) {
     mem.put(TABLE_A, 4, TABLE_B | 2);
     for (uint32_t p = 0; p < 0x100; p++) mem.put(TABLE_B + 4 * p, 4, pageDescriptor(p));
     m68k::MmuRegisters r;
@@ -451,6 +453,7 @@ void mmuOn(m68k::Cpu& cpu, uint32_t tc = TC_ON, uint32_t tt0 = 0) {
     r.tc = tc;
     r.crp = (uint64_t)0x7fff0002 << 32 | TABLE_A;
     r.tt0 = tt0;
+    r.tt1 = tt1;
     check("setMmuRegisters()", "accepted", cpu.setMmuRegisters(r), true);
 }
 void flushAtc(m68k::Cpu& cpu) { // setMmuRegisters() flushes the ATC, as PMOVE without FD
@@ -490,18 +493,27 @@ void testCiout() {
         pass(m.cpu);
         check(name, "page without CI: cached", (unsigned long)pass(m.cpu), 0);
     }
-    for (int ci = 0; ci < 2; ci++) {
+    // TT0 and TT1: all addresses, all FC, RWM; with or without CI. When both match, their CI bits are ORed (UM30 9-16)
+    const uint32_t TT = 0x00008107, TT_CI = 0x00008507;
+    const struct {
+        uint32_t tt0, tt1;
+        bool ci;
+        const char* what;
+    } cases[] = {{TT, 0, false, "TT0 without CI"}, {TT_CI, 0, true, "TT0 with CI"},
+                 {0, TT, false, "TT1 without CI"}, {0, TT_CI, true, "TT1 with CI"},
+                 {TT, TT_CI, true, "both, CI in TT1"}, {TT_CI, TT, true, "both, CI in TT0"},
+                 {TT, TT, false, "both without CI"}};
+    for (const auto& k : cases) {
         Machine m;
-        mmuOn(m.cpu, TC_ON, ci ? 0x00008507 : 0x00008107); // TT0: all addresses, all FC, RWM; CI
+        mmuOn(m.cpu, TC_ON, k.tt0, k.tt1);
         setCacr(m.cpu, EI);
         pass(m.cpu);
-        check(name, ci ? "TT0 with CI: not cached" : "TT0 without CI: cached", (unsigned long)pass(m.cpu),
-              ci ? 3 : 0);
-        check(name, "TT0: no table search", (unsigned long)walkCalls(), 0);
+        check(k.what, k.ci ? "not cached" : "cached", (unsigned long)pass(m.cpu), k.ci ? 3 : 0);
+        check(k.what, "no table search", (unsigned long)walkCalls(), 0);
         // Translation off: nothing to say CI, whatever the last translation said
         m68k::MmuRegisters r;
         m.cpu.getMmuRegisters(r);
-        r.tc = r.tt0 = 0;
+        r.tc = r.tt0 = r.tt1 = 0;
         check(name, "setMmuRegisters()", m.cpu.setMmuRegisters(r), true);
         setCacr(m.cpu, EI | CI);
         pass(m.cpu);
