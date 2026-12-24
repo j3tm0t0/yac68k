@@ -7428,8 +7428,13 @@
 @ m68030/fault_recovery_test
 
 [68030 fault: FB not set for two words of the failed long word]
-- if (MODEL == 3) ssw |= 0x4000;
+- if (MODEL == 3 && !(used && (pfWord_ & 2))) ssw |= 0x4000;
 +
+@ m68030/fault_recovery_test
+
+[68030 fault: FB set when stage B is in the next long word]
+- if (MODEL == 3 && !(used && (pfWord_ & 2))) ssw |= 0x4000;
++ if (MODEL == 3) ssw |= 0x4000;
 @ m68030/fault_recovery_test
 
 [68030 fault: a fetch fault in a dialog names the words after the opcode]

@@ -42,6 +42,7 @@ struct Mem : Bus {
     long calls = 0, failAt = -1;
     uint32_t failAddr = 0; // every cycle at this long word fails (0: none), or with failOnce the first one
     bool failOnce = false;
+    uint32_t failed = 0; // the long word of the failAt-th call
     int width = 32;
     Mem() : m(1 << 18) {}
     uint32_t get(uint32_t a, int n) const {
@@ -58,7 +59,10 @@ struct Mem : Bus {
             cpu->busError(a, w, fc);
         }
         if (a < SAFE_END) return;
-        if (++calls == failAt) cpu->busError(a, w, fc);
+        if (++calls == failAt) {
+            failed = a & ~3u;
+            cpu->busError(a, w, fc);
+        }
     }
     uint32_t rd(uint32_t a, int n, int fc) {
         check(a, false, fc);
@@ -159,14 +163,16 @@ static bool handle(Cpu& cpu, Mem& mem, const Setup& s, Cause cause, uint32_t bro
         printf("%s: SSW %04x, a fault bit without its rerun bit\n", what, ssw);
         return false;
     }
-    // Every address that a fault bit names is in the page (or for the n-th call, the long word) that failed
-    const uint32_t mask = cause == BERR ? ~3u : ~0xfffu;
-    if (broken != 0xffffffffu) {
-        const bool ok = (!df || (fault & mask) == broken) && (!fc || (stageC & mask) == broken) &&
-                        (!fb || (stageB & mask) == broken);
-        if (!ok) {
+    // Every address that a fault bit names is in the page that failed, or in the long word of the call that failed (not
+    // for a table search)
+    const bool call = cause == BERR && mem.failed >= PCODE;
+    if (call || (cause != BERR && broken != 0xffffffffu)) {
+        auto wrong = [&](uint32_t la) {
+            return call ? (physical(s, la) & ~3u) != mem.failed : (la & ~0xfffu) != broken;
+        };
+        if ((df && wrong(fault)) || (fc && wrong(stageC)) || (fb && wrong(stageB))) {
             printf("%s: SSW %04x, fault %x, stage C %x, format %x; failed: %x\n", what, ssw, fault, stageC, format,
-                   broken);
+                   call ? mem.failed : broken);
             return false;
         }
     }
@@ -279,6 +285,7 @@ static Result run(const Program& p, const Setup& s, Cause cause, uint32_t broken
     r.prefetch[1] = 0;
     cpu->setRegisters(r);
     mem.calls = 0;
+    mem.failed = 0;
     mem.failAt = failAt;
     mem.data.clear();
     for (int step = 0; step < 3000; step++) {
@@ -365,7 +372,8 @@ static void sweep(const Program& p, Setup s) {
         return;
     }
     char run1[160];
-    snprintf(run1, sizeof run1, "%s, %s code -%d data +%d sr %04x cacr %x port %d%s%s", p.name, s.mmu() ? "030" : "EC030",
+    snprintf(run1, sizeof run1, "%s, %s code -%d data +%d sr %04x cacr %x port %d%s%s",
+             p.name, s.mmu() ? "030" : "EC030",
              s.codeOff, s.dataOff, s.sr, s.cacr, s.width, newCpu ? ", new Cpu" : "", emulate ? ", emulating" : "");
     for (int cause = INVALID; s.mmu() && cause <= LIMIT; cause++) {
         for (uint32_t page = 0; page < (cause == LIMIT ? 1 : 5); page++) {
@@ -391,6 +399,7 @@ static const Program PROGRAMS[] = {
     {"CAS2", {0x0efc, 0x8080, 0x90c1, 0x2003}, 0, false, true},
     {"BRA", {0x6004, 0x5280, 0x5280, 0x5281, 0x6002, 0x5280, 0x2010}, 0, false, false},
     {"DBRA, JSR", {0x7002, 0x5281, 0x51c8, 0xfffc, 0x6104, 0x2610, 0x6004, 0x5284, 0x4e75, 0x4e71}, 0, false, false},
+    {"MOVE, DBRA", {0x7001, 0x32d8, 0x51c8, 0xfffc, 0x5282}, 0, false, false},
     {"MOVES", {0x0e90, 0x3000, 0x0e51, 0x3800, 0x0e18, 0x4000}, 0, true, false},
     {"memory indirect", {0x2833, 0x0151, 0x2a33, 0x0162, 0x0000, 0x0002, 0x27b3, 0x0151, 0x0151}, 0, false, false},
     {"bit fields", {0xe9d0, 0x5164, 0xefd1, 0x1164, 0xebd0, 0x6164}, 0, false, false},
