@@ -547,11 +547,27 @@ void testLiteral() {
         {"FADD.X FP1,FP0, denormalized", 0x2000, 0, 0, kX1, kDen, {0xf200, 0x0422}, 2, {0, 0, 0}, 0, 0, 0, 0, 0, true,
          0x3000, 0x300c, kUnsupported},
         {"FDIV.L (A0),FP0, by zero, DZ enabled", 0x2000, 0x0400, 0, kX1, kX0, {0xf210, 0x4020}, 2, {0, 0, 0}, 0, 0, 0,
-         0, 0x00000410, true, 0x3000, 0x300c, kDz},
+         0, 0x02000410, true, 0x3000, 0x300c, kDz},
+        // The condition codes are those of the result without the trap, also if INEX keeps it out of the register (UM
+        // 6-5). Choice: they stay with OVFL and UNFL
+        {"FDIV.X FP1,FP0, -1 / 0, DZ enabled", 0x2000, 0x0400, 0x05000000, {0xbfff, kOne}, kX0, {0xf200, 0x0420}, 2,
+         {0, 0, 0}, 0, 0, 0, 0, 0x0a000410, true, 0x3000, 0x300c, kDz},
         {"FADD.X FP1,FP0, SNAN enabled", 0x2000, 0x4000, 0, kX1, kSn, {0xf200, 0x0422}, 2, {0, 0, 0}, 0, 0, 0, 0,
-         0x00004080, true, 0x3000, 0x300c, kSnan},
-        {"FSQRT.X FP1,FP0, OPERR enabled", 0x2000, 0x2000, 0, kX1, {0xbfff, kOne}, {0xf200, 0x0404}, 2, {0, 0, 0}, 0,
-         0, 0, 0, 0x00002080, true, 0x3000, 0x300c, kOperr},
+         0x01004080, true, 0x3000, 0x300c, kSnan},
+        {"FADD.X FP1,FP0, negative NAN, SNAN enabled", 0x2000, 0x4000, 0x06000000, kX1, {0xffff, kOne | 1},
+         {0xf200, 0x0422}, 2, {0, 0, 0}, 0, 0, 0, 0, 0x09004080, true, 0x3000, 0x300c, kSnan},
+        {"FCMP.X FP1,FP0, SNAN enabled", 0x2000, 0x4000, 0x0e000000, kX1, kSn, {0xf200, 0x0438}, 2, {0, 0, 0}, 0, 0, 0,
+         0, 0x01004080, true, 0x3000, 0x300c, kSnan},
+        {"FTST.S (A0), negative NAN, SNAN enabled", 0x2000, 0x4000, 0x06000000, kX1, kX0, {0xf210, 0x443a}, 2,
+         {0xff800001, 0, 0}, 0, 0, 0, 0, 0x09004080, true, 0x3000, 0x300c, kSnan},
+        {"FSQRT.X FP1,FP0, OPERR enabled", 0x2000, 0x2000, 0x0e000000, kX1, {0xbfff, kOne}, {0xf200, 0x0404}, 2,
+         {0, 0, 0}, 0, 0, 0, 0, 0x01002080, true, 0x3000, 0x300c, kOperr},
+        {"FMUL.X FP1,FP0, -2^16384: OVFL", 0x2000, 0, 0x05000000, {0x7ffe, kOne}, {0xc000, kOne}, {0xf200, 0x0423}, 2,
+         {0, 0, 0}, 0, 0, 0, 0, 0x05001048, true, 0x3000, 0x300c, kOvfl},
+        {"FMUL.X FP1,FP0, -2^-16392: UNFL", 0x2000, 0, 0x07000000, {0x0001, kOne}, {0xbfff - 10, kOne},
+         {0xf200, 0x0423}, 2, {0, 0, 0}, 0, 0, 0, 0, 0x07000800, true, 0x3000, 0x300c, kUnfl},
+        {"FDIV.L (A0),FP0, -1 / 3: INEX2 enabled, not stored (UM C-19)", 0x2000, 0x0200, 0x07000000, {0xbfff, kOne},
+         kX0, {0xf210, 0x4020}, 2, {3, 0, 0}, 0, 0, 0, 0, 0x08000208, true, 0x3000, 0x300c, kInex},
         {"FMUL.X FP1,FP0: OVFL, not enabled", 0x2000, 0, 0, {0x7ffe, kOne}, {0x7ffe, kOne}, {0xf200, 0x0423}, 2,
          {0, 0, 0}, 0, 0, 0, 0, 0x00001048, true, 0x3000, 0x300c, kOvfl},
         {"FDIV.L (A0),FP0: INEX2 enabled, not stored (UM C-19)", 0x2000, 0x0200, 0, kX1, kX0, {0xf210, 0x4020}, 2,
@@ -741,7 +757,7 @@ void testPending() {
                 check(s->name, "pendingException()", (unsigned)t.fpu.pendingException(), 50);
                 M68060FpuRegisters f;
                 t.fpu.getRegisters(f);
-                check(s->name, "FPSR", f.fpsr, 0x00000410);
+                check(s->name, "FPSR", f.fpsr, 0x02000410); // +infinity, as without the trap (UM 6-5)
                 check(s->name, "FPIAR", f.fpiar, kCode);
             }
             // Privilege violation and format error leave it pending

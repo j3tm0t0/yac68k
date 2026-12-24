@@ -650,6 +650,7 @@ public:
     bool fpDisabled060() const;
     uint32_t fpEaOnly060(uint16_t op, int len, bool disabled, bool extended);
     void fpDisabledTrap060(uint16_t op, int len, bool extended);
+    void fpDisabledGeneral060(uint16_t op);
     bool fpPending060();
     void opFpGeneral060(uint16_t op);
     void fpMovem060(uint16_t op, uint16_t word);
@@ -708,7 +709,8 @@ public:
     bool instCache040() const { return MODEL != 6 && CpuCore::instCache040(); }
     // 68040, address translation (src/m68040_mmu.inc)
     static uint32_t tcOf(const M68040Unit& u) { return u.tc_; }
-    static uint32_t tcOf(const M68060Unit& u) { return u.mmu_.tc; }
+    // MC68EC060: E and P have no effect (UM60 B-1), so no search is made and nothing makes an entry in an ATC
+    uint32_t tcOf(const M68060Unit& u) const { return model_ == Model::M68EC060 ? u.mmu_.tc & ~0xc000u : u.mmu_.tc; }
     uint32_t pageSize040() const { return tcOf(unit()) & 0x4000 ? 0x2000 : 0x1000; }
     // The bits of the number of a set. 68060: half of the sets with FOTC (data, unit 0) or FITC (UM60 4-4). The manual
     // does not say which 32 entries stay: here the number loses its highest bit, and a change flushes nothing
