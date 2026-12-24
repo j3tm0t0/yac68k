@@ -447,6 +447,346 @@
 - uint32_t& rn = (ext & 0x8000) ? a_[(ext >> 12) & 7] : d_[(ext >> 12) & 7];
 + uint32_t& rn = d_[(ext >> 12) & 7];
 @ m68020/registers_test
+[MC68040 FPU: FSGLDIV not in the hardware]
+- 2, 1, 2, 2, 2, 1, 1, 2, 2, 0,
++ 2, 1, 2, 2, 1, 1, 1, 2, 2, 0,
+@ fpu_040_test
+
+[MC68040 FPU: FSMOVE rounds as FPCR says]
+- if (operation < 0x40) return (Precision)(fpcr >> 6 & 3);
+- return operation & 4 ? kDouble : kSingle;
++ return (Precision)(fpcr >> 6 & 3);
+@ fpu_040_test
+
+[MC68040 FPU: single and double precision exchanged]
+- return operation & 4 ? kDouble : kSingle;
++ return operation & 4 ? kSingle : kDouble;
+@ fpu_040_test
+
+[MC68040 FPU: FCMP without the destination operand in the frame]
+- (base >= 0x20 && base <= 0x28) || base == kFcmp;
++ base >= 0x20 && base <= 0x28;
+@ fpu_040_test
+
+[MC68040 FPU: FSQRT reports with E1]
+- return base == kFsqrt || (base >= 0x20 && base <= 0x28);
++ return base >= 0x20 && base <= 0x28;
+@ fpu_040_test
+
+[MC68040 FPU: an unnormalized zero is a zero]
+- return x.mant || exp ? kTagDenormalized : kTagZero;
++ return x.mant ? kTagDenormalized : kTagZero;
+@ fpu_040_test
+
+[MC68040 FPU: a denormalized single has the tag of an extended one]
+- tag = kTagShortDenormalized;
+- return shortDenormalized(data[0], (uint64_t)(data[0] & 0x7fffff) << 40);
++ tag = kTagDenormalized;
++ return shortDenormalized(data[0], (uint64_t)(data[0] & 0x7fffff) << 40);
+@ fpu_040_test
+
+[MC68040 FPU: fraction of a denormalized double at the wrong place]
+- return shortDenormalized(data[0], fraction << 11);
++ return shortDenormalized(data[0], fraction << 12);
+@ fpu_040_test
+
+[MC68040 FPU: CMDREG1B with $04 for FSQRT]
+- return (word & 0x7f) == kFsqrt && !rom ? (uint16_t)(word | 1) : word;
++ return word;
+@ fpu_040_test
+
+[MC68040 FPU: CMDREG1B with $05 for offset $04 of FMOVECR]
+- return (word & 0x7f) == kFsqrt && !rom ?
++ return (word & 0x7f) == kFsqrt ?
+@ fpu_040_test
+
+[MC68040 FPU: CMDREG3B with the bits of CMDREG1B]
+- return (uint16_t)((cmdreg1b & 0x3c3) | (cmdreg1b & 4) << 3 | (cmdreg1b & 0x38) >> 1);
++ return (uint16_t)(cmdreg1b & 0x3ff);
+@ fpu_040_test
+
+[MC68040 FPU: a pending exception is not reported by the next instruction]
+- if (pending_) return pending_;
+- if (c.transfer == kIllegal)
++ if (c.transfer == kIllegal)
+@ fpu_040_test
+
+[MC68040 FPU: a pending exception is not reported by a condition]
+- if (pending_) return pending_;
+- trap_ = kFrameNull;
++ trap_ = kFrameNull;
+@ fpu_040_test
+
+[MC68040 FPU: EXC is not cleared]
+- fpsr_ &= ~(uint32_t)0xff00;
+@ fpu_040_test
+
+[MC68040 FPU: FPIAR is not loaded]
+- fpiar_ = address;
+- used_ = true;
++ used_ = true;
+@ fpu_040_test
+
+[MC68040 FPU: packed source without E1]
+- state_.e1 = c.word >> 10 == (2 << 3 | kPacked);
+@ fpu_040_test
+
+[MC68040 FPU: an unimplemented instruction leaves an exception]
+- trap(kFrameUnimplemented, kNoException, false);
++ trap(kFrameUnimplemented, kVectorLineF, false);
+@ fpu_040_test
+
+[MC68040 FPU: a denormalized destination does not trap]
+- if (packed || state_.stag >= kFirstUnsupportedTag || state_.dtag >= kFirstUnsupportedTag)
++ if (packed || state_.stag >= kFirstUnsupportedTag)
+@ fpu_040_test
+
+[MC68040 FPU: OVFL and UNFL trap only if enabled]
+- enabled(context.exc, kOvfl | kUnfl);
++ enabled(context.exc, 0);
+@ fpu_040_test
+
+[MC68040 FPU: an inexact result that traps is not stored]
+- if (!(trapping & ~(kInex2 | kInex1))) {
++ if (!trapping) {
+@ fpu_040_test
+
+[MC68040 FPU: every trap stores the result]
+- if (!(trapping & ~(kInex2 | kInex1))) {
++ {
+@ fpu_040_test
+
+[MC68040 FPU: UNIMP frame for E3]
+- trap(state_.e3 ? kFrameBusy : kFrameUnimplemented, vector, false);
++ trap(kFrameUnimplemented, vector, false);
+@ fpu_040_test
+
+[MC68040 FPU: a store traps before it (T = 0)]
+- trap(kFrameUnimplemented, vector, true);
+- return vector;
++ trap(kFrameUnimplemented, vector, false);
++ return vector;
+@ fpu_040_test
+
+[MC68040 FPU: a store of an unsupported type traps before it (T = 0)]
+- trap(kFrameBusy, kVectorUnsupportedType, true);
++ trap(kFrameBusy, kVectorUnsupportedType, false);
+@ fpu_040_test
+
+[MC68040 FPU: the largest negative integer is stored without OPERR]
+- if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= kOperr;
+@ fpu_040_test
+
+[MC68040 FPU: SNAN and OPERR of an integer trap only if enabled]
+- always |= kSnan | kOperr;
+- }
++ }
+@ fpu_040_test
+
+[MC68040 FPU: an integer is stored although it traps]
+- storesData_ = !(bits && (trapping & (kSnan | kOperr)));
++ storesData_ = true;
+@ fpu_040_test
+
+[MC68040 FPU: nothing is stored by any trap]
+- storesData_ = !(bits && (trapping & (kSnan | kOperr)));
++ storesData_ = !trapping;
+@ fpu_040_test
+
+[MC68040 FPU: INEX2 of an integer without FPTEMP]
+- if (vector == kVectorInexact) state_.fptemp = x;
+@ fpu_040_test
+
+[MC68040 FPU: lost sticky bits in an overflow]
+- if (exact.bits < 64 && m.lo) m.hi |= 1;
+@ fpu_040_test
+
+[MC68040 FPU: intermediate result of an overflow is not rounded]
+- m.hi = roundMantissa(c.rounding, exact.bits, exact.sign, exp, m);
+- m.lo = 0;
+@ fpu_040_test
+
+[MC68040 FPU: CMDREG1B stays with E3]
+- state_.cmdreg1b = 0;
+- state_.e3 = true;
++ state_.e3 = true;
+@ fpu_040_test
+
+[MC68040 FPU: WBTE15 also after an overflow]
+- state_.wbte15 = !(c.exc & kOvfl) && exp < 0;
++ state_.wbte15 = (exp & 0x8000) != 0;
+@ fpu_040_test
+
+[MC68040 FPU: the round bit is a part of the sticky bit]
+- state_.sticky = (m.lo << 2) != 0;
++ state_.sticky = (m.lo << 1) != 0;
+@ fpu_040_test
+
+[MC68040 FPU: undoStore() leaves the exception]
+- if (trap_ != kFrameNull) copy(state_, before_.state);
+- pending_ = 0;
++ if (trap_ != kFrameNull) copy(state_, before_.state);
+@ fpu_040_test
+
+[MC68040 FPU: undoStore() leaves FPSR]
+- fpsr_ = before_.fpsr;
+@ fpu_040_test
+
+[MC68040 FPU: undoStore() loses the frame of an unimplemented instruction]
+- trap_ = before_.trap;
++ trap_ = kFrameNull;
+@ fpu_040_test
+
+[MC68040 FPU: undoStore() after the first instruction: not NULL]
+- used_ = before_.used;
+@ fpu_040_test
+
+[MC68040 FPU: frameSaved() leaves the exception]
+- trap_ = kFrameNull;
+- pending_ = 0;
+- }
+- int Fpu040::condition
++ trap_ = kFrameNull;
++ }
++ int Fpu040::condition
+@ fpu_040_test
+
+[MC68040 FPU: BSUN traps although it is not enabled]
+- if (!evaluate(predicate, result) || !(fpcr_ >> 8 & kBsun)) return kNoException;
++ if (!evaluate(predicate, result)) return kNoException;
+@ fpu_040_test
+
+[MC68040 FPU: BSUN without E1]
+- clear(state_);
+- state_.e1 = true;
+- trap(kFrameUnimplemented, kVectorBsun, false);
++ clear(state_);
++ trap(kFrameUnimplemented, kVectorBsun, false);
+@ fpu_040_test
+
+[MC68040 FPU: WBTM66 is set]
+- s.wbte15 = s.wbtm66 = s.guard = s.round = s.sticky = false;
++ s.wbte15 = s.guard = s.round = s.sticky = false;
++ s.wbtm66 = true;
+@ fpu_040_test
+
+[MC68040 FPU: no exact round bit of a quotient]
+- if (rest > s.mant - rest) m.lo |= kRound;
+@ fpu_040_test
+
+[MC68040 FPU: no exact round bit of a root]
+- if (less(longer, rest)) m.lo |= kRound;
+@ fpu_040_test
+
+[MC68040 FPU frames: STAG one bit too low]
+- w[3] = (uint32_t)s.stag << 29 |
++ w[3] = (uint32_t)s.stag << 28 |
+@ fpu_040_test
+
+[MC68040 FPU frames: guard and round exchanged]
+- kWbtm1 = 1u << 25, kWbtm0 = 1u << 24,
++ kWbtm1 = 1u << 24, kWbtm0 = 1u << 25,
+@ fpu_040_test
+
+[MC68040 FPU frames: E1 and E3 exchanged]
+- kE1 = 1u << 26, kE3 = 1u << 25,
++ kE1 = 1u << 25, kE3 = 1u << 26,
+@ fpu_040_test
+
+[MC68040 FPU frames: WBTEMP is saved at another place]
+- put(frame + 6, s.wbtemp);
++ put(frame + 7, s.wbtemp);
+@ fpu_040_test
+
+[MC68040 FPU frames: FPIARCU is not saved]
+- frame[10] = s.fpiarcu;
+@ fpu_040_test
+
+[MC68040 FPU frames: FPIARCU is not restored]
+- s.fpiarcu = busy ? frame[10] : 0;
++ s.fpiarcu = 0;
+@ fpu_040_test
+
+[MC68040 FPU frames: CU_SAVEPC is not restored]
+- s.cuSavepc = busy ? (uint8_t)(frame[2] >> 25) : 0;
++ s.cuSavepc = 0;
+@ fpu_040_test
+
+[MC68040 FPU frames: a size is not checked]
+- (size != 0 && size != kUnimplementedSize && size != kBusySize)
++ size > kBusySize
+@ fpu_040_test
+
+[MC68040 FPU frames: NULL only with the size 0]
+- if (version == 0) return 1;
++ if (format == 0) return 1;
+@ fpu_040_test
+
+[MC68040 FPU frames: FRESTORE of IDLE leaves the exception]
+- used_ = true;
+- frameSaved();
+- const uint32_t size
++ used_ = true;
++ const uint32_t size
+@ fpu_040_test
+
+[MC68040 FPU frames: FRESTORE of IDLE leaves NULL]
+- used_ = true;
+- frameSaved();
+- const uint32_t size
++ frameSaved();
++ const uint32_t size
+@ fpu_040_test
+
+[MC68040 FPU frames: nothing is pending after FRESTORE]
+- pending_ = (uint8_t)restoredException();
+@ fpu_040_test
+
+[MC68040 FPU frames: E1 and E3 do not matter]
+- if (!s.e1 && !s.e3) return kNoException;
+@ fpu_040_test
+
+[MC68040 FPU frames: a UNIMP frame with an unsupported operand has vector 55]
+- if (trap_ == kFrameBusy && !s.e3) {
++ if (!s.e3) {
+@ fpu_040_test
+
+[MC68040 FPU frames: E3 does not come before an unsupported operand]
+- if (trap_ == kFrameBusy && !s.e3) {
++ if (trap_ == kFrameBusy) {
+@ fpu_040_test
+
+[MC68040 FPU frames: the tag of the destination is not looked at]
+- if (packed || s.stag >= kTagDenormalized || s.dtag >= kTagDenormalized)
++ if (packed || s.stag >= kTagDenormalized)
+@ fpu_040_test
+
+[MC68040 FPU frames: a packed source does not count]
+- (opclass == 2 && format == 3) || (opclass == 3 && (format == 3 || format == 7))
++ opclass == 3 && (format == 3 || format == 7)
+@ fpu_040_test
+
+[MC68040 FPU frames: SNAN and OPERR of FMOVE to an integer trap only if enabled]
+- if (!s.e3 && toInteger) always |= kSnan | kOperr;
+@ fpu_040_test
+
+[MC68040 FPU frames: SNAN and OPERR trap for every FMOVE to memory]
+- opclass == 3 && (format == 0 || format == 4 || format == 6);
++ opclass == 3;
+@ fpu_040_test
+
+[MC68040 FPU frames: CMDREG3B with reserved bits]
+- (uint16_t)(w[1] >> 16 & 0x7ff);
++ (uint16_t)(w[1] >> 16);
+@ fpu_040_test
+
+[MC68040 FPU frames: undoStore() loses CU_SAVEPC]
+- to.cuSavepc = s.cuSavepc;
+@ fpu_040_test
+
+[MC68040 FPU: FMOVE to a control register leaves the frame of an unimplemented instruction]
+- if (c.transfer == kControlIn) trap_ = kFrameNull;
+@ fpu_040_test
 
 # The addressing modes of the 68020 (M10.3)
 
