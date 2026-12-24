@@ -609,6 +609,10 @@ void testRmw() {
         run(m.cpu, {0x4ad0}, INH + 0xe1);
         same("TAS: CIIN", calls(false), "l1 r1 600e1 w1 600e1 l0");
         check(name, "CIIN, WA: another tag invalid", cached(m.cpu, D32 + 0xe0), false);
+        // A fill for another tag takes the line: the other long words of the old tag become invalid
+        line5(m.cpu);
+        run(m.cpu, {0x4ad0}, D32 + 0x10051);
+        check(name, "another tag: long word 2 of the new tag", cached(m.cpu, D32 + 0x10058), false);
         // Frozen: no fill
         setCacr(m.cpu, ED | FD);
         run(m.cpu, {0x4ad0}, D32 + 0xc1);

@@ -2342,7 +2342,7 @@
 - c.data[s] = (c.data[s] & ~(0xffu << shift)) | ((uint32_t)v << shift);
 - if (fillRest(la, fc, false, (uint8_t)(1u << off))) {
 + if (fillRest(la, fc, false, (uint8_t)(1u << off))) {
-@ m68030/dcache_test
+= equivalent: TAS's write puts its byte into the entry right after (dcTas()), before anything can read it; and a 16- or 32-bit port reads that byte again in the fill
 
 [68030: TAS's fill keeps the other long words of another tag]
 - c.valid &= ~((uint64_t)0xf << (line * 4));
