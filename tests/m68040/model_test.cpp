@@ -93,6 +93,8 @@ public:
     uint8_t m[MASK + 1];
     Call log[256];
     int count = 0;
+    Call program[64]; // the reads in program space: instructions, and on the 68030 PC-relative operands
+    int programCount = 0;
     uint32_t jAddr[4096];
     uint8_t jOld[4096];
     int jN = 0;
@@ -125,7 +127,10 @@ public:
         }
     }
     void note(char kind, int size, uint32_t a, uint32_t v, int fc) {
-        if ((fc & 3) == 2) return;
+        if ((fc & 3) == 2) {
+            if (programCount < 64) program[programCount++] = Call{kind, size, a, v, fc};
+            return;
+        }
         if (count < 256) log[count++] = Call{kind, size, a, v, fc};
         else expect("memory", "log full", false);
     }
@@ -232,7 +237,7 @@ void start(m68k::Cpu& cpu, Mem& mem, uint16_t sr, bool odd = false) {
     c.msp = MSP;
     expect("start", "setControlRegisters() refused", cpu.setControlRegisters(c));
     cpu.setRegisters(r);
-    mem.count = 0;
+    mem.count = mem.programCount = 0;
     mem.cpuCalls = mem.locks = mem.unlocks = 0;
     mem.callsAtLock = mem.callsAtUnlock = -1;
     mem.cpuWrites = 0;
@@ -332,8 +337,9 @@ bool sameMemory() {
         if (mem30.m[mem40.jAddr[i]] != mem40.m[mem40.jAddr[i]]) return false;
     return true;
 }
-// Whether each byte that a read (in data space) of a touched is also touched by one of b
-bool readsWithin(const Mem& a, const Mem& b) {
+// Whether each byte that a read (in data space) of a touched is also touched by one of b. relative: b is the 68030 and
+// the operand is relative to the PC, which is a program reference there and a data reference on the 68040 (UM40 8-28)
+bool readsWithin(const Mem& a, const Mem& b, bool relative) {
     for (int i = 0; i < a.count && i < 256; i++) {
         if (a.log[i].kind != 'r') continue;
         for (int n = 0; n < a.log[i].size; n++) {
@@ -342,6 +348,8 @@ bool readsWithin(const Mem& a, const Mem& b) {
             for (int j = 0; j < b.count && j < 256 && !found; j++)
                 found = b.log[j].kind == 'r' && b.log[j].fc == a.log[i].fc &&
                         at - b.log[j].addr < (uint32_t)b.log[j].size;
+            for (int j = 0; relative && j < b.programCount && !found; j++)
+                found = b.program[j].fc == a.log[i].fc + 1 && at - b.program[j].addr < (uint32_t)b.program[j].size;
             if (!found) return false;
         }
     }
@@ -415,7 +423,8 @@ void testOpcodeMap() {
                             const bool bitField = op >= 0xe8c0 && op < 0xf000 && (op & 0xc0) == 0xc0;
                             if (!bitField && op != 0x4e73 && !vectorOf(a.pc))
                                 expect(name, "the 68040 differs from the 68030 (bytes read)",
-                                       readsWithin(mem30, mem40) && readsWithin(mem40, mem30));
+                                       readsWithin(mem30, mem40, false) &&
+                                           readsWithin(mem40, mem30, (op & 0x3e) == 0x3a));
                         }
                         mem30.undo();
                     }

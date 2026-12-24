@@ -5,14 +5,15 @@
 // - testLiteral and the functions after it: single cases with values from the manual
 // - testRandom: one Cpu and the reference model (mmu_model.h) side by side, for many instructions on random tables.
 //   Compared after each instruction: the list of table accesses in its order, the bytes read and written with their
-//   physical addresses, registers, MMUSR, all of memory, and the access error frame. After an access error the test does
-//   what a handler does: it repairs the tables, flushes the ATCs, does the write-back of the frame with MOVES and goes
-//   back with RTE. All of these run on the Cpu, too.
+//   physical addresses, registers, MMUSR, all of memory, and the access error frame. After an access error the test
+//   does what a handler does: it repairs the tables, flushes the ATCs, does the write-back of the frame with MOVES and
+//   goes back with RTE. All of these run on the Cpu, too.
 // - testPrograms: user programs in pages that become invalid between two instructions, compared with a Cpu that does
 //   not translate
 //
-// Each byte of an operand is accessed exactly once, and none if one of its pages gives an access error (choice; on the
-// chip the access to the first page happens twice, UM 4-3).
+// Each byte of an operand of up to a long word is accessed exactly once, and none if one of its pages gives an access
+// error (choice; on the chip the access to the first page happens twice, UM 4-3). A bit field of five bytes is two
+// operands.
 //
 // Not compared: which entry of a full set of an ATC is replaced (UM 3-29: "pseudo-random"), the undefined bits of the
 // MMUSR, cache modes and user attributes, clocks, the order of the bytes of an instruction's operands, and what RTE
@@ -75,6 +76,7 @@ struct Bus : public m68k::Bus {
     Bytes bytes;  // data accesses
     std::vector<uint32_t> fetches; // physical addresses of instruction words
     unsigned long unlocked = 0;    // data accesses to page frames, but for those of TAS and CAS (Bus::busLock())
+    unsigned long locks = 0;       // calls of busLock(true)
     bool locked = false;
     int failWalk = -1; // the access of a search with this number ends with a bus error
     bool fail = false; // so does an access to this physical address
@@ -85,7 +87,7 @@ struct Bus : public m68k::Bus {
         walk.clear();
         bytes.clear();
         fetches.clear();
-        unlocked = 0;
+        unlocked = locks = 0;
         failWalk = -1;
     }
     uint32_t in(uint32_t a, int size, int fc) {
@@ -126,6 +128,7 @@ struct Bus : public m68k::Bus {
     void write32(uint32_t a, uint32_t v, int fc) override { out(a, 4, v, fc); }
     void busLock(bool on) override {
         check("busLock(): the lock before", locked, !on); // no lock in a lock
+        locks += on;
         locked = on;
     }
 };
@@ -558,8 +561,8 @@ struct Tester {
     }
 
     void compare(const Instruction& i) {
-        // Also for TAS and CAS, whose pages are looked at before the operand is read (UM 8-28), a search has a lock only
-        // for the read-modify-write that sets U alone in a page descriptor (UM 3-21, 3-22)
+        // Also for TAS and CAS, whose pages are looked at before the operand is read (UM 8-28), a search has a lock
+        // only for the read-modify-write that sets U alone in a page descriptor (UM 3-21, 3-22)
         checkWalk(bus.walk, walk);
         check("bus lock after the instruction", bus.locked, 0);
         m68k::Registers r;
@@ -577,7 +580,8 @@ struct Tester {
         if (status) { // of PTEST. The undefined bits are taken over
             m68k::Mmu040Registers now;
             cpu.getMmu040Registers(now);
-            check("MMUSR, defined bits", now.mmusr & pendingStatus.defined, pendingStatus.status & pendingStatus.defined);
+            const uint32_t defined = pendingStatus.defined;
+            check("MMUSR, defined bits", now.mmusr & defined, pendingStatus.status & defined);
             check("MMUSR, bit 3", now.mmusr & 8, 0);
             mmusr = now.mmusr;
         }
@@ -628,13 +632,13 @@ struct Tester {
         for (const ByteAccess& x : bus.bytes) {
             if (bytes.count(x) >= bus.bytes.count(x)) continue;
             if (i.op == kRte && x.address - isp + 60 < 60 && !x.write) continue;
-            check(x.write ? "physical address also written" : "physical address also read", x.address, ~0u);
+            check(x.write ? "physical address also written" : "physical address also read", x.address, ~x.address);
             break;
         }
         for (const ByteAccess& x : bytes) {
             if (bus.bytes.count(x) >= bytes.count(x)) continue;
             if (i.op == kRte && !x.write && x.address - isp + 60 < 60) continue; // what RTE reads is not looked at
-            check(x.write ? "physical address not written" : "physical address not read", x.address, ~0u);
+            check(x.write ? "physical address not written" : "physical address not read", x.address, ~x.address);
             break;
         }
     }
@@ -726,8 +730,8 @@ void testLiteral() {
     t.a[0] = 0x76543210;
     t.step(Tester::make(Tester::kLoad, 4));
     checkWalk(t.bus.walk, {rd(kRootS + 0xec, 0x10403), rd(kPointers + 0x54, kPages | 2), wr(kRootS + 0xec, 0x1040b),
-                           rd(kPages + 4, 0xabc24001), wr(kPointers + 0x54, kPages | 0xa), lockedRd(kPages + 4, 0xabc24001),
-                           lockedWr(kPages + 4, 0xabc24009)});
+                           rd(kPages + 4, 0xabc24001), wr(kPointers + 0x54, kPages | 0xa),
+                           lockedRd(kPages + 4, 0xabc24001), lockedWr(kPages + 4, 0xabc24009)});
     check("physical address", t.bus.bytes.count(ByteAccess{0xabc25210, false, 5}), 1); // bit 12 is of the offset
 
     // The page tables of 8 KB pages have 32 entries, so bit 7 is a part of their address (UM 3-16, 3-17)
@@ -779,8 +783,8 @@ void testLiteral() {
         t.step(Tester::make(Tester::kStore, 4));
         const uint32_t page = kPages + 0x14;
         checkWalk(t.bus.walk, {rd(rootOf(at, fc), kPointers | 3), rd(pointerOf(at), kPages | 3),
-                               wr(rootOf(at, fc), kPointers | 0xb), rd(page, 0x55a27001), wr(pointerOf(at), kPages | 0xb),
-                               wr(page, 0x55a27019)});
+                               wr(rootOf(at, fc), kPointers | 0xb), rd(page, 0x55a27001),
+                               wr(pointerOf(at), kPages | 0xb), wr(page, 0x55a27019)});
         check("written", t.bus.ram.get(0x55a27678, 4), 0x01020304);
         check("physical address", t.bus.bytes.count(ByteAccess{0x55a27678, true, fc}), 1);
         t.step(Tester::make(Tester::kLoad, 4));
@@ -797,7 +801,8 @@ void testLiteral() {
     map(at, 5, 0x55a27009, 0xb, 0xb);
     t.a[0] = at;
     t.step(Tester::make(Tester::kLoad, 1));
-    checkWalk(t.bus.walk, {rd(rootOf(at, 5), kPointers | 0xb), rd(pointerOf(at), kPages | 0xb), rd(kPages + 0x14, 0x55a27009)});
+    checkWalk(t.bus.walk, {rd(rootOf(at, 5), kPointers | 0xb), rd(pointerOf(at), kPages | 0xb),
+                           rd(kPages + 0x14, 0x55a27009)});
     t.step(Tester::make(Tester::kStore, 1));
     checkWalk(t.bus.walk, {rd(rootOf(at, 5), kPointers | 0xb), rd(pointerOf(at), kPages | 0xb),
                            rd(kPages + 0x14, 0x55a27009), wr(kPages + 0x14, 0x55a27019)});
@@ -1433,7 +1438,9 @@ void testLongOperands() {
         map(at, 5, 0x55a26019, 0xb, 0xb);
         map(at + 0x1000, 5, 0x55a2801d, 0xb, 0xb);
         const uint32_t room = kind ? 4 : 2, field = at + 0x1000 - room;
-        for (uint32_t i = 0; i < 5; i++) t.both(i < room ? 0x55a27000 - room + i : 0x55a28000 + i - room, 1, 0x11 * (i + 1));
+        for (uint32_t i = 0; i < 5; i++) {
+            t.both(i < room ? 0x55a27000 - room + i : 0x55a28000 + i - room, 1, 0x11 * (i + 1));
+        }
         t.a[0] = field;
         t.d[0] = 0xabcdef98;
         t.both(kCode, 4, 0xefd00100);
@@ -1478,9 +1485,9 @@ void testLongOperands() {
         check("frame: write-back 3 data", at32(0x1c) & 0xff, 0x85);
     }
 
-    // CAS2 whose second operand takes the place of the first in a full set of the ATC: a search while the bus is locked.
-    // Which entry is replaced is not known, so there are four phases, and one of them has it. In memory U of the first
-    // page is 0 again
+    // CAS2 whose second operand takes the place of the first in a full set of the ATC: a search while the bus is
+    // locked. The lock is one from the first read to the last write (UM 7-26). Which entry is replaced is not known, so
+    // there are four phases, and one of them has it. In memory U of the first page is 0 again
     int inside = 0;
     for (uint32_t phase = 0; phase < 4; phase++) {
         begin("CAS2, two pages of a full set");
@@ -1505,6 +1512,9 @@ void testLongOperands() {
         check("bus lock after it", t.bus.locked, 0);
         const bool again = t.bus.walk.size() > 3; // the search for the second page has three
         inside += again;
+        for (size_t i = 3; i < t.bus.walk.size(); i++) check("lock of the search", t.bus.walk[i].locked, 1);
+        check("locks", t.bus.locks, 1);
+        check("accesses to the operands without a lock", t.bus.unlocked, 0);
         check("U of the first page", t.bus.ram.get(kPages + 0x14, 4), again ? 0x00020019 : 0x00020011);
     }
     check("searches in the lock of CAS2", inside >= 1, 1);
@@ -1737,8 +1747,9 @@ void testRandom(long steps, bool translation) {
         check("translations by an entry of an ATC: at least 5000", t.atcHits >= 5000, 1);
     }
     check("operands on two pages: at least 300", second >= 300, 1);
-    printf("  %s: %lu with a search, %lu without, %lu ATC hits, access errors %lu read %lu write %lu second page, %lu bus errors, %lu "
-           "on two pages\n", test, searches, hits, t.atcHits, errors[0], errors[1], errors[2], busErrors, second);
+    printf("  %s: %lu with a search, %lu without, %lu ATC hits, access errors %lu read %lu write %lu "
+           "second page, %lu bus errors, %lu on two pages\n",
+           test, searches, hits, t.atcHits, errors[0], errors[1], errors[2], busErrors, second);
 }
 
 // ---- Programs in pages that come and go
@@ -1897,8 +1908,8 @@ struct Programs {
         else if (page != failedPage) check("the page of the failed fetch", executable(page), 0);
         failedPage = -1;
         pageBits(page, 1);
-        // A failed write is in write-back 2 (UM 8-29, 5). A second one, the bytes just behind it, only comes together with
-        // that (choice of #165: the core does no write of an earlier instruction later, as in the first case of UM 8-29)
+        // A failed write is in write-back 2 (UM 8-29, 5). A second one, the bytes just behind it, only comes together
+        // with that (choice of #165: the core does no write of an earlier instruction later, as in UM 8-29, 1)
         const bool writes = !(ssw & kSswRw);
         check("write-back 2", ram.get(sp + 0x10, 2), writes ? 0x80u | (ssw & 0x7fu) : 0);
         if (writes) check("address of write-back 2", ram.get(sp + 0x20, 4), address);
