@@ -9,6 +9,8 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- `yac68k_bench` also takes the 68040 as its last argument: `68040`, with `c` for the caches and `m` for the MMU
+  (`68040c`, `68040m`, `68040cm`) (#175).
 - The first part of the 68060 (`Model::M68060`), with `YAC68K_WITH_68060` (off by default): it runs as the 68040
   without MMU, caches and FPU, with one supervisor stack, the 68060's MOVEC registers (BUSCR and PCR included), frames
   $0, $2, $3 and $4, no interrupt before the first instruction of a handler, and its line F map. The program supplies
