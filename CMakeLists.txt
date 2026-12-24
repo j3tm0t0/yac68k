@@ -27,10 +27,11 @@ set(YAC68K_SETJMP_HEADER "" CACHE STRING "Header for setjmp/longjmp, e.g. <my_se
 if(YAC68K_SETJMP_HEADER)
   target_compile_definitions(yac68k PUBLIC "YAC68K_SETJMP_HEADER=${YAC68K_SETJMP_HEADER}")
 endif()
-# CPU models besides the MC68000 (README, "CPU model"). Off by default. The 68010 is complete; the 68020 and 68EC020
-# are in progress (docs/compatibility.md, "In progress"). Each model adds its code and a 128 KB opcode table (.bss);
-# the 68020 and the 68EC020 share one. PUBLIC: code that links yac68k sees the same macro. A build from the plain
-# source lists (yac68k.mk, yac68k.cmake) has the 68000 only, unless YAC68K_WITH_68010 or YAC68K_WITH_68020 is defined.
+# CPU models besides the MC68000 (README, "CPU model"). Off by default. The 68010 is complete; the 68020, 68EC020,
+# 68030 and 68040 are in progress (docs/compatibility.md, "In progress"). Each model adds its code and a 128 KB opcode
+# table (.bss); the 68020 and the 68EC020 share one. PUBLIC: code that links yac68k sees the same macro. A build from
+# the plain source lists (yac68k.mk, yac68k.cmake) has the 68000 only, unless YAC68K_WITH_68010, YAC68K_WITH_68020,
+# YAC68K_WITH_68030 or YAC68K_WITH_68040 is defined.
 option(YAC68K_WITH_68010 "Include the MC68010 (Cpu::setModel(m68k::Model::M68010))" OFF)
 if(YAC68K_WITH_68010)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68010)
@@ -38,6 +39,14 @@ endif()
 option(YAC68K_WITH_68020 "Include the MC68020 and MC68EC020 (Model::M68020, Model::M68EC020); not finished" OFF)
 if(YAC68K_WITH_68020)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68020)
+endif()
+option(YAC68K_WITH_68030 "Include the MC68030 (Model::M68030); not finished" OFF)
+if(YAC68K_WITH_68030)
+  target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68030)
+endif()
+option(YAC68K_WITH_68040 "Include the MC68040 (Model::M68040, with Cpu::set68040()); not finished" OFF)
+if(YAC68K_WITH_68040)
+  target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68040)
 endif()
 # The core does not use exceptions or RTTI (it must build for bare-metal targets without them)
 if(MSVC)
@@ -144,7 +153,9 @@ if(YAC68K_BUILD_TESTS)
   add_test(NAME cpu_api_test COMMAND yac68k_cpu_api_test)
   # Whether the library has the 68010: the test checks that Cpu::modelAvailable() and setModel() agree with the build
   target_compile_definitions(yac68k_cpu_api_test PRIVATE YAC68K_TEST_HAS_68010=$<BOOL:${YAC68K_WITH_68010}>
-                                                      YAC68K_TEST_HAS_68020=$<BOOL:${YAC68K_WITH_68020}>)
+                                                      YAC68K_TEST_HAS_68020=$<BOOL:${YAC68K_WITH_68020}>
+                                                      YAC68K_TEST_HAS_68030=$<BOOL:${YAC68K_WITH_68030}>
+                                                      YAC68K_TEST_HAS_68040=$<BOOL:${YAC68K_WITH_68040}>)
   if(YAC68K_WITH_68010)
     add_executable(yac68k_m68010_test tests/m68010_test.cpp)
     target_link_libraries(yac68k_m68010_test PRIVATE yac68k::yac68k)
@@ -162,6 +173,22 @@ if(YAC68K_BUILD_TESTS)
       target_link_libraries(yac68k_m68010_${t} PRIVATE yac68k::yac68k)
       add_test(NAME m68010_${t} COMMAND yac68k_m68010_${t})
     endforeach()
+  endif()
+  if(YAC68K_WITH_68030)
+    # The MC68030 as a model: its opcode map against the 68020, MOVEC, CACR, reset, setModel(), the MMU registers
+    add_executable(yac68k_m68030_model_test tests/m68030/model_test.cpp)
+    target_link_libraries(yac68k_m68030_model_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_model_test COMMAND yac68k_m68030_model_test)
+    # Rules of the saved state and the MMU registers that the other tests do not reach
+    add_executable(yac68k_m68030_state_test tests/m68030/state_test.cpp)
+    target_link_libraries(yac68k_m68030_state_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_state_test COMMAND yac68k_m68030_state_test)
+  endif()
+  if(YAC68K_WITH_68040)
+    # The MC68040 as a model: its opcode map against the 68030, MOVEC, reset, setModel(), frames, RTE, trace
+    add_executable(yac68k_m68040_model_test tests/m68040/model_test.cpp)
+    target_link_libraries(yac68k_m68040_model_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68040_model_test COMMAND yac68k_m68040_model_test)
   endif()
   if(YAC68K_WITH_68020)
     # The programming model of the MC68020: SR, the stack pointers, control registers, reset, saving the state
@@ -224,6 +251,32 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68020_cas_test tests/m68020/cas_test.cpp)
     target_link_libraries(yac68k_m68020_cas_test PRIVATE yac68k::yac68k)
     add_test(NAME m68020_cas_test COMMAND yac68k_m68020_cas_test)
+  endif()
+  if(YAC68K_WITH_68030)
+    # The MC68030's address translation: TTx, the table search and the ATC, against lists computed from UM30 section 9
+    add_executable(yac68k_m68030_translation_test tests/m68030/translation_test.cpp)
+    target_link_libraries(yac68k_m68030_translation_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_translation_test COMMAND yac68k_m68030_translation_test)
+    add_executable(yac68k_m68030_model_comparison_test tests/m68030/model_comparison_test.cpp)
+    target_link_libraries(yac68k_m68030_model_comparison_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_model_comparison_test COMMAND yac68k_m68030_model_comparison_test)
+    add_executable(yac68k_m68030_model_access_test tests/m68030/model_access_test.cpp)
+    target_link_libraries(yac68k_m68030_model_access_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_model_access_test COMMAND yac68k_m68030_model_access_test)
+    # The PMMU instructions: PMOVE, PFLUSH, PLOAD, PTEST, the words that are not supported and the configuration exception
+    add_executable(yac68k_m68030_pmmu_test tests/m68030/pmmu_test.cpp)
+    target_link_libraries(yac68k_m68030_pmmu_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_pmmu_test COMMAND yac68k_m68030_pmmu_test)
+    add_executable(yac68k_m68030_pmmu_cases_test tests/m68030/pmmu_cases_test.cpp)
+    target_link_libraries(yac68k_m68030_pmmu_cases_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_pmmu_cases_test COMMAND yac68k_m68030_pmmu_cases_test)
+    add_executable(yac68k_m68030_model_pmmu_test tests/m68030/model_pmmu_test.cpp)
+    target_link_libraries(yac68k_m68030_model_pmmu_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_model_pmmu_test COMMAND yac68k_m68030_model_pmmu_test)
+    # The instruction cache of the MC68030: fills, lines, FC2, EI, FI, CEI, CI, CDIS, reset, CIOUT, the MMU (M12.7)
+    add_executable(yac68k_m68030_icache_test tests/m68030/icache_test.cpp)
+    target_link_libraries(yac68k_m68030_icache_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_icache_test COMMAND yac68k_m68030_icache_test)
   endif()
   # The reference model of the MC68040's MMU against the manual. It has no code of the library
   # The reference model of the MMU of the MC68040 and the MC68060 against the manuals. It has no code of the library

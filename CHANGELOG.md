@@ -9,6 +9,29 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- The 68030's instruction cache: 16 lines of 4 long words with logical tags, CACR's EI, FI, CEI and CI, CDIS
+  (`setCacheDisabled()` now also on the 68030), CIOUT from TTx and the ATC. Fills are single long words (no bursts yet).
+  The cache shares the storage of the 68020's; `sizeof(Cpu)` grows by 8 bytes ([README](README.md#cpu-model), #142).
+- The 68030's PMMU instructions: PMOVE (and PMOVEFD) to and from TC, CRP, SRP, TT0, TT1 and MMUSR, PFLUSHA and
+  PFLUSH, PLOADR and PLOADW, PTESTR and PTESTW with levels 0 to 7 and an address register, and the MMU configuration
+  exception (vector 56, frame $2). The other line F words with coprocessor ID 0 take the line F exception in
+  supervisor mode. `sizeof(Cpu)` does not change ([README](README.md#cpu-model), #139).
+- 68030 address translation: TT0 and TT1, the table search on the bus (FC 5, `busLock`, U and M written back,
+  function code lookup, limits, early termination, indirect descriptors) and the 22-entry address translation cache,
+  for every bus cycle except CPU space. A fault is a bus error at the logical address. `setMmuRegisters()` flushes the
+  cache. `sizeof(Cpu)` grows by 184 bytes ([README](README.md#cpu-model), #138).
+- The first part of the 68030 (`Model::M68030`), with `YAC68K_WITH_68030` (off by default): it runs as the 68020,
+  except that CALLM and RTM are illegal, coprocessor ID 0 is its MMU (no PMMU instruction yet: a privilege violation
+  in user mode, line F in supervisor mode) and CACR keeps the 68030's bits. Its MMU registers are in the new
+  `m68k::MmuRegisters`, with `Cpu::getMmuRegisters()` and `Cpu::setMmuRegisters()`; nothing is translated yet.
+  `sizeof(Cpu)` grows by 32 bytes. Not complete yet ([README](README.md#cpu-model), #136).
+- The first part of the 68040 (`Model::M68040`), with `YAC68K_WITH_68040` (off by default): it runs as the 68020, with
+  the 68040's MOVEC registers, bus operands, address errors, trace and privileged line F instructions. The program
+  supplies the storage of its MMUs, caches and FPU with `Cpu::set68040()` (`yac68k/m68040.h`, `yac68k/m68040_fpu.h`);
+  `setModel()` returns false without it. `Cpu::getMmu040Registers()` and `setMmu040Registers()` reach its MMU registers;
+  nothing is translated yet, and there is no FPU. `sizeof(Cpu)` grows by two pointers. Not complete yet
+  ([README](README.md#cpu-model), #158).
+
 ## 1.1.0 (2026-12-24)
 
 The MC68010 (in a build with `YAC68K_WITH_68010`, off by default) and the MC68881 / MC68882 as a memory-mapped

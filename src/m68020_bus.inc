@@ -103,15 +103,17 @@ template <int MODEL> void Core<MODEL>::busWriteCycle(uint32_t addr, int n, uint3
     }
 }
 
-// An operand of S bytes at any address
-template <int MODEL> template <int S, bool FAST> uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
+// An operand of S bytes at any address. On the 68030 each bus cycle is translated (src/m68030_mmu.inc): a cycle stays
+// inside its long word, so inside one page, while the operand may not
+template <int MODEL> template <int S, bool FAST, bool XLATE> uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
     uint32_t v = 0;
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
+        if (MODEL == 3 && XLATE) a = translate(a, fc, false, busLocked_);
         CycleClass c;
         const uint8_t* p = cyclePage(a, fc, false, c);
         if (!FAST) p = nullptr;
-        int n = cycleBytes(a, fc, p != nullptr, c.width);
+        int n = MODEL == 4 ? pieceBytes040(a, left) : cycleBytes(a, fc, p != nullptr, c.width);
         if (n > left) n = left;
         chargeCycle(c, n, false);
         uint32_t part;
@@ -129,13 +131,16 @@ template <int MODEL> template <int S, bool FAST> uint32_t Core<MODEL>::readCycle
     return v;
 }
 
-template <int MODEL> template <int S, bool FAST> void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
+template <int MODEL>
+template <int S, bool FAST, bool XLATE>
+void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
+        if (MODEL == 3 && XLATE) a = translate(a, fc, true, busLocked_);
         CycleClass c;
         uint8_t* p = cyclePage(a, fc, true, c);
         if (!FAST) p = nullptr;
-        int n = cycleBytes(a, fc, p != nullptr, c.width);
+        int n = MODEL == 4 ? pieceBytes040(a, left) : cycleBytes(a, fc, p != nullptr, c.width);
         if (n > left) n = left;
         chargeCycle(c, n, true);
         uint32_t part = v >> (8 * (left - n));

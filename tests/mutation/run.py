@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mutation check: do the unit tests notice when the core is wrong?
 
-    tests/mutation/run.py [--only TEXT | --check] [--jobs N] [--cxx c++]
+    tests/mutation/run.py [--only TEXT | --check] [--shard I/N] [--jobs N] [--cxx c++]
 
 Each entry of tests/mutation/mutations.txt changes one place of src/ or include/. The core is built with that change
 (in a temporary directory; the source tree is not touched) and every unit test (tests/*_test.cpp and
@@ -117,6 +117,7 @@ class Builder:
         next to `out`. With all models, so that their tests run too. All names are relative to the tree, so that the
         code does not depend on where it is"""
         return self.error([self.cxx, "-std=c++11", optimize, "-DYAC68K_WITH_68010", "-DYAC68K_WITH_68020",
+                           "-DYAC68K_WITH_68030", "-DYAC68K_WITH_68040",
                            "-I", "include", "-I", "src",
                            "-MMD", "-MF", str(out.with_suffix(".d")), "-c", str(source.relative_to(ROOT)),
                            "-o", str(out)], tree)
@@ -216,6 +217,8 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--only", metavar="TEXT", help="only the mutations with TEXT in the name")
     group.add_argument("--check", action="store_true", help="no mutation, only test the unchanged core")
+    parser.add_argument("--shard", metavar="I/N", default="1/1",
+                        help="only part I of N of the mutations, for a run on N machines")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     parser.add_argument("--cxx", default=os.environ.get("CXX") or "c++")
     args = parser.parse_args()
@@ -225,6 +228,9 @@ def main():
         sys.exit(f"there is no compiler \"{args.cxx}\" (one command, without options)")
     if args.jobs < 1:
         sys.exit("--jobs must be at least 1")
+    shard = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", args.shard)
+    if not shard or int(shard[1]) > int(shard[2]):
+        sys.exit("--shard must be I/N with 1 <= I <= N")
 
     mutations = read_mutations(pathlib.Path(__file__).with_name("mutations.txt"))
     texts = {p: p.read_text(encoding="utf-8") for p in sources()}
@@ -245,6 +251,7 @@ def main():
     selected = [m for m in mutations if places[m.name] and (not args.only or args.only in m.name)]
     if args.only and not selected:
         sys.exit(f"no mutation that applies has \"{args.only}\" in its name")
+    selected = selected[int(shard[1]) - 1::int(shard[2])]
 
     with tempfile.TemporaryDirectory(prefix="yac68k-mutation-") as tmp:
         builder = Builder(os.path.abspath(cxx), pathlib.Path(tmp))  # absolute, as it runs in other directories

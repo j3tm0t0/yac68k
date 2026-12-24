@@ -10,8 +10,9 @@ How to release a version. The version rules are in [compatibility.md](compatibil
    - Change the version in every place in the [table below](#where-the-version-is).
    - Rename "Unreleased" in the changelog to the version and the date, and start a new empty "Unreleased".
    - Compile the Quick start code of the README by hand. CI does not compile the README.
-   - Run `tests/mutation/run.py` ([testing.md](testing.md#mutation-check)); it must end with `PASS`. CI runs only its
-     `--check`, which makes no mutation and only warns about entries that no longer fit the source.
+   - Run the full mutation check ([testing.md](testing.md#mutation-check)): the workflow "Mutations" on the branch
+     (`mutations-ok` must pass), or `tests/mutation/run.py` on one machine (it must end with `PASS`). CI runs only its
+     `--check`, which makes no mutation; it fails when an entry no longer fits the source.
 3. Merge it when CI and the reviews pass.
 4. Wait until `ci-ok` and `baremetal-ok` have passed on the merge commit on `main`. Pushing a tag does not run CI: the
    workflows run only for pull requests and pushes to `main` and to `release-*` branches.
