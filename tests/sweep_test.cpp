@@ -1,11 +1,11 @@
-// Every opcode of the 68000's instruction forms, run on the later models with a few sets of operands and compared
+// Every opcode of the 68000's instruction forms, run on the 68010 to 68040 with a few sets of operands and compared
 // with a 68000 in the same build (#233). The 68000 is checked against SingleStepTests (docs/testing.md); a later model
 // has to give the same registers, flags and memory, apart from the differences that the manuals name:
 //
 // - MOVE from SR is privileged from the 68010 on (M68000 Family Programmer's Reference Manual, PRM 6-17; on the
 //   68000 it is not, PRM 4-125): in user mode the later model takes the privilege violation.
 // - Exception stack frames: the 68000's has SR and PC (M68000 User's Manual, UM 6-10, Figure 6-5), the 68010's
-//   adds the format word (UM Figure 6-6), and the 68020 has more formats (those of MC68030 UM 8.4, 8-32). So
+//   adds the format word (UM Figure 6-6), and the 68020 and later have more formats (MC68030 UM 8.4, 8-32). So
 //   when an exception is taken, the vector, SR and the registers are compared, but not the supervisor stack pointer
 //   and the bytes written between its old and new value. The bus and address error
 //   frames are different again; their vector is compared the same way. The 68010's holds the internal state that RTE
@@ -20,6 +20,8 @@
 // - Bcc, BRA and BSR with the 8-bit displacement $FF: a 32-bit displacement follows on the 68020 and later
 //   (PRM 4-25, 4-55, 4-59); on the 68000 it is an odd displacement. On those models the outcome is computed: the
 //   branch is taken where the 68000 takes the address error of the odd target, and not taken where the 68000 goes on.
+// - The 68040 takes the address error of Bcc with an odd 8-bit displacement also when the branch is not taken (MC68040
+//   UM 8-8, as the README gives it). These never run to their end there (they stay in tests/coverage/gaps.txt).
 //
 // What the operands avoid, so that the models must agree: the scale and the full format of the extension word (bits
 // 10-8 are 0 in every extension word: PRM 2.4, the 68000 ignores them), odd data addresses (address errors on the
@@ -41,6 +43,10 @@
 
 #include "opcode_map.h"
 #include "yac68k/m68k.h"
+#ifdef YAC68K_WITH_68040
+#include "yac68k/m68040.h"
+#include "yac68k/m68040_fpu.h"
+#endif
 
 namespace {
 
@@ -254,6 +260,9 @@ bool same(const Model& m, uint16_t op, int set, const Outcome& got, const Outcom
     return ok;
 }
 
+// Bcc (not BRA or BSR) with an odd 8-bit displacement, which never runs to its end on the 68040
+bool oddBranch040(uint16_t op) { return (op & 0xf001) == 0x6001 && (op & 0x0e00) && (op & 0xff) != 0xff; }
+
 // Whether the instruction ran to its end: no exception, or the one that is its purpose
 bool ranToEnd(const Model& m, uint16_t op, const Outcome& o) {
     if (o.vector < 0) return true;
@@ -323,6 +332,17 @@ void check(Model& m, uint16_t op, int set, const Outcome& ref) {
             }
         }
     }
+    // The 68040: Bcc with an odd target takes the address error also when it does not branch (MC68040 UM 8-8, as the
+    // README gives it)
+    if (m.model == m68k::Model::M68040 && oddBranch040(op) && ref.vector < 0) {
+        want = Outcome();
+        want.vector = 3;
+        for (int i = 0; i < 8; i++) want.r.d[i] = s.d[i];
+        for (int i = 0; i < 7; i++) want.r.a[i] = s.a[i];
+        want.r.usp = USP;
+        want.r.sr = (uint16_t)((s.sr & 0x071f) | 0x2000);
+        want.r.pc = HANDLERS + 4 * 3;
+    }
     same(m, op, set, got, want, undefinedFlags(op, ref));
 }
 
@@ -339,6 +359,10 @@ int main() {
     } kModels[] = {
         {"68010", m68k::Model::M68010, M68010, false},
         {"68020", m68k::Model::M68020, M68020, true},
+        {"68030", m68k::Model::M68030, M68030, true},
+#ifdef YAC68K_WITH_68040
+        {"68040", m68k::Model::M68040, M68040, true},
+#endif
     };
     for (const auto& k : kModels) {
         if (!m68k::Cpu::modelAvailable(k.model)) continue;
@@ -348,6 +372,14 @@ int main() {
         m->map = k.map;
         m->from68020 = k.from68020;
         m->cpu = new m68k::Cpu(&bus);
+#ifdef YAC68K_WITH_68040
+        static m68k::M68040Unit unit;
+        static m68k::M68040Fpu fpu;
+        if (k.model == m68k::Model::M68040 && !m->cpu->set68040(&unit, &fpu)) {
+            printf("set68040 failed\n");
+            return 1;
+        }
+#endif
         if (!m->cpu->setModel(k.model)) {
             printf("setModel %s failed\n", k.name);
             return 1;
@@ -387,6 +419,7 @@ int main() {
             if (!later.name || later.kind != INSTRUCTION || later.ambiguous) continue;
             count++;
             if (models[i]->completed[op]) continue;
+            if (models[i]->model == m68k::Model::M68040 && oddBranch040((uint16_t)op)) continue; // in gaps.txt
             failures++;
             if (++never <= 20) printf("  %s $%04x (%s): never ran to its end\n", models[i]->name, op, base.name);
         }

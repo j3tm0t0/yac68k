@@ -1958,6 +1958,47 @@ void testPtest() {
         check("search of a load", loadSearch(at), 3);
     }
 
+    // The other forms with every register: PTESTW (An) gives what PTESTW (A0) gives; PFLUSHN (An), and PFLUSHAN and
+    // PFLUSHA whatever their register field, flush the entry that PTESTR has loaded (PRM 6-36, 6-71)
+    uint32_t written = 0;
+    size_t accesses = 0;
+    for (uint16_t form : {0xf548, 0xf500, 0xf510, 0xf518}) {
+        for (uint32_t n = 0; n < 8; n++) {
+            begin(form == 0xf548 ? "PTESTW (An)" : "PFLUSHN (An), PFLUSHAN, PFLUSHA with each register field");
+            map(at, 5, 0x55a27009, 0xb, 0xb);
+            t.dfc = 5;
+            t.load();
+            for (int step = form == 0xf548 ? 1 : 0; step < 2; step++) {
+                cases++;
+                m68k::Registers x;
+                memset(&x, 0, sizeof x);
+                for (uint32_t k = 0; k < 7; k++) x.a[k] = 0x00300000 * (k + 1); // others
+                x.ssp = kStack;
+                (n < 7 ? x.a[n] : x.ssp) = at;
+                x.sr = 0x2700;
+                x.pc = kCode;
+                t.both(kCode, 2, step ? form | n : 0xf568 | n); // PTESTR (An) first, to load the entry
+                x.prefetch[0] = (uint16_t)t.bus.ram.get(kCode, 2);
+                x.prefetch[1] = 0x4e71;
+                t.cpu.setRegisters(x);
+                t.clear();
+                t.cpu.step();
+                t.cpu.getRegisters(x);
+                check("the next instruction", x.pc, kCode + 2);
+                t.cpu.getMmu040Registers(r);
+                if (form == 0xf548) { // the three reads of the search and the update of the page descriptor
+                    if (n == 0) written = r.mmusr, accesses = t.bus.walk.size();
+                    check("table accesses as with A0", t.bus.walk.size(), accesses);
+                    check("MMUSR as with A0", r.mmusr, written);
+                    check("MMUSR has the page", r.mmusr >> 12, 0x55a27);
+                }
+            }
+            t.mmusr = r.mmusr;
+            t.isp = kStack;
+            if (form != 0xf548) check("search of a load", loadSearch(at), 3);
+        }
+    }
+
     // Undefined function codes (PRM 6-35, 6-70): PTEST, PFLUSH (An) and PFLUSHN (An) do nothing (choice)
     static const uint16_t kWords[] = {0xf548, 0xf568, 0xf500, 0xf508};
     for (uint32_t dfc : {0u, 3u, 4u, 7u}) {
