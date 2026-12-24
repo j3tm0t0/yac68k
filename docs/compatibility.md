@@ -166,7 +166,8 @@ the value it was saved with.
 - A state saved by one version and loaded into a later one continues with the later version's emulated behaviour. It
   is the same CPU state, not a promise of the same results afterwards.
 
-1.0.0 ships `VERSION` 4. 1.1.0 ships 5 and also accepts 4. Later models add their fields in version 6.
+1.0.0 ships `VERSION` 4. 1.1.0 ships 5 and also accepts 4. `main` has 6 since then, where the later models add their
+fields, and accepts 4 and 5.
 
 ### CPU models
 

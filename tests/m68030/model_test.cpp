@@ -716,6 +716,9 @@ void testMmuState() {
     expect(name, "loadState() into a 68030", b.loadState(st));
     expect(name, "a 68030 keeps its own MMU registers", sameMmu(mmuOf(b), w));
     expect(name, "loadState() into itself", a.loadState(st));
+    st.version = 5; // 1.1.0, which had no 68030
+    expect(name, "a version 5 state of a 68030 is refused", !a.loadState(st));
+    st.version = m68k::CpuState::VERSION;
     expect(name, "into itself: kept", sameMmu(mmuOf(a), v));
     if (expect(name, "loadState() into a 68000", c.loadState(st))) {
         check(name, "model after loadState()", (unsigned long long)c.model(), (unsigned long long)Model::M68030);

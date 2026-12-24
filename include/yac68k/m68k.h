@@ -220,17 +220,18 @@ struct MmuRegisters {
 // The whole CPU state (Cpu::saveState() / loadState()): the registers, the model and the internal state needed to
 // continue exactly. Use it outside step() / run() / reset(). The fast page tables and the Bus are not included.
 // The byte layout in a file is up to the user (writing the struct as raw memory depends on the compiler).
-// VERSION changes when fields are added or their meaning changes. loadState() accepts VERSION and 4 (1.0.0); to load
-// an older state, convert it to 4 first:
+// VERSION changes when fields are added or their meaning changes. loadState() accepts 4 (1.0.0), 5 (1.1.0) and
+// VERSION; to load an older state, convert it to 4 first:
 // - Version 1 to 2: version 1 had, while stopped (by STOP), the two words at pc in ird and irc. Version 2 has the
 //   STOP opcode (0x4E72) and its immediate, the two words at pc - 4. If stopped, load ird and irc from the words at
 //   pc - 4 and pc - 2; otherwise nothing changes.
 // - Version 2 to 3: version 3 adds model. Set model to Model::M68000 (the only model before version 3).
 // - Version 3 to 4: version 4 adds vbr, sfc and dfc. Set them to 0.
-// Then set version to 4. A version 4 state is a 68000 or 68010 one; the fields that 5 adds are taken as 0.
+// Then set version to 4. A version 4 state is a 68000 or 68010 one, a version 5 state one of these, a 68020 or a
+// 68EC020; the fields that later versions add are taken as 0.
 struct CpuState {
-    static constexpr uint32_t VERSION = 5;
-    uint32_t version; // saveState() writes VERSION; loadState() accepts 4 and 5
+    static constexpr uint32_t VERSION = 6;
+    uint32_t version; // saveState() writes VERSION; loadState() accepts 4, 5 and 6
     Model model;      // loadState() switches the Cpu to this model, or returns false if the build does not have it
     uint32_t d[8];
     uint32_t a[8];       // a[7] is the active SP (SSP if sflag, else USP)
@@ -285,6 +286,10 @@ struct CpuState {
     bool loopActive;
     uint16_t loopOp;
     uint64_t loopStart;
+    // Version 6, the 68040: a long word of the instruction stream whose fetch had a bus error that has not been taken
+    // yet (README, "CPU model"): the address (a multiple of 4) | 1 | FC2 << 1, or 0.
+    // loadState() takes it for every model: on another one the next step fetches the instruction again and clears it
+    uint32_t failedFetch;
 };
 
 // The contents of the 68020's instruction cache (Cpu::saveCacheState() / loadCacheState()), apart from CpuState:
@@ -424,7 +429,8 @@ public:
     bool endRequest_ = false; // endRun() was called in this run()
     uint8_t copState_ = 0;    // 68020: a coprocessor instruction waits between two steps (src/m68020_cop.inc)
     bool computeAttention() const {
-        return halted_ || stopped_ || nmiPending_ || ipl_ != lastIpl_ || ipl_ > imask_ || endRequest_ || copState_;
+        return halted_ || stopped_ || nmiPending_ || ipl_ != lastIpl_ || ipl_ > imask_ || endRequest_ || copState_ ||
+               failedFetch_;
     }
     void updateAttention() { attention_ = computeAttention(); }
     bool inGroup0_ = false;
@@ -438,7 +444,9 @@ public:
     }
     bool faultNotInstr_ = false;
     bool noTrace_ = false;
-    bool inIack_ = false; // in an acknowledge cycle: interrupt (a bus error gives a spurious interrupt) or BKPT
+    // In an acknowledge cycle: interrupt (a bus error gives a spurious interrupt) or BKPT. 68040: also in a write or an
+    // instruction fetch whose bus error does not end the instruction (src/m68040_fault.inc)
+    bool inIack_ = false;
     jmp_buf iackAbort_{}; // value-initialized: a change of model copies the whole state
     uint16_t curOp_ = 0; // opcode being executed (pushed in a group 0 exception frame)
     Model model_ = Model::M68000;
@@ -641,8 +649,13 @@ public:
     static bool copRestoreOp(uint16_t op);
     // (validState() also takes FRESTORE's internal word with the trace bits only, in supervisor mode)
     bool copInterrupts_ = false;
+    uint8_t writeFaults_ = 0; // 68040, below
     uint16_t copOp_ = 0, copIrc_ = 0, copInternal_ = 0, copFormat_ = 0;
     uint32_t copPc_ = 0, copEa_ = 0;
+    // 68040 bus errors (src/m68040_fault.inc). failedFetch_: a long word of the instruction stream whose fetch failed
+    // and that has not been used yet: address | 1 | FC2 << 1, or 0. undo040_: what the instruction has changed.
+    // writeFaults_ (above, in the padding): its writes that did not happen
+    uint32_t failedFetch_ = 0, undo040_ = 0;
     // Give up an instruction that waits: the pipe as at its start, so that it runs again from the beginning
     void copGiveUp() {
         if (!copState_) return;
