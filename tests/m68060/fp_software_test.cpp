@@ -19,11 +19,15 @@ using software060::FpPackage;
 class Soft : public Machine {
 public:
     FpPackage package;
+    unsigned long destinations = 0;            // addresses in frames $3 that were compared
+    mutable unsigned long inexactOperands = 0; // operands of INEX with OVFL or UNFL that were compared
     Soft() { ready_ = cpu.set68060(&unit_, &fpu_) && cpu.setModel(m68k::Model::M68060); }
 
-    // UM 6-37. INEX only: undefined
+    // UM 6-37. INEX alone has no operand; with OVFL or UNFL, which are not enabled then, it is theirs (6-34)
     void compareOperand(Comparison& c, const char* name, const Event& a, const Event& b) const override {
-        if (b.vector < 50 || b.vector > 54) return;
+        if (b.vector < 49 || b.vector > 54) return;
+        if (b.vector == 49 && !(b.fpsr & (kOvfl | kUnfl))) return;
+        inexactOperands += b.vector == 49;
         c.checkExtended(name, "operand in the state frame", a.operand, b.operand);
     }
 
@@ -50,12 +54,35 @@ protected:
         e.unfinished = i.vector == 9 && (i.state[0] & 0xff00) == 0xe000 &&
                        !FpPackage::missing((uint16_t)ram.get(i.fpiar, 2), word);
         e.destination = word >> 7 & 7;
-        // UM Table 6-10, 8-20
-        const bool either = i.vector >= 49 && i.vector != 50 && i.format == 3;
-        e.wrongFrame = i.format != (i.vector < 48 ? 2 : 0) && !either;
+        // UM Table 6-10, 8-20: the format $3 is for FMOVE to memory or a data register, with the address of the operand
+        const bool out = i.vector >= 49 && word >> 13 == 3;
+        e.wrongFrame = i.format != (i.vector < 48 ? 2 : out ? 3 : 0);
+        uint32_t destination;
+        if (out && destinationOf(i, word, destination)) {
+            e.wrongFrame |= i.address != destination;
+            destinations++;
+        }
     }
 
 private:
+    // The address of the operand of an FMOVE that is complete, from the registers after it. False: a data register, or
+    // a mode with an index
+    bool destinationOf(const Image& i, uint16_t word, uint32_t& address) const {
+        static const uint32_t kSizes[8] = {4, 4, 12, 12, 2, 8, 1, 12};
+        const uint32_t op = ram.get(i.fpiar, 2), mode = op >> 3 & 7, n = op & 7;
+        const uint32_t size = kSizes[word >> 10 & 7];
+        const uint32_t an = n < 7 ? i.integers[8 + n] : i.sr & 0x2000 ? i.at + (i.format == 3 ? 12 : 8) : i.usp;
+        switch (mode) {
+        case 2: case 4: address = an; return true;
+        case 3: address = an - (n == 7 && size == 1 ? 2 : size); return true;
+        case 5: address = an + (uint32_t)(int32_t)(int16_t)ram.get(i.fpiar + 4, 2); return true;
+        case 7:
+            address = n ? ram.get(i.fpiar + 4, 4) : (uint32_t)(int32_t)(int16_t)ram.get(i.fpiar + 4, 2);
+            return true;
+        default: return false;
+        }
+    }
+
     m68k::M68060Unit unit_;
     m68k::M68060Fpu fpu_;
 };
@@ -249,6 +276,10 @@ void testCoverage(Comparison& c) {
         for (int f = 0; f < 4; f++) all += soft.package.handled[v][f];
     }
     c.check("package", "exceptions of another kind", all - known + soft.package.unexpected, 0);
+    c.check("frames $3 to the user", "addresses compared", soft.destinations != 0, 1);
+    c.check("INEX with OVFL or UNFL", "operands compared", soft.inexactOperands != 0, 1);
+    printf("\n  %lu addresses in frames $3, %lu operands of INEX with OVFL or UNFL", soft.destinations,
+           soft.inexactOperands);
     printf("\n  package:");
     for (int i = 0; i < FpPackage::kClasses; i++) {
         printf(" %s: %lu;", kNames[i], soft.package.instructions[i]);

@@ -104,7 +104,7 @@ inline void writeExtended(Ram& ram, uint32_t a, Extended x) {
 struct Image {
     Extended fp[8];
     uint32_t fpcr, fpsr, fpiar, usp, integers[15];
-    uint32_t state[25]; // the state frame
+    uint32_t state[25] = {}; // the state frame
     int stateLength;
     uint32_t at;        // of the exception frame
     uint16_t sr;

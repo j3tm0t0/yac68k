@@ -932,14 +932,16 @@ private:
             p_.add(base | (dn + 1) % 6 << 4);
             words(e);
             return;
-        case 4: // ([d16,An],d16) and ([d16,An],An.L,d16), the index with a value of 0
-            pointer(n, 0x5500 - 6);
+        case 4: { // ([d16,An],d16), ([d16,An],An.L,d16) and ([d16,An,An.L],d16)
+            const uint32_t kind = g_.below(3), index = 0x40, x = (n + 1) % 6;
+            pointer(n, 0x5500 - 6 - (kind == 2 ? index : 0));
             p_.add(0x23fc); // MOVE.L #<data>,$5500
-            p_.add32(at - 0x10);
+            p_.add32(at - 0x10 - (kind == 1 ? index : 0));
             p_.add32(0x5500);
-            pointer((n + 1) % 6, 0);
-            e = Ea{0x30 | n, {g_.below(2) ? 0x0162 : 0x8926 + ((n + 1) % 6 << 12), 6, 0x10, 0, 0, 0}, 3};
+            pointer(x, index);
+            e = Ea{0x30 | n, {kind == 0 ? 0x0162 : (kind == 1 ? 0x8926 : 0x8922) + (x << 12), 6, 0x10, 0, 0, 0}, 3};
             break;
+        }
         case 5: // (An)+ or -(An)
         case 6:
             pointer(n, out ? at + 96 : at);
