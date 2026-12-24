@@ -130,6 +130,10 @@ cd build && ctest
   exceptions, locked accesses, table searches, cache inhibit, and bus errors in each long word of a fill or push with the
   frame. 48,000 random accesses against a model of the data cache (`tests/m68040/cache_model.h`), and random programs in
   all cache modes, half of them with bus errors, that must end as the same program without caches
+- `m68040_cache_ops_test` (with `YAC68K_WITH_68040`): CINV, CPUSH and MOVE16 of the MC68040, from the manuals in the
+  same way. Every scope and cache with clean and dirty lines, MOVE16 with every state of both lines and in every cache
+  mode, each form with A7 and a bus error in each long word, page faults, and random operations, half of them with bus
+  errors, against a memory without caches
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
   (LGPL), which nothing else uses. Many operands are next to the hard places: table entries and the midpoints between
