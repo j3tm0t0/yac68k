@@ -10,7 +10,7 @@ namespace detail {
 
 // The page of a bus cycle at addr: its fast page (nullptr if none), and with an extension block its class's port width
 // and wait states. The read and write pointers of a page are the same kind of pointer here; a read only reads
-template <int MODEL> uint8_t* Core<MODEL>::cyclePage(uint32_t addr, int fc, bool write, CycleClass& c) {
+template <int MODEL> uint8_t* Core<MODEL>::cyclePage(uint32_t addr, int fc, bool write, CycleClass& c) const {
     int s = (fc >> 2) & 1;
     uint32_t page = addr >> 16;
     uint8_t* p = nullptr;
@@ -38,6 +38,17 @@ template <int MODEL> uint8_t* Core<MODEL>::cyclePage(uint32_t addr, int fc, bool
         c.waits = nullptr;
     }
     return p;
+}
+
+// The long word at the physical address pa, a multiple of 4, for Cpu::translate(): what a table search would read,
+// without a bus cycle. False if neither a fast page nor the Bus gives it
+template <int MODEL> bool Core<MODEL>::peekLong(uint32_t pa, uint32_t& v) const {
+    CycleClass c;
+    const uint8_t* p = cyclePage(pa, FC_SUPER_DATA, false, c);
+    if (!p) return bus_->peek32(pa, FC_SUPER_DATA, v);
+    p += pa & 0xffff;
+    v = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+    return true;
 }
 
 // Bytes that a bus cycle at addr moves at most: up to the next boundary of the port. Width 0: a fast page is a 32-bit

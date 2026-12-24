@@ -354,3 +354,7 @@ all opcodes-68040 not-executed f41f,f45f,f49f,f4df CINVA
 all opcodes-68040 not-executed f42f,f46f,f4af,f4ef CPUSHL
 all opcodes-68040 not-executed f437,f477,f4b7,f4f7 CPUSHP
 all opcodes-68040 not-executed f43f,f47f,f4bf,f4ff CPUSHA
+
+# PeekWalk is the walk of Cpu::translate(). Its search has a probe, so it never writes; the function is there because
+# searchTables() is a template whose other walk does.
+all src/m68k_core.h line 1 void write(uint32_t, uint32_t) const {}

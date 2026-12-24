@@ -117,6 +117,14 @@ cd build && ctest
 - `m68030_state_test` (with `YAC68K_WITH_68030`): rules that the other tests do not reach: `loadState()` refuses a
   68030 state in which an instruction of coprocessor 0 waits and accepts CDIS on the 68EC020, and `setMmuRegisters()`
   takes a TC whose four index fields are all used
+- `m68030_saved_state_test` (with `YAC68K_WITH_68030`): random programs with the MMU and both caches on, more pages than
+  the ATC has entries, and faults: one CPU runs on, the other one is saved after each step and loaded into another `Cpu`
+  (`CpuState`, `MmuState`, `Cache030State`). Clocks, calls of the `Bus` and all fields of the states are the same after
+  every step. Then the states that the load functions refuse
+- `m68030_translate_test` (with `YAC68K_WITH_68030`): `Cpu::translate()` on random trees before each access: the answer
+  is what the core then does, and what the reference model says about the fault, WP, S and CIOUT; nothing changes, also
+  when it is called in the callbacks of the access. Each field in directed cases, fast pages, `Bus::peek32()`, a stopped
+  and a halted CPU, the other models
 - `m68020_bitfield_test` (with `YAC68K_WITH_68020`): the bit field instructions, compared with the same model: every
   offset and width in a data register and in memory, offsets of all 32 bits, and that only the bytes of the field are
   read and written (BFINS may leave out the read of a byte that it replaces completely)

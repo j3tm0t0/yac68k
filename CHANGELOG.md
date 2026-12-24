@@ -9,6 +9,12 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- The 68030's MMU registers and ATC in `m68k::MmuState` (`Cpu::saveMmuState()`, `loadMmuState()`) and its caches in
+  `m68k::Cache030State` (`saveCache030State()`, `loadCache030State()`): loaded after `loadState()`, the CPU continues
+  exactly as it would have ([README](README.md#saving-and-restoring-state), #146).
+- `Cpu::translate()` for debuggers: the physical address of an access, or why it would fail, without a bus cycle and
+  without a change; on the 68030 and the models without an MMU. `Bus::peek32()`, with a default, reads the translation
+  tables for it where there is no fast page ([README](README.md#translating-addresses-for-a-debugger), #146).
 - The 68030's data cache: 16 lines of 4 long words with logical tags (FC2-FC0), write-through, CACR's ED, FD, CED, CD
   and WA, the read-modify-write rules, and single entry fills, which read the whole long word in cycles of the
   device's port width (UM30 figures 6-5 to 6-10). CIIN for both caches, with `BusClass::cacheInhibit` and

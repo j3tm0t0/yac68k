@@ -521,6 +521,89 @@ void CpuCore::assignCacheState(const CacheState& s) {
 }
 #endif
 
+// The MMU and the caches of the 68030. What is not valid is saved as 0, so that equal states give equal structs
+#ifdef YAC68K_WITH_68030
+
+void CpuCore::saveMmuState(MmuState& s) const {
+    s.version = MmuState::VERSION;
+    s.model = model_;
+    getMmuRegisters(s.registers);
+    for (int i = 0; i < ATC_ENTRIES; i++) {
+        s.atcTag[i] = atcTag_[i]; // 0 if it is not valid
+        s.atcData[i] = atcTag_[i] ? atcData_[i] : 0;
+    }
+    s.atcUsed = atcUsed_;
+    s.atcNext = atcNext_;
+}
+
+// Only what no program can reach is refused. Two entries for one address can exist: PMOVEFD changes the page size without
+// a flush. A CRP or SRP with DT = 0 too, after a change of model or a PMOVE with the configuration exception
+bool CpuCore::validMmuState(const MmuState& s) {
+    const MmuRegisters& r = s.registers;
+    if (s.version != MmuState::VERSION || s.atcNext >= ATC_ENTRIES || (s.atcUsed >> ATC_ENTRIES) != 0) return false;
+    if ((r.tc & ~TC_BITS) != 0 || ((r.tt0 | r.tt1) & ~TT_BITS) != 0 || (r.mmusr & ~MMUSR_BITS) != 0) return false;
+    if (((r.crp | r.srp) & ~RP_BITS) != 0 || ((r.tc & TC_E) != 0 && !tcValid(r.tc))) return false;
+    for (int i = 0; i < ATC_ENTRIES; i++) {
+        const uint32_t tag = s.atcTag[i], data = s.atcData[i];
+        if (!(tag & ATC_V)) continue;
+        if ((tag & 0xf0) != 0 || (data & 0xf0) != 0) return false;
+        if ((data & ATC_B) != 0 && data != ATC_B) return false;
+    }
+    return true;
+}
+
+void CpuCore::assignMmuState(const MmuState& s) {
+    tc_ = s.registers.tc;
+    crp_ = s.registers.crp;
+    srp_ = s.registers.srp;
+    tt0_ = s.registers.tt0;
+    tt1_ = s.registers.tt1;
+    mmusr_ = s.registers.mmusr;
+    flushAtc();
+    for (int i = 0; i < ATC_ENTRIES; i++) {
+        if (!(s.atcTag[i] & ATC_V)) continue;
+        const uint32_t bit = (uint32_t)1 << i;
+        atcTag_[i] = s.atcTag[i];
+        atcData_[i] = s.atcData[i];
+        atcUsed_ |= s.atcUsed & bit;
+        if (s.atcData[i] & ATC_B) atcBad_ |= bit;
+    }
+    atcNext_ = s.atcNext;
+}
+
+void CpuCore::saveCache030State(Cache030State& s) const {
+    s.version = Cache030State::VERSION;
+    s.model = model_;
+    const DirectCache<16, 4>* const from[2] = {&cache_.c030.inst, &cache_.c030.data};
+    Cache030State::Lines* const to[2] = {&s.inst, &s.data};
+    for (int c = 0; c < 2; c++) {
+        const uint64_t valid = to[c]->valid = from[c]->valid;
+        for (int i = 0; i < 16; i++) to[c]->tag[i] = (valid >> (4 * i)) & 15 ? from[c]->tag[i] : 0;
+        for (int i = 0; i < 64; i++) to[c]->data[i] = (valid >> i) & 1 ? from[c]->data[i] : 0;
+    }
+}
+
+bool CpuCore::validCache030State(const Cache030State& s) {
+    if (s.version != Cache030State::VERSION) return false;
+    for (int i = 0; i < 16; i++) {
+        if (((s.inst.valid >> (4 * i)) & 15) != 0 && (s.inst.tag[i] & 0xfe) != 0) return false;
+        if (((s.data.valid >> (4 * i)) & 15) != 0 && ((s.data.tag[i] & 0xf8) != 0 || (s.data.tag[i] & 7) == 7))
+            return false; // CPU space is never cached
+    }
+    return true;
+}
+
+void CpuCore::assignCache030State(const Cache030State& s) {
+    const Cache030State::Lines* const from[2] = {&s.inst, &s.data};
+    DirectCache<16, 4>* const to[2] = {&cache_.c030.inst, &cache_.c030.data};
+    for (int c = 0; c < 2; c++) {
+        for (int i = 0; i < 16; i++) to[c]->tag[i] = from[c]->tag[i];
+        for (int i = 0; i < 64; i++) to[c]->data[i] = from[c]->data[i];
+        to[c]->valid = from[c]->valid;
+    }
+}
+#endif
+
 // The consistency check of TC with E = 1 (UM 9-54, 9-56): PS is 8 or more, and PS, IS and the TIx fields up to the
 // first one that is 0 add up to 32
 bool CpuCore::tcValid(uint32_t tc) {
@@ -607,6 +690,8 @@ constexpr int CpuCore::ATC_ENTRIES;
 #if __cplusplus < 201703L
 constexpr uint32_t CpuState::VERSION;
 constexpr uint32_t CacheState::VERSION;
+constexpr uint32_t MmuState::VERSION;
+constexpr uint32_t Cache030State::VERSION;
 constexpr int Cpu::FAST_PAGES;
 #endif
 
