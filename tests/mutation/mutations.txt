@@ -959,8 +959,8 @@
 + if (vector == 9 && !traced020()) return;
 
 [68010 loop mode: never starts]
-- loopArmed_ = irc_ == op && loopable(ird_);
-+ loopArmed_ = false;
+- if (irc_ == op && loopable(ird_)) {
++ if (false) {
 @ m68010/loop_test
 
 [68010 loop mode: the looped instruction's prefetch makes a bus cycle]
@@ -988,37 +988,32 @@
 - const int loopMarks = (frameKind == 0 || frameKind == 3) ? loopState : 0;
 + const int loopMarks = 0;
 
-[68010 loop mode: RTE takes a frame armed for another instruction]
-- (loopMarks == 2 && looped != w[2]));
-+ false);
+[68010 loop mode: RTE takes a frame with bit 15 of the loop marks set]
+- const bool loopBad = loopMarks && (loopMarks != 1 ||
++ const bool loopBad = loopMarks && (false ||
 
 [68010 loop mode: waits taken out of the pass's clocks]
 - core()->loopStart_ += n;
 @ m68010_test
 
 [68010 loop mode: setModel() keeps the loop]
-- c->loopArmed_ = c->loopActive_ = c->loopEnding_ = false;
+- c->loopActive_ = c->loopEnding_ = false;
 - c->loopOp_ = 0;
 @ m68010_test
 
 
 
 
-[68010 loop mode: armed although the word after the looped instruction is no longer the DBcc]
-- loopArmed_ = irc_ == op && loopable(ird_);
-+ loopArmed_ = loopable(ird_);
+[68010 loop mode: started although the word after the looped instruction is no longer the DBcc]
+- if (irc_ == op && loopable(ird_)) {
++ if (loopable(ird_)) {
 @ m68010_test
 
-[68010 loop mode: a DBcc with another displacement keeps the loop armed]
-- dbccBack(op, target);
-- return;
-- }
-- loopArmed_ = false;
-+ dbccBack(op, target);
-+ return;
-+ }
+[68010 loop mode: loadState() takes a loop state whose instruction is not loopable]
+- } else if (!loopable(s.loopOp) || (s.ird != s.loopOp && (s.ird & 0xf0f8) != 0x50c8)) {
++ } else if (false) {
 @ m68010_test
 
 [68010 loop mode: an interrupt before loop mode waits for the DBcc]
 - if (MODEL == 1 && loopActive_ && (ird_ & 0xf0f8) == 0x50c8) {
-+ if (MODEL == 1 && (loopActive_ || loopArmed_ || irc_ == 0xfffc) && (ird_ & 0xf0f8) == 0x50c8) {
++ if (MODEL == 1 && (loopActive_ || irc_ == 0xfffc) && (ird_ & 0xf0f8) == 0x50c8) {

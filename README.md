@@ -261,14 +261,14 @@ What the frame keeps for this (version 1):
 
 | Offset | Content |
 | --- | --- |
-| +26 | bits 13-10 the version (1); 9 kind 1: out of STOP; 8-4 MOVEM to registers: the registers loaded; 4 kind 1: a level 7 interrupt; 3 kind 1: a trace; 2-0 the kind |
+| +26 | bit 15 0; 14 loop mode (kinds 0 and 3); bits 13-10 the version (1); 9 kind 1: out of STOP; 8-4 MOVEM to registers: the registers loaded; 4 kind 1: a level 7 interrupt; 3 kind 1: a trace; 2-0 the kind |
 | +28, +30 | the address of the instruction |
 | +32 | its first word |
 | +34 | IRC at its start |
 | +36 | SR at its start |
 | +38, +40 | the SSP at its start, less the end of this frame |
 | +42 | bits 7-0 the bus cycles completed, bits 15-8 how many of them were reads |
-| +44 to +56 | the data of those reads (MOVEM to registers: after the address of its first transfer) |
+| +44 to +56 | the data of those reads (MOVEM to registers: after the address of its first transfer); the DBcc in loop mode: the looped instruction at +56 |
 
 Kinds: 0 an instruction; 1 the exception processing between two instructions (an interrupt, a trace): RTE goes back to
 where it started, so an interrupt still requested is taken again, and a trace exception is taken again; an interrupt
@@ -304,17 +304,19 @@ stacked (kind 1), the interrupt is taken again only if it is still requested: a 
 the acknowledge loses it.
 
 Loop mode (UM appendix A): a DBcc that branches back to the instruction just before it (displacement -4), not traced,
-with an instruction of UM Table A-1 there. The first such branch reads the two words as usual; the next one starts loop
-mode, with the same 8 cycles but no bus cycle. In loop mode the looped instruction and the DBcc make no instruction
-fetch, and each pass takes the cycles of the loop mode tables (waits added with `addCycles()` come on top). The loop
-ends when the DBcc does not branch (it then reads the two words after it), and on any exception. The manuals leave
-open, and this core chooses: in loop mode, an interrupt requested after the looped instruction is taken after the DBcc
-of the same pass (before loop mode starts, the two are ordinary instructions, and it is taken between them); a bus or
-address error in loop mode stores the loop state in the frame (bits 14 and 15 of the word at +26, and for the DBcc the
-looped instruction at +56), and RTE goes on in loop mode.
-`CpuState` keeps the loop state; `setRegisters()`, `reset()` and `setModel()` to another model end the loop. The loop
-is armed only when the words read at the branch target are a loopable instruction and the same DBcc, so code that the
-looped instruction changes is not looped.
+with an instruction of UM Table A-1 there. The branch reads the instruction and the DBcc's first word again, as usual;
+if they are a loopable instruction and the same DBcc, loop mode starts there (A-2: the two "are each fetched twice when
+the loop is entered"), so the displacement word is read once and the next pass is already in loop mode. In loop mode
+the looped instruction and the DBcc make no instruction fetch, and each pass takes the cycles of the loop mode tables
+(waits added with `addCycles()` come on top). A pending interrupt is taken after the DBcc, not between the looped
+instruction and the DBcc (A-2; before loop mode, the two are ordinary instructions). The loop ends when the DBcc does
+not branch (it then reads the two words after it), and on any exception; when RTE goes on with the instruction after a
+bus or address error, it stays in loop mode, and the loop is not read again (A-2). The manuals leave open, and this
+core chooses: where the frame keeps the loop state (bit 14 of the word at +26, and for the DBcc the looped instruction
+at +56; RTE refuses a frame with bit 15 set), and the clocks of the pass that RTE goes on with: those of the table,
+counted from the end of the RTE. `CpuState` keeps the loop state; `setRegisters()`, `reset()` and `setModel()` to
+another model end the loop. Code that the looped instruction changes before the branch reads it is not looped; once in
+loop mode nothing is read, so a later change of the loop's three words is not seen.
 
 The 68020 is at its start (#14); for now it runs as the 68010 above, with these differences:
 

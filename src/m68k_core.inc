@@ -365,7 +365,7 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
 // writes, 4 reads and 6 internal (UM Table 9-19)
 template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool write, int fc, uint16_t old) {
     // Loop mode as at the start of the instruction: only the DBcc changes it, before its words are read
-    const int loopState = (loopActive_ || loopEnding_) | loopArmed_ << 1;
+    const int loopState = loopActive_ || loopEnding_;
     endLoop();
     loopEnding_ = false;
     const uint8_t kind = cycleKind_;
@@ -589,11 +589,10 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
     const bool traceAgain = (version & 8) != 0, fromStop = (version & 0x200) != 0;
     const int n = w[7] & 0xff, logN = w[7] >> 8, movemDone = (version >> 4) & 31;
     const int first = frameKind == 4 ? 2 : 0; // the log after the address of MOVEM's first transfer
-    // Loop mode (bit 14 in it, bit 15 armed): of a loopable instruction, or of the DBcc after one
+    // Loop mode (bit 14 in it; bit 15 is 0): of a loopable instruction, or of the DBcc after one
     const int loopMarks = version >> 14;
     const uint16_t looped = (w[2] & 0xf0f8) == 0x50c8 ? w[14] : w[2];
-    const bool loopBad = loopMarks && (loopMarks == 3 || (frameKind != 0 && frameKind != 3) || !loopable(looped) ||
-                                       (loopMarks == 2 && looped != w[2]));
+    const bool loopBad = loopMarks && (loopMarks != 1 || (frameKind != 0 && frameKind != 3) || !loopable(looped));
     if (frameKind == 2 || frameKind > 4 || logN > FRAME8_LOG - first || movemDone > 16 ||
         ((traceAgain || fromStop) && frameKind != 1) || loopBad) {
         // not a frame this library can continue: SP unchanged
@@ -626,8 +625,7 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
         exception(9, pc_, 4);
     }
     if (loopMarks) {
-        loopActive_ = loopMarks == 1;
-        loopArmed_ = loopMarks == 2;
+        loopActive_ = true;
         loopOp_ = looped;
         loopStart_ = cycles_; // the pass's clocks count from here
     }
