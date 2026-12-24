@@ -38,7 +38,8 @@
 //   without one of them is (d16,B).
 // - A unit without a row takes 3 clocks for each of its bus cycles: a coprocessor instruction (UM section 8 has no
 //   row for them; its accesses in CPU space are bus cycles) with its exceptions, and RTE with a frame format that has
-//   no row (and its format error). RTE takes the row of the first frame that it reads.
+//   no row (and its format error). RTE takes the row of the frame that ends it, plus RTE (Throwaway) for each
+//   throwaway frame before it (the footnote of UM 8-40).
 // - Outside a unit (reset, a halted or stopped CPU), a bus cycle takes 4 clocks and internal steps their clocks.
 
 namespace m68k {
@@ -513,9 +514,14 @@ template <int MODEL> YAC68K_NOINLINE uint64_t Core<MODEL>::specialTime020(uint16
         }
         case S_RTM: return instr020[t.var ? R_RTM_TYPE_1 : R_RTM_TYPE_0];
         case S_RTE: {
-            static const int16_t rows[16] = {R_RTE_NORMAL, R_RTE_THROWAWAY, R_RTE_SIX_WORD, -1, -1, -1, -1, -1, -1,
+            // The row of the frame that ends it, and RTE (Throwaway) for each throwaway frame before (UM 8-40: "Add
+            // the time for RTE on second stack frame"); a format error has no row
+            static const int16_t rows[16] = {R_RTE_NORMAL, -1, R_RTE_SIX_WORD, -1, -1, -1, -1, -1, -1,
                                              R_RTE_COPROCESSOR, R_RTE_SHORT_FAULT, R_RTE_LONG_FAULT, -1, -1, -1, -1};
-            return rows[t.var & 15] < 0 ? UNKNOWN_T : instr020[rows[t.var & 15]];
+            if (t.var > 15 || rows[t.var] < 0) return UNKNOWN_T;
+            s.add(instr020[R_RTE_THROWAWAY], t.n);
+            row = rows[t.var];
+            break;
         }
         default: return UNKNOWN_T; // S_UNKNOWN
         }

@@ -440,7 +440,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     }
     handlers_[index_[op]](this, op);
     if (MODEL >= 2) endInstr020();
-    if (trace && !noTrace_) {
+    if (trace && !noTrace_ && (MODEL < 2 || traced020())) { // 68020: T0 traces only a change of flow
         if (MODEL >= 2) beginTrace020();
         exception(9, pc_, 4); // the trace exception takes 34 cycles (68000)
         if (MODEL >= 2) finishTiming020();
