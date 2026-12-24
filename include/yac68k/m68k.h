@@ -246,7 +246,7 @@ struct CpuState {
     uint32_t copPc, copEa;
     // Also version 5, the 68010's loop mode. Value-initialized for the other models and when not in loop mode:
     // loopActive, in loop mode, with loopOp the looped instruction and loopStart the cycle count at the start of the
-    // pass. loadState() refuses a loopOp that is not loopable, and ird other than loopOp or a DBcc
+    // pass. loadState() refuses a loopOp that is not loopable, and ird other than a DBcc or loopOp with a DBcc in irc
     bool loopActive;
     uint16_t loopOp;
     uint64_t loopStart;

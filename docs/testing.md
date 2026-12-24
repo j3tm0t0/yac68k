@@ -62,6 +62,12 @@ cd build && ctest
   or leaves SSP odd or low, and the runs where the frame covers data below SP that the instruction has not pushed with
   -(A7) and that it wrote before the fault or reads after it (docs/m68010.md: the frame overwrites it, as an
   interrupt's would; 16 runs). Its -(A7) operands are compared: the frame goes below them.
+- `m68010_push_fault_test` (with `YAC68K_WITH_68010`): a push to -(A7) (MOVE, PEA, JSR, BSR, LINK) with SSP at $8000,
+  0, $01000000 and 4, each write of the push failed in turn and done by the handler (RR set), and a later bus cycle
+  of the instruction failed again: the registers and the pushed bytes are as without the faults.
+- `address_boundary_test`: MOVE and MOVEM with (An)+ and -(An), on A0 and A7, at addresses around $01000000,
+  $00000000 and $00FFF000; on the 68000 without faults, and with the 68010 each data cycle failed once in turn. The
+  expected values come from the address arithmetic.
 - `m68010_exception_test`, `m68010_fault_test`, `m68010_loop_test`, `m68010_timing_test`,
   `m68010_timing_tables_test` (with `YAC68K_WITH_68010`, in `tests/m68010/`): tests of the 68010 written from the
   manuals alone, apart from the core. Each runs in named groups (`--all`, a list of groups, `--no-clocks`); without

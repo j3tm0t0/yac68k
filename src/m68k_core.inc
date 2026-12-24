@@ -601,7 +601,8 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
     // Loop mode (bit 14 in it; bit 15 is 0): of a loopable instruction, or of the DBcc after one
     const int loopMarks = version >> 14;
     const uint16_t looped = (w[2] & 0xf0f8) == 0x50c8 ? w[14] : w[2];
-    const bool loopBad = loopMarks && (loopMarks != 1 || (frameKind != 0 && frameKind != 3) || !loopable(looped));
+    const bool loopBad = loopMarks && (loopMarks != 1 || (frameKind != 0 && frameKind != 3) || !loopable(looped) ||
+                                       (looped == w[2] && (w[3] & 0xf0f8) != 0x50c8)); // IRC: the DBcc
     if (frameKind == 2 || frameKind > 4 || logN > FRAME8_LOG - first || movemDone > 16 ||
         ((traceAgain || fromStop) && frameKind != 1) || loopBad) {
         // not a frame this library can continue: SP unchanged. The RTE has changed nothing, so a fault while the

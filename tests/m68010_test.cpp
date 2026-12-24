@@ -2118,13 +2118,14 @@ void testLoopState() {
     CHECK_EQ(st.loopActive, true);
     CHECK_EQ(st.loopOp, 0x32d8u);
     CHECK_EQ(st.ird, 0x51ceu);
-    for (int c = 0; c < 6; c++) {
+    for (int c = 0; c < 7; c++) {
         m68k::CpuState t = st;
         if (c == 1) t.loopOp = 0x4ef9; // JMP
         if (c == 2) t.ird = 0x4e71;
-        if (c == 3) t.ird = t.loopOp; // the start of a pass
+        if (c == 3) t.ird = t.loopOp, t.irc = 0x51ce; // the start of a pass
         if (c == 4) t.loopActive = false;
         if (c == 5) t.loopActive = false, t.loopOp = 0, t.loopStart = 0;
+        if (c == 6) t.ird = t.loopOp, t.irc = 0x4e71; // the instruction, but no DBcc after it
         CHECK_EQ(cpu.loadState(t), c == 0 || c == 3 || c == 5);
     }
 }
@@ -2198,6 +2199,38 @@ void testLoopClocks() {
     cpu.setIPL(0);
 }
 
+// A loop that ends in pass 1, the first pass in loop mode: by the count (D6 = 1) or by the condition (DBEQ, the second
+// word moved is 0). The pass has the "terminated" clocks of Table 9-3 (count expired 18, cc true 20) and reads only
+// the two words after the DBcc
+void testLoopEndsInPass1() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    for (int cc = 0; cc < 2; cc++) {
+        startLoop(cpu, mem, 0xfffc);
+        if (cc) mem.w16(CODE + 2, 0x57ce); // DBEQ D6
+        mem.w16(DATA, 0x1234);
+        mem.w16(DATA + 2, cc ? 0 : 0x5678);
+        m68k::Registers r = regs(cpu);
+        r.d[6] = cc ? 5 : 1;
+        r.prefetch[1] = mem.r16(CODE + 2); // the DBcc
+        cpu.setRegisters(r);
+        cpu.step();
+        cpu.step(); // pass 0: the DBcc branches back, loop mode starts
+        mem.clearLog();
+        const uint64_t at = cpu.cycles();
+        cpu.step();
+        cpu.step(); // pass 1: the MOVE and the DBcc that ends the loop
+        CHECK_EQ(cpu.cycles() - at, (cc ? 20u : 18u));
+        CHECK_EQ(regs(cpu).pc, CODE + 6);
+        CHECK_EQ(regs(cpu).d[6] & 0xffff, (cc ? 4u : 0xffffu));
+        CHECK_EQ(mem.readAt(CODE), false);
+        CHECK_EQ(mem.readAt(CODE + 2), false);
+        CHECK_EQ(mem.readAt(CODE + 4), false);
+        CHECK_EQ(mem.readAt(CODE + 6) && mem.readAt(CODE + 8), true);
+        CHECK_EQ(mem.r16(DATA + 0x102), (cc ? 0u : 0x5678u));
+    }
+}
+
 // setModel() ends the loop: the state of the other model is valid, and back on the 68010 the loop reads its words again
 void testLoopSetModel() {
     static Mem mem;
@@ -2252,19 +2285,20 @@ void testLoopChangedCode() {
     CHECK_EQ(regs(cpu).pc, CODE + 6);
 }
 
-// A frame of a fault in loop mode: RTE takes the loop state (bit 14 at +26) only for a loopable instruction, or the
-// DBcc after one (its looped instruction at +56); bit 15 must be 0
+// A frame of a fault in loop mode: RTE takes the loop state (bit 14 at +26) only for a loopable instruction with the
+// DBcc in IRC (+34), or the DBcc after one (its looped instruction at +56); bit 15 must be 0
 void testLoopFrame() {
     static FailMem mem;
     static m68k::Cpu cpu(&mem);
     mem.cpu = &cpu;
     struct Change {
-        uint16_t version, op, last;
+        uint16_t version, op, last, irc;
         bool ok;
     };
-    const Change kChanges[] = {{0x4000, 0x32d8, 0, true},    {0x8000, 0x32d8, 0, false},   {0xc000, 0x32d8, 0, false},
-                               {0x4000, 0x4e71, 0, false},   {0x4000, 0x51ce, 0x32d8, true},
-                               {0x8000, 0x51ce, 0x32d8, false}};
+    const Change kChanges[] = {{0x4000, 0x32d8, 0, 0x51ce, true},       {0x8000, 0x32d8, 0, 0x51ce, false},
+                               {0xc000, 0x32d8, 0, 0x51ce, false},      {0x4000, 0x4e71, 0, 0x51ce, false},
+                               {0x4000, 0x32d8, 0, 0x4e71, false},      {0x4000, 0x51ce, 0x32d8, 0xfffc, true},
+                               {0x8000, 0x51ce, 0x32d8, 0xfffc, false}};
     for (const Change& c : kChanges) {
         startLoop(cpu, mem, 0xfffc);
         mem.w16(Mem::handler(2), 0x4e73);
@@ -2274,6 +2308,7 @@ void testLoopFrame() {
         CHECK_EQ(regs(cpu).ssp, F8);
         mem.w16(F8 + 26, (uint16_t)(mem.r16(F8 + 26) | c.version));
         mem.w16(F8 + 32, c.op);
+        mem.w16(F8 + 34, c.irc); // IRC: after the looped instruction, its DBcc
         mem.w16(F8 + 56, c.last);
         cpu.step(); // RTE
         CHECK_EQ(regs(cpu).pc == Mem::handler(14), !c.ok);
@@ -2318,6 +2353,7 @@ int main() {
     testLoopState();
     testLoopable();
     testLoopClocks();
+    testLoopEndsInPass1();
     testLoopSetModel();
     testLoopChangedCode();
     testLoopFrame();
