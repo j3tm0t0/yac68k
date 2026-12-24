@@ -530,8 +530,11 @@ inline int operate(State& s, uint16_t word, uint32_t address, const uint32_t dat
     s.fpsr |= (uint32_t)r.exc << 8 | accrued(r.exc);
     // OVFL and UNFL always trap (UM 9-31, 9-34)
     const int vector = vectorOf((uint8_t)(r.exc & (s.fpcr >> 8 | kOvfl | kUnfl)));
-    if (vector == 0 || vector == 49) { // only an inexact result is stored together with an exception (UM 9-37)
-        if (r.codes < 0) s.fp[n] = r.x;
+    // Only an inexact result is stored together with an exception (UM 9-37)
+    if ((vector == 0 || vector == 49) && r.codes < 0) s.fp[n] = r.x;
+    // "at the end of all arithmetic instructions" (UM 9-4), so also of one whose result an enabled SNAN, OPERR or DZ
+    // keeps out of the register. Choice: not with OVFL and UNFL, where the handler makes the result (UM 9-31, 9-34)
+    if (vector != 53 && vector != 51) {
         s.fpsr = (s.fpsr & 0x00ffffff) | (r.codes < 0 ? codesOf(r.x) : (uint32_t)r.codes) << 24;
     }
     if (!vector) return 0;

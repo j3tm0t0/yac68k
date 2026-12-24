@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include "fpu_arith_cases.h"
+#include "fpu_codes_cases.h"
 #include "fpu_sequence.h"
 #include "yac68k/detail/fpu.h"
 
@@ -375,15 +376,15 @@ void testOperations() {
         want.pending = vector != 0;
         CHECK_EQ(fpu.pendingException(), vector);
         if (r.exc) want.exceptional = r.exc & 0x18 ? r.exceptional : t.src;
-        if (!(r.exc & enable & 0x64)) {
-            const bool flagsOnly = t.op == fpu_cases::kCompare || t.op == fpu_cases::kTest;
-            if (!flagsOnly) want.fp[destination] = r.x;
-            want.fpsr = (want.fpsr & 0x00ffffff) | (flagsOnly ? (uint32_t)r.bits << 24 : codesOf(r.x));
-            // kUnchanged can also be the quotient. It is one unless the result is a NAN.
-            const bool divides = t.op == fpu_cases::kRem || t.op == fpu_cases::kMod;
-            if (divides && !(codesOf(r.x) & 0x01000000)) {
-                want.fpsr = (want.fpsr & 0xff00ffff) | (uint32_t)r.quotient << 16;
-            }
+        // An enabled SNAN, OPERR or DZ keeps the result out of the register (UM 6-7, 6-8, 6-13), but the condition
+        // codes are set from it at the end of every operation (UM 2-4, 4-14)
+        const bool flagsOnly = t.op == fpu_cases::kCompare || t.op == fpu_cases::kTest;
+        if (!flagsOnly && !(r.exc & enable & 0x64)) want.fp[destination] = r.x;
+        want.fpsr = (want.fpsr & 0x00ffffff) | (flagsOnly ? (uint32_t)r.bits << 24 : codesOf(r.x));
+        // kUnchanged can also be the quotient. It is one unless the result is a NAN, as after SNAN and OPERR
+        const bool divides = t.op == fpu_cases::kRem || t.op == fpu_cases::kMod;
+        if (divides && !(codesOf(r.x) & 0x01000000)) {
+            want.fpsr = (want.fpsr & 0xff00ffff) | (uint32_t)r.quotient << 16;
         }
         if (!same(want, stateOf(fpu))) {
             printf("  operation %02x: src %04x %016llx dst %04x %016llx FPCR %x\n", code, t.src.signExp,
@@ -539,27 +540,29 @@ void testExceptions() {
         CHECK_EQ(same(want, stateOf(fpu)), 1);
     }
 
-    // Results with the exception enabled: SNAN, OPERR and DZ leave the register, the others store the result
+    // Results with the exception enabled: SNAN, OPERR and DZ leave the register, the others store the result. The
+    // condition codes are those of the result in either case (UM 2-4)
     const struct {
         int code;
         Extended dst, src;
         uint32_t enable;
         int vector;
         bool stored;
+        uint32_t codes;
     } kTraps[] = {
-        {0x22, kZeroX, kSnanX, 0x4000, 54, false},
-        {0x22, kZeroX, kSnanX, 0x2000, 0, true},
-        {0x38, kZeroX, kSnanX, 0x4000, 54, false}, // FCMP and FTST: the condition codes stay as well
-        {0x3a, kZeroX, kSnanX, 0x4000, 54, false},
-        {0x04, kZeroX, {0xbfff, kOne}, 0x2000, 52, false},
-        {0x20, {0x3fff, kOne}, kZeroX, 0x0400, 50, false},
-        {0x23, kLargest, kLargest, 0x1000, 53, true},
-        {0x23, kLargest, kLargest, 0x0200, 49, true},       // overflow causes the inexact exception too
-        {0x23, kLargest, kLargest, 0x0100, 0, true},        // but only that of INEX2
-        {0x23, kSmallest, {0x3ffe, kOne}, 0x0800, 51, true},
-        {0x23, kSmallest, {0x3ffe, kOne}, 0x0200, 0, true}, // exact
-        {0x20, {0x3fff, kOne}, {0x4000, 0xc000000000000000ULL}, 0x0200, 49, true},
-        {0x20, {0x3fff, kOne}, {0x4000, 0xc000000000000000ULL}, 0x0100, 0, true},
+        {0x22, kZeroX, kSnanX, 0x4000, 54, false, 1},
+        {0x22, kZeroX, kSnanX, 0x2000, 0, true, 1},
+        {0x38, kZeroX, kSnanX, 0x4000, 54, false, 1}, // FCMP and FTST too
+        {0x3a, kZeroX, kSnanX, 0x4000, 54, false, 1},
+        {0x04, kZeroX, {0xbfff, kOne}, 0x2000, 52, false, 1},
+        {0x20, {0x3fff, kOne}, kZeroX, 0x0400, 50, false, 2},
+        {0x23, kLargest, kLargest, 0x1000, 53, true, 2},
+        {0x23, kLargest, kLargest, 0x0200, 49, true, 2},       // overflow causes the inexact exception too
+        {0x23, kLargest, kLargest, 0x0100, 0, true, 2},        // but only that of INEX2
+        {0x23, kSmallest, {0x3ffe, kOne}, 0x0800, 51, true, 0},
+        {0x23, kSmallest, {0x3ffe, kOne}, 0x0200, 0, true, 0}, // exact
+        {0x20, {0x3fff, kOne}, {0x4000, 0xc000000000000000ULL}, 0x0200, 49, true, 0},
+        {0x20, {0x3fff, kOne}, {0x4000, 0xc000000000000000ULL}, 0x0100, 0, true, 0},
     };
     for (const auto& t : kTraps) {
         fpu.reset();
@@ -570,7 +573,27 @@ void testExceptions() {
         const FpuState s = stateOf(fpu);
         CHECK_EQ(fpu.pendingException(), t.vector);
         CHECK_EQ(equal(s.fp[4], t.dst), !t.stored);
-        CHECK_EQ(s.fpsr >> 24 == 0x0f, !t.stored); // the condition codes go with the result
+        CHECK_EQ(s.fpsr >> 24, t.codes);
+    }
+}
+
+// The table that all models have in common
+void testConditionCodes() {
+    for (const fpu_codes::Case& t : fpu_codes::kCases) {
+        const int before = failures;
+        const bool store = t.word >> 13 == 3;
+        Fpu fpu;
+        set(fpu, 1, t.src);
+        set(fpu, 2, t.dst);
+        writeControl(fpu, t.fpcr, t.before, 0);
+        uint32_t data[3] = {t.data[0], t.data[1], t.data[2]};
+        CHECK_EQ(runWord(fpu, t.word, data), store ? t.mc68881.vector : 0);
+        const FpuState s = stateOf(fpu);
+        CHECK_EQ(fpu.pendingException(), store ? 0 : t.mc68881.vector);
+        CHECK_EQ(s.fpsr, t.mc68881.after);
+        CHECK_EQ(equal(s.fp[2], t.mc68881.stored ? t.result : t.dst), 1);
+        CHECK_EQ(equal(s.fp[1], t.src), 1);
+        if (failures != before) printf("  in \"%s\"\n", t.name);
     }
 }
 
@@ -762,6 +785,7 @@ int main() {
     testLoadFormats();
     testStoreFormats();
     testExceptions();
+    testConditionCodes();
     testConditions();
     testSincos();
     testRedundantCodes();

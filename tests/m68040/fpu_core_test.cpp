@@ -443,7 +443,22 @@ void testLiteral() {
         {"FMOVE.P (A0),FP0", 0x2000, 0, 0, kX1, kX0, {0xf210, 0x4c00}, 2, {0, 1, 0}, 0, 0, 0, 0, 0, true, 0x3000, 0x300c,
          kBusy},
         {"FDIV.L (A0),FP0, by zero, DZ enabled", 0x2000, 0x0400, 0, kX1, kX0, {0xf210, 0x4020}, 2, {0, 0, 0}, 0, 0, 0, 0,
-         0x00000410, true, 0x3000, 0x300c, kUnimp},
+         0x02000410, true, 0x3000, 0x300c, kUnimp},
+        // The condition codes are those of the result without the trap (UM 9-4). Choice: they stay with OVFL and UNFL
+        {"FDIV.X FP1,FP0, -1 / 0, DZ enabled", 0x2000, 0x0400, 0x05000000, {0xbfff, kOne}, kX0, {0xf200, 0x0420}, 2,
+         {0, 0, 0}, 0, 0, 0, 0, 0x0a000410, true, 0x3000, 0x300c, kUnimp},
+        {"FADD.X FP1,FP0, negative NAN, SNAN enabled", 0x2000, 0x4000, 0x06000000, kX1, {0xffff, kOne | 1},
+         {0xf200, 0x0422}, 2, {0, 0, 0}, 0, 0, 0, 0, 0x09004080, true, 0x3000, 0x300c, kUnimp},
+        {"FCMP.X FP1,FP0, SNAN enabled", 0x2000, 0x4000, 0x0e000000, kX1, kSn, {0xf200, 0x0438}, 2, {0, 0, 0}, 0, 0, 0,
+         0, 0x01004080, true, 0x3000, 0x300c, kUnimp},
+        {"FTST.S (A0), negative NAN, SNAN enabled", 0x2000, 0x4000, 0x06000000, kX1, kX0, {0xf210, 0x443a}, 2,
+         {0xff800001, 0, 0}, 0, 0, 0, 0, 0x09004080, true, 0x3000, 0x300c, kUnimp},
+        {"FSQRT.X FP1,FP0, OPERR enabled", 0x2000, 0x2000, 0x0e000000, kX1, {0xbfff, kOne}, {0xf200, 0x0404}, 2,
+         {0, 0, 0}, 0, 0, 0, 0, 0x01002080, true, 0x3000, 0x300c, kUnimp},
+        {"FMUL.X FP1,FP0, -2^16384: OVFL", 0x2000, 0, 0x05000000, {0x7ffe, kOne}, {0xc000, kOne}, {0xf200, 0x0423}, 2,
+         {0, 0, 0}, 0, 0, 0, 0, 0x05001048, true, 0x3000, 0x300c, kBusy},
+        {"FMUL.X FP1,FP0, -2^-16392: UNFL", 0x2000, 0, 0x07000000, {0x0001, kOne}, {0xbfff - 10, kOne},
+         {0xf200, 0x0423}, 2, {0, 0, 0}, 0, 0, 0, 0, 0x07000800, true, 0x3000, 0x300c, kBusy},
         // Conditional instructions (UM 9-26): BSUN with frame $0 before the instruction, FPIAR stays
         {"FBOGT.W, NAN, BSUN enabled", 0x2000, 0x8000, 0x01000000, kX0, kX0, {0xf292, 0x0101}, 2, {0, 0, 0}, 48, 0, 0, 0,
          0x01008080, false, 0x3000, 0x300c, kUnimp},
@@ -582,7 +597,7 @@ void testPending() {
                 check(s.name, "D1", r.d[1], 5);
                 M68040FpuRegisters f;
                 t.fpu.getRegisters(f);
-                check(s.name, "FPSR", f.fpsr, 0x00000410);
+                check(s.name, "FPSR", f.fpsr, 0x02000410); // +infinity, as without the trap (UM 9-4)
                 check(s.name, "FPIAR", f.fpiar, kCode);
             }
             check(s.name, "frame", frameWord(), 0x41300000);
