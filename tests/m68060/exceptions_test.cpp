@@ -1374,6 +1374,7 @@ void testAccessErrors() {
         {"MOVE.L (A0),D1, supervisor", 0x2210, 0x2000, 0x3000, CODE, 0x01050020},
         {"MOVE.L D1,(A0), user", 0x2081, 0x1000, 0x3000, CODE, 0x00810010},
         {"MOVE.L D1,(A0), supervisor", 0x2081, 0xb700, 0x3000, CODE, 0x00850010},
+        {"TAS (A0), user", 0x4ad0, 0x0000, 0x3000, CODE, 0x01010020},
         {"JMP (A0), user", 0x4ed0, 0x0000, 0x3000, 0, 0x01028020},
         {"JMP (A0), supervisor", 0x4ed0, 0x2000, 0x3000, 0, 0x01068020},
     };
@@ -1383,7 +1384,10 @@ void testAccessErrors() {
             start(cpu, mem, k.sr);
             mem.failAt = k.at;
             mem.failToo = twice ? SSP - 16 : 0;
+            mem.locks = mem.unlocks = 0;
             cpu.step();
+            const int locks = k.op == 0x4ad0; // the locked sequence ends with the bus error
+            expect(k.name, "bus not unlocked", mem.locks == locks && mem.unlocks == locks);
             // The fetch may fail in the step of the JMP or in the next one
             if (cpu.pc() == k.at && !cpu.halted()) cpu.step();
             if (twice) {
@@ -1391,7 +1395,7 @@ void testAccessErrors() {
             } else if (checkFrame(k.name, cpu, mem, SSP - 16, 4, 2, k.sr, k.pc ? k.pc : mem.get(SSP - 14, 4))) {
                 checkHandlerSr(k.name, cpu, k.sr);
                 check(k.name, "fault address", mem.get(SSP - 8, 4), k.at);
-                check(k.name, "FSLW", mem.get(SSP - 4, 4) & FSLW, k.fslw);
+                if (!locks) check(k.name, "FSLW", mem.get(SSP - 4, 4) & FSLW, k.fslw); // TAS: RW may be 11 (8-23)
                 expect(k.name, "an interrupt can come before the handler's first instruction", held(cpu));
             }
             mem.failAt = mem.failToo = 0;
