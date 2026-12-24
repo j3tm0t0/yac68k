@@ -269,7 +269,8 @@ struct CpuState {
     uint32_t holdAddr, holdData;
     bool holdValid;
     bool cacheDisabled;
-    // The 68020's overlap: clocks that the last instruction left to the next (README, "CPU model")
+    // The overlap of the 68020 and later: clocks that the last instruction left to the next (README, "CPU model"). On
+    // the 68040 also the last instruction's execute time
     uint8_t overlap;
     // Version 5, the 68020: a coprocessor instruction that waits between two steps (README, "CPU model"). copState 0:
     // none (then the other fields are 0); 1: it reads the response CIR again in the next step; 2: FRESTORE reads the

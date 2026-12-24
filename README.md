@@ -784,10 +784,39 @@ bool start040(m68k::Cpu& cpu) {
     8-29; 8-26 says no write-back 1). After any other fault it runs again; for a page fault of the write, write-back 2
     is in the frame, but not to be written (UM40 8-30). TT is 1 for its reads too, and the fault address keeps the low
     four bits of the operand's address.
-- Not yet: saving the ATCs, the caches and the state of the FPU, and the 68040 timing: until it is there, the 68040
-  takes the times of the 68020 ("Time (UM section 8)" above); an FP instruction, MOVE16, CINV and CPUSH take 3 clocks
-  for each of their bus cycles (at least 1), and each bus cycle of a table search adds 3 clocks and its wait states. A
-  line fill or a push counts as its four or fewer bus cycles. The design is in #17.
+- Time (UM40 section 10): the bus cycles, their order and the cache hits are exact; the clocks follow the manual's
+  tables and its rules for the overlap of instructions, and are approximate. An instruction is charged when it ends,
+  as on the 68020. Wait states are added to `cycles()` when their bus cycle happens.
+  - The tables give each instruction and addressing mode a time in the `<ea>` calculate stage and one in the execute
+    stage, with a lead ("2L + 1") that can overlap the instruction before. yac68k keeps how far the calculate stage is
+    ahead of the execute stage. An instruction takes its execute time and what is left of its lead, or longer if its
+    calculate time is not over. An instruction that interlocks the stages (the rows with that note, and every indexed
+    mode) keeps the calculate stage while it waits; one that synchronizes (NOP, MOVEC, MOVE to SR, ...) starts with
+    empty stages, and waits for the bus.
+  - The bus: a cycle takes 2 clocks, the further three long words of a line 1 clock each (UM40 7-13, 7-20). The
+    execute stage waits for the reads of operands (of a line, for the first long word), the calculate stage for the
+    first fetch after a change of flow. Writes, pushes, the rest of a line and the other fetches go on beside the
+    stages; an instruction waits only when they are more than 6 clocks behind. So with the
+    instructions in the cache and the data on the bus, `MOVE.L (A0),D0` takes 3 clocks, and in a long row of
+    `MOVE.L D0,(A0)` each takes 2. A table search adds 2 clocks for each of
+    its cycles.
+  - The FPU works beside the integer unit. An FP instruction waits until the one before it is complete (UM40 10.7.3);
+    the overlap of the FPU's own three stages is not emulated, so a sequence of independent FP instructions takes
+    longer than on the chip.
+  - Accuracy: a single instruction with all accesses in the caches takes exactly the time of its table, and the overlap
+    is that of the manual's Figures 10-1 to 10-3. The figures print other stage times than the tables for some
+    instructions (ABCD, `ADD.L 4(A0,D3)`, TRAPF); the tables count here, so those programs differ from the figures by
+    up to 4 clocks for each such instruction. The bus is the least exact part: the manual has no tables for accesses
+    that miss.
+  - Choices where the manual says nothing: every exception takes 16 clocks, the time of TRAP (interrupts, trace, access
+    errors and privilege violations too), and the cycles of its frame are writes as above. TRAPcc and TRAPV take 19.
+    After an instruction has started (CHK, CHK2, the format error, FTRAPcc, an FP exception), its calculate time is
+    added, as in the manual's example of a division by zero. RTE that goes on with an exception takes its row and 16.
+    STOP is timed as MOVE to SR, CMPA.W as CMPA.L, LINK.L as LINK.W, FTST as FMOVE, FSGLMUL and FSGLDIV as FMUL and
+    FDIV. An FP operation on an integer operand takes the time of the conversion and that of the operation. CPUSH waits
+    for its pushes, and PTEST for its table search. A line can always burst.
+  - The times until which the bus and the FPU are busy are not in `CpuState`: `loadState()` empties both.
+- Not yet: saving the ATCs, the caches and the state of the FPU. The design is in #17.
 
 ### Running: reset(), step() and run()
 

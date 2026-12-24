@@ -49,6 +49,9 @@ the changes listed under "Unreleased".
   grows by 8 bytes (#165).
 - `CpuState` version 6, for what the models after 1.1 add: `failedFetch` (#165) and `failedFetchAtc` (#163). `loadState()`
   also accepts versions 4 and 5.
+- The clocks of the 68040, from the tables of its manual: the two integer stages and their overlap, the FPU beside
+  them, the bus, exceptions and table searches ([README](README.md#cpu-model), #172). Until now it had the clocks of
+  the 68020. The bus cycles do not change. `sizeof(Cpu)` stays; `M68040Unit` grows by 16 bytes.
 - The FP instructions of the 68040, with its exceptions and the frames $2 and $3. `m68k::M68040Fpu` is in a library of
   its own, `yac68k::fpu_040` (`YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`) (#159, #161, #162).
 
