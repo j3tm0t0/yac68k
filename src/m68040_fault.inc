@@ -55,7 +55,7 @@ template <int MODEL> void Core<MODEL>::rememberSystem040(uint32_t pc) {
 // The registers as before the instruction or the exception
 template <int MODEL> void Core<MODEL>::undoInstr040() {
     Unit& u = unit();
-    if (MODEL == 4 && fpu040_->undo_) fpUndo040(); // src/m68040_fp.inc
+    if (MODEL != 6 && fpu040_->undo_) fpUndo040(); // src/m68040_fp.inc
     if (undo040_ & UNDO_SYSTEM) {
         const uint16_t sr = u.undoSr_;
         tflag_ = (sr & 0x8000) != 0;

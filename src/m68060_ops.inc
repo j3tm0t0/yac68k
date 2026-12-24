@@ -41,8 +41,8 @@ template <int MODEL> void Core<MODEL>::movec060(uint16_t op) {
         *reg = rn & bits;
         updateTranslate060();
         // The instructions after a change of the translation come through the new one (a choice, as on the 68040)
-        if ((ext & 0xfff) >= 0x003 && (ext & 0xfff) <= 0x007) return refetch();
-        if ((ext & 0xfff) == 0x806 || (ext & 0xfff) == 0x807) return refetch();
+        const int c = ext & 0xfff; // TC, the TTRs, URP and SRP
+        if ((c >= 0x003 && c <= 0x007) || c == 0x806 || c == 0x807) return refetch();
     } else {
         rn = reg == &u.pcr_ ? pcr060() : *reg;
     }

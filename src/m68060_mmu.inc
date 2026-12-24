@@ -29,8 +29,8 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
     pa = la;
     mode = Unit040::BYPASS;
     u.fault_ = 0;
-    const int space = fc & 3; // 1: data, 2: program
-    if (space == 0 || space == 3) return true;
+    const int unit = (fc & 3) - 1; // 0: data, 1: instructions
+    if (unit < 0 || unit > 1) return true;
     mode = Unit040::WRITE_THROUGH;
     if (!translate040_) return true;
     if (const uint32_t t = matchTtr040(la, fc)) {
@@ -41,14 +41,13 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
     }
     const uint32_t tc = u.mmu_.tc;
     if (!(tc & TC040_E)) { // DCO 9-8, DWO 5, DCI 4-3
-        mode = (tc >> (space == 1 ? 8 : 3)) & 3;
-        if (!(write && space == 1 && (tc & 0x20))) return true;
+        mode = (tc >> (unit == 0 ? 8 : 3)) & 3;
+        if (!(write && unit == 0 && (tc & 0x20))) return true;
         u.fault_ = mmu060::WP;
         return false;
     }
 
     const uint32_t offset = pageSize040() - 1;
-    const int unit = space - 1;
     u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
     bool hit;
     const int i = slot040(la, fc, hit);
@@ -73,7 +72,7 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
             u.atcData_[unit][i] = d;
         }
     }
-    pa = (d & ~offset) | (la & offset);
+    pa = (la & offset) | (d & ~offset);
     mode = (d >> 5) & 3;
     return true;
 }

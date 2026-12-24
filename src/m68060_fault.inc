@@ -158,15 +158,15 @@ template <int MODEL> void Core<MODEL>::restart060() {
     if (fslw & FSLW_IO) addr = frameInstr_;
     else if (undo040_ & UNDO_FIELD) addr = u.fieldAddr_;
     if (busLocked_) lockBus(false);
-    const int level = undo040_ & UNDO_INTERRUPT ? imask_ : 0;
+    const int interrupt = undo040_ & UNDO_INTERRUPT ? imask_ : 0;
     undoInstr040();
     const uint32_t pc = undo040_ & UNDO_SYSTEM ? u.undoPc_ : frameInstr_;
     unit060_->access_.why = 0;
     undo040_ = 0; // the frame is not an operand of the instruction
     accessError060(pc, addr, fslw);
-    if (level) { // as on the 68040 (restart040()): the interrupt comes again only after RTE
-        if (level == 7 && imask_ == 7) nmiPending_ = true;
-        imask_ = level;
+    if (interrupt) { // as on the 68040 (restart040()): the interrupt comes again only after RTE
+        if (interrupt == 7 && imask_ == 7) nmiPending_ = true;
+        imask_ = interrupt;
         updateAttention();
     }
     YAC68K_LONGJMP(abort_, 1);
