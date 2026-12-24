@@ -343,7 +343,7 @@ A `Bus` written for the 68000 works, but the 68020 calls it in other ways:
   an address 4n+1. `read16` / `write16` always get an even address, `read32` / `write32` a multiple of 4. The default
   `read32` / `write32` make two 16-bit calls, high word first: a wait added with `addCycles()` in `read16` then counts
   twice for one cycle, so override `read32` or give the area a 16-bit port.
-- A call is one bus cycle, and its time is part of the instruction's time ([Time](#time-of-the-68020)): it does not
+- A bus cycle (one call, or two as above) is part of the instruction's time ([Time](#time-of-the-68020)): it does not
   take 4 cycles. `Cpu::addCycles()` in a callback adds wait states, which count when the cycle happens. A bus class
   (below) gives an area its port width and wait states without asking the Bus.
 - CPU space (function code 7): one `cpuSpaceRead()` / `cpuSpaceWrite()` call per operand, of size 1, 2 or 4, for MOVES
@@ -499,8 +499,9 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
   word of `value` is executed in place of BKPT; if it returns false or calls `Cpu::busError()`, BKPT is an illegal
   instruction exception, as on the 68010.
 - The bit field instructions (BFTST, BFEXTU, BFEXTS, BFFFO, BFCHG, BFCLR, BFSET, BFINS) read in memory only the 1 to 5
-  bytes that hold the field, as one operand of that size, and write the same bytes back. On a data register the field
-  wraps from bit 0 to bit 31. The manuals do not give the bus cycles, nor some results; this library's choices:
+  bytes that hold the field, as one operand of that size; BFCHG, BFCLR, BFSET and BFINS write the same bytes back. On a
+  data register the field wraps from bit 0 to bit 31. The manuals do not give the bus cycles, nor some results; this
+  library's choices:
   - 5 bytes are split at the long word boundary inside them, so that a 32-bit port sees one bus cycle per long word.
   - All reads come before the writes. BFINS, BFCHG, BFCLR and BFSET also read bytes that they replace completely.
   - A field in a data register with the offset in a register uses the offset modulo 32. BFFFO there returns the whole
@@ -569,11 +570,12 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     interrupt, S as it was (UM 6-17 allows either: a choice). The handler runs on the ISP.
   - Each frame is written as long words in ascending address order. The manual gives no order (UM 6-1, 6-26): this is
     a choice.
-  - RTE takes formats $0, $1 and $2. After a $1 frame it loads the SR and starts again with the frame on the stack
-    that is then active (the USP, with user function codes, if that SR has S = 0: UM 6-20 allows the next frame on
-    any of the three stacks), at most 8 throwaway frames in a row (a choice, so that a forged chain ends); a ninth, and
-    every other format, is the format error exception, whose frame goes below the faulty one. As TRAP, a traced RTE
-    that takes the format error is followed by the trace exception (UM Table 6-4 puts both in group 2).
+  - RTE takes formats $0, $1, $2 and $9 (the coprocessor's, below). After a $1 frame it loads the SR and starts again
+    with the frame on the stack that is then active (the USP, with user function codes, if that SR has S = 0: UM 6-20
+    allows the next frame on any of the three stacks), at most 8 throwaway frames in a row (a choice, so that a forged
+    chain ends); a ninth, and every other format ($A and $B too, until #181), is the format error exception, whose frame
+    goes below the faulty one. As TRAP, a traced RTE that takes the format error is followed by the trace exception (UM
+    Table 6-4 puts both in group 2).
   - Trace (UM 6.1.7): T1 T0 = 10 traces every instruction, 01 only a change of flow: a branch taken, a jump, a return,
     TRAP and a trap that is taken, and MOVE to SR, ANDI / ORI / EORI to SR, STOP and RTE. Instructions that write only
     the CCR are not a change of flow, and the reserved 11 traces every instruction, as 10 does (both choices). STOP
@@ -589,7 +591,7 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     bytes are a word at $10 and a byte at $12, the bus cycles to a 16-bit port, as `cpuSpaceRead()` /
     `cpuSpaceWrite()` have no size 3 (a choice). The value is in the low bytes of `value`, as for MOVES. Each access
     is a bus cycle; UM section 8 has no rows for these instructions, so one takes 3 clocks for each of its bus cycles
-    (README, "Time (UM section 8)").
+    ([Time](#time-of-the-68020)).
   - cpGEN, cpBcc, cpScc, cpDBcc, cpTRAPcc, cpSAVE and cpRESTORE. If the first access of an instruction gets no answer
     (the call returns false, as by default, or calls `Cpu::busError()`), the instruction is a line F exception, frame
     $0 with its address: a program without a coprocessor runs as before. Types 6 and 7 and encodings that fit no
@@ -659,7 +661,7 @@ The sections above give the details.
 | Bit fields, CAS, CAS2 | The reserved bits of the extension words are not checked | not given |
 | CAS, CAS2 | A failed compare writes nothing; CAS2 writes operand 1, then operand 2 | UM 5-39, 8-38; the PRM does not give the order |
 | CALLM, RTM | The order of the accesses outside UM 9.8.1; the saved SP is always written; the frame from its highest long word down; arguments copied a byte at a time from the lowest address; access level 0 for type $00 | UM 9-19 against UM 8.2.16; the rest not given |
-| CALLM, RTM | The high byte of the extension word and bits 11-0 of the entry word are not checked; the entry word is read in program space | not given |
+| CALLM, RTM | The high byte of the extension word and bits 11-0 of the entry word are not checked; the entry word is read in program space; the reserved word of the frame is written as 0, and RTM ignores it and bits 31-24 | not given |
 | Format error | Format $0 frame | UM Table 6-5 (6-27) against UM 6.1.8 (6-10) |
 | Format error | Traced after RTE, CALLM and RTM, under T1 T0 = 10 and 01 | UM Table 6-4: group 2 |
 | RTE | At most 8 throwaway frames in a row; the next frame on the stack that the loaded SR selects | UM 6-20 allows any stack |
@@ -688,8 +690,9 @@ The sections above give the details.
 - `Cpu cpu(&bus)` does not reset the CPU and makes no bus access. It starts with SR = $2700, all other registers
   zero, and the cycle counter at 0.
 - `reset()` does the reset exception: it reads the initial SSP from address 0 and the PC from address 4, then fetches
-  the first two words of the program. A successful reset takes 40 cycles (without wait states) and adds them to the
-  cycle counter (it does not set the counter to 0). It sets S, clears T and sets the interrupt mask to 7. D0-D7, A0-A6,
+  the first two words of the program. A successful reset takes 40 cycles (without wait states; 28 on the 68020: 16
+  internal, two long word reads and one long word fetch) and adds them to the cycle counter (it does not set the
+  counter to 0). It sets S, clears T and sets the interrupt mask to 7. D0-D7, A0-A6,
   USP and the condition codes keep their values. It does not call `resetDevices()`. A bus error or an odd initial PC
   during the reset halts the CPU.
 - `step()` executes one instruction, or takes one exception, and returns the cycles used (see [instruction
@@ -733,7 +736,8 @@ The sections above give the details.
   also gives a spurious interrupt. A device that drops its request on the acknowledge calls `setIPL()` from
   `interruptAck()`; this does not change the interrupt being taken.
 - A vectored interrupt takes 44 cycles and an autovectored one 48 (see [Differences from the
-  manual](#differences-from-the-manual)).
+  manual](#differences-from-the-manual)). On the 68020 an interrupt takes the time of its row in UM 8-39
+  ([Time](#time-of-the-68020)).
 - The level you set is part of the saved state: after `loadState()`, you do not need to call `setIPL()` again.
 
 ### A host loop
@@ -801,7 +805,9 @@ An instruction boundary is where `step()` returns, and the only place where `run
 - after the processing of an interrupt. Taking an interrupt is a step of its own: the handler's first instruction is
   the next step, and `run()` can stop in between;
 - after one 4-cycle wait, while the CPU is stopped or halted. An interrupt that ends STOP costs only its own
-  processing.
+  processing;
+- on the 68020, also while a coprocessor instruction waits for a busy coprocessor: after each read of its response
+  register ([Details](#details-of-the-68020)).
 
 Unless the CPU is halted, it samples the interrupt level at each boundary. So the loop above requests the timer
 interrupt at the first boundary at or after `nextEvent`, whether it uses `run()` or `step()`. Skipping ahead with
@@ -869,10 +875,10 @@ calling the Bus. Use it only for memory without side effects and without bus err
 - `read` and `write` are separate. `nullptr` means "call the Bus" (the default). For ROM, give `read` and leave
   `write` as `nullptr`, so that writes still reach the Bus.
 - User (FC 1, 2) and supervisor (FC 5, 6) accesses have separate tables. Map both if both see the same memory.
-- All memory accesses except TAS and MOVES (68010, 68020) use the tables, including instruction fetches and the vector
-  reads of the reset and of exceptions.
-- An access through a fast page still counts 4 cycles (on the 68020: as a bus cycle without wait states, unless its
-  bus class has some), but cannot have a bus error.
+- All memory accesses except TAS, MOVES (68010, 68020), CAS and CAS2 (68020) use the tables, including instruction
+  fetches and the vector reads of the reset and of exceptions.
+- An access through a fast page still counts 4 cycles, but cannot have wait states or a bus error. On the 68020 it is
+  timed as any bus cycle, with the wait states of its bus class, if it has some.
 - TAS does not use the table: it always calls `tasRead()` / `tasWrite()` (by default `read8()` / `write8()`). If
   programs use TAS on memory that is mapped as a fast page, the Bus must also handle that memory. The same holds for
   the operand of MOVES on the 68010 and 68020, whatever its function code (this library's choice: SFC and DFC can name any
