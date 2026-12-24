@@ -1158,6 +1158,34 @@ void testInterrupts() {
         cpu.setIPL(0);
         mem.undo();
     }
+    // The request of that level 7 goes away before the handler's first instruction, which is STOP #$2700. The next edge to
+    // level 7 ends the stop, whatever the mask is (UM40 8-12)
+    title = "level 7 at mask 7, withdrawn, then STOP";
+    sr0 = 0x2700;
+    irq = 7;
+    const Poke stop[] = {{handler(2), 4, 0x4e722700}};
+    pokes = stop;
+    nPokes = 1;
+    start();
+    nPokes = 0;
+    mem.failAt = 0;
+    raise();
+    cpu.step();
+    if (inHandler(SSP - FRAME)) {
+        cpu.setIPL(0);
+        cpu.step();
+        cpu.step();
+        expect("not waiting in STOP", cpu.waitingInStop());
+        cpu.setIPL(7);
+        expect("waiting although an interrupt will be taken", !cpu.waitingInStop());
+        cpu.step();
+        Registers r;
+        cpu.getRegisters(r);
+        check("PC", r.pc, handler(31));
+        check("stacked PC", mem.get(r.ssp + 2, 4), handler(2) + 4);
+    }
+    cpu.setIPL(0);
+    mem.undo();
     irq = 0;
     sr0 = 0x2700;
 }
