@@ -330,12 +330,14 @@ public:
         check(name, "SSP", a.ssp, b.ssp);
         check(name, "SR", a.sr, b.sr);
         for (uint32_t at = a.ssp; at < 0x8000 && failures == before; at += 2) {
-            char what[40];
-            snprintf(what, sizeof what, "memory at %x", (unsigned)at);
             // The byte that -(A7) leaves out for an operand of one byte is not written. The last word is FPSR
             uint32_t mask = p.padded && at == a.ssp ? 0xff00 : 0xffff;
             if (at == kResults + 102) mask &= ~soft.unknownStatus;
-            check(name, what, soft.ram.get(at, 2) & mask, reference.ram.get(at, 2) & mask);
+            const uint32_t got = soft.ram.get(at, 2) & mask, want = reference.ram.get(at, 2) & mask;
+            if (got == want) continue;
+            char what[40];
+            snprintf(what, sizeof what, "memory at %x", (unsigned)at);
+            check(name, what, got, want);
         }
         return failures == before;
     }

@@ -40,8 +40,8 @@ using fpsoftware::Ram;
 
 class FpPackage {
 public:
-    enum Class { kOperation, kConstant, kScc, kDbcc, kTrapcc, kPackedIn, kPackedOut, kImmediate, kControls, kList,
-                 kClasses };
+    enum Class { kOperation, kConstant, kScc, kDbcc, kTrapcc, kPackedIn, kPackedOut, kImmediateX, kImmediateP,
+                 kControls, kList, kClasses };
     unsigned long handled[256][4]; // by vector and frame format
     unsigned long instructions[kClasses]; // what the hardware does not have
     unsigned long passed, traces;  // to a handler of the user
@@ -279,7 +279,11 @@ private:
             for (int j = 0; j < size; j++) data[j / 4] |= ram_->get(from + (uint32_t)j, 1) << (24 - 8 * (j & 3));
             step(i, size);
         }
-        instructions[i.vector == 60 ? kImmediate : i.vector == 55 ? kPackedIn : constant ? kConstant : kOperation]++;
+        // #<data> in extended precision or packed decimal comes with vector 60 only, and nothing else does (UM 6-22)
+        const bool special = memory && immediate() && (format() == 2 || format() == 3);
+        if (special != (i.vector == 60)) unexpected++;
+        instructions[special ? (format() == 2 ? kImmediateX : kImmediateP) : i.vector == 55 ? kPackedIn
+                     : constant ? kConstant : kOperation]++;
         Extended operand;
         const int vector = execute(i, word_, 0, data, operand);
         i.fpiar = at_; // vector 60 leaves it (docs/fpu.md)

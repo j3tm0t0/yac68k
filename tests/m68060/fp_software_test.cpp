@@ -268,7 +268,8 @@ void testCoverage(Comparison& c) {
     static const int kKinds[][2] = {{11, 2}, {49, 0}, {49, 3}, {51, 0}, {51, 3}, {52, 0}, {52, 3}, {53, 0},
                                     {53, 3}, {54, 0}, {54, 3}, {55, 0}, {55, 2}, {55, 3}, {60, 0}};
     static const char* const kNames[] = {"operations", "FMOVECR", "FScc", "FDBcc", "FTRAPcc", "packed, in",
-                                         "packed, out", "#<data>, X and P", "FMOVEM.L #<data>", "FMOVEM.X, list in Dn"};
+                                         "packed, out", "#<data>, X", "#<data>, P", "FMOVEM.L #<data>",
+                                         "FMOVEM.X, list in Dn"};
     unsigned long all = 0, known = 0;
     printf("  package:");
     for (const int* k : kKinds) {
