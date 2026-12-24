@@ -101,6 +101,7 @@ public:
     int count = 0, fetches = 0;
     int failAt = -1;       // the data call that fails, once
     uint32_t badCode = 0;  // each fetch that touches this long word fails, if not 0
+    int badCodeSize = 4;   // or these bytes
     uint32_t badData = 0, badSize = 0; // each data call that touches these bytes fails, if badSize is not 0
     m68k::Cpu* cpu = nullptr;
     uint32_t jAddr[8192];
@@ -132,7 +133,7 @@ public:
     void note(char kind, int size, uint32_t a, uint32_t v, int fc) {
         if ((fc & 3) == 2) { // an instruction fetch: operands are data accesses, also PC-relative ones (UM40 8-28)
             fetches++;
-            if (badCode && overlap(a, (uint32_t)size, badCode, 4)) cpu->busError(a, false, fc);
+            if (badCode && overlap(a, (uint32_t)size, badCode, (uint32_t)badCodeSize)) cpu->busError(a, false, fc);
             return;
         }
         if (count < CALLS) log[count] = Call{kind, size, a, v, fc, locked};
@@ -1329,6 +1330,26 @@ void testUnusedFetches() {
             check("the next instruction", r.pc, (c.pc ? c.pc : handler(c.v)) + 2);
             mem.undo();
         }
+    // Two long words in a row fail: the opcode at an odd word of the first one is needed first, and gives the address
+    title = "BRA.B to an odd word, the long words there and behind it fail";
+    nWords = 0;
+    sr0 = 0x2700;
+    mem.put(CODE - 2, 2, 0x6012);
+    pc0 = CODE - 2;
+    start();
+    pc0 = CODE;
+    mem.badCode = CODE + 0x10;
+    mem.badCodeSize = 8;
+    cpu.step();
+    {
+        State s;
+        getState(s);
+        check("PC", s.r.pc, CODE + 0x12);
+        cpu.step();
+        checkFetchFrame(s, CODE + 0x10);
+    }
+    mem.badCodeSize = 4;
+    mem.undo();
     // The error of a fetch stays in a saved state until the word is used
     title = "saveState() after a failed fetch";
     sr0 = 0x2700;
