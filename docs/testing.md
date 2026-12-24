@@ -159,6 +159,12 @@ cd build && ctest
   without the fault. The whole frame, the registers in the handler and the bus calls are compared too. Failed
   instruction fetches (used and unused words), RTE of frames made by hand (CP, CU, CT, CM), double bus faults. The
   choices of yac68k are listed at the top of the file.
+- `m68040_mmu_test` (with `YAC68K_WITH_68040`): the address translation of the 68040, written from the M68040 User's
+  Manual by an author who did not know the code. Literal cases; 300,000 random instructions on random tables next to the
+  reference model `tests/m68040/mmu_model.h`, compared in table accesses, physical addresses, registers, memory and
+  frame `$7`, with bus errors in table searches; and 1,500 random user programs in pages that become invalid or
+  protected between two instructions, which have to end as without translation. PFLUSH and PTEST are in it, but
+  only run with the argument `--instructions` until the core has them; their privilege violation is always tested.
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7

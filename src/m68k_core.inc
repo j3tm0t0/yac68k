@@ -283,7 +283,10 @@ template <int MODEL> void Core<MODEL>::privilegeViolation() {
     noTrace_ = true;
     exception(8, pc_, 4);
 }
-template <int MODEL> void Core<MODEL>::illegal(uint16_t) { exception(4, pc_, 4); }
+template <int MODEL> void Core<MODEL>::illegal(uint16_t) {
+    pageEnd040();
+    exception(4, pc_, 4);
+}
 
 template <int MODEL> void Core<MODEL>::interrupt(int level) {
     if (MODEL == 1) endLoop();
@@ -709,6 +712,7 @@ template <int MODEL> void Core<MODEL>::reset() {
               // manuals say nothing, they keep their values)
     halted_ = stopped_ = false;
     failedFetch_ = 0;
+    failedFetchAtc_ = false;
     inGroup0_ = false;
     if (MODEL == 1) endContinuation();
     faultPcSet_ = false;
@@ -785,6 +789,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
     // A fetch that failed on the 68040, before a change of the model: the new model fetches the instruction again
     if (MODEL != 4 && failedFetch_) {
         failedFetch_ = 0;
+        failedFetchAtc_ = false;
         updateAttention();
         if (!stopped_) {
             setFaultPc(pc_);
@@ -1160,5 +1165,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68030_mmu.inc"
 #include "m68040_core.inc"
 #include "m68040_fault.inc"
+#include "m68040_mmu.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"
