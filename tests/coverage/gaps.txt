@@ -26,12 +26,6 @@ all src/m68020_timing.inc line 1 return (uint64_t)bc | (uint64_t)cc << 12 | (uin
 # write behind the array.
 all src/m68020_timing.inc never-false@009 1 if (t.ixCount < 2) t.ixKind[t.ixCount++] = k;
 
-# A DBcc that branched (condition false, count not expired) ends in quickTime020(). It would come to specialTime020()
-# only with an exception in its unit, a bus or address error at the target, and finishTiming020() times that unit as a
-# bus fault. Kept so that specialTime020() stays complete for every DBcc, as rowTime020() is the reference for the
-# quick path.
-all src/m68020_timing.inc never-false@029 1 return instr020[(d_[op & 7] & 0xffff) == 0xffff ? R_DBCC_CC_FALSE_COUNT_EXPIRED
-
 # buildTable() stops safely if the decoder ever has more than MAX_HANDLERS distinct handlers (the 68000 has 176 of
 # 512). Then the remaining opcodes take the illegal instruction handler, and opcode_test fails.
 all src/m68k_decode.inc never-true@017 1 if (handlerCount_ == MAX_HANDLERS) {
