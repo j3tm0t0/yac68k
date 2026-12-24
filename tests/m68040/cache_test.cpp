@@ -13,6 +13,9 @@
 // - Exceptions and table searches don't allocate (UM 4-7), but RTE does. TAS, CAS and CAS2 are noncachable in every
 //   mode.
 // - Bus errors: see testErrors().
+// UM 4-7 also promises that a serialized aligned operand is read once and that accesses keep their order. Here an
+// instruction is one step(), without interrupts in it, and the calls of each access are compared, so both noncachable
+// modes have the same expectations.
 // Which line of the instruction cache is replaced is not checked, only that it is one of the four.
 #include <stdio.h>
 #include <string.h>
@@ -1677,6 +1680,7 @@ void testMorePushes() {
     }
 
     // The two bytes of UNPK, the second below the first: with a push that comes before them, both are in write-back 3
+    // as a word (choice)
     title = "a push that fails before the bytes of UNPK";
     start();
     store(CB, 0x01020304);
@@ -1698,30 +1702,37 @@ void testMorePushes() {
     // A bit field of 5 bytes. Its read leaves no line, for a bus error in a long word that it does not need; so the
     // write fills the line, and then the push fails
     title = "a push that fails in the write of a bit field";
-    fullSet(1);
-    regs.a[0] = tagged(CB, 4) + 13;
-    regs.d[1] = 0xffffffff;
-    mem.failAt = 3;
-    mem.failNext[0] = 7; // it is read in two pieces, and four more calls read the next line
-    mem.failNext[1] = 16;
-    exec({0xefd0, 0x1100}); // BFINS D1,(A0){4:32}
-    if (faulted("the push", f)) {
+    for (uint32_t k = 13; k < 16; k++) {
+        const uint32_t field = tagged(CB, 4) + k;
+        fullSet(1);
+        const uint32_t before = in(field, B), after = in(field + 4, B);
+        regs.a[0] = field;
+        regs.d[1] = 0x12345678;
+        mem.failAt = 3; // the part in the first line is read in one or two pieces; then four calls read the next line
+        mem.failNext[0] = k == 13 ? 7 : 12;
+        mem.failNext[1] = 16;
+        if (k > 13) mem.failNext[1] = -1;
+        exec({0xefd0, 0x1100}); // BFINS D1,(A0){4:32}
+        if (!faulted("the push", f)) continue;
         check("SSW", f.ssw, 0);
         check("write-backs 1 and 2", (f.s1 | f.s2) & V, 0);
-        check("write-back 3", f.s3, V | 0x45); // the 2 bytes of the next line (choice)
-        check("write-back 3, address", f.a3, tagged(CB, 4) + 16);
+        // The bytes in the next line: 2, 4, or 3 with the one before them as a long word (choice)
+        const int size = k == 13 ? W : L;
+        check("write-back 3", f.s3, V | (size == W ? 0x45 : 0x05));
+        check("write-back 3, address", f.a3, field + 5 - (uint32_t)size);
         check("stacked PC", f.pc, CODE + 4);
         mem.memory.put(f.fa, 4, f.pd[0]);
         const m68k::Registers inHandler = regs;
-        store(f.a3, f.d3, W);
+        store(f.a3, f.d3, size);
         regs = inHandler;
         regs.pc = handler(2);
         regs.prefetch[0] = RTE;
         regs.prefetch[1] = NOP;
         cpu.setRegisters(regs);
         handlerRte();
-        check("bytes 1 and 2 of the field", load(tagged(CB, 4) + 14, W), 0xffff);
-        check("the last byte of the field", load(tagged(CB, 4) + 17, B) >> 4, 0xf);
+        check("the first byte", load(field, B), (before & 0xf0) | 1);
+        check("bytes 1 to 3", load(field + 1, W) << 8 | load(field + 3, B), 0x234567);
+        check("the last byte", load(field + 4, B), 0x80 | (after & 15));
     }
 
     title = "a failed fetch after JSR or BSR, whose write fails"; // the fetch is forgotten, the write is not
