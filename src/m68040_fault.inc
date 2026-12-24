@@ -383,7 +383,7 @@ void Core<MODEL>::accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const
         frame[6] = w3->addr;
         frame[7] = w3->value;
     }
-    if (w1 && (w1->why & ~M68040Unit::LINE)) { // an ATC fault: write-back 2, its data not aligned (UM40 8-27, 8-29)
+    if (w1 && (w1->why & M68040Unit::ATC_FAULT)) { // page fault: write-back 2, its data not aligned (UM40 8-27, 8-29)
         frame[4] = (0x80 | transfer040(*w1)) << 16;
         frame[8] = w1->addr;
         frame[9] = w1->value;

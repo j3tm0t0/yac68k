@@ -582,8 +582,8 @@ bool start040(m68k::Cpu& cpu) {
   - After an invalid descriptor the MMUSR has only W, of the descriptors before it. Bit 12 is 0 with 8 Kbyte pages.
   - PTEST does not step the counter for the replacement in the ATC.
 - CINV, CPUSH and MOVE16 (PRM 6-3, 6-8, 4-126; UM40 4-5, 4-7). CINV and CPUSH take physical addresses and work on a
-  cache that is off too. MOVE16 calls `read32()` four times, then `write32()` four times, each from the long word of
-  its address on, wrapping at 16 bytes. Choices:
+  cache that is off too. On the Bus, MOVE16 calls `read32()` four times, unless the line is in the cache, then
+  `write32()` four times, each from the long word of its address on, wrapping at 16 bytes. Choices:
   - CINV and CPUSH let no interrupt in before they are done, and the order of the lines is not defined. The page size
     is TC.P, also with E of TC clear.
   - A push that fails in CPUSH: the line is invalid, its data only in the frame (UM40 7-37), and CPUSH runs again
@@ -592,8 +592,8 @@ bool start040(m68k::Cpu& cpu) {
     push, on every page. The unused bits of the second word are ignored.
   - A bus error of the write of MOVE16 is write-back 1 of a complete instruction, with the data in PD0 to PD3 (UM40
     8-29; 8-26 says no write-back 1). After any other fault it runs again; for a page fault of the write, write-back 2
-    is in the frame, but not to be written (UM40 8-30). TT is 1 for its reads too, and the fault address has the low
-    four bits of the instruction's address.
+    is in the frame, but not to be written (UM40 8-30). TT is 1 for its reads too, and the fault address keeps the low
+    four bits of the operand's address.
 - Not yet: `setCacheDisabled()` and bus snooping, saving the ATCs, the caches and the state of the FPU, and the 68040
   timing. The design is in #17.
 
