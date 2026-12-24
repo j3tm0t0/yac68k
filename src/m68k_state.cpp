@@ -878,7 +878,7 @@ bool CpuCore::dirtyLines040() const {
 // With E = 0 the default attributes of TC count: they translate too, if one of DCO, DWO and DCI is not 0
 void CpuCore::updateTranslate060() {
     const Mmu060Registers& m = unit060_->mmu_;
-    const uint32_t enable = model_ == Model::M68EC060 ? 0 : TC040_E; // no table search there (UM60 B-1)
+    const uint32_t enable = model_ == Model::M68EC060 ? 0u : (uint32_t)TC040_E; // no table search there (UM60 B-1)
     translate040_ = (m.tc & (enable | 0x0338)) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
     updateSlow040();
 }
