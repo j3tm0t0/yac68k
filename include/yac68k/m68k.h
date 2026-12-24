@@ -490,7 +490,7 @@ public:
     // (setRegisters() with them runs STOP again)
     // 68020: while a coprocessor instruction waits between two steps, pc_ is its scanPC - 2: give the instruction's address
     // While stopped: the address of the STOP, or of the 68060's LPSTOP ($F800, 6 bytes)
-    uint32_t pc() const { return stopped_ ? pc_ - (ird_ == 0xf800 ? 6 : 4) : copState_ ? copPc_ : pc_; }
+    uint32_t pc() const { return stopped_ ? pc_ - (oneSsp() && ird_ == 0xf800 ? 6 : 4) : copState_ ? copPc_ : pc_; }
     void getControlRegisters(ControlRegisters& r) const;
     bool setControlRegisters(const ControlRegisters& r);
     bool waitingInStop() const {

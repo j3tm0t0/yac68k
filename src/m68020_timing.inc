@@ -47,6 +47,9 @@
 //   instructions have no row; vector 11 takes that of the line F exception with each of its frames. The access error
 //   and RTE of its frame $7 take the rows of the short bus fault, with the further cycles of the longer frame. An
 //   instruction whose write failed is complete: its own time comes before that of the access error.
+// - The 68060 takes these times until it has its own (#200). An instruction that it leaves to software (vector 61)
+//   takes the row of the illegal instruction, whatever it is; LPSTOP that of STOP and its broadcast cycle. Its FP
+//   instructions and their exceptions are as those of the 68040; vector 60 has no row either.
 // - Outside a unit (reset, a halted or stopped CPU), a bus cycle takes 4 clocks and internal steps their clocks.
 
 namespace m68k {
@@ -233,6 +236,7 @@ template <int MODEL> uint64_t Core<MODEL>::exceptionTime020(int vector, uint16_t
     case 8: return instr020[R_PRIVILEGE_VIOLATION];
     case 10: return instr020[R_A_LINE_TRAP];
     case 11: return instr020[R_F_LINE_TRAP];
+    case 61: return instr020[R_ILLEGAL_INSTRUCTION]; // the 68060's: not executed, so nothing of its own row
     case 7:
         if (op >= 0xf000) return UNKNOWN_T; // cpTRAPcc: a coprocessor instruction, without a row
         if (op == 0x4e76) return instr020[R_TRAPV_TRAP];
