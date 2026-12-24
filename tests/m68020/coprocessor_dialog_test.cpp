@@ -1440,6 +1440,29 @@ void testStatus() {
         if (in) checkFrame(2, kTrace, 0x6700, 0x1200);
         else checkPc(kCode + 4);
     }
+    // The same when the instruction waits after it, between two steps, also with an interrupt and RTE in between
+    for (int interrupt = 0; interrupt < 2; interrupt++) {
+        NAME("T0, SR from the coprocessor, then a wait, interrupt %d", interrupt);
+        start({kGen, kWord}, 0x6000);
+        const uint32_t wait = interrupt ? 0x8900 : 0x8800;
+        answers({0xa200, wait, kDone});
+        bus.answer(kOperand, {0x6000});
+        if (interrupt) {
+            bus.interruptAfter = 4;
+            bus.interruptLevel = 3;
+        }
+        runTo(handler(kTrace));
+        if (interrupt) check("interrupt", bus.acknowledged, 1);
+        checkDialog({command(), response(0xa200), from(kOperand, 2, 0x6000), response(wait), response(kDone)});
+        checkFrame(2, kTrace, 0x6000, kCode + 4);
+    }
+    // T0 at the start counts: an SR without it from the coprocessor does not stop the trace
+    NAME("T0, SR without T0 from the coprocessor");
+    start({kGen, kWord}, 0x6700);
+    answers({0x2200});
+    bus.answer(kOperand, {0x2700});
+    cpu.step();
+    checkFrame(2, kTrace, 0x2700, kCode + 4);
     // and then a post-instruction exception: traced as well, after it
     for (int in = 0; in < 2; in++) {
         NAME("T0, SR %s the coprocessor, then a post-instruction exception", in ? "from" : "to");
@@ -1696,7 +1719,7 @@ void testInvalidStates() {
     const S response = waiting(kBusy);
     refuse("response", response, both);
     refuse("response", response,
-           {{"copFormat", [](S& s) { s.copFormat = 0x1f08; }}, {"copInternal", [](S& s) { s.copInternal |= 8; }}});
+           {{"copFormat", [](S& s) { s.copFormat = 0x1f08; }}, {"copInternal", [](S& s) { s.copInternal |= 16; }}});
     const S restore = waiting(0);
     refuse("restore", restore, both);
     refuse("restore", restore,
@@ -1718,6 +1741,14 @@ void testInvalidStates() {
             if (cpu.loadState(s) == want) continue;
             NAME("copState %d with $%04x", state, word);
             check("loadState()", !want, want);
+        }
+        // A change of flow by the transfer status register and scanPC primitive, which only cpGEN may use
+        S s = response;
+        s.ird = s.copOp = op;
+        s.copInternal |= 8;
+        if (cpu.loadState(s) != (kind == kGeneral)) {
+            NAME("change of flow with $%04x", word);
+            check("loadState()", kind != kGeneral, kind == kGeneral);
         }
     }
     check("loadState()", cpu.loadState(idle), true);

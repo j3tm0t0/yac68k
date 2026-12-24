@@ -340,7 +340,7 @@ template <int MODEL> void Core<MODEL>::copResume() {
     curOp_ = copOp_;
     instrPc_ = frameInstr_ = copPc_;
     const bool t1 = (copInternal_ & COP_T1) != 0, t0 = (copInternal_ & COP_T0) != 0;
-    flow_ = false;
+    flow_ = (copInternal_ & COP_FLOW) != 0; // a transfer status register and scanPC primitive before the wait
     traceFlow_ = (copInternal_ & (COP_T1 | COP_T0)) == COP_T0; // T1 T0 = 01 (11 traces all: beginInstr020())
     noTrace_ = false;
     faultPcSet_ = false;
@@ -592,7 +592,8 @@ template <int MODEL> void Core<MODEL>::copMainRegisters(bool toCpu) {
 // Transfer status register and scanPC (UM20 7.4.17). To the coprocessor: the scanPC to the instruction address CIR
 // (SP = 1), then SR to the operand CIR. From it: SR from the operand CIR, then the scanPC from the instruction address
 // CIR (SP = 1); the words prefetched past the scanPC are fetched again in the space of the new S, and the instruction
-// counts as a change of flow for the T0 trace. An odd scanPC is an address error (a choice, as for a jump)
+// counts as a change of flow for the T0 trace, also after a wait (COP_FLOW). An odd scanPC is an address error (UM30
+// Table 10-6)
 template <int MODEL> void Core<MODEL>::copStatus(bool toCpu, bool sp) {
     if (!toCpu) {
         if (sp) copWrite(0x18, 4, pc_ + 2);
@@ -605,6 +606,7 @@ template <int MODEL> void Core<MODEL>::copStatus(bool toCpu, bool sp) {
     if (!faultPcSet_) setFaultPc(pc_ + 2); // as jump()
     if (scan & 1) addressError(scan, false, true);
     flowChanged();
+    copInternal_ |= COP_FLOW;
     pc_ = scan - 2;
     irc_ = fetch(scan);
 }

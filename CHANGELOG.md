@@ -14,7 +14,8 @@ the changes listed under "Unreleased".
   previously evaluated effective address, take address and transfer data, transfer to/from top of stack, transfer
   main processor control register, transfer multiple main processor registers, and transfer status register and
   scanPC. They were protocol violations before. A cpGEN with T0 set is now traced after transfer status register and
-  scanPC with DR = 1 ([README](README.md#cpu-model), #236).
+  scanPC with DR = 1, also after a wait between two steps; `CpuState::copInternal` has a bit for that (8)
+  ([README](README.md#mc68020), #236).
 - The 68030's data cache: 16 lines of 4 long words with logical tags (FC2-FC0), write-through, CACR's ED, FD, CED, CD
   and WA, the read-modify-write rules, and single entry fills, which read the whole long word in cycles of the
   device's port width (UM30 figures 6-5 to 6-10). CIIN for both caches, with `BusClass::cacheInhibit` and

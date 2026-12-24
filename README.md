@@ -447,7 +447,7 @@ differences:
       at address 0 (UM20: "undefined"). Bits 15-12 of the control register select code are not looked at (the table
       writes them as x).
     - Transfer status register and scanPC with DR = 1 fetches the words after the scanPC again in the program space
-      of the new S, also when SP = 0. An odd scanPC is an address error, as for a jump.
+      of the new S, also when SP = 0. An odd scanPC is an address error (UM30 Table 10-6).
   - Frame $9 (10 words): SR, scanPC, format and vector offset, the instruction's address, an internal word, the
     operation word and the effective address. RTE of it reads the response register again; an operation word that is
     not cpGEN or a conditional instruction there, or other bits in the internal word, is a format error (a choice: the

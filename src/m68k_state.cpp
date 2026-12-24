@@ -250,7 +250,9 @@ bool CpuCore::setFastPage32(bool supervisor, uint32_t page, const uint8_t* read,
 bool CpuCore::copResumable(uint16_t op, uint16_t internal) {
     if ((op & 0xf000) != 0xf000 || (internal & ~COP_INTERNAL_BITS) != 0) return false;
     const int type = (op >> 6) & 7, mode = (op >> 3) & 7, reg = op & 7;
-    if (type == 0 || type == 2 || type == 3) return true;
+    if (type == 0) return true;
+    if (internal & COP_FLOW) return false; // only cpGEN takes a transfer status register and scanPC primitive
+    if (type == 2 || type == 3) return true;
     if (type != 1) return false;
     return mode != 7 || reg <= 4; // 1 is cpDBcc; 7 with 0, 1 (absolute) cpScc, 2 to 4 cpTRAPcc
 }

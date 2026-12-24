@@ -4338,3 +4338,13 @@
 - copStatus((w & 0x2000) != 0, (w & 0x0100) != 0);
 + copStatus((w & 0x2000) != 0, (w & 0x0100) != 0);
 @ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: a wait forgets the change of flow of SR and scanPC]
+- flow_ = (copInternal_ & COP_FLOW) != 0;
++ flow_ = false;
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: loadState() takes a change of flow for a conditional instruction]
+- if (internal & COP_FLOW) return false;
++
+@ m68020/coprocessor_dialog_test
