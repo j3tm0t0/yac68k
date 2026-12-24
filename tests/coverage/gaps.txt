@@ -52,7 +52,7 @@ all src/m68040_fault.inc never-false@013 1 if (size == 1 && first.size == 1 && a
 all src/m68040_fault.inc never-false@026 1 if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
 all src/m68040_fault.inc never-false@045 1 if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
 
-# The opcodes of the 68040 that never run to their end: Bcc with an odd 8-bit displacement takes the address error on
+# The opcodes of the 68040 that never run to their end. Bcc with an odd 8-bit displacement takes the address error on
 # the 68040 also when it does not branch (UM40 8-8; sweep_test runs and checks them all): the recorder counts no
 # exception there.
 all opcodes-68040 not-executed 6201,6203,6205,6207,6209,620b,620d,620f,6211,6213,6215,6217,6219,621b,621d BRA/BSR/Bcc
