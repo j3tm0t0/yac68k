@@ -456,7 +456,13 @@
 + uint32_t& rn = d_[(ext >> 12) & 7];
 @ m68020/registers_test
 [MC68040 FPU: FSGLDIV not in the hardware]
+- static const uint8_t kSupport[64] = {
+- 2, 1, 1, 1, 2, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1,
+- 1, 1, 1, 0, 1, 1, 1, 0, 2, 1, 2, 0, 1, 1, 1, 1,
 - 2, 1, 2, 2, 2, 1, 1, 2, 2, 0,
++ static const uint8_t kSupport[64] = {
++ 2, 1, 1, 1, 2, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1,
++ 1, 1, 1, 0, 1, 1, 1, 0, 2, 1, 2, 0, 1, 1, 1, 1,
 + 2, 1, 2, 2, 1, 1, 1, 2, 2, 0,
 @ fpu_040_test
 
@@ -467,13 +473,15 @@
 @ fpu_040_test
 
 [MC68040 FPU: single and double precision exchanged]
+- if (operation < 0x40) return (Precision)(fpcr >> 6 & 3);
 - return operation & 4 ? kDouble : kSingle;
++ if (operation < 0x40) return (Precision)(fpcr >> 6 & 3);
 + return operation & 4 ? kSingle : kDouble;
 @ fpu_040_test
 
 [MC68040 FPU: FCMP without the destination operand in the frame]
-- (base >= 0x20 && base <= 0x28) || base == kFcmp;
-+ base >= 0x20 && base <= 0x28;
+- return (base >= 0x20 && base <= 0x28) || base == kFcmp;
++ return base >= 0x20 && base <= 0x28;
 @ fpu_040_test
 
 [MC68040 FPU: FSQRT reports with E1]
@@ -514,9 +522,9 @@
 @ fpu_040_test
 
 [MC68040 FPU: a pending exception is not reported by the next instruction]
+- int Fpu040::execute(const Command& c, uint32_t address, uint32_t data[3]) {
 - if (pending_) return pending_;
-- if (c.transfer == kIllegal)
-+ if (c.transfer == kIllegal)
++ int Fpu040::execute(const Command& c, uint32_t address, uint32_t data[3]) {
 @ fpu_040_test
 
 [MC68040 FPU: a pending exception is not reported by a condition]
@@ -526,13 +534,17 @@
 @ fpu_040_test
 
 [MC68040 FPU: EXC is not cleared]
+- trap_ = kFrameNull;
 - fpsr_ &= ~(uint32_t)0xff00;
++ trap_ = kFrameNull;
 @ fpu_040_test
 
 [MC68040 FPU: FPIAR is not loaded]
 - fpiar_ = address;
 - used_ = true;
+- trap_ = kFrameNull;
 + used_ = true;
++ trap_ = kFrameNull;
 @ fpu_040_test
 
 [MC68040 FPU: packed source without E1]
@@ -637,7 +649,9 @@
 @ fpu_040_test
 
 [MC68040 FPU: undoStore() leaves FPSR]
+- void Fpu040::undoStore() {
 - fpsr_ = before_.fpsr;
++ void Fpu040::undoStore() {
 @ fpu_040_test
 
 [MC68040 FPU: undoStore() loses the frame of an unimplemented instruction]
@@ -647,6 +661,8 @@
 
 [MC68040 FPU: undoStore() after the first instruction: not NULL]
 - used_ = before_.used;
+- trap_ = before_.trap;
++ trap_ = before_.trap;
 @ fpu_040_test
 
 [MC68040 FPU: frameSaved() leaves the exception]
@@ -660,7 +676,9 @@
 @ fpu_040_test
 
 [MC68040 FPU: BSUN traps although it is not enabled]
+- trap_ = kFrameNull;
 - if (!evaluate(predicate, result) || !(fpcr_ >> 8 & kBsun)) return kNoException;
++ trap_ = kFrameNull;
 + if (!evaluate(predicate, result)) return kNoException;
 @ fpu_040_test
 
@@ -1297,3 +1315,167 @@
 - if (vector == 9 && !traced020()) return;
 - stopped_ = false;
 + if (vector == 9 && !traced020()) return;
+[MC68060 FPU: FINTRZ not in the hardware]
+- return operation == kFint || operation == kFintrz ? kHardware : support040(operation);
++ return operation == kFint ? kHardware : support040(operation);
+@ fpu_060_test
+
+[MC68060 FPU: a result with INEX is never stored]
+- return isRegisterToRegister(word); }
++ return false; }
+@ fpu_060_test
+
+[MC68060 FPU: a result with INEX is always stored]
+- return isRegisterToRegister(word); }
++ return true; }
+@ fpu_060_test
+
+[MC68060 FPU: operand of a packed store is 0]
+- if (vector == kVectorUnsupportedType && word >> 13 == 2 && isPacked(word)) return none;
++ if (vector == kVectorUnsupportedType && isPacked(word)) return none;
+@ fpu_060_test
+
+[MC68060 FPU: a denormalized double with only low bits is supported]
+- ((data[0] & 0xfffff) || data[1]);
++ (data[0] & 0xfffff);
+@ fpu_060_test
+
+[MC68060 FPU: no false underflow of FSGLMUL]
+- (base == kFmul || base == kFsglmul) && !(r.signExp & 0x7fff)
++ base == kFmul && !(r.signExp & 0x7fff)
+@ fpu_060_test
+
+[MC68060 FPU: no false underflow]
+- if (isFalseUnderflow(base, r)) context.exc |= kUnfl;
+@ fpu_060_test
+
+[MC68060 FPU: underflow of a product that is 0]
+- !(r.signExp & 0x7fff) && (r.mant & kTop);
++ !(r.signExp & 0x7fff);
+@ fpu_060_test
+
+[MC68060 FPU: FMOVEM of two or three control registers has #<data>]
+- case kControlIn: return immediate && c.length > 4;
+@ fpu_060_test
+
+[MC68060 FPU: no vector 60 for an extended constant of an unimplemented instruction]
+- case kOperandIn:
+- case kUnimplemented: return immediate && c.length == 12;
++ case kOperandIn: return immediate && c.length == 12;
+@ fpu_060_test
+
+[MC68060 FPU: FMOVEM with the list in Dn is in the hardware]
+- case kRegistersOut: return c.dataRegister != kNoRegister;
++ case kRegistersOut: return false;
+@ fpu_060_test
+
+[MC68060 FPU: EXC is not cleared]
+- used_ = true;
+- fpsr_ &= ~(uint32_t)0xff00;
++ used_ = true;
+@ fpu_060_test
+
+[MC68060 FPU: an unimplemented instruction has frame $3]
+- frameFormat_ = 2;
+- return kVectorLineF;
+- }
+- if (c.transfer == kOperandOut)
++ frameFormat_ = 3;
++ return kVectorLineF;
++ }
++ if (c.transfer == kOperandOut)
+@ fpu_060_test
+
+[MC68060 FPU: packed decimal traps before the next instruction]
+- trap(kVectorUnsupportedType, c.word, none);
+- return kVectorUnsupportedType;
++ trap(kVectorUnsupportedType, c.word, none);
++ return kNoException;
+@ fpu_060_test
+
+[MC68060 FPU: a denormalized destination is supported]
+- if (unsupported || (readsDestination(base) && isUnsupported(dst))) {
++ if (unsupported) {
+@ fpu_060_test
+
+[MC68060 FPU: FINTRZ rounds as FPCR says]
+- case kFintrz: r = truncate(context, src); break;
++ case kFintrz: r = integerPart(context, src); break;
+@ fpu_060_test
+
+[MC68060 FPU: OVFL and UNFL are maskable]
+- if (isFalseUnderflow(base, r)) context.exc |= kUnfl;
+- fpsr_ = withExceptions(fpsr_, context.exc);
+- const uint8_t trapping = (uint8_t)(context.exc & (fpcr_ >> 8 | kOvfl | kUnfl));
++ if (isFalseUnderflow(base, r)) context.exc |= kUnfl;
++ fpsr_ = withExceptions(fpsr_, context.exc);
++ const uint8_t trapping = (uint8_t)(context.exc & (fpcr_ >> 8));
+@ fpu_060_test
+
+[MC68060 FPU: FMOVE of a packed number has frame $3]
+- frameFormat_ = packed ? 2 : 3;
++ frameFormat_ = 3;
+@ fpu_060_test
+
+[MC68060 FPU: a denormalized number is stored]
+- storesData_ = !packed && !isUnsupported(x);
++ storesData_ = !packed;
+@ fpu_060_test
+
+[MC68060 FPU: undoStore() leaves the exception]
+- used_ = before_.used;
+- clearException();
++ used_ = before_.used;
+@ fpu_060_test
+
+[MC68060 FPU: undoStore() leaves FPIAR]
+- fpiar_ = before_.fpiar;
+- used_ = before_.used;
+- clearException();
++ used_ = before_.used;
++ clearException();
+@ fpu_060_test
+
+[MC68060 FPU: FNOP keeps the NULL state]
+- if (pending_) return pending_;
+- used_ = true;
+- if (!evaluate
++ if (pending_) return pending_;
++ if (!evaluate
+@ fpu_060_test
+
+[MC68060 FPU: FScc does not load FPIAR]
+- fpiar_ = address;
+- used_ = true;
+- frameFormat_ = 2;
++ used_ = true;
++ frameFormat_ = 2;
+@ fpu_060_test
+
+[MC68060 FPU: FScc does not report a pending exception]
+- if (pending_) return pending_;
+- fpiar_ = address;
++ fpiar_ = address;
+@ fpu_060_test
+
+[MC68060 FPU: FSAVE without V]
+- (uint32_t)(pending_ - kVectorBsun);
++ 0;
+@ fpu_060_test
+
+[MC68060 FPU: FRESTORE of IDLE leaves the exception]
+- used_ = true;
+- clearException();
+- if (format != kFrameException) return;
++ used_ = true;
++ if (format != kFrameException) return;
+@ fpu_060_test
+
+[MC68060 FPU: FRESTORE loses the exponent]
+- operand_.signExp = (uint16_t)(frame[0] >> 16);
+@ fpu_060_test
+
+[MC68060 FPU: format in the upper half as on the MC68040]
+- const uint32_t format = first >> 8 & 0xff;
++ const uint32_t format = first >> 16 & 0xff;
+@ fpu_060_test

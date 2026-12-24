@@ -93,6 +93,15 @@ cd build && ctest
   undefined are not compared
 - `m68020_cpu_space_test` (with `YAC68K_WITH_68020`): the cycles of MOVES and BKPT in CPU space get no wait states from
   the bus classes
+- `m68020_coprocessor_test` and `m68020_coprocessor_dialog_test` (with `YAC68K_WITH_68020`): the coprocessor interface,
+  written from the manual with a scripted coprocessor on the Bus (`tests/m68020/coprocessor_bus.h`). The first access
+  of all 4,096 line F words, with and without a coprocessor; then the dialog of each response primitive, the
+  conditional instructions, cpSAVE and cpRESTORE, frames $0, $2 and $9 with RTE, trace, interrupts while the
+  coprocessor is busy, bus errors and saving the state in the middle of a dialog. All accesses to the coprocessor are
+  compared in their order
+- `m68020_coprocessor_model_change_test` (with `YAC68K_WITH_68020`): a change of model while a coprocessor instruction
+  waits, between every pair of models: the instruction is given up and runs again from its first word; `setModel()` to
+  the same model changes nothing
 - `m68020_bitfield_test` (with `YAC68K_WITH_68020`): the bit field instructions, compared with the same model: every
   offset and width in a data register and in memory, offsets of all 32 bits, and that only the bytes of the field are
   read and written (BFINS may leave out the read of a byte that it replaces completely)
@@ -108,7 +117,7 @@ cd build && ctest
   modes (of 1,406) that SingleStepTests do not run to the end
   ([Combinations](#combinations-of-instruction-and-addressing-mode)).
 - `cpu_api_test`: fast pages, `waitingInStop()`, the halted state, spurious and autovectored interrupts,
-  bus error frames, `run()` across a bus error, `loadState()` checks.
+  bus error frames, `run()` across a bus error, `loadState()` checks, `pc()`.
 - `fpu_arith_test`: the arithmetic of the MC68881/MC68882 (`src/fpu_*.cpp`, see
   [fpu.md](fpu.md)): cases from its User's Manual, and a checksum over 20,000 generated cases.
 - `fpu_test`: the registers and command words of the same FPU (`src/fpu.cpp`): all 65,536 command words against a table
@@ -129,6 +138,9 @@ cd build && ctest
   stores (among them bits far below the 67 bits of the intermediate result), pending exceptions, conditions, and
   1.5 million generated steps on one FPU. State frames (`src/fpu_040_frame.cpp`): all format words, literal frames,
   random frames, and in the generated steps a change of tasks at any point that the program must not notice.
+- `fpu_060_test`: the same for the FPU of the MC68060 (`src/fpu_060.cpp`), written from the M68060 User's Manual.
+  `tests/fpu_060_model.h` uses the arithmetic of the other model; the two choices that a test on a chip may change are
+  one function each there. State frames and changes of tasks are included.
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
   (LGPL), which nothing else uses. Many operands are next to the hard places: table entries and the midpoints between
@@ -206,7 +218,9 @@ tests/coverage/run.sh build-sst/m68000
 
 `tests/coverage/gaps.txt` lists what is not covered, with the reason for each gap. CI fails when something is not
 covered that the file does not list, and also when a listed gap is covered or gone; the summary shows what to add or
-remove. The result depends on the LLVM version: the list is for LLVM 18 (`clang-18` and
+remove. For a pull request into another branch than main the job is named `coverage (gaps allowed)` and only warns: the
+branch above may close the gap. main requires the check `coverage`, and a change of the base to main starts no new run: push
+again then. The result depends on the LLVM version: the list is for LLVM 18 (`clang-18` and
 `llvm-18` of Ubuntu 24.04).
 
 - Lines and branches of a template are counted once, as covered if any instantiation covers them. The opcode count

@@ -733,8 +733,26 @@ int main() {
         cpu.step(); // RTE
         cpu.getRegisters(q);
         // The start SR (mask 0) with the changed bit from +$00: user mode on the USP; T1 kept (not cleared again)
-        if (q.pc != 0x1000 || q.sr != sr0 || (!tr && q.a[7] != 0x7000)) {
-            printf("  exception SR (%s): pc %x sr %x a7 %x\n", tr ? "T1 set" : "S cleared", q.pc, q.sr, q.a[7]); fails++;
+        if (q.pc != 0x1000 || q.sr != sr0 || q.usp != 0x7000) {
+            printf("  exception SR (%s): pc %x sr %x usp %x\n", tr ? "T1 set" : "S cleared", q.pc, q.sr, q.usp); fails++;
+        }
+    }
+    // A bus error in the dialog of a coprocessor instruction (cpGEN: the command is written, the read of the response
+    // register fails): $B at once, DF and FC 7, an empty log; its RTE is a format error (the dialog is not continued)
+    {
+        Test t = {"cpGEN", {0xf200, 0x0000}, 0, 0};
+        setup(t, 0x2700, 32);
+        b.failAt = 2; b.dataCalls = 0;
+        cpu.step();
+        Registers q; cpu.getRegisters(q);
+        const uint32_t sp = q.ssp;
+        cases++;
+        if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || (b.r16(sp + 0xa) & 0x01c7) != 0x0147 || (b.r16(sp + 0x28) >> 8) != 0) {
+            printf("  coprocessor dialog: pc %x format %04x ssw %04x log %x\n", q.pc, b.r16(sp + 6), b.r16(sp + 0xa), b.r16(sp + 0x28)); fails++;
+        } else {
+            cpu.step();
+            cpu.getRegisters(q);
+            if (q.pc != HANDLER + 14 * 16 || q.ssp != sp - 8) { printf("  coprocessor dialog, RTE: pc %x ssp %x\n", q.pc, q.ssp); fails++; }
         }
     }
     // An extension word that the instruction takes from IRC without readExt(), whose fetch failed: $B before it is used

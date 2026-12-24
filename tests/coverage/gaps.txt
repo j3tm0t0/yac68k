@@ -1,6 +1,7 @@
 # What the tests do not cover, measured by tests/coverage/run.sh with LLVM 18, and why (docs/testing.md, Coverage).
 # CI fails when a gap is missing here, or when one listed here is covered or no longer exists.
 #
+# (In a pull request into another branch than main, a difference is only a warning.)
 # Blocks are separated by blank lines: first the reason (lines with #), then the gaps, one per line:
 #   <set> <file> line|never-true@<column>|never-false@<column> <which> <source text>
 #   <set> opcodes not-executed <opcode> <instruction in tests/opcode_map.h>

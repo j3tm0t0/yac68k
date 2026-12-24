@@ -683,6 +683,7 @@ template <int MODEL> void Core<MODEL>::reset() {
         setMaster(false);
         cacr_ = 0;
         invalidateCache(); // UM 4-3: all valid bits cleared; and the holding register
+        copState_ = COP_NONE; // a coprocessor instruction that waited is given up
     }
     setSupervisor(true);
     imask_ = 7;
@@ -734,7 +735,8 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         if (ipl_ == 7) nmiPending_ = true;
         lastIpl_ = ipl_;
     }
-    if (ipl_ > imask_ || nmiPending_) {
+    // 68020: a coprocessor instruction that waits with IA = 0 takes no interrupt before it goes on
+    if ((ipl_ > imask_ || nmiPending_) && !(MODEL >= 2 && copState_ && !copInterrupts_)) {
         nmiPending_ = false; // an NMI whose request has gone (68010: made pending again by RTE) is lost
         if (ipl_ > imask_ || ipl_ == 7) {
             if (MODEL == 1 && stopped_) istate_ |= IS_FROM_STOP;
@@ -751,6 +753,10 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         return ATTEND_DONE;
     }
     if (MODEL >= 2 && pipeFault_ && pipeBoundary020()) return ATTEND_DONE; // src/m68020_fault.inc
+    if (MODEL >= 2 && copState_) { // the next step of a coprocessor instruction (src/m68020_cop.inc)
+        copResume();
+        return ATTEND_DONE;
+    }
     return ATTEND_EXECUTE;
 }
 
@@ -1066,5 +1072,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68020_ea.inc"
 #include "m68020_exc.inc"
 #include "m68020_fault.inc"
+#include "m68020_cop.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

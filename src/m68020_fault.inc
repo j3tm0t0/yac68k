@@ -495,7 +495,12 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     (void)write;
     const bool data = opActive_, used = pfUsed_;
     opActive_ = pfUsed_ = false;
-    if (!data && !used) deferFetch020(addr, fc); // returns if the fault is taken now
+    // In the dialog of a coprocessor instruction (after its first access) a fault is taken at once and its frame does
+    // not continue it (README, "Coprocessor interface"): the accesses to the coprocessor are not in the log
+    const bool dialog = copDialog_;
+    copDialog_ = false;
+    const bool cir = dialog && !data && fc == 7; // an access to the coprocessor's interface registers
+    if (!data && !used && !dialog) deferFetch020(addr, fc); // returns if the fault is taken now
     const bool locked = data && opLock_ != 0xffff;
     const uint16_t lock = opLock_;
     keepMovem020();
@@ -537,6 +542,10 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
         n = 0;
         logN = 0;
     }
+    if (dialog) {
+        fits = false;
+        logN = 0;
+    }
     const int kind = !inInstr ? 1 : again ? 3 : !fits ? 2 : inMovem ? 4 : locked ? 5 : 0;
     const uint16_t snapSr = startSR();
     // The stack pointers at the start (S and M from the SR then) and now: USP, the SSP that M selects now (the frame
@@ -575,6 +584,8 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     uint16_t ssw = 0x1000; // RB: stage B is not modelled (its image is 0)
     if (data) {
         ssw |= (uint16_t)(0x0100 | (locked ? 0x80 : 0) | (opWrite_ ? 0 : 0x40) | (rest & 3) << 4 | opFc_);
+    } else if (cir) {
+        ssw |= (uint16_t)(0x0100 | (write ? 0 : 0x40) | 7); // DF, RW, FC 7
     } else if (inInstr) {
         ssw |= 0xa000; // FC, RC: an instruction fetch (run again by the rerun)
     }
