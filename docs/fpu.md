@@ -1,6 +1,7 @@
 # FPU
 
-The library has the MC68881 as a peripheral of a 68000 or 68010 (`yac68k/mc68881.h`), and
+The library has the MC68881 and MC68882 as a peripheral of a 68000 or 68010 and as the coprocessor of a 68020 or 68030
+(`yac68k/mc68881.h`), and
 [the FPU of the MC68040](#the-fpu-of-the-mc68040) for `Model::M68040` (`yac68k/m68040_fpu.h`). This file describes both
 and the decisions behind them.
 
@@ -510,7 +511,7 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Operation codes $05, $07, $0B, $13, $17, $1B, $29 to $2F, $39 and $3B to $3F | "redundant with valid instructions", without telling which (UM 4-123) | a guess: the next lower valid code, such as FSQRT for $05 |
 | Conditions 32 to 63 | redundant with 0 to 31 (UM 4-130) | bit 5 is ignored |
 | BSUN after a conditional instruction that does not set it | "set if ..." (UM 4-28), not whether it is cleared otherwise | not changed |
-| Condition codes after an exception that leaves the destination register unchanged | not stated | not changed, also for FCMP and FTST |
+| Condition codes after an exception that leaves the destination register unchanged | not stated (Motorola's `ftest` for the MC68060 expects those of the result without the trap) | not changed, also for FCMP and FTST |
 | Exceptional operand if the inexact exception is the only one | not defined (UM 6-17) | the source operand, as after a signaling NAN, an operand error or a divide by zero; for FMOVECR the constant |
 | Exceptional operand of FMOVE to memory after an overflow or underflow, if its exponent does not fit in 15 bits | "normal" bias, 15 bits (UM 6-10, 6-12) | the lower 15 bits, so 2^-16384 (denormalized in the register) has the exponent $7FFF |
 | Exceptional operand of FMOVE to memory after a signaling NAN or an operand error | not stated | the number in the FP register |
@@ -567,6 +568,7 @@ The constants of FMOVECR are in `src/fpu_constants.inc`, which `tests/fpu_consta
 | Correct rounding of packed decimal, reduction of angles | a proof by computer for all operands (`tests/fpu_decimal_proof.py`, `tests/fpu_reduction_proof.py`) |
 | Command words, responses, dialogs, frames, exceptions, condition codes | tables written from the manuals |
 | Execution times | the tables of UM section 8 and the example of Table 8-5 |
+| The common operations, operand types and exceptions together with a 68020 or 68030 | Motorola's `ftest` for the MC68060, with a list of the results that differ |
 | The choices in the table above | nothing but the manuals: tests only keep them as they are |
 
 No real MC68881 or MC68882 was used. All lines and branches of the FPU are covered by the unit tests, and every
