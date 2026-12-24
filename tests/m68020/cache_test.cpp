@@ -1185,7 +1185,7 @@ void testCcrImmediates() {
     }
 }
 
-// ---- The holding register is emptied by a change of flow (choice of yac68k, README "CPU model") ----
+// ---- The holding register is emptied by a change of flow (choice of yac68k, README "MC68020") ----
 
 // The manual promises the holding register only to the next sequential fetch (UM 1-12); emptying it at a change of
 // flow is yac68k's choice, written in the README. Each instruction at CODE changes the PC to CODE + 4. Before it runs,

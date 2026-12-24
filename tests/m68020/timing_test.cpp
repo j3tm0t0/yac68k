@@ -1074,6 +1074,39 @@ void testUnits() {
         runs++;
     }
 
+    // The worst case of a trace: what a NOP takes without the cache under T1, less the same NOP without a trace. The
+    // handler begins in the middle of a long word, so that its two words are in two long words of code: all that the
+    // row has
+    {
+        const char* const name = "trace, no cache";
+        const Line* const row = find("Trace");
+        int clocks[2] = {0, 0}, program[2] = {0, 0};
+        for (int traced = 0; traced < 2; traced++) {
+            measure(name, nop, s, false, 0, NOTHING, 0); // sets the memory and turns the cache off
+            bus.put32(VECTORS + 4 * 9, HANDLER + 2);
+            m68k::Registers r = s.r;
+            r.pc = CODE;
+            r.sr = traced ? 0xa700 : 0x2700;
+            r.prefetch[0] = r.prefetch[1] = NOP;
+            cpu.setRegisters(r);
+            bus.data = bus.program = 0;
+            clocks[traced] = cpu.step();
+            m68k::Registers now;
+            cpu.getRegisters(now);
+            if (traced && now.pc != HANDLER + 2) clocks[traced] += cpu.step();
+            program[traced] = bus.program;
+            cpu.getRegisters(now);
+            expect(now.pc == (traced ? HANDLER + 2 : CODE + 2), name, "PC", (long)now.pc);
+            // With more data cycles than the row has, 3 clocks each would come on top
+            if (traced) expect(bus.data <= row->worst.reads + row->worst.writes, name, "data cycles", bus.data);
+        }
+        expect(program[1] - program[0] == row->worst.prefetches, name, "program cycles", program[1] - program[0],
+               row->worst.prefetches);
+        expect(clocks[1] - clocks[0] == row->worst.clocks, name, "clocks", clocks[1] - clocks[0],
+               row->worst.clocks);
+        runs++;
+    }
+
     // T0: a trace only after a change of flow (UM 6-10)
     for (int branch = 0; branch < 2; branch++) {
         const char* const name = branch ? "BRA under T0" : "NOP under T0";
@@ -1483,11 +1516,40 @@ void testOverlap() {
         measure("overlap", Code().add(0x4e40), usual(), true, 0, NOTHING, w);
         cpu.saveState(state);
         expect(state.overlap == 0, "overlap", "CpuState after TRAP #0", state.overlap, 0);
+        // setRegisters() starts anew: no write is left from the instruction before, not even with the same registers.
+        // The ADD after it takes as long as it does after a NOP
+        measure("overlap", Code().add(NOP).add(0xd281), usual(), true, 0, NOTHING, w);
+        const int whole = cpu.step();
+        measure("overlap", Code().add(0x50d6).add(0xd281), usual(), true, 0, NOTHING, w);
+        m68k::Registers same;
+        cpu.getRegisters(same);
+        cpu.setRegisters(same);
+        cpu.saveState(state);
+        expect(state.overlap == 0, "overlap", "CpuState after setRegisters()", state.overlap, 0);
+        const int after = cpu.step();
+        expect(after == whole, "overlap", "clocks after setRegisters()", after, whole);
         // A change of model ends the overlap, also for the way back
         measure("overlap", Code().add(0x50d6), usual(), true, 0, NOTHING, w);
         expect(cpu.setModel(m68k::Model::M68000) && cpu.setModel(m68k::Model::M68020), "overlap", "setModel()");
         cpu.saveState(state);
         expect(state.overlap == 0, "overlap", "CpuState after a change of model and back", state.overlap, 0);
+        // Also directly between the 68020 and the 68EC020, both ways
+        const int left0 = w < 254 ? 1 + w : 255;
+        measure("overlap", Code().add(0x50d6), usual(), true, 0, NOTHING, w);
+        expect(cpu.setModel(m68k::Model::M68EC020), "overlap", "setModel(M68EC020)");
+        cpu.saveState(state);
+        expect(state.overlap == 0, "overlap", "CpuState after a change to the 68EC020", state.overlap, 0);
+        measure("overlap", Code().add(0x50d6), usual(), true, 0, NOTHING, w); // on the 68EC020
+        cpu.saveState(state);
+        expect(state.overlap == left0, "overlap", "CpuState of the 68EC020 after a write", state.overlap, left0);
+        expect(cpu.setModel(m68k::Model::M68020), "overlap", "setModel(M68020)");
+        cpu.saveState(state);
+        expect(state.overlap == 0, "overlap", "CpuState after a change to the 68020", state.overlap, 0);
+        // setModel() of the model the Cpu has is no change of model: the overlap stays
+        measure("overlap", Code().add(0x50d6), usual(), true, 0, NOTHING, w);
+        expect(cpu.setModel(m68k::Model::M68020), "overlap", "setModel() of the same model");
+        cpu.saveState(state);
+        expect(state.overlap == left0, "overlap", "CpuState after setModel() of the same model", state.overlap, left0);
         // The 68000 and 68010 have none
         static const m68k::Model others[] = {m68k::Model::M68000, m68k::Model::M68010};
         for (m68k::Model m : others) {
