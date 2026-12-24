@@ -733,10 +733,11 @@ bool start040(m68k::Cpu& cpu) {
     8-29; 8-26 says no write-back 1). After any other fault it runs again; for a page fault of the write, write-back 2
     is in the frame, but not to be written (UM40 8-30). TT is 1 for its reads too, and the fault address keeps the low
     four bits of the operand's address.
-- Not yet: `setCacheDisabled()` and bus snooping, saving the ATCs, the caches and the
-  state of the FPU, and the 68040 timing: until it is there, the 68040 takes the times of the 68020 ("Time (UM section
-  8)" above), an FP instruction only the time of its bus cycles, and each bus cycle of a table search adds 3 clocks and
-  its wait states. A line fill or a push counts as its four or fewer bus cycles. The design is in #17.
+- Not yet: `setCacheDisabled()` and bus snooping, saving the ATCs, the caches and the state of the FPU, and the 68040
+  timing: until it is there, the 68040 takes the times of the 68020 ("Time (UM section 8)" above); an FP instruction,
+  MOVE16, CINV and CPUSH take 3 clocks for each of their bus cycles (at least 1), and each bus cycle of a table search
+  adds 3 clocks and its wait states. A line fill or a push counts as its four or fewer bus cycles. The design is in
+  #17.
 
 ### Running: reset(), step() and run()
 
