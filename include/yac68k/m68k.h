@@ -636,9 +636,8 @@ public:
     static bool cacheDisableOf(Model m) {
         return m == Model::M68020 || m == Model::M68EC020 || m == Model::M68030 || m == Model::M68040;
     }
-    // The 68020's instruction cache (68020 and 68EC020); the 68030's caches
+    // The 68020's instruction cache (68020 and 68EC020)
     bool has020Cache() const { return model_ == Model::M68020 || model_ == Model::M68EC020; }
-    bool hasInstCache() const { return has020Cache() || model_ == Model::M68030; }
     // MOVEC to CACR (UM 4-3, 4-4; UM30 6-22): C (68030: CI) clears all entries of the instruction cache, CE (CEI) the
     // entry of CAAR bits 7-2 (no tag compare), whatever E and F are; both read 0. The 68030's CD and CED do the same
     // for its data cache. The bits of cacrBits() are kept

@@ -220,6 +220,28 @@ void testFrames() {
     }
 }
 
+// Frame $4 of a fetch that fails in user mode: IO, RE and function code 2 (UM60 8-22 to 8-24)
+void testUserFetch() {
+    printf("a failed fetch in user mode\n");
+    bus.cpu = &cpu;
+    bus.setup();
+    CHECK_EQ(cpu.setModel(Model::M68060), 1);
+    cpu.reset();
+    bus.put16(kCode, 0x4ed0); // JMP (A0)
+    Registers r;
+    cpu.getRegisters(r);
+    r.sr = 0;
+    r.a[0] = kFault;
+    r.prefetch[0] = 0x4ed0;
+    r.prefetch[1] = 0x4e71;
+    cpu.setRegisters(r);
+    for (int i = 0; i < 2 && cpu.pc() != kHandler; i++) cpu.step();
+    CHECK_EQ(cpu.pc(), kHandler);
+    CHECK_EQ(bus.get32(kSsp - 16) >> 16, 0); // the user's SR
+    CHECK_EQ(bus.get32(kSsp - 8), kFault);
+    CHECK_EQ(bus.get32(kSsp - 4) & ~(3u << 21), 2u << 23 | 2u << 16 | 0x8020);
+}
+
 } // namespace
 
 int main() {
@@ -227,6 +249,7 @@ int main() {
     testCacheDisabled();
     testOtherFields();
     testFrames();
+    testUserFetch();
     if (failures) {
         printf("FAILED (%d failures)\n", failures);
         return 1;

@@ -2012,8 +2012,8 @@
 @ m68030/state_test
 
 [68EC020: loadState() refuses CDIS]
-- if (s.cacheDisabled && !m68020) return false;
-+ if (s.cacheDisabled && (!m68020 || s.model == Model::M68EC020)) return false;
+- if (s.cacheDisabled && !cacheDisableOf(s.model)) return false;
++ if (s.cacheDisabled && (!cacheDisableOf(s.model) || s.model == Model::M68EC020)) return false;
 @ m68030/state_test
 
 [68030: TC check ignores TID]
