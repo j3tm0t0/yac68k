@@ -25,12 +25,30 @@ jobs:
           CXX: clang++
         run: |
           set -o pipefail
-          python3 -u tests/mutation/run.py --shard ${{ matrix.shard }}/16 --jobs 4 | tee mutation.log
-          tail -1 mutation.log >> "$GITHUB_STEP_SUMMARY"
+          rc=0
+          python3 -u tests/mutation/run.py --shard ${{ matrix.shard }}/16 --jobs 4 2>&1 | tee mutation.log || rc=$?
+          # the summary also when the part fails: its problems (SURVIVED, NOT ..., DOES NOT ...) and the last line
+          { grep -E '^(SURVIVED|NOT |DOES NOT )' mutation.log || true; tail -1 mutation.log; } > summary.txt
+          cat summary.txt >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-${{ matrix.shard }}
+          path: summary.txt
 
   mutations-ok:
     if: always()
     needs: mutations
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mutation-*
+      - name: Sum up the parts
+        run: |
+          # an entry that does not apply is counted in every part: problems are listed once each
+          cat mutation-*/summary.txt | grep -E '^(SURVIVED|NOT |DOES NOT )' | sort -u >> "$GITHUB_STEP_SUMMARY" || true
+          grep -h -E '^(PASS|FAIL): ' mutation-*/summary.txt | awk '{ parts++; noticed += $4; equivalent += $6 }
+            END { printf "%d of 16 parts: %d noticed, %d equivalent\n", parts, noticed, equivalent }' >> "$GITHUB_STEP_SUMMARY"
       - run: test "${{ needs.mutations.result }}" = success
