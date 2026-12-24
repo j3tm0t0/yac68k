@@ -117,7 +117,9 @@ public:
     // The 68030's data cache (src/m68030_cache.inc)
     bool dataCacheOn() const { return (cacr_ & CACR_ED) && !cacheDisabled_; }
     YAC68K_NOINLINE uint32_t dcRead(uint32_t addr, int size, int fc, bool fast);
-    uint32_t dcReadPart(uint32_t la, int n, int fc, bool fast);
+    uint32_t dcReadPart(uint32_t la, int n, int fc, bool fast, bool more, bool& kept, uint32_t& held, bool& noCbreq);
+    static bool burstLine(const DirectCache<16, 4>& c, uint32_t addr, uint32_t tag);
+    bool burst(DirectCache<16, 4>& c, uint32_t la, uint32_t pa, int fc, bool fast, uint32_t* held);
     uint32_t chunkRead(uint32_t la, int off, int fc, bool fast, uint8_t& got);
     bool fillRest(uint32_t la, int fc, bool fast, uint8_t got);
     YAC68K_NOINLINE void dcWrite(uint32_t addr, int size, uint32_t v, int fc, bool fast);
@@ -130,6 +132,7 @@ public:
         int width;           // 8, 16, 32, or 0: no class width
         const uint8_t* waits; // the class's 6 wait states, or nullptr without an extension block
         int inhibit;          // BusClass::cacheInhibit, 0 without an extension block
+        int termination;      // BusClass::termination, 0 without an extension block
     };
     bool cachable(uint32_t pa, int fc, bool fast); // src/m68030_cache.inc
     uint8_t* cyclePage(uint32_t addr, int fc, bool write, CycleClass& c) const;
