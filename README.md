@@ -577,9 +577,11 @@ bool start040(m68k::Cpu& cpu) {
     a table search the push is a bus error of the search, and the line stays dirty. The frame can lie on the line that
     failed, if that was data below the stack pointer; the core does not look for it. The handler must not write the
     bytes that its own frame covers (UM40 8-31 calls the error "normally" fatal).
-  - The snoop functions are a simple form of UM40 4-8 to 4-10. They write dirty long words with function code 5, cost
-    no cycles, and return false if that gives a bus error; the line then stays dirty. In a Bus callback during an
-    access of the CPU, that access ends with the bus error instead, and the function does not return.
+  - The snoop functions are a simple form of UM40 4-8 to 4-10. They work on caches that are off too, write dirty long
+    words with function code 5, and cost no cycles; a range that goes past $FFFFFFFF ends there. `busError()` may be
+    called in these writes. The function then returns false: that data stays in its line, no line becomes invalid, and
+    the device must not write. But in the callback of an access whose bus errors the CPU catches itself, as most
+    writes of the 68040, the function does not return, and that access ends with the bus error.
 - PFLUSH and PTEST (PRM 6-35, 6-70). Both fetch the next words again, as MOVEC to an MMU register. Choices:
   - With DFC 0, 3, 4 or 7 PTEST and the forms of PFLUSH with An do nothing.
   - PTEST with a matching transparent translation register sets T and R in the MMUSR and flushes the entry of the
@@ -748,11 +750,11 @@ processing of another bus or address error halts the CPU (double fault).
 ### Callbacks
 
 From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions),
-`endRun()`, `setFastPage()` / `clearFastPages()`, and the functions that only read, such as `halted()`, `pc()` or
-`getRegisters()`. Call `busError()` only from the memory callbacks (`read8`, `read16`, `write8`, `write16`, `tasRead`,
-`tasWrite`, on the 68010 and 68020 `cpuSpaceRead`, `cpuSpaceWrite`, and on the 68020 `read32`, `write32`) and from
-`interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not call `step()`, `run()`, `reset()`, `saveState()`
-or `loadState()`.
+`endRun()`, `cacheSnoopRead()`, `cacheSnoopWrite()`, `setFastPage()` / `clearFastPages()`, and the functions that only
+read, such as `halted()`, `pc()` or `getRegisters()`. Call `busError()` only from the memory callbacks (`read8`,
+`read16`, `write8`, `write16`, `tasRead`, `tasWrite`, on the 68010 and 68020 `cpuSpaceRead`, `cpuSpaceWrite`, and on
+the 68020 `read32`, `write32`) and from `interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not call
+`step()`, `run()`, `reset()`, `saveState()` or `loadState()`.
 
 ### Registers and STOP
 

@@ -57,7 +57,8 @@ enum : int {
 // The CPU adds 4 cycles per access (on the 68020: per bus cycle). To add wait states, call Cpu::addCycles(). To signal a bus error, call
 // Cpu::busError() (it does not return).
 // Notes:
-// - Call busError() only inside a bus access made from Cpu::step() / run() / reset()
+// - Call busError() only inside a bus access made from Cpu::step() / run() / reset() / cacheSnoopRead() /
+//   cacheSnoopWrite()
 //   (calling it from outside, e.g. from a debugger reading memory, longjmps into a function that has returned)
 // - busError() leaves the Bus function with longjmp. Do not call it while holding locks or local variables
 //   with destructors
@@ -743,11 +744,11 @@ public:
     bool hasDirtyCacheLines() const { return core()->dirtyLines040(); }
     // For a device, or your program, that uses the emulated memory directly while the 68040 has its data cache on:
     // call cacheSnoopRead() before it reads length bytes from the physical address, cacheSnoopWrite() before it writes
-    // them. The first writes data that is only in the cache to memory; the second makes the lines there invalid, and
-    // first writes the data of a line that the range covers only in part. Also in a Bus callback, but not in one for a
-    // line that the CPU is just reading or writing. False: a write gave a bus error, and its data is still only in the
-    // cache; in a callback the function may not return then (README, "CPU model"). On the other models true, without
-    // effect
+    // them. The first writes data that is only in the cache to memory; the second makes the lines there invalid in
+    // both caches, and first writes the data of a line that the range covers only in part. Also in a Bus callback, but
+    // not in one for a line that the CPU is just reading or writing. False: a write gave a bus error; no data is lost,
+    // but the device must not go on, as the data is still only in the cache. In a callback the function may not return
+    // then (README, "CPU model"). On the other models true, without effect
     bool cacheSnoopRead(uint32_t physical, uint32_t length);
     bool cacheSnoopWrite(uint32_t physical, uint32_t length);
 
