@@ -6930,6 +6930,26 @@
 + jumpVector(read<4>(vectorAddress(vector)));
 @ m68060/cache_test
 
+[MC68060 caches: a change of CDIS does not count on the MC68LC060 and MC68EC060]
+- detail::CpuCore::is060(core()->model_)) core()->updateSlow040();
++ core()->model_ == Model::M68060) core()->updateSlow040();
+@ m68060/cache_test
+
+[MC68060 snooping: cacheSnoopRead() does nothing on the MC68LC060 and MC68EC060]
+- if (detail::CpuCore::is060(core()->model_)) return coreAs<6>(storage_)->snoop040(physical, length, false);
++ if (core()->model_ == Model::M68060) return coreAs<6>(storage_)->snoop040(physical, length, false);
+@ m68060/cache_test
+
+[MC68060 snooping: cacheSnoopWrite() does nothing on the MC68LC060 and MC68EC060]
+- if (detail::CpuCore::is060(core()->model_)) return coreAs<6>(storage_)->snoop040(physical, length, true);
++ if (core()->model_ == Model::M68060) return coreAs<6>(storage_)->snoop040(physical, length, true);
+@ m68060/cache_test
+
+[MC68060 fast path: a change of the fast pages keeps what is known on the MC68LC060 and MC68EC060]
+- if (is060(model_)) unit060_->forgetXlat();
++ if (model_ == Model::M68060) unit060_->forgetXlat();
+@ m68060/fast_path_test
+
 [MC68060 access error: a bit field on two pages is written with the cache mode of the first one]
 - writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
 + writePart060(0, u.physical_[1], (uint32_t)v, rest, fc, true);
