@@ -102,6 +102,11 @@ cd build && ctest
 - `m68020_coprocessor_model_change_test` (with `YAC68K_WITH_68020`): a change of model while a coprocessor instruction
   waits, between every pair of models: the instruction is given up and runs again from its first word; `setModel()` to
   the same model changes nothing
+- `m68020_fpu_test` (with `YAC68K_WITH_68020`): the 68020 with the library's `Mc68881` in its CPU space, as an MC68881
+  and an MC68882, with and without `setTiming()`: every operation with every operand size and addressing mode, FMOVE to
+  memory, FMOVEM, the conditional instructions, exceptions before and in an instruction with the RTE, and FSAVE /
+  FRESTORE around another task. Compared with the FPU class called directly, and with addresses, frames and register
+  lists computed in the test from the manuals
 - `m68020_bitfield_test` (with `YAC68K_WITH_68020`): the bit field instructions, compared with the same model: every
   offset and width in a data register and in memory, offsets of all 32 bits, and that only the bytes of the field are
   read and written (BFINS may leave out the read of a byte that it replaces completely)

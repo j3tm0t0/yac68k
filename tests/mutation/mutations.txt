@@ -1799,3 +1799,40 @@
 - const uint32_t format = first >> 8 & 0xff;
 + const uint32_t format = first >> 16 & 0xff;
 @ fpu_060_test
+
+[68020 with the FPU: FMOVEM to -(An) writes before it lowers An]
+- a_[reg] -= (uint32_t)len;
+- copMove(a_[reg], len, true, false);
++ copMove(a_[reg], len, true, false);
++ a_[reg] -= (uint32_t)len;
+@ m68020/fpu_test
+
+[68020 with the FPU: FSAVE writes from the lowest address up]
+- for (uint32_t i = size; i >= 4; i -= 4) write<4>(addr + i, copRead(0x10, 4));
++ for (uint32_t i = 4; i <= size; i += 4) write<4>(addr + i, copRead(0x10, 4));
+@ m68020/fpu_test
+
+[68020 with the FPU: an immediate byte comes from the upper half of its word]
+- copWrite(0x10, 1, readExt() & 0xff);
++ copWrite(0x10, 1, readExt() >> 8);
+@ m68020/fpu_test
+
+[68020 with the FPU: a byte with A7 moves it by 1]
+- const int step = len == 1 && reg == 7 ? 2 : len;
++ const int step = len;
+@ m68020/fpu_test
+
+[68020 with the FPU: the frame $9 has the instruction as its scanPC]
+- const uint32_t sp = a_[7], scan = pc_ + 2;
++ const uint32_t sp = a_[7], scan = copPc_;
+@ m68020/fpu_test
+
+[68020 with the FPU: the MC68881 keeps an exception after the acknowledge]
+- if (model_ == FpuModel::MC68881 || (phase_ == kException
++ if ((phase_ == kException
+@ m68020/fpu_test
+
+[68020 with the FPU: the operand register gives its last bytes in the lower half]
+- result = result << 8 | (bus >> (24 - 8 * (offset + i)) & 0xff);
++ result = result << 8 | (bus >> (size == 2 ? 8 - 8 * i : 24 - 8 * (offset + i)) & 0xff);
+@ m68020/fpu_test
