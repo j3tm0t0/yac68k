@@ -135,7 +135,13 @@ State state() {
 // Registers: SR as given, PC = CODE, USP, ISP and MSP as above (Registers::ssp is the one that M selects, README
 // "CPU model"), D0 = 5, D1 = 0, D2 = $FFFF8000, D3 = 5, A0 = DATA.
 void load(uint16_t sr, const uint16_t* code, int words) {
-    for (uint32_t a = 0; a < sizeof mem.m; a++) mem.m[a] = (uint8_t)(a * 13 + 0x5a + (a >> 9));
+    // Filled once and copied: load() runs thousands of times, and with MSVC the loop is up to 90 times slower on some
+    // CPUs
+    static uint8_t fill[sizeof mem.m];
+    static bool filled = false;
+    for (uint32_t a = 0; !filled && a < sizeof fill; a++) fill[a] = (uint8_t)(a * 13 + 0x5a + (a >> 9));
+    filled = true;
+    memcpy(mem.m, fill, sizeof fill);
     mem.w32(0, ISP);
     mem.w32(4, CODE);
     for (int v = 0; v < 256; v++) {

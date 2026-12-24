@@ -103,11 +103,19 @@ struct Tester {
     }
     static uint32_t handler(int vector) { return kHandler + 8 * (uint32_t)vector; }
     void clear() {
-        memset(bus.ram, 0, kSize);
-        bus.put(0, 4, kStack);
-        for (int v = 1; v < 64; v++) bus.put(4 * (uint32_t)v, 4, handler(v));
-        for (uint32_t a = kCode; a < kHandler; a += 2) bus.put(a, 2, 0x4e71);
-        bus.put(handler(2), 2, 0x4e73);
+        // Made once and copied: clear() runs before every instruction of testEveryAccess()
+        static uint8_t image[kSize];
+        static bool made = false;
+        if (!made) {
+            memset(bus.ram, 0, kSize);
+            bus.put(0, 4, kStack);
+            for (int v = 1; v < 64; v++) bus.put(4 * (uint32_t)v, 4, handler(v));
+            for (uint32_t a = kCode; a < kHandler; a += 2) bus.put(a, 2, 0x4e71);
+            bus.put(handler(2), 2, 0x4e73);
+            memcpy(image, bus.ram, kSize);
+            made = true;
+        }
+        memcpy(bus.ram, image, kSize);
         memset(&r, 0, sizeof r);
         r.ssp = kStack;
         r.pc = kCode;
@@ -165,11 +173,23 @@ struct Counts {
     unsigned long precise = 0, lost = 0, partly = 0, fetches = 0, frames = 0, discarded = 0, halts = 0;
 };
 
+// From kData on. The first difference is reported
+void sameMemory(const char* what, const uint8_t* want) {
+    if (!memcmp(t.bus.ram + kData, want + kData, kSize - kData)) return;
+    uint32_t i = kData;
+    while (t.bus.ram[i] == want[i]) i++;
+    check(what, t.bus.ram[i], want[i]);
+}
+
 // The opcode with other words behind it, in user mode. kind 1: an index and misaligned operands; kind 2: the same with
 // a memory indirect mode
 void setup(uint32_t op, int kind, bool supervisor) {
     t.clear();
-    for (uint32_t i = 0; i < 0x6000; i++) t.bus.ram[kData + i] = (uint8_t)(i * 7 + (i >> 8));
+    static uint8_t fill[0x6000]; // made once: with MSVC the loop is up to 90 times slower on some CPUs
+    static bool filled = false;
+    for (uint32_t i = 0; !filled && i < sizeof fill; i++) fill[i] = (uint8_t)(i * 7 + (i >> 8));
+    filled = true;
+    memcpy(t.bus.ram + kData, fill, sizeof fill);
     std::vector<uint32_t> words = {op};
     // The first word is also a register list, a bit field or the registers of CAS; then d16, or an index word with D0
     for (int i = 0; i < 5; i++) words.push_back(kind == 0 ? 0x0010 : i == 0 ? 0x2013 : kind == 1 ? 0x0021 : 0x0161);
@@ -275,10 +295,11 @@ void testEveryAccess(bool buffered, bool supervisor, bool caches) {
                         check("SR of the next instruction", t.bus.get(sp, 2), want.sr);
                         t.same(now, want);
                         // The other writes are done
-                        for (uint32_t i = kData; i < kSize; i++) {
-                            if ((i - a.address) % kSize < (uint32_t)a.size) continue;
-                            if (!check("memory after a lost write", t.bus.ram[i], after[i])) break;
+                        for (int b = 0; b < a.size; b++) {
+                            const uint32_t i = (a.address + (uint32_t)b) % kSize;
+                            t.bus.ram[i] = after[i];
                         }
+                        sameMemory("memory after a lost write", after);
                         continue;
                     }
                 } else {
@@ -316,9 +337,7 @@ void testEveryAccess(bool buffered, bool supervisor, bool caches) {
                 for (uint32_t i = want.ssp; i < kStack; i++) {
                     if (!supervisor || pushed.count(i)) check("the stack", t.bus.ram[i], after[i]);
                 }
-                for (uint32_t i = kData; i < kSize; i++) {
-                    if (!check("memory after the restart", t.bus.ram[i], after[i])) break;
-                }
+                sameMemory("memory after the restart", after);
             }
         }
     }
