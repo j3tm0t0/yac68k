@@ -212,10 +212,11 @@ void testWord(m68k::Cpu& cpu, const char* model, uint16_t word, int tf) {
         unsigned covered = 0; // cpSAVE: the bytes of the 4-byte frame written
         for (const Access& a : w) {
             if (!save) break;
-            if (a.address < at || a.address + (uint32_t)a.size > at + 4)
+            const uint32_t offset = a.address - at; // a write below the frame wraps to a large one
+            if (offset >= 4 || offset + (uint32_t)a.size > 4)
                 check(model, word, tf, "a write outside the frame", a.address, at);
             else
-                for (int i = 0; i < a.size; i++) covered |= 1u << (a.address - at + (uint32_t)i);
+                for (int i = 0; i < a.size; i++) covered |= 1u << (offset + (uint32_t)i);
         }
         if (save) { // the whole frame of 4 bytes (UM30 10-23), with the format word last in memory
             check(model, word, tf, "the bytes of the frame written", covered, 0xf);
