@@ -54,6 +54,7 @@ template <typename T, int M> struct Recorder {
 
     static void record(m68k::detail::Core<M>* cpu, uint16_t op) {
         if (M == 4 && cpu->model_ != m68k::Model::M68040) return original[op](cpu, op); // the 68LC040 or 68EC040
+        if (M == 6 && cpu->model_ != m68k::Model::M68060) return original[op](cpu, op); // the 68LC060 or 68EC060
         if (seen[op] == '0') seen[op] = '1';
         if ((op & (M < 4 ? 0xfe01 : 0xf001)) == 0x6001 && (M < 2 || (op & 0xff) != 0xff) && !(cpu->a_[7] & 1))
             seen[op] = '2';
