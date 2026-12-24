@@ -312,6 +312,50 @@ void testAccess(Tester& t) {
         c.cacr = 0;
         check(name, "setControlRegisters()", t.cpu.setControlRegisters(c), 1);
     }
+    // CI counts if either register that matches has it, and an entry that is there already is still used
+    ControlRegisters c;
+    for (int i = 0; i < 4; i++) {
+        char name[64];
+        snprintf(name, sizeof name, "AC0 %s, AC1 %s", i & 1 ? "CI" : "no CI", i & 2 ? "CI" : "no CI");
+        t.set(0x40008107u | (i & 1 ? 0x400 : 0), 0x40008107u | (i & 2 ? 0x400 : 0));
+        t.start(0x2411, 0x2611); // MOVE.L (A1),D2; (A1),D3
+        t.cpu.getControlRegisters(c);
+        c.cacr = 0x0900;
+        check(name, "setControlRegisters()", t.cpu.setControlRegisters(c), 1);
+        t.r.a[1] = 0x40003100;
+        t.load();
+        t.cpu.step();
+        t.cpu.step();
+        check(name, "bus cycles of two reads", (unsigned)t.bus.count, i ? 2 : 1);
+        t.set(0x40008507u, 0);
+        t.start(0x2411, 0x4e71);
+        t.r.a[1] = 0x40003100;
+        t.load();
+        t.cpu.step();
+        check(name, "bus cycles of a read with CI after them", (unsigned)t.bus.count, i ? 1 : 0);
+    }
+    // The instruction cache: a routine at $1200 that changes in memory between two runs
+    for (int ci = 0; ci < 2; ci++) {
+        const char* const name = ci ? "instructions, CI" : "instructions, no CI";
+        t.set(0x00008107u | (ci ? 0x400 : 0), 0);
+        t.cpu.getControlRegisters(c);
+        c.cacr = 0x0009; // the instruction cache on and cleared
+        check(name, "setControlRegisters()", t.cpu.setControlRegisters(c), 1);
+        for (uint32_t pass = 0; pass < 2; pass++) {
+            t.start(0x4e71, 0x4e71);
+            t.bus.put(0x1200, 4, pass ? 0x70024e71 : 0x70014e71); // MOVEQ #1,D0 or #2,D0
+            t.bus.put(0x2200 + 0x20 * pass, 4, 0x4ef81200);       // JMP $1200.W
+            t.r.pc = 0x2200 + 0x20 * pass;
+            t.load();
+            t.cpu.step();
+            t.cpu.step();
+        }
+        Registers now;
+        t.cpu.getRegisters(now);
+        check(name, "the instruction of the second time", now.d[0], ci ? 2 : 1);
+    }
+    c.cacr = 0;
+    check("setControlRegisters()", "CACR 0", t.cpu.setControlRegisters(c), 1);
     t.set(0, 0);
 }
 

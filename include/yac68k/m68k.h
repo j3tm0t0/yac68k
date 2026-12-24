@@ -203,7 +203,7 @@ enum class Model : uint8_t {
     M68010 = 1,   // in builds with YAC68K_WITH_68010 (docs/m68010.md)
     M68020 = 2,   // in builds with YAC68K_WITH_68020; still in progress. 32-bit addresses
     M68EC020 = 3, // in builds with YAC68K_WITH_68020; as the 68020 with 24-bit addresses
-    M68030 = 4,   // in builds with YAC68K_WITH_68030; still in progress (no data cache yet)
+    M68030 = 4,   // in builds with YAC68K_WITH_68030; still in progress
     M68040 = 6,   // in builds with YAC68K_WITH_68040; still in progress. Needs Cpu::set68040()
     M68LC040 = 10, // in builds with YAC68K_WITH_68040: the 68040 without its FPU. Needs Cpu::set68040(), no M68040Fpu
     M68EC040 = 11, // the same without paged translation too, with access control registers
