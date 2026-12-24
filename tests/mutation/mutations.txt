@@ -502,12 +502,12 @@
 
 [MC68040 FPU: FCMP without the destination operand in the frame]
 - return (base >= 0x20 && base <= 0x28) || base == kFcmp;
-+ return base >= 0x20 && base <= 0x28;
++ return base >= 0x20;
 @ fpu_040_test
 
 [MC68040 FPU: FSQRT reports with E1]
 - return base == kFsqrt || base >= 0x20;
-+ return base >= 0x20 && base <= 0x28;
++ return base >= 0x20;
 @ fpu_040_test
 
 [MC68040 FPU: an unnormalized zero is a zero]
