@@ -10,6 +10,7 @@
 // - Scope 00 of CINV and CPUSH is a line F exception (UM 9-20; PRM 6-4 has an illegal instruction trap).
 // - The page size of CINVP and CPUSHP is TC.P with TC.E = 0 too.
 // - A push that fails in CPUSH: the instruction runs again after the handler and pushes the rest.
+// - CINV and CPUSH take no interrupt inside (the chip can, UM 4-5): an instruction is one step() here, as elsewhere.
 // - MOVE16 (Ax)+,(Ay)+ ignores the other bits of its second word. A noncachable read pushes and invalidates as other
 //   reads do; a write invalidates in each mode.
 // - The access errors of MOVE16 have TT = 1, for a read too, and the address as the instruction gives it. A bus error
@@ -43,7 +44,7 @@ void pushes(const uint32_t* lines, int n, int dirty, const uint32_t (*data)[4]) 
     const int each = !dirty ? 0 : one ? 1 : 4;
     if (!check("calls", (unsigned)mem.count, (unsigned)(n * each))) return;
     unsigned seen = 0;
-    for (int at = 0; each && at < mem.count; at += each) {
+    for (int at = 0; each && at < mem.logged(); at += each) {
         int which = -1;
         for (int i = 0; i < n; i++)
             if ((mem.log[at].addr & ~15u) == lines[i]) which = i;
@@ -191,6 +192,19 @@ void testCacheOps() {
             expect("the line stays", !cpu.hasDirtyCacheLines());
         }
     }
+    title = "CPUSH of one long word and a bus error"; // UM 8-29, 8-30: PD0 to PD3 have the whole line
+    for (uint32_t w = 0; w < 4; w++) {
+        start();
+        store(CB + 4 * w, 0x01020304);
+        regs.a[1] = CB;
+        mem.failAt = 0;
+        exec({cacheOp(true, DATA, LINES, 1)});
+        Frame f;
+        if (!faulted("the push", f)) continue;
+        check("SSW", f.ssw, 0);
+        check("fault address", f.fa, CB + 4 * w);
+        for (uint32_t k = 0; k < 4; k++) check("push data", f.pd[k], k == w ? 0x01020304 : in(CB + 4 * k));
+    }
     title = "CPUSH and a bus error"; // UM 7-37, 8-29
     for (int bad = 0; bad < 12; bad++) {
         start();
@@ -218,7 +232,7 @@ void testCacheOps() {
         next();
         check("PC", regs.pc, CODE + 2);
         check("calls for the rest", (unsigned)mem.count, 4 * (unsigned)(2 - bad / 4));
-        for (int i = 0; i < mem.count; i++)
+        for (int i = 0; i < mem.logged(); i++)
             expect("the line that failed is pushed again", (mem.log[i].addr & ~15u) != first);
         expect("a dirty line", !cpu.hasDirtyCacheLines());
         for (uint32_t i = 0; i < 3; i++)
@@ -277,7 +291,7 @@ void burst(const char* what, int at, char kind, uint32_t a, const uint32_t* line
     for (uint32_t i = 0; i < 4; i++) {
         const uint32_t k = ((a >> 2) + i) & 3;
         const Call want = {kind, 4, (a & ~15u) + 4 * k, line[k], fc, false};
-        if (!expect(what, at + (int)i < mem.count && mem.log[at + (int)i] == want)) return;
+        if (!expect(what, at + (int)i < mem.logged() && mem.log[at + (int)i] == want)) return;
     }
 }
 
@@ -452,13 +466,25 @@ void testMove16Errors() {
             check("stacked PC", f.pc, write ? end : CODE);
             check("SSW", f.ssw, (write ? WRITE : READ) | (uint32_t)fc);
             check("fault address", f.fa, write ? m.to : m.from);
-            check("write-backs 2 and 3", (f.s2 | f.s3) & V, 0);
+            check("write-back 2", write ? f.s2 & V : f.s2, 0); // UM 8-29, item 1: zero for a read
+            check("write-back 3", f.s3 & V, 0);
             check("write-back 1", f.s1, write ? V | WRITE | (uint32_t)fc : 0);
-            expect("calls before the frame", mem.count > bad);
-            for (int i = bad + 1; i < mem.count; i++)
-                expect("a call of the MOVE16 after the error",
-                       mem.log[i].kind == 'w' ? mem.log[i].addr >= s && mem.log[i].addr < s + FRAME
-                                              : (mem.log[i].addr & ~15u) == 0); // the vector
+            // The calls up to the one that failed, then those of the frame and the vector alone: each byte of the frame
+            // is written once
+            if (write) burst("the read", 0, 'r', m.from, data, fc);
+            for (int i = write ? 4 : 0; i <= bad && i < mem.logged(); i++) {
+                const uint32_t w = (((write ? m.to : m.from) >> 2) + (uint32_t)i) & 3;
+                const Call want = {write ? 'w' : 'r', 4, (write ? to : from) + 4 * w, data[w], fc, false};
+                expect("the calls up to the error", mem.log[i] == want);
+            }
+            int bytes = 0, vectors = 0;
+            for (int i = bad + 1; i < mem.logged(); i++) {
+                const Call& c = mem.log[i];
+                if (c.kind == 'w') bytes += c.addr >= s && c.addr + (uint32_t)c.size <= s + FRAME ? c.size : 1000;
+                else vectors += c.addr == 8 ? 1 : 1000;
+            }
+            check("bytes written after the error", (unsigned)bytes, FRAME);
+            check("reads after the error", (unsigned)vectors, 1);
             if (write) {
                 check("write-back 1, address", f.a1, m.to);
                 for (uint32_t w = 0; w < 4; w++) check("PD0 to PD3", f.pd[w], data[w]);
@@ -559,6 +585,7 @@ void testMove16Errors() {
         page(two, realTwo, COPYBACK);
         load(one);
         store(two, 0x05060708);
+        const uint32_t there[4] = {in(realTwo), in(realTwo + 4), in(realTwo + 8), in(realTwo + 12)};
         const uint32_t descriptor = PAGES + 4 * (write ? 1 : 0), was = in(descriptor);
         mem.memory.put(descriptor, 4, protect ? was | 4 : 0); // W, or not resident
         m68k::Mmu040Registers mmu;
@@ -574,7 +601,8 @@ void testMove16Errors() {
         check("SSW", f.ssw, ATC | (write ? WRITE : READ) | fc);
         check("fault address", f.fa, write ? m.to : m.from);
         check("stacked PC", f.pc, CODE);
-        check("write-backs 1 and 3", (f.s1 | f.s3) & V, 0);
+        check("write-back 1", f.s1, 0); // UM 8-29, items 1 and 5
+        check("write-back 3", f.s3 & V, 0);
         check("write-back 2", f.s2, write ? V | WRITE | fc : 0);
         check("A1", regs.a[1], m.from);
         check("A2", regs.a[2], m.to);
@@ -582,8 +610,19 @@ void testMove16Errors() {
             check("write-back 2, address", in(s + 0x20), m.to);
             for (uint32_t w = 0; w < 4; w++) check("PD0 to PD3", f.pd[w], in(real + 4 * w));
         }
-        check("the destination in memory", in(realTwo) != 0x05060708, 1);
-        expect("the destination line is gone", cpu.hasDirtyCacheLines());
+        for (uint32_t w = 0; w < 4; w++) check("the destination in memory", in(realTwo + 4 * w), there[w]);
+        // The line of the destination, by its physical address
+        const m68k::Registers inHandler = regs;
+        m68k::Mmu040Registers without = mmu;
+        without.tc = without.itt0 = without.dtt0 = 0;
+        expect("setMmu040Registers() refused", cpu.setMmu040Registers(without));
+        for (uint32_t w = 0; w < 4; w++) {
+            check("the destination line", load(realTwo + 4 * w), w ? there[w] : 0x05060708);
+            none("the destination line is gone");
+        }
+        m.put();
+        regs = inHandler;
+        cpu.setRegisters(regs);
         mem.memory.put(descriptor, 4, was);
         expect("setMmu040Registers() refused", cpu.setMmu040Registers(mmu));
         handlerRte();
