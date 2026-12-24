@@ -29,8 +29,10 @@ the changes listed under "Unreleased".
   the 68040's MOVEC registers, bus operands, address errors, trace and privileged line F instructions. The program
   supplies the storage of its MMUs, caches and FPU with `Cpu::set68040()` (`yac68k/m68040.h`, `yac68k/m68040_fpu.h`);
   `setModel()` returns false without it. `Cpu::getMmu040Registers()` and `setMmu040Registers()` reach its MMU registers;
-  nothing is translated yet, and there is no FPU. `sizeof(Cpu)` grows by two pointers. Not complete yet
+  nothing is translated yet. `sizeof(Cpu)` grows by two pointers. Not complete yet
   ([README](README.md#cpu-model), #158).
+- The FP instructions of the 68040, with its exceptions and the frames $2 and $3. `m68k::M68040Fpu` is in a library of
+  its own, `yac68k::fpu_040` (`YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`) (#159, #161, #162).
 
 ## 1.1.0 (2026-12-24)
 

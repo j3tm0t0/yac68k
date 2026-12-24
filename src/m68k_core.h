@@ -2,6 +2,7 @@
 #pragma once
 
 #include "yac68k/m68040.h"
+#include "yac68k/m68040_fpu.h"
 #include "yac68k/m68k.h"
 #include "yac68k/m68k_internal.h"
 
@@ -421,7 +422,7 @@ public:
         walkLock();
         writeCycles<4, true, false>(pa, v, FC_SUPER_DATA);
     }
-    // 68040 (src/m68040_core.inc, src/m68040_ops.inc)
+    // 68040, the integer part (src/m68040_core.inc, src/m68040_ops.inc)
     static int pieceBytes040(uint32_t addr, int left);
     static bool syncTraced040(uint16_t op);
     [[noreturn]] void addressError040(uint32_t addr);
@@ -431,6 +432,25 @@ public:
     void bkpt040(uint16_t op);
     void dbcc040(uint16_t op);
     void opPrivileged040(uint16_t op);
+    // 68040, the FP instructions (src/m68040_fp.inc)
+    void fpException040(int format, int vector, uint32_t pc, uint32_t address);
+    bool fpRte040(uint32_t sp, uint16_t sr, uint32_t pc);
+    void fpUndo040();
+    static uint32_t fpStep040(uint16_t op, int len);
+    uint32_t fpAddress040(uint16_t op, int len);
+    void fpFinishAn040(uint16_t op, int len);
+    uint32_t fpRead040(uint16_t op, int len, uint32_t* data);
+    void fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data);
+    void fpMovem040(uint16_t op, uint16_t word);
+    bool fpPending040();
+    bool fpCondition040(uint16_t predicate, bool& result);
+    void opFpGeneral040(uint16_t op);
+    void opFpBcc040(uint16_t op);
+    void opFpDbcc040(uint16_t op);
+    void opFpScc040(uint16_t op);
+    void opFpTrapcc040(uint16_t op);
+    void opFsave040(uint16_t op);
+    void opFrestore040(uint16_t op);
     void copBegin(uint16_t op);
     uint32_t copAddr(int cir) const;
     bool copFirstAccess(int cir, bool write, uint32_t& v);

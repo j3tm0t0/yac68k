@@ -52,6 +52,12 @@ run_fpu() {
     [ "$out" = 1.4142135623730950 ] || fail "$1: unexpected output $out"
 }
 
+# run_fpu_040 NAME EXECUTABLE: tests/consumer/fpu_040.cpp, linked with the library of the FPU of the MC68040
+run_fpu_040() {
+    echo "== $1, FPU of the MC68040"
+    "$2" || fail "$1: exit code $?"
+}
+
 # run_state NAME EXECUTABLE: tests/consumer/fpu_state.cpp, linked with the library of the MC68881 only
 run_state() {
     echo "== $1, MC68881 without the CPU"
@@ -69,6 +75,7 @@ cmake --build "$work/subdirectory" --parallel
 no_tests "$work/subdirectory"
 run add_subdirectory "$work/subdirectory/consumer"
 run_fpu add_subdirectory "$work/subdirectory/consumer_fpu"
+run_fpu_040 add_subdirectory "$work/subdirectory/consumer_fpu_040"
 
 cmake -S "$root" -B "$work/lib" -DCMAKE_BUILD_TYPE=Release -DYAC68K_BUILD_TESTS=OFF -DYAC68K_BUILD_EXAMPLES=OFF
 cmake --build "$work/lib" --parallel
@@ -80,6 +87,7 @@ cmake -S "$root/tests/consumer/find_package" -B "$work/find_package" -DCMAKE_BUI
 cmake --build "$work/find_package" --parallel
 run find_package "$work/find_package/consumer"
 run_fpu find_package "$work/find_package/consumer_fpu"
+run_fpu_040 find_package "$work/find_package/consumer_fpu_040"
 run_state find_package "$work/find_package/consumer_state"
 # from 1.0 on, another major version is not compatible, newer or older
 for other in 2.0 0.1; do
@@ -103,16 +111,24 @@ cmake -S "$root/tests/consumer/sources" -B "$work/sources" -DCMAKE_BUILD_TYPE=Re
 cmake --build "$work/sources" --parallel
 run yac68k.cmake "$work/sources/consumer"
 run_fpu yac68k.cmake "$work/sources/consumer_fpu"
+run_fpu_040 yac68k.cmake "$work/sources/consumer_fpu_040"
 run_state yac68k.cmake "$work/sources/consumer_state"
 
 make -C "$root/tests/consumer" CONSUMER="$work/make/consumer"
 run yac68k.mk "$work/make/consumer"
 run_fpu yac68k.mk "$work/make/consumer_fpu"
+run_fpu_040 yac68k.mk "$work/make/consumer_fpu_040"
 
 mkdir -p "$work/plain"
 "$cxx" -std=c++11 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -I"$root/include" \
     "$root/src/m68k.cpp" "$root/src/m68k_state.cpp" "$root/examples/hello.cpp" -o "$work/plain/consumer"
 run "plain source files" "$work/plain/consumer"
+# Here with the 68040, so that the program runs FP instructions
+"$cxx" -std=c++11 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -DYAC68K_WITH_68040 -I"$root/include" \
+    "$root/src/m68k.cpp" "$root/src/m68k_state.cpp" "$root/src/fpu_arith.cpp" "$root/src/fpu_registers.cpp" \
+    "$root/src/fpu_040.cpp" "$root/src/fpu_040_frame.cpp" "$root/src/m68040_fpu.cpp" \
+    "$root/tests/consumer/fpu_040.cpp" -o "$work/plain/consumer_fpu_040"
+run_fpu_040 "plain source files" "$work/plain/consumer_fpu_040"
 
 echo "== a program with RTTI and a core without it"
 "$cxx" -std=c++11 -O2 -fno-exceptions -fno-rtti -I"$root/include" -c "$root/src/m68k.cpp" -o "$work/plain/m68k_nortti.o"

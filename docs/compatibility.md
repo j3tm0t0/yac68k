@@ -36,9 +36,9 @@ for the exact version (`find_package(yac68k 1.2.3 EXACT)`).
 
 - The types, functions and constants in `include/yac68k/`, except `m68k::detail` and what the headers mark as internal.
 - What the README and the header comments say about them.
-- The build interface: the CMake targets `yac68k::yac68k` and `yac68k::mc68881`, the `YAC68K_*` CMake options, the
-  variables of `yac68k.cmake` and `yac68k.mk`, the macros `YAC68K_SETJMP_HEADER`, `YAC68K_SETJMP`, `YAC68K_LONGJMP`,
-  `YAC68K_LAUNDER` and `YAC68K_NODISCARD`, C++11 as the minimum, and the compilers that CI tests.
+- The build interface: the CMake targets `yac68k::yac68k`, `yac68k::mc68881` and `yac68k::fpu_040`, the `YAC68K_*` CMake
+  options, the variables of `yac68k.cmake` and `yac68k.mk`, the macros `YAC68K_SETJMP_HEADER`, `YAC68K_SETJMP`,
+  `YAC68K_LONGJMP`, `YAC68K_LAUNDER` and `YAC68K_NODISCARD`, C++11 as the minimum, and the compilers that CI tests.
 
 Not part of it: `m68k::detail`, `m68k::fpu`, `include/yac68k/m68k_internal.h`, `include/yac68k/detail/`, the files in
 `src/` and their names, the test and bench programs, and the SingleStepTests baselines.
@@ -75,7 +75,8 @@ In progress in 1.1 (and on `main` after 1.1, also the 68030 and the 68040):
 - After 1.1, the 68030: `Model::M68030`, the CMake option `YAC68K_WITH_68030` (off by default), `MmuRegisters` with
   `Cpu::getMmuRegisters()` and `setMmuRegisters()`, and the 68030's bits of `ControlRegisters::cacr`.
 - After 1.1, the 68040: `Model::M68040`, the CMake option `YAC68K_WITH_68040` (off by default), `Cpu::set68040()` with
-  `M68040Unit` (`yac68k/m68040.h`) and `M68040Fpu` (`yac68k/m68040_fpu.h`), and `Mmu040Registers` with
+  `M68040Unit` (`yac68k/m68040.h`) and `M68040Fpu` (`yac68k/m68040_fpu.h`), the library of the FPU (the CMake target
+  `yac68k::fpu_040`, `YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`), and `Mmu040Registers` with
   `Cpu::getMmu040Registers()` and `setMmu040Registers()`.
 - What only these models use:
   - `Bus::read32()`, `Bus::write32()`, `Bus::portWidth()` and `Bus::busLock()`, and the calls of `cpuSpaceRead()` and

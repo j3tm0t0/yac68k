@@ -12,7 +12,8 @@
 //   if (!cpu.setModel(m68k::Model::M68040)) ... // not in this build, or an object is missing
 //   cpu.reset();
 //
-// Each Cpu needs its own objects. They must exist as long as the Cpu uses them, and are state, not configuration.
+// M68040Fpu also needs the library yac68k::fpu_040. Each Cpu needs its own objects. They must exist as long as the Cpu
+// uses them, and are state, not configuration.
 // Nothing here allocates memory. Still in progress (README, "CPU model").
 #pragma once
 #include "m68k.h"
