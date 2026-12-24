@@ -126,6 +126,11 @@ public:
     uint32_t entry() const { return base_; }
     uint32_t hook() const { return base_ + kHook; }
 
+    // What the MC68060 code does at the moment: the address of its access to the program's memory, and the bits L and
+    // LE that BUSCR has to have in that access (UM 7-5)
+    uint32_t address() const { return address_; }
+    uint32_t lockBits() const { return lockBits_; }
+
     // Call at the entry
     void begin() { answers_ = 0, asked_ = false; }
 
@@ -145,6 +150,9 @@ public:
             ram.put(sp + kCode, 4, code_);
             ram.put(sp + kAddress, 4, address_);
             ram.put(sp + kValue, 4, value_);
+            if (routine_ == kLock) lockBits_ = 0x80000000;
+            if (routine_ == kLastWrite) lockBits_ = 0xa0000000;
+            if (routine_ == kUnlock) lockBits_ = 0;
             return;
         }
         done++;
@@ -174,7 +182,7 @@ private:
     uint32_t answer_[64];
     int answers_ = 0, step_ = 0;
     bool asked_ = false, lockSeen_ = false;
-    uint32_t routine_ = 0, code_ = 0, address_ = 0, value_ = 0;
+    uint32_t routine_ = 0, code_ = 0, address_ = 0, value_ = 0, lockBits_ = 0;
     uint32_t r_[15], a7_ = 0, usp_ = 0, sfc_ = 0, dfc_ = 0, pc_ = 0, next_ = 0;
     uint32_t sr_ = 0;
 
