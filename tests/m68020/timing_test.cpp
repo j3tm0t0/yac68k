@@ -1242,6 +1242,34 @@ void testCoprocessor() {
     // (protocol violation), without (UM 7-53)
     testCoprocessorStep("cpGEN, pre-instruction exception", Code().add(0xf200).add(0), s, {0x1c30}, 3, HANDLER);
     testCoprocessorStep("cpGEN, protocol violation", Code().add(0xf200).add(0), s, {0x0000}, 2, HANDLER);
+    testCoprocessorStep("cpGEN, mid-instruction exception", Code().add(0xf200).add(0), s, {0x1d30}, 3, HANDLER);
+    testCoprocessorStep("cpGEN, post-instruction exception", Code().add(0xf200).add(0), s, {0x1e30}, 3, HANDLER);
+    // Not asked for by the coprocessor: a privilege violation has its row, and a bus error in a later access has that of
+    // the short bus fault
+    for (uint16_t w : {0xf310, 0xf350}) {
+        State user = usual();
+        user.r.sr = 0;
+        bus.script = nullptr;
+        testUnit("cpSAVE or cpRESTORE in user mode", Code().add(w), user, find("Privilege Violation"));
+        expect(bus.spaceCalls == 0, "cpSAVE or cpRESTORE in user mode", "cycles in CPU space", bus.spaceCalls);
+    }
+    {
+        const char* const name = "cpGEN, bus error in its operand";
+        static const uint16_t operand[] = {0x9504};
+        bus.script = operand;
+        bus.scriptLength = 1;
+        bus.failAt = DATA;
+        const Result f = measure(name, Code().add(0xf210).add(0), s, true, 0, NOTHING, 0);
+        m68k::Registers now;
+        cpu.getRegisters(now);
+        expect(now.pc == HANDLER && !cpu.halted(), name, "no exception", (long)now.pc, HANDLER);
+        // The cycle that failed is not one of the exception's; the row has 11, more than there are
+        const int fault = find("Bus Cycle Fault (Short)")->cache.clocks;
+        const int most = fault + 3 * larger(0, f.data + bus.spaceCalls - 11);
+        expect(f.clocks == most, name, "clocks", f.clocks, most);
+        bus.failAt = 1;
+        runs++;
+    }
     const int stackPorts[] = {16, 8};
     for (int port : stackPorts) {
         bus.stackPort = port;
