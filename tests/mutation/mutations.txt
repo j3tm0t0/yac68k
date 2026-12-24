@@ -4319,3 +4319,9 @@
 + YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
 + if (MODEL == 4) unit040_->snoopAbort_ = nullptr;
 @ m68040/snoop_test
+
+[translate(): the function code has more than 3 bits]
+- fc &= 7;
+- if (fc == 7) t.cacheMode
++ if (fc == 7) t.cacheMode
+@ m68030/translate_test

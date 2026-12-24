@@ -141,7 +141,8 @@ public:
         return false;
     }
     // For Cpu::translate() only: the long word in memory at addr, a multiple of 4, without any side effect. It is a
-    // descriptor of the MMU's translation tables; addr is physical and fc is 5 (supervisor data). Return false if it
+    // descriptor of the MMU's translation tables; addr is physical and fc is the function code with which the model's
+    // table search reads (5, supervisor data, on the 68030). Return false if it
     // cannot be read so (translate() then says TranslationFault::Unreadable), as the default does. Not asked for a fast
     // page. This is not a bus cycle: do not call Cpu::busError() or Cpu::addCycles() here
     virtual bool peek32(uint32_t addr, int fc, uint32_t& value) {
@@ -198,8 +199,8 @@ struct ControlRegisters {
     // Cache control register (68020 and later). 68040: bit 31 DE (data cache), bit 15 IE (instruction cache). 68020:
     // bit 0 E (enable), bit 1 F (freeze); setControlRegisters() also acts on bit 2 CE (clear the entry that caar
     // selects, after caar is written) and bit 3 C (clear all entries), as MOVEC does. 68030: E, F, CE and C act on its
-    // instruction cache (EI, FI, CEI, CI); also bit 4 IBE, 8 ED, 9 FD, 12 DBE and 13 WA (its data cache is not there
-    // yet, so CED and CD do nothing). The other bits, the clear bits among them, read 0
+    // instruction cache (EI, FI, CEI, CI); also bit 4 IBE, and for its data cache 8 ED, 9 FD, 12 DBE and 13 WA, with
+    // the actions 10 CED and 11 CD. The other bits, the clear bits among them, read 0
     uint32_t cacr = 0;
     uint32_t caar = 0; // cache address register (68020 and 68030)
     uint32_t msp = 0;  // master stack pointer (68020)
@@ -262,7 +263,8 @@ struct Translation {
 };
 
 // The whole CPU state (Cpu::saveState() / loadState()): the registers, the model and the internal state needed to
-// continue exactly. Use it outside step() / run() / reset(). The fast page tables and the Bus are not included.
+// continue exactly; but the caches and the MMU have structs of their own (README, "Saving and restoring state"). Use it
+// outside step() / run() / reset(). The fast page tables and the Bus are not included.
 // The byte layout in a file is up to the user (writing the struct as raw memory depends on the compiler).
 // VERSION changes when fields are added or their meaning changes. loadState() accepts 4 (1.0.0), 5 (1.1.0) and
 // VERSION; to load an older state, convert it to 4 first:
@@ -308,7 +310,7 @@ struct CpuState {
     uint32_t cacr, caar;
     // The cache holding register of the 68020 and 68030 (the last long word of instructions fetched: its address with
     // FC2 in bit 0, bit 1 clear, and its value) and the CDIS input (Cpu::setCacheDisabled()). The cache entries:
-    // CacheState (the 68020's only, for now)
+    // CacheState (68020), Cache030State (68030)
     uint32_t holdAddr, holdData;
     bool holdValid;
     bool cacheDisabled;
@@ -962,7 +964,9 @@ public:
     // setMmuRegisters() does. All four return false, and change nothing, on another model; the load functions also for
     // another VERSION or model in the state, and for contents that the CPU cannot have: a bit that does not exist, a TC
     // with E = 1 that fails the consistency check, atcNext above 21, an entry with B and other bits, a full ATC
-    // without any history bit, or data of CPU space in the data cache. (A CRP or SRP with DT = 0 is accepted: PMOVE can load it.)
+    // without any history bit, or data of CPU space in the data cache. (A CRP or SRP with DT = 0 is
+    // accepted: PMOVE can load it.) The history bits and atcNext are not checked further: other combinations that this
+    // CPU never reaches are accepted, and only change which entry is replaced next.
     bool saveMmuState(MmuState& s) const;
     YAC68K_NODISCARD bool loadMmuState(const MmuState& s);
     bool saveCache030State(Cache030State& s) const;

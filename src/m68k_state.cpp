@@ -544,8 +544,9 @@ bool CpuCore::validMmuState(const MmuState& s) {
     if (((r.crp | r.srp) & ~RP_BITS) != 0 || ((r.tc & TC_E) != 0 && !tcValid(r.tc))) return false;
     uint32_t valid = 0;
     for (int i = 0; i < ATC_ENTRIES; i++) {
-        const uint32_t tag = s.atcTag[i], data = s.atcData[i];
-        if (!(tag & ATC_V)) continue;
+        const uint32_t tag = s.atcTag[i];
+        if (!(tag & ATC_V)) continue; // the program may have left out its data: not even read
+        const uint32_t data = s.atcData[i];
         if ((tag & 0xf0) != 0 || (data & 0xf0) != 0) return false;
         if ((data & ATC_B) != 0 && data != ATC_B) return false;
         valid |= (uint32_t)1 << i;

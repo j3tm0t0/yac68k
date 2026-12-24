@@ -56,8 +56,8 @@ differences are not detected, and neither are files of one program that were com
 
 Source compatibility holds for code that uses the API as documented. It does not cover code that:
 
-- initializes `BusClass`, `Registers`, `ControlRegisters`, `CpuState`, `Mc68881State`, `FpuState` or `FpuExtended` by
-  position, or takes them apart with structured bindings (fields may be added);
+- initializes `BusClass`, `Registers`, `ControlRegisters`, `CpuState`, `Translation`, `Mc68881State`, `FpuState` or
+  `FpuExtended` by position, or takes them apart with structured bindings (fields may be added);
 - depends on the size of a yac68k type;
 - has a method in a class derived from `Bus` with the same name as a method that a later version adds.
 

@@ -310,6 +310,47 @@ template <class STATE> void expect(m68k::Cpu& cpu, const STATE& s, bool accepted
     CHECK(Functions<STATE>::load(cpu, before), "%s: load of the state before", what);
 }
 
+// An entry with B whose page is in the data cache: the read hits, but the entry says bus error, also after a load
+void testFailedEntry() {
+    Memory memory;
+    m68k::Cpu cpu(&memory), other(&memory);
+    memory.put(0, 4, STACK);
+    memory.put(4, 4, CODE);
+    memory.put(8, 4, HANDLER);
+    memory.put(HANDLER, 2, 0x4e71);
+    memory.put(ROOT, 4, LOW | 2);
+    memory.put(ROOT + 4, 4, HIGH | 2);
+    for (uint32_t p = 0; p < 16; p++) memory.put(LOW + 4 * p, 4, p << 12 | 1);
+    memory.put(HIGH, 4, 0x10001);
+    const uint16_t program[] = {0x2010, 0xf010, 0x2215, 0x2010}; // MOVE.L (A0),D0; PLOADR #5,(A0); MOVE.L (A0),D0
+    for (uint32_t i = 0; i < 4; i++) memory.put(CODE + 2 * i, 2, program[i]);
+    CHECK(cpu.setModel(m68k::Model::M68030), "setModel()");
+    cpu.reset();
+    m68k::MmuRegisters r;
+    r.tc = TC;
+    r.crp = r.srp = 0x7fff000200000000ull | ROOT;
+    CHECK(cpu.setMmuRegisters(r), "setMmuRegisters()");
+    m68k::ControlRegisters c;
+    cpu.getControlRegisters(c);
+    c.cacr = 0x100;
+    CHECK(cpu.setControlRegisters(c), "setControlRegisters()");
+    m68k::Registers regs;
+    cpu.getRegisters(regs);
+    regs.a[0] = DATA;
+    cpu.setRegisters(regs);
+    cpu.step();
+    memory.put(HIGH, 4, 0); // the page is invalid now
+    cpu.step();
+    States s;
+    save(cpu, s);
+    CHECK(s.cache.data.valid != 0, "nothing in the data cache");
+    CHECK(load(other, s, false), "load");
+    for (m68k::Cpu* p : {&cpu, &other}) {
+        p->step();
+        CHECK(p->pc() == HANDLER, "%s: no bus error", p == &cpu ? "without a load" : "after a load");
+    }
+}
+
 void testRefused() {
     Memory memory;
     m68k::Cpu cpu(&memory);
@@ -427,6 +468,7 @@ int main() {
         return 0;
     }
     testRefused();
+    testFailedEntry();
     Counts n;
     for (uint64_t seed = 1; seed <= 40 && !failures; seed++) run(seed, 1000, n);
     printf("%ld steps: ATC full after %ld, the pointer moved in %ld, %ld entries with B, %ld searches that set M, "

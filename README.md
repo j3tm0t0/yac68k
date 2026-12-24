@@ -1016,7 +1016,9 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   its MMU off; one that was keeps its MMU registers and ATC, which may not fit the memory that you restore.
   Each function returns false and changes nothing on another model than its own, and a load function also for another
   `VERSION`, for a state of another model, and for contents that no program can reach (the header lists them). Each
-  checks only its own struct. If one of a group fails, load the state from before again, or use a new `Cpu`.
+  checks only its own struct. Of the 68030's replacement history only a full ATC without any history bit is refused;
+  other combinations that this library never reaches are accepted and only change which entry is replaced next. If one
+  of a group fails, load the state from before again, or use a new `Cpu`.
 - **The MMU, the caches and the FPU of the 68040 cannot be saved completely yet** (#170). Data in dirty lines of the
   68040, which is not in memory, is lost if you save the CPU and the memory while `hasDirtyCacheLines()` is true:
   call `cacheSnoopRead(0, 0xffffffff)` before you save them, which writes it to memory unless there is a bus error.
