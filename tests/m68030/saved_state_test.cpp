@@ -8,7 +8,8 @@
 // saved states have to be the same. The test counts what it needs to have met: a full ATC with replaced entries, an
 // entry with B, a write that searches again to set M, and valid long words in both caches.
 //
-// Then the states that the load functions refuse, and that nothing changes then.
+// Then the states that the load functions refuse, and that nothing changes then; and a load into a Cpu with fast pages
+// and an ATC entry of its own.
 #include <stdio.h>
 #include <string.h>
 
@@ -460,6 +461,64 @@ void testRefused() {
     }
 }
 
+// MOVE.L (A0),D1 and MOVE.L D2,(A1) in turn, with A0 = DATA and A1 = DATA + 8. No setRegisters() between them, which
+// would also make the Cpu forget host pointers
+void startMoves(m68k::Cpu& cpu, Memory& memory) {
+    for (uint32_t at = CODE; at < CODE + 0x40; at += 4) memory.put(at, 4, 0x22102282);
+    m68k::Registers regs;
+    cpu.getRegisters(regs);
+    regs.pc = CODE;
+    regs.sr = 0x2700;
+    regs.ssp = STACK;
+    regs.a[0] = DATA;
+    regs.a[1] = DATA + 8;
+    regs.d[2] = 0x33333333;
+    regs.prefetch[0] = 0x2210;
+    regs.prefetch[1] = 0x2282;
+    cpu.setRegisters(regs);
+}
+
+uint32_t d1(const m68k::Cpu& cpu) {
+    m68k::Registers regs;
+    cpu.getRegisters(regs);
+    return regs.d[1];
+}
+
+// loadMmuState() alone, without loadState(), into a Cpu that has run: its ATC entry had led it to a fast page, and the
+// new entry leads to another one, in host memory that only this Cpu has
+void testOwnState() {
+    static uint8_t pages[2][2][0x10000]; // [Cpu][physical page 1 or 2]
+    Memory memory[2];
+    std::unique_ptr<m68k::Cpu> cpus[2];
+    for (int i = 0; i < 2; i++) {
+        memory[i].put(ROOT, 4, LOW | 2);
+        memory[i].put(ROOT + 4, 4, HIGH | 2);
+        for (uint32_t p = 0; p < 16; p++) memory[i].put(LOW + 4 * p, 4, p << 12 | 1);
+        memory[i].put(HIGH, 4, (i ? 0x10000 : 0x20000) | 0x59); // CI, M, U
+        cpus[i].reset(new m68k::Cpu(&memory[i]));
+        m68k::Cpu& cpu = *cpus[i];
+        CHECK(cpu.setModel(m68k::Model::M68030), "setModel()");
+        for (int p = 0; p < 2; p++) {
+            memset(pages[i][p], 0x10 * (i + 1) + p + 1, sizeof pages[i][p]);
+            cpu.setFastPage(true, p + 1, pages[i][p], pages[i][p]);
+        }
+        m68k::MmuRegisters g;
+        g.tc = TC;
+        g.crp = g.srp = 0x7fff000200000000ull | ROOT;
+        CHECK(cpu.setMmuRegisters(g), "setMmuRegisters()");
+        startMoves(cpu, memory[i]);
+        for (int k = 0; k < 6; k++) cpu.step();
+        CHECK(d1(cpu) == (i ? 0x21212121u : 0x12121212u) && pages[i][i ? 0 : 1][8] == 0x33, "Cpu %d: moves", i);
+    }
+    m68k::MmuState mmu;
+    CHECK(cpus[0]->saveMmuState(mmu) && cpus[1]->loadMmuState(mmu), "the MMU");
+    cpus[1]->step();
+    CHECK(d1(*cpus[1]) == 0x22222222, "a read after a load: %08x", d1(*cpus[1]));
+    CHECK(pages[1][1][8] == 0x22, "written too early");
+    cpus[1]->step();
+    CHECK(pages[1][1][8] == 0x33, "a write after a load");
+}
+
 } // namespace
 
 int main() {
@@ -469,6 +528,7 @@ int main() {
     }
     testRefused();
     testFailedEntry();
+    testOwnState();
     Counts n;
     for (uint64_t seed = 1; seed <= 40 && !failures; seed++) run(seed, 1000, n);
     printf("%ld steps: ATC full after %ld, the pointer moved in %ld, %ld entries with B, %ld searches that set M, "

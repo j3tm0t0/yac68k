@@ -19,7 +19,7 @@
 // - TAS and CAS translate their operand once, as a write (4-13, 4-28), before the locked accesses. The read of an
 //   instruction that writes its operand back without a lock, such as ADD Dn,<ea>, is a read here; the write is
 //   translated again
-// - A bit field in 5 bytes on two pages: checkField060()
+// - The write of a bit field in 5 bytes: writeField060()
 
 namespace m68k {
 namespace detail {
@@ -43,7 +43,7 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
     const uint32_t tc = u.mmu_.tc;
     if (!(tc & TC040_E)) { // DCO 9-8, DWO 5, DCI 4-3
         mode = (tc >> (unit == 0 ? 8 : 3)) & 3;
-        if (!(write && unit == 0 && (tc & 0x20))) return true;
+        if (!(write && (tc & 0x20))) return true;
         u.fault_ = mmu060::WP;
         return false;
     }
@@ -53,16 +53,14 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
     bool hit;
     const int i = slot040(la, fc, hit);
     uint32_t d = u.atcData_[unit][i];
-    if (hit) {
-        if ((d & mmu040::S) && !(fc & 4))
-            u.fault_ = mmu060::SP;
-        else if (write && (d & mmu040::W))
-            u.fault_ = mmu060::WP;
-        if (u.fault_) return false;
+    // A user's entry never has S: a search that finds S makes none
+    if (hit && write && (d & mmu040::W)) {
+        u.fault_ = mmu060::WP;
+        return false;
     }
     if (!hit || (write && !(d & mmu040::M))) {
         inWalk_ = true; // for the time of its bus cycles (busCycle020())
-        d = searchTables040(la, fc, write);
+        d = searchTables040(BusWalk040{this}, la, fc, write);
         inWalk_ = false;
         if (!(d & mmu040::R)) {
             u.fault_ = d;
@@ -78,12 +76,17 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
     return true;
 }
 
-// Before the first write of a bit field in 5 bytes, with its second part: if that is on another page, the page has to
-// be writable, as the second page of any other operand. Otherwise the instruction starts again with a part changed
-template <int MODEL> void Core<MODEL>::checkField060(uint32_t addr, int size) {
-    if (!translate040_ || (addr & (pageSize040() - 1))) return;
-    noteAccess040(addr, size, 0, fcData(), true);
-    if (const uint8_t why = locate040(addr, size, fcData(), true)) atcFault040(why);
+// The write of a bit field in 5 bytes, v, with slow040_: one operand, whose first bytes, up to the long word boundary,
+// are a bus cycle or more of their own. Every page is translated once, before the first write. After it a search could
+// fail (with NAD each access searches), and the instruction would start again with a part changed
+template <int MODEL> void Core<MODEL>::writeField060(uint32_t addr, uint64_t v) {
+    const int fc = fcData(), first = 4 - (int)(addr & 3), rest = 5 - first;
+    noteAccess040(addr, 5, (uint32_t)v, fc, true);
+    if (const uint8_t why = locate040(addr, 5, fc, true)) atcFault040(why);
+    const M68060Unit& u = *unit060_;
+    writePart060(0, u.physical_[0], (uint32_t)(v >> (8 * rest)), first, fc, true);
+    if (u.firstPart_ == 5) return writePart060(0, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, true);
+    writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
 }
 
 // PLPAW (An) and PLPAR (An) (bit 6) (UM60 4-30, D-23), in supervisor mode: An becomes the physical address of An in the

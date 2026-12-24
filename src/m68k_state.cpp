@@ -33,7 +33,7 @@ void CpuCore::getRegisters(Registers& r) const {
         r.ssp = inactiveSp_;
     }
     r.sr = getSR();
-    r.pc = pc(); // the address of the STOP while stopped
+    r.pc = pc(); // the address of the STOP (or LPSTOP) while stopped
     r.prefetch[0] = ird_;
     r.prefetch[1] = copState_ ? copIrc_ : irc_; // a coprocessor instruction that waits: the words at its address
 }
@@ -275,7 +275,9 @@ bool CpuCore::setFastPage32(bool supervisor, uint32_t page, const uint8_t* read,
 bool CpuCore::copResumable(uint16_t op, uint16_t internal) {
     if ((op & 0xf000) != 0xf000 || (internal & ~COP_INTERNAL_BITS) != 0) return false;
     const int type = (op >> 6) & 7, mode = (op >> 3) & 7, reg = op & 7;
-    if (type == 0 || type == 2 || type == 3) return true;
+    if (type == 0) return true;
+    if (internal & COP_FLOW) return false; // only cpGEN takes a transfer status register and scanPC primitive
+    if (type == 2 || type == 3) return true;
     if (type != 1) return false;
     return mode != 7 || reg <= 4; // 1 is cpDBcc; 7 with 0, 1 (absolute) cpScc, 2 to 4 cpTRAPcc
 }
@@ -400,7 +402,7 @@ bool CpuCore::validState(const CpuState& s) {
     } else {
         if (s.copState > COP_RESTORE || s.halted || s.stopped || s.ird != s.copOp) return false;
         // The 68030's coprocessor ID 0 is its MMU, not a coprocessor (UM 1-13, 10-4)
-        if (s.model == Model::M68030 && (s.copOp & 0x0e00) == 0) return false;
+        if (is030(s.model) && (s.copOp & 0x0e00) == 0) return false;
         if (s.copState == COP_RESPONSE ? !copResumable(s.copOp, s.copInternal) || s.copFormat != 0
                                        : !copRestoreOp(s.copOp))
             return false;
@@ -484,9 +486,12 @@ void CpuCore::assignState(const CpuState& s) {
     forgetXlat(); // to be safe, as in setRegisters()
     // The caches of the 68030, 68040 and 68060 are not in the state: empty, so that nothing reads data from after the
     // state was saved. Dirty lines are dropped, not written. The 68020's cache keeps its entries, as in 1.1.0
-    if (model_ == Model::M68030) clear030(CACR_CD | CACR_CI);
+    if (is030(model_)) clear030(CACR_CD | CACR_CI);
 #ifdef YAC68K_WITH_68040
-    if (is040(model_)) unit040_->clearCaches();
+    if (is040(model_)) {
+        unit040_->clearCaches();
+        unit040_->busFree_ = unit040_->fpFree_ = cycles_; // nor are these in the state
+    }
 #endif
 #ifdef YAC68K_WITH_68060
     if (model_ == Model::M68060) unit060_->clearCaches();
@@ -494,6 +499,15 @@ void CpuCore::assignState(const CpuState& s) {
     updateSlow040();
     updateAttention();
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
+}
+
+void CpuCore::moveBusy040(uint64_t cycles) {
+#ifdef YAC68K_WITH_68040
+    unit040_->busFree_ += cycles - cycles_;
+    unit040_->fpFree_ += cycles - cycles_;
+#else
+    (void)cycles;
+#endif
 }
 
 // ---- the instruction caches (the fetches: src/m68020_cache.inc, src/m68030_cache.inc). The 68030's member of the
@@ -514,7 +528,7 @@ void CpuCore::clear030(uint32_t v) {
 
 void CpuCore::startCache() {
 #ifdef YAC68K_WITH_68030
-    if (model_ == Model::M68030) {
+    if (is030(model_)) {
         new (&cache_.c030) Caches030;
         cache_.c030.inst.clear();
         cache_.c030.data.clear();
@@ -577,11 +591,13 @@ bool CpuCore::validMmuState(const MmuState& s) {
     const MmuRegisters& r = s.registers;
     if (s.version != MmuState::VERSION || s.atcNext >= ATC_ENTRIES || (s.atcUsed >> ATC_ENTRIES) != 0) return false;
     if ((r.tc & ~TC_BITS) != 0 || ((r.tt0 | r.tt1) & ~TT_BITS) != 0 || (r.mmusr & ~MMUSR_BITS) != 0) return false;
+    if (s.model == Model::M68EC030 && ((r.tc | r.crp | r.srp) != 0 || s.atcNext != 0)) return false;
     if (((r.crp | r.srp) & ~RP_BITS) != 0 || ((r.tc & TC_E) != 0 && !tcValid(r.tc))) return false;
     uint32_t valid = 0;
     for (int i = 0; i < ATC_ENTRIES; i++) {
         const uint32_t tag = s.atcTag[i];
         if (!(tag & ATC_V)) continue; // the program may have left out its data: not even read
+        if (s.model == Model::M68EC030) return false; // it has no ATC
         const uint32_t data = s.atcData[i];
         if ((tag & 0xf0) != 0 || (data & 0xf0) != 0) return false;
         if ((data & ATC_B) != 0 && data != ATC_B) return false;
@@ -676,6 +692,7 @@ bool CpuCore::setMmuRegisters(const MmuRegisters& r) {
     if (!hasMmu()) return false;
     if ((r.tc & ~TC_BITS) != 0 || ((r.tt0 | r.tt1) & ~TT_BITS) != 0 || (r.mmusr & ~MMUSR_BITS) != 0) return false;
     if (((r.crp | r.srp) & ~(RP_BITS | 15)) != 0) return false;
+    if (model_ == Model::M68EC030 && (r.tc | r.crp | r.srp) != 0) return false; // it does not have them
     if (r.tc != tc_ && (r.tc & TC_E) != 0 && !tcValid(r.tc)) return false;
     const uint64_t crp = r.crp & RP_BITS, srp = r.srp & RP_BITS;
     if (crp != crp_ && ((crp >> 32) & 3) == 0) return false;
@@ -694,16 +711,131 @@ void CpuCore::getMmu040Registers(Mmu040Registers& r) const {
     r = is040(model_) ? unit040_->mmu_ : Mmu040Registers();
 }
 
+bool CpuCore::validMmu040Registers(const Mmu040Registers& r) {
+    if ((r.tc & ~TC040_BITS) != 0 || ((r.urp | r.srp) & ~RP040_BITS) != 0) return false;
+    return ((r.itt0 | r.itt1 | r.dtt0 | r.dtt1) & ~TT040_BITS) == 0 && (r.mmusr & ~MMUSR040_BITS) == 0;
+}
+
 // Everything is checked before anything changes: every bit has to exist in its register
 bool CpuCore::setMmu040Registers(const Mmu040Registers& r) {
-    if (!is040(model_)) return false;
-    if ((r.tc & ~TC040_BITS) != 0 || ((r.urp | r.srp) & ~RP040_BITS) != 0) return false;
-    if (((r.itt0 | r.itt1 | r.dtt0 | r.dtt1) & ~TT040_BITS) != 0 || (r.mmusr & ~MMUSR040_BITS) != 0) return false;
+    if (!is040(model_) || !validMmu040Registers(r)) return false;
     unit040_->mmu_ = r;
     unit040_->flushAtcs();
     updateTranslate040();
     return true;
 }
+
+// The MMUs and the caches of the 68040. What is not valid is saved as 0, so that equal states give equal structs
+#ifdef YAC68K_WITH_68040
+
+void CpuCore::saveMmu040State(Mmu040State& s) const {
+    const M68040Unit& u = *unit040_;
+    s.version = Mmu040State::VERSION;
+    s.model = model_;
+    s.registers = u.mmu_;
+    Mmu040State::Atc* const to[2] = {&s.data, &s.inst};
+    for (int unit = 0; unit < 2; unit++) {
+        for (int i = 0; i < 64; i++) {
+            to[unit]->tag[i] = u.atcTag_[unit][i]; // 0 if it is not valid
+            to[unit]->data[i] = u.atcTag_[unit][i] ? u.atcData_[unit][i] : 0;
+        }
+        to[unit]->counter = u.atcCounter_[unit];
+    }
+}
+
+// Whether a program can reach this ATC. An entry can be from a time with the other page size, as MOVEC to TC does not
+// flush: then its set has the number of other address bits
+static bool validAtc040(const Mmu040State::Atc& atc) {
+    enum : uint32_t { R = 1, W = 4, B = 0x800, NEVER = 0xa }; // of the MMUSR; T and U are never in an entry
+    if (atc.counter > 3) return false;
+    for (uint32_t i = 0; i < 64; i++) {
+        const uint32_t tag = atc.tag[i], set = i / 4;
+        if (!(tag & 1)) continue; // the program may have left out its data: not even read
+        const uint32_t data = atc.data[i];
+        if ((tag & 0xffc) != 0 || (data & NEVER) != 0) return false;
+        // The set of a page of 4 Kbytes, or of 8 Kbytes, whose addresses have bit 12 = 0
+        if (((tag >> 12) & 15) != set && (((tag | data) & 0x1000) != 0 || ((tag >> 13) & 15) != set)) return false;
+        if (data & R ? (data & B) != 0 : (data & ~(uint32_t)W) != 0 && data != B) return false;
+        for (uint32_t k = set * 4; k < i; k++)
+            if (atc.tag[k] == tag) return false;
+    }
+    return true;
+}
+
+bool CpuCore::validMmu040State(const Mmu040State& s) {
+    for (int i = 0; i < 64 && s.model == Model::M68EC040; i++) // it has no paged translation: nothing makes an entry
+        if ((s.inst.tag[i] | s.data.tag[i]) & 1) return false;
+    if (s.model == Model::M68EC040 && (s.inst.counter | s.data.counter) != 0) return false;
+    return s.version == Mmu040State::VERSION && validMmu040Registers(s.registers) && validAtc040(s.inst) &&
+           validAtc040(s.data);
+}
+
+void CpuCore::assignMmu040State(const Mmu040State& s) {
+    M68040Unit& u = *unit040_;
+    u.mmu_ = s.registers;
+    const Mmu040State::Atc* const from[2] = {&s.data, &s.inst};
+    for (int unit = 0; unit < 2; unit++) {
+        for (int i = 0; i < 64; i++) {
+            const bool valid = (from[unit]->tag[i] & 1) != 0; // if not, the data may be missing: it is not read
+            u.atcTag_[unit][i] = valid ? from[unit]->tag[i] : 0;
+            if (valid) u.atcData_[unit][i] = from[unit]->data[i];
+        }
+        u.atcCounter_[unit] = from[unit]->counter;
+    }
+    updateTranslate040();
+}
+
+void CpuCore::saveCache040State(Cache040State& s) const {
+    const M68040Unit& u = *unit040_;
+    s.version = Cache040State::VERSION;
+    s.model = model_;
+    Cache040State::Lines* const to[2] = {&s.data, &s.inst};
+    for (int cache = 0; cache < 2; cache++) {
+        for (int i = 0; i < 256; i++) {
+            const uint32_t tag = to[cache]->tag[i] = u.cacheTag_[cache][i]; // 0 if it is not valid
+            for (int n = 0; n < 4; n++) to[cache]->data[i][n] = tag ? u.cacheData_[cache][i][n] : 0;
+        }
+        to[cache]->counter = u.cacheCounter_[cache] & 3;
+    }
+    // A time that is over is a large difference, also when cycles_ wraps
+    const uint64_t bus = u.busFree_ - cycles_, fpu = u.fpFree_ - cycles_;
+    s.busBusy = bus <= BUS_AHEAD040 ? (uint8_t)bus : 0;
+    s.fpuBusy = fpu <= 255 ? (uint8_t)fpu : 0;
+}
+
+bool CpuCore::validCache040State(const Cache040State& s) {
+    if (s.version != Cache040State::VERSION || s.inst.counter > 3 || s.data.counter > 3) return false;
+    if (s.busBusy > BUS_AHEAD040 || (s.fpuBusy != 0 && s.model != Model::M68040)) return false;
+    for (int i = 0; i < 256; i++) {
+        const uint32_t inst = s.inst.tag[i], data = s.data.tag[i];
+        if (inst & M68040Unit::LINE_DIRTY) return false;
+        if ((data & M68040Unit::LINE_DIRTY) && !(data & M68040Unit::LINE_VALID)) return false;
+        if (((inst & M68040Unit::LINE_VALID) && (inst & 0x3e0)) || ((data & M68040Unit::LINE_VALID) && (data & 0x3e0)))
+            return false;
+        for (int k = i & ~3; k < i; k++) {
+            if ((inst & M68040Unit::LINE_VALID) && s.inst.tag[k] == inst) return false;
+            if ((data & M68040Unit::LINE_VALID) && !((s.data.tag[k] ^ data) & ~(uint32_t)M68040Unit::LINE_DIRTY))
+                return false;
+        }
+    }
+    return true;
+}
+
+void CpuCore::assignCache040State(const Cache040State& s) {
+    M68040Unit& u = *unit040_;
+    const Cache040State::Lines* const from[2] = {&s.data, &s.inst};
+    for (int cache = 0; cache < 2; cache++) {
+        for (int i = 0; i < 256; i++) {
+            const bool valid = (from[cache]->tag[i] & M68040Unit::LINE_VALID) != 0;
+            u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0;
+            for (int n = 0; n < 4 && valid; n++) u.cacheData_[cache][i][n] = from[cache]->data[i][n];
+        }
+        u.cacheCounter_[cache] = from[cache]->counter;
+    }
+    u.busFree_ = cycles_ + s.busBusy;
+    u.fpFree_ = cycles_ + s.fpuBusy;
+}
+#endif
 
 // ---- the 68060's registers outside CpuState
 
@@ -793,6 +925,8 @@ constexpr uint32_t CpuState::VERSION;
 constexpr uint32_t CacheState::VERSION;
 constexpr uint32_t MmuState::VERSION;
 constexpr uint32_t Cache030State::VERSION;
+constexpr uint32_t Mmu040State::VERSION;
+constexpr uint32_t Cache040State::VERSION;
 constexpr int Cpu::FAST_PAGES;
 #endif
 

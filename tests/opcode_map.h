@@ -7,6 +7,7 @@
 //
 // The MC68LC040 and MC68EC040 have the operation words of the MC68040 (PRM table A-1, UM40 A-5, B-10): what differs is
 // the exception of the FP instructions, and that PFLUSH and PTEST do nothing on the MC68EC040.
+// The MC68EC030 has the operation words of the MC68030: which command words exist differs (tests/m68030/ec_test.cpp).
 #pragma once
 
 #include <stdint.h>
@@ -344,10 +345,9 @@ const ModelForm kLaterForms[] = {
     // Every other word of ID 0 is privileged: a privilege violation in user mode, line F in supervisor mode (UM30 9-64,
     // 9-65)
     {{"ID 0 (no PMMU instruction)", 0xfe00, 0xf000, nullptr}, M68030, PRIVILEGED, 0},
-    // The 68040: its FPU with ID 1 (PRM section 5), and no coprocessor interface for the other IDs (UM40 9.1)
-    CP_FORMS("F", M68040, 0x02),
-    // The 68060: the FP instructions are pending (#190); FSAVE and FRESTORE are privileged already (UM60 8-9)
-    CP_KINDS("F", M68060, 0x02, PENDING, INSTRUCTION),
+    // The 68040 and 68060: their FPU with ID 1 (PRM section 5), and no coprocessor interface for the other IDs (UM40
+    // 9.1, UM60 6-1)
+    CP_FORMS("F", FROM_68040, 0x02),
     // CINV and CPUSH with a scope other than 00 (UM40 9-20 gives 00 to line F; UM60 D-12 an "illegal instruction
     // trap", line F by UM60 8-9), PFLUSH and PTEST (PRM 4-26 to 4-27, 6-38 to 6-41, 6-58 to 6-61): privileged
     // instructions. The 68060 has no PTEST, which is line F there (UM60 8-9), but PLPAW and PLPAR (UM60 D-23)
@@ -365,8 +365,8 @@ const ModelForm kLaterForms[] = {
     // MOVE16 (PRM 4-128)
     {{"MOVE16 (xxx).L", 0xffe0, 0xf600, nullptr}, FROM_68040, INSTRUCTION, 0},
     {{"MOVE16 (Ax)+,(Ay)+", 0xfff8, 0xf620, nullptr}, FROM_68040, INSTRUCTION, 0},
-    // LPSTOP (UM60 D-19): pending #187. Its second word is $01C0
-    {{"LPSTOP", 0xffff, 0xf800, nullptr}, M68060, PENDING, 0},
+    // LPSTOP (UM60 D-19). Its second word is $01C0; with another one it is a line F word
+    {{"LPSTOP", 0xffff, 0xf800, nullptr}, M68060, INSTRUCTION, 0},
 };
 
 struct Match {

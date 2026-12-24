@@ -98,7 +98,7 @@ template <int MODEL> void Core<MODEL>::writePush040(int fc) {
     uint8_t* p = cyclePage(u.pushAddr_, fc, true, c);
     for (uint32_t n = 0; n < u.pushSize_; n += 4) {
         const uint32_t a = (u.pushAddr_ & ~15u) | ((u.pushAddr_ + n) & 12), v = u.push_[(a >> 2) & 3];
-        chargeCycle(c, 4, true);
+        lineCycle040(c, true, n == 0);
         if (p) {
             uint8_t* q = p + (a & 0xffff);
             q[0] = (uint8_t)(v >> 24);
@@ -200,7 +200,7 @@ YAC68K_ALWAYS_INLINE void Core<MODEL>::readLongs040(uint32_t pa, int fc, const u
     Unit& u = unit();
     for (uint32_t n = 0; n < 16; n += 4) {
         const uint32_t a = (pa & ~15u) | ((pa + n) & 12);
-        chargeCycle(c, 4, false);
+        lineCycle040(c, false, n == 0);
         uint32_t v;
         if (p) {
             const uint8_t* q = p + (a & 0xffff);
@@ -362,15 +362,16 @@ template <int MODEL> bool Core<MODEL>::fetchCached040(uint32_t pa, int fc) {
     if (i >= 0) {
         u.cacheCounter_[1]++;
         holdData_ = u.cacheData_[1][i][w];
+        t020_.carryNext = 0; // for the timing: at a new address there is nothing to wait for
         return true;
     }
     const int old = victim040(1, pa);
     u.cacheCounter_[1]++;
     if (MODEL == 6 && (cacr_ & CACR060_NAI)) return fetchPhysical040(pa, fc);
-    t020_.fetching = true; // for the timing, one long word that was prefetched, and more bus cycles for it
+    t020_.fetching = true; // for the timing (src/m68040_timing.inc)
     allocate040(1, old, MODEL == 6 ? pa : pa & ~7u, fc, true);
     t020_.fetching = false;
-    t020_.fetchLongs++;
+    if (MODEL == 6) t020_.fetchLongs++; // the 68060 has the 68020's times for now
     if (u.fillCount_ <= (MODEL == 6 ? 0 : w & 1)) return false;
     holdData_ = u.fill_[w];
     return true;
@@ -409,6 +410,30 @@ template <int MODEL> bool Core<MODEL>::walkWrite040(uint32_t pa, uint32_t d) {
         u.cacheCounter_[0]++;
     }
     return tryWrite040(pa, d, 4, FC_SUPER_DATA, true);
+}
+
+// What walkRead040() would read, without a change. locked: the line is pushed first, all of it or the one dirty long
+// word (takeLine040()), and memory is read. The read finds what was pushed if both use the Bus or the same fast page.
+// With two buffers it finds what the one for reads has. With one buffer and the Bus only the host knows if they are the
+// same memory, so only a value that both have is an answer. False: no answer, or neither the cache, a fast page nor
+// Bus::peek32() has it
+template <int MODEL> bool Core<MODEL>::peek040(uint32_t pa, uint32_t& d, bool locked) const {
+    int i = -1;
+    if (dataCache040()) i = findLine040(0, pa);
+    if (i >= 0) {
+        const uint32_t w = (pa >> 2) & 3, dirty = unit040_->cacheTag_[0][i] & M68040Unit::LINE_DIRTY;
+        const uint32_t cached = unit040_->cacheData_[0][i][w];
+        const bool pushed = (dirty & (dirty - 1)) || (dirty & (M68040Unit::LINE_D0 << w));
+        CycleClass c;
+        const uint8_t* const from = locked && pushed ? cyclePage(pa, FC_SUPER_DATA, false, c) : nullptr;
+        const uint8_t* const to = locked && pushed ? cyclePage(pa, FC_SUPER_DATA, true, c) : nullptr;
+        if (!locked || (pushed && from == to)) {
+            d = cached;
+            return true;
+        }
+        if (pushed && (!from || !to)) return peekLong(pa, d) && d == cached;
+    }
+    return peekLong(pa, d);
 }
 
 // ---------------------------------------------------------------- snooping (Cpu::cacheSnoopRead(), cacheSnoopWrite())
@@ -497,6 +522,7 @@ template <int MODEL> void Core<MODEL>::opCache040(uint16_t op) {
     // A line: the 4 of its set, on the 68060 of the two sets where it can be
     const int first = scope == 1 ? (int)((addr >> 4) & 63) * 4 : 0;
     const int next = scope == 1 ? 256 : (int)Unit::LINES, n = scope == 1 ? 4 : (int)Unit::LINES;
+    uint16_t lines = 0; // 68040: pushed; they are in the time of CPUSHP and CPUSHA with 1 clock
     for (int cache = 0; cache < 2; cache++) {
         if (!(op & (0x40 << cache))) continue;
         for (int start = first; start < Unit::LINES; start += next) {
@@ -508,11 +534,16 @@ template <int MODEL> void Core<MODEL>::opCache040(uint16_t op) {
                     cleanLine060(i);
                 } else if (cache == 0 && (op & 0x20)) {
                     if (!dropLine040(i)) pushFault040();
+                    if (scope != 1 && u.pushDirty_) lines++;
                 } else {
                     u.cacheTag_[cache][i] = 0;
                 }
             }
         }
+    }
+    if (MODEL == 4) {
+        t020_.data = (uint16_t)(t020_.fetchCycles - lines); // the instruction waits for its pushes (UM40 10-8)
+        t020_.fetchCycles = 0;
     }
     refetch();
 }
@@ -520,8 +551,8 @@ template <int MODEL> void Core<MODEL>::opCache040(uint16_t op) {
 // The accesses of MOVE16 (UM40 4-7, 8-29): a line is read from the data cache if it is there, and written to memory; no
 // new line is made. A bus error of the write is write-back 1 of a complete instruction, any other fault repeats it.
 // Choices:
-// - A line of a noncachable page leaves the cache before the read, as for other reads; for the write it is only
-//   invalidated on every page, as all of it is written
+// - A line of a noncachable page leaves the cache before the read or the write, as for other accesses: pushed if it is
+//   dirty, and invalidated. For a write to a cachable page it is only invalidated, as all of it is written
 // - The counter steps as for other accesses: by 2 half-lines and by 1 write, if the page is cachable
 // The 68060 (UM60 5-9) does the same, but a bus error of the write is that of a push, or of the instruction
 // (moveLine060(), src/m68060_fault.inc)
@@ -553,8 +584,10 @@ template <int MODEL> void Core<MODEL>::copyLine040(uint32_t from, uint32_t to) {
     if (!translate040(to, fc, true, pa, mode)) atcFault040(M68040Unit::ATC_FAULT | M68040Unit::LINE);
     if (dataCache040()) {
         const int old = findLine040(0, pa);
-        // The 68060 pushes a dirty line first, but not on a copyback page (UM60 5-9, 5-10, 5-14)
+        // The 68060 pushes a dirty line first, but not on a copyback page (UM60 5-9, 5-10, 5-14). On the 68040 a
+        // noncachable write pushes a dirty line first (UM40 4-7); else the line is only invalidated
         if (MODEL == 6 && old >= 0 && (mode != M68040Unit::COPYBACK || locked040())) dropLine040(old);
+        if (MODEL != 6 && old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
         if (old >= 0) u.cacheTag_[0][old] = 0;
         if (mode < M68040Unit::NONCACHABLE) u.cacheCounter_[0]++;
     }
