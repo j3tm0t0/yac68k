@@ -9,6 +9,9 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- The README has a section for the 68030 ([MC68030](README.md#mc68030)): how to switch it on, its `Bus`, what is exact
+  and what approximate, all choices in one table. `examples/m68030.cpp` shows the MMU, the caches and `Cpu::translate()`
+  (#149).
 - The 68EC030 (`Model::M68EC030`), in the builds with `YAC68K_WITH_68030`: the 68030 with the access control registers
   AC0 and AC1 and with ACUSR, their PMOVE and PTEST, and no paged translation. They are `tt0`, `tt1` and `mmusr` of
   `MmuRegisters`. `sizeof(Cpu)` does not change ([README](README.md#mc68030), #148).

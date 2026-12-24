@@ -5,8 +5,8 @@ A cycle-counting MC68000 CPU core in C++11, for use in emulators. MIT license.
 Status: 1.1: the MC68000; the MC68010 ([docs/m68010.md](docs/m68010.md)), in a build with `YAC68K_WITH_68010` (off by
 default); the MC68881 and MC68882 as a memory-mapped peripheral ([docs/fpu.md](docs/fpu.md)). The 68020, and on `main`
 after 1.1 the 68030, 68040 and 68060, are in the sources, off by default, and in progress: outside the rules until a
-release declares them complete ([CPU model](#cpu-model), [MC68020](#mc68020)). The API follows the rules in
-[docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+release declares them complete ([CPU model](#cpu-model), [MC68020](#mc68020), [MC68030](#mc68030)). The API follows
+the rules in [docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 - The 68000 instruction set, with the cycles of each instruction and the prefetch (IRD / IRC). Every bus access is
   a call to your code, unless you map the memory as a [fast page](#fast-pages).
@@ -20,8 +20,8 @@ release declares them complete ([CPU model](#cpu-model), [MC68020](#mc68020)). T
 - An MC68881 or MC68882 as a memory-mapped peripheral, in a library of its own ([MC68881](#mc68881)): all instructions
   and data formats, exceptions, FSAVE and FRESTORE, and optional execution times.
 
-Not supported: the 68060, bus arbitration (BR / BG). The 68010 is complete, and off by default (see
-[CPU model](#cpu-model)). The 68020, 68030 and 68040 are in progress, and off by default; the 68020 runs FPU
+Not supported: bus arbitration (BR / BG). The 68010 is complete, and off by default (see
+[CPU model](#cpu-model)). The 68020, 68030, 68040 and 68060 are in progress, and off by default; the 68020 runs FPU
 instructions through its coprocessor interface, with an FPU that your Bus answers in CPU space (for example
 `Mc68881`).
 
@@ -82,6 +82,8 @@ Complete programs, built and run by `ctest`:
   that finishes with the same result and cycle count.
 - [examples/m68020.cpp](examples/m68020.cpp): the MC68020 ([MC68020](#mc68020)) with a Bus of 32-bit cycles, a
   scaled index and a bit field instruction, run with the instruction cache off and on.
+- [examples/m68030.cpp](examples/m68030.cpp): the MC68030 ([MC68030](#mc68030)) with its MMU and caches, and
+  `Cpu::translate()`
 - [examples/m68010_paging.cpp](examples/m68010_paging.cpp): demand paging on the 68010. A page answers with a bus error
   until the handler has it mapped; RTE continues the instruction that faulted.
 
@@ -224,7 +226,7 @@ build with `YAC68K_WITH_68020`, in the same ways (`-DYAC68K_WITH_68020=ON` in CM
 independent of the others. The 68040 and the 68060 also need two objects from the program (below). The MC68LC040
 (`Model::M68LC040`) and MC68EC040 (`Model::M68EC040`) are in the builds with the 68040, share its opcode table, and
 need one of the two objects. The MC68EC030 (`Model::M68EC030`) is in the builds with the 68030 and shares its table.
-See [MC68020](#mc68020).
+[MC68020](#mc68020), [MC68030](#mc68030) and [MC68040](#mc68040) describe the later models.
 
 Each model adds its code and a 128 KB opcode table ([Platforms](docs/platforms.md)). In a build with more than one
 model, `step()` checks the model each time: with the 68000, `step()` takes 2-3% more instructions than in a build
@@ -620,8 +622,65 @@ The sections above give the details.
 
 ### MC68030
 
-The 68030 is at its start (#16); for now it runs as the 68020 ([MC68020](#mc68020)), with these differences (MC68030 User's Manual,
-third edition, "UM30"):
+The 68030 and the 68EC030 are in the build with `YAC68K_WITH_68030` ([CPU model](#cpu-model)). They are not finished
+(#16); what is missing is listed under [Not yet](#not-yet-on-the-68030). The 68030 is the 68020 with an MMU and a data
+cache on the chip, without CALLM and RTM, so [MC68020](#mc68020) holds for it too, except where this section says
+otherwise. Choose the model before `reset()`, and check the result:
+
+```cpp
+m68k::Cpu cpu(&board);
+if (!cpu.setModel(m68k::Model::M68030)) return 1; // the build has no 68030
+cpu.reset();       // the MMU and both caches are off
+m68k::ControlRegisters c;
+cpu.getControlRegisters(c);
+c.cacr = 0x0101;   // EI and ED: both caches on, as a boot program does with MOVEC
+if (!cpu.setControlRegisters(c)) return 1;
+m68k::MmuRegisters mmu;
+cpu.getMmuRegisters(mmu);
+mmu.crp = 0x7fff000200002000; // short descriptors (DT = 2), no limit, the first table at $2000
+mmu.tc = 0x80c0aa00;          // E; pages of 4 KB; two levels of tables with 1,024 descriptors each
+if (!cpu.setMmuRegisters(mmu)) return 1; // false for values that PMOVE would answer with an exception
+```
+
+A system's own code does the last part with PMOVE. [examples/m68030.cpp](examples/m68030.cpp) is a complete program
+that does so. "UM30" below is the MC68030 User's Manual, third edition, "PRM" the M68000 Family Programmer's Reference
+Manual.
+
+#### The Bus of the 68030
+
+A `Bus` for the [68020](#the-bus-of-the-68020) works. What is different:
+
+- **Addresses are physical.** The MMU translates before the `Bus`, the bus classes and the fast pages see an address.
+  The function code is that of the access. To see where a logical address goes, use
+  [`Cpu::translate()`](#translating-addresses-for-a-debugger).
+- **Table searches** are bus cycles with function code 5, between `busLock(true)` and `busLock(false)`. They read the
+  descriptors, and write U and M back.
+- **Reads can be larger than the operand.** While the data cache is on, a byte read fills a whole long word, so an I/O
+  register next to the one that a program reads is read as well. Mark I/O areas as not cachable, as the hardware
+  does with CIIN: `BusClass::cacheInhibit` = 2 for their pages, or override `Bus::cacheInhibit()`. (A program can do
+  the same with CI in a page descriptor or in TT0 / TT1.)
+- **Reads can be missing.** A hit in a cache makes no call. The chip does not watch the bus, so memory that something
+  else than this CPU writes is stale in the cache until the program clears it.
+- **Bursts** happen only on pages whose bus class has `termination` 2; without one, every fill is a single long word.
+
+#### Exact and approximate on the 68030
+
+Exact, as far as the manual says: the translation of each access and its faults; the table searches with their bus
+cycles and the U and M bits; the hits, misses and fills of both caches, and so which bus cycles an instruction makes;
+the results of the MMU instructions. Where the manual leaves something open, this library makes a choice, and each one
+is in the [list of choices](#choices-of-the-68030).
+
+Approximate or missing:
+
+- The clocks. For now they are the 68020's ([Time of the 68020](#time-of-the-68020)), so a program's total can be
+  far from the chip's. A PMMU instruction takes 3 clocks for each of its bus cycles (at least 1), and each bus cycle of
+  a table search adds 3 clocks and its wait states. A data cache hit is no bus cycle, and the cycles that only complete
+  a fill are data cycles like the others (3 clocks each beyond those of the row).
+- Which ATC entry a new one replaces when all 22 are valid. The manual gives no algorithm, so a program with many
+  pages can make other table searches than on the chip.
+- The bus error frames ([Not yet](#not-yet-on-the-68030)): a system that brings in pages on demand does not work yet.
+
+#### Details of the 68030
 
 - CALLM and RTM are illegal instructions (UM30 12-4).
 - Coprocessor ID 0 is its MMU, not a coprocessor (UM30 1-13, 10-4): no line F word with ID 0 makes a coprocessor
@@ -772,32 +831,75 @@ third edition, "UM30"):
     `setFastPage32()`, `clearFastPages()`, `setBusClass()`, `setPageClass()` or `setExtension()` makes the next access to
     each page take the longer way once.
 - 32 address bits on the bus, as the 68020.
-- The MC68EC030 is the 68030 with an access control unit in place of the paged MMU (PRM 1-11 to 1-13, 6-51, 6-52, 6-68,
-  6-69). The MC68EC030 User's Manual was not available: the Programmer's Reference Manual is the only source. What is
-  above about the 68030 holds for it too, except:
-  - No address is translated and no access is refused. Its registers are AC0 and AC1, in the layout of TT0 and TT1,
-    and ACUSR: `MmuRegisters::tt0`, `tt1` and `mmusr`. A match in AC0 or AC1 with CI puts nothing new into the caches;
-    what is there already is still used, as on the 68030. `setMmuRegisters()` returns false if `tc`, `crp` or `srp` is
-    not 0.
-  - PMOVE to and from AC0, AC1 (long) and ACUSR (word). The register field of AC1 is 011. For AC0 both 001 and 010 are
-    taken (a choice, as the manual contradicts itself: PRM 6-52 prints 001, but says that the 68030 calls these
-    registers TT0 and TT1, and TT0 has 010 on 6-50).
-  - `PTESTR FC,<ea>` and `PTESTW FC,<ea>` set bit 6 of ACUSR if AC0 or AC1 matches, and clear the others, which are
-    undefined (a choice).
-  - Every other word with ID 0, those of PFLUSH, PLOAD and PMOVE with FD too, takes the line F exception in supervisor
-    mode, and the privilege violation in user mode (a choice: PRM A-6 says only that PFLUSH and PLOAD do not apply).
-  - `MmuState` and `Cache030State` hold its registers and its caches. It has no ATC, so `loadMmuState()` returns false
-    for a state with a valid ATC entry, an `atcNext` other than 0, or a `tc`, `crp` or `srp` that is not 0 (a choice),
-    and for a state of the 68030, as that of the 68030 for one of the 68EC030. `translate()` gives the logical address,
-    `TranslationSource::Transparent` for a match in AC0 or AC1, and its cache mode.
-  - 32 address bits, as the PRM names no other width (a choice).
-- Not yet: the bus error frames of the 68030 (a fault stacks the 68000's frame for now, as the 68020 does; if the
-  `Bus` reports it, with the address given to `Cpu::busError()`, which is the physical one), and the 68030's own timing:
-  until it is there, the 68030 takes the times of
-  the 68020 ([Time of the 68020](#time-of-the-68020)), a PMMU instruction takes 3 clocks for each of its bus cycles (at
-  least 1), and each bus cycle of a table search adds 3 clocks and its wait states. A data cache hit is no bus cycle,
-  and the cycles that only complete a fill are data cycles like the others (3 clocks each beyond those of the row). The
-  design is in #16.
+
+#### The MC68EC030
+
+The MC68EC030 is the 68030 with an access control unit in place of the paged MMU (PRM 1-11 to 1-13, 6-51, 6-52, 6-68,
+6-69). The MC68EC030 User's Manual was not available: the Programmer's Reference Manual is the only source. What is
+above about the 68030 holds for it too, except:
+
+- No address is translated and no access is refused. Its registers are AC0 and AC1, in the layout of TT0 and TT1,
+  and ACUSR: `MmuRegisters::tt0`, `tt1` and `mmusr`. A match in AC0 or AC1 with CI puts nothing new into the caches;
+  what is there already is still used, as on the 68030. `setMmuRegisters()` returns false if `tc`, `crp` or `srp` is
+  not 0.
+- PMOVE to and from AC0, AC1 (long) and ACUSR (word). The register field of AC1 is 011. For AC0 both 001 and 010 are
+  taken (a choice, as the manual contradicts itself: PRM 6-52 prints 001, but says that the 68030 calls these
+  registers TT0 and TT1, and TT0 has 010 on 6-50).
+- `PTESTR FC,<ea>` and `PTESTW FC,<ea>` set bit 6 of ACUSR if AC0 or AC1 matches, and clear the others, which are
+  undefined (a choice).
+- Every other word with ID 0, those of PFLUSH, PLOAD and PMOVE with FD too, takes the line F exception in supervisor
+  mode, and the privilege violation in user mode (a choice: PRM A-6 says only that PFLUSH and PLOAD do not apply).
+- `MmuState` and `Cache030State` hold its registers and its caches. It has no ATC, so `loadMmuState()` returns false
+  for a state with a valid ATC entry, an `atcNext` other than 0, or a `tc`, `crp` or `srp` that is not 0 (a choice),
+  and for a state of the 68030, as that of the 68030 for one of the 68EC030. `translate()` gives the logical address,
+  `TranslationSource::Transparent` for a match in AC0 or AC1, and its cache mode.
+- 32 address bits, as the PRM names no other width (a choice).
+
+#### Choices of the 68030
+
+Where the manual says nothing, contradicts itself, or is unreadable in the copy that was used, and results that it
+leaves undefined. The [choices of the 68020](#choices-of-the-68020) hold too, for what the 68030 has in common with
+it. The sections above and the comments at the top of `src/m68030_mmu.inc` and `src/m68030_cache.inc` give the
+details.
+
+| Area | Choice | The manual |
+| --- | --- | --- |
+| Instructions | CALLM and RTM are illegal instructions (vector 4), not line F | UM30 12-4 says "unimplemented instruction"; 8-9 and 8-10 use that word for line A and line F only |
+| Interface | The MMUDIS input and the STATUS and REFILL outputs do not exist | signals for debugging hardware; `setMmuRegisters()` can clear TC.E |
+| PMMU instructions | A form with a bit set that the format shows as 0 is line F; so is PTEST with A = 0 and an address register | PRM 6-66: the field "must contain 0"; the rest not given |
+| PMMU instructions | The effective address must be control alterable | UM30 12-5 and the PRM, against UM30 9-63 ("CPU register or memory location") |
+| PMOVE | A TC that fails the check is loaded with E = 0 | UM30 9-54, 9-62, against PRM 6-47 |
+| PMOVE | The flush of the ATC comes before the MMU configuration exception | not given |
+| PLOAD | Searches and loads the entry whatever TT0 and TT1 are | UM30 9-55 speaks of TC.E only |
+| PLOAD, PTEST | With a TC that PMOVE cannot enable: an index field of 0 gives index 0, a page size below 256 bytes keeps address bits 31-8 | not given |
+| PTEST | Level 0 changes nothing but the MMUSR, not even the history bits | not given |
+| PTEST | Bits of the MMUSR that are undefined when I is set are 0; the address register gets 0 if no descriptor was read | undefined; not given |
+| Translation | TAS, CAS and CAS2 search the tables on an ATC miss, like any access | UM30 8-7, 9-4, against the example handler on 9-85 |
+| ATC | One history bit per entry, set by each use; the first entry without it from a rotating pointer is replaced, and the pointer clears the bits it passes | UM30 9-18: "pseudo least recently used", no algorithm |
+| ATC | An entry with M = 0 that a write finds is replaced in place | not given |
+| Table search | The limit of a root pointer applies to the first table index, not to the function code; with DT = 1 it is checked against TIA whatever FCL is | UM30 9-53, 9-23 |
+| Table search | The limit of an early termination is checked at the function code level too | UM30 9-22, 9-33; figure 9-28 leaves that level out |
+| Table search | DT = 2 is a table of short descriptors, 3 of long ones | UM30 9-21, 9-53, against one place on 9-34 |
+| Table search | The initial shift bits stay in the address of an early termination | UM30 9-34; 9-33 and 9-10 can be read as clearing them |
+| Table search | A user access sets no U in a descriptor with S = 1, nor in a later one | UM30 9-21; figure 9-29 can be read as setting it |
+| Table search | An indirect descriptor is not written, and its other bits do not count | figures 9-17 and 9-18 show no status bits |
+| Table search | Root pointer with DT = 1: the bits of its table address below the page size do not count | UM30 9-53 |
+| Caches | A hit is not used while the ATC holds an entry with B for the address: the access takes the bus error | UM30 6-3: "unless an invalid translation resides in the MMU" |
+| Caches | A bus error on an instruction prefetch is taken at once, as on the 68020 (until #181) | UM30 7-82: not before the word is used; 8-7: the processor "may delay" it |
+| Data cache | A misaligned write that misses with WA = 1 invalidates both long words that it touches, if they hold other tags | UM30 figure 6-4; its example 5 is partly unreadable |
+| Data cache | TAS's fill reads the port of the operand's byte again: one call more than the chip's cycles | `Bus::tasRead()` gives one byte |
+| Bursts | On an 8- or 16-bit port the whole line becomes invalid only if a cycle of the operand fails | UM30 6-19 against 6-15 |
+| 68EC030 | See [The MC68EC030](#the-mc68ec030): the register field of AC0, the undefined bits of ACUSR, the words that are line F, `MmuState`, 32 address bits | PRM 6-50, 6-52, 1-11, A-6 |
+| Time | The 68020's times (until #147) | UM30 section 11 |
+
+#### Not yet on the 68030
+
+- The bus error and address error frames, and going on with an instruction after a page fault (#140, #181). For now a
+  fault stacks the 68000's 7-word frame, as on the 68020. Its address is the logical one for a fault of the MMU, and the
+  one given to `Cpu::busError()`, a physical one, for a bus error that the `Bus` reports.
+- A bus error on an instruction prefetch that waits until the word is used (UM30 7-82, #181): here it is taken at once,
+  also for a word that is never used.
+- The 68030's own clocks (#147), and with them the effect of `termination` 1 and 2 on the length of a cycle.
 
 ### MC68040
 

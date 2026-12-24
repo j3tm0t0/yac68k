@@ -5,9 +5,10 @@
 //
 //   yac68k_bench [seconds per measurement, default 1] [model]
 //   yac68k_bench fixed bus|fast|step [million cycles, default 300] [model]
-// model: 68000 (the default), 68010, 68020 (instruction cache off) or 68020c (cache on), if the build has it. The
-// 68010 and 68020 run the same program; the bus error measurement is for the 68000 and 68010 only (the 68020's
-// frames $A and $B are not written yet).
+// model: 68000 (the default), 68010, 68020 or 68030 (caches off), 68020c or 68030c (caches on), if the build has it.
+// All run the same program, the 68030 with its MMU off (yac68k_mmu_bench measures it on); the bus error measurement is
+// for the 68000 and 68010 only (the frames $A and $B of the 68020 and 68030 are not written yet). The clocks of the
+// 68030 are the 68020's for now.
 // The second form runs the mixed loop for a fixed number of emulated cycles (run() through the Bus, run() with fast
 // pages, or step() with fast pages) and prints nothing else, for comparing
 // builds with a fixed amount of work (for example with the instructions retired that `/usr/bin/time -l` or
@@ -57,7 +58,7 @@ public:
         ram[addr] = (uint8_t)(value >> 8);
         ram[addr + 1] = (uint8_t)value;
     }
-    // 68020 only: one call per 32-bit bus cycle (the default would make two 16-bit calls)
+    // 68020 and 68030 only: one call per 32-bit bus cycle (the default would make two 16-bit calls)
     uint32_t read32(uint32_t addr, int) override {
         addr &= RAM_SIZE - 1;
         return (uint32_t)ram[addr] << 24 | (uint32_t)ram[addr + 1] << 16 | (uint32_t)ram[addr + 2] << 8 | ram[addr + 3];
@@ -123,7 +124,7 @@ void load(const uint16_t* prog, size_t n) {
     put(0x1100, kFaultHandler, sizeof kFaultHandler / sizeof kFaultHandler[0]);
 }
 
-// The model of the last argument, if it names one; sets cache for 68020c
+// The model of the last argument, if it names one; sets cache for 68020c and 68030c
 bool parseModel(const char* name, m68k::Model& model, bool& cache) {
     cache = false;
     if (strcmp(name, "68000") == 0) {
@@ -132,6 +133,9 @@ bool parseModel(const char* name, m68k::Model& model, bool& cache) {
         model = m68k::Model::M68010;
     } else if (strcmp(name, "68020") == 0 || strcmp(name, "68020c") == 0) {
         model = m68k::Model::M68020;
+        cache = name[5] == 'c';
+    } else if (strcmp(name, "68030") == 0 || strcmp(name, "68030c") == 0) {
+        model = m68k::Model::M68030;
         cache = name[5] == 'c';
     } else {
         return false;
@@ -148,12 +152,12 @@ bool selectModel(m68k::Cpu& cpu, m68k::Model model) {
     return true;
 }
 
-// After reset(): the 68020's CACR (reset clears it)
+// After reset(): CACR (reset clears it): the instruction cache, and the data cache of the 68030
 void startCache(m68k::Cpu& cpu, bool cache) {
     if (!cache) return;
     m68k::ControlRegisters c;
     cpu.getControlRegisters(c);
-    c.cacr = 1; // E
+    c.cacr = cpu.model() == m68k::Model::M68030 ? 0x101 : 1; // EI and ED, or E
     if (!cpu.setControlRegisters(c)) fprintf(stderr, "setControlRegisters() failed\n");
 }
 
@@ -256,7 +260,7 @@ int main(int argc, char** argv) {
         const bool modelName = (n == 5 || (n == 6 && v[5] == 'c')) && strncmp(v, "680", 3) == 0 && v[3] >= '0' &&
                                v[3] <= '9' && v[4] == '0';
         if (modelName || i > (strcmp(argv[1], "fixed") == 0 ? 3 : 1)) {
-            fprintf(stderr, "unknown model %s: 68000, 68010, 68020 or 68020c\n", argv[i]);
+            fprintf(stderr, "unknown model %s: 68000, 68010, 68020, 68020c, 68030 or 68030c\n", argv[i]);
             return 2;
         }
     }
@@ -283,7 +287,8 @@ int main(int argc, char** argv) {
     printf("mixed loop, fast pages:  %8.1f M emulated cycles/s, %.1f M with step()\n", fast.cyclesPerSec / 1e6,
            fastStepped / 1e6);
 
-    if (model == m68k::Model::M68020) return 0; // no bus error measurement yet (see the top)
+    // No bus error measurement yet (see the top)
+    if (model == m68k::Model::M68020 || model == m68k::Model::M68030) return 0;
     load(kFault, sizeof kFault / sizeof kFault[0]);
     board.faults = false;
     uint64_t okLoop = loopCycles(cpu, 0x1000);

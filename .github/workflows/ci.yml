@@ -99,6 +99,9 @@ jobs:
             echo 'The 68020 (instruction cache off, then on):'
             build-020-ON/yac68k_bench 1 68020
             build-020-ON/yac68k_bench 1 68020c
+            echo 'The 68030 (MMU off; caches off, then on), then with the MMU:'
+            build-030/yac68k_bench 1 68030
+            build-030/yac68k_bench 1 68030c
             build-030/yac68k_mmu_bench
             build-040/yac68k_mmu_bench
             echo '```'
