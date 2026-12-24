@@ -144,12 +144,14 @@ void setHandlers(bool full) {
 // instruction. compare() checks where it has gone: one step more would let a branch that is not taken pass
 void go() {
     Registers r;
+    cpu.getRegisters(r);
     int n = 0;
     bool again;
     do {
+        const uint32_t before = r.pc;
         cpu.step();
         cpu.getRegisters(r);
-        if (r.pc == CODE) waits++;
+        if (before == CODE && r.pc == CODE) waits++; // not the RTE of a handler that returns to the instruction
         again = r.pc == CODE || (r.pc >= HANDLERS && r.pc < HANDLERS + 64 * SLOT && r.pc % SLOT != 0);
     } while (again && ++n < 200000);
     if (again) check("the instruction does not end", 1, 0);
