@@ -779,10 +779,11 @@ calling the Bus. Use it only for memory without side effects and without bus err
 - `read` and `write` are separate. `nullptr` means "call the Bus" (the default). For ROM, give `read` and leave
   `write` as `nullptr`, so that writes still reach the Bus.
 - User (FC 1, 2) and supervisor (FC 5, 6) accesses have separate tables. Map both if both see the same memory.
-- All memory accesses except TAS and MOVES (68010 and later) use the tables, including instruction fetches and the vector
-  reads of the reset and of exceptions.
-- An access through a fast page takes the same time as one through the Bus without wait states (4 cycles on the 68000
-  and 68010), and cannot have a bus error. On the 68020 and 68030 the wait states of its bus class still count.
+- All memory accesses except TAS, MOVES (68010 and later), CAS and CAS2 (68020 and later) use the tables, including
+  instruction fetches and the vector reads of the reset and of exceptions.
+- An access through a fast page counts 4 cycles on the 68000 and 68010. On the 68020 and 68030 it counts like bus
+  cycles of the page's bus class, with the class's port width (32 bits if the class gives none) and wait states. It
+  cannot have a bus error.
 - TAS does not use the table: it always calls `tasRead()` / `tasWrite()` (by default `read8()` / `write8()`). If
   programs use TAS on memory that is mapped as a fast page, the Bus must also handle that memory. The same holds for
   the operand of MOVES on the 68010 and later, whatever its function code (this library's choice: SFC and DFC can name any
