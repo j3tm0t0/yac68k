@@ -14,7 +14,8 @@
 //   v = fpu.execute(c, address, data);
 //   store data, if transfer is kControlOut, or kOperandOut and fpu.storesData()
 //   the store of kOperandOut or kControlOut fails: fpu.undoStore(), and the instruction starts again later
-//   v not 0: take it after the instruction, PC of the next one, frame fpu.frameFormat(): $2 or $3
+//   v not 0: take it after the instruction, PC of the next one, frame fpu.frameFormat(): $2 or $3. If the frame cannot
+//   be written: fpu.undoStore(), as above; also for the exceptions of condition() and unimplementedCondition()
 //
 // FMOVEM of FP registers with the list in the instruction: pendingException(), then registerList() with readRegister()
 // or writeRegister(); a failed access: undoStore(). FBcc and FNOP: pendingException(), then condition(). FScc, FDBcc
@@ -74,8 +75,9 @@ public:
     // After execute() of kOperandOut: whether data is to be stored. False only for vector 55
     bool storesData() const { return storesData_; }
     // After execute() of kOperandOut or kControlOut, or registerList(), if an access failed and the instruction will
-    // start again: FPSR, FPIAR, used() and pendingException() are as before it. So a NULL state stays NULL (UM60 6-36,
-    // D-17: the instruction has not been executed)
+    // start again; also after execute(), condition() or unimplementedCondition() has returned a vector, if the frame of
+    // that exception could not be written: FPSR, FPIAR, used() and pendingException() are as before it. So a NULL state
+    // stays NULL (UM60 6-36, D-17: the instruction has not been executed). Not after a vector that was pending before
     void undoStore();
     // FMOVEM of FP registers: as FpuRegisters::registerList(), and remembers the state for undoStore()
     int registerList(const Command& c, uint32_t dn, uint8_t list[8]);
@@ -111,7 +113,7 @@ private:
     struct {
         uint32_t fpsr, fpiar;
         bool used;
-    } before_; // the last kOperandOut, kControlOut or registerList()
+    } before_; // the last execute(), registerList(), condition() or unimplementedCondition()
 
     void remember();
 

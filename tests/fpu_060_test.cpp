@@ -464,6 +464,19 @@ void testLiteral() {
     CHECK_EQ(fpu.used(), 1);
     fpu.undoStore();
     CHECK_EQ(fpu.used(), 0);
+    // Exceptions whose frame cannot be written (UM 8-17: the instruction starts again)
+    cases += 2;
+    CHECK_EQ(fpu.unimplementedCondition(0x1234), 11);
+    fpu.undoStore();
+    CHECK_EQ(fpu.used(), 0);
+    CHECK_EQ(fpu.instructionAddress(), 0);
+    writeControl(fpu, 0x8000, 0x01000000, 7);
+    bool result = false;
+    CHECK_EQ(fpu.condition(0x12, result), 48);
+    fpu.undoStore();
+    CHECK_EQ(fpu.pendingException(), 0);
+    CHECK_EQ(fpu.status(), 0x01000000);
+    CHECK_EQ(fpu.instructionAddress(), 7);
 }
 
 // --- Pending exceptions, words that execute() does not know, control registers

@@ -24,6 +24,7 @@ namespace detail {
 // have pushed; src/m68040_core.inc), and no trace exception follows. RTE to an odd address keeps the SR and SP as they
 // were before the RTE (rte060()). While inGroup0_ is set it is a double fault: addressError() does not call this then
 template <int MODEL> void Core<MODEL>::addressError060(uint32_t addr) {
+    fpu060_->undo_ = false; // at the odd vector of an FP exception, whose frame is written
     const uint16_t old = getSR();
     inGroup0_ = true; // a bus error from here on halts
     faultTiming020(3);
@@ -46,7 +47,7 @@ template <int MODEL> void Core<MODEL>::addressError060(uint32_t addr) {
 // instruction fetch, and RE or WE. Until #193: the registers that the instruction has changed are not restored, SIZE
 // and MA are 0, and the SR is the one at the time of the fault
 template <int MODEL> void Core<MODEL>::accessError060(uint32_t addr, bool write, int fc) {
-    fpUndo060(); // the store of an FMOVE failed: the FPU as before it (src/m68060_fp.inc)
+    fpUndo060(); // an access of an FP instruction or the frame of its exception failed (src/m68060_fp.inc)
     const uint16_t old = getSR();
     const bool fetch = fc == FC_USER_PROG || fc == FC_SUPER_PROG;
     const uint32_t fslw = (write ? 1u << 23 : 2u << 23) | (uint32_t)(fc & 7) << 16 | (fetch ? 0x8000u : 0) |

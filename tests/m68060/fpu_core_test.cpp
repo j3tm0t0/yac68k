@@ -890,6 +890,141 @@ void testNull() {
     }
 }
 
+// A bus error in the exception of an FP instruction itself: at each byte of its frame, in the read of the vector and at
+// the handler. The stacked PC is that of the instruction, which starts again, "the remaining exceptions are
+// regenerated" (UM 8-17); so the FPU must be as before it, and the second time gives what an undisturbed run gives. An
+// and SSP are not compared, only set again for the second run: a handler cannot continue from an access error yet
+// (#193). An exception that was pending before stays pending, and with the FPU disabled nothing changes.
+void testFrameFaults() {
+    static const struct {
+        Step s;
+        int vector, format;
+    } kCases[] = {
+        {{"FMOVE.P (A0),FP0", {0xf210, 0x4c00}, 2}, 55, 2},
+        {{"FMOVE.P FP0,(A0)", {0xf210, 0x6c00}, 2}, 55, 2},
+        {{"FMOVE.L FP0,(A0)+", {0xf218, 0x6000}, 2}, 52, 3},
+        {{"FMOVE.L FP0,D0", {0xf200, 0x6000}, 2}, 52, 3},
+        {{"FMOVE.X FP1,(A0)", {0xf210, 0x6880}, 2}, 55, 3},
+        {{"FSIN.X FP0,FP1", {0xf200, 0x008e}, 2}, 11, 2},
+        {{"FMOVECR #0,FP0", {0xf200, 0x5c00}, 2}, 11, 2},
+        {{"FST (A0)", {0xf250, 0x000f}, 2}, 11, 2},
+        {{"FDBF D1,*+2", {0xf249, 0x0000, 0x0000}, 3}, 11, 2},
+        {{"FTRAPT", {0xf27c, 0x000f}, 2}, 11, 2},
+        {{"FBGT.W", {0xf292, 0x0010}, 2}, 48, 0},
+        {{"FBGT.L", {0xf2d2, 0x0000, 0x0010}, 3}, 48, 0},
+    };
+    const Extended fp[8] = {kInf, kDen, kX1, kX1, kX1, kX1, kX1, kX1};
+    for (const auto& c : kCases) {
+        const int size = c.format ? 12 : 8;
+        for (int null = 0; null < 2; null++) {
+            // From the NULL state (after a reset FP0 and FP1 are NANs) without enabled exceptions some cases have none
+            if (null && c.vector != 11 && c.s.words[1] != 0x4c00 && c.s.words[1] != 0x6c00) continue;
+            m68k::Registers r;
+            const auto prepare = [&] {
+                t.reset();
+                if (!null) t.setFpu(fp, 0xa000, 0x01000000, 7); // BSUN and OPERR enabled, NAN set
+            };
+            prepare();
+            check(c.s.name, "vector", (unsigned)runWords(c.s.words, c.s.length, 0x2000, r), (unsigned)c.vector);
+            M68060FpuRegisters want;
+            t.fpu.getRegisters(want);
+            const uint32_t frame[] = {t.bus.memory.get(r.ssp, 4), t.bus.memory.get(r.ssp + 4, 4),
+                                      t.bus.memory.get(r.ssp + 8, 4)};
+            check(c.s.name, "format word", frame[1] & 0xffff, (unsigned)(c.format << 12 | c.vector * 4));
+            const uint32_t first = frameWord();
+            for (int at = 0; at < size + 5; at++) { // the frame, the vector, the two words of the handler
+                cases++;
+                prepare();
+                const model060::State before = t.m.state;
+                t.bus.fail = true;
+                t.bus.failProgram = at > size;
+                t.bus.failAt = at < size ? kSsp - (uint32_t)size + (uint32_t)at
+                             : at == size ? 4 * (uint32_t)c.vector + 1 : handler(c.vector) + (uint32_t)(at - size - 1);
+                const int v = runWords(c.s.words, c.s.length, 0x2000, r);
+                check(c.s.name, "bus error in the exception taken", t.bus.fail, 0);
+                t.bus.fail = t.bus.failProgram = false;
+                check(c.s.name, "vector after the bus error", (unsigned)v, 2);
+                check(c.s.name, "format of the access error", t.bus.memory.get(r.ssp + 6, 2), 0x4008);
+                if (at <= size) check(c.s.name, "PC of the access error", t.bus.memory.get(r.ssp + 2, 4), kCode);
+                t.compareFpu(c.s.name, before);
+                if (at & 1) { // the handler of the access error saves the FPU
+                    check(c.s.name, "FSAVE after the bus error", frameWord(), null ? kNull : kIdle);
+                    t.settle();
+                    continue;
+                }
+                check(c.s.name, "vector again", (unsigned)runWords(c.s.words, c.s.length, 0x2000, r),
+                      (unsigned)c.vector);
+                for (uint32_t i = 0; i < (uint32_t)size / 4; i++) {
+                    check(c.s.name, "frame again", t.bus.memory.get(r.ssp + 4 * i, 4), frame[i]);
+                }
+                M68060FpuRegisters got;
+                t.fpu.getRegisters(got);
+                check(c.s.name, "FPSR again", got.fpsr, want.fpsr);
+                check(c.s.name, "FPIAR again", got.fpiar, want.fpiar);
+                check(c.s.name, "FSAVE again", frameWord(), first);
+                t.settle();
+            }
+            // The exception has been taken, also with an odd vector (an address error at once): a bus error of a later
+            // instruction does not undo it
+            for (int odd = 0; odd < 2; odd++) {
+                cases++;
+                prepare();
+                if (odd) t.both(4 * (uint32_t)c.vector, 4, handler(c.vector) + 1);
+                check(c.s.name, "vector, or address error", (unsigned)runWords(c.s.words, c.s.length, 0x2000, r),
+                      odd ? 3u : (unsigned)c.vector);
+                if (odd) t.both(4 * (uint32_t)c.vector, 4, handler(c.vector));
+                const uint16_t move[] = {0x2010}; // MOVE.L (A0),D0
+                t.bus.fail = true;
+                t.bus.failAt = 0x3000;
+                check(c.s.name, "bus error later", (unsigned)runWords(move, 1, 0x2000, r), 2);
+                t.bus.fail = false;
+                M68060FpuRegisters got;
+                t.fpu.getRegisters(got);
+                check(c.s.name, "FPSR later", got.fpsr, want.fpsr);
+                check(c.s.name, "FPIAR later", got.fpiar, want.fpiar);
+                check(c.s.name, "FSAVE later", frameWord(), first);
+                t.settle();
+            }
+        }
+    }
+    // Exceptions that are not of the instruction: vector 55 is pending
+    static const struct {
+        Step s;
+        bool disabled;
+        int size;
+    } kOthers[] = {
+        {{"FNOP, pending", {0xf280, 0}, 2}, false, 8},
+        {{"FSIN.X FP0,FP1, pending", {0xf200, 0x008e}, 2}, false, 8},
+        {{"FNOP, disabled", {0xf280, 0}, 2}, true, 16},
+        {{"FSIN.X FP0,FP1, disabled", {0xf200, 0x008e}, 2}, true, 16},
+        {{"FMOVE.P FP0,(A0), disabled", {0xf210, 0x6c00}, 2}, true, 16},
+        {{"FST (A0), disabled", {0xf250, 0x000f}, 2}, true, 16},
+    };
+    const uint16_t packed[] = {0xf210, 0x6c00};
+    for (const auto& c : kOthers) {
+        for (int at = 0; at < c.size; at += 2) {
+            cases++;
+            m68k::Registers r;
+            t.reset();
+            t.setFpu(fp, 0xa000, 0x01000000, 7);
+            check(c.s.name, "FMOVE.P FP0,(A0)", (unsigned)runWords(packed, 2, 0x2000, r), 55);
+            model060::State before = t.m.state;
+            before.pending = 55;
+            before.fpiar = kCode;
+            M68060FpuRegisters now;
+            t.fpu.getRegisters(now);
+            before.fpsr = now.fpsr;
+            t.bus.fail = true;
+            t.bus.failAt = kSsp - (uint32_t)c.size + (uint32_t)at;
+            check(c.s.name, "vector", (unsigned)runWords(c.s.words, c.s.length, 0x2000, r, c.disabled), 2);
+            check(c.s.name, "bus error taken", t.bus.fail, 0);
+            t.bus.fail = false;
+            t.compareFpu(c.s.name, before);
+            t.settle();
+        }
+    }
+}
+
 // MOVEC to the PCR turns the FPU off and on; EDEBUG and ESS do not (UM 3-5)
 void testMovec() {
     const char* const name = "MOVEC D1,PCR";
@@ -1405,8 +1540,7 @@ void testRandom() {
         if (g.chance(3)) {
             Extended fp[8];
             for (int n = 0; n < 8; n++) fp[n] = g.chance(3) ? g.operand() : t.m.state.fp[n];
-
-                           uint32_t fpcr = t.m.state.fpcr;
+            uint32_t fpcr = t.m.state.fpcr;
             if (g.chance(3)) fpcr = (g.chance(2) ? g.word() & 0xff00 : 0) | (g.word() & 0xb0);
             const uint32_t fpsr = g.chance(3) ? g.word() & 0x0ffffff8 : t.m.state.fpsr;
             t.setFpu(fp, fpcr, fpsr, t.m.state.fpiar);
@@ -1515,6 +1649,7 @@ int main() {
     testPending();
     testFrames();
     testNull();
+    testFrameFaults();
     testMovec();
     testFetch();
     testBadRegisters();

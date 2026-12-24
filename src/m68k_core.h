@@ -492,6 +492,7 @@ public:
     void opLpstop060(uint16_t op);
     // 68060, the FP instructions (src/m68060_fp.inc)
     void fpException060(int format, int vector, uint32_t pc, uint32_t address);
+    void fpOwnException060(int format, int vector, uint32_t address);
     bool fpRte060(uint32_t sp, uint16_t sr, uint32_t pc);
     void fpUndo060();
     bool fpDisabled060() const;

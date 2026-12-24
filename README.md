@@ -855,10 +855,10 @@ bool start060(m68k::Cpu& cpu) {
   FP instruction takes vector 11 with frame $4 (UM60 3-5, 8-9), and the FPU keeps its registers and a pending
   exception. FSAVE and FRESTORE do too, in both modes, before the privilege check. In user mode this is a choice: 3-5
   says "any attempt to execute a floating-point instruction" and 8-9 "an MC68881 instruction", and the MC68LC060 and
-  MC68EC060, which have no FPU, take the same exception for them (A-1, B-1); against it, 8-10 gives FSAVE and FRESTORE
-  in user mode the privilege violation without a condition. An operating system that switches tasks with the FPU off
-  has to clear DFP before FSAVE, or handle FSAVE in its vector 11 handler. Its registers are not part of `CpuState`,
-  as on the 68040. The order of the checks, the frames and the choices are in
+  MC68EC060, which have no FPU, take the same exception for them (A-1, B-1); against it, 8-10, D-13 and D-16
+  give FSAVE and FRESTORE in user mode the privilege violation without a condition. An operating system that switches
+  tasks with the FPU off has to clear DFP before FSAVE, or handle FSAVE in its vector 11 handler. Its registers are not
+  part of `CpuState`, as on the 68040. The order of the checks, the frames and the choices are in
   [docs/fpu.md](docs/fpu.md#in-the-cpu-of-the-mc68060).
 - BKPT, MOVES, CAS without a match and an odd branch target are as on the 68040. For the odd target this is a choice
   (UM60 8-7 names the branch, jump and subroutine call, but neither a Bcc that is not taken nor the order of the
@@ -875,8 +875,8 @@ bool start060(m68k::Cpu& cpu) {
   second word other than $01C0 it is a line F exception in both modes (a choice, by the priorities of Table 8-3).
 - Not yet: address translation, access errors that can be continued (a bus error on an instruction fetch is taken at
   the fetch, also for a word that is never used, with the PC of the instruction that fetched it; #193), the copy of
-  BUSCR's L and LE to SL and SLE on an exception (#195), the caches, the 68060 timing (the times of the 68020 for now)
-  and the MC68LC060 and MC68EC060. The design is in #18.
+  BUSCR's L and LE to SL and SLE on an exception (#195), the caches, saving the state of the FPU, the 68060 timing
+  (the times of the 68020 for now) and the MC68LC060 and MC68EC060. The design is in #18.
 
 ### Running: reset(), step() and run()
 

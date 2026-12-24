@@ -1913,10 +1913,10 @@
 @ fpu_060_test
 
 [MC68060 FPU: FNOP keeps the NULL state]
-- if (pending_) return pending_;
+- remember();
 - used_ = true;
 - if (!evaluate
-+ if (pending_) return pending_;
++ remember();
 + if (!evaluate
 @ fpu_060_test
 
@@ -1930,7 +1930,9 @@
 
 [MC68060 FPU: FScc does not report a pending exception]
 - if (pending_) return pending_;
+- remember();
 - fpiar_ = address;
++ remember();
 + fpiar_ = address;
 @ fpu_060_test
 
@@ -4770,19 +4772,17 @@
 @ m68060/fpu_core_test
 
 [MC68060 core FP: the exception of FMOVE to memory has the address of the instruction]
-- if (vector) return fpException060(format, vector, pc_ + 2, addr);
-+ if (vector) return fpException060(format, vector, frameInstr_, addr);
+- if (format) fpException060(format, vector, pc_ + 2, address);
++ if (format) fpException060(format, vector, format == 3 ? frameInstr_ : pc_ + 2, address);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: BSUN has the address of the next instruction]
-- const int vector = fpu060_->calls_->condition(*fpu060_, op, result);
-- if (vector) return exception(vector, frameInstr_, 4);
-+ const int vector = fpu060_->calls_->condition(*fpu060_, op, result);
-+ if (vector) return exception(vector, pc_ + 2, 4);
+- else exception(vector, frameInstr_, 4);
++ else exception(vector, pc_ + 2, 4);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: an odd target matters only if FBcc branches]
-- if (vector) return exception(vector, frameInstr_, 4);
+- if (vector) return fpOwnException060(0, vector, 0);
 - if (target & 1) addressError(target, false, true);
 - if (result) return jump(target);
 - if (isLong) {
@@ -4792,7 +4792,7 @@
 - readExt();
 - prefetch();
 - }
-+ if (vector) return exception(vector, frameInstr_, 4);
++ if (vector) return fpOwnException060(0, vector, 0);
 + if (result && (target & 1)) addressError(target, false, true);
 + if (result) return jump(target);
 + if (isLong) {
@@ -5089,3 +5089,37 @@
 - (ird_ == 0xf800 ? 6 : 4)
 + 4
 @ m68060/unimplemented_test
+
+[MC68060 core FP: a bus error on the frame of an exception keeps the FPU's changes]
+- fpu060_->undo_ = true;
+- if (format) fpException060(format, vector, pc_ + 2, address);
++ if (format) fpException060(format, vector, pc_ + 2, address);
+@ m68060/fpu_core_test
+
+[MC68060 core FP: a later bus error undoes an exception that was taken]
+- else exception(vector, frameInstr_, 4);
+- fpu060_->undo_ = false;
++ else exception(vector, frameInstr_, 4);
+@ m68060/fpu_core_test
+
+[MC68060 core FP: a later bus error undoes an exception with an odd vector]
+- fpu060_->undo_ = false;
+- const uint16_t old = getSR();
+- inGroup0_ = true;
++ const uint16_t old = getSR();
++ inGroup0_ = true;
+@ m68060/fpu_core_test
+
+[MC68060 FPU: BSUN is not remembered]
+- remember();
+- used_ = true;
+- if (!evaluate(predicate, result) || !(fpcr_ >> 8 & kBsun)) return kNoException;
++ used_ = true;
++ if (!evaluate(predicate, result) || !(fpcr_ >> 8 & kBsun)) return kNoException;
+@ m68060/fpu_core_test
+
+[MC68060 FPU: FScc, FDBcc and FTRAPcc are not remembered]
+- remember();
+- fpiar_ = address;
++ fpiar_ = address;
+@ m68060/fpu_core_test

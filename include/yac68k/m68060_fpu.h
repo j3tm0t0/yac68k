@@ -63,7 +63,7 @@ private:
     friend struct M68060FpuAccess; // src/m68060_fpu.cpp
     template <int MODEL> friend class detail::Core;
     const detail::Fpu060Calls* calls_;
-    bool undo_; // during the store of an FMOVE to memory: a bus error calls undoStore()
+    bool undo_; // during accesses to memory: a bus error calls undoStore()
     fpu::Fpu060 fpu_;
 };
 

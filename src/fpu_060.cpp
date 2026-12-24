@@ -285,6 +285,7 @@ void Fpu060::undoStore() {
 
 int Fpu060::condition(uint16_t predicate, bool& result) {
     if (pending_) return pending_;
+    remember();
     used_ = true;
     if (!evaluate(predicate, result) || !(fpcr_ >> 8 & kBsun)) return kNoException;
     const Extended none = {0, 0};
@@ -294,6 +295,7 @@ int Fpu060::condition(uint16_t predicate, bool& result) {
 
 int Fpu060::unimplementedCondition(uint32_t address) {
     if (pending_) return pending_;
+    remember();
     fpiar_ = address;
     used_ = true;
     frameFormat_ = 2;
