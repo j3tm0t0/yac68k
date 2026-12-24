@@ -512,11 +512,10 @@ template <int MODEL> bool Core<MODEL>::gateRead(uint32_t& addr, uint16_t& v, boo
         faultMode_ = rmwDone_ ? FAULT_SKIP_WRITE : FAULT_NONE;
         return true;
     }
-    if (faultMode_ == FAULT_SKIP_WRITE) { // RM on an instruction that is not TAS (a frame made up): a read of its own
-        faultMode_ = FAULT_NONE;
-        return false;
-    }
-    addr = rerunAddress(word, false); // FAULT_RERUN
+    // FAULT_RERUN. FAULT_SKIP_WRITE before a read: RM on an instruction that is not TAS (a frame made up), so the read is
+    // the instruction's own, at its own address (checked for odd there, as the gate skipped the check)
+    if (faultMode_ == FAULT_SKIP_WRITE) faultAddr_ = addr;
+    addr = rerunAddress(word, false);
     return false;
 }
 
