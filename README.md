@@ -389,8 +389,8 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     FSAVE that reads "not ready" from the save register starts again, so that interrupts in between use frame $0. While
     an instruction waits, `pc()` and `Registers::pc` give its address and `Registers::prefetch` its first two words, and
     `CpuState` holds the dialog (`copState` and the fields after it): a state saved then continues in another `Cpu`
-    with the same coprocessor state. `setRegisters()`, `reset()` and a change to a model without the interface give
-    the waiting instruction up; a change of model runs it again from its start.
+    with the same coprocessor state. `setRegisters()`, `reset()` and any change of model (also between the 68020 and
+    the 68EC020) give the waiting instruction up: it runs again from its start.
   - With T1 set, an instruction is traced when the coprocessor has finished it; a post-instruction exception is
     stacked below the trace frame, as a trap is. With T0 only, cpGEN is never traced (UM20 7.5.2.5: only the transfer
     status register and scanPC primitive, which is not served, would make it a change of flow), and a conditional
