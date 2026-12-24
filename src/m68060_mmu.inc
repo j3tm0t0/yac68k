@@ -48,7 +48,7 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
         u.fault_ = denied ? mmu060::TTR | mmu060::WP : mmu060::TTR;
         return !denied;
     }
-    const uint32_t tc = u.mmu_.tc;
+    const uint32_t tc = tcOf(u);
     if (!(tc & TC040_E)) { // DCO 9-8, DWO 5, DCI 4-3
         mode = (tc >> (unit == 0 ? 8 : 3)) & 3;
         if (!(write && (tc & 0x20))) return true;

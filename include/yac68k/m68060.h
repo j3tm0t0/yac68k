@@ -12,6 +12,8 @@
 //   if (!cpu.setModel(m68k::Model::M68060)) ... // not in this build, or an object is missing
 //   cpu.reset();
 //
+// The MC68LC060 (Model::M68LC060) and MC68EC060 (Model::M68EC060) have no FPU: cpu.set68060(&unit, nullptr), without
+// yac68k/m68060_fpu.h and its library.
 // Each Cpu needs its own objects. They must exist as long as the Cpu uses them, and are state, not configuration.
 // Nothing here allocates memory. Still in progress (README, "CPU model").
 #pragma once
@@ -42,8 +44,8 @@ struct Mmu060Registers {
 // The two control registers that only the MC68060 has (Cpu::getControl060Registers(), setControl060Registers())
 struct Control060Registers {
     uint32_t buscr = 0; // bus control (UM 7-4, 7-5): L 31, SL 30, LE 29, SLE 28
-    // Processor configuration (UM 3-5): identification 31-16 ($0430) and revision 15-8, which MOVEC does not change;
-    // EDEBUG 7, DFP 1, ESS 0
+    // Processor configuration (UM 3-5): identification 31-16 ($0430; $0431 on the MC68LC060 and MC68EC060, UM A-1,
+    // B-1) and revision 15-8, which MOVEC does not change; EDEBUG 7, DFP 1, ESS 0
     uint32_t pcr = 0;
 };
 

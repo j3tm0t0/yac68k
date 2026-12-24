@@ -6,6 +6,7 @@
 
 #include "fpu_040_model.h"
 #include "fpu_cases.h"
+#include "fpu_codes_cases.h"
 
 using namespace m68k::fpu;
 using namespace fpu_cases;
@@ -353,90 +354,92 @@ void testRegisterTraps() {
         uint32_t fpcr;
         int vector;
         FrameKind frame;
-        uint32_t exc; // EXC and AEXC
+        uint32_t status; // FPSR without the quotient. Before: all four condition codes, and all of EXC
         bool stored;
         Extended result;
         Fields f;
     } kCases[] = {
+        // The condition codes are those of the result, also if it is not stored (UM 9-4). Choice: they stay with OVFL
+        // and UNFL, where software makes the result, and with unsupported types.
         // SNAN, OPERR and DZ trap only if enabled; UNIMP frame with E1 (UM 9-27 to 9-36, 9-44, 9-46)
-        {"SNAN off", 0x22, kX1, kSn, 0, 0, kFrameIdle, 0x4080, true, {0x7fff, 0xc000000000000001ULL}, {}},
-        {"SNAN", 0x22, kX1, kSn, 0x4000, 54, kFrameUnimplemented, 0x4080, false, kX0,
+        {"SNAN off", 0x22, kX1, kSn, 0, 0, kFrameIdle, 0x01004080, true, {0x7fff, 0xc000000000000001ULL}, {}},
+        {"SNAN", 0x22, kX1, kSn, 0x4000, 54, kFrameUnimplemented, 0x01004080, false, kX0,
          {w | 0x22, 0, 3, 0, 1, 0, 0, kSn, kX1, kX0, 0, 0}},
-        {"SNAN in the destination", 0x20, kSn, kX0, 0x4400, 54, kFrameUnimplemented, 0x4080, false, kX0,
+        {"SNAN in the destination", 0x20, kSn, kX0, 0x4400, 54, kFrameUnimplemented, 0x01004080, false, kX0,
          {w | 0x20, 0, 1, 3, 1, 0, 0, kX0, kSn, kX0, 0, 0}},
-        {"SNAN, FTST: no destination operand", 0x3a, k3, kSn, 0x4000, 54, kFrameUnimplemented, 0x4080, false, kX0,
+        {"SNAN, FTST: no destination operand", 0x3a, k3, kSn, 0x4000, 54, kFrameUnimplemented, 0x01004080, false, kX0,
          {w | 0x3a, 0, 3, 0, 1, 0, 0, kSn, kX0, kX0, 0, 0}},
-        {"SNAN, FCMP", 0x38, k3, kSn, 0x4000, 54, kFrameUnimplemented, 0x4080, false, kX0,
+        {"SNAN, FCMP", 0x38, k3, kSn, 0x4000, 54, kFrameUnimplemented, 0x01004080, false, kX0,
          {w | 0x38, 0, 3, 0, 1, 0, 0, kSn, k3, kX0, 0, 0}},
-        {"OPERR off", 0x28, kInf, kInf, 0, 0, kFrameIdle, 0x2080, true, {0x7fff, ~(uint64_t)0}, {}},
-        {"OPERR", 0x28, kInf, kInf, 0x2000, 52, kFrameUnimplemented, 0x2080, false, kX0,
+        {"OPERR off", 0x28, kInf, kInf, 0, 0, kFrameIdle, 0x01002080, true, {0x7fff, ~(uint64_t)0}, {}},
+        {"OPERR", 0x28, kInf, kInf, 0x2000, 52, kFrameUnimplemented, 0x01002080, false, kX0,
          {w | 0x28, 0, 2, 2, 1, 0, 0, kInf, kInf, kX0, 0, 0}},
-        {"OPERR, FSQRT: $04 becomes $05", 0x04, k3, {0xbfff, kOne}, 0x2000, 52, kFrameUnimplemented, 0x2080, false, kX0,
-         {w | 0x05, 0, 0, 0, 1, 0, 0, {0xbfff, kOne}, kX0, kX0, 0, 0}},
-        {"OPERR, FDSQRT", 0x45, k3, {0xbfff, kOne}, 0x2000, 52, kFrameUnimplemented, 0x2080, false, kX0,
+        {"OPERR, FSQRT: $04 becomes $05", 0x04, k3, {0xbfff, kOne}, 0x2000, 52, kFrameUnimplemented, 0x01002080, false,
+         kX0, {w | 0x05, 0, 0, 0, 1, 0, 0, {0xbfff, kOne}, kX0, kX0, 0, 0}},
+        {"OPERR, FDSQRT", 0x45, k3, {0xbfff, kOne}, 0x2000, 52, kFrameUnimplemented, 0x01002080, false, kX0,
          {w | 0x45, 0, 0, 0, 1, 0, 0, {0xbfff, kOne}, kX0, kX0, 0, 0}},
-        {"DZ off", 0x20, {0xbfff, kOne}, kX0, 0, 0, kFrameIdle, 0x0410, true, {0xffff, 0}, {}},
-        {"DZ", 0x64, k3, kX0, 0x0400, 50, kFrameUnimplemented, 0x0410, false, kX0,
+        {"DZ off", 0x20, {0xbfff, kOne}, kX0, 0, 0, kFrameIdle, 0x0a000410, true, {0xffff, 0}, {}},
+        {"DZ", 0x64, k3, kX0, 0x0400, 50, kFrameUnimplemented, 0x02000410, false, kX0,
          {w | 0x64, 0, 1, 0, 1, 0, 0, kX0, k3, kX0, 0, 0}},
-        {"only another exception is enabled", 0x20, k3, kX0, 0xfb00, 0, kFrameIdle, 0x0410, true, kInf, {}},
+        {"only another exception is enabled", 0x20, k3, kX0, 0xfb00, 0, kFrameIdle, 0x02000410, true, kInf, {}},
         // Unsupported types, whatever is enabled: BUSY with E1. EXC is cleared, AEXC stays (choice)
-        {"denormalized source", 0x00, kX1, {0x8000, 1}, 0, 55, kFrameBusy, 0, false, kX0,
+        {"denormalized source", 0x00, kX1, {0x8000, 1}, 0, 55, kFrameBusy, 0x0f000000, false, kX0,
          {w | 0x00, 0, 4, 0, 1, 0, 0, {0x8000, 1}, kX0, kX0, 0, 0}},
-        {"denormalized destination", 0x23, {0, 5}, kX1, 0, 55, kFrameBusy, 0, false, kX0,
+        {"denormalized destination", 0x23, {0, 5}, kX1, 0, 55, kFrameBusy, 0x0f000000, false, kX0,
          {w | 0x23, 0, 0, 4, 1, 0, 0, kX1, {0, 5}, kX0, 0, 0}},
         {"denormalized destination that is not read", 0x04, {0, 5}, kX1, 0, 0, kFrameIdle, 0, true, kX1, {}},
-        {"FSQRT, unnormalized", 0x04, kX1, {0x3fff, 1}, 0, 55, kFrameBusy, 0, false, kX0,
+        {"FSQRT, unnormalized", 0x04, kX1, {0x3fff, 1}, 0, 55, kFrameBusy, 0x0f000000, false, kX0,
          {w | 0x05, 0, 4, 0, 1, 0, 0, {0x3fff, 1}, kX0, kX0, 0, 0}},
-        {"unnormalized zero (choice)", 0x22, kX1, {0x3fff, 0}, 0, 55, kFrameBusy, 0, false, kX0,
+        {"unnormalized zero (choice)", 0x22, kX1, {0x3fff, 0}, 0, 55, kFrameBusy, 0x0f000000, false, kX0,
          {w | 0x22, 0, 4, 0, 1, 0, 0, {0x3fff, 0}, kX1, kX0, 0, 0}},
-        {"denormalized with SNAN (choice)", 0x22, kSn, {0, 1}, 0xff00, 55, kFrameBusy, 0, false, kX0,
+        {"denormalized with SNAN (choice)", 0x22, kSn, {0, 1}, 0xff00, 55, kFrameBusy, 0x0f000000, false, kX0,
          {w | 0x22, 0, 4, 3, 1, 0, 0, {0, 1}, kSn, kX0, 0, 0}},
         // OVFL and UNFL always trap. FMOVE, FABS and FNEG: UNIMP, E1, the intermediate result in FPTEMP (UM 9-45 to
         // 9-47)
-        {"FSMOVE, OVFL: rounded", 0x40, kX1, {0xbfff + 128, 0x8000018000000000ULL}, 0, 53, kFrameUnimplemented, 0x1248,
-         false, kX0,
+        {"FSMOVE, OVFL: rounded", 0x40, kX1, {0xbfff + 128, 0x8000018000000000ULL}, 0, 53, kFrameUnimplemented,
+         0x0f001248, false, kX0,
          {w | 0x40, 0, 0, 0, 1, 0, 0, {0xbfff + 128, 0x8000018000000000ULL}, {0xbfff + 128, 0x8000020000000000ULL}, kX0,
           0, 0}},
-        {"FDNEG toward plus infinity: no OVFL", 0x5e, kX1, {0x3fff + 1023, ~(uint64_t)0}, 0x30, 0, kFrameIdle, 0x0208,
-         true, {0xbfff + 1023, 0xfffffffffffff800ULL}, {}},
+        {"FDNEG toward plus infinity: no OVFL", 0x5e, kX1, {0x3fff + 1023, ~(uint64_t)0}, 0x30, 0, kFrameIdle,
+         0x08000208, true, {0xbfff + 1023, 0xfffffffffffff800ULL}, {}},
         {"FDABS, OVFL: the carry goes to the exponent", 0x5c, kX1, {0xbfff + 1023, ~(uint64_t)0}, 0x30, 53,
-         kFrameUnimplemented, 0x1248, false, kX0,
+         kFrameUnimplemented, 0x0f001248, false, kX0,
          {w | 0x5c, 0, 0, 0, 1, 0, 0, {0xbfff + 1023, ~(uint64_t)0}, {0x3fff + 1024, kOne}, kX0, 0, 0}},
-        {"FSABS, UNFL: not rounded, exact", 0x58, kX1, {0xbfff - 127, kOne}, 0, 51, kFrameUnimplemented, 0x0800, false,
-         kX0, {w | 0x58, 0, 0, 0, 1, 0, 0, {0xbfff - 127, kOne}, {0x3fff - 127, kOne}, kX0, 0, 0}},
-        {"FSNEG, UNFL and INEX2", 0x5a, kX1, {0x3fff - 127, ~(uint64_t)0}, 0x0200, 51, kFrameUnimplemented, 0x0a28,
+        {"FSABS, UNFL: not rounded, exact", 0x58, kX1, {0xbfff - 127, kOne}, 0, 51, kFrameUnimplemented, 0x0f000800,
+         false, kX0, {w | 0x58, 0, 0, 0, 1, 0, 0, {0xbfff - 127, kOne}, {0x3fff - 127, kOne}, kX0, 0, 0}},
+        {"FSNEG, UNFL and INEX2", 0x5a, kX1, {0x3fff - 127, ~(uint64_t)0}, 0x0200, 51, kFrameUnimplemented, 0x0f000a28,
          false, kX0,
          {w | 0x5a, 0, 0, 0, 1, 0, 0, {0x3fff - 127, ~(uint64_t)0}, {0xbfff - 127, ~(uint64_t)0}, kX0, 0, 0}},
         {"FMOVE, INEX2: stored, and the rest not rounded", 0x00, kX1, {0x3fff, 0x80000080ffffffffULL}, 0x0240, 49,
-         kFrameUnimplemented, 0x0208, true, {0x3fff, 0x8000010000000000ULL},
+         kFrameUnimplemented, 0x00000208, true, {0x3fff, 0x8000010000000000ULL},
          {w | 0x00, 0, 0, 0, 1, 0, 0, {0x3fff, 0x80000080ffffffffULL}, {0x3fff, 0x80000080ffffffffULL}, kX0, 0, 0}},
         // FADD, FSUB, FMUL, FDIV, FSQRT: BUSY, E3, WBTEMP. ETEMP, FPTEMP and the tags have the operands
         // exponent $bffd
-        {"FMUL, OVFL: WBTE15 is 0 (UM 9-45)", 0x23, {0x7ffe, kOne}, {0xfffe, k3.mant}, 0, 53, kFrameBusy, 0x1048, false,
-         kX0, {0, d | 0x13, 0, 0, 0, 1, 0, {0xfffe, k3.mant}, {0x7ffe, kOne}, {0xbffd, k3.mant}, 0, 0}},
+        {"FMUL, OVFL: WBTE15 is 0 (UM 9-45)", 0x23, {0x7ffe, kOne}, {0xfffe, k3.mant}, 0, 53, kFrameBusy, 0x0f001048,
+         false, kX0, {0, d | 0x13, 0, 0, 0, 1, 0, {0xfffe, k3.mant}, {0x7ffe, kOne}, {0xbffd, k3.mant}, 0, 0}},
         // exponent -$3fff
-        {"FMUL, UNFL", 0x23, {0, kOne}, {0, k3.mant}, 0, 51, kFrameBusy, 0x0a28, false, kX0,
+        {"FMUL, UNFL", 0x23, {0, kOne}, {0, k3.mant}, 0, 51, kFrameBusy, 0x0f000a28, false, kX0,
          {0, d | 0x13, 0, 0, 0, 1, 0, {0, k3.mant}, {0, kOne}, {0x4001, k3.mant}, 1, 0}},
         {"FSMUL, UNFL: a positive exponent (choice: WBTE15 0)", 0x63, {0x3fff - 100, kOne}, {0x3fff - 100, k3.mant}, 0,
-         51, kFrameBusy, 0x0a28, false, kX0,
+         51, kFrameBusy, 0x0f000a28, false, kX0,
          {0, d | 0x53, 0, 0, 0, 1, 0, {0x3fff - 100, k3.mant}, {0x3fff - 100, kOne}, {0x3fff - 200, k3.mant}, 0, 0}},
-        {"FDIV, INEX2: 1/3 with guard, round and sticky", 0x20, kX1, k3, 0x0200, 49, kFrameBusy, 0x0208, true,
+        {"FDIV, INEX2: 1/3 with guard, round and sticky", 0x20, kX1, k3, 0x0200, 49, kFrameBusy, 0x00000208, true,
          {0x3ffd, 0xaaaaaaaaaaaaaaabULL}, {0, d | 0x10, 0, 0, 0, 1, 0, k3, kX1, {0x3ffd, 0xaaaaaaaaaaaaaaaaULL}, 0, 5}},
-        {"FSDIV, INEX2: 64 bits, not rounded", 0x60, kX1, k3, 0x0200, 49, kFrameBusy, 0x0208, true,
+        {"FSDIV, INEX2: 64 bits, not rounded", 0x60, kX1, k3, 0x0200, 49, kFrameBusy, 0x00000208, true,
          {0x3ffd, 0xaaaaab0000000000ULL}, {0, d | 0x50, 0, 0, 0, 1, 0, k3, kX1, {0x3ffd, 0xaaaaaaaaaaaaaaaaULL}, 0, 5}},
         // 1.6a09e667f3bcc908 b2fb1366...
-        {"FSQRT(2), INEX2: CMDREG3B $21 (UM 9-42)", 0x04, kX1, {0x4000, kOne}, 0x0200, 49, kFrameBusy, 0x0208, true,
+        {"FSQRT(2), INEX2: CMDREG3B $21 (UM 9-42)", 0x04, kX1, {0x4000, kOne}, 0x0200, 49, kFrameBusy, 0x00000208, true,
          {0x3fff, 0xb504f333f9de6484ULL},
          {0, d | 0x21, 0, 0, 0, 1, 0, {0x4000, kOne}, kX0, {0x3fff, 0xb504f333f9de6484ULL}, 0, 3}},
-        {"INEX1 does not enable INEX2 (UM 9-37)", 0x20, kX1, k3, 0x0100, 0, kFrameIdle, 0x0208, true,
+        {"INEX1 does not enable INEX2 (UM 9-37)", 0x20, kX1, k3, 0x0100, 0, kFrameIdle, 0x00000208, true,
          {0x3ffd, 0xaaaaaaaaaaaaaaabULL}, {}},
         // OVFL before an enabled INEX2 (UM 9-31; the note on UM 9-38 is about what software does)
-        {"FSADD, OVFL with INEX2 enabled", 0x62, {0x3fff + 128, kOne}, k3, 0x0200, 53, kFrameBusy, 0x1248, false, kX0,
-         {0, d | 0x52, 0, 0, 0, 1, 0, k3, {0x3fff + 128, kOne}, {0x3fff + 128, kOne}, 0, 0}},
+        {"FSADD, OVFL with INEX2 enabled", 0x62, {0x3fff + 128, kOne}, k3, 0x0200, 53, kFrameBusy, 0x0f001248, false,
+         kX0, {0, d | 0x52, 0, 0, 0, 1, 0, k3, {0x3fff + 128, kOne}, {0x3fff + 128, kOne}, 0, 0}},
         // FSGLMUL and FSGLDIV (choice: E3 as well): 24 bits, the exponent range of extended precision
         {"FSGLMUL in range", 0x27, {0x3fff + 128, kOne}, {0x3fff + 128, kOne}, 0x40, 0, kFrameIdle, 0, true,
          {0x3fff + 256, kOne}, {}},
-        {"FSGLDIV, INEX2", 0x24, kX1, k3, 0x0200, 49, kFrameBusy, 0x0208, true, {0x3ffd, 0xaaaaab0000000000ULL},
+        {"FSGLDIV, INEX2", 0x24, kX1, k3, 0x0200, 49, kFrameBusy, 0x00000208, true, {0x3ffd, 0xaaaaab0000000000ULL},
          {0, d | 0x30, 0, 0, 0, 1, 0, k3, kX1, {0x3ffd, 0xaaaaaaaaaaaaaaaaULL}, 0, 5}},
     };
     for (const auto& t : kCases) {
@@ -449,16 +452,31 @@ void testRegisterTraps() {
         CHECK_EQ(run(fpu, (uint16_t)(w | t.code)), 0); // never at once
         CHECK_EQ(fpu.pendingException(), t.vector);
         CHECK_EQ(fpu.frameKind(), t.frame);
-        CHECK_EQ(fpu.status() & 0x00ffffff, 0x770000 | t.exc);
+        CHECK_EQ(fpu.status(), 0x00770000 | t.status);
         CHECK_EQ(fpu.instructionAddress(), kAddress);
-        if (t.stored) {
-            CHECK_EQ(equal(get(fpu, 2), t.result), 1);
-            CHECK_EQ(fpu.status() >> 24, model040::codesOf(t.result));
-        } else {
-            CHECK_EQ(equal(get(fpu, 2), t.dst), 1);
-            CHECK_EQ(fpu.status() >> 24, 0x0f); // choice: with the result
-        }
+        CHECK_EQ(equal(get(fpu, 2), t.stored ? t.result : t.dst), 1);
         if (t.vector) checkFields(t.name, fpu.trapState(), t.f);
+        if (failures != before) printf("  in \"%s\"\n", t.name);
+    }
+}
+
+// The table that all models have in common
+void testConditionCodes() {
+    for (const fpu_codes::Case& t : fpu_codes::kCases) {
+        cases++;
+        const int before = failures;
+        const fpu_codes::Want& want = t.mc68040;
+        Fpu040 fpu;
+        set(fpu, 1, t.src);
+        set(fpu, 2, t.dst);
+        writeControl(fpu, t.fpcr, t.before, 0);
+        uint32_t data[3] = {t.data[0], t.data[1], t.data[2]};
+        const bool atOnce = t.word >> 13 == 3 || want.vector == 11;
+        CHECK_EQ(run(fpu, t.word, data), atOnce ? want.vector : 0);
+        CHECK_EQ(fpu.pendingException(), want.vector == 11 ? 0 : want.vector);
+        CHECK_EQ(fpu.status(), want.after);
+        CHECK_EQ(equal(get(fpu, 2), want.stored ? t.result : t.dst), 1);
+        CHECK_EQ(equal(get(fpu, 1), t.src), 1);
         if (failures != before) printf("  in \"%s\"\n", t.name);
     }
 }
@@ -1390,6 +1408,7 @@ int main() {
     } kTests[] = {
         {"reset", testReset},           {"decode", testDecode},
         {"register traps", testRegisterTraps}, {"memory traps", testMemoryTraps},
+        {"condition codes", testConditionCodes},
         {"unimplemented", testUnimplemented},  {"store traps", testStoreTraps},
         {"sticky bits", testStickyBits}, {"for the core", testForCore}, {"pending", testPending},
         {"moves", testMoves},           {"conditions", testConditions},

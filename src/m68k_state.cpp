@@ -380,9 +380,10 @@ bool CpuCore::validState(const CpuState& s) {
     // A coprocessor instruction waits on the 68020 and 68030 only. The 68040 has no coprocessor interface and no CAAR
     if ((!m68020 || is040(s.model)) && s.copState != COP_NONE) return false;
     if (is040(s.model) && s.caar != 0) return false;
-    // Nor has the 68060, nor T0 or a second supervisor stack. Only it holds interrupts back after an exception
-    if (s.model == Model::M68060 && (s.copState != COP_NONE || s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
-    if (s.version >= 6 && s.interruptHeld && s.model != Model::M68060) return false;
+    // Nor has the 68060 (68LC060, 68EC060), nor T0 or a second supervisor stack. Only it holds interrupts back after an
+    // exception
+    if (is060(s.model) && (s.copState != COP_NONE || s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
+    if (s.version >= 6 && s.interruptHeld && !is060(s.model)) return false;
     // Bit 0 is set in every value but 0, bits 31-2 are those of the opcode or of the word after it; after a double
     // fault, of any word of the instruction. Another model has it after a change from the 68040, until its next step
     if (s.version >= 6) {
@@ -494,7 +495,7 @@ void CpuCore::assignState(const CpuState& s) {
     }
 #endif
 #ifdef YAC68K_WITH_68060
-    if (model_ == Model::M68060) unit060_->clearCaches();
+    if (is060(model_)) unit060_->clearCaches();
 #endif
     updateSlow040();
     updateAttention();
@@ -840,16 +841,16 @@ void CpuCore::assignCache040State(const Cache040State& s) {
 // ---- the 68060's registers outside CpuState
 
 uint32_t CpuCore::pcr060() const {
-    return PCR060_MC68060 | (uint32_t)unit060_->revision_ << 8 | unit060_->pcr_;
+    return (hasFp060() ? PCR060_MC68060 : PCR060_MC68LC060) | (uint32_t)unit060_->revision_ << 8 | unit060_->pcr_;
 }
 
 void CpuCore::getMmu060Registers(Mmu060Registers& r) const {
-    r = model_ == Model::M68060 ? unit060_->mmu_ : Mmu060Registers();
+    r = is060(model_) ? unit060_->mmu_ : Mmu060Registers();
 }
 
 // Everything is checked before anything changes: every bit has to exist in its register
 bool CpuCore::setMmu060Registers(const Mmu060Registers& r) {
-    if (model_ != Model::M68060) return false;
+    if (!is060(model_)) return false;
     if ((r.tc & ~TC060_BITS) != 0 || ((r.urp | r.srp) & ~RP040_BITS) != 0) return false;
     if (((r.itt0 | r.itt1 | r.dtt0 | r.dtt1) & ~TT040_BITS) != 0) return false;
     unit060_->mmu_ = r;
@@ -859,7 +860,7 @@ bool CpuCore::setMmu060Registers(const Mmu060Registers& r) {
 }
 
 void CpuCore::getControl060Registers(Control060Registers& r) const {
-    if (model_ != Model::M68060) {
+    if (!is060(model_)) {
         r = Control060Registers();
         return;
     }
@@ -868,7 +869,7 @@ void CpuCore::getControl060Registers(Control060Registers& r) const {
 }
 
 bool CpuCore::setControl060Registers(const Control060Registers& r) {
-    if (model_ != Model::M68060) return false;
+    if (!is060(model_)) return false;
     if ((r.buscr & ~BUSCR_BITS) != 0 || (r.pcr & ~(PCR060_ID | PCR060_BITS)) != 0) return false;
     if ((r.pcr & PCR060_ID) != (pcr060() & PCR060_ID)) return false; // identification and revision are the chip's
     unit060_->buscr_ = r.buscr;
@@ -877,10 +878,10 @@ bool CpuCore::setControl060Registers(const Control060Registers& r) {
 }
 
 bool CpuCore::dirtyLines040() const {
-    const uint32_t* tags = is040(model_)              ? unit040_->cacheTag_[0]
-                           : model_ == Model::M68060 ? unit060_->cacheTag_[0]
-                                                     : nullptr;
-    const int n = model_ == Model::M68060 ? (int)M68060Unit::LINES : (int)M68040Unit::LINES;
+    const uint32_t* tags = is040(model_)   ? unit040_->cacheTag_[0]
+                           : is060(model_) ? unit060_->cacheTag_[0]
+                                           : nullptr;
+    const int n = is060(model_) ? (int)M68060Unit::LINES : (int)M68040Unit::LINES;
     for (int i = 0; tags && i < n; i++)
         if (tags[i] & M68040Unit::LINE_DIRTY) return true;
     return false;
@@ -890,7 +891,8 @@ bool CpuCore::dirtyLines040() const {
 void CpuCore::updateTranslate060() {
     forgetXlat(); // TC or a TTR may have changed
     const Mmu060Registers& m = unit060_->mmu_;
-    translate040_ = (m.tc & (TC040_E | 0x0338)) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
+    const uint32_t enable = model_ == Model::M68EC060 ? 0u : (uint32_t)TC040_E; // no table search there (UM60 B-1)
+    translate040_ = (m.tc & (enable | 0x0338)) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
     updateSlow040();
 }
 
@@ -900,7 +902,7 @@ void CpuCore::forgetXlat() {
     if (is040(model_)) unit040_->forgetXlat();
 #endif
 #ifdef YAC68K_WITH_68060
-    if (model_ == Model::M68060) unit060_->forgetXlat();
+    if (is060(model_)) unit060_->forgetXlat();
 #endif
 }
 

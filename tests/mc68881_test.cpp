@@ -5,6 +5,7 @@
 
 #include <vector>
 
+#include "fpu_codes_cases.h"
 #include "mc68881_sequence.h"
 
 using namespace m68k::fpu;
@@ -1070,6 +1071,42 @@ void testExample() {
     }
 }
 
+// The condition codes after an exception, through the dialogs. The next instruction reports what is pending
+void testConditionCodes(FpuModel model) {
+    for (const fpu_codes::Case& t : fpu_codes::kCases) {
+        const int before = failures;
+        const bool store = t.word >> 13 == 3;
+        Mc68881 d(model);
+        Mc68881State s = stateOf(d);
+        s.fpu.fp[1] = t.src;
+        s.fpu.fp[2] = t.dst;
+        s.fpu.fpcr = t.fpcr;
+        s.fpu.fpsr = t.before;
+        s.fpu.used = 1;
+        CHECK_EQ(d.loadState(s), true);
+        Driver driver(d);
+        uint32_t in[24] = {t.data[0], t.data[1], t.data[2]};
+        const uint16_t r = driver.run(false, t.word, 0x1234, 0, in);
+        if (store) {
+            CHECK_EQ(r, 0x1d00 | t.mc68881.vector); // take mid-instruction exception (UM 7-16)
+        } else {
+            CHECK_EQ(r & 0x1c00, 0x0800); // null
+            CHECK_EQ(stateOf(d).fpu.pending, t.mc68881.vector != 0);
+        }
+        s = stateOf(d);
+        CHECK_EQ(s.fpu.fpsr, t.mc68881.after);
+        const m68k::FpuExtended want = t.mc68881.stored ? t.result : t.dst;
+        CHECK_EQ(s.fpu.fp[2].signExp, want.signExp);
+        CHECK_EQ(s.fpu.fp[2].mant, want.mant);
+        if (!store && t.mc68881.vector) {
+            d.write16(kCommand, 0x0080); // FMOVE FP0,FP1
+            CHECK_EQ(d.read16(kResponse), 0x1c00 | t.mc68881.vector); // take pre-instruction exception
+            CHECK_EQ(stateOf(d).fpu.fpsr, t.mc68881.after);
+        }
+        if (failures != before) printf("  in \"%s\"\n", t.name);
+    }
+}
+
 // An abort, a protocol violation, FRESTORE and a reset while the FPU is busy with FDIV by zero
 void testTimingAbort(FpuModel model) {
     const uint32_t busy = 3 + 22 + 20 + (model == FpuModel::MC68881 ? 0 : 14);
@@ -1108,7 +1145,7 @@ void testTimingAbort(FpuModel model) {
                 const Mc68881State s = stateOf(d);
                 CHECK_EQ(s.clocks, ended ? 0 : busy);
                 CHECK_EQ(s.fpu.pending, ended ? 0 : enabled);
-                CHECK_EQ(s.fpu.fpsr, action == 4 ? 0 : ended ? fpsr : enabled ? 0x450 : 0x02000450);
+                CHECK_EQ(s.fpu.fpsr, action == 4 ? 0 : ended ? fpsr : 0x02000450); // +infinity (UM 2-4)
                 CHECK_EQ(s.phase, action == 1 ? 2 : action == 2 ? 12 : 0);
                 if (action == 4) {
                     d.write16(kCommand, 0x4080); // still with execution times
@@ -2809,6 +2846,7 @@ int main() {
         testInstructions(model, 0);
         testInstructions(model, 8);
         testInstructions(model, 100000);
+        testConditionCodes(model);
         testTimingAbort(model);
         testCpuSpaceDialogs(model);
         testCpuSpaceViolations(model);

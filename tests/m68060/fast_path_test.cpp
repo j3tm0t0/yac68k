@@ -300,12 +300,13 @@ public:
     mutable Counts counts = Counts();
     uint32_t changed = 0; // for testFrames(): the FSLW of this access error of a run gets another bit; 0: none
     mutable size_t changedStep = 0;
+    m68k::Model chip = m68k::Model::M68060; // or the MC68LC060 or MC68EC060
 
     bool select(m68k::Cpu& cpu) const override {
         static m68k::M68060Unit unit;
         static m68k::M68060Fpu fpu;
         accessErrors_ = 0;
-        return cpu.set68060(&unit, &fpu) && cpu.setModel(m68k::Model::M68060);
+        return cpu.set68060(&unit, &fpu) && cpu.setModel(chip);
     }
     void build(Machine& m, Random& r) const override {
         machine_ = &m;
@@ -433,6 +434,17 @@ int main(int argc, char** argv) {
     if (!testFrames()) return 1;
     M68060 model;
     if (compareRuns(model, argc, argv)) return 1;
+    // The MC68LC060, and the MC68EC060, which translates nothing: with it compareRuns() would miss the searches
+    int failures = 0;
+    for (uint32_t seed = 1; seed <= 40 && !failures && argc < 2; seed++) {
+        for (m68k::Model chip : {m68k::Model::M68LC060, m68k::Model::M68EC060}) {
+            M68060 other;
+            other.chip = chip;
+            const Result fast = run(other, seed, 4000, true, true, true);
+            if (chip == m68k::Model::M68LC060 && !other.counts.hostRead) failures++, printf("FAIL no fast path\n");
+            if (!same(fast, run(other, seed, 4000, false, true, true), true, seed, "LC060, EC060")) failures++;
+        }
+    }
     // The programs have to do what they are for. Of a million steps, at least
     const Counts& n = model.counts;
     const struct {
@@ -457,7 +469,6 @@ int main(int argc, char** argv) {
         {"access errors with SBE", n.lostWrites, 100},
         {"access errors with PBE", n.lostPushes, 15},
     };
-    int failures = 0;
     printf("of %llu steps in all runs:\n", (unsigned long long)n.steps);
     for (const auto& k : kinds) {
         const bool few = k.count * 1000000 < k.least * n.steps;

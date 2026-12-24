@@ -647,28 +647,22 @@ void testOtherInvalid() {
 }
 
 // ---- Time ----
-// A fill counts as a prefetch, as on the 68020, not as a data cycle of the instruction; a PMMU instruction that runs
-// from the cache without a bus cycle still takes a clock
+// A fill counts as a prefetch (its share of NCC - CC, UM30 11-3), not as a data cycle of the instruction; a PMMU
+// instruction that runs from the cache takes its row's CC (PFLUSHA: 12, UM30 11-60)
 void testTime() {
     const char* name = "time";
-    const m68k::Model models[2] = {m68k::Model::M68020, m68k::Model::M68030};
-    unsigned long clocks[2][2] = {{0, 0}, {0, 0}};
-    for (int k = 0; k < 2; k++) {
+    unsigned long clocks[2] = {0, 0};
+    {
         Machine m;
-        if (!m.cpu.setModel(models[k])) continue; // no 68020 in this build
         start(m.cpu, CODE);
         setCacr(m.cpu, EI);
         for (int i = 0; i < 2; i++) {
             const unsigned long before = (unsigned long)m.cpu.cycles();
             steps(m.cpu, PASS);
-            clocks[k][i] = (unsigned long)m.cpu.cycles() - before;
+            clocks[i] = (unsigned long)m.cpu.cycles() - before;
         }
     }
-    check(name, "the pass with hits is faster", clocks[1][1] < clocks[1][0], true);
-    if (clocks[0][0]) {
-        check(name, "a pass with fills: as the 68020", clocks[1][0], clocks[0][0]);
-        check(name, "a pass with hits: as the 68020", clocks[1][1], clocks[0][1]);
-    }
+    check(name, "the pass with hits is faster", clocks[1] < clocks[0], true);
     // A data cycle after a fill in the same instruction counts as a data cycle, not as a prefetch: MOVE.L (d16,A4),D0
     // and MOVE.L D0,(d16,A4) take the same clocks with EI = 1 (fills) as with EI = 0
     static const uint16_t ops[] = {0x202c, 0x2940};
@@ -692,7 +686,7 @@ void testTime() {
     setCacr(m.cpu, EI);
     steps(m.cpu, 4);
     mem.count = 0;
-    check(name, "PFLUSHA from the cache", (unsigned long)m.cpu.step(), 1);
+    check(name, "PFLUSHA from the cache", (unsigned long)m.cpu.step(), 12);
     check(name, "PFLUSHA from the cache: bus calls", (unsigned long)mem.count, 0);
 }
 
