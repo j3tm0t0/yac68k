@@ -178,7 +178,7 @@ struct ControlRegisters {
 // (Cpu::modelAvailable()). The values are stored in CpuState and do not change.
 enum class Model : uint8_t {
     M68000 = 0,
-    M68010 = 1,   // in builds with YAC68K_WITH_68010; still in progress (README, "CPU model")
+    M68010 = 1,   // in builds with YAC68K_WITH_68010 (docs/m68010.md)
     M68020 = 2,   // in builds with YAC68K_WITH_68020; still in progress. 32-bit addresses
     M68EC020 = 3, // in builds with YAC68K_WITH_68020; as the 68020 with 24-bit addresses
 };
@@ -249,7 +249,7 @@ struct CpuState {
     uint32_t copPc, copEa;
     // Also version 5, the 68010's loop mode. Value-initialized for the other models and when not in loop mode:
     // loopActive, in loop mode, with loopOp the looped instruction and loopStart the cycle count at the start of the
-    // pass. loadState() refuses a loopOp that is not loopable, and ird other than loopOp or a DBcc
+    // pass. loadState() refuses a loopOp that is not loopable, and ird other than a DBcc or loopOp with a DBcc in irc
     bool loopActive;
     uint16_t loopOp;
     uint64_t loopStart;

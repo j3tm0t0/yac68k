@@ -43,6 +43,7 @@ all src/fpu_040.cpp never-false@074 1 bool usesWriteBack(int base) { return base
 all src/fpu_040.cpp never-false@038 1 if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= kOperr;
 
 # On the 68010 the log of an instruction always fits its format $8 frame (tests/m68010_continuation_test fails each bus
-# cycle of every opcode): frame kind 2, RTE's format error for it, is a safeguard.
+# cycle of every opcode): frame kind 2, RTE's format error for it, is a safeguard. RTE's own reads are not in a log:
+# a fault while RTE takes the format error for a frame gives kind 3 (m68010_test, testForgedFrame).
 all src/m68k_core.inc never-false@022 1 const int kept = fits ? logN : 0;
 all src/m68k_core.inc never-true@062 1 const int frameKind = inInstr() != 1 ? 1 : restart ? 3 : !fits ? 2 : inMovem ? 4 : 0;
