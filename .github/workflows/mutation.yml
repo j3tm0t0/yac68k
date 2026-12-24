@@ -36,6 +36,7 @@ jobs:
         with:
           name: mutation-${{ matrix.shard }}
           path: summary.txt
+          overwrite: true # "Re-run failed jobs" uploads a part's summary again
 
   mutations-ok:
     if: always()
