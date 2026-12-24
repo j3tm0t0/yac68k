@@ -71,6 +71,7 @@ template <int MODEL> void Core<MODEL>::rte060() {
 template <int MODEL> void Core<MODEL>::powerOn060() {
     unit060_->mmu_ = Mmu060Registers();
     unit060_->flushAtcs();
+    unit060_->fetchFault_ = 0; // a fetch that failed on the 68040 waits still (CpuCore::failedFetch_)
     unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
     unit060_->clearCaches();
     updateTranslate060();

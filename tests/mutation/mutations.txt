@@ -5007,10 +5007,12 @@
 + if (MODEL == 4) unit040_->snoopAbort_ = nullptr;
 @ m68040/snoop_test
 
-[MC68060: the retry of a failed fetch after a change of model stacks the PC of an earlier instruction]
-- setFaultPc(pc_);
-- instrPc_ = frameInstr_ = pc_;
-+ setFaultPc(pc_);
+[MC68060: a failed fetch after a change of model stacks the PC of an earlier instruction]
+- undo040_ = 0;
+- frameInstr_ = pc_;
+- needWord040(pc_);
++ undo040_ = 0;
++ needWord040(pc_);
 @ m68060/state_test
 
 [MC68060: the 68060 has no CDIS]

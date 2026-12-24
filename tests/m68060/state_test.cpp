@@ -1,5 +1,5 @@
-// Tests of the MC68060 with the state of another model: a fetch that failed on a 68040 and is tried again on the
-// 68060, through setModel() and loadState(); the fields of CpuState that the 68060 does not have; the frame $4 of a
+// Tests of the MC68060 with the state of another model: a fetch that failed on a 68040 and is used on the 68060,
+// through setModel() and loadState(); the fields of CpuState that the 68060 does not have; the frame $4 of a
 // write and of a locked access that fail. Needs the 68040 in the build as well.
 #include <stdio.h>
 #include <string.h>
@@ -101,18 +101,20 @@ bool pendingFetch040() {
     return s.failedFetch != 0 && cpu.pc() == kFault - 2;
 }
 
-// The 68060 runs the last NOP, whose word was there, and then tries the fetch again; it fails, and frame $4 has the PC
-// of the instruction whose word failed (UM60 5-12, 8-21)
+// The 68060 runs the last good word. The one that failed is an access error when it is to run, with its PC (UM60 5-12)
 void checkFrame(const char* name) {
-    cpu.step();
-    cpu.step();
     printf("%s\n", name);
+    cpu.step();
+    CHECK_EQ(cpu.pc(), kFault);
+    cpu.step();
     CHECK_EQ(cpu.pc(), kHandler);
     Registers r;
     cpu.getRegisters(r);
     CHECK_EQ(r.ssp, kSsp - 16);
     CHECK_EQ(bus.get32(kSsp - 16) & 0xffff, kFault >> 16);
     CHECK_EQ(bus.get32(kSsp - 14), kFault);
+    CHECK_EQ(bus.get32(kSsp - 8), kFault);
+    CHECK_EQ(bus.get32(kSsp - 4), 0x01468020); // IO, RE; long word, FC 6
     CHECK_EQ(bus.get32(kSsp - 12) & 0xffff, 0x4008); // frame $4, vector 2
 }
 

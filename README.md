@@ -871,7 +871,7 @@ bool start040(m68k::Cpu& cpu) {
     writes memory also where a line has newer data. When it is false again, the lines are used as they were, also where
     memory was written since. To set it later without that, call `cacheSnoopRead(0, 0xffffffff)` and then
     `cacheSnoopWrite(0, 0xffffffff)` first; go on only if both return true. A change of the model keeps it between the
-    68020, the 68030 and the 68040.
+    68020, the 68030, the 68040 and the 68060.
   - The caches cost host time: programs run 2 to 4 times as long as without them, or with CDIS.
   - The cache inhibit input (TCI) is `BusClass::cacheInhibit` or `Bus::cacheInhibit()`, asked once before a line fill.
   - A `Cpu` that becomes a 68040 has empty caches, and so has one after `loadState()`; a reset leaves the contents
