@@ -438,8 +438,14 @@ void testModels() {
 // group 2), and the trace frame goes below its frame
 void testTrace() {
     const uint32_t descriptor = 0x00600000, stack = 0x00500000;
-    for (int call = 0; call < 2; call++) {
-        const char* name = call ? "CALLM, traced format error" : "RTM, traced format error";
+    // T1 T0 = 10 and 01: the format error is traced in both (README, CALLM and RTM: "with T1 T0 = 10 and with 01 (a
+    // trap that is taken)"), in the same step (README, step(): "With T set it also takes the trace exception that
+    // follows the instruction")
+    for (int k = 0; k < 4; k++) {
+        const int call = k & 1;
+        const uint16_t sr = k < 2 ? 0xa700 : 0x6700;
+        char name[64];
+        snprintf(name, sizeof name, "%s, traced format error, T%d", call ? "CALLM" : "RTM", k < 2 ? 1 : 0);
         Bus bus; // no access level hardware: every access in CPU space gets no answer
         Cpu cpu(&bus);
         bus.cpu = &cpu;
@@ -453,7 +459,7 @@ void testTrace() {
         bus.m.write(VECTORS + 4 * 14, 4, handler(14));
         m68k::Registers r;
         memset(&r, 0, sizeof r);
-        r.sr = 0xa700; // T1, S
+        r.sr = sr;
         r.ssp = stack;
         r.pc = CODE;
         r.a[0] = descriptor;
@@ -466,14 +472,10 @@ void testTrace() {
         t.expect(cpu.setControlRegisters(cr), name, "setControlRegisters()");
         cpu.step();
         cpu.getRegisters(r);
-        if (r.pc == handler(14)) {
-            cpu.step();
-            cpu.getRegisters(r);
-        }
         const uint32_t format = stack - 8, trace = format - 12;
         t.expect(r.pc == handler(9), name, "the trace handler runs");
         t.expect(r.ssp == trace, name, "two frames");
-        t.expect(bus.m.read(format, 2) == 0xa700 && bus.m.read(format + 2, 4) == CODE &&
+        t.expect(bus.m.read(format, 2) == sr && bus.m.read(format + 2, 4) == CODE &&
                      bus.m.read(format + 6, 2) == 14 * 4,
                  name, "format error frame: SR, the address of the instruction, format $0");
         t.expect(bus.m.read(trace, 2) == 0x2700 && bus.m.read(trace + 2, 4) == handler(14) &&

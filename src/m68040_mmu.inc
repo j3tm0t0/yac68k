@@ -21,6 +21,10 @@
 // The accesses of TAS, CAS and CAS2 count as writes in translate040(), and never go to the host memory.
 // CpuCore::forgetXlat() drops what is known; updateTranslate040() calls it for every change of TC and the TTRs.
 //
+// The MC68EC040 (UM40 B-5 to B-12) has no paged translation: its access control registers are the transparent
+// translation registers, and unit040_->tc_ is 0, whatever its TC holds. So there is no table search, and its ATCs
+// stay empty.
+//
 // Choices where the manual is open:
 // - Both pages of an operand are translated before its first bus cycle, so that no part of it is done twice. On the
 //   chip the access to the first page "always happens twice" (UM40 4-3)
@@ -85,7 +89,7 @@ template <int MODEL> uint32_t Core<MODEL>::loadAtc040(int i, uint32_t la, int fc
 // two entries for one address: a new one is made only if there is none
 template <int MODEL> YAC68K_HOT int Core<MODEL>::knownEntry040(uint32_t la, int fc, uint8_t need) {
     M68040Unit& u = *unit040_;
-    const int unit = (fc & 3) - 1, shift = u.mmu_.tc & 0x4000 ? 13 : 12, set = (int)(la >> shift) & 15;
+    const int unit = (fc & 3) - 1, shift = u.tc_ & 0x4000 ? 13 : 12, set = (int)(la >> shift) & 15;
     const uint32_t key = atcTag040(la, fc);
     int i = set * 4 + u.way_[unit][set];
     if (u.atcTag_[unit][i] != key) {
@@ -104,7 +108,7 @@ template <int MODEL> void Core<MODEL>::learnEntry040(int i, uint32_t la, int fc)
     const int unit = (fc & 3) - 1;
     const uint32_t d = u.atcData_[unit][i];
     uint8_t known = 0;
-    if ((u.mmu_.tc & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
+    if ((u.tc_ & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
         known = M68040Unit::KNOWN_READ;
         if ((d & (mmu040::M | mmu040::W)) == mmu040::M) known |= M68040Unit::KNOWN_WRITE;
         const uint32_t pa = d & (0u - pageSize040());
@@ -129,7 +133,7 @@ YAC68K_HOT uint8_t* Core<MODEL>::hostOperand040(uint32_t addr, int size, int fc,
     const uint32_t offset = addr & (pageSize040() - 1);
     if (i < 0 || offset + (uint32_t)size > pageSize040()) return nullptr;
     u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
-    const CycleClass c = {32, extMem_ ? ext()->classWaits[u.known_[unit][i] >> 4] : nullptr, 0};
+    const CycleClass c = {32, extMem_ ? ext()->classWaits[u.known_[unit][i] >> 4] : nullptr, 0, 0};
     for (int left = size, n; left > 0; left -= n) {
         n = pieceBytes040(addr + (uint32_t)(size - left), left);
         chargeCycle(c, n, need == M68040Unit::HOST_WRITE);
@@ -159,7 +163,7 @@ template <int MODEL> bool Core<MODEL>::translate040(uint32_t la, int fc, bool wr
         mode = (t >> 5) & 3;
         return !(write && (t & mmu040::W));
     }
-    if (!(u.mmu_.tc & TC040_E)) return true;
+    if (!(u.tc_ & TC040_E)) return true;
 
     const uint32_t offset = pageSize040() - 1;
     const int unit = space - 1;
@@ -399,7 +403,8 @@ template <int MODEL> void Core<MODEL>::checkFrame040(uint32_t addr, int n) {
 
 // PFLUSHN (An), PFLUSH (An), PFLUSHAN and PFLUSHA: bits 4-3 = 0 to 3 (PRM 6-35), in both ATCs, also with TC.E = 0
 // (UM40 3-4). N: not the global entries. The function code is in DFC; with 0, 3, 4 and 7, which are undefined, the
-// forms with An do nothing (a choice). As after MOVEC, the next words are fetched again
+// forms with An do nothing (a choice). As after MOVEC, the next words are fetched again. The MC68EC040 does nothing
+// else (PRM 6-37)
 template <int MODEL> void Core<MODEL>::opPflush040(uint16_t op) {
     if (!sflag_) return privilegeViolation();
     Unit& u = unit();
@@ -421,14 +426,15 @@ template <int MODEL> void Core<MODEL>::opPflush040(uint16_t op) {
 // - Undefined in the manual: without a match, TC.E = 0 gives MMUSR = 0; DFC = 0, 3, 4 or 7 changes nothing
 // - After an invalid descriptor the MMUSR has only W, of the descriptors before it. Bit 12 is 0 with pages of 8 Kbytes
 // - The replacement counter does not step (UM40 3-29: "each access"; whether PTEST is one is open)
+// The MC68EC040 has no operation here, "possibly" with extraneous bus cycles (PRM 6-72): none, and its MMUSR stays
 template <int MODEL> void Core<MODEL>::opPtest040(uint16_t op) {
     if (!sflag_) return privilegeViolation();
     M68040Unit& u = *unit040_;
     const uint32_t la = a_[op & 7];
     const int fc = dfc_, unit = (fc & 3) - 1;
-    if (unit == 0 || unit == 1) {
+    if ((unit == 0 || unit == 1) && model_ != Model::M68EC040) {
         const bool transparent = matchTtr040(la, fc) != 0;
-        if (transparent || (u.mmu_.tc & TC040_E)) {
+        if (transparent || (u.tc_ & TC040_E)) {
             bool hit;
             int i = slot040(la, fc, hit);
             if (hit) {
