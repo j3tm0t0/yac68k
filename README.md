@@ -1114,6 +1114,9 @@ bool start060(m68k::Cpu& cpu) {
   - An exception takes its time of Table 10-26 (it includes the instruction that took it); one without a row there
     takes that of the nearest: BKPT that of an illegal instruction, every interrupt that of Interrupt, any other
     vector 19 clocks. Two instructions in a row never take 0 clocks together, so that `run()` always goes on.
+  - What an instruction leaves for the next (whether one may go beside it, the registers it changed, the time the bus
+    is busy with buffered writes) is not in `CpuState`: `loadState()`, `setRegisters()`, `setCycles()`, `reset()`, a
+    halt, a change of model and every exception clear it, so the clocks after them depend only on the state.
   - Choices where the tables are open: "<= k" is k; tables without columns for the PC-relative modes take those of
     An; a memory indirect mode takes the column of (bd,An,Xi) and 2.
 - Not yet: the instructions that the 68060 leaves to software (vector 61; #187), LPSTOP, the FPU (and its timing),

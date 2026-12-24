@@ -343,6 +343,7 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
         if (MODEL >= 2) {
             t020_.counting = false; // a halted CPU's time is that of attend()
             t020_.carry = 0;
+            if (MODEL == 6) clearTiming060();
         }
         if (MODEL == 1) endContinuation();
         YAC68K_LONGJMP(abort_, 1);
@@ -730,6 +731,7 @@ template <int MODEL> void Core<MODEL>::reset() {
     if (MODEL >= 2) {
         t020_.counting = false;
         t020_.carry = 0;
+        if (MODEL == 6) clearTiming060();
         // 68020 (UM 6-4): T0 and M cleared, so that A7 is the ISP, which vector 0 loads; CACR E and F cleared. CAAR
         // and MSP keep their values (the manual says nothing)
         t0flag_ = false;

@@ -1155,18 +1155,18 @@ page	table	row	column	clocks	reads	writes	max	marks	note
 10-24..10-25	10-25	FSGLMUL	(bd,An,XI*SF) (bd,PC,XI*SF)	5	1	0	0		
 10-24..10-25	10-25	FSGLMUL	(xxx).WL	4	1	0	0		
 10-24..10-25	10-25	FSGLMUL	#<imm>	4	0	0	0		
-10-24..10-25	10-25	FMOVEM ,FPx	(An)	1+3n	3n	0	0		
-10-24..10-25	10-25	FMOVEM ,FPx	(An)+	1+3n	3n	0	0		
-10-24..10-25	10-25	FMOVEM ,FPx	(d16,An) (d16,PC)	1+3n	3n	0	0		
-10-24..10-25	10-25	FMOVEM ,FPx	(d8,An,Xi*SF) (d8,PC,Xi*SF)	2+3n	3n	0	0		
-10-24..10-25	10-25	FMOVEM ,FPx	(bd,An,XI*SF) (bd,PC,XI*SF)	3+3n	3n	0	0		
-10-24..10-25	10-25	FMOVEM ,FPx	(xxx).WL	2+3n	3n	0	0		
-10-24..10-25	10-25	FMOVEM FPy,	(An)	1+3n	0	3n	0		
-10-24..10-25	10-25	FMOVEM FPy,	-(An)	1+3n	0	3n	0		
-10-24..10-25	10-25	FMOVEM FPy,	(d16,An) (d16,PC)	1+3n	0	3n	0		
-10-24..10-25	10-25	FMOVEM FPy,	(d8,An,Xi*SF) (d8,PC,Xi*SF)	2+3n	0	3n	0		
-10-24..10-25	10-25	FMOVEM FPy,	(bd,An,XI*SF) (bd,PC,XI*SF)	3+3n	0	3n	0		
-10-24..10-25	10-25	FMOVEM FPy,	(xxx).WL	2+3n	0	3n	0		
+10-24..10-25	10-25	FMOVEM ,FPx	(An)	1+3n	3n	0	0	*	
+10-24..10-25	10-25	FMOVEM ,FPx	(An)+	1+3n	3n	0	0	*	
+10-24..10-25	10-25	FMOVEM ,FPx	(d16,An) (d16,PC)	1+3n	3n	0	0	*	
+10-24..10-25	10-25	FMOVEM ,FPx	(d8,An,Xi*SF) (d8,PC,Xi*SF)	2+3n	3n	0	0	*	
+10-24..10-25	10-25	FMOVEM ,FPx	(bd,An,XI*SF) (bd,PC,XI*SF)	3+3n	3n	0	0	*	
+10-24..10-25	10-25	FMOVEM ,FPx	(xxx).WL	2+3n	3n	0	0	*	
+10-24..10-25	10-25	FMOVEM FPy,	(An)	1+3n	0	3n	0	*	
+10-24..10-25	10-25	FMOVEM FPy,	-(An)	1+3n	0	3n	0	*	
+10-24..10-25	10-25	FMOVEM FPy,	(d16,An) (d16,PC)	1+3n	0	3n	0	*	
+10-24..10-25	10-25	FMOVEM FPy,	(d8,An,Xi*SF) (d8,PC,Xi*SF)	2+3n	0	3n	0	*	
+10-24..10-25	10-25	FMOVEM FPy,	(bd,An,XI*SF) (bd,PC,XI*SF)	3+3n	0	3n	0	*	
+10-24..10-25	10-25	FMOVEM FPy,	(xxx).WL	2+3n	0	3n	0	*	
 10-24..10-25	10-25	FMUL	FPn	3	0	0	0		
 10-24..10-25	10-25	FMUL	Dn	5	0	0	0		
 10-24..10-25	10-25	FMUL	(An)	3	1	0	0		

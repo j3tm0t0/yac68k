@@ -337,6 +337,64 @@ void testPairs() {
     pair("MOVE.L (A1)+,D0 / MOVE.L (A1),D1: none after (An)+", {0x2019, 0x2211}, 1, false);
 }
 
+// Nothing that one instruction leaves for the next (the pair, the changed registers, the busy bus) survives
+// loadState(), setRegisters() or a change of model: the clocks after them depend only on the state loaded
+void testState() {
+    // MOVE.L D0,(A1) buffered, NOP waits; MOVEQ pair; ADDQ.L #4,A0 / MOVE.L (A0),D1 stall; MOVE.L D1,(A1)+; MOVEQ
+    const std::initializer_list<uint16_t> words = {0x2280, 0x4e71, 0x7001, 0x7202, 0x5888, 0x2210, 0x22c1, 0x7403};
+    const int steps = 9;
+    for (int k = 1; k < steps; k++) {
+        uint64_t times[2][steps] = {};
+        for (int other = 0; other < 2; other++) {
+            program("save and load between instructions", words);
+            setCacr(EDC | EIC | ESB);
+            copyback(true);
+            setPcr(1);
+            cpu.setRegisters(first);
+            for (int i = 0; i < k; i++) cpu.step();
+            m68k::CpuState st;
+            cpu.saveState(st);
+            if (other) { // another history: the rest of the program, and again from the start
+                for (int i = k; i < steps; i++) cpu.step();
+                cpu.setRegisters(first);
+                for (int i = 0; i < 4; i++) cpu.step();
+            }
+            expect("loadState() refused", cpu.loadState(st));
+            for (int i = k; i < steps; i++) {
+                const uint64_t c = cpu.cycles();
+                cpu.step();
+                times[other][i] = cpu.cycles() - c;
+            }
+        }
+        for (int i = k; i < steps; i++) check("clocks after loadState()", times[1][i], times[0][i]);
+    }
+    // setRegisters() and setModel() between the two of a pair and before a stall
+    for (int how = 0; how < 2; how++) {
+        program(how ? "setModel() before a stall" : "setRegisters() before a stall", {0x5888, 0x2210});
+        setCacr(EDC | EIC);
+        copyback(true);
+        const uint64_t cold = measure(true, 2);
+        cpu.setRegisters(first);
+        cpu.step();
+        cpu.step(); // ADDQ.L #4,A0
+        m68k::Registers r;
+        cpu.getRegisters(r);
+        if (how) {
+            expect("setModel() refused", cpu.setModel(m68k::Model::M68020));
+            expect("setModel() refused", cpu.setModel(m68k::Model::M68060));
+            setCacr(EDC | EIC);
+            copyback(true);
+        }
+        cpu.setRegisters(r);
+        cpu.step(); // the MOVE.L (A0),D1 again (the line of the data cache may be gone: compare without misses)
+        const uint64_t c = cpu.cycles();
+        cpu.setRegisters(r);
+        cpu.step();
+        check("no stall after it", cpu.cycles() - c, cold - 2);
+    }
+    setPcr(0);
+}
+
 // 4. Branches
 void testBranches() {
     hit("BRA.S forward (not predicted)", {0x6002, NOP, NOP}, 3);
@@ -426,6 +484,7 @@ int main() {
     testTables();
     testMisses();
     testPairs();
+    testState();
     testBranches();
     testExceptions();
     if (failures) {

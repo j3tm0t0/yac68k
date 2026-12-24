@@ -725,6 +725,8 @@ public:
     static bool tcValid(uint32_t tc); // the consistency check of a TC with E = 1 (UM 9-54)
     void getMmuRegisters(MmuRegisters& r) const;
     bool setMmuRegisters(const MmuRegisters& r);
+    // The 68060: nothing of the instructions before is left for the timing of the next (src/m68060_timing.inc)
+    void clearTiming060();
     void clearMmu() {
         tc_ = tt0_ = tt1_ = 0, crp_ = srp_ = 0, mmusr_ = 0;
         flushAtc();
@@ -1016,6 +1018,7 @@ public:
     void setCycles(uint64_t c) {
         core()->loopStart_ += c - core()->cycles_; // 68010 loop mode: the pass keeps its clocks
         core()->cycles_ = c;
+        core()->clearTiming060(); // the 68060's bus busy time is a cycle count
     }
     bool halted() const { return core()->halted_; }
     bool stopped() const { return core()->stopped_; }

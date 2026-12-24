@@ -13,8 +13,9 @@ the changes listed under "Unreleased".
   with what 10.3 adds for misses in the ATCs and caches, the bus beside the instructions for buffered writes and
   pushes, misaligned operands, the pipeline synchronization, two instructions at once with ESS in the PCR (dispatch
   tests 2 to 6 of 10.1), the change/use stalls of 10.2, and the branch columns by EBC in the CACR (an estimate without
-  the branch cache's state). `sizeof(M68060Unit)` grows by SIZE bytes, `sizeof(Cpu)` does not change
-  ([README](README.md#cpu-model), #200).
+  the branch cache's state). `sizeof(M68060Unit)` grows by 48 bytes, `sizeof(Cpu)` does not change ([README](README.md#cpu-model),
+  #200). What an instruction leaves for the next (the pair, the changed registers, the busy bus) is not saved:
+  `loadState()`, `setRegisters()`, `setCycles()`, `reset()`, a halt, a change of model and every exception clear it.
 - 68060 BUSCR: L locks the bus with `Bus::busLock()` from the next operand access to the end of the write after LE is
   set, or until a MOVEC clears L; the locked operands go past the data cache and the store buffer. Every exception
   copies L and LE to SL and SLE and ends the lock before its frame, and a change of model ends it too; an operand's

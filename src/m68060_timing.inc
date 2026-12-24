@@ -23,12 +23,18 @@
 //      on, an estimate without its state: BRA, BSR, JMP and JSR count as predicted correctly, and so do a Bcc or DBcc
 //      backward that is taken and one forward that is not; the others as predicted incorrectly.
 //   5. Two instructions in a row never take 0 clocks together, so that run() always goes on.
+//   6. With PCR ESS set, an instruction that passes the dispatch tests 2 to 6 of 10.1 goes beside the one before and
+//      takes 0 clocks (test 1 always passes: 10.2, 2.). Otherwise a register that the dispatch before changed and that
+//      it uses for an address stalls it as 10.2 (3.) says (dispatch060()).
+// What one instruction leaves for the next (Timing060) is cleared by loadState(), setRegisters(), setCycles(),
+// reset(), a halt, a change of model (CpuCore::clearTiming060()) and every exception (finishTiming060()).
 // The rows that include their own bus cycles (MOVE16, CPUSH, CAS, TAS memory: their times are for a 2-1-1-1 memory or
 // locked cycles) add only the wait states of them. The time of an exception (Table 10-26) includes that of the
 // instruction that took it.
 //
 // What the manual does not give, and the choices here (README, "MC68060"):
-// - The second instruction of a pair, the stalls after a register change: not yet (#200, level B).
+// - The stalls take the maxima of 10.2 (3.): "may be incurred" is always. A register counts as changed if the
+//   instruction names it as its result or its value is not that at the start.
 // - A time printed "<= k" is k. MULS.L and MULU.L, DIVS.W and DIVU.W, the two rows of Scc: the manual gives the same.
 // - Tables without columns for the PC-relative modes take those of An (BTST, the bit fields). An immediate source of
 //   TST, MOVE to CCR and the dynamic BTST takes the column "Register" or "Memory" as the manual's (xxx) does.
