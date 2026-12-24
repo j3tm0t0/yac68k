@@ -231,7 +231,7 @@ if(YAC68K_BUILD_TESTS)
   endif()
   if(YAC68K_WITH_68060)
     # The MC68060 as a model, written from its manual alone: MOVEC, SR, reset, setModel(); frames, RTE, trace, interrupts
-    foreach(t registers_test exceptions_test cache_test lock_test timing_test)
+    foreach(t registers_test exceptions_test cache_test lock_test timing_test timing_rules_test)
       add_executable(yac68k_m68060_${t} tests/m68060/${t}.cpp)
       target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::yac68k)
       if(YAC68K_WITH_68040)
@@ -350,6 +350,10 @@ if(YAC68K_BUILD_TESTS)
   add_executable(yac68k_m68060_mmu_model_test tests/m68040/mmu060_model_test.cpp)
   target_compile_features(yac68k_m68060_mmu_model_test PRIVATE cxx_std_11)
   add_test(NAME m68060_mmu_model_test COMMAND yac68k_m68060_mmu_model_test)
+  # The copy of the MC68060's timing tables for the tests, against the rules and examples of the manual. No library code
+  add_executable(yac68k_m68060_timing_tables_test tests/m68060/timing_tables_test.cpp)
+  target_compile_features(yac68k_m68060_timing_tables_test PRIVATE cxx_std_11)
+  add_test(NAME m68060_timing_tables_test COMMAND yac68k_m68060_timing_tables_test)
   if(YAC68K_WITH_68020)
     # The coprocessor interface of the MC68020 with a scripted coprocessor (tests/m68020/coprocessor_bus.h): the first
     # access of all line F words, and the dialogs of each primitive, frames, RTE, trace, interrupts and the saved state
