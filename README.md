@@ -1341,7 +1341,7 @@ FPU are in [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68040).
 
 ### MC68060
 
-The 68060 is at its start (#18); for now it runs as the 68040 above without its MMU and caches, with its own FPU and the
+The 68060 is at its start (#18); for now it runs as the 68040 above without its caches, with its own FPU and the
 differences below (M68060 User's Manual, "UM60"). As for the 68040, the program supplies two objects:
 
 ```cpp
@@ -1373,10 +1373,35 @@ bool start060(m68k::Cpu& cpu) {
 - The MMU registers are in `m68k::Mmu060Registers` (`getMmu060Registers()`, `setMmu060Registers()`), BUSCR and PCR in
   `m68k::Control060Registers` (`getControl060Registers()`, `setControl060Registers()`, which refuses another
   identification or revision). Neither is part of `CpuState`. Reset clears TC, BUSCR, the PCR's bits and E of the four
-  transparent translation registers (UM60 8-14). Nothing is translated yet.
+  transparent translation registers (UM60 8-14).
 - Operands, PC-relative ones too, the exception vectors and the reset vectors are data accesses (UM60 4-2, 8-3; a
   choice for PC-relative operands, as the instruction MMU serves the prefetches). The Bus sees operands in aligned
   pieces, as on the 68040.
+- Address translation (UM60 section 4) as on the 68040, with its transparent translation registers, 64 entries for data
+  and 64 for instructions, table searches on the Bus and PFLUSH, but:
+  - An access that no transparent translation register matches has, with E of TC clear, the default attributes of TC
+    (DCO, DWO, DCI). With DWO a write is an access error (WP).
+  - A search that ends in a fault makes no entry. NAD and NAI: a miss searches the tables, and makes no entry either.
+  - PLPAR and PLPAW in place of PTEST. A fault is an access error, and An keeps its value.
+
+  Choices:
+  - TAS and CAS translate their operand once, as a write. The read of another instruction that writes its operand back
+    (ADD Dn,<ea>, NOT, BSET ...) is translated as a read, and sets no M (UM60 4-13, 4-28: only a locked
+    read-modify-write counts as a write). So on a page with W it reads the operand before the fault of the write.
+  - All pages of an operand are translated before its first write, also those of a bit field in 5 bytes.
+  - A user's access to a page with S sets U of the page descriptor, and then faults (UM60 4-19 "for any access"); not a
+    write if the page has W too (Table 4-1).
+  - A protection fault makes no entry (UM60 4-22, 4-26; 8-26 says that the ATC "has been updated"). An entry that was
+    there stays, so a handler that changes a descriptor has to use PFLUSH.
+  - A write ends its search at the first table descriptor with W set, and leaves U of this one clear. Below W it changes
+    no page descriptor. On a page with S and W a user's write reports SP, not WP.
+  - The half-size mode (FOTC, FITC) uses 8 of the 16 sets. A change of these bits, or of the page size, flushes nothing.
+  - PLPAR and PLPAW (in the data MMU, UM60 D-23) change nothing with DFC 0, 3, 4 or 7, and the frame of their access
+    error has SIZE = byte.
+  - As after MOVEC to an MMU register and PFLUSH on the 68040, the next words are fetched again after MOVEC to TC, a
+    transparent translation register, URP or SRP.
+  - `setMmu060Registers()` also flushes both ATCs, as `setMmu040Registers()` does. The ATCs are not saved yet, nor why
+    an instruction fetch failed whose word is not used yet: after `loadState()` its frame has PF, or RE for a bus error.
 - Exceptions (UM60 section 8):
   - RTE takes formats $0, $2, $3 and $4. All others are format errors. An odd PC in the frame is an address error
     with the PC of the RTE.
@@ -1385,15 +1410,28 @@ bool start060(m68k::Cpu& cpu) {
     A level 7 request that goes away during that instruction is lost (a choice: UM60 8-13 asks for the level to stay
     until the acknowledge). `CpuState::interruptHeld` keeps this; `setRegisters()` does not change it.
   - An address error is as on the 68040: frame $2 with the PC of the instruction and the address with bit 0 cleared.
-  - A bus error writes frame $4 with an address and a fault status long word (UM60 8-21) that has only RW (01 or 10),
-    TM, IO, RE and WE so far; the registers stay as the instruction left them. Until #193 a handler cannot continue
-    from it.
+  - An access error (a bus error or a fault of the MMU) writes frame $4 with the logical address and the fault status
+    long word (UM60 8-21 to 8-24). The address is the operand's first byte, whichever of its bus cycles failed, and the
+    first word of the instruction for an extension word (UM60 8-22). An instruction word that could not be fetched
+    counts when it is used, with the PC of its own instruction (UM60 5-12, 8-5, 8-21), also behind the first word of
+    the handler of an access error, an address error or a reset; only the long word with that first word is a double
+    fault, which halts the CPU (UM60 Figure 8-1). The registers and the condition codes
+    are those of before the instruction, which starts again after RTE. BPE and SBE are never set (no branch cache;
+    buffered writes: #193). Choices:
+    - LK is set for TAS and CAS, and for a bus error in the locked read-modify-write of a table search, which sets U in
+      a page descriptor; not for the search's other accesses (UM60 Figure 4-9; 8-22 names "table searches"). TTR is
+      set for each fault of an access that a transparent translation register matched.
+    - RW is 11 for each instruction that reads an operand and writes it back, also for the fault of the write.
+    - An instruction fetch has SIZE = long word.
+    - A bit field in 5 bytes is one long word operand at the address of its first byte.
+    - An exception whose frame or vector fails comes again after RTE, but not a trace exception.
   - No trace exception follows an exception of group 2 or 3 that the traced instruction takes (UM60 8-11).
-- Line F: PFLUSH, PLPAR, PLPAW, CINV and CPUSH with a scope other than 00 are privilege violations in user mode, and
-  line F exceptions otherwise until they exist. PTEST is a line F exception, and so are CINV and CPUSH with scope 00.
-  This is a choice, as the manual contradicts itself: by UM60 8-9 a line F word that the 68060 does not recognize,
-  "e.g., PTEST", takes vector 11, but 11-4 calls PTEST an illegal instruction, and UM60 D-12 (CPUSH) and PRM 6-4
-  (CINV) say that scope 00 "causes illegal instruction trap". MOVE16 is a line F exception until it exists.
+- Line F: PFLUSH, PLPAR, PLPAW, CINV and CPUSH with a scope other than 00 are privilege violations in user mode; the
+  last two are line F exceptions otherwise until they exist (#194). PTEST is a line F exception, and so are CINV and
+  CPUSH with scope 00. This is a choice, as the manual contradicts itself: by UM60 8-9 a line F word that the 68060
+  does not recognize, "e.g., PTEST", takes vector 11, but 11-4 calls PTEST an illegal instruction, and UM60 D-12
+  (CPUSH) and PRM 6-4 (CINV) say that scope 00 "causes illegal instruction trap". MOVE16 is a line F exception until it
+  exists.
 - The FPU (UM60 section 6, 8-8, 8-9) is the `M68060Fpu`, in the library `yac68k::fpu_060` (`YAC68K_FPU_060_SOURCES`,
   `YAC68K_FPU_060_SRCS`); a 68060 build of the core links without it. `Cpu::reset()` and a change to the 68060 reset
   it, and `M68060Fpu::getRegisters()` and `setRegisters()` reach its registers. FSAVE and FRESTORE are privileged and
@@ -1425,13 +1463,10 @@ bool start060(m68k::Cpu& cpu) {
 - LPSTOP #imm (UM60 D-19): a privilege violation in user mode and, before the broadcast cycle, with S clear in the
   immediate (a choice). Otherwise one `Bus::cpuSpaceWrite(0xfffffffe, 2, imm)`, whose result is ignored, then as STOP.
   With a second word other than $01C0 it is a line F exception in both modes (a choice, by the priorities of Table 8-3).
-- Not yet: address translation, access errors that can be continued (a bus error on an instruction fetch is taken at
-  the fetch, also for a word that is never used, with the PC of the instruction that fetched it; the address in frame
-  $4 is that of the bus cycle that failed, not the operand's address of a misaligned access or what UM60 8.4.4.2 asks
-  for an extension word; RW is never 11 for a read-modify-write such as ADD D0,(A0); #192, #193), the copy of BUSCR's
-  L and LE to SL and SLE on an exception (#195), the caches, saving the state of the FPU, the 68060 timing (the
-  times of the 68020 for now; vector 61 that of an illegal instruction, LPSTOP that of STOP and a bus cycle) and the
-  MC68LC060 and MC68EC060. The design is in #18.
+- Not yet: access errors of buffered writes (#193), the lock of BUSCR (L) with LK in the fault status long word, and
+  the copy of L and LE to SL and SLE on an exception (#195), the caches, saving the state of the FPU, the 68060 timing
+  (the times of the 68020 for now; vector 61 that of an illegal instruction, LPSTOP that of STOP and a bus cycle) and
+  the MC68LC060 and MC68EC060. The design is in #18.
 
 ### Running: reset(), step() and run()
 

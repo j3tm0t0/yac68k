@@ -892,6 +892,7 @@ public:
         fpu060_ = fpu;
         return true;
     }
+    void updateTranslate060();
     uint32_t pcr060() const; // the PCR as MOVEC reads it
     void getMmu060Registers(Mmu060Registers& r) const;
     bool setMmu060Registers(const Mmu060Registers& r);
@@ -1078,7 +1079,7 @@ public:
     // otherwise from Bus::peek32(), which you have to override if your tables can be elsewhere. It also works while the
     // CPU is stopped or halted, and in a callback of the Bus; for an instruction in progress the ATC is as it is at that
     // moment.
-    // Any model: one without an MMU gives the address with the bits that the bus has. Not for the 68040 yet.
+    // Any model: one without an MMU gives the address with the bits that the bus has. Not for the 68040 and 68060 yet.
     // Not covered: read-modify-write accesses (TAS, CAS, CAS2), which the 68030 treats as writes, except that a TTx
     // matches them only with RWM = 1; a cache hit of the 68030, which needs no translation; and what the writes of U
     // and M do in a real search: one can end with a bus error, or change a descriptor that the same search reads later,
@@ -1104,7 +1105,8 @@ public:
     // The MMU registers of the 68060 (Mmu060Registers) and its BUSCR and PCR (Control060Registers), which are not part
     // of CpuState. The get functions give 0 on the other models. The set functions write all of them; they return
     // false, and change nothing, on another model or for a bit that the register does not have. The identification and
-    // revision of the PCR (bits 31-8) must be those that get gives.
+    // revision of the PCR (bits 31-8) must be those that get gives. setMmu060Registers() also flushes both ATCs, which
+    // MOVEC does not.
     void getMmu060Registers(Mmu060Registers& r) const { core()->getMmu060Registers(r); }
     YAC68K_NODISCARD bool setMmu060Registers(const Mmu060Registers& r) { return core()->setMmu060Registers(r); }
     void getControl060Registers(Control060Registers& r) const { core()->getControl060Registers(r); }

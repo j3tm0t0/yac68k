@@ -9,6 +9,11 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- 68060 address translation: the transparent translation registers, both ATCs (NAD, NAI, FOTC, FITC), the default
+  attributes of TC, the table search on the bus, PFLUSH, PLPAR and PLPAW. A page fault or a bus error is an access
+  error with frame $4 and the fault status long word, and the instruction starts again after RTE.
+  `setMmu060Registers()` flushes both ATCs. `sizeof(M68060Unit)` grows to about 1,150 bytes, `sizeof(M68040Unit)`
+  by 8 bytes on a 64-bit host; `sizeof(Cpu)` does not change ([README](README.md#mc68060), #192).
 - The other response primitives of the coprocessor interface, on the 68020 and the 68030: busy, supervisor check,
   transfer operation word, transfer from instruction stream, evaluate and transfer effective address, write to
   previously evaluated effective address, take address and transfer data, transfer to/from top of stack, transfer
@@ -65,12 +70,12 @@ the changes listed under "Unreleased".
   storage of the 68020's instruction cache, in every build) ([README](README.md#mc68030), #143).
 - 68060: MOVEP, CHK2, CMP2, CAS2, the 64-bit MULU.L, MULS.L, DIVU.L and DIVS.L, and misaligned CAS.W and CAS.L take
   the unimplemented integer instruction exception (vector 61), as on the chip; LPSTOP, with its broadcast cycle through
-  `Bus::cpuSpaceWrite()` ([README](README.md#cpu-model), #187).
+  `Bus::cpuSpaceWrite()` ([README](README.md#mc68060), #187).
 - 68060: the FP instructions, FSAVE and FRESTORE, with the FPU of the chip in `M68060Fpu` and the new library
   `yac68k::fpu_060` (`YAC68K_FPU_060_SOURCES`, `YAC68K_FPU_060_SRCS`), which a program that uses the 68060 links. What
   the chip leaves to software takes vector 11 with frame $2 or vector 60 with frame $0; PCR.DFP turns the FPU off
   (vector 11, frame $4). RTE from a frame $3 takes a pending FP exception of a store at once
-  ([README](README.md#cpu-model), [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68060), #190).
+  ([README](README.md#mc68060), [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68060), #190).
 - The 68030's instruction cache: 16 lines of 4 long words with logical tags, CACR's EI, FI, CEI and CI, CDIS
   (`setCacheDisabled()` now also on the 68030), CIOUT from TTx and the ATC. Fills are single long words (bursts: see above).
   The cache shares the storage of the 68020's; `sizeof(Cpu)` grows by 8 bytes ([README](README.md#mc68030), #142).

@@ -251,8 +251,8 @@ template <int MODEL> void Core<MODEL>::bfWritePart(uint32_t addr, int n, uint32_
 }
 template <int MODEL> uint64_t Core<MODEL>::bfRead(uint32_t addr, int n, int fc) {
     if (n < 5) return bfReadPart(addr, n, fc);
-    if (MODEL == 4) { // src/m68040_fault.inc
-        unit040_->fieldAddr_ = addr;
+    if (MODEL >= 4) { // src/m68040_fault.inc
+        unit().fieldAddr_ = addr;
         undo040_ |= UNDO_FIELD;
     }
     const int first = 4 - (int)(addr & 3);
@@ -267,6 +267,7 @@ template <int MODEL> void Core<MODEL>::bfWrite(uint32_t addr, int n, uint64_t v)
         return;
     }
     const int first = 4 - (int)(addr & 3), rest = 5 - first;
+    if (MODEL == 6) checkField060(addr + (uint32_t)first, rest); // src/m68060_mmu.inc
     bfWritePart(addr, first, (uint32_t)(v >> (8 * rest)), fc);
     bfWritePart(addr + (uint32_t)first, rest, (uint32_t)v & (uint32_t)((1ull << (8 * rest)) - 1), fc);
 }
@@ -366,7 +367,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opCas(uint16_t op) {
         return unimplemented060();
     }
     const uint32_t m = Mask<S>::v;
-    if (MODEL == 4) checkLocked040(addr, S); // src/m68040_mmu.inc
+    if (MODEL >= 4) checkLocked040(addr, S); // src/m68040_mmu.inc
     lockBus(true);
     const uint32_t v = readCycles<S, false>(addr, fcData());
     cmp<S>(d_[dc], v);
@@ -396,7 +397,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opCas2(uint16_t op) {
     const uint32_t a1 = (e1 & 0x8000) ? a_[(e1 >> 12) & 7] : d_[(e1 >> 12) & 7];
     const uint32_t a2 = (e2 & 0x8000) ? a_[(e2 >> 12) & 7] : d_[(e2 >> 12) & 7];
     const int dc1 = e1 & 7, dc2 = e2 & 7, du1 = (e1 >> 6) & 7, du2 = (e2 >> 6) & 7;
-    if (MODEL == 4) {
+    if (MODEL >= 4) {
         checkLocked040(a1, S);
         checkLocked040(a2, S);
     }
