@@ -68,6 +68,10 @@ public:
     m68k::Cpu* cpu = nullptr;
 
     void clear() { count = fetches = asked = askedFetch = 0; }
+    // How many calls the log has, and the last one, or the one before it; a broken core can make more than fit
+    static int kept(int n) { return n < CALLS ? n : CALLS; }
+    int logged() const { return kept(count); }
+    const Call& last(int n) const { return log[logged() < n ? 0 : logged() - n]; }
     void note(char kind, int size, uint32_t a, uint32_t v, int fc) {
         if (asking) askedRight = askedRight && kind == 'r' && size == 4 && a == askedAddr && fc == askedFc;
         asking = false;
@@ -210,11 +214,11 @@ inline void store(uint32_t a, uint32_t v, int size = L) { // MOVE D1,(A0)
 inline bool calls(const char* what, std::initializer_list<Call> want) {
     bool same = mem.count == (int)want.size();
     int i = 0;
-    for (const Call& c : want) same = same && i < mem.count && mem.log[i++] == c;
+    for (const Call& c : want) same = same && i < mem.logged() && mem.log[i++] == c;
     if (same) return true;
     if (report(what)) {
         printf(":");
-        for (i = 0; i < mem.count && i < 10; i++)
+        for (i = 0; i < mem.logged() && i < 10; i++)
             printf(" %c%d %lx=%lx/%d%s", mem.log[i].kind, mem.log[i].size, (unsigned long)mem.log[i].addr,
                    (unsigned long)mem.log[i].value, mem.log[i].fc, mem.log[i].lock ? "L" : "");
         printf(", want %d calls\n", (int)want.size());
@@ -276,7 +280,7 @@ inline uint32_t jump(uint32_t a, bool run = true) {
     if (run) cpu.step();
     cpu.getRegisters(regs);
     int n = 0;
-    for (int i = 0; i < mem.fetches; i++)
+    for (int i = 0; i < Mem::kept(mem.fetches); i++)
         if ((mem.fetched[i].addr & ~15u) == (a & ~15u)) mem.fetched[n++] = mem.fetched[i];
     mem.fetches = n;
     return regs.d[1];

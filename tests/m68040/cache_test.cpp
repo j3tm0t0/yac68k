@@ -265,7 +265,7 @@ void testDataTable() {
                 if (mem.count > 4 && (mem.log[4].addr & ~15u) == old[i]) lost = i;
             const bool one = (dirty & (dirty - 1)) == 0;
             check(write ? "D3: number of calls" : "D1: number of calls", (unsigned)mem.count, one ? 5 : 8);
-            for (int i = 0; i < 4 && i < mem.count; i++)
+            for (int i = 0; i < 4 && i < mem.logged(); i++)
                 expect("the fill comes first",
                        mem.log[i].kind == 'r' && mem.log[i].addr == (a & ~15u) + ((8 + 4 * i) & 12));
             if (!expect("no line of the set was pushed", lost >= 0)) continue;
@@ -273,7 +273,7 @@ void testDataTable() {
                 if (one && !(dirty >> k & 1)) continue;
                 const uint32_t at = old[lost] + 4 * (uint32_t)k;
                 const uint32_t v = dirty >> k & 1 ? 0x11110000 * (uint32_t)(lost + 1) + (uint32_t)k : clean[lost][k];
-                if (i < mem.count) expect("the push", mem.log[i] == Call{'w', 4, at, v, 5, false});
+                if (i < mem.logged()) expect("the push", mem.log[i] == Call{'w', 4, at, v, 5, false});
                 i++;
             }
             check("lines that stay", (unsigned)remaining(fifth, old, 4), 3);
@@ -597,7 +597,7 @@ void testInstructionTable() {
 bool written(const char* what, uint32_t a, int bytes) {
     int n = 0;
     bool ok = true;
-    for (int i = 0; i < mem.count; i++) {
+    for (int i = 0; i < mem.logged(); i++) {
         const Call& c = mem.log[i];
         if (c.kind != 'w') continue;
         ok = ok && c.fc == 5 && c.addr >= a && c.addr + (uint32_t)c.size <= a + (uint32_t)bytes;
@@ -620,9 +620,9 @@ void testSpecial() {
             check("PC", regs.pc, handler(33));
             check("SSP", regs.ssp, sp - 8);
             int reads = 0;
-            for (int i = 0; i < mem.count; i++) reads += mem.log[i].kind == 'r';
+            for (int i = 0; i < mem.logged(); i++) reads += mem.log[i].kind == 'r';
             if (vectorThere) check("reads, the vector being in the cache", (unsigned)reads, 0);
-            else check("reads of the vector: no line", reads == 1 && mem.log[mem.count - 1].addr == vector, 1);
+            else check("reads of the vector: no line", reads == 1 && mem.last(1).addr == vector, 1);
             if (stackThere) {
                 check("writes, the stack being in the cache", (unsigned)(mem.count - reads), 0);
                 check("memory of the frame", in(sp - 8), before);
@@ -809,7 +809,7 @@ void testErrors() {
                     regs.d[1] = 0;
                     exec({(uint16_t)(moveSize(size) | 0x210)});
                     int reads = 0; // those of the line; the frame comes after them
-                    while (reads < mem.count && mem.log[reads].kind == 'r' && (mem.log[reads].addr & ~15u) == base)
+                    while (reads < mem.logged() && mem.log[reads].kind == 'r' && (mem.log[reads].addr & ~15u) == base)
                         reads++;
                     check("reads of the line", (unsigned)reads, (unsigned)bad + 1);
                     Frame f;
@@ -861,7 +861,7 @@ void testErrors() {
                 check("PC", regs.pc, CODE + 2);
                 check("calls", (unsigned)mem.count, (unsigned)bad + 2);
                 expect("the write goes to memory",
-                       mem.log[mem.count - 1] == Call{'w', 4, CB + k, 0x01020304, 5, false});
+                       mem.last(1) == Call{'w', 4, CB + k, 0x01020304, 5, false});
             }
             expect("the line is in the cache", !present(CB));
         }
@@ -878,7 +878,7 @@ void testErrors() {
             };
             fail();
             bool pushed = false;
-            for (int i = 0; i < mem.count; i++) pushed = pushed || (mem.log[i].kind == 'w' && mem.log[i].addr >= CB);
+            for (int i = 0; i < mem.logged(); i++) pushed = pushed || (mem.log[i].kind == 'w' && mem.log[i].addr >= CB);
             expect("the old line was pushed", !pushed);
             check("lines that stay", (unsigned)remaining(fail, old, 4), dirty ? 4 : 3);
             for (int i = 0; dirty && i < 4; i++) {
@@ -1040,7 +1040,7 @@ void testMmu() {
     store(descriptor, real | 0x01);
     check("data", load(one), in(real));
     int push = -1, update = -1;
-    for (int i = 0; i < mem.count; i++) {
+    for (int i = 0; i < mem.logged(); i++) {
         if (mem.log[i] == Call{'w', 4, descriptor, real | 0x01, 5, true}) push = i;
         if (mem.log[i] == Call{'w', 4, descriptor, real | 0x09, 5, true}) update = i;
     }
@@ -1250,7 +1250,7 @@ void testMorePushes() {
         store(one, 5);
         const uint32_t set = real | 0x79;
         expect("no write to memory",
-               mem.count > 1 && mem.log[mem.count - 2] == Call{'w', 4, descriptor, set, 5, false});
+               mem.count > 1 && mem.last(2) == Call{'w', 4, descriptor, set, 5, false});
         check("the line has the M bit", load(descriptor), set);
         none("the line is gone");
         check("hasDirtyCacheLines()", cpu.hasDirtyCacheLines(), dirty);
