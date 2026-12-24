@@ -4739,8 +4739,23 @@
 @ m68040/translate_test
 
 [MC68040 translate(): the locked read finds a clean line]
-- if (!locked || (dirty & (dirty - 1)) || (dirty & (M68040Unit::LINE_D0 << w))) {
-+ {
+- if (!locked || (pushed && from == to)) {
++ if (!locked || from == to) {
+@ m68040/translate_test
+
+[MC68040 translate(): the locked read finds what went to another buffer]
+- if (!locked || (pushed && from == to)) {
++ if (!locked || pushed) {
+@ m68040/translate_test
+
+[MC68040 translate(): an answer although the push and the read may not be of one memory]
+- if (pushed && (!from || !to)) return peekLong(pa, d) && d == cached;
++
+@ m68040/translate_test
+
+[MC68040 translate(): no answer although memory has the pushed descriptor]
+- if (pushed && (!from || !to)) return peekLong(pa, d) && d == cached;
++ if (pushed && (!from || !to)) return false;
 @ m68040/translate_test
 
 [MC68040 translate(): the write protection comes before the supervisor page]
@@ -6124,4 +6139,28 @@
 - core()->saveMmu040State(s);
 + if (core()->model_ != Model::M68040) return false;
 + core()->saveMmu040State(s);
+@ m68040/saved_state_test
+
+[MC68030 MmuState: a load keeps the host pointers of the old entries]
+- mmusr_ = s.registers.mmusr;
+- flushAtc();
++ mmusr_ = s.registers.mmusr;
++ for (uint32_t& tag : atcTag_) tag = 0;
++ atcUsed_ = atcBad_ = 0;
+@ m68030/saved_state_test
+
+[MC68040 Mmu040State: a load keeps the host pointers of the old entries]
+- u.atcCounter_[unit] = from[unit]->counter;
+- }
+- updateTranslate040();
++ u.atcCounter_[unit] = from[unit]->counter;
++ }
++ u.tc_ = model_ == Model::M68EC040 ? 0 : u.mmu_.tc;
++ translate040_ = (u.tc_ & TC040_E) || ((u.mmu_.itt0 | u.mmu_.itt1 | u.mmu_.dtt0 | u.mmu_.dtt1) & TT040_E);
++ updateSlow040();
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: a line that the state has not stays]
+- u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0;
++ if (valid) u.cacheTag_[cache][i] = from[cache]->tag[i];
 @ m68040/saved_state_test

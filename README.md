@@ -1717,7 +1717,9 @@ if (cpu.translate(address, m68k::FC_USER_DATA, false, t)) show(memory + t.physic
   translation registers. MOVES with these codes makes a data access, so ask for 1 or 5. A descriptor that is in the data
   cache is read there, as the processor does; but the locked read before U is set in a page descriptor goes to memory,
   unless the line has dirty data that it would push first. So the result can be `Unreadable` with the descriptor in the
-  cache.
+  cache. With different `read` and `write` buffers of the fast page the pushed data does not reach the read, and the
+  answer is that of the `read` buffer. If only one of the two is a buffer and the other the Bus, the library cannot know
+  whether they are the same memory: the result is `Unreadable` if the pushed descriptor and the one to be read differ.
 - An access of TAS, CAS or CAS2 is like a write, except that TT0 and TT1 of the 68030 match it only with RWM = 1. A
   read that hits in a cache of the 68030 needs no translation, so it can work where `translate()` reports a fault.
 - A real search writes U and M, `translate()` does not. So the two can differ if such a write ends with a bus error, or if

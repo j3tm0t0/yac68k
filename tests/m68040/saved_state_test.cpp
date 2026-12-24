@@ -10,7 +10,7 @@
 // test counts what it needs to have met.
 //
 // The same on the 68LC040 and 68EC040, without the FPU. Then the states that the load functions refuse, and that nothing
-// changes then.
+// changes then; and a load into a Cpu with fast pages, an ATC entry and a dirty line of its own.
 #include <stdio.h>
 #include <string.h>
 
@@ -619,6 +619,103 @@ void testOthers() {
     }
 }
 
+// One MOVE.L between D1 and the address a in A0
+uint32_t moveLong(m68k::Cpu& cpu, Memory& memory, uint32_t a, bool write, uint32_t d = 0) {
+    memory.put(CODE, 2, write ? 0x2081 : 0x2210);
+    memory.put(CODE + 2, 2, 0x4e71);
+    m68k::Registers regs;
+    cpu.getRegisters(regs);
+    regs.pc = CODE;
+    regs.sr = 0x2700;
+    regs.ssp = STACK;
+    regs.a[0] = a;
+    regs.d[1] = d;
+    regs.prefetch[0] = write ? 0x2081 : 0x2210;
+    regs.prefetch[1] = 0x4e71;
+    cpu.setRegisters(regs);
+    cpu.step();
+    CHECK(cpu.pc() == CODE + 2, "MOVE.L at %08x: PC %08x", a, cpu.pc());
+    cpu.getRegisters(regs);
+    return regs.d[1];
+}
+
+// MOVE.L (A0),D1 and MOVE.L D2,(A1) in turn, with A0 = DATA and A1 = DATA + 8. No setRegisters() between them, which
+// would also make the Cpu forget host pointers
+void startMoves(m68k::Cpu& cpu, Memory& memory) {
+    for (uint32_t at = CODE; at < CODE + 0x40; at += 4) memory.put(at, 4, 0x22102282);
+    m68k::Registers regs;
+    cpu.getRegisters(regs);
+    regs.pc = CODE;
+    regs.sr = 0x2700;
+    regs.ssp = STACK;
+    regs.a[0] = DATA;
+    regs.a[1] = DATA + 8;
+    regs.d[2] = 0x33333333;
+    regs.prefetch[0] = 0x2210;
+    regs.prefetch[1] = 0x2282;
+    cpu.setRegisters(regs);
+}
+
+uint32_t d1(const m68k::Cpu& cpu) {
+    m68k::Registers regs;
+    cpu.getRegisters(regs);
+    return regs.d[1];
+}
+
+// A load alone, without loadState(), into a Cpu that has run: what it had itself is gone. Its ATC entry had led it to a
+// fast page, and the new entry leads to another one, in host memory that only this Cpu has. And it had a dirty line,
+// which the state has not
+void testOwnState() {
+    static uint8_t pages[2][2][0x10000]; // [Cpu][physical page 1 or 2]
+    Memory memory[2];
+    std::unique_ptr<Machine> machines[2];
+    for (int i = 0; i < 2; i++) {
+        memory[i].put(ROOT, 4, POINTERS | 0xa);
+        memory[i].put(POINTERS + 4, 4, HIGH | 0xa);
+        memory[i].put(HIGH, 4, (i ? 0x10000 : 0x20000) | 0x59); // noncachable, U and M are set
+        machines[i].reset(new Machine(&memory[i]));
+        m68k::Cpu& cpu = machines[i]->cpu;
+        CHECK(cpu.setModel(m68k::Model::M68040), "setModel()");
+        for (int p = 0; p < 2; p++) {
+            memset(pages[i][p], 0x10 * (i + 1) + p + 1, sizeof pages[i][p]);
+            cpu.setFastPage(true, p + 1, pages[i][p], pages[i][p]);
+        }
+        m68k::Mmu040Registers g;
+        g.tc = 0x8000;
+        g.urp = g.srp = ROOT;
+        g.itt0 = 0x0000a040;
+        CHECK(cpu.setMmu040Registers(g), "setMmu040Registers()");
+        startMoves(cpu, memory[i]);
+        for (int k = 0; k < 6; k++) cpu.step();
+        CHECK(d1(cpu) == (i ? 0x21212121u : 0x12121212u) && pages[i][i ? 0 : 1][8] == 0x33, "Cpu %d: moves", i);
+    }
+    Machine &from = *machines[0], &to = *machines[1];
+    m68k::Mmu040State mmu;
+    CHECK(from.cpu.saveMmu040State(mmu) && to.cpu.loadMmu040State(mmu), "the MMUs");
+    to.cpu.step();
+    CHECK(d1(to.cpu) == 0x22222222, "a read after a load: %08x", d1(to.cpu));
+    CHECK(pages[1][1][8] == 0x22, "written too early");
+    to.cpu.step();
+    CHECK(pages[1][1][8] == 0x33, "a write after a load");
+
+    m68k::Mmu040Registers g;
+    g.dtt0 = 0x0000a020; // copyback
+    CHECK(to.cpu.setMmu040Registers(g), "setMmu040Registers()");
+    m68k::ControlRegisters control;
+    to.cpu.getControlRegisters(control);
+    control.cacr = 0x80000000;
+    CHECK(to.cpu.setControlRegisters(control), "setControlRegisters()");
+    const uint32_t a = 0x9000;
+    static m68k::Cache040State none, now;
+    CHECK(from.cpu.saveCache040State(none), "saveCache040State()");
+    memory[1].put(a, 4, 0x55555555);
+    moveLong(to.cpu, memory[1], a, true, 0x66666666);
+    CHECK(moveLong(to.cpu, memory[1], a, false) == 0x66666666 && memory[1].get(a, 4) == 0x55555555, "no dirty line");
+    CHECK(to.cpu.loadCache040State(none) && to.cpu.saveCache040State(now) && fields(none) == fields(now),
+          "a line that the state has not");
+    CHECK(moveLong(to.cpu, memory[1], a, false) == 0x55555555, "a read of the line that is gone");
+}
+
 } // namespace
 
 int main() {
@@ -628,6 +725,7 @@ int main() {
     }
     testRefused();
     testOthers();
+    testOwnState();
     Counts n;
     for (uint64_t seed = 1; seed <= 40 && !failures; seed++) run(seed, 1000, m68k::Model::M68040, n);
     printf("%ld steps: a full set in the ATC after %ld, %ld entries replaced, %ld failed ones, %ld searches that set M, "

@@ -357,16 +357,25 @@ template <int MODEL> bool Core<MODEL>::walkWrite040(uint32_t pa, uint32_t d) {
 }
 
 // What walkRead040() would read, without a change. locked: the line is pushed first, all of it or the one dirty long
-// word (takeLine040()), and memory is read. False: neither the cache, a fast page nor Bus::peek32() has it
+// word (takeLine040()), and memory is read. The read finds what was pushed if both use the Bus or the same fast page.
+// With two buffers it finds what the one for reads has. With one buffer and the Bus only the host knows if they are the
+// same memory, so only a value that both have is an answer. False: no answer, or neither the cache, a fast page nor
+// Bus::peek32() has it
 template <int MODEL> bool Core<MODEL>::peek040(uint32_t pa, uint32_t& d, bool locked) const {
     int i = -1;
     if (dataCache040()) i = findLine040(0, pa);
     if (i >= 0) {
         const uint32_t w = (pa >> 2) & 3, dirty = unit040_->cacheTag_[0][i] & M68040Unit::LINE_DIRTY;
-        if (!locked || (dirty & (dirty - 1)) || (dirty & (M68040Unit::LINE_D0 << w))) {
-            d = unit040_->cacheData_[0][i][w];
+        const uint32_t cached = unit040_->cacheData_[0][i][w];
+        const bool pushed = (dirty & (dirty - 1)) || (dirty & (M68040Unit::LINE_D0 << w));
+        CycleClass c;
+        const uint8_t* const from = locked && pushed ? cyclePage(pa, FC_SUPER_DATA, false, c) : nullptr;
+        const uint8_t* const to = locked && pushed ? cyclePage(pa, FC_SUPER_DATA, true, c) : nullptr;
+        if (!locked || (pushed && from == to)) {
+            d = cached;
             return true;
         }
+        if (pushed && (!from || !to)) return peekLong(pa, d) && d == cached;
     }
     return peekLong(pa, d);
 }

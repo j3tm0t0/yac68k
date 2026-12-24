@@ -452,6 +452,60 @@ void testLockedRead() {
     }
 }
 
+// The locked read of a page descriptor in a line with dirty data, on a fast page: the push goes to the buffer for
+// writes, the read to the one for reads, and either can be the Bus. translate() has to say what the search then finds,
+// or, if one is a buffer and the other the Bus, Unreadable unless both have the same
+void testPushedDescriptor() {
+    const uint32_t OLD = 0x00a00001, NEW = 0x00b00001; // U = 0
+    enum { SAME, SEPARATE, READ_ONLY, WRITE_ONLY, BUS };
+    for (int map = SAME; map <= BUS; map++) {
+        for (uint32_t pushed : {NEW, OLD}) {
+            for (int lines = 0; lines < 3; lines++) { // dirty: the descriptor; it and the next; the two after it
+                Machine m(0);
+                static uint8_t buffer[2][0x10000];
+                const auto fill = [&](uint32_t v) { // the memory, wherever it is
+                    m.bus.put(PAGES, 4, v);
+                    for (auto& b : buffer)
+                        for (uint32_t i = 0; i < 4; i++) b[(PAGES & 0xffff) + i] = (uint8_t)(v >> (24 - 8 * i));
+                };
+                const uint32_t root = 0x30000, pointers = 0x30200; // not on the fast page
+                fill(pushed);
+                m.bus.put(root + 4 * (LOGICAL >> 25), 4, pointers | 0xa);
+                m.bus.put(pointers, 4, PAGES | 0xa);
+                m.cpu.setFastPage(true, PAGES >> 16, map == WRITE_ONLY || map == BUS ? nullptr : buffer[0],
+                                  map == READ_ONLY || map == BUS ? nullptr : buffer[map == SAME ? 0 : 1]);
+                m68k::Mmu040Registers g;
+                g.tc = 0x8000;
+                g.urp = g.srp = root;
+                g.itt0 = TT_LOW;
+                g.dtt0 = 0x0000a020; // copyback
+                CHECK(m.cpu.setMmu040Registers(g), "setMmu040Registers()");
+                m68k::ControlRegisters c;
+                m.cpu.getControlRegisters(c);
+                c.cacr = 0x80000000;
+                CHECK(m.cpu.setControlRegisters(c), "setControlRegisters()");
+                const uint32_t first = lines == 2 ? PAGES + 4 : PAGES;
+                CHECK(m.step(0x2081, 0x4e71, first, 5, lines == 2 ? 0 : pushed), "MOVE.L D1,(A0)");
+                if (lines) CHECK(m.step(0x2081, 0x4e71, first + 4, 5, 0), "MOVE.L D1,(A0)");
+                fill(OLD); // and the line keeps the other one
+                const bool known = map != READ_ONLY && map != WRITE_ONLY;
+                Translation before, after;
+                const bool works = m.cpu.translate(LOGICAL, 5, false, before);
+                CHECK(m.step(0x2210, 0x4e71, LOGICAL, 5), "MOVE.L (A0),D1");
+                CHECK(m.cpu.translate(LOGICAL, 5, false, after) && after.source == TranslationSource::Atc, "the ATC");
+                if (known || pushed == OLD)
+                    CHECK(works && before.physical == after.physical, "map %d, line %d: %08x, not %08x", map, lines,
+                          before.physical, after.physical);
+                else
+                    CHECK(!works && before.fault == TranslationFault::Unreadable, "map %d, line %d: fault %d", map,
+                          lines, (int)before.fault);
+                CHECK(after.physical == ((map == SAME || map == BUS ? pushed : OLD) & 0xfffff000),
+                      "map %d, line %d: %08x", map, lines, after.physical);
+            }
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -461,6 +515,7 @@ int main() {
     }
     testFields();
     testLockedRead();
+    testPushedDescriptor();
     Counts n;
     for (uint64_t seed = 1; seed <= 6000 && !failures; seed++) runOne(seed, m68k::Model::M68040, n);
     for (uint64_t seed = 1; seed <= 3000 && !failures; seed++) runCached(seed, n);
