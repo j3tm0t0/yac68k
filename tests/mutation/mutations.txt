@@ -2246,18 +2246,18 @@
 @ m68030/dcache_test
 
 [68030: the data cache fills while frozen]
-- if ((cacr_ & CACR_FD) || xlatCi_ || !cachable(pa, fc, fast)) return plainRead(la, n, fc, fast);
-+ if (xlatCi_ || !cachable(pa, fc, fast)) return plainRead(la, n, fc, fast);
+- if ((cacr_ & CACR_FD) || xlatCi_) return plainRead(la, n, fc, fast);
++ if (xlatCi_) return plainRead(la, n, fc, fast);
 @ m68030/dcache_test
 
 [68030: the data cache ignores CIOUT on reads]
-- if ((cacr_ & CACR_FD) || xlatCi_ || !cachable(pa, fc, fast)) return plainRead(la, n, fc, fast);
-+ if ((cacr_ & CACR_FD) || !cachable(pa, fc, fast)) return plainRead(la, n, fc, fast);
+- if ((cacr_ & CACR_FD) || xlatCi_) return plainRead(la, n, fc, fast);
++ if (cacr_ & CACR_FD) return plainRead(la, n, fc, fast);
 @ m68030/dcache_test
 
 [68030: the data cache ignores CIIN]
-- if ((cacr_ & CACR_FD) || xlatCi_ || !cachable(pa, fc, fast)) return plainRead(la, n, fc, fast);
-+ if ((cacr_ & CACR_FD) || xlatCi_) return plainRead(la, n, fc, fast);
+- if (!cachable(pa, fc, fast)) {
++ if (false) {
 @ m68030/dcache_test
 
 [68030: a data read keeps the CI of an earlier translation]
