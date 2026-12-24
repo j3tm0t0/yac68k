@@ -207,9 +207,11 @@ void testWord(m68k::Cpu& cpu, const char* model, uint16_t word, int tf) {
                 else if (a.fc == (byPc ? 6 : 5)) read = true;
             }
         }
-        for (const Access& a : writes(bus))
-            if (!save || a.address < at || a.address + (uint32_t)a.size > at + 4)
+        for (const Access& a : writes(bus)) {
+            if (!save) check(model, word, tf, "a memory write", a.address, -1ul); // none
+            else if (a.address < at || a.address + (uint32_t)a.size > at + 4)
                 check(model, word, tf, "a write outside the frame", a.address, at);
+        }
         if (save) {
             check(model, word, tf, "the format word at the effective address", wrote, 1);
         } else {

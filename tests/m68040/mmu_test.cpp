@@ -1958,16 +1958,19 @@ void testPtest() {
         check("search of a load", loadSearch(at), 3);
     }
 
-    // The other forms with every register: PTESTW (An) gives what PTESTW (A0) gives; PFLUSHN (An), and PFLUSHAN and
-    // PFLUSHA whatever their register field, flush the entry that PTESTR has loaded (PRM 6-36, 6-71). Of the entries
-    // of two other pages, one global, PFLUSHAN flushes the other one and PFLUSHA both (testPflush() has the modes with
-    // A0 in detail)
+    // The other forms with every register: PTESTW (An) gives what PTESTW (A0) gives. The PFLUSH forms, with the entry
+    // that PTESTR has loaded global or not, and the entries of two other pages, one of them global (PRM 6-36, 6-71):
+    // PFLUSHN (An) flushes the entry if it is not global, PFLUSH (An) flushes it, and neither the other pages; PFLUSHAN
+    // flushes the entries that are not global, PFLUSHA all (testPflush() has the modes with A0 in detail)
     uint32_t written = 0;
     size_t accesses = 0;
-    for (uint16_t form : {0xf548, 0xf500, 0xf510, 0xf518}) {
+    static const uint32_t kVariants[] = {0xf548, 0xf500, 0xf508, 0xf510, 0xf518, 0x1f500, 0x1f508, 0x1f510, 0x1f518};
+    for (const uint32_t variant : kVariants) {
+        const uint16_t form = (uint16_t)variant;
+        const uint32_t g = variant >> 16; // the entry is global
         for (uint32_t n = 0; n < 8; n++) {
-            begin(form == 0xf548 ? "PTESTW (An)" : "PFLUSHN (An), PFLUSHAN, PFLUSHA with each register field");
-            map(at, 5, 0x55a27009, 0xb, 0xb);
+            begin(form == 0xf548 ? "PTESTW (An)" : "PFLUSH, PFLUSHN, PFLUSHAN, PFLUSHA with each register field");
+            map(at, 5, 0x55a27009 | (g ? kG : 0), 0xb, 0xb);
             const uint32_t plain = at ^ 0x1000, global = at ^ 0x2000;
             t.dfc = 5;
             t.load();
@@ -2005,12 +2008,15 @@ void testPtest() {
             t.mmusr = r.mmusr;
             t.isp = kStack;
             if (form != 0xf548) {
-                // The reference model did not see the two steps: it flushes as the PRM says
+                // The reference model did not see the two steps: it loads the entry and flushes as the PRM says
+                t.mmu.ptest(at, 5, false);
                 if (form == 0xf500) t.mmu.pflushn(at, 5);
+                else if (form == 0xf508) t.mmu.pflush(at, 5);
                 else if (form == 0xf510) t.mmu.pflushan();
                 else t.mmu.pflusha();
-                check("search of a load", loadSearch(at), 3);
-                check("another page flushed", loadSearch(plain) != 0, form != 0xf500);
+                const bool spares = form == 0xf500 || form == 0xf510; // the global entries
+                check("the page flushed", loadSearch(at) != 0, !(g && spares));
+                check("another page flushed", loadSearch(plain) != 0, form >= 0xf510);
                 check("a global page flushed", loadSearch(global) != 0, form == 0xf518);
             }
         }
