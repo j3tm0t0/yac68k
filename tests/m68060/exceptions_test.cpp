@@ -1018,7 +1018,8 @@ void testPriorities() {
             start(cpu, mem, 0xa000);
             mem.raiseOnRead = 5;
             cpu.step();
-            checkFrame(k.name, cpu, mem, SSP - 12, 2, k.vector, (uint16_t)mem.get(SSP - 12, 2), CODE + 2, CODE);
+            const uint16_t stacked = (uint16_t)(0xa000 | (mem.get(SSP - 12, 2) & 0x1f)); // some flags are undefined
+            checkFrame(k.name, cpu, mem, SSP - 12, 2, k.vector, stacked, CODE + 2, CODE);
             cpu.step();
             cpu.step();
             checkInterrupt(k.name, SSP - 20, mem.get(SSP - 12, 2) & 0x3fff, handler(k.vector) + 2, 5);
