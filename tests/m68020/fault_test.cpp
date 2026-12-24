@@ -1762,10 +1762,10 @@ void testHintedFetchFaults() {
         mem.badCode = CODE + 8;
         bool fault = false;
         for (int i = 0; i < 8 && regs().pc != CODE + 10; i++) {
-            mem.count = 0;
+            const int from = mem.count;
             cpu.step();
             if (getenv("TRACE"))
-                for (int k = 0; k < mem.count; k++)
+                for (int k = from; k < mem.count; k++)
                     printf("TRACE %d %c%d %lx fc%d\n", i, mem.log[k].kind, mem.log[k].size,
                            (unsigned long)mem.log[k].addr, mem.log[k].fc);
             if (regs().pc == handler(2)) {
