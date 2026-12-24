@@ -780,8 +780,9 @@ public:
     // 0..7, sfc / dfc above 7, a control register other than 0 on the 68000). Otherwise it also switches to the
     // state's model.
     // Not in the state yet: the caches of the 68040. saveState() then loses the data of dirty lines, those that are
-    // not in memory: call cacheSnoopRead(0, 0xffffffff) before you save both. loadState() empties the caches of the
-    // 68040 and does not write their dirty lines (README, "Saving and restoring state").
+    // not in memory: call cacheSnoopRead(0, 0xffffffff) before you save the CPU and the memory, and go on only if it
+    // returns true. loadState() empties the caches of the 68040 and does not write their dirty lines (README, "Saving
+    // and restoring state").
     void saveState(CpuState& s) const { core()->saveState(s); }
     YAC68K_NODISCARD bool loadState(const CpuState& s);
     // An MC68000. Choose another model with setModel().
