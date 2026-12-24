@@ -156,7 +156,7 @@ public:
         m.tc &= 0x7fffffffu;
         (void)!cpu.setMmuRegisters(m);
     }
-    bool note(m68k::Cpu& cpu, Record& rec) const override {
+    bool note(m68k::Cpu& cpu, Record& rec, bool) const override {
         m68k::MmuRegisters m;
         cpu.getMmuRegisters(m);
         rec.mmusr = m.mmusr;

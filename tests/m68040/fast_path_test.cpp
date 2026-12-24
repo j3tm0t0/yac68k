@@ -1,9 +1,10 @@
 // The fast path of translated accesses of the MC68040 (src/m68040_mmu.inc) changes no result: as
 // tests/m68030/fast_path_test.cpp, with and without it (CpuCore::xlatOff_) the same registers, clocks, ATCs, replacement
-// counters and Bus calls after each instruction, and the same memory at the end. The programs change TC (pages of 4 and
-// 8 KB), the root pointers and the four TTRs without a flush, use PFLUSH, PTEST, CINV, CPUSH and MOVE16 and more pages
-// than a set of an ATC holds, and switch the caches; the host changes the fast pages, bus classes and extension block,
-// also in a Bus callback.
+// counters, tags of the caches and Bus calls after each instruction, the same data in the caches after each 50, and the
+// same memory at the end. The programs change TC (pages of 4 and 8 KB), the root pointers and the four TTRs without a
+// flush, use PFLUSH, PTEST, CINV, CPUSH and MOVE16 and more pages than a set of an ATC holds, and switch the caches; the
+// host changes the fast pages, bus classes and extension block, also in a Bus callback, and the MMU registers during a
+// table search.
 #include "../m68030/fast_path_machine.h"
 #include "yac68k/m68040.h"
 #include "yac68k/m68040_fpu.h"
@@ -13,7 +14,7 @@ namespace detail {
 // M68040Unit lets every Core look at its members. No CPU model has this number
 template <> class Core<-1> {
 public:
-    static void note(const M68040Unit& u, uint32_t& h) {
+    static void note(const M68040Unit& u, uint32_t& h, bool all) {
         for (int unit = 0; unit < 2; unit++) {
             for (int i = 0; i < 64; i++) {
                 const uint32_t tag = u.atcTag_[unit][i];
@@ -21,6 +22,9 @@ public:
             }
             for (uint32_t v : u.cacheTag_[unit]) mix(h, v);
             mix(h, u.atcCounter_[unit]), mix(h, u.cacheCounter_[unit]);
+            for (int i = 0; all && i < 256; i++)
+                for (int n = 0; (u.cacheTag_[unit][i] & M68040Unit::LINE_VALID) && n < 4; n++)
+                    mix(h, u.cacheData_[unit][i][n]);
         }
     }
 };
@@ -164,12 +168,12 @@ public:
         m.tc &= 0x7fffu;
         (void)!cpu.setMmu040Registers(m);
     }
-    bool note(m68k::Cpu& cpu, Record& rec) const override {
+    bool note(m68k::Cpu& cpu, Record& rec, bool all) const override {
         m68k::Mmu040Registers m;
         cpu.getMmu040Registers(m);
         rec.mmusr = m.mmusr;
         for (uint32_t v : {m.tc, m.urp, m.srp, m.itt0, m.itt1, m.dtt0, m.dtt1}) mix(rec.registers, v);
-        m68k::detail::Core<-1>::note(*coreOf(cpu)->unit040_, rec.atc);
+        m68k::detail::Core<-1>::note(*coreOf(cpu)->unit040_, rec.atc, all);
         return (m.tc & 0x8000u) != 0;
     }
 };

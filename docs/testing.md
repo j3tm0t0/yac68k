@@ -161,7 +161,8 @@ cd build && ctest
   CPU
 - `m68040_fast_path_test` (with `YAC68K_WITH_68040`): the same as `m68030_fast_path_test` for the 68040, on the same
   machine (`tests/m68030/fast_path_machine.h`): pages of 4 and 8 KB, the four TTRs, PFLUSH, PTEST, CINV, CPUSH, MOVE16
-  and both caches. It compares both ATCs, the tags of the caches and the replacement counters
+  and both caches. It compares both ATCs, the replacement counters, the tags of the
+  caches and, after each 50 instructions, their data
 - `m68040_model_test` (with `YAC68K_WITH_68040`): the MC68040 as a model: every first word against the 68030 (in builds
   that have it) and with T1 and T0, but for the instructions that have no function yet; MOVEC with every code and bit,
   reset, `set68040()` and `setModel()`, the MMU registers, exception frames, address errors, RTE, interrupts, the split

@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include <chrono>
+#include <initializer_list>
 
 #include "yac68k/m68040.h"
 #include "yac68k/m68040_fpu.h"

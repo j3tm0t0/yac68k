@@ -71,8 +71,8 @@ public:
     virtual void build(Machine& m, Random& r) const = 0;              // tables, vectors, handler and program
     virtual void toggle(m68k::Cpu& cpu, Random& r) const = 0;         // the host enables or disables a TTx
     virtual void turnOff(m68k::Cpu& cpu) const = 0;                   // the host clears TC.E
-    // MMUSR, the MMU registers and the ATC after a step. Returns TC.E
-    virtual bool note(m68k::Cpu& cpu, Record& rec) const = 0;
+    // MMUSR, the MMU registers and the ATC after a step; with all, also what takes long. Returns TC.E
+    virtual bool note(m68k::Cpu& cpu, Record& rec, bool all) const = 0;
 };
 
 // [page][0, 1]: its two buffers; [page][2]: where the writes of a shadowed page go
@@ -125,7 +125,10 @@ public:
     }
     void access(uint32_t kind, uint32_t a, uint32_t v, int fc, bool write) {
         call(kind, a, v, fc);
-        if (a >> 16 == TABLES >> 16 && events.below(2000) == 0) model.turnOff(cpu); // in the middle of a search
+        if (a >> 16 == TABLES >> 16 && events.below(1000) == 0) { // in the middle of a search
+            if (events.chance(50)) model.turnOff(cpu);
+            else model.toggle(cpu, events);
+        }
         if (a >> 16 != DEVICE) return;
         if (events.chance(10)) change(); // in the middle of an instruction
         if ((a & 0x1f0) == 0x120) cpu.busError(a, write, fc);
@@ -281,7 +284,7 @@ inline Result run(const Tested& model, uint32_t seed, int steps, bool fastPath, 
         m.cpu.getControlRegisters(c);
         for (uint32_t v : {c.vbr, c.sfc, c.dfc, c.cacr, c.caar, c.msp, c.isp}) mix(rec.registers, v);
         rec.allCalls = m.allCalls, rec.someCalls = m.someCalls;
-        if (model.note(m.cpu, rec)) out.translated++;
+        if (model.note(m.cpu, rec, i % 50 == 0 || i == steps - 1)) out.translated++;
         out.records.push_back(rec);
     }
     out.searches = m.searches;
