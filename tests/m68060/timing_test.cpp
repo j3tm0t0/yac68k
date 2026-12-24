@@ -599,6 +599,14 @@ void testFpu() {
     check("FMOVE.D (A1),FP0 at B + 4", fpTime("FMOVE.D (4,A1),FP0", {0xf229, 0x5400, 4}, 1), 1 + 1);
     check("FMOVE.D (A1),FP0 at B + 2", fpTime("FMOVE.D (2,A1),FP0", {0xf229, 0x5400, 2}, 1), 1 + 1);
     check("FMOVE.D (A1),FP0 at B + 8", fpTime("FMOVE.D (8,A1),FP0", {0xf229, 0x5400, 8}, 1), 1);
+    // FMOVEM: each register an operand of 12 bytes
+    check("FMOVEM.X (2,A1),FP0-FP1: 1 + 3n and 1, once for each register",
+          fpTime("FMOVEM.X (2,A1),FP0-FP1", {0xf229, 0xd0c0, 2}, 1), 7 + 2);
+    check("FMOVEM.X FP0-FP1,(2,A1): 1 + 3n and 2 for each", fpTime("FMOVEM.X FP0-FP1,(2,A1)", {0xf229, 0xf0c0, 2}, 1),
+          7 + 4);
+    // FPIAR from and to An: the column Dn
+    check("FMOVE.L A2,FPIAR", fpTime("FMOVE.L A2,FPIAR", {0xf20a, 0x8400}, 1), 8);
+    check("FMOVE.L FPIAR,A2", fpTime("FMOVE.L FPIAR,A2", {0xf20a, 0xa400}, 1), 4);
 
     // 10-8: FDIV holds the OEP for one clock, the integer unit goes on; the next FP instruction waits
     check("FDIV.X FP1,FP0; 3 x ADDQ", fpTime("FDIV; ADDQ", {0xf200, 0x0420, 0x5280, 0x5280, 0x5280}, 4), 37);
@@ -651,8 +659,7 @@ void testFpu() {
             case 2:
                 expect("setModel() refused", cpu.setModel(m68k::Model::M68020));
                 expect("setModel() refused", cpu.setModel(m68k::Model::M68060));
-                setCacr(EDC | EIC);
-                cpu.setRegisters(r);
+                setCacr(EDC | EIC); // the registers stay; no setRegisters(), which would clear it too
                 break;
             case 3:
                 cpu.reset();
@@ -666,6 +673,32 @@ void testFpu() {
         }
         title = names[how];
         check("NOP after FDIV", got[1], got[0] + (how >= 4 ? 36 : 0)); // FDIV: 37, of which 1 is past
+    }
+
+    // An exception that FDIV.X FP1,FP0 left, which runs beside the integer unit: the next FP instruction waits for its
+    // end, then takes 19
+    {
+        program("FDIV.X FP1,FP0 by 0; FMOVE.X FP2,FP3", {0xf200, 0x0420, 0xf200, 0x0980});
+        setCacr(EDC | EIC);
+        mem.put(handler(50), 2, 0xf311); // FSAVE (A1) takes the exception away
+        mem.put(handler(50) + 2, 2, RTE);
+        uint64_t t = 0;
+        for (int run = 0; run < 2; run++) {
+            fpRegisters(0x400);
+            m68k::M68060FpuRegisters f;
+            fpu.getRegisters(f);
+            f.fp[1].signExp = 0; // 0
+            f.fp[1].mant = 0;
+            expect("M68060Fpu::setRegisters() refused", fpu.setRegisters(f));
+            cpu.setRegisters(first);
+            cpu.step();
+            cpu.step(); // FDIV: 1
+            const uint64_t c = cpu.cycles();
+            cpu.step();
+            t = cpu.cycles() - c;
+            cpu.step(); // FSAVE
+        }
+        check("FMOVE.X FP2,FP3: the rest of FDIV, then the exception", t, 36 + 19);
     }
 
     // An exception that FDIV left takes 19 at the next FP instruction, also at FMOVE to memory (Table 10-26). The

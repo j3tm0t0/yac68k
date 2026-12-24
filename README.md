@@ -1605,10 +1605,11 @@ bool start060(m68k::Cpu& cpu) {
     second instruction of a pair waits for a register that the dispatch before the pair changed, as far as its stall
     is longer than that of the first; only the dispatch just before counts for a stall (one instruction between
     removes the whole stall). Of the FPU: FMOVE of FPCR, FPSR or FPIAR takes its row without the 3 clocks of a long
-    operand; FMOVEM of two or three of them, FSAVE and FRESTORE take the column (An), the only one printed, in every
-    mode; FNOP, which is FBF to the next word, takes the column of FBcc forward not taken (2); FBcc takes its row of
-    Table 10-17 as Bcc; FMOVE to memory or Dn holds the OEP for its whole time, as its result goes to the integer
-    side, but lets an instruction go beside it (Table 10-4).
+    operand, and the column Dn for FPIAR and An; FMOVEM of two or three of them, FSAVE and FRESTORE take the column
+    (An), the only one printed, in every mode; FNOP, which is FBF to the next word, takes the column of FBcc forward
+    not taken (2); FBcc takes its row of Table 10-17 as Bcc; FMOVE to memory or Dn holds the OEP for its whole time,
+    as its result goes to the integer side, but lets an instruction go beside it (Table 10-4). In FMOVEM each
+    register is an operand of 12 bytes for the misalignment.
   - `reset()` takes the 45 clocks of Table 10-26, with its two reads.
   - The time of an exception in Table 10-26 counts its vector read and frame writes (its "(r/w)"): these add only
     their wait states, whether the lines are in the cache or not, and the frame does not use the store buffer. An

@@ -186,15 +186,21 @@ template <int MODEL> void Core<MODEL>::fpMovem060(uint16_t op, uint16_t word) {
     f.undo_ = true; // a bus error: NULL stays NULL (UM60 6-36, D-17)
     if (c.transfer == fpu::kRegistersIn) {
         uint32_t data[24];
-        for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
+        for (int i = 0; i < n; i++) { // each register an operand of 12 bytes, for the timing (src/m68060_timing.inc)
+            fpOperand060(addr + 12 * (uint32_t)i, 12);
+            for (int k = 0; k < 3; k++) data[3 * i + k] = read<4>(addr + 12 * (uint32_t)i + 4 * (uint32_t)k);
+        }
+        fpOperand060(0, 0);
         for (int i = 0; i < n; i++) f.calls_->writeRegister(f, list[i], data + 3 * i);
     } else {
         for (int i = 0; i < n; i++) { // to -(An) the registers go down, the long words of each one up
             uint32_t data[3];
             f.calls_->readRegister(f, list[i], data);
             const uint32_t a = MODE == 4 ? addr - 12 * (uint32_t)(i + 1) : addr + 12 * (uint32_t)i;
+            fpOperand060(a, 12);
             for (int k = 0; k < 3; k++) write<4>(a + 4 * (uint32_t)k, data[k]);
         }
+        fpOperand060(0, 0);
     }
     f.undo_ = false;
     fpFinishAn040(op, 12 * n);

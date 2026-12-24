@@ -535,8 +535,9 @@ template <int MODEL> int Core<MODEL>::fpTime060(uint16_t op, bool& beside) const
         const int list = (cmd >> 10) & 7;
         if (list & (list - 1))
             return fp060[opclass == 4 ? T60_FP_FMOVEM_EA_TO_FPXR : T60_FP_FMOVEM_FPXR_TO_EA][T60_FP_C_I_AN];
+        const int k = eaKind060(f, 0); // FPIAR from or to An: the column Dn (a choice)
         return eaCell060(fp060[opclass == 4 ? T60_FP_FMOVE_EA_TO_FPCR : T60_FP_FMOVE_FPCR_TO_EA], fpColumnEa,
-                         eaKind060(f, 0));
+                         k == EA060_AN ? EA060_DN : k);
     }
     if (opclass >= 6) { // FMOVEM of FP registers, with the list in the command word
         const int c = eaCell060(fp060[opclass == 6 ? T60_FP_FMOVEM_EA_TO_FPX : T60_FP_FMOVEM_FPY_TO_EA], fpColumnEa,
