@@ -162,7 +162,7 @@ template <int MODEL> bool Core<MODEL>::inhibited040(uint32_t pa, int fc, bool fa
             cls = e->area[page >> 8];
             if (cls & ExtHeader::AREA_DETAIL) cls = extDetail(cls & 0x7f)->pageClass[page & 255];
         }
-        if (const uint8_t inhibit = e->classInhibit[cls]) return inhibit == 2;
+        if (const int inhibit = e->classCache[cls] & 3) return inhibit == 2;
     }
     return !fastPage && bus_->cacheInhibit(pa, fc);
 }
@@ -484,6 +484,8 @@ template <int MODEL> void Core<MODEL>::copyLine040(uint32_t from, uint32_t to) {
     if (!translate040(to, fc, true, pa, mode)) atcFault040(M68040Unit::ATC_FAULT | M68040Unit::LINE);
     if (dataCache040()) {
         const int old = findLine040(0, pa);
+        // A noncachable write pushes a dirty line first (UM40 4-7); else the line is only invalidated
+        if (old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
         if (old >= 0) u.cacheTag_[0][old] = 0;
         if (mode < M68040Unit::NONCACHABLE) u.cacheCounter_[0]++;
     }
