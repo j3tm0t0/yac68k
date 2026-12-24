@@ -1450,7 +1450,8 @@ void testRte() {
     State s0, s;
     const uint16_t kSr[] = {0x2015, 0x0000, 0x3700, 0xa700, 0x8004};
     // Bits besides the continuation bits change nothing
-    const uint16_t kSsw[] = {0, 0x0fff, CP | 0x0105, CT, CU, CT | 0x0fff, CT | CM, CU | CT, CU | CM, CP | CM};
+    const uint16_t kSsw[] = {0, 0x0fff, CP | 0x0105, CT, CU, CT | 0x0fff, CT | CM, CU | CT, CU | CM, CP | CM,
+                             CM, CM | 0x0fff};
     for (uint16_t sr : kSr)
         for (uint16_t ssw : kSsw) {
             // A continued exception whose SR selects the other supervisor stack than the frame's: no manual says where
@@ -1464,7 +1465,7 @@ void testRte() {
             cpu.step();
             char what[64];
             snprintf(what, sizeof what, "with SR %04x, SSW %04x", sr, ssw);
-            // CP alone or with CM and no exception pending: nothing of the CP. With CM the MOVEM is missing
+            // CP alone or with CM and no exception pending: nothing of the CP. With CM the MOVEM is missing: a NOP
             const int v = ssw & CP ? 0 : ssw & CU ? 11 : ssw & CT ? 9 : 0;
             if (!v) {
                 getState(s);
@@ -1491,6 +1492,60 @@ void testRte() {
             bool same = true;
             for (uint32_t i = 0; i < 14; i++) same = same && mem.m[F + i] == old[i];
             expect("RTE changes its frame", same);
+            mem.undo();
+        }
+}
+
+// A frame $7 after a throwaway frame, on "any of the three system stacks" (UM40 8-21). The frame of a continued trace
+// is on the supervisor stack; a frame $7 on the user stack is given up for that (a choice)
+void testRteThrowaway() {
+    fill();
+    const struct {
+        const char* title;
+        uint16_t sr1, sr; // in the throwaway frame and in the frame $7
+        uint32_t top;     // of the stack with the frame $7
+    } kStacks[] = {{"RTE of frames $1 and $7, interrupt stack", 0x2700, 0x2015, SSP},
+                   {"RTE of frames $1 and $7, master stack", 0x3700, 0x3015, MSP},
+                   {"RTE of frames $1 and $7, user stack", 0x0700, 0x0015, USP}};
+    for (const auto& c : kStacks)
+        for (int trace = 0; trace < 2; trace++) {
+            const uint16_t ssw = trace ? CT : 0;
+            startRte(0x2700, 0, 0, 0);
+            title = c.title;
+            const uint32_t f = c.top - FRAME, f1 = (c.top == SSP ? f : SSP) - 8;
+            mem.put(f1, 2, c.sr1);
+            mem.put(f1 + 2, 4, 0x6000);
+            mem.put(f1 + 6, 2, 0x1000);
+            mem.put(f, 2, c.sr);
+            mem.put(f + 2, 4, 0x5000);
+            mem.put(f + 6, 2, 0x7008);
+            mem.put(f + 8, 4, 0x00123456);
+            mem.put(f + 0x0c, 2, ssw);
+            ControlRegisters cr;
+            cpu.getControlRegisters(cr);
+            cr.isp = f1;
+            cr.msp = c.top == MSP ? f : MSP;
+            expect("setControlRegisters() refused", cpu.setControlRegisters(cr));
+            Registers r;
+            cpu.getRegisters(r);
+            r.ssp = f1;
+            r.usp = c.top == USP ? f : USP;
+            cpu.setRegisters(r);
+            cpu.step();
+            State s;
+            getState(s);
+            check("PC", s.r.pc, ssw ? handler(9) : 0x5000);
+            check("SR", s.r.sr, ssw ? c.sr | S : c.sr);
+            check("USP", s.r.usp, USP);
+            check("ISP", s.c.isp, ssw && c.top != MSP ? SSP - 12 : SSP);
+            check("MSP", s.c.msp, ssw && c.top == MSP ? MSP - 12 : MSP);
+            if (ssw) {
+                const uint32_t t = (c.top == MSP ? MSP : SSP) - 12;
+                check("stacked SR of the trace", mem.get(t, 2), c.sr);
+                check("stacked PC of the trace", mem.get(t + 2, 4), 0x5000);
+                check("format and vector of the trace", mem.get(t + 6, 2), 0x2024);
+                check("address of the trace", mem.get(t + 8, 4), 0x00123456);
+            }
             mem.undo();
         }
 }
@@ -1548,7 +1603,7 @@ void testRteMovem() {
     const struct {
         const char* title;
         int n;
-        uint16_t w[3];
+        uint16_t w[7];
         uint32_t ea, first; // the address in the frame, and where the lowest long word lies
         bool load;
         uint32_t a0; // A0 afterwards
@@ -1558,6 +1613,13 @@ void testRteMovem() {
         {"MOVEM.L (8,A0,D0.W),D1-D2", 3, {0x4cf0, 0x0006, 8}, 0x3a00, 0x3a00, true, A0},
         {"MOVEM.L (d16,PC),D1-D2", 3, {0x4cfa, 0x0006, 0x100}, 0x3a00, 0x3a00, true, A0},
         {"MOVEM.L (d8,PC,D0.W),D1-D2", 3, {0x4cfb, 0x0006, 8}, 0x3a00, 0x3a00, true, A0},
+        {"MOVEM.L ($10,A0,D0.W),D1-D2", 4, {0x4cf0, 0x0006, 0x0120, 0x10}, 0x3a00, 0x3a00, true, A0},
+        {"MOVEM.L ([$10.W,A0,D0.W],$20.W),D1-D2", 5, {0x4cf0, 0x0006, 0x0122, 0x10, 0x20}, 0x3a00, 0x3a00, true, A0},
+        {"MOVEM.L ([$10.L,PC],D0.W,$20.L),D1-D2", 7, {0x4cfb, 0x0006, 0x0137, 0, 0x10, 0, 0x20}, 0x3a00, 0x3a00, true,
+         A0},
+        {"MOVEM.L ([A0,D0.W]),D1-D2", 3, {0x4cf0, 0x0006, 0x0111}, 0x3a00, 0x3a00, true, A0},
+        {"MOVEM.L (xxx).W,D1-D2", 3, {0x4cf8, 0x0006, 0x3000}, 0x3a00, 0x3a00, true, A0},
+        {"MOVEM.L D1-D2,(xxx).L", 4, {0x48f9, 0x0006, 0, 0x3000}, 0x3a00, 0x3a00, false, A0},
         {"MOVEM.L (A0)+,D1-D2", 2, {0x4cd8, 0x0006}, A0, A0, true, A0 + 8},
         {"MOVEM.L D1-D2,(A0)", 2, {0x48d0, 0x0006}, 0x3a00, 0x3a00, false, A0},
         {"MOVEM.L D1-D2,(8,A0,D0.W)", 3, {0x48f0, 0x0006, 8}, 0x3a00, 0x3a00, false, A0},
@@ -1565,16 +1627,30 @@ void testRteMovem() {
     };
     const uint16_t kSr[] = {0x2015, 0x0000, 0xa700};
     for (const auto& c : kMovem)
-        for (uint16_t sr : kSr) {
-            startRte(sr, 0x5000, c.ea, CM);
+        for (int k = 0; k < 3 * 3; k++) {
+            const uint16_t sr = kSr[k % 3];
+            // k >= 3: the long word with the first word, or with the second one, cannot be fetched. The address in the
+            // frame must not get lost (how the second frame keeps it is not checked)
+            const uint32_t at = k < 6 ? 0x5000 : 0x5002;
+            startRte(sr, at, c.ea, CM);
             title = c.title;
-            for (int i = 0; i < c.n; i++) mem.put(0x5000 + 2 * (uint32_t)i, 2, c.w[i]);
+            for (int i = 0; i < c.n; i++) mem.put(at + 2 * (uint32_t)i, 2, c.w[i]);
             mem.put(c.first, 4, 0x81828384);
             mem.put(c.first + 4, 4, 0x91929394);
             Registers r;
             cpu.getRegisters(r);
             const uint32_t d1 = c.load ? 0x81828384 : r.d[1], d2 = c.load ? 0x91929394 : r.d[2];
             mem.count = 0;
+            if (k >= 3) {
+                mem.badCode = k < 6 ? 0x5000 : 0x5004;
+                cpu.step();
+                if (inHandler(F)) {
+                    check("stacked PC", mem.get(F + 2, 4), at);
+                    check("fault address", mem.get(F + 0x14, 4), mem.badCode);
+                    check("SIZE, TT and TM", mem.get(F + 0x0c, 2) & 0x7f, sr & S ? 6 : 2);
+                }
+                mem.badCode = 0;
+            }
             cpu.step();
             cpu.getRegisters(r);
             check("D1", r.d[1], d1);
@@ -1582,14 +1658,14 @@ void testRteMovem() {
             check("A0", r.a[0], c.a0);
             check("memory", mem.get(c.first, 4), d1);
             check("memory", mem.get(c.first + 4, 4), d2);
-            const uint32_t next = 0x5000 + 2 * (uint32_t)c.n;
+            const uint32_t next = at + 2 * (uint32_t)c.n;
             if (sr & T1) { // traced as the SR of the frame says
                 check("PC", r.pc, handler(9));
                 check("SSP", r.ssp, SSP - 12);
                 check("stacked SR", mem.get(SSP - 12, 2), sr);
                 check("stacked PC", mem.get(SSP - 10, 4), next);
                 check("format and vector offset", mem.get(SSP - 6, 2), 0x2024);
-                check("address", mem.get(SSP - 4, 4), 0x5000);
+                check("address", mem.get(SSP - 4, 4), at);
             } else {
                 check("PC", r.pc, next);
                 check("SR", r.sr, sr);
@@ -1622,6 +1698,83 @@ void testRteFaults() {
             expect("nothing was tested", runs > runs0);
         }
     nPokes = 0;
+}
+
+// RTE of a frame $3 while the exception of the FMOVE is still pending: it comes again at once (UM40 8-23), and a fault
+// on the way makes the RTE start again
+void testRtePending() {
+    fill();
+    title = "RTE of a frame $3 with the exception still pending";
+    int calls = 1;
+    for (int n = -1; n < calls; n++) {
+        nWords = 2;
+        words[0] = 0xf210; // FMOVE.B FP7,(A0) with OPERR
+        words[1] = 0x7b80;
+        fpcr0 = 0x2000;
+        failing = -1;
+        start();
+        mem.put(handler(52), 2, RTE);
+        cpu.step();
+        State s;
+        getState(s);
+        check("PC", s.r.pc, handler(52));
+        check("SSP", s.r.ssp, SSP - 12);
+        failing = n;
+        mem.count = 0;
+        mem.failAt = n;
+        cpu.step();
+        if (n < 0) {
+            calls = mem.count;
+            expect("calls of the RTE and the exception", calls >= 6 && calls < 12);
+        } else if (inHandler(SSP - 12 - FRAME)) {
+            check("stacked PC", mem.get(SSP - 12 - FRAME + 2, 4), handler(52));
+            check("write-backs", mem.get(SSP - 12 - FRAME + 0x0e, 2) | mem.get(SSP - 12 - FRAME + 0x12, 2), 0);
+            cpu.step();
+            checkState("after the RTE of the frame $7", s);
+            cpu.step();
+        }
+        checkState("in the handler again", s);
+        check("stacked PC of the FMOVE's exception", mem.get(SSP - 10, 4), CODE + 4);
+        check("its format and vector offset", mem.get(SSP - 6, 2), 0x30d0);
+        check("its address", mem.get(SSP - 4, 4), A0);
+        mem.undo();
+    }
+    failing = -1;
+    fpcr0 = 0;
+    cpu.reset();
+    mem.undo();
+}
+
+// MOVEM.L D1-D2,-(A7): the failed write goes to where the frame $7 is. A write-back by the handler would destroy the
+// frame, and the MOVEM repeats the write: none in the frame (a choice)
+void testMovemStack() {
+    fill();
+    title = "MOVEM.L D1-D2,-(A7)";
+    sr0 = 0x2700;
+    nWords = 2;
+    words[0] = 0x48e7;
+    words[1] = 0x6000;
+    for (int n = 0; n < 2; n++) {
+        failing = n;
+        start();
+        mem.failAt = n;
+        cpu.step();
+        if (inHandler(SSP - FRAME)) {
+            check("write-back statuses", mem.get(F + 0x0e, 2) | mem.get(F + 0x10, 2) | mem.get(F + 0x12, 2), 0);
+            check("SSW", mem.get(F + 0x0c, 2), CM | 5);
+            check("effective address field", mem.get(F + 8, 4), SSP);
+            check("fault address", mem.get(F + 0x14, 4), SSP - 4 - 4 * (uint32_t)n);
+            cpu.step();
+            Registers r;
+            cpu.getRegisters(r);
+            check("PC", r.pc, CODE + 4);
+            check("SSP", r.ssp, SSP - 8);
+            check("D1 in memory", mem.get(SSP - 8, 4), r.d[1]);
+            check("D2 in memory", mem.get(SSP - 4, 4), r.d[2]);
+        }
+        mem.undo();
+    }
+    failing = -1;
 }
 
 // A second fault while the RTE runs the MOVEM again: the same frame as if only that access had failed
@@ -1731,6 +1884,107 @@ void testFpuState() {
     sweep();
     expect("no post-instruction exception", vectorOf(want.r.pc) == 52);
     fpcr0 = 0;
+}
+
+// ---- Fast pages (README): the first bytes of an operand or instruction are in one, the rest fails on the Bus ----
+
+// The same frame, registers and memory as when all of it goes over the Bus, which the tests above check
+void testFastPages() {
+    fill();
+    static uint8_t base[MASK + 1], fault[MASK + 1], end[MASK + 1];
+    memcpy(base, mem.m, sizeof base);
+    const struct {
+        const char* title;
+        uint16_t w[2];
+    } kCases[] = {{"fast page: MOVE.B (A0),D1", {0x1210, NOP}},     {"fast page: MOVE.W (A0),D1", {0x3210, NOP}},
+                  {"fast page: MOVE.L (A0),D1", {0x2210, NOP}},     {"fast page: MOVE.B D1,(A0)", {0x1081, NOP}},
+                  {"fast page: MOVE.W D1,(A0)", {0x3081, NOP}},     {"fast page: MOVE.L D1,(A0)", {0x2081, NOP}},
+                  {"fast page: MOVE.L D1,-(A0)", {0x2101, NOP}},    {"fast page: ADDQ.L #1,(A0)", {0x5290, NOP}},
+                  {"fast page: BFINS D1,(A0){7:32}", {0xefd0, 0x11c0}},
+                  {"fast page: BFINS D1,(A0){7:17}", {0xefd0, 0x11d1}},
+                  {"fast page: BFEXTU (A0){7:32},D1", {0xe9d0, 0x11c0}},
+                  {"fast page: MOVEM.L D0-D3,(A0)", {0x48d0, 0x000f}},
+                  {"fast page: MOVEM.L (A0)+,D0-D3", {0x4cd8, 0x000f}},
+                  {"fast page: MOVES.L D1,(A0)", {0x0e90, 0x1800}},
+                  {"fast page: MOVES.L (A0),D1", {0x0e90, 0x1000}}};
+    nWords = 2;
+    int faults = 0;
+    for (const auto& c : kCases)
+        for (uint32_t a0 = 0xfff4; a0 < 0x10006; a0++)
+            for (int user = 0; user < 2; user++) {
+                title = c.title;
+                sr0 = user ? 0 : 0x2700;
+                sfc0 = dfc0 = user ? 1 : 5;
+                memcpy(words, c.w, sizeof c.w);
+                offset0 = a0 - DATA;
+                State atFault, atEnd;
+                for (int fast = 0; fast < 2; fast++) {
+                    memcpy(mem.m, base, sizeof base);
+                    cpu.setFastPage(user == 0, 0, fast ? mem.m : nullptr, fast ? mem.m : nullptr);
+                    start();
+                    mem.badData = 0x10000;
+                    mem.badSize = 4;
+                    cpu.step();
+                    mem.badSize = 0;
+                    State s;
+                    getState(s);
+                    const bool same = fast == 0 || (memcmp(fault, mem.m, sizeof fault) == 0 && s.r.pc == atFault.r.pc);
+                    expect("the frame or the memory at the fault", same);
+                    if (fast == 0) {
+                        memcpy(fault, mem.m, sizeof fault);
+                        atFault = s;
+                    }
+                    if (s.r.pc == handler(2)) {
+                        faults++;
+                        writeBacks(SSP - FRAME);
+                        cpu.step();
+                        cpu.getRegisters(s.r);
+                        if (s.r.pc == CODE) cpu.step();
+                    }
+                    getState(s);
+                    if (fast) {
+                        checkState("at the end", atEnd);
+                        expect("the memory at the end", memcmp(end, mem.m, sizeof end) == 0);
+                    } else {
+                        atEnd = s;
+                        memcpy(end, mem.m, sizeof end);
+                    }
+                    mem.jN = 0;
+                }
+                cpu.setFastPage(user == 0, 0, nullptr, nullptr);
+            }
+    check("faults with fast pages: as many as without them, and some", faults > 100 && faults % 2 == 0, 1);
+    offset0 = 0;
+    sr0 = 0x2700;
+    sfc0 = dfc0 = 1;
+    // MOVE.W #$1234,D1 with its second word in the next page
+    title = "fast page: MOVE.W #,D1 across the end";
+    const Poke p[] = {{0xfffe, 2, 0x323c}, {0x10000, 2, 0x1234}};
+    pokes = p;
+    nPokes = 2;
+    nWords = 0;
+    pc0 = 0xfffc; // a NOP first: setRegisters() gives two words
+    memcpy(mem.m, base, sizeof base);
+    cpu.setFastPage(true, 0, mem.m, mem.m);
+    start();
+    mem.badCode = 0x10000;
+    cpu.step();
+    State s;
+    getState(s);
+    check("PC", s.r.pc, 0xfffe);
+    cpu.step();
+    checkFetchFrame(s, 0x10000);
+    mem.badCode = 0;
+    cpu.step();
+    checkState("after the RTE", s);
+    cpu.step();
+    cpu.getRegisters(s.r);
+    check("PC", s.r.pc, 0x10002);
+    check("D1", s.r.d[1] & 0xffff, 0x1234);
+    cpu.setFastPage(true, 0, nullptr, nullptr);
+    pc0 = CODE;
+    nPokes = 0;
+    fill();
 }
 
 // ---- Double bus faults: the processor halts (UM40 8-7, 8-8) ----
@@ -1880,10 +2134,14 @@ int main() {
                   {"unused fetches", testUnusedFetches},
                   {"fetch order", testFetchOrder},
                   {"RTE", testRte},
+                  {"RTE after a frame $1", testRteThrowaway},
                   {"RTE with CP", testRteFpu},
                   {"RTE with CM", testRteMovem},
                   {"RTE that fails", testRteFaults},
+                  {"RTE, an exception pending", testRtePending},
+                  {"MOVEM to the stack", testMovemStack},
                   {"MOVEM twice", testMovemTwice},
+                  {"fast pages", testFastPages},
                   {"double faults", testDoubleFaults}};
     for (const auto& t : kTests) {
         const int f0 = failures;
