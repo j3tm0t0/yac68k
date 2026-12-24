@@ -4611,8 +4611,8 @@
 @ m68060/mmu_test
 
 [MC68060 MMU: MOVEC of the default attributes alone does not turn the translation on]
-- translate040_ = (m.tc & (TC040_E | 0x0338)) ||
-+ translate040_ = (m.tc & TC040_E) ||
+- translate040_ = (m.tc & (enable | 0x0338)) ||
++ translate040_ = (m.tc & enable) ||
 @ m68060/mmu_test
 
 [MC68060 MMU: no new fetch after MOVEC to a register of the MMU]
@@ -4769,8 +4769,8 @@
 @ m68060/registers_test
 
 [MC68060: CACR keeps CUBC]
-- Model::M68060 ? 0xf880e000u
-+ Model::M68060 ? 0xf8a0e000u
+- is060(m)             ? 0xf880e000u
++ is060(m)             ? 0xf8a0e000u
 @ m68060/registers_test
 
 [MC68060: TC has bit 0]
@@ -4784,8 +4784,8 @@
 @ m68060/registers_test
 
 [MC68060: the revision is not in the PCR]
-- return PCR060_MC68060 | (uint32_t)unit060_->revision_ << 8 | unit060_->pcr_;
-+ return PCR060_MC68060 | unit060_->pcr_;
+- (hasFp060() ? PCR060_MC68060 : PCR060_MC68LC060) | (uint32_t)unit060_->revision_ << 8 | unit060_->pcr_;
++ (hasFp060() ? PCR060_MC68060 : PCR060_MC68LC060) | unit060_->pcr_;
 @ m68060/registers_test
 
 [MC68060: setControl060Registers() takes another identification]
@@ -4803,17 +4803,17 @@
 @ m68060/registers_test
 
 [MC68060: loadState() takes T0 and a second SSP]
-- if (s.model == Model::M68060 && (s.copState != COP_NONE || s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
-+ if (s.model == Model::M68060 && (s.copState != COP_NONE || s.caar != 0)) return false;
+- if (is060(s.model) && (s.copState != COP_NONE || s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
++ if (is060(s.model) && (s.copState != COP_NONE || s.caar != 0)) return false;
 @ m68060/registers_test
 
 [MC68060: loadState() takes a coprocessor instruction that waits]
-- if (s.model == Model::M68060 && (s.copState != COP_NONE || s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
-+ if (s.model == Model::M68060 && (s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
+- if (is060(s.model) && (s.copState != COP_NONE || s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
++ if (is060(s.model) && (s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
 @ m68060/state_test
 
 [MC68060: loadState() takes interruptHeld for another model]
-- if (s.version >= 6 && s.interruptHeld && s.model != Model::M68060) return false;
+- if (s.version >= 6 && s.interruptHeld && !is060(s.model)) return false;
 @ m68060/registers_test
 
 [MC68060: the saved state has not that an interrupt waits]
@@ -4830,16 +4830,16 @@
 @ m68060/exceptions_test
 
 [MC68060: setModel() keeps the registers of the unit]
-- if (model == Model::M68060) coreAs<6>(storage)->powerOn060();
+- if (detail::CpuCore::is060(model)) coreAs<6>(storage)->powerOn060();
 @ m68060/registers_test
 
 [MC68060: setModel() without the FPU]
-- if (model == Model::M68060) return c->unit060_ && c->fpu060_;
-+ if (model == Model::M68060) return c->unit060_;
+- return c->unit060_ && (c->fpu060_ || model != Model::M68060);
++ return c->unit060_ && (c->fpu060_ || true);
 @ m68060/registers_test
 
 [MC68060: set68060() on a 68060]
-- if (model_ == Model::M68060) return false;
+- if (is060(model_)) return false;
 - unit060_ = unit;
 + unit060_ = unit;
 @ m68060/registers_test
@@ -4861,10 +4861,10 @@
 
 [MC68060: reset keeps BUSCR]
 - unit060_->buscr_ = unit060_->pcr_ = 0;
-- fpu060_->calls_->reset(*fpu060_);
+- if (hasFp060()) fpu060_->calls_->reset(*fpu060_);
 - interruptHeld_ = true;
 + unit060_->pcr_ = 0;
-+ fpu060_->calls_->reset(*fpu060_);
++ if (hasFp060()) fpu060_->calls_->reset(*fpu060_);
 + interruptHeld_ = true;
 @ m68060/registers_test
 
@@ -6402,7 +6402,11 @@
 
 [MC68LC040, MC68EC040: the addressing mode is not checked]
 - if (len < 0 || (len && !(copEaBit(op) & modes))) return opLineF(op);
+- readExt();
+- if (word >= 0xc000) {
 + if (len < 0) return opLineF(op);
++ readExt();
++ if (word >= 0xc000) {
 @ m68040/lc_ec_test
 
 [MC68LC040, MC68EC040: a change of model keeps the CAAR]
@@ -6564,6 +6568,82 @@
 + flow_ = false;
 @ m68020/module_test
 
+# The MC68LC060 and MC68EC060 (M14.13): tests/m68060/lc_ec_test, and the comparison with a 68060 with PCR.DFP set
+
+[MC68LC060, MC68EC060: the FPU that they do not have is enabled]
+- return !hasFp060() || (unit060_->pcr_ & 2) != 0;
++ return (unit060_->pcr_ & 2) != 0;
+@ m68060/lc_ec_test
+
+[MC68LC060, MC68EC060: the PCR's identification of the 68060]
+- (hasFp060() ? PCR060_MC68060 : PCR060_MC68LC060)
++ PCR060_MC68060
+@ m68060/lc_ec_test
+
+[MC68LC060, MC68EC060: they need an FPU object]
+- return c->unit060_ && (c->fpu060_ || model != Model::M68060);
++ return c->unit060_ && c->fpu060_;
+@ m68060/lc_ec_test
+
+[MC68LC060, MC68EC060: two supervisor stacks]
+- bool oneSsp() const { return is060(model_); }
++ bool oneSsp() const { return model_ == Model::M68060; }
+@ m68060/lc_ec_test
+
+[MC68LC060, MC68EC060: a saved state with T0 or a second stack]
+- if (is060(s.model) && (s.copState
++ if (s.model == Model::M68060 && (s.copState
+@ m68060/lc_ec_test
+
+[MC68LC060, MC68EC060: a saved state that holds an interrupt back]
+- if (s.version >= 6 && s.interruptHeld && !is060(s.model)) return false;
++ if (s.version >= 6 && s.interruptHeld && s.model != Model::M68060) return false;
+@ m68060/lc_ec_test
+
+[MC68LC060, MC68EC060: FMOVE.X to -(An) with the address of the operand]
+- fpDisabledTrap060(op, len, opclass >= 6 || ((opclass == 2 || opclass == 3) && (word >> 10 & 7) == 2));
++ fpDisabledTrap060(op, len, opclass >= 6);
+@ m68060/lc_ec_test
+
+[MC68LC060, MC68EC060: FMOVEM.X to -(An) with the address of the operand]
+- fpDisabledTrap060(op, len, opclass >= 6 || ((opclass == 2 || opclass == 3) && (word >> 10 & 7) == 2));
++ fpDisabledTrap060(op, len, (opclass == 2 || opclass == 3) && (word >> 10 & 7) == 2);
+@ m68060/lc_ec_test
+
+[MC68LC060, MC68EC060: a word that is no FP instruction takes frame $4]
+- if (len < 0 || (len && !(copEaBit(op) & modes))) return opLineF(op);
+- readExt();
+- const int opclass = word >> 13;
++ if (len && !(copEaBit(op) & modes)) return opLineF(op);
++ readExt();
++ const int opclass = word >> 13;
+@ m68060/lc_ec_test
+
+[MC68LC060, MC68EC060: an addressing mode that the instruction does not have takes frame $4]
+- if (len < 0 || (len && !(copEaBit(op) & modes))) return opLineF(op);
+- readExt();
+- const int opclass = word >> 13;
++ if (len < 0) return opLineF(op);
++ readExt();
++ const int opclass = word >> 13;
+@ m68060/lc_ec_test
+
+[MC68LC060, MC68EC060: an address error asks the FPU that they do not have]
+- if (hasFp060()) fpu060_->undo_ = false;
++ fpu060_->undo_ = false;
+@ m68060/lc_ec_test
+
+[MC68EC060: E of TC makes a table search]
+- uint32_t tcOf(const M68060Unit& u) const { return model_ == Model::M68EC060 ? u.mmu_.tc & ~0xc000u : u.mmu_.tc; }
++ uint32_t tcOf(const M68060Unit& u) const { return u.mmu_.tc; }
+@ m68060/lc_ec_test
+
+[MC68060: the disabled FPU is asked]
+- if (fpDisabled060()) return fpDisabledGeneral060(op);
+- M68060Fpu& f = *fpu060_;
++ M68060Fpu& f = *fpu060_;
+@ m68060/lc_ec_test
+
 [MC68EC040 Mmu040State: entries of the ATCs are accepted]
 - if ((s.inst.tag[i] | s.data.tag[i]) & 1) return false;
 +
@@ -6702,12 +6782,12 @@
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a failed store stays in the FPU]
-- if (fpu060_->undo_) fpu060_->calls_->undoStore(*fpu060_);
+- if (hasFp060() && fpu060_->undo_) fpu060_->calls_->undoStore(*fpu060_);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: ESS disables the FPU]
-- return (unit060_->pcr_ & 2) != 0;
-+ return (unit060_->pcr_ & 3) != 0;
+- return !hasFp060() || (unit060_->pcr_ & 2) != 0;
++ return !hasFp060() || (unit060_->pcr_ & 3) != 0;
 @ m68060/fpu_core_test
 
 [MC68060 core FP: frame $4 has the address of an immediate operand]
@@ -6731,12 +6811,13 @@
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a packed operand is extended for frame $4]
-- return (opclass == 2 || opclass == 3) && (c.word >> 10 & 7) == 2;
-+ return (opclass == 2 || opclass == 3) && c.length == 12;
+- fpDisabledTrap060(op, len, opclass >= 6 || ((opclass == 2 || opclass == 3) && (word >> 10 & 7) == 2));
++ fpDisabledTrap060(op, len, opclass >= 6 || ((opclass == 2 || opclass == 3) && len == 12));
 @ m68060/fpu_core_test
 
 [MC68060 core FP: FMOVEM is not extended for frame $4]
-- if (c.transfer == fpu::kRegistersIn || c.transfer == fpu::kRegistersOut) return true;
+- fpDisabledTrap060(op, len, opclass >= 6 || ((opclass == 2 || opclass == 3) && (word >> 10 & 7) == 2));
++ fpDisabledTrap060(op, len, (opclass == 2 || opclass == 3) && (word >> 10 & 7) == 2);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a pending exception has frame $0 of the next instruction]
@@ -6747,16 +6828,8 @@
 @ m68060/fpu_core_test
 
 [MC68060 core FP: a pending exception before the disabled FPU]
-- if (fpDisabled060()) {
-- readExt();
-- return fpDisabledTrap060(op, list ? 12 : c.length, fpExtended060(c));
-- }
-- if (fpPending060()) return;
-+ if (fpPending060()) return;
-+ if (fpDisabled060()) {
-+ readExt();
-+ return fpDisabledTrap060(op, list ? 12 : c.length, fpExtended060(c));
-+ }
+- if (fpDisabled060()) return fpDisabledGeneral060(op);
++ if (fpDisabled060() && !(hasFp060() && fpPending060())) return fpDisabledGeneral060(op);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: vector 60 before a pending exception]
@@ -6912,7 +6985,7 @@
 
 [MC68060 core FP: reset leaves the FPU as it is]
 - unit060_->buscr_ = unit060_->pcr_ = 0;
-- fpu060_->calls_->reset(*fpu060_);
+- if (hasFp060()) fpu060_->calls_->reset(*fpu060_);
 - interruptHeld_ = true;
 + unit060_->buscr_ = unit060_->pcr_ = 0;
 + interruptHeld_ = true;
@@ -6925,7 +6998,7 @@
 - unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
 - updateTranslate060();
 - unit060_->buscr_ = unit060_->pcr_ = 0;
-- fpu060_->calls_->reset(*fpu060_);
+- if (hasFp060()) fpu060_->calls_->reset(*fpu060_);
 + unit060_->mmu_ = Mmu060Registers();
 + unit060_->flushAtcs();
 + unit060_->fetchFault_ = 0;
