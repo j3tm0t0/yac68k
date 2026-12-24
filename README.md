@@ -378,8 +378,10 @@ differences:
   - Reset clears E, F and all entries (UM 4-3). A change of model clears the entries.
   - The entries are saved apart from `CpuState`: `saveCacheState()` / `loadCacheState()` with `m68k::CacheState`
     (its own `VERSION`); restore them after `loadState()`. The holding register and CDIS are in `CpuState`.
-  - A bus error while a long word is fetched leaves the entry as it was; the exception is taken at once (taking it
-    only when the word is used comes with the bus error frames).
+  - A bus error while a long word is fetched for the cache marks its entry invalid (UM 5-56), whatever it held. With
+    F = 1, E = 0 or CDIS asserted the cache would not store the long word, and the entry stays as it was (a choice:
+    the manual names only the fill). The exception is taken at once (taking it only when the word is used comes with
+    the bus error frames).
 - CALLM and RTM (UM 9.7 to 9.8.2 on 9-15 to 9-20; PRM 4-64, 4-167), with module descriptors and frames of type $00
   and $01. Type $01 talks to the access control hardware through `Bus::cpuSpaceRead()` / `cpuSpaceWrite()` in CPU
   space type 1 (Figure 9-13): CAL at `$10000`, the access status at `$10004`, IAL at `$10008` and DAL at `$1000C`
@@ -584,6 +586,12 @@ third edition, "UM30"):
   - A root pointer with DT = 1 maps the logical address to its table address plus the page address bits of the logical
     address; the bits of the table address below the page size have no effect, as the processor "internally calculates
     an ATC entry (page descriptor) ... within the current page" (UM30 9-53) and an ATC entry holds a page frame only.
+  - Speed: once an access has used an ATC entry, the next ones to the page usually find it with one compare (a hint
+    of 64 places; two pages that share a place are searched for as before). They go straight to the host memory if the
+    page is a [fast page](#fast-pages) with a 32-bit port; for writes its `read` and `write` pointers have to be the
+    same. This changes no result: the clocks, faults, ATC history bits and Bus calls stay. A call of `setFastPage()`,
+    `setFastPage32()`, `clearFastPages()`, `setBusClass()`, `setPageClass()` or `setExtension()` makes the next access to
+    each page take the longer way once.
 - 32 address bits on the bus, as the 68020.
 - Not yet: the bus error frames of the 68030 (a fault stacks the 68000's frame for now, as the 68020 does; if the
   `Bus` reports it, with the address given to `Cpu::busError()`, which is the physical one), burst fills (#145), the
@@ -710,9 +718,14 @@ bool start040(m68k::Cpu& cpu) {
   the cache modes of the MMU. As on the chip, a program that changes instructions has to use CPUSH or CINV.
   - On the Bus, a line fill calls `read32()` four times, a push `write32()` once, for a single dirty long word, or
     four times. With copyback, memory has old data until a line is pushed; `Cpu::hasDirtyCacheLines()` says whether
-    there is any. A change of the memory by your program is not seen by the caches, as by a device without bus
-    snooping on the chip.
-  - The caches cost host time: programs run 2 to 4 times as long as without them.
+    there is any. A device, or your program, that uses the memory directly calls `Cpu::cacheSnoopRead()` before it
+    reads and `Cpu::cacheSnoopWrite()` before it writes, with the physical address and the length. Or
+    `Cpu::setCacheDisabled(true)`, the CDIS input, from the start: no cache effects. While it is true, the CPU reads and
+    writes memory also where a line has newer data. When it is false again, the lines are used as they were, also where
+    memory was written since. To set it later without that, call `cacheSnoopRead(0, 0xffffffff)` and then
+    `cacheSnoopWrite(0, 0xffffffff)` first; go on only if both return true. A change of the model keeps it between the
+    68020, the 68030 and the 68040.
+  - The caches cost host time: programs run 2 to 4 times as long as without them, or with CDIS.
   - The cache inhibit input (TCI) is `BusClass::cacheInhibit` or `Bus::cacheInhibit()`, asked once before a line fill.
   - A `Cpu` that becomes a 68040 has empty caches, and so has one after `loadState()`; a reset leaves the contents
     (UM40 4-5).
@@ -741,6 +754,15 @@ bool start040(m68k::Cpu& cpu) {
     a table search the push is a bus error of the search, and the line stays dirty. The frame can lie on the line that
     failed, if that was data below the stack pointer; the core does not look for it. The handler must not write the
     bytes that its own frame covers (UM40 8-31 calls the error "normally" fatal).
+  - The snoop functions are a simple form of UM40 4-8 to 4-10. They work on caches that are off too, write dirty long
+    words with function code 5, and cost no cycles but those that your Bus adds with `addCycles()`; a range that goes
+    past $FFFFFFFF ends there. `busError()` may be called in these writes. The function then returns false, also in a
+    callback: that data stays in its line, no line becomes invalid, and the device must not write. The access of the
+    CPU that is running goes on.
+  - `cacheSnoopWrite()` does not change the words that the CPU has already fetched, as with every model: the two of
+    `Registers::prefetch`, and perhaps the one after them, in the holding register. To change code at the PC, for
+    example from a debugger: `cacheSnoopWrite()`, the write to memory, `getRegisters()`, the new words into `prefetch`,
+    and `setRegisters()`, which empties the holding register.
 
   Not modelled:
   - The line register keeps loops of a few instructions on the chip with the cache off (UM40 4-5). Here it holds 4 bytes.
@@ -771,11 +793,10 @@ bool start040(m68k::Cpu& cpu) {
     8-29; 8-26 says no write-back 1). After any other fault it runs again; for a page fault of the write, write-back 2
     is in the frame, but not to be written (UM40 8-30). TT is 1 for its reads too, and the fault address keeps the low
     four bits of the operand's address.
-- Not yet: `setCacheDisabled()` and bus snooping, saving the ATCs, the caches and the state of the FPU, and the 68040
-  timing: until it is there, the 68040 takes the times of the 68020 ("Time (UM section 8)" above); an FP instruction,
-  MOVE16, CINV and CPUSH take 3 clocks for each of their bus cycles (at least 1), and each bus cycle of a table search
-  adds 3 clocks and its wait states. A line fill or a push counts as its four or fewer bus cycles. The design is in
-  #17.
+- Not yet: saving the ATCs, the caches and the state of the FPU, and the 68040 timing: until it is there, the 68040
+  takes the times of the 68020 ("Time (UM section 8)" above); an FP instruction, MOVE16, CINV and CPUSH take 3 clocks
+  for each of their bus cycles (at least 1), and each bus cycle of a table search adds 3 clocks and its wait states. A
+  line fill or a push counts as its four or fewer bus cycles. The design is in #17.
 
 The 68060 is at its start (#18); for now it runs as the 68040 above without its caches and FPU, with the
 differences below (M68060 User's Manual, "UM60"). As for the 68040, the program supplies two objects:
@@ -840,7 +861,9 @@ bool start060(m68k::Cpu& cpu) {
   - RTE takes formats $0, $2, $3 and $4. All others are format errors. An odd PC in the frame is an address error
     with the PC of the RTE.
   - No interrupt is taken before the first instruction of an exception handler has run (UM60 8-3, 8-14), after reset
-    too. `CpuState::interruptHeld` keeps this; `setRegisters()` does not change it.
+    too, level 7 included (8-14 excepts level 7 from the mask that the first instruction may set, not from the wait).
+    A level 7 request that goes away during that instruction is lost (a choice: UM60 8-13 asks for the level to stay
+    until the acknowledge). `CpuState::interruptHeld` keeps this; `setRegisters()` does not change it.
   - An address error is as on the 68040: frame $2 with the PC of the instruction and the address with bit 0 cleared.
   - An access error (a bus error or a fault of the MMU) writes frame $4 with the logical address and the fault status
     long word (UM60 8-21 to 8-24). The address is the operand's first byte, whichever of its bus cycles failed, and the
@@ -871,10 +894,13 @@ bool start060(m68k::Cpu& cpu) {
   in user mode; the last four are line F exceptions otherwise until they exist. PTEST is a line F exception (UM60 8-9; a
   choice, as 11-4 calls it an illegal instruction), and so are CINV and CPUSH with scope 00 (a choice: D-12 says "illegal
   instruction trap"). MOVE16, LPSTOP and the other FP instructions are line F exceptions until they exist.
-- BKPT, MOVES, CAS without a match and an odd branch target are as on the 68040.
-- Not yet: the instructions that the 68060 leaves to software (vector 61; #187), LPSTOP, the FPU,
-  the caches, the 68060 timing (the times of the 68020 for now) and the MC68LC060 and
-  MC68EC060. The design is in #18.
+- BKPT, MOVES, CAS without a match and an odd branch target are as on the 68040. For the odd target this is a choice
+  (UM60 8-7 names the branch, jump and subroutine call, but neither a Bcc that is not taken nor the order of the
+  push of JSR and BSR): a Bcc or DBcc that is not taken takes the address error too, and JSR and BSR push the return
+  address first.
+- Not yet: the instructions that the 68060 leaves to software (vector 61; #187), LPSTOP, the FPU, the copy of
+  BUSCR's L and LE to SL and SLE on an exception (#195), the caches, the 68060 timing (the times of the 68020 for now)
+  and the MC68LC060 and MC68EC060. The design is in #18.
 
 ### Running: reset(), step() and run()
 
@@ -1010,7 +1036,8 @@ it: on the 68010 it goes into the frame, and RTE runs the cycle again at the fra
 
 `busError()` does not return (it is `[[noreturn]]`, so a read callback can end with it). It leaves the callback with
 `longjmp` to `step()`, `run()` or `reset()` (from
-`interruptAck()`, back into the interrupt processing, which then takes a spurious interrupt). So:
+`interruptAck()`, back into the interrupt processing, which then takes a spurious interrupt; from a write of
+`cacheSnoopRead()` or `cacheSnoopWrite()`, back into that function, which then returns false). So:
 
 - Call it only inside a bus access that the CPU made, never from outside (for example from a debugger that reads
   memory).
@@ -1023,11 +1050,14 @@ it: on the 68010 it goes into the frame, and RTE runs the cycle again at the fra
 ### Callbacks
 
 From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions),
-`endRun()`, `setFastPage()` / `clearFastPages()`, and the functions that only read, such as `halted()`, `pc()` or
-`getRegisters()`. Call `busError()` only from the memory callbacks (`read8`, `read16`, `write8`, `write16`, `tasRead`,
-`tasWrite`, on the 68010 and later `cpuSpaceRead`, `cpuSpaceWrite`, and on the 68020 and later `read32`,
-`write32`) and from `interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not call `step()`, `run()`, `reset()`, `saveState()`
-or `loadState()`.
+`endRun()`, `cacheSnoopRead()`, `cacheSnoopWrite()`, `setFastPage()` / `clearFastPages()`, and the functions that only
+read, such as `halted()`, `pc()` or `getRegisters()`. Call `busError()` only from the memory callbacks (`read8`,
+`read16`, `write8`, `write16`, `tasRead`, `tasWrite`, on the 68010 and later `cpuSpaceRead`, `cpuSpaceWrite`, and on
+the 68020 and later `read32`, `write32`) and from `interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not
+call `step()`, `run()`, `reset()`, `saveState()`, `loadState()` or `setCacheDisabled()`: a change in the middle of an
+operand would take one part of it from the cache and the other from memory. Do not snoop a line in a `read32()` or
+`write32()` of its own line fill or push: it is in no cache then, so the function does nothing for it, and the rest of
+the push writes old data over that of the device.
 
 ### Registers and STOP
 
@@ -1085,12 +1115,12 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 - The fast page tables and the Bus pointer are not part of the state. Neither are the MMU registers of the 68030 and the
   68040, and a 68040 state loads only into a `Cpu` that has its two objects ([CPU model](#cpu-model)).
 - **The caches of the 68030 and the 68040 are not in the state yet** (#146, #170). Data in dirty lines of the 68040,
-  which is not in memory, is lost if you save the CPU and the memory while `hasDirtyCacheLines()` is true.
+  which is not in memory, is lost if you save the CPU and the memory while `hasDirtyCacheLines()` is true: call
+  `cacheSnoopRead(0, 0xffffffff)` before you save them, which writes it to memory unless there is a bus error.
   `loadState()` of a 68030 or 68040 state empties both caches (a choice), so that the CPU reads the memory that you
-  restore and nothing from after the state was saved; it does not write dirty lines to memory. The 68020's
-  instruction cache keeps its entries, as in 1.1.0. For 68040 states that can be saved at any time, the pages of the
-  program have to be write-through or noncachable, or the data cache off from the start: turning it off later leaves
-  dirty lines behind.
+  restore and nothing from after the state was saved; it does not write dirty lines to memory. A program that goes on
+  after `saveState()` and `loadState()` into the same `Cpu` therefore reads its lines again, with more Bus calls and
+  clocks than without them. The 68020's instruction cache keeps its entries, as in 1.1.0.
 - `saveState()` sets `version` to `m68k::CpuState::VERSION` (6) and `model` to the current model. `loadState()` accepts
   versions 4 (1.0.0, a 68000 or 68010 state), 5 (1.1.0, also a 68020 or 68EC020 state) and 6; the fields that a later
   version adds are taken as 0. It returns false and changes nothing if the version is another one, the build does not

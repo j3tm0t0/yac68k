@@ -909,6 +909,33 @@ void testFirstInstruction() {
         cpu.step();
         checkInterrupt(name, sp - 8, 0x2000, h, 4);
         mem.undo();
+        // A step on the other model: the flag that leads to attend() agrees with the state (YAC68K_CHECK_ATTENTION
+        // aborts otherwise)
+        name = "another model in front of the first instruction, a step there";
+        startHandler(name, trap, 0, false);
+        // The 68000 if the build has no 68020
+        const Model other = m68k::Cpu::modelAvailable(Model::M68020) ? Model::M68020 : Model::M68000;
+        expect(name, "setModel() to the other model refused", cpu.setModel(other));
+        cpu.step();
+        check(name, "PC (the other model runs the instruction)", pcOf(), h + 2);
+        expect(name, "setModel(68060) refused", cpu.setModel(Model::M68060));
+        mem.undo();
+    }
+    // A level 7 request that goes while the first instruction holds it back is lost, and nothing stays pending (a
+    // choice: UM60 8-13 asks for the level to stay until the acknowledge)
+    {
+        const char* name = "level 7 gone during the first instruction";
+        startHandler(name, trap, 0, false);
+        cpu.setIPL(7);
+        cpu.step();
+        cpu.setIPL(0);
+        for (int i = 0; i < 3; i++) cpu.step();
+        check(name, "PC (no interrupt)", pcOf(), h + 8);
+        check(name, "interrupt acknowledge cycles", mem.acks, 0);
+        static CpuState st;
+        cpu.saveState(st);
+        expect(name, "CpuState::nmiPending clear", !st.nmiPending);
+        mem.undo();
     }
     // A saved state carries the rule
     {
