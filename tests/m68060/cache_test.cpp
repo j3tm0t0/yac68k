@@ -1598,6 +1598,22 @@ void testState() {
     check("a dirty line", cpu.hasDirtyCacheLines(), true);
     cpush(1, 3, 0);
     check("after CPUSHA", cpu.hasDirtyCacheLines(), false);
+    // Without a TTR and with the default mode writethrough: the caches alone decide which way an access takes
+    fresh("a cache switched on under CDIS");
+    m68k::Mmu060Registers none;
+    memset(&none, 0, sizeof none);
+    expect("setMmu060Registers()", cpu.setMmu060Registers(none));
+    expect("setCacheDisabled(true)", cpu.setCacheDisabled(true));
+    setCacr(EDC);
+    run({0x2010, 0x2010, 0x2010}, A); // MOVE.L (A0),D0, three times; nothing but setCacheDisabled() between them
+    same("CDIS: a bus read", calls(), "r4 1000040");
+    expect("setCacheDisabled(false)", cpu.setCacheDisabled(false));
+    mem.log.clear();
+    cpu.step();
+    same("a line read", calls(), lineRead(A));
+    mem.log.clear();
+    cpu.step();
+    same("a hit", calls(), "");
     fresh("loadState()");
     setMode(A, COPYBACK);
     setCacr(EDC);
