@@ -432,7 +432,7 @@ jobs:
         run: |
           set -o pipefail
           cd build
-          ctest -C Release --no-tests=error --output-on-failure | tee ctest.log
+          ctest -C Release -j 4 --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
       - name: Bench
         run: |
