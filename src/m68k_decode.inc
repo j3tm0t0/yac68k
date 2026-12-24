@@ -443,9 +443,9 @@ template <int MODEL> typename Core<MODEL>::Handler Core<MODEL>::decode(uint16_t 
     return h ? h : &C::template thunk<&C::opIllegal>;
 }
 
-// Decodes every opcode and stores, per opcode, the index of its handler in handlers_ (each distinct handler once). A
-// small open-addressed hash of the handler pointers finds the index; it is static so that a bare-metal stack does not
-// need room for it.
+// Decodes every opcode and stores, per opcode, the index of its handler in handlers_ (each distinct handler once; on
+// the 68020 each distinct handler and row of the timing tables). A small open-addressed hash of the handler pointers
+// finds the index; it is static so that a bare-metal stack does not need room for it.
 template <int MODEL> void Core<MODEL>::buildTable() {
     static const int HASH = 1024; // a power of two; at most half full, so a probe always finds a free slot quickly
     static_assert(HASH >= 2 * MAX_HANDLERS && (HASH & (HASH - 1)) == 0, "HASH too small or not a power of two");
@@ -456,9 +456,11 @@ template <int MODEL> void Core<MODEL>::buildTable() {
     // op = -1 enters the illegal instruction handler first, as handlers_[0]
     for (int op = -1; op < 65536; op++) {
         Handler h = op < 0 ? &thunk<&Core::opIllegal> : decode((uint16_t)op);
+        const uint16_t row = MODEL >= 2 ? classify020(op < 0 ? 0x4afc : (uint16_t)op) : 0;
         uintptr_t k = (uintptr_t)h;
-        unsigned i = (unsigned)((k >> 2) ^ (k >> 12)) & (HASH - 1);
-        while (slot[i] != EMPTY && handlers_[slot[i]] != h) i = (i + 1) & (HASH - 1);
+        unsigned i = (unsigned)((k >> 2) ^ (k >> 12) ^ row) & (HASH - 1);
+        while (slot[i] != EMPTY && (handlers_[slot[i]] != h || (MODEL >= 2 && timeRows_[slot[i]] != row)))
+            i = (i + 1) & (HASH - 1);
         if (slot[i] == EMPTY) {
             if (handlerCount_ == MAX_HANDLERS) {
                 // More distinct handlers than MAX_HANDLERS (a decoder change): the rest take the illegal instruction
@@ -467,6 +469,7 @@ template <int MODEL> void Core<MODEL>::buildTable() {
                 continue;
             }
             slot[i] = (uint16_t)handlerCount_;
+            if (MODEL >= 2) timeRows_[handlerCount_] = row;
             handlers_[handlerCount_++] = h;
         }
         if (op >= 0) index_[op] = slot[i];
