@@ -26,8 +26,9 @@
 //   6. With PCR ESS set, an instruction that passes the dispatch tests 2 to 6 of 10.1 goes beside the one before and
 //      takes 0 clocks (test 1 always passes: 10.2, 2.). Otherwise a register that the dispatch before changed and that
 //      it uses for an address stalls it as 10.2 (3.) says (dispatch060()).
-// What one instruction leaves for the next (Timing060) is cleared by loadState(), setRegisters(), setCycles(),
-// reset(), a halt, a change of model (CpuCore::clearTiming060()) and every exception (finishTiming060()).
+// What one instruction leaves for the next (Timing060) is cleared by loadState(), setRegisters(), reset(), a halt, a
+// change of model (CpuCore::clearTiming060()) and every exception (finishTiming060()); setCycles() moves the time the
+// bus is busy with the counter (CpuCore::moveTiming060()).
 // The rows that include their own bus cycles (MOVE16, CPUSH, CAS, TAS memory: their times are for a 2-1-1-1 memory or
 // locked cycles) add only the wait states of them. The time of an exception (Table 10-26) includes that of the
 // instruction that took it.
@@ -56,6 +57,7 @@ enum : uint8_t {
     T60H_ONE,    // column a
     T60H_ONE_EA, // column a, and the calculation of the effective address in bits 5-0
     T60H_RM,     // column a for Dn, An or an immediate, else column b and the calculation
+    T60H_SHIFT,  // shifts and rotates: column a for a register, b and the calculation for memory (size field 3)
     T60H_EA,     // the column of the effective address in bits 5-0 (Row060::ea)
     T60H_MOVE,   // MOVE: the row of the source, the column of the destination
     T60H_MP,     // ADDX, SUBX, ABCD, SBCD, CMPM: column a for registers, b for memory
@@ -78,7 +80,8 @@ enum : uint8_t {
     T60F_AN_EA = 4,   // footnote 1 of Table 10-9: 1 more if the source is (Ay)+ or -(Ay) with Ay = An
     T60F_LONG_EA = 8, // footnote 3 of 10-9 (and 1 of 10-11, CAS): 1 more for modes other than Rn, (An), (An)+, -(An),
                    // (d16,An) (10-9 also (d16,PC))
-    T60F_CAS = 16     // CAS: the calculation added too, as footnote 1 of 10-11 says
+    T60F_CAS = 16,    // CAS: the calculation added too, as footnote 1 of 10-11 says
+    T60F_WALK = 32    // PLPA: the row of a miss has the table search; its cycles add only their wait states
 };
 
 struct Row060 {
@@ -313,6 +316,10 @@ template <int MODEL> void Core<MODEL>::busCycle060(int waits, bool write) {
         cycles_ += (uint64_t)(2 + waits);
         return;
     }
+    if (inWalk_ && m.ownWalk) { // PLPA: in the row's time
+        cycles_ += (uint64_t)waits;
+        return;
+    }
     if (inWalk_) { // a table search: 2 + w each, 6 more for a write, 2 for a read after the third
         busWait060();
         cycles_ += (uint64_t)waits;
@@ -362,6 +369,7 @@ template <int MODEL> void Core<MODEL>::walk060(int unit) {
     if (!t.counting) return;
     unit060_->time_.walkReads = 0;
     unit060_->time_.walks++;
+    if (unit060_->time_.ownWalk) return;
     t.data = (uint16_t)(t.data + (unit ? 10 : 8));
 }
 
@@ -395,7 +403,7 @@ template <int MODEL> void Core<MODEL>::timedCycle060(const CycleClass& c, int n,
 template <int MODEL> void Core<MODEL>::beginUnit060() {
     Timing060& m = unit060_->time_;
     m.kind = Timing060::NONE;
-    m.own = false;
+    m.own = m.ownWalk = false;
     m.ownReads = m.walks = 0;
     m.misReadSet = false;
 }
@@ -454,6 +462,7 @@ template <int MODEL> int Core<MODEL>::rowTime060(uint16_t op, unsigned& flags) {
     switch (r.how) {
     case T60H_ONE: clocks = r.cells[r.a]; break;
     case T60H_ONE_EA: clocks = r.cells[r.a] + eaTime060(f, 0); break;
+    case T60H_SHIFT: clocks = sz == 3 ? r.cells[r.b] + eaTime060(f, 0) : r.cells[r.a]; break;
     case T60H_RM: // a row without "Register" (the dynamic BTST of an immediate) takes "Memory"
         if ((mode <= 1 || f == 0x3c) && r.cells[r.a] != NONE_060)
             clocks = r.cells[r.a];
@@ -505,7 +514,7 @@ template <int MODEL> int Core<MODEL>::rowTime060(uint16_t op, unsigned& flags) {
         break;
     }
     case T60H_BF: {
-        const uint16_t* cells = t.var ? r.cells + T60_BITFIELD_COLUMNS : r.cells;
+        const uint16_t* cells = t.var && mode != 0 ? r.cells + T60_BITFIELD_COLUMNS : r.cells; // Dn: "< 5 Bytes"
         clocks = eaCell060(cells, bitFieldColumnEa, eaKind060(f, 0));
         break;
     }
@@ -726,6 +735,27 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
         break;
     default: break;
     }
+    // <op>.L to Dx, for the second exception of test 6 (10-9): an instruction of the size long whose one result is a Dn
+    const int line = op >> 12, opm = (op >> 6) & 7;
+    const bool lng = line == 7 || (line == 0x4 && ((op & 0xfff8) == 0x48c0 || (op & 0xfff8) == 0x49c0)) ||
+                     ((line == 0x0 || line == 0x5 || line == 0xe || (line == 0x4 && !(op & 0x0800))) && sz == 2) ||
+                     ((line == 0x8 || line == 0x9 || line == 0xb || line == 0xc || line == 0xd) && (opm == 2 || opm == 6));
+    if (r.opL == 0xff && lng && r.exec && !(r.exec & 0xff00) && !(r.exec & (r.exec - 1)))
+        for (int i = 0; i < 8; i++)
+            if (r.exec == (1u << i)) r.opL = (uint8_t)i;
+}
+
+// The stall of an instruction that uses the registers uses for addresses (slow: those as an index .W, *2 or *8) after
+// a dispatch that changed those of changed (10.2, 3.): 2 for a base or another index, 3 for a slow index; none after
+// the instructions of 10.2 (quick) but for a slow index, and 1 after MOVE.L <mem>,An (loaded)
+static int stall060(uint16_t uses, uint16_t slow, uint16_t changed, uint16_t quick, uint16_t loaded) {
+    int stall = 0;
+    for (uint16_t u = uses & changed; u; u &= (uint16_t)(u - 1)) {
+        const uint16_t bit = (uint16_t)(u & -u);
+        const int s = (slow & bit) ? 3 : (quick & bit) ? 0 : (loaded & bit) ? 1 : 2;
+        if (s > stall) stall = s;
+    }
+    return stall;
 }
 
 // The dispatch of the instruction op that took clocks: 0 if it goes to the secondary pipeline beside the one before
@@ -751,7 +781,9 @@ template <int MODEL> int Core<MODEL>::dispatch060(uint16_t op, int clocks) {
         if (a_[i] != snapA_[i]) changed |= (uint16_t)(0x100u << i);
     }
     if (paired) {
-        clocks = 0;
+        // It waits with the first for a register that the dispatch before them changed (10.2, 3.)
+        const int stall = stall060(uses, r.slow, m.prevChanged, m.prevQuick, m.prevLoaded);
+        clocks = stall > m.lastStall ? stall - m.lastStall : 0;
         m.changed |= changed;
         if (r.quick) m.quick |= r.exec;
         if (r.loaded) m.loaded |= r.exec;
@@ -759,17 +791,12 @@ template <int MODEL> int Core<MODEL>::dispatch060(uint16_t op, int clocks) {
         m.pairable = false;
         return clocks;
     }
-    if (uses & m.changed) {
-        // 2 for a base, 3 for an index .W, *2 or *8, 2 for another index; none after the instructions of 10.2 (3.)
-        // but for such an index, and 1 after MOVE.L <mem>,An
-        int stall = 0;
-        for (uint16_t u = uses & m.changed; u; u &= (uint16_t)(u - 1)) {
-            const uint16_t bit = (uint16_t)(u & -u);
-            int s = (r.slow & bit) ? 3 : (m.quick & bit) ? 0 : (m.loaded & bit) ? 1 : 2;
-            if (s > stall) stall = s;
-        }
-        clocks += stall;
-    }
+    const int stall = stall060(uses, r.slow, m.changed, m.quick, m.loaded);
+    clocks += stall;
+    m.lastStall = (uint8_t)stall;
+    m.prevChanged = m.changed;
+    m.prevQuick = m.quick;
+    m.prevLoaded = m.loaded;
     m.changed = changed;
     m.quick = (uint16_t)((r.quick ? r.exec : 0) | r.addr);
     m.loaded = r.loaded ? r.exec : 0;
@@ -844,6 +871,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr060(uint16
     Timing060& m = unit060_->time_;
     const unsigned flags = (unsigned)timeEntry_[index_[op]];
     m.own = (flags & T60F_OWN) != 0;
+    m.ownWalk = (flags & T60F_WALK) != 0;
 }
 
 } // namespace detail

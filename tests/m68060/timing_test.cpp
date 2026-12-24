@@ -314,6 +314,8 @@ void testPairs() {
     pair("MOVE.L (A0),D0 / ADD.L D0,D1: MOVE.L to Rx", {0x2010, 0xd280}, 0);
     pair("ADD.L D1,D0 / MOVE.L D0,(A1): <op>.L Dx and MOVE.L Dx,<mem>", {0xd081, 0x2280}, 0);
     pair("ADD.L D1,D0 / MOVE.W D0,(A1): not MOVE.L", {0xd081, 0x3280}, 1);
+    pair("ASR.L D1,D0 / ROXR.L #1,D2: register shifts", {0xe2a0, 0xe292}, 1);
+    hit("BFTST D3{0:8} (< 5 bytes for Dn)", {0xe8c3, 0x0008}, 6);
     // Tests 2 to 4
     pair("MOVEQ #1,D0 / MOVEQ #2,D1", {0x7001, 0x7202}, 0);
     pair("MOVEQ #1,D0 / MOVEQ #2,D1 without ESS", {0x7001, 0x7202}, 1, false);
@@ -325,6 +327,13 @@ void testPairs() {
     pair("MOVEQ #1,D0 / MOVE.L (A0),(A1): pOEP-until-last in the sOEP", {0x7001, 0x2290}, 2);
     pair("BEQ.S forward, not taken / MOVEQ", {0x6702, 0x7202}, 0);
     pair("MOVEQ / MOVEQ / MOVEQ: the third after a pair", {0x7001, 0x7202, 0x7403}, 1, true, 3);
+    // The second of a pair waits for a register that the dispatch before the pair changed
+    pair("MOVE.L (A0),D0 / MOVE.L (A2),D1 + LEA (A1,D0.L*2),A2: 3", {0x2010, 0x2212, 0x45f1, 0x0a00}, 3, true, 3);
+    pair("MOVE.L (A0),D0 / MOVE.L (A2),D1 + LEA (A1,D3.L*2),A2: none", {0x2010, 0x2212, 0x45f1, 0x3a00}, 0, true, 3);
+    // <op>.L to Dx, then MOVE.L Dx,<mem> (10-9, 2.)
+    pair("MOVEQ #1,D0 / MOVE.L D0,(A1)", {0x7001, 0x2280}, 0);
+    pair("LSR.L #1,D0 / MOVE.L D0,(A1)", {0xe288, 0x2280}, 0);
+    pair("EXT.W D0 / MOVE.L D0,(A1): not long", {0x4880, 0x2280}, 1);
     // The stalls (10-10), without ESS
     pair("MULS.W #3,D0 / MOVE.L (A0,D0.L*4),D1: 2", {0xc1fc, 3, 0x2230, 0x0c00}, 1 + 2, false);
     pair("MULS.W #3,D0 / MOVE.L (A0,D0.L*2),D1: 3", {0xc1fc, 3, 0x2230, 0x0a00}, 1 + 3, false);
@@ -367,6 +376,19 @@ void testState() {
             }
         }
         for (int i = k; i < steps; i++) check("clocks after loadState()", times[1][i], times[0][i]);
+    }
+    // setCycles() moves the bus busy time with the counter: MOVE.L D0,(A1) into the store buffer, then NOP waits
+    for (int by = -1000; by <= 1000; by += 2000) {
+        program("setCycles() before a NOP that waits for the store buffer", {0x2280, NOP});
+        setCacr(EDC | EIC | ESB);
+        const uint64_t want = measure(true, 2);
+        cpu.setRegisters(first);
+        cpu.step();
+        cpu.step();
+        cpu.setCycles(cpu.cycles() + (uint64_t)(int64_t)by);
+        const uint64_t c = cpu.cycles();
+        cpu.step();
+        check("NOP", cpu.cycles() - c, want);
     }
     // setRegisters() and setModel() between the two of a pair and before a stall
     for (int how = 0; how < 2; how++) {

@@ -1115,10 +1115,16 @@ bool start060(m68k::Cpu& cpu) {
     takes that of the nearest: BKPT that of an illegal instruction, every interrupt that of Interrupt, any other
     vector 19 clocks. Two instructions in a row never take 0 clocks together, so that `run()` always goes on.
   - What an instruction leaves for the next (whether one may go beside it, the registers it changed, the time the bus
-    is busy with buffered writes) is not in `CpuState`: `loadState()`, `setRegisters()`, `setCycles()`, `reset()`, a
+    is busy with buffered writes) is not in `CpuState`: `loadState()`, `setRegisters()`, `reset()`, a
     halt, a change of model and every exception clear it, so the clocks after them depend only on the state.
+    `setCycles()` moves the time the bus is busy with the counter.
   - Choices where the tables are open: "<= k" is k; tables without columns for the PC-relative modes take those of
-    An; a memory indirect mode takes the column of (bd,An,Xi) and 2.
+    An; a memory indirect mode takes the column of (bd,An,Xi) and 2; a bit field in Dn takes the row "< 5 Bytes".
+    Where 10.1 and 10.2 are open: only MOVE.L (not MOVEQ) is the "move long to register" of the first exception of
+    test 6; the An of LEA is an address result, so a second instruction may use it as an operand; MOVE.B and MOVE.W
+    to Dn do not need the old Dn; an index loaded by MOVE.L <mem>,An stalls 1 clock (3 for .W, .L*2, .L*8); the
+    second instruction of a pair waits for a register that the dispatch before the pair changed, as far as its stall
+    is longer than that of the first; only the dispatch just before counts for a stall.
 - Not yet: the instructions that the 68060 leaves to software (vector 61; #187), LPSTOP, the FPU (and its timing),
   `cacheSnoopRead()` and `cacheSnoopWrite()`, saving the caches, and the MC68LC060 and MC68EC060. The design is in
   #18.
