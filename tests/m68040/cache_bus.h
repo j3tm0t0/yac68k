@@ -98,6 +98,9 @@ public:
     uint32_t askedAddr = 0;
     int askedFc = 0;
     m68k::Cpu* cpu = nullptr;
+    int locks = 0; // calls of busLock()
+    // Called in each call but those that fail: 'r', 'w' (before the memory changes) or 'i', interruptAck(level)
+    void (*device)(char kind, uint32_t a) = nullptr;
 
     void clear() { count = fetches = asked = askedFetch = 0; }
     // How many calls the log has, and the last one, or the one before it; a broken core can make more than fit
@@ -118,10 +121,12 @@ public:
     uint32_t in(uint32_t a, int size, int fc) {
         const uint32_t v = memory.get(a, size);
         note('r', size, a, v, fc);
+        if (device) device('r', a);
         return v;
     }
     void out(uint32_t a, int size, uint32_t v, int fc) {
         note('w', size, a, v, fc);
+        if (device) device('w', a);
         memory.put(a, size, v);
     }
     uint8_t read8(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
@@ -130,7 +135,14 @@ public:
     void write8(uint32_t a, uint8_t v, int fc) override { out(a, 1, v, fc); }
     void write16(uint32_t a, uint16_t v, int fc) override { out(a, 2, v, fc); }
     void write32(uint32_t a, uint32_t v, int fc) override { out(a, 4, v, fc); }
-    void busLock(bool on) override { locked = on; }
+    int interruptAck(int level) override {
+        if (device) device('i', (uint32_t)level);
+        return -1; // autovector
+    }
+    void busLock(bool on) override {
+        locked = on;
+        locks++;
+    }
     // Asked before the first read of a line, with its address (m68k.h)
     bool cacheInhibit(uint32_t a, int fc) override {
         ((fc & 3) == 2 ? askedFetch : asked)++;
@@ -183,6 +195,8 @@ inline void fresh() {
     mem.failFetch = 1;
     mem.locked = mem.asking = false;
     inhibit = nullptr;
+    mem.device = nullptr;
+    mem.locks = 0;
     emptyCaches();
     Random r;
     for (auto& bank : mem.memory.m)

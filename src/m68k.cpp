@@ -78,7 +78,7 @@ void clearMissing(detail::CpuCore* c) {
     if (c->oneSsp()) c->t0flag_ = false, c->otherSsp_ = c->caar_ = 0; // the 68060: the SSP that M selected stays
     c->interruptHeld_ = false; // a handler's first instruction belongs to the old model
     c->cacr_ &= detail::CpuCore::cacrBits(c->model_);
-    if (!c->hasInstCache()) c->cacheDisabled_ = false; // CDIS: the models with a cache
+    if (!c->hasCacheDisable()) c->cacheDisabled_ = false; // CDIS: the 68020 and later
     c->t020_.carry = 0; // no overlap (CpuState::overlap) is left to the first instruction on another model
     // The MMU registers: 0 on the other models, and 0 after a change to the 68030
     c->clearMmu();
@@ -259,16 +259,12 @@ bool Cpu::loadState(const CpuState& s) {
 
 bool Cpu::setControlRegisters(const ControlRegisters& r) { return core()->setControlRegisters(r); }
 
-// The 68020 and 68030 have caches; a build without both has none
-#if defined(YAC68K_WITH_68020) || defined(YAC68K_WITH_68030)
 bool Cpu::setCacheDisabled(bool disabled) {
-    if (!core()->hasInstCache()) return false;
+    if (!core()->hasCacheDisable()) return false;
     core()->cacheDisabled_ = disabled;
+    if (core()->model_ == Model::M68040) core()->updateSlow040();
     return true;
 }
-#else
-bool Cpu::setCacheDisabled(bool) { return false; }
-#endif
 
 // The contents of the 68020's cache (the 68030's: M12.10)
 #ifdef YAC68K_WITH_68020
@@ -286,6 +282,18 @@ bool Cpu::loadCacheState(const CacheState& s) {
 #else
 bool Cpu::saveCacheState(CacheState&) const { return false; }
 bool Cpu::loadCacheState(const CacheState&) { return false; }
+#endif
+
+#ifdef YAC68K_WITH_68040
+bool Cpu::cacheSnoopRead(uint32_t physical, uint32_t length) {
+    return core()->model_ != Model::M68040 || coreAs<4>(storage_)->snoop040(physical, length, false);
+}
+bool Cpu::cacheSnoopWrite(uint32_t physical, uint32_t length) {
+    return core()->model_ != Model::M68040 || coreAs<4>(storage_)->snoop040(physical, length, true);
+}
+#else
+bool Cpu::cacheSnoopRead(uint32_t, uint32_t) { return true; }
+bool Cpu::cacheSnoopWrite(uint32_t, uint32_t) { return true; }
 #endif
 
 void Cpu::reset() { YAC68K_DISPATCH(reset()); }
