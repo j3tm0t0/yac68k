@@ -69,7 +69,7 @@ void clearMissing(detail::CpuCore* c) {
     }
     if (c->model_ == Model::M68040) c->caar_ = 0;
     c->cacr_ &= detail::CpuCore::cacrBits(c->model_);
-    if (!c->has020Cache()) c->cacheDisabled_ = false; // CDIS: only for the 68020 so far
+    if (!c->hasCacheDisable()) c->cacheDisabled_ = false; // the CDIS input: not for the 68030 so far
     // The MMU registers: 0 on the other models, and 0 after a change to the 68030
     c->clearMmu();
     c->invalidateCache(); // the entries belong to the old model (the 68020 and 68EC020 differ in addresses)
@@ -223,14 +223,14 @@ bool Cpu::loadState(const CpuState& s) {
 
 bool Cpu::setControlRegisters(const ControlRegisters& r) { return core()->setControlRegisters(r); }
 
-// The cache disable input is there for the 68020 only so far (the 68030 has no caches yet)
-#ifdef YAC68K_WITH_68020
 bool Cpu::setCacheDisabled(bool disabled) {
-    if (!core()->has020Cache()) return false;
+    if (!core()->hasCacheDisable()) return false;
     core()->cacheDisabled_ = disabled;
+    if (core()->model_ == Model::M68040) core()->updateSlow040();
     return true;
 }
 
+#ifdef YAC68K_WITH_68020
 bool Cpu::saveCacheState(CacheState& s) const {
     if (!core()->has020Cache()) return false;
     core()->saveCacheState(s);
@@ -243,9 +243,20 @@ bool Cpu::loadCacheState(const CacheState& s) {
     return true;
 }
 #else
-bool Cpu::setCacheDisabled(bool) { return false; }
 bool Cpu::saveCacheState(CacheState&) const { return false; }
 bool Cpu::loadCacheState(const CacheState&) { return false; }
+#endif
+
+#ifdef YAC68K_WITH_68040
+bool Cpu::cacheSnoopRead(uint32_t physical, uint32_t length) {
+    return core()->model_ != Model::M68040 || coreAs<4>(storage_)->snoop040(physical, length, false);
+}
+bool Cpu::cacheSnoopWrite(uint32_t physical, uint32_t length) {
+    return core()->model_ != Model::M68040 || coreAs<4>(storage_)->snoop040(physical, length, true);
+}
+#else
+bool Cpu::cacheSnoopRead(uint32_t, uint32_t) { return true; }
+bool Cpu::cacheSnoopWrite(uint32_t, uint32_t) { return true; }
 #endif
 
 void Cpu::reset() { YAC68K_DISPATCH(reset()); }

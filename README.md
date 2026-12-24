@@ -546,8 +546,10 @@ bool start040(m68k::Cpu& cpu) {
   the cache modes of the MMU. As on the chip, a program that changes instructions has to use CPUSH or CINV.
   - On the Bus, a line fill calls `read32()` four times, a push `write32()` once, for a single dirty long word, or
     four times. With copyback, memory has old data until a line is pushed; `Cpu::hasDirtyCacheLines()` says whether
-    there is any. A change of the memory by your program is not seen by the caches, as by a device without bus
-    snooping on the chip.
+    there is any. A device, or your program, that uses the memory directly calls `Cpu::cacheSnoopRead()` before it
+    reads and `Cpu::cacheSnoopWrite()` before it writes, with the physical address and the length. Or
+    `Cpu::setCacheDisabled(true)`, the CDIS input, from the start: no cache effects, and faster; set later, it leaves
+    dirty lines behind. A change of the model keeps it between the 68020 and the 68040.
   - The cache inhibit input (TCI) is `BusClass::cacheInhibit` or `Bus::cacheInhibit()`, asked once before a line fill.
   - A `Cpu` that becomes a 68040 has empty caches; a reset leaves the contents (UM40 4-5).
 
@@ -575,6 +577,12 @@ bool start040(m68k::Cpu& cpu) {
     a table search the push is a bus error of the search, and the line stays dirty. The frame can lie on the line that
     failed, if that was data below the stack pointer; the core does not look for it. The handler must not write the
     bytes that its own frame covers (UM40 8-31 calls the error "normally" fatal).
+  - The snoop functions are a simple form of UM40 4-8 to 4-10. They work on caches that are off too, write dirty long
+    words with function code 5, and cost no cycles; a range that goes past $FFFFFFFF ends there. `busError()` may be
+    called in these writes. The function then returns false: that data stays in its line, no line becomes invalid, and
+    the device must not write. But in the callback of an access whose bus errors the CPU catches itself, as most
+    writes of the 68040, the function does not return, and that access ends with the bus error; so hold no locks or
+    objects with destructors there ([Bus errors](#bus-errors)).
 - PFLUSH and PTEST (PRM 6-35, 6-70). Both fetch the next words again, as MOVEC to an MMU register. Choices:
   - With DFC 0, 3, 4 or 7 PTEST and the forms of PFLUSH with An do nothing.
   - PTEST with a matching transparent translation register sets T and R in the MMUSR and flushes the entry of the
@@ -595,8 +603,7 @@ bool start040(m68k::Cpu& cpu) {
     8-29; 8-26 says no write-back 1). After any other fault it runs again; for a page fault of the write, write-back 2
     is in the frame, but not to be written (UM40 8-30). TT is 1 for its reads too, and the fault address keeps the low
     four bits of the operand's address.
-- Not yet: `setCacheDisabled()` and bus snooping, saving the ATCs, the caches and the state of the FPU, and the 68040
-  timing. The design is in #17.
+- Not yet: saving the ATCs, the caches and the state of the FPU, and the 68040 timing. The design is in #17.
 
 ### Running: reset(), step() and run()
 
@@ -744,11 +751,11 @@ processing of another bus or address error halts the CPU (double fault).
 ### Callbacks
 
 From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions),
-`endRun()`, `setFastPage()` / `clearFastPages()`, and the functions that only read, such as `halted()`, `pc()` or
-`getRegisters()`. Call `busError()` only from the memory callbacks (`read8`, `read16`, `write8`, `write16`, `tasRead`,
-`tasWrite`, on the 68010 and 68020 `cpuSpaceRead`, `cpuSpaceWrite`, and on the 68020 `read32`, `write32`) and from
-`interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not call `step()`, `run()`, `reset()`, `saveState()`
-or `loadState()`.
+`endRun()`, `cacheSnoopRead()`, `cacheSnoopWrite()`, `setFastPage()` / `clearFastPages()`, and the functions that only
+read, such as `halted()`, `pc()` or `getRegisters()`. Call `busError()` only from the memory callbacks (`read8`,
+`read16`, `write8`, `write16`, `tasRead`, `tasWrite`, on the 68010 and later `cpuSpaceRead`, `cpuSpaceWrite`, and on
+the 68020 and later `read32`, `write32`) and from `interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not
+call `step()`, `run()`, `reset()`, `saveState()` or `loadState()`.
 
 ### Registers and STOP
 
@@ -804,11 +811,10 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 - The fast page tables and the Bus pointer are not part of the state. Neither are the MMU registers of the 68030 and the
   68040, and a 68040 state loads only into a `Cpu` that has its two objects ([CPU model](#cpu-model)).
 - **The caches of the 68040 are not in the state yet** (#170). Data in dirty lines, which is not in memory, is lost if
-  you save the CPU and the memory while `hasDirtyCacheLines()` is true. `loadState()` leaves the caches of a `Cpu`
+  you save the CPU and the memory while `hasDirtyCacheLines()` is true: call `cacheSnoopRead(0, 0xffffffff)` before
+  you save them, which writes it to memory unless there is a bus error. `loadState()` leaves the caches of a `Cpu`
   that is a 68040 as they are, with lines from after the state was saved: change to another model first
-  (`setModel(m68k::Model::M68000)`), then `loadState()` starts with empty caches. For states that can be saved at any
-  time, the pages of the program have to be write-through or noncachable, or the data cache off from the start:
-  turning it off later leaves dirty lines behind.
+  (`setModel(m68k::Model::M68000)`), then `loadState()` starts with empty caches.
 - `saveState()` sets `version` to `m68k::CpuState::VERSION` (5) and `model` to the current model. `loadState()`
   accepts versions 4 (1.0.0, a 68000 or 68010 state; the fields that 5 adds are taken as 0) and 5. It returns false
   and changes nothing if the version is another one, the build does not have the model, or a value is out of range
