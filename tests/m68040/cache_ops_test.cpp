@@ -634,6 +634,26 @@ void testMove16Errors() {
         check("A2", regs.a[2], m.to + 16);
         for (uint32_t w = 0; w < 4; w++) check("the destination", in(realTwo + 4 * w), in(real + 4 * w));
     }
+
+    // The user writes to a page of the supervisor, just where the frame of the access error goes: write-back 2 is there
+    // as after any page fault of the write (UM 8-29, item 5); it is not to be written (UM 8-30, note d)
+    title = "MOVE16 to where its frame goes";
+    startMmu();
+    page(one, real, WRITE_THROUGH);
+    page(two, realTwo, WRITE_THROUGH, 0x98); // S
+    regs.sr = 0;
+    regs.ssp = two + 0x100;
+    m = Move16{BOTH_INC, 1, 2, one, two + 0xe0};
+    m.put();
+    run();
+    check("PC", regs.pc, handler(2));
+    check("SSP", regs.ssp, two + 0x100 - FRAME);
+    const uint32_t s = realTwo + 0x100 - FRAME; // the frame, by its physical address
+    check("SSW", in(s + 0x0c, W) & ~0x80u, ATC | WRITE | 1);
+    check("fault address", in(s + 0x14), m.to);
+    check("write-back 2", in(s + 0x10, W), V | WRITE | 1);
+    check("write-back 2, address", in(s + 0x20), m.to);
+    for (uint32_t w = 0; w < 4; w++) check("PD0 to PD3", in(s + 0x2c + 4 * w), in(real + 4 * w));
 }
 
 // ---- 3. Random programs ----
