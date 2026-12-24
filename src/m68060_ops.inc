@@ -11,6 +11,7 @@ namespace detail {
 // An unknown code is the illegal instruction exception also in user mode: Table 8-3 puts it (2.2) before the privilege
 // violation (2.3)
 template <int MODEL> void Core<MODEL>::movec060(uint16_t op) {
+    useWord(pc_ + 2);
     const uint16_t ext = irc_;
     M68060Unit& u = *unit060_;
     Mmu060Registers& m = u.mmu_;
@@ -36,10 +37,15 @@ template <int MODEL> void Core<MODEL>::movec060(uint16_t op) {
     if (!sflag_) return privilegeViolation();
     readExt();
     uint32_t& rn = (ext & 0x8000) ? a_[(ext >> 12) & 7] : d_[(ext >> 12) & 7];
-    if (op & 1)
+    if (op & 1) {
         *reg = rn & bits;
-    else
+        updateTranslate060();
+        // The instructions after a change of the translation come through the new one (a choice, as on the 68040)
+        if ((ext & 0xfff) >= 0x003 && (ext & 0xfff) <= 0x007) return refetch();
+        if ((ext & 0xfff) == 0x806 || (ext & 0xfff) == 0x807) return refetch();
+    } else {
         rn = reg == &u.pcr_ ? pcr060() : *reg;
+    }
     prefetch();
 }
 
@@ -59,9 +65,11 @@ template <int MODEL> bool Core<MODEL>::privileged060(uint16_t op) {
     return false;
 }
 
-// The privileged line F instructions. None of them does its work yet: in supervisor mode the line F exception
+// The privileged line F instructions. The others do nothing yet: in supervisor mode the line F exception
 template <int MODEL> void Core<MODEL>::opPrivileged060(uint16_t op) {
     if (!sflag_) return privilegeViolation();
+    if ((op & 0xffe0) == 0xf500) return opPflush040(op); // src/m68040_mmu.inc
+    if ((op & 0xffb8) == 0xf588) return opPlpa060(op);   // src/m68060_mmu.inc
     opLineF(op);
 }
 

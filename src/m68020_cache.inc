@@ -17,7 +17,7 @@ template <int MODEL> uint16_t Core<MODEL>::fetch020(uint32_t addr) {
     const int fc = fcProg();
     const uint32_t key = (addr & ~3u) | HOLD_VALID | (uint32_t)(fc >> 2);
     if (holdKey_ != key) {
-        if (MODEL == 4) {
+        if (MODEL >= 4) {
             if (!fetchLong040(addr & ~3u, fc)) return 0; // src/m68040_fault.inc
         } else {
             holdData_ = fetchLong020(addr & ~3u, fc);

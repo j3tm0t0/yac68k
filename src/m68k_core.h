@@ -8,6 +8,8 @@
 #include "yac68k/m68k.h"
 #include "yac68k/m68k_internal.h"
 
+#include <type_traits>
+
 // Compiler-specific function attributes. MSVC (cl) has no __attribute__; clang-cl defines _MSC_VER too, but
 // understands the GCC form.
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -24,6 +26,10 @@
 
 namespace m68k {
 namespace detail {
+
+namespace mmu060 { // the bits of the fault status long word that a translation gives (UM60 8-22 to 8-24)
+static constexpr uint32_t PTA = 0x1000, PTB = 0x800, IL = 0x400, PF = 0x200, SP = 0x100, WP = 0x80, TWE = 0x40, TTR = 8;
+} // namespace mmu060
 
 // MODEL: 0 for the MC68000, 1 for the MC68010, 2 for the MC68020 and MC68EC020, 3 for the MC68030, 4 for the MC68040,
 // 6 for the MC68060. Core<MODEL> adds no data members to
@@ -161,7 +167,7 @@ public:
             holdKey_ = 0;
             flow_ = true;
         }
-        if (MODEL == 4) forgetFetch040();
+        if (MODEL >= 4) forgetFetch040();
     }
     void jumpVector(uint32_t addr);
     void push32(uint32_t v);
@@ -475,10 +481,23 @@ public:
     void copyLine040(uint32_t from, uint32_t to);
     void opPflush040(uint16_t op);
     void opPtest040(uint16_t op);
-    // 68060 (src/m68060_core.inc, src/m68060_ops.inc)
+    // 68060 (src/m68060_core.inc, src/m68060_ops.inc, src/m68060_mmu.inc, src/m68060_fault.inc)
     void powerOn060();
     void reset060();
-    [[noreturn]] void accessError060(uint32_t addr, bool write, int fc);
+    bool translate060(uint32_t la, int fc, bool write, uint32_t& pa, uint8_t& mode);
+    void opPlpa060(uint16_t op);
+    void rememberRegisters060();
+    void undoRegisters060();
+    bool modified060(uint32_t addr) const;
+    void writeSlow060(uint32_t addr, uint32_t v, int size, int fc, bool fast);
+    void noteFetch060(bool atc);
+    uint32_t faultStatus060() const;
+    void accessError060(uint32_t pc, uint32_t addr, uint32_t fslw);
+    [[noreturn]] void restart060();
+    // Bits of the FSLW (UM60 Figure 8-6); those of the translation are in mmu060
+    static constexpr uint32_t FSLW_MA = 0x08000000, FSLW_LK = 0x02000000, FSLW_READ = 0x01000000,
+                              FSLW_WRITE = 0x00800000, FSLW_LONG = 0x00400000, FSLW_WORD = 0x00200000,
+                              FSLW_ALTERNATE = 0x00100000, FSLW_IO = 0x8000, FSLW_RE = 0x20, FSLW_WE = 0x10;
     [[noreturn]] void addressError060(uint32_t addr);
     void rte060();
     void movec060(uint16_t op);
@@ -487,7 +506,7 @@ public:
     // 68040, bus errors (src/m68040_fault.inc)
     static constexpr uint32_t UNDO_COUNT = 3, UNDO_CCR = 0x1000, UNDO_SYSTEM = 0x2000, UNDO_TRACE = 0x4000,
                               UNDO_INTERRUPT = 0x8000, UNDO_FIELD = 0x10000, UNDO_MOVEM = 0x20000,
-                              UNDO_RESUME = 0x40000;
+                              UNDO_RESUME = 0x40000, UNDO_REGISTERS = 0x80000, UNDO_POINTER = 0x100000;
     static constexpr uint32_t SSW_CP = 0x8000, SSW_CU = 0x4000, SSW_CT = 0x2000, SSW_CM = 0x1000, SSW_MA = 0x800,
                               SSW_ATC = 0x400, SSW_LK = 0x200, SSW_RW = 0x100;
     void remember040(int reg);
@@ -511,7 +530,7 @@ public:
     void failFetch040(uint32_t addr, int fc, bool atc);
     // The word at addr is used next (a word that is taken from IRC). Nothing on the other models
     void useWord(uint32_t addr) {
-        if (MODEL == 4 && failedFetch_) needWord040(addr);
+        if (MODEL >= 4 && failedFetch_) needWord040(addr);
     }
     void needWord040(uint32_t addr);
     void needOpcode040();
@@ -523,8 +542,19 @@ public:
         updateSlow040();
         updateAttention();
     }
+    // The object of the model with what the 68040 and the 68060 share
+    using Unit = typename std::conditional<MODEL == 6, M68060Unit, M68040Unit>::type;
+    M68040Unit* unitOf(const M68040Unit*) const { return unit040_; }
+    M68060Unit* unitOf(const M68060Unit*) const { return unit060_; }
+    Unit& unit() const { return *unitOf(static_cast<const Unit*>(nullptr)); }
+    // The caches of src/m68040_cache.inc. The 68060, whose CACR has EDC and EIC in the same bits, has none yet (#194)
+    bool dataCache040() const { return MODEL != 6 && CpuCore::dataCache040(); }
+    bool instCache040() const { return MODEL != 6 && CpuCore::instCache040(); }
     // 68040, address translation (src/m68040_mmu.inc)
-    uint32_t pageSize040() const { return unit040_->mmu_.tc & 0x4000 ? 0x2000 : 0x1000; }
+    uint32_t pageSize040() const { return unit().mmu_.tc & 0x4000 ? 0x2000 : 0x1000; }
+    // The bits of the number of a set. 68060: half of the sets with FOTC (data, unit 0) or FITC (UM60 4-4). The manual
+    // does not say which 32 entries stay: here the number loses its highest bit, and a change flushes nothing
+    uint32_t atcSets040(int unit) const { return MODEL == 6 && (unit060_->mmu_.tc & (0x800u >> unit)) ? 7 : 15; }
     uint32_t atcTag040(uint32_t la, int fc) const {
         return (la & (0u - pageSize040())) | (uint32_t)(fc >> 2) << 1 | 1;
     }

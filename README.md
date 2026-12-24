@@ -777,7 +777,7 @@ bool start040(m68k::Cpu& cpu) {
   adds 3 clocks and its wait states. A line fill or a push counts as its four or fewer bus cycles. The design is in
   #17.
 
-The 68060 is at its start (#18); for now it runs as the 68040 above without its MMU, caches and FPU, with the
+The 68060 is at its start (#18); for now it runs as the 68040 above without its caches and FPU, with the
 differences below (M68060 User's Manual, "UM60"). As for the 68040, the program supplies two objects:
 
 ```cpp
@@ -809,27 +809,54 @@ bool start060(m68k::Cpu& cpu) {
 - The MMU registers are in `m68k::Mmu060Registers` (`getMmu060Registers()`, `setMmu060Registers()`), BUSCR and PCR in
   `m68k::Control060Registers` (`getControl060Registers()`, `setControl060Registers()`, which refuses another
   identification or revision). Neither is part of `CpuState`. Reset clears TC, BUSCR, the PCR's bits and E of the four
-  transparent translation registers (UM60 8-14). Nothing is translated yet.
+  transparent translation registers (UM60 8-14).
 - Operands, PC-relative ones too, the exception vectors and the reset vectors are data accesses (UM60 4-2, 8-3; a
   choice for PC-relative operands, as the instruction MMU serves the prefetches). The Bus sees operands in aligned
   pieces, as on the 68040.
+- Address translation (UM60 section 4) as on the 68040, with its transparent translation registers, 64 entries for data
+  and 64 for instructions, table searches on the Bus and PFLUSH, but:
+  - An access that no transparent translation register matches has, with E of TC clear, the default attributes of TC
+    (DCO, DWO, DCI). With DWO a write is an access error (WP).
+  - A search that ends in a fault makes no entry. NAD and NAI: a miss searches the tables, and makes no entry either.
+  - PLPAR and PLPAW in place of PTEST. A fault is an access error, and An keeps its value.
+  - The read of TAS, CAS and every instruction that writes its operand back (ADD Dn,<ea>, NOT, BSET, BFINS ...) is
+    translated as a write, so the fault comes before the instruction's first bus cycle for that operand.
+
+  Choices:
+  - A protection fault makes no entry (UM60 4-22, 4-26; 8-26 says that the ATC "has been updated"). An entry that was
+    there stays, so a handler that changes a descriptor has to use PFLUSH.
+  - A write ends its search at the first table descriptor with W set, and leaves U of this one clear. Below W it changes
+    no page descriptor. On a page with S and W a user's write reports SP, not WP.
+  - The half-size mode (FOTC, FITC) uses 8 of the 16 sets. A change of these bits, or of the page size, flushes nothing.
+  - PLPAR and PLPAW use the data MMU for every DFC, as MOVES does; with DFC 0, 3, 4 or 7 they change nothing.
+  - As after MOVEC to an MMU register and PFLUSH on the 68040, the next words are fetched again after MOVEC to TC, a
+    transparent translation register, URP or SRP.
+  - `setMmu060Registers()` also flushes both ATCs, as `setMmu040Registers()` does. The ATCs are not saved yet.
 - Exceptions (UM60 section 8):
   - RTE takes formats $0, $2, $3 and $4. All others are format errors. An odd PC in the frame is an address error
     with the PC of the RTE.
   - No interrupt is taken before the first instruction of an exception handler has run (UM60 8-3, 8-14), after reset
     too. `CpuState::interruptHeld` keeps this; `setRegisters()` does not change it.
   - An address error is as on the 68040: frame $2 with the PC of the instruction and the address with bit 0 cleared.
-  - A bus error writes frame $4 with the address and a fault status long word (UM60 8-21) that has only RW, TM, IO,
-    RE and WE so far; the registers stay as the instruction left them. Until #193 a handler cannot continue from it.
+  - An access error (a bus error or a fault of the MMU) writes frame $4 with the logical address and the fault status
+    long word (UM60 8-21 to 8-24). The registers and the condition codes are those of before the instruction, which
+    starts again after RTE. BPE and SBE are never set (no branch cache; buffered writes: #193). Choices:
+    - LK is also set for a bus error in a table search (TWE). TTR is set for each fault of an access that a
+      transparent translation register matched.
+    - RW is 11 for each instruction that reads an operand and writes it back, also for the fault of the write.
+    - MA is set for a fault on the second page, in a later bus cycle of the operand, and for an extension word, whose
+      frame has the address of the instruction's first word. An instruction fetch has SIZE = long word.
+    - A bit field in 5 bytes is one long word operand at the address of its first byte.
+    - An exception whose frame or vector fails comes again after RTE, but not a trace exception.
   - No trace exception follows an exception of group 2 or 3 that the traced instruction takes (UM60 8-11).
 - Line F: PFLUSH, PLPAR, PLPAW, CINV and CPUSH with a scope other than 00, FSAVE and FRESTORE are privilege violations
-  in user mode, and line F exceptions otherwise until they exist. PTEST is a line F exception (UM60 8-9; a choice, as
+  in user mode; the last four are line F exceptions otherwise until they exist. PTEST is a line F exception (UM60 8-9; a choice, as
   11-4 calls it an illegal instruction), and so are CINV and CPUSH with scope 00 (a choice: D-12 says "illegal
   instruction trap"). MOVE16, LPSTOP and the other FP instructions are line F exceptions until they exist.
 - BKPT, MOVES, CAS without a match and an odd branch target are as on the 68040.
-- Not yet: the instructions that the 68060 leaves to software (vector 61; #187), LPSTOP, the FPU, address translation,
-  access errors that can be continued, the caches, the 68060 timing (the times of the 68020 for now) and the MC68LC060
-  and MC68EC060. The design is in #18.
+- Not yet: the instructions that the 68060 leaves to software (vector 61; #187), LPSTOP, the FPU, access
+  errors of buffered writes (#193), the caches, the 68060 timing (the times of the 68020 for now) and the MC68LC060 and
+  MC68EC060. The design is in #18.
 
 ### Running: reset(), step() and run()
 

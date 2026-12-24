@@ -775,6 +775,7 @@ public:
         fpu060_ = fpu;
         return true;
     }
+    void updateTranslate060();
     uint32_t pcr060() const; // the PCR as MOVEC reads it
     void getMmu060Registers(Mmu060Registers& r) const;
     bool setMmu060Registers(const Mmu060Registers& r);
@@ -928,7 +929,8 @@ public:
     // The MMU registers of the 68060 (Mmu060Registers) and its BUSCR and PCR (Control060Registers), which are not part
     // of CpuState. The get functions give 0 on the other models. The set functions write all of them; they return
     // false, and change nothing, on another model or for a bit that the register does not have. The identification and
-    // revision of the PCR (bits 31-8) must be those that get gives.
+    // revision of the PCR (bits 31-8) must be those that get gives. setMmu060Registers() also flushes both ATCs, which
+    // MOVEC does not.
     void getMmu060Registers(Mmu060Registers& r) const { core()->getMmu060Registers(r); }
     YAC68K_NODISCARD bool setMmu060Registers(const Mmu060Registers& r) { return core()->setMmu060Registers(r); }
     void getControl060Registers(Control060Registers& r) const { core()->getControl060Registers(r); }

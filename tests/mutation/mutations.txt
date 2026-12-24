@@ -4136,3 +4136,131 @@
 + if (!write) t.data++;
 + if (write)
 @ m68040/cache_ops_test
+
+# The address translation of the 68060 (M14.7): tests/m68060/mmu_test against tests/m68040/mmu_model.h
+[MC68060 MMU: a write searches on after a table descriptor with W]
+- if (MODEL == 6 && write && wp) return mmu060::WP;
+@ m68060/mmu_test
+
+[MC68060 MMU: a write below W updates the page descriptor]
+- if (MODEL == 6 && write && wp) return denied ? mmu060::SP : mmu060::WP;
++ if (MODEL == 6 && write && wp && denied) return mmu060::SP;
+@ m68060/mmu_test
+
+[MC68060 MMU: WP before SP in a search]
+- if (MODEL == 6 && write && wp) return denied ? mmu060::SP : mmu060::WP;
++ if (MODEL == 6 && write && wp) return mmu060::WP;
+@ m68060/mmu_test
+
+[MC68060 MMU: a write with M set and U clear is a locked access]
+- (!(d & mmu040::M) || (MODEL == 6 && !(d & mmu040::U)))
++ !(d & mmu040::M)
+@ m68060/mmu_test
+
+[MC68060 MMU: PTA for an invalid pointer descriptor]
+- (level ? mmu060::PTB : mmu060::PTA)
++ mmu060::PTA
+@ m68060/mmu_test
+
+[MC68060 MMU: PF for a second indirect descriptor]
+- return d & mmu040::TYPE ? mmu060::IL : mmu060::PF;
++ return mmu060::PF;
+@ m68060/mmu_test
+
+[MC68060 MMU: a user's access to a supervisor page makes an entry]
+- if (MODEL == 6 && denied) return mmu060::SP;
+@ m68060/mmu_test
+
+[MC68060 MMU: always 16 sets]
+- return MODEL == 6 && (unit060_->mmu_.tc & (0x800u >> unit)) ? 7 : 15;
++ return (void)unit, 15;
+@ m68060/mmu_test
+
+[MC68060 MMU: no default write protection]
+- if (!(write && space == 1 && (tc & 0x20))) return true;
++ return true;
+@ m68060/mmu_test
+
+[MC68060 MMU: MOVEC of the default attributes alone does not turn the translation on]
+- translate040_ = (m.tc & (TC040_E | 0x0338)) ||
++ translate040_ = (m.tc & TC040_E) ||
+@ m68060/mmu_test
+
+[MC68060 MMU: NAD and NAI also keep the write from updating an entry]
+- if (hit || !(tc & (0x2000u >> unit))) {
++ if (!(tc & (0x2000u >> unit))) {
+@ m68060/mmu_test
+
+[MC68060 MMU: NAD for both ATCs]
+- if (hit || !(tc & (0x2000u >> unit))) {
++ if (hit || !(tc & 0x2000u)) {
+@ m68060/mmu_test
+
+[MC68060 MMU: the counter steps only for a miss]
+- u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3; bool hit; const int i = slot040(la, fc, hit);
++ bool hit; int i = slot040(la, fc, hit); if (!hit) { u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3; i = slot040(la, fc, hit); }
+@ m68060/mmu_test
+
+[MC68060 MMU: WP before SP on a hit]
+- if ((d & mmu040::S) && !(fc & 4)) u.fault_ = mmu060::SP; else if (write && (d & mmu040::W)) u.fault_ = mmu060::WP;
++ if (write && (d & mmu040::W)) u.fault_ = mmu060::WP; else if ((d & mmu040::S) && !(fc & 4)) u.fault_ = mmu060::SP;
+@ m68060/mmu_test
+
+[MC68060 MMU: PLPA in the program space of DFC]
+- fc = (dfc_ & 3) == 2 ? (int)dfc_ - 1 : (int)dfc_; const bool write = !(op & 0x40);
++ fc = (int)dfc_; const bool write = !(op & 0x40);
+@ m68060/mmu_test
+
+[MC68060 MMU: PLPAR and PLPAW exchanged]
+- const bool write = !(op & 0x40);
++ const bool write = (op & 0x40) != 0;
+@ m68060/mmu_test
+
+[MC68060 MMU: setMmu060Registers() keeps the ATCs]
+- unit060_->flushAtcs(); updateTranslate060(); return true;
++ updateTranslate060(); return true;
+@ m68060/mmu_test
+
+[MC68060 access error: the registers stay changed]
+- for (int i = 0; i < 8; i++) a_[i] = snapA_[i];
+@ m68060/mmu_test
+
+[MC68060 access error: X stays changed]
+- flagX_ = snapFlags_[0];
+@ m68060/mmu_test
+
+[MC68060 access error: a memory indirect pointer counts as the operand]
+- if (MODEL == 6) undo040_ |= UNDO_POINTER;
+@ m68060/mmu_test
+
+[MC68060 access error: LINK.L counts as NBCD]
+- if ((op & 0x100) || mode == 1) return false;
++ if (op & 0x100) return false;
+@ m68060/mmu_test
+
+[MC68060 access error: the first operand of ADDX -(Ay),-(Ax) counts as a write]
+- : addr != snapA_[x]);
++ : true) || addr == a_[op & 7];
+@ m68060/mmu_test
+
+[MC68060 access error: no MA for the second page]
+- if (a.why & Unit040::SECOND_PAGE) later = true;
+@ m68060/mmu_test
+
+[MC68060 access error: no MA for the second part of a bit field]
+- bool later = field && a.addr != u.fieldAddr_;
++ bool later = false;
+@ m68060/mmu_test
+
+[MC68060 access error: the address of the second part of a bit field]
+- else if (undo040_ & UNDO_FIELD) addr = u.fieldAddr_;
+@ m68060/mmu_test
+
+[MC68060 access error: no LK for a bus error in a search]
+- if (u.fault_ & mmu060::TWE) v |= FSLW_LK;
+@ m68060/mmu_test
+
+[MC68060 access error: TAS and CAS are translated again under the lock]
+- if (!(MODEL == 6 && busLocked_)) if (const uint8_t why
++ if (const uint8_t why
+@ m68060/mmu_test

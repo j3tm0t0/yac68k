@@ -246,8 +246,8 @@ template <int MODEL> void Core<MODEL>::bfWritePart(uint32_t addr, int n, uint32_
 }
 template <int MODEL> uint64_t Core<MODEL>::bfRead(uint32_t addr, int n, int fc) {
     if (n < 5) return bfReadPart(addr, n, fc);
-    if (MODEL == 4) { // src/m68040_fault.inc
-        unit040_->fieldAddr_ = addr;
+    if (MODEL >= 4) { // src/m68040_fault.inc
+        unit().fieldAddr_ = addr;
         undo040_ |= UNDO_FIELD;
     }
     const int first = 4 - (int)(addr & 3);
@@ -354,7 +354,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opCas(uint16_t op) {
     const int du = (ext >> 6) & 7, dc = ext & 7;
     const uint32_t addr = ea<S>(MODE, REG);
     const uint32_t m = Mask<S>::v;
-    if (MODEL == 4) checkLocked040(addr, S); // src/m68040_mmu.inc
+    if (MODEL >= 4) checkLocked040(addr, S); // src/m68040_mmu.inc
     lockBus(true);
     const uint32_t v = readCycles<S, false>(addr, fcData());
     cmp<S>(d_[dc], v);

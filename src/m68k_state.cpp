@@ -112,6 +112,7 @@ bool CpuCore::setControlRegisters(const ControlRegisters& r) {
     dfc_ = r.dfc;
     if (oneSsp()) {
         writeCacr(r.cacr);
+        updateSlow040();
         (sflag_ ? a_[7] : inactiveSp_) = r.isp;
     } else if (hasMaster()) {
         caar_ = r.caar; // first: CE clears the entry that the new CAAR selects
@@ -611,6 +612,8 @@ bool CpuCore::setMmu060Registers(const Mmu060Registers& r) {
     if ((r.tc & ~TC060_BITS) != 0 || ((r.urp | r.srp) & ~RP040_BITS) != 0) return false;
     if (((r.itt0 | r.itt1 | r.dtt0 | r.dtt1) & ~TT040_BITS) != 0) return false;
     unit060_->mmu_ = r;
+    unit060_->flushAtcs();
+    updateTranslate060();
     return true;
 }
 
@@ -637,6 +640,13 @@ bool CpuCore::dirtyLines040() const {
     for (int i = 0; i < 256; i++)
         if (unit040_->cacheTag_[0][i] & M68040Unit::LINE_DIRTY) return true;
     return false;
+}
+
+// With E = 0 the default attributes of TC count: they translate too, if one of DCO, DWO and DCI is not 0
+void CpuCore::updateTranslate060() {
+    const Mmu060Registers& m = unit060_->mmu_;
+    translate040_ = (m.tc & (TC040_E | 0x0338)) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
+    updateSlow040();
 }
 
 void CpuCore::updateTranslate040() {
