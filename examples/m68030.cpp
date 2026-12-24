@@ -1,9 +1,9 @@
 // The MC68030: switching the model on, its MMU and its caches, and Cpu::translate().
 //
 // The program does what the start of an operating system does: it loads the root pointer and the translation control
-// register with PMOVE, and turns both caches on with MOVEC. Then it adds a table that it sees at logical address
-// $00400000, while the memory chip has it at $5000, stores the sum at $00401000 ($6000) and stops. The host then asks
-// Cpu::translate() where some logical addresses go, as a debugger would.
+// register with PMOVE, and turns both caches on with MOVEC. Then it adds the numbers of a table, each one twice. It
+// sees the table at logical address $00400000, while the memory chip has it at $5000. It stores the sum at $00401000
+// ($6000) and stops. The host then asks Cpu::translate() where some logical addresses go, as a debugger would.
 //
 // The 68030 is in the build only with YAC68K_WITH_68030 (README, "MC68030"). Without it, setModel() returns false and
 // the program says so.
@@ -57,10 +57,11 @@ const uint16_t kProgram[] = {
     0x41f9, 0x0040, 0x0000, // $1016        lea     $400000,a0
     0x7000,                 // $101c        moveq   #0,d0
     0x7207,                 // $101e        moveq   #7,d1
-    0xd098,                 // $1020 loop:  add.l   (a0)+,d0
-    0x51c9, 0xfffc,         // $1022        dbra    d1,loop
-    0x23c0, 0x0040, 0x1000, // $1026        move.l  d0,$401000
-    0x4e72, 0x2700,         // $102c        stop    #$2700
+    0xd090,                 // $1020 loop:  add.l   (a0),d0
+    0xd098,                 // $1022        add.l   (a0)+,d0        again: from the data cache
+    0x51c9, 0xfffa,         // $1024        dbra    d1,loop
+    0x23c0, 0x0040, 0x1000, // $1028        move.l  d0,$401000
+    0x4e72, 0x2700,         // $102e        stop    #$2700
 };
 
 void load() {
@@ -111,7 +112,9 @@ int main() {
     const unsigned sum = (unsigned)board.get(0x6000, 4);
     printf("sum=%u at physical $6000, %u Bus calls and %u of table searches\n", sum, board.calls, board.searched);
     typedef m68k::TranslationFault Fault;
-    const bool ok = cpu.stopped() && sum == 36 && board.searched > 0 &&
+    // 24 calls. Without the data cache, which has each number for its second read, 32; without the instruction cache 39
+    const bool cached = board.calls < 30;
+    const bool ok = cpu.stopped() && sum == 72 && board.searched > 0 && cached &&
                     show(cpu, 0x00400004, false, Fault::None, 0x5004) &&
                     show(cpu, 0x00402000, false, Fault::None, 0x7000) &&
                     show(cpu, 0x00402000, true, Fault::WriteProtected, 0) &&
