@@ -1473,8 +1473,8 @@
 
 [68040: a new 68040 keeps the MMU registers]
 - unit040_->mmu_ = Mmu040Registers();
-- fpu040_->calls_->reset(*fpu040_);
-+ fpu040_->calls_->reset(*fpu040_);
+- unit040_->flushAtcs();
++ unit040_->flushAtcs();
 @ m68040/model_test
 
 [68040: reset clears TC]
@@ -1851,15 +1851,15 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: a reset leaves the FPU as it is]
-- m.dtt1 &= ~(uint32_t)TT040_E;
+- updateTranslate040(); // the ATCs keep their entries (UM40 3-31)
 - fpu040_->calls_->reset(*fpu040_);
-+ m.dtt1 &= ~(uint32_t)TT040_E;
++ updateTranslate040();
 @ m68040/fpu_core_test
 
 [MC68040 core FP: a change of the model leaves the FPU as it is]
-- unit040_->mmu_ = Mmu040Registers();
+- updateTranslate040();
 - fpu040_->calls_->reset(*fpu040_);
-+ unit040_->mmu_ = Mmu040Registers();
++ updateTranslate040();
 @ m68040/fpu_core_test
 
 [MC68040 core FP: every bus error takes back the last store]
