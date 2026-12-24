@@ -180,15 +180,14 @@ template <int MODEL> void Core<MODEL>::cycle030(const CycleClass& c, int n, bool
 
 // A further cycle of a burst (burst(), src/m68030_cache.inc): 1 clock and its wait states, at once
 template <int MODEL> void Core<MODEL>::burstCycle030(const CycleClass& c) {
-    cycles_ += 1 + (uint64_t)(c.waits ? c.waits[2] : 0);
+    cycles_ += 1 + (uint64_t)c.waits[2]; // termination 2 comes from a class, which has wait states
 }
 
 // One bus cycle with these wait states (with the clock of an asynchronous cycle)
 template <int MODEL> void Core<MODEL>::busCycle030(int waits, bool write) {
     Timing020& t = t020_;
     if (inWalk_) { // a table search: its formula (walkTime030()) uses the clocks of the cycles
-        const int sum = t.walkClocks030 + 2 + waits;
-        t.walkClocks030 = (uint16_t)(sum < 65535 ? sum : 65535);
+        t.walkClocks030 = (uint16_t)(t.walkClocks030 + 2 + waits); // up to 8 cycles, a long descriptor on an 8-bit port
         return;
     }
     if (!t.counting) {
@@ -202,7 +201,7 @@ template <int MODEL> void Core<MODEL>::busCycle030(int waits, bool write) {
     }
     t.data++;
     if (write) {
-        if (t.writes030 < 255) t.writes030++;
+        t.writes030++; // (over 255 only in a unit without a row, which does not look at it; so are the reads)
         t.writeWait030 = (uint8_t)(waits < 255 ? waits : 255);
         return;
     }
@@ -213,7 +212,7 @@ template <int MODEL> void Core<MODEL>::noteRead030(int waits) {
     Timing020& t = t020_;
     const int i = t.reads030;
     if (i < 4) t.readWait030[i] = (uint8_t)(waits < 255 ? waits : 255);
-    if (i < 255) t.reads030++;
+    t.reads030++;
     t.capped030 = (uint16_t)(t.capped030 + (waits < 2 ? waits : 2));
 }
 
@@ -223,7 +222,7 @@ template <int MODEL> void Core<MODEL>::hitRead030() {
     if (!t.counting) return;
     const int i = t.reads030;
     if (i < 8) t.hitBits030 = (uint8_t)(t.hitBits030 | 1u << i);
-    if (t.hits030 < 255) t.hits030++;
+    t.hits030++;
     noteRead030(0);
 }
 
@@ -338,7 +337,7 @@ template <int MODEL> void Core<MODEL>::charge030(uint64_t pre, uint64_t ea, uint
     if (t.writes030 > roww) total += 2 * (int64_t)(t.writes030 - roww);
     if (total < 0) total = 0;
     cycles_ += (uint64_t)total;
-    t.carry = (uint8_t)(top < 0 ? 0 : top > 255 ? 255 : top);
+    t.carry = (uint8_t)(top > 255 ? 255 : top);
     t.counting = false;
 }
 
@@ -401,8 +400,7 @@ template <int MODEL> typename Core<MODEL>::Parts030 Core<MODEL>::exceptionTime03
             return s;
         }
         if (row == R30_CHK_EA_DN_NO_EXCEPTION) return withEa030(op, code, R30_CHK_EA_DN_EXCEPTION_TAKEN);
-        if (row == S30_CMP2) return withEa030(op, code, R30_CHK2_MEM_RN_EXCEPTION_TAKEN);
-        break;
+        return withEa030(op, code, R30_CHK2_MEM_RN_EXCEPTION_TAKEN);
     }
     }
     if ((vector & ~15) == 32) {

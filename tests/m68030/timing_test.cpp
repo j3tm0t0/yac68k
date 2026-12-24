@@ -215,7 +215,12 @@ public:
     // A coprocessor, if script is not null: these are its answers in the response register, then "null, done"
     const uint16_t* script = nullptr;
     int scriptLength = 0, scriptAt = 0;
+    uint32_t saveFormat = 0;
     bool coprocessorRead(uint32_t reg, uint32_t& v) {
+        if (reg == 4) { // the save register
+            v = saveFormat;
+            return script != nullptr;
+        }
         v = reg ? 0 : scriptAt < scriptLength ? script[scriptAt++] : 0x0802u;
         return script != nullptr;
     }
@@ -260,8 +265,10 @@ public:
         program = data = spaceCalls = acknowledged = scriptAt = count = 0;
         clock();
     }
+    int failSearch = 0; // the read of the MMU's tables that has a bus error (1: the first)
     uint32_t in(uint32_t a, int size, int fc) {
         clock();
+        if (failSearch && a >= TABLES && a < TABLES + 0x1000 && !--failSearch) cpu->busError(a, false, fc);
         const bool d = isData(a, size, fc);
         (d ? data : program)++;
         log(d ? 'R' : 'P', a);
@@ -282,7 +289,11 @@ public:
     void write16(uint32_t a, uint16_t v, int) override { out(a, 2, v); }
     void write32(uint32_t a, uint32_t v, int) override { out(a, 4, v); }
     int dataPort = 32; // the port width of the data, for more bus cycles than the tables have
-    int portWidth(uint32_t a, int) override { return a >= STACK - 0x600 && a < DATA + 0x800 ? dataPort : 32; }
+    int tablePort = 32; // that of the MMU's tables
+    int portWidth(uint32_t a, int) override {
+        if (a >= TABLES && a < TABLES + 0x1000) return tablePort;
+        return a >= STACK - 0x600 && a < DATA + 0x800 ? dataPort : 32;
+    }
 };
 uint8_t Bus::mem[0x20000];
 
@@ -1097,6 +1108,29 @@ void testBranches() {
     s.r.d[1] = 0;
     testPlain("DBcc (cc = False, Count Expired)", Code().add(0x51c9).add(there), 0, s);
     testPlain("DBcc (cc = True)", Code().add(0x50c9).add(there));
+    // As the answer to a breakpoint cycle: the row of BKPT, and that of the branch. The displacement is in the program
+    const Code byte = Code().add(0x4848), word = Code().add(0x4848).add(there);
+    const Code more = Code().add(0x4848).addLong(there);
+    const struct {
+        const char* row;
+        uint32_t op;
+        const Code& code;
+        const State& state;
+    } answers[] = {{"Bcc (Taken)", 0x6600 | there, byte, s},
+                   {"Bcc (Taken)", 0x6600, word, s},
+                   {"Bcc.B (Not Taken)", 0x6700 | there, byte, s},
+                   {"Bcc.W (Not Taken)", 0x6700, word, s},
+                   {"Bcc.L (Not Taken)", 0x67ff, more, s},
+                   {"DBcc (cc = False, Count Expired)", 0x51c9, word, s},
+                   {"DBcc (cc = False, Count Not Expired)", 0x51ca, word, s},
+                   {"DBcc (cc = True)", 0x50c9, word, s}};
+    for (const auto& a : answers) {
+        bus.answer = (int)a.op;
+        char name[100];
+        snprintf(name, sizeof name, "BKPT, answered with %04x, %s", (unsigned)a.op, a.row);
+        testRows(name, a.code, {"BKPT", a.row}, COUNTS_OPEN, a.state);
+    }
+    bus.answer = -1;
 }
 
 State withStack(std::initializer_list<uint32_t> words) {
@@ -1184,6 +1218,19 @@ void testExceptions() {
     testPlain("RTE (Six Word)", Code().add(0x4e73), COUNTS_OPEN, withStack({sr, pc | 0x2000, CODE}));
     testRows("RTE of a throwaway frame and a normal one", Code().add(0x4e73),
              {"RTE (Throwaway)", "RTE (Normal Four Word)"}, COUNTS_OPEN, withStack({sr, pc | 0x1000, sr, pc}));
+    testRows("RTE of two throwaway frames and a normal one", Code().add(0x4e73),
+             {"RTE (Throwaway)", "RTE (Throwaway)", "RTE (Normal Four Word)"}, COUNTS_OPEN,
+             withStack({sr, pc | 0x1000, sr, pc | 0x1000, sr, pc}));
+    // The format error has no row: 2 clocks and the wait states for each bus cycle (README)
+    for (int w = 0; w < 4; w += 3) {
+        Setup u;
+        u.waits = w;
+        const Result r = measure("RTE, format error", Code().add(0x4e73), withStack({sr, pc | 0x5000}), u);
+        expect(now().pc == HANDLER + 4, "RTE, format error", "PC", (long)now().pc, HANDLER + 4);
+        expect(r.data >= 5, "RTE, format error", "data cycles", r.data, 5);
+        expect(r.clocks == r.data * (2 + w), "RTE, format error", "clocks", r.clocks, r.data * (2 + w));
+        runs++;
+    }
 }
 
 // A trace, after the instruction in the same step or in one of its own. Compared with the instruction and its row
@@ -1419,7 +1466,7 @@ Miss measureMiss(const char* name, const Code& code, const Tables& t, int waits,
 void testSearch(const char* formats, int updates, bool early, int indirect, const Search::Count* printed) {
     static const struct {
         int waits, termination;
-    } buses[] = {{0, 1}, {1, 1}, {2, 1}, {4, 1}, {0, 0}, {2, 0}};
+    } buses[] = {{0, 1}, {1, 1}, {2, 1}, {4, 1}, {0, 0}, {2, 0}, {255, 1}, {255, 0}};
     for (const auto& b : buses) {
         const int w = b.waits + (b.termination ? 0 : 1), length = 2 + w;
         char name[120];
@@ -1503,6 +1550,48 @@ void testSearches() {
             testSearch(s.tables, updates, true, 0, nullptr);
             testSearch(s.tables, updates, false, 1, nullptr);
             testSearch(s.tables, updates, false, 2, nullptr);
+        }
+    }
+}
+
+// A bus error in a table search: the cycles of the descriptor that was not read take their own clocks. PTEST finds a
+// long descriptor on an 8-bit port, of whose cycles the first, the second, ... fails: each one more is 2 clocks, 1 for
+// an asynchronous cycle, and the wait states
+void testFailedSearch() {
+    const char* const name = "PTEST, a bus error in the table search";
+    for (int w = 0; w < 256; w += 255) {
+        int before = 0;
+        for (int k = 1; k <= 8; k++) {
+            Tables t;
+            t.build("LLxxx", 0, false, 0);
+            setCaches(name, CACHE_CLEAR | CACHE_ON);
+            setClass(name, w, 0);
+            expect(cpu.setMmuRegisters(t.mmu), name, "setMmuRegisters()");
+            int clocks = 0;
+            for (int pass = 0; pass < 2; pass++) { // the second one in the cache
+                const Code c = Code().add(0xf010).add(0x9e15); // PTESTR #5,(A0),#7
+                static uint8_t tables[0x1000];
+                memcpy(tables, bus.mem + TABLES, sizeof tables);
+                setMemory(c, usual(), CODE + 4);
+                memcpy(bus.mem + TABLES, tables, sizeof tables);
+                start(usual().r, CODE);
+                cpu.step();
+                cpu.step();
+                bus.forget();
+                bus.tablePort = 8;
+                bus.failSearch = pass ? k : 0;
+                clocks = step(name);
+                bus.tablePort = 32;
+                expect(now().pc == CODE + 8, name, "PC", (long)now().pc, CODE + 8);
+                for (int i = 0; i < 3 && !pass; i++) cpu.step();
+            }
+            expect(bus.failSearch == 0, name, "the bus error did not come", bus.failSearch);
+            m68k::MmuRegisters m;
+            cpu.getMmuRegisters(m);
+            expect((m.mmusr & 0x8400) == 0x8400, name, "MMUSR: B and I", m.mmusr, 0x8400);
+            if (k > 1) expect(clocks - before == 3 + w, name, "clocks of one cycle more", clocks - before, 3 + w);
+            before = clocks;
+            runs++;
         }
     }
 }
@@ -1735,6 +1824,56 @@ void testMoreCycles() {
                 }
 }
 
+// (d16,Xn), the base suppressed: the row of (d16,B)
+void testNoBase() {
+    const Code code = Code().add(0x2230).add(0x79a0).add(DATA + 0x10);
+    Model m;
+    m.add(findAddress(TABLE(FETCH), "", false, "(d16,B)"), FETCHED).add(find("MOVE EA,Dn"));
+    compare("MOVE.L (d16,D7.L),D1", code, usual(), std::vector<Model>(1, m));
+}
+
+// The most wait states that a class can have, with the clock of an asynchronous cycle or without it
+void testLongCycles() {
+    for (uint32_t op : {0x2210u, 0x2081u}) { // MOVE.L (A0),D1; D1,(A0)
+        for (int termination = 0; termination < 2; termination++) {
+            Setup u;
+            u.waits = 255;
+            u.termination = termination;
+            Model m;
+            if (op == 0x2210) m.add(findAddress(TABLE(FETCH), "", false, "(An)"), FETCHED);
+            m.add(find(op == 0x2210 ? "MOVE EA,Dn" : "MOVE Rn,(An)"));
+            const Result r = measure("MOVE.L with 255 waits", Code().add(op), usual(), u);
+            const int want = m.clocksAfter(0, 255 + (termination ? 0 : 1));
+            expect(r.clocks == want, "MOVE.L with 255 waits", "clocks", r.clocks, want);
+            runs++;
+        }
+    }
+}
+
+// cpSAVE and cpRESTORE of the longest state frame, 252 bytes and its format (written as a long word, read as a word),
+// over an 8-bit port. No row: 2 clocks for each bus cycle (README), 3 for the asynchronous ones of the data
+void testLongFrames() {
+    static const uint16_t none = 0;
+    bus.script = &none;
+    bus.saveFormat = 0x18fc;
+    bus.dataPort = 8;
+    State s = usual();
+    s.data = 0x18fc0000;
+    Setup u;
+    u.termination = 0; // the port is that of portWidth()
+    for (uint32_t op : {0xf310u, 0xf350u}) { // cpSAVE (A0), cpRESTORE (A0)
+        const char* const name = op == 0xf310 ? "cpSAVE, 252 bytes" : "cpRESTORE, 252 bytes";
+        const Result r = measure(name, Code().add(op), s, u);
+        const int cycles = op == 0xf310 ? 256 : 254;
+        expect(r.data == cycles, name, "data cycles", r.data, cycles);
+        expect(r.clocks == 3 * r.data + 2 * r.space, name, "clocks", r.clocks, 3 * r.data + 2 * r.space);
+        runs++;
+    }
+    bus.dataPort = 32;
+    bus.saveFormat = 0;
+    bus.script = nullptr;
+}
+
 // Bursts: 1 clock and the wait states for each cycle after the first
 void testBursts() {
     for (int w = 0; w < 4; w++) {
@@ -1886,9 +2025,13 @@ int main() {
         {"frame $9", testCoprocessorFrame},
         {"table searches", testSearches},
         {"table searches on narrow ports", testNarrowSearches},
+        {"failed table searches", testFailedSearch},
         {"examples", testExamples},
         {"alignments", testAlignments},
         {"more bus cycles", testMoreCycles},
+        {"no base register", testNoBase},
+        {"long bus cycles", testLongCycles},
+        {"long state frames", testLongFrames},
         {"bursts", testBursts},
         {"time", testTime},
         {"rows without a test", testAllUsed},
