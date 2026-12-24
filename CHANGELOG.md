@@ -9,6 +9,10 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- Condition codes of FPSR after an enabled SNAN, OPERR or DZ with an FP register as destination: they are now those of
+  the result without the trap, on the MC68881, MC68882, MC68040 and MC68060, on the last one also after an inexact
+  result that is not stored. The register stays unchanged, as before; the codes did too
+  ([docs/fpu.md](docs/fpu.md#where-the-manuals-contradict-each-other-or-say-nothing), #280).
 - 68060 address translation: the transparent translation registers, both ATCs (NAD, NAI, FOTC, FITC), the default
   attributes of TC, the table search on the bus, PFLUSH, PLPAR and PLPAW. A page fault or a bus error is an access
   error with frame $4 and the fault status long word, and the instruction starts again after RTE.
@@ -86,6 +90,11 @@ the changes listed under "Unreleased".
   the chip leaves to software takes vector 11 with frame $2 or vector 60 with frame $0; PCR.DFP turns the FPU off
   (vector 11, frame $4). RTE from a frame $3 takes a pending FP exception of a store at once
   ([README](README.md#mc68060), [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68060), #190).
+- The 68LC060 and 68EC060 (`Model::M68LC060`, `Model::M68EC060`), in the builds with `YAC68K_WITH_68060`: the 68060
+  without its FPU, the 68EC060 also without paged translation. Every FP instruction takes
+  vector 11 with frame $4, as on a 68060 with PCR.DFP set; bits 31-16 of the PCR read $0431. They need only the `M68060Unit`,
+  `set68060(&unit, nullptr)`, and no library of the FPU. `sizeof(Cpu)` does not change ([README](README.md#mc68060),
+  #198).
 - The 68030's instruction cache: 16 lines of 4 long words with logical tags, CACR's EI, FI, CEI and CI, CDIS
   (`setCacheDisabled()` now also on the 68030), CIOUT from TTx and the ATC. Fills are single long words (bursts: see above).
   The cache shares the storage of the 68020's; `sizeof(Cpu)` grows by 8 bytes ([README](README.md#mc68030), #142).

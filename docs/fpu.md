@@ -75,7 +75,8 @@ concern the CPU are [below](#in-the-cpu).
 | When vector 55 comes for a result in an FP register | "pre-instruction", but also "identical" to an unimplemented instruction, which comes at once (UM40 9-23) | before the next FP instruction |
 | Which instructions report a pending exception | "any other floating-point instruction" (UM40 9-39) | all except FSAVE and FRESTORE, so also FMOVEM and moves of control registers |
 | Exception of a result in an FP register that the next instruction stores | can come after the store, with frame $3 (UM40 9-32) | always before the next instruction, with frame $0 |
-| FPSR when an instruction traps | not stated when EXC is cleared | every operation clears EXC at its start, also one that traps with vector 11 or 55. The condition codes change only with a stored result |
+| FPSR when an instruction traps | not stated when EXC is cleared | every operation clears EXC at its start, also one that traps with vector 11 or 55 |
+| Condition codes when an instruction traps | "set at the end of all arithmetic instructions" (UM40 9-4); nothing on a trap | SNAN, OPERR, DZ and inexact: from the result without the trap, also if it is not stored. OVFL and UNFL: unchanged, because the software for these exceptions makes the result (UM40 9-31 ff.). Vectors 11 and 55: unchanged, nothing was calculated |
 | FMOVE to memory with OVFL or UNFL | "an undefined result is stored" (UM40 9-31 ff.) | the result of the MC68881 |
 | FMOVE to a byte, word or long word with SNAN or OPERR | not stated; "undefined" in Table C-2 of the M68060 User's Manual | the destination stays unchanged. The handler has to store the result in either case |
 | FMOVE of the largest negative integer, or of a number that rounds to it | traps with vector 52 (UM40 9-30), without a word on FPSR; the accrued byte combines the exception bits of each instruction (UM40 9-6) | OPERR and the accrued IOP are set. The handler can take OPERR back, but not IOP: nothing in the frames tells whether it was set before. So a program can find IOP set where an MC68881 leaves it clear. A test on a chip would settle it |
@@ -178,10 +179,10 @@ and a change to the 68060 reset the FPU (UM60 8-15). "UM60" is the M68060 User's
 (`src/m68060_fp.inc`):
 
 1. A command word or an addressing mode that does not exist is a line F exception with frame $0, before anything else.
-2. With PCR.DFP = 1 the FPU is disabled (UM60 3-5, 8-9): vector 11 with frame $4, the address of the next instruction,
-   the address of the operand at +$08 and that of the FP instruction at +$0C. The FPU does not see the instruction:
-   FPIAR and a pending exception stay. The extension words are read, and a memory indirect mode reads its pointer; the
-   operand is not read and An does not change.
+2. With PCR.DFP = 1 the FPU is disabled (UM60 3-5, 8-9), and the MC68LC060 and MC68EC060 have none (UM60 1-3): vector 11
+   with frame $4, the address of the next instruction, the address of the operand at +$08 and that of the FP instruction
+   at +$0C. The FPU does not see the instruction: FPIAR and a pending exception stay. The extension words are read, and
+   a memory indirect mode reads its pointer; the operand is not read and An does not change.
 3. An exception of an earlier instruction, with frame $0 and the address of this instruction (UM60 6-20). FSAVE and
    FRESTORE do not report it; it stays pending until FSAVE, FRESTORE or a reset, also after its handler has been entered.
 4. An addressing mode that the chip leaves to software (UM60 8-8): vector 60, frame $0 with the address of this
@@ -217,6 +218,7 @@ Where the manual leaves something open:
 | Order of the writes of FSAVE | not stated | from the lowest address up |
 | RTE from a frame $3 after FRESTORE of an exception | a "post-instruction exception" is taken at once (8-20), but the frame of FSAVE does not have the difference (Figure 6-11, 6-36) | any exception except BSUN and divide by zero is taken at once |
 | RTE from a frame $3 with a post-instruction exception pending | nothing more (8-20) | the new frame has the address of the old one. A handler that returns without FSAVE comes back to itself. Not with PCR.DFP = 1: the exception waits until the FPU is enabled |
+| Condition codes when an instruction traps | "set at the end of all arithmetic instructions" (6-5); nothing on a trap | as on the MC68040 |
 | FPIAR after BSUN | loaded by the instructions "that generate exception traps" (6-7); FBcc generates BSUN in hardware and is "MC68881-compatible" in this (6-24). Not stated: FBcc without BSUN | the address of the FBcc, only if BSUN is taken, as the MC68881 does it (UM 7-10, 7-38). The MC68040 leaves it to software (UM40 9-26) |
 
 ## Registers and command words
@@ -511,7 +513,7 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Operation codes $05, $07, $0B, $13, $17, $1B, $29 to $2F, $39 and $3B to $3F | "redundant with valid instructions", without telling which (UM 4-123) | a guess: the next lower valid code, such as FSQRT for $05 |
 | Conditions 32 to 63 | redundant with 0 to 31 (UM 4-130) | bit 5 is ignored |
 | BSUN after a conditional instruction that does not set it | "set if ..." (UM 4-28), not whether it is cleared otherwise | not changed |
-| Condition codes after an exception that leaves the destination register unchanged | not named; the general rule sets them from the result at the end of every operation (UM 2.3.1, 4.5.5.1), and Motorola's `ftest` for the MC68060 expects those of the result without the trap | not changed, also for FCMP and FTST |
+| Condition codes after an enabled SNAN, OPERR or DZ, which leaves the destination register unchanged | not named; the general rule sets them from the result at the end of every operation (UM 2.3.1, 4.5.5.1), and Motorola's `ftest` for the MC68060 expects the same | set from the result that the instruction would have without the trap, also for FCMP and FTST |
 | Exceptional operand if the inexact exception is the only one | not defined (UM 6-17) | the source operand, as after a signaling NAN, an operand error or a divide by zero; for FMOVECR the constant |
 | Exceptional operand of FMOVE to memory after an overflow or underflow, if its exponent does not fit in 15 bits | "normal" bias, 15 bits (UM 6-10, 6-12) | the lower 15 bits, so 2^-16384 (denormalized in the register) has the exponent $7FFF |
 | Exceptional operand of FMOVE to memory after a signaling NAN or an operand error | not stated | the number in the FP register |
