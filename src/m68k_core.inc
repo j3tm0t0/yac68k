@@ -1172,5 +1172,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68040_core.inc"
 #include "m68040_fault.inc"
 #include "m68040_mmu.inc"
+#include "m68040_cache.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

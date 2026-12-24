@@ -106,6 +106,7 @@ bool CpuCore::setControlRegisters(const ControlRegisters& r) {
     if (hasMaster()) {
         caar_ = r.caar; // first: CE clears the entry that the new CAAR selects
         writeCacr(r.cacr);
+        updateSlow040();
         uint32_t& selected = sflag_ ? a_[7] : inactiveSp_;
         selected = mflag_ ? r.msp : r.isp;
         otherSsp_ = mflag_ ? r.isp : r.msp;
@@ -150,7 +151,7 @@ bool CpuCore::setExtension(void* memory, size_t size) {
     if ((uintptr_t)memory % alignof(ExtDetail) != 0 || size < EXT_HEADER_SIZE) return false;
     ExtHeader* e = new (memory) ExtHeader; // default-initialized: the loops below give the values
     for (int c = 0; c < ExtHeader::CLASSES; c++) {
-        e->classWidth[c] = 0;
+        e->classWidth[c] = e->classInhibit[c] = 0;
         for (int w = 0; w < 6; w++) e->classWaits[c][w] = 0;
     }
     for (int i = 0; i < 256; i++) e->lowClass[i] = e->area[i] = 0;
@@ -164,6 +165,7 @@ bool CpuCore::setExtension(void* memory, size_t size) {
 bool CpuCore::setBusClass(int n, const BusClass& c) {
     if (!extMem_ || n < 0 || n >= ExtHeader::CLASSES) return false;
     if (c.portWidth != 0 && c.portWidth != 8 && c.portWidth != 16 && c.portWidth != 32) return false;
+    if (c.cacheInhibit > 2) return false;
     ext()->classWidth[n] = c.portWidth;
     const WaitStates& w = c.waits;
     uint8_t* d = ext()->classWaits[n];
@@ -173,6 +175,7 @@ bool CpuCore::setBusClass(int n, const BusClass& c) {
     d[3] = w.write8;
     d[4] = w.write16;
     d[5] = w.write32;
+    ext()->classInhibit[n] = c.cacheInhibit;
     return true;
 }
 
@@ -448,6 +451,11 @@ void CpuCore::assignState(const CpuState& s) {
     copEa_ = v5 ? s.copEa : 0;
     failedFetch_ = s.version >= 6 ? s.failedFetch : 0; // nor has version 5 this
     failedFetchAtc_ = s.version >= 6 && s.failedFetchAtc;
+#ifdef YAC68K_WITH_68040
+    // The caches are not in the state: empty, so that nothing reads data from after the state was saved. Dirty lines
+    // are dropped, not written
+    if (model_ == Model::M68040) unit040_->clearCaches();
+#endif
     updateSlow040();
     updateAttention();
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
@@ -566,6 +574,13 @@ bool CpuCore::setMmu040Registers(const Mmu040Registers& r) {
     unit040_->flushAtcs();
     updateTranslate040();
     return true;
+}
+
+bool CpuCore::dirtyLines040() const {
+    if (model_ != Model::M68040) return false;
+    for (int i = 0; i < 256; i++)
+        if (unit040_->cacheTag_[0][i] & M68040Unit::LINE_DIRTY) return true;
+    return false;
 }
 
 void CpuCore::updateTranslate040() {

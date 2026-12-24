@@ -37,7 +37,8 @@ struct Mmu040Registers {
     uint32_t mmusr = 0; // status of PTEST: address 31-12, B 11, G 10, U1 9, U0 8, S 7, CM 6-5, M 4, W 2, T 1, R 0
 };
 
-// The memory management units and the caches of the MC68040. So far only the MMUs, and what the access error needs
+// The memory management units and the caches of the MC68040, and what the access error needs. About 11,500
+// bytes, 8,192 of them the data of the caches: on a small system better a static object than one on the stack
 class M68040Unit {
 public:
     M68040Unit() {}
@@ -58,13 +59,16 @@ private:
     }
     uint32_t physical_[2] = {}; // of the operand in progress, on its first and second page
     uint8_t firstPart_ = 0;     // its bytes on the first one
+    uint8_t mode_[2] = {};      // the cache modes of the two pages: CM (UM40 4-6), or
+    enum : uint8_t { WRITE_THROUGH = 0, COPYBACK = 1, NONCACHABLE = 2, BYPASS = 4 }; // past the caches: MOVES
     // Access errors (src/m68040_fault.inc). Used only within one step
-    enum : uint8_t { ATC_FAULT = 1, SECOND_PAGE = 2, ONLY_CHECKED = 4, LOCKED = 8 }; // ONLY_CHECKED: no write yet
+    // ONLY_CHECKED: no write yet. PUSH: a line that leaves the data cache; its data is in failedPush_
+    enum : uint8_t { ATC_FAULT = 1, SECOND_PAGE = 2, ONLY_CHECKED = 4, LOCKED = 8, PUSH = 16 };
     struct Access { // an operand, for the access error frame
         uint32_t addr, value;
         uint8_t size, fc; // size in bytes
         bool write;
-        uint8_t why; // 0: bus error
+        uint8_t why; // 0: bus error of the access itself
     };
     Access access_ = {};     // the one in progress
     Access writes_[2] = {};  // of the instruction: the write that failed, and the one after it
@@ -74,6 +78,23 @@ private:
     uint16_t undoSr_ = 0;
     uint32_t undoA_[2] = {}, undoSp_[3] = {}, undoPc_ = 0;
     uint32_t movemEa_ = 0, fieldAddr_ = 0;
+    // The caches (UM40 4-2 to 4-4; src/m68040_cache.inc), data and instructions: 64 sets of 4 lines of 4 long words.
+    // cacheTag_: physical address bits 31-10, D3 to D0 in bits 4-1, V in bit 0
+    enum : uint32_t { LINE_TAG = 0xfffffc00u, LINE_DIRTY = 0x1e, LINE_D0 = 2, LINE_VALID = 1 };
+    // The push buffer: what tryPush040() writes, 16 bytes or one long word, if pushDirty_. push_: the whole line
+    // failedPush_: the line of a push that failed, until the frame is written; a table search may push another before
+    uint32_t push_[4] = {}, failedPush_[4] = {}, pushAddr_ = 0;
+    uint8_t pushSize_ = 0;
+    bool pushDirty_ = false;
+    uint8_t fillCount_ = 0; // of the last line fill: the long words that could be read, in fill_
+    uint8_t cacheCounter_[2] = {};
+    uint32_t fill_[4] = {};
+    uint32_t cacheTag_[2][256] = {};
+    uint32_t cacheData_[2][256][4]; // read only where a tag is valid, so not initialized
+    void clearCaches() {
+        for (int i = 0; i < 256; i++) cacheTag_[0][i] = cacheTag_[1][i] = 0;
+        cacheCounter_[0] = cacheCounter_[1] = 0;
+    }
 };
 
 } // namespace m68k
