@@ -917,7 +917,8 @@ void testFirstInstruction() {
         // aborts otherwise)
         name = "another model in front of the first instruction, a step there";
         startHandler(name, trap, 0, false);
-        const Model other = has(Model::M68020) ? Model::M68020 : Model::M68000; // the 68000 is in every build
+        // The 68000 if the build has no 68020
+        const Model other = m68k::Cpu::modelAvailable(Model::M68020) ? Model::M68020 : Model::M68000;
         expect(name, "setModel() to the other model refused", cpu.setModel(other));
         cpu.step();
         check(name, "PC (the other model runs the instruction)", pcOf(), h + 2);
