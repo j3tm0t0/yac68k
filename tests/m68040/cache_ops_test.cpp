@@ -683,16 +683,15 @@ void testMove16Errors() {
     for (uint32_t w = 0; w < 4; w++) check("PD0 to PD3", in(s + 0x2c + 4 * w), in(real + 4 * w));
 }
 
-// 3 clocks for each bus cycle, the fetches after the instruction included, and at least 1: until the 68040 has times of
-// its own (README)
+// The clocks of the manual (UM 10-8, 10-12) and what the bus adds (README). The fetches after the instruction do not count
 void testTime() {
-    const auto clocks = [](int data, bool fetched) {
+    const auto clocks = [](int data, bool fetched, unsigned long want) {
+        cpu.addCycles(100); // the bus is idle
         const uint64_t before = cpu.cycles();
         run();
-        const unsigned cycles = (unsigned)(mem.count + mem.fetches);
         check("data cycles", (unsigned)mem.count, (unsigned)data);
         check("fetches", mem.fetches > 0, fetched);
-        check("clocks", cpu.cycles() - before, cycles ? 3 * cycles : 1);
+        check("clocks", cpu.cycles() - before, want);
         cases++;
     };
     for (int cached = 0; cached < 2; cached++) { // whether the instruction and those after it are in the cache
@@ -719,18 +718,21 @@ void testTime() {
             title = "time of CINV";
             prepare(cacheOp(false, DATA, scope, 1), NOP);
             regs.a[1] = CB;
-            clocks(0, !cached);
+            clocks(0, !cached, 9);
             title = "time of CPUSH";
             prepare(cacheOp(true, DATA, scope, 1), NOP);
             regs.a[1] = CB;
-            clocks(scope == ALL ? 9 : 1, !cached);
+            // The pushes take 2, 5 and 5 clocks, of which CPUSHA has 1 for each line in its time
+            clocks(scope == ALL ? 9 : 1, !cached, scope == ALL ? 267 + 1 + 4 + 4 : 6 + 2);
         }
         for (int hit = 0; hit < 2; hit++) {
             title = hit ? "time of MOVE16 of a line in the cache" : "time of MOVE16";
             prepare(0xf621, 0xa000); // MOVE16 (A1)+,(A2)+
             regs.a[1] = hit ? CB : CB + 0x100;
             regs.a[2] = CB + 0x200;
-            clocks(hit ? 4 : 8, !cached);
+            // 6 / 1L + 7, and the first cycle of a read. setRegisters() started a new program, so the lead overlaps
+            // nothing
+            clocks(hit ? 4 : 8, !cached, 1 + 7 + (hit ? 0 : 2));
         }
     }
 }

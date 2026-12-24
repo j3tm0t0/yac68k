@@ -288,6 +288,11 @@ cd build && ctest
   exceptions, locked accesses, table searches, cache inhibit, and bus errors in each long word of a fill or push with the
   frame. 48,000 random accesses against a model of the data cache (`tests/m68040/cache_model.h`), and random programs in
   all cache modes, half of them with bus errors, that must end as the same program without caches
+- `m68040_timing_test` (with `YAC68K_WITH_68040`): the clocks of the 68040. The tables of its User's Manual, section 10,
+  are in `tests/m68040/timing_tables.h`, typed from the pages by themselves and not from the core. Every row and
+  addressing mode runs from the caches after an empty and after a full pipeline, and what it leaves to the next
+  instruction is measured. Then the examples of the manual's figures, the bus (misses, lines, writes, pushes, table
+  searches), the FPU's times and its work beside the integer unit, exceptions, and a run of all first words
 - `m68040_cache_ops_test` (with `YAC68K_WITH_68040`): CINV, CPUSH and MOVE16 of the MC68040, from the manuals in the
   same way. Every scope and cache with clean and dirty lines, MOVE16 with every state of both lines and in every cache
   mode, each form with A7 and a bus error in each long word, page faults, and random operations, half of them with bus
