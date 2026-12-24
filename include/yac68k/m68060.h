@@ -1,0 +1,70 @@
+// yac68k: the parts of the MC68060 that a Cpu does not contain
+//
+// As for the MC68040 (yac68k/m68040.h), the program supplies them, only if it uses the MC68060. M68060Unit is here;
+// M68060Fpu, the floating-point unit, is in yac68k/m68060_fpu.h.
+//
+//   #include "yac68k/m68060.h"
+//   #include "yac68k/m68060_fpu.h"
+//   static m68k::M68060Unit unit;
+//   static m68k::M68060Fpu fpu;
+//   m68k::Cpu cpu(&bus);
+//   cpu.set68060(&unit, &fpu);
+//   if (!cpu.setModel(m68k::Model::M68060)) ... // not in this build, or an object is missing
+//   cpu.reset();
+//
+// Each Cpu needs its own objects. They must exist as long as the Cpu uses them, and are state, not configuration.
+// Nothing here allocates memory. Still in progress (README, "CPU model").
+#pragma once
+#include "m68k.h"
+
+namespace m68k {
+
+namespace detail {
+template <int MODEL> class Core;
+}
+
+// The registers of the MC68060's memory management units (Cpu::getMmu060Registers(), setMmu060Registers()), in the
+// layouts of the M68060 User's Manual 4.1 (Figures 4-3 to 4-5). Bits that the manual shows as 0 are 0. There is no
+// MMUSR (UM 11-4)
+struct Mmu060Registers {
+    // Translation control (bits 31-16 are 0): E 15, P 14, NAD 13, NAI 12, FOTC 11, FITC 10, DCO 9-8, DUO 7-6, DWO 5,
+    // DCI 4-3, DUI 2-1
+    uint32_t tc = 0;
+    uint32_t urp = 0;  // user root pointer: bits 31-9
+    uint32_t srp = 0;  // supervisor root pointer: bits 31-9
+    uint32_t itt0 = 0; // transparent translation, instructions: base 31-24, mask 23-16, E 15, S 14-13, U1 9, U0 8,
+    uint32_t itt1 = 0; // CM 6-5, W 2
+    uint32_t dtt0 = 0; // the same for data
+    uint32_t dtt1 = 0;
+};
+
+// The two control registers that only the MC68060 has (Cpu::getControl060Registers(), setControl060Registers())
+struct Control060Registers {
+    uint32_t buscr = 0; // bus control (UM 7-4, 7-5): L 31, SL 30, LE 29, SLE 28
+    // Processor configuration (UM 3-5): identification 31-16 ($0430) and revision 15-8, which MOVEC does not change;
+    // EDEBUG 7, DFP 1, ESS 0
+    uint32_t pcr = 0;
+};
+
+// The memory management units and the caches of the MC68060. So far only the registers
+class M68060Unit {
+public:
+    M68060Unit() {}
+    M68060Unit(const M68060Unit&) = delete;
+    M68060Unit& operator=(const M68060Unit&) = delete;
+
+    // The revision number in bits 15-8 of the PCR. The manual gives only the first one, 0 (UM 3-5), which is the value
+    // until this is called. Software may choose workarounds by it. Any time; MOVEC reads the new value at once
+    void setRevision(uint8_t r) { revision_ = r; }
+    uint8_t revision() const { return revision_; }
+
+private:
+    friend class detail::CpuCore;
+    template <int MODEL> friend class detail::Core;
+    Mmu060Registers mmu_;
+    uint32_t buscr_ = 0;
+    uint32_t pcr_ = 0; // EDEBUG, DFP and ESS: the bits that can be written
+    uint8_t revision_ = 0;
+};
+
+} // namespace m68k
