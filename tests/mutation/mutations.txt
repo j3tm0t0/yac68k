@@ -1191,13 +1191,17 @@
 @ m68040/access_error_test
 
 [MC68040 access error: an interrupt of level 7 is lost]
-- if (undo040_ & UNDO_NMI) nmiPending_ = true;
+- if (level == 7 && imask_ == 7) nmiPending_ = true;
 @ m68040/access_error_test
 
 [MC68040 access error: M is not restored]
 - mflag_ = (sr & 0x1000) != 0;
-- if (undo040_ & UNDO_NMI) nmiPending_ = true;
-+ if (undo040_ & UNDO_NMI) nmiPending_ = true;
+- imask_ = (sr >> 8) & 7;
+- setCCR((uint8_t)sr);
+- a_[7] = u.undoSp_[0];
++ imask_ = (sr >> 8) & 7;
++ setCCR((uint8_t)sr);
++ a_[7] = u.undoSp_[0];
 @ m68040/access_error_test
 
 [MC68040 access error: the FPU is not restored]
@@ -1230,8 +1234,8 @@
 
 [MC68040 access error: the bus stays locked]
 - if (busLocked_) lockBus(false);
-- undoInstr040();
-+ undoInstr040();
+- const int level = undo040_ & UNDO_INTERRUPT ? imask_ : 0;
++ const int level = undo040_ & UNDO_INTERRUPT ? imask_ : 0;
 @ m68040/access_error_test
 
 [MC68040 access error: no CT for a traced instruction whose write fails]
@@ -1348,10 +1352,35 @@
 @ m68040/access_error_test
 
 [MC68040 access error: setModel() keeps a failed fetch as an instruction]
-- if (!c->stopped_) c->ird_ = 0x60fe;
+- pc_ -= 2;
+- refetch();
+- }
++ }
 @ m68040/access_error_test
 
 [MC68040 access error: setRegisters() drops a failed fetch]
 - if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_) failedFetch_ = 0;
 + failedFetch_ = 0;
+@ m68040/access_error_test
+
+[MC68040 access error: the handler of a failed interrupt has the old mask]
+- imask_ = level;
+- updateAttention();
+- }
+- YAC68K_LONGJMP(abort_, 1);
++ updateAttention();
++ }
++ YAC68K_LONGJMP(abort_, 1);
+@ m68040/access_error_test
+
+[MC68040 RTE of frame $7: a continued exception keeps the SR of the handler]
+- setSR((uint16_t)(hi >> 16));
+- if (vector) {
++ if (!vector) setSR((uint16_t)(hi >> 16));
++ if (vector) {
+@ m68040/access_error_test
+
+[MC68040: the vectors of reset are read from program space]
+- const int fc = MODEL == 4 ? FC_SUPER_DATA : FC_SUPER_PROG;
++ const int fc = FC_SUPER_PROG;
 @ m68040/access_error_test

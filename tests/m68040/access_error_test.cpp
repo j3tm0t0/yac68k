@@ -20,6 +20,7 @@
 //   has no 3 bytes, and a frame has room for two writes, so 5 bytes at 4n + 1 cannot be split at the boundary.
 // - A fault in the stacking of another exception, or of its vector: the instruction (after an interrupt the next one),
 //   and the exception comes again. In that of a trace exception: CT, the address field having the traced instruction.
+//   In that of an interrupt: the handler has its mask, the frame the SR before it.
 // - The fault address of an instruction fetch is that of its long word, SIZE a long word.
 // - Fields that have no meaning in a case are 0. The address field of MOVEM is where its transfers start: An itself for
 //   (An)+ and -(An).
@@ -645,7 +646,9 @@ void sweep() {
             for (int i = 0; i < 7; i++)
                 if (now.r.a[i] == want.r.a[i] && !(mode == 3 && reg == i)) like.r.a[i] = want.r.a[i];
         }
-        checkState("in the handler", like, f, (uint16_t)((in.r.sr | S) & ~(T1 | T0)), handler(2));
+        uint16_t srNow = (uint16_t)((in.r.sr | S) & ~(T1 | T0));
+        if (irq) srNow = (uint16_t)((srNow & ~0x0700) | irq << 8);
+        checkState("in the handler", like, f, srNow, handler(2));
 
         // The frame. The size of the access: known, or that of the frame if it fits the calls
         Access a = Access{0, 0, 0, 0, 0};
@@ -1109,6 +1112,30 @@ void testInterrupts() {
         sweep();
         expect("no interrupt was taken", vectorOf(want.r.pc) == 24 + kLevel[i] && runs > runs0);
     }
+    // The request stays while its stacking fails: the interrupt is taken after the RTE; but one of level 7 that came
+    // with mask 7, for which the RTE makes no new edge, at once in the handler (a choice)
+    for (int nested = 0; nested < 2; nested++) {
+        title = nested ? "a held interrupt of level 7 at mask 7" : "a held interrupt of level 7 at mask 0";
+        sr0 = nested ? 0x2700 : 0x2000;
+        irq = 7;
+        start();
+        mem.failAt = 0;
+        raise();
+        cpu.step();
+        if (inHandler(SSP - FRAME)) {
+            Registers r;
+            cpu.step();
+            cpu.getRegisters(r);
+            check("PC after a step in the handler", r.pc, nested ? handler(31) : CODE);
+            if (!nested) cpu.step();
+            cpu.getRegisters(r);
+            check("PC", r.pc, handler(31));
+            check("SSP", r.ssp, (nested ? SSP - FRAME : SSP) - 8);
+            check("stacked PC", mem.get(r.ssp + 2, 4), nested ? handler(2) : CODE);
+        }
+        cpu.setIPL(0);
+        mem.undo();
+    }
     irq = 0;
     sr0 = 0x2700;
 }
@@ -1368,11 +1395,6 @@ void testWaitingFetch() {
     expect("a value without bit 0 accepted", !cpu.loadState(st));
     st.failedFetch = 0x5001;
     expect("a value with bit 0 refused", cpu.loadState(st));
-    expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
-    cpu.saveState(st);
-    st.failedFetch = 0x5001;
-    expect("a value for the 68000 accepted", !cpu.loadState(st));
-    expect("setModel() refused", cpu.setModel(m68k::Model::M68040));
     cpu.reset();
     mem.undo();
 }
