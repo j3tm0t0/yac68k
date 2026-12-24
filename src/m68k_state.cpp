@@ -292,6 +292,7 @@ void CpuCore::saveState(CpuState& s) const {
     s.holdData = holdData_;
     s.holdValid = (holdKey_ & HOLD_VALID) != 0;
     s.cacheDisabled = cacheDisabled_;
+    s.overlap = model_ == Model::M68020 || model_ == Model::M68EC020 ? t020_.carry : 0; // setModel() keeps it between the 68020 and 68EC020 only
     const bool cop = copState_ != COP_NONE; // the other fields only matter while it waits
     s.copState = copState_;
     s.copInterrupts = cop && copInterrupts_;
@@ -332,7 +333,7 @@ bool CpuCore::validState(const CpuState& s) {
     bool m68020 = s.model == Model::M68020 || s.model == Model::M68EC020;
     if (!m68020 && s.copState != COP_NONE) return false; // a coprocessor instruction waits on the 68020 only
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 only
-    if (!m68020 && (s.holdValid || s.cacheDisabled || (s.holdAddr | s.holdData) != 0)) return false;
+    if (!m68020 && (s.holdValid || s.cacheDisabled || (s.holdAddr | s.holdData | s.overlap) != 0)) return false;
     if ((s.cacr & ~CACR_BITS) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
     // A coprocessor instruction that waits: with copState 0 the other fields are 0, as saveState() writes
     // them. Its operation word and internal word are checked as RTE checks frame $9 (src/m68020_cop.inc)
@@ -403,6 +404,8 @@ void CpuCore::assignState(const CpuState& s) {
     holdKey_ = v5 && s.holdValid ? s.holdAddr | HOLD_VALID : 0;
     holdData_ = v5 ? s.holdData : 0;
     cacheDisabled_ = v5 && s.cacheDisabled;
+    t020_.carry = v5 ? s.overlap : 0;
+    t020_.counting = false;
     copState_ = v5 ? s.copState : (uint8_t)COP_NONE;
     copInterrupts_ = v5 && s.copInterrupts;
     copOp_ = v5 ? s.copOp : 0;

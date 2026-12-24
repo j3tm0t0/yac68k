@@ -55,6 +55,9 @@ public:
     static uint16_t index_[65536];
     static Handler handlers_[MAX_HANDLERS];
     static int handlerCount_;
+    // 68020: the row of the timing tables of each handler (src/m68020_timing.inc). Opcodes with the same handler and
+    // different rows have separate entries in handlers_
+    static uint16_t timeRows_[MODEL >= 2 ? MAX_HANDLERS : 1];
     static void buildTable(); // once, before the first Core of this model (Cpu::Cpu())
     static Handler decode(uint16_t op);
     YAC68K_ALWAYS_INLINE bool execOne();
@@ -123,6 +126,39 @@ public:
     void push32(uint32_t v);
     uint32_t pop32();
     uint32_t readPredecLong(int reg);
+
+    // ---- 68020 timing (src/m68020_timing.inc) ----
+    // Internal clocks. On the 68020 during a unit they are in the unit's time from the tables, so they add nothing
+    void idle(int n) {
+        if (MODEL >= 2 && t020_.counting) return;
+        cycles_ += n;
+    }
+    void busCycle020(int waits, bool write); // one bus cycle: its time, or during a unit its count and wait states
+    // A bus cycle that the Bus answers outside readCycles / writeCycles (TAS, CPU space, IACK): 4 clocks
+    void plainCycle(bool write) {
+        if (MODEL >= 2)
+            busCycle020(0, write);
+        else
+            cycles_ += 4;
+    }
+    void noteIndexed020(uint16_t ext);
+    void beginTiming020();
+    void beginInterrupt020();
+    void beginTrace020();
+    void finishTiming020();
+    void endInstr020();
+    void chargeUnit020(uint64_t v);
+    void faultTiming020(int vector);
+    int eaKind020(int f, int slot, bool immLong) const;
+    uint64_t exceptionTime020(int vector, uint16_t op);
+    uint64_t rowTime020(uint16_t op);
+    uint64_t specialTime020(uint16_t op, uint16_t code);
+    static uint16_t classify020(uint16_t op);
+    // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
+    void aborted() {
+        inGroup0_ = false;
+        if (MODEL >= 2 && t020_.counting) finishTiming020();
+    }
 
     // ---- exceptions ----
     void exception(int vector, uint32_t pushPc, int idleBefore);
