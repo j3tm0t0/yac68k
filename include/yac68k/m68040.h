@@ -61,7 +61,7 @@ private:
     uint8_t mode_[2] = {};      // the cache modes of the two pages: CM (UM40 4-6), or
     enum : uint8_t { WRITE_THROUGH = 0, COPYBACK = 1, NONCACHABLE = 2, BYPASS = 4 }; // past the caches: MOVES
     // Access errors (src/m68040_fault.inc). Used only within one step
-    // ONLY_CHECKED: no write yet. PUSH: a line that leaves the data cache; its data is in push_
+    // ONLY_CHECKED: no write yet. PUSH: a line that leaves the data cache; its data is in failedPush_
     enum : uint8_t { ATC_FAULT = 1, SECOND_PAGE = 2, ONLY_CHECKED = 4, LOCKED = 8, PUSH = 16 };
     struct Access { // an operand, for the access error frame
         uint32_t addr, value;
@@ -81,7 +81,8 @@ private:
     // cacheTag_: physical address bits 31-10, D3 to D0 in bits 4-1, V in bit 0
     enum : uint32_t { LINE_TAG = 0xfffffc00u, LINE_DIRTY = 0x1e, LINE_D0 = 2, LINE_VALID = 1 };
     // The push buffer: what tryPush040() writes, 16 bytes or one long word, if pushDirty_. push_: the whole line
-    uint32_t push_[4] = {}, pushAddr_ = 0;
+    // failedPush_: the line of a push that failed, until the frame is written; a table search may push another before
+    uint32_t push_[4] = {}, failedPush_[4] = {}, pushAddr_ = 0;
     uint8_t pushSize_ = 0;
     bool pushDirty_ = false;
     uint8_t fillCount_ = 0; // of the last line fill: the long words that could be read, in fill_
