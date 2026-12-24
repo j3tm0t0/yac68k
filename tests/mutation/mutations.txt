@@ -1507,9 +1507,9 @@
 
 
 [68030: a prefetch counts as a data cycle in its time]
-- if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
+- if (store) c.valid &= ~((uint64_t)1 << c.slot(addr));
 - t020_.fetching = true;
-+ if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
++ if (store) c.valid &= ~((uint64_t)1 << c.slot(addr));
 + t020_.fetching = MODEL == 2;
 @ m68030/model_test
 
@@ -1951,6 +1951,21 @@
 [68030: CALLM and RTM run as on the 68020]
 - if (MODEL != 2) return nullptr; // the 68030 has neither: illegal (UM30 12-4)
 @ m68030/model_test
+
+[68020: a bus error in an instruction cache fill keeps the entry]
+- if (store) c.valid &= ~((uint64_t)1 << c.slot(addr));
++
+@ m68020/cache_test
+
+[68020: a bus error with F = 1 clears the entry]
+- if (store) c.valid &= ~((uint64_t)1 << c.slot(addr));
++ if (on) c.valid &= ~((uint64_t)1 << c.slot(addr));
+@ m68020/cache_test
+
+[68020: a bus error with the cache off clears the entry]
+- if (store) c.valid &= ~((uint64_t)1 << c.slot(addr));
++ c.valid &= ~((uint64_t)1 << c.slot(addr));
+@ m68020/cache_test
 
 [68030: a data cycle after a fill counts as a prefetch]
 - const uint32_t v = readCycles<4, true, true, false>(addr, fc);
