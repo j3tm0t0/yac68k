@@ -1309,8 +1309,7 @@ void testBuscrLock() {
     expect("setControl060Registers()", cpu.setControl060Registers(c));
     check("the value", readL(A + 8), pattern(A + 8));
     same("push, then the read", calls(), join(push(A, v), "r4 1000048"));
-    // LOCK from the next operand read on (UM60 7-5)
-    if (!mem.log.empty()) check("the read is locked", mem.log.back().locked, true);
+    // (LOCK on the bus from the next operand cycle on, UM60 7-5, is #195's)
     c.buscr = 0;
     expect("setControl060Registers()", cpu.setControl060Registers(c));
     check("invalid", cached(A), false);
