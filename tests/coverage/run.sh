@@ -4,6 +4,7 @@
 #
 #   tests/coverage/run.sh SST_DIR [BUILD_DIR]     (BUILD_DIR default: build-coverage)
 #
+# With COVERAGE_ALLOW_GAPS set, gaps that differ from gaps.txt are only a warning.
 # SST_DIR is the checkout made by tests/sst/fetch.sh. The report is written to BUILD_DIR/report.
 # The numbers depend on the LLVM version, so gaps.txt holds for LLVM 18 (as in CI) only. Other tools can be given
 # with CXX, LLVM_COV and LLVM_PROFDATA, but then the comparison with gaps.txt is not meaningful.
@@ -108,4 +109,4 @@ cover unit "$build/data/unit"
 cover unit+sst "$build/data/unit" "$build/data/sst"
 
 python3 "$root/tests/coverage/report.py" --root "$root" --data "$build/data" --report "$report" \
-    --gaps "$root/tests/coverage/gaps.txt"
+    --gaps "$root/tests/coverage/gaps.txt" ${COVERAGE_ALLOW_GAPS:+--allow-gaps}

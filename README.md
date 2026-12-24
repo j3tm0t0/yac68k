@@ -746,9 +746,11 @@ void addCycles(uint32_t clocks);    // time that has passed, in clocks of the FP
 Call `read16()` and `write16()` from your `Bus`. [docs/fpu.md](docs/fpu.md#as-a-peripheral-of-a-68000-or-68010) says
 what to do for byte accesses, and what differs with the MC68882. All results are the same on every platform. The
 transcendental functions are more accurate than the chip, so they are not equal to its results in every bit
-([details](docs/fpu.md#transcendental-functions)). Every instruction is complete at once, unless you call
-`setTiming(true)`. Then arithmetic and FMOVE take the clocks of the manual, and you have to call `addCycles()` with
-the time that passes ([details](docs/fpu.md#timing)).
+([details](docs/fpu.md#transcendental-functions)).
+[docs/fpu.md](docs/fpu.md#where-the-manuals-contradict-each-other-or-say-nothing) lists what is chosen where the
+manuals contradict each other or say nothing, also [for the FPU of the MC68060](docs/fpu.md#the-fpu-of-the-mc68060).
+Every instruction is complete at once, unless you call `setTiming(true)`. Then arithmetic and FMOVE take the clocks of
+the manual, and you have to call `addCycles()` with the time that passes ([details](docs/fpu.md#timing)).
 
 `cpuSpaceRead()` and `cpuSpaceWrite()` are for the functions of the same name in `Bus`
 ([details](docs/fpu.md#on-the-bus-of-a-68020)). They are preparation for the 68020, whose coprocessor instructions are
