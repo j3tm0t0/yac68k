@@ -597,12 +597,12 @@ template <int MODEL> void Core<MODEL>::opMoveUsp(uint16_t op) {
 // come before the illegal instruction exception: here the privilege first, and the code is taken from IRC, so the
 // exception comes before any bus cycle
 template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
+    if (MODEL == 6) return movec060(op); // the code before the privilege (src/m68060_ops.inc)
     if (!sflag_) {
         privilegeViolation();
         return;
     }
     if (MODEL == 4) return movec040(op); // src/m68040_ops.inc
-    if (MODEL == 6) return movec060(op); // src/m68060_ops.inc
     uint16_t ext = irc_;
     int code = ext & 0xfff;
     // The 68020 adds CACR ($002), CAAR ($802), MSP ($803) and ISP ($804)

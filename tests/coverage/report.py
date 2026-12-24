@@ -21,9 +21,10 @@ INSTRUCTIONS = 45815  # opcodes in the 68000's list of opcode_test, which checks
 # The models whose opcodes are counted, and the name of their opcodes in gaps.txt. A coprocessor form counts once,
 # whatever the ID in bits 11-9: opcode_test --list gives each opcode the one that stands for its group
 MODELS = {"68000": "opcodes", "68010": "opcodes-68010", "68020": "opcodes-68020", "68030": "opcodes-68030",
-          "68040": "opcodes-68040"}
+          "68040": "opcodes-68040", "68060": "opcodes-68060"}
 # Declarations only, or data outside of functions, so llvm-cov does not list them
 NO_CODE = {"include/yac68k/detail/nodiscard.h", "include/yac68k/fpu_state.h", "include/yac68k/m68040_fpu.h",
+           "include/yac68k/m68060_fpu.h",
            "src/fpu_arith.h", "src/fpu_clocks.h", "src/fpu_tables.inc", "src/m68020_timing_data.inc"}
 SETS = {"unit": ["unit"], "unit+sst": ["unit", "sst"]}
 LINE = re.compile(r"^ *(\d+)\| *([0-9.]+[kMGTPEZY]?)?\|(.*)$")

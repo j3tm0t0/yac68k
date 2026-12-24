@@ -4,10 +4,12 @@
 namespace m68k {
 namespace detail {
 
-// MOVEC (UM60 D-22, D-23), in supervisor mode: SFC, DFC, CACR, TC, ITT0, ITT1, DTT0, DTT1, BUSCR, USP, VBR, URP, SRP
+// MOVEC (UM60 D-22, D-23): SFC, DFC, CACR, TC, ITT0, ITT1, DTT0, DTT1, BUSCR, USP, VBR, URP, SRP
 // and PCR. There is no MSP, ISP, MMUSR or CAAR: another code is an illegal instruction (D-23, 11-4). Bits that a
 // register does not have are ignored on a write and read 0 (D-22). CABC and CUBC of the CACR clear the branch cache,
-// which is not modelled (README), and read 0. The identification and the revision of the PCR ignore writes (UM60 3-5)
+// which is not modelled (README), and read 0. The identification and the revision of the PCR ignore writes (UM60 3-5).
+// An unknown code is the illegal instruction exception also in user mode: Table 8-3 puts it (2.2) before the privilege
+// violation (2.3)
 template <int MODEL> void Core<MODEL>::movec060(uint16_t op) {
     const uint16_t ext = irc_;
     M68060Unit& u = *unit060_;
@@ -31,6 +33,7 @@ template <int MODEL> void Core<MODEL>::movec060(uint16_t op) {
     case 0x808: reg = &u.pcr_, bits = PCR060_BITS; break;
     default: return opIllegal(op);
     }
+    if (!sflag_) return privilegeViolation();
     readExt();
     uint32_t& rn = (ext & 0x8000) ? a_[(ext >> 12) & 7] : d_[(ext >> 12) & 7];
     if (op & 1)

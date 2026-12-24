@@ -713,7 +713,8 @@ bool start060(m68k::Cpu& cpu) {
   SR is kept and selects nothing; an interrupt clears it and writes no throwaway frame. There is no T0: SR bit 14 reads
   0 (a choice: Figure 3-4 does not show it), so nothing is traced as a change of flow.
 - MOVEC (UM60 D-22, D-23): SFC, DFC, CACR ($002), TC ($003), ITT0, ITT1, DTT0, DTT1 ($004-$007), BUSCR ($008), USP,
-  VBR, URP ($806), SRP ($807) and PCR ($808). Another code, MSP, ISP, MMUSR and CAAR too, is an illegal instruction.
+  VBR, URP ($806), SRP ($807) and PCR ($808). Another code, MSP, ISP, MMUSR and CAAR too, is an illegal instruction,
+  also in user mode (UM60 Table 8-3 has it before the privilege violation).
   Bits that a register does not have are ignored and read 0. CACR keeps EDC, NAD, ESB, DPI, FOC, EBC, EIC, NAI and
   FIC; CABC and CUBC read 0. The PCR reads $0430 in bits 31-16 and the revision in 15-8; EDEBUG, DFP and ESS are kept,
   without effect so far.

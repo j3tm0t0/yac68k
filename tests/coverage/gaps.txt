@@ -5,7 +5,7 @@
 # Blocks are separated by blank lines: first the reason (lines with #), then the gaps, one per line:
 #   <set> <file> line|never-true@<column>|never-false@<column> <which> <source text>
 #   <set> opcodes[-<model>] not-executed <opcodes> <instruction in tests/opcode_map.h>
-# (opcodes: the 68000's; opcodes-68010 to opcodes-68040: the other models'. <opcodes> in hexadecimal, "0a00-0a3f,0a50")
+# (opcodes: the 68000's; opcodes-68010 to opcodes-68060: the other models'. <opcodes> in hexadecimal, "0a00-0a3f,0a50")
 # <set> is unit (unit tests alone), unit+sst (with SingleStepTests) or all (both). There are no line numbers: <which>
 # counts the lines with the same text in the file, "2,5-7" being the second and the fifth to seventh.
 
