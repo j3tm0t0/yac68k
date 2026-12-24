@@ -1499,6 +1499,59 @@ void testForgedFrame() {
         CHECK_EQ(regs(cpu).ssp, F8 - 8);
         CHECK_EQ(mem.r16(F8 - 2), 14 * 4);
     }
+    // A bus error on each write of the format error's frame (kind 5 above): the RTE has changed nothing, so its frame
+    // is kind 3 (not kind 2 with RTE's own 26 reads as a log), and the RTE of that frame runs it again whole
+    for (int write = 0; write < 4; write++) {
+        start010(cpu, mem, 0x2700, {0x3210});
+        m68k::Registers r = regs(cpu);
+        r.a[0] = DATA;
+        cpu.setRegisters(r);
+        mem.w16(Mem::handler(2), 0x4e73);
+        mem.clearLog();
+        mem.failAt = 0;
+        cpu.step();
+        mem.w16(F8 + 26, (uint16_t)((mem.r16(F8 + 26) & 0xfff8) | 5));
+        mem.clearLog();
+        mem.failAt = 26 + write; // the RTE's 26 reads, then the format error's writes
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+        const uint32_t f = regs(cpu).ssp;
+        CHECK_EQ(mem.r16(f + 8) & 0x0100, 0u); // a write
+        CHECK_EQ(mem.r16(f + 26) & 7, 3u);
+        CHECK_EQ(mem.r32(f + 28), Mem::handler(2)); // the RTE
+        cpu.step(); // RTE of the bus error: the next step runs the RTE again
+        CHECK_EQ(regs(cpu).ssp, F8);
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(14));
+        CHECK_EQ(regs(cpu).ssp, F8 - 8);
+    }
+}
+
+// A frame made up with RR and RM set on an instruction that is not TAS: the handler did the read, and the next read is
+// the instruction's own (not one at the fault address of an earlier frame)
+void testForgedRmFrame() {
+    static FailMem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.cpu = &cpu;
+    start010(cpu, mem, 0x2700, {0xb348}); // CMPM.W (A0)+,(A1)+
+    m68k::Registers r = regs(cpu);
+    r.a[0] = DATA;
+    r.a[1] = DATA + 0x10;
+    cpu.setRegisters(r);
+    mem.w16(DATA, 0x1111);
+    mem.w16(DATA + 0x10, 0x2222);
+    mem.w16(Mem::handler(2), 0x4e73);
+    mem.clearLog();
+    mem.failAt = 0; // the read of (A0)
+    cpu.step();
+    CHECK_EQ(regs(cpu).ssp, F8);
+    mem.w16(F8 + 8, (uint16_t)(mem.r16(F8 + 8) | 0x8800)); // RR, RM
+    mem.w16(F8 + 20, 0x2222);
+    cpu.step(); // RTE
+    CHECK_EQ(regs(cpu).pc, CODE + 2);
+    CHECK_EQ(regs(cpu).a[0], DATA + 2);
+    CHECK_EQ(regs(cpu).a[1], DATA + 0x12);
+    CHECK_EQ(regs(cpu).sr & 4, 4); // Z: $2222 - $2222
 }
 
 // MOVE.L to an odd address, the handler doing each word and setting RR: the second word faults in its turn (low word
@@ -2252,6 +2305,7 @@ int main() {
     testFrame8();
     testContinuationBetween();
     testForgedFrame();
+    testForgedRmFrame();
     testContinuationOddLong();
     testChangedLog();
     testRteNesting();

@@ -216,11 +216,14 @@ uint32_t pushed(uint16_t op, uint16_t ext, bool super) {
 }
 uint32_t pushedLow; // SSP minus pushed(): set for each opcode
 
-// An access of the run without a fault in the frame at frame (writes: all; reads: from cycle next on), to memory that
-// the instruction has not pushed: data below SP, which the frame overwrites, as an interrupt's would (docs/m68010.md)
+// An access of the run without a fault in the frame at frame, to memory that the instruction has not pushed: data below
+// SP, which the frame overwrites, as an interrupt's would (docs/m68010.md). Writes before cycle next (made before the
+// fault, or by the handler: the frame then overwrites them, or they overwrite the frame), and reads from cycle next on
+// (after the RTE they read what the frame left). A write after the fault comes when the frame is gone
 bool clobbered(int next, uint32_t frame) {
     for (int k = 0; k < cycles; k++) {
-        if ((!clean[k].write && k < next) || clean[k].addr + 1 < frame || clean[k].addr >= frame + 58) continue;
+        if ((clean[k].write ? k >= next : k < next) || clean[k].addr + 1 < frame || clean[k].addr >= frame + 58)
+            continue;
         if (clean[k].addr < pushedLow || clean[k].addr >= SSP) return true;
     }
     return false;

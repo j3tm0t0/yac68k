@@ -396,7 +396,8 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     // fit (RTE takes the format error), 3 an instruction that has changed nothing yet (run again from the start)
     // 4 MOVEM to registers (it goes on after the registers it has loaded; the log starts with the address of its first
     // transfer)
-    // tests/m68010_continuation_test shows that the log of an instruction always fits: kind 2 is a safeguard
+    // tests/m68010_continuation_test shows that the log of an instruction always fits: kind 2 is a safeguard. RTE's own
+    // reads do not count: a fault while RTE takes the format error for a frame is kind 3
     const bool fits = logN <= (inMovem ? FRAME8_LOG - 2 : FRAME8_LOG);
     const int kept = fits ? logN : 0;
     const int frameKind = inInstr() != 1 ? 1 : restart ? 3 : !fits ? 2 : inMovem ? 4 : 0;
@@ -511,7 +512,11 @@ template <int MODEL> bool Core<MODEL>::gateRead(uint32_t& addr, uint16_t& v, boo
         faultMode_ = rmwDone_ ? FAULT_SKIP_WRITE : FAULT_NONE;
         return true;
     }
-    addr = rerunAddress(word, false); // FAULT_RERUN (FAULT_SKIP_WRITE is only ever followed by the write of TAS)
+    if (faultMode_ == FAULT_SKIP_WRITE) { // RM on an instruction that is not TAS (a frame made up): a read of its own
+        faultMode_ = FAULT_NONE;
+        return false;
+    }
+    addr = rerunAddress(word, false); // FAULT_RERUN
     return false;
 }
 
@@ -583,7 +588,6 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
     (void)read<2>(sp + 16);
     for (int i = 0; i < 14; i++) w[i] = (uint16_t)read<2>(sp + 28 + 2 * (uint32_t)i);
     inGroup0_ = false;
-    istate_ &= ~IS_RESTART;
     idle(4);
     const int frameKind = version & 7;
     const bool traceAgain = (version & 8) != 0, fromStop = (version & 0x200) != 0;
@@ -595,11 +599,13 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
     const bool loopBad = loopMarks && (loopMarks != 1 || (frameKind != 0 && frameKind != 3) || !loopable(looped));
     if (frameKind == 2 || frameKind > 4 || logN > FRAME8_LOG - first || movemDone > 16 ||
         ((traceAgain || fromStop) && frameKind != 1) || loopBad) {
-        // not a frame this library can continue: SP unchanged
+        // not a frame this library can continue: SP unchanged. The RTE has changed nothing, so a fault while the
+        // format error is stacked runs it again whole (kind 3)
         noTrace_ = true;
         exception(14, pc_, 4);
         return;
     }
+    istate_ &= ~IS_RESTART;
     // The state at the start of the instruction. D0-D7, A0-A6 and USP are those the handler leaves: the fault put
     // them back to their start values
     a_[7] = sp + 58 + ((uint32_t)w[5] << 16 | w[6]);
