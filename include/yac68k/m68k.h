@@ -166,7 +166,7 @@ struct ControlRegisters {
     // 12 DBE and 13 WA (its data cache is not there yet, so CED and CD do nothing). The other bits, the clear bits
     // among them, read 0
     uint32_t cacr = 0;
-    uint32_t caar = 0; // cache address register (68020)
+    uint32_t caar = 0; // cache address register (68020 and 68030)
     uint32_t msp = 0;  // master stack pointer (68020)
     uint32_t isp = 0;  // interrupt stack pointer (68020)
 };
@@ -236,8 +236,9 @@ struct CpuState {
     bool t0flag, mflag;
     uint32_t otherSsp;
     uint32_t cacr, caar;
-    // The 68020's cache holding register (the last long word of instructions fetched: its address with FC2 in bit 0,
-    // bit 1 clear, and its value) and the CDIS input (Cpu::setCacheDisabled()). The cache entries: CacheState
+    // The cache holding register of the 68020 and 68030 (the last long word of instructions fetched: its address with
+    // FC2 in bit 0, bit 1 clear, and its value) and the CDIS input (Cpu::setCacheDisabled()). The cache entries:
+    // CacheState (the 68020's only, for now)
     uint32_t holdAddr, holdData;
     bool holdValid;
     bool cacheDisabled;

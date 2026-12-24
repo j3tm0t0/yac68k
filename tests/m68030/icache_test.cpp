@@ -494,7 +494,7 @@ void testCiout() {
         check(name, "page without CI: cached", (unsigned long)pass(m.cpu), 0);
     }
     // TT0 and TT1: all addresses, all FC, RWM; with or without CI. When both match, their CI bits are ORed (UM30 9-16)
-    const uint32_t TT = 0x00008107, TT_CI = 0x00008507;
+    const uint32_t TT = 0x00008107, TT_CI = 0x00008507, TT_CI_HIGH = 0xff008507; // the last for A31-A24 = $FF only
     const struct {
         uint32_t tt0, tt1;
         bool ci;
@@ -502,7 +502,8 @@ void testCiout() {
     } cases[] = {{TT, 0, false, "TT0 without CI"}, {TT_CI, 0, true, "TT0 with CI"},
                  {0, TT, false, "TT1 without CI"}, {0, TT_CI, true, "TT1 with CI"},
                  {TT, TT_CI, true, "both, CI in TT1"}, {TT_CI, TT, true, "both, CI in TT0"},
-                 {TT, TT, false, "both without CI"}};
+                 {TT, TT, false, "both without CI"}, {TT, TT_CI_HIGH, false, "TT1 with CI does not match"},
+                 {TT_CI_HIGH, TT, false, "TT0 with CI does not match"}};
     for (const auto& k : cases) {
         Machine m;
         mmuOn(m.cpu, TC_ON, k.tt0, k.tt1);
