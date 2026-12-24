@@ -2497,7 +2497,7 @@
 @ m68030/dcache_test
 
 [68030: a bus error in a data fill keeps the entry]
-- c.valid &= ~(cbreq ? line : entry);
+- c.valid &= ~(cbreq ? lineBits : entry);
 - uint8_t got = 0;
 + uint8_t got = 0;
 @ m68030/dcache_test
@@ -5252,7 +5252,7 @@
 @ m68030/dcache_test
 
 [68030 burst: a data fill with CBREQ keeps the old long words until it is complete]
-- c.valid &= ~(cbreq ? line : entry);
+- c.valid &= ~(cbreq ? lineBits : entry);
 + c.valid &= ~entry;
 @ m68030/dcache_test
 
@@ -5838,7 +5838,7 @@
 @ m68030/dcache_test
 
 [68030 burst: a bus error that only completes the entry invalidates the whole line]
-- if (cbreq) c.valid |= before & line & ~entry;
+- if (cbreq) c.valid |= before & lineBits & ~entry;
 + (void)before;
 @ m68030/dcache_test
 
