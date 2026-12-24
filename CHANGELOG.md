@@ -68,7 +68,7 @@ the changes listed under "Unreleased".
   with these fields 0 (#33).
 - The 68030's instruction cache: 16 lines of 4 long words with logical tags, CACR's EI, FI, CEI and CI, CDIS
   (`setCacheDisabled()` now also on the 68030), CIOUT from TTx and the ATC. Fills are single long words (no bursts yet).
-  `sizeof(Cpu)` does not change: the cache shares the storage of the 68020's ([README](README.md#cpu-model), #142).
+  The cache shares the storage of the 68020's; `sizeof(Cpu)` grows by 8 bytes ([README](README.md#cpu-model), #142).
 - The 68030's PMMU instructions: PMOVE (and PMOVEFD) to and from TC, CRP, SRP, TT0, TT1 and MMUSR, PFLUSHA and
   PFLUSH, PLOADR and PLOADW, PTESTR and PTESTW with levels 0 to 7 and an address register, and the MMU configuration
   exception (vector 56, frame $2). The other line F words with coprocessor ID 0 take the line F exception in
