@@ -209,6 +209,13 @@ cd build && ctest
   cases for each exception with its frame, then 600,000 random instructions on one FPU: random command words, addressing
   modes, conditions, FSAVE, FRESTORE, RTE and trace, many with a bus error at any byte that the instruction uses, and
   with a change of tasks in between that the program must not notice
+- `m68040_fp_software_test` (with `YAC68K_WITH_68040` and `YAC68K_WITH_68020`): programs on the MC68040 with a small
+  floating-point support package (`tests/m68040/fp_software.h`), written only from the manuals. It finishes
+  unimplemented instructions, unsupported operands, overflow, underflow and FMOVE to an integer from the stack frame,
+  what FSAVE stores and FPIAR, and calls the user's handler and the trace handler. The same program runs on an MC68020
+  with the library's MC68881 on its coprocessor bus: results, FPSR, and what the user's handlers see must be the same.
+  Literal cases, and 15,000 random programs, half of them with changes of tasks between any two instructions, also of
+  the handlers. Motorola's package is not used
 - `m68040_cache_test` (with `YAC68K_WITH_68040`): the caches of the MC68040, from section 4 of its User's Manual by an
   author who did not know the code. Tables 4-3 and 4-4 row by row, line fills, pushes and their order on the bus,
   exceptions, locked accesses, table searches, cache inhibit, and bus errors in each long word of a fill or push with the
