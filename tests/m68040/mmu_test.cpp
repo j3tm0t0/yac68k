@@ -1,0 +1,1212 @@
+// Tests of the address translation of the MC68040 in the core (yac68k issue #163), written without looking at the code.
+// Sources: M68040 User's Manual (UM) section 3 and 8-24 to 8-31, the PRM's pages of PTEST (6-70), PFLUSH (6-35) and
+// MOVEC (6-22), and for what the manuals leave open the design on issue #17, sections 3, 4 and 6. "Choice" marks that.
+//
+// - testLiteral and the functions after it: single cases with values from the manual
+// - testRandom: one Cpu and the reference model (mmu_model.h) side by side, for many instructions on random tables.
+//   Compared after each instruction: the list of table accesses in its order, the bytes read and written with their
+//   physical addresses, registers, MMUSR, all of memory, and the access error frame. After an access error the test does
+//   what a handler does: it repairs the tables, flushes the ATCs, does the write-back of the frame with MOVES and goes
+//   back with RTE. All of these run on the Cpu, too.
+//
+// Not compared: which entry of a full set of an ATC is replaced (UM 3-29: "pseudo-random"), the undefined bits of the
+// MMUSR, cache modes and user attributes, clocks, how often the bytes of the first page are accessed if an operand
+// lies on two pages (UM 4-3), and RW in the frame of TAS and CAS.
+#include <stdio.h>
+#include <string.h>
+
+#include <algorithm>
+#include <set>
+
+#include "mmu_check.h" // also has functions for the test of the model alone
+#include "mmu_tables.h"
+#include "yac68k/m68040.h"
+#include "yac68k/m68040_fpu.h"
+#include "yac68k/m68k.h"
+
+namespace {
+
+unsigned long cases = 0;
+
+// ---- Physical memory: 256 KB, which repeat, so that all 32 bits of a physical address are in the logs
+
+const uint32_t kSize = 0x40000, kMask = kSize - 1;
+const uint32_t kStack = 0x8000;                   // supervisor stack
+const uint32_t kCode = 0x1000;                    // code of testRandom
+const uint32_t kTables = 0x10000, kFrames = 0x20000; // descriptors are from kTables to kFrames - 1, pages above
+const uint32_t kRootU = 0x10000, kRootS = 0x10200, kPointers = 0x10400, kPages = 0x10c00, kIndirects = 0x11000;
+const int kPointerTables = 4, kPageTables = 4, kIndirectCount = 16;
+const int kWalkFc = 5; // of a table search (UM Table 5-3 has only transfer modifiers; design, section 3)
+
+struct Ram {
+    uint8_t b[kSize];
+    uint32_t get(uint32_t a, int size) const {
+        uint32_t v = 0;
+        for (int i = 0; i < size; i++) v = v << 8 | b[(a + (uint32_t)i) & kMask];
+        return v;
+    }
+    void put(uint32_t a, int size, uint32_t v) {
+        for (int i = size - 1; i >= 0; i--, v >>= 8) b[(a + (uint32_t)i) & kMask] = (uint8_t)v;
+    }
+};
+
+bool isTable(uint32_t a) { return (a & kMask) >= kTables && (a & kMask) < kFrames; }
+
+struct ByteAccess {
+    uint32_t address;
+    bool write;
+    int fc;
+    bool operator<(const ByteAccess& o) const {
+        return address != o.address ? address < o.address : write != o.write ? o.write : fc < o.fc;
+    }
+};
+typedef std::set<ByteAccess> Bytes;
+
+struct Bus : public m68k::Bus {
+    Ram ram;
+    m68k::Cpu* cpu = nullptr;
+    Walk walk;    // accesses to descriptors
+    Bytes bytes;  // data accesses
+    std::vector<uint32_t> fetches; // physical addresses of instruction words
+    bool locked = false;
+    int failWalk = -1; // the access of a search with this number ends with a bus error
+
+    void clear() {
+        walk.clear();
+        bytes.clear();
+        fetches.clear();
+        failWalk = -1;
+    }
+    uint32_t in(uint32_t a, int size, int fc) {
+        if (isTable(a)) {
+            check("function code of a table search", (unsigned long)fc, kWalkFc);
+            check("size of an access of a table search", (unsigned long)size, 4);
+            const bool fail = (int)walk.size() == failWalk;
+            walk.push_back(WalkAccess{a, false, locked, fail ? 0 : ram.get(a, size)});
+            if (fail) cpu->busError(a, false, fc);
+        } else if ((fc & 3) == 2) {
+            fetches.push_back(a);
+        } else {
+            for (int i = 0; i < size; i++) bytes.insert(ByteAccess{a + (uint32_t)i, false, fc});
+        }
+        return ram.get(a, size);
+    }
+    void out(uint32_t a, int size, uint32_t v, int fc) {
+        if (isTable(a)) {
+            check("function code of a table search", (unsigned long)fc, kWalkFc);
+            check("size of an access of a table search", (unsigned long)size, 4);
+            walk.push_back(WalkAccess{a, true, locked, v});
+            if ((int)walk.size() - 1 == failWalk) cpu->busError(a, true, fc);
+        } else {
+            for (int i = 0; i < size; i++) bytes.insert(ByteAccess{a + (uint32_t)i, true, fc});
+        }
+        ram.put(a, size, v);
+    }
+    uint8_t read8(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
+    uint16_t read16(uint32_t a, int fc) override { return (uint16_t)in(a, 2, fc); }
+    uint32_t read32(uint32_t a, int fc) override { return in(a, 4, fc); }
+    void write8(uint32_t a, uint8_t v, int fc) override { out(a, 1, v, fc); }
+    void write16(uint32_t a, uint16_t v, int fc) override { out(a, 2, v, fc); }
+    void write32(uint32_t a, uint32_t v, int fc) override { out(a, 4, v, fc); }
+    void busLock(bool on) override { locked = on; }
+};
+
+struct ModelMemory : public Memory { // of the reference model
+    Ram ram;
+    int failAt = -1, accesses = 0;
+    bool read(uint32_t a, uint32_t& v) override {
+        v = ram.get(a, 4);
+        return accesses++ != failAt;
+    }
+    bool write(uint32_t a, uint32_t v) override {
+        if (accesses++ == failAt) return false;
+        ram.put(a, 4, v);
+        return true;
+    }
+};
+
+uint32_t handler(int vector) { return 0x2000 + 16 * (uint32_t)vector; }
+
+const uint16_t kX = 0x10, kN = 8, kZ = 4, kV = 2, kC = 1;
+
+uint32_t sized(uint32_t v, int size) { return size == 4 ? v : v & ((1u << (8 * size)) - 1); }
+bool negative(uint32_t v, int size) { return (v >> (8 * size - 1) & 1) != 0; }
+
+// SSW and write-back status (UM 8-24 to 8-26)
+const uint16_t kSswCm = 0x1000, kSswMa = 0x0800, kSswAtc = 0x0400, kSswLk = 0x0200, kSswRw = 0x0100;
+uint16_t transfer(int size, int fc) { return (uint16_t)((size == 4 ? 0 : size == 2 ? 2 : 1) << 5 | fc); }
+
+struct AccessError {
+    bool taken;
+    uint32_t pc, address, ea; // ea with CM only
+    uint16_t sr, ssw;
+    bool writeBack; // write-back 2 (UM 8-29, 5)
+    uint32_t data;
+};
+
+struct Tester {
+    Bus bus;
+    m68k::Cpu cpu;
+    m68k::M68040Unit unit;
+    m68k::M68040Fpu fpu;
+    ModelMemory memory;
+    Mmu mmu;
+    uint32_t mmusr = 0;
+    // The registers of the model
+    uint32_t d[8], a[7], usp, isp, pc, dfc = 5, sfc = 5;
+    uint16_t sr;
+    // What the instruction does
+    Walk walk;
+    Bytes bytes;
+    AccessError error;
+    bool twoPages = false; // an operand lies on two pages
+
+    Tester() : cpu(&bus), mmu(memory) {
+        bus.cpu = &cpu;
+        snprintf(test, sizeof test, "start");
+        if (!cpu.set68040(&unit, &fpu) || !cpu.setModel(m68k::Model::M68040)) check("no MC68040", 0, 1);
+        restart();
+    }
+    void both(uint32_t at, int size, uint32_t v) {
+        bus.ram.put(at, size, v);
+        memory.ram.put(at, size, v);
+    }
+    // Everything as after power-on, with empty ATCs: a change of the model
+    void restart() {
+        for (uint32_t i = 0; i < kSize; i++) bus.ram.b[i] = memory.ram.b[i] = (uint8_t)((i + 77) * 2654435761u >> 23);
+        for (int v = 0; v < 256; v++) both(4 * (uint32_t)v, 4, v ? handler(v) : kStack);
+        both(4, 4, kCode);
+        for (uint32_t i = kCode; i < 0x3000; i += 2) both(i, 2, 0x4e71);
+        for (uint32_t i = kTables; i < kFrames; i += 4) both(i, 4, 0);
+        if (!cpu.setModel(m68k::Model::M68000) || !cpu.setModel(m68k::Model::M68040)) check("setModel()", 0, 1);
+        cpu.reset();
+        mmu.~Mmu();
+        new (&mmu) Mmu(memory);
+        mmusr = 0;
+        for (uint32_t& x : d) x = 0x01020304;
+        for (uint32_t& x : a) x = kFrames;
+        usp = 0x7000;
+        isp = kStack;
+        sr = 0x2700;
+        pc = kCode;
+        clear();
+        m68k::Mmu040Registers r;
+        // The core and the model begin with the same registers. Code, vectors and the supervisor stack are at the same
+        // physical address, so that their accesses are in no list of searches
+        r.itt1 = 0x00ffc000;
+        r.dtt1 = 0x0000a000;
+        set(r);
+    }
+    void set(const m68k::Mmu040Registers& r) {
+        check("setMmu040Registers()", cpu.setMmu040Registers(r), 1);
+        mmu.setTc(r.tc);
+        mmu.setUrp(r.urp);
+        mmu.setSrp(r.srp);
+        mmu.setTt(Mmu::kInstruction, 0, r.itt0);
+        mmu.setTt(Mmu::kInstruction, 1, r.itt1);
+        mmu.setTt(Mmu::kData, 0, r.dtt0);
+        mmu.setTt(Mmu::kData, 1, r.dtt1);
+        mmusr = r.mmusr;
+    }
+    m68k::Mmu040Registers registers() const { // of the model
+        m68k::Mmu040Registers r;
+        r.tc = mmu.tc();
+        r.urp = mmu.urp();
+        r.srp = mmu.srp();
+        r.itt0 = mmu.tt(Mmu::kInstruction, 0);
+        r.itt1 = mmu.tt(Mmu::kInstruction, 1);
+        r.dtt0 = mmu.tt(Mmu::kData, 0);
+        r.dtt1 = mmu.tt(Mmu::kData, 1);
+        r.mmusr = mmusr;
+        return r;
+    }
+    void clear() {
+        walk.clear();
+        bytes.clear();
+        memset(&error, 0, sizeof error);
+        twoPages = false;
+        memory.accesses = 0;
+        memory.failAt = -1;
+        bus.clear();
+    }
+    void load() {
+        m68k::Registers r;
+        memset(&r, 0, sizeof r);
+        memcpy(r.d, d, sizeof d);
+        memcpy(r.a, a, sizeof a);
+        r.usp = usp;
+        r.ssp = isp;
+        r.sr = sr;
+        r.pc = pc;
+        r.prefetch[0] = (uint16_t)bus.ram.get(pc, 2);
+        r.prefetch[1] = (uint16_t)bus.ram.get(pc + 2, 2);
+        cpu.setRegisters(r);
+        m68k::ControlRegisters c;
+        cpu.getControlRegisters(c);
+        c.sfc = sfc;
+        c.dfc = dfc;
+        c.isp = isp;
+        check("setControlRegisters()", cpu.setControlRegisters(c), 1);
+    }
+
+    // ---- The model of an operand. False: access error
+
+    struct Operand {
+        uint32_t logical;
+        int size, fc; // the function code of the instruction. MOVES: any
+        Kind kind;
+        bool moves;
+        uint32_t physical[4]; // of each byte
+    };
+    Result translate(const Operand& o, uint32_t at) {
+        Result r = o.moves ? mmu.moves(at, o.fc, o.kind) : mmu.access(at, o.fc, o.kind);
+        walk.insert(walk.end(), r.walk.begin(), r.walk.end());
+        return r;
+    }
+    bool access(Operand& o, bool write, uint32_t data = 0) {
+        const uint32_t page = mmu.tc() & kTcP ? 0x2000 : 0x1000;
+        // Bytes of the second page. Without a table there are pages too, but nothing shows them
+        const int first = std::min(o.size, (int)(page - (o.logical & (page - 1))));
+        int fc = o.fc;
+        for (int part = 0; part < 2; part++) { // the first page comes first (choice)
+            const int begin = part ? first : 0, end = part ? o.size : first;
+            if (begin == end) break;
+            const Result r = translate(o, o.logical + (uint32_t)begin);
+            fc = r.fc;
+            if (r.fault != kNone) {
+                error.taken = true;
+                error.address = o.logical; // the first byte of the operand (UM 8-26)
+                error.ssw = (uint16_t)(kSswAtc | transfer(o.size, r.fc) | (part ? kSswMa : 0));
+                if (o.kind == kReadModifyWrite) error.ssw |= kSswLk;
+                if (o.kind == kRead) error.ssw |= kSswRw;
+                error.writeBack = o.kind == kWrite;
+                error.data = sized(data, o.size);
+                return false;
+            }
+            if (part) twoPages = true;
+            for (int i = begin; i < end; i++) o.physical[i] = r.physical + (uint32_t)(i - begin);
+        }
+        for (int i = 0; i < o.size; i++) {
+            if (write) memory.ram.put(o.physical[i], 1, data >> (8 * (o.size - 1 - i)));
+            bytes.insert(ByteAccess{o.physical[i], write, fc});
+        }
+        return true;
+    }
+    static uint32_t value(const Ram& ram, const Operand& o) {
+        uint32_t v = 0;
+        for (int i = 0; i < o.size; i++) v = v << 8 | ram.get(o.physical[i], 1);
+        return v;
+    }
+    int dataFc() const { return sr & 0x2000 ? 5 : 1; }
+    Operand operand(uint32_t at, int size, Kind kind) const { return Operand{at, size, dataFc(), kind, false, {}}; }
+
+    void ccr(uint32_t v, int size) { // of MOVE and TAS
+        sr = (uint16_t)((sr & ~(kN | kZ | kV | kC)) | (negative(v, size) ? kN : 0) | (sized(v, size) ? 0 : kZ));
+    }
+    void merge(uint32_t& r, uint32_t v, int size) const { r = size == 4 ? v : (r & ~((1u << (8 * size)) - 1)) | v; }
+
+    // The frame $7 (UM 8-24). after: the instruction is complete, and the PC that of the next one
+    void takeAccessError(uint32_t stacked) {
+        error.pc = stacked;
+        error.sr = sr;
+        isp -= 60;
+        sr = (uint16_t)((sr & 0x1fff) | 0x2000);
+        pc = handler(2);
+    }
+
+    // ---- Instructions. Each is at pc, with (A0) and (A1), and the model executes it
+
+    enum Op {
+        kLoad, kStore, kLoadPost, kStorePre, kMoveMemory, kAdd, kTas, kCas, kMovesLoad, kMovesStore, kMovemStore,
+        kMovemLoad, kPtest, kPflush, kMovecTo, kMovecFrom, kRte, kOps
+    };
+    struct Instruction {
+        Op op;
+        int size;      // of the operand
+        int variant;   // PTEST: 1 for a write; PFLUSH: opmode; MOVEC: control register
+        uint16_t words[2];
+        int length;
+    };
+    static Instruction make(Op op, int size, int variant = 0) {
+        const uint16_t move = size == 1 ? 0x1000 : size == 2 ? 0x3000 : 0x2000;
+        const uint16_t field = (uint16_t)((size == 1 ? 0 : size == 2 ? 1 : 2) << 6);
+        Instruction i = {op, size, variant, {0, 0}, 1};
+        switch (op) {
+        case kLoad: i.words[0] = move | 0x0010; break;       // MOVE (A0),D0
+        case kStore: i.words[0] = move | 0x0080; break;      // MOVE D0,(A0)
+        case kLoadPost: i.words[0] = move | 0x0218; break;   // MOVE (A0)+,D1
+        case kStorePre: i.words[0] = move | 0x0100; break;   // MOVE D0,-(A0)
+        case kMoveMemory: i.words[0] = move | 0x0290; break; // MOVE (A0),(A1)
+        case kAdd: i.words[0] = 0xd110 | field; break;       // ADD D0,(A0)
+        case kTas: i.words[0] = 0x4ad0; break;               // TAS (A0)
+        case kCas: i = {op, size, 0, {(uint16_t)(0x08d0 + 8 * (field + 0x40)), 0x0081}, 2}; break; // CAS D1,D2,(A0)
+        case kMovesLoad: i = {op, size, 0, {(uint16_t)(0x0e10 | field), 0x3000}, 2}; break;  // MOVES (A0),D3
+        case kMovesStore: i = {op, size, 0, {(uint16_t)(0x0e10 | field), 0x0800}, 2}; break; // MOVES D0,(A0)
+        case kMovemStore: i = {op, 4, 0, {0x48d0, 0x000f}, 2}; break; // MOVEM.L D0-D3,(A0)
+        case kMovemLoad: i = {op, 4, 0, {0x4cd0, 0x00f0}, 2}; break;  // MOVEM.L (A0),D4-D7
+        case kPtest: i.words[0] = variant ? 0xf548 : 0xf568; break;   // PRM 6-70
+        case kPflush: i.words[0] = (uint16_t)(0xf500 | variant << 3); break; // PRM 6-36
+        case kMovecTo: i = {op, 4, variant, {0x4e7b, (uint16_t)variant}, 2}; break;   // MOVEC D0,Rc
+        case kMovecFrom: i = {op, 4, variant, {0x4e7a, (uint16_t)variant}, 2}; break; // MOVEC Rc,D0
+        case kRte: i.words[0] = 0x4e73; break;
+        case kOps: break;
+        }
+        return i;
+    }
+
+    // MOVEM of four long words at `at`. False: access error, with CM (UM 8-25)
+    bool movem(bool store, uint32_t at) {
+        for (int i = 0; i < 4; i++) {
+            Operand o = operand(at + 4 * (uint32_t)i, 4, store ? kWrite : kRead);
+            if (!access(o, store, d[i])) {
+                error.ssw |= kSswCm;
+                error.ea = at;
+                return false;
+            }
+            if (!store) d[4 + i] = value(memory.ram, o);
+        }
+        return true;
+    }
+
+    void execute(const Instruction& i) {
+        const uint32_t start = pc, next = pc + 2 * (uint32_t)i.length;
+        const int size = i.size;
+        const uint32_t d0 = sized(d[0], size);
+        switch (i.op) {
+        case kLoad:
+        case kLoadPost: {
+            Operand o = operand(a[0], size, kRead);
+            if (!access(o, false)) return takeAccessError(start);
+            const uint32_t v = value(memory.ram, o);
+            merge(d[i.op == kLoad ? 0 : 1], v, size);
+            if (i.op == kLoadPost) a[0] += (uint32_t)size;
+            ccr(v, size);
+            break;
+        }
+        case kStore:
+        case kStorePre: { // a write is the end of the instruction (design, section 6, rule 2)
+            const uint32_t at = i.op == kStore ? a[0] : a[0] - (uint32_t)size;
+            Operand o = operand(at, size, kWrite);
+            const bool good = access(o, true, d0);
+            a[0] = at;
+            ccr(d0, size);
+            if (!good) return takeAccessError(next);
+            break;
+        }
+        case kMoveMemory:
+        case kAdd: {
+            Operand from = operand(a[0], size, kRead), to = operand(i.op == kAdd ? a[0] : a[1], size, kWrite);
+            if (!access(from, false)) return takeAccessError(start);
+            uint32_t v = value(memory.ram, from);
+            uint16_t flags = 0;
+            if (i.op == kAdd) {
+                const uint32_t old = v;
+                v = sized(old + d0, size);
+                flags = (uint16_t)((v < old ? kX | kC : 0) | (negative(~(old ^ d0) & (old ^ v), size) ? kV : 0));
+                sr = (uint16_t)(sr & ~kX);
+            }
+            ccr(v, size);
+            sr |= flags;
+            if (!access(to, true, v)) return takeAccessError(next);
+            break;
+        }
+        case kTas: // the read is a write for the MMU (UM 3-14, 8-28)
+        case kCas: {
+            Operand o = operand(a[0], size, kReadModifyWrite);
+            if (!access(o, false)) return takeAccessError(start);
+            const uint32_t v = value(memory.ram, o);
+            if (i.op == kTas) {
+                ccr(v, 1);
+                access(o, true, v | 0x80);
+            } else { // the test takes D1 equal to the operand
+                sr = (uint16_t)((sr & ~(kN | kV | kC)) | kZ);
+                access(o, true, sized(d[2], size));
+            }
+            break;
+        }
+        case kMovesLoad:
+        case kMovesStore: {
+            const bool store = i.op == kMovesStore;
+            Operand o = {a[0], size, (int)(store ? dfc : sfc), store ? kWrite : kRead, true, {}};
+            if (!access(o, store, d0)) return takeAccessError(store ? next : start);
+            if (!store) merge(d[3], value(memory.ram, o), size);
+            break;
+        }
+        case kMovemStore:
+        case kMovemLoad:
+            if (!movem(i.op == kMovemStore, a[0])) return takeAccessError(start);
+            break;
+        case kPtest: {
+            const TestResult r = mmu.ptest(a[0], (int)dfc, i.variant != 0);
+            walk = r.walk;
+            pendingStatus = r;
+            status = true;
+            break;
+        }
+        case kPflush:
+            switch (i.variant) {
+            case 0: mmu.pflushn(a[0], (int)dfc); break;
+            case 1: mmu.pflush(a[0], (int)dfc); break;
+            case 2: mmu.pflushan(); break;
+            default: mmu.pflusha();
+            }
+            break;
+        case kMovecTo:
+            switch (i.variant) {
+            case 0x003: mmu.setTc(d[0]); break;
+            case 0x004: mmu.setTt(Mmu::kInstruction, 0, d[0]); break;
+            case 0x005: mmu.setTt(Mmu::kInstruction, 1, d[0]); break;
+            case 0x006: mmu.setTt(Mmu::kData, 0, d[0]); break;
+            case 0x007: mmu.setTt(Mmu::kData, 1, d[0]); break;
+            case 0x805: mmusr = d[0] & ~8u; break;
+            case 0x806: mmu.setUrp(d[0]); break;
+            case 0x807: mmu.setSrp(d[0]); break;
+            }
+            break;
+        case kMovecFrom: d[0] = control(i.variant); break;
+        case kRte: { // of a frame $7 (UM 8-27, 8-30)
+            const uint32_t sp = isp;
+            const Ram& ram = memory.ram;
+            const uint16_t ssw = (uint16_t)ram.get(sp + 0xc, 2);
+            sr = (uint16_t)ram.get(sp, 2);
+            pc = ram.get(sp + 2, 4);
+            isp += 60;
+            for (uint32_t k = 0; k < 14; k++) bytes.insert(ByteAccess{sp + k, false, 5});
+            if (ssw & kSswCm) { // the MOVEM goes on in the same step (choice)
+                const uint32_t at = ram.get(sp + 8, 4), movemPc = pc;
+                if (!movem((ram.get(pc, 2) & 0x0400) == 0, at)) return takeAccessError(movemPc);
+                pc += 4;
+            }
+            return;
+        }
+        case kOps: break;
+        }
+        pc = next;
+    }
+    TestResult pendingStatus;
+    bool status = false;
+    uint32_t control(int code) const {
+        switch (code) {
+        case 0x003: return mmu.tc();
+        case 0x004: return mmu.tt(Mmu::kInstruction, 0);
+        case 0x005: return mmu.tt(Mmu::kInstruction, 1);
+        case 0x006: return mmu.tt(Mmu::kData, 0);
+        case 0x007: return mmu.tt(Mmu::kData, 1);
+        case 0x805: return mmusr;
+        case 0x806: return mmu.urp();
+        default: return mmu.srp();
+        }
+    }
+
+    // ---- Both
+
+    // The instruction at pc on the Cpu and the model, and the comparison. fail: number of the table access that ends
+    // with a bus error
+    void step(const Instruction& i, int fail = -1) {
+        cases++;
+        clear();
+        status = false;
+        for (int k = 0; k < i.length; k++) both(pc + 2 * (uint32_t)k, 2, i.words[k]);
+        load();
+        clear();
+        bus.failWalk = memory.failAt = fail;
+        const uint32_t from = pc;
+        execute(i);
+        cpu.step();
+        bus.failWalk = memory.failAt = -1;
+        const int before = failures;
+        compare(i);
+        for (int k = 0; k < i.length; k++) both(from + 2 * (uint32_t)k, 2, 0x4e71);
+        if (failures != before) {
+            printf("    op %d size %d variant %x, A0 %08lx A1 %08lx, DFC %lu SFC %lu, TC %lx, fail %d\n", (int)i.op,
+                   i.size, (unsigned)i.variant, (unsigned long)a[0], (unsigned long)a[1], (unsigned long)dfc,
+                   (unsigned long)sfc, (unsigned long)mmu.tc(), fail);
+        }
+    }
+
+    void compare(const Instruction& i) {
+        checkWalk(bus.walk, walk);
+        check("bus lock after the instruction", bus.locked, 0);
+        m68k::Registers r;
+        cpu.getRegisters(r);
+        if (error.taken && (i.op == kMovemLoad || i.op == kRte)) {
+            for (int n = 4; n < 8; n++) d[n] = r.d[n]; // which registers are loaded already is not defined
+        }
+        for (int n = 0; n < 8; n++) check("Dn", r.d[n], d[n]);
+        for (int n = 0; n < 7; n++) check("An", r.a[n], a[n]);
+        check("USP", r.usp, usp);
+        check("SSP", r.ssp, isp);
+        check("SR", r.sr, sr);
+        check("PC", r.pc, pc);
+        check("halted", cpu.halted(), 0);
+        if (status) { // of PTEST. The undefined bits are taken over
+            m68k::Mmu040Registers now;
+            cpu.getMmu040Registers(now);
+            check("MMUSR, defined bits", now.mmusr & pendingStatus.defined, pendingStatus.status & pendingStatus.defined);
+            check("MMUSR, bit 3", now.mmusr & 8, 0);
+            mmusr = now.mmusr;
+        }
+        m68k::Mmu040Registers now;
+        cpu.getMmu040Registers(now);
+        const m68k::Mmu040Registers want = registers();
+        check("TC", now.tc, want.tc);
+        check("URP", now.urp, want.urp);
+        check("SRP", now.srp, want.srp);
+        check("ITT0", now.itt0, want.itt0);
+        check("ITT1", now.itt1, want.itt1);
+        check("DTT0", now.dtt0, want.dtt0);
+        check("DTT1", now.dtt1, want.dtt1);
+        check("MMUSR", now.mmusr, want.mmusr);
+        if (error.taken) compareFrame(i);
+        compareBytes(i);
+        if (memcmp(bus.ram.b, memory.ram.b, kSize)) {
+            uint32_t n = 0;
+            while (bus.ram.b[n] == memory.ram.b[n]) n++;
+            check("first address in memory that differs", n, kSize);
+            check("the long word there", bus.ram.get(n & ~3u, 4), memory.ram.get(n & ~3u, 4));
+            memcpy(bus.ram.b, memory.ram.b, kSize);
+        }
+    }
+    void compareFrame(const Instruction& i) {
+        const Ram& ram = bus.ram;
+        const uint32_t sp = isp;
+        check("frame: SR", ram.get(sp, 2), error.sr);
+        check("frame: PC", ram.get(sp + 2, 4), error.pc);
+        check("frame: format", ram.get(sp + 6, 2), 0x7008);
+        const bool rmw = i.op == kTas || i.op == kCas;
+        check("frame: SSW", ram.get(sp + 0xc, 2) & ~(rmw ? (uint32_t)kSswRw : 0u), error.ssw);
+        if (error.ssw & kSswCm) check("frame: effective address", ram.get(sp + 8, 4), error.ea);
+        check("frame: write-back 3", ram.get(sp + 0xe, 2), 0);
+        check("frame: write-back 1", ram.get(sp + 0x12, 2), 0);
+        check("frame: fault address", ram.get(sp + 0x14, 4), error.address);
+        const uint32_t second = error.writeBack ? 0x80u | (error.ssw & 0x7fu) : 0;
+        check("frame: write-back 2", ram.get(sp + 0x10, 2), second);
+        if (error.writeBack) {
+            check("frame: address of write-back 2", ram.get(sp + 0x20, 4), error.address);
+            const int size = error.ssw >> 5 & 3;
+            check("frame: data of write-back 2", sized(ram.get(sp + 0x24, 4), size ? size : 4), error.data);
+        }
+        for (uint32_t n = 0; n < 60; n++) memory.ram.put(sp + n, 1, ram.get(sp + n, 1));
+        for (uint32_t n = 0; n < 60; n++) bytes.insert(ByteAccess{sp + n, true, 5});
+        for (uint32_t n = 0; n < 4; n++) bytes.insert(ByteAccess{8 + n, false, 5});
+    }
+    void compareBytes(const Instruction& i) {
+        // With an access error on the second page, that of the first page may have happened already (UM 4-3)
+        const bool half = (error.ssw & kSswMa) != 0;
+        for (const ByteAccess& x : bus.bytes) {
+            if (bytes.count(x)) continue;
+            if (i.op == kRte && x.address - isp + 60 < 60 && !x.write) continue;
+            if (half && isHalf(x)) {
+                if (x.write) memory.ram.put(x.address, 1, bus.ram.get(x.address, 1));
+                continue;
+            }
+            check(x.write ? "physical address also written" : "physical address also read", x.address, ~0u);
+            break;
+        }
+        for (const ByteAccess& x : bytes) {
+            if (bus.bytes.count(x)) continue;
+            if (i.op == kRte && !x.write && x.address - isp + 60 < 60) continue; // what RTE reads is not looked at
+            check(x.write ? "physical address not written" : "physical address not read", x.address, ~0u);
+            break;
+        }
+    }
+    // A byte of the first page of the operand that failed on the second one
+    bool isHalf(const ByteAccess& x) const {
+        const uint32_t page = mmu.tc() & kTcP ? 0x2000 : 0x1000, offset = error.address & (page - 1);
+        return (x.address & (page - 1)) >= offset && x.write == !(error.ssw & kSswRw);
+    }
+
+    // ---- What an operating system does
+
+    // Makes the page of the address resident and free for everybody
+    void repair(uint32_t logical, int fc) {
+        const bool large = (mmu.tc() & kTcP) != 0;
+        uint32_t at = (fc & 4 ? mmu.srp() : mmu.urp()) | logical >> 25 << 2;
+        both(at, 4, (bus.ram.get(at, 4) & ~kW) | 3);
+        at = (bus.ram.get(at, 4) & 0xfffffe00) | (logical >> 18 & 0x7f) << 2;
+        both(at, 4, (bus.ram.get(at, 4) & ~kW) | 3);
+        at = (bus.ram.get(at, 4) & (large ? 0xffffff80 : 0xffffff00)) |
+             (large ? logical >> 13 & 0x1f : logical >> 12 & 0x3f) << 2;
+        if ((bus.ram.get(at, 4) & 3) == 2) at = bus.ram.get(at, 4) & ~3u;
+        uint32_t page = (bus.ram.get(at, 4) & ~(kW | kS | 3)) | 1;
+        if (!(page & kU)) page &= ~kM;
+        // It may have been anything before
+        page = (page & ~(3u << 16)) | kFrames;
+        both(at, 4, page);
+    }
+    // With the frame at the stack pointer: repairs the tables, does the write-back and returns
+    void handle() {
+        const uint32_t sp = isp, address = memory.ram.get(sp + 0x14, 4);
+        const uint16_t ssw = (uint16_t)memory.ram.get(sp + 0xc, 2), wb2 = (uint16_t)memory.ram.get(sp + 0x10, 2);
+        const int fc = ssw & 7, field = ssw >> 5 & 3, size = field ? field : 4;
+        const uint32_t saved[3] = {d[0], a[0], dfc};
+        if (mmu.tt(Mmu::kData, 0) & kW) {
+            d[0] = 0;
+            step(make(kMovecTo, 4, 0x006));
+        }
+        if (mmu.tc() & kTcE) {
+            repair(address, fc);
+            repair(address + (uint32_t)size - 1, fc);
+        }
+        step(make(kPflush, 0, 3));
+        if (wb2 & 0x80) {
+            d[0] = memory.ram.get(sp + 0x24, 4);
+            a[0] = memory.ram.get(sp + 0x20, 4);
+            dfc = wb2 & 7;
+            step(make(kMovesStore, size));
+            check("the write-back is done", error.taken, 0);
+        }
+        d[0] = saved[0];
+        a[0] = saved[1];
+        dfc = saved[2];
+        step(make(kRte, 0));
+    }
+};
+
+Tester t;
+
+// ---- Tables
+
+uint32_t rootTable(int fc) { return fc & 4 ? kRootS : kRootU; }
+
+// Literal tables: root entry r -> pointer table 0, its entry p -> page table 0
+void map(uint32_t logical, int fc, uint32_t page, uint32_t rootBits = 3, uint32_t pointerBits = 3) {
+    const bool large = (t.mmu.tc() & kTcP) != 0;
+    t.both(rootTable(fc) + (logical >> 25) * 4, 4, kPointers | rootBits);
+    t.both(kPointers + (logical >> 18 & 0x7f) * 4, 4, kPages | pointerBits);
+    t.both(kPages + (large ? logical >> 13 & 0x1f : logical >> 12 & 0x3f) * 4, 4, page);
+}
+
+void begin(const char* name, uint32_t tc = kTcE) {
+    NAME("%s", name);
+    t.restart();
+    m68k::Mmu040Registers r = t.registers();
+    r.tc = tc;
+    r.urp = kRootU;
+    r.srp = kRootS;
+    t.set(r);
+}
+
+typedef Tester::Op Op;
+
+uint32_t rootOf(uint32_t logical, int fc) { return rootTable(fc) + (logical >> 25) * 4; }
+uint32_t pointerOf(uint32_t logical) { return kPointers + (logical >> 18 & 0x7f) * 4; }
+
+// The lists and addresses are those of the manual, written out, so that an error in the model shows
+void testLiteral() {
+    const uint32_t at = 0x12345678; // root 9, pointer $D, page 5 (4 KB) or 2 (8 KB)
+    // UM Figure 3-13 has another example: $76543210 with 8 KB: offsets $EC, $54 and $04
+    begin("UM Figure 3-13", kTcE | kTcP);
+    t.both(kRootS + 0xec, 4, 0x00010401 | 2);
+    t.both(kPointers + 0x54, 4, kPages | 2);
+    t.both(kPages + 4, 4, 0xabc24001);
+    t.a[0] = 0x76543210;
+    t.step(Tester::make(Tester::kLoad, 4));
+    checkWalk(t.bus.walk, {rd(kRootS + 0xec, 0x10403), rd(kPointers + 0x54, kPages | 2), wr(kRootS + 0xec, 0x1040b),
+                           rd(kPages + 4, 0xabc24001), wr(kPointers + 0x54, kPages | 0xa), lockedRd(kPages + 4, 0xabc24001),
+                           lockedWr(kPages + 4, 0xabc24009)});
+    check("physical address", t.bus.bytes.count(ByteAccess{0xabc25210, false, 5}), 1); // bit 12 is of the offset
+
+    // 4 KB, and the write that sets M with U. The next access finds the entry (UM 3-26)
+    for (int user = 0; user < 2; user++) {
+        const int fc = user ? 1 : 5;
+        begin(user ? "user write, 4 KB" : "supervisor write, 4 KB");
+        map(at, fc, 0x55a27001);
+        t.sr = user ? 0 : 0x2000;
+        t.a[0] = at;
+        t.step(Tester::make(Tester::kStore, 4));
+        const uint32_t page = kPages + 0x14;
+        checkWalk(t.bus.walk, {rd(rootOf(at, fc), kPointers | 3), rd(pointerOf(at), kPages | 3),
+                               wr(rootOf(at, fc), kPointers | 0xb), rd(page, 0x55a27001), wr(pointerOf(at), kPages | 0xb),
+                               wr(page, 0x55a27019)});
+        check("written", t.bus.ram.get(0x55a27678, 4), 0x01020304);
+        check("physical address", t.bus.bytes.count(ByteAccess{0x55a27678, true, fc}), 1);
+        t.step(Tester::make(Tester::kLoad, 4));
+        checkWalk(t.bus.walk, {});
+        // The other privilege mode has its own entries and its own root (UM 3-27)
+        map(at, fc ^ 4, 0x55a27001);
+        t.sr ^= 0x2000;
+        t.step(Tester::make(Tester::kLoad, 4));
+        check("accesses in the other mode", t.bus.walk.empty(), 0);
+    }
+
+    // A read makes an entry with M = 0; the first write searches again (UM 3-27)
+    begin("write after read");
+    map(at, 5, 0x55a27009, 0xb, 0xb);
+    t.a[0] = at;
+    t.step(Tester::make(Tester::kLoad, 1));
+    checkWalk(t.bus.walk, {rd(rootOf(at, 5), kPointers | 0xb), rd(pointerOf(at), kPages | 0xb), rd(kPages + 0x14, 0x55a27009)});
+    t.step(Tester::make(Tester::kStore, 1));
+    checkWalk(t.bus.walk, {rd(rootOf(at, 5), kPointers | 0xb), rd(pointerOf(at), kPages | 0xb),
+                           rd(kPages + 0x14, 0x55a27009), wr(kPages + 0x14, 0x55a27019)});
+
+    // An entry of a failed search stays until it is flushed (UM 3-14, 3-30), so PFLUSH is needed after the repair
+    begin("invalid page descriptor");
+    map(at, 5, 0x55a27000, 0xb, 0xb);
+    t.a[0] = at;
+    t.step(Tester::make(Tester::kLoad, 2));
+    check("SSW", t.bus.ram.get(kStack - 60 + 0xc, 2), 0x0545); // ATC, RW, word, supervisor data
+    check("PC", t.bus.ram.get(kStack - 60 + 2, 4), kCode);
+    check("fault address", t.bus.ram.get(kStack - 60 + 0x14, 4), at);
+    t.both(kPages + 0x14, 4, 0x55a27009);
+    t.isp = kStack;
+    t.pc = kCode;
+    t.step(Tester::make(Tester::kLoad, 2));
+    check("access error without a flush", t.pc, handler(2));
+    checkWalk(t.bus.walk, {});
+    t.isp = kStack;
+    t.pc = kCode;
+    t.dfc = 5;
+    t.step(Tester::make(Tester::kPflush, 0, 1));
+    t.step(Tester::make(Tester::kLoad, 2));
+    check("no access error after PFLUSH", t.error.taken, 0);
+
+    // A write on a protected page (UM 8-29, 5)
+    begin("write-protected by the root descriptor");
+    map(at, 1, 0x55a27009, 0xf, 0xb);
+    t.sr = 0;
+    t.a[0] = at + 4;
+    t.step(Tester::make(Tester::kStorePre, 4));
+    const uint32_t sp = kStack - 60;
+    check("SSW", t.bus.ram.get(sp + 0xc, 2), 0x0401);
+    check("PC", t.bus.ram.get(sp + 2, 4), kCode + 2);
+    check("write-backs", t.bus.ram.get(sp + 0xe, 4), 0x00000081);
+    check("write-back 1", t.bus.ram.get(sp + 0x12, 2), 0);
+    check("address", t.bus.ram.get(sp + 0x20, 4), at);
+    check("data", t.bus.ram.get(sp + 0x24, 4), 0x01020304);
+
+    // PTEST (UM 3-6, 3-7): all bits of the page descriptor, W of the pointer descriptor
+    begin("PTESTR");
+    map(at, 5, 0x55a27781 | kG, 0xb, 0xf);
+    t.a[0] = at;
+    t.step(Tester::make(Tester::kPtest, 0, 0));
+    check("MMUSR", t.mmusr, 0x55a27785 | kG);
+    t.a[0] = 0x00000100; // DTT1
+    t.step(Tester::make(Tester::kPtest, 0, 0));
+    check("MMUSR of a transparent address", t.mmusr, 3);
+    t.a[0] = at + 0x40000; // the next pointer descriptor, which is 0
+    t.step(Tester::make(Tester::kPtest, 0, 0));
+    check("MMUSR of an invalid descriptor", t.mmusr & 0x81f, 0);
+    t.a[0] = at;
+    t.step(Tester::make(Tester::kPtest, 0, 0), 1);
+    check("MMUSR after a bus error", t.mmusr, 0x800);
+}
+
+// The entries of a set: the fifth page takes the place of one of four (UM 3-29)
+void testReplacement() {
+    begin("five pages of a set");
+    for (uint32_t i = 0; i < 6; i++) map(0x12005000 + i * 0x10000, 5, 0x00020009 + (i << 12));
+    // Page indexes 5, $15, $25, $35, and 5 and $15 of the next pointer descriptor, which has the same page table
+    t.both(pointerOf(0x12045000), 4, kPages | 0xb);
+    t.both(pointerOf(0x12005000), 4, kPages | 0xb);
+    t.both(rootOf(0x12005000, 5), 4, kPointers | 0xb);
+    const auto touch = [](uint32_t i) {
+        t.a[0] = 0x12005000 + i * 0x10000;
+        t.step(Tester::make(Tester::kLoad, 4));
+        return !t.bus.walk.empty();
+    };
+    // In the model the fifth access could replace another one, so only the first five are compared with it
+    for (uint32_t i = 0; i < 4; i++) check("search for a new page", touch(i), 1);
+    for (uint32_t i = 0; i < 4; i++) check("search for a page in the ATC", touch(i), 0);
+    check("search for the fifth page", touch(4), 1);
+    check("search for the fifth page again", touch(4), 0);
+    // PTEST does not tell what is in the ATC, so look at the four with an access of the Cpu alone
+    int missing = 0;
+    for (uint32_t i = 0; i < 4 && !missing; i++) { // up to the first one, as its search replaces another one
+        t.clear();
+        t.a[0] = 0x12005000 + i * 0x10000;
+        const Tester::Instruction load = Tester::make(Tester::kLoad, 4);
+        t.both(t.pc, 2, load.words[0]);
+        t.load();
+        t.clear();
+        t.cpu.step();
+        missing += !t.bus.walk.empty();
+    }
+    check("one of the four was replaced", (unsigned long)missing, 1);
+
+    // An invalid entry comes first (UM 3-29)
+    begin("the flushed entry is replaced");
+    for (uint32_t i = 0; i < 4; i++) map(0x12005000 + i * 0x10000, 5, 0x00020009 + (i << 12));
+    t.both(pointerOf(0x12045000), 4, kPages | 0xb);
+    for (uint32_t i = 0; i < 4; i++) touch(i);
+    t.a[0] = 0x12025000;
+    t.step(Tester::make(Tester::kPflush, 0, 1));
+    check("search for the fifth page", touch(4), 1);
+    for (uint32_t i = 0; i < 5; i++) {
+        if (i != 2) check("search for a page that was not flushed", touch(i), 0);
+    }
+}
+
+// MOVEC and reset change no entry (UM 3-31, 3-34)
+void testKeptEntries() {
+    begin("entries after MOVEC and reset");
+    const uint32_t at = 0x12345678;
+    map(at, 5, 0x00027009, 0xb, 0xb);
+    t.a[0] = at;
+    t.step(Tester::make(Tester::kLoad, 4));
+    t.d[0] = 0x3c000000 | kTables;
+    t.step(Tester::make(Tester::kMovecTo, 4, 0x807));
+    t.step(Tester::make(Tester::kLoad, 4));
+    check("no search with another SRP", t.bus.walk.empty(), 1);
+    t.cpu.reset();
+    t.mmu.reset();
+    m68k::Mmu040Registers r;
+    t.cpu.getMmu040Registers(r);
+    check("TC after reset", r.tc, 0);
+    check("ITT1 after reset", r.itt1, 0x00ff4000);
+    t.pc = kCode;
+    r = t.registers();
+    r.tc = kTcE;
+    r.itt1 |= 0x8000;
+    r.dtt1 |= 0x8000;
+    t.set(r);
+    t.a[0] = at;
+    t.step(Tester::make(Tester::kLoad, 4));
+    check("no search after reset", t.bus.walk.empty(), 1);
+}
+
+// ---- Instruction fetches. How far ahead the core reads is not known, so the accesses are only looked at for the page
+
+void testFetch() {
+    // Logical $12344000 -> $55A26000, $12345000 -> $55A28000. Supervisor code at kCode jumps there with RTE
+    const uint32_t first = 0x12344000, second = 0x12345000;
+    static const struct {
+        const char* name;
+        uint32_t secondBits; // of the descriptor of the second page
+        uint16_t words[2];   // the last two of the first page
+        uint32_t faultPc;    // in the frame
+        int vector;
+        int steps;           // after the RTE
+        uint32_t pc;         // without an exception
+    } kCases[] = {
+        {"NOP, NOP, then the next page", 0x9, {0x4e71, 0x4e71}, 0, 0, 3, 0x12345002},
+        {"NOP, NOP, next page invalid", 0, {0x4e71, 0x4e71}, 0x12345000, 2, 3, 0},
+        {"extension word on the invalid page", 0, {0x4e71, 0x0640}, 0x12344ffe, 2, 3, 0}, // ADDI.W #,D0
+        {"extension word on the next page", 0x9, {0x4e71, 0x0640}, 0, 0, 2, 0x12345002},
+        // A word that is not used is no access error (UM 8-6)
+        {"BRA before the invalid page", 0, {0x4e71, 0x60f0}, 0, 0, 2, 0x12344ff0},
+        {"supervisor page and user code", 0x89, {0x4e71, 0x4e71}, 0x12345000, 2, 3, 0},
+        {"a protected page can be executed", 0xd, {0x4e71, 0x4e71}, 0, 0, 3, 0x12345002},
+    };
+    for (const auto& c : kCases) {
+        cases++;
+        begin(c.name);
+        map(first, 1, 0x55a26009, 0xb, 0xb);
+        map(second, 1, 0x55a28000 | c.secondBits, 0xb, 0xb);
+        for (uint32_t i = 0; i < 0x3000; i += 2) t.both(0x55a26000 + i, 2, 0x4e71);
+        t.both(0x55a26ffc, 2, c.words[0]);
+        t.both(0x55a26ffe, 2, c.words[1]);
+        m68k::Mmu040Registers r = t.registers();
+        r.itt1 = 0x0000a000; // only supervisor code at $00xxxxxx is transparent
+        t.set(r);
+        // RTE with a frame $0
+        t.both(kStack - 8, 2, 0);
+        t.both(kStack - 6, 4, first + 0xffc);
+        t.both(kStack - 2, 2, 0);
+        t.both(kCode, 2, 0x4e73);
+        t.pc = kCode;
+        t.sr = 0x2700;
+        t.isp = kStack - 8;
+        t.load();
+        t.clear();
+        int v = 0;
+        m68k::Registers now;
+        for (int i = 0; i <= c.steps && !v; i++) {
+            t.cpu.step();
+            t.cpu.getRegisters(now);
+            if (now.pc >= handler(2) && now.pc < handler(256)) v = (int)((now.pc - handler(0)) / 16);
+            if (!v && c.vector == 0 && now.pc == c.pc) break;
+        }
+        check("vector", (unsigned long)v, (unsigned long)c.vector);
+        if (!v) check("PC", now.pc, c.pc);
+        bool outside = false;
+        for (uint32_t x : t.bus.fetches) {
+            if ((x & kMask) >= kFrames && x - 0x55a26000 >= 0x3000) outside = true;
+        }
+        check("instruction words from other physical addresses", outside, 0);
+        const Walk head(t.bus.walk.begin(), t.bus.walk.begin() + std::min<long>(3, (long)t.bus.walk.size()));
+        checkWalk(head, {rd(rootOf(first, 1), kPointers | 0xb), rd(pointerOf(first), kPages | 0xb),
+                         rd(kPages + 0x10, 0x55a26009)});
+        check("at most one search for each page", t.bus.walk.size() <= 6, 1);
+        if (v == 2) {
+            const uint32_t sp = now.ssp;
+            check("SSP", sp, kStack - 60);
+            check("frame: SR", t.bus.ram.get(sp, 2), 0);
+            check("frame: PC", t.bus.ram.get(sp + 2, 4), c.faultPc);
+            check("frame: SSW without the size", t.bus.ram.get(sp + 0xc, 2) & ~0x60u, 0x0502);
+            check("frame: write-backs", t.bus.ram.get(sp + 0xe, 4), 0);
+            check("frame: write-back 1", t.bus.ram.get(sp + 0x12, 2), 0);
+            check("frame: fault address", t.bus.ram.get(sp + 0x14, 4), second);
+            // The handler loads the page and returns
+            t.both(kPages + 0x14, 4, 0x55a28009);
+            t.both(now.pc, 2, 0xf518); // PFLUSHA
+            t.both(now.pc + 2, 2, 0x4e73);
+            t.isp = sp;
+            t.pc = now.pc;
+            t.sr = 0x2700;
+            t.load();
+            for (int i = 0; i < 3; i++) t.cpu.step();
+            t.cpu.getRegisters(now);
+            check("PC after the return", now.pc, 0x12345002);
+            check("SSP after the return", now.ssp, kStack);
+        }
+    }
+
+    // Instructions and data have their own entries (UM 3-1) and TTRs. A PC-relative operand is data (UM 3-30, 8-28)
+    begin("PC-relative operand");
+    map(first, 5, 0x55a26009, 0xb, 0xb);
+    t.both(0x55a26100, 4, 0x203a00fe); // MOVE.L ($100,PC),D0
+    t.both(0x55a26200, 4, 0xcafe0000);
+    t.both(0x55a26104, 4, 0x4e714e71);
+    t.both(kCode, 2, 0x4ef9); // JMP
+    t.both(kCode + 2, 4, first + 0x100);
+    m68k::Mmu040Registers r = t.registers();
+    r.itt1 = 0x0000a000;
+    t.set(r);
+    cases++;
+    t.load();
+    t.clear();
+    t.cpu.step();
+    check("one search for the code", t.bus.walk.size(), 3);
+    t.bus.clear();
+    t.cpu.step();
+    m68k::Registers now;
+    t.cpu.getRegisters(now);
+    check("D0", now.d[0], 0xcafe0000);
+    check("one search for the operand", t.bus.walk.size(), 3);
+    check("function code of the operand", t.bus.bytes.count(ByteAccess{0x55a26200, false, 5}), 1);
+}
+
+// Exception processing goes through the data MMU: a frame that cannot be written gives an access error, and one of the
+// access error itself stops the processor (UM 8-7)
+void testStack() {
+    const uint32_t stack = 0x12345000; // its page is invalid below, resident above
+    begin("access error during the access error");
+    map(stack - 0x1000, 5, 0, 0xb, 0xb);
+    map(stack, 5, 0x55a28019, 0xb, 0xb);
+    t.isp = stack + 16;
+    t.a[0] = stack - 0x100; // the frame of the error goes there, too
+    t.both(kCode, 2, 0x2010); // MOVE.L (A0),D0
+    t.load();
+    cases++;
+    t.cpu.step();
+    check("halted", t.cpu.halted(), 1);
+
+    begin("TRAP on a translated stack");
+    map(stack, 5, 0x55a28009, 0xb, 0xb);
+    t.isp = stack + 0x100;
+    t.both(kCode, 2, 0x4e41);
+    t.load();
+    t.clear();
+    cases++;
+    t.cpu.step();
+    m68k::Registers r;
+    t.cpu.getRegisters(r);
+    check("PC", r.pc, handler(33));
+    check("frame", t.bus.ram.get(0x55a280fe, 2), 33 * 4);
+    checkWalk(t.bus.walk, {rd(rootOf(stack, 5), kPointers | 0xb), rd(pointerOf(stack), kPages | 0xb),
+                           rd(kPages + 0x14, 0x55a28009), wr(kPages + 0x14, 0x55a28019)});
+}
+
+// PFLUSH and PTEST in user mode (PRM 6-35, 6-70): vector 8, and the ATC stays as it is
+void testPrivilege() {
+    static const uint16_t kWords[] = {0xf500, 0xf508, 0xf510, 0xf518, 0xf548, 0xf568};
+    for (uint16_t word : kWords) {
+        cases++;
+        begin("user mode");
+        map(0x12345678, 1, 0x55a27009, 0xb, 0xb);
+        t.sr = 0;
+        t.a[0] = 0x12345678;
+        t.step(Tester::make(Tester::kLoad, 4));
+        const uint32_t pc = t.pc;
+        t.both(pc, 2, word);
+        t.load();
+        t.clear();
+        t.cpu.step();
+        m68k::Registers r;
+        t.cpu.getRegisters(r);
+        check("PC", r.pc, handler(8));
+        check("stacked PC", t.bus.ram.get(r.ssp + 2, 4), pc);
+        check("table accesses", t.bus.walk.size(), 0);
+        for (uint32_t i = 0; i < 8; i++) t.both(kStack - 8 + i, 1, t.bus.ram.get(kStack - 8 + i, 1));
+        t.step(Tester::make(Tester::kLoad, 4));
+        check("the entry is there", t.bus.walk.empty(), 1);
+    }
+}
+
+// ---- Random
+
+struct Pool { // logical addresses that are used until the next PFLUSHA
+    uint32_t page[6];
+};
+
+uint32_t high(Random& g) { return g.next() & ~kMask; } // the bits of a physical address that the memory ignores
+
+void fillTables(Random& g) {
+    for (uint32_t root : {kRootU, kRootS}) {
+        for (uint32_t i = 0; i < 128; i++) {
+            const uint32_t type = g.chance(4) ? (uint32_t)g.below(2) : 2 + (uint32_t)g.below(2);
+            t.both(root + 4 * i, 4, high(g) | (kPointers + 0x200 * (uint32_t)g.below(kPointerTables)) |
+                                        (g.next() & 0x1f0) | (g.chance(50) ? kU : 0) | (g.chance(6) ? kW : 0) | type);
+        }
+    }
+    for (uint32_t i = 0; i < 128 * (uint32_t)kPointerTables; i++) {
+        const uint32_t type = g.chance(4) ? (uint32_t)g.below(2) : 2 + (uint32_t)g.below(2);
+        t.both(kPointers + 4 * i, 4, high(g) | (kPages + 0x100 * (uint32_t)g.below(kPageTables)) | (g.next() & 0x70) |
+                                         (g.chance(50) ? kU : 0) | (g.chance(6) ? kW : 0) | type);
+    }
+    const auto page = [&](bool indirect) -> uint32_t {
+        if (indirect && g.chance(15)) return high(g) | (kIndirects + 4 * (uint32_t)g.below(kIndirectCount)) | kIndirect;
+        uint32_t v = high(g) | kFrames | (g.next() & 0x1ff60);
+        if (g.chance(12)) v |= kS;
+        if (g.chance(10)) v |= kW;
+        if (g.chance(50)) v |= g.chance(50) ? kU | kM : kU;
+        return v | (g.chance(6) ? 0u : g.chance(4) && !indirect ? 2u : 1 + 2 * (uint32_t)g.below(2));
+    };
+    for (uint32_t i = 0; i < 64 * (uint32_t)kPageTables; i++) t.both(kPages + 4 * i, 4, page(true));
+    for (uint32_t i = 0; i < (uint32_t)kIndirectCount; i++) t.both(kIndirects + 4 * i, 4, page(false));
+}
+
+// Bit 17 is set, as physical addresses are the same without translation. The highest byte is never 0 (DTT1)
+uint32_t randomPage(Random& g) {
+    static const uint32_t kIndexes[] = {32, 33, 34, 35, 48, 49, 50, 60};
+    return ((uint32_t)g.below(6) * 19 + 5) << 25 | (uint32_t)g.below(4) * 37 << 18 | kIndexes[g.below(8)] << 12;
+}
+
+uint32_t randomTt(Random& g, bool instruction) {
+    uint32_t v = g.next() & 0xffffffff;
+    if (g.chance(60)) v &= ~kTtE;
+    if (g.chance(60)) v &= ~kW;
+    // Not the area of the stack and the vectors, and not all of memory
+    v = (v & 0xff08ffff) | (g.next() & 0x000f0000);
+    if (!instruction && !((v >> 24) & 0xf0)) v |= 0x40000000;
+    return v;
+}
+
+void testRandom(long steps, bool translation) {
+    Random g(163);
+    begin(translation ? "random" : "random, translation off", translation ? kTcE : 0);
+    fillTables(g);
+    Pool pool = {};
+    unsigned long errors[3] = {0, 0, 0}, searches = 0, busErrors = 0, second = 0, hits = 0, ops[Tester::kOps] = {};
+    for (long n = 0; n < steps && failures < 40; n++) {
+        if (n % 40 == 0) {
+            for (uint32_t& p : pool.page) p = randomPage(g);
+            if (n % 2000 == 0) fillTables(g);
+            if (translation) t.step(Tester::make(Tester::kPflush, 0, 3));
+            t.sr = 0x2700;
+            if (translation) { // a change of the page size needs a flush (UM 3-29)
+                t.d[0] = (g.chance(90) ? kTcE : 0) | (g.chance(50) ? kTcP : 0) | (g.next() & 0x3fff0000);
+                t.step(Tester::make(Tester::kMovecTo, 4, 0x003));
+            }
+        }
+        // Registers
+        t.pc = kCode;
+        t.isp = kStack;
+        t.sr = (uint16_t)((g.chance(50) ? 0x2000 : 0) | (g.next() & 0x071f));
+        for (uint32_t& x : t.d) x = g.chance(20) ? 0 : g.next();
+        const uint32_t page = t.mmu.tc() & kTcP ? 0x2000 : 0x1000;
+        const auto address = [&](int size) {
+            const uint32_t base = pool.page[g.below(6)];
+            if (g.chance(20)) return (base & ~(page - 1)) + page - 16 + (uint32_t)g.below(16); // near the end
+            return base + (uint32_t)(g.below(0x1000 / 16 - 2) * 16 + g.below(16) / (g.chance(50) ? 1 : size) * size);
+        };
+        const Op op = (Op)g.below(translation ? Tester::kRte : Tester::kPtest);
+        const int size = op == Tester::kTas ? 1 : 1 << g.below(3);
+        t.a[0] = address(size);
+        t.a[1] = address(size);
+        const uint32_t set = page == 0x2000 ? 13 : 12;
+        // Not two pages in the same set, as the second could replace the first
+        if (((t.a[0] >> set) & 15) == ((t.a[1] >> set) & 15)) t.a[1] = t.a[0] ^ 0x100;
+        if (op == Tester::kCas) t.a[0] &= ~(uint32_t)(size - 1);
+        if (op == Tester::kStorePre) t.a[0] += (uint32_t)size;
+        static const uint32_t kCodes[] = {0, 1, 2, 3, 4, 5, 6};
+        t.sfc = kCodes[g.below(7)];
+        t.dfc = kCodes[g.below(7)];
+        int variant = 0;
+        if (op >= Tester::kPtest || op == Tester::kMovesLoad || op == Tester::kMovesStore) t.sr |= 0x2000;
+        if (op == Tester::kPtest || op == Tester::kPflush) {
+            static const uint32_t kDefined[] = {1, 2, 5, 6};
+            t.dfc = kDefined[g.below(4)];
+            variant = op == Tester::kPtest ? g.below(2) : g.chance(80) ? g.below(2) : g.below(4);
+            if (op == Tester::kPtest && !(t.mmu.tc() & kTcE)) continue; // undefined (UM 3-4)
+        }
+        if (op == Tester::kMovecTo || op == Tester::kMovecFrom) {
+            static const int kControls[] = {0x003, 0x004, 0x005, 0x006, 0x007, 0x805, 0x806, 0x807};
+            variant = kControls[g.below(8)];
+            if (op == Tester::kMovecTo) {
+                switch (variant) {
+                case 0x003: t.d[0] = t.mmu.tc() | (g.next() & 0xffff3fff); break; // bits that do not exist
+                case 0x004: t.d[0] = randomTt(g, true); break;
+                case 0x005: t.d[0] = t.mmu.tt(Mmu::kInstruction, 1); break;
+                case 0x006: t.d[0] = randomTt(g, false); break;
+                case 0x007: t.d[0] = t.mmu.tt(Mmu::kData, 1); break;
+                case 0x806: t.d[0] = high(g) | (g.chance(50) ? kRootU : kRootS) | (g.next() & 0x1ff); break;
+                case 0x807: t.d[0] = high(g) | (g.chance(50) ? kRootU : kRootS) | (g.next() & 0x1ff); break;
+                }
+                if (!translation && t.d[0] & kTtE && (variant == 0x004 || variant == 0x006)) t.d[0] &= ~kTtE;
+            }
+        }
+        if (op == Tester::kCas) { // D1 = operand
+            Mmu copy = t.mmu;
+            const Ram ram = t.memory.ram;
+            const Result r = copy.access(t.a[0], t.sr & 0x2000 ? 5 : 1, kReadModifyWrite);
+            t.memory.ram = ram;
+            t.d[1] = t.memory.ram.get(r.physical, size);
+        }
+        const int fail = translation && g.chance(4) ? g.below(8) : -1;
+        t.step(Tester::make(op, size, variant), fail);
+        ops[op]++;
+        if (fail >= 0 && (int)t.bus.walk.size() > fail) busErrors++;
+        if (t.bus.walk.empty()) hits++;
+        else searches++;
+        if (t.twoPages) second++;
+        if (t.error.taken) errors[t.error.ssw & kSswMa ? 2 : t.error.writeBack ? 1 : 0]++;
+        for (int k = 0; t.error.taken && k < 4 && failures < 40; k++) {
+            if (g.chance(30)) break; // the next instruction meets the ATC as it is
+            const bool movem = (t.error.ssw & kSswCm) != 0;
+            const uint32_t back = t.error.pc;
+            t.handle();
+            if (t.error.taken) continue; // MOVEM on the next page
+            if (back == kCode && !movem) t.step(Tester::make(op, size, variant));
+        }
+        for (int which = 1; which < 7; which++) { // a full set: which entry was replaced is not known
+            if (which == 3 || which == 4) continue;
+            bool replaced = false;
+            for (uint32_t k = 0; k < 16; k++) replaced = replaced || t.mmu.replaced(k << set, which);
+            if (!replaced) continue;
+            t.sr = 0x2700;
+            t.isp = kStack;
+            t.pc = kCode;
+            t.step(Tester::make(Tester::kPflush, 0, 3));
+        }
+    }
+    if (failures) return;
+    if (translation) {
+        for (unsigned long e : errors) check("access errors of a kind: at least 300", e >= 300, 1);
+        check("bus errors in searches: at least 300", busErrors >= 300, 1);
+        check("instructions with a search: at least 5000", searches >= 5000, 1);
+        check("instructions without one: at least 5000", hits >= 5000, 1);
+    }
+    check("operands on two pages: at least 300", second >= 300, 1);
+    printf("  %s: %lu with a search, %lu without, access errors %lu read %lu write %lu second page, %lu bus errors, %lu "
+           "on two pages\n", test, searches, hits, errors[0], errors[1], errors[2], busErrors, second);
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    const bool off = argc > 1 && !strcmp(argv[1], "--off"); // only what a core without translation can do
+    if (!off) {
+        testLiteral();
+        testReplacement();
+        testKeptEntries();
+        testFetch();
+        testStack();
+        testPrivilege();
+    }
+    if (!failures) testRandom(20000, false);
+    if (!failures && !off) testRandom(300000, true);
+    printf("%s: %lu cases, %d failures\n", failures ? "FAIL" : "PASS", cases, failures);
+    return failures != 0;
+}
