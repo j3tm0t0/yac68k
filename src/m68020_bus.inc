@@ -112,13 +112,20 @@ uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
     if (MODEL == 4) return readCycles040<S, FAST>(addr, fc); // src/m68040_fault.inc
     if (MODEL == 3 && XLATE && DATA && dataCacheOn()) return dcRead(addr, S, fc, FAST); // src/m68030_cache.inc
     uint32_t v = 0;
+    if (MODEL == 3 && XLATE && FAST && hostRead_) {
+        if (const uint8_t* p = hostOperand<S>(addr, fc, false)) { // src/m68030_mmu.inc
+            for (int i = 0; i < S; i++) v = (v << 8) | p[i];
+            return v;
+        }
+    }
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
         if (MODEL == 3 && XLATE) a = translate(a, fc, false, busLocked_);
         CycleClass c;
         const uint8_t* p = cyclePage(a, fc, false, c);
         if (!FAST) p = nullptr;
-        int n = cycleBytes(a, fc, p != nullptr, c.width);
+        // The 68060: aligned pieces, as the 68040 (UM60 7-9)
+        int n = MODEL >= 4 ? pieceBytes040(a, left) : cycleBytes(a, fc, p != nullptr, c.width);
         if (n > left) n = left;
         chargeCycle(c, n, false);
         uint32_t part;
@@ -144,13 +151,19 @@ void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
         dcWrite(addr, S, v, fc, FAST);
         return;
     }
+    if (MODEL == 3 && XLATE && FAST && hostWrite_) {
+        if (uint8_t* p = hostOperand<S>(addr, fc, true)) {
+            for (int i = S - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
+            return;
+        }
+    }
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
         if (MODEL == 3 && XLATE) a = translate(a, fc, true, busLocked_);
         CycleClass c;
         uint8_t* p = cyclePage(a, fc, true, c);
         if (!FAST) p = nullptr;
-        int n = cycleBytes(a, fc, p != nullptr, c.width);
+        int n = MODEL >= 4 ? pieceBytes040(a, left) : cycleBytes(a, fc, p != nullptr, c.width);
         if (n > left) n = left;
         chargeCycle(c, n, true);
         uint32_t part = v >> (8 * (left - n));

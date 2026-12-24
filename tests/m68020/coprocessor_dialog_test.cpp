@@ -706,7 +706,7 @@ void testExceptions() {
     bus.poke(kStack - 18, 4, kCode + 0x20);
     runTo(kCode + 0x220);
 
-    // Choice (README, "CPU model"): a change of flow empties the cache holding register, so the instruction goes on
+    // Choice (README, "MC68020"): a change of flow empties the cache holding register, so the instruction goes on
     // with the words in memory, not with a long word that was fetched before
     NAME("the holding register and RTE");
     start({0xf295, 0x0100});

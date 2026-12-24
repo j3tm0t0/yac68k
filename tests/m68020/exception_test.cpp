@@ -426,10 +426,10 @@ void testTrace() {
         {"T0: ORI to SR", {0x007c, 0x0001}, 2, 0x6000, true, CODE + 4, 0x6001},
         {"T0: ANDI to SR", {0x027c, 0xfffe}, 2, 0x6001, true, CODE + 4, 0x6000},
         {"T0: EORI to SR", {0x0a7c, 0x0001}, 2, 0x6000, true, CODE + 4, 0x6001},
-        // STOP and RTE write SR too (UM 6-9: "SR manipulations"; README "CPU model"): STOP takes the trace and does
+        // STOP and RTE write SR too (UM 6-9: "SR manipulations"; README "MC68020"): STOP takes the trace and does
         // not stop, as with T1
         {"T0: STOP", {0x4e72, 0x2000}, 2, 0x6700, true, CODE + 4, 0x2000},
-        // T1 T0 = 11 is reserved (UM Table 6-2); yac68k traces every instruction, as 10 (README "CPU model")
+        // T1 T0 = 11 is reserved (UM Table 6-2); yac68k traces every instruction, as 10 (README "MC68020")
         {"T1 T0 = 11: NOP", {NOP}, 1, 0xc000, true, CODE + 2, 0xc000},
         {"T1 T0 = 11: ORI to SR", {0x007c, 0x0001}, 2, 0xe000, true, CODE + 4, 0xe001},
         // STOP with T1 = 1 loads SR, takes the trace and does not stop (UM 6-10)
@@ -962,7 +962,7 @@ void testRte() {
     }
 }
 
-// ---- The stack that S and M select (PRM 1-10, 1-11; README "CPU model") ----
+// ---- The stack that S and M select (PRM 1-10, 1-11; README "MC68020") ----
 
 struct SrCase {
     const char* name;

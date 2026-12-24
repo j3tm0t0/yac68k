@@ -3,6 +3,8 @@
 
 #include "yac68k/m68040.h"
 #include "yac68k/m68040_fpu.h"
+#include "yac68k/m68060.h"
+#include "yac68k/m68060_fpu.h"
 #include "yac68k/m68k.h"
 #include "yac68k/m68k_internal.h"
 
@@ -23,8 +25,8 @@
 namespace m68k {
 namespace detail {
 
-// MODEL: 0 for the MC68000, 1 for the MC68010, 2 for the MC68020 and MC68EC020, 3 for the MC68030, 4 for the MC68040.
-// Core<MODEL> adds no data members to
+// MODEL: 0 for the MC68000, 1 for the MC68010, 2 for the MC68020 and MC68EC020, 3 for the MC68030, 4 for the MC68040,
+// 6 for the MC68060. Core<MODEL> adds no data members to
 // CpuCore, so that Cpu can hold any model's core in the same storage. MODEL >= 1 is code for the 68010 and later;
 // where the 68020 differs from the 68010, the code tests MODEL == 1 or MODEL >= 2.
 template <int MODEL> class Core : public CpuCore {
@@ -44,11 +46,20 @@ public:
     static uint16_t formatWord(int format, int v) { return (uint16_t)((format << 12) | (((uint32_t)v * 4) & 0x0fff)); }
 
     // SR: T0 and M exist on the 68020 and later only (CpuCore::getSR() / setSR() decide at run time, for the state
-    // functions)
+    // functions). The 68060 has no T0, and stores M without a second stack (UM60 3-4, 11-1)
     uint16_t getSR() const { return MODEL >= 2 ? CpuCore::getSR() : getSR68000(); }
     void setSR(uint16_t sr) {
-        if (MODEL >= 2) setSR68020(sr);
+        if (MODEL == 6)
+            mflag_ = (sr & 0x1000) != 0;
+        else if (MODEL >= 2)
+            setSR68020(sr);
         setSR68000(sr);
+    }
+    void setMaster(bool m) {
+        if (MODEL == 6)
+            mflag_ = m;
+        else
+            CpuCore::setMaster(m);
     }
 
     // Address bits on the bus: 24 on the 68000 and 68010 (a constant), 32 on the 68020, 24 on the 68EC020
@@ -433,6 +444,11 @@ public:
     YAC68K_HOT uint32_t translate(uint32_t la, int fc, bool write, bool rmw);
     YAC68K_NOINLINE uint32_t translateSlow(uint32_t la, int fc, bool write, bool rmw);
     static bool ttMatch(uint32_t tt, uint32_t la, int fc, bool write, bool rmw);
+    // The fast path of translated accesses
+    YAC68K_HOT int knownEntry(uint32_t la, int fc, uint32_t entries) const;
+    void learnEntry(int i, uint32_t la, int fc);
+    uint8_t classOf(const CycleClass& c) const;
+    template <int S> YAC68K_HOT uint8_t* hostOperand(uint32_t addr, int fc, bool write);
     int atcVictim();
     int atcLoad(uint32_t la, int fc, bool wr, int slot);
     YAC68K_NOINLINE uint32_t searchCaught(uint32_t la, int fc, bool wr, MmuProbe* probe = nullptr);
@@ -467,6 +483,15 @@ public:
     void copyLine040(uint32_t from, uint32_t to);
     void opPflush040(uint16_t op);
     void opPtest040(uint16_t op);
+    // 68060 (src/m68060_core.inc, src/m68060_ops.inc)
+    void powerOn060();
+    void reset060();
+    [[noreturn]] void accessError060(uint32_t addr, bool write, int fc);
+    [[noreturn]] void addressError060(uint32_t addr);
+    void rte060();
+    void movec060(uint16_t op);
+    static bool privileged060(uint16_t op);
+    void opPrivileged060(uint16_t op);
     // 68040, bus errors (src/m68040_fault.inc)
     static constexpr uint32_t UNDO_COUNT = 3, UNDO_CCR = 0x1000, UNDO_SYSTEM = 0x2000, UNDO_TRACE = 0x4000,
                               UNDO_INTERRUPT = 0x8000, UNDO_FIELD = 0x10000, UNDO_MOVEM = 0x20000,
@@ -513,6 +538,9 @@ public:
     }
     uint32_t matchTtr040(uint32_t la, int fc);
     int slot040(uint32_t la, int fc, bool& hit);
+    YAC68K_HOT int knownEntry040(uint32_t la, int fc, uint8_t need);
+    void learnEntry040(int i, uint32_t la, int fc);
+    YAC68K_HOT uint8_t* hostOperand040(uint32_t addr, int size, int fc, uint8_t need);
     uint32_t loadAtc040(int i, uint32_t la, int fc, bool write);
     bool translate040(uint32_t la, int fc, bool write, uint32_t& pa, uint8_t& mode);
     uint32_t searchTables040(uint32_t la, int fc, bool write);
@@ -613,8 +641,9 @@ struct Table68000 {
     static Handler lineF();
 };
 
-// The same for the MC68010, MC68020 (and 68EC020), MC68030 and MC68040. Declared in every build, defined only in builds
-// with YAC68K_WITH_68010, _68020, _68030 or _68040. A table is built when a Cpu first becomes that model
+// The same for the MC68010, MC68020 (and 68EC020), MC68030, MC68040 and MC68060. Declared in every build, defined only
+// in builds with YAC68K_WITH_68010, _68020, _68030, _68040 or _68060. A table is built when a Cpu first becomes that
+// model
 #define YAC68K_TABLE_STRUCT(T, M)                                                                                      \
     struct T {                                                                                                         \
         using Handler = Core<M>::Handler;                                                                              \
@@ -631,6 +660,7 @@ YAC68K_TABLE_STRUCT(Table68010, 1);
 YAC68K_TABLE_STRUCT(Table68020, 2);
 YAC68K_TABLE_STRUCT(Table68030, 3);
 YAC68K_TABLE_STRUCT(Table68040, 4);
+YAC68K_TABLE_STRUCT(Table68060, 6);
 #undef YAC68K_TABLE_STRUCT
 
 } // namespace detail
