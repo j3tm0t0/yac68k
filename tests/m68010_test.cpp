@@ -1780,6 +1780,26 @@ void testAddressErrorMoved() {
     }
 }
 
+// An address error of a PC-relative read, run again by RTE with RR clear, faults again in program space: the second
+// frame is the first one (UM 6.3.10: "another address error exception occurs")
+void testAddressErrorAgainPcRelative() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    start010(cpu, mem, 0x2700, {0x303a, 0x0001}); // MOVE.W 1(PC),D0: the operand at CODE + 3
+    mem.w16(Mem::handler(3), 0x4e73);
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+    const uint32_t f = regs(cpu).ssp;
+    const uint16_t ssw = mem.r16(f + 8);
+    CHECK_EQ(ssw & 7, 6u); // supervisor program
+    CHECK_EQ(mem.r32(f + 10), CODE + 3);
+    cpu.step(); // RTE: the read again, the same address error
+    CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+    CHECK_EQ(regs(cpu).ssp, f);
+    CHECK_EQ(mem.r16(f + 8), ssw);
+    CHECK_EQ(mem.r32(f + 10), CODE + 3);
+}
+
 // Fable's and astra's points on the frame and its continuation:
 // - +32 is the instruction's first word also for MOVE.W D0,-(A0), whose write comes after the next opcode is read;
 // - all 32 bits of the fault address are in the frame (24 on the bus);
@@ -2218,6 +2238,7 @@ int main() {
     testMovemContinuation();
     testTasMovedFault();
     testAddressErrorMoved();
+    testAddressErrorAgainPcRelative();
     testFrameDetails();
     testRteSecondFault();
     testLoopState();
