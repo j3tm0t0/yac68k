@@ -42,8 +42,9 @@ the changes listed under "Unreleased".
 - The instruction and the data cache of the 68040, with write-through, copyback and noncachable pages, and CINV, CPUSH
   and MOVE16 (#167). The caches are not in `CpuState`: a state saved with dirty lines loses data, and `loadState()`
   empties the caches without a write to memory. New: `BusClass::cacheInhibit` and `Bus::cacheInhibit()`, with defaults,
-  and `Cpu::hasDirtyCacheLines()`. `M68040Unit` grows to about 11,500 bytes; `sizeof(Cpu)` stays. `extensionSize()`
-  grows by 16 bytes (#166).
+  `Cpu::hasDirtyCacheLines()`, and `Cpu::cacheSnoopRead()` and `cacheSnoopWrite()` for devices that use the memory
+  directly (#168); `Cpu::setCacheDisabled()` works on the 68040 too. `M68040Unit` grows to about 11,500 bytes;
+  `sizeof(Cpu)` stays. `extensionSize()` grows by 16 bytes (#166).
 - Bus errors of the 68040: the access error with frame $7 and its RTE ([README](README.md#cpu-model)). `sizeof(Cpu)`
   grows by 8 bytes (#165).
 - `CpuState` version 6, for what the models after 1.1 add: `failedFetch` (#165) and `failedFetchAtc` (#163). `loadState()`
