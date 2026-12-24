@@ -13,6 +13,7 @@
 // undefined are left out, and a MOVE to CCR follows.
 //
 // UM: M68060 User's Manual, PRM: M68000 Family Programmer's Reference Manual.
+#include <initializer_list>
 #include <stdio.h>
 #include <string.h>
 
@@ -65,7 +66,9 @@ public:
     Record records[2 * kInstructions + 8];
     int count = 0;
     bool finished = false;
-    unsigned long interrupts = 0;
+    unsigned long interrupts = 0;          // taken
+    unsigned long inLock = 0, lastWrites = 0; // accesses to operands with L in BUSCR, and with L and LE
+    unsigned long wrongLock = 0;           // with other bits than the package wants, or a read with LE
     Package package;
 
     explicit Machine(Model model) : cpu(this), model_(model) {
@@ -118,7 +121,8 @@ public:
             }
             if (pc >= kHandlers && pc < kHandlers + 0x400 && !(pc & 3)) {
                 const int vector = (int)(pc - kHandlers) / 4;
-                if (vector != 24 + 2) record(vector);
+                if (vector == 24 + 2) interrupts++;
+                else record(vector);
                 quiet = true;
             }
             if (model_ == Model::M68060) {
@@ -134,7 +138,7 @@ public:
                 random ^= random >> 12, random ^= random << 25, random ^= random >> 27; // xorshift64
                 interrupt = random % 13 == 0;
             }
-            if (interrupt) interrupts++, cpu.setIPL(2);
+            if (interrupt) cpu.setIPL(2);
             cpu.step();
             if (interrupt) cpu.setIPL(0);
         }
@@ -145,12 +149,12 @@ public:
         return c.buscr;
     }
 
-    uint8_t read8(uint32_t a, int) override { return (uint8_t)ram.get(a, 1); }
-    uint16_t read16(uint32_t a, int) override { return (uint16_t)ram.get(a, 2); }
-    uint32_t read32(uint32_t a, int) override { return ram.get(a, 4); }
-    void write8(uint32_t a, uint8_t v, int) override { ram.put(a, 1, v); }
-    void write16(uint32_t a, uint16_t v, int) override { ram.put(a, 2, v); }
-    void write32(uint32_t a, uint32_t v, int) override { ram.put(a, 4, v); }
+    uint8_t read8(uint32_t a, int) override { return (uint8_t)read(a, 1); }
+    uint16_t read16(uint32_t a, int) override { return (uint16_t)read(a, 2); }
+    uint32_t read32(uint32_t a, int) override { return read(a, 4); }
+    void write8(uint32_t a, uint8_t v, int) override { write(a, 1, v); }
+    void write16(uint32_t a, uint16_t v, int) override { write(a, 2, v); }
+    void write32(uint32_t a, uint32_t v, int) override { write(a, 4, v); }
 
 private:
     Model model_;
@@ -161,6 +165,22 @@ private:
 #endif
     m68k::M68060Unit unit60_;
     m68k::M68060Fpu fpu60_;
+
+    uint32_t read(uint32_t a, int size) {
+        checkLock(a, false);
+        return ram.get(a, size);
+    }
+    void write(uint32_t a, int size, uint32_t v) {
+        checkLock(a, true);
+        ram.put(a, size, v);
+    }
+    void checkLock(uint32_t a, bool isWrite) {
+        if (!package.lockBits() || a != package.address()) return;
+        const uint32_t bits = buscr() & 0xa0000000;
+        inLock += bits >> 31;
+        lastWrites += bits == 0xa0000000;
+        if (bits != package.lockBits() || (!isWrite && bits != 0x80000000)) wrongLock++;
+    }
 
     void record(int vector) {
         if (count == (int)(sizeof records / sizeof *records)) return;
@@ -220,7 +240,10 @@ private:
                                           0x80000000, 0x80000001, 0xfffffffe, 0xffffffff};
         switch (below(3)) {
         case 0: return kEdges[below(15)];
-        case 1: return (uint32_t)random() >> below(32);
+        case 1: {
+            const uint32_t v = (uint32_t)random(); // one statement for each number: the order is the same everywhere
+            return v >> below(32);
+        }
         default: return (uint32_t)random();
         }
     }
@@ -428,7 +451,10 @@ private:
         uint64_t d = isSigned ? (uint64_t)((int64_t)(int32_t)q * (int32_t)s) : (uint64_t)q * s;
         const uint32_t size = isSigned && s >> 31 ? 0 - s : s, r = size ? number() % size : 0;
         d = isSigned && d >> 63 ? d - r : d + r;
-        if (below(4) == 0) d = (uint64_t)number() << 32 | number();
+        if (below(4) == 0) {
+            d = (uint64_t)number() << 32;
+            d |= number();
+        }
         const uint32_t dq = below(8), dr = below(8);
         sourceIs(e, s);
         set(dr, (uint32_t)(d >> 32));
@@ -520,6 +546,7 @@ void testPrograms() {
         Machine* const kOthers[] = {&m68040, traced ? &m68040 : &m68020};
         m68060.ram = ram;
         m68060.run(p, seed);
+        check("random programs", "a program does not end on the 68060", m68060.finished);
         check("random programs", "an instruction that the package does not know", !m68060.package.failed);
         check("random programs", "L or LE of BUSCR stays set (UM 7-5)", (m68060.buscr() & 0xa0000000) == 0);
         for (int k = 0; k < (traced ? 1 : 2); k++) {
@@ -531,12 +558,17 @@ void testPrograms() {
         for (int k = 0; k < m68060.count; k++) exceptions[m68060.records[k].vector]++;
         programs++;
     }
+    // At least a read and a write in each sequence, and one last write
+    check("random programs", "BUSCR in the locked accesses (UM 7-5)",
+          m68060.wrongLock == 0 && m68060.lastWrites == m68060.package.locked &&
+              m68060.inLock >= 2 * m68060.package.locked);
     printf("  %lu programs: %lu instructions by software, %lu of them locked; %lu CHK2, %lu division by zero, "
            "%lu trace exceptions; %lu interrupts\n",
            programs, m68060.package.done, m68060.package.locked, exceptions[6], exceptions[5], exceptions[9],
            m68060.interrupts);
     check("random programs", "a kind of exception never came",
-          exceptions[5] > 100 && exceptions[6] > 100 && exceptions[9] > 1000 && m68060.package.locked > 1000);
+          m68060.interrupts > 1000 && exceptions[5] > 100 && exceptions[6] > 100 && exceptions[9] > 1000 &&
+              m68060.package.locked > 1000);
 }
 
 // ---- Literal cases: the results are from the PRM ----
@@ -686,6 +718,9 @@ int main() {
         printf("FAILED: this build has no 68060\n");
         return 1;
     }
+    for (Model model : {Model::M68020, Model::M68040})
+        check("other models", "in the build, but not ready",
+              (model == Model::M68020 ? m68020 : m68040).ready() == m68k::Cpu::modelAvailable(model));
     testLiteral();
     testPrograms();
     printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
