@@ -502,7 +502,7 @@
 
 [MC68040 FPU: FCMP without the destination operand in the frame]
 - return (base >= 0x20 && base <= 0x28) || base == kFcmp;
-+ return base >= 0x20;
++ return base >= 0x20 && base <= 0x28;
 @ fpu_040_test
 
 [MC68040 FPU: FSQRT reports with E1]
@@ -3294,8 +3294,8 @@
 @ m68040/access_error_test
 
 [MC68040 access error: a second write is lost]
-- const bool two = writeFaults_ > 1;
-+ const bool two = false;
+- const int n = writeFaults_;
++ const int n = 1;
 @ m68040/access_error_test
 
 [MC68040 access error: a write after a failed one goes to the Bus]
@@ -4070,8 +4070,24 @@
 + if (rest) w = writeData040(u.physical_[1], a.value, rest, a.fc, true, u.mode_[1]);
 @ m68040/cache_test
 
-[MC68040 caches: after a push error, the second byte of UNPK is lost]
-- first.value |= (v & 0xff) << 8;
+[MC68040 caches: after a push error, the first of two writes is not in the frame]
+- n > 2 ? &u.writes_[1] : nullptr, n > 1
++ nullptr, n > 1
+@ m68040/cache_test
+
+[MC68040 caches: after a push error, the second of two writes is not in the frame]
+- n > 1 ? &u.writes_[n - 1] : nullptr);
++ n > 1 ? &u.writes_[1] : nullptr);
+@ m68040/cache_test
+
+[MC68040 caches: the first of two writes after a push is write-back 1]
+- if (w1 && ((w1->why & M68040Unit::ATC_FAULT) || (a.why & M68040Unit::PUSH))) {
++ if (w1 && (w1->why & M68040Unit::ATC_FAULT)) {
+@ m68040/cache_test
+
+[MC68040 caches: a push error before the write of 5 bytes of a bit field: the write is lost]
+- return w == Written::DONE || w == Written::PUSHED;
++ return w != Written::FAILED;
 @ m68040/cache_test
 
 [MC68040 caches: after a push error, 3 bytes of a bit field are written as such]
@@ -4079,9 +4095,9 @@
 + const int size = 5 - first;
 @ m68040/cache_test
 
-[MC68040 caches: the frame of a push error has a write-back 1]
-- u.writes_[0].why & M68040Unit::PUSH ? nullptr : &u.writes_[0], two ? &u.writes_[1] : nullptr);
-+ &u.writes_[0], two ? &u.writes_[1] : nullptr);
+[MC68040 caches: the frame of a push error has the push as a write-back too]
+- !push ? &u.writes_[0] : n > 2 ? &u.writes_[1] : nullptr,
++ n < 3 || !push ? &u.writes_[0] : &u.writes_[1],
 @ m68040/cache_test
 
 [MC68040 caches: the frame of a push error has no PD0 to PD3]
