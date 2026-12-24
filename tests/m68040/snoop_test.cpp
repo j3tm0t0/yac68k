@@ -6,7 +6,8 @@
 // - cacheSnoopRead() writes the dirty data to memory, and the line is clean afterwards (UM: it supplies the data, and
 //   stays dirty or becomes invalid). cacheSnoopWrite() is the "invalidate" of Table 4-1, but writes a dirty line first
 //   if the device overwrites only a part of it.
-// - A range ends at $FFFFFFFF. A write that fails gives false and no exception; then no line becomes invalid.
+// - A range ends at $FFFFFFFF. A write that fails gives false and no exception; then no line becomes invalid, and
+//   the other dirty lines are written all the same.
 // - A change of the model keeps CDIS if both models have it.
 #include <stdio.h>
 #include <string.h>
@@ -17,8 +18,8 @@ namespace {
 
 using namespace model040;
 
-// Three lines in a row, a line of a set far away, and one with the same set and another tag
-const uint32_t kLine[5] = {0x0100a020, 0x0100a030, 0x0100a040, 0x0100a3c0, 0x0100b030};
+// Three lines in a row, a line of the last set, and one with the same set and another tag
+const uint32_t kLine[5] = {0x0100a020, 0x0100a030, 0x0100a040, 0x0100a3f0, 0x0100b030};
 const int LINES = 5;
 uint32_t before[LINES][4], data[LINES][4]; // memory, and the line
 int dirty[LINES];                          // bits 0 to 3: long words
@@ -198,7 +199,9 @@ void testBusErrors() {
     }
 }
 
-bool deviceResult, deviceWrites;
+enum { NOT_CALLED, CALLED, RETURNED_FALSE, RETURNED_TRUE };
+int deviceState; // of the function in the callback; CALLED if it did not return
+bool deviceWrites;
 uint32_t deviceMemory;
 
 void testOther() {
@@ -213,6 +216,21 @@ void testOther() {
         none("a fast page");
         for (uint32_t w = 0; w < 4; w++) check("memory", in(kLine[0] + 4 * w), data[0][w]);
         expect("setExtension(nullptr)", cpu.setExtension(nullptr, 0));
+    }
+
+    title = "a physical address"; // no translation
+    for (int write = 0; write < 2; write++) {
+        const uint32_t one = 0x01000000, real = 0x0200a000;
+        startMmu();
+        page(one, real, COPYBACK);
+        store(one, 0x01020304);
+        mem.clear();
+        expect("false", write ? cpu.cacheSnoopWrite(one, 8) : cpu.cacheSnoopRead(one, 8));
+        none("the logical address");
+        expect("the line went by its logical address", cpu.hasDirtyCacheLines());
+        expect("false", write ? cpu.cacheSnoopWrite(real, 8) : cpu.cacheSnoopRead(real, 8));
+        calls("the physical address", {{'w', 4, real, 0x01020304, 5, false}});
+        expect("the line is dirty", !cpu.hasDirtyCacheLines());
     }
 
     title = "the replacement counter"; // the same line is replaced with and without a snoop
@@ -239,24 +257,31 @@ void testOther() {
         for (int bad = 0; bad < 2; bad++) {
             setUp(0x0000f);
             deviceWrites = write != 0;
-            deviceResult = false;
+            deviceState = NOT_CALLED;
             mem.device = [](uint32_t a) {
                 if (a != NC) return;
-                deviceResult = deviceWrites ? cpu.cacheSnoopWrite(kLine[0], 8) : cpu.cacheSnoopRead(kLine[0], 8);
+                deviceState = CALLED;
+                const bool ok = deviceWrites ? cpu.cacheSnoopWrite(kLine[0], 8) : cpu.cacheSnoopRead(kLine[0], 8);
+                deviceState = ok ? RETURNED_TRUE : RETURNED_FALSE;
                 deviceMemory = in(kLine[0] + 4);
             };
             mem.failAt = bad ? 2 : -1; // the call after the write to the device
             store(NC, 1);
-            const bool returned = deviceResult;
             mem.device = nullptr;
             if (!bad) {
-                expect("false", returned);
+                check("the function", (unsigned)deviceState, RETURNED_TRUE);
                 check("PC", regs.pc, CODE + 2);
                 check("the memory that the device reads", deviceMemory, data[0][1]);
                 check("the line", present(kLine[0]), !write);
                 continue;
             }
-            expect("true after a bus error", !returned);
+            // It does not return, and the write to the device ends with the bus error (README)
+            check("the function", (unsigned)deviceState, CALLED);
+            Frame f;
+            if (faulted("the write to the device", f)) {
+                check("SSW", f.ssw, 0x0005);
+                check("fault address", f.fa, NC);
+            }
             regs.ssp = SSP;
             check("the data", load(kLine[0] + 4), data[0][1]);
             none("the line became invalid");
@@ -337,8 +362,12 @@ void testDisabled() {
         mem.memory.put(LINE, 2, 0x7255);
         check("an instruction", jump(LINE), 0x55);
         expect("an instruction from the cache", mem.fetches > 0);
-        setCacr(0); // CACR changes under CDIS as it does without
-        setCacr(DE | IE);
+        for (uint32_t v : {0u, DE | IE}) { // CACR changes under CDIS as it does without
+            regs.d[0] = v;
+            exec({0x4e7b, 0x0002}); // MOVEC D0,CACR
+            cpu.getControlRegisters(c);
+            check("CACR after MOVEC", c.cacr, v);
+        }
         check("a read after MOVEC", load(kLine[0]), before[0][0]);
         disable(false);
         check("CpuState::cacheDisabled", saved(), 0);
