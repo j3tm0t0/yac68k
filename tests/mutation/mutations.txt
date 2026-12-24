@@ -4552,9 +4552,9 @@
 @ m68030/fast_path_test
 
 [68030 fast path: setBusClass() keeps what is known]
-- ext()->classInhibit[n] = c.cacheInhibit;
+- ext()->classCache[n] = (uint8_t)(c.cacheInhibit | c.termination << 2);
 - forgetXlat();
-+ ext()->classInhibit[n] = c.cacheInhibit;
++ ext()->classCache[n] = (uint8_t)(c.cacheInhibit | c.termination << 2);
 @ m68030/fast_path_test
 
 [68030 fast path: setPageClass() keeps what is known]
