@@ -9,6 +9,10 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- Condition codes of FPSR after an enabled SNAN, OPERR or DZ with an FP register as destination: they are now those of
+  the result without the trap, on the MC68881, MC68882, MC68040 and MC68060, on the last one also after an inexact
+  result that is not stored. The register stays unchanged, as before; the codes did too
+  ([docs/fpu.md](docs/fpu.md#where-the-manuals-contradict-each-other-or-say-nothing), #280).
 - 68060 address translation: the transparent translation registers, both ATCs (NAD, NAI, FOTC, FITC), the default
   attributes of TC, the table search on the bus, PFLUSH, PLPAR and PLPAW. A page fault or a bus error is an access
   error with frame $4 and the fault status long word, and the instruction starts again after RTE.
@@ -29,9 +33,10 @@ the changes listed under "Unreleased".
   `MmuRegisters`. `sizeof(Cpu)` does not change ([README](README.md#mc68030), #148).
 - `yac68k_bench` also takes the 68030 and the 68040 as its last argument, with `c` for the caches and `m` for the MMU
   (`68040`, `68040c`, `68040m`, `68040cm`) (#149, #175). It ends with an error if the program halts.
+- `yac68k_bench` also takes the 68060: `68060`, and `68060m` with the MMU (#201).
 - The core runs fewer host instructions: about 7% fewer on the 68000 with short `run()` calls and long words in fast
-  pages, 2 to 4% in a mixed loop, and about 1% on the 68020 and later (GCC 14, 64-bit Arm). The emulated behaviour is
-  the same. `yac68k_bench fixed short` measures that loop, with `run()` calls of 256 cycles (#130).
+  pages, 2 to 4% in a mixed loop, 1 to 3% on the 68010, and about 1% on the 68020 and later (GCC 14, 64-bit Arm). The
+  emulated behaviour is the same. `yac68k_bench fixed short` measures that loop, with `run()` calls of 256 cycles (#130).
 - The first part of the 68060 (`Model::M68060`), with `YAC68K_WITH_68060` (off by default): it runs as the 68040
   without MMU, caches and FPU, with one supervisor stack, the 68060's MOVEC registers (BUSCR and PCR included), frames
   $0, $2, $3 and $4, no interrupt before the first instruction of a handler, and its line F map. The program supplies

@@ -715,6 +715,20 @@ int main() {
         }
         gModel = Model::M68020;
     }
+    // The same for a mark behind the PC, which loadState() takes: the long word before $01000000 on the 68EC020
+    if (Cpu::modelAvailable(Model::M68030)) {
+        gModel = Model::M68EC020;
+        Test t = {"NOP", {0x4e71}, 0, 0};
+        setup(t, 0x2700, 32);
+        CpuState st; cpu.saveState(st);
+        st.pc = 0x01000000;
+        st.failedFetch = 0xfffffc | 3;
+        cases++;
+        if (!cpu.loadState(st) || !cpu.setModel(Model::M68030)) { printf("  a mark behind the PC: refused\n"); fails++; }
+        cpu.saveState(st);
+        if (st.failedFetch != (0x00fffffc | 3)) { printf("  a mark behind the PC: %x\n", st.failedFetch); fails++; }
+        gModel = Model::M68020;
+    }
     // loadState() refuses failed fetches that saveState() never writes: a mark without bit 0, a second without a
     // first, and any on the 68000
     {
