@@ -2891,14 +2891,22 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: a failed store stays in the FPU]
+- const int vector = f.calls_->execute(f, c, frameInstr_, data);
+- if (out) {
+- if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 - f.undo_ = true;
 - fpWrite040(op, c.length, addr, data);
++ const int vector = f.calls_->execute(f, c, frameInstr_, data);
++ if (out) {
++ if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 + fpWrite040(op, c.length, addr, data);
 @ m68040/fpu_core_test
 
 [MC68040 core FP: a failed FMOVEM stays in the FPU]
+- const int n = f.calls_->registerList(f, c, dn, list);
 - f.undo_ = true;
 - if (c.transfer == fpu::kRegistersIn) {
++ const int n = f.calls_->registerList(f, c, dn, list);
 + if (c.transfer == fpu::kRegistersIn) {
 @ m68040/fpu_core_test
 
@@ -2918,11 +2926,13 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FMOVEM loads register by register]
+- const int n = f.calls_->registerList(f, c, dn, list);
 - f.undo_ = true;
 - if (c.transfer == fpu::kRegistersIn) {
 - uint32_t data[24];
 - for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
 - for (int i = 0; i < n; i++) f.calls_->writeRegister(f, list[i], data + 3 * i);
++ const int n = f.calls_->registerList(f, c, dn, list);
 + f.undo_ = true;
 + if (c.transfer == fpu::kRegistersIn) {
 + uint32_t data[24];
@@ -2933,6 +2943,7 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FMOVEM to -(An) with the registers in the other order]
+- const int n = f.calls_->registerList(f, c, dn, list);
 - f.undo_ = true;
 - if (c.transfer == fpu::kRegistersIn) {
 - uint32_t data[24];
@@ -2944,6 +2955,7 @@
 - f.calls_->readRegister(f, list[i], data);
 - const uint32_t a =
 - MODE == 4 ? addr - 12 * (uint32_t)(i + 1) : addr + 12 * (uint32_t)i;
++ const int n = f.calls_->registerList(f, c, dn, list);
 + f.undo_ = true;
 + if (c.transfer == fpu::kRegistersIn) {
 + uint32_t data[24];
@@ -3100,8 +3112,10 @@
 @ fpu_040_test
 
 [MC68040 FPU: undoStore() knows nothing of FMOVEM]
+- int Fpu040::registerList(const Command& c, uint32_t dn, uint8_t list[8]) {
 - remember();
 - return FpuRegisters::registerList(c, dn, list);
++ int Fpu040::registerList(const Command& c, uint32_t dn, uint8_t list[8]) {
 + return FpuRegisters::registerList(c, dn, list);
 @ fpu_040_test
 
@@ -3139,6 +3153,7 @@
 @ fpu_040_test
 
 [MC68040 core FP: FMOVEM to -(An) from the lowest address up]
+- const int n = f.calls_->registerList(f, c, dn, list);
 - f.undo_ = true;
 - if (c.transfer == fpu::kRegistersIn) {
 - uint32_t data[24];
@@ -3148,6 +3163,7 @@
 - for (int i = 0; i < n; i++) {
 - uint32_t data[3];
 - f.calls_->readRegister(f, list[i], data);
++ const int n = f.calls_->registerList(f, c, dn, list);
 + f.undo_ = true;
 + if (c.transfer == fpu::kRegistersIn) {
 + uint32_t data[24];
@@ -3193,10 +3209,12 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FMOVEM from memory with the last register first]
+- const int n = f.calls_->registerList(f, c, dn, list);
 - f.undo_ = true;
 - if (c.transfer == fpu::kRegistersIn) {
 - uint32_t data[24];
 - for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
++ const int n = f.calls_->registerList(f, c, dn, list);
 + f.undo_ = true;
 + if (c.transfer == fpu::kRegistersIn) {
 + uint32_t data[24];
@@ -3204,6 +3222,7 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FMOVEM to memory in ascending modes with the last register first]
+- const int n = f.calls_->registerList(f, c, dn, list);
 - f.undo_ = true;
 - if (c.transfer == fpu::kRegistersIn) {
 - uint32_t data[24];
@@ -3213,6 +3232,7 @@
 - for (int i = 0; i < n; i++) {
 - uint32_t data[3];
 - f.calls_->readRegister(f, list[i], data);
++ const int n = f.calls_->registerList(f, c, dn, list);
 + f.undo_ = true;
 + if (c.transfer == fpu::kRegistersIn) {
 + uint32_t data[24];
@@ -4694,10 +4714,49 @@
 @ m68060/fpu_core_test
 
 [MC68060 core FP: an operand that is not supported is written]
+- const int format = vector ? f.calls_->frameFormat(f) : 0;
+- if (out) {
 - if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
-- f.undo_ = c.transfer == fpu::kOperandOut;
+- f.undo_ = true;
+- fpWrite040(op, c.length, addr, data);
++ const int format = vector ? f.calls_->frameFormat(f) : 0;
++ if (out) {
 + {
++ f.undo_ = true;
++ fpWrite040(op, c.length, addr, data);
+@ m68060/fpu_core_test
+
+[MC68060 core FP: a failed FMOVEM of control registers ends NULL]
+- const int format = vector ? f.calls_->frameFormat(f) : 0;
+- if (out) {
+- if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
+- f.undo_ = true;
+- fpWrite040(op, c.length, addr, data);
++ const int format = vector ? f.calls_->frameFormat(f) : 0;
++ if (out) {
++ if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 + f.undo_ = c.transfer == fpu::kOperandOut;
++ fpWrite040(op, c.length, addr, data);
+@ m68060/fpu_core_test
+
+[MC68060 core FP: a failed FMOVEM of FP registers ends NULL]
+- const int n = f.calls_->registerList(f, c, 0, list);
+- f.undo_ = true;
++ const int n = f.calls_->registerList(f, c, 0, list);
+@ m68060/fpu_core_test
+
+[MC68060 FPU: FMOVEM of control registers is not remembered]
+- remember();
+- moveControl(c, data);
++ moveControl(c, data);
+@ m68060/fpu_core_test
+
+[MC68060 FPU: FMOVEM of FP registers is not remembered]
+- int Fpu060::registerList(const Command& c, uint32_t dn, uint8_t list[8]) {
+- remember();
+- return FpuRegisters::registerList(c, dn, list);
++ int Fpu060::registerList(const Command& c, uint32_t dn, uint8_t list[8]) {
++ return FpuRegisters::registerList(c, dn, list);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: the exception of FMOVE to memory has the address of the instruction]

@@ -1245,8 +1245,9 @@ void print(const Program& p, const Machine& before) {
 }
 
 // The instruction transfers groups of bytes (registers, or the long words of a state frame) one after the other:
-// `group` bytes each, from the lowest address up, or if negative from the highest down; 0: the order is not known. The first
-// `count` accesses of the Cpu must be in this order. With a bus error in one group, all of those before it are complete
+// `group` bytes each, from the lowest address up, or if negative from the highest down; 0: the order is not known. The
+// first `count` accesses of the Cpu must be in this order. With a bus error in one group, all of those before it are
+// complete
 void checkOrder(const char* name, int group, int count, const Access* failed) {
     if (!group) return;
     const int size = group < 0 ? -group : group;
