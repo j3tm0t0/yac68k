@@ -577,16 +577,25 @@ void testMovec() {
         check(name, "A7", r.ssp, i == 0 ? 0x6600 : MSP);
         mem40.undo();
     }
-    // User mode: a privilege violation, whatever the code (UM40 8-9)
-    const uint16_t kCodes[] = {0x000, 0x002, 0x003, 0x802, 0x807, 0xfff};
+    // User mode: a privilege violation, whatever the code, before anything is moved (UM40 8-9). D0 has a value that
+    // would change each register, and that no register has
+    uint16_t kCodes[kRegisterCount + 2] = {0x802, 0xfff};
+    for (int i = 0; i < kRegisterCount; i++) kCodes[i + 2] = (uint16_t)kRegisters[i].code;
     for (uint16_t c : kCodes)
         for (uint16_t op = 0x4e7a; op <= 0x4e7b; op++) {
             const char* const name = op & 1 ? "MOVEC to a register, user mode" : "MOVEC from a register, user mode";
             program(mem40, op, c);
             start(cpu40, mem40, 0x0000);
+            Registers r, old;
+            cpu40.getRegisters(old);
+            old.d[0] = 0xfffffffe;
+            cpu40.setRegisters(old);
             readAll(cpu40, before);
             cpu40.step();
             checkFrame(name, cpu40, mem40, SSP - 8, 0, 8, 0x0000, CODE);
+            cpu40.getRegisters(r);
+            expect(name, "a general register changed",
+                   memcmp(r.d, old.d, sizeof r.d) == 0 && memcmp(r.a, old.a, sizeof r.a) == 0);
             readAll(cpu40, now);
             before[11] -= 8; // the ISP, for the frame
             expect(name, "a register changed", memcmp(before, now, sizeof now) == 0);
@@ -617,15 +626,24 @@ void testMovec() {
             }
         clearMmu(cpu40);
     }
-    // setControlRegisters(): no CAAR, and SFC and DFC up to 7 (m68k.h)
-    ControlRegisters c;
-    start(cpu40, mem40, 0x2700);
-    cpu40.getControlRegisters(c);
-    c.caar = 4;
-    expect("setControlRegisters()", "CAAR accepted on the 68040", !cpu40.setControlRegisters(c));
-    c.caar = 0;
-    c.sfc = 8;
-    expect("setControlRegisters()", "SFC 8 accepted", !cpu40.setControlRegisters(c));
+    // setControlRegisters(): no CAAR, and SFC and DFC up to 7. It changes nothing when it refuses (m68k.h)
+    for (int i = 0; i < 3; i++) {
+        const char* const name = i == 0 ? "setControlRegisters(), CAAR" : i == 1 ? "setControlRegisters(), SFC 8"
+                                                                               : "setControlRegisters(), DFC 8";
+        start(cpu40, mem40, 0x2700);
+        readAll(cpu40, before);
+        ControlRegisters c; // every field another value than the register has
+        c.vbr = 0x12340000;
+        c.sfc = i == 1 ? 8 : 2;
+        c.dfc = i == 2 ? 8 : 3;
+        c.cacr = CACR40;
+        c.caar = i == 0 ? 4 : 0;
+        c.msp = 0x6600;
+        c.isp = 0x6700;
+        expect(name, "accepted", !cpu40.setControlRegisters(c));
+        readAll(cpu40, now);
+        expect(name, "a register changed", memcmp(before, now, sizeof now) == 0);
+    }
 }
 
 // ---- Reset (UM40 8-17, 8-18, 3-34) ----
