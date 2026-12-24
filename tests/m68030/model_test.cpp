@@ -916,8 +916,14 @@ void testCpId0Dialog() {
             static Mem m2;
             m68k::Cpu other(&m2);
             expect(name, "loadState() of coprocessor 1's dialog refused", other.loadState(st));
+            // The same state with the operation word of coprocessor 0. The saved IRD is the operation word here as
+            // well, and both change, so that only the coprocessor ID differs from a state that is accepted
+            if (!check(name, "IRD (the operation word)", st.ird, st.copOp)) continue;
             st.copOp = (uint16_t)(st.copOp & ~0x0e00); // coprocessor 0
+            st.ird = st.copOp;
             expect(name, "loadState() of coprocessor 0's dialog accepted", !other.loadState(st));
+            st.copOp = st.ird = (uint16_t)(st.copOp | 0x0200); // coprocessor 1 again: accepted
+            expect(name, "loadState() of coprocessor 1's dialog refused after the change", other.loadState(st));
             continue;
         }
         cpu.setIPL(3);
