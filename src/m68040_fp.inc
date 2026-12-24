@@ -24,6 +24,8 @@ namespace detail {
 
 // The frames with an effective address: $2 (vector 11) and $3 (vectors 49 to 55). As exception020(), without a trace
 template <int MODEL> void Core<MODEL>::fpException040(int format, int vector, uint32_t pc, uint32_t address) {
+    t020_.exc = (int16_t)vector; // the unit's time (src/m68020_timing.inc)
+    t020_.special = true;
     noTrace_ = true;
     setFaultPc(pc_);
     const uint16_t old = getSR();

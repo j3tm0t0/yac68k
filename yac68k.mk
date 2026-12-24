@@ -15,5 +15,7 @@ YAC68K_MC68881_SRCS := $(addprefix $(YAC68K_DIR)/src/,fpu_arith.cpp fpu_register
 # too: with both lists, remove the duplicates ($(sort ...)).
 YAC68K_FPU_040_SRCS := $(addprefix $(YAC68K_DIR)/src/,fpu_arith.cpp fpu_registers.cpp fpu_040.cpp \
 	fpu_040_frame.cpp m68040_fpu.cpp)
+# The same for the MC68060
+YAC68K_FPU_060_SRCS := $(addprefix $(YAC68K_DIR)/src/,fpu_arith.cpp fpu_registers.cpp fpu_060.cpp)
 YAC68K_INCLUDES := -I $(YAC68K_DIR)/include
 YAC68K_DEPS := $(wildcard $(addprefix $(YAC68K_DIR)/,include/yac68k/*.h include/yac68k/detail/*.h src/*.h src/*.inc))

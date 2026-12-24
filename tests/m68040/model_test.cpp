@@ -1574,6 +1574,10 @@ void testOperands() {
         m68k::BusClass b;
         b.waits.read8 = 3, b.waits.read16 = 5, b.waits.read32 = 7;
         expect("bus class", "refused", cpu40.setBusClass(2, b) && cpu40.setBusClass(3, m68k::BusClass()));
+        program(mem40, NOP, NOP); // no overlap is left from a write of an earlier test
+        start(cpu40, mem40, 0x2000);
+        cpu40.step();
+        mem40.undo();
         for (uint32_t offset = 0; offset < 4; offset++) {
             int cycles[2];
             for (int slow = 0; slow < 2; slow++) {
@@ -1750,6 +1754,46 @@ void testRunning() {
     mem40.undo();
 }
 
+// ---- Time: the 68020's until the 68040 has its own (README) ----
+
+// The clocks of the step at CODE
+unsigned long long clocks(m68k::Cpu& cpu, Mem& mem, bool odd = false) {
+    start(cpu, mem, 0x2000, odd);
+    const unsigned long long before = (unsigned long long)cpu.cycles();
+    cpu.step();
+    return (unsigned long long)cpu.cycles() - before;
+}
+
+void testTime() {
+    fill(mem40);
+    // RTE of a frame $3, which the 68020 does not have, takes the time of $2, as long
+    unsigned long long rte[4] = {0, 0, 0, 0};
+    for (int format = 0; format < 4; format++) {
+        if (format == 1) continue;
+        program(mem40, 0x4e73, NOP);
+        putFrame(mem40, SSP, 0x2000, 0x2000, format, 33);
+        rte[format] = clocks(cpu40, mem40);
+        mem40.undo();
+    }
+    check("time", "RTE of a frame $3: as $2", rte[3], rte[2]);
+    // An address error takes its own time in place of the instruction's: the same after BRA and after RTS
+    program(mem40, 0x6001, NOP);
+    const unsigned long long bra = clocks(cpu40, mem40);
+    mem40.undo();
+    program(mem40, 0x4e75, NOP);
+    mem40.put(SSP, 4, 0x00002345);
+    check("time", "address error: RTS as BRA", clocks(cpu40, mem40), bra);
+    mem40.undo();
+    // BKPT: its own time and that of the illegal instruction exception
+    program(mem40, 0x4afc, NOP);
+    const unsigned long long illegal = clocks(cpu40, mem40);
+    mem40.undo();
+    program(mem40, 0x4848, NOP);
+    const unsigned long long bkpt = clocks(cpu40, mem40);
+    mem40.undo();
+    expect("time", "BKPT takes no longer than ILLEGAL", bkpt > illegal);
+}
+
 } // namespace
 
 int main() {
@@ -1780,6 +1824,7 @@ int main() {
     testMoves();
     check("operands", "calls of Bus::portWidth()", (unsigned)mem40.widthCalls, 0);
     testRunning();
+    testTime();
     printf(failures ? "FAIL: m68040 model (%d failures)\n" : "PASS: m68040 model (%d failures)\n", failures);
     return failures ? 1 : 0;
 }

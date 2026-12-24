@@ -964,6 +964,29 @@ void testTrace() {
 
 // --- Random programs
 
+// ---- Time: no row in the 68020's tables, so 3 clocks for each bus cycle (README) ----
+
+unsigned long clocks(uint16_t op, uint16_t word, int vector) {
+    const uint16_t words[] = {op, word, 0x4e71, 0x4e71};
+    m68k::Registers r;
+    t.m.fpu = model040::resetState();
+    for (uint32_t i = 0; i < 12; i += 4) t.bus.memory.put(0x3000 + i, 4, 0);
+    const uint64_t before = t.cpu.cycles();
+    check("time", "vector", runWords(words, 4, 0x2000, r), vector);
+    const unsigned long n = (unsigned long)(t.cpu.cycles() - before);
+    t.bus.memory.undo();
+    return n;
+}
+
+void testTime() {
+    const unsigned long fadd = clocks(0xf200, 0x0022, 0); // FADD.X FP0,FP0
+    check("time", "FADD.X (A0),FP0: three more bus cycles", clocks(0xf210, 0x4822, 0) - fadd, 9);
+    check("time", "FMOVE.S FP0,(A0): one more bus cycle", clocks(0xf210, 0x6400, 0) - fadd, 3);
+    // FSIN, which the chip does not have: the time of a line F exception, and one more prefetch
+    const unsigned long lineF = clocks(0xf200, 0x003f, 11), fsin = clocks(0xf200, 0x000e, 11);
+    check("time", "FSIN: as line F", fsin >= lineF && fsin <= lineF + 7, 1);
+}
+
 class Generator {
 public:
     explicit Generator(uint64_t seed) : state_(seed) {}
@@ -1450,6 +1473,7 @@ int main() {
     testReturn();
     testTasks();
     testTrace();
+    testTime();
     testEveryAccess();
     if (!failures) testRandom();
     printf("%s: %lu cases, %d failures\n", failures ? "FAIL" : "PASS", cases, failures);
