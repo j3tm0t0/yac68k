@@ -359,6 +359,10 @@ if(YAC68K_BUILD_TESTS)
   add_executable(yac68k_m68030_mmu_model_test tests/m68030/mmu_model_test.cpp)
   target_compile_features(yac68k_m68030_mmu_model_test PRIVATE cxx_std_11)
   add_test(NAME m68030_mmu_model_test COMMAND yac68k_m68030_mmu_model_test)
+  # The copy of the MC68030's timing tables for the tests, against the rules and examples of the manual. No library code
+  add_executable(yac68k_m68030_timing_tables_test tests/m68030/timing_tables_test.cpp)
+  target_compile_features(yac68k_m68030_timing_tables_test PRIVATE cxx_std_11)
+  add_test(NAME m68030_timing_tables_test COMMAND yac68k_m68030_timing_tables_test)
   if(YAC68K_WITH_68020)
     # The extension block of the MC68020: bus classes, wait states, fast pages above 16 MB
     add_executable(yac68k_m68020_ext_test tests/m68020/ext_test.cpp)
@@ -405,6 +409,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68030_ec_test tests/m68030/ec_test.cpp)
     target_link_libraries(yac68k_m68030_ec_test PRIVATE yac68k::yac68k)
     add_test(NAME m68030_ec_test COMMAND yac68k_m68030_ec_test)
+    # The clocks of the MC68030 against the tables, the table searches and the examples of UM30 section 11
+    add_executable(yac68k_m68030_timing_test tests/m68030/timing_test.cpp)
+    target_link_libraries(yac68k_m68030_timing_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_timing_test COMMAND yac68k_m68030_timing_test)
     # The fast path of translated accesses: random programs with and without it
     add_executable(yac68k_m68030_fast_path_test tests/m68030/fast_path_test.cpp)
     target_link_libraries(yac68k_m68030_fast_path_test PRIVATE yac68k::yac68k)

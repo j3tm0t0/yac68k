@@ -229,6 +229,32 @@ public:
     void charge040(uint32_t cell, unsigned flags, unsigned fpClocks);
     void endInstr040();
     void finishTiming040();
+    // The 68030's (src/m68030_timing.inc). Parts030: the rows of a unit (see charge030()), op 0 for none
+    struct Parts030 {
+        uint64_t ea = 0, op = 0;
+        unsigned how = 0;
+    };
+    static uint16_t classify030(uint16_t op);
+    static void noteEntry030(int entry, uint16_t code);
+    void noteIndexed030(uint16_t ext);
+    void cycle030(const CycleClass& c, int n, bool write);
+    void burstCycle030(const CycleClass& c);
+    void busCycle030(int waits, bool write);
+    void noteRead030(int waits);
+    void hitRead030();
+    void walkTime030(int what);
+    void walkAbort030();
+    void begin030();
+    void charge030(uint64_t pre, uint64_t ea, uint64_t op, unsigned how);
+    void chargeUnknown030();
+    void endInstr030();
+    void finishTiming030();
+    Parts030 exceptionTime030(int vector, uint16_t op);
+    int eaKind030(int f, int slot, bool immLong) const;
+    Parts030 moveParts030(int src, int dst) const;
+    bool quickTime030(uint16_t op, uint64_t& ea, uint64_t& v, unsigned& how);
+    Parts030 withEa030(uint16_t op, uint16_t code, int row) const;
+    Parts030 rowTime030(uint16_t op);
     // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
     void aborted() {
         inGroup0_ = false;
@@ -489,10 +515,12 @@ public:
         Core* core;
         bool read(uint32_t pa, int size, uint32_t& d, uint32_t& lo) const {
             d = core->walkRead(pa);
+            core->t020_.walkFirst030 = core->t020_.walkClocks030; // its long words can be on different ports
             lo = size == 8 ? core->walkRead(pa + 4) : d;
             return true;
         }
         void write(uint32_t pa, uint32_t v) const { core->walkWrite(pa, v); }
+        void time(int what) const { core->walkTime030(what); } // src/m68030_timing.inc
     };
     struct PeekWalk { // for a search with a probe, which writes nothing
         const Core* core;
@@ -502,6 +530,7 @@ public:
             return size != 8 || core->peekLong(pa + 4, lo);
         }
         void write(uint32_t, uint32_t) const {}
+        void time(int) const {}
     };
     template <class WALK>
     YAC68K_NOINLINE uint32_t searchTables(WALK walk, uint32_t la, int fc, bool wr, MmuProbe* probe) const;
