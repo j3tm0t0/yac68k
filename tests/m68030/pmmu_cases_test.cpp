@@ -42,7 +42,7 @@ const uint32_t OFFSET = 0x00100000;
 const uint32_t TT0 = 0x00008143;                                 // $00xxxxxx, E, RWM, FC 4 to 7
 const uint32_t TT1_WRITES = 0x01008050;                          // $01xxxxxx, E, R/W = 0, RWM = 0, FC 5
 const uint32_t X = 0x01005000, Y = 0x01007008;                   // logical data addresses
-const uint16_t STATUS_I = 0x0400, STATUS_M = 0x0200, STATUS_T = 0x0040;
+const uint16_t STATUS_B = 0x8000, STATUS_I = 0x0400, STATUS_M = 0x0200, STATUS_T = 0x0040;
 
 struct Call {
     uint32_t address;
@@ -320,10 +320,13 @@ void testTtLevel0() {
 // take the place of the flushed one, so all others stay. The first replacement leaves history bits clear, so that a
 // replacement that ignored the invalid entry would take a valid one
 bool present(uint32_t page) {
+    // Not there: I alone (an entry with B also sets I, UM30 9-60); there: no I, B or T
     a0 = X + 0x1000 * page;
-    const bool p = !(ptest0() & STATUS_I);
+    const uint16_t s = ptest0();
     a0 = X;
-    return p;
+    if (s & STATUS_T) expect("an invalid entry first", "T for a page outside the TTx", false);
+    if (s & STATUS_B) expect("an invalid entry first", "B for a page that has no bus error", false);
+    return !(s & STATUS_I);
 }
 
 void load(const char* name, uint32_t page) {
