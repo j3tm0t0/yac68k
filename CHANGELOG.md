@@ -14,8 +14,8 @@ the changes listed under "Unreleased".
 - 68060 address translation: the transparent translation registers, both ATCs (NAD, NAI, FOTC, FITC), the default
   attributes of TC, the table search on the bus, PFLUSH, PLPAR and PLPAW. A page fault or a bus error is an access
   error with frame $4 and the fault status long word, and the instruction starts again after RTE.
-  `setMmu060Registers()` flushes both ATCs. `sizeof(M68060Unit)` grows to about 1,150 bytes; `sizeof(M68040Unit)`
-  and `sizeof(Cpu)` do not change on a 64-bit host ([README](README.md#cpu-model), #192).
+  `setMmu060Registers()` flushes both ATCs. `sizeof(M68060Unit)` grows to about 1,150 bytes, `sizeof(M68040Unit)`
+  by 8 bytes on a 64-bit host; `sizeof(Cpu)` does not change ([README](README.md#cpu-model), #192).
 - `yac68k_bench` also takes the 68040 as its last argument: `68040`, with `c` for the caches and `m` for the MMU
   (`68040c`, `68040m`, `68040cm`) (#175).
 - The first part of the 68060 (`Model::M68060`), with `YAC68K_WITH_68060` (off by default): it runs as the 68040
