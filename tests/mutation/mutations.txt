@@ -1918,7 +1918,7 @@
 + return prefetch();
 @ m68020/fpu_test
 
-[68020 decoder: PACK and UNPK with -(Ay),-(Ax) are not instructions]
+[68020 decoder: PACK with -(Ay),-(Ax) is not an instruction]
 - if (MODEL >= 2 && opmode == 5 && mode <= 1) return
 + if (MODEL >= 2 && opmode == 5 && mode == 0) return
 @ opcode_test

@@ -14,7 +14,8 @@
 // Not tested: exceptions of the MC68882 with timing, where it depends on the time which instruction reports them
 // (UM 6.1), frames in the middle of an instruction (BUSY), and the full extension words of the 68020, which ea_test
 // has. The take post-instruction exception primitive and the transfer single main processor register primitive with
-// An do not occur with the library's MC68881; coprocessor_test has them.
+// An do not occur with the library's MC68881; coprocessor_dialog_test has them (testExceptions(),
+// testSingleRegister()).
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
