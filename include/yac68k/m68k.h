@@ -394,7 +394,7 @@ public:
     uint32_t vbr_ = 0, sfc_ = 0, dfc_ = 0; // control registers (68010 and later)
     // The bus cycle in progress, for the special status word and the data output buffer of the 68010's format $8
     // frame. Set by the 68010 only; not part of the saved state (it is used only inside a bus cycle)
-    enum : uint8_t { CYCLE_DATA = 1, CYCLE_RMW = 2, CYCLE_HB = 4, CYCLE_BYTE = 8 };
+    enum : uint8_t { CYCLE_DATA = 1, CYCLE_RMW = 2, CYCLE_HB = 4, CYCLE_BYTE = 8, CYCLE_PROG = 16 }; // PROG: program space
     uint8_t cycleKind_ = 0;   // CYCLE_DATA: a data read (else, for a read, an instruction fetch)
     uint16_t cycleValue_ = 0; // the word or byte being written
     uint32_t instrPc_ = 0;    // address of the instruction being executed (68010 and 68020)

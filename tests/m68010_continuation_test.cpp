@@ -11,6 +11,7 @@
 #include <yac68k/m68k.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifndef YAC68K_WITH_68010
@@ -45,17 +46,21 @@ public:
     int count = 0;
     int failAt = -1;
     bool rmw = false;
-    // Undo journal: every write since clear()
-    uint16_t jAddr[4096];
-    uint8_t jOld[4096];
+    // Undo journal: every write since clear(). Large enough for a whole run (the fill of the MOVEM data alone is 4096
+    // writes); a run that overflows it stops the test, so that each run starts from the same memory
+    static const int JOURNAL = 65536;
+    uint16_t jAddr[JOURNAL];
+    uint8_t jOld[JOURNAL];
     int jN = 0;
 
     void set8(uint32_t a, uint8_t v) {
         a &= 0xffff;
-        if (jN < 4096) {
-            jAddr[jN] = (uint16_t)a;
-            jOld[jN++] = m[a];
+        if (jN == JOURNAL) {
+            printf("FAIL: the undo journal is full\n");
+            exit(1);
         }
+        jAddr[jN] = (uint16_t)a;
+        jOld[jN++] = m[a];
         m[a] = v;
     }
     void w16(uint32_t a, uint16_t v) {
