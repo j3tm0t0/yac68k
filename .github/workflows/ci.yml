@@ -99,7 +99,11 @@ jobs:
             echo 'The 68020 (instruction cache off, then on):'
             build-020-ON/yac68k_bench 1 68020
             build-020-ON/yac68k_bench 1 68020c
-            for model in 68040 68040c 68040m 68040cm; do # c: caches on, m: MMU on
+            for model in 68030 68030c 68030m 68030cm; do # c: caches on, m: MMU on
+              echo "$model:"
+              build-030/yac68k_bench 1 $model
+            done
+            for model in 68040 68040c 68040m 68040cm; do
               echo "$model:"
               build-040/yac68k_bench 1 $model
             done

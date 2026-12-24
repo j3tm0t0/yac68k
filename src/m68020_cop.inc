@@ -17,10 +17,9 @@
 // - The first access of an instruction: a bus error there (the Bus returns false, or calls Cpu::busError()) means that
 //   no coprocessor answers: the line F exception, frame $0 with the address of the instruction (UM20 7.5.2.2). A bus
 //   error on any later access is an ordinary bus error.
-// - Response primitives (UM20 7.4): null, evaluate effective address and transfer data, transfer single main processor
-//   register, transfer multiple coprocessor registers, take pre-, mid- and post-instruction exception. Every other
-//   primitive is a protocol violation (vector 13, frame $9), which UM20 7.4 and 7.5.2.1 describe so that software can
-//   emulate it. The PC bit is served for every primitive, also one that ends in an exception (UM20 7.4.2).
+// - Response primitives (UM20 7.4): all of them. A word whose bits 13-8 name none, a primitive in an instruction
+//   category that may not use it, and a length or select code that is not allowed are a protocol violation (vector 13,
+//   frame $9). The PC bit is served for every primitive, also one that ends in an exception (UM20 7.4.2).
 // - A null primitive with CA = 1, and for cpGEN with a trace pending (T1) one with CA = 0 and PF = 0, makes the
 //   instruction wait: step() returns, and the next step reads the response CIR again. With IA = 1 interrupts are taken
 //   in between, with frame $9; with IA = 0 none are. For the conditional instructions a null with CA = 0 always ends
@@ -70,6 +69,9 @@ inline int copEaClass(int field) {
     static const int kClass[8] = {CEA_CALT, CEA_DALT, CEA_MALT, CEA_ALT, CEA_CTRL, CEA_DATA, CEA_MEM, CEA_ALL};
     return kClass[field & 7];
 }
+// Bits 13-8 (DR and the function) of the busy primitive, 1 0 0 1 0 0 (UM20 Figure 7-23; bit 15 is shown as 1, and
+// is not looked at), and bits 12-8 of the take address and transfer data primitive, 0 0 1 0 1 (Figure 7-31)
+enum : int { COP_BUSY = 0x24, COP_TAKE_ADDRESS = 0x05 };
 } // namespace
 
 // ---------------------------------------------------------------- CIR access
@@ -147,11 +149,12 @@ template <int MODEL> void Core<MODEL>::copTake(int vector, int format) {
         frameInstr_ = copPc_;
         writeFrame020(format, vector, old, format == 2 ? scan : copPc_);
     }
-    jumpVector(read<4>(vectorAddress(vector)));
     // Trace on change of flow (T0): a cpGEN is traced only after a transfer status register and scanPC primitive
-    // with DR = 1 (UM20 7.5.2.5), which is not served here, so never; not after a post-instruction exception either.
-    // A conditional instruction that takes one is traced, as a trap that is taken (TRAPcc) is
-    if (((copOp_ >> 6) & 7) == 0) flow_ = false;
+    // with DR = 1 (UM20 7.5.2.5), the only one that sets flow_ before this in a cpGEN; so after a post-instruction
+    // exception only then. A conditional instruction that takes one is traced, as a trap that is taken (TRAPcc) is
+    const bool statusIn = flow_;
+    jumpVector(read<4>(vectorAddress(vector)));
+    if (((copOp_ >> 6) & 7) == 0) flow_ = statusIn;
 }
 
 // Frame $9 at a_[7] (already lowered by 20)
@@ -264,15 +267,55 @@ template <int MODEL> void Core<MODEL>::copDialog() {
             if ((copInternal_ & COP_T1) && !(w & 2)) return copSuspend(COP_RESPONSE, ia);
             return copEndGeneral();
         }
+        // Primitives that a conditional instruction may use only with CA = 1, or not at all: a protocol violation
+        // otherwise (UM20 7.4.6 to 7.4.17)
+        const int code = function & 0x1f; // without DR
         if ((function & 0x18) == 0x10) { // evaluate effective address and transfer data (Figure 7-29)
             if (conditional) return copTake(13, 9);
             if (!copEaTransfer(w)) return;
-        } else if ((function & 0x1f) == 0x0c) { // transfer single main processor register (Figure 7-33)
+        } else if (function == COP_BUSY) { // busy (UM20 7.4.3): start the instruction again
+            return copBusy();
+        } else if (function == 0x04) { // supervisor check (UM20 7.4.5)
+            if (conditional && !ca) return copTake(13, 9);
+            if (!sflag_) {
+                copWrite(0x02, 2, 1); // AB, then the privilege violation with frame $0 (UM20 7.5.2.3)
+                return copTake(8, 0);
+            }
+            continue; // the response CIR again, whatever CA is
+        } else if (function == 0x07) { // transfer operation word (UM20 7.4.6)
+            if (conditional && !ca) return copTake(13, 9);
+            copWrite(0x08, 2, copOp_);
+        } else if (function == 0x0f) { // transfer from instruction stream (UM20 7.4.7)
+            if ((conditional && !ca) || (w & 1)) return copTake(13, 9);
+            copFromStream(w & 0xff);
+        } else if (function == 0x0a) { // evaluate and transfer effective address (UM20 7.4.8)
+            if (conditional) return copTake(13, 9);
+            if (!copEaAddress()) return;
+        } else if (function == 0x20) { // write to previously evaluated effective address (UM20 7.4.10)
+            if (conditional) return copTake(13, 9);
+            copMove(copEa_, w & 0xff, true, false);
+        } else if (code == COP_TAKE_ADDRESS) { // take address and transfer data (UM20 7.4.11)
+            if (conditional && !ca) return copTake(13, 9);
+            copMove(copRead(0x1c, 4), w & 0xff, (w & 0x2000) != 0, false);
+        } else if (code == 0x0e) { // transfer to / from top of stack (UM20 7.4.12)
+            const int len = w & 0xff;
+            if ((conditional && !ca) || (len != 1 && len != 2 && len != 4)) return copTake(13, 9);
+            copStack(len, (w & 0x2000) != 0);
+        } else if (code == 0x0c) { // transfer single main processor register (Figure 7-33)
             if (conditional && !ca) return copTake(13, 9);
             copRegister(w);
-        } else if ((function & 0x1f) == 0x01) { // transfer multiple coprocessor registers (Figure 7-37)
+        } else if (code == 0x0d) { // transfer main processor control register (UM20 7.4.14)
+            if (conditional && !ca) return copTake(13, 9);
+            if (!copControl((w & 0x2000) != 0)) return copTake(13, 9);
+        } else if (code == 0x06) { // transfer multiple main processor registers (UM20 7.4.15)
+            if (conditional && !ca) return copTake(13, 9);
+            copMainRegisters((w & 0x2000) != 0);
+        } else if (code == 0x01) { // transfer multiple coprocessor registers (Figure 7-37)
             if (conditional || (w & 1)) return copTake(13, 9); // odd length: UM20 Table 7-6
             if (!copMultiple(w)) return;
+        } else if ((code & 0x1e) == 0x02) { // transfer status register and scanPC (UM20 7.4.17)
+            if (conditional) return copTake(13, 9);
+            copStatus((w & 0x2000) != 0, (w & 0x0100) != 0);
         } else if (function >= 0x1c && function <= 0x1e) { // take pre-, mid-, post-instruction exception
             copWrite(0x02, 2, 2);                            // XA: acknowledge (UM20 7.4.18)
             return copTake(w & 0xff, function == 0x1c ? 0 : function == 0x1d ? 9 : 2);
@@ -281,8 +324,7 @@ template <int MODEL> void Core<MODEL>::copDialog() {
         }
         if (ca) continue;
         // CA = 0 ends the dialog of a general instruction, unless a trace is pending: then the response CIR is read
-        // until a null primitive with PF = 1 (UM20 7.5.2.5). Only the transfer of a single register gets here in a
-        // conditional instruction, with CA = 1
+        // until a null primitive with PF = 1 (UM20 7.5.2.5). A conditional instruction gets here only with CA = 1
         if (copInternal_ & COP_T1) continue;
         return copEndGeneral();
     }
@@ -307,7 +349,7 @@ template <int MODEL> void Core<MODEL>::copResume() {
     curOp_ = copOp_;
     instrPc_ = frameInstr_ = copPc_;
     const bool t1 = (copInternal_ & COP_T1) != 0, t0 = (copInternal_ & COP_T0) != 0;
-    flow_ = false;
+    flow_ = (copInternal_ & COP_FLOW) != 0; // a transfer status register and scanPC primitive before the wait
     traceFlow_ = (copInternal_ & (COP_T1 | COP_T0)) == COP_T0; // T1 T0 = 01 (11 traces all: beginInstr020())
     noTrace_ = false;
     faultPcSet_ = false;
@@ -460,6 +502,123 @@ template <int MODEL> void Core<MODEL>::copMove(uint32_t addr, int len, bool toMe
             copWrite(0x12, 1, v & 0xff);
         }
     }
+}
+
+// Busy (UM20 7.4.3): the instruction starts again from its operation word, so that interrupts are taken first with
+// frame $0 (pre-instruction): step() returns with the PC, IRD and IRC of its start. It is not complete, so it is not
+// traced. An instruction that a breakpoint acknowledge cycle gave is in IRD: it starts again without a new cycle, and
+// after an interrupt the RTE returns to the BKPT, whose cycle comes again (the special case of UM20 7.4.3)
+template <int MODEL> void Core<MODEL>::copBusy() {
+    pc_ = copPc_;
+    ird_ = copOp_;
+    irc_ = copIrc_;
+    noTrace_ = true;
+}
+
+// Transfer from instruction stream (UM20 7.4.7): len bytes (even) from the scanPC to the operand CIR, long words and
+// a last word
+template <int MODEL> void Core<MODEL>::copFromStream(int len) {
+    int i = 0;
+    for (; i + 4 <= len; i += 4) copWrite(0x10, 4, readExtLong());
+    if (i < len) copWrite(0x10, 2, readExt());
+}
+
+// Evaluate and transfer effective address (UM20 7.4.8): control alterable modes only, else abort and line F. The
+// address goes to the operand address CIR and is kept for the write to previously evaluated effective address
+template <int MODEL> bool Core<MODEL>::copEaAddress() {
+    if (!(copEaBit(copOp_) & CEA_CALT)) {
+        copAbortLineF();
+        return false;
+    }
+    const uint32_t addr = ea<4>((copOp_ >> 3) & 7, copOp_ & 7);
+    copEa_ = addr;
+    copInternal_ |= COP_EA;
+    copWrite(0x1c, 4, addr);
+    return true;
+}
+
+// Transfer to / from top of stack (UM20 7.4.12): 1, 2 or 4 bytes; from (A7)+ (DR = 0) or to -(A7) (DR = 1). A byte
+// moves A7 by 2
+template <int MODEL> void Core<MODEL>::copStack(int len, bool toMem) {
+    const uint32_t step = len == 1 ? 2 : (uint32_t)len;
+    if (toMem) {
+        a_[7] -= step;
+        copMove(a_[7], len, true, false);
+    } else {
+        copMove(a_[7], len, false, false);
+        a_[7] += step;
+    }
+}
+
+// Transfer main processor control register (UM20 7.4.14, Table 7-5): the select code from the register select CIR,
+// bits 11-0 (bits 15-12 are not looked at), then a long word. False for another code (a protocol violation). USP,
+// MSP and ISP are those of the stack pointer model also in the user state
+template <int MODEL> bool Core<MODEL>::copControl(bool toCpu) {
+    const int code = (int)copRead(0x14, 2) & 0xfff;
+    uint32_t* r;
+    uint32_t& ssp = sflag_ ? a_[7] : inactiveSp_; // the SSP that M selects
+    switch (code) {
+    case 0x000:
+    case 0x001:
+    case 0x002: r = nullptr; break;
+    case 0x800: r = sflag_ ? &inactiveSp_ : &a_[7]; break;
+    case 0x801: r = &vbr_; break;
+    case 0x802: r = &caar_; break;
+    case 0x803: r = mflag_ ? &ssp : &otherSsp_; break;
+    case 0x804: r = mflag_ ? &otherSsp_ : &ssp; break;
+    default: return false;
+    }
+    if (!toCpu) {
+        copWrite(0x10, 4, r ? *r : code == 0x000 ? sfc_ : code == 0x001 ? dfc_ : cacr_);
+        return true;
+    }
+    const uint32_t v = copRead(0x10, 4);
+    if (code == 0x000)
+        sfc_ = v & 7;
+    else if (code == 0x001)
+        dfc_ = v & 7;
+    else if (code == 0x002)
+        writeCacr(v);
+    else
+        *r = v;
+    return true;
+}
+
+// Transfer multiple main processor registers: the mask from the register select CIR (UM20 Figure 7-36), a long word
+// each. The order D0 to D7, then A0 to A7 is that of UM30 10.4.15 (10-52); UM20 7.4.15 (7-44) says D7-D0, then
+// A7-A0 (README: a choice)
+template <int MODEL> void Core<MODEL>::copMainRegisters(bool toCpu) {
+    const uint32_t mask = copRead(0x14, 2);
+    for (int i = 0; i < 16; i++) {
+        if (!((mask >> i) & 1)) continue;
+        uint32_t& r = i < 8 ? d_[i] : a_[i - 8];
+        if (toCpu)
+            r = copRead(0x10, 4);
+        else
+            copWrite(0x10, 4, r);
+    }
+}
+
+// Transfer status register and scanPC (UM20 7.4.17). To the coprocessor: the scanPC to the instruction address CIR
+// (SP = 1), then SR to the operand CIR. From it: SR from the operand CIR, then the scanPC from the instruction address
+// CIR (SP = 1); the words prefetched past the scanPC are fetched again in the space of the new S, and the instruction
+// counts as a change of flow for the T0 trace, also after a wait (COP_FLOW). An odd scanPC is an address error (UM30
+// Table 10-6)
+template <int MODEL> void Core<MODEL>::copStatus(bool toCpu, bool sp) {
+    if (!toCpu) {
+        if (sp) copWrite(0x18, 4, pc_ + 2);
+        copWrite(0x10, 2, getSR());
+        return;
+    }
+    setSR((uint16_t)copRead(0x10, 2));
+    uint32_t scan = pc_ + 2;
+    if (sp) scan = copRead(0x18, 4);
+    setFaultPc(pc_ + 2); // as in the RTE of frame $9
+    if (scan & 1) addressError(scan, false, true);
+    flowChanged();
+    copInternal_ |= COP_FLOW;
+    pc_ = scan - 2;
+    irc_ = fetch(scan);
 }
 
 // Transfer single main processor register (UM20 7.4.13): a long word between Dn / An and the operand CIR

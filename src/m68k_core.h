@@ -168,6 +168,7 @@ public:
             holdKey_ = 0;
             flow_ = true;
         }
+        if (MODEL == 4) t020_.carryNext = 1; // for the time of the next fetch (src/m68040_timing.inc)
         if (MODEL == 4) forgetFetch040();
     }
     void jumpVector(uint32_t addr);
@@ -189,7 +190,7 @@ public:
         else
             cycles_ += 4;
     }
-    void noteIndexed020(uint16_t ext);
+    void noteIndexed020(uint16_t ext, bool pc);
     void beginTiming020();
     void beginInterrupt020();
     void beginTrace020();
@@ -206,6 +207,18 @@ public:
     static void noteEntry020(int entry, uint16_t code);
     uint64_t specialTime020(uint16_t op, uint16_t code);
     static uint16_t classify020(uint16_t op);
+    // The 68040's (src/m68040_timing.inc)
+    static uint16_t classify040(uint16_t op);
+    static void noteEntry040(int entry, uint16_t code);
+    void noteIndexed040(uint16_t ext, bool pc);
+    void busCycle040(int waits, bool write, int clocks, bool tail);
+    void lineCycle040(const CycleClass& c, bool write, bool first);
+    int column040(int f, int slot) const;
+    uint32_t groupTime040(int g, int column) const;
+    uint32_t rowTime040(uint16_t op, unsigned& flags, unsigned& fpClocks) const;
+    void charge040(uint32_t cell, unsigned flags, unsigned fpClocks);
+    void endInstr040();
+    void finishTiming040();
     // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
     // 68020: or an instruction to run again after a deferred fetch fault, a unit of its own (src/m68020_fault.inc)
     void aborted() {
@@ -594,6 +607,9 @@ public:
     void movec060(uint16_t op);
     static bool privileged060(uint16_t op);
     void opPrivileged060(uint16_t op);
+    void opUnimplemented060(uint16_t op);
+    void unimplemented060();
+    void opLpstop060(uint16_t op);
     // 68040, bus errors (src/m68040_fault.inc)
     static constexpr uint32_t UNDO_COUNT = 3, UNDO_CCR = 0x1000, UNDO_SYSTEM = 0x2000, UNDO_TRACE = 0x4000,
                               UNDO_INTERRUPT = 0x8000, UNDO_FIELD = 0x10000, UNDO_MOVEM = 0x20000,
@@ -696,6 +712,7 @@ public:
     void fpMissing040(uint16_t op);
     bool fpRte040(uint32_t sp, uint16_t sr, uint32_t pc);
     void undoFp040();
+    static uint8_t fpGroup040(int transfer, int format, bool operand);
     static uint32_t fpStep040(uint16_t op, int len);
     uint32_t fpAddress040(uint16_t op, int len);
     void fpFinishAn040(uint16_t op, int len);
@@ -723,6 +740,13 @@ public:
     void copEndConditional(bool tf);
     bool copEaTransfer(uint16_t w);
     void copRegister(uint16_t w);
+    void copBusy();
+    void copFromStream(int len);
+    bool copEaAddress();
+    void copStack(int len, bool toMem);
+    bool copControl(bool toCpu);
+    void copMainRegisters(bool toCpu);
+    void copStatus(bool toCpu, bool sp);
     bool copMultiple(uint16_t w);
     void copMove(uint32_t addr, int len, bool toMem, bool prog);
     void copRestoreWait();

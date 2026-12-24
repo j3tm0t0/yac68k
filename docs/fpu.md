@@ -128,6 +128,20 @@ Where the manual leaves something open:
 | Bus error in a write | the PC depends on the pipeline (UM40 8-7) | every FP instruction runs again, FScc and FSAVE too; the write is also in the frame $7 |
 | T1 T0 = 01 | traces FMOVEM, FSAVE, FRESTORE, FDBcc and FBcc if it branches (UM40 8-10) | a move of two or three control registers counts as FMOVEM, of one it does not; FNOP is not traced |
 
+### Its times
+
+`Fpu040::clocks()` (`src/fpu_040.cpp`) has the times of UM40 10.7.3: the sum of the conversion, execution and
+normalization stage of the last instruction, rounded up to a whole clock. For a stage that is busy longer than its
+result takes ("2(3)"), the time in parentheses counts only for the last one. The core lets the next FP instruction wait
+for the end; the stages of two instructions do not overlap. Choices where the table has no row:
+
+| Case | Here |
+|---|---|
+| FTST | as FMOVE with extended precision |
+| FSGLMUL, FSGLDIV | as FMUL, FDIV |
+| An operation on an integer operand | as FMOVE of the integer, then the operation on registers |
+| An operand of a type that the chip does not support | as a NAN; a packed decimal one with extended precision |
+
 ## The FPU of the MC68060
 
 `yac68k/detail/fpu_060.h` (internal, no CPU uses it yet) is the same for the MC68060. It has FINT and FINTRZ in

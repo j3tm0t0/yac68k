@@ -1984,14 +1984,15 @@ void testRteTraced() {
     }
 }
 
-// Clocks: an access error takes its own time (that of a bus error of the 68020). It replaces the time of an instruction
-// that starts again, and comes after that of an instruction whose write failed
+// Clocks: an access error takes its own time. It replaces the time of an instruction that starts again, and comes after
+// that of an instruction whose write failed. The bus is idle at the start: writes of the test before could be left
 unsigned long clocks(uint16_t op, int failAt) {
     nWords = 1;
     words[0] = op;
     sr0 = 0x2700;
     start();
     mem.failAt = failAt;
+    cpu.addCycles(100);
     const uint64_t before = cpu.cycles();
     cpu.step();
     expect("no access error", failAt < 0 || inHandler(SSP - FRAME));
@@ -2005,17 +2006,19 @@ void testTime() {
     const unsigned long read = clocks(0x2010, 0); // MOVE.L (A0),D0
     check("ADD.L (A0),D0 as MOVE.L (A0),D0", clocks(0xd090, 0), read);
     const unsigned long done = clocks(0x2080, -1), write = clocks(0x2080, 0); // MOVE.L D0,(A0)
-    expect("the time of the failed write is missing", write > read && write <= read + done);
+    // 3 clocks more: the bus cycles of the write and of a fetch, less the one that the MOVE took
+    check("MOVE.L D0,(A0) and its access error", write, done + 3 + read);
     unsigned long rte[2];
     for (int k = 0; k < 2; k++) {
         startRte(0x2015, 0x5000, 0x3a00, k ? CM : 0);
         mem.put(0x5000, 4, 0x4cd00006); // MOVEM.L (A0),D1-D2
+        cpu.addCycles(100);
         const uint64_t before = cpu.cycles();
         cpu.step();
         rte[k] = (unsigned long)(cpu.cycles() - before);
         mem.undo();
     }
-    expect("RTE of a frame $7 is shorter than an access", rte[0] > 40);
+    expect("RTE of a frame $7 is shorter than its time in the manual", rte[0] >= 23);
     expect("the time of the MOVEM after RTE with CM is missing", rte[1] >= rte[0] + 8);
 }
 

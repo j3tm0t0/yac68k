@@ -97,6 +97,8 @@ public:
     // CALLM and RTM with type $01 (68020) access the access control registers at $10000 | register (CPU space type
     // 1): size 1 for CAL, the status, IAL and DAL, size 4 for the descriptor address. Returning false or calling
     // Cpu::busError() there gives the format error exception.
+    // LPSTOP (68060) makes one cpuSpaceWrite(0xfffffffe, 2, immediate), its broadcast cycle, before it stops; its
+    // result is ignored, and so is Cpu::busError() there.
     virtual bool cpuSpaceRead(uint32_t addr, int size, uint32_t& value) {
         (void)addr;
         (void)size;
@@ -226,7 +228,8 @@ enum class Model : uint8_t {
     M68010 = 1,   // in builds with YAC68K_WITH_68010 (docs/m68010.md)
     M68020 = 2,   // in builds with YAC68K_WITH_68020; still in progress. 32-bit addresses
     M68EC020 = 3, // in builds with YAC68K_WITH_68020; as the 68020 with 24-bit addresses
-    M68030 = 4,   // in builds with YAC68K_WITH_68030; still in progress (no data cache yet)
+    M68030 = 4,   // in builds with YAC68K_WITH_68030; still in progress
+    M68EC030 = 5, // in builds with YAC68K_WITH_68030: the 68030 with access control, without paged translation
     M68040 = 6,   // in builds with YAC68K_WITH_68040; still in progress. Needs Cpu::set68040()
     M68LC040 = 7, // in builds with YAC68K_WITH_68040: the 68040 without its FPU. Needs Cpu::set68040(), no M68040Fpu
     M68EC040 = 8, // the same without paged translation too, with access control registers
@@ -235,6 +238,8 @@ enum class Model : uint8_t {
 
 // The registers of the MC68030's paged memory management unit (Cpu::getMmuRegisters(), setMmuRegisters()), in the
 // layouts of the MC68030 User's Manual 9.7 (Figures 9-35 to 9-38). Bits that the manual shows as 0 are 0.
+// On the MC68EC030 tt0, tt1 and mmusr are its access control registers AC0 and AC1 and its ACUSR (6: a match), and tc,
+// crp and srp are 0.
 struct MmuRegisters {
     uint32_t tc = 0;   // translation control: E 31, SRE 25, FCL 24, PS 23-20, IS 19-16, TIA 15-12 ... TID 3-0
     uint64_t crp = 0;  // CPU root pointer: L/U 63, LIMIT 62-48, DT 33-32, table address 31-4 (bits 3-0 unused, 0)
@@ -330,7 +335,8 @@ struct CpuState {
     uint32_t holdAddr, holdData;
     bool holdValid;
     bool cacheDisabled;
-    // The 68020's overlap: clocks that the last instruction left to the next (README, "MC68020")
+    // The 68020's overlap: clocks that the last instruction left to the next (README, "MC68020"). On the 68040 also the
+    // last instruction's execute time
     uint8_t overlap;
     // Version 5, the 68020: a coprocessor instruction that waits between two steps (README, "MC68020"). copState 0:
     // none (then the other fields are 0); 1: it reads the response CIR again in the next step; 2: FRESTORE reads the
@@ -486,7 +492,8 @@ public:
     // hold STOP and its immediate: give the address of the STOP, so that PC and the two prefetch words agree
     // (setRegisters() with them runs STOP again)
     // 68020: while a coprocessor instruction waits between two steps, pc_ is its scanPC - 2: give the instruction's address
-    uint32_t pc() const { return stopped_ ? pc_ - 4 : copState_ ? copPc_ : pc_; }
+    // While stopped: the address of the STOP, or of the 68060's LPSTOP ($F800, 6 bytes)
+    uint32_t pc() const { return stopped_ ? pc_ - (oneSsp() && ird_ == 0xf800 ? 6 : 4) : copState_ ? copPc_ : pc_; }
     void getControlRegisters(ControlRegisters& r) const;
     bool setControlRegisters(const ControlRegisters& r);
     bool waitingInStop() const {
@@ -550,7 +557,8 @@ public:
     uint16_t curOp_ = 0; // opcode being executed (pushed in a group 0 exception frame)
     Model model_ = Model::M68000;
     uint32_t vbr_ = 0, sfc_ = 0, dfc_ = 0; // control registers (68010 and later)
-    // The timing of the 68020 and 68030 (src/m68020_timing.inc). A unit is an instruction, or exception processing
+    // The timing of the 68020 and 68030 (src/m68020_timing.inc), and of the 68040, which gives some of the members
+    // another meaning (src/m68040_timing.inc). A unit is an instruction, or exception processing
     // outside one (an interrupt, a trace); while one runs, its bus cycles are counted here and only their wait states
     // go to cycles_. Near the start of the object, as flow_ below: every instruction reads and writes them, and a small
     // offset is a shorter access on some hosts (AArch64: one instruction up to 4 KB for a byte)
@@ -690,7 +698,9 @@ public:
     // one supervisor stack and no T0 (oneSsp())
     bool hasMaster() const { return model_ >= Model::M68020; }
     bool oneSsp() const { return model_ == Model::M68060; }
-    bool hasMmu() const { return model_ == Model::M68030; }
+    // The 68030 and 68EC030 are one core. The 68EC030's AC0, AC1 and ACUSR are tt0_, tt1_ and mmusr_; its tc_ stays 0
+    static bool is030(Model m) { return m == Model::M68030 || m == Model::M68EC030; }
+    bool hasMmu() const { return is030(model_); }
     // The 68040, 68LC040 and 68EC040 are one core. Only the 68040 has the FPU: on the others fpu040_ can be nullptr
     static bool is040(Model m) { return m == Model::M68040 || m == Model::M68LC040 || m == Model::M68EC040; }
     bool hasFp040() const { return model_ == Model::M68040; }
@@ -700,7 +710,7 @@ public:
     static uint32_t cacrBits(Model m) {
         return m == Model::M68060   ? 0xf880e000u
                : is040(m)           ? 0x80008000u
-               : m == Model::M68030 ? 0x3313u
+               : is030(m)           ? 0x3313u
                                     : 3u;
     }
     void setSR68020(uint16_t sr) {
@@ -744,7 +754,7 @@ public:
     bool hasCacheDisable() const { return cacheDisableOf(model_); }
     // The models with CDIS: setCacheDisabled() and CpuState::cacheDisabled. Not the 68060 (until its caches, #194)
     static bool cacheDisableOf(Model m) {
-        return m == Model::M68020 || m == Model::M68EC020 || m == Model::M68030 || is040(m);
+        return m == Model::M68020 || m == Model::M68EC020 || is030(m) || is040(m);
     }
     // The 68020's instruction cache (68020 and 68EC020); the 68030's caches
     bool has020Cache() const { return model_ == Model::M68020 || model_ == Model::M68EC020; }
@@ -755,13 +765,13 @@ public:
         if (has020Cache()) {
             if (v & 8) cache_.inst020.valid = 0;
             if (v & 4) cache_.inst020.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
-        } else if (model_ == Model::M68030) { // not the 68040 (setControlRegisters())
+        } else if (is030(model_)) { // not the 68040 (setControlRegisters())
             clear030(v);
         }
         cacr_ = v & cacrBits(model_);
     }
     void invalidateCache() { // all entries and the holding register
-        if (model_ == Model::M68030) clear030(CACR_CI | CACR_CD);
+        if (is030(model_)) clear030(CACR_CI | CACR_CD);
         else cache_.inst020.valid = 0;
         holdKey_ = holdData_ = 0;
     }
@@ -822,9 +832,10 @@ public:
     // only while it waits between two steps (CpuState::copState), and then the other fields are in the saved state
     // (copState_ is with the other inputs of attention_, in the padding before faultPc_)
     enum : uint8_t { COP_NONE = 0, COP_RESPONSE = 1, COP_RESTORE = 2 };
-    // copInternal_, the internal word of frame $9: the trace bits T1 and T0 when the instruction started, and whether
-    // copEa_ holds an evaluated address. Other bits are 0
-    enum : uint16_t { COP_T1 = 1, COP_T0 = 2, COP_EA = 4, COP_INTERNAL_BITS = 7 };
+    // copInternal_, the internal word of frame $9: the trace bits T1 and T0 when the instruction started, whether
+    // copEa_ holds an evaluated address, and whether a transfer status register and scanPC primitive with DR = 1 made
+    // the instruction a change of flow (for T0). Other bits are 0
+    enum : uint16_t { COP_T1 = 1, COP_T0 = 2, COP_EA = 4, COP_FLOW = 8, COP_INTERNAL_BITS = 15 };
     // Whether a dialog can go on with this operation word: cpGEN or a conditional instruction (for RTE of frame $9 and
     // loadState()), or FRESTORE with its addressing modes
     static bool copResumable(uint16_t op, uint16_t internal);
@@ -917,6 +928,7 @@ public:
         fpu040_ = fpu;
         return true;
     }
+    void moveBusy040(uint64_t cycles); // before cycles_ is replaced: what M68040Unit has as a time
     void updateTranslate040();
     // 68040: DE and IE of CACR (src/m68040_cache.inc)
     enum : uint32_t { CACR040_DE = 0x80000000u, CACR040_IE = 0x8000u };
@@ -1098,24 +1110,27 @@ public:
     // with bits 7-1 set.
     bool saveCacheState(CacheState& s) const;
     YAC68K_NODISCARD bool loadCacheState(const CacheState& s);
-    // The MMU registers of the 68030 (see MmuRegisters), for debuggers, monitors and boot code. getMmuRegisters()
-    // gives 0 on the other models. setMmuRegisters() writes all of them; it returns false, and changes nothing, on a
-    // model without a PMMU, for a bit that the manual shows as 0 (bits 3-0 of crp and srp are ignored, as PMOVE ignores
-    // them), and for a changed register that PMOVE would load with the MMU configuration exception: a TC with E = 1
-    // that fails the consistency check (UM 9-54: PS of 8 or more, and PS, IS and the TIx fields up to the first 0 add
-    // up to 32), or a CRP or SRP with DT = 0. A register equal to its current value is not checked, so that the reset
-    // values (DT = 0) can be read, changed and written. Read, change, write, as for ControlRegisters.
+    // The MMU registers of the 68030 and 68EC030 (see MmuRegisters), for debuggers, monitors and boot code.
+    // getMmuRegisters() gives 0 on the other models. setMmuRegisters() writes all of them; it returns false, and
+    // changes nothing, on a model without them, for a tc, crp or srp that is not 0 on the 68EC030, for a bit that the
+    // manual shows as 0 (bits 3-0 of crp and srp are ignored, as PMOVE ignores them), and for a changed register that
+    // PMOVE would load with the MMU configuration exception: a TC with E = 1 that fails the consistency check (UM
+    // 9-54: PS of 8 or more, and PS, IS and the TIx fields up to the first 0 add up to 32), or a CRP or SRP with DT =
+    // 0. A register equal to its current value is not checked, so that the reset values (DT = 0) can be read, changed
+    // and written. Read, change, write, as for ControlRegisters.
     void getMmuRegisters(MmuRegisters& r) const { core()->getMmuRegisters(r); }
     YAC68K_NODISCARD bool setMmuRegisters(const MmuRegisters& r) { return core()->setMmuRegisters(r); }
-    // The state of the 68030's MMU and caches, which CpuState does not have. With them the CPU continues exactly as it
-    // would have. Call them outside step() / run() / reset(), and the two load functions after loadState(), in any
+    // The state of the 68030's MMU and caches, which CpuState does not have. With them the CPU continues exactly as
+    // it would have. Call them outside step() / run() / reset(), and the two load functions after loadState(), in any
     // order: loadState() selects the model and empties the caches. Nothing after them may flush the ATC, as
-    // setMmuRegisters() does. All four return false, and change nothing, on another model; the load functions also for
-    // another VERSION or model in the state, and for contents that the CPU cannot have: a bit that does not exist, a TC
-    // with E = 1 that fails the consistency check, atcNext above 21, an entry with B and other bits, a full ATC
-    // without any history bit, or data of CPU space in the data cache. (A CRP or SRP with DT = 0 is
-    // accepted: PMOVE can load it.) The history bits and atcNext are not checked further: other combinations that this
-    // CPU never reaches are accepted, and only change which entry is replaced next.
+    // setMmuRegisters() does. The 68EC030 has them too, with AC0, AC1 and ACUSR as in MmuRegisters: loadMmuState()
+    // refuses a tc, crp or srp that is not 0 there, and any valid ATC entry. All four return false, and change
+    // nothing, on another model; the load functions also for another VERSION or model in the state, and for contents
+    // that the CPU cannot have: a bit that does not exist, a TC with E = 1 that fails the consistency check, atcNext
+    // above 21, an entry with B and other bits, a full ATC without any history bit, or data of CPU space in the data
+    // cache. (A CRP or SRP with DT = 0 is accepted: PMOVE can load it.) The history bits and atcNext are not checked
+    // further: other combinations that this CPU never reaches are accepted, and only change which entry is replaced
+    // next.
     bool saveMmuState(MmuState& s) const;
     YAC68K_NODISCARD bool loadMmuState(const MmuState& s);
     bool saveCache030State(Cache030State& s) const;
@@ -1184,6 +1199,7 @@ public:
     }
     // Replace the cycle counter (e.g. to convert to the host's time base when the CPU clock changes)
     void setCycles(uint64_t c) {
+        if (core()->is040(core()->model_)) core()->moveBusy040(c);
         core()->loopStart_ += c - core()->cycles_; // 68010 loop mode: the pass keeps its clocks
         core()->cycles_ = c;
     }
