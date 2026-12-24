@@ -70,7 +70,7 @@ public:
     // changes the model. loadState() returns false and changes nothing for another VERSION, bits that FPCR or FPSR does
     // not have, a frame that the 68040 does not write, or one that does not fit used and pending: a null frame is there
     // if and only if used is 0, FPCR, FPSR and FPIAR are 0 then, and an exception needs an UNIMP or BUSY frame with E1
-    // or E3 set (vector 55 a BUSY one with E1). It ignores the reserved fields of the frame, as FRESTORE does, and what
+    // or E3 set (vector 55 a BUSY one with E1 and an operand of an unsupported type). It ignores the reserved fields of the frame, as FRESTORE does, and what
     // follows the frame.
     void saveState(Fpu040State& s) const;
     YAC68K_NODISCARD bool loadState(const Fpu040State& s);

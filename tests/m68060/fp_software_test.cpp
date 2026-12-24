@@ -309,7 +309,8 @@ int main(int argc, char**) {
         return 1;
     }
     Comparison c(soft, reference);
-    testLiterals(c);
+    // None: with INEX alone, the state frame of the 68060 has no operand (UM 6-34, 6-37)
+    c.check("literals", "results in a state frame compared", testLiterals(c), 0);
     testRoundedMinimum(c);
     testCases(c);
     testFalseUnderflow(c);
