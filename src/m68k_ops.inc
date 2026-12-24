@@ -361,7 +361,7 @@ template <int MODEL> template <int S, int OP> void Core<MODEL>::opUnary(uint16_t
     } else {
         addr = ea<S>(mode, reg);
         // The 68010 (UM Table 9-10) and the 68020 (PRM, CLR: only the MC68000 and MC68008 read first): CLR does not
-        // read. 68010: 2 more for (d8,An,Xn) (the 68020 takes them too until its timing, M10.10)
+        // read. 68010: 2 more for (d8,An,Xn) (the 68020's time comes from its tables, src/m68020_timing.inc)
         if (OP == UN_CLR && MODEL >= 1) {
             if (mode == 6) idle(2);
             noteCycle(0);
@@ -414,7 +414,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     if (MODEL == 1 && replaying() && gateRead(a, g, false)) {
         v = (uint8_t)g;
     } else {
-        cycles_ += 4;
+        if (MODEL < 2) cycles_ += 4; // the 68020 counts it in tasWaits()
         if (MODEL >= 2) lockBus(true); // 68020: a read-modify-write cycle with RMC (UM 5-39, Figure 5-30)
         if (MODEL >= 2) tasWaits(a, false);
         v = bus_->tasRead(a & busMask(), fcData());
@@ -428,7 +428,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     }
     // The write goes where the read went (after RTE: the frame's fault address, if the handler changed it)
     if (!(MODEL == 1 && replaying() && gateWrite(a, false))) {
-        cycles_ += 4;
+        if (MODEL < 2) cycles_ += 4;
         if (MODEL >= 2) tasWaits(a, true);
         bus_->tasWrite(a & busMask(), v | 0x80, fcData());
         noteWrite();
@@ -640,7 +640,7 @@ template <int MODEL> uint16_t Core<MODEL>::movesRead(uint32_t addr, int size, in
     cycleKind_ = CYCLE_DATA | (size == 1 ? CYCLE_BYTE : 0);
     uint16_t r;
     if (replaying() && gateRead(addr, r, size != 1)) return r;
-    cycles_ += 4;
+    plainCycle(false);
     addr &= busMask(); // 24 bits on the 68010 and 68EC020, 32 on the 68020
     if (fc == 7) {
         uint32_t v = 0;
@@ -657,7 +657,7 @@ template <int MODEL> void Core<MODEL>::movesWrite(uint32_t addr, int size, uint1
     cycleKind_ = size == 1 ? CYCLE_BYTE : 0;
     cycleValue_ = v;
     if (replaying() && gateWrite(addr, size != 1)) return;
-    cycles_ += 4;
+    plainCycle(true);
     addr &= busMask(); // 24 bits on the 68010 and 68EC020, 32 on the 68020
     if (fc == 7) {
         if (!bus_->cpuSpaceWrite(addr, size, size == 1 ? (v & 0xffu) : v)) busError(addr, true, 7);
@@ -681,7 +681,7 @@ template <int MODEL> template <int S> void Core<MODEL>::moves020(uint32_t addr, 
         if (fc != 7) {
             writeCycles<S, false>(a, v, fc);
         } else {
-            cycles_ += 4;
+            plainCycle(true);
             if (!bus_->cpuSpaceWrite(a, S, v)) busError(a, true, 7);
         }
         return;
@@ -690,7 +690,7 @@ template <int MODEL> template <int S> void Core<MODEL>::moves020(uint32_t addr, 
     if (fc != 7) {
         v = readCycles<S, false>(a, fc);
     } else {
-        cycles_ += 4;
+        plainCycle(false);
         if (!bus_->cpuSpaceRead(a, S, v)) busError(a, false, 7);
         v &= mask;
     }
@@ -714,6 +714,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMoves(uint16_t op) {
     readExt();
     const int mode = MODE, reg = REG, r = (ext >> 12) & 7;
     const bool toMem = (ext & 0x0800) != 0;
+    if (MODEL >= 2) t020_.var = toMem; // the timing's case (src/m68020_timing.inc)
     const int fc = toMem ? dfc_ : sfc_;
     uint32_t addr = ea<S>(mode, reg);
     idle(kIdle[mode == 7 ? 5 + reg : mode - 2]);
@@ -727,7 +728,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMoves(uint16_t op) {
         const uint32_t v = (ext & 0x8000) ? a_[r] : d_[r];
         cycleKind_ = toMem ? 0 : CYCLE_DATA;
         cycleValue_ = (uint16_t)(S == 4 && !lowFirst ? v >> 16 : v); // the word that would be written first
-        cycles_ += 4;
+        idle(4);
         group0(3, lowFirst ? addr + 2 : addr, toMem, fc);
     }
     if (toMem) {
@@ -755,6 +756,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMoves(uint16_t op) {
 template <int MODEL> template <int S> void Core<MODEL>::opMovemToMem(uint16_t op) {
     int mode = MODE, reg = REG;
     uint16_t mask = readExt();
+    if (MODEL >= 2) t020_.n = (uint16_t)popcount16(mask); // the timing's n
     setFaultPc(pc_ + 4);
     if (mode == 4) {
         uint32_t addr = a_[reg];
@@ -786,6 +788,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovemToMem(uint16_t op
 template <int MODEL> template <int S> void Core<MODEL>::opMovemToReg(uint16_t op) {
     int mode = MODE, reg = REG;
     uint16_t mask = readExt();
+    if (MODEL >= 2) t020_.n = (uint16_t)popcount16(mask);
     uint32_t addr = (mode == 3) ? a_[reg] : ea<S>(mode, reg);
     setFaultPc(pc_ + 4);
     const bool pcRel = mode == 7 && (reg == 2 || reg == 3);
@@ -1072,7 +1075,7 @@ static inline int jumpExtWords(int mode, int reg) {
 template <int MODEL> void Core<MODEL>::opJsr(uint16_t op) {
     int mode = MODE, reg = REG;
     uint32_t t, ret;
-    if (MODEL >= 2) { // the extension words of the new modes are read as for other instructions (timing: M10.10)
+    if (MODEL >= 2) { // the extension words of the new modes are read as for other instructions
         t = ea<4>(mode, reg);
         ret = pc_ + 2;
     } else {
@@ -1212,11 +1215,12 @@ template <int MODEL> void Core<MODEL>::opIllegal(uint16_t op) {
 // a read of size 2 at address 0 through Bus::cpuSpaceRead(); its value and result are ignored, and Cpu::busError()
 // in it is caught as in interrupt acknowledge. Cycles: UM Table 9-19 prints 45(5/4), which cannot be (odd); 46 is
 // taken here, as for an interrupt, the other exception with a 4-clock acknowledge cycle and 5 reads and 4 writes
-// On the 68020 (UM 5.4.2 on 5-50, 6.1.10 on 6-18) the cycle has the number on A4-A2 (address n << 2), and when it ends normally, the word
-// that it read is executed in place of BKPT (the debugger's copy of the instruction that BKPT replaced; its extension
-// words follow BKPT in memory). A bus error ends it with the illegal instruction exception, as on the 68010
+// On the 68020 (UM 5.4.2 on 5-50, 6.1.10 on 6-18) the cycle has the number on A4-A2 (address n << 2), and when it
+// ends normally, the word that it read is executed in place of BKPT (the debugger's copy of the instruction that BKPT
+// replaced; its extension words follow BKPT in memory). A bus error ends it with the illegal instruction exception, as
+// on the 68010
 template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
-    cycles_ += 4;
+    plainCycle(false);
     volatile bool answered = false; // set between setjmp and a possible longjmp
     uint32_t value = 0;
     if (YAC68K_SETJMP(iackAbort_)) {
@@ -1236,11 +1240,14 @@ template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
             return;
         }
         curOp_ = o;
+        t020_.op = o;
+        t020_.bkpt = t020_.special = true; // the timing adds BKPT's row to the time of o
         if (traceFlow_ && srWrite020(o)) traceFlow_ = false; // T0: the replacement writes the SR (src/m68020_exc.inc)
         handlers_[index_[o]](this, o);
         return;
     }
     idle(4);
+    if (MODEL >= 2) t020_.bkpt = t020_.special = true; // the time: BKPT's row + the illegal instruction exception's
     opIllegal(op);
 }
 template <int MODEL> void Core<MODEL>::opLineA(uint16_t) {
