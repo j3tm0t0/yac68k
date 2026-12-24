@@ -310,7 +310,7 @@ struct ExtHeader {
     uint8_t lowClass[256];                       // the class of each page of the first 16 MB
     uint8_t area[256];                           // per 16 MB area ([0] unused): its class, or AREA_DETAIL + block
     uint8_t blocks, used;                        // detail blocks in the memory, and taken
-    uint32_t classInhibit;                       // BusClass::cacheInhibit, 2 bits per class
+    uint8_t classInhibit[CLASSES];               // BusClass::cacheInhibit
 };
 constexpr size_t EXT_HEADER_SIZE = (sizeof(ExtHeader) + alignof(ExtDetail) - 1) / alignof(ExtDetail) * alignof(ExtDetail);
 constexpr int EXT_MAX_BLOCKS = 127;
@@ -586,7 +586,12 @@ public:
         return true;
     }
     void updateTranslate040();
-    void updateSlow040() { slow040_ = writeFaults_ || failedFetch_ || translate040_; }
+    // 68040: DE and IE of CACR (src/m68040_cache.inc)
+    enum : uint32_t { CACR040_DE = 0x80000000u, CACR040_IE = 0x8000u };
+    bool dataCache040() const { return (cacr_ & CACR040_DE) && !cacheDisabled_; }
+    bool instCache040() const { return (cacr_ & CACR040_IE) && !cacheDisabled_; }
+    void updateSlow040() { slow040_ = writeFaults_ || failedFetch_ || translate040_ || dataCache040() || instCache040(); }
+    bool dirtyLines040() const;
     void getMmu040Registers(Mmu040Registers& r) const;
     bool setMmu040Registers(const Mmu040Registers& r);
 };
@@ -720,6 +725,10 @@ public:
     // The MMU registers of the 68040 (Mmu040Registers), which are not part of CpuState. getMmu040Registers() gives 0 on
     // the other models. setMmu040Registers() writes all of them; it returns false, and changes nothing, on another
     // model or for a bit that the register does not have. It also flushes both ATCs, which MOVEC does not.
+    // Whether the data cache of the 68040 holds data that is not in memory yet; false on the other models. The caches
+    // are not part of CpuState: if this is true, a state from saveState() is complete only for this Cpu as it goes on.
+    // It looks at all lines, so it costs nothing while the program runs
+    bool hasDirtyCacheLines() const { return core()->dirtyLines040(); }
     void getMmu040Registers(Mmu040Registers& r) const { core()->getMmu040Registers(r); }
     YAC68K_NODISCARD bool setMmu040Registers(const Mmu040Registers& r) { return core()->setMmu040Registers(r); }
 

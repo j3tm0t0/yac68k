@@ -44,7 +44,7 @@ template <int MODEL> void Core<MODEL>::addressError040(uint32_t addr) {
     writeRestart<4>(sp, (uint32_t)old << 16 | frameInstr_ >> 16);
     writeRestart<4>(sp + 4, frameInstr_ << 16 | formatWord(2, 3));
     writeRestart<4>(sp + 8, addr & ~1u);
-    jumpVector(read<4>(vectorAddress(3)));
+    jumpVector(readVector(3));
     faultPcSet_ = false;
     inGroup0_ = false;
     YAC68K_LONGJMP(abort_, 1);
@@ -55,6 +55,7 @@ template <int MODEL> void Core<MODEL>::powerOn040() {
     unit040_->mmu_ = Mmu040Registers();
     unit040_->flushAtcs();
     unit040_->atcCounter_[0] = unit040_->atcCounter_[1] = 0;
+    unit040_->clearCaches();
     updateTranslate040();
     fpu040_->calls_->reset(*fpu040_);
 }

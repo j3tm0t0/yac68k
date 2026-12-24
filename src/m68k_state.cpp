@@ -97,6 +97,7 @@ bool CpuCore::setControlRegisters(const ControlRegisters& r) {
     if (hasMaster()) {
         caar_ = r.caar; // first: CE clears the entry that the new CAAR selects
         writeCacr(r.cacr);
+        updateSlow040();
         uint32_t& selected = sflag_ ? a_[7] : inactiveSp_;
         selected = mflag_ ? r.msp : r.isp;
         otherSsp_ = mflag_ ? r.isp : r.msp;
@@ -141,10 +142,9 @@ bool CpuCore::setExtension(void* memory, size_t size) {
     if ((uintptr_t)memory % alignof(ExtDetail) != 0 || size < EXT_HEADER_SIZE) return false;
     ExtHeader* e = new (memory) ExtHeader; // default-initialized: the loops below give the values
     for (int c = 0; c < ExtHeader::CLASSES; c++) {
-        e->classWidth[c] = 0;
+        e->classWidth[c] = e->classInhibit[c] = 0;
         for (int w = 0; w < 6; w++) e->classWaits[c][w] = 0;
     }
-    e->classInhibit = 0;
     for (int i = 0; i < 256; i++) e->lowClass[i] = e->area[i] = 0;
     size_t blocks = (size - EXT_HEADER_SIZE) / sizeof(ExtDetail);
     e->blocks = (uint8_t)(blocks > (size_t)EXT_MAX_BLOCKS ? EXT_MAX_BLOCKS : blocks);
@@ -166,7 +166,7 @@ bool CpuCore::setBusClass(int n, const BusClass& c) {
     d[3] = w.write8;
     d[4] = w.write16;
     d[5] = w.write32;
-    ext()->classInhibit = (ext()->classInhibit & ~(3u << (2 * n))) | (uint32_t)c.cacheInhibit << (2 * n);
+    ext()->classInhibit[n] = c.cacheInhibit;
     return true;
 }
 
@@ -488,6 +488,13 @@ bool CpuCore::setMmu040Registers(const Mmu040Registers& r) {
     unit040_->flushAtcs();
     updateTranslate040();
     return true;
+}
+
+bool CpuCore::dirtyLines040() const {
+    if (model_ != Model::M68040) return false;
+    for (int i = 0; i < 256; i++)
+        if (unit040_->cacheTag_[0][i] & M68040Unit::LINE_DIRTY) return true;
+    return false;
 }
 
 void CpuCore::updateTranslate040() {

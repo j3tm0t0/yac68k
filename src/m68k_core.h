@@ -34,6 +34,11 @@ public:
 
     // Address of exception vector v: from address 0 on the 68000, from VBR on the 68010 and later
     uint32_t vectorAddress(int v) const { return (MODEL >= 1 ? vbr_ : 0) + (uint32_t)v * 4; }
+    // The handler's address, for the 68020 and later. On the 68040 a miss makes no line in the data cache (UM40 4-7)
+    uint32_t readVector(int v) {
+        if (MODEL == 4 && slow040_) return readTranslated040(vectorAddress(v), 4, fcData(), true, false);
+        return read<4>(vectorAddress(v));
+    }
     // 68010 and later: the format / vector offset word of an exception stack frame (format in bits 15-12, then the
     // vector offset, 4 * vector)
     static uint16_t formatWord(int format, int v) { return (uint16_t)((format << 12) | (((uint32_t)v * 4) & 0x0fff)); }
@@ -301,6 +306,7 @@ public:
     template <int S> void writeRestart(uint32_t addr, uint32_t v);
     uint32_t tasTranslate040(uint32_t addr);
     void tasWrite040(uint32_t addr, uint32_t pa, uint8_t v);
+    bool writeField040(uint32_t pa, uint32_t v, int n, uint8_t mode);
     void bfWrite040(uint32_t addr, int n, uint64_t v);
     bool fetchLong040(uint32_t addr, int fc);
     bool fetchPhysical040(uint32_t pa, int fc);
@@ -328,18 +334,39 @@ public:
     uint32_t matchTtr040(uint32_t la, int fc);
     int slot040(uint32_t la, int fc, bool& hit);
     uint32_t loadAtc040(int i, uint32_t la, int fc, bool write);
-    bool translate040(uint32_t la, int fc, bool write, uint32_t& pa);
+    bool translate040(uint32_t la, int fc, bool write, uint32_t& pa, uint8_t& mode);
     uint32_t searchTables040(uint32_t la, int fc, bool write);
-    bool walkRead040(uint32_t pa, uint32_t& d);
+    bool tryRead040(uint32_t pa, uint32_t& d);
     uint32_t readPart040(uint32_t pa, int left, int fc, bool fast);
     uint8_t locate040(uint32_t addr, int size, int fc, bool write);
     [[noreturn]] void atcFault040(uint8_t why);
-    YAC68K_NOINLINE uint32_t readTranslated040(uint32_t addr, int size, int fc, bool fast);
+    YAC68K_NOINLINE uint32_t readTranslated040(uint32_t addr, int size, int fc, bool fast, bool allocate = true);
     YAC68K_NOINLINE void writeSlow040(uint32_t addr, uint32_t v, int size, int fc, bool fast);
     YAC68K_NOINLINE bool fetchSlow040(uint32_t addr, int fc);
     YAC68K_NOINLINE void writeRestartTranslated040();
     void checkFrame040(uint32_t addr, int n);
     void checkLocked040(uint32_t addr, int size);
+    // 68040, the caches (src/m68040_cache.inc)
+    enum class Written : uint8_t { DONE, FAILED, PUSHED, PUSH_FIRST };
+    static uint32_t lineBytes040(const uint32_t* line, uint32_t at, int n);
+    static uint32_t setLineBytes040(uint32_t* line, uint32_t at, int n, uint32_t v);
+    int findLine040(int cache, uint32_t pa) const;
+    int victim040(int cache, uint32_t pa) const;
+    void takeLine040(int i);
+    void writePush040();
+    bool tryPush040();
+    bool dropLine040(int i);
+    [[noreturn]] void pushFault040();
+    void addPush040();
+    void tasLine040(uint32_t pa);
+    bool inhibited040(uint32_t pa, int fc, bool fastPage);
+    bool readLine040(uint32_t pa, int fc, bool fast);
+    bool allocate040(int cache, int i, uint32_t pa, int fc, bool fast);
+    uint32_t readData040(uint32_t pa, int left, int fc, bool fast, uint8_t mode, bool allocate);
+    Written writeData040(uint32_t pa, uint32_t v, int left, int fc, bool fast, uint8_t mode);
+    bool fetchCached040(uint32_t pa, int fc);
+    bool walkRead040(uint32_t pa, uint32_t& d, bool locked = false);
+    bool walkWrite040(uint32_t pa, uint32_t d);
     static uint32_t transfer040(const M68040Unit::Access& a);
     void accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const M68040Unit::Access& a,
                         const M68040Unit::Access* w1, const M68040Unit::Access* w3);

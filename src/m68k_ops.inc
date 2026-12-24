@@ -405,6 +405,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     const uint32_t la = addr;
     if (MODEL == 4) addr = tasTranslate040(la); // src/m68040_fault.inc
     if (MODEL >= 2) lockBus(true); // 68020: a read-modify-write cycle with RMC (UM 5-39, Figure 5-30)
+    if (MODEL == 4) tasLine040(addr); // src/m68040_cache.inc
     if (MODEL >= 2) tasWaits(addr, false);
     uint8_t v = bus_->tasRead(addr & busMask(), fcData());
     logic<1>(v);
