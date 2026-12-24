@@ -605,7 +605,9 @@ The sections above give the details.
   errors takes one (#181).
 - Continuing a coprocessor instruction after a bus error in the middle of its dialog (#222).
 
-The 68030 is at its start (#16); for now it runs as the 68020 above, with these differences (MC68030 User's Manual,
+### MC68030
+
+The 68030 is at its start (#16); for now it runs as the 68020 ([MC68020](#mc68020)), with these differences (MC68030 User's Manual,
 third edition, "UM30"):
 
 - CALLM and RTM are illegal instructions (UM30 12-4).
@@ -658,7 +660,7 @@ third edition, "UM30"):
 - Not yet: the PMMU instructions and the MMU configuration exception (vector 56), the bus error frames of the 68030
   (a fault stacks the 68000's frame for now, as the 68020 does; if the `Bus` reports it, with the address given to
   `Cpu::busError()`, which is the physical one), the instruction and data caches and burst fills, and
-  the 68030's own timing: until it is there, the 68030 takes the times of the 68020 ("Time (UM section 8)" above), and
+  the 68030's own timing: until it is there, the 68030 takes the times of the 68020 ([Time of the 68020](#time-of-the-68020)), and
   each bus cycle of a table search adds 3 clocks and its wait states. The design is in #16.
 
 ### Running: reset(), step() and run()
