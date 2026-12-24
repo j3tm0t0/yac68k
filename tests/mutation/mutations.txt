@@ -3662,7 +3662,9 @@
 @ m68040/mmu_test
 
 [MC68040 MMU: PTEST of a transparent address keeps the entry]
+- int i = slot040(la, fc, hit);
 - if (hit) {
++ int i = slot040(la, fc, hit);
 + if (hit && !transparent) {
 @ m68040/mmu_test
 
