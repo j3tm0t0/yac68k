@@ -521,7 +521,8 @@ third edition, "UM30"):
     is partly unreadable, and both long words that the write touches are invalidated). The cache is updated before
     the bus cycles, so a bus error there leaves the new data (UM30 6-7, 7-83).
   - TAS, CAS and CAS2 (UM30 6-10): the read always misses and fills when cachable, inside the bus lock; the write is a
-    write. TAS reads one byte (`Bus::tasRead()`), which cannot make a long word: its read fills nothing (a choice).
+    write. TAS's read is `Bus::tasRead()` for its byte; when cachable, the rest of the long word follows as fill
+    cycles (ordinary read calls), still inside the lock.
   - CIIN, the cache inhibit input (UM30 5-7, 6-3, 6-10): `BusClass::cacheInhibit` of the page (0, the default: ask; 1
     cachable; 2 not cachable), or `Bus::cacheInhibit(addr, fc)` (default false: cachable) with the physical address
     of the first byte a fill needs. It is asked once per fill of either cache, before its first bus cycle, and not for

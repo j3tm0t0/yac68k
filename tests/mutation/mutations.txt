@@ -2232,8 +2232,14 @@
 @ m68030/dcache_test
 
 [68030: a fill keeps the other long words of another tag]
+- if (got == 0xf || fillRest(la, fc, fast, got)) {
+- const int line = s / 4;
+- if (c.tag[line] != tag) {
 - c.valid &= ~((uint64_t)0xf << (line * 4));
 - c.tag[line] = tag;
++ if (got == 0xf || fillRest(la, fc, fast, got)) {
++ const int line = s / 4;
++ if (c.tag[line] != tag) {
 + c.tag[line] = tag;
 @ m68030/dcache_test
 
@@ -2309,6 +2315,49 @@
 - plainWrite(la, n, part, fc, fast);
 - addr += (uint32_t)n;
 + addr += (uint32_t)n;
+@ m68030/dcache_test
+
+[68030: TAS's read fills nothing]
+- const bool fill = !(cacr_ & CACR_FD) && !xlatCi_ && cachable(pa, fc, false);
++ const bool fill = false;
+@ m68030/dcache_test
+
+[68030: TAS's read fills while frozen]
+- const bool fill = !(cacr_ & CACR_FD) && !xlatCi_ && cachable(pa, fc, false);
++ const bool fill = !xlatCi_ && cachable(pa, fc, false);
+@ m68030/dcache_test
+
+[68030: TAS's read ignores CIIN]
+- const bool fill = !(cacr_ & CACR_FD) && !xlatCi_ && cachable(pa, fc, false);
++ const bool fill = !(cacr_ & CACR_FD) && !xlatCi_;
+@ m68030/dcache_test
+
+[68030: a bus error in TAS's fill keeps the entry]
+- if (fill) c.valid &= ~((uint64_t)1 << s); // until the long word is complete (a bus error leaves it so)
+- const uint8_t v = bus_->tasRead(pa & busMask(), fc);
++ const uint8_t v = bus_->tasRead(pa & busMask(), fc);
+@ m68030/dcache_test
+
+[68030: TAS's fill keeps the operand byte of the old entry]
+- c.data[s] = (c.data[s] & ~(0xffu << shift)) | ((uint32_t)v << shift);
+- if (fillRest(la, fc, false, (uint8_t)(1u << off))) {
++ if (fillRest(la, fc, false, (uint8_t)(1u << off))) {
+@ m68030/dcache_test
+
+[68030: TAS's fill keeps the other long words of another tag]
+- c.valid &= ~((uint64_t)0xf << (line * 4));
+- c.tag[line] = tag;
+- }
+- c.valid |= (uint64_t)1 << s;
+- }
+- }
+- return v;
++ c.tag[line] = tag;
++ }
++ c.valid |= (uint64_t)1 << s;
++ }
++ }
++ return v;
 @ m68030/dcache_test
 
 [68030: TAS's write does not invalidate another tag with WA]

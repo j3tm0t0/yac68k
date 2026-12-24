@@ -569,23 +569,40 @@ void testRmw() {
         rd(m.cpu, 4, D16 + 0x70);
         same("CAS.B: filled", calls(), "");
     }
-    // TAS: its byte read updates an entry that holds the address and creates none; its write is a byte write
+    // TAS: its read always misses; its byte from tasRead(), the rest of the long word by a fill inside the lock, so
+    // an entry is created or renewed; its write is a byte write (UM30 6-10)
     {
         const char* name = "TAS";
         Machine m(ED | WA);
         rd(m.cpu, 4, D32 + 0x80);
-        mem.put(D32 + 0x81, 1, 0x05);
+        mem.put(D32 + 0x80, 4, 0x01050203); // behind the cache
         run(m.cpu, {0x4ad0}, D32 + 0x81);
-        same(name, calls(false), "l1 r1 10081 w1 10081 l0");
+        same(name, calls(false), "l1 r1 10081 r4 10080 w1 10081 l0");
         mem.put(D32 + 0x80, 4, 0);
-        check(name, "the entry has the written byte", rd(m.cpu, 4, D32 + 0x80), 0xc085c2c3);
+        check(name, "the entry: the long word read, and the written byte", rd(m.cpu, 4, D32 + 0x80), 0x01850203);
         check(name, "from the cache", (unsigned long)dataReads(), 0);
         run(m.cpu, {0x4ad0}, D32 + 0x91);
-        check(name, "no entry created", cached(m.cpu, D32 + 0x90), false);
-        // With WA, a byte write to another tag invalidates the long word
-        rd(m.cpu, 4, D32 + 0xa0);
-        run(m.cpu, {0x4ad0}, D32 + 0x100a1);
-        check(name, "another tag, WA: invalid", cached(m.cpu, D32 + 0xa0), false);
+        same("TAS: a miss", calls(false), "l1 r1 10091 r4 10090 w1 10091 l0");
+        check(name, "an entry created", cached(m.cpu, D32 + 0x90), true);
+        check(name, "its value", regs(m.cpu).d[0], 0xd0d1d2d3);
+        // On a 16-bit port: tasRead for the byte, then the other word, then the operand's word for the other byte
+        run(m.cpu, {0x4ad0}, D16 + 0xa3);
+        same("TAS: 16-bit port", calls(false), "l1 r1 500a3 r2 500a0 r2 500a2 w1 500a3 l0");
+        check(name, "16-bit port: cached", cached(m.cpu, D16 + 0xa0), true);
+        // A bus error in the rest: no exception, the entry invalid
+        mem.failAddr = D32 + 0xb0;
+        run(m.cpu, {0x4ad0}, D32 + 0xb1);
+        check(name, "bus error in the rest: no exception", regs(m.cpu).pc, CODE + 2);
+        check(name, "bus error in the rest: no entry", cached(m.cpu, D32 + 0xb0), false);
+        // Not cachable (CIIN): no fill; with WA its byte write invalidates the long word of another tag
+        rd(m.cpu, 4, D32 + 0xe0);
+        run(m.cpu, {0x4ad0}, INH + 0xe1);
+        same("TAS: CIIN", calls(false), "l1 r1 600e1 w1 600e1 l0");
+        check(name, "CIIN, WA: another tag invalid", cached(m.cpu, D32 + 0xe0), false);
+        // Frozen: no fill
+        setCacr(m.cpu, ED | FD);
+        run(m.cpu, {0x4ad0}, D32 + 0xc1);
+        same("TAS: frozen", calls(false), "l1 r1 100c1 w1 100c1 l0");
     }
 }
 

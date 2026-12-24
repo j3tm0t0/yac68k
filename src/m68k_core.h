@@ -99,6 +99,7 @@ public:
     uint32_t chunkRead(uint32_t la, int off, int fc, bool fast, uint8_t& got);
     bool fillRest(uint32_t la, int fc, bool fast, uint8_t got);
     YAC68K_NOINLINE void dcWrite(uint32_t addr, int size, uint32_t v, int fc, bool fast);
+    uint8_t dcTasRead(uint32_t la, uint32_t pa, int fc);
     void dcTas(uint32_t la, uint8_t v, int fc);
     uint32_t plainRead(uint32_t addr, int n, int fc, bool fast);
     void plainWrite(uint32_t addr, int n, uint32_t v, int fc, bool fast);

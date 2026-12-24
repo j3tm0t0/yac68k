@@ -36,7 +36,7 @@
 //   changes nothing (figure 6-4). The cache is updated before the bus cycles, so a bus error there leaves the new value
 //   (UM30 6-7, 7-83).
 // - Read-modify-write (TAS, CAS, CAS2; UM30 6-10): the read always misses and fills when cachable; the write is a
-//   write. TAS's read is one byte (Bus::tasRead()), which cannot make a long word: it fills nothing (a choice).
+//   write. TAS's read is Bus::tasRead() for its byte; a fill reads the rest of the long word with fill cycles.
 
 namespace m68k {
 namespace detail {
@@ -195,9 +195,31 @@ template <int MODEL> void Core<MODEL>::dcWrite(uint32_t addr, int size, uint32_t
     }
 }
 
-// TAS's write, a byte write, in the cache only (opTas() makes the bus cycle); xlatCi_ is from TAS's one translation.
-// Its read always misses and fills nothing (UM30 6-10): Bus::tasRead() gives one byte, which cannot make a long word,
-// and the update of a hit would be overwritten by this write before anything could read it (a choice)
+// TAS's read (UM30 6-10): always a miss. Its byte is Bus::tasRead() at pa; when cachable (not frozen, no CIOUT: xlatCi_
+// is from TAS's one translation, CIIN negated) the rest of the long word is read as for a fill (fillRest(), inside the
+// bus lock), and the entry holds the long word, as after the read of CAS
+template <int MODEL> uint8_t Core<MODEL>::dcTasRead(uint32_t la, uint32_t pa, int fc) {
+    DirectCache<16, 4>& c = cache_.c030.data;
+    const int s = c.slot(la), off = (int)(la & 3), shift = 8 * (3 - off);
+    const bool fill = !(cacr_ & CACR_FD) && !xlatCi_ && cachable(pa, fc, false);
+    if (fill) c.valid &= ~((uint64_t)1 << s); // until the long word is complete (a bus error leaves it so)
+    const uint8_t v = bus_->tasRead(pa & busMask(), fc);
+    if (fill) {
+        c.data[s] = (c.data[s] & ~(0xffu << shift)) | ((uint32_t)v << shift);
+        if (fillRest(la, fc, false, (uint8_t)(1u << off))) {
+            const uint32_t tag = (la & ~0xffu) | (uint32_t)fc;
+            const int line = s / 4;
+            if (c.tag[line] != tag) {
+                c.valid &= ~((uint64_t)0xf << (line * 4));
+                c.tag[line] = tag;
+            }
+            c.valid |= (uint64_t)1 << s;
+        }
+    }
+    return v;
+}
+
+// TAS's write, a byte write, in the cache only (opTas() makes the bus cycle)
 template <int MODEL> void Core<MODEL>::dcTas(uint32_t la, uint8_t v, int fc) {
     if (xlatCi_) return;
     DirectCache<16, 4>& c = cache_.c030.data;
