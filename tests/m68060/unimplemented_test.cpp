@@ -17,7 +17,7 @@
 //   TEA").
 // - A misaligned CAS with a memory indirect mode has read the pointer: the address is known only then.
 //
-// Not compared: clocks.
+// Clocks: they must not depend on the instruction before (testTime()); LPSTOP takes those that the README says.
 //
 // Written without reading the core.
 #include "model_bus.h"
@@ -455,6 +455,71 @@ void testStopState() {
     mem.undo();
 }
 
+// ---- Time ----
+
+// The same word at the same address takes the same clocks after any instruction of 4 bytes without a write, and also in a
+// new Cpu that has loaded the state between the two
+void testTime() {
+    static Mem mem2;
+    static Storage storage2;
+    static const struct {
+        const char* name;
+        uint16_t words[2];
+        int steps;
+    } kBefore[] = {{"NOP", {NOP, NOP}, 2},
+                   {"DIVS.L D1,D2", {0x4c41, 0x2802}, 1},
+                   {"DIVU.L D1,D2", {0x4c41, 0x2002}, 1},
+                   {"MULU.L D1,D2", {0x4c01, 0x2002}, 1},
+                   {"MOVE.L (4,A0,D0.W),D3", {0x2630, 0x0004}, 1},
+                   {"MOVE.L (A0,D0.W) in the full format,D3", {0x2630, 0x0110}, 1}};
+    static const struct {
+        const char* name;
+        uint16_t words[4];
+        bool lpstop;
+    } kTimed[] = {{"DIVU.L, 64 bits", {0x4c41, 0x1402, NOP, NOP}, false},
+                  {"DIVS.L, 64 bits", {0x4c41, 0x1c02, NOP, NOP}, false},
+                  {"DIVU.L (4,A0,D0.W), 64 bits", {0x4c70, 0x1402, 0x0004, NOP}, false},
+                  {"MULU.L, 64 bits", {0x4c01, 0x1402, NOP, NOP}, false},
+                  {"MULS.L (4,A0,D0.W), 64 bits", {0x4c30, 0x1c02, 0x0004, NOP}, false},
+                  {"CMP2.L (4,A0,D0.W)", {0x04f0, 0x1000, 0x0004, NOP}, false},
+                  {"CHK2.L (4,A0,D0.W)", {0x04f0, 0x1800, 0x0004, NOP}, false},
+                  {"CAS.L at an odd address", {0x0ee8, 0x0040, 0x0001, NOP}, false},
+                  {"MOVEP.L", {0x0148, 0x0000, NOP, NOP}, false},
+                  {"LPSTOP", {0xf800, 0x01c0, 0x2700, NOP}, true},
+                  {"LPSTOP, S clear", {0xf800, 0x01c0, 0x0700, NOP}, false}};
+    for (const auto& timed : kTimed) {
+        unsigned long long want = 0;
+        for (const auto& before : kBefore) {
+            for (int loaded = 0; loaded < 2; loaded++) {
+                char name[128];
+                snprintf(name, sizeof name, "%s after %s%s", timed.name, before.name, loaded ? ", in a new Cpu" : "");
+                fill(mem);
+                program(mem, before.words, 2);
+                for (int i = 0; i < 4; i++) mem.put(CODE + 4 + 2 * (uint32_t)i, 2, timed.words[i]);
+                start(cpu, mem, 0x2000);
+                for (int i = 0; i < before.steps; i++) cpu.step();
+                check(name, "PC before it", pcOf(), CODE + 4);
+                static CpuState st;
+                cpu.saveState(st);
+                m68k::Cpu fresh(&mem2);
+                memcpy(mem2.m, mem.m, sizeof mem.m);
+                if (!expect(name, "set68060()", fresh.set68060(&storage2.unit, &storage2.fpu)) ||
+                    !expect(name, "loadState() refused", fresh.loadState(st)))
+                    return;
+                m68k::Cpu& c = loaded ? fresh : cpu;
+                const unsigned long long from = c.cycles();
+                c.step();
+                const unsigned long long clocks = c.cycles() - from;
+                expect(name, "stopped, or not", c.stopped() == timed.lpstop);
+                if (!want) want = clocks;
+                check(name, "clocks", clocks, want);
+                if (timed.lpstop) check(name, "clocks: those of STOP (8) and one bus cycle (3)", clocks, 11);
+                mem.undo();
+            }
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -473,5 +538,6 @@ int main() {
     testStop();
     testStopExceptions();
     testStopState();
+    testTime();
     return summary();
 }
