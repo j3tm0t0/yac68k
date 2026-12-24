@@ -3812,13 +3812,13 @@
 @ m68040/mmu_test
 
 [MC68040 MMU: U of a table descriptor is not written after a bus error]
-- if (used && !walkWrite040(usedAt, used)) ok = false;
-+ if (used && ok && !walkWrite040(usedAt, used)) ok = false;
+- if (used && !walk.write(usedAt, used)) ok = false;
++ if (used && ok && !walk.write(usedAt, used)) ok = false;
 @ m68040/mmu_test
 
 [MC68040 MMU: a bus error in the write of U is ignored]
-- if (used && !walkWrite040(usedAt, used)) ok = false;
-+ if (used) walkWrite040(usedAt, used);
+- if (used && !walk.write(usedAt, used)) ok = false;
++ if (used) walk.write(usedAt, used);
 @ m68040/mmu_test
 
 [MC68040 MMU: UDT 1 is resident]
@@ -3937,8 +3937,8 @@
 
 [MC68040 MMU: a table search takes the time of data cycles]
 - inWalk_ = true;
-- const uint32_t d = searchTables040(la, fc, write);
-+ const uint32_t d = searchTables040(la, fc, write);
+- const uint32_t d = searchTables040(BusWalk040{this}, la, fc, write);
++ const uint32_t d = searchTables040(BusWalk040{this}, la, fc, write);
 @ m68040/mmu_test
 
 [MC68040 MMU: the access after a table search takes the time of a search]
@@ -4044,8 +4044,8 @@
 @ m68040/mmu_test
 
 [MC68040 MMU: a bus error in the read of an indirect page descriptor is no B]
-- if (!walkRead040(at, d)) return mmu040::B;
-+ if (!walkRead040(at, d)) return 0;
+- if (!walk.read(at, d)) return mmu040::B;
++ if (!walk.read(at, d)) return 0;
 @ m68040/mmu_test
 
 [MC68040 MMU: G is not in the entry]
@@ -4872,6 +4872,122 @@
 + return true;
 @ m68030/saved_state_test
 
+[MC68040 Mmu040State: the counters are lost]
+- u.atcCounter_[unit] = from[unit]->counter;
++ u.atcCounter_[unit] = 0;
+@ m68040/saved_state_test
+
+[MC68040 Mmu040State: translation stays off after a load]
+- u.atcCounter_[unit] = from[unit]->counter;
+- }
+- updateTranslate040();
++ u.atcCounter_[unit] = from[unit]->counter;
++ }
+@ m68040/saved_state_test
+
+[MC68040 Mmu040State: the data of an old entry is saved]
+- to[unit]->data[i] = u.atcTag_[unit][i] ? u.atcData_[unit][i] : 0;
++ to[unit]->data[i] = u.atcData_[unit][i];
+@ m68040/saved_state_test
+
+[MC68040 Mmu040State: an entry in another set is accepted]
+- if (((tag >> 12) & 15) != set && (((tag | data) & 0x1000) != 0 || ((tag >> 13) & 15) != set)) return false;
++
+@ m68040/saved_state_test
+
+[MC68040 Mmu040State: an entry of 8 Kbytes with bit 12 is accepted]
+- ((tag | data) & 0x1000)
++ (data & 0x1000)
+@ m68040/saved_state_test
+
+[MC68040 Mmu040State: two entries for one address are accepted]
+- if (atc.tag[k] == tag) return false;
++ ;
+@ m68040/saved_state_test
+
+[MC68040 Mmu040State: B with W is accepted]
+- (data & ~(uint32_t)W) != 0 && data != B
++ (data & ~(uint32_t)(W | B)) != 0
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: the counters are lost]
+- u.cacheCounter_[cache] = from[cache]->counter;
++ u.cacheCounter_[cache] = 0;
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: a dirty instruction line is accepted]
+- if (inst & M68040Unit::LINE_DIRTY) return false;
++
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: a dirty line that is not valid is accepted]
+- if ((data & M68040Unit::LINE_DIRTY) && !(data & M68040Unit::LINE_VALID)) return false;
++
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: a clean and a dirty line for one address are accepted]
+- !((s.data.tag[k] ^ data) & ~(uint32_t)M68040Unit::LINE_DIRTY)
++ s.data.tag[k] == data
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: the pending exception is found again from the frame]
+- used_ = used;
+- pending_ = (uint8_t)pending;
++ used_ = used;
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: control registers in the state after reset are accepted]
+- if (!s.used && (s.fpcr | s.fpsr | s.fpiar) != 0) return false;
++
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: vector 55 with an UNIMP frame is accepted]
+- busy && (exception & kE1) ? kVectorUnsupportedType : kVectorSignalingNan
++ kVectorUnsupportedType
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: an exception without one in the frame is accepted]
+- (pending && (!exception || pending < kVectorBsun || pending > last))
++ (pending && (pending < kVectorBsun || pending > last))
+@ m68040/saved_state_test
+
+[MC68040 translate(): a dirty long word is read from memory]
+- (dirty & (dirty - 1)) || (dirty & (M68040Unit::LINE_D0 << w))
++ (dirty & (dirty - 1))
+@ m68040/translate_test
+
+[MC68040 translate(): the locked read finds a clean line]
+- if (!locked || (pushed && from == to)) {
++ if (!locked || from == to) {
+@ m68040/translate_test
+
+[MC68040 translate(): the locked read finds what went to another buffer]
+- if (!locked || (pushed && from == to)) {
++ if (!locked || pushed) {
+@ m68040/translate_test
+
+[MC68040 translate(): an answer although the push and the read may not be of one memory]
+- if (pushed && (!from || !to)) return peekLong(pa, d) && d == cached;
++
+@ m68040/translate_test
+
+[MC68040 translate(): no answer although memory has the pushed descriptor]
+- if (pushed && (!from || !to)) return peekLong(pa, d) && d == cached;
++ if (pushed && (!from || !to)) return false;
+@ m68040/translate_test
+
+[MC68040 translate(): the write protection comes before the supervisor page]
+- if (t.supervisorOnly && !(fc & 4)) t.fault = TranslationFault::Supervisor;
+- else if (write && t.writeProtected) t.fault = TranslationFault::WriteProtected;
++ if (write && t.writeProtected) t.fault = TranslationFault::WriteProtected;
++ else if (t.supervisorOnly && !(fc & 4)) t.fault = TranslationFault::Supervisor;
+@ m68040/translate_test
+
+[MC68040 translate(): a write to an entry with M = 0 does not search]
+- if (!hit || (write && (d & (mmu040::R | mmu040::W | mmu040::M)) == mmu040::R && !hidden)) {
++ if (!hit) {
+@ m68040/translate_test
+
 [68030 burst: setBusClass() takes a termination above 2]
 - if (c.cacheInhibit > 2 || c.termination > 2 || (c.termination != 0 && c.portWidth != 32)) return false;
 + if (c.cacheInhibit > 2 || (c.termination != 0 && c.portWidth != 32)) return false;
@@ -5127,6 +5243,83 @@
 + YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
 + if (MODEL == 4) unit040_->snoopAbort_ = nullptr;
 @ m68040/snoop_test
+
+[MC68040 Mmu040State: a physical address with bit 12 in an entry of 8 Kbytes is accepted]
+- ((tag | data) & 0x1000)
++ (tag & 0x1000)
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: vector 55 with E3 alone is accepted]
+- busy && (exception & kE1) ? kVectorUnsupportedType : kVectorSignalingNan
++ busy ? kVectorUnsupportedType : kVectorSignalingNan
+@ m68040/saved_state_test
+
+[MC68040 Mmu040State: the registers are lost]
+- u.mmu_ = s.registers;
++
+@ m68040/saved_state_test
+
+[MC68040 Mmu040State: the entries are lost]
+- u.atcTag_[unit][i] = valid ? from[unit]->tag[i] : 0;
++ u.atcTag_[unit][i] = 0;
+@ m68040/saved_state_test
+
+[MC68040 Mmu040State: the data of the entries is lost]
+- if (valid) u.atcData_[unit][i] = from[unit]->data[i];
++
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: the lines are lost]
+- u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0;
++ u.cacheTag_[cache][i] = 0;
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: the lines are clean after a load]
+- u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0;
++ u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] & ~(uint32_t)M68040Unit::LINE_DIRTY : 0;
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: the data of the lines is lost]
+- for (int n = 0; n < 4 && valid; n++) u.cacheData_[cache][i][n] = from[cache]->data[i][n];
++
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: the control registers are lost]
+- fpu_.loadRegisters(s.fpcr, s.fpsr, s.fpiar);
++
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: FP7 is lost]
+- fpu_.loadRegisters(s.fpcr, s.fpsr, s.fpiar);
+- for (int i = 0; i < 8; i++) {
++ fpu_.loadRegisters(s.fpcr, s.fpsr, s.fpiar);
++ for (int i = 0; i < 7; i++) {
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: the frame is lost]
+- return false;
+- restoreFrame(frame);
+- } else {
++ return false;
++ } else {
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: a frame of the FPU before the load stays]
+- return false;
+- frameSaved();
+- }
+- used_ = used;
++ return false;
++ }
++ used_ = used;
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: the FPU is used after each load]
+- used_ = used;
+- pending_ = (uint8_t)pending;
++ used_ = true;
++ pending_ = (uint8_t)pending;
+@ m68040/saved_state_test
 
 [68020 coprocessor: busy does not start the instruction again]
 - pc_ = copPc_;
@@ -6118,6 +6311,77 @@
 + exception(14, instrPc_, 4);
 + flow_ = false;
 @ m68020/module_test
+
+[MC68EC040 Mmu040State: entries of the ATCs are accepted]
+- if ((s.inst.tag[i] | s.data.tag[i]) & 1) return false;
++
+@ m68040/saved_state_test
+
+[MC68EC040 Mmu040State: replacement counters are accepted]
+- if (s.model == Model::M68EC040 && (s.inst.counter | s.data.counter) != 0) return false;
++
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: the work of the bus is lost]
+- u.busFree_ = cycles_ + s.busBusy;
++
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: the work of the FPU is lost]
+- u.fpFree_ = cycles_ + s.fpuBusy;
++
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: a bus that is busy for too long is accepted]
+- if (s.busBusy > BUS_AHEAD040 || (s.fpuBusy != 0 && s.model != Model::M68040)) return false;
++ if (s.fpuBusy != 0 && s.model != Model::M68040) return false;
+@ m68040/saved_state_test
+
+[MC68LC040 Cache040State: a busy FPU is accepted]
+- if (s.busBusy > BUS_AHEAD040 || (s.fpuBusy != 0 && s.model != Model::M68040)) return false;
++ if (s.busBusy > BUS_AHEAD040) return false;
+@ m68040/saved_state_test
+
+[MC68EC040 translate(): TC counts]
+- if (!(u.tc_ & TC040_E)) return;
++ if (!(u.mmu_.tc & TC040_E)) return;
+@ m68040/translate_test
+
+[MC68LC040 translate(): no translation]
+- else if (detail::CpuCore::is040(core()->model_)) coreAs<4>(storage_)->translateOnly040
++ else if (core()->model_ == Model::M68040) coreAs<4>(storage_)->translateOnly040
+@ m68040/translate_test
+
+[MC68LC040 Mmu040State: only the MC68040 saves it]
+- if (!detail::CpuCore::is040(core()->model_)) return false;
+- core()->saveMmu040State(s);
++ if (core()->model_ != Model::M68040) return false;
++ core()->saveMmu040State(s);
+@ m68040/saved_state_test
+
+[MC68030 MmuState: a load keeps the host pointers of the old entries]
+- mmusr_ = s.registers.mmusr;
+- flushAtc();
++ mmusr_ = s.registers.mmusr;
++ for (uint32_t& tag : atcTag_) tag = 0;
++ atcUsed_ = atcBad_ = 0;
+@ m68030/saved_state_test
+
+[MC68040 Mmu040State: a load keeps the host pointers of the old entries]
+- u.atcCounter_[unit] = from[unit]->counter;
+- }
+- updateTranslate040();
++ u.atcCounter_[unit] = from[unit]->counter;
++ }
++ u.tc_ = model_ == Model::M68EC040 ? 0 : u.mmu_.tc;
++ translate040_ = (u.tc_ & TC040_E) || ((u.mmu_.itt0 | u.mmu_.itt1 | u.mmu_.dtt0 | u.mmu_.dtt1) & TT040_E);
++ updateSlow040();
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: a line that the state has not stays]
+- u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0;
++ if (valid) u.cacheTag_[cache][i] = from[cache]->tag[i];
+@ m68040/saved_state_test
 
 [MC68060 core FP: a frame $4 of 12 bytes]
 - const uint32_t sp = a_[7] -= format == 4 ? 16 : 12;

@@ -136,6 +136,12 @@ cd build && ctest
   is what the core then does, and what the reference model says about the fault, WP, S and CIOUT; nothing changes, also
   when it is called in the callbacks of the access. Each field in directed cases, fast pages, `Bus::peek32()`, a stopped
   and a halted CPU, the other models
+- `m68040_saved_state_test` (with `YAC68K_WITH_68040`): the same as `m68030_saved_state_test` for the MC68040, each time
+  into a `Cpu` with an `M68040Unit` and an `M68040Fpu` of its own: copyback pages, the tables among them, MOVE16, CPUSH,
+  CINV, PFLUSH, PTEST, FP instructions with exceptions, FSAVE and FRESTORE; fewer steps on the 68LC040 and 68EC040
+- `m68040_translate_test` (with `YAC68K_WITH_68040`): `Cpu::translate()` before each access or PTEST on random trees, as
+  in `m68030_translate_test`; then with descriptors in the data cache, dirty ones and ones that differ from memory,
+  where the access of the core itself is the reference; the random trees also on the 68LC040 and 68EC040
 - `m68020_bitfield_test` (with `YAC68K_WITH_68020`): the bit field instructions, compared with the same model: every
   offset and width in a data register and in memory, offsets of all 32 bits, and that only the bytes of the field are
   read and written (BFINS may leave out the read of a byte that it replaces completely)
@@ -356,6 +362,19 @@ cd build && ctest
   at a pinned commit and checksum; the test is added only when it is given with `-DYAC68K_ITEST_SA=FILE` (with
   `YAC68K_WITH_68020`). It was written for the 68060's emulation package, so it is a cross-check of the 68020, not a
   reference: the main tests of each 68020 instruction are the models written from the manuals.
+- `m68020_fpu_context_test` (with `YAC68K_WITH_68020`): two programs of FPU instructions on the 68020 with the library's
+  MC68881 and MC68882 and with execution times. An interrupt before each step, also while the CPU waits for the FPU,
+  whose handler saves the FPU (FSAVE, FMOVEM), uses it for itself and restores it: the results stay the same, and a
+  pending exception comes once. After each step a second machine loads the saved states and ends with the same results
+  in the same clock.
+- `ftest`: the FPU test of the same package on the 68020 and the 68030, those in the build, with the library's MC68881
+  and MC68882, without and with execution times: FMUL, FABS, FADD, FDIV, FSIN, FTAN, FMOVECR, FScc, FDBcc, FTRAPcc,
+  FMOVEM, immediate, packed, denormalized and unnormalized operands, and the six arithmetic exceptions. The script above
+  downloads it too; the test is added with `-DYAC68K_FTEST_SA=FILE`. Three kinds of results are not as the MC68060
+  has them; the runner lists each with its reason, and fails if one is missing or another one comes: FPIAR while all
+  exceptions are disabled, FSIN of pi, and the condition codes after an enabled SNAN, OPERR or DZ. `ftest` enables the
+  exceptions, but never lets one be taken; `m68020_fpu_test` and
+  `m68020_fpu_context_test` do.
 
 What the expected values rest on, where SingleStepTests/m68000 has no data:
 
