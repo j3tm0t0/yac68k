@@ -4781,6 +4781,17 @@
 + if (MODEL == 6 && old >= 0 && (mode >= M68040Unit::NONCACHABLE || locked040())) dropLine040(old);
 @ m68060/cache_test
 
+[MC68060 caches: a failed push at the destination of MOVE16 ends the instruction]
+- if (MODEL == 6 && old >= 0 && (mode != M68040Unit::COPYBACK || locked040())) dropLine040(old);
++ if (MODEL == 6 && old >= 0 && (mode != M68040Unit::COPYBACK || locked040())) dropLine040(old);
++ if (MODEL == 6 && writeFaults_) return;
+@ m68060/cache_test
+
+[MC68060 caches: the frame of an exception is not written to a line in the cache]
+- const uint32_t dirty = setLineBytes040(u.cacheData_[0][i], at, n, part);
++ const uint32_t dirty = MODEL == 6 && exception040() ? 0 : setLineBytes040(u.cacheData_[0][i], at, n, part);
+@ m68060/cache_test
+
 [MC68060 caches: MOVE16 to a copyback page pushes a dirty line]
 - if (MODEL == 6 && old >= 0 && (mode != M68040Unit::COPYBACK || locked040())) dropLine040(old);
 + if (MODEL == 6 && old >= 0) dropLine040(old);
@@ -4969,7 +4980,12 @@
 [MC68060 snooping: a snoop looks at half of the sets]
 - i < Unit::LINES; i += (i & 3) == 3 ? 253 : 1)
 + i < set + 4; i++)
-@ m68060/cache_random_test
+@ m68060/cache_test
+
+[MC68060 snooping: cacheSnoopWrite() leaves the instruction cache]
+- pass <= (write ? 2 : 0) && ok
++ pass <= (write ? (MODEL == 6 ? 1 : 2) : 0) && ok
+@ m68060/cache_test
 
 [MC68060 snooping: the 68060 has none]
 - if (core()->model_ == Model::M68060) return coreAs<6>(storage_)->snoop040(physical, length, false);

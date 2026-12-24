@@ -12,6 +12,7 @@
 // 6. Access errors with the caches and buffers: buffered writes (SBE), pushes (PBE), precise writes, line reads,
 //    several in one instruction (UM60 8-21 to 8-28, design section 6).
 // 7. BUSCR.L, FIC, hasDirtyCacheLines() and loadState().
+// 8. cacheSnoopRead() and cacheSnoopWrite() on every part of both caches (choice: as on the 68040, with whole lines).
 //
 // Memory: four banks of 64 KB, chosen by address bits 25-24. Bank 0 has the program, the vectors and the stack, in the
 // default mode of TCR (DCO = 0: writethrough, UM60 4-5). Banks 1 and 2 have their mode from DTT0 and DTT1.
@@ -751,8 +752,8 @@ void testSpecial() {
     check("the destination line is invalid", cached(dst), false);
     check("the source line is kept", cached(src), true);
 
-    // Exception stacking and the vector fetch do not allocate on a miss (UM60 5-9)
-    // on a copyback page, where another write that misses makes a line
+    // Exception stacking and the vector fetch do not allocate on a miss (UM60 5-9), on a copyback page, where another
+    // write that misses makes a line
     fresh("exception");
     setDefault(COPYBACK);
     setCacr(EDC);
@@ -761,6 +762,7 @@ void testSpecial() {
     check("the stack is not allocated", cached(SSP - 8), false);
     check("the vector is not allocated", cached(32 * 4), false);
     // ... but a hit is used: the stack line in the cache gets the frame
+    mem.put(SSP - 8, 4, 0xdeadbeef); // not the frame of the first TRAP
     readL(SSP - 16);
     run({0x4e40}, 0);
     same("only the vector is read", calls(), "r4 80");
@@ -1187,6 +1189,38 @@ void testPushErrors() {
                 check("RTE: on after MOVE16", regs.pc, CODE + 4);
             }
         }
+    // MOVE16 to a dirty line: the push of the old line fails in its second long word and ends there; PBE after the
+    // instruction, whose own write is made
+    for (Mode m : {WRITETHROUGH, PRECISE, IMPRECISE}) {
+        fresh("PBE: the push of the line at the destination of MOVE16");
+        const uint32_t dst = BANK2 + 0x80;
+        setModes(COPYBACK, COPYBACK);
+        setCacr(EDC);
+        for (uint32_t i = 0; i < 4; i++) writeL(dst + 4 * i, 0x71000000 + i);
+        setModes(COPYBACK, m);
+        mem.fails.push_back({'w', dst + 4});
+        const bool reached = runToError({0xf620, 0x9000}, A, dst);
+        uint32_t old[4], now[4];
+        for (uint32_t i = 0; i < 4; i++) old[i] = 0x71000000 + i, now[i] = pattern(A + 4 * i);
+        const std::string pushed = push(dst, old);
+        const std::string two = pushed.substr(0, pushed.find(" w4 2000088"));
+        const std::string all = join(join(lineRead(A), two), push(dst, now));
+        same("read, two writes of the push, write", calls().substr(0, all.size()), all);
+        check("six writes", writesTo(dst, dst + 16), 6);
+        if (expect("the access error", reached)) {
+            const Frame f = frame();
+            check("stacked PC: the next instruction", f.pc, CODE + 4);
+            check("PBE", f.fslw & KINDS, PBE | WE);
+            check("A0", regs.a[0], A + 16);
+            check("A1", regs.a[1], dst + 16);
+            rte();
+            check("RTE: on after MOVE16", regs.pc, CODE + 4);
+        }
+        mem.fails.clear();
+        for (uint32_t i = 0; i < 4; i++) check("the new line in memory", mem.get(dst + 4 * i, 4), now[i]);
+        check("nothing dirty", cpu.hasDirtyCacheLines(), false);
+        check("the line is invalid", cached(dst), false);
+    }
     // A writethrough write that hits a dirty line pushes it first: the push fails, PBE after the instruction; the write
     // itself is made
     fresh("PBE: a writethrough hit on a dirty line");
@@ -1456,6 +1490,57 @@ void testState() {
     check("memory is old", mem.get(A, 4), pattern(A));
 }
 
+// ---- 8. Snooping ----
+
+// The 68060 has 128 sets, twice those of the 68040: lines in both halves, and in the first and last way
+void testSnoop() {
+    for (uint32_t set : {4u, 63u, 64u, 68u, 127u}) {
+        const uint32_t a = BANK1 + 16 * set;
+        uint32_t v[4][4];
+        auto fill = [&](const char* name) { // four dirty lines in the set
+            fresh(name);
+            setMode(a, COPYBACK);
+            setCacr(EDC);
+            for (int w = 0; w < 4; w++)
+                for (uint32_t i = 0; i < 4; i++) writeL(way(a, w) + 4 * i, v[w][i] = 0x12345600 + 16 * (uint32_t)w + i);
+            mem.log.clear();
+        };
+        for (int w = 0; w < 4; w++) {
+            const uint32_t line = way(a, w);
+            fill("cacheSnoopRead() of a dirty line");
+            expect("the result", cpu.cacheSnoopRead(line + 8, 4));
+            same("a push", calls(), push(line, v[w]));
+            check("the line is kept", cached(line), true);
+            mem.log.clear();
+            cpush(1, 1, line);
+            same("not dirty any more", calls(), "");
+
+            fill("cacheSnoopWrite() to a part of a dirty line");
+            expect("the result", cpu.cacheSnoopWrite(line + 8, 4));
+            same("a push", calls(), push(line, v[w]));
+            check("the line is invalid", cached(line), false);
+            check("the next line of the set is kept", cached(way(a, (w + 1) & 3)), true);
+
+            fill("cacheSnoopWrite() to a whole dirty line");
+            expect("the result", cpu.cacheSnoopWrite(line, 16));
+            same("no push", calls(), "");
+            check("the line is invalid", cached(line), false);
+        }
+    }
+    for (uint32_t l : {CODE + 0x80, CODE + 0x480}) { // sets 8 and 72
+        fresh("snooping and the instruction cache");
+        setCacr(EIC);
+        fetchLine(l);
+        same("a hit", fetchLine(l), "");
+        expect("the result", cpu.cacheSnoopRead(l, 16));
+        same("cacheSnoopRead() keeps the line", fetchLine(l), "");
+        expect("the result", cpu.cacheSnoopWrite(l + 16, 16));
+        same("cacheSnoopWrite() to the next line keeps it", fetchLine(l), "");
+        expect("the result", cpu.cacheSnoopWrite(l + 4, 1));
+        expect("cacheSnoopWrite() invalidates it", !fetchLine(l).empty());
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1486,6 +1571,7 @@ int main() {
     testBuscrLock();
     testHalfInstructionCache();
     testState();
+    testSnoop();
     printf("m68060 cache_test: %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures != 0;
 }
