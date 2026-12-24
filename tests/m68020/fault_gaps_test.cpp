@@ -9,6 +9,10 @@
 //   exception that ends that run does not leave them for the next time the instruction is fetched.
 // - CALLM with a change of stack copies its arguments one byte at a time: more completed reads than the frame or the
 //   log of a deferred fetch can hold. Its fault is kind 2 (README: the format error at RTE).
+// - A reserved extension word, traced, in the run again after a deferred fetch: no trace.
+// - RTE of a $1 frame to a frame on the USP whose read fails: the CPU is in user mode at the fault.
+// - A halted CPU with a marked opcode, and a coprocessor instruction that waits with a mark (also traced): neither
+//   takes the mark's $A at the end of the step.
 #include <stdio.h>
 #include <string.h>
 
@@ -38,6 +42,8 @@ struct B : Bus {
     uint32_t failProg = 0;           // the first program fetch of this long word fails
     int failProgCount = 0;           // ... this many times
     uint8_t accessStatus = 4;        // CALLM type $01: the access status (4: a change of stack)
+    std::vector<uint16_t> resp;      // the coprocessor's response CIR, read by read
+    size_t respPos = 0;
     static bool dataFc(int fc) { return fc == 1 || fc == 5; }
     void hit(uint32_t a, bool w, int fc, int size) {
         if (failProgCount && (fc == 2 || fc == 6) && (a & ~3u) == failProg) {
@@ -67,6 +73,7 @@ struct B : Bus {
     // The access control hardware of CALLM type $01 (UM 9-18): the current level 0, the status as set
     bool cpuSpaceRead(uint32_t a, int, uint32_t& v) override {
         v = a == 0x10004 ? accessStatus : 0;
+        if ((a & 0xf0000) == 0x20000 && (a & 0x1f) == 0 && respPos < resp.size()) v = resp[respPos++];
         return true;
     }
     bool cpuSpaceWrite(uint32_t, int, uint32_t) override { return true; }
@@ -108,6 +115,8 @@ void setup(const std::vector<uint16_t>& code, uint32_t at = CODE) {
     b.failProgCount = 0;
     b.dataCalls = 0;
     b.accessStatus = 4;
+    b.resp.clear();
+    b.respPos = 0;
     if (!cpu.setModel(Model::M68020)) printf("no 68020\n");
     ControlRegisters c;
     cpu.getControlRegisters(c);
@@ -475,6 +484,127 @@ void testCallmFetch(uint8_t count) {
 
 } // namespace
 
+
+// MOVE.L (d16,A1),(bd,A0,Xn) at $1002 whose second extension word ($1006) is reserved (full format, bit 3), traced
+// (T1): the long word at $1008 fails on its fetch, so the instruction runs again (deferred, UM 5-55); in that run the
+// reserved word is the illegal instruction exception, and an instruction that is not executed is not traced (UM 6-21)
+void testReservedTraced() {
+    const char* name = "reserved extension word, traced, after a deferred fetch";
+    setup({0x4e71, 0x21a9, 0x0010, 0x0118});
+    Registers r = regs();
+    r.pc = 0x1002;
+    r.prefetch[0] = 0x21a9;
+    r.prefetch[1] = 0x0010;
+    r.sr = 0xa700;
+    cpu.setRegisters(r);
+    b.failProg = 0x1008;
+    b.failProgCount = 1;
+    cpu.step();
+    r = regs();
+    if (!check(name, "the illegal instruction handler, no trace", r.pc, handler(4))) return;
+    check(name, "format $0, vector 4", b.r16(r.ssp + 6), 0x0010);
+    check(name, "stacked PC", b.r32(r.ssp + 2), 0x1002);
+    check(name, "stacked SR", b.r16(r.ssp), 0xa700);
+    check(name, "the fetch failed", (uint32_t)b.failProgCount, 0);
+}
+
+// RTE of a $1 frame whose SR has S = 0: the next frame is on the USP (README), and the read of it fails. The $B frame
+// goes below the SSP at the start of RTE (UM 6-26) though the CPU is in user mode at the fault; RTE of it runs RTE
+// again, which ends as without the fault
+void testRteUserFrame() {
+    const char* name = "RTE of $1 to a frame on the USP";
+    for (int pass = 0; pass < 2; pass++) {
+        setup({0x4e73});
+        b.w16(SSP, 0x0000); // $1: SR (user), PC, format $1
+        b.put(SSP + 2, 4, 0x1040);
+        b.w16(SSP + 6, 0x1000 | 4 * 26);
+        b.w16(0x7000, 0x0004); // on the USP: SR, PC $1080, format $0
+        b.put(0x7002, 4, 0x1080);
+        b.w16(0x7006, 0x0000 | 4 * 27);
+        static Registers ref;
+        static long call;
+        static uint32_t addr;
+        if (pass == 0) {
+            cpu.step();
+            ref = regs();
+            check(name, "the reference: PC", ref.pc, 0x1080);
+            call = 0; // the first data read of the frame on the USP
+            for (const B::Call& c : b.log) {
+                if (!B::dataFc(c.fc)) continue;
+                call++;
+                if (c.fc == 1) {
+                    addr = c.a;
+                    break;
+                }
+            }
+            continue;
+        }
+        b.failAt = call;
+        cpu.step();
+        Registers r = regs();
+        if (!check(name, "the bus error handler", r.pc, handler(2))) return;
+        check(name, "format $B, vector 2", b.r16(r.ssp + 6), 0xb008);
+        check(name, "the frame below the SSP of the start", r.ssp, SSP - 92);
+        check(name, "the stacked SR: that at the fault", b.r16(r.ssp), 0x0000);
+        check(name, "the fault address", b.r32(r.ssp + 0x10), addr);
+        check(name, "SSW: DF, read, user data", b.r16(r.ssp + 0x0a) & 0x01c7, 0x0141);
+        cpu.step(); // RTE of $B: RTE again
+        sameRegs(name, ref, regs());
+    }
+}
+
+// A halted CPU with a mark on its opcode (a state that loadState() takes): a step stays halted, and does not take the
+// $A frame of the mark
+void testHaltWithMark() {
+    const char* name = "halted with a mark";
+    setup({0x4e71});
+    CpuState st;
+    cpu.saveState(st);
+    st.halted = true;
+    st.failedFetch = 0x1003; // the long word at $1000: the opcode, supervisor program
+    if (!expect(name, "loadState()", cpu.loadState(st))) return;
+    b.log.clear();
+    cpu.step();
+    expect(name, "halted", cpu.halted());
+    check(name, "PC", regs().pc, 0x1000);
+    check(name, "no bus cycle", (uint32_t)b.log.size(), 0);
+}
+
+// cpGEN at $1000 (cpID 1), whose fetch of $1004 fails (deferred: the instruction runs again from its start); the
+// coprocessor answers null with CA = 1, so the instruction waits (UM20 7.5.2.1). The end of that step leaves the mark:
+// pc_ is inside the instruction. The next step ends cpGEN, and the opcode at $1004 is the $A frame. Traced (T1): the
+// step that waits is not traced; cpGEN waits for PF = 1 (UM20 7.5.2.5), then the trace exception comes (UM20 7.3.6),
+// stacked PC $1004, and the mark goes, as the handler's opcode is not the marked one
+void testCopWaitWithMark(bool traced) {
+    const char* name = traced ? "a waiting coprocessor instruction with a mark, traced"
+                              : "a waiting coprocessor instruction with a mark";
+    setup({0xf200, 0x0000});
+    Registers r = regs();
+    r.sr = traced ? 0xa700 : 0x2700;
+    cpu.setRegisters(r);
+    b.resp = {0x8800, (uint16_t)(traced ? 0x0802 : 0x0800)};
+    b.failProg = 0x1004;
+    b.failProgCount = 1;
+    cpu.step();
+    r = regs();
+    check(name, "the fetch failed", (uint32_t)b.failProgCount, 0);
+    if (!check(name, "waits: no exception", r.pc < HANDLER ? 1u : 0u, 1u)) return;
+    cpu.step();
+    r = regs();
+    if (traced) {
+        if (!check(name, "the trace handler", r.pc, handler(9))) return;
+        check(name, "format $2, vector 9", b.r16(r.ssp + 6), 0x2024);
+        check(name, "stacked PC", b.r32(r.ssp + 2), 0x1004);
+        CpuState st;
+        cpu.saveState(st);
+        check(name, "no mark", st.failedFetch, 0);
+        return;
+    }
+    if (!check(name, "the bus error handler", r.pc, handler(2))) return;
+    check(name, "format $A, vector 2", b.r16(r.ssp + 6), 0xa008);
+    check(name, "stacked PC: the opcode at $1004", b.r32(r.ssp + 2), 0x1004);
+}
+
 int main() {
     gcpu = &cpu;
     if (!Cpu::modelAvailable(Model::M68020)) {
@@ -489,6 +619,11 @@ int main() {
     testCallmData();
     testCallmFetch(20);
     testCallmFetch(40);
+    testReservedTraced();
+    testRteUserFrame();
+    testHaltWithMark();
+    testCopWaitWithMark(false);
+    testCopWaitWithMark(true);
     printf("m68020 fault_gaps_test: %s (%d cases, %d failures)\n", fails ? "FAIL" : "PASS", cases, fails);
     return fails != 0;
 }

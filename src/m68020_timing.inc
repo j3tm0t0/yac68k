@@ -206,12 +206,8 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endUnit020(int64_t t
 // The end of an instruction (execOne()): the usual cases here (quickTime020()), the others in finishTiming020()
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr020() {
     if (MODEL == 4) return endInstr040();
-    if (t020_.special) {
-        if (t020_.counting) finishTiming020(); // (a trace in RTE of $B has ended RTE's unit and begun its own)
-        return;
-    }
     uint64_t v;
-    if (!quickTime020(t020_.op, v))
+    if (t020_.special || !quickTime020(t020_.op, v))
         finishTiming020();
     else
         chargeRow020(v);
