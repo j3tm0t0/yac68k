@@ -20,24 +20,26 @@ public:
     bool mapped = false;
     int faults = 0;
 
-    uint8_t* at(uint32_t addr) {
+    // The direction and the function code of the cycle go to busError(): they are in the frame's special status word
+    // (RW, FC), where a handler finds whether it was a read or a write, and from which space
+    uint8_t* at(uint32_t addr, bool write, int fc) {
         addr &= 0xffffff;
         if (addr < 0x10000) return &ram[addr];
         if (addr >= 0x20000 && addr < 0x30000) {
             if (mapped) return &page[addr - 0x20000];
             faults++;
-            cpu->busError(addr, false, 5); // does not return
+            cpu->busError(addr, write, fc); // does not return
         }
         return nullptr;
     }
-    uint8_t read8(uint32_t addr, int) override {
-        uint8_t* p = at(addr);
+    uint8_t read8(uint32_t addr, int fc) override {
+        uint8_t* p = at(addr, false, fc);
         return p ? *p : 0xff;
     }
     uint16_t read16(uint32_t addr, int fc) override {
         return (uint16_t)(read8(addr, fc) << 8 | read8(addr + 1, fc));
     }
-    void write8(uint32_t addr, uint8_t value, int) override {
+    void write8(uint32_t addr, uint8_t value, int fc) override {
         if ((addr & 0xffffff) == 0xff0000) { // the control port: map the page
             mapped = true;
             for (int i = 0; i < 0x10000; i += 2) { // its contents: the word i / 2 at each word
@@ -46,7 +48,7 @@ public:
             }
             return;
         }
-        uint8_t* p = at(addr);
+        uint8_t* p = at(addr, true, fc);
         if (p) *p = value;
     }
     void write16(uint32_t addr, uint16_t value, int fc) override {
@@ -66,9 +68,12 @@ const uint16_t kProgram[] = {
     0x4e72, 0x2700,         // $1010  stop    #$2700
 };
 
+// A real handler would read the fault address (+10) and the special status word (+8) to find the page and the kind of
+// access; this one keeps the status word at $2000 for main() and maps the only page there is
 const uint16_t kHandler[] = {
-    0x13fc, 0x0001, 0x00ff, 0x0000, // $1100  move.b  #1,$ff0000   map the page
-    0x4e73,                         // $1108  rte                   continue the instruction
+    0x33ef, 0x0008, 0x0000, 0x2000, // $1100  move.w  8(a7),$2000   the special status word
+    0x13fc, 0x0001, 0x00ff, 0x0000, // $1108  move.b  #1,$ff0000   map the page
+    0x4e73,                         // $1110  rte                   continue the instruction
 };
 
 void put16(uint32_t addr, uint16_t v) {
@@ -100,8 +105,10 @@ int main() {
 
     m68k::Registers r;
     cpu.getRegisters(r);
-    // The words at $20100 to $20106 are $80 to $83: the sum is $206
+    // The words at $20100 to $20106 are $80 to $83: the sum is $206. The fault was a data read (DF, bit 12; RW, bit 8)
+    // in supervisor data space (FC 5): special status word $1105
     const unsigned sum = r.d[1] & 0xffff;
-    printf("bus errors=%d sum=$%x a0=$%06x pc=$%06x\n", board.faults, sum, r.a[0], r.pc);
-    return cpu.stopped() && board.faults == 1 && sum == 0x206 ? 0 : 1;
+    const unsigned ssw = (unsigned)(board.ram[0x2000] << 8 | board.ram[0x2001]);
+    printf("bus errors=%d sum=$%x ssw=$%04x a0=$%06x pc=$%06x\n", board.faults, sum, ssw, r.a[0], r.pc);
+    return cpu.stopped() && board.faults == 1 && sum == 0x206 && ssw == 0x1105 ? 0 : 1;
 }
