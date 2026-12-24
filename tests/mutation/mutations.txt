@@ -3422,6 +3422,12 @@
 + allocate040(1, old, pa & ~7u, fc, true);
 @ m68040/cache_test
 
+[MC68040 caches: a failed push has no address in write-back 1]
+- frame[10] = a.addr;
+- for (int i = 0; i < 4; i++) frame[11 + i] = unit040_->failedPush_[i];
++ for (int i = 0; i < 4; i++) frame[11 + i] = unit040_->failedPush_[i];
+@ m68040/cache_test
+
 [MC68040 caches: a tag ignores the page]
 - const uint32_t key = (pa & M68040Unit::LINE_TAG) | M68040Unit::LINE_VALID;
 - for (int i = set; i < set + 4; i++)

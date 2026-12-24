@@ -677,14 +677,15 @@ bool start040(m68k::Cpu& cpu) {
     four times. With copyback, memory has old data until a line is pushed; `Cpu::hasDirtyCacheLines()` says whether
     there is any. A change of the memory by your program is not seen by the caches, as by a device without bus
     snooping on the chip.
+  - The caches cost host time: programs run 2 to 4 times as long as without them.
   - The cache inhibit input (TCI) is `BusClass::cacheInhibit` or `Bus::cacheInhibit()`, asked once before a line fill.
   - A `Cpu` that becomes a 68040 has empty caches; a reset leaves the contents (UM40 4-5).
 
   Choices:
   - TAS, CAS and CAS2 count as noncachable on every page, as the locked part of a table search does (UM40 3-21): a
     line that matches is pushed if dirty, and becomes invalid. So it does for every noncachable operand (UM40 3-21 says
-    it only for table searches). A noncachable instruction fetch leaves the instruction
-    cache as it is. MOVES with function code 0, 3, 4 or 7 goes past the data cache.
+    it only for table searches). A noncachable instruction fetch leaves the instruction cache as it is. MOVES with
+    function code 0, 3, 4 or 7 goes past the data cache.
   - Exception frames and vectors make no new line, but use one that is there (UM40 4-7). The reads of RTE are
     ordinary.
   - The long words of a push are written in ascending order with function code 5, and the addresses of fills and
@@ -711,7 +712,6 @@ bool start040(m68k::Cpu& cpu) {
     (UM40 4-3). A device sees one here.
   - After a locked access that would have hit while the data cache was off, the first other miss after it is on again
     makes no line on the chip (UM40 4-7).
-  - The caches cost host time: programs run 2 to 4 times as long as without them.
 - PFLUSH and PTEST (PRM 6-35, 6-70). Both fetch the next words again, as MOVEC to an MMU register. Choices:
   - With DFC 0, 3, 4 or 7 PTEST and the forms of PFLUSH with An do nothing.
   - PTEST with a matching transparent translation register sets T and R in the MMUSR and flushes the entry of the
@@ -724,7 +724,7 @@ bool start040(m68k::Cpu& cpu) {
 - Not yet: the cache instructions, MOVE16, `setCacheDisabled()` and bus snooping, saving the ATCs, the caches and the
   state of the FPU, and the 68040 timing: until it is there, the 68040 takes the times of the 68020 ("Time (UM section
   8)" above), an FP instruction only the time of its bus cycles, and each bus cycle of a table search adds 3 clocks and
-  its wait states. A line fill or a push counts as its long words. The design is in #17.
+  its wait states. A line fill or a push counts as its four or fewer bus cycles. The design is in #17.
 
 ### Running: reset(), step() and run()
 
