@@ -150,12 +150,11 @@ int Fpu060::execute(const Command& c, uint32_t address, uint32_t data[3]) {
     if (c.transfer == kIllegal) return kVectorLineF;
     if (c.transfer == kRegistersIn || c.transfer == kRegistersOut) return kNoException; // not for execute()
     if (c.transfer == kControlIn || c.transfer == kControlOut) {
+        remember();
         moveControl(c, data);
         return kNoException;
     }
-    before_.fpsr = fpsr_;
-    before_.fpiar = fpiar_;
-    before_.used = used_;
+    remember();
     start(address);
     if (c.transfer == kUnimplemented) {
         frameFormat_ = 2;
@@ -264,6 +263,17 @@ int Fpu060::store(const Command& c, uint32_t data[3]) {
     const int vector = vectorOf(trapping);
     trap(vector, c.word, x);
     return vector;
+}
+
+void Fpu060::remember() {
+    before_.fpsr = fpsr_;
+    before_.fpiar = fpiar_;
+    before_.used = used_;
+}
+
+int Fpu060::registerList(const Command& c, uint32_t dn, uint8_t list[8]) {
+    remember();
+    return FpuRegisters::registerList(c, dn, list);
 }
 
 void Fpu060::undoStore() {

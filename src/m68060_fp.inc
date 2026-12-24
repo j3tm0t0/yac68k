@@ -9,8 +9,9 @@
 // The order of an instruction:
 // 1. A command word or an addressing mode that the instruction does not have: line F, frame $0, nothing else.
 // 2. PCR.DFP = 1: the FPU is disabled. Vector 11, frame $4 (UM60 8-9), for every FP instruction, FSAVE and FRESTORE in
-//    both modes too (a choice: the line F exception, 2.1 in Table 8-3, comes before the privilege violation, 2.3). The
-//    FPU does not see the instruction: a pending exception stays pending, FPIAR stays.
+//    both modes too (in user mode a choice: 3-5 "any attempt to execute a floating-point instruction" against 8-10,
+//    which gives them the privilege violation without a condition). The FPU does not see the instruction: a pending
+//    exception stays pending, FPIAR stays.
 // 3. An exception that an earlier instruction left pending: frame $0, the address of this instruction (UM60 6-20). Not
 //    for FSAVE and FRESTORE.
 // 4. An addressing mode that the chip leaves to software: vector 60, frame $0, the address of this instruction, nothing
@@ -47,7 +48,7 @@ template <int MODEL> void Core<MODEL>::fpException060(int format, int vector, ui
 }
 
 // RTE from a frame $3 while the FPU has an exception pending: it is taken at once, with the SR and PC that RTE loaded
-// (UM60 8-21). The frame does not say whether the exception was one after an instruction; any one counts (a choice:
+// (UM60 8-20). The frame does not say whether the exception was one after an instruction; any one counts (a choice:
 // design 3.4), and the address field is that of the old frame (a choice). A handler that ends with RTE without FSAVE or
 // FRESTORE therefore comes back to itself. With PCR.DFP = 1 the FPU reports nothing; the exception waits until it is
 // enabled (a choice). False if none is taken; then RTE goes on as usual
@@ -62,7 +63,8 @@ template <int MODEL> bool Core<MODEL>::fpRte060(uint32_t sp, uint16_t sr, uint32
     return true;
 }
 
-// A bus error during the store of an FMOVE to memory: the FPU is as before the instruction, which starts again
+// A bus error during the store of an FMOVE or FMOVEM to memory, or the read of FMOVEM: the FPU is as before the
+// instruction, which starts again
 template <int MODEL> void Core<MODEL>::fpUndo060() {
     if (fpu060_->undo_) fpu060_->calls_->undoStore(*fpu060_);
 }
@@ -146,7 +148,7 @@ template <int MODEL> void Core<MODEL>::opFpGeneral060(uint16_t op) {
     const int format = vector ? f.calls_->frameFormat(f) : 0;
     if (out) {
         if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
-            f.undo_ = c.transfer == fpu::kOperandOut;
+            f.undo_ = true;
             fpWrite040(op, c.length, addr, data);
             f.undo_ = false;
         }
@@ -163,6 +165,7 @@ template <int MODEL> void Core<MODEL>::fpMovem060(uint16_t op, uint16_t word) {
     const uint32_t addr = fpAddress040(op, 0);
     uint8_t list[8];
     const int n = f.calls_->registerList(f, c, 0, list);
+    f.undo_ = true; // a bus error: NULL stays NULL (UM60 6-36, D-17)
     if (c.transfer == fpu::kRegistersIn) {
         uint32_t data[24];
         for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
@@ -175,6 +178,7 @@ template <int MODEL> void Core<MODEL>::fpMovem060(uint16_t op, uint16_t word) {
             for (int k = 0; k < 3; k++) write<4>(a + 4 * (uint32_t)k, data[k]);
         }
     }
+    f.undo_ = false;
     fpFinishAn040(op, 12 * n);
     prefetch();
 }

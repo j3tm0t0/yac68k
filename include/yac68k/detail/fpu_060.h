@@ -13,12 +13,12 @@
 //   read the operand (c.length bytes) for kControlIn, and for kOperandIn if Fpu060::readsOperand(c)
 //   v = fpu.execute(c, address, data);
 //   store data, if transfer is kControlOut, or kOperandOut and fpu.storesData()
-//   the store of kOperandOut fails: fpu.undoStore(), and the instruction starts again later
+//   the store of kOperandOut or kControlOut fails: fpu.undoStore(), and the instruction starts again later
 //   v not 0: take it after the instruction, PC of the next one, frame fpu.frameFormat(): $2 or $3
 //
 // FMOVEM of FP registers with the list in the instruction: pendingException(), then registerList() with readRegister()
-// or writeRegister(). FBcc and FNOP: pendingException(), then condition(). FScc, FDBcc and FTRAPcc: pendingException(),
-// then unimplementedCondition(). FSAVE and FRESTORE never ask for the exception.
+// or writeRegister(); a failed access: undoStore(). FBcc and FNOP: pendingException(), then condition(). FScc, FDBcc
+// and FTRAPcc: pendingException(), then unimplementedCondition(). FSAVE and FRESTORE never ask for the exception.
 //
 // FSAVE: saveFrame(), write the frame, then frameSaved(). FRESTORE: read the first long word; frameLength() 0 is a
 // format error (vector 14); otherwise read the rest of the frame, then restoreFrame().
@@ -73,9 +73,12 @@ public:
 
     // After execute() of kOperandOut: whether data is to be stored. False only for vector 55
     bool storesData() const { return storesData_; }
-    // After execute() of kOperandOut, if the store failed and the instruction will start again: FPSR, FPIAR, used() and
-    // pendingException() are as before it. Not for kControlOut, which needs no undo
+    // After execute() of kOperandOut or kControlOut, or registerList(), if an access failed and the instruction will
+    // start again: FPSR, FPIAR, used() and pendingException() are as before it. So a NULL state stays NULL (UM60 6-36,
+    // D-17: the instruction has not been executed)
     void undoStore();
+    // FMOVEM of FP registers: as FpuRegisters::registerList(), and remembers the state for undoStore()
+    int registerList(const Command& c, uint32_t dn, uint8_t list[8]);
 
     // FBcc and FNOP. Returns 48 (BSUN), which is also pending then, or 0. BSUN does not change FPIAR. Call it only if
     // pendingException() is 0; otherwise it changes nothing and returns that vector.
@@ -108,7 +111,9 @@ private:
     struct {
         uint32_t fpsr, fpiar;
         bool used;
-    } before_; // the last kOperandOut
+    } before_; // the last kOperandOut, kControlOut or registerList()
+
+    void remember();
 
     void start(uint32_t address);
     void operate(const Command& c, const uint32_t data[3]);
