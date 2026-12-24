@@ -90,6 +90,20 @@ if(MSVC)
 else()
   target_compile_options(yac68k_fpu_040 PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)
 endif()
+# The same for the MC68060 (yac68k/m68060_fpu.h): for programs that use Model::M68060
+add_library(yac68k_fpu_060 STATIC ${YAC68K_FPU_060_SOURCES})
+add_library(yac68k::fpu_060 ALIAS yac68k_fpu_060)
+set_target_properties(yac68k_fpu_060 PROPERTIES EXPORT_NAME fpu_060)
+if(NOT YAC68K_INSTALL)
+  set_target_properties(yac68k_fpu_060 PROPERTIES EXCLUDE_FROM_ALL ON)
+endif()
+target_include_directories(yac68k_fpu_060 PUBLIC $<BUILD_INTERFACE:${YAC68K_INCLUDE_DIRS}>)
+target_compile_features(yac68k_fpu_060 PUBLIC cxx_std_11)
+if(MSVC)
+  target_compile_options(yac68k_fpu_060 PRIVATE /W4 /EHs-c- /GR-)
+else()
+  target_compile_options(yac68k_fpu_060 PRIVATE -Wall -Wextra -fno-exceptions -fno-rtti)
+endif()
 # Source-based coverage with Clang and a record of the executed opcodes (tests/coverage/run.sh)
 option(YAC68K_COVERAGE "Instrument the core and the tests for coverage (Clang only)" OFF)
 if(YAC68K_COVERAGE)
@@ -104,6 +118,8 @@ if(YAC68K_COVERAGE)
   target_link_options(yac68k_mc68881 PUBLIC -fprofile-instr-generate)
   target_compile_options(yac68k_fpu_040 PUBLIC -fprofile-instr-generate -fcoverage-mapping -fprofile-update=atomic)
   target_link_options(yac68k_fpu_040 PUBLIC -fprofile-instr-generate)
+  target_compile_options(yac68k_fpu_060 PUBLIC -fprofile-instr-generate -fcoverage-mapping -fprofile-update=atomic)
+  target_link_options(yac68k_fpu_060 PUBLIC -fprofile-instr-generate)
 endif()
 
 if(YAC68K_INSTALL)
@@ -113,7 +129,7 @@ if(YAC68K_INSTALL)
   include(GNUInstallDirs)
   include(CMakePackageConfigHelpers)
   set(YAC68K_CMAKE_DIR "${CMAKE_INSTALL_LIBDIR}/cmake/yac68k")
-  install(TARGETS yac68k yac68k_mc68881 yac68k_fpu_040 EXPORT yac68kTargets
+  install(TARGETS yac68k yac68k_mc68881 yac68k_fpu_040 yac68k_fpu_060 EXPORT yac68kTargets
           ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
           INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
   install(DIRECTORY "${YAC68K_INCLUDE_DIRS}/yac68k" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
@@ -167,13 +183,19 @@ if(YAC68K_BUILD_TESTS)
   if(YAC68K_WITH_68040)
     target_link_libraries(yac68k_opcode_test PRIVATE yac68k::fpu_040) # M68040Fpu, to make a 68040
   endif()
+  if(YAC68K_WITH_68060)
+    target_link_libraries(yac68k_opcode_test PRIVATE yac68k::fpu_060) # M68060Fpu, to make a 68060
+  endif()
   add_test(NAME opcode_test COMMAND yac68k_opcode_test)
-  # Every opcode of the 68000's forms on the 68010 to 68040 in the build, compared with a 68000 (#233)
-  if(YAC68K_WITH_68010 OR YAC68K_WITH_68020 OR YAC68K_WITH_68030 OR YAC68K_WITH_68040)
+  # Every opcode of the 68000's forms on the 68010 to 68060 in the build, compared with a 68000 (#233)
+  if(YAC68K_WITH_68010 OR YAC68K_WITH_68020 OR YAC68K_WITH_68030 OR YAC68K_WITH_68040 OR YAC68K_WITH_68060)
     add_executable(yac68k_sweep_test tests/sweep_test.cpp)
     target_link_libraries(yac68k_sweep_test PRIVATE yac68k::yac68k)
     if(YAC68K_WITH_68040)
       target_link_libraries(yac68k_sweep_test PRIVATE yac68k::fpu_040) # M68040Fpu, to make a 68040
+    endif()
+    if(YAC68K_WITH_68060)
+      target_link_libraries(yac68k_sweep_test PRIVATE yac68k::fpu_060) # M68060Fpu, to make a 68060
     endif()
     add_test(NAME sweep_test COMMAND yac68k_sweep_test)
   endif()
@@ -254,19 +276,27 @@ if(YAC68K_BUILD_TESTS)
   endif()
   if(YAC68K_WITH_68060)
     # The MC68060 as a model, written from its manual alone: MOVEC, SR, reset, setModel(); frames, RTE, trace,
-    # interrupts; the instructions of vector 61, LPSTOP
-    foreach(t registers_test exceptions_test unimplemented_test)
+    # interrupts; the instructions of vector 61, LPSTOP; the FP instructions; programs with software for vector 61,
+    # against other models
+    foreach(t registers_test exceptions_test unimplemented_test fpu_core_test integer_software_test)
       add_executable(yac68k_m68060_${t} tests/m68060/${t}.cpp)
-      target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::yac68k)
+      target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::yac68k yac68k::fpu_060)
       if(YAC68K_WITH_68040)
         target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::fpu_040) # M68040Fpu, to compare with a 68040
       endif()
       add_test(NAME m68060_${t} COMMAND yac68k_m68060_${t})
     endforeach()
+    if(YAC68K_WITH_68020)
+      # Programs on the MC68060 with a small floating-point support package (tests/m68060/fp_software.h), against the
+      # MC68020 with the MC68881
+      add_executable(yac68k_m68060_fp_software_test tests/m68060/fp_software_test.cpp)
+      target_link_libraries(yac68k_m68060_fp_software_test PRIVATE yac68k::yac68k yac68k::fpu_060 yac68k::mc68881)
+      add_test(NAME m68060_fp_software_test COMMAND yac68k_m68060_fp_software_test)
+    endif()
     if(YAC68K_WITH_68040)
       # A failed fetch of the 68040 that the 68060 tries again; CpuState::cacheDisabled
       add_executable(yac68k_m68060_state_test tests/m68060/state_test.cpp)
-      target_link_libraries(yac68k_m68060_state_test PRIVATE yac68k::yac68k yac68k::fpu_040)
+      target_link_libraries(yac68k_m68060_state_test PRIVATE yac68k::yac68k yac68k::fpu_040 yac68k::fpu_060)
       add_test(NAME m68060_state_test COMMAND yac68k_m68060_state_test)
     endif()
   endif()
@@ -582,6 +612,9 @@ if(YAC68K_BUILD_TESTS)
         target_include_directories(${test} PRIVATE src) # the opcode tables (src/m68k_core.h)
         if(YAC68K_WITH_68040)
           target_link_libraries(${test} PRIVATE yac68k::fpu_040) # M68040Fpu, to make a 68040
+        endif()
+        if(YAC68K_WITH_68060)
+          target_link_libraries(${test} PRIVATE yac68k::fpu_060) # M68060Fpu, to make a 68060
         endif()
       endif()
     endforeach()

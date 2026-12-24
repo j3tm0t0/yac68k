@@ -427,11 +427,30 @@ static H decodeFp040(uint16_t op) {
     }
 }
 
+// The FP instructions of the 68060, $F200 to $F3FF (PRM section 5; src/m68060_fp.inc). FScc, FDBcc and FTRAPcc have
+// one handler: the chip leaves them to software
+static H decodeFp060(uint16_t op) {
+    const int mode = (op >> 3) & 7, reg = op & 7;
+    switch ((op >> 6) & 7) {
+    case 0: return &C::template thunk<&C::opFpGeneral060>;
+    case 1:
+        if (mode == 1 || (mode == 7 && reg >= 2 && reg <= 4) || eaOk(op, EA_DALT))
+            return &C::template thunk<&C::opFpCondition060>;
+        return nullptr;
+    case 2:
+    case 3: return &C::template thunk<&C::opFpBcc060>;
+    case 4: return eaOk(op, (EA_CTRL & EA_ALT) | EA_PD) ? &C::template thunk<&C::opFsave060> : nullptr;
+    case 5: return eaOk(op, EA_CTRL | EA_PI) ? &C::template thunk<&C::opFrestore060> : nullptr;
+    default: return nullptr;
+    }
+}
+
 // Line F on the 68020: the coprocessor instructions by the type in bits 8-6 (UM20 7.2, 7.5.2.2). An encoding that fits
 // none of them, and types 6 and 7, take the line F exception without any access to a coprocessor
 static H decodeLineF(uint16_t op) {
     if (MODEL == 4 && (op & 0x0e00) == 0x0200) return decodeFp040(op);
     if (MODEL == 4) return decodeCache040(op);
+    if (MODEL == 6 && (op & 0x0e00) == 0x0200) return decodeFp060(op);
     if (MODEL == 6 && op == 0xf800) return &C::template thunk<&C::opLpstop060>;
     if (MODEL == 6) return C::privileged060(op) ? &C::template thunk<&C::opPrivileged060> : nullptr;
     // 68030: coprocessor ID 0 is the MMU (src/m68030_mmu.inc)

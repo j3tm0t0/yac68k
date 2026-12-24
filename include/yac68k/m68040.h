@@ -123,7 +123,8 @@ private:
         uint8_t why; // 0: bus error of the access itself
     };
     Access access_ = {};     // the one in progress
-    Access writes_[2] = {};  // of the instruction: the write that failed, and the one after it
+    Access writes_[3] = {};  // of the instruction: the write or push that failed; the writes after it, two of them only
+                             // after a push
     uint32_t cycleAddr_ = 0; // the last bus cycle of a write
     bool writeLocked_ = false;
     uint8_t undoCcr_ = 0; // what an instruction or exception has changed (CpuCore::undo040_ says which are in use)

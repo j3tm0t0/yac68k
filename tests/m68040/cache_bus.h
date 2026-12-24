@@ -349,7 +349,7 @@ inline bool codePresent(uint32_t a) {
 
 const uint32_t V = 0x80;
 struct Frame { // of the SSW without bit 7, which is undefined (UM 8-26)
-    uint32_t pc, ssw, s3, s2, s1, fa, a3, d3, a1, d1, pd[4];
+    uint32_t pc, ssw, s3, s2, s1, fa, a3, d3, a2, d2, a1, d1, pd[4];
 };
 // In the handler of an access error: its frame. The handler is still to run
 inline bool faulted(const char* what, Frame& f) {
@@ -358,7 +358,8 @@ inline bool faulted(const char* what, Frame& f) {
     check("format and vector", in(s + 6, W), 0x7008);
     f = Frame{in(s + 2), in(s + 0x0c, W) & ~0x80u,
               in(s + 0x0e, W), in(s + 0x10, W), in(s + 0x12, W), in(s + 0x14), in(s + 0x18),
-              in(s + 0x1c), in(s + 0x28), in(s + 0x2c), {0, in(s + 0x30), in(s + 0x34), in(s + 0x38)}};
+              in(s + 0x1c), in(s + 0x20), in(s + 0x24), in(s + 0x28), in(s + 0x2c),
+              {0, in(s + 0x30), in(s + 0x34), in(s + 0x38)}};
     f.pd[0] = f.d1; // PD0 is WB1D (UM Figure 8-6)
     return true;
 }
