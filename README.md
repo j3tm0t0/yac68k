@@ -660,8 +660,9 @@ bool start040(m68k::Cpu& cpu) {
     MOVEM is traced, and the trace of the RTE itself is dropped (a choice). The CPU never sets CP and CU.
   - A bus error while RTE reads the frame, also its fields after the format word: RTE starts again after the access error
     (UM40 8-28). It does not halt (UM40 8-7 calls that a double bus fault for the internal state of a frame).
-  - The access error of the words of an FP instruction of the general type comes before an exception that an earlier one
-    left pending (UM40 Table 8-4 has them the other way round). FBcc, FDBcc, FScc and FTRAPcc take the pending one first.
+  - The access error of the opcode of an FP instruction, or of the second word of one of the general type, comes before an
+    exception that an earlier one left pending (UM40 Table 8-4 has them the other way round). That exception comes before
+    the access error of any other word: the ones after these, and the second word of FBcc, FDBcc, FScc and FTRAPcc.
   - The fault address is the first byte of the operand, or the long word of a fetch. Fields without a meaning are 0. The
     arguments of `Cpu::busError()` are not used.
   - A bus error or an odd vector during an access error, an address error or reset, the fetches at the handler's

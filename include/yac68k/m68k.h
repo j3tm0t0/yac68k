@@ -242,9 +242,9 @@ struct CpuState {
     // Control registers (ControlRegisters). loadState() rejects sfc or dfc above 7, and any nonzero value for a model
     // without them (the 68000)
     uint32_t vbr, sfc, dfc;
-    // Since version 5: the 68020 and later models. Value-initialized (0 / false) for the others, and loadState() rejects
-    // other values for them: SR bits T0 and M, the supervisor SP that mflag does not select (ISP if mflag, else MSP),
-    // CACR (the bits that the model keeps: ControlRegisters::cacr) and CAAR
+    // Since version 5: the 68020 and later models. Value-initialized (0 / false) for the others, and loadState()
+    // rejects other values for them: SR bits T0 and M, the supervisor SP that mflag does not select (ISP if mflag, else
+    // MSP), CACR (the bits that the model keeps: ControlRegisters::cacr) and CAAR
     bool t0flag, mflag;
     uint32_t otherSsp;
     uint32_t cacr, caar;
@@ -274,7 +274,7 @@ struct CpuState {
     uint64_t loopStart;
     // Version 6, the 68040: a long word of the instruction stream whose fetch had a bus error that has not been taken
     // yet (README, "CPU model"): the address (a multiple of 4) | 1 | FC2 << 1, or 0.
-    // loadState() takes it for every model: on another one the next step fetches the instruction again and clears it.
+    // loadState() takes it for every model: on another one the next instruction is fetched again, and that clears it.
     // It refuses a value that is not the long word of the word at pc or at pc + 2, unless halted is set.
     // Cpu::setRegisters() drops such a value
     uint32_t failedFetch;
