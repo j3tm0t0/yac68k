@@ -2360,7 +2360,7 @@
 + copyLine040(addr, a_[x]);
 @ m68040/cache_ops_test
 
-# Only the random operations notice these three
+# Only the random operations notice these four
 [MC68040 cache instructions: MOVE16 leaves the fourth line of a set]
 - if (old >= 0) u.cacheTag_[0][old] = 0;
 + if (old >= 0 && (old & 3) != 3) u.cacheTag_[0][old] = 0;
@@ -2376,4 +2376,12 @@
 - if (cache == 0 && (op & 0x20)) {
 + if (cache == 0 && (op & 0x20)) {
 + if ((i & 3) == 3) continue;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: a failed MOVE16 write of a line from the cache loses PD3]
+- if (!tryPush040(fc)) addWrite040(to, 16, 0, fc, M68040Unit::LINE);
++ if (!tryPush040(fc)) {
++ if (i >= 0) u.failedPush_[3] = 0;
++ addWrite040(to, 16, 0, fc, M68040Unit::LINE);
++ }
 @ m68040/cache_ops_test
