@@ -1091,3 +1091,8 @@
 - (wr && !probe ? (uint32_t)ATC_M : 0u)
 + 0u
 @ m68030/pmmu_cases_test
+
+[68030 PTEST level 0: the R/W of TT0 the other way round]
+- if (ttMatch(tt0_, la, fc, write, false) || ttMatch(tt1_, la, fc, write, false)) {
++ if (ttMatch(tt0_, la, fc, !write, false) || ttMatch(tt1_, la, fc, write, false)) {
+@ m68030/pmmu_cases_test

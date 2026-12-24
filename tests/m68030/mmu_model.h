@@ -181,7 +181,9 @@ public:
         }
     }
 
-    // PLOADR and PLOADW (UM 9-64), whatever TC.E and TTx are
+    // PLOADR and PLOADW (UM 9-64), whatever TC.E and TTx are. The old entry is flushed and the new one goes where
+    // victim() says, so an invalid entry first, often the old one's place (the library's choice: UM 9-18, 9-19 leave
+    // the place open)
     Walk pload(uint32_t logical, int fc, bool write) {
         flush(fc, 7, logical);
         Walk walk;
