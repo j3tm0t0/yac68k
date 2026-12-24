@@ -1388,7 +1388,8 @@ bool start060(m68k::Cpu& cpu) {
   - TAS and CAS translate their operand once, as a write. The read of another instruction that writes its operand back
     (ADD Dn,<ea>, NOT, BSET ...) is translated as a read, and sets no M (UM60 4-13, 4-28: only a locked
     read-modify-write counts as a write). So on a page with W it reads the operand before the fault of the write.
-  - All pages of an operand are translated before its first write, also those of a bit field in 5 bytes.
+  - All pages of an operand are translated before its first write, also those of a bit field in 5 bytes, and only
+    once for the write.
   - A user's access to a page with S sets U of the page descriptor, and then faults (UM60 4-19 "for any access"); not a
     write if the page has W too (Table 4-1).
   - A protection fault makes no entry (UM60 4-22, 4-26; 8-26 says that the ATC "has been updated"). An entry that was
@@ -1418,8 +1419,9 @@ bool start060(m68k::Cpu& cpu) {
     fault, which halts the CPU (UM60 Figure 8-1). The registers and the condition codes
     are those of before the instruction, which starts again after RTE. BPE and SBE are never set (no branch cache;
     buffered writes: #193). Choices:
-    - LK is set for TAS and CAS, and for a bus error in the locked read-modify-write of a table search, which sets U in
-      a page descriptor; not for the search's other accesses (UM60 Figure 4-9; 8-22 names "table searches"). TTR is
+    - LK is set for a bus error in a locked access: the operand of TAS and CAS, and the read-modify-write of a table
+      search that sets U in a page descriptor. Not for the search's other accesses, nor for a fault of the translation
+      for TAS and CAS, which comes before their lock (UM60 Figure 4-9; 8-22 names "table searches"). TTR is
       set for each fault of an access that a transparent translation register matched.
     - RW is 11 for each instruction that reads an operand and writes it back, also for the fault of the write.
     - An instruction fetch has SIZE = long word.

@@ -67,9 +67,10 @@ struct Bus : public m68k::Bus {
     bool locked = false;
     int failWalk = -1;
     uint32_t failAddress = 1; // each access to it fails; 1: none
+    int data = 0, failData = -1; // the data accesses so far, those of table searches too; the one that fails
 
     uint32_t in(uint32_t a, int size, int fc) {
-        if (a == failAddress) cpu->busError(a, false, fc);
+        if (a == failAddress || ((fc & 3) != 2 && data++ == failData)) cpu->busError(a, false, fc);
         if (isTable(a)) {
             const bool fail = (int)walk.size() == failWalk;
             walk.push_back(WalkAccess{a, false, locked, fail ? 0 : get(ram, a, size)});
@@ -82,7 +83,7 @@ struct Bus : public m68k::Bus {
         return get(ram, a, size);
     }
     void out(uint32_t a, int size, uint32_t v, int fc) {
-        if (a == failAddress) cpu->busError(a, true, fc);
+        if (a == failAddress || ((fc & 3) != 2 && data++ == failData)) cpu->busError(a, true, fc);
         if (isTable(a)) {
             walk.push_back(WalkAccess{a, true, locked, v});
             if ((int)walk.size() - 1 == failWalk) cpu->busError(a, true, fc);
@@ -195,7 +196,7 @@ struct Tester {
     };
     // LK for a search that ended with a bus error in its locked accesses
     static uint32_t lockedWalk(const Result& t) { return t.fslw & kTwe && t.walk.back().locked ? kLk : 0; }
-    bool translate(Operand& o, bool locked = false) {
+    bool translate(Operand& o) {
         const uint32_t page = mmu.tc() & kTcP ? 0x2000 : 0x1000;
         const int first = std::min(o.size, (int)(page - (o.at & (page - 1))));
         for (int part = 0; part < 2; part++) {
@@ -208,7 +209,7 @@ struct Tester {
                 const bool alternate = (o.fc & 3) == 0 || (o.fc & 3) == 3;
                 check("an alternate access does not fault", alternate, 0);
                 fault = t.fslw | o.rw | size060(o.size) | (uint32_t)t.fc << 16 | (part ? kMa : 0) |
-                        (locked ? kLk : lockedWalk(t));
+                        lockedWalk(t);
                 faultAddress = o.at;
                 return false;
             }
@@ -247,7 +248,7 @@ struct Tester {
     }
     bool locked(uint32_t at, int size) {
         Operand o = {at, size, dataFc(), kReadModifyWrite, kR1 | kW1, false, {}};
-        if (!translate(o, true)) return false;
+        if (!translate(o)) return false; // before the lock
         log(o, false);
         log(o, true);
         return true;
@@ -314,25 +315,23 @@ struct Tester {
             words = 0x48d00303;
             for (uint32_t i = 0; i < 4 && !fault; i++) write(a0 + 4 * i, 4);
             break;
-        case kFieldSet: // BFSET (A0){4:32}: two operands, split at the long word
+        case kFieldSet: // BFSET (A0){4:32}: two operands to read, split at the long word, and one to write
         case kFieldGet: { // BFEXTU (A0){4:32},D3
             const bool set = op == kFieldSet;
             words = set ? 0xeed00100 : 0xe9d03100;
             const int first = 4 - (int)(a0 & 3);
-            const bool twoPages = !((a0 + (uint32_t)first) & ((mmu.tc() & kTcP ? 0x2000 : 0x1000) - 1));
-            for (int pass = 0; pass < (set ? 3 : 1) && !fault; pass++) { // 1: the second page can be written; 2: write
-                if (pass == 1 && !twoPages) continue;
-                for (int part = pass == 1; part < 2 && !fault; part++) {
-                    Operand o = {part ? a0 + (uint32_t)first : a0, part ? 5 - first : first, dataFc(),
-                                 pass ? kWrite : kRead, set ? kR1 | kW1 : kR1, false, {}};
-                    if (translate(o)) {
-                        if (pass != 1) log(o, pass == 2);
-                    } else { // one operand for the frame
-                        fault = (fault & ~(3u << 21)) | 2u << 21 | (part ? kMa : 0);
-                        faultAddress = a0;
-                    }
+            for (int part = 0; part < 2 && !fault; part++) {
+                Operand o = {part ? a0 + (uint32_t)first : a0, part ? 5 - first : first, dataFc(), kRead,
+                             set ? kR1 | kW1 : kR1, false, {}};
+                if (translate(o)) {
+                    log(o, false);
+                } else { // one operand for the frame
+                    fault = (fault & ~(3u << 21)) | 2u << 21 | (part ? kMa : 0);
+                    faultAddress = a0;
                 }
             }
+            Operand o = {a0, 5, dataFc(), kWrite, kR1 | kW1, false, {}};
+            if (set && !fault && translate(o)) log(o, true);
             break;
         }
         case kJump: { // JMP (A0): the long words of the first two words there
@@ -717,6 +716,80 @@ void testHistory() {
     t.cpu.step();
     check("the first long word", get(t.bus.ram, 0x20ffc, 4), 0x0fffffff);
     check("the second long word", get(t.bus.ram, 0x21000, 4), 0xf0000000);
+}
+
+// Sets the registers for the instruction of runWords() at A1 on mapPages(), U and M of its pages clear, `tc` in TC
+void onPages(uint32_t a1, uint32_t tc) {
+    mapPages(64, 0x01);
+    put(t.bus.ram, kPages + 4 * 33, 4, 0x21001);
+    m68k::Mmu060Registers m;
+    t.cpu.getMmu060Registers(m);
+    m.tc |= tc;
+    m.itt0 = 0x0000c000; // no search for the instructions
+    check("setMmu060Registers()", t.cpu.setMmu060Registers(m), 1);
+    t.r.a[1] = a1;
+    t.cpu.setRegisters(t.r);
+    t.bus.data = 0;
+}
+
+// A bus error at each data access of an instruction in turn, those of its table searches too
+void testEachAccess() {
+    const uint32_t kTw = 1u << 6, kWe = 1u << 4;
+    m68k::Registers now;
+    put(t.bus.ram, kHandler, 2, 0x4e73); // RTE
+    for (int k = 0;; k++) {
+        NAME("TAS (A1), a bus error at access %d", k);
+        runWords({0x4ad1, 0x4e71}, 1, 0);
+        onPages(0x20000, 0);
+        t.bus.failData = k;
+        t.cpu.step();
+        t.bus.failData = -1;
+        t.cpu.getRegisters(now);
+        if (now.pc != kHandler) {
+            check("accesses: 3 of the search, 1 write of U and M, 2 of the operand", (unsigned long)k, 6);
+            break;
+        }
+        // The translation comes before the lock of TAS, and a write that sets U and M is a plain one (UM60 Table 4-1)
+        t.frame(now, kCode, (k >= 4 ? kLk : 0) | kR1 | kW1 | 5u << 16 | (k < 4 ? kTw : k == 4 ? kRe : kWe), 0x20000);
+    }
+    // BFCHG (A1){4:32} on two pages, and on one. After RTE it has to change the field once
+    for (int i = 0; i < 4; i++) {
+        const uint32_t at = i & 1 ? 0x20100 : 0x20ffc, tc = i & 2 ? kTcNad : 0;
+        int lost = 0;
+        for (int k = 0;; k++) {
+            NAME("BFCHG ($%lx){4:32}, NAD %d, a bus error at access %d", (unsigned long)at, i >> 1, k);
+            runWords({0xead1, 0x0100, 0x4e71}, 1, 0);
+            put(t.bus.ram, at, 4, 0x12345678);
+            put(t.bus.ram, at + 4, 4, 0x9abcdef0);
+            onPages(at, tc);
+            t.bus.failData = k;
+            t.cpu.step();
+            t.bus.failData = -1;
+            t.cpu.getRegisters(now);
+            const bool failed = now.pc == kHandler;
+            const uint32_t fslw = get(t.bus.ram, now.ssp + 12, 4);
+            if (failed) {
+                t.cpu.step();
+                t.cpu.step();
+                t.cpu.getRegisters(now);
+            }
+            check("PC", now.pc, kCode + 4);
+            // Only the write of the last byte itself comes after a write: not recoverable (UM60 8-25)
+            const bool half = failed && (fslw & (kWe | kMa)) == (kWe | kMa);
+            lost += half;
+            check("the first long word", get(t.bus.ram, at, 4), half ? 0x12345678 : 0x1dcba987);
+            check("the last byte", get(t.bus.ram, at + 4, 4), 0x6abcdef0);
+            check("the first descriptor", get(t.bus.ram, kPages + 4 * 32, 4), 0x20019);
+            check("the second descriptor", get(t.bus.ram, kPages + 4 * 33, 4), i & 1 ? 0x21001 : 0x21019);
+            if (!failed) {
+                check("accesses", k > 8, 1);
+                break;
+            }
+        }
+        check("bus errors after the first write", (unsigned long)lost, 1);
+    }
+    put(t.bus.ram, kHandler, 2, 0x4e71);
+    t.cpu.reset();
 }
 
 // Bus errors of the access itself: TTR of the part that failed, TT for MOVES, and exception processing
@@ -1138,6 +1211,7 @@ int main(int argc, char** argv) {
     testUnimplemented();
     testHandlerFetch();
     testHistory();
+    testEachAccess();
     testBusErrors();
     testReadModifyWrite();
     testPrograms(1500, seed);

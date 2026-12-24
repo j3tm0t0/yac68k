@@ -4541,8 +4541,17 @@
 + locate040(addr, size, fc, busLocked_ || modified060(addr))
 @ m68060/mmu_test
 
-[MC68060 MMU: a bit field is written before its second page is checked]
-- if (MODEL == 6) checkField060(addr + (uint32_t)first, rest);
+[MC68060 MMU: the two parts of a bit field are translated each before its own write]
+- if (MODEL == 6 && slow040_) return writeField060(addr, v);
+@ m68060/mmu_test
+
+[MC68060 access error: no LK for the operand of TAS and CAS]
+- if (busLocked_) v |= FSLW_LK;
+@ m68060/state_test
+
+[MC68060 access error: LK for a fault of the translation of TAS and CAS]
+- if (busLocked_) v |= FSLW_LK;
++ if (busLocked_ || (a.why & Unit040::LOCKED)) v |= FSLW_LK;
 @ m68060/mmu_test
 
 [MC68060 access error: a failed fetch behind the first word of the handler halts, logical]
