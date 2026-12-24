@@ -48,6 +48,9 @@ public:
     bool failByCall = false;
     m68k::Cpu* cpu = nullptr;
 
+    // The operation word that a breakpoint acknowledge cycle (BKPT, CPU space type 0) returns; -1: none, a bus error
+    int breakpoint = -1;
+
     int acknowledged = 0;                    // interrupts
     int interruptAfter = -1, interruptLevel = 0; // raises IPL when the log has this number of accesses. Needs cpu
 
@@ -59,6 +62,7 @@ public:
         unexpected = acknowledged = 0;
         failAt = interruptAfter = -1;
         failByCall = false;
+        breakpoint = -1;
     }
     void answer(Register reg, std::initializer_list<uint32_t> values) {
         reads[reg].insert(reads[reg].end(), values.begin(), values.end());
@@ -101,6 +105,13 @@ public:
     }
 
     bool cpuSpaceRead(uint32_t a, int size, uint32_t& value) override {
+        if (a < 0x20 && breakpoint >= 0) { // a breakpoint acknowledge cycle
+            note(a, size, false, 7, 0);
+            value = (uint32_t)breakpoint;
+            log.back().value = value;
+            interrupt();
+            return true;
+        }
         const bool fails = note(a, size, false, 7, 0) || !answers(a);
         if (fails) return fail(a, false);
         std::deque<uint32_t>& script = reads[a & 0x1f];

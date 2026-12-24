@@ -9,6 +9,13 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- The other response primitives of the coprocessor interface, on the 68020 and the 68030: busy, supervisor check,
+  transfer operation word, transfer from instruction stream, evaluate and transfer effective address, write to
+  previously evaluated effective address, take address and transfer data, transfer to/from top of stack, transfer
+  main processor control register, transfer multiple main processor registers, and transfer status register and
+  scanPC. They were protocol violations before. A cpGEN with T0 set is now traced after transfer status register and
+  scanPC with DR = 1, also after a wait between two steps; `CpuState::copInternal` has a bit for that (8)
+  ([README](README.md#mc68020), #236).
 - The 68EC030 (`Model::M68EC030`), in the builds with `YAC68K_WITH_68030`: the 68030 with the access control registers
   AC0 and AC1 and with ACUSR, their PMOVE and PTEST, and no paged translation. They are `tt0`, `tt1` and `mmusr` of
   `MmuRegisters`. `sizeof(Cpu)` does not change ([README](README.md#mc68030), #148).
