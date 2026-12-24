@@ -305,7 +305,11 @@ template <int MODEL> void Core<MODEL>::copResume() {
         copRestoreWait();
     else
         copDialog();
-    if ((t1 || t0) && !noTrace_) exception(9, pc_, 4);
+    if ((t1 || t0) && !noTrace_ && traced020()) {
+        finishTiming020(); // the time of this step, then the trace as a unit of its own, as in execOne()
+        beginTrace020();
+        exception(9, pc_, 4); // attend() ends the trace's unit
+    }
 }
 
 // The end of a general instruction: the next instruction is at the scanPC
