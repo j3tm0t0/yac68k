@@ -540,7 +540,7 @@ public:
     void reset060();
     bool translate060(uint32_t la, int fc, bool write, uint32_t& pa, uint8_t& mode);
     void opPlpa060(uint16_t op);
-    void checkField060(uint32_t addr, int size);
+    void writeField060(uint32_t addr, uint64_t v);
     void rememberRegisters060();
     void undoRegisters060();
     bool modified060(uint32_t addr) const;
@@ -549,6 +549,7 @@ public:
         return (cacr_ & 0x20000000) && (mode == 0 || mode == 3) && (fc & 3) == 1 && !busLocked_ && !inGroup0_ &&
                !(undo040_ & UNDO_SYSTEM);
     }
+    void writePart060(int page, uint32_t pa, uint32_t v, int n, int fc, bool fast);
     void writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bool fast);
     void finishWrites060();
     void noteFetch060(bool atc);
