@@ -707,10 +707,8 @@ bool start040(m68k::Cpu& cpu) {
     bytes that its own frame covers (UM40 8-31 calls the error "normally" fatal).
   - The snoop functions are a simple form of UM40 4-8 to 4-10. They work on caches that are off too, write dirty long
     words with function code 5, and cost no cycles; a range that goes past $FFFFFFFF ends there. `busError()` may be
-    called in these writes. The function then returns false: that data stays in its line, no line becomes invalid, and
-    the device must not write. But in the callback of an access whose bus errors the CPU catches itself, as most
-    writes of the 68040, the function does not return, and that access ends with the bus error; so hold no locks or
-    objects with destructors there ([Bus errors](#bus-errors)).
+    called in these writes. The function then returns false, also in a callback: that data stays in its line, no line
+    becomes invalid, and the device must not write. The access of the CPU that is running goes on.
 
   Not modelled:
   - The line register keeps loops of a few instructions on the chip with the cache off (UM40 4-5). Here it holds 4 bytes.

@@ -380,19 +380,18 @@ template <int MODEL> void Core<MODEL>::writeDirty040(int i) {
     }
 }
 
-// The same, and the line is clean then. False: bus error, and it stays dirty. In a callback of an access that has set
-// iackAbort_ itself, a bus error ends that access instead
+// The same, and the line is clean then. False: bus error, and it stays dirty. The access of the CPU in whose callback
+// this may run has its own jmp_buf, abort_ or iackAbort_, and goes on either way
 template <int MODEL> bool Core<MODEL>::snoopPush040(int i) {
-    if (inIack_) {
-        writeDirty040(i);
-    } else if (YAC68K_SETJMP(iackAbort_)) {
-        inIack_ = false;
+    jmp_buf here;
+    void* const outer = unit040_->snoopAbort_; // of a snoop in whose write the Bus calls this one
+    if (YAC68K_SETJMP(here)) {
+        unit040_->snoopAbort_ = outer;
         return false;
-    } else {
-        inIack_ = true;
-        writeDirty040(i);
-        inIack_ = false;
     }
+    unit040_->snoopAbort_ = &here;
+    writeDirty040(i);
+    unit040_->snoopAbort_ = outer;
     unit040_->cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
     return true;
 }

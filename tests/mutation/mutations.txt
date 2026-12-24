@@ -3776,16 +3776,18 @@
 @ m68040/snoop_test
 
 [MC68040 snooping: cacheSnoopRead() does not see a bus error]
-- inIack_ = false;
 - return false;
-- } else {
-- inIack_ = true;
-- writeDirty040(i);
-+ inIack_ = false;
+- }
+- unit040_->snoopAbort_ = &here;
 + return true;
-+ } else {
-+ inIack_ = true;
-+ writeDirty040(i);
++ }
++ unit040_->snoopAbort_ = &here;
+@ m68040/snoop_test
+
+[MC68040 snooping: a bus error leaves the jmp_buf of the snoop behind]
+- unit040_->snoopAbort_ = outer;
+- return false;
++ return false;
 @ m68040/snoop_test
 
 [MC68040 snooping: cacheSnoopWrite() makes lines invalid after a bus error]
