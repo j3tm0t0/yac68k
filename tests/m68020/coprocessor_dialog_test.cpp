@@ -1104,6 +1104,31 @@ void testBusyPrimitive() {
     runTo(kCode + 4);
     checkDialog({command(), response(0xa400), command(), response(kDone)});
 
+    // An instruction that a breakpoint acknowledge cycle gave (UM 7.4.3): it starts again without a new cycle; after
+    // an interrupt the RTE goes back to the BKPT, whose cycle comes again
+    for (int interrupt = 0; interrupt < 2; interrupt++) {
+        NAME("busy, from a breakpoint cycle, interrupt %d", interrupt);
+        start({0x4848, kWord}, 0x2000);
+        bus.breakpoint = kGen;
+        const Access cycle = {0, 2, false, 7, kGen};
+        if (interrupt) {
+            bus.interruptAfter = 3;
+            bus.interruptLevel = 3;
+        }
+        answers({0xa400});
+        cpu.step();
+        checkPc(kCode);
+        check("IRD", registers().prefetch[0], kGen);
+        answers({kDone});
+        runTo(kCode + 4);
+        if (interrupt) {
+            check("interrupt", bus.acknowledged, 1);
+            checkDialog({cycle, command(), response(0xa400), cycle, command(), response(kDone)});
+        } else {
+            checkDialog({cycle, command(), response(0xa400), command(), response(kDone)});
+        }
+    }
+
     NAME("busy, traced");
     start({kGen, kWord}, 0xa700);
     answers({0xa400});
@@ -1332,6 +1357,37 @@ void testTopOfStack() {
     }
 }
 
+// Top of stack, a control register and CPU registers in conditional instructions, with CA = 1 (UM 7.4.12, 7.4.14,
+// 7.4.15)
+void testConditionalTransfers() {
+    NAME("top of stack in cpScc");
+    start({0xf240, kCond});
+    answers({0x8e02, kTrue});
+    cpu.step();
+    checkDialog({to(kCondition, 2, kCond), response(0x8e02), to(kOperand, 2, bus.peek(kStack, 2)), response(kTrue)});
+    check("SSP", registers().ssp, kStack + 2);
+    check("D0", registers().d[0], 0xff);
+
+    NAME("control register in cpBcc");
+    start({0xf281, 0x0010});
+    answers({0x8d00, kFalse});
+    bus.answer(kSelect, {0x801});
+    cpu.step();
+    checkDialog({to(kCondition, 2, 0xf281), response(0x8d00), from(kSelect, 2, 0x801), to(kOperand, 4, 0), response(kFalse)});
+    checkPc(kCode + 4);
+
+    NAME("CPU registers in cpDBcc");
+    start({0xf248, kCond, 0x0010});
+    answers({0x2600 | 0x8000, kTrue});
+    bus.answer(kSelect, {0x0001});
+    bus.answer(kOperand, {0x12345678});
+    cpu.step();
+    checkDialog({to(kCondition, 2, kCond), response(0xa600), from(kSelect, 2, 0x0001), from(kOperand, 4, 0x12345678),
+                 response(kTrue)});
+    check("D0", registers().d[0], 0x12345678);
+    checkPc(kCode + 6);
+}
+
 // Transfer main processor control register (UM 7.4.14, Table 7-5): the select code, bits 15-12 not looked at
 void testControlRegister() {
     const struct {
@@ -1387,7 +1443,8 @@ void testControlRegister() {
     checkMidFrame(kViolation, 0x2700, kCode + 4, kGen, 0);
 }
 
-// Transfer multiple main processor registers (UM 7.4.15): D0-D7, then A0-A7, a long word each
+// Transfer multiple main processor registers: D0-D7, then A0-A7, a long word each, as UM30 10.4.15 (10-52) says;
+// UM 7.4.15 (7-44) says D7-D0, then A7-A0 (README: a choice)
 void testMainRegisters() {
     static const uint16_t kMasks[] = {0x0000, 0x0001, 0x8000, 0x8181, 0xffff};
     for (uint16_t mask : kMasks) {
@@ -1915,7 +1972,8 @@ int main(int argc, char** argv) {
                   {"supervisor check", testSupervisorCheck},     {"instruction stream", testStream},
                   {"evaluated address", testAddress},            {"take address", testTakeAddress},
                   {"top of stack", testTopOfStack},              {"control register", testControlRegister},
-                  {"CPU registers", testMainRegisters},          {"SR and scanPC", testStatus}};
+                  {"CPU registers", testMainRegisters},          {"SR and scanPC", testStatus},
+                  {"conditional transfers", testConditionalTransfers}};
     int total = 0;
     for (const auto& t : kTests) {
         failures = 0;

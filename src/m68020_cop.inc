@@ -575,8 +575,9 @@ template <int MODEL> bool Core<MODEL>::copControl(bool toCpu) {
     return true;
 }
 
-// Transfer multiple main processor registers (UM20 7.4.15): the mask from the register select CIR, D0 to D7 then A0
-// to A7 (bits 0 to 15), a long word each. The order is that of UM30 10.4.15; UM20 says D7-D0, then A7-A0 (a choice)
+// Transfer multiple main processor registers: the mask from the register select CIR (UM20 Figure 7-36), a long word
+// each. The order D0 to D7, then A0 to A7 is that of UM30 10.4.15 (10-52); UM20 7.4.15 (7-44) says D7-D0, then
+// A7-A0 (README: a choice)
 template <int MODEL> void Core<MODEL>::copMainRegisters(bool toCpu) {
     const uint32_t mask = copRead(0x14, 2);
     for (int i = 0; i < 16; i++) {
@@ -603,7 +604,7 @@ template <int MODEL> void Core<MODEL>::copStatus(bool toCpu, bool sp) {
     setSR((uint16_t)copRead(0x10, 2));
     uint32_t scan = pc_ + 2;
     if (sp) scan = copRead(0x18, 4);
-    if (!faultPcSet_) setFaultPc(pc_ + 2); // as jump()
+    setFaultPc(pc_ + 2); // as in the RTE of frame $9
     if (scan & 1) addressError(scan, false, true);
     flowChanged();
     copInternal_ |= COP_FLOW;
