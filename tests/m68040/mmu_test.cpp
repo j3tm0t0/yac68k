@@ -1092,7 +1092,7 @@ void testRandom(long steps, bool translation) {
     for (long n = 0; n < steps && failures < 40; n++) {
         if (n % 40 == 0) {
             for (uint32_t& p : pool.page) p = randomPage(g);
-            if (n % 2000 == 0) fillTables(g);
+            if (n % 400 == 0) fillTables(g);
             if (translation) t.step(Tester::make(Tester::kPflush, 0, 3));
             t.sr = 0x2700;
             if (translation) { // a change of the page size needs a flush (UM 3-29)
