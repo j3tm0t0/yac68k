@@ -32,9 +32,11 @@ template <int MODEL> uint8_t* Core<MODEL>::cyclePage(uint32_t addr, int fc, bool
     if (e) {
         c.width = e->classWidth[cls];
         c.waits = e->classWaits[cls];
-        c.inhibit = e->classInhibit[cls];
+        const uint8_t k = e->classCache[cls];
+        c.inhibit = k & 3;
+        c.termination = k >> 2;
     } else {
-        c.width = c.inhibit = 0;
+        c.width = c.inhibit = c.termination = 0;
         c.waits = nullptr;
     }
     return p;

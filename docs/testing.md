@@ -155,8 +155,10 @@ cd build && ctest
   the bus cycles of single entry fills for each port width (figures 6-5 to 6-10), hits and misses per long word, FC
   in the tag, MOVES and PC-relative operands, the write examples of figure 6-4 with WA = 0 and 1, FD, CD, CED, reset,
   a change of model, stale data, bus errors in the operand, in the rest of a fill and in a write, TAS and CAS, CIOUT
-  from a page and from TT0 (also a write hit under CI), a fault of a write, table searches, and CIIN from the bus
-  class, a fast page and `Bus::cacheInhibit()` for both caches
+  from a page and from TT0 (also a write hit under CI), a fault of a write, table searches, CIIN from the bus
+  class, a fast page and `Bus::cacheInhibit()` for both caches, and bursts of both caches: `BusClass::termination`,
+  the wrap order, when CBREQ is asserted, operands inside and across lines, a fast page, CIIN on the first part of an
+  operand and on each later cycle of a burst, a bus error on each cycle, and nothing invalidated without a bus cycle
 - `m68030_fast_path_test` (with `YAC68K_WITH_68030`): random programs with and without the fast path of translated
   accesses: after each instruction the same registers, clocks, ATC entries, history bits and Bus calls, and the
   same memory at the end. The programs change TC, TT0, TT1 and the root pointers
