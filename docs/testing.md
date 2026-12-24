@@ -30,18 +30,38 @@ cd build && ctest
 - `table_thread_test`: eight threads construct the first `Cpu` of the process at the same time; they must all run the
   same program to the same result, and the opcode table must match the decoder for every opcode. Without the one-time
   guard it fails in most runs, and ThreadSanitizer reports data races; with it, ThreadSanitizer reports none.
-- `m68010_test` (with `YAC68K_WITH_68010`): changing the model keeps the state (registers, cycles, interrupt
-  level, fast pages), `loadState()` changes the model and a rejected state does not, VBR / SFC / DFC, reset, the
-  format $0 frame of TRAP, ILLEGAL and an interrupt, RTE with format $0 and the format error for other formats;
-  MOVEC with each control register to and from each register, and with other codes (illegal instruction) or in user
-  mode (privilege violation); RTD; MOVE from CCR and MOVE from SR (privileged) to a register and to memory in each
-  mode, with their cycles and bus cycles from UM Tables 9-1 and 9-18 and without a read of the operand; MOVES in
-  each size, direction, function code (7: the CPU space functions) and general register, with fast pages that
-  must not be used, in each addressing mode with the cycles and bus cycles of UM Table 9-16 and the order of the
-  words of a long word, `MOVES An,(An)+ / -(An)`, and its faults (user mode, odd addresses, CPU space cycles
-  refused at the first or second word); BKPT with each number and each end of its CPU space cycle (answered,
-  refused, the default of `Bus`, `Cpu::busError()`); CLR to an odd address (an address error on the write). Only the documented results: the order of the frame accesses
-  is not given by the manuals.
+- `m68010_test` (with `YAC68K_WITH_68010`): changing the model keeps the state (registers, cycles, interrupt level, fast
+  pages), `loadState()` changes the model and a rejected state does not, VBR / SFC / DFC, reset, the format $0 frame of
+  TRAP, ILLEGAL and an interrupt, RTE with format $0 and the format error for other formats; MOVEC with each control
+  register to and from each register, and with other codes (illegal instruction) or in user mode (privilege violation);
+  RTD; MOVE from CCR and MOVE from SR (privileged) to a register and to memory in each mode, with their cycles and bus
+  cycles from UM Tables 9-1 and 9-18 and without a read of the operand; MOVES in each size, direction, function code (7:
+  the CPU space functions) and general register, with fast pages that must not be used, in each addressing mode with the
+  cycles and bus cycles of UM Table 9-16 and the order of the words of a long word, `MOVES An,(An)+ / -(An)`, and its
+  faults (user mode, odd addresses, CPU space cycles refused at the first or second word); BKPT with each number and
+  each end of its CPU space cycle (answered, refused, the default of `Bus`, `Cpu::busError()`); CLR to an odd address
+  (an address error on the write); the format $8 frame of a bus error on writes, reads, fetches, MOVEP bytes (HB) and
+  TAS (RM), with its buffers, version, internal words and the five-word limit of the stacked PC, and the 126 cycles of
+  the bus and address errors; RTE of that frame after a fault while an interrupt or a trace is stacked, of frames it
+  cannot continue (the format error), of frames with less logged data than they need, and of MOVE.L to an odd address
+  repaired word by word. Only the documented results: the order of the frame accesses is not given by the manuals.
+- `m68010_random_frame_test` (with `YAC68K_WITH_68010`): RTE of format $8 frames that a program has changed. First
+  frames with random contents (any field, often a valid version word with the rest random, fault addresses at the end
+  of a fast page or in the Bus); then runs of real faults (an instruction of each group that reads or writes memory,
+  its address registers around the end of the page, odd or even, in the bus error area or with the high byte set),
+  whose handlers change one or two fields of each frame (most often RR) before RTE. Arguments: the number of each
+  (300000). The results do not matter; each `step()` has to end, and no access may leave the memory: the page is on
+  the heap, so AddressSanitizer finds it (a CI step on Linux, with UndefinedBehaviorSanitizer), and without the
+  sanitizer guard bytes after it are checked after each run.
+- `m68010_continuation_test` (with `YAC68K_WITH_68010`): every opcode in the supervisor and the user mode, MOVEM to
+  registers with masks that hold A7 and MOVES in both directions, run on the 68010 once without a fault, then once for
+  each of its bus cycles with that cycle failed, and again with each later cycle failed a second time after the first
+  RTE. The handler is an RTE, with RR clear, or after doing the cycle itself with RR set. The registers after the RTE,
+  the bus cycles from the faulted one on, and the memory that the instruction writes must be those of the run without a
+  fault, and the log must fit the frame. Left out: the opcodes whose run without a fault halts, takes an address error
+  or leaves SSP odd or low, and the runs where the instruction reads or writes data below SP under the frame that it has
+  not pushed with -(A7) (README: the frame overwrites it, as an interrupt's would). Its -(A7) operands are compared: the
+  frame goes below them.
 - `m68010_exception_test`, `m68010_fault_test`, `m68010_loop_test`, `m68010_timing_test`,
   `m68010_timing_tables_test` (with `YAC68K_WITH_68010`, in `tests/m68010/`): tests of the 68010 written from the
   manuals alone, apart from the core. Each runs in named groups (`--all`, a list of groups, `--no-clocks`); without
@@ -53,6 +73,18 @@ cd build && ctest
   MSP, the control registers, reset, 32 and 24 address bits, and saving and restoring the state. Written from the
   manuals. Random programs that switch S and M are compared with a small model. `--all` also runs the parts that wait
   for a later step of the 68020; without it they are listed as `pending`.
+- `m68030_mmu_model_test` (in every build; `tests/m68030/`): the reference model of the MC68030's MMU
+  (`mmu_model.h`) checked against the example trees, flowcharts and access counts of the User's Manual, and against
+  40,000 random trees with a bus error at each access. The model was written from the manual, has no code of the library,
+  and does not test it: the tests of the 68030 will compare the core with it. Its `Options` list what the manual leaves
+  open.
+- `m68040_mmu_model_test` (in every build; `tests/m68040/`): the reference model of the MC68040's MMU
+  (`mmu_model.h`) checked against the example trees and flowcharts of the User's Manual, all rows of its Table 3-1, and
+  40,000 random trees with a bus error at each access. The model was written from the manual, has no code of the library,
+  and does not test it: the tests of the 68040 will compare the core with it. Its `Options` and the
+  comment at its top list the choices where the manual is open, and what must not be compared.
+- `m68060_mmu_model_test` (in every build; `tests/m68040/`): the MC68060 mode of the same model, against section 4 of its
+  User's Manual: Table 4-1, failed searches and the FSLW, the bits of TC, PLPA, and 40,000 random trees.
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
   from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
   MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code
@@ -76,11 +108,6 @@ cd build && ctest
 - `m68020_bitfield_test` (with `YAC68K_WITH_68020`): the bit field instructions, compared with the same model: every
   offset and width in a data register and in memory, offsets of all 32 bits, and that only the bytes of the field are
   read and written (BFINS may leave out the read of a byte that it replaces completely)
-- `m68030_mmu_model_test` (in every build; `tests/m68030/`): the reference model of the MC68030's MMU
-  (`mmu_model.h`) checked against the example trees, flowcharts and access counts of the User's Manual, and against
-  40,000 random trees with a bus error at each access. The model was written from the manual, has no code of the library,
-  and does not test it: the tests of the 68030 will compare the core with it. Its `Options` list what the manual leaves
-  open.
 - `m68030_translation_test` (with `YAC68K_WITH_68030`): the 68030's address translation (TTx, the table search, the
   ATC, TAS / CAS / CAS2), each case against a list of Bus calls computed by hand from the User's Manual
 - `m68030_model_comparison_test` (with `YAC68K_WITH_68030`): the same against the reference model, on 20,000 random
@@ -98,6 +125,8 @@ cd build && ctest
   configuration exception and its frame, PFLUSH by function code, mask and address, PLOAD with and without
   translation, PTEST at level 0 and down the tables (MMUSR, N, the address register, bus errors, limits, S, WP, M,
   indirect descriptors, FC lookup), and searches with TC values that PMOVE cannot enable
+- `m68020_module_test` (with `YAC68K_WITH_68020`): CALLM and RTM, compared with the same model: every option, type,
+  register, number of arguments and access status, the module frame, and the accesses to the access level hardware
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7
@@ -119,17 +148,29 @@ cd build && ctest
 - `fpu_clocks_test`: the execution times (`src/fpu_clocks.cpp`) against the detailed tables of the manual, for all formats
   and types of operands, and against its table of typical times.
 - `mc68881_test`: the MC68881 as a peripheral (`src/mc68881.cpp`): the first responses to all 65,536 command words
-  against a table written from the manual, 100,000 generated instructions through a driver against the FPU used directly,
-  every access in every phase of the dialogs, exceptions, saved state in the middle of dialogs, the frames of FSAVE and
-  FRESTORE, with another program between any two accesses and with damaged frames, the MC68882, and a
-  checksum.
+  against a table written from the manual, 100,000 generated instructions through a driver against the FPU used
+  directly (every operation with every format and register as the source, and every kind of move, runs to its end at
+  least once), every access in every phase of the dialogs, exceptions, saved state in the middle of dialogs, the
+  frames of FSAVE and FRESTORE, with another program between any two accesses and with damaged frames, the MC68882,
+  and a checksum.
+- `fpu_040_test`: the FPU of the MC68040 without a CPU (`src/fpu_040.cpp`), written from the M68040 User's Manual by an
+  author who did not know the code. `tests/fpu_040_model.h` is a model of the whole unit with an exact arithmetic of its
+  own; where the manual is open, the choice is marked. All 65,536 command words, every operation with every pair of
+  operand types and every FMOVE to memory with exceptions off and on, tables of literal cases with all fields that FSAVE
+  stores (among them bits far below the 67 bits of the intermediate result), pending exceptions, conditions, and
+  1.5 million generated steps on one FPU. State frames (`src/fpu_040_frame.cpp`): all format words, literal frames,
+  random frames, and in the generated steps a change of tasks at any point that the program must not notice.
+- `fpu_060_test`: the same for the FPU of the MC68060 (`src/fpu_060.cpp`), written from the M68060 User's Manual.
+  `tests/fpu_060_model.h` uses the arithmetic of the other model; the two choices that a test on a chip may change are
+  one function each there. State frames and changes of tasks are included.
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
   (LGPL), which nothing else uses. Many operands are next to the hard places: table entries and the midpoints between
   them, multiples of pi/4, 1 for the logarithms, the ends of the range, denormalized numbers. Every result must be equal
   to MPFR's. If a transcendental function ever differs because the exact value is too close to a rounding boundary (see
   [fpu.md](fpu.md#transcendental-functions)), that operand is recorded as a known case with its reason; the comparison
-  is not loosened. There is none so far. The x87 part needs a real x86-64 processor: an emulated x87 may round wrongly.
+  is not loosened. There is none so far. The forms of the MC68040 that round to single or double precision
+  whatever FPCR says are compared too. The x87 part needs a real x86-64 processor: an emulated x87 may round wrongly.
 - `fpu_accuracy_test`: measures the error of the transcendental functions before the final rounding, also against MPFR and
   with the same option.
 - `tests/fpu_decimal_proof.py` (not a ctest test; Python 3, runs in CI): proves that the conversions from and to packed
@@ -140,6 +181,8 @@ cd build && ctest
   a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages), to
   compare two builds by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux), which a busy
   machine disturbs less than the time.
+- `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
+  ([Speed](fpu.md#speed)).
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
   the test data is given with `YAC68K_SST_DIR`.
 - `itest`: `itest` of Motorola's M68060 Software Package on the 68020 (64-bit multiply and divide, CMP2 / CHK2,
@@ -184,11 +227,11 @@ With `-DYAC68K_SST_DIR=DIR` for SingleStepTests/m68000.
 ## Coverage
 
 `tests/coverage/run.sh SST_DIR` measures the line and branch coverage of `src/` and `include/` with Clang and llvm-cov,
-and which of the instruction opcodes were executed (of the 68000's table; the 68010's instructions are seen only in
-the line and branch coverage): once for the unit tests alone (without `hello`) and once for the unit tests and
-SingleStepTests/m68000 together. The report goes to `build-coverage/report`: `summary.md`, the
-annotated source as HTML and text, and `gaps-*.txt` with every line, branch outcome (of the lines that were executed)
-and opcode that was not reached.
+and which of the instruction opcodes were executed (of the 68000's table; the 68010's instructions are seen only in the
+line and branch coverage; for the FPU, `mc68881_test` checks itself that every kind of command ran, not every command
+word): once for the unit tests alone (without `hello`) and once for the unit tests and SingleStepTests/m68000 together.
+The report goes to `build-coverage/report`: `summary.md`, the annotated source as HTML and text, and `gaps-*.txt` with
+every line, branch outcome (of the lines that were executed) and opcode that was not reached.
 
 ```sh
 tests/sst/fetch.sh
@@ -197,7 +240,9 @@ tests/coverage/run.sh build-sst/m68000
 
 `tests/coverage/gaps.txt` lists what is not covered, with the reason for each gap. CI fails when something is not
 covered that the file does not list, and also when a listed gap is covered or gone; the summary shows what to add or
-remove. The result depends on the LLVM version: the list is for LLVM 18 (`clang-18` and
+remove. For a pull request into another branch than main the job is named `coverage (gaps allowed)` and only warns: the
+branch above may close the gap. main requires the check `coverage`, and a change of the base to main starts no new run: push
+again then. The result depends on the LLVM version: the list is for LLVM 18 (`clang-18` and
 `llvm-18` of Ubuntu 24.04).
 
 - Lines and branches of a template are counted once, as covered if any instantiation covers them. The opcode count
@@ -228,10 +273,11 @@ tests/mutation/run.py --only MOVEM    # those with MOVEM in the name
 tests/mutation/run.py --check         # no mutation, only the unchanged core
 ```
 
-It needs Python 3.8 and a C++ compiler (`--cxx`; default `$CXX`, or `c++`). Run it by hand after a change of the structure
-of the core or of the tests, and for a new CPU model. CI runs only `--check`: the unchanged core must pass, so that the
-script keeps working. Entries that no longer fit the source, or name a test that does not run, give a warning there, not a
-failure. The entries are in `tests/mutation/mutations.txt`:
+It needs Python 3.8 and a C++ compiler (`--cxx`; default `$CXX`, or `c++`). Run it by hand after a change of the
+structure of the core or of the tests, and for a new CPU model. CI runs only `--check`: the unchanged core must pass, so
+that the script keeps working. Entries that no longer fit the source, or name a test that does not run, fail it too, so
+that a change of the core that moves an entry's text corrects the entry in the same pull request. The entries are in
+`tests/mutation/mutations.txt`:
 
 ```
 [CHK: exception for a value equal to the bound]

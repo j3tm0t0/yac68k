@@ -17,8 +17,9 @@ struct Input {
     uint8_t zero, infinity, nan;
 };
 enum Source : uint8_t { kInteger, kSingleSource, kDoubleSource, kExtendedSource, kPackedSource, kRegisterSource };
-// Indexed by the format in the command word: L, S, X, P, W, D, B
-const Source kSources[7] = {kInteger, kSingleSource, kExtendedSource, kPackedSource, kInteger, kDoubleSource, kInteger};
+// Indexed by the format in the command word: L, S, X, P, W, D, B. 7 is FMOVECR, which has no source.
+const Source kSources[8] = {kInteger, kSingleSource, kExtendedSource, kPackedSource,
+                            kInteger, kDoubleSource, kInteger,        kInteger};
 const Input kInputTwo[6] = {{24, 0, 22, 0, 0},   {18, 36, 22, 24, 26},  {16, 34, 20, 22, 24},
                             {10, 26, 12, 12, 14}, {822, 0, 22, 22, 24}, {14, 30, 16, 16, 18}};
 // One operand; the last two are the same as above
@@ -305,6 +306,23 @@ uint32_t outputClocks(int format, Extended src, const Context& c) {
     const uint32_t clocks = c.exc & kOperr ? (o.negative ? 56 : 52) : (o.negative ? 52 : 50);
     return clocks + (o.normalized ? 0 : 10);
 }
+
+uint32_t arithmeticUnitClocks(int operation, int format, uint32_t clocks) {
+    const bool two = hasTwoOperands(operation);
+    const Source from = format == kFromRegister ? kRegisterSource : kSources[format];
+    if (from == kPackedSource) return clocks + 21;
+    if (from == kInteger) return operation == 0 ? clocks - 12 : clocks + (two ? 14 : 6);
+    return clocks - (two ? kInputTwo : kInputOne)[from].normalized + (two ? 13 : 11);
+}
+
+uint32_t arithmeticUnitConstantClocks(uint32_t clocks) { return clocks + 3; }
+
+uint32_t arithmeticUnitOutputClocks(int format, uint32_t clocks) {
+    if (format == 3 || format == 7) return clocks + 4;
+    return format == 1 || format == 2 || format == 5 ? clocks : clocks + 10;
+}
+
+bool isOrdinary(const Operand& src) { return src.type != kNanOperand && src.normalized; }
 
 } // namespace fpu
 } // namespace m68k

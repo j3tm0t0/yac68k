@@ -3,27 +3,15 @@
 
 #include "fpu_arith.h"
 #include "fpu_clocks.h"
+#include "fpu_registers.h"
 
 namespace m68k {
 namespace fpu {
 
 namespace {
 
-// The bits that exist. The others read as zero and ignore writes (UM 4-68).
-const uint32_t kFpcrBits = 0x0000fff0;
-const uint32_t kFpsrBits = 0x0ffffff8;
-
 // All enable bits except BSUN: an arithmetic instruction can cause an exception
 const uint32_t kArithmeticEnables = 0x7f00;
-
-// Bits 12-10 of the command word as a list of control registers
-enum { kSelectFpcr = 4, kSelectFpsr = 2, kSelectFpiar = 1 };
-
-// An empty list means FPIAR (UM 4-127)
-int controlList(uint16_t word) {
-    const int list = word >> 10 & 7;
-    return list ? list : kSelectFpiar;
-}
 
 // The operation for bits 5-0 of the command word (UM Table 4-13). The manual calls the codes that are not in its list
 // redundant with valid ones, without telling which. A guess, not confirmed on a chip: the next lower valid code.
@@ -41,99 +29,30 @@ const uint8_t kOperations[64] = {
 } // namespace
 
 void Fpu::reset() {
-    for (Extended& x : fp_) { // non-signaling NANs (UM 2-1)
-        x.signExp = 0x7fff;
-        x.mant = ~(uint64_t)0;
-    }
-    fpcr_ = fpsr_ = fpiar_ = 0;
+    resetRegisters();
     exceptional_ = fp_[0];
-    pending_ = used_ = false;
-    clocks_ = 0;
+    pending_ = false;
+    clocks_ = arithmeticUnitClocks_ = 0;
+    plainMove_ = false;
 }
 
 Command Fpu::decode(uint16_t word) const {
-    // Indexed by the source or destination format (UM Tables 4-14 and 4-15): L, S, X, P, W, D, B, P with Dn
-    static const uint8_t kLength[8] = {4, 4, 12, 12, 2, 8, 1, 12};
     Command c = {word, kNoTransfer, 0, kEaAny, kNoRegister, (fpcr_ & kArithmeticEnables) != 0};
-    const int format = word >> 10 & 7;
-    const bool out = (word & 0x2000) != 0;
-    switch (word >> 13) {
-    case 0: // FP register to FP register
-        if (word & 0x40) c.transfer = kIllegal;
-        break;
-    case 2: // operand to FP register
-        if (format == 7) break; // FMOVECR
-        if (word & 0x40) {
-            c.transfer = kIllegal;
-            break;
-        }
-        c.transfer = kOperandIn;
-        c.length = kLength[format];
-        c.ea = c.length > 4 ? kEaMemory : kEaData;
-        break;
-    case 3: // FMOVE to memory or a data register
-        c.transfer = kOperandOut;
-        c.length = kLength[format];
-        c.ea = c.length > 4 ? kEaMemoryAlterable : kEaDataAlterable;
-        if (format == 7) c.dataRegister = word >> 4 & 7;
-        break;
-    case 4:
-    case 5: { // control registers (UM Table 4-17)
-        const int list = controlList(word);
-        const int count = (list >> 2) + (list >> 1 & 1) + (list & 1);
-        c.transfer = out ? kControlOut : kControlIn;
-        c.length = (uint8_t)(4 * count);
-        if (count > 1) {
-            c.ea = out ? kEaMemoryAlterable : kEaMemory;
-        } else if (list == kSelectFpiar) {
-            c.ea = out ? kEaAlterable : kEaAny;
-        } else {
-            c.ea = out ? kEaDataAlterable : kEaData;
-        }
-        c.passAddress = false;
-        break;
-    }
-    case 6:
-    case 7: // FMOVEM of FP registers (UM Table 4-18)
-        c.transfer = out ? kRegistersOut : kRegistersIn;
-        c.length = 12;
-        c.ea = out ? kEaControlAlterable : kEaControl;
-        if (word & 0x800) c.dataRegister = word >> 4 & 7;
-        c.passAddress = false;
-        break;
-    default: // 1: undefined
-        c.transfer = kIllegal;
-        break;
-    }
+    decodeWord(c);
     if (c.transfer == kIllegal) c.passAddress = true; // the primitive for the exception asks for it (UM 7-16)
     return c;
 }
 
-// Sets EXC to exc, collects it in AEXC, and returns the vector of the exception to take, or 0
+// Sets EXC and AEXC, and returns the vector of the exception to take, or 0
 int Fpu::raise(uint8_t exc) {
-    uint32_t accrued = 0;
-    if (exc & (kBsun | kSnan | kOperr)) accrued |= 0x80;
-    if (exc & kOvfl) accrued |= 0x40;
-    if ((exc & kUnfl) && (exc & kInex2)) accrued |= 0x20;
-    if (exc & kDz) accrued |= 0x10;
-    if (exc & (kInex1 | kInex2 | kOvfl)) accrued |= 0x08;
-    fpsr_ = (fpsr_ & ~(uint32_t)0xff00) | (uint32_t)exc << 8 | accrued;
-
+    fpsr_ = withExceptions(fpsr_, exc);
     return enabledException();
 }
 
-// The exception in EXC with the highest priority that is enabled (UM 6-18, 6-19)
 int Fpu::enabledException() const {
     uint8_t exc = (uint8_t)(fpsr_ >> 8);
     if (exc & kOvfl) exc |= kInex2; // an overflow also causes the inexact exception, without INEX2 in EXC (UM 6-17)
-    const uint8_t enabled = (uint8_t)(exc & fpcr_ >> 8);
-    if (enabled & kBsun) return kVectorBsun;
-    if (enabled & kSnan) return kVectorSignalingNan;
-    if (enabled & kOperr) return kVectorOperandError;
-    if (enabled & kOvfl) return kVectorOverflow;
-    if (enabled & kUnfl) return kVectorUnderflow;
-    if (enabled & kDz) return kVectorDivideByZero;
-    return enabled ? kVectorInexact : kNoException;
+    return vectorOf((uint8_t)(exc & fpcr_ >> 8));
 }
 
 Extended Fpu::load(Context& c, int format, const uint32_t data[3]) const {
@@ -236,6 +155,9 @@ void Fpu::operate(Context& c, int operation, int n, Extended src, int format, co
     const Operand source = classifySource(format, data, src), destination = classify(dst);
     clocks_ = inputClocks(format, source, hasTwoOperands(operation) ? &destination : nullptr) +
               operationClocks(operation, destination, source, src, r, c);
+    arithmeticUnitClocks_ = fpu::arithmeticUnitClocks(operation, format, clocks_);
+    const bool real = format == kFromRegister || format == 1 || format == 2 || format == 5;
+    plainMove_ = operation == 0 && real && c.precision == kExtended && isOrdinary(source);
     // With one of these exceptions enabled the instruction ends without a result (UM 6-7, 6-8, 6-13)
     if (c.exc & (kSnan | kOperr | kDz) & fpcr_ >> 8) return;
     if (store) {
@@ -252,7 +174,8 @@ void Fpu::keepExceptional(const Context& c, Extended source) {
 }
 
 int Fpu::execute(const Command& c, uint32_t address, uint32_t dn, uint32_t data[3]) {
-    clocks_ = 0;
+    clocks_ = arithmeticUnitClocks_ = 0;
+    plainMove_ = false;
     if (c.transfer == kControlIn || c.transfer == kControlOut) {
         moveControl(c, data);
         return kNoException;
@@ -268,6 +191,7 @@ int Fpu::execute(const Command& c, uint32_t address, uint32_t dn, uint32_t data[
         data[0] = data[1] = data[2] = 0;
         store(context, c.word, dn, data);
         clocks_ = outputClocks(c.word >> 10 & 7, fp_[c.word >> 7 & 7], context);
+        arithmeticUnitClocks_ = arithmeticUnitOutputClocks(c.word >> 10 & 7, clocks_);
         keepExceptional(context, fp_[c.word >> 7 & 7]);
         return raise(context.exc);
     }
@@ -280,6 +204,7 @@ int Fpu::execute(const Command& c, uint32_t address, uint32_t dn, uint32_t data[
     } else if (c.word & 0x4000) { // FMOVECR
         fp_[n] = romConstant(context, c.word & 0x7f);
         clocks_ = constantClocks(context.precision);
+        arithmeticUnitClocks_ = arithmeticUnitConstantClocks(clocks_);
         fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)conditionCodes(fp_[n]) << 24;
         keepExceptional(context, fp_[n]);
     } else {
@@ -295,52 +220,10 @@ int Fpu::condition(uint16_t predicate, uint32_t address, bool& result) {
     if (const int vector = pendingException()) return vector;
     pending_ = false;
     used_ = true;
-    // Only BSUN can change (UM 4-28), and it is not cleared
-    Context c = {kToNearest, kExtended, 0};
-    result = fpu::condition(c, predicate & 0x1f, (uint8_t)(fpsr_ >> 24));
-    if (!c.exc) return kNoException;
-    const uint32_t accruedAndCodes = fpsr_;
-    raise(kBsun);
-    fpsr_ |= accruedAndCodes & 0xff00;
+    if (!evaluate(predicate, result)) return kNoException;
     if (!(fpcr_ >> 8 & kBsun)) return kNoException;
     fpiar_ = address;
     return kVectorBsun;
-}
-
-void Fpu::moveControl(const Command& c, uint32_t* data) {
-    used_ = true;
-    const int list = controlList(c.word);
-    if (c.transfer == kControlIn) {
-        if (list & kSelectFpcr) fpcr_ = *data++ & kFpcrBits;
-        if (list & kSelectFpsr) fpsr_ = *data++ & kFpsrBits;
-        if (list & kSelectFpiar) fpiar_ = *data;
-    } else {
-        if (list & kSelectFpcr) *data++ = fpcr_;
-        if (list & kSelectFpsr) *data++ = fpsr_;
-        if (list & kSelectFpiar) *data = fpiar_;
-    }
-}
-
-int Fpu::registerList(const Command& c, uint32_t dn, uint8_t list[8]) {
-    used_ = true;
-    const uint32_t mask = c.dataRegister == kNoRegister ? c.word : dn;
-    const bool fromFp0 = (c.word & 0x1000) != 0;
-    int count = 0;
-    for (int i = 0; i < 8; i++) { // the list is read from its most significant bit (UM 4-127)
-        if (mask & (0x80u >> i)) list[count++] = (uint8_t)(fromFp0 ? i : 7 - i);
-    }
-    return count;
-}
-
-void Fpu::readRegister(int n, uint32_t data[3]) const {
-    data[0] = (uint32_t)fp_[n].signExp << 16;
-    data[1] = (uint32_t)(fp_[n].mant >> 32);
-    data[2] = (uint32_t)fp_[n].mant;
-}
-
-void Fpu::writeRegister(int n, const uint32_t data[3]) {
-    fp_[n].signExp = (uint16_t)(data[0] >> 16);
-    fp_[n].mant = (uint64_t)data[1] << 32 | data[2];
 }
 
 void Fpu::restore(const uint32_t exceptional[3], bool pending) {
@@ -361,10 +244,8 @@ void Fpu::saveState(FpuState& s) const {
     s.used = used_;
 }
 
-bool Fpu::isStatus(uint32_t value) { return !(value & ~kFpsrBits); }
-
 bool Fpu::loadState(const FpuState& s) {
-    if (s.version != FpuState::VERSION || (s.fpcr & ~kFpcrBits) || !isStatus(s.fpsr) ||
+    if (s.version != FpuState::VERSION || !isControl(s.fpcr) || !isStatus(s.fpsr) ||
         s.pending > 1 || s.used > 1) {
         return false;
     }
