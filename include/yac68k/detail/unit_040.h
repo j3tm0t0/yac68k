@@ -36,7 +36,7 @@ struct Unit040 {
     uint32_t cycleAddr_ = 0; // the last bus cycle of a write; 68060: of any operand
     uint16_t undoSr_ = 0;    // what an exception has changed (CpuCore::undo040_ says whether it is in use)
     uint32_t undoSp_[3] = {}, undoPc_ = 0;
-    uint32_t fieldAddr_ = 0; // of a bit field of 5 bytes
+    uint32_t fieldAddr_ = 0; // of a bit field of 5 bytes, on the 68060 also of a double precision operand
 };
 
 } // namespace detail

@@ -772,6 +772,8 @@ template <int MODEL> void Core<MODEL>::reset() {
     halted_ = stopped_ = false;
     failedFetch_ = 0;
     failedFetchAtc_ = false;
+    writeFaults_ = 0; // these two: of an instruction that a C++ exception out of a Bus callback has ended
+    inIack_ = false;
     inGroup0_ = false;
     if (MODEL >= 1) endContinuation();
     if (MODEL >= 2) {
@@ -952,6 +954,10 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     if (MODEL >= 2) endInstr020();
     if (MODEL == 4 && writeFaults_) { // the access error, before the trace (src/m68040_fault.inc)
         finishWrites040(trace && traced020());
+        return true;
+    }
+    if (MODEL == 6 && writeFaults_) { // src/m68060_fault.inc
+        finishWrites060();
         return true;
     }
     if (trace && !noTrace_ && (MODEL < 2 || traced020())) { // 68020: T0 traces only a change of flow
@@ -1249,6 +1255,7 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68020_cop.inc"
 #include "m68020_timing.inc"
 #include "m68040_timing.inc"
+#include "m68030_timing.inc"
 #include "m68030_mmu.inc"
 #include "m68040_core.inc"
 #include "m68040_fault.inc"

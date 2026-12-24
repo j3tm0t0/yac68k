@@ -65,8 +65,13 @@ public:
         Image i;
         i.load(ram, sp, kStateLongs);
         const int format = i.format;
-        if (format < 4) handled[i.vector][format]++;
         at_ = i.vector == 60 ? i.pc : i.fpiar;
+        if (i.vector >= 256 || format >= 4) { // the vector comes from 10 bits of the frame
+            unexpected++;
+            leave(i, false);
+            return;
+        }
+        handled[i.vector][format]++;
         op_ = (uint16_t)ram.get(at_, 2);
         word_ = (uint16_t)ram.get(at_ + 2, 2);
         if (i.vector == 11 || i.vector == 60 || (i.vector == 55 && format == 2)) {

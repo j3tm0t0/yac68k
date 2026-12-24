@@ -627,6 +627,7 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
         illegal(op);
         return;
     }
+    if (MODEL == 3) t020_.var = code <= 0x002; // the timing's case: SFC, DFC, CACR (src/m68030_timing.inc)
     uint32_t& rn = (ext & 0x8000) ? a_[(ext >> 12) & 7] : d_[(ext >> 12) & 7];
     readExt();
     if (op & 1) { // Rn to the control register
@@ -1407,6 +1408,7 @@ template <int MODEL> template <int S, int TYPE, bool LEFT> uint32_t Core<MODEL>:
 template <int MODEL> template <int S, int TYPE, bool LEFT> void Core<MODEL>::opShiftReg(uint16_t op) {
     int reg = REG;
     int count = (op & 0x20) ? (int)(d_[REG9] & 63) : (REG9 ? REG9 : 8);
+    if (MODEL == 3) t020_.var = count > 8 * S; // the timing's case (src/m68030_timing.inc)
     uint32_t r = shift<S, TYPE, LEFT>(d_[reg], count);
     prefetch();
     idle((S == 4 ? 4 : 2) + 2 * count);

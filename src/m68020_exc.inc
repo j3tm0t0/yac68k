@@ -86,6 +86,7 @@ template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc,
     // 68040: no trace exception after a trap or a format error; its handler has to look at the stacked SR (UM40 8-20).
     // The 68020 stacks both
     if (MODEL >= 4 && vector != 9) noTrace_ = true; // and the 68060 (UM60 8-11)
+    if (MODEL == 6 && writeFaults_) restart060(); // src/m68060_fault.inc
     // A bus error on the frame of a trap runs the instruction again; on that of a trace, RTE goes to the next one
     if (vector == 9) {
         beginSnap020();

@@ -100,6 +100,10 @@ cd build && ctest
   40,000 random trees with a bus error at each access. The model was written from the manual, has no code of the library,
   and does not test it: the tests of the 68030 will compare the core with it. Its `Options` list what the manual leaves
   open.
+- `m68030_timing_tables_test` (in every build; `tests/m68030/`): the copy of the MC68030's instruction timing tables for
+  the tests (`timing_tables.h`, every row of sections 11.6 and 11.7 of the User's Manual) checked against itself, the
+  worked examples and the times of table searches. It has no code of the library and does not test it. The rows that
+  look like misprints of the manual are listed in the test.
 - `m68040_mmu_model_test` (in every build; `tests/m68040/`): the reference model of the MC68040's MMU
   (`mmu_model.h`) checked against the example trees and flowcharts of the User's Manual, all rows of its Table 3-1, and
   40,000 random trees with a bus error at each access. The model was written from the manual, has no code of the library,
@@ -111,6 +115,11 @@ cd build && ctest
   accesses of the table searches, the physical addresses of the operands, and the frame of each access error. Every
   opcode below line F on write-protected pages, for RW of the fault status long word. Random programs whose pages come
   and go, against a `Cpu` without translation. Arguments: the number of instructions and the seed.
+- `m68060_access_error_test` (with `YAC68K_WITH_68060`): a bus error at each bus access of the opcodes below line F
+  (four of the eight registers in bits 2-0, all of them for MOVEM), in user and in supervisor mode, with three kinds of
+  extension words: the frame, RTE, and the result of a run without the error. The same with the store buffer, where the
+  write is lost. The fault status long word of single instructions, among them the operands of the FPU, and the test for
+  a device of UM 8-21, with literal values.
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
   from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
   MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code
@@ -200,6 +209,11 @@ cd build && ctest
   of coprocessor ID 0 and every operation word in both modes, PMOVE of its three registers with each bit, 100,000 PTEST
   against a match written from the manual, cache inhibit, no translation, `setModel()` and `loadState()`,
   its caches and registers in `Cache030State` and `MmuState`, and `translate()`
+- `m68030_timing_test` (with `YAC68K_WITH_68030`): the clocks of the 68030 against the copy of the tables in the User's
+  Manual (`timing_tables.h`): every instruction row with every address row, in the cache, after an instruction with a
+  tail, with wait states and asynchronous cycles, with data cache hits and without the caches, and the tail that each
+  instruction leaves; the table searches of its section 11.7, also with early termination and indirect descriptors; the
+  worked examples; operands that are not aligned, narrow ports and bursts; and the tail in the saved state
 - `m68040_fast_path_test` (with `YAC68K_WITH_68040`): the same as `m68030_fast_path_test` for the 68040, on the same
   machine (`tests/m68030/fast_path_machine.h`): pages of 4 and 8 KB, the four TTRs, PFLUSH, PTEST, CINV, CPUSH, MOVE16
   and both caches. It compares both ATCs, the replacement counters, the tags of the
@@ -480,6 +494,9 @@ in some minutes. It runs for a push to a branch `mutation-*`, or by hand ("Run w
 `gh workflow run mutation.yml --ref <branch>`); a push to a branch with another name, and a pull request, do not start
 it. `mutations-ok` passes when every part ends with `PASS`; its summary lists the problems of all parts (`SURVIVED`,
 `NOT ...`, `DOES NOT ...`) and adds up the entries noticed.
+
+With a change, a test that runs longer than 5 minutes, or 5 times as long as with the unchanged core if that is more,
+counts as noticing it, with `(timeout)` in the output. With the unchanged core the limit is 30 minutes.
 
 It needs Python 3.8 and a C++ compiler (`--cxx`; default `$CXX`, or `c++`). Run it by hand after a change of the
 structure of the core or of the tests, and for a new CPU model. CI runs only `--check`: the unchanged core must pass, so

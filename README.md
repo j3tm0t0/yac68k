@@ -297,8 +297,8 @@ A `Bus` written for the 68000 works, but the 68020 calls it in other ways:
   and TAS. A class's port width applies to fast pages too; a fast page whose class has width 0 is a 32-bit port. On the
   68030 a class's `cacheInhibit` is the CIIN input of its pages, on the 68040 their TCI input; its `termination` says
   how the devices end a bus cycle: 0 (the default) asynchronous, 1 synchronous, 2 synchronous with bursts, the last two
-  only with `portWidth` 32 (`setBusClass()` returns false otherwise). The 68030 bursts with 2 (see the 68030 below);
-  value 1 has no effect yet besides "no burst" (the times of the 68030's cycles come later), and the 68020 and 68040
+  only with `portWidth` 32 (`setBusClass()` returns false otherwise). The 68030 bursts with 2 (see the 68030 below),
+  and an asynchronous cycle takes 1 clock more there ([Time of the 68030](#time-of-the-68030)); the 68020 and 68040
   ignore `termination`. The 68000 and 68010 ignore both.
   `extensionSize(n)` has room for `n` detail blocks (0 to 127): a 16 MB area above the first takes one when its pages
   differ in class, or for its fast pages. Detail blocks are not given back until the next `setExtension()`. The functions return
@@ -770,13 +770,12 @@ is in the [list of choices](#choices-of-the-68030).
 
 Approximate or missing:
 
-- The clocks. For now they are the 68020's ([Time of the 68020](#time-of-the-68020)), so a program's total can be
-  far from the chip's. A PMMU instruction takes 3 clocks for each of its bus cycles (at least 1), and each bus cycle of
-  a table search adds 3 clocks and its wait states. A data cache hit is no bus cycle, and the cycles that only complete
-  a fill are data cycles like the others (3 clocks each beyond those of the row).
+- The clocks: those of UM30 section 11, with the choices where it leaves something open ([Time of the
+  68030](#time-of-the-68030)). They are a model of the chip's overlap, not a measurement of it.
 - Which ATC entry a new one replaces when all 22 are valid. The manual gives no algorithm, so a program with many
   pages can make other table searches than on the chip.
-- The bus error frames ([Not yet](#not-yet-on-the-68030)): a system that brings in pages on demand does not work yet.
+- The bus error frames: the 68020's $A and $B for now, with which RTE continues an instruction after a page fault,
+  but not the fields of the 68030's own ([Not yet](#not-yet-on-the-68030)).
 
 #### Details of the 68030
 
@@ -870,8 +869,8 @@ Approximate or missing:
       invalidated when no cache fill runs: a frozen cache, CIIN, CIOUT, or a fault of the translation. A bus error in a
       later cycle makes its entry invalid, ends the burst and is no exception; a second part of the operand there is
       read again (without CBREQ), where a bus error is the exception.
-    - Until the 68030's timing, each further cycle of a burst counts as a fill cycle (a data cycle with the wait
-      states of `read32`).
+    - Each further cycle of a burst takes 1 clock and the wait states of `read32` ([Time of the
+      68030](#time-of-the-68030)).
   - Data writes do not change the instruction cache: changed code runs stale until CI,
     CEI or a miss replaces it, as on the chip. Memory that changes behind the CPU (a host, another bus master) is
     stale in the data cache until CD, CED or a miss: there is no snooping on the chip.
@@ -961,6 +960,78 @@ above about the 68030 holds for it too, except:
   `TranslationSource::Transparent` for a match in AC0 or AC1, and its cache mode.
 - 32 address bits, as the PRM names no other width (a choice).
 
+#### Time of the 68030
+
+UM30 section 11 gives for each operation and each effective address a head, a tail, the cache case (CC: the code in
+the instruction cache) and the no-cache case (NCC), for bus cycles of 2 clocks without wait states and data reads that
+miss the data cache (its tables are in `tools/timing030/um30-tables.tsv`, read from the page images). yac68k charges an
+instruction (or the processing of an interrupt or a trace) when it ends, by the manual's rules:
+
+1. Its parts: the operation's row, and the row of the effective address table that the row's mark names (none for Dn
+   and An). The time is that of UM30 equation 11-2: CCea - min(Hea, Tprev) + CCop - min(Hop, Tea), where Tprev is the
+   tail of the instruction before and the instruction leaves Top. The MMU's effective address has no separation from
+   the operation (11-59): the head is that of its table (with "+op head"), the tail the operation's, which is
+   equation 11-2 with the address part's tail 0.
+2. For each long word of code really fetched from the Bus, a share of the no-cache case: (the rows' NCC - the CC of
+   1 with its overlap inside the instruction) / the NCC's prefetches, as the NCC assumes no overlap (UM30 11-8),
+   truncated for each instruction; 2 clocks for each further bus cycle of a prefetch (a narrow port). The example
+   of UM30 11-9 and 11-10 (MOVE.L (d16,An,Dn),Dn; CMPI.W #data,(d16,An), 16 clocks at both alignments) comes out as
+   15 at both: each instruction loses the fraction of its share.
+3. The data cache (UM30 11-16): when the operand read of a fetch effective address (fea, fiea) hits, a tail of 1
+   becomes 0 and CC - 1, a tail above 1 becomes 1 and CC - (tail - 1). A hit makes no bus cycle, so it has no wait
+   states. Other hits change nothing; the read of TAS, CAS and CAS2 always misses (UM30 6-10).
+4. Wait states (UM30 11-18, 11-19) are added to `cycles()` when their bus cycle happens. The tail of a fetch
+   effective address grows by those of its operand read, the operation's tail by those of its last write. MOVEM: the
+   formulas of UM30 11-39 (up to 2 wait states of each register's cycle are in the row).
+5. 2 clocks for each data bus cycle beyond the rows' reads and writes: a misaligned operand, a narrow port, the rest
+   of a long word that the data cache fills.
+6. An instruction takes 0 clocks or more; `cycles()` never goes back.
+
+The bus: an asynchronous cycle (a bus class with `termination` 0, the default, DSACKx) takes at least 3 clocks (UM30
+7-28): 1 wait state more for the rules above. A synchronous one (`termination` 1 or 2, STERM) takes the tables' 2. Each
+further cycle of a burst takes 1 clock (UM30 7-48) and its wait states. Cycles in CPU space (interrupt acknowledge,
+breakpoint) have no class: their wait states only. Outside an instruction (reset), a bus cycle takes 2 clocks and its
+wait states.
+
+A table search of the MMU takes the time of the formula of UM30 11-54 / 11-55, at once, whatever comes of the
+access: 23 clocks (21 with a function code level), each long descriptor 6 + bus + max(bus - 4, 0) (2 less for a long
+page descriptor, also at an early termination), each short one 3 + bus, an indirect descriptor (UM30 9-27, 9-28: the
+one that points to the page descriptor) 2 + 2 x bus (long) or 3 + bus (short) with the page descriptor behind it as a
+long or a short one, 3 for an early termination, each U bit written in a table descriptor 4 + max(bus - 3, 0), U or M
+in a page descriptor 2 + max(bus - 3, 0). bus is the clocks of a long word of the descriptor: all its bus cycles with
+their wait states, two on a 16-bit port and four on an 8-bit one (UM30 11-51). The script has one bus for both long
+words of a long descriptor; when they are on ports of different widths, the first is bus and the second takes the
+place of bus in max(bus - 4, 0) and in the second bus of 2 x bus (a choice). A search
+after a write of the instruction ends that write: its wait states are no longer in the tail (a choice). This gives
+the times of UM30 11-57 but one: xSLLx without U and M bits takes 42, where the table prints 44 (all other rows of
+that column are 2 below the page column, as the formula gives).
+
+Choices where the tables say nothing, or say two things (`tools/timing030/README.md` has the corrections of printed
+values):
+
+- Effective addresses in the full extension word format: with a word displacement and the base An or PC, the rows
+  "(d16,An)" and "(d16,An,Xn)" of the full format; otherwise (B), (d16,B) and (d32,B); with memory indirection the B
+  rows, where an index before the indirection is part of B and I is the index after it. UM30 11-20 times
+  ($800,A2,D3) as (d16,An,Xn) and ([$30,A4]) as ([d16,B]). An immediate that a calculate table lacks (MOVE #,CCR)
+  takes the fetch table's row.
+- An exception that an instruction takes after it started (division by zero, the format error) adds TRAPcc (Trap)
+  to the instruction's rows by equation 11-1. CHK and CHK2 have rows with the exception (UM30 11-49). TRAP #n, TRAPcc
+  and TRAPV have rows of their own; an illegal or privileged instruction, line A and line F take only their row.
+- A bus or address error takes Bus Cycle Fault (Short) (UM30 11-51) in place of the instruction it ends.
+- BKPT's row comes before the instruction that its breakpoint cycle gives, or the illegal instruction exception;
+  RTE (Throwaway) before RTE for each throwaway frame; both by equation 11-1.
+- NBCD in memory is timed as NEG, EXTB.L as EXT, TST An as TST Dn, MULS.L as MULU.L (the rows are equal).
+- PTEST: the row of level 0, and for levels 1 to 7 the time of the table search (the row of level 6 is a maximum
+  that includes a search: for its case, a function code level and four long levels with an indirect one, 2-clock
+  cycles, this gives 87 where the row prints 88). PLOAD: its row and the time of its search. PMOVE to TC: "translation disabled" when E = 0,
+  "valid" or "invalid" (with the MMU configuration exception) when E = 1.
+- Without a row, an instruction takes 2 clocks for each of its bus cycles, at least 1: a coprocessor instruction, and
+  RTE that takes the format error.
+- The 68EC030 takes the rows of the 68030: PMOVE of AC0 and AC1 those of TT0 and TT1, of ACUSR those of MMUSR,
+  PTEST that of level 0.
+- UM30 11-12 times SUBA.L D1,A2 with head 4 and CC 4, where its table (11-41) has 2 and 2 for SUBA.L Rn,An (4 and 4 is
+  SUBA.W): the table's row.
+
 #### Choices of the 68030
 
 Where the manual says nothing, contradicts itself, or is unreadable in the copy that was used, and results that it
@@ -997,13 +1068,13 @@ details.
 | Data cache | TAS's fill from a 16- or 32-bit port reads the port of the operand's byte again: one call more than the chip's cycles | `Bus::tasRead()` gives one byte |
 | Bursts | On an 8- or 16-bit port the whole line becomes invalid only if a cycle of the operand fails | UM30 6-19 against 6-15 |
 | 68EC030 | See [The MC68EC030](#the-mc68ec030): the register field of AC0, the undefined bits of ACUSR, the words that are line F, `MmuState`, 32 address bits | PRM 6-50, 6-52, 1-11, A-6 |
-| Time | The 68020's times (until #147) | UM30 section 11 |
+| Time | See [Time of the 68030](#time-of-the-68030): the full format rows, exceptions, PTEST, rows without a value | UM30 section 11 |
 
 #### Not yet on the 68030
 
 - The fields of the 68030's own bus error frames (UM30 8.2, #140): until then it stacks the 68020's $A and $B frames
   (above).
-- The 68030's own clocks (#147), and with them the effect of `termination` 1 and 2 on the length of a cycle.
+- The times of the long bus fault frame and of RTE of the fault frames, with the 68030's own frames (#140).
 
 ### MC68040
 
@@ -1500,9 +1571,8 @@ bool start060(m68k::Cpu& cpu) {
     first word of the instruction for an extension word (UM60 8-22). An instruction word that could not be fetched
     counts when it is used, with the PC of its own instruction (UM60 5-12, 8-5, 8-21), also behind the first word of
     the handler of an access error, an address error or a reset; only the long word with that first word is a double
-    fault, which halts the CPU (UM60 Figure 8-1). The registers and the condition codes
-    are those of before the instruction, which starts again after RTE. BPE and SBE are never set (no branch cache;
-    buffered writes: #193). Choices:
+    fault, which halts the CPU (UM60 Figure 8-1). The registers and the condition codes are those of before the
+    instruction, which starts again after RTE. BPE is never set (no branch cache), PBE not yet (#194). Choices:
     - LK is set for a bus error in a locked access: the operand of TAS and CAS, and the read-modify-write of a table
       search that sets U in a page descriptor. Not for the search's other accesses, nor for a fault of the translation
       for TAS and CAS, which comes before their lock (UM60 Figure 4-9; 8-22 names "table searches"). TTR is
@@ -1510,7 +1580,25 @@ bool start060(m68k::Cpu& cpu) {
     - RW is 11 for each instruction that reads an operand and writes it back, also for the fault of the write.
     - An instruction fetch has SIZE = long word.
     - A bit field in 5 bytes is one long word operand at the address of its first byte.
+    - A double precision operand has SIZE = double (8-23: "the original access size") and the address of its first byte.
+      MA is set only if this address is not a multiple of 8, for the bytes from the next multiple of 8 on. The manual
+      names no size for 12 bytes: each long word of an extended precision or packed decimal operand and of FMOVEM is an
+      operand of its own.
     - An exception whose frame or vector fails comes again after RTE, but not a trace exception.
+    - When a later bus cycle of a write fails, the bytes before it are written. The instruction starts again and is not
+      recoverable if it reads them: a read-modify-write, or a MOVE whose operands overlap, as on the chip (UM60 8-25,
+      8-28).
+  - The store buffer (ESB of the CACR) has no effect on the order of the writes. With it, a bus error on a write to a
+    write-through or a cache-inhibited imprecise page comes after the instruction: SBE and WE are set, the PC is that of
+    the next instruction, the instruction's other writes are done, and the failed one is lost (UM60 8-21, 8-27).
+    Choices:
+    - The fault address is that of the operand ("meaningless" in UM60 8-28), and of several failed writes the first
+      counts. A trace exception of the instruction does not come.
+    - If another access of the same instruction has an access error, its target is odd, or an FMOVE has a floating-point
+      exception of its own, the frame has SBE and the write's address, but the PC of the instruction, which starts
+      again. If the write works then, the other exception comes; if it fails again, so does this access error.
+    - Exception frames, TAS, CAS and MOVES with function code 0, 3, 4 or 7 do not use the buffer, nor do copyback pages
+      while there is no data cache.
   - No trace exception follows an exception of group 2 or 3 that the traced instruction takes (UM60 8-11).
 - Line F: PFLUSH, PLPAR, PLPAW, CINV and CPUSH with a scope other than 00 are privilege violations in user mode; the
   last two are line F exceptions otherwise until they exist (#194). PTEST is a line F exception, and so are CINV and
@@ -1563,10 +1651,9 @@ bool start060(m68k::Cpu& cpu) {
   - MC68EC060 (UM60 B-1): there is no table search. The transparent translation registers and the default attributes of
     TC work as on the 68060; E and P of TC, URP and SRP can be written and read and have no effect. PFLUSH does nothing;
     PLPA leaves An as it is and gives an access error only if a TTR or TC.DWO protects the address from the write.
-- Not yet: access errors of buffered writes (#193), the lock of BUSCR (L) with LK in the fault status long word, and
-  the copy of L and LE to SL and SLE on an exception (#195), the caches, saving the state of the FPU, the 68060 timing
-  (the times of the 68020 for now; vector 61 that of an illegal instruction, LPSTOP that of STOP and a bus cycle). The
-  design is in #18.
+- Not yet: the lock of BUSCR (#195: L makes writes precise and sets LK in the fault status long word, and an exception
+  copies L and LE to SL and SLE), the caches, saving the state of the FPU and the 68060 timing (the times of the 68020
+  for now; vector 61 that of an illegal instruction, LPSTOP that of STOP and a bus cycle). The design is in #18.
 
 ### Running: reset(), step() and run()
 

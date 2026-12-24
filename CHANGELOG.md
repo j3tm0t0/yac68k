@@ -9,6 +9,8 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- 68060 store buffer: with ESB in the CACR, a bus error on a write to a write-through or a cache-inhibited imprecise page
+  comes after the instruction, with SBE in the fault status long word ([README](README.md#mc68060), #193).
 - Condition codes of FPSR after an enabled SNAN, OPERR or DZ with an FP register as destination: they are now those of
   the result without the trap, on the MC68881, MC68882, MC68040 and MC68060, on the last one also after an inexact
   result that is not stored. The register stays unchanged, as before; the codes did too
@@ -71,6 +73,10 @@ the changes listed under "Unreleased".
   without its FPU, the 68EC040 also without paged translation and with access control registers. FP instructions take
   vector 11 with frame $4. They need only the `M68040Unit`, `set68040(&unit, nullptr)`, and no library of the FPU.
   `sizeof(Cpu)` does not change ([README](README.md#mc68040), #171).
+- The 68030's own times, from MC68030 User's Manual section 11 (heads, tails, the cache and no-cache cases, the data
+  cache and wait state rules, the table search formula), in place of the 68020's. An asynchronous bus cycle (a bus
+  class with `termination` 0, the default) takes 1 clock more than a synchronous one. `sizeof(Cpu)` grows by 16
+  bytes ([README](README.md#time-of-the-68030), #147).
 - A fast path for translated accesses of the 68030: an access to a page that an ATC entry has translated before usually
   needs one compare instead of a search of the 22 entries. It goes straight to the host memory of a fast page with a
   32-bit port (a write only if the page's `read` and `write` pointers are the same). Clocks, faults,
