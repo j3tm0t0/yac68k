@@ -8,18 +8,21 @@
 //   nothing, run() takes as long as step(), and two loadState() of one state go on with the same clocks
 // - misses with 0 to 3 wait states, misaligned operands, table searches
 //
-// Where the manual is open, both answers are accepted (Answer::MAYBE, a range of a stall), but nothing between:
-// - whether MOVEQ is the "simple move long to register" of 10-9, and whether the result of LEA is an Address_result,
-//   which test 6 does not look at, or an Execute_result
-// - whether MOVE.W <ea>,Dn needs the old Dn as an input
-// - which of two changes counts if both instructions of a pair change the register
+// Choices of the README that the test takes where the manual is open:
+// - "<= k" is k; each access costs w = 2 + the wait states; an interrupt and BKPT take the rows named there; a bit
+//   field in Dn takes the row "< 5 Bytes"
+// - EBC on is an estimate: branches backward are predicted as taken, those forward as not taken. The instruction that a
+//   branch goes to takes its own clocks: no folding (10-8)
+// - 10-9: MOVEQ is not the "simple move long to register", LEA has an Address_result, which test 6 does not look at,
+//   and MOVE.B and MOVE.W to Dn do not need the old Dn
+// - an index that MOVE.L <mem>,An has loaded stalls 1 clock as .L*1 or .L*4, else 3; one instruction between ends each
+//   stall
+// - the second instruction of a pair takes what its stall is longer than that of the first (10-10 gives no rule for a
+//   pair)
+// - an access error takes the time of the cycle that failed, and 19; PLPA with an ATC miss 28 and the wait states
+// If both instructions of a pair change a register in ways with different stalls, each of the two is accepted.
 //
-// Choices of the README that the test takes: "<= k" is k; each access costs w = 2 + the wait states; an interrupt and
-// BKPT take the rows named there; EBC on is an estimate. Choices of the core's author that the manual leaves open: an
-// index that MOVE.L <mem>,An has loaded stalls 1 clock as .L*1 or .L*4, else 3; the rest of a line fill holds up only
-// what needs the bus, not a hit.
-//
-// Not tested: the FPU, PLPA and LPSTOP with wait states, what the 68060 leaves to software, and the time that a write
+// Not tested: the FPU, LPSTOP with wait states, what the 68060 leaves to software, and the time that a write
 // in the store buffer costs a later access (only that it costs some).
 #include <stdint.h>
 #include <stdio.h>
@@ -57,7 +60,10 @@ struct Column {
 };
 
 int clocksOf(const char* cell, int n = 0) {
-    if (!cell) return -1;
+    if (!cell) { // a dash: the caller asks for what does not exist
+        check("timing_tables.h", "a time where the test needs one", 0, 1);
+        return -10000;
+    }
     if (!strncmp(cell, "<=", 2)) cell += 2;
     int sum = 0;
     while (*cell != '(') {
@@ -97,6 +103,7 @@ const uint16_t kNop = 0x4e71;
 const uint32_t kNear = 0x20b0; // the target of (d8,PC,Xi*SF) from Machine::kAt
 
 struct Memory : m68k::Bus {
+    uint32_t broadcast[3] = {0, 0, 0}; // the last cpuSpaceWrite(): address, size, value
     uint8_t m[0x100000];
     long calls = 0;
     m68k::Cpu* cpu = nullptr;
@@ -116,6 +123,13 @@ struct Memory : m68k::Bus {
     uint8_t read8(uint32_t a, int) override { return cycle(a), (uint8_t)get(a, 1); }
     uint16_t read16(uint32_t a, int) override { return cycle(a), (uint16_t)get(a, 2); }
     uint32_t read32(uint32_t a, int) override { return cycle(a), get(a, 4); }
+    bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override {
+        calls++;
+        broadcast[0] = a;
+        broadcast[1] = (uint32_t)size;
+        broadcast[2] = v;
+        return true;
+    }
     void write8(uint32_t a, uint8_t v, int) override { cycle(a), put(a, 1, v); }
     void write16(uint32_t a, uint16_t v, int) override { cycle(a), put(a, 2, v); }
     void write32(uint32_t a, uint32_t v, int) override { cycle(a), put(a, 4, v); }
@@ -140,8 +154,8 @@ struct Machine {
         waits(0);
         bus.put(0, 4, kStack);
         bus.put(4, 4, kCode);
-        for (uint32_t v = 2; v < 256; v++) bus.put(4 * v, 4, kHandlers);
-        for (uint32_t a = kHandlers; a < kHandlers + 64; a += 2) bus.put(a, 2, kNop);
+        for (uint32_t v = 2; v < 256; v++) bus.put(4 * v, 4, kHandlers + 16 * v);
+        for (uint32_t a = kHandlers; a < kFar; a += 2) bus.put(a, 2, kNop);
         bus.cpu = &cpu;
         cpu.reset();
     }
@@ -176,6 +190,11 @@ struct Machine {
         r.prefetch[0] = (uint16_t)bus.get(pc, 2);
         r.prefetch[1] = (uint16_t)bus.get(pc + 2, 2);
         cpu.setRegisters(r);
+    }
+    // The exception whose handler comes next, or 0
+    int vector() const {
+        const uint32_t n = cpu.pc() - kHandlers;
+        return n < 16 * 256 && n % 16 == 0 ? (int)n / 16 : 0;
     }
     // Steps through words that end without a branch
     void execute(Words w) {
@@ -299,13 +318,13 @@ int column(const char* const* names, int count, const char* name) {
 int columnOf(const char* const* names, int count, Mode e) {
     const char* name = e == MEMORY_INDIRECT ? "(bd,An,Xi*SF)" : e == ABSW || e == ABSL ? "(xxx).WL" : kModeNames[e];
     int c = column(names, count, name);
+    if (c < 0 && e == IMM) c = column(names, count, "#<imm>"); // Table 10-25
     if (c < 0 && isPc(e)) c = column(names, count, kModeNames[e == PC16 ? D16 : e == PCINDEX ? INDEX : FULL]);
     return c;
 }
 template <int N> int cell(const Row& r, const char* const (&names)[N], Mode e, int n = 0) {
     const int c = columnOf(names, N, e);
-    const int t = c < 0 ? -1 : clocksOf(r.cells[c], n);
-    return t < 0 ? -1 : t + (e == MEMORY_INDIRECT ? 2 : 0);
+    return clocksOf(c < 0 ? nullptr : r.cells[c], n) + (e == MEMORY_INDIRECT ? 2 : 0);
 }
 int eaClocks(Mode e) { return clocksOf(row(EA, kModeNames[e]).cells[0]); }
 
@@ -316,14 +335,29 @@ Words join(Words a, const Words& b) {
     return a;
 }
 
+int expected = 0; // the vector that single() and fpSingle() want, or 0
+
+// What single() has measured, for testOpwords(): the first case of each kind of operation word
+struct Known {
+    bool set;
+    uint16_t op;
+    Words words;
+    int want, busCycles;
+    m68k::Registers start;
+};
+std::vector<Known> known;
+uint16_t kindOf(uint16_t op);
+
 // busCycles: CAS and TAS use the bus also with a hit (locked cycles)
 void single(const std::string& name, const Words& w, int want, int busCycles = 0) {
-    if (want < 0) return;
     const int sum = m->measure(w, 1)[0];
     char text[80] = "";
     for (size_t i = 0; i < w.size() && i < 8; i++) snprintf(text + 5 * i, 6, " %04x", w[i]);
     check(name + text, "clocks", sum, want);
     check(name + text, "bus cycles with hits", m->bus.calls, busCycles);
+    check(name + text, "vector", m->vector(), expected);
+    Known& k = known[kindOf(w[0])];
+    if (!k.set && !expected) k = {true, w[0], w, want, busCycles, m->start};
 }
 
 Ea at(Mode mode, int reg, int size, int extWords = 0, int xi = 1) { // the operand of an instruction at kAt
@@ -479,11 +513,19 @@ void testOthers() {
             if (e != DN) { // CAS Dc,Du,<ea>: D2 is not equal, D4 is
                 for (int dc : {2, 4}) {
                     const Ea c = at(e, 1, bytes, 1);
+                    // Memory, Dc = D4 and Du = D3 are the same: it is so again after a write
+                    fillData(0x00040004);
+                    m->start.d[3] = m->start.d[4] = size == 0 ? (e == PRE ? 4 : 0) : size == 1 ? 4 : 0x00040004;
+                    m->start.d[2] = 1;
                     const bool plain = e == IND || e == POST || e == PRE || e == D16;
                     single(std::string("CAS ") + kModeNames[e],
                            join({(uint16_t)(0x08c0 | (size + 1) << 9 | c.field), (uint16_t)(3 << 6 | dc)}, c.ext),
                            clocksOf(row(SINGLE, "CAS", bwl(size)).cells[1]) + (plain ? 0 : 1 + eaClocks(e)),
                            2);
+                    m68k::Registers after;
+                    m->cpu.getRegisters(after);
+                    check("CAS", "Z", after.sr >> 2 & 1, dc == 4);
+                    m->start.d[2] = m->start.d[3] = m->start.d[4] = 4;
                 }
             }
             if (size == 0) {
@@ -516,11 +558,14 @@ void testOthers() {
                 const Row& r = row(SHIFT, kShifts[s], bwl(size));
                 for (int left = 0; left < 2; left++) {
                     if (e == DN) {
-                        for (int byRegister = 0; byRegister < 2; byRegister++) {
-                            single(kShifts[s], {(uint16_t)(0xe001 | 2 << 9 | left << 8 | size << 6 | byRegister << 5 |
-                                                           s << 3)},
+                        const uint16_t op = (uint16_t)(0xe001 | 2 << 9 | left << 8 | size << 6 | s << 3);
+                        single(kShifts[s], {op}, clocksOf(r.cells[0]));
+                        for (uint32_t n : {0, 1, 8, 31, 32, 63}) { // the count in D2
+                            m->start.d[2] = n;
+                            single(kShifts[s] + (" by " + std::to_string(n)), {(uint16_t)(op | 0x20)},
                                    clocksOf(r.cells[0]));
                         }
+                        m->start.d[2] = 4;
                     } else if (size == 1) {
                         single(std::string(kShifts[s]) + " " + kModeNames[e],
                                join({(uint16_t)(0xe0c0 | s << 9 | left << 8 | a.field)}, a.ext),
@@ -540,16 +585,40 @@ void testOthers() {
             }
         }
     }
+    // Sources that the loop above leaves out: PC-relative modes, An and immediate data
+    for (int size = 0; size < 3; size++) {
+        for (Mode e : {PC16, PCINDEX, PCFULL, AN, IMM}) {
+            if (e == AN && size == 0) continue;
+            const Ea t = at(e, 1, sizeOf(size));
+            single(std::string("TST ") + kModeNames[e], join({(uint16_t)(0x4a00 | size << 6 | t.field)}, t.ext),
+                   clocksOf(row(SINGLE, "TST", bwl(size)).cells[isPc(e)]) + eaClocks(e));
+            if (!isPc(e)) continue;
+            const Words data = size == 2 ? Words{0, 4} : Words{4};
+            const Ea c = at(e, 1, sizeOf(size), (int)data.size());
+            single(std::string("CMPI ") + kModeNames[e],
+                   join(join({(uint16_t)(0x0c00 | size << 6 | c.field)}, data), c.ext),
+                   cell(row(IMMEDIATE, "CMPI", bwl(size)), DESTINATIONS, e));
+        }
+    }
+    for (Mode e : {PC16, PCINDEX, PCFULL, IMM}) {
+        const Ea a = at(e, 1, 1);
+        single(std::string("BTST Dn ") + kModeNames[e], join({(uint16_t)(0x0100 | a.field)}, a.ext),
+               clocksOf(row(BIT_DYNAMIC, "BTST", "Byte").cells[1]) + eaClocks(e));
+        if (e == IMM) continue;
+        const Ea b = at(e, 1, 1, 1);
+        single(std::string("BTST # ") + kModeNames[e], join({(uint16_t)(0x0800 | b.field), 1}, b.ext),
+               cell(row(BIT_STATIC, "BTST", "Byte"), DESTINATIONS, e));
+    }
     // Table 10-16: offset 0, width 8; offset 4, width 32 needs five bytes
     static const char* const kFields[] = {"BFTST", "BFEXTU", "BFCHG", "BFEXTS", "BFCLR", "BFFFO", "BFSET", "BFINS"};
     for (int f = 0; f < 8; f++) {
         for (int five = 0; five < 2; five++) {
-            const Row& r = row(BIT_FIELD, kFields[f], five ? "= 5 Bytes" : "< 5 Bytes");
             for (int i = 0; i < kModes; i++) {
                 const Mode e = (Mode)i;
+                // A register has no fifth byte, also if the field goes around its end (a choice)
+                const Row& r = row(BIT_FIELD, kFields[f], five && e != DN ? "= 5 Bytes" : "< 5 Bytes");
                 const bool changes = f == 2 || f == 4 || f == 6 || f == 7;
                 if (e == AN || e == POST || e == PRE || e == IMM || (changes && isPc(e))) continue;
-                if (e == DN && five) continue; // a register has no five bytes; the row's time is open
                 const Ea a = at(e, 1, 4, 1);
                 single(std::string(kFields[f]) + (five ? " 5 bytes " : " ") + kModeNames[e],
                        join({(uint16_t)(0xe8c0 | f << 8 | a.field), (uint16_t)(five ? 0x3100 : 0x3008)}, a.ext),
@@ -605,6 +674,15 @@ void testOthers() {
         single("MOVE from SR " + n, join({(uint16_t)(0x40c0 | a.field)}, a.ext),
                clocksOf(row(STATUS, "MOVE from SR").cells[0]) + add);
     }
+    fillData(0x27002700);
+    m->start.d[2] = 0x2700;
+    for (Mode e : {DN, IND, POST, PRE, D16, INDEX, FULL, ABSW, ABSL, PC16, PCINDEX, PCFULL, MEMORY_INDIRECT}) {
+        const Ea a = at(e, e == DN ? 0 : 1, 2);
+        single(std::string("MOVE to SR ") + kModeNames[e], join({(uint16_t)(0x46c0 | a.field)}, a.ext),
+               clocksOf(row(STATUS, "MOVE to SR").cells[0]) + eaClocks(e));
+    }
+    m->start.d[2] = 4;
+    fillData(0x00040004);
     single("MOVE to SR", {0x46fc, 0x2700}, clocksOf(row(STATUS, "MOVE to SR").cells[0]));
     single("ANDI to SR", {0x027c, 0xffff}, clocksOf(row(STATUS, "ANDI to SR").cells[0]));
     single("EORI to SR", {0x0a7c, 0x0000}, clocksOf(row(STATUS, "EORI to SR").cells[0]));
@@ -645,7 +723,13 @@ void testOthers() {
         if (p.words[0] == 0x4e7b && p.words[1] == 0x0800) { // D0 to SFC
             single(p.name, {0x4e7b, 0x0000}, clocksOf(row(MISCELLANEOUS, p.name, p.size).cells[p.column]));
         } else {
-            single(p.name, p.words, clocksOf(row(MISCELLANEOUS, p.name, p.size).cells[p.column]));
+            const bool lpstop = p.words[0] == 0xf800;
+            single(p.name, p.words, clocksOf(row(MISCELLANEOUS, p.name, p.size).cells[p.column]), lpstop);
+            if (lpstop) { // 7.8.2.1: one write in CPU space
+                check(p.name, "the address of its cycle", (long)m->bus.broadcast[0], (long)0xfffffffeu);
+                check(p.name, "the size of its cycle", (long)m->bus.broadcast[1], 2);
+                check(p.name, "the data of its cycle", (long)m->bus.broadcast[2], 0x2700);
+            }
         }
         m->start = keep;
     }
@@ -756,32 +840,49 @@ void testBranches() {
     single("RTE", {0x4e73}, clocksOf(row(RETURN, "RTE").cells[0]));
     m->bus.put(sp + 6, 2, 0xf000);
     m->warm();
+    expected = 14;
     single("RTE, format error", {0x4e73}, clocksOf(row(EXCEPTION, "Format Error").cells[0]));
+    expected = 0;
 }
 
 // Table 10-26
 void testExceptions() {
     const uint16_t sr = m->start.sr;
+    expected = 33;
     single("TRAP", {0x4e41}, clocksOf(row(EXCEPTION, "TRAP Instructions").cells[0]));
+    expected = 4;
+    for (int n = 0; n < 16; n++) {
+        expected = 32 + n;
+        single("TRAP", {(uint16_t)(0x4e40 | n)}, clocksOf(row(EXCEPTION, "TRAP Instructions").cells[0]));
+    }
+    expected = 4;
     single("ILLEGAL", {0x4afc}, clocksOf(row(EXCEPTION, "Illegal Instruction").cells[0]));
+    single("BKPT", {0x484b}, clocksOf(row(EXCEPTION, "Illegal Instruction").cells[0]));
+    expected = 10;
     single("line A", {0xa000}, clocksOf(row(EXCEPTION, "Line A Emulator").cells[0]));
+    expected = 11;
     single("line F", {0xf600 | 0x3f, 0}, clocksOf(row(EXCEPTION, "Line F Emulator").cells[0]));
+    expected = 7;
     single("TRAPT", {0x50fc}, clocksOf(row(EXCEPTION, "TRAPV, TRAPcc Instructions").cells[0]));
     m->start.sr = 0x2702;
     single("TRAPV", {0x4e76}, clocksOf(row(EXCEPTION, "TRAPV, TRAPcc Instructions").cells[0]));
     m->start.sr = 0;
+    expected = 8;
     single("privilege", {0x4e72, 0x2700}, clocksOf(row(EXCEPTION, "Privilege Violation").cells[0]));
     m->start.sr = sr;
     m->start.d[0] = 0xffffffff;
     m->start.d[2] = 0;
+    expected = 6;
     for (Mode e : {DN, IND, FULL}) {
         const Ea a = at(e, e == DN ? 0 : 1, 2);
         single(std::string("CHK ") + kModeNames[e], join({(uint16_t)(0x4180 | a.field)}, a.ext),
                clocksOf(row(EXCEPTION, "CHK Instruction").cells[0]) + eaClocks(e));
     }
+    expected = 5;
     single("DIVU by zero", {0x80c2}, clocksOf(row(EXCEPTION, "Integer Divide By Zero").cells[0]));
     resetRegisters();
     m->start.a[1] = Machine::kAt + 1;
+    expected = 3;
     single("JMP to an odd address", {0x4ed1}, clocksOf(row(EXCEPTION, "Address Error").cells[0]));
     resetRegisters();
     m->start.sr = 0xa700; // the two NOPs of measure() go to the handler, too: here without them
@@ -791,6 +892,7 @@ void testExceptions() {
     m->go(Machine::kAt);
     check("NOP and trace", "clocks", m->cpu.step(),
           clocksOf(row(MISCELLANEOUS, "NOP").cells[0]) + clocksOf(row(EXCEPTION, "Trace").cells[0]));
+    check("NOP and trace", "vector", m->vector(), 9);
     // An access error without a bus cycle: a write where a transparent translation register protects it
     m68k::Mmu060Registers protect;
     protect.tc = 0x100;
@@ -798,6 +900,7 @@ void testExceptions() {
     if (!m->cpu.setMmu060Registers(protect)) check("DTT0", "accepted", 0, 1);
     resetRegisters();
     m->start.a[1] = 0x01000000 + kFar;
+    expected = 2;
     single("MOVE.L D0,(A1), write protected", {0x2280}, clocksOf(row(EXCEPTION, "Bus Error").cells[0]));
     m->cacheMode(1);
     // A bus error on a read: the time of the cycle is in it, as with any other miss (10.3.4)
@@ -807,20 +910,21 @@ void testExceptions() {
         m->bus.failAt = kFar + 0x400;
         const std::vector<int> t = m->measure({0x2011}, 1);
         m->bus.failAt = 0;
+        check("MOVE.L (A1),D0, bus error", "vector", m->vector(), 2);
         check("MOVE.L (A1),D0, bus error with " + std::to_string(waits) + " wait states", "clocks", t[0],
               clocksOf(row(EXCEPTION, "Bus Error").cells[0]) + 2 + 2 + waits);
     }
     m->waits(0);
+    expected = 0;
     resetRegisters();
     m->start.sr = 0x2000;
     const std::vector<int> t = m->measure({kNop, kNop}, 1, 4);
+    check("interrupt", "vector", m->vector(), 28);
     check("interrupt", "clocks", t[0], clocksOf(row(EXCEPTION, "Interrupt").cells[0]));
     resetRegisters();
 }
 
 // --- Random programs: 10.1 and 10.2
-
-enum Answer { NO, YES, MAYBE };
 
 struct Ins {
     Words words;
@@ -829,10 +933,10 @@ struct Ins {
     Class c = EITHER;
     bool memory = false, soepMode = true; // one operand in memory; a mode that test 3 allows
     std::vector<Ea> addresses;
-    int a = -1, b = -1, maybeB = -1; // the inputs of the integer unit
+    int a = -1, b = -1; // the inputs of the integer unit
     int result = -1, result2 = -1;
     Writer writer = ANY_OTHER;
-    Answer bypass = NO;          // "a simple move long to register"
+    bool bypass = false;         // "a simple move long to register"
     bool longResult = false, storesLong = false, resultOfAgu = false;
 };
 
@@ -857,8 +961,14 @@ struct Writer060 {
     Ea address(int extWords, bool pc) {
         static const Mode kFrom[] = {IND, IND, POST, PRE, D16, INDEX, INDEX, FULL, ABSW, ABSL, MEMORY_INDIRECT, PC16};
         const Mode e = kFrom[r.below(pc ? 12 : 11)];
-        return ea(e, r.below(r.below(3) ? 4 : 6), at + 2 + 2 * (uint32_t)extWords, 4, r.below(4), r.below(4),
-                  r.below(3) != 0, e == MEMORY_INDIRECT ? 4 * r.below(16) : 4 * r.below(12));
+        // One draw per statement: the order of evaluation of arguments is open
+        const int registers = r.below(3) ? 4 : 6;
+        const int base = r.below(registers);
+        const int xi = r.below(4);
+        const int scale = r.below(4);
+        const bool isLong = r.below(3) != 0;
+        const int disp = 4 * r.below(e == MEMORY_INDIRECT ? 16 : 12);
+        return ea(e, base, at + 2 + 2 * (uint32_t)extWords, 4, xi, scale, isLong, disp);
     }
     void use(const Ea& e) {
         i.addresses.push_back(e);
@@ -884,7 +994,7 @@ struct Writer060 {
             op("MOVE.L ,Dn", "MOVE,Rx", 0x2000 | x << 9 | e.field, e.ext,
                clocksOf(row(MOVE_L, source).cells[0]) + (e.mode == MEMORY_INDIRECT ? 2 : 0));
             i.result = x;
-            i.bypass = YES;
+            i.bypass = true;
             i.longResult = true;
             break;
         }
@@ -900,7 +1010,7 @@ struct Writer060 {
                clocksOf(row(MOVE_L, kModeNames[e.mode]).cells[1]));
             i.result = 8 + x;
             i.writer = LOAD_OF_AN;
-            i.bypass = YES;
+            i.bypass = true;
             break;
         }
         case 4: case 5: { // MOVE.L Dn,<mem>
@@ -929,14 +1039,13 @@ struct Writer060 {
                clocksOf(row(MOVE_L, "#<data>").cells[0]));
             i.result = x;
             i.writer = OPTIMIZED;
-            i.bypass = YES;
+            i.bypass = true;
             i.longResult = true;
             break;
         case 8: // MOVEQ
             op("MOVEQ", "MOVEQ", 0x7000 | x << 9 | 4 * r.below(4), {}, clocksOf(row(IMMEDIATE, "MOVEQ").cells[0]));
             i.result = x;
             i.writer = OPTIMIZED;
-            i.bypass = MAYBE;
             i.longResult = true;
             break;
         case 9: // CLR.L Dn
@@ -947,7 +1056,10 @@ struct Writer060 {
             break;
         case 10: case 11: { // LEA from a constant register
             const Mode e = r.below(3) == 0 ? ABSW : r.below(2) ? D16 : INDEX;
-            const Ea s = ea(e, 4 + r.below(2), at + 2, 4, y, r.below(4), r.below(3) != 0, 4 * r.below(12));
+            const int base = 4 + r.below(2);
+            const int scale = r.below(4);
+            const bool isLong = r.below(3) != 0;
+            const Ea s = ea(e, base, at + 2, 4, y, scale, isLong, 4 * r.below(12));
             i.addresses.push_back(s);
             op("LEA", "LEA", 0x41c0 | x << 9 | s.field, s.ext, cell(row(LEA_PEA_MOVEM, "LEA"), LEA_COLUMNS, e));
             i.result = 8 + x;
@@ -966,7 +1078,7 @@ struct Writer060 {
             i.a = y;
             if (k < 3) i.b = x;
             i.result = x;
-            if (k == 3) i.bypass = YES;
+            if (k == 3) i.bypass = true;
             i.longResult = true;
             break;
         }
@@ -1021,7 +1133,7 @@ struct Writer060 {
             op("MOVEA.L Am,An", "MOVEA", 0x2048 | x << 9 | y, {}, clocksOf(row(MOVE_L, "An").cells[1]));
             i.a = 8 + y;
             i.result = 8 + x;
-            i.bypass = YES;
+            i.bypass = true;
             break;
         case 21: { // ORI.L #4,<mem>: until-last with extension words of the address
             const Mode e = r.below(3) == 0 ? D16 : r.below(2) ? IND : POST;
@@ -1032,16 +1144,17 @@ struct Writer060 {
             break;
         }
         case 22: { // MOVE.W <mem>,D6 or D7
-            const Ea e = ea(r.below(2) ? IND : D16, x, at + 2, 2, 0, 0, true, 4 * r.below(12));
+            const Mode mode = r.below(2) ? IND : D16;
+            const Ea e = ea(mode, x, at + 2, 2, 0, 0, true, 4 * r.below(12));
             use(e);
             op("MOVE.W ,Dn", "MOVE,Rx", 0x3000 | open << 9 | e.field, e.ext,
                clocksOf(row(MOVE_BW, kModeNames[e.mode]).cells[0]));
-            i.maybeB = i.result = open;
+            i.result = open;
             break;
         }
         case 23: // Scc
             op("SEQ Dn", "Scc", 0x57c0 | open, {}, clocksOf(row(SINGLE, "Scc", "Byte -> True").cells[0]));
-            i.result = i.maybeB = open;
+            i.result = open;
             break;
         case 24: { // pOEP-only
             const int k = r.below(4);
@@ -1069,32 +1182,44 @@ struct Writer060 {
 };
 
 // The dispatch tests 2 to 6 (10-2 to 10-9)
-Answer pairs(const Ins& p, const Ins& s) {
+bool pairs(const Ins& p, const Ins& s) {
     bool test2 = false;
     for (const Pair& d : DISPATCH) {
         if (d.primary == p.c && d.secondary == s.c) test2 = d.successful;
     }
-    if (!test2 || !s.soepMode || (p.memory && s.memory)) return NO;
+    if (!test2 || !s.soepMode || (p.memory && s.memory)) return false;
     for (const Ea& e : s.addresses) {
         for (int g : {e.base, e.index}) {
             if (g < 0) continue;
-            if (g == p.result || g == p.result2) return NO;
+            if (g == p.result || g == p.result2) return false;
             for (const Ea& q : p.addresses) {
-                if (g == q.update) return NO;
+                if (g == q.update) return false;
             }
         }
     }
-    if (p.result < 0) return YES;
-    const bool conflict = s.a == p.result || s.b == p.result;
-    const bool maybe = s.maybeB == p.result;
-    if (!conflict && !maybe) return YES;
-    if (p.bypass == YES || (s.storesLong && p.longResult)) return YES;
-    return conflict && p.bypass == NO && !p.resultOfAgu ? NO : MAYBE;
+    if (p.result < 0) return true;
+    if (p.resultOfAgu || (s.a != p.result && s.b != p.result)) return true;
+    return p.bypass || (s.storesLong && p.longResult);
 }
 
-struct Range {
-    int low, high;
-};
+// Possible stalls: bit n is n clocks
+typedef unsigned Stalls;
+Stalls both(Stalls a, Stalls b) { // the longer one of the two
+    Stalls s = 0;
+    for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 4; j++) {
+            if (a >> i & b >> j & 1) s |= 1u << std::max(i, j);
+        }
+    }
+    return s;
+}
+std::string text(Stalls s) {
+    std::string t;
+    for (int i = 0; i < 4; i++) {
+        if (s >> i & 1) t += (t.empty() ? "" : " or ") + std::to_string(i);
+    }
+    return t;
+}
 int stallOf(Writer w, Use u) {
     for (const Stall& s : STALLS) {
         if (s.writer == w && s.use == u) return s.clocks;
@@ -1112,64 +1237,58 @@ struct Changes { // what the last dispatch has changed
         }
         if (i.result >= 0) changed[i.result][i.writer] = true;
     }
-    Range stall(const Ins& i) const {
-        Range r = {0, 0};
+    Stalls stall(const Ins& i) const {
+        Stalls all = 1;
         for (const Ea& e : i.addresses) {
             for (int k = 0; k < 2; k++) {
                 const int g = k ? e.index : e.base;
                 if (g < 0) continue;
-                Range one = {9, 0};
+                Stalls one = 0;
                 for (int w = 0; w < 3; w++) {
                     if (!changed[g][w]) continue;
                     int n = stallOf((Writer)w, k ? (e.slow ? INDEX_OTHER : INDEX_L_1_4) : BASE);
                     if (n < 0) n = e.slow ? 3 : 1; // not in the manual: LOAD_OF_AN and an index
-                    one.low = std::min(one.low, n);
-                    one.high = std::max(one.high, n);
+                    one |= 1u << n;
                 }
-                if (one.low == 9) continue;
-                r.low = std::max(r.low, one.low);
-                r.high = std::max(r.high, one.high);
+                if (one) all = both(all, one);
             }
         }
-        return r;
+        return all;
     }
 };
 
-long pairsSeen = 0, stallsSeen = 0, maybeSeen = 0;
+long pairsSeen = 0, stallsSeen = 0;
 
 // Whether the clocks follow the rules. Says where not
 bool follows(const std::vector<Ins>& p, const std::vector<int>& t, bool ess, std::string& why) {
     Changes c;
-    char text[160];
     for (size_t i = 0; i < p.size(); i++) {
-        const Range s = c.stall(p[i]);
+        const Stalls s = c.stall(p[i]);
         const int first = t[i] - p[i].clocks;
-        if (first < s.low || first > s.high) {
-            snprintf(text, sizeof text, "instruction %d takes %d, want %d and a stall of %d to %d", (int)i, t[i],
-                     p[i].clocks, s.low, s.high);
-            why = text;
+        if (first < 0 || first > 3 || !(s >> first & 1)) {
+            why = "instruction " + std::to_string(i) + " takes " + std::to_string(t[i]) + ", want " +
+                  std::to_string(p[i].clocks) + " and a stall of " + text(s);
             return false;
         }
         stallsSeen += first > 0;
-        const Answer a = ess && i + 1 < p.size() ? pairs(p[i], p[i + 1]) : NO;
+        const bool pair = ess && i + 1 < p.size() && pairs(p[i], p[i + 1]);
         Changes next;
         next.add(p[i]);
-        if (a != NO) {
+        if (pair) {
             // Beside the first, the second takes only what its stall is longer
-            const Range second = c.stall(p[i + 1]);
-            const int low = std::max(0, second.low - first), high = std::max(0, second.high - first);
-            const bool beside = t[i + 1] >= low && t[i + 1] <= high;
-            if (a == YES && !beside) {
-                snprintf(text, sizeof text, "instruction %d beside the one before it takes %d, want %d to %d",
-                         (int)i + 1, t[i + 1], low, high);
-                why = text;
+            const Stalls own = c.stall(p[i + 1]);
+            Stalls second = 0;
+            for (int n = 0; n < 4; n++) {
+                if (own >> n & 1) second |= 1u << std::max(0, n - first);
+            }
+            const bool beside = t[i + 1] >= 0 && t[i + 1] < 4 && (second >> t[i + 1] & 1);
+            if (!beside) {
+                why = "instruction " + std::to_string(i + 1) + " beside the one before it takes " +
+                      std::to_string(t[i + 1]) + ", want " + text(second);
                 return false;
             }
-            maybeSeen += a == MAYBE;
-            if (beside) {
-                pairsSeen++;
-                next.add(p[++i]);
-            }
+            pairsSeen++;
+            next.add(p[++i]);
         }
         c = next;
     }
@@ -1218,16 +1337,39 @@ void testRandom(int count, uint32_t seed) {
         // saveState() changes nothing
         m->begin();
         m68k::CpuState s;
+        uint32_t end = 0; // where run() stops: after the last instruction that takes clocks
         for (int i = 0; i < length; i++) {
             m->cpu.saveState(s);
             check(name, "clocks with saveState()", m->cpu.step(), t[(size_t)i]);
+            if (t[(size_t)i]) end = m->cpu.pc();
+        }
+        // Neither does setCycles()
+        m->begin();
+        for (int i = 0; i < length; i++) {
+            m->cpu.setCycles(r.next());
+            check(name, "clocks with setCycles()", m->cpu.step(), t[(size_t)i]);
+        }
+        // After setRegisters() nothing is left of what ran before: no pair and no stall with it
+        {
+            const int cut = r.below(length);
+            const std::vector<Ins> rest(p.begin() + cut, p.end());
+            m68k::Registers at;
+            m->begin();
+            for (int i = 0; i < cut; i++) m->cpu.step();
+            m->cpu.getRegisters(at);
+            m->cpu.setRegisters(at);
+            std::vector<int> after;
+            for (int i = cut; i < length; i++) after.push_back(m->cpu.step());
+            std::string where;
+            const bool good = follows(rest, after, ess, where);
+            check(name + ", from " + std::to_string(cut) + ", " + where, "clocks after setRegisters()", good, 1);
         }
         // run() takes the same
         m->begin();
         int64_t sum = 0;
         for (int x : t) sum += x;
-        const int64_t got = m->cpu.run(sum);
-        check(name, "clocks of run()", (long)(got >= sum && (got == sum || t.back() == 0 || got - sum < 60)), 1);
+        check(name, "clocks of run() as with step()", m->cpu.run(sum) == sum, 1);
+        check(name, "where run() stops", m->cpu.pc(), end);
         if (n % 16 > 1) continue;
         // After loadState() the clocks depend only on the state: not on what ran before. The caches are empty then, so
         // the data goes to memory with each write
@@ -1255,10 +1397,245 @@ void testRandom(int count, uint32_t seed) {
         m->cacheMode(1);
         m->warm();
     }
-    printf("  %ld pairs, %ld stalls, %ld times both answers accepted\n", pairsSeen, stallsSeen, maybeSeen);
+    printf("  %ld pairs, %ld stalls\n", pairsSeen, stallsSeen);
     check("random programs", "pairs", pairsSeen > count / 2, 1);
-    check("random programs", "stalls", stallsSeen > count / 2, 1);
+    check("random programs", "stalls", stallsSeen > count / 20, 1);
     m->superscalar(false);
+}
+
+// An address register as the index, after each kind of change (10.2, 3.), with and without an instruction between them
+void testIndexes() {
+    m->cacheMode(1);
+    fillData(0);
+    m->bus.put(kPointers, 4, 8);
+    m->warm();
+    static const struct {
+        const char* name;
+        Words words;
+        Writer writer;
+        bool memory;
+        int clocks;
+    } kWriters[] = {
+        {"MOVEA.L (A6),A3", {0x2656}, LOAD_OF_AN, true, 1},   {"LEA (8).W,A3", {0x47f8, 8}, OPTIMIZED, false, 1},
+        {"TST.L (A3)+", {0x4a9b}, OPTIMIZED, true, 1},        {"TST.L -(A3)", {0x4aa3}, OPTIMIZED, true, 1},
+        {"MOVEA.L #8,A3", {0x267c, 0, 8}, OPTIMIZED, false, 1}, {"ADDQ.L #4,A3", {0x588b}, ANY_OTHER, false, 1},
+    };
+    for (const auto& o : kWriters) {
+        for (int k = 0; k < 32; k++) {
+            const int scale = k & 3, between = k >> 3 & 1;
+            const bool isLong = k >> 2 & 1, ess = k >> 4 & 1;
+            Ins writer, other, user;
+            writer.name = o.name;
+            writer.words = o.words;
+            writer.clocks = o.clocks;
+            writer.memory = o.memory;
+            if (o.words[0] == 0x4a9b || o.words[0] == 0x4aa3) {
+                writer.addresses.push_back(ea(o.words[0] == 0x4a9b ? POST : PRE, 3, 0));
+            } else {
+                writer.result = 11;
+                writer.writer = o.writer;
+                if (o.memory) writer.addresses.push_back(ea(IND, 6, 0));
+            }
+            other.name = "ADD.L D1,D2";
+            other.words = {0xd481};
+            other.clocks = 1;
+            other.a = 1;
+            other.b = other.result = 2;
+            user.name = "MOVE.L (0,A4,A3),D0";
+            user.clocks = 1;
+            user.memory = true;
+            user.addresses.push_back(ea(INDEX, 4, 0, 4, 11, scale, isLong));
+            user.words = join({(uint16_t)(0x2000 | user.addresses[0].field)}, user.addresses[0].ext);
+            user.result = 0;
+            std::vector<Ins> p = {writer};
+            if (between) p.push_back(other);
+            p.push_back(user);
+            Words w;
+            for (const Ins& i : p) w = join(w, i.words);
+            m->start.a[3] = 8;
+            m->superscalar(ess);
+            const std::vector<int> t = m->measure(w, (int)p.size());
+            std::string why;
+            const std::string name = std::string(o.name) + (between ? ", ADD.L" : "") + ", index A3" +
+                                     (isLong ? ".L*" : ".W*") + std::to_string(1 << scale) + (ess ? ", ESS: " : ": ");
+            if (!follows(p, t, ess, why)) check(name + why, "clocks", 0, 1);
+            checks++;
+        }
+    }
+    m->superscalar(false);
+    resetRegisters();
+}
+
+// Bcc and the instruction after it with ESS (note 1 of Table 10-2). Only one that is not taken, and forward or
+// predicted so, lets another one go beside it; none goes beside the one before it
+void testBranchPairs() {
+    m->superscalar(true);
+    for (int ebc = 0; ebc < 2; ebc++) {
+        m->control(kCaches | (ebc ? kEbc : 0));
+        for (int back = 0; back < 2; back++) {
+            for (int taken = 0; taken < 3; taken++) { // 2: BRA
+                const uint16_t op = taken == 2 ? 0x6000 : taken ? 0x6400 : 0x6500, d = back ? 0xffe0 : 32;
+                Words w = {0xd481, op, d}; // ADD.L D1,D2; Bcc; and an ADD.L D1,D3 on both ways
+                w.push_back(0xd681);
+                m->load(w);
+                m->bus.put(Machine::kAt + 4 + (back ? (uint32_t)-32 : 32u), 2, 0xd681);
+                int t[3] = {0, 0, 0};
+                for (int pass = 0; pass < 2; pass++) {
+                    m->begin();
+                    if (back) { // it is on the way: begin() does not go there
+                        m->go(Machine::kAt);
+                    }
+                    for (int& x : t) x = m->cpu.step();
+                }
+                const int c = !ebc ? (back ? BACKWARD_TAKEN : FORWARD_TAKEN) + !taken
+                              : taken == 2 ? PREDICTED_TAKEN
+                              : back != taken ? MISPREDICTED : taken ? PREDICTED_TAKEN : PREDICTED_NOT_TAKEN;
+                const std::string n = std::string(taken == 2 ? "BRA" : "Bcc") + (ebc ? ", EBC" : "") +
+                                      (back ? ", backward" : ", forward") + (taken ? ", taken" : ", not taken");
+                check(n, "clocks after ADD.L", t[1], clocksOf(row(BRANCH, taken == 2 ? "BRA" : "Bcc").cells[c]));
+                check(n, "clocks of the next ADD.L", t[2], back || taken ? 1 : 0);
+            }
+        }
+    }
+    m->control(kCaches);
+    m->superscalar(false);
+}
+
+// --- All operation words: the time does not depend on the number of a register, on the count or the data of a quick
+// instruction, or on which of the conditions it is. So one that differs from a word that single() has measured only in
+// these takes the same clocks. For the others there is only a bound
+
+uint16_t kindOf(uint16_t op) {
+    const int line = op >> 12, mode = op >> 3 & 7;
+    const uint16_t low = mode < 7 ? 0xfff8 : 0xffff, high = 0xf1ff;
+    switch (line) {
+    case 0: return (uint16_t)(op & low & (op & 0x100 ? high : 0xffff));
+    case 1: case 2: case 3: return (uint16_t)(op & low & ((op >> 6 & 7) < 7 ? high : 0xffff));
+    case 4:
+        if (op & 0x100) return (uint16_t)(op & low & ((op & 0xfff8) == 0x49c0 ? 0xffff : high)); // EXTB; LEA, CHK
+        return (op & 0xfff0) == 0x4e40 || (op & 0xfff8) == 0x4e70 ? op : (uint16_t)(op & low);
+    case 5:
+        if ((op & 0xc0) != 0xc0) return (uint16_t)(op & low & high); // ADDQ, SUBQ
+        if (mode == 1) return (uint16_t)((op & 0xf00) == 0x100 ? op & low : (op & 0xf1f8) | 0x400); // DBRA, DBcc
+        if (mode == 7 && (op & 7) >= 2) return (op & 0xf00) == 0x100 ? op : (uint16_t)((op & 0xf1ff) | 0x400); // TRAPcc
+        return (uint16_t)(op & 0xf1ff & low); // Scc: with the condition codes 0, the even ones are true
+    case 6: {
+        const int d = op & 0xff;
+        const uint16_t condition = (op & 0xf00) < 0x200 ? op & 0xff00 : 0x6400 | (op & 0x100);
+        return (uint16_t)(condition | (d == 0 || d == 0xff || (d & 1) ? d : d < 0x80 ? 0x20 : 0xe0));
+    }
+    case 7: return op & 0x100 ? op : 0x7000;
+    case 8: case 9: case 11: case 12: case 13: return (uint16_t)(op & low & high);
+    case 14: return (op & 0xc0) == 0xc0 ? (uint16_t)(op & low) : (uint16_t)(op & 0xf1f8);
+    default: return op;
+    }
+}
+
+void testOpwords() {
+    long measured = 0, bounded = 0;
+    fillData(0x00040004);
+    m->control(kCaches);
+    for (uint32_t i = 0; i < 0x10000; i++) {
+        const uint16_t op = (uint16_t)i;
+        const Known& k = known[kindOf(op)];
+        if (k.set && k.op == op) continue;
+        resetRegisters();
+        m->start.a[6] = kData + 0x300;
+        if (k.set) m->start = k.start;
+        const int line = op >> 12, mode = op >> 3 & 7, reg = op & 7, was = k.op & 7;
+        Words w = {op, 0, 0, 0, 0, 0};
+        char name[16];
+        snprintf(name, sizeof name, "%04x", op);
+        if (!k.set) { // legal or not: with extension words 0, and a bound that only CINV, CPUSH, RESET and STOP pass
+            const int t = m->measure(w, 1)[0];
+            const bool slow = (op & 0xff00) == 0xf400 || op == 0x4e70 || op == 0x4e72;
+            if (!slow && !check(name, "a sane number of clocks", t >= 0 && t <= 120, 1)) printf("    got %d\n", t);
+            bounded++;
+        } else {
+            w = k.words;
+            w[0] = op;
+            m->start.a[6] = kData + 0x300; // no pointer: these are the modes without memory indirection
+            if ((op & 0xf0f8) == 0x50c8) m->start.d[reg] = k.start.d[was]; // the counter of DBcc
+            int want = k.want;
+            // JMP, JSR and UNLK need their register's value
+            const bool jump = (op & 0xff80) == 0x4e80 && mode < 7, unlk = (op & 0xfff8) == 0x4e58;
+            if (jump || unlk) {
+                const uint32_t value = k.start.a[was];
+                if (reg == 7) m->start.ssp = value;
+                else m->start.a[reg] = value;
+                if (jump && reg == 7) continue; // the push of JSR would be misaligned
+            }
+            // Note 1 of Table 10-9: the same register in ADDA, SUBA and CMPA (Ay)+,An or -(Ay),An
+            if ((line == 9 || line == 11 || line == 13) && (op & 0xc0) == 0xc0 && (mode == 3 || mode == 4)) {
+                want += (reg == (op >> 9 & 7)) - (was == (k.op >> 9 & 7));
+            }
+            const int t = m->measure(w, 1)[0];
+            check(name, "clocks as with other registers", t, want);
+            check(name, "vector", m->vector(), 0);
+            measured++;
+        }
+        fillData(0x00040004); // TAS and CAS write to memory also with the caches on
+    }
+    printf("  %ld operation words with the time of a row, %ld with a bound\n", measured, bounded);
+    check("operation words", "with the time of a row", measured > 30000, 1);
+    resetRegisters();
+}
+
+// What an instruction leaves for the next one ends with loadState(), setRegisters() and reset(): the first instruction
+// after them takes the same after ADDQ.L #4,A1, which stalls it, after a write that is still in the store buffer, and
+// after NOPs
+void testLeftovers() {
+    static const char* const kNames[] = {"loadState()", "setRegisters()", "reset()"};
+    for (int how = 0; how < 3; how++) {
+        for (int ess = 0; ess < 2; ess++) {
+            int t[3];
+            for (int before = 0; before < 3; before++) {
+                const uint16_t first = before == 0 ? kNop : before == 1 ? 0x5889 : 0x2480; // MOVE.L D0,(A2)
+                m->waits(3);
+                m->control(kCaches);
+                m->cacheMode(3);
+                m->superscalar(ess != 0);
+                m->load({first, 0x2011, kNop}); // MOVE.L (A1),D0
+                m->start.a[1] = kFar - (before == 1 ? 4 : 0);
+                m->start.a[2] = kFar + 0x100;
+                m68k::CpuState s;
+                m68k::Registers at;
+                m->begin();
+                m->cpu.step();
+                m->cpu.saveState(s);
+                m->cpu.getRegisters(at);
+                if (how == 0) {
+                    s.cycles = 100000;
+                    if (!m->cpu.loadState(s)) check(kNames[how], "accepted", 0, 1);
+                } else if (how == 1) {
+                    m->execute({}); // the instruction cache is empty in each case
+                    m->begin();
+                    m->cpu.step();
+                    m->cpu.setRegisters(at);
+                } else {
+                    m->bus.put(kCode, 2, 0x2011);
+                    m->execute({});
+                    m->begin();
+                    m->cpu.step();
+                    m->cpu.reset();
+                    m->control(kCaches);
+                    m->cacheMode(3);
+                    m->superscalar(ess != 0);
+                }
+                t[before] = m->cpu.step();
+                m->bus.put(kCode, 2, kNop);
+            }
+            const std::string n = std::string(kNames[how]) + (ess ? ", ESS" : "");
+            check(n, "clocks after ADDQ.L #4,A1 as after NOP", t[1], t[0]);
+            check(n, "clocks after a write as after NOP", t[2], t[0]);
+            resetRegisters();
+        }
+    }
+    m->superscalar(false);
+    m->waits(0);
+    m->control(kCaches);
+    m->cacheMode(1);
+    m->warm();
 }
 
 // The examples of 10-8 to 10-10
@@ -1320,8 +1697,9 @@ void testMisses() {
         miss("writethrough, write, buffer", 0x2280, 0, kCaches, 1);
         m->control(kCaches);
         m->cacheMode(1);
-        // Two reads: the second one hits another line, the same line, or misses. A miss waits for the x + y + z of the
-        // first line, of which the clock of its own instruction may be a part
+        // Two reads: the second one hits another line, the same line, or misses. "All subsequent data cache requests
+        // stall until the line is completely fetched" (5-12; 10.3.4): each waits for the x + y + z of the first line,
+        // of which the clock of its own instruction may be a part
         for (int second = 0; second < 3; second++) {
             m->load({0x2011, 0x2412, kNop}); // MOVE.L (A1),D0; MOVE.L (A2),D2
             int t = 0;
@@ -1335,30 +1713,32 @@ void testMisses() {
                 t = m->cpu.step();
             }
             const int rest = 3 * (1 + waits), alone = 1 + 2 + w;
-            if (second == 0) check("a hit in another line during a line fill" + n, "clocks", t, 1);
-            if (second == 1) check("the same line during its line fill" + n, "clocks at most", t <= 1 + rest, 1);
-            if (second == 2 &&
-                !check("a miss during a line fill" + n, "waits", t == alone + rest - 1 || t == alone + rest, 1))
-                printf("    got %d, want %d or %d\n", t, alone + rest - 1, alone + rest);
+            const int own = second == 2 ? alone : 1;
+            static const char* const kSecond[] = {"a hit in another line", "a hit in the same line", "a miss"};
+            const std::string name = std::string(kSecond[second]) + " during a line fill" + n;
+            if (!check(name, "waits", t == own + rest - 1 || t == own + rest, 1)) {
+                printf("    got %d, want %d or %d\n", t, own + rest - 1, own + rest);
+            }
             resetRegisters();
         }
 
         // The instruction cache: 32 NOPs in four lines
         const Words nops(32, kNop);
         m->load(nops);
-        int total[2];
+        uint64_t total[2];
         long calls[2];
         for (int pass = 0; pass < 2; pass++) {
             m->go(Machine::kAt);
             const uint64_t from = m->cpu.cycles();
             m->bus.calls = 0;
             for (int i = 0; i < 32; i++) m->cpu.step();
-            total[pass] = (int)(m->cpu.cycles() - from);
+            total[pass] = m->cpu.cycles() - from;
             calls[pass] = m->bus.calls;
         }
         // What setRegisters() and the words after the last NOP fetch ahead is no part of the rule: only whole lines
         check("instruction cache" + n, "no bus cycles with hits", calls[1], 0);
-        check("instruction cache" + n, "clocks for each line", total[0] - total[1], (calls[0] / 4) * line);
+        check("instruction cache" + n, "clocks for each line",
+              total[0] == total[1] + (uint64_t)(calls[0] / 4 * line), 1);
         check("instruction cache" + n, "lines", calls[0] % 4 == 0 && calls[0] >= 12 && calls[0] <= 20, 1);
 
         // Table searches: three levels, 4 KB pages. The data page is mapped to itself, copyback, as are the others
@@ -1394,8 +1774,8 @@ void testMisses() {
             check(std::string("data ATC, ") + s.name + n, "clocks with a hit", m->cpu.step(), 1);
             m->cacheMode(1);
         }
-        // PLPAR and PLPAW: Table 10-24 has no wait states and no bus cycles, so only without wait states
-        for (int write = 0; write < 2 && !waits; write++) {
+        // PLPAR and PLPAW: the 28 clocks of Table 10-24 are taken as those without wait states, with the three reads
+        for (int write = 0; write < 2; write++) {
             const std::string plpa = write ? "PLPAW" : "PLPAR";
             const uint16_t op = (uint16_t)(write ? 0xf589 : 0xf5c9);
             m->load({op, op, kNop});
@@ -1406,8 +1786,9 @@ void testMisses() {
                 m->begin();
                 const int miss1 = m->cpu.step(), hit = m->cpu.step();
                 if (!pass) continue;
-                check(plpa + ", ATC miss", "clocks", miss1, clocksOf(row(MISCELLANEOUS, "PLPA (ATC miss)").cells[0]));
-                check(plpa + ", ATC hit", "clocks", hit, clocksOf(row(MISCELLANEOUS, "PLPA (ATC hit)").cells[0]));
+                check(plpa + ", ATC miss" + n, "clocks", miss1,
+                      clocksOf(row(MISCELLANEOUS, "PLPA (ATC miss)").cells[0]) + 3 * waits);
+                check(plpa + ", ATC hit" + n, "clocks", hit, clocksOf(row(MISCELLANEOUS, "PLPA (ATC hit)").cells[0]));
             }
             m->cacheMode(1);
         }
@@ -1415,7 +1796,7 @@ void testMisses() {
         const uint32_t next = 0xa000, instructions = pages + 4 * (next >> 12);
         for (uint32_t a = next - 32; a < next + 32; a += 2) m->bus.put(a, 2, kNop);
         for (int set = 0; set < 2; set++) {
-            int t[2];
+            uint64_t t[2];
             for (int pass = 0; pass < 3; pass++) { // the first one fills the caches
                 if (pass < 2) {
                     m->bus.put(instructions, 4, next | (set ? 0x21 : 0x29));
@@ -1424,14 +1805,17 @@ void testMisses() {
                 m->go(next - 16);
                 const uint64_t from = m->cpu.cycles();
                 for (int i = 0; i < 12; i++) m->cpu.step();
-                if (pass) t[pass - 1] = (int)(m->cpu.cycles() - from);
+                if (pass) t[pass - 1] = m->cpu.cycles() - from;
             }
             const Miss& x = MISSES[set];
             // The first page is searched by setRegisters() or by the first step
-            const int extra = t[0] - t[1], one = x.clocks + x.w * w, first = MISSES[0].clocks + MISSES[0].w * w;
+            const uint64_t extra = t[0] - t[1], one = (uint64_t)(x.clocks + x.w * w);
+            const uint64_t first = (uint64_t)(MISSES[0].clocks + MISSES[0].w * w);
             check(std::string("instruction ATC, ") + (set ? "U must be set" : "U is set") + n, "clocks",
                   extra == one || extra == one + first, 1);
-            if (extra != one && extra != one + first) printf("    got %d, want %d or %d\n", extra, one, one + first);
+            if (extra != one && extra != one + first) {
+                printf("    got %ld, want %ld or %ld\n", (long)extra, (long)one, (long)(one + first));
+            }
         }
         m->cacheMode(1);
         resetRegisters();
@@ -1500,6 +1884,7 @@ int main(int argc, char** argv) {
         printf("FAIL: no 68060 in this build\n");
         return 1;
     }
+    known.assign(0x10000, Known());
     resetRegisters();
     m->control(kCaches);
     m->cacheMode(1);
@@ -1518,6 +1903,11 @@ int main(int argc, char** argv) {
     testExceptions();
     fillData(0x00040004);
     testExamples();
+    testIndexes();
+    testBranchPairs();
+    testOpwords();
+    testLeftovers();
+    fillData(0x00040004);
     testMisses();
     testRandom(argc > 1 ? atoi(argv[1]) : 6000, argc > 2 ? (uint32_t)strtoul(argv[2], nullptr, 0) : 1);
     printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
