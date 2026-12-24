@@ -975,8 +975,9 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   which is not in memory, is lost if you save the CPU and the memory while `hasDirtyCacheLines()` is true.
   `loadState()` of a 68030 or 68040 state empties both caches (a choice), so that the CPU reads the memory that you
   restore and nothing from after the state was saved; it does not write dirty lines to memory. The 68020's
-  instruction cache keeps its entries, as in 1.1.0. For states that can be saved at any time, the pages of the program have to be
-  write-through or noncachable, or the data cache off from the start: turning it off later leaves dirty lines behind.
+  instruction cache keeps its entries, as in 1.1.0. For 68040 states that can be saved at any time, the pages of the
+  program have to be write-through or noncachable, or the data cache off from the start: turning it off later leaves
+  dirty lines behind.
 - `saveState()` sets `version` to `m68k::CpuState::VERSION` (6) and `model` to the current model. `loadState()` accepts
   versions 4 (1.0.0, a 68000 or 68010 state), 5 (1.1.0, also a 68020 or 68EC020 state) and 6; the fields that a later
   version adds are taken as 0. It returns false and changes nothing if the version is another one, the build does not
