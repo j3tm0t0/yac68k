@@ -442,7 +442,7 @@ void oneRun(uint64_t seed) {
                 if (g.pc != handler(2)) fail(seed, step, op, "no bus error");
                 int vectorReads = 0;
                 for (const Call& c : other) {
-                    const bool frame = c.write && c.address >= STACK - 92 && c.address + (uint32_t)c.size <= STACK;
+                    const bool frame = c.write && c.address >= STACK - 92 && c.address <= STACK - (uint32_t)c.size;
                     const bool vector = !c.write && c.address == 8 && c.size == 4 && ++vectorReads == 1;
                     if (c.fc != 5 || !(frame || vector)) {
                         fail(seed, step, op, "a data call despite the fault");
