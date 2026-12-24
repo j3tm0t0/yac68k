@@ -2389,8 +2389,8 @@
 
 [68030 PFLUSHA: flushes nothing]
 - flushAtc();
-- return prefetch();
-+ return prefetch();
+- return prefetchMmu();
++ return prefetchMmu();
 
 [68030 PFLUSH: the mask not used]
 - (((tag >> 1) ^ fc) & mask) != 0
@@ -7475,11 +7475,11 @@
 @ m68030/fault_recovery_test
 
 [68030 fault: the first word of a bus error handler does not halt]
-- ird_ = fetch(addr);
+- ird_ = fetch(pc_ = addr);
 - idle(2);
 - inGroup0_ = false;
 + inGroup0_ = false;
-+ ird_ = fetch(addr);
++ ird_ = fetch(pc_ = addr);
 + idle(2);
 @ m68030/fault_recovery_test
 

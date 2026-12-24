@@ -66,8 +66,7 @@ template <int MODEL> void Core<MODEL>::rteOpcode030(const uint16_t* w) {
 template <int MODEL> void Core<MODEL>::handlerFetch030(uint32_t addr) {
     noteCycle(0);
     flowChanged();
-    pc_ = addr;
-    ird_ = fetch(addr);
+    ird_ = fetch(pc_ = addr);
     idle(2);
     inGroup0_ = false;
     irc_ = fetch(addr + 2);
