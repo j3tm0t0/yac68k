@@ -33,7 +33,7 @@ void CpuCore::getRegisters(Registers& r) const {
         r.ssp = inactiveSp_;
     }
     r.sr = getSR();
-    r.pc = pc(); // the address of the STOP while stopped
+    r.pc = pc(); // the address of the STOP (or LPSTOP) while stopped
     r.prefetch[0] = ird_;
     r.prefetch[1] = copState_ ? copIrc_ : irc_; // a coprocessor instruction that waits: the words at its address
 }
