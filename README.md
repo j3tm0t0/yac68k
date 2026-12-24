@@ -630,7 +630,6 @@ The sections above give the details.
 | Reset | SFC, DFC, CAAR, MSP and USP keep their values | not given |
 | Interrupt | The SR on the MSP is the SR before the interrupt, S as it was | UM 6-17 allows either |
 | Addressing | A reserved full extension word is an illegal instruction exception at the instruction's address | PRM 2.2 does not define these values |
-| Addressing | The pointer of a PC-based memory indirect mode is read from program space | PRM 2-1 does not name the space of that read |
 | MULU.L, MULS.L | 64-bit result with Dh = Dl: the register holds the high half | PRM MULS, MULU: undefined |
 | DIVx.L | Overflow: V = 1, C = 0, N, Z and the registers unchanged; division by zero: C = 0, N, Z, V unchanged; Dr = Dq keeps the quotient | PRM DIVS, DIVU: undefined |
 | CHK.L | N, Z, V, C as CHK.W | PRM CHK: undefined |
