@@ -419,8 +419,7 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
         // faultMode_ stays: in a run by RTE of $B, an operand that it has not reached yet is still the faulted one
         movemResume_ = inMovem;
         if (rerunDepth_ && t020_.counting) { // RTE of $B ends here, with its time: the run again is a unit of its own
-            t020_.var = rteVar_;
-            t020_.n = rteN_;
+            rteTiming020();
             finishTiming020();
         }
         rerunDepth_ = 0; // out of any RTE that was running it: the instruction runs from run() or step()
@@ -473,6 +472,14 @@ template <int MODEL> void Core<MODEL>::rerunFetch020() {
 
 // The $A frame at the instruction boundary (vector 2 or 3), stacked PC the next instruction. An odd PC: RC and RB set
 // (UM 6-22: "either RB and RC are set, or only RC"), FC and FB clear (address errors set no fault bit)
+// RTE of $B after the instruction it ran again: its own timing case back (BKPT in that run set its row too)
+template <int MODEL> void Core<MODEL>::rteTiming020() {
+    t020_.var = rteVar_;
+    t020_.n = rteN_;
+    t020_.op = rteOp_;
+    t020_.bkpt = false;
+}
+
 template <int MODEL> void Core<MODEL>::trace020() {
     if (t020_.counting) finishTiming020(); // the time of the RTE, then the trace, as execOne() does
     beginTrace020();
@@ -812,9 +819,9 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     beginInstr020(op);
     rteVar_ = t020_.var; // RTE's timing case: the handler below sets that of the instruction
     rteN_ = t020_.n;
+    rteOp_ = t020_.op;
     handlers_[index_[op]](this, op);
-    t020_.var = rteVar_;
-    t020_.n = rteN_;
+    rteTiming020();
     rerunDepth_--;
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;

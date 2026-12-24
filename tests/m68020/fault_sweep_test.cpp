@@ -390,6 +390,34 @@ int main() {
             if (clocks < 91 || clocks > 91 + 3 * 16) { printf("  RTE timing, %s: %d clocks\n", t.name, clocks); fails++; }
         }
     }
+    // BKPT whose acknowledge cycle gives MOVE.L D0,(A0): the rerun by RTE of $B runs BKPT again, which sets the
+    // timing's opcode and BKPT mark; RTE still takes RTE (Long Fault), at least 91 clocks
+    {
+        Test t = {"BKPT #0", {0x4848}, 0, 0};
+        setup(t, 0x2700, 32);
+        const uint32_t keep = b.cpuReg;
+        b.cpuReg = 0x2080;
+        b.failAt = 2; b.dataCalls = 0; // (1: the acknowledge cycle)
+        cpu.step();
+        Registers q; cpu.getRegisters(q);
+        cases++;
+        if (q.pc != HANDLER + 32 || b.r16(q.ssp + 6) != 0xb008) { printf("  BKPT: no $B, pc %x\n", q.pc); fails++; }
+        else {
+            const int clocks = cpu.step();
+            if (clocks < 91) { printf("  BKPT: RTE took %d clocks\n", clocks); fails++; }
+        }
+        b.cpuReg = keep;
+    }
+    // A reserved effective address whose exception handler address is odd: $A at the end of that step
+    {
+        Test t = {"MOVE.L reserved", {0x2030, 0x0100}, 0, 0};
+        setup(t, 0x2700, 32);
+        b.w32(4 * 4, 0x4001);
+        cpu.step();
+        Registers q; cpu.getRegisters(q);
+        cases++;
+        if (q.pc != HANDLER + 3 * 16 || b.r16(q.ssp + 6) != 0xa00c) { printf("  reserved EA, odd handler: pc %x format %04x\n", q.pc, b.r16(q.ssp + 6)); fails++; }
+    }
     // An interrupt whose handler address is odd: the $A frame in the same step, so that saveState() between the steps
     // loses nothing (the odd target is not in the state)
     {

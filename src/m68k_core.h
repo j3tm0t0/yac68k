@@ -166,6 +166,7 @@ public:
             return;
         }
         if (MODEL >= 2 && t020_.counting) finishTiming020();
+        if (MODEL >= 2 && pipeOdd_ && !halted_) pipeBoundary020(); // an odd handler address (reservedEa()): $A now
     }
 
     // ---- exceptions ----
@@ -405,6 +406,7 @@ public:
     bool fetchSpecial020(uint32_t addr, int fc, uint32_t& v);
     void deferFetch020(uint32_t addr, int fc);
     void rerunFetch020();
+    void rteTiming020();
     void trace020(); // the trace exception at the end of a run of an instruction by RTE: a unit of its own
     void keepMovem020();
     static uint16_t packSR020(uint16_t sr);
