@@ -566,7 +566,8 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     const bool dialog = copDialog_;
     copDialog_ = false;
     const bool cir = dialog && !data && fc == 7; // an access to the coprocessor's interface registers
-    if (!data && !used && !dialog) deferFetch020(addr, fc); // returns if the fault is taken now
+    // A fetch marks its logical address: the Bus of the 68030 has seen the physical one
+    if (!data && !used && !dialog) deferFetch020(t020_.fetching ? fetchLa_ : addr, fc); // returns if taken now
     faultTiming020(vector, true); // the unit becomes the exception processing: Bus Cycle Fault (Long), UM 8-40
     const bool locked = data && opLock_ != 0xffff;
     const uint16_t lock = opLock_;

@@ -30,6 +30,7 @@ template <int MODEL> uint32_t Core<MODEL>::fetchLong030(uint32_t addr, int fc) {
     xlatCi_ = false; // translate() sets it when TTx or the ATC translates
     if (!(cacr_ & 2)) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
     t020_.fetching = true; // as in fetchLong020()
+    fetchLa_ = addr;
     const uint32_t v = readCycles<4>(addr, fc);
     t020_.fetching = false;
     t020_.fetchLongs++;

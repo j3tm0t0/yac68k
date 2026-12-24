@@ -130,6 +130,7 @@ public:
             holdKey_ = 0;
             flow_ = true;
         }
+        if (MODEL == 4) forgetFetch040();
     }
     void jumpVector(uint32_t addr);
     void push32(uint32_t v);
@@ -413,8 +414,8 @@ public:
     bool pfMarked020(uint32_t addr, int fc) const;
     void useWord020(uint32_t addr);
     bool pipeBoundary020();
-    // 68020: the instruction takes the word in IRC as data without readExt() (src/m68020_fault.inc: its fetch may
-    // have failed)
+    // 68020 and 68030: the instruction takes the word in IRC as data without readExt() (src/m68020_fault.inc: its
+    // fetch may have failed); where the 68040 does not check it (useWord() checks on both)
     void useIrc() {
         if (FAULT020 && pipeFault_) useWord020(pc_ + 2);
     }
@@ -503,6 +504,50 @@ public:
     void bkpt040(uint16_t op);
     void dbcc040(uint16_t op);
     void opPrivileged040(uint16_t op);
+    // 68040, bus errors (src/m68040_fault.inc)
+    static constexpr uint32_t UNDO_COUNT = 3, UNDO_CCR = 0x1000, UNDO_SYSTEM = 0x2000, UNDO_TRACE = 0x4000,
+                              UNDO_INTERRUPT = 0x8000, UNDO_FIELD = 0x10000, UNDO_MOVEM = 0x20000,
+                              UNDO_RESUME = 0x40000;
+    static constexpr uint32_t SSW_CP = 0x8000, SSW_CU = 0x4000, SSW_CT = 0x2000, SSW_CM = 0x1000, SSW_LK = 0x200,
+                              SSW_RW = 0x100;
+    void remember040(int reg);
+    void rememberCcr040();
+    void rememberSystem040(uint32_t pc);
+    void undoInstr040();
+    void noteAccess040(uint32_t addr, int size, uint32_t v, int fc, bool write);
+    template <int S, bool FAST> uint32_t readCycles040(uint32_t addr, int fc);
+    template <int S, bool FAST> void writeCycles040(uint32_t addr, uint32_t v, int fc);
+    void writeRest040(uint32_t addr, uint32_t v, int left, int fc, bool fast);
+    bool tryWrite040(uint32_t addr, uint32_t v, int left, int fc, bool fast);
+    void addWrite040(uint32_t addr, int size, uint32_t v, int fc);
+    template <int S> void writeRestart(uint32_t addr, uint32_t v);
+    void tasWrite040(uint32_t addr, uint8_t v);
+    void bfWrite040(uint32_t addr, int n, uint64_t v);
+    bool fetchLong040(uint32_t addr, int fc);
+    bool tryFetch040(uint32_t addr, int fc);
+    // The word at addr is used next (a word that is taken from IRC): its fetch may have failed (68020 and 68030:
+    // src/m68020_fault.inc; 68040: src/m68040_fault.inc). Nothing on the 68000 and 68010
+    void useWord(uint32_t addr) {
+        if (FAULT020 && pipeFault_) useWord020(addr);
+        if (MODEL == 4 && failedFetch_) needWord040(addr);
+    }
+    void needWord040(uint32_t addr);
+    void needOpcode040();
+    void forgetFetch040() {
+        if (!failedFetch_) return;
+        failedFetch_ = 0;
+        updateAttention();
+    }
+    static uint32_t transfer040(const M68040Unit::Access& a);
+    void accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const M68040Unit::Access& a,
+                        const M68040Unit::Access* w1, const M68040Unit::Access* w3);
+    [[noreturn]] void restart040();
+    void finishWrites040(bool trace);
+    [[noreturn]] void restartPush040();
+    void rteAccess040(uint32_t sp, uint32_t hi, uint32_t lo);
+    void resumeMovem040(uint32_t ea);
+    template <int S> uint32_t movemEa040(int mode, int reg);
+    void skipEa040(int mode, int reg);
     // 68040, the FP instructions (src/m68040_fp.inc)
     void fpException040(int format, int vector, uint32_t pc, uint32_t address);
     bool fpRte040(uint32_t sp, uint16_t sr, uint32_t pc);

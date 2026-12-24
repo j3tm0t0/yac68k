@@ -17,7 +17,11 @@ template <int MODEL> uint16_t Core<MODEL>::fetch020(uint32_t addr) {
     const int fc = fcProg();
     const uint32_t key = (addr & ~3u) | HOLD_VALID | (uint32_t)(fc >> 2);
     if (holdKey_ != key) {
-        holdData_ = fetchLong020(addr & ~3u, fc);
+        if (MODEL == 4) {
+            if (!fetchLong040(addr & ~3u, fc)) return 0; // src/m68040_fault.inc
+        } else {
+            holdData_ = fetchLong020(addr & ~3u, fc);
+        }
         holdKey_ = key;
     }
     return (uint16_t)((addr & 2) ? holdData_ : holdData_ >> 16);
@@ -35,6 +39,7 @@ template <int MODEL> uint32_t Core<MODEL>::fetchLong020(uint32_t addr, int fc) {
     const bool on = MODEL == 2 && (cacr_ & 1) && !cacheDisabled_;
     if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
     t020_.fetching = true; // the timing counts it as a prefetch (a bus error ends the unit, which clears this)
+    fetchLa_ = addr;
     const uint32_t v = readCycles<4>(addr, fc);
     t020_.fetching = false;
     t020_.fetchLongs++;

@@ -67,9 +67,18 @@ void clearMissing(detail::CpuCore* c) {
     // nothing of a dialog half done survives a change of model
     c->copGiveUp();
     c->copInterrupts_ = false;
-    // Failed fetches of the 68020 that are not taken yet (CpuState::failedFetch): the 68000 and 68010 have no such
-    // state, nor the 68040 (frames of its own). They are dropped; the words in the pipe stay as they are (0)
-    if (c->model_ < Model::M68020 || c->model_ == Model::M68040) c->clearFaults020();
+    // Failed fetches of the 68020 and 68030 that are not taken yet (CpuState::failedFetch, failedFetchNext): the
+    // 68000 and 68010 have no such state, nor the 68040 (frames of its own). They are dropped; the words in the pipe
+    // stay as they are (0). One of the 68040 becomes their mark: taken when its word is used
+    const bool marks = c->model_ == Model::M68020 || c->model_ == Model::M68EC020 || c->model_ == Model::M68030;
+    if (!marks) c->clearFaults020();
+    if (marks && c->failedFetch_) {
+        c->pfMark_[0] = c->failedFetch_;
+        c->pfMark_[1] = 0;
+        c->fetchHook_ = c->pipeFault_ = true;
+        c->failedFetch_ = 0;
+        c->updateAttention();
+    }
     if (!c->hasMaster()) {
         c->t0flag_ = c->mflag_ = false;
         c->otherSsp_ = c->cacr_ = c->caar_ = 0;
@@ -214,12 +223,14 @@ void Bus::writeTwo16(uint32_t addr, uint32_t value, int fc) {
 }
 
 bool Cpu::loadState(const CpuState& s) {
-    // Version 4 (1.0) lacks the fields of the 68020, version 5 (1.1) those of version 6: validState() and
+    // Version 4 (1.0) lacks the fields of the 68020, version 5 (1.1) those of the later models: validState() and
     // assignState() take them as 0. (No copy of s: a struct copy can call a memcpy variant that a target without a C
     // library does not have)
     if (s.version == 4) {
         if (s.model != Model::M68000 && s.model != Model::M68010) return false; // version 4 had no other model
-    } else if (s.version != 5 && s.version != CpuState::VERSION) {
+    } else if (s.version == 5) {
+        if (s.model >= Model::M68030) return false; // nor version 5 these
+    } else if (s.version != CpuState::VERSION) {
         return false;
     }
     // Everything is checked before anything changes; the model is checked here, where setModel() checks it (after the

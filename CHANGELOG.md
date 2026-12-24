@@ -31,6 +31,10 @@ the changes listed under "Unreleased".
   `setModel()` returns false without it. `Cpu::getMmu040Registers()` and `setMmu040Registers()` reach its MMU registers;
   nothing is translated yet. `sizeof(Cpu)` grows by two pointers. Not complete yet
   ([README](README.md#cpu-model), #158).
+- Bus errors of the 68040: the access error with frame $7 and its RTE ([README](README.md#cpu-model)). `sizeof(Cpu)`
+  grows by 8 bytes (#165).
+- `CpuState` version 6, for what the models after 1.1 add: `failedFetch` (#165). `loadState()` also accepts versions 4
+  and 5.
 - The FP instructions of the 68040, with its exceptions and the frames $2 and $3. `m68k::M68040Fpu` is in a library of
   its own, `yac68k::fpu_040` (`YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`) (#159, #161, #162).
 - The 68020's bus and address errors: the $A and $B frames, RTE of them continuing the instruction without making a
@@ -38,7 +42,8 @@ the changes listed under "Unreleased".
   error of an odd branch target at the end of the instruction. The 68030 takes the same frames until its own (#140);
   the 68040 keeps the 68000's frame until its access error frame. The internal words of $B are the library's own,
   with a version. `sizeof(Cpu)` grows by 296 bytes on a 64-bit host ([README](README.md#cpu-model), #40).
-- `CpuState` version 6 adds `failedFetch` (#40). `loadState()` also accepts versions 4 and 5, with it 0.
+- `CpuState` version 6 also adds `failedFetchNext`, and `failedFetch` holds the first failed fetch of the 68020 and 68030
+  as well (#40).
 
 ## 1.1.0 (2026-12-24)
 
@@ -188,5 +193,5 @@ value and every value from 4 (1.0.0) on; convert an older state as below, then s
 - Version 4 to 5 (#33, 1.1.0): `loadState()` does it. The fields that version 5 adds (`t0flag`, `mflag`, `otherSsp`,
   `cacr`, `caar`, the cache holding register, the coprocessor and the loop mode fields) are 0, as for a 68000 or
   68010; a version 4 state of another model does not exist.
-- Version 5 to 6 (#40): `loadState()` does it. The field that version 6 adds (`failedFetch`) is 0: 1.1.0 had no
-  failed instruction fetch that waits.
+- Version 5 to 6 (#165, #40): `loadState()` does it. The fields that version 6 adds (`failedFetch`,
+  `failedFetchNext`) are 0; a version 5 state of a 68030 or 68040 does not exist.

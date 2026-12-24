@@ -213,7 +213,8 @@ struct MmuRegisters {
 //   pc - 4 and pc - 2; otherwise nothing changes.
 // - Version 2 to 3: version 3 adds model. Set model to Model::M68000 (the only model before version 3).
 // - Version 3 to 4: version 4 adds vbr, sfc and dfc. Set them to 0.
-// Then set version to 4. A version 4 state is a 68000 or 68010 one; the fields that later versions add are taken as 0.
+// Then set version to 4. A version 4 state is a 68000 or 68010 one, a version 5 state one of these, a 68020 or a
+// 68EC020; the fields that later versions add are taken as 0.
 struct CpuState {
     static constexpr uint32_t VERSION = 6;
     uint32_t version; // saveState() writes VERSION; loadState() accepts 4, 5 and 6
@@ -271,10 +272,12 @@ struct CpuState {
     bool loopActive;
     uint16_t loopOp;
     uint64_t loopStart;
-    // Version 6, the 68020 and 68030: the long words of the instruction stream whose fetch had a bus error that is not
-    // taken yet (README, "Bus and address errors"): the address (a multiple of 4) | 1 | FC2 << 1, or 0; failedFetch[1]
-    // only after [0]. 0 for the other models; taken as 0 from a version 5 state
-    uint32_t failedFetch[2];
+    // Version 6: a long word of the instruction stream whose fetch had a bus error that has not been taken yet (README,
+    // "CPU model"): the address (a multiple of 4) | 1 | FC2 << 1, or 0. The 68040 has one; the 68020 and 68030 up to
+    // two, the second in failedFetchNext (only after failedFetch; 0 for the other models). loadState() takes
+    // failedFetch for every model: on the 68000 and 68010 the next step fetches the instruction again and clears it
+    uint32_t failedFetch;
+    uint32_t failedFetchNext;
 };
 
 // The contents of the 68020's instruction cache (Cpu::saveCacheState() / loadCacheState()), apart from CpuState:
@@ -414,7 +417,7 @@ public:
     uint8_t copState_ = 0;    // 68020: a coprocessor instruction waits between two steps (src/m68020_cop.inc)
     bool computeAttention() const {
         return halted_ || stopped_ || nmiPending_ || ipl_ != lastIpl_ || ipl_ > imask_ || endRequest_ || pipeFault_ ||
-               copState_;
+               copState_ || failedFetch_;
     }
     void updateAttention() { attention_ = computeAttention(); }
     bool inGroup0_ = false;
@@ -428,7 +431,9 @@ public:
     }
     bool faultNotInstr_ = false;
     bool noTrace_ = false;
-    bool inIack_ = false; // in an acknowledge cycle: interrupt (a bus error gives a spurious interrupt) or BKPT
+    // In an acknowledge cycle: interrupt (a bus error gives a spurious interrupt) or BKPT. 68040: also in a write or an
+    // instruction fetch whose bus error does not end the instruction (src/m68040_fault.inc)
+    bool inIack_ = false;
     jmp_buf iackAbort_{}; // value-initialized: a change of model copies the whole state
     uint16_t curOp_ = 0; // opcode being executed (pushed in a group 0 exception frame)
     Model model_ = Model::M68000;
@@ -652,6 +657,9 @@ public:
     // either, for attend(). prefetchRerun_: the instruction is to run again after a fetch fault was deferred
     bool pipeFault_ = false, pipeOdd_ = false, pfUsed_ = false, prefetchRerun_ = false;
     uint32_t pfMark_[2] = {}, pfWord_ = 0;
+    // The logical address of the long word being fetched from the Bus (the 68030's Bus sees the physical one), for its
+    // mark if the fetch fails
+    uint32_t fetchLa_ = 0;
     // RTE of a $B frame: the stage C and B images (+$0C, +$0E) that the frame gives in place of a fetch (RC, RB clear):
     // imgKey_ the word's address | 1, or 0. fetchHook_: a mark or an image is there (the fetch path looks)
     uint32_t imgKey_[2] = {};
@@ -679,8 +687,13 @@ public:
     // (validState() also takes FRESTORE's internal word with the trace bits only, in supervisor mode)
     bool copInterrupts_ = false;
     bool copDialog_ = false; // in the dialog of the instruction now (a bus fault there: src/m68020_fault.inc)
+    uint8_t writeFaults_ = 0; // 68040, below
     uint16_t copOp_ = 0, copIrc_ = 0, copInternal_ = 0, copFormat_ = 0;
     uint32_t copPc_ = 0, copEa_ = 0;
+    // 68040 bus errors (src/m68040_fault.inc). failedFetch_: a long word of the instruction stream whose fetch failed
+    // and that has not been used yet: address | 1 | FC2 << 1, or 0. undo040_: what the instruction has changed.
+    // writeFaults_ (above, in the padding): its writes that did not happen
+    uint32_t failedFetch_ = 0, undo040_ = 0;
     // Give up an instruction that waits: the pipe as at its start, so that it runs again from the beginning
     void copGiveUp() {
         if (!copState_) return;
@@ -811,9 +824,9 @@ public:
     // The 68010 needs the core built with YAC68K_WITH_68010, the 68020 and 68EC020 with YAC68K_WITH_68020, the 68030
     // with YAC68K_WITH_68030, the 68040 with YAC68K_WITH_68040 (all off by default; README, "CPU model"). A change of
     // model also clears the MMU registers (MmuRegisters, Mmu040Registers), empties the instruction cache and ends the
-    // overlap (CpuState::overlap). A change to a model other than the 68020 and the 68030 drops a failed instruction
-    // fetch that is not taken yet (CpuState::failedFetch; the words in the prefetch queue stay as they are, 0): reset()
-    // after it.
+    // overlap (CpuState::overlap). A failed instruction fetch that is not taken yet (CpuState::failedFetch): from the
+    // 68020 or 68030 to another model, it is dropped (the words in the prefetch queue stay as they are, 0: reset()
+    // after it); from the 68040, the 68020 and 68030 take it when its word is used, the 68000 and 68010 fetch again.
     // The 68040 also needs its two objects: without a call of set68040() with both, setModel(Model::M68040) returns
     // false, and so does loadState() of a 68040's state. modelAvailable() tells about the build only.
     YAC68K_NODISCARD bool setModel(Model model);

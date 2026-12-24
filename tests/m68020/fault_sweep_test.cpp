@@ -76,6 +76,7 @@ static void setup(const Test& t, uint16_t sr, int width) {
     b.w16(CODE + 2 * t.code.size(), 0x4e71);
     b.w16(CODE + 2 * t.code.size() + 2, 0x4e71);
     b.width = width;
+    if (gCacr && !cpu.setModel(Model::M68000)) printf("no 68000\n"); // a change of model empties the cache
     if (!cpu.setModel(gModel)) printf("no 68020\n");
     ControlRegisters c; cpu.getControlRegisters(c); c.vbr = 0; c.sfc = c.dfc = 7; b.cpuReg = 0x5a5aa5a5; c.isp = gSspHigh | 0x8000; c.msp = gSspHigh | 0x9000; c.cacr = gCacr; if (!cpu.setControlRegisters(c)) printf("control\n");
     Registers r; cpu.getRegisters(r);
@@ -282,6 +283,46 @@ int main() {
         gCacr = 0;
         printf("  68030: %d cases\n", cases - before);
     }
+    // 68030 with translation: a failed fetch is marked at its logical address (the Bus sees the physical one), and the
+    // fault comes when the word is used. Program space (FC 6) is translated 64 KB up (a root pointer with DT = 1),
+    // supervisor data (FC 5) is transparent (TT0)
+    if (Cpu::modelAvailable(Model::M68030)) {
+        for (uint32_t cacr : {0u, 1u}) {
+            gModel = Model::M68030;
+            gCacr = cacr;
+            Test t = {"NOP, ADDQ.L, translated", {0x4e71, 0x5280}, 0, 0};
+            setup(t, 0x2700, 32);
+            for (uint32_t a = 0; a < 0x4000; a++) b.m[0x10000 + a] = b.m[a];
+            MmuRegisters mmu;
+            mmu.tc = 0x80c0aa00; // E, PS 4 KB, TIA = TIB = 10
+            mmu.crp = (uint64_t)(0x7fffu << 16 | 1) << 32 | 0x10000; // DT = 1: physical = logical + $10000
+            mmu.tt0 = 0x00ff8150; // FC 5 at every address, RWM
+            if (!cpu.setMmuRegisters(mmu)) printf("  setMmuRegisters\n");
+            b.failProg = 0x11004;
+            cpu.step(); // NOP; the long word at $1004 fails
+            CpuState st; cpu.saveState(st);
+            cpu.step(); // ADDQ.L, then the opcode at $1004
+            Registers q; cpu.getRegisters(q);
+            cases++;
+            if (st.failedFetch != 0x1007 || q.pc != HANDLER + 32) {
+                printf("  68030 translated fetch (CACR %u): mark %x, pc %x\n", cacr, st.failedFetch, q.pc); fails++;
+            }
+            mmu.tc = 0;
+            mmu.tt0 = 0;
+            if (!cpu.setMmuRegisters(mmu)) printf("  setMmuRegisters off\n");
+        }
+        // A PMMU instruction whose command word failed: the bus error, not line F
+        Test t = {"NOP, PFLUSHA", {0x4e71, 0xf000, 0x2400}, 0, 0};
+        setup(t, 0x2700, 32);
+        b.failProg = 0x1004;
+        cpu.step();
+        cpu.step();
+        Registers q; cpu.getRegisters(q);
+        cases++;
+        if (q.pc != HANDLER + 32 || b.r16(q.ssp + 6) != 0xb008) { printf("  PFLUSHA, failed command word: pc %x format %04x\n", q.pc, b.r16(q.ssp + 6)); fails++; }
+        gModel = Model::M68020;
+        gCacr = 0;
+    }
     // Exception processing between instructions: an interrupt (autovector 27, level 3) with M = 1, its frame on the
     // MSP and the $1 frame on the ISP, and a trace; a fault on any of their writes, RTE of the $B frame, the same end
     {
@@ -375,7 +416,7 @@ int main() {
         setup(t2, 0x2700, 32); b.failProg = 0x1004;
         cpu.step();
         CpuState st; cpu.saveState(st);
-        if (st.failedFetch[0] != (0x1004u | 1 | 2)) { printf("  saved mark %x\n", st.failedFetch[0]); fails++; }
+        if (st.failedFetch != (0x1004u | 1 | 2)) { printf("  saved mark %x\n", st.failedFetch); fails++; }
         cpu.reset();
         if (!cpu.loadState(st)) { printf("  loadState\n"); fails++; }
         cpu.step(); cpu.getRegisters(q); sp = q.ssp;
@@ -521,10 +562,10 @@ int main() {
             cpu.step();
             CpuState st; cpu.saveState(st);
             cases++;
-            if (st.failedFetch[0] != 0x1007) { printf("  model change: no mark (%x)\n", st.failedFetch[0]); fails++; continue; }
+            if (st.failedFetch != 0x1007) { printf("  model change: no mark (%x)\n", st.failedFetch); fails++; continue; }
             if (!cpu.setModel(m)) { printf("  model change: setModel\n"); fails++; continue; }
             cpu.saveState(st);
-            if (st.failedFetch[0] != 0 || !cpu.loadState(st)) { printf("  model change to %d: state %x\n", (int)m, st.failedFetch[0]); fails++; }
+            if (st.failedFetch != 0 || !cpu.loadState(st)) { printf("  model change to %d: state %x\n", (int)m, st.failedFetch); fails++; }
         }
     }
     // loadState() refuses failed fetches that saveState() never writes: a mark without bit 0, a second without a
@@ -536,7 +577,7 @@ int main() {
         const uint32_t bad[][2] = {{0x1004, 0}, {0, 0x1005}, {0x1006, 0x100b}};
         for (auto& f : bad) {
             CpuState x = st;
-            x.failedFetch[0] = f[0]; x.failedFetch[1] = f[1];
+            x.failedFetch = f[0]; x.failedFetchNext = f[1];
             cases++;
             if (cpu.loadState(x)) { printf("  loadState took failedFetch %x %x\n", f[0], f[1]); fails++; }
         }
@@ -544,8 +585,11 @@ int main() {
         CpuState x; cpu.saveState(x);
         cases++;
         if (!cpu.loadState(x)) { printf("  loadState: a state of the 68000\n"); fails++; }
-        x.failedFetch[0] = 0x1007;
-        if (cpu.loadState(x)) { printf("  loadState took a failed fetch on the 68000\n"); fails++; }
+        x.failedFetch = 0x1003; // the long word of the opcode, as the 68040 leaves it: fetched again
+        x.failedFetchNext = 0x1007; // a second one only on the 68020 and 68030
+        if (cpu.loadState(x)) { printf("  loadState took a second failed fetch on the 68000\n"); fails++; }
+        x.failedFetchNext = 0;
+        if (!cpu.loadState(x)) { printf("  loadState: a failed fetch of the 68040 on the 68000\n"); fails++; }
         if (!cpu.setModel(gModel) || !cpu.loadState(st)) printf("  back to the 68020\n");
     }
     // CpuState version 5 (1.1.0) has no failedFetch: a state of the 68020 that 1.1.0 saved (it had no failed fetch
@@ -556,12 +600,12 @@ int main() {
         CpuState st; cpu.saveState(st);
         CpuState v5 = st;
         v5.version = 5;
-        v5.failedFetch[0] = 0x1234; v5.failedFetch[1] = 0x5678; // (not looked at: version 5 has no such field)
+        v5.failedFetch = 0x1234; v5.failedFetchNext = 0x5678; // (not looked at: version 5 has no such field)
         cases++;
         if (!cpu.loadState(v5)) { printf("  loadState of a version 5 state of the 68020\n"); fails++; }
         CpuState back; cpu.saveState(back);
-        if (back.version != 6 || back.failedFetch[0] != 0 || back.failedFetch[1] != 0) {
-            printf("  version 5: saved again as %u, marks %x %x\n", back.version, back.failedFetch[0], back.failedFetch[1]); fails++;
+        if (back.version != 6 || back.failedFetch != 0 || back.failedFetchNext != 0) {
+            printf("  version 5: saved again as %u, marks %x %x\n", back.version, back.failedFetch, back.failedFetchNext); fails++;
         }
         cpu.step();
         Registers q; cpu.getRegisters(q);
@@ -575,7 +619,7 @@ int main() {
         cases++;
         if (!cpu.loadState(st)) { printf("  loadState of version 6\n"); fails++; }
         cpu.saveState(back);
-        if (back.failedFetch[0] != 0x1007) { printf("  version 6: mark %x\n", back.failedFetch[0]); fails++; }
+        if (back.failedFetch != 0x1007) { printf("  version 6: mark %x\n", back.failedFetch); fails++; }
     }
     // Frames that a handler made up: the rest of the operand (skip) not below the size of the operand that the run
     // again makes (here a byte: the whole operand at the fault address); stage C to fetch again (RC) with stage B's

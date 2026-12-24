@@ -37,6 +37,14 @@ void CpuCore::getRegisters(Registers& r) const {
     r.prefetch[1] = copState_ ? copIrc_ : irc_; // a coprocessor instruction that waits: the words at its address
 }
 
+// The models whose failed fetches are the 68020's marks (pfMark_, src/m68020_fault.inc), not failedFetch_ (68040)
+static bool marksModel(Model m) { return m == Model::M68020 || m == Model::M68EC020 || m == Model::M68030; }
+
+// 68040: whether a failed fetch (failedFetch_) is that of a long word with the opcode at pc or the word after it
+static bool prefetched(uint32_t failed, uint32_t pc) {
+    return !((failed ^ pc) & ~3u) || !((failed ^ (pc + 2)) & ~3u);
+}
+
 void CpuCore::setRegisters(const Registers& r) {
     for (int i = 0; i < 8; i++) d_[i] = r.d[i];
     for (int i = 0; i < 7; i++) a_[i] = r.a[i];
@@ -56,6 +64,9 @@ void CpuCore::setRegisters(const Registers& r) {
         a_[7] = r.usp;
         inactiveSp_ = r.ssp;
     }
+    // 68040: a failed fetch of these two words stays, if they are those of getRegisters()
+    if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_ || !prefetched(failedFetch_, pc_))
+        failedFetch_ = 0;
     pc_ = r.pc;
     ird_ = r.prefetch[0];
     irc_ = r.prefetch[1];
@@ -295,8 +306,6 @@ void CpuCore::saveState(CpuState& s) const {
     s.holdData = holdData_;
     s.holdValid = (holdKey_ & HOLD_VALID) != 0;
     s.cacheDisabled = cacheDisabled_;
-    s.failedFetch[0] = pfMark_[0];
-    s.failedFetch[1] = pfMark_[1];
     s.overlap = model_ >= Model::M68020 ? t020_.carry : 0; // a change of model clears it
     const bool cop = copState_ != COP_NONE; // the other fields only matter while it waits
     s.copState = copState_;
@@ -307,6 +316,8 @@ void CpuCore::saveState(CpuState& s) const {
     s.copFormat = copState_ == COP_RESTORE ? copFormat_ : 0; // only FRESTORE uses it
     s.copPc = cop ? copPc_ : 0;
     s.copEa = cop ? copEa_ : 0;
+    s.failedFetch = marksModel(model_) ? pfMark_[0] : failedFetch_; // (the other one is 0 on each model)
+    s.failedFetchNext = pfMark_[1];
 }
 
 // Table A-1: MOVE between (Ay), (Ay)+, -(Ay) or Ry and (Ax), (Ax)+, -(Ax), but Ry to -(Ax); ADD, AND, CMP, OR, SUB
@@ -339,16 +350,22 @@ bool CpuCore::validState(const CpuState& s) {
     // A coprocessor instruction waits on the 68020 and 68030 only. The 68040 has no coprocessor interface and no CAAR
     if ((!m68020 || s.model == Model::M68040) && s.copState != COP_NONE) return false;
     if (s.model == Model::M68040 && s.caar != 0) return false;
+    // Bit 0 is set in every value but 0. 68040: bits 31-2 are those of the opcode or of the word after it; after a
+    // double fault, of any word of the instruction. The 68000 and 68010 have it after a change from the 68040, until
+    // their next step. 68020 and 68030 (their marks, which may be ahead in the stream): failedFetchNext only after
+    // failedFetch
+    const bool marks = marksModel(s.model);
+    if (s.version >= 6 && s.failedFetch != 0 && !marks) {
+        if (!(s.failedFetch & 1) || (!s.halted && !prefetched(s.failedFetch, s.pc))) return false;
+    }
+    if (s.version >= 6 && marks && s.failedFetch != 0 && !(s.failedFetch & 1)) return false;
+    if (s.version >= 6 && s.failedFetchNext != 0 && (!marks || !(s.failedFetchNext & 1) || !s.failedFetch))
+        return false;
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 and later
     if (!m68020 && (s.holdValid || (s.holdAddr | s.holdData | s.overlap) != 0)) return false;
     if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020 && s.model != Model::M68030)
         return false; // setCacheDisabled()
     if ((s.cacr & ~cacrBits(s.model)) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
-    // Version 6: 0, or a mark (bit 0 set) of the 68020 or 68030; the second only after the first
-    const bool marks = s.model == Model::M68020 || s.model == Model::M68EC020 || s.model == Model::M68030;
-    for (int i = 0; s.version >= 6 && i < 2; i++)
-        if (s.failedFetch[i] != 0 && (!marks || !(s.failedFetch[i] & 1) || (i == 1 && !s.failedFetch[0])))
-            return false;
     // A coprocessor instruction that waits: with copState 0 the other fields are 0, as saveState() writes
     // them. Its operation word and internal word are checked as RTE checks frame $9 (src/m68020_cop.inc)
     if (s.copState == COP_NONE) {
@@ -424,8 +441,9 @@ void CpuCore::assignState(const CpuState& s) {
     holdKey_ = v5 && s.holdValid ? s.holdAddr | HOLD_VALID : 0;
     holdData_ = v5 ? s.holdData : 0;
     cacheDisabled_ = v5 && s.cacheDisabled;
-    pfMark_[0] = s.version >= 6 ? s.failedFetch[0] : 0; // nor has version 5 these
-    pfMark_[1] = s.version >= 6 ? s.failedFetch[1] : 0;
+    const bool v6 = s.version >= 6, marks = marksModel(s.model); // version 5 has no failed fetch
+    pfMark_[0] = v6 && marks ? s.failedFetch : 0;
+    pfMark_[1] = v6 && marks ? s.failedFetchNext : 0;
     fetchHook_ = pipeFault_ = pfMark_[0] != 0;
     t020_.carry = v5 ? s.overlap : 0;
     t020_.counting = false;
@@ -437,6 +455,7 @@ void CpuCore::assignState(const CpuState& s) {
     copFormat_ = v5 ? s.copFormat : 0;
     copPc_ = v5 ? s.copPc : 0;
     copEa_ = v5 ? s.copEa : 0;
+    failedFetch_ = v6 && !marks ? s.failedFetch : 0;
     updateAttention();
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
 }

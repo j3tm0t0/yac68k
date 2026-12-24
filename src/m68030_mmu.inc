@@ -114,6 +114,7 @@ inline uint32_t pageBits(uint32_t tc) { return ~(((uint32_t)1 << ((tc >> 20) & 1
 
 template <int MODEL> void Core<MODEL>::opMmu(uint16_t op) {
     if (!sflag_) return privilegeViolation();
+    useIrc(); // a command word whose fetch failed: the bus error first (src/m68020_fault.inc)
     const uint16_t w = irc_; // the command word, not read yet
     if (!mmuSupported(op, w)) return opLineF(op);
     readExt();
