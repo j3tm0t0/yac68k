@@ -347,6 +347,12 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68040_cache_ops_test tests/m68040/cache_ops_test.cpp)
     target_link_libraries(yac68k_m68040_cache_ops_test PRIVATE yac68k::yac68k yac68k::fpu_040)
     add_test(NAME m68040_cache_ops_test COMMAND yac68k_m68040_cache_ops_test)
+    # cacheSnoopRead(), cacheSnoopWrite() and setCacheDisabled()
+    add_executable(yac68k_m68040_snoop_test tests/m68040/snoop_test.cpp)
+    target_link_libraries(yac68k_m68040_snoop_test PRIVATE yac68k::yac68k yac68k::fpu_040)
+    target_compile_definitions(yac68k_m68040_snoop_test PRIVATE YAC68K_TEST_HAS_68010=$<BOOL:${YAC68K_WITH_68010}>
+                                                                YAC68K_TEST_HAS_68020=$<BOOL:${YAC68K_WITH_68020}>)
+    add_test(NAME m68040_snoop_test COMMAND yac68k_m68040_snoop_test)
   endif()
   add_executable(yac68k_run_control_test tests/run_control_test.cpp)
   target_link_libraries(yac68k_run_control_test PRIVATE yac68k::yac68k)
@@ -465,11 +471,13 @@ if(YAC68K_BUILD_TESTS)
   if(YAC68K_COVERAGE)
     # Every test that executes instructions: those that link the core. Not opcode_test: it looks at the opcode tables
     # that the recorder replaces and executes invalid opcodes only. Not table_thread_test: the recorder constructs a
-    # Cpu before main(), and the test needs the first construction to happen in its threads.
+    # Cpu before main(), and the test needs the first construction to happen in its threads. Not the fast path tests:
+    # their random programs run into opcodes by chance, others after each change of the test.
     get_property(targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
     foreach(test ${targets})
       get_target_property(libraries ${test} LINK_LIBRARIES)
-      if(test MATCHES "^yac68k_.*(_test|_runner)$" AND NOT test MATCHES "^yac68k_(opcode|table_thread)_test$"
+      if(test MATCHES "^yac68k_.*(_test|_runner)$"
+         AND NOT test MATCHES "^yac68k_(opcode|table_thread|m680[34]0_fast_path)_test$"
          AND "yac68k::yac68k" IN_LIST libraries)
         target_sources(${test} PRIVATE tests/coverage/opcode_recorder.cpp)
         target_include_directories(${test} PRIVATE src) # the opcode tables (src/m68k_core.h)

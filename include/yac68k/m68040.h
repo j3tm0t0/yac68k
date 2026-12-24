@@ -96,6 +96,7 @@ private:
     uint32_t push_[4] = {}, failedPush_[4] = {}, pushAddr_ = 0;
     uint8_t pushSize_ = 0;
     bool pushDirty_ = false;
+    void* snoopAbort_ = nullptr; // while a snoop function writes a line: the jmp_buf for a bus error in it
     uint8_t fillCount_ = 0; // of the last line fill: the long words that could be read, in fill_
     uint8_t cacheCounter_[2] = {};
     uint32_t fill_[4] = {};

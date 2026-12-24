@@ -719,9 +719,14 @@ bool start040(m68k::Cpu& cpu) {
   the cache modes of the MMU. As on the chip, a program that changes instructions has to use CPUSH or CINV.
   - On the Bus, a line fill calls `read32()` four times, a push `write32()` once, for a single dirty long word, or
     four times. With copyback, memory has old data until a line is pushed; `Cpu::hasDirtyCacheLines()` says whether
-    there is any. A change of the memory by your program is not seen by the caches, as by a device without bus
-    snooping on the chip.
-  - The caches cost host time: programs run 2 to 4 times as long as without them.
+    there is any. A device, or your program, that uses the memory directly calls `Cpu::cacheSnoopRead()` before it
+    reads and `Cpu::cacheSnoopWrite()` before it writes, with the physical address and the length. Or
+    `Cpu::setCacheDisabled(true)`, the CDIS input, from the start: no cache effects. While it is true, the CPU reads and
+    writes memory also where a line has newer data. When it is false again, the lines are used as they were, also where
+    memory was written since. To set it later without that, call `cacheSnoopRead(0, 0xffffffff)` and then
+    `cacheSnoopWrite(0, 0xffffffff)` first; go on only if both return true. A change of the model keeps it between the
+    68020, the 68030 and the 68040.
+  - The caches cost host time: programs run 2 to 4 times as long as without them, or with CDIS.
   - The cache inhibit input (TCI) is `BusClass::cacheInhibit` or `Bus::cacheInhibit()`, asked once before a line fill.
   - A `Cpu` that becomes a 68040 has empty caches, and so has one after `loadState()`; a reset leaves the contents
     (UM40 4-5).
@@ -750,6 +755,15 @@ bool start040(m68k::Cpu& cpu) {
     a table search the push is a bus error of the search, and the line stays dirty. The frame can lie on the line that
     failed, if that was data below the stack pointer; the core does not look for it. The handler must not write the
     bytes that its own frame covers (UM40 8-31 calls the error "normally" fatal).
+  - The snoop functions are a simple form of UM40 4-8 to 4-10. They work on caches that are off too, write dirty long
+    words with function code 5, and cost no cycles but those that your Bus adds with `addCycles()`; a range that goes
+    past $FFFFFFFF ends there. `busError()` may be called in these writes. The function then returns false, also in a
+    callback: that data stays in its line, no line becomes invalid, and the device must not write. The access of the
+    CPU that is running goes on.
+  - `cacheSnoopWrite()` does not change the words that the CPU has already fetched, as with every model: the two of
+    `Registers::prefetch`, and perhaps the one after them, in the holding register. To change code at the PC, for
+    example from a debugger: `cacheSnoopWrite()`, the write to memory, `getRegisters()`, the new words into `prefetch`,
+    and `setRegisters()`, which empties the holding register.
 
   Not modelled:
   - The line register keeps loops of a few instructions on the chip with the cache off (UM40 4-5). Here it holds 4 bytes.
@@ -780,11 +794,10 @@ bool start040(m68k::Cpu& cpu) {
     8-29; 8-26 says no write-back 1). After any other fault it runs again; for a page fault of the write, write-back 2
     is in the frame, but not to be written (UM40 8-30). TT is 1 for its reads too, and the fault address keeps the low
     four bits of the operand's address.
-- Not yet: `setCacheDisabled()` and bus snooping, saving the ATCs, the caches and the state of the FPU, and the 68040
-  timing: until it is there, the 68040 takes the times of the 68020 ("Time (UM section 8)" above); an FP instruction,
-  MOVE16, CINV and CPUSH take 3 clocks for each of their bus cycles (at least 1), and each bus cycle of a table search
-  adds 3 clocks and its wait states. A line fill or a push counts as its four or fewer bus cycles. The design is in
-  #17.
+- Not yet: saving the ATCs, the caches and the state of the FPU, and the 68040 timing: until it is there, the 68040
+  takes the times of the 68020 ("Time (UM section 8)" above); an FP instruction, MOVE16, CINV and CPUSH take 3 clocks
+  for each of their bus cycles (at least 1), and each bus cycle of a table search adds 3 clocks and its wait states. A
+  line fill or a push counts as its four or fewer bus cycles. The design is in #17.
 
 ### Running: reset(), step() and run()
 
@@ -920,7 +933,8 @@ it: on the 68010 it goes into the frame, and RTE runs the cycle again at the fra
 
 `busError()` does not return (it is `[[noreturn]]`, so a read callback can end with it). It leaves the callback with
 `longjmp` to `step()`, `run()` or `reset()` (from
-`interruptAck()`, back into the interrupt processing, which then takes a spurious interrupt). So:
+`interruptAck()`, back into the interrupt processing, which then takes a spurious interrupt; from a write of
+`cacheSnoopRead()` or `cacheSnoopWrite()`, back into that function, which then returns false). So:
 
 - Call it only inside a bus access that the CPU made, never from outside (for example from a debugger that reads
   memory).
@@ -933,11 +947,14 @@ it: on the 68010 it goes into the frame, and RTE runs the cycle again at the fra
 ### Callbacks
 
 From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions),
-`endRun()`, `setFastPage()` / `clearFastPages()`, and the functions that only read, such as `halted()`, `pc()` or
-`getRegisters()`. Call `busError()` only from the memory callbacks (`read8`, `read16`, `write8`, `write16`, `tasRead`,
-`tasWrite`, on the 68010 and later `cpuSpaceRead`, `cpuSpaceWrite`, and on the 68020 and later `read32`,
-`write32`) and from `interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not call `step()`, `run()`, `reset()`, `saveState()`
-or `loadState()`.
+`endRun()`, `cacheSnoopRead()`, `cacheSnoopWrite()`, `setFastPage()` / `clearFastPages()`, and the functions that only
+read, such as `halted()`, `pc()` or `getRegisters()`. Call `busError()` only from the memory callbacks (`read8`,
+`read16`, `write8`, `write16`, `tasRead`, `tasWrite`, on the 68010 and later `cpuSpaceRead`, `cpuSpaceWrite`, and on
+the 68020 and later `read32`, `write32`) and from `interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not
+call `step()`, `run()`, `reset()`, `saveState()`, `loadState()` or `setCacheDisabled()`: a change in the middle of an
+operand would take one part of it from the cache and the other from memory. Do not snoop a line in a `read32()` or
+`write32()` of its own line fill or push: it is in no cache then, so the function does nothing for it, and the rest of
+the push writes old data over that of the device.
 
 ### Registers and STOP
 
@@ -995,12 +1012,12 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 - The fast page tables and the Bus pointer are not part of the state. Neither are the MMU registers of the 68030 and the
   68040, and a 68040 state loads only into a `Cpu` that has its two objects ([CPU model](#cpu-model)).
 - **The caches of the 68030 and the 68040 are not in the state yet** (#146, #170). Data in dirty lines of the 68040,
-  which is not in memory, is lost if you save the CPU and the memory while `hasDirtyCacheLines()` is true.
+  which is not in memory, is lost if you save the CPU and the memory while `hasDirtyCacheLines()` is true: call
+  `cacheSnoopRead(0, 0xffffffff)` before you save them, which writes it to memory unless there is a bus error.
   `loadState()` of a 68030 or 68040 state empties both caches (a choice), so that the CPU reads the memory that you
-  restore and nothing from after the state was saved; it does not write dirty lines to memory. The 68020's
-  instruction cache keeps its entries, as in 1.1.0. For 68040 states that can be saved at any time, the pages of the
-  program have to be write-through or noncachable, or the data cache off from the start: turning it off later leaves
-  dirty lines behind.
+  restore and nothing from after the state was saved; it does not write dirty lines to memory. A program that goes on
+  after `saveState()` and `loadState()` into the same `Cpu` therefore reads its lines again, with more Bus calls and
+  clocks than without them. The 68020's instruction cache keeps its entries, as in 1.1.0.
 - `saveState()` sets `version` to `m68k::CpuState::VERSION` (6) and `model` to the current model. `loadState()` accepts
   versions 4 (1.0.0, a 68000 or 68010 state), 5 (1.1.0, also a 68020 or 68EC020 state) and 6; the fields that a later
   version adds are taken as 0. It returns false and changes nothing if the version is another one, the build does not

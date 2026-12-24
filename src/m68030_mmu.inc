@@ -69,10 +69,11 @@
 // - readCycles() and writeCycles() go straight to the host memory for an operand inside one page (hostOperand()),
 //   with the bus cycles of a 32-bit port counted as ever. A page whose class has a port of 8 or 16 bits goes the way
 //   above, and so do writes if the page's read and write pointers differ.
-// Both set the entry's history bit. The cycles of TAS, CAS and CAS2 (busLocked_) always go the way above. A page of at
-// most 32 KB, whose frame the entry holds, lies inside one fast page. CpuCore::forgetXlat() drops what is known; it
-// has the list of what has to call it. The hint is the entry that atcFind() gives: two entries can match one address
-// (after a PMOVE to TC with FD = 1), but everything is forgotten then, and a match is loaded only when there is none.
+// Both set the entry's history bit. The cycles of TAS, CAS and CAS2 (busLocked_) always go the way above: they use
+// no fast page. A page of at most 32 KB, whose frame the entry holds, lies inside one fast page. CpuCore::forgetXlat()
+// drops what is known; it has the list of what has to call it. The hint is the entry that atcFind() gives: two entries
+// can match one address (after a PMOVE to TC with FD = 1), but everything is forgotten then, and a match is loaded only
+// when there is none.
 //
 // Points where the manual is unclear, and the choice made here:
 // - The limit of an early termination page descriptor (long format) is checked against the next index field, as UM30
@@ -348,12 +349,12 @@ template <int MODEL> uint8_t Core<MODEL>::classOf(const CycleClass& c) const {
     return (uint8_t)n;
 }
 
-// Entry i has just translated an access to la in the space fc: note what holds for the next ones. From the registers
-// as they are now: a Bus callback in the search may have changed them
+// Entry i, which has no B, has just translated an access to la in the space fc: note what holds for the next ones. From
+// the registers as they are now: a Bus callback in the search may have changed them
 template <int MODEL> void Core<MODEL>::learnEntry(int i, uint32_t la, int fc) {
     const uint32_t bit = (uint32_t)1 << i, d = atcData_[i];
     forgetEntries(bit);
-    if (!(tc_ & TC_E) || (d & ATC_B) || xlatOff_) return;
+    if (!(tc_ & TC_E) || xlatOff_) return;
     atcHint_[hintOf(la, fc, (int)(tc_ >> 20) & 15)] = (uint8_t)i;
     if (!ttMatch(tt0_, la, fc, false, false) && !ttMatch(tt1_, la, fc, false, false)) xlatRead_ |= bit;
     if ((d & (ATC_M | ATC_WP)) == ATC_M && !ttMatch(tt0_, la, fc, true, false) && !ttMatch(tt1_, la, fc, true, false))
@@ -375,7 +376,7 @@ template <int S>
 YAC68K_HOT uint8_t* Core<MODEL>::hostOperand(uint32_t addr, int fc, bool write) {
     const uint32_t last = ((uint32_t)1 << ((tc_ >> 20) & 15)) - 1, offset = addr & last;
     const int i = knownEntry(addr, fc, write ? hostWrite_ : hostRead_);
-    if (i < 0 || offset + S - 1 > last || busLocked_) return nullptr;
+    if (i < 0 || offset + S - 1 > last) return nullptr;
     atcUsed_ |= (uint32_t)1 << i;
     const CycleClass c = {32, extMem_ ? ext()->classWaits[atcClass_[i]] : nullptr, 0};
     const int n = 4 - (int)(addr & 3); // to the end of the long word
