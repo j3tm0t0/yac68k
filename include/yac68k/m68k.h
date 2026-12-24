@@ -470,7 +470,7 @@ public:
     bool hasMaster() const { return model_ >= Model::M68020; }
     bool hasMmu() const { return model_ == Model::M68030; }
     // The bits of CACR that are stored: E and F on the 68020; on the 68030 also IBE, ED, FD, DBE and WA (UM 6-20)
-    // 68040: DE and IE
+    // 68040: DE and IE, the enable bits of its two caches
     static uint32_t cacrBits(Model m) {
         return m == Model::M68040 ? 0x80008000u : m == Model::M68030 ? 0x3313u : 3u;
     }
@@ -638,6 +638,9 @@ public:
     // does not have the model, or a value is out of range (flags other than 0 / 1, imask / ipl / lastIpl outside
     // 0..7, sfc / dfc above 7, a control register other than 0 on the 68000). Otherwise it also switches to the
     // state's model.
+    // Not in the state yet: the caches of the 68040. saveState() then loses the data of dirty lines, those that are not
+    // in memory: check hasDirtyCacheLines(). loadState() leaves the caches of a Cpu that is a 68040 as they are, and
+    // empties them if it was another model (README, "Saving and restoring state").
     void saveState(CpuState& s) const { core()->saveState(s); }
     YAC68K_NODISCARD bool loadState(const CpuState& s);
     // An MC68000. Choose another model with setModel().
@@ -717,20 +720,21 @@ public:
     // values (DT = 0) can be read, changed and written. Read, change, write, as for ControlRegisters.
     void getMmuRegisters(MmuRegisters& r) const { core()->getMmuRegisters(r); }
     YAC68K_NODISCARD bool setMmuRegisters(const MmuRegisters& r) { return core()->setMmuRegisters(r); }
-    // The MMU and caches, and the FPU, of the MC68040 (yac68k/m68040.h, yac68k/m68040_fpu.h). They are large, so the
-    // program supplies them; they must exist while they are set. Call it before setModel(Model::M68040), in any build
-    // and on any other model; nullptr takes an object away. Returns false, and changes nothing, while the model is the
-    // 68040. A change to the 68040 sets them to their state after power-on. A change to another model leaves them set.
+    // The MMU and caches, and the FPU, of the MC68040 (yac68k/m68040.h, yac68k/m68040_fpu.h). They are large, the
+    // first about 11,500 bytes: better not on the stack of a small system. So the program supplies them; they must
+    // exist while they are set. Call it before setModel(Model::M68040), in any build and on any other model; nullptr
+    // takes an object away. Returns false, and changes nothing, while the model is the 68040. A change to the 68040
+    // sets them to their state after power-on. A change to another model leaves them set.
     bool set68040(M68040Unit* unit, M68040Fpu* fpu) { return core()->set68040(unit, fpu); }
     // The MMU registers of the 68040 (Mmu040Registers), which are not part of CpuState. getMmu040Registers() gives 0 on
     // the other models. setMmu040Registers() writes all of them; it returns false, and changes nothing, on another
     // model or for a bit that the register does not have. It also flushes both ATCs, which MOVEC does not.
-    // Whether the data cache of the 68040 holds data that is not in memory yet; false on the other models. The caches
-    // are not part of CpuState: if this is true, a state from saveState() is complete only for this Cpu as it goes on.
-    // It looks at all lines, so it costs nothing while the program runs
-    bool hasDirtyCacheLines() const { return core()->dirtyLines040(); }
     void getMmu040Registers(Mmu040Registers& r) const { core()->getMmu040Registers(r); }
     YAC68K_NODISCARD bool setMmu040Registers(const Mmu040Registers& r) { return core()->setMmu040Registers(r); }
+    // Whether the data cache of the 68040 holds data that is not in memory yet; false on the other models. Ask before
+    // saveState(), or before your program reads the emulated memory directly. It looks at all 256 lines, and costs
+    // nothing while the CPU runs
+    bool hasDirtyCacheLines() const { return core()->dirtyLines040(); }
 
     uint64_t cycles() const { return core()->cycles_; }
     // Add wait states (n >= 0). run() stops correctly as long as one instruction, with its exception processing and

@@ -1406,7 +1406,7 @@
 @ m68040/access_error_test
 
 [MC68040 access error: a bit field of 5 bytes has the size of the bus cycle]
-- if ((undo040_ & UNDO_FIELD) && u.access_.addr != u.fieldAddr_ + 4) {
+- if ((undo040_ & UNDO_FIELD) && !push && u.access_.addr != u.fieldAddr_ + 4) {
 + if (false) {
 @ m68040/access_error_test
 
@@ -1461,9 +1461,9 @@
 
 [68040: an address error keeps bit 0 of the address]
 - writeRestart<4>(sp + 8, addr & ~1u);
-- jumpVector(read<4>(vectorAddress(3)));
+- jumpVector(readVector(3));
 + writeRestart<4>(sp + 8, addr);
-+ jumpVector(read<4>(vectorAddress(3)));
++ jumpVector(readVector(3));
 @ m68040/model_test
 
 [68040: RTE to an odd address does not set S]

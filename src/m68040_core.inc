@@ -55,9 +55,9 @@ template <int MODEL> void Core<MODEL>::powerOn040() {
     unit040_->mmu_ = Mmu040Registers();
     unit040_->flushAtcs();
     unit040_->atcCounter_[0] = unit040_->atcCounter_[1] = 0;
-    unit040_->clearCaches();
     updateTranslate040();
     fpu040_->calls_->reset(*fpu040_);
+    unit040_->clearCaches();
 }
 
 // Reset (UM40 3-31, 9-39): the MMUs and the transparent translation are off, their other bits keep their values. The

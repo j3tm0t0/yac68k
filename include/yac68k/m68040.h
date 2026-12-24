@@ -37,8 +37,8 @@ struct Mmu040Registers {
     uint32_t mmusr = 0; // status of PTEST: address 31-12, B 11, G 10, U1 9, U0 8, S 7, CM 6-5, M 4, W 2, T 1, R 0
 };
 
-// The memory management units and the caches of the MC68040, and what the access error needs. About 11,400 bytes: on a
-// small system better a static object than one on the stack
+// The memory management units and the caches of the MC68040, and what the access error needs. About 11,500
+// bytes, 8,192 of them the data of the caches: on a small system better a static object than one on the stack
 class M68040Unit {
 public:
     M68040Unit() {}
