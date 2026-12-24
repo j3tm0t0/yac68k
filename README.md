@@ -461,8 +461,10 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     `loadState()` of a state of the same model keeps the entries that the `Cpu` has (only a change of model clears
     them): without a `CacheState`, clear them after `loadState()` by setting CACR.C with `setControlRegisters()`, or
     the program may run on entries of another time.
-  - A bus error while a long word is fetched leaves the entry as it was; the exception is taken at once (taking it
-    only when the word is used comes with the bus error frames).
+  - A bus error while a long word is fetched for the cache marks its entry invalid (UM 5-56), whatever it held. With
+    F = 1, E = 0 or CDIS asserted the cache would not store the long word, and the entry stays as it was (a choice:
+    the manual names only the fill). The exception is taken at once (taking it only when the word is used comes with
+    the bus error frames).
 - CALLM and RTM (UM 9.7 to 9.8.2 on 9-15 to 9-20; PRM 4-64, 4-167), with module descriptors and frames of type $00 and
   $01. Type $01 talks to the access control hardware through `Bus::cpuSpaceRead()` / `cpuSpaceWrite()` in CPU space type
   1 (Figure 9-13): CAL at `$10000`, the access status at `$10004`, IAL at `$10008` and DAL at `$1000C` (size 1), and the

@@ -57,6 +57,12 @@ the changes listed under "Unreleased".
 - The 68020's overlap after a write (`CpuState::overlap`) is cleared by `setRegisters()` and by a change of model,
   also between the 68020 and the 68EC020; `loadState()` takes the state's value (#45).
 
+### Emulated behaviour
+
+- The 68020: a bus error while a long word is read for the instruction cache marks its entry invalid (UM 5-56), as on
+  the 68030. Before, the entry kept the long word of another address, which still hit. With F = 1, E = 0 or CDIS the
+  entry stays as it was ([README](README.md#mc68020)).
+
 ## 1.1.0 (2026-12-24)
 
 The MC68010 (in a build with `YAC68K_WITH_68010`, off by default) and the MC68881 / MC68882 as a memory-mapped

@@ -716,7 +716,8 @@ void testStaleCode() {
     }
 }
 
-// ---- A bus error while a long word is fetched leaves the entry as it was (design on #41) ----
+// ---- A bus error while a long word is fetched for the cache marks the entry invalid (UM 5-56, 5.5.1) ----
+// With F = 1 or E = 0 the cache would not store the long word, and the entry stays as it was (README: a choice)
 
 void testBusErrorInFill() {
     static m68k::Cpu cpu(&mem);
@@ -737,24 +738,73 @@ void testBusErrorInFill() {
     cpu.getRegisters(r);
     check(name, "D1", r.d[1], 2);
 
-    // The entry held other code (OTHER + 4): after the failed fetch of CODE + 4 it still does
-    const char* name2 = "bus error in a fill over a filled entry";
+    // The entry held other code (OTHER + 4). After the failed fetch of CODE + 4 it is invalid, so OTHER + 4 is read
+    // from the Bus again. With F = 1 the cache stores nothing and the entry keeps OTHER's long word; with E = 0 the
+    // cache is not used at all, nor with CDIS asserted (then it is enabled again to look at it)
+    static const struct {
+        const char* name;
+        uint32_t cacr;
+        bool cdis;
+        int valid;
+    } cases[] = {
+        {"bus error in a fill over a filled entry", E, false, 0},
+        {"bus error in a fill over a filled entry, F = 1", E | F, false, 1},
+        {"bus error in a fill over a filled entry, E = 0", 0, false, 1},
+        {"bus error in a fill over a filled entry, CDIS", E, true, 1},
+    };
+    for (const auto& k : cases) {
+        fill();
+        putOther();
+        cpu.reset();
+        setCacr(cpu, E);
+        start(cpu, OTHER, 0x2700, 1);
+        steps(cpu, 2 * PASS);
+        const m68k::CacheState before = cacheState(cpu);
+        check(k.name, "entry 1 valid before", (unsigned long)(before.instValid >> 1 & 1), 1);
+        setCacr(cpu, k.cacr);
+        cpu.setCacheDisabled(k.cdis);
+        mem.failAddr = CODE + 4;
+        start(cpu, CODE, 0x2700, 1);
+        stepsToBusError(cpu, PASS, CODE + 4, k.name);
+        setCacr(cpu, E);
+        cpu.setCacheDisabled(false);
+        const m68k::CacheState after = cacheState(cpu);
+        check(k.name, "entry 1 valid", (unsigned long)(after.instValid >> 1 & 1), (unsigned long)k.valid);
+        if (k.valid) {
+            check(k.name, "entry 1 tag", after.instTag[1], before.instTag[1]);
+            check(k.name, "entry 1 data is OTHER's", after.instData[1], mem.get(OTHER + 4, 4));
+        }
+        // OTHER again: its long word at OTHER + 4 comes from the cache only if the entry stayed valid
+        start(cpu, OTHER, 0x2700, 1);
+        steps(cpu, PASS);
+        check(k.name, "OTHER + 4 read from the Bus", (unsigned long)readLong(OTHER + 4), (unsigned long)!k.valid);
+    }
+
+    // A data bus error after a good fill leaves the entry valid: at CODE2 four NOPs (CODE2 + 4 is entry 33), then
+    // MOVE.L (A0),D2, whose read fails
+    const char* name3 = "a data bus error after a good fill";
+    const uint32_t data = 0x9000;
     fill();
-    putOther();
+    mem.put(CODE2 + 8, 2, 0x2410); // MOVE.L (A0),D2
     cpu.reset();
     setCacr(cpu, E);
-    start(cpu, OTHER, 0x2700, 1);
-    steps(cpu, 2 * PASS);
-    const m68k::CacheState before = cacheState(cpu);
-    check(name2, "entry 1 valid before", (unsigned long)(before.instValid >> 1 & 1), 1);
-    mem.failAddr = CODE + 4;
-    start(cpu, CODE, 0x2700, 1);
-    stepsToBusError(cpu, PASS, CODE + 4, name2);
-    const m68k::CacheState after = cacheState(cpu);
-    check(name2, "entry 1 valid", (unsigned long)(after.instValid >> 1 & 1), 1);
-    check(name2, "entry 1 tag", after.instTag[1], before.instTag[1]);
-    check(name2, "entry 1 data", after.instData[1], before.instData[1]);
-    check(name2, "entry 1 data is OTHER's", after.instData[1], mem.get(OTHER + 4, 4));
+    start(cpu, CODE2, 0x2700, 1);
+    m68k::Registers r3;
+    cpu.getRegisters(r3);
+    r3.a[0] = data;
+    cpu.setRegisters(r3);
+    mem.failAddr = data;
+    int n = 0;
+    for (; n < 10; n++) {
+        steps(cpu, 1);
+        cpu.getRegisters(r3);
+        if (r3.pc == handler(2)) break;
+    }
+    expect(name3, "the bus error was not taken", n < 10);
+    check(name3, "the data read failed", mem.failAddr, 0xffffffff);
+    const m68k::CacheState c3 = cacheState(cpu);
+    check(name3, "entry 33 valid", (unsigned long)(c3.instValid >> 33 & 1), 1);
+    check(name3, "entry 33 data", c3.instData[33], mem.get(CODE2 + 4, 4));
 }
 
 // ---- Save and restore (m68k.h: CpuState, CacheState) ----
