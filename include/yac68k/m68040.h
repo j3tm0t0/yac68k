@@ -42,6 +42,42 @@ struct Mmu040Registers {
     uint32_t mmusr = 0; // status of PTEST: address 31-12, B 11, G 10, U1 9, U0 8, S 7, CM 6-5, M 4, W 2, T 1, R 0
 };
 
+// The state of the 68040's MMUs (Cpu::saveMmu040State() / loadMmu040State()), apart from CpuState: the registers and
+// both address translation caches. Entries that are not valid are saved as 0, and loadMmu040State() ignores their data.
+// Also for the 68LC040, and for the 68EC040, where no entry can be valid and the counters are 0
+struct Mmu040State {
+    static constexpr uint32_t VERSION = 1;
+    uint32_t version; // saveMmu040State() writes VERSION; loadMmu040State() accepts only it
+    Model model;      // loadMmu040State() returns false for another model than the Cpu's
+    Mmu040Registers registers;
+    struct Atc {
+        // 16 sets of 4 entries: entry n is in set n / 4. The set has the number of the logical address bits 15-12, or
+        // 16-13 with pages of 8 Kbytes (TC.P when the entry was made)
+        uint32_t tag[64];  // logical address bits 31-12 (31-13 with 8 Kbytes), FC2 in bit 1; bit 0: the entry is valid
+        uint32_t data[64]; // as Mmu040Registers::mmusr after PTEST. R = 0: a search that failed, then only W, or only B
+        uint8_t counter;   // 0 to 3, for the entry of a full set that is replaced: an access adds 1 first, PTEST does not
+    } inst, data;
+};
+
+// The contents of the 68040's caches (Cpu::saveCache040State() / loadCache040State()), apart from CpuState: about 10
+// Kbytes, so on a small system better a static object. Lines that are not valid are saved as 0, and
+// loadCache040State() ignores what is in them. Also for the 68LC040 and 68EC040
+struct Cache040State {
+    static constexpr uint32_t VERSION = 1;
+    uint32_t version; // saveCache040State() writes VERSION; loadCache040State() accepts only it
+    Model model;      // loadCache040State() returns false for another model than the Cpu's
+    struct Lines {
+        // 64 sets of 4 lines: line n is in set n / 4, the number of the address bits 9-4
+        uint32_t tag[256];     // physical address bits 31-10; bit 0: the line is valid; data cache: bits 1 to 4 say
+                               // that long word 0 to 3 is dirty, so memory does not have it yet
+        uint32_t data[256][4]; // the long words, the byte at the lowest address in bits 31-24
+        uint8_t counter;       // 0 to 3: the line of a full set that is replaced next
+    } inst, data;
+    // No contents of a cache, but nor are they in CpuState: the clocks from CpuState::cycles on for which the bus still
+    // works beside the instructions, on writes and lines (0 to 6), and the FPU on its last instruction (0 without FPU)
+    uint8_t busBusy, fpuBusy;
+};
+
 // The memory management units and the caches of the MC68040, and what the access error needs. About 12,600
 // bytes, 8,192 of them the data of the caches: on a small system better a static object than one on the stack
 class M68040Unit : private detail::Unit040 {

@@ -43,6 +43,18 @@ struct M68040FpuRegisters {
     uint32_t fpcr, fpsr, fpiar;
 };
 
+// The state of the FPU (M68040Fpu::saveState() / loadState()), apart from the CpuState of its Cpu
+struct Fpu040State {
+    static constexpr uint32_t VERSION = 1;
+    uint32_t version; // saveState() writes VERSION; loadState() accepts only it
+    FpuExtended fp[8];
+    uint32_t fpcr, fpsr, fpiar;
+    uint8_t used;    // 1: an instruction was executed since the reset, so FSAVE writes no null frame
+    uint8_t pending; // the vector of an exception that the next FP instruction reports (48 to 55), or 0
+    // The frame that FSAVE would write now, in long words: NULL (1), IDLE (1), UNIMP (13) or BUSY (25). The rest is 0
+    uint32_t frame[25];
+};
+
 class M68040Fpu {
 public:
     M68040Fpu();
@@ -54,6 +66,14 @@ public:
     // instruction that loads the registers; but writing the values that are there changes nothing.
     void getRegisters(M68040FpuRegisters& r) const;
     YAC68K_NODISCARD bool setRegisters(const M68040FpuRegisters& r);
+    // The whole state. Also not from a callback of the Bus. Load it after Cpu::loadState(), which resets the FPU if it
+    // changes the model. loadState() returns false and changes nothing for another VERSION, bits that FPCR or FPSR does
+    // not have, a frame that the 68040 does not write, or one that does not fit used and pending: a null frame is there
+    // if and only if used is 0, FPCR, FPSR and FPIAR are 0 then, and an exception needs an UNIMP or BUSY frame with E1
+    // or E3 set (vector 55 a BUSY one with E1). It ignores the reserved fields of the frame, as FRESTORE does, and what
+    // follows the frame.
+    void saveState(Fpu040State& s) const;
+    YAC68K_NODISCARD bool loadState(const Fpu040State& s);
 
 private:
     friend struct M68040FpuAccess; // src/m68040_fpu.cpp
