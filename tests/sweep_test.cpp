@@ -497,9 +497,7 @@ const bool kBuilt68030 = true;
 const bool kBuilt68030 = false;
 #endif
 #ifdef YAC68K_WITH_68040
-const bool kBuilt68040 = true;
-#else
-const bool kBuilt68040 = false;
+const bool kBuilt68040 = true; // its entry exists only in such a build
 #endif
 Model storage[4]; // static: 262 KB each
 
