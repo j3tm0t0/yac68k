@@ -1881,7 +1881,8 @@
 @ m68030/model_test
 
 [68030: the 68020's instruction cache]
-- if (MODEL != 2) return readCycles<4>(addr, fc); // the 68030: its own caches come with M12.7
+- const bool on = MODEL == 2 && (cacr_ & 1)
++ const bool on = (cacr_ & 1)
 @ m68030/state_test
 
 [68030: loadState() accepts a dialog of coprocessor 0]
