@@ -130,6 +130,67 @@ public:
     void exception(int vector, uint32_t pushPc, int idleBefore);
     [[noreturn]] void addressError(uint32_t addr, bool write, bool prog);
     [[noreturn]] void group0(int vector, uint32_t addr, bool write, int fc);
+    [[noreturn]] void frame8(int vector, uint32_t addr, bool write, int fc, uint16_t sr);
+    // 68010: continuation (README, "CPU model"). The gates come before each bus cycle: true if the cycle is not run
+    // (replayed, or done by the handler), with a read's value in v. Otherwise addr may be the frame's fault address
+    bool replaying() const { return MODEL == 1 && (replayLeft_ | faultMode_) != 0; }
+    bool gateRead(uint32_t& addr, uint16_t& v, bool word);
+    bool gateWrite(uint32_t& addr, bool word);
+    uint32_t rerunAddress(bool word, bool write);
+    enum : uint32_t { IS_CYCLE = 1, IS_READ = 0x100, IS_INSTR = 0x10000, IS_TRACE = 0x20000, IS_RESTART = 1u << 24,
+                      IS_MOVEM = 1u << 25,
+                      IS_FROM_STOP = 1u << 27, IS_NMI = 1u << 28 };
+    void noteRead(uint16_t v) {
+        if (MODEL == 1) {
+            const uint32_t st = istate_;
+            readLog_[(st >> 8) & 63] = v;
+            istate_ = st + (IS_CYCLE | IS_READ);
+        }
+    }
+    // The bytes that an instruction's -(A7) operands take below SP at most (4 for each; MOVEM: its transfers, the mask
+    // is the extension word). Also counts a few opcodes whose bits only look like -(A7), such as Bcc with displacement
+    // $27: their frame then goes a little lower, which RTE undoes
+    static uint32_t predecA7Bytes(uint16_t op, uint16_t ext) {
+        if ((op & 0xffbf) == 0x48a7) { // MOVEM regs,-(A7)
+            uint32_t n = 0;
+            for (uint16_t m = ext; m; m &= (uint16_t)(m - 1)) n++;
+            return n * ((op & 0x40) ? 4 : 2);
+        }
+        // The effective address field (MOVE to -(A7) moves A7 before its write: the frame goes below it anyway)
+        uint32_t bytes = (op & 0x3f) == 0x27 ? 4 : 0;
+        // ADDX, SUBX, ABCD, SBCD -(Ay),-(Ax)
+        if ((op & 0xa000) == 0x8000 && (op & 0x0138) == 0x0108 && (op & 0xc0) != 0xc0) {
+            if ((op & 7) == 7) bytes += 4;
+            if ((op & 0x0e00) == 0x0e00) bytes += 4;
+        }
+        return bytes;
+    }
+    void noteWrite() {
+        if (MODEL == 1) istate_ += IS_CYCLE;
+    }
+    int cycleNo() const { return (int)(istate_ & 0xff); }
+    int readNo() const { return (int)((istate_ >> 8) & 0xff); }
+    int inInstr() const { return (int)((istate_ >> 16) & 0xff); }
+    void setInInstr(uint32_t v) { istate_ = (istate_ & ~0xff0000u) | v; }
+    void beginInstruction();
+    void rteLong(uint32_t sp);
+    // 68010: no instruction is being continued (a halt or a reset in the middle of one)
+    void endContinuation() {
+        rerunDepth_ = 0;
+        replayLeft_ = 0;
+        faultMode_ = FAULT_NONE;
+        movemResume_ = false;
+        istate_ = 0;
+    }
+    // 68010: the kind of the bus cycle about to be made (CYCLE_*, 0 for a write or an instruction fetch) and the value
+    // written, for the frame of a fault found before the cycle starts
+    void noteCycle(uint8_t kind, uint16_t value = 0) {
+        if (MODEL == 1) {
+            cycleKind_ = kind;
+            cycleValue_ = value;
+        }
+    }
+    static constexpr uint16_t FRAME8_VERSION = 1; // bits 13-10 of the word at +26 of a format $8 frame
     void interrupt(int level);
     void privilegeViolation();
     void illegal(uint16_t op);
@@ -165,7 +226,7 @@ public:
     template <int S> void opAddq(uint16_t op);
     template <int S> void opSubq(uint16_t op);
     template <int S> void opMove(uint16_t op);
-    [[noreturn]] void moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int sreg, int dmode, bool absLongMem);
+    void moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int sreg, int dmode, bool absLongMem);
     template <int S> void opMovea(uint16_t op);
     void opMoveq(uint16_t op);
     template <int S, int OP> void opUnary(uint16_t op);
@@ -211,6 +272,11 @@ public:
     void bfWrite(uint32_t addr, int n, uint64_t v);
     template <bool UNPK> void opPack(uint16_t op);
     void movesWrite(uint32_t addr, int size, uint16_t v, int fc);
+    // src/m68020_module.inc
+    void opCallm(uint16_t op);
+    void opRtm(uint16_t op);
+    YAC68K_NOINLINE bool moduleAccess(uint32_t reg, int size, bool write, uint32_t& v);
+    void moduleFormatError();
     void opNop(uint16_t op);
     void opReset(uint16_t op);
     void opStop(uint16_t op);
