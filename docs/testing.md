@@ -81,14 +81,16 @@ cd build && ctest
   not have the illegal instruction, line A or line F handler, every other opcode must have the one of its line. A form
   the core does not have yet is marked `PENDING` there (line F until it comes); whoever adds it removes the mark. The
   68030's words of coprocessor ID 0 that are no PMMU instruction are `PRIVILEGED`: a privilege violation in user mode.
-- `sweep_test` (with the 68010 to 68040): every opcode of the 68000's forms (`tests/opcode_map.h`) on each of
+- `sweep_test` (with the 68010 to 68060): every opcode of the 68000's forms (`tests/opcode_map.h`) on each of
   these models in the build, with four sets of operands (three in supervisor mode, one in user mode), compared with a
   68000 in the same build: registers, SR, PC, `stopped()`, `halted()` and the bytes written. The differences that the
   manuals name are written out at the top of the file, with their pages: MOVE from SR in user mode, exception frames
   (their format, and the stack pointer after them), RTE's format word, flags left undefined, MOVEM to -(An) with An
-  in the list, the 32-bit displacement of Bcc on the 68020 and later, and the address error of Bcc to an odd address
-  on the 68040 also when it does not branch. Each opcode has to run to its end on each model in at least one set, but
-  those Bcc on the 68040 (1,778 opcodes, counted apart; they are in `tests/coverage/gaps.txt`).
+  in the list, the 32-bit displacement of Bcc on the 68020 and later, the address error of Bcc to an odd address on
+  the 68040 and 68060 also when it does not branch, and on the 68060 MOVEP (vector 61) and SR without T0 and with an
+  M that selects no stack. Each opcode has to run to its end on each model in at least one set (MOVEP on the 68060:
+  to vector 61), but those Bcc on the 68040 and 68060 (1,778 opcodes each, counted apart; they are in
+  `tests/coverage/gaps.txt`).
 - `m68020_registers_test` (with `YAC68K_WITH_68020`; `tests/m68020/registers_test.cpp`): SR with T0 and M, USP, ISP and
   MSP, the control registers, reset, 32 and 24 address bits, and saving and restoring the state. Written from the
   manuals. Random programs that switch S and M are compared with a small model. `--all` also runs the parts that wait
