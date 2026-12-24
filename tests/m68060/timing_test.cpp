@@ -1,0 +1,388 @@
+// The clocks of the MC68060 (M14.15), from the M68060 User's Manual (UM60) section 10 and section 9 of the M14 design
+// (issue #18). Each case runs NOP and then the instruction, once to fill the caches and once to measure; the time is
+// that of the instruction in the second run. The memory has no wait states, so w = 2 in the formulas of 10.3.
+//
+// 1. Times of the tables, all accesses hits (10.2, 4.): rows, columns, the calculation of Table 10-5, footnotes.
+// 2. The formulas of 10.3 for a miss: a line of instructions, a line of data, a read and a write not cached, the store
+//    buffer, table searches with and without an update of U.
+// 3. Misaligned operands (10.2, 5.), the wait of an instruction that synchronizes (10.2, 6.).
+// 4. Branches with the branch cache off (the columns "not predicted") and on (the estimate of the design), and run()
+//    with BRA to itself: two instructions in a row never take 0 clocks together.
+// 5. Exceptions (Table 10-26).
+//
+// The tables themselves are compared with an independent transcription in another test.
+#include <stdio.h>
+#include <string.h>
+
+#include <initializer_list>
+
+#include "yac68k/m68060.h"
+#include "yac68k/m68060_fpu.h"
+#include "yac68k/m68k.h"
+
+namespace {
+
+int failures = 0;
+const char* title = "";
+
+void check(const char* what, unsigned long long got, unsigned long long want) {
+    if (got == want) return;
+    failures++;
+    printf("  %s: %s: got %llu, want %llu\n", title, what, got, want);
+}
+void expect(const char* what, bool ok) {
+    if (ok) return;
+    failures++;
+    printf("  %s: %s\n", title, what);
+}
+
+const uint32_t CODE = 0x2000, SSP = 0x8000, A = 0x3000, B = 0x3100;
+const uint32_t ROOTS = 0x5000, POINTERS = 0x5200, PAGES = 0x5400;
+const uint16_t NOP = 0x4e71, RTE = 0x4e73;
+uint32_t handler(int v) { return 0x4000 + 0x10 * (uint32_t)v; }
+const uint32_t EDC = 1u << 31, ESB = 1u << 29, EBC = 1u << 23, EIC = 1u << 15; // CACR
+
+class Mem : public m68k::Bus {
+public:
+    uint8_t m[0x10000];
+    int reads = 0, writes = 0; // data and table search cycles (not instruction fetches)
+
+    uint32_t get(uint32_t a, int size) {
+        uint32_t v = 0;
+        for (int i = 0; i < size; i++) v = v << 8 | m[(a + (uint32_t)i) & 0xffff];
+        return v;
+    }
+    void put(uint32_t a, int size, uint32_t v) {
+        for (int i = size - 1; i >= 0; i--, v >>= 8) m[(a + (uint32_t)i) & 0xffff] = (uint8_t)v;
+    }
+    uint32_t in(uint32_t a, int size, int fc) {
+        if ((fc & 3) != 2) reads++;
+        return get(a, size);
+    }
+    void out(uint32_t a, int size, uint32_t v, int) {
+        writes++;
+        put(a, size, v);
+    }
+    uint8_t read8(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
+    uint16_t read16(uint32_t a, int fc) override { return (uint16_t)in(a, 2, fc); }
+    uint32_t read32(uint32_t a, int fc) override { return in(a, 4, fc); }
+    void write8(uint32_t a, uint8_t v, int fc) override { out(a, 1, v, fc); }
+    void write16(uint32_t a, uint16_t v, int fc) override { out(a, 2, v, fc); }
+    void write32(uint32_t a, uint32_t v, int fc) override { out(a, 4, v, fc); }
+};
+
+Mem mem;
+m68k::Cpu cpu(&mem);
+m68k::M68060Unit unit;
+m68k::M68060Fpu fpu;
+
+void setCacr(uint32_t v) {
+    m68k::ControlRegisters c;
+    cpu.getControlRegisters(c);
+    c.cacr = v;
+    expect("setControlRegisters() refused", cpu.setControlRegisters(c));
+}
+// The data in copyback mode by DTT0 (UM60 4-6), or the default mode, writethrough
+void copyback(bool on) {
+    m68k::Mmu060Registers r;
+    cpu.getMmu060Registers(r);
+    r.dtt0 = on ? 0x0000c000 | 1u << 5 : 0;
+    expect("setMmu060Registers() refused", cpu.setMmu060Registers(r));
+}
+// Translation on: instructions transparent (ITT0), data through the tables, one page descriptor for each 4 KB page of
+// the first 64 KB, mapped to itself. pageBits: the bits of the descriptor of A's page (U = 8, M = 0x10)
+void mmu(uint32_t pageBits) {
+    for (uint32_t a = ROOTS; a < PAGES + 0x100; a += 4) mem.put(a, 4, 0);
+    mem.put(ROOTS, 4, POINTERS | 0xb); // UDT resident, U set
+    mem.put(POINTERS, 4, PAGES | 0xb);
+    for (uint32_t i = 0; i < 16; i++) mem.put(PAGES + 4 * i, 4, i << 12 | 0x19); // PDT resident, U, M
+    mem.put(PAGES + 4 * (A >> 12), 4, (A & ~0xfffu) | pageBits | 1);
+    m68k::Mmu060Registers r;
+    cpu.getMmu060Registers(r);
+    r.tc = 0x8000;
+    r.urp = r.srp = ROOTS;
+    r.itt0 = 0x0000c000; // all, cached writethrough
+    r.dtt0 = r.dtt1 = 0;
+    expect("setMmu060Registers() refused", cpu.setMmu060Registers(r));
+}
+
+// The program: NOP, then the words; D0 = 0, D1 = 5, A0 = A, A1 = B
+m68k::Registers first;
+void program(const char* name, std::initializer_list<uint16_t> words) {
+    title = name;
+    expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
+    expect("setModel() refused", cpu.setModel(m68k::Model::M68060));
+    cpu.clearFastPages();
+    for (uint32_t a = 0; a < 0x10000; a += 2) mem.put(a, 2, 0);
+    for (int v = 0; v < 256; v++) {
+        mem.put(4 * (uint32_t)v, 4, handler(v));
+        mem.put(handler(v), 2, RTE);
+        mem.put(handler(v) + 2, 2, NOP);
+    }
+    uint32_t a = CODE;
+    mem.put(a, 2, NOP), a += 2;
+    for (uint16_t w : words) mem.put(a, 2, w), a += 2;
+    for (int i = 0; i < 8; i++) mem.put(a + 2 * (uint32_t)i, 2, NOP);
+    cpu.getRegisters(first);
+    memset(first.d, 0, sizeof first.d);
+    first.pc = CODE;
+    first.sr = 0x2700;
+    first.ssp = SSP;
+    first.a[0] = A;
+    first.a[1] = B;
+    first.d[1] = 5;
+    first.prefetch[0] = NOP;
+    first.prefetch[1] = (uint16_t)mem.get(CODE + 2, 2);
+    setCacr(0);
+    copyback(false);
+}
+// The clocks of the instruction after the NOP; warm: run it once before
+uint64_t measure(bool warm = true) {
+    if (warm) {
+        cpu.setRegisters(first);
+        cpu.step();
+        cpu.step();
+    }
+    cpu.setRegisters(first);
+    cpu.step();
+    mem.reads = mem.writes = 0;
+    const uint64_t c = cpu.cycles();
+    cpu.step();
+    return cpu.cycles() - c;
+}
+// The time of words with all in the caches, data in copyback mode
+void hit(const char* name, std::initializer_list<uint16_t> words, uint64_t want, uint32_t cacr = EDC | EIC) {
+    program(name, words);
+    setCacr(cacr);
+    copyback(true);
+    check("clocks", measure(), want);
+}
+
+// 1. Tables 10-5 to 10-24, with hits
+void testTables() {
+    hit("MOVEQ #1,D0 (10-10)", {0x7001}, 1);
+    hit("ADD.L (A0),D0 (10-9 op <ea>,Dn)", {0xd090}, 1);
+    hit("ADD.L D0,(A0) (10-9 op Dn,<M>)", {0xd190}, 1);
+    hit("ADDA.L (A0)+,A0 (10-9 footnote 1)", {0xd1d8}, 2);
+    hit("ADDA.L (A1)+,A0 (10-9 An)", {0xd1d9}, 1);
+    hit("MULU.L (A0),D1 (10-9)", {0x4c10, 0x1000}, 2);
+    hit("MULU.L (8,A0,D0.L),D1 (footnote 3)", {0x4c30, 0x1000, 0x0808}, 3);
+    hit("MULU.L (8,A0),D1 (footnote 3: not (d16,An))", {0x4c28, 0x1000, 0x0008}, 2);
+    hit("DIVU.W D1,D0 (<= 22)", {0x80c1}, 22);
+    hit("DIVU.L #5,D0 (38, immediate + 1)", {0x4c7c, 0x0000, 0x0000, 0x0005}, 39);
+    hit("MOVE.L (A0),(A1) (10-7)", {0x2290}, 2);
+    hit("MOVE.L #1,(A1) (10-7 #<data>)", {0x22bc, 0, 1}, 1);
+    hit("MOVE.L (16,A0),(16,A1) (10-7)", {0x2368, 0x0010, 0x0010}, 2);
+    hit("MOVE.L ([A0]),D0 (memory indirect + 2)", {0x2030, 0x0151}, 4);
+    hit("MOVE.L D0,([A1]) (destination memory indirect + 2)", {0x2380, 0x0151}, 4);
+    hit("MOVE.L (8,A0,D0.L),(0,A1,D0.L) (two indexed)", {0x2370, 0x0808, 0x0800}, 2);
+    hit("MOVE.L (8,A0,D0.L),(0.L,A1,D0.L) (the second is full)", {0x23b0, 0x0808, 0x0930, 0, 0}, 3);
+    hit("LEA (8,A0,D0.L),A2 (10-20)", {0x45f0, 0x0808}, 1);
+    hit("LEA (8.W,A0,D0.L),A2 (10-20 bd)", {0x45f0, 0x0920, 0x0008}, 2);
+    hit("LEA ([A0]),A2 (10-20 memory indirect)", {0x45f0, 0x0151}, 4);
+    hit("PEA (16,A0) (10-20)", {0x4868, 0x0010}, 2);
+    hit("MOVEM.L (A0),D0-D3 (n = 4)", {0x4cd0, 0x000f}, 4);
+    hit("MOVEM.L D0-D3,-(A1) (n = 4)", {0x48e1, 0xf000}, 4);
+    hit("MOVEM.L (16,A0),D0-D1 (n)", {0x4ce8, 0x0003, 0x0010}, 2);
+    hit("MOVEM.L (8,A0,D0.L),D0-D1 (1 + n)", {0x4cf0, 0x0003, 0x0808}, 3);
+    hit("CLR.L (A0) (10-12)", {0x4290}, 1);
+    hit("CLR.L (16,A0) (10-12)", {0x42a8, 0x0010}, 1);
+    hit("NEG.L (16,A0) (10-11 + 0)", {0x44a8, 0x0010}, 1);
+    hit("NEG.L (0.L,A0) (10-11 + 1)", {0x44b0, 0x0170, 0, 0}, 2);
+    hit("ADDI.L #1,(16,A0) (10-10)", {0x06a8, 0, 1, 0x0010}, 2);
+    hit("ADDQ.L #1,A0 (10-10 An)", {0x5288}, 1);
+    hit("BTST #1,(A0) (10-15)", {0x0810, 0x0001}, 1);
+    hit("BTST #1,(16,PC) (10-15, as (d16,An))", {0x083a, 0x0001, 0x0010}, 2);
+    hit("BSET D1,(A0) (10-14)", {0x03d0}, 1);
+    hit("BFEXTU (A0){0:8},D0 (10-16)", {0xe9d0, 0x0008}, 6);
+    hit("BFEXTU (A0){4:32},D0 (5 bytes)", {0xe9d0, 0x0100}, 8);
+    hit("ASL.W (A0) (10-13)", {0xe1d0}, 1);
+    hit("LSL.L #1,D0 (10-13)", {0xe388}, 1);
+    hit("ADDX.L -(A0),-(A1) (10-21)", {0xd388}, 2);
+    hit("CMPM.L (A0)+,(A1)+ (10-21)", {0xb388}, 2);
+    hit("EXG D0,D1 (10-24)", {0xc141}, 1);
+    hit("LINK A6,#-8 (10-24)", {0x4e56, 0xfff8}, 2);
+    hit("SWAP D0 (10-24)", {0x4840}, 1);
+    hit("CHK.W (16,PC),D1 (10-24 + 0)", {0x43ba, 0x000e}, 2); // the bound: NOP
+    hit("MOVE.W (A0),CCR (10-24)", {0x44d0}, 1);
+    hit("MOVE.W SR,(16,A0) (10-22 + 0)", {0x40e8, 0x0010}, 1);
+    hit("ORI #$700,SR (10-22)", {0x007c, 0x0700}, 5);
+    hit("MOVE #$2700,SR (10-22)", {0x46fc, 0x2700}, 12);
+    hit("MOVEC VBR,D0 (10-24)", {0x4e7a, 0x0801}, 11);
+    hit("MOVEC D0,TC (10-24)", {0x4e7b, 0x0003}, 15);
+    hit("MOVEC D0,DFC (10-24)", {0x4e7b, 0x0001}, 12);
+    hit("NOP (10-24)", {NOP}, 9);
+    hit("RTS (10-19)", {0x4e75}, 7);
+    hit("JMP (A0) (10-18 remaining)", {0x4ed0}, 5);
+    hit("JMP ([A0]) (10-18 remaining + 3)", {0x4ef0, 0x0151}, 8);
+    hit("TAS (A0) (10-11)", {0x4ad0}, 17);
+    hit("CAS.L D0,D1,(A0) (10-11)", {0x0ed0, 0x0040}, 19);
+    hit("CAS.L D0,D1,(0.L,A0) (10-11 + 1 + 1)", {0x0ef0, 0x0040, 0x0170, 0, 0}, 21);
+    hit("CINVA DC (10-24, <= 17)", {0xf458}, 17);
+}
+
+// 2. Misses (10.3)
+void testMisses() {
+    program("a line of instructions: w+x+y+z", {0x7001}); // MOVEQ in the line at $2000, NOP before it
+    setCacr(EDC | EIC);
+    cpu.setRegisters(first);
+    uint64_t c = cpu.cycles();
+    cpu.step(); // NOP: fills the line at $2000 (the second long word on)
+    check("NOP and the line", cpu.cycles() - c, 9 + 5);
+
+    program("a line of data: 2 + w", {0xd090}); // ADD.L (A0),D0
+    setCacr(EDC | EIC);
+    copyback(true);
+    measure(); // warm, and in the cache
+    setCacr(EDC | EIC); // CACR: invalidates nothing; push the data line out by CINVA DC? Instead a new address:
+    first.a[0] = A + 0x100;
+    check("clocks", measure(false), 1 + 4);
+    check("reads", mem.reads, 4);
+
+    program("a read not cached: 2 + w", {0xd090});
+    setCacr(EIC); // the data cache off
+    check("clocks", measure(), 1 + 4);
+    check("reads", mem.reads, 1);
+
+    program("a precise write: 3 + w", {0x2080}); // MOVE.L D0,(A0); writethrough, no store buffer
+    setCacr(EDC | EIC);
+    check("clocks", measure(), 1 + 5);
+    check("writes", mem.writes, 1);
+
+    program("a buffered write", {0x2080});
+    setCacr(EDC | EIC | ESB);
+    check("clocks", measure(), 1);
+    check("writes", mem.writes, 1);
+
+    program("a buffered write, then NOP waits for it", {0x2080, NOP});
+    setCacr(EDC | EIC | ESB);
+    check("MOVE", measure(), 1);
+    c = cpu.cycles();
+    cpu.step();
+    check("NOP: 9 and the rest of the write (2 + w after 1)", cpu.cycles() - c, 9 + 1);
+
+    program("a misaligned read: + 1", {0x2028, 0x0002}); // MOVE.L (2,A0),D0
+    setCacr(EDC | EIC);
+    copyback(true);
+    check("clocks", measure(), 2);
+    program("a misaligned write: + 2", {0x2140, 0x0002}); // MOVE.L D0,(2,A0)
+    setCacr(EDC | EIC);
+    copyback(true);
+    check("clocks", measure(), 3);
+    program("a misaligned read-modify-write: + 2", {0xd1a8, 0x0002}); // ADD.L D0,(2,A0)
+    setCacr(EDC | EIC);
+    copyback(true);
+    check("clocks", measure(), 3);
+
+    // A data ATC miss: the cycles of the search (10.3.2). The ATC keeps the entry: each run is preceded by PFLUSHA
+    // in the warm run? The search is done once per setModel() and program(): measure without warming the ATC
+    program("data ATC miss, U and M as they are: 8 + 3w (3/0)", {0xd090});
+    setCacr(EIC);
+    mmu(0x18);
+    check("clocks", measure(false), 1 + 14 + 4);
+    check("reads", mem.reads, 4);
+    program("data ATC miss, U to set: 16 + 5w (4/1)", {0xd090});
+    setCacr(EIC);
+    mmu(0x10);
+    check("clocks", measure(false), 1 + 26 + 4);
+    check("reads", mem.reads, 5);
+    check("writes", mem.writes, 1);
+}
+
+// 4. Branches
+void testBranches() {
+    hit("BRA.S forward (not predicted)", {0x6002, NOP, NOP}, 3);
+    hit("BRA.S forward (predicted)", {0x6002, NOP, NOP}, 0, EDC | EIC | EBC);
+    hit("BEQ.S forward, not taken (Z clear)", {0x6702}, 1);
+    hit("BNE.S forward, taken", {0x6602, NOP, NOP}, 7);
+    hit("BNE.S forward, taken, predicted incorrectly", {0x6602, NOP, NOP}, 7, EDC | EIC | EBC);
+    hit("BEQ.S forward, not taken, predicted", {0x6702}, 1, EDC | EIC | EBC);
+    hit("BSR.S (not predicted)", {0x6102, NOP, NOP}, 3);
+    hit("BSR.S (predicted)", {0x6102, NOP, NOP}, 1, EDC | EIC | EBC);
+    hit("DBRA D1 backward, taken", {0x51c9, 0xfffc}, 3);
+    hit("DBRA D1 backward, taken, predicted", {0x51c9, 0xfffc}, 1, EDC | EIC | EBC);
+    hit("JMP (16,PC) (not predicted)", {0x4efa, 0x000e}, 3);
+    hit("JMP (16,PC) (predicted)", {0x4efa, 0x000e}, 0, EDC | EIC | EBC);
+    hit("JSR (16,PC) (predicted)", {0x4eba, 0x000e}, 1, EDC | EIC | EBC);
+
+    program("run(): BRA.S to itself", {0x60fe});
+    setCacr(EDC | EIC | EBC);
+    cpu.setRegisters(first);
+    cpu.step();
+    cpu.step();
+    const int64_t ran = cpu.run(100);
+    expect("run() ended", ran >= 100 && ran < 110);
+    m68k::Registers r;
+    cpu.getRegisters(r);
+    check("PC", r.pc, CODE + 2);
+}
+
+// 5. Exceptions (Table 10-26)
+// A read of the long word at a, so that its line is in the data cache
+void prime(uint32_t a) {
+    m68k::Registers r = first;
+    r.pc = 0x2800;
+    mem.put(0x2800, 2, 0x4ab8); // TST.L (a).W
+    mem.put(0x2802, 2, a);
+    r.prefetch[0] = 0x4ab8;
+    r.prefetch[1] = (uint16_t)a;
+    cpu.setRegisters(r);
+    cpu.step();
+}
+// words take the exception vector; the time of the last instruction
+void trap(const char* name, std::initializer_list<uint16_t> words, int vector, uint64_t want) {
+    program(name, words);
+    setCacr(EDC | EIC);
+    copyback(true);
+    prime(4 * (uint32_t)vector);
+    prime(SSP - 12);
+    cpu.setRegisters(first);
+    for (size_t i = 0; i < words.size() && i < 2; i++) cpu.step(); // warm the code
+    const int before = words.begin()[0] == 0x44fc ? 2 : 1;
+    for (int run = 0; run < 2; run++) {
+        cpu.setRegisters(first);
+        for (int i = 0; i < before; i++) cpu.step();
+        mem.reads = mem.writes = 0;
+        const uint64_t c = cpu.cycles();
+        cpu.step();
+        if (run) check("clocks", cpu.cycles() - c, want);
+    }
+    check("no bus cycle", (uint64_t)(mem.reads + mem.writes), 0);
+}
+
+void testExceptions() {
+    // The vector and the frame in the cache too: exception processing makes no new line for them (UM60 5-9), so they
+    // are read first
+    trap("TRAP #0", {0x4e40}, 32, 19);
+    trap("ILLEGAL", {0x4afc}, 4, 19);
+    trap("DIVU.W #0,D1", {0x82fc, 0x0000}, 5, 20);
+    trap("DIVU.W (A0),D1: + 0", {0x82d0}, 5, 20);
+    trap("DIVU.W (0.L,A0),D1: + 1", {0x82f0, 0x0170, 0, 0}, 5, 21);
+    trap("CHK.W #-1,D1", {0x43bc, 0xffff}, 6, 20);
+    trap("TRAPV", {0x44fc, 0x0002, 0x4e76}, 7, 19); // MOVE #2,CCR first: V set
+    hit("TRAPV (V clear: no trap, 10-24)", {0x4e76}, 1);
+    // An exception without the lines in the cache: the vector is a read not cached (2 + w), and each long word of
+    // the frame a write not buffered (3 + w)
+    program("TRAP #0 with misses", {0x4e40});
+    setCacr(EDC | EIC);
+    copyback(true);
+    check("clocks", measure(), 19 + 4 + 2 * 5);
+    check("reads", mem.reads, 1);
+    check("writes", mem.writes, 2);
+}
+
+} // namespace
+
+int main() {
+    cpu.set68060(&unit, &fpu);
+    testTables();
+    testMisses();
+    testBranches();
+    testExceptions();
+    if (failures) {
+        printf("FAILED: %d\n", failures);
+        return 1;
+    }
+    printf("OK\n");
+    return 0;
+}
