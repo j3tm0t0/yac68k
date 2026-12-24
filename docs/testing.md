@@ -135,6 +135,12 @@ cd build && ctest
   fills one long word), FC2 in the tag, EI, FI, CEI at any index without a tag compare, CI, CDIS, reset, a change of
   model to and from the 68020, stale code after a data write, a bus error in a fill, hits without a table search, CIOUT
   from a page descriptor, from TT0 and TT1 (ORed when both match), and the choice for an ATC entry with B
+- `m68030_dcache_test` (with `YAC68K_WITH_68030`): the 68030's data cache and cache inhibit, from the User's Manual:
+  the bus cycles of single entry fills for each port width (figures 6-5 to 6-10), hits and misses per long word, FC
+  in the tag, MOVES and PC-relative operands, the write examples of figure 6-4 with WA = 0 and 1, FD, CD, CED, reset,
+  a change of model, stale data, bus errors in the operand, in the rest of a fill and in a write, TAS and CAS, CIOUT
+  from a page and from TT0 (also a write hit under CI), a fault of a write, table searches, and CIIN from the bus
+  class, a fast page and `Bus::cacheInhibit()` for both caches
 - `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every
   command word with a control and a non-control address mode against the PRM's formats (line F or not, the exact number
   of instructions), privilege violations, PMOVE of each register both ways with its masks and flush, the MMU
