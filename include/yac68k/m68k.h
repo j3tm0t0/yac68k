@@ -258,7 +258,8 @@ struct CpuState {
     uint16_t copOp, copIrc, copInternal, copFormat;
     uint32_t copPc, copEa;
     // Version 5, the 68040: a long word of the instruction stream whose fetch had a bus error that has not been taken
-    // yet (README, "CPU model"): the address (a multiple of 4) | 1 | FC2 << 1, or 0
+    // yet (README, "CPU model"): the address (a multiple of 4) | 1 | FC2 << 1, or 0.
+    // loadState() takes it for every model: on another one the next step fetches the instruction again and clears it
     uint32_t failedFetch;
 };
 

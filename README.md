@@ -515,8 +515,8 @@ bool start040(m68k::Cpu& cpu) {
     registers that it has loaded already keep their new values.
   - An access of another exception fails: that exception comes again after RTE, without a write-back. An
     interrupt comes again only if the device still requests it: the CPU keeps nothing of an acknowledged one. The mask
-    in the access error handler is its level; one of level 7 at mask 7 comes again at once. After a trace exception, or
-    if the write of a traced instruction fails, the CT bit is set.
+    in the access error handler is its level (a choice), and the SR in the frame has the old mask; one of level 7 at
+    mask 7 comes again at once. After a trace exception, or if the write of a traced instruction fails, the CT bit is set.
   - An instruction fetch that fails counts only when the word is needed (UM40 8-6). Until then no further words are
     fetched. `CpuState::failedFetch` has the address. After a change of the model
     the next step fetches the instruction again.
