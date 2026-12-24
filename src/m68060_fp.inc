@@ -35,6 +35,7 @@ template <int MODEL> void Core<MODEL>::fpException060(int format, int vector, ui
     t020_.special = true;
     noTrace_ = true;
     if (writeFaults_) restart060(); // the store of an FMOVE (src/m68060_fault.inc), as in exception020()
+    if (unit060_->buscr_) exceptionBuscr060(); // SL and SLE, the end of the lock (src/m68k_state.cpp)
     setFaultPc(pc_);
     rememberSystem040(frameInstr_); // for a bus error on the frame (src/m68060_fault.inc)
     const uint16_t old = getSR();

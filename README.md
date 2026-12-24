@@ -1419,7 +1419,10 @@ bool start060(m68k::Cpu& cpu) {
     opposite sense. A second exception, a bus error on the frame for example, copies again. Reset and a change of
     model end the lock too.
   - `setControl060Registers()` writes BUSCR as MOVEC does. Whether the lock is asserted is not saved: with L set, it
-    comes with the next operand access unless it is asserted already.
+    comes with the next operand access unless it is asserted already. `loadState()` and `setRegisters()` leave BUSCR
+    and the lock alone.
+  - The reads of RTE's frame are operands: as the first access after L is set, they are locked. A table search whose
+    update of U comes before the first locked access locks the bus for that update on its own.
   - LK in the FSLW: for an operand's access error while L is set (UM60 8-22), also after the write with LE; not for an
     instruction fetch.
 - Operands, PC-relative ones too, the exception vectors and the reset vectors are data accesses (UM60 4-2, 8-3; a
