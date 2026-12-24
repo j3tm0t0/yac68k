@@ -151,6 +151,9 @@ bool negative(uint32_t v, int size) { return (v >> (8 * size - 1) & 1) != 0; }
 const uint16_t kSswCm = 0x1000, kSswMa = 0x0800, kSswAtc = 0x0400, kSswLk = 0x0200, kSswRw = 0x0100;
 uint16_t transfer(int size, int fc) { return (uint16_t)((size == 4 ? 0 : size == 2 ? 2 : 1) << 5 | fc); }
 
+// Of the frame at sp, without bit 7, which is undefined (UM 8-24)
+uint16_t sswAt(const Ram& ram, uint32_t sp) { return (uint16_t)(ram.get(sp + 0xc, 2) & 0xff7f); }
+
 struct AccessError {
     bool taken;
     uint32_t pc, address, ea; // ea with CM only
@@ -492,7 +495,7 @@ struct Tester {
         case kRte: { // of a frame $7 (UM 8-27, 8-30)
             const uint32_t sp = isp;
             const Ram& ram = memory.ram;
-            const uint16_t ssw = (uint16_t)ram.get(sp + 0xc, 2);
+            const uint16_t ssw = sswAt(ram, sp);
             sr = (uint16_t)ram.get(sp, 2);
             pc = ram.get(sp + 2, 4);
             isp += 60;
@@ -551,11 +554,8 @@ struct Tester {
     }
 
     void compare(const Instruction& i) {
-        if (i.op == kTas || i.op == kCas) { // the bus is locked anyway
-            for (Walk* w : {&bus.walk, &walk}) {
-                for (WalkAccess& x : *w) x.locked = false;
-            }
-        }
+        // Also for TAS and CAS only the accesses that set U are locked (UM 3-21), as their pages are looked at before the
+        // operand is read (UM 8-28)
         checkWalk(bus.walk, walk);
         check("bus lock after the instruction", bus.locked, 0);
         m68k::Registers r;
@@ -604,7 +604,7 @@ struct Tester {
         check("frame: SR", ram.get(sp, 2), error.sr);
         check("frame: PC", ram.get(sp + 2, 4), error.pc);
         check("frame: format", ram.get(sp + 6, 2), 0x7008);
-        check("frame: SSW", ram.get(sp + 0xc, 2), error.ssw);
+        check("frame: SSW", sswAt(ram, sp), error.ssw);
         if (error.ssw & kSswCm) check("frame: effective address", ram.get(sp + 8, 4), error.ea);
         check("frame: write-back 3", ram.get(sp + 0xe, 2), 0);
         check("frame: write-back 1", ram.get(sp + 0x12, 2), 0);
@@ -656,7 +656,7 @@ struct Tester {
     // With the frame at the stack pointer: repairs the tables, does the write-back and returns
     void handle() {
         const uint32_t sp = isp, address = memory.ram.get(sp + 0x14, 4);
-        const uint16_t ssw = (uint16_t)memory.ram.get(sp + 0xc, 2), wb2 = (uint16_t)memory.ram.get(sp + 0x10, 2);
+        const uint16_t ssw = sswAt(memory.ram, sp), wb2 = (uint16_t)memory.ram.get(sp + 0x10, 2);
         const int fc = ssw & 7, field = ssw >> 5 & 3, size = field ? field : 4;
         const uint32_t saved[3] = {d[0], a[0], dfc};
         if (mmu.tt(Mmu::kData, 0) & kW) {
@@ -740,8 +740,11 @@ void testLiteral() {
     }
 
     // Both transparent translation registers match: the first one is used, with its W bit (UM 3-30)
-    for (int first = 0; first < 2; first++) {
-        begin(first ? "DTT0 is write-protected, DTT1 is not" : "DTT1 is write-protected, DTT0 is not");
+    // They work with E = 0 in TC, too (UM 3-5)
+    for (int number = 0; number < 4; number++) {
+        const bool first = number & 1;
+        begin(first ? "DTT0 is write-protected, DTT1 is not" : "DTT1 is write-protected, DTT0 is not",
+              number & 2 ? 0 : kTcE);
         m68k::Mmu040Registers r = t.registers();
         r.dtt0 = 0x1200c000 | (first ? kW : 0);
         r.dtt1 = 0x1200c000 | (first ? 0 : kW);
@@ -758,7 +761,7 @@ void testLiteral() {
         m68k::Registers now;
         t.cpu.getRegisters(now);
         check("PC", now.pc, first ? handler(2) : kCode + 2);
-        if (first) check("SSW", t.bus.ram.get(kStack - 60 + 0xc, 2), 0x0405);
+        if (first) check("SSW", sswAt(t.bus.ram, kStack - 60), 0x0405);
         check("written", t.bus.bytes.count(ByteAccess{0x12365678, true, 5}), first ? 0 : 1);
     }
 
@@ -800,7 +803,7 @@ void testLiteral() {
     map(at, 5, 0x55a27000, 0xb, 0xb);
     t.a[0] = at;
     t.step(Tester::make(Tester::kLoad, 2));
-    check("SSW", t.bus.ram.get(kStack - 60 + 0xc, 2), 0x0545); // ATC, RW, word, supervisor data
+    check("SSW", sswAt(t.bus.ram, kStack - 60), 0x0545); // ATC, RW, word, supervisor data
     check("PC", t.bus.ram.get(kStack - 60 + 2, 4), kCode);
     check("fault address", t.bus.ram.get(kStack - 60 + 0x14, 4), at);
     t.both(kPages + 0x14, 4, 0x55a27009);
@@ -824,7 +827,7 @@ void testLiteral() {
     t.a[0] = at + 4;
     t.step(Tester::make(Tester::kStorePre, 4));
     const uint32_t sp = kStack - 60;
-    check("SSW", t.bus.ram.get(sp + 0xc, 2), 0x0401);
+    check("SSW", sswAt(t.bus.ram, sp), 0x0401);
     check("PC", t.bus.ram.get(sp + 2, 4), kCode + 2);
     check("write-backs", t.bus.ram.get(sp + 0xe, 4), 0x00000081);
     check("write-back 1", t.bus.ram.get(sp + 0x12, 2), 0);
@@ -977,6 +980,7 @@ void testFetch() {
         map(second, 1, 0x55a28000 | c.secondBits, 0xb, 0xb);
         // Between the two physical pages is one that must not be used: ILLEGAL
         for (uint32_t i = 0; i < 0x3000; i += 2) t.both(0x55a26000 + i, 2, i >> 12 == 1 ? 0x4afc : 0x4e71);
+        t.both(0x55a28000, 2, 0x5680); // ADDQ.L #3,D0, or the extension word
         t.both(0x55a26ffc, 2, c.words[0]);
         t.both(0x55a26ffe, 2, c.words[1]);
         m68k::Mmu040Registers r = t.registers();
@@ -1003,8 +1007,13 @@ void testFetch() {
             if (!v && c.vector == 0 && now.pc == c.pc) break;
         }
         t.bus.fail = false;
-        const uint32_t added = c.words[1] == 0x0640 ? 0x01025175 : 0x01020304; // $4E71 of the second page
-        if (!v) check("D0", now.d[0], added);
+        const uint32_t added = c.words[1] == 0x0640 ? 0x01025984 : 0x01020307;
+        const bool crossed = c.pc == second + 2;
+        if (!v) check("D0", now.d[0], crossed ? added : 0x01020304);
+        bool there = false;
+        for (uint32_t x : t.bus.fetches) there = there || x == 0x55a28000;
+        if (crossed) check("the first word of the second page is fetched", there, 1);
+        if (v) check("no word of the second page is fetched", there, 0);
         check("vector", (unsigned long)v, (unsigned long)c.vector);
         if (!v) check("PC", now.pc, c.pc);
         bool outside = false;
@@ -1023,7 +1032,7 @@ void testFetch() {
             check("SSP", sp, kStack - 60);
             check("frame: SR", t.bus.ram.get(sp, 2), 0);
             check("frame: PC", t.bus.ram.get(sp + 2, 4), c.faultPc);
-            check("frame: SSW without the size", t.bus.ram.get(sp + 0xc, 2) & ~0x60u, c.busError ? 0x0102 : 0x0502);
+            check("frame: SSW without the size", sswAt(t.bus.ram, sp) & ~0x60u, c.busError ? 0x0102 : 0x0502);
             check("frame: write-backs", t.bus.ram.get(sp + 0xe, 4), 0);
             check("frame: write-back 1", t.bus.ram.get(sp + 0x12, 2), 0);
             check("frame: fault address", t.bus.ram.get(sp + 0x14, 4), second);
@@ -1067,6 +1076,131 @@ void testFetch() {
     check("D0", now.d[0], 0xcafe0000);
     check("one search for the operand", t.bus.walk.size(), 3);
     check("function code of the operand", t.bus.bytes.count(ByteAccess{0x55a26200, false, 5}), 1);
+}
+
+// Runs user code from the logical address pc: RTE at kCode, with a frame $0. True after its step if it is there
+bool startUser(uint32_t pc) {
+    t.both(kStack - 8, 2, 0);
+    t.both(kStack - 6, 4, pc);
+    t.both(kStack - 2, 2, 0);
+    t.both(kCode, 2, 0x4e73);
+    t.pc = kCode;
+    t.sr = 0x2700;
+    t.isp = kStack - 8;
+    t.load();
+    t.clear();
+    t.cpu.step();
+    m68k::Registers now;
+    t.cpu.getRegisters(now);
+    return check("PC after RTE", now.pc, pc);
+}
+
+// "An ATC access error is not reported immediately, if the last 16 bits of a page is either an A-line, illegal, CHK, or
+// unimplemented instruction and the next page is non-resident": then the access error comes instead of the exception of
+// the instruction, with the PC of the instruction and the first long word of the missing page (UM 3-30, 3-31)
+void testLastWord() {
+    const uint32_t first = 0x12344000, second = 0x12345000, sp = kStack - 60;
+    static const struct {
+        const char* name;
+        int length; // words
+        uint16_t words[2];
+        int vector;     // of the instruction, 0: none
+        bool replaced;  // by the access error
+    } kCases[] = {
+        {"line A", 1, {0xa123, 0}, 10, true},
+        {"line F", 1, {0xfe00, 0}, 11, true},
+        {"ILLEGAL", 1, {0x4afc, 0}, 4, true},
+        {"BKPT", 1, {0x4848, 0}, 4, true}, // an illegal instruction after its cycle (UM 8-12)
+        {"FSIN.X FP0,FP0", 2, {0xf200, 0x000e}, 11, true},
+        {"CHK.W D1,D0", 1, {0x4181, 0}, 6, true},
+        {"CHK.L D1,D0", 1, {0x4101, 0}, 6, true},
+        {"CHK.W D2,D2 without a trap", 1, {0x4582, 0}, 0, false},
+        // The manual names no others
+        {"TRAP #1", 1, {0x4e41, 0}, 33, false},
+        {"DIVU.W D3,D0, D3 = 0", 1, {0x80c3, 0}, 5, false},
+        {"MOVE D0,SR in user mode", 1, {0x46c0, 0}, 8, false},
+        {"TRAPV", 1, {0x4e76, 0}, 7, false},
+    };
+    enum { kInvalid, kSupervisor, kBusError, kResident, kEarlier, kWays };
+    for (const auto& c : kCases) {
+        for (int way = 0; way < kWays; way++) {
+            cases++;
+            begin(c.name);
+            // kEarlier: the instruction has a word of its page behind it
+            const uint32_t at = second - 2 * (uint32_t)c.length - (way == kEarlier ? 2 : 0);
+            const uint32_t bits = way == kInvalid || way == kEarlier ? 0 : way == kSupervisor ? 0x89 : 9;
+            map(first, 1, 0x55a26009, 0xb, 0xb);
+            map(second, 1, 0x55a28000 | bits, 0xb, 0xb);
+            for (uint32_t i = 0; i < 0x1000; i += 2) t.both(0x55a26000 + i, 2, 0x4e71);
+            for (uint32_t i = 0; i < 0x1000; i += 2) t.both(0x55a28000 + i, 2, 0x4e71);
+            for (int k = 0; k < c.length; k++) t.both(0x55a26000 + (at & 0xfff) + 2 * (uint32_t)k, 2, c.words[k]);
+            m68k::Mmu040Registers r = t.registers();
+            r.itt1 = 0x0000a000;
+            t.set(r);
+            t.d[0] = 0x7000; // above D1
+            t.d[1] = 0x10;
+            t.d[2] = 1;
+            t.d[3] = 0;
+            if (!startUser(at)) continue;
+            if (c.vector == 7) { // V, which RTE has not set
+                m68k::Registers v;
+                t.cpu.getRegisters(v);
+                v.sr |= kV;
+                t.cpu.setRegisters(v);
+            }
+            t.bus.fail = way == kBusError;
+            t.bus.failAt = 0x55a28000;
+            m68k::Registers now;
+            const auto vector = [&] {
+                t.cpu.step();
+                t.cpu.getRegisters(now);
+                return now.pc >= handler(2) && now.pc < handler(256) ? (int)(now.pc - handler(0)) / 16 : 0;
+            };
+            int v = vector();
+            t.bus.fail = false;
+            // A supervisor page counts as a missing one, a bus error does not (choice)
+            const bool missing = way == kInvalid || way == kSupervisor;
+            check("vector", (unsigned long)v, (unsigned long)(missing && c.replaced ? 2 : c.vector));
+            if (v != 2) continue;
+            check("SSP", now.ssp, sp);
+            check("frame: PC", t.bus.ram.get(sp + 2, 4), at);
+            check("frame: SR", t.bus.ram.get(sp, 2) & 0xfff0, 0);
+            check("frame: SSW without the size", sswAt(t.bus.ram, sp) & ~0x60u, 0x0502);
+            check("frame: write-backs 3 and 2", t.bus.ram.get(sp + 0xe, 4), 0);
+            check("frame: write-back 1", t.bus.ram.get(sp + 0x12, 2), 0);
+            check("frame: fault address", t.bus.ram.get(sp + 0x14, 4), second);
+            check("D0", now.d[0], 0x7000);
+            // With the page there, the instruction runs again and takes its own exception
+            t.both(kPages + 0x14, 4, 0x55a28009);
+            t.both(now.pc, 2, 0x4e73);
+            t.set(t.registers());
+            now.prefetch[0] = 0x4e73;
+            t.cpu.setRegisters(now);
+            check("RTE of the handler", (unsigned long)vector(), 0);
+            check("vector after it", (unsigned long)vector(), (unsigned long)c.vector);
+        }
+    }
+
+    // STOP on the end of a page: the next word is not needed before the interrupt has been taken
+    cases++;
+    begin("STOP before an invalid page");
+    map(first, 6, 0x55a26009, 0xb, 0xb);
+    t.both(0x55a26ffc, 4, 0x4e722000); // STOP #$2000
+    m68k::Mmu040Registers r = t.registers();
+    r.itt1 = 0x0000a000;
+    t.set(r);
+    t.both(kCode, 2, 0x4ef9); // JMP
+    t.both(kCode + 2, 4, first + 0xffc);
+    t.load();
+    for (int i = 0; i < 4; i++) t.cpu.step();
+    check("stopped", t.cpu.waitingInStop(), 1);
+    t.cpu.setIPL(3);
+    t.cpu.step();
+    m68k::Registers now;
+    t.cpu.getRegisters(now);
+    check("the interrupt", now.pc, handler(27));
+    check("stacked PC", t.bus.ram.get(now.ssp + 2, 4), second);
+    t.cpu.setIPL(0);
 }
 
 // The words after a MOVEC to TC are fetched with the new translation (choice)
@@ -1130,6 +1264,20 @@ void testStack() {
     t.cpu.step();
     check("halted", t.cpu.halted(), 1);
 
+    begin("the handler of an access error is on an invalid page"); // (UM 8-7: halted)
+    map(0, 6, 0x00000009, 0xb, 0xb);
+    t.both(kPages + 4, 4, kCode | 9);
+    m68k::Mmu040Registers tt = t.registers();
+    tt.itt1 = 0;
+    t.set(tt);
+    t.a[0] = stack;
+    t.both(kCode, 2, 0x2010);
+    t.load();
+    cases++;
+    t.cpu.step();
+    t.cpu.step();
+    check("halted", t.cpu.halted(), 1);
+
     begin("TRAP on a translated stack");
     map(stack, 5, 0x55a28009, 0xb, 0xb);
     t.isp = stack + 0x100;
@@ -1168,7 +1316,7 @@ void testBusError() {
         t.cpu.getRegisters(r);
         check("PC", r.pc, handler(2));
         check("frame: PC", t.bus.ram.get(sp + 2, 4), kCode + 2);
-        check("frame: SSW", t.bus.ram.get(sp + 0xc, 2), 0x0001);
+        check("frame: SSW", sswAt(t.bus.ram, sp), 0x0001);
         check("frame: write-backs 3 and 2", t.bus.ram.get(sp + 0xe, 4), 0);
         check("frame: write-back 1 status", t.bus.ram.get(sp + 0x12, 2), 0x81);
         check("frame: fault address", t.bus.ram.get(sp + 0x14, 4), at);
@@ -1201,7 +1349,7 @@ void testReadBusError() {
         check("D0", r.d[0], 0x01020304);
         check("A0", r.a[0], at);
         check("frame: PC", t.bus.ram.get(sp + 2, 4), kCode);
-        check("frame: SSW", t.bus.ram.get(sp + 0xc, 2), 0x0101);
+        check("frame: SSW", sswAt(t.bus.ram, sp), 0x0101);
         check("frame: write-backs 3 and 2", t.bus.ram.get(sp + 0xe, 4), 0);
         check("frame: write-back 1 status", t.bus.ram.get(sp + 0x12, 2), 0);
         check("frame: fault address", t.bus.ram.get(sp + 0x14, 4), at);
@@ -1242,7 +1390,7 @@ void testLongOperands() {
         check("vector", (run(0xf310, 0, 1) - handler(0)) / 16, 2);
         check("bytes written", written(), 0);
         check("frame: PC", t.bus.ram.get(sp + 2, 4), kCode);
-        check("frame: SSW without MA and the size", t.bus.ram.get(sp + 0xc, 2) & ~0x0860u, 0x0405);
+        check("frame: SSW without MA and the size", sswAt(t.bus.ram, sp) & ~0x0860u, 0x0405);
         check("frame: write-backs 3 and 2", t.bus.ram.get(sp + 0xe, 4), 0);
         check("frame: write-back 1", t.bus.ram.get(sp + 0x12, 2), 0);
         // The state is still in the FPU
@@ -1264,7 +1412,7 @@ void testLongOperands() {
     check("vector", (run(0xefd0, 0x0100, 2) - handler(0)) / 16, 2); // BFINS D0,(A0){4:32}
     check("bytes written", written(), 0);
     check("frame: PC", t.bus.ram.get(sp + 2, 4), kCode + 4);
-    check("frame: SSW", t.bus.ram.get(sp + 0xc, 2), 0x0405);
+    check("frame: SSW", sswAt(t.bus.ram, sp), 0x0405);
     check("frame: write-back 3 status", t.bus.ram.get(sp + 0xe, 2), 0xa5);
     check("frame: write-back 2 status", t.bus.ram.get(sp + 0x10, 2), 0x85);
     check("frame: write-back 1 status", t.bus.ram.get(sp + 0x12, 2), 0);
@@ -1275,22 +1423,28 @@ void testLongOperands() {
     check("frame: write-back 3 data", t.bus.ram.get(sp + 0x1c, 4) & 0xff, 0x85);
 
     // CAS2: the read of a protected operand is the access that fails (UM 8-28), and nothing is written
-    for (int protectedOne = 0; protectedOne < 2; protectedOne++) {
-        begin(protectedOne ? "CAS2, second operand protected" : "CAS2, first operand protected");
-        map(at, 5, protectedOne ? 0x55a26019 : 0x55a2601d, 0xb, 0xb);
-        map(at + 0x1000, 5, protectedOne ? 0x55a2801d : 0x55a28019, 0xb, 0xb);
+    // is read or written "unless all pages touched by the instruction" can be written
+    for (int kind = 0; kind < 3; kind++) {
+        begin(kind == 0 ? "CAS2, first operand protected" : kind == 1 ? "CAS2, second operand protected"
+                                                                      : "CAS2, second page of the second operand");
+        map(at, 5, kind ? 0x55a26019 : 0x55a2601d, 0xb, 0xb);
+        map(at + 0x1000, 5, kind == 1 ? 0x55a2801d : 0x55a28019, 0xb, 0xb);
+        map(at + 0x2000, 5, 0, 0xb, 0xb);
         t.a[0] = at + 0x10;
-        t.a[1] = at + 0x1020;
+        t.a[1] = kind == 2 ? at + 0x1ffe : at + 0x1020;
         t.d[0] = t.bus.ram.get(0x55a26010, 4);
         t.d[1] = t.bus.ram.get(0x55a28020, 4);
         t.both(kCode + 4, 2, 0x9081); // CAS2.L D0:D1,D2:D2,(A0):(A1)
         cases++;
         check("vector", (run(0x0efc, 0x8080, 2) - handler(0)) / 16, 2);
         check("bytes written", written(), 0);
+        unsigned long touched = 0;
+        for (const ByteAccess& x : t.bus.bytes) touched += (x.address & kMask) >= kFrames;
+        check("bytes read or written", touched, 0);
         check("frame: PC", t.bus.ram.get(sp + 2, 4), kCode);
-        check("frame: SSW", t.bus.ram.get(sp + 0xc, 2), 0x0705);
+        check("frame: SSW", sswAt(t.bus.ram, sp), kind == 2 ? 0x0f05 : 0x0705);
         check("frame: write-backs 3 and 2", t.bus.ram.get(sp + 0xe, 4), 0);
-        check("frame: fault address", t.bus.ram.get(sp + 0x14, 4), protectedOne ? at + 0x1020 : at + 0x10);
+        check("frame: fault address", t.bus.ram.get(sp + 0x14, 4), t.a[kind != 0]);
         check("bus lock after it", t.bus.locked, 0);
     }
 }
@@ -1410,7 +1564,7 @@ void testRandom(long steps, bool translation) {
             const uint32_t base = pool.page[g.below(6)];
             if (g.chance(20)) return (base & ~(page - 1)) + page - 16 + (uint32_t)g.below(16); // near the end
             const int line = g.below(0x1000 / 16 - 2) * 16, align = g.chance(50) ? 1 : size;
-            return base + (uint32_t)(line + g.below(16) / align * size);
+            return base + (uint32_t)(line + g.below(16) / align * align);
         };
         const Op op = (Op)g.below(translation ? Tester::kRte : Tester::kPtest);
         if ((op == Tester::kPtest || op == Tester::kPflush) && !instructions) continue;
@@ -1418,7 +1572,7 @@ void testRandom(long steps, bool translation) {
         t.a[0] = address(size);
         t.a[1] = address(size);
         const uint32_t set = page == 0x2000 ? 13 : 12;
-        // No page of (A0) in the set of (A1), as its entry could replace that of (A1)
+        // Two different pages in one set could replace each other's entries: then both operands are on the same page
         for (uint32_t last = 0; last < 4; last += 3) {
             if (((t.a[0] + last) >> set & 15) == (t.a[1] >> set & 15)) t.a[1] = t.a[0] ^ 0x100;
         }
@@ -1516,7 +1670,7 @@ struct Programs {
     m68k::M68040Fpu fpu;
     uint32_t frame[16];
     unsigned long errors[4] = {0, 0, 0, 0}; // instruction, read, write, second page
-    bool wasBad[16];                        // invalid or protected at some time since the last repair
+    bool wasBad[16];                        // not for user code, at some time since the last repair
     unsigned long thirds = 0;               // with a write-back 3
     unsigned long savedFetches = 0;         // states with a failed fetch
 
@@ -1628,14 +1782,14 @@ struct Programs {
     // The page at the logical address, as the descriptor says it
     void pageBits(int page, uint32_t bits) {
         t.both(descriptor(page), 4, frame[page] | bits);
-        if (bits != 1) wasBad[page] = true;
+        if (!(bits & 1) || bits & kS) wasBad[page] = true;
     }
 
     void handle() {
         const Ram& ram = t.bus.ram;
         m68k::Registers r;
         t.cpu.getRegisters(r);
-        const uint32_t sp = r.ssp, address = ram.get(sp + 0x14, 4), ssw = ram.get(sp + 0xc, 2);
+        const uint32_t sp = r.ssp, address = ram.get(sp + 0x14, 4), ssw = sswAt(ram, sp);
         const int field = (int)(ssw >> 5 & 3), size = field ? field : 4;
         check("ATC in the SSW", ssw & kSswAtc, kSswAtc);
         check("the fault is in a page of the program", (address & 0xffff0000) == kBase, 1);
@@ -1648,7 +1802,7 @@ struct Programs {
         // some instructions ago (UM 8-6)
         const bool reads = (ssw & (kSswRw | kSswLk)) == kSswRw;
         const bool good = (before & 1) != 0 && !(before & (reads ? kS : kW | kS));
-        if ((ssw & 7) == 2) check("the page was invalid or protected", wasBad[page], 1);
+        if ((ssw & 7) == 2) check("the page was not for user code", wasBad[page], 1);
         else check("the page is invalid or protected", good, 0);
         wasBad[page] = false;
         pageBits(page, 1);
@@ -1659,7 +1813,8 @@ struct Programs {
         if (ram.get(sp + 0xe, 2)) {
             check("write-back 3 after another one", writes, 1);
             check("function code of write-back 3", ram.get(sp + 0xe, 2) & 0x9f, 0x81);
-            check("write-back 3 is of the same operand", ram.get(sp + 0x18, 4) - address < 12, 1);
+            check("write-back 3 has the bytes behind it", ram.get(sp + 0x18, 4), address + (uint32_t)size);
+            check("write-back 3 is not a line", (ram.get(sp + 0xe, 2) >> 5 & 3) != 3, 1);
         }
         t.set(t.registers());
         // Write-back 2, then 3 (UM 8-29). Not through the MMU: their pages may be invalid
@@ -1716,7 +1871,8 @@ struct Programs {
             for (int steps = 0; steps < 20000; steps++) {
                 if (translated && g.chance(25)) {
                     static const uint32_t kBits[] = {0, 0, 1 | kW, 1 | kS, 1};
-                    pageBits(g.below(16), kBits[g.below(5)]);
+                    const int page = g.below(16);
+                    pageBits(page, kBits[g.below(5)]);
                     t.set(t.registers());
                 }
                 c.step();
@@ -1724,6 +1880,10 @@ struct Programs {
                     m68k::CpuState s;
                     c.saveState(s);
                     if (s.failedFetch && s.failedFetchAtc) savedFetches++;
+                    m68k::Registers other; // which drops the fetch, so that loadState() has to bring it back
+                    c.getRegisters(other);
+                    other.pc = kCode;
+                    c.setRegisters(other);
                     check("loadState()", c.loadState(s), 1);
                 }
                 c.getRegisters(now);
@@ -1803,6 +1963,7 @@ int main(int argc, char** argv) {
         testKeptEntries(kTcP);
         testFetch();
         testMovecFetch();
+        testLastWord();
         testPcRelative();
         testStack();
         testPrivilege();

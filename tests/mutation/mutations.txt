@@ -1544,10 +1544,9 @@
 + const int unit = space - 1;
 @ m68040/mmu_test
 
-[MC68040 MMU: one ATC for both units]
+[MC68040 MMU: fetches look for their entry in the data ATC]
 - const uint32_t* const tags = u.atcTag_[unit];
-+ const int unit = 0;
-+ const uint32_t* const tags = u.atcTag_[unit];
++ const uint32_t* const tags = u.atcTag_[0];
 @ m68040/mmu_test
 
 [MC68040 MMU: user and supervisor share entries]
@@ -1616,7 +1615,7 @@
 + if (!(d & mmu040::U)) {
 @ m68040/mmu_test
 
-[MC68040 MMU: the pointer table of 8 KB is 256 bytes aligned]
+[MC68040 MMU: the page table of 8 KB pages is 256 bytes aligned]
 - large ? 0xffffff80u : 0xffffff00u
 + 0xffffff00u
 @ m68040/mmu_test
