@@ -248,6 +248,15 @@ void compareEnd(const m68k::Registers& got, const m68k::Registers& want) {
     }
 }
 
+// Whether call n of a log belongs to a table search for the page of the supervisor stack. If it fails, the search
+// leaves an entry with the B bit for that page (UM30 9-18), so that the frame cannot be stacked: a double bus fault
+// (7-94, 8-8)
+bool searchesStack(const std::vector<Call>& log, size_t n) {
+    if (!log[n].table()) return false;
+    while (n < log.size() && log[n].table()) n++;
+    return n < log.size() && log[n].fc == 5 && log[n].addr / PAGE == (SUPER_STACK - 1) / PAGE;
+}
+
 enum Mode { RERUN, AGAIN, SOFTWARE };
 
 // The fault of clean call n. what: the call that it hits (for one of a table search, the access that searches)
@@ -255,6 +264,15 @@ void failOne(const Program& p, const Variant& v, int n, int mode) {
     int hit = n;
     while (places[(size_t)hit].kind == 't')
         if (++hit == (int)places.size()) return;
+    // The search for the page of the next instruction's words: their fault waits until they are used (UM30 8-27). An
+    // operand in the same page and space comes first and finds the entry with the B bit (9-18): a data fault
+    if (hit != n && places[(size_t)hit].kind == 'f' && places[(size_t)hit].at >= v.code + (uint32_t)p.end)
+        for (int i = hit; i < (int)places.size(); i++) {
+            const Call &f = clean->mem.log[(size_t)hit], &o = clean->mem.log[(size_t)i];
+            if (places[(size_t)i].kind != 'o' || o.fc != f.fc || o.addr / PAGE != f.addr / PAGE) continue;
+            hit = i;
+            break;
+        }
     const Place& q = places[(size_t)hit];
     const Call& c = clean->mem.log[(size_t)hit];
     const bool search = hit != n, fetch = q.kind == 'f', rmw = (p.flags & RMW) && !fetch;
@@ -280,6 +298,10 @@ void failOne(const Program& p, const Variant& v, int n, int mode) {
         }
         expect(name, "a bus error for a word that is never executed", c.addr <= end);
         fetchFaults++;
+    }
+    if (searchesStack(clean->mem.log, (size_t)n)) {
+        check(name, "halted: no page for the frame", stop, Machine::HALTED);
+        return;
     }
     if (!check(name, "stopped in the bus error handler", stop, Machine::FAULTED)) return;
     faults++;
@@ -475,6 +497,10 @@ void testCached() {
                 m.mem.failAt = n;
                 runs++;
                 Machine::Stop stop = m.run(end);
+                if (searchesStack(log, (size_t)n)) {
+                    check(name, "halted: no page for the frame", stop, Machine::HALTED);
+                    continue;
+                }
                 std::vector<Call> writes, want;
                 Trail trail;
                 if (stop == Machine::FAULTED) {
@@ -590,6 +616,8 @@ void testPaging(bool protect) {
                                 continue;
                             }
                             runs++;
+                            for (const Call& w : clean->mem.log)
+                                if (!w.table() && !isFetch(w, p, v)) calls[0].push_back(w);
                             Trail trail;
                             int count = 0;
                             Machine::Stop stop;
@@ -600,6 +628,17 @@ void testPaging(bool protect) {
                                 trail.exceptionFrame = frame;
                                 trail.exceptionTop = frame + (uint32_t)frameSize(x.word(frame + FORMAT));
                                 trail.take(p, v, true);
+                                if ((x.word(frame + SSW) & (DF | RM)) == (DF | RM)) {
+                                    // The RTE runs the whole instruction again (UM30 8-31), also its reads of a page
+                                    // that was there. It has not written yet: the MMU takes each of its cycles for a
+                                    // write (8-31), so that the first cycle in a page finds every fault
+                                    bool good = trail.calls.size() <= calls[0].size();
+                                    for (size_t i = 0; good && i < trail.calls.size(); i++)
+                                        good = trail.calls[i] == calls[0][i] && !trail.calls[i].write;
+                                    if (!c->caches)
+                                        expect(name, "bus cycles of a read-modify-write before the page fault", good);
+                                    trail.calls.clear();
+                                }
                                 trail.frame = frame;
                                 trail.size = (int)(trail.exceptionTop - frame);
                                 x.cpu.step();
@@ -607,8 +646,6 @@ void testPaging(bool protect) {
                             if (!check(name, "end of the program", stop, Machine::END)) break;
                             trail.take(p, v, false);
                             if (!protect) expect(name, "no page fault", count > 0);
-                            for (const Call& w : clean->mem.log)
-                                if (!w.table() && !isFetch(w, p, v)) calls[0].push_back(w);
                             calls[1] = trail.calls;
                             if (!c->caches)
                                 expect(name, "the operands' bus cycles differ from the run with all pages",

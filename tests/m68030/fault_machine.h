@@ -227,7 +227,7 @@ struct Machine {
         r.usp = base() + USER_STACK;
         r.sr = 0x2700;
         r.pc = base() + PRIME;
-        cpu.setRegisters(r);
+        setRegisters(r);
         cpu.step();
     }
     void setRegisters(m68k::Registers r) {
