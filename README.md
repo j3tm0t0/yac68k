@@ -1277,7 +1277,7 @@ bool start060(m68k::Cpu& cpu) {
       counts. A trace exception of the instruction does not come.
     - If another access of the same instruction has an access error, its target is odd, or an FMOVE has a floating-point
       exception of its own, the frame has SBE and the write's address, but the PC of the instruction, which starts
-      again: then the other exception comes.
+      again. If the write works then, the other exception comes; if it fails again, so does this access error.
     - Exception frames, TAS, CAS and MOVES with function code 0, 3, 4 or 7 do not use the buffer, nor do copyback pages
       while there is no data cache.
   - No trace exception follows an exception of group 2 or 3 that the traced instruction takes (UM60 8-11).

@@ -113,8 +113,8 @@ cd build && ctest
 - `m68060_access_error_test` (with `YAC68K_WITH_68060`): a bus error at each bus access of the opcodes below line F
   (four of the eight registers in bits 2-0, all of them for MOVEM), in user and in supervisor mode, with three kinds of
   extension words: the frame, RTE, and the result of a run without the error. The same with the store buffer, where the
-  write is lost. The fault status long word of single
-  instructions and the test for a device of UM 8-21, with literal values.
+  write is lost. The fault status long word of single instructions, among them the operands of the FPU, and the test for
+  a device of UM 8-21, with literal values.
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
   from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
   MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code
