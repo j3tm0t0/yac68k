@@ -125,9 +125,9 @@ public:
     // 68000 and 68010 never call it. By default nothing.
     virtual void busLock(bool locked) { (void)locked; }
     // The cache inhibit input of the 68040 (TCI): true if the line at addr is not to be cached. Asked once before the
-    // first read32() of a line that would go into a cache, with the address and function code of that call. Not for
-    // writes, for accesses that the MMU makes noncachable, for a fast page, or if the page's bus class decides
-    // (BusClass::cacheInhibit). By default everything is cachable
+    // first read32() of a line that would go into a cache, with the address and function code of that call; a write
+    // with copyback reads such a line too. Not for other writes, for accesses that the MMU makes noncachable, for a
+    // fast page, or if the page's bus class decides (BusClass::cacheInhibit). By default everything is cachable
     virtual bool cacheInhibit(uint32_t addr, int fc) {
         (void)addr;
         (void)fc;
@@ -178,10 +178,11 @@ struct ControlRegisters {
     uint32_t vbr = 0;  // vector base register (68010 and later)
     uint32_t sfc = 0;  // source function code, 0..7 (68010 and later)
     uint32_t dfc = 0;  // destination function code, 0..7 (68010 and later)
-    // Cache control register (68020 and 68030). 68020: bit 0 E (enable), bit 1 F (freeze); setControlRegisters() also
-    // acts on bit 2 CE (clear the entry that caar selects, after caar is written) and bit 3 C (clear all entries), as
-    // MOVEC does. 68030: also bit 4 IBE, 8 ED, 9 FD, 12 DBE and 13 WA (its caches are not there yet, so its clear bits
-    // do nothing). The other bits, the clear bits among them, read 0
+    // Cache control register (68020 and later). 68040: bit 31 DE (data cache), bit 15 IE (instruction cache). 68020:
+    // bit 0 E (enable), bit 1 F (freeze); setControlRegisters() also acts on bit 2 CE (clear the entry that caar
+    // selects, after caar is written) and bit 3 C (clear all entries), as MOVEC does. 68030: also bit 4 IBE, 8 ED, 9
+    // FD, 12 DBE and 13 WA (its caches are not there yet, so its clear bits do nothing). The other bits, the clear
+    // bits among them, read 0
     uint32_t cacr = 0;
     uint32_t caar = 0; // cache address register (68020)
     uint32_t msp = 0;  // master stack pointer (68020)

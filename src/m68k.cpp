@@ -69,7 +69,7 @@ void clearMissing(detail::CpuCore* c) {
     }
     if (c->model_ == Model::M68040) c->caar_ = 0;
     c->cacr_ &= detail::CpuCore::cacrBits(c->model_);
-    if (!c->has020Cache()) c->cacheDisabled_ = false; // CDIS: only the 68020 has a cache so far
+    if (!c->has020Cache()) c->cacheDisabled_ = false; // CDIS: only for the 68020 so far
     // The MMU registers: 0 on the other models, and 0 after a change to the 68030
     c->clearMmu();
     c->invalidateCache(); // the entries belong to the old model (the 68020 and 68EC020 differ in addresses)
@@ -223,7 +223,7 @@ bool Cpu::loadState(const CpuState& s) {
 
 bool Cpu::setControlRegisters(const ControlRegisters& r) { return core()->setControlRegisters(r); }
 
-// The 68020 is the model with a cache (the 68030's come later); a build without it has none
+// The cache disable input is there for the 68020 only so far (the 68030 has no caches yet)
 #ifdef YAC68K_WITH_68020
 bool Cpu::setCacheDisabled(bool disabled) {
     if (!core()->has020Cache()) return false;

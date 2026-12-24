@@ -546,9 +546,10 @@ bool start040(m68k::Cpu& cpu) {
 - Caches (UM40 section 4): instructions and data, 4 Kbytes each, 4 lines of 16 bytes per set, physical addresses, with
   the cache modes of the MMU. **Not complete without CINV and CPUSH** (line F exceptions so far, #167): an operating
   system that uses copyback pages cannot run yet, and only a change of the model empties the instruction cache.
-  - A line fill calls `read32()` four times, a push `write32()` once, for a single dirty long word, or four times.
-    With copyback, memory has old data until a line is pushed; `Cpu::hasDirtyCacheLines()` says whether there is any.
-    A change of the memory by your program is not seen by the caches, as by a device without bus snooping on the chip.
+  - On the Bus, a line fill calls `read32()` four times, a push `write32()` once, for a single dirty long word, or
+    four times. With copyback, memory has old data until a line is pushed; `Cpu::hasDirtyCacheLines()` says whether
+    there is any. A change of the memory by your program is not seen by the caches, as by a device without bus
+    snooping on the chip.
   - The cache inhibit input (TCI) is `BusClass::cacheInhibit` or `Bus::cacheInhibit()`, asked once before a line fill.
   - A `Cpu` that becomes a 68040 has empty caches; a reset leaves the contents (UM40 4-5).
 
