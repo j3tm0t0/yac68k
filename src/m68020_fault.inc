@@ -636,7 +636,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     // interrupt (the UM puts the frame at SP). Distances from the start SSP, modulo 2^32: the SSP can wrap
     if ((int32_t)(a_[7] - startHere) > 0) a_[7] = startHere;
     if (wasSuper && superNow && sameM) {
-        const uint32_t pushed = predecA7Bytes(instrOp_, snapIrc_);
+        const uint32_t pushed = predecA7Bytes(instrOp_, snapIrc_, true);
         if (startHere - a_[7] < pushed) a_[7] = startHere - pushed;
     }
     if (kind != 4) {

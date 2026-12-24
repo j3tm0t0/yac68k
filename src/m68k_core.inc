@@ -440,7 +440,7 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     // start SSP, modulo 2^32: SSP can wrap
     if (wasSuper && superNow) {
         if ((int32_t)(a_[7] - startSsp) > 0) a_[7] = startSsp;
-        const uint32_t pushed = predecA7Bytes(op, snapIrc_);
+        const uint32_t pushed = predecA7Bytes(op, snapIrc_, false);
         if (startSsp - a_[7] < pushed) a_[7] = startSsp - pushed;
     }
     if (frameKind != 4) {

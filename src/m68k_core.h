@@ -237,8 +237,10 @@ public:
     }
     // The bytes that an instruction pushes with -(A7) below SP at most (4 for each, whatever the size; MOVEM: its
     // transfers, the mask is the extension word). Also counts a few opcodes whose bits only look like it, such as Bcc
-    // with displacement $27: their frame then goes a little lower, which RTE undoes. 68010 and 68020
-    static uint32_t predecA7Bytes(uint16_t op, uint16_t ext) {
+    // with displacement $27: their frame then goes a little lower, which RTE undoes. 68010 and 68020; pushes (the
+    // 68020's frame): also MOVE to -(A7) and the pushes of PEA, JSR, BSR and LINK, which a run again by RTE makes from
+    // the start SSP (on the 68010 they are made when its address error comes, and A7 is below them already)
+    static uint32_t predecA7Bytes(uint16_t op, uint16_t ext, bool pushes) {
         if ((op & 0xffbf) == 0x48a7) { // MOVEM regs,-(A7)
             uint32_t n = 0;
             for (uint16_t m = ext; m; m &= (uint16_t)(m - 1)) n++;
@@ -246,10 +248,10 @@ public:
         }
         // The effective address field, and MOVE's destination
         uint32_t bytes = (op & 0x3f) == 0x27 ? 4 : 0;
-        if ((op & 0xc000) == 0 && (op & 0x3000) != 0 && (op & 0x0fc0) == 0x0f00) bytes += 4;
+        if (pushes && (op & 0xc000) == 0 && (op & 0x3000) != 0 && (op & 0x0fc0) == 0x0f00) bytes += 4;
         // PEA, JSR, BSR, LINK.W, LINK.L: the return address or An
-        if ((op & 0xffc0) == 0x4840 || (op & 0xffc0) == 0x4e80 || (op & 0xff00) == 0x6100 || (op & 0xfff0) == 0x4e50 ||
-            (op & 0xfff8) == 0x4808)
+        if (pushes && ((op & 0xffc0) == 0x4840 || (op & 0xffc0) == 0x4e80 || (op & 0xff00) == 0x6100 ||
+                       (op & 0xfff0) == 0x4e50 || (op & 0xfff8) == 0x4808))
             bytes += 4;
         // ADDX, SUBX, ABCD, SBCD -(Ay),-(Ax)
         if ((op & 0xa000) == 0x8000 && (op & 0x0138) == 0x0108 && (op & 0xc0) != 0xc0) {
