@@ -170,10 +170,15 @@ uint32_t Core<MODEL>::dcReadPart(uint32_t la, int n, int fc, bool fast, bool mor
         return plainRead(la, n, fc, fast);
     }
     const bool cbreq = (cacr_ & CACR_DBE) && !busLocked_ && first && !noCbreq && burstLine(c, la, tag);
-    // Invalid until the long word is complete (a bus error leaves it so); with CBREQ the whole line (UM30 6-19)
-    c.valid &= ~(cbreq ? (uint64_t)0xf << (s & ~3) : (uint64_t)1 << s);
+    // Invalid until the long word is complete (a bus error leaves it so). With CBREQ the whole line while the cycles of
+    // the operand run: "If the bus error occurs during the first cycle of a burst ..., the entire associated cache line
+    // is marked 'invalid'" (UM30 6-19); after them only the entry, as for a bus error in a cycle that only fills it
+    // (UM30 6-15: "the corresponding entry is marked invalid")
+    const uint64_t entry = (uint64_t)1 << s, line = (uint64_t)0xf << (s & ~3), before = c.valid;
+    c.valid &= ~(cbreq ? line : entry);
     uint8_t got = 0;                // bit i: byte i of the long word is in the entry
     for (int i = off; i < off + n;) i = (int)chunkRead(la, i, fc, fast, got);
+    if (cbreq) c.valid |= before & line & ~entry;
     if (got == 0xf || fillRest(la, fc, fast, got)) {
         const int line = s / 4;
         if (c.tag[line] != tag) {

@@ -2267,7 +2267,7 @@
 @ m68030/dcache_test
 
 [68030: a bus error in a data fill keeps the entry]
-- c.valid &= ~(cbreq ? (uint64_t)0xf << (s & ~3) : (uint64_t)1 << s);
+- c.valid &= ~(cbreq ? line : entry);
 - uint8_t got = 0;
 + uint8_t got = 0;
 @ m68030/dcache_test
@@ -4260,8 +4260,8 @@
 @ m68030/dcache_test
 
 [68030 burst: a data fill with CBREQ keeps the old long words until it is complete]
-- c.valid &= ~(cbreq ? (uint64_t)0xf << (s & ~3) : (uint64_t)1 << s);
-+ c.valid &= ~((uint64_t)1 << s);
+- c.valid &= ~(cbreq ? line : entry);
++ c.valid &= ~entry;
 @ m68030/dcache_test
 
 [68030 burst: a data fill never bursts]
@@ -4393,3 +4393,29 @@
 + YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
 + if (MODEL == 4) unit040_->snoopAbort_ = nullptr;
 @ m68040/snoop_test
+
+[68030 burst: the beats at the logical line]
+- const uint32_t off = (la + k) & 12, a = (pa & ~15u) | off;
++ const uint32_t off = (la + k) & 12, a = (la & ~15u) | off;
+@ m68030/dcache_test
+
+[68030 burst: the beats take no time]
+- chargeCycle(cls, 4, false);
++ (void)0;
+@ m68030/dcache_test
+
+[68030 burst: a burst reads a fast page also for an access that may not use one]
+- if (!fast) p = nullptr;
+- volatile bool kept = false;
++ volatile bool kept = false;
+@ m68030/dcache_test
+
+[68030 burst: an instruction burst never reads a fast page]
+- if (cbreq) burst(c, addr, pa, fc, true, nullptr);
++ if (cbreq) burst(c, addr, pa, fc, false, nullptr);
+@ m68030/dcache_test
+
+[68030 burst: a bus error that only completes the entry invalidates the whole line]
+- if (cbreq) c.valid |= before & line & ~entry;
++ (void)before;
+@ m68030/dcache_test

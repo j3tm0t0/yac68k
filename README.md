@@ -554,11 +554,15 @@ third edition, "UM30"):
     - CIIN in a later cycle: that long word is not cached and the burst ends; if it holds the operand's second part,
       the CPU uses it without another cycle.
     - A bus error in the first cycle with CBREQ asserted makes the whole line invalid (also the long words of the old
-      tag): "the entire associated cache line is marked 'invalid'" (UM30 6-19); for data the exception follows at
-      once, for an instruction when it is used. Without CBREQ only the entry is invalid. Nothing is invalidated when
-      no bus cycle runs: a frozen cache, CIIN, CIOUT, or a fault of the translation. A bus error in a later cycle
-      makes its entry invalid, ends the burst and is no exception; a second part of the operand there is read again
-      (without CBREQ), where a bus error is the exception.
+      tag): "the entire associated cache line is marked 'invalid'" (UM30 6-19); the exception is that of any bus error
+      on a data read or an instruction fetch of the 68030 (as of the 68020). On an 8- or 16-bit port, where the
+      operand's cycles come first and other cycles complete the entry, the line is invalid only if one of the operand's
+      cycles fails; a bus error in a cycle that only completes the entry makes that entry invalid, as without CBREQ
+      ("the corresponding entry is marked invalid", UM30 6-15; a choice: the manual does not say which is the first
+      cycle of a burst on such a port, where no burst follows). Without CBREQ only the entry is invalid. Nothing is
+      invalidated when no bus cycle runs: a frozen cache, CIIN, CIOUT, or a fault of the translation. A bus error in a
+      later cycle makes its entry invalid, ends the burst and is no exception; a second part of the operand there is
+      read again (without CBREQ), where a bus error is the exception.
     - Until the 68030's timing, each further cycle of a burst counts as a fill cycle (a data cycle with the wait
       states of `read32`).
   - Data writes do not change the instruction cache: changed code runs stale until CI,
@@ -968,8 +972,9 @@ From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes
 read, such as `halted()`, `pc()` or `getRegisters()`. Call `busError()` only from the memory callbacks (`read8`,
 `read16`, `write8`, `write16`, `tasRead`, `tasWrite`, on the 68010 and later `cpuSpaceRead`, `cpuSpaceWrite`, and on
 the 68020 and later `read32`, `write32`) and from `interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not
-call `step()`, `run()`, `reset()`, `saveState()`, `loadState()` or `setCacheDisabled()`: a change in the middle of an
-operand would take one part of it from the cache and the other from memory. Do not snoop a line in a `read32()` or
+call `step()`, `run()`, `reset()`, `saveState()`, `loadState()`, `setCacheDisabled()`, `setControlRegisters()`,
+`setMmuRegisters()`, `setBusClass()` or `setPageClass()`: a change in the middle of an operand, a line fill or a burst
+would take one part of it from the cache and the other from memory, or translate or end its cycles in two ways. Do not snoop a line in a `read32()` or
 `write32()` of its own line fill or push: it is in no cache then, so the function does nothing for it, and the rest of
 the push writes old data over that of the device.
 

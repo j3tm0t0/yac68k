@@ -195,8 +195,8 @@ struct ControlRegisters {
     // Cache control register (68020 and later). 68040: bit 31 DE (data cache), bit 15 IE (instruction cache). 68020:
     // bit 0 E (enable), bit 1 F (freeze); setControlRegisters() also acts on bit 2 CE (clear the entry that caar
     // selects, after caar is written) and bit 3 C (clear all entries), as MOVEC does. 68030: E, F, CE and C act on its
-    // instruction cache (EI, FI, CEI, CI); also bit 4 IBE, 8 ED, 9 FD, 12 DBE and 13 WA (its data cache is not there
-    // yet, so CED and CD do nothing). The other bits, the clear bits among them, read 0
+    // instruction cache (EI, FI, CEI, CI, IBE in bit 4); its data cache has bit 8 ED, 9 FD, 10 CED, 11 CD, 12 DBE and
+    // 13 WA. The other bits, the clear bits among them, read 0
     uint32_t cacr = 0;
     uint32_t caar = 0; // cache address register (68020 and 68030)
     uint32_t msp = 0;  // master stack pointer (68020)

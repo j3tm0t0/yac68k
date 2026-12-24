@@ -1051,6 +1051,59 @@ void testBurst() {
         check(name, "cached 1", rd(m.cpu, 4, D32 + 0x44), 0x44454647);
         check(name, "cached 3", rd(m.cpu, 4, D32 + 0x4c), 0x4c4d4e4f);
     }
+    // MOVES never uses a fast page: neither do the beats of its burst, which go to the Bus, asked for CIIN each
+    {
+        const char* name = "burst: MOVES on a fast page";
+        BurstMachine m(ED | DBE);
+        if (!m.ok) return;
+        m68k::ControlRegisters c;
+        m.cpu.getControlRegisters(c);
+        c.sfc = c.dfc = 5;
+        check(name, "setControlRegisters()", m.cpu.setControlRegisters(c), true);
+        static uint8_t page[0x10000];
+        m.cpu.setFastPage(true, 1, page, page); // D32
+        run(m.cpu, {0x0e90, 0x0000}, D32 + 0x48); // MOVES.L (A0),D0
+        check(name, "the value", regs(m.cpu).d[0], mem.get(D32 + 0x48, 4));
+        same(name, calls(), "i 10048 r4 10048 i 1004c r4 1004c i 10040 r4 10040 i 10044 r4 10044");
+    }
+    // With the MMU: the beats are at the physical line (logical page $12 is physical page $13), the entries under the
+    // logical address
+    {
+        const char* name = "burst: translated";
+        BurstMachine m(ED | DBE);
+        if (!m.ok) return;
+        mmuOn(m.cpu);
+        check(name, "the value", rd(m.cpu, 4, 0x12048), mem.get(0x13048, 4));
+        // (the table searches, locked, come before and after)
+        const char* got = calls();
+        check(name, "the beats at $13040", strstr(got, "i 13048 r4 13048 i 1304c r4 1304c i 13040 r4 13040 i 13044 r4 13044") != nullptr, true);
+        check(name, "nothing at $12040", strstr(got, " 1204") != nullptr, false);
+        check(name, "cached under the logical address", rd(m.cpu, 4, 0x12040), mem.get(0x13040, 4));
+        same("burst: translated, a hit", calls(), "");
+    }
+    // The time: each beat is a bus cycle with the wait states of read32. Five of them per cycle: a burst has three
+    // cycles more than the read without CBREQ, so 15 clocks more of them
+    {
+        const char* name = "burst: the time of the beats";
+        uint64_t extra[2];
+        for (int dbe = 0; dbe < 2; dbe++) {
+            uint64_t t[2];
+            for (int w = 0; w < 2; w++) {
+                BurstMachine m(dbe ? ED | DBE : ED);
+                if (!m.ok) return;
+                m68k::BusClass c;
+                c.portWidth = 32;
+                c.termination = 2;
+                c.waits.read32 = (uint8_t)(w ? 5 : 0);
+                check(name, "setBusClass()", m.cpu.setBusClass(1, c), true);
+                const uint64_t before = m.cpu.cycles();
+                rd(m.cpu, 4, D32 + 0x48);
+                t[w] = m.cpu.cycles() - before;
+            }
+            extra[dbe] = t[1] - t[0];
+        }
+        check(name, "the wait states of three more cycles", (unsigned long)(extra[1] - extra[0]), 15);
+    }
 }
 
 void testBurstErrors() {
@@ -1067,6 +1120,24 @@ void testBurstErrors() {
         check(name, "the handler", regs(m.cpu).pc, handler(2));
         setCacr(m.cpu, ED);
         check(name, "the old tag's other long word", cached(m.cpu, D32 + 0x144), dbe == 0);
+    }
+    // A 16-bit port: a bus error in the cycle that only completes the entry (the operand's cycle was good) leaves the
+    // other long words of the line as they were, with or without CBREQ (UM30 6-15: "the corresponding entry")
+    for (int dbe = 0; dbe < 2; dbe++) {
+        const char* name = dbe ? "CBREQ, 16-bit port: bus error in the rest" : "16-bit port: bus error in the rest";
+        BurstMachine m(ED);
+        if (!m.ok) return;
+        rd(m.cpu, 4, D16 + 0x40);
+        rd(m.cpu, 4, D16 + 0x44);
+        setCacr(m.cpu, dbe ? ED | DBE : ED);
+        mem.failAddr = D16 + 0x14a;
+        check(name, "the value", rd(m.cpu, 1, D16 + 0x149), mem.get(D16 + 0x149, 1));
+        check(name, "no exception", regs(m.cpu).pc, CODE + 2);
+        same(name, calls(), "i 50149 r2 50148 r2 5014a");
+        setCacr(m.cpu, ED);
+        check(name, "the old tag's long word at $40", cached(m.cpu, D16 + 0x40), true);
+        check(name, "and at $44", cached(m.cpu, D16 + 0x44), true);
+        check(name, "the new entry is invalid", cached(m.cpu, D16 + 0x148), false);
     }
     // A bus error in a later cycle: no exception, that long word invalid, the burst ends
     for (uint32_t fail : {0x4cu, 0x40u, 0x44u}) {
@@ -1211,6 +1282,18 @@ void testBurstInstructions() {
         same(name, fetches(), "i 104c r4 104c i 1040 r4 1040 i 1044 r4 1044 i 1048 r4 1048");
         nops(m.cpu, CODE + 0x40, 7);
         same("instruction burst: cached", fetches(), "i 1050 r4 1050 i 1054 r4 1054 i 1058 r4 1058 i 105c r4 105c");
+    }
+    // From a fast page: the beats read the page too, no call and no question for CIIN
+    {
+        const char* name = "instruction burst: fast page";
+        BurstMachine m(EI | IBE);
+        if (!m.ok) return;
+        m.cpu.setFastPage(true, 0, mem.m, mem.m); // CODE
+        nops(m.cpu, CODE + 0x48, 1);
+        same(name, fetches(), "");
+        m.cpu.clearFastPages();
+        nops(m.cpu, CODE + 0x40, 3);
+        same("instruction burst: fast page, cached", fetches(), "");
     }
     {
         const char* name = "instruction burst: IBE = 0";
