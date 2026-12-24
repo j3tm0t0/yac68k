@@ -106,13 +106,14 @@ template <int MODEL> void Core<MODEL>::busWriteCycle(uint32_t addr, int n, uint3
 
 // An operand of S bytes at any address
 template <int MODEL> template <int S, bool FAST> uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
+    if (MODEL == 4) return readCycles040<S, FAST>(addr, fc); // src/m68040_fault.inc
     uint32_t v = 0;
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
         CycleClass c;
         const uint8_t* p = cyclePage(a, fc, false, c);
         if (!FAST) p = nullptr;
-        int n = MODEL == 4 ? pieceBytes040(a, left) : cycleBytes(a, fc, p != nullptr, c.width);
+        int n = cycleBytes(a, fc, p != nullptr, c.width);
         if (n > left) n = left;
         chargeCycle(c, n, false);
         uint32_t part;
@@ -131,12 +132,13 @@ template <int MODEL> template <int S, bool FAST> uint32_t Core<MODEL>::readCycle
 }
 
 template <int MODEL> template <int S, bool FAST> void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
+    if (MODEL == 4) return writeCycles040<S, FAST>(addr, v, fc); // src/m68040_fault.inc
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
         CycleClass c;
         uint8_t* p = cyclePage(a, fc, true, c);
         if (!FAST) p = nullptr;
-        int n = MODEL == 4 ? pieceBytes040(a, left) : cycleBytes(a, fc, p != nullptr, c.width);
+        int n = cycleBytes(a, fc, p != nullptr, c.width);
         if (n > left) n = left;
         chargeCycle(c, n, true);
         uint32_t part = v >> (8 * (left - n));

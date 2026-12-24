@@ -222,7 +222,7 @@ int Fpu040::execute(const Command& c, uint32_t address, uint32_t data[3]) {
     if (pending_) return pending_;
     if (c.transfer == kIllegal) return kVectorLineF;
     if (c.transfer == kRegistersIn || c.transfer == kRegistersOut) return kNoException; // not for execute()
-    if (c.transfer == kOperandOut || c.transfer == kControlOut) remember();
+    if (c.transfer == kOperandOut || c.transfer == kControlOut || c.transfer == kUnimplemented) remember();
     if (c.transfer == kControlIn || c.transfer == kControlOut) {
         moveControl(c, data);
         // A frame that nobody saved is no longer that of the last instruction (UM 9-39). It must not stay when FPCR or

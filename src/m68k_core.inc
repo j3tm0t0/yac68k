@@ -64,7 +64,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::writeByteRaw(uint32_t addr, ui
 
 // prog = true: a PC-relative operand read (with the program space FC)
 template <int MODEL> template <int S> YAC68K_HOT uint32_t Core<MODEL>::read(uint32_t addr, bool prog) {
-    int fc = prog ? fcProg() : fcData();
+    int fc = prog && MODEL != 4 ? fcProg() : fcData(); // 68040: operands are data references (UM40 8-28)
     if (MODEL >= 2) return readCycles<S>(addr, fc);
     if (S == 1) return readByteRaw(addr, fc);
     if (addr & 1) addressError(addr, false, prog);
@@ -121,6 +121,7 @@ template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::fetch(uint32_t addr) {
 
 // Take the extension word in IRC and read the next word into IRC
 template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::readExt() {
+    useWord(pc_ + 2);
     uint16_t v = irc_;
     pc_ += 2;
     irc_ = fetch(pc_ + 2);
@@ -143,6 +144,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::prefetch() {
 // from the space that the new SR selects (UM 2-3), so its holding register is emptied
 template <int MODEL> void Core<MODEL>::refetch() {
     if (MODEL >= 2) holdKey_ = 0;
+    if (MODEL == 4) forgetFetch040();
     pc_ += 2;
     ird_ = fetch(pc_);
     irc_ = fetch(pc_ + 2);
@@ -182,6 +184,7 @@ template <int MODEL> void Core<MODEL>::push32(uint32_t v) {
 
 template <int MODEL> uint32_t Core<MODEL>::readPredecLong(int reg) {
     if (MODEL >= 2) {
+        remember040(reg);
         a_[reg] -= 4;
         return read<4>(a_[reg]);
     }
@@ -270,8 +273,8 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
 
 // Group 0 (bus error, address error). Abort the instruction with longjmp
 template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool write, int fc) {
+    if (MODEL == 4 && !inGroup0_) restart040(); // frame $7 (src/m68040_fault.inc)
     if (MODEL >= 2 && busLocked_) lockBus(false); // a bus error in CAS or CAS2 ends the locked sequence
-    if (MODEL == 4 && fpu040_->undo_) fpUndo040(); // an FP instruction that starts again (src/m68040_fp.inc)
     if (inGroup0_) {
         // Another one during exception processing is a double fault: the CPU halts
         halted_ = true;
@@ -390,6 +393,8 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         cycles_ += 4;
         return ATTEND_DONE;
     }
+    // 68040: an opcode whose fetch failed comes before an interrupt (UM40 Table 8-4)
+    if (MODEL == 4 && failedFetch_ && !stopped_) needOpcode040(); // src/m68040_fault.inc
     // Interrupts: level 7 is taken on the edge (NMI)
     if (ipl_ != lastIpl_) {
         if (ipl_ == 7) nmiPending_ = true;
@@ -438,6 +443,10 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     // 68020, until its timing (M10.10): at least 2 clocks, the shortest time in the cache case column of UM section 8
     // (MOVEQ, NOP). Without it, a loop served by the cache would take no time and run() would not return
     if (MODEL >= 2 && cycles_ - start < 2) cycles_ = start + 2;
+    if (MODEL == 4 && writeFaults_) { // the access error, before the trace (src/m68040_fault.inc)
+        finishWrites040(trace && !noTrace_ && traced020());
+        return true;
+    }
     if (trace && !noTrace_) exception(9, pc_, 4); // the trace exception takes 34 cycles
     return true;
 }
@@ -491,6 +500,7 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::ea(int mode, int reg
         return a_[reg];
     case 3: {
         uint32_t a = a_[reg];
+        remember040(reg);
         // Long (An)+ with an odd address: An is not advanced, and the access that follows gives an address error
         if (S == 4 && oddFault(a)) return a;
         a_[reg] += (S == 1 && reg == 7) ? 2 : S;
@@ -498,6 +508,7 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::ea(int mode, int reg
     }
     case 4:
         idle(pdIdle);
+        remember040(reg);
         a_[reg] -= (S == 1 && reg == 7) ? 2 : S;
         if (S != 4) setFaultPc(pc_ + 4); // byte / word -(An): PC advances while An decrements (bytes: bus errors only)
         return a_[reg];
@@ -714,5 +725,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68020_cop.inc"
 #include "m68030_mmu.inc"
 #include "m68040_core.inc"
+#include "m68040_fault.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

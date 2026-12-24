@@ -14,6 +14,7 @@ template <int MODEL> void Core<MODEL>::opPrivileged040(uint16_t op) {
 // code is an illegal instruction. The bits that a register does not have are ignored on a write and read 0 (a choice;
 // UM40 3-3 asks for zeros in bits 8-0 of the root pointers)
 template <int MODEL> void Core<MODEL>::movec040(uint16_t op) {
+    useWord(pc_ + 2);
     const uint16_t ext = irc_;
     Mmu040Registers& m = unit040_->mmu_;
     uint32_t* reg = nullptr; // where the register is, and the bits that it has
@@ -63,6 +64,7 @@ template <int MODEL> void Core<MODEL>::bkpt040(uint16_t op) {
 // DBcc. An odd target is an address error also when it is not reached, as for Bcc (UM40 8-8; for DBcc a choice), with
 // the count done
 template <int MODEL> void Core<MODEL>::dbcc040(uint16_t op) {
+    useWord(pc_ + 2);
     const uint32_t target = pc_ + 2 + sext16(irc_);
     bool taken = false;
     if (!cond((op >> 8) & 15)) {

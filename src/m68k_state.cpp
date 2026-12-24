@@ -63,6 +63,7 @@ void CpuCore::setRegisters(const Registers& r) {
     holdKey_ = 0; // the next fetch comes from the new PC
     halted_ = stopped_ = false;
     copState_ = COP_NONE; // a coprocessor instruction that waited is given up: the registers say what runs next
+    failedFetch_ = 0;
     updateAttention();
     inGroup0_ = false;
     faultPcSet_ = false;
@@ -300,6 +301,7 @@ void CpuCore::saveState(CpuState& s) const {
     s.copFormat = copState_ == COP_RESTORE ? copFormat_ : 0; // only FRESTORE uses it
     s.copPc = cop ? copPc_ : 0;
     s.copEa = cop ? copEa_ : 0;
+    s.failedFetch = failedFetch_;
 }
 
 bool CpuCore::validState(const CpuState& s) {
@@ -313,6 +315,8 @@ bool CpuCore::validState(const CpuState& s) {
     // A coprocessor instruction waits on the 68020 and 68030 only. The 68040 has no coprocessor interface and no CAAR
     if ((!m68020 || s.model == Model::M68040) && s.copState != COP_NONE) return false;
     if (s.model == Model::M68040 && s.caar != 0) return false;
+    // Bit 0 is set in every value but 0
+    if (s.failedFetch != 0 && (s.model != Model::M68040 || !(s.failedFetch & 1))) return false;
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 and later
     if (!m68020 && (s.holdValid || (s.holdAddr | s.holdData) != 0)) return false;
     if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020) return false; // setCacheDisabled()
@@ -386,6 +390,7 @@ void CpuCore::assignState(const CpuState& s) {
     copFormat_ = v5 ? s.copFormat : 0;
     copPc_ = v5 ? s.copPc : 0;
     copEa_ = v5 ? s.copEa : 0;
+    failedFetch_ = v5 ? s.failedFetch : 0;
     updateAttention();
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
 }

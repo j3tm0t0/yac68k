@@ -471,6 +471,7 @@ bool start040(m68k::Cpu& cpu) {
   transparent translation registers and leaves the rest (UM40 3-31).
 - CACR has DE (bit 31) and IE (15), without effect so far. There is no CAAR: `setControlRegisters()` and `loadState()`
   refuse a nonzero one.
+- Operands with a PC-relative address are data for the Bus too, function codes 1 and 5 (UM40 8-28).
 - Bus: every operand is split into aligned bytes, words and long words, in ascending order, each as large as possible
   (UM40 7-6, 7-7). `Bus::portWidth()` is not called and `BusClass::portWidth` is ignored; the wait states of a class
   count.
@@ -484,7 +485,7 @@ bool start040(m68k::Cpu& cpu) {
   the second operand, to its address (a choice: PRM 4-68 names the first operand).
 - BKPT makes one `cpuSpaceRead(0, 1, value)` (UM40 7-35) and is always an illegal instruction exception.
 - Exceptions:
-  - RTE takes formats $0 to $3 ($3 is 12 bytes). All others are format errors, for now also $7.
+  - RTE takes formats $0 to $3 ($3 is 12 bytes) and $7. All others are format errors.
   - An odd instruction address is an address error with frame $2: the stacked PC is that of the instruction that caused
     it, +$08 has the address with bit 0 cleared (UM40 8-8, 8-22). The instruction completes first (a choice, by "after
     the currently executing instructions have completed", UM40 8-8): BSR and JSR have pushed, RTS has popped, DBcc has
@@ -502,8 +503,26 @@ bool start040(m68k::Cpu& cpu) {
 - FP instructions: the hardware's part of them, with exceptions, FSAVE and FRESTORE. Link `yac68k::fpu_040` as well, or
   add `YAC68K_FPU_040_SOURCES` (`YAC68K_FPU_040_SRCS` with Make). What is left to software, and the choices:
   [docs/fpu.md](docs/fpu.md#in-the-cpu). The registers of the FPU are not part of `CpuState`.
-- Not yet: translation, the MMU and cache instructions, MOVE16, the caches, saving the state of the FPU, the access
-  error frame $7 (a bus error still stacks the 68000's frame), and the 68040 timing. The design is in #17.
+- Bus errors are access errors with frame $7 (60 bytes; UM40 8-6, 8-24 to 8-31). RTE repeats no access, so the handler
+  has to do the writes that the frame lists as pending (UM40 8-29): write-back 1 is the write that failed,
+  write-back 3 the one after it. The manual leaves the stacked PC to the pipeline; the first four points are choices:
+  - A read that fails: PC of the instruction, with the registers as before it; it runs again after RTE.
+  - A write that fails: PC of the next instruction. The instruction is complete, and does not make its other writes on
+    the Bus (CAS2, UNPK, a bit field of 3 or 5 bytes).
+  - MOVEM, MOVEP and FP instructions that write to memory run again; the write is in the frame, unless it goes to where
+    the frame itself is. For MOVEM the frame has the CM bit and the address, An for (An)+ and -(An).
+  - An access of another exception fails: that exception comes again after RTE, without a write-back. After a trace
+    exception, or if the write of a traced instruction fails, the CT bit is set.
+  - An instruction fetch that fails counts only when the word is needed (UM40 8-6). Until then no further words are
+    fetched. `CpuState::failedFetch` has the address.
+  - RTE goes on as CP, CU, CT or CM say, the first of them if there are several (undefined in the manual). CM runs the
+    MOVEM in the same step, and has no effect on another instruction. The CPU never sets CP and CU.
+  - The fault address is the first byte of the operand, or the long word of a fetch. Fields without a meaning are 0. The
+    arguments of `Cpu::busError()` are not used.
+  - A bus error or an odd vector during an access error, an address error or reset, the fetches at the handler's
+    address included, halts the CPU.
+- Not yet: translation (so no page faults in frame $7), the MMU and cache instructions, MOVE16, the caches, saving the
+  state of the FPU, and the 68040 timing. The design is in #17.
 
 ### Running: reset(), step() and run()
 
