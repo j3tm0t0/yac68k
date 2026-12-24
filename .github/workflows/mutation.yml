@@ -1,0 +1,36 @@
+name: Mutations
+
+# The full run of tests/mutation/run.py (docs/testing.md), which takes hours on one machine: by hand on a branch, or by
+# a push to a branch mutation-*, on 16 machines
+on:
+  workflow_dispatch:
+  push:
+    branches: ['mutation-*']
+
+permissions:
+  contents: read
+
+jobs:
+  mutations:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run
+        env:
+          CXX: clang++
+        run: |
+          set -o pipefail
+          python3 -u tests/mutation/run.py --shard ${{ matrix.shard }}/16 --jobs 4 | tee mutation.log
+          tail -1 mutation.log >> "$GITHUB_STEP_SUMMARY"
+
+  mutations-ok:
+    if: always()
+    needs: mutations
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.mutations.result }}" = success
