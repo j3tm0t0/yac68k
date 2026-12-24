@@ -1,6 +1,6 @@
 // MC68020 integer instructions that the 68000 and 68010 do not have: Core<MODEL> with MODEL >= 2 (included from
 // m68k_core.inc). PRM section 4; the decisions where the manual leaves a result undefined are in the README ("CPU
-// model"). The clocks are placeholders until the 68020 timing (M10.10): each instruction costs its bus cycles only.
+// model"). Their time comes from the tables of UM section 8 (src/m68020_timing.inc).
 
 namespace m68k {
 namespace detail {
@@ -42,6 +42,7 @@ template <int MODEL> void Core<MODEL>::opDivL(uint16_t op) {
     const uint32_t s = readOperand<4>(MODE, REG, addr);
     const int dq = (ext >> 12) & 7, dr = ext & 7;
     const bool sgn = (ext & 0x0800) != 0, wide = (ext & 0x0400) != 0;
+    t020_.var = sgn; // the timing's case (src/m68020_timing.inc)
     if (s == 0) {
         flagC_ = 0;
         exception(5, pc_ + 2, 0);
@@ -102,6 +103,7 @@ template <int MODEL> void Core<MODEL>::opChkL(uint16_t op) {
 // (undefined)
 template <int MODEL> template <int S> void Core<MODEL>::opChk2(uint16_t op) {
     const uint16_t ext = readExt();
+    t020_.var = (ext >> 11) & 1; // CHK2: the timing's case
     const int mode = MODE, reg = REG;
     const uint32_t addr = ea<S>(mode, reg);
     const bool prog = mode == 7 && (reg == 2 || reg == 3);
@@ -286,6 +288,7 @@ template <int MODEL> void Core<MODEL>::opBitField(uint16_t op) {
         const int bit = (int)(o - bytes * 8);
         addr = ea<1>(mode, reg) + (uint32_t)bytes;
         n = (bit + width + 7) / 8;
+        t020_.var = n == 5; // the timing's case
         shift = n * 8 - bit - width;
         const bool prog = mode == 7 && (reg == 2 || reg == 3); // the reading ones take PC-relative modes
         data = bfRead(addr, n, prog ? fcProg() : fcData());

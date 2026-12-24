@@ -95,7 +95,7 @@ template <int MODEL> void Core<MODEL>::cpuWrite020(uint32_t addr, int size, uint
 template <int MODEL> uint32_t Core<MODEL>::readRest020(int n, uint32_t addr, int fc) {
     if (fc == 7) { // CPU space: one call, the whole operand (n is its size: CPU space has no partial operand)
         uint32_t v = 0;
-        cycles_ += 4;
+        plainCycle(false);
         if (!bus_->cpuSpaceRead(addr & busMask(), n, v)) busError(addr & busMask(), false, 7);
         return v & bytesMask(n);
     }
@@ -113,7 +113,7 @@ template <int MODEL> uint32_t Core<MODEL>::readRest020(int n, uint32_t addr, int
 
 template <int MODEL> void Core<MODEL>::writeRest020(int n, uint32_t addr, uint32_t v, int fc) {
     if (fc == 7) {
-        cycles_ += 4;
+        plainCycle(true);
         if (!bus_->cpuSpaceWrite(addr & busMask(), n, v & bytesMask(n))) busError(addr & busMask(), true, 7);
         return;
     }
@@ -440,6 +440,7 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
 }
 
 // The instruction run again after deferFetch020() (from run() and step(), after their setjmp)
+// The time: a unit of its own, as in execOne(); that of the run the fault ended is not counted, but its wait states
 template <int MODEL> void Core<MODEL>::rerunFetch020() {
     prefetchRerun_ = false;
     const uint16_t op = ird_;
@@ -448,11 +449,18 @@ template <int MODEL> void Core<MODEL>::rerunFetch020() {
     noTrace_ = false;
     faultPcSet_ = false;
     beginInstr020(op);
+    beginTiming020();
+    t020_.op = op;
     handlers_[index_[op]](this, op);
+    endInstr020();
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;
     movemResume_ = false;
-    if (trace && !noTrace_) exception(9, pc_, 4);
+    if (trace && !noTrace_ && traced020()) {
+        beginTrace020();
+        exception(9, pc_, 4);
+        finishTiming020();
+    }
     imgKey_[0] = imgKey_[1] = 0; // the images of a $B frame were for this run only
     fetchHook_ = pfMark_[0] != 0;
     if (pipeFault_) pipeBoundary020();
@@ -460,7 +468,16 @@ template <int MODEL> void Core<MODEL>::rerunFetch020() {
 
 // The $A frame at the instruction boundary (vector 2 or 3), stacked PC the next instruction. An odd PC: RC and RB set
 // (UM 6-22: "either RB and RC are set, or only RC"), FC and FB clear (address errors set no fault bit)
+template <int MODEL> void Core<MODEL>::trace020() {
+    if (t020_.counting) finishTiming020(); // the time of the RTE, then the trace, as execOne() does
+    beginTrace020();
+    exception(9, pc_, 4); // execOne() ends the trace's unit
+}
+
+// The time: Bus Cycle Fault (Short), UM 8-40, a unit of its own (after the instruction's, if it has not ended)
 template <int MODEL> void Core<MODEL>::frameA020(int vector, uint16_t ssw) {
+    if (t020_.counting) finishTiming020();
+    faultTiming020(vector, false);
     clearFaults020();
     updateAttention();
     istate_ = 0;
@@ -483,6 +500,7 @@ template <int MODEL> void Core<MODEL>::frameA020(int vector, uint16_t ssw) {
     for (int i = 0; i < FRAME_A_SIZE / 2; i += 2) write<4>(sp + 2 * (uint32_t)i, (uint32_t)w[i] << 16 | w[i + 1]);
     jumpVector(read<4>(vectorAddress(vector)));
     inGroup0_ = false;
+    finishTiming020();
 }
 
 // ---------------------------------------------------------------- $B
@@ -501,6 +519,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     copDialog_ = false;
     const bool cir = dialog && !data && fc == 7; // an access to the coprocessor's interface registers
     if (!data && !used && !dialog) deferFetch020(addr, fc); // returns if the fault is taken now
+    faultTiming020(vector, true); // the unit becomes the exception processing: Bus Cycle Fault (Long), UM 8-40
     const bool locked = data && opLock_ != 0xffff;
     const uint16_t lock = opLock_;
     keepMovem020();
@@ -738,7 +757,7 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         if (startSr & 0x8000) { // traced with T1 (it is not a change of flow for T0)
             frameInstr_ = instr;
             traceFlow_ = false;
-            exception(9, pc_, 4);
+            trace020();
         }
         return;
     }
@@ -748,7 +767,7 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         if (w[0x08 / 2] & 0x200) {
             frameInstr_ = (uint32_t)w[0x30 / 2] << 16 | w[0x32 / 2];
             traceFlow_ = false; // it was taken
-            exception(9, pc_, 4);
+            trace020();
         }
         return;
     }
@@ -793,7 +812,7 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     movemResume_ = false;
     imgKey_[0] = imgKey_[1] = 0;
     fetchHook_ = pfMark_[0] != 0;
-    if ((startSr & 0xc000) && !noTrace_) exception(9, pc_, 4); // traced as it was at its start
+    if ((startSr & 0xc000) && !noTrace_ && traced020()) trace020(); // traced as it was at its start
     noTrace_ = true;
     if (pipeFault_) pipeBoundary020();
 }

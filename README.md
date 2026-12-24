@@ -222,15 +222,14 @@ RTE with format $0, the format error exception for other formats, MOVEC, RTD, MO
 privileged instruction (MOVE from SR and MOVE from CCR, and on the 68010 also CLR and Scc, write their operand without
 reading it first, with the cycles of the 68010's tables), MOVES (cycles of UM Table 9-16; it never uses the fast
 pages), and BKPT (a breakpoint acknowledge cycle through `cpuSpaceRead()`, then the illegal instruction exception; 46
-cycles, where UM Table 9-19 prints an impossible 45). The cycles of the 68010 follow UM Tables 9-1 to 9-19 outside
-loop mode, as corrected in `tests/m68010/timing_tables.h`. For MULS and MULU the tables give only a maximum, which is
+cycles, where UM Table 9-19 prints an impossible 45). The cycles of the 68010 follow UM Tables 9-1 to 9-19 (in loop
+mode Tables 9-3, 9-5, 9-7, 9-11, 9-13 and 9-17), as corrected in `tests/m68010/timing_tables.h`. For MULS and MULU the tables give only a maximum, which is
 the time for any operand here: MULS 42, MULU 40; DIVU 108 and DIVS 122 also on overflow.
 
 The 68010 runs slower than the 68000, mainly because of what continuing an instruction after a bus error needs (see
 below): at the start of each instruction it keeps the registers, and it counts each bus cycle. Against the 68000 in
 the same build, for the same work (`yac68k_bench fixed`, instructions retired and cycles elapsed on an Apple M-series
-host): `run()` through the bus +34 % instructions and +70 % cycles, `run()` with fast pages +36 % and +124 %, `step()`
-+32 % and +61 %. The 68000 itself is not slowed by the 68010 being in the build.
+host): `run()` through the bus +37 % instructions, `run()` with fast pages +40 %, `step()` +34 %. The 68000 itself is not slowed by the 68010 being in the build.
 
 Bus and address errors on the 68010 push the 29-word format $8 frame (UM 6.3.9.2, Figures 6-8 and 6-9) in 126 cycles
 after the faulting access, the value of UM Table 9-19 as it is (the 68000's 54 here are derived differently). The fault
@@ -262,14 +261,14 @@ What the frame keeps for this (version 1):
 
 | Offset | Content |
 | --- | --- |
-| +26 | bits 13-10 the version (1); 9 kind 1: out of STOP; 8-4 MOVEM to registers: the registers loaded; 4 kind 1: a level 7 interrupt; 3 kind 1: a trace; 2-0 the kind |
+| +26 | bit 15 0; 14 loop mode (kinds 0 and 3); bits 13-10 the version (1); 9 kind 1: out of STOP; 8-4 MOVEM to registers: the registers loaded; 4 kind 1: a level 7 interrupt; 3 kind 1: a trace; 2-0 the kind |
 | +28, +30 | the address of the instruction |
 | +32 | its first word |
 | +34 | IRC at its start |
 | +36 | SR at its start |
 | +38, +40 | the SSP at its start, less the end of this frame |
 | +42 | bits 7-0 the bus cycles completed, bits 15-8 how many of them were reads |
-| +44 to +56 | the data of those reads (MOVEM to registers: after the address of its first transfer) |
+| +44 to +56 | the data of those reads (MOVEM to registers: after the address of its first transfer); the DBcc in loop mode: the looped instruction at +56 |
 
 Kinds: 0 an instruction; 1 the exception processing between two instructions (an interrupt, a trace): RTE goes back to
 where it started, so an interrupt still requested is taken again, and a trace exception is taken again; an interrupt
@@ -302,7 +301,22 @@ most 8 of them run one in the other; then the format error.
 What is not a logged bus cycle happens again when the instruction runs again: the CPU space cycle of BKPT (its
 callback is called again) and the reset of RESET (`Bus::resetDevices()`). After a fault while an interrupt is
 stacked (kind 1), the interrupt is taken again only if it is still requested: a device that dropped its request after
-the acknowledge loses it. Not yet: loop mode.
+the acknowledge loses it.
+
+Loop mode (UM appendix A): a DBcc that branches back to the instruction just before it (displacement -4), not traced,
+with an instruction of UM Table A-1 there. The branch reads the instruction and the DBcc's first word again, as usual;
+if they are a loopable instruction and the same DBcc, loop mode starts there (A-2: the two "are each fetched twice when
+the loop is entered"), so the displacement word is read once and the next pass is already in loop mode. In loop mode
+the looped instruction and the DBcc make no instruction fetch, and each pass takes the cycles of the loop mode tables
+(waits added with `addCycles()` come on top). A pending interrupt is taken after the DBcc, not between the looped
+instruction and the DBcc (A-2; before loop mode, the two are ordinary instructions). The loop ends when the DBcc does
+not branch (it then reads the two words after it), and on any exception; when RTE goes on with the instruction after a
+bus or address error, it stays in loop mode, and the loop is not read again (A-2). The manuals leave open, and this
+core chooses: where the frame keeps the loop state (bit 14 of the word at +26, and for the DBcc the looped instruction
+at +56; RTE refuses a frame with bit 15 set), and the clocks of the pass that RTE goes on with: those of the table,
+counted from the end of the RTE. `CpuState` keeps the loop state; `setRegisters()`, `reset()` and `setModel()` to
+another model end the loop. Code that the looped instruction changes before the branch reads it is not looped; once in
+loop mode nothing is read, so a later change of the loop's three words is not seen.
 
 The 68020 is at its start (#14); for now it runs as the 68010 above, with these differences:
 
@@ -314,7 +328,54 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   `read8`, `read16` or the new `read32` (and the writes), or two calls where no single one fits: 3 bytes, or 2 bytes at
   an address 4n+1. `read16` / `write16` always get an even address, `read32` / `write32` a multiple of 4. The default
   `read32` / `write32` make two 16-bit calls, high word first: a wait added with `addCycles()` in `read16` then counts
-  twice for one cycle, so override `read32` or give the area a 16-bit port. Each bus cycle costs 4 clocks for now.
+  twice for one cycle, so override `read32` or give the area a 16-bit port.
+- Time (UM section 8): the manual gives no exact clock counts, only for each instruction a best case, a cache case
+  and a worst case. yac68k charges an instruction (or the processing of an interrupt or trace) when it ends: the
+  cache-case time of its row and of its effective address, for each long word of code really fetched from the Bus a
+  share of the worst case's extra time, 3 clocks for each bus cycle beyond the table's (a misaligned operand, a
+  narrow port), less an overlap after an instruction whose last data bus cycle was a write (1 clock plus the wait
+  states of that write; the fetches of code after it do not count), and never below the best case. Wait states are
+  added to `cycles()` when their bus cycle happens. So the bus cycles, their order and the cache hits are exact, but
+  the times of single instructions are approximate. In a Bus call during an instruction, `cycles()` is the time at the
+  start of the instruction plus the wait states so far.
+  - The examples of UM 8-4 to 8-11 (Table 8-1: `MOVE.L D4,(A1)+`, `ADD.L D4,D5`, `MOVE.L (A1),-(A2)`,
+    `ADD.L D5,D6`; 32-bit memory) in clocks, for each instruction:
+
+    | Example | Manual | yac68k | The rule behind the difference |
+    | --- | --- | --- | --- |
+    | 1: no cache, odd word | 6 0 9 1 = 16 | 4 2 7 2 = 15 | A long word of code costs the share (WC - CC) / p of the instruction that fetches it (ADD #2 and ADD #4, 1 clock each); in the manual a prefetch takes its 3 bus clocks where it falls, and delays the data cycles of MOVE #1 and MOVE #3. The overlap is 1 clock; the manual's write of MOVE #1 hides all of ADD #2 |
+    | 2: no cache, even word | 4 3 6 3 = 16 | 5 1 9 1 = 16 | The same total. The long words of code are fetched by the MOVEs here (1 and 2 clocks), by the ADDs in the manual; the overlap after each MOVE is 1 clock |
+    | 3: cache | 4 0 7 1 = 12 | 4 1 7 1 = 13 | The overlap after the write of MOVE #1 is 1 clock; in the manual ADD #2 (2 clocks) runs entirely during the 3 clocks of that write |
+    | 4: cache, 1 wait state | 5 0 8 0 = 13 | 5 0 9 0 = 14 | Every wait state is added when its bus cycle happens; in the manual the waits fall where the bus would be idle anyway (UM 8-8), so 1 of the 2 waits of MOVE #3 adds no time |
+
+    None of these is a slip in a rule: each follows from charging an instruction by its own table row and bus cycles,
+    which the timeline of the examples does not do (UM 8-9: exact timing from the tables is impossible). The overlap of
+    1 clock fits the four totals best: they are off by 3 clocks in all, by 9, 7 and 9 with 0, 2 and 3. Hiding wait
+    states as in example 4 would need the internal steps of each instruction, which the tables do not give.
+  - `cycles()` never goes back, between any two Bus calls or instructions, the overlap included: an instruction adds
+    0 clocks or more. One that follows a write may add 0 (UM 8-5); time advances over any two instructions.
+  - Choices where the tables say nothing: an exception that an instruction takes after it started (CHK, CHK2,
+    division by zero, the format error) adds the trap time of TRAPcc (UM 8-39) to the instruction's; a bus error
+    ($B frame) takes Bus Cycle Fault (Long) (UM 8-40) in place of the instruction it ends; the $A frame (an odd
+    target, a failed fetch of the next opcode, taken at the instruction boundary) takes Bus Cycle Fault (Short) as a
+    unit of its own after the instruction's; a fetch fault that is deferred ends nothing: the instruction that runs
+    again is timed as a new one (the wait states of the first run stay); RTE of $A and $B takes RTE (Short Fault)
+    and RTE (Long Fault), and the instruction that RTE of $B runs again is part of that unit, its bus cycles beyond
+    the row's reads 3 clocks each; BKPT adds its row
+    (UM 8-39) to the time of the instruction that its breakpoint cycle gives, or, when nothing answers, to the time
+    of the illegal instruction exception; RTE takes the row of the frame that ends it, plus RTE (Throwaway) for each
+    throwaway frame before it (UM 8-40); RTE that takes the format error (a format without a row: 3 to 8, $C to $F,
+    or a ninth throwaway frame) takes 3 clocks for each of its bus cycles and those of the format error, without the
+    trap time or BKPT's row; so does a coprocessor instruction (UM section 8 has no rows for them), with the
+    exceptions that the coprocessor asks for and the trap of cpTRAPcc, while line F (without an answer, or as the
+    vector that the coprocessor asks for), a privilege violation and a bus error keep their rows; NBCD in memory is
+    timed as NEG, EXTB.L and CHK.L as EXT and CHK, MOVE from CCR as MOVE from SR; the two CALLM rows that UM 8-38
+    prints alike are told apart by their reads (5: no change of stack, 6: a change). Four rows of the immediate
+    tables have labels that do not say which cell they are (UM 8-15, 8-17, 8-18; `tools/timing020/gen.py` names
+    them) and are not used; for those cells, and for the kinds the immediate tables do not list (An, and -(An) in
+    the calculate tables), the time is the table without immediate plus the immediate's row with Dn. The tables are
+    in `tools/timing020/um20-section8.tsv`.
+  - Outside an instruction (reset, a halted or stopped CPU) a bus cycle takes 4 clocks, as before.
 - Bus classes and fast pages above 16 MB need an extension block, memory that you give the CPU (optional):
 
   ```cpp
@@ -502,7 +563,8 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     address registers. The operand register ($10) gets long words, then one call of 1 or 2 bytes for the rest; 3
     bytes are a word at $10 and a byte at $12, the bus cycles to a 16-bit port, as `cpuSpaceRead()` /
     `cpuSpaceWrite()` have no size 3 (a choice). The value is in the low bytes of `value`, as for MOVES. Each access
-    costs 4 clocks for now.
+    is a bus cycle; UM section 8 has no rows for these instructions, so one takes 3 clocks for each of its bus cycles
+    (README, "Time (UM section 8)").
   - cpGEN, cpBcc, cpScc, cpDBcc, cpTRAPcc, cpSAVE and cpRESTORE. If the first access of an instruction gets no answer
     (the call returns false, as by default, or calls `Cpu::busError()`), the instruction is a line F exception, frame
     $0 with its address: a program without a coprocessor runs as before. Types 6 and 7 and encodings that fit no
@@ -539,9 +601,6 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   - A bus error in the middle of the dialog (after the first access), also on an instruction fetch, is taken at once:
     $B with an empty log, whose RTE is a format error, as the accesses to the coprocessor are not logged. Not yet:
     continuing an instruction after it (#222).
-- Not yet: the 68020 timing (the new instructions and the exceptions take only their bus cycles and the internal
-  cycles of the 68010, and a cache hit takes none; until then every 68020 instruction takes at least 2 clocks, the
-  shortest cache-case time in UM section 8, so that a loop served by the cache still advances `run()`).
 
 ### Running: reset(), step() and run()
 

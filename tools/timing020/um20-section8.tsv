@@ -1,0 +1,877 @@
+page	section	table	row	bc	bc_r	bc_p	bc_w	cc	cc_r	cc_p	cc_w	wc	wc_r	wc_p	wc_w	note
+8-13	8.2.1	Fetch Effective Address	Dn	0	0	0	0	0	0	0	0	0	0	0	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	An	0	0	0	0	0	0	0	0	0	0	0	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	(An)	3	1	0	0	4	1	0	0	4	1	0	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	(An)+	4	1	0	0	4	1	0	0	4	1	0	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	–(An)	3	1	0	0	5	1	0	0	5	1	0	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	(d16,An) of (d16,PC)	3	1	0	0	5	1	0	0	6	1	1	0	"of" (not "or") as printed; checked in PDF
+8-13	8.2.1	Fetch Effective Address	(xxx).W	3	1	0	0	4	1	0	0	6	1	1	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	(xxx).L	3	1	0	0	4	1	0	0	7	1	1	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	#<data>.B	0	0	0	0	2	0	0	0	3	0	1	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	#<data>.W	0	0	0	0	2	0	0	0	3	0	1	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	#<data>.L	0	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	(d8,An,Xn) or (d8,PC,Xn)	4	1	0	0	7	1	0	0	8	1	1	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	(d16,An,Xn) or (d16,PC,Xn)	4	1	0	0	7	1	0	0	9	1	1	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	(B)	4	1	0	0	7	1	0	0	9	1	1	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	(d16,B)	6	1	0	0	9	1	0	0	12	1	1	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	(d32,B)	10	1	0	0	13	1	0	0	16	1	2	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	([B],I)	9	2	0	0	12	2	0	0	13	2	1	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	([B],I,d16)	11	2	0	0	14	2	0	0	16	2	1	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	([B],I,d32)	11	2	0	0	14	2	0	0	17	2	2	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	([d16,B],I)	11	2	0	0	14	2	0	0	16	2	1	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	([d16,B],I,d16)	13	2	0	0	16	2	0	0	19	2	2	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	([d16,B],I,d32)	13	2	0	0	16	2	0	0	20	2	2	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	([d32,B],I)	15	2	0	0	18	2	0	0	20	2	2	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	([d32,B],I,d16)	17	2	0	0	20	2	0	0	22	2	2	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	([d32,B],I,d32)	17	2	0	0	20	2	0	0	24	2	3	0	checked in PDF
+8-13	8.2.1	Fetch Effective Address	#legend													B = Base address; 0, An, PC, Xn, An + Xn. Form does not affect timing. / I = Index; 0, Xn / NOTE: Xn cannot be in B and I at the same time. Scaling and size of Xn do not affect timing. | checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.W,Dn	0	0	0	0	2	0	0	0	3	0	1	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.L,Dn	1	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.W,(An)	3	1	0	0	4	1	0	0	4	1	1	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.L,(An)	3	1	0	0	4	1	0	0	7	1	1	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.W,(An)+	4	1	0	0	6	1	0	0	7	1	1	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.L,(An)+	5	1	0	0	8	1	0	0	9	1	1	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.W,–(An)	3	1	0	0	5	1	0	0	6	1	1	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.L,–(An)	4	1	0	0	7	1	0	0	8	1	1	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.W,(bd,An)	3	1	0	0	5	1	0	0	7	1	1	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.L,(bd,An)	4	1	0	0	7	1	0	0	10	1	2	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.W,xxx.W	3	1	0	0	5	1	0	0	7	1	1	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.L,xxx.W	4	1	0	0	7	1	0	0	10	1	2	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.W,xxx.L	3	1	0	0	6	1	0	0	10	1	2	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.L,xxx.L	4	1	0	0	8	1	0	0	12	1	2	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.W,#<data>.B,W	0	0	0	0	4	0	0	0	6	0	2	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.L,#<data>.B,W	1	0	0	0	6	0	0	0	8	0	2	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.W,#<data>.L	0	0	0	0	6	0	0	0	8	0	2	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.L,#(data>.L	1	0	0	0	8	0	0	0	10	0	2	0	"#(data>" as printed; checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.W,(d8,An,Xn) or (d8,PC,Xn)	4	1	0	0	9	1	0	0	11	1	2	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.L,(d8,An,Xn) or (d8,PC,Xn)	5	1	0	0	11	1	0	0	13	1	2	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.W,(d16,An,Xn) or (d16,PC,Xn)	4	1	0	0	9	1	0	0	12	1	2	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.L,(d16,An,Xn) or (d16,PC,Xn)	5	1	0	0	11	1	0	0	15	1	2	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.W,(B)	4	1	0	0	9	1	0	0	12	1	1	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.L,(B)	5	1	0	0	11	1	0	0	14	1	2	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.W,(bd,PC)	10	1	0	0	15	1	0	0	19	1	3	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.L,(bd,PC)	11	1	0	0	17	1	0	0	21	1	3	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.W,(d16,B)	6	1	0	0	11	1	0	0	15	1	2	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.L,(d16,B)	7	1	0	0	13	1	0	0	17	1	2	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.W,(d32,B)	10	1	0	0	15	1	0	0	19	1	3	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.L,(d32,B)	11	1	0	0	17	1	0	0	21	1	3	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.W,([B],I)	9	2	0	0	14	2	0	0	16	2	2	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.L,([B],I)	10	2	0	0	16	2	0	0	18	2	2	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.W,([B],I,d16)	11	2	0	0	16	2	0	0	19	2	2	0	checked in PDF
+8-14	8.2.2	Fetch Immediate Effective Address	#<data>.L,([B],I,d16)	12	2	0	0	18	2	0	0	21	2	2	0	checked in PDF
+8-15	8.2.2	Fetch Immediate Effective Address	#<data>.W,([B],I,d32)	11	2	0	0	16	2	0	0	20	2	2	0	checked in PDF
+8-15	8.2.2	Fetch Immediate Effective Address	#<data>.L,([d16,B],I,d32)	12	2	0	0	18	2	0	0	22	2	3	0	printed with [d16,B] although the .W row above is ([B],I,d32); checked in PDF
+8-15	8.2.2	Fetch Immediate Effective Address	#<data>.W,([d16,B],I)	11	2	0	0	16	2	0	0	19	2	2	0	checked in PDF
+8-15	8.2.2	Fetch Immediate Effective Address	#<data>.L,([d16,B],I)	12	2	0	0	18	2	0	0	21	2	2	0	checked in PDF
+8-15	8.2.2	Fetch Immediate Effective Address	#<data>.W,([d16,B],I,d16)	13	2	0	0	18	2	0	0	22	2	2	0	checked in PDF
+8-15	8.2.2	Fetch Immediate Effective Address	#<data>.L,([d16,B],I,d16)	14	2	0	0	20	2	0	0	24	2	3	0	checked in PDF
+8-15	8.2.2	Fetch Immediate Effective Address	#<data>.W,([d32,B],I)	15	2	0	0	20	2	0	0	23	2	3	0	checked in PDF
+8-15	8.2.2	Fetch Immediate Effective Address	#<data>.L,([d32,B],I)	16	2	0	0	22	2	0	0	25	2	3	0	checked in PDF
+8-15	8.2.2	Fetch Immediate Effective Address	#<data>.W,([d32,B],I,d16)	17	2	0	0	22	2	0	0	25	2	3	0	checked in PDF
+8-15	8.2.2	Fetch Immediate Effective Address	#<data>.L,([d32,B],I,d16)	18	2	0	0	24	2	0	0	27	2	3	0	checked in PDF
+8-15	8.2.2	Fetch Immediate Effective Address	#<data>.W,([d32,b],I,d32)	17	2	0	0	22	2	0	0	27	2	3	0	lower-case b as printed; checked in PDF
+8-15	8.2.2	Fetch Immediate Effective Address	#<data>.L,([d32,b],I,d32)	18	2	0	0	24	2	0	0	29	2	4	0	lower-case b as printed; checked in PDF
+8-15	8.2.2	Fetch Immediate Effective Address	#legend													B = Base address; 0, An, PC, Xn, An + Xn. Form does not affect timing. / I = Index; 0, Xn / NOTE: Xn cannot be in B and I at the same time. Scaling and size of Xn do not affect timing. | checked in PDF
+8-16	8.2.3	Calculate Effective Address	Dn	0	0	0	0	0	0	0	0	0	0	0	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	An	0	0	0	0	0	0	0	0	0	0	0	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	(An)	2	0	0	0	2	0	0	0	2	0	0	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	(An)+	2	0	0	0	2	0	0	0	2	0	0	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	–(An)	2	0	0	0	2	0	0	0	2	0	0	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	(d16,An) or (d16,PC)	2	0	0	0	2	0	0	0	3	0	1	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	<data>.W	2	0	0	0	2	0	0	0	3	0	1	0	printed without # (this table has no (xxx).W/(xxx).L rows); checked in PDF
+8-16	8.2.3	Calculate Effective Address	<data>.L	1	0	0	0	4	0	0	0	5	0	1	0	printed without # (this table has no (xxx).W/(xxx).L rows); checked in PDF
+8-16	8.2.3	Calculate Effective Address	(d8,An,Xn) or (d8,PC,Xn)	1	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	(d16,An,Xn) or (d16,PC,Xn)	3	0	0	0	6	0	0	0	7	0	1	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	(B)	3	0	0	0	6	0	0	0	7	0	1	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	(d16,B)	5	0	0	0	8	0	0	0	10	0	1	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	(d32,B)	9	0	0	0	12	0	0	0	15	0	2	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	([B],I)	8	1	0	0	11	1	0	0	12	1	1	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	([B],I,d16)	10	1	0	0	13	1	0	0	15	1	1	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	([B],I,d32)	10	1	0	0	13	1	0	0	16	1	2	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	([d16,B],I)	10	1	0	0	13	1	0	0	15	1	1	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	([d16,B],I,d16)	12	1	0	0	15	1	0	0	18	1	2	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	([d16,B],I,d32)	12	1	0	0	15	1	0	0	19	1	2	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	([d32,B],I)	14	1	0	0	17	1	0	0	19	1	2	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	([d32,B],I,d16)	16	1	0	0	19	1	0	0	21	1	2	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	([d32,B],I,d32)	16	1	0	0	19	1	0	0	24	1	3	0	checked in PDF
+8-16	8.2.3	Calculate Effective Address	#legend													B = Base address; 0, An, PC, Xn, An + Xn. Form does not affect timing. / I = Index; 0, Xn / NOTE: Xn cannot be in B and I at the same time. Scaling and size of Xn do not affect timing. | checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.W,Dn	0	0	0	0	2	0	0	0	3	0	1	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.L,Dn	1	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.W,(An)	0	0	0	0	2	0	0	0	3	0	1	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.L,(An)	1	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.W,(An)+	2	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.L,(An)+	3	0	0	0	6	0	0	0	7	0	1	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.W,(bd,An)	1	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.L,(bd,An)	3	0	0	0	6	0	0	0	8	0	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.W,xxx.W	1	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.L,xxx.W	3	0	0	0	6	0	0	0	8	0	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.W,xxx.L	2	0	0	0	4	0	0	0	6	0	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.L,xxx.L	3	0	0	0	8	0	0	0	10	0	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.W,(d8,An,Xn) or (d8,PC,Xn)	0	0	0	0	6	0	0	0	8	0	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.L,(d8,An,Xn) or (d8,PC,Xn)	2	0	0	0	8	0	0	0	10	0	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.W,(d16,An,Xn) or (d16,PC,Xn)	3	0	0	0	8	0	0	0	10	0	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.L,(d16,An,Xn) or (d16,PC,Xn)	4	0	0	0	10	0	0	0	12	0	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.W,(B)	3	0	0	0	8	0	0	0	10	0	1	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.L,(B)	4	0	0	0	10	0	0	0	12	0	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.W,(bd,PC)	9	0	0	0	14	0	0	0	18	0	3	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.L,(bd,PC)	10	0	0	0	16	0	0	0	20	0	3	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.W,(d16,B)	5	0	0	0	10	0	0	0	13	0	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.L,(d16,B)	6	0	0	0	12	0	0	0	15	0	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.W,(d32,B)	9	0	0	0	14	0	0	0	18	0	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.L,(d32,B)	10	0	0	0	16	0	0	0	20	0	3	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.W,([B],I)	8	1	0	0	13	1	0	0	15	1	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.L,([B],I)	9	1	0	0	15	1	0	0	17	1	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.W,([B],I,d16)	10	1	0	0	15	1	0	0	18	1	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.L,([B],I,d16)	11	1	0	0	17	1	0	0	20	1	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.W,([B],I,d32)	10	1	0	0	15	1	0	0	19	1	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.L,([d16,B],I,d32)	11	1	0	0	17	1	0	0	21	1	3	0	printed with [d16,B] although the .W row above is ([B],I,d32); checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.W,([d16,B],I)	10	1	0	0	15	1	0	0	18	1	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.L,([d16,B],I)	11	1	0	0	17	1	0	0	20	1	2	0	checked in PDF
+8-17	8.2.4	Calculate Immediate Effective Address	#<data>.W,([d16,B],I,d16)	12	1	0	0	17	1	0	0	21	1	2	0	checked in PDF
+8-18	8.2.4	Calculate Immediate Effective Address	#<data>.L,([d16,B],I,d16)	13	1	0	0	19	1	0	0	23	1	3	0	checked in PDF
+8-18	8.2.4	Calculate Immediate Effective Address	#<data>.([d16,B],I,d32)	12	1	0	0	17	1	0	0	22	1	3	0	size (.W/.L) missing in print; this label appears twice (first and second are presumably .W and .L, not stated); checked in PDF
+8-18	8.2.4	Calculate Immediate Effective Address	#<data>.([d16,B],I,d32)	13	1	0	0	19	1	0	0	24	1	3	0	size (.W/.L) missing in print; this label appears twice (first and second are presumably .W and .L, not stated); checked in PDF
+8-18	8.2.4	Calculate Immediate Effective Address	#<data>.W,([d32,B],I)	14	1	0	0	19	1	0	0	22	1	3	0	checked in PDF
+8-18	8.2.4	Calculate Immediate Effective Address	#<data>.L,([d32,B],I)	15	1	0	0	21	1	0	0	24	1	3	0	checked in PDF
+8-18	8.2.4	Calculate Immediate Effective Address	#<data>.W,([d32,B],I,d16)	16	1	0	0	21	1	0	0	24	1	3	0	checked in PDF
+8-18	8.2.4	Calculate Immediate Effective Address	#<data>.L,([d32,B],I,d16)	17	1	0	0	23	1	0	0	26	1	3	0	checked in PDF
+8-18	8.2.4	Calculate Immediate Effective Address	#<data>.W,([d32,B],I,d32)	16	1	0	0	21	1	0	0	24	1	3	0	checked in PDF
+8-18	8.2.4	Calculate Immediate Effective Address	#<data>.L,([d32,B],I,d32)	17	1	0	0	23	1	0	0	29	1	4	0	checked in PDF
+8-18	8.2.4	Calculate Immediate Effective Address	#legend													B = Base address; 0, An, PC, Xn, An + Xn. Form does not affect timing. / I = Index; 0, Xn / NOTE: Xn cannot be in B and I at the same time. Scaling and size of Xn do not affect timing. | checked in PDF
+8-19	8.2.5	Jump Effective Address	(An)	0	0	0	0	2	0	0	0	2	0	0	0	checked in PDF
+8-19	8.2.5	Jump Effective Address	(d16,An)	1	0	0	0	4	0	0	0	4	0	0	0	checked in PDF
+8-19	8.2.5	Jump Effective Address	(xxx).W	0	0	0	0	2	0	0	0	2	0	0	0	checked in PDF
+8-19	8.2.5	Jump Effective Address	(xxx).L	0	0	0	0	2	0	0	0	2	0	0	0	checked in PDF
+8-19	8.2.5	Jump Effective Address	(d8,An,Xn) or (d8,PC,Xn)	3	0	0	0	6	0	0	0	6	0	0	0	checked in PDF
+8-19	8.2.5	Jump Effective Address	(d16,An,Xn) or (d16,PC,Xn)	3	0	0	0	6	0	0	0	6	0	0	0	checked in PDF
+8-19	8.2.5	Jump Effective Address	(B)	3	0	0	0	6	0	0	0	6	0	0	0	checked in PDF
+8-19	8.2.5	Jump Effective Address	(B,d16)	5	0	0	0	8	0	0	0	8	0	1	0	checked in PDF
+8-19	8.2.5	Jump Effective Address	(B,d32)	9	0	0	0	12	0	0	0	12	0	1	0	checked in PDF
+8-19	8.2.5	Jump Effective Address	([B],I)	8	1	0	0	11	1	0	0	11	1	1	0	checked in PDF
+8-19	8.2.5	Jump Effective Address	([B],I,d16)	10	1	0	0	13	1	0	0	14	1	1	0	checked in PDF
+8-19	8.2.5	Jump Effective Address	([B],I,d32)	10	1	0	0	13	1	0	0	14	1	1	0	checked in PDF
+8-19	8.2.5	Jump Effective Address	([d16,B],I)	10	1	0	0	13	1	0	0	14	1	1	0	checked in PDF
+8-19	8.2.5	Jump Effective Address	([d16,B],I,d16)	12	1	0	0	15	1	0	0	17	1	1	0	checked in PDF
+8-19	8.2.5	Jump Effective Address	([d16,B],I,d32)	12	1	0	0	15	1	0	0	17	1	1	0	checked in PDF
+8-19	8.2.5	Jump Effective Address	([d32,B],I)	14	1	0	0	17	1	0	0	19	1	2	0	checked in PDF
+8-19	8.2.5	Jump Effective Address	([d32,B],I,d16)	16	1	0	0	19	1	0	0	21	1	2	0	checked in PDF
+8-19	8.2.5	Jump Effective Address	([d32,B],I,d32)	16	1	0	0	19	1	0	0	23	1	2	0	checked in PDF
+8-19	8.2.5	Jump Effective Address	#legend													B = Base address; 0, An, PC, Xn, An + Xn, PC + Xn. Form does not affect timing. / I = Index; 0, Xn / NOTE: Xn cannot be in B and I at the same time. Scaling and size of Xn do not affect timing. | checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	Rn | An	0	0	0	0	2	0	0	0	3	0	1	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	Rn | Dn	0	0	0	0	2	0	0	0	3	0	1	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	Rn | (An)	3	0	0	1	4	0	0	1	5	0	1	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	Rn | (An)+	4	0	0	1	4	0	0	1	5	0	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	Rn | –(An)	3	0	0	1	5	0	0	1	6	0	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	Rn | (d16,An)	3	0	0	1	5	0	0	1	7	0	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	Rn | (xxx).W	3	0	0	1	4	0	0	1	7	0	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	Rn | (xxx).L	5	0	0	1	6	0	0	1	9	0	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	#<data>.B,W | An	0	0	0	0	4	0	0	0	3	0	1	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	#<data>.B,W | Dn	0	0	0	0	4	0	0	0	3	0	1	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	#<data>.B,W | (An)	3	0	0	1	6	0	0	1	5	0	1	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	#<data>.B,W | (An)+	4	0	0	1	6	0	0	1	8	0	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	#<data>.B,W | –(An)	3	0	0	1	7	0	0	1	6	0	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	#<data>.B,W | (d16,An)	3	0	0	1	7	0	0	1	7	0	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	#<data>.B,W | (xxx).W	3	0	0	1	6	0	0	1	7	0	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	#<data>.B,W | (xxx).L	5	0	0	1	8	0	0	1	9	0	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	#<data>.L | An	0	0	0	0	6	0	0	0	5	0	1	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	#<data>.L | Dn	0	0	0	0	6	0	0	0	5	0	1	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	#<data>.L | (An)	3	0	0	1	8	0	0	1	7	0	0	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	#<data>.L | (An)+	4	0	0	1	8	0	0	1	7	0	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	#<data>.L | –(An)	3	0	0	1	9	0	0	1	8	0	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	#<data>.L | (d16,An)	3	0	0	1	9	0	0	1	9	0	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	#<data>.L | (xxx).W	3	0	0	1	8	0	0	1	9	0	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	#<data>.L | (xxx).L	5	0	0	1	10	0	0	1	11	0	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(An) | An	3	1	0	0	6	1	0	0	7	1	1	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(An) | Dn	3	1	0	0	6	1	0	0	7	1	1	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(An) | (An)	6	1	0	1	7	1	0	1	9	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(An) | (An)+	6	1	0	1	7	1	0	1	9	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(An) | –(An)	6	1	0	1	7	1	0	1	9	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(An) | (d16,An)	6	1	0	1	7	1	0	1	11	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(An) | (xxx).W	6	1	0	1	7	1	0	1	11	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(An) | (xxx).L	8	1	0	1	9	1	0	1	13	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(An)+ | An	4	1	0	0	6	1	0	0	7	1	1	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(An)+ | Dn	4	1	0	0	6	1	0	0	7	1	1	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(An)+ | (An)	7	1	0	1	7	1	0	1	9	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(An)+ | (An)+	7	1	0	1	7	1	0	1	9	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(An)+ | –(An)	7	1	0	1	7	1	0	1	9	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(An)+ | (d16,An)	7	1	0	1	7	1	0	1	11	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(An)+ | (xxx).W	7	1	0	1	7	1	0	1	11	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(An)+ | (xxx).L	9	1	0	1	9	1	0	1	13	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	–(An) | An	3	1	0	0	7	1	0	0	8	1	1	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	–(An) | Dn	3	1	0	0	7	1	0	0	8	1	1	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	–(An) | (An)	6	1	0	1	8	1	0	1	10	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	–(An) | (An)+	6	1	0	1	8	1	0	1	10	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	–(An) | –(An)	6	1	0	1	8	1	0	1	10	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	–(An) | (d16,An)	6	1	0	1	8	1	0	1	12	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	–(An) | (xxx).W	6	1	0	1	8	1	0	1	12	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	–(An) | (xxx).L	8	1	0	1	10	1	0	1	14	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,An) or (d16,PC) | An	3	1	0	0	7	1	0	0	9	1	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,An) or (d16,PC) | Dn	3	1	0	0	7	1	0	0	9	1	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,An) or (d16,PC) | (An)	6	1	0	1	8	1	0	1	11	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,An) or (d16,PC) | (An)+	6	1	0	1	8	1	0	1	11	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,An) or (d16,PC) | –(An)	6	1	0	1	8	1	0	1	11	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,An) or (d16,PC) | (d16,An)	6	1	0	1	8	1	0	1	13	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,An) or (d16,PC) | (xxx).W	6	1	0	1	8	1	0	1	13	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,An) or (d16,PC) | (xxx).L	8	1	0	1	10	1	0	1	15	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(xxx).W | An	3	1	0	0	6	1	0	0	8	1	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(xxx).W | Dn	3	1	0	0	6	1	0	0	8	1	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(xxx).W | (An)	6	1	0	1	7	1	0	1	10	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(xxx).W | (An)+	6	1	0	1	7	1	0	1	10	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(xxx).W | –(An)	6	1	0	1	7	1	0	1	10	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(xxx).W | (d16,An)	6	1	0	1	7	1	0	1	12	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(xxx).W | (xxx).W	6	1	0	1	7	1	0	1	12	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(xxx).W | (xxx).L	8	1	0	1	9	1	0	1	14	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(xxx).L | An	3	1	0	0	6	1	0	0	10	1	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(xxx).L | Dn	3	1	0	0	6	1	0	0	10	1	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(xxx).L | (An)	6	1	0	1	7	1	0	1	12	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(xxx).L | (An)+	6	1	0	1	7	1	0	1	12	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(xxx).L | –(An)	6	1	0	1	7	1	0	1	12	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(xxx).L | (d16,An)	6	1	0	1	7	1	0	1	14	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(xxx).L | (xxx).W	6	1	0	1	7	1	0	1	14	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(xxx).L | (xxx).L	8	1	0	1	9	1	0	1	16	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | An	4	1	0	0	9	1	0	0	11	1	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | Dn	4	1	0	0	9	1	0	0	11	1	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | (An)	7	1	0	1	10	1	0	1	13	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | (An)+	7	1	0	1	10	1	0	1	13	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | –(An)	7	1	0	1	10	1	0	1	13	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | (d16,An)	7	1	0	1	10	1	0	1	15	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | (xxx).W	7	1	0	1	10	1	0	1	15	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | (xxx).L	9	1	0	1	12	1	0	1	17	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | An	4	1	0	0	9	1	0	0	12	1	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | Dn	4	1	0	0	9	1	0	0	12	1	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | (An)	7	1	0	1	10	1	0	1	14	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | (An)+	7	1	0	1	10	1	0	1	14	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | –(An)	7	1	0	1	10	1	0	1	14	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | (d16,An)	7	1	0	1	10	1	0	1	16	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | (xxx).W	7	1	0	1	10	1	0	1	16	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | (xxx).L	9	1	0	1	12	1	0	1	18	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(B) | An	4	1	0	0	9	1	0	0	12	1	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(B) | Dn	4	1	0	0	9	1	0	0	12	1	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(B) | (An)	7	1	0	1	10	1	0	1	14	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(B) | (An)+	7	1	0	1	10	1	0	1	14	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(B) | –(An)	7	1	0	1	10	1	0	1	14	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(B) | (d16,An)	7	1	0	1	10	1	0	1	16	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(B) | (xxx).W	7	1	0	1	10	1	0	1	16	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(B) | (xxx).L	9	1	0	1	12	1	0	1	18	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,B) | An	6	1	0	0	11	1	0	0	15	1	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,B) | Dn	6	1	0	0	11	1	0	0	15	1	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,B) | (An)	9	1	0	1	12	1	0	1	17	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,B) | (An)+	9	1	0	1	12	1	0	1	17	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,B) | –(An)	9	1	0	1	12	1	0	1	17	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,B) | (d16,An)	9	1	0	1	12	1	0	1	19	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,B) | (xxx).W	9	1	0	1	12	1	0	1	19	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d16,B) | (xxx).L	11	1	0	1	14	1	0	1	21	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d32,B) | An	10	1	0	0	15	1	0	0	19	1	3	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d32,B) | Dn	10	1	0	0	15	1	0	0	19	1	3	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d32,B) | (An)	13	1	0	1	16	1	0	1	21	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d32,B) | (An)+	13	1	0	1	16	1	0	1	21	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d32,B) | –(An)	13	1	0	1	16	1	0	1	21	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d32,B) | (d16,An)	13	1	0	1	16	1	0	1	23	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d32,B) | (xxx).W	13	1	0	1	16	1	0	1	23	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	(d32,B) | (xxx).L	15	1	0	1	18	1	0	1	25	1	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I) | An	9	2	0	0	14	2	0	0	16	2	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I) | Dn	9	2	0	0	14	2	0	0	16	2	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I) | (An)	12	2	0	1	15	2	0	1	18	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I) | (An)+	12	2	0	1	15	2	0	1	18	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I) | –(An)	12	2	0	1	15	2	0	1	18	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I) | (d16,An)	12	2	0	1	15	2	0	1	20	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I) | (xxx).W	12	2	0	1	15	2	0	1	20	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I) | (xxx).L	14	2	0	1	17	2	0	1	22	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I,d16) | An	11	2	0	0	16	2	0	0	19	2	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I,d16) | Dn	11	2	0	0	16	2	0	0	19	2	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I,d16) | (An)	14	2	0	1	17	2	0	1	21	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I,d16) | (An)+	14	2	0	1	17	2	0	1	21	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I,d16) | –(An)	14	2	0	1	17	2	0	1	21	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I,d16) | (d16,An)	14	2	0	1	17	2	0	1	23	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I,d16) | (xxx).W	14	2	0	1	17	2	0	1	23	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I,d16) | (xxx).L	16	2	0	1	19	2	0	1	25	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I,d32) | An	11	2	0	0	16	2	0	0	20	2	3	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I,d32) | Dn	11	2	0	0	16	2	0	0	20	2	3	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I,d32) | (An)	14	2	0	1	17	2	0	1	22	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I,d32) | (An)+	14	2	0	1	17	2	0	1	22	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I,d32) | –(An)	14	2	0	1	17	2	0	1	22	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I,d32) | (d16,An)	14	2	0	1	17	2	0	1	24	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I,d32) | (xxx).W	14	2	0	1	17	2	0	1	24	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([B],I,d32) | (xxx).L	16	2	0	1	19	2	0	1	26	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],I) | An	11	2	0	0	16	2	0	0	19	2	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],I) | Dn	11	2	0	0	16	2	0	0	19	2	2	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],I) | (An)	14	2	0	1	17	2	0	1	21	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],I) | (An)+	14	2	0	1	17	2	0	1	21	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],I) | –(An)	14	2	0	1	17	2	0	1	21	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],I) | (d16,An)	14	2	0	1	17	2	0	1	23	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],I) | (xxx).W	14	2	0	1	17	2	0	1	23	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],I) | (xxx).L	16	2	0	1	19	2	0	1	25	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],I,d16) | An	13	2	0	0	18	2	0	0	22	2	3	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],I,d16) | Dn	13	2	0	0	18	2	0	0	22	2	3	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],I,d16) | (An)	16	2	0	1	19	2	0	1	24	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],I,d16) | (An)+	16	2	0	1	19	2	0	1	24	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],I,d16) | –(An)	16	2	0	1	19	2	0	1	24	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],I,d16) | (d16,An)	16	2	0	1	19	2	0	1	26	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],I,d16) | (xxx).W	16	2	0	1	19	2	0	1	26	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],I,d16) | (xxx).L	18	2	0	1	21	2	0	1	28	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],d32) | An	13	2	0	0	18	2	0	0	23	2	3	0	source label printed without ",I" on 8-20, 8-23 and 8-26 (pages 8-21/22, 8-24/25, 8-27/28 print ([d16,B],I,d32) for the same row); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],d32) | Dn	13	2	0	0	18	2	0	0	23	2	3	0	source label printed without ",I" on 8-20, 8-23 and 8-26 (pages 8-21/22, 8-24/25, 8-27/28 print ([d16,B],I,d32) for the same row); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],d32) | (An)	16	2	0	1	19	2	0	1	25	2	3	1	source label printed without ",I" on 8-20, 8-23 and 8-26 (pages 8-21/22, 8-24/25, 8-27/28 print ([d16,B],I,d32) for the same row); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],d32) | (An)+	16	2	0	1	19	2	0	1	25	2	3	1	source label printed without ",I" on 8-20, 8-23 and 8-26 (pages 8-21/22, 8-24/25, 8-27/28 print ([d16,B],I,d32) for the same row); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],d32) | –(An)	16	2	0	1	19	2	0	1	25	2	3	1	source label printed without ",I" on 8-20, 8-23 and 8-26 (pages 8-21/22, 8-24/25, 8-27/28 print ([d16,B],I,d32) for the same row); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],d32) | (d16,An)	16	2	0	1	19	2	0	1	27	2	3	1	source label printed without ",I" on 8-20, 8-23 and 8-26 (pages 8-21/22, 8-24/25, 8-27/28 print ([d16,B],I,d32) for the same row); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],d32) | (xxx).W	16	2	0	1	19	2	0	1	27	2	3	1	source label printed without ",I" on 8-20, 8-23 and 8-26 (pages 8-21/22, 8-24/25, 8-27/28 print ([d16,B],I,d32) for the same row); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d16,B],d32) | (xxx).L	18	2	0	1	21	2	0	1	29	2	4	1	source label printed without ",I" on 8-20, 8-23 and 8-26 (pages 8-21/22, 8-24/25, 8-27/28 print ([d16,B],I,d32) for the same row); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I) | An	15	2	0	0	20	2	0	0	23	2	3	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I) | Dn	15	2	0	0	20	2	0	0	23	2	3	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I) | (An)	18	2	0	1	21	2	0	1	25	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I) | (An)+	18	2	0	1	21	2	0	1	25	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I) | –(An)	18	2	0	1	21	2	0	1	25	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I) | (d16,An)	18	2	0	1	21	2	0	1	27	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I) | (xxx).W	18	2	0	1	21	2	0	1	27	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I) | (xxx).L	20	2	0	1	23	2	0	1	29	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I,d16) | An	17	2	0	0	22	2	0	0	25	2	3	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I,d16) | Dn	17	2	0	0	22	2	0	0	25	2	3	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I,d16) | (An)	20	2	0	1	23	2	0	1	27	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I,d16) | (An)+	20	2	0	1	23	2	0	1	27	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I,d16) | –(An)	20	2	0	1	23	2	0	1	27	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I,d16) | (d16,An)	20	2	0	1	23	2	0	1	29	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I,d16) | (xxx).W	20	2	0	1	23	2	0	1	29	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I,d16) | (xxx).L	22	2	0	1	25	2	0	1	31	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I,d32) | An	17	2	0	0	22	2	0	0	27	2	4	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I,d32) | Dn	17	2	0	0	22	2	0	0	27	2	4	0	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I,d32) | (An)	20	2	0	1	23	2	0	1	29	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I,d32) | (An)+	20	2	0	1	23	2	0	1	29	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I,d32) | –(An)	20	2	0	1	23	2	0	1	29	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I,d32) | (d16,An)	20	2	0	1	23	2	0	1	31	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I,d32) | (xxx).W	20	2	0	1	23	2	0	1	31	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-20,8-23,8-26	8.2.6	MOVE	([d32,B],I,d32) | (xxx).L	22	2	0	1	25	2	0	1	33	2	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	Rn | (d8,An,Xn)	4	0	0	1	7	0	0	1	9	0	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	Rn | (d16,An,Xn)	6	0	0	1	9	0	0	1	12	0	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	Rn | (B)	5	0	0	1	8	0	0	1	10	0	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	Rn | (d16,B)	7	0	0	1	10	0	0	1	14	0	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	Rn | (d32,B)	11	0	0	1	14	0	0	1	19	0	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	Rn | ([B],I)	9	1	0	1	12	1	0	1	14	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	Rn | ([B],I,d16)	11	1	0	1	14	1	0	1	17	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	Rn | ([B],I,d32)	12	1	0	1	15	1	0	1	20	1	2	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	#<data>.B,W | (d8,An,Xn)	4	0	0	1	7	0	0	1	9	0	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	#<data>.B,W | (d16,An,Xn)	6	0	0	1	9	0	0	1	12	0	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	#<data>.B,W | (B)	5	0	0	1	8	0	0	1	10	0	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	#<data>.B,W | (d16,B)	7	0	0	1	10	0	0	1	14	0	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	#<data>.B,W | (d32,B)	11	0	0	1	14	0	0	1	19	0	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	#<data>.B,W | ([B],I)	9	1	0	1	12	1	0	1	14	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	#<data>.B,W | ([B],I,d16)	11	1	0	1	14	1	0	1	17	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	#<data>.B,W | ([B],I,d32)	12	1	0	1	15	1	0	1	20	1	2	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	#<data>.L | (d8,An,Xn)	4	0	0	1	9	0	0	1	11	0	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	#<data>.L | (d16,An,Xn)	6	0	0	1	11	0	0	1	14	0	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	#<data>.L | (B)	5	0	0	1	10	0	0	1	12	0	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	#<data>.L | (d16,B)	7	0	0	1	12	0	0	1	16	0	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	#<data>.L | (d32,B)	11	0	0	1	16	0	0	1	21	0	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	#<data>.L | ([B],I)	9	1	0	1	14	1	0	1	16	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	#<data>.L | ([B],I,d16)	11	1	0	1	16	1	0	1	19	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	#<data>.L | ([B],I,d32)	12	1	0	1	17	1	0	1	22	1	2	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(An) | (d8,An,Xn)	8	1	0	1	9	1	0	1	11	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(An) | (d16,An,Xn)	10	1	0	1	11	1	0	1	14	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(An) | (B)	9	1	0	1	10	1	0	1	12	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(An) | (d16,B)	11	1	0	1	12	1	0	1	16	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(An) | (d32,B)	15	1	0	1	16	1	0	1	21	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(An) | ([B],I)	13	2	0	1	14	2	0	1	12	2	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(An) | ([B],I,d16)	15	2	0	1	16	2	0	1	19	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(An) | ([B],I,d32)	16	2	0	1	17	2	0	1	22	2	2	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(An)+ | (d8,An,Xn)	9	1	0	1	9	1	0	1	11	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(An)+ | (d16,An,Xn)	11	1	0	1	11	1	0	1	14	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(An)+ | (B)	10	1	0	1	10	1	0	1	12	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(An)+ | (d16,B)	12	1	0	1	12	1	0	1	16	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(An)+ | (d32,B)	16	1	0	1	16	1	0	1	21	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(An)+ | ([B],I)	14	2	0	1	14	2	0	1	12	2	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(An)+ | ([B],I,d16)	16	2	0	1	16	2	0	1	19	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(An)+ | ([B],I,d32)	17	2	0	1	17	2	0	1	22	2	2	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	–(An) | (d8,An,Xn)	8	1	0	1	10	1	0	1	12	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	–(An) | (d16,An,Xn)	10	1	0	1	12	1	0	1	15	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	–(An) | (B)	9	1	0	1	11	1	0	1	13	1	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	–(An) | (d16,B)	11	1	0	1	13	1	0	1	17	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	–(An) | (d32,B)	15	1	0	1	17	1	0	1	22	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	–(An) | ([B],I)	13	2	0	1	15	2	0	1	13	2	1	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	–(An) | ([B],I,d16)	15	2	0	1	17	2	0	1	20	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	–(An) | ([B],I,d32)	16	2	0	1	18	2	0	1	23	2	2	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,An) or (d16,PC) | (d8,An,Xn)	8	1	0	1	10	1	0	1	13	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,An) or (d16,PC) | (d16,An,Xn)	10	1	0	1	12	2	0	1	16	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,An) or (d16,PC) | (B)	9	1	0	1	11	1	0	1	14	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,An) or (d16,PC) | (d16,B)	11	1	0	1	13	1	0	1	18	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,An) or (d16,PC) | (d32,B)	15	1	0	1	17	1	0	1	23	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,An) or (d16,PC) | ([B],I)	13	2	0	1	15	2	0	1	14	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,An) or (d16,PC) | ([B],I,d16)	15	2	0	1	17	2	0	1	21	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,An) or (d16,PC) | ([B],I,d32)	16	2	0	1	18	2	0	1	24	2	3	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(xxx).W | (d8,An,Xn)	8	1	0	1	9	1	0	1	12	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(xxx).W | (d16,An,Xn)	10	1	0	1	11	1	0	1	15	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(xxx).W | (B)	9	1	0	1	10	1	0	1	13	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(xxx).W | (d16,B)	11	1	0	1	12	1	0	1	17	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(xxx).W | (d32,B)	15	1	0	1	16	1	0	1	22	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(xxx).W | ([B],I)	13	2	0	1	14	2	0	1	13	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(xxx).W | ([B],I,d16)	15	2	0	1	16	2	0	1	20	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(xxx).W | ([B],I,d32)	16	2	0	1	17	2	0	1	23	2	3	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(xxx).L | (d8,An,Xn)	8	1	0	1	9	1	0	1	14	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(xxx).L | (d16,An,Xn)	10	1	0	1	11	1	0	1	17	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(xxx).L | (B)	9	1	0	1	10	1	0	1	15	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(xxx).L | (d16,B)	11	1	0	1	12	1	0	1	19	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(xxx).L | (d32,B)	15	1	0	1	16	1	0	1	24	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(xxx).L | ([B],I)	13	2	0	1	14	2	0	1	15	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(xxx).L | ([B],I,d16)	15	2	0	1	16	2	0	1	22	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(xxx).L | ([B],I,d32)	16	2	0	1	17	2	0	1	25	2	3	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | (d8,An,Xn)	9	1	0	1	12	1	0	1	15	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | (d16,An,Xn)	10	1	0	1	14	1	0	1	18	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | (B)	10	1	0	1	13	1	0	1	16	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | (d16,B)	12	1	0	1	15	1	0	1	20	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | (d32,B)	16	1	0	1	19	1	0	1	25	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | ([B],I)	14	2	0	1	17	2	0	1	16	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | ([B],I,d16)	16	2	0	1	19	2	0	1	23	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | ([B],I,d32)	17	2	0	1	20	2	0	1	26	2	3	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | (d8,An,Xn)	9	1	0	1	12	1	0	1	16	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | (d16,An,Xn)	11	1	0	1	14	1	0	1	19	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | (B)	10	1	0	1	13	1	0	1	17	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | (d16,B)	12	1	0	1	15	1	0	1	21	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | (d32,B)	16	1	0	1	19	1	0	1	26	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | ([B],I)	14	2	0	1	17	2	0	1	17	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | ([B],I,d16)	16	2	0	1	19	2	0	1	24	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | ([B],I,d32)	17	2	0	1	20	2	0	1	27	2	3	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(B) | (d8,An,Xn)	9	1	0	1	12	1	0	1	16	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(B) | (d16,An,Xn)	11	1	0	1	14	1	0	1	19	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(B) | (B)	10	1	0	1	13	1	0	1	17	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(B) | (d16,B)	12	1	0	1	15	1	0	1	21	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(B) | (d32,B)	16	1	0	1	19	1	0	1	26	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(B) | ([B],I)	14	2	0	1	17	2	0	1	17	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(B) | ([B],I,d16)	16	2	0	1	19	2	0	1	24	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(B) | ([B],I,d32)	17	2	0	1	20	2	0	1	27	2	3	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,B) | (d8,An,Xn)	11	1	0	1	14	1	0	1	19	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,B) | (d16,An,Xn)	13	1	0	1	16	1	0	1	22	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,B) | (B)	12	1	0	1	15	1	0	1	20	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,B) | (d16,B)	14	1	0	1	17	1	0	1	24	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,B) | (d32,B)	18	1	0	1	21	1	0	1	29	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,B) | ([B],I)	16	2	0	1	19	2	0	1	20	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,B) | ([B],I,d16)	18	2	0	1	21	2	0	1	27	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d16,B) | ([B],I,d32)	19	2	0	1	22	2	0	1	30	2	3	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d32,B) | (d8,An,Xn)	15	1	0	1	18	1	0	1	23	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d32,B) | (d16,An,Xn)	17	1	0	1	20	1	0	1	26	1	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d32,B) | (B)	18	1	0	1	19	1	0	1	24	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d32,B) | (d16,B)	18	1	0	1	21	1	0	1	28	1	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d32,B) | (d32,B)	22	1	0	1	25	1	0	1	33	1	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d32,B) | ([B],I)	20	2	0	1	23	2	0	1	24	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d32,B) | ([B],I,d16)	22	2	0	1	25	2	0	1	31	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	(d32,B) | ([B],I,d32)	23	2	0	1	26	2	0	1	34	2	4	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I) | (d8,An,Xn)	14	2	0	1	17	2	0	1	20	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I) | (d16,An,Xn)	16	2	0	1	19	2	0	1	23	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I) | (B)	17	2	0	1	18	2	0	1	21	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I) | (d16,B)	17	2	0	1	20	2	0	1	25	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I) | (d32,B)	21	2	0	1	24	2	0	1	30	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I) | ([B],I)	19	3	0	1	22	3	0	1	21	3	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I) | ([B],I,d16)	21	3	0	1	24	3	0	1	28	3	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I) | ([B],I,d32)	22	3	0	1	25	3	0	1	31	3	3	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I,d16) | (d8,An,Xn)	16	2	0	1	19	2	0	1	23	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I,d16) | (d16,An,Xn)	18	2	0	1	21	2	0	1	26	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I,d16) | (B)	19	2	0	1	20	2	0	1	24	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I,d16) | (d16,B)	19	2	0	1	22	2	0	1	28	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I,d16) | (d32,B)	23	2	0	1	26	2	0	1	33	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I,d16) | ([B],I)	21	3	0	1	24	3	0	1	24	3	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I,d16) | ([B],I,d16)	23	3	0	1	26	3	0	1	31	3	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I,d16) | ([B],I,d32)	24	3	0	1	27	3	0	1	34	3	3	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I,d32) | (d8,An,Xn)	16	2	0	1	19	2	0	1	24	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I,d32) | (d16,An,Xn)	18	2	0	1	21	2	0	1	27	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I,d32) | (B)	19	2	0	1	20	2	0	1	25	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I,d32) | (d16,B)	19	2	0	1	22	2	0	1	29	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I,d32) | (d32,B)	23	2	0	1	26	2	0	1	34	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I,d32) | ([B],I)	21	3	0	1	24	3	0	1	25	3	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I,d32) | ([B],I,d16)	23	3	0	1	26	3	0	1	32	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([B],I,d32) | ([B],I,d32)	24	3	0	1	27	3	0	1	35	3	4	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I) | (d8,An,Xn)	16	2	0	1	19	2	0	1	23	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I) | (d16,An,Xn)	18	2	0	1	21	2	0	1	26	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I) | (B)	19	2	0	1	20	2	0	1	24	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I) | (d16,B)	19	2	0	1	22	2	0	1	28	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I) | (d32,B)	23	2	0	1	26	2	0	1	33	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I) | ([B],I)	21	3	0	1	24	3	0	1	24	3	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I) | ([B],I,d16)	23	3	0	1	26	3	0	1	31	3	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I) | ([B],I,d32)	24	3	0	1	27	3	0	1	34	3	3	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I,d16) | (d8,An,Xn)	18	2	0	1	21	2	0	1	26	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I,d16) | (d16,An,Xn)	20	2	0	1	23	2	0	1	29	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I,d16) | (B)	21	2	0	1	22	2	0	1	27	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I,d16) | (d16,B)	21	2	0	1	24	2	0	1	31	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I,d16) | (d32,B)	25	2	0	1	28	2	0	1	36	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I,d16) | ([B],I)	23	3	0	1	26	3	0	1	27	3	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I,d16) | ([B],I,d16)	25	3	0	1	28	3	0	1	34	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I,d16) | ([B],I,d32)	26	3	0	1	29	3	0	1	37	3	4	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I,d32) | (d8,An,Xn)	18	2	0	1	21	2	0	1	27	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I,d32) | (d16,An,Xn)	20	2	0	1	23	2	0	1	30	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I,d32) | (B)	21	2	0	1	22	2	0	1	28	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I,d32) | (d16,B)	21	2	0	1	24	2	0	1	32	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I,d32) | (d32,B)	25	2	0	1	28	2	0	1	37	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I,d32) | ([B],I)	23	3	0	1	26	3	0	1	28	3	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I,d32) | ([B],I,d16)	25	3	0	1	28	3	0	1	35	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d16,B],I,d32) | ([B],I,d32)	26	3	0	1	29	3	0	1	38	3	4	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I) | (d8,An,Xn)	20	2	0	1	23	2	0	1	27	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I) | (d16,An,Xn)	22	2	0	1	25	2	0	1	30	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I) | (B)	23	2	0	1	24	2	0	1	28	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I) | (d16,B)	23	2	0	1	26	2	0	1	32	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I) | (d32,B)	27	2	0	1	30	2	0	1	37	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I) | ([B],I)	25	3	0	1	28	3	0	1	28	3	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I) | ([B],I,d16)	27	3	0	1	30	3	0	1	35	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I) | ([B],I,d32)	28	3	0	1	31	3	0	1	38	3	4	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I,d16) | (d8,An,Xn)	22	2	0	1	25	2	0	1	29	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I,d16) | (d16,An,Xn)	24	2	0	1	27	2	0	1	32	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I,d16) | (B)	25	2	0	1	26	2	0	1	30	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I,d16) | (d16,B)	25	2	0	1	28	2	0	1	34	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I,d16) | (d32,B)	29	2	0	1	32	2	0	1	39	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I,d16) | ([B],I)	27	3	0	1	30	3	0	1	30	3	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I,d16) | ([B],I,d16)	29	3	0	1	32	3	0	1	37	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I,d16) | ([B],I,d32)	30	3	0	1	33	3	0	1	40	3	4	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I,d32) | (d8,An,Xn)	22	2	0	1	25	2	0	1	31	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I,d32) | (d16,An,Xn)	24	2	0	1	27	2	0	1	34	2	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I,d32) | (B)	25	2	0	1	26	2	0	1	32	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I,d32) | (d16,B)	25	2	0	1	28	2	0	1	36	2	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I,d32) | (d32,B)	29	2	0	1	32	2	0	1	41	2	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I,d32) | ([B],I)	27	3	0	1	30	3	0	1	32	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I,d32) | ([B],I,d16)	29	3	0	1	32	3	0	1	39	3	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-21,8-24,8-27	8.2.6	MOVE	([d32,B],I,d32) | ([B],I,d32)	30	3	0	1	33	3	0	1	42	3	5	1	worst-case header on 8-27 printed as ([B],I,D32); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	Rn | ([d16,B],I)	11	1	0	1	14	1	0	1	17	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	Rn | ([d16,B],I,d16)	13	1	0	1	16	1	0	1	20	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	Rn | ([d16,B],I,d32)	14	1	0	1	17	1	0	1	23	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	Rn | ([d32,B],I)	15	1	0	1	18	1	0	1	22	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	Rn | ([d32,B],I,d16)	17	1	0	1	20	1	0	1	25	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	Rn | ([d32,B],I,d32)	18	1	0	1	21	1	0	1	27	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	#<data>.B,W | ([d16,B],I)	11	1	0	1	14	1	0	1	17	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	#<data>.B,W | ([d16,B],I,d16)	13	1	0	1	16	1	0	1	20	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	#<data>.B,W | ([d16,B],I,d32)	14	1	0	1	17	1	0	1	23	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	#<data>.B,W | ([d32,B],I)	15	1	0	1	18	1	0	1	22	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	#<data>.B,W | ([d32,B],I,d16)	17	1	0	1	20	1	0	1	25	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	#<data>.B,W | ([d32,B],I,d32)	18	1	0	1	21	1	0	1	27	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	#<data>.L | ([d16,B],I)	11	1	0	1	16	1	0	1	19	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	#<data>.L | ([d16,B],I,d16)	13	1	0	1	18	1	0	1	22	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	#<data>.L | ([d16,B],I,d32)	14	1	0	1	19	1	0	1	25	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	#<data>.L | ([d32,B],I)	15	1	0	1	20	1	0	1	24	1	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	#<data>.L | ([d32,B],I,d16)	17	1	0	1	22	1	0	1	27	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	#<data>.L | ([d32,B],I,d32)	18	1	0	1	23	1	0	1	29	1	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(An) | ([d16,B],I)	15	2	0	1	16	2	0	1	19	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(An) | ([d16,B],I,d16)	17	2	0	1	18	2	0	1	22	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(An) | ([d16,B],I,d32)	18	2	0	1	19	2	0	1	25	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(An) | ([d32,B],I)	19	2	0	1	20	2	0	1	24	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(An) | ([d32,B],I,d16)	21	2	0	1	22	2	0	1	27	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(An) | ([d32,B],I,d32)	22	2	0	1	23	2	0	1	29	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(An)+ | ([d16,B],I)	16	2	0	1	16	2	0	1	19	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(An)+ | ([d16,B],I,d16)	18	2	0	1	18	2	0	1	22	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(An)+ | ([d16,B],I,d32)	19	2	0	1	19	2	0	1	25	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(An)+ | ([d32,B],I)	20	2	0	1	20	2	0	1	24	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(An)+ | ([d32,B],I,d16)	22	2	0	1	22	2	0	1	27	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(An)+ | ([d32,B],I,d32)	23	2	0	1	23	2	0	1	29	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	–(An) | ([d16,B],I)	15	2	0	1	17	2	0	1	20	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	–(An) | ([d16,B],I,d16)	17	2	0	1	19	2	0	1	23	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	–(An) | ([d16,B],I,d32)	18	2	0	1	20	2	0	1	26	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	–(An) | ([d32,B],I)	19	2	0	1	21	2	0	1	25	2	2	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	–(An) | ([d32,B],I,d16)	21	2	0	1	23	2	0	1	28	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	–(An) | ([d32,B],I,d32)	22	2	0	1	24	2	0	1	30	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d16,An) or (d16,PC) | ([d16,B],I)	15	2	0	1	17	2	0	1	21	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d16,An) or (d16,PC) | ([d16,B],I,d16)	17	2	0	1	19	2	0	1	24	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d16,An) or (d16,PC) | ([d16,B],I,d32)	18	2	0	1	20	2	0	1	27	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d16,An) or (d16,PC) | ([d32,B],I)	19	2	0	1	21	2	0	1	26	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d16,An) or (d16,PC) | ([d32,B],I,d16)	21	2	0	1	23	2	0	1	29	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d16,An) or (d16,PC) | ([d32,B],I,d32)	22	2	0	1	24	2	0	1	31	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(xxx).W | ([d16,B],I)	15	2	0	1	16	2	0	1	20	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(xxx).W | ([d16,B],I,d16)	17	2	0	1	18	2	0	1	23	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(xxx).W | ([d16,B],I,d32)	18	2	0	1	19	2	0	1	26	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(xxx).W | ([d32,B],I)	19	2	0	1	20	2	0	1	27	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(xxx).W | ([d32,B],I,d16)	21	2	0	1	22	2	0	1	28	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(xxx).W | ([d32,B],I,d32)	22	2	0	1	23	2	0	1	30	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(xxx).L | ([d16,B],I)	15	2	0	1	16	2	0	1	22	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(xxx).L | ([d16,B],I,d16)	17	2	0	1	18	2	0	1	25	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(xxx).L | ([d16,B],I,d32)	18	2	0	1	19	2	0	1	28	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(xxx).L | ([d32,B],I)	19	2	0	1	20	2	0	1	29	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(xxx).L | ([d32,B],I,d16)	21	2	0	1	22	2	0	1	30	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(xxx).L | ([d32,B],I,d32)	22	2	0	1	23	2	0	1	32	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | ([d16,B],I)	16	2	0	1	19	2	0	1	23	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | ([d16,B],I,d16)	18	2	0	1	21	2	0	1	26	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | ([d16,B],I,d32)	19	2	0	1	22	2	0	1	29	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | ([d32,B],I)	20	2	0	1	23	2	0	1	30	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | ([d32,B],I,d16)	22	2	0	1	25	2	0	1	31	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d8,An,Xn) or (d8,PC,Xn) | ([d32,B],I,d32)	23	2	0	1	26	2	0	1	33	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | ([d16,B],I)	16	2	0	1	19	2	0	1	24	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | ([d16,B],I,d16)	18	2	0	1	21	2	0	1	27	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | ([d16,B],I,d32)	19	2	0	1	22	2	0	1	30	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | ([d32,B],I)	20	2	0	1	23	2	0	1	31	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | ([d32,B],I,d16)	22	2	0	1	25	2	0	1	32	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d16,An,Xn) or (d16,PC,Xn) | ([d32,B],I,d32)	23	2	0	1	26	2	0	1	34	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(B) | ([d16,B],I)	16	2	0	1	19	2	0	1	24	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(B) | ([d16,B],I,d16)	18	2	0	1	21	2	0	1	27	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(B) | ([d16,B],I,d32)	19	2	0	1	22	2	0	1	30	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(B) | ([d32,B],I)	20	2	0	1	23	2	0	1	31	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(B) | ([d32,B],I,d16)	22	2	0	1	25	2	0	1	32	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(B) | ([d32,B],I,d32)	23	2	0	1	26	2	0	1	34	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d16,B) | ([d16,B],I)	18	2	0	1	21	2	0	1	27	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d16,B) | ([d16,B],I,d16)	20	2	0	1	23	2	0	1	30	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d16,B) | ([d16,B],I,d32)	21	2	0	1	24	2	0	1	33	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d16,B) | ([d32,B],I)	22	2	0	1	25	2	0	1	34	2	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d16,B) | ([d32,B],I,d16)	24	2	0	1	27	2	0	1	35	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d16,B) | ([d32,B],I,d32)	25	2	0	1	28	2	0	1	37	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d32,B) | ([d16,B],I)	22	2	0	1	25	2	0	1	31	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d32,B) | ([d16,B],I,d16)	24	2	0	1	27	2	0	1	34	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d32,B) | ([d16,B],I,d32)	25	2	0	1	28	2	0	1	37	2	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d32,B) | ([d32,B],I)	26	2	0	1	29	2	0	1	38	2	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d32,B) | ([d32,B],I,d16)	28	2	0	1	31	2	0	1	39	2	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	(d32,B) | ([d32,B],I,d32)	29	2	0	1	32	2	0	1	41	2	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([B],I) | ([d16,B],I)	21	3	0	1	24	3	0	1	28	3	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([B],I) | ([d16,B],I,d16)	23	3	0	1	26	3	0	1	31	3	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([B],I) | ([d16,B],I,d32)	24	3	0	1	27	3	0	1	34	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([B],I) | ([d32,B],I)	25	3	0	1	28	3	0	1	35	3	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([B],I) | ([d32,B],I,d16)	27	3	0	1	30	3	0	1	36	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([B],I) | ([d32,B],I,d32)	28	3	0	1	31	3	0	1	38	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([B],I,d16) | ([d16,B],I)	23	3	0	1	26	3	0	1	31	3	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([B],I,d16) | ([d16,B],I,d16)	25	3	0	1	28	3	0	1	34	3	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([B],I,d16) | ([d16,B],I,d32)	26	3	0	1	29	3	0	1	37	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([B],I,d16) | ([d32,B],I)	27	3	0	1	30	3	0	1	38	3	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([B],I,d16) | ([d32,B],I,d16)	29	3	0	1	32	3	0	1	39	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([B],I,d16) | ([d32,B],I,d32)	30	3	0	1	33	3	0	1	41	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([B],I,d32) | ([d16,B],I)	23	3	0	1	26	3	0	1	32	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([B],I,d32) | ([d16,B],I,d16)	25	3	0	1	28	3	0	1	35	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([B],I,d32) | ([d16,B],I,d32)	26	3	0	1	29	3	0	1	38	3	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([B],I,d32) | ([d32,B],I)	27	3	0	1	30	3	0	1	39	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([B],I,d32) | ([d32,B],I,d16)	29	3	0	1	32	3	0	1	40	3	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([B],I,d32) | ([d32,B],I,d32)	30	3	0	1	33	3	0	1	42	3	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d16,B],I) | ([d16,B],I)	23	3	0	1	26	3	0	1	31	3	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d16,B],I) | ([d16,B],I,d16)	25	3	0	1	28	3	0	1	34	3	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d16,B],I) | ([d16,B],I,d32)	26	3	0	1	29	3	0	1	37	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d16,B],I) | ([d32,B],I)	27	3	0	1	30	3	0	1	38	3	3	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d16,B],I) | ([d32,B],I,d16)	29	3	0	1	32	3	0	1	39	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d16,B],I) | ([d32,B],I,d32)	30	3	0	1	33	3	0	1	41	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d16,B],I,d16) | ([d16,B],I)	25	3	0	1	28	3	0	1	34	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d16,B],I,d16) | ([d16,B],I,d16)	27	3	0	1	30	3	0	1	37	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d16,B],I,d16) | ([d16,B],I,d32)	28	3	0	1	31	3	0	1	40	3	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d16,B],I,d16) | ([d32,B],I)	29	3	0	1	32	3	0	1	41	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d16,B],I,d16) | ([d32,B],I,d16)	31	3	0	1	34	3	0	1	42	3	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d16,B],I,d16) | ([d32,B],I,d32)	32	3	0	1	35	3	0	1	44	3	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d16,B],I,d32) | ([d16,B],I)	25	3	0	1	28	3	0	1	35	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d16,B],I,d32) | ([d16,B],I,d16)	27	3	0	1	30	3	0	1	38	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d16,B],I,d32) | ([d16,B],I,d32)	28	3	0	1	31	3	0	1	41	3	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d16,B],I,d32) | ([d32,B],I)	29	3	0	1	32	3	0	1	42	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d16,B],I,d32) | ([d32,B],I,d16)	31	3	0	1	34	3	0	1	43	3	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d16,B],I,d32) | ([d32,B],I,d32)	32	0	0	1	35	3	0	1	45	3	5	1	best case printed as 32(0/0/1) on 8-22 (r=0, other cells in this row/column have r=3); bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d32,B],I) | ([d16,B],I)	27	3	0	1	30	3	0	1	35	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d32,B],I) | ([d16,B],I,d16)	29	3	0	1	32	3	0	1	38	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d32,B],I) | ([d16,B],I,d32)	30	3	0	1	33	3	0	1	41	3	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d32,B],I) | ([d32,B],I)	31	3	0	1	34	3	0	1	42	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d32,B],I) | ([d32,B],I,d16)	33	3	0	1	36	3	0	1	43	3	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d32,B],I) | ([d32,B],I,d32)	34	3	0	1	37	3	0	1	45	3	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d32,B],I,d16) | ([d16,B],I)	29	3	0	1	32	3	0	1	37	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d32,B],I,d16) | ([d16,B],I,d16)	31	3	0	1	34	3	0	1	40	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d32,B],I,d16) | ([d16,B],I,d32)	32	3	0	1	35	3	0	1	43	3	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d32,B],I,d16) | ([d32,B],I)	33	3	0	1	36	3	0	1	44	3	4	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d32,B],I,d16) | ([d32,B],I,d16)	35	3	0	1	38	3	0	1	45	3	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d32,B],I,d16) | ([d32,B],I,d32)	36	3	0	1	39	3	0	1	47	3	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d32,B],I,d32) | ([d16,B],I)	29	3	0	1	32	3	0	1	39	3	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d32,B],I,d32) | ([d16,B],I,d16)	31	3	0	1	34	3	0	1	42	3	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d32,B],I,d32) | ([d16,B],I,d32)	32	3	0	1	35	3	0	1	45	3	6	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d32,B],I,d32) | ([d32,B],I)	33	3	0	1	36	3	0	1	46	3	5	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d32,B],I,d32) | ([d32,B],I,d16)	35	3	0	1	38	3	0	1	47	3	6	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-22,8-25,8-28	8.2.6	MOVE	([d32,B],I,d32) | ([d32,B],I,d32)	36	3	0	1	39	3	0	1	49	3	6	1	bc from best-case table, cc from cache-case table, wc from worst-case table; checked in PDF
+8-29	8.2.7	Special-Purpose MOVE Instruction	EXG Ry,Rx	0	0	0	0	2	0	0	0	3	0	1	0	checked in PDF
+8-29	8.2.7	Special-Purpose MOVE Instruction	MOVEC Cr,Rn	3	0	0	0	6	0	0	0	7	0	1	0	checked in PDF
+8-29	8.2.7	Special-Purpose MOVE Instruction	MOVEC Rn,Cr	9	0	0	0	12	0	0	0	13	0	1	0	checked in PDF
+8-29	8.2.7	Special-Purpose MOVE Instruction	MOVE PSW,Rn	1	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-29	8.2.7	Special-Purpose MOVE Instruction	† MOVE PSW,Mem	5	0	0	1	5	0	0	1	7	0	1	1	† add calculate effective address time; checked in PDF
+8-29	8.2.7	Special-Purpose MOVE Instruction	* MOVE EA,CCR	4	0	0	0	4	0	0	0	5	0	1	0	* add fetch effective address time; checked in PDF
+8-29	8.2.7	Special-Purpose MOVE Instruction	* MOVE EA,SR	8	0	0	0	8	0	0	0	11	0	2	0	* add fetch effective address time; checked in PDF
+8-29	8.2.7	Special-Purpose MOVE Instruction	‡ MOVEM EA,RL	8 + 4n	n	0	0	8 + 4n	n	0	0	9 + 4n	n	1	0	‡ add calculate immediate address time; n = number of registers to transfer; values kept as printed expressions; checked in PDF
+8-29	8.2.7	Special-Purpose MOVE Instruction	‡ MOVEM RL,EA	4 + 3n	0	0	n	4 + 3n	0	0	n	5 + 3n	0	1	n	‡ add calculate immediate address time; n = number of registers to transfer; values kept as printed expressions; checked in PDF
+8-29	8.2.7	Special-Purpose MOVE Instruction	MOVEP.W Dn,(d16,An)	8	0	0	2	11	0	0	2	11	0	1	2	checked in PDF
+8-29	8.2.7	Special-Purpose MOVE Instruction	MOVEP.L Dn,(d16,An)	14	0	0	4	17	0	0	4	17	0	1	4	checked in PDF
+8-29	8.2.7	Special-Purpose MOVE Instruction	MOVEP.W (d16,An),Dn	10	2	0	0	12	2	0	0	12	2	1	0	checked in PDF
+8-29	8.2.7	Special-Purpose MOVE Instruction	MOVEP.L (d16,An),Dn	16	4	0	0	18	4	0	0	18	4	1	0	checked in PDF
+8-29	8.2.7	Special-Purpose MOVE Instruction	‡ MOVES EA,Rn	7	1	0	0	7	1	0	0	8	1	1	0	‡ add calculate immediate address time; checked in PDF
+8-29	8.2.7	Special-Purpose MOVE Instruction	‡ MOVES Rn,EA	5	0	0	1	5	0	0	1	7	0	1	1	‡ add calculate immediate address time; checked in PDF
+8-29	8.2.7	Special-Purpose MOVE Instruction	MOVE USP	0	0	0	0	2	0	0	0	3	0	1	0	checked in PDF
+8-29	8.2.7	Special-Purpose MOVE Instruction	SWAP Rx,Ry	1	0	0	0	4	0	0	0	4	0	1	0	checked in PDF
+8-29	8.2.7	Special-Purpose MOVE Instruction	#legend													n—Number of Registers to Transfer / RL—Register List / *Add Fetch Effective Address Time / †Add Calculate Effective Address Time / ‡Add Calculate Immediate Address Time | checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	* ADD EA,Dn	0	0	0	0	2	0	0	0	3	0	1	0	* add fetch effective address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	* ADDA EA,An	0	0	0	0	2	0	0	0	3	0	1	0	* add fetch effective address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	* ADD Dn,EA	3	0	0	1	4	0	0	1	6	0	1	1	* add fetch effective address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	* AND EA,Dn	0	0	0	0	2	0	0	0	3	0	1	0	* add fetch effective address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	* AND Dn,EA	3	0	0	1	4	0	0	1	6	0	1	1	* add fetch effective address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	* EOR Dn,Dn	0	0	0	0	2	0	0	0	3	0	1	0	* add fetch effective address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	* EOR Dn,Mem	3	0	0	1	4	0	0	1	6	0	1	1	* add fetch effective address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	* OR EA,Dn	0	0	0	0	2	0	0	0	3	0	1	0	* add fetch effective address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	* OR Dn,EA	3	0	0	1	4	0	0	1	6	0	1	1	* add fetch effective address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	* SUB EA,Dn	0	0	0	0	2	0	0	0	3	0	1	0	* add fetch effective address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	* SUBA EA,An	0	0	0	0	2	0	0	0	3	0	1	0	* add fetch effective address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	* SUB Dn,EA	3	0	0	1	4	0	0	1	6	0	1	1	* add fetch effective address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	* CMP EA,Dn	0	0	0	0	2	0	0	0	3	0	1	0	* add fetch effective address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	* CMPA EA,An	1	0	0	0	4	0	0	0	4	0	1	0	* add fetch effective address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	** CMP2 EA,Rn	16	1	0	0	18	1	0	0	18	1	1	0	** add fetch immediate address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	* MUL.W EA,Dn	25	0	0	0	27	0	0	0	28	0	1	0	* add fetch effective address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	** MUL.L EA,Dn	41	0	0	0	43	0	0	0	44	0	1	0	** add fetch immediate address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	* DIVU.W EA,Dn	42	0	0	0	44	0	0	0	44	0	1	0	* add fetch effective address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	** DIVU.L EA,Dn	76	0	0	0	78	0	0	0	79	0	1	0	** add fetch immediate address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	* DIVS.W EA,Dn	54	0	0	0	56	0	0	0	57	0	1	0	* add fetch effective address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	** DIVS.L EA,Dn	88	0	0	0	90	0	0	0	91	0	1	0	** add fetch immediate address time; checked in PDF
+8-30	8.2.8	Arithmetic/Logical Instructions	#legend													*Add Fetch Effective Address Time / ** Add Fetch Immediate Address Time | checked in PDF
+8-31	8.2.9	Immediate Arithmetic/Logical Instructions	MOVEQ #<data>,Dn	0	0	0	0	2	0	0	0	3	0	1	0	checked in PDF
+8-31	8.2.9	Immediate Arithmetic/Logical Instructions	ADDQ #<data>,Rn	0	0	0	0	2	0	0	0	3	0	1	0	checked in PDF
+8-31	8.2.9	Immediate Arithmetic/Logical Instructions	* ADDQ #<data>,Mem	3	0	0	1	4	0	0	1	6	0	1	1	* add fetch effective address time; checked in PDF
+8-31	8.2.9	Immediate Arithmetic/Logical Instructions	SUBQ #<data>,Rn	0	0	0	0	2	0	0	0	3	0	1	0	checked in PDF
+8-31	8.2.9	Immediate Arithmetic/Logical Instructions	* SUBQ #<data>,Mem	3	0	0	1	4	0	0	1	6	0	1	1	* add fetch effective address time; checked in PDF
+8-31	8.2.9	Immediate Arithmetic/Logical Instructions	** ADDI #<data>,Dn	0	0	0	0	2	0	0	0	3	0	1	0	** add fetch immediate address time; checked in PDF
+8-31	8.2.9	Immediate Arithmetic/Logical Instructions	** ADDI #<data>,Mem	3	0	0	1	4	0	0	1	6	0	1	1	** add fetch immediate address time; checked in PDF
+8-31	8.2.9	Immediate Arithmetic/Logical Instructions	** ANDI #<data>,Dn	0	0	0	0	2	0	0	0	3	0	1	0	** add fetch immediate address time; checked in PDF
+8-31	8.2.9	Immediate Arithmetic/Logical Instructions	** ANDI #<data>,Mem	3	0	0	1	4	0	0	1	6	0	1	1	** add fetch immediate address time; checked in PDF
+8-31	8.2.9	Immediate Arithmetic/Logical Instructions	** EORI #<data>,Dn	0	0	0	0	2	0	0	0	3	0	1	0	** add fetch immediate address time; checked in PDF
+8-31	8.2.9	Immediate Arithmetic/Logical Instructions	** EORI #<data>,Mem	3	0	0	1	4	0	0	1	6	0	1	1	** add fetch immediate address time; checked in PDF
+8-31	8.2.9	Immediate Arithmetic/Logical Instructions	** ORI #<data>,Dn	0	0	0	0	2	0	0	0	3	0	1	0	** add fetch immediate address time; checked in PDF
+8-31	8.2.9	Immediate Arithmetic/Logical Instructions	** ORI #<data>,Mem	3	0	0	1	4	0	0	1	6	0	1	1	** add fetch immediate address time; checked in PDF
+8-31	8.2.9	Immediate Arithmetic/Logical Instructions	** SUBI #<data>,Dn	0	0	0	0	2	0	0	0	3	0	1	0	** add fetch immediate address time; checked in PDF
+8-31	8.2.9	Immediate Arithmetic/Logical Instructions	** SUBI #<data>,Mem	3	0	0	1	4	0	0	1	6	0	1	1	** add fetch immediate address time; checked in PDF
+8-31	8.2.9	Immediate Arithmetic/Logical Instructions	** CMPI #<data>,EA	0	0	0	0	2	0	0	0	3	0	1	0	** add fetch immediate address time; checked in PDF
+8-31	8.2.9	Immediate Arithmetic/Logical Instructions	#legend													*Add Fetch Effective Address Time / ** Add Fetch Immediate Address Time | checked in PDF
+8-32	8.2.10	Binary-Coded Decimal Operations	ABCD Dn,Dn	4	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-32	8.2.10	Binary-Coded Decimal Operations	ABCD –(An),–(An)	14	2	0	1	16	2	0	1	17	2	1	1	checked in PDF
+8-32	8.2.10	Binary-Coded Decimal Operations	SBCD Dn,Dn	4	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-32	8.2.10	Binary-Coded Decimal Operations	SBCD –(An),–(An)	14	2	0	1	16	2	0	1	17	2	1	1	checked in PDF
+8-32	8.2.10	Binary-Coded Decimal Operations	ADDX Dn,Dn	2	0	0	0	2	0	0	0	3	0	1	0	checked in PDF
+8-32	8.2.10	Binary-Coded Decimal Operations	ADDX –(An),–(An)	10	2	0	1	12	2	0	1	13	2	1	1	checked in PDF
+8-32	8.2.10	Binary-Coded Decimal Operations	SUBX Dn,Dn	2	0	0	0	2	0	0	0	3	0	1	0	checked in PDF
+8-32	8.2.10	Binary-Coded Decimal Operations	SUBX –(An),–(An)	10	2	0	1	12	2	0	1	13	2	1	1	checked in PDF
+8-32	8.2.10	Binary-Coded Decimal Operations	CMPM (An)+,(An)+	8	2	0	0	9	2	0	0	10	2	1	0	checked in PDF
+8-32	8.2.10	Binary-Coded Decimal Operations	PACK Dn,Dn,#<data>	3	0	0	0	6	0	0	0	7	0	1	0	checked in PDF
+8-32	8.2.10	Binary-Coded Decimal Operations	PACK –(An),–(An),#<data>	11	1	0	1	13	1	0	1	13	1	1	1	checked in PDF
+8-32	8.2.10	Binary-Coded Decimal Operations	UNPK Dn,Dn,#<data>	5	0	0	0	8	0	0	0	9	0	1	0	checked in PDF
+8-32	8.2.10	Binary-Coded Decimal Operations	UNPK –(An),–(An),#<data>	11	1	0	1	13	1	0	1	13	1	1	1	checked in PDF
+8-33	8.2.11	Single-Operand Instructions	CLR Dn	0	0	0	0	2	0	0	0	3	0	1	0	checked in PDF
+8-33	8.2.11	Single-Operand Instructions	† CLR Mem	3	0	0	1	4	0	0	1	6	0	1	1	† add calculate effective address time; checked in PDF
+8-33	8.2.11	Single-Operand Instructions	NEG Dn	0	0	0	0	2	0	0	0	3	0	1	0	checked in PDF
+8-33	8.2.11	Single-Operand Instructions	* NEG Mem	3	0	0	1	4	0	0	1	6	0	1	1	* add fetch effective address time; checked in PDF
+8-33	8.2.11	Single-Operand Instructions	NEGX Dn	0	0	0	0	2	0	0	0	3	0	1	0	checked in PDF
+8-33	8.2.11	Single-Operand Instructions	* NEGX Mem	3	0	0	1	4	0	0	1	6	0	1	1	* add fetch effective address time; checked in PDF
+8-33	8.2.11	Single-Operand Instructions	NOT Dn	0	0	0	0	2	0	0	0	3	0	1	0	checked in PDF
+8-33	8.2.11	Single-Operand Instructions	* NOT Mem	3	0	0	1	4	0	0	1	6	0	1	1	* add fetch effective address time; checked in PDF
+8-33	8.2.11	Single-Operand Instructions	EXT Dn	1	0	0	0	4	0	0	0	4	0	1	0	checked in PDF
+8-33	8.2.11	Single-Operand Instructions	NBCD Dn	6	0	0	0	6	0	0	0	6	0	1	0	checked in PDF
+8-33	8.2.11	Single-Operand Instructions	Scc Dn	1	0	0	0	4	0	0	0	4	0	1	0	checked in PDF
+8-33	8.2.11	Single-Operand Instructions	† Scc Mem	6	0	0	1	6	0	0	1	6	0	1	1	† add calculate effective address time; checked in PDF
+8-33	8.2.11	Single-Operand Instructions	TAS Dn	1	0	0	0	4	0	0	0	4	0	1	0	checked in PDF
+8-33	8.2.11	Single-Operand Instructions	† TAS Mem	12	1	0	1	12	1	0	1	13	1	1	1	† add calculate effective address time; checked in PDF
+8-33	8.2.11	Single-Operand Instructions	* TST EA	0	0	0	0	2	0	0	0	3	0	1	0	* add fetch effective address time; checked in PDF
+8-33	8.2.11	Single-Operand Instructions	#legend													*Add Fetch Effective Address Time / †Add Calculate Effective Address Time | checked in PDF
+8-34	8.2.12	Shift/Rotate Instructions	LSL Dn (Static)	1	0	0	0	4	0	0	0	4	0	1	0	checked in PDF
+8-34	8.2.12	Shift/Rotate Instructions	LSR Dn (Static)	1	0	0	0	4	0	0	0	4	0	1	0	checked in PDF
+8-34	8.2.12	Shift/Rotate Instructions	LSL Dn (Dynamic)	3	0	0	0	6	0	0	0	6	0	1	0	checked in PDF
+8-34	8.2.12	Shift/Rotate Instructions	LSR Dn (Dynamic)	3	0	0	0	6	0	0	0	6	0	1	0	checked in PDF
+8-34	8.2.12	Shift/Rotate Instructions	* LSL Mem by 1	5	0	0	1	5	0	0	1	6	0	1	1	* add fetch effective address time; checked in PDF
+8-34	8.2.12	Shift/Rotate Instructions	* LSR Mem by 1	5	0	0	1	5	0	0	1	6	0	1	1	* add fetch effective address time; checked in PDF
+8-34	8.2.12	Shift/Rotate Instructions	ASL Dn	5	0	0	0	8	0	0	0	8	0	1	0	checked in PDF
+8-34	8.2.12	Shift/Rotate Instructions	ASR Dn	3	0	0	0	6	0	0	0	6	0	1	0	checked in PDF
+8-34	8.2.12	Shift/Rotate Instructions	* ASL Mem by 1	6	0	0	1	6	0	0	1	7	0	1	1	* add fetch effective address time; checked in PDF
+8-34	8.2.12	Shift/Rotate Instructions	* ASR Mem by 1	5	0	0	1	5	0	0	1	6	0	1	1	* add fetch effective address time; checked in PDF
+8-34	8.2.12	Shift/Rotate Instructions	ROL Dn	5	0	0	0	8	0	0	0	8	0	1	0	checked in PDF
+8-34	8.2.12	Shift/Rotate Instructions	ROR Dn	5	0	0	0	8	0	0	0	8	0	1	0	checked in PDF
+8-34	8.2.12	Shift/Rotate Instructions	* ROL Mem by 1	7	0	0	1	7	0	0	1	7	0	1	1	* add fetch effective address time; checked in PDF
+8-34	8.2.12	Shift/Rotate Instructions	* ROR Mem by 1	7	0	0	1	7	0	0	1	7	0	1	1	* add fetch effective address time; checked in PDF
+8-34	8.2.12	Shift/Rotate Instructions	ROXL Dn	9	0	0	0	12	0	0	0	12	0	1	0	checked in PDF
+8-34	8.2.12	Shift/Rotate Instructions	ROXR Dn	9	0	0	0	12	0	0	0	12	0	1	0	checked in PDF
+8-34	8.2.12	Shift/Rotate Instructions	* ROXd Mem by 1	5	0	0	1	5	0	0	1	6	0	1	1	* add fetch effective address time; checked in PDF
+8-34	8.2.12	Shift/Rotate Instructions	#legend													*Add Fetch Effective Address Time / d—Direction of Shift/Rotate, L or R | checked in PDF
+8-35	8.2.13	Bit Manipulation Instructions	BTST #<data>,Dn	1	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-35	8.2.13	Bit Manipulation Instructions	BTST Dn,Dn	1	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-35	8.2.13	Bit Manipulation Instructions	** BTST #<data>,Mem	4	0	0	0	4	0	0	0	5	0	1	0	** add fetch immediate address time; checked in PDF
+8-35	8.2.13	Bit Manipulation Instructions	* BTST Dn,Mem	4	0	0	0	4	0	0	0	5	0	1	0	* add fetch effective address time; checked in PDF
+8-35	8.2.13	Bit Manipulation Instructions	BCHG #<data>,Dn	1	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-35	8.2.13	Bit Manipulation Instructions	BCHG Dn,Dn	1	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-35	8.2.13	Bit Manipulation Instructions	** BCHG #<data>,Mem	4	0	0	1	4	0	0	1	5	0	1	1	** add fetch immediate address time; checked in PDF
+8-35	8.2.13	Bit Manipulation Instructions	* BCHG Dn,Mem	4	0	0	1	4	0	0	1	5	0	1	1	* add fetch effective address time; checked in PDF
+8-35	8.2.13	Bit Manipulation Instructions	BCLR #<data>,Dn	1	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-35	8.2.13	Bit Manipulation Instructions	BCLR Dn,Dn	1	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-35	8.2.13	Bit Manipulation Instructions	** BCLR #<data>,Mem	4	0	0	1	4	0	0	1	5	0	1	1	** add fetch immediate address time; checked in PDF
+8-35	8.2.13	Bit Manipulation Instructions	* BCLR Dn,Mem	4	0	0	1	4	0	0	1	5	0	1	1	* add fetch effective address time; checked in PDF
+8-35	8.2.13	Bit Manipulation Instructions	BSET #<data>,Dn	1	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-35	8.2.13	Bit Manipulation Instructions	BSET Dn,Dn	1	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-35	8.2.13	Bit Manipulation Instructions	** BSET #<data>,Mem	4	0	0	1	4	0	0	1	5	0	1	1	** add fetch immediate address time; checked in PDF
+8-35	8.2.13	Bit Manipulation Instructions	* BSET Dn,Mem	4	0	0	1	4	0	0	1	5	0	1	1	* add fetch effective address time; checked in PDF
+8-35	8.2.13	Bit Manipulation Instructions	#legend													*Add Fetch Effective Address Time / ** Add Fetch Immediate Address Time | checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	BFTST Dn	3	0	0	0	6	0	0	0	7	0	1	0	checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	‡ BFTST Mem (< 5 Bytes)	11	1	0	0	11	1	0	0	12	1	1	0	‡ add calculate immediate address time; checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	‡ BFTST Mem (5 Bytes)	15	2	0	0	15	2	0	0	16	2	1	0	‡ add calculate immediate address time; checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	BFCHG Dn	9	0	0	0	12	0	0	0	12	0	1	0	checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	‡ BFCHG Mem (< 5 Bytes)	16	1	0	1	16	1	0	1	16	1	1	1	‡ add calculate immediate address time; checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	‡ BFCHG Mem (5 Bytes)	24	2	0	2	24	2	0	2	24	2	1	2	‡ add calculate immediate address time; checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	BFCLR Dn	9	0	0	0	12	0	0	0	12	0	1	0	checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	‡ BFCLR Mem (< 5 Bytes)	16	1	0	1	16	1	0	1	16	1	1	1	‡ add calculate immediate address time; checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	‡ BFCLR Mem (5 Bytes)	24	2	0	2	24	2	0	2	24	2	1	2	‡ add calculate immediate address time; checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	BFSET Dn	9	0	0	0	12	0	0	0	12	0	1	0	checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	‡ BFSET Mem (< 5 Bytes)	16	1	0	1	16	1	0	1	16	1	1	1	‡ add calculate immediate address time; checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	‡ BFSET Mem (5 Bytes)	24	2	0	2	24	2	0	2	24	2	1	2	‡ add calculate immediate address time; checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	BFEXTS Dn	5	0	0	0	8	0	0	0	8	0	1	0	checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	‡ BFEXTS Mem (< 5 Bytes)	13	1	0	0	13	1	0	0	13	1	1	0	‡ add calculate immediate address time; checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	‡ BFEXTS Mem (5 Bytes)	18	2	0	0	18	2	0	0	18	2	1	0	‡ add calculate immediate address time; checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	BFEXTU Dn	5	0	0	0	8	0	0	0	8	0	1	0	checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	‡ BFEXTU Mem (< 5 Bytes)	13	1	0	0	13	1	0	0	13	1	1	0	‡ add calculate immediate address time; checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	‡ BFEXTU Mem (5 Bytes)	18	2	0	0	18	2	0	0	18	2	1	0	‡ add calculate immediate address time; checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	BFINS Dn	7	0	0	0	10	0	0	0	10	0	1	0	checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	‡ BFINS Mem (< 5 Bytes)	14	1	0	1	14	1	0	1	15	1	1	1	‡ add calculate immediate address time; checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	‡ BFINS Mem (5 Bytes)	20	2	0	2	20	2	0	2	21	2	1	2	‡ add calculate immediate address time; checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	BFFFO Dn	15	0	0	0	18	0	0	0	18	0	1	0	checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	‡ BFFFO Mem (< 5 Bytes)	24	1	0	0	24	1	0	0	24	1	1	0	‡ add calculate immediate address time; checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	‡ BFFFO Mem (5 Bytes)	32	2	0	0	32	2	0	0	32	2	1	0	‡ add calculate immediate address time; checked in PDF
+8-36	8.2.14	Bit Field Manipulation Instructions	#legend													‡Add Calculate Immediate Address Time / NOTE: A bit field of 32 bits may span five bytes that require two operand cycles to access or may span four bytes that require only one operand cycle to access. | checked in PDF
+8-37	8.2.15	Conditional Branch Instructions	Bcc (Taken)	3	0	0	0	6	0	0	0	9	0	2	0	checked in PDF
+8-37	8.2.15	Conditional Branch Instructions	Bcc.B (Not Taken)	1	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-37	8.2.15	Conditional Branch Instructions	Bcc.W (Not Taken)	3	0	0	0	6	0	0	0	7	0	1	0	checked in PDF
+8-37	8.2.15	Conditional Branch Instructions	Bcc.L (Not Taken)	3	0	0	0	6	0	0	0	9	0	2	0	checked in PDF
+8-37	8.2.15	Conditional Branch Instructions	DBcc (cc = False, Count Not Expired)	3	0	0	0	6	0	0	0	9	0	2	0	checked in PDF
+8-37	8.2.15	Conditional Branch Instructions	DBcc (cc = False, Count Expired)	7	0	0	0	10	0	0	0	10	0	3	0	checked in PDF
+8-37	8.2.15	Conditional Branch Instructions	DBcc (cc = True)	3	0	0	0	6	0	0	0	7	0	1	0	checked in PDF
+8-38	8.2.16	Control Instructions	ANDI to SR	9	0	0	0	12	0	0	0	15	0	2	0	checked in PDF
+8-38	8.2.16	Control Instructions	EORI to SR	9	0	0	0	12	0	0	0	15	0	2	0	checked in PDF
+8-38	8.2.16	Control Instructions	ORI to SR	9	0	0	0	12	0	0	0	15	0	2	0	checked in PDF
+8-38	8.2.16	Control Instructions	ANDI to CCR	9	0	0	0	12	0	0	0	15	0	2	0	checked in PDF
+8-38	8.2.16	Control Instructions	EORI to CCR	9	0	0	0	12	0	0	0	15	0	2	0	checked in PDF
+8-38	8.2.16	Control Instructions	ORI to CCR	9	0	0	0	12	0	0	0	15	0	2	0	checked in PDF
+8-38	8.2.16	Control Instructions	BSR	5	0	0	1	7	0	0	1	13	0	2	1	checked in PDF
+8-38	8.2.16	Control Instructions	** CALLM (Type 0)	28	2	0	6	30	2	0	6	36	2	2	6	** add fetch immediate address time; checked in PDF
+8-38	8.2.16	Control Instructions	** CALLM (Type 1)—No Stack Copy	48	5	0	8	50	5	0	8	56	5	2	8	** add fetch immediate address time; this label is printed twice with different values; checked in PDF
+8-38	8.2.16	Control Instructions	** CALLM (Type 1)—No Stack Copy	55	6	0	8	57	6	0	8	64	6	2	8	** add fetch immediate address time; this label is printed twice with different values; checked in PDF
+8-38	8.2.16	Control Instructions	** CALLM (Type 1)—Stack Copy	63 + 6n	7 + n	0	8 + n	65 + 6n	7 + n	0	8 + n	71 + 6n	7 + n	2	8 + n	** add fetch immediate address time; n = number of operand transfers required; values kept as printed expressions; checked in PDF
+8-38	8.2.16	Control Instructions	‡ CAS (Successful Compare)	15	1	0	1	15	1	0	1	16	1	1	1	‡ add calculate immediate address time; checked in PDF
+8-38	8.2.16	Control Instructions	‡ CAS (Unsuccessful Compare)	12	1	0	0	12	1	0	0	13	1	1	0	‡ add calculate immediate address time; checked in PDF
+8-38	8.2.16	Control Instructions	CAS2 (Successful Compare)	23	2	0	2	25	2	0	2	28	2	2	2	checked in PDF
+8-38	8.2.16	Control Instructions	CAS2 (Unsuccessful Compare)	19	2	0	0	22	2	0	0	25	2	2	0	checked in PDF
+8-38	8.2.16	Control Instructions	* CHK	8	0	0	0	8	0	0	0	8	0	1	0	* add fetch effective address time; checked in PDF
+8-38	8.2.16	Control Instructions	** CHK2 EA,Rn	16	2	0	0	18	2	0	0	18	2	1	0	** add fetch immediate address time; checked in PDF
+8-38	8.2.16	Control Instructions	% JMP	1	0	0	0	4	0	0	0	7	0	2	0	% add jump effective address time; checked in PDF
+8-38	8.2.16	Control Instructions	% JSR	3	0	0	1	5	0	0	1	11	0	2	1	% add jump effective address time; checked in PDF
+8-38	8.2.16	Control Instructions	† LEA	2	0	0	0	2	0	0	0	3	0	1	0	† add calculate effective address time; checked in PDF
+8-38	8.2.16	Control Instructions	LINK.W	3	0	0	1	5	0	0	1	7	0	1	1	checked in PDF
+8-38	8.2.16	Control Instructions	LINK.L	4	0	0	1	6	0	0	1	10	0	2	1	checked in PDF
+8-38	8.2.16	Control Instructions	NOP	2	0	0	0	2	0	0	0	3	0	1	0	checked in PDF
+8-38	8.2.16	Control Instructions	† PEA	3	0	0	1	5	0	0	1	6	0	1	1	† add calculate effective address time; checked in PDF
+8-38	8.2.16	Control Instructions	RTD	9	1	0	0	10	1	0	0	12	1	2	0	checked in PDF
+8-38	8.2.16	Control Instructions	RTM (Type 0)	18	4	0	0	19	4	0	0	22	4	2	0	checked in PDF
+8-38	8.2.16	Control Instructions	RTM (Type 1)	31	6	0	1	32	6	0	1	35	6	2	1	checked in PDF
+8-38	8.2.16	Control Instructions	RTR	13	2	0	0	14	2	0	0	15	2	2	0	checked in PDF
+8-38	8.2.16	Control Instructions	RTS	9	1	0	0	10	1	0	0	12	1	2	0	checked in PDF
+8-38	8.2.16	Control Instructions	UNLK	5	1	0	0	6	1	0	0	7	1	1	0	checked in PDF
+8-38	8.2.16	Control Instructions	#legend													n—Number of Operand Transfers Required / %—Add Jump Effective Address Time / *Add Fetch Effective Address Time / ** Add Fetch Immediate Address Time / †Add Calculate Effective Address Time / ‡Add Calculate Immediate Address Time | checked in PDF
+8-39	8.2.17	Exception-Related Instructions	BKPT	9	1	0	0	10	1	0	0	10	1	0	0	checked in PDF
+8-39	8.2.17	Exception-Related Instructions	Interrupt (I-Stack)	26	2	0	4	26	2	0	4	33	2	2	4	checked in PDF
+8-39	8.2.17	Exception-Related Instructions	Interrupt (M-Stack)	41	2	0	8	41	2	0	8	48	2	2	8	checked in PDF
+8-39	8.2.17	Exception-Related Instructions	RESET Instruction	518	0	0	0	518	0	0	0	519	0	1	0	checked in PDF
+8-39	8.2.17	Exception-Related Instructions	STOP	8	0	0	0	8	0	0	0	8	0	0	0	checked in PDF
+8-39	8.2.17	Exception-Related Instructions	Trace	25	1	0	5	25	1	0	5	32	1	2	5	checked in PDF
+8-39	8.2.17	Exception-Related Instructions	TRAP #n	20	1	0	4	20	1	0	4	27	1	2	4	checked in PDF
+8-39	8.2.17	Exception-Related Instructions	Illegal Instruction	20	1	0	4	20	1	0	4	27	1	2	4	checked in PDF
+8-39	8.2.17	Exception-Related Instructions	A-Line Trap	20	1	0	4	20	1	0	4	27	1	2	4	checked in PDF
+8-39	8.2.17	Exception-Related Instructions	F-Line Trap	20	1	0	4	20	1	0	4	27	1	2	4	checked in PDF
+8-39	8.2.17	Exception-Related Instructions	Privilege Violation	20	1	0	4	20	1	0	4	27	1	2	4	checked in PDF
+8-39	8.2.17	Exception-Related Instructions	TRAPcc (Trap)	23	1	0	5	25	1	0	5	32	1	2	5	checked in PDF
+8-39	8.2.17	Exception-Related Instructions	TRAPcc (No Trap)	1	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-39	8.2.17	Exception-Related Instructions	TRAPcc.W (Trap)	23	1	0	5	25	1	0	5	33	1	3	5	checked in PDF
+8-39	8.2.17	Exception-Related Instructions	TRAPcc.W (No Trap)	3	0	0	0	6	0	0	0	7	0	1	0	checked in PDF
+8-39	8.2.17	Exception-Related Instructions	TRAPcc.L (Trap)	23	1	0	5	25	1	0	5	33	1	3	5	checked in PDF
+8-39	8.2.17	Exception-Related Instructions	TRAPcc.L (No Trap)	5	0	0	0	8	0	0	0	10	0	2	0	checked in PDF
+8-39	8.2.17	Exception-Related Instructions	TRAPV (Trap)	23	1	0	5	25	1	0	5	32	1	2	5	checked in PDF
+8-39	8.2.17	Exception-Related Instructions	TRAPV (No Trap)	1	0	0	0	4	0	0	0	5	0	1	0	checked in PDF
+8-40	8.2.18	Save and Restore Operations	Bus Cycle Fault (Short)	42	1	0	10	43	1	0	10	50	1	2	10	checked in PDF
+8-40	8.2.18	Save and Restore Operations	Bus Cycle Fault (Long)	79	1	0	24	79	1	0	24	86	1	2	24	checked in PDF
+8-40	8.2.18	Save and Restore Operations	RTE (Normal)	20	4	0	0	21	4	0	0	24	4	2	0	checked in PDF
+8-40	8.2.18	Save and Restore Operations	RTE (Six Word)	20	4	0	0	21	4	0	0	24	4	2	0	checked in PDF
+8-40	8.2.18	Save and Restore Operations	RTE (Throwaway)*	15	4	0	0	16	4	0	0	39	4	0	0	* add the time for RTE on second stack frame; checked in PDF
+8-40	8.2.18	Save and Restore Operations	RTE (Coprocessor)	31	7	0	0	32	7	0	0	33	7	1	0	checked in PDF
+8-40	8.2.18	Save and Restore Operations	RTE (Short Fault)	42	10	0	0	43	10	0	0	45	10	2	0	checked in PDF
+8-40	8.2.18	Save and Restore Operations	RTE (Long Fault)	91	24	0	0	92	24	0	0	94	24	2	0	checked in PDF
+8-40	8.2.18	Save and Restore Operations	#legend													*Add the time for RTE on second stack frame. | checked in PDF

@@ -50,7 +50,8 @@ enum : int {
 };
 
 // The bus as the CPU sees it. Addresses are masked to 24 bits (32 on the MC68020).
-// The CPU adds 4 cycles per access (on the 68020: per bus cycle). To add wait states, call Cpu::addCycles(). To signal a bus error, call
+// The 68000 and 68010 add 4 cycles per access; the 68020 times each instruction from the tables of its manual (see
+// "Time (UM section 8)" in the README). To add wait states, call Cpu::addCycles(). To signal a bus error, call
 // Cpu::busError() (it does not return).
 // Notes:
 // - Call busError() only inside a bus access made from Cpu::step() / run() / reset()
@@ -234,6 +235,8 @@ struct CpuState {
     // The 68020's long words of the instruction stream whose fetch had a bus error that is not taken yet (README,
     // "Bus and address errors"): the address (a multiple of 4) | 1 | FC2 << 1, or 0; failedFetch[1] only after [0]
     uint32_t failedFetch[2];
+    // The 68020's overlap: clocks that the last instruction left to the next (README, "CPU model")
+    uint8_t overlap;
     // Version 5, the 68020: a coprocessor instruction that waits between two steps (README, "CPU model"). copState 0:
     // none (then the other fields are 0); 1: it reads the response CIR again in the next step; 2: FRESTORE reads the
     // restore CIR again. copInterrupts: interrupts may be taken before that (frame $9). copOp, copPc: the operation
@@ -244,6 +247,12 @@ struct CpuState {
     bool copInterrupts;
     uint16_t copOp, copIrc, copInternal, copFormat;
     uint32_t copPc, copEa;
+    // Also version 5, the 68010's loop mode. Value-initialized for the other models and when not in loop mode:
+    // loopActive, in loop mode, with loopOp the looped instruction and loopStart the cycle count at the start of the
+    // pass. loadState() refuses a loopOp that is not loopable, and ird other than loopOp or a DBcc
+    bool loopActive;
+    uint16_t loopOp;
+    uint64_t loopStart;
 };
 
 // The contents of the 68020's instruction cache (Cpu::saveCacheState() / loadCacheState()), apart from CpuState:
@@ -330,6 +339,8 @@ public:
 
     void saveState(CpuState& s) const;
     static bool validState(const CpuState& s); // except the version and the model (Cpu::loadState())
+    // 68010 loop mode (UM appendix A): the instructions of table A-1 in their one-word forms
+    static bool loopable(uint16_t op);
     void assignState(const CpuState& s);
     void getRegisters(Registers& r) const;
     void setRegisters(const Registers& r);
@@ -446,6 +457,11 @@ public:
     static constexpr int REPLAY_LOG = 64; // words: FRAME8_LOG for the 68010, up to 32 long words for the 68020
     uint16_t replayLog_[REPLAY_LOG] = {};
     uint8_t faultMode_ = FAULT_NONE; // the faulted cycle, after the replayed ones
+    // 68010 loop mode (CpuState::loopActive and the others)
+    bool loopActive_ = false;
+    bool loopEnding_ = false; // the DBcc that ends loop mode reads the words after it (a fault: it was in loop mode)
+    uint16_t loopOp_ = 0; // the looped instruction (any value when not in loop mode)
+    uint64_t loopStart_ = 0; // the cycle count at the start of the pass, moved on by addCycles() (any value otherwise)
     bool rmwDone_ = false;           // FAULT_DONE on the read of TAS: its write is done too
     uint32_t faultAddr_ = 0;
     uint16_t faultValue_ = 0;
@@ -504,7 +520,6 @@ public:
     }
     int fcData() const { return sflag_ ? FC_SUPER_DATA : FC_USER_DATA; }
     int fcProg() const { return sflag_ ? FC_SUPER_PROG : FC_USER_PROG; }
-    void idle(int n) { cycles_ += n; }
     const uint8_t* fastRead_[2][FAST_PAGES]; // [0] user, [1] supervisor
     uint8_t* fastWrite_[2][FAST_PAGES];
     // 68020. 0 / false on the other models. After the fast page tables, so that the members that the 68000 uses in
@@ -538,6 +553,27 @@ public:
     static bool validCacheState(const CacheState& s);
     void assignCacheState(const CacheState& s);
     unsigned char* extMem_ = nullptr; // the memory of the extension block, or nullptr (used by the 68020 only)
+    // The 68020's timing (src/m68020_timing.inc). A unit is an instruction, or exception processing outside one (an
+    // interrupt, a trace); while one runs, its bus cycles are counted here and only their wait states go to cycles_
+    struct Timing020 {
+        uint16_t reads = 0, writes = 0;           // data cycles
+        uint16_t fetchLongs = 0, fetchCycles = 0; // long words prefetched from the Bus, and their bus cycles
+        int16_t exc = -1;                         // the vector of the exception that the unit took, or -1
+        int16_t row = -1;                         // the row of an interrupt or trace unit, or -1
+        uint8_t ixCount = 0, ixKind[2] = {0, 0};  // the kinds of the indexed modes used, in their order
+        uint8_t carryNext = 0; // the overlap that the unit leaves: 1 + the wait states if its last data cycle is a write
+        uint8_t carry = 0;     // the overlap that the last unit left to this one (clocks)
+        bool special = false;  // exc, row or bkpt is set
+        bool bkpt = false;     // BKPT runs the instruction that its acknowledge cycle gave
+        bool fetching = false; // a prefetch is on the Bus
+        bool counting = false; // a unit is running
+        // Set by the handlers that have several rows, whenever they run (not cleared by a unit's start): the case of
+        // the instruction (CHK2, DIVS.L, MOVES to memory, a bit field of 5 bytes, CALLM / RTM type, RTE format), and
+        // MOVEM's registers or CALLM's copied bytes
+        uint8_t var = 0;
+        uint16_t n = 0;
+        uint16_t op = 0; // the opcode whose row the unit takes (not curOp_: MOVE.B/W to -(An) sets that to the next)
+    } t020_;
     // 68020 exceptions (src/m68020_exc.inc), set and used within one instruction: its address for the format $2
     // frame (kept apart from instrPc_, which other code may move), flow_ when it changed the flow of control (jump()),
     // traceFlow_ when T1 T0 was 01 at its start (trace only a change of flow)
@@ -717,9 +753,15 @@ public:
     uint64_t cycles() const { return core()->cycles_; }
     // Add wait states (n >= 0). run() stops correctly as long as one instruction, with its exception processing and
     // all waits, takes less than 2^62 cycles.
-    void addCycles(int n) { core()->cycles_ += n; }
+    void addCycles(int n) {
+        core()->cycles_ += n;
+        core()->loopStart_ += n; // 68010 loop mode: a wait comes on top of the pass's clocks
+    }
     // Replace the cycle counter (e.g. to convert to the host's time base when the CPU clock changes)
-    void setCycles(uint64_t c) { core()->cycles_ = c; }
+    void setCycles(uint64_t c) {
+        core()->loopStart_ += c - core()->cycles_; // 68010 loop mode: the pass keeps its clocks
+        core()->cycles_ = c;
+    }
     bool halted() const { return core()->halted_; }
     bool stopped() const { return core()->stopped_; }
     // Stopped by STOP and the current interrupt request does not wake it (the next step() only waits 4 cycles).

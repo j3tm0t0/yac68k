@@ -81,7 +81,7 @@ template <int MODEL> uint32_t Core<MODEL>::copAddr(int cir) const {
 // The first CIR access of an instruction, always a word (command, condition, save or restore CIR). False if nothing
 // answered (the Bus returned false or called busError())
 template <int MODEL> bool Core<MODEL>::copFirstAccess(int cir, bool write, uint32_t& v) {
-    cycles_ += 4;
+    plainCycle(write);
     // volatile: the values live across setjmp (a longjmp back may leave other locals with stale values)
     volatile const uint32_t a = copAddr(cir);
     volatile const bool w = write;
@@ -104,7 +104,7 @@ template <int MODEL> bool Core<MODEL>::copFirstAccess(int cir, bool write, uint3
 }
 
 template <int MODEL> uint32_t Core<MODEL>::copRead(int cir, int size) {
-    cycles_ += 4;
+    plainCycle(false);
     const uint32_t a = copAddr(cir);
     opAddr_ = a; // for the frame of a bus error (src/m68020_fault.inc)
     opSize_ = (uint8_t)size;
@@ -114,7 +114,7 @@ template <int MODEL> uint32_t Core<MODEL>::copRead(int cir, int size) {
 }
 
 template <int MODEL> void Core<MODEL>::copWrite(int cir, int size, uint32_t v) {
-    cycles_ += 4;
+    plainCycle(true);
     const uint32_t a = copAddr(cir);
     opAddr_ = a; // for the frame of a bus error (src/m68020_fault.inc)
     opSize_ = (uint8_t)size;
@@ -129,6 +129,10 @@ template <int MODEL> void Core<MODEL>::copWrite(int cir, int size, uint32_t v) {
 // vector number, 9 included, which exception020() treats as the trace
 template <int MODEL> void Core<MODEL>::copTake(int vector, int format) {
     noTrace_ = format != 2; // only after a post-instruction exception is the instruction complete (and traced)
+    if (vector == 11) { // the time (src/m68020_timing.inc): line F's row; other exceptions here have no row
+        t020_.exc = 11;
+        t020_.special = true;
+    }
     const uint32_t scan = pc_ + 2;
     setFaultPc(pc_);
     const uint16_t old = getSR();
@@ -310,7 +314,11 @@ template <int MODEL> void Core<MODEL>::copResume() {
         copRestoreWait();
     else
         copDialog();
-    if ((t1 || t0) && !noTrace_) exception(9, pc_, 4);
+    if ((t1 || t0) && !noTrace_ && traced020()) {
+        finishTiming020(); // the time of this step, then the trace as a unit of its own, as in execOne()
+        beginTrace020();
+        exception(9, pc_, 4); // attend() ends the trace's unit
+    }
     if (!copState_ && pipeFault_) pipeBoundary020(); // the end of the instruction, as in execOne()
 }
 

@@ -54,6 +54,10 @@ the changes listed under "Unreleased".
   (`VERSION` 1). `sizeof(Cpu)` grows by 536 bytes on a 64-bit host (#41).
 - The 68020's CALLM and RTM, with module descriptors of type $00 and $01; type $01 uses CPU space type 1 through
   `Bus::cpuSpaceRead()` / `cpuSpaceWrite()`; a format error of either is traced, as that of RTE (#43).
+- The 68020's timing, from the tables of UM section 8: the cache-case time of each instruction and effective
+  address, more for code fetched from the Bus and for extra bus cycles, less the overlap after a write. It replaces
+  the 2-clock minimum and the 4 clocks per bus cycle. `cycles()` never goes back. `CpuState` version 5 adds
+  `overlap` (#42).
 - The 68020's exceptions: frames $0, $1 (throwaway, for an interrupt with M = 1) and $2, written as ascending long
   words, RTE of these frames with the format error for others, and the trace of a change of flow (T0).
   `sizeof(Cpu)` grows by 8 bytes (#39).
@@ -61,7 +65,9 @@ the changes listed under "Unreleased".
   completed bus access again, bus errors on instruction fetches taken only when the word is used, and the address
   error of an odd branch target at the end of the instruction. `CpuState` version 5 adds `failedFetch`. The internal
   words of $B are the library's own, with a version ([README](README.md#cpu-model), #40).
-- `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
+- The 68010's loop mode (#78).
+- `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr`, `caar`, and for the 68010's loop mode `loopActive`,
+  `loopOp` and `loopStart`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
 - `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation
   for the coprocessor instructions of that CPU (#89).

@@ -53,6 +53,10 @@ template <int MODEL> void switchCore(unsigned char* storage, Model model) {
 // active stack stays the active one
 void clearMissing(detail::CpuCore* c) {
     if (c->model_ == Model::M68000) c->vbr_ = c->sfc_ = c->dfc_ = 0;
+    if (c->model_ != Model::M68010) { // the loop mode of the 68010
+        c->loopActive_ = c->loopEnding_ = false;
+        c->loopOp_ = 0;
+    }
     // A coprocessor instruction that waited runs again from its start on the new model, whatever the models are:
     // nothing of a dialog half done survives a change of model
     c->copGiveUp();
@@ -61,6 +65,7 @@ void clearMissing(detail::CpuCore* c) {
         c->t0flag_ = c->mflag_ = false;
         c->otherSsp_ = c->cacr_ = c->caar_ = 0;
         c->cacheDisabled_ = false;
+        c->t020_.carry = 0; // the overlap after a write (CpuState::overlap) is the 68020's
     }
     c->invalidateCache(); // the entries belong to the old model (the 68020 and 68EC020 differ in addresses)
     // The 68EC020 puts only 24 address bits on the bus (Core<2> masks with addrMask_; the other cores with 0xffffff)
@@ -185,8 +190,7 @@ namespace {
 template <int MODEL> int stepCore(Core<MODEL>* c) {
     uint64_t start = c->cycles_;
     if (YAC68K_SETJMP(c->abort_)) {
-        c->inGroup0_ = false;
-        if (MODEL >= 2 && c->prefetchRerun_) c->rerunFetch020(); // a deferred fetch fault (src/m68020_fault.inc)
+        c->aborted();
         return (int)(c->cycles_ - start);
     }
     c->execOne();
@@ -211,7 +215,7 @@ int Cpu::step() {
     Core<0>* c = coreAs<0>(storage_);
     uint64_t start = c->cycles_;
     if (YAC68K_SETJMP(c->abort_)) {
-        c->inGroup0_ = false;
+        c->aborted();
         return (int)(c->cycles_ - start);
     }
     c->execOne();

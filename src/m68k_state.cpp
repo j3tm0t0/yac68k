@@ -61,6 +61,7 @@ void CpuCore::setRegisters(const Registers& r) {
     holdKey_ = 0; // the next fetch comes from the new PC
     clearFaults020(); // no odd target or failed fetch of the old PC is left
     halted_ = stopped_ = false;
+    loopActive_ = false; // the next pass of a loop reads its words again
     copState_ = COP_NONE; // a coprocessor instruction that waited is given up: the registers say what runs next
     updateAttention();
     inGroup0_ = false;
@@ -285,12 +286,16 @@ void CpuCore::saveState(CpuState& s) const {
     s.otherSsp = otherSsp_;
     s.cacr = cacr_;
     s.caar = caar_;
+    s.loopActive = loopActive_;
+    s.loopOp = loopActive_ ? loopOp_ : 0;
+    s.loopStart = loopActive_ ? loopStart_ : 0;
     s.holdAddr = holdKey_ & ~HOLD_VALID;
     s.holdData = holdData_;
     s.holdValid = (holdKey_ & HOLD_VALID) != 0;
     s.cacheDisabled = cacheDisabled_;
     s.failedFetch[0] = pfMark_[0];
     s.failedFetch[1] = pfMark_[1];
+    s.overlap = model_ == Model::M68020 || model_ == Model::M68EC020 ? t020_.carry : 0; // setModel() keeps it between the 68020 and 68EC020 only
     const bool cop = copState_ != COP_NONE; // the other fields only matter while it waits
     s.copState = copState_;
     s.copInterrupts = cop && copInterrupts_;
@@ -300,6 +305,25 @@ void CpuCore::saveState(CpuState& s) const {
     s.copFormat = copState_ == COP_RESTORE ? copFormat_ : 0; // only FRESTORE uses it
     s.copPc = cop ? copPc_ : 0;
     s.copEa = cop ? copEa_ : 0;
+}
+
+// Table A-1: MOVE between (Ay), (Ay)+, -(Ay) or Ry and (Ax), (Ax)+, -(Ax), but Ry to -(Ax); ADD, AND, CMP, OR, SUB
+// <ea>,Dx; ADDA, CMPA, SUBA <ea>,Ax; ADD, AND, EOR, OR, SUB Dx,<ea>; ABCD, SBCD, ADDX, SUBX -(Ay),-(Ax); CMPM; CLR,
+// NEG, NEGX, NOT, TST, NBCD <ea>; the shifts and rotates of a memory word. <ea> is (An), (An)+ or -(An)
+bool CpuCore::loopable(uint16_t op) {
+    const int hi = op >> 12, mode = (op >> 3) & 7, size = (op >> 6) & 3, opmode = (op >> 6) & 7;
+    const bool mem = mode >= 2 && mode <= 4;
+    if (hi >= 1 && hi <= 3) // MOVE (not MOVEA; MOVE.B has no An source)
+        return opmode >= 2 && opmode <= 4 && (mem || ((mode == 0 || (mode == 1 && hi != 1)) && opmode != 4));
+    if (hi == 4) // NEGX, CLR, NEG, NOT, TST; NBCD
+        return mem && ((((op & 0x0900) == 0 || (op & 0x0f00) == 0x0a00) && size != 3) || (op & 0x0fc0) == 0x0800);
+    if (hi == 14) return mem && (op & 0x08c0) == 0x00c0; // a memory word shifted or rotated by one
+    if (hi != 8 && hi != 9 && hi != 11 && hi != 12 && hi != 13) return false;
+    if ((op & 0x0138) == 0x0108) // ADDX, SUBX, CMPM; ABCD, SBCD (other sizes: EXG and PACK, UNPK)
+        return (hi == 12 || hi == 8) ? size == 0 : size != 3;
+    if (!mem) return false;
+    if (opmode == 3 || opmode == 7) return hi == 9 || hi == 11 || hi == 13; // SUBA, CMPA, ADDA (not MULx, DIVx)
+    return true;                                                            // to Dx, or Dx to <ea> (EOR for CMP)
 }
 
 bool CpuCore::validState(const CpuState& s) {
@@ -312,7 +336,7 @@ bool CpuCore::validState(const CpuState& s) {
     bool m68020 = s.model == Model::M68020 || s.model == Model::M68EC020;
     if (!m68020 && s.copState != COP_NONE) return false; // a coprocessor instruction waits on the 68020 only
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 only
-    if (!m68020 && (s.holdValid || s.cacheDisabled || (s.holdAddr | s.holdData) != 0)) return false;
+    if (!m68020 && (s.holdValid || s.cacheDisabled || (s.holdAddr | s.holdData | s.overlap) != 0)) return false;
     if ((s.cacr & ~CACR_BITS) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
     for (int i = 0; i < 2; i++) // 0, or a mark (bit 0 set) of the 68020; the second only after the first
         if (s.failedFetch[i] != 0 && (!m68020 || !(s.failedFetch[i] & 1) || (i == 1 && !s.failedFetch[0])))
@@ -329,6 +353,12 @@ bool CpuCore::validState(const CpuState& s) {
         // FRESTORE waits only in supervisor mode, without interrupts, and with no evaluated address of a primitive
         if (s.copState == COP_RESTORE && (s.copInterrupts || !s.sflag || (s.copInternal & ~(COP_T1 | COP_T0)) != 0))
             return false;
+    }
+    // Loop mode: the 68010 only, the fields 0 outside it; in it, a loopable instruction, and IRD holds it or the DBcc
+    if (s.model != Model::M68010 || !s.loopActive) {
+        if (s.loopActive || s.loopOp != 0 || s.loopStart != 0) return false;
+    } else if (!loopable(s.loopOp) || (s.ird != s.loopOp && (s.ird & 0xf0f8) != 0x50c8)) {
+        return false;
     }
     return true;
 }
@@ -374,12 +404,18 @@ void CpuCore::assignState(const CpuState& s) {
     otherSsp_ = v5 ? s.otherSsp : 0;
     cacr_ = v5 ? s.cacr : 0;
     caar_ = v5 ? s.caar : 0;
+    loopActive_ = v5 && s.loopActive;
+    loopOp_ = v5 ? s.loopOp : 0;
+    loopStart_ = v5 ? s.loopStart : 0;
+    loopEnding_ = false;
     holdKey_ = v5 && s.holdValid ? s.holdAddr | HOLD_VALID : 0;
     holdData_ = v5 ? s.holdData : 0;
     cacheDisabled_ = v5 && s.cacheDisabled;
     pfMark_[0] = v5 ? s.failedFetch[0] : 0;
     pfMark_[1] = v5 ? s.failedFetch[1] : 0;
     fetchHook_ = pipeFault_ = pfMark_[0] != 0;
+    t020_.carry = v5 ? s.overlap : 0;
+    t020_.counting = false;
     copState_ = v5 ? s.copState : (uint8_t)COP_NONE;
     copInterrupts_ = v5 && s.copInterrupts;
     copOp_ = v5 ? s.copOp : 0;
