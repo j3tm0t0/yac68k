@@ -1528,6 +1528,68 @@ void testTime() {
     };
     check("data", clocks(DE, false) - clocks(0, false), 9);
     check("instructions", clocks(IE, true) - clocks(0, true), 9);
+
+    // MOVE.L (A0),D1 from here on, after an instruction without a write, whose end could overlap (README). Every bus
+    // cycle beyond the read of the operand adds 3 clocks
+    const auto timed = [](uint32_t address, int failAt) {
+        exec({NOP});
+        mem.memory.put(CODE, 4, 0x22104e71);
+        regs.a[0] = address;
+        regs.pc = CODE;
+        regs.prefetch[0] = 0x2210;
+        regs.prefetch[1] = NOP;
+        cpu.setRegisters(regs);
+        mem.clear();
+        mem.failAt = failAt;
+        const uint64_t before = cpu.cycles();
+        cpu.step();
+        mem.failAt = -1;
+        cpu.getRegisters(regs);
+        return (uint32_t)(cpu.cycles() - before);
+    };
+    start();
+    setCacr(0);
+    const uint32_t one = timed(CB, -1), failed = timed(CB, 0); // without the cache
+
+    title = "time of a burst that fails";
+    for (int bad = 0; bad < 4; bad++) {
+        start();
+        const uint32_t took = timed(CB, bad);
+        if (bad) check("calls", (unsigned)mem.count, (unsigned)bad + 1); // otherwise with those of the frame
+        check("PC", regs.pc, bad ? CODE + 2 : handler(2)); // only the first long word is needed
+        check("clocks", took, bad ? one + 3 * (uint32_t)bad : failed);
+    }
+
+    title = "time of a push for a new line";
+    for (uint32_t words = 0; words <= 4; words++) { // dirty long words: none, one, or the line is pushed
+        start();
+        for (int i = 0; i < 4; i++)
+            for (uint32_t w = 0; w < 4; w++) {
+                if (w < words) store(tagged(CB, i) + 4 * w, w);
+                else load(tagged(CB, i) + 4 * w);
+            }
+        const uint32_t push = words < 2 ? words : 4, took = timed(tagged(CB, 4), -1);
+        check("calls", (unsigned)mem.count, 4 + push);
+        check("clocks", took, one + 3 * (3 + push));
+    }
+
+    title = "time of a push in a table search"; // before the locked update of U
+    for (int dirty = 0; dirty < 2; dirty++) {
+        const uint32_t logical = 0x03000000, descriptor = PAGES;
+        startMmu(COPYBACK);
+        page(logical, 0x02000000, NONCACHABLE, 0);
+        if (dirty) store(descriptor, in(descriptor));
+        else load(descriptor);
+        const uint32_t took = timed(logical, -1);
+        int pushed = 0;
+        for (int i = 0; i < mem.logged(); i++)
+            pushed += mem.log[i] == Call{'w', 4, descriptor, 0x02000001 | (uint32_t)NONCACHABLE << 5, 5, true};
+        check("pushes", (unsigned)pushed, (unsigned)dirty);
+        // The root and pointer descriptors, the locked read and write, and the operand; the first read of the page
+        // descriptor hits
+        check("calls", (unsigned)mem.count, 5 + (unsigned)dirty);
+        check("clocks", took, one + 3 * (4 + (uint32_t)dirty));
+    }
 }
 
 } // namespace

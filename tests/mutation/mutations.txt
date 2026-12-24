@@ -3671,3 +3671,11 @@
 - if (model_ == Model::M68040) unit040_->clearCaches();
 + (void)0;
 @ m68040/cache_test
+
+[MC68040 caches: each bus cycle of a push takes the time of two]
+- v = u.push_[(a >> 2) & 3];
+- chargeCycle(c, 4, true);
++ v = u.push_[(a >> 2) & 3];
++ chargeCycle(c, 4, true);
++ chargeCycle(c, 4, true);
+@ m68040/cache_test
