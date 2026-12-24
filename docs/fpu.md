@@ -138,7 +138,7 @@ for the end; the stages of two instructions do not overlap. Choices where the ta
 | FTST | as FMOVE with extended precision |
 | FSGLMUL, FSGLDIV | as FMUL, FDIV |
 | An operation on an integer operand | as FMOVE of the integer, then the operation on registers |
-| An operand of a type that the chip does not support | as a NAN |
+| An operand of a type that the chip does not support | as a NAN; a packed decimal one with extended precision |
 
 ## The FPU of the MC68060
 

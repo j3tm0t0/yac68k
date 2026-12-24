@@ -977,7 +977,8 @@ bool start040(m68k::Cpu& cpu) {
     STOP is timed as MOVE to SR, CMPA.W as CMPA.L, LINK.L as LINK.W, FTST as FMOVE, FSGLMUL and FSGLDIV as FMUL and
     FDIV. An FP operation on an integer operand takes the time of the conversion and that of the operation. CPUSH waits
     for its pushes, and PTEST for its table search. A line can always burst.
-  - The times until which the bus and the FPU are busy are not in `CpuState`: `loadState()` empties both.
+  - The times until which the bus and the FPU are busy are not in `CpuState`: `loadState()` empties both. After `setRegisters()` the
+    stages are empty.
 - Not yet: saving the ATCs, the caches and the state of the FPU. The design is in #17.
 
 ### Running: reset(), step() and run()

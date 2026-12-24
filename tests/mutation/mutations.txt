@@ -4771,3 +4771,8 @@
 - if ((u.mmu_.tc & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
 + if ((u.mmu_.tc & TC040_E) && !xlatOff_) {
 @ m68040/fast_path_test
+
+[MC68040 time: a packed operand takes the time of the number that was there before]
+- const int s = packed ? (int)kTagNan : state_.stag,
++ const int s = state_.stag,
+@ m68040/timing_test

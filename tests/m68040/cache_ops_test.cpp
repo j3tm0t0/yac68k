@@ -705,9 +705,9 @@ void testTime() {
             prepare(0xf621, 0xa000); // MOVE16 (A1)+,(A2)+
             regs.a[1] = hit ? CB : CB + 0x100;
             regs.a[2] = CB + 0x200;
-            // 6 / 1L + 7, and the first cycle of a read. Without the instruction cache the MOVE.L before it had to
-            // wait for the bus, which gave the time for the lead
-            clocks(hit ? 4 : 8, !cached, 7 + (hit ? 0 : 2) + (cached ? 1 : 0));
+            // 6 / 1L + 7, and the first cycle of a read. setRegisters() started a new program, so the lead overlaps
+            // nothing
+            clocks(hit ? 4 : 8, !cached, 1 + 7 + (hit ? 0 : 2));
         }
     }
 }

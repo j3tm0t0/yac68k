@@ -1170,6 +1170,19 @@ void testFpu() {
         append(p, FNOP);
         check(f.name, "FNOP after three of them", run(p, 4), 6 + std::max(0L, clocks - 3));
     }
+    // The exception of FSQRT.P (A0),FP0 waits for the next FP instruction. An FSAVE there waits for the FPU, one behind
+    // MOVEQs does not: 5 clocks, as for FSQRT.X of a NAN (choice). FSAVE also ends the exception for the second pass
+    long fsave[2];
+    for (int waits = 0; waits < 2; waits++) {
+        fresh();
+        prepare();
+        Words w = {0x7e00, 0xf210, 0x4c04};
+        if (!waits) w.resize(w.size() + 16, MOVEQ);
+        w.push_back(0xf327); // FSAVE -(A7)
+        const int steps = waits ? 3 : 19;
+        fsave[waits] = times(w, steps)[(size_t)steps - 1];
+    }
+    check("FSQRT.P (choice)", "clocks that FSAVE waits", fsave[1] - fsave[0], 5);
     // The time goes on through Cpu::setCycles(), and loadState() ends it
     for (int how = 0; how < 3; how++) {
         fresh();
