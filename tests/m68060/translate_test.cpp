@@ -286,7 +286,10 @@ void testFields(m68k::Model model) {
         cache.data.tag[(PAGES >> 4 & 127) * 4] = (PAGES & 0xfffffc00) | 0x1f;
         for (uint32_t& v : cache.data.data[(PAGES >> 4 & 127) * 4]) v = 0x00b00001;
         CHECK(m.cpu.loadCache060State(cache), "loadCache060State()");
+        static m68k::Cache060State before, after; // from memory with zeros, as the padding is compared too
+        CHECK(m.cpu.saveCache060State(before), "saveCache060State()");
         const Translation cached = ask(m, LOGICAL + 0x234, c.fc, c.write);
+        CHECK(m.cpu.saveCache060State(after) && !memcmp(&before, &after, sizeof before), "translate() changed a cache");
         CHECK(cached.fault == t.fault && cached.physical == t.physical, "case %d with the data cache: fault %d, %08x",
               line, (int)cached.fault, cached.physical);
 
