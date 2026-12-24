@@ -32,6 +32,10 @@ the changes listed under "Unreleased".
   bus errors in a burst as in UM30 6-18 and 6-19. Without such a class every fill stays a single long word, with the
   same calls (a bus error in the first cycle of a fill with IBE / DBE set invalidates the whole line, UM30 6-19). `setBusClass()` refuses a termination other than 0 without `portWidth` 32. `sizeof(BusClass)` grows by
   one byte; `sizeof(Cpu)` and `extensionSize()` stay ([README](README.md#cpu-model), #145).
+- The 68LC040 and 68EC040 (`Model::M68LC040`, `Model::M68EC040`), in the builds with `YAC68K_WITH_68040`: the 68040
+  without its FPU, the 68EC040 also without paged translation and with access control registers. FP instructions take
+  vector 11 with frame $4. They need only the `M68040Unit`, `set68040(&unit, nullptr)`, and no library of the FPU.
+  `sizeof(Cpu)` does not change ([README](README.md#mc68040), #171).
 - A fast path for translated accesses of the 68030: an access to a page that an ATC entry has translated before usually
   needs one compare instead of a search of the 22 entries. It goes straight to the host memory of a fast page with a
   32-bit port (a write only if the page's `read` and `write` pointers are the same). Clocks, faults,
