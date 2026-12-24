@@ -216,14 +216,15 @@ core's sources). It is off by default. [docs/m68010.md](docs/m68010.md) describe
 instructions, the format $0 and $8 frames, RTE continuing an instruction after a bus or address error, loop mode, the
 timing, and what this library chose where the manuals are open.
 
-The MC68020 (`Model::M68020`) and the MC68EC020 (`Model::M68EC020`, the same CPU with 24 address bits) are in the build
-with `YAC68K_WITH_68020`, in the same ways (`-DYAC68K_WITH_68020=ON` in CMake). It is independent of
+The MC68020 (`Model::M68020`) and the MC68EC020 (`Model::M68EC020`, the same CPU with 24 address bits) are in the
+build with `YAC68K_WITH_68020`, in the same ways (`-DYAC68K_WITH_68020=ON` in CMake). It is independent of
 `YAC68K_WITH_68010`. Both share one opcode table. The MC68030 (`Model::M68030`) is in the build with
 `YAC68K_WITH_68030` (`-DYAC68K_WITH_68030=ON`), the MC68040 (`Model::M68040`) with `YAC68K_WITH_68040`
 (`-DYAC68K_WITH_68040=ON`), and the MC68060 (`Model::M68060`) with `YAC68K_WITH_68060` (`-DYAC68K_WITH_68060=ON`),
 independent of the others. The 68040 and the 68060 also need two objects from the program (below). The MC68LC040
 (`Model::M68LC040`) and MC68EC040 (`Model::M68EC040`) are in the builds with the 68040, share its opcode table, and
-need one of the two objects. See [MC68020](#mc68020).
+need one of the two objects. The MC68EC030 (`Model::M68EC030`) is in the builds with the 68030 and shares its table.
+See [MC68020](#mc68020).
 
 Each model adds its code and a 128 KB opcode table ([Platforms](docs/platforms.md)). In a build with more than one
 model, `step()` checks the model each time: with the 68000, `step()` takes 2-3% more instructions than in a build
@@ -771,6 +772,25 @@ third edition, "UM30"):
     `setFastPage32()`, `clearFastPages()`, `setBusClass()`, `setPageClass()` or `setExtension()` makes the next access to
     each page take the longer way once.
 - 32 address bits on the bus, as the 68020.
+- The MC68EC030 is the 68030 with an access control unit in place of the paged MMU (PRM 1-11 to 1-13, 6-51, 6-52, 6-68,
+  6-69). The MC68EC030 User's Manual was not available: the Programmer's Reference Manual is the only source. What is
+  above about the 68030 holds for it too, except:
+  - No address is translated and no access is refused. Its registers are AC0 and AC1, in the layout of TT0 and TT1,
+    and ACUSR: `MmuRegisters::tt0`, `tt1` and `mmusr`. A match in AC0 or AC1 with CI puts nothing new into the caches;
+    what is there already is still used, as on the 68030. `setMmuRegisters()` returns false if `tc`, `crp` or `srp` is
+    not 0.
+  - PMOVE to and from AC0, AC1 (long) and ACUSR (word). The register field of AC1 is 011. For AC0 both 001 and 010 are
+    taken (a choice, as the manual contradicts itself: PRM 6-52 prints 001, but says that the 68030 calls these
+    registers TT0 and TT1, and TT0 has 010 on 6-50).
+  - `PTESTR FC,<ea>` and `PTESTW FC,<ea>` set bit 6 of ACUSR if AC0 or AC1 matches, and clear the others, which are
+    undefined (a choice).
+  - Every other word with ID 0, those of PFLUSH, PLOAD and PMOVE with FD too, takes the line F exception in supervisor
+    mode, and the privilege violation in user mode (a choice: PRM A-6 says only that PFLUSH and PLOAD do not apply).
+  - `MmuState` and `Cache030State` hold its registers and its caches. It has no ATC, so `loadMmuState()` returns false
+    for a state with a valid ATC entry, an `atcNext` other than 0, or a `tc`, `crp` or `srp` that is not 0 (a choice),
+    and for a state of the 68030, as that of the 68030 for one of the 68EC030. `translate()` gives the logical address,
+    `TranslationSource::Transparent` for a match in AC0 or AC1, and its cache mode.
+  - 32 address bits, as the PRM names no other width (a choice).
 - Not yet: the bus error frames of the 68030 (a fault stacks the 68000's frame for now, as the 68020 does; if the
   `Bus` reports it, with the address given to `Cpu::busError()`, which is the physical one), and with them the times
   of the long bus fault frame and of RTE of the fault frames (#181, #140).
@@ -1031,9 +1051,9 @@ bool start040(m68k::Cpu& cpu) {
     is TC.P, also with E of TC clear.
   - A push that fails in CPUSH: the line is invalid, its data only in the frame (UM40 7-37), and CPUSH runs again
     after RTE for the other lines.
-  - MOVE16 from a noncachable page pushes a dirty line first. The line at its destination becomes invalid without a
-    push, on every page. The unused bits of the second word are ignored. `MOVE16 (An)+,(An)+` adds 16 once (UM40
-    1-20).
+  - MOVE16 from or to a noncachable page pushes a dirty line there first (UM40 4-7). On the other pages the line at
+    its destination becomes invalid without a push. The unused bits of the second word are ignored. `MOVE16
+    (An)+,(An)+` adds 16 once (UM40 1-20).
   - A bus error of the write of MOVE16 is write-back 1 of a complete instruction, with the data in PD0 to PD3 (UM40
     8-29; 8-26 says no write-back 1). After any other fault it runs again; for a page fault of the write, write-back 2
     is in the frame, but not to be written (UM40 8-30). TT is 1 for its reads too, and the fault address keeps the low
@@ -1050,10 +1070,10 @@ bool start040(m68k::Cpu& cpu) {
   - The bus: a cycle takes 2 clocks, the further three long words of a line 1 clock each (UM40 7-13, 7-20). The
     execute stage waits for the reads of operands (of a line, for the first long word), the calculate stage for the
     first fetch after a change of flow. Writes, pushes, the rest of a line and the other fetches go on beside the
-    stages; an instruction waits only when they are more than 6 clocks behind. So with the
+    stages; an instruction waits only when they are more than 6 clocks behind (a choice). So with the
     instructions in the cache and the data on the bus, `MOVE.L (A0),D0` takes 3 clocks, and in a long row of
     `MOVE.L D0,(A0)` each takes 2. A table search adds 2 clocks for each of
-    its cycles.
+    its cycles (a choice).
   - The FPU works beside the integer unit. An FP instruction waits until the one before it is complete (UM40 10.7.3);
     the overlap of the FPU's own three stages is not emulated, so a sequence of independent FP instructions takes
     longer than on the chip.
@@ -1083,8 +1103,7 @@ bool start040(m68k::Cpu& cpu) {
     pointer), An keeps its value, and no trace exception follows. FSAVE and FRESTORE in user mode are a privilege
     violation. A command word or an addressing mode that does not exist is line F with frame $0, as on the 68040.
   - RTE takes frame $4 too, which is a format error on the 68040. Frame $3 is taken without a look at an FPU. In a
-    frame $7, CP has no effect, and CU gives frame $4 with the PC of the frame $7 in both places (a choice). RTE of
-    frame $4 takes the time of frame $2 (a choice: the manual gives none).
+    frame $7, CP has no effect, and CU gives frame $4 with the PC of the frame $7 in both places (a choice).
   - Effective address in frame $4, choices: 0 without an operand in memory, also for FBcc, FDBcc and FTRAPcc (UM40 A-6
     says so for registers and immediate operands). For (An)+ An. For -(An) the address of the first byte: An less the
     length of the operand, of all registers in the list of FMOVEM, or 4 for FSAVE (a null frame).
@@ -1383,8 +1402,8 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   | Model | Struct | Functions | Contents |
   |---|---|---|---|
   | 68020, 68EC020 | `CacheState` | `saveCacheState()`, `loadCacheState()` | the instruction cache |
-  | 68030 | `MmuState` | `saveMmuState()`, `loadMmuState()` | the MMU registers and the ATC |
-  | 68030 | `Cache030State` | `saveCache030State()`, `loadCache030State()` | both caches |
+  | 68030, 68EC030 | `MmuState` | `saveMmuState()`, `loadMmuState()` | the MMU registers and the ATC (68EC030: AC0, AC1, ACUSR) |
+  | 68030, 68EC030 | `Cache030State` | `saveCache030State()`, `loadCache030State()` | both caches |
 
   With them, a 68030 continues exactly as without the interruption: the same bus cycles, table searches and clocks.
   Call `loadState()` first, because it selects the model and empties the 68030's caches, then the others in any order,

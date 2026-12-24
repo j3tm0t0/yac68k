@@ -2134,7 +2134,7 @@
 @ m68030/translation_test
 
 [68030: loadState() accepts a dialog of coprocessor 0]
-- if (s.model == Model::M68030 && (s.copOp & 0x0e00) == 0) return false;
+- if (is030(s.model) && (s.copOp & 0x0e00) == 0) return false;
 +
 @ m68030/state_test
 
@@ -2600,8 +2600,8 @@
 @ m68030/dcache_test
 
 [68030: reset keeps the data cache]
-- if (model_ == Model::M68030) clear030(CACR_CI | CACR_CD);
-+ if (model_ == Model::M68030) clear030(CACR_CI);
+- if (is030(model_)) clear030(CACR_CI | CACR_CD);
++ if (is030(model_)) clear030(CACR_CI);
 @ m68030/dcache_test
 
 [68030: a cache hit ignores an ATC entry with B]
@@ -4111,18 +4111,18 @@
 @ m68040/cache_test
 
 [MC68030 caches: loadState() keeps the entries]
-- if (model_ == Model::M68030) clear030(CACR_CD | CACR_CI);
+- if (is030(model_)) clear030(CACR_CD | CACR_CI);
 + (void)0;
 @ m68030/dcache_test
 
 [MC68030 caches: loadState() keeps the instruction cache]
-- if (model_ == Model::M68030) clear030(CACR_CD | CACR_CI);
-+ if (model_ == Model::M68030) clear030(CACR_CD);
+- if (is030(model_)) clear030(CACR_CD | CACR_CI);
++ if (is030(model_)) clear030(CACR_CD);
 @ m68030/dcache_test
 
 [MC68030 caches: loadState() keeps the data cache]
-- if (model_ == Model::M68030) clear030(CACR_CD | CACR_CI);
-+ if (model_ == Model::M68030) clear030(CACR_CI);
+- if (is030(model_)) clear030(CACR_CD | CACR_CI);
++ if (is030(model_)) clear030(CACR_CI);
 @ m68030/dcache_test
 
 [MC68040 cache instructions: CINVL ignores the tag]
@@ -4198,6 +4198,20 @@
 - if (i >= 0 && !dropLine040(i)) pushFault040();
 - u.access_.why
 + u.access_.why
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 to a noncachable page does not push]
+- if (old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 to every page pushes]
+- if (old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
++ if (old >= 0 && !dropLine040(old)) pushFault040();
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: a failed push at the destination of MOVE16 is lost]
+- if (old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
++ if (old >= 0 && mode >= M68040Unit::NONCACHABLE) dropLine040(old);
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: MOVE16 leaves the line of its destination]
@@ -4889,7 +4903,7 @@
 @ m68060/state_test
 
 [MC68060: CDIS is a feature of every model from the 68020 on]
-- return m == Model::M68020 || m == Model::M68EC020 || m == Model::M68030 || is040(m);
+- return m == Model::M68020 || m == Model::M68EC020 || is030(m) || is040(m);
 + return m >= Model::M68020;
 @ m68060/state_test
 
@@ -5041,6 +5055,29 @@
 
 [MC68040 time: setCycles() ends the work of the bus and the FPU]
 - if (core()->is040(core()->model_)) core()->moveBusy040(c);
+@ m68040/timing_test
+
+[MC68040 time: setCycles() on the 68LC040 and 68EC040 leaves the bus behind]
+- if (core()->is040(core()->model_)) core()->moveBusy040(c);
++ if (core()->model_ == Model::M68040) core()->moveBusy040(c);
+@ m68040/timing_test
+
+[MC68040 time: setCycles() moves the time of the FPU only]
+- unit040_->busFree_ += cycles - cycles_;
+@ m68040/timing_test
+
+[MC68040 time: loadState() on the 68LC040 and 68EC040 keeps the work of the bus]
+- if (is040(model_)) {
+- unit040_->clearCaches();
+- unit040_->busFree_ = unit040_->fpFree_ = cycles_;
++ if (is040(model_)) {
++ unit040_->clearCaches();
++ if (model_ == Model::M68040) unit040_->busFree_ = unit040_->fpFree_ = cycles_;
+@ m68040/timing_test
+
+[MC68040 time: TRAPcc does not wait for the bus]
+- return charge040(C(19, 0, 19), SYNC, 0);
++ return charge040(C(19, 0, 19), 0, 0);
 @ m68040/timing_test
 
 [MC68040 time: loadState() keeps the work of the FPU]
@@ -5418,9 +5455,7 @@
 @ m68040/lc_ec_test
 
 [MC68LC040, MC68EC040: RTE of frame $4 has no time]
-- case 2:
-- case 4: return cell + C(2, 0, 14);
-+ case 2: return cell + C(2, 0, 14);
+- case 4: return cell + C(2, 0, 15);
 @ m68040/lc_ec_test
 
 [MC68LC040, MC68EC040: CU gives frame $0]
@@ -5474,6 +5509,69 @@
 + else if (list > 7)
 + modes = out ? CEA_ALT : CEA_ALL;
 @ m68040/lc_ec_test
+
+# The MC68EC030
+
+[MC68EC030: AC0 has only the field of TT0]
+- p >= 1 && p <= 3 && (w & 0x1ff) == 0
++ p >= 2 && p <= 3 && (w & 0x1ff) == 0
+@ m68030/ec_test
+
+[MC68EC030: AC0 does not have the field of TT0]
+- p >= 1 && p <= 3 && (w & 0x1ff) == 0
++ (p == 1 || p == 3) && (w & 0x1ff) == 0
+@ m68030/ec_test
+
+[MC68EC030: PMOVE with the field 010 goes to AC1]
+- uint32_t& tt = p == 3 ? tt1_ : tt0_;
++ uint32_t& tt = p >= 2 ? tt1_ : tt0_;
+@ m68030/ec_test
+
+[MC68EC030: PMOVE with FD exists]
+- p >= 1 && p <= 3 && (w & 0x1ff) == 0
++ p >= 1 && p <= 3 && (w & 0xff) == 0
+@ m68030/ec_test
+
+[MC68EC030: PTEST has levels and an address register]
+- (w & 0x1de0) == 0 && mmuFc(w) >= 0
++ mmuFc(w) >= 0
+@ m68030/ec_test
+
+[MC68EC030: PTEST without a match looks at the ATC]
+- } else if (model_ == Model::M68EC030) {
+- status = 0;
+- } else {
++ } else {
+@ m68030/ec_test
+
+[MC68EC030: its caches are not saved]
+- if (!detail::CpuCore::is030(core()->model_)) return false;
++ if (core()->model_ != Model::M68030) return false;
+@ m68030/ec_test
+
+[MC68EC030: its caches are not loaded]
+- if (!detail::CpuCore::is030(core()->model_) || s.model
++ if (core()->model_ != Model::M68030 || s.model
+@ m68030/ec_test
+
+[MC68EC030: loadMmuState() takes a TC]
+- if (s.model == Model::M68EC030 && ((r.tc | r.crp | r.srp) != 0 || s.atcNext != 0)) return false;
+@ m68030/ec_test
+
+[MC68EC030: loadMmuState() takes an ATC entry]
+- if (s.model == Model::M68EC030) return false;
+- const uint32_t data
++ const uint32_t data
+@ m68030/ec_test
+
+[MC68EC030: translate() does not look at AC0 and AC1]
+- else if (detail::CpuCore::is030(core()->model_)) coreAs<3>
++ else if (core()->model_ == Model::M68030) coreAs<3>
+@ m68030/ec_test
+
+[MC68EC030: setMmuRegisters() takes a TC]
+- if (model_ == Model::M68EC030 && (r.tc | r.crp | r.srp) != 0) return false;
+@ m68030/ec_test
 
 # Gaps from the reviews of #121, #123, #128, #133, #144, #154 and #177 (#45)
 

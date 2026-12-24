@@ -76,6 +76,7 @@ m68k::M68040Fpu fpu;
 m68k::Cpu cpu(&mem);
 m68k::Registers regs; // for the start of a program
 bool caches = true;
+m68k::Model model = m68k::Model::M68040; // or the 68LC040 or 68EC040, for fresh()
 
 using Words = std::vector<uint16_t>;
 
@@ -85,7 +86,7 @@ void append(Words& to, const Words& w) { to.insert(to.end(), w.begin(), w.end())
 void fresh(bool on = true) {
     caches = on;
     if (!cpu.setModel(m68k::Model::M68000)) failures++;
-    if (!cpu.setModel(m68k::Model::M68040)) {
+    if (!cpu.setModel(model)) {
         printf("  the 68040 is not in this build\n");
         failures++;
     }
@@ -696,6 +697,23 @@ void trap(const std::string& name, const Words& w, long want, int vector) {
     mem.put(4 * (uint32_t)vector, 4, HANDLER);
 }
 
+// The 68LC040 and 68EC040 have the same times. Without the FPU: vector 11 with frame $4, and RTE of it (UM 10-12)
+void testWithoutFpu() {
+    for (m68k::Model m : {m68k::Model::M68LC040, m68k::Model::M68EC040}) {
+        model = m;
+        testReturns();
+        mem.put(STACK, 2, 0x2700);
+        mem.put(STACK + 2, 4, DATA);
+        mem.put(STACK + 6, 2, 0x402c);
+        row("RTE of format 4", {0x4e73}, parse("2/15"), SYNCHRONIZES, DATA);
+        fresh();
+        prepare();
+        row("DIVU.W D2,D1", {0x82c2}, parse("8/27"), LOCKS);
+        trap("FMOVE.X FP0,FP0 without an FPU", {0xf200, 0x0000}, 16, 11);
+    }
+    model = m68k::Model::M68040;
+}
+
 void testExceptions() {
     fresh();
     prepare();
@@ -1219,9 +1237,9 @@ void testFpu() {
     for (int i = 0; i < 2; i++) cpu.step();
     cpu.reset();
     check("reset", "FNOP does not wait for the FPU", step() < 20, 1);
-    // Writes that the bus has not done yet: loadState() ends them
-    long nop[2];
-    for (int writes = 0; writes < 2; writes++) {
+    // Writes that the bus has not done yet: loadState() ends them, and they go on through setCycles()
+    const uint16_t TRAP = 0x4e41, TRAPT = 0x50fc;
+    const auto after = [](bool writes, uint16_t last, int how) {
         fresh();
         prepare();
         m68k::ControlRegisters c;
@@ -1229,17 +1247,32 @@ void testFpu() {
         c.cacr = 0x8000;
         if (!cpu.setControlRegisters(c)) failures++;
         const uint16_t op = writes ? 0x2080 : MOVEQ;
-        enter({op, op, op, NOP});
+        enter({op, op, op, last});
         for (int pass = 0; pass < 2; pass++) {
             start();
             for (int i = 0; i < 3; i++) cpu.step();
         }
-        m68k::CpuState s;
-        cpu.saveState(s);
-        if (!cpu.loadState(s)) failures++;
-        nop[writes] = step();
+        if (how == 1) cpu.setCycles(5);
+        if (how == 2) cpu.setCycles(cpu.cycles() + ((uint64_t)1 << 63));
+        if (how == 3) {
+            m68k::CpuState s;
+            cpu.saveState(s);
+            if (!cpu.loadState(s)) failures++;
+        }
+        return step();
+    };
+    for (m68k::Model m : {m68k::Model::M68040, m68k::Model::M68LC040, m68k::Model::M68EC040}) {
+        model = m;
+        const long waits = after(true, NOP, 0);
+        check("NOP", "waits for writes", waits > after(false, NOP, 0), 1);
+        check("setCycles() back", "NOP waits for writes", after(true, NOP, 1), waits);
+        check("setCycles() forward", "NOP waits for writes", after(true, NOP, 2), waits);
+        check("loadState()", "NOP does not wait for writes", after(true, NOP, 3), after(false, NOP, 3));
     }
-    check("loadState()", "NOP does not wait for writes", nop[1], nop[0]);
+    model = m68k::Model::M68040;
+    // TRAPcc synchronizes as TRAP does, and takes 3 clocks more
+    check("TRAP", "waits for writes", after(true, TRAP, 0) > after(false, TRAP, 0), 1);
+    check("TRAPT (choice)", "waits for writes", after(true, TRAPT, 0), after(true, TRAP, 0) + 3);
 }
 
 // Exceptions of the FPU: 16 clocks and the calculate time of the instruction that takes it (choice)
@@ -1348,6 +1381,7 @@ int main() {
     testFixed();
     testReturns();
     testExceptions();
+    testWithoutFpu();
     testContinued();
     testContinuedMovem();
     testFigures();

@@ -11,8 +11,8 @@
 // - The page size of CINVP and CPUSHP is TC.P with TC.E = 0 too.
 // - A push that fails in CPUSH: the instruction runs again after the handler and pushes the rest.
 // - CINV and CPUSH take no interrupt inside (the chip can, UM 4-5): an instruction is one step() here, as elsewhere.
-// - MOVE16 (Ax)+,(Ay)+ ignores the other bits of its second word. A noncachable read pushes and invalidates as other
-//   reads do; a write invalidates in each mode.
+// - MOVE16 (Ax)+,(Ay)+ ignores the other bits of its second word. A noncachable read or write pushes and invalidates
+//   as others do (UM 4-7); a write in the other modes only invalidates.
 // - The burst of MOVE16 starts with the long word that its address points to, and wraps (the text of PRM 4-126, and UM
 //   7-12). The example of PRM 4-126 starts with long word 0 for A0 = $1400F.
 // - The access errors of MOVE16 have TT = 1, for a read too, and the address as the instruction gives it. A bus error
@@ -319,13 +319,13 @@ void testMove16() {
         // The lines beforehand: none, valid or dirty
         const uint32_t source = r.below(3), target = same ? source : r.below(3);
         const int dirty = 1 + (int)r.below(15);
-        uint32_t data[4];
-        for (uint32_t w = 0; w < 4; w++) data[w] = in(from + 4 * w);
+        uint32_t data[4], replaced[4];
+        for (uint32_t w = 0; w < 4; w++) data[w] = in(from + 4 * w), replaced[w] = in(to + 4 * w);
         if (source) load(from);
         if (target) load(to);
         for (uint32_t w = 0; w < 4; w++) {
             if (source == 2 && dirty >> w & 1) store(from + 4 * w, data[w] = 0x51000000 + w);
-            if (target == 2 && !same) store(to + 4 * w, 0x61000000 + w);
+            if (target == 2 && !same && dirty >> w & 1) store(to + 4 * w, replaced[w] = 0x61000000 + w);
         }
         const Mode fromMode = kModes[r.below(4)], other = kModes[r.below(4)];
         setModes(fromMode, other);
@@ -346,17 +346,20 @@ void testMove16() {
         const bool push = on && source == 2 && !cachable;
         const uint32_t* moved = on ? data : inMemory;
         int at = 0;
-        if (push) { // (choice)
-            const bool one = !(dirty & (dirty - 1));
+        const bool one = !(dirty & (dirty - 1));
+        auto pushed = [&](uint32_t line, const uint32_t* values) {
             for (int k = 0; k < 4; k++) {
                 if (one && !(dirty >> k & 1)) continue;
-                expect("the push", mem.log[at++] == Call{'w', 4, from + 4 * (uint32_t)k, data[k], 5, false});
+                expect("the push", mem.log[at++] == Call{'w', 4, line + 4 * (uint32_t)k, values[k], 5, false});
             }
-        }
+        };
+        if (push) pushed(from, data); // (choice)
         if (!hit) {
             burst("the read", at, 'r', m.from, moved, fc);
             at += 4;
         }
+        const bool uncached = other == SERIALIZED || other == NONCACHABLE;
+        if (on && target == 2 && !same && uncached) pushed(to, replaced); // before the write (UM 4-7)
         burst("the write", at, 'w', m.to, moved, fc);
         check("calls", (unsigned)mem.count, (unsigned)at + 4);
         check("questions to cacheInhibit() (choice)", (unsigned)mem.asked, 0);
@@ -574,6 +577,28 @@ void testMove16Errors() {
         check("stacked PC", f.pc, CODE);
         check("A4", regs.a[4], CB);
         for (uint32_t w = 0; w < 4; w++) mem.memory.put(CB + 4 * w, 4, f.pd[w]);
+        handlerRte();
+        next();
+        check("PC", regs.pc, end);
+        for (uint32_t w = 0; w < 4; w++) check("the destination", in(NC + 4 * w), 0x01020304 + w);
+    }
+
+    title = "MOVE16, a push at the destination that fails"; // before a noncachable write
+    start();
+    for (uint32_t w = 0; w < 4; w++) store(CB + 4 * w, 0x01020304 + w);
+    setModes(WRITE_THROUGH, COPYBACK);
+    for (uint32_t w = 0; w < 4; w++) store(NC + 4 * w, 0x05060708 + w);
+    setModes(COPYBACK, SERIALIZED);
+    m.put();
+    mem.failAt = 1;
+    run();
+    if (faulted("the push", f)) {
+        check("SSW", f.ssw, 0x0060);
+        check("fault address", f.fa, NC);
+        check("write-backs", (f.s1 | f.s2 | f.s3) & V, 0);
+        check("stacked PC", f.pc, CODE);
+        check("A4", regs.a[4], CB);
+        for (uint32_t w = 0; w < 4; w++) check("PD0 to PD3", f.pd[w], 0x05060708 + w);
         handlerRte();
         next();
         check("PC", regs.pc, end);

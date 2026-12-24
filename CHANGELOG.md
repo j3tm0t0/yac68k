@@ -13,6 +13,9 @@ the changes listed under "Unreleased".
   cache and wait state rules, the table search formula), in place of the 68020's. An asynchronous bus cycle (a bus
   class with `termination` 0, the default) takes 1 clock more than a synchronous one. `sizeof(Cpu)` grows by 16
   bytes ([README](README.md#time-of-the-68030), #147).
+- The 68EC030 (`Model::M68EC030`), in the builds with `YAC68K_WITH_68030`: the 68030 with the access control registers
+  AC0 and AC1 and with ACUSR, their PMOVE and PTEST, and no paged translation. They are `tt0`, `tt1` and `mmusr` of
+  `MmuRegisters`. `sizeof(Cpu)` does not change ([README](README.md#mc68030), #148).
 - `yac68k_bench` also takes the 68040 as its last argument: `68040`, with `c` for the caches and `m` for the MMU
   (`68040c`, `68040m`, `68040cm`) (#175).
 - The first part of the 68060 (`Model::M68060`), with `YAC68K_WITH_68060` (off by default): it runs as the 68040
