@@ -20,6 +20,14 @@ all include/yac68k/m68k.h never-true@074 1 return stopped_ && !halted_ && !(ipl_
 # constructor can throw.
 all include/yac68k/m68k.h line 1-2,4 static void operator delete(void*, void*) noexcept {}
 
+# T020() packs a row of the 68020's timing tables. It is constexpr, and runs only at compile time.
+all src/m68020_timing.inc line 1 static constexpr uint64_t T020(unsigned bc, unsigned cc, unsigned wc, unsigned r, unsigned p, unsigned w) {
+all src/m68020_timing.inc line 1 return (uint64_t)bc | (uint64_t)cc << 12 | (uint64_t)wc << 24 | (uint64_t)p << 36 | (uint64_t)(r + w) << 44;
+
+# The bound of ixKind[2]: an instruction has at most two indexed modes (MOVE). Kept so that a mistake in the core cannot
+# write behind the array.
+all src/m68020_timing.inc never-false@009 1 if (t.ixCount < 2) t.ixKind[t.ixCount++] = k;
+
 # buildTable() stops safely if the decoder ever has more than MAX_HANDLERS distinct handlers (the 68000 has 176 of
 # 512). Then the remaining opcodes take the illegal instruction handler, and opcode_test fails.
 all src/m68k_decode.inc never-true@017 1 if (handlerCount_ == MAX_HANDLERS) {
