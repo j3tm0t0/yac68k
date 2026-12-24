@@ -850,6 +850,19 @@ public:
     bool interruptHeld_ = false;
     uint16_t copOp_ = 0, copIrc_ = 0, copInternal_ = 0, copFormat_ = 0;
     uint32_t copPc_ = 0, copEa_ = 0;
+    // The position in the dialog, for a bus error there ($B kind 7, src/m68020_fault.inc; #222): the dialog is a row of
+    // steps, each with at most one access, whose effects count only when it is complete. copPhase_: what runs (the
+    // response read, a primitive, the end of the instruction, the frame of FSAVE, the rest of FRESTORE); copResp_: the
+    // primitive in service; copStep_: the steps complete in the phase; copSel_: the value that the phase read from the
+    // register select, operand address or restore CIR (or the condition); copHeld_: the value on its way between two
+    // steps; copStepPc_: the PC at the start of the step. A bus error puts back the registers as at the start of the
+    // step (beginSnap020()'s snapshot, taken again after each step), and RTE skips the complete steps (copSkip_). These
+    // are dead when step() returns: the waits begin at the response read, which needs none of them
+    enum : uint8_t { COPP_RESPONSE = 0, COPP_PRIMITIVE = 1, COPP_END = 2, COPP_SAVE = 3, COPP_RESTORE = 4 };
+    uint8_t copPhase_ = 0;
+    bool copResuming_ = false;
+    uint16_t copResp_ = 0, copStep_ = 0, copSkip_ = 0;
+    uint32_t copSel_ = 0, copHeld_ = 0, copStepPc_ = 0;
     // 68040 bus errors (src/m68040_fault.inc). failedFetch_: a long word of the instruction stream whose fetch failed
     // and that has not been used yet: address | 1 | FC2 << 1, or 0. undo040_: what the instruction has changed.
     // Above, with the other small members: writeFaults_, its writes that did not happen; failedFetchAtc_, failedFetch_

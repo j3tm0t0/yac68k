@@ -632,7 +632,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
         fits = false;
         logN = 0;
     }
-    const int kind = dialog ? 2 : !inInstr ? 1 : again ? 3 : !fits ? 2 : inMovem ? 4 : locked ? 5 : 0;
+    const int kind = dialog ? 7 : !inInstr ? 1 : again ? 3 : !fits ? 2 : inMovem ? 4 : locked ? 5 : 0;
     const uint16_t snapSr = startSR();
     // The stack pointers at the start (S and M from the SR then) and now: USP, the SSP that M selects now (the frame
     // goes there: a fault does not change M), and the other SSP
@@ -653,7 +653,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     // instruction or by the handler, nor what is still to be pushed. Other data below the SP is not kept, as with an
     // interrupt (the UM puts the frame at SP). Distances from the start SSP, modulo 2^32: the SSP can wrap
     if ((int32_t)(a_[7] - startHere) > 0) a_[7] = startHere;
-    if (wasSuper && superNow && sameM) {
+    if (wasSuper && superNow && sameM && !dialog) { // (kind 7 goes on from the step: what it pushed stays pushed)
         const uint32_t pushed = predecA7Bytes(instrOp_, snapIrc_, true);
         if (startHere - a_[7] < pushed) a_[7] = startHere - pushed;
     }
@@ -684,7 +684,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
         ssw = (uint16_t)((ssw & ~0x01ffu) | (faultSsw_ & ~0x0100u) | (pending == FAULT_RERUN ? 0x0100 : 0));
         out = faultOut_;
     }
-    const uint32_t instr = instrPc_;
+    const uint32_t instr = dialog ? copPc_ : instrPc_;
     uint16_t w[FRAME_B_SIZE / 2] = {};
     w[0x00 / 2] = old;
     w[0x02 / 2] = (uint16_t)(instr >> 16);
@@ -701,7 +701,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     w[0x18 / 2] = (uint16_t)(out >> 16);
     w[0x1a / 2] = (uint16_t)out;
     w[0x1c / 2] = snapSr;
-    w[0x1e / 2] = instrOp_;
+    w[0x1e / 2] = dialog ? copOp_ : instrOp_;
     w[0x20 / 2] = (uint16_t)(delta >> 16);
     w[0x22 / 2] = (uint16_t)delta;
     const uint32_t stageB = used ? pfWord_ + 2 : instr + 4; // stage B address (UM 6-22); stage C is the word before
@@ -721,6 +721,15 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     w[0x34 / 2] = (uint16_t)(pc_ + 2 - instr); // kind 5: the length of the instruction (its extension words read)
     w[0x36 / 2] = (uint16_t)(FRAME_B_VERSION << 12 | packSR020(old)); // the SR at +$00 as stacked: what RTE sees changed
     int k = 0x38 / 2;
+    if (dialog) { // kind 7: the position in the dialog (copMark(), src/m68020_cop.inc)
+        const uint32_t stepPc = copPhase_ == COPP_RESPONSE ? pc_ : copStepPc_;
+        const uint32_t v[] = {(uint32_t)copIrc_ << 16 | copInternal_, (uint32_t)copPhase_ << 16 | copResp_,
+                              (uint32_t)copStep_ << 16 | copFormat_, stepPc, copEa_, copSel_, copHeld_};
+        for (uint32_t x : v) {
+            w[k++] = (uint16_t)(x >> 16);
+            w[k++] = (uint16_t)x;
+        }
+    }
     if (kind == 4) {
         w[k++] = (uint16_t)(movemBase_ >> 16);
         w[k++] = (uint16_t)movemBase_;
@@ -762,6 +771,16 @@ template <int MODEL> void Core<MODEL>::rteA020(uint32_t sp, uint32_t hi, uint32_
     if (pc & 1) return oddTarget020(pc);
     jump(pc);
     if (!(ssw & 0xa000)) irc_ = w[6];
+}
+
+// Kind 7: a position in the dialog that the instruction can go on from (a handler may have changed the frame)
+template <int MODEL> bool Core<MODEL>::copFrameValid(const uint16_t* w) const {
+    const uint16_t op = w[0x1e / 2], internal = w[0x3a / 2];
+    const int phase = w[0x3c / 2];
+    if (MODEL == 3 && (op & 0x0e00) == 0) return false; // the 68030's MMU has no dialog
+    if (phase == COPP_SAVE) return (op & 0xf1c0) == 0xf100 && (internal & ~(COP_T1 | COP_T0)) == 0;
+    if (phase == COPP_RESTORE) return copRestoreOp(op) && (internal & ~(COP_T1 | COP_T0)) == 0;
+    return phase <= COPP_END && copResumable(op, internal);
 }
 
 // RTE of a $B frame (92 bytes at sp; the first two long words read). The version and the last long word are read
@@ -807,8 +826,8 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     const int n = w[0x28 / 2] & 0xff, logN = w[0x28 / 2] >> 8;
     const int skip = w[0x2a / 2] & 7, size = (w[0x2a / 2] >> 4) & 7;
     const int first = kind == 4 ? 2 : 0;
-    if (kind == 2 || kind > 5 || logN * 2 + first > FRAME_B_LOG * 2 || movemDone > 16 ||
-        (data && (size < 1 || size > 4 || skip >= size))) {
+    if (kind == 2 || kind == 6 || logN * 2 + first > FRAME_B_LOG * 2 || movemDone > 16 ||
+        (data && (size < 1 || size > 4 || skip >= size)) || (kind == 7 && !copFrameValid(w))) {
         noTrace_ = true;
         exception(14, frameInstr_, 4);
         return;
@@ -832,6 +851,44 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         return;
     }
     setSR(startSr);
+    if (kind == 7) { // the dialog of a coprocessor instruction goes on at the step that failed (src/m68020_cop.inc)
+        const uint16_t* c = &w[0x38 / 2];
+        copOp_ = w[0x1e / 2];
+        copPc_ = instr;
+        copIrc_ = c[0];
+        copInternal_ = c[1];
+        copPhase_ = (uint8_t)c[2];
+        copResp_ = c[3];
+        copSkip_ = c[4];
+        copFormat_ = c[5];
+        const uint32_t stepPc = (uint32_t)c[6] << 16 | c[7];
+        copEa_ = (uint32_t)c[8] << 16 | c[9];
+        copSel_ = (uint32_t)c[10] << 16 | c[11];
+        copHeld_ = (uint32_t)c[12] << 16 | c[13];
+        imgKey_[0] = imgKey_[1] = 0;
+        fetchHook_ = pfMark_[0] != 0;
+        holdKey_ = 0;
+        replayLeft_ = replayN_ = 0;
+        movemResume_ = false;
+        faultMode_ = FAULT_NONE;
+        if (data) { // a memory operand: its rest made again, or done by the handler (gateRead020(), gateWrite020())
+            faultMode_ = df ? FAULT_RERUN : FAULT_DONE;
+            faultAddr_ = (uint32_t)w[0x10 / 2] << 16 | w[0x12 / 2];
+            faultData_ = (uint32_t)w[0x2c / 2] << 16 | w[0x2e / 2];
+            faultPart_ = (uint32_t)w[0x30 / 2] << 16 | w[0x32 / 2];
+            faultSkip_ = (uint8_t)skip;
+            faultSize_ = (uint8_t)size;
+            faultSsw_ = (uint16_t)(ssw & 0x01ff);
+            faultOut_ = (uint32_t)w[0x18 / 2] << 16 | w[0x1a / 2];
+        }
+        pc_ = stepPc;
+        ird_ = copOp_;
+        irc_ = fetch(stepPc + 2);
+        copContinue();
+        faultMode_ = FAULT_NONE;
+        noTrace_ = true; // (copContinue() has traced the instruction)
+        return;
+    }
     if (kind == 1) { // exception processing: back to the instruction it was for, or the trace exception again
         jump(instr);
         if (w[0x08 / 2] & 0x200) {

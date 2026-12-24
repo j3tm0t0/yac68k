@@ -1212,22 +1212,23 @@ int main() {
         }
     }
     // A bus error in the dialog of a coprocessor instruction (cpGEN: the command is written, the read of the response
-    // register fails): $B at once, DF and FC 7, an empty log; its RTE is a format error (the dialog is not continued)
+    // register fails): $B at once (kind 7), DF and FC 7, an empty log; its RTE reads the response again and goes on
     {
         Test t = {"cpGEN", {0xf200, 0x0000}, 0, 0};
         setup(t, 0x2700, 32);
+        b.resp = {0x0802};
         b.failAt = 2; b.dataCalls = 0;
         cpu.step();
         Registers q; cpu.getRegisters(q);
         const uint32_t sp = q.ssp;
         cases++;
         // (the response register of coprocessor 1, a word: SIZE 2; the fault address that of the register)
-        if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || b.r16(sp + 0xa) != 0x1167 || b.r32(sp + 0x10) != 0x22000 || (b.r16(sp + 0x28) >> 8) != 0) {
+        if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || (b.r16(sp + 8) & 7) != 7 || b.r16(sp + 0xa) != 0x1167 || b.r32(sp + 0x10) != 0x22000 || (b.r16(sp + 0x28) >> 8) != 0) {
             printf("  coprocessor dialog: pc %x format %04x ssw %04x address %x log %x\n", q.pc, b.r16(sp + 6), b.r16(sp + 0xa), b.r32(sp + 0x10), b.r16(sp + 0x28)); fails++;
         } else {
             cpu.step();
             cpu.getRegisters(q);
-            if (q.pc != HANDLER + 14 * 16 || q.ssp != sp - 8) { printf("  coprocessor dialog, RTE: pc %x ssp %x\n", q.pc, q.ssp); fails++; }
+            if (q.pc != 0x1004 || q.ssp != sp + 92 || b.respPos != 1) { printf("  coprocessor dialog, RTE: pc %x ssp %x\n", q.pc, q.ssp); fails++; }
         }
     }
     // A failed write to an interface register in the dialog (the transfer operation word primitive, UM20 7.4.6, writes
@@ -1246,17 +1247,25 @@ int main() {
             printf("  cop CIR write: pc %x format %04x ssw %04x address %x dob %x\n", q.pc, b.r16(sp + 6),
                    b.r16(sp + 0xa), b.r32(sp + 0x10), b.r32(sp + 0x18));
             fails++;
+        } else { // RTE: the write made again, then the next response
+            b.cpuReg = 0;
+            cpu.step();
+            cpu.getRegisters(q);
+            if (q.pc != 0x1004 || b.cpuReg != 0xf200 || b.respPos != 2) {
+                printf("  cop CIR write, RTE: pc %x operation word %x\n", q.pc, b.cpuReg);
+                fails++;
+            }
         }
     }
     // A bus error in a memory cycle of a primitive (transfer to / from top of stack, UM20 7.4.12: DR = 1 writes the
     // operand to -(A7), DR = 0 reads it from (A7)+): also in the dialog, so $B at once with the operand's DF, RW, SIZE
-    // and address, an empty log and nothing at +$30; its RTE is a format error
+    // and address, an empty log and nothing at +$30; its RTE makes the access again and goes on
     for (int toMem = 0; toMem < 2; toMem++) {
-        Test t = {"cpGEN top of stack", {0xf200, 0x0000}, 0, 0};
+        Test t = {"cpGEN top of stack", {0xf200, 0x1234}, 0, 0}; // (the command: the CIR reads give it back)
         setup(t, 0x2700, 32);
         b.resp = {(uint16_t)(toMem ? 0xae04 : 0x8e04), 0x0802};
         Registers q; cpu.getRegisters(q);
-        const uint32_t operand = toMem ? q.ssp - 4 : q.ssp;
+        const uint32_t start = q.ssp, operand = toMem ? q.ssp - 4 : q.ssp;
         b.w32(q.ssp, 0x11223344);
         // the command written, the primitive read; DR = 1: the operand CIR read, then the failed write
         b.failAt = toMem ? 4 : 3; b.dataCalls = 0;
@@ -1265,16 +1274,22 @@ int main() {
         const uint32_t sp = q.ssp;
         cases++;
         const uint16_t ssw = toMem ? 0x1105 : 0x1145; // RB, DF, RW, SIZE 0 (a long word), FC 5
-        if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || (b.r16(sp + 8) & 7) != 2 || b.r16(sp + 0xa) != ssw ||
+        if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || (b.r16(sp + 8) & 7) != 7 || b.r16(sp + 0xa) != ssw ||
             b.r32(sp + 0x10) != operand || (b.r16(sp + 0x28) >> 8) != 0 || b.r32(sp + 0x30) != 0) {
             printf("  cop top of stack (%s): pc %x format %04x internal %04x ssw %04x address %x log %x part %x\n",
                    toMem ? "to memory" : "from memory", q.pc, b.r16(sp + 6), b.r16(sp + 8), b.r16(sp + 0xa),
                    b.r32(sp + 0x10), b.r16(sp + 0x28), b.r32(sp + 0x30));
             fails++;
-        } else {
+        } else { // RTE: the failed access again (the operand CIR is not read again), A7 moved, the next response
+            b.cpuReg = 0x55667788;
             cpu.step();
             cpu.getRegisters(q);
-            if (q.pc != HANDLER + 14 * 16) { printf("  cop top of stack, RTE: pc %x\n", q.pc); fails++; }
+            const uint32_t moved = toMem ? start - 4 : start + 4;
+            const bool data = toMem ? b.r32(operand) == 0x1234 : b.cpuReg == 0x11223344;
+            if (q.pc != 0x1004 || q.ssp != moved || !data) {
+                printf("  cop top of stack, RTE: pc %x ssp %x (%x) data %d\n", q.pc, q.ssp, moved, data);
+                fails++;
+            }
         }
     }
     // A fetch of the handler that fails after the coprocessor's take exception primitive (UM20 7.4.18): the dialog has
@@ -1301,7 +1316,8 @@ int main() {
         }
     }
     // A coprocessor instruction that waits (busy, interrupts allowed) and an interrupt: a fault on the interrupt's
-    // frame is one in the dialog (format error at its RTE, #222), not a return to the command word as an opcode
+    // frame is one in the dialog before its response read (kind 7), not a return to the command word as an opcode:
+    // RTE reads the response and goes on
     {
         Test t = {"cpGEN busy", {0xf200, 0x1234}, 0, 0};
         setup(t, 0x2000, 32);
@@ -1317,12 +1333,12 @@ int main() {
             cpu.setIPL(0);
             Registers q; cpu.getRegisters(q);
             const uint32_t sp = q.ssp;
-            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || (b.r16(sp + 8) & 7) != 2) {
+            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || (b.r16(sp + 8) & 7) != 7) {
                 printf("  cop wait, interrupt frame: pc %x format %04x internal %04x\n", q.pc, b.r16(sp + 6), b.r16(sp + 8)); fails++;
             } else {
                 cpu.step();
                 cpu.getRegisters(q);
-                if (q.pc != HANDLER + 14 * 16) { printf("  cop wait, interrupt frame, RTE: pc %x\n", q.pc); fails++; }
+                if (q.pc != 0x1004 || b.respPos != 2) { printf("  cop wait, interrupt frame, RTE: pc %x\n", q.pc); fails++; }
             }
         }
         // RTE of frame $9 whose fetch of the instruction fails: taken at once, the dialog not left waiting

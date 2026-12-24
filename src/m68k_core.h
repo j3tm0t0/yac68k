@@ -733,7 +733,23 @@ public:
     bool copFirstAccess(int cir, bool write, uint32_t& v);
     uint32_t copRead(int cir, int size);
     void copWrite(int cir, int size, uint32_t v);
-    void copDialog();
+    void copDialog(bool resume = false);
+    int copPrimitive(uint16_t w);
+    void copMark();
+    bool copStep() {
+        if (!copSkip_) return true;
+        copSkip_--;
+        copStep_++;
+        return false;
+    }
+    void copDone() {
+        copStep_++;
+        copMark();
+    }
+    void copEnter(int phase, uint32_t sel);
+    void copContinue();
+    void copSaveRest();
+    bool copFrameValid(const uint16_t* w) const;
     void copSuspend(int state, bool interrupts);
     void copResume();
     void copEndGeneral();

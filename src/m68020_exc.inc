@@ -120,7 +120,12 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
         rememberSystem040(pc_); // for a bus error on the frame (src/m68040_fault.inc)
     }
     beginSnap020(); // a bus error on the frame: RTE goes back to the next instruction
-    copDialog_ = cop; // (or, during that dialog, is a format error: src/m68020_fault.inc, #222)
+    copDialog_ = cop; // (or, during that dialog, one in the dialog before its response read: src/m68020_fault.inc)
+    if (cop) {
+        copPhase_ = COPP_RESPONSE;
+        copStep_ = 0;
+        copStepPc_ = pc_;
+    }
     if (MODEL == 6) frameInstr_ = pc_; // as for the 68040
     setFaultPc(pc_);
     const uint16_t old = getSR();

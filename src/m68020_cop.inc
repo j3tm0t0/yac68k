@@ -72,6 +72,8 @@ inline int copEaClass(int field) {
 // Bits 13-8 (DR and the function) of the busy primitive, 1 0 0 1 0 0 (UM20 Figure 7-23; bit 15 is shown as 1, and
 // is not looked at), and bits 12-8 of the take address and transfer data primitive, 0 0 1 0 1 (Figure 7-31)
 enum : int { COP_BUSY = 0x24, COP_TAKE_ADDRESS = 0x05 };
+// What follows a primitive (copPrimitive())
+enum : int { COP_NEXT, COP_AGAIN, COP_ENDED };
 } // namespace
 
 // ---------------------------------------------------------------- CIR access
@@ -177,13 +179,19 @@ template <int MODEL> void Core<MODEL>::copWriteFrame9(int vector, uint16_t sr) {
 // The coprocessor asked for something that the instruction's addressing mode does not allow: abort it (AB in the
 // control CIR) and take the line F exception (UM20 7.5.2.2)
 template <int MODEL> void Core<MODEL>::copAbortLineF() {
-    copWrite(0x02, 2, 1);
+    if (copStep()) {
+        copWrite(0x02, 2, 1);
+        copDone();
+    }
     copTake(11, 0);
 }
 
 // An invalid format word in FSAVE or FRESTORE: abort, then the format error, frame $0 (UM20 7.5.1.5, 7.5.2.7)
 template <int MODEL> void Core<MODEL>::copFormatError() {
-    copWrite(0x02, 2, 1);
+    if (copStep()) {
+        copWrite(0x02, 2, 1);
+        copDone();
+    }
     copTake(14, 0);
 }
 
@@ -211,9 +219,15 @@ template <int MODEL> void Core<MODEL>::rteCop(uint32_t sp, uint32_t hi, uint32_t
     // operation word is read too (copIrc_), so that Registers shows the instruction from its start while it waits
     setFaultPc(pc_ + 2); // as jump() of the other RTEs (nothing set it before in this RTE)
     flowChanged();       // RTE loads the PC: the holding register is emptied, and T0 sees a change of flow
-    copDialog_ = true;   // a bus error on these fetches is one in the dialog (src/m68020_fault.inc, #222)
+    // A bus error on the fetch of the word after the operation word is one of this RTE (src/m68020_fault.inc: the
+    // frame stays); on that of the scanPC one in the dialog, before the response read
     copIrc_ = fetch(pc + 2);
+    useWord(pc + 2); // (kept for a restart: used now)
+    copDialog_ = true;
     pc_ = scan - 2;
+    copPhase_ = COPP_RESPONSE;
+    copStep_ = 0;
+    copMark();
     ird_ = op;
     irc_ = fetch(scan);
     // The response first, as the 68020 reads it right after RTE. The RTE is not traced: it continues the instruction,
@@ -258,83 +272,117 @@ template <int MODEL> void Core<MODEL>::opCpScc(uint16_t op) {
 template <int MODEL> void Core<MODEL>::opCpDbcc(uint16_t op) { opCpScc(op); }
 template <int MODEL> void Core<MODEL>::opCpTrapcc(uint16_t op) { opCpScc(op); }
 
-// The response loop of cpGEN and the conditional instructions (UM20 7.4)
-template <int MODEL> void Core<MODEL>::copDialog() {
-    const bool conditional = ((copOp_ >> 6) & 7) != 0;
+// The response loop of cpGEN and the conditional instructions (UM20 7.4). resume: RTE of $B goes on with the primitive
+// in copResp_ (copContinue())
+template <int MODEL> void Core<MODEL>::copDialog(bool resume) {
     for (;;) {
-        const uint16_t w = (uint16_t)copRead(0x00, 2);
-        if (w & 0x4000) copWrite(0x18, 4, copPc_); // PC: the instruction's address first (UM20 7.4.2)
-        const bool ca = (w & 0x8000) != 0;
-        const int function = (w >> 8) & 0x3f; // bits 13-8 select the primitive (UM20 7.6)
-        if ((function & 0x3e) == 0x08) { // null (Figure 7-24)
-            const bool ia = (function & 1) != 0;
-            if (ca) return copSuspend(COP_RESPONSE, ia);
-            if (conditional) return copEndConditional((w & 1) != 0);
-            // General: with a trace pending, wait for PF = 1 (UM20 7.5.2.5, Table 7-3)
-            if ((copInternal_ & COP_T1) && !(w & 2)) return copSuspend(COP_RESPONSE, ia);
-            return copEndGeneral();
-        }
-        // Primitives that a conditional instruction may use only with CA = 1, or not at all: a protocol violation
-        // otherwise (UM20 7.4.6 to 7.4.17)
-        const int code = function & 0x1f; // without DR
-        if ((function & 0x18) == 0x10) { // evaluate effective address and transfer data (Figure 7-29)
-            if (conditional) return copTake(13, 9);
-            if (!copEaTransfer(w)) return;
-        } else if (function == COP_BUSY) { // busy (UM20 7.4.3): start the instruction again
-            return copBusy();
-        } else if (function == 0x04) { // supervisor check (UM20 7.4.5)
-            if (conditional && !ca) return copTake(13, 9);
-            if (!sflag_) {
-                copWrite(0x02, 2, 1); // AB, then the privilege violation with frame $0 (UM20 7.5.2.3)
-                return copTake(8, 0);
-            }
-            continue; // the response CIR again, whatever CA is
-        } else if (function == 0x07) { // transfer operation word (UM20 7.4.6)
-            if (conditional && !ca) return copTake(13, 9);
-            copWrite(0x08, 2, copOp_);
-        } else if (function == 0x0f) { // transfer from instruction stream (UM20 7.4.7)
-            if ((conditional && !ca) || (w & 1)) return copTake(13, 9);
-            copFromStream(w & 0xff);
-        } else if (function == 0x0a) { // evaluate and transfer effective address (UM20 7.4.8)
-            if (conditional) return copTake(13, 9);
-            if (!copEaAddress()) return;
-        } else if (function == 0x20) { // write to previously evaluated effective address (UM20 7.4.10)
-            if (conditional) return copTake(13, 9);
-            copMove(copEa_, w & 0xff, true, false);
-        } else if (code == COP_TAKE_ADDRESS) { // take address and transfer data (UM20 7.4.11)
-            if (conditional && !ca) return copTake(13, 9);
-            copMove(copRead(0x1c, 4), w & 0xff, (w & 0x2000) != 0, false);
-        } else if (code == 0x0e) { // transfer to / from top of stack (UM20 7.4.12)
-            const int len = w & 0xff;
-            if ((conditional && !ca) || (len != 1 && len != 2 && len != 4)) return copTake(13, 9);
-            copStack(len, (w & 0x2000) != 0);
-        } else if (code == 0x0c) { // transfer single main processor register (Figure 7-33)
-            if (conditional && !ca) return copTake(13, 9);
-            copRegister(w);
-        } else if (code == 0x0d) { // transfer main processor control register (UM20 7.4.14)
-            if (conditional && !ca) return copTake(13, 9);
-            if (!copControl((w & 0x2000) != 0)) return copTake(13, 9);
-        } else if (code == 0x06) { // transfer multiple main processor registers (UM20 7.4.15)
-            if (conditional && !ca) return copTake(13, 9);
-            copMainRegisters((w & 0x2000) != 0);
-        } else if (code == 0x01) { // transfer multiple coprocessor registers (Figure 7-37)
-            if (conditional || (w & 1)) return copTake(13, 9); // odd length: UM20 Table 7-6
-            if (!copMultiple(w)) return;
-        } else if ((code & 0x1e) == 0x02) { // transfer status register and scanPC (UM20 7.4.17)
-            if (conditional) return copTake(13, 9);
-            copStatus((w & 0x2000) != 0, (w & 0x0100) != 0);
-        } else if (function >= 0x1c && function <= 0x1e) { // take pre-, mid-, post-instruction exception
-            copWrite(0x02, 2, 2);                            // XA: acknowledge (UM20 7.4.18)
-            return copTake(w & 0xff, function == 0x1c ? 0 : function == 0x1d ? 9 : 2);
+        uint16_t w;
+        if (resume) {
+            resume = false;
+            w = copResp_;
         } else {
-            return copTake(13, 9); // any other primitive: protocol violation (UM20 7.5.2.1), the control CIR untouched
+            copEnter(COPP_RESPONSE, 0);
+            w = (uint16_t)copRead(0x00, 2);
+            copResp_ = w;
+            copEnter(COPP_PRIMITIVE, 0);
         }
-        if (ca) continue;
+        const int next = copPrimitive(w);
+        if (next == COP_ENDED) return;
+        if (next == COP_AGAIN) continue;
         // CA = 0 ends the dialog of a general instruction, unless a trace is pending: then the response CIR is read
         // until a null primitive with PF = 1 (UM20 7.5.2.5). A conditional instruction gets here only with CA = 1
-        if (copInternal_ & COP_T1) continue;
+        if ((w & 0x8000) || (copInternal_ & COP_T1)) continue;
         return copEndGeneral();
     }
+}
+
+// The primitive w (its response read): COP_ENDED if the instruction ended or waits, COP_AGAIN if the response CIR is
+// read again whatever CA is, else COP_NEXT (CA says)
+template <int MODEL> int Core<MODEL>::copPrimitive(uint16_t w) {
+    const bool conditional = ((copOp_ >> 6) & 7) != 0;
+    if ((w & 0x4000) && copStep()) { // PC: the instruction's address first (UM20 7.4.2)
+        copWrite(0x18, 4, copPc_);
+        copDone();
+    }
+    const bool ca = (w & 0x8000) != 0;
+    const int function = (w >> 8) & 0x3f; // bits 13-8 select the primitive (UM20 7.6)
+    if ((function & 0x3e) == 0x08) { // null (Figure 7-24)
+        const bool ia = (function & 1) != 0;
+        if (ca) return copSuspend(COP_RESPONSE, ia), COP_ENDED;
+        if (conditional) return copEndConditional((w & 1) != 0), COP_ENDED;
+        // General: with a trace pending, wait for PF = 1 (UM20 7.5.2.5, Table 7-3)
+        if ((copInternal_ & COP_T1) && !(w & 2)) return copSuspend(COP_RESPONSE, ia), COP_ENDED;
+        return copEndGeneral(), COP_ENDED;
+    }
+    // Primitives that a conditional instruction may use only with CA = 1, or not at all: a protocol violation
+    // otherwise (UM20 7.4.6 to 7.4.17)
+    const int code = function & 0x1f; // without DR
+    if ((function & 0x18) == 0x10) { // evaluate effective address and transfer data (Figure 7-29)
+        if (conditional) return copTake(13, 9), COP_ENDED;
+        if (!copEaTransfer(w)) return COP_ENDED;
+    } else if (function == COP_BUSY) { // busy (UM20 7.4.3): start the instruction again
+        return copBusy(), COP_ENDED;
+    } else if (function == 0x04) { // supervisor check (UM20 7.4.5)
+        if (conditional && !ca) return copTake(13, 9), COP_ENDED;
+        if (!sflag_) {
+            if (copStep()) { // AB, then the privilege violation with frame $0 (UM20 7.5.2.3)
+                copWrite(0x02, 2, 1);
+                copDone();
+            }
+            return copTake(8, 0), COP_ENDED;
+        }
+        return COP_AGAIN; // the response CIR again, whatever CA is
+    } else if (function == 0x07) { // transfer operation word (UM20 7.4.6)
+        if (conditional && !ca) return copTake(13, 9), COP_ENDED;
+        if (copStep()) {
+            copWrite(0x08, 2, copOp_);
+            copDone();
+        }
+    } else if (function == 0x0f) { // transfer from instruction stream (UM20 7.4.7)
+        if ((conditional && !ca) || (w & 1)) return copTake(13, 9), COP_ENDED;
+        copFromStream(w & 0xff);
+    } else if (function == 0x0a) { // evaluate and transfer effective address (UM20 7.4.8)
+        if (conditional) return copTake(13, 9), COP_ENDED;
+        if (!copEaAddress()) return COP_ENDED;
+    } else if (function == 0x20) { // write to previously evaluated effective address (UM20 7.4.10)
+        if (conditional) return copTake(13, 9), COP_ENDED;
+        copMove(copEa_, w & 0xff, true, false);
+    } else if (code == COP_TAKE_ADDRESS) { // take address and transfer data (UM20 7.4.11)
+        if (conditional && !ca) return copTake(13, 9), COP_ENDED;
+        if (copStep()) {
+            copSel_ = copRead(0x1c, 4);
+            copDone();
+        }
+        copMove(copSel_, w & 0xff, (w & 0x2000) != 0, false);
+    } else if (code == 0x0e) { // transfer to / from top of stack (UM20 7.4.12)
+        const int len = w & 0xff;
+        if ((conditional && !ca) || (len != 1 && len != 2 && len != 4)) return copTake(13, 9), COP_ENDED;
+        copStack(len, (w & 0x2000) != 0);
+    } else if (code == 0x0c) { // transfer single main processor register (Figure 7-33)
+        if (conditional && !ca) return copTake(13, 9), COP_ENDED;
+        copRegister(w);
+    } else if (code == 0x0d) { // transfer main processor control register (UM20 7.4.14)
+        if (conditional && !ca) return copTake(13, 9), COP_ENDED;
+        if (!copControl((w & 0x2000) != 0)) return copTake(13, 9), COP_ENDED;
+    } else if (code == 0x06) { // transfer multiple main processor registers (UM20 7.4.15)
+        if (conditional && !ca) return copTake(13, 9), COP_ENDED;
+        copMainRegisters((w & 0x2000) != 0);
+    } else if (code == 0x01) { // transfer multiple coprocessor registers (Figure 7-37)
+        if (conditional || (w & 1)) return copTake(13, 9), COP_ENDED; // odd length: UM20 Table 7-6
+        if (!copMultiple(w)) return COP_ENDED;
+    } else if ((code & 0x1e) == 0x02) { // transfer status register and scanPC (UM20 7.4.17)
+        if (conditional) return copTake(13, 9), COP_ENDED;
+        copStatus((w & 0x2000) != 0, (w & 0x0100) != 0);
+    } else if (function >= 0x1c && function <= 0x1e) { // take pre-, mid-, post-instruction exception
+        if (copStep()) { // XA: acknowledge (UM20 7.4.18)
+            copWrite(0x02, 2, 2);
+            copDone();
+        }
+        return copTake(w & 0xff, function == 0x1c ? 0 : function == 0x1d ? 9 : 2), COP_ENDED;
+    } else {
+        return copTake(13, 9), COP_ENDED; // any other primitive: protocol violation (UM20 7.5.2.1), the control CIR untouched
+    }
+    return COP_NEXT;
 }
 
 // The instruction waits for the coprocessor: step() returns, and the next step goes on (copResume())
@@ -343,6 +391,75 @@ template <int MODEL> void Core<MODEL>::copSuspend(int state, bool interrupts) {
     copInterrupts_ = interrupts;
     updateAttention();
     noTrace_ = true; // the instruction is not complete
+}
+
+// The start of a step of the dialog: the snapshot that a bus error puts back (beginSnap020() without the instruction's
+// address and operation word, and in the dialog), and its PC
+template <int MODEL> void Core<MODEL>::copMark() {
+    const uint32_t pc = instrPc_;
+    const uint16_t op = instrOp_;
+    beginInstruction();
+    instrPc_ = pc;
+    instrOp_ = op;
+    snapOtherSsp_ = otherSsp_;
+    setInInstr(IS_INSTR);
+    copStepPc_ = pc_;
+}
+
+// The start of a phase of the dialog, sel its value (copSel_). In a continuation by RTE of $B the phase and its value
+// are those of the frame, and the steps that were complete are skipped (copSkip_)
+template <int MODEL> void Core<MODEL>::copEnter(int phase, uint32_t sel) {
+    if (copResuming_) {
+        copResuming_ = false;
+    } else {
+        copPhase_ = (uint8_t)phase;
+        copSel_ = sel;
+    }
+    copStep_ = 0;
+    copMark();
+}
+
+// RTE of $B kind 7 (src/m68020_fault.inc, which has put back the registers and the position): the dialog goes on at
+// the step that failed. The trace as in copResume()
+template <int MODEL> void Core<MODEL>::copContinue() {
+    copDialog_ = true;
+    curOp_ = copOp_;
+    instrPc_ = frameInstr_ = copPc_;
+    instrOp_ = copOp_;
+    const bool t1 = (copInternal_ & COP_T1) != 0, t0 = (copInternal_ & COP_T0) != 0;
+    flow_ = (copInternal_ & COP_FLOW) != 0;
+    traceFlow_ = (copInternal_ & (COP_T1 | COP_T0)) == COP_T0;
+    noTrace_ = false;
+    faultPcSet_ = false;
+    copResuming_ = true;
+    switch (copPhase_) {
+    case COPP_RESPONSE:
+        copResuming_ = false;
+        copSkip_ = 0;
+        copDialog();
+        break;
+    case COPP_PRIMITIVE:
+        copResuming_ = false;
+        copStep_ = 0;
+        copMark();
+        copDialog(true);
+        break;
+    case COPP_END:
+        if (copSel_ & 2)
+            copEndConditional((copSel_ & 1) != 0);
+        else
+            copEndGeneral();
+        break;
+    case COPP_SAVE: copSaveRest(); break;
+    default: copRestoreWait(); break;
+    }
+    copResuming_ = false;
+    copSkip_ = 0;
+    if ((t1 || t0) && !noTrace_ && traced020()) {
+        finishTiming020();
+        beginTrace020();
+        exception(9, pc_, 4);
+    }
 }
 
 // The next step of an instruction that waits (attend()): as execOne() with the values of its start
@@ -372,50 +489,90 @@ template <int MODEL> void Core<MODEL>::copResume() {
 }
 
 // The end of a general instruction: the next instruction is at the scanPC
-template <int MODEL> void Core<MODEL>::copEndGeneral() { prefetch(); }
+template <int MODEL> void Core<MODEL>::copEndGeneral() {
+    copEnter(COPP_END, 0);
+    if (copStep()) {
+        prefetch();
+        copDone();
+    }
+}
 
 // The end of a conditional instruction with the condition from the coprocessor. The scanPC points after its
 // coprocessor-defined extension words (UM20 7.4.1)
 template <int MODEL> void Core<MODEL>::copEndConditional(bool tf) {
+    copEnter(COPP_END, 2 | (tf ? 1u : 0u));
     const int type = (copOp_ >> 6) & 7;
     if (type >= 2) { // cpBcc: the displacement counts from its own address (UM20 7.2.2.1.2)
-        const uint32_t base = pc_ + 2;
-        const uint32_t disp = type == 3 ? readExtLong() : (uint32_t)(int32_t)(int16_t)readExt();
-        if (tf)
-            jump(base + disp);
-        else
-            prefetch();
+        if (copStep()) {
+            copHeld_ = type == 3 ? readExtLong() : (uint32_t)(int32_t)(int16_t)readExt();
+            copDone();
+        }
+        const uint32_t base = pc_ - (type == 3 ? 2 : 0); // (pc_ is past the displacement)
+        if (copStep()) {
+            if (tf)
+                jump(base + copHeld_);
+            else
+                prefetch();
+            copDone();
+        }
         return;
     }
     const int mode = (copOp_ >> 3) & 7, reg = copOp_ & 7;
     if (mode == 1) { // cpDBcc (UM20 7.2.2.3.2)
-        const uint32_t base = pc_ + 2;
-        const uint32_t disp = (uint32_t)(int32_t)(int16_t)readExt();
-        if (!tf) {
-            const uint32_t count = (d_[reg] - 1) & 0xffff;
-            setD<2>(reg, count);
-            if (count != 0xffff) return jump(base + disp);
+        if (copStep()) {
+            copHeld_ = (uint32_t)(int32_t)(int16_t)readExt();
+            copDone();
         }
-        return prefetch();
+        const uint32_t base = pc_; // (past the displacement)
+        if (copStep()) {
+            bool taken = false;
+            if (!tf) {
+                const uint32_t count = (d_[reg] - 1) & 0xffff;
+                setD<2>(reg, count);
+                taken = count != 0xffff;
+            }
+            if (taken)
+                jump(base + copHeld_);
+            else
+                prefetch();
+            copDone();
+        }
+        return;
     }
     // cpTRAPcc: skip the operand words (UM20 7.2.2.4, Table 7-1). The decoder takes registers 2 to 4 in mode 7 for it,
     // and cpScc has only 0 and 1 there
     if (mode == 7 && reg >= 2) {
-        const int words = reg == 2 ? 1 : reg == 3 ? 2 : 0;
-        for (int i = 0; i < words; i++) readExt();
-        prefetch();
+        if (copStep()) {
+            const int words = reg == 2 ? 1 : reg == 3 ? 2 : 0;
+            for (int i = 0; i < words; i++) readExt();
+            prefetch();
+            copDone();
+        }
         if (tf) exception(7, pc_, 0); // frame $2: the next instruction, and the cpTRAPcc's address (UM20 7.5.2.4)
         return;
     }
     // cpScc: only now the effective address, so that an exception in the dialog leaves An unchanged (UM20 7.2.2.2.2)
     const uint32_t v = tf ? 0xff : 0;
     if (mode == 0) {
-        setD<1>(reg, v);
-    } else {
-        const uint32_t a = ea<1>(mode, reg);
-        write<1>(a, v);
+        if (copStep()) {
+            setD<1>(reg, v);
+            prefetch();
+            copDone();
+        }
+        return;
     }
-    prefetch();
+    if (copStep()) {
+        copEa_ = ea<1>(mode, reg);
+        copDone();
+    }
+    if (copStep()) {
+        write<1>(copEa_, v);
+        copDone();
+    }
+    if (copStep()) {
+        prefetch();
+        copDone();
+    }
 }
 
 // Evaluate effective address and transfer data (UM20 7.4.9, Table 7-6). False if the instruction ended (an exception)
@@ -435,54 +592,76 @@ template <int MODEL> bool Core<MODEL>::copEaTransfer(uint16_t w) {
         return false;
     }
     if (mode <= 1) { // a register: 1, 2 or 4 bytes; into An sign-extended, into Dn only the low bytes
-        const uint32_t mask = len == 4 ? 0xffffffff : len == 2 ? 0xffff : 0xff;
-        uint32_t& r = mode == 0 ? d_[reg] : a_[reg];
-        if (!toMem) {
-            copWrite(0x10, len, r & mask);
-        } else {
-            const uint32_t v = copRead(0x10, len);
-            if (mode == 1)
-                r = len == 1 ? sext8(v) : len == 2 ? sext16(v) : v;
-            else
-                r = (r & ~mask) | v;
+        if (copStep()) {
+            const uint32_t mask = len == 4 ? 0xffffffff : len == 2 ? 0xffff : 0xff;
+            uint32_t& r = mode == 0 ? d_[reg] : a_[reg];
+            if (!toMem) {
+                copWrite(0x10, len, r & mask);
+            } else {
+                const uint32_t v = copRead(0x10, len);
+                if (mode == 1)
+                    r = len == 1 ? sext8(v) : len == 2 ? sext16(v) : v;
+                else
+                    r = (r & ~mask) | v;
+            }
+            copDone();
         }
         return true;
     }
     if (imm) { // from the instruction stream: one byte in the low half of a word, else whole words (UM20 7.4.9)
         if (len == 1) {
-            copWrite(0x10, 1, readExt() & 0xff);
+            if (copStep()) {
+                copHeld_ = readExt() & 0xff;
+                copDone();
+            }
+            if (copStep()) {
+                copWrite(0x10, 1, copHeld_);
+                copDone();
+            }
             return true;
         }
-        int i = 0;
-        for (; i + 4 <= len; i += 4) copWrite(0x10, 4, readExtLong());
-        if (i < len) copWrite(0x10, 2, readExt());
+        copFromStream(len);
         return true;
     }
-    uint32_t addr;
     const int step = len == 1 && reg == 7 ? 2 : len; // a byte keeps A7 even
-    if (mode == 3) {
-        addr = a_[reg];
-    } else if (mode == 4) {
-        a_[reg] -= (uint32_t)step;
-        addr = a_[reg];
-    } else {
-        addr = ea<4>(mode, reg);
+    if (copStep()) {
+        uint32_t addr;
+        if (mode == 3) {
+            addr = a_[reg];
+        } else if (mode == 4) {
+            a_[reg] -= (uint32_t)step;
+            addr = a_[reg];
+        } else {
+            addr = ea<4>(mode, reg);
+        }
+        copEa_ = addr;
+        copInternal_ |= COP_EA;
+        copDone();
     }
-    copEa_ = addr;
-    copInternal_ |= COP_EA;
-    copMove(addr, len, toMem, pcRel);
-    if (mode == 3) a_[reg] += (uint32_t)step;
+    copMove(copEa_, len, toMem, pcRel);
+    if (mode == 3 && copStep()) {
+        a_[reg] += (uint32_t)step;
+        copDone();
+    }
     return true;
 }
 
 // len bytes between memory at addr (ascending) and the operand CIR: long words, then 1 to 3 bytes (UM20 7.3.8)
 template <int MODEL> void Core<MODEL>::copMove(uint32_t addr, int len, bool toMem, bool prog) {
+    // Each access is a step: what one side gave waits in copHeld_ for the other side
     int i = 0;
     for (; i + 4 <= len; i += 4) {
-        if (toMem)
-            write<4>(addr + (uint32_t)i, copRead(0x10, 4));
-        else
-            copWrite(0x10, 4, read<4>(addr + (uint32_t)i, prog));
+        if (copStep()) {
+            copHeld_ = toMem ? copRead(0x10, 4) : read<4>(addr + (uint32_t)i, prog);
+            copDone();
+        }
+        if (copStep()) {
+            if (toMem)
+                write<4>(addr + (uint32_t)i, copHeld_);
+            else
+                copWrite(0x10, 4, copHeld_);
+            copDone();
+        }
     }
     const int left = len - i;
     if (left == 0) return;
@@ -490,23 +669,38 @@ template <int MODEL> void Core<MODEL>::copMove(uint32_t addr, int len, bool toMe
     // The rest is aligned to the most significant byte of the operand CIR (UM20 7.3.8). Three bytes are a word at
     // $10 and a byte at $12, the bus cycles to a 16-bit port, as the Bus has no size 3 in CPU space (a choice)
     if (toMem) {
-        if (left == 1) {
-            write<1>(a, copRead(0x10, 1));
-        } else if (left == 2) {
-            write<2>(a, copRead(0x10, 2));
-        } else {
-            const uint32_t hi = copRead(0x10, 2);
-            write<3>(a, hi << 8 | copRead(0x12, 1));
+        if (copStep()) {
+            copHeld_ = copRead(0x10, left == 1 ? 1 : 2);
+            copDone();
+        }
+        if (left == 3 && copStep()) {
+            copHeld_ = copHeld_ << 8 | copRead(0x12, 1);
+            copDone();
+        }
+        if (copStep()) {
+            if (left == 1)
+                write<1>(a, copHeld_);
+            else if (left == 2)
+                write<2>(a, copHeld_);
+            else
+                write<3>(a, copHeld_);
+            copDone();
         }
     } else {
-        if (left == 1) {
-            copWrite(0x10, 1, read<1>(a, prog));
-        } else if (left == 2) {
-            copWrite(0x10, 2, read<2>(a, prog));
-        } else {
-            const uint32_t v = read<3>(a, prog);
-            copWrite(0x10, 2, v >> 8);
-            copWrite(0x12, 1, v & 0xff);
+        if (copStep()) {
+            copHeld_ = left == 1 ? read<1>(a, prog) : left == 2 ? read<2>(a, prog) : read<3>(a, prog);
+            copDone();
+        }
+        if (copStep()) {
+            if (left == 3)
+                copWrite(0x10, 2, copHeld_ >> 8);
+            else
+                copWrite(0x10, left, copHeld_);
+            copDone();
+        }
+        if (left == 3 && copStep()) {
+            copWrite(0x12, 1, copHeld_ & 0xff);
+            copDone();
         }
     }
 }
@@ -525,9 +719,17 @@ template <int MODEL> void Core<MODEL>::copBusy() {
 // Transfer from instruction stream (UM20 7.4.7): len bytes (even) from the scanPC to the operand CIR, long words and
 // a last word
 template <int MODEL> void Core<MODEL>::copFromStream(int len) {
-    int i = 0;
-    for (; i + 4 <= len; i += 4) copWrite(0x10, 4, readExtLong());
-    if (i < len) copWrite(0x10, 2, readExt());
+    for (int i = 0; i < len; i += 4) {
+        const int n = len - i >= 4 ? 4 : 2;
+        if (copStep()) {
+            copHeld_ = n == 4 ? readExtLong() : readExt();
+            copDone();
+        }
+        if (copStep()) {
+            copWrite(0x10, n, copHeld_);
+            copDone();
+        }
+    }
 }
 
 // Evaluate and transfer effective address (UM20 7.4.8): control alterable modes only, else abort and line F. The
@@ -537,10 +739,15 @@ template <int MODEL> bool Core<MODEL>::copEaAddress() {
         copAbortLineF();
         return false;
     }
-    const uint32_t addr = ea<4>((copOp_ >> 3) & 7, copOp_ & 7);
-    copEa_ = addr;
-    copInternal_ |= COP_EA;
-    copWrite(0x1c, 4, addr);
+    if (copStep()) {
+        copEa_ = ea<4>((copOp_ >> 3) & 7, copOp_ & 7);
+        copInternal_ |= COP_EA;
+        copDone();
+    }
+    if (copStep()) {
+        copWrite(0x1c, 4, copEa_);
+        copDone();
+    }
     return true;
 }
 
@@ -549,11 +756,17 @@ template <int MODEL> bool Core<MODEL>::copEaAddress() {
 template <int MODEL> void Core<MODEL>::copStack(int len, bool toMem) {
     const uint32_t step = len == 1 ? 2 : (uint32_t)len;
     if (toMem) {
-        a_[7] -= step;
+        if (copStep()) {
+            a_[7] -= step;
+            copDone();
+        }
         copMove(a_[7], len, true, false);
     } else {
         copMove(a_[7], len, false, false);
-        a_[7] += step;
+        if (copStep()) {
+            a_[7] += step;
+            copDone();
+        }
     }
 }
 
@@ -561,7 +774,11 @@ template <int MODEL> void Core<MODEL>::copStack(int len, bool toMem) {
 // bits 11-0 (bits 15-12 are not looked at), then a long word. False for another code (a protocol violation). USP,
 // MSP and ISP are those of the stack pointer model also in the user state
 template <int MODEL> bool Core<MODEL>::copControl(bool toCpu) {
-    const int code = (int)copRead(0x14, 2) & 0xfff;
+    if (copStep()) {
+        copSel_ = copRead(0x14, 2);
+        copDone();
+    }
+    const int code = (int)copSel_ & 0xfff;
     uint32_t* r;
     uint32_t& ssp = sflag_ ? a_[7] : inactiveSp_; // the SSP that M selects
     switch (code) {
@@ -575,19 +792,21 @@ template <int MODEL> bool Core<MODEL>::copControl(bool toCpu) {
     case 0x804: r = mflag_ ? &otherSsp_ : &ssp; break;
     default: return false;
     }
+    if (!copStep()) return true;
     if (!toCpu) {
         copWrite(0x10, 4, r ? *r : code == 0x000 ? sfc_ : code == 0x001 ? dfc_ : cacr_);
-        return true;
+    } else {
+        const uint32_t v = copRead(0x10, 4);
+        if (code == 0x000)
+            sfc_ = v & 7;
+        else if (code == 0x001)
+            dfc_ = v & 7;
+        else if (code == 0x002)
+            writeCacr(v);
+        else
+            *r = v;
     }
-    const uint32_t v = copRead(0x10, 4);
-    if (code == 0x000)
-        sfc_ = v & 7;
-    else if (code == 0x001)
-        dfc_ = v & 7;
-    else if (code == 0x002)
-        writeCacr(v);
-    else
-        *r = v;
+    copDone();
     return true;
 }
 
@@ -595,14 +814,18 @@ template <int MODEL> bool Core<MODEL>::copControl(bool toCpu) {
 // each. The order D0 to D7, then A0 to A7 is that of UM30 10.4.15 (10-52); UM20 7.4.15 (7-44) says D7-D0, then
 // A7-A0 (README: a choice)
 template <int MODEL> void Core<MODEL>::copMainRegisters(bool toCpu) {
-    const uint32_t mask = copRead(0x14, 2);
+    if (copStep()) {
+        copSel_ = copRead(0x14, 2);
+        copDone();
+    }
     for (int i = 0; i < 16; i++) {
-        if (!((mask >> i) & 1)) continue;
+        if (!((copSel_ >> i) & 1) || !copStep()) continue;
         uint32_t& r = i < 8 ? d_[i] : a_[i - 8];
         if (toCpu)
             r = copRead(0x10, 4);
         else
             copWrite(0x10, 4, r);
+        copDone();
     }
 }
 
@@ -613,28 +836,45 @@ template <int MODEL> void Core<MODEL>::copMainRegisters(bool toCpu) {
 // Table 10-6)
 template <int MODEL> void Core<MODEL>::copStatus(bool toCpu, bool sp) {
     if (!toCpu) {
-        if (sp) copWrite(0x18, 4, pc_ + 2);
-        copWrite(0x10, 2, getSR());
+        if (sp && copStep()) {
+            copWrite(0x18, 4, pc_ + 2);
+            copDone();
+        }
+        if (copStep()) {
+            copWrite(0x10, 2, getSR());
+            copDone();
+        }
         return;
     }
-    setSR((uint16_t)copRead(0x10, 2));
-    uint32_t scan = pc_ + 2;
-    if (sp) scan = copRead(0x18, 4);
-    setFaultPc(pc_ + 2); // as in the RTE of frame $9
-    if (scan & 1) addressError(scan, false, true);
-    flowChanged();
-    copInternal_ |= COP_FLOW;
-    pc_ = scan - 2;
-    irc_ = fetch(scan);
+    if (copStep()) {
+        setSR((uint16_t)copRead(0x10, 2));
+        copDone();
+    }
+    if (copStep()) {
+        copHeld_ = sp ? copRead(0x18, 4) : pc_ + 2;
+        copDone();
+    }
+    if (copStep()) {
+        const uint32_t scan = copHeld_;
+        setFaultPc(pc_ + 2); // as in the RTE of frame $9
+        if (scan & 1) addressError(scan, false, true);
+        flowChanged();
+        copInternal_ |= COP_FLOW;
+        pc_ = scan - 2;
+        irc_ = fetch(scan);
+        copDone();
+    }
 }
 
 // Transfer single main processor register (UM20 7.4.13): a long word between Dn / An and the operand CIR
 template <int MODEL> void Core<MODEL>::copRegister(uint16_t w) {
+    if (!copStep()) return;
     uint32_t& r = (w & 8) ? a_[w & 7] : d_[w & 7];
     if (w & 0x2000)
         r = copRead(0x10, 4);
     else
         copWrite(0x10, 4, r);
+    copDone();
 }
 
 // Transfer multiple coprocessor registers (UM20 7.4.16): the effective address, then the register select CIR, whose
@@ -650,17 +890,30 @@ template <int MODEL> bool Core<MODEL>::copMultiple(uint16_t w) {
         return false;
     }
     const bool pcRel = (bit & (CEA_PCD | CEA_PCX)) != 0;
-    uint32_t addr = mode == 3 || mode == 4 ? a_[reg] : ea<4>(mode, reg);
-    uint32_t mask = copRead(0x14, 2);
+    if (copStep()) {
+        copEa_ = mode == 3 || mode == 4 ? a_[reg] : ea<4>(mode, reg);
+        copDone();
+    }
+    const uint32_t addr = copEa_;
+    if (copStep()) {
+        copSel_ = copRead(0x14, 2);
+        copDone();
+    }
     int n = 0;
-    for (; mask; mask &= mask - 1) n++;
+    for (uint32_t mask = copSel_ & 0xffff; mask; mask &= mask - 1) n++;
     for (int k = 0; k < n; k++) {
         if (mode == 4) { // the operands go down, the bytes of each one up (UM20 Figure 7-38)
-            a_[reg] -= (uint32_t)len;
+            if (copStep()) {
+                a_[reg] -= (uint32_t)len;
+                copDone();
+            }
             copMove(a_[reg], len, true, false);
         } else if (mode == 3) {
             copMove(a_[reg], len, false, false);
-            a_[reg] += (uint32_t)len;
+            if (copStep()) {
+                a_[reg] += (uint32_t)len;
+                copDone();
+            }
         } else {
             copMove(addr + (uint32_t)(k * len), len, toMem, pcRel);
         }
@@ -679,24 +932,48 @@ template <int MODEL> void Core<MODEL>::opCpSave(uint16_t op) {
     copBegin(op);
     uint32_t f = 0;
     if (!copFirstAccess(0x04, false, f)) return copTake(11, 0);
-    const uint32_t format = f >> 8;
-    if (format == 0x01) {
+    if ((f >> 8) == 0x01) {
         noTrace_ = true; // pc_, IRD and IRC are still those of this instruction: the next step runs it again
         return;
     }
+    copFormat_ = (uint16_t)f;
+    copSaveRest();
+}
+
+// The rest of cpSAVE, after the read of the save CIR (copFormat_)
+template <int MODEL> void Core<MODEL>::copSaveRest() {
+    copEnter(COPP_SAVE, 0);
+    const uint32_t f = copFormat_, format = f >> 8;
     if ((format >= 0x02 && format <= 0x0f) || (format >= 0x10 && (f & 3))) return copFormatError();
     const uint32_t size = format == 0 ? 0 : f & 0xff;
-    const int mode = (op >> 3) & 7, reg = op & 7;
-    uint32_t addr;
-    if (mode == 4) {
-        a_[reg] -= 4 + size;
-        addr = a_[reg];
-    } else {
-        addr = ea<4>(mode, reg);
+    const int mode = (copOp_ >> 3) & 7, reg = copOp_ & 7;
+    if (copStep()) {
+        if (mode == 4) {
+            a_[reg] -= 4 + size;
+            copEa_ = a_[reg];
+        } else {
+            copEa_ = ea<4>(mode, reg);
+        }
+        copDone();
     }
-    write<4>(addr, f << 16);
-    for (uint32_t i = size; i >= 4; i -= 4) write<4>(addr + i, copRead(0x10, 4));
-    prefetch();
+    if (copStep()) {
+        write<4>(copEa_, f << 16);
+        copDone();
+    }
+    for (uint32_t i = size; i >= 4; i -= 4) {
+        if (copStep()) {
+            copHeld_ = copRead(0x10, 4);
+            copDone();
+        }
+        if (copStep()) {
+            write<4>(copEa_ + i, copHeld_);
+            copDone();
+        }
+    }
+    if (copStep()) {
+        prefetch();
+        copDone();
+    }
 }
 
 // cpRESTORE (UM20 7.2.3.4): privileged. The format word from memory to the restore CIR, then the restore CIR read
@@ -717,7 +994,12 @@ template <int MODEL> void Core<MODEL>::opCpRestore(uint16_t op) {
 // (UM20 Figure 7-18, note 2): not a multiple of 4 is a format error, after the write and the read (UM20 7.5.2.7);
 // otherwise the long words go up from the effective address + 4 to the operand CIR. (An)+ moves An past the frame
 template <int MODEL> void Core<MODEL>::copRestoreWait() {
-    const uint32_t r = copRead(0x06, 2) >> 8;
+    copEnter(COPP_RESTORE, 0);
+    if (copStep()) {
+        copSel_ = copRead(0x06, 2) >> 8;
+        copDone();
+    }
+    const uint32_t r = copSel_;
     if (r == 0x01) return copSuspend(COP_RESTORE, false);
     if (r >= 0x02 && r <= 0x0f) return copFormatError();
     const uint32_t format = copFormat_ >> 8u;
@@ -725,9 +1007,24 @@ template <int MODEL> void Core<MODEL>::copRestoreWait() {
     if (size & 3) return copFormatError();
     const int mode = (copOp_ >> 3) & 7, reg = copOp_ & 7;
     const bool prog = mode == 7 && (reg == 2 || reg == 3);
-    for (uint32_t i = 4; i < 4 + size; i += 4) copWrite(0x10, 4, read<4>(copEa_ + i, prog));
-    if (mode == 3) a_[reg] += 4 + size;
-    prefetch();
+    for (uint32_t i = 4; i < 4 + size; i += 4) {
+        if (copStep()) {
+            copHeld_ = read<4>(copEa_ + i, prog);
+            copDone();
+        }
+        if (copStep()) {
+            copWrite(0x10, 4, copHeld_);
+            copDone();
+        }
+    }
+    if (mode == 3 && copStep()) {
+        a_[reg] += 4 + size;
+        copDone();
+    }
+    if (copStep()) {
+        prefetch();
+        copDone();
+    }
 }
 
 } // namespace detail
