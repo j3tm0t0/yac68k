@@ -532,10 +532,24 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     (the call returns false, as by default, or calls `Cpu::busError()`), the instruction is a line F exception, frame
     $0 with its address: a program without a coprocessor runs as before. Types 6 and 7 and encodings that fit no
     instruction are line F without an access. A bus error on a later access is a bus error.
-  - Of the response primitives: null, evaluate effective address and transfer data, transfer single main processor
-    register, transfer multiple coprocessor registers (the operands of -(An) go down in memory, the bytes of each one
-    up), and take pre-, mid- and post-instruction exception. Every other primitive is a protocol violation (vector 13,
-    frame $9), which a handler can emulate (UM20 7.5.2.1). The PC bit is served in every primitive.
+  - All the response primitives of UM20 7.4. Transfer multiple coprocessor registers puts the operands of -(An) down
+    in memory, the bytes of each one up. A word whose bits 13-8 name no primitive, a primitive that the instruction's
+    category may not use (or only with CA = 1), an odd length where it must be even, a length of top of stack other
+    than 1, 2 or 4, and a control register select code not in UM20 Table 7-5 are a protocol violation (vector 13,
+    frame $9), which a handler can emulate (UM20 7.5.2.1). The PC bit is served in every primitive. Choices where the
+    manual leaves it open:
+    - Busy ends `step()` with the PC at the instruction, as it was before it began; the next step starts it again
+      (interrupts first, with frame $0). An instruction that a breakpoint acknowledge cycle gave is in IRD, so it
+      starts again without a new cycle; after an interrupt the RTE goes back to the BKPT, whose cycle comes again
+      (the special case of UM20 7.4.3 and UM30 10.4.3).
+    - Supervisor check with S = 1 reads the response again also when CA = 0.
+    - Transfer multiple main processor registers goes D0 to D7, then A0 to A7, as UM30 10.4.15 says; UM20 7.4.15 says
+      "D7-D0 and then A7-A0" with the same mask (Figure 7-36).
+    - Write to previously evaluated effective address, when no address has been evaluated in the instruction, writes
+      at address 0 (UM20: "undefined"). Bits 15-12 of the control register select code are not looked at (the table
+      writes them as x).
+    - Transfer status register and scanPC with DR = 1 fetches the words after the scanPC again in the program space
+      of the new S, also when SP = 0. An odd scanPC is an address error (UM30 Table 10-6).
   - Frame $9 (10 words): SR, scanPC, format and vector offset, the instruction's address, an internal word, the
     operation word and the effective address. RTE of it reads the response register again; an operation word that is
     not cpGEN or a conditional instruction there, or other bits in the internal word, is a format error (a choice: the
@@ -554,8 +568,8 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     Other primitives do not end the step: a coprocessor that answers every read of the response register with a
     primitive other than null and CA = 1 keeps the CPU in the instruction, as it would keep the chip.
   - With T1 set, an instruction is traced when the coprocessor has finished it; a post-instruction exception is
-    stacked below the trace frame, as a trap is. With T0 only, cpGEN is never traced (UM20 7.5.2.5: only the transfer
-    status register and scanPC primitive, which is not served, would make it a change of flow), and a conditional
+    stacked below the trace frame, as a trap is. With T0 only, cpGEN is traced only after a transfer status register
+    and scanPC primitive with DR = 1 (UM20 7.5.2.5), also when a post-instruction exception follows, and a conditional
     instruction is traced when it branches (cpBcc, cpDBcc) or takes a trap (cpTRAPcc, a post-instruction exception),
     as TRAPcc is. The RTE that continues a frame $9 is not traced itself.
   - CpID 0 is a coprocessor like the others (a choice: UM20 6-7 and 5.4.3 give it to the MMU, 7.1.3 says that the
