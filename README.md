@@ -230,7 +230,8 @@ build with `YAC68K_WITH_68020`, in the same ways (`-DYAC68K_WITH_68020=ON` in CM
 (`-DYAC68K_WITH_68040=ON`), and the MC68060 (`Model::M68060`) with `YAC68K_WITH_68060` (`-DYAC68K_WITH_68060=ON`),
 independent of the others. The 68040 and the 68060 also need two objects from the program. The MC68LC040
 (`Model::M68LC040`) and MC68EC040 (`Model::M68EC040`) are in the builds with the 68040, share its opcode table, and
-need one of the two objects. The MC68EC030 (`Model::M68EC030`) is in the builds with the 68030 and shares its table.
+need one of the two objects; the same for the MC68LC060 (`Model::M68LC060`) and MC68EC060 (`Model::M68EC060`) with the
+68060. The MC68EC030 (`Model::M68EC030`) is in the builds with the 68030 and shares its table.
 [MC68020](#mc68020), [MC68030](#mc68030), [MC68040](#mc68040) and [MC68060](#mc68060) describe the later models.
 
 Each model adds its code and a 128 KB opcode table ([Platforms](docs/platforms.md)). In a build with more than one
@@ -1494,7 +1495,7 @@ bool start060(m68k::Cpu& cpu) {
   FP instruction takes vector 11 with frame $4 (UM60 3-5, 8-9), and the FPU keeps its registers and a pending
   exception. FSAVE and FRESTORE do too, in both modes, before the privilege check. In user mode this is a choice: 3-5
   says "any attempt to execute a floating-point instruction" and 8-9 "an MC68881 instruction", and the MC68LC060 and
-  MC68EC060, which have no FPU, take the same exception for them (A-1, B-1); against it, 8-10, D-13 and D-16
+  MC68EC060, which have no FPU, take the same exception for them (1-3, A-1, B-1); against it, 8-10, D-13 and D-16
   give FSAVE and FRESTORE in user mode the privilege violation without a condition. An operating system that switches
   tasks with the FPU off has to clear DFP before FSAVE, or handle FSAVE in its vector 11 handler. Its registers are not
   part of `CpuState`, as on the 68040. The order of the checks, the frames and the choices are in
@@ -1512,10 +1513,23 @@ bool start060(m68k::Cpu& cpu) {
 - LPSTOP #imm (UM60 D-19): a privilege violation in user mode and, before the broadcast cycle, with S clear in the
   immediate (a choice). Otherwise one `Bus::cpuSpaceWrite(0xfffffffe, 2, imm)`, whose result is ignored, then as STOP.
   With a second word other than $01C0 it is a line F exception in both modes (a choice, by the priorities of Table 8-3).
+- The MC68LC060 is the 68060 without the FPU, the MC68EC060 without the FPU and without paged translation (UM60 1-3,
+  appendices A and B). They need only the first object, `cpu.set68060(&unit, nullptr)`, and no library of the FPU; one
+  that is there is not used. `set68060()` and a change to the 68060 work as for the 68LC040 and 68040. What is above
+  about the 68060 holds for them too, except:
+  - Every FP instruction, FSAVE and FRESTORE included, takes the floating-point disabled exception, as on a 68060 with
+    PCR.DFP = 1: vector 11, frame $4 with the address of the operand and that of the instruction (UM60 8-9). A
+    command word or an addressing mode that does not exist is line F with frame $0, as on the 68060. The words are
+    known without an FPU, so the 68060 with DFP = 1 does the same without asking its FPU (a test compares the three
+    for every line F word). Unlike the 68LC040, FSAVE and FRESTORE in user mode take this exception, not the
+    privilege violation (the same choice as for DFP above).
+  - The PCR reads $0431 in bits 31-16 (UM60 A-1, B-1). DFP can be written and read, and has no effect (a choice).
+  - MC68EC060 (UM60 B-1): there is no table search. The transparent translation registers and the default attributes of
+    TC work as on the 68060; E and P of TC, URP and SRP can be written and read and have no effect. PFLUSH does nothing;
+    PLPA leaves An as it is and gives an access error only if a TTR or TC.DWO protects the address from the write.
 - Not yet: the lock of BUSCR (#195: L makes writes precise and sets LK in the fault status long word, and an exception
-  copies L and LE to SL and SLE), the caches, saving the state of the FPU, the 68060 timing (the times of the 68020 for
-  now; vector 61 that of an illegal instruction, LPSTOP that of STOP and a bus cycle) and the MC68LC060 and MC68EC060.
-  The design is in #18.
+  copies L and LE to SL and SLE), the caches, saving the state of the FPU and the 68060 timing (the times of the 68020
+  for now; vector 61 that of an illegal instruction, LPSTOP that of STOP and a bus cycle). The design is in #18.
 
 ### Running: reset(), step() and run()
 
@@ -1733,7 +1747,8 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 
 - Call them outside `step()`, `run()` and `reset()`.
 - The fast page tables and the Bus pointer are not part of the state. A 68040 state loads only into a `Cpu` that has its
-  two objects, one of a 68LC040 or 68EC040 only into one that has the `M68040Unit` ([MC68040](#mc68040)).
+  two objects, one of a 68LC040 or 68EC040 only into one that has the `M68040Unit` ([MC68040](#mc68040)); the same
+  for the 68060, 68LC060 and 68EC060 ([MC68060](#mc68060)).
 - **The MMU and the caches are not in `CpuState`.** They have structs of their own, each with its own `VERSION`:
 
   | Model | Struct | Functions | Contents |
