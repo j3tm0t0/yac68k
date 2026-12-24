@@ -14,6 +14,7 @@ struct M68060FpuAccess {
     }
     static bool readsOperand(const fpu::Command& c) { return fpu::Fpu060::readsOperand(c); }
     static int pendingException(const M68060Fpu& f) { return f.fpu_.pendingException(); }
+    static int postInstructionException(const M68060Fpu& f) { return f.fpu_.postInstructionException(); }
     static int execute(M68060Fpu& f, const fpu::Command& c, uint32_t address, uint32_t* data) {
         return f.fpu_.execute(c, address, data);
     }
@@ -28,7 +29,9 @@ struct M68060FpuAccess {
     }
     static void readRegister(const M68060Fpu& f, int n, uint32_t* data) { f.fpu_.readRegister(n, data); }
     static void writeRegister(M68060Fpu& f, int n, const uint32_t* data) { f.fpu_.writeRegister(n, data); }
-    static int condition(M68060Fpu& f, uint16_t predicate, bool& result) { return f.fpu_.condition(predicate, result); }
+    static int condition(M68060Fpu& f, uint16_t predicate, uint32_t address, bool& result) {
+        return f.fpu_.condition(predicate, address, result);
+    }
     static int unimplementedCondition(M68060Fpu& f, uint32_t address) { return f.fpu_.unimplementedCondition(address); }
     static void saveFrame(const M68060Fpu& f, uint32_t* frame) { f.fpu_.saveFrame(frame); }
     static void frameSaved(M68060Fpu& f) { f.fpu_.frameSaved(); }
@@ -39,9 +42,10 @@ struct M68060FpuAccess {
 };
 
 const detail::Fpu060Calls M68060FpuAccess::kCalls = {
-    &reset,        &decode,     &unimplementedAddress, &readsOperand,  &pendingException, &execute,
-    &frameFormat,  &storesData, &undoStore,            &registerList,  &readRegister,     &writeRegister,
-    &condition,    &unimplementedCondition,            &saveFrame,     &frameSaved,       &frameLength,
+    &reset,        &decode,       &unimplementedAddress,     &readsOperand, &pendingException,
+    &postInstructionException,    &execute,                  &frameFormat,  &storesData,
+    &undoStore,    &registerList, &readRegister,             &writeRegister, &condition,
+    &unimplementedCondition,      &saveFrame,                &frameSaved,   &frameLength,
     &restoreFrame,
 };
 

@@ -448,6 +448,21 @@ void testFault(Tester& t, Model model) {
     t.frame4(name, CODE + 8, 0x4e714e71);
 }
 
+// An address error: the 68060 tells its FPU, which these do not have
+void testAddressError(Tester& t, Model model) {
+    char name[96];
+    snprintf(name, sizeof name, "%s, JMP to an odd address", nameOf(model));
+    const uint16_t jmp[] = {0x4ee9, 0x0001}; // JMP (1,A1)
+    t.start(jmp, 2);
+    t.cpu.step();
+    Registers now;
+    t.cpu.getRegisters(now);
+    check(name, "halted", t.cpu.halted(), 0);
+    check(name, "PC", now.pc, handler(3));
+    check(name, "vector offset", t.stacked(6, 2) & 0xfff, 12);
+    check(name, "address", t.stacked(8, 4), DATA + 0x101);
+}
+
 // Reset: as on the 68060, the PCR's bits are cleared, its identification stays (UM60 8-15)
 void testReset(Tester& t, Model model) {
     const char* const name = nameOf(model);
@@ -470,6 +485,7 @@ void testModel(Model model) {
     testFp(t, model);
     testRte(t, model);
     testFault(t, model);
+    testAddressError(t, model);
     testReset(t, model);
 }
 

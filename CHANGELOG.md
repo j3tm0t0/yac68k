@@ -69,8 +69,8 @@ the changes listed under "Unreleased".
 - 68060: the FP instructions, FSAVE and FRESTORE, with the FPU of the chip in `M68060Fpu` and the new library
   `yac68k::fpu_060` (`YAC68K_FPU_060_SOURCES`, `YAC68K_FPU_060_SRCS`), which a program that uses the 68060 links. What
   the chip leaves to software takes vector 11 with frame $2 or vector 60 with frame $0; PCR.DFP turns the FPU off
-  (vector 11, frame $4). RTE from a frame $3 takes a pending FP exception at once ([README](README.md#cpu-model),
-  [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68060), #190).
+  (vector 11, frame $4). RTE from a frame $3 takes a pending FP exception of a store at once
+  ([README](README.md#cpu-model), [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68060), #190).
 - The 68LC060 and 68EC060 (`Model::M68LC060`, `Model::M68EC060`), in the builds with `YAC68K_WITH_68060`: the 68060
   without its FPU, the 68EC060 also without paged translation (not different yet: #192). Every FP instruction takes
   vector 11 with frame $4, as on a 68060 with PCR.DFP set; the PCR reads $0431. They need only the `M68060Unit`,

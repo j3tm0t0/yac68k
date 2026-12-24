@@ -187,12 +187,15 @@ if(YAC68K_BUILD_TESTS)
     target_link_libraries(yac68k_opcode_test PRIVATE yac68k::fpu_060) # M68060Fpu, to make a 68060
   endif()
   add_test(NAME opcode_test COMMAND yac68k_opcode_test)
-  # Every opcode of the 68000's forms on the 68010 to 68040 in the build, compared with a 68000 (#233)
-  if(YAC68K_WITH_68010 OR YAC68K_WITH_68020 OR YAC68K_WITH_68030 OR YAC68K_WITH_68040)
+  # Every opcode of the 68000's forms on the 68010 to 68060 in the build, compared with a 68000 (#233)
+  if(YAC68K_WITH_68010 OR YAC68K_WITH_68020 OR YAC68K_WITH_68030 OR YAC68K_WITH_68040 OR YAC68K_WITH_68060)
     add_executable(yac68k_sweep_test tests/sweep_test.cpp)
     target_link_libraries(yac68k_sweep_test PRIVATE yac68k::yac68k)
     if(YAC68K_WITH_68040)
       target_link_libraries(yac68k_sweep_test PRIVATE yac68k::fpu_040) # M68040Fpu, to make a 68040
+    endif()
+    if(YAC68K_WITH_68060)
+      target_link_libraries(yac68k_sweep_test PRIVATE yac68k::fpu_060) # M68060Fpu, to make a 68060
     endif()
     add_test(NAME sweep_test COMMAND yac68k_sweep_test)
   endif()
@@ -273,8 +276,9 @@ if(YAC68K_BUILD_TESTS)
   endif()
   if(YAC68K_WITH_68060)
     # The MC68060 as a model, written from its manual alone: MOVEC, SR, reset, setModel(); frames, RTE, trace,
-    # interrupts; the instructions of vector 61, LPSTOP
-    foreach(t registers_test exceptions_test unimplemented_test)
+    # interrupts; the instructions of vector 61, LPSTOP; the FP instructions; programs with software for vector 61,
+    # against other models
+    foreach(t registers_test exceptions_test unimplemented_test fpu_core_test integer_software_test)
       add_executable(yac68k_m68060_${t} tests/m68060/${t}.cpp)
       target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::yac68k yac68k::fpu_060)
       if(YAC68K_WITH_68040)
