@@ -198,7 +198,8 @@ has one, and `cpu.setModel(model)` switches to it, keeping the registers and the
 returns false and changes nothing if the build does not have the model, so check its result (GCC and Clang, and MSVC
 from C++17, warn when it is ignored). A switch to a model clears the registers it does not have: VBR, SFC and DFC for
 the 68000; the T0 and M bits of SR, CACR, CAAR and the supervisor stack pointer that M did not select for the 68000 and
-68010. A7 keeps its value.
+68010. A7 keeps its value. A change of model, also between the 68020 and the 68EC020, empties the instruction cache and
+ends the overlap that a write leaves to the next instruction (`CpuState::overlap`).
 
 The MC68010 (`Model::M68010`) is in the build when the core's sources are compiled with `YAC68K_WITH_68010` defined.
 It is off by default in every kind of build, because the 68010 is not finished:
@@ -741,8 +742,8 @@ it: on the 68010 it goes into the frame, and RTE runs the cycle again at the fra
 From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions),
 `endRun()`, `setFastPage()` / `clearFastPages()`, and the functions that only read, such as `halted()`, `pc()` or
 `getRegisters()`. Call `busError()` only from the memory callbacks (`read8`, `read16`, `write8`, `write16`, `tasRead`,
-`tasWrite`, on the 68010 and 68020 `cpuSpaceRead`, `cpuSpaceWrite`, and on the 68020 `read32`, `write32`) and from
-`interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not call `step()`, `run()`, `reset()`, `saveState()`
+`tasWrite`, on the 68010 and later `cpuSpaceRead`, `cpuSpaceWrite`, and on the 68020 and later `read32`,
+`write32`) and from `interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not call `step()`, `run()`, `reset()`, `saveState()`
 or `loadState()`.
 
 ### Registers and STOP
@@ -778,12 +779,13 @@ calling the Bus. Use it only for memory without side effects and without bus err
 - `read` and `write` are separate. `nullptr` means "call the Bus" (the default). For ROM, give `read` and leave
   `write` as `nullptr`, so that writes still reach the Bus.
 - User (FC 1, 2) and supervisor (FC 5, 6) accesses have separate tables. Map both if both see the same memory.
-- All memory accesses except TAS and MOVES (68010, 68020) use the tables, including instruction fetches and the vector
+- All memory accesses except TAS and MOVES (68010 and later) use the tables, including instruction fetches and the vector
   reads of the reset and of exceptions.
-- An access through a fast page still counts 4 cycles, but cannot have wait states or a bus error.
+- An access through a fast page takes the same time as one through the Bus without wait states (4 cycles on the 68000
+  and 68010), and cannot have a bus error. On the 68020 and 68030 the wait states of its bus class still count.
 - TAS does not use the table: it always calls `tasRead()` / `tasWrite()` (by default `read8()` / `write8()`). If
   programs use TAS on memory that is mapped as a fast page, the Bus must also handle that memory. The same holds for
-  the operand of MOVES on the 68010 and 68020, whatever its function code (this library's choice: SFC and DFC can name any
+  the operand of MOVES on the 68010 and later, whatever its function code (this library's choice: SFC and DFC can name any
   address space, and the tables cover only the user and supervisor data and program spaces).
 - The tables can be changed at any time, also from a Bus callback. `clearFastPages()` clears both tables.
 - The tables are not part of the saved state.

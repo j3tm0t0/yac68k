@@ -681,7 +681,7 @@ public:
     // did not select for the 68000 and 68010 (A7 keeps its value).
     // The 68010 needs the core built with YAC68K_WITH_68010, the 68020 and 68EC020 with YAC68K_WITH_68020, the 68030
     // with YAC68K_WITH_68030 (all off by default; README, "CPU model"). A change of model also clears the MMU
-    // registers (MmuRegisters).
+    // registers (MmuRegisters), empties the instruction cache and ends the overlap (CpuState::overlap).
     YAC68K_NODISCARD bool setModel(Model model);
     Model model() const { return core()->model_; }
 
