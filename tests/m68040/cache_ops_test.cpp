@@ -13,6 +13,8 @@
 // - CINV and CPUSH take no interrupt inside (the chip can, UM 4-5): an instruction is one step() here, as elsewhere.
 // - MOVE16 (Ax)+,(Ay)+ ignores the other bits of its second word. A noncachable read pushes and invalidates as other
 //   reads do; a write invalidates in each mode.
+// - The burst of MOVE16 starts with the long word that its address points to, and wraps (the text of PRM 4-126, and UM
+//   7-12). The example of PRM 4-126 starts with long word 0 for A0 = $1400F.
 // - The access errors of MOVE16 have TT = 1, for a read too, and the address as the instruction gives it. A bus error
 //   of the write has write-back 1 valid (UM 8-29, item 4, and Table 8-6; 8-26 says the opposite).
 #include <stdio.h>
@@ -286,7 +288,7 @@ void run() { // the instruction at CODE
     cpu.step();
     cpu.getRegisters(regs);
 }
-// Four calls from the long word of a on, wrapping in the line (PRM 4-126), at the place at in the log
+// Four calls from the long word of a on, wrapping in the line (choice), at the place at in the log
 void burst(const char* what, int at, char kind, uint32_t a, const uint32_t* line, int fc) {
     for (uint32_t i = 0; i < 4; i++) {
         const uint32_t k = ((a >> 2) + i) & 3;
