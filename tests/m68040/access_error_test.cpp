@@ -2313,6 +2313,9 @@ void testFastPages() {
 
 void checkHalted(uint32_t lo, uint32_t n) {
     if (!expect("not halted", cpu.halted())) return;
+    static m68k::CpuState state; // loadState() accepts it
+    cpu.saveState(state);
+    expect("loadState() refuses the state of a halted CPU", cpu.loadState(state));
     const int count = mem.count, fetches = mem.fetches;
     cpu.step();
     check("bus calls while halted", (unsigned)(mem.count - count + mem.fetches - fetches), 0);
@@ -2392,6 +2395,18 @@ void testDoubleFaults() {
         cpu.step();
         checkHalted(SSP - FRAME, FRAME);
     }
+    mem.undo();
+    nWords = 3;
+    words[0] = 0x60ff; // BRA.L: its last word is fetched only by the instruction
+    words[1] = 0;
+    words[2] = 0x100;
+    start();
+    mem.badCode = CODE + 4;
+    mem.badData = SSP - 4;
+    mem.badSize = 4;
+    cpu.step();
+    checkHalted(SSP - FRAME, FRAME);
+    nWords = 1;
     mem.undo();
     // Reset: its vectors and its first instruction
     for (uint32_t i = 0; i < 3; i++) {
