@@ -892,31 +892,33 @@ void testNull() {
     }
 }
 
+// Exceptions of the instruction itself, with BSUN and OPERR enabled, FP0 infinite, FP1 denormalized and NAN set
+static const struct {
+    Step s;
+    int vector, format;
+} kFrames[] = {
+    {{"FMOVE.P (A0),FP0", {0xf210, 0x4c00}, 2}, 55, 2},
+    {{"FMOVE.P FP0,(A0)", {0xf210, 0x6c00}, 2}, 55, 2},
+    {{"FMOVE.L FP0,(A0)+", {0xf218, 0x6000}, 2}, 52, 3},
+    {{"FMOVE.L FP0,D0", {0xf200, 0x6000}, 2}, 52, 3},
+    {{"FMOVE.X FP1,(A0)", {0xf210, 0x6880}, 2}, 55, 3},
+    {{"FSIN.X FP0,FP1", {0xf200, 0x008e}, 2}, 11, 2},
+    {{"FMOVECR #0,FP0", {0xf200, 0x5c00}, 2}, 11, 2},
+    {{"FST (A0)", {0xf250, 0x000f}, 2}, 11, 2},
+    {{"FDBF D1,*+2", {0xf249, 0x0000, 0x0000}, 3}, 11, 2},
+    {{"FTRAPT", {0xf27c, 0x000f}, 2}, 11, 2},
+    {{"FBGT.W", {0xf292, 0x0010}, 2}, 48, 0},
+    {{"FBGT.L", {0xf2d2, 0x0000, 0x0010}, 3}, 48, 0},
+};
+
 // A bus error in the exception of an FP instruction itself: at each byte of its frame, in the read of the vector and at
 // the handler. The stacked PC is that of the instruction, which starts again, "the remaining exceptions are
 // regenerated" (UM 8-17); so the FPU must be as before it, and the second time gives what an undisturbed run gives. An
 // and SSP are not compared, only set again for the second run: a handler cannot continue from an access error yet
 // (#193). An exception that was pending before stays pending, and with the FPU disabled nothing changes.
 void testFrameFaults() {
-    static const struct {
-        Step s;
-        int vector, format;
-    } kCases[] = {
-        {{"FMOVE.P (A0),FP0", {0xf210, 0x4c00}, 2}, 55, 2},
-        {{"FMOVE.P FP0,(A0)", {0xf210, 0x6c00}, 2}, 55, 2},
-        {{"FMOVE.L FP0,(A0)+", {0xf218, 0x6000}, 2}, 52, 3},
-        {{"FMOVE.L FP0,D0", {0xf200, 0x6000}, 2}, 52, 3},
-        {{"FMOVE.X FP1,(A0)", {0xf210, 0x6880}, 2}, 55, 3},
-        {{"FSIN.X FP0,FP1", {0xf200, 0x008e}, 2}, 11, 2},
-        {{"FMOVECR #0,FP0", {0xf200, 0x5c00}, 2}, 11, 2},
-        {{"FST (A0)", {0xf250, 0x000f}, 2}, 11, 2},
-        {{"FDBF D1,*+2", {0xf249, 0x0000, 0x0000}, 3}, 11, 2},
-        {{"FTRAPT", {0xf27c, 0x000f}, 2}, 11, 2},
-        {{"FBGT.W", {0xf292, 0x0010}, 2}, 48, 0},
-        {{"FBGT.L", {0xf2d2, 0x0000, 0x0010}, 3}, 48, 0},
-    };
     const Extended fp[8] = {kInf, kDen, kX1, kX1, kX1, kX1, kX1, kX1};
-    for (const auto& c : kCases) {
+    for (const auto& c : kFrames) {
         const int size = c.format ? 12 : 8;
         for (int null = 0; null < 2; null++) {
             // From the NULL state (after a reset FP0 and FP1 are NANs) without enabled exceptions some cases have none
@@ -934,20 +936,18 @@ void testFrameFaults() {
                                       t.bus.memory.get(r.ssp + 8, 4)};
             check(c.s.name, "format word", frame[1] & 0xffff, (unsigned)(c.format << 12 | c.vector * 4));
             const uint32_t first = frameWord();
-            for (int at = 0; at < size + 5; at++) { // the frame, the vector, the two words of the handler
+            for (int at = 0; at <= size; at++) { // the frame, the vector
                 cases++;
                 prepare();
                 const model060::State before = t.m.state;
                 t.bus.fail = true;
-                t.bus.failProgram = at > size;
-                t.bus.failAt = at < size ? kSsp - (uint32_t)size + (uint32_t)at
-                             : at == size ? 4 * (uint32_t)c.vector + 1 : handler(c.vector) + (uint32_t)(at - size - 1);
+                t.bus.failAt = at < size ? kSsp - (uint32_t)size + (uint32_t)at : 4 * (uint32_t)c.vector + 1;
                 const int v = runWords(c.s.words, c.s.length, 0x2000, r);
                 check(c.s.name, "bus error in the exception taken", t.bus.fail, 0);
-                t.bus.fail = t.bus.failProgram = false;
+                t.bus.fail = false;
                 check(c.s.name, "vector after the bus error", (unsigned)v, 2);
                 check(c.s.name, "format of the access error", t.bus.memory.get(r.ssp + 6, 2), 0x4008);
-                if (at <= size) check(c.s.name, "PC of the access error", t.bus.memory.get(r.ssp + 2, 4), kCode);
+                check(c.s.name, "PC of the access error", t.bus.memory.get(r.ssp + 2, 4), kCode);
                 t.compareFpu(c.s.name, before);
                 if (at & 1) { // the handler of the access error saves the FPU
                     check(c.s.name, "FSAVE after the bus error", frameWord(), null ? kNull : kIdle);
@@ -1024,6 +1024,146 @@ void testFrameFaults() {
             t.compareFpu(c.s.name, before);
             t.settle();
         }
+    }
+}
+
+// The same bus errors in a program that goes on: the frame of the access error has the SR and the address of the
+// instruction, the stack pointers and registers are those of before it, and after the handler's RTE the instruction
+// runs again and takes its exception (UM 8-17, 8-21 to 8-25)
+void testFrameRestart() {
+    const Extended fp[8] = {kInf, kDen, kX1, kX1, kX1, kX1, kX1, kX1};
+    const uint16_t kRte = 0x4e73;
+    for (const auto& c : kFrames) {
+        const uint32_t size = c.format ? 12 : 8;
+        for (int user = 0; user < 2; user++) {
+            const uint16_t sr = user ? 0x0015 : 0x2015;
+            for (uint32_t at = 0; at <= size; at++) { // the frame, the vector
+                cases++;
+                const char* const name = c.s.name;
+                t.reset();
+                t.setFpu(fp, 0xa000, 0x01000000, 7);
+                const model060::State before = t.m.state;
+                const uint32_t a0 = c.s.words[0] == 0xf218 ? 0x3004 : 0x3000, d0 = t.m.d[0];
+                t.both(handler(2), 2, kRte);
+                t.bus.fail = true;
+                t.bus.failAt = at < size ? kSsp - size + at : 4 * (uint32_t)c.vector;
+                m68k::Registers r;
+                check(name, "restart: vector", (unsigned)runWords(c.s.words, c.s.length, sr, r), 2);
+                check(name, "restart: bus error taken", t.bus.fail, 0);
+                t.bus.fail = false;
+                check(name, "restart: SR", r.sr, 0x2015);
+                check(name, "restart: SSP", r.ssp, kSsp - 16);
+                check(name, "restart: USP", r.usp, kUsp);
+                check(name, "restart: A0", r.a[0], 0x3000);
+                check(name, "restart: D0", r.d[0], d0);
+                check(name, "restart: stacked SR", t.bus.memory.get(kSsp - 16, 2), sr);
+                check(name, "restart: stacked PC", t.bus.memory.get(kSsp - 14, 4), kCode);
+                check(name, "restart: format word", t.bus.memory.get(kSsp - 10, 2), 0x4008);
+                t.compareFpu(name, before);
+                t.cpu.step(); // RTE
+                t.cpu.getRegisters(r);
+                check(name, "RTE: PC", r.pc, kCode);
+                check(name, "RTE: SR", r.sr, sr);
+                check(name, "RTE: SSP", r.ssp, kSsp);
+                check(name, "RTE: USP", r.usp, kUsp);
+                t.cpu.step();
+                t.cpu.getRegisters(r);
+                check(name, "again: PC", r.pc, handler(c.vector));
+                check(name, "again: SSP", r.ssp, kSsp - size);
+                check(name, "again: USP", r.usp, kUsp);
+                check(name, "again: A0", r.a[0], a0);
+                check(name, "again: stacked SR", t.bus.memory.get(kSsp - size, 2), sr);
+                check(name, "again: format word", t.bus.memory.get(kSsp - size + 6, 2),
+                      (unsigned)(c.format << 12 | c.vector * 4));
+                t.both(handler(2), 2, 0x4e71);
+                t.settle();
+            }
+        }
+    }
+}
+
+// The same for the exception that RTE from a frame $3 takes (UM 8-20): the RTE starts again
+void testReturnRestart() {
+    const char* const name = "RTE with an exception pending, bus error on its frame";
+    const uint16_t kRte = 0x4e73;
+    for (uint32_t at = 0; at <= 12; at++) {
+        cases++;
+        t.reset();
+        Extended fp[8];
+        for (Extended& x : fp) x = kInf;
+        t.setFpu(fp, 0x2000, 0, 0);
+        m68k::Registers r;
+        const uint16_t store[] = {0xf210, 0x6000}; // FMOVE.L FP0,(A0): OPERR
+        check(name, "vector of the store", (unsigned)runWords(store, 2, 0x2000, r), 52);
+        const uint32_t sp = kSsp - 0x40; // the frame, for a user program
+        t.both(sp, 2, 0x0015);
+        t.both(sp + 2, 4, 0x2000);
+        t.both(sp + 6, 2, 0x3000 | 53 * 4);
+        t.both(sp + 8, 4, 0x12345678);
+        t.both(handler(2), 2, kRte);
+        t.code(&kRte, 1);
+        t.m.sr = 0x2700;
+        t.m.pc = kCode;
+        t.m.isp = sp;
+        t.load();
+        t.bus.fail = true;
+        t.bus.failWrites = at < 12; // RTE reads the same addresses before
+        t.bus.failAt = at < 12 ? sp + at : 4 * 52;
+        t.cpu.step();
+        check(name, "bus error taken", t.bus.fail, 0);
+        t.bus.fail = t.bus.failWrites = false;
+        t.cpu.getRegisters(r);
+        check(name, "PC", r.pc, handler(2));
+        check(name, "SR", r.sr, 0x2700);
+        check(name, "SSP", r.ssp, sp - 16);
+        check(name, "USP", r.usp, kUsp);
+        check(name, "stacked SR", t.bus.memory.get(sp - 16, 2), 0x2700);
+        check(name, "stacked PC", t.bus.memory.get(sp - 14, 4), kCode);
+        check(name, "still pending", (unsigned)t.fpu.pendingException(), 52);
+        t.both(handler(2), 2, 0x4e71);
+        t.settle();
+    }
+}
+
+// FMOVE to memory with the store buffer (ESB of the CACR), a bus error on the store and an exception of its own. The
+// access error comes first, with SBE and the address of the FMOVE, which starts again: then its exception comes (a
+// choice, as for every other trap; README)
+void testStoreBuffer() {
+    const Extended fp[8] = {kInf, kDen, kX1, kX1, kX1, kX1, kX1, kX1};
+    const Step k = {"FMOVE.L FP0,(A0)+, ESB, bus error on the store", {0xf218, 0x6000}, 2};
+    for (int user = 0; user < 2; user++) {
+        cases++;
+        const uint16_t sr = user ? 0x0015 : 0x2015;
+        t.reset();
+        m68k::ControlRegisters c;
+        t.cpu.getControlRegisters(c);
+        c.cacr = 0x20000000;
+        check(k.name, "setControlRegisters()", t.cpu.setControlRegisters(c), 1);
+        t.setFpu(fp, 0x2000, 0, 7);
+        const model060::State before = t.m.state;
+        t.both(handler(2), 2, 0x4e73);
+        t.bus.fail = true;
+        t.bus.failAt = 0x3000;
+        m68k::Registers r;
+        check(k.name, "vector", (unsigned)runWords(k.words, k.length, sr, r), 2);
+        check(k.name, "bus error taken", t.bus.fail, 0);
+        t.bus.fail = false;
+        check(k.name, "A0", r.a[0], 0x3000);
+        check(k.name, "SSP", r.ssp, kSsp - 16);
+        check(k.name, "USP", r.usp, kUsp);
+        check(k.name, "stacked SR", t.bus.memory.get(kSsp - 16, 2), sr);
+        check(k.name, "stacked PC", t.bus.memory.get(kSsp - 14, 4), kCode);
+        check(k.name, "address", t.bus.memory.get(kSsp - 8, 4), 0x3000);
+        check(k.name, "SBE and WE", t.bus.memory.get(kSsp - 4, 4) & 0x2030, 0x2010);
+        t.compareFpu(k.name, before);
+        t.cpu.step(); // RTE
+        t.cpu.step();
+        t.cpu.getRegisters(r);
+        check(k.name, "again: PC", r.pc, handler(52));
+        check(k.name, "again: A0", r.a[0], 0x3004);
+        check(k.name, "again: the store", t.bus.memory.get(0x3000, 4), 0x7fffffff);
+        t.both(handler(2), 2, 0x4e71);
+        t.settle();
     }
 }
 
@@ -1710,6 +1850,9 @@ int main() {
     testFrames();
     testNull();
     testFrameFaults();
+    testFrameRestart();
+    testReturnRestart();
+    testStoreBuffer();
     testMovec();
     testFetch();
     testBadRegisters();

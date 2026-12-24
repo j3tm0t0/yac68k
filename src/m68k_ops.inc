@@ -418,7 +418,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
         v = (uint8_t)g;
     } else {
         if (MODEL < 2) cycles_ += 4; // the 68020 counts it in tasWaits()
-        if (MODEL == 4) a = tasTranslate040(addr); // src/m68040_fault.inc
+        if (MODEL >= 4) a = tasTranslate040(addr); // src/m68040_fault.inc
         if (MODEL >= 2) lockBus(true); // 68020: a read-modify-write cycle with RMC (UM 5-39, Figure 5-30)
         if (MODEL == 3) {
             xlatCi_ = false;
@@ -441,7 +441,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
         if (MODEL < 2) cycles_ += 4;
         if (MODEL >= 2) tasWaits(a, true);
         if (MODEL == 3 && dataCacheOn()) dcTas(addr, (uint8_t)(v | 0x80), fcData()); // src/m68030_cache.inc
-        if (MODEL == 4)
+        if (MODEL >= 4)
             tasWrite040(addr, a, v | 0x80);
         else
             bus_->tasWrite(a & busMask(), v | 0x80, fcData());

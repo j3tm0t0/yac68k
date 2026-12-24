@@ -18,6 +18,7 @@
 // yac68k/m68040_fpu.h and its library.
 // Nothing here allocates memory. Still in progress (README, "MC68040").
 #pragma once
+#include "detail/unit_040.h"
 #include "m68k.h"
 
 namespace m68k {
@@ -43,7 +44,7 @@ struct Mmu040Registers {
 
 // The memory management units and the caches of the MC68040, and what the access error needs. About 12,600
 // bytes, 8,192 of them the data of the caches: on a small system better a static object than one on the stack
-class M68040Unit {
+class M68040Unit : private detail::Unit040 {
 public:
     M68040Unit() {}
     M68040Unit(const M68040Unit&) = delete;
@@ -53,16 +54,9 @@ private:
     friend class detail::CpuCore;
     template <int MODEL> friend class detail::Core;
     Mmu040Registers mmu_;
+    // The ATCs and the operand in progress: detail::Unit040
     // The TC that counts (updateTranslate040()): mmu_.tc, or 0 on the MC68EC040, whose pages have 4 KB
     uint32_t tc_ = 0;
-    // The address translation caches (UM 3-28, 3-29; src/m68040_mmu.inc), data and instructions: 16 sets of 4 entries.
-    // atcTag_: logical address, FC2 in bit 1, V in bit 0. atcData_: as the MMUSR after PTEST: the page's address and
-    // status bits, W of all levels, R in bit 0; without R only W, or B after a bus error
-    uint32_t atcTag_[2][64] = {}, atcData_[2][64] = {};
-    uint8_t atcCounter_[2] = {};
-    void flushAtcs() {
-        for (int i = 0; i < 64; i++) atcTag_[0][i] = atcTag_[1][i] = 0;
-    }
     // The fast path (src/m68040_mmu.inc): what is known of the entries of both ATCs. known_: the bits below, and the bus
     // class of the page in bits 7-4; host_: the host memory of its page, if it is a fast page; way_: for each set the
     // way that was found last. Dropped by CpuCore::forgetXlat(), and for one entry when a new one takes its place
@@ -72,28 +66,11 @@ private:
     void forgetXlat() {
         for (int i = 0; i < 64; i++) known_[0][i] = known_[1][i] = 0;
     }
-    uint32_t physical_[2] = {}; // of the operand in progress, on its first and second page
-    uint8_t firstPart_ = 0;     // its bytes on the first one
-    uint8_t mode_[2] = {};      // the cache modes of the two pages: CM (UM40 4-6), or
-    enum : uint8_t { WRITE_THROUGH = 0, COPYBACK = 1, NONCACHABLE = 2, BYPASS = 4 }; // past the caches: MOVES
-    // Access errors (src/m68040_fault.inc). Used only within one step
-    // ONLY_CHECKED: no write yet. PUSH: a line that leaves the data cache; its data is in failedPush_. LINE: of
-    // MOVE16; the data of a write is there too
-    enum : uint8_t { ATC_FAULT = 1, SECOND_PAGE = 2, ONLY_CHECKED = 4, LOCKED = 8, PUSH = 16, LINE = 32 };
-    struct Access { // an operand, for the access error frame
-        uint32_t addr, value;
-        uint8_t size, fc; // size in bytes
-        bool write;
-        uint8_t why; // 0: bus error of the access itself
-    };
-    Access access_ = {};     // the one in progress
+    // Access errors (src/m68040_fault.inc), within one step:
     Access writes_[2] = {};  // of the instruction: the write that failed, and the one after it
-    uint32_t cycleAddr_ = 0; // the last bus cycle of a write
     bool writeLocked_ = false;
-    uint8_t undoCcr_ = 0; // what an instruction or exception has changed (CpuCore::undo040_ says which are in use)
-    uint16_t undoSr_ = 0;
-    uint32_t undoA_[2] = {}, undoSp_[3] = {}, undoPc_ = 0;
-    uint32_t movemEa_ = 0, fieldAddr_ = 0;
+    uint8_t undoCcr_ = 0; // what an instruction has changed (CpuCore::undo040_ says which are in use)
+    uint32_t undoA_[2] = {}, movemEa_ = 0;
     // The caches (UM40 4-2 to 4-4; src/m68040_cache.inc), data and instructions: 64 sets of 4 lines of 4 long words.
     // cacheTag_: physical address bits 31-10, D3 to D0 in bits 4-1, V in bit 0
     enum : uint32_t { LINE_TAG = 0xfffffc00u, LINE_DIRTY = 0x1e, LINE_D0 = 2, LINE_VALID = 1 };

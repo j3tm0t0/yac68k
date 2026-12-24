@@ -34,7 +34,9 @@ template <int MODEL> void Core<MODEL>::fpException060(int format, int vector, ui
     t020_.exc = (int16_t)vector; // the unit's time (src/m68020_timing.inc)
     t020_.special = true;
     noTrace_ = true;
+    if (writeFaults_) restart060(); // the store of an FMOVE (src/m68060_fault.inc), as in exception020()
     setFaultPc(pc_);
+    rememberSystem040(frameInstr_); // for a bus error on the frame (src/m68060_fault.inc)
     const uint16_t old = getSR();
     setSupervisor(true);
     tflag_ = false;
@@ -58,6 +60,7 @@ template <int MODEL> bool Core<MODEL>::fpRte060(uint32_t sp, uint16_t sr, uint32
     const int vector = fpu060_->calls_->postInstructionException(*fpu060_);
     if (!vector) return false;
     const uint32_t address = read<4>(sp + 8);
+    rememberSystem040(frameInstr_); // a bus error on the new frame: the RTE starts again
     a_[7] = sp + 12;
     setSR(sr);
     fpException060(3, vector, pc, address);
