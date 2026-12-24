@@ -334,8 +334,9 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   `extensionSize(n)` has room for `n` detail blocks (0 to 127): a 16 MB area above the first takes one when its pages
   differ in class, or for its fast pages. Detail blocks are not given back until the next `setExtension()`. The functions return
   false without a block or when no detail block is left. The block is configuration like the fast pages: it is not
-  part of `CpuState`, stays set across `setModel()`, and other models ignore it. `extensionSize(0)` is about 630 bytes,
-  each detail block 4.4 KB with 32-bit pointers (8.4 KB with 64-bit).
+  part of `CpuState`, stays set across `setModel()`, and the 68000 and 68010 ignore it (the 68030 uses it as the
+  68020 does). `extensionSize(0)` is about 630 bytes, each detail block 4.4 KB with 32-bit pointers (8.4 KB with
+  64-bit).
 - Words and longs may be at any address: only an instruction fetch from an odd address is an address error. Every long
   is written in ascending address order (the 68000 writes some low word first).
 - SR has T1 (bit 15), T0 (14), S (13) and M (12). `Registers::ssp` is the supervisor stack pointer that M selects:
@@ -485,7 +486,9 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     an instruction waits, `pc()` and `Registers::pc` give its address and `Registers::prefetch` its first two words, and
     `CpuState` holds the dialog (`copState` and the fields after it): a state saved then continues in another `Cpu`
     with the same coprocessor state. `setRegisters()`, `reset()` and any change of model (also between the 68020 and
-    the 68EC020) give the waiting instruction up: it runs again from its start.
+    the 68EC020) give the waiting instruction up. After a change of model it runs again from its start; after
+    `setRegisters()` the registers say what runs next, and after `reset()` the reset vector. `loadState()` takes the
+    dialog, or none, from the state it loads.
   - With T1 set, an instruction is traced when the coprocessor has finished it; a post-instruction exception is
     stacked below the trace frame, as a trap is. With T0 only, cpGEN is never traced (UM20 7.5.2.5: only the transfer
     status register and scanPC primitive, which is not served, would make it a change of flow), and a conditional
