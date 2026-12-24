@@ -534,6 +534,23 @@ void testWaitStates() {
               res.cycles - ref.cycles, R8 + W8);
     }
 
+    // TAS on the 68EC020 with address bits 31-24 set: the 68EC020 has 24 address lines (UM 1-1), so the page is that
+    // of A23-A16 and its class's waits apply, as for the same address without the high byte
+    for (int high = 0; high < 2; high++) {
+        m68k::Cpu cpu(&bus);
+        if (!make020(cpu, mem.bytes, 0)) return;
+        CHECK(cpu.setModel(m68k::Model::M68EC020), "setModel(68EC020)");
+        const uint32_t a = high ? 0xff040102 : 0x00040102;
+        CHECK(cpu.setBusClass(3, busClass(32)) && cpu.setPageClass(4, 1, 3), "class without waits");
+        setup(bus, TAS_A0);
+        runOne(cpu, bus, a, 0x2700, ref);
+        CHECK(cpu.setBusClass(3, busClass(32, R8, R16, R32, W8, W16, W32)), "class with waits");
+        setup(bus, TAS_A0);
+        runOne(cpu, bus, a, 0x2700, res);
+        CHECK(res.cycles - ref.cycles == R8 + W8, "TAS on the 68EC020 at $%08lx: %d wait cycles, want %d",
+              (unsigned long)a, res.cycles - ref.cycles, R8 + W8);
+    }
+
     // A long across two pages of different classes: each cycle takes the waits of its own page
     {
         m68k::Cpu cpu(&bus);
@@ -843,6 +860,33 @@ void testPageClassBlocks() {
     }
 }
 
+// A whole area in one class takes no block; a fast page there later takes one (README: "a 16 MB area above the first
+// takes one ... for its fast pages"). The other pages of the area keep the class of the area.
+void testFastPageInClassedArea() {
+    static TestBus bus;
+    static ExtMemory mem;
+    m68k::Cpu cpu(&bus);
+    if (!make020(cpu, mem.bytes, 1)) return;
+    CHECK(cpu.setBusClass(3, busClass(16)), "class 3");
+    CHECK(cpu.setPageClass(0x0100, 0x0100, 3), "area 1 in class 3");
+    CHECK(cpu.setFastPage32(true, 0x0110, bus.mem, bus.mem), "a fast page in area 1");
+    CHECK(!cpu.setPageClass(0x0210, 1, 3), "the detail block was not taken by the fast page");
+    CHECK(!asksPortWidth(cpu, bus, 0x01000100) && !asksPortWidth(cpu, bus, 0x010f0100) &&
+              !asksPortWidth(cpu, bus, 0x01200100) && !asksPortWidth(cpu, bus, 0x01ff0100),
+          "pages of area 1 lost class 3 when the fast page took the block");
+    // The fast page is for supervisor accesses: a user access there goes to the Bus, in class 3
+    CHECK(onBus(cpu, bus, 0x01100100, 0x0000), "a user access to the supervisor fast page");
+    {
+        static Result res;
+        setup(bus, MOVE_L_READ);
+        runOne(cpu, bus, 0x01100100, 0x0000, res);
+        expectCalls("user long read on page $0110 (class 3, 16 bits)", res, "r2@1100100 r2@1100102");
+        setup(bus, MOVE_L_READ);
+        runOne(cpu, bus, 0x01200100, 0x2700, res);
+        expectCalls("long read on page $0120 (class 3, 16 bits)", res, "r2@1200100 r2@1200102");
+    }
+}
+
 // A refused setPageClass() over several areas takes no block: with one block, a call that needs two fails, and the
 // block is still free afterwards
 void testFailedCallKeepsBlocks() {
@@ -1143,6 +1187,7 @@ int main() {
     testUnmapTakesNoBlock();
     testPageClassBlocks();
     testFailedCallKeepsBlocks();
+    testFastPageInClassedArea();
     testAllDetailBlocks();
     testProgramAccesses();
     testClrOdd();

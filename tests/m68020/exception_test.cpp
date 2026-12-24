@@ -631,12 +631,57 @@ void testTrace() {
     }
 }
 
+// ---- Trace and two instructions that end without being executed ----
+
+void testTraceNotTaken() {
+    // A reserved full extension word: the illegal instruction exception at the instruction's address (README, list of
+    // choices: "A reserved full extension word is an illegal instruction exception at the instruction's address"),
+    // and no trace after it (README, step(): none after an illegal instruction), with T1 and with T0
+    for (uint16_t sr : {(uint16_t)0xa700, (uint16_t)0x6700}) {
+        const char* name = sr == 0xa700 ? "T1: LEA, reserved extension word" : "T0: LEA, reserved extension word";
+        const uint16_t lea[] = {0x43f0, 0x0108}; // LEA (bd,A0,Xn),A1 with bit 3 set and base displacement size 00
+        load(sr, lea, 2);
+        const uint32_t a1 = state().r.a[1];
+        cpu.step();
+        checkFrame(name, ISP - 8, 0, ILLEGAL, sr, CODE);
+        checkFrameWrites(name, ISP - 8, ISP);
+        check(name, "PC", state().r.pc, handler(ILLEGAL));
+        check(name, "SR", state().r.sr, afterException(sr));
+        checkStacks(name, USP, ISP - 8, MSP);
+        check(name, "A1 (unchanged)", state().r.a[1], a1);
+    }
+    // BKPT whose breakpoint cycle gives BKPT: that BKPT runs as the next instruction, in the next step (README, time
+    // of BKPT); nothing was executed, so nothing is traced. When the cycle then gives NOP, NOP runs in place of BKPT
+    // and is traced (UM 6-9: the trace follows the instruction)
+    {
+        const char* name = "T1: BKPT answered by BKPT";
+        const uint16_t bkpt[] = {0x4848}; // BKPT #0
+        load(0xa700, bkpt, 1);
+        mem.bkptValid = true;
+        mem.bkptWord = 0x4848;
+        for (int i = 0; i < 2; i++) {
+            cpu.step();
+            check(name, "PC (BKPT runs again)", state().r.pc, CODE);
+            check(name, "SR", state().r.sr, 0xa700);
+            checkStacks(name, USP, ISP, MSP);
+            checkFrameWrites(name, 0, 0); // no write at all
+        }
+        mem.bkptWord = NOP;
+        mem.count = 0;
+        cpu.step();
+        checkFrame("T1: BKPT answered by NOP", ISP - 12, 2, TRACE, 0xa700, CODE + 2, CODE);
+        check("T1: BKPT answered by NOP", "PC", state().r.pc, handler(TRACE));
+        mem.bkptValid = false;
+    }
+}
+
 // ---- Interrupts (UM 6.1.9, pages 6-11 to 6-17) ----
 
 void testInterrupts() {
-    // M = 0: a format $0 frame on the ISP; the next instruction is stacked
+    // M = 0: a format $0 frame on the ISP; the next instruction is stacked. T1 and T0 are cleared (UM 6.1.9 and 6-12:
+    // the processor "suppresses tracing" for the handler), also T0 alone
     const uint16_t nop[] = {NOP};
-    for (uint16_t sr : {(uint16_t)0x0015, (uint16_t)0x2015, (uint16_t)0x8015}) {
+    for (uint16_t sr : {(uint16_t)0x0015, (uint16_t)0x2015, (uint16_t)0x8015, (uint16_t)0x4015, (uint16_t)0x6015}) {
         char name[64];
         snprintf(name, sizeof name, "interrupt, M = 0, SR %04x", sr);
         load(sr, nop, 1);
@@ -977,6 +1022,7 @@ int main() {
     testFormat0();
     testFormat2();
     testTrace();
+    testTraceNotTaken();
     testInterrupts();
     testRte();
     testStackSelect();
