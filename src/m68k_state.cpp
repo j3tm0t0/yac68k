@@ -58,7 +58,7 @@ void CpuCore::setRegisters(const Registers& r) {
         inactiveSp_ = r.ssp;
     }
     // 68040: a failed instruction fetch stays, if these are the PC and the words of getRegisters()
-    if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_) failedFetch_ = 0;
+    if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_) failedFetch_ = 0, failedFetchAtc_ = false;
     pc_ = r.pc;
     ird_ = r.prefetch[0];
     irc_ = r.prefetch[1];
@@ -303,6 +303,7 @@ void CpuCore::saveState(CpuState& s) const {
     s.copPc = cop ? copPc_ : 0;
     s.copEa = cop ? copEa_ : 0;
     s.failedFetch = failedFetch_;
+    s.failedFetchAtc = failedFetchAtc_;
 }
 
 bool CpuCore::validState(const CpuState& s) {
@@ -317,7 +318,7 @@ bool CpuCore::validState(const CpuState& s) {
     if ((!m68020 || s.model == Model::M68040) && s.copState != COP_NONE) return false;
     if (s.model == Model::M68040 && s.caar != 0) return false;
     // Bit 0 is set in every value but 0. Another model has it after a change from the 68040, until its next step
-    if (s.failedFetch != 0 && !(s.failedFetch & 1)) return false;
+    if (s.failedFetch != 0 ? !(s.failedFetch & 1) : s.failedFetchAtc) return false;
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 and later
     if (!m68020 && (s.holdValid || (s.holdAddr | s.holdData) != 0)) return false;
     if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020) return false; // setCacheDisabled()
@@ -392,6 +393,7 @@ void CpuCore::assignState(const CpuState& s) {
     copPc_ = v5 ? s.copPc : 0;
     copEa_ = v5 ? s.copEa : 0;
     failedFetch_ = v5 ? s.failedFetch : 0;
+    failedFetchAtc_ = v5 && s.failedFetchAtc;
     updateAttention();
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
 }
@@ -479,7 +481,14 @@ bool CpuCore::setMmu040Registers(const Mmu040Registers& r) {
     if ((r.tc & ~TC040_BITS) != 0 || ((r.urp | r.srp) & ~RP040_BITS) != 0) return false;
     if (((r.itt0 | r.itt1 | r.dtt0 | r.dtt1) & ~TT040_BITS) != 0 || (r.mmusr & ~MMUSR040_BITS) != 0) return false;
     unit040_->mmu_ = r;
+    unit040_->flushAtcs();
+    updateTranslate040();
     return true;
+}
+
+void CpuCore::updateTranslate040() {
+    const Mmu040Registers& m = unit040_->mmu_;
+    translate040_ = (m.tc & TC040_E) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
 }
 
 #if __cplusplus < 201703L

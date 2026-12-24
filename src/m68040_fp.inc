@@ -293,6 +293,7 @@ template <int MODEL> void Core<MODEL>::opFsave040(uint16_t op) {
     uint32_t frame[fpu::Fpu040::kLongestFrame];
     const int n = f.calls_->saveFrame(f, frame);
     const uint32_t addr = fpAddress040(op, 4 * n);
+    checkFrame040(addr, n); // src/m68040_mmu.inc
     for (int i = 0; i < n; i++) writeRestart<4>(addr + 4 * (uint32_t)i, frame[i]);
     f.calls_->frameSaved(f);
     fpFinishAn040(op, 4 * n);
