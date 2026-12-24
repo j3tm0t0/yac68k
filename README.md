@@ -585,6 +585,12 @@ third edition, "UM30"):
   - A root pointer with DT = 1 maps the logical address to its table address plus the page address bits of the logical
     address; the bits of the table address below the page size have no effect, as the processor "internally calculates
     an ATC entry (page descriptor) ... within the current page" (UM30 9-53) and an ATC entry holds a page frame only.
+  - Speed: once an access has used an ATC entry, the next ones to the page usually find it with one compare (a hint
+    of 64 places; two pages that share a place are searched for as before). They go straight to the host memory if the
+    page is a [fast page](#fast-pages) with a 32-bit port; for writes its `read` and `write` pointers have to be the
+    same. This changes no result: the clocks, faults, ATC history bits and Bus calls stay. A call of `setFastPage()`,
+    `setFastPage32()`, `clearFastPages()`, `setBusClass()`, `setPageClass()` or `setExtension()` makes the next access to
+    each page take the longer way once.
 - 32 address bits on the bus, as the 68020.
 - Not yet: the bus error frames of the 68030 (a fault stacks the 68000's frame for now, as the 68020 does; if the
   `Bus` reports it, with the address given to `Cpu::busError()`, which is the physical one), burst fills (#145), the
