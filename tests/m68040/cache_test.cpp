@@ -72,7 +72,7 @@ public:
     Call log[CALLS], fetched[CALLS];
     int count = 0, fetches = 0, asked = 0, askedFetch = 0;
     int failAt = -1;            // the data call that fails, once
-    int failNext = -1;          // the one that fails after it
+    int failNext[2] = {-1, -1}; // those that fail after it
     uint32_t failFetch = 1;     // the fetch from this address fails, each time
     bool locked = false, asking = false, askedRight = true;
     uint32_t askedAddr = 0;
@@ -88,7 +88,7 @@ public:
         if (n < CALLS) (fetch ? fetched : log)[n] = Call{kind, size, a, v, fc, locked};
         n++;
         if (fetch ? a != failFetch : n - 1 != failAt) return;
-        if (!fetch) failAt = failNext, failNext = -1;
+        if (!fetch) failAt = failNext[0], failNext[0] = failNext[1], failNext[1] = -1;
         cpu->busError(a, kind == 'w', fc);
     }
     uint32_t in(uint32_t a, int size, int fc) {
@@ -155,7 +155,7 @@ void emptyCaches() { // (choice)
 }
 // Empty caches, both off; memory with a pattern, the vectors and handlers of one RTE
 void fresh() {
-    mem.failAt = mem.failNext = -1;
+    mem.failAt = mem.failNext[0] = mem.failNext[1] = -1;
     mem.failFetch = 1;
     mem.locked = mem.asking = false;
     inhibit = nullptr;
@@ -1544,6 +1544,14 @@ void testMorePushes() {
         none("the line is gone");
         check("hasDirtyCacheLines()", cpu.hasDirtyCacheLines(), dirty);
     }
+    for (uint32_t cacr : {DE, 0u}) { // a miss, and the cache off
+        startMmu(COPYBACK);
+        setCacr(cacr);
+        page(one, real, NONCACHABLE, 0x08);
+        store(one, 5);
+        check("the descriptor in memory", in(descriptor), real | 0x59);
+        expect("the write of the M bit makes a line", !cpu.hasDirtyCacheLines() && !present(descriptor));
+    }
 
     title = "a push that fails in a table search"; // a bus error of the search (8-26: ATC); the line stays (choice)
     startMmu(COPYBACK);
@@ -1639,13 +1647,55 @@ void testMorePushes() {
         check("A1", regs.a[1], CB + 2);
     }
 
+    // A bit field of 5 bytes. Its read leaves no line, for a bus error in a long word that it does not need; so the
+    // write fills the line, and then the push fails
+    title = "a push that fails in the write of a bit field";
+    fullSet(1);
+    regs.a[0] = tagged(CB, 4) + 13;
+    regs.d[1] = 0xffffffff;
+    mem.failAt = 3;
+    mem.failNext[0] = 7; // it is read in two pieces, and four more calls read the next line
+    mem.failNext[1] = 16;
+    exec({0xefd0, 0x1100}); // BFINS D1,(A0){4:32}
+    if (faulted("the push", f)) {
+        check("SSW", f.ssw, 0);
+        check("write-backs", (f.s1 | f.s2 | f.s3) & V, 0);
+        check("stacked PC", f.pc, CODE + 4);
+        mem.memory.put(f.fa, 4, f.pd[0]);
+        handlerRte();
+        check("bytes 1 and 2 of the field", load(tagged(CB, 4) + 14, W), 0xffff);
+        check("the last byte of the field", load(tagged(CB, 4) + 17, B) >> 4, 0xf);
+    }
+
+    title = "a failed fetch after JSR, and the write of JSR fails"; // the fetch is forgotten, the write is not
+    for (uint32_t cacr : {0u, DE | IE}) {
+        start();
+        setCacr(cacr);
+        mem.memory.put(CODE + 2, 2, 0x4e90); // JSR (A0)
+        regs.a[0] = 0x3000;
+        mem.memory.put(0x3000, 2, NOP);
+        mem.failFetch = CODE + 4;
+        exec({NOP});
+        check("PC", regs.pc, CODE + 2);
+        mem.clear();
+        mem.failAt = 0;
+        cpu.step();
+        cpu.getRegisters(regs);
+        if (faulted("the write", f)) {
+            check("SSW", f.ssw, 0x0005);
+            check("fault address", f.fa, SSP - 4);
+            check("stacked PC", f.pc, 0x3000);
+            check("write-back 1, data", f.d1, CODE + 4);
+        }
+    }
+
     title = "a push that fails under the frame of an access error"; // a double bus fault
     start();
     for (uint32_t k = 0; k < 0x100; k += 4) store(CB + k, k);
     setModes(NONCACHABLE, NONCACHABLE);
     regs.ssp = CB + 0x100;
     mem.failAt = 0;
-    mem.failNext = 1;
+    mem.failNext[0] = 1;
     load(NC + 0x40);
     expect("the CPU goes on", cpu.halted());
 

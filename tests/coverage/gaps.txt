@@ -35,6 +35,16 @@ all src/fpu_040.cpp never-false@074 1 bool usesWriteBack(int base) { return base
 # never the largest negative integer.
 all src/fpu_040.cpp never-false@038 1 if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= kOperr;
 
+# setCacheDisabled() (the CDIS input) does not take the 68040 yet (#168).
+all include/yac68k/m68k.h never-false@064 1 bool dataCache040() const { return (cacr_ & CACR040_DE) && !cacheDisabled_; }
+all include/yac68k/m68k.h never-false@064 1 bool instCache040() const { return (cacr_ & CACR040_IE) && !cacheDisabled_; }
+
+# A write after a failed push and a failed write is the second byte of UNPK, just below the first; no other instruction
+# goes on with a third.
+all src/m68040_fault.inc never-false@013 1 if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
+all src/m68040_fault.inc never-false@026 1 if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
+all src/m68040_fault.inc never-false@045 1 if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
+
 # The privileged line F instructions of the 68040 do nothing yet in supervisor mode but take the line F exception. A test
 # of that would only hold until they exist (#164, #167).
 all src/m68040_ops.inc never-false@009 1 if (!sflag_) return privilegeViolation();
