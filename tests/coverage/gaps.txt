@@ -76,9 +76,3 @@ all src/m68030_timing.inc never-true@009 1 if (total < 0) total = 0;
 
 # A unit without a row makes bus cycles (CPU space, its operands); the check keeps cycles() going if one does not.
 all src/m68030_timing.inc never-true@009 1 if (total == 0) total = 1;
-
-# The tables of the 68030 lack a cell (NONE30) only for an immediate word: a calculate table has no row for one, and
-# takes that of the fetch table. The check keeps 0 for any other cell that a table might lack.
-all src/m68030_timing.inc never-false@027 1 if (c == NONE30) c = (k == K30_IMMW || k == K30_IMML) ? fea030[k] : 0;
-all src/m68030_timing.inc never-true@044 1 if (c == NONE30) c = (k == K30_IMMW || k == K30_IMML) ? fea030[k] : 0;
-all src/m68030_timing.inc never-false@044 1 if (c == NONE30) c = (k == K30_IMMW || k == K30_IMML) ? fea030[k] : 0;
