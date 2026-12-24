@@ -794,6 +794,9 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
             if (MODEL >= 2) beginInterrupt020();
             interrupt(ipl_);
             if (MODEL >= 2) finishTiming020();
+            // 68020: an odd handler address takes its $A in this step, as at the end of an instruction (it is not in
+            // the saved state)
+            if (MODEL >= 2 && pipeFault_) pipeBoundary020();
             return ATTEND_DONE;
         }
     }

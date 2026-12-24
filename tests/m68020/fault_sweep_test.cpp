@@ -373,6 +373,45 @@ int main() {
         cpu.step(); cpu.step(); cpu.step(); cpu.getRegisters(q);
         if (q.pc != 0x100a || q.ssp != 0x8000) { printf("  skipped by a branch: pc %x ssp %x\n", q.pc, q.ssp); fails++; }
     }
+    // RTE of $B keeps its timing case (frame format, no throwaway frame) while it runs the instruction again, whose
+    // handler sets its own (MOVES: its direction, MOVEM: its registers): RTE (Long Fault), best case 91 clocks, plus
+    // 3 for each data cycle beyond its row's 24 (UM 8-40)
+    {
+        const Test ts[] = {{"MOVE.L D0,(d16,A0)", {0x2140, 0x0010}, 0, 0}, {"MOVES.L (A0),D1", {0x0e90, 0x1000}, 0, 0},
+                           {"MOVEM.L D0,(A0)", {0x48d0, 0x0001}, 0, 0}, {"MOVEM.L D0-D7,(A0)", {0x48d0, 0x00ff}, 0, 0}};
+        for (const Test& t : ts) {
+            setup(t, 0x2700, 32);
+            b.failAt = 1; b.dataCalls = 0;
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            cases++;
+            if (q.pc != HANDLER + 32 || b.r16(q.ssp + 6) != 0xb008) { printf("  RTE timing, %s: no $B\n", t.name); fails++; continue; }
+            const int clocks = cpu.step(); // RTE, DF set: the operand is made again
+            if (clocks < 91 || clocks > 91 + 3 * 16) { printf("  RTE timing, %s: %d clocks\n", t.name, clocks); fails++; }
+        }
+    }
+    // An interrupt whose handler address is odd: the $A frame in the same step, so that saveState() between the steps
+    // loses nothing (the odd target is not in the state)
+    {
+        Test t = {"NOP", {0x4e71, 0x4e71, 0x4e71}, 0, 0};
+        uint32_t pcs[2], ssps[2]; uint16_t fmts[2];
+        for (int pass = 0; pass < 2; pass++) {
+            setup(t, 0x2000, 32);
+            b.w32(27 * 4, 0x4001);
+            cpu.setIPL(3);
+            cpu.step();
+            cpu.setIPL(0);
+            CpuState st; cpu.saveState(st);
+            if (pass) { cpu.reset(); if (!cpu.loadState(st)) { printf("  odd interrupt vector: loadState\n"); fails++; } }
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            pcs[pass] = q.pc; ssps[pass] = q.ssp; fmts[pass] = b.r16(q.ssp + 6);
+        }
+        cases++;
+        if (pcs[0] != pcs[1] || ssps[0] != ssps[1] || fmts[0] != fmts[1] || fmts[0] != 0xa00c) {
+            printf("  odd interrupt vector: format %04x / %04x, ssp %x / %x\n", fmts[0], fmts[1], ssps[0], ssps[1]); fails++;
+        }
+    }
     // A fetch fault while RTE of $B runs the instruction, before it reaches the faulted operand: the operand stays the
     // faulted one (here done by the handler: not written again). Each time from a saved state: no RTE nesting is left
     {
@@ -392,8 +431,10 @@ int main() {
             b.w32(0x20010, 0); // a write after RTE would show
             b.log.clear();
             b.failProg = 0x1004; // the long word after the extension word (CODE + 4)
-            cpu.step(); // RTE: the fetch fails while the MOVE runs again; it runs once more, then $A for that opcode
+            const int clocks = cpu.step(); // RTE: the fetch fails while the MOVE runs again; it runs once more, then $A
             cpu.getRegisters(q);
+            // RTE (Long Fault) is charged before the run again: at least its best case, 91 clocks (UM 8-40)
+            if (clocks < 91) { printf("  pending operand: RTE took %d clocks\n", clocks); fails++; }
             bool wrote = false;
             for (auto& c : b.log) if (c.w && c.a == 0x20010) wrote = true;
             sp = q.ssp;

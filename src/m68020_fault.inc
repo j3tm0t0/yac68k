@@ -418,6 +418,11 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
         replayPos_ = 0;
         // faultMode_ stays: in a run by RTE of $B, an operand that it has not reached yet is still the faulted one
         movemResume_ = inMovem;
+        if (rerunDepth_ && t020_.counting) { // RTE of $B ends here, with its time: the run again is a unit of its own
+            t020_.var = rteVar_;
+            t020_.n = rteN_;
+            finishTiming020();
+        }
         rerunDepth_ = 0; // out of any RTE that was running it: the instruction runs from run() or step()
         movemSkip_ = movemDone_;
         pc_ = instrPc_;
@@ -805,7 +810,11 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     noTrace_ = false;
     const uint16_t op = ird_;
     beginInstr020(op);
+    rteVar_ = t020_.var; // RTE's timing case: the handler below sets that of the instruction
+    rteN_ = t020_.n;
     handlers_[index_[op]](this, op);
+    t020_.var = rteVar_;
+    t020_.n = rteN_;
     rerunDepth_--;
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;

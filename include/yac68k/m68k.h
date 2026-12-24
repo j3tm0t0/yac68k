@@ -451,6 +451,10 @@ public:
         }
     }
     uint8_t rerunDepth_ = 0; // RTEs running an instruction again, one in the other (the instruction was an RTE)
+    // 68020: the timing case of RTE of $B (t020_.var, n), kept while it runs the instruction again, whose handler
+    // sets its own
+    uint8_t rteVar_ = 0;
+    uint16_t rteN_ = 0;
     enum : uint8_t { FAULT_NONE, FAULT_RERUN, FAULT_DONE, FAULT_SKIP_WRITE };
     uint8_t replayLeft_ = 0; // completed cycles still to replay
     uint8_t replayPos_ = 0, replayN_ = 0;
