@@ -1,6 +1,8 @@
 // yac68k internal: the instruction code of one CPU model, as a class template over the model
 #pragma once
 
+#include "yac68k/m68040.h"
+#include "yac68k/m68040_fpu.h"
 #include "yac68k/m68k.h"
 #include "yac68k/m68k_internal.h"
 
@@ -21,7 +23,8 @@
 namespace m68k {
 namespace detail {
 
-// MODEL: 0 for the MC68000, 1 for the MC68010, 2 for the MC68020 and MC68EC020. Core<MODEL> adds no data members to
+// MODEL: 0 for the MC68000, 1 for the MC68010, 2 for the MC68020 and MC68EC020, 3 for the MC68030, 4 for the MC68040.
+// Core<MODEL> adds no data members to
 // CpuCore, so that Cpu can hold any model's core in the same storage. MODEL >= 1 is code for the 68010 and later;
 // where the 68020 differs from the 68010, the code tests MODEL == 1 or MODEL >= 2.
 template <int MODEL> class Core : public CpuCore {
@@ -388,6 +391,7 @@ public:
     void rte020();
 
     // ---- 68020 coprocessor interface (src/m68020_cop.inc) ----
+    static constexpr bool HAS_COP = MODEL == 2 || MODEL == 3; // the 68040 has none
     void opCpGen(uint16_t op);
     void opCpBcc(uint16_t op);
     void opCpScc(uint16_t op);
@@ -433,6 +437,35 @@ public:
         walkLock();
         writeCycles<4, true, false>(pa, v, FC_SUPER_DATA);
     }
+    // 68040, the integer part (src/m68040_core.inc, src/m68040_ops.inc)
+    static int pieceBytes040(uint32_t addr, int left);
+    static bool syncTraced040(uint16_t op);
+    [[noreturn]] void addressError040(uint32_t addr);
+    void powerOn040();
+    void reset040();
+    void movec040(uint16_t op);
+    void bkpt040(uint16_t op);
+    void dbcc040(uint16_t op);
+    void opPrivileged040(uint16_t op);
+    // 68040, the FP instructions (src/m68040_fp.inc)
+    void fpException040(int format, int vector, uint32_t pc, uint32_t address);
+    bool fpRte040(uint32_t sp, uint16_t sr, uint32_t pc);
+    void fpUndo040();
+    static uint32_t fpStep040(uint16_t op, int len);
+    uint32_t fpAddress040(uint16_t op, int len);
+    void fpFinishAn040(uint16_t op, int len);
+    uint32_t fpRead040(uint16_t op, int len, uint32_t* data);
+    void fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data);
+    void fpMovem040(uint16_t op, uint16_t word);
+    bool fpPending040();
+    bool fpCondition040(uint16_t predicate, bool& result);
+    void opFpGeneral040(uint16_t op);
+    void opFpBcc040(uint16_t op);
+    void opFpDbcc040(uint16_t op);
+    void opFpScc040(uint16_t op);
+    void opFpTrapcc040(uint16_t op);
+    void opFsave040(uint16_t op);
+    void opFrestore040(uint16_t op);
     void copBegin(uint16_t op);
     uint32_t copAddr(int cir) const;
     bool copFirstAccess(int cir, bool write, uint32_t& v);
@@ -469,8 +502,8 @@ struct Table68000 {
     static Handler lineF();
 };
 
-// The same for the MC68010, MC68020 (and 68EC020) and MC68030. Declared in every build, defined only in builds with
-// YAC68K_WITH_68010, YAC68K_WITH_68020 or YAC68K_WITH_68030. A table is built when a Cpu first becomes that model
+// The same for the MC68010, MC68020 (and 68EC020), MC68030 and MC68040. Declared in every build, defined only in builds
+// with YAC68K_WITH_68010, _68020, _68030 or _68040. A table is built when a Cpu first becomes that model
 #define YAC68K_TABLE_STRUCT(T, M)                                                                                      \
     struct T {                                                                                                         \
         using Handler = Core<M>::Handler;                                                                              \
@@ -486,6 +519,7 @@ struct Table68000 {
 YAC68K_TABLE_STRUCT(Table68010, 1);
 YAC68K_TABLE_STRUCT(Table68020, 2);
 YAC68K_TABLE_STRUCT(Table68030, 3);
+YAC68K_TABLE_STRUCT(Table68040, 4);
 #undef YAC68K_TABLE_STRUCT
 
 } // namespace detail

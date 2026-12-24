@@ -6,7 +6,7 @@ CXXFLAGS ?= -O2
 CXXFLAGS += -Wall -Wextra -fno-exceptions -fno-rtti $(YAC68K_INCLUDES)
 CONSUMER ?= consumer
 
-all: $(CONSUMER) $(CONSUMER)_fpu
+all: $(CONSUMER) $(CONSUMER)_fpu $(CONSUMER)_fpu_040
 
 $(CONSUMER): $(YAC68K_SRCS) ../../examples/hello.cpp $(YAC68K_DEPS)
 	mkdir -p $(dir $@)
@@ -16,6 +16,10 @@ $(CONSUMER)_fpu: $(YAC68K_SRCS) $(YAC68K_MC68881_SRCS) ../../examples/mc68881.cp
 	mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -o $@ $(YAC68K_SRCS) $(YAC68K_MC68881_SRCS) ../../examples/mc68881.cpp
 
+$(CONSUMER)_fpu_040: $(YAC68K_SRCS) $(YAC68K_FPU_040_SRCS) fpu_040.cpp $(YAC68K_DEPS)
+	mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -o $@ $(YAC68K_SRCS) $(YAC68K_FPU_040_SRCS) fpu_040.cpp
+
 clean:
-	rm -f $(CONSUMER) $(CONSUMER)_fpu
+	rm -f $(CONSUMER) $(CONSUMER)_fpu $(CONSUMER)_fpu_040
 .PHONY: all clean

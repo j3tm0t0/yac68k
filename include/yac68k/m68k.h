@@ -40,6 +40,10 @@
 
 namespace m68k {
 
+class M68040Unit;       // yac68k/m68040.h: the parts of the MC68040 that the program supplies
+class M68040Fpu;        // yac68k/m68040_fpu.h
+struct Mmu040Registers; // yac68k/m68040.h
+
 // Function codes (FC2..FC0)
 enum : int {
     FC_USER_DATA = 1,
@@ -199,6 +203,7 @@ enum class Model : uint8_t {
     M68020 = 2,   // in builds with YAC68K_WITH_68020; still in progress. 32-bit addresses
     M68EC020 = 3, // in builds with YAC68K_WITH_68020; as the 68020 with 24-bit addresses
     M68030 = 4,   // in builds with YAC68K_WITH_68030; still in progress (no data cache yet)
+    M68040 = 6,   // in builds with YAC68K_WITH_68040; still in progress. Needs Cpu::set68040()
 };
 
 // The registers of the MC68030's paged memory management unit (Cpu::getMmuRegisters(), setMmuRegisters()), in the
@@ -526,7 +531,10 @@ public:
     bool hasMaster() const { return model_ >= Model::M68020; }
     bool hasMmu() const { return model_ == Model::M68030; }
     // The bits of CACR that are stored: E and F on the 68020; on the 68030 also IBE, ED, FD, DBE and WA (UM 6-20)
-    static uint32_t cacrBits(Model m) { return m >= Model::M68030 ? 0x3313u : 3u; }
+    // 68040: DE and IE
+    static uint32_t cacrBits(Model m) {
+        return m == Model::M68040 ? 0x80008000u : m == Model::M68030 ? 0x3313u : 3u;
+    }
     void setSR68020(uint16_t sr) {
         t0flag_ = (sr & 0x4000) != 0;
         setMaster((sr & 0x1000) != 0);
@@ -575,7 +583,7 @@ public:
         if (has020Cache()) {
             if (v & 8) cache_.inst020.valid = 0;
             if (v & 4) cache_.inst020.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
-        } else { // the 68030
+        } else if (model_ == Model::M68030) { // not the 68040 (setControlRegisters())
             clear030(v);
         }
         cacr_ = v & cacrBits(model_);
@@ -689,6 +697,20 @@ public:
         atcUsed_ = atcBad_ = 0;
         atcNext_ = 0;
     }
+    // 68040: the objects of Cpu::set68040() (yac68k/m68040.h). They stay set on the other models, which don't use them
+    M68040Unit* unit040_ = nullptr;
+    M68040Fpu* fpu040_ = nullptr;
+    // The bits that the 68040's MMU registers have (UM40 Figures 3-3 to 3-6)
+    enum : uint32_t { TC040_BITS = 0xc000u, TC040_E = 0x8000u, RP040_BITS = 0xfffffe00u, TT040_BITS = 0xffffe364u,
+                      TT040_E = 0x8000u, MMUSR040_BITS = 0xfffffff7u };
+    bool set68040(M68040Unit* unit, M68040Fpu* fpu) {
+        if (model_ == Model::M68040) return false;
+        unit040_ = unit;
+        fpu040_ = fpu;
+        return true;
+    }
+    void getMmu040Registers(Mmu040Registers& r) const;
+    bool setMmu040Registers(const Mmu040Registers& r);
 };
 
 } // namespace detail
@@ -749,8 +771,11 @@ public:
     // the registers it does not have: VBR, SFC and DFC for the 68000; SR bits T0 and M, CACR, CAAR and the SSP that M
     // did not select for the 68000 and 68010 (A7 keeps its value).
     // The 68010 needs the core built with YAC68K_WITH_68010, the 68020 and 68EC020 with YAC68K_WITH_68020, the 68030
-    // with YAC68K_WITH_68030 (all off by default; README, "CPU model"). A change of model also clears the MMU
-    // registers (MmuRegisters), empties the instruction cache and ends the overlap (CpuState::overlap).
+    // with YAC68K_WITH_68030, the 68040 with YAC68K_WITH_68040 (all off by default; README, "CPU model"). A change of
+    // model also clears the MMU registers (MmuRegisters, Mmu040Registers), empties the instruction cache and ends the
+    // overlap (CpuState::overlap).
+    // The 68040 also needs its two objects: without a call of set68040() with both, setModel(Model::M68040) returns
+    // false, and so does loadState() of a 68040's state. modelAvailable() tells about the build only.
     YAC68K_NODISCARD bool setModel(Model model);
     Model model() const { return core()->model_; }
 
@@ -811,6 +836,16 @@ public:
     // values (DT = 0) can be read, changed and written. Read, change, write, as for ControlRegisters.
     void getMmuRegisters(MmuRegisters& r) const { core()->getMmuRegisters(r); }
     YAC68K_NODISCARD bool setMmuRegisters(const MmuRegisters& r) { return core()->setMmuRegisters(r); }
+    // The MMU and caches, and the FPU, of the MC68040 (yac68k/m68040.h, yac68k/m68040_fpu.h). They are large, so the
+    // program supplies them; they must exist while they are set. Call it before setModel(Model::M68040), in any build
+    // and on any other model; nullptr takes an object away. Returns false, and changes nothing, while the model is the
+    // 68040. A change to the 68040 sets them to their state after power-on. A change to another model leaves them set.
+    bool set68040(M68040Unit* unit, M68040Fpu* fpu) { return core()->set68040(unit, fpu); }
+    // The MMU registers of the 68040 (Mmu040Registers), which are not part of CpuState. getMmu040Registers() gives 0 on
+    // the other models. setMmu040Registers() writes all of them; it returns false, and changes nothing, on another
+    // model or for a bit that the register does not have.
+    void getMmu040Registers(Mmu040Registers& r) const { core()->getMmu040Registers(r); }
+    YAC68K_NODISCARD bool setMmu040Registers(const Mmu040Registers& r) { return core()->setMmu040Registers(r); }
 
     uint64_t cycles() const { return core()->cycles_; }
     // Add wait states (n >= 0). run() stops correctly as long as one instruction, with its exception processing and

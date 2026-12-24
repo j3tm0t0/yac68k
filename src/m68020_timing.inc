@@ -43,6 +43,8 @@
 // - The 68030 takes these times until it has its own, and for its PMMU instructions the bus cycles alone. Each bus
 //   cycle of a table search adds 3 clocks and its wait states as it happens, whatever comes of the instruction, and a
 //   search leaves no overlap from a write before it.
+// - The 68040 takes these times too until it has its own. Its FP instructions have no row; vector 11 takes that of the
+//   line F exception with each of its frames.
 // - Outside a unit (reset, a halted or stopped CPU), a bus cycle takes 4 clocks and internal steps their clocks.
 
 namespace m68k {
@@ -526,8 +528,9 @@ template <int MODEL> YAC68K_NOINLINE uint64_t Core<MODEL>::specialTime020(uint16
         case S_RTE: {
             // The row of the frame that ends it, and RTE (Throwaway) for each throwaway frame before (UM 8-40: "Add
             // the time for RTE on second stack frame"); a format error has no row
-            // (rte020() ends only with $0, $2, $9, $A or $B, or with the format error: var is then RTE_FORMAT_ERROR)
-            static const int16_t rows[16] = {R_RTE_NORMAL, 0, R_RTE_SIX_WORD, 0, 0, 0, 0, 0, 0,
+            // (rte020() ends only with $0, $2, $3 (68040), $9, $A or $B, or with the format error: var is then
+            // RTE_FORMAT_ERROR). $3 has no row of the 68020: that of $2, as long
+            static const int16_t rows[16] = {R_RTE_NORMAL, 0, R_RTE_SIX_WORD, R_RTE_SIX_WORD, 0, 0, 0, 0, 0,
                                              R_RTE_COPROCESSOR, R_RTE_SHORT_FAULT, R_RTE_LONG_FAULT, 0, 0, 0, 0};
             if (t.var > 15) return UNKNOWN_T;
             s.add(instr020[R_RTE_THROWAWAY], t.n);
