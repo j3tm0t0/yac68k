@@ -1212,14 +1212,16 @@ bool start060(m68k::Cpu& cpu) {
   pointer. A forbidden addressing mode is still an illegal instruction. The program needs a handler that does them
   (Motorola's M68060 software package, or its own); the core has no option to run them itself.
 - LPSTOP #imm (UM60 D-19): a privilege violation in user mode and, before the broadcast cycle, with S clear in the
-  immediate (a choice). Otherwise one `Bus::cpuSpaceWrite(0xfffffffe, 2, imm)`, whose result is ignored, then as STOP. With a
-  second word other than $01C0 it is a line F exception in both modes (a choice, by the priorities of Table 8-3).
+  immediate (a choice). Otherwise one `Bus::cpuSpaceWrite(0xfffffffe, 2, imm)`, whose result is ignored, then as STOP.
+  With a second word other than $01C0 it is a line F exception in both modes (a choice, by the priorities of Table
+  8-3).
 - Not yet: the FPU, address translation, access errors that can be continued (a bus error on an instruction fetch is
   taken at the fetch, also for a word that is never used, with the PC of the instruction that fetched it; the address
   in frame $4 is that of the bus cycle that failed, not the operand's address of a misaligned access or what UM60
   8.4.4.2 asks for an extension word; RW is never 11 for a read-modify-write such as ADD D0,(A0); #192, #193), the
   copy of BUSCR's L and LE to SL and SLE on an exception (#195), the caches, the 68060 timing (the times of the 68020
-  for now; vector 61 that of an illegal instruction, LPSTOP that of STOP and a bus cycle) and the MC68LC060 and MC68EC060. The design is in #18.
+  for now; vector 61 that of an illegal instruction, LPSTOP that of STOP and a bus cycle) and the MC68LC060 and
+  MC68EC060. The design is in #18.
 
 ### Running: reset(), step() and run()
 
