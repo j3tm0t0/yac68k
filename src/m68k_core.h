@@ -436,6 +436,7 @@ public:
     // The fast path of translated accesses
     YAC68K_HOT int knownEntry(uint32_t la, int fc, uint32_t entries) const;
     void learnEntry(int i, uint32_t la, int fc);
+    uint8_t classOf(const CycleClass& c) const;
     template <int S> YAC68K_HOT uint8_t* hostOperand(uint32_t addr, int fc, bool write);
     int atcVictim();
     int atcLoad(uint32_t la, int fc, bool wr, int slot);

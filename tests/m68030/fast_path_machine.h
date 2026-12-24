@@ -26,7 +26,8 @@ struct Record { // after a step
     uint16_t sr;
     uint32_t mmusr;
     uint64_t cycles;
-    uint32_t registers;           // a hash of D0-D7, A0-A6, USP and SSP
+    uint32_t registers;           // a hash of D0-D7, A0-A6, the stack pointers, control and MMU registers
+    uint32_t atc;                 // a hash of the ATC and what decides its next replacement
     uint32_t allCalls, someCalls; // hashes of the Bus calls so far: all, and those to the device and the tables
 };
 struct Result {
@@ -54,6 +55,13 @@ struct Random {
     bool chance(uint32_t percent) { return below(100) < percent; }
 };
 
+inline void mix(uint32_t& h, uint32_t v) {
+    for (int i = 0; i < 4; i++) h = (h ^ (v >> (8 * i) & 0xff)) * 16777619u;
+}
+inline m68k::detail::CpuCore* coreOf(m68k::Cpu& cpu) { // the first member of Cpu
+    return YAC68K_LAUNDER(reinterpret_cast<m68k::detail::CpuCore*>(&cpu));
+}
+
 class Machine;
 // What differs between the models
 class Tested {
@@ -62,7 +70,8 @@ public:
     virtual bool select(m68k::Cpu& cpu) const = 0;                    // change to the model
     virtual void build(Machine& m, Random& r) const = 0;              // tables, vectors, handler and program
     virtual void toggle(m68k::Cpu& cpu, Random& r) const = 0;         // the host enables or disables a TTx
-    virtual uint32_t status(m68k::Cpu& cpu, bool& translating) const = 0; // MMUSR, and whether TC.E is 1
+    // MMUSR, the MMU registers and the ATC after a step. Returns TC.E
+    virtual bool note(m68k::Cpu& cpu, Record& rec) const = 0;
 };
 
 // [page][0, 1]: its two buffers; [page][2]: where the writes of a shadowed page go
@@ -106,9 +115,6 @@ public:
         for (int i = 0; i < n; i++) put(a + (uint32_t)i, (uint8_t)(v >> (8 * (n - 1 - i))));
     }
 
-    static void mix(uint32_t& h, uint32_t v) {
-        for (int i = 0; i < 4; i++) h = (h ^ (v >> (8 * i) & 0xff)) * 16777619u;
-    }
     void call(uint32_t kind, uint32_t a, uint32_t v, int fc) {
         mix(allCalls, kind << 8 | (uint32_t)fc), mix(allCalls, a), mix(allCalls, v);
         const uint32_t page = a >> 16;
@@ -245,8 +251,7 @@ inline Result run(const Tested& model, uint32_t seed, int steps, bool fastPath, 
     Machine m(model, seed, fastPages, shadows);
     Result out;
     if (!model.select(m.cpu)) return out;
-    // The core is the first member of Cpu
-    YAC68K_LAUNDER(reinterpret_cast<detail::CpuCore*>(&m.cpu))->xlatOff_ = !fastPath;
+    coreOf(m.cpu)->xlatOff_ = !fastPath;
     for (uint32_t page = 1; page < 7; page++)
         for (uint32_t i = 0; i < 0x10000; i += 4) m.put(page << 16 | i, 4, r.next());
     for (uint32_t i = 0; i < 0x10000; i += 4) m.put(HIGH << 16 | i, 4, r.next());
@@ -261,16 +266,17 @@ inline Result run(const Tested& model, uint32_t seed, int steps, bool fastPath, 
         Registers g;
         m.cpu.getRegisters(g);
         Record rec;
-        bool translating = false;
-        rec.mmusr = model.status(m.cpu, translating);
         rec.pc = g.pc, rec.sr = g.sr, rec.cycles = m.cpu.cycles();
-        rec.registers = 2166136261u;
-        for (int k = 0; k < 8; k++) Machine::mix(rec.registers, g.d[k]);
-        for (int k = 0; k < 7; k++) Machine::mix(rec.registers, g.a[k]);
-        Machine::mix(rec.registers, g.usp), Machine::mix(rec.registers, g.ssp);
+        rec.registers = rec.atc = 2166136261u;
+        for (int k = 0; k < 8; k++) mix(rec.registers, g.d[k]);
+        for (int k = 0; k < 7; k++) mix(rec.registers, g.a[k]);
+        mix(rec.registers, g.usp), mix(rec.registers, g.ssp);
+        ControlRegisters c;
+        m.cpu.getControlRegisters(c);
+        for (uint32_t v : {c.vbr, c.sfc, c.dfc, c.cacr, c.caar, c.msp, c.isp}) mix(rec.registers, v);
         rec.allCalls = m.allCalls, rec.someCalls = m.someCalls;
+        if (model.note(m.cpu, rec)) out.translated++;
         out.records.push_back(rec);
-        if (translating) out.translated++;
     }
     out.searches = m.searches;
     out.memory = 2166136261u;
@@ -287,14 +293,15 @@ inline bool same(const Result& a, const Result& b, bool allCalls, uint32_t seed,
     for (size_t i = 0; i < a.records.size() && i < b.records.size(); i++) {
         const Record &x = a.records[i], &y = b.records[i];
         if (x.pc == y.pc && x.sr == y.sr && x.mmusr == y.mmusr && x.cycles == y.cycles && x.registers == y.registers &&
-            x.someCalls == y.someCalls && (!allCalls || x.allCalls == y.allCalls))
+            x.atc == y.atc && x.someCalls == y.someCalls && (!allCalls || x.allCalls == y.allCalls))
             continue;
         printf("FAIL seed %u, %s, step %u after pc %08x:\n", (unsigned)seed, what, (unsigned)i,
                (unsigned)(i ? a.records[i - 1].pc : 0));
         const Record* both[2] = {&x, &y};
         for (int k = 0; k < 2; k++)
-            printf("  pc %08x sr %04x mmusr %08x cycles %llu registers %08x calls %08x %08x\n", (unsigned)both[k]->pc,
+            printf("  pc %08x sr %04x mmusr %08x cycles %llu registers %08x atc %08x calls %08x %08x\n", (unsigned)both[k]->pc,
                    both[k]->sr, (unsigned)both[k]->mmusr, (unsigned long long)both[k]->cycles, (unsigned)both[k]->registers,
+                   (unsigned)both[k]->atc,
                    (unsigned)both[k]->allCalls, (unsigned)both[k]->someCalls);
         return false;
     }

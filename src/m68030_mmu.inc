@@ -62,7 +62,8 @@
 // The fast path (not on the chip; the results are the same without it). The first access that an ATC entry translates
 // goes the way above; learnEntry() then notes what the next ones need not find out again: that no TTx matches, that a
 // read or a write takes no fault and no search (xlatRead_, xlatWrite_), and the host memory of a fast page (hostRead_,
-// hostWrite_). A later access finds the entry with atcHint_ and one compare of its tag, instead of a search of the 22.
+// hostWrite_). A later access finds the entry with atcHint_ and one compare of its tag, instead of a search of the 22;
+// if two pages in use share a hint, it is searched for again.
 // - translateSlow() then takes the physical address from the entry; so do the accesses of both caches and those that
 //   reach the Bus.
 // - readCycles() and writeCycles() go straight to the host memory for an operand inside one page (hostOperand()),
@@ -340,6 +341,13 @@ template <int MODEL> YAC68K_HOT int Core<MODEL>::knownEntry(uint32_t la, int fc,
     return i;
 }
 
+// The number of the class that cyclePage() gave (0 without an extension block)
+template <int MODEL> uint8_t Core<MODEL>::classOf(const CycleClass& c) const {
+    int n = 0;
+    while (c.waits && c.waits != ext()->classWaits[n]) n++;
+    return (uint8_t)n;
+}
+
 // Entry i has just translated an access to la in the space fc: note what holds for the next ones. From the registers
 // as they are now: a Bus callback in the search may have changed them
 template <int MODEL> void Core<MODEL>::learnEntry(int i, uint32_t la, int fc) {
@@ -355,7 +363,7 @@ template <int MODEL> void Core<MODEL>::learnEntry(int i, uint32_t la, int fc) {
     uint8_t* const p = cyclePage(pa, fc, false, c);
     if (!p || (c.width != 0 && c.width != 32)) return;
     atcHost_[i] = p + (pa & 0xffff);
-    atcClass_[i] = c.waits ? (uint8_t)((c.waits - ext()->classWaits[0]) / 6) : (uint8_t)0;
+    atcClass_[i] = classOf(c);
     hostRead_ |= xlatRead_ & bit;
     if (cyclePage(pa, fc, true, c) == p) hostWrite_ |= xlatWrite_ & bit;
 }

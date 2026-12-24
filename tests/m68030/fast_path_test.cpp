@@ -1,9 +1,9 @@
 // The fast path of translated accesses of the MC68030 (src/m68030_mmu.inc) changes no result: random programs run with
-// it and without it (CpuCore::xlatOff_), and after each instruction the registers, the clocks, MMUSR and all Bus calls
-// have to be the same, and the memory at the end. The programs change what the path relies on: TC, TT0, TT1 and the
-// root pointers with and without FD, PFLUSH, PLOAD, more pages than the ATC holds, the fast pages, bus classes and
-// extension block (also from a Bus callback in the middle of an instruction), reset, saved states, both caches. The
-// table searches are Bus calls, so a wrong history bit shows as another search later.
+// it and without it (CpuCore::xlatOff_), and after each instruction the registers, the clocks, the ATC with its history
+// bits and all Bus calls have to be the same, and the memory at the end. The programs change what the path relies on:
+// TC, TT0, TT1 and the root pointers with and without FD, PFLUSH, PLOAD, more pages than the ATC holds, the fast pages,
+// bus classes and extension block (also from a Bus callback in the middle of an instruction), reset, saved states, both
+// caches.
 //
 // A quarter of the programs also runs without fast pages: the same registers, clocks and memory, and the same calls for
 // the tables and the device.
@@ -150,11 +150,18 @@ public:
         m.tt1 ^= r.chance(50) ? 0x8000u : 0u;
         (void)!cpu.setMmuRegisters(m);
     }
-    uint32_t status(m68k::Cpu& cpu, bool& translating) const override {
+    bool note(m68k::Cpu& cpu, Record& rec) const override {
         m68k::MmuRegisters m;
         cpu.getMmuRegisters(m);
-        translating = (m.tc & 0x80000000u) != 0;
-        return m.mmusr;
+        rec.mmusr = m.mmusr;
+        for (uint32_t v : {m.tc, m.tt0, m.tt1, (uint32_t)(m.crp >> 32), (uint32_t)m.crp, (uint32_t)(m.srp >> 32),
+                           (uint32_t)m.srp})
+            mix(rec.registers, v);
+        const m68k::detail::CpuCore& c = *coreOf(cpu);
+        for (uint32_t v : c.atcTag_) mix(rec.atc, v);
+        for (uint32_t v : c.atcData_) mix(rec.atc, v);
+        mix(rec.atc, c.atcUsed_), mix(rec.atc, c.atcNext_);
+        return (m.tc & 0x80000000u) != 0;
     }
 };
 

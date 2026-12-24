@@ -1,12 +1,31 @@
 // The fast path of translated accesses of the MC68040 (src/m68040_mmu.inc) changes no result: as
-// tests/m68030/fast_path_test.cpp, with and without it (CpuCore::xlatOff_) the same registers, clocks, MMUSR and Bus calls
-// after each instruction, and the same memory at the end. The programs change TC (pages of 4 and 8 KB), the root
+// tests/m68030/fast_path_test.cpp, with and without it (CpuCore::xlatOff_) the same registers, clocks, ATCs, replacement
+// counters and Bus calls after each instruction, and the same memory at the end. The programs change TC (pages of 4 and 8 KB), the root
 // pointers and the four TTRs without a flush, use PFLUSH, PTEST, CINV, CPUSH and MOVE16 and more pages than a set of an
 // ATC holds, and switch the caches; the host changes the fast pages, bus classes and extension block, also in a Bus
-// callback. A wrong step of a replacement counter shows as another table search later.
+// callback.
 #include "../m68030/fast_path_machine.h"
 #include "yac68k/m68040.h"
 #include "yac68k/m68040_fpu.h"
+
+namespace m68k {
+namespace detail {
+// M68040Unit lets every Core look at its members. No CPU model has this number
+template <> class Core<-1> {
+public:
+    static void note(const M68040Unit& u, uint32_t& h) {
+        for (int unit = 0; unit < 2; unit++) {
+            for (int i = 0; i < 64; i++) {
+                const uint32_t tag = u.atcTag_[unit][i];
+                mix(h, tag), mix(h, tag & 1 ? u.atcData_[unit][i] : 0); // an invalid entry can be of another run
+            }
+            for (uint32_t v : u.cacheTag_[unit]) mix(h, v);
+            mix(h, u.atcCounter_[unit]), mix(h, u.cacheCounter_[unit]);
+        }
+    }
+};
+} // namespace detail
+} // namespace m68k
 
 namespace {
 
@@ -139,11 +158,13 @@ public:
         (r.chance(50) ? m.dtt0 : m.itt1) ^= 0x8000u;
         (void)!cpu.setMmu040Registers(m);
     }
-    uint32_t status(m68k::Cpu& cpu, bool& translating) const override {
+    bool note(m68k::Cpu& cpu, Record& rec) const override {
         m68k::Mmu040Registers m;
         cpu.getMmu040Registers(m);
-        translating = (m.tc & 0x8000u) != 0;
-        return m.mmusr;
+        rec.mmusr = m.mmusr;
+        for (uint32_t v : {m.tc, m.urp, m.srp, m.itt0, m.itt1, m.dtt0, m.dtt1}) mix(rec.registers, v);
+        m68k::detail::Core<-1>::note(*coreOf(cpu)->unit040_, rec.atc);
+        return (m.tc & 0x8000u) != 0;
     }
 };
 

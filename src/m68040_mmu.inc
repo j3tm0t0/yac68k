@@ -110,8 +110,7 @@ template <int MODEL> void Core<MODEL>::learnEntry040(int i, uint32_t la, int fc)
         uint8_t* const p = cyclePage(pa, fc, false, c); // the 68040 ignores the port width of a class
         if (p) {
             u.host_[unit][i] = p + (pa & 0xffff);
-            const int cls = c.waits ? (int)((c.waits - ext()->classWaits[0]) / 6) : 0;
-            known = (uint8_t)(known | M68040Unit::HOST_READ | cls << 4);
+            known = (uint8_t)(known | M68040Unit::HOST_READ | classOf(c) << 4);
             if ((known & M68040Unit::KNOWN_WRITE) && cyclePage(pa, fc, true, c) == p) known |= M68040Unit::HOST_WRITE;
         }
     }
