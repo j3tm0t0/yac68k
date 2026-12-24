@@ -164,6 +164,7 @@ public:
             holdKey_ = 0;
             flow_ = true;
         }
+        if (MODEL == 4) t020_.carryNext = 1; // for the time of the next fetch (src/m68040_timing.inc)
         if (MODEL == 4) forgetFetch040();
     }
     void jumpVector(uint32_t addr);
@@ -185,7 +186,7 @@ public:
         else
             cycles_ += 4;
     }
-    void noteIndexed020(uint16_t ext);
+    void noteIndexed020(uint16_t ext, bool pc);
     void beginTiming020();
     void beginInterrupt020();
     void beginTrace020();
@@ -202,6 +203,18 @@ public:
     static void noteEntry020(int entry, uint16_t code);
     uint64_t specialTime020(uint16_t op, uint16_t code);
     static uint16_t classify020(uint16_t op);
+    // The 68040's (src/m68040_timing.inc)
+    static uint16_t classify040(uint16_t op);
+    static void noteEntry040(int entry, uint16_t code);
+    void noteIndexed040(uint16_t ext, bool pc);
+    void busCycle040(int waits, bool write, int clocks, bool tail);
+    void lineCycle040(const CycleClass& c, bool write, bool first);
+    int column040(int f, int slot) const;
+    uint32_t groupTime040(int g, int column) const;
+    uint32_t rowTime040(uint16_t op, unsigned& flags, unsigned& fpClocks) const;
+    void charge040(uint32_t cell, unsigned flags, unsigned fpClocks);
+    void endInstr040();
+    void finishTiming040();
     // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
     void aborted() {
         inGroup0_ = false;
@@ -636,6 +649,7 @@ public:
     void fpMissing040(uint16_t op);
     bool fpRte040(uint32_t sp, uint16_t sr, uint32_t pc);
     void undoFp040();
+    static uint8_t fpGroup040(int transfer, int format, bool operand);
     static uint32_t fpStep040(uint16_t op, int len);
     uint32_t fpAddress040(uint16_t op, int len);
     void fpFinishAn040(uint16_t op, int len);
