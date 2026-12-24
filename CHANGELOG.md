@@ -60,6 +60,8 @@ the changes listed under "Unreleased".
   supervisor mode) and CACR keeps the 68030's bits. Its MMU registers are in the new `m68k::MmuRegisters`, with
   `Cpu::getMmuRegisters()` and `Cpu::setMmuRegisters()`; nothing is translated yet. `sizeof(Cpu)` grows by 32 bytes.
   Not complete yet ([README](README.md#cpu-model), #136).
+- `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation
+  for the coprocessor instructions of that CPU (#89).
 - The 68020's coprocessor interface: the line F instructions of a coprocessor (cpGEN, cpBcc, cpScc, cpDBcc, cpTRAPcc,
   cpSAVE, cpRESTORE) speak its protocol through `Bus::cpuSpaceRead()` / `cpuSpaceWrite()`, with seven response
   primitives, frame $9 and its RTE. Without an answer to the first access they stay the line F exception. A busy

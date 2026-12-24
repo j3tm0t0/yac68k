@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Proof that the packed decimal conversions in src/fpu_arith.cpp round correctly, with exact integers.
+"""Proof that the packed decimal conversions in src/fpu_decimal.cpp round correctly, with exact integers.
 
   fpu_decimal_proof.py            the proof (exit status 0: proved)
   fpu_decimal_proof.py table      print src/fpu_powers.inc
