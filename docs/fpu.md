@@ -9,8 +9,8 @@ M68000 Family Programmer's Reference Manual (PRM).
 
 ## Arithmetic
 
-`src/fpu_arith.h`, `src/fpu_arith.cpp` and `src/fpu_functions.cpp` compute in extended precision with integers only: no
-host floating point, no heap, no libc. Every platform gives the same results.
+`src/fpu_arith.h`, `src/fpu_arith.cpp`, `src/fpu_decimal.cpp` and `src/fpu_functions.cpp` compute in extended precision
+with integers only: no host floating point, no heap, no libc. Every platform gives the same results.
 
 - Conversion of byte, word, long, single, double and extended, with rounding (four modes, three precisions)
 - Add, subtract, multiply, compare
@@ -46,11 +46,50 @@ precision (UM 4-7). The last digit can therefore differ from that of a real chip
 five of 192 bits; `tests/fpu_decimal_proof.py` prints the table of powers and proves that this is enough.
 
 Stack use on a Cortex-M3, measured by `tests/baremetal` with generated operands: up to 600 bytes for the arithmetic and
-1100 bytes for the transcendental functions, depending on the compiler (GCC and Clang with `-O2`, GCC with `-Os`). This
+1150 bytes for the transcendental functions, depending on the compiler (GCC and Clang with `-O2`, GCC with `-Os`). This
 is a measurement, not a proven limit. The test fails above 2048 bytes.
 
 A program that does not use the FPU does not pay for it: the FPU is a library of its own, and no code or table of
 the FPU gets into the program. CI checks this with the map file (`make -C tests/baremetal check-without-fpu`).
+
+## The FPU of the MC68040
+
+`yac68k/detail/fpu_040.h` (internal, no CPU uses it yet) has the FPU on the chip of the MC68040, with the same registers
+and the same arithmetic. It executes only FMOVE, FABS, FNEG, FADD, FSUB, FMUL, FDIV, FSQRT, FSGLMUL, FSGLDIV, FCMP and
+FTST, and the forms that round to single or double precision (FSADD, FDADD and so on). For the other instructions of
+the MC68881, for denormalized and packed operands, and for every overflow and underflow it causes an exception. It
+keeps the operands or the exact result for the software that finishes the instruction (M68040 User's Manual, section 9).
+`saveFrame()` and `restoreFrame()` have the NULL, IDLE, UNIMP and BUSY frames of FSAVE and FRESTORE (`src/fpu_040_frame.cpp`).
+
+When FMOVE to a byte, word or long word traps with SNAN or OPERR, the destination stays unchanged. The M68040 User's
+Manual does not say what the chip writes there. Table C-2 of the M68060 User's Manual says that the MC68040 writes an
+undefined result. The handler of the exception has to store the result in either case.
+
+A program that uses only this FPU does not link the transcendental functions, packed decimal or the constants of FMOVECR.
+
+## The FPU of the MC68060
+
+`yac68k/detail/fpu_060.h` (internal, no CPU uses it yet) is the same for the MC68060. It has FINT and FINTRZ in
+addition, but no FScc, FDBcc and FTRAPcc, and some addressing modes trap as well. It is the chip alone, without
+Motorola's software package. So with an enabled INEX exception, the result of an instruction with an operand in memory
+does not get into the FP register (M68060 User's Manual, C-19; 6-34 says that it does), and FMUL takes the UNFL
+exception for a normalized result with the exponent 0 (6-31).
+
+`saveFrame()` and `restoreFrame()` have the NULL, IDLE and EXCP frames of FSAVE and FRESTORE. FRESTORE of an EXCP frame
+makes the exception in the frame pending, whatever FPSR and FPCR contain.
+
+Choices where that manual is open. They hold until results from real hardware show otherwise.
+
+| Case | Manual | Here |
+| --- | --- | --- |
+| FSGLDIV, FSGLMUL | unimplemented by Table 6-12 and page D-3; execution times in Table 10-25 | in the hardware |
+| Packed operand | vector 55; the stack frame is not clear | frame `$2`, for both directions. A source in memory is not read, and a destination is not written |
+| INEX traps, source and destination are FP registers | the result is written (6-34); not stored "for opclass two", with a source in memory or Dn (C-19) | the result is stored (`storesInexact()` in `src/fpu_060.cpp`) |
+| FMOVE to memory or Dn with an arithmetic exception | an undefined result is stored (6-28 and 6-31 for OVFL and UNFL, Table C-2); the default result is not stored (C-18, C-19) | the result of the MC68881 is stored |
+| UNFL for a result with the exponent 0 | "a floating-point multiply" (6-31) | also for FSGLMUL; the exponent after rounding counts |
+| Operand in the state frame of an exception | the source operand (C-18, C-19), but not correct for some operands in memory; not valid if INEX is the only exception (6-34); not provided for OVFL and UNFL | the correct source operand in extended precision, and 0 for BSUN and a packed source (`frameOperand()`) |
+| End of the NULL state | an "implemented" instruction except FSAVE (6-36) | every instruction except FSAVE and those with vector 60. Unimplemented ones change FPIAR, so an operating system has to save the registers |
+| Operand in NULL and IDLE frames | not described | 0 |
 
 ## Registers and command words
 
