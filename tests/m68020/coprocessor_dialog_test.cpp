@@ -921,7 +921,7 @@ void testTrace() {
         else checkFrame(2, kTrace, sr, kCode + 2);
     }
 
-    // A post-instruction exception (UM 7.4.11) under trace. README: "With T1 set ... a post-instruction exception is
+    // A post-instruction exception (UM 7.4.20) under trace. README: "With T1 set ... a post-instruction exception is
     // stacked below the trace frame, as a trap is" (its frame first, the trace frame on top, whose PC is the handler);
     // "With T0 only, cpGEN is never traced ..., and a conditional instruction is traced when it ... takes a trap
     // (cpTRAPcc, a post-instruction exception)". One step: README, step() takes the trace that follows
@@ -1212,8 +1212,8 @@ void testStateOfWaits() {
 }
 
 // After RTE of a frame $9 the response is read again before any interrupt (README: "RTE of it reads the response
-// register again"; UM 7.4.11): with an interrupt pending when RTE lowers the mask, the coprocessor finishes the
-// instruction first, and the interrupt's frame is $0 with the next instruction
+// register again"; UM 7.4.19, 7.5.2.6): with an interrupt pending when RTE lowers the mask, the coprocessor finishes
+// the instruction first, and the interrupt's frame is $0 with the next instruction
 void testRteThenInterrupt() {
     NAME("RTE of a frame $9 with an interrupt pending");
     start({kGen, kWord}, 0x2000);
