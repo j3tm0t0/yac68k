@@ -1479,8 +1479,9 @@
 
 
 [68030: a write overlaps a table search after it]
+- cycles_ += 3;
 - t.carryNext = 0; // the write before it has ended
-+
++ cycles_ += 3;
 @ m68030/translation_test
 
 

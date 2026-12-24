@@ -497,8 +497,8 @@ third edition, "UM30"):
   - Otherwise the address translation cache: 22 entries, an invalid one replaced first (other choices of the
     replacement are yac68k's: UM30 9-18 gives no algorithm). On a miss the tables are searched and the access is
     retried. An entry with B gives a bus error; a write, or a cycle of TAS, CAS or CAS2, to an entry with WP gives
-    one, and to an entry with M = 0 searches the tables again to set M (UM30 9-15, 9-19). The bus error frame holds the
-    logical address. TAS, CAS and CAS2 search the tables like any access, also when their page is not in the ATC
+    one, and to an entry with M = 0 searches the tables again to set M (UM30 9-15, 9-19). The frame of these
+    bus errors holds the logical address. TAS, CAS and CAS2 search the tables like any access, also when their page is not in the ATC
     (UM30 8-7, 9-4; the example handler of UM30 9-85 is not needed).
   - The table search: FC 5, physical addresses, `Bus::busLock(true)` before its first access and `busLock(false)`
     after its last (none for a search that reads nothing; inside TAS, CAS and CAS2, whose lock is held, it makes no
@@ -513,7 +513,8 @@ third edition, "UM30"):
     an ATC entry (page descriptor) ... within the current page" (UM30 9-53) and an ATC entry holds a page frame only.
 - 32 address bits on the bus, as the 68020.
 - Not yet: the PMMU instructions and the MMU configuration exception (vector 56), the bus error frames of the 68030
-  (a fault stacks the 68000's frame for now, as the 68020 does), the instruction and data caches and burst fills, and
+  (a fault stacks the 68000's frame for now, as the 68020 does; if the `Bus` reports it, with the address given to
+  `Cpu::busError()`, which is the physical one), the instruction and data caches and burst fills, and
   the 68030's own timing: until it is there, the 68030 takes the times of the 68020 ("Time (UM section 8)" above), and
   each bus cycle of a table search adds 3 clocks and its wait states. The design is in #16.
 
