@@ -81,7 +81,8 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::writeByteRaw(uint32_t addr, ui
 // prog = true: a PC-relative operand read (with the program space FC)
 template <int MODEL> template <int S> YAC68K_HOT uint32_t Core<MODEL>::read(uint32_t addr, bool prog) {
     if (MODEL == 1) cycleKind_ = (uint8_t)(CYCLE_DATA | (S == 1 ? CYCLE_BYTE : 0) | (prog ? CYCLE_PROG : 0));
-    int fc = prog && MODEL != 4 ? fcProg() : fcData(); // 68040: operands are data references (UM40 8-28)
+    // 68040 and 68060: operands are data references (UM40 8-28; UM60 4-2: the instruction MMU is for prefetches)
+    int fc = prog && MODEL < 4 ? fcProg() : fcData();
     if (MODEL >= 2) return readCycles<S>(addr, fc);
     if (S == 1) return readByteRaw(addr, fc);
     // 68010: a replayed word, or one run again at the frame's fault address (checked there), is not checked here
@@ -222,6 +223,10 @@ template <int MODEL> void Core<MODEL>::jumpVector(uint32_t addr) {
     }
     setFaultPc(addr);
     jump(addr, 2);
+    if (MODEL == 6) { // no interrupt before the handler's first instruction (src/m68060_core.inc)
+        interruptHeld_ = true;
+        updateAttention();
+    }
 }
 
 // High word (lower address) first, unlike the frame of an exception
@@ -328,6 +333,7 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
 // Group 0 (bus error, address error). Abort the instruction with longjmp
 template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool write, int fc) {
     if (MODEL == 4 && !inGroup0_) restart040(); // frame $7 (src/m68040_fault.inc)
+    if (MODEL == 6 && !inGroup0_) accessError060(addr, write, fc); // frame $4 (src/m68060_core.inc)
     if (MODEL >= 2 && busLocked_) lockBus(false); // a bus error in CAS or CAS2 ends the locked sequence
     if (inGroup0_) {
         // Another one during exception processing is a double fault: the CPU halts
@@ -696,6 +702,7 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
 
 template <int MODEL> void Core<MODEL>::addressError(uint32_t addr, bool write, bool prog) {
     if (MODEL == 4 && !inGroup0_) addressError040(addr); // src/m68040_core.inc
+    if (MODEL == 6 && !inGroup0_) addressError060(addr); // src/m68060_core.inc
     idle(4); // a bus cycle to an odd address takes 4 cycles too, without asserting AS (68020: in the fault's time)
     group0(3, addr, write, prog ? fcProg() : fcData());
 }
@@ -736,6 +743,7 @@ template <int MODEL> void Core<MODEL>::reset() {
         copState_ = COP_NONE; // a coprocessor instruction that waited is given up
     }
     if (MODEL == 4) reset040(); // src/m68040_core.inc
+    if (MODEL == 6) reset060(); // src/m68060_core.inc
     if (MODEL == 3) {
         // 68030 (UM 9-61, 9-57): E of TC, TT0 and TT1 cleared, so that addresses are not translated. CACR's enable,
         // freeze, burst and write allocate bits are cleared above (UM 6-20). The other MMU fields keep their values,
@@ -757,8 +765,8 @@ template <int MODEL> void Core<MODEL>::reset() {
     inGroup0_ = true;
     idle(16);
     uint32_t sp, pc;
-    if (MODEL >= 2) { // two long reads; on the 68040 of data, as for the other vectors (UM40 8-4)
-        const int fc = MODEL == 4 ? FC_SUPER_DATA : FC_SUPER_PROG;
+    if (MODEL >= 2) { // two long reads; on the 68040 and 68060 of data, as for the other vectors (UM40 8-4, UM60 8-3)
+        const int fc = MODEL >= 4 ? FC_SUPER_DATA : FC_SUPER_PROG;
         sp = readCycles<4>(0, fc);
         pc = readCycles<4>(4, fc);
     } else {
@@ -809,8 +817,14 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         lastIpl_ = ipl_;
     }
     bool ranDbcc = false;
+    // 68060: the first instruction of a handler runs before any interrupt (src/m68060_core.inc)
+    const bool held = MODEL == 6 && interruptHeld_;
+    if (held) {
+        interruptHeld_ = false;
+        updateAttention();
+    }
     // 68020: a coprocessor instruction that waits with IA = 0 takes no interrupt before it goes on
-    if ((ipl_ > imask_ || nmiPending_) && !(HAS_COP && copState_ && !copInterrupts_)) {
+    if (!held && (ipl_ > imask_ || nmiPending_) && !(HAS_COP && copState_ && !copInterrupts_)) {
         // 68010 loop mode: not between the looped instruction and the DBcc (UM appendix A); the DBcc runs first, in
         // the same step. Before loop mode the two are ordinary instructions
         if (MODEL == 1 && loopActive_ && (ird_ & 0xf0f8) == 0x50c8) {
@@ -1172,5 +1186,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68040_core.inc"
 #include "m68040_fault.inc"
 #include "m68040_mmu.inc"
+#include "m68060_core.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

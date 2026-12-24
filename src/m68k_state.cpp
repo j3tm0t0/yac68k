@@ -2,6 +2,7 @@
 #include "yac68k/m68k.h"
 
 #include "yac68k/m68040.h"
+#include "yac68k/m68060.h"
 
 namespace m68k {
 
@@ -46,7 +47,9 @@ void CpuCore::setRegisters(const Registers& r) {
     for (int i = 0; i < 8; i++) d_[i] = r.d[i];
     for (int i = 0; i < 7; i++) a_[i] = r.a[i];
     tflag_ = (r.sr & 0x8000) != 0;
-    if (hasMaster()) {
+    if (oneSsp()) { // the 68060: M without a second stack, and no T0
+        mflag_ = (r.sr & 0x1000) != 0;
+    } else if (hasMaster()) {
         // The SSP that the new M selects is r.ssp; the other one keeps its value (setMaster() moves it to otherSsp_)
         t0flag_ = (r.sr & 0x4000) != 0;
         setMaster((r.sr & 0x1000) != 0);
@@ -87,7 +90,10 @@ void CpuCore::getControlRegisters(ControlRegisters& r) const {
     r.dfc = dfc_;
     r.cacr = cacr_;
     r.caar = caar_;
-    if (hasMaster()) {
+    if (oneSsp()) {
+        r.msp = 0;
+        r.isp = sflag_ ? a_[7] : inactiveSp_;
+    } else if (hasMaster()) {
         uint32_t selected = sflag_ ? a_[7] : inactiveSp_;
         r.msp = mflag_ ? selected : otherSsp_;
         r.isp = mflag_ ? otherSsp_ : selected;
@@ -100,10 +106,14 @@ bool CpuCore::setControlRegisters(const ControlRegisters& r) {
     if (model_ == Model::M68000 || r.sfc > 7 || r.dfc > 7) return false; // the 68000 has none
     if (!hasMaster() && (r.cacr | r.caar | r.msp | r.isp) != 0) return false;
     if (model_ == Model::M68040 && r.caar != 0) return false; // it has no CAAR
+    if (oneSsp() && (r.caar | r.msp) != 0) return false;   // nor has the 68060, nor an MSP
     vbr_ = r.vbr;
     sfc_ = r.sfc;
     dfc_ = r.dfc;
-    if (hasMaster()) {
+    if (oneSsp()) {
+        writeCacr(r.cacr);
+        (sflag_ ? a_[7] : inactiveSp_) = r.isp;
+    } else if (hasMaster()) {
         caar_ = r.caar; // first: CE clears the entry that the new CAAR selects
         writeCacr(r.cacr);
         uint32_t& selected = sflag_ ? a_[7] : inactiveSp_;
@@ -317,6 +327,7 @@ void CpuCore::saveState(CpuState& s) const {
     s.copEa = cop ? copEa_ : 0;
     s.failedFetch = failedFetch_;
     s.failedFetchAtc = failedFetchAtc_;
+    s.interruptHeld = interruptHeld_;
 }
 
 // Table A-1: MOVE between (Ay), (Ay)+, -(Ay) or Ry and (Ax), (Ax)+, -(Ax), but Ry to -(Ax); ADD, AND, CMP, OR, SUB
@@ -349,6 +360,9 @@ bool CpuCore::validState(const CpuState& s) {
     // A coprocessor instruction waits on the 68020 and 68030 only. The 68040 has no coprocessor interface and no CAAR
     if ((!m68020 || s.model == Model::M68040) && s.copState != COP_NONE) return false;
     if (s.model == Model::M68040 && s.caar != 0) return false;
+    // Nor has the 68060, nor T0 or a second supervisor stack. Only it holds interrupts back after an exception
+    if (s.model == Model::M68060 && (s.copState != COP_NONE || s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
+    if (s.version >= 6 && s.interruptHeld && s.model != Model::M68060) return false;
     // Bit 0 is set in every value but 0, bits 31-2 are those of the opcode or of the word after it; after a double
     // fault, of any word of the instruction. Another model has it after a change from the 68040, until its next step
     if (s.version >= 6) {
@@ -448,6 +462,7 @@ void CpuCore::assignState(const CpuState& s) {
     copEa_ = v5 ? s.copEa : 0;
     failedFetch_ = s.version >= 6 ? s.failedFetch : 0; // nor has version 5 this
     failedFetchAtc_ = s.version >= 6 && s.failedFetchAtc;
+    interruptHeld_ = s.version >= 6 && s.interruptHeld;
     updateSlow040();
     updateAttention();
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
@@ -565,6 +580,43 @@ bool CpuCore::setMmu040Registers(const Mmu040Registers& r) {
     unit040_->mmu_ = r;
     unit040_->flushAtcs();
     updateTranslate040();
+    return true;
+}
+
+// ---- the 68060's registers outside CpuState
+
+uint32_t CpuCore::pcr060() const {
+    return PCR060_MC68060 | (uint32_t)unit060_->revision_ << 8 | unit060_->pcr_;
+}
+
+void CpuCore::getMmu060Registers(Mmu060Registers& r) const {
+    r = model_ == Model::M68060 ? unit060_->mmu_ : Mmu060Registers();
+}
+
+// Everything is checked before anything changes: every bit has to exist in its register
+bool CpuCore::setMmu060Registers(const Mmu060Registers& r) {
+    if (model_ != Model::M68060) return false;
+    if ((r.tc & ~TC060_BITS) != 0 || ((r.urp | r.srp) & ~RP040_BITS) != 0) return false;
+    if (((r.itt0 | r.itt1 | r.dtt0 | r.dtt1) & ~TT040_BITS) != 0) return false;
+    unit060_->mmu_ = r;
+    return true;
+}
+
+void CpuCore::getControl060Registers(Control060Registers& r) const {
+    if (model_ != Model::M68060) {
+        r = Control060Registers();
+        return;
+    }
+    r.buscr = unit060_->buscr_;
+    r.pcr = pcr060();
+}
+
+bool CpuCore::setControl060Registers(const Control060Registers& r) {
+    if (model_ != Model::M68060) return false;
+    if ((r.buscr & ~BUSCR_BITS) != 0 || (r.pcr & ~(PCR060_ID | PCR060_BITS)) != 0) return false;
+    if ((r.pcr & PCR060_ID) != (pcr060() & PCR060_ID)) return false; // identification and revision are the chip's
+    unit060_->buscr_ = r.buscr;
+    unit060_->pcr_ = r.pcr & PCR060_BITS;
     return true;
 }
 

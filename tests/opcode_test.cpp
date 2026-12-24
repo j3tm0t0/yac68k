@@ -30,6 +30,10 @@
 #include "yac68k/m68040.h"
 #include "yac68k/m68040_fpu.h"
 #endif
+#ifdef YAC68K_WITH_68060
+#include "yac68k/m68060.h"
+#include "yac68k/m68060_fpu.h"
+#endif
 
 namespace {
 
@@ -51,6 +55,8 @@ const int kInstructions68020 = kInstructions68010 + 6 + 25 + 84 + 16 + 28 + 126 
 const int kInstructions68030 = kInstructions68020 - 16 - 28 - 323 + 27;
 // The 68040: without RTM, CALLM and the coprocessors; the FPU's 323 words, CINV and CPUSH 192, PFLUSH 32, PTEST 16
 const int kInstructions68040 = kInstructions68020 - 16 - 28 - 8 * 323 + 323 + 192 + 32 + 16;
+// The 68060 so far: as the 68040, but of the FPU only FSAVE (34) and FRESTORE (36), and PLPA (16) for PTEST (16)
+const int kInstructions68060 = kInstructions68040 - 323 + 34 + 36 - 16 + 16;
 
 #define CHECK_OP(op, a, b)                                                                                \
     do {                                                                                                  \
@@ -235,7 +241,8 @@ const struct {
                {"68010", M68010, kInstructions68010},
                {"68020", M68020, kInstructions68020},
                {"68030", M68030, kInstructions68030},
-               {"68040", M68040, kInstructions68040}};
+               {"68040", M68040, kInstructions68040},
+               {"68060", M68060, kInstructions68060}};
 
 } // namespace
 
@@ -286,6 +293,15 @@ int main(int argc, char** argv) {
         static m68k::M68040Fpu fpu;
         if (!cpu.set68040(&unit, &fpu) || !cpu.setModel(m68k::Model::M68040)) failures++;
         checkLater<m68k::detail::Table68040>(M68040, "68040", kInstructions68040);
+    }
+#endif
+#ifdef YAC68K_WITH_68060
+    {
+        static m68k::Cpu cpu(&mem);
+        static m68k::M68060Unit unit;
+        static m68k::M68060Fpu fpu;
+        if (!cpu.set68060(&unit, &fpu) || !cpu.setModel(m68k::Model::M68060)) failures++;
+        checkLater<m68k::detail::Table68060>(M68060, "68060", kInstructions68060);
     }
 #endif
     printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
