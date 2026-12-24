@@ -43,7 +43,7 @@ template <int MODEL> uint32_t Core<MODEL>::indexed020(uint32_t base, bool pc) {
 }
 
 template <int MODEL> void Core<MODEL>::reservedEa() {
-    if (MODEL == 4 && fpu040_->undo_) fpUndo040(); // FScc (src/m68040_fp.inc)
+    if (MODEL == 4 && hasFpu040() && fpu040_->undo_) fpUndo040(); // FScc (src/m68040_fp.inc)
     noTrace_ = true;
     exception(4, instrPc_, 4);
     YAC68K_LONGJMP(abort_, 1);

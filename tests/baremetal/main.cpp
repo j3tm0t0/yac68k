@@ -11,6 +11,9 @@
 #include "../mc68881_sequence.h"
 #endif
 #include "semihost.h"
+#ifdef YAC68K_WITH_68040
+#include "yac68k/m68040.h"
+#endif
 #include "yac68k/m68k.h"
 
 namespace {
@@ -228,12 +231,36 @@ bool checkFpu() { return true; }
 
 #endif
 
+#ifdef YAC68K_WITH_68040
+// An MC68LC040, which needs no FPU: also in the program that must not link one. FNOP takes vector 11 with frame $4
+bool runLc040() {
+    static m68k::M68040Unit unit;
+    static const uint8_t kFnop[] = {0xf2, 0x80, 0x00, 0x00};
+    m68k::Cpu cpu(&board);
+    board.cpu = &cpu;
+    load();
+    for (unsigned i = 0; i < sizeof kFnop; i++) board.ram[0x1000 + i] = kFnop[i];
+    board.ram[4 * 11 + 2] = 0x20; // the handler at $2000
+    bool ok = cpu.set68040(&unit, nullptr) && cpu.setModel(m68k::Model::M68LC040);
+    if (ok) {
+        cpu.reset();
+        cpu.step();
+        ok = cpu.pc() == 0x2000 && peek32(0x7ff4) == 0x1004402c && peek32(0x7ffc) == 0x1000;
+    }
+    semihostPuts(ok ? "68LC040 ok\n" : "68LC040 FAILED\n");
+    return ok;
+}
+#else
+bool runLc040() { return true; }
+#endif
+
 } // namespace
 
 // Called from Reset_Handler (startup.cpp). Not named main: in a freestanding build main is an ordinary function.
 int testMain() {
     bool ok = runProgram(false);
     ok = runProgram(true) && ok;
+    ok = runLc040() && ok;
     ok = checkFpu() && ok;
     semihostPuts(ok ? "PASS\n" : "FAIL\n");
     return ok ? 0 : 1;

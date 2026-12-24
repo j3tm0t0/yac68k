@@ -71,7 +71,7 @@ void clearMissing(detail::CpuCore* c) {
         c->t0flag_ = c->mflag_ = false;
         c->otherSsp_ = c->cacr_ = c->caar_ = 0;
     }
-    if (c->model_ == Model::M68040) c->caar_ = 0;
+    if (detail::CpuCore::is040(c->model_)) c->caar_ = 0;
     c->cacr_ &= detail::CpuCore::cacrBits(c->model_);
     if (!c->hasInstCache()) c->cacheDisabled_ = false; // CDIS: the models with a cache
     c->t020_.carry = 0; // no overlap (CpuState::overlap) is left to the first instruction on another model
@@ -96,12 +96,12 @@ void switchTo(unsigned char* storage, Model model) {
     if (model == Model::M68030) make = &switchCore<3>;
 #endif
 #ifdef YAC68K_WITH_68040
-    if (model == Model::M68040) make = &switchCore<4>;
+    if (detail::CpuCore::is040(model)) make = &switchCore<4>;
 #endif
     make(storage, model);
     clearMissing(YAC68K_LAUNDER(reinterpret_cast<detail::CpuCore*>(storage)));
 #ifdef YAC68K_WITH_68040
-    if (model == Model::M68040) coreAs<4>(storage)->powerOn040();
+    if (detail::CpuCore::is040(model)) coreAs<4>(storage)->powerOn040();
 #endif
 }
 
@@ -179,7 +179,7 @@ bool Cpu::modelAvailable(Model model) {
     if (model == Model::M68030) return true;
 #endif
 #ifdef YAC68K_WITH_68040
-    if (model == Model::M68040) return true;
+    if (detail::CpuCore::is040(model)) return true;
 #endif
     return model == Model::M68000;
 }
@@ -187,7 +187,7 @@ bool Cpu::modelAvailable(Model model) {
 // Whether the Cpu has the objects that the model needs (Cpu::set68040()); in a build without the 68040, always
 static bool objectsSet(const detail::CpuCore* c, Model model) {
 #ifdef YAC68K_WITH_68040
-    return model != Model::M68040 || (c->unit040_ && c->fpu040_);
+    return !detail::CpuCore::is040(model) || (c->unit040_ && (c->fpu040_ || model != Model::M68040));
 #else
     (void)c, (void)model;
     return true;

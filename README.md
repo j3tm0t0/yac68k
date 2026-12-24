@@ -216,7 +216,9 @@ The MC68020 (`Model::M68020`) and the MC68EC020 (`Model::M68EC020`, the same CPU
 with `YAC68K_WITH_68020`, in the same ways (`-DYAC68K_WITH_68020=ON` in CMake). It is independent of
 `YAC68K_WITH_68010`. Both share one opcode table. The MC68030 (`Model::M68030`) is in the build with
 `YAC68K_WITH_68030` (`-DYAC68K_WITH_68030=ON`), and the MC68040 (`Model::M68040`) with `YAC68K_WITH_68040`
-(`-DYAC68K_WITH_68040=ON`), independent of the others. The 68040 also needs two objects from the program (below).
+(`-DYAC68K_WITH_68040=ON`), independent of the others. The 68040 also needs two objects from the program (below). The
+MC68LC040 (`Model::M68LC040`) and MC68EC040 (`Model::M68EC040`) are in the builds with the 68040, share its opcode
+table, and need one of the two objects.
 
 Each model adds its code and a 128 KB opcode table ([Platforms](docs/platforms.md)). In a build with more than one
 model, `step()` checks the model each time: with the 68000, `step()` takes 2-3% more instructions than in a build
@@ -770,6 +772,26 @@ bool start040(m68k::Cpu& cpu) {
     8-29; 8-26 says no write-back 1). After any other fault it runs again; for a page fault of the write, write-back 2
     is in the frame, but not to be written (UM40 8-30). TT is 1 for its reads too, and the fault address keeps the low
     four bits of the operand's address.
+- The MC68LC040 is the 68040 without the FPU, the MC68EC040 without the FPU and without paged translation (UM40
+  appendices A and B). They need only the first object, `cpu.set68040(&unit, nullptr)`, and no library of the FPU; one
+  that is there is not used. What is above about the 68040 holds for them too, except:
+  - An FP instruction, also one that the 68040 leaves to software, takes vector 11 with frame $4 (16 bytes; UM40 A-5,
+    B-10): SR, PC of the next instruction, effective address, PC of the FP instruction. It does nothing else: the
+    operand is not read (a memory indirect mode reads its pointer), An keeps its value, and no trace exception follows.
+    FSAVE and FRESTORE in user mode are a privilege violation. A command word or an addressing mode that does not exist
+    is line F with frame $0, as on the 68040.
+  - RTE takes frame $4 too, which is a format error on the 68040. Frame $3 is taken without a look at an FPU. In a
+    frame $7, CP has no effect, and CU gives frame $4 with the PC of the frame $7 in both places (a choice).
+  - Effective address in frame $4, choices: 0 without an operand in memory, also for FBcc, FDBcc and FTRAPcc (UM40 A-6
+    says so for registers and immediate operands). For (An)+ An. For -(An) the address of the first byte: An less the
+    length of the operand, of all registers in the list of FMOVEM, or 4 for FSAVE (a null frame).
+  - MC68EC040: the registers ITT0, ITT1, DTT0 and DTT1 are its access control registers IACR0, IACR1, DACR0 and DACR1
+    (`Mmu040Registers::itt0` and so on), with the function of the transparent translation registers: cache mode, user
+    attributes, write protection. An address without a match is neither changed nor checked, and has the cache mode
+    writethrough.
+  - MC68EC040: TC, URP, SRP and MMUSR can be written and read and have no effect (a choice; UM40 B-12 has the codes of
+    TC and MMUSR for compatibility). Pages for CINVP and CPUSHP have 4 Kbytes. PFLUSH and PTEST do nothing, but are
+    privileged (PRM 6-37, 6-72).
 - Not yet: `setCacheDisabled()` and bus snooping, saving the ATCs, the caches and the state of the FPU, and the 68040
   timing: until it is there, the 68040 takes the times of the 68020 ("Time (UM section 8)" above); an FP instruction,
   MOVE16, CINV and CPUSH take 3 clocks for each of their bus cycles (at least 1), and each bus cycle of a table search
@@ -983,7 +1005,8 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 
 - Call them outside `step()`, `run()` and `reset()`.
 - The fast page tables and the Bus pointer are not part of the state. Neither are the MMU registers of the 68030 and the
-  68040, and a 68040 state loads only into a `Cpu` that has its two objects ([CPU model](#cpu-model)).
+  68040, and a 68040 state loads only into a `Cpu` that has its two objects ([CPU model](#cpu-model)); one of a 68LC040
+  or 68EC040 needs only the `M68040Unit`.
 - **The caches of the 68030 and the 68040 are not in the state yet** (#146, #170). Data in dirty lines of the 68040,
   which is not in memory, is lost if you save the CPU and the memory while `hasDirtyCacheLines()` is true.
   `loadState()` of a 68030 or 68040 state empties both caches (a choice), so that the CPU reads the memory that you

@@ -9,6 +9,10 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- The 68LC040 and 68EC040 (`Model::M68LC040`, `Model::M68EC040`), in the builds with `YAC68K_WITH_68040`: the 68040
+  without its FPU, the 68EC040 also without paged translation and with access control registers. FP instructions take
+  vector 11 with frame $4. They need only the `M68040Unit`, `set68040(&unit, nullptr)`, and no library of the FPU.
+  `sizeof(Cpu)` does not change, `M68040Unit` grows by 4 bytes ([README](README.md#cpu-model), #171).
 - The 68030's data cache: 16 lines of 4 long words with logical tags (FC2-FC0), write-through, CACR's ED, FD, CED, CD
   and WA, the read-modify-write rules, and single entry fills, which read the whole long word in cycles of the
   device's port width (UM30 figures 6-5 to 6-10). CIIN for both caches, with `BusClass::cacheInhibit` and

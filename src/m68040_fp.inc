@@ -16,14 +16,17 @@
 //   instructions, it comes last, when the instruction is complete.
 // - An exception of the instruction itself comes at its end, with the address of the next one: frame $2 for an
 //   instruction that the chip does not have (UM40 9-21), $3 for FMOVE to memory or Dn (UM40 8-23).
+// - The MC68LC040 and MC68EC040 have no FPU, and fpu040_ can be nullptr: fpMissing040().
 
 namespace m68k {
 namespace detail {
 
 // ---------------------------------------------------------------- exceptions
 
-// The frames with an effective address: $2 (vector 11) and $3 (vectors 49 to 55). As exception020(), without a trace
-template <int MODEL> void Core<MODEL>::fpException040(int format, int vector, uint32_t pc, uint32_t address) {
+// The frames with an effective address: $2 (vector 11) and $3 (vectors 49 to 55), and without the FPU $4 (vector 11),
+// which has the address of the instruction, faulted, too. As exception020(), without a trace
+template <int MODEL>
+void Core<MODEL>::fpException040(int format, int vector, uint32_t pc, uint32_t address, uint32_t faulted) {
     t020_.exc = (int16_t)vector; // the unit's time (src/m68020_timing.inc)
     t020_.special = true;
     noTrace_ = true;
@@ -33,10 +36,11 @@ template <int MODEL> void Core<MODEL>::fpException040(int format, int vector, ui
     setSupervisor(true);
     tflag_ = t0flag_ = false;
     idle(4);
-    const uint32_t sp = a_[7] -= 12;
+    const uint32_t sp = a_[7] -= format == 4 ? 16 : 12;
     writeRestart<4>(sp, (uint32_t)old << 16 | pc >> 16);
     writeRestart<4>(sp + 4, pc << 16 | formatWord(format, vector));
     writeRestart<4>(sp + 8, address);
+    if (format == 4) writeRestart<4>(sp + 12, faulted);
     jumpVector(readVector(vector));
 }
 
@@ -44,6 +48,7 @@ template <int MODEL> void Core<MODEL>::fpException040(int format, int vector, ui
 // 8-23): it is taken at once, as if the instruction before the one returned to had caused it, with the address of the
 // old frame (a choice). False if there is none; then RTE goes on as usual
 template <int MODEL> bool Core<MODEL>::fpRte040(uint32_t sp, uint16_t sr, uint32_t pc) {
+    if (!hasFpu040()) return false;
     const int vector = fpu040_->calls_->pendingPostInstruction(*fpu040_);
     if (!vector) return false;
     const uint32_t address = read<4>(sp + 8);
@@ -118,6 +123,88 @@ template <int MODEL> void Core<MODEL>::fpWrite040(uint16_t op, int len, uint32_t
     }
 }
 
+// ---------------------------------------------------------------- the MC68LC040 and MC68EC040
+
+// The operand of an instruction of the general type by its second word: its bytes, 0 if there is none, and the
+// addressing modes that it has, as bits (copEaBit()). -1: no instruction of the MC68040 or the MC68881 and MC68882 (PRM
+// 5-1, Table 5-1 and the instruction pages; UM40 Table 9-10). FMOVEM of FP registers: 12
+template <int MODEL> int Core<MODEL>::fpOperand040(uint16_t word, int& modes) {
+    static const uint8_t kBytes[8] = {4, 4, 12, 12, 2, 8, 1, 12}; // L, S, X, P, W, D, B, P with a k-factor in Dn
+    // The codes of the operations in bits 6-0, a bit for each. From $40 on, those that round to single or double
+    static const uint32_t kOperations[4] = {0xf777f75f, 0x05ff01ff, 0x55000033, 0x000011dd};
+    const int list = (word >> 10) & 7, code = word & 0x7f;
+    const bool out = (word & 0x2000) != 0;
+    int bytes = kBytes[list];
+    modes = 0;
+    switch (word >> 13) {
+    case 2:
+        if (list == 7) return 0; // FMOVECR
+        modes = bytes > 4 ? CEA_MEM : CEA_DATA;
+        break;
+    case 0: bytes = 0; break;
+    case 1: return -1;
+    case 3: modes = bytes > 4 ? CEA_MALT : CEA_DALT; return bytes; // FMOVE to <ea>
+    case 4:
+    case 5: // FMOVE and FMOVEM of control registers. An empty list is FPIAR, the only one that can be in An
+        bytes = 4 * ((list >> 2) + (list >> 1 & 1) + (list & 1));
+        if (bytes > 4)
+            modes = out ? CEA_MALT : CEA_MEM;
+        else if (list <= 1)
+            modes = out ? CEA_ALT : CEA_ALL;
+        else
+            modes = out ? CEA_DALT : CEA_DATA;
+        return bytes ? bytes : 4;
+    default: modes = out ? CEA_CALT | CEA_PD : CEA_CTRL | CEA_PI; return 12;
+    }
+    return kOperations[code >> 5] >> (code & 31) & 1 ? bytes : -1;
+}
+
+// Every FP instruction without an FPU (UM40 A-5 to A-7, B-10, B-11): vector 11 with frame $4, which has the address of
+// the operand and of the instruction, so that software can do it. A word that is no FP instruction takes frame $0, as
+// on the MC68040. The operand is not read, only the pointer of a memory indirect mode, for the address. Choices:
+// - The address is 0 for a register, an immediate operand (UM40 A-6) and an instruction without an operand
+// - An does not change for (An)+ and -(An). The address for -(An) is that of the first byte: An less the length of the
+//   operand, for FMOVEM of all its registers, and for FSAVE of a null frame, 4 bytes
+// - FSAVE and FRESTORE in user mode are a privilege violation, as on the MC68040
+template <int MODEL> void Core<MODEL>::fpMissing040(uint16_t op) {
+    const int type = (op >> 6) & 7;
+    uint32_t addr = 0;
+    int words = 0; // that follow the operation word and are skipped
+    if (type == 0) {
+        useWord(pc_ + 2);
+        const uint16_t word = irc_;
+        int modes;
+        int len = fpOperand040(word, modes);
+        if (len < 0 || (len && !(copEaBit(op) & modes))) return opLineF(op);
+        readExt();
+        if (word >= 0xc000) { // FMOVEM of FP registers: a bit for each, in the word or in Dn
+            uint32_t list = (word & 0x800 ? d_[(word >> 4) & 7] : word) & 0xff;
+            for (len = 0; list; list &= list - 1) len += 12;
+            addr = fpAddress040(op, len);
+        } else if (len && MODE == 7 && REG == 4) {
+            words = len <= 2 ? 1 : len / 2;
+        } else if (len && MODE > 1) {
+            addr = fpAddress040(op, len);
+        }
+    } else if (type == 2 || type == 3) { // FBcc.W, FBcc.L
+        words = type - 1;
+    } else if (type == 1) {
+        readExt();
+        if (MODE == 1) // FDBcc
+            words = 1;
+        else if (MODE == 7 && REG >= 2) // FTRAPcc with a word, a long word or nothing
+            words = REG == 4 ? 0 : REG - 1;
+        else if (MODE != 0) // FScc
+            addr = fpAddress040(op, 1);
+    } else { // FSAVE, FRESTORE
+        if (!sflag_) return privilegeViolation();
+        addr = fpAddress040(op, 4);
+    }
+    for (; words > 0; words--) readExt();
+    pageEnd040();
+    fpException040(4, 11, pc_ + 2, addr, frameInstr_);
+}
+
 // ---------------------------------------------------------------- instructions
 
 // Takes the exception of an earlier instruction, before this one has done anything. False if there is none
@@ -129,6 +216,7 @@ template <int MODEL> bool Core<MODEL>::fpPending040() {
 
 // The general type (PRM 5-1): arithmetic, FMOVE, and FMOVE and FMOVEM of control registers
 template <int MODEL> void Core<MODEL>::opFpGeneral040(uint16_t op) {
+    if (!hasFpu040()) return fpMissing040(op);
     M68040Fpu& f = *fpu040_;
     useWord(pc_ + 2);
     const uint16_t word = irc_;
@@ -210,6 +298,7 @@ template <int MODEL> bool Core<MODEL>::fpCondition040(uint16_t predicate, bool& 
 // FBcc.W and FBcc.L (PRM 5-20); FNOP is FBF.W with a displacement of 0. An odd target is an address error also if the
 // branch is not taken, as for Bcc (UM40 8-8)
 template <int MODEL> void Core<MODEL>::opFpBcc040(uint16_t op) {
+    if (!hasFpu040()) return fpMissing040(op);
     if (fpPending040()) return;
     const bool isLong = (op & 0x40) != 0;
     uint32_t target = pc_ + 2;
@@ -236,6 +325,7 @@ template <int MODEL> void Core<MODEL>::opFpBcc040(uint16_t op) {
 
 // FDBcc (PRM 5-55), as dbcc040()
 template <int MODEL> void Core<MODEL>::opFpDbcc040(uint16_t op) {
+    if (!hasFpu040()) return fpMissing040(op);
     if (fpPending040()) return;
     const uint16_t predicate = readExt();
     useWord(pc_ + 2);
@@ -257,6 +347,7 @@ template <int MODEL> void Core<MODEL>::opFpDbcc040(uint16_t op) {
 
 // FScc (PRM 5-123)
 template <int MODEL> void Core<MODEL>::opFpScc040(uint16_t op) {
+    if (!hasFpu040()) return fpMissing040(op);
     if (fpPending040()) return;
     const uint16_t predicate = readExt();
     bool result = false;
@@ -278,6 +369,7 @@ template <int MODEL> void Core<MODEL>::opFpScc040(uint16_t op) {
 
 // FTRAPcc (PRM 5-147): the operand words, 1, 2 or none for registers 2, 3 and 4, are only skipped
 template <int MODEL> void Core<MODEL>::opFpTrapcc040(uint16_t op) {
+    if (!hasFpu040()) return fpMissing040(op);
     if (fpPending040()) return;
     const uint16_t predicate = readExt();
     for (int i = REG == 4 ? 0 : REG - 1; i > 0; i--) readExt();
@@ -289,6 +381,7 @@ template <int MODEL> void Core<MODEL>::opFpTrapcc040(uint16_t op) {
 
 // FSAVE (PRM 6-11), from the lowest address up (a choice). The FPU keeps its state until the last write is done
 template <int MODEL> void Core<MODEL>::opFsave040(uint16_t op) {
+    if (!hasFpu040()) return fpMissing040(op);
     if (!sflag_) return privilegeViolation();
     M68040Fpu& f = *fpu040_;
     uint32_t frame[fpu::Fpu040::kLongestFrame];
@@ -304,6 +397,7 @@ template <int MODEL> void Core<MODEL>::opFsave040(uint16_t op) {
 
 // FRESTORE (PRM 6-14). An unknown format word is a format error, which changes nothing
 template <int MODEL> void Core<MODEL>::opFrestore040(uint16_t op) {
+    if (!hasFpu040()) return fpMissing040(op);
     if (!sflag_) return privilegeViolation();
     M68040Fpu& f = *fpu040_;
     const uint32_t addr = fpAddress040(op, 0);

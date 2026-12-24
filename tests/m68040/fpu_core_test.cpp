@@ -9,6 +9,8 @@
 //   as before the instruction. The frame of the bus error itself is not looked at (M13.8)
 // - a bus error at every byte of the operands of FMOVE, FMOVEM, FSAVE and FRESTORE, one after the other
 // - a change of tasks at every step of a program, and at random before the random instructions
+// - every command word with every addressing mode on an MC68LC040 next to the MC68040: the same words are no FP
+//   instructions, and frame $4 has the address and the next PC that the MC68040 uses (UM A-6)
 //
 // "Choice" marks what the manuals leave open; those rules are from yac68k issue #161. Not compared: clocks, instruction
 // fetches, the size and order of the accesses (but the order of FSAVE and FMOVEM), what RTE reads, and FMOVEM with a
@@ -1504,6 +1506,75 @@ void testRandom() {
     printf("\n");
 }
 
+// ---- The MC68LC040, which has no FPU: frame $4 (UM A-5 to A-7) against what the MC68040 does
+
+Bus lcBus;
+
+void testWithoutFpu() {
+    static m68k::Cpu lc(&lcBus);
+    static m68k::M68040Unit unit;
+    lcBus.cpu = &lc;
+    for (int v = 0; v < 256; v++) // the random programs may have written here
+        t.both(4 * (uint32_t)v, 4, v == 0 ? kIsp : v == 1 ? kCode : handler(v));
+    memcpy(lcBus.memory.m, t.bus.memory.m, sizeof lcBus.memory.m);
+    check("68LC040", "setModel()", lc.set68040(&unit, nullptr) && lc.setModel(m68k::Model::M68LC040), 1);
+    const uint32_t kAn = 0x3100;
+    for (int mode = 0; mode < 12; mode++) {
+        const uint16_t op = (uint16_t)(0xf200 | (mode < 7 ? mode << 3 | 1 : 7 << 3 | (mode - 7)));
+        for (unsigned word = 0; word < 0x10000; word++) {
+            // Bits that change nothing: the FP register, and bits 9-0 for the control registers
+            if (word < 0x8000 && (word & 0x380) != 0) continue;
+            if (word >= 0x8000 && word < 0xc000 && (word & 0x3ff) != 0 && (word & 0x3ff) != 0x3ff) continue;
+            // $3000 as an extension word: a displacement, D3.W, or an address
+            const uint16_t words[] = {op, (uint16_t)word, 0x3000, 0x3000, 0x3000, 0x3000, 0x3000, 0x3000, 0x3000};
+            Bus* const buses[] = {&t.bus, &lcBus};
+            m68k::Cpu* const cpus[] = {&t.cpu, &lc};
+            m68k::Registers r[2];
+            for (int i = 0; i < 2; i++) {
+                buses[i]->memory.count = 0;
+                for (int n = 0; n < 9; n++) buses[i]->memory.put(kCode + 2 * (uint32_t)n, 2, words[n]);
+                cpus[i]->reset(); // no exception is left pending in the FPU
+                cpus[i]->getRegisters(r[i]);
+                for (int n = 0; n < 8; n++) r[i].d[n] = (uint32_t)n;
+                for (int n = 0; n < 7; n++) r[i].a[n] = 0x3000 + 0x100 * (uint32_t)n;
+                cpus[i]->setRegisters(r[i]);
+                buses[i]->count = buses[i]->programCount = buses[i]->writes = 0;
+                cpus[i]->step();
+                cpus[i]->getRegisters(r[i]);
+            }
+            cases++;
+            char name[64];
+            snprintf(name, sizeof name, "68LC040, words %04x %04x", op, word);
+            const uint32_t sp = r[1].ssp;
+            if (!check(name, "PC", r[1].pc, handler(11))) continue;
+            const bool trapped = r[0].ssp != kIsp; // the MC68040 has taken an exception
+            const uint32_t format = trapped ? t.bus.memory.get(r[0].ssp + 6, 2) : 0;
+            if (format == 4 * 11) { // no FP instruction
+                check(name, "SSP", sp, kIsp - 8);
+                check(name, "format word", lcBus.memory.get(sp + 6, 2), 4 * 11);
+                check(name, "stacked PC", lcBus.memory.get(sp + 2, 4), kCode);
+                continue;
+            }
+            check(name, "SSP", sp, kIsp - 16);
+            check(name, "format word", lcBus.memory.get(sp + 6, 2), 0x4000 | 4 * 11);
+            check(name, "stacked PC", lcBus.memory.get(sp + 2, 4), trapped ? t.bus.memory.get(r[0].ssp + 2, 4) : r[0].pc);
+            check(name, "PC of the instruction", lcBus.memory.get(sp + 12, 4), kCode);
+            check(name, "A1", r[1].a[1], kAn);
+            const uint32_t address = lcBus.memory.get(sp + 8, 4);
+            if (word < 0x2000 || (word >= 0x5c00 && word < 0x6000)) { // between registers, FMOVECR
+                check(name, "address without an operand", address, 0);
+            } else if (mode == 4) {
+                check(name, "address with -(An)", address, r[0].a[1]);
+            } else if (trapped && mode < 11) { // $2 and $3 have it too (UM 9-21, 8-23)
+                check(name, "address, as in the frame of the MC68040", address, t.bus.memory.get(r[0].ssp + 8, 4));
+            } else if (mode < 2 || mode == 11) {
+                check(name, "address without an operand in memory", address, 0);
+            }
+        }
+    }
+    t.settle();
+}
+
 } // namespace
 
 int main() {
@@ -1521,6 +1592,7 @@ int main() {
     testTime();
     testEveryAccess();
     if (!failures) testRandom();
+    testWithoutFpu(); // the last one: it leaves other memory and registers
     printf("%s: %lu cases, %d failures\n", failures ? "FAIL" : "PASS", cases, failures);
     return failures != 0;
 }
