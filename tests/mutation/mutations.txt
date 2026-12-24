@@ -3666,3 +3666,8 @@
 - if (a.why & M68040Unit::PUSH) return a.size == 4 ? 0 : 0x60;
 + if (a.why & M68040Unit::PUSH) return a.size == 4 ? 0x60 : 0;
 @ m68040/cache_test
+
+[MC68040 caches: loadState() keeps the lines]
+- if (model_ == Model::M68040) unit040_->clearCaches();
++ (void)0;
+@ m68040/cache_test

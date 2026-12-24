@@ -683,7 +683,8 @@ bool start040(m68k::Cpu& cpu) {
     snooping on the chip.
   - The caches cost host time: programs run 2 to 4 times as long as without them.
   - The cache inhibit input (TCI) is `BusClass::cacheInhibit` or `Bus::cacheInhibit()`, asked once before a line fill.
-  - A `Cpu` that becomes a 68040 has empty caches; a reset leaves the contents (UM40 4-5).
+  - A `Cpu` that becomes a 68040 has empty caches, and so has one after `loadState()`; a reset leaves the contents
+    (UM40 4-5).
 
   Choices:
   - TAS, CAS and CAS2 count as noncachable on every page, as the locked part of a table search does (UM40 3-21): a
@@ -939,11 +940,10 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 - The fast page tables and the Bus pointer are not part of the state. Neither are the MMU registers of the 68030 and the
   68040, and a 68040 state loads only into a `Cpu` that has its two objects ([CPU model](#cpu-model)).
 - **The caches of the 68040 are not in the state yet** (#170). Data in dirty lines, which is not in memory, is lost if
-  you save the CPU and the memory while `hasDirtyCacheLines()` is true. `loadState()` leaves the caches of a `Cpu`
-  that is a 68040 as they are, with lines from after the state was saved: change to another model first
-  (`setModel(m68k::Model::M68000)`), then `loadState()` starts with empty caches. For states that can be saved at any
-  time, the pages of the program have to be write-through or noncachable, or the data cache off from the start:
-  turning it off later leaves dirty lines behind.
+  you save the CPU and the memory while `hasDirtyCacheLines()` is true. `loadState()` of a 68040 state empties both
+  caches (a choice), so that the CPU reads the memory that you restore and nothing from after the state was saved; it
+  does not write dirty lines to memory. For states that can be saved at any time, the pages of the program have to be
+  write-through or noncachable, or the data cache off from the start: turning it off later leaves dirty lines behind.
 - `saveState()` sets `version` to `m68k::CpuState::VERSION` (6) and `model` to the current model. `loadState()` accepts
   versions 4 (1.0.0, a 68000 or 68010 state), 5 (1.1.0, also a 68020 or 68EC020 state) and 6; the fields that a later
   version adds are taken as 0. It returns false and changes nothing if the version is another one, the build does not

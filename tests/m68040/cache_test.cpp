@@ -774,18 +774,24 @@ void testSpecial() {
         expect("setExtension(nullptr)", cpu.setExtension(nullptr, 0));
     }
 
-    title = "saveState()"; // it has no caches yet and writes nothing (choice)
+    title = "saveState()"; // the state has no caches yet: saveState() writes nothing, loadState() empties them (choices)
     start();
+    const uint32_t old = in(CB);
     store(CB, 0x01020304);
     static m68k::CpuState state;
     mem.clear();
     cpu.saveState(state);
     check("Bus calls", (unsigned)mem.count, 0);
+    expect("a dirty line is not seen", cpu.hasDirtyCacheLines());
     expect("loadState() refused", cpu.loadState(state));
-    check("the line after loadState()", load(CB), 0x01020304);
-    none("the line after loadState()");
+    check("Bus calls of loadState()", (unsigned)mem.count, 0);
+    expect("dirty after loadState()", !cpu.hasDirtyCacheLines());
+    check("the memory after loadState()", in(CB), old);
+    check("read after loadState()", load(CB), old);
+    expect("no line fill after loadState()", mem.count > 0);
 
     title = "hasDirtyCacheLines()";
+    store(CB, 0x01020304);
     expect("a dirty line is not seen", cpu.hasDirtyCacheLines());
     expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
     expect("dirty on another model", !cpu.hasDirtyCacheLines());
