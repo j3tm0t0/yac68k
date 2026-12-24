@@ -23,10 +23,42 @@ inline uint32_t handler(int v) { return 0x4000 + 0x10 * (uint32_t)v; }
 static int failures = 0;
 static long cases = 0;
 static const char* title = "";
+// Prints 6 failures for each title and check, and counts the others, so that one error does not hide another
+struct Reported {
+    char title[96], what[96];
+    int count;
+};
+static Reported reported[200];
+static int reports = 0;
 inline bool report(const char* what) {
-    if (++failures > 60) return false;
+    failures++;
+    char t[96], w[96];
+    snprintf(t, sizeof t, "%s", title);
+    snprintf(w, sizeof w, "%s", what);
+    int i = 0;
+    while (i < reports && (strcmp(reported[i].title, t) || strcmp(reported[i].what, w))) i++;
+    if (i == reports) {
+        if (reports == 200) return false;
+        memcpy(reported[i].title, t, sizeof t);
+        memcpy(reported[i].what, w, sizeof w);
+        reported[i].count = 0;
+        reports++;
+    }
+    if (++reported[i].count > 6) return false;
     printf("  %s: %s", title, what);
     return true;
+}
+// The last lines of a test; what main() returns
+inline int summary(const char* name) {
+    int known = 0;
+    for (int i = 0; i < reports; i++) {
+        known += reported[i].count;
+        if (reported[i].count > 6)
+            printf("  %s: %s: %d failures in all\n", reported[i].title, reported[i].what, reported[i].count);
+    }
+    if (known < failures) printf("  and %d failures of other checks\n", failures - known);
+    printf("%s: %s (%ld cases, %d failures)\n", failures ? "FAIL" : "PASS", name, cases, failures);
+    return failures != 0;
 }
 inline bool check(const char* what, unsigned long long got, unsigned long long want) {
     if (got == want) return true;

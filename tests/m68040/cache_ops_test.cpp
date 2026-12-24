@@ -757,6 +757,5 @@ int main() {
     testMove16();
     testMove16Errors();
     for (uint32_t seed = 1; seed <= 8; seed++) testRandom(seed * 7919, 6000, seed % 2 == 0);
-    printf("%s: m68040 cache operations (%ld cases, %d failures)\n", failures ? "FAIL" : "PASS", cases, failures);
-    return failures != 0;
+    return summary("m68040 cache operations");
 }
