@@ -1,0 +1,396 @@
+// Every opcode of the 68000's instruction forms, run on the later models with a few sets of operands and compared
+// with a 68000 in the same build (#233). The 68000 is checked against SingleStepTests (docs/testing.md); a later model
+// has to give the same registers, flags and memory, apart from the differences that the manuals name:
+//
+// - MOVE from SR is privileged from the 68010 on (M68000 Family Programmer's Reference Manual, PRM 6-17; on the
+//   68000 it is not, PRM 4-125): in user mode the later model takes the privilege violation.
+// - Exception stack frames: the 68000's has SR and PC (M68000 User's Manual, UM 6-10, Figure 6-5), the 68010's
+//   adds the format word (UM Figure 6-6), and the 68020 and 68030 have more formats (MC68030 UM 8.4). So when an exception is taken, the vector, SR and the registers are compared, but not the
+//   supervisor stack pointer and the bytes written between its old and new value. The bus and address error
+//   frames are different again; their vector is compared the same way. The 68010's holds the internal state that RTE
+//   reloads to continue the instruction (UM 6-17, 6.3.9.2), so after its address error the address registers and the
+//   USP are not compared either: what the instruction had changed may be in the frame (BSR to an odd address has
+//   written its return address, but the USP is the one before the instruction).
+// - RTE reads the format word on the 68010 and later (PRM 6-84): with format $0 the stack pointer ends 2 higher.
+// - Flags that the PRM leaves undefined: N and V of ABCD (4-2), NBCD (4-141) and SBCD (4-170); Z, V and C of CHK, and
+//   N within the bounds (4-69); N and Z of DIVS (4-92) and DIVU (4-96) on overflow, with V too on a division by zero.
+// - MOVEM of registers to -(An) with An among them: the 68020 and later write the initial An less the operand size,
+//   the 68000 and 68010 the initial An (PRM 4-128).
+// - Bcc, BRA and BSR with the 8-bit displacement $FF: a 32-bit displacement follows on the 68020 and later
+//   (PRM 4-25, 4-55, 4-59); on the 68000 it is an odd displacement. On those models the outcome is computed: the
+//   branch is taken where the 68000 takes the address error of the odd target, and not taken where the 68000 goes on.
+//
+// What the operands avoid, so that the models must agree: the scale and the full format of the extension word (bits
+// 10-8 are 0 in every extension word: PRM 2.4, the 68000 ignores them), odd data addresses (address errors on the
+// 68000, none on the 68020 and later), and the SR bits T0 and M of the 68020 (bits 14 and 12 are 0 in every word that
+// can reach SR: the extension words, the memory and the low words of the data registers). Not compared: clocks, the order and number
+// of bus accesses and the prefetch.
+//
+// The list of opcodes comes from tests/opcode_map.h (written from the PRM, independent of the core). Each opcode has
+// to run to its end on each model with at least one set, so that this test also runs every opcode of the 68000's
+// forms on each model: the coverage check (tests/coverage/report.py) asks for that. Ending in its exception counts for
+// TRAP, and for BRA and BSR with an odd 8-bit displacement (the address error of the target).
+#include <stdio.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <algorithm>
+#include <utility>
+#include <vector>
+
+#include "opcode_map.h"
+#include "yac68k/m68k.h"
+
+namespace {
+
+int failures = 0;
+
+const uint32_t CODE = 0x00c00000, HANDLERS = 0x00e00000; // the handler of vector n is at HANDLERS + 4n
+const uint32_t SSP = 0x00a00000, USP = 0x00b00000;
+
+// Memory of 16 MB, seen at A23-A0 by every model, so that a 68020's 32-bit addresses reach the same bytes as the
+// 68000's. Each byte written is journaled with its old value; undo() restores the memory after a run
+class SweepBus : public m68k::Bus {
+public:
+    std::vector<uint8_t> m = std::vector<uint8_t>(1u << 24);
+    std::vector<std::pair<uint32_t, uint8_t> > journal;
+
+    uint32_t in(uint32_t a, int n) const {
+        uint32_t v = 0;
+        for (int i = 0; i < n; i++) v = v << 8 | m[(a + (uint32_t)i) & 0xffffff];
+        return v;
+    }
+    void out(uint32_t a, int n, uint32_t v) {
+        for (int i = 0; i < n; i++) {
+            const uint32_t at = (a + (uint32_t)i) & 0xffffff;
+            journal.push_back(std::make_pair(at, m[at]));
+            m[at] = (uint8_t)(v >> (8 * (n - 1 - i)));
+        }
+    }
+    void poke(uint32_t a, int n, uint32_t v) {
+        for (int i = 0; i < n; i++) m[(a + (uint32_t)i) & 0xffffff] = (uint8_t)(v >> (8 * (n - 1 - i)));
+    }
+    // The bytes written, with their final values, by address
+    std::vector<std::pair<uint32_t, uint8_t> > written() const {
+        std::vector<std::pair<uint32_t, uint8_t> > w;
+        for (size_t i = 0; i < journal.size(); i++) w.push_back(std::make_pair(journal[i].first, m[journal[i].first]));
+        std::sort(w.begin(), w.end());
+        w.erase(std::unique(w.begin(), w.end()), w.end());
+        return w;
+    }
+    void undo() {
+        for (size_t i = journal.size(); i-- > 0;) m[journal[i].first] = journal[i].second;
+        journal.clear();
+    }
+
+    uint8_t read8(uint32_t a, int) override { return (uint8_t)in(a, 1); }
+    uint16_t read16(uint32_t a, int) override { return (uint16_t)in(a, 2); }
+    uint32_t read32(uint32_t a, int) override { return in(a, 4); }
+    void write8(uint32_t a, uint8_t v, int) override { out(a, 1, v); }
+    void write16(uint32_t a, uint16_t v, int) override { out(a, 2, v); }
+    void write32(uint32_t a, uint32_t v, int) override { out(a, 4, v); }
+};
+
+SweepBus bus;
+
+// Memory that no set gives a value: words of even bytes, none zero, with bits 15, 14 and 12 clear (no T1, T0 or M if
+// the program takes one as SR), so that data from memory is an even address and a divisor other than 0
+uint8_t pattern(uint32_t a) {
+    const uint32_t h = (a * 0x9e3779b1u) >> 24;
+    return (uint8_t)(a & 1 ? (h & 0xfc) | 0x02 : (h & 0x2c) | 0x02);
+}
+
+// What RTE, RTR, RTS and RTD find on the stacks: SR $2704 (or CCR $04) with PC $00003000 for RTE and RTR, format $0
+// (68010 and later); RTS and RTD take $27040000. On the user stack: SR $0000, RTS to $00003000
+const uint16_t kSupervisorFrame[4] = {0x2704, 0x0000, 0x3000, 0x0000};
+const uint16_t kUserFrame[4] = {0x0000, 0x3000, 0x0000, 0x3000};
+
+struct Set {
+    uint16_t sr;
+    uint16_t words[8]; // after the opcode: its extension words, whatever the instruction takes from them
+    uint32_t d[8], a[7];
+};
+
+// The CCRs make every condition false in one of the sets (and true in another), so that each Bcc with an odd
+// displacement runs to its end somewhere: 0 (HI, CC, NE, VC, PL, GE, GT true), $1F, and $18 (N and X: GE false).
+// The first word is the immediate of MOVE, ANDI, ORI, EORI to SR and of STOP: S set or a change to user mode
+const Set kSets[] = {
+    {0x2000,
+     {0x2040, 0x0846, 0x6080, 0x00fe, 0x4810, 0x1006, 0x2808, 0x0002},
+     {0, 2, 0x10, 0x2ffe, 0x80000000, 0x00000002, 0x00010000, 0x12348678},
+     {0x00100000, 0x00110000, 0x00120000, 0x00130000, 0x00140000, 0x00150000, 0x00160000}},
+    {0x201f,
+     {0x2848, 0x30f0, 0x0004, 0x8002, 0x4000, 0x6880, 0x00c0, 0x0010},
+     {0x0000a0fe, 0x00000040, 0xffff8000, 0x00000006, 0x7fff8ffe, 0x00000100, 0x00008998, 0xfffe0000},
+     {0x00100100, 0x00110100, 0x00120100, 0x00130100, 0x00140100, 0x00150100, 0x00160100}},
+    {0x2018,
+     {0x0060, 0xf8fe, 0x0802, 0x2020, 0x8840, 0x0040, 0x1868, 0x4004},
+     {0x00000032, 0x87652320, 0x0000001e, 0x00000002, 0x0000003e, 0x00000040, 0x00000400, 0x00002400},
+     {0x00100200, 0x00fffff0, 0x00120200, 0x00130200, 0x00140200, 0x00fffffc, 0x00160200}},
+    // User mode
+    {0x0004,
+     {0x0848, 0x2040, 0x00fe, 0x9006, 0x0010, 0x4848, 0x6000, 0x0020},
+     {0x00000008, 0x00000002, 0x00000064, 0x00000000, 0x0000000c, 0x00000000, 0x00002ffe, 0x00000000},
+     {0x00100300, 0x00110300, 0x00120300, 0x00130300, 0x00140300, 0x00150300, 0x00160300}},
+};
+const int kSetCount = (int)(sizeof kSets / sizeof kSets[0]);
+
+struct Outcome {
+    m68k::Registers r;
+    int vector; // the exception taken, or -1
+    std::vector<std::pair<uint32_t, uint8_t> > writes;
+};
+
+struct Model {
+    const char* name;
+    m68k::Model model;
+    unsigned map; // in opcode_map.h
+    bool from68020;
+    m68k::Cpu* cpu;
+    m68k::CpuState start[kSetCount];
+    int completed[65536]; // sets in which the opcode ran to its end
+};
+
+void fill(const Set& s) {
+    for (uint32_t a = 0; a < (1u << 24); a++) bus.m[a] = pattern(a);
+    for (uint32_t v = 0; v < 256; v++) bus.poke(4 * v, 4, HANDLERS + 4 * v);
+    for (int i = 0; i < 8; i++) bus.poke(CODE + 2 + 2 * (uint32_t)i, 2, s.words[i]);
+    for (int i = 0; i < 4; i++) {
+        bus.poke(SSP + 2 * (uint32_t)i, 2, kSupervisorFrame[i]);
+        bus.poke(USP + 2 * (uint32_t)i, 2, kUserFrame[i]);
+    }
+}
+
+bool prepare(m68k::Cpu& cpu, const Set& s, m68k::CpuState& state) {
+    m68k::Registers r;
+    memset(&r, 0, sizeof r);
+    for (int i = 0; i < 8; i++) r.d[i] = s.d[i];
+    for (int i = 0; i < 7; i++) r.a[i] = s.a[i];
+    r.usp = USP;
+    r.ssp = SSP;
+    r.sr = s.sr;
+    r.pc = CODE;
+    r.prefetch[0] = 0x4e71;
+    r.prefetch[1] = s.words[0];
+    cpu.setRegisters(r);
+    cpu.saveState(state);
+    return true;
+}
+
+Outcome run(m68k::Cpu& cpu, const m68k::CpuState& start, const Set& s, uint16_t op) {
+    Outcome o;
+    if (!cpu.loadState(start)) {
+        printf("loadState failed\n");
+        failures++;
+    }
+    m68k::Registers r;
+    cpu.getRegisters(r);
+    r.prefetch[0] = op;
+    r.prefetch[1] = s.words[0];
+    cpu.setRegisters(r);
+    bus.poke(CODE, 2, op);
+    cpu.step();
+    cpu.getRegisters(o.r);
+    o.vector = o.r.pc >= HANDLERS && o.r.pc < HANDLERS + 0x400 && !(o.r.pc & 3) ? (int)(o.r.pc - HANDLERS) / 4 : -1;
+    o.writes = bus.written();
+    bus.undo();
+    return o;
+}
+
+// The bytes written outside the exception frame: from the stack pointer after the exception up to 16 bytes above the
+// one before the instruction (an (A7)+ operand may have moved it up before the exception)
+std::vector<std::pair<uint32_t, uint8_t> > withoutFrame(const Outcome& o) {
+    if (o.vector < 0) return o.writes;
+    std::vector<std::pair<uint32_t, uint8_t> > w;
+    for (size_t i = 0; i < o.writes.size(); i++) {
+        const uint32_t a = o.writes[i].first;
+        if (!(a >= (o.r.ssp & 0xffffff) && a < SSP + 16)) w.push_back(o.writes[i]);
+    }
+    return w;
+}
+
+int reported = 0;
+
+bool report(const Model& m, uint16_t op, int set, const char* what, unsigned long got, unsigned long want) {
+    failures++;
+    if (++reported <= 60)
+        printf("  %s $%04x (%s) set %d: %s: got %lx, the 68000 gives %lx\n", m.name, op,
+               findModelForm(op, M68000).name, set, what, got, want);
+    return false;
+}
+
+// SR bits that the PRM leaves undefined after this instruction (with the 68000's outcome)
+uint16_t undefinedFlags(uint16_t op, const Outcome& ref) {
+    if ((op & 0xf1f0) == 0xc100 || (op & 0xf1f0) == 0x8100 || (op & 0xffc0) == 0x4800) return 0x0a; // ABCD SBCD NBCD
+    if ((op & 0xf1c0) == 0x4180) return ref.vector == 6 ? 0x07 : 0x0f;                              // CHK
+    if ((op & 0xf0c0) == 0x80c0) { // DIVU, DIVS
+        if (ref.vector == 5) return 0x0e;
+        if (ref.vector < 0 && (ref.r.sr & 0x02)) return 0x0c;
+    }
+    return 0;
+}
+
+bool same(const Model& m, uint16_t op, int set, const Outcome& got, const Outcome& want, uint16_t undefined) {
+    bool ok = true;
+    if (got.vector != want.vector) return report(m, op, set, "exception vector", got.vector, want.vector);
+    for (int i = 0; i < 8; i++)
+        if (got.r.d[i] != want.r.d[i]) ok = report(m, op, set, "a data register", got.r.d[i], want.r.d[i]);
+    for (int i = 0; i < 7; i++)
+        if (got.r.a[i] != want.r.a[i]) ok = report(m, op, set, "an address register", got.r.a[i], want.r.a[i]);
+    if (got.r.usp != want.r.usp) ok = report(m, op, set, "USP", got.r.usp, want.r.usp);
+    if (want.vector < 0 && got.r.ssp != want.r.ssp) ok = report(m, op, set, "SSP", got.r.ssp, want.r.ssp);
+    if ((got.r.sr & ~undefined) != (want.r.sr & ~undefined)) ok = report(m, op, set, "SR", got.r.sr, want.r.sr);
+    if (got.r.pc != want.r.pc) ok = report(m, op, set, "PC", got.r.pc, want.r.pc);
+    const std::vector<std::pair<uint32_t, uint8_t> > g = withoutFrame(got), w = withoutFrame(want);
+    if (g != w) {
+        size_t i = 0;
+        while (i < g.size() && i < w.size() && g[i] == w[i]) i++;
+        const unsigned long ga = i < g.size() ? g[i].first : 0, wa = i < w.size() ? w[i].first : 0;
+        ok = report(m, op, set, ga == wa ? "the byte written at the address" : "the bytes written: an address",
+                    ga == wa ? (unsigned long)(ga << 8 | g[i].second) : ga,
+                    ga == wa ? (unsigned long)(wa << 8 | w[i].second) : wa);
+    }
+    return ok;
+}
+
+// Whether the instruction ran to its end: no exception, or the one that is its purpose
+bool ranToEnd(const Model& m, uint16_t op, const Outcome& o) {
+    if (o.vector < 0) return true;
+    if ((op & 0xfff0) == 0x4e40) return o.vector == 32 + (op & 15); // TRAP
+    // BRA, BSR with an odd displacement ($FF is none on the 68020 and later)
+    if ((op & 0xfe01) == 0x6001 && (!m.from68020 || (op & 0xff) != 0xff)) return o.vector == 3;
+    return false;
+}
+
+void check(Model& m, uint16_t op, int set, const Outcome& ref) {
+    const Set& s = kSets[set];
+    const Outcome got = run(*m.cpu, m.start[set], s, op);
+    if (ranToEnd(m, op, got)) m.completed[op]++;
+    const bool user = !(s.sr & 0x2000);
+    Outcome want = ref;
+    // MOVE from SR in user mode: a privilege violation from the 68010 on (PRM 6-17)
+    if ((op & 0xffc0) == 0x40c0 && user) {
+        want.vector = 8;
+        want.r.sr = (uint16_t)((s.sr & 0xff) | 0x2000);
+        want.r.pc = HANDLERS + 4 * 8;
+        want.writes.clear();
+        for (int i = 0; i < 8; i++) want.r.d[i] = s.d[i];
+        for (int i = 0; i < 7; i++) want.r.a[i] = s.a[i];
+        want.r.usp = USP;
+    }
+    // The 68010's address error: the address registers may be in the frame (UM 6-17)
+    if (!m.from68020 && ref.vector == 3 && got.vector == 3) {
+        for (int i = 0; i < 7; i++) want.r.a[i] = got.r.a[i];
+        want.r.usp = got.r.usp;
+    }
+    // RTE: the format word (PRM 6-84)
+    if (op == 0x4e73 && !user && ref.vector < 0) want.r.ssp += 2;
+    if (m.from68020) {
+        // MOVEM registers to -(An), An in the list: the initial An less the size (PRM 4-128)
+        if ((op & 0xffb8) == 0x48a0 && ref.vector < 0) {
+            const int n = op & 7, size = op & 0x40 ? 4 : 2;
+            const uint16_t mask = s.words[0];
+            if (mask & (1 << (7 - n))) {
+                int k = 0; // An is stored as the k-th register, from A7 down
+                for (int b = 0; b <= 7 - n; b++) k += mask >> b & 1;
+                const uint32_t initial = s.a[n], at = (initial - (uint32_t)(size * k)) & 0xffffff;
+                const uint32_t value = initial - (uint32_t)size;
+                for (size_t i = 0; i < want.writes.size(); i++) {
+                    const uint32_t off = (want.writes[i].first - at) & 0xffffff;
+                    if (off < (uint32_t)size) want.writes[i].second = (uint8_t)(value >> (8 * (size - 1 - (int)off)));
+                }
+            }
+        }
+        // $FF: Bcc.L, BRA.L, BSR.L (PRM 4-25, 4-55, 4-59). Taken where the 68000 takes the address error
+        if ((op & 0xf0ff) == 0x60ff) {
+            const bool taken = ref.vector == 3;
+            want = Outcome();
+            want.vector = -1;
+            for (int i = 0; i < 8; i++) want.r.d[i] = s.d[i];
+            for (int i = 0; i < 7; i++) want.r.a[i] = s.a[i];
+            want.r.usp = USP;
+            want.r.ssp = SSP;
+            want.r.sr = s.sr;
+            const uint32_t displacement = (uint32_t)s.words[0] << 16 | s.words[1];
+            want.r.pc = taken ? CODE + 2 + displacement : CODE + 6;
+            if ((op & 0xff00) == 0x6100) { // BSR.L: the return address on the stack
+                if (user) want.r.usp -= 4;
+                else want.r.ssp -= 4;
+                const uint32_t sp = user ? want.r.usp : want.r.ssp, ret = CODE + 6;
+                for (int i = 0; i < 4; i++) want.writes.push_back(std::make_pair(sp + (uint32_t)i, (uint8_t)(ret >> (24 - 8 * i))));
+            }
+        }
+    }
+    same(m, op, set, got, want, undefinedFlags(op, ref));
+}
+
+} // namespace
+
+int main() {
+    m68k::Cpu reference(&bus);
+    std::vector<Model*> models;
+    const struct {
+        const char* name;
+        m68k::Model model;
+        unsigned map;
+        bool from68020;
+    } kModels[] = {
+        {"68010", m68k::Model::M68010, M68010, false},
+        {"68020", m68k::Model::M68020, M68020, true},
+        {"68030", m68k::Model::M68030, M68030, true},
+    };
+    for (const auto& k : kModels) {
+        if (!m68k::Cpu::modelAvailable(k.model)) continue;
+        Model* m = new Model();
+        m->name = k.name;
+        m->model = k.model;
+        m->map = k.map;
+        m->from68020 = k.from68020;
+        m->cpu = new m68k::Cpu(&bus);
+        if (!m->cpu->setModel(k.model)) {
+            printf("setModel %s failed\n", k.name);
+            return 1;
+        }
+        models.push_back(m);
+    }
+    if (models.empty()) {
+        printf("no model besides the 68000 in this build\n");
+        return 0;
+    }
+    for (int set = 0; set < kSetCount; set++) {
+        const Set& s = kSets[set];
+        for (int i = 0; i < 8; i++) {
+            if ((s.words[i] & 0x0701) != 0) printf("set %d word %d: bits 10-8 or 0 set\n", set, i), failures++;
+        }
+        if (s.words[0] & 0xd000) printf("set %d: T1, T0 or M in the first word\n", set), failures++;
+        fill(s);
+        m68k::CpuState start;
+        prepare(reference, s, start);
+        for (size_t i = 0; i < models.size(); i++) prepare(*models[i]->cpu, s, models[i]->start[set]);
+        for (int op = 0; op < 65536; op++) {
+            const Match base = findModelForm(op, M68000);
+            if (!base.name || base.kind != INSTRUCTION || base.ambiguous) continue;
+            const Outcome ref = run(reference, start, s, (uint16_t)op);
+            for (size_t i = 0; i < models.size(); i++) {
+                const Match later = findModelForm(op, models[i]->map);
+                if (!later.name || later.kind != INSTRUCTION || later.ambiguous) continue;
+                check(*models[i], (uint16_t)op, set, ref);
+            }
+        }
+    }
+    for (size_t i = 0; i < models.size(); i++) {
+        int never = 0, count = 0;
+        for (int op = 0; op < 65536; op++) {
+            const Match base = findModelForm(op, M68000), later = findModelForm(op, models[i]->map);
+            if (!base.name || base.kind != INSTRUCTION || base.ambiguous) continue;
+            if (!later.name || later.kind != INSTRUCTION || later.ambiguous) continue;
+            count++;
+            if (models[i]->completed[op]) continue;
+            failures++;
+            if (++never <= 20) printf("  %s $%04x (%s): never ran to its end\n", models[i]->name, op, base.name);
+        }
+        printf("%s: %d opcodes, %d never ran to their end\n", models[i]->name, count, never);
+    }
+    printf(failures ? "%d failures\n" : "OK\n", failures);
+    return failures ? 1 : 0;
+}
