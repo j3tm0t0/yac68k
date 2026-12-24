@@ -17,10 +17,11 @@
 // - Effective addresses with an immediate that have no row, or only one whose label is misprinted, take the row without
 //   the immediate and that of the immediate with Dn.
 // - The format error of RTE with a format that the MC68020 does not have: 3 clocks for each bus cycle, and nothing for
-//   a BKPT that gave the RTE. The same for one behind a throwaway frame, whose row comes on top.
+//   a BKPT that gave the RTE. The same for one behind a throwaway frame, whose cycles count in the same way.
 // - A coprocessor instruction: 3 clocks for each of its bus cycles, those in CPU space, those that continue it after a
 //   null primitive or an RTE, and those of an exception that it takes, included.
-// - The row RTE (Throwaway) has no prefetches, so the words fetched cost the share of the second frame's row alone.
+// - The row RTE (Throwaway) has a worst case of 23 clocks more, but no prefetches: they are part of what the prefetches
+//   of the second frame's row share, so that the worst case of both is the manual's.
 //
 // Where the manual has two rows for the same thing, (d16,An,Xn) and (d16,B) with B = An + Xn, both are accepted.
 //
@@ -246,7 +247,7 @@ int addEa(Code& c, int form, int reg, int variant, uint32_t at) { // returns the
 
 struct State {
     m68k::Registers r;
-    uint32_t stack[8]; // on the stack
+    uint32_t stack[20]; // on the stack
     int stackCount;
     uint32_t data; // all of the memory from DATA - 4 to DATA + 0x400
 };
@@ -878,6 +879,35 @@ void testUnit(const char* name, const Code& code, const State& s, const Rows& ro
     runs++;
 }
 
+// An instruction with a trace bit in `sr`, from the cache: after `skip` steps, its `own` clocks and, if it goes to the
+// handler, the row of the trace. In the same step as the instruction or in one of its own
+void testTraced(const char* name, const Code& code, uint16_t sr, int skip, int own, uint32_t pc) {
+    measure(name, code, usual(), true, 0, NOTHING, 0); // sets the memory and fills the cache
+    m68k::Registers now;
+    int clocks = 0;
+    for (int pass = 0; pass < 2; pass++) { // the first one brings the handler into the cache
+        m68k::Registers r = usual().r;
+        r.pc = CODE + 4;
+        r.sr = sr;
+        r.prefetch[0] = code.w[0];
+        r.prefetch[1] = code.n > 1 ? code.w[1] : NOP;
+        cpu.setRegisters(r);
+        bus.scriptAt = 0;
+        for (int i = 0; i < skip; i++) cpu.step();
+        bus.data = bus.program = bus.spaceCalls = 0;
+        clocks = cpu.step();
+        cpu.getRegisters(now);
+        if (pc == HANDLER && now.pc != HANDLER) clocks += cpu.step();
+        cpu.getRegisters(now);
+    }
+    expect(now.pc == pc, name, "PC", (long)now.pc, (long)pc);
+    expect(bus.program == 0, name, "program cycles from the cache", bus.program);
+    const Time t = find("Trace")->cache;
+    const int want = own + (pc == HANDLER ? t.clocks + 3 * larger(0, bus.data - t.reads - t.writes) : 0);
+    expect(clocks == want, name, "clocks", clocks, want);
+    runs++;
+}
+
 void testUnits() {
     const Code nop = Code().add(NOP);
     State s = usual();
@@ -1020,6 +1050,14 @@ void testUnits() {
         runs++;
     }
 
+    // T0: a trace only after a change of flow (UM 6-10)
+    for (int branch = 0; branch < 2; branch++) {
+        const char* const name = branch ? "BRA under T0" : "NOP under T0";
+        const int own = find(branch ? "Bcc (Taken)" : "NOP")->cache.clocks;
+        testTraced(name, branch ? Code().add(0x6000 | (TARGET - (CODE + 6))) : nop, 0x6700, 0, own,
+                   branch ? HANDLER : CODE + 6);
+    }
+
     // STOP, and an interrupt that ends it
     {
         const char* const name = "STOP, then an interrupt";
@@ -1108,7 +1146,9 @@ void testStacking() {
 // RTE of the frames $0, $1 and $2, one behind the other on the same stack. "RTE (Throwaway)": "*Add the time for RTE on
 // second stack frame" (UM 8-40)
 void testRte() {
-    static const int kinds[][4] = {{0, -1}, {2, -1}, {1, 0, -1}, {1, 2, -1}, {1, 1, 0, -1}, {1, 3, -1}, {1, 15, -1}};
+    // A ninth throwaway frame is a format error (README)
+    static const int kinds[][10] = {{0, -1}, {2, -1}, {1, 0, -1}, {1, 2, -1}, {1, 1, 0, -1}, {1, 3, -1}, {1, 15, -1},
+                                    {1, 1, 1, 1, 1, 1, 1, 1, 0, -1}, {1, 1, 1, 1, 1, 1, 1, 1, 1, -1}};
     static const int ports[] = {32, 16, 8};
     for (const auto& k : kinds)
         for (int port : ports) {
@@ -1125,8 +1165,8 @@ void testRte() {
                 const size_t n = strlen(name);
                 snprintf(name + n, sizeof name - n, " $%x", (unsigned)k[i]);
                 if (k[i] == 1) {
-                    const Time t = find("RTE (Throwaway)*")->cache;
-                    want = want + Rows(t, t); // no prefetches: no share
+                    want = want + find("RTE (Throwaway)*");
+                    error = i == 8;
                 } else if (k[i] < 3) {
                     want = want + find(k[i] ? "RTE (Six Word)" : "RTE (Normal)");
                 } else {
@@ -1143,15 +1183,10 @@ void testRte() {
                 expect(now.pc == TARGET, name, "PC", (long)now.pc, TARGET);
                 continue;
             }
-            // A choice that is left open: whether the format error adds the trap time (README), and how the cycles
-            // divide between the two frames. The throwaway frame's row is in it, and 3 clocks for the other cycles
             const Result r = measure(name, Code().add(0x4e73), s, true, 0, NOTHING, 0);
             cpu.getRegisters(now);
             expect(now.pc == HANDLER, name, "no format error", (long)now.pc, HANDLER);
-            const int row = want.cache.clocks, trap = find("TRAPcc (Trap)")->cache.clocks;
-            const int least = row + 3 * (r.data - want.cache.reads);
-            const int most = larger(row + 3 * r.data, row + trap + 3 * larger(0, r.data - want.cache.reads - 6));
-            expect(r.clocks >= least && r.clocks <= most, name, "clocks", r.clocks, least);
+            expect(r.clocks == 3 * r.data, name, "clocks", r.clocks, 3 * r.data);
             runs++;
         }
     bus.stackPort = 32;
@@ -1234,6 +1269,17 @@ void testCoprocessor() {
             }
             runs++;
         }
+    }
+    // Traced: the step that ends the instruction, then the trace with its row
+    {
+        static const uint16_t twice[] = {0x8900, 0x0802};
+        bus.script = twice;
+        bus.scriptLength = 2;
+        testTraced("cpGEN that waits, T1", general, 0xa700, 1, 3, HANDLER);
+        bus.scriptLength = 0;
+        testTraced("cpGEN, T1", general, 0xa700, 0, 6, HANDLER);
+        bus.script = waiting;
+        bus.scriptLength = 3;
     }
     // An interrupt in between, with frame $9: the row of an interrupt and the cycles beyond it. Then the RTE, with its
     // row, and the instruction that goes on with 3 clocks for the response, in the same step or in the next

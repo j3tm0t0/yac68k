@@ -201,12 +201,12 @@
 + ird_ = fetch(addr + 2);
 
 [Trace: by the T bit after the instruction]
-- if (trace && !noTrace_)
-+ if (tflag_ && !noTrace_)
+- if (trace && !noTrace_ && (MODEL < 2 || traced020()))
++ if (tflag_ && !noTrace_ && (MODEL < 2 || traced020()))
 
 [Trace: also after an illegal or privileged instruction]
-- if (trace && !noTrace_)
-+ if (trace)
+- if (trace && !noTrace_ && (MODEL < 2 || traced020()))
++ if (trace && (MODEL < 2 || traced020()))
 
 [Trace: 2 cycles too many]
 - if (MODEL >= 2) beginTrace020();
@@ -1217,6 +1217,48 @@
 - total = 3 * (int64_t)(t.reads + t.writes + t.fetchCycles);
 + total = 3 * (int64_t)(t.reads + t.writes);
 @ m68020/timing_test
+
+
+[68020 clocks: throwaway frames cost nothing]
+- s.add(instr020[R_RTE_THROWAWAY], t.n);
++
+@ m68020/timing_test
+
+
+[68020 clocks: a chain of throwaway frames costs one]
+- s.add(instr020[R_RTE_THROWAWAY], t.n);
++ s.add(instr020[R_RTE_THROWAWAY], t.n ? 1 : 0);
+@ m68020/timing_test
+
+
+[68020 clocks: a format error behind throwaway frames takes the row of an RTE]
+- t020_.var = RTE_FORMAT_ERROR; // the timing: no row
++ t020_.var = 0;
+@ m68020/timing_test
+
+
+[68020 clocks: the acknowledge cycle is not a bus cycle]
+- setSupervisor(true);
+- tflag_ = t0flag_ = false;
+- imask_ = level;
+- updateAttention();
+- idle(4);
+- plainCycle(false); // the acknowledge cycle
++ setSupervisor(true);
++ tflag_ = t0flag_ = false;
++ imask_ = level;
++ updateAttention();
++ idle(4);
+@ m68020/timing_test
+
+
+[68020 clocks: the first access to a coprocessor is not a bus cycle]
+- template <int MODEL> bool Core<MODEL>::copFirstAccess(int cir, bool write, uint32_t& v) {
+- plainCycle(write);
++ template <int MODEL> bool Core<MODEL>::copFirstAccess(int cir, bool write, uint32_t& v) {
+@ m68020/timing_test
+
+
 [68020: an exception does not end STOP]
 - t020_.special = true;
 - stopped_ = false;
