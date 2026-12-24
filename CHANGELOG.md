@@ -9,10 +9,14 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
-- The 68010, not complete yet: it is in the library only when that is built with `YAC68K_WITH_68010` (off by default).
-  So far: the vector base register, SFC and DFC, exception frames with a format word, all new instructions (MOVEC,
-  MOVES, RTD, BKPT, MOVE from CCR), MOVE from SR as a privileged instruction, and the timing outside loop mode
-  ([README](README.md#cpu-model), #81, #98, #105, #108, #110).
+- The 68010: in the library only when that is built with `YAC68K_WITH_68010` (off by default). The vector base
+  register, SFC and DFC, exception frames with a format word, all new instructions (MOVEC, MOVES, RTD, BKPT, MOVE from
+  CCR), MOVE from SR as a privileged instruction, the timing of UM section 9, the frame of bus and address errors, RTE of
+  that frame continuing the instruction, and loop mode ([docs/m68010.md](docs/m68010.md), #81, #98, #105, #108, #110,
+  #125, #212). The 68010 runs slower than the 68000 for the same work (`yac68k_bench fixed <mode> 2000 68010` against `68000`,
+  instructions retired): +35 % through the bus, +42 % with fast pages, +35 % with `step()`. The 68000 is unchanged.
+- `docs/m68010.md` (the 68010, and what this library chose where the manuals are open) and
+  `examples/m68010_paging.cpp` (demand paging with RTE continuing the instruction) (#79).
 - `Bus::cpuSpaceRead()` and `Bus::cpuSpaceWrite()`, for the CPU space cycles of the 68010 and later models. They have
   defaults, so a class derived from `Bus` needs no change (#105).
 - An MC68881 or MC68882 as a memory-mapped peripheral: `m68k::Mc68881` in `yac68k/mc68881.h`, with FSAVE, FRESTORE,
@@ -50,16 +54,36 @@ the changes listed under "Unreleased".
   `Cpu::setCacheDisabled()` is the CDIS input. `CpuState` version 5 adds `holdAddr`, `holdData`, `holdValid` and
   `cacheDisabled`; the entries are saved with `Cpu::saveCacheState()` / `loadCacheState()` and `m68k::CacheState`
   (`VERSION` 1). `sizeof(Cpu)` grows by 536 bytes on a 64-bit host (#41).
+- The 68020's CALLM and RTM, with module descriptors of type $00 and $01; type $01 uses CPU space type 1 through
+  `Bus::cpuSpaceRead()` / `cpuSpaceWrite()`; a format error of either is traced, as that of RTE (#43).
+- The 68020's timing, from the tables of UM section 8: the cache-case time of each instruction and effective
+  address, more for code fetched from the Bus and for extra bus cycles, less the overlap after a write. It replaces
+  the 2-clock minimum and the 4 clocks per bus cycle. `cycles()` never goes back. `CpuState` version 5 adds
+  `overlap` (#42).
 - The 68020's exceptions: frames $0, $1 (throwaway, for an interrupt with M = 1) and $2, written as ascending long
   words, RTE of these frames with the format error for others, and the trace of a change of flow (T0).
   `sizeof(Cpu)` grows by 8 bytes (#39).
-- `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
+- `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr`, `caar`, and for the 68010's loop mode `loopActive`,
+  `loopOp` and `loopStart`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
+- The 68030's instruction cache: 16 lines of 4 long words with logical tags, CACR's EI, FI, CEI and CI, CDIS
+  (`setCacheDisabled()` now also on the 68030), CIOUT from TTx and the ATC. Fills are single long words (no bursts yet).
+  The cache shares the storage of the 68020's; `sizeof(Cpu)` grows by 8 bytes ([README](README.md#cpu-model), #142).
+- The 68030's PMMU instructions: PMOVE (and PMOVEFD) to and from TC, CRP, SRP, TT0, TT1 and MMUSR, PFLUSHA and
+  PFLUSH, PLOADR and PLOADW, PTESTR and PTESTW with levels 0 to 7 and an address register, and the MMU configuration
+  exception (vector 56, frame $2). The other line F words with coprocessor ID 0 take the line F exception in
+  supervisor mode. `sizeof(Cpu)` does not change ([README](README.md#cpu-model), #139).
+- 68030 address translation: TT0 and TT1, the table search on the bus (FC 5, `busLock`, U and M written back,
+  function code lookup, limits, early termination, indirect descriptors) and the 22-entry address translation cache,
+  for every bus cycle except CPU space. A fault is a bus error at the logical address. `setMmuRegisters()` flushes the
+  cache. `sizeof(Cpu)` grows by 184 bytes ([README](README.md#cpu-model), #138).
 - The first part of the 68030 (`Model::M68030`), with `YAC68K_WITH_68030` (off by default): it runs as the 68020,
-  except that coprocessor ID 0 is its MMU (no PMMU instruction yet: a privilege violation in user mode, line F in
-  supervisor mode) and CACR keeps the 68030's bits. Its MMU registers are in the new `m68k::MmuRegisters`, with
-  `Cpu::getMmuRegisters()` and `Cpu::setMmuRegisters()`; nothing is translated yet. `sizeof(Cpu)` grows by 32 bytes.
-  Not complete yet ([README](README.md#cpu-model), #136).
+  except that CALLM and RTM are illegal, coprocessor ID 0 is its MMU (no PMMU instruction yet: a privilege violation
+  in user mode, line F in supervisor mode) and CACR keeps the 68030's bits. Its MMU registers are in the new
+  `m68k::MmuRegisters`, with `Cpu::getMmuRegisters()` and `Cpu::setMmuRegisters()`; nothing is translated yet.
+  `sizeof(Cpu)` grows by 32 bytes. Not complete yet ([README](README.md#cpu-model), #136).
+- `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation
+  for the coprocessor instructions of that CPU (#89).
 - The first part of the 68040 (`Model::M68040`), with `YAC68K_WITH_68040` (off by default): it runs as the 68020, with
   the 68040's MOVEC registers, bus operands, address errors, trace and privileged line F instructions. The program
   supplies the storage of its MMUs, caches and FPU with `Cpu::set68040()` (`yac68k/m68040.h`, `yac68k/m68040_fpu.h`);
