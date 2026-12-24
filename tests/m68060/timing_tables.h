@@ -4,7 +4,8 @@
 // timing_tables_test.cpp lists the rows that look like misprints.
 //
 // The times are for one instruction alone, with hits in the ATCs and caches, aligned operands, no wait for the
-// instruction buffer and no stall (10-10, 10-11). MOVE16 and CPUSH: a 2-1-1-1 memory (10-11).
+// instruction buffer and no stall (10-10, 10-11). MOVE16 and CPUSH: a 2-1-1-1 memory (10-11), and MOVE16 misses the
+// data cache with the read and the write (10-15).
 #pragma once
 
 namespace m68060 {
@@ -295,10 +296,13 @@ enum Note {
     EA_PLUS_ONE = 8,     // one clock more for all modes but Rn, (An), (An)+, -(An), (d16,An) and (d16,PC)
     CAS_EA = 16,         // 1 + the time of Table 10-5 for all modes but Rn, (An), (An)+, -(An) and (d16,An)
     CONDITIONAL = 32,    // "Word divides have conditional exit points"
-    READ_HIT_11 = 64,    // MOVE16: 11(1/1) if the read hits in the data cache
+    READ_HIT_11 = 64,    // MOVE16: the time is for misses of both accesses; 11(1/1) if the read hits in the data cache
     LINES = 128,         // the reads and writes are lines
+    // The notes of Table 10-25, for the rows whose instruction has a format of the operand. The manual says "for all FPU
+    // operations", and excepts FMOVEM only from FP_EXTENDED. FMOVEM, FSAVE and FRESTORE have no B, W or L to choose, but
+    // FMOVEM of control registers moves long words: whether that adds the 3 clocks is open
     FP_FORMATS = 256,    // 3 clocks more for a B, W or L operand, 1(0/0) more for a double-precision immediate operand
-    FP_EXTENDED = 512,   // 2 clocks more for an extended-precision operand (not FMOVEM)
+    FP_EXTENDED = 512,   // 2 clocks more for an extended-precision operand
     FROM_RSTI = 1024,    // from the negation of RSTI until the first instruction enters the OEP
     ZERO_WAIT = 2048,    // autovector, or external vector without wait states
     POST_EXCEPTION = 4096, // add the time of the instruction minus 1 if a post-exception fault occurs
@@ -704,7 +708,8 @@ const Row MISCELLANEOUS[] = {
     {"UNPK", "", 0, {"2(0/0)", "2(1/1)", DASH, DASH}},
 };
 
-// Table 10-25, 10-24 and 10-25. The columns with An are also those with PC. n: the number of registers
+// Table 10-25, 10-24 and 10-25. The columns of (d16,An), (d8,An,Xi*SF) and (bd,An,Xi*SF) are also
+// those of the same modes with PC. n: the number of registers
 const char* const FPU_COLUMNS[] = {"FPn",      "Dn",            "(An)",          "(An)+",    "-(An)",
                                    "(d16,An)", "(d8,An,Xi*SF)", "(bd,An,Xi*SF)", "(xxx).WL", "#<imm>"};
 const int kFp = FP_FORMATS | FP_EXTENDED | INDIRECT;

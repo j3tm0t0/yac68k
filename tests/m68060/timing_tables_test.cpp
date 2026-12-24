@@ -3,7 +3,8 @@
 // - what the rows of a table, and tables that speak of the same thing, must have in common. The exceptions are listed
 //   here: each looks like a misprint of the manual or is a special case. All were read again on enlarged pages, and the
 //   tables have them as printed
-// - the examples of 10-8 to 10-10 (pairs and stalls) with these tables, by the six tests of 10.1
+// - the examples of 10-8 to 10-10: the pairs by the tests 5 and 6 of 10.1, and the stall. Table 10-1 is test 2; the
+//   tests 1, 3 and 4 have no numbers
 // - the sums that the text gives: memory indirect addresses (10-14), the misses of 10.3 with a 2-1-1-1 memory
 //
 // Not found by these rules, as printed, and unclear:
@@ -13,7 +14,9 @@
 // - HALT and LPSTOP synchronize (10-12), but no class table has them, and HALT has no time. FNOP has no time either
 // - Table 10-20 does not say for which size of MOVEM it is; Table 10-25 has FSAVE, FRESTORE and FMOVEM of control
 //   registers for (An) only
-// - Table 10-26: FBcc with BSUN has three writes, but its frame should be $0 with two long words (8-19)
+// - Table 10-26: FBcc with BSUN and the FP divide by zero have three writes, but their frame is always $0 with two long
+//   words (Table 6-10 on 6-19, 8-19). The other FP exceptions can have $0 as well, and the times are those of $3
+// - Table 10-25: whether "all FPU operations" with long words, 3 clocks more, includes FMOVEM of control registers
 // - 10.3 refers to 10.1.5 and 10.1.6 for the instruction times (10-12); it must mean 10.5 to 10.16
 // - Table 10-22 has 5 clocks for ORI to SR, 12 for ANDI and EORI
 #include <stdio.h>
@@ -519,28 +522,49 @@ void testMiscellaneous() {
               cell(24, "MOVEC (CACR,TC,TTR,BUSCR,URP,SRP)", 3).clocks);
 }
 
-// Table 10-26: a read of the vector, and the long words of the frame (8.4.1 to 8.4.4, pages 8-19 to 8-21)
+// Table 10-26: a read of the vector, and the long words of the frame. Frames: 8.4.1 to 8.4.4 (8-19 to 8-21), and Table
+// 6-10 (6-19) for the FP exceptions, which can have more than one: $0 before an instruction, $3 after an FMOVE to memory,
+// $2 for packed decimal
 void testExceptions() {
     static const struct {
-        const char* name;
-        int format;
+        const char *name, *formats;
+        bool matches;
     } kFrames[] = {
-        {"Bus Error", 4}, {"Address Error", 2}, {"Illegal Instruction", 0}, {"Integer Divide By Zero", 2},
-        {"CHK Instruction", 2}, {"TRAPV, TRAPcc Instructions", 2}, {"Privilege Violation", 0}, {"Trace", 2},
-        {"Line A Emulator", 0}, {"Line F Emulator", 0}, {"Unimplemented EA", 0}, {"Unimplemented Integer", 0},
-        {"Format Error", 0}, {"Nonsupported FP", 2}, {"Interrupt", 0}, {"TRAP Instructions", 0},
-        // The times are those of a post-instruction exception, frame $3. The FP pre-instruction frame is $0 (8-19),
-        // with one write less, and has no row. FBcc with BSUN has three writes too, although it is a pre-instruction
-        // exception: unclear
-        {"FP Branch on Unordered Condition", 3}, {"FP Inexact Result", 3}, {"FP Divide By Zero", 3},
-        {"FP Underflow", 3}, {"FP Operand Error", 3}, {"FP Overflow", 3}, {"FP Signaling NAN", 3},
-        {"FP Unimplemented Data Type", 3},
+        {"Bus Error", "4", true},
+        {"Address Error", "2", true},
+        {"Illegal Instruction", "0", true},
+        {"Integer Divide By Zero", "2", true},
+        {"CHK Instruction", "2", true},
+        {"TRAPV, TRAPcc Instructions", "2", true},
+        {"Privilege Violation", "0", true},
+        {"Trace", "2", true},
+        {"Line A Emulator", "0", true},
+        {"Line F Emulator", "0", true},
+        {"Unimplemented EA", "0", true},
+        {"Unimplemented Integer", "0", true},
+        {"Format Error", "0", true},
+        {"Nonsupported FP", "2", true},
+        {"Interrupt", "0", true},
+        {"TRAP Instructions", "0", true},
+        {"FP Branch on Unordered Condition", "0", false}, // three writes, but two long words: unclear
+        {"FP Inexact Result", "03", true},
+        {"FP Divide By Zero", "0", false}, // the same
+        {"FP Underflow", "03", true},
+        {"FP Operand Error", "03", true},
+        {"FP Overflow", "03", true},
+        {"FP Signaling NAN", "03", true},
+        {"FP Unimplemented Data Type", "023", true},
     };
     int count = 0;
     for (const auto& f : kFrames) {
         const Time t = cell(26, f.name);
         check(f.name, "vector", t.reads, 1);
-        check(f.name, "long words of the frame", t.writes, f.format == 0 ? 2 : f.format == 4 ? 4 : 3);
+        bool matches = false;
+        for (const char* p = f.formats; *p; p++) matches |= t.writes == (*p == '0' ? 2 : *p == '4' ? 4 : 3);
+        check(f.name, "writes are the long words of a frame", matches, f.matches);
+        if (!f.matches) check(f.name, "writes", t.writes, 3);
+        // The times of the exceptions with two frames are those of the larger one
+        if (strlen(f.formats) > 1) check(f.name, "writes", t.writes, 3);
         count++;
     }
     check("CPU Reset", "SSP and PC", cell(26, "CPU Reset").reads, 2);
