@@ -187,6 +187,11 @@ cd build && ctest
   worked examples; RTE of every frame, also behind throwaway frames; instructions of a scripted coprocessor, and line F
   without one; the overlap in `CpuState`; and that `Cpu::cycles()` never goes back, also with faults, STOP and a halted
   CPU
+- `m68030_timing_test` (with `YAC68K_WITH_68030`): the clocks of the 68030 against the copy of the tables in the User's
+  Manual (`timing_tables.h`): every instruction row with every address row, in the cache, after an instruction with a
+  tail, with wait states and asynchronous cycles, with data cache hits and without the caches, and the tail that each
+  instruction leaves; the table searches of its section 11.7, also with early termination and indirect descriptors; the
+  worked examples; operands that are not aligned, narrow ports and bursts; and the tail in the saved state
 - `m68040_fast_path_test` (with `YAC68K_WITH_68040`): the same as `m68030_fast_path_test` for the 68040, on the same
   machine (`tests/m68030/fast_path_machine.h`): pages of 4 and 8 KB, the four TTRs, PFLUSH, PTEST, CINV, CPUSH, MOVE16
   and both caches. It compares both ATCs, the replacement counters, the tags of the
