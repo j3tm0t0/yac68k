@@ -57,9 +57,11 @@ uint16_t srOf() {
 void checkStacking(const char* name, uint32_t sp, uint32_t size, int vector, int first = 0) {
     uint32_t seen = 0;
     bool once = true;
+    int vectorBytes = 0;
     for (int i = first; i < mem.count; i++) {
         const Call& c = mem.log[i];
         if (c.kind == 'r') {
+            vectorBytes += c.size;
             if (vector >= 0)
                 check(name, "function code of the vector", (unsigned long long)c.fc, 5); // UM 8-3
             if (vector >= 0)
@@ -74,6 +76,7 @@ void checkStacking(const char* name, uint32_t sp, uint32_t size, int vector, int
             else seen |= 1u << at;
         }
     }
+    if (vector >= 0) check(name, "bytes read (the vector)", (unsigned long long)vectorBytes, 4);
     expect(name, "the bytes written are not those of one frame", once && seen == (1u << size) - 1);
 }
 
@@ -226,11 +229,13 @@ void testAddressErrors() {
         {"BEQ.W, odd, not taken", CODE + 0x105, 0, 0, 2, {0x6700, 0x0103}},
         {"BEQ.L, odd, not taken", CODE + 0x105, 0, 0, 3, {0x67ff, 0x0000, 0x0103}},
         {"DBF, odd, taken", CODE + 0x105, 0, 0, 2, {0x51c9, 0x0103}},
+        {"DBNE, odd, not taken", CODE + 0x105, 0, 0, 2, {0x56c9, 0x0103}},
         {"DBT, odd, not taken", CODE + 0x105, 0, 0, 2, {0x50c9, 0x0103}},
         {"JMP (A0), odd", 0x3001, 0, 0, 1, {0x4ed0}},
         {"JMP (xxx).L, odd", 0x12345, 0, 0, 3, {0x4ef9, 0x0001, 0x2345}},
         {"BSR.B, odd", CODE + 0x21, 4, 0, 1, {0x611f}},
         {"BSR.W, odd", CODE + 0x105, 4, 0, 2, {0x6100, 0x0103}},
+        {"BSR.L, odd", CODE + 0x105, 4, 0, 3, {0x61ff, 0x0000, 0x0103}},
         {"JSR (A0), odd", 0x3001, 4, 0, 1, {0x4e90}},
         {"RTS, odd", 0x2345, 0, 4, 1, {0x4e75}},
         {"RTR, odd", 0x2345, 0, 6, 1, {0x4e77}},
@@ -247,7 +252,7 @@ void testAddressErrors() {
                 const uint32_t at = k.words[0] == 0x4e77 ? 2 : 0;
                 mem.put(SSP + at, 4, k.target);
                 mem.put(USP + at, 4, k.target);
-                if (at) mem.put(SSP, 2, sr & 0x1f), mem.put(USP, 2, sr & 0x1f);
+                if (at) mem.put(SSP, 2, 0x0a), mem.put(USP, 2, 0x0a); // RTR: N and V
             }
             start(cpu, mem, sr, true);
             cpu.step();
@@ -258,10 +263,27 @@ void testAddressErrors() {
             check(name, "USP", r.usp, USP + (sr & S ? 0 : moved));
             if (k.push) check(name, "return address", mem.get((sr & S ? SSP : USP) - 4, 4), CODE + 2 * (uint32_t)k.n);
             check(name, "D1", r.d[1], k.words[0] == 0x51c9 ? 0x20041 : 0x20042);
-            if (checkFrame(name, cpu, mem, sp, 2, 3, sr, CODE, k.target & ~1u)) checkHandlerSr(name, cpu, sr);
+            const uint16_t loaded = k.words[0] == 0x4e77 ? (uint16_t)(sr | 0x0a) : sr; // RTR has popped the CCR
+            if (checkFrame(name, cpu, mem, sp, 2, 3, loaded, CODE, k.target & ~1u)) checkHandlerSr(name, cpu, loaded);
             checkHandlerRuns(name, 3, sp); // a traced instruction with an address error is not traced (UM 8-10)
             mem.undo();
         }
+    // DBF whose count expires does not branch either, and has counted
+    {
+        const char* name = "DBF, odd, count expired";
+        const uint16_t w[] = {0x51c9, 0x0103};
+        program(mem, w, 2);
+        start(cpu, mem, 0x2000);
+        Registers r;
+        cpu.getRegisters(r);
+        r.d[1] = 0;
+        cpu.setRegisters(r);
+        cpu.step();
+        checkFrame(name, cpu, mem, SSP - 12, 2, 3, 0x2000, CODE, CODE + 0x104);
+        cpu.getRegisters(r);
+        check(name, "D1", r.d[1], 0xffff);
+        mem.undo();
+    }
     // An odd vector: the first frame, then the address error (UM 8-7)
     const struct {
         const char* name;
@@ -375,6 +397,11 @@ void testRte() {
                                 expect(name, "a read outside SR, PC and format",
                                        mem.log[i].addr >= SSP &&
                                            mem.log[i].addr + (uint32_t)mem.log[i].size <= SSP + 8);
+                        // The format word is looked at before SR and the upper half of the PC are read (UM 8-19)
+                        for (int i = 0; i < mem.count && !size; i++)
+                            expect(name, "SR read with an invalid format",
+                                   mem.log[i].kind != 'r' || mem.log[i].addr + (uint32_t)mem.log[i].size <= SSP ||
+                                       mem.log[i].addr >= SSP + 4);
                         // The format first, then the PC. The new frame has the SR of before RTE and the PC of RTE, and
                         // lies below the old one, because the SSP moves only with a valid format and PC (UM 8-19)
                         if (!size || odd) {
@@ -448,7 +475,8 @@ void testTrace() {
                 cpu.step();
                 cpu.getRegisters(b);
                 expect(name, "bit 14 of the SR changed the instruction",
-                       a.pc == b.pc && a.sr == b.sr && a.ssp == b.ssp && a.usp == b.usp);
+                       a.pc == b.pc && a.sr == b.sr && a.ssp == b.ssp && a.usp == b.usp &&
+                           memcmp(a.d, b.d, sizeof a.d) == 0 && memcmp(a.a, b.a, sizeof a.a) == 0);
                 mem.undo();
                 for (int bit14 = 0; bit14 < 2; bit14++) {
                     program(mem, op, ext);
@@ -464,13 +492,17 @@ void testTrace() {
                         checkHandlerRuns(name, v, a.ssp);
                     } else {
                         traced++;
-                        // MOVE from SR reads T, the only difference
+                        // MOVE from SR reads T, the only difference: in Dn or in memory
                         const bool readsSr = (op & 0xffc0) == 0x40c0;
+                        if (readsSr && !(op & 0x38)) {
+                            check(name, "the SR read", b.d[op & 7], a.d[op & 7] | T);
+                            b.d[op & 7] = a.d[op & 7];
+                        }
                         if (checkFrame(name, cpu, mem, a.ssp - 12, 2, 9, (uint16_t)(a.sr | T), a.pc, CODE)) {
                             checkHandlerSr(name, cpu, a.sr);
                             expect(name, "the traced instruction left other registers",
-                                   readsSr || (memcmp(a.d, b.d, sizeof a.d) == 0 &&
-                                               memcmp(a.a, b.a, sizeof a.a) == 0 && a.usp == b.usp));
+                                   memcmp(a.d, b.d, sizeof a.d) == 0 && memcmp(a.a, b.a, sizeof a.a) == 0 &&
+                                       a.usp == b.usp);
                             for (int i = 0; i < changes && i < 256 && !readsSr; i++)
                                 if (where[i] - (a.ssp - 12) >= 12)
                                     expect(name, "the traced instruction left other bytes",
@@ -561,6 +593,7 @@ void testInterrupts() {
             cpu.step();
             if (level > mask || level == 7) {
                 checkInterrupt(name, SSP - 8, sr, CODE, level);
+                check(name, "acknowledge cycles", (unsigned long long)mem.acks, 1);
                 check(name, "level of the acknowledge cycle", (unsigned long long)mem.ackLevel,
                       (unsigned long long)level);
             } else {
@@ -628,6 +661,43 @@ void testInterrupts() {
         mem.undo();
     }
     mem.cpu = nullptr;
+    // Level 7 (UM 8-12, 8-13, Figure 8-3). Without mem.cpu the request stays after the acknowledge cycle
+    {
+        const char* name = "level 7 held, then again";
+        mem.put(handler(31) + 14, 2, RTE);
+        program(mem, NOP, NOP);
+        start(cpu, mem, 0x2500);
+        cpu.setIPL(7);
+        cpu.step();
+        checkInterrupt(name, SSP - 8, 0x2500, CODE, 7);
+        for (uint32_t i = 1; i <= 3; i++) {
+            cpu.step();
+            check(name, "PC (level 7 stays: no second interrupt)", pcOf(), handler(31) + 2 * i);
+        }
+        cpu.setIPL(3);
+        cpu.step();
+        check(name, "PC (level 3 with mask 7)", pcOf(), handler(31) + 8);
+        cpu.setIPL(7); // a transition
+        cpu.step();
+        checkInterrupt(name, SSP - 16, 0x2700, handler(31) + 8, 7);
+        mem.undo();
+        for (int rte = 0; rte < 2; rte++) { // a level comparison when the mask is lowered
+            name = rte ? "level 7 held, RTE lowers the mask" : "level 7 held, MOVE to SR lowers the mask";
+            program(mem, NOP, NOP);
+            mem.put(handler(31) + 2, 4, rte ? 0x4e734e71u : 0x46fc2600u);
+            start(cpu, mem, 0x2500);
+            cpu.setIPL(7);
+            cpu.step();
+            cpu.step();
+            cpu.step();
+            check(name, "PC (before the second interrupt)", pcOf(), rte ? CODE : handler(31) + 6);
+            cpu.step();
+            if (rte) checkInterrupt(name, SSP - 8, 0x2500, CODE, 7);
+            else checkInterrupt(name, SSP - 16, 0x2600, handler(31) + 6, 7);
+            mem.undo();
+        }
+        cpu.setIPL(0);
+    }
 }
 
 // ---- No interrupt before the first instruction of a handler (UM 8-3, 8-14, 7-34, 11-1) ----
@@ -790,7 +860,9 @@ void testFirstInstruction() {
         mem.raiseOnWrite = 4;
         cpu.run(200);
         check(name, "acknowledge cycles", (unsigned long long)mem.acks, 0);
-        check(name, "SSP", mem.get(SSP - 2, 2), formatWord(0, 32));
+        Registers r;
+        cpu.getRegisters(r);
+        check(name, "SSP", r.ssp, SSP - 8);
         check(name, "SR", srOf(), 0x2700);
         mem.undo();
         start(cpu, mem, 0x2000);
@@ -811,7 +883,7 @@ void testFirstInstruction() {
             cpu.step();
             // Level 7 asserted before reset ended: whether it counts as a change is not in the manual
             if (level < 7) check(name, "PC (no interrupt)", pcOf(), CODE + 4);
-            else if (!before) checkInterrupt(name, SSP - 8, 0x2700, CODE + 2, 7);
+            else if (!before) checkInterrupt(name, SSP - 8, (uint16_t)(0x2700 | (srOf() & 0x1f)), CODE + 2, 7);
             cpu.setIPL(0);
             mem.undo();
         }
@@ -906,8 +978,26 @@ void testPriorities() {
         mem.undo();
     }
     {
-        // Requested in a TRAP: the TRAP's exception first (group 3 before 4.1). Requested in a DIV by zero, a CHK:
-        // testFirstInstruction(). An illegal instruction, group 2, before the interrupt that comes in it: the same
+        // The interrupt is requested while the instruction reads its operand, before it finds its exception
+        const struct {
+            const char* name;
+            uint16_t op;
+            int vector;
+        } kReads[] = {{"CHK.W (A0),D1 with an interrupt", 0x4390, 6}, {"DIVU.W (A0),D1 with an interrupt", 0x82d0, 5}};
+        for (const auto& k : kReads) {
+            program(mem, k.op, NOP);
+            mem.put(0x3000, 2, 0);
+            start(cpu, mem, 0xa000);
+            mem.raiseOnRead = 5;
+            cpu.step();
+            checkFrame(k.name, cpu, mem, SSP - 12, 2, k.vector, (uint16_t)mem.get(SSP - 12, 2), CODE + 2, CODE);
+            cpu.step();
+            cpu.step();
+            checkInterrupt(k.name, SSP - 20, mem.get(SSP - 12, 2) & 0x3fff, handler(k.vector) + 2, 5);
+            mem.undo();
+        }
+    }
+    {
         const char* name = "a traced STOP with an interrupt pending";
         const uint16_t w[] = {0x4e72, 0x2000};
         program(mem, w, 2);
@@ -992,6 +1082,16 @@ void testOpcodeMap() {
                     else if (unimplementedInteger(op, ext, odd != 0)) e = Expected{kLater, 0};
                     if (e.rule == kLater) {
                         later++;
+                        if ((sr & S) && op >= 0xf000 && lineF(op, false).vector == 8) {
+                            program(mem, op, ext);
+                            start(cpu, mem, sr, odd != 0);
+                            cpu.step();
+                            char text[64];
+                            snprintf(text, sizeof text, "opcode %04x, supervisor", op);
+                            expect(text, "a privilege violation in supervisor mode", vectorOf(pcOf()) != 8);
+                            mem.undo();
+                            if (cpu.stopped() || cpu.halted()) cpu.reset();
+                        }
                         continue;
                     }
                     if (e.rule == kAs040 && !other) continue;
@@ -1172,6 +1272,7 @@ void testLocked() {
             r.d[2] = 0x11223344;
             cpu.setRegisters(r);
             mem.locks = mem.unlocks = 0;
+            mem.countAtLock = mem.countAtUnlock = -1;
             cpu.step();
             cpu.getRegisters(r);
             if (check(name, "bus cycles", (unsigned long long)mem.count, 2)) {
@@ -1186,7 +1287,8 @@ void testLocked() {
             if (!tas) {
                 check(name, "D1 (the value read)", r.d[1], value);
                 check(name, "Z", r.sr & 4, match ? 4 : 0);
-                check(name, "busLock() calls", (unsigned long long)(mem.locks * 16 + mem.unlocks), 0x11);
+                expect(name, "not one busLock(true) before the read and one busLock(false) after the write",
+                       mem.locks == 1 && mem.unlocks == 1 && mem.countAtLock == 0 && mem.countAtUnlock == 2);
             }
             mem.undo();
         }

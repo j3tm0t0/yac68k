@@ -95,6 +95,7 @@ public:
     int jN = 0;
     m68k::Cpu* cpu = nullptr;
     int raiseOnWrite = 0; // the interrupt level that the next data write requests
+    int raiseOnRead = 0;  // the same for the next data read
 
     void set8(uint32_t a, uint8_t v) {
         a &= MASK;
@@ -128,6 +129,10 @@ public:
     uint32_t in(uint32_t a, int size, int fc) {
         const uint32_t v = get(a, size);
         note('r', size, a, v, fc);
+        if (raiseOnRead && cpu && (fc & 3) != 2) {
+            cpu->setIPL(raiseOnRead);
+            raiseOnRead = 0;
+        }
         return v;
     }
     void out(uint32_t a, int size, uint32_t v, int fc) {
@@ -147,7 +152,11 @@ public:
     int port = 32;
     int portWidth(uint32_t, int) override { return port; }
     int locks = 0, unlocks = 0;
-    void busLock(bool on) override { (on ? locks : unlocks)++; }
+    int countAtLock = -1, countAtUnlock = -1; // accesses in the log before the last busLock() calls
+    void busLock(bool on) override {
+        (on ? locks : unlocks)++;
+        (on ? countAtLock : countAtUnlock) = count;
+    }
     // CPU space: counted. Answers with answerValue, not at all, or with Cpu::busError()
     int cpuReads = 0, cpuWrites = 0;
     uint32_t cpuAddr = 0, answerValue = 0;
@@ -247,7 +256,8 @@ inline void start(m68k::Cpu& cpu, Mem& mem, uint16_t sr, bool odd = false) {
     expect("start", "setControlRegisters() refused", cpu.setControlRegisters(c));
     cpu.setRegisters(r);
     if (cpu.model() == Model::M68060) releaseInterrupts(cpu);
-    mem.count = mem.cpuReads = mem.cpuWrites = mem.acks = mem.raiseOnWrite = mem.nextLevel = 0;
+    mem.count = mem.cpuReads = mem.cpuWrites = mem.acks = mem.ackLevel = 0;
+    mem.raiseOnWrite = mem.raiseOnRead = mem.nextLevel = 0;
 }
 
 struct Storage {

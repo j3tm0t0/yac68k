@@ -12,9 +12,12 @@
 // - Bit 14 of the SR reads 0 (design; UM Figure 3-4 has a 0 there, but 11-5 speaks of a "change of flow trace
 //   encoding").
 // - Bits 8-0 of URP and SRP read 0 (UM 4-3: "must be zero"; D-21: "unimplemented bits are read as zeros").
-// - SL and SLE of BUSCR can be written (UM 7-4 names no bit that cannot).
+// - SL and SLE of BUSCR can be written (UM 7-4 names no bit that cannot), and its reserved bits 27-0 read 0 (D-21).
 // - An undefined MOVEC code in user mode is an illegal instruction, by Table 8-3 (2.2 before 2.3).
 // - Reset clears M. It keeps what the manual does not name: SFC, DFC, USP, URP, SRP and the other bits of the TTRs.
+//
+// BUSCR and PCR are tested as registers only: the copy of L and LE to SL and SLE on an exception (UM 7-5) is a later
+// step (#195), and so is what DFP does (#190; software has to run FNOP before it sets DFP, UM 3-6).
 //
 // Written without reading the core.
 #include "model_bus.h"
@@ -512,13 +515,11 @@ void testReset() {
             if (code == 0x808) want = PCR_ID;
             check(name, kRegisters[i].name, now[i], want);
         }
-        // Two long words at 0 and 4, no frame (UM 8-13)
-        int bytes = 0;
-        for (int i = 0; i < mem.count; i++) {
-            expect(name, "an access other than reads of the vectors", mem.log[i].kind == 'r' && mem.log[i].addr < 8);
-            bytes += mem.log[i].size;
-        }
-        check(name, "bytes read as data: the two vectors (UM 8-3)", (unsigned long long)bytes, 8);
+        // Two long-word reads of data, at 0 and then at 4, and no frame (UM 8-3, 8-13)
+        if (check(name, "accesses in data space", (unsigned long long)mem.count, 2))
+            for (int i = 0; i < 2; i++)
+                expect(name, "not the read of a vector", mem.log[i].kind == 'r' && mem.log[i].size == 4 &&
+                                                             mem.log[i].addr == 4 * (uint32_t)i && mem.log[i].fc == 5);
         clearAll(cpu);
     }
 }
