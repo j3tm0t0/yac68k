@@ -1,7 +1,6 @@
 // MC68040: address translation, Core<MODEL> with MODEL == 4 (included from m68k_core.inc). Source: M68040 User's Manual
 // (UM40) section 3, 7-26 and 8.4.6. The registers, both ATCs and the counters are in M68040Unit.
 //
-// They also give the cache mode of the access (src/m68040_cache.inc).
 // An operand is translated once for each page that it touches, before its first bus cycle; an instruction fetch once
 // per long word. translate040_ is false while TC and the four TTRs are off: then no address changes. In this order:
 // - MOVES with function code 0, 3, 4 or 7: not translated (Table 3-2)
@@ -10,6 +9,7 @@
 // - the ATC, after a table search if it has no entry or a write finds M = 0 (Figures 3-9, 3-10, 3-22)
 // A read of TAS, CAS and CAS2 counts as a write (UM40 8-28). A fault is an access error with the ATC bit
 // (src/m68040_fault.inc). A failed search makes an entry too, with which every access faults until it is flushed.
+// With the address comes the cache mode of the page, for src/m68040_cache.inc.
 //
 // Choices where the manual is open:
 // - Both pages of an operand are translated before its first bus cycle, so that no part of it is done twice. On the
