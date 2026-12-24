@@ -157,9 +157,9 @@ cd build && ctest
   decimal round correctly for every operand. `tests/fpu_reduction_proof.py` does the same for the reduction of angles.
 - `hello`, `board`, `mc68881`, `fastpages_savestate`, and with the 68010 `m68010_paging`: the examples.
 - `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per instruction)
-  and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles]` runs
-  a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages), to
-  compare two builds by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux), which a busy
+  and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles] [model]` runs
+  a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages) on the
+  model (68000, 68010 or 68020; default 68000), to compare two builds or two models by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux), which a busy
   machine disturbs less than the time.
 - `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
   ([Speed](fpu.md#speed)).
