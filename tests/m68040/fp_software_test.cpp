@@ -50,6 +50,7 @@ struct Event { // what a handler of the user sees
     Extended fp[8];
     Extended operand;   // SNAN, OPERR, DZ: the source operand; OVFL, UNFL, INEX: the intermediate result
     bool unfinished;    // the state frame has an exception that nobody has dealt with yet
+    bool software;      // the exception is from the arithmetic of the package
     int destination;    // of that instruction, or -1
 };
 
@@ -222,6 +223,8 @@ private:
         memcpy(e.fp, i.fp, sizeof e.fp);
         e.operand = Extended{0, 0};
         e.unfinished = false;
+        e.software = is040_ && i.vector >= 49 && i.vector <= 54 && package.software;
+        if (i.vector >= 49 && i.vector <= 54) package.software = false;
         e.destination = -1;
         Image copy = i;
         if (!is040_) { // UM881 6-28: the exceptional operand
@@ -286,6 +289,9 @@ bool checkExtended(const char* name, const char* what, Extended got, Extended wa
     return false;
 }
 
+// Compared results of INEX alone: of unimplemented instructions and packed operands, of other unsupported operands
+unsigned long inexactResults[2];
+
 // What the user's handler finds in the state frame. word: the command word on the MC68881, word040: on the MC68040
 void checkOperand(const char* name, const Event& a, const Event& b, uint32_t word, uint32_t word040) {
     if (b.vector == 54 || b.vector == 52 || b.vector == 50) { // UM Table 9-16; UM881 6-7, 6-8, 6-14
@@ -298,11 +304,13 @@ void checkOperand(const char* name, const Event& a, const Event& b, uint32_t wor
     // of the instruction, and after UNFL not at all
     const bool memory = word >> 13 == 3;
     if (b.vector == 49) {
-        // The MC68881 has nothing defined for INEX alone (UM881 6-16). Of an emulated instruction the package gives the
-        // rounded result (choice)
-        const bool emulated = !memory && (word >> 10 == 0x13 || !fpsoftware::Package::native((uint16_t)word));
+        // The MC68881 has nothing defined for INEX alone (UM881 6-16). Of an instruction that the package has executed,
+        // also for an unsupported operand, it gives the rounded result (choice)
         const int n = word >> 7 & 7;
-        if (emulated && !(b.fpsr & 0x1800)) checkExtended(name, "result in the state frame", a.operand, a.fp[n]);
+        if (a.software && !memory && !(b.fpsr & 0x1800)) {
+            inexactResults[fpsoftware::Package::native((uint16_t)word) && word >> 10 != 0x13]++;
+            checkExtended(name, "result in the state frame", a.operand, a.fp[n]);
+        }
         return;
     }
     if (b.vector != 53 && b.vector != 51) return;
@@ -922,6 +930,8 @@ void testRandom(uint32_t count) {
         check("package", what, soft.package.handled[v] != 0, 1);
     }
     check("package", "OPERR of the largest negative integer came up", soft.package.notAnError != 0, 1);
+    check("package", "INEX alone of an unimplemented instruction came up", inexactResults[0] != 0, 1);
+    check("package", "INEX alone of an unsupported operand came up", inexactResults[1] != 0, 1);
 }
 
 } // namespace

@@ -311,9 +311,10 @@ public:
     // (docs/fpu.md), and nothing in the frame tells whether it was set before
     uint32_t statusBefore;
     unsigned long notAnError; // how often that happened
+    bool software; // for the test: the exception that the user's handler gets next is from this package's arithmetic
     Code code;
 
-    Package() : passed(0), traces(0), unexpected(0), userVectors(0), statusBefore(0), notAnError(0), code() {
+    Package() : passed(0), traces(0), unexpected(0), userVectors(0), statusBefore(0), notAnError(0), software(false), code() {
         memset(handled, 0, sizeof handled);
     }
 
@@ -362,6 +363,7 @@ public:
         } // else SNAN or OPERR that the user has enabled: nothing to correct
 
         const int vector = enabled(i);
+        if (!finished) software = vector && computed_;
         if (vector && computed_) {
             f.setException();
             if (vector == 53 || vector == 51 || vector == 49) f.setIntermediate(intermediate_);
