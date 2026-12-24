@@ -4,9 +4,9 @@
 // Not a pass/fail test: CI runs it on each compiler and prints the numbers (docs/platforms.md, Compilers).
 //
 //   yac68k_bench [seconds per measurement, default 1]
-//   yac68k_bench fixed bus|fast|step [million cycles, default 300]
+//   yac68k_bench fixed bus|fast|step [million cycles, default 300] [68000|68010|68020, default 68000]
 // The second form runs the mixed loop for a fixed number of emulated cycles (run() through the Bus, run() with fast
-// pages, or step() with fast pages) and prints nothing else, for comparing
+// pages, or step() with fast pages) on the given model, and prints nothing else, for comparing
 // builds with a fixed amount of work (for example with the instructions retired that `/usr/bin/time -l` or
 // `perf stat` report), which a shared or noisy machine does not disturb as much as the time.
 #include <stdio.h>
@@ -159,7 +159,7 @@ uint64_t loopCycles(m68k::Cpu& cpu, uint32_t loopPc) {
     return cpu.cycles() - c0;
 }
 
-int fixedWork(const char* mode, double mcycles) {
+int fixedWork(const char* mode, double mcycles, const char* model) {
     bool step = strcmp(mode, "step") == 0, fast = step || strcmp(mode, "fast") == 0;
     if (!fast && strcmp(mode, "bus") != 0) {
         fprintf(stderr, "fixed: mode is bus, fast or step\n");
@@ -171,6 +171,13 @@ int fixedWork(const char* mode, double mcycles) {
     }
     m68k::Cpu cpu(&board);
     board.cpu = &cpu;
+    const m68k::Model m = strcmp(model, "68010") == 0   ? m68k::Model::M68010
+                          : strcmp(model, "68020") == 0 ? m68k::Model::M68020
+                                                        : m68k::Model::M68000;
+    if ((m == m68k::Model::M68000 && strcmp(model, "68000") != 0) || !cpu.setModel(m)) {
+        fprintf(stderr, "fixed: model is 68000, 68010 or 68020, and must be in the build\n");
+        return 2;
+    }
     load(kWork, sizeof kWork / sizeof kWork[0]);
     if (fast) {
         cpu.setFastPage(false, 0, board.ram, board.ram);
@@ -190,7 +197,7 @@ int fixedWork(const char* mode, double mcycles) {
 
 int main(int argc, char** argv) {
     if (argc > 1 && strcmp(argv[1], "fixed") == 0)
-        return fixedWork(argc > 2 ? argv[2] : "bus", argc > 3 ? atof(argv[3]) : 300);
+        return fixedWork(argc > 2 ? argv[2] : "bus", argc > 3 ? atof(argv[3]) : 300, argc > 4 ? argv[4] : "68000");
     double seconds = argc > 1 ? atof(argv[1]) : 1.0;
     if (seconds <= 0) seconds = 1.0;
     m68k::Cpu cpu(&board);

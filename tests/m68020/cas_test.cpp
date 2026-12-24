@@ -413,18 +413,18 @@ struct Cas2Case {
 
 void testCas2() {
     const Cas2Case cases[] = {
-        {"CAS2.W equal", 2, 0x1111, 0x2222, 0xaaaa1111, 0xbbbb2222, 0x33333333, 0x44444444},
-        {"CAS2.L equal", 4, 0x11111111, 0x22222222, 0x11111111, 0x22222222, 0x33333333, 0x44444444},
+        {"CAS2.W equal", 2, 0x1111, 0x2222, 0xaaaa1111, 0xbbbb2222, 0x33333333, 0x44444444, false},
+        {"CAS2.L equal", 4, 0x11111111, 0x22222222, 0x11111111, 0x22222222, 0x33333333, 0x44444444, false},
         // The first comparison fails: flags of the first, both Dc loaded
-        {"CAS2.W first differs", 2, 0x1111, 0x2222, 0xaaaa1112, 0xbbbb2222, 0x33333333, 0x44444444},
-        {"CAS2.L first differs, N C", 4, 0x00000000, 0x22222222, 0x00000001, 0x22222222, 0x33333333, 0x44444444},
+        {"CAS2.W first differs", 2, 0x1111, 0x2222, 0xaaaa1112, 0xbbbb2222, 0x33333333, 0x44444444, false},
+        {"CAS2.L first differs, N C", 4, 0x00000000, 0x22222222, 0x00000001, 0x22222222, 0x33333333, 0x44444444, false},
         // The first matches, the second fails: flags of the second
-        {"CAS2.W second differs, V", 2, 0x1111, 0x8000, 0xaaaa1111, 0xbbbb0001, 0x33333333, 0x44444444},
-        {"CAS2.L second differs", 4, 0x11111111, 0x22222222, 0x11111111, 0x22222223, 0x33333333, 0x44444444},
+        {"CAS2.W second differs, V", 2, 0x1111, 0x8000, 0xaaaa1111, 0xbbbb0001, 0x33333333, 0x44444444, false},
+        {"CAS2.L second differs", 4, 0x11111111, 0x22222222, 0x11111111, 0x22222223, 0x33333333, 0x44444444, false},
         // Both fail
-        {"CAS2.L both differ", 4, 0x11111111, 0x22222222, 0x11111110, 0x22222220, 0x33333333, 0x44444444},
+        {"CAS2.L both differ", 4, 0x11111111, 0x22222222, 0x11111110, 0x22222220, 0x33333333, 0x44444444, false},
         // Both fail with different flags: those of the first (N C), not of the second (V)
-        {"CAS2.L both differ, N C", 4, 0x00000000, 0x80000000, 0x00000001, 0x00000001, 0x33333333, 0x44444444},
+        {"CAS2.L both differ, N C", 4, 0x00000000, 0x80000000, 0x00000001, 0x00000001, 0x33333333, 0x44444444, false},
         // Du1 = Du2 with different destinations: both written with it
         // Du1 = Du2, one register (D3 in both extension words): both destinations get it; D4 is not used
         {"CAS2.L equal, Du1 = Du2", 4, 0x11111111, 0x22222222, 0x11111111, 0x22222222, 0x55555555, 0x66666666, true},

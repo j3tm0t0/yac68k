@@ -26,14 +26,14 @@
 // checked; the entry word is read with the program space function code; for type $00 the saved access level is 0 (no
 // CAL is read). UM 9-19 says the SP is not saved for type $00 with opt 000, but UM 8.2.16 counts 6 writes for type
 // $00: the saved SP is written in every case; the frame is written from its highest long word down; a change of stack
-// copies the arguments one byte at a time, from the lowest address. Timing: the bus cycles only, until M10.10.
+// copies the arguments one byte at a time, from the lowest address. The time: UM 8-38 (src/m68020_timing.inc).
 
 namespace m68k {
 namespace detail {
 
 // One access to the access control registers. False if the Bus did not answer or called Cpu::busError()
 template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::moduleAccess(uint32_t reg, int size, bool write, uint32_t& v) {
-    cycles_ += 4;
+    plainCycle(write);
     // volatile: the values live across setjmp (a longjmp back may leave other locals with stale values)
     volatile const uint32_t a = 0x10000u | reg;
     volatile const int n = size;
@@ -67,6 +67,7 @@ static inline bool moduleKindValid(uint32_t head) {
 }
 
 template <int MODEL> void Core<MODEL>::opCallm(uint16_t op) {
+    t020_.var = 0; // type $00 for the timing, until a type $01 call sets more
     const uint32_t count = readExt() & 0xff;
     const int mode = MODE, reg = REG;
     const uint32_t desc = ea<4>(mode, reg);
@@ -94,9 +95,13 @@ template <int MODEL> void Core<MODEL>::opCallm(uint16_t op) {
         if (!moduleAccess(0x04, 1, false, status)) return moduleFormatError();
         if (status == 0 || status > 7) return moduleFormatError(); // Table 9-6: invalid or undefined
         level = cal;
+        t020_.var = 1; // the timing's case (src/m68020_timing.inc)
         if (status >= 4) { // a change of stack: the new SP from the descriptor, and the arguments (opt 000) copied
             sp = read<4>(desc + 12, prog);
+            t020_.var = 2;
             if ((head >> 29) == 0) {
+                t020_.var = 3;
+                t020_.n = (uint16_t)count;
                 sp -= count;
                 for (uint32_t i = 0; i < count; i++) write<1>(sp + i, read<1>(oldSp + i));
             }
@@ -124,6 +129,7 @@ template <int MODEL> void Core<MODEL>::opCallm(uint16_t op) {
 }
 
 template <int MODEL> void Core<MODEL>::opRtm(uint16_t op) {
+    t020_.var = 0;
     const int rn = op & 15;
     const uint32_t sp = a_[7];
     const uint32_t head = read<4>(sp);
@@ -138,6 +144,7 @@ template <int MODEL> void Core<MODEL>::opRtm(uint16_t op) {
     if ((head >> 24 & 0x1f) == 1) {
         // UM 9.8.2: the saved SP, then the saved access level to DAL and the status
         newSp = read<4>(sp + 20);
+        t020_.var = 1;
         uint32_t dal = (head >> 16) & 0xff, status = 0;
         if (!moduleAccess(0x0c, 1, true, dal)) return moduleFormatError();
         if (!moduleAccess(0x04, 1, false, status)) return moduleFormatError();

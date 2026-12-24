@@ -64,9 +64,11 @@ template <int MODEL> void Core<MODEL>::writeFrame020(int format, int vector, uin
 }
 
 // A group 1 or 2 exception (exception() with MODEL >= 2): frame $0 or $2 on the active supervisor stack, the MSP if
-// M = 1 (only interrupts change M). pushPc is the stacked PC
+// M = 1 (only interrupts change M). pushPc is the stacked PC. The trace (vector 9) comes here only when traced020():
+// its callers, execOne() and copResume(), ask before they start the trace's unit
 template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc, int idleBefore, int format) {
-    if (vector == 9 && !traced020()) return;
+    t020_.exc = (int16_t)vector; // the unit's time (src/m68020_timing.inc); a unit takes at most one exception here
+    t020_.special = true;
     stopped_ = false; // exception processing ends the stopped state (e.g. a trace of STOP: UM 6-10)
     updateAttention();
     setFaultPc(pc_); // PC stacked by an address or bus error on the stack writes
@@ -93,7 +95,7 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
     imask_ = level;
     updateAttention();
     idle(4);
-    cycles_ += 4; // the acknowledge cycle
+    plainCycle(false); // the acknowledge cycle
     int vec;
     if (YAC68K_SETJMP(iackAbort_)) {
         vec = 24; // a bus error in the acknowledge cycle: spurious interrupt (UM 6-17)
@@ -135,12 +137,16 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
 // A chain of throwaway frames is followed at most 8 deep; a ninth is a format error. The manual sets no limit, but a
 // forged chain (memory full of $1 frames) would otherwise never end (a choice). The format error is in priority group
 // 2 with the traps (UM Table 6-4), so a traced RTE that takes it is followed by the trace exception, as TRAP is
+static const uint8_t RTE_FORMAT_ERROR = 16; // t020_.var after RTE took the format error (src/m68020_timing.inc)
+
 template <int MODEL> void Core<MODEL>::rte020() {
     for (int depth = 0;; depth++) {
         const uint32_t sp = a_[7];
         const uint32_t hi = read<4>(sp);     // SR, PC high word
         const uint32_t lo = read<4>(sp + 4); // PC low word, format word
         const int format = (int)(lo >> 12) & 15;
+        t020_.var = (uint8_t)format; // the timing's case: the last frame, after n throwaway frames
+        t020_.n = (uint16_t)depth;
         const uint16_t sr = (uint16_t)(hi >> 16);
         if (format == 1 && depth < 8) {
             a_[7] = sp + 8;
@@ -154,6 +160,7 @@ template <int MODEL> void Core<MODEL>::rte020() {
             jump(hi << 16 | lo >> 16);
             return;
         }
+        t020_.var = RTE_FORMAT_ERROR; // the timing: no row
         exception(14, frameInstr_, 4);
         return;
     }

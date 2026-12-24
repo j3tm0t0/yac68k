@@ -29,7 +29,10 @@ template <int MODEL> uint32_t Core<MODEL>::fetchLong030(uint32_t addr, int fc) {
     if (c.hit(addr, tag) && !(atcBad_ && atcBlocks(addr, fc))) return c.data[c.slot(addr)];
     xlatCi_ = false; // translate() sets it when TTx or the ATC translates
     if (!(cacr_ & 2)) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
+    t020_.fetching = true; // as in fetchLong020()
     const uint32_t v = readCycles<4>(addr, fc);
+    t020_.fetching = false;
+    t020_.fetchLongs++;
     fillSlot_ = 0;
     if (!(cacr_ & 2) && !xlatCi_) c.store(addr, tag, v);
     return v;

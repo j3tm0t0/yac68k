@@ -9,12 +9,14 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
-- The 68010, not complete yet: it is in the library only when that is built with `YAC68K_WITH_68010` (off by default).
-  So far: the vector base register, SFC and DFC, exception frames with a format word, all new instructions (MOVEC,
-  MOVES, RTD, BKPT, MOVE from CCR), MOVE from SR as a privileged instruction, the timing outside loop mode, and the
-  frame of bus and address errors, and RTE of that frame continuing the instruction ([README](README.md#cpu-model), #81,
-  #98, #105, #108, #110, #125). The 68010 runs slower than the 68000 for the same work (`yac68k_bench fixed`): +34 %
-  instructions and +70 % cycles through the bus, +36 % and +124 % with fast pages. The 68000 is unchanged.
+- The 68010: in the library only when that is built with `YAC68K_WITH_68010` (off by default). The vector base
+  register, SFC and DFC, exception frames with a format word, all new instructions (MOVEC, MOVES, RTD, BKPT, MOVE from
+  CCR), MOVE from SR as a privileged instruction, the timing of UM section 9, the frame of bus and address errors, RTE of
+  that frame continuing the instruction, and loop mode ([docs/m68010.md](docs/m68010.md), #81, #98, #105, #108, #110,
+  #125, #212). The 68010 runs slower than the 68000 for the same work (`yac68k_bench fixed <mode> 2000 68010` against `68000`,
+  instructions retired): +35 % through the bus, +42 % with fast pages, +35 % with `step()`. The 68000 is unchanged.
+- `docs/m68010.md` (the 68010, and what this library chose where the manuals are open) and
+  `examples/m68010_paging.cpp` (demand paging with RTE continuing the instruction) (#79).
 - `Bus::cpuSpaceRead()` and `Bus::cpuSpaceWrite()`, for the CPU space cycles of the 68010 and later models. They have
   defaults, so a class derived from `Bus` needs no change (#105).
 - An MC68881 or MC68882 as a memory-mapped peripheral: `m68k::Mc68881` in `yac68k/mc68881.h`, with FSAVE, FRESTORE,
@@ -54,10 +56,15 @@ the changes listed under "Unreleased".
   (`VERSION` 1). `sizeof(Cpu)` grows by 536 bytes on a 64-bit host (#41).
 - The 68020's CALLM and RTM, with module descriptors of type $00 and $01; type $01 uses CPU space type 1 through
   `Bus::cpuSpaceRead()` / `cpuSpaceWrite()`; a format error of either is traced, as that of RTE (#43).
+- The 68020's timing, from the tables of UM section 8: the cache-case time of each instruction and effective
+  address, more for code fetched from the Bus and for extra bus cycles, less the overlap after a write. It replaces
+  the 2-clock minimum and the 4 clocks per bus cycle. `cycles()` never goes back. `CpuState` version 5 adds
+  `overlap` (#42).
 - The 68020's exceptions: frames $0, $1 (throwaway, for an interrupt with M = 1) and $2, written as ascending long
   words, RTE of these frames with the format error for others, and the trace of a change of flow (T0).
   `sizeof(Cpu)` grows by 8 bytes (#39).
-- `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
+- `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr`, `caar`, and for the 68010's loop mode `loopActive`,
+  `loopOp` and `loopStart`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
 - The 68030's instruction cache: 16 lines of 4 long words with logical tags, CACR's EI, FI, CEI and CI, CDIS
   (`setCacheDisabled()` now also on the 68030), CIOUT from TTx and the ATC. Fills are single long words (no bursts yet).

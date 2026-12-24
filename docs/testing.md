@@ -59,9 +59,15 @@ cd build && ctest
   RTE. The handler is an RTE, with RR clear, or after doing the cycle itself with RR set. The registers after the RTE,
   the bus cycles from the faulted one on, and the memory that the instruction writes must be those of the run without a
   fault, and the log must fit the frame. Left out: the opcodes whose run without a fault halts, takes an address error
-  or leaves SSP odd or low, and the runs where the instruction reads or writes data below SP under the frame that it has
-  not pushed with -(A7) (README: the frame overwrites it, as an interrupt's would). Its -(A7) operands are compared: the
-  frame goes below them.
+  or leaves SSP odd or low, and the runs where the frame covers data below SP that the instruction has not pushed with
+  -(A7) and that it wrote before the fault or reads after it (docs/m68010.md: the frame overwrites it, as an
+  interrupt's would; 16 runs). Its -(A7) operands are compared: the frame goes below them.
+- `m68010_push_fault_test` (with `YAC68K_WITH_68010`): a push to -(A7) (MOVE, PEA, JSR, BSR, LINK) with SSP at $8000,
+  0, $01000000 and 4, each write of the push failed in turn and done by the handler (RR set), and a later bus cycle
+  of the instruction failed again: the registers and the pushed bytes are as without the faults.
+- `address_boundary_test`: MOVE and MOVEM with (An)+ and -(An), on A0 and A7, at addresses around $01000000,
+  $00000000 and $00FFF000; on the 68000 without faults, and with the 68010 each data cycle failed once in turn. The
+  expected values come from the address arithmetic.
 - `m68010_exception_test`, `m68010_fault_test`, `m68010_loop_test`, `m68010_timing_test`,
   `m68010_timing_tables_test` (with `YAC68K_WITH_68010`, in `tests/m68010/`): tests of the 68010 written from the
   manuals alone, apart from the core. Each runs in named groups (`--all`, a list of groups, `--no-clocks`); without
@@ -131,6 +137,11 @@ cd build && ctest
   indirect descriptors, FC lookup), and searches with TC values that PMOVE cannot enable
 - `m68020_module_test` (with `YAC68K_WITH_68020`): CALLM and RTM, compared with the same model: every option, type,
   register, number of arguments and access status, the module frame, and the accesses to the access level hardware
+- `m68020_timing_test` (with `YAC68K_WITH_68020`): the clocks of the instructions, exceptions, interrupts and traces
+  against a copy of the tables in the User's Manual: in the cache, without it, after a write and with wait states; the
+  worked examples; RTE of every frame, also behind throwaway frames; instructions of a scripted coprocessor, and line F
+  without one; the overlap in `CpuState`; and that `Cpu::cycles()` never goes back, also with faults, STOP and a halted
+  CPU
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7
@@ -179,11 +190,11 @@ cd build && ctest
   with the same option.
 - `tests/fpu_decimal_proof.py` (not a ctest test; Python 3, runs in CI): proves that the conversions from and to packed
   decimal round correctly for every operand. `tests/fpu_reduction_proof.py` does the same for the reduction of angles.
-- `hello`, `board`, `mc68881`, `fastpages_savestate`: the examples.
+- `hello`, `board`, `mc68881`, `fastpages_savestate`, and with the 68010 `m68010_paging`: the examples.
 - `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per instruction)
-  and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles]` runs
-  a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages), to
-  compare two builds by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux), which a busy
+  and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles] [model]` runs
+  a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages) on the
+  model (68000, 68010 or 68020; default 68000), to compare two builds or two models by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux), which a busy
   machine disturbs less than the time.
 - `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
   ([Speed](fpu.md#speed)).
