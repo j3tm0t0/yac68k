@@ -3423,9 +3423,7 @@
 @ m68040/cache_test
 
 [MC68040 caches: a failed push has no address in write-back 1]
-- frame[10] = a.addr;
-- for (int i = 0; i < 4; i++) frame[11 + i] = unit040_->failedPush_[i];
-+ for (int i = 0; i < 4; i++) frame[11 + i] = unit040_->failedPush_[i];
+- if (a.why & M68040Unit::PUSH) frame[10] = a.addr;
 @ m68040/cache_test
 
 [MC68040 caches: a tag ignores the page]
