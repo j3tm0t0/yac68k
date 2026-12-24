@@ -153,7 +153,7 @@ Choices where that manual is open. They hold until results from real hardware sh
 A program gives a `Cpu` this FPU as an `M68060Fpu`, in the library `yac68k::fpu_060`, which the core calls through
 pointers as for the 68040.
 
-### In the CPU
+### In the CPU of the MC68060
 
 `M68060Fpu::getRegisters()` and `setRegisters()` reach the registers as `m68k::M68060FpuRegisters`; `setRegisters()`
 returns false and changes nothing for a bit that does not exist, and leaves a pending exception pending. `Cpu::reset()`
@@ -186,12 +186,12 @@ Where the manual leaves something open:
 | Point | Manual | Here |
 |---|---|---|
 | FPU disabled: FSAVE and FRESTORE | "any attempt to execute a floating-point instruction" (3-5); Table 8-3 has line F (2.1) before the privilege violation (2.3) | vector 11, frame $4, in both modes |
-| FPU disabled: address for -(An) | An - 4 for extended precision (8-9) | as the manual; the address of the operand, An - size, for the other sizes, FSAVE and FRESTORE; 0 for an immediate operand |
+| FPU disabled: address for -(An) | An - 4 for extended precision (8-9) | as the manual, also for FMOVEM of FP registers; the address of the operand, An - size, for the other sizes, FMOVEM of control registers, FSAVE and FRESTORE; 0 for an immediate operand |
 | Frame $2: address and An for (An)+ and -(An) | "the calculated <ea>" (8-20) | the address of the operand, An - 12 for -(An) in extended precision; An does not change |
 | Frame $2 of FScc, FDBcc and FTRAPcc | not stated | the address of the operand of FScc in memory, which is not written, 0 otherwise. The extension words are read; Dn of FDBcc does not change |
 | Order of disabled FPU, pending exception and vector 60 | not stated | disabled, then pending, then vector 60 |
 | Order of the writes of FSAVE | not stated | from the lowest address up |
-| RTE from a frame $3 with an exception pending | taken at once (8-21) | any pending exception counts, also one that was not after an instruction; its frame has the address of the old frame. A handler that returns without FSAVE comes back to itself |
+| RTE from a frame $3 with an exception pending | taken at once (8-21) | any pending exception counts, also one that was not after an instruction; its frame has the address of the old frame. A handler that returns without FSAVE comes back to itself. Not with PCR.DFP = 1: the exception waits until the FPU is enabled |
 
 ## Registers and command words
 

@@ -748,7 +748,8 @@ bool start060(m68k::Cpu& cpu) {
   the instruction: FMOVEM.X with the list in Dn, FMOVEM.L of two or three control registers from an immediate, and an
   immediate operand in extended or packed precision. PCR.DFP = 1 turns the FPU off: every FP instruction, FSAVE and
   FRESTORE too in both modes, takes vector 11 with frame $4 (UM60 8-9), and the FPU keeps its registers and a pending
-  exception. The order of the checks, the frames and the choices are in [docs/fpu.md](docs/fpu.md#in-the-cpu-1).
+  exception. Its registers are not part of `CpuState`, as on the 68040. The order of the checks, the frames and the
+  choices are in [docs/fpu.md](docs/fpu.md#in-the-cpu-of-the-mc68060).
 - BKPT, MOVES, CAS without a match and an odd branch target are as on the 68040.
 - The instructions that the 68060 leaves to software (UM60 8-8, C-5) take the unimplemented integer instruction
   exception, vector 61, frame $0 with the address of the instruction: MOVEP, CHK2, CMP2, CAS2, MULU.L and MULS.L with
