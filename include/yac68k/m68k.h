@@ -124,6 +124,15 @@ public:
     // ordinary calls in between; TAS on memory calls tasRead / tasWrite in between (TAS Dn makes no bus cycle). The
     // 68000 and 68010 never call it. By default nothing.
     virtual void busLock(bool locked) { (void)locked; }
+    // The cache inhibit input of the 68040 (TCI): true if the line at addr is not to be cached. Asked once before the
+    // first read32() of a line that would go into a cache, with the address and function code of that call. Not for
+    // writes, for accesses that the MMU makes noncachable, for a fast page, or if the page's bus class decides
+    // (BusClass::cacheInhibit). By default everything is cachable
+    virtual bool cacheInhibit(uint32_t addr, int fc) {
+        (void)addr;
+        (void)fc;
+        return false;
+    }
 
 protected:
     // The defaults of read32 / write32: two 16-bit calls, high word first. In the library, so that the compiler does not
@@ -138,10 +147,13 @@ protected:
 struct WaitStates {
     uint8_t read8 = 0, read16 = 0, read32 = 0, write8 = 0, write16 = 0, write32 = 0;
 };
-// A class of 64 KB pages. portWidth: 8, 16 or 32 bits, or 0 (the default) to ask Bus::portWidth() for each bus cycle
+// A class of 64 KB pages. portWidth: 8, 16 or 32 bits, or 0 (the default) to ask Bus::portWidth() for each bus cycle.
+// cacheInhibit (68040): 1 cachable, 2 inhibited, or 0 (the default) to ask Bus::cacheInhibit(); a fast page is cachable
+// then
 struct BusClass {
     uint8_t portWidth = 0;
     WaitStates waits;
+    uint8_t cacheInhibit = 0;
 };
 
 struct Registers {
@@ -298,6 +310,7 @@ struct ExtHeader {
     uint8_t lowClass[256];                       // the class of each page of the first 16 MB
     uint8_t area[256];                           // per 16 MB area ([0] unused): its class, or AREA_DETAIL + block
     uint8_t blocks, used;                        // detail blocks in the memory, and taken
+    uint32_t classInhibit;                       // BusClass::cacheInhibit, 2 bits per class
 };
 constexpr size_t EXT_HEADER_SIZE = (sizeof(ExtHeader) + alignof(ExtDetail) - 1) / alignof(ExtDetail) * alignof(ExtDetail);
 constexpr int EXT_MAX_BLOCKS = 127;

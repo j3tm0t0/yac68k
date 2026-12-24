@@ -144,6 +144,7 @@ bool CpuCore::setExtension(void* memory, size_t size) {
         e->classWidth[c] = 0;
         for (int w = 0; w < 6; w++) e->classWaits[c][w] = 0;
     }
+    e->classInhibit = 0;
     for (int i = 0; i < 256; i++) e->lowClass[i] = e->area[i] = 0;
     size_t blocks = (size - EXT_HEADER_SIZE) / sizeof(ExtDetail);
     e->blocks = (uint8_t)(blocks > (size_t)EXT_MAX_BLOCKS ? EXT_MAX_BLOCKS : blocks);
@@ -155,6 +156,7 @@ bool CpuCore::setExtension(void* memory, size_t size) {
 bool CpuCore::setBusClass(int n, const BusClass& c) {
     if (!extMem_ || n < 0 || n >= ExtHeader::CLASSES) return false;
     if (c.portWidth != 0 && c.portWidth != 8 && c.portWidth != 16 && c.portWidth != 32) return false;
+    if (c.cacheInhibit > 2) return false;
     ext()->classWidth[n] = c.portWidth;
     const WaitStates& w = c.waits;
     uint8_t* d = ext()->classWaits[n];
@@ -164,6 +166,7 @@ bool CpuCore::setBusClass(int n, const BusClass& c) {
     d[3] = w.write8;
     d[4] = w.write16;
     d[5] = w.write32;
+    ext()->classInhibit = (ext()->classInhibit & ~(3u << (2 * n))) | (uint32_t)c.cacheInhibit << (2 * n);
     return true;
 }
 
