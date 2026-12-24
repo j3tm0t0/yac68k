@@ -201,7 +201,8 @@ has one, and `cpu.setModel(model)` switches to it, keeping the registers and the
 returns false and changes nothing if the build does not have the model, so check its result (GCC and Clang, and MSVC
 from C++17, warn when it is ignored). A switch to a model clears the registers it does not have: VBR, SFC and DFC for
 the 68000; the T0 and M bits of SR, CACR, CAAR and the supervisor stack pointer that M did not select for the 68000 and
-68010. A7 keeps its value.
+68010. A7 keeps its value. A change of model, also between the 68020 and the 68EC020, empties the instruction cache and
+ends the overlap that a write leaves to the next instruction (`CpuState::overlap`).
 
 The MC68010 (`Model::M68010`) is in the build when the core's sources are compiled with `YAC68K_WITH_68010` defined
 (CMake: `-DYAC68K_WITH_68010=ON`; the plain source lists or your own build: `-DYAC68K_WITH_68010` in the flags of the
@@ -211,7 +212,8 @@ timing, and what this library chose where the manuals are open.
 
 The MC68020 (`Model::M68020`) and the MC68EC020 (`Model::M68EC020`, the same CPU with 24 address bits) are in the build
 with `YAC68K_WITH_68020`, in the same ways (`-DYAC68K_WITH_68020=ON` in CMake). It is independent of
-`YAC68K_WITH_68010`. Both share one opcode table.
+`YAC68K_WITH_68010`. Both share one opcode table. The MC68030 (`Model::M68030`) is in the build with
+`YAC68K_WITH_68030` (`-DYAC68K_WITH_68030=ON`), independent of the other two.
 
 Each model adds its code and a 128 KB opcode table ([Platforms](docs/platforms.md)). In a build with more than one
 model, `step()` checks the model each time: with the 68000, `step()` takes 2-3% more instructions than in a build
@@ -289,8 +291,9 @@ differences:
   `extensionSize(n)` has room for `n` detail blocks (0 to 127): a 16 MB area above the first takes one when its pages
   differ in class, or for its fast pages. Detail blocks are not given back until the next `setExtension()`. The functions return
   false without a block or when no detail block is left. The block is configuration like the fast pages: it is not
-  part of `CpuState`, stays set across `setModel()`, and other models ignore it. `extensionSize(0)` is about 630 bytes,
-  each detail block 4.4 KB with 32-bit pointers (8.4 KB with 64-bit).
+  part of `CpuState`, stays set across `setModel()`, and the 68000 and 68010 ignore it (the 68030 uses it as the
+  68020 does). `extensionSize(0)` is about 630 bytes, each detail block 4.4 KB with 32-bit pointers (8.4 KB with
+  64-bit).
 - Words and longs may be at any address: only an instruction fetch from an odd address is an address error. Every long
   is written in ascending address order (the 68000 writes some low word first).
 - SR has T1 (bit 15), T0 (14), S (13) and M (12). `Registers::ssp` is the supervisor stack pointer that M selects:
@@ -441,7 +444,9 @@ differences:
     an instruction waits, `pc()` and `Registers::pc` give its address and `Registers::prefetch` its first two words, and
     `CpuState` holds the dialog (`copState` and the fields after it): a state saved then continues in another `Cpu`
     with the same coprocessor state. `setRegisters()`, `reset()` and any change of model (also between the 68020 and
-    the 68EC020) give the waiting instruction up: it runs again from its start.
+    the 68EC020) give the waiting instruction up. After a change of model it runs again from its start; after
+    `setRegisters()` the registers say what runs next, and after `reset()` the reset vector. `loadState()` takes the
+    dialog, or none, from the state it loads.
   - With T1 set, an instruction is traced when the coprocessor has finished it; a post-instruction exception is
     stacked below the trace frame, as a trap is. With T0 only, cpGEN is never traced (UM20 7.5.2.5: only the transfer
     status register and scanPC primitive, which is not served, would make it a change of flow), and a conditional
@@ -456,6 +461,37 @@ differences:
     This is a choice.
   - Not yet: continuing an instruction after a bus error in the middle of its dialog (#40).
 - Not yet: the bus and address error frames $A and $B (bus and address errors still stack the 68000's frame).
+
+The 68030 is at its start (#16); for now it runs as the 68020 above, with these differences (MC68030 User's Manual,
+third edition, "UM30"):
+
+- CALLM and RTM are illegal instructions (UM30 12-4).
+- Coprocessor ID 0 is its MMU, not a coprocessor (UM30 1-13, 10-4): no line F word with ID 0 makes a coprocessor
+  access. None of them is a PMMU instruction yet. Each takes the rule for the encodings that the 68030 does not
+  support (UM30 8-10, 9-64, 12-4): a privilege violation in user mode, a line F exception in supervisor mode. A frame
+  $9 or a saved state with a dialog of coprocessor 0 is refused (format error, `loadState()` false). The other IDs
+  reach coprocessors as on the 68020.
+- CACR keeps EI (bit 0), FI (1), IBE (4), ED (8), FD (9), DBE (12) and WA (13); the other bits read 0 (UM30 6-20).
+  The caches themselves are not there yet: the bits have no effect, and `setCacheDisabled()`, `saveCacheState()` and
+  `loadCacheState()` return false. Instructions are fetched as long words through the holding register, as on the
+  68020, but never from a cache.
+- The MMU registers TC, CRP, SRP, TT0, TT1 and MMUSR, in `m68k::MmuRegisters` with `getMmuRegisters()` and
+  `setMmuRegisters()`. The layouts are those of UM30 Figures 9-35 to 9-38; bits that the manual shows as 0 are 0.
+  - `setMmuRegisters()` returns false and changes nothing on another model, for such a bit, and for a register it
+    changes to a value that PMOVE would load with the MMU configuration exception: a TC with E = 1 that fails the
+    consistency check (PS 8 or more, and PS, IS and the TIx fields up to the first 0 add up to 32; UM30 9-54), or a CRP
+    or SRP with DT = 0 (UM30 9-53). A register that keeps its value is not checked, so that the values after a change
+    of model (all 0, DT = 0) can be read, changed and written back. Bits 3-0 of CRP and SRP are ignored, as PMOVE
+    ignores them.
+  - Reset clears E of TC, TT0 and TT1 (UM30 9-55, 9-57); their other bits, CRP, SRP and MMUSR keep their values.
+  - A change of model clears all of them, to the 68030 and from it.
+  - They are not part of `CpuState` (a later `MmuState` will hold them with the ATC): `loadState()` of a 68030
+    state into a `Cpu` that is already a 68030 keeps them, and into any other `Cpu` gives 0.
+  - Addresses are not translated yet: the registers have no effect.
+- 32 address bits on the bus, as the 68020.
+- Not yet: translation (TTx, TC, the table walk and the ATC), the PMMU instructions and the MMU configuration
+  exception (vector 56), the instruction and data caches and burst fills, and the 68030's own timing: until it is
+  there, the 68030 takes the times of the 68020 ("Time (UM section 8)" above). The design is in #16.
 
 ### Running: reset(), step() and run()
 
@@ -606,8 +642,8 @@ it: on the 68010 it goes into the frame, and RTE runs the cycle again at the fra
 From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions),
 `endRun()`, `setFastPage()` / `clearFastPages()`, and the functions that only read, such as `halted()`, `pc()` or
 `getRegisters()`. Call `busError()` only from the memory callbacks (`read8`, `read16`, `write8`, `write16`, `tasRead`,
-`tasWrite`, on the 68010 and 68020 `cpuSpaceRead`, `cpuSpaceWrite`, and on the 68020 `read32`, `write32`) and from
-`interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not call `step()`, `run()`, `reset()`, `saveState()`
+`tasWrite`, on the 68010 and later `cpuSpaceRead`, `cpuSpaceWrite`, and on the 68020 and later `read32`,
+`write32`) and from `interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not call `step()`, `run()`, `reset()`, `saveState()`
 or `loadState()`.
 
 ### Registers and STOP
@@ -643,12 +679,14 @@ calling the Bus. Use it only for memory without side effects and without bus err
 - `read` and `write` are separate. `nullptr` means "call the Bus" (the default). For ROM, give `read` and leave
   `write` as `nullptr`, so that writes still reach the Bus.
 - User (FC 1, 2) and supervisor (FC 5, 6) accesses have separate tables. Map both if both see the same memory.
-- All memory accesses except TAS and MOVES (68010, 68020) use the tables, including instruction fetches and the vector
-  reads of the reset and of exceptions.
-- An access through a fast page still counts 4 cycles, but cannot have wait states or a bus error.
+- All memory accesses except TAS, MOVES (68010 and later), CAS and CAS2 (68020 and later) use the tables, including
+  instruction fetches and the vector reads of the reset and of exceptions.
+- An access through a fast page counts 4 cycles on the 68000 and 68010. On the 68020 and 68030 it counts like bus
+  cycles of the page's bus class, with the class's port width (32 bits if the class gives none) and wait states. It
+  cannot have a bus error.
 - TAS does not use the table: it always calls `tasRead()` / `tasWrite()` (by default `read8()` / `write8()`). If
   programs use TAS on memory that is mapped as a fast page, the Bus must also handle that memory. The same holds for
-  the operand of MOVES on the 68010 and 68020, whatever its function code (this library's choice: SFC and DFC can name any
+  the operand of MOVES on the 68010 and later, whatever its function code (this library's choice: SFC and DFC can name any
   address space, and the tables cover only the user and supervisor data and program spaces).
 - The tables can be changed at any time, also from a Bus callback. `clearFastPages()` clears both tables.
 - The tables are not part of the saved state.
@@ -665,9 +703,9 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 - `saveState()` sets `version` to `m68k::CpuState::VERSION` (5) and `model` to the current model. `loadState()`
   accepts versions 4 (1.0.0, a 68000 or 68010 state; the fields that 5 adds are taken as 0) and 5. It returns false
   and changes nothing if the version is another one, the build does not have the model, or a value is out of range
-  (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc` or `dfc` above 7, CACR bits other than E
-  and F, a holding register address with bit 1 set, or a register that the model does not have other than 0).
-  Otherwise it also switches to the model.
+  (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc` or `dfc` above 7, CACR bits that the
+  model does not keep, a holding register address with bit 1 set, or a register that the model does not have other
+  than 0). Otherwise it also switches to the model.
   The comment on `CpuState` in `yac68k/m68k.h` says how to convert a state of an older version.
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
 - How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler.

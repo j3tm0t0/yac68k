@@ -260,7 +260,7 @@ template <int MODEL> void Core<MODEL>::bfWrite(uint32_t addr, int n, uint64_t v)
 // - Flags from the field (BFINS: from the inserted value): N its most significant bit, Z if all zero, V = C = 0, X
 //   kept. BFFFO gives offset + the position of the first set bit in the field, or offset + width if there is none.
 template <int MODEL> void Core<MODEL>::opBitField(uint16_t op) {
-    if (MODEL < 2) return; // decoded for the 68020 only
+    if (MODEL < 2) return; // decoded for the 68020 and later only
     const int kind = (op >> 8) & 7;
     const uint16_t ext = readExt();
     const int mode = MODE, reg = REG, dn = (ext >> 12) & 7;
@@ -334,7 +334,7 @@ template <int MODEL> void Core<MODEL>::lockBus(bool locked) {
 // comparison fails, no write cycle follows (UM 5-39; UM 8-38 gives CAS 12(1/0/0) and CAS2 19(2/0/0) for an
 // unsuccessful compare, with no write; the PRM, 4-68, names writing the operand back as a 68040 feature).
 template <int MODEL> template <int S> void Core<MODEL>::opCas(uint16_t op) {
-    if (MODEL < 2) return; // decoded for the 68020 only
+    if (MODEL < 2) return; // decoded for the 68020 and later only
     const uint16_t ext = readExt();
     const int du = (ext >> 6) & 7, dc = ext & 7;
     const uint32_t addr = ea<S>(MODE, REG);
@@ -358,7 +358,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opCas(uint16_t op) {
 // read and written in the order above.
 template <int MODEL> template <int S> void Core<MODEL>::opCas2(uint16_t op) {
     (void)op;
-    if (MODEL < 2) return; // decoded for the 68020 only
+    if (MODEL < 2) return; // decoded for the 68020 and later only
     const uint16_t e1 = readExt();
     const uint16_t e2 = readExt();
     const uint32_t m = Mask<S>::v;

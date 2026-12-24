@@ -293,13 +293,18 @@
 @ m68020/registers_test
 
 [68020: 24 address bits]
-- c->addrMask_ = c->model_ == Model::M68020 ? 0xffffffff : 0xffffff;
+- c->addrMask_ = c->model_ == Model::M68020 || c->model_ == Model::M68030 ? 0xffffffff : 0xffffff;
 + c->addrMask_ = 0xffffff;
 @ m68020/registers_test
 
 [68EC020: 32 address bits]
-- c->addrMask_ = c->model_ == Model::M68020 ? 0xffffffff : 0xffffff;
+- c->addrMask_ = c->model_ == Model::M68020 || c->model_ == Model::M68030 ? 0xffffffff : 0xffffff;
 + c->addrMask_ = 0xffffffff;
+@ m68020/registers_test
+
+[68030: 24 address bits]
+- c->addrMask_ = c->model_ == Model::M68020 || c->model_ == Model::M68030 ? 0xffffffff : 0xffffff;
++ c->addrMask_ = c->model_ == Model::M68020 ? 0xffffffff : 0xffffff;
 @ m68020/registers_test
 
 [68020: fast pages repeat above 16 MB]
@@ -403,7 +408,7 @@
 @ m68020/registers_test
 
 [68020: CACR keeps all bits]
-- cacr_ = v & CACR_BITS;
+- cacr_ = v & cacrBits(model_);
 + cacr_ = v;
 @ m68020/registers_test
 
@@ -413,7 +418,7 @@
 @ m68020/registers_test
 
 [68020: loadState() accepts any CACR]
-- if ((s.cacr & ~CACR_BITS) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
+- if ((s.cacr & ~cacrBits(s.model)) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
 + if ((s.holdAddr & HOLD_VALID) != 0) return false;
 @ m68020/registers_test
 
@@ -1460,6 +1465,24 @@
 @ m68020/timing_test
 
 
+[68030: a change of model keeps the 68020's overlap]
+-     c->t020_.carry = 0; // no overlap (CpuState::overlap) is left to the first instruction on another model
++
+@ m68030/model_test
+
+
+[68030: a prefetch counts as a data cycle in its time]
+- t020_.fetching = true;
++ t020_.fetching = MODEL == 2;
+@ m68030/model_test
+
+
+[68030: the overlap is not in the state]
+- s.overlap = model_ >= Model::M68020 ? t020_.carry : 0;
++ s.overlap = model_ == Model::M68020 ? t020_.carry : 0;
+@ m68030/model_test
+
+
 [68020 clocks: the overlap goes below the best case]
 - if (total < bc) total = bc;
 +
@@ -1852,6 +1875,30 @@
 - const uint32_t format = first >> 8 & 0xff;
 + const uint32_t format = first >> 16 & 0xff;
 @ fpu_060_test
+
+[68030: CALLM and RTM run as on the 68020]
+- if (MODEL != 2) return nullptr; // the 68030 has neither: illegal (UM30 12-4)
+@ m68030/model_test
+
+[68030: the 68020's instruction cache]
+- const bool on = MODEL == 2 && (cacr_ & 1)
++ const bool on = (cacr_ & 1)
+@ m68030/state_test
+
+[68030: loadState() accepts a dialog of coprocessor 0]
+- if (s.model >= Model::M68030 && (s.copOp & 0x0e00) == 0) return false;
++
+@ m68030/state_test
+
+[68EC020: loadState() refuses CDIS]
+- if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020) return false;
++ if (s.cacheDisabled && s.model != Model::M68020) return false;
+@ m68030/state_test
+
+[68030: TC check ignores TID]
+- for (int shift = 12; shift >= 0; shift -= 4) {
++ for (int shift = 12; shift > 0; shift -= 4) {
+@ m68030/state_test
 
 [68010: a fault while RTE takes the format error for a frame gives kind 2, with RTE's reads as a log]
 - ((traceAgain || fromStop) && frameKind != 1) || loopBad) {

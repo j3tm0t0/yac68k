@@ -191,6 +191,7 @@ static H decodeLine0(uint16_t op) {
                       : k == 6 ? &C::template thunk<&C::template opCas<2>> : &C::template thunk<&C::template opCas<4>>;
     }
     if (MODEL >= 2 && sz == 3 && k == 3) { // $06C0-$06FF (68020): RTM Rn, CALLM #,<ea> (src/m68020_module.inc)
+        if (MODEL != 2) return nullptr; // the 68030 has neither: illegal (UM30 12-4)
         if (((op >> 3) & 7) <= 1) return &C::template thunk<&C::opRtm>;
         return eaOk(op, EA_CTRL) ? &C::template thunk<&C::opCallm> : nullptr;
     }
@@ -396,6 +397,8 @@ static H decodeLineE(uint16_t op) {
 // Line F on the 68020: the coprocessor instructions by the type in bits 8-6 (UM20 7.2, 7.5.2.2). An encoding that fits
 // none of them, and types 6 and 7, take the line F exception without any access to a coprocessor
 static H decodeLineF(uint16_t op) {
+    // 68030: coprocessor ID 0 is the MMU (src/m68030_mmu.inc)
+    if (MODEL >= 3 && (op & 0x0e00) == 0) return &C::template thunk<&C::opMmu>;
     switch ((op >> 6) & 7) {
     case 0: return &C::template thunk<&C::opCpGen>; // bits 5-0 matter only if the coprocessor asks for the ea
     case 1:

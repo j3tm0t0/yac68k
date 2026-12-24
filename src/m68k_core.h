@@ -35,7 +35,8 @@ public:
     // vector offset, 4 * vector)
     static uint16_t formatWord(int format, int v) { return (uint16_t)((format << 12) | (((uint32_t)v * 4) & 0x0fff)); }
 
-    // SR: T0 and M exist on the 68020 only (CpuCore::getSR() / setSR() decide at run time, for the state functions)
+    // SR: T0 and M exist on the 68020 and later only (CpuCore::getSR() / setSR() decide at run time, for the state
+    // functions)
     uint16_t getSR() const { return MODEL >= 2 ? CpuCore::getSR() : getSR68000(); }
     void setSR(uint16_t sr) {
         if (MODEL >= 2) setSR68020(sr);
@@ -377,6 +378,8 @@ public:
     void opCpTrapcc(uint16_t op);
     void opCpSave(uint16_t op);
     void opCpRestore(uint16_t op);
+    // 68030 MMU (src/m68030_mmu.inc)
+    void opMmu(uint16_t op);
     void copBegin(uint16_t op);
     uint32_t copAddr(int cir) const;
     bool copFirstAccess(int cir, bool write, uint32_t& v);
@@ -413,19 +416,24 @@ struct Table68000 {
     static Handler lineF();
 };
 
-// The same for the MC68010. Declared in every build, defined only in builds with YAC68K_WITH_68010. The table is built
-// when a Cpu first becomes a 68010
-struct Table68010 {
-    using Handler = Core<1>::Handler;
-    static uint16_t* index();
-    static Handler* handlers();
-    static int count();
-    static int maxHandlers();
-    static Handler decode(uint16_t op);
-    static Handler illegal();
-    static Handler lineA();
-    static Handler lineF();
-};
+// The same for the MC68010, MC68020 (and 68EC020) and MC68030. Declared in every build, defined only in builds with
+// YAC68K_WITH_68010, YAC68K_WITH_68020 or YAC68K_WITH_68030. A table is built when a Cpu first becomes that model
+#define YAC68K_TABLE_STRUCT(T, M)                                                                                      \
+    struct T {                                                                                                         \
+        using Handler = Core<M>::Handler;                                                                              \
+        static uint16_t* index();                                                                                      \
+        static Handler* handlers();                                                                                    \
+        static int count();                                                                                            \
+        static int maxHandlers();                                                                                      \
+        static Handler decode(uint16_t op);                                                                            \
+        static Handler illegal();                                                                                      \
+        static Handler lineA();                                                                                        \
+        static Handler lineF();                                                                                        \
+    }
+YAC68K_TABLE_STRUCT(Table68010, 1);
+YAC68K_TABLE_STRUCT(Table68020, 2);
+YAC68K_TABLE_STRUCT(Table68030, 3);
+#undef YAC68K_TABLE_STRUCT
 
 } // namespace detail
 } // namespace m68k

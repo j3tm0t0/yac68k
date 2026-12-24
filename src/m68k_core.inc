@@ -719,6 +719,14 @@ template <int MODEL> void Core<MODEL>::reset() {
         invalidateCache(); // UM 4-3: all valid bits cleared; and the holding register
         copState_ = COP_NONE; // a coprocessor instruction that waited is given up
     }
+    if (MODEL >= 3) {
+        // 68030 (UM 9-61, 9-57): E of TC, TT0 and TT1 cleared, so that addresses are not translated. CACR's enable,
+        // freeze, burst and write allocate bits are cleared above (UM 6-20). The other MMU fields keep their values,
+        // and the ATC is not flushed (UM 9-61)
+        tc_ &= ~(uint32_t)TC_E;
+        tt0_ &= ~(uint32_t)TT_E;
+        tt1_ &= ~(uint32_t)TT_E;
+    }
     setSupervisor(true);
     imask_ = 7;
     updateAttention();
@@ -1122,5 +1130,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68020_exc.inc"
 #include "m68020_cop.inc"
 #include "m68020_timing.inc"
+#include "m68030_mmu.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"
