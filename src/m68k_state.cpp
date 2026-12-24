@@ -386,8 +386,34 @@ void CpuCore::assignState(const CpuState& s) {
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
 }
 
-// ---- the instruction cache of the 68020 (the fetches: src/m68020_cache.inc). Only in builds with the 68020: the
-// other models never reach these functions
+// ---- the instruction caches (the fetches: src/m68020_cache.inc, src/m68030_cache.inc). The 68030's member of the
+// union only in builds with it
+
+// CI and CEI of the 68030's instruction cache (writeCacr(), invalidateCache())
+void CpuCore::clear030(uint32_t v) {
+#ifdef YAC68K_WITH_68030
+    if (v & 8) cache_.inst030.valid = 0;
+    if (v & 4) cache_.inst030.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
+#else
+    (void)v;
+#endif
+}
+
+void CpuCore::startCache() {
+#ifdef YAC68K_WITH_68030
+    if (model_ == Model::M68030) {
+        new (&cache_.inst030) DirectCache<16, 4>;
+        cache_.inst030.clear();
+        holdKey_ = holdData_ = 0;
+        return;
+    }
+#endif
+    new (&cache_.inst020) DirectCache<64, 1>;
+    cache_.inst020.clear();
+    holdKey_ = holdData_ = 0;
+}
+
+// The contents of the 68020's cache. Only in builds with the 68020: the other models never reach these functions
 #ifdef YAC68K_WITH_68020
 
 void CpuCore::saveCacheState(CacheState& s) const {

@@ -84,6 +84,11 @@ cd build && ctest
   trees with 12 reads and writes each, some with a bus error in the search: the accesses of the search with their
   values between the lock calls, the bus error or the physical address. The model's options are set to the core's
   choices; the runs that its other defaults would change are counted, not checked
+- `m68030_icache_test` (with `YAC68K_WITH_68030`): the 68030's instruction cache, from the User's Manual: fills and
+  hits by the code reads of a loop, the line of four long words under one tag (another tag replaces it, the same tag
+  fills one long word), FC2 in the tag, EI, FI, CEI at any index without a tag compare, CI, CDIS, reset, a change of
+  model to and from the 68020, stale code after a data write, a bus error in a fill, hits without a table search, CIOUT
+  from a page descriptor and from TT0, and the choice for an ATC entry with B
 - `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every
   command word with a control and a non-control address mode against the PRM's formats (line F or not, the exact number
   of instructions), privilege violations, PMOVE of each register both ways with its masks and flush, the MMU

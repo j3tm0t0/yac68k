@@ -21,14 +21,14 @@
 namespace m68k {
 namespace detail {
 
+// The long word at addr (a multiple of 4) while the cache is enabled (CACR.EI = 1, CDIS not asserted: fetchLong020())
 template <int MODEL> uint32_t Core<MODEL>::fetchLong030(uint32_t addr, int fc) {
     DirectCache<16, 4>& c = cache_.inst030;
     const uint32_t tag = (addr & ~0xffu) | (uint32_t)(fc >> 2);
-    const bool on = (cacr_ & 1) && !cacheDisabled_;
-    if (on && c.hit(addr, tag) && !(atcBad_ && atcBlocks(addr, fc))) return c.data[c.slot(addr)];
+    if (c.hit(addr, tag) && !(atcBad_ && atcBlocks(addr, fc))) return c.data[c.slot(addr)];
     xlatCi_ = false; // translate() sets it when TTx or the ATC translates
     const uint32_t v = readCycles<4>(addr, fc);
-    if (on && !(cacr_ & 2) && !xlatCi_) c.store(addr, tag, v);
+    if (!(cacr_ & 2) && !xlatCi_) c.store(addr, tag, v);
     return v;
 }
 

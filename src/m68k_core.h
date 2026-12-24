@@ -88,7 +88,7 @@ public:
     YAC68K_HOT uint16_t fetch(uint32_t addr);
     uint16_t fetch020(uint32_t addr);
     uint32_t fetchLong020(uint32_t addr, int fc);
-    uint32_t fetchLong030(uint32_t addr, int fc);
+    YAC68K_NOINLINE uint32_t fetchLong030(uint32_t addr, int fc);
     // 68020 bus cycles (src/m68020_bus.inc)
     struct CycleClass {
         int width;           // 8, 16, 32, or 0: no class width

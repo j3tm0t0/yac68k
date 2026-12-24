@@ -950,22 +950,18 @@
 @ m68030/icache_test
 
 [68030: the instruction cache ignores CDIS]
-- DirectCache<16, 4>& c = cache_.inst030;
-- const uint32_t tag = (addr & ~0xffu) | (uint32_t)(fc >> 2);
-- const bool on = (cacr_ & 1) && !cacheDisabled_;
-+ DirectCache<16, 4>& c = cache_.inst030;
-+ const uint32_t tag = (addr & ~0xffu) | (uint32_t)(fc >> 2);
-+ const bool on = (cacr_ & 1) != 0;
+- if (MODEL == 3 && (cacr_ & 1) && !cacheDisabled_) return fetchLong030(addr, fc);
++ if (MODEL == 3 && (cacr_ & 1)) return fetchLong030(addr, fc);
 @ m68030/icache_test
 
 [68030: the instruction cache fills while frozen]
-- if (on && !(cacr_ & 2) && !xlatCi_) c.store(addr, tag, v);
-+ if (on && !xlatCi_) c.store(addr, tag, v);
+- if (!(cacr_ & 2) && !xlatCi_) c.store(addr, tag, v);
++ if (!xlatCi_) c.store(addr, tag, v);
 @ m68030/icache_test
 
 [68030: the instruction cache ignores CIOUT]
-- if (on && !(cacr_ & 2) && !xlatCi_) c.store(addr, tag, v);
-+ if (on && !(cacr_ & 2)) c.store(addr, tag, v);
+- if (!(cacr_ & 2) && !xlatCi_) c.store(addr, tag, v);
++ if (!(cacr_ & 2)) c.store(addr, tag, v);
 @ m68030/icache_test
 
 [68030: a fetch keeps the CI of an earlier translation]
@@ -975,8 +971,8 @@
 @ m68030/icache_test
 
 [68030: a cache hit ignores an ATC entry with B]
-- if (on && c.hit(addr, tag) && !(atcBad_ && atcBlocks(addr, fc))) return c.data[c.slot(addr)];
-+ if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
+- if (c.hit(addr, tag) && !(atcBad_ && atcBlocks(addr, fc))) return c.data[c.slot(addr)];
++ if (c.hit(addr, tag)) return c.data[c.slot(addr)];
 @ m68030/icache_test
 
 [68030: the ATC does not note an entry with B]
@@ -995,8 +991,8 @@
 @ m68030/icache_test
 
 [68030: CEI uses 4 bits of CAAR]
-- if (v & 4) valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
-+ if (v & 4) valid &= ~((uint64_t)1 << ((caar_ >> 2) & 15));
+- if (v & 4) cache_.inst030.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
++ if (v & 4) cache_.inst030.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 15));
 @ m68030/icache_test
 
 [68030: setCacheDisabled() refused]
@@ -1017,4 +1013,4 @@
 [68030: a change of model only clears the valid bits of the new model's member]
 - c->startCache(); // the entries belong to the old model (the 68020 and 68EC020 differ in addresses)
 + c->invalidateCache();
-= equivalent: invalidateCache() clears the valid bits of the member of the new model; startCache() also begins that member's lifetime (the C++ object model) and clears its tags and data, which no access reads while their valid bits are 0
+= equivalent: both clear the valid bits of the new member; startCache() also begins its lifetime (C++)
