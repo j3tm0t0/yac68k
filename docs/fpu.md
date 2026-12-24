@@ -170,7 +170,8 @@ and a change to the 68060 reset the FPU (UM60 8-15). "UM60" is the M68060 User's
 4. An addressing mode that the chip leaves to software (UM60 8-8): vector 60, frame $0 with the address of this
    instruction; nothing else happens, FPIAR stays.
 5. Extension words and operands are read, the FPU operates, and the result is written. An changes after the last
-   access. After a bus error in the write of FMOVE to memory, the FPU is as before the instruction. FMOVEM reads all of
+   access. After a bus error in the write of FMOVE to memory, or in an access of FMOVE or FMOVEM of control or FP
+   registers, the FPU is as before the instruction, so a NULL state stays NULL (UM60 6-36, D-17). FMOVEM reads all of
    memory before it changes a register. BSUN of FBcc is taken before the branch: frame $0 with the address of this
    instruction.
 6. An exception of the instruction itself has the address of the next one. Frame $2 for an instruction that the chip
@@ -179,20 +180,21 @@ and a change to the 68060 reset the FPU (UM60 8-15). "UM60" is the M68060 User's
    8-20); the exceptions of an instruction with an FP register as destination wait for the next FP instruction (frame
    $0, step 3). No trace exception follows.
 
-RTE from a frame $3 while an exception is pending takes it at once with the SR and PC of the frame (UM60 8-21).
+RTE from a frame $3 while an exception is pending takes it at once with the SR and PC of the frame (UM60 8-20).
 
 Where the manual leaves something open:
 
 | Point | Manual | Here |
 |---|---|---|
-| FPU disabled: FSAVE and FRESTORE | "any attempt to execute a floating-point instruction" (3-5); "an MC68881 instruction" (8-9); the MC68LC060 and MC68EC060 take the same exception (A-1, B-1); Table 8-3 has line F (2.1) before the privilege violation (2.3) | vector 11, frame $4, in both modes |
+| FPU disabled: FSAVE and FRESTORE | "any attempt to execute a floating-point instruction" (3-5); "an MC68881 instruction" (8-9); the MC68LC060 and MC68EC060 take the same exception (A-1, B-1). Against it in user mode: 8-10 gives FSAVE and FRESTORE the privilege violation without a condition | vector 11, frame $4, in both modes (in user mode a choice) |
+| Address field of frame $2 for an immediate operand | "the calculated <ea>" (8-20) | the address of its first extension word (FSIN.S #1); 0 in frame $4, which is "valid only if the floating-point instruction references a memory operand" (8-9) |
 | FScc, FDBcc and FTRAPcc with a condition that would set BSUN | not stated; the chip does not have them (6-20) | vector 11, frame $2: the condition is not evaluated, FPSR does not change, BSUN is for the handler. A pending exception comes first |
 | FPU disabled: address for -(An) | An - 4 for extended precision (8-9) | as the manual, also for FMOVEM of FP registers; the address of the operand, An - size, for the other sizes, FMOVEM of control registers, FSAVE and FRESTORE; 0 for an immediate operand |
 | Frame $2: address and An for (An)+ and -(An) | "the calculated <ea>" (8-20) | the address of the operand, An - 12 for -(An) in extended precision; An does not change |
 | Frame $2 of FScc, FDBcc and FTRAPcc | not stated | the address of the operand of FScc in memory, which is not written, 0 otherwise. The extension words are read; Dn of FDBcc does not change |
 | Order of disabled FPU, pending exception and vector 60 | not stated | disabled, then pending, then vector 60 |
 | Order of the writes of FSAVE | not stated | from the lowest address up |
-| RTE from a frame $3 with an exception pending | taken at once (8-21) | any pending exception counts, also one that was not after an instruction; its frame has the address of the old frame. A handler that returns without FSAVE comes back to itself. Not with PCR.DFP = 1: the exception waits until the FPU is enabled |
+| RTE from a frame $3 with an exception pending | taken at once (8-20) | any pending exception counts, also one that was not after an instruction; its frame has the address of the old frame. A handler that returns without FSAVE comes back to itself. Not with PCR.DFP = 1: the exception waits until the FPU is enabled |
 
 ## Registers and command words
 
