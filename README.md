@@ -1008,10 +1008,8 @@ library knowingly does something else than the manual says.
 
 Approximate or missing:
 
-- The clocks. For now they are the 68020's ([Time of the 68020](#time-of-the-68020)), so a program's total can be far
-  from the chip's (#172, #261). An FP instruction, MOVE16, CINV and CPUSH take 3 clocks for each of their bus cycles
-  (at least 1), and each bus cycle of a table search adds 3 clocks and its wait states. A line fill or a push counts
-  as its four or fewer bus cycles.
+- The clocks: [Time of the 68040](#time-of-the-68040). An instruction whose accesses all hit takes the times of the
+  manual's tables; the bus and the overlap with it are the least exact part.
 - Which entry a new one replaces in a full set of an ATC or of a cache. The manual describes the counters, but
   not their start value, nor exactly which accesses count, so a program can make other table searches and line fills
   than on the chip.
@@ -1020,6 +1018,42 @@ Approximate or missing:
 - The bus cycles of a cache in a few cases: an instruction line that is not kept is read again for each long word, and
   three effects are not modelled; they are in [the
   caches](#the-caches-of-the-68040-and-snooping).
+
+#### Time of the 68040
+
+The clocks follow the manual's tables and its rules for the overlap of instructions (UM40 section 10); they are
+approximate. An instruction is charged when it ends, as on the 68020. Wait states are added to `cycles()` when their
+bus cycle happens.
+
+- The tables give each instruction and addressing mode a time in the `<ea>` calculate stage and one in the execute
+  stage, with a lead ("2L + 1") that can overlap the instruction before. yac68k keeps how far the calculate stage is
+  ahead of the execute stage. An instruction takes its execute time and what is left of its lead, or longer if its
+  calculate time is not over. An instruction that interlocks the stages (the rows with that note, and every indexed
+  mode) keeps the calculate stage while it waits; one that synchronizes (NOP, MOVEC, MOVE to SR, ...) starts with
+  empty stages, and waits for the bus.
+- The bus: a cycle takes 2 clocks, the further three long words of a line 1 clock each (UM40 7-13, 7-20). The execute
+  stage waits for the reads of operands (of a line, for the first long word), the calculate stage for the first fetch
+  after a change of flow. Writes, pushes, the rest of a line and the other fetches go on beside the stages; an
+  instruction waits only when they are more than 6 clocks behind (a choice). So with the instructions in the cache and
+  the data on the bus, `MOVE.L (A0),D0` takes 3 clocks, and in a long row of `MOVE.L D0,(A0)` each takes 2. A table
+  search adds 2 clocks for each of its cycles (a choice).
+- The FPU works beside the integer unit. An FP instruction waits until the one before it is complete (UM40 10.7.3);
+  the overlap of the FPU's own three stages is not emulated, so a sequence of independent FP instructions takes longer
+  than on the chip.
+- Accuracy: an instruction with a row in the tables, all accesses in the caches, and nothing before it that the
+  stages, the bus or the FPU still work on takes exactly the time of that row. The overlap is that of the manual's
+  Figures 10-1 to 10-3. The figures print other stage times than the tables for some instructions (ABCD, `ADD.L
+  4(A0,D3)`, TRAPF); the tables count here, so those programs differ from the figures by up to 4 clocks for each such
+  instruction. The bus is the least exact part: the manual has no tables for accesses that miss.
+- Choices where the manual says nothing: every exception takes 16 clocks, the time of TRAP (interrupts, trace, access
+  errors and privilege violations too), and the cycles of its frame are writes as above. TRAPcc and TRAPV take 19.
+  After an instruction has started (CHK, CHK2, the format error, FTRAPcc, an FP exception), its calculate time is
+  added, as in the manual's example of a division by zero. RTE that goes on with an exception takes its row and 16.
+  STOP is timed as MOVE to SR, CMPA.W as CMPA.L, LINK.L as LINK.W, FTST as FMOVE, FSGLMUL and FSGLDIV as FMUL and
+  FDIV. An FP operation on an integer operand takes the time of the conversion and that of the operation. CPUSH waits
+  for its pushes, and PTEST for its table search. A line can always burst.
+- The times until which the bus and the FPU are busy are not in `CpuState`: `loadState()` empties both. After
+  `setRegisters()` the stages are empty.
 
 #### The MMU of the 68040
 
@@ -1225,8 +1259,7 @@ that is there is not used. `set68040()` returns false on these two as on the 680
   pointer), An keeps its value, and no trace exception follows. FSAVE and FRESTORE in user mode are a privilege
   violation. A command word or an addressing mode that does not exist is line F with frame $0, as on the 68040.
 - RTE takes frame $4 too, which is a format error on the 68040. Frame $3 is taken without a look at an FPU. In a
-  frame $7, CP has no effect, and CU gives frame $4 with the PC of the frame $7 in both places (a choice). RTE of
-  frame $4 takes the time of frame $2 for now.
+  frame $7, CP has no effect, and CU gives frame $4 with the PC of the frame $7 in both places (a choice).
 - Effective address in frame $4, choices: 0 without an operand in memory, also for FBcc, FDBcc and FTRAPcc (UM40 A-6
   says so for registers and immediate operands). For (An)+ An. For -(An) the address of the first byte: An less the
   length of the operand, of all registers in the list of FMOVEM, or 4 for FSAVE (a null frame).
@@ -1284,7 +1317,7 @@ FPU are in [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68040).
 | Caches | A push that fails in the locked part of a table search ends the search as a bus error, and the line stays dirty | not given |
 | Caches | After a push that fails, a read runs again; a write is complete, or in write-back 3 if it was to follow the push | left to the pipeline |
 | Snooping | `cacheSnoopRead()` and `cacheSnoopWrite()` work on caches that are off too, and take no clocks but those that the `Bus` adds | a simple form of UM40 4-8 to 4-10 |
-| CINV, CPUSH | No interrupt comes before they are done | UM40 4-5: they can be interrupted |
+| CINV, CPUSH | No interrupt comes before they are done, also with CPUSHA, which can take 267 clocks and more | UM40 4-5, 10-8: they can be interrupted, and sample the request on every clock |
 | CINV, CPUSH | The page size is TC.P also with E clear | not given |
 | CPUSH | After a push that fails it runs again for the other lines | not given |
 | MOVE16 | A dirty line at a noncachable destination is pushed after the source has been read | UM40 4-7 gives no order |
@@ -1296,11 +1329,13 @@ FPU are in [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68040).
 | FPU | See [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68040) | UM40 section 9 |
 | 68LC040, 68EC040 | See [above](#the-mc68lc040-and-mc68ec040): the address in frame $4, CU in a frame $7 | UM40 A-6; not given |
 | 68EC040 | TC, URP, SRP and MMUSR are kept and have no effect; PFLUSH and PTEST do nothing | UM40 B-12, PRM 6-37, 6-72 |
-| Time | The 68020's times (until #172) | UM40 section 10 |
+| Time | Every exception takes 16 clocks, the time of TRAP; the instructions without a row take that of a similar one ([list](#time-of-the-68040)) | not given |
+| Time | A wait state counts at once, also in a write that goes on beside the stages. So in a long row of `MOVE.L D0,(A0)` with 3 wait states each takes 4 clocks, where the bus needs 5 | not given: UM40 section 10 has no wait states |
+| Time | An instruction waits for the writes and fetches beside the stages only when they are more than 6 clocks behind; each bus cycle of a table search adds 2 clocks | not given |
+| Time | FMOVE of an FP register to memory or Dn, and FMOVEM, take the times of the integer unit's tables and leave the FPU idle for the next FP instruction | UM40 10-36, 10-37 give them clocks in the FPU's conversion stage too |
 
 #### Not yet on the 68040
 
-- The 68040's own clocks (#172, #261).
 - Saving the MMU registers, the ATCs, the caches and the FPU with the state of the CPU, and `Cpu::translate()`, which
   gives the logical address for now (#170, #260).
 
@@ -1375,7 +1410,7 @@ bool start060(m68k::Cpu& cpu) {
 - `Cpu cpu(&bus)` does not reset the CPU and makes no bus access. It starts with SR = $2700, all other registers
   zero, and the cycle counter at 0.
 - `reset()` does the reset exception: it reads the initial SSP from address 0 and the PC from address 4, then fetches
-  the first two words of the program. A successful reset takes 40 cycles (without wait states; on the 68020 28 with a 32-bit port and
+  the first two words of the program. A successful reset takes 40 cycles (without wait states; on the 68040 22, on the 68020 28 with a 32-bit port and
   an initial PC at a multiple of 4: 16 internal, two long word reads and one long word fetch) and adds them to the cycle counter (it does not set the
   counter to 0). It sets S, clears T and sets the interrupt mask to 7. D0-D7, A0-A6,
   USP and the condition codes keep their values. It does not call `resetDevices()`. A bus error or an odd initial PC
@@ -1405,7 +1440,7 @@ bool start060(m68k::Cpu& cpu) {
   takes 4 cycles, and `run()` goes on in steps of 4 cycles. `waitingInStop()` is true while stopped and the current
   interrupt level would not wake the CPU. The host can then skip ahead to its next device event with `setCycles()` (see
   [A host loop](#a-host-loop)).
-- The RESET instruction calls `resetDevices()` at its start and takes 132 cycles.
+- The RESET instruction calls `resetDevices()` at its start and takes 132 cycles on the 68000, 521 on the 68040.
 - Cycle counts in this README are without wait states. Instruction cycle counts in the
   [tables](#differences-from-the-manual) are without the effective address time, as in the manual, unless a row says
   otherwise.

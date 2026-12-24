@@ -1011,13 +1011,15 @@ void testTrace() {
 
 // --- Random programs
 
-// ---- Time: no row in the 68020's tables, so 3 clocks for each bus cycle (README) ----
+// ---- Time: with the operand on the bus. The tables of the manual are in timing_test.cpp ----
 
 unsigned long clocks(uint16_t op, uint16_t word, int vector) {
     const uint16_t words[] = {op, word, 0x4e71, 0x4e71};
     m68k::Registers r;
+    runWords(words + 2, 2, 0x2000, r); // NOP: nothing overlaps
     t.m.fpu = model040::resetState();
     for (uint32_t i = 0; i < 12; i += 4) t.bus.memory.put(0x3000 + i, 4, 0);
+    t.cpu.addCycles(200); // the FPU and the bus are idle
     const uint64_t before = t.cpu.cycles();
     check("time", "vector", runWords(words, 4, 0x2000, r), vector);
     const unsigned long n = (unsigned long)(t.cpu.cycles() - before);
@@ -1027,11 +1029,11 @@ unsigned long clocks(uint16_t op, uint16_t word, int vector) {
 
 void testTime() {
     const unsigned long fadd = clocks(0xf200, 0x0022, 0); // FADD.X FP0,FP0
-    check("time", "FADD.X (A0),FP0: three more bus cycles", clocks(0xf210, 0x4822, 0) - fadd, 9);
-    check("time", "FMOVE.S FP0,(A0): one more bus cycle", clocks(0xf210, 0x6400, 0) - fadd, 3);
-    // FSIN, which the chip does not have: the time of a line F exception, and one more prefetch
+    check("time", "FADD.X (A0),FP0: three reads", clocks(0xf210, 0x4822, 0) - fadd, 6);
+    check("time", "FMOVE.S FP0,(A0): the write is left to the bus", clocks(0xf210, 0x6400, 0) - fadd, 0);
+    // FSIN, which the chip does not have: the time of a line F exception
     const unsigned long lineF = clocks(0xf200, 0x003f, 11), fsin = clocks(0xf200, 0x000e, 11);
-    check("time", "FSIN: as line F", fsin >= lineF && fsin <= lineF + 7, 1);
+    check("time", "FSIN: as line F", fsin, lineF);
 }
 
 class Generator {

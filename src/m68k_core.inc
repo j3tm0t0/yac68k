@@ -342,6 +342,9 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
         faultPcSet_ = false;
         faultNotInstr_ = false;
         if (MODEL >= 2) {
+            // 68040: the exception that did not come to its end (src/m68040_timing.inc); before the first one and in a
+            // reset, the clocks are there already
+            if (MODEL == 4 && t020_.counting) cycles_ += 16;
             t020_.counting = false; // a halted CPU's time is that of attend()
             t020_.carry = 0;
         }
@@ -1182,6 +1185,7 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68020_exc.inc"
 #include "m68020_cop.inc"
 #include "m68020_timing.inc"
+#include "m68040_timing.inc"
 #include "m68030_mmu.inc"
 #include "m68040_core.inc"
 #include "m68040_fault.inc"

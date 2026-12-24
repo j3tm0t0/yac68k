@@ -23,6 +23,7 @@ struct Fpu040Calls {
     int (*pendingException)(const M68040Fpu& f);
     int (*pendingPostInstruction)(const M68040Fpu& f);
     int (*execute)(M68040Fpu& f, const fpu::Command& c, uint32_t address, uint32_t* data);
+    int (*clocks)(const M68040Fpu& f, const fpu::Command& c);
     bool (*storesData)(const M68040Fpu& f);
     void (*undoStore)(M68040Fpu& f);
     int (*registerList)(M68040Fpu& f, const fpu::Command& c, uint32_t dn, uint8_t* list);
