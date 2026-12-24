@@ -11,7 +11,7 @@
 //   frames are different again; their vector is compared the same way. The 68010's holds the internal state that RTE
 //   reloads to continue the instruction (UM 6-17, 6.3.9.2); its address registers are those from before the
 //   instruction, which the manual does not say (this library's choice, docs/m68010.md): BSR to an odd address has
-//   written its return address, but A7 is back.
+//   written its return address, but A7 is back after RTE. In supervisor mode the frame is below what BSR pushed.
 // - RTE reads the format word on the 68010 and later (PRM 6-84): with format $0 the stack pointer ends 2 higher.
 // - Flags that the PRM leaves undefined: N and V of ABCD (4-2), NBCD (4-141) and SBCD (4-170); Z, V and C of CHK, and
 //   N within the bounds (4-69); N and Z of DIVS (4-92) and DIVU (4-96) on overflow, with V too on a division by zero.
@@ -380,12 +380,13 @@ void check(Model& m, uint16_t op, int set, const Outcome& ref) {
     }
     // The 68010's address error (only BRA, BSR and Bcc to an odd address take one here): the frame holds the state to
     // continue the instruction (UM 6-17). The manual does not say which values the address registers have then; this
-    // library gives those from before the instruction (docs/m68010.md): BSR has written its return address, but A7 is
-    // back, also as the start of the frame
+    // library gives those from before the instruction (docs/m68010.md), which RTE restores. In supervisor mode the
+    // frame is below what the instruction has pushed: BSR's return address, and 4 bytes for an opcode whose bits 5-0
+    // look like -(A7) ($27), so that it starts at SSP - 4 for those, at SSP for the others
     if (!m.from68020 && ref.vector == 3 && got.vector == 3) {
         for (int i = 0; i < 7; i++) want.r.a[i] = s.a[i];
         want.r.usp = USP;
-        want.before = SSP;
+        want.before = !user && ((op & 0xff00) == 0x6100 || (op & 0x3f) == 0x27) ? SSP - 4 : SSP;
     }
     // RTE: the format word (PRM 6-84)
     if (op == 0x4e73 && !user && ref.vector < 0) want.r.ssp += 2;
