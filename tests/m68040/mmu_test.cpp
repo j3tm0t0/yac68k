@@ -1794,7 +1794,8 @@ void testPtest() {
     check("search of a load after PTEST", loadSearch(at), 0);
     check("physical address", t.bus.bytes.count(ByteAccess{0x66628678, false, 5}), 1);
 
-    // W and S are only reported, not a violation (UM 3-7), and M stays as it is for a write that is not allowed
+    // W and S are only reported, not a violation (UM 3-7). Choice: M stays as it is for a write that
+    // is not allowed
     begin("PTESTW, W in the root descriptor");
     map(at, 5, 0x55a27009, 0xf, 0xb);
     check("MMUSR", ptest(at, 5, true), 0x55a27005);
@@ -1874,8 +1875,8 @@ void testPtest() {
         check("its page", fetched(page(dfc == 2)), 1);
     }
 
-    // A TTR matches: T and R alone (UM 3-7), without a search. The TTRs are those of the ATC that DFC selects, and W is
-    // no matter. With E = 0 in TC the result is the same (choice, as UM 3-4 has it undefined)
+    // A TTR matches: T and R alone (UM 3-7), without a search, and W is no matter. Choice: only the TTRs of the ATC
+    // that DFC selects count. With E = 0 in TC the result is the same (choice, as UM 3-4 has it undefined)
     for (uint32_t tc : {kTcE, 0u}) {
         begin("PTESTW, transparent address", tc);
         onlyLowCode();
