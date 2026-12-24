@@ -234,7 +234,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::prefetch() {
 // from the space that the new SR selects (UM 2-3), so its holding register is emptied
 template <int MODEL> void Core<MODEL>::refetch() {
     if (MODEL >= 2) holdKey_ = 0;
-    if (MODEL == 4) forgetFetch040();
+    if (MODEL >= 4) forgetFetch040();
     pc_ += 2;
     ird_ = fetch(pc_);
     irc_ = fetch(pc_ + 2);
@@ -375,8 +375,7 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
 
 // Group 0 (bus error, address error). Abort the instruction with longjmp
 template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool write, int fc) {
-    if (MODEL == 4 && !inGroup0_) restart040(); // frame $7 (src/m68040_fault.inc)
-    if (MODEL == 6 && !inGroup0_) accessError060(addr, write, fc); // frame $4 (src/m68060_core.inc)
+    if (MODEL >= 4 && !inGroup0_) restart040(); // frame $7 or $4 (src/m68040_fault.inc, src/m68060_fault.inc)
     if (MODEL >= 2 && busLocked_) lockBus(false); // a bus error in CAS, CAS2 or TAS ends the locked sequence
     if (inGroup0_) {
         // Another one during exception processing is a double fault: the CPU halts
@@ -841,16 +840,15 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         cycles_ += 4;
         return ATTEND_DONE;
     }
-    // 68040: an opcode whose fetch failed comes before an interrupt (UM40 Table 8-4)
-    if (MODEL == 4 && failedFetch_ && !stopped_) needOpcode040(); // src/m68040_fault.inc
+    // 68040: an opcode whose fetch failed comes before an interrupt (UM40 Table 8-4); 68060: Table 8-3
+    if (MODEL >= 4 && failedFetch_ && !stopped_) needOpcode040(); // src/m68040_fault.inc
     // A fetch that failed on the 68040, before a change of the model: the new model fetches the instruction again
-    if (MODEL != 4 && failedFetch_) {
+    if (MODEL < 4 && failedFetch_) {
         failedFetch_ = 0;
         failedFetchAtc_ = false;
         updateAttention();
         if (!stopped_) {
             setFaultPc(pc_);
-            instrPc_ = frameInstr_ = pc_; // the instruction of a bus error in the fetch, before beginInstr020()
             pc_ -= 2;
             refetch();
         }
@@ -1238,5 +1236,7 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68040_mmu.inc"
 #include "m68040_cache.inc"
 #include "m68060_core.inc"
+#include "m68060_fault.inc"
+#include "m68060_mmu.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"
