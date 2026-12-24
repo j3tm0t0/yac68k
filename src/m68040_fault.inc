@@ -55,7 +55,7 @@ template <int MODEL> void Core<MODEL>::rememberSystem040(uint32_t pc) {
 // The registers as before the instruction or the exception
 template <int MODEL> void Core<MODEL>::undoInstr040() {
     M68040Unit& u = *unit040_;
-    if (fpu040_->undo_) fpUndo040(); // src/m68040_fp.inc
+    if (hasFp040() && fpu040_->undo_) undoFp040(); // src/m68040_fp.inc
     if (undo040_ & UNDO_SYSTEM) {
         const uint16_t sr = u.undoSr_;
         tflag_ = (sr & 0x8000) != 0;
@@ -471,23 +471,25 @@ template <int MODEL> void Core<MODEL>::restartPush040() {
 // ---------------------------------------------------------------- RTE
 
 // RTE of frame $7 at sp, whose first two long words are hi and lo (UM40 8-25, 8-27, 8-30). More than one continuation
-// bit is undefined; here the first of CP, CU, CT and CM counts (a choice)
+// bit is undefined; here the first of CP, CU, CT and CM counts (a choice). Without the FPU nothing is pending for CP,
+// and CU gives frame $4, whose address of the faulted instruction is not in frame $7: it gets the stacked PC (a choice)
 template <int MODEL> void Core<MODEL>::rteAccess040(uint32_t sp, uint32_t hi, uint32_t lo) {
     const uint32_t ea = read<4>(sp + 8);
     const uint32_t ssw = read<2>(sp + 12);
     int vector = 0, format = 2;
     if (ssw & SSW_CP) {
-        vector = fpu040_->calls_->pendingPostInstruction(*fpu040_);
+        if (hasFp040()) vector = fpu040_->calls_->pendingPostInstruction(*fpu040_);
         format = 3;
     } else if (ssw & SSW_CU) {
         vector = 11;
+        if (!hasFp040()) format = 4;
     } else if (ssw & SSW_CT) {
         vector = 9;
     }
     a_[7] = sp + 60;
     setSR((uint16_t)(hi >> 16));
-    if (vector) { // its frame goes where the last 6 words of this one are, if the SR has the same S and M
-        fpException040(format, vector, hi << 16 | lo >> 16, ea);
+    if (vector) { // its frame goes where the last words of this one are, if the SR has the same S and M
+        fpException040(format, vector, hi << 16 | lo >> 16, ea, hi << 16 | lo >> 16);
         return;
     }
     const bool movem = (ssw & (SSW_CP | SSW_CU | SSW_CT | SSW_CM)) == SSW_CM;
