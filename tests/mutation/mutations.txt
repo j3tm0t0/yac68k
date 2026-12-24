@@ -1987,8 +1987,8 @@
 @ opcode_test
 
 [68020 decoder: cpSAVE takes (An)+ too]
-- case 4: return eaOk(op, (EA_CTRL & EA_ALT) | EA_PD)
-+ case 4: return eaOk(op, (EA_CTRL & EA_ALT) | EA_PD | EA_PI)
+- case 4: return eaOk(op, (EA_CTRL & EA_ALT) | EA_PD) ? &C::template thunk<&C::opCpSave>
++ case 4: return eaOk(op, (EA_CTRL & EA_ALT) | EA_PD | EA_PI) ? &C::template thunk<&C::opCpSave>
 @ opcode_test
 
 [68030: CALLM and RTM run as on the 68020]
