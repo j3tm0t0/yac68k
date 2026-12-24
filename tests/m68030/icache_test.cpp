@@ -440,7 +440,7 @@ void testBusError() {
     }
 }
 
-// A change of model empties the cache, also into and out of the 68030 (README, "CPU model")
+// A change of model empties the cache, also into and out of the 68030 (README, "MC68030")
 void testModels() {
     const char* name = "models";
     if (!m68k::Cpu::modelAvailable(m68k::Model::M68020)) return;

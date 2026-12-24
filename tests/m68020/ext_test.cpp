@@ -2,7 +2,7 @@
 // above 16 MB, and the detail blocks that they take.
 //
 // Sources: the interface on yac68k issue #34 ("M10.2b: extension block, bus classes, fast pages above 16 MB") and the
-// public comments of include/yac68k/m68k.h and README ("CPU model"). Not taken from the core. Wait states are whole
+// public comments of include/yac68k/m68k.h and README ("MC68020"). Not taken from the core. Wait states are whole
 // clocks (UM 5-24). The splitting of operands into bus cycles is that of M10.2a (UM Table 5-6, tests/m68020/
 // bus_test.cpp on its own branch).
 //
