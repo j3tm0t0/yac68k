@@ -467,8 +467,19 @@ bool start040(m68k::Cpu& cpu) {
   checked first. Bits that a register does not have are ignored and read 0 (a choice).
 - The MMU registers are also in `m68k::Mmu040Registers`, with `getMmu040Registers()` and `setMmu040Registers()`, which
   returns false and changes nothing on another model or for a bit that does not exist. They are not part of
-  `CpuState`. **They have no effect yet: addresses are not translated.** Reset clears E of TC and of the four
+  `CpuState`. Reset clears E of TC and of the four
   transparent translation registers and leaves the rest (UM40 3-31).
+- Address translation (UM40 section 3): transparent translation registers, table search with the updates of U and M,
+  instruction and data ATC. The Bus and the fast pages get physical addresses. Choices:
+  - An operand is translated before its first bus cycle, once for each page that it touches.
+  - A table search uses function code 5. `Bus::busLock()` marks only the read-modify-write that sets U in a page
+    descriptor.
+  - `setMmu040Registers()` flushes both ATCs, MOVEC does not (UM40 3-34). After a MOVEC to TC, a root pointer or a
+    transparent translation register the next words are fetched again.
+  - A full set of an ATC loses the entry that a counter points to. It starts with 0, and each translation through that
+    ATC counts.
+  - The write of U in a table descriptor is done also if the read of the next one has a bus error. A user access to a
+    supervisor page sets U, but not M.
 - CACR has DE (bit 31) and IE (15), without effect so far. There is no CAAR: `setControlRegisters()` and `loadState()`
   refuse a nonzero one.
 - Operands with a PC-relative address are data for the Bus too, function codes 1 and 5 (UM40 8-28), and so
@@ -526,8 +537,11 @@ bool start040(m68k::Cpu& cpu) {
     arguments of `Cpu::busError()` are not used.
   - A bus error or an odd vector during an access error, an address error or reset, the fetches at the handler's
     address included, halts the CPU.
-- Not yet: translation (so no page faults in frame $7), the MMU and cache instructions, MOVE16, the caches, saving the
-  state of the FPU, and the 68040 timing. The design is in #17.
+  - A page fault sets ATC in the SSW, and MA if it is on the second page of the operand. The write is in write-back 2,
+    and the fault address is logical (UM40 8-26; 8-29 says physical). TAS, CAS and CAS2 fault at the read, FSAVE before
+    its first write, both without a write-back. `CpuState::failedFetchAtc` marks a page fault of an instruction fetch.
+- Not yet: the MMU and cache instructions, MOVE16, the caches, saving the ATCs and the state of the FPU, and the 68040
+  timing. The design is in #17.
 
 ### Running: reset(), step() and run()
 

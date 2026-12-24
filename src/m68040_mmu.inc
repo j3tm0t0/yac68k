@@ -1,8 +1,8 @@
 // MC68040: address translation, Core<MODEL> with MODEL == 4 (included from m68k_core.inc). Source: M68040 User's Manual
 // (UM40) section 3, 7-26 and 8.4.6. The registers, both ATCs and the counters are in M68040Unit.
 //
-// An operand is translated once for each page that it touches, before its first bus cycle; an instruction fetch once per
-// long word. translate040_ is false while TC and the four TTRs are off: then nothing here runs. In this order:
+// An operand is translated once for each page that it touches, before its first bus cycle; an instruction fetch once
+// per long word. translate040_ is false while TC and the four TTRs are off: then no address changes. In this order:
 // - MOVES with function code 0, 3, 4 or 7: not translated (Table 3-2)
 // - a transparent translation register that matches, the first one before the second (UM40 3-30)
 // - TC.E = 0: the physical address is the logical one (UM40 3-4)
@@ -11,9 +11,9 @@
 // (src/m68040_fault.inc). A failed search makes an entry too, with which every access faults until it is flushed.
 //
 // Choices where the manual is open:
-// - Both pages of an operand are translated before its first bus cycle, so that no part of it is done twice. On the chip
-//   the access to the first page "always happens twice" (UM40 4-3)
-// - The counter for the replacement starts with 0, and each translation through an ATC counts (UM40 3-29)
+// - Both pages of an operand are translated before its first bus cycle, so that no part of it is done twice. On the
+//   chip the access to the first page "always happens twice" (UM40 4-3)
+// - The counter for the replacement starts with 0, and each translation through that ATC counts (UM40 3-29)
 // - The scheduled write of U in a table descriptor is done also if the read of the next descriptor has a bus error
 //   (Figure 3-10: the write comes before the check)
 // - A user access to a supervisor page sets U, but not M (UM40 3-21; Figure 3-10 does not look at S)
@@ -98,7 +98,8 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables040(uint32_t la, int fc, 
     if (write && !wp && !denied && !(d & mmu040::M)) {
         d |= mmu040::U | mmu040::M;
         if (!tryWrite040(at, d, 4, FC_SUPER_DATA, true)) return 0;
-    } else if (!(d & mmu040::U)) { // a locked read-modify-write (UM40 3-21), in the lock of TAS, CAS or CAS2 if there is one
+    } else if (!(d & mmu040::U)) {
+        // A locked read-modify-write (UM40 3-21), in the lock of TAS, CAS or CAS2 if there is one
         const bool lock = !busLocked_;
         if (lock) bus_->busLock(true);
         const bool ok = walkRead040(at, d) && tryWrite040(at, d | mmu040::U, 4, FC_SUPER_DATA, true);
@@ -158,7 +159,7 @@ template <int MODEL> uint8_t Core<MODEL>::locate040(uint32_t addr, int size, int
 // An ATC fault of the operand in access_, after which the instruction or the exception starts again
 template <int MODEL> void Core<MODEL>::atcFault040(uint8_t why) {
     M68040Unit::Access& a = unit040_->access_;
-    a.why = why;
+    if (!inGroup0_) a.why = why; // otherwise the CPU halts
     group0(2, a.addr, a.write, a.fc);
 }
 
@@ -176,8 +177,9 @@ template <int MODEL> uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int 
     return rest ? v << (8 * rest) | readPart040(u.physical_[1], rest, fc, fast) : v;
 }
 
-template <int MODEL>
-void Core<MODEL>::writeTranslated040(uint32_t addr, uint32_t v, int size, int fc, bool fast) {
+// For writeCycles040(), with slow040_
+template <int MODEL> void Core<MODEL>::writeSlow040(uint32_t addr, uint32_t v, int size, int fc, bool fast) {
+    if (writeFaults_) return addWrite040(addr, size, v, fc);
     const uint8_t why = locate040(addr, size, fc, true);
     if (why) return addWrite040(addr, size, v, fc, why);
     const M68040Unit& u = *unit040_;
@@ -185,6 +187,17 @@ void Core<MODEL>::writeTranslated040(uint32_t addr, uint32_t v, int size, int fc
     if (!tryWrite040(u.physical_[0], v >> (8 * rest), u.firstPart_, fc, fast) ||
         !tryWrite040(u.physical_[1], v, rest, fc, fast))
         addWrite040(addr, size, v, fc);
+}
+
+// For fetchLong040(), with slow040_
+template <int MODEL> bool Core<MODEL>::fetchSlow040(uint32_t addr, int fc) {
+    if (failedFetch_) return false;
+    uint32_t pa;
+    const bool atc = !translate040(addr, fc, false, pa);
+    if (!atc && fetchPhysical040(pa, fc)) return true;
+    if (inGroup0_) group0(2, addr, false, fc);
+    failFetch040(addr, fc, atc);
+    return false;
 }
 
 // For writeRestart(), with the operand in access_

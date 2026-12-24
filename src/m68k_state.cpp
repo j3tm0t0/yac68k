@@ -394,6 +394,7 @@ void CpuCore::assignState(const CpuState& s) {
     copEa_ = v5 ? s.copEa : 0;
     failedFetch_ = v5 ? s.failedFetch : 0;
     failedFetchAtc_ = v5 && s.failedFetchAtc;
+    updateSlow040();
     updateAttention();
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
 }
@@ -489,6 +490,7 @@ bool CpuCore::setMmu040Registers(const Mmu040Registers& r) {
 void CpuCore::updateTranslate040() {
     const Mmu040Registers& m = unit040_->mmu_;
     translate040_ = (m.tc & TC040_E) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
+    updateSlow040();
 }
 
 #if __cplusplus < 201703L
