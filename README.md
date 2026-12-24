@@ -542,7 +542,8 @@ third edition, "UM30"):
     of its translation.
   - A miss reads the long word and stores it unless FI = 1 or the translation has CI set, from the matching TTx or the
     ATC entry (CIOUT; UM30 6-3, 6-4). A tag that differs replaces the line, so its other long words become invalid; a
-    tag that matches fills only the missing long word. A bus error stores nothing.
+    tag that matches fills only the missing long word. A bus error in the read marks that long word invalid, whatever
+    tag it had (UM30 6-15, 7-83); not with FI or CIOUT, and not for a fault of the translation.
   - Every fill is a single long word: IBE is kept but has no effect yet (bursts need the synchronous bus cycles that
     come with #145). Data writes do not change the instruction cache: changed code runs stale until CI, CEI or a miss
     replaces it, as on the chip.
