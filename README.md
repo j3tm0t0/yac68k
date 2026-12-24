@@ -1045,13 +1045,13 @@ bus cycle happens.
   Figures 10-1 to 10-3. The figures print other stage times than the tables for some instructions (ABCD, `ADD.L
   4(A0,D3)`, TRAPF); the tables count here, so those programs differ from the figures by up to 4 clocks for each such
   instruction. The bus is the least exact part: the manual has no tables for accesses that miss.
-- Choices where the manual says nothing: every exception takes 16 clocks, the time of TRAP (interrupts, trace, access
-  errors and privilege violations too), and the cycles of its frame are writes as above. TRAPcc and TRAPV take 19.
-  After an instruction has started (CHK, CHK2, the format error, FTRAPcc, an FP exception), its calculate time is
-  added, as in the manual's example of a division by zero. RTE that goes on with an exception takes its row and 16.
-  STOP is timed as MOVE to SR, CMPA.W as CMPA.L, LINK.L as LINK.W, FTST as FMOVE, FSGLMUL and FSGLDIV as FMUL and
-  FDIV. An FP operation on an integer operand takes the time of the conversion and that of the operation. CPUSH waits
-  for its pushes, and PTEST for its table search. A line can always burst.
+- Choices where the manual says nothing: an exception takes 16 clocks, the time of TRAP (interrupts, trace, access
+  errors and privilege violations too), except TRAPcc and TRAPV, which have rows with 19 (UM40 10-12). The cycles of
+  its frame are writes as above. After an instruction has started (CHK, CHK2, the format error, FTRAPcc, an FP
+  exception), its calculate time is added, as in the manual's example of a division by zero. RTE that goes on with an
+  exception takes its row and 16. STOP is timed as MOVE to SR, CMPA.W as CMPA.L, LINK.L as LINK.W, FTST as FMOVE,
+  FSGLMUL and FSGLDIV as FMUL and FDIV. An FP operation on an integer operand takes the time of the conversion and
+  that of the operation. CPUSH waits for its pushes, and PTEST for its table search. A line can always burst.
 - The times until which the bus and the FPU are busy are not in `CpuState`: `loadState()` empties both. After
   `setRegisters()` the stages are empty.
 
@@ -1329,8 +1329,8 @@ FPU are in [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68040).
 | FPU | See [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68040) | UM40 section 9 |
 | 68LC040, 68EC040 | See [above](#the-mc68lc040-and-mc68ec040): the address in frame $4, CU in a frame $7 | UM40 A-6; not given |
 | 68EC040 | TC, URP, SRP and MMUSR are kept and have no effect; PFLUSH and PTEST do nothing | UM40 B-12, PRM 6-37, 6-72 |
-| Time | Every exception takes 16 clocks, the time of TRAP; the instructions without a row take that of a similar one ([list](#time-of-the-68040)) | not given |
-| Time | A wait state counts at once, also in a write that goes on beside the stages. So in a long row of `MOVE.L D0,(A0)` with 3 wait states each takes 4 clocks, where the bus needs 5 | not given: UM40 section 10 has no wait states |
+| Time | An exception without a row takes 16 clocks, the time of TRAP, and the time of its instruction if that had started; an instruction without a row takes the time of a similar one ([list](#time-of-the-68040)) | not given |
+| Time | A wait state counts at once, also in a write that goes on beside the stages. So in a long row of `MOVE.L D0,(A0)` with 3 wait states each takes 4 clocks, where the bus needs 5 | not given; UM40 10-8 has wait states only in the times of CPUSH |
 | Time | An instruction waits for the writes and fetches beside the stages only when they are more than 6 clocks behind; each bus cycle of a table search adds 2 clocks | not given |
 | Time | FMOVE of an FP register to memory or Dn, and FMOVEM, take the times of the integer unit's tables and leave the FPU idle for the next FP instruction | UM40 10-36, 10-37 give them clocks in the FPU's conversion stage too |
 
