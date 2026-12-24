@@ -9,12 +9,50 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- The 68030's instruction cache: 16 lines of 4 long words with logical tags, CACR's EI, FI, CEI and CI, CDIS
+  (`setCacheDisabled()` now also on the 68030), CIOUT from TTx and the ATC. Fills are single long words (no bursts yet).
+  The cache shares the storage of the 68020's; `sizeof(Cpu)` grows by 8 bytes ([README](README.md#cpu-model), #142).
+- The 68030's PMMU instructions: PMOVE (and PMOVEFD) to and from TC, CRP, SRP, TT0, TT1 and MMUSR, PFLUSHA and
+  PFLUSH, PLOADR and PLOADW, PTESTR and PTESTW with levels 0 to 7 and an address register, and the MMU configuration
+  exception (vector 56, frame $2). The other line F words with coprocessor ID 0 take the line F exception in
+  supervisor mode. `sizeof(Cpu)` does not change ([README](README.md#cpu-model), #139).
+- 68030 address translation: TT0 and TT1, the table search on the bus (FC 5, `busLock`, U and M written back,
+  function code lookup, limits, early termination, indirect descriptors) and the 22-entry address translation cache,
+  for every bus cycle except CPU space. A fault is a bus error at the logical address. `setMmuRegisters()` flushes the
+  cache. `sizeof(Cpu)` grows by 184 bytes ([README](README.md#cpu-model), #138).
+- The first part of the 68030 (`Model::M68030`), with `YAC68K_WITH_68030` (off by default): it runs as the 68020,
+  except that CALLM and RTM are illegal, coprocessor ID 0 is its MMU (no PMMU instruction yet: a privilege violation
+  in user mode, line F in supervisor mode) and CACR keeps the 68030's bits. Its MMU registers are in the new
+  `m68k::MmuRegisters`, with `Cpu::getMmuRegisters()` and `Cpu::setMmuRegisters()`; nothing is translated yet.
+  `sizeof(Cpu)` grows by 32 bytes. Not complete yet ([README](README.md#cpu-model), #136).
+- The first part of the 68040 (`Model::M68040`), with `YAC68K_WITH_68040` (off by default): it runs as the 68020, with
+  the 68040's MOVEC registers, bus operands, address errors, trace and privileged line F instructions. The program
+  supplies the storage of its MMUs, caches and FPU with `Cpu::set68040()` (`yac68k/m68040.h`, `yac68k/m68040_fpu.h`);
+  `setModel()` returns false without it. `Cpu::getMmu040Registers()` and `setMmu040Registers()` reach its MMU registers.
+  `sizeof(Cpu)` grows by two pointers. Not complete yet ([README](README.md#cpu-model), #158).
+- Address translation of the 68040: transparent translation, table search and both ATCs; page faults in frame $7. The
+  ATCs are in `M68040Unit`. PFLUSH and PTEST do not exist yet (#163).
+- Bus errors of the 68040: the access error with frame $7 and its RTE ([README](README.md#cpu-model)). `sizeof(Cpu)`
+  grows by 8 bytes (#165).
+- `CpuState` version 6, for what the models after 1.1 add: `failedFetch` (#165) and `failedFetchAtc` (#163). `loadState()`
+  also accepts versions 4 and 5.
+- The FP instructions of the 68040, with its exceptions and the frames $2 and $3. `m68k::M68040Fpu` is in a library of
+  its own, `yac68k::fpu_040` (`YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`) (#159, #161, #162).
+
+## 1.1.0 (2026-12-24)
+
+The MC68010 (in a build with `YAC68K_WITH_68010`, off by default) and the MC68881 / MC68882 as a memory-mapped
+peripheral. The 68020 and 68EC020 are in progress: they, and the API that only they use, are outside the rules of
+[docs/compatibility.md](docs/compatibility.md) until a release declares them complete (see "In progress" there).
+`CpuState` version 5 is fixed with this release; `loadState()` also accepts version 4.
+
 - The 68010: in the library only when that is built with `YAC68K_WITH_68010` (off by default). The vector base
   register, SFC and DFC, exception frames with a format word, all new instructions (MOVEC, MOVES, RTD, BKPT, MOVE from
   CCR), MOVE from SR as a privileged instruction, the timing of UM section 9, the frame of bus and address errors, RTE of
   that frame continuing the instruction, and loop mode ([docs/m68010.md](docs/m68010.md), #81, #98, #105, #108, #110,
-  #125, #212). The 68010 runs slower than the 68000 for the same work (`yac68k_bench fixed <mode> 2000 68010` against `68000`,
-  instructions retired): +35 % through the bus, +42 % with fast pages, +35 % with `step()`. The 68000 is unchanged.
+  #125, #212). The 68010 runs slower than the 68000 for the same number of emulated cycles (`yac68k_bench fixed <mode> 2000 68010`
+  against `68000`, instructions retired): +35 % through the bus, +42 % with fast pages, +35 % with `step()`; per guest
+  instruction about +31 %, +37 % and +30 %. The 68000 is unchanged.
 - `docs/m68010.md` (the 68010, and what this library chose where the manuals are open) and
   `examples/m68010_paging.cpp` (demand paging with RTE continuing the instruction) (#79).
 - `Bus::cpuSpaceRead()` and `Bus::cpuSpaceWrite()`, for the CPU space cycles of the 68010 and later models. They have
@@ -66,44 +104,20 @@ the changes listed under "Unreleased".
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr`, `caar`, and for the 68010's loop mode `loopActive`,
   `loopOp` and `loopStart`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
-- The 68030's instruction cache: 16 lines of 4 long words with logical tags, CACR's EI, FI, CEI and CI, CDIS
-  (`setCacheDisabled()` now also on the 68030), CIOUT from TTx and the ATC. Fills are single long words (no bursts yet).
-  The cache shares the storage of the 68020's; `sizeof(Cpu)` grows by 8 bytes ([README](README.md#cpu-model), #142).
-- The 68030's PMMU instructions: PMOVE (and PMOVEFD) to and from TC, CRP, SRP, TT0, TT1 and MMUSR, PFLUSHA and
-  PFLUSH, PLOADR and PLOADW, PTESTR and PTESTW with levels 0 to 7 and an address register, and the MMU configuration
-  exception (vector 56, frame $2). The other line F words with coprocessor ID 0 take the line F exception in
-  supervisor mode. `sizeof(Cpu)` does not change ([README](README.md#cpu-model), #139).
-- 68030 address translation: TT0 and TT1, the table search on the bus (FC 5, `busLock`, U and M written back,
-  function code lookup, limits, early termination, indirect descriptors) and the 22-entry address translation cache,
-  for every bus cycle except CPU space. A fault is a bus error at the logical address. `setMmuRegisters()` flushes the
-  cache. `sizeof(Cpu)` grows by 184 bytes ([README](README.md#cpu-model), #138).
-- The first part of the 68030 (`Model::M68030`), with `YAC68K_WITH_68030` (off by default): it runs as the 68020,
-  except that CALLM and RTM are illegal, coprocessor ID 0 is its MMU (no PMMU instruction yet: a privilege violation
-  in user mode, line F in supervisor mode) and CACR keeps the 68030's bits. Its MMU registers are in the new
-  `m68k::MmuRegisters`, with `Cpu::getMmuRegisters()` and `Cpu::setMmuRegisters()`; nothing is translated yet.
-  `sizeof(Cpu)` grows by 32 bytes. Not complete yet ([README](README.md#cpu-model), #136).
 - `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation
   for the coprocessor instructions of that CPU (#89).
-- The first part of the 68040 (`Model::M68040`), with `YAC68K_WITH_68040` (off by default): it runs as the 68020, with
-  the 68040's MOVEC registers, bus operands, address errors, trace and privileged line F instructions. The program
-  supplies the storage of its MMUs, caches and FPU with `Cpu::set68040()` (`yac68k/m68040.h`, `yac68k/m68040_fpu.h`);
-  `setModel()` returns false without it. `Cpu::getMmu040Registers()` and `setMmu040Registers()` reach its MMU registers.
-  `sizeof(Cpu)` grows by two pointers. Not complete yet
-  ([README](README.md#cpu-model), #158).
-- Address translation of the 68040: transparent translation, table search and both ATCs; page faults in frame $7. The
-  ATCs are in `M68040Unit`. PFLUSH and PTEST do not exist yet (#163).
-- Bus errors of the 68040: the access error with frame $7 and its RTE ([README](README.md#cpu-model)). `CpuState`
-  has the new field `failedFetch`, in version 5, and `sizeof(Cpu)` grows by 8 bytes (#165).
-- The FP instructions of the 68040, with its exceptions and the frames $2 and $3. `m68k::M68040Fpu` is in a library of
-  its own, `yac68k::fpu_040` (`YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`) (#159, #161, #162).
 - The 68020's coprocessor interface: the line F instructions of a coprocessor (cpGEN, cpBcc, cpScc, cpDBcc, cpTRAPcc,
   cpSAVE, cpRESTORE) speak its protocol through `Bus::cpuSpaceRead()` / `cpuSpaceWrite()`, with seven response
   primitives, frame $9 and its RTE. Without an answer to the first access they stay the line F exception. A busy
   coprocessor makes `step()` return between two reads of its response. `CpuState` version 5 adds `copState`,
   `copInterrupts`, `copOp`, `copIrc`, `copInternal`, `copFormat`, `copPc` and `copEa` for that; the 68020 is not complete, so
-  these fields may still change. `sizeof(Cpu)` grows by 16 bytes (#44).
-- `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation
-  for the coprocessor instructions of that CPU (#89).
+  these fields may still change, in a later `VERSION`. `sizeof(Cpu)` grows by 16 bytes (#44).
+- `docs/compatibility.md` has a section "In progress": the 68020 and 68EC020, and what only they use.
+
+### Emulated behaviour
+
+- The 68000: no change against 1.0.0. SingleStepTests/m68000 passes in full, with the same baselines as 1.0.0.
+- The other models are new in this version.
 
 ## 1.0.0 (2026-12-24)
 
@@ -170,5 +184,8 @@ value and every value from 4 (1.0.0) on; convert an older state as below, then s
   there.
 - Version 2 to 3 (#65): set `model` to `m68k::Model::M68000`.
 - Version 3 to 4 (#83): set `vbr`, `sfc` and `dfc` to 0.
-- Version 4 to 5 (#33): `loadState()` does it. `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar` are 0, as for a
-  68000 or 68010; a version 4 state of another model does not exist.
+- Version 4 to 5 (#33, 1.1.0): `loadState()` does it. The fields that version 5 adds (`t0flag`, `mflag`, `otherSsp`,
+  `cacr`, `caar`, the cache holding register, the coprocessor and the loop mode fields) are 0, as for a 68000 or
+  68010; a version 4 state of another model does not exist.
+- Version 5 to 6 (#165): `loadState()` does it. The fields that version 6 adds (`failedFetch`) are 0; a version 5 state
+  of a 68030 or 68040 does not exist.
