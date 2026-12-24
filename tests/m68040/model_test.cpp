@@ -579,13 +579,19 @@ void testMovec() {
     }
     // User mode: a privilege violation, whatever the code (UM40 8-9)
     const uint16_t kCodes[] = {0x000, 0x002, 0x003, 0x802, 0x807, 0xfff};
-    for (uint16_t c : kCodes) {
-        program(mem40, 0x4e7a, c);
-        start(cpu40, mem40, 0x0000);
-        cpu40.step();
-        checkFrame("MOVEC in user mode", cpu40, mem40, SSP - 8, 0, 8, 0x0000, CODE);
-        mem40.undo();
-    }
+    for (uint16_t c : kCodes)
+        for (uint16_t op = 0x4e7a; op <= 0x4e7b; op++) {
+            const char* const name = op & 1 ? "MOVEC to a register, user mode" : "MOVEC from a register, user mode";
+            program(mem40, op, c);
+            start(cpu40, mem40, 0x0000);
+            readAll(cpu40, before);
+            cpu40.step();
+            checkFrame(name, cpu40, mem40, SSP - 8, 0, 8, 0x0000, CODE);
+            readAll(cpu40, now);
+            before[11] -= 8; // the ISP, for the frame
+            expect(name, "a register changed", memcmp(before, now, sizeof now) == 0);
+            mem40.undo();
+        }
     // setMmu040Registers() refuses each bit that a register does not have, and changes nothing then
     {
         static uint32_t Mmu::*const kFields[] = {&Mmu::tc,   &Mmu::itt0, &Mmu::itt1, &Mmu::dtt0,
@@ -820,6 +826,7 @@ void testSetModel() {
         expect(name, "MMU registers refused", setMmu(cpu, mmu));
         cpu.getRegisters(before);
         cpu.getControlRegisters(control);
+        check(name, "CACR", control.cacr, CACR40);
         const uint64_t cycles = cpu.cycles();
         for (int i = 0; i < 8; i++) st.d[i] ^= 0x55555555, st.a[i] ^= 0x5554;
         st.pc ^= 0x5554, st.vbr ^= 0x4400, st.sfc ^= 1, st.otherSsp ^= 0x5554, st.cycles += 1000;
@@ -1343,6 +1350,33 @@ void testTraceReturn() {
     mem40.undo();
 }
 
+// T0 and a DBF whose count has expired: it does not branch, so there is no trace (UM40 8-10). In the map above no count
+// is 0
+void testTraceExpired() {
+    fill(mem40);
+    const uint16_t w[] = {0x51c9, 0x0010}; // DBF D1,CODE + $12
+    for (uint32_t count = 0; count < 2; count++) {
+        const char* const name = count ? "DBF, T0, branches" : "DBF, T0, count expired";
+        program(mem40, w, 2);
+        start(cpu40, mem40, 0x2000 | T0);
+        Registers r;
+        cpu40.getRegisters(r);
+        r.d[1] = count;
+        cpu40.setRegisters(r);
+        cpu40.step();
+        cpu40.getRegisters(r);
+        check(name, "D1", r.d[1], count ? 0 : 0xffff);
+        if (count) {
+            checkFrame(name, cpu40, mem40, SSP - 12, 2, 9, 0x2000 | T0, CODE + 0x12, CODE);
+        } else {
+            check(name, "PC", r.pc, CODE + 4);
+            check(name, "SR", r.sr, 0x2000 | T0);
+            check(name, "SSP", r.ssp, SSP);
+        }
+        mem40.undo();
+    }
+}
+
 // ---- Interrupts and the order of exceptions (UM40 8-15, 8-19, 8-20) ----
 
 void checkInterrupt(const char* name, uint32_t sp, uint16_t sr, uint32_t pc, int level) {
@@ -1712,6 +1746,7 @@ int main() {
     testRte();
     testTraceMap();
     testTraceReturn();
+    testTraceExpired();
     testInterrupts();
     testOperands();
     testCas();
