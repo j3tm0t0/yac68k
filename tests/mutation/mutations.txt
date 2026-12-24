@@ -4828,85 +4828,9 @@
 + : model_ == Model::M68060 ? nullptr
 @ m68060/cache_test
 
-# The access errors of the 68060 (M14.8)
-[MC68060 access error: a buffered write restarts its instruction]
-- if (buffered060(fc, 0)) return writeBuffered060(addr, v, S, fc, FAST);
-@ m68060/access_error_test
-
-[MC68060 access error: copyback pages do not use the store buffer]
-- (mode <= 1 || mode == 3) && (fc & 3) == 1
-+ (mode == 0 || mode == 3) && (fc & 3) == 1
-@ m68060/access_error_test
-
-[MC68060 access error: MOVES to an alternate space uses the store buffer]
-- (mode <= 1 || mode == 3) && (fc & 3) == 1
-+ (mode <= 1 || mode == 3)
-@ m68060/access_error_test
-
-[MC68060 access error: CAS uses the store buffer]
-- && !locked040() && !inGroup0_ &&
-+ && !inGroup0_ &&
-@ m68060/access_error_test
-
-[MC68060 access error: the frame of an access error uses the store buffer]
-- && !locked040() && !inGroup0_ &&
-+ && !locked040() &&
-@ m68060/access_error_test
-
-[MC68060 access error: the frame of an exception uses the store buffer]
-- !inGroup0_ &&
-- !(undo040_ & UNDO_SYSTEM);
-+ !inGroup0_;
-@ m68060/access_error_test
-
-[MC68060 access error: the last lost write counts]
-- if (writeFaults_) {
-- u.lostStatus_ |= fslw & (FSLW_SBE | FSLW_PBE);
-- return;
-- }
-@ m68060/access_error_test
-
-[MC68060 access error: no SBE]
-- lose060(faultStatus060() | FSLW_SBE,
-+ lose060(faultStatus060(),
-@ m68060/access_error_test
-
-[MC68060 access error: a lost write before an odd target is forgotten]
-- if (writeFaults_) restart060();
-@ m68060/access_error_test
-
-[MC68060 access error: a later access error hides the lost write]
-- fslw = u.lostStatus_;
-@ m68060/access_error_test
-
-[MC68060 access error: the trace comes after a lost write]
-- finishWrites060();
-- return true;
-+ finishWrites060();
-@ m68060/access_error_test
-
 [MC68060 caches: a trap comes before the bus error of a push]
 - if (MODEL == 6 && writeFaults_) restart060();
 @ m68060/cache_test
-
-[MC68060 MMU: the second read of CAS2 is at the address of the first one]
-- if (!(MODEL == 6 && busLocked_ && addr == unit060_->lockedAddr_))
-+ if (!(MODEL == 6 && busLocked_))
-@ m68060/mmu_test
-
-[MC68060 MMU: the writes of CAS2 are both at the second operand]
-- if (!busLocked_ || addr != unit060_->lockedAddr_)
-+ if (!busLocked_)
-@ m68060/mmu_test
-
-[MC68060 access error: the address of the extension word]
-- if (fslw & FSLW_IO) addr = frameInstr_;
-@ m68060/mmu_test
-
-[MC68060 access error: RW = 11 only for locked accesses]
-- if (MODEL != 6 || (undo040_ & (UNDO_REGISTERS | UNDO_SYSTEM | UNDO_POINTER)) != UNDO_REGISTERS) return false;
-+ if (!busLocked_) return false;
-@ m68060/mmu_test
 
 [MC68040 snooping: cacheSnoopRead() writes the clean long words too]
 - if (!(tag & (M68040Unit::LINE_D0 << n))) continue;
@@ -5167,3 +5091,95 @@
 - if (cyclePage(pa, fc, true, c) == p) hostWrite_ |= xlatWrite_ & bit;
 + hostWrite_ |= xlatWrite_ & bit;
 @ m68030/fast_path_test
+
+# The access errors of the 68060 (M14.8)
+[MC68060 access error: a buffered write restarts its instruction]
+- if (buffered060(fc, 0)) return writeBuffered060(addr, v, S, fc, FAST);
+@ m68060/access_error_test
+
+[MC68060 access error: copyback pages do not use the store buffer]
+- (mode <= 1 || mode == 3) && (fc & 3) == 1
++ (mode == 0 || mode == 3) && (fc & 3) == 1
+@ m68060/access_error_test
+
+[MC68060 access error: MOVES to an alternate space uses the store buffer]
+- (mode <= 1 || mode == 3) && (fc & 3) == 1
++ (mode <= 1 || mode == 3)
+@ m68060/access_error_test
+
+[MC68060 access error: CAS uses the store buffer]
+- && !locked040() && !inGroup0_ &&
++ && !inGroup0_ &&
+@ m68060/access_error_test
+
+[MC68060 access error: the frame of an access error uses the store buffer]
+- && !locked040() && !inGroup0_ &&
++ && !locked040() &&
+@ m68060/access_error_test
+
+[MC68060 access error: the frame of an exception uses the store buffer]
+- !inGroup0_ &&
+- !(undo040_ & UNDO_SYSTEM);
++ !inGroup0_;
+@ m68060/access_error_test
+
+[MC68060 access error: the last lost write counts]
+- if (writeFaults_) {
+- u.lostStatus_ |= fslw & (FSLW_SBE | FSLW_PBE);
+- return;
+- }
+@ m68060/access_error_test
+
+[MC68060 access error: no SBE]
+- lose060(faultStatus060() | FSLW_SBE,
++ lose060(faultStatus060(),
+@ m68060/access_error_test
+
+[MC68060 access error: a lost write before an odd target is forgotten]
+- if (writeFaults_) restart060();
+@ m68060/access_error_test
+
+[MC68060 access error: a lost write stays pending after reset()]
+- writeFaults_ = 0;
+- inGroup0_ = false;
++ inGroup0_ = false;
+@ m68060/access_error_test
+
+[MC68060 access error: a lost write stays pending after setRegisters()]
+- if (writeFaults_) { writeFaults_ = 0; updateSlow040(); }
+@ m68060/access_error_test
+
+[MC68060 access error: a lost write stays pending after loadState()]
+- writeFaults_ = 0;
+- if (unit060_) unit060_->fetchFault_ = 0;
++ if (unit060_) unit060_->fetchFault_ = 0;
+@ m68060/access_error_test
+
+[MC68060 access error: a later access error hides the lost write]
+- fslw = u.lostStatus_;
+@ m68060/access_error_test
+
+[MC68060 access error: the trace comes after a lost write]
+- finishWrites060();
+- return true;
++ finishWrites060();
+@ m68060/access_error_test
+
+[MC68060 MMU: the second read of CAS2 is at the address of the first one]
+- if (!(MODEL == 6 && busLocked_ && addr == unit060_->lockedAddr_))
++ if (!(MODEL == 6 && busLocked_))
+@ m68060/mmu_test
+
+[MC68060 MMU: the writes of CAS2 are both at the second operand]
+- if (!busLocked_ || addr != unit060_->lockedAddr_)
++ if (!busLocked_)
+@ m68060/mmu_test
+
+[MC68060 access error: the address of the extension word]
+- if (fslw & FSLW_IO) addr = frameInstr_;
+@ m68060/mmu_test
+
+[MC68060 access error: RW = 11 only for locked accesses]
+- if (MODEL != 6 || (undo040_ & (UNDO_REGISTERS | UNDO_SYSTEM | UNDO_POINTER)) != UNDO_REGISTERS) return false;
++ if (!busLocked_) return false;
+@ m68060/mmu_test
