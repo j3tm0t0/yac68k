@@ -282,12 +282,15 @@ cd build && ctest
   with the same option.
 - `tests/fpu_decimal_proof.py` (not a ctest test; Python 3, runs in CI): proves that the conversions from and to packed
   decimal round correctly for every operand. `tests/fpu_reduction_proof.py` does the same for the reduction of angles.
-- `hello`, `board`, `mc68881`, `fastpages_savestate`, and with the 68010 `m68010_paging`: the examples.
+- `hello`, `board`, `mc68881`, `fastpages_savestate`, `m68020_example`, `m68060_example`, and with the
+  68010 `m68010_paging`: the examples.
 - `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per instruction)
-  and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles] [model]` runs
-  a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages) on the
-  model (68000, 68010 or 68020; default 68000), to compare two builds or two models by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux), which a busy
-  machine disturbs less than the time.
+  and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles] [model]`
+  runs a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages), to
+  compare two builds or two models by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux),
+  which a busy machine disturbs less than the time. The model is 68000 (the default), 68010, 68020, 68030, 68040 or
+  68060. `68020c` has the cache on; the last three can have `c` (caches on), `m` (MMU on) or `cm` after them. Do not
+  compare the forms of one model with each other by `fixed`: their cycles per instruction differ.
 - `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
   ([Speed](fpu.md#speed)).
 - `yac68k_mmu_bench` (with `YAC68K_WITH_68030` or `YAC68K_WITH_68040`; not a ctest test): the speed of these models with

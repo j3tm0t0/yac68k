@@ -6,7 +6,7 @@
 namespace m68k {
 
 // So far it has no function: every FP instruction is a line F exception, and FSAVE and FRESTORE are privileged
-// (README, "CPU model")
+// (README, "MC68060")
 class M68060Fpu {
 public:
     M68060Fpu() {}

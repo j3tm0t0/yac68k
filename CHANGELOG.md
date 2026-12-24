@@ -9,24 +9,27 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- The README has a section for the 68060 ([MC68060](README.md#mc68060)): how to switch it on, its `Bus`, what is exact
+  and what approximate, access errors, and all choices in one table. `examples/m68060.cpp` shows the MMU with a page on
+  demand, a copyback page and the snoop functions. `yac68k_bench` takes `68060`, with `c`, `m` or `cm` after it (#201).
 - 68060 caches: 8 Kbytes each for instructions and data, with one dirty bit for a line, the bits of the CACR (NAD, NAI,
   DPI, FOC, FIC), CINV, CPUSH and MOVE16. A bus error on a push or on a write through the store buffer (ESB) is an
   access error after the instruction, with PBE or SBE. `Cpu::hasDirtyCacheLines()`, `cacheSnoopRead()`,
   `cacheSnoopWrite()` and `setCacheDisabled()` cover the 68060, and `loadState()` empties its caches.
-  `sizeof(M68060Unit)` grows to about 22 KB; `sizeof(Cpu)` does not change ([README](README.md#cpu-model), #194).
+  `sizeof(M68060Unit)` grows to about 22 KB; `sizeof(Cpu)` does not change ([README](README.md#mc68060), #194).
 - 68060 store buffer: with ESB in the CACR, a bus error on a write to a write-through or a cache-inhibited imprecise page
-  comes after the instruction, with SBE in the fault status long word ([README](README.md#cpu-model), #193).
+  comes after the instruction, with SBE in the fault status long word ([README](README.md#mc68060), #193).
 - 68060 address translation: the transparent translation registers, both ATCs (NAD, NAI, FOTC, FITC), the default
   attributes of TC, the table search on the bus, PFLUSH, PLPAR and PLPAW. A page fault or a bus error is an access
   error with frame $4 and the fault status long word, and the instruction starts again after RTE.
   `setMmu060Registers()` flushes both ATCs. `sizeof(M68060Unit)` grows, `sizeof(M68040Unit)` by 4 bytes on a 64-bit
-  host; `sizeof(Cpu)` does not change ([README](README.md#cpu-model), #192).
+  host; `sizeof(Cpu)` does not change ([README](README.md#mc68060), #192).
 - The first part of the 68060 (`Model::M68060`), with `YAC68K_WITH_68060` (off by default): it runs as the 68040
   without MMU, caches and FPU, with one supervisor stack, the 68060's MOVEC registers (BUSCR and PCR included), frames
   $0, $2, $3 and $4, no interrupt before the first instruction of a handler, and its line F map. The program supplies
   two objects with `Cpu::set68060()` (`yac68k/m68060.h`, `yac68k/m68060_fpu.h`); the MMU registers are in
   `m68k::Mmu060Registers`, BUSCR and PCR in `m68k::Control060Registers`. `CpuState` version 6 gets `interruptHeld`.
-  `sizeof(Cpu)` grows by 16 bytes. Not complete yet ([README](README.md#cpu-model), #186).
+  `sizeof(Cpu)` grows by 16 bytes. Not complete yet ([README](README.md#mc68060), #186).
 - A fast path for translated accesses of the 68040, as on the 68030: straight to the host memory of a fast page while the
   cache of the access is off. Clocks, faults, replacement counters and Bus calls stay as they were. `M68040Unit` grows
   by 1,184 bytes with 64-bit pointers and 672 with 32-bit ones, to about 12,600 bytes; `sizeof(Cpu)` stays

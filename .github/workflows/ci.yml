@@ -101,6 +101,10 @@ jobs:
             build-020-ON/yac68k_bench 1 68020c
             build-030/yac68k_mmu_bench
             build-040/yac68k_mmu_bench
+            for model in 68060 68060c 68060m 68060cm; do # c: caches on, m: MMU on
+              echo "$model:"
+              build-060/yac68k_bench 1 $model
+            done
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Use from other projects (add_subdirectory, find_package, FetchContent, yac68k.cmake, yac68k.mk, sources)
