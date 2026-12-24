@@ -236,11 +236,14 @@ struct Tester {
     }
     // FSAVE with a packed source: the upper halves of the words with the signs and exponents and the first long word
     // of the mantissa of FPTEMP are undefined (UM 9-42, 9-43)
-    void takeUndefined() {
+    bool isUndefined(uint32_t addr) const {
         const uint32_t etemp = m.savedAt + 4 * (uint32_t)(m.savedLength - 3), fptemp = etemp - 12;
-        const uint32_t undefined[] = {etemp,      etemp + 1,  fptemp,     fptemp + 1,
-                                      fptemp + 4, fptemp + 5, fptemp + 6, fptemp + 7};
-        for (uint32_t a : undefined) modelMemory.put(a, 1, bus.memory.get(a, 1));
+        return addr - etemp < 2 || addr - fptemp < 2 || addr - (fptemp + 4) < 4;
+    }
+    void takeUndefined() {
+        for (uint32_t a = m.savedAt; a - m.savedAt < 4 * (uint32_t)m.savedLength; a++) {
+            if (isUndefined(a)) modelMemory.put(a, 1, bus.memory.get(a, 1));
+        }
     }
     // Whether the core may read here because of the instruction words, those after the instruction or of the handler
     bool isFetch(const Access& x) const {
@@ -260,9 +263,13 @@ struct Tester {
         }
         m.touches = n;
         m.body = own;
-        if (!m.savedPacked) return; // otherwise some of the bytes written are undefined: takeUndefined()
-        for (int i = 0; i < bus.count; i++) bus.log[i].value = 0;
-        for (int i = 0; i < m.touches; i++) m.touched[i].value = 0;
+        if (!m.savedPacked) return;
+        for (int i = 0; i < bus.count; i++) {
+            if (isUndefined(bus.log[i].addr)) bus.log[i].value = 0;
+        }
+        for (int i = 0; i < m.touches; i++) {
+            if (isUndefined(m.touched[i].addr)) m.touched[i].value = 0;
+        }
     }
     void compareAccesses(const char* name) {
         prepareLists();
