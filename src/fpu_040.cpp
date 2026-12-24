@@ -16,8 +16,9 @@ namespace {
 const uint8_t kFirstUnsupportedTag = kTagDenormalized;
 
 // The operations that end in the write-back unit, with E3 for OVFL, UNFL and INEX2 (UM 9-42). FSGLDIV and FSGLMUL are
-// not named there; as forms of FDIV and FMUL they are included.
-bool usesWriteBack(int base) { return base == kFsqrt || (base >= 0x20 && base <= 0x28); }
+// not named there; as forms of FDIV and FMUL they are included. Not asked for FCMP and FTST (above $28), which give none
+// of the three.
+bool usesWriteBack(int base) { return base == kFsqrt || base >= 0x20; }
 
 OperandTag tagOf(Extended x) {
     const int exp = x.signExp & 0x7fff;
@@ -267,14 +268,14 @@ void Fpu040::operate(const Command& c, const uint32_t data[3]) {
     }
     fpsr_ = withExceptions(fpsr_, context.exc);
     const uint8_t trapping = enabled(context.exc, kOvfl | kUnfl);
-    // Only an inexact result is stored although the instruction traps (UM 9-37)
-    if (!(trapping & ~(kInex2 | kInex1))) {
-        if (writes) {
-            codes = conditionCodes(r);
-            fp_[n] = r;
-        }
+    // The condition codes are set at the end of every operation (UM 9.2.3.1), also if the register is not modified. Not
+    // with OVFL and UNFL: the software for them makes the result
+    if (!(trapping & (kOvfl | kUnfl))) {
+        if (writes) codes = conditionCodes(r);
         fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)codes << 24;
     }
+    // Only an inexact result is stored although the instruction traps (UM 9-37)
+    if (writes && !(trapping & ~(kInex2 | kInex1))) fp_[n] = r;
     if (!trapping) return;
     const int vector = vectorOf(trapping);
     if (!(trapping & (kOvfl | kUnfl | kInex2))) { // SNAN, OPERR, DZ: the operands are what the handler needs
@@ -370,8 +371,9 @@ int Fpu040::store(const Command& c, uint32_t data[3]) {
     if (bits) {
         const uint32_t v = toInteger(context, x, bits);
         data[0] = v << (32 - bits);
-        // The largest negative integer is an operand error of its own (UM 9-30), which software corrects
-        if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= kOperr;
+        // The largest negative integer is an operand error of its own (UM 9-30), which software corrects. A NAN never
+        // gives this value: its upper bits are taken after it was made quiet, with bit 62 set
+        if (data[0] == 0x80000000) context.exc |= kOperr;
         always |= kSnan | kOperr;
     }
     fpsr_ = withExceptions(fpsr_, context.exc);

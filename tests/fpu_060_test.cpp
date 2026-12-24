@@ -6,6 +6,7 @@
 
 #include "fpu_060_model.h"
 #include "fpu_cases.h"
+#include "fpu_codes_cases.h"
 
 using namespace m68k::fpu;
 using namespace fpu_cases;
@@ -359,17 +360,19 @@ void testLiteral() {
          {(0xbfffu - 149) << 16 | 0xe007, 0x80000000, 0}},
         {"denormalized double", (uint16_t)(d | 0x00), kX1, kX1, {0, 1, 0}, 0, 55, 0, 0, 0x0c5a0000, kX1,
          {(0x3fffu - 1074) << 16 | 0xe007, 0x80000000, 0}},
-        // UM 6-25 to 6-33: maskable, before the next instruction, the register stays
+        // UM 6-25 to 6-33: maskable, before the next instruction, the register stays. The condition codes are those of
+        // the result (UM 6-5)
         {"SNAN off", (uint16_t)(r | 0x22), kX1, kSn, {0, 0, 0}, 0xbf00, 0, 0, 0, 0x015a4080,
          {0x7fff, 0xc000000000000001ULL}, {0x6000, 0, 0}},
-        {"SNAN.S", (uint16_t)(s | 0x22), kX1, kX1, {0xff800001, 0, 0}, 0x4000, 54, 0, 0, 0x0c5a4080, kX1,
+        {"SNAN.S", (uint16_t)(s | 0x22), kX1, kX1, {0xff800001, 0, 0}, 0x4000, 54, 0, 0, 0x095a4080, kX1,
          {0xffffe006, 0x80000100, 0}},
-        {"OPERR, FSQRT", (uint16_t)(r | 0x04), kX1, {0xc000, kOne}, {0, 0, 0}, 0x2000, 52, 0, 0, 0x0c5a2080, kX1,
+        {"OPERR, FSQRT", (uint16_t)(r | 0x04), kX1, {0xc000, kOne}, {0, 0, 0}, 0x2000, 52, 0, 0, 0x015a2080, kX1,
          {0xc000e004, 0x80000000, 0}},
         {"OPERR off", (uint16_t)(r | 0x23), kX0, kInf, {0, 0, 0}, 0, 0, 0, 0, 0x015a2080, kNan, {0x6000, 0, 0}},
-        {"DZ", (uint16_t)(r | 0x20), k3, {0x8000, 0}, {0, 0, 0}, 0x0400, 50, 0, 0, 0x0c5a0410, k3,
+        {"DZ", (uint16_t)(r | 0x20), k3, {0x8000, 0}, {0, 0, 0}, 0x0400, 50, 0, 0, 0x0a5a0410, k3,
          {0x8000e002, 0, 0}},
-        // UM 6-28, 6-30: always. The operand is a choice
+        // UM 6-28, 6-30: always. The operand is a choice, and that the condition codes stay, because software makes the
+        // result
         {"OVFL", (uint16_t)(r | 0x23), {0x7ffe, kOne}, {0x4000, kOne}, {0, 0, 0}, 0, 53, 0, 0, 0x0c5a1048,
          {0x7ffe, kOne}, {0x4000e005, 0x80000000, 0}},
         {"UNFL, FDDIV", (uint16_t)(r | 0x64), {0x3fff - 1022, kOne}, {0xc000, kOne}, {0, 0, 0}, 0, 51, 0, 0,
@@ -385,13 +388,13 @@ void testLiteral() {
          {0x0001, kOne}, {0x6000, 0, 0}},
         {"FMUL, zero", (uint16_t)(r | 0x23), {0x0001, kOne}, kX0, {0, 0, 0}, 0, 0, 0, 0, 0x045a0000, kX0,
          {0x6000, 0, 0}},
-        // INEX, the choice in storesInexact(): 1 / 3
+        // INEX, the choice in storesInexact(): 1 / 3. The condition codes are set in either case (UM 6-5)
         {"INEX, register: stored", (uint16_t)(r | 0x20), kX1, k3, {0, 0, 0}, 0x0200, 49, 0, 0, 0x005a0208,
          {0x3ffd, 0xaaaaaaaaaaaaaaabULL}, {0x4000e001, 0xc0000000, 0}},
-        {"INEX, memory: not stored (C-19)", (uint16_t)(l | 0x20), kX1, kX1, {3, 0, 0}, 0x0200, 49, 0, 0, 0x0c5a0208,
+        {"INEX, memory: not stored (C-19)", (uint16_t)(l | 0x20), kX1, kX1, {3, 0, 0}, 0x0200, 49, 0, 0, 0x005a0208,
          kX1, {0x4000e001, 0xc0000000, 0}},
         {"INEX, extended in memory: not stored", (uint16_t)(x | 0x20), kX1, kX1, {0x40001234, 0xc0000000, 0}, 0x0200,
-         49, 0, 0, 0x0c5a0208, kX1, {0x4000e001, 0xc0000000, 0}},
+         49, 0, 0, 0x005a0208, kX1, {0x4000e001, 0xc0000000, 0}},
         {"FCMP, denormalized", (uint16_t)(r | 0x38), kX1, {0, 1}, {0, 0, 0}, 0, 55, 0, 0, 0x0c5a0000, kX1,
          {0x0000e007, 0, 1}},
         {"FTST of a NAN", (uint16_t)(r | 0x3a), kX1, {0xffff, 0xc000000000000000ULL}, {0, 0, 0}, 0, 0, 0, 0,
@@ -464,6 +467,40 @@ void testLiteral() {
     CHECK_EQ(fpu.used(), 1);
     fpu.undoStore();
     CHECK_EQ(fpu.used(), 0);
+    // Exceptions whose frame cannot be written (UM 8-17: the instruction starts again)
+    cases += 2;
+    CHECK_EQ(fpu.unimplementedCondition(0x1234), 11);
+    fpu.undoStore();
+    CHECK_EQ(fpu.used(), 0);
+    CHECK_EQ(fpu.instructionAddress(), 0);
+    writeControl(fpu, 0x8000, 0x01000000, 7);
+    bool result = false;
+    CHECK_EQ(fpu.condition(0x12, 0x5678, result), 48);
+    fpu.undoStore();
+    CHECK_EQ(fpu.pendingException(), 0);
+    CHECK_EQ(fpu.status(), 0x01000000);
+    CHECK_EQ(fpu.instructionAddress(), 7);
+}
+
+// The table that all models have in common
+void testConditionCodes() {
+    for (const fpu_codes::Case& t : fpu_codes::kCases) {
+        cases++;
+        const int before = failures;
+        const fpu_codes::Want& want = t.mc68060;
+        Fpu060 fpu;
+        set(fpu, 1, t.src);
+        set(fpu, 2, t.dst);
+        writeControl(fpu, t.fpcr, t.before, 0);
+        uint32_t data[3] = {t.data[0], t.data[1], t.data[2]};
+        const bool atOnce = t.word >> 13 == 3 || want.vector == 11;
+        CHECK_EQ(run(fpu, t.word, data), atOnce ? want.vector : 0);
+        CHECK_EQ(fpu.pendingException(), want.vector == 11 ? 0 : want.vector);
+        CHECK_EQ(fpu.status(), want.after);
+        CHECK_EQ(equal(get(fpu, 2), want.stored ? t.result : t.dst), 1);
+        CHECK_EQ(equal(get(fpu, 1), t.src), 1);
+        if (failures != before) printf("  in \"%s\"\n", t.name);
+    }
 }
 
 // --- Pending exceptions, words that execute() does not know, control registers
@@ -498,8 +535,8 @@ void testPending() {
                 CHECK_EQ(difference(fpu, s) == nullptr, 1);
             }
             bool result = false;
-            CHECK_EQ(fpu.condition(0x00, result), t.vector);
-            CHECK_EQ(fpu.condition(0x12, result), t.vector);
+            CHECK_EQ(fpu.condition(0x00, 0x5678, result), t.vector);
+            CHECK_EQ(fpu.condition(0x12, 0x5678, result), t.vector);
             CHECK_EQ(fpu.unimplementedCondition(9), t.vector);
             CHECK_EQ(difference(fpu, s) == nullptr, 1);
         }
@@ -600,9 +637,9 @@ void testConditions() {
                 s.fpiar = 5;
                 load(fpu, s);
                 bool want = false;
-                const int wanted = model060::conditional(s, predicate, want);
+                const int wanted = model060::conditional(s, predicate, 0x1234, want);
                 bool result = !want;
-                CHECK_EQ(fpu.condition((uint16_t)predicate, result), wanted);
+                CHECK_EQ(fpu.condition((uint16_t)predicate, 0x1234, result), wanted);
                 if (!wanted) CHECK_EQ(result, want);
                 const char* wrong = difference(fpu, s);
                 if (wrong && ++failures < 60) {
@@ -612,22 +649,23 @@ void testConditions() {
             }
         }
     }
-    // BSUN (UM 6-24): FPIAR stays, the operand is 0 (choice; "undefined" in UM 6-37)
+    // BSUN (UM 6-24): FPIAR has the address of the instruction (UM 6-7). The operand is 0 (choice; "undefined" in UM
+    // 6-37)
     cases += 4;
     Fpu060 fpu;
     bool result = false;
     writeControl(fpu, 0x8000, 0x01000000, 7);
-    CHECK_EQ(fpu.condition(0x12, result), 48);
-    CHECK_EQ(fpu.instructionAddress(), 7);
+    CHECK_EQ(fpu.condition(0x12, 0x1234, result), 48);
+    CHECK_EQ(fpu.instructionAddress(), 0x1234);
     CHECK_EQ(fpu.status(), 0x01008080);
     uint32_t w[Fpu060::kFrameLength] = {kUnwritten, kUnwritten, kUnwritten};
     fpu.saveFrame(w);
     CHECK_EQ(w[0] == 0xe000 && !w[1] && !w[2], 1);
     fpu.frameSaved();
-    CHECK_EQ(fpu.condition(0x02, result), 0);
+    CHECK_EQ(fpu.condition(0x02, 0x5678, result), 0);
     // FNOP and FBcc end the NULL state (choice), unlike on the MC68040
     fpu.reset();
-    CHECK_EQ(fpu.condition(0, result), 0);
+    CHECK_EQ(fpu.condition(0, 0x5678, result), 0);
     CHECK_EQ(result, 0);
     CHECK_EQ(fpu.used(), 1);
     // FScc, FDBcc and FTRAPcc are not in the hardware (UM 6-20). FPIAR is for the software, EXC stays
@@ -763,10 +801,11 @@ void testSequence() {
                 model060::unimplementedConditional(s, address);
                 wanted = 11;
             } else if (!wanted) {
-                wanted = model060::conditional(s, (int)(r & 31), want);
+                wanted = model060::conditional(s, (int)(r & 31), address, want);
                 result = !want;
             }
-            CHECK_EQ(software ? fpu.unimplementedCondition(address) : fpu.condition((uint16_t)(r & 31), result),
+            CHECK_EQ(software ? fpu.unimplementedCondition(address)
+                              : fpu.condition((uint16_t)(r & 31), address, result),
                      wanted);
             if (!wanted) CHECK_EQ(result, want);
             vectorCount[wanted]++;
@@ -843,6 +882,35 @@ void testSequence() {
     }
 }
 
+// setControlRegisters() (for the M68060Fpu of a Cpu): no other bits than the registers have, all three or nothing. A
+// pending exception stays
+void testSetControl() {
+    static const uint32_t kBad[][2] = {{0x00010000, 0}, {0x00000001, 0}, {0x00000008, 0}, {0x80000000, 0},
+                                       {0, 0x10000000}, {0, 0x80000000}, {0, 0x00000001}, {0, 0x00000004}};
+    for (int pending = 0; pending < 2; pending++) {
+        Fpu060 fpu;
+        if (pending) {
+            uint32_t packed[3] = {0, 0, 0};
+            CHECK_EQ(run(fpu, 0x4c00, packed), 55); // FMOVE.P: the operand is not read
+        }
+        const uint32_t fpcr = fpu.control(), fpsr = fpu.status(), fpiar = fpu.instructionAddress();
+        for (const uint32_t* bad : kBad) {
+            cases++;
+            CHECK_EQ(fpu.setControlRegisters(bad[0], bad[1], 5), 0);
+            CHECK_EQ(fpu.control(), fpcr);
+            CHECK_EQ(fpu.status(), fpsr);
+            CHECK_EQ(fpu.instructionAddress(), fpiar);
+        }
+        cases++;
+        CHECK_EQ(fpu.setControlRegisters(0xfff0, 0x0ffffff8, 0xffffffff), 1);
+        CHECK_EQ(fpu.control(), 0xfff0);
+        CHECK_EQ(fpu.status(), 0x0ffffff8);
+        CHECK_EQ(fpu.instructionAddress(), 0xffffffff);
+        CHECK_EQ(fpu.used(), 1);
+        CHECK_EQ(fpu.pendingException(), pending ? 55 : 0);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -851,10 +919,12 @@ int main() {
         void (*run)();
     } kTests[] = {
         {"reset", testReset},           {"decode", testDecode},
-        {"literal", testLiteral},       {"pending", testPending},
+        {"literal", testLiteral},       {"condition codes", testConditionCodes},
+        {"pending", testPending},
         {"moves", testMoves},           {"conditions", testConditions},
         {"frames", testFrames},         {"operand types", testOperandTypes},
         {"store types", testStoreTypes}, {"sequence", testSequence},
+        {"set control", testSetControl},
     };
     int all = 0;
     for (const auto& t : kTests) {

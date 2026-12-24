@@ -102,7 +102,7 @@ bool Core<MODEL>::burst(DirectCache<16, 4>& c, uint32_t la, uint32_t pa, int fc,
     for (uint32_t k = 4; k < 16; k += 4) {
         const uint32_t off = (la + k) & 12, a = (pa & ~15u) | off;
         const bool inhibited = !cachable(a, fc, fast);
-        chargeCycle(cls, 4, false);
+        burstCycle030(cls); // src/m68030_timing.inc
         uint32_t v;
         if (p) {
             const uint8_t* q = p + (a & 0xffff);
@@ -173,6 +173,7 @@ uint32_t Core<MODEL>::dcReadPart(uint32_t la, int n, int fc, bool fast, bool mor
     // The read of TAS, CAS and CAS2 always misses (UM30 6-10)
     if (!busLocked_ && c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) {
         dcDone(s, la, n, done, part);
+        hitRead030(); // for the timing (src/m68030_timing.inc)
         return (c.data[s] >> shift) & mask;
     }
     xlatCi_ = false;
@@ -189,14 +190,14 @@ uint32_t Core<MODEL>::dcReadPart(uint32_t la, int n, int fc, bool fast, bool mor
     // the operand run: "If the bus error occurs during the first cycle of a burst ..., the entire associated cache line
     // is marked 'invalid'" (UM30 6-19); after them only the entry, as for a bus error in a cycle that only fills it
     // (UM30 6-15: "the corresponding entry is marked invalid")
-    const uint64_t entry = (uint64_t)1 << s, line = (uint64_t)0xf << (s & ~3), before = c.valid;
-    c.valid &= ~(cbreq ? line : entry);
+    const uint64_t entry = (uint64_t)1 << s, lineBits = (uint64_t)0xf << (s & ~3), before = c.valid;
+    c.valid &= ~(cbreq ? lineBits : entry);
     uint8_t got = 0;                // bit i: byte i of the long word is in the entry
     for (int i = off; i < off + n;) { // per bus cycle: a bus error in the next one has these bytes done
         i = (int)chunkRead(la, i, fc, fast, got);
         dcDone(s, la, (i < off + n ? i : off + n) - off, done, part);
     }
-    if (cbreq) c.valid |= before & line & ~entry;
+    if (cbreq) c.valid |= before & lineBits & ~entry;
     if (got == 0xf || fillRest(la, fc, fast, got)) {
         const int line = s / 4;
         if (c.tag[line] != tag) {
@@ -221,7 +222,9 @@ template <int MODEL> uint32_t Core<MODEL>::chunkRead(uint32_t la, int i, int fc,
     const int size = width == 8 ? 1 : width == 16 ? 2 : 4;
     const int first = i & ~(size - 1);
     const uint32_t start = pa - (uint32_t)(i - first);
-    chargeCycle(c, size, false);
+    // The read of TAS's port again (dcTasRead()) is not a bus cycle of the chip: no time
+    if ((unsigned)(t020_.tasByte030 - first) < (unsigned)size) t020_.tasByte030 = 0xff;
+    else chargeCycle(c, size, false);
     uint32_t part;
     if (p) {
         const uint8_t* q = p + (start & 0xffff);
@@ -295,7 +298,7 @@ template <int MODEL> void Core<MODEL>::dcWrite(uint32_t addr, int size, uint32_t
 // is from TAS's one translation, CIIN negated) the rest of the long word is read as for a fill (fillRest(), inside the
 // bus lock), and the entry holds the long word, as after the read of CAS. The chip takes the whole port from its one
 // cycle; tasRead() gives one byte, so the fill reads the operand's port again (a choice: one call more on a 16- or
-// 32-bit port, a fill cycle in the time and for a bus error)
+// 32-bit port, a fill cycle for a bus error, but not in the time: chunkRead())
 template <int MODEL> uint8_t Core<MODEL>::dcTasRead(uint32_t la, uint32_t pa, int fc) {
     DirectCache<16, 4>& c = cache_.c030.data;
     const int s = c.slot(la), off = (int)(la & 3), shift = 8 * (3 - off);
@@ -304,7 +307,10 @@ template <int MODEL> uint8_t Core<MODEL>::dcTasRead(uint32_t la, uint32_t pa, in
     const uint8_t v = bus_->tasRead(pa & busMask(), fc);
     if (fill) {
         c.data[s] = (c.data[s] & ~(0xffu << shift)) | ((uint32_t)v << shift);
-        if (fillRest(la, fc, false, (uint8_t)(1u << off))) {
+        t020_.tasByte030 = (uint8_t)off; // chunkRead(): the operand's port read again takes no time
+        const bool done = fillRest(la, fc, false, (uint8_t)(1u << off));
+        t020_.tasByte030 = 0xff;
+        if (done) {
             const uint32_t tag = (la & ~0xffu) | (uint32_t)fc;
             const int line = s / 4;
             if (c.tag[line] != tag) {

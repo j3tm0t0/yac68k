@@ -25,13 +25,17 @@
 #include "yac68k/m68040_fpu.h"
 #include "yac68k/m68k.h"
 
-#include "fpu_core_model.h"
+#include "fpu_core_tools.h"
 
 namespace {
 
 using fpucore::Access;
+using fpucore::Bus;
+using fpucore::Generator;
 using fpucore::Machine;
 using fpucore::Memory;
+using fpucore::Program;
+using fpucore::kSizes;
 using m68k::M68040FpuRegisters;
 using m68k::fpu::Extended;
 using fpucore::kM;
@@ -50,60 +54,6 @@ bool check(const char* name, const char* what, unsigned long long got, unsigned 
 
 const uint32_t kCode = 0x1000, kIsp = 0x8000, kMsp = 0x9000, kUsp = 0x7000, kData = 0x3000;
 uint32_t handler(int v) { return 0x40000 + 0x10 * (uint32_t)v; }
-
-// --- The bus
-
-class Bus : public m68k::Bus {
-public:
-    Memory memory;
-    m68k::Cpu* cpu = nullptr;
-    static const int kLog = 1024;
-    Access log[kLog];
-    int count = 0;
-    uint32_t order[64]; // the addresses of the writes
-    int writes = 0;
-    bool fail = false; // a bus error at the access to the byte at failAt
-    bool failProgram = false; // in program space
-    uint32_t failAt = 0;
-    int atFailure = 0, programAtFailure = 0; // the lengths of the logs then
-    Access program[kLog]; // reads in program space: instruction words
-    int programCount = 0;
-
-    void access(uint32_t a, int size, bool write, int fc, uint32_t v) {
-        const bool inProgram = (fc & 3) == 2;
-        for (int i = 0; i < size; i++) {
-            if (fail && inProgram == failProgram && a + (uint32_t)i == failAt) {
-                fail = false;
-                atFailure = count;
-                programAtFailure = programCount;
-                cpu->busError(a, write, fc);
-            }
-        }
-        for (int i = 0; i < size; i++) {
-            const Access x = {a + (uint32_t)i, write, fc, (uint8_t)(v >> (8 * (size - 1 - i)))};
-            if (inProgram && !write) {
-                if (programCount < kLog) program[programCount++] = x;
-            } else if (count < kLog) {
-                log[count++] = x;
-            }
-        }
-        if (write && writes < 64) order[writes++] = a;
-    }
-    uint32_t in(uint32_t a, int size, int fc) {
-        access(a, size, false, fc, 0);
-        return memory.get(a, size);
-    }
-    void out(uint32_t a, int size, uint32_t v, int fc) {
-        access(a, size, true, fc, v);
-        memory.put(a, size, v);
-    }
-    uint8_t read8(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
-    uint16_t read16(uint32_t a, int fc) override { return (uint16_t)in(a, 2, fc); }
-    uint32_t read32(uint32_t a, int fc) override { return in(a, 4, fc); }
-    void write8(uint32_t a, uint8_t v, int fc) override { out(a, 1, v, fc); }
-    void write16(uint32_t a, uint16_t v, int fc) override { out(a, 2, v, fc); }
-    void write32(uint32_t a, uint32_t v, int fc) override { out(a, 4, v, fc); }
-};
 
 // --- The Cpu and the model side by side
 
@@ -493,7 +443,22 @@ void testLiteral() {
         {"FMOVE.P (A0),FP0", 0x2000, 0, 0, kX1, kX0, {0xf210, 0x4c00}, 2, {0, 1, 0}, 0, 0, 0, 0, 0, true, 0x3000, 0x300c,
          kBusy},
         {"FDIV.L (A0),FP0, by zero, DZ enabled", 0x2000, 0x0400, 0, kX1, kX0, {0xf210, 0x4020}, 2, {0, 0, 0}, 0, 0, 0, 0,
-         0x00000410, true, 0x3000, 0x300c, kUnimp},
+         0x02000410, true, 0x3000, 0x300c, kUnimp},
+        // The condition codes are those of the result without the trap (UM 9-4). Choice: they stay with OVFL and UNFL
+        {"FDIV.X FP1,FP0, -1 / 0, DZ enabled", 0x2000, 0x0400, 0x05000000, {0xbfff, kOne}, kX0, {0xf200, 0x0420}, 2,
+         {0, 0, 0}, 0, 0, 0, 0, 0x0a000410, true, 0x3000, 0x300c, kUnimp},
+        {"FADD.X FP1,FP0, negative NAN, SNAN enabled", 0x2000, 0x4000, 0x06000000, kX1, {0xffff, kOne | 1},
+         {0xf200, 0x0422}, 2, {0, 0, 0}, 0, 0, 0, 0, 0x09004080, true, 0x3000, 0x300c, kUnimp},
+        {"FCMP.X FP1,FP0, SNAN enabled", 0x2000, 0x4000, 0x0e000000, kX1, kSn, {0xf200, 0x0438}, 2, {0, 0, 0}, 0, 0, 0,
+         0, 0x01004080, true, 0x3000, 0x300c, kUnimp},
+        {"FTST.S (A0), negative NAN, SNAN enabled", 0x2000, 0x4000, 0x06000000, kX1, kX0, {0xf210, 0x443a}, 2,
+         {0xff800001, 0, 0}, 0, 0, 0, 0, 0x09004080, true, 0x3000, 0x300c, kUnimp},
+        {"FSQRT.X FP1,FP0, OPERR enabled", 0x2000, 0x2000, 0x0e000000, kX1, {0xbfff, kOne}, {0xf200, 0x0404}, 2,
+         {0, 0, 0}, 0, 0, 0, 0, 0x01002080, true, 0x3000, 0x300c, kUnimp},
+        {"FMUL.X FP1,FP0, -2^16384: OVFL", 0x2000, 0, 0x05000000, {0x7ffe, kOne}, {0xc000, kOne}, {0xf200, 0x0423}, 2,
+         {0, 0, 0}, 0, 0, 0, 0, 0x05001048, true, 0x3000, 0x300c, kBusy},
+        {"FMUL.X FP1,FP0, -2^-16392: UNFL", 0x2000, 0, 0x07000000, {0x0001, kOne}, {0xbfff - 10, kOne},
+         {0xf200, 0x0423}, 2, {0, 0, 0}, 0, 0, 0, 0, 0x07000800, true, 0x3000, 0x300c, kBusy},
         // Conditional instructions (UM 9-26): BSUN with frame $0 before the instruction, FPIAR stays
         {"FBOGT.W, NAN, BSUN enabled", 0x2000, 0x8000, 0x01000000, kX0, kX0, {0xf292, 0x0101}, 2, {0, 0, 0}, 48, 0, 0, 0,
          0x01008080, false, 0x3000, 0x300c, kUnimp},
@@ -632,7 +597,7 @@ void testPending() {
                 check(s.name, "D1", r.d[1], 5);
                 M68040FpuRegisters f;
                 t.fpu.getRegisters(f);
-                check(s.name, "FPSR", f.fpsr, 0x00000410);
+                check(s.name, "FPSR", f.fpsr, 0x02000410); // +infinity, as without the trap (UM 9-4)
                 check(s.name, "FPIAR", f.fpiar, kCode);
             }
             check(s.name, "frame", frameWord(), 0x41300000);
@@ -1036,88 +1001,7 @@ void testTime() {
     check("time", "FSIN: as line F", fsin, lineF);
 }
 
-class Generator {
-public:
-    explicit Generator(uint64_t seed) : state_(seed) {}
-    uint64_t random() { // xorshift64*
-        state_ ^= state_ >> 12;
-        state_ ^= state_ << 25;
-        state_ ^= state_ >> 27;
-        return state_ * 0x2545f4914f6cdd1dULL;
-    }
-    uint32_t word() { return (uint32_t)(random() >> 32); }
-    uint32_t below(uint32_t n) { return word() % n; }
-    bool chance(uint32_t n) { return below(n) == 0; }
-
-    Extended operand() {
-        static const Extended kSpecial[] = {{0, 0}, {0x8000, 0}, {0x7fff, 0}, {0xffff, 0}, {0x7fff, 0x8000000000000001ULL},
-                                            {0xffff, 0xc000000000000000ULL}, {0, 1}, {0x3fff, 1}, {0x7ffe, ~(uint64_t)0},
-                                            {1, 0x8000000000000000ULL}};
-        if (chance(3)) return kSpecial[below(10)];
-        uint64_t m = random();
-        if (below(2)) m &= ~(uint64_t)0 << (40 + below(23));
-        const uint16_t sign = below(2) ? 0x8000 : 0;
-        const uint32_t near = 0x3fff - 8 + below(48);
-        const uint32_t exp = chance(4) ? below(0x7fff) : near;
-        return Extended{(uint16_t)(sign | exp), m | (uint64_t)1 << 63};
-    }
-
-private:
-    uint64_t state_;
-};
-
-struct Program {
-    uint16_t w[16];
-    int n;
-    void add(uint32_t v) { w[n++] = (uint16_t)v; }
-};
-
 unsigned long vectorCount[64], kindCount[8], frameCount[3], failCount, failRelativeCount, replacedCount;
-
-// The extension words of a mode; op gets the mode
-void addMode(Generator& g, Program& p, int col, int size) {
-    const uint32_t reg = g.below(8);
-    p.w[0] = (uint16_t)(p.w[0] | (col < 7 ? (uint32_t)col << 3 | reg : 0x38 | (uint32_t)(col - 7)));
-    switch (col) {
-    case fpucore::kDisplacement:
-    case fpucore::kShort:
-    case fpucore::kPcDisplacement: p.add(g.word()); break;
-    case fpucore::kLong:
-        p.add(g.word());
-        p.add(g.word());
-        break;
-    case fpucore::kIndexed:
-    case fpucore::kPcIndexed: {
-        uint32_t e = g.word() & 0xffff;
-        if (e & 0x0100) { // the defined full formats (PRM Table 2-2), with something left to add
-            e &= ~8u;
-            if (!(e & 0x30)) e |= 0x20;
-            if ((e & 7) == 4 || ((e & 0x40) && (e & 4))) e &= ~4u;
-            if ((e & 0xf0) == 0xd0) e |= 0x30;
-        }
-        p.add(e);
-        if (!(e & 0x0100)) break;
-        const uint32_t sizes[] = {e >> 4 & 3, e & 7 ? e & 3 : 0};
-        for (uint32_t s : sizes) {
-            for (uint32_t i = 1; i < s; i++) p.add(g.word());
-        }
-        break;
-    }
-    case fpucore::kNumber:
-        for (int i = 0; i < size; i += 2) p.add(g.word());
-        break;
-    default: break;
-    }
-}
-
-int pick(Generator& g, unsigned modes) { // one of the modes, or now and then any
-    for (;;) {
-        const int col = (int)g.below(12);
-        if ((modes >> col & 1) || g.chance(40)) return col;
-    }
-}
-
-const int kSizes[8] = {4, 4, 12, 12, 2, 8, 1, 12};
 
 // The words of one instruction, and the bytes that its operand should have in memory
 void makeInstruction(Generator& g, Program& p, bool pending, uint32_t w[25], int& longs) {

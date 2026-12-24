@@ -21,6 +21,7 @@ struct State {
     uint32_t fpcr, fpsr, fpiar;
     bool used;
     int pending;
+    bool waits; // the pending exception is for the next FP instruction (UM 6-19), not at once after this one
     Extended operand; // of the EXCP frame
 
     void frameSaved() {
@@ -135,6 +136,7 @@ inline Outcome operate(State& s, uint16_t word, uint32_t address, const uint32_t
     }
     if (memory && field == kP) { // UM 6-21. Choice: at once, because only this frame has an address
         s.pending = out.vector = 55;
+        s.waits = false;
         out.frame = 2;
         return out;
     }
@@ -146,6 +148,7 @@ inline Outcome operate(State& s, uint16_t word, uint32_t address, const uint32_t
     if (isDyadic(o.op) && tagOf(s.fp[n]) >= m68k::fpu::kTagDenormalized) supported = false;
     if (!supported) { // before the next FP instruction
         s.pending = 55;
+        s.waits = true;
         s.operand = model060::exceptionOperand(src);
         return out;
     }
@@ -156,12 +159,15 @@ inline Outcome operate(State& s, uint16_t word, uint32_t address, const uint32_t
     if ((o.op == kMul || o.op == kSglMul) && r.finite && expOf(r.x) == 0 && r.x.mant >> 63) r.exc |= kUnfl;
     s.fpsr |= (uint32_t)r.exc << 8 | accrued(r.exc);
     const int vector = vectorOf((uint8_t)(r.exc & (s.fpcr >> 8 | kOvfl | kUnfl))); // UM 6-28, 6-30
-    if (!vector || (vector == 49 && storesInexact(memory))) {
-        if (r.codes < 0) s.fp[n] = r.x;
+    if ((!vector || (vector == 49 && storesInexact(memory))) && r.codes < 0) s.fp[n] = r.x;
+    // "at the end of all arithmetic instructions" (UM 6-5), so also of one whose result SNAN, OPERR, DZ or INEX keeps
+    // out of the register. Choice: not with OVFL and UNFL, where the handler makes the result (UM 6-28, 6-30, C-16)
+    if (vector != 53 && vector != 51) {
         s.fpsr = (s.fpsr & 0x00ffffff) | (r.codes < 0 ? codesOf(r.x) : (uint32_t)r.codes) << 24;
     }
     if (vector) {
         s.pending = vector;
+        s.waits = true;
         s.operand = model060::exceptionOperand(src);
     }
     return out;
@@ -224,6 +230,7 @@ inline Outcome store(State& s, uint16_t word, uint32_t address) {
     }
     if (out.vector) {
         s.pending = out.vector;
+        s.waits = false;
         s.operand = model060::exceptionOperand(x);
     }
     return out;
@@ -244,15 +251,19 @@ inline void moveControl(State& s, uint16_t word, uint32_t* data) {
     }
 }
 
-// FBcc and FNOP (UM Table 6-9, 6-24). Returns 48 or 0
-inline int conditional(State& s, int predicate, bool& result) {
+// FBcc and FNOP (UM Table 6-9, 6-24). Returns 48 or 0. FPIAR: UM 6-7, "the subset of the floating-point instructions
+// that generate exception traps", and FBcc generates BSUN in hardware, "MC68881-compatible" (6-24). The MC68881 loads
+// it only when it takes BSUN (MC68881UM 7-10, 7-38)
+inline int conditional(State& s, int predicate, uint32_t address, bool& result) {
     model040::State t = model040::resetState(); // the conditions are the same
     t.fpcr = s.fpcr;
     t.fpsr = s.fpsr;
     const int vector = model040::conditional(t, predicate, result);
     s.used = true; // choice: UM 6-36 has no exception for these, unlike the MC68040
     s.fpsr = t.fpsr;
+    if (vector) s.fpiar = address;
     s.pending = vector;
+    s.waits = true;
     s.operand = Extended{0, 0};
     return vector;
 }
@@ -294,6 +305,8 @@ inline void restore(State& s, const uint32_t w[3]) {
     s.frameSaved();
     if (format != 0xe0) return;
     s.pending = 48 + (int)(w[0] & 7);
+    // The frame does not say it. UM Table 6-10: vectors 48 and 50 always wait. Choice: the others do not
+    s.waits = s.pending == 48 || s.pending == 50;
     s.operand = Extended{(uint16_t)(w[0] >> 16), (uint64_t)w[1] << 32 | w[2]};
 }
 

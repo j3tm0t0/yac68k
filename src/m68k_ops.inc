@@ -423,7 +423,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
         v = (uint8_t)g;
     } else {
         if (MODEL < 2) cycles_ += 4; // the 68020 counts it in tasWaits()
-        if (MODEL == 4) a = tasTranslate040(addr); // src/m68040_fault.inc
+        if (MODEL >= 4) a = tasTranslate040(addr); // src/m68040_fault.inc
         if (MODEL >= 2) lockBus(true); // 68020: a read-modify-write cycle with RMC (UM 5-39, Figure 5-30)
         if (MODEL == 3) {
             xlatCi_ = false;
@@ -447,7 +447,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
         if (MODEL < 2) cycles_ += 4;
         if (MODEL >= 2) tasWaits(a, true);
         if (MODEL == 3 && dataCacheOn()) dcTas(addr, (uint8_t)(v | 0x80), fcData()); // src/m68030_cache.inc
-        if (MODEL == 4)
+        if (MODEL >= 4)
             tasWrite040(addr, a, v | 0x80);
         else
             bus_->tasWrite(a & busMask(), v | 0x80, fcData());
@@ -627,6 +627,7 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
         illegal(op);
         return;
     }
+    if (MODEL == 3) t020_.var = code <= 0x002; // the timing's case: SFC, DFC, CACR (src/m68030_timing.inc)
     uint32_t& rn = (ext & 0x8000) ? a_[(ext >> 12) & 7] : d_[(ext >> 12) & 7];
     readExt();
     if (op & 1) { // Rn to the control register
@@ -1407,6 +1408,7 @@ template <int MODEL> template <int S, int TYPE, bool LEFT> uint32_t Core<MODEL>:
 template <int MODEL> template <int S, int TYPE, bool LEFT> void Core<MODEL>::opShiftReg(uint16_t op) {
     int reg = REG;
     int count = (op & 0x20) ? (int)(d_[REG9] & 63) : (REG9 ? REG9 : 8);
+    if (MODEL == 3) t020_.var = count > 8 * S; // the timing's case (src/m68030_timing.inc)
     uint32_t r = shift<S, TYPE, LEFT>(d_[reg], count);
     prefetch();
     idle((S == 4 ? 4 : 2) + 2 * count);
@@ -1618,6 +1620,7 @@ template <int MODEL> void Core<MODEL>::opNbcd(uint16_t op) {
 #include "m68040_ops.inc"
 #include "m68060_ops.inc"
 #include "m68040_fp.inc"
+#include "m68060_fp.inc"
 
 #undef MODE
 #undef REG

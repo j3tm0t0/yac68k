@@ -25,6 +25,18 @@
 namespace m68k {
 namespace detail {
 
+namespace mmu060 { // the bits of the fault status long word that a translation gives (UM60 8-22 to 8-24)
+static constexpr uint32_t PTA = 0x1000, PTB = 0x800, IL = 0x400, PF = 0x200, SP = 0x100, WP = 0x80, TWE = 0x40, TTR = 8;
+} // namespace mmu060
+
+// The object with the units of the 68040 or the 68060. Not std::conditional: bare metal builds have no <type_traits>
+template <int MODEL> struct UnitOf {
+    typedef M68040Unit type;
+};
+template <> struct UnitOf<6> {
+    typedef M68060Unit type;
+};
+
 // MODEL: 0 for the MC68000, 1 for the MC68010, 2 for the MC68020 and MC68EC020, 3 for the MC68030, 4 for the MC68040,
 // MC68LC040 and MC68EC040, 6 for the MC68060. Core<MODEL> adds no data members to CpuCore, so that Cpu can hold any
 // model's core in the same storage. MODEL >= 1 is code for the 68010 and later; where the 68020 differs from the
@@ -106,6 +118,8 @@ public:
     // ---- bus access ----
     YAC68K_HOT uint16_t readWordRaw(uint32_t addr, int fc);
     YAC68K_HOT void writeWordRaw(uint32_t addr, uint16_t v, int fc);
+    YAC68K_HOT uint32_t readLongRaw(uint32_t addr, int fc);
+    YAC68K_HOT void writeLongRaw(uint32_t addr, uint32_t v, int fc);
     YAC68K_HOT uint8_t readByteRaw(uint32_t addr, int fc);
     YAC68K_HOT void writeByteRaw(uint32_t addr, uint8_t v, int fc);
     template <int S> YAC68K_HOT uint32_t read(uint32_t addr, bool prog = false);
@@ -169,7 +183,7 @@ public:
             flow_ = true;
         }
         if (MODEL == 4) t020_.carryNext = 1; // for the time of the next fetch (src/m68040_timing.inc)
-        if (MODEL == 4) forgetFetch040();
+        if (MODEL >= 4) forgetFetch040();
     }
     void jumpVector(uint32_t addr);
     void push32(uint32_t v);
@@ -219,6 +233,32 @@ public:
     void charge040(uint32_t cell, unsigned flags, unsigned fpClocks);
     void endInstr040();
     void finishTiming040();
+    // The 68030's (src/m68030_timing.inc). Parts030: the rows of a unit (see charge030()), op 0 for none
+    struct Parts030 {
+        uint64_t ea = 0, op = 0;
+        unsigned how = 0;
+    };
+    static uint16_t classify030(uint16_t op);
+    static void noteEntry030(int entry, uint16_t code);
+    void noteIndexed030(uint16_t ext);
+    void cycle030(const CycleClass& c, int n, bool write);
+    void burstCycle030(const CycleClass& c);
+    void busCycle030(int waits, bool write);
+    void noteRead030(int waits);
+    void hitRead030();
+    void walkTime030(int what);
+    void walkAbort030();
+    void begin030();
+    void charge030(uint64_t pre, uint64_t ea, uint64_t op, unsigned how);
+    void chargeUnknown030();
+    void endInstr030();
+    void finishTiming030();
+    Parts030 exceptionTime030(int vector, uint16_t op);
+    int eaKind030(int f, int slot, bool immLong) const;
+    Parts030 moveParts030(int src, int dst) const;
+    bool quickTime030(uint16_t op, uint64_t& ea, uint64_t& v, unsigned& how);
+    Parts030 withEa030(uint16_t op, uint16_t code, int row) const;
+    Parts030 rowTime030(uint16_t op);
     // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
     // 68020: or an instruction to run again after a deferred fetch fault, a unit of its own (src/m68020_fault.inc)
     void aborted() {
@@ -554,10 +594,12 @@ public:
         Core* core;
         bool read(uint32_t pa, int size, uint32_t& d, uint32_t& lo) const {
             d = core->walkRead(pa);
+            core->t020_.walkFirst030 = core->t020_.walkClocks030; // its long words can be on different ports
             lo = size == 8 ? core->walkRead(pa + 4) : d;
             return true;
         }
         void write(uint32_t pa, uint32_t v) const { core->walkWrite(pa, v); }
+        void time(int what) const { core->walkTime030(what); } // src/m68030_timing.inc
     };
     struct PeekWalk { // for a search with a probe, which writes nothing
         const Core* core;
@@ -567,6 +609,7 @@ public:
             return size != 8 || core->peekLong(pa + 4, lo);
         }
         void write(uint32_t, uint32_t) const {}
+        void time(int) const {}
     };
     template <class WALK>
     YAC68K_NOINLINE uint32_t searchTables(WALK walk, uint32_t la, int fc, bool wr, MmuProbe* probe) const;
@@ -602,10 +645,36 @@ public:
     void copyLine040(uint32_t from, uint32_t to);
     void opPflush040(uint16_t op);
     void opPtest040(uint16_t op);
-    // 68060 (src/m68060_core.inc, src/m68060_ops.inc)
+    // 68060 (src/m68060_core.inc, src/m68060_ops.inc, src/m68060_mmu.inc, src/m68060_fault.inc)
     void powerOn060();
     void reset060();
-    [[noreturn]] void accessError060(uint32_t addr, bool write, int fc);
+    bool translate060(uint32_t la, int fc, bool write, uint32_t& pa, uint8_t& mode);
+    void opPlpa060(uint16_t op);
+    void writeField060(uint32_t addr, uint64_t v);
+    void undoRegisters060();
+    bool modified060(uint32_t addr) const;
+    void writeSlow060(uint32_t addr, uint32_t v, int size, int fc, bool fast);
+    bool buffered060(int fc, uint8_t mode) const {
+        return (cacr_ & 0x20000000) && (mode == 0 || mode == 3) && (fc & 3) == 1 && !busLocked_ && !inGroup0_ &&
+               !(undo040_ & UNDO_SYSTEM);
+    }
+    void writePart060(int page, uint32_t pa, uint32_t v, int n, int fc, bool fast);
+    void writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bool fast);
+    void finishWrites060();
+    void noteFetch060(bool atc);
+    // Whether a failed fetch of the long word at a (logical or physical), in the processing of an access error, an
+    // address error or a reset, waits until one of its words is used, as any other prefetch (UM60 8-5). The one with
+    // the first word of the handler halts the CPU (Figure 8-1)
+    bool deferred060(uint32_t a) const { return MODEL == 6 && ((a ^ pc_) & 0xffc); }
+    uint32_t faultStatus060() const;
+    void beginDouble060(uint32_t addr);
+    void accessError060(uint32_t pc, uint32_t addr, uint32_t fslw);
+    [[noreturn]] void restart060();
+    // Bits of the FSLW (UM60 Figure 8-6); those of the translation are in mmu060
+    static constexpr uint32_t FSLW_MA = 0x08000000, FSLW_LK = 0x02000000, FSLW_READ = 0x01000000,
+                              FSLW_WRITE = 0x00800000, FSLW_LONG = 0x00400000, FSLW_WORD = 0x00200000,
+                              FSLW_ALTERNATE = 0x00100000, FSLW_IO = 0x8000, FSLW_SBE = 0x2000,
+                              FSLW_RE = 0x20, FSLW_WE = 0x10;
     [[noreturn]] void addressError060(uint32_t addr);
     void rte060();
     void movec060(uint16_t op);
@@ -614,10 +683,27 @@ public:
     void opUnimplemented060(uint16_t op);
     void unimplemented060();
     void opLpstop060(uint16_t op);
+    // 68060, the FP instructions (src/m68060_fp.inc)
+    void fpException060(int format, int vector, uint32_t pc, uint32_t address);
+    void fpOwnException060(int format, int vector, uint32_t address);
+    bool fpRte060(uint32_t sp, uint16_t sr, uint32_t pc);
+    void fpUndo060();
+    bool fpDisabled060() const;
+    uint32_t fpEaOnly060(uint16_t op, int len, bool disabled, bool extended);
+    void fpDisabledTrap060(uint16_t op, int len, bool extended);
+    void fpDisabledGeneral060(uint16_t op);
+    bool fpPending060();
+    void opFpGeneral060(uint16_t op);
+    void fpMovem060(uint16_t op, uint16_t word);
+    void opFpBcc060(uint16_t op);
+    void opFpCondition060(uint16_t op);
+    void opFsave060(uint16_t op);
+    void opFrestore060(uint16_t op);
     // 68040, bus errors (src/m68040_fault.inc)
     static constexpr uint32_t UNDO_COUNT = 3, UNDO_CCR = 0x1000, UNDO_SYSTEM = 0x2000, UNDO_TRACE = 0x4000,
                               UNDO_INTERRUPT = 0x8000, UNDO_FIELD = 0x10000, UNDO_MOVEM = 0x20000,
-                              UNDO_RESUME = 0x40000;
+                              UNDO_RESUME = 0x40000, UNDO_REGISTERS = 0x80000, UNDO_POINTER = 0x100000,
+                              UNDO_DOUBLE = 0x200000;
     static constexpr uint32_t SSW_CP = 0x8000, SSW_CU = 0x4000, SSW_CT = 0x2000, SSW_CM = 0x1000, SSW_MA = 0x800,
                               SSW_ATC = 0x400, SSW_LK = 0x200, SSW_RW = 0x100;
     void remember040(int reg);
@@ -643,7 +729,7 @@ public:
     // src/m68020_fault.inc; 68040: src/m68040_fault.inc). Nothing on the 68000 and 68010
     void useWord(uint32_t addr) {
         if (FAULT020 && pipeFault_) useWord020(addr);
-        if (MODEL == 4 && failedFetch_) needWord040(addr);
+        if (MODEL >= 4 && failedFetch_) needWord040(addr);
     }
     void needWord040(uint32_t addr);
     void needOpcode040();
@@ -655,19 +741,48 @@ public:
         updateSlow040();
         updateAttention();
     }
+    // The object of the model with what the 68040 and the 68060 share
+    using Unit = typename UnitOf<MODEL>::type;
+    M68040Unit* unitOf(const M68040Unit*) const { return unit040_; }
+    M68060Unit* unitOf(const M68060Unit*) const { return unit060_; }
+    Unit& unit() const { return *unitOf(static_cast<const Unit*>(nullptr)); }
+    // The caches of src/m68040_cache.inc. The 68060, whose CACR has EDC and EIC in the same bits, has none yet (#194)
+    bool dataCache040() const { return MODEL != 6 && CpuCore::dataCache040(); }
+    bool instCache040() const { return MODEL != 6 && CpuCore::instCache040(); }
     // 68040, address translation (src/m68040_mmu.inc)
-    uint32_t pageSize040() const { return unit040_->tc_ & 0x4000 ? 0x2000 : 0x1000; }
+    static uint32_t tcOf(const M68040Unit& u) { return u.tc_; }
+    // MC68EC060: E and P have no effect (UM60 B-1), so no search is made and nothing makes an entry in an ATC
+    uint32_t tcOf(const M68060Unit& u) const { return model_ == Model::M68EC060 ? u.mmu_.tc & ~0xc000u : u.mmu_.tc; }
+    uint32_t pageSize040() const { return tcOf(unit()) & 0x4000 ? 0x2000 : 0x1000; }
+    // The bits of the number of a set. 68060: half of the sets with FOTC (data, unit 0) or FITC (UM60 4-4). The manual
+    // does not say which 32 entries stay: here the number loses its highest bit, and a change flushes nothing
+    uint32_t atcSets040(int unit) const { return MODEL == 6 && (unit060_->mmu_.tc & (0x800u >> unit)) ? 7 : 15; }
     uint32_t atcTag040(uint32_t la, int fc) const {
         return (la & (0u - pageSize040())) | (uint32_t)(fc >> 2) << 1 | 1;
     }
-    uint32_t matchTtr040(uint32_t la, int fc);
-    int slot040(uint32_t la, int fc, bool& hit);
+    uint32_t matchTtr040(uint32_t la, int fc) const;
+    int slot040(uint32_t la, int fc, bool& hit) const;
     YAC68K_HOT int knownEntry040(uint32_t la, int fc, uint8_t need);
     void learnEntry040(int i, uint32_t la, int fc);
     YAC68K_HOT uint8_t* hostOperand040(uint32_t addr, int size, int fc, uint8_t need);
     uint32_t loadAtc040(int i, uint32_t la, int fc, bool write);
     bool translate040(uint32_t la, int fc, bool write, uint32_t& pa, uint8_t& mode);
-    uint32_t searchTables040(uint32_t la, int fc, bool write);
+    // The accesses of searchTables040(). false: a bus error, or for PeekWalk040 a descriptor that cannot be read
+    struct BusWalk040 {
+        Core* core;
+        bool read(uint32_t pa, uint32_t& d) const { return core->walkRead040(pa, d); }
+        bool write(uint32_t pa, uint32_t d) const { return core->walkWrite040(pa, d); }
+        bool setUsed(uint32_t pa, uint32_t& d) const { return core->walkSetUsed040(pa, d); }
+    };
+    struct PeekWalk040 { // writes nothing
+        const Core* core;
+        bool read(uint32_t pa, uint32_t& d) const { return core->peek040(pa, d, false); }
+        bool write(uint32_t, uint32_t) const { return true; }
+        bool setUsed(uint32_t pa, uint32_t& d) const { return core->peek040(pa, d, true); }
+    };
+    template <class WALK> uint32_t searchTables040(WALK walk, uint32_t la, int fc, bool write) const;
+    bool walkSetUsed040(uint32_t at, uint32_t& d);
+    void translateOnly040(uint32_t la, int fc, bool write, Translation& t) const;
     bool tryRead040(uint32_t pa, uint32_t& d);
     uint32_t readPart040(uint32_t pa, int left, int fc, bool fast);
     uint8_t locate040(uint32_t addr, int size, int fc, bool write);
@@ -700,6 +815,7 @@ public:
     bool fetchCached040(uint32_t pa, int fc);
     bool walkRead040(uint32_t pa, uint32_t& d, bool locked = false);
     bool walkWrite040(uint32_t pa, uint32_t d);
+    bool peek040(uint32_t pa, uint32_t& d, bool locked) const;
     static uint32_t transfer040(const M68040Unit::Access& a);
     void accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const M68040Unit::Access& a,
                         const M68040Unit::Access* w1, const M68040Unit::Access* w3);
@@ -720,7 +836,7 @@ public:
     static uint32_t fpStep040(uint16_t op, int len);
     uint32_t fpAddress040(uint16_t op, int len);
     void fpFinishAn040(uint16_t op, int len);
-    uint32_t fpRead040(uint16_t op, int len, uint32_t* data);
+    uint32_t fpRead040(uint16_t op, int len, uint32_t* data, bool isDouble = false);
     void fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data);
     void fpMovem040(uint16_t op, uint16_t word);
     bool fpPending040();

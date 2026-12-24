@@ -86,6 +86,7 @@ struct Machine {
     uint32_t d[8], a[7], usp, isp, msp;
     uint16_t sr;
     uint32_t pc;
+    bool oneStack;          // the MC68060 (tests/m68060/fpu_core_model.h) has no MSP: always isp in supervisor mode
     model040::State fpu;
 
     // What step() did
@@ -102,7 +103,7 @@ struct Machine {
     Access touched[kTouched];
     int touches, body;      // body: how many belong to the instruction itself, not to the exception
 
-    uint32_t& sp() { return !(sr & kS) ? usp : sr & kM ? msp : isp; }
+    uint32_t& sp() { return !(sr & kS) ? usp : (sr & kM) && !oneStack ? msp : isp; }
     uint32_t& an(int r) { return r == 7 ? sp() : a[r]; }
 
     void touch(uint32_t addr, int size, bool write, uint32_t v) {

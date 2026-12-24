@@ -391,7 +391,7 @@ template <int MODEL> void Core<MODEL>::keepMovem020() {
 template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
     const uint32_t key = (addr & busMask() & ~3u) | 1 | (uint32_t)((fc >> 2) & 1) << 1;
     const int slot = !pfMark_[0] ? 0 : !pfMark_[1] ? 1 : -1;
-    if (slot < 0 || pfMark_[0] == key || pfMark_[1] == key) return;
+    if (slot < 0) return; // (a marked long word makes no bus cycle: its fetch does not fail again)
     keepMovem020();
     const uint32_t st = istate_;
     if (((st >> 16) & 0xff) == 1) {
@@ -399,20 +399,15 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
         // The operands completed: those of this run, and those a replay (RTE of $B) had not given yet, in order
         const int n = (int)(st & 0xff) + replayLeft_, reads = (int)((st >> 8) & 0xff);
         uint16_t log[REPLAY_LOG];
-        int logN = 0;
-        for (int c = 0; c < reads; c++) {
-            if (inMovem && c >= movemFirst_ && c < movemReg_) continue;
-            if (2 * logN == REPLAY_LOG) return;
-            log[2 * logN] = readLog_[(2 * c) & 63];
-            log[2 * logN + 1] = readLog_[(2 * c + 1) & 63];
-            logN++;
-        }
-        for (int p = replayLeft_ ? replayPos_ : replayN_; p < replayN_; p++) {
-            if (2 * logN == REPLAY_LOG) return;
-            log[2 * logN] = replayLog_[2 * p];
-            log[2 * logN + 1] = replayLog_[2 * p + 1];
-            logN++;
-        }
+        int logN = 0, all = 0; // all: the long words to log, also those past its end
+        auto add = [&](uint16_t hi, uint16_t lo) {
+            if (2 * logN < REPLAY_LOG) log[2 * logN] = hi, log[2 * logN + 1] = lo, logN++;
+            all++;
+        };
+        for (int c = 0; c < reads; c++)
+            if (!inMovem || c < movemFirst_ || c >= movemReg_) add(readLog_[(2 * c) & 63], readLog_[(2 * c + 1) & 63]);
+        for (int p = replayLeft_ ? replayPos_ : replayN_; p < replayN_; p++) add(replayLog_[2 * p], replayLog_[2 * p + 1]);
+        if (all > logN) return;
         for (int i = 0; i < 2 * logN; i++) replayLog_[i] = log[i];
         if (!inMovem) { // the registers, the SR and the three stack pointers as at the start
             const uint16_t sr = startSR();
@@ -520,7 +515,7 @@ template <int MODEL> void Core<MODEL>::dropRerun020() {
 }
 
 template <int MODEL> void Core<MODEL>::endRteUnit020() {
-    if (!rteUnitDone_) {
+    if (!rteUnitDone_) { // (a trace in a nested run has ended it, then a fetch of the trace handler fails)
         rteTiming020(0);
         finishTiming020();
         rteUnitDone_ = true;
@@ -542,7 +537,6 @@ template <int MODEL> void Core<MODEL>::trace020() {
 // The $A frame at the instruction boundary (vector 2 or 3), stacked PC the next instruction. An odd PC: RC and RB set
 // (UM 6-22: "either RB and RC are set, or only RC"), FC and FB clear (address errors set no fault bit)
 template <int MODEL> void Core<MODEL>::frameA020(int vector, uint16_t ssw) {
-    if (t020_.counting) finishTiming020();
     faultTiming020(vector, false);
     clearFaults020();
     updateAttention();
@@ -604,24 +598,19 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     int n = locked ? (lock & 0xff) : (int)(st & 0xff);
     const int reads = locked ? (lock >> 8) : (int)((st >> 8) & 0xff);
     uint32_t log[FRAME_B_LOG];
-    int logN = 0;
-    bool fits = true;
-    for (int c = 0; c < reads; c++) {
-        if (inMovem && c >= movemFirst_ && c < movemReg_) continue; // MOVEM's transfers before the current one
-        if (logN == (inMovem ? FRAME_B_LOG - 1 : FRAME_B_LOG)) {
-            fits = false;
-            break;
-        }
-        log[logN++] = (uint32_t)readLog_[(2 * c) & 63] << 16 | readLog_[(2 * c + 1) & 63];
-    }
+    const int room = inMovem ? FRAME_B_LOG - 1 : FRAME_B_LOG; // (MOVEM: +$54 holds its resume state)
+    int logN = 0, all = 0; // all: the long words to log, also those past its end
+    auto add = [&](uint32_t v) {
+        if (logN < room) log[logN++] = v;
+        all++;
+    };
+    // The reads of this run, but not MOVEM's transfers before the current one (after the last: a failed fetch that is
+    // taken at once, with two marks)
+    for (int c = 0; c < reads; c++)
+        if (!inMovem || c < movemFirst_ || c >= movemReg_) add((uint32_t)readLog_[(2 * c) & 63] << 16 | readLog_[(2 * c + 1) & 63]);
     n += leftOps;
-    for (int p = leftOps ? leftFrom : leftTo; p < leftTo && fits; p++) {
-        if (logN == (inMovem ? FRAME_B_LOG - 1 : FRAME_B_LOG)) {
-            fits = false;
-            break;
-        }
-        log[logN++] = (uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1];
-    }
+    for (int p = leftOps ? leftFrom : leftTo; p < leftTo; p++) add((uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1]);
+    bool fits = all == logN;
     // An instruction that may run again from its start (RTE: IS_RESTART) does so when its log does not fit
     const bool again = restart && !fits;
     if (again) {
@@ -663,6 +652,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
         inactiveSp_ = startUsp;
         otherSsp_ = startOther;
     }
+    // (MOVEM loads A7 last: after it only a failed fetch that is taken at once, a third mark, comes here)
     const uint32_t delta = (kind == 4 && wasSuper && movemA7_ ? here : startHere) - a_[7];
     // The faulted operand: the bytes still to do (SIZE), where they start, and those done
     const int rest = data ? opSize_ - opDone_ : cir ? opSize_ : 0;
@@ -679,7 +669,8 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     uint32_t out = (data && opWrite_) || (cir && write) ? opValue_ & bytesMask(rest) : 0;
     // An instruction fetch in a run by RTE of $B that had not reached the faulted operand of that frame: the new frame
     // keeps it (DF set: it is made again; clear: the handler did it), so that RTE of this one does the same
-    const bool carry = pending != FAULT_NONE && (kind == 0 || kind == 4);
+    // (pending: a fault that is no data access, in a run by RTE that has read only what the log gave: kind 0 or 4)
+    const bool carry = pending != FAULT_NONE;
     if (carry) {
         ssw = (uint16_t)((ssw & ~0x01ffu) | (faultSsw_ & ~0x0100u) | (pending == FAULT_RERUN ? 0x0100 : 0));
         out = faultOut_;

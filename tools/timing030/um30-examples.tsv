@@ -1,0 +1,93 @@
+page	example	case	seq	instruction	part	head	tail	cc	note
+11-9	alignment-even	ncc	1	MOVE.L (d16,An,Dn),Dn	Figure 11-4 clock count			8	
+11-9	alignment-even	ncc	2	CMPI.W #(data).W,(d16,An)	Figure 11-4 clock count			8	
+11-9	alignment-even	ncc			#total			16	Figure 11-4: 8 + 8
+11-10	alignment-odd	ncc	1	MOVE.L (d16,An,Dn),Dn	Figure 11-5 clock count			10	
+11-10	alignment-odd	ncc	2	CMPI.W #(data).W,(d16,An)	Figure 11-5 clock count			6	
+11-10	alignment-odd	ncc			#total			16	Figure 11-5: 10 + 6
+11-10	alignment-average	ncc	1	MOVE.L (d16,An,Dn),Dn	average no-cache case: 11.6.6 MOVE and 11.6.1 fea			9	2+7=9 as printed
+11-10	alignment-average	ncc	2	CMPI.W #(data).W,(d16,An)	average no-cache case			7	
+11-10	alignment-average	ncc			#total			16	9+7=16 clocks (11-11)
+11-12	equation-11-1	cc	1	ADD.L A1,D1		2	0	2	
+11-12	equation-11-1	cc	2	SUBA.L D1,A2		4	0	4	
+11-12	equation-11-1	cc			#total			6	= CC1+[CC2-min(H2,T1)] = 2+[4-min(4,0)] = 2+[4-0] = 6 clocks
+11-13	equation-11-2	cc	1	ADD.L -(A1),D1	Fetch Effective Address (fea) -(An)	2	2	4	
+11-13	equation-11-2	cc	1	ADD.L -(A1),D1	ADD EA,Dn	0	0	2	
+11-13	equation-11-2	cc	2	AND.L D1,([A2])	fea ([B])	4	0	10	
+11-13	equation-11-2	cc	2	AND.L D1,([A2])	AND Dn,EA	0	1	3	
+11-13	equation-11-2	cc	3	MOVE.L (A6),(8,A1)	fea (An)	1	1	3	
+11-13	equation-11-2	cc	3	MOVE.L (A6),(8,A1)	MOVE Source,(d16,An)	2	0	4	
+11-13	equation-11-2	cc	4	TAS (A3)+	Calculate Effective Address (cea) (An)+	0	0	2	
+11-13	equation-11-2	cc	4	TAS (A3)+	TAS Mem	3	0	12	
+11-13	equation-11-2	cc	5	NEG D3		2	0	2	
+11-13	equation-11-2	cc			#total			40	= 4+[2-min(0,2)]+[10-min(4,0)]+[3-min(0,0)]+[3-min(1,1)]+[4-min(2,1)]+[2-min(0,0)]+[12-min(3,0)]+[2-min(2,0)] = 4+2+10+3+2+3+2+12+2 = 40 clock periods
+11-14	fiea-op-head	cc	1	EORI.W #$400,-(A1)	fiea #<data>.W,-(An)	2	2	4	
+11-14	fiea-op-head	cc	1	EORI.W #$400,-(A1)	EORI #<data>,Mem	0	1	3	
+11-14	fiea-op-head	cc	2	ADDI.L #$6000FF,D1	fiea #<data>.L,D1	4+op head	0	4	
+11-14	fiea-op-head	cc	2	ADDI.L #$6000FF,D1	fiea #<data>.L,D1 (resulting head)	6	0	4	second line of the printed row
+11-14	fiea-op-head	cc	2	ADDI.L #$6000FF,D1	ADDI #<data>,Dn	2(op head)	0	2	
+11-14	fiea-op-head	cc			#total			12	= 4+[3-min(0,2)]+[4-min(6,1)]+[2-min(2,0)] = 4+3+3+2 = 12 clock periods
+11-15	multi-word	cc	1	MULU.L (D7),D1:D2	fiea #<data>.W,Dn	2+op head	0	2	
+11-15	multi-word	cc	1	MULU.L (D7),D1:D2	fiea #<data>.W,Dn (resulting head)	4	0	2	second line of the printed row
+11-15	multi-word	cc	1	MULU.L (D7),D1:D2	MUL.L EA, Dn	2(op head)	0	44	
+11-15	multi-word	cc	2	BFCLR $6000{0:8}	fiea #<data>.W,$XXX.W	4	2	6	
+11-15	multi-word	cc	2	BFCLR $6000{0:8}	BFCLR Mem(<5 bytes)	6	0	14	
+11-15	multi-word	cc	3	DIVS.L #$10000,D3:D4	fiea #<data>.W,#<data>.L	6+op head	0	6	
+11-15	multi-word	cc	3	DIVS.L #$10000,D3:D4	fiea #<data>.W,#<data>.L (resulting head)	6	0	6	second line of the printed row
+11-15	multi-word	cc	3	DIVS.L #$10000,D3:D4	DIVS.L EA,Dn	0(op head)	0	90	
+11-15	multi-word	cc			#total			160	(11-16) = 2+[44-min(2,0)]+[6-min(4,0)]+[14-min(6,2)]+[6-min(6,0)]+[90-min(0,0)] = 2+44+6+12+6+90 = 160 clock periods; a maximum, as the MULU.L and DIVS.L times are
+11-17	data-cache	dcache	1	ADD.L -(A1),D1	Fetch Effective Address fea -(An)	2	2-1	4-1(1/0/0)	
+11-17	data-cache	dcache	1	ADD.L -(A1),D1	*1c	2	1	3(1/0/0)	
+11-17	data-cache	dcache	1	ADD.L -(A1),D1	*ADD EA,Dn	0	0	2(0/0/1)	printed (0/0/1); ADD EA,Dn has no write in 11.6.8
+11-17	data-cache	dcache	2	AND.L D1,([A2])	*1a & 2 fea ([B])	4	0	10(2/0/0)	
+11-17	data-cache	dcache	2	AND.L D1,([A2])	*AND Dn,EA	0	1	3(0/0/1)	
+11-17	data-cache	dcache	3	MOVE.L (A6),(8,A1)	fea (An)	1	1-1	3-1(1/0/0)	
+11-17	data-cache	dcache	3	MOVE.L (A6),(8,A1)	*1b	1	0	2(1/0/0)	
+11-17	data-cache	dcache	3	MOVE.L (A6),(8,A1)	*MOVE Source,(d16,An)	2	0	4(0/0/1)	
+11-17	data-cache	dcache	4	TAS (A3)+	*Cea (An)+	0	0	2(0/0/0)	
+11-17	data-cache	dcache	4	TAS (A3)+	*TAS Mem	0	0	12(1/0/1)	head 0 where 11.6.11 has 3; the sum on 11-18 uses 0
+11-17	data-cache	dcache			#total			37	(11-18) = 3+[2-min(0,1)]+[10-min(4,0)]+[3-min(0,0)]+[2-min(1,1)]+[4-min(2,0)]+[2-min(0,0)]+[12-min(0,0)] = 3+2+10+3+1+4+2+12 = 37 clock periods; the instruction list on 11-17 has TAS (A3) and the table TAS (A3)+
+11-20	wait-states-2	wait	1	MOVE.L ($800,A2,D3),(A5,D2)	fea (d16,An,Xn)	4	0+2	6+2(1/0/0)	
+11-20	wait-states-2	wait	1	MOVE.L ($800,A2,D3),(A5,D2)	*1a	4	2	8(1/0/0)	
+11-20	wait-states-2	wait	1	MOVE.L ($800,A2,D3),(A5,D2)	MOVE Source,(B)	4	0+2	8+2(0/0/1)	
+11-20	wait-states-2	wait	1	MOVE.L ($800,A2,D3),(A5,D2)	*3a	4	2	10(0/0/1)	
+11-20	wait-states-2	wait	2	ADD.L D1,([$30,A4])	fea ([d16,B])	4	0+2	12+4(2/0/0)	
+11-20	wait-states-2	wait	2	ADD.L D1,([$30,A4])	*1c	4	2	16(2/0/0)	
+11-20	wait-states-2	wait	2	ADD.L D1,([$30,A4])	ADD Dn,EA	0	1+2	3+2(0/0/1)	
+11-20	wait-states-2	wait	2	ADD.L D1,([$30,A4])	*3a	0	3	5(0/0/1)	
+11-20	wait-states-2	wait	3	BFCLR ($20,A5){1:5}	*ciea #<data>.W,(d16,An) Single EA Format	10	0	4(0/0/0)	
+11-20	wait-states-2	wait	3	BFCLR ($20,A5){1:5}	BFCLR Mem (< 5 bytes)	6	0+2	14+4(1/0/1)	
+11-20	wait-states-2	wait	3	BFCLR ($20,A5){1:5}	*2a & 3a	6	2	18(1/0/1)	
+11-20	wait-states-2	wait	4	BFTST ($10,A3,D3){31:31}	*ciea (d16,An,Xn)	14	0	8(0/0/0)	
+11-20	wait-states-2	wait	4	BFTST ($10,A3,D3){31:31}	BFTST Mem (5 bytes)	6	0	14+4(2/0/0)	
+11-20	wait-states-2	wait	4	BFTST ($10,A3,D3){31:31}	*2b	6	0	18(2/0/0)	
+11-20	wait-states-2	wait	5	MOVEM ([A1,D1]),A1-A4	ciea ([B])	6	0	12+2(1/0/0)	
+11-20	wait-states-2	wait	5	MOVEM ([A1,D1]),A1-A4	*1b	6	0	14(1/0/0)	
+11-20	wait-states-2	wait	5	MOVEM ([A1,D1]),A1-A4	MOVEM EA,RL	2	0	24+0(4/0/0)	
+11-20	wait-states-2	wait	5	MOVEM ([A1,D1]),A1-A4	*2a & 2b	2	0	24(4/0/0)	
+11-20	wait-states-2	wait			#total			116	(11-21) = 8+[10-min(4,2)]+[16-min(4,2)]+[5-min(0,2)]+[4-min(10,3)]+[18-min(6,0)]+[8-min(14,2)]+[18-min(6,0)]+[14-min(6,0)]+[24-min(2,0)] = 8+8+14+5+1+18+6+18+14+24 = 116 clock periods; Wait States = 2; instruction 3 is listed as ($20,A5){1:5} (<5 bytes), 4 as ($10,A3,D3){31:31} (5 bytes), 5 with 4 registers
+11-22	data-cache-wait-states-2	dcache+wait	1	ADD.L -(A1),D1	fea -(An)	2	2	4(1/0/0)	
+11-22	data-cache-wait-states-2	dcache+wait	1	ADD.L -(A1),D1	*	2	1	3(1/0/0)	
+11-22	data-cache-wait-states-2	dcache+wait	1	ADD.L -(A1),D1	**	2	1	3(1/0/0)	
+11-22	data-cache-wait-states-2	dcache+wait	1	ADD.L -(A1),D1	ADD.L EA,Dn	0	0	2(0/1/0)	printed (0/1/0)
+11-22	data-cache-wait-states-2	dcache+wait	1	ADD.L -(A1),D1	*	0	0	2(0/1/0)	
+11-22	data-cache-wait-states-2	dcache+wait	1	ADD.L -(A1),D1	**	0	0	2(0/1/0)	
+11-22	data-cache-wait-states-2	dcache+wait	2	AND.L D1,([A1])	fea ([B])	4	0	10(1/0/0)	printed ([A1]) where the list on 11-21 has ([A2]); (1/0/0) where 11.6.1 has 2 reads
+11-22	data-cache-wait-states-2	dcache+wait	2	AND.L D1,([A1])	*	4	0	10(1/0/0)	
+11-22	data-cache-wait-states-2	dcache+wait	2	AND.L D1,([A1])	***	4	0	12(1/0/0)	
+11-22	data-cache-wait-states-2	dcache+wait	2	AND.L D1,([A1])	AND Dn,EA	0	1	3(0/0/1)	
+11-22	data-cache-wait-states-2	dcache+wait	2	AND.L D1,([A1])	*	0	1	3(0/0/1)	
+11-22	data-cache-wait-states-2	dcache+wait	2	AND.L D1,([A1])	**	0	3	5(0/0/1)	
+11-22	data-cache-wait-states-2	dcache+wait	3	MOVE.L (A6),(8,A1)	fea (An)	1	1	3(1/0/0)	
+11-22	data-cache-wait-states-2	dcache+wait	3	MOVE.L (A6),(8,A1)	*	1	0	2(1/0/0)	
+11-22	data-cache-wait-states-2	dcache+wait	3	MOVE.L (A6),(8,A1)	**	1	0	2(1/0/0)	
+11-22	data-cache-wait-states-2	dcache+wait	3	MOVE.L (A6),(8,A1)	MOVE Source,(d16,An)	2	0	4(0/0/1)	
+11-22	data-cache-wait-states-2	dcache+wait	3	MOVE.L (A6),(8,A1)	*	2	0	4(0/0/1)	
+11-22	data-cache-wait-states-2	dcache+wait	3	MOVE.L (A6),(8,A1)	**	2	2	6(0/0/1)	
+11-22	data-cache-wait-states-2	dcache+wait	4	TAS (A3)+	Cea (An)	0	0	2(0/0/0)	printed (An) for (A3)+
+11-22	data-cache-wait-states-2	dcache+wait	4	TAS (A3)+	*	0	0	2(0/0/0)	
+11-22	data-cache-wait-states-2	dcache+wait	4	TAS (A3)+	**	0	0	2(0/0/0)	
+11-22	data-cache-wait-states-2	dcache+wait	4	TAS (A3)+	TAS Mem	3	0	12(1/0/1)	
+11-22	data-cache-wait-states-2	dcache+wait	4	TAS (A3)+	*	3	0	12(1/0/1)	
+11-22	data-cache-wait-states-2	dcache+wait	4	TAS (A3)+	**	3	0	14(1/0/1)	
+11-22	data-cache-wait-states-2	dcache+wait			#total			45	(11-23) = 3+[2-min(0,1)]m+[12-min(4,0)]+[5-min(0,0)]+[2-min(1,3)]+[6-min(2,0)]+[2-min(0,2)]+[14-min(3,0) = 3+2+12+5+1+6+2+14 = 45 clock periods; "m" and the missing "]" as printed; the bold (**) lines are used; the general equation is printed with min(Hea1,Top1) in its second term

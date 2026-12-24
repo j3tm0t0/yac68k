@@ -4,12 +4,9 @@
 // Written only from the M68040 User's Manual (UM), section 9, and the M68000 Family Programmer's Reference Manual
 // (PRM). No code of Motorola's package or of an emulator was read or used.
 //
-// How it works. All vectors of the package lead to the same MC68040 code (installEntry()), which saves everything on
-// the supervisor stack: FSAVE first (UM 9-39), then the integer registers, USP, the control registers and FP0 to FP7.
-// Then Package::handle() does the work. It knows nothing but A7, and sees only memory: what these instructions and the
-// exception have stored, the operation word at FPIAR and the vector table of the user. It leaves an image of the
-// registers on the stack, which more MC68040 code loads, with FRESTORE if there is a state frame, and ends in RTE or at
-// another handler.
+// How it works. All vectors of the package lead to the entry code of fp_software_image.h, and Package::handle() does
+// the work. It knows nothing but A7, and sees only memory: what the entry code and the exception have stored, the
+// operation word at FPIAR and the vector table of the user.
 //
 // The arithmetic is that of the library's MC68881 (m68k::fpu::Fpu). Overflow, underflow and the integers that FMOVE
 // stores after an exception are calculated here, from the intermediate result in the frame.
@@ -26,165 +23,19 @@
 // - an exception that the software has found is an E1 exception in the state frame, whatever the instruction. UM 9-47
 //   leaves both CMDREG1B and CMDREG3B open. For OVFL, UNFL and INEX, FPTEMP has the intermediate result as Table 9-16
 //   says, but rounded to extended precision; if only INEX is reported, the rounded result
-// - an enabled SNAN leaves an FP register and the condition codes alone. UM 9-27 says so, and 9-28 that the handler
-//   stores a nonsignaling NAN. The MC68881 leaves the register alone (its User's Manual, 6-7)
+// - an enabled SNAN leaves an FP register alone. UM 9-27 says so, and 9-28 that the handler stores a nonsignaling NAN.
+//   The MC68881 leaves the register alone (its User's Manual, 6-7). The condition codes are those of the result that
+//   the register does not get, as the hardware sets them at the end of every operation (UM 9-4)
 #pragma once
-#include <stdint.h>
-#include <string.h>
+#include "../fp_software_image.h"
 
-#include "yac68k/detail/fpu.h"
+namespace software040 {
 
-namespace fpsoftware {
-
-using m68k::fpu::Extended;
-
-// Memory as the CPU sees it, without caches and address translation
-class Ram {
-public:
-    static const uint32_t kSize = 0x20000;
-    uint8_t m[kSize];
-    uint32_t get(uint32_t a, int size) const {
-        uint32_t v = 0;
-        for (int i = 0; i < size; i++) v = v << 8 | m[(a + (uint32_t)i) % kSize];
-        return v;
-    }
-    void put(uint32_t a, int size, uint32_t v) {
-        for (int i = 0; i < size; i++) m[(a + (uint32_t)i) % kSize] = (uint8_t)(v >> (8 * (size - 1 - i)));
-    }
-};
-
-// --- The code around the handlers
-
-// What the entry code has stored, from the lowest address up, behind the long word for the address of the image and one
-// that keeps the image away from it. Then the state frame and the exception frame follow
-const uint32_t kReserved = 8;
-enum Offset : uint32_t {
-    kNext = 0,       // where the exit code begins
-    kFp = 4,         // FP0 to FP7
-    kFpcr = 100,
-    kFpsr = 104,
-    kFpiar = 108,
-    kUsp = 112,
-    kIntegers = 116, // D0 to D7, A0 to A6
-    kState = 176
-};
-
-const uint16_t kEntryCode[] = {
-    0xf327,         // FSAVE -(A7)
-    0x48e7, 0xfffe, // MOVEM.L D0-D7/A0-A6,-(A7)
-    0x4e68,         // MOVE USP,A0
-    0x2f08,         // MOVE.L A0,-(A7)
-    0xf227, 0xbc00, // FMOVEM.L FPCR/FPSR/FPIAR,-(A7)
-    0xf227, 0xe0ff, // FMOVEM.X FP0-FP7,-(A7)
-    0x42a7, 0x42a7, 0x42a7, // CLR.L -(A7), three times
-    0x4e71,         // NOP: here the handler works
-    0x2e57,         // MOVEA.L (A7),A7: the image that it has left
-    0x4e75          // RTS: to the exit code
-};
-const uint32_t kHook = 24; // offset of the NOP
-const uint16_t kExitCode[] = {
-    0xf21f, 0xd0ff, // FMOVEM.X (A7)+,FP0-FP7
-    0xf21f, 0x9c00, // FMOVEM.L (A7)+,FPCR/FPSR/FPIAR
-    0x205f,         // MOVEA.L (A7)+,A0
-    0x4e60,         // MOVE A0,USP
-    0x4cdf, 0x7fff, // MOVEM.L (A7)+,D0-D7/A0-A6
-    0xf35f,         // FRESTORE (A7)+, or NOP if the state frame was discarded
-    0x4e75,         // RTS: to an RTE or another handler
-    0x4e73          // RTE
-};
-const uint32_t kExitRte = 20;
-
-inline void putCode(Ram& ram, uint32_t at, const uint16_t* words, int count) {
-    for (int i = 0; i < count; i++) ram.put(at + 2 * (uint32_t)i, 2, words[i]);
-}
-
-// The pieces of code: an entry for each set of handlers, and the two exits
-struct Code {
-    uint32_t entry, restore, discard;
-    void install(Ram& ram, uint32_t at) {
-        entry = at;
-        restore = at + 0x20;
-        discard = at + 0x40;
-        putCode(ram, entry, kEntryCode, sizeof kEntryCode / 2);
-        putCode(ram, restore, kExitCode, sizeof kExitCode / 2);
-        putCode(ram, discard, kExitCode, sizeof kExitCode / 2);
-        ram.put(discard + 16, 2, 0x4e71);
-    }
-};
+using namespace fpsoftware;
 
 inline int stateLongs(uint32_t format) { // UM Figure 9-10: 4, 4, 52 and 100 bytes
     return format >> 8 == 0 || format == 0x4100 ? 1 : format == 0x4130 ? 13 : format == 0x4160 ? 25 : 0;
 }
-
-inline Extended readExtended(const Ram& ram, uint32_t a) {
-    return Extended{(uint16_t)ram.get(a, 2), (uint64_t)ram.get(a + 4, 4) << 32 | ram.get(a + 8, 4)};
-}
-inline void writeExtended(Ram& ram, uint32_t a, Extended x) {
-    ram.put(a, 4, (uint32_t)x.signExp << 16);
-    ram.put(a + 4, 4, (uint32_t)(x.mant >> 32));
-    ram.put(a + 8, 4, (uint32_t)x.mant);
-}
-
-// The registers and frames on the stack, which a handler reads, changes and writes back
-struct Image {
-    Extended fp[8];
-    uint32_t fpcr, fpsr, fpiar, usp, integers[15];
-    uint32_t state[25]; // the state frame
-    int stateLength;
-    uint32_t at;        // of the exception frame
-    uint16_t sr;
-    uint32_t pc;
-    int format, vector;
-    uint32_t address;   // of the formats $2 and $3
-
-    // sp: A7 at the NOP of the entry code
-    void load(const Ram& ram, uint32_t sp, int longs) {
-        sp += kReserved;
-        for (uint32_t i = 0; i < 8; i++) fp[i] = readExtended(ram, sp + kFp + 12 * i);
-        fpcr = ram.get(sp + kFpcr, 4);
-        fpsr = ram.get(sp + kFpsr, 4);
-        fpiar = ram.get(sp + kFpiar, 4);
-        usp = ram.get(sp + kUsp, 4);
-        for (uint32_t i = 0; i < 15; i++) integers[i] = ram.get(sp + kIntegers + 4 * i, 4);
-        stateLength = longs;
-        for (int i = 0; i < longs; i++) state[i] = ram.get(sp + kState + 4 * (uint32_t)i, 4);
-        at = sp + kState + 4 * (uint32_t)longs;
-        sr = (uint16_t)ram.get(at, 2);
-        pc = ram.get(at + 2, 4);
-        format = (int)(ram.get(at + 6, 2) >> 12);
-        vector = (int)(ram.get(at + 6, 2) & 0xfff) / 4;
-        address = format ? ram.get(at + 8, 4) : 0;
-    }
-    // Writes everything below the exception frame, whose size stays, and tells the entry code at sp where it is.
-    // to: the handler or RTE after the exit code
-    void store(Ram& ram, uint32_t sp, const Code& code, bool restore, uint32_t to) const {
-        ram.put(at, 2, sr);
-        ram.put(at + 2, 4, pc);
-        ram.put(at + 6, 2, (uint32_t)(format << 12 | vector * 4));
-        if (format == 2 || format == 3) ram.put(at + 8, 4, address);
-        ram.put(at - 4, 4, to);
-        uint32_t a = at - 4;
-        if (restore) {
-            a -= 4 * (uint32_t)stateLength;
-            for (int i = 0; i < stateLength; i++) ram.put(a + 4 * (uint32_t)i, 4, state[i]);
-        }
-        a -= kState;
-        ram.put(sp, 4, a);
-        ram.put(a + kNext, 4, restore ? code.restore : code.discard);
-        for (uint32_t i = 0; i < 8; i++) writeExtended(ram, a + kFp + 12 * i, fp[i]);
-        ram.put(a + kFpcr, 4, fpcr);
-        ram.put(a + kFpsr, 4, fpsr);
-        ram.put(a + kFpiar, 4, fpiar);
-        ram.put(a + kUsp, 4, usp);
-        for (uint32_t i = 0; i < 15; i++) ram.put(a + kIntegers + 4 * i, 4, integers[i]);
-    }
-    // The trace exception that the instruction would have caused (UM 8-20): a frame of the same size
-    void makeTrace() {
-        format = 2;
-        vector = 9;
-        address = fpiar;
-    }
-};
 
 // --- The state frame (UM Figure 9-10, 9-42 to 9-47)
 
@@ -229,8 +80,6 @@ private:
 
 // --- Numbers
 
-enum : uint32_t { kSnan = 0x4000, kOperr = 0x2000, kOvfl = 0x1000, kUnfl = 0x800, kDz = 0x400, kInex2 = 0x200,
-                  kInex1 = 0x100 }; // in FPSR and FPCR
 enum : uint32_t { kAccruedIop = 0x80, kAccruedUnfl = 0x20, kAccruedInex = 8 };
 
 struct Range { // of a destination format
@@ -314,7 +163,8 @@ public:
     bool software; // for the test: the exception that the user's handler gets next is from this package's arithmetic
     Code code;
 
-    Package() : passed(0), traces(0), unexpected(0), userVectors(0), statusBefore(0), notAnError(0), software(false), code() {
+    Package()
+        : passed(0), traces(0), unexpected(0), userVectors(0), statusBefore(0), notAnError(0), software(false), code() {
         memset(handled, 0, sizeof handled);
     }
 
@@ -433,21 +283,8 @@ private:
         const int format = word >> 10 & 7;
         return format == 0 || format == 4 || format == 6;
     }
-    // The instruction of the MC68881 for a code from CMDREG1B, and its precision (PRM: FSADD, FDADD and so on)
-    static int plainOperation(int op, int& precision) {
-        if (op < 0x40) return op == 0x05 ? 0x04 : op; // UM 9-42: FSQRT
-        precision = op & 4 ? 2 : 1;
-        op &= ~4;
-        switch (op) {
-        case 0x40: return 0x00;
-        case 0x41: return 0x04;
-        case 0x58: return 0x18;
-        case 0x5a: return 0x1a;
-        case 0x60: return 0x20;
-        case 0x62: return 0x22;
-        case 0x63: return 0x23;
-        default: return 0x28;
-        }
+    static int plainOperation(int op, int& precision) { // for a code from CMDREG1B
+        return op == 0x05 ? 0x04 : fpsoftware::plainOperation(op, precision); // UM 9-42: FSQRT
     }
     static uint16_t withoutArrows(uint16_t w) { // CMDREG3B back to the operation code (UM Figure 9-11)
         return (uint16_t)((w & 0x43) | (w & 0x1c) << 1 | (w >> 3 & 4));
@@ -481,14 +318,13 @@ private:
             intermediate_.signExp = (uint16_t)((s.exceptional.signExp & 0x8000) |
                                                ((s.exceptional.signExp + bias) & 0x7fff));
         }
-        // An enabled SNAN, OPERR or DZ leaves the register alone (UM 9-28, 9-30, 9-36)
+        // An enabled SNAN, OPERR or DZ leaves the register alone (UM 9-27, 9-30, 9-36), but not the condition codes
         if (s.fpsr & i.fpcr & (kSnan | kOperr | kDz)) return;
         if (word >> 13 != 3) memcpy(i.fp, s.fp, sizeof s.fp);
     }
 
     // Unimplemented instructions and unsupported operands, to an FP register
     void operate(Image& i, const StateFrame& f, uint16_t word) {
-        const uint32_t codes = i.fpsr & 0x0f000000;
         uint32_t data[3] = {0, 0, 0};
         int precision = (int)(i.fpcr >> 6 & 3);
         if (word >> 10 == 0x17) { // FMOVECR
@@ -511,7 +347,6 @@ private:
             const uint16_t plain = (uint16_t)((packed ? 0x4c00 : 0x4800) | (word & 0x0380) | op);
             execute(i, plain, 0, data, precision, dyadic && !packed ? &dst : nullptr);
         }
-        if (i.fpsr & i.fpcr & (kSnan | kOperr | kDz)) i.fpsr = (i.fpsr & 0xf0ffffff) | codes;
     }
 
     // Writes an operand of FMOVE to memory or a data register (UM 9-31). The first bytes are the upper ones
@@ -609,4 +444,4 @@ private:
     }
 };
 
-} // namespace fpsoftware
+} // namespace software040

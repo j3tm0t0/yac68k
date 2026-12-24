@@ -23,10 +23,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SUFFIXES = (".cpp", ".h", ".hpp", ".inc")
+# Seconds for one test with the unchanged core. With a change: LEAST, or FACTOR times what the unchanged core took if
+# that is more, so that a slow test or a busy machine does not count as a change that the test notices
+UNCHANGED, LEAST, FACTOR = 1800, 300, 5
 
 
 class Mutation:
@@ -111,6 +115,7 @@ class Builder:
         self.tests = [t for t in tests if "<mpfr.h>" not in t.read_text(encoding="utf-8")]
         self.left_out = [self.name(t) for t in tests if t not in self.tests]
         self.units = sorted((ROOT / "src").glob("*.cpp"))
+        self.limits = {}  # seconds, by the index of the test: run()
 
     def compile(self, source, tree, out, optimize="-O1"):
         """Compiles the copy in `tree` of a file of src/ or tests/, and writes the names of the files used to a .d file
@@ -175,7 +180,8 @@ class Builder:
 
     def run(self, tree, changed=None):
         """Builds the core of `tree`, where the file `changed` differs from the original, and runs the tests. Returns
-        {name: how it ended} of those that fail, or a compiler error"""
+        {name: how it ended} of those that fail, or a compiler error. The first run, with changed=None, is that of the
+        unchanged core: it sets the time limits of the others"""
         core = []
         for unit in self.units:
             out = tree / f"core_{unit.stem}.o"
@@ -193,11 +199,14 @@ class Builder:
             error = error or self.error([self.cxx, "-pthread", str(test_object), *core, "-o", str(program)])
             if error:
                 return None, error
+            start = time.monotonic()
             try:
                 status = subprocess.run([str(program)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                        timeout=300).returncode
+                                        timeout=self.limits[i] if changed else UNCHANGED).returncode
             except subprocess.TimeoutExpired:
                 status = "timeout"
+            if not changed:
+                self.limits[i] = max(LEAST, FACTOR * (time.monotonic() - start))
             if status:
                 failed[self.name(t)] = " (timeout)" if status == "timeout" else ""
             program.unlink()
@@ -270,7 +279,8 @@ def main():
         if not error:
             failed, error = builder.run(original)
         if error or failed:
-            sys.exit(f"it does not work with the unchanged core: {error or ', '.join(failed)}")
+            tests = error or ", ".join(name + end for name, end in failed.items())
+            sys.exit(f"it does not work with the unchanged core: {tests}")
         error = builder.compile_reference(builder.tree("copy"))
         if error:
             sys.exit(error)

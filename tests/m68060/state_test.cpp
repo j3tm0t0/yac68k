@@ -1,5 +1,5 @@
-// Tests of the MC68060 with the state of another model: a fetch that failed on a 68040 and is tried again on the
-// 68060, through setModel() and loadState(); the fields of CpuState that the 68060 does not have; the frame $4 of a
+// Tests of the MC68060 with the state of another model: a fetch that failed on a 68040 and is used on the 68060,
+// through setModel() and loadState(); the fields of CpuState that the 68060 does not have; the frame $4 of a
 // write and of a locked access that fail. Needs the 68040 in the build as well.
 #include <stdio.h>
 #include <string.h>
@@ -99,16 +99,20 @@ bool pendingFetch040() {
     return s.failedFetch != 0 && cpu.pc() == kFault - 2;
 }
 
-// The 68060 tries the fetch again; it fails, and frame $4 has the PC of the instruction whose word failed
+// The 68060 runs the last good word. The one that failed is an access error when it is to run, with its PC (UM60 5-12)
 void checkFrame(const char* name) {
-    cpu.step();
     printf("%s\n", name);
+    cpu.step();
+    CHECK_EQ(cpu.pc(), kFault);
+    cpu.step();
     CHECK_EQ(cpu.pc(), kHandler);
     Registers r;
     cpu.getRegisters(r);
     CHECK_EQ(r.ssp, kSsp - 16);
-    CHECK_EQ(bus.get32(kSsp - 16) & 0xffff, (kFault - 2) >> 16);
-    CHECK_EQ(bus.get32(kSsp - 14), kFault - 2);
+    CHECK_EQ(bus.get32(kSsp - 16) & 0xffff, kFault >> 16);
+    CHECK_EQ(bus.get32(kSsp - 14), kFault);
+    CHECK_EQ(bus.get32(kSsp - 8), kFault);
+    CHECK_EQ(bus.get32(kSsp - 4), 0x01468020); // IO, RE; long word, FC 6
     CHECK_EQ(bus.get32(kSsp - 12) & 0xffff, 0x4008); // frame $4, vector 2
 }
 
@@ -209,7 +213,7 @@ void testFrames() {
         uint32_t fslw;
     } kCases[] = {
         {"MOVE.W D0,(A0) at a faulting address", 0x3080, 1u << 23 | 1u << 21 | 5u << 16 | 0x10}, // RW 01, size word
-        {"TAS (A0) at a faulting address", 0x4ad0, 2u << 23 | 5u << 16 | 0x20},
+        {"TAS (A0) at a faulting address", 0x4ad0, 1u << 25 | 3u << 23 | 5u << 16 | 0x20}, // LK, RW 11,
     };
     bus.cpu = &cpu;
     for (const auto& k : kCases) {
@@ -229,7 +233,7 @@ void testFrames() {
         CHECK_EQ(cpu.pc(), kHandler);
         CHECK_EQ(bus.get32(kSsp - 14), kCode);
         CHECK_EQ(bus.get32(kSsp - 8), kFault + 0x10);
-        CHECK_EQ(bus.get32(kSsp - 4) & ~(3u << 21), k.fslw & ~(3u << 21)); // SIZE is 0 until #193
+        CHECK_EQ(bus.get32(kSsp - 4), k.fslw);
         CHECK_EQ(bus.locks, k.op == 0x4ad0 ? 1 : 0);
         CHECK_EQ(bus.unlocks, bus.locks);
     }

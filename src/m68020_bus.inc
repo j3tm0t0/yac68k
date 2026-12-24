@@ -63,6 +63,7 @@ template <int MODEL> int Core<MODEL>::cycleBytes(uint32_t addr, int fc, bool fas
 
 // A bus cycle of n bytes, with the wait states of its class (src/m68020_timing.inc counts it)
 template <int MODEL> void Core<MODEL>::chargeCycle(const CycleClass& c, int n, bool write) {
+    if (MODEL == 3) return cycle030(c, n, write); // src/m68030_timing.inc
     busCycle020(c.waits ? c.waits[(write ? 3 : 0) + (n == 1 ? 0 : n == 2 ? 1 : 2)] : 0, write);
 }
 
@@ -122,7 +123,7 @@ template <int MODEL> void Core<MODEL>::busWriteCycle(uint32_t addr, int n, uint3
 template <int MODEL>
 template <int S, bool FAST, bool XLATE, bool DATA>
 uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
-    if (MODEL == 4) return readCycles040<S, FAST>(addr, fc); // src/m68040_fault.inc
+    if (MODEL >= 4) return readCycles040<S, FAST>(addr, fc); // src/m68040_fault.inc
     if (MODEL == 3 && XLATE && DATA && dataCacheOn()) return dcRead(addr, S, fc, FAST); // src/m68030_cache.inc
     uint32_t v = 0;
     if (MODEL == 3 && XLATE && FAST && hostRead_) {
@@ -139,8 +140,7 @@ uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
         CycleClass c;
         const uint8_t* p = cyclePage(a, fc, false, c);
         if (!FAST) p = nullptr;
-        // The 68060: aligned pieces, as the 68040 (UM60 7-9)
-        int n = MODEL >= 4 ? pieceBytes040(a, left) : cycleBytes(a, fc, p != nullptr, c.width);
+        int n = cycleBytes(a, fc, p != nullptr, c.width);
         if (n > left) n = left;
         chargeCycle(c, n, false);
         uint32_t part;
@@ -165,7 +165,7 @@ uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
 template <int MODEL>
 template <int S, bool FAST, bool XLATE, bool DATA>
 void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
-    if (MODEL == 4) return writeCycles040<S, FAST>(addr, v, fc); // src/m68040_fault.inc
+    if (MODEL >= 4) return writeCycles040<S, FAST>(addr, v, fc); // src/m68040_fault.inc
     if (MODEL == 3 && XLATE && DATA && dataCacheOn()) {
         dcWrite(addr, S, v, fc, FAST);
         return;
@@ -183,7 +183,7 @@ void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
         CycleClass c;
         uint8_t* p = cyclePage(a, fc, true, c);
         if (!FAST) p = nullptr;
-        int n = MODEL >= 4 ? pieceBytes040(a, left) : cycleBytes(a, fc, p != nullptr, c.width);
+        int n = cycleBytes(a, fc, p != nullptr, c.width);
         if (n > left) n = left;
         chargeCycle(c, n, true);
         uint32_t part = v >> (8 * (left - n));
@@ -204,6 +204,7 @@ void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
 template <int MODEL> void Core<MODEL>::tasWaits(uint32_t addr, bool write) {
     CycleClass c;
     cyclePage(addr & busMask(), fcData(), write, c);
+    if (MODEL == 3) return cycle030(c, 1, write); // src/m68030_timing.inc
     busCycle020(c.waits ? c.waits[write ? 3 : 0] : 0, write);
 }
 

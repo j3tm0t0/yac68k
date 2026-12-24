@@ -11,6 +11,7 @@ namespace detail {
 // An unknown code is the illegal instruction exception also in user mode: Table 8-3 puts it (2.2) before the privilege
 // violation (2.3)
 template <int MODEL> void Core<MODEL>::movec060(uint16_t op) {
+    useWord(pc_ + 2);
     const uint16_t ext = irc_;
     M68060Unit& u = *unit060_;
     Mmu060Registers& m = u.mmu_;
@@ -36,32 +37,33 @@ template <int MODEL> void Core<MODEL>::movec060(uint16_t op) {
     if (!sflag_) return privilegeViolation();
     readExt();
     uint32_t& rn = (ext & 0x8000) ? a_[(ext >> 12) & 7] : d_[(ext >> 12) & 7];
-    if (op & 1)
+    if (op & 1) {
         *reg = rn & bits;
-    else
+        updateTranslate060();
+        // The instructions after a change of the translation come through the new one (a choice, as on the 68040)
+        const int c = ext & 0xfff; // TC, the TTRs, URP and SRP
+        if ((c >= 0x003 && c <= 0x007) || c == 0x806 || c == 0x807) return refetch();
+    } else {
         rn = reg == &u.pcr_ ? pcr060() : *reg;
+    }
     prefetch();
 }
 
 // The line F words of the 68060 that are privileged (UM60 8-9, 8.2.5): PFLUSH $F500-$F51F, PLPAW $F588-$F58F, PLPAR
-// $F5C8-$F5CF, CINV and CPUSH with a scope (bits 4-3) other than 00, and FSAVE (control alterable or -(An)) and
-// FRESTORE (control or (An)+; D-14, D-15). Every other line F word is the line F exception: PTEST, which UM60 8-9 gives
-// as the example (11-4 calls it an illegal instruction: 8-9 defines the two exceptions, a choice), and CINV and CPUSH
-// with the scope 00 (D-12: "illegal instruction trap"; the same choice). LPSTOP, MOVE16 and the FP instructions are
-// not there yet (#187, #194, #190)
+// $F5C8-$F5CF, and CINV and CPUSH with a scope (bits 4-3) other than 00. The FP instructions, FSAVE and FRESTORE are
+// in decodeFp060(). Every other line F word but LPSTOP is the line F exception: PTEST, which UM60 8-9 gives as the
+// example (11-4 calls it an illegal instruction: 8-9 defines the two exceptions, a choice), and CINV and CPUSH with the
+// scope 00 (D-12: "illegal instruction trap"; the same choice). MOVE16 is not there yet (#194)
 template <int MODEL> bool Core<MODEL>::privileged060(uint16_t op) {
     if ((op & 0xffe0) == 0xf500 || (op & 0xffb8) == 0xf588) return true;
-    if ((op & 0xff00) == 0xf400) return (op & 0x18) != 0;
-    const int mode = (op >> 3) & 7, reg = op & 7;
-    const bool alterable = mode == 2 || mode == 5 || mode == 6 || (mode == 7 && reg <= 1); // control alterable
-    if ((op & 0xffc0) == 0xf300) return alterable || mode == 4;                          // FSAVE
-    if ((op & 0xffc0) == 0xf340) return alterable || mode == 3 || (mode == 7 && (reg == 2 || reg == 3)); // FRESTORE
-    return false;
+    return (op & 0xff00) == 0xf400 && (op & 0x18) != 0;
 }
 
-// The privileged line F instructions. None of them does its work yet: in supervisor mode the line F exception
+// The privileged line F instructions. The others do nothing yet: in supervisor mode the line F exception
 template <int MODEL> void Core<MODEL>::opPrivileged060(uint16_t op) {
     if (!sflag_) return privilegeViolation();
+    if ((op & 0xffe0) == 0xf500) return opPflush040(op); // src/m68040_mmu.inc
+    if ((op & 0xffb8) == 0xf588) return opPlpa060(op);   // src/m68060_mmu.inc
     opLineF(op);
 }
 
@@ -88,15 +90,16 @@ template <int MODEL> void Core<MODEL>::unimplemented060() {
 // exception ends it at once. While stopped, getRegisters() gives the address of LPSTOP and its first two words, as for
 // STOP: given back to setRegisters(), they run it again
 template <int MODEL> void Core<MODEL>::opLpstop060(uint16_t op) {
+    useWord(pc_ + 2);
     if (irc_ != 0x01c0) return opLineF(op);
     if (!sflag_) return privilegeViolation();
     readExt();
+    useWord(pc_ + 2);
     const uint16_t imm = irc_;
     if (!(imm & 0x2000)) {
         pc_ = frameInstr_; // the stacked PC is that of LPSTOP
         return privilegeViolation();
     }
-    useWord(pc_ + 2);
     if (YAC68K_SETJMP(iackAbort_)) {
         inIack_ = false;
     } else {
