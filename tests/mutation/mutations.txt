@@ -4255,9 +4255,9 @@
 = equivalent: reservedEa() ends the instruction with a longjmp past the trace (step() and run() go to aborted()), and the next instruction clears noTrace_; exception_test checks that no trace follows
 
 [68020: BKPT answered by BKPT is traced]
-- // recurse here; step() and run() see one instruction per breakpoint cycle
+- if ((o & 0xfff8) == 0x4848) {
 - noTrace_ = true;
-+ // recurse here; step() and run() see one instruction per breakpoint cycle
++ if ((o & 0xfff8) == 0x4848) {
 @ m68020/exception_test
 
 [68020: an interrupt keeps T0 (interrupt020)]
