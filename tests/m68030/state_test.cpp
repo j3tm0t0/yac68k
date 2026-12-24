@@ -4,9 +4,7 @@
 //   loadState() also checks that they are the same;
 // - loadState() accepts CDIS on the 68EC020, which has the 68020's cache (UM 4-1);
 // - setMmuRegisters() takes a TC whose four index fields are all used, PS + IS + TIA + TIB + TIC + TID = 32, and
-//   refuses one that adds up to 33 (UM30 9-54, 9-56);
-// - the 68030 does not use the 68020's instruction cache: with EI set in CACR a loop is fetched from the Bus on every
-//   pass (its own caches are not there yet; README, the 68030).
+//   refuses one that adds up to 33 (UM30 9-54, 9-56).
 #include <stdio.h>
 
 #include "../m68020/coprocessor_bus.h"
@@ -81,31 +79,6 @@ void testFourFields() {
     CHECK(!cpu.setMmuRegisters(r), "TC that adds up to 33: refused");
 }
 
-void testNoCache() {
-    const uint32_t CODE = 0x1000, STACK = 0x20000;
-    m68k::Cpu cpu(&bus);
-    bus.clear();
-    bus.cpu = &cpu;
-    bus.logProgram = true;
-    CHECK(cpu.setModel(m68k::Model::M68030), "setModel(M68030)");
-    bus.poke(0, 4, STACK);
-    bus.poke(4, 4, CODE);
-    for (uint32_t a = CODE; a < CODE + 12; a += 2) bus.poke(a, 2, 0x4e71); // NOP x 6
-    bus.poke(CODE + 12, 2, 0x60f2);                                        // BRA.S CODE
-    cpu.reset();
-    m68k::ControlRegisters c;
-    cpu.getControlRegisters(c);
-    c.cacr = 1; // EI: on the 68020 the second pass would come from its cache
-    CHECK(cpu.setControlRegisters(c), "setControlRegisters()");
-    for (int i = 0; i < 7; i++) cpu.step(); // the first pass
-    bus.log.clear();
-    for (int i = 0; i < 7; i++) cpu.step(); // the second
-    int reads = 0;
-    for (const Access& a : bus.log) reads += !a.write && a.fc == 6 && a.address >= CODE && a.address < CODE + 16;
-    CHECK(reads >= 4, "68030 with EI: the loop is read from the Bus again (%d reads)", reads);
-    bus.logProgram = false;
-}
-
 } // namespace
 
 int main() {
@@ -116,7 +89,6 @@ int main() {
     testCoprocessor0();
     testCdisEc020();
     testFourFields();
-    testNoCache();
     if (failures) {
         printf("%d FAILED\n", failures);
         return 1;

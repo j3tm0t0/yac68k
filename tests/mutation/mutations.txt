@@ -1486,7 +1486,9 @@
 
 
 [68030: a prefetch counts as a data cycle in its time]
+- if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
 - t020_.fetching = true;
++ if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
 + t020_.fetching = MODEL == 2;
 @ m68030/model_test
 
@@ -1894,10 +1896,42 @@
 - if (MODEL != 2) return nullptr; // the 68030 has neither: illegal (UM30 12-4)
 @ m68030/model_test
 
-[68030: the 68020's instruction cache]
+[68030: a bus error in an instruction cache fill keeps the entry]
+- if (!xlatCi_) cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
++
+@ m68030/icache_test
+
+[68030: a bus error under CIOUT clears the entry]
+- if (!xlatCi_) cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
++ cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
+@ m68030/icache_test
+
+[68030: a fault of the translation clears the entry of the fill]
+- fillSlot_ = 0; // not a bus cycle: a cache entry that a fill would read stays as it is
+- busError(la, write, fc);
++ busError(la, write, fc);
+@ m68030/icache_test
+
+[68030: a bus error with FI clears the entry]
+- if (!(cacr_ & 2)) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
++ fillSlot_ = (uint8_t)(c.slot(addr) + 1);
+@ m68030/icache_test
+
+[68030: a fill counts as a data cycle in its time]
+- fillSlot_ = (uint8_t)(c.slot(addr) + 1);
+- t020_.fetching = true;
++ fillSlot_ = (uint8_t)(c.slot(addr) + 1);
+@ m68030/icache_test
+
+[68030: a PMMU instruction from the cache takes no time]
+- if (total == 0) total = 1; // PFLUSHA, PLOAD and PTEST of the 68030 from the cache
++
+@ m68030/icache_test
+
+[68030: the 68020's instruction cache when its own is off]
 - const bool on = MODEL == 2 && (cacr_ & 1)
 + const bool on = (cacr_ & 1)
-@ m68030/state_test
+= equivalent: the 68030 gets here only with EI = 0 or CDIS, and then the 68020's path neither uses nor fills its cache
 
 [68030: the write cycle of CAS is not read-modify-write for TTx]
 - if (MODEL == 3 && XLATE) a = translate(a, fc, true, busLocked_);
@@ -1910,8 +1944,8 @@
 @ m68030/state_test
 
 [68EC020: loadState() refuses CDIS]
-- if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020) return false;
-+ if (s.cacheDisabled && s.model != Model::M68020) return false;
+- if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020 && s.model != Model::M68030)
++ if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68030)
 @ m68030/state_test
 
 [68030: TC check ignores TID]
@@ -2094,3 +2128,111 @@
 - if (ttMatch(tt0_, la, fc, write, false) || ttMatch(tt1_, la, fc, write, false)) {
 + if (ttMatch(tt0_, la, fc, !write, false) || ttMatch(tt1_, la, fc, write, false)) {
 @ m68030/pmmu_cases_test
+
+[68030: the instruction cache does not compare FC2]
+- DirectCache<16, 4>& c = cache_.inst030;
+- const uint32_t tag = (addr & ~0xffu) | (uint32_t)(fc >> 2);
++ DirectCache<16, 4>& c = cache_.inst030;
++ const uint32_t tag = addr & ~0xffu;
+@ m68030/icache_test
+
+[68030: the instruction cache ignores CDIS]
+- if (MODEL == 3 && (cacr_ & 1) && !cacheDisabled_) return fetchLong030(addr, fc);
++ if (MODEL == 3 && (cacr_ & 1)) return fetchLong030(addr, fc);
+@ m68030/icache_test
+
+[68030: the instruction cache fills while frozen]
+- if (!(cacr_ & 2) && !xlatCi_) c.store(addr, tag, v);
++ if (!xlatCi_) c.store(addr, tag, v);
+@ m68030/icache_test
+
+[68030: the instruction cache ignores CIOUT]
+- if (!(cacr_ & 2) && !xlatCi_) c.store(addr, tag, v);
++ if (!(cacr_ & 2)) c.store(addr, tag, v);
+@ m68030/icache_test
+
+[68030: a fetch keeps the CI of an earlier translation]
+- xlatCi_ = false; // translate() sets it when TTx or the ATC translates
+- if (!(cacr_ & 2)) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
++ if (!(cacr_ & 2)) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
+@ m68030/icache_test
+
+[68030: a cache hit ignores an ATC entry with B]
+- if (c.hit(addr, tag) && !(atcBad_ && atcBlocks(addr, fc))) return c.data[c.slot(addr)];
++ if (c.hit(addr, tag)) return c.data[c.slot(addr)];
+@ m68030/icache_test
+
+[68030: any ATC entry of the page takes the place of a cache hit]
+- return i < ATC_ENTRIES && (atcData_[i] & ATC_B) != 0;
++ return i < ATC_ENTRIES;
+@ m68030/icache_test
+
+[68030: a page without an ATC entry takes the place of a cache hit]
+- return i < ATC_ENTRIES && (atcData_[i] & ATC_B) != 0;
++ return i >= ATC_ENTRIES || (atcData_[i] & ATC_B) != 0;
+@ m68030/icache_test
+
+[68030: a cache hit under TT1 does not ignore an ATC entry with B]
+- ttMatch(tt0_, la, fc, false, false) || ttMatch(tt1_, la, fc, false, false)) return false;
++ ttMatch(tt0_, la, fc, false, false)) return false;
+@ m68030/icache_test
+
+[68030: the ATC does not note an entry with B]
+- if (data & ATC_B) atcBad_ |= (uint32_t)1 << slot;
++ if (false) atcBad_ |= (uint32_t)1 << slot;
+@ m68030/icache_test
+
+[68030: CI of a page descriptor is not CIOUT]
+- xlatCi_ = (d & ATC_CI) != 0;
++ xlatCi_ = false;
+@ m68030/icache_test
+
+[68030: CI of TT0 is not CIOUT]
+- xlatCi_ = (((t0 ? tt0_ : 0) | (t1 ? tt1_ : 0)) & TT_CI) != 0;
++ xlatCi_ = ((t1 ? tt1_ : 0) & TT_CI) != 0;
+@ m68030/icache_test
+
+[68030: CI of TT1 is not CIOUT]
+- xlatCi_ = (((t0 ? tt0_ : 0) | (t1 ? tt1_ : 0)) & TT_CI) != 0;
++ xlatCi_ = ((t0 ? tt0_ : 0) & TT_CI) != 0;
+@ m68030/icache_test
+
+[68030: CI of a TTx that does not match is CIOUT]
+- xlatCi_ = (((t0 ? tt0_ : 0) | (t1 ? tt1_ : 0)) & TT_CI) != 0;
++ xlatCi_ = ((tt0_ | tt1_) & TT_CI) != 0;
+@ m68030/icache_test
+
+[68030: TT0 decides CIOUT alone when both TTx match]
+- xlatCi_ = (((t0 ? tt0_ : 0) | (t1 ? tt1_ : 0)) & TT_CI) != 0;
++ xlatCi_ = ((t0 ? tt0_ : t1 ? tt1_ : 0) & TT_CI) != 0;
+@ m68030/icache_test
+
+[68030: CI clears only the first 16 long words]
+- if (v & 8) cache_.inst030.valid = 0;
++ if (v & 8) cache_.inst030.valid &= ~(uint64_t)0xffff;
+@ m68030/icache_test
+
+[68030: CEI uses 4 bits of CAAR]
+- if (v & 4) cache_.inst030.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
++ if (v & 4) cache_.inst030.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 15));
+@ m68030/icache_test
+
+[68030: setCacheDisabled() refused]
+- if (!core()->hasInstCache()) return false;
++ if (!core()->has020Cache()) return false;
+@ m68030/icache_test
+
+[68030: loadState() refuses CDIS]
+- if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020 && s.model != Model::M68030)
++ if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020)
+@ m68030/icache_test
+
+[68030: a change of model to the 68030 clears CDIS]
+- if (!c->hasInstCache()) c->cacheDisabled_ = false; // CDIS: the models with a cache
++ if (!c->has020Cache()) c->cacheDisabled_ = false;
+@ m68030/icache_test
+
+[68030: a change of model only clears the valid bits of the new model's member]
+- c->startCache(); // the entries belong to the old model (the 68020 and 68EC020 differ in addresses)
++ c->invalidateCache();
+= equivalent: both clear the valid bits of the new member; startCache() also begins its lifetime (C++)

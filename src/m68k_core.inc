@@ -694,6 +694,12 @@ template <int MODEL> void Core<MODEL>::addressError(uint32_t addr, bool write, b
 
 template <int MODEL> void Core<MODEL>::busError(uint32_t addr, bool write, int fc) {
     if (inIack_ || (MODEL == 3 && inWalk_)) YAC68K_LONGJMP(iackAbort_, 1); // (a table search shares the jmp_buf)
+    if (MODEL == 3 && fillSlot_) {
+        // A bus error in the read that fills a cache entry marks the entry invalid (UM30 6-15, 7-83), unless CIOUT
+        // kept the cache out of it
+        if (!xlatCi_) cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
+        fillSlot_ = 0;
+    }
     group0(2, addr, write, fc);
 }
 
@@ -1126,6 +1132,7 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 
 #include "m68020_bus.inc"
 #include "m68020_cache.inc"
+#include "m68030_cache.inc"
 #include "m68020_ea.inc"
 #include "m68020_exc.inc"
 #include "m68020_cop.inc"

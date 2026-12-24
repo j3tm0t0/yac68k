@@ -110,7 +110,7 @@ cd build && ctest
   the same model changes nothing; `loadState()` into a `Cpu` of any model takes the dialog, or none, from the state
 - `m68030_state_test` (with `YAC68K_WITH_68030`): rules that the other tests do not reach: `loadState()` refuses a
   68030 state in which an instruction of coprocessor 0 waits and accepts CDIS on the 68EC020, and `setMmuRegisters()`
-  takes a TC whose four index fields are all used; with EI in CACR the 68030 still fetches from the Bus (no cache yet)
+  takes a TC whose four index fields are all used
 - `m68020_bitfield_test` (with `YAC68K_WITH_68020`): the bit field instructions, compared with the same model: every
   offset and width in a data register and in memory, offsets of all 32 bits, and that only the bytes of the field are
   read and written (BFINS may leave out the read of a byte that it replaces completely)
@@ -124,6 +124,11 @@ cd build && ctest
   make: bytes, words, misaligned operands and operands across a page, PS 8 to 15, random TT0 / TT1, MOVES with
   random SFC / DFC, and TAS, CAS and CAS2 in their bus lock; the bus calls come from the same instruction on a 68030
   with translation off
+- `m68030_icache_test` (with `YAC68K_WITH_68030`): the 68030's instruction cache, from the User's Manual: fills and
+  hits by the code reads of a loop, the line of four long words under one tag (another tag replaces it, the same tag
+  fills one long word), FC2 in the tag, EI, FI, CEI at any index without a tag compare, CI, CDIS, reset, a change of
+  model to and from the 68020, stale code after a data write, a bus error in a fill, hits without a table search, CIOUT
+  from a page descriptor, from TT0 and TT1 (ORed when both match), and the choice for an ATC entry with B
 - `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every
   command word with a control and a non-control address mode against the PRM's formats (line F or not, the exact number
   of instructions), privilege violations, PMOVE of each register both ways with its masks and flush, the MMU

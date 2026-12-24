@@ -15,8 +15,7 @@ CpuCore::CpuCore(Bus* bus) : bus_(bus) {
     sflag_ = true;
     tflag_ = false;
     imask_ = 7;
-    new (&cache_.inst020) DirectCache<64, 1>; // the active member of the union from here on
-    cache_.inst020.clear();
+    startCache(); // the active member of the union from here on
     updateAttention();
 }
 
@@ -334,7 +333,8 @@ bool CpuCore::validState(const CpuState& s) {
     if (!m68020 && s.copState != COP_NONE) return false; // a coprocessor instruction waits on the 68020 and later only
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 and later
     if (!m68020 && (s.holdValid || (s.holdAddr | s.holdData | s.overlap) != 0)) return false;
-    if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020) return false; // setCacheDisabled()
+    if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020 && s.model != Model::M68030)
+        return false; // setCacheDisabled()
     if ((s.cacr & ~cacrBits(s.model)) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
     // A coprocessor instruction that waits: with copState 0 the other fields are 0, as saveState() writes
     // them. Its operation word and internal word are checked as RTE checks frame $9 (src/m68020_cop.inc)
@@ -392,6 +392,7 @@ void CpuCore::assignState(const CpuState& s) {
     noTrace_ = s.noTrace;
     inIack_ = false; // only true inside step() / run() / reset(); its jmp_buf is not part of the state
     inWalk_ = walkLocked_ = false;
+    fillSlot_ = 0;
     curOp_ = s.curOp;
     vbr_ = s.vbr;
     sfc_ = s.sfc;
@@ -423,8 +424,34 @@ void CpuCore::assignState(const CpuState& s) {
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
 }
 
-// ---- the instruction cache of the 68020 (the fetches: src/m68020_cache.inc). Only in builds with the 68020: the
-// other models never reach these functions
+// ---- the instruction caches (the fetches: src/m68020_cache.inc, src/m68030_cache.inc). The 68030's member of the
+// union only in builds with it
+
+// CI and CEI of the 68030's instruction cache (writeCacr(), invalidateCache())
+void CpuCore::clear030(uint32_t v) {
+#ifdef YAC68K_WITH_68030
+    if (v & 8) cache_.inst030.valid = 0;
+    if (v & 4) cache_.inst030.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
+#else
+    (void)v;
+#endif
+}
+
+void CpuCore::startCache() {
+#ifdef YAC68K_WITH_68030
+    if (model_ == Model::M68030) {
+        new (&cache_.inst030) DirectCache<16, 4>;
+        cache_.inst030.clear();
+        holdKey_ = holdData_ = 0;
+        return;
+    }
+#endif
+    new (&cache_.inst020) DirectCache<64, 1>;
+    cache_.inst020.clear();
+    holdKey_ = holdData_ = 0;
+}
+
+// The contents of the 68020's cache. Only in builds with the 68020: the other models never reach these functions
 #ifdef YAC68K_WITH_68020
 
 void CpuCore::saveCacheState(CacheState& s) const {

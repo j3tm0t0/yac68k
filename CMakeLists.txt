@@ -261,6 +261,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68030_model_pmmu_test tests/m68030/model_pmmu_test.cpp)
     target_link_libraries(yac68k_m68030_model_pmmu_test PRIVATE yac68k::yac68k)
     add_test(NAME m68030_model_pmmu_test COMMAND yac68k_m68030_model_pmmu_test)
+    # The instruction cache of the MC68030: fills, lines, FC2, EI, FI, CEI, CI, CDIS, reset, CIOUT, the MMU (M12.7)
+    add_executable(yac68k_m68030_icache_test tests/m68030/icache_test.cpp)
+    target_link_libraries(yac68k_m68030_icache_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_icache_test COMMAND yac68k_m68030_icache_test)
   endif()
   # The reference model of the MC68040's MMU against the manual. It has no code of the library
   # The reference model of the MMU of the MC68040 and the MC68060 against the manuals. It has no code of the library

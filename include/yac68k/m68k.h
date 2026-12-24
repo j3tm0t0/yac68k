@@ -168,10 +168,11 @@ struct ControlRegisters {
     uint32_t dfc = 0;  // destination function code, 0..7 (68010 and later)
     // Cache control register (68020 and 68030). 68020: bit 0 E (enable), bit 1 F (freeze); setControlRegisters() also
     // acts on bit 2 CE (clear the entry that caar selects, after caar is written) and bit 3 C (clear all entries), as
-    // MOVEC does. 68030: also bit 4 IBE, 8 ED, 9 FD, 12 DBE and 13 WA (its caches are not there yet, so its clear bits
-    // do nothing). The other bits, the clear bits among them, read 0
+    // MOVEC does. 68030: E, F, CE and C act on its instruction cache (EI, FI, CEI, CI); also bit 4 IBE, 8 ED, 9 FD,
+    // 12 DBE and 13 WA (its data cache is not there yet, so CED and CD do nothing). The other bits, the clear bits
+    // among them, read 0
     uint32_t cacr = 0;
-    uint32_t caar = 0; // cache address register (68020)
+    uint32_t caar = 0; // cache address register (68020 and 68030)
     uint32_t msp = 0;  // master stack pointer (68020)
     uint32_t isp = 0;  // interrupt stack pointer (68020)
 };
@@ -183,7 +184,7 @@ enum class Model : uint8_t {
     M68010 = 1,   // in builds with YAC68K_WITH_68010 (docs/m68010.md)
     M68020 = 2,   // in builds with YAC68K_WITH_68020; still in progress. 32-bit addresses
     M68EC020 = 3, // in builds with YAC68K_WITH_68020; as the 68020 with 24-bit addresses
-    M68030 = 4,   // in builds with YAC68K_WITH_68030; still in progress (no translation, caches or PMMU instructions)
+    M68030 = 4,   // in builds with YAC68K_WITH_68030; still in progress (no data cache yet)
 };
 
 // The registers of the MC68030's paged memory management unit (Cpu::getMmuRegisters(), setMmuRegisters()), in the
@@ -241,8 +242,9 @@ struct CpuState {
     bool t0flag, mflag;
     uint32_t otherSsp;
     uint32_t cacr, caar;
-    // The 68020's cache holding register (the last long word of instructions fetched: its address with FC2 in bit 0,
-    // bit 1 clear, and its value) and the CDIS input (Cpu::setCacheDisabled()). The cache entries: CacheState
+    // The cache holding register of the 68020 and 68030 (the last long word of instructions fetched: its address with
+    // FC2 in bit 0, bit 1 clear, and its value) and the CDIS input (Cpu::setCacheDisabled()). The cache entries:
+    // CacheState (the 68020's only, for now)
     uint32_t holdAddr, holdData;
     bool holdValid;
     bool cacheDisabled;
@@ -306,7 +308,8 @@ constexpr int EXT_MAX_BLOCKS = 127;
 
 // A direct-mapped cache of 64 long words in LINES lines of LONGS long words, with a tag per line and a valid bit per
 // long word; long word n holds the address with bits 7-2 = n. The 68020's instruction cache is <64, 1> (UM 4-1); the
-// 68030's two caches will be <16, 4>. The tag is address bits 31-8 and the function code bits that the cache compares.
+// 68030's caches are <16, 4> (UM30 6-4). The tag is address bits 31-8 and the function code bits that the cache
+// compares.
 template <int LINES, int LONGS> struct DirectCache {
     static constexpr int SLOTS = 64;
     static_assert(LINES > 0 && LONGS > 0 && LONGS < 64 && LINES * LONGS == SLOTS, "64 long words in whole lines");
@@ -531,30 +534,39 @@ public:
     uint32_t otherSsp_ = 0;               // the supervisor SP that M does not select (ISP if M = 1, else MSP)
     uint32_t cacr_ = 0, caar_ = 0;
     uint32_t addrMask_ = 0xffffff; // address bits on the bus: 32 on the 68020 and 68030 (Core<2>, Core<3>; others 24)
-    // The instruction cache and its holding register (src/m68020_cache.inc). The 68030's two caches will share this
-    // storage (cache_ is a union: a core is one model at a time)
+    // The instruction cache and its holding register (src/m68020_cache.inc). cache_ is a union, as a core is one model
+    // at a time: startCache() begins the lifetime of the member of the model (constructor, change of model)
     union CacheStore {
-        DirectCache<64, 1> inst020; // 68020: 64 entries of one long word
-    } cache_;                       // cleared by the constructor, with clear() (no memset call on bare metal)
+        DirectCache<64, 1> inst020; // 68020: 64 entries of one long word (also the member of the 68000 and 68010)
+        DirectCache<16, 4> inst030; // 68030: the instruction cache, 16 lines of 4 long words (UM30 6-4)
+    } cache_;
     uint32_t holdKey_ = 0;  // the holding register: long word address | HOLD_VALID | FC2 (bit 0); 0 = empty
     uint32_t holdData_ = 0;
     static constexpr uint32_t HOLD_VALID = 2;
     bool cacheDisabled_ = false; // the CDIS input
-    // The 68020's instruction cache (68020 and 68EC020). The 68030's caches are not there yet (M12.7, M12.8)
+    // The 68020's instruction cache (68020 and 68EC020); the 68030's instruction cache (its data cache is not there
+    // yet, M12.8)
     bool has020Cache() const { return model_ == Model::M68020 || model_ == Model::M68EC020; }
-    // MOVEC to CACR (UM 4-3, 4-4): on the 68020 C clears all entries, CE the entry of CAAR bits 7-2, whatever E and F
-    // are; both read 0. The bits of cacrBits() are kept
+    bool hasInstCache() const { return has020Cache() || model_ == Model::M68030; }
+    // MOVEC to CACR (UM 4-3, 4-4; UM30 6-22): C (68030: CI) clears all entries of the instruction cache, CE (CEI) the
+    // entry of CAAR bits 7-2 (no tag compare), whatever E and F are; both read 0. The bits of cacrBits() are kept
     void writeCacr(uint32_t v) {
         if (has020Cache()) {
             if (v & 8) cache_.inst020.valid = 0;
             if (v & 4) cache_.inst020.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
+        } else { // the 68030
+            clear030(v);
         }
         cacr_ = v & cacrBits(model_);
     }
     void invalidateCache() { // all entries and the holding register
-        cache_.inst020.valid = 0;
+        if (model_ == Model::M68030) clear030(8);
+        else cache_.inst020.valid = 0;
         holdKey_ = holdData_ = 0;
     }
+    // The 68030's part of the three (src/m68k_state.cpp, where builds without the 68030 leave it out)
+    void clear030(uint32_t cacr);
+    void startCache(); // the member of cache_ for model_, cleared, and the holding register empty
     void saveCacheState(CacheState& s) const;
     static bool validCacheState(const CacheState& s);
     void assignCacheState(const CacheState& s);
@@ -620,6 +632,7 @@ public:
         TC_FCL = 0x01000000u,
         TT_BITS = 0xffff8777u,
         TT_E = 0x8000u,
+        TT_CI = 0x400u,
         TT_RW = 0x200u,
         TT_RWM = 0x100u
     };
@@ -645,9 +658,12 @@ public:
     uint8_t atcNext_ = 0;
     bool inWalk_ = false; // in a table search: Cpu::busError() ends the search (src/m68030_mmu.inc)
     bool walkLocked_ = false; // the table search took the bus lock (at its first access)
+    bool xlatCi_ = false;     // CI of the TTx or ATC entry that translated the last address (CIOUT)
+    uint8_t fillSlot_ = 0;    // 1 + the instruction cache long word that a fill reads (a bus error clears it), or 0
+    uint32_t atcBad_ = 0;     // bit n: entry n was loaded with B (it may be invalid since)
     void flushAtc() {
         for (int i = 0; i < ATC_ENTRIES; i++) atcTag_[i] = 0;
-        atcUsed_ = 0;
+        atcUsed_ = atcBad_ = 0;
         atcNext_ = 0;
     }
 };
@@ -755,10 +771,11 @@ public:
     // too (Registers::ssp is the one that the M bit selects; of setRegisters() and this, the later call wins).
     void getControlRegisters(ControlRegisters& r) const { core()->getControlRegisters(r); }
     YAC68K_NODISCARD bool setControlRegisters(const ControlRegisters& r);
-    // The 68020's instruction cache (README, "CPU model"). setCacheDisabled() is the CDIS input: while true the cache
-    // is not used and keeps its entries. The state functions save and restore the entries; restore them after
-    // loadState(). All three return false, and change nothing, on a model without the cache; loadCacheState() also
-    // for another VERSION or model, or a tag with bits 7-1 set.
+    // The instruction cache of the 68020 and 68030 (README, "CPU model"). setCacheDisabled() is the CDIS input: while
+    // true the cache is not used and keeps its entries. The state functions save and restore the entries of the
+    // 68020's cache; restore them after loadState(). All three return false, and change nothing, on a model without the
+    // cache, and the state functions on the 68030 for now; loadCacheState() also for another VERSION or model, or a tag
+    // with bits 7-1 set.
     bool setCacheDisabled(bool disabled);
     bool saveCacheState(CacheState& s) const;
     YAC68K_NODISCARD bool loadCacheState(const CacheState& s);
