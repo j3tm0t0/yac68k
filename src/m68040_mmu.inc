@@ -55,7 +55,9 @@ template <int MODEL> bool Core<MODEL>::translate040(uint32_t la, int fc, bool wr
     uint32_t d = u.atcData_[unit][i];
     const bool denied = (d & mmu040::S) && !(fc & 4);
     if (tags[i] != key || (write && (d & (mmu040::R | mmu040::W | mmu040::M)) == mmu040::R && !denied)) {
+        inWalk_ = true; // for the time of its bus cycles (busCycle020())
         d = searchTables040(la, fc, write);
+        inWalk_ = false;
         u.atcTag_[unit][i] = key;
         u.atcData_[unit][i] = d;
     }

@@ -23,4 +23,9 @@ set(YAC68K_FPU_040_SOURCES
   "${YAC68K_ROOT}/src/fpu_040.cpp"
   "${YAC68K_ROOT}/src/fpu_040_frame.cpp"
   "${YAC68K_ROOT}/src/m68040_fpu.cpp")
+# The same for the MC68060
+set(YAC68K_FPU_060_SOURCES
+  "${YAC68K_ROOT}/src/fpu_arith.cpp"
+  "${YAC68K_ROOT}/src/fpu_registers.cpp"
+  "${YAC68K_ROOT}/src/fpu_060.cpp")
 set(YAC68K_INCLUDE_DIRS "${YAC68K_ROOT}/include")

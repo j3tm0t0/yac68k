@@ -28,8 +28,8 @@
 //   and CM without a MOVEM at the PC, have no effect. CM works in every addressing mode of MOVEM (UM40 8-27; 8-25 names
 //   three). A fault while RTE reads its frame is an access error below that frame (UM40 8-28; 8-7 has a double fault).
 //
-// Written without reading the core. Not compared: clocks, the instruction fetches of a run without a fault, the order
-// of the frame's writes and of RTE's reads.
+// Written without reading the core, except testRteTraced() and testTime(). Not compared otherwise: clocks, the
+// instruction fetches of a run without a fault, the order of the frame's writes and of RTE's reads.
 #include <stdio.h>
 #include <string.h>
 
@@ -1158,6 +1158,34 @@ void testInterrupts() {
         cpu.setIPL(0);
         mem.undo();
     }
+    // The request of that level 7 goes away before the handler's first instruction, which is STOP #$2700. The next edge to
+    // level 7 ends the stop, whatever the mask is (UM40 8-12)
+    title = "level 7 at mask 7, withdrawn, then STOP";
+    sr0 = 0x2700;
+    irq = 7;
+    const Poke stop[] = {{handler(2), 4, 0x4e722700}};
+    pokes = stop;
+    nPokes = 1;
+    start();
+    nPokes = 0;
+    mem.failAt = 0;
+    raise();
+    cpu.step();
+    if (inHandler(SSP - FRAME)) {
+        cpu.setIPL(0);
+        cpu.step();
+        cpu.step();
+        expect("not waiting in STOP", cpu.waitingInStop());
+        cpu.setIPL(7);
+        expect("waiting although an interrupt will be taken", !cpu.waitingInStop());
+        cpu.step();
+        Registers r;
+        cpu.getRegisters(r);
+        check("PC", r.pc, handler(31));
+        check("stacked PC", mem.get(r.ssp + 2, 4), handler(2) + 4);
+    }
+    cpu.setIPL(0);
+    mem.undo();
     irq = 0;
     sr0 = 0x2700;
 }
@@ -1471,14 +1499,69 @@ void testWaitingFetch() {
         }
         mem.undo();
     }
+    // The same with failedFetch in the state of the stopped CPU, which loadState() accepts: a stopped CPU fetches and
+    // executes nothing (PRM 6-85), and the RTE of the interrupt fetches the words behind STOP again
+    for (int k = 0; k < 2; k++) {
+        const bool other = k == 1; // another model
+        title = other ? "a stopped MC68000 with failedFetch" : "a stopped CPU with failedFetch";
+        words[0] = 0x7255;
+        pc0 = CODE - 4;
+        const Poke p[] = {{CODE - 4, 4, 0x4e722000}, {handler(28), 2, RTE}};
+        pokes = p;
+        nPokes = 2;
+        start();
+        nPokes = 0;
+        pc0 = CODE;
+        cpu.step();
+        expect("not stopped", cpu.stopped());
+        if (other) expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
+        static m68k::CpuState stopped;
+        cpu.saveState(stopped);
+        stopped.failedFetch = CODE | 3; // the long word behind STOP
+        expect("the state is refused", cpu.loadState(stopped));
+        cpu.saveState(stopped);
+        check("failedFetch after loadState()", stopped.failedFetch, CODE | 3);
+        mem.count = mem.fetches = 0;
+        for (int i = 0; i < 3; i++) cpu.step();
+        expect("not stopped after loadState()", cpu.stopped());
+        if (!other) { // the failed fetch is still there; another model may drop it (m68k.h: the next step clears it)
+            cpu.saveState(stopped);
+            check("failedFetch while stopped", stopped.failedFetch, CODE | 3);
+        }
+        check("data calls while stopped", (unsigned)mem.count, 0);
+        check("fetches while stopped", (unsigned)mem.fetches, 0);
+        cpu.setIPL(4);
+        cpu.step();
+        cpu.setIPL(0);
+        cpu.getRegisters(s.r);
+        check("PC", s.r.pc, handler(28));
+        check("stacked PC", mem.get(s.r.ssp + 2, 4), CODE);
+        cpu.step();
+        cpu.step();
+        cpu.getRegisters(s.r);
+        check("PC", s.r.pc, CODE + 2);
+        check("D1", s.r.d[1], 0x55);
+        if (other) {
+            expect("setModel() refused", cpu.setModel(m68k::Model::M68040));
+            cpu.reset();
+        }
+        mem.undo();
+    }
     title = "loadState() with failedFetch";
     static m68k::CpuState st;
     cpu.saveState(st);
     check("failedFetch without a failed fetch", st.failedFetch, 0);
     st.failedFetch = CODE;
     expect("a value without bit 0 accepted", !cpu.loadState(st));
-    st.failedFetch = 0x5001;
-    expect("a value with bit 0 refused", cpu.loadState(st));
+    // Only the long words of the PC and of PC + 2 are ever noted
+    for (uint32_t pc = CODE; pc <= CODE + 2; pc += 2) {
+        st.pc = pc;
+        for (uint32_t at = CODE - 4; at <= CODE + 8; at += 4) {
+            st.failedFetch = at | 1;
+            const bool near = at == CODE || (at == CODE + 4 && pc == CODE + 2);
+            check("loadState() of a value with bit 0", cpu.loadState(st), near);
+        }
+    }
     // Another model accepts it, as after a change from the 68040, and it changes nothing there
     expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
     mem.undo();
@@ -1809,13 +1892,13 @@ void testRteMovem() {
         {"MOVEM.L D1-D2,(8,A0,D0.W)", 3, {0x48f0, 0x0006, 8}, 0x3a00, 0x3a00, false, A0},
         {"MOVEM.L D1-D2,-(A0)", 2, {0x48e0, 0x6000}, A0, A0 - 8, false, A0 - 8},
     };
-    const uint16_t kSr[] = {0x2015, 0x0000, 0xa700};
+    const uint16_t kSr[] = {0x2015, 0x0000, 0xa700, 0x6000}; // T0 alone does not trace MOVEM to and from An and Dn
     for (const auto& c : kMovem)
-        for (int k = 0; k < 3 * 3; k++) {
-            const uint16_t sr = kSr[k % 3];
-            // k >= 3: the long word with the first word, or with the second one, cannot be fetched. The address in the
+        for (int k = 0; k < 3 * 4; k++) {
+            const uint16_t sr = kSr[k % 4];
+            // k >= 4: the long word with the first word, or with the second one, cannot be fetched. The address in the
             // frame must not get lost (how the second frame keeps it is not checked)
-            const uint32_t at = k < 6 ? 0x5000 : 0x5002;
+            const uint32_t at = k < 8 ? 0x5000 : 0x5002;
             startRte(sr, at, c.ea, CM);
             title = c.title;
             for (int i = 0; i < c.n; i++) mem.put(at + 2 * (uint32_t)i, 2, c.w[i]);
@@ -1825,8 +1908,8 @@ void testRteMovem() {
             cpu.getRegisters(r);
             const uint32_t d1 = c.load ? 0x81828384 : r.d[1], d2 = c.load ? 0x91929394 : r.d[2];
             mem.count = 0;
-            if (k >= 3) {
-                mem.badCode = k < 6 ? 0x5000 : 0x5004;
+            if (k >= 4) {
+                mem.badCode = k < 8 ? 0x5000 : 0x5004;
                 cpu.step();
                 if (inHandler(F)) {
                     check("stacked PC", mem.get(F + 2, 4), at);
@@ -1857,6 +1940,61 @@ void testRteMovem() {
             }
             mem.undo();
         }
+}
+
+// A handler that traces itself: its RTE is traced, also with CM and no MOVEM at the PC. With one, that MOVEM belongs to
+// the RTE, and the SR of the frame says whether it is traced (a choice)
+void testRteTraced() {
+    fill();
+    title = "RTE of a frame $7 in a traced handler";
+    for (int k = 0; k < 3; k++) {
+        startRte(0x2015, 0x5000, 0x3a00, k ? CM : 0);
+        if (k == 2) mem.put(0x5000, 4, 0x4cd00006); // MOVEM.L (A0),D1-D2
+        Registers r;
+        cpu.getRegisters(r);
+        r.sr |= T1;
+        cpu.setRegisters(r);
+        cpu.step();
+        cpu.getRegisters(r);
+        check("PC", r.pc, k == 2 ? 0x5004 : handler(9));
+        if (k < 2) check("stacked PC", mem.get(SSP - 10, 4), 0x5000);
+        mem.undo();
+    }
+}
+
+// Clocks: an access error takes its own time (that of a bus error of the 68020). It replaces the time of an instruction
+// that starts again, and comes after that of an instruction whose write failed
+unsigned long clocks(uint16_t op, int failAt) {
+    nWords = 1;
+    words[0] = op;
+    sr0 = 0x2700;
+    start();
+    mem.failAt = failAt;
+    const uint64_t before = cpu.cycles();
+    cpu.step();
+    expect("no access error", failAt < 0 || inHandler(SSP - FRAME));
+    const unsigned long n = (unsigned long)(cpu.cycles() - before);
+    mem.undo();
+    return n;
+}
+void testTime() {
+    fill();
+    title = "time";
+    const unsigned long read = clocks(0x2010, 0); // MOVE.L (A0),D0
+    check("ADD.L (A0),D0 as MOVE.L (A0),D0", clocks(0xd090, 0), read);
+    const unsigned long done = clocks(0x2080, -1), write = clocks(0x2080, 0); // MOVE.L D0,(A0)
+    expect("the time of the failed write is missing", write > read && write <= read + done);
+    unsigned long rte[2];
+    for (int k = 0; k < 2; k++) {
+        startRte(0x2015, 0x5000, 0x3a00, k ? CM : 0);
+        mem.put(0x5000, 4, 0x4cd00006); // MOVEM.L (A0),D1-D2
+        const uint64_t before = cpu.cycles();
+        cpu.step();
+        rte[k] = (unsigned long)(cpu.cycles() - before);
+        mem.undo();
+    }
+    expect("RTE of a frame $7 is shorter than an access", rte[0] > 40);
+    expect("the time of the MOVEM after RTE with CM is missing", rte[1] >= rte[0] + 8);
 }
 
 // Each read of RTE fails: an access error below the frame, which stays as it is
@@ -2322,6 +2460,8 @@ int main() {
                   {"RTE after a frame $1", testRteThrowaway},
                   {"RTE with CP", testRteFpu},
                   {"RTE with CM", testRteMovem},
+                  {"RTE, traced handler", testRteTraced},
+                  {"time", testTime},
                   {"RTE that fails", testRteFaults},
                   {"RTE, an exception pending", testRtePending},
                   {"MOVEM to the stack", testMovemStack},

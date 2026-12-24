@@ -120,6 +120,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opCmpm(uint16_t op) {
     // On an address error on the source, Ay has advanced by 2 (even for long); on the destination, Ay has advanced by
     // the full size. Ax is not advanced in either case
     uint32_t as = a_[ay];
+    noteCycle(CYCLE_DATA);
     if (S != 1 && oddFault(as)) {
         a_[ay] += 2;
         addressError(as, false, false);
@@ -180,8 +181,11 @@ template <int MODEL> template <int OP> void Core<MODEL>::opImmSr(uint16_t op) {
     idle(8);
     if (MODEL >= 2 && toSr)
         refetch(); // 68020: the pipe is refilled after ANDI, EORI, ORI to SR (UM 2-3)
+    // 68010: 16(2/0), without the refetch of the 68000's 20(3/0) (Table 9-18). A choice the manuals leave open: the
+    // next opcode was read by readExt() before SR changed (with the old FC), only the word after it with the new one;
+    // the other order that gives 16(2/0), SR first and both words with the new FC, is as possible
     else if (MODEL >= 1)
-        prefetch(); // 68010: 16(2/0), without the refetch of the 68000's 20(3/0) (Table 9-18)
+        prefetch();
     else
         refetch();
 }
@@ -246,8 +250,11 @@ template <int MODEL> template <int S> void Core<MODEL>::opSubq(uint16_t op) {
 //   the high word and leave V and C unchanged. The other modes set them as usual
 // - Memory source: (An) and (An)+ (and an absolute long write done before the extension words are refilled) set N and Z
 //   from the last word read, the other modes from the first word read (the high word), and clear V and C
+// 68010: no fault while RTE continues the instruction: a word done by the handler (RR set) or run again at the
+// frame's fault address (checked by the gate); the write goes on word by word
 template <int MODEL>
 void Core<MODEL>::moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int sreg, int dmode, bool absLongMem) {
+    if (replaying()) return; // the gate checks the address it puts in
     if (!isRegOrImm(smode, sreg)) {
         bool last = absLongMem || dmode == 2 || dmode == 3; // reads the high word first, then the low word
         setNZ<2>(last ? v & 0xffff : v >> 16);
@@ -259,6 +266,7 @@ void Core<MODEL>::moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int s
         setNZ<4>(v);
         flagV_ = flagC_ = 0;
     }
+    noteCycle(0, (uint16_t)(dmode == 4 ? v : v >> 16)); // the word written first
     addressError(addr, true, false);
 }
 
@@ -356,9 +364,10 @@ template <int MODEL> template <int S, int OP> void Core<MODEL>::opUnary(uint16_t
     } else {
         addr = ea<S>(mode, reg);
         // The 68010 (UM Table 9-10) and the 68020 (PRM, CLR: only the MC68000 and MC68008 read first): CLR does not
-        // read. 68010: 2 more for (d8,An,Xn) (the 68020 takes them too until its timing, M10.10)
+        // read. 68010: 2 more for (d8,An,Xn) (the 68020's time comes from its tables, src/m68020_timing.inc)
         if (OP == UN_CLR && MODEL >= 1) {
             if (mode == 6) idle(2);
+            noteCycle(0);
             if (S != 1 && oddFault(addr)) addressError(S == 4 ? addr + 2 : addr, true, false); // the first word written
         } else {
             d = read<S>(addr);
@@ -401,20 +410,37 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     }
     uint32_t addr = ea<1>(mode, reg);
     if (MODEL >= 1) idle(noFetchIdle(mode)); // 68010: 14(2/1) and the "no fetch" address calculation (Table 9-9)
-    cycles_ += 4;
-    const uint32_t la = addr;
-    if (MODEL == 4) addr = tasTranslate040(la); // src/m68040_fault.inc
-    if (MODEL >= 2) lockBus(true); // 68020: a read-modify-write cycle with RMC (UM 5-39, Figure 5-30)
-    if (MODEL >= 2) tasWaits(addr, false);
-    uint8_t v = bus_->tasRead(addr & busMask(), fcData());
+    if (MODEL == 1) cycleKind_ = CYCLE_DATA | CYCLE_RMW | CYCLE_BYTE;
+    uint32_t a = addr;
+    uint16_t g;
+    uint8_t v;
+    if (MODEL == 1 && replaying() && gateRead(a, g, false)) {
+        v = (uint8_t)g;
+    } else {
+        if (MODEL < 2) cycles_ += 4; // the 68020 counts it in tasWaits()
+        if (MODEL == 4) a = tasTranslate040(addr); // src/m68040_fault.inc
+        if (MODEL >= 2) lockBus(true); // 68020: a read-modify-write cycle with RMC (UM 5-39, Figure 5-30)
+        if (MODEL == 3) a = translate(a, fcData(), false, true); // 68030: one translation for both cycles
+        if (MODEL >= 2) tasWaits(a, false);
+        v = bus_->tasRead(a & busMask(), fcData());
+        noteRead(v);
+    }
     logic<1>(v);
     idle(2);
-    cycles_ += 4;
-    if (MODEL >= 2) tasWaits(addr, true);
-    if (MODEL == 4)
-        tasWrite040(la, addr, v | 0x80); // src/m68040_fault.inc
-    else
-        bus_->tasWrite(addr & busMask(), v | 0x80, fcData());
+    if (MODEL == 1) {
+        cycleKind_ = CYCLE_RMW | CYCLE_BYTE;
+        cycleValue_ = (uint16_t)(v | 0x80);
+    }
+    // The write goes where the read went (after RTE: the frame's fault address, if the handler changed it)
+    if (!(MODEL == 1 && replaying() && gateWrite(a, false))) {
+        if (MODEL < 2) cycles_ += 4;
+        if (MODEL >= 2) tasWaits(a, true);
+        if (MODEL == 4)
+            tasWrite040(addr, a, v | 0x80);
+        else
+            bus_->tasWrite(a & busMask(), v | 0x80, fcData());
+        noteWrite();
+    }
     if (MODEL >= 2) lockBus(false);
     prefetch();
 }
@@ -620,25 +646,36 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
 // One bus cycle of MOVES in the address space fc (SFC or DFC). Never through the fast pages, which belong to the
 // ordinary data and program spaces. CPU space (fc 7) goes to Bus::cpuSpaceRead / cpuSpaceWrite
 template <int MODEL> uint16_t Core<MODEL>::movesRead(uint32_t addr, int size, int fc) {
-    cycles_ += 4;
+    cycleKind_ = CYCLE_DATA | (size == 1 ? CYCLE_BYTE : 0);
+    uint16_t r;
+    if (replaying() && gateRead(addr, r, size != 1)) return r;
+    plainCycle(false);
     addr &= busMask(); // 24 bits on the 68010 and 68EC020, 32 on the 68020
     if (fc == 7) {
         uint32_t v = 0;
         if (!bus_->cpuSpaceRead(addr, size, v)) busError(addr, false, 7);
-        return (uint16_t)(size == 1 ? v & 0xff : v);
+        r = (uint16_t)(size == 1 ? v & 0xff : v);
+    } else {
+        r = size == 1 ? bus_->read8(addr, fc) : bus_->read16(addr, fc);
     }
-    return size == 1 ? bus_->read8(addr, fc) : bus_->read16(addr, fc);
+    noteRead(r);
+    return r;
 }
 
 template <int MODEL> void Core<MODEL>::movesWrite(uint32_t addr, int size, uint16_t v, int fc) {
-    cycles_ += 4;
+    cycleKind_ = size == 1 ? CYCLE_BYTE : 0;
+    cycleValue_ = v;
+    if (replaying() && gateWrite(addr, size != 1)) return;
+    plainCycle(true);
     addr &= busMask(); // 24 bits on the 68010 and 68EC020, 32 on the 68020
     if (fc == 7) {
         if (!bus_->cpuSpaceWrite(addr, size, size == 1 ? (v & 0xffu) : v)) busError(addr, true, 7);
-        return;
+    } else if (size == 1) {
+        bus_->write8(addr, (uint8_t)v, fc);
+    } else {
+        bus_->write16(addr, v, fc);
     }
-    if (size == 1) bus_->write8(addr, (uint8_t)v, fc);
-    else bus_->write16(addr, v, fc);
+    noteWrite();
 }
 
 // MOVES on the 68020: the operand in one piece through the 68020 bus cycles (split by the port width, ascending, no
@@ -656,7 +693,7 @@ template <int MODEL> template <int S> void Core<MODEL>::moves020(uint32_t addr, 
         if (!cpuSpace) {
             writeCycles<S, false>(a, v, fc);
         } else {
-            cycles_ += 4;
+            plainCycle(true);
             if (!bus_->cpuSpaceWrite(a, S, v)) busError(a, true, 7);
         }
         return;
@@ -665,7 +702,7 @@ template <int MODEL> template <int S> void Core<MODEL>::moves020(uint32_t addr, 
     if (!cpuSpace) {
         v = readCycles<S, false>(a, fc);
     } else {
-        cycles_ += 4;
+        plainCycle(false);
         if (!bus_->cpuSpaceRead(a, S, v)) busError(a, false, 7);
         v &= mask;
     }
@@ -689,6 +726,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMoves(uint16_t op) {
     readExt();
     const int mode = MODE, reg = REG, r = (ext >> 12) & 7;
     const bool toMem = (ext & 0x0800) != 0;
+    if (MODEL >= 2) t020_.var = toMem; // the timing's case (src/m68020_timing.inc)
     const int fc = toMem ? dfc_ : sfc_;
     uint32_t addr = ea<S>(mode, reg);
     idle(kIdle[mode == 7 ? 5 + reg : mode - 2]);
@@ -698,8 +736,12 @@ template <int MODEL> template <int S> void Core<MODEL>::opMoves(uint16_t op) {
         return;
     }
     if (S != 1 && (addr & 1)) {
-        cycles_ += 4;
-        group0(3, (S == 4 && toMem && mode == 4) ? addr + 2 : addr, toMem, fc);
+        const bool lowFirst = S == 4 && toMem && mode == 4;
+        const uint32_t v = (ext & 0x8000) ? a_[r] : d_[r];
+        cycleKind_ = toMem ? 0 : CYCLE_DATA;
+        cycleValue_ = (uint16_t)(S == 4 && !lowFirst ? v >> 16 : v); // the word that would be written first
+        idle(4);
+        group0(3, lowFirst ? addr + 2 : addr, toMem, fc);
     }
     if (toMem) {
         const uint32_t v = (ext & 0x8000) ? a_[r] : d_[r];
@@ -726,6 +768,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMoves(uint16_t op) {
 template <int MODEL> template <int S> void Core<MODEL>::opMovemToMem(uint16_t op) {
     int mode = MODE, reg = REG;
     uint16_t mask = readExt();
+    if (MODEL >= 2) t020_.n = (uint16_t)popcount16(mask); // the timing's n
     setFaultPc(pc_ + 4);
     if (mode == 4) {
         uint32_t addr = MODEL == 4 ? movemEa040<S>(mode, reg) : a_[reg];
@@ -759,11 +802,41 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovemToMem(uint16_t op
 template <int MODEL> template <int S> void Core<MODEL>::opMovemToReg(uint16_t op) {
     int mode = MODE, reg = REG;
     uint16_t mask = readExt();
+    if (MODEL >= 2) t020_.n = (uint16_t)popcount16(mask);
     uint32_t addr = MODEL == 4 ? movemEa040<S>(mode, reg) : (mode == 3) ? a_[reg] : ea<S>(mode, reg);
     setFaultPc(pc_ + 4);
     const bool pcRel = mode == 7 && (reg == 2 || reg == 3);
+    // 68010: after RTE of a bus or address error, the registers loaded before it are skipped. A fault keeps those it
+    // has loaded, and the log only the words of the transfer it is in
+    int skip = 0;
+    if (MODEL == 1) {
+        if (movemResume_) {
+            movemResume_ = false;
+            addr = movemBase_;
+            skip = movemSkip_;
+        }
+        movemBase_ = addr;
+        movemDone_ = 0;
+        movemA7_ = false;
+        movemFirst_ = movemReg_ = (uint8_t)readNo();
+        istate_ |= IS_MOVEM;
+    }
     for (int r = 0; r < 16; r++) {
         if (!(mask & (1 << r))) continue;
+        if (MODEL == 1) {
+            if (skip) { // loaded before the fault: its cycles were completed (and count for a fault after them)
+                skip--;
+                for (int w = 0; w < S / 2; w++) {
+                    replayLeft_ = (uint8_t)(replayLeft_ - (replayLeft_ != 0)); // (a changed frame: never below 0)
+                    noteRead(0);
+                }
+                if (r == 15) movemA7_ = true;
+                movemDone_++;
+                addr += S;
+                continue;
+            }
+            movemReg_ = (uint8_t)readNo();
+        }
         // The value of An seen on a bus error. On an address error for an odd An (on the first transfer) it is
         // unchanged
         if (mode == 3 && !oddFault(addr)) a_[reg] = addr + 2;
@@ -774,7 +847,12 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovemToReg(uint16_t op
         else
             a_[r - 8] = v;
         addr += S;
+        if (MODEL == 1) {
+            movemDone_++;
+            if (r == 15) movemA7_ = true;
+        }
     }
+    if (MODEL == 1) movemReg_ = (uint8_t)readNo();
     if (MODEL < 2) read<2>(addr, pcRel); // the 68000 reads one word more; the 68020 reads only the registers
     if (mode == 3) a_[reg] = addr;
     prefetch();
@@ -783,13 +861,29 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovemToReg(uint16_t op
 template <int MODEL> template <int S> void Core<MODEL>::opMovep(uint16_t op) {
     int dx = REG9, ay = REG;
     uint32_t addr = a_[ay] + sext16(readExt());
+    // 68010: the bytes from bits 15-8 of a word of the register (i even) are marked HB in a bus error frame. The
+    // 68020 makes its own bus cycles (read<1>, write<1>)
     if (!(op & 0x80)) { // memory to register
         uint32_t v = 0;
-        for (int i = 0; i < S; i++) v = (v << 8) | read<1>(addr + 2 * i);
+        for (int i = 0; i < S; i++) {
+            if (MODEL >= 2) {
+                v = (v << 8) | read<1>(addr + 2 * i);
+                continue;
+            }
+            if (MODEL == 1) cycleKind_ = CYCLE_DATA | CYCLE_BYTE | (i & 1 ? 0 : CYCLE_HB);
+            v = (v << 8) | readByteRaw(addr + 2 * i, fcData());
+        }
         setD<S>(dx, v);
     } else {
         uint32_t v = d_[dx];
-        for (int i = 0; i < S; i++) writeRestart<1>(addr + 2 * i, v >> (8 * (S - 1 - i)));
+        for (int i = 0; i < S; i++) {
+            if (MODEL >= 2) {
+                writeRestart<1>(addr + 2 * i, v >> (8 * (S - 1 - i)));
+                continue;
+            }
+            if (MODEL == 1) cycleKind_ = CYCLE_BYTE | (i & 1 ? 0 : CYCLE_HB);
+            writeByteRaw(addr + 2 * i, (uint8_t)(v >> (8 * (S - 1 - i))), fcData());
+        }
     }
     prefetch();
 }
@@ -829,7 +923,108 @@ template <int MODEL> void Core<MODEL>::opBcc(uint16_t op) {
     prefetch();
 }
 
+// ---------------------------------------------------------------- 68010 loop mode
+
+// The clocks of a pass in loop mode, for the three ends. (An) and (An)+ take the same, -(An) 2 more (MOVE: as source
+// or destination). CMP.W count expired: 16(3/0), not the printed 16(4/0), as in the An column (tests/m68010/
+// timing_tables.h lists this and the other cells taken as misprints)
+template <int MODEL> int Core<MODEL>::loopClocks(uint16_t op, int end) {
+    struct Cells {
+        uint8_t c[3];
+    };
+    static const Cells kMove[2][3] = {{{{10, 18, 16}}, {{14, 20, 18}}, {{16, 22, 20}}},  // 9-3: Rn, (An), -(An)
+                                      {{{14, 20, 18}}, {{22, 28, 24}}, {{24, 30, 26}}}}; // 9-5
+    const int hi = op >> 12, mode = (op >> 3) & 7, opmode = (op >> 6) & 7;
+    const bool isLong = ((op >> 6) & 3) == 2, pre = mode == 4;
+    Cells v;
+    int add = pre ? 2 : 0;
+    if (hi <= 3) { // MOVE (hi is not 0: not loopable)
+        v = kMove[hi == 2][mode <= 1 ? 0 : pre ? 2 : 1];
+        add = opmode == 4 ? 2 : 0;
+    } else if (hi == 4) { // 9-11
+        if ((op & 0x0f00) == 0x0800)
+            v = {{18, 24, 22}}; // NBCD
+        else if ((op & 0x0f00) == 0x0200)
+            v = isLong ? Cells{{14, 22, 20}} : Cells{{10, 18, 16}}; // CLR
+        else if ((op & 0x0f00) == 0x0a00)
+            v = isLong ? Cells{{18, 24, 20}} : Cells{{12, 18, 16}}; // TST
+        else
+            v = isLong ? Cells{{24, 30, 28}} : Cells{{16, 22, 20}}; // NEG, NEGX, NOT
+    } else if (hi == 14) {
+        v = {{18, 24, 22}}; // 9-13
+    } else if ((op & 0x0138) == 0x0108) { // 9-17
+        add = 0;
+        if (hi == 11)
+            v = isLong ? Cells{{24, 30, 26}} : Cells{{14, 20, 18}}; // CMPM
+        else if (hi == 12 || hi == 8)
+            v = {{24, 30, 28}}; // ABCD, SBCD
+        else
+            v = isLong ? Cells{{32, 38, 36}} : Cells{{22, 28, 26}}; // ADDX, SUBX
+    } else if (opmode == 3 || opmode == 7) { // 9-7, <ea>,An
+        v = hi == 11 ? (opmode == 7 ? Cells{{18, 24, 20}} : Cells{{12, 18, 16}})
+                     : (opmode == 7 ? Cells{{22, 28, 26}} : Cells{{18, 24, 22}});
+    } else if (opmode >= 4) { // Dn,<M>
+        v = opmode == 6 ? Cells{{24, 30, 28}} : Cells{{16, 22, 20}};
+    } else if (opmode == 2) { // <ea>,Dn, long
+        v = hi == 11 ? Cells{{18, 24, 20}} : hi == 9 ? Cells{{20, 26, 24}} : Cells{{22, 28, 26}};
+    } else {
+        v = hi == 11 ? Cells{{12, 18, 16}} : Cells{{16, 22, 20}};
+    }
+    return v.c[end] + add;
+}
+
+// DBcc in loop mode: no instruction words are read while the loop goes on, and a pass (the instruction and the DBcc)
+// takes the clocks of the tables from loopStart_
+template <int MODEL> void Core<MODEL>::opDbccLoop(uint16_t op) {
+    const int reg = REG;
+    const uint32_t loop = pc_ - 2; // a displacement of -4
+    if (cond((op >> 8) & 15)) {
+        loopActive_ = false;
+        loopEnding_ = true;
+        readExt();
+        prefetch();
+        loopEnding_ = false;
+        loopIdle(1);
+        return;
+    }
+    const uint16_t cnt = (uint16_t)(d_[reg] - 1);
+    setD<2>(reg, cnt);
+    if (cnt == 0xffff) { // the two words after the DBcc are read
+        loopActive_ = false;
+        loopEnding_ = true;
+        setFaultPc(pc_ + 4);
+        readExt();
+        prefetch();
+        loopEnding_ = false;
+        loopIdle(2);
+        return;
+    }
+    pc_ = loop;
+    ird_ = loopOp_;
+    irc_ = op;
+    loopIdle(0);
+    loopStart_ = cycles_;
+}
+
+// 68010: DBcc branching back to the instruction before it (displacement -4). The branch reads the instruction and the
+// DBcc's first word again; if they are a loopable instruction and this DBcc, loop mode starts (UM A-2: "When the
+// processor fetches the looped instruction the second time ..."), so the next pass already takes its clocks and reads
+// no words. An instruction that changed the code before it was read is not looped. When traced, the trace exception
+// after the DBcc ends loop mode
+template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::dbccBack(uint16_t op, uint32_t target) {
+    jump(target);
+    if (irc_ == op && loopable(ird_)) {
+        loopActive_ = true;
+        loopOp_ = ird_;
+        loopStart_ = cycles_;
+    }
+}
+
 template <int MODEL> void Core<MODEL>::opDbcc(uint16_t op) {
+    if (MODEL == 1 && loopActive_) {
+        opDbccLoop(op);
+        return;
+    }
     if (MODEL == 4) return dbcc040(op); // src/m68040_ops.inc
     int reg = REG;
     if (cond((op >> 8) & 15)) {
@@ -845,6 +1040,10 @@ template <int MODEL> void Core<MODEL>::opDbcc(uint16_t op) {
         setFaultPc(pc_ + 4);
         if (target & 1) jump(target); // an odd target gives an address error, and Dn is not decremented
         setD<2>(reg, cnt);
+        if (MODEL == 1 && irc_ == 0xfffc) {
+            dbccBack(op, target);
+            return;
+        }
         jump(target);
         return;
     }
@@ -853,6 +1052,7 @@ template <int MODEL> void Core<MODEL>::opDbcc(uint16_t op) {
     // decremented. 68010: 16 (Table 9-15)
     idle(MODEL >= 1 ? 4 : 2);
     setFaultPc(pc_ + 4);
+    noteCycle(0); // an instruction fetch
     if (target & 1) addressError(target, false, true);
     setD<2>(reg, cnt);
     fetch(target);
@@ -895,7 +1095,7 @@ static inline int jumpExtWords(int mode, int reg) {
 template <int MODEL> void Core<MODEL>::opJsr(uint16_t op) {
     int mode = MODE, reg = REG;
     uint32_t t, ret;
-    if (MODEL >= 2) { // the extension words of the new modes are read as for other instructions (timing: M10.10)
+    if (MODEL >= 2) { // the extension words of the new modes are read as for other instructions
         t = ea<4>(mode, reg);
         ret = pc_ + 2;
     } else {
@@ -924,9 +1124,8 @@ template <int MODEL> void Core<MODEL>::opRts(uint16_t) {
 }
 
 // 68010: RTD #d16 (PRM 4-166): PC from the stack, then SP += 4 + d16. 16(4/0) (UM Table 9-18): the two words of the
-// return address and the two words at the target; the displacement is already in IRC, so it costs no bus cycle
-// RTD #d16 (PRM 4-166). An odd return address gives an address error after SP has moved (as for RTS), with the PC
-// that jump() stacks (the 68000's frame until the format $8 frame)
+// return address and the two words at the target; the displacement is already in IRC, so it costs no bus cycle. An
+// odd return address gives an address error after SP has moved (as for RTS), with the PC that jump() stacks
 template <int MODEL> void Core<MODEL>::opRtd(uint16_t) {
     useWord(pc_ + 2);
     uint32_t disp = sext16(irc_);
@@ -952,11 +1151,15 @@ template <int MODEL> void Core<MODEL>::opRte(uint16_t) {
     if (MODEL >= 2) return rte020(); // src/m68020_exc.inc
     uint32_t sp = a_[7];
     if (MODEL >= 1) {
-        // 68010: the format word decides the frame. Only format $0 so far; any other format takes the format error
+        // 68010: the format word decides the frame: $0, or $8 (rteLong); any other format takes the format error
         // exception (vector 14) with SP unchanged. The manuals do not give the order of the reads, nor the stacked PC
         // of the format error: the format word is read first, and the format error stacks the address of the RTE
         // (as the other exceptions of an instruction that is not executed)
         uint16_t format = (uint16_t)read<2>(sp + 6);
+        if (MODEL == 1 && (format >> 12) == 8) { // the 68020's frames: M10.7
+            rteLong(sp);
+            return;
+        }
         if ((format >> 12) != 0) {
             noTrace_ = true;
             // 50 cycles (UM Table 9-19, 50(7/4)). Its two reads beyond the format word and those of the exception are
@@ -1040,12 +1243,13 @@ template <int MODEL> void Core<MODEL>::opIllegal(uint16_t op) {
 // a read of size 2 at address 0 through Bus::cpuSpaceRead(); its value and result are ignored, and Cpu::busError()
 // in it is caught as in interrupt acknowledge. Cycles: UM Table 9-19 prints 45(5/4), which cannot be (odd); 46 is
 // taken here, as for an interrupt, the other exception with a 4-clock acknowledge cycle and 5 reads and 4 writes
-// On the 68020 (UM 5.4.2 on 5-50, 6.1.10 on 6-18) the cycle has the number on A4-A2 (address n << 2), and when it ends normally, the word
-// that it read is executed in place of BKPT (the debugger's copy of the instruction that BKPT replaced; its extension
-// words follow BKPT in memory). A bus error ends it with the illegal instruction exception, as on the 68010
+// On the 68020 (UM 5.4.2 on 5-50, 6.1.10 on 6-18) the cycle has the number on A4-A2 (address n << 2), and when it
+// ends normally, the word that it read is executed in place of BKPT (the debugger's copy of the instruction that BKPT
+// replaced; its extension words follow BKPT in memory). A bus error ends it with the illegal instruction exception, as
+// on the 68010
 template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
     if (MODEL == 4) return bkpt040(op); // src/m68040_ops.inc
-    cycles_ += 4;
+    plainCycle(false);
     volatile bool answered = false; // set between setjmp and a possible longjmp
     uint32_t value = 0;
     if (YAC68K_SETJMP(iackAbort_)) {
@@ -1065,11 +1269,14 @@ template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
             return;
         }
         curOp_ = o;
+        t020_.op = o;
+        t020_.bkpt = t020_.special = true; // the timing adds BKPT's row to the time of o
         if (traceFlow_ && srWrite020(o)) traceFlow_ = false; // T0: the replacement writes the SR (src/m68020_exc.inc)
         handlers_[index_[o]](this, o);
         return;
     }
     idle(4);
+    if (MODEL >= 2) t020_.bkpt = t020_.special = true; // the time: BKPT's row + the illegal instruction exception's
     opIllegal(op);
 }
 template <int MODEL> void Core<MODEL>::opLineA(uint16_t) {
@@ -1389,7 +1596,8 @@ template <int MODEL> void Core<MODEL>::opNbcd(uint16_t op) {
 } // namespace detail
 } // namespace m68k
 
-#include "m68020_ops.inc" // the 68020's instructions, with the macros above
+#include "m68020_ops.inc"    // the 68020's instructions, with the macros above
+#include "m68020_module.inc" // CALLM and RTM
 #include "m68040_ops.inc"
 #include "m68040_fp.inc"
 

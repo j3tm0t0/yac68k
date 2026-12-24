@@ -662,6 +662,18 @@ void testInterrupts() {
         check(name, "SR", state().r.sr, 0x2500);
     }
 
+    // Level 7 with the mask at 7 (non-maskable, taken on the edge)
+    {
+        const char* name = "level 7 interrupt with mask 7";
+        load(0x2700, nop, 1);
+        cpu.setIPL(7);
+        cpu.step();
+        checkFrame(name, ISP - 8, 0, AUTOVECTOR_3 + 4, 0x2700, CODE);
+        check(name, "PC", state().r.pc, handler(AUTOVECTOR_3 + 4));
+        check(name, "SR", state().r.sr, 0x2700);
+        cpu.setIPL(0);
+    }
+
     // A spurious interrupt: the device answers so (m68k.h interruptAck() returns -2), or ends the acknowledge cycle
     // with a bus error (UM 5-48, 6-17; m68k.h): vector 24, a format $0 frame
     for (int busError = 0; busError < 2; busError++) {

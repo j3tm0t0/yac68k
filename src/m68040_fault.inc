@@ -264,7 +264,10 @@ template <int MODEL> bool Core<MODEL>::fetchLong040(uint32_t addr, int fc) {
 template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::fetchPhysical040(uint32_t pa, int fc) {
     CycleClass c;
     const uint8_t* p = cyclePage(pa, fc, false, c);
+    t020_.fetching = true; // the timing counts it as a prefetch, as in fetchLong020()
     chargeCycle(c, 4, false);
+    t020_.fetching = false;
+    t020_.fetchLongs++;
     if (p) {
         p += pa & 0xffff;
         holdData_ = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
@@ -335,6 +338,7 @@ template <int MODEL>
 void Core<MODEL>::accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const M68040Unit::Access& a,
                                  const M68040Unit::Access* w1, const M68040Unit::Access* w3) {
     inGroup0_ = true; // a bus error or an odd vector from here on halts
+    faultTiming020(2);
     const uint32_t old = getSR();
     stopped_ = false;
     updateAttention();
@@ -418,6 +422,7 @@ template <int MODEL> void Core<MODEL>::finishWrites040(bool trace) {
     updateSlow040();
     accessError040(pc_, (u.writeLocked_ ? SSW_LK : 0) | (trace ? SSW_CT : 0), trace ? frameInstr_ : 0, u.writes_[0],
                    &u.writes_[0], two ? &u.writes_[1] : nullptr);
+    finishTiming020();
 }
 
 // An odd target of BSR or JSR after the push failed: the instruction starts again, so that the address error comes then
@@ -452,10 +457,7 @@ template <int MODEL> void Core<MODEL>::rteAccess040(uint32_t sp, uint32_t hi, ui
     }
     const bool movem = (ssw & (SSW_CP | SSW_CU | SSW_CT | SSW_CM)) == SSW_CM;
     jump(hi << 16 | lo >> 16);
-    if (movem) {
-        noTrace_ = true; // of the RTE (a choice)
-        resumeMovem040(ea);
-    }
+    if (movem) resumeMovem040(ea);
 }
 
 // After RTE of a frame with CM: the MOVEM at pc_ with the address ea, in the same step, so that nothing comes between.
@@ -474,14 +476,21 @@ template <int MODEL> void Core<MODEL>::resumeMovem040(uint32_t ea) {
         h != &Core::template thunk<&Core::template opMovemToReg<2>> &&
         h != &Core::template thunk<&Core::template opMovemToReg<4>>)
         return;
+    noTrace_ = true; // of the RTE (a choice)
     const bool trace = tflag_ || t0flag_;
-    curOp_ = op;
+    endInstr020(); // the time of the RTE
+    beginTiming020();
+    t020_.op = curOp_ = op;
     beginInstr020(op);
     undo040_ = UNDO_MOVEM | UNDO_RESUME;
     unit040_->movemEa_ = ea;
     faultPcSet_ = false;
     h(this, op);
-    if (trace) exception(9, pc_, 4);
+    if (trace && traced020()) {
+        endInstr020();
+        beginTrace020();
+        exception(9, pc_, 4);
+    }
 }
 
 // The address where the transfers of a MOVEM start: An for (An)+ and -(An) (a choice)

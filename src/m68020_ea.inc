@@ -21,10 +21,14 @@ template <int MODEL> uint32_t Core<MODEL>::indexed020(uint32_t base, bool pc) {
     uint32_t x = (ext & 0x8000) ? a_[r] : d_[r];
     if (!(ext & 0x0800)) x = sext16(x);
     x <<= (ext >> 9) & 3;
-    if (!(ext & 0x0100)) return base + x + (uint32_t)(int32_t)(int8_t)(ext & 0xff);
+    if (!(ext & 0x0100)) {
+        noteIndexed020(ext);
+        return base + x + (uint32_t)(int32_t)(int8_t)(ext & 0xff);
+    }
     int iis = ext & 7;
     bool indexSuppressed = (ext & 0x0040) != 0;
     if ((ext & 0x0008) || (ext & 0x0030) == 0 || iis == 4 || (indexSuppressed && iis > 4)) reservedEa();
+    noteIndexed020(ext);
     if (ext & 0x0080) base = 0;
     if (indexSuppressed) x = 0;
     uint32_t bd = 0;
