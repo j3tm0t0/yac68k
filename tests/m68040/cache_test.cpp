@@ -72,6 +72,7 @@ public:
     Call log[CALLS], fetched[CALLS];
     int count = 0, fetches = 0, asked = 0, askedFetch = 0;
     int failAt = -1;            // the data call that fails, once
+    int failNext = -1;          // the one that fails after it
     uint32_t failFetch = 1;     // the fetch from this address fails, each time
     bool locked = false, asking = false, askedRight = true;
     uint32_t askedAddr = 0;
@@ -87,7 +88,7 @@ public:
         if (n < CALLS) (fetch ? fetched : log)[n] = Call{kind, size, a, v, fc, locked};
         n++;
         if (fetch ? a != failFetch : n - 1 != failAt) return;
-        if (!fetch) failAt = -1;
+        if (!fetch) failAt = failNext, failNext = -1;
         cpu->busError(a, kind == 'w', fc);
     }
     uint32_t in(uint32_t a, int size, int fc) {
@@ -154,7 +155,7 @@ void emptyCaches() { // (choice)
 }
 // Empty caches, both off; memory with a pattern, the vectors and handlers of one RTE
 void fresh() {
-    mem.failAt = -1;
+    mem.failAt = mem.failNext = -1;
     mem.failFetch = 1;
     mem.locked = mem.asking = false;
     inhibit = nullptr;
@@ -1004,6 +1005,25 @@ void testSpecial() {
     }
     inhibit = nullptr;
 
+    title = "BusClass::cacheInhibit of whole areas";
+    for (int low = 0; low < 2; low++) {
+        start();
+        expect("setExtension()", cpu.setExtension(ext, sizeof ext));
+        m68k::BusClass c;
+        c.cacheInhibit = 3;
+        expect("setBusClass() takes cacheInhibit 3", !cpu.setBusClass(1, c));
+        c.cacheInhibit = 2;
+        expect("setBusClass()", cpu.setBusClass(1, c));
+        expect("setPageClass()", low ? cpu.setPageClass(0, 1, 1) : cpu.setPageClass(0x100, 256, 1));
+        const uint32_t at = low ? 0xa100 : CB, other = low ? NC + 0x100 : 0xa100;
+        if (low) setModes(COPYBACK, COPYBACK);
+        load(at);
+        expect("the line is cached", !present(at));
+        load(other);
+        expect("a line of the class 0 is inhibited", present(other));
+        expect("setExtension(nullptr)", cpu.setExtension(nullptr, 0));
+    }
+
     title = "saveState()"; // it has no caches yet and writes nothing (choice)
     start();
     store(CB, 0x01020304);
@@ -1370,7 +1390,7 @@ private:
     }
     void instruction() {
         const uint16_t z = (uint16_t)(r.below(3) << 6);
-        switch (r.below(16)) {
+        switch (r.below(20)) {
         case 0: put(0xd128 | (uint16_t)(data() << 9) | z | base()), put(offset()); break;  // ADD Dn,(d16,An)
         case 1: put(0xb128 | (uint16_t)(data() << 9) | z | base()), put(offset()); break;  // EOR
         case 2: put(0xd028 | (uint16_t)(data() << 9) | z | base()), put(offset()); break;  // ADD (d16,An),Dn
@@ -1393,6 +1413,18 @@ private:
                 put(0x2c3c), put((uint16_t)(0x0100 << n)), put((uint16_t)(0xc000 | r.below(4) << 5));
                 put(0x4e7b), put((uint16_t)(0x6006 + n));
             }
+            break;
+        case 12: // BFINS Dn,(d16,An){o:w}
+            put(0xefe8 | base()), put((uint16_t)(data() << 12 | r.below(1024))), put(offset());
+            break;
+        case 13: // LEA, LEA, UNPK -(A5),-(A6),#...
+            put(0x4be8 | base()), put(offset()), put(0x4de8 | base()), put(offset()), put(0x8d8d), put(0x3030);
+            break;
+        case 14: // MOVEP
+            put((uint16_t)(0x0108 | data() << 9 | r.below(4) << 6 | base())), put(offset());
+            break;
+        case 15: // BFEXTU (d16,An){o:w},Dn
+            put(0xe9e8 | base()), put((uint16_t)(data() << 12 | r.below(1024))), put(offset());
             break;
         default: move();
         }
@@ -1495,6 +1527,163 @@ void testPrograms(uint32_t seed, bool inhibiting, bool failing) {
     for (int i = 0; i < 2; i++) allCalls[i] += count[i], allFetches[i] += fetches[i];
 }
 
+// Pushes that fail in other places, and the unlocked write of a descriptor
+void testMorePushes() {
+    const uint32_t one = 0x01000000, real = 0x0200a000, descriptor = PAGES;
+    title = "the M bit of a descriptor in the cache"; // UM 3-21, Table 3-1: a write, not locked, write-through
+    for (int dirty = 0; dirty < 2; dirty++) {
+        startMmu(COPYBACK);
+        page(one, real, NONCACHABLE, 0x08);
+        load(descriptor);
+        if (dirty) store(descriptor + 4, 0x11223344);
+        store(one, 5);
+        const uint32_t set = real | 0x59;
+        expect("no write to memory",
+               mem.count > 1 && mem.log[mem.count - 2] == Call{'w', 4, descriptor, set, 5, false});
+        check("the line has the M bit", load(descriptor), set);
+        none("the line is gone");
+        check("hasDirtyCacheLines()", cpu.hasDirtyCacheLines(), dirty);
+    }
+
+    title = "a push that fails in a table search"; // a bus error of the search (8-26: ATC); the line stays (choice)
+    startMmu(COPYBACK);
+    page(one, 0x03000000, WRITE_THROUGH);
+    store(descriptor, real | 0x01);
+    mem.failAt = 2; // after the reads of the root and pointer descriptors
+    load(one);
+    Frame f;
+    if (faulted("the access", f)) {
+        check("SSW", f.ssw, 0x0505);
+        check("fault address", f.fa, one);
+        check("write-backs", (f.s1 | f.s2 | f.s3) & V, 0);
+        check("stacked PC", f.pc, CODE);
+    }
+    regs.ssp = SSP;
+    check("the descriptor", load(descriptor), real | 0x01);
+    none("the line of the descriptor is gone");
+    expect("the line of the descriptor is clean", cpu.hasDirtyCacheLines());
+
+    title = "a push that fails before TAS"; // UM 4-13: in the lock
+    start();
+    store(CB, 0x01020304);
+    regs.a[0] = CB + 1;
+    mem.failAt = 0;
+    exec({0x4ad0});
+    if (faulted("the push", f)) {
+        check("SSW", f.ssw, 0x0200);
+        check("fault address", f.fa, CB);
+        check("write-backs", (f.s1 | f.s2 | f.s3) & V, 0);
+        check("stacked PC", f.pc, CODE);
+        check("push data", f.pd[0], 0x01020304);
+        mem.memory.put(CB, 4, f.pd[0]);
+        handlerRte();
+        next();
+        check("the byte", in(CB, L), 0x01820304);
+    }
+
+    title = "a push that fails in MOVEM"; // UM 8-25: CM; the instruction starts again
+    for (int write = 0; write < 2; write++) {
+        fullSet(1);
+        const uint32_t a = tagged(CB, 4);
+        const uint32_t was[] = {in(a), in(a + 4)};
+        regs.a[0] = a;
+        regs.d[2] = 0x21222324;
+        regs.d[3] = 0x31323334;
+        mem.failAt = 4;
+        exec({(uint16_t)(write ? 0x48d0 : 0x4cd0), 0x000c});
+        if (!faulted("the push", f)) continue;
+        check("SSW", f.ssw, 0x1000);
+        check("write-backs", (f.s1 | f.s2 | f.s3) & V, 0);
+        check("stacked PC", f.pc, CODE);
+        check("effective address", in(regs.ssp + 8), a);
+        mem.memory.put(f.fa, 4, f.pd[0]);
+        handlerRte(); // the core runs the MOVEM in the same step
+        check("PC", regs.pc, CODE + 4);
+        check("D2", regs.d[2], write ? 0x21222324 : was[0]);
+        check("D3", regs.d[3], write ? 0x31323334 : was[1]);
+        check("the operand", load(a + 4), write ? 0x31323334 : was[1]);
+        none("the new line is not valid");
+    }
+
+    title = "a push that fails in a write to two lines"; // the rest of the write is in write-back 3 (choice)
+    fullSet(1);
+    const uint32_t a = tagged(CB, 4) + 14;
+    mem.failAt = 4;
+    store(a, 0x01020304);
+    if (faulted("the push", f)) {
+        check("SSW", f.ssw, 0);
+        check("write-backs 1 and 2", (f.s1 | f.s2) & V, 0);
+        check("stacked PC", f.pc, CODE + 2);
+        const uint32_t back = f.a3, d = f.d3, status = f.s3;
+        mem.memory.put(f.fa, 4, f.pd[0]);
+        if (status & V) store(back, d, (status & 0x60) == 0x40 ? W : L);
+        check("the operand", load(a), 0x01020304);
+    }
+
+    // The two bytes of UNPK, the second below the first: with a push that comes before them, both are in write-back 3
+    title = "a push that fails before the bytes of UNPK";
+    start();
+    store(CB, 0x01020304);
+    mem.memory.put(0xb001, 1, 0x57);
+    setModes(NONCACHABLE, NONCACHABLE);
+    regs.a[0] = 0xb002;
+    regs.a[1] = CB + 4;
+    mem.failAt = 4; // after the line fill of the source
+    exec({0x8388, 0x3030}); // UNPK -(A0),-(A1),#$3030
+    if (faulted("the push", f)) {
+        check("SSW", f.ssw, 0);
+        check("fault address", f.fa, CB);
+        check("write-back 3", f.s3, V | 0x45);
+        check("write-back 3, address", f.a3, CB + 2);
+        check("write-back 3, data", f.d3 & 0xffff, 0x3537);
+        check("A1", regs.a[1], CB + 2);
+    }
+
+    title = "a push that fails under the frame of an access error"; // a double bus fault
+    start();
+    for (uint32_t k = 0; k < 0x100; k += 4) store(CB + k, k);
+    setModes(NONCACHABLE, NONCACHABLE);
+    regs.ssp = CB + 0x100;
+    mem.failAt = 0;
+    mem.failNext = 1;
+    load(NC + 0x40);
+    expect("the CPU goes on", cpu.halted());
+
+    title = "table searches"; // the locked update of a descriptor that is not in the cache, and with the cache off
+    for (uint32_t cacr : {DE, 0u}) {
+        startMmu(COPYBACK);
+        setCacr(cacr);
+        page(one, real, WRITE_THROUGH, 0);
+        check("data", load(one), in(real));
+        check("the descriptor", in(descriptor), real | 0x09);
+        if (!cacr) continue;
+        check("calls", (unsigned)mem.count, 3 + 2 + 4);
+        expect("a table search makes a line", !present(descriptor));
+    }
+
+    title = "a push that fails, and an operand on two pages";
+    startMmu();
+    for (uint32_t i = 0; i < 6; i++) page(one + (i << 12), 0x02000000 + (i << 12), COPYBACK);
+    for (uint32_t i = 0; i < 4; i++) store(one + (i << 12) + 0xffc, i); // the set of the last line of a page
+    load(one + 0x5000);                                                // its descriptors
+    load(one + 0x4000);
+    mem.failAt = -1;
+    regs.a[0] = one + 0x4ffe;
+    regs.d[1] = 0x01020304;
+    mem.memory.put(CODE, 2, 0x2081);
+    mem.clear();
+    mem.failAt = 4;
+    exec({0x2081});
+    if (faulted("the push", f)) {
+        check("SSW", f.ssw, 0);
+        check("write-backs 1 and 2", (f.s1 | f.s2) & V, 0);
+        check("write-back 3", f.s3 & V, V);
+        mem.memory.put(f.fa, 4, f.pd[f.fa >> 2 & 3]);
+        store(f.a3, f.d3, (f.s3 & 0x60) == 0x40 ? W : L);
+        check("the operand", load(one + 0x4ffe), 0x01020304);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1506,6 +1695,7 @@ int main() {
     testSpecial();
     testErrors();
     testMmu();
+    testMorePushes();
     for (uint32_t seed = 1; seed <= 200; seed++) testPrograms(seed * 104729, seed % 4 == 0, seed % 2 == 0);
     title = "random programs";
     expect("the data cache saves no calls", allCalls[1] < allCalls[0]);
