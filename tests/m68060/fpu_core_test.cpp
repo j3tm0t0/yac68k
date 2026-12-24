@@ -119,7 +119,7 @@ struct Tester {
         cpu.setRegisters(r);
         m68k::Control060Registers c;
         cpu.getControl060Registers(c);
-        c.pcr = (c.pcr & ~2u) | (m.disabled ? 2 : 0);
+        c.pcr = (c.pcr & ~(uint32_t)2) | (m.disabled ? 2 : 0);
         check("load", "setControl060Registers()", cpu.setControl060Registers(c), 1);
         bus.count = bus.writes = bus.programCount = 0;
     }
@@ -173,7 +173,7 @@ struct Tester {
             for (int i = 0; i < s->count; i++) {
                 const uint32_t a = s->addr[i];
                 if (bus.memory.m[a] == modelMemory.m[a]) continue;
-                check(name, "address of a byte in memory that differs", a, ~0u);
+                check(name, "address of a byte in memory that differs", a, 0xffffffff);
                 check(name, "that byte", bus.memory.m[a], modelMemory.m[a]);
                 break;
             }
@@ -183,8 +183,9 @@ struct Tester {
     }
     // Whether the core may read here because of the instruction words, those after the instruction or of the handler
     bool isFetch(const Access& x) const {
+        const uint32_t kLong = 0xfffffffc;
         if (x.write || (x.fc & 3) != 2) return false;
-        return x.addr - kCode < 64 || x.addr - (m.pc & ~3u) < 16 || x.addr - (m.flowPc & ~3u) < 16;
+        return x.addr - kCode < 64 || x.addr - (m.pc & kLong) < 16 || x.addr - (m.flowPc & kLong) < 16;
     }
     // Takes the reads near instruction words out of the Cpu's lists, and puts the others together
     void prepareLists() {
@@ -1202,6 +1203,61 @@ void testReturn() {
     }
 }
 
+// BSUN and divide by zero have only a frame $0 (UM Table 6-10), so RTE from a frame $3 leaves them for the next FP
+// instruction
+void testReturnWaits() {
+    static const struct {
+        Step s;
+        int vector, first; // first: taken by the instruction itself
+    } kCases[] = {
+        {{"RTE with BSUN pending", {0xf292, 0x0010}, 2}, 48, 48},             // FBGT
+        {{"RTE with a divide by zero pending", {0xf200, 0x00a0}, 2}, 50, 0}, // FDIV.X FP0,FP1
+    };
+    for (const auto& c : kCases) {
+        for (int restored = 0; restored < 2; restored++) { // after FSAVE and FRESTORE
+            cases++;
+            const char* const name = c.s.name;
+            t.reset();
+            Extended fp[8];
+            for (Extended& x : fp) x = kX0;
+            fp[1] = kX1;
+            t.setFpu(fp, 0x8400, 0x01000000, 0);
+            m68k::Registers r;
+            check(name, "vector of the first instruction", (unsigned)run(c.s, 0x2000), (unsigned)c.first);
+            check(name, "pending", (unsigned)t.fpu.pendingException(), (unsigned)c.vector);
+            if (restored) {
+                check(name, "FSAVE", frameWord() & 0xffff, c.first ? kBsun : kDz);
+                check(name, "FRESTORE", (unsigned)runWords(&kFrestoreA6, 1, 0x2700, r), 0);
+            }
+            const uint32_t sp = kSsp - 0x40;
+            t.both(sp, 2, 0x0015);
+            t.both(sp + 2, 4, kCode + 2);
+            t.both(sp + 6, 2, 0x30d4);
+            t.both(sp + 8, 4, 0x12345678);
+            const uint16_t program[] = {0x4e73, 0xf280, 0}; // RTE, FNOP
+            t.code(program, 3);
+            t.m.sr = 0x2700;
+            t.m.disabled = false;
+            t.m.pc = kCode;
+            t.m.isp = sp;
+            t.load();
+            t.cpu.step();
+            t.cpu.getRegisters(r);
+            check(name, "PC after RTE", r.pc, kCode + 2);
+            check(name, "SR after RTE", r.sr, 0x0015);
+            check(name, "SSP after RTE", r.ssp, sp + 12);
+            check(name, "still pending", (unsigned)t.fpu.pendingException(), (unsigned)c.vector);
+            t.cpu.step();
+            t.cpu.getRegisters(r);
+            check(name, "PC after FNOP", r.pc, handler(c.vector));
+            check(name, "SSP after FNOP", r.ssp, sp + 4);
+            check(name, "PC in the frame", t.bus.memory.get(r.ssp + 2, 4), kCode + 2);
+            check(name, "format word", t.bus.memory.get(r.ssp + 6, 2), (unsigned)c.vector * 4);
+            t.settle();
+        }
+    }
+}
+
 // A program with a change of tasks at every step: the same exceptions, registers and results as without one
 void testTasks() {
     static const Step kProgram[] = {
@@ -1386,7 +1442,7 @@ void print(const Program& p, const Machine& before) {
 void checkOrder(const char* name, int group, int count, const Access* failed) {
     if (!group) return;
     const int size = group < 0 ? -group : group;
-    uint32_t low = ~0u;
+    uint32_t low = 0xffffffff;
     for (int i = 0; i < t.m.body; i++) low = std::min(low, t.m.touched[i].addr);
     const int groups = t.m.body / size;
     int last = 0;
@@ -1566,7 +1622,7 @@ void testRandom() {
             static const uint32_t kFormats[] = {0, 2, 3, 3, 3, 4};
             const uint32_t sp = m.sp();
             t.both(sp, 2, g.word() & 0xffff);
-            t.both(sp + 2, 4, g.word() & ~1u);
+            t.both(sp + 2, 4, g.word() & 0xfffffffe);
             t.both(sp + 6, 2, kFormats[g.below(6)] << 12 | (g.word() & 0x3fc));
         }
         const int col = fpucore::column(p.w[0]);
@@ -1655,6 +1711,7 @@ int main() {
     testBadRegisters();
     testSaveOrder();
     testReturn();
+    testReturnWaits();
     testTasks();
     testEveryAccess();
     if (!failures) testRandom();

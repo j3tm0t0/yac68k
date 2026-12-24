@@ -4629,11 +4629,11 @@
 
 [MC68060 core FP: the exception at RTE has the address of the RTE]
 - const int vector = fpu060_->calls_->pendingException(*fpu060_);
-- if (!vector) return false;
+- if (!vector || vector == fpu::kVectorBsun || vector == fpu::kVectorDivideByZero) return false;
 - const uint32_t address = read<4>(sp + 8);
 - a_[7] = sp + 12;
 + const int vector = fpu060_->calls_->pendingException(*fpu060_);
-+ if (!vector) return false;
++ if (!vector || vector == fpu::kVectorBsun || vector == fpu::kVectorDivideByZero) return false;
 + const uint32_t address = frameInstr_;
 + a_[7] = sp + 12;
 @ m68060/fpu_core_test
@@ -5122,4 +5122,14 @@
 - remember();
 - fpiar_ = address;
 + fpiar_ = address;
+@ m68060/fpu_core_test
+
+[MC68060 core FP: RTE from a frame $3 takes BSUN]
+- if (!vector || vector == fpu::kVectorBsun || vector == fpu::kVectorDivideByZero) return false;
++ if (!vector || vector == fpu::kVectorDivideByZero) return false;
+@ m68060/fpu_core_test
+
+[MC68060 core FP: RTE from a frame $3 takes a divide by zero]
+- if (!vector || vector == fpu::kVectorBsun || vector == fpu::kVectorDivideByZero) return false;
++ if (!vector || vector == fpu::kVectorBsun) return false;
 @ m68060/fpu_core_test

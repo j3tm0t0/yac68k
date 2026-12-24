@@ -52,8 +52,8 @@ public:
     M68060Fpu& operator=(const M68060Fpu&) = delete;
 
     // Not from a callback of the Bus. setRegisters() returns false and changes nothing if FPCR or FPSR has a bit that
-    // does not exist. It leaves a pending exception pending. FSAVE afterwards writes an IDLE frame, not a NULL one, as
-    // after an instruction; but writing the values that are there changes nothing.
+    // does not exist. It leaves a pending exception pending. If none is, FSAVE afterwards writes an IDLE frame, not a
+    // NULL one, as after an instruction; but writing the values that are there changes nothing.
     void getRegisters(M68060FpuRegisters& r) const;
     YAC68K_NODISCARD bool setRegisters(const M68060FpuRegisters& r);
     // The vector of the exception that waits for the next FP instruction, 48 to 55, or 0 (README, "CPU model")

@@ -181,7 +181,8 @@ and a change to the 68060 reset the FPU (UM60 8-15). "UM60" is the M68060 User's
    8-20); the exceptions of an instruction with an FP register as destination wait for the next FP instruction (frame
    $0, step 3). No trace exception follows.
 
-RTE from a frame $3 while an exception is pending takes it at once with the SR and PC of the frame (UM60 8-20).
+RTE from a frame $3 while an exception is pending takes it at once with the SR and PC of the frame (UM60 8-20), except
+BSUN and divide by zero, which only have a frame $0 (Table 6-10) and wait for the next FP instruction.
 
 Where the manual leaves something open:
 
@@ -196,7 +197,7 @@ Where the manual leaves something open:
 | Conditions 32 to 63 of FBcc | the PRM defines 0 to 31 | bit 5 is ignored, as on the 68040 |
 | Order of disabled FPU, pending exception and vector 60 | not stated | disabled, then pending, then vector 60 |
 | Order of the writes of FSAVE | not stated | from the lowest address up |
-| RTE from a frame $3 with an exception pending | taken at once (8-20) | any pending exception counts, also one that was not after an instruction; its frame has the address of the old frame. A handler that returns without FSAVE comes back to itself. Not with PCR.DFP = 1: the exception waits until the FPU is enabled |
+| RTE from a frame $3 with an exception pending | a "post-instruction exception" is taken at once (8-20); how the chip tells it from one that waits for the next FP instruction is not stated, and the frame of FSAVE does not have it (Figure 6-11, 6-36) | any pending exception that can have a frame $3 (Table 6-10) counts, also if it came from an instruction with an FP register as destination; its frame has the address of the old frame. A handler that returns without FSAVE comes back to itself. Not with PCR.DFP = 1: the exception waits until the FPU is enabled |
 
 ## Registers and command words
 

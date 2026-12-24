@@ -48,14 +48,15 @@ template <int MODEL> void Core<MODEL>::fpException060(int format, int vector, ui
 }
 
 // RTE from a frame $3 while the FPU has an exception pending: it is taken at once, with the SR and PC that RTE loaded
-// (UM60 8-20). The frame does not say whether the exception was one after an instruction; any one counts (a choice:
-// design 3.4), and the address field is that of the old frame (a choice). A handler that ends with RTE without FSAVE or
-// FRESTORE therefore comes back to itself. With PCR.DFP = 1 the FPU reports nothing; the exception waits until it is
-// enabled (a choice). False if none is taken; then RTE goes on as usual
+// (UM60 8-20: "another floating-point post-instruction exception"). BSUN and divide by zero never are one (Table 6-10
+// has only frame $0 for them), so they wait for the next FP instruction. For the others a frame that FRESTORE has read
+// does not say it; any one counts (a choice), and the address field is that of the old frame (a choice). A handler that
+// ends with RTE without FSAVE or FRESTORE therefore comes back to itself. With PCR.DFP = 1 the FPU reports nothing; the
+// exception waits until it is enabled (a choice). False if none is taken; then RTE goes on as usual
 template <int MODEL> bool Core<MODEL>::fpRte060(uint32_t sp, uint16_t sr, uint32_t pc) {
     if (fpDisabled060()) return false;
     const int vector = fpu060_->calls_->pendingException(*fpu060_);
-    if (!vector) return false;
+    if (!vector || vector == fpu::kVectorBsun || vector == fpu::kVectorDivideByZero) return false;
     const uint32_t address = read<4>(sp + 8);
     a_[7] = sp + 12;
     setSR(sr);
