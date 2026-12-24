@@ -175,7 +175,7 @@ all opcodes-68040 not-executed 6fb3,6fb5,6fb7,6fb9,6fbb,6fbd,6fbf,6fc1,6fc3,6fc5
 all opcodes-68040 not-executed 6fd1,6fd3,6fd5,6fd7,6fd9,6fdb,6fdd,6fdf,6fe1,6fe3,6fe5,6fe7,6fe9,6feb,6fed BRA/BSR/Bcc
 all opcodes-68040 not-executed 6fef,6ff1,6ff3,6ff5,6ff7,6ff9,6ffb,6ffd BRA/BSR/Bcc
 
-# The same for the 68060 (#233): Bcc with an odd 8-bit displacement.
+# The same for the 68060, which takes that address error as the 68040 does (a choice, README "CPU model").
 all opcodes-68060 not-executed 6201,6203,6205,6207,6209,620b,620d,620f,6211,6213,6215,6217,6219,621b,621d BRA/BSR/Bcc
 all opcodes-68060 not-executed 621f,6221,6223,6225,6227,6229,622b,622d,622f,6231,6233,6235,6237,6239,623b BRA/BSR/Bcc
 all opcodes-68060 not-executed 623d,623f,6241,6243,6245,6247,6249,624b,624d,624f,6251,6253,6255,6257,6259 BRA/BSR/Bcc

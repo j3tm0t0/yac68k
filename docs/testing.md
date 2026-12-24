@@ -110,8 +110,9 @@ cd build && ctest
   opcode below line F on write-protected pages, for RW of the fault status long word. Random programs whose pages come
   and go, against a `Cpu` without translation. Arguments: the number of instructions and the seed.
 - `m68060_access_error_test` (with `YAC68K_WITH_68060`): a bus error at each bus access of the opcodes below line F
-  (four of the eight registers in bits 2-0), with three kinds of extension words: the frame, RTE, and the result of a
-  run without the error. The same with the store buffer, where the write is lost. The fault status long word of single
+  (four of the eight registers in bits 2-0, all of them for MOVEM), in user and in supervisor mode, with three kinds of
+  extension words: the frame, RTE, and the result of a run without the error. The same with the store buffer, where the
+  write is lost. The fault status long word of single
   instructions and the test for a device of UM 8-21, with literal values.
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
   from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
@@ -181,6 +182,10 @@ cd build && ctest
   worked examples; RTE of every frame, also behind throwaway frames; instructions of a scripted coprocessor, and line F
   without one; the overlap in `CpuState`; and that `Cpu::cycles()` never goes back, also with faults, STOP and a halted
   CPU
+- `m68040_fast_path_test` (with `YAC68K_WITH_68040`): the same as `m68030_fast_path_test` for the 68040, on the same
+  machine (`tests/m68030/fast_path_machine.h`): pages of 4 and 8 KB, the four TTRs, PFLUSH, PTEST, CINV, CPUSH, MOVE16
+  and both caches. It compares both ATCs, the replacement counters, the tags of the
+  caches and, after each 50 instructions, their data
 - `m68040_model_test` (with `YAC68K_WITH_68040`): the MC68040 as a model: every first word against the 68030 (in builds
   that have it) and with T1 and T0, but for the instructions that have no function yet; MOVEC with every code and bit,
   reset, `set68040()` and `setModel()`, the MMU registers, exception frames, address errors, RTE, interrupts, the split
@@ -282,8 +287,9 @@ cd build && ctest
   machine disturbs less than the time.
 - `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
   ([Speed](fpu.md#speed)).
-- `yac68k_mmu_bench` (with `YAC68K_WITH_68030`; not a ctest test): the speed of the 68030 with its MMU off and on, and on
-  without the fast path of translated accesses, each through the Bus and with fast pages, the caches off and on.
+- `yac68k_mmu_bench` (with `YAC68K_WITH_68030` or `YAC68K_WITH_68040`; not a ctest test): the speed of these models with
+  the MMU off and on, and on without the fast path of translated accesses, each through the Bus and with fast pages, the
+  caches off and on.
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
   the test data is given with `YAC68K_SST_DIR`.
 - `itest`: `itest` of Motorola's M68060 Software Package on the 68020 (64-bit multiply and divide, CMP2 / CHK2,

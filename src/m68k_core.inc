@@ -333,7 +333,7 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
 // Group 0 (bus error, address error). Abort the instruction with longjmp
 template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool write, int fc) {
     if (MODEL >= 4 && !inGroup0_) restart040(); // frame $7 or $4 (src/m68040_fault.inc, src/m68060_fault.inc)
-    if (MODEL >= 2 && busLocked_) lockBus(false); // a bus error in CAS or CAS2 ends the locked sequence
+    if (MODEL >= 2 && busLocked_) lockBus(false); // a bus error in CAS, CAS2 or TAS ends the locked sequence
     if (inGroup0_) {
         // Another one during exception processing is a double fault: the CPU halts
         halted_ = true;
@@ -721,7 +721,8 @@ template <int MODEL> void Core<MODEL>::reset() {
     halted_ = stopped_ = false;
     failedFetch_ = 0;
     failedFetchAtc_ = false;
-    writeFaults_ = 0; // of an instruction that a C++ exception out of a Bus callback has ended
+    writeFaults_ = 0; // these two: of an instruction that a C++ exception out of a Bus callback has ended
+    inIack_ = false;
     inGroup0_ = false;
     if (MODEL == 1) endContinuation();
     faultPcSet_ = false;
@@ -804,7 +805,6 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         updateAttention();
         if (!stopped_) {
             setFaultPc(pc_);
-            instrPc_ = frameInstr_ = pc_; // the instruction of a bus error in the fetch, before beginInstr020()
             pc_ -= 2;
             refetch();
         }

@@ -2,7 +2,7 @@
 // instruction fetches, the access error with frame $7, and RTE of that frame.
 //
 // Sources: M68040 User's Manual (UM40) 8-6 to 8-8, 8-19 to 8-31, and Tables 5-2 to 5-4 for the transfer type and
-// modifier. The choices are in the README ("CPU model").
+// modifier. The choices are in the README ("MC68040").
 //
 // RTE of frame $7 repeats no access. So an instruction either starts again or is complete:
 // - A read that fails: the registers go back to what they were, and the instruction starts again after RTE.
@@ -310,7 +310,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::fetchPhysical040(uin
         holdData_ = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
         return true;
     }
-    if (inGroup0_) {
+    if (inGroup0_ && !deferred060(pa)) {
         holdData_ = bus_->read32(pa, fc);
         return true;
     }

@@ -111,7 +111,7 @@ void Core<MODEL>::writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bo
             writeRest040(pa, part, n, fc, fast); // cannot fail
         } else if (!tryWrite040(pa, part, n, fc, fast) && !writeFaults_) {
             writeFaults_ = 1;
-            unit060_->lostAddr_ = unit060_->access_.addr;
+            unit060_->lostAddr_ = undo040_ & UNDO_FIELD ? unit060_->fieldAddr_ : unit060_->access_.addr;
             unit060_->lostStatus_ = faultStatus060() | FSLW_SBE;
         }
         pa += (uint32_t)n;
@@ -137,7 +137,8 @@ template <int MODEL> void Core<MODEL>::noteFetch060(bool atc) {
 }
 
 // The FSLW of the access in access_ (UM60 8-22 to 8-24). Choices:
-// - LK is set for every bus error of a table search, as 8-22 lists the table searches as locked
+// - LK is set for a bus error of a table search only in its locked read-modify-write (Figure 4-9), which
+//   searchTables040() notes, or if the search is that of TAS or CAS: 8-22 lists "table searches" without more
 // - An instruction fetch has SIZE = long
 // - A bit field in more than one byte has SIZE = long if it is not in 2 bytes; the two parts of one in 5 bytes are the
 //   first and a later access of one operand
@@ -148,8 +149,7 @@ template <int MODEL> uint32_t Core<MODEL>::faultStatus060() const {
     if ((a.fc & 3) == 2) { // MOVES has no such function code left
         uint32_t why = u.fetchFault_;
         if (!why) why = a.why ? mmu060::PF : FSLW_RE; // it came with loadState()
-        return v | why | (why & mmu060::TWE ? FSLW_LK : 0) | FSLW_READ | FSLW_LONG | FSLW_IO |
-               (u.extensionWord_ ? FSLW_MA : 0);
+        return v | why | FSLW_READ | FSLW_LONG | FSLW_IO | (u.extensionWord_ ? FSLW_MA : 0);
     }
     if ((a.fc & 3) != 1) v |= FSLW_ALTERNATE;
     v |= modified060(a.addr) ? FSLW_READ | FSLW_WRITE : a.write ? FSLW_WRITE : FSLW_READ;
@@ -159,7 +159,6 @@ template <int MODEL> uint32_t Core<MODEL>::faultStatus060() const {
     bool later = field && a.addr != u.fieldAddr_;
     if (a.why) { // a fault of the MMU
         v |= u.fault_;
-        if (u.fault_ & mmu060::TWE) v |= FSLW_LK;
         if (a.why & Unit040::SECOND_PAGE) later = true;
     } else {
         v |= a.write ? FSLW_WE : FSLW_RE;

@@ -64,7 +64,8 @@ void CpuCore::setRegisters(const Registers& r) {
         a_[7] = r.usp;
         inactiveSp_ = r.ssp;
     }
-    if (writeFaults_) { // as in Core::reset()
+    inIack_ = false; // this and writeFaults_: as in Core::reset()
+    if (writeFaults_) {
         writeFaults_ = 0;
         updateSlow040();
     }
@@ -82,6 +83,7 @@ void CpuCore::setRegisters(const Registers& r) {
     halted_ = stopped_ = false;
     loopActive_ = false; // the next pass of a loop reads its words again
     copState_ = COP_NONE; // a coprocessor instruction that waited is given up: the registers say what runs next
+    t020_.carry = 0;      // 68020: a new instruction stream, so no write of the old one overlaps the next instruction
     updateAttention();
     inGroup0_ = false;
     faultPcSet_ = false;
@@ -663,7 +665,15 @@ void CpuCore::updateTranslate060() {
     updateSlow040();
 }
 
+void CpuCore::forgetXlat() {
+    forgetEntries(0xffffffffu);
+#ifdef YAC68K_WITH_68040
+    if (model_ == Model::M68040) unit040_->forgetXlat();
+#endif
+}
+
 void CpuCore::updateTranslate040() {
+    forgetXlat(); // TC or a TTR may have changed
     const Mmu040Registers& m = unit040_->mmu_;
     translate040_ = (m.tc & TC040_E) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
     updateSlow040();

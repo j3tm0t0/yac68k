@@ -500,6 +500,7 @@ public:
     void reset060();
     bool translate060(uint32_t la, int fc, bool write, uint32_t& pa, uint8_t& mode);
     void opPlpa060(uint16_t op);
+    void checkField060(uint32_t addr, int size);
     void rememberRegisters060();
     void undoRegisters060();
     bool modified060(uint32_t addr) const;
@@ -511,6 +512,10 @@ public:
     void writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bool fast);
     void finishWrites060();
     void noteFetch060(bool atc);
+    // Whether a failed fetch of the long word at a (logical or physical), in the processing of an access error, an
+    // address error or a reset, waits until one of its words is used, as any other prefetch (UM60 8-5). The one with
+    // the first word of the handler halts the CPU (Figure 8-1)
+    bool deferred060(uint32_t a) const { return MODEL == 6 && ((a ^ pc_) & 0xffc); }
     uint32_t faultStatus060() const;
     void accessError060(uint32_t pc, uint32_t addr, uint32_t fslw);
     [[noreturn]] void restart060();
@@ -581,6 +586,9 @@ public:
     }
     uint32_t matchTtr040(uint32_t la, int fc);
     int slot040(uint32_t la, int fc, bool& hit);
+    YAC68K_HOT int knownEntry040(uint32_t la, int fc, uint8_t need);
+    void learnEntry040(int i, uint32_t la, int fc);
+    YAC68K_HOT uint8_t* hostOperand040(uint32_t addr, int size, int fc, uint8_t need);
     uint32_t loadAtc040(int i, uint32_t la, int fc, bool write);
     bool translate040(uint32_t la, int fc, bool write, uint32_t& pa, uint8_t& mode);
     uint32_t searchTables040(uint32_t la, int fc, bool write);
