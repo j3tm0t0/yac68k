@@ -39,7 +39,7 @@ void CpuCore::getRegisters(Registers& r) const {
 }
 
 // The models whose failed fetches are the 68020's marks (pfMark_, src/m68020_fault.inc), not failedFetch_ (68040)
-static bool marksModel(Model m) { return m == Model::M68020 || m == Model::M68EC020 || m == Model::M68030; }
+static bool marksModel(Model m) { return CpuCore::hasMarks(m); }
 
 // 68040: whether a failed fetch (failedFetch_) is that of a long word with the opcode at pc or the word after it
 static bool prefetched(uint32_t failed, uint32_t pc) {

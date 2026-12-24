@@ -701,6 +701,8 @@ public:
     // The 68030 and 68EC030 are one core. The 68EC030's AC0, AC1 and ACUSR are tt0_, tt1_ and mmusr_; its tc_ stays 0
     static bool is030(Model m) { return m == Model::M68030 || m == Model::M68EC030; }
     bool hasMmu() const { return is030(model_); }
+    // The cores with the 68020's bus error frames ($A, $B) and marks of failed fetches (Core<2>, Core<3>)
+    static bool hasMarks(Model m) { return m == Model::M68020 || m == Model::M68EC020 || is030(m); }
     // The 68040, 68LC040 and 68EC040 are one core. Only the 68040 has the FPU: on the others fpu040_ can be nullptr
     static bool is040(Model m) { return m == Model::M68040 || m == Model::M68LC040 || m == Model::M68EC040; }
     bool hasFp040() const { return model_ == Model::M68040; }

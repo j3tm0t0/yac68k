@@ -4462,11 +4462,9 @@
 @ m68060/exceptions_test
 
 [MC68060: SR bit 12 of an instruction does not reach M]
-- if (MODEL == 6)
--     mflag_ = (sr & 0x1000) != 0;
-- else if (MODEL >= 2)
-+ if (MODEL == 6) {
-+ } else if (MODEL >= 2)
+- mflag_ = (sr & 0x1000) != 0;
+- } else if (MODEL >= 2) {
++ } else if (MODEL >= 2) {
 @ m68060/registers_test
 
 [MC68060: a trace exception after a trap]

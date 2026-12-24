@@ -26,10 +26,10 @@ struct B : Bus {
     bool dataFc(int fc) { return fc == 1 || fc == 5 || fc == 7; }
     uint32_t cpuReg = 0x5a5aa5a5; // a CPU space register for MOVES
     int curSize = 0;
-    uint32_t failProg = 0; // fail the first program fetch at this long word
+    uint32_t failProg = 0; // fail the first program fetch at this long word (bit 0 set: the one at 0)
     uint32_t failData = 0; // fail the first data read at this address
     void hit(uint32_t a, bool w, int fc) {
-        if (failProg && (fc == 2 || fc == 6) && (a & ~3u) == failProg) { failProg = 0; gcpu->busError(a, w, fc); }
+        if (failProg && (fc == 2 || fc == 6) && (a & ~3u) == (failProg & ~3u)) { failProg = 0; gcpu->busError(a, w, fc); }
         if (failData && !w && (fc == 1 || fc == 5) && a == failData) { failData = 0; gcpu->busError(a, w, fc); }
         log.push_back({a, w, curSize, fc, 0});
         if (!any && !dataFc(fc)) return;
@@ -674,25 +674,43 @@ int main() {
         }
     }
     // A change between 32 and 24 address bits (the 68030 and the 68EC020) keeps a failed fetch: its mark takes the new
-    // width, and the bus error comes when its word is reached (the PC at $01001000: on the 68EC020 $001000)
-    if (Cpu::modelAvailable(Model::M68030) && Cpu::modelAvailable(Model::M68EC020)) {
-        const Model from[] = {Model::M68030, Model::M68EC020};
-        for (Model m : from) {
-            const bool narrow = m == Model::M68EC020;
-            gModel = m;
+    // width, and the bus error comes when its word is reached (the PC at $01001000: on the 68EC020 $001000). So does a
+    // change between the 68030 and the 68EC030, and a saved state of the 68EC030. From the 68EC020 at $00FFFFFC the
+    // failed long word is at 0 on its bus, at $01000000 on the 68030's
+    {
+        struct Change { Model from, to; uint32_t pc; bool save; };
+        const Change changes[] = {{Model::M68030, Model::M68EC020, 0x01001000, false},
+                                  {Model::M68EC020, Model::M68030, 0x01001000, false},
+                                  {Model::M68EC020, Model::M68030, 0x00fffffc, false},
+                                  {Model::M68030, Model::M68EC030, 0x01001000, false},
+                                  {Model::M68EC030, Model::M68030, 0x01001000, false},
+                                  {Model::M68EC030, Model::M68EC030, 0x01001000, true}};
+        for (const Change& ch : changes) {
+            if (!Cpu::modelAvailable(ch.from) || !Cpu::modelAvailable(ch.to)) continue;
+            const uint32_t mask = ch.from == Model::M68EC020 ? 0xffffff : 0xffffffff;
+            gModel = ch.from;
             Test t = {"NOP", {0x4e71, 0x4e71, 0x4e71, 0x4e71}, 0, 0};
             setup(t, 0x2700, 32);
+            for (uint32_t i = 0; i < 8; i += 2) b.w16(ch.pc + i, 0x4e71);
             Registers r; cpu.getRegisters(r);
-            r.pc = 0x01001000;
+            r.pc = ch.pc; r.prefetch[0] = r.prefetch[1] = 0x4e71;
             cpu.setRegisters(r);
-            b.failProg = narrow ? 0x001004 : 0x01001004;
+            b.failProg = ((ch.pc + 4) & ~3u & mask) | 1;
             cpu.step();
             CpuState st; cpu.saveState(st);
             cases++;
-            if (!cpu.setModel(narrow ? Model::M68030 : Model::M68EC020)) { printf("  width change: setModel\n"); fails++; continue; }
+            if (ch.save) {
+                Cpu other(&b);
+                if (!other.setModel(ch.to) || !other.loadState(st) || st.failedFetch == 0 || !cpu.loadState(st)) {
+                    printf("  saved mark of %d: %x\n", (int)ch.from, st.failedFetch); fails++; continue;
+                }
+            } else if (!cpu.setModel(ch.to)) {
+                printf("  width change: setModel\n"); fails++; continue;
+            }
             for (int i = 0; i < 3 && r.pc != HANDLER + 32; i++) { cpu.step(); cpu.getRegisters(r); }
             if (r.pc != HANDLER + 32 || (b.r16(r.ssp + 6) >> 12) != 0xa) {
-                printf("  width change from %d: mark %x, pc %x\n", (int)m, st.failedFetch, r.pc); fails++;
+                printf("  change from %d to %d at %x: mark %x, pc %x\n", (int)ch.from, (int)ch.to, ch.pc, st.failedFetch, r.pc);
+                fails++;
             }
         }
         gModel = Model::M68020;
