@@ -17,8 +17,8 @@
 //   and MOVE.B and MOVE.W to Dn do not need the old Dn
 // - an index that MOVE.L <mem>,An has loaded stalls 1 clock as .L*1 or .L*4, else 3; one instruction between ends each
 //   stall
-// - the rest of a line fill holds up only what needs the bus, not a hit in another line. A read of the same line may
-//   wait for it or not
+// - the second instruction of a pair takes what its stall is longer than that of the first (10-10 gives no rule for a
+//   pair)
 // - an access error takes the time of the cycle that failed, and 19; PLPA with an ATC miss 28 and the wait states
 // If both instructions of a pair change a register in ways with different stalls, each of the two is accepted.
 //
@@ -337,6 +337,17 @@ Words join(Words a, const Words& b) {
 
 int expected = 0; // the vector that single() and fpSingle() want, or 0
 
+// What single() has measured, for testOpwords(): the first case of each kind of operation word
+struct Known {
+    bool set;
+    uint16_t op;
+    Words words;
+    int want, busCycles;
+    m68k::Registers start;
+};
+std::vector<Known> known;
+uint16_t kindOf(uint16_t op);
+
 // busCycles: CAS and TAS use the bus also with a hit (locked cycles)
 void single(const std::string& name, const Words& w, int want, int busCycles = 0) {
     const int sum = m->measure(w, 1)[0];
@@ -345,6 +356,8 @@ void single(const std::string& name, const Words& w, int want, int busCycles = 0
     check(name + text, "clocks", sum, want);
     check(name + text, "bus cycles with hits", m->bus.calls, busCycles);
     check(name + text, "vector", m->vector(), expected);
+    Known& k = known[kindOf(w[0])];
+    if (!k.set && !expected) k = {true, w[0], w, want, busCycles, m->start};
 }
 
 Ea at(Mode mode, int reg, int size, int extWords = 0, int xi = 1) { // the operand of an instruction at kAt
@@ -838,6 +851,11 @@ void testExceptions() {
     expected = 33;
     single("TRAP", {0x4e41}, clocksOf(row(EXCEPTION, "TRAP Instructions").cells[0]));
     expected = 4;
+    for (int n = 0; n < 16; n++) {
+        expected = 32 + n;
+        single("TRAP", {(uint16_t)(0x4e40 | n)}, clocksOf(row(EXCEPTION, "TRAP Instructions").cells[0]));
+    }
+    expected = 4;
     single("ILLEGAL", {0x4afc}, clocksOf(row(EXCEPTION, "Illegal Instruction").cells[0]));
     single("BKPT", {0x484b}, clocksOf(row(EXCEPTION, "Illegal Instruction").cells[0]));
     expected = 10;
@@ -1325,6 +1343,27 @@ void testRandom(int count, uint32_t seed) {
             check(name, "clocks with saveState()", m->cpu.step(), t[(size_t)i]);
             if (t[(size_t)i]) end = m->cpu.pc();
         }
+        // Neither does setCycles()
+        m->begin();
+        for (int i = 0; i < length; i++) {
+            m->cpu.setCycles(r.next());
+            check(name, "clocks with setCycles()", m->cpu.step(), t[(size_t)i]);
+        }
+        // After setRegisters() nothing is left of what ran before: no pair and no stall with it
+        {
+            const int cut = r.below(length);
+            const std::vector<Ins> rest(p.begin() + cut, p.end());
+            m68k::Registers at;
+            m->begin();
+            for (int i = 0; i < cut; i++) m->cpu.step();
+            m->cpu.getRegisters(at);
+            m->cpu.setRegisters(at);
+            std::vector<int> after;
+            for (int i = cut; i < length; i++) after.push_back(m->cpu.step());
+            std::string where;
+            const bool good = follows(rest, after, ess, where);
+            check(name + ", from " + std::to_string(cut) + ", " + where, "clocks after setRegisters()", good, 1);
+        }
         // run() takes the same
         m->begin();
         int64_t sum = 0;
@@ -1462,6 +1501,143 @@ void testBranchPairs() {
     m->superscalar(false);
 }
 
+// --- All operation words: the time does not depend on the number of a register, on the count or the data of a quick
+// instruction, or on which of the conditions it is. So one that differs from a word that single() has measured only in
+// these takes the same clocks. For the others there is only a bound
+
+uint16_t kindOf(uint16_t op) {
+    const int line = op >> 12, mode = op >> 3 & 7;
+    const uint16_t low = mode < 7 ? 0xfff8 : 0xffff, high = 0xf1ff;
+    switch (line) {
+    case 0: return (uint16_t)(op & low & (op & 0x100 ? high : 0xffff));
+    case 1: case 2: case 3: return (uint16_t)(op & low & ((op >> 6 & 7) < 7 ? high : 0xffff));
+    case 4:
+        if (op & 0x100) return (uint16_t)(op & low & ((op & 0xfff8) == 0x49c0 ? 0xffff : high)); // EXTB; LEA, CHK
+        return (op & 0xfff0) == 0x4e40 || (op & 0xfff8) == 0x4e70 ? op : (uint16_t)(op & low);
+    case 5:
+        if ((op & 0xc0) != 0xc0) return (uint16_t)(op & low & high); // ADDQ, SUBQ
+        if (mode == 1) return (uint16_t)((op & 0xf00) == 0x100 ? op & low : (op & 0xf1f8) | 0x400); // DBRA, DBcc
+        if (mode == 7 && (op & 7) >= 2) return (op & 0xf00) == 0x100 ? op : (uint16_t)((op & 0xf1ff) | 0x400); // TRAPcc
+        return (uint16_t)(op & 0xf1ff & low); // Scc: with the condition codes 0, the even ones are true
+    case 6: {
+        const int d = op & 0xff;
+        const uint16_t condition = (op & 0xf00) < 0x200 ? op & 0xff00 : 0x6400 | (op & 0x100);
+        return (uint16_t)(condition | (d == 0 || d == 0xff || (d & 1) ? d : d < 0x80 ? 0x20 : 0xe0));
+    }
+    case 7: return op & 0x100 ? op : 0x7000;
+    case 8: case 9: case 11: case 12: case 13: return (uint16_t)(op & low & high);
+    case 14: return (op & 0xc0) == 0xc0 ? (uint16_t)(op & low) : (uint16_t)(op & 0xf1f8);
+    default: return op;
+    }
+}
+
+void testOpwords() {
+    long measured = 0, bounded = 0;
+    fillData(0x00040004);
+    m->control(kCaches);
+    for (uint32_t i = 0; i < 0x10000; i++) {
+        const uint16_t op = (uint16_t)i;
+        const Known& k = known[kindOf(op)];
+        if (k.set && k.op == op) continue;
+        resetRegisters();
+        m->start.a[6] = kData + 0x300;
+        if (k.set) m->start = k.start;
+        const int line = op >> 12, mode = op >> 3 & 7, reg = op & 7, was = k.op & 7;
+        Words w = {op, 0, 0, 0, 0, 0};
+        char name[16];
+        snprintf(name, sizeof name, "%04x", op);
+        if (!k.set) { // legal or not: with extension words 0, and a bound that only CINV, CPUSH, RESET and STOP pass
+            const int t = m->measure(w, 1)[0];
+            const bool slow = (op & 0xff00) == 0xf400 || op == 0x4e70 || op == 0x4e72;
+            if (!slow && !check(name, "a sane number of clocks", t >= 0 && t <= 120, 1)) printf("    got %d\n", t);
+            bounded++;
+        } else {
+            w = k.words;
+            w[0] = op;
+            m->start.a[6] = kData + 0x300; // no pointer: these are the modes without memory indirection
+            if ((op & 0xf0f8) == 0x50c8) m->start.d[reg] = k.start.d[was]; // the counter of DBcc
+            int want = k.want;
+            // JMP, JSR and UNLK need their register's value
+            const bool jump = (op & 0xff80) == 0x4e80 && mode < 7, unlk = (op & 0xfff8) == 0x4e58;
+            if (jump || unlk) {
+                const uint32_t value = k.start.a[was];
+                if (reg == 7) m->start.ssp = value;
+                else m->start.a[reg] = value;
+                if (jump && reg == 7) continue; // the push of JSR would be misaligned
+            }
+            // Note 1 of Table 10-9: the same register in ADDA, SUBA and CMPA (Ay)+,An or -(Ay),An
+            if ((line == 9 || line == 11 || line == 13) && (op & 0xc0) == 0xc0 && (mode == 3 || mode == 4)) {
+                want += (reg == (op >> 9 & 7)) - (was == (k.op >> 9 & 7));
+            }
+            const int t = m->measure(w, 1)[0];
+            check(name, "clocks as with other registers", t, want);
+            check(name, "vector", m->vector(), 0);
+            measured++;
+        }
+        fillData(0x00040004); // TAS and CAS write to memory also with the caches on
+    }
+    printf("  %ld operation words with the time of a row, %ld with a bound\n", measured, bounded);
+    check("operation words", "with the time of a row", measured > 30000, 1);
+    resetRegisters();
+}
+
+// What an instruction leaves for the next one ends with loadState(), setRegisters() and reset(): the first instruction
+// after them takes the same after ADDQ.L #4,A1, which stalls it, after a write that is still in the store buffer, and
+// after NOPs
+void testLeftovers() {
+    static const char* const kNames[] = {"loadState()", "setRegisters()", "reset()"};
+    for (int how = 0; how < 3; how++) {
+        for (int ess = 0; ess < 2; ess++) {
+            int t[3];
+            for (int before = 0; before < 3; before++) {
+                const uint16_t first = before == 0 ? kNop : before == 1 ? 0x5889 : 0x2480; // MOVE.L D0,(A2)
+                m->waits(3);
+                m->control(kCaches);
+                m->cacheMode(3);
+                m->superscalar(ess != 0);
+                m->load({first, 0x2011, kNop}); // MOVE.L (A1),D0
+                m->start.a[1] = kFar - (before == 1 ? 4 : 0);
+                m->start.a[2] = kFar + 0x100;
+                m68k::CpuState s;
+                m68k::Registers at;
+                m->begin();
+                m->cpu.step();
+                m->cpu.saveState(s);
+                m->cpu.getRegisters(at);
+                if (how == 0) {
+                    s.cycles = 100000;
+                    if (!m->cpu.loadState(s)) check(kNames[how], "accepted", 0, 1);
+                } else if (how == 1) {
+                    m->execute({}); // the instruction cache is empty in each case
+                    m->begin();
+                    m->cpu.step();
+                    m->cpu.setRegisters(at);
+                } else {
+                    m->bus.put(kCode, 2, 0x2011);
+                    m->execute({});
+                    m->begin();
+                    m->cpu.step();
+                    m->cpu.reset();
+                    m->control(kCaches);
+                    m->cacheMode(3);
+                    m->superscalar(ess != 0);
+                }
+                t[before] = m->cpu.step();
+                m->bus.put(kCode, 2, kNop);
+            }
+            const std::string n = std::string(kNames[how]) + (ess ? ", ESS" : "");
+            check(n, "clocks after ADDQ.L #4,A1 as after NOP", t[1], t[0]);
+            check(n, "clocks after a write as after NOP", t[2], t[0]);
+            resetRegisters();
+        }
+    }
+    m->superscalar(false);
+    m->waits(0);
+    m->control(kCaches);
+    m->cacheMode(1);
+    m->warm();
+}
+
 // The examples of 10-8 to 10-10
 void testExamples() {
     static const struct {
@@ -1521,8 +1697,9 @@ void testMisses() {
         miss("writethrough, write, buffer", 0x2280, 0, kCaches, 1);
         m->control(kCaches);
         m->cacheMode(1);
-        // Two reads: the second one hits another line, the same line, or misses. A miss waits for the x + y + z of the
-        // first line, of which the clock of its own instruction may be a part
+        // Two reads: the second one hits another line, the same line, or misses. "All subsequent data cache requests
+        // stall until the line is completely fetched" (5-12; 10.3.4): each waits for the x + y + z of the first line,
+        // of which the clock of its own instruction may be a part
         for (int second = 0; second < 3; second++) {
             m->load({0x2011, 0x2412, kNop}); // MOVE.L (A1),D0; MOVE.L (A2),D2
             int t = 0;
@@ -1536,32 +1713,32 @@ void testMisses() {
                 t = m->cpu.step();
             }
             const int rest = 3 * (1 + waits), alone = 1 + 2 + w;
-            if (second == 0) check("a hit in another line during a line fill" + n, "clocks", t, 1);
-            if (second == 1) {
-                check("the same line during its line fill" + n, "clocks in the range", t >= 1 && t <= 1 + rest, 1);
+            const int own = second == 2 ? alone : 1;
+            static const char* const kSecond[] = {"a hit in another line", "a hit in the same line", "a miss"};
+            const std::string name = std::string(kSecond[second]) + " during a line fill" + n;
+            if (!check(name, "waits", t == own + rest - 1 || t == own + rest, 1)) {
+                printf("    got %d, want %d or %d\n", t, own + rest - 1, own + rest);
             }
-            if (second == 2 &&
-                !check("a miss during a line fill" + n, "waits", t == alone + rest - 1 || t == alone + rest, 1))
-                printf("    got %d, want %d or %d\n", t, alone + rest - 1, alone + rest);
             resetRegisters();
         }
 
         // The instruction cache: 32 NOPs in four lines
         const Words nops(32, kNop);
         m->load(nops);
-        int total[2];
+        uint64_t total[2];
         long calls[2];
         for (int pass = 0; pass < 2; pass++) {
             m->go(Machine::kAt);
             const uint64_t from = m->cpu.cycles();
             m->bus.calls = 0;
             for (int i = 0; i < 32; i++) m->cpu.step();
-            total[pass] = (int)(m->cpu.cycles() - from);
+            total[pass] = m->cpu.cycles() - from;
             calls[pass] = m->bus.calls;
         }
         // What setRegisters() and the words after the last NOP fetch ahead is no part of the rule: only whole lines
         check("instruction cache" + n, "no bus cycles with hits", calls[1], 0);
-        check("instruction cache" + n, "clocks for each line", total[0] - total[1], (calls[0] / 4) * line);
+        check("instruction cache" + n, "clocks for each line",
+              total[0] == total[1] + (uint64_t)(calls[0] / 4 * line), 1);
         check("instruction cache" + n, "lines", calls[0] % 4 == 0 && calls[0] >= 12 && calls[0] <= 20, 1);
 
         // Table searches: three levels, 4 KB pages. The data page is mapped to itself, copyback, as are the others
@@ -1619,7 +1796,7 @@ void testMisses() {
         const uint32_t next = 0xa000, instructions = pages + 4 * (next >> 12);
         for (uint32_t a = next - 32; a < next + 32; a += 2) m->bus.put(a, 2, kNop);
         for (int set = 0; set < 2; set++) {
-            int t[2];
+            uint64_t t[2];
             for (int pass = 0; pass < 3; pass++) { // the first one fills the caches
                 if (pass < 2) {
                     m->bus.put(instructions, 4, next | (set ? 0x21 : 0x29));
@@ -1628,14 +1805,17 @@ void testMisses() {
                 m->go(next - 16);
                 const uint64_t from = m->cpu.cycles();
                 for (int i = 0; i < 12; i++) m->cpu.step();
-                if (pass) t[pass - 1] = (int)(m->cpu.cycles() - from);
+                if (pass) t[pass - 1] = m->cpu.cycles() - from;
             }
             const Miss& x = MISSES[set];
             // The first page is searched by setRegisters() or by the first step
-            const int extra = t[0] - t[1], one = x.clocks + x.w * w, first = MISSES[0].clocks + MISSES[0].w * w;
+            const uint64_t extra = t[0] - t[1], one = (uint64_t)(x.clocks + x.w * w);
+            const uint64_t first = (uint64_t)(MISSES[0].clocks + MISSES[0].w * w);
             check(std::string("instruction ATC, ") + (set ? "U must be set" : "U is set") + n, "clocks",
                   extra == one || extra == one + first, 1);
-            if (extra != one && extra != one + first) printf("    got %d, want %d or %d\n", extra, one, one + first);
+            if (extra != one && extra != one + first) {
+                printf("    got %ld, want %ld or %ld\n", (long)extra, (long)one, (long)(one + first));
+            }
         }
         m->cacheMode(1);
         resetRegisters();
@@ -1704,6 +1884,7 @@ int main(int argc, char** argv) {
         printf("FAIL: no 68060 in this build\n");
         return 1;
     }
+    known.assign(0x10000, Known());
     resetRegisters();
     m->control(kCaches);
     m->cacheMode(1);
@@ -1724,6 +1905,8 @@ int main(int argc, char** argv) {
     testExamples();
     testIndexes();
     testBranchPairs();
+    testOpwords();
+    testLeftovers();
     fillData(0x00040004);
     testMisses();
     testRandom(argc > 1 ? atoi(argv[1]) : 6000, argc > 2 ? (uint32_t)strtoul(argv[2], nullptr, 0) : 1);
