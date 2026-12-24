@@ -1,5 +1,5 @@
 // Checks, for all 65,536 opcodes, whether the core treats each one as a 68000 instruction or not, and the same for the
-// 68010 in builds with YAC68K_WITH_68010.
+// 68010, 68020, 68030 and 68040 in builds with them.
 //
 // - The expected table is opcode_map.h (written from the M68000 Family Programmer's Reference Manual, independently
 //   of the core's decoder).
@@ -9,8 +9,15 @@
 //   line A or line F handlers, and does not execute them (so that tests/coverage counts an opcode as executed only
 //   from tests that check its result, and from SingleStepTests).
 //
-// Usage: yac68k_opcode_test [--list]    --list prints "opcode ea name" for every instruction; ea is - if the opcode
-//        has no effective address in its low 6 bits
+// - For the 68020, 68030 and 68040 (kLaterForms in opcode_map.h): an instruction must not have the illegal
+//   instruction, line A or line F handler, and every other opcode must have the one of its line; a PENDING form (an
+//   instruction the core does not have yet) has line F, a PRIVILEGED word a handler of its own. The exceptions of
+//   these models are checked by their own tests.
+//
+// Usage: yac68k_opcode_test [--list [MODEL]]   --list prints "opcode ea group name" for every instruction of the
+//        68000, or of MODEL (68000, 68010, 68020, 68030, 68040); ea is - if the opcode has no effective address in its
+//        low 6 bits. group is the opcode that stands for it in the coverage: itself, or for a coprocessor form the
+//        same word with ID 1, as each form counts once whatever the ID (tests/coverage)
 #include <stdio.h>
 #include <string.h>
 
@@ -19,6 +26,10 @@
 #include "m68k_core.h" // src/: the opcode table
 #include "opcode_map.h"
 #include "yac68k/m68k.h"
+#ifdef YAC68K_WITH_68040
+#include "yac68k/m68040.h"
+#include "yac68k/m68040_fpu.h"
+#endif
 
 namespace {
 
@@ -27,11 +38,19 @@ int failures = 0;
 // The number of instruction opcodes (without ILLEGAL, 4AFC, the instruction that takes the illegal instruction
 // exception). Also in tests/coverage/report.py and docs/testing.md
 const int kInstructions = 45815;
-#ifdef YAC68K_WITH_68010
 // The 68010 adds MOVE from CCR (50 opcodes: the data alterable modes), RTD, the two MOVEC opcodes, MOVES (42
 // memory alterable modes in 3 sizes) and BKPT (8)
 const int kInstructions68010 = kInstructions + 50 + 1 + 2 + 3 * 42 + 8;
-#endif
+// The instructions of the later models, counted by hand from kLaterForms (opcode_map.h), so that a change of the map
+// shows here too. The 68020 adds to the 68010's: CMPI (PC) 6, TST 25, CHK2/CMP2 84, RTM 16, CALLM 28, CAS 126, CAS2 2,
+// CHK.L 424, LINK.L 8, EXTB.L 8, MULU.L/MULS.L 53, DIVU.L/DIVS.L 53, TRAPcc 48, PACK 128, UNPK 128, the bit fields
+// 280 and the 323 coprocessor words for each of the 8 IDs
+const int kInstructions68020 = kInstructions68010 + 6 + 25 + 84 + 16 + 28 + 126 + 2 + 424 + 8 + 8 + 53 + 53 + 48 +
+                               128 + 128 + 280 + 8 * 323;
+// The 68030: without RTM and CALLM, and ID 0 is the PMMU's (27 words), not a coprocessor's
+const int kInstructions68030 = kInstructions68020 - 16 - 28 - 323 + 27;
+// The 68040: without RTM, CALLM and the coprocessors; the FPU's 323 words, CINV and CPUSH 192, PFLUSH 32, PTEST 16
+const int kInstructions68040 = kInstructions68020 - 16 - 28 - 8 * 323 + 323 + 192 + 32 + 16;
 
 #define CHECK_OP(op, a, b)                                                                                \
     do {                                                                                                  \
@@ -161,23 +180,113 @@ template <typename T> void checkModel(bool m68010, int instructions) {
            invalid[0], invalid[1], invalid[2]);
 }
 
+// The 68020 and later: the map against the table (kLaterForms in opcode_map.h)
+template <typename T> void checkLater(unsigned model, const char* name, int instructions) {
+    typedef typename T::Handler Handler;
+    const Handler illegal = T::illegal(), lineA = T::lineA(), lineF = T::lineF();
+    int valid = 0, pending = 0, privileged = 0, traps = 0;
+    for (int op = 0; op < 65536; op++) {
+        const Match m = findModelForm(op, model);
+        const Handler h = T::handlers()[T::index()[op]];
+        if (m.ambiguous) {
+            printf("  %s: opcode %04x: more than one entry in opcode_map.h\n", name, op);
+            failures++;
+        }
+        const bool trap = h == illegal || h == lineA || h == lineF;
+        const int line = op >> 12;
+        const Handler own = line == 10 ? lineA : line == 15 ? lineF : illegal;
+        if (m.name && m.kind == INSTRUCTION) {
+            valid++;
+            if (trap) {
+                printf("  %s: opcode %04x: %s is not implemented\n", name, op, m.name);
+                failures++;
+            }
+        } else if (m.name && m.kind == PENDING) {
+            pending++;
+            if (h != lineF) {
+                printf("  %s: opcode %04x: %s is implemented: it is no longer PENDING in opcode_map.h\n", name, op,
+                       m.name);
+                failures++;
+            }
+        } else if (m.name) {
+            privileged++;
+            if (trap) {
+                printf("  %s: opcode %04x: %s should be privileged\n", name, op, m.name);
+                failures++;
+            }
+        } else {
+            traps++;
+            if (h != own) {
+                printf("  %s: opcode %04x: not an instruction, but not the %s handler\n", name, op,
+                       line == 10 ? "line A" : line == 15 ? "line F" : "illegal instruction");
+                failures++;
+            }
+        }
+    }
+    CHECK_OP(0, valid, instructions);
+    printf("%s: instructions: %d, pending: %d, privileged: %d, others: %d\n", name, valid, pending, privileged, traps);
+}
+
+const struct {
+    const char* name;
+    unsigned model;
+    int instructions;
+} kModels[] = {{"68000", M68000, kInstructions},
+               {"68010", M68010, kInstructions68010},
+               {"68020", M68020, kInstructions68020},
+               {"68030", M68030, kInstructions68030},
+               {"68040", M68040, kInstructions68040}};
+
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc == 2 && strcmp(argv[1], "--list") == 0) {
+    if ((argc == 2 || argc == 3) && strcmp(argv[1], "--list") == 0) {
+        unsigned model = argc == 2 ? (unsigned)M68000 : 0u;
+        int instructions = kInstructions;
+        for (const auto& k : kModels)
+            if (argc == 3 && strcmp(argv[2], k.name) == 0) model = k.model, instructions = k.instructions;
+        if (!model) {
+            fprintf(stderr, "unknown model %s\n", argv[2]);
+            return 2;
+        }
         int listed = 0;
         for (int op = 0; op < 65536; op++) {
-            const Form* f = findForm(op);
-            if (!f) continue;
-            printf("%04x %s %s\n", op, f->ea ? "ea" : "-", f->name);
+            const Match m = findModelForm(op, model);
+            if (!m.name || m.kind != INSTRUCTION || m.ambiguous) continue;
+            const int group = m.coprocessor ? (op & 0xf1ff) | 0x0200 : op;
+            printf("%04x %s %04x %s\n", op, m.ea ? "ea" : "-", group, m.name);
             listed++;
         }
-        return failures || listed != kInstructions ? 1 : 0;
+        if (listed != instructions) fprintf(stderr, "%d instructions listed, expected %d\n", listed, instructions);
+        return failures || listed != instructions ? 1 : 0;
     }
 
     checkModel<m68k::detail::Table68000>(false, kInstructions);
 #ifdef YAC68K_WITH_68010
     checkModel<m68k::detail::Table68010>(true, kInstructions68010);
+#endif
+#ifdef YAC68K_WITH_68020
+    {
+        static m68k::Cpu cpu(&mem);
+        if (!cpu.setModel(m68k::Model::M68020)) failures++; // builds its table
+        checkLater<m68k::detail::Table68020>(M68020, "68020", kInstructions68020);
+    }
+#endif
+#ifdef YAC68K_WITH_68030
+    {
+        static m68k::Cpu cpu(&mem);
+        if (!cpu.setModel(m68k::Model::M68030)) failures++;
+        checkLater<m68k::detail::Table68030>(M68030, "68030", kInstructions68030);
+    }
+#endif
+#ifdef YAC68K_WITH_68040
+    {
+        static m68k::Cpu cpu(&mem);
+        static m68k::M68040Unit unit;
+        static m68k::M68040Fpu fpu;
+        if (!cpu.set68040(&unit, &fpu) || !cpu.setModel(m68k::Model::M68040)) failures++;
+        checkLater<m68k::detail::Table68040>(M68040, "68040", kInstructions68040);
+    }
 #endif
     printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
     return failures ? 1 : 0;

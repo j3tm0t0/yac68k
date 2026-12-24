@@ -232,6 +232,130 @@ const Form kForms68010[] = {
     {"BKPT", 0xfff8, 0x4848, nullptr}, // PRM 4-53: the illegal instruction exception after a CPU space cycle
 };
 
+// The models. Bit masks, so that a form can name the models that have it
+enum : unsigned { M68000 = 1, M68010 = 2, M68020 = 4, M68030 = 8, M68040 = 16, FROM_68020 = M68020 | M68030 | M68040 };
+
+// What an operation word is on a model, beyond the forms above
+enum Kind {
+    INSTRUCTION, // an instruction (also where the second word decides whether the addressing mode is valid)
+    PENDING,     // an instruction by the manuals that the core does not have yet: line F there until it comes
+    PRIVILEGED,  // no instruction, but privileged: a privilege violation in user mode, before anything else
+};
+
+struct ModelForm {
+    Form form;
+    unsigned models;
+    Kind kind;
+    unsigned cpIds; // for a coprocessor form, the IDs in bits 11-9 that it is (bit n: ID n); 0 for another form
+};
+
+// Addressing modes of the 68020 and later beyond the 68000's, and of their new instructions
+#define EA_CTRL_ALT "--1--1111---"     // control alterable
+#define EA_DN_CTRL "1-1--111111-"      // Dn and control (BFTST, BFEXTU, BFEXTS, BFFFO)
+#define EA_DN_CTRL_ALT "1-1--1111---"  // Dn and control alterable (BFCHG, BFCLR, BFSET, BFINS)
+#define EA_SAVE "--1-11111---"         // control alterable and -(An): cpSAVE, FSAVE
+#define EA_RESTORE "--11-111111-"      // control and (An)+: cpRESTORE, FRESTORE (m68020/coprocessor_opcodes.h)
+#define EA_PC "---------11-"           // (d16,PC), (d8,PC,Xn)
+#define EA_PC_IMM "---------111"       // and #<data>
+#define EA_AN_PC_IMM "-1-------111"    // An, (d16,PC), (d8,PC,Xn), #<data>
+
+// The coprocessor instructions as forms of bits 8-0 (UM20 7.2 and Figures 7-6 to 7-17; PRM 4-88, 6-6, 6-7), for the IDs
+// in ids, on the models in models. The FPU of the 68040 has the same forms with ID 1 (PRM section 5; UM40 9.1)
+#define CP_FORMS(prefix, models, ids)                                                         \
+    {{prefix "GEN", 0xf1c0, 0xf000, nullptr}, models, INSTRUCTION, ids},                      \
+        {{prefix "Scc", 0xf1c0, 0xf040, EA_DATA_ALT}, models, INSTRUCTION, ids},              \
+        {{prefix "DBcc", 0xf1f8, 0xf048, nullptr}, models, INSTRUCTION, ids},                 \
+        {{prefix "TRAPcc.W", 0xf1ff, 0xf07a, nullptr}, models, INSTRUCTION, ids},             \
+        {{prefix "TRAPcc.L", 0xf1ff, 0xf07b, nullptr}, models, INSTRUCTION, ids},             \
+        {{prefix "TRAPcc", 0xf1ff, 0xf07c, nullptr}, models, INSTRUCTION, ids},               \
+        {{prefix "Bcc.W", 0xf1c0, 0xf080, nullptr}, models, INSTRUCTION, ids},                \
+        {{prefix "Bcc.L", 0xf1c0, 0xf0c0, nullptr}, models, INSTRUCTION, ids},                \
+        {{prefix "SAVE", 0xf1c0, 0xf100, EA_SAVE}, models, INSTRUCTION, ids},                 \
+        {{prefix "RESTORE", 0xf1c0, 0xf140, EA_RESTORE}, models, INSTRUCTION, ids}
+
+// What the 68020, 68030 and 68040 add to the 68010's forms, and the forms that are not on all of them. From the
+// M68000 Family Programmer's Reference Manual (PRM) Table A-1 and its instruction pages, and the User's Manuals of the
+// MC68020 (UM20), MC68030 (UM30) and MC68040 (UM40). The 68EC020 has the 68020's. To add a form of a later model, or
+// one that comes to the core: a line here (PENDING until the core has it).
+const ModelForm kLaterForms[] = {
+    // Wider addressing modes of 68000 instructions (PRM 4-79, 4-192)
+    {{"CMPI.B (PC)", 0xffc0, 0x0c00, EA_PC}, FROM_68020, INSTRUCTION, 0},
+    {{"CMPI.W (PC)", 0xffc0, 0x0c40, EA_PC}, FROM_68020, INSTRUCTION, 0},
+    {{"CMPI.L (PC)", 0xffc0, 0x0c80, EA_PC}, FROM_68020, INSTRUCTION, 0},
+    {{"TST.B (PC, #)", 0xffc0, 0x4a00, EA_PC_IMM}, FROM_68020, INSTRUCTION, 0}, // no An for a byte
+    {{"TST.W (An, PC, #)", 0xffc0, 0x4a40, EA_AN_PC_IMM}, FROM_68020, INSTRUCTION, 0},
+    {{"TST.L (An, PC, #)", 0xffc0, 0x4a80, EA_AN_PC_IMM}, FROM_68020, INSTRUCTION, 0},
+    // Line 0
+    {{"CHK2/CMP2.B", 0xffc0, 0x00c0, EA_CTRL}, FROM_68020, INSTRUCTION, 0}, // PRM 4-72, 4-81
+    {{"CHK2/CMP2.W", 0xffc0, 0x02c0, EA_CTRL}, FROM_68020, INSTRUCTION, 0},
+    {{"CHK2/CMP2.L", 0xffc0, 0x04c0, EA_CTRL}, FROM_68020, INSTRUCTION, 0},
+    {{"RTM", 0xfff0, 0x06c0, nullptr}, M68020, INSTRUCTION, 0},  // PRM 4-167; not on the 68030 (UM30 12-4) or 68040
+    {{"CALLM", 0xffc0, 0x06c0, EA_CTRL}, M68020, INSTRUCTION, 0}, // PRM 4-58
+    {{"CAS.B", 0xffc0, 0x0ac0, EA_MEM_ALT}, FROM_68020, INSTRUCTION, 0}, // PRM 4-62
+    {{"CAS.W", 0xffc0, 0x0cc0, EA_MEM_ALT}, FROM_68020, INSTRUCTION, 0},
+    {{"CAS.L", 0xffc0, 0x0ec0, EA_MEM_ALT}, FROM_68020, INSTRUCTION, 0},
+    {{"CAS2.W", 0xffff, 0x0cfc, nullptr}, FROM_68020, INSTRUCTION, 0}, // PRM 4-65
+    {{"CAS2.L", 0xffff, 0x0efc, nullptr}, FROM_68020, INSTRUCTION, 0},
+    // Line 4
+    {{"CHK.L", 0xf1c0, 0x4100, EA_DATA}, FROM_68020, INSTRUCTION, 0},        // PRM 4-69
+    {{"LINK.L", 0xfff8, 0x4808, nullptr}, FROM_68020, INSTRUCTION, 0},       // PRM 4-111
+    {{"EXTB.L", 0xfff8, 0x49c0, nullptr}, FROM_68020, INSTRUCTION, 0},       // PRM 4-98
+    {{"MULU.L/MULS.L", 0xffc0, 0x4c00, EA_DATA}, FROM_68020, INSTRUCTION, 0}, // PRM 4-136, 4-140
+    {{"DIVU.L/DIVS.L", 0xffc0, 0x4c40, EA_DATA}, FROM_68020, INSTRUCTION, 0}, // PRM 4-94, 4-99
+    // Line 5: TRAPcc (PRM 4-189)
+    {{"TRAPcc.W", 0xf0ff, 0x50fa, nullptr}, FROM_68020, INSTRUCTION, 0},
+    {{"TRAPcc.L", 0xf0ff, 0x50fb, nullptr}, FROM_68020, INSTRUCTION, 0},
+    {{"TRAPcc", 0xf0ff, 0x50fc, nullptr}, FROM_68020, INSTRUCTION, 0},
+    // Line 8: PACK and UNPK, register or -(An) (PRM 4-150, 4-190)
+    {{"PACK", 0xf1f0, 0x8140, nullptr}, FROM_68020, INSTRUCTION, 0},
+    {{"UNPK", 0xf1f0, 0x8180, nullptr}, FROM_68020, INSTRUCTION, 0},
+    // Line E: the bit fields (PRM 4-33 to 4-52)
+    {{"BFTST", 0xffc0, 0xe8c0, EA_DN_CTRL}, FROM_68020, INSTRUCTION, 0},
+    {{"BFEXTU", 0xffc0, 0xe9c0, EA_DN_CTRL}, FROM_68020, INSTRUCTION, 0},
+    {{"BFCHG", 0xffc0, 0xeac0, EA_DN_CTRL_ALT}, FROM_68020, INSTRUCTION, 0},
+    {{"BFEXTS", 0xffc0, 0xebc0, EA_DN_CTRL}, FROM_68020, INSTRUCTION, 0},
+    {{"BFCLR", 0xffc0, 0xecc0, EA_DN_CTRL_ALT}, FROM_68020, INSTRUCTION, 0},
+    {{"BFFFO", 0xffc0, 0xedc0, EA_DN_CTRL}, FROM_68020, INSTRUCTION, 0},
+    {{"BFSET", 0xffc0, 0xeec0, EA_DN_CTRL_ALT}, FROM_68020, INSTRUCTION, 0},
+    {{"BFINS", 0xffc0, 0xefc0, EA_DN_CTRL_ALT}, FROM_68020, INSTRUCTION, 0},
+    // Line F. The 68020: the coprocessor interface for every ID. The 68030: ID 0 is its MMU, never a coprocessor
+    // (UM30 1-13, 10-4)
+    CP_FORMS("cp", M68020, 0xff),
+    CP_FORMS("cp", M68030, 0xfe),
+    // The 68030's PMMU instructions (UM30 9.8; PRM 6-32 to 6-34, 6-43 to 6-50, 6-63 to 6-67): PMOVE, PFLUSH, PLOAD and
+    // PTEST with a control alterable <ea> (26 words), PFLUSHA and PFLUSH without one ($F000). The second word decides
+    // which. So 27 of the 512 words of ID 0 are instructions, and the other 485 are privileged (below)
+    {{"PMMU <ea>", 0xffc0, 0xf000, EA_CTRL_ALT}, M68030, INSTRUCTION, 0},
+    {{"PFLUSHA, PFLUSH FC,#mask", 0xffff, 0xf000, nullptr}, M68030, INSTRUCTION, 0},
+    // Every other word of ID 0 is privileged: a privilege violation in user mode, line F in supervisor mode (UM30 9-64,
+    // 9-65)
+    {{"ID 0 (no PMMU instruction)", 0xfe00, 0xf000, nullptr}, M68030, PRIVILEGED, 0},
+    // The 68040: its FPU with ID 1 (PRM section 5), and no coprocessor interface for the other IDs (UM40 9.1)
+    CP_FORMS("F", M68040, 0x02),
+    // CINV and CPUSH with a scope other than 00 (UM40 9-20 gives 00 to line F), PFLUSH and PTEST (PRM 4-26 to 4-27,
+    // 6-38 to 6-41, 6-58 to 6-61): privileged instructions
+    {{"CINVL", 0xff38, 0xf408, nullptr}, M68040, INSTRUCTION, 0},
+    {{"CINVP", 0xff38, 0xf410, nullptr}, M68040, INSTRUCTION, 0},
+    {{"CINVA", 0xff38, 0xf418, nullptr}, M68040, INSTRUCTION, 0},
+    {{"CPUSHL", 0xff38, 0xf428, nullptr}, M68040, INSTRUCTION, 0},
+    {{"CPUSHP", 0xff38, 0xf430, nullptr}, M68040, INSTRUCTION, 0},
+    {{"CPUSHA", 0xff38, 0xf438, nullptr}, M68040, INSTRUCTION, 0},
+    {{"PFLUSH", 0xffe0, 0xf500, nullptr}, M68040, INSTRUCTION, 0},
+    {{"PTESTW", 0xfff8, 0xf548, nullptr}, M68040, INSTRUCTION, 0},
+    {{"PTESTR", 0xfff8, 0xf568, nullptr}, M68040, INSTRUCTION, 0},
+    // MOVE16 (PRM 4-128): pending #238
+    {{"MOVE16 (xxx).L", 0xffe0, 0xf600, nullptr}, M68040, PENDING, 0},
+    {{"MOVE16 (Ax)+,(Ay)+", 0xfff8, 0xf620, nullptr}, M68040, PENDING, 0},
+};
+
+struct Match {
+    const char* name; // nullptr: not an instruction
+    bool ea;          // whether bits 5-0 are an effective address
+    Kind kind;
+    bool coprocessor; // a coprocessor form: the same for each ID
+    bool ambiguous;   // more than one form fits (an error in the tables)
+};
+
 bool eaAllowed(const char* ea, int op) {
     int mode = (op >> 3) & 7, reg = op & 7;
     if (mode == 7 && reg > 4) return false; // undefined
@@ -256,6 +380,39 @@ const Form* findForm(int op, bool m68010 = false) {
         found = &f;
     }
     return found;
+}
+
+// What op is on a model (a bit of the enum above). Instructions first; then PENDING, then PRIVILEGED
+inline Match findModelForm(int op, unsigned model) { // inline: not every test that includes this uses it
+    Match m = {nullptr, false, INSTRUCTION, false, false};
+    int count = 0;
+    const Form* base = findForm(op, model != M68000);
+    if (base == &kAmbiguous) m.ambiguous = true;
+    if (base) {
+        m.name = base->name;
+        m.ea = base->ea != nullptr;
+        count++;
+    }
+    const ModelForm* other = nullptr;
+    for (const ModelForm& f : kLaterForms) {
+        if (!(f.models & model) || (op & f.form.mask) != f.form.value || (f.form.ea && !eaAllowed(f.form.ea, op)))
+            continue;
+        if (f.cpIds && !(f.cpIds >> ((op >> 9) & 7) & 1)) continue;
+        if (f.kind != INSTRUCTION) {
+            if (!other || f.kind < other->kind) other = &f;
+            continue;
+        }
+        if (++count > 1) m.ambiguous = true;
+        m.name = f.form.name;
+        m.ea = f.form.ea != nullptr;
+        m.coprocessor = f.cpIds != 0 && model != M68040;
+    }
+    if (!count && other) {
+        m.name = other->form.name;
+        m.ea = other->form.ea != nullptr;
+        m.kind = other->kind;
+    }
+    return m;
 }
 
 } // namespace
