@@ -1477,6 +1477,25 @@ void testMorePushes() {
         store(f.a3, f.d3, (f.s3 & 0x60) == 0x40 ? W : L);
         check("the operand", load(one + 0x4ffe), 0x01020304);
     }
+
+    title = "MOVEM on two pages, and a bus error in the first part"; // the instruction starts again
+    startMmu();
+    for (uint32_t i = 0; i < 2; i++) {
+        page(one + (i << 12), 0x02000000 + (i << 12), WRITE_THROUGH);
+        load(one + (i << 12)); // its descriptors
+    }
+    const uint32_t second = in(0x02001000, W);
+    mem.failAt = 0;
+    regs.a[0] = one + 0xffe;
+    regs.d[1] = 0x01020304;
+    exec({0x48d0, 0x0002}); // MOVEM.L D1,(A0)
+    if (faulted("the write", f)) {
+        check("fault address", f.fa, one + 0xffe);
+        check("the second part", in(0x02001000, W), second);
+        handlerRte(); // the core runs the MOVEM in the same step
+        check("PC", regs.pc, CODE + 4);
+        check("the operand", in(0x02000ffe, W) << 16 | in(0x02001000, W), 0x01020304);
+    }
 }
 
 } // namespace
