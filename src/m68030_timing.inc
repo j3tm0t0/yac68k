@@ -237,7 +237,7 @@ template <int MODEL> void Core<MODEL>::walkTime030(int what) {
     Timing020& t = t020_;
     const bool two = what == WALK_LONG || what == WALK_LONG_PAGE || what == WALK_INDIRECT_LONG;
     const int first = two ? t.walkFirst030 : t.walkClocks030, rest = t.walkClocks030 - first;
-    const int bus = first ? first : 2, second = two && rest ? rest : bus;
+    const int bus = first ? first : 2, second = two ? rest : bus;
     const int over4 = second > 4 ? second - 4 : 0, over3 = bus > 3 ? bus - 3 : 0;
     int clocks = 0;
     switch (what) {

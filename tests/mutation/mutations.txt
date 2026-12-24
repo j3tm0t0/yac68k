@@ -1569,7 +1569,7 @@
 
 
 [68030: the second long word of a descriptor takes the time of the first]
-- const int bus = first ? first : 2, second = two && rest ? rest : bus;
+- const int bus = first ? first : 2, second = two ? rest : bus;
 + const int bus = first ? first : 2, second = bus;
 @ m68030/timing_test
 
