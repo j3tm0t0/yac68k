@@ -1164,7 +1164,7 @@ private:
     }
 };
 
-// The handler of an access error with nothing but its frame (UM 8-29): the data of a push, or write-backs 1 and 3. The
+// The handler of an access error with nothing but its frame (UM 8-29): the data of a push, or write-backs 1 to 3. The
 // write-backs go through the cache, as those of a real handler
 void completeWrites() {
     const m68k::Registers inHandler = regs;
