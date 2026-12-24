@@ -501,6 +501,18 @@ template <int MODEL> void Core<MODEL>::rteTiming020(int depth) {
     t.special = c.special;
 }
 
+// An exception that the instruction takes ends the run again by RTE of $B (or after a deferred fetch fault) before its
+// end. What the frame had for that run (the operands to replay, the faulted operand, the stage images) is for it only:
+// the exception's own accesses are not those, and the instruction, when it runs again from memory after the handler,
+// has none of them
+template <int MODEL> void Core<MODEL>::dropRerun020() {
+    replayLeft_ = 0;
+    faultMode_ = FAULT_NONE;
+    movemResume_ = false;
+    imgKey_[0] = imgKey_[1] = 0;
+    fetchHook_ = pfMark_[0] != 0;
+}
+
 template <int MODEL> void Core<MODEL>::endRteUnit020() {
     if (!rteUnitDone_) {
         rteTiming020(0);

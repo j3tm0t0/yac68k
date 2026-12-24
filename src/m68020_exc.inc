@@ -82,6 +82,7 @@ template <int MODEL> void Core<MODEL>::writeFrame020(int format, int vector, uin
 template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc, int idleBefore, int format) {
     t020_.exc = (int16_t)vector; // the unit's time (src/m68020_timing.inc); a unit takes at most one exception here
     t020_.special = true;
+    if (FAULT020) dropRerun020(); // src/m68020_fault.inc
     // 68040: no trace exception after a trap or a format error; its handler has to look at the stacked SR (UM40 8-20).
     // The 68020 stacks both
     if (MODEL == 4 && vector != 9) noTrace_ = true;

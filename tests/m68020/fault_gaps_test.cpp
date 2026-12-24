@@ -428,7 +428,9 @@ void testCallmData() {
 
 // The long word at $1104 fails on its fetch after a copy of `count` bytes (the module's code: NOPs from $1102): the
 // fetch is deferred (UM 5-55), and the fault comes when the opcode at $1104 is used, after the NOP at $1102: $A at
-// the boundary, stacked PC $1104 (UM 6-22). Each read of CALLM is made once
+// the boundary, stacked PC $1104 (UM 6-22). Each read of CALLM is made once. With more completed reads than the log
+// of a run again holds (32 long words: 40 bytes copied) the fault is taken at once instead (README): $B, kind 2, whose
+// RTE is the format error
 void testCallmFetch(uint8_t count) {
     char name[96];
     snprintf(name, sizeof name, "CALLM, %u bytes of arguments, the module's code fails", count);
@@ -441,6 +443,19 @@ void testCallmFetch(uint8_t count) {
     b.failProgCount = 1;
     cpu.step(); // CALLM
     Registers r = regs();
+    if (5 + count > 32) { // 5 reads before the copy, then one for each byte
+        if (!check(name, "taken at once", r.pc, handler(2))) return;
+        check(name, "format $B, vector 2", b.r16(r.ssp + 6), 0xb008);
+        check(name, "stacked PC: CALLM", b.r32(r.ssp + 2), CODE);
+        check(name, "FC and RC", b.r16(r.ssp + 0x0a) & 0xa000, 0xa000);
+        check(name, "kind 2: the log does not fit", b.r16(r.ssp + 8) & 7, 2);
+        const uint32_t sp = r.ssp;
+        cpu.step(); // RTE: the format error
+        r = regs();
+        if (!check(name, "RTE: the format error", r.pc, handler(14))) return;
+        check(name, "below the $B frame", r.ssp, sp - 8);
+        return;
+    }
     if (!check(name, "no exception after CALLM", r.pc, ref.pc)) return;
     check(name, "D7", r.d[7], ref.d[7]);
     check(name, "SSP", r.ssp, ref.ssp);

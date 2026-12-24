@@ -455,6 +455,7 @@ public:
     void rerunFetch020();
     void saveRteTiming020(int depth);
     void endRteUnit020();
+    void dropRerun020();
     void rteTiming020(int depth);
     void trace020(); // the trace exception at the end of a run of an instruction by RTE: a unit of its own
     void keepMovem020();
