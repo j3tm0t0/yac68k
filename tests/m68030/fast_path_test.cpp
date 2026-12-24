@@ -117,6 +117,12 @@ public:
     }
     void access(uint32_t kind, uint32_t a, uint32_t v, int fc, bool write) {
         call(kind, a, v, fc);
+        if (a >> 16 == TABLES >> 16 && events.below(2000) == 0) { // in the middle of a search
+            m68k::MmuRegisters m;
+            cpu.getMmuRegisters(m);
+            m.tc &= 0x7fffffffu;
+            (void)!cpu.setMmuRegisters(m);
+        }
         if (a >> 16 != DEVICE) return;
         if (events.chance(10)) change(); // in the middle of an instruction
         if ((a & 0x1f0) == 0x120) cpu.busError(a, write, fc);
@@ -378,6 +384,10 @@ Result run(uint32_t seed, int steps, bool fastPath, bool fastPages, bool shadows
     m.cpu.setExtension(extension, sizeof extension);
     for (int n = 0; n < PAGES; n++) m.mapPage(n, true, 2), m.mapPage(n, false, 2);
     m.cpu.reset();
+    Registers start;
+    m.cpu.getRegisters(start);
+    start.usp = 0xd000;
+    m.cpu.setRegisters(start);
     for (int i = 0; i < steps; i++) {
         if (m.cpu.halted()) out.halts++, m.restart();
         else if (m.events.chance(1)) m.changeOutside();
@@ -427,10 +437,10 @@ bool same(const Result& a, const Result& b, bool allCalls, uint32_t seed, const 
                (unsigned)(i ? a.records[i - 1].pc : 0));
         const Record* both[2] = {&x, &y};
         for (int k = 0; k < 2; k++)
-            printf("  pc %08x sr %04x mmusr %04x cycles %llu registers %08x atc %08x calls %08x %08x\n", (unsigned)both[k]->pc,
+            printf("  pc %08x sr %04x mmusr %04x cycles %llu registers %08x atc %08x calls %08x %08x\n",
+                   (unsigned)both[k]->pc,
                    both[k]->sr, both[k]->mmusr, (unsigned long long)both[k]->cycles, (unsigned)both[k]->registers,
-                   (unsigned)both[k]->atc,
-                   (unsigned)both[k]->allCalls, (unsigned)both[k]->someCalls);
+                   (unsigned)both[k]->atc, (unsigned)both[k]->allCalls, (unsigned)both[k]->someCalls);
         return false;
     }
     if (a.records.size() == b.records.size() && a.memory == b.memory) return true;

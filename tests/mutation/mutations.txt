@@ -2071,10 +2071,7 @@
 + if (probe) probe->status = mmu::SR_B;
 
 [68030 PLOAD: the old entry stays]
-- const int i = atcFind(la, fc);
-- if (i < ATC_ENTRIES) {
-+ const int i = atcFind(la, fc);
-+ if (false) {
+- if (i < ATC_ENTRIES) dropAtc(i);
 
 [68030 PLOAD: no history bit]
 - atcUsed_ |= (uint32_t)1 << atcLoad(la, fc, (w & 0x200) == 0, ATC_ENTRIES);
@@ -2097,14 +2094,17 @@
 
 [68030 PMOVE to TC: flushes with FD = 1]
 - tc_ = tc;
+- forgetXlat();
 - if (flush) flushAtc();
 + tc_ = tc;
 + flushAtc();
 
 [68030 PMOVE to TC: no flush]
 - tc_ = tc;
+- forgetXlat();
 - if (flush) flushAtc();
 + tc_ = tc;
++ forgetXlat();
 
 [68030 PMOVE to TC: reserved bits kept]
 - uint32_t tc = read<4>(addr) & TC_BITS;
@@ -2477,7 +2477,9 @@
 @ m68030/icache_test
 
 [68030: CI of a page descriptor is not CIOUT]
+- learnEntry(i, la, fc);
 - xlatCi_ = (d & ATC_CI) != 0;
++ learnEntry(i, la, fc);
 + xlatCi_ = false;
 @ m68030/icache_test
 
@@ -4161,14 +4163,9 @@
 @ m68030/fast_path_test
 
 [68030 fast path: an operand across the end of the page]
-- if (i < 0 || offset + S - 1 > last || busLocked_) return nullptr;
-+ if (i < 0 || busLocked_) return nullptr;
+- if (i < 0 || offset + S - 1 > last) return nullptr;
++ if (i < 0) return nullptr;
 @ m68030/fast_path_test
-
-[68030 fast path: an operand in the bus lock]
-- if (i < 0 || offset + S - 1 > last || busLocked_) return nullptr;
-+ if (i < 0 || offset + S - 1 > last) return nullptr;
-= equivalent: only TAS, CAS and CAS2 hold the lock, and none of their operands may use a fast page
 
 [68030 fast path: a read-modify-write access uses a known entry]
 - if (!rmw) {
@@ -4187,10 +4184,10 @@
 + if ((d & ATC_M) == ATC_M && !ttMatch
 @ m68030/fast_path_test
 
-[68030 fast path: an entry with B]
-- if (!(tc_ & TC_E) || (d & ATC_B) || xlatOff_) return;
-+ if (!(tc_ & TC_E) || xlatOff_) return;
-= equivalent: such an entry has taken its bus error before learnEntry()
+[68030 fast path: a Bus callback turns the MMU off during a search]
+- if (!(tc_ & TC_E) || xlatOff_) return;
++ if (xlatOff_) return;
+@ m68030/fast_path_test
 
 [68030 fast path: TT1 does not count for reads]
 - if (!ttMatch(tt0_, la, fc, false, false) && !ttMatch(tt1_, la, fc, false, false)) xlatRead_ |= bit;
