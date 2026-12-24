@@ -523,9 +523,11 @@ third edition, "UM30"):
     with FD = 0 flushes the ATC (transfers to memory and MMUSR do not). A TC with E = 1 that fails the consistency
     check is loaded with E cleared, a CRP or SRP with DT = 0 as it is, and the MMU configuration exception follows
     (vector 56, frame $2 with the next PC and the PMOVE's address; UM30 8-21, 8-22, 9-54, 9-62). Its flush comes before
-    the exception (a choice).
+    the exception (a choice). With TC.E = 1, a CRP with DT = 0 makes each search of its tables end in a bus error, so
+    the stacking of that exception fails and the CPU halts (double fault), unless the supervisor stack is mapped
+    otherwise (a TTx, the SRP with SRE = 1, or an entry that FD = 1 left in the ATC).
   - PFLUSHA, PFLUSH FC,#mask and PFLUSH FC,#mask,<ea>; PLOADR and PLOADW, which search the tables as an access would
-    and load the entry whatever TC.E and TTx are (UM30 9-55).
+    and load the entry whatever TC.E is (UM30 9-55) and whatever TTx are (a choice: the manual speaks of E only).
   - PTEST: level 0 reads the ATC (or reports T for a TTx match) and changes nothing else, not even the history bits
     (a choice); levels 1 to 7 search the tables without writing U or M or loading the ATC, and stop after that many
     descriptors. The MMUSR bits that the manual leaves undefined when I is set are 0. With an address register: the
