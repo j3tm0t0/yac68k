@@ -1027,6 +1027,8 @@ values):
   "valid" or "invalid" (with the MMU configuration exception) when E = 1.
 - Without a row, an instruction takes 2 clocks for each of its bus cycles, at least 1: a coprocessor instruction, and
   RTE that takes the format error.
+- Exception processing that ends in a double fault takes 2 clocks for each of its bus cycles, the last one included,
+  and their wait states; at least 1 clock.
 - The 68EC030 takes the rows of the 68030: PMOVE of AC0 and AC1 those of TT0 and TT1, of ACUSR those of MMUSR,
   PTEST that of level 0.
 - UM30 11-12 times SUBA.L D1,A2 with head 4 and CC 4, where its table (11-41) has 2 and 2 for SUBA.L Rn,An (4 and 4 is

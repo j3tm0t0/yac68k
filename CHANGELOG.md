@@ -146,7 +146,8 @@ the changes listed under "Unreleased".
   the 68040 keeps the 68000's frame until its access error frame. The internal words of $B are the library's own,
   with a version. `sizeof(Cpu)` grows by 296 bytes on a 64-bit host ([README](README.md#cpu-model), #40).
 - 68020 and 68030: the exception processing that ends in a double fault takes time, 3 clocks for each of its bus
-  cycles. It took none, so that `step()` could return 0 ([README](README.md#time-of-the-68020)).
+  cycles on the 68020 and 2 on the 68030, plus wait states. It took none but wait states, so that `step()` could
+  return 0 (README, [68020](README.md#time-of-the-68020) and [68030](README.md#time-of-the-68030)).
 - `CpuState` version 6 also adds `failedFetchNext`, and `failedFetch` holds the first failed fetch of the 68020 and 68030
   as well (#40).
 - The README has a section on the 68020 ([MC68020](README.md#mc68020)): how to switch it on, how it calls the Bus,

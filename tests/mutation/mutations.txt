@@ -1787,6 +1787,10 @@
 - if ((MODEL == 2 || MODEL == 3) && t020_.counting) endHalted020();
 @ cpu_api_test
 
+[68030 timing: a double fault takes the clocks of the 68020]
+- if (MODEL == 3) return chargeUnknown030(); // src/m68030_timing.inc
+@ cpu_api_test
+
 [68020 clocks: a unit without a row does not count the program cycles]
 - int64_t total = 3 * (int64_t)(t020_.data + t020_.fetchCycles);
 + int64_t total = 3 * (int64_t)(t020_.data);

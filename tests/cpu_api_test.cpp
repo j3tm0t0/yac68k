@@ -445,60 +445,72 @@ public:
 };
 
 // The step that ends in a double fault takes time, so that run(1) ends with it, too, and its bus cycles are not free.
-// The 68020 and 68030: 3 clocks for each bus cycle of the exception processing that failed (a choice, README)
+// A choice (README): on the 68020 3 clocks for each bus cycle of the exception processing that failed, on the 68030 2
+// and its wait states: 1 for an asynchronous cycle, also in the first cycle that failed; none for a synchronous one
 void testDoubleFaultTime() {
     static FailingBus bus;
     static m68k::M68040Unit unit;
+    alignas(void*) static unsigned char extension[m68k::Cpu::extensionSize(0)];
     const m68k::Model kModels[] = {m68k::Model::M68000, m68k::Model::M68010, m68k::Model::M68020,
                                    m68k::Model::M68EC020, m68k::Model::M68030, m68k::Model::M68EC030,
                                    m68k::Model::M68LC040, m68k::Model::M68EC040};
     for (m68k::Model model : kModels) {
         if (!m68k::Cpu::modelAvailable(model)) continue;
-        const bool rows = model == m68k::Model::M68020 || model == m68k::Model::M68EC020 ||
-                          model == m68k::Model::M68030 || model == m68k::Model::M68EC030;
-        int halts = 0;
-        // -2: ILLEGAL whose vector and that of the address error are odd. -1: a bus error whose vector is odd. From 0:
-        // a bus error in that bus cycle of the first one's processing, until it does not halt any more
-        for (int k = -2; k < 60; k++) {
-            int took[2] = {0, 0}, cycles[2] = {0, 0};
-            bool halted = false;
-            for (int way = 0; way < 2; way++) {
-                m68k::Cpu cpu(&bus);
-                bus.cpu = &cpu;
-                memset(bus.m, 0, sizeof bus.m);
-                bus.again = -1;
-                bus.since = -1;
-                bus.put(0, 4, 0x8000);
-                bus.put(4, 4, 0x1000);
-                bus.put(8, 4, k < 0 ? 0x2001 : 0x2000);
-                bus.put(12, 4, 0x2001);
-                bus.put(16, 4, 0x2001);
-                for (uint32_t a = 0x1000; a < 0x3000; a += 2) bus.put(a, 2, 0x4e71); // NOP
-                bus.put(0x1002, 2, k == -2 ? 0x4afc : 0x2038); // ILLEGAL, or MOVE.L $5000.W,D0
-                bus.put(0x1004, 2, k == -2 ? 0x4e71 : 0x5000);
-                if (model >= m68k::Model::M68040) CHECK_EQ(cpu.set68040(&unit, nullptr), true);
-                CHECK_EQ(cpu.setModel(model), true);
-                cpu.reset();
-                cpu.step(); // NOP
-                CHECK_EQ(cpu.halted(), false);
-                bus.again = k;
-                bus.cycles = 0;
-                const uint64_t before = cpu.cycles();
-                took[way] = way ? (int)cpu.run(1) : cpu.step();
-                CHECK_EQ(cpu.cycles() - before, took[way]);
-                cycles[way] = bus.cycles;
-                halted = cpu.halted();
-                if (halted && rows && k > -2) CHECK_EQ(took[way], 3 * bus.since);
-                bus.cpu = nullptr;
+        const bool m68020 = model == m68k::Model::M68020 || model == m68k::Model::M68EC020;
+        const bool m68030 = model == m68k::Model::M68030 || model == m68k::Model::M68EC030;
+        for (int sync = 0; sync < (m68030 ? 2 : 1); sync++) {
+            int halts = 0;
+            // -2: ILLEGAL whose vector and that of the address error are odd. -1: a bus error whose vector is odd. From
+            // 0: a bus error in that bus cycle of the first one's processing, until it does not halt any more
+            for (int k = -2; k < 60; k++) {
+                int took[2] = {0, 0}, cycles[2] = {0, 0};
+                bool halted = false;
+                for (int way = 0; way < 2; way++) {
+                    m68k::Cpu cpu(&bus);
+                    bus.cpu = &cpu;
+                    memset(bus.m, 0, sizeof bus.m);
+                    bus.again = -1;
+                    bus.since = -1;
+                    bus.put(0, 4, 0x8000);
+                    bus.put(4, 4, 0x1000);
+                    bus.put(8, 4, k < 0 ? 0x2001 : 0x2000);
+                    bus.put(12, 4, 0x2001);
+                    bus.put(16, 4, 0x2001);
+                    for (uint32_t a = 0x1000; a < 0x3000; a += 2) bus.put(a, 2, 0x4e71); // NOP
+                    bus.put(0x1002, 2, k == -2 ? 0x4afc : 0x2038); // ILLEGAL, or MOVE.L $5000.W,D0
+                    bus.put(0x1004, 2, k == -2 ? 0x4e71 : 0x5000);
+                    if (model >= m68k::Model::M68040) CHECK_EQ(cpu.set68040(&unit, nullptr), true);
+                    CHECK_EQ(cpu.setModel(model), true);
+                    m68k::BusClass cls;
+                    cls.termination = 1; // synchronous, which needs a 32-bit port
+                    cls.portWidth = 32;
+                    if (sync) {
+                        CHECK_EQ(cpu.setExtension(extension, sizeof extension), true);
+                        CHECK_EQ(cpu.setBusClass(0, cls), true);
+                    }
+                    cpu.reset();
+                    cpu.step(); // NOP
+                    CHECK_EQ(cpu.halted(), false);
+                    bus.again = k;
+                    bus.cycles = 0;
+                    const uint64_t before = cpu.cycles();
+                    took[way] = way ? (int)cpu.run(1) : cpu.step();
+                    CHECK_EQ(cpu.cycles() - before, took[way]);
+                    cycles[way] = bus.cycles;
+                    halted = cpu.halted();
+                    if (halted && m68020 && k > -2) CHECK_EQ(took[way], 3 * bus.since);
+                    if (halted && m68030 && k > -2) CHECK_EQ(took[way], sync ? 2 * bus.since : 3 * bus.since + 1);
+                    bus.cpu = nullptr;
+                }
+                CHECK_EQ(took[0], took[1]);
+                CHECK_EQ(cycles[0], cycles[1]);
+                CHECK_EQ(took[0] > 0, true);
+                if (k < 0) CHECK_EQ(halted, true);
+                if (!halted) break;
+                halts++;
             }
-            CHECK_EQ(took[0], took[1]);
-            CHECK_EQ(cycles[0], cycles[1]);
-            CHECK_EQ(took[0] > 0, true);
-            if (k < 0) CHECK_EQ(halted, true);
-            if (!halted) break;
-            halts++;
+            CHECK_EQ(halts >= 5, true);
         }
-        CHECK_EQ(halts >= 5, true);
     }
 }
 
