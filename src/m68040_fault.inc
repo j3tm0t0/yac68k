@@ -55,7 +55,7 @@ template <int MODEL> void Core<MODEL>::rememberSystem040(uint32_t pc) {
 // The registers as before the instruction or the exception
 template <int MODEL> void Core<MODEL>::undoInstr040() {
     M68040Unit& u = *unit040_;
-    if (fpu040_->undo_) fpUndo040(); // src/m68040_fp.inc
+    if (hasFp040() && fpu040_->undo_) undoFp040(); // src/m68040_fp.inc
     if (undo040_ & UNDO_SYSTEM) {
         const uint16_t sr = u.undoSr_;
         tflag_ = (sr & 0x8000) != 0;
@@ -290,10 +290,9 @@ template <int MODEL> bool Core<MODEL>::fetchLong040(uint32_t addr, int fc) {
 template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::fetchPhysical040(uint32_t pa, int fc) {
     CycleClass c;
     const uint8_t* p = cyclePage(pa, fc, false, c);
-    t020_.fetching = true; // the timing counts it as a prefetch, as in fetchLong020()
+    t020_.fetching = true; // for the timing (src/m68040_timing.inc)
     chargeCycle(c, 4, false);
     t020_.fetching = false;
-    t020_.fetchLongs++;
     if (p) {
         p += pa & 0xffff;
         holdData_ = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
@@ -473,23 +472,25 @@ template <int MODEL> void Core<MODEL>::restartPush040() {
 // ---------------------------------------------------------------- RTE
 
 // RTE of frame $7 at sp, whose first two long words are hi and lo (UM40 8-25, 8-27, 8-30). More than one continuation
-// bit is undefined; here the first of CP, CU, CT and CM counts (a choice)
+// bit is undefined; here the first of CP, CU, CT and CM counts (a choice). Without the FPU nothing is pending for CP,
+// and CU gives frame $4, whose address of the faulted instruction is not in frame $7: it gets the stacked PC (a choice)
 template <int MODEL> void Core<MODEL>::rteAccess040(uint32_t sp, uint32_t hi, uint32_t lo) {
     const uint32_t ea = read<4>(sp + 8);
     const uint32_t ssw = read<2>(sp + 12);
     int vector = 0, format = 2;
     if (ssw & SSW_CP) {
-        vector = fpu040_->calls_->pendingPostInstruction(*fpu040_);
+        if (hasFp040()) vector = fpu040_->calls_->pendingPostInstruction(*fpu040_);
         format = 3;
     } else if (ssw & SSW_CU) {
         vector = 11;
+        if (!hasFp040()) format = 4;
     } else if (ssw & SSW_CT) {
         vector = 9;
     }
     a_[7] = sp + 60;
     setSR((uint16_t)(hi >> 16));
-    if (vector) { // its frame goes where the last 6 words of this one are, if the SR has the same S and M
-        fpException040(format, vector, hi << 16 | lo >> 16, ea);
+    if (vector) { // its frame goes where the last words of this one are, if the SR has the same S and M
+        fpException040(format, vector, hi << 16 | lo >> 16, ea, hi << 16 | lo >> 16);
         return;
     }
     const bool movem = (ssw & (SSW_CP | SSW_CU | SSW_CT | SSW_CM)) == SSW_CM;
@@ -549,7 +550,9 @@ template <int MODEL> void Core<MODEL>::skipEa040(int mode, int reg) {
     if (mode < 5) return;
     const uint16_t ext = readExt();
     if (mode == 7 && reg == 1) readExt();
-    if ((mode == 6 || (mode == 7 && reg == 3)) && (ext & 0x0100)) {
+    const bool pc = mode == 7 && reg == 3;
+    if (mode == 6 || pc) noteIndexed040(ext, pc); // for the timing, as indexed020()
+    if ((mode == 6 || pc) && (ext & 0x0100)) {
         const int base = (ext >> 4) & 3, outer = ext & 3; // 0, 1: none, 2: a word, 3: a long word
         for (int n = (base > 1 ? base - 1 : 0) + (outer > 1 ? outer - 1 : 0); n > 0; n--) readExt();
     }

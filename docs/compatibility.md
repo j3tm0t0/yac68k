@@ -72,16 +72,16 @@ affected.
 In progress in 1.1 (and on `main` after 1.1, also the 68030, the 68040 and the 68060):
 
 - The 68020 and 68EC020: `Model::M68020`, `Model::M68EC020` and the CMake option `YAC68K_WITH_68020` (off by default).
-- After 1.1, the 68030: `Model::M68030`, the CMake option `YAC68K_WITH_68030` (off by default), `MmuRegisters` with
-  `Cpu::getMmuRegisters()` and `setMmuRegisters()`, `MmuState` and `Cache030State` with the functions that save and load
-  them, and the 68030's bits of `ControlRegisters::cacr`.
+- After 1.1, the 68030 and 68EC030: `Model::M68030`, `Model::M68EC030`, the CMake option `YAC68K_WITH_68030` (off by
+  default), `MmuRegisters` with `Cpu::getMmuRegisters()` and `setMmuRegisters()`, `MmuState` and `Cache030State` with
+  the functions that save and load them, and the 68030's bits of `ControlRegisters::cacr`.
 - After 1.1, `Cpu::translate()` with `Translation`, `TranslationFault`, `TranslationSource` and `CacheMode`, and
   `Bus::peek32()`.
-- After 1.1, the 68040: `Model::M68040`, the CMake option `YAC68K_WITH_68040` (off by default), `Cpu::set68040()` with
-  `M68040Unit` (`yac68k/m68040.h`) and `M68040Fpu` (`yac68k/m68040_fpu.h`), the library of the FPU (the CMake target
-  `yac68k::fpu_040`, `YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`), `Mmu040Registers` with
-  `Cpu::getMmu040Registers()` and `setMmu040Registers()`, `Cpu::hasDirtyCacheLines()`,
-  `Cpu::cacheSnoopRead()` and `cacheSnoopWrite()`.
+- After 1.1, the 68040, 68LC040 and 68EC040: `Model::M68040`, `Model::M68LC040`, `Model::M68EC040`, the CMake option
+  `YAC68K_WITH_68040` (off by default), `Cpu::set68040()` with `M68040Unit` (`yac68k/m68040.h`) and `M68040Fpu`
+  (`yac68k/m68040_fpu.h`), the library of the FPU (the CMake target `yac68k::fpu_040`, `YAC68K_FPU_040_SOURCES`,
+  `YAC68K_FPU_040_SRCS`), `Mmu040Registers` with `Cpu::getMmu040Registers()` and `setMmu040Registers()`,
+  `Cpu::hasDirtyCacheLines()`, `Cpu::cacheSnoopRead()` and `cacheSnoopWrite()`.
 - After 1.1, the 68060: `Model::M68060`, the CMake option `YAC68K_WITH_68060` (off by default), `Cpu::set68060()` with
   `M68060Unit` (`yac68k/m68060.h`) and `M68060Fpu` (`yac68k/m68060_fpu.h`), `Mmu060Registers` with
   `Cpu::getMmu060Registers()` and `setMmu060Registers()`, `Control060Registers` with `Cpu::getControl060Registers()` and

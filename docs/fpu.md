@@ -89,6 +89,8 @@ concern the CPU are [below](#in-the-cpu).
 
 A program gives a `Cpu` this FPU as an `M68040Fpu` ([README](../README.md#mc68040)). The core calls it through
 pointers that its constructor sets, so a 68040 build of the core does not need the library `yac68k::fpu_040` to link.
+The MC68LC040 and MC68EC040 have no FPU: their FP instructions are left to software
+([README](../README.md#mc68040)).
 
 A program that uses only this FPU does not link the transcendental functions, packed decimal or the constants of
 FMOVECR.
@@ -125,6 +127,20 @@ Where the manual leaves something open:
 | RTE from a frame $3 with another post-instruction exception pending | taken at once (UM40 8-23), without the address in its frame | the address in the old frame |
 | Bus error in a write | the PC depends on the pipeline (UM40 8-7) | every FP instruction runs again, FScc and FSAVE too; the write is also in the frame $7 |
 | T1 T0 = 01 | traces FMOVEM, FSAVE, FRESTORE, FDBcc and FBcc if it branches (UM40 8-10) | a move of two or three control registers counts as FMOVEM, of one it does not; FNOP is not traced |
+
+### Its times
+
+`Fpu040::clocks()` (`src/fpu_040.cpp`) has the times of UM40 10.7.3: the sum of the conversion, execution and
+normalization stage of the last instruction, rounded up to a whole clock. For a stage that is busy longer than its
+result takes ("2(3)"), the time in parentheses counts only for the last one. The core lets the next FP instruction wait
+for the end; the stages of two instructions do not overlap. Choices where the table has no row:
+
+| Case | Here |
+|---|---|
+| FTST | as FMOVE with extended precision |
+| FSGLMUL, FSGLDIV | as FMUL, FDIV |
+| An operation on an integer operand | as FMOVE of the integer, then the operation on registers |
+| An operand of a type that the chip does not support | as a NAN; a packed decimal one with extended precision |
 
 ## The FPU of the MC68060
 

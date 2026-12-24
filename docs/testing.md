@@ -121,7 +121,8 @@ cd build && ctest
   of all 4,096 line F words, with and without a coprocessor; then the dialog of each response primitive, the
   conditional instructions, cpSAVE and cpRESTORE, frames $0, $2 and $9 with RTE, trace, interrupts while the
   coprocessor is busy, bus errors and saving the state in the middle of a dialog. All accesses to the coprocessor are
-  compared in their order
+  compared in their order. `m68030_coprocessor_dialog_test` (with `YAC68K_WITH_68030` as well) runs the dialogs on the
+  68030
 - `m68020_coprocessor_model_change_test` (with `YAC68K_WITH_68020`): a change of model while a coprocessor instruction
   waits, between every pair of models: the instruction is given up and runs again from its first word; `setModel()` to
   the same model changes nothing; `loadState()` into a `Cpu` of any model takes the dialog, or none, from the state
@@ -186,6 +187,10 @@ cd build && ctest
   worked examples; RTE of every frame, also behind throwaway frames; instructions of a scripted coprocessor, and line F
   without one; the overlap in `CpuState`; and that `Cpu::cycles()` never goes back, also with faults, STOP and a halted
   CPU
+- `m68030_ec_test` (with `YAC68K_WITH_68030`): the MC68EC030, from the Programmer's Reference Manual: every command word
+  of coprocessor ID 0 and every operation word in both modes, PMOVE of its three registers with each bit, 100,000 PTEST
+  against a match written from the manual, cache inhibit, no translation, `setModel()` and `loadState()`,
+  its caches and registers in `Cache030State` and `MmuState`, and `translate()`
 - `m68040_fast_path_test` (with `YAC68K_WITH_68040`): the same as `m68030_fast_path_test` for the 68040, on the same
   machine (`tests/m68030/fast_path_machine.h`): pages of 4 and 8 KB, the four TTRs, PFLUSH, PTEST, CINV, CPUSH, MOVE16
   and both caches. It compares both ATCs, the replacement counters, the tags of the
@@ -260,7 +265,13 @@ cd build && ctest
   instruction (`tests/m68040/fpu_core_model.h`) written from the manuals by an author who did not know the code. Literal
   cases for each exception with its frame, then 600,000 random instructions on one FPU: random command words, addressing
   modes, conditions, FSAVE, FRESTORE, RTE and trace, many with a bus error at any byte that the instruction uses, and
-  with a change of tasks in between that the program must not notice
+  with a change of tasks in between that the program must not notice. At the end every line F word, and the command
+  words with every addressing mode (one for all that differ only in the FP register or in bits without a function), on
+  an MC68LC040 next to the MC68040: which words are FP instructions, and the addresses in frame `$4`. Saved states
+  between the MC68040 and the two models without an FPU
+- `m68040_lc_ec_test` (with `YAC68K_WITH_68040`): the MC68LC040 and MC68EC040, in a program without the library of the
+  FPU. Frame `$4` of every kind of FP instruction and its RTE, faults and resets without an FPU, the access control
+  registers, and what the MC68EC040 does not do: table searches, 8 Kbyte pages, PFLUSH, PTEST
 - `m68040_fp_software_test` (with `YAC68K_WITH_68040` and `YAC68K_WITH_68020`): programs on the MC68040 with a small
   floating-point support package (`tests/m68040/fp_software.h`), written only from the manuals. It finishes
   unimplemented instructions, unsupported operands, overflow, underflow and FMOVE to an integer from the stack frame,
@@ -279,6 +290,11 @@ cd build && ctest
   exceptions, locked accesses, table searches, cache inhibit, and bus errors in each long word of a fill or push with the
   frame. 48,000 random accesses against a model of the data cache (`tests/m68040/cache_model.h`), and random programs in
   all cache modes, half of them with bus errors, that must end as the same program without caches
+- `m68040_timing_test` (with `YAC68K_WITH_68040`): the clocks of the 68040. The tables of its User's Manual, section 10,
+  are in `tests/m68040/timing_tables.h`, typed from the pages by themselves and not from the core. Every row and
+  addressing mode runs from the caches after an empty and after a full pipeline, and what it leaves to the next
+  instruction is measured. Then the examples of the manual's figures, the bus (misses, lines, writes, pushes, table
+  searches), the FPU's times and its work beside the integer unit, exceptions, and a run of all first words
 - `m68040_cache_ops_test` (with `YAC68K_WITH_68040`): CINV, CPUSH and MOVE16 of the MC68040, from the manuals in the
   same way. Every scope and cache with clean and dirty lines, MOVE16 with every state of both lines and in every cache
   mode, each form with A7 and a bus error in each long word, page faults, and random operations, half of them with bus
@@ -301,14 +317,15 @@ cd build && ctest
   with the same option.
 - `tests/fpu_decimal_proof.py` (not a ctest test; Python 3, runs in CI): proves that the conversions from and to packed
   decimal round correctly for every operand. `tests/fpu_reduction_proof.py` does the same for the reduction of angles.
-- `hello`, `board`, `mc68881`, `fastpages_savestate`, and with the 68010 `m68010_paging`: the examples.
+- `hello`, `board`, `mc68881`, `fastpages_savestate`, `m68020_example`, `m68030_example`, and with the
+  68010 `m68010_paging`: the examples.
 - `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per instruction)
-  and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles] [model]` runs
-  a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages) on the
-  model (68000, 68010, 68020 or 68040; default 68000), to compare two builds or two models by the instructions retired
-  (`/usr/bin/time -l` on macOS, `perf stat` on Linux), which a busy machine disturbs less than the time. `68020c` and
-  `68040c` have the caches on, `68040m` the MMU, and `68040cm` both. Do not compare the 68040's forms with each other by
-  `fixed`: their cycles per instruction differ.
+  and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles] [model]`
+  runs a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages), to
+  compare two builds or two models by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux),
+  which a busy machine disturbs less than the time. The model is 68000 (the default), 68010, 68020, 68030 or 68040.
+  `68020c`, `68030c` and `68040c` have the caches on, `68030m` and `68040m` the MMU, `68030cm` and `68040cm` both. Do
+  not compare the forms of one model with each other by `fixed`: their cycles per instruction differ.
 - `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
   ([Speed](fpu.md#speed)).
 - `yac68k_mmu_bench` (with `YAC68K_WITH_68030` or `YAC68K_WITH_68040`; not a ctest test): the speed of these models with
@@ -359,7 +376,8 @@ With `-DYAC68K_SST_DIR=DIR` for SingleStepTests/m68000.
 
 `tests/coverage/run.sh SST_DIR` measures the line and branch coverage of `src/` and `include/` with Clang and llvm-cov,
 and which of the instruction opcodes of each model (68000, 68010, 68020, 68030, 68040; `opcode_test --list MODEL`) were
-executed; a coprocessor form counts once, whatever its ID. For the FPU, `mc68881_test` checks itself that every kind of
+executed (what an MC68LC040 or MC68EC040 runs does not count for the 68040); a coprocessor form counts once, whatever
+its ID. For the FPU, `mc68881_test` checks itself that every kind of
 command ran, not every command word. Once for the unit tests alone (without `hello`) and once for the unit tests and
 SingleStepTests/m68000 together.
 The report goes to `build-coverage/report`: `summary.md`, the annotated source as HTML and text, and `gaps-*.txt` with
