@@ -363,11 +363,10 @@ cd build && ctest
 - `ftest`: the FPU test of the same package on the 68020 and the 68030, those in the build, with the library's MC68881
   and MC68882, without and with execution times: FMUL, FABS, FADD, FDIV, FSIN, FTAN, FMOVECR, FScc, FDBcc, FTRAPcc,
   FMOVEM, immediate, packed, denormalized and unnormalized operands, and the six arithmetic exceptions. The script above
-  downloads it too; the test is added with `-DYAC68K_FTEST_SA=FILE`. Three kinds of results are not as the MC68060
+  downloads it too; the test is added with `-DYAC68K_FTEST_SA=FILE`. Two kinds of results are not as the MC68060
   has them; the runner lists each with its reason, and fails if one is missing or another one comes: FPIAR while all
-  exceptions are disabled, FSIN of pi, and the condition codes after an enabled SNAN, OPERR or DZ. `ftest` enables the
-  exceptions, but never lets one be taken; `m68020_fpu_test` and
-  `m68020_fpu_context_test` do.
+  exceptions are disabled, and FSIN of pi. `ftest` enables the exceptions, but never lets one be taken; `m68020_fpu_test`
+  and `m68020_fpu_context_test` do.
 
 What the expected values rest on, where SingleStepTests/m68000 has no data:
 

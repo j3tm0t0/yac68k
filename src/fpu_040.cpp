@@ -268,14 +268,14 @@ void Fpu040::operate(const Command& c, const uint32_t data[3]) {
     }
     fpsr_ = withExceptions(fpsr_, context.exc);
     const uint8_t trapping = enabled(context.exc, kOvfl | kUnfl);
-    // Only an inexact result is stored although the instruction traps (UM 9-37)
-    if (!(trapping & ~(kInex2 | kInex1))) {
-        if (writes) {
-            codes = conditionCodes(r);
-            fp_[n] = r;
-        }
+    // The condition codes are set at the end of every operation (UM 9.2.3.1), also if the register is not modified. Not with
+    // OVFL and UNFL: the software for them makes the result
+    if (!(trapping & (kOvfl | kUnfl))) {
+        if (writes) codes = conditionCodes(r);
         fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)codes << 24;
     }
+    // Only an inexact result is stored although the instruction traps (UM 9-37)
+    if (writes && !(trapping & ~(kInex2 | kInex1))) fp_[n] = r;
     if (!trapping) return;
     const int vector = vectorOf(trapping);
     if (!(trapping & (kOvfl | kUnfl | kInex2))) { // SNAN, OPERR, DZ: the operands are what the handler needs

@@ -9,6 +9,10 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- Condition codes of FPSR after an enabled SNAN, OPERR or DZ with an FP register as destination: they are now those of
+  the result without the trap, on the MC68881, MC68882, MC68040 and MC68060, on the last one also after an inexact
+  result that is not stored. The register stays unchanged, as before; the codes did too
+  ([docs/fpu.md](docs/fpu.md#where-the-manuals-contradict-each-other-or-say-nothing), #280).
 - `examples/m68020_fpu.cpp` and a README section show the 68020 with an MC68881 or MC68882 on its Bus. `ftest`, the FPU
   test of Motorola's M68060 Software Package, runs on the 68020 and the 68030 with both chips; the CMake option is
   `YAC68K_FTEST_SA` ([README](README.md#an-fpu-for-the-68020), #89).
