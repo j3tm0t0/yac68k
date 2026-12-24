@@ -117,6 +117,10 @@ cd build && ctest
   with cache modes and CACR bits that change while it runs, and with bus errors, also on pushes and buffered writes. The
   reference is the same core without caches, so it tests the caches, not the instructions. Arguments: the number of
   programs and the first one.
+- `m68060_timing_tables_test` (in every build; `tests/m68060/`): the copy of the MC68060's instruction timing for the
+  tests (`timing_tables.h`, every row of Table 10-1 to 10-26 of its User's Manual, the stalls and the misses) checked
+  against itself, the manual's examples and the exception frames. It has no code of the library and does not test it.
+  The rows that look like misprints of the manual are listed in the test.
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
   from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
   MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code
