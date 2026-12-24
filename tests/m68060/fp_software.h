@@ -81,6 +81,14 @@ public:
         }
     }
 
+    // Whether an instruction with a result in an FP register is one that software() does. Its first two words
+    static bool missing(uint16_t op, uint16_t word) {
+        const int format = word >> 10 & 7;
+        if (word >> 13 == 2 && format == 7) return true; // FMOVECR
+        if (word >> 13 == 2 && (format == 3 || (format == 2 && (op & 0x3f) == 0x3c))) return true;
+        return software(word & 0x7f);
+    }
+
 private:
     static const int kStateLongs = 3; // UM 6-35
     Ram* ram_ = nullptr;
@@ -157,7 +165,7 @@ private:
     // The next FP instruction has been reached, but it is not executed yet
     void hardware(Image& i) {
         const int opclass = word_ >> 13;
-        const bool finished = i.vector != 55 && missing();
+        const bool finished = i.vector != 55 && missing(op_, word_);
         const bool result = i.vector == 51 || i.vector == 53 || i.vector == 55 || (i.vector == 49 && opclass == 2);
         if (finished || !result) { // SNAN and OPERR have no result (UM 6-26, 6-28)
             pass(i, i.vector, true);
@@ -183,13 +191,6 @@ private:
         } else {
             leave(i, false);
         }
-    }
-    // Whether the instruction at FPIAR is one that software() does
-    bool missing() const {
-        const int opclass = word_ >> 13, operation = word_ & 0x7f;
-        if (opclass == 2 && format() == 7) return true;                                      // FMOVECR
-        if (opclass == 2 && (format() == 3 || (format() == 2 && immediate()))) return true;
-        return software(operation);
     }
     static bool software(int operation) { // UM Table 6-11
         switch (operation) {

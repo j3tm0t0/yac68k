@@ -21,6 +21,12 @@ public:
     FpPackage package;
     Soft() { ready_ = cpu.set68060(&unit_, &fpu_) && cpu.setModel(m68k::Model::M68060); }
 
+    // UM 6-37. INEX only: undefined
+    void compareOperand(Comparison& c, const char* name, const Event& a, const Event& b) const override {
+        if (b.vector < 50 || b.vector > 54) return;
+        c.checkExtended(name, "operand in the state frame", a.operand, b.operand);
+    }
+
 protected:
     void start() override {
         package.code.install(ram, kPackage);
@@ -35,14 +41,15 @@ protected:
         package.handle(ram, sp);
         if (package.accruedUnknown) unknownStatus = 0x20;
     }
-    int stateLongs(uint32_t) const override { return 3; } // UM 6-35
+    int longsOf(uint32_t) const override { return 3; } // UM 6-35
     uint32_t nullLongs() const override { return 3; }
     bool leave(Image&) override { return false; } // UM 6-37: it is quicker to discard the frame
-    void describe(const Image& i, Event& e) const override {
-        // UM 6-37. INEX only: undefined
-        e.hasOperand = i.vector >= 50 && i.vector <= 54;
+    void describe(Image& i, Event& e) override {
         e.operand = Extended{(uint16_t)(i.state[0] >> 16), (uint64_t)i.state[1] << 32 | i.state[2]};
-        e.unfinished = i.vector == 9 && (i.state[0] & 0xff00) == 0xe000;
+        const uint16_t word = (uint16_t)ram.get(i.fpiar + 2, 2);
+        e.unfinished = i.vector == 9 && (i.state[0] & 0xff00) == 0xe000 &&
+                       !FpPackage::missing((uint16_t)ram.get(i.fpiar, 2), word);
+        e.destination = word >> 7 & 7;
         // UM Table 6-10, 8-20
         const bool either = i.vector >= 49 && i.vector != 50 && i.format == 3;
         e.wrongFrame = i.format != (i.vector < 48 ? 2 : 0) && !either;
@@ -262,6 +269,7 @@ int main(int argc, char**) {
     }
     Comparison c(soft, reference);
     testLiterals(c);
+    testRoundedMinimum(c);
     testCases(c);
     testFalseUnderflow(c);
     testUnsupported(c);

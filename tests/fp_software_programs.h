@@ -7,8 +7,13 @@
 //   rounding modes and enabled exceptions, in user and supervisor mode, some with trace. On the chip a change of tasks
 //   (FSAVE, FMOVEM, a null frame, FRESTORE) can come between any two instructions, also of the handlers
 //
-// Compared at each exception that a user's handler or the trace handler gets: vector, SR, PC, all registers, and the
-// operand in the state frame. At the end: all registers and the memory.
+// Compared at each exception that a user's handler or the trace handler gets: vector, SR, PC, SSP, all registers, and
+// the operand or intermediate result in the state frame. At the end: all registers and the memory of the program. Not
+// compared, because the chips differ:
+// - FPIAR, except in a handler for an FP exception
+// - for a trace handler that comes before a pending exception is dealt with: the destination register of that
+//   instruction, and in FPSR what it still changes
+// - SSP and memory below it; what Machine::compareOperand() of the chip leaves out
 //
 // UM40: M68040 User's Manual, UM60: M68060 User's Manual, UM881: MC68881/MC68882 User's Manual, PRM: M68000 Family
 // Programmer's Reference Manual.
@@ -31,28 +36,32 @@ const uint32_t kPackage = 0x10000, kUser = 0x10100, kTrace = 0x10200, kTask = 0x
 struct Event { // what a handler of the user sees
     int vector;
     uint16_t sr;
-    uint32_t pc, address;
+    uint32_t pc, address, ssp;
     uint32_t fpcr, fpsr, fpiar, usp, integers[15];
     Extended fp[8];
-    bool hasOperand; // the operand in the state frame is defined
-    Extended operand;
-    bool unfinished; // a trace handler that comes before the software has corrected the result
-    bool sameFpiar;  // FPIAR is that of the MC68881
+    // The rest is from Machine::describe()
+    Extended operand;       // or intermediate result, in the state frame
+    bool unfinished;        // the state frame has an exception that nobody has dealt with yet
+    int destination;        // of that instruction, or -1
+    bool software;          // the package gives an intermediate result for INEX alone
+    bool sameFpiar;         // FPIAR is that of the MC68881
+    bool wrongFrame;        // a stack frame that the chip does not have for this vector
     uint32_t unknownStatus; // Machine::unknownStatus at this time
-    bool wrongFrame; // a stack frame that the chip does not have for this vector
 };
+
+class Comparison;
 
 // --- A machine with a CPU. The derived classes have the chips
 
 class Machine : public m68k::Bus {
 public:
-    static const int kEvents = 64;
+    static const int kEvents = 256;
     m68k::Cpu cpu;
     Ram ram;
     Event events[kEvents];
     int eventCount;
     unsigned long tasks; // changes of tasks
-    int stop;            // 0: the program has ended, a vector without a handler, or -1
+    int stop; // the vector of an exception that should not come, -1: the program does not end, -2: too many events
     uint32_t unknownStatus; // bits of FPSR that the software cannot know from here on in this program
 
     Machine() : cpu(this), eventCount(0), tasks(0), stop(0), unknownStatus(0) { memset(ram.m, 0, sizeof ram.m); }
@@ -79,7 +88,7 @@ public:
         for (uint32_t i = nullLongs(); i < 3; i++) ram.put(kSpoil + 2 * i, 2, 0x4e71); // NOP
         ram.put(kSpoil + 26, 4, task_.restore);
         for (uint32_t v = 48; v < 55; v++) ram.put(kUserVectors + 4 * v, 4, user_.entry);
-        ram.put(kUserVectors + 4 * 7, 4, user_.entry); // TRAPcc, FTRAPcc
+        ram.put(kUserVectors + 4 * 7, 4, trace_.entry); // FTRAPcc: only recorded
         ram.put(kUserVectors + 4 * 9, 4, trace_.entry);
         ram.put(4 * 26, 4, task_.entry);
         for (uint32_t v = 0; v < 61; v++) {
@@ -93,8 +102,6 @@ public:
         cpu.reset();
         m68k::Registers r;
         cpu.getRegisters(r);
-        for (uint32_t& d : r.d) d = 0;
-        for (uint32_t& a : r.a) a = 0;
         r.usp = kUsp0;
         r.sr = sr;
         r.pc = kCode;
@@ -112,6 +119,7 @@ public:
             const bool hook =
                 pc == kPackage + kHook || pc == kUser + kHook || pc == kTrace + kHook || pc == kTask + kHook;
             if (hook) work(pc - kHook);
+            if (stop) return;
             const bool interrupt = !hook && interrupts && interrupts->below(24) == 0;
             if (interrupt) cpu.setIPL(2);
             cpu.step();
@@ -128,6 +136,9 @@ public:
     void write16(uint32_t a, uint16_t v, int) override { ram.put(a, 2, v); }
     void write32(uint32_t a, uint32_t v, int) override { ram.put(a, 4, v); }
 
+    // What the user's handler finds in the state frame of the chip
+    virtual void compareOperand(Comparison&, const char*, const Event&, const Event&) const {}
+
 protected:
     bool ready_ = false;
 
@@ -135,10 +146,10 @@ protected:
     virtual bool needsSoftware(int) const { return false; }    // whether a vector leads to the package
     virtual void beforeInstruction(uint32_t) {}                // of the program; its address
     virtual void runPackage(uint32_t) {}                       // sp
-    virtual int stateLongs(uint32_t format) const = 0;         // of a state frame, by its first long word
+    virtual int longsOf(uint32_t format) const = 0;            // of a state frame, by its first long word
     virtual uint32_t nullLongs() const { return 1; }           // of a null frame
     virtual bool leave(Image& i) = 0;                          // a user's handler: restore its state?
-    virtual void describe(const Image& i, Event& e) const = 0; // the last four members of Event
+    virtual void describe(Image& i, Event& e) = 0;             // the last members of Event
     virtual bool tracesByHandler() const { return true; }      // UM40 8-20, UM60 8-11: the chip does not
 
 private:
@@ -153,7 +164,7 @@ private:
             return;
         }
         Image i;
-        i.load(ram, sp, stateLongs(ram.get(sp + kReserved + kState, 4)));
+        i.load(ram, sp, longsOf(ram.get(sp + kReserved + kState, 4)));
         if (entry == kTask) {
             tasks++;
             i.store(ram, sp, task_, true, task_.restore + kExitRte);
@@ -177,23 +188,29 @@ private:
     }
 
     void record(const Image& i) {
-        if (eventCount == kEvents) return;
+        if (eventCount == kEvents) {
+            stop = -2;
+            return;
+        }
         Event& e = events[eventCount++];
         e.vector = i.vector;
         e.sr = i.sr;
         e.pc = i.pc;
         e.address = i.address;
+        e.ssp = i.at + (i.format == 0 ? 8 : i.format == 9 ? 20 : 12);
         e.fpcr = i.fpcr;
         e.fpsr = i.fpsr;
         e.fpiar = i.fpiar;
         e.usp = i.usp;
         memcpy(e.integers, i.integers, sizeof e.integers);
         memcpy(e.fp, i.fp, sizeof e.fp);
-        e.hasOperand = e.unfinished = e.wrongFrame = false;
+        e.operand = Extended{0, 0};
+        e.unfinished = e.software = e.wrongFrame = false;
+        e.destination = -1;
         e.sameFpiar = true;
         e.unknownStatus = unknownStatus;
-        e.operand = Extended{0, 0};
-        describe(i, e);
+        Image copy = i;
+        describe(copy, e);
     }
 };
 
@@ -207,14 +224,14 @@ public:
 protected:
     void start() override { fpu_.reset(); }
     // UM881 Figure 6-4: null, and idle with 28 bytes
-    int stateLongs(uint32_t format) const override { return format >> 16 == 0x1f18 ? 7 : 1; }
+    int longsOf(uint32_t format) const override { return format >> 16 == 0x1f18 ? 7 : 1; }
     bool leave(Image& i) override {
         if (i.stateLength == 7) i.state[6] |= (uint32_t)1 << 27; // UM881 6-33: no exception is pending
         return true;
     }
     bool tracesByHandler() const override { return false; }
-    void describe(const Image& i, Event& e) const override { // UM881 6-8 to 6-14
-        e.hasOperand = i.vector >= 50 && i.vector <= 54;
+    void describe(Image& i, Event& e) override { // UM881 6-28: the exceptional operand
+        if (i.stateLength != 7) return;
         e.operand = Extended{(uint16_t)(i.state[2] >> 16), (uint64_t)i.state[3] << 32 | i.state[4]};
     }
 
@@ -332,18 +349,26 @@ private:
         check(what, "SR", a.sr, b.sr);
         check(what, "frame that the vector does not have", a.wrongFrame, 0);
         check(what, "FPCR", a.fpcr, b.fpcr);
-        // The trace handler can come before the end of an instruction whose exception is pending
-        if (!a.unfinished) check(what, "FPSR", a.fpsr & ~a.unknownStatus, b.fpsr & ~a.unknownStatus);
+        // A trace handler can come before the end of an instruction whose exception is pending: then the condition
+        // codes and EXC are not final, and bits of the accrued byte can still come
+        const uint32_t known = ~a.unknownStatus;
+        if (a.unfinished) {
+            check(what, "quotient byte", a.fpsr & 0xff0000, b.fpsr & 0xff0000);
+            check(what, "accrued bits that are too many", a.fpsr & ~b.fpsr & 0xff & known, 0);
+        } else {
+            check(what, "FPSR", a.fpsr & known, b.fpsr & known);
+        }
         // The MC68881 asks for the address of an instruction only if exceptions are enabled (UM881 7-6), the other
         // chips always keep it (UM40 9-6, UM60 6-7). So FPIAR is only the same after an exception
-        if (b.vector == 9 || b.vector == 7) check(what, "address in the frame", a.address, b.address);
+        if (b.vector < 48) check(what, "address in the frame $2", a.address, b.address);
         else if (a.sameFpiar) check(what, "FPIAR", a.fpiar, b.fpiar);
         check(what, "USP", a.usp, b.usp);
+        check(what, "SSP before the exception", a.ssp, b.ssp);
         for (int n = 0; n < 15; n++) check(what, n < 8 ? "Dn" : "An", a.integers[n], b.integers[n]);
-        for (int n = 0; n < 8 && !a.unfinished; n++) checkExtended(what, "FPn", a.fp[n], b.fp[n]);
-        if (a.hasOperand && b.hasOperand) {
-            checkExtended(what, "operand in the state frame", a.operand, b.operand);
+        for (int n = 0; n < 8; n++) {
+            if (!a.unfinished || n != a.destination) checkExtended(what, "FPn", a.fp[n], b.fp[n]);
         }
+        soft.compareOperand(*this, what, a, b);
     }
 };
 
@@ -485,18 +510,58 @@ inline void testLiterals(Comparison& c) {
                     c.check(what, "stacked PC", e.pc, next); // of the FNOP
                     c.check(what, "FPIAR", e.fpiar, at);
                     c.check(what, "EXC and AEXC", e.fpsr & 0xffff, l.fpsr & 0xffff);
+                    if (l.vector == 49 && e.software) { // only emulated instructions; a choice of the package
+                        const fpu_cases::Words w = fpu_cases::wordsOf(e.operand);
+                        for (int i = 0; i < 3; i++) c.check(what, "result in the state frame", w.w[i], l.want[i]);
+                    }
                 }
-                if (enabled) continue;
+                // An enabled SNAN, OPERR or DZ leaves an FP register and the condition codes alone (UM881 6-7, 6-8,
+                // 6-14)
+                const bool kept = enabled && l.where == Literal::kFp0 && l.vector >= 50 && l.vector != 51 &&
+                                  l.vector != 53;
+                const fpu_cases::Words before = fpu_cases::wordsOf(l.fp0);
                 m68k::Registers r;
                 m->cpu.getRegisters(r);
                 const uint32_t from = l.where == Literal::kFp0 ? kResults : kStored;
                 for (int i = 0; i < (l.where == Literal::kD0 ? 1 : 3); i++) {
                     const uint32_t got = l.where == Literal::kD0 ? r.d[0] : m->ram.get(from + 4 * (uint32_t)i, 4);
-                    c.check(what, "result", got, l.want[i]);
+                    c.check(what, "result", got, kept ? before.w[i] : l.want[i]);
                 }
-                c.check(what, "FPSR", m->ram.get(kResults + 100, 4), l.fpsr);
+                c.check(what, "FPSR", m->ram.get(kResults + 100, 4), kept ? l.fpsr & 0xffff : l.fpsr);
             }
         }
+    }
+}
+
+// FMOVE.B of a number that rounds to -128 is no operand error, but inexact (UM40 9-30, UM60 6-27)
+inline void testRoundedMinimum(Comparison& c) {
+    static const struct {
+        uint32_t enable;
+        int vector;
+    } kEnabled[] = {{0, 0}, {0x2000, 0}, {0x0200, 49}, {0x2200, 49}};
+    for (const auto& t : kEnabled) {
+        c.cases++;
+        for (uint32_t a = 0x4000; a < 0x8000; a += 4) c.both(a, 4, 0);
+        c.bothExtended(kData, Extended{0xc006, 0x8040000000000000ULL}); // -128.25
+        Program p;
+        p.add(0xf239); // FMOVEM.X kData,FP0
+        p.add(0xd080);
+        p.add32(kData);
+        p.add(0xf23c); // FMOVE.L #<data>,FPCR
+        p.add(0x9000);
+        p.add32(t.enable);
+        p.add(0xf200); // FMOVE.B FP0,D0
+        p.add(0x7800);
+        finish(p);
+        char name[40];
+        snprintf(name, sizeof name, "FMOVE.B -128.25, ENABLE %02x", (unsigned)t.enable >> 8);
+        c.run(name, p, 0, nullptr);
+        m68k::Registers r;
+        c.soft.cpu.getRegisters(r);
+        c.check(name, "D0", r.d[0] & 0xff, 0x80);
+        c.check(name, "FPSR", c.soft.ram.get(kResults + 100, 4), 0x208);
+        c.check(name, "number of exceptions", (unsigned)c.soft.eventCount, t.vector ? 1 : 0);
+        if (c.soft.eventCount) c.check(name, "vector", (unsigned)c.soft.events[0].vector, (unsigned)t.vector);
     }
 }
 
@@ -533,25 +598,21 @@ public:
         p_.add32(kData);
         control();
     }
-    // forced: with instructions like FSADD, which are several ones on the MC68881
-    void instruction(bool forced) {
+    void instruction(bool traced) {
         if (software60_ && g_.below(4) == 0) {
-            instruction60(forced);
+            instruction60(traced);
             return;
         }
         switch (g_.below(16)) {
         case 0: control(); break;
         case 1: constant(); break;
-        case 2: condition(); break;
+        case 2: condition(traced); break;
         case 3: move(); break;
         case 4: case 5: case 6: case 7: case 8: store(); break;
         case 9:
-            if (forced) {
-                arithmetic(true);
-                break;
-            }
-            // fall through
-        default: arithmetic(false); break;
+            arithmetic(true, traced);
+            break;
+        default: arithmetic(false, traced); break;
         }
     }
 
@@ -671,7 +732,7 @@ private:
     }
 
     void setControl(uint32_t value) {
-        // The MC68881 does not report an exception before this, the MC68040 does (docs/fpu.md)
+        // The MC68881 does not report an exception before this, the others do (docs/fpu.md)
         p_.fnop();
         p_.add(0xf23c); // FMOVE.L #<data>,FPCR
         p_.add(0x9000);
@@ -679,25 +740,41 @@ private:
         p_.fpcr = value;
     }
     void control() {
-        uint32_t v = g_.below(4) << 4 | (g_.below(2) ? 0 : g_.below(3)) << 6;
-        if (exceptions_ && g_.below(4)) v |= (uint32_t)(g_.random() >> 32 & (g_.below(2) ? 0xff00 : 0x0f00));
+        // One call of the generator in each expression, so that all compilers make the same programs
+        uint32_t v = g_.below(4) << 4;
+        v |= (g_.below(2) ? 0 : g_.below(3)) << 6;
+        if (exceptions_ && g_.below(4)) {
+            const uint32_t mask = g_.below(2) ? 0xff00 : 0x0f00;
+            v |= (uint32_t)(g_.random() >> 32) & mask;
+        }
         setControl(v);
     }
     void constant() {
         static const uint32_t kOffsets[] = {0, 0xb, 0xc, 0xd, 0xe, 0xf, 0x30, 0x31, 0x32, 0x33, 0x36, 0x3b, 0x3f, 0x04};
         p_.add(0xf200);
-        p_.add(0x5c00 | g_.below(8) << 7 | kOffsets[g_.below(14)]);
+        const uint32_t n = g_.below(8);
+        p_.add(0x5c00 | n << 7 | kOffsets[g_.below(14)]);
     }
-    void condition() {
+    void condition(bool traced) {
         const uint32_t predicate = g_.below(32);
-        const uint32_t kind = g_.below(3);
+        const uint32_t kind = g_.below(traced ? 4 : 5);
         if (kind == 0) { // FScc Dn
             p_.add(0xf240 | g_.below(6));
             p_.add(predicate);
         } else if (kind == 1) { // FBcc over an ADDQ
             p_.add(0xf280 | predicate);
             p_.add(4);
-            p_.add(0x5281 | g_.below(6));
+            p_.add(0x5281);
+        } else if (kind == 2) { // FDBcc over an ADDQ
+            p_.add(0xf248 | g_.below(6));
+            p_.add(predicate);
+            p_.add(4);
+            p_.add(0x5281);
+        } else if (kind == 4) {
+            // FTRAPcc.W. With trace the others leave the trace to the handler (UM40 8-20, UM60 8-11)
+            p_.add(0xf27a);
+            p_.add(predicate);
+            p_.add(0x1234);
         } else {
             const Ea e = ea(model040::kB, true);
             p_.add(0xf240 | e.mode);
@@ -738,11 +815,12 @@ private:
         p_.add(0x6000 | format << 10 | n << 7 | factor);
         words(e);
     }
-    void arithmetic(bool forced) {
+    void arithmetic(bool forced, bool traced) {
         static const uint8_t kCodes[] = {
             0x00, 0x01, 0x02, 0x03, 0x04, 0x06, 0x08, 0x09, 0x0a, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x14, 0x15,
             0x16, 0x18, 0x19, 0x1a, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x38,
-            0x3a, 0x30, 0x34, 0x37, 0x00, 0x00, 0x04, 0x18, 0x1a, 0x20, 0x20, 0x22, 0x22, 0x23, 0x23, 0x24, 0x27, 0x28,
+            0x3a, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x00, 0x00,
+            0x04, 0x18, 0x1a, 0x20, 0x20, 0x22, 0x22, 0x23, 0x23, 0x24, 0x27, 0x28,
             0x28, 0x38, 0x3a, 0x23, 0x23, 0x20, 0x22};
         static const uint8_t kForced[][3] = { // PRM section 5: the code, that of the MC68881, the precision
             {0x40, 0x00, 1}, {0x41, 0x04, 1}, {0x44, 0x00, 2}, {0x45, 0x04, 2}, {0x58, 0x18, 1}, {0x5a, 0x1a, 1},
@@ -753,15 +831,20 @@ private:
         uint32_t format = g_.below(7);
         const bool memory = g_.below(3) != 0;
         if (pushed_ >= 0 && pushed_ < 7 && g_.below(2)) format = (uint32_t)pushed_;
+        // The MC68881 gets the precision in FPCR: for this instruction only, or on both chips, and then without more
+        // instructions around it
+        const bool lasting = forced && (traced || g_.below(3) == 0);
+        if (lasting) setControl((p_.fpcr & ~0xc0u) | (uint32_t)f[2] << 6);
+        const bool single = forced && !lasting;
         const Ea e = memory ? ea((int)format, false) : Ea{0, {0, 0, 0, 0, 0, 0}, 0};
-        if (forced) p_.fnop();
-        if (forced) precision((p_.fpcr & ~0xc0u) | (uint32_t)f[2] << 6);
+        if (single) p_.fnop();
+        if (single) precision((p_.fpcr & ~0xc0u) | (uint32_t)f[2] << 6);
         const uint32_t code = kCodes[g_.below(sizeof kCodes)];
         const uint32_t word = memory ? 0x4000 | format << 10 | n << 7 : m << 10 | n << 7;
         p_.add(0xf200 | e.mode);
         p_.add(word | (forced ? f[0] : code), word | (forced ? f[1] : code));
         words(e);
-        if (forced) precision(p_.fpcr);
+        if (single) precision(p_.fpcr);
     }
     void precision(uint32_t fpcr) { // only on the MC68881
         p_.add(0x4e71, 0xf23c);
@@ -772,7 +855,7 @@ private:
 
     // --- What the MC68060 leaves to software and the MC68040 does not (UM60 Table 6-11)
 
-    void instruction60(bool traps) {
+    void instruction60(bool traced) {
         const uint32_t n = g_.below(6), predicate = g_.below(32);
         switch (g_.below(5)) {
         case 0: // FDBcc over an ADDQ
@@ -783,7 +866,7 @@ private:
             p_.add(0x5280 | n);
             break;
         case 1: // FTRAPcc. The MC68020 takes a trace exception too after it traps, the MC68060 does not (UM60 8-11)
-            if (!traps) break;
+            if (traced) break;
             {
                 const uint32_t size = g_.below(3);
                 p_.add(0xf27a + (size == 0 ? 2 : size - 1));
@@ -905,7 +988,7 @@ inline void testRandom(Comparison& c, uint32_t count, bool software60) {
         w.fill();
         w.start(g.below(3) != 0);
         const uint32_t length = 1 + g.below(16);
-        for (uint32_t i = 0; i < length; i++) w.instruction(!traced);
+        for (uint32_t i = 0; i < length; i++) w.instruction(traced);
         finish(p);
         char name[40];
         snprintf(name, sizeof name, "program %u", (unsigned)n);
