@@ -270,7 +270,8 @@ def main():
         if not error:
             failed, error = builder.run(original)
         if error or failed:
-            sys.exit(f"it does not work with the unchanged core: {error or ', '.join(failed)}")
+            tests = error or ", ".join(name + end for name, end in failed.items())
+            sys.exit(f"it does not work with the unchanged core: {tests}")
         error = builder.compile_reference(builder.tree("copy"))
         if error:
             sys.exit(error)

@@ -11,6 +11,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <initializer_list>
+
 #include "yac68k/m68060.h"
 #include "yac68k/m68k.h"
 
@@ -477,6 +479,59 @@ void testReset(Tester& t, Model model) {
     check(name, "PC after a reset", now.pc, CODE);
 }
 
+// UM60 B-1: the MC68EC060 has the transparent translation registers and the default attributes of TC, but no table
+// search. TC, SRP and URP can be written, and E and P do nothing. The same steps on the MC68LC060, which translates
+void testPaging(Tester& t, Model model) {
+    const bool pages = model == Model::M68LC060;
+    const char* name = nameOf(model);
+    const uint32_t ROOT = 0x10000, POINTERS = 0x10200, PAGES = 0x10400, OTHER = 0x5000, DWO = 0x20, P = 0x4000;
+    const uint16_t MOVE = 0x2210, PLPAR = 0xf5c8, PLPAW = 0xf588, PFLUSHA = 0xf518; // MOVE.L (A0),D1; PLPA (A0)
+    t.bus.put(ROOT, 4, POINTERS | 0xb);
+    t.bus.put(POINTERS, 4, PAGES | 0xb);
+    for (uint32_t i = 0; i < 16; i++) t.bus.put(PAGES + 4 * i, 4, i << 12 | 0x19);
+    t.bus.put(PAGES + 4 * (DATA >> 12), 4, OTHER | 0x19);
+    t.bus.put(DATA, 4, 0x12345678);
+    t.bus.put(OTHER, 4, 0x9abcdef0);
+    for (uint32_t tc : {0x8000u, 0x8000u | P, 0x8000u | DWO, 0u}) {
+        if (pages && (tc & (P | DWO))) continue; // P: other tables
+        const uint32_t at = tc & DWO ? DATA | 0x01000000 : DATA; // A0
+        const bool translated = pages && tc;
+        Mmu060Registers g;
+        g.tc = tc;
+        g.srp = g.urp = ROOT;
+        g.itt0 = 0x0000c000; // the program: addresses $00xxxxxx in both modes
+        if (tc & DWO) g.dtt0 = 0x0000c000; // the stack may be written
+        check(name, "setMmu060Registers()", t.cpu.setMmu060Registers(g), 1);
+        Mmu060Registers back;
+        t.cpu.getMmu060Registers(back);
+        check(name, "TC reads what was written", back.tc, tc);
+        check(name, "SRP reads what was written", back.srp, ROOT);
+        ControlRegisters c;
+        for (uint16_t word : {MOVE, PFLUSHA, PLPAR, PLPAW}) {
+            t.start(&word, 1);
+            t.r.a[0] = at;
+            t.load();
+            t.cpu.getControlRegisters(c);
+            c.dfc = 5;
+            check(name, "setControlRegisters()", t.cpu.setControlRegisters(c), 1);
+            t.bus.count = 0;
+            t.cpu.step();
+            Registers now;
+            t.cpu.getRegisters(now);
+            if (word == PLPAW && !pages && (tc & DWO)) { // the only access error that PLPA can give (B.2)
+                check(name, "PLPAW and DWO: PC", now.pc, handler(2));
+                check(name, "PLPAW and DWO: A0", now.a[0], at);
+                continue;
+            }
+            check(name, "PC", now.pc, CODE + 2);
+            if (word == MOVE) check(name, "MOVE.L (A0),D1", now.d[1], translated ? 0x9abcdef0 : 0x12345678);
+            else check(name, "A0", now.a[0], translated && word != PFLUSHA ? OTHER : at);
+            if (!pages) check(name, "bus cycles in data space", (unsigned)t.bus.count, word == MOVE);
+        }
+    }
+    check(name, "setMmu060Registers()", t.cpu.setMmu060Registers(Mmu060Registers()), 1);
+}
+
 void testModel(Model model) {
     testApi(model);
     static Tester lc(Model::M68LC060), ec(Model::M68EC060);
@@ -485,6 +540,7 @@ void testModel(Model model) {
     testRte(t, model);
     testFault(t, model);
     testAddressError(t, model);
+    testPaging(t, model);
     testReset(t, model);
 }
 

@@ -43,6 +43,8 @@ namespace m68k {
 class M68040Unit;       // yac68k/m68040.h: the parts of the MC68040 that the program supplies
 class M68040Fpu;        // yac68k/m68040_fpu.h
 struct Mmu040Registers; // yac68k/m68040.h
+struct Mmu040State;
+struct Cache040State;
 class M68060Unit;       // yac68k/m68060.h: the parts of the MC68060 that the program supplies
 class M68060Fpu;        // yac68k/m68060_fpu.h
 struct Mmu060Registers; // yac68k/m68060.h
@@ -149,9 +151,9 @@ public:
     }
     // For Cpu::translate() only: the long word in memory at addr, a multiple of 4, without any side effect. It is a
     // descriptor of the MMU's translation tables; addr is physical and fc is the function code with which the model's
-    // table search reads (5, supervisor data, on the 68030). Return false if it
-    // cannot be read so (translate() then says TranslationFault::Unreadable), as the default does. Not asked for a fast
-    // page. This is not a bus cycle: do not call Cpu::busError() or Cpu::addCycles() here
+    // table search reads (5, supervisor data, on the 68030 and 68040). Return false if it cannot be read so
+    // (translate() then says TranslationFault::Unreadable), as the default does. Not asked for a fast page. This is not
+    // a bus cycle: do not call Cpu::busError() or Cpu::addCycles() here
     virtual bool peek32(uint32_t addr, int fc, uint32_t& value) {
         (void)addr;
         (void)fc;
@@ -260,7 +262,8 @@ enum class TranslationFault : uint8_t {
     Limit = 4,          // 68030: an index outside the limit of a table
     FailedBefore = 5,   // the ATC has an entry of a search that failed, whatever the tables say now: the processor keeps
                         // it until it is flushed or replaced. The entry does not say why the search failed
-    Unreadable = 6,     // a descriptor is neither in a fast page nor given by Bus::peek32()
+    Unreadable = 6,     // a descriptor is neither in a fast page nor given by Bus::peek32(), or (68040) a
+                        // push comes first and may change it (README, "Translating addresses for a debugger")
 };
 enum class TranslationSource : uint8_t {
     None = 0,        // not translated: a model without an MMU, the MMU off, or CPU space (function code 7)
@@ -872,6 +875,7 @@ public:
         fpu040_ = fpu;
         return true;
     }
+    enum : uint32_t { BUS_AHEAD040 = 6 }; // the most clocks that the bus works on after an instruction
     void moveBusy040(uint64_t cycles); // before cycles_ is replaced: what M68040Unit has as a time
     void updateTranslate040();
     // 68040: DE and IE of CACR (src/m68040_cache.inc)
@@ -883,7 +887,15 @@ public:
     }
     bool dirtyLines040() const;
     void getMmu040Registers(Mmu040Registers& r) const;
+    static bool validMmu040Registers(const Mmu040Registers& r); // only bits that exist
     bool setMmu040Registers(const Mmu040Registers& r);
+    // src/m68k_state.cpp, only in builds with the 68040
+    void saveMmu040State(Mmu040State& s) const;
+    static bool validMmu040State(const Mmu040State& s); // except the model
+    void assignMmu040State(const Mmu040State& s);
+    void saveCache040State(Cache040State& s) const;
+    static bool validCache040State(const Cache040State& s); // except the model
+    void assignCache040State(const Cache040State& s);
     // 68060: the objects of Cpu::set68060() (yac68k/m68060.h), as those of the 68040
     M68060Unit* unit060_ = nullptr;
     M68060Fpu* fpu060_ = nullptr;
@@ -898,6 +910,7 @@ public:
         fpu060_ = fpu;
         return true;
     }
+    void updateTranslate060();
     uint32_t pcr060() const; // the PCR as MOVEC reads it
     void getMmu060Registers(Mmu060Registers& r) const;
     bool setMmu060Registers(const Mmu060Registers& r);
@@ -970,11 +983,11 @@ public:
     // does not have the model, or a value is out of range (flags other than 0 / 1, imask / ipl / lastIpl outside
     // 0..7, sfc / dfc above 7, a control register other than 0 on the 68000). Otherwise it also switches to the
     // state's model.
-    // Not in the state: the MMU and the caches. Those of the 68020 and 68030 have functions of their own, below, for
-    // after loadState(). Those of the 68040 have none yet: saveState() of a 68040 loses the data of dirty lines, those
-    // that are not in memory: call cacheSnoopRead(0, 0xffffffff) before you save the CPU and the memory, and go on only
-    // if it returns true. loadState() empties the caches of the 68030 and 68040, without a write of dirty lines; the
-    // 68020's keeps its entries, and the MMU stays as it is if the model does not change (README, "Saving and restoring
+    // Not in the state: the MMU, the caches and the FPU. They have functions of their own, below (the FPU: M68040Fpu),
+    // for after loadState(). Data of the 68040 that is only in dirty lines is lost without its Cache040State: save that
+    // too, or call cacheSnoopRead(0, 0xffffffff) before you save the CPU and the memory, and go on only if it returns
+    // true. loadState() empties the caches of the 68030 and 68040, without a write of dirty lines; the 68020's keeps its
+    // entries, and the MMU and the FPU stay as they are if the model does not change (README, "Saving and restoring
     // state").
     void saveState(CpuState& s) const { core()->saveState(s); }
     YAC68K_NODISCARD bool loadState(const CpuState& s);
@@ -1084,8 +1097,11 @@ public:
     // otherwise from Bus::peek32(), which you have to override if your tables can be elsewhere. It also works while the
     // CPU is stopped or halted, and in a callback of the Bus; for an instruction in progress the ATC is as it is at that
     // moment.
-    // Any model: one without an MMU gives the address with the bits that the bus has. Not for the 68040 yet.
-    // Not covered: read-modify-write accesses (TAS, CAS, CAS2), which the 68030 treats as writes, except that a TTx
+    // Any model: one without an MMU, and for now the 68060, gives the address with the bits that the bus has. 68040:
+    // function codes 2 and 6 are instruction fetches, as MOVES uses 1 and 5 instead; and a descriptor in the data cache
+    // is read there, but in memory again (Bus::peek32()) for the locked access that sets U, if the line has no data to
+    // push.
+    // Not covered: read-modify-write accesses (TAS, CAS, CAS2), which are as writes, except that a TTx of the 68030
     // matches them only with RWM = 1; a cache hit of the 68030, which needs no translation; and what the writes of U
     // and M do in a real search: one can end with a bus error, or change a descriptor that the same search reads later,
     // if tables overlap.
@@ -1104,13 +1120,25 @@ public:
     // have. It also flushes both ATCs, which MOVEC does not.
     void getMmu040Registers(Mmu040Registers& r) const { core()->getMmu040Registers(r); }
     YAC68K_NODISCARD bool setMmu040Registers(const Mmu040Registers& r) { return core()->setMmu040Registers(r); }
+    // The state of the MMUs and caches of the 68040, 68LC040 and 68EC040 (Mmu040State, Cache040State), with the rules
+    // of saveMmuState() and the functions beside it: after loadState(), in any order, and nothing that flushes after
+    // them (setMmu040Registers()). The FPU has M68040Fpu::saveState() and loadState(), also for after Cpu::loadState().
+    // loadCache040State() writes no dirty line that was there before. The load functions refuse another VERSION or
+    // model, and contents that the CPU cannot have: a bit that does not exist, a counter above 3, an ATC entry in a set
+    // that is not the one of its address, two entries or lines for one address in a set, a dirty line that is not valid
+    // or of instructions, an ATC entry or a counter on the 68EC040, and a bus or FPU that is busy for too long.
+    bool saveMmu040State(Mmu040State& s) const;
+    YAC68K_NODISCARD bool loadMmu040State(const Mmu040State& s);
+    bool saveCache040State(Cache040State& s) const;
+    YAC68K_NODISCARD bool loadCache040State(const Cache040State& s);
     // The MMU and caches, and the FPU, of the MC68060 (yac68k/m68060.h, yac68k/m68060_fpu.h), as set68040(): call it
     // before setModel(Model::M68060). Returns false, and changes nothing, while the model is the 68060.
     bool set68060(M68060Unit* unit, M68060Fpu* fpu) { return core()->set68060(unit, fpu); }
     // The MMU registers of the 68060 (Mmu060Registers) and its BUSCR and PCR (Control060Registers), which are not part
     // of CpuState. The get functions give 0 on the other models. The set functions write all of them; they return
     // false, and change nothing, on another model or for a bit that the register does not have. The identification and
-    // revision of the PCR (bits 31-8) must be those that get gives.
+    // revision of the PCR (bits 31-8) must be those that get gives. setMmu060Registers() also flushes both ATCs, which
+    // MOVEC does not.
     void getMmu060Registers(Mmu060Registers& r) const { core()->getMmu060Registers(r); }
     YAC68K_NODISCARD bool setMmu060Registers(const Mmu060Registers& r) { return core()->setMmu060Registers(r); }
     void getControl060Registers(Control060Registers& r) const { core()->getControl060Registers(r); }
@@ -1118,8 +1146,8 @@ public:
         return core()->setControl060Registers(r);
     }
     // Whether the data cache of the 68040 holds data that is not in memory yet; false on the other models. Ask before
-    // saveState(), or before your program reads the emulated memory directly. It looks at all 256 lines, and costs
-    // nothing while the CPU runs
+    // saveState() without saveCache040State(), or before your program reads the emulated memory directly. It looks at
+    // all 256 lines, and costs nothing while the CPU runs
     bool hasDirtyCacheLines() const { return core()->dirtyLines040(); }
     // For a device, or your program, that uses the emulated memory directly while the 68040 has its data cache on:
     // call cacheSnoopRead() before it reads length bytes from the physical address, cacheSnoopWrite() before it writes
@@ -1159,6 +1187,7 @@ public:
     // byte at the page's first address; big-endian like the 68000), the CPU reads and writes it directly without
     // calling the Bus. nullptr pages (the default) go through the Bus.
     // Use it only for memory without side effects that never gives a bus error (RAM, ROM reads).
+    // read and write are the same memory, or memories that do not overlap (ROM below, RAM for the writes).
     // TAS and MOVES (68010, 68020) never use the pages and always call the Bus.
     // These pages cover the first 16 MB; above it the 68020, 68030 and 68040 call the Bus unless setFastPage32() maps one.
     // supervisor: separate tables for supervisor (FC 5, 6) and user (FC 1, 2) accesses.
@@ -1198,8 +1227,8 @@ public:
     // A fast page, page 0 to 65535: below 256 as setFastPage() (true, also without an extension block); above, it takes
     // the detail block of its 16 MB area. Unmapping (read and write nullptr) in an area without a detail block takes no
     // block. False for page 65536 and above, or above 255 without an extension block or with no detail block left.
-    // Fast pages above 16 MB are used by the 68020 and 68030 only. (A Cpu is not copied; saveState() / loadState() do not
-    // carry the block, which belongs to the Cpu it was given to.)
+    // Fast pages above 16 MB are used by the 68020, 68030 and 68040 only. (A Cpu is not copied; saveState() and
+    // loadState() do not carry the block, which belongs to the Cpu it was given to.)
     bool setFastPage32(bool supervisor, uint32_t page, const uint8_t* read, uint8_t* write) {
         return core()->setFastPage32(supervisor, page, read, write);
     }
