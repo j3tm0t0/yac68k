@@ -1671,9 +1671,11 @@
 
 
 [68020: an exception does not end STOP]
-- if (MODEL == 4 && vector != 9) noTrace_ = true;
+- rememberSystem040(vector == 9 ? pc_ : frameInstr_);
+- }
 - stopped_ = false;
-+ if (MODEL == 4 && vector != 9) noTrace_ = true;
++ rememberSystem040(vector == 9 ? pc_ : frameInstr_);
++ }
 
 [68010 loop mode: never starts]
 - if (irc_ == op && loopable(ird_)) {
@@ -2968,9 +2970,39 @@
 @ m68040/access_error_test
 
 [MC68040 RTE of frame $7: a MOVEM with CM is not traced]
-- if (trace) exception(9, pc_, 4);
-- }
-+ }
+- endInstr020();
+- beginTrace020();
+- exception(9, pc_, 4);
++ endInstr020();
+@ m68040/access_error_test
+
+[MC68040 RTE of frame $7: T0 traces a MOVEM with CM]
+- if (trace && traced020()) {
+-     endInstr020();
++ if (trace) {
++     endInstr020();
+@ m68040/access_error_test
+
+[MC68040 RTE of frame $7: a CM without a MOVEM ends the trace of the RTE]
+- const uint16_t op = ird_;
+- const Handler h = handlers_[index_[op]];
++ noTrace_ = true;
++ const uint16_t op = ird_;
++ const Handler h = handlers_[index_[op]];
+@ m68040/access_error_test
+
+[MC68040 access error: takes the time of the instruction]
+- faultTiming020(2);
+@ m68040/access_error_test
+
+[MC68040: loadState() takes a failed fetch anywhere]
+- if (!s.halted && at != (s.pc & ~3u) && at != ((s.pc + 2) & ~3u)) return false;
++ (void)at;
+@ m68040/access_error_test
+
+[MC68040: loadState() refuses the failed fetch of a double fault]
+- if (!s.halted && at != (s.pc & ~3u)
++ if (at != (s.pc & ~3u)
 @ m68040/access_error_test
 
 [MC68040 RTE of frame $7: CP without an exception is CU]
@@ -2997,8 +3029,10 @@
 @ m68040/access_error_test
 
 [MC68040 access error: setRegisters() drops a failed fetch]
-- if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_) failedFetch_ = 0, failedFetchAtc_ = false;
-+ failedFetch_ = 0, failedFetchAtc_ = false;
+- if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_) {
+-     failedFetch_ = 0;
++ {
++     failedFetch_ = 0;
 @ m68040/access_error_test
 
 [MC68040 access error: the handler of a failed interrupt has the old mask]

@@ -344,11 +344,12 @@ bool CpuCore::validState(const CpuState& s) {
     // A coprocessor instruction waits on the 68020 and 68030 only. The 68040 has no coprocessor interface and no CAAR
     if ((!m68020 || s.model == Model::M68040) && s.copState != COP_NONE) return false;
     if (s.model == Model::M68040 && s.caar != 0) return false;
-    // Bit 0 is set in every value but 0, bits 31-2 are those of the opcode or of the word after it. Another model has it
-    // after a change from the 68040, until its next step
+    // Bit 0 is set in every value but 0, bits 31-2 are those of the opcode or of the word after it; after a double fault,
+    // of any word of the instruction. Another model has it after a change from the 68040, until its next step
     if (s.failedFetch != 0) {
         const uint32_t at = s.failedFetch & ~3u;
-        if (!(s.failedFetch & 1) || (at != (s.pc & ~3u) && at != ((s.pc + 2) & ~3u))) return false;
+        if (!(s.failedFetch & 1)) return false;
+        if (!s.halted && at != (s.pc & ~3u) && at != ((s.pc + 2) & ~3u)) return false;
     } else if (s.failedFetchAtc) {
         return false;
     }
