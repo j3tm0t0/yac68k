@@ -78,8 +78,8 @@ page	section	table	group	marks	instruction	operands	head	tail	cc	cc_r	cc_p	cc_w	
 11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,(B)	8	0	10	1	0	0	11	1	2	0	checked in PDF
 11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,(d16,B)	6	0	10	1	0	0	12	1	2	0	checked in PDF
 11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,(d16,B)	8	0	12	1	0	0	14	1	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,(d32,B)	10	0	14	1	0	0	16	1	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,(d32,B)	12	0	16	1	0	0	18	1	3	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,(d32,B)	10	0	14	1	0	0	16	1	2	0	head 10 / 12 where (d16,B) has 6 / 8 and fea (d32,B) has 4; used as printed
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,(d32,B)	12	0	16	1	0	0	18	1	3	0	head 10 / 12 where (d16,B) has 6 / 8 and fea (d32,B) has 4; used as printed
 11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([B])	6	0	12	2	0	0	12	2	1	0	checked in PDF
 11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([B])	8	0	14	2	0	0	14	2	2	0	checked in PDF
 11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([B],I)	6	0	12	2	0	0	12	2	1	0	checked in PDF
