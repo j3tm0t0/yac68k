@@ -1497,6 +1497,23 @@ void testMorePushes() {
     }
 }
 
+// The clocks are those of the 68020 (README): a line fill has three bus cycles more than the access without the cache,
+// 3 clocks each. An instruction line is one prefetch of the instruction, as without the cache
+void testTime() {
+    title = "time of a line fill";
+    const auto clocks = [](uint32_t cacr, bool code) {
+        start();
+        startCode(LINE);
+        setCacr(cacr);
+        const uint64_t before = cpu.cycles();
+        if (code) jump(LINE, false);
+        else load(CB);
+        return (uint32_t)(cpu.cycles() - before);
+    };
+    check("data", clocks(DE, false) - clocks(0, false), 9);
+    check("instructions", clocks(IE, true) - clocks(0, true), 9);
+}
+
 } // namespace
 
 int main() {
@@ -1509,6 +1526,7 @@ int main() {
     testErrors();
     testMmu();
     testMorePushes();
+    testTime();
     for (uint32_t seed = 1; seed <= 200; seed++) testPrograms(seed * 104729, seed % 4 == 0, seed % 2 == 0);
     title = "random programs";
     expect("the data cache saves no calls", allCalls[1] < allCalls[0]);

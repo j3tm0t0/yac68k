@@ -3416,6 +3416,12 @@
 + pc_ = r.pc;
 @ m68040/mmu_test
 
+[MC68040 caches: an instruction line fill takes the time of data cycles]
+- t020_.fetching = true;
+- allocate040(1, old, pa & ~7u, fc, true);
++ allocate040(1, old, pa & ~7u, fc, true);
+@ m68040/cache_test
+
 [MC68040 caches: a tag ignores the page]
 - const uint32_t key = (pa & M68040Unit::LINE_TAG) | M68040Unit::LINE_VALID;
 - for (int i = set; i < set + 4; i++)
