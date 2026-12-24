@@ -435,12 +435,9 @@ template <int MODEL> void Core<MODEL>::checkLocked040(uint32_t addr, int size) {
     if (MODEL != 6 && !translate040_) return;
     noteAccess040(addr, size, 0, fcData(), false);
     if (const uint8_t why = locate040(addr, size, fcData(), true)) atcFault040(why | M68040Unit::LOCKED);
-    if (MODEL == 6) { // its lines leave the data cache before the lock (UM60 5-5, C-7)
-        const Unit& u = unit();
-        tasLine040(u.physical_[0]);
-        const uint32_t rest = (uint32_t)size - u.firstPart_;
-        tasLine040(rest ? u.physical_[1] : u.physical_[0] + (uint32_t)size - 1);
-    }
+    // Its line leaves the data cache before the lock (UM60 5-5, C-7). There is one: opCas() leaves a misaligned operand
+    // to software
+    if (MODEL == 6) tasLine040(unit().physical_[0]);
 }
 
 // Before FSAVE writes its first long word: the pages of all n have to be there (UM40 7-38). No write-back
