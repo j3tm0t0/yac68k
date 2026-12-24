@@ -920,6 +920,51 @@ void testTrace() {
         if (t0) checkPc(kCode + 2);
         else checkFrame(2, kTrace, sr, kCode + 2);
     }
+
+    // A post-instruction exception (UM 7.4.20) under trace. README: "With T1 set ... a post-instruction exception is
+    // stacked below the trace frame, as a trap is" (its frame first, the trace frame on top, whose PC is the handler);
+    // "With T0 only, cpGEN is never traced ..., and a conditional instruction is traced when it ... takes a trap
+    // (cpTRAPcc, a post-instruction exception)". One step: README, step() takes the trace that follows
+    for (int t0 = 0; t0 < 2; t0++) {
+        const uint16_t sr = t0 ? kT0 : kT1;
+        for (const Instruction& in : kInstructions) {
+            NAME("T%d, %s, post-instruction exception", t0 ? 0 : 1, in.name);
+            start(in.words, sr);
+            answers({0x1e34});
+            cpu.step();
+            checkDialog({to(in.reg, 2, in.selector), response(0x1e34), kAcknowledge});
+            const bool traced = !t0 || in.reg != kCommand;
+            if (!traced) {
+                checkFrame(2, 0x34, sr, in.scanPc);
+                continue;
+            }
+            checkPc(handler(kTrace));
+            const uint32_t sp = registers().ssp;
+            check("SP (two frames)", sp, kStack - 24);
+            check("exception frame: stacked SR", bus.peek(kStack - 12, 2), sr);
+            check("exception frame: stacked PC", bus.peek(kStack - 10, 4), in.scanPc);
+            check("exception frame: format / vector", bus.peek(kStack - 6, 2), 0x2000 | 0x34 * 4);
+            check("trace frame: stacked SR", bus.peek(sp, 2), 0x2700);
+            check("trace frame: stacked PC", bus.peek(sp + 2, 4), handler(0x34));
+            check("trace frame: format / vector", bus.peek(sp + 6, 2), 0x2000 | kTrace * 4);
+        }
+        // cpTRAPcc that is taken: the trap's frame $2 (vector 7, the next instruction), then the trace frame
+        NAME("T%d, cpTRAPcc.W taken", t0 ? 0 : 1);
+        start({0xf27a, kCond, 0}, sr);
+        answers({kTrue});
+        cpu.step();
+        checkDialog({to(kCondition, 2, kCond), response(kTrue)});
+        checkPc(handler(kTrace));
+        const uint32_t sp = registers().ssp;
+        check("SP (two frames)", sp, kStack - 24);
+        check("trap frame: stacked SR", bus.peek(kStack - 12, 2), sr);
+        check("trap frame: stacked PC", bus.peek(kStack - 10, 4), kCode + 6);
+        check("trap frame: format / vector", bus.peek(kStack - 6, 2), 0x2000 | kTrapVector * 4);
+        check("trap frame: instruction address", bus.peek(kStack - 4, 4), kCode);
+        check("trace frame: stacked SR", bus.peek(sp, 2), 0x2700);
+        check("trace frame: stacked PC", bus.peek(sp + 2, 4), handler(kTrapVector));
+        check("trace frame: format / vector", bus.peek(sp + 6, 2), 0x2000 | kTrace * 4);
+    }
 }
 
 // ---- A busy coprocessor, and interrupts (UM 7.4.4, 7.5.2.6) ----
@@ -1166,6 +1211,65 @@ void testStateOfWaits() {
     }
 }
 
+// After RTE of a frame $9 the response is read again before any interrupt (README: "RTE of it reads the response
+// register again"; UM 7.4.19, 7.5.2.6): with an interrupt pending when RTE lowers the mask, the coprocessor finishes
+// the instruction first, and the interrupt's frame is $0 with the next instruction
+void testRteThenInterrupt() {
+    NAME("RTE of a frame $9 with an interrupt pending");
+    start({kGen, kWord}, 0x2000);
+    bus.poke(handler(0x34), 2, 0x46fc); // MOVE #$2700,SR
+    bus.poke(handler(0x34) + 2, 2, 0x2700);
+    bus.poke(handler(0x34) + 4, 2, kRte);
+    answers({0x1d34, kDone});
+    cpu.step(); // the mid-instruction exception
+    checkMidFrame(0x34, 0x2000, kCode + 4, kGen, 0);
+    cpu.step(); // MOVE to SR
+    checkPc(handler(0x34) + 4);
+    cpu.setIPL(3); // pending from here: RTE lowers the mask
+    for (int i = 0; i < 4 && !bus.acknowledged; i++) cpu.step();
+    checkDialog({command(), response(0x1d34), kAcknowledge, response(kDone)});
+    checkFrame(0, kAutovector3, 0x2000, kCode + 4);
+}
+
+// A loaded state that waits has the words of its instruction (README: "While an instruction waits ...
+// Registers::prefetch its first two words, and CpuState holds the dialog")
+void testLoadedPrefetch() {
+    NAME("prefetch of a loaded state that waits");
+    const m68k::CpuState s = waiting(kBusy);
+    m68k::Cpu other(&bus);
+    check("loadState()", other.loadState(s), true);
+    m68k::Registers r;
+    other.getRegisters(r);
+    check("PC", r.pc, kCode);
+    check("prefetch[0]", r.prefetch[0], kGen);
+    check("prefetch[1]", r.prefetch[1], kWord);
+    // Given up by setRegisters() with these registers: it begins again with the same command word
+    other.setRegisters(r);
+    const size_t before = bus.dialog().size();
+    answers({kDone});
+    other.step();
+    const Dialog d = bus.dialog();
+    check("accesses", d.size(), before + 2);
+    if (d.size() > before) check("the command word again", d[before] == command(), true);
+    other.getRegisters(r);
+    check("PC after it", r.pc, kCode + 4);
+
+    // The same after RTE of a frame $9, when the coprocessor is busy again: the instruction waits, with its words
+    NAME("prefetch of a wait after RTE of a frame $9");
+    start({kGen, kWord});
+    answers({0x1d34, kBusy, kDone});
+    cpu.step(); // frame $9
+    checkPc(handler(0x34));
+    for (int i = 0; i < 4 && bus.dialog().size() < 4; i++) cpu.step(); // RTE, until the busy response is read
+    check("busy read", bus.dialog().size(), 4);
+    r = registers();
+    check("PC", r.pc, kCode);
+    check("prefetch[0]", r.prefetch[0], kGen);
+    check("prefetch[1]", r.prefetch[1], kWord);
+    runTo(kCode + 4);
+    checkDialog({command(), response(0x1d34), kAcknowledge, response(kBusy), response(kDone)});
+}
+
 // Other ways to end a wait: the instruction begins again at its first word
 void testGivenUp() {
     for (int restore = 0; restore < 2; restore++) {
@@ -1301,7 +1405,8 @@ int main() {
                   {"trace", testTrace},                          {"busy and interrupts", testBusy},
                   {"bus errors", testBusErrors},                 {"saved state", testState},
                   {"saved state of waits", testStateOfWaits},    {"instruction given up", testGivenUp},
-                  {"invalid states", testInvalidStates}};
+                  {"invalid states", testInvalidStates},         {"RTE of $9, then an interrupt", testRteThenInterrupt},
+                  {"prefetch of a loaded wait", testLoadedPrefetch}};
     int total = 0;
     for (const auto& t : kTests) {
         failures = 0;

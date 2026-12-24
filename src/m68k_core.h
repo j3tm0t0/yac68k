@@ -26,9 +26,9 @@ namespace m68k {
 namespace detail {
 
 // MODEL: 0 for the MC68000, 1 for the MC68010, 2 for the MC68020 and MC68EC020, 3 for the MC68030, 4 for the MC68040,
-// 6 for the MC68060. Core<MODEL> adds no data members to
-// CpuCore, so that Cpu can hold any model's core in the same storage. MODEL >= 1 is code for the 68010 and later;
-// where the 68020 differs from the 68010, the code tests MODEL == 1 or MODEL >= 2.
+// MC68LC040 and MC68EC040, 6 for the MC68060. Core<MODEL> adds no data members to CpuCore, so that Cpu can hold any
+// model's core in the same storage. MODEL >= 1 is code for the 68010 and later; where the 68020 differs from the
+// 68010, the code tests MODEL == 1 or MODEL >= 2.
 template <int MODEL> class Core : public CpuCore {
 public:
     explicit Core(Bus* bus) : CpuCore(bus) {}
@@ -164,6 +164,7 @@ public:
             holdKey_ = 0;
             flow_ = true;
         }
+        if (MODEL == 4) t020_.carryNext = 1; // for the time of the next fetch (src/m68040_timing.inc)
         if (MODEL == 4) forgetFetch040();
     }
     void jumpVector(uint32_t addr);
@@ -185,7 +186,7 @@ public:
         else
             cycles_ += 4;
     }
-    void noteIndexed020(uint16_t ext);
+    void noteIndexed020(uint16_t ext, bool pc);
     void beginTiming020();
     void beginInterrupt020();
     void beginTrace020();
@@ -202,6 +203,18 @@ public:
     static void noteEntry020(int entry, uint16_t code);
     uint64_t specialTime020(uint16_t op, uint16_t code);
     static uint16_t classify020(uint16_t op);
+    // The 68040's (src/m68040_timing.inc)
+    static uint16_t classify040(uint16_t op);
+    static void noteEntry040(int entry, uint16_t code);
+    void noteIndexed040(uint16_t ext, bool pc);
+    void busCycle040(int waits, bool write, int clocks, bool tail);
+    void lineCycle040(const CycleClass& c, bool write, bool first);
+    int column040(int f, int slot) const;
+    uint32_t groupTime040(int g, int column) const;
+    uint32_t rowTime040(uint16_t op, unsigned& flags, unsigned& fpClocks) const;
+    void charge040(uint32_t cell, unsigned flags, unsigned fpClocks);
+    void endInstr040();
+    void finishTiming040();
     // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
     void aborted() {
         inGroup0_ = false;
@@ -559,7 +572,7 @@ public:
         updateAttention();
     }
     // 68040, address translation (src/m68040_mmu.inc)
-    uint32_t pageSize040() const { return unit040_->mmu_.tc & 0x4000 ? 0x2000 : 0x1000; }
+    uint32_t pageSize040() const { return unit040_->tc_ & 0x4000 ? 0x2000 : 0x1000; }
     uint32_t atcTag040(uint32_t la, int fc) const {
         return (la & (0u - pageSize040())) | (uint32_t)(fc >> 2) << 1 | 1;
     }
@@ -614,9 +627,12 @@ public:
     template <int S> uint32_t movemEa040(int mode, int reg);
     void skipEa040(int mode, int reg);
     // 68040, the FP instructions (src/m68040_fp.inc)
-    void fpException040(int format, int vector, uint32_t pc, uint32_t address);
+    void fpException040(int format, int vector, uint32_t pc, uint32_t address, uint32_t faulted = 0);
+    static int fpOperand040(uint16_t word, int& modes);
+    void fpMissing040(uint16_t op);
     bool fpRte040(uint32_t sp, uint16_t sr, uint32_t pc);
-    void fpUndo040();
+    void undoFp040();
+    static uint8_t fpGroup040(int transfer, int format, bool operand);
     static uint32_t fpStep040(uint16_t op, int len);
     uint32_t fpAddress040(uint16_t op, int len);
     void fpFinishAn040(uint16_t op, int len);
@@ -668,9 +684,9 @@ struct Table68000 {
     static Handler lineF();
 };
 
-// The same for the MC68010, MC68020 (and 68EC020), MC68030, MC68040 and MC68060. Declared in every build, defined only
-// in builds with YAC68K_WITH_68010, _68020, _68030, _68040 or _68060. A table is built when a Cpu first becomes that
-// model
+// The same for the MC68010, MC68020 (and 68EC020), MC68030, MC68040 (and 68LC040, 68EC040) and MC68060. Declared in
+// every build, defined only in builds with YAC68K_WITH_68010, _68020, _68030, _68040 or _68060. A table is built when a
+// Cpu first becomes that model
 #define YAC68K_TABLE_STRUCT(T, M)                                                                                      \
     struct T {                                                                                                         \
         using Handler = Core<M>::Handler;                                                                              \
