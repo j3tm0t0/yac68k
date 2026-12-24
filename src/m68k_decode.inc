@@ -161,6 +161,7 @@ template <int OP> static H arith(uint16_t op, int eaDnSet) {
 
 static H decodeLine0(uint16_t op) {
     int sz = (op >> 6) & 3;
+    if ((op & 0x0138) == 0x0108 && MODEL == 6) return &C::template thunk<&C::opUnimplemented060>; // MOVEP
     if ((op & 0x0138) == 0x0108)
         return (op & 0x40) ? &C::template thunk<&C::template opMovep<4>> : &C::template thunk<&C::template opMovep<2>>;
     if (op & 0x0100) {
@@ -184,6 +185,7 @@ static H decodeLine0(uint16_t op) {
     if (MODEL >= 2 && sz == 3 && k >= 5) {
         if ((op & 0x3f) == 0x3c) {
             if (k == 5) return nullptr; // no CAS2.B
+            if (MODEL == 6) return &C::template thunk<&C::opUnimplemented060>;
             return k == 6 ? &C::template thunk<&C::template opCas2<2>> : &C::template thunk<&C::template opCas2<4>>;
         }
         if (!eaOk(op, EA_MALT)) return nullptr;
@@ -197,6 +199,7 @@ static H decodeLine0(uint16_t op) {
     }
     if (MODEL >= 2 && sz == 3) { // CHK2 / CMP2 (68020; bit 8 set and k == 3 returned above, so k is 0 to 2)
         if (!eaOk(op, EA_CTRL)) return nullptr;
+        if (MODEL == 6) return &C::template thunk<&C::opUnimplemented060>;
         return k == 0 ? &C::template thunk<&C::template opChk2<1>>
                       : k == 1 ? &C::template thunk<&C::template opChk2<2>> : &C::template thunk<&C::template opChk2<4>>;
     }
@@ -429,6 +432,7 @@ static H decodeFp040(uint16_t op) {
 static H decodeLineF(uint16_t op) {
     if (MODEL == 4 && (op & 0x0e00) == 0x0200) return decodeFp040(op);
     if (MODEL == 4) return decodeCache040(op);
+    if (MODEL == 6 && op == 0xf800) return &C::template thunk<&C::opLpstop060>;
     if (MODEL == 6) return C::privileged060(op) ? &C::template thunk<&C::opPrivileged060> : nullptr;
     // 68030: coprocessor ID 0 is the MMU (src/m68030_mmu.inc)
     if (MODEL == 3 && (op & 0x0e00) == 0) return &C::template thunk<&C::opMmu>;
