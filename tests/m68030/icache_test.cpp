@@ -375,10 +375,10 @@ void testStale() {
     check(name, "after CI: ADDQ #2", regs(m.cpu).d[1] - d1, 2);
 }
 
-// A bus error in a fill stores nothing: the line keeps its tag and long words (UM30 6-6: the entry is loaded when the
-// data comes without BERR)
 void mmuOn(m68k::Cpu& cpu, uint32_t tc, uint32_t tt0, uint32_t tt1);
 
+// A bus error in a fill marks the long word it would fill invalid, whatever its tag (UM30 6-15, 7-83); the other long
+// words of the line stay. Not with FI or CIOUT
 void testBusError() {
     const char* name = "bus error";
     Machine m;
@@ -395,7 +395,7 @@ void testBusError() {
     start(m.cpu, CODE); // the prefetch holds the first long word
     mem.count = 0;
     steps(m.cpu, PASS);
-    check(name, "CODE + 4 invalid, CODE + 8 and + 12 kept", (unsigned long)codeReads(CODE + 4, CODE + 12), 1);
+    check(name, "CODE + 4 invalid, CODE + 8 kept", (unsigned long)codeReads(CODE + 4, CODE + 12), 1);
     check(name, "the read is CODE + 4", readLong(CODE + 4), true);
     // The same tag: the fetch of the long word that CEI cleared fails; the others stay valid
     setCacr(m.cpu, EI | CEI, CODE + 4);
