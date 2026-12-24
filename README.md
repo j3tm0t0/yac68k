@@ -380,8 +380,10 @@ differences:
   - Reset clears E, F and all entries (UM 4-3). A change of model clears the entries.
   - The entries are saved apart from `CpuState`: `saveCacheState()` / `loadCacheState()` with `m68k::CacheState`
     (its own `VERSION`); restore them after `loadState()`. The holding register and CDIS are in `CpuState`.
-  - A bus error while a long word is fetched leaves the entry as it was; the exception is taken at once (taking it
-    only when the word is used comes with the bus error frames).
+  - A bus error while a long word is fetched for the cache marks its entry invalid (UM 5-56), whatever it held. With
+    F = 1, E = 0 or CDIS asserted the cache would not store the long word, and the entry stays as it was (a choice:
+    the manual names only the fill). The exception is taken at once (taking it only when the word is used comes with
+    the bus error frames).
 - CALLM and RTM (UM 9.7 to 9.8.2 on 9-15 to 9-20; PRM 4-64, 4-167), with module descriptors and frames of type $00
   and $01. Type $01 talks to the access control hardware through `Bus::cpuSpaceRead()` / `cpuSpaceWrite()` in CPU
   space type 1 (Figure 9-13): CAL at `$10000`, the access status at `$10004`, IAL at `$10008` and DAL at `$1000C`
@@ -586,6 +588,12 @@ third edition, "UM30"):
   - A root pointer with DT = 1 maps the logical address to its table address plus the page address bits of the logical
     address; the bits of the table address below the page size have no effect, as the processor "internally calculates
     an ATC entry (page descriptor) ... within the current page" (UM30 9-53) and an ATC entry holds a page frame only.
+  - Speed: once an access has used an ATC entry, the next ones to the page usually find it with one compare (a hint
+    of 64 places; two pages that share a place are searched for as before). They go straight to the host memory if the
+    page is a [fast page](#fast-pages) with a 32-bit port; for writes its `read` and `write` pointers have to be the
+    same. This changes no result: the clocks, faults, ATC history bits and Bus calls stay. A call of `setFastPage()`,
+    `setFastPage32()`, `clearFastPages()`, `setBusClass()`, `setPageClass()` or `setExtension()` makes the next access to
+    each page take the longer way once.
 - 32 address bits on the bus, as the 68020.
 - The MC68EC030 is the 68030 with an access control unit in place of the paged MMU (PRM 1-11 to 1-13, 6-51, 6-52, 6-68,
   6-69). What is above about the 68030 holds for it too, except:
@@ -802,15 +810,17 @@ bool start040(m68k::Cpu& cpu) {
     four bits of the operand's address.
 - The MC68LC040 is the 68040 without the FPU, the MC68EC040 without the FPU and without paged translation (UM40
   appendices A and B). They need only the first object, `cpu.set68040(&unit, nullptr)`, and no library of the FPU; one
-  that is there is not used. What is above about the 68040 holds for them too, except:
+  that is there is not used. `set68040()` returns false on these two as on the 68040: to go from one of them to the
+  68040, set both objects from the start, or change to another model such as the 68000 first, then call
+  `set68040(&unit, &fpu)` and `setModel(Model::M68040)`. What is above about the 68040 holds for them too, except:
   - An FP instruction, also one that the 68040 leaves to software, takes vector 11 with frame $4 (16 bytes; UM40 A-5,
     B-10): SR, PC of the next instruction (+$02), format and vector offset $402C (+$06), effective address (+$08), PC
-    of the FP instruction (+$0C). It does nothing else: the
-    operand is not read (a memory indirect mode reads its pointer), An keeps its value, and no trace exception follows.
-    FSAVE and FRESTORE in user mode are a privilege violation. A command word or an addressing mode that does not exist
-    is line F with frame $0, as on the 68040.
+    of the FP instruction (+$0C). It does nothing else: the operand is not read (a memory indirect mode reads its
+    pointer), An keeps its value, and no trace exception follows. FSAVE and FRESTORE in user mode are a privilege
+    violation. A command word or an addressing mode that does not exist is line F with frame $0, as on the 68040.
   - RTE takes frame $4 too, which is a format error on the 68040. Frame $3 is taken without a look at an FPU. In a
-    frame $7, CP has no effect, and CU gives frame $4 with the PC of the frame $7 in both places (a choice).
+    frame $7, CP has no effect, and CU gives frame $4 with the PC of the frame $7 in both places (a choice). RTE of
+    frame $4 takes the time of frame $2 for now.
   - Effective address in frame $4, choices: 0 without an operand in memory, also for FBcc, FDBcc and FTRAPcc (UM40 A-6
     says so for registers and immediate operands). For (An)+ An. For -(An) the address of the first byte: An less the
     length of the operand, of all registers in the list of FMOVEM, or 4 for FSAVE (a null frame).

@@ -68,6 +68,22 @@
 // word with DT and the status bits first, also when it is invalid. A descriptor is written back, one long write of the
 // long word with U and M, only when U or M changes. Cpu::busError() in a search ends it and loads the entry with B.
 //
+// The fast path (not on the chip; the results are the same without it). The first access that an ATC entry translates
+// goes the way above; learnEntry() then notes what the next ones need not find out again: that no TTx matches, that a
+// read or a write takes no fault and no search (xlatRead_, xlatWrite_), and the host memory of a fast page (hostRead_,
+// hostWrite_). A later access finds the entry with atcHint_ and one compare of its tag, instead of a search of the 22;
+// if two pages in use share a hint, it is searched for again.
+// - translateSlow() then takes the physical address from the entry; so do the accesses of both caches and those that
+//   reach the Bus.
+// - readCycles() and writeCycles() go straight to the host memory for an operand inside one page (hostOperand()),
+//   with the bus cycles of a 32-bit port counted as ever. A page whose class has a port of 8 or 16 bits goes the way
+//   above, and so do writes if the page's read and write pointers differ.
+// Both set the entry's history bit. The cycles of TAS, CAS and CAS2 (busLocked_) always go the way above: they use
+// no fast page. A page of at most 32 KB, whose frame the entry holds, lies inside one fast page. CpuCore::forgetXlat()
+// drops what is known; it has the list of what has to call it. The hint is the entry that atcFind() gives: two entries
+// can match one address (after a PMOVE to TC with FD = 1), but everything is forgotten then, and a match is loaded only
+// when there is none.
+//
 // Points where the manual is unclear, and the choice made here:
 // - The limit of an early termination page descriptor (long format) is checked against the next index field, as UM30
 //   9-22 and 9-33 say, also at the function code level (the flowchart of figure 9-28 omits the function code level).
@@ -190,6 +206,7 @@ template <int MODEL> void Core<MODEL>::opPmove(uint16_t op, uint16_t w) {
             write<4>(addr, tt);
         } else {
             tt = read<4>(addr) & TT_BITS;
+            forgetXlat(); // also with FD = 1
             if (flush) flushAtc();
         }
     } else if (p == 0) {
@@ -200,6 +217,7 @@ template <int MODEL> void Core<MODEL>::opPmove(uint16_t op, uint16_t w) {
             config = (tc & TC_E) != 0 && !tcValid(tc);
             if (config) tc &= ~(uint32_t)TC_E;
             tc_ = tc;
+            forgetXlat(); // also with FD = 1
             if (flush) flushAtc();
         }
     } else {
@@ -232,8 +250,7 @@ template <int MODEL> void Core<MODEL>::opPflush(uint16_t op, uint16_t w) {
     for (int i = 0; i < ATC_ENTRIES; i++) {
         const uint32_t tag = atcTag_[i];
         if (!(tag & ATC_V) || (((tag >> 1) ^ fc) & mask) != 0 || ((tag ^ la) & page) != 0) continue;
-        atcTag_[i] = 0;
-        atcUsed_ &= ~((uint32_t)1 << i);
+        dropAtc(i);
     }
     prefetch();
 }
@@ -243,10 +260,7 @@ template <int MODEL> void Core<MODEL>::opPload(uint16_t op, uint16_t w) {
     const int fc = mmuFc(w);
     const uint32_t la = ea<4>((op >> 3) & 7, op & 7);
     const int i = atcFind(la, fc);
-    if (i < ATC_ENTRIES) {
-        atcTag_[i] = 0;
-        atcUsed_ &= ~((uint32_t)1 << i);
-    }
+    if (i < ATC_ENTRIES) dropAtc(i);
     atcUsed_ |= (uint32_t)1 << atcLoad(la, fc, (w & 0x200) == 0, ATC_ENTRIES);
     prefetch();
 }
@@ -305,6 +319,15 @@ template <int MODEL> bool Core<MODEL>::ttMatch(uint32_t tt, uint32_t la, int fc,
 }
 
 template <int MODEL> uint32_t Core<MODEL>::translateSlow(uint32_t la, int fc, bool write, bool rmw) {
+    if (!rmw) {
+        const int k = knownEntry(la, fc, write ? xlatWrite_ : xlatRead_);
+        if (k >= 0) {
+            atcUsed_ |= (uint32_t)1 << k;
+            const uint32_t d = atcData_[k], offset = ((uint32_t)1 << ((tc_ >> 20) & 15)) - 1;
+            xlatCi_ = (d & ATC_CI) != 0;
+            return (d & ~offset) | (la & offset);
+        }
+    }
     // TTx: CIOUT is the OR of the CI bits of the registers that match (UM30 9-16)
     const bool t0 = ttMatch(tt0_, la, fc, write, rmw), t1 = ttMatch(tt1_, la, fc, write, rmw);
     xlatCi_ = (((t0 ? tt0_ : 0) | (t1 ? tt1_ : 0)) & TT_CI) != 0;
@@ -317,8 +340,73 @@ template <int MODEL> uint32_t Core<MODEL>::translateSlow(uint32_t la, int fc, bo
     atcUsed_ |= (uint32_t)1 << i;
     const uint32_t d = atcData_[i];
     if ((d & ATC_B) || (wr && (d & ATC_WP))) busError(la, write, fc);
+    learnEntry(i, la, fc);
     xlatCi_ = (d & ATC_CI) != 0;
     return (d & page) | (la & ~page);
+}
+
+// ---- the fast path (at the top of this file)
+
+// The place in atcHint_ of the page of la in the space fc
+inline int hintOf(uint32_t la, int fc, int pageShift) {
+    return (int)(((la >> pageShift) ^ ((uint32_t)fc << 3)) & (CpuCore::ATC_HINTS - 1));
+}
+
+// The entry for la in the space fc if it is known to be one of entries (xlatRead_ and the others), or -1. With TC.E = 0
+// none is known
+template <int MODEL> YAC68K_HOT int Core<MODEL>::knownEntry(uint32_t la, int fc, uint32_t entries) const {
+    const int shift = (int)(tc_ >> 20) & 15;
+    const int i = atcHint_[hintOf(la, fc, shift)];
+    const uint32_t key = (la & 0xffffff00u) | (uint32_t)fc << 1 | ATC_V;
+    if (((atcTag_[i] ^ key) & ((0xffffffffu << shift) | 0xf)) != 0 || !((entries >> i) & 1)) return -1;
+    return i;
+}
+
+// The number of the class that cyclePage() gave (0 without an extension block)
+template <int MODEL> uint8_t Core<MODEL>::classOf(const CycleClass& c) const {
+    int n = 0;
+    while (c.waits && c.waits != ext()->classWaits[n]) n++;
+    return (uint8_t)n;
+}
+
+// Entry i, which has no B, has just translated an access to la in the space fc: note what holds for the next ones. From
+// the registers as they are now: a Bus callback in the search may have changed them
+template <int MODEL> void Core<MODEL>::learnEntry(int i, uint32_t la, int fc) {
+    const uint32_t bit = (uint32_t)1 << i, d = atcData_[i];
+    forgetXlat(bit);
+    if (!(tc_ & TC_E) || xlatOff_) return;
+    atcHint_[hintOf(la, fc, (int)(tc_ >> 20) & 15)] = (uint8_t)i;
+    if (!ttMatch(tt0_, la, fc, false, false) && !ttMatch(tt1_, la, fc, false, false)) xlatRead_ |= bit;
+    if ((d & (ATC_M | ATC_WP)) == ATC_M && !ttMatch(tt0_, la, fc, true, false) && !ttMatch(tt1_, la, fc, true, false))
+        xlatWrite_ |= bit;
+    const uint32_t pa = d & mmu::pageBits(tc_);
+    CycleClass c;
+    uint8_t* const p = cyclePage(pa, fc, false, c);
+    if (!p || (c.width != 0 && c.width != 32)) return;
+    atcHost_[i] = p + (pa & 0xffff);
+    atcClass_[i] = classOf(c);
+    hostRead_ |= xlatRead_ & bit;
+    if (cyclePage(pa, fc, true, c) == p) hostWrite_ |= xlatWrite_ & bit;
+}
+
+// The host memory of an operand of S bytes that lies in a page known to be a fast page, with its bus cycles counted and
+// the history bit set; nullptr: the access goes the long way. xlatCi_ is not set: who needs it calls translate()
+template <int MODEL>
+template <int S>
+YAC68K_HOT uint8_t* Core<MODEL>::hostOperand(uint32_t addr, int fc, bool write) {
+    const uint32_t last = ((uint32_t)1 << ((tc_ >> 20) & 15)) - 1, offset = addr & last;
+    const int i = knownEntry(addr, fc, write ? hostWrite_ : hostRead_);
+    if (i < 0 || offset + S - 1 > last) return nullptr;
+    atcUsed_ |= (uint32_t)1 << i;
+    const CycleClass c = {32, extMem_ ? ext()->classWaits[atcClass_[i]] : nullptr, 0};
+    const int n = 4 - (int)(addr & 3); // to the end of the long word
+    if (n < S) {
+        chargeCycle(c, n, write);
+        chargeCycle(c, S - n, write);
+    } else {
+        chargeCycle(c, S, write);
+    }
+    return atcHost_[i] + offset;
 }
 
 // Whether a read of la in the space fc that hits in a cache must not use the hit: the address is translated by an ATC
@@ -351,6 +439,7 @@ template <int MODEL> int Core<MODEL>::atcLoad(uint32_t la, int fc, bool wr, int 
     const uint32_t data = searchCaught(la, fc, wr);
     atcTag_[slot] = (la & 0xffffff00u) | (uint32_t)fc << 1 | ATC_V;
     atcData_[slot] = data;
+    forgetXlat((uint32_t)1 << slot);
     if (data & ATC_B) atcBad_ |= (uint32_t)1 << slot;
     else atcBad_ &= ~((uint32_t)1 << slot);
     return slot;

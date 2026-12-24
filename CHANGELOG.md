@@ -15,7 +15,12 @@ the changes listed under "Unreleased".
 - The 68LC040 and 68EC040 (`Model::M68LC040`, `Model::M68EC040`), in the builds with `YAC68K_WITH_68040`: the 68040
   without its FPU, the 68EC040 also without paged translation and with access control registers. FP instructions take
   vector 11 with frame $4. They need only the `M68040Unit`, `set68040(&unit, nullptr)`, and no library of the FPU.
-  `sizeof(Cpu)` does not change, `M68040Unit` grows by 4 bytes ([README](README.md#cpu-model), #171).
+  `sizeof(Cpu)` does not change ([README](README.md#cpu-model), #171).
+- A fast path for translated accesses of the 68030: an access to a page that an ATC entry has translated before usually
+  needs one compare instead of a search of the 22 entries. It goes straight to the host memory of a fast page with a
+  32-bit port (a write only if the page's `read` and `write` pointers are the same). Clocks, faults,
+  history bits and Bus calls stay as they were. `sizeof(Cpu)` grows by 280 bytes with 64-bit pointers and 192 with
+  32-bit ones, in every build ([README](README.md#cpu-model), #141).
 - The 68030's data cache: 16 lines of 4 long words with logical tags (FC2-FC0), write-through, CACR's ED, FD, CED, CD
   and WA, the read-modify-write rules, and single entry fills, which read the whole long word in cycles of the
   device's port width (UM30 figures 6-5 to 6-10). CIIN for both caches, with `BusClass::cacheInhibit` and
@@ -58,6 +63,12 @@ the changes listed under "Unreleased".
   also accepts versions 4 and 5.
 - The FP instructions of the 68040, with its exceptions and the frames $2 and $3. `m68k::M68040Fpu` is in a library of
   its own, `yac68k::fpu_040` (`YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`) (#159, #161, #162).
+
+### Emulated behaviour
+
+- The 68020: a bus error while a long word is read for the instruction cache marks its entry invalid (UM 5-56), as on
+  the 68030. Before, the entry kept the long word of another address, which still hit. With F = 1, E = 0 or CDIS the
+  entry stays as it was ([README](README.md#cpu-model)).
 
 ## 1.1.0 (2026-12-24)
 

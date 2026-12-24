@@ -53,7 +53,8 @@ private:
     friend class detail::CpuCore;
     template <int MODEL> friend class detail::Core;
     Mmu040Registers mmu_;
-    uint32_t tc_ = 0; // the TC that counts (updateTranslate040()): mmu_.tc, or 0 on the MC68EC040, whose pages have 4 KB
+    // The TC that counts (updateTranslate040()): mmu_.tc, or 0 on the MC68EC040, whose pages have 4 KB
+    uint32_t tc_ = 0;
     // The address translation caches (UM 3-28, 3-29; src/m68040_mmu.inc), data and instructions: 16 sets of 4 entries.
     // atcTag_: logical address, FC2 in bit 1, V in bit 0. atcData_: as the MMUSR after PTEST: the page's address and
     // status bits, W of all levels, R in bit 0; without R only W, or B after a bus error

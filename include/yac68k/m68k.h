@@ -204,10 +204,10 @@ enum class Model : uint8_t {
     M68020 = 2,   // in builds with YAC68K_WITH_68020; still in progress. 32-bit addresses
     M68EC020 = 3, // in builds with YAC68K_WITH_68020; as the 68020 with 24-bit addresses
     M68030 = 4,   // in builds with YAC68K_WITH_68030; still in progress
+    M68EC030 = 5, // in builds with YAC68K_WITH_68030: the 68030 with access control, without paged translation
     M68040 = 6,   // in builds with YAC68K_WITH_68040; still in progress. Needs Cpu::set68040()
-    M68LC040 = 10, // in builds with YAC68K_WITH_68040: the 68040 without its FPU. Needs Cpu::set68040(), no M68040Fpu
-    M68EC040 = 11, // the same without paged translation too, with access control registers
-    M68EC030 = 12, // in builds with YAC68K_WITH_68030: the 68030 with access control, without paged translation
+    M68LC040 = 7, // in builds with YAC68K_WITH_68040: the 68040 without its FPU. Needs Cpu::set68040(), no M68040Fpu
+    M68EC040 = 8, // the same without paged translation too, with access control registers
 };
 
 // The registers of the MC68030's paged memory management unit (Cpu::getMmuRegisters(), setMmuRegisters()), in the
@@ -731,6 +731,12 @@ public:
         for (int i = 0; i < ATC_ENTRIES; i++) atcTag_[i] = 0;
         atcUsed_ = atcBad_ = 0;
         atcNext_ = 0;
+        forgetXlat();
+    }
+    void dropAtc(int i) { // PFLUSH and PLOAD: one entry
+        atcTag_[i] = 0;
+        atcUsed_ &= ~((uint32_t)1 << i);
+        forgetXlat((uint32_t)1 << i);
     }
     // 68040: the objects of Cpu::set68040() (yac68k/m68040.h). They stay set on the other models, which don't use them
     M68040Unit* unit040_ = nullptr;
@@ -755,6 +761,27 @@ public:
     bool dirtyLines040() const;
     void getMmu040Registers(Mmu040Registers& r) const;
     bool setMmu040Registers(const Mmu040Registers& r);
+    // The fast path of translated accesses (src/m68030_mmu.inc, "The fast path"): what is known of the entries of the
+    // 68030's ATC, one bit per entry. xlatRead_ / xlatWrite_: an ordinary read / write that finds the entry needs no
+    // more checks (no TTx, no B; for a write M and not WP); hostRead_ / hostWrite_: and its page is host memory at
+    // atcHost_, with the bus class atcClass_. atcHint_: the entry that last translated a page, by a hash of the page
+    // number and the function code; the entry's tag decides. Not part of CpuState. Last, so that the other members keep
+    // their offsets
+    uint32_t xlatRead_ = 0, xlatWrite_ = 0, hostRead_ = 0, hostWrite_ = 0;
+    uint8_t* atcHost_[ATC_ENTRIES] = {};
+    uint8_t atcClass_[ATC_ENTRIES] = {};
+    static constexpr int ATC_HINTS = 64;
+    uint8_t atcHint_[ATC_HINTS] = {};
+    bool xlatOff_ = false; // nothing is noted, so every access goes the long way: for the test that compares the two
+    // Everything that can change a translation or what is behind a physical page calls this: a change of TC or TTx, of
+    // an ATC entry, of the fast pages, the bus classes and the extension block. The next access to a page finds it out
+    // again
+    void forgetXlat(uint32_t entries = 0xffffffffu) {
+        xlatRead_ &= ~entries;
+        xlatWrite_ &= ~entries;
+        hostRead_ &= ~entries;
+        hostWrite_ &= ~entries;
+    }
 };
 
 } // namespace detail
@@ -896,8 +923,9 @@ public:
     // models does not need the library of the FPU.
     bool set68040(M68040Unit* unit, M68040Fpu* fpu) { return core()->set68040(unit, fpu); }
     // The MMU registers of the 68040 and 68LC040, and the access control registers of the 68EC040 (Mmu040Registers),
-    // which are not part of CpuState. getMmu040Registers() gives 0 on the other models. setMmu040Registers() writes all of them; it returns false, and changes nothing, on another
-    // model or for a bit that the register does not have. It also flushes both ATCs, which MOVEC does not.
+    // which are not part of CpuState. getMmu040Registers() gives 0 on the other models. setMmu040Registers() writes
+    // all of them; it returns false, and changes nothing, on another model or for a bit that the register does not
+    // have. It also flushes both ATCs, which MOVEC does not.
     void getMmu040Registers(Mmu040Registers& r) const { core()->getMmu040Registers(r); }
     YAC68K_NODISCARD bool setMmu040Registers(const Mmu040Registers& r) { return core()->setMmu040Registers(r); }
     // Whether the data cache of the 68040 holds data that is not in memory yet; false on the other models. Ask before

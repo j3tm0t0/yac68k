@@ -366,7 +366,7 @@ void testApi() {
     static Bus bus;
     m68k::Cpu cpu(&bus);
     check(name, "modelAvailable()", m68k::Cpu::modelAvailable(Model::M68EC030), 1);
-    check(name, "its value, which saved states have", (unsigned)Model::M68EC030, 12);
+    check(name, "its value, which saved states have", (unsigned)Model::M68EC030, 5);
     check(name, "setModel()", cpu.setModel(Model::M68EC030), 1);
     check(name, "model()", cpu.model() == Model::M68EC030, 1);
     MmuRegisters m, now;
