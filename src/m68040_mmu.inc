@@ -198,6 +198,7 @@ template <int MODEL> uint8_t Core<MODEL>::locate040(uint32_t addr, int size, int
     u.firstPart_ = (uint8_t)size;
     if (!translate040(addr, fc, write, u.physical_[0], u.mode_[0])) return M68040Unit::ATC_FAULT;
     if (MODEL == 6) unit060_->matched_[0] = unit060_->fault_;
+    if (MODEL == 6 && busLocked_) unit060_->lockedAddr_ = addr;
     if ((uint32_t)size <= room) return 0;
     u.firstPart_ = (uint8_t)room;
     const bool ok = translate040(addr + room, fc, write, u.physical_[1], u.mode_[1]);
@@ -222,8 +223,8 @@ uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int size, int fc, bool fa
         return v << (8 * (3 - n)) | readTranslated040(addr + (uint32_t)n, 3 - n, fc, fast);
     }
     noteAccess040(addr, size, 0, fc, false);
-    // 68060: TAS and CAS translate once, before the lock (checkLocked040())
-    if (!(MODEL == 6 && busLocked_))
+    // 68060: TAS and CAS translate once, before the lock (checkLocked040()); CAS2 has two operands
+    if (!(MODEL == 6 && busLocked_ && addr == unit060_->lockedAddr_))
         if (const uint8_t why = locate040(addr, size, fc, busLocked_ || modified060(addr))) atcFault040(why);
     const Unit& u = unit();
     const int rest = size - u.firstPart_;
@@ -290,6 +291,7 @@ template <int MODEL> void Core<MODEL>::checkLocked040(uint32_t addr, int size) {
         const uint32_t rest = (uint32_t)size - u.firstPart_;
         tasLine040(rest ? u.physical_[1] : u.physical_[0] + (uint32_t)size - 1);
     }
+    if (MODEL == 6) unit060_->lockedAddr_ = addr;
 }
 
 // Before FSAVE writes its first long word: the pages of all n have to be there (UM40 7-38). No write-back
