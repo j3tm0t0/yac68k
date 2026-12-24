@@ -1569,6 +1569,11 @@
 + return (op & 0xff00) == 0xf400;
 @ m68040/model_test
 
+[68040: FRESTORE has no (An)+]
+- case 5: return eaOk(op, EA_CTRL | EA_PI) ? &C::template thunk<&C::opFrestore040> : nullptr;
++ case 5: return eaOk(op, EA_CTRL) ? &C::template thunk<&C::opFrestore040> : nullptr;
+@ m68040/model_test
+
 [68040: setMmu040Registers() accepts any bit of the root pointers]
 - if ((r.tc & ~TC040_BITS) != 0 || ((r.urp | r.srp) & ~RP040_BITS) != 0) return false;
 + if ((r.tc & ~TC040_BITS) != 0) return false;

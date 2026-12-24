@@ -1190,6 +1190,46 @@ void testLastWord() {
         }
     }
 
+    // BSR as the last word of a page, before a missing one, whose push fails: the access error is that of the push, and
+    // the fetch that the jump makes useless is none (UM 8-6)
+    for (int invalid = 0; invalid < 2; invalid++) {
+        cases++;
+        begin(invalid ? "BSR before an invalid page, stack page invalid"
+                      : "BSR before an invalid page, stack page protected");
+        map(first, 1, 0x55a26009, 0xb, 0xb);
+        map(second, 1, 0, 0xb, 0xb);
+        map(0x12346000, 1, invalid ? 0 : 0x55a2a00d, 0xb, 0xb);
+        for (uint32_t i = 0; i < 0x1000; i += 2) t.both(0x55a26000 + i, 2, 0x4e71);
+        t.both(0x55a26ffe, 2, 0x61f0); // BSR.B to $12344FF0
+        m68k::Mmu040Registers r = t.registers();
+        r.itt1 = 0x0000a000;
+        t.set(r);
+        t.usp = 0x12346100;
+        if (!startUser(second - 2)) continue;
+        m68k::Registers now;
+        t.cpu.step();
+        t.cpu.getRegisters(now);
+        check("PC", now.pc, handler(2));
+        check("SSP", now.ssp, sp);
+        check("USP", now.usp, 0x123460fc);
+        check("frame: PC", t.bus.ram.get(sp + 2, 4), 0x12344ff0);
+        check("frame: SSW", sswAt(t.bus.ram, sp), 0x0401);
+        check("frame: write-back 3", t.bus.ram.get(sp + 0xe, 2), 0);
+        check("frame: write-back 2 status", t.bus.ram.get(sp + 0x10, 2), 0x81);
+        check("frame: write-back 1", t.bus.ram.get(sp + 0x12, 2), 0);
+        check("frame: fault address", t.bus.ram.get(sp + 0x14, 4), 0x123460fc);
+        check("frame: write-back 2 address", t.bus.ram.get(sp + 0x20, 4), 0x123460fc);
+        check("frame: write-back 2 data", t.bus.ram.get(sp + 0x24, 4), second);
+        // The program goes on at the target, still without the next page
+        t.both(now.pc, 2, 0x4e73);
+        now.prefetch[0] = 0x4e73;
+        t.cpu.setRegisters(now);
+        t.cpu.step();
+        t.cpu.step();
+        t.cpu.getRegisters(now);
+        check("PC after the return and a NOP", now.pc, 0x12344ff2);
+    }
+
     // STOP on the end of a page: the next word is not needed before the interrupt has been taken
     cases++;
     begin("STOP before an invalid page");
