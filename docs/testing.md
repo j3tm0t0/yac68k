@@ -135,6 +135,12 @@ cd build && ctest
   fills one long word), FC2 in the tag, EI, FI, CEI at any index without a tag compare, CI, CDIS, reset, a change of
   model to and from the 68020, stale code after a data write, a bus error in a fill, hits without a table search, CIOUT
   from a page descriptor, from TT0 and TT1 (ORed when both match), and the choice for an ATC entry with B
+- `m68030_dcache_test` (with `YAC68K_WITH_68030`): the 68030's data cache and cache inhibit, from the User's Manual:
+  the bus cycles of single entry fills for each port width (figures 6-5 to 6-10), hits and misses per long word, FC
+  in the tag, MOVES and PC-relative operands, the write examples of figure 6-4 with WA = 0 and 1, FD, CD, CED, reset,
+  a change of model, stale data, bus errors in the operand, in the rest of a fill and in a write, TAS and CAS, CIOUT
+  from a page and from TT0 (also a write hit under CI), a fault of a write, table searches, and CIIN from the bus
+  class, a fast page and `Bus::cacheInhibit()` for both caches
 - `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every
   command word with a control and a non-control address mode against the PRM's formats (line F or not, the exact number
   of instructions), privilege violations, PMOVE of each register both ways with its masks and flush, the MMU
@@ -203,6 +209,15 @@ cd build && ctest
   cases for each exception with its frame, then 600,000 random instructions on one FPU: random command words, addressing
   modes, conditions, FSAVE, FRESTORE, RTE and trace, many with a bus error at any byte that the instruction uses, and
   with a change of tasks in between that the program must not notice
+- `m68040_cache_test` (with `YAC68K_WITH_68040`): the caches of the MC68040, from section 4 of its User's Manual by an
+  author who did not know the code. Tables 4-3 and 4-4 row by row, line fills, pushes and their order on the bus,
+  exceptions, locked accesses, table searches, cache inhibit, and bus errors in each long word of a fill or push with the
+  frame. 48,000 random accesses against a model of the data cache (`tests/m68040/cache_model.h`), and random programs in
+  all cache modes, half of them with bus errors, that must end as the same program without caches
+- `m68040_cache_ops_test` (with `YAC68K_WITH_68040`): CINV, CPUSH and MOVE16 of the MC68040, from the manuals in the
+  same way. Every scope and cache with clean and dirty lines, MOVE16 with every state of both lines and in every cache
+  mode, each form with A7 and a bus error in each long word, page faults, and random operations, half of them with bus
+  errors, against a memory without caches
 - `fpu_060_test`: the same for the FPU of the MC68060 (`src/fpu_060.cpp`), written from the M68060 User's Manual.
   `tests/fpu_060_model.h` uses the arithmetic of the other model; the two choices that a test on a chip may change are
   one function each there. State frames and changes of tasks are included.
