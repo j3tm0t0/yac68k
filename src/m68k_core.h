@@ -496,6 +496,12 @@ public:
     void undoRegisters060();
     bool modified060(uint32_t addr) const;
     void writeSlow060(uint32_t addr, uint32_t v, int size, int fc, bool fast);
+    bool buffered060(int fc, uint8_t mode) const {
+        return (cacr_ & 0x20000000) && (mode == 0 || mode == 3) && (fc & 3) == 1 && !busLocked_ && !inGroup0_ &&
+               !(undo040_ & UNDO_SYSTEM);
+    }
+    void writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bool fast);
+    void finishWrites060();
     void noteFetch060(bool atc);
     uint32_t faultStatus060() const;
     void accessError060(uint32_t pc, uint32_t addr, uint32_t fslw);
@@ -503,7 +509,8 @@ public:
     // Bits of the FSLW (UM60 Figure 8-6); those of the translation are in mmu060
     static constexpr uint32_t FSLW_MA = 0x08000000, FSLW_LK = 0x02000000, FSLW_READ = 0x01000000,
                               FSLW_WRITE = 0x00800000, FSLW_LONG = 0x00400000, FSLW_WORD = 0x00200000,
-                              FSLW_ALTERNATE = 0x00100000, FSLW_IO = 0x8000, FSLW_RE = 0x20, FSLW_WE = 0x10;
+                              FSLW_ALTERNATE = 0x00100000, FSLW_IO = 0x8000, FSLW_SBE = 0x2000,
+                              FSLW_RE = 0x20, FSLW_WE = 0x10;
     [[noreturn]] void addressError060(uint32_t addr);
     void rte060();
     void movec060(uint16_t op);

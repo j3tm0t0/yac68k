@@ -890,6 +890,10 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
         finishWrites040(trace && traced020());
         return true;
     }
+    if (MODEL == 6 && writeFaults_) { // src/m68060_fault.inc
+        finishWrites060();
+        return true;
+    }
     if (trace && !noTrace_ && (MODEL < 2 || traced020())) { // 68020: T0 traces only a change of flow
         if (MODEL == 1) {
             beginInstruction(); // a fault in it: the instruction is done; RTE goes on after it, with the trace

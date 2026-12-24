@@ -4531,3 +4531,58 @@
 - if (MODEL >= 4) return bkpt040(op);
 + if (MODEL == 4) return bkpt040(op);
 @ m68060/exceptions_test
+
+# The access errors of the 68060 (M14.8)
+[MC68060 access error: a buffered write restarts its instruction]
+- if (buffered060(fc, 0)) return writeBuffered060(addr, v, S, fc, FAST);
+@ m68060/access_error_test
+
+[MC68060 access error: copyback pages use the store buffer]
+- (mode == 0 || mode == 3) && (fc & 3) == 1
++ (mode == 0 || mode == 3 || mode == 1) && (fc & 3) == 1
+@ m68060/access_error_test
+
+[MC68060 access error: MOVES to an alternate space uses the store buffer]
+- (mode == 0 || mode == 3) && (fc & 3) == 1
++ (mode == 0 || mode == 3)
+@ m68060/access_error_test
+
+[MC68060 access error: CAS uses the store buffer]
+- && !busLocked_ && !inGroup0_ &&
++ && !inGroup0_ &&
+@ m68060/access_error_test
+
+[MC68060 access error: the frame of an access error uses the store buffer]
+- && !busLocked_ && !inGroup0_ &&
++ && !busLocked_ &&
+@ m68060/access_error_test
+
+[MC68060 access error: the frame of an exception uses the store buffer]
+- !inGroup0_ &&
+- !(undo040_ & UNDO_SYSTEM);
++ !inGroup0_;
+@ m68060/access_error_test
+
+[MC68060 access error: the last lost write counts]
+- fc, fast) && !writeFaults_) {
++ fc, fast)) {
+@ m68060/access_error_test
+
+[MC68060 access error: no SBE]
+- unit060_->lostStatus_ = faultStatus060() | FSLW_SBE;
++ unit060_->lostStatus_ = faultStatus060();
+@ m68060/access_error_test
+
+[MC68060 access error: a lost write before an odd target is forgotten]
+- if (writeFaults_) restart060();
+@ m68060/access_error_test
+
+[MC68060 access error: a later access error hides the lost write]
+- fslw = u.lostStatus_;
+@ m68060/access_error_test
+
+[MC68060 access error: the trace comes after a lost write]
+- finishWrites060();
+- return true;
++ finishWrites060();
+@ m68060/access_error_test

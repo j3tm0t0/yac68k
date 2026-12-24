@@ -3,6 +3,11 @@
 // The bus cycles are the code of the 68040 (src/m68040_fault.inc), but every access that fails, also a write, ends its
 // instruction, which starts again after RTE (UM60 8-21): RTE reads only the SR, the PC and the format.
 //
+// The exception is a bus error on a buffered write (writeBuffered060()): it comes after the instruction, with SBE. If
+// the instruction does not get to its end, because of another access error or an odd branch target, the error of the
+// write comes instead, and the instruction starts again, so that the other exception comes then (a choice: UM60 8-28
+// discards the other exception, and says that the PC has no relationship to the write).
+//
 // So the registers go back to what they were when the instruction began. They are all copied then
 // (rememberRegisters060()), not one by one as on the 68040, because an instruction that writes has changed its
 // condition codes, and MOVEM its registers. Exception processing notes the SR and the stack pointers in addition
@@ -83,8 +88,46 @@ template <int MODEL> void Core<MODEL>::writeSlow060(uint32_t addr, uint32_t v, i
         if (const uint8_t why = locate040(addr, size, fc, true)) atcFault040(why);
     const M68060Unit& u = *unit060_;
     const int rest = size - u.firstPart_;
-    writeRest040(u.physical_[0], v >> (8 * rest), u.firstPart_, fc, fast);
-    writeRest040(u.physical_[1], v, rest, fc, fast);
+    for (int i = 0; i < 2; i++) {
+        const uint32_t part = i ? v : v >> (8 * rest);
+        const int left = i ? rest : u.firstPart_;
+        if (buffered060(fc, u.mode_[i]))
+            writeBuffered060(u.physical_[i], part, left, fc, fast);
+        else
+            writeRest040(u.physical_[i], part, left, fc, fast);
+    }
+}
+
+// The last left bytes of a write that goes through the store buffer, at pa: with ESB in the CACR, on a write-through or
+// a cache-inhibited imprecise page (UM60 5-14, 8-27). The buffer itself is not modelled, as the order on the bus is
+// that of the program; but a bus error comes after the instruction, and the other writes are done. The first one counts
+template <int MODEL>
+void Core<MODEL>::writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bool fast) {
+    while (left > 0) {
+        const int n = pieceBytes040(pa, left);
+        const uint32_t part = v >> (8 * (left - n));
+        CycleClass c;
+        if (fast && cyclePage(pa, fc, true, c)) {
+            writeRest040(pa, part, n, fc, fast); // cannot fail
+        } else if (!tryWrite040(pa, part, n, fc, fast) && !writeFaults_) {
+            writeFaults_ = 1;
+            unit060_->lostAddr_ = unit060_->access_.addr;
+            unit060_->lostStatus_ = faultStatus060() | FSLW_SBE;
+        }
+        pa += (uint32_t)n;
+        left -= n;
+    }
+}
+
+// The access error after an instruction with a buffered write that failed: the PC is that of the next instruction, and
+// the write is lost. A trace exception of the instruction does not come: the error takes the place of every other
+// exception (UM60 8-28)
+template <int MODEL> void Core<MODEL>::finishWrites060() {
+    writeFaults_ = 0;
+    updateSlow040();
+    undo040_ = 0;
+    accessError060(pc_, unit060_->lostAddr_, unit060_->lostStatus_);
+    finishTiming020();
 }
 
 // Why a long word of instructions could not be read, for the time when one of its words is used (needWord040())
@@ -152,11 +195,17 @@ template <int MODEL> void Core<MODEL>::accessError060(uint32_t pc, uint32_t addr
 // For restart040(): the access in access_ failed
 template <int MODEL> void Core<MODEL>::restart060() {
     const M68060Unit& u = *unit060_;
-    const uint32_t fslw = faultStatus060();
+    uint32_t fslw = faultStatus060();
     // An extension word is reported with the address of the first word (UM60 8-22), a bit field with that of the field
     uint32_t addr = u.access_.addr;
     if (fslw & FSLW_IO) addr = frameInstr_;
     else if (undo040_ & UNDO_FIELD) addr = u.fieldAddr_;
+    if (writeFaults_) { // an earlier write of this instruction failed in the store buffer: that error comes now
+        fslw = u.lostStatus_;
+        addr = u.lostAddr_;
+        writeFaults_ = 0;
+        updateSlow040();
+    }
     if (busLocked_) lockBus(false);
     const int interrupt = undo040_ & UNDO_INTERRUPT ? imask_ : 0;
     undoInstr040();

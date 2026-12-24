@@ -748,8 +748,8 @@ void testPrograms(int count, uint64_t seed) {
     if (failures) return;
     for (unsigned long e : p.errors) check("programs: access errors of a kind: at least 300", e >= 300, 1);
     check("programs: trace exceptions", p.traces >= 300, 1);
-    printf("  %d programs: access errors %lu instruction, %lu read, %lu write, %lu read and write\n", count, p.errors[0],
-           p.errors[1], p.errors[2], p.errors[3]);
+    printf("  %d programs: access errors %lu instruction, %lu read, %lu write, %lu read and write\n", count,
+           p.errors[0], p.errors[1], p.errors[2], p.errors[3]);
 }
 
 // Every opcode, once in pages that can be written and once in pages with W. What the instruction has read and written

@@ -190,6 +190,7 @@ template <int MODEL> template <int S, bool FAST> void Core<MODEL>::writeCycles04
     }
     if (MODEL == 6) { // the instruction starts again after RTE
         noteAccess040(addr, S, v, fc, true);
+        if (buffered060(fc, 0)) return writeBuffered060(addr, v, S, fc, FAST); // src/m68060_fault.inc
         return writeRest040(addr, v, S, fc, FAST);
     }
     if (!tryWrite040(addr, v, S, fc, FAST)) addWrite040(addr, S, v, fc);
