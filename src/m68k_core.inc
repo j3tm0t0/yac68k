@@ -739,6 +739,7 @@ template <int MODEL> void Core<MODEL>::reset() {
         tc_ &= ~(uint32_t)TC_E;
         tt0_ &= ~(uint32_t)TT_E;
         tt1_ &= ~(uint32_t)TT_E;
+        forgetXlat();
     }
     setSupervisor(true);
     imask_ = 7;
