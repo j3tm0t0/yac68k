@@ -656,6 +656,58 @@ void testMove16Errors() {
     for (uint32_t w = 0; w < 4; w++) check("PD0 to PD3", in(s + 0x2c + 4 * w), in(real + 4 * w));
 }
 
+// 3 clocks for each bus cycle, the fetches after the instruction included, and at least 1: until the 68040 has times of
+// its own (README)
+void testTime() {
+    const auto clocks = [](int data, bool fetched) {
+        const uint64_t before = cpu.cycles();
+        run();
+        const unsigned cycles = (unsigned)(mem.count + mem.fetches);
+        check("data cycles", (unsigned)mem.count, (unsigned)data);
+        check("fetches", mem.fetches > 0, fetched);
+        check("clocks", cpu.cycles() - before, cycles ? 3 * cycles : 1);
+        cases++;
+    };
+    for (int cached = 0; cached < 2; cached++) { // whether the instruction and those after it are in the cache
+        const auto prepare = [&](uint16_t first, uint16_t second) {
+            start();
+            setCacr(cached ? DE | IE : DE);
+            for (uint32_t i = 0; i < 16; i += 2) mem.memory.put(CODE + i, 2, NOP);
+            if (cached) jump(CODE);
+            for (uint32_t i = 0; i < 3; i++) // lines with 1, 2 and 3 dirty long words: pushes of 1, 4 and 4 cycles
+                for (uint32_t w = 0; w <= i; w++) {
+                    regs.a[0] = CB + 0x10 * i + 4 * w;
+                    regs.pc = CODE + 0x100;
+                    mem.memory.put(regs.pc, 2, 0x2081); // MOVE.L D1,(A0)
+                    regs.prefetch[0] = 0x2081;
+                    regs.prefetch[1] = (uint16_t)in(regs.pc + 2, W);
+                    cpu.setRegisters(regs);
+                    cpu.step();
+                    cpu.getRegisters(regs);
+                }
+            mem.memory.put(CODE, 2, first);
+            mem.memory.put(CODE + 2, 2, second);
+        };
+        for (int scope : {LINES, ALL}) {
+            title = "time of CINV";
+            prepare(cacheOp(false, DATA, scope, 1), NOP);
+            regs.a[1] = CB;
+            clocks(0, !cached);
+            title = "time of CPUSH";
+            prepare(cacheOp(true, DATA, scope, 1), NOP);
+            regs.a[1] = CB;
+            clocks(scope == ALL ? 9 : 1, !cached);
+        }
+        for (int hit = 0; hit < 2; hit++) {
+            title = hit ? "time of MOVE16 of a line in the cache" : "time of MOVE16";
+            prepare(0xf621, 0xa000); // MOVE16 (A1)+,(A2)+
+            regs.a[1] = hit ? CB : CB + 0x100;
+            regs.a[2] = CB + 0x200;
+            clocks(hit ? 4 : 8, !cached);
+        }
+    }
+}
+
 // ---- 3. Random programs ----
 
 // Loads, stores, MOVE16 and CPUSH with changing modes: every read has to give what a memory without caches has. CINV
@@ -756,6 +808,7 @@ int main() {
     testCacheOps();
     testMove16();
     testMove16Errors();
+    testTime();
     for (uint32_t seed = 1; seed <= 8; seed++) testRandom(seed * 7919, 6000, seed % 2 == 0);
     return summary("m68040 cache operations");
 }

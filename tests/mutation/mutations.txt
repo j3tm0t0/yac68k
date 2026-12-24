@@ -3875,3 +3875,10 @@
 + addWrite040(to, 16, 0, fc, M68040Unit::LINE);
 + }
 @ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 and CPUSH take no time for their writes]
+- t.data++;
+- if (write)
++ if (!write) t.data++;
++ if (write)
+@ m68040/cache_ops_test
