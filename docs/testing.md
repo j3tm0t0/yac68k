@@ -125,6 +125,14 @@ cd build && ctest
 - `m68030_state_test` (with `YAC68K_WITH_68030`): rules that the other tests do not reach: `loadState()` refuses a
   68030 state in which an instruction of coprocessor 0 waits and accepts CDIS on the 68EC020, and `setMmuRegisters()`
   takes a TC whose four index fields are all used
+- `m68030_saved_state_test` (with `YAC68K_WITH_68030`): random programs with the MMU and both caches on, more pages than
+  the ATC has entries, and faults: one CPU runs on, the other one is saved after each step and loaded into another `Cpu`
+  (`CpuState`, `MmuState`, `Cache030State`). Clocks, calls of the `Bus` and all fields of the states are the same after
+  every step. Then the states that the load functions refuse
+- `m68030_translate_test` (with `YAC68K_WITH_68030`): `Cpu::translate()` on random trees before each access: the answer
+  is what the core then does, and what the reference model says about the fault, WP, S and CIOUT; nothing changes, also
+  when it is called in the callbacks of the access. Each field in directed cases, fast pages, `Bus::peek32()`, a stopped
+  and a halted CPU, the other models
 - `m68020_bitfield_test` (with `YAC68K_WITH_68020`): the bit field instructions, compared with the same model: every
   offset and width in a data register and in memory, offsets of all 32 bits, and that only the bytes of the field are
   read and written (BFINS may leave out the read of a byte that it replaces completely)
@@ -147,8 +155,10 @@ cd build && ctest
   the bus cycles of single entry fills for each port width (figures 6-5 to 6-10), hits and misses per long word, FC
   in the tag, MOVES and PC-relative operands, the write examples of figure 6-4 with WA = 0 and 1, FD, CD, CED, reset,
   a change of model, stale data, bus errors in the operand, in the rest of a fill and in a write, TAS and CAS, CIOUT
-  from a page and from TT0 (also a write hit under CI), a fault of a write, table searches, and CIIN from the bus
-  class, a fast page and `Bus::cacheInhibit()` for both caches
+  from a page and from TT0 (also a write hit under CI), a fault of a write, table searches, CIIN from the bus
+  class, a fast page and `Bus::cacheInhibit()` for both caches, and bursts of both caches: `BusClass::termination`,
+  the wrap order, when CBREQ is asserted, operands inside and across lines, a fast page, CIIN on the first part of an
+  operand and on each later cycle of a burst, a bus error on each cycle, and nothing invalidated without a bus cycle
 - `m68030_fast_path_test` (with `YAC68K_WITH_68030`): random programs with and without the fast path of translated
   accesses: after each instruction the same registers, clocks, ATC entries, history bits and Bus calls, and the
   same memory at the end. The programs change TC, TT0, TT1 and the root pointers
