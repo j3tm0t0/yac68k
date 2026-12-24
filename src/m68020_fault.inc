@@ -515,9 +515,11 @@ template <int MODEL> void Core<MODEL>::dropRerun020() {
 }
 
 template <int MODEL> void Core<MODEL>::endRteUnit020() {
-    rteTiming020(0);
-    finishTiming020();
-    rteUnitDone_ = true;
+    if (!rteUnitDone_) { // (a trace in a nested run has ended it, then a fetch of the trace handler fails)
+        rteTiming020(0);
+        finishTiming020();
+        rteUnitDone_ = true;
+    }
 }
 
 // The trace exception at the end of RTE of $B (in its handler): the time of the RTE, then the trace as a unit of its
