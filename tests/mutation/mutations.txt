@@ -3316,6 +3316,25 @@
 + const uint32_t d = searchTables040(la, fc, write);
 @ m68040/mmu_test
 
+[MC68040 MMU: the access after a table search takes the time of a search]
+- inWalk_ = false;
+- unit040_->atcTag_[unit][i] = atcTag040(la, fc);
++ unit040_->atcTag_[unit][i] = atcTag040(la, fc);
+@ m68040/mmu_test
+
+[MC68040 MMU: W before an invalid table descriptor is not reported]
+- if (!(d & mmu040::TABLE)) return wp;
++ if (!(d & mmu040::TABLE)) return 0;
+@ m68040/mmu_test
+
+[MC68040 MMU: PTEST steps the counter for the replacement]
+- if (unit == 0 || unit == 1) {
+- const bool transparent = matchTtr040(la, fc) != 0;
++ if (unit == 0 || unit == 1) {
++ u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
++ const bool transparent = matchTtr040(la, fc) != 0;
+@ m68040/mmu_test
+
 [MC68040 MMU: setRegisters() keeps the slow path]
 - failedFetchAtc_ = false;
 - updateSlow040();

@@ -861,6 +861,16 @@ void testLiteral() {
 // manual), also if the access then fails and the instruction's own bus cycles no longer count
 void testTime() {
     const uint32_t at = 0x12345678;
+    // The normal time of the access: without translation, and before the first search of this program
+    begin("time of an access without translation", 0);
+    t.both(kCode, 2, 0x2010); // MOVE.L (A0),D0
+    t.a[0] = at;
+    t.load();
+    t.clear();
+    const uint64_t start = t.cpu.cycles();
+    t.cpu.step();
+    const unsigned long normal = (unsigned long)(t.cpu.cycles() - start);
+    check("bus cycles of a search", t.bus.walk.size(), 0);
     for (int missing = 0; missing < 2; missing++) {
         begin(missing ? "time of a table search, no page" : "time of a table search");
         map(at, 5, missing ? 0 : 0x55a27019, 0xb, 0xb); // U and M are set: three reads
@@ -879,6 +889,7 @@ void testTime() {
             check("PC", now.pc, missing ? handler(2) : kCode + 2);
         }
         check("clocks", clocks[0] - clocks[1], 9);
+        if (!missing) check("clocks of the access itself", clocks[1], normal);
         cases++;
     }
 }
@@ -930,6 +941,38 @@ void testReplacement() {
         check("search for the first write", t.bus.walk.size(), 4);
     }
     for (uint32_t i = 0; i < 4; i++) check("search for a page in the ATC", touch(i), 0);
+
+    // Each access steps the counter that selects the entry (UM 3-29). PTEST does not (choice): the same page goes
+    enum { kNothing, kPtestR, kPtestW, kAccess };
+    int replaced[4] = {-1, -1, -1, -1};
+    for (int before = kNothing; before <= kAccess; before++) {
+        for (uint32_t i = 0; i < 4; i++) {
+            begin("the counter for the replacement");
+            for (uint32_t k = 0; k < 5; k++) map(0x12005000 + k * 0x10000, 5, 0x00020009 + (k << 12), 0xb, 0xb);
+            map(0x12006000, 5, 0x00026019, 0xb, 0xb); // of another set
+            t.both(pointerOf(0x12005000), 4, kPages | 0xb);
+            t.a[0] = 0x12006000;
+            t.step(Tester::make(Tester::kLoad, 4));
+            for (uint32_t k = 0; k < 4; k++) check("search for a new page", touch(k), 1);
+            if (before != kNothing) {
+                t.a[0] = 0x12006000;
+                t.step(before == kAccess ? Tester::make(Tester::kLoad, 4)
+                                         : Tester::make(Tester::kPtest, 0, before == kPtestW));
+            }
+            check("search for the fifth page", touch(4), 1);
+            t.a[0] = 0x12005000 + i * 0x10000;
+            t.both(t.pc, 2, Tester::make(Tester::kLoad, 4).words[0]);
+            t.load();
+            t.clear();
+            t.cpu.step(); // of the Cpu alone, as above
+            if (!t.bus.walk.empty()) replaced[before] = (int)i;
+        }
+        cases++;
+    }
+    check("a page was replaced", replaced[kNothing] >= 0, 1);
+    check("the same page after PTESTR", replaced[kPtestR] == replaced[kNothing], 1);
+    check("the same page after PTESTW", replaced[kPtestW] == replaced[kNothing], 1);
+    check("another page after an access", replaced[kAccess] != replaced[kNothing], 1);
 
     // An invalid entry comes first (UM 3-29)
     begin("the flushed entry is replaced");
@@ -1772,6 +1815,10 @@ void testPtest() {
     t.cpu.getRegisters(now);
     check("access error", now.pc, handler(2));
     check("search", t.bus.walk.size(), 0);
+    begin("PTESTR, invalid pointer table descriptor");
+    map(at, 5, 0x55a27009, 0xf, 0);
+    check("MMUSR", ptest(at, 5, false), 0x00000004);
+    check("search", t.bus.walk.size(), 2);
     // A bus error of the search is B alone, and no exception (UM 3-6)
     for (int fail = 0; fail < 3; fail++) {
         begin("PTESTW with a bus error");
@@ -2584,8 +2631,8 @@ void testPrograms() {
 int main(int argc, char** argv) {
     const bool off = argc > 1 && !strcmp(argv[1], "--off"); // only what a core without translation can do
     if (!off) {
+        testTime(); // before the first table search
         testLiteral();
-        testTime();
         testReplacement();
         testKeptEntries(0);
         testKeptEntries(kTcP);
