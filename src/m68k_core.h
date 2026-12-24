@@ -535,6 +535,21 @@ public:
     void opUnimplemented060(uint16_t op);
     void unimplemented060();
     void opLpstop060(uint16_t op);
+    // 68060, the FP instructions (src/m68060_fp.inc)
+    void fpException060(int format, int vector, uint32_t pc, uint32_t address);
+    void fpOwnException060(int format, int vector, uint32_t address);
+    bool fpRte060(uint32_t sp, uint16_t sr, uint32_t pc);
+    void fpUndo060();
+    bool fpDisabled060() const;
+    uint32_t fpEaOnly060(uint16_t op, int len, bool disabled, bool extended);
+    void fpDisabledTrap060(uint16_t op, int len, bool extended);
+    bool fpPending060();
+    void opFpGeneral060(uint16_t op);
+    void fpMovem060(uint16_t op, uint16_t word);
+    void opFpBcc060(uint16_t op);
+    void opFpCondition060(uint16_t op);
+    void opFsave060(uint16_t op);
+    void opFrestore060(uint16_t op);
     // 68040, bus errors (src/m68040_fault.inc)
     static constexpr uint32_t UNDO_COUNT = 3, UNDO_CCR = 0x1000, UNDO_SYSTEM = 0x2000, UNDO_TRACE = 0x4000,
                               UNDO_INTERRUPT = 0x8000, UNDO_FIELD = 0x10000, UNDO_MOVEM = 0x20000,
