@@ -428,6 +428,7 @@ void testMmu(Machine& m) {
     EXPECT(mmu, false, s.data.tag[21] |= 0x800);
     EXPECT(mmu, false, s.data.tag[21] ^= 0x1000);       // another set
     EXPECT(mmu, false, s.inst.tag[12] = 0x00007001);    // bits 16-13 are those of the set, but bit 12 is 1
+    EXPECT(mmu, false, s.inst.tag[12] = 0x00008001);    // bit 12 is 0, but bits 16-13 are those of set 4
     EXPECT(mmu, false, s.inst.data[12] = 0x00003001);   // nor is bit 12 of the physical address 0
     EXPECT(mmu, true, s.inst.tag[12] = 0x00003001);
     EXPECT(mmu, true, s.inst.tag[12] = 0x00003001; s.inst.data[12] = 0x00003001);
