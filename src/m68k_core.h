@@ -747,7 +747,7 @@ public:
         copMark();
     }
     void copEnter(int phase, uint32_t sel);
-    void copContinue();
+    bool copContinue();
     void copSaveRest();
     bool copFrameValid(const uint16_t* w) const;
     void copSuspend(int state, bool interrupts);

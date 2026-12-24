@@ -108,6 +108,10 @@ template <int MODEL> bool Core<MODEL>::copFirstAccess(int cir, bool write, uint3
 }
 
 template <int MODEL> uint32_t Core<MODEL>::copRead(int cir, int size) {
+    if (copHandlerDid_) { // the failed read, done by the handler (RTE of $B kind 7 with DF clear)
+        copHandlerDid_ = false;
+        return copHandlerValue_ & (size == 4 ? 0xffffffffu : (1u << (8 * size)) - 1);
+    }
     plainCycle(false);
     const uint32_t a = copAddr(cir);
     opAddr_ = a; // for the frame of a bus error (src/m68020_fault.inc)
@@ -118,6 +122,10 @@ template <int MODEL> uint32_t Core<MODEL>::copRead(int cir, int size) {
 }
 
 template <int MODEL> void Core<MODEL>::copWrite(int cir, int size, uint32_t v) {
+    if (copHandlerDid_) {
+        copHandlerDid_ = false;
+        return;
+    }
     plainCycle(true);
     const uint32_t a = copAddr(cir);
     opAddr_ = a; // for the frame of a bus error (src/m68020_fault.inc): also the data, for its DOB
@@ -133,6 +141,7 @@ template <int MODEL> void Core<MODEL>::copWrite(int cir, int size, uint32_t v) {
 // (post-instruction, Figure 7-45). $9: mid-instruction (Figure 7-43). Not exception020(): a coprocessor may give any
 // vector number, 9 included, which exception020() treats as the trace
 template <int MODEL> void Core<MODEL>::copTake(int vector, int format) {
+    copExc_ = copDialog_;
     noTrace_ = format != 2; // only after a post-instruction exception is the instruction complete (and traced)
     if (vector == 11) { // the time (src/m68020_timing.inc): line F's row; other exceptions here have no row
         t020_.exc = 11;
@@ -141,6 +150,7 @@ template <int MODEL> void Core<MODEL>::copTake(int vector, int format) {
     const uint32_t scan = pc_ + 2;
     setFaultPc(pc_);
     const uint16_t old = getSR();
+    saveSys(); // (a bus error on the frame puts S, M and the trace bits back)
     setSupervisor(true);
     tflag_ = t0flag_ = false;
     idle(4);
@@ -404,6 +414,8 @@ template <int MODEL> void Core<MODEL>::copMark() {
     snapOtherSsp_ = otherSsp_;
     setInInstr(IS_INSTR);
     copStepPc_ = pc_;
+    copStepIrd_ = ird_; // (the next opcode after the prefetch at the end)
+    copExc_ = false;
 }
 
 // The start of a phase of the dialog, sel its value (copSel_). In a continuation by RTE of $B the phase and its value
@@ -420,8 +432,8 @@ template <int MODEL> void Core<MODEL>::copEnter(int phase, uint32_t sel) {
 }
 
 // RTE of $B kind 7 (src/m68020_fault.inc, which has put back the registers and the position): the dialog goes on at
-// the step that failed. The trace as in copResume()
-template <int MODEL> void Core<MODEL>::copContinue() {
+// the step that failed. True if the instruction is traced now, as in copResume(): RTE takes the trace
+template <int MODEL> bool Core<MODEL>::copContinue() {
     copDialog_ = true;
     curOp_ = copOp_;
     instrPc_ = frameInstr_ = copPc_;
@@ -455,11 +467,7 @@ template <int MODEL> void Core<MODEL>::copContinue() {
     }
     copResuming_ = false;
     copSkip_ = 0;
-    if ((t1 || t0) && !noTrace_ && traced020()) {
-        finishTiming020();
-        beginTrace020();
-        exception(9, pc_, 4);
-    }
+    return (t1 || t0) && !noTrace_ && traced020();
 }
 
 // The next step of an instruction that waits (attend()): as execOne() with the values of its start

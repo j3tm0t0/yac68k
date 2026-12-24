@@ -861,6 +861,12 @@ public:
     enum : uint8_t { COPP_RESPONSE = 0, COPP_PRIMITIVE = 1, COPP_END = 2, COPP_SAVE = 3, COPP_RESTORE = 4 };
     uint8_t copPhase_ = 0;
     bool copResuming_ = false;
+    // RTE of $B kind 7 with DF clear for a failed access to an interface register: the handler made it; a read gives
+    // copHandlerValue_ (the frame's data input buffer)
+    bool copHandlerDid_ = false;
+    bool copExc_ = false; // exception processing in the dialog (copTake(), a trap): its frame is written again
+    uint16_t copStepIrd_ = 0;
+    uint32_t copHandlerValue_ = 0;
     uint16_t copResp_ = 0, copStep_ = 0, copSkip_ = 0;
     uint32_t copSel_ = 0, copHeld_ = 0, copStepPc_ = 0;
     // 68040 bus errors (src/m68040_fault.inc). failedFetch_: a long word of the instruction stream whose fetch failed

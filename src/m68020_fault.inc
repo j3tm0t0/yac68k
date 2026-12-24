@@ -723,8 +723,10 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     int k = 0x38 / 2;
     if (dialog) { // kind 7: the position in the dialog (copMark(), src/m68020_cop.inc)
         const uint32_t stepPc = copPhase_ == COPP_RESPONSE ? pc_ : copStepPc_;
-        const uint32_t v[] = {(uint32_t)copIrc_ << 16 | copInternal_, (uint32_t)copPhase_ << 16 | copResp_,
-                              (uint32_t)copStep_ << 16 | copFormat_, stepPc, copEa_, copSel_, copHeld_};
+        const uint32_t v[] = {(uint32_t)copIrc_ << 16 | copInternal_,
+                              (uint32_t)(copPhase_ | (copExc_ ? 0x100 : 0)) << 16 | copResp_,
+                              (uint32_t)copStep_ << 16 | copFormat_, stepPc, copEa_, copSel_, copHeld_,
+                              (uint32_t)(copPhase_ == COPP_RESPONSE ? ird_ : copStepIrd_) << 16};
         for (uint32_t x : v) {
             w[k++] = (uint16_t)(x >> 16);
             w[k++] = (uint16_t)x;
@@ -776,7 +778,8 @@ template <int MODEL> void Core<MODEL>::rteA020(uint32_t sp, uint32_t hi, uint32_
 // Kind 7: a position in the dialog that the instruction can go on from (a handler may have changed the frame)
 template <int MODEL> bool Core<MODEL>::copFrameValid(const uint16_t* w) const {
     const uint16_t op = w[0x1e / 2], internal = w[0x3a / 2];
-    const int phase = w[0x3c / 2];
+    const int phase = w[0x3c / 2] & 0xff;
+    if (w[0x3c / 2] & 0xfe00) return false;
     if (MODEL == 3 && (op & 0x0e00) == 0) return false; // the 68030's MMU has no dialog
     if (phase == COPP_SAVE) return (op & 0xf1c0) == 0xf100 && (internal & ~(COP_T1 | COP_T0)) == 0;
     if (phase == COPP_RESTORE) return copRestoreOp(op) && (internal & ~(COP_T1 | COP_T0)) == 0;
@@ -851,6 +854,7 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         return;
     }
     setSR(startSr);
+    bool gate = data && kind != 5 && kind != 3;
     if (kind == 7) { // the dialog of a coprocessor instruction goes on at the step that failed (src/m68020_cop.inc)
         const uint16_t* c = &w[0x38 / 2];
         copOp_ = w[0x1e / 2];
@@ -858,6 +862,7 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         copIrc_ = c[0];
         copInternal_ = c[1];
         copPhase_ = (uint8_t)c[2];
+        gate = data && !(c[2] & 0x100); // not when it was on the frame or vector of an exception: written again
         copResp_ = c[3];
         copSkip_ = c[4];
         copFormat_ = c[5];
@@ -865,31 +870,20 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         copEa_ = (uint32_t)c[8] << 16 | c[9];
         copSel_ = (uint32_t)c[10] << 16 | c[11];
         copHeld_ = (uint32_t)c[12] << 16 | c[13];
+        const uint16_t stepIrd = c[14];
         imgKey_[0] = imgKey_[1] = 0;
         fetchHook_ = pfMark_[0] != 0;
         holdKey_ = 0;
         replayLeft_ = replayN_ = 0;
         movemResume_ = false;
         faultMode_ = FAULT_NONE;
-        if (data) { // a memory operand: its rest made again, or done by the handler (gateRead020(), gateWrite020())
-            faultMode_ = df ? FAULT_RERUN : FAULT_DONE;
-            faultAddr_ = (uint32_t)w[0x10 / 2] << 16 | w[0x12 / 2];
-            faultData_ = (uint32_t)w[0x2c / 2] << 16 | w[0x2e / 2];
-            faultPart_ = (uint32_t)w[0x30 / 2] << 16 | w[0x32 / 2];
-            faultSkip_ = (uint8_t)skip;
-            faultSize_ = (uint8_t)size;
-            faultSsw_ = (uint16_t)(ssw & 0x01ff);
-            faultOut_ = (uint32_t)w[0x18 / 2] << 16 | w[0x1a / 2];
-        }
         pc_ = stepPc;
-        ird_ = copOp_;
+        ird_ = stepIrd;
         irc_ = fetch(stepPc + 2);
-        copContinue();
-        faultMode_ = FAULT_NONE;
-        noTrace_ = true; // (copContinue() has traced the instruction)
-        return;
-    }
-    if (kind == 1) { // exception processing: back to the instruction it was for, or the trace exception again
+        // An interface register that the handler read or wrote (DF clear): not made again
+        copHandlerDid_ = !data && (ssw & 7) == 7 && !df;
+        copHandlerValue_ = (uint32_t)w[0x2c / 2] << 16 | w[0x2e / 2];
+    } else if (kind == 1) { // exception processing: back to the instruction it was for, or the trace exception again
         jump(instr);
         if (w[0x08 / 2] & 0x200) {
             frameInstr_ = (uint32_t)w[0x30 / 2] << 16 | w[0x32 / 2];
@@ -901,24 +895,26 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     // The pipe: stage C and B from their images where RC / RB are clear (the handler may have filled them), else
     // fetched again. The rerun reads its extension words from there
     const uint32_t stageB = ((uint32_t)w[0x24 / 2] << 16 | w[0x26 / 2]) & busMask();
-    imgKey_[0] = (ssw & 0x2000) ? 0 : ((stageB - 2) & busMask()) | 1;
-    imgKey_[1] = (ssw & 0x1000) ? 0 : stageB | 1;
-    imgVal_[0] = w[0x0c / 2];
-    imgVal_[1] = w[0x0e / 2];
-    fetchHook_ = pfMark_[0] || imgKey_[0] || imgKey_[1];
-    holdKey_ = 0;
-    pc_ = instr;
-    ird_ = w[0x1e / 2];
-    irc_ = imgKey_[0] == (((instr + 2) & busMask()) | 1) ? imgVal_[0] : fetch(instr + 2);
-    replayLeft_ = (uint8_t)(kind == 3 ? 0 : n); // 3: nothing had changed, it runs from its start
-    replayN_ = (uint8_t)logN;
-    replayPos_ = 0;
-    for (int i = 0; i < 2 * logN; i++) replayLog_[i] = w[0x38 / 2 + first + i];
-    movemResume_ = kind == 4;
-    movemBase_ = (uint32_t)w[0x38 / 2] << 16 | w[0x3a / 2];
-    movemSkip_ = (uint8_t)movemDone;
+    if (kind != 7) {
+        imgKey_[0] = (ssw & 0x2000) ? 0 : ((stageB - 2) & busMask()) | 1;
+        imgKey_[1] = (ssw & 0x1000) ? 0 : stageB | 1;
+        imgVal_[0] = w[0x0c / 2];
+        imgVal_[1] = w[0x0e / 2];
+        fetchHook_ = pfMark_[0] || imgKey_[0] || imgKey_[1];
+        holdKey_ = 0;
+        pc_ = instr;
+        ird_ = w[0x1e / 2];
+        irc_ = imgKey_[0] == (((instr + 2) & busMask()) | 1) ? imgVal_[0] : fetch(instr + 2);
+        replayLeft_ = (uint8_t)(kind == 3 ? 0 : n); // 3: nothing had changed, it runs from its start
+        replayN_ = (uint8_t)logN;
+        replayPos_ = 0;
+        for (int i = 0; i < 2 * logN; i++) replayLog_[i] = w[0x38 / 2 + first + i];
+        movemResume_ = kind == 4;
+        movemBase_ = (uint32_t)w[0x38 / 2] << 16 | w[0x3a / 2];
+        movemSkip_ = (uint8_t)movemDone;
+    }
     faultMode_ = FAULT_NONE;
-    if (data && kind != 5 && kind != 3) {
+    if (gate) {
         faultMode_ = df ? FAULT_RERUN : FAULT_DONE;
         faultAddr_ = (uint32_t)w[0x10 / 2] << 16 | w[0x12 / 2];
         faultData_ = (uint32_t)w[0x2c / 2] << 16 | w[0x2e / 2];
@@ -932,9 +928,17 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     rerunDepth_++;
     noTrace_ = false;
     const uint16_t op = ird_;
-    beginInstr020(op);
-    saveRteTiming020(rerunDepth_ - 1); // RTE's timing record: the handler below sets that of the instruction
-    handlers_[index_[op]](this, op);
+    bool traced;
+    if (kind == 7) {
+        saveRteTiming020(rerunDepth_ - 1);
+        traced = copContinue();
+        copHandlerDid_ = false;
+    } else {
+        beginInstr020(op);
+        saveRteTiming020(rerunDepth_ - 1); // RTE's timing record: the handler below sets that of the instruction
+        handlers_[index_[op]](this, op);
+        traced = (startSr & 0xc000) && !noTrace_ && traced020(); // traced as it was at its start
+    }
     if (!rteUnitDone_) rteTiming020(rerunDepth_ - 1);
     rerunDepth_--;
     replayLeft_ = 0;
@@ -942,7 +946,7 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     movemResume_ = false;
     imgKey_[0] = imgKey_[1] = 0;
     fetchHook_ = pfMark_[0] != 0;
-    if ((startSr & 0xc000) && !noTrace_ && traced020()) trace020(); // traced as it was at its start
+    if (traced) trace020();
     noTrace_ = true; // (execOne() ends the step: endStep020())
 }
 
