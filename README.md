@@ -657,7 +657,8 @@ A `Bus` for the [68020](#the-bus-of-the-68020) works. What is different:
   The function code is that of the access. To see where a logical address goes, use
   [`Cpu::translate()`](#translating-addresses-for-a-debugger).
 - **Table searches** are bus cycles with function code 5, between `busLock(true)` and `busLock(false)`. They read the
-  descriptors, and write U and M back.
+  descriptors, and write U and M back. A search inside the locked sequence of TAS, CAS or CAS2 makes no `busLock()`
+  calls of its own.
 - **Reads can be larger than the operand.** While the data cache is on, a byte read fills a whole long word, so an I/O
   register next to the one that a program reads is read as well. Mark I/O areas as not cachable, as the hardware
   does with CIIN: `BusClass::cacheInhibit` = 2 for their pages, or override `Bus::cacheInhibit()`. (A program can do
