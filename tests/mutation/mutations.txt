@@ -1152,8 +1152,8 @@
 @ m68040/model_test
 
 [68040: a new 68040 keeps the MMU registers]
-- unit040_->mmu_ = Mmu040Registers(); }
-+ (void)0; }
+- unit040_->mmu_ = Mmu040Registers();
++ (void)0;
 @ m68040/model_test
 
 [68040: reset clears TC]
@@ -1195,17 +1195,23 @@
 
 [68040: DBcc with an odd target that is not reached]
 - if (target & 1) addressError(target, false, true);
--     if (taken)
+-     if (taken) return jump(target);
+-     readExt();
 + if (taken && (target & 1)) addressError(target, false, true);
-+     if (taken)
++     if (taken) return jump(target);
++     readExt();
 @ m68040/model_test
 
 [68040: DBcc counts after the address error]
-- setD<2>(REG, count);
+- if (!cond((op >> 8) & 15)) {
+-         const uint16_t count = (uint16_t)(d_[REG] - 1);
+-         setD<2>(REG, count);
 -         taken = count != 0xffff;
 -     }
 -     if (target & 1)
-+ if (!(target & 1)) setD<2>(REG, count);
++ if (!cond((op >> 8) & 15)) {
++         const uint16_t count = (uint16_t)(d_[REG] - 1);
++         if (!(target & 1)) setD<2>(REG, count);
 +         taken = count != 0xffff;
 +     }
 +     if (target & 1)
@@ -1242,13 +1248,13 @@
 @ m68040/model_test
 
 [68040: CINV and CPUSH with scope 0 are privileged]
-- if ((op & 0xff00) == 0xf400) return (op & 0x18) != 0;
-+ if ((op & 0xff00) == 0xf400) return true;
+- return (op & 0xff00) == 0xf400 && (op & 0x18) != 0;
++ return (op & 0xff00) == 0xf400;
 @ m68040/model_test
 
 [68040: FRESTORE has no (An)+]
-- return (op & 0xffc0) == 0xf340 && eaOk(op, EA_CTRL | EA_PI);
-+ return (op & 0xffc0) == 0xf340 && eaOk(op, EA_CTRL);
+- case 5: return eaOk(op, EA_CTRL | EA_PI) ? &C::template thunk<&C::opFrestore040> : nullptr;
++ case 5: return eaOk(op, EA_CTRL) ? &C::template thunk<&C::opFrestore040> : nullptr;
 @ m68040/model_test
 
 [68040: setMmu040Registers() accepts any bit of the root pointers]
