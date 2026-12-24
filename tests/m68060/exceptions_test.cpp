@@ -5,16 +5,16 @@
 // Sources:
 // - UM: M68060 User's Manual (M68060UM/AD, Rev. 1): 4-20 (MOVES), 7-9, 7-10 (misaligned operands), 7-29 (CAS), 7-34
 //   (interrupts), 7-36 (breakpoint cycle), 8-1 to 8-21 (exceptions, priorities, frames, RTE), 11-1, 11-2 (interrupts,
-//   one stack), 11-4, 11-5 (PTEST, trace on change of flow), D-9 to D-26 (CINV, CPUSH, FRESTORE, FSAVE, MOVEC, PLPA,
+//   one stack), 11-4, 11-5 (PTEST, trace on change of flow), D-11 to D-26 (CPUSH, FRESTORE, FSAVE, MOVEC, PLPA,
 //   PFLUSH)
-// - PRM: M68000 Family Programmer's Reference Manual: the condition codes of CHK and DIV, the encodings of PFLUSH
-//   (4-26, 4-27), MOVE16 and the FP instructions
+// - PRM: M68000 Family Programmer's Reference Manual: the condition codes of CHK and DIV, the encodings of CINV
+//   (6-4), PFLUSH, MOVE16 and the FP instructions
 // - The design on yac68k issue #18, sections 1 and 2, for the choices of yac68k
 //
 // Choices, where the manual is silent or says two things:
 // - PTEST is a line F word, vector 11 (UM 8-9; 11-4 calls it an illegal instruction exception).
-// - CINV and CPUSH with scope 0 are line F words too (by the same page 8-9; D-10 and D-12 have "causes illegal
-//   instruction trap").
+// - CINV and CPUSH with scope 0 are line F words too (by the same page 8-9; D-12, CPUSH, and PRM 6-4, CINV, have
+//   "causes illegal instruction trap").
 // - FSAVE and FRESTORE with an addressing mode that they lack are line F words.
 // - After an odd vector the stacked PC is that of the instruction that caused the first exception, and for an interrupt
 //   that of the next instruction ("the instruction that caused the address error", UM 8-7).
@@ -1045,7 +1045,7 @@ Expected lineF(uint16_t op, bool supervisor) {
         return control || mode == (restore ? 3 : 4) ? privileged : none;
     }
     if (op >= 0xf200 && op <= 0xf3ff) return later;                      // the FPU (#190)
-    if (op >= 0xf400 && op <= 0xf4ff) return op & 0x18 ? privileged : none; // CINV, CPUSH (UM D-10, D-12)
+    if (op >= 0xf400 && op <= 0xf4ff) return op & 0x18 ? privileged : none; // CINV (PRM 6-4), CPUSH (UM D-12)
     if (op >= 0xf500 && op <= 0xf51f) return privileged;                 // PFLUSH (PRM 6-36; UM D-26)
     if ((op & 0xffb8) == 0xf588) return privileged;                      // PLPAW, PLPAR (UM D-24)
     if (op >= 0xf600 && op <= 0xf627) return later;                      // MOVE16 (PRM 4-127)

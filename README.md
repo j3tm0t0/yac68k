@@ -840,8 +840,8 @@ bool start060(m68k::Cpu& cpu) {
 - Line F: PFLUSH, PLPAR, PLPAW, CINV and CPUSH with a scope other than 00, FSAVE and FRESTORE are privilege violations
   in user mode, and line F exceptions otherwise until they exist. PTEST is a line F exception, and so are CINV and CPUSH
   with scope 00. This is a choice, as the manual contradicts itself: by UM60 8-9 a line F word that the 68060 does not
-  recognize, "e.g., PTEST", takes vector 11, but 11-4 calls PTEST an illegal instruction, and D-10 (CINV) and D-12
-  (CPUSH) say that scope 00 "causes illegal instruction trap". MOVE16 and the other FP instructions are line F
+  recognize, "e.g., PTEST", takes vector 11, but 11-4 calls PTEST an illegal instruction, and UM60 D-12 (CPUSH) and
+  PRM 6-4 (CINV) say that scope 00 "causes illegal instruction trap". MOVE16 and the other FP instructions are line F
   exceptions until they exist.
 - BKPT, MOVES, CAS without a match and an odd branch target are as on the 68040. For the odd target this is a choice
   (UM60 8-7 names the branch, jump and subroutine call, but neither a Bcc that is not taken nor the order of the
