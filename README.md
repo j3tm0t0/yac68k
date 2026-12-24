@@ -642,8 +642,9 @@ bool start040(m68k::Cpu& cpu) {
   - Speed: once an access has used an ATC entry, the next reads of the page are not compared with the transparent
     translation registers again, nor are writes if the entry has M set and no W. While the cache of the access is off,
     those of an operand inside the page go straight to the host memory of a [fast page](#fast-pages); for writes its
-    `read` and `write` pointers have to be the same. TAS, CAS, CAS2 and MOVES never do. This changes no result, as on
-    the 68030.
+    `read` and `write` pointers have to be the same. TAS, CAS, CAS2 and MOVES never do. A change of TC, of a
+    transparent translation register, or of the fast pages, bus classes or extension block (the functions listed for the
+    68030) makes the next access to each page take the longer way once. None of this changes a result.
   - The write of U in a table descriptor is done also if the read of the next one has a bus error. A user access to a
     supervisor page sets U, but not M.
 - CACR has DE (bit 31) and IE (15). There is no CAAR: `setControlRegisters()` and `loadState()`
