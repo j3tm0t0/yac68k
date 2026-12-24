@@ -158,6 +158,9 @@ cd build && ctest
   that have it) and with T1 and T0, but for the instructions that have no function yet; MOVEC with every code and bit,
   reset, `set68040()` and `setModel()`, the MMU registers, exception frames, address errors, RTE, interrupts, the split
   of misaligned operands, CAS, CAS2, MOVES and BKPT
+- `m68060_state_test` (with `YAC68K_WITH_68060` and `_68040`): a fetch that failed on the 68040 and fails again on
+  the 68060 after `setModel()` or `loadState()` (frame $4 with the PC of that instruction), and `CpuState::cacheDisabled`,
+  which `loadState()` refuses for the 68060 as `setCacheDisabled()` does.
 - `m68060_registers_test` and `m68060_exceptions_test` (with `YAC68K_WITH_68060`): the MC68060 as a model, written from
   the M68060 User's Manual by an author who did not know the code. The first: MOVEC with every code and bit in both
   modes, every value of the SR by each way to write it, the one supervisor stack pointer, reset, the PCR's revision,

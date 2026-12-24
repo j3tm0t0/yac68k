@@ -631,7 +631,11 @@ public:
     uint32_t holdData_ = 0;
     static constexpr uint32_t HOLD_VALID = 2;
     bool cacheDisabled_ = false; // the CDIS input
-    bool hasCacheDisable() const { return hasInstCache() || model_ == Model::M68040; }
+    bool hasCacheDisable() const { return cacheDisableOf(model_); }
+    // The models with CDIS: setCacheDisabled() and CpuState::cacheDisabled. Not the 68060 (until its caches, #194)
+    static bool cacheDisableOf(Model m) {
+        return m == Model::M68020 || m == Model::M68EC020 || m == Model::M68030 || m == Model::M68040;
+    }
     // The 68020's instruction cache (68020 and 68EC020); the 68030's caches
     bool has020Cache() const { return model_ == Model::M68020 || model_ == Model::M68EC020; }
     bool hasInstCache() const { return has020Cache() || model_ == Model::M68030; }

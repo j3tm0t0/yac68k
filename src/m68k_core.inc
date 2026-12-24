@@ -803,6 +803,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         updateAttention();
         if (!stopped_) {
             setFaultPc(pc_);
+            instrPc_ = frameInstr_ = pc_; // the instruction of a bus error in the fetch, before beginInstr020()
             pc_ -= 2;
             refetch();
         }

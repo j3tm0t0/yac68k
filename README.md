@@ -834,8 +834,9 @@ bool start060(m68k::Cpu& cpu) {
     A level 7 request that goes away during that instruction is lost (a choice: UM60 8-13 asks for the level to stay
     until the acknowledge). `CpuState::interruptHeld` keeps this; `setRegisters()` does not change it.
   - An address error is as on the 68040: frame $2 with the PC of the instruction and the address with bit 0 cleared.
-  - A bus error writes frame $4 with the address and a fault status long word (UM60 8-21) that has only RW, TM, IO,
-    RE and WE so far; the registers stay as the instruction left them. Until #193 a handler cannot continue from it.
+  - A bus error writes frame $4 with an address and a fault status long word (UM60 8-21) that has only RW (01 or 10),
+    TM, IO, RE and WE so far; the registers stay as the instruction left them. Until #193 a handler cannot continue
+    from it.
   - No trace exception follows an exception of group 2 or 3 that the traced instruction takes (UM60 8-11).
 - Line F: PFLUSH, PLPAR, PLPAW, CINV and CPUSH with a scope other than 00, FSAVE and FRESTORE are privilege violations
   in user mode, and line F exceptions otherwise until they exist. PTEST is a line F exception (UM60 8-9; a choice, as
@@ -847,7 +848,9 @@ bool start060(m68k::Cpu& cpu) {
   address first.
 - Not yet: the instructions that the 68060 leaves to software (vector 61; #187), LPSTOP, the FPU, address translation,
   access errors that can be continued (a bus error on an instruction fetch is taken at the fetch, also for a word
-  that is never used, with the PC of the instruction that fetched it; #193), the copy of BUSCR's L and LE to SL and
+  that is never used, with the PC of the instruction that fetched it; the address in frame $4 is that of the bus
+  cycle that failed, not the operand's address of a misaligned access or what UM60 8.4.4.2 asks for an extension word;
+  RW is never 11 for a read-modify-write such as ADD D0,(A0); #192, #193), the copy of BUSCR's L and LE to SL and
   SLE on an exception (#195), the caches, the 68060 timing (the times of the 68020 for now) and the MC68LC060 and
   MC68EC060. The design is in #18.
 

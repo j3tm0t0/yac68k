@@ -2525,8 +2525,8 @@
 @ m68030/icache_test
 
 [68030: loadState() refuses CDIS]
-- if (s.cacheDisabled && !m68020) return false;
-+ if (s.cacheDisabled && (!m68020 || s.model == Model::M68030)) return false;
+- if (s.cacheDisabled && !cacheDisableOf(s.model)) return false;
++ if (s.cacheDisabled && (!cacheDisableOf(s.model) || s.model == Model::M68030)) return false;
 @ m68030/icache_test
 
 [68030: a change of model to the 68030 clears CDIS]
@@ -4494,3 +4494,14 @@
 + YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
 + if (MODEL == 4) unit040_->snoopAbort_ = nullptr;
 @ m68040/snoop_test
+
+[MC68060: the retry of a failed fetch after a change of model stacks the PC of an earlier instruction]
+- setFaultPc(pc_);
+- instrPc_ = frameInstr_ = pc_;
++ setFaultPc(pc_);
+@ m68060/state_test
+
+[MC68060: CDIS is a feature of every model from the 68020 on]
+- return m == Model::M68020 || m == Model::M68EC020 || m == Model::M68030 || m == Model::M68040;
++ return m >= Model::M68020;
+@ m68060/state_test
