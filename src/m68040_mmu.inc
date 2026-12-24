@@ -227,7 +227,7 @@ uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int size, int fc, bool fa
     // 68060: TAS and CAS translate once, before the lock (checkLocked040()); CAS2 has two operands
     if (!(MODEL == 6 && busLocked_ && addr == unit060_->lockedAddr_))
         if (const uint8_t why = locate040(addr, size, fc, busLocked_ || modified060(addr))) atcFault040(why);
-    if (MODEL == 6 && locked040()) fast = false; // a locked operand goes to the Bus, as those of CAS
+    if (MODEL == 6 && lock060_) fast = false; // an operand of the lock of BUSCR goes to the Bus, as those of CAS
     const Unit& u = unit();
     const int rest = size - u.firstPart_;
     const uint32_t v = readData040(u.physical_[0], u.firstPart_, fc, fast, u.mode_[0], allocate);

@@ -17,7 +17,7 @@
 // - After the write with LE has ended the sequence, the next accesses are not locked while L stays set; a MOVEC that
 //   writes L = 1 again arms LOCK again.
 // - SLE is a copy of LE (Figure 7-5 gives it the opposite sense).
-// - While L is set, every operand calls the Bus, also in a fast page, as those of CAS. Instruction fetches inside the
+// - The operands of the sequence call the Bus, also in a fast page, as those of CAS. Instruction fetches inside the
 //   sequence are not checked.
 // - A change of model ends the lock.
 #include <stdio.h>
@@ -389,11 +389,15 @@ void testOther() {
     cpu.setFastPage(true, 0, mem.m, mem.m);
     cpu.setFastPage(false, 0, mem.m, mem.m);
     steps(3);
-    // While L is set the operands call the Bus, also after the end of the sequence (choice)
-    same("both call the Bus", text(),
+    same("only the locked one calls the Bus (choice)", text(),
          "L+ r4 3000* r4 3004* r4 3008* r4 300c* w4 3100=30003002* w4 3104=30043006* w4 3108=3008300a* "
-         "w4 310c=300c300e* L- r4 3010 r4 3014 r4 3018 r4 301c w4 3110=30103012 w4 3114=30143016 w4 3118=3018301a "
-         "w4 311c=301c301e");
+         "w4 310c=300c300e* L-");
+
+    start("a fast page after the end", {MOVEC_TO, BY_D6, READ, WRITE, READ, WRITE}, L | LE);
+    cpu.setFastPage(true, 0, mem.m, mem.m);
+    cpu.setFastPage(false, 0, mem.m, mem.m);
+    steps(5);
+    same("L is still set (choice)", text(), "L+ r4 3000* w4 3100=5* L-");
 }
 
 // ---- 4. Exceptions ----

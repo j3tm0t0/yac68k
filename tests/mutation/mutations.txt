@@ -5094,9 +5094,9 @@
 @ m68060/lock_test
 
 [MC68060 BUSCR: the write of MOVE16 does not end the lock]
-- writePush040(fc, !locked040());
+- writePush040(fc, !lock060_);
 - lockWritten060();
-+ writePush040(fc, !locked040());
++ writePush040(fc, !lock060_);
 @ m68060/lock_test
 
 [MC68060 BUSCR: TAS and CAS end the lock of BUSCR]
@@ -5115,22 +5115,22 @@
 @ m68060/lock_test
 
 [MC68060 BUSCR: a locked read in a fast page does not call the Bus]
-- if (MODEL == 6 && locked040()) fast = false;
+- if (MODEL == 6 && lock060_) fast = false;
 + (void)0;
 @ m68060/lock_test
 
 [MC68060 BUSCR: a locked write in a fast page does not call the Bus]
-- if (locked040()) fast = false;
+- if (lock060_) fast = false;
 + (void)0;
 @ m68060/lock_test
 
 [MC68060 BUSCR: the locked read of MOVE16 in a fast page does not call the Bus]
-- if (MODEL == 6 && locked040()) p = nullptr;
+- if (MODEL == 6 && lock060_) p = nullptr;
 + (void)0;
 @ m68060/lock_test
 
 [MC68060 BUSCR: the locked write of MOVE16 in a fast page does not call the Bus]
-- writePush040(fc, !locked040());
+- writePush040(fc, !lock060_);
 + writePush040(fc);
 @ m68060/lock_test
 

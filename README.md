@@ -986,7 +986,7 @@ bool start060(m68k::Cpu& cpu) {
   - After that write the accesses are not locked while L stays set; a MOVEC that writes L = 1 again starts a new
     sequence. LE without L does nothing. If the last write is misaligned (the manual forbids it), the lock ends after
     its part on the first page.
-  - While L is set, every operand calls the Bus, also in a fast page, as those of CAS. TAS, CAS and the update of U in a
+  - The operands of the sequence call the Bus, also in a fast page, as those of CAS. TAS, CAS and the update of U in a
     table search make no calls of their own inside the sequence.
   - Every exception copies L to SL and LE to SLE, clears L and LE, and calls `busLock(false)` if the lock was asserted:
     before its frame, and for an interrupt before the acknowledge cycle. SLE is a copy, although Figure 7-5 gives it the

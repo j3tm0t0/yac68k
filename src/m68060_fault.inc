@@ -98,7 +98,7 @@ template <int MODEL> void Core<MODEL>::writeSlow060(uint32_t addr, uint32_t v, i
     noteAccess040(addr, size, v, fc, true);
     if (!busLocked_ || addr != unit060_->lockedAddr_) // of TAS and CAS checkLocked040() has done it
         if (const uint8_t why = locate040(addr, size, fc, true)) atcFault040(why);
-    if (locked040()) fast = false; // a locked operand goes to the Bus, as those of CAS
+    if (lock060_) fast = false; // an operand of the lock of BUSCR goes to the Bus, as those of CAS
     const M68060Unit& u = *unit060_;
     const int rest = size - u.firstPart_;
     writeData040(u.physical_[0], v >> (8 * rest), u.firstPart_, fc, fast, u.mode_[0]);
@@ -158,7 +158,7 @@ template <int MODEL> void Core<MODEL>::moveLine060(int fc, uint8_t mode) {
     u.access_.why = Unit040::LINE;
     if (mode == Unit040::NONCACHABLE || locked040()) {
         lockOperand060();
-        writePush040(fc, !locked040());
+        writePush040(fc, !lock060_);
         lockWritten060();
     } else if (!pushCycles040(fc)) lose060(faultStatus060() | FSLW_PBE, u.access_.addr);
     u.access_.why = 0;

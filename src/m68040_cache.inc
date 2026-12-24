@@ -543,7 +543,7 @@ template <int MODEL> void Core<MODEL>::copyLine040(uint32_t from, uint32_t to) {
         u.access_.why = M68040Unit::LINE; // for a bus error
         CycleClass c;
         const uint8_t* p = cyclePage(pa, fc, false, c);
-        if (MODEL == 6 && locked040()) p = nullptr; // a locked operand goes to the Bus, as those of CAS
+        if (MODEL == 6 && lock060_) p = nullptr; // an operand of the lock of BUSCR goes to the Bus, as those of CAS
         u.fillCount_ = 0;
         lockOperand060(); // src/m68k_core.h
         readLongs040(pa, fc, p, c);
