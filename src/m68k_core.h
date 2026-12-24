@@ -59,6 +59,9 @@ public:
     // 68020: the row of the timing tables of each handler (src/m68020_timing.inc). Opcodes with the same handler and
     // different rows have separate entries in handlers_
     static uint16_t timeRows_[MODEL >= 2 ? MAX_HANDLERS : 1];
+    // 68020: what the end of an instruction needs of an entry without looking at the row (quickTime020()): the time of
+    // its row, and in bits 63-56 which effective address table it adds, or how its time is found
+    static uint64_t timeEntry_[MODEL >= 2 ? MAX_HANDLERS : 1];
     static void buildTable(); // once, before the first Core of this model (Cpu::Cpu())
     static Handler decode(uint16_t op);
     YAC68K_ALWAYS_INLINE bool execOne();
@@ -154,6 +157,10 @@ public:
     int eaKind020(int f, int slot, bool immLong) const;
     uint64_t exceptionTime020(int vector, uint16_t op);
     uint64_t rowTime020(uint16_t op);
+    bool quickTime020(uint16_t op, uint64_t& v);
+    void chargeRow020(uint64_t v);
+    void endUnit020(int64_t total);
+    static void noteEntry020(int entry, uint16_t code);
     uint64_t specialTime020(uint16_t op, uint16_t code);
     static uint16_t classify020(uint16_t op);
     // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended

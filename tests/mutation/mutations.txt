@@ -1510,9 +1510,9 @@
 
 
 [68020 clocks: an overlap after a read]
--         t.reads++;
--         t.carryNext = 0;
-+         t.reads++;
+- else
+- t.carryNext = 0;
++
 @ m68020/timing_test
 
 
@@ -1617,8 +1617,40 @@
 
 
 [68020 clocks: a unit without a row does not count the program cycles]
-- total = 3 * (int64_t)(t.reads + t.writes + t.fetchCycles);
-+ total = 3 * (int64_t)(t.reads + t.writes);
+- endUnit020(3 * (int64_t)(t020_.data + t020_.fetchCycles));
++ endUnit020(3 * (int64_t)(t020_.data));
+@ m68020/timing_test
+
+[68020 clocks: Bcc not taken takes the time of a branch]
+- v = instr020[flow_ ? R_BCC_TAKEN : d == 0 ? R_BCC_W_NOT_TAKEN
++ v = instr020[true ? R_BCC_TAKEN : d == 0 ? R_BCC_W_NOT_TAKEN
+@ m68020/timing_test
+
+[68020 clocks: DBcc that does not branch takes the time of a branch]
+- return sel == SEL_DBCC && flow_;
++ return sel == SEL_DBCC;
+@ m68020/timing_test
+
+[68020 clocks: an indexed mode takes the time of (d8,An,Xn) in the usual path]
+- return k != EK_IX8;
++ return true;
+@ m68020/timing_test
+
+[68020 clocks: MOVE with an indexed mode in the usual path]
+- if (cell >= NO) return false;
++
+@ m68020/timing_test
+
+[68020 clocks: a long immediate takes the time of a word in the usual path]
+- * 2 + ((code & T_IMM_EA) != 0);
++ * 2;
+@ m68020/timing_test
+
+[68020 clocks: an instruction without an effective address takes a clock more]
+- if (sel == 0) { // no effective address
+- v = w;
++ if (sel == 0) {
++ v = w + T020(0, 1, 1, 0, 0, 0);
 @ m68020/timing_test
 
 
