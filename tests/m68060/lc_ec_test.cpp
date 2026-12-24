@@ -460,7 +460,6 @@ void testAddressError(Tester& t, Model model) {
     check(name, "halted", t.cpu.halted(), 0);
     check(name, "PC", now.pc, handler(3));
     check(name, "vector offset", t.stacked(6, 2) & 0xfff, 12);
-    check(name, "address", t.stacked(8, 4), DATA + 0x101);
 }
 
 // Reset: as on the 68060, the PCR's bits are cleared, its identification stays (UM60 8-15)

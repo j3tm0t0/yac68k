@@ -6068,6 +6068,11 @@
 + const int opclass = word >> 13;
 @ m68060/lc_ec_test
 
+[MC68LC060, MC68EC060: an address error asks the FPU that they do not have]
+- if (hasFp060()) fpu060_->undo_ = false;
++ fpu060_->undo_ = false;
+@ m68060/lc_ec_test
+
 [MC68060: the disabled FPU is asked]
 - if (fpDisabled060()) return fpDisabledGeneral060(op);
 - M68060Fpu& f = *fpu060_;
