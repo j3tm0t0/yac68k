@@ -306,6 +306,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68030_icache_test tests/m68030/icache_test.cpp)
     target_link_libraries(yac68k_m68030_icache_test PRIVATE yac68k::yac68k)
     add_test(NAME m68030_icache_test COMMAND yac68k_m68030_icache_test)
+    # The MC68030's data cache and cache inhibit (CIOUT, CIIN), from section 6 of its User's Manual
+    add_executable(yac68k_m68030_dcache_test tests/m68030/dcache_test.cpp)
+    target_link_libraries(yac68k_m68030_dcache_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_dcache_test COMMAND yac68k_m68030_dcache_test)
   endif()
   # The reference model of the MC68040's MMU against the manual. It has no code of the library
   # The reference model of the MMU of the MC68040 and the MC68060 against the manuals. It has no code of the library
@@ -337,6 +341,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68040_cache_test tests/m68040/cache_test.cpp)
     target_link_libraries(yac68k_m68040_cache_test PRIVATE yac68k::yac68k yac68k::fpu_040)
     add_test(NAME m68040_cache_test COMMAND yac68k_m68040_cache_test)
+    # CINV, CPUSH and MOVE16
+    add_executable(yac68k_m68040_cache_ops_test tests/m68040/cache_ops_test.cpp)
+    target_link_libraries(yac68k_m68040_cache_ops_test PRIVATE yac68k::yac68k yac68k::fpu_040)
+    add_test(NAME m68040_cache_ops_test COMMAND yac68k_m68040_cache_ops_test)
   endif()
   add_executable(yac68k_run_control_test tests/run_control_test.cpp)
   target_link_libraries(yac68k_run_control_test PRIVATE yac68k::yac68k)

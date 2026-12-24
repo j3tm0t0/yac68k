@@ -420,10 +420,14 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
         if (MODEL < 2) cycles_ += 4; // the 68020 counts it in tasWaits()
         if (MODEL == 4) a = tasTranslate040(addr); // src/m68040_fault.inc
         if (MODEL >= 2) lockBus(true); // 68020: a read-modify-write cycle with RMC (UM 5-39, Figure 5-30)
-        if (MODEL == 3) a = translate(a, fcData(), false, true); // 68030: one translation for both cycles
+        if (MODEL == 3) {
+            xlatCi_ = false;
+            a = translate(a, fcData(), false, true); // 68030: one translation for both cycles
+        }
         if (MODEL == 4) tasLine040(a); // src/m68040_cache.inc
         if (MODEL >= 2) tasWaits(a, false);
-        v = bus_->tasRead(a & busMask(), fcData());
+        if (MODEL == 3 && dataCacheOn()) v = dcTasRead(addr, a, fcData()); // src/m68030_cache.inc
+        else v = bus_->tasRead(a & busMask(), fcData());
         noteRead(v);
     }
     logic<1>(v);
@@ -436,6 +440,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     if (!(MODEL == 1 && replaying() && gateWrite(a, false))) {
         if (MODEL < 2) cycles_ += 4;
         if (MODEL >= 2) tasWaits(a, true);
+        if (MODEL == 3 && dataCacheOn()) dcTas(addr, (uint8_t)(v | 0x80), fcData()); // src/m68030_cache.inc
         if (MODEL == 4)
             tasWrite040(addr, a, v | 0x80);
         else

@@ -82,35 +82,35 @@ template <int MODEL> void Core<MODEL>::takeLine040(int i) {
     for (int n = 0; n < 4; n++) u.push_[n] = u.cacheData_[0][i][n];
 }
 
-// The bus cycles of the push buffer
-template <int MODEL> void Core<MODEL>::writePush040() {
+// The bus cycles of the push buffer, from pushAddr_ on; a line wraps at its end (MOVE16)
+template <int MODEL> void Core<MODEL>::writePush040(int fc) {
     const M68040Unit& u = *unit040_;
     CycleClass c;
-    uint8_t* p = cyclePage(u.pushAddr_, FC_SUPER_DATA, true, c);
-    if (p) p += u.pushAddr_ & 0xffff;
+    uint8_t* p = cyclePage(u.pushAddr_, fc, true, c);
     for (uint32_t n = 0; n < u.pushSize_; n += 4) {
-        const uint32_t a = u.pushAddr_ + n, v = u.push_[(a >> 2) & 3];
+        const uint32_t a = (u.pushAddr_ & ~15u) | ((u.pushAddr_ + n) & 12), v = u.push_[(a >> 2) & 3];
         chargeCycle(c, 4, true);
         if (p) {
-            p[n] = (uint8_t)(v >> 24);
-            p[n + 1] = (uint8_t)(v >> 16);
-            p[n + 2] = (uint8_t)(v >> 8);
-            p[n + 3] = (uint8_t)v;
+            uint8_t* q = p + (a & 0xffff);
+            q[0] = (uint8_t)(v >> 24);
+            q[1] = (uint8_t)(v >> 16);
+            q[2] = (uint8_t)(v >> 8);
+            q[3] = (uint8_t)v;
         } else {
-            bus_->write32(a, v, FC_SUPER_DATA);
+            bus_->write32(a, v, fc);
         }
     }
 }
 
 // Writes the push buffer to memory if it is dirty. False: bus error
-template <int MODEL> bool Core<MODEL>::tryPush040() {
+template <int MODEL> bool Core<MODEL>::tryPush040(int fc) {
     if (!unit040_->pushDirty_) return true;
     if (YAC68K_SETJMP(iackAbort_)) {
         inIack_ = false;
         return false;
     } else {
         inIack_ = true;
-        writePush040();
+        writePush040(fc);
         inIack_ = false;
         return true;
     }
@@ -167,8 +167,27 @@ template <int MODEL> bool Core<MODEL>::inhibited040(uint32_t pa, int fc, bool fa
     return !fastPage && bus_->cacheInhibit(pa, fc);
 }
 
-// Reads the line of pa into fill_, from the long word at pa on; fillCount_: how many could be read. False: a bus error,
-// or the line is not to be cached
+// The four long words of the line of pa into fill_, from the one at pa on; fillCount_: how many could be read. p: the
+// fast page, or nullptr
+template <int MODEL>
+YAC68K_ALWAYS_INLINE void Core<MODEL>::readLongs040(uint32_t pa, int fc, const uint8_t* p, const CycleClass& c) {
+    M68040Unit& u = *unit040_;
+    for (uint32_t n = 0; n < 16; n += 4) {
+        const uint32_t a = (pa & ~15u) | ((pa + n) & 12);
+        chargeCycle(c, 4, false);
+        uint32_t v;
+        if (p) {
+            const uint8_t* q = p + (a & 0xffff);
+            v = (uint32_t)q[0] << 24 | (uint32_t)q[1] << 16 | (uint32_t)q[2] << 8 | q[3];
+        } else {
+            v = bus_->read32(a, fc);
+        }
+        u.fill_[(a >> 2) & 3] = v;
+        u.fillCount_++;
+    }
+}
+
+// Reads the line of pa for a cache. False: a bus error, or the line is not to be cached
 template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::readLine040(uint32_t pa, int fc, bool fast) {
     M68040Unit& u = *unit040_;
     u.fillCount_ = 0;
@@ -181,19 +200,7 @@ template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::readLine040(uint32_t pa, 
         const uint8_t* p = cyclePage(pa, fc, false, c);
         if (!fast) p = nullptr;
         const bool keep = !inhibited040(pa & ~3u, fc, p != nullptr);
-        for (uint32_t n = 0; n < 16; n += 4) {
-            const uint32_t a = (pa & ~15u) | ((pa + n) & 12);
-            chargeCycle(c, 4, false);
-            uint32_t v;
-            if (p) {
-                const uint8_t* q = p + (a & 0xffff);
-                v = (uint32_t)q[0] << 24 | (uint32_t)q[1] << 16 | (uint32_t)q[2] << 8 | q[3];
-            } else {
-                v = bus_->read32(a, fc);
-            }
-            u.fill_[(a >> 2) & 3] = v;
-            u.fillCount_++;
-        }
+        readLongs040(pa, fc, p, c);
         inIack_ = false;
         return keep;
     }
@@ -347,6 +354,97 @@ template <int MODEL> bool Core<MODEL>::walkWrite040(uint32_t pa, uint32_t d) {
         u.cacheCounter_[0]++;
     }
     return tryWrite040(pa, d, 4, FC_SUPER_DATA, true);
+}
+
+// ---------------------------------------------------------------- the instructions
+
+// CINV (bit 5 = 0) and CPUSH (PRM 6-3, 6-8; UM40 4-5), also for a cache that is off. Bits 7-6: the caches, 4-3: a line,
+// a page or all; An is a physical address. Afterwards the next words are fetched again (UM40 4-10). Choices:
+// - A push that fails: the line is invalid (UM40 7-37), and the instruction runs again after RTE for the other lines
+// - No interrupt is taken before all lines are done. The page size is TC.P, also with TC.E = 0
+template <int MODEL> void Core<MODEL>::opCache040(uint16_t op) {
+    if (!sflag_) return privilegeViolation();
+    M68040Unit& u = *unit040_;
+    const uint32_t addr = a_[op & 7];
+    const int scope = (op >> 3) & 3;
+    const uint32_t mask = scope == 1 ? ~15u : scope == 2 ? ~(pageSize040() - 1) : 0;
+    const int first = scope == 1 ? (int)((addr >> 4) & 63) * 4 : 0, end = scope == 1 ? first + 4 : 256;
+    for (int cache = 0; cache < 2; cache++) {
+        if (!(op & (0x40 << cache))) continue;
+        for (int i = first; i < end; i++) {
+            const uint32_t tag = u.cacheTag_[cache][i];
+            const uint32_t line = (tag & M68040Unit::LINE_TAG) | (uint32_t)(i >> 2) << 4;
+            if (!(tag & M68040Unit::LINE_VALID) || ((line ^ addr) & mask)) continue;
+            if (cache == 0 && (op & 0x20)) {
+                if (!dropLine040(i)) pushFault040();
+            } else {
+                u.cacheTag_[cache][i] = 0;
+            }
+        }
+    }
+    refetch();
+}
+
+// The accesses of MOVE16 (UM40 4-7, 8-29): a line is read from the data cache if it is there, and written to memory; no
+// new line is made. A bus error of the write is write-back 1 of a complete instruction, any other fault repeats it.
+// Choices:
+// - A line of a noncachable page leaves the cache before the read, as for other reads; for the write it is only
+//   invalidated on every page, as all of it is written
+// - The counter steps as for other accesses: by 2 half-lines and by 1 write, if the page is cachable
+template <int MODEL> void Core<MODEL>::copyLine040(uint32_t from, uint32_t to) {
+    M68040Unit& u = *unit040_;
+    const int fc = fcData();
+    uint32_t pa;
+    uint8_t mode;
+    noteAccess040(from, 16, 0, fc, false);
+    if (!translate040(from, fc, false, pa, mode)) atcFault040(M68040Unit::ATC_FAULT | M68040Unit::LINE);
+    const int i = dataCache040() ? findLine040(0, pa) : -1;
+    if (dataCache040() && mode < M68040Unit::NONCACHABLE) u.cacheCounter_[0] = (uint8_t)(u.cacheCounter_[0] + 2);
+    if (i >= 0 && mode < M68040Unit::NONCACHABLE) {
+        for (int n = 0; n < 4; n++) u.fill_[n] = u.cacheData_[0][i][n];
+    } else {
+        if (i >= 0 && !dropLine040(i)) pushFault040();
+        u.access_.why = M68040Unit::LINE; // for a bus error
+        CycleClass c;
+        const uint8_t* p = cyclePage(pa, fc, false, c);
+        u.fillCount_ = 0;
+        readLongs040(pa, fc, p, c);
+        u.access_.why = 0;
+    }
+
+    for (int n = 0; n < 4; n++) u.failedPush_[n] = u.fill_[n]; // PD0 to PD3, if the write fails
+    noteAccess040(to, 16, 0, fc, true);
+    if (!translate040(to, fc, true, pa, mode)) atcFault040(M68040Unit::ATC_FAULT | M68040Unit::LINE);
+    if (dataCache040()) {
+        const int old = findLine040(0, pa);
+        if (old >= 0) u.cacheTag_[0][old] = 0;
+        if (mode < M68040Unit::NONCACHABLE) u.cacheCounter_[0]++;
+    }
+    for (int n = 0; n < 4; n++) u.push_[n] = u.fill_[n];
+    u.pushAddr_ = pa;
+    u.pushSize_ = 16;
+    u.pushDirty_ = true;
+    if (!tryPush040(fc)) addWrite040(to, 16, 0, fc, M68040Unit::LINE);
+}
+
+// MOVE16 (PRM 4-126): (Ax)+,(Ay)+ with Ay in the second word, or one absolute address. With Ax = Ay the register is
+// incremented once (UM40 1-20)
+template <int MODEL> void Core<MODEL>::opMove16(uint16_t op) {
+    const int x = op & 7;
+    if (op & 0x20) {
+        const int y = (readExt() >> 12) & 7; // the other bits are ignored (a choice)
+        copyLine040(a_[x], a_[y]);
+        a_[x] += 16;
+        if (y != x) a_[y] += 16;
+    } else {
+        const uint32_t addr = readExtLong();
+        if (op & 8)
+            copyLine040(addr, a_[x]);
+        else
+            copyLine040(a_[x], addr);
+        if (!(op & 0x10)) a_[x] += 16;
+    }
+    prefetch();
 }
 
 } // namespace detail

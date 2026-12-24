@@ -15,10 +15,11 @@ template <int MODEL> int Core<MODEL>::pieceBytes040(uint32_t addr, int left) {
 }
 
 // The instructions besides the SR writes that T1 T0 = 01 traces although they do not change the flow (UM40 8-10): NOP,
-// MOVEC, MOVES, MOVE USP, CAS, CAS2, PFLUSH and PTEST. MOVES and CAS.L are $0Exx
+// MOVEC, MOVES, MOVE USP, CAS, CAS2, CINV, CPUSH, PFLUSH and PTEST. MOVES and CAS.L are $0Exx
 template <int MODEL> bool Core<MODEL>::syncTraced040(uint16_t op) {
     return op == 0x4e71 || (op & 0xfffe) == 0x4e7a || (op & 0xff00) == 0x0e00 || (op & 0xfff0) == 0x4e60 ||
-           (op & 0xffc0) == 0x0ac0 || (op & 0xffc0) == 0x0cc0 || (op & 0xffe0) == 0xf500 || (op & 0xffd8) == 0xf548;
+           (op & 0xffc0) == 0x0ac0 || (op & 0xffc0) == 0x0cc0 || (op & 0xff00) == 0xf400 || (op & 0xffe0) == 0xf500 ||
+           (op & 0xffd8) == 0xf548;
 }
 
 // An address error (UM40 8-8, 8-22): only an odd instruction address gives one. Frame $2 with vector 3; the stacked PC

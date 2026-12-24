@@ -103,11 +103,24 @@ public:
     uint16_t fetch020(uint32_t addr);
     uint32_t fetchLong020(uint32_t addr, int fc);
     YAC68K_NOINLINE uint32_t fetchLong030(uint32_t addr, int fc);
+    // The 68030's data cache (src/m68030_cache.inc)
+    bool dataCacheOn() const { return (cacr_ & CACR_ED) && !cacheDisabled_; }
+    YAC68K_NOINLINE uint32_t dcRead(uint32_t addr, int size, int fc, bool fast);
+    uint32_t dcReadPart(uint32_t la, int n, int fc, bool fast);
+    uint32_t chunkRead(uint32_t la, int off, int fc, bool fast, uint8_t& got);
+    bool fillRest(uint32_t la, int fc, bool fast, uint8_t got);
+    YAC68K_NOINLINE void dcWrite(uint32_t addr, int size, uint32_t v, int fc, bool fast);
+    uint8_t dcTasRead(uint32_t la, uint32_t pa, int fc);
+    void dcTas(uint32_t la, uint8_t v, int fc);
+    uint32_t plainRead(uint32_t addr, int n, int fc, bool fast);
+    void plainWrite(uint32_t addr, int n, uint32_t v, int fc, bool fast);
     // 68020 bus cycles (src/m68020_bus.inc)
     struct CycleClass {
         int width;           // 8, 16, 32, or 0: no class width
         const uint8_t* waits; // the class's 6 wait states, or nullptr without an extension block
+        int inhibit;          // BusClass::cacheInhibit, 0 without an extension block
     };
+    bool cachable(uint32_t pa, int fc, bool fast); // src/m68030_cache.inc
     uint8_t* cyclePage(uint32_t addr, int fc, bool write, CycleClass& c);
     int cycleBytes(uint32_t addr, int fc, bool fast, int width);
     void chargeCycle(const CycleClass& c, int n, bool write);
@@ -116,8 +129,10 @@ public:
     void busWriteCycle(uint32_t addr, int n, uint32_t v, int fc);
     // FAST = false: never through a fast page (MOVES, whose space need not be the one of the page)
     // XLATE = false: a physical address, not translated by the 68030's MMU (its table searches)
-    template <int S, bool FAST = true, bool XLATE = true> uint32_t readCycles(uint32_t addr, int fc);
-    template <int S, bool FAST = true, bool XLATE = true> void writeCycles(uint32_t addr, uint32_t v, int fc);
+    // DATA: a data access, which the 68030's data cache sees (not instruction fetches; XLATE = false: table searches)
+    template <int S, bool FAST = true, bool XLATE = true, bool DATA = true> uint32_t readCycles(uint32_t addr, int fc);
+    template <int S, bool FAST = true, bool XLATE = true, bool DATA = true>
+    void writeCycles(uint32_t addr, uint32_t v, int fc);
     // A word or long access at an odd address is an address error on the 68000 and 68010, but not on the 68020
     // (UM 5-14). An odd instruction fetch is one on all models
     static bool oddFault(uint32_t addr) { return MODEL < 2 && (addr & 1); }
@@ -444,7 +459,9 @@ public:
     void movec040(uint16_t op);
     void bkpt040(uint16_t op);
     void dbcc040(uint16_t op);
-    void opPrivileged040(uint16_t op);
+    void opCache040(uint16_t op);
+    void opMove16(uint16_t op);
+    void copyLine040(uint32_t from, uint32_t to);
     void opPflush040(uint16_t op);
     void opPtest040(uint16_t op);
     // 68040, bus errors (src/m68040_fault.inc)
@@ -513,13 +530,14 @@ public:
     int findLine040(int cache, uint32_t pa) const;
     int victim040(int cache, uint32_t pa) const;
     void takeLine040(int i);
-    void writePush040();
-    bool tryPush040();
+    void writePush040(int fc);
+    bool tryPush040(int fc = FC_SUPER_DATA);
     bool dropLine040(int i);
     [[noreturn]] void pushFault040();
     void addPush040();
     void tasLine040(uint32_t pa);
     bool inhibited040(uint32_t pa, int fc, bool fastPage);
+    void readLongs040(uint32_t pa, int fc, const uint8_t* p, const CycleClass& c);
     bool readLine040(uint32_t pa, int fc, bool fast);
     bool allocate040(int cache, int i, uint32_t pa, int fc, bool fast);
     uint32_t readData040(uint32_t pa, int left, int fc, bool fast, uint8_t mode, bool allocate);

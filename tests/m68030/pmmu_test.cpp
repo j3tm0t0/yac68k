@@ -61,7 +61,9 @@ public:
     void put(uint32_t a, int n, uint32_t v) {
         for (int i = n - 1; i >= 0; i--, v >>= 8) mem[(a + (uint32_t)i) & 0xffffff] = (uint8_t)v;
     }
+    int calls = 0; // the calls of read8 to write32 while logging, the program fetches too
     void record(const char* kind, uint32_t a, uint32_t v, int fc) {
+        if (logging) calls++;
         if (!logging || fc == 6) return;
         char b[64];
         snprintf(b, sizeof b, "%s %08x %08x fc%d", kind, a, v, fc);
@@ -179,6 +181,9 @@ public:
     }
     // One instruction at CODE with the SR given; the Bus calls without the program fetches
     Log run(std::initializer_list<uint16_t> words, uint16_t sr = 0x2700) {
+        return run(std::vector<uint16_t>(words), sr);
+    }
+    Log run(const std::vector<uint16_t>& words, uint16_t sr = 0x2700) {
         uint32_t a = CODE;
         for (uint16_t w : words) {
             bus.put(a, 2, w);
@@ -196,12 +201,16 @@ public:
         r.prefetch[1] = (uint16_t)bus.get(CODE + 2, 2);
         cpu.setRegisters(r);
         bus.log.clear();
+        bus.calls = 0;
         bus.logging = true;
+        const uint64_t before = cpu.cycles();
         cpu.step();
+        clocks = (int)(cpu.cycles() - before);
         bus.logging = false;
         return bus.log;
     }
     uint32_t next = 0; // the address after the instruction of the last run()
+    int clocks = 0;    // the clocks of the last run()
     // The vector of the exception the last run() took, or 0
     int vector() const {
         const uint32_t pc = cpu.pc();
@@ -510,6 +519,82 @@ void configuration() {
         r.run({EA_A0, PMOVE_CRP}, 0xa700);
         CHECK(r.vector() == 9, "traced: the trace handler first (vector %d)", r.vector());
         CHECK(r.bus.get(STACK - 12 + 6, 2) == 0x20e0, "traced: the frame of vector 56 below");
+    }
+}
+
+// The effective addresses with extension words: vector 56 stacks the PC of the next instruction and the address of the
+// PMOVE whatever their number (UM30 8-21, 8-22)
+void configurationModes() {
+    struct Mode {
+        const char* name;
+        std::vector<uint16_t> words; // the opcode, then the extension words after the command word
+        uint32_t a0;
+    } const modes[] = {
+        {"(A0)", {0xf010}, DATA},
+        {"(d16,A0)", {EA_D16_A0, 0x0100}, DATA - 0x100},
+        {"(d8,A0,D0.L)", {EA_INDEX_A0, 0x0810}, DATA - 0x10},
+        {"(bd.L,A0,D0.L)", {EA_INDEX_A0, 0x0930, 0, (uint16_t)DATA}, 0},
+        {"(xxx).W", {EA_ABS_W, (uint16_t)DATA}, 0},
+        {"(xxx).L", {EA_ABS_L, 0, (uint16_t)DATA}, 0},
+    };
+    for (const Mode& m : modes) {
+        for (int k = 0; k < 2; k++) {
+            const char* reg = k ? "CRP" : "TC";
+            Rig r;
+            r.reg(true, 0, m.a0);
+            r.reg(false, 0, 0);
+            r.bus.put(DATA, 4, k ? 0x7fff0000 : tcOf(false, false, 12, 0, 10, 9)); // DT = 0; a sum of 31
+            r.bus.put(DATA + 4, 4, 0x10000);
+            std::vector<uint16_t> words = {m.words[0], k ? PMOVE_CRP : PMOVE_TC};
+            words.insert(words.end(), m.words.begin() + 1, m.words.end());
+            r.run(words);
+            CHECK(r.vector() == 56, "%s %s: vector %d", reg, m.name, r.vector());
+            r.frameSize = 12;
+            CHECK(r.stacked(2, 4) == r.next, "%s %s: PC %08x, want %08x", reg, m.name, r.stacked(2, 4), r.next);
+            CHECK(r.stacked(6, 2) == 0x20e0, "%s %s: format and vector %04x", reg, m.name, r.stacked(6, 2));
+            CHECK(r.stacked(8, 4) == CODE, "%s %s: address %08x", reg, m.name, r.stacked(8, 4));
+        }
+    }
+}
+
+// The clocks, as long as the 68030 takes the 68020's times (README): an instruction without a row of UM section 8, and
+// the MMU configuration exception after it, take 3 clocks for each bus cycle (prefetches, operands, stacking, vector,
+// and each descriptor that a table search reads or writes). 32-bit ports, no wait states, the instruction cache off
+void clocks() {
+    Rig r;
+    CHECK(r.mmu(NO_TC, NO_ROOT), "TT0 for the supervisor spaces");
+    const auto bus = [&](const char* name, int calls, bool exception) {
+        CHECK(r.bus.calls == calls, "%s: %d bus calls, want %d", name, r.bus.calls, calls);
+        CHECK(r.clocks == 3 * r.bus.calls, "%s: %d clocks for %d bus calls", name, r.clocks, r.bus.calls);
+        CHECK((r.vector() == 56) == exception, "%s: vector %d", name, r.vector());
+    };
+    r.run({0xf000, PFLUSHA});
+    bus("PFLUSHA", 1, false);
+    r.reg(true, 0, DATA);
+    r.bus.put(DATA, 4, SYSTEM_TT);
+    r.run({EA_A0, PMOVE_TT0});
+    bus("PMOVE (A0),TT0", 2, false);
+    r.run({EA_A0, PMOVE_TC | TO_MEMORY});
+    bus("PMOVE TC,(A0)", 2, false);
+    r.bus.put(DATA, 4, 0x7fff0001);
+    r.bus.put(DATA + 4, 4, 0);
+    r.run({EA_A0, PMOVE_CRP});
+    bus("PMOVE (A0),CRP", 3, false);
+    // The exception: the PMOVE's cycles, three long words of frame $2, the vector and the handler's first prefetch
+    r.bus.put(DATA, 4, 0x7fff0000);
+    r.run({EA_A0, PMOVE_CRP});
+    bus("PMOVE (A0),CRP to vector 56", 8, true);
+    r.bus.put(DATA, 4, tcOf(false, false, 12, 0, 10, 9));
+    r.run({EA_A0, PMOVE_TC});
+    bus("PMOVE (A0),TC to vector 56", 7, true);
+    // A search of two descriptors: PTEST reads them; PLOAD also writes U into both
+    for (int k = 0; k < 2; k++) {
+        ShortTables t;
+        t.r.reg(true, 0, ShortTables::LA);
+        t.r.run({EA_A0, k ? pload(true, fcImm(1)) : ptest(7, true, fcImm(1))});
+        const char* name = k ? "PLOADR with a search" : "PTESTR level 7 with a search";
+        CHECK(t.r.bus.calls == (k ? 5 : 3), "%s: %d bus calls", name, t.r.bus.calls);
+        CHECK(t.r.clocks == 3 * t.r.bus.calls, "%s: %d clocks", name, t.r.clocks);
     }
 }
 
@@ -903,6 +988,8 @@ int main() {
     pmove();
     pmoveFlush();
     configuration();
+    configurationModes();
+    clocks();
     pflushTests();
     ploadTests();
     ptestLevel0();
