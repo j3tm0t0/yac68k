@@ -583,27 +583,35 @@ void testMove16Errors() {
         for (uint32_t w = 0; w < 4; w++) check("the destination", in(NC + 4 * w), 0x01020304 + w);
     }
 
-    title = "MOVE16, a push at the destination that fails"; // before a noncachable write
-    start();
-    for (uint32_t w = 0; w < 4; w++) store(CB + 4 * w, 0x01020304 + w);
-    setModes(WRITE_THROUGH, COPYBACK);
-    for (uint32_t w = 0; w < 4; w++) store(NC + 4 * w, 0x05060708 + w);
-    setModes(COPYBACK, SERIALIZED);
-    m.put();
-    mem.failAt = 1;
-    run();
-    if (faulted("the push", f)) {
-        check("SSW", f.ssw, 0x0060);
-        check("fault address", f.fa, NC);
-        check("write-backs", (f.s1 | f.s2 | f.s3) & V, 0);
-        check("stacked PC", f.pc, CODE);
-        check("A4", regs.a[4], CB);
-        for (uint32_t w = 0; w < 4; w++) check("PD0 to PD3", f.pd[w], 0x05060708 + w);
-        handlerRte();
-        next();
-        check("PC", regs.pc, end);
-        for (uint32_t w = 0; w < 4; w++) check("the destination", in(NC + 4 * w), 0x01020304 + w);
-    }
+    // Before a noncachable write: the line, or its only dirty long word
+    title = "MOVE16, a push at the destination that fails";
+    for (Mode mode : {NONCACHABLE, SERIALIZED})
+        for (int one = 0; one < 2; one++) {
+            start();
+            for (uint32_t w = 0; w < 4; w++) store(CB + 4 * w, 0x01020304 + w);
+            setModes(WRITE_THROUGH, COPYBACK);
+            uint32_t line[4];
+            for (uint32_t w = 0; w < 4; w++) {
+                line[w] = one && w != 2 ? in(NC + 4 * w) : 0x05060708 + w;
+                if (!one || w == 2) store(NC + 4 * w, line[w]);
+            }
+            setModes(COPYBACK, mode);
+            m.put();
+            mem.failAt = one ? 0 : 1;
+            run();
+            if (!faulted("the push", f)) continue;
+            check("SSW", f.ssw, one ? 0 : 0x0060);
+            check("fault address", f.fa, one ? NC + 8 : NC);
+            check("write-back 1 address (UM 8-26)", f.a1, f.fa);
+            check("write-backs", (f.s1 | f.s2 | f.s3) & V, 0);
+            check("stacked PC", f.pc, CODE);
+            check("A4", regs.a[4], CB);
+            for (uint32_t w = 0; w < 4; w++) check("PD0 to PD3", f.pd[w], line[w]);
+            handlerRte();
+            next();
+            check("PC", regs.pc, end);
+            for (uint32_t w = 0; w < 4; w++) check("the destination", in(NC + 4 * w), 0x01020304 + w);
+        }
 
     title = "MOVE16 and page faults"; // UM 8-29, item 5
     const uint32_t one = 0x01000000, two = 0x01001000, real = 0x0200a000, realTwo = 0x0200c000;

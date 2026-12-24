@@ -455,8 +455,8 @@ template <int MODEL> void Core<MODEL>::opCache040(uint16_t op) {
 // The accesses of MOVE16 (UM40 4-7, 8-29): a line is read from the data cache if it is there, and written to memory; no
 // new line is made. A bus error of the write is write-back 1 of a complete instruction, any other fault repeats it.
 // Choices:
-// - A line of a noncachable page leaves the cache before the read, as for other reads; for the write it is only
-//   invalidated on every page, as all of it is written
+// - A line of a noncachable page leaves the cache before the read or the write, as for other accesses: pushed if it is
+//   dirty, and invalidated. For a write to a cachable page it is only invalidated, as all of it is written
 // - The counter steps as for other accesses: by 2 half-lines and by 1 write, if the page is cachable
 template <int MODEL> void Core<MODEL>::copyLine040(uint32_t from, uint32_t to) {
     M68040Unit& u = *unit040_;
