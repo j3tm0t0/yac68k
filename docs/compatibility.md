@@ -69,7 +69,7 @@ change or remove them, and change their emulated behaviour, also where that woul
 are off by default (a CMake option) or used only by a model that is, so a program that does not use them is not
 affected.
 
-In progress in 1.1 (and on `main` after 1.1, also the 68030 and the 68040):
+In progress in 1.1 (and on `main` after 1.1, also the 68030, the 68040 and the 68060):
 
 - The 68020 and 68EC020: `Model::M68020`, `Model::M68EC020` and the CMake option `YAC68K_WITH_68020` (off by default).
 - After 1.1, the 68030: `Model::M68030`, the CMake option `YAC68K_WITH_68030` (off by default), `MmuRegisters` with
@@ -83,6 +83,10 @@ In progress in 1.1 (and on `main` after 1.1, also the 68030 and the 68040):
   `Cpu::getMmu040Registers()` and `setMmu040Registers()`, `Bus::cacheInhibit()`, `Cpu::hasDirtyCacheLines()`,
   `Cpu::cacheSnoopRead()` and `cacheSnoopWrite()`, and `Mmu040State`, `Cache040State` and `Fpu040State` with the
   functions that save and load them.
+- After 1.1, the 68060: `Model::M68060`, the CMake option `YAC68K_WITH_68060` (off by default), `Cpu::set68060()` with
+  `M68060Unit` (`yac68k/m68060.h`) and `M68060Fpu` (`yac68k/m68060_fpu.h`), `Mmu060Registers` with
+  `Cpu::getMmu060Registers()` and `setMmu060Registers()`, `Control060Registers` with `Cpu::getControl060Registers()` and
+  `setControl060Registers()`, and `CpuState::interruptHeld`.
 - What only these models use:
   - `Bus::read32()`, `Bus::write32()`, `Bus::portWidth()` and `Bus::busLock()`, and the calls of `cpuSpaceRead()` and
     `cpuSpaceWrite()` that the 68020 and later make (BKPT, MOVES with function code 7, CALLM and RTM, the coprocessor
