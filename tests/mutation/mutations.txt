@@ -5080,8 +5080,8 @@
 @ m68060/cache_test
 
 [MC68060 caches: PBE is not set for a push]
-- lose060(FSLW_PBE | FSLW_WRITE
-+ lose060(FSLW_WRITE
+- lose060(lock | FSLW_PBE | FSLW_WRITE
++ lose060(lock | FSLW_WRITE
 @ m68060/cache_test
 
 [MC68060 caches: a push that fails in an exception does not end it]
@@ -6834,6 +6834,33 @@
 [MC68060 access error: a lost write stays pending after setModel()]
 - c->writeFaults_ = 0;
 @ m68060/access_error_test
+
+[MC68060 access error: the second page of a bit field is taken to follow the first one in memory]
+- writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
++ writePart060(1, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, true);
+@ m68060/cache_random_test
+
+[MC68060 caches: MA of a double whose line cannot be read is that of a page fault]
+- const uint32_t done = !(a.why & Unit040::ATC_FAULT) ? u.cycleAddr_
++ const uint32_t done = !a.why ? u.cycleAddr_
+@ m68060/access_error_test
+
+[MC68060 caches: no LK for a push while BUSCR.L is set]
+- lose060(lock | FSLW_PBE
++ lose060(FSLW_PBE
+@ m68060/cache_test
+
+[MC68060 caches: no LK for an instruction fetch while BUSCR.L is set]
+- if (locked040()) u.fetchFault_ |= FSLW_LK; // when the word was fetched, not when it is used
++
+@ m68060/access_error_test
+
+[MC68060 caches: the vector of an FP exception makes a line in the data cache]
+- if (format == 4) write<4>(sp + 12, frameInstr_);
+- jumpVector(readVector(vector));
++ if (format == 4) write<4>(sp + 12, frameInstr_);
++ jumpVector(read<4>(vectorAddress(vector)));
+@ m68060/cache_test
 
 [MC68060 access error: a bit field on two pages is written with the cache mode of the first one]
 - writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
