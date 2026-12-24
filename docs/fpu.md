@@ -185,7 +185,8 @@ Where the manual leaves something open:
 
 | Point | Manual | Here |
 |---|---|---|
-| FPU disabled: FSAVE and FRESTORE | "any attempt to execute a floating-point instruction" (3-5); Table 8-3 has line F (2.1) before the privilege violation (2.3) | vector 11, frame $4, in both modes |
+| FPU disabled: FSAVE and FRESTORE | "any attempt to execute a floating-point instruction" (3-5); "an MC68881 instruction" (8-9); the MC68LC060 and MC68EC060 take the same exception (A-1, B-1); Table 8-3 has line F (2.1) before the privilege violation (2.3) | vector 11, frame $4, in both modes |
+| FScc, FDBcc and FTRAPcc with a condition that would set BSUN | not stated; the chip does not have them (6-20) | vector 11, frame $2: the condition is not evaluated, FPSR does not change, BSUN is for the handler. A pending exception comes first |
 | FPU disabled: address for -(An) | An - 4 for extended precision (8-9) | as the manual, also for FMOVEM of FP registers; the address of the operand, An - size, for the other sizes, FMOVEM of control registers, FSAVE and FRESTORE; 0 for an immediate operand |
 | Frame $2: address and An for (An)+ and -(An) | "the calculated <ea>" (8-20) | the address of the operand, An - 12 for -(An) in extended precision; An does not change |
 | Frame $2 of FScc, FDBcc and FTRAPcc | not stated | the address of the operand of FScc in memory, which is not written, 0 otherwise. The extension words are read; Dn of FDBcc does not change |

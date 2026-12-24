@@ -746,10 +746,15 @@ bool start060(m68k::Cpu& cpu) {
   11, the address of the next instruction and that of the operand, which is not read: the transcendental functions,
   FGETEXP, FGETMAN, FMOD, FREM, FSCALE, FMOVECR, FScc, FDBcc and FTRAPcc. With frame $0 and vector 60, the address of
   the instruction: FMOVEM.X with the list in Dn, FMOVEM.L of two or three control registers from an immediate, and an
-  immediate operand in extended or packed precision. PCR.DFP = 1 turns the FPU off: every FP instruction, FSAVE and
-  FRESTORE too in both modes, takes vector 11 with frame $4 (UM60 8-9), and the FPU keeps its registers and a pending
-  exception. Its registers are not part of `CpuState`, as on the 68040. The order of the checks, the frames and the
-  choices are in [docs/fpu.md](docs/fpu.md#in-the-cpu-of-the-mc68060).
+  immediate operand in extended or packed precision. FScc, FDBcc and FTRAPcc do not evaluate the condition, so BSUN
+  is left to the handler too (a choice: the chip does not have them, UM60 6-20). PCR.DFP = 1 turns the FPU off: every
+  FP instruction takes vector 11 with frame $4 (UM60 3-5, 8-9), and the FPU keeps its registers and a pending
+  exception. FSAVE and FRESTORE do too, in both modes, before the privilege check (a choice: 8-9 takes every "MC68881
+  instruction", and the MC68LC060 and MC68EC060, which have no FPU, take the same exception for them, A-1 and B-1;
+  Table 8-3 has the line F exceptions, 2.1, before the privilege violation, 2.3). An operating system that switches
+  tasks with the FPU off therefore has to clear DFP before FSAVE, or handle FSAVE in its vector 11 handler. Its
+  registers are not part of `CpuState`, as on the 68040. The order of the checks, the frames and the choices are in
+  [docs/fpu.md](docs/fpu.md#in-the-cpu-of-the-mc68060).
 - BKPT, MOVES, CAS without a match and an odd branch target are as on the 68040.
 - The instructions that the 68060 leaves to software (UM60 8-8, C-5) take the unimplemented integer instruction
   exception, vector 61, frame $0 with the address of the instruction: MOVEP, CHK2, CMP2, CAS2, MULU.L and MULS.L with
