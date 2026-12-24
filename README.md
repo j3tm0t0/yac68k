@@ -715,12 +715,13 @@ bool start040(m68k::Cpu& cpu) {
     bytes that its own frame covers (UM40 8-31 calls the error "normally" fatal).
   - The snoop functions are a simple form of UM40 4-8 to 4-10. They work on caches that are off too, write dirty long
     words with function code 5, and cost no cycles but those that your Bus adds with `addCycles()`; a range that goes
-    past $FFFFFFFF ends there. `busError()` may be called in these writes. The function then returns false, also in a callback: that data stays in its line, no line
-    becomes invalid, and the device must not write. The access of the CPU that is running goes on.
+    past $FFFFFFFF ends there. `busError()` may be called in these writes. The function then returns false, also in a
+    callback: that data stays in its line, no line becomes invalid, and the device must not write. The access of the
+    CPU that is running goes on.
   - `cacheSnoopWrite()` does not change the words that the CPU has already fetched, as with every model: the two of
     `Registers::prefetch`, and perhaps the one after them, in the holding register. To change code at the PC, for
-    example from a debugger, write the memory, then call `getRegisters()`, put the new words into `prefetch` and call
-    `setRegisters()`, which empties the holding register.
+    example from a debugger: `cacheSnoopWrite()`, the write to memory, `getRegisters()`, the new words into `prefetch`,
+    and `setRegisters()`, which empties the holding register.
 
   Not modelled:
   - The line register keeps loops of a few instructions on the chip with the cache off (UM40 4-5). Here it holds 4 bytes.

@@ -267,6 +267,25 @@ void trap() { // its frame goes to a noncachable page
 void replace() { // a line fill that pushes one of four dirty lines, of another set than those of kLine
     for (int i = 0; i < 5; i++) store(tagged(OTHER, i), 0x11 * (uint32_t)(i + 1));
 }
+// A read or write in bank 3 by the tables at ROOT, which have U clear in the page descriptor: three reads, and a locked
+// read and write of the last one. Then the MMU is off again
+const uint32_t SEARCHED = 0x03000000, SEARCHED_PAGE = PAGES + 4 * (SEARCHED >> 12 & 63);
+void search(bool write) {
+    page(SEARCHED, NC, NONCACHABLE, 0);
+    m68k::Mmu040Registers was, m;
+    cpu.getMmu040Registers(was);
+    m = was;
+    m.itt0 = 0x00ffc000; // instructions, and data in bank 0, are not translated
+    m.dtt1 = 0x0000c000;
+    m.srp = ROOT;
+    m.tc = 0x8000;
+    expect("setMmu040Registers()", cpu.setMmu040Registers(m));
+    if (write)
+        store(SEARCHED, 0x12345678);
+    else
+        load(SEARCHED);
+    expect("setMmu040Registers()", cpu.setMmu040Registers(was));
+}
 const Access kAccesses[] = {
     {"read8()", 'r', NC, [] { load(NC, B); }},
     {"read16()", 'r', NC, [] { load(NC, W); }},
@@ -287,6 +306,11 @@ const Access kAccesses[] = {
     {"a line fill for a write", 'r', OTHER, [] { store(OTHER, 7); }},
     {"a line fill of instructions", 'r', CODE2 + 4, [] { startCode(CODE2); jump(CODE2); }},
     {"a push", 'w', ANY, replace},
+    {"a table search, the root descriptor", 'r', ROOT + 4 * (SEARCHED >> 25), [] { search(false); }},
+    {"a table search, the pointer descriptor", 'r', POINTERS + 4 * (SEARCHED >> 18 & 127), [] { search(false); }},
+    {"a table search, the page descriptor", 'r', SEARCHED_PAGE, [] { search(false); }},
+    {"a table search, the write of U", 'w', SEARCHED_PAGE, [] { search(false); }},
+    {"a table search, the write of M", 'w', SEARCHED_PAGE, [] { search(true); }},
 };
 
 // The function always returns, and the access that was running goes on (README, issue #168)
@@ -533,12 +557,17 @@ void testDisabled() {
     load(WT);
     for (int n = 0; n < 2; n++) {
         expect("setCacheDisabled()", cpu.setCacheDisabled(true));
-        load(WT);
+        regs.a[0] = WT;
+        exec({0x2210, 0x2210, 0x2210}); // MOVE.L (A0),D1
         check("calls with CDIS", (unsigned)mem.count, 1);
-        setCacr(DE);
+        // The next ones without setRegisters() between them, so that nothing else tells the core of the change
         expect("setCacheDisabled()", cpu.setCacheDisabled(false));
-        load(WT);
+        next();
         none("a line that is there");
+        expect("setCacheDisabled()", cpu.setCacheDisabled(true));
+        next();
+        check("calls with CDIS again", (unsigned)mem.count, 1);
+        expect("setCacheDisabled()", cpu.setCacheDisabled(false));
     }
 
     title = "CPUSH with CDIS";
