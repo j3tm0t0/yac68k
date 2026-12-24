@@ -15,6 +15,8 @@ the changes listed under "Unreleased".
 - The 68EC030 (`Model::M68EC030`), in the builds with `YAC68K_WITH_68030`: the 68030 with the access control registers
   AC0 and AC1 and with ACUSR, their PMOVE and PTEST, and no paged translation. They are `tt0`, `tt1` and `mmusr` of
   `MmuRegisters`. `sizeof(Cpu)` does not change ([README](README.md#mc68030), #148).
+- `yac68k_bench` also takes the 68030 and the 68040 as its last argument, with `c` for the caches and `m` for the MMU
+  (`68040`, `68040c`, `68040m`, `68040cm`) (#149, #175). It ends with an error if the program halts.
 - The first part of the 68060 (`Model::M68060`), with `YAC68K_WITH_68060` (off by default): it runs as the 68040
   without MMU, caches and FPU, with one supervisor stack, the 68060's MOVEC registers (BUSCR and PCR included), frames
   $0, $2, $3 and $4, no interrupt before the first instruction of a handler, and its line F map. The program supplies
