@@ -321,14 +321,17 @@ void testAddressErrors() {
         expect(name, "not halted", cpu.halted());
         cpu.setIPL(7);
         cpu.step();
+        checkStacking(name, SSP - 12, 12, 3); // the first frame alone: a halted CPU writes nothing (UM 8-7)
         expect(name, "an interrupt ended the halted state", cpu.halted());
         cpu.setIPL(0);
         mem.undo();
         name = "odd reset vector";
         mem.put(4, 4, CODE + 1);
+        mem.count = 0;
         cpu.reset();
         cpu.step();
         expect(name, "not halted", cpu.halted());
+        for (int i = 0; i < mem.count; i++) expect(name, "a write", mem.log[i].kind == 'r');
         mem.undo();
         cpu.reset();
         expect(name, "halted after another reset", !cpu.halted());
