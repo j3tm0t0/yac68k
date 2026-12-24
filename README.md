@@ -515,7 +515,7 @@ third edition, "UM30"):
 - Not yet: the PMMU instructions and the MMU configuration exception (vector 56), the bus error frames of the 68030
   (a fault stacks the 68000's frame for now, as the 68020 does), the instruction and data caches and burst fills, and
   the 68030's own timing: until it is there, the 68030 takes the times of the 68020 ("Time (UM section 8)" above), and
-  each bus cycle of a table search counts 3 clocks and its wait states. The design is in #16.
+  each bus cycle of a table search adds 3 clocks and its wait states. The design is in #16.
 
 ### Running: reset(), step() and run()
 
