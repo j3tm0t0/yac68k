@@ -93,7 +93,7 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
     copState_ = COP_NONE;
     if (MODEL == 4) {
         frameInstr_ = pc_; // for an address error at an odd vector (src/m68040_core.inc)
-        undo040_ = level == 7 ? UNDO_NMI : 0;
+        undo040_ = UNDO_INTERRUPT;
         rememberSystem040(pc_); // for a bus error on the frame (src/m68040_fault.inc)
     }
     setFaultPc(pc_);

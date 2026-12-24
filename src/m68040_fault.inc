@@ -20,7 +20,7 @@ namespace detail {
 
 // undo040_, cleared when an instruction starts: bits 1-0 how many address registers are in undoA_, bits 6-4 and 10-8
 // which; UNDO_CCR and UNDO_SYSTEM: undoCcr_, or the SR and the stack pointers are saved; UNDO_TRACE: the exception
-// being taken is a trace; UNDO_NMI: it is an interrupt of level 7; UNDO_FIELD: fieldAddr_ is the address of a bit field
+// being taken is a trace; UNDO_INTERRUPT: it is an interrupt; UNDO_FIELD: fieldAddr_ is the address of a bit field
 // of 5 bytes that is being read; UNDO_MOVEM: the address of a MOVEM is in movemEa_; UNDO_RESUME: that came from a frame
 // $7
 
@@ -62,7 +62,6 @@ template <int MODEL> void Core<MODEL>::undoInstr040() {
         t0flag_ = (sr & 0x4000) != 0;
         sflag_ = (sr & 0x2000) != 0;
         mflag_ = (sr & 0x1000) != 0;
-        if (undo040_ & UNDO_NMI) nmiPending_ = true; // the interrupt of level 7 is still to be taken
         imask_ = (sr >> 8) & 7;
         setCCR((uint8_t)sr);
         a_[7] = u.undoSp_[0];
@@ -325,6 +324,7 @@ template <int MODEL> void Core<MODEL>::restart040() {
     M68040Unit& u = *unit040_;
     uint32_t flags = busLocked_ ? SSW_LK : 0, ea = 0, pc = frameInstr_;
     if (busLocked_) lockBus(false);
+    const int level = undo040_ & UNDO_INTERRUPT ? imask_ : 0;
     undoInstr040();
     const bool system = (undo040_ & UNDO_SYSTEM) != 0;
     if (system) pc = u.undoPc_;
@@ -344,6 +344,12 @@ template <int MODEL> void Core<MODEL>::restart040() {
     const uint32_t ssp = sflag_ ? a_[7] : inactiveSp_;
     const bool writeBack = u.access_.write && !system && ssp - 1 - u.access_.addr >= 59u + u.access_.size;
     accessError040(pc, flags, ea, u.access_, writeBack ? &u.access_ : nullptr, nullptr);
+    if (level) { // the mask of the interrupt stays for the handler, so that the interrupt comes again only after RTE;
+                 // but one of level 7 that came with mask 7 would be lost then: it comes at once (a choice)
+        if (level == 7 && imask_ == 7) nmiPending_ = true;
+        imask_ = level;
+        updateAttention();
+    }
     YAC68K_LONGJMP(abort_, 1);
 }
 
@@ -379,26 +385,13 @@ template <int MODEL> void Core<MODEL>::rteAccess040(uint32_t sp, uint32_t hi, ui
     } else if (ssw & SSW_CT) {
         vector = 9;
     }
-    if (vector) { // the frame of that exception, in the last 6 words of this one
-        // After a frame $1 whose SR has S = 0, this one is on the user stack: then on the supervisor stack (a choice)
-        const uint32_t to = sflag_ ? sp + 48 : inactiveSp_ - 12;
-        if (!sflag_) {
-            a_[7] = sp + 60;
-            setSupervisor(true);
-        }
-        writeRestart<4>(to, hi);
-        writeRestart<4>(to + 4, (lo & 0xffff0000) | formatWord(format, vector));
-        writeRestart<4>(to + 8, ea);
-        const uint32_t handler = read<4>(vectorAddress(vector));
-        a_[7] = to;
-        tflag_ = t0flag_ = false;
-        noTrace_ = true;
-        jumpVector(handler);
+    a_[7] = sp + 60;
+    setSR((uint16_t)(hi >> 16));
+    if (vector) { // its frame goes where the last 6 words of this one are, if the SR has the same S and M
+        fpException040(format, vector, hi << 16 | lo >> 16, ea);
         return;
     }
     const bool movem = (ssw & (SSW_CP | SSW_CU | SSW_CT | SSW_CM)) == SSW_CM;
-    a_[7] = sp + 60;
-    setSR((uint16_t)(hi >> 16));
     jump(hi << 16 | lo >> 16);
     if (movem) {
         noTrace_ = true; // of the RTE (a choice)

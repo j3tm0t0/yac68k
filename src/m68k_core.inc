@@ -326,6 +326,7 @@ template <int MODEL> void Core<MODEL>::reset() {
     vbr_ = 0; // the vectors are read from address 0 (68010 and later; on the 68000 it is always 0. SFC and DFC: the
               // manuals say nothing, they keep their values)
     halted_ = stopped_ = false;
+    failedFetch_ = 0;
     inGroup0_ = false;
     faultPcSet_ = false;
     faultNotInstr_ = false;
@@ -361,9 +362,10 @@ template <int MODEL> void Core<MODEL>::reset() {
     inGroup0_ = true;
     idle(16);
     uint32_t sp, pc;
-    if (MODEL >= 2) { // two long reads
-        sp = readCycles<4>(0, FC_SUPER_PROG);
-        pc = readCycles<4>(4, FC_SUPER_PROG);
+    if (MODEL >= 2) { // two long reads; on the 68040 of data, as for the other vectors (UM40 8-4)
+        const int fc = MODEL == 4 ? FC_SUPER_DATA : FC_SUPER_PROG;
+        sp = readCycles<4>(0, fc);
+        pc = readCycles<4>(4, fc);
     } else {
         uint32_t hi = readWordRaw(0, FC_SUPER_PROG);
         sp = (hi << 16) | readWordRaw(2, FC_SUPER_PROG);
@@ -395,6 +397,16 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
     }
     // 68040: an opcode whose fetch failed comes before an interrupt (UM40 Table 8-4)
     if (MODEL == 4 && failedFetch_ && !stopped_) needOpcode040(); // src/m68040_fault.inc
+    // A fetch that failed on the 68040, before a change of the model: the new model fetches the instruction again
+    if (MODEL != 4 && failedFetch_) {
+        failedFetch_ = 0;
+        updateAttention();
+        if (!stopped_) {
+            setFaultPc(pc_);
+            pc_ -= 2;
+            refetch();
+        }
+    }
     // Interrupts: level 7 is taken on the edge (NMI)
     if (ipl_ != lastIpl_) {
         if (ipl_ == 7) nmiPending_ = true;

@@ -316,8 +316,8 @@ bool CpuCore::validState(const CpuState& s) {
     // A coprocessor instruction waits on the 68020 and 68030 only. The 68040 has no coprocessor interface and no CAAR
     if ((!m68020 || s.model == Model::M68040) && s.copState != COP_NONE) return false;
     if (s.model == Model::M68040 && s.caar != 0) return false;
-    // Bit 0 is set in every value but 0
-    if (s.failedFetch != 0 && (s.model != Model::M68040 || !(s.failedFetch & 1))) return false;
+    // Bit 0 is set in every value but 0. Another model has it after a change from the 68040, until its next step
+    if (s.failedFetch != 0 && !(s.failedFetch & 1)) return false;
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 and later
     if (!m68020 && (s.holdValid || (s.holdAddr | s.holdData) != 0)) return false;
     if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020) return false; // setCacheDisabled()
