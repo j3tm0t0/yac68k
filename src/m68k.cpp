@@ -93,7 +93,14 @@ void clearMissing(detail::CpuCore* c) {
     c->startCache(); // the entries belong to the old model (the 68020 and 68EC020 differ in addresses)
     // The 68EC020 puts only 24 address bits on the bus (Core<2> and later mask with addrMask_; the other cores with
     // 0xffffff)
+    const uint32_t oldMask = c->addrMask_;
     c->addrMask_ = c->hasMaster() && c->model_ != Model::M68EC020 ? 0xffffffff : 0xffffff;
+    // The marks and the images of fetches (src/m68020_fault.inc) hold bus addresses: made those of the new width.
+    // Bits that the old width had not come from the PC (the words are those after it). Bits 0 and 1 (valid, the FC's
+    // S) are inside both masks
+    uint32_t* keys[] = {&c->pfMark_[0], &c->pfMark_[1], &c->imgKey_[0], &c->imgKey_[1]};
+    for (uint32_t* k : keys)
+        if (*k) *k = ((*k & oldMask) | (c->pc_ & ~oldMask)) & c->addrMask_;
 }
 
 void switchTo(unsigned char* storage, Model model) {

@@ -27,10 +27,10 @@ struct B : Bus {
     uint32_t cpuReg = 0x5a5aa5a5; // a CPU space register for MOVES
     int curSize = 0;
     uint32_t failProg = 0; // fail the first program fetch at this long word
-    uint32_t failData = 0; // fail the first data read at this long word
+    uint32_t failData = 0; // fail the first data read at this address
     void hit(uint32_t a, bool w, int fc) {
         if (failProg && (fc == 2 || fc == 6) && (a & ~3u) == failProg) { failProg = 0; gcpu->busError(a, w, fc); }
-        if (failData && !w && (fc == 1 || fc == 5) && (a & ~3u) == failData) { failData = 0; gcpu->busError(a, w, fc); }
+        if (failData && !w && (fc == 1 || fc == 5) && a == failData) { failData = 0; gcpu->busError(a, w, fc); }
         log.push_back({a, w, curSize, fc, 0});
         if (!any && !dataFc(fc)) return;
         dataCalls++;
@@ -362,6 +362,26 @@ int main() {
             cpu.step();
             cpu.getRegisters(q);
             if (q.pc != CODE + 2 || q.d[0] != want) { printf("  data cache, across, after RTE: pc %x d0 %x/%x\n", q.pc, q.d[0], want); fails++; }
+            // A fill on a 16-bit port that fails in its second word: the first is done (+$10 $20002, skip 2), and
+            // RTE does not read it again (the bytes in memory changed by then; the cache emptied as by the handler)
+            for (int fix = 0; fix < 2; fix++) {
+                Test u = {"MOVE.L (A0),D0 fill", {0x2010}, 0, 0};
+                setup(u, 0x2700, 16);
+                const uint32_t ref = b.r32(0x20000);
+                b.failData = 0x20002;
+                cpu.step();
+                cpu.getRegisters(q);
+                cases++;
+                if (q.pc != HANDLER + 32 || b.r32(q.ssp + 0x10) != 0x20002 || (b.r16(q.ssp + 0x2a) & 7) != 2) {
+                    printf("  data cache, fill: pc %x fault address %x skip %d\n", q.pc, b.r32(q.ssp + 0x10), b.r16(q.ssp + 0x2a) & 7); fails++;
+                }
+                b.w16(0x20000, (uint16_t)~(ref >> 16));
+                flushDataCache();
+                if (fix) repair();
+                cpu.step();
+                cpu.getRegisters(q);
+                if (q.pc != CODE + 2 || q.d[0] != ref) { printf("  data cache, fill, after RTE (%d): pc %x d0 %x/%x\n", fix, q.pc, q.d[0], ref); fails++; }
+            }
             gCacr = 1;
         }
         // A PMMU instruction whose command word failed: the bus error, not line F
@@ -621,6 +641,30 @@ int main() {
             cpu.saveState(st);
             if (st.failedFetch != 0 || !cpu.loadState(st)) { printf("  model change to %d: state %x\n", (int)m, st.failedFetch); fails++; }
         }
+    }
+    // A change between 32 and 24 address bits (the 68030 and the 68EC020) keeps a failed fetch: its mark takes the new
+    // width, and the bus error comes when its word is reached (the PC at $01001000: on the 68EC020 $001000)
+    if (Cpu::modelAvailable(Model::M68030) && Cpu::modelAvailable(Model::M68EC020)) {
+        const Model from[] = {Model::M68030, Model::M68EC020};
+        for (Model m : from) {
+            const bool narrow = m == Model::M68EC020;
+            gModel = m;
+            Test t = {"NOP", {0x4e71, 0x4e71, 0x4e71, 0x4e71}, 0, 0};
+            setup(t, 0x2700, 32);
+            Registers r; cpu.getRegisters(r);
+            r.pc = 0x01001000;
+            cpu.setRegisters(r);
+            b.failProg = narrow ? 0x001004 : 0x01001004;
+            cpu.step();
+            CpuState st; cpu.saveState(st);
+            cases++;
+            if (!cpu.setModel(narrow ? Model::M68030 : Model::M68EC020)) { printf("  width change: setModel\n"); fails++; continue; }
+            for (int i = 0; i < 3 && r.pc != HANDLER + 32; i++) { cpu.step(); cpu.getRegisters(r); }
+            if (r.pc != HANDLER + 32 || (b.r16(r.ssp + 6) >> 12) != 0xa) {
+                printf("  width change from %d: mark %x, pc %x\n", (int)m, st.failedFetch, r.pc); fails++;
+            }
+        }
+        gModel = Model::M68020;
     }
     // loadState() refuses failed fetches that saveState() never writes: a mark without bit 0, a second without a
     // first, and any on the 68000

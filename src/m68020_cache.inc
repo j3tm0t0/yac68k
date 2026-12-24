@@ -38,12 +38,18 @@ template <int MODEL> uint32_t Core<MODEL>::fetchLong020(uint32_t addr, int fc) {
     const uint32_t tag = (addr & ~0xffu) | (uint32_t)(fc >> 2);
     const bool on = MODEL == 2 && (cacr_ & 1) && !cacheDisabled_;
     if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
+    const uint32_t v = busFetch020(addr, fc);
+    if (on && !(cacr_ & 2)) c.store(addr, tag, v);
+    return v;
+}
+
+// The bus cycles of a prefetch of the long word at addr (logical): never through the data cache of the 68030
+template <int MODEL> uint32_t Core<MODEL>::busFetch020(uint32_t addr, int fc) {
     t020_.fetching = true; // the timing counts it as a prefetch (a bus error ends the unit, which clears this)
-    fetchLa_ = addr;
+    fetchLa_ = addr;       // for a bus error: the fault marks the logical address (src/m68020_fault.inc)
     const uint32_t v = readCycles<4, true, true, false>(addr, fc);
     t020_.fetching = false;
     t020_.fetchLongs++;
-    if (on && !(cacr_ & 2)) c.store(addr, tag, v);
     return v;
 }
 

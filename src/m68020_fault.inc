@@ -330,7 +330,7 @@ template <int MODEL> bool Core<MODEL>::fetchSpecial020(uint32_t addr, int fc, ui
         if (imgKey_[i] == (((addr + 2) & busMask()) | 1)) lo = i;
     }
     if (hi < 0 && lo < 0) return false;
-    v = hi >= 0 && lo >= 0 ? 0 : readCycles<4>(addr, fc);
+    v = hi >= 0 && lo >= 0 ? 0 : busFetch020(addr, fc); // a prefetch, past the caches
     if (hi >= 0) v = (v & 0xffff) | (uint32_t)imgVal_[hi] << 16;
     if (lo >= 0) v = (v & 0xffff0000u) | imgVal_[lo];
     return true;

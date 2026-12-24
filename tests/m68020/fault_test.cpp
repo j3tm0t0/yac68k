@@ -1171,6 +1171,55 @@ void testStageImages() {
     }
 }
 
+// The 68030 with its data cache on: the word of a long word that a $B frame gives no image for is a prefetch, read on
+// the bus past the data cache. The handler (MOVES with SFC 6) puts that long word of program space into the data
+// cache, and the program changes after it: RTE takes the word from memory, not from the cache
+void testImageDataCache030() {
+    const char* name = "68030, $B image with the data cache on";
+    if (!m68k::Cpu::modelAvailable(m68k::Model::M68030)) return;
+    if (!cpu.setModel(m68k::Model::M68030)) {
+        expect(name, "setModel", false);
+        return;
+    }
+    fill();
+    const uint32_t data = DATA + 0x40; // not in the cache line of the program's long word (the run again reads it)
+    mem.put(data, 4, 0xcafef00d);
+    const uint32_t p = CODE + 2;
+    mem.put(p, 2, 0x2210);     // MOVE.L (A0),D1
+    mem.put(p + 2, 2, 0x7401); // MOVEQ #1,D2   (image: MOVEQ #5,D2)
+    mem.put(p + 4, 2, 0x7602); // MOVEQ #2,D3   (changed to MOVEQ #9,D3 while in the cache)
+    mem.put(handler(2), 4, 0x0e917000); // MOVES.L (A1),D7
+    mem.put(handler(2) + 4, 2, RTE);
+    start(nullptr, 0, 0x2700);
+    m68k::Registers r = regs();
+    r.a[0] = data;
+    r.a[1] = p + 2; // the long word of stages C and B
+    cpu.setRegisters(r);
+    m68k::ControlRegisters c;
+    cpu.getControlRegisters(c);
+    c.sfc = 6;
+    c.cacr = 0x100; // ED
+    if (!cpu.setControlRegisters(c)) expect(name, "setControlRegisters", false);
+    mem.failKind = 'r';
+    mem.failAddr = data;
+    if (!stepToHandler(3)) {
+        expect(name, "no fault", false);
+    } else if (const uint32_t f = inHandler(name, 2, 0xb)) {
+        mem.put(f + 0x0c, 2, 0x7405);
+        mem.put(f + 0x0a, 2, mem.get(f + 0x0a, 2) & ~S_RC);
+        cpu.step(); // MOVES: the long word in the data cache
+        check(name, "D7 (MOVES)", regs().d[7], 0x74017602);
+        mem.put(p + 4, 2, 0x7609);
+        cpu.step(); // RTE
+        for (int i = 0; i < 3 && regs().pc < p + 6; i++) cpu.step();
+        r = regs();
+        check(name, "PC", r.pc, p + 6);
+        check(name, "D2 (image)", r.d[2], 5);
+        check(name, "D3 (from the bus)", r.d[3], 9);
+    }
+    if (!cpu.setModel(m68k::Model::M68020)) expect(name, "setModel back", false);
+}
+
 // $A of a next opcode whose fetch failed; the handler removes the cause and clears FC and RC, with the image of stage
 // C (+$0C) the same as the words of the program there (both words around the stacked PC are the same instruction, so
 // whichever word stage C names, the result is the same): the program goes on as without the fault
@@ -1878,6 +1927,7 @@ int main() {
     testBadFrame();
     testDoubleFault();
     testRteThroughThrowaway();
+    testImageDataCache030();
     testChangedInternalWords();
     testRteChain();
     testStageImages();

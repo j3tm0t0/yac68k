@@ -105,11 +105,13 @@ public:
     YAC68K_HOT uint16_t fetch(uint32_t addr);
     uint16_t fetch020(uint32_t addr);
     uint32_t fetchLong020(uint32_t addr, int fc);
+    uint32_t busFetch020(uint32_t addr, int fc);
     YAC68K_NOINLINE uint32_t fetchLong030(uint32_t addr, int fc);
     // The 68030's data cache (src/m68030_cache.inc)
     bool dataCacheOn() const { return (cacr_ & CACR_ED) && !cacheDisabled_; }
     YAC68K_NOINLINE uint32_t dcRead(uint32_t addr, int size, int fc, bool fast);
     uint32_t dcReadPart(uint32_t la, int n, int fc, bool fast);
+    void dcDone(int s, uint32_t la, int k, uint8_t done, uint32_t before);
     uint32_t chunkRead(uint32_t la, int off, int fc, bool fast, uint8_t& got);
     bool fillRest(uint32_t la, int fc, bool fast, uint8_t got);
     YAC68K_NOINLINE void dcWrite(uint32_t addr, int size, uint32_t v, int fc, bool fast);
