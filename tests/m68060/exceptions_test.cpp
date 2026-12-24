@@ -26,9 +26,9 @@
 // - PC-relative operands are read as data (README; the manual gives program space to instructions only).
 //
 // Not compared: clocks, and the order in which a frame is written (UM 8-19: "not necessarily" in sequence). Later
-// steps: the instructions of vector 61 and LPSTOP (#187), the FPU (#190), PFLUSH and PLPA (#192), access errors (#193;
-// here only the frame $4 of a simple read, write and instruction fetch, without LK, MA, SIZE and the registers), CINV,
-// CPUSH and MOVE16 (#194).
+// steps: the FPU (#190), PFLUSH and PLPA (#192), access errors (#193; here only the frame $4 of a simple read, write
+// and instruction fetch, without LK, MA, SIZE and the registers), CINV, CPUSH and MOVE16 (#194). LPSTOP and more of
+// vector 61: unimplemented_test.cpp.
 //
 // Written without reading the core.
 #include "model_bus.h"
@@ -53,32 +53,8 @@ uint16_t srOf() {
     return r.sr;
 }
 
-// Every data access from log entry first on: writes of exactly size bytes from sp up, each byte once, and reads of the
-// vector only (at vectorAddress; -1: any reads are allowed)
 void checkStacking(const char* name, uint32_t sp, uint32_t size, int vector, int first = 0) {
-    uint32_t seen = 0;
-    bool once = true;
-    int vectorBytes = 0;
-    for (int i = first; i < mem.count; i++) {
-        const Call& c = mem.log[i];
-        if (c.kind == 'r') {
-            vectorBytes += c.size;
-            if (vector >= 0)
-                check(name, "function code of the vector", (unsigned long long)c.fc, 5); // UM 8-3
-            if (vector >= 0)
-                expect(name, "a read other than the vector's",
-                       c.addr >= 4u * (uint32_t)vector && c.addr + (uint32_t)c.size <= 4u * (uint32_t)vector + 4);
-            continue;
-        }
-        check(name, "function code of the stacking", (unsigned long long)c.fc, 5);
-        for (int k = 0; k < c.size; k++) {
-            const uint32_t at = c.addr + (uint32_t)k - sp;
-            if (at >= size || (seen >> at & 1)) once = false;
-            else seen |= 1u << at;
-        }
-    }
-    if (vector >= 0) check(name, "bytes read (the vector)", (unsigned long long)vectorBytes, 4);
-    expect(name, "the bytes written are not those of one frame", once && seen == (1u << size) - 1);
+    checkStacking(mem, name, sp, size, vector, first);
 }
 
 // ---- The exceptions of instructions (UM 8-7 to 8-12, Table 8-1, 8-19 to 8-21) ----
@@ -1061,7 +1037,7 @@ struct Expected {
 Expected lineF(uint16_t op, bool supervisor) {
     const Expected none = {kException, 11}, later = {kLater, 0};
     const Expected privileged = supervisor ? later : Expected{kException, 8}; // UM 8-9
-    if (op == 0xf800) return later;                                            // LPSTOP (UM D-19)
+    if (op == 0xf800) return none; // LPSTOP has $01C0 after it (UM D-20); without it a choice, unimplemented_test.cpp
     if (op >= 0xf300 && op <= 0xf37f) { // FSAVE (UM D-18), FRESTORE (D-15)
         const int mode = op >> 3 & 7, reg = op & 7;
         const bool restore = op & 0x40;
@@ -1076,15 +1052,21 @@ Expected lineF(uint16_t op, bool supervisor) {
     return none;
 }
 
-// What the 68060 leaves to software, vector 61 (UM 8-8): #187. With the second word ext, and An odd or not
+// What the 68060 leaves to software, vector 61 (UM 8-8). With ext in the words after op, and the registers of start()
 bool unimplementedInteger(uint16_t op, uint16_t ext, bool odd) {
     if ((op & 0xf138) == 0x0108) return true;               // MOVEP
     if (op == 0x0cfc || op == 0x0efc) return true;          // CAS2
     const int mode = op >> 3 & 7, reg = op & 7;
     if ((op & 0xf9c0) == 0x00c0 && op < 0x0600)             // CHK2, CMP2
         return mode == 2 || mode == 5 || mode == 6 || (mode == 7 && reg <= 3);
-    if ((op & 0xff80) == 0x4c00) return (ext & 0x0400) != 0; // MULx.L, DIVx.L with 64 bits
-    if ((op & 0xfdc0) == 0x0cc0) return odd || mode == 6;    // CAS.W, CAS.L, misaligned (or perhaps: indexed)
+    // MULx.L, DIVx.L with 64 bits: unimplemented_test.cpp, no ext here has bit 10
+    if ((op & 0xfdc0) == 0x0cc0) { // CAS.W, CAS.L, misaligned
+        const uint32_t size = op & 0x0200 ? 4 : 2;
+        const uint32_t an = reg == 7 ? 0 : odd;                      // its low bits
+        const uint32_t index = ext == 0x3000 ? 0x46 : 0x40;          // D3.W or D0.W
+        if (mode >= 2 && mode <= 5) return (an & (size - 1)) != 0;   // the displacements are multiples of 4
+        if (mode == 6) return ((an + index) & (size - 1)) != 0;
+    }
     return false;
 }
 
@@ -1111,7 +1093,7 @@ void testOpcodeMap() {
                     Expected e = {kAs040, 0};
                     if (op >= 0xf000) e = lineF(op, (sr & S) != 0);
                     else if (op >= 0xa000 && op <= 0xafff) e = Expected{kException, 10};
-                    else if (unimplementedInteger(op, ext, odd != 0)) e = Expected{kLater, 0};
+                    else if (unimplementedInteger(op, ext, odd != 0)) e = Expected{kException, 61};
                     if (e.rule == kLater) {
                         later++;
                         if ((sr & S) && op >= 0xf000 && lineF(op, false).vector == 8) {
