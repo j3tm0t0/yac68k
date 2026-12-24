@@ -15,7 +15,7 @@
 //   else being done. MOVEM, MOVEP, FP instructions, and BSR and JSR to an odd address start again after a write too.
 // - A second write that was still to come is write-back 3.
 // - One access is at most a long word: a register of MOVEM, each long word of a longer FP operand or frame.
-// - A bit field of 5 bytes is a long word and a byte, of 3 bytes a word and a byte (a byte and a word at an odd address).
+// - A bit field of 5 bytes is a long word and a byte, 3 bytes: a word and a byte (at an odd address a byte and a word).
 //   UM40 10-15, 10-16: a field that spans a long-word boundary accesses two memory addresses; the sizes are open. SIZE
 //   has no 3 bytes, and a frame has room for two writes, so 5 bytes at 4n + 1 cannot be split at the boundary.
 // - A fault in the stacking of another exception, or of its vector: the instruction (after an interrupt the next one),
