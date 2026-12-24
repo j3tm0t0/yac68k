@@ -38,8 +38,10 @@ template <int MODEL> uint32_t Core<MODEL>::indexed020(uint32_t base, bool pc) {
     uint32_t od = 0;
     if ((iis & 3) == 2) od = sext16(readExt());
     if ((iis & 3) == 3) od = readExtLong();
-    if (iis & 4) return read<4>(base + bd, pc) + x + od; // postindexed
-    return read<4>(base + bd + x, pc) + od;             // preindexed, or no index
+    if (MODEL == 6) undo040_ |= UNDO_POINTER; // not the operand of the instruction (modified060())
+    const uint32_t pointer = read<4>(iis & 4 ? base + bd : base + bd + x, pc);
+    if (MODEL == 6) undo040_ &= ~UNDO_POINTER;
+    return pointer + od + (iis & 4 ? x : 0); // postindexed; otherwise preindexed, or no index
 }
 
 template <int MODEL> void Core<MODEL>::reservedEa() {
