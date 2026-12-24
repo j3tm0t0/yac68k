@@ -18,6 +18,19 @@ void* memcpy(void* dst, const void* src, size_t n) {
     return dst;
 }
 
+// The same under the names of the ARM run-time ABI, which Clang uses for a target without an OS (thumbv7m-none-eabi):
+// a local array zeroed with = {} becomes __aeabi_memclr when it is large (the 68020's bus error frames). Note the
+// order of the arguments of __aeabi_memset: size, then value. A C library for ARM has them all
+void __aeabi_memclr(void* dst, size_t n) { memset(dst, 0, n); }
+void __aeabi_memclr4(void* dst, size_t n) { memset(dst, 0, n); }
+void __aeabi_memclr8(void* dst, size_t n) { memset(dst, 0, n); }
+void __aeabi_memset(void* dst, size_t n, int c) { memset(dst, c, n); }
+void __aeabi_memset4(void* dst, size_t n, int c) { memset(dst, c, n); }
+void __aeabi_memset8(void* dst, size_t n, int c) { memset(dst, c, n); }
+void __aeabi_memcpy(void* dst, const void* src, size_t n) { memcpy(dst, src, n); }
+void __aeabi_memcpy4(void* dst, const void* src, size_t n) { memcpy(dst, src, n); }
+void __aeabi_memcpy8(void* dst, const void* src, size_t n) { memcpy(dst, src, n); }
+
 // m68k::Bus has pure virtual functions
 void __cxa_pure_virtual() {
     for (;;) {

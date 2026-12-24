@@ -201,22 +201,24 @@
 + ird_ = fetch(addr + 2);
 
 [Trace: by the T bit after the instruction]
-- if (trace && !noTrace_)
-+ if (tflag_ && !noTrace_)
+- if (trace && !noTrace_) {
++ if (tflag_ && !noTrace_) {
 
 [Trace: also after an illegal or privileged instruction]
-- if (trace && !noTrace_)
-+ if (trace)
+- if (trace && !noTrace_) {
++ if (trace) {
 
 [Trace: 2 cycles too many]
+- setInInstr(IS_TRACE);
 - }
-- exception(9, pc_, 4);               // the trace exception takes 34 cycles
+- exception(9, pc_, 4);
 - }
-- return true;
+- if (MODEL >= 2 && pipeFault_) pipeBoundary020();
++ setInInstr(IS_TRACE);
 + }
 + exception(9, pc_, 6);
 + }
-+ return true;
++ if (MODEL >= 2 && pipeFault_) pipeBoundary020();
 
 [Privilege violation: is traced]
 - noTrace_ = true;
@@ -292,8 +294,9 @@
 @ m68020/registers_test
 
 [68020: MOVE to SR ignores T0 and M]
-- if (MODEL >= 2) setSR68020(sr);
-+ if (MODEL >= 3) setSR68020(sr);
+- saveSys();
+- setSR68020(sr);
++ saveSys();
 @ m68020/registers_test
 
 [68020: 24 address bits]
@@ -1138,50 +1141,46 @@
 
 
 [68020: MOVES has 24 address bits]
-- const uint32_t a = addr & busMask();
+- const uint32_t a = addr;
 - const uint32_t mask =
 + const uint32_t a = addr & 0xffffff;
 + const uint32_t mask =
 @ m68020/instruction_test
 
 [68EC020: MOVES in CPU space has 32 address bits]
-- const uint32_t a = addr & busMask();
-- const uint32_t mask =
-+ const uint32_t a = addr;
-+ const uint32_t mask =
+- if (!bus_->cpuSpaceRead(addr & busMask(), n, v))
++ if (!bus_->cpuSpaceRead(addr, n, v))
 @ m68020/instruction_test
 
 [68020: MOVES reads through the fast pages]
-- v = readCycles<S, false>(a, fc);
-+ v = readCycles<S, true>(a, fc);
+- readOp020<S, false>(a, fc)
++ readOp020<S, true>(a, fc)
 @ m68020/instruction_test
 
 
 [68020: MOVES writes through the fast pages]
-- writeCycles<S, false>(a, v, fc);
-+ writeCycles<S, true>(a, v, fc);
+- writeOp020<S, false>(a, v, fc)
++ writeOp020<S, true>(a, v, fc)
 @ m68020/instruction_test
 
 
 [68020: MOVES to An does not extend a byte]
-- v &= mask;
-- }
+- cpuRead020(a, S);
 - if (ext & 0x8000) a_[r] = S == 1 ? sext8(v) :
-+ v &= mask;
-+ }
++ cpuRead020(a, S);
 + if (ext & 0x8000) a_[r] = S == 1 ? v :
 @ m68020/instruction_test
 
 
 [68020: MOVES ignores a refused read in CPU space]
-- if (!bus_->cpuSpaceRead(a, S, v)) busError(a, false, 7);
-+ bus_->cpuSpaceRead(a, S, v);
+- if (!bus_->cpuSpaceRead(addr & busMask(), n, v)) busError(addr & busMask(), false, 7);
++ bus_->cpuSpaceRead(addr & busMask(), n, v);
 @ m68020/instruction_test
 
 
 [68020: MOVES ignores a refused write in CPU space]
-- if (!bus_->cpuSpaceWrite(a, S, v)) busError(a, true, 7);
-+ bus_->cpuSpaceWrite(a, S, v);
+- if (!bus_->cpuSpaceWrite(addr & busMask(), n, v & bytesMask(n))) busError(addr & busMask(), true, 7);
++ bus_->cpuSpaceWrite(addr & busMask(), n, v & bytesMask(n));
 @ m68020/instruction_test
 
 
@@ -1439,9 +1438,12 @@
 + if (!w) *out = value & 0xffu;
 @ m68020/module_test
 [68020: an exception does not end STOP]
-- if (vector == 9 && !traced020()) return;
+- setInInstr(IS_TRACE);
+- }
 - stopped_ = false;
-+ if (vector == 9 && !traced020()) return;
++ setInInstr(IS_TRACE);
++ }
+
 [MC68060 FPU: FINTRZ not in the hardware]
 - return operation == kFint || operation == kFintrz ? kHardware : support040(operation);
 + return operation == kFint ? kHardware : support040(operation);
