@@ -6557,6 +6557,20 @@
 + if (writeFaults_) { writeFaults_ = 0; updateSlow040(); }
 @ m68060/access_error_test
 
+[MC68060 access error: after loadState() a bus error goes back to a write that has ended]
+- inIack_ = false;
+- inWalk_ = walkLocked_ = inFill_ = false;
++ inWalk_ = walkLocked_ = inFill_ = false;
+@ m68060/access_error_test
+
+[MC68060 access error: after setModel() a bus error goes back to a write that has ended]
+- c->inIack_ = false;
+@ m68060/access_error_test
+
+[MC68060 access error: a lost write stays pending after setModel()]
+- c->writeFaults_ = 0;
+@ m68060/access_error_test
+
 [MC68060 access error: the second part of a write has the cache mode of the first]
 - if (buffered060(fc, unit060_->mode_[page]))
 + if (buffered060(fc, unit060_->mode_[0]))
