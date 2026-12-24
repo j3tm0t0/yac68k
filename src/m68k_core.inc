@@ -701,13 +701,8 @@ template <int MODEL> void Core<MODEL>::addressError(uint32_t addr, bool write, b
 }
 
 template <int MODEL> void Core<MODEL>::busError(uint32_t addr, bool write, int fc) {
-    if (inIack_ || (MODEL == 3 && inWalk_)) YAC68K_LONGJMP(iackAbort_, 1); // (a table search shares the jmp_buf)
-    if (MODEL == 3 && fillSlot_) {
-        // A bus error in the read that fills a cache entry marks the entry invalid (UM30 6-15, 7-83), unless CIOUT
-        // kept the cache out of it
-        if (!xlatCi_) cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
-        fillSlot_ = 0;
-    }
+    // (a table search and the end of a data cache fill share the jmp_buf)
+    if (inIack_ || (MODEL == 3 && (inWalk_ || inFill_))) YAC68K_LONGJMP(iackAbort_, 1);
     group0(2, addr, write, fc);
 }
 

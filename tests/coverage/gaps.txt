@@ -13,11 +13,11 @@
 # before the exception processing that could halt the CPU begins.
 all include/yac68k/m68k.h never-false@028 1 return stopped_ && !halted_ && !(ipl_ > imask_ || (ipl_ == 7 && (nmiPending_ || lastIpl_ != 7)));
 
-# The placement operator delete of CpuCore, ExtDetail and ExtHeader pairs with their placement operator new (MSVC
-# warns, C4291, about a placement new without one). It would run only if a constructor threw during the placement
-# new, and the core has no exceptions. DirectCache's (the third in the file) has no code: its type is trivial, so no
-# constructor can throw.
-all include/yac68k/m68k.h line 1-2,4 static void operator delete(void*, void*) noexcept {}
+# The placement operator delete of CpuCore, ExtDetail, ExtHeader and CpuCore::Caches030 pairs with their placement
+# operator new (MSVC warns, C4291, about a placement new without one). It would run only if a constructor threw during
+# the placement new, and the core has no exceptions. DirectCache's (the third in the file) has no code: its type is
+# trivial, so no constructor can throw.
+all include/yac68k/m68k.h line 1-2,4-5 static void operator delete(void*, void*) noexcept {}
 
 # T020() packs a row of the 68020's timing tables. It is constexpr, and runs only at compile time.
 all src/m68020_timing.inc line 1 static constexpr uint64_t T020(unsigned bc, unsigned cc, unsigned wc, unsigned r, unsigned p, unsigned w) {
