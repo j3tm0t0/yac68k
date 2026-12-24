@@ -811,7 +811,7 @@
 @ m68020/bitfield_test
 
 [68020: bit fields: PC-relative fields come from data space]
-- data = bfRead(addr, n, prog ? fcProg() : fcData());
+- data = bfRead(addr, n, prog && MODEL != 4 ? fcProg() : fcData());
 + data = bfRead(addr, n, fcData());
 @ m68020/bitfield_test
 
