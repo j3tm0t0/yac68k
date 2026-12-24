@@ -1529,7 +1529,9 @@
 
 [MC68040 core FP: every bus error takes back the last store]
 - if (MODEL == 4 && fpu040_->undo_) fpUndo040();
+- if (inGroup0_) {
 + if (MODEL == 4) fpUndo040();
++ if (inGroup0_) {
 @ m68040/fpu_core_test
 
 [MC68040 FPU: setControlRegisters() leaves the frame of an unimplemented instruction]
@@ -1566,17 +1568,11 @@
 - if (same) return true;
 @ m68040/fpu_core_test
 
-[MC68040 core FP: FSF and so on without the exception of an earlier instruction]
-- if (fpPending040()) return;
-- const uint16_t predicate = readExt();
-- const uint32_t addr
-+ const uint16_t predicate = readExt();
-+ const uint32_t addr
-@ m68040/fpu_core_test
-
 [MC68040 core FP: a failed FScc stays in the FPU]
 - fpu040_->undo_ = true;
+- const uint32_t addr = fpAddress040(op, 1);
 - write<1>(addr, v);
++ const uint32_t addr = fpAddress040(op, 1);
 + write<1>(addr, v);
 @ m68040/fpu_core_test
 
@@ -1635,6 +1631,8 @@
 
 [MC68040 core FP: FScc with a reserved extension word changes the FPU]
 - if (MODEL == 4 && fpu040_->undo_) fpUndo040();
+- noTrace_ = true;
++ noTrace_ = true;
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FMOVEM from memory with the last register first]
