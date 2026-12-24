@@ -136,19 +136,33 @@ void program(const char* name, std::initializer_list<uint16_t> words) {
     setCacr(0);
     copyback(false);
 }
-// The clocks of the instruction after the NOP; warm: run it once before
-uint64_t measure(bool warm = true) {
+// The clocks of the instruction after the NOP, or of the last of n; warm: run them once before
+uint64_t measure(bool warm = true, int n = 1) {
     if (warm) {
         cpu.setRegisters(first);
-        cpu.step();
-        cpu.step();
+        for (int i = 0; i <= n; i++) cpu.step();
     }
     cpu.setRegisters(first);
-    cpu.step();
+    for (int i = 0; i < n; i++) cpu.step();
     mem.reads = mem.writes = 0;
     const uint64_t c = cpu.cycles();
     cpu.step();
     return cpu.cycles() - c;
+}
+void setPcr(uint32_t v) {
+    m68k::Control060Registers c;
+    cpu.getControl060Registers(c);
+    c.pcr = (c.pcr & ~0xffu) | v;
+    expect("setControl060Registers() refused", cpu.setControl060Registers(c));
+}
+// The time of the second of two instructions (first, second: their words), all in the caches; ess: PCR ESS set
+void pair(const char* name, std::initializer_list<uint16_t> words, uint64_t want, bool ess = true, int n = 2) {
+    program(name, words);
+    setCacr(EDC | EIC);
+    copyback(true);
+    setPcr(ess ? 1 : 0);
+    check("clocks", measure(true, n), want);
+    setPcr(0);
 }
 // The time of words with all in the caches, data in copyback mode
 void hit(const char* name, std::initializer_list<uint16_t> words, uint64_t want, uint32_t cacr = EDC | EIC) {
@@ -203,7 +217,7 @@ void testTables() {
     hit("EXG D0,D1 (10-24)", {0xc141}, 1);
     hit("LINK A6,#-8 (10-24)", {0x4e56, 0xfff8}, 2);
     hit("SWAP D0 (10-24)", {0x4840}, 1);
-    hit("CHK.W (16,PC),D1 (10-24 + 0)", {0x43ba, 0x000e}, 2); // the bound: NOP
+    hit("CHK.W (18,PC),D1 (10-24 + 0)", {0x43ba, 0x000e}, 2); // the bound: NOP
     hit("MOVE.W (A0),CCR (10-24)", {0x44d0}, 1);
     hit("MOVE.W SR,(16,A0) (10-22 + 0)", {0x40e8, 0x0010}, 1);
     hit("ORI #$700,SR (10-22)", {0x007c, 0x0700}, 5);
@@ -287,6 +301,40 @@ void testMisses() {
     check("clocks", measure(false), 1 + 26 + 4);
     check("reads", mem.reads, 5);
     check("writes", mem.writes, 1);
+}
+
+// Two instructions at once (UM60 10.1) and the stalls of a register changed and used for an address (10.2, 3.)
+void testPairs() {
+    // 10-8: test 5
+    pair("ADDA.L #4,A0 / MOVE.L (A0),D0: test 5 fails (base), a stall of 2", {0xd1fc, 0, 4, 0x2010}, 1 + 2);
+    pair("ADD.L D1,D0 / LEA (A1,D0.L),A0: test 5 fails (index), a stall of 2", {0xd081, 0x41f1, 0x0800}, 1 + 2);
+    // 10-9: test 6 and its exceptions
+    pair("ASL.L #1,D0 / ADD.L D0,D1: test 6 fails", {0xe380, 0xd280}, 1);
+    pair("ADD.L (A0),D1 / SUB.L D0,D1: test 6 fails", {0xd290, 0x9280}, 1);
+    pair("MOVE.L (A0),D0 / ADD.L D0,D1: MOVE.L to Rx", {0x2010, 0xd280}, 0);
+    pair("ADD.L D1,D0 / MOVE.L D0,(A1): <op>.L Dx and MOVE.L Dx,<mem>", {0xd081, 0x2280}, 0);
+    pair("ADD.L D1,D0 / MOVE.W D0,(A1): not MOVE.L", {0xd081, 0x3280}, 1);
+    // Tests 2 to 4
+    pair("MOVEQ #1,D0 / MOVEQ #2,D1", {0x7001, 0x7202}, 0);
+    pair("MOVEQ #1,D0 / MOVEQ #2,D1 without ESS", {0x7001, 0x7202}, 1, false);
+    pair("ADD.L (A0),D0 / ADD.L (A1),D1: test 4 fails", {0xd090, 0xd291}, 1);
+    pair("MOVEQ #1,D0 / ADD.L (18,PC),D1: test 3 fails", {0x7001, 0xd2ba, 0x0012}, 1);
+    pair("MOVEQ #1,D0 / ADD.L (0.W,A1,D2.L),D1: test 3 fails", {0x7001, 0xd2b1, 0x2920, 0}, 2);
+    pair("MULU.W D1,D0 / MOVEQ #2,D1: pOEP-only", {0xc0c1, 0x7202}, 1);
+    pair("MOVE.L (A0),(A1) / MOVEQ #2,D1: pOEP-until-last", {0x2290, 0x7202}, 0);
+    pair("MOVEQ #1,D0 / MOVE.L (A0),(A1): pOEP-until-last in the sOEP", {0x7001, 0x2290}, 2);
+    pair("BEQ.S forward, not taken / MOVEQ", {0x6702, 0x7202}, 0);
+    pair("MOVEQ / MOVEQ / MOVEQ: the third after a pair", {0x7001, 0x7202, 0x7403}, 1, true, 3);
+    // The stalls (10-10), without ESS
+    pair("MULS.W #3,D0 / MOVE.L (A0,D0.L*4),D1: 2", {0xc1fc, 3, 0x2230, 0x0c00}, 1 + 2, false);
+    pair("MULS.W #3,D0 / MOVE.L (A0,D0.L*2),D1: 3", {0xc1fc, 3, 0x2230, 0x0a00}, 1 + 3, false);
+    pair("MOVEQ #8,D0 / MOVE.L (A0,D0.L*4),D1: none", {0x7008, 0x2230, 0x0c00}, 1, false);
+    pair("MOVEQ #8,D0 / MOVE.L (A0,D0.W),D1: 3", {0x7008, 0x2230, 0x0000}, 1 + 3, false);
+    pair("MOVEQ #1,D0 / ADD.L (18,PC),D1 without ESS", {0x7001, 0xd2ba, 0x0012}, 1, false);
+    pair("LEA (4,A1),A0 / MOVE.L (A0),D1: none", {0x41e9, 0x0004, 0x2210}, 1, false);
+    pair("ADDQ.L #4,A0 / MOVE.L (A0),D1: 2", {0x5888, 0x2210}, 1 + 2, false);
+    pair("MOVE.L (A1),A0 / MOVE.L (A0),D1: 1", {0x2051, 0x2210}, 1 + 1, false);
+    pair("MOVE.L (A1)+,D0 / MOVE.L (A1),D1: none after (An)+", {0x2019, 0x2211}, 1, false);
 }
 
 // 4. Branches
@@ -377,6 +425,7 @@ int main() {
     cpu.set68060(&unit, &fpu);
     testTables();
     testMisses();
+    testPairs();
     testBranches();
     testExceptions();
     if (failures) {

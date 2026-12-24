@@ -29,6 +29,8 @@ namespace mmu060 { // the bits of the fault status long word that a translation 
 static constexpr uint32_t PTA = 0x1000, PTB = 0x800, IL = 0x400, PF = 0x200, SP = 0x100, WP = 0x80, TWE = 0x40, TTR = 8;
 } // namespace mmu060
 
+struct Res060; // src/m68060_timing.inc
+
 // The object with the units of the 68040 or the 68060. Not std::conditional: bare metal builds have no <type_traits>
 template <int MODEL> struct UnitOf {
     typedef M68040Unit type;
@@ -233,6 +235,9 @@ public:
     void endInstr060();
     void finishTiming060();
     void timedCycle060(const CycleClass& c, int n, bool write, uint8_t kind);
+    void eaRes060(int f, int slot, Res060& r) const;
+    void resources060(uint16_t op, Res060& r) const;
+    int dispatch060(uint16_t op, int clocks);
     // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
     void aborted() {
         inGroup0_ = false;

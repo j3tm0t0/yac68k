@@ -33,6 +33,18 @@ struct Timing060 {
     uint8_t walkReads = 0, walks = 0; // the reads of the table search in progress; the searches of the unit
     uint8_t ownReads = 0; // the reads of a unit whose row has its bus cycles
     bool own = false, misReadSet = false; // own: the unit's row has its bus cycles
+    // The index registers of the indexed modes of the unit (0-7 Dn, 8-15 An, 0xff suppressed), whether each is .W or
+    // scaled by 2 or 8, whether its base register is suppressed
+    uint8_t ixReg[2] = {0xff, 0xff};
+    bool ixSlow[2] = {false, false}, ixNoBase[2] = {false, false};
+    // From the last dispatch (one instruction, or two at once), as masks of registers (bit 0-7 Dn, 8-15 An): those it
+    // changed, of them those a next address calculation uses without a stall, and the An it loaded from memory
+    uint16_t changed = 0, quick = 0, loaded = 0;
+    // The last instruction, if it went to the primary pipeline and a next one may go beside it: its results, whether
+    // it had a memory operand, the Rx of MOVE.L to Rx and the Dx of <op>.L to Dx (0xff: none)
+    uint16_t lastExec = 0, lastAddr = 0;
+    uint8_t lastMoveL = 0xff, lastOpL = 0xff;
+    bool pairable = false, lastMem = false;
 };
 } // namespace detail
 
