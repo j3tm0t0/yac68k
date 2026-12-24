@@ -44,9 +44,12 @@ the changes listed under "Unreleased".
   also accepts versions 4 and 5.
 - The FP instructions of the 68040, with its exceptions and the frames $2 and $3. `m68k::M68040Fpu` is in a library of
   its own, `yac68k::fpu_040` (`YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`) (#159, #161, #162).
+
+### Emulated behaviour
+
 - The 68020: a bus error while a long word is read for the instruction cache marks its entry invalid (UM 5-56), as on
   the 68030. Before, the entry kept the long word of another address, which still hit. With F = 1, E = 0 or CDIS the
-  entry stays as it was ([README](README.md#mc68020)).
+  entry stays as it was ([README](README.md#cpu-model)).
 
 ## 1.1.0 (2026-12-24)
 

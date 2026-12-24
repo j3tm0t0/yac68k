@@ -740,15 +740,17 @@ void testBusErrorInFill() {
 
     // The entry held other code (OTHER + 4). After the failed fetch of CODE + 4 it is invalid, so OTHER + 4 is read
     // from the Bus again. With F = 1 the cache stores nothing and the entry keeps OTHER's long word; with E = 0 the
-    // cache is not used at all (then it is enabled again to look at it)
+    // cache is not used at all, nor with CDIS asserted (then it is enabled again to look at it)
     static const struct {
         const char* name;
         uint32_t cacr;
+        bool cdis;
         int valid;
     } cases[] = {
-        {"bus error in a fill over a filled entry", E, 0},
-        {"bus error in a fill over a filled entry, F = 1", E | F, 1},
-        {"bus error in a fill over a filled entry, E = 0", 0, 1},
+        {"bus error in a fill over a filled entry", E, false, 0},
+        {"bus error in a fill over a filled entry, F = 1", E | F, false, 1},
+        {"bus error in a fill over a filled entry, E = 0", 0, false, 1},
+        {"bus error in a fill over a filled entry, CDIS", E, true, 1},
     };
     for (const auto& k : cases) {
         fill();
@@ -760,10 +762,12 @@ void testBusErrorInFill() {
         const m68k::CacheState before = cacheState(cpu);
         check(k.name, "entry 1 valid before", (unsigned long)(before.instValid >> 1 & 1), 1);
         setCacr(cpu, k.cacr);
+        cpu.setCacheDisabled(k.cdis);
         mem.failAddr = CODE + 4;
         start(cpu, CODE, 0x2700, 1);
         stepsToBusError(cpu, PASS, CODE + 4, k.name);
         setCacr(cpu, E);
+        cpu.setCacheDisabled(false);
         const m68k::CacheState after = cacheState(cpu);
         check(k.name, "entry 1 valid", (unsigned long)(after.instValid >> 1 & 1), (unsigned long)k.valid);
         if (k.valid) {
