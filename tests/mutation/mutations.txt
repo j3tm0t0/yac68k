@@ -164,6 +164,34 @@
 - write<S>(daddr, v);
 + write<S>(daddr, v);
 
+[68000: a long read takes both words from the first one's fast page]
+- if ((a & 0xffff) != 0xfffe) {
+- cycles_ += 4;
+- return
++ {
++ cycles_ += 4;
++ return
+@ cpu_api_test
+
+[68000: a long read from a fast page takes 4 cycles]
+- cycles_ += 4;
+- return (uint32_t)p[0] << 24
++ return (uint32_t)p[0] << 24
+
+[68000: a long write puts both words into the first one's fast page]
+- if ((a & 0xffff) != 0xfffe) {
+- cycles_ += 4;
+- p[2]
++ {
++ cycles_ += 4;
++ p[2]
+@ cpu_api_test
+
+[68000: a long write to a fast page takes 4 cycles]
+- cycles_ += 4;
+- p[2] = (uint8_t)(v >> 8);
++ p[2] = (uint8_t)(v >> 8);
+
 [Long write, low word first, at an odd address: wrong access address]
 - if ((addr & 1) && !replaying()) addressError(addr + 2, true, false);
 + if ((addr & 1) && !replaying()) addressError(addr, true, false);

@@ -358,8 +358,9 @@ cd build && ctest
 - `hello`, `board`, `mc68881`, `fastpages_savestate`, `m68020_example`, `m68030_example`,
   `m68040_example`, and with the 68010 `m68010_paging`: the examples.
 - `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per instruction)
-  and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles] [model]`
-  runs a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages), to
+  and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step|short
+  [M cycles] [model]` runs a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, `step()`
+  with fast pages, or a loop of long words with fast pages and `run()` calls of 256 cycles), to
   compare two builds or two models by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux),
   which a busy machine disturbs less than the time. The model is 68000 (the default), 68010, 68020, 68030 or 68040.
   `68020c`, `68030c` and `68040c` have the caches on, `68030m` and `68040m` the MMU, `68030cm` and `68040cm` both. Do
