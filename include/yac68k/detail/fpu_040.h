@@ -31,8 +31,6 @@
 namespace m68k {
 namespace fpu {
 
-const int kVectorUnsupportedType = 55;
-
 // Data types of operands as in the state frame (68040UM 9-43)
 enum OperandTag : uint8_t {
     kTagNormalized = 0,
