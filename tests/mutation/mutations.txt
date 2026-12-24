@@ -1851,14 +1851,18 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: a reset leaves the FPU as it is]
-- updateTranslate040(); // the ATCs keep their entries (UM40 3-31)
+- m.dtt1 &= ~(uint32_t)TT040_E;
+- updateTranslate040();
 - fpu040_->calls_->reset(*fpu040_);
++ m.dtt1 &= ~(uint32_t)TT040_E;
 + updateTranslate040();
 @ m68040/fpu_core_test
 
 [MC68040 core FP: a change of the model leaves the FPU as it is]
+- unit040_->atcCounter_[0] = unit040_->atcCounter_[1] = 0;
 - updateTranslate040();
 - fpu040_->calls_->reset(*fpu040_);
++ unit040_->atcCounter_[0] = unit040_->atcCounter_[1] = 0;
 + updateTranslate040();
 @ m68040/fpu_core_test
 
