@@ -63,7 +63,7 @@ public:
     bool failProgram = false; // in program space
     uint32_t failAt = 0;
     int atFailure = 0, programAtFailure = 0; // the lengths of the logs then
-    Access program[kLog]; // reads in program space: instruction words, and operands relative to the PC
+    Access program[kLog]; // reads in program space: instruction words
     int programCount = 0;
 
     void access(uint32_t a, int size, bool write, int fc, uint32_t v) {
@@ -1000,7 +1000,7 @@ struct Program {
     void add(uint32_t v) { w[n++] = (uint16_t)v; }
 };
 
-unsigned long vectorCount[64], kindCount[8], frameCount[3], failCount, failProgramCount, replacedCount;
+unsigned long vectorCount[64], kindCount[8], frameCount[3], failCount, failRelativeCount, replacedCount;
 
 // The extension words of a mode; op gets the mode
 void addMode(Generator& g, Program& p, int col, int size) {
@@ -1413,7 +1413,7 @@ void testRandom() {
         const Access at = failing ? m.touched[g.below((uint32_t)m.body)] : Access();
         if (failing && !t.isFetch(at)) {
             failCount++;
-            if ((at.fc & 3) == 2) failProgramCount++;
+            if (m.relative) failRelativeCount++;
             const bool save = g.below(2) != 0;
             stepFails(before, at, save, 0);
             if (failures != stage) print(p, before);
@@ -1429,7 +1429,7 @@ void testRandom() {
     static const int kVectors[] = {0, 3, 7, 8, 9, 11, 14, 48, 49, 50, 51, 52, 53, 54, 55};
     for (int v : kVectors) check("random", "exceptions of a vector: at least 100", vectorCount[v] >= 100, 1);
     for (unsigned long n : frameCount) check("random", "state frames of a kind: at least 500", n >= 500, 1);
-    check("random", "bus errors relative to the PC: at least 500", failProgramCount >= 500, 1);
+    check("random", "bus errors relative to the PC: at least 500", failRelativeCount >= 500, 1);
     check("random", "FRESTORE with an exception pending: at least 500", replacedCount >= 500, 1);
     printf("  random: %ld left out, %lu bus errors, frames %lu %lu %lu; vectors", left, failCount, frameCount[0],
            frameCount[1], frameCount[2]);
