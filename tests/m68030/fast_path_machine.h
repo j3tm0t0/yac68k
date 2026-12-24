@@ -310,7 +310,8 @@ inline bool same(const Result& a, const Result& b, bool allCalls, uint32_t seed,
         for (int k = 0; k < 2; k++)
             printf("  pc %08x sr %04x mmusr %08x cycles %llu registers %08x atc %08x calls %08x %08x\n",
                    (unsigned)both[k]->pc, both[k]->sr, (unsigned)both[k]->mmusr, (unsigned long long)both[k]->cycles,
-                   (unsigned)both[k]->registers, (unsigned)both[k]->atc, (unsigned)both[k]->allCalls, (unsigned)both[k]->someCalls);
+                   (unsigned)both[k]->registers, (unsigned)both[k]->atc, (unsigned)both[k]->allCalls,
+                   (unsigned)both[k]->someCalls);
         return false;
     }
     if (a.records.size() == b.records.size() && a.memory == b.memory) return true;
