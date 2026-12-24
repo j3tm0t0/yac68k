@@ -458,7 +458,8 @@ void testStopState() {
 // ---- Time ----
 
 // The same word at the same address takes the same clocks after any instruction of 4 bytes without a write, and also in a
-// new Cpu that has loaded the state between the two
+// new Cpu that has loaded the state between the two. The clocks themselves (the rows of UM60 section 10, here with the
+// caches off) are those of m68060_timing_rules_test
 void testTime() {
     static Mem mem2;
     static Storage storage2;
@@ -513,7 +514,6 @@ void testTime() {
                 expect(name, "stopped, or not", c.stopped() == timed.lpstop);
                 if (!want) want = clocks;
                 check(name, "clocks", clocks, want);
-                if (timed.lpstop) check(name, "clocks: those of STOP (8) and one bus cycle (3)", clocks, 11);
                 mem.undo();
             }
         }

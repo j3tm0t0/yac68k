@@ -243,7 +243,6 @@ template <int MODEL> uint64_t Core<MODEL>::exceptionTime020(int vector, uint16_t
     case 8: return instr020[R_PRIVILEGE_VIOLATION];
     case 10: return instr020[R_A_LINE_TRAP];
     case 11: return instr020[R_F_LINE_TRAP];
-    case 61: return instr020[R_ILLEGAL_INSTRUCTION]; // the 68060's: not executed, so nothing of its own row
     case 7:
         if (op >= 0xf000) return UNKNOWN_T; // cpTRAPcc: a coprocessor instruction, without a row
         if (op == 0x4e76) return instr020[R_TRAPV_TRAP];

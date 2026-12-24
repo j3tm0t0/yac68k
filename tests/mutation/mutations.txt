@@ -6894,19 +6894,14 @@
 + (ird_ == 0xf800 ? 6 : 4)
 @ m68060/state_test
 
-[MC68060: vector 61 takes the time of the instruction]
-- case 61: return instr020[R_ILLEGAL_INSTRUCTION]; // the 68060's: not executed, so nothing of its own row
-@ m68060/unimplemented_test
+[MC68060 timing: vector 61 takes the time of a format error]
+- case 61: return exception060[T60_EXCEPTION_UNIMPLEMENTED_INTEGER][0];
++ case 61: return exception060[T60_EXCEPTION_FORMAT_ERROR][0];
+@ m68060/timing_test
 
-[MC68060: LPSTOP without a row]
-- t020_.row = R_STOP; // the unit's time (src/m68020_timing.inc)
-@ m68060/unimplemented_test
-
-[MC68060: the broadcast cycle of LPSTOP costs nothing]
-- plainCycle(true);
-- bus_->cpuSpaceWrite(0xfffffffe, 2, imm);
-+ bus_->cpuSpaceWrite(0xfffffffe, 2, imm);
-@ m68060/unimplemented_test
+[MC68060 timing: LPSTOP without a row]
+- if (op == 0xf800) return C60_LPSTOP;
+@ m68060/timing_rules_test
 
 [MC68040 time: a packed operand takes the time of the number that was there before]
 - const int s = packed ? (int)kTagNan : state_.stag,

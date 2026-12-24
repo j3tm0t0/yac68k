@@ -1581,7 +1581,8 @@ bool start060(m68k::Cpu& cpu) {
     taken and one forward that is not; the others as predicted incorrectly.
   - An exception takes its time of Table 10-26 (it includes the instruction that took it); one without a row there
     takes that of the nearest: BKPT that of an illegal instruction, every interrupt that of Interrupt, any other
-    vector 19 clocks. Two instructions in a row never take 0 clocks together, so that `run()` always goes on.
+    vector 19 clocks. Vector 61 takes the row Unimplemented Integer, LPSTOP its row in Table 10-24 (15), which holds
+    its broadcast cycle. Two instructions in a row never take 0 clocks together, so that `run()` always goes on.
   - What an instruction leaves for the next (whether one may go beside it, the registers it changed, the time the bus
     is busy with buffered writes) is not in `CpuState`: `loadState()`, `setRegisters()`, `reset()`, a
     halt, a change of model and every exception clear it, so the clocks after them depend only on the state.
@@ -1610,8 +1611,8 @@ bool start060(m68k::Cpu& cpu) {
 - LPSTOP #imm (UM60 D-19): a privilege violation in user mode and, before the broadcast cycle, with S clear in the
   immediate (a choice). Otherwise one `Bus::cpuSpaceWrite(0xfffffffe, 2, imm)`, whose result is ignored, then as STOP.
   With a second word other than $01C0 it is a line F exception in both modes (a choice, by the priorities of Table 8-3).
-- Not yet: saving the caches and the state of the FPU, the timing of the FP instructions, of vector 61 and of LPSTOP
-  (#200), and the MC68LC060 and MC68EC060. The design is in #18.
+- Not yet: saving the caches and the state of the FPU, the timing of the FP instructions (#200), and the MC68LC060
+  and MC68EC060. The design is in #18.
 
 ### Running: reset(), step() and run()
 

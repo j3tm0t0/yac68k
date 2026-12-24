@@ -522,6 +522,7 @@ void testExceptions() {
     // are read first
     trap("TRAP #0", {0x4e40}, 32, 19);
     trap("ILLEGAL", {0x4afc}, 4, 19);
+    trap("MOVEP.L (A0),D0: vector 61, Unimplemented Integer", {0x0148, 0x0000}, 61, 19);
     trap("DIVU.W #0,D1", {0x82fc, 0x0000}, 5, 20);
     trap("DIVU.W (A0),D1: + 0", {0x82d0}, 5, 20);
     trap("DIVU.W (0.L,A0),D1: + 1", {0x82f0, 0x0170, 0, 0}, 5, 21);

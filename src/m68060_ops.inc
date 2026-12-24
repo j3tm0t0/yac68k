@@ -112,8 +112,6 @@ template <int MODEL> void Core<MODEL>::opLpstop060(uint16_t op) {
         bus_->cpuSpaceWrite(0xfffffffe, 2, imm);
         inIack_ = false;
     }
-    t020_.row = R_STOP; // the unit's time (src/m68020_timing.inc)
-    t020_.special = true;
     setSR(imm);
     pc_ += 4;
     irc_ = 0x01c0; // the words of LPSTOP for getRegisters(); nothing reads them before the next jump()
