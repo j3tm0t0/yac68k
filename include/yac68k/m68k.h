@@ -842,7 +842,7 @@ public:
     YAC68K_NODISCARD bool setControlRegisters(const ControlRegisters& r);
     // The CDIS input of the 68020, 68030 and 68040 (README, "CPU model"): while true the caches are not used and keep
     // their entries, those of the 68040 also data that is not in memory yet. Returns false, and changes nothing, on
-    // another model
+    // another model. Not in a Bus callback
     bool setCacheDisabled(bool disabled);
     // The 68020's instruction cache. Save and restore the entries; restore them after loadState(). Both return false,
     // and change nothing, on a model without this cache; loadCacheState() also for another VERSION or model, or a tag
@@ -880,8 +880,8 @@ public:
     // not in one for a line that the CPU is just reading or writing. False: a write gave a bus error; no data is lost,
     // but the device must not go on, as the data is still only in the cache. Both work on caches that are off too; a
     // range that goes past $FFFFFFFF ends there. On the other models true, without effect
-    bool cacheSnoopRead(uint32_t physical, uint32_t length);
-    bool cacheSnoopWrite(uint32_t physical, uint32_t length);
+    YAC68K_NODISCARD bool cacheSnoopRead(uint32_t physical, uint32_t length);
+    YAC68K_NODISCARD bool cacheSnoopWrite(uint32_t physical, uint32_t length);
 
     uint64_t cycles() const { return core()->cycles_; }
     // Add wait states (n >= 0). run() stops correctly as long as one instruction, with its exception processing and

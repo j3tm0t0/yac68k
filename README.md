@@ -677,8 +677,11 @@ bool start040(m68k::Cpu& cpu) {
     four times. With copyback, memory has old data until a line is pushed; `Cpu::hasDirtyCacheLines()` says whether
     there is any. A device, or your program, that uses the memory directly calls `Cpu::cacheSnoopRead()` before it
     reads and `Cpu::cacheSnoopWrite()` before it writes, with the physical address and the length. Or
-    `Cpu::setCacheDisabled(true)`, the CDIS input, from the start: no cache effects; set later, it leaves dirty
-    lines behind. A change of the model keeps it between the 68020 and the 68040.
+    `Cpu::setCacheDisabled(true)`, the CDIS input, from the start: no cache effects. While it is true, the CPU reads and
+    writes memory also where a line has newer data. When it is false again, the lines are used as they were, also where
+    memory was written since. To set it later without that, call `cacheSnoopRead(0, 0xffffffff)` and then
+    `cacheSnoopWrite(0, 0xffffffff)` first; go on only if both return true. A change of the model keeps it between the
+    68020, the 68030 and the 68040.
   - The caches cost host time: programs run 2 to 4 times as long as without them, or with CDIS.
   - The cache inhibit input (TCI) is `BusClass::cacheInhibit` or `Bus::cacheInhibit()`, asked once before a line fill.
   - A `Cpu` that becomes a 68040 has empty caches; a reset leaves the contents (UM40 4-5).
@@ -898,8 +901,10 @@ From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes
 read, such as `halted()`, `pc()` or `getRegisters()`. Call `busError()` only from the memory callbacks (`read8`,
 `read16`, `write8`, `write16`, `tasRead`, `tasWrite`, on the 68010 and later `cpuSpaceRead`, `cpuSpaceWrite`, and on
 the 68020 and later `read32`, `write32`) and from `interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not
-call `step()`, `run()`, `reset()`, `saveState()` or `loadState()`, and do not snoop a line in a call that reads or
-writes that same line.
+call `step()`, `run()`, `reset()`, `saveState()`, `loadState()` or `setCacheDisabled()`: a change in the middle of an
+operand would take one part of it from the cache and the other from memory. Do not snoop a line in a `read32()` or
+`write32()` of its own line fill or push: it is in no cache then, so the function does nothing for it, and the rest of
+the push writes old data over that of the device.
 
 ### Registers and STOP
 
