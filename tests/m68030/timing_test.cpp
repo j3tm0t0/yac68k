@@ -12,6 +12,8 @@
 // - Each long word fetched from the bus adds its share of (average no-cache case - cache case). One clock is left open.
 // - An asynchronous cycle (DSACKx, at least 3 clocks: 7-28, 7-48) counts as one with a wait state.
 // - A data cycle that the table does not have takes 2 clocks and its wait states. A later cycle of a burst, 1 (7-48).
+// - Cycles in CPU space (interrupt acknowledge, breakpoint) are in their rows. They have no bus class, and so neither
+//   its wait states nor the clock of an asynchronous cycle.
 // - An address part without any time (Dn, An) is no part: the head is that of the operation.
 // - Without a row: a division by zero takes its row and that of TRAPcc, a BKPT that nothing answers its row and that of
 //   an illegal instruction, one that is answered its row and that of the instruction.
@@ -703,8 +705,7 @@ void compare(const char* name, const Code& code, const State& s, const std::vect
             int t = 0;
             const int want = m.clocks(t, w) + more(r, w);
             snprintf(what, sizeof what, "clocks with %d waits, termination %d", i.waits, i.termination);
-            // Whether the wait states count for cycles in CPU space is left open
-            test(r.clocks <= want && r.clocks >= want - w * r.space, what, r.clocks, want);
+            test(r.clocks == want - w * r.space, what, r.clocks, want - w * r.space);
             if (r.data + r.space != cycles) continue;
             snprintf(what, sizeof what, "tail with %d waits, termination %d", i.waits, i.termination);
             tail(r, t, what);
@@ -734,7 +735,7 @@ void compare(const char* name, const Code& code, const State& s, const std::vect
             // With wait states the overlap within the instruction grows, and it is not said whether that is so here
             int share = p ? (average - cached) * f / p : 0, other = p ? (m.noCache(0) - m.clocksAfter(0)) * f / p : 0;
             const int rest = cached + f * w + more(r, w) - w * r.space;
-            const int least = rest + smaller(share, other), most = rest + w * r.space + larger(share, other) + 1;
+            const int least = rest + smaller(share, other), most = rest + larger(share, other) + 1;
             snprintf(what, sizeof what, "clocks without the cache, %d fetches, word %d, %d waits", f, u.shift, w);
             test(r.clocks >= least && r.clocks <= most, what, r.clocks, least);
         }
