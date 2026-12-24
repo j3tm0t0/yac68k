@@ -179,8 +179,8 @@ void testApi(Model model) {
     c.caar = 0, c.msp = 0x5000;
     check(name, "an MSP accepted", cpu.setControlRegisters(c), 0);
     c.msp = 0;
-    check(name, "setCacheDisabled(true)", cpu.setCacheDisabled(true), 1);
-    cpu.setCacheDisabled(false);
+    check(name, "setCacheDisabled(true)", cpu.setCacheDisabled(true), 1); // CDIS, as on the 68060
+    check(name, "setCacheDisabled(false)", cpu.setCacheDisabled(false), 1);
 
     // The PCR: the identification of the MC68LC060 and MC68EC060 (UM60 A-1, B-1), the revision of the unit, and DFP,
     // which can be written and has no effect (choice)
@@ -533,6 +533,52 @@ void testPaging(Tester& t, Model model) {
     check(name, "setMmu060Registers()", t.cpu.setMmu060Registers(Mmu060Registers()), 1);
 }
 
+// A fetch that has failed in the table search of the MC68LC060 stays after setModel() to the MC68EC060, which makes no
+// search: the state that saveState() then gives can be loaded, and goes on in the same way
+void testFailedFetchAndModel() {
+    const char* name = "a failed fetch, then the 68EC060";
+    const uint32_t ROOT = 0x10000, POINTERS = 0x10200, PAGES = 0x10400, INVALID = 0x2000;
+    static Tester t(Model::M68LC060);
+    t.bus.put(ROOT, 4, POINTERS | 0xb);
+    t.bus.put(POINTERS, 4, PAGES | 0xb);
+    for (uint32_t i = 0; i < 64; i++) t.bus.put(PAGES + 4 * i, 4, i == INVALID >> 12 ? 0 : i << 12 | 0x19);
+    Mmu060Registers g;
+    g.tc = 0x8000;
+    g.srp = g.urp = ROOT;
+    check(name, "setMmu060Registers()", t.cpu.setMmu060Registers(g), 1);
+    const uint16_t word = NOP;
+    t.start(&word, 1);
+    t.r.pc = INVALID - 8;
+    t.load();
+    CpuState s, after;
+    t.cpu.saveState(s);
+    for (int i = 0; i < 4 && !s.failedFetch; i++) {
+        t.cpu.step();
+        t.cpu.saveState(s);
+    }
+    check(name, "failedFetch", s.failedFetch & ~3u, INVALID);
+    check(name, "failedFetchAtc", s.failedFetchAtc, 1);
+    check(name, "setModel()", t.cpu.setModel(Model::M68EC060), 1);
+    t.cpu.saveState(s);
+    check(name, "failedFetch after setModel()", s.failedFetch & ~3u, INVALID);
+    check(name, "failedFetchAtc after setModel()", s.failedFetchAtc, 1);
+    Registers now[2];
+    for (int loaded = 0; loaded < 2; loaded++) {
+        if (loaded) {
+            t.cpu.reset();
+            check(name, "loadState()", t.cpu.loadState(s), 1);
+            t.cpu.saveState(after);
+            check(name, "failedFetch after loadState()", after.failedFetch, s.failedFetch);
+            check(name, "failedFetchAtc after loadState()", after.failedFetchAtc, 1);
+        }
+        for (int i = 0; i < 5; i++) t.cpu.step();
+        t.cpu.getRegisters(now[loaded]);
+        check(name, "halted", t.cpu.halted(), 0);
+    }
+    check(name, "PC, without and with loadState()", now[1].pc, now[0].pc);
+    check(name, "SSP, without and with loadState()", now[1].ssp, now[0].ssp);
+}
+
 void testModel(Model model) {
     testApi(model);
     static Tester lc(Model::M68LC060), ec(Model::M68EC060);
@@ -549,6 +595,7 @@ void testModel(Model model) {
 
 int main() {
     for (Model model : kModels) testModel(model);
+    testFailedFetchAndModel();
     printf("%s: %lu cases, %d failures\n", failures ? "FAIL" : "PASS", cases, failures);
     return failures != 0;
 }

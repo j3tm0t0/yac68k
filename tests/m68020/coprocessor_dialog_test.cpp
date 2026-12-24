@@ -52,7 +52,13 @@ m68k::Registers registers() {
 // The words at kCode, then NOPs. Every handler is an RTE. A0-A6 = kData, D0 = 4, the other data registers different
 void start(const Words& words, uint16_t sr = 0x2700) {
     bus.clear();
-    for (uint32_t a = 0; a < 0x40000; a++) bus.memory[a] = (uint8_t)(a * 7 + (a >> 8) * 3 + 1);
+    // Filled once and copied: start() runs thousands of times, and with MSVC the loop is up to 90 times slower on some
+    // CPUs
+    static uint8_t fill[0x40000];
+    static bool filled = false;
+    for (uint32_t a = 0; !filled && a < sizeof fill; a++) fill[a] = (uint8_t)(a * 7 + (a >> 8) * 3 + 1);
+    filled = true;
+    memcpy(bus.memory, fill, sizeof fill);
     for (int v = 0; v < 256; v++) {
         bus.poke(4 * (uint32_t)v, 4, handler(v));
         bus.poke(handler(v), 2, kRte);

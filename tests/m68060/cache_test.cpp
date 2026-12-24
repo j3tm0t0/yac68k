@@ -996,6 +996,46 @@ Frame frame() {
                  mem.get(sp + 12, 4)};
 }
 
+// Every opcode with a scope: all registers, the caches that it names and no other. The line of A is in both caches, in
+// the data cache dirty
+void testCacheOpcodes() {
+    fresh("CINV and CPUSH, every opcode");
+    for (uint32_t op = 0xf400; op < 0xf500; op++) {
+        if (!(op & 0x18)) continue; // scope 0: line F (exceptions_test)
+        static char name[32];
+        snprintf(name, sizeof name, "opcode %04x", op);
+        title = name;
+        emptyCaches();
+        setModes(COPYBACK, WRITETHROUGH);
+        for (uint32_t i = 0; i < 16; i += 2) mem.put(A + i, 2, NOP);
+        setCacr(EIC);
+        fetchLine(A);
+        setCacr(EDC);
+        writeL(A + 12, 0x12345678);
+        const uint32_t dirty[4] = {0x4e714e71, 0x4e714e71, 0x4e714e71, 0x12345678};
+
+        cpu.getRegisters(regs);
+        mem.put(CODE, 2, op);
+        regs.pc = CODE;
+        regs.sr = 0x2700;
+        for (uint32_t& a : regs.a) a = BANK2; // the other registers: another line and page
+        regs.ssp = BANK2;
+        ((op & 7) == 7 ? regs.ssp : regs.a[op & 7]) = A + 6;
+        regs.prefetch[0] = (uint16_t)op;
+        regs.prefetch[1] = NOP;
+        cpu.setRegisters(regs);
+        mem.log.clear();
+        cpu.step();
+        cpu.getRegisters(regs);
+        check("PC", regs.pc, CODE + 2);
+        const bool data = op & 0x40, code = op & 0x80, pushes = op & 0x20;
+        same("CPUSH of the data cache pushes", calls(), data && pushes ? push(A, dirty) : "");
+        check("the line in the data cache", cached(A), !data);
+        setCacr(EIC);
+        check("the line in the instruction cache", fetchLine(A).empty(), !code);
+    }
+}
+
 // The instruction at CODE, as run(); a second step if the first did not end in the access error handler (an error
 // that comes after the instruction may be taken at the next boundary). True if the handler of vector 2 was reached
 bool runToError(std::initializer_list<uint16_t> words, uint32_t a0, uint32_t a1 = 0, uint32_t d1 = 0) {
@@ -1073,6 +1113,38 @@ void testBufferedWrites() {
         check("RTE: the instruction again", regs.pc, CODE + 2);
         check("RTE: the write is made", mem.get(A, 4), 0x11223344);
     }
+}
+
+// Buffered writes in a fast page: no call of the Bus, so none can fail. MOVES calls the Bus there too
+void testBufferedFastPage() {
+    for (Mode m : {WRITETHROUGH, IMPRECISE})
+        for (uint32_t offset : {0u, 1u}) {
+            fresh(m == IMPRECISE ? "fast page: cache-inhibited imprecise" : "fast page: writethrough");
+            cpu.setFastPage(true, 0, mem.m[0], mem.m[0]);
+            setDefault(m);
+            setCacr(EDC | ESB);
+            const uint32_t a = 0x9040 + offset;
+            writeL(a, 0x11223344);
+            same("no call", calls(), "");
+            check("the write", mem.get(a, 4), 0x11223344);
+            check("PC", regs.pc, CODE + 2);
+
+            m68k::ControlRegisters c;
+            cpu.getControlRegisters(c);
+            c.dfc = 5;
+            expect("setControlRegisters() refused", cpu.setControlRegisters(c));
+            run({0x0e90, 0x1800}, a, 0, 0x55667788); // MOVES.L D1,(A0)
+            check("MOVES: calls", (unsigned)mem.log.size(), offset ? 3 : 1);
+            check("MOVES: the write", mem.get(a, 4), 0x55667788);
+            mem.fails.push_back({'w', a});
+            if (expect("the access error", runToError({0x0e90, 0x1800}, a, 0, 0x99aabbcc))) {
+                const Frame f = frame();
+                check("stacked PC: the next instruction", f.pc, CODE + 4);
+                check("SBE and WE", f.fslw & KINDS, SBE | WE);
+                check("the first byte is lost", mem.get(a, 1), 0x55);
+            }
+            cpu.setFastPage(true, 0, nullptr, nullptr);
+        }
 }
 
 void testPrecise() {
@@ -1252,6 +1324,24 @@ void testPushErrors() {
         rte(true);
         check("RTE: TRAP again", regs.pc, handler(32));
     }
+    // The frame of an access error hits a dirty line of a writethrough stack, and its push fails: a double fault (UM60
+    // 8-7, 8-21)
+    fresh("a push while the frame of an access error is written");
+    setCacr(EDC);
+    setDefault(COPYBACK);
+    writeL(SSP - 8, 0x12345678);
+    setDefault(WRITETHROUGH);
+    mem.fails.push_back({'r', A});
+    mem.fails.push_back({'w', SSP - 16});
+    run({0x2010}, A); // MOVE.L (A0),D0
+    if (!cpu.halted()) cpu.step();
+    check("halted", cpu.halted(), true);
+    check("the push ends at once, and nothing else is written", writesTo(0, 0xffffffff), 1);
+    check("the vector is not read", mem.log.empty() ? 0 : mem.log.back().kind, 'w');
+    // The frame's first long word goes to the same address: the value tells that it was the push
+    check("the push has the cached long word", mem.log.empty() ? 0 : mem.log.back().value, pattern(SSP - 16));
+    cpu.reset();
+    check("not halted after a reset", cpu.halted(), false);
 }
 
 void testReadErrors() {
@@ -1695,12 +1785,14 @@ int main() {
         testWriteMiss();
         testWriteHit();
         testCinvCpush();
+        testCacheOpcodes();
         testInstructionCache();
         testCacr();
         testSpecial();
         testMove16Dirty();
         testRandom();
         testBufferedWrites();
+        testBufferedFastPage();
         testPrecise();
         testPushErrors();
         testReadErrors();
