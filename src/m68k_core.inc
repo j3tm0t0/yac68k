@@ -367,7 +367,7 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
 // written. The three "reserved" words (+14, +18, +22) are the ones not written (Figure 6-8; an inference). The order
 // of the writes is not documented: from the top of the frame down. The stacked PC follows the 68000's rules, which
 // the manual allows ("advanced by as many as five words"). The version number is in bits 13-10 of the word at +26;
-// the internal information (+28 to +56) is this library's own (README). 126 cycles after the faulting access: 26
+// the internal information (+28 to +56) is this library's own (docs/m68010.md). 126 cycles after the faulting access: 26
 // writes, 4 reads and 6 internal (UM Table 9-19)
 template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool write, int fc, uint16_t old) {
     // Loop mode as at the start of the instruction: only the DBcc changes it, before its words are read
@@ -384,7 +384,7 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     // The 68000's default, start + 2 per word fetched + 2, gives 6 words for a fault in the last prefetch of a 5-word
     // instruction; the manual allows at most five (UM 6.3.9.2). A PC set by the instruction (a branch target) stays
     if (!faultPcSet_ && pushPc - instrPc_ > 10) pushPc = instrPc_ + 10;
-    // What RTE needs to run the instruction again (README, "CPU model"). Nothing is replayed while the frame is
+    // What RTE needs to run the instruction again (docs/m68010.md). Nothing is replayed while the frame is
     // written: the cycles of the instruction end here
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;
@@ -402,7 +402,8 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     // fit (RTE takes the format error), 3 an instruction that has changed nothing yet (run again from the start)
     // 4 MOVEM to registers (it goes on after the registers it has loaded; the log starts with the address of its first
     // transfer)
-    // tests/m68010_continuation_test shows that the log of an instruction always fits: kind 2 is a safeguard
+    // tests/m68010_continuation_test shows that the log of an instruction always fits: kind 2 is a safeguard. RTE's own
+    // reads do not count: a fault while RTE takes the format error for a frame is kind 3
     const bool fits = logN <= (inMovem ? FRAME8_LOG - 2 : FRAME8_LOG);
     const int kept = fits ? logN : 0;
     const int frameKind = inInstr() != 1 ? 1 : restart ? 3 : !fits ? 2 : inMovem ? 4 : 0;
@@ -517,7 +518,10 @@ template <int MODEL> bool Core<MODEL>::gateRead(uint32_t& addr, uint16_t& v, boo
         faultMode_ = rmwDone_ ? FAULT_SKIP_WRITE : FAULT_NONE;
         return true;
     }
-    addr = rerunAddress(word, false); // FAULT_RERUN (FAULT_SKIP_WRITE is only ever followed by the write of TAS)
+    // FAULT_RERUN. FAULT_SKIP_WRITE before a read: RM on an instruction that is not TAS (a frame made up), so the read is
+    // the instruction's own, at its own address (checked for odd there, as the gate skipped the check)
+    if (faultMode_ == FAULT_SKIP_WRITE) faultAddr_ = addr;
+    addr = rerunAddress(word, false);
     return false;
 }
 
@@ -589,7 +593,6 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
     (void)read<2>(sp + 16);
     for (int i = 0; i < 14; i++) w[i] = (uint16_t)read<2>(sp + 28 + 2 * (uint32_t)i);
     inGroup0_ = false;
-    istate_ &= ~IS_RESTART;
     idle(4);
     const int frameKind = version & 7;
     const bool traceAgain = (version & 8) != 0, fromStop = (version & 0x200) != 0;
@@ -598,14 +601,17 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
     // Loop mode (bit 14 in it; bit 15 is 0): of a loopable instruction, or of the DBcc after one
     const int loopMarks = version >> 14;
     const uint16_t looped = (w[2] & 0xf0f8) == 0x50c8 ? w[14] : w[2];
-    const bool loopBad = loopMarks && (loopMarks != 1 || (frameKind != 0 && frameKind != 3) || !loopable(looped));
+    const bool loopBad = loopMarks && (loopMarks != 1 || (frameKind != 0 && frameKind != 3) || !loopable(looped) ||
+                                       (looped == w[2] && (w[3] & 0xf0f8) != 0x50c8)); // IRC: the DBcc
     if (frameKind == 2 || frameKind > 4 || logN > FRAME8_LOG - first || movemDone > 16 ||
         ((traceAgain || fromStop) && frameKind != 1) || loopBad) {
-        // not a frame this library can continue: SP unchanged
+        // not a frame this library can continue: SP unchanged. The RTE has changed nothing, so a fault while the
+        // format error is stacked runs it again whole (kind 3)
         noTrace_ = true;
         exception(14, pc_, 4);
         return;
     }
+    istate_ &= ~IS_RESTART;
     // The state at the start of the instruction. D0-D7, A0-A6 and USP are those the handler leaves: the fault put
     // them back to their start values
     a_[7] = sp + 58 + ((uint32_t)w[5] << 16 | w[6]);

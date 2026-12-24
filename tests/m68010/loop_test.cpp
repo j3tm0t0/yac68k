@@ -9,7 +9,8 @@
 //   entered. When the processor fetches the looped instruction the second time and determines that the looped
 //   instruction is a loop mode instruction, the processor automatically enters the loop mode" (appendix A): the
 //   branch of pass 0 reads the two words again, and pass 1 is in loop mode, with the clocks of the tables. The
-//   displacement word is fetched once. The clocks of pass 0 (ordinary instructions) are not checked.
+//   displacement word is fetched once. The clocks of pass 0 (ordinary instructions) are not checked. That pass 1 has
+//   the clocks of the tables is inferred: the tables have no value of their own for the first pass in loop mode.
 // - Table A-1 has no MOVE (Ay)+,(Ax)+, but it is the manual's own example (figure A-1) and in tables 9-3 and 9-5.
 // The registers and memory after each loop have to be those of the MC68000. The same MC68000 run tells which
 // condition ends a loop early, so "cc true" is tested where the instruction can cause it.

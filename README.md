@@ -2,7 +2,8 @@
 
 A cycle-counting MC68000 CPU core in C++11, for use in emulators. MIT license.
 
-Status: 1.0, the MC68000 only. The 68010 and the FPU as a peripheral come with later versions. The API follows the
+Status: 1.0, the MC68000 only. The 68010 ([docs/m68010.md](docs/m68010.md)) and the FPU as a peripheral come with
+later versions. The API follows the
 rules in [docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 - The 68000 instruction set, with the cycles of each instruction and the prefetch (IRD / IRC). Every bus access is
@@ -18,7 +19,7 @@ rules in [docs/compatibility.md](docs/compatibility.md). Changes are listed in [
   and data formats, exceptions, FSAVE and FRESTORE, and optional execution times.
 
 Not supported: the 68020 and later CPUs, FPU instructions of the CPU (they need the coprocessor interface of the
-68020), MMU, bus arbitration (BR / BG). The 68010 is in progress, and off by default (see [CPU model](#cpu-model)).
+68020), MMU, bus arbitration (BR / BG). The 68010 is complete, and off by default (see [CPU model](#cpu-model)).
 
 Requires C++11 or later. CI builds and tests it with GCC and Clang (Linux amd64 / arm64, macOS arm64) and with MSVC
 and clang-cl (Windows x64).
@@ -75,6 +76,8 @@ Complete programs, built and run by `ctest`:
 - [examples/fastpages_savestate.cpp](examples/fastpages_savestate.cpp): the same program with and without fast
   pages (same result and cycle count, no bus calls for the mapped page), and a saved state restored into a new `Cpu`
   that finishes with the same result and cycle count.
+- [examples/m68010_paging.cpp](examples/m68010_paging.cpp): demand paging on the 68010. A page answers with a bus error
+  until the handler has it mapped; RTE continues the instruction that faulted.
 
 ## Adding it to a project
 
@@ -201,13 +204,11 @@ the 68000; the T0 and M bits of SR, CACR, CAAR and the supervisor stack pointer 
 68010. A7 keeps its value. A change of model, also between the 68020 and the 68EC020, empties the instruction cache and
 ends the overlap that a write leaves to the next instruction (`CpuState::overlap`).
 
-The MC68010 (`Model::M68010`) is in the build when the core's sources are compiled with `YAC68K_WITH_68010` defined.
-It is off by default in every kind of build, because the 68010 is not finished:
-
-- CMake: `-DYAC68K_WITH_68010=ON`. The macro is then also defined for the targets that link `yac68k`.
-- The plain source lists (`yac68k.mk`, `yac68k.cmake`) or your own build: add `-DYAC68K_WITH_68010` to the flags of
-  the core's sources. Define it the same way for your own code if it tests the macro; `yac68k/m68k.h` itself does not
-  depend on it, and `Cpu::modelAvailable()` tells at run time.
+The MC68010 (`Model::M68010`) is in the build when the core's sources are compiled with `YAC68K_WITH_68010` defined
+(CMake: `-DYAC68K_WITH_68010=ON`; the plain source lists or your own build: `-DYAC68K_WITH_68010` in the flags of the
+core's sources). It is off by default. [docs/m68010.md](docs/m68010.md) describes it: the new registers and
+instructions, the format $0 and $8 frames, RTE continuing an instruction after a bus or address error, loop mode, the
+timing, and what this library chose where the manuals are open.
 
 The MC68020 (`Model::M68020`) and the MC68EC020 (`Model::M68EC020`, the same CPU with 24 address bits) are in the build
 with `YAC68K_WITH_68020`, in the same ways (`-DYAC68K_WITH_68020=ON` in CMake). It is independent of
@@ -218,109 +219,8 @@ Each model adds its code and a 128 KB opcode table ([Platforms](docs/platforms.m
 model, `step()` checks the model each time: with the 68000, `step()` takes 2-3% more instructions than in a build
 with the 68000 only (`run()` checks once per call and is unchanged).
 
-The 68010 is still being written (#13). So far: VBR, SFC and DFC (`ControlRegisters`, `CpuState`), vectors read at VBR
-+ 4 × vector, reset sets VBR to 0, the 4-word format $0 frame for interrupts and for the exceptions of groups 1 and 2,
-RTE with format $0, the format error exception for other formats, MOVEC, RTD, MOVE from CCR, and MOVE from SR as a
-privileged instruction (MOVE from SR and MOVE from CCR, and on the 68010 also CLR and Scc, write their operand without
-reading it first, with the cycles of the 68010's tables), MOVES (cycles of UM Table 9-16; it never uses the fast
-pages), and BKPT (a breakpoint acknowledge cycle through `cpuSpaceRead()`, then the illegal instruction exception; 46
-cycles, where UM Table 9-19 prints an impossible 45). The cycles of the 68010 follow UM Tables 9-1 to 9-19 (in loop
-mode Tables 9-3, 9-5, 9-7, 9-11, 9-13 and 9-17), as corrected in `tests/m68010/timing_tables.h`. For MULS and MULU the tables give only a maximum, which is
-the time for any operand here: MULS 42, MULU 40; DIVU 108 and DIVS 122 also on overflow.
-
-The 68010 runs slower than the 68000, mainly because of what continuing an instruction after a bus error needs (see
-below): at the start of each instruction it keeps the registers, and it counts each bus cycle. Against the 68000 in
-the same build, for the same work (`yac68k_bench fixed`, instructions retired and cycles elapsed on an Apple M-series
-host): `run()` through the bus +37 % instructions, `run()` with fast pages +40 %, `step()` +34 %. The 68000 itself is not slowed by the 68010 being in the build.
-
-Bus and address errors on the 68010 push the 29-word format $8 frame (UM 6.3.9.2, Figures 6-8 and 6-9) in 126 cycles
-after the faulting access, the value of UM Table 9-19 as it is (the 68000's 54 here are derived differently). The fault
-address (+10) is that of the bus cycle for a bus error (24 bits: the address given to `busError()`), and all 32 bits for
-an address error, as on the 68000 here. 26 words are written; the three marked "reserved" (+14, +18, +22) are not. The
-special status word has IF / DF, RM (TAS), HB (a MOVEP byte from bits 15-8 of a word of the register), BY, RW and the
-function code; RR is 0. The data output buffer (+16) has the word or byte being written (a byte in the low half, or in
-the high half with HB), the data input buffer (+20) is 0, and the instruction input buffer (+24) is IRC. The stacked PC
-follows the 68000's rules ([accuracy](docs/accuracy.md)), but at most five words after the instruction, as the manual
-allows: a fault in the last prefetch of a 5-word instruction stacks its address + 10. The version number (bits 13-10 of
-+26) is 1. The internal information (+28 to +56) is this library's own, not that of a real 68010, whose frames cannot be
-moved between mask revisions either.
-
-RTE of a format $8 frame continues the instruction (UM 6.4). It reads the format word, SR, PC, the special status
-word, the fault address and the version word (8 reads); a wrong version is the format error exception (70 cycles,
-SP unchanged). Then it reads the last word (SP + 56) as a test: up to there a bus error is an ordinary one, whose RTE
-runs this RTE again; after it, a double fault. Then the other words, 26 reads in all, and 4 internal cycles. The
-instruction runs again from its start, in the same `step()`. The bus cycles it had completed before the fault are not
-made again: reads take their data from the frame, writes are skipped. The faulted cycle is run again at the frame's
-fault address (RR clear), or taken as done by the handler (RR set; 2 internal cycles): a read then takes its data from
-the data input buffer, or for an instruction fetch the instruction input buffer. A read-modify-write cycle (TAS) is run
-again whole: a failed write with RR clear runs the read again too; RR set on the read means both are done. An
-address error is repaired the same way: with RR set for a word at an odd address, a long word goes on to its other
-word, which faults in its turn. This holds for ordinary reads, writes and MOVE.L; the other instructions that check
-an odd address themselves (CMPM, ADDX, MOVES, jumps, ...) fault again. The clocks of the continued instruction are
-its own again, less its completed bus cycles.
-
-What the frame keeps for this (version 1):
-
-| Offset | Content |
-| --- | --- |
-| +26 | bit 15 0; 14 loop mode (kinds 0 and 3); bits 13-10 the version (1); 9 kind 1: out of STOP; 8-4 MOVEM to registers: the registers loaded; 4 kind 1: a level 7 interrupt; 3 kind 1: a trace; 2-0 the kind |
-| +28, +30 | the address of the instruction |
-| +32 | its first word |
-| +34 | IRC at its start |
-| +36 | SR at its start |
-| +38, +40 | the SSP at its start, less the end of this frame |
-| +42 | bits 7-0 the bus cycles completed, bits 15-8 how many of them were reads |
-| +44 to +56 | the data of those reads (MOVEM to registers: after the address of its first transfer); the DBcc in loop mode: the looped instruction at +56 |
-
-Kinds: 0 an instruction; 1 the exception processing between two instructions (an interrupt, a trace): RTE goes back to
-where it started, so an interrupt still requested is taken again, and a trace exception is taken again; an interrupt
-taken out of STOP (bit 9) goes on with the instruction after STOP, and a level 7 interrupt (bit 4), taken on the edge,
-is pending again (lost if its request has gone by then); 3 an instruction that had changed nothing yet (RTE reading its
-frame), run again whole by the next `step()`; 4 MOVEM to registers, which keeps the registers it has loaded and goes on
-after them. Kind 2, or any other value, is a frame that cannot be continued: RTE takes the format error.
-`tests/m68010_continuation_test` fails each bus cycle of every opcode, with RR clear and set, and finds that the log
-always fits.
-
-At a fault, D0-D7, A0-A6 and USP go back to their values at the start of the instruction (MOVEM to registers keeps those
-it has loaded), so the handler sees those. SSP cannot: the frame goes below where SSP is at the fault, or below its
-start value if that is lower and the instruction did not change the mode. RTE uses the registers the handler leaves and
-the SSP from the frame. If the handler changes a register that the instruction uses for an address, the cycles after the
-fault use the new value. RTE takes SR and PC from the internal words: a handler's change to the stacked SR (+0) or PC
-(+2) has no effect. Changed internal words give no defined result, apart from those that RTE checks (the format error).
-A cycle run again puts 24 bits on the bus. A fault address that the handler changes is used for the faulted word; for a
-word, an odd one is an address error. The other word of a long word keeps the instruction's own address (if that is odd,
-it takes its own address error, whose fault address the handler can change in turn), and a long word read at an odd
-address that the handler did word by word is written back with a check, so the write is an address error too. In
-supervisor mode, an instruction that pushes onto its own stack with -(A7) (MOVEM to -(A7), which moves A7 at its end,
-MOVE, ADDX, SUBX, ABCD, SBCD, bit and immediate operations) gets its frame below those operands (4 bytes for each -(A7),
-MOVEM its transfers), so that the frame overwrites nothing that it has pushed or has still to push; RTE gives A7 its
-value. Other data below SP in supervisor mode is not kept: the frame goes below SP and may overwrite it, as an
-interrupt's frame would (also on the chip). The manuals say nothing; this is our choice. MOVEM to registers that has
-loaded A7 in supervisor mode goes on with the loaded SSP. A continued instruction that was traced (T set at its start)
-takes the trace exception after the RTE. If a frame's instruction is itself an RTE whose frame is a format $8 frame, at
-most 8 of them run one in the other; then the format error.
-
-What is not a logged bus cycle happens again when the instruction runs again: the CPU space cycle of BKPT (its
-callback is called again) and the reset of RESET (`Bus::resetDevices()`). After a fault while an interrupt is
-stacked (kind 1), the interrupt is taken again only if it is still requested: a device that dropped its request after
-the acknowledge loses it.
-
-Loop mode (UM appendix A): a DBcc that branches back to the instruction just before it (displacement -4), not traced,
-with an instruction of UM Table A-1 there. The branch reads the instruction and the DBcc's first word again, as usual;
-if they are a loopable instruction and the same DBcc, loop mode starts there (A-2: the two "are each fetched twice when
-the loop is entered"), so the displacement word is read once and the next pass is already in loop mode. In loop mode
-the looped instruction and the DBcc make no instruction fetch, and each pass takes the cycles of the loop mode tables
-(waits added with `addCycles()` come on top). A pending interrupt is taken after the DBcc, not between the looped
-instruction and the DBcc (A-2; before loop mode, the two are ordinary instructions). The loop ends when the DBcc does
-not branch (it then reads the two words after it), and on any exception; when RTE goes on with the instruction after a
-bus or address error, it stays in loop mode, and the loop is not read again (A-2). The manuals leave open, and this
-core chooses: where the frame keeps the loop state (bit 14 of the word at +26, and for the DBcc the looped instruction
-at +56; RTE refuses a frame with bit 15 set), and the clocks of the pass that RTE goes on with: those of the table,
-counted from the end of the RTE. `CpuState` keeps the loop state; `setRegisters()`, `reset()` and `setModel()` to
-another model end the loop. Code that the looped instruction changes before the branch reads it is not looped; once in
-loop mode nothing is read, so a later change of the loop's three words is not seen.
-
-The 68020 is at its start (#14); for now it runs as the 68010 above, with these differences:
+The 68020 is at its start (#14); for now it runs as the 68010 ([docs/m68010.md](docs/m68010.md)), with these
+differences:
 
 - 32 address bits on the Bus (24 on the 68EC020). `setFastPage()` covers the first 16 MB; above, the 68020 has
   `setFastPage32()` with an extension block (below).
