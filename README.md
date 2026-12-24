@@ -808,7 +808,8 @@ A table search of the MMU takes the time of the formula of UM30 11-54 / 11-55, a
 access: 23 clocks (21 with a function code level), each long descriptor 6 + bus + max(bus - 4, 0) (2 less for a long
 page descriptor), each short one 3 + bus, the page descriptor after an indirect one 2 + 2 x bus (long) or 3 + bus
 (short), 3 for an early termination, each U bit written in a table descriptor 4 + max(bus - 3, 0), U or M in a page
-descriptor 2 + max(bus - 3, 0). bus is the clocks of the descriptor's first bus cycle with its wait states. This gives
+descriptor 2 + max(bus - 3, 0). bus is the clocks of the descriptor's first bus cycle with its wait states. A search
+after a write of the instruction ends that write: its wait states are no longer in the tail (a choice). This gives
 the times of UM30 11-57 but one: xSLLx without U and M bits takes 42, where the table prints 44 (all other rows of
 that column are 2 below the page column, as the formula gives).
 

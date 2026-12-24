@@ -1066,6 +1066,28 @@ void testTime() {
     }
 }
 
+// The loop of testTime() from the instruction cache (UM30 11-37 to 11-49; equation 11-2 with the tail of the
+// instruction before): MOVEQ 2; MOVE.L D0,(A1) 3, with the wait state of its asynchronous write (UM30 7-28, 11-19);
+// ADD.L D1,D0 2 - min(head 2, tail 1 + 1); SWAP 4; NOP 2; BRA 6. 18 clocks
+void testLoopClocks() {
+    const char* name = "68030: a loop from the instruction cache";
+    static const uint16_t loop[] = {0x7005, 0x2280, 0xd081, 0x4840, NOP, 0x60f4};
+    static Mem mem;
+    fill(mem);
+    m68k::Cpu cpu(&mem);
+    if (!expect(name, "setModel()", cpu.setModel(Model::M68030))) return;
+    start(cpu, mem, loop[0], loop[1], 0x2700, false);
+    for (int i = 0; i < 6; i++) mem.put(CODE + 2 * (uint32_t)i, 2, loop[i]);
+    ControlRegisters c;
+    cpu.getControlRegisters(c);
+    c.cacr = 1; // EI
+    expect(name, "setControlRegisters()", cpu.setControlRegisters(c));
+    for (int i = 0; i < 12; i++) cpu.step(); // two passes: the second from the cache
+    const unsigned long long before = (unsigned long long)cpu.cycles();
+    for (int i = 0; i < 6; i++) cpu.step();
+    check(name, "clocks of a pass", (unsigned long long)cpu.cycles() - before, 18);
+}
+
 int main() {
     if (!m68k::Cpu::modelAvailable(Model::M68030)) {
         printf("FAIL: the library was built without the MC68030\n");
@@ -1083,6 +1105,7 @@ int main() {
     testCpId0Dialog();
     testRunning();
     testTime();
+    testLoopClocks();
     testModelChangeInDialog();
     printf(failures ? "FAIL: m68030 model (%d failures)\n" : "PASS: m68030 model (%d failures)\n", failures);
     return failures ? 1 : 0;

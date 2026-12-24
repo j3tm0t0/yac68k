@@ -232,8 +232,11 @@ template <int MODEL> void Core<MODEL>::walkTime030(int what) {
     const int over4 = bus > 4 ? bus - 4 : 0, over3 = bus > 3 ? bus - 3 : 0;
     int clocks = 0;
     switch (what) {
-    case WALK_START: clocks = 7 + 8 + 8; break;
-    case WALK_START_FCL: clocks = 7 + 6 + 8; break;
+    case WALK_START:
+    case WALK_START_FCL:
+        t.writeWait030 = 0; // a write before it has ended: its wait states are not in the tail (a choice, README)
+        clocks = what == WALK_START ? 7 + 8 + 8 : 7 + 6 + 8;
+        break;
     case WALK_LONG: clocks = 6 + bus + over4; break;
     case WALK_LONG_PAGE: clocks = 6 + bus + over4 - 2; break;
     case WALK_SHORT: clocks = 3 + bus; break;

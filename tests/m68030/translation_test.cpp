@@ -790,8 +790,10 @@ void searchTime() {
         const unsigned long long search = (kind == PREFETCH ? 2 : 1) * (7 + 8 + 8 + 2 * (3 + 3));
         CHECK(clocks[0] == clocks[1] + search, "%s: %llu clocks, without the search %llu", names[kind], clocks[0],
               clocks[1]);
-        if (kind == PREFETCH) // the search does not change the tail: JSR's 0, and the wait state of its push (11-19)
-            CHECK(overlap[0] == 1 && overlap[1] == 1, "%s: overlap %d, %d", names[kind], overlap[0], overlap[1]);
+        // The search after the push ends the write: JSR's tail 0 without the wait state of its push (UM30 11-19
+        // rule 3a adds it only when the write is the instruction's last bus activity)
+        if (kind == PREFETCH)
+            CHECK(overlap[0] == 0 && overlap[1] == 1, "%s: overlap %d, %d", names[kind], overlap[0], overlap[1]);
     }
 }
 

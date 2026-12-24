@@ -40,8 +40,11 @@ Rows printed as they are, though doubtful, and used so:
 
 ## The examples
 
-`um30-examples.tsv` has the examples of 11.3 to 11.5 with their printed totals. The core gives them all (each
-instruction run twice, the second time measured, 32-bit synchronous ports), but for two:
+`um30-examples.tsv` has the examples of 11.3 to 11.5 with their printed totals. The core gives those with the code in
+the cache, 11-12 to 11-22 (the sequence run twice, the second time measured, 32-bit synchronous ports; in 11-22 the
+operand of AND's memory indirection on a page that CIIN keeps out of the data cache, so that its read misses as the
+example has it), but two. The examples of 11-9 and 11-10 (alignment, no cache) are not compared: their timelines place
+each prefetch, where the core charges a share of NCC - CC for each long word of code fetched. The two:
 
 - 11-12 (equation 11-1): 4 clocks where 6 are printed, by the SUBA.L row above.
 - 11-22 (data cache and 2 wait states): 47 clocks where 45 are printed. TAS's write has its 2 wait states, as every
