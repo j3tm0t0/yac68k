@@ -1664,3 +1664,14 @@
 - const uint32_t format = first >> 8 & 0xff;
 + const uint32_t format = first >> 16 & 0xff;
 @ fpu_060_test
+
+[68010: a fault while RTE takes the format error for a frame gives kind 2, with RTE's reads as a log]
+- ((traceAgain || fromStop) && frameKind != 1) || loopBad) {
++ ((traceAgain || fromStop) && frameKind != 1) || loopBad) {
++ istate_ &= ~IS_RESTART;
+@ m68010_test
+
+[68010: after a made-up RM frame on another instruction than TAS, a read goes to the fault address of an earlier frame]
+- if (faultMode_ == FAULT_SKIP_WRITE) faultAddr_ = addr;
++ (void)0;
+@ m68010_test
