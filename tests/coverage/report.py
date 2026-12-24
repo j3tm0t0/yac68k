@@ -23,8 +23,8 @@ import sys
 # only). The 68020's line F opcodes are its coprocessor instructions, counted in a row of their own.
 MODELS = {"68000": (45815, True), "68010": (46002, False), "68020": (50003, False)}
 # Declarations only, or data outside of functions, so llvm-cov does not list them
-NO_CODE = {"include/yac68k/detail/nodiscard.h", "include/yac68k/fpu_state.h", "src/fpu_arith.h",
-           "src/fpu_clocks.h", "src/fpu_tables.inc", "src/m68020_timing_data.inc"}
+NO_CODE = {"include/yac68k/detail/nodiscard.h", "include/yac68k/fpu_state.h", "include/yac68k/m68040_fpu.h",
+           "src/fpu_arith.h", "src/fpu_clocks.h", "src/fpu_tables.inc", "src/m68020_timing_data.inc"}
 SETS = {"unit": ["unit"], "unit+sst": ["unit", "sst"]}
 LINE = re.compile(r"^ *(\d+)\| *([0-9.]+[kMGTPEZY]?)?\|(.*)$")
 BRANCH = re.compile(r"^ *((?:\| *)*)Branch \((\d+):(\d+)\): \[(.*)\]$")

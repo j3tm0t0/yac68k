@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release-*'] # release-*: docs/release.md, "From a release branch"
   pull_request:
 
 permissions:
@@ -65,6 +65,14 @@ jobs:
           cd build-030
           ctest --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
+      - name: With the 68040 (YAC68K_WITH_68040, off by default), alone
+        run: |
+          set -o pipefail
+          cmake -S . -B build-040 -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68040=ON
+          cmake --build build-040 --parallel
+          cd build-040
+          ctest --no-tests=error --output-on-failure | tee ctest.log
+          if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
       - name: Bench
         run: |
           {
@@ -91,7 +99,7 @@ jobs:
             src/m68k.cpp src/m68k_state.cpp examples/hello.cpp -o build/hello11
           build/hello11
           # Every test, the SST runner, the FPU sources and the examples, so that a new file needs no change here
-          for f in tests/*_test.cpp tests/sst/sst_runner.cpp src/fpu*.cpp src/mc68881.cpp examples/*.cpp; do
+          for f in tests/*_test.cpp tests/sst/sst_runner.cpp src/fpu*.cpp src/mc68881.cpp src/m68040_fpu.cpp examples/*.cpp; do
             inc=-Iinclude
             case $f in
               # They need GNU MPFR, which this job does not install
@@ -206,11 +214,12 @@ jobs:
       - name: Build
         id: build
         run: |
-          # With the 68010, 68020 and 68030 (unless models is OFF), so that their unit tests run with most compilers and
+          # With the 68010 to the 68040 (unless models is OFF), so that their unit tests run with most compilers and
           # the 68000 is checked in a build with more than one model
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DYAC68K_SST_DIR="$PWD/build-sst/m68000" \
             -DCMAKE_CXX_FLAGS="${{ matrix.cxxflags }}" -DYAC68K_WITH_68010=${{ matrix.models || 'ON' }} \
-            -DYAC68K_WITH_68020=${{ matrix.models || 'ON' }} -DYAC68K_WITH_68030=${{ matrix.models || 'ON' }}
+            -DYAC68K_WITH_68020=${{ matrix.models || 'ON' }} -DYAC68K_WITH_68030=${{ matrix.models || 'ON' }} \
+            -DYAC68K_WITH_68040=${{ matrix.models || 'ON' }}
           cmake --build build --parallel
       - name: Unit tests
         run: |
@@ -303,7 +312,8 @@ jobs:
         run: |
           flags="-O1 -fsanitize=address,undefined,local-bounds -fno-sanitize-recover=all -fno-omit-frame-pointer"
           cmake -S . -B build -DCMAKE_CXX_COMPILER=clang++-18 -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_CXX_FLAGS=$flags" \
-            -DYAC68K_SST_DIR="$PWD/build-sst/m68000" -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON -DYAC68K_WITH_68030=ON
+            -DYAC68K_SST_DIR="$PWD/build-sst/m68000" -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON \
+            -DYAC68K_WITH_68030=ON -DYAC68K_WITH_68040=ON
           cmake --build build --parallel
       - name: Test
         env:
@@ -387,7 +397,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build
         run: |
-          cmake -S . -B build ${{ matrix.toolset }} -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON -DYAC68K_WITH_68030=ON
+          cmake -S . -B build ${{ matrix.toolset }} -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON \
+            -DYAC68K_WITH_68030=ON -DYAC68K_WITH_68040=ON
           cmake --build build --config Release --parallel
       - name: Test
         run: |

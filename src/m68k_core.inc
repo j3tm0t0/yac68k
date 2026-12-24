@@ -16,6 +16,7 @@ template <int MODEL> uint16_t Core<MODEL>::timeRows_[MODEL >= 2 ? MAX_HANDLERS :
 #if __cplusplus < 201703L
 template <int MODEL> constexpr int Core<MODEL>::MAX_HANDLERS;
 template <int MODEL> constexpr uint64_t Core<MODEL>::RUN_SLACK;
+template <int MODEL> constexpr bool Core<MODEL>::HAS_COP;
 #endif
 
 // ---------------------------------------------------------------- bus access
@@ -79,7 +80,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::writeByteRaw(uint32_t addr, ui
 // prog = true: a PC-relative operand read (with the program space FC)
 template <int MODEL> template <int S> YAC68K_HOT uint32_t Core<MODEL>::read(uint32_t addr, bool prog) {
     if (MODEL == 1) cycleKind_ = (uint8_t)(CYCLE_DATA | (S == 1 ? CYCLE_BYTE : 0) | (prog ? CYCLE_PROG : 0));
-    int fc = prog ? fcProg() : fcData();
+    int fc = prog && MODEL != 4 ? fcProg() : fcData(); // 68040: operands are data references (UM40 8-28)
     if (MODEL >= 2) return readCycles<S>(addr, fc);
     if (S == 1) return readByteRaw(addr, fc);
     // 68010: a replayed word, or one run again at the frame's fault address (checked there), is not checked here
@@ -160,6 +161,7 @@ template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::fetch(uint32_t addr) {
 
 // Take the extension word in IRC and read the next word into IRC
 template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::readExt() {
+    useWord(pc_ + 2);
     uint16_t v = irc_;
     pc_ += 2;
     irc_ = fetch(pc_ + 2);
@@ -187,6 +189,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::prefetch() {
 // from the space that the new SR selects (UM 2-3), so its holding register is emptied
 template <int MODEL> void Core<MODEL>::refetch() {
     if (MODEL >= 2) holdKey_ = 0;
+    if (MODEL == 4) forgetFetch040();
     pc_ += 2;
     ird_ = fetch(pc_);
     irc_ = fetch(pc_ + 2);
@@ -228,6 +231,7 @@ template <int MODEL> void Core<MODEL>::push32(uint32_t v) {
 
 template <int MODEL> uint32_t Core<MODEL>::readPredecLong(int reg) {
     if (MODEL >= 2) {
+        remember040(reg);
         a_[reg] -= 4;
         return read<4>(a_[reg]);
     }
@@ -259,7 +263,6 @@ template <int MODEL> void Core<MODEL>::exception(int vector, uint32_t pushPc, in
     if (MODEL == 1) saveSys();
     setSupervisor(true);
     tflag_ = false;
-    if (MODEL >= 2) t0flag_ = false;
     idle(idleBefore);
     if (MODEL >= 1) {
         // 68010: the 4-word format $0 frame, with the format / vector offset word at SP + 6. The manuals do not give
@@ -280,7 +283,10 @@ template <int MODEL> void Core<MODEL>::privilegeViolation() {
     noTrace_ = true;
     exception(8, pc_, 4);
 }
-template <int MODEL> void Core<MODEL>::illegal(uint16_t) { exception(4, pc_, 4); }
+template <int MODEL> void Core<MODEL>::illegal(uint16_t) {
+    pageEnd040();
+    exception(4, pc_, 4);
+}
 
 template <int MODEL> void Core<MODEL>::interrupt(int level) {
     if (MODEL == 1) endLoop();
@@ -290,7 +296,6 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
     if (MODEL == 1) saveSys();
     setSupervisor(true);
     tflag_ = false;
-    if (MODEL >= 2) t0flag_ = false; // the M bit and the throwaway frame: M10.7
     imask_ = level;
     updateAttention();
     idle(MODEL >= 1 ? 4 : 6); // 68010: 46 with the extra write of the format word (UM Table 9-19)
@@ -321,6 +326,7 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
 
 // Group 0 (bus error, address error). Abort the instruction with longjmp
 template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool write, int fc) {
+    if (MODEL == 4 && !inGroup0_) restart040(); // frame $7 (src/m68040_fault.inc)
     if (MODEL >= 2 && busLocked_) lockBus(false); // a bus error in CAS, CAS2 or TAS ends the locked sequence
     if (inGroup0_) {
         // Another one during exception processing is a double fault: the CPU halts
@@ -688,12 +694,19 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
 }
 
 template <int MODEL> void Core<MODEL>::addressError(uint32_t addr, bool write, bool prog) {
+    if (MODEL == 4 && !inGroup0_) addressError040(addr); // src/m68040_core.inc
     idle(4); // a bus cycle to an odd address takes 4 cycles too, without asserting AS (68020: in the fault's time)
     group0(3, addr, write, prog ? fcProg() : fcData());
 }
 
 template <int MODEL> void Core<MODEL>::busError(uint32_t addr, bool write, int fc) {
     if (inIack_ || (MODEL == 3 && inWalk_)) YAC68K_LONGJMP(iackAbort_, 1); // (a table search shares the jmp_buf)
+    if (MODEL == 3 && fillSlot_) {
+        // A bus error in the read that fills a cache entry marks the entry invalid (UM30 6-15, 7-83), unless CIOUT
+        // kept the cache out of it
+        if (!xlatCi_) cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
+        fillSlot_ = 0;
+    }
     group0(2, addr, write, fc);
 }
 
@@ -703,6 +716,8 @@ template <int MODEL> void Core<MODEL>::reset() {
     vbr_ = 0; // the vectors are read from address 0 (68010 and later; on the 68000 it is always 0. SFC and DFC: the
               // manuals say nothing, they keep their values)
     halted_ = stopped_ = false;
+    failedFetch_ = 0;
+    failedFetchAtc_ = false;
     inGroup0_ = false;
     if (MODEL == 1) endContinuation();
     faultPcSet_ = false;
@@ -719,7 +734,8 @@ template <int MODEL> void Core<MODEL>::reset() {
         invalidateCache(); // UM 4-3: all valid bits cleared; and the holding register
         copState_ = COP_NONE; // a coprocessor instruction that waited is given up
     }
-    if (MODEL >= 3) {
+    if (MODEL == 4) reset040(); // src/m68040_core.inc
+    if (MODEL == 3) {
         // 68030 (UM 9-61, 9-57): E of TC, TT0 and TT1 cleared, so that addresses are not translated. CACR's enable,
         // freeze, burst and write allocate bits are cleared above (UM 6-20). The other MMU fields keep their values,
         // and the ATC is not flushed (UM 9-61)
@@ -740,9 +756,10 @@ template <int MODEL> void Core<MODEL>::reset() {
     inGroup0_ = true;
     idle(16);
     uint32_t sp, pc;
-    if (MODEL >= 2) { // two long reads
-        sp = readCycles<4>(0, FC_SUPER_PROG);
-        pc = readCycles<4>(4, FC_SUPER_PROG);
+    if (MODEL >= 2) { // two long reads; on the 68040 of data, as for the other vectors (UM40 8-4)
+        const int fc = MODEL == 4 ? FC_SUPER_DATA : FC_SUPER_PROG;
+        sp = readCycles<4>(0, fc);
+        pc = readCycles<4>(4, fc);
     } else {
         uint32_t hi = readWordRaw(0, FC_SUPER_PROG);
         sp = (hi << 16) | readWordRaw(2, FC_SUPER_PROG);
@@ -772,6 +789,19 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         cycles_ += 4;
         return ATTEND_DONE;
     }
+    // 68040: an opcode whose fetch failed comes before an interrupt (UM40 Table 8-4)
+    if (MODEL == 4 && failedFetch_ && !stopped_) needOpcode040(); // src/m68040_fault.inc
+    // A fetch that failed on the 68040, before a change of the model: the new model fetches the instruction again
+    if (MODEL != 4 && failedFetch_) {
+        failedFetch_ = 0;
+        failedFetchAtc_ = false;
+        updateAttention();
+        if (!stopped_) {
+            setFaultPc(pc_);
+            pc_ -= 2;
+            refetch();
+        }
+    }
     // Interrupts: level 7 is taken on the edge (NMI)
     if (ipl_ != lastIpl_) {
         if (ipl_ == 7) nmiPending_ = true;
@@ -779,7 +809,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
     }
     bool ranDbcc = false;
     // 68020: a coprocessor instruction that waits with IA = 0 takes no interrupt before it goes on
-    if ((ipl_ > imask_ || nmiPending_) && !(MODEL >= 2 && copState_ && !copInterrupts_)) {
+    if ((ipl_ > imask_ || nmiPending_) && !(HAS_COP && copState_ && !copInterrupts_)) {
         // 68010 loop mode: not between the looped instruction and the DBcc (UM appendix A); the DBcc runs first, in
         // the same step. Before loop mode the two are ordinary instructions
         if (MODEL == 1 && loopActive_ && (ird_ & 0xf0f8) == 0x50c8) {
@@ -812,7 +842,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         idle(4);
         return ATTEND_DONE;
     }
-    if (MODEL >= 2 && copState_) { // the next step of a coprocessor instruction (src/m68020_cop.inc)
+    if (HAS_COP && copState_) { // the next step of a coprocessor instruction (src/m68020_cop.inc)
         beginTiming020(); // a unit without a row (src/m68020_timing.inc)
         t020_.op = copOp_;
         copResume();
@@ -847,6 +877,10 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     }
     handlers_[index_[op]](this, op);
     if (MODEL >= 2) endInstr020();
+    if (MODEL == 4 && writeFaults_) { // the access error, before the trace (src/m68040_fault.inc)
+        finishWrites040(trace && traced020());
+        return true;
+    }
     if (trace && !noTrace_ && (MODEL < 2 || traced020())) { // 68020: T0 traces only a change of flow
         if (MODEL == 1) {
             beginInstruction(); // a fault in it: the instruction is done; RTE goes on after it, with the trace
@@ -908,6 +942,7 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::ea(int mode, int reg
         return a_[reg];
     case 3: {
         uint32_t a = a_[reg];
+        remember040(reg);
         // Long (An)+ with an odd address: An is not advanced, and the access that follows gives an address error
         if (S == 4 && oddFault(a)) return a;
         a_[reg] += (S == 1 && reg == 7) ? 2 : S;
@@ -915,6 +950,7 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::ea(int mode, int reg
     }
     case 4:
         idle(pdIdle);
+        remember040(reg);
         a_[reg] -= (S == 1 && reg == 7) ? 2 : S;
         if (S != 4) setFaultPc(pc_ + 4); // byte / word -(An): PC advances while An decrements (bytes: bus errors only)
         return a_[reg];
@@ -1126,10 +1162,14 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 
 #include "m68020_bus.inc"
 #include "m68020_cache.inc"
+#include "m68030_cache.inc"
 #include "m68020_ea.inc"
 #include "m68020_exc.inc"
 #include "m68020_cop.inc"
 #include "m68020_timing.inc"
 #include "m68030_mmu.inc"
+#include "m68040_core.inc"
+#include "m68040_fault.inc"
+#include "m68040_mmu.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

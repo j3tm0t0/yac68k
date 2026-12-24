@@ -1,6 +1,8 @@
 // yac68k internal: the instruction code of one CPU model, as a class template over the model
 #pragma once
 
+#include "yac68k/m68040.h"
+#include "yac68k/m68040_fpu.h"
 #include "yac68k/m68k.h"
 #include "yac68k/m68k_internal.h"
 
@@ -21,7 +23,8 @@
 namespace m68k {
 namespace detail {
 
-// MODEL: 0 for the MC68000, 1 for the MC68010, 2 for the MC68020 and MC68EC020. Core<MODEL> adds no data members to
+// MODEL: 0 for the MC68000, 1 for the MC68010, 2 for the MC68020 and MC68EC020, 3 for the MC68030, 4 for the MC68040.
+// Core<MODEL> adds no data members to
 // CpuCore, so that Cpu can hold any model's core in the same storage. MODEL >= 1 is code for the 68010 and later;
 // where the 68020 differs from the 68010, the code tests MODEL == 1 or MODEL >= 2.
 template <int MODEL> class Core : public CpuCore {
@@ -91,6 +94,7 @@ public:
     YAC68K_HOT uint16_t fetch(uint32_t addr);
     uint16_t fetch020(uint32_t addr);
     uint32_t fetchLong020(uint32_t addr, int fc);
+    YAC68K_NOINLINE uint32_t fetchLong030(uint32_t addr, int fc);
     // 68020 bus cycles (src/m68020_bus.inc)
     struct CycleClass {
         int width;           // 8, 16, 32, or 0: no class width
@@ -123,6 +127,7 @@ public:
             holdKey_ = 0;
             flow_ = true;
         }
+        if (MODEL == 4) forgetFetch040();
     }
     void jumpVector(uint32_t addr);
     void push32(uint32_t v);
@@ -372,6 +377,7 @@ public:
     void rte020();
 
     // ---- 68020 coprocessor interface (src/m68020_cop.inc) ----
+    static constexpr bool HAS_COP = MODEL == 2 || MODEL == 3; // the 68040 has none
     void opCpGen(uint16_t op);
     void opCpBcc(uint16_t op);
     void opCpScc(uint16_t op);
@@ -396,6 +402,7 @@ public:
     void opPload(uint16_t op, uint16_t w);
     void opPtest(uint16_t op, uint16_t w);
     int atcFind(uint32_t la, int fc) const;
+    YAC68K_NOINLINE bool atcBlocks(uint32_t la, int fc) const;
     YAC68K_HOT uint32_t translate(uint32_t la, int fc, bool write, bool rmw);
     YAC68K_NOINLINE uint32_t translateSlow(uint32_t la, int fc, bool write, bool rmw);
     static bool ttMatch(uint32_t tt, uint32_t la, int fc, bool write, bool rmw);
@@ -416,6 +423,97 @@ public:
         walkLock();
         writeCycles<4, true, false>(pa, v, FC_SUPER_DATA);
     }
+    // 68040, the integer part (src/m68040_core.inc, src/m68040_ops.inc)
+    static int pieceBytes040(uint32_t addr, int left);
+    static bool syncTraced040(uint16_t op);
+    [[noreturn]] void addressError040(uint32_t addr);
+    void powerOn040();
+    void reset040();
+    void movec040(uint16_t op);
+    void bkpt040(uint16_t op);
+    void dbcc040(uint16_t op);
+    void opPrivileged040(uint16_t op);
+    // 68040, bus errors (src/m68040_fault.inc)
+    static constexpr uint32_t UNDO_COUNT = 3, UNDO_CCR = 0x1000, UNDO_SYSTEM = 0x2000, UNDO_TRACE = 0x4000,
+                              UNDO_INTERRUPT = 0x8000, UNDO_FIELD = 0x10000, UNDO_MOVEM = 0x20000,
+                              UNDO_RESUME = 0x40000;
+    static constexpr uint32_t SSW_CP = 0x8000, SSW_CU = 0x4000, SSW_CT = 0x2000, SSW_CM = 0x1000, SSW_MA = 0x800,
+                              SSW_ATC = 0x400, SSW_LK = 0x200, SSW_RW = 0x100;
+    void remember040(int reg);
+    void rememberCcr040();
+    void rememberSystem040(uint32_t pc);
+    void undoInstr040();
+    void noteAccess040(uint32_t addr, int size, uint32_t v, int fc, bool write);
+    template <int S, bool FAST> uint32_t readCycles040(uint32_t addr, int fc);
+    template <int S, bool FAST> void writeCycles040(uint32_t addr, uint32_t v, int fc);
+    void writeRest040(uint32_t addr, uint32_t v, int left, int fc, bool fast);
+    bool tryWrite040(uint32_t addr, uint32_t v, int left, int fc, bool fast);
+    void addWrite040(uint32_t addr, int size, uint32_t v, int fc, uint8_t why = 0);
+    template <int S> void writeRestart(uint32_t addr, uint32_t v);
+    uint32_t tasTranslate040(uint32_t addr);
+    void tasWrite040(uint32_t addr, uint32_t pa, uint8_t v);
+    void bfWrite040(uint32_t addr, int n, uint64_t v);
+    bool fetchLong040(uint32_t addr, int fc);
+    bool fetchPhysical040(uint32_t pa, int fc);
+    bool tryFetch040(uint32_t pa, int fc);
+    void failFetch040(uint32_t addr, int fc, bool atc);
+    // The word at addr is used next (a word that is taken from IRC). Nothing on the other models
+    void useWord(uint32_t addr) {
+        if (MODEL == 4 && failedFetch_) needWord040(addr);
+    }
+    void needWord040(uint32_t addr);
+    void needOpcode040();
+    void pageEnd040();
+    void forgetFetch040() {
+        if (!failedFetch_) return;
+        failedFetch_ = 0;
+        failedFetchAtc_ = false;
+        updateSlow040();
+        updateAttention();
+    }
+    // 68040, address translation (src/m68040_mmu.inc)
+    uint32_t pageSize040() const { return unit040_->mmu_.tc & 0x4000 ? 0x2000 : 0x1000; }
+    bool translate040(uint32_t la, int fc, bool write, uint32_t& pa);
+    uint32_t searchTables040(uint32_t la, int fc, bool write);
+    bool walkRead040(uint32_t pa, uint32_t& d);
+    uint32_t readPart040(uint32_t pa, int left, int fc, bool fast);
+    uint8_t locate040(uint32_t addr, int size, int fc, bool write);
+    [[noreturn]] void atcFault040(uint8_t why);
+    YAC68K_NOINLINE uint32_t readTranslated040(uint32_t addr, int size, int fc, bool fast);
+    YAC68K_NOINLINE void writeSlow040(uint32_t addr, uint32_t v, int size, int fc, bool fast);
+    YAC68K_NOINLINE bool fetchSlow040(uint32_t addr, int fc);
+    YAC68K_NOINLINE void writeRestartTranslated040();
+    void checkFrame040(uint32_t addr, int n);
+    void checkLocked040(uint32_t addr, int size);
+    static uint32_t transfer040(const M68040Unit::Access& a);
+    void accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const M68040Unit::Access& a,
+                        const M68040Unit::Access* w1, const M68040Unit::Access* w3);
+    [[noreturn]] void restart040();
+    void finishWrites040(bool trace);
+    [[noreturn]] void restartPush040();
+    void rteAccess040(uint32_t sp, uint32_t hi, uint32_t lo);
+    void resumeMovem040(uint32_t ea);
+    template <int S> uint32_t movemEa040(int mode, int reg);
+    void skipEa040(int mode, int reg);
+    // 68040, the FP instructions (src/m68040_fp.inc)
+    void fpException040(int format, int vector, uint32_t pc, uint32_t address);
+    bool fpRte040(uint32_t sp, uint16_t sr, uint32_t pc);
+    void fpUndo040();
+    static uint32_t fpStep040(uint16_t op, int len);
+    uint32_t fpAddress040(uint16_t op, int len);
+    void fpFinishAn040(uint16_t op, int len);
+    uint32_t fpRead040(uint16_t op, int len, uint32_t* data);
+    void fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data);
+    void fpMovem040(uint16_t op, uint16_t word);
+    bool fpPending040();
+    bool fpCondition040(uint16_t predicate, bool& result);
+    void opFpGeneral040(uint16_t op);
+    void opFpBcc040(uint16_t op);
+    void opFpDbcc040(uint16_t op);
+    void opFpScc040(uint16_t op);
+    void opFpTrapcc040(uint16_t op);
+    void opFsave040(uint16_t op);
+    void opFrestore040(uint16_t op);
     void copBegin(uint16_t op);
     uint32_t copAddr(int cir) const;
     bool copFirstAccess(int cir, bool write, uint32_t& v);
@@ -452,8 +550,8 @@ struct Table68000 {
     static Handler lineF();
 };
 
-// The same for the MC68010, MC68020 (and 68EC020) and MC68030. Declared in every build, defined only in builds with
-// YAC68K_WITH_68010, YAC68K_WITH_68020 or YAC68K_WITH_68030. A table is built when a Cpu first becomes that model
+// The same for the MC68010, MC68020 (and 68EC020), MC68030 and MC68040. Declared in every build, defined only in builds
+// with YAC68K_WITH_68010, _68020, _68030 or _68040. A table is built when a Cpu first becomes that model
 #define YAC68K_TABLE_STRUCT(T, M)                                                                                      \
     struct T {                                                                                                         \
         using Handler = Core<M>::Handler;                                                                              \
@@ -469,6 +567,7 @@ struct Table68000 {
 YAC68K_TABLE_STRUCT(Table68010, 1);
 YAC68K_TABLE_STRUCT(Table68020, 2);
 YAC68K_TABLE_STRUCT(Table68030, 3);
+YAC68K_TABLE_STRUCT(Table68040, 4);
 #undef YAC68K_TABLE_STRUCT
 
 } // namespace detail

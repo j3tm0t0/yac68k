@@ -716,6 +716,9 @@ void testMmuState() {
     expect(name, "loadState() into a 68030", b.loadState(st));
     expect(name, "a 68030 keeps its own MMU registers", sameMmu(mmuOf(b), w));
     expect(name, "loadState() into itself", a.loadState(st));
+    st.version = 5; // 1.1.0, which had no 68030
+    expect(name, "a version 5 state of a 68030 is refused", !a.loadState(st));
+    st.version = m68k::CpuState::VERSION;
     expect(name, "into itself: kept", sameMmu(mmuOf(a), v));
     if (expect(name, "loadState() into a 68000", c.loadState(st))) {
         check(name, "model after loadState()", (unsigned long long)c.model(), (unsigned long long)Model::M68030);
@@ -723,7 +726,7 @@ void testMmuState() {
     }
 }
 
-// ---- The 68030 and the 68020's cache functions (README: its caches are not there yet) ----
+// ---- The 68030 and the 68020's cache functions (README: CDIS works, the saved cache state not yet, #146) ----
 
 // ---- Running a 68030: run(), a bus error, 32 address bits (README: as the 68020) ----
 
@@ -807,7 +810,9 @@ void testNoCache() {
     m68k::Cpu cpu(&mem);
     if (!cpu.setModel(Model::M68030)) return;
     const char* name = "68030 cache functions";
-    expect(name, "setCacheDisabled() accepted", !cpu.setCacheDisabled(true));
+    // CDIS disables the on-chip caches of the 68030 too (UM30 5-10, 6-3)
+    expect(name, "setCacheDisabled() refused", cpu.setCacheDisabled(true));
+    expect(name, "setCacheDisabled(false) refused", cpu.setCacheDisabled(false));
     static m68k::CacheState cs;
     memset(&cs, 0, sizeof cs);
     expect(name, "saveCacheState() accepted", !cpu.saveCacheState(cs));

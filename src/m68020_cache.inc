@@ -17,7 +17,11 @@ template <int MODEL> uint16_t Core<MODEL>::fetch020(uint32_t addr) {
     const int fc = fcProg();
     const uint32_t key = (addr & ~3u) | HOLD_VALID | (uint32_t)(fc >> 2);
     if (holdKey_ != key) {
-        holdData_ = fetchLong020(addr & ~3u, fc);
+        if (MODEL == 4) {
+            if (!fetchLong040(addr & ~3u, fc)) return 0; // src/m68040_fault.inc
+        } else {
+            holdData_ = fetchLong020(addr & ~3u, fc);
+        }
         holdKey_ = key;
     }
     return (uint16_t)((addr & 2) ? holdData_ : holdData_ >> 16);
@@ -25,9 +29,10 @@ template <int MODEL> uint16_t Core<MODEL>::fetch020(uint32_t addr) {
 
 // The long word at addr (a multiple of 4): from the cache, or from the Bus. A bus error leaves the entry as it was
 template <int MODEL> uint32_t Core<MODEL>::fetchLong020(uint32_t addr, int fc) {
+    if (MODEL == 3 && (cacr_ & 1) && !cacheDisabled_) return fetchLong030(addr, fc); // src/m68030_cache.inc
     DirectCache<64, 1>& c = cache_.inst020;
     const uint32_t tag = (addr & ~0xffu) | (uint32_t)(fc >> 2);
-    const bool on = MODEL == 2 && (cacr_ & 1) && !cacheDisabled_; // the 68030: its own caches come with M12.7
+    const bool on = MODEL == 2 && (cacr_ & 1) && !cacheDisabled_;
     if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
     t020_.fetching = true; // the timing counts it as a prefetch (a bus error ends the unit, which clears this)
     const uint32_t v = readCycles<4>(addr, fc);

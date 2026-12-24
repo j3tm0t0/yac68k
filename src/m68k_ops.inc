@@ -75,8 +75,10 @@ template <int MODEL> template <int S, bool SUB> void Core<MODEL>::opAddxSubx(uin
         s = readPredecLong(ry);
         d = readPredecLong(rx);
     } else {
+        remember040(ry);
         a_[ry] -= (S == 1 && ry == 7) ? 2 : S;
         s = read<S>(a_[ry]);
+        remember040(rx);
         a_[rx] -= (S == 1 && rx == 7) ? 2 : S;
         d = read<S>(a_[rx]);
     }
@@ -288,6 +290,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMove(uint16_t op) {
     if (dmode == 7 && dreg == 1 && !isRegOrImm(smode, sreg)) {
         // Memory source and absolute long destination: write with the low word still in IRC, then refill
         uint32_t hi = readExt();
+        useWord(pc_ + 2);
         uint32_t daddr = (hi << 16) | irc_;
         if (S == 4 && oddFault(daddr)) moveLongWriteFault(daddr, v, smode, sreg, dmode, true);
         setNZ<S>(v);
@@ -415,6 +418,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
         v = (uint8_t)g;
     } else {
         if (MODEL < 2) cycles_ += 4; // the 68020 counts it in tasWaits()
+        if (MODEL == 4) a = tasTranslate040(addr); // src/m68040_fault.inc
         if (MODEL >= 2) lockBus(true); // 68020: a read-modify-write cycle with RMC (UM 5-39, Figure 5-30)
         if (MODEL == 3) a = translate(a, fcData(), false, true); // 68030: one translation for both cycles
         if (MODEL >= 2) tasWaits(a, false);
@@ -431,7 +435,10 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     if (!(MODEL == 1 && replaying() && gateWrite(a, false))) {
         if (MODEL < 2) cycles_ += 4;
         if (MODEL >= 2) tasWaits(a, true);
-        bus_->tasWrite(a & busMask(), v | 0x80, fcData());
+        if (MODEL == 4)
+            tasWrite040(addr, a, v | 0x80);
+        else
+            bus_->tasWrite(a & busMask(), v | 0x80, fcData());
         noteWrite();
     }
     if (MODEL >= 2) lockBus(false);
@@ -594,6 +601,7 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
         privilegeViolation();
         return;
     }
+    if (MODEL == 4) return movec040(op); // src/m68040_ops.inc
     uint16_t ext = irc_;
     int code = ext & 0xfff;
     // The 68020 adds CACR ($002), CAAR ($802), MSP ($803) and ISP ($804)
@@ -677,9 +685,12 @@ template <int MODEL> template <int S> void Core<MODEL>::moves020(uint32_t addr, 
     const int r = (ext >> 12) & 7;
     const uint32_t a = addr & busMask();
     const uint32_t mask = S == 1 ? 0xff : S == 2 ? 0xffff : 0xffffffff;
+    // 68040 (src/m68040_ops.inc): the program spaces become the data spaces, and no function code is a CPU space access
+    if (MODEL == 4 && (fc == FC_USER_PROG || fc == FC_SUPER_PROG)) fc--;
+    const bool cpuSpace = MODEL != 4 && fc == 7;
     if (toMem) {
         const uint32_t v = ((ext & 0x8000) ? a_[r] : d_[r]) & mask;
-        if (fc != 7) {
+        if (!cpuSpace) {
             writeCycles<S, false>(a, v, fc);
         } else {
             plainCycle(true);
@@ -688,7 +699,7 @@ template <int MODEL> template <int S> void Core<MODEL>::moves020(uint32_t addr, 
         return;
     }
     uint32_t v = 0;
-    if (fc != 7) {
+    if (!cpuSpace) {
         v = readCycles<S, false>(a, fc);
     } else {
         plainCycle(false);
@@ -760,26 +771,28 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovemToMem(uint16_t op
     if (MODEL >= 2) t020_.n = (uint16_t)popcount16(mask); // the timing's n
     setFaultPc(pc_ + 4);
     if (mode == 4) {
-        uint32_t addr = a_[reg];
+        uint32_t addr = MODEL == 4 ? movemEa040<S>(mode, reg) : a_[reg];
         for (int i = 0; i < 16; i++) {
             if (!(mask & (1 << i))) continue;
             int r = 15 - i;
             uint32_t v = r < 8 ? d_[r] : a_[r - 8];
             if (MODEL >= 2 && r == reg + 8) v = a_[reg] - S; // 68020: An in the list is stored as An - size (PRM 4-128)
             addr -= S;
-            if (S == 4)
+            if (MODEL == 4)
+                writeRestart<S>(addr, v); // src/m68040_fault.inc
+            else if (S == 4)
                 writeLongLowFirst<4>(addr, v);
             else
                 write<2>(addr, v);
         }
         a_[reg] = addr;
     } else {
-        uint32_t addr = ea<S>(mode, reg);
+        uint32_t addr = MODEL == 4 ? movemEa040<S>(mode, reg) : ea<S>(mode, reg);
         setFaultPc(pc_ + 4);
         for (int r = 0; r < 16; r++) {
             if (!(mask & (1 << r))) continue;
             uint32_t v = r < 8 ? d_[r] : a_[r - 8];
-            write<S>(addr, v);
+            writeRestart<S>(addr, v);
             addr += S;
         }
     }
@@ -790,7 +803,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovemToReg(uint16_t op
     int mode = MODE, reg = REG;
     uint16_t mask = readExt();
     if (MODEL >= 2) t020_.n = (uint16_t)popcount16(mask);
-    uint32_t addr = (mode == 3) ? a_[reg] : ea<S>(mode, reg);
+    uint32_t addr = MODEL == 4 ? movemEa040<S>(mode, reg) : (mode == 3) ? a_[reg] : ea<S>(mode, reg);
     setFaultPc(pc_ + 4);
     const bool pcRel = mode == 7 && (reg == 2 || reg == 3);
     // 68010: after RTE of a bus or address error, the registers loaded before it are skipped. A fault keeps those it
@@ -865,7 +878,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovep(uint16_t op) {
         uint32_t v = d_[dx];
         for (int i = 0; i < S; i++) {
             if (MODEL >= 2) {
-                write<1>(addr + 2 * i, v >> (8 * (S - 1 - i)));
+                writeRestart<1>(addr + 2 * i, v >> (8 * (S - 1 - i)));
                 continue;
             }
             if (MODEL == 1) cycleKind_ = CYCLE_BYTE | (i & 1 ? 0 : CYCLE_HB);
@@ -881,7 +894,10 @@ template <int MODEL> void Core<MODEL>::opBcc(uint16_t op) {
     int cc = (op >> 8) & 15;
     uint32_t disp = sext8(op);
     bool word = (op & 0xff) == 0;
-    if (word) disp = sext16(irc_);
+    if (word) {
+        useWord(pc_ + 2);
+        disp = sext16(irc_);
+    }
     if (MODEL >= 2 && (op & 0xff) == 0xff) { // 68020: a 32-bit displacement follows (PRM 4-25)
         bccLong(op);
         return;
@@ -890,11 +906,13 @@ template <int MODEL> void Core<MODEL>::opBcc(uint16_t op) {
     if (cc == 1) { // BSR
         uint32_t ret = pc_ + (word ? 4 : 2);
         idle(2);
+        remember040(7);
         push32(ret);
         setFaultPc(target); // if the target is odd, the stacked PC is the target
         jump(target);
         return;
     }
+    if (MODEL == 4 && (target & 1)) addressError(target, false, true); // also when not taken (src/m68040_core.inc)
     if (cond(cc)) {
         idle(2);
         jump(target);
@@ -1007,6 +1025,7 @@ template <int MODEL> void Core<MODEL>::opDbcc(uint16_t op) {
         opDbccLoop(op);
         return;
     }
+    if (MODEL == 4) return dbcc040(op); // src/m68040_ops.inc
     int reg = REG;
     if (cond((op >> 8) & 15)) {
         idle(MODEL >= 1 ? 2 : 4); // 68010: 10 (Table 9-15)
@@ -1083,6 +1102,11 @@ template <int MODEL> void Core<MODEL>::opJsr(uint16_t op) {
         t = eaControlJump(mode, reg);
         ret = pc_ + 2 + 2 * jumpExtWords(mode, reg);
     }
+    if (MODEL == 4 && (t & 1)) { // the push is done when the address error is taken (src/m68040_core.inc)
+        remember040(7);
+        push32(ret);
+        addressError(t, false, true);
+    }
     setFaultPc(ret);
     // First word of the target, push of the return address, second word of the target.
     // An odd target or a bus error on the first word comes before the push (the stacked PC is the return address)
@@ -1103,6 +1127,7 @@ template <int MODEL> void Core<MODEL>::opRts(uint16_t) {
 // return address and the two words at the target; the displacement is already in IRC, so it costs no bus cycle. An
 // odd return address gives an address error after SP has moved (as for RTS), with the PC that jump() stacks
 template <int MODEL> void Core<MODEL>::opRtd(uint16_t) {
+    useWord(pc_ + 2);
     uint32_t disp = sext16(irc_);
     uint32_t t = pop32();
     a_[7] += disp;
@@ -1111,6 +1136,7 @@ template <int MODEL> void Core<MODEL>::opRtd(uint16_t) {
 
 template <int MODEL> void Core<MODEL>::opRtr(uint16_t) {
     uint16_t ccr = (uint16_t)read<2>(a_[7]);
+    remember040(7);
     a_[7] += 2;
     uint32_t t = pop32();
     setCCR((uint8_t)ccr);
@@ -1198,6 +1224,7 @@ template <int MODEL> void Core<MODEL>::opStop(uint16_t) {
     // The immediate is in IRC, so there is no bus access (4 cycles). PC points at the next instruction, but IRD / IRC
     // are not read again. The stopped state ends with an interrupt or a trace exception; both stack the address
     // of the next instruction and read the new instruction with jump()
+    useWord(pc_ + 2);
     setSR(irc_);
     pc_ += 4;
     idle(4);
@@ -1221,6 +1248,7 @@ template <int MODEL> void Core<MODEL>::opIllegal(uint16_t op) {
 // replaced; its extension words follow BKPT in memory). A bus error ends it with the illegal instruction exception, as
 // on the 68010
 template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
+    if (MODEL == 4) return bkpt040(op); // src/m68040_ops.inc
     plainCycle(false);
     volatile bool answered = false; // set between setjmp and a possible longjmp
     uint32_t value = 0;
@@ -1252,10 +1280,12 @@ template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
     opIllegal(op);
 }
 template <int MODEL> void Core<MODEL>::opLineA(uint16_t) {
+    pageEnd040();
     noTrace_ = true;
     exception(10, pc_, 4);
 }
 template <int MODEL> void Core<MODEL>::opLineF(uint16_t) {
+    pageEnd040();
     noTrace_ = true;
     exception(11, pc_, 4);
 }
@@ -1453,6 +1483,7 @@ template <int MODEL> template <bool SIGNED> void Core<MODEL>::opDiv(uint16_t op)
         // WinUAE emulator; SingleStepTests/m68000 has no such case, and no document or measurement confirms them
         // (README, "Differences from the manual").
         // DIVU: N = high word < 0, Z = high word == 0, V = C = 0. DIVS: Z = 1, N = V = C = 0
+        rememberCcr040();
         flagV_ = flagC_ = 0;
         if (SIGNED) {
             flagN_ = 0;
@@ -1502,10 +1533,12 @@ template <int MODEL> void Core<MODEL>::opChk(uint16_t op) {
     uint32_t addr = 0;
     int16_t bound = (int16_t)readOperand<2>(MODE, REG, addr);
     int16_t v = (int16_t)d_[REG9];
+    rememberCcr040();
     // Undefined flags: N is Dn < 0 (also without the trap), Z is Dn = 0, V/C are 0 (as SingleStepTests/m68000)
     flagN_ = v < 0;
     flagZ_ = v == 0;
     flagV_ = flagC_ = 0;
+    if (v > bound || v < 0) pageEnd040();
     if (v > bound) { // the upper bound is compared first
         exception(6, pc_ + 2, 8);
         return;
@@ -1534,8 +1567,10 @@ template <int MODEL> template <bool SUB> void Core<MODEL>::opBcd(uint16_t op) {
     }
     idle(2);
     setFaultPc(pc_ + 4); // as ADDX / SUBX -(An) (bytes have no address errors; this is for bus errors)
+    remember040(ry);
     a_[ry] -= (ry == 7) ? 2 : 1;
     uint8_t s = (uint8_t)read<1>(a_[ry]);
+    remember040(rx);
     a_[rx] -= (rx == 7) ? 2 : 1;
     uint8_t d = (uint8_t)read<1>(a_[rx]);
     uint8_t r = SUB ? sbcd(s, d) : abcd(s, d);
@@ -1563,6 +1598,8 @@ template <int MODEL> void Core<MODEL>::opNbcd(uint16_t op) {
 
 #include "m68020_ops.inc"    // the 68020's instructions, with the macros above
 #include "m68020_module.inc" // CALLM and RTM
+#include "m68040_ops.inc"
+#include "m68040_fp.inc"
 
 #undef MODE
 #undef REG
