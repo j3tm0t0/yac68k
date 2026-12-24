@@ -439,13 +439,13 @@
 @ m68020/registers_test
 
 [A version 5 state takes the fields of version 6 as they are]
-- failedFetch_ = s.version >= 6 ? s.failedFetch : 0;
-+ failedFetch_ = s.failedFetch;
+- const bool v6 = s.version >= 6, marks = marksModel(s.model);
++ const bool v6 = true, marks = marksModel(s.model);
 @ cpu_api_test
 
 [A version 5 state is checked for the fields of version 6]
-- if (s.version >= 6 && s.failedFetch != 0) {
-+ if (s.failedFetch != 0) {
+- if (s.version >= 6 && s.failedFetch != 0 && !marks) {
++ if (s.failedFetch != 0 && !marks) {
 @ cpu_api_test
 
 [A version 5 state of a 68030 or 68040 is taken]
