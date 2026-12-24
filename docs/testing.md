@@ -121,6 +121,13 @@ cd build && ctest
   coprocessor is busy, bus errors and saving the state in the middle of a dialog. All accesses to the coprocessor are
   compared in their order. `m68030_coprocessor_dialog_test` (with `YAC68K_WITH_68030` as well) runs the dialogs on the
   68030
+- `m68020_coprocessor_fault_test` and `m68020_fpu_fault_test` (with `YAC68K_WITH_68020`; with `YAC68K_WITH_68030` as
+  well also as `m68030_...`): each access of a coprocessor instruction fails in turn, and after the handler's RTE the
+  registers, the memory and the coprocessor have to be as without the fault. The first one has a scripted coprocessor
+  that compares every access, frames, handlers that do the cycle themselves, second faults, failed fetches and damaged
+  frames; the second one the MC68881 and the MC68882, a task switch with FSAVE and FRESTORE in the handler, handlers
+  that leave the instruction, and on the 68030 operands in absent pages. The same comparison with interrupts instead of
+  bus errors is the control
 - `m68020_coprocessor_model_change_test` (with `YAC68K_WITH_68020`): a change of model while a coprocessor instruction
   waits, between every pair of models: the instruction is given up and runs again from its first word; `setModel()` to
   the same model changes nothing; `loadState()` into a `Cpu` of any model takes the dialog, or none, from the state
