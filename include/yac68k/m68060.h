@@ -47,8 +47,8 @@ struct Control060Registers {
     uint32_t pcr = 0;
 };
 
-// The memory management units of the MC68060, and what the access error needs. The caches are not there yet (#194).
-// About 1,200 bytes
+// The memory management units and the caches of the MC68060, and what the access error needs. About 21,800 bytes,
+// 16,384 of them the data of the caches: on a small system better a static object than one on the stack
 class M68060Unit : private detail::CacheUnit040<128> {
 public:
     M68060Unit() {}
@@ -67,11 +67,14 @@ private:
     uint32_t buscr_ = 0;
     uint32_t pcr_ = 0; // EDEBUG, DFP and ESS: the bits that can be written
     uint8_t revision_ = 0;
-    // The ATCs and the operand in progress: detail::Unit040. The bits of the fault status long word (UM 8-22 to 8-24)
-    // that come from the translation: of the last one, of the two pages of the operand, and of the long word of
-    // instructions that could not be fetched (CpuCore::failedFetch_)
+    // The ATCs, the caches and the operand in progress: detail::CacheUnit040. The bits of the fault status long word
+    // (UM 8-22 to 8-24) that come from the translation: of the last one, of the two pages of the operand, and of the
+    // long word of instructions that could not be fetched (CpuCore::failedFetch_)
     uint32_t fault_ = 0, matched_[2] = {}, fetchFault_ = 0;
     bool extensionWord_ = false; // the word that could not be fetched is not the first one of its instruction
+    // The first bus error on a buffered write or a push of the instruction, if CpuCore::writeFaults_ is set: the FSLW
+    // and the address for the frame
+    uint32_t late_ = 0, lateAddr_ = 0;
 };
 
 } // namespace m68k

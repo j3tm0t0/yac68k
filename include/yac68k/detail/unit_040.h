@@ -25,8 +25,9 @@ struct Unit040 {
     enum : uint8_t { WRITE_THROUGH = 0, COPYBACK = 1, NONCACHABLE = 2, BYPASS = 4 }; // past the caches: MOVES
     // Access errors (src/m68040_fault.inc). Used only within one step
     // ONLY_CHECKED: no write yet. PUSH: a line that leaves the data cache; its data is in failedPush_. LINE: of
-    // MOVE16; the data of a write is there too
-    enum : uint8_t { ATC_FAULT = 1, SECOND_PAGE = 2, ONLY_CHECKED = 4, LOCKED = 8, PUSH = 16, LINE = 32 };
+    // MOVE16; the data of a write is there too. FILL (68060): the line for the operand, also one that is written, could
+    // not be read
+    enum : uint8_t { ATC_FAULT = 1, SECOND_PAGE = 2, ONLY_CHECKED = 4, LOCKED = 8, PUSH = 16, LINE = 32, FILL = 64 };
     struct Access { // an operand, for the access error frame
         uint32_t addr, value;
         uint8_t size, fc; // size in bytes
@@ -40,8 +41,8 @@ struct Unit040 {
     uint32_t fieldAddr_ = 0; // of a bit field of 5 bytes
 };
 
-// The same with the two caches, data and instructions, of SETS sets of 4 lines of 4 long words (UM40 4-2 to 4-4, UM60 5-1
-// to 5-4; src/m68040_cache.inc)
+// The same with the two caches, data and instructions, of SETS sets of 4 lines of 4 long words (UM40 4-2 to 4-4, UM60
+// 5-1 to 5-4; src/m68040_cache.inc)
 template <int SETS> struct CacheUnit040 : Unit040 {
     static constexpr int LINES = 4 * SETS;
     // cacheTag_: physical address bits 31-10, D3 to D0 in bits 4-1, V in bit 0. The 68060 has one D bit: there all four

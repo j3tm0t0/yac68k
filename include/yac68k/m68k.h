@@ -754,10 +754,14 @@ public:
     void updateTranslate040();
     // 68040: DE and IE of CACR (src/m68040_cache.inc)
     enum : uint32_t { CACR040_DE = 0x80000000u, CACR040_IE = 0x8000u };
+    // 68060: EDC and EIC are the same bits. NAD, ESB, DPI, FOC, NAI and FIC (UM60 5-5, 5-6)
+    enum : uint32_t { CACR060_NAD = 0x40000000u, CACR060_ESB = 0x20000000u, CACR060_DPI = 0x10000000u,
+                      CACR060_FOC = 0x08000000u, CACR060_NAI = 0x4000u, CACR060_FIC = 0x2000u };
     bool dataCache040() const { return (cacr_ & CACR040_DE) && !cacheDisabled_; }
     bool instCache040() const { return (cacr_ & CACR040_IE) && !cacheDisabled_; }
     void updateSlow040() {
-        slow040_ = writeFaults_ || failedFetch_ || translate040_ || dataCache040() || instCache040();
+        slow040_ = writeFaults_ || failedFetch_ || translate040_ || dataCache040() || instCache040() ||
+                   (cacr_ & CACR060_ESB); // which no other model has
     }
     bool dirtyLines040() const;
     void getMmu040Registers(Mmu040Registers& r) const;
@@ -767,7 +771,8 @@ public:
     M68060Fpu* fpu060_ = nullptr;
     // The bits of the 68060's registers (UM60 Figures 4-3 to 4-5, 7-5 and 3-5). PCR060_ID: identification and revision,
     // which no write changes; the MC68060's identification is $0430
-    enum : uint32_t { TC060_BITS = 0xfffeu, BUSCR_BITS = 0xf0000000u, PCR060_BITS = 0x83u, PCR060_ID = 0xffffff00u,
+    enum : uint32_t { TC060_BITS = 0xfffeu, BUSCR_BITS = 0xf0000000u, BUSCR_L = 0x80000000u,
+                      PCR060_BITS = 0x83u, PCR060_ID = 0xffffff00u,
                       PCR060_MC68060 = 0x04300000u };
     bool set68060(M68060Unit* unit, M68060Fpu* fpu) {
         if (model_ == Model::M68060) return false;

@@ -466,6 +466,7 @@ template <int MODEL> void Core<MODEL>::restart040() {
 
 // The end of an instruction with a write that failed. trace: a trace exception should follow
 template <int MODEL> void Core<MODEL>::finishWrites040(bool trace) {
+    if (MODEL == 6) return finishWrites060(); // src/m68060_fault.inc
     M68040Unit& u = *unit040_;
     const bool two = writeFaults_ > 1;
     writeFaults_ = 0;

@@ -466,11 +466,14 @@ void CpuCore::assignState(const CpuState& s) {
     failedFetch_ = s.version >= 6 ? s.failedFetch : 0; // nor has version 5 this
     failedFetchAtc_ = s.version >= 6 && s.failedFetchAtc;
     interruptHeld_ = s.version >= 6 && s.interruptHeld;
-    // The caches of the 68030 and 68040 are not in the state: empty, so that nothing reads data from after the state was
-    // saved. Dirty lines of the 68040 are dropped, not written. The 68020's cache keeps its entries, as in 1.1.0
+    // The caches of the 68030, 68040 and 68060 are not in the state: empty, so that nothing reads data from after the
+    // state was saved. Dirty lines are dropped, not written. The 68020's cache keeps its entries, as in 1.1.0
     if (model_ == Model::M68030) clear030(CACR_CD | CACR_CI);
 #ifdef YAC68K_WITH_68040
     if (model_ == Model::M68040) unit040_->clearCaches();
+#endif
+#ifdef YAC68K_WITH_68060
+    if (model_ == Model::M68060) unit060_->clearCaches();
 #endif
     updateSlow040();
     updateAttention();
@@ -636,9 +639,12 @@ bool CpuCore::setControl060Registers(const Control060Registers& r) {
 }
 
 bool CpuCore::dirtyLines040() const {
-    if (model_ != Model::M68040) return false;
-    for (int i = 0; i < 256; i++)
-        if (unit040_->cacheTag_[0][i] & M68040Unit::LINE_DIRTY) return true;
+    const uint32_t* tags = model_ == Model::M68040   ? unit040_->cacheTag_[0]
+                           : model_ == Model::M68060 ? unit060_->cacheTag_[0]
+                                                     : nullptr;
+    const int n = model_ == Model::M68060 ? (int)M68060Unit::LINES : (int)M68040Unit::LINES;
+    for (int i = 0; tags && i < n; i++)
+        if (tags[i] & M68040Unit::LINE_DIRTY) return true;
     return false;
 }
 

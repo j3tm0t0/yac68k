@@ -23,6 +23,7 @@ namespace detail {
 // have pushed; src/m68040_core.inc), and no trace exception follows. RTE to an odd address keeps the SR and SP as they
 // were before the RTE (rte060()). While inGroup0_ is set it is a double fault: addressError() does not call this then
 template <int MODEL> void Core<MODEL>::addressError060(uint32_t addr) {
+    if (writeFaults_) restart060(); // instead of the address error, which comes again after RTE (a choice)
     const uint16_t old = getSR();
     inGroup0_ = true; // a bus error from here on halts
     faultTiming020(3);
@@ -34,7 +35,7 @@ template <int MODEL> void Core<MODEL>::addressError060(uint32_t addr) {
     write<4>(sp, (uint32_t)old << 16 | frameInstr_ >> 16);
     write<4>(sp + 4, frameInstr_ << 16 | formatWord(2, 3));
     write<4>(sp + 8, addr & ~1u);
-    jumpVector(read<4>(vectorAddress(3)));
+    jumpVector(readVector(3));
     faultPcSet_ = false;
     inGroup0_ = false;
     YAC68K_LONGJMP(abort_, 1);
@@ -71,6 +72,7 @@ template <int MODEL> void Core<MODEL>::powerOn060() {
     unit060_->mmu_ = Mmu060Registers();
     unit060_->flushAtcs();
     unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
+    unit060_->clearCaches();
     updateTranslate060();
     unit060_->buscr_ = unit060_->pcr_ = 0;
 }

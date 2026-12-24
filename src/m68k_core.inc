@@ -886,7 +886,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     }
     handlers_[index_[op]](this, op);
     if (MODEL >= 2) endInstr020();
-    if (MODEL == 4 && writeFaults_) { // the access error, before the trace (src/m68040_fault.inc)
+    if (MODEL >= 4 && writeFaults_) { // the access error, before the trace (src/m68040_fault.inc)
         finishWrites040(trace && traced020());
         return true;
     }

@@ -53,8 +53,8 @@ template <int MODEL> void Core<MODEL>::movec060(uint16_t op) {
 // $F5C8-$F5CF, CINV and CPUSH with a scope (bits 4-3) other than 00, and FSAVE (control alterable or -(An)) and
 // FRESTORE (control or (An)+; D-14, D-15). Every other line F word is the line F exception: PTEST, which UM60 8-9 gives
 // as the example (11-4 calls it an illegal instruction: 8-9 defines the two exceptions, a choice), and CINV and CPUSH
-// with the scope 00 (D-12: "illegal instruction trap"; the same choice). LPSTOP, MOVE16 and the FP instructions are
-// not there yet (#187, #194, #190)
+// with the scope 00 (D-12: "illegal instruction trap"; the same choice). MOVE16 is not privileged (decodeLineF()).
+// LPSTOP and the FP instructions are not there yet (#187, #190)
 template <int MODEL> bool Core<MODEL>::privileged060(uint16_t op) {
     if ((op & 0xffe0) == 0xf500 || (op & 0xffb8) == 0xf588) return true;
     if ((op & 0xff00) == 0xf400) return (op & 0x18) != 0;
@@ -70,6 +70,7 @@ template <int MODEL> void Core<MODEL>::opPrivileged060(uint16_t op) {
     if (!sflag_) return privilegeViolation();
     if ((op & 0xffe0) == 0xf500) return opPflush040(op); // src/m68040_mmu.inc
     if ((op & 0xffb8) == 0xf588) return opPlpa060(op);   // src/m68060_mmu.inc
+    if ((op & 0xff00) == 0xf400) return opCache040(op);  // src/m68040_cache.inc
     opLineF(op);
 }
 
