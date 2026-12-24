@@ -1773,7 +1773,7 @@ void testRunning() {
     mem40.undo();
 }
 
-// ---- Time: the 68020's until the 68040 has its own (README) ----
+// ---- Time: some cases; the tables of the manual are in timing_test.cpp ----
 
 // The clocks of the step at CODE
 unsigned long long clocks(m68k::Cpu& cpu, Mem& mem, bool odd = false) {
@@ -1785,7 +1785,8 @@ unsigned long long clocks(m68k::Cpu& cpu, Mem& mem, bool odd = false) {
 
 void testTime() {
     fill(mem40);
-    // RTE of a frame $3, which the 68020 does not have, takes the time of $2, as long
+    // RTE of the frames $2 and $3 in the caches (UM 10-12): 2 / 14 and 3 / 20. The words of the frames are read here, as
+    // many of each
     unsigned long long rte[4] = {0, 0, 0, 0};
     for (int format = 0; format < 4; format++) {
         if (format == 1) continue;
@@ -1794,7 +1795,7 @@ void testTime() {
         rte[format] = clocks(cpu40, mem40);
         mem40.undo();
     }
-    check("time", "RTE of a frame $3: as $2", rte[3], rte[2]);
+    check("time", "RTE of a frame $3: 6 clocks more than $2", rte[3], rte[2] + 6);
     // An address error takes its own time in place of the instruction's: the same after BRA and after RTS
     program(mem40, 0x6001, NOP);
     const unsigned long long bra = clocks(cpu40, mem40);
@@ -1803,7 +1804,7 @@ void testTime() {
     mem40.put(SSP, 4, 0x00002345);
     check("time", "address error: RTS as BRA", clocks(cpu40, mem40), bra);
     mem40.undo();
-    // BKPT: its own time and that of the illegal instruction exception
+    // BKPT: the illegal instruction exception and its acknowledge cycle
     program(mem40, 0x4afc, NOP);
     const unsigned long long illegal = clocks(cpu40, mem40);
     mem40.undo();

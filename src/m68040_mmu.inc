@@ -348,7 +348,6 @@ template <int MODEL> bool Core<MODEL>::fetchSlow040(uint32_t addr, int fc) {
         const uint8_t* p = hostOperand040(addr, 4, fc, M68040Unit::HOST_READ);
         t020_.fetching = false;
         if (p) {
-            t020_.fetchLongs++;
             holdData_ = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
             return true;
         }

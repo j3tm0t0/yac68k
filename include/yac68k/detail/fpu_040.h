@@ -91,6 +91,10 @@ public:
     // What an earlier instruction left for FSAVE is gone afterwards, except after kControlOut and those three.
     int execute(const Command& c, uint32_t address, uint32_t data[3]);
 
+    // After execute() of kOperandIn or kNoTransfer: the clocks that the FPU takes for it (68040UM 10.7.3), its three
+    // stages one after the other, rounded up
+    int clocks(const Command& c) const;
+
     // After execute() of kOperandOut: whether data is to be stored. False for vector 55, and for SNAN and OPERR with
     // an integer.
     bool storesData() const { return storesData_; }

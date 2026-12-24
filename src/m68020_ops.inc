@@ -13,6 +13,7 @@ template <int MODEL> void Core<MODEL>::opMulL(uint16_t op) {
     const uint32_t s = readOperand<4>(MODE, REG, addr);
     const int dl = (ext >> 12) & 7, dh = ext & 7;
     const bool sgn = (ext & 0x0800) != 0;
+    if (MODEL == 4) t020_.var = sgn; // the timing's case
     const uint32_t d = d_[dl];
     const uint64_t r = sgn ? (uint64_t)((int64_t)(int32_t)s * (int64_t)(int32_t)d) : (uint64_t)s * d;
     if (ext & 0x0400) {
@@ -125,6 +126,8 @@ template <int MODEL> template <int S> void Core<MODEL>::opChk2(uint16_t op) {
     } else {
         v = d_[r] & Mask<S>::v;
     }
+    // The timing's cases (src/m68040_timing.inc)
+    if (MODEL == 4) t020_.var = (uint8_t)(t020_.var | (ext & 0x8000 ? 2 : 0) | (hi < lo ? 4 : 0));
     rememberCcr040();
     flagZ_ = v == lo || v == hi;
     // Unsigned distances from the lower bound: inside if v - lo <= hi - lo (for the size of the comparison)
@@ -283,6 +286,7 @@ template <int MODEL> void Core<MODEL>::opBitField(uint16_t op) {
     const int32_t offset = (ext & 0x0800) ? (int32_t)d_[(ext >> 6) & 7] : (ext >> 6) & 31;
     int width = (int)(((ext & 0x0020) ? d_[ext & 7] : ext) & 31);
     if (width == 0) width = 32;
+    if (MODEL == 4) t020_.var = ext & 0x0820 ? 2 : 0; // for the timing of a field in Dn
     const uint32_t ones = width == 32 ? 0xffffffffu : (1u << width) - 1;
     uint32_t field;
     uint32_t rot = 0, addr = 0; // register: the value rotated so that the field starts at bit 31
@@ -301,6 +305,7 @@ template <int MODEL> void Core<MODEL>::opBitField(uint16_t op) {
         addr = ea<1>(mode, reg) + (uint32_t)bytes;
         n = (bit + width + 7) / 8;
         t020_.var = n == 5; // the timing's case
+        if (MODEL == 4) t020_.var = (addr & 3) + (uint32_t)n > 4; // src/m68040_timing.inc
         shift = n * 8 - bit - width;
         const bool prog = mode == 7 && (reg == 2 || reg == 3); // only for the reading ones; 68040: UM40 8-28
         data = bfRead(addr, n, prog && MODEL < 4 ? fcProg() : fcData());
