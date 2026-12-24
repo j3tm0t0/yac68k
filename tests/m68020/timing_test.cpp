@@ -1244,8 +1244,8 @@ void testCoprocessor() {
     testCoprocessorStep("cpGEN, protocol violation", Code().add(0xf200).add(0), s, {0x0000}, 2, HANDLER);
     testCoprocessorStep("cpGEN, mid-instruction exception", Code().add(0xf200).add(0), s, {0x1d30}, 3, HANDLER);
     testCoprocessorStep("cpGEN, post-instruction exception", Code().add(0xf200).add(0), s, {0x1e30}, 3, HANDLER);
-    // Not asked for by the coprocessor: a privilege violation has its row, and a bus error in a later access has that of
-    // the short bus fault
+    // Not asked for by the coprocessor: a privilege violation has its row, and a bus error in a later access has the
+    // row of the short bus fault
     for (uint16_t w : {0xf310, 0xf350}) {
         State user = usual();
         user.r.sr = 0;
