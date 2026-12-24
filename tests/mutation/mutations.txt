@@ -2167,6 +2167,21 @@
 + if (c.hit(addr, tag)) return c.data[c.slot(addr)];
 @ m68030/icache_test
 
+[68030: any ATC entry of the page takes the place of a cache hit]
+- return i < ATC_ENTRIES && (atcData_[i] & ATC_B) != 0;
++ return i < ATC_ENTRIES;
+@ m68030/icache_test
+
+[68030: a page without an ATC entry takes the place of a cache hit]
+- return i < ATC_ENTRIES && (atcData_[i] & ATC_B) != 0;
++ return i >= ATC_ENTRIES || (atcData_[i] & ATC_B) != 0;
+@ m68030/icache_test
+
+[68030: a cache hit under TT1 does not ignore an ATC entry with B]
+- ttMatch(tt0_, la, fc, false, false) || ttMatch(tt1_, la, fc, false, false)) return false;
++ ttMatch(tt0_, la, fc, false, false)) return false;
+@ m68030/icache_test
+
 [68030: the ATC does not note an entry with B]
 - if (data & ATC_B) atcBad_ |= (uint32_t)1 << slot;
 + if (false) atcBad_ |= (uint32_t)1 << slot;

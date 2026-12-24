@@ -558,7 +558,7 @@ void testCiout() {
 // with B translates the address; the fetch then takes the bus error. Not when TTx matches or TC.E = 0
 void testInvalidTranslation() {
     const char* name = "invalid translation";
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < 5; k++) {
         Machine m;
         mmuOn(m.cpu);
         setCacr(m.cpu, EI);
@@ -571,15 +571,15 @@ void testInvalidTranslation() {
             check(name, "no ATC entry: no search", (unsigned long)walkCalls(), 0);
             continue;
         }
-        // PLOADR #6,(A0) loads the entry with B; PMOVEFD (A1),TT0 or TC (k = 2: TT0 for all; k = 3: TC.E = 0;
-        // k = 1: TT0 = 0); JMP (A2)
+        // PLOADR #6,(A0) loads the entry with B; PMOVEFD (A1),TT0, TC or TT1 (k = 2: TT0 for all; k = 3:
+        // TC.E = 0; k = 4: TT1 for all; k = 1: TT0 = 0); JMP (A2)
         const uint32_t d0 = regs(m.cpu).d[0];
         mem.put(CODE2, 2, 0xf010);
         mem.put(CODE2 + 2, 2, 0x2216);
         mem.put(CODE2 + 4, 2, 0xf011);
-        mem.put(CODE2 + 6, 2, k == 3 ? 0x4100 : 0x0900);
+        mem.put(CODE2 + 6, 2, k == 3 ? 0x4100 : k == 4 ? 0x0d00 : 0x0900);
         mem.put(CODE2 + 8, 2, 0x4ed2);
-        mem.put(0x9000, 4, k == 2 ? 0x00008107u : k == 3 ? TC_ON & 0x7fffffff : 0u);
+        mem.put(0x9000, 4, k == 2 || k == 4 ? 0x00008107u : k == 3 ? TC_ON & 0x7fffffff : 0u);
         start(m.cpu, CODE2);
         setReg(m.cpu, true, 0, CODE);
         setReg(m.cpu, true, 1, 0x9000);
@@ -598,9 +598,47 @@ void testInvalidTranslation() {
             check(name, "after the fault: the line still cached", (unsigned long)codeReads(CODE, CODE + 16), 0);
             continue;
         }
-        check(name, k == 2 ? "TT0" : "TC.E = 0", k == 2 ? r.tt0 : r.tc, mem.get(0x9000, 4));
+        const char* const what[] = {"TT0 matches: the hit", "TC.E = 0: the hit", "TT1 matches: the hit"};
+        check(name, "the register", k == 2 ? r.tt0 : k == 3 ? r.tc : r.tt1, mem.get(0x9000, 4));
         check(name, "at CODE", stepTo(m.cpu, CODE, 2), true);
-        check(name, k == 2 ? "TT0 matches: the hit" : "TC.E = 0: the hit", (unsigned long)pass(m.cpu), 0);
+        check(name, what[k - 2], (unsigned long)pass(m.cpu), 0);
+    }
+}
+
+// An ATC entry with B for another page does not matter: the hit is used, with and without an entry for its own page
+void testOtherInvalid() {
+    for (int own = 0; own < 2; own++) {
+        const char* name = own ? "another page invalid, own entry" : "another page invalid, no own entry";
+        Machine m;
+        mmuOn(m.cpu);
+        setCacr(m.cpu, EI);
+        pass(m.cpu);
+        check(name, "cached", (unsigned long)pass(m.cpu), 0);
+        const uint32_t d0 = regs(m.cpu).d[0], other = 0x3000;
+        mem.put(TABLE_B + 4 * 3, 4, 0); // page 3 invalid
+        flushAtc(m.cpu);
+        // PLOADR #6,(A0) loads the entry with B; PLOADR #6,(A2) that of the loop, or two NOPs; JMP (A2)
+        mem.put(CODE2, 4, 0xf0102216);
+        if (own) mem.put(CODE2 + 4, 4, 0xf0122216);
+        mem.put(CODE2 + 8, 2, 0x4ed2);
+        start(m.cpu, CODE2);
+        setReg(m.cpu, true, 0, other);
+        setReg(m.cpu, false, 0, d0);
+        steps(m.cpu, 1);
+        check(name, "PLOADR searched the tables", walkCalls() > 0, true);
+        mem.count = 0;
+        if (!check(name, "at CODE", stepTo(m.cpu, CODE, 4), true)) continue;
+        check(name, "JMP: the hit", (unsigned long)codeReads(CODE, CODE + 12), 0);
+        check(name, "the hit", (unsigned long)pass(m.cpu), 0);
+        check(name, "no table search", (unsigned long)walkCalls(), 0);
+        // The entry with B is there: a read of page 3 takes the bus error without a search
+        mem.put(CODE2, 2, 0x4ed0); // JMP (A0)
+        setCacr(m.cpu, EI | CI);
+        start(m.cpu, CODE2);
+        mem.count = 0;
+        check(name, "page 3: the bus error", stepTo(m.cpu, handler(2), 4), true);
+        for (int i = 0; i < mem.count; i++)
+            if (mem.log[i].addr == TABLE_B + 4 * 3) check(name, "page 3: no search", mem.log[i].addr, 0);
     }
 }
 
@@ -662,6 +700,7 @@ int main() {
     testNoTranslation();
     testCiout();
     testInvalidTranslation();
+    testOtherInvalid();
     testTime();
     if (failures) {
         printf("icache_test: %d FAILED\n", failures);

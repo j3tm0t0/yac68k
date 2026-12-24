@@ -562,7 +562,7 @@ public:
         if (has020Cache()) {
             if (v & 8) cache_.inst020.valid = 0;
             if (v & 4) cache_.inst020.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
-        } else if (model_ == Model::M68030) {
+        } else if (model_ == Model::M68030) { // not the 68040 (setControlRegisters())
             clear030(v);
         }
         cacr_ = v & cacrBits(model_);
