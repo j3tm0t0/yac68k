@@ -78,4 +78,42 @@ bool M68060Fpu::setRegisters(const M68060FpuRegisters& r) {
     return true;
 }
 
+void M68060Fpu::saveState(Fpu060State& s) const {
+    M68060FpuRegisters r;
+    getRegisters(r);
+    s.version = Fpu060State::VERSION;
+    for (int i = 0; i < 8; i++) { // not whole structs, whose padding would come along
+        s.fp[i].signExp = r.fp[i].signExp;
+        s.fp[i].mant = r.fp[i].mant;
+    }
+    s.fpcr = r.fpcr;
+    s.fpsr = r.fpsr;
+    s.fpiar = r.fpiar;
+    const fpu::Extended operand = fpu_.exceptionOperand();
+    s.operand.signExp = operand.signExp;
+    s.operand.mant = operand.mant;
+    s.used = fpu_.used();
+    s.pending = (uint8_t)fpu_.pendingException();
+    s.waits = fpu_.exceptionWaits();
+}
+
+bool M68060Fpu::loadState(const Fpu060State& s) {
+    if (s.version != Fpu060State::VERSION || s.used > 1 || s.waits > 1) return false;
+    fpu::Extended operand;
+    operand.signExp = s.operand.signExp;
+    operand.mant = s.operand.mant;
+    if (!fpu_.resume(s.fpcr, s.fpsr, s.fpiar, s.used != 0, s.pending, operand, s.waits != 0)) return false;
+    undo_ = false;
+    for (int i = 0; i < 8; i++) {
+        const uint32_t data[3] = {(uint32_t)s.fp[i].signExp << 16, (uint32_t)(s.fp[i].mant >> 32),
+                                  (uint32_t)s.fp[i].mant};
+        fpu_.writeRegister(i, data);
+    }
+    return true;
+}
+
+#if __cplusplus < 201703L
+constexpr uint32_t Fpu060State::VERSION;
+#endif
+
 } // namespace m68k

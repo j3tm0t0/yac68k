@@ -92,11 +92,34 @@ void Fpu060::reset() {
 }
 
 bool Fpu060::setControlRegisters(uint32_t fpcr, uint32_t fpsr, uint32_t fpiar) {
-    if (!isControl(fpcr) || !isStatus(fpsr)) return false;
+    if (!validControlRegisters(fpcr, fpsr)) return false;
     fpcr_ = fpcr;
     fpsr_ = fpsr;
     fpiar_ = fpiar;
     used_ = true;
+    return true;
+}
+
+bool Fpu060::validControlRegisters(uint32_t fpcr, uint32_t fpsr) { return isControl(fpcr) && isStatus(fpsr); }
+
+bool Fpu060::resume(uint32_t fpcr, uint32_t fpsr, uint32_t fpiar, bool used, int pending, Extended operand,
+                    bool waits) {
+    if (!validControlRegisters(fpcr, fpsr)) return false;
+    if (!used && (pending || (fpcr | fpsr | fpiar))) return false; // what writes them ends the state after reset
+    if (pending) {
+        if (pending < kVectorBsun || pending > kVectorUnsupportedType) return false;
+        if (!waits && (pending == kVectorBsun || pending == kVectorDivideByZero)) return false; // restoreFrame()
+    } else if (waits || operand.signExp || operand.mant) {
+        return false;
+    }
+    reset();
+    fpcr_ = fpcr;
+    fpsr_ = fpsr;
+    fpiar_ = fpiar;
+    pending_ = (uint8_t)pending;
+    used_ = used;
+    operand_ = operand;
+    waits_ = waits;
     return true;
 }
 
