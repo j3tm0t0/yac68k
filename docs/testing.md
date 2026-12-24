@@ -184,6 +184,10 @@ cd build && ctest
   worked examples; RTE of every frame, also behind throwaway frames; instructions of a scripted coprocessor, and line F
   without one; the overlap in `CpuState`; and that `Cpu::cycles()` never goes back, also with faults, STOP and a halted
   CPU
+- `m68030_ec_test` (with `YAC68K_WITH_68030`): the MC68EC030, from the Programmer's Reference Manual: every command word
+  of coprocessor ID 0 and every operation word in both modes, PMOVE of its three registers with each bit, 100,000 PTEST
+  against a match written from the manual, cache inhibit, no translation, `setModel()` and `loadState()`,
+  its caches and registers in `Cache030State` and `MmuState`, and `translate()`
 - `m68040_fast_path_test` (with `YAC68K_WITH_68040`): the same as `m68030_fast_path_test` for the 68040, on the same
   machine (`tests/m68030/fast_path_machine.h`): pages of 4 and 8 KB, the four TTRs, PFLUSH, PTEST, CINV, CPUSH, MOVE16
   and both caches. It compares both ATCs, the replacement counters, the tags of the
@@ -253,9 +257,10 @@ cd build && ctest
   instruction (`tests/m68040/fpu_core_model.h`) written from the manuals by an author who did not know the code. Literal
   cases for each exception with its frame, then 600,000 random instructions on one FPU: random command words, addressing
   modes, conditions, FSAVE, FRESTORE, RTE and trace, many with a bus error at any byte that the instruction uses, and
-  with a change of tasks in between that the program must not notice. At the end every line F word, and every command
-  word with every addressing mode, on an MC68LC040 next to the MC68040: which words are FP instructions, and the
-  addresses in frame `$4`. Saved states between the MC68040 and the two models without an FPU
+  with a change of tasks in between that the program must not notice. At the end every line F word, and the command
+  words with every addressing mode (one for all that differ only in the FP register or in bits without a function), on
+  an MC68LC040 next to the MC68040: which words are FP instructions, and the addresses in frame `$4`. Saved states
+  between the MC68040 and the two models without an FPU
 - `m68040_lc_ec_test` (with `YAC68K_WITH_68040`): the MC68LC040 and MC68EC040, in a program without the library of the
   FPU. Frame `$4` of every kind of FP instruction and its RTE, faults and resets without an FPU, the access control
   registers, and what the MC68EC040 does not do: table searches, 8 Kbyte pages, PFLUSH, PTEST
