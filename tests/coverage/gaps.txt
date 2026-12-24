@@ -13,11 +13,11 @@
 # before the exception processing that could halt the CPU begins.
 all include/yac68k/m68k.h never-false@028 1 return stopped_ && !halted_ && !(ipl_ > imask_ || (ipl_ == 7 && (nmiPending_ || lastIpl_ != 7)));
 
-# The placement operator delete of CpuCore, ExtDetail and ExtHeader pairs with their placement operator new (MSVC
-# warns, C4291, about a placement new without one). It would run only if a constructor threw during the placement
-# new, and the core has no exceptions. DirectCache's (the third in the file) has no code: its type is trivial, so no
-# constructor can throw.
-all include/yac68k/m68k.h line 1-2,4 static void operator delete(void*, void*) noexcept {}
+# The placement operator delete of CpuCore, ExtDetail, ExtHeader and CpuCore::Caches030 pairs with their placement
+# operator new (MSVC warns, C4291, about a placement new without one). It would run only if a constructor threw during
+# the placement new, and the core has no exceptions. DirectCache's (the third in the file) has no code: its type is
+# trivial, so no constructor can throw.
+all include/yac68k/m68k.h line 1-2,4-5 static void operator delete(void*, void*) noexcept {}
 
 # T020() packs a row of the 68020's timing tables. It is constexpr, and runs only at compile time.
 all src/m68020_timing.inc line 1 static constexpr uint64_t T020(unsigned bc, unsigned cc, unsigned wc, unsigned r, unsigned p, unsigned w) {
@@ -46,10 +46,11 @@ all src/fpu_040.cpp never-false@038 1 if (data[0] == 0x80000000 && state_.stag !
 all src/m68k_core.inc never-false@022 1 const int kept = fits ? logN : 0;
 all src/m68k_core.inc never-true@062 1 const int frameKind = inInstr() != 1 ? 1 : restart ? 3 : !fits ? 2 : inMovem ? 4 : 0;
 
-# The privileged line F instructions of the 68040 do nothing yet in supervisor mode but take the line F exception. A test
-# of that would only hold until they exist (#164, #167).
-all src/m68040_ops.inc never-false@009 1 if (!sflag_) return privilegeViolation();
-all src/m68040_ops.inc line 1 opLineF(op);
+# A write after a failed push and a failed write is the second byte of UNPK, just below the first; no other instruction
+# goes on with a third.
+all src/m68040_fault.inc never-false@013 1 if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
+all src/m68040_fault.inc never-false@026 1 if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
+all src/m68040_fault.inc never-false@045 1 if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
 
 # The opcodes of the 68010 to 68040 that no test runs to its end yet (#233). The sweep test of #233 is to run every
 # opcode of these models; then these lines go. Most are Bcc with an odd 8-bit displacement (an address error when the
@@ -342,12 +343,3 @@ all opcodes-68040 not-executed 6fd1,6fd3,6fd5,6fd7,6fd9,6fdb,6fdd,6fdf,6fe1,6fe3
 all opcodes-68040 not-executed 6fef,6ff1,6ff3,6ff5,6ff7,6ff9,6ffb,6ffd BRA/BSR/Bcc
 all opcodes-68040 not-executed f501-f507,f511-f517,f519-f51f PFLUSH
 all opcodes-68040 not-executed f549-f54f PTESTW
-
-# The 68040's CINV and CPUSH: a privilege violation in user mode, and line F in supervisor mode until the core has them
-# (#238).
-all opcodes-68040 not-executed f408-f40f,f448-f44f,f488-f48f,f4c8-f4cf CINVL
-all opcodes-68040 not-executed f410-f417,f450-f457,f490-f497,f4d0-f4d7 CINVP
-all opcodes-68040 not-executed f418-f41f,f458-f45f,f498-f49f,f4d8-f4df CINVA
-all opcodes-68040 not-executed f428-f42f,f468-f46f,f4a8-f4af,f4e8-f4ef CPUSHL
-all opcodes-68040 not-executed f430-f437,f470-f477,f4b0-f4b7,f4f0-f4f7 CPUSHP
-all opcodes-68040 not-executed f438-f43f,f478-f47f,f4b8-f4bf,f4f8-f4ff CPUSHA
