@@ -1485,56 +1485,77 @@ void testMorePushes() {
     // copyback, the write searches the tables and finds a noncachable one, with a dirty line. So the push comes before
     // all of the write (UM 3-21, 4-13, Table 8-6)
     title = "a push that fails between the read and the write of a bit field";
+    // The field can go on in the next page, which stays copyback. Each field with the four instructions that write one
     struct FieldCase {
-        uint32_t at;
-        uint16_t field;        // extension word: D1, offset, width
+        uint32_t at;             // in the page
+        uint16_t field;          // extension word: D1, offset, width
         int bytes, size2, size3; // of the field, of the write-backs
     };
-    const FieldCase kFields[] = {{0, 0x1018, 3, W, B}, {1, 0x1018, 3, B, W}, //
-                                 {0, 0x1100, 5, L, B}, {2, 0x1100, 5, L, B}};
+    const FieldCase kFields[] = {{0, 0x1018, 3, W, B},     {1, 0x1018, 3, B, W}, // {0:24}
+                                 {0, 0x1100, 5, L, B},     {1, 0x1100, 5, L, B}, // {4:32}
+                                 {2, 0x1100, 5, L, B},     {3, 0x1100, 5, L, B},
+                                 {0xffe, 0x1018, 3, W, B}, {0xfff, 0x1018, 3, B, W}, // on two pages
+                                 {0xffc, 0x1100, 5, L, B}, {0xffd, 0x1100, 5, L, B},
+                                 {0xffe, 0x1100, 5, L, B}, {0xfff, 0x1100, 5, L, B}};
+    enum { CHG, CLR, SET, INS };
     for (const FieldCase& c : kFields) {
-        const uint32_t from = 0x02003000, to = 0x02005000, a = one + c.at;
-        int push = -1;
-        for (int fail = 0; fail < 2; fail++) { // first without a bus error, to find the push
-            startMmu();
-            page(one, from, COPYBACK, 0x08); // U, but not M
-            page(one + 0x1000, to, COPYBACK);
-            load(one);
-            load(one + 4);
-            store(one + 0x1000, 0x51525354);
-            store(one + 0x1004, 0x55565758);
-            store(descriptor, to | 0x08 | (uint32_t)NONCACHABLE << 5 | 1);
-            regs.a[0] = a;
-            regs.d[1] = 0x89123456;
-            mem.failAt = fail ? push : -1;
-            exec({0xefd0, c.field}); // BFINS D1,(A0){0:24} or {4:32}
-            for (int i = 0; !fail && i < mem.logged(); i++)
-                if (push < 0 && mem.log[i].kind == 'w' && mem.log[i].addr == to) push = i;
-            if (!expect("no push", push >= 0)) break;
+        for (int op = CHG; op <= INS; op++) {
+            const uint32_t from = 0x02003000, to = 0x02005000, second = 0x02007000, a = one + c.at;
+            const uint32_t alias = one + 0x2000, line = c.at & 0xff0; // the dirty line, written through another page
+            const auto secondIn = [&](uint32_t offset) { return second + offset - 0x1000; };
+            int push = -1;
+            for (int fail = 0; fail < 2; fail++) { // first without a bus error, to find the push
+                startMmu();
+                page(one, from, COPYBACK, 0x08); // U, but not M
+                page(one + 0x1000, second, COPYBACK);
+                page(alias, to, COPYBACK);
+                load(one + line);
+                load(one + line + 4);
+                for (uint32_t i = 0; i < 16; i += 4) store(alias + line + i, 0x51525354 + 0x04040404 * (i / 4));
+                store(descriptor, to | 0x08 | (uint32_t)NONCACHABLE << 5 | 1);
+                regs.a[0] = a;
+                regs.d[1] = 0x89123456;
+                mem.failAt = fail ? push : -1;
+                exec({(uint16_t)(0xead0 + 0x200 * op - (op == INS ? 0x100 : 0)), c.field});
+                for (int i = 0; !fail && i < mem.logged(); i++)
+                    if (push < 0 && mem.log[i].kind == 'w' && mem.log[i].addr == to + line) push = i;
+                if (!expect("no push", push >= 0)) break;
+            }
+            // The bytes of the field: as they were read, and with the instruction's bits
+            uint64_t old = 0;
+            for (uint32_t i = c.at; i < c.at + (uint32_t)c.bytes; i++)
+                old = old << 8 | in(i < 0x1000 ? from + i : secondIn(i), B);
+            const int width = c.bytes == 3 ? 24 : 32, right = c.bytes == 3 ? 0 : 4;
+            const uint64_t ones = (((uint64_t)1 << width) - 1) << right;
+            const uint64_t inserted = ((uint64_t)0x89123456 << right) & ones;
+            const uint64_t want = op == CHG ? old ^ ones : op == CLR ? old & ~ones : op == SET ? old | ones
+                                                                                   : (old & ~ones) | inserted;
+            const auto byteAt = [&](uint32_t offset) { // of the field
+                return (uint32_t)(want >> (8 * (c.at + (uint32_t)c.bytes - 1 - offset))) & 0xff;
+            };
+            if (push < 0 || !faulted("the push", f)) continue;
+            const int bits = 8 * c.size3; // write-back 3 has the last bytes
+            check("SSW", f.ssw, 0x0060);
+            check("fault address", f.fa, to + line);
+            for (uint32_t i = 0; i < 4; i++) check("push data", f.pd[i], 0x51525354 + 0x04040404 * i);
+            check("stacked PC", f.pc, CODE + 4);
+            check("write-back 1", f.s1 & V, 0);
+            check("write-back 2", f.s2, V | (c.size2 == B ? 0x25 : c.size2 == W ? 0x45 : 0x05));
+            check("write-back 2, address", f.a2, a);
+            check("write-back 2, data", low(f.d2, c.size2), low((uint32_t)(want >> bits), c.size2));
+            check("write-back 3", f.s3, V | (c.size3 == B ? 0x25 : 0x45));
+            check("write-back 3, address", f.a3, a + (uint32_t)c.size2);
+            check("write-back 3, data", low(f.d3, c.size3), low((uint32_t)want, c.size3));
+            completeWrites();
+            handlerRte();
+            for (uint32_t i = 0; i < 16; i++) { // the line that was pushed, with the field in it
+                const uint32_t at = line + i;
+                const bool inField = at >= c.at && at < c.at + (uint32_t)c.bytes;
+                check("memory", in(to + at, B), inField ? byteAt(at) : 0x51 + i);
+            }
+            for (uint32_t i = 0x1000; i < c.at + (uint32_t)c.bytes; i++) // and the rest, which may be in the cache
+                check("the second page", load(one + i, B) & 0xff, byteAt(i));
         }
-        uint64_t want = 0x123456; // the bytes of the field
-        if (c.bytes == 5)
-            want = (uint64_t)(in(from + c.at, B) >> 4) << 36 | (uint64_t)0x89123456 << 4 |
-                   (in(from + c.at + 4, B) & 15);
-        if (push < 0 || !faulted("the push", f)) continue;
-        const int bits = 8 * c.size3; // write-back 3 has the last bytes
-        check("SSW", f.ssw, 0x0060);
-        check("fault address", f.fa, to);
-        check("push data", f.pd[0], 0x51525354);
-        check("stacked PC", f.pc, CODE + 4);
-        check("write-back 1", f.s1 & V, 0);
-        check("write-back 2", f.s2, V | (c.size2 == B ? 0x25 : c.size2 == W ? 0x45 : 0x05));
-        check("write-back 2, address", f.a2, a);
-        check("write-back 2, data", low(f.d2, c.size2), (uint32_t)(want >> bits));
-        check("write-back 3", f.s3, V | (c.size3 == B ? 0x25 : 0x45));
-        check("write-back 3, address", f.a3, a + (uint32_t)c.size2);
-        check("write-back 3, data", low(f.d3, c.size3), low((uint32_t)want, c.size3));
-        completeWrites();
-        handlerRte();
-        const uint64_t was = (uint64_t)0x51525354 << 32 | 0x55565758;
-        const int below = 64 - 8 * ((int)c.at + c.bytes);
-        const uint64_t mask = ((uint64_t)1 << (8 * c.bytes)) - 1;
-        check("memory", (uint64_t)in(to) << 32 | in(to + 4), (was & ~(mask << below)) | want << below);
     }
 
     title = "a push that fails, and an operand on two pages";

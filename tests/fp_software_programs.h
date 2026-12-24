@@ -480,7 +480,9 @@ const Literal kLiterals[] = {
 #undef TO_MEMORY
 #undef STORED
 
-inline void testLiterals(Comparison& c) {
+// Returns how many results in a state frame it has compared
+inline unsigned long testLiterals(Comparison& c) {
+    unsigned long results = 0;
     static_assert(kStored == 0x6100, "the address in the instructions");
     for (const Literal& l : kLiterals) {
         for (int enabled = 0; enabled < 2; enabled++) {
@@ -520,6 +522,7 @@ inline void testLiterals(Comparison& c) {
                     c.check(what, "FPIAR", e.fpiar, at);
                     c.check(what, "FPSR for the handler", e.fpsr, l.fpsr);
                     if (l.vector == 49 && e.software) { // only emulated instructions; a choice of the package
+                        results++;
                         const fpu_cases::Words w = fpu_cases::wordsOf(e.operand);
                         for (int i = 0; i < 3; i++) c.check(what, "result in the state frame", w.w[i], l.want[i]);
                     }
@@ -540,6 +543,7 @@ inline void testLiterals(Comparison& c) {
             }
         }
     }
+    return results;
 }
 
 // FMOVE.B of a number that rounds to -128 is no operand error, but inexact (UM40 9-30, UM60 6-27)
