@@ -1629,6 +1629,65 @@
 - t020_.special = true;
 - stopped_ = false;
 + t020_.special = true;
+
+[68010 loop mode: never starts]
+- if (irc_ == op && loopable(ird_)) {
++ if (false) {
+@ m68010/loop_test
+
+[68010 loop mode: the looped instruction's prefetch makes a bus cycle]
+- if (MODEL == 1 && loopActive_) {
+-     irc_ = 0xfffc;
+-     return;
+- }
+@ m68010/loop_test
+
+[68010 loop mode: MULU and MULS loopable]
+- if (opmode == 3 || opmode == 7) return hi == 9 || hi == 11 || hi == 13;
++ if (opmode == 3 || opmode == 7) return true;
+@ m68010_test
+
+[68010 loop mode: -(An) takes the clocks of (An)]
+- add = opmode == 4 ? 2 : 0;
++ add = 0;
+@ m68010/loop_test
+
+[68010 loop mode: an interrupt in loop mode is taken between the looped instruction and the DBcc]
+- if (MODEL == 1 && loopActive_ && (ird_ & 0xf0f8) == 0x50c8) {
++ if (false) {
+
+[68010 loop mode: not kept in the frame of a bus error]
+- const int loopMarks = (frameKind == 0 || frameKind == 3) ? loopState : 0;
++ const int loopMarks = 0;
+
+[68010 loop mode: RTE takes a frame with bit 15 of the loop marks set]
+- const bool loopBad = loopMarks && (loopMarks != 1 ||
++ const bool loopBad = loopMarks && (false ||
+
+[68010 loop mode: waits taken out of the pass's clocks]
+- core()->loopStart_ += n;
+@ m68010_test
+
+[68010 loop mode: setModel() keeps the loop]
+- c->loopActive_ = c->loopEnding_ = false;
+- c->loopOp_ = 0;
+@ m68010_test
+
+[68010 loop mode: started although the word after the looped instruction is no longer the DBcc]
+- if (irc_ == op && loopable(ird_)) {
++ if (loopable(ird_)) {
+@ m68010_test
+
+[68010 loop mode: loadState() takes a loop state whose instruction is not loopable]
+- } else if (!loopable(s.loopOp) || (s.ird != s.loopOp && (s.ird & 0xf0f8) != 0x50c8)) {
++ } else if (false) {
+@ m68010_test
+
+[68010 loop mode: an interrupt before loop mode waits for the DBcc]
+- if (MODEL == 1 && loopActive_ && (ird_ & 0xf0f8) == 0x50c8) {
++ if (MODEL == 1 && (loopActive_ || irc_ == 0xfffc) && (ird_ & 0xf0f8) == 0x50c8) {
+
++ t020_.special = true;
 [MC68060 FPU: FINTRZ not in the hardware]
 - return operation == kFint || operation == kFintrz ? kHardware : support040(operation);
 + return operation == kFint ? kHardware : support040(operation);
