@@ -9,6 +9,13 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+## 1.1.0 (2026-12-24)
+
+The MC68010 (in a build with `YAC68K_WITH_68010`, off by default) and the MC68881 / MC68882 as a memory-mapped
+peripheral. The 68020 and 68EC020 are in progress: they, and the API that only they use, are outside the rules of
+[docs/compatibility.md](docs/compatibility.md) until a release declares them complete (see "In progress" there).
+`CpuState` version 5 is fixed with this release; `loadState()` also accepts version 4.
+
 - The 68010: in the library only when that is built with `YAC68K_WITH_68010` (off by default). The vector base
   register, SFC and DFC, exception frames with a format word, all new instructions (MOVEC, MOVES, RTD, BKPT, MOVE from
   CCR), MOVE from SR as a privileged instruction, the timing of UM section 9, the frame of bus and address errors, RTE of
@@ -75,6 +82,12 @@ the changes listed under "Unreleased".
   coprocessor makes `step()` return between two reads of its response. `CpuState` version 5 adds `copState`,
   `copInterrupts`, `copOp`, `copIrc`, `copInternal`, `copFormat`, `copPc` and `copEa` for that; the 68020 is not complete, so
   these fields may still change. `sizeof(Cpu)` grows by 16 bytes (#44).
+- `docs/compatibility.md` has a section "In progress": the 68020 and 68EC020, and what only they use.
+
+### Emulated behaviour
+
+- The 68000: no change against 1.0.0. SingleStepTests/m68000 passes in full, with the same baselines as 1.0.0.
+- The other models are new in this version.
 
 ## 1.0.0 (2026-12-24)
 
@@ -141,5 +154,6 @@ value and every value from 4 (1.0.0) on; convert an older state as below, then s
   there.
 - Version 2 to 3 (#65): set `model` to `m68k::Model::M68000`.
 - Version 3 to 4 (#83): set `vbr`, `sfc` and `dfc` to 0.
-- Version 4 to 5 (#33): `loadState()` does it. `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar` are 0, as for a
-  68000 or 68010; a version 4 state of another model does not exist.
+- Version 4 to 5 (#33, 1.1.0): `loadState()` does it. The fields that version 5 adds (`t0flag`, `mflag`, `otherSsp`,
+  `cacr`, `caar`, the cache holding register, the coprocessor and the loop mode fields) are 0, as for a 68000 or
+  68010; a version 4 state of another model does not exist.

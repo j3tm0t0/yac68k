@@ -2,8 +2,9 @@
 
 A cycle-counting MC68000 CPU core in C++11, for use in emulators. MIT license.
 
-Status: 1.0, the MC68000 only. The 68010 ([docs/m68010.md](docs/m68010.md)) and the FPU as a peripheral come with
-later versions. The API follows the
+Status: 1.1: the MC68000; the MC68010 ([docs/m68010.md](docs/m68010.md)), in a build with `YAC68K_WITH_68010` (off
+by default); the MC68881 and MC68882 as a memory-mapped peripheral ([docs/fpu.md](docs/fpu.md)). The 68020 is in
+progress and outside the rules until a release declares it complete. The API follows the
 rules in [docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 - The 68000 instruction set, with the cycles of each instruction and the prefetch (IRD / IRC). Every bus access is
@@ -108,7 +109,7 @@ cmake --install build-yac68k --prefix /path/to/prefix
 ```
 
 ```cmake
-find_package(yac68k 1.0 REQUIRED)     # with -DCMAKE_PREFIX_PATH=/path/to/prefix if it is not a default location
+find_package(yac68k 1.1 REQUIRED)     # with -DCMAKE_PREFIX_PATH=/path/to/prefix if it is not a default location
 target_link_libraries(your_emulator PRIVATE yac68k::yac68k)
 ```
 

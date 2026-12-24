@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14...3.31)
-project(yac68k VERSION 1.0.0 LANGUAGES CXX)
+project(yac68k VERSION 1.1.0 LANGUAGES CXX)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(YAC68K_TOP_LEVEL ON)
@@ -79,7 +79,7 @@ endif()
 
 if(YAC68K_INSTALL)
   # cmake --install (CMake 3.15 or later) installs the library, the headers and a package config:
-  #   find_package(yac68k 1.0 REQUIRED)
+  #   find_package(yac68k 1.1 REQUIRED)
   #   target_link_libraries(your_target PRIVATE yac68k::yac68k)
   include(GNUInstallDirs)
   include(CMakePackageConfigHelpers)
