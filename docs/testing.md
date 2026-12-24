@@ -224,11 +224,18 @@ With `-DYAC68K_SST_DIR=DIR` for SingleStepTests/m68000.
 ## Coverage
 
 `tests/coverage/run.sh SST_DIR` measures the line and branch coverage of `src/` and `include/` with Clang and llvm-cov,
-and which of the instruction opcodes of each model were executed (each model's table has its own count; only the
-68000's are gated, the 68010's and 68020's are reported until a test executes all of their opcodes; for the FPU, `mc68881_test` checks itself that every kind of command ran, not every command
-word): once for the unit tests alone (without `hello`) and once for the unit tests and SingleStepTests/m68000 together.
-The report goes to `build-coverage/report`: `summary.md`, the annotated source as HTML and text, and `gaps-*.txt` with
-every line, branch outcome (of the lines that were executed) and opcode that was not reached.
+and which of the instruction opcodes of each model were executed (for the FPU, `mc68881_test` checks itself that every
+kind of command ran, not every command word): once for the unit tests alone (without `hello`) and once for the unit
+tests and SingleStepTests/m68000 together. The report goes to `build-coverage/report`: `summary.md`, the annotated
+source as HTML and text, and `gaps-*.txt` with every line, branch outcome (of the lines that were executed) and opcode
+that was not reached.
+
+Each model's opcodes are counted with its own table and its own test runs (one file per model from
+`opcode_recorder.cpp`), so that a run on one model never counts for another. Only the 68000's opcodes are required:
+the summary shows the 68010's and the 68020's (the 68020's also without and with its coprocessor instructions), but
+they are not compared with `gaps.txt`. The tests of these models check what the model adds and run most of the opcodes
+it shares with the 68000 only on the 68000, and `gaps.txt` is for code that cannot be reached, not for missing tests.
+A test that runs every opcode of a model (#233) switches its requirement on, one setting in `MODELS` of `report.py`.
 
 ```sh
 tests/sst/fetch.sh

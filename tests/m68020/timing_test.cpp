@@ -1508,6 +1508,23 @@ void testOverlap() {
         expect(cpu.setModel(m68k::Model::M68000) && cpu.setModel(m68k::Model::M68020), "overlap", "setModel()");
         cpu.saveState(state);
         expect(state.overlap == 0, "overlap", "CpuState after a change of model and back", state.overlap, 0);
+        // Also directly between the 68020 and the 68EC020, both ways
+        const int left0 = w < 254 ? 1 + w : 255;
+        measure("overlap", Code().add(0x50d6), usual(), true, 0, NOTHING, w);
+        expect(cpu.setModel(m68k::Model::M68EC020), "overlap", "setModel(M68EC020)");
+        cpu.saveState(state);
+        expect(state.overlap == 0, "overlap", "CpuState after a change to the 68EC020", state.overlap, 0);
+        measure("overlap", Code().add(0x50d6), usual(), true, 0, NOTHING, w); // on the 68EC020
+        cpu.saveState(state);
+        expect(state.overlap == left0, "overlap", "CpuState of the 68EC020 after a write", state.overlap, left0);
+        expect(cpu.setModel(m68k::Model::M68020), "overlap", "setModel(M68020)");
+        cpu.saveState(state);
+        expect(state.overlap == 0, "overlap", "CpuState after a change to the 68020", state.overlap, 0);
+        // setModel() of the model the Cpu has is no change of model: the overlap stays
+        measure("overlap", Code().add(0x50d6), usual(), true, 0, NOTHING, w);
+        expect(cpu.setModel(m68k::Model::M68020), "overlap", "setModel() of the same model");
+        cpu.saveState(state);
+        expect(state.overlap == left0, "overlap", "CpuState after setModel() of the same model", state.overlap, left0);
         // The 68000 and 68010 have none
         static const m68k::Model others[] = {m68k::Model::M68000, m68k::Model::M68010};
         for (m68k::Model m : others) {

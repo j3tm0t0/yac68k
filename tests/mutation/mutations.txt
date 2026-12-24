@@ -1917,3 +1917,13 @@
 + }
 + return prefetch();
 @ m68020/fpu_test
+
+[68020 decoder: PACK and UNPK with -(Ay),-(Ax) are not instructions]
+- if (MODEL >= 2 && opmode == 5 && mode <= 1) return
++ if (MODEL >= 2 && opmode == 5 && mode == 0) return
+@ opcode_test
+
+[68020 decoder: cpSAVE takes (An)+ too]
+- case 4: return eaOk(op, (EA_CTRL & EA_ALT) | EA_PD)
++ case 4: return eaOk(op, (EA_CTRL & EA_ALT) | EA_PD | EA_PI)
+@ opcode_test
