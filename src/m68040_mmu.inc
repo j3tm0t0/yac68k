@@ -22,10 +22,50 @@ namespace m68k {
 namespace detail {
 
 namespace mmu040 {
-// Bits of the descriptors (Figures 3-11, 3-12). In atcData_: a page descriptor without U, W of all levels, and R
-enum : uint32_t { R = 1, W = 4, U = 8, M = 0x10, S = 0x80, KEPT = 0x7f0 }; // KEPT: G, U1, U0, S, CM, M
+// Bits of the descriptors (Figures 3-11, 3-12). atcData_ has the format of the MMUSR (Figure 3-6): a page descriptor
+// without U, W of all levels, R, and B after a bus error in the search
+enum : uint32_t { R = 1, T = 2, W = 4, U = 8, M = 0x10, S = 0x80, G = 0x400, B = 0x800 };
+enum : uint32_t { KEPT = 0x7f0 }; // of a page descriptor: G, U1, U0, S, CM, M
 enum : uint32_t { TABLE = 2, INDIRECT = 2, TYPE = 3, PAGE = 1 };
 } // namespace mmu040
+
+// The transparent translation register that matches an access with function code fc (1, 2, 5 or 6), or 0
+template <int MODEL> uint32_t Core<MODEL>::matchTtr040(uint32_t la, int fc) {
+    const Mmu040Registers& m = unit040_->mmu_;
+    const bool program = (fc & 3) == 2;
+    const uint32_t tt[2] = {program ? m.itt0 : m.dtt0, program ? m.itt1 : m.dtt1};
+    for (uint32_t t : tt) { // base 31-24, mask 23-16; S field 0: user, 1: supervisor, 2 and 3: both (Figure 3-5)
+        if (!(t & TT040_E) || (((t ^ la) >> 24) & ~(t >> 16) & 0xff)) continue;
+        if (!(t & 0x4000) && ((t >> 13) & 1) != (uint32_t)(fc >> 2)) continue;
+        return t;
+    }
+    return 0;
+}
+
+// The entry of la in the ATC for fc (hit), or the one that a new entry replaces
+template <int MODEL> int Core<MODEL>::slot040(uint32_t la, int fc, bool& hit) {
+    const M68040Unit& u = *unit040_;
+    const int unit = (fc & 3) - 1;
+    const int set = (int)(la / pageSize040() & 15) * 4;
+    const uint32_t key = atcTag040(la, fc);
+    int invalid = -1;
+    hit = true;
+    for (int i = set; i < set + 4; i++) {
+        if (u.atcTag_[unit][i] == key) return i;
+        if (invalid < 0 && !(u.atcTag_[unit][i] & 1)) invalid = i;
+    }
+    hit = false;
+    return invalid >= 0 ? invalid : set + u.atcCounter_[unit];
+}
+
+// A table search, whose result goes into entry i. Returns atcData_
+template <int MODEL> uint32_t Core<MODEL>::loadAtc040(int i, uint32_t la, int fc, bool write) {
+    const int unit = (fc & 3) - 1;
+    const uint32_t d = searchTables040(la, fc, write);
+    unit040_->atcTag_[unit][i] = atcTag040(la, fc);
+    unit040_->atcData_[unit][i] = d;
+    return d;
+}
 
 // The physical address of la for an access with function code fc. False: an ATC fault
 template <int MODEL> bool Core<MODEL>::translate040(uint32_t la, int fc, bool write, uint32_t& pa) {
@@ -33,39 +73,25 @@ template <int MODEL> bool Core<MODEL>::translate040(uint32_t la, int fc, bool wr
     const int space = fc & 3; // 1: data, 2: program
     if (space == 0 || space == 3) return true;
     M68040Unit& u = *unit040_;
-    const Mmu040Registers& m = u.mmu_;
-    const int unit = space - 1;
-    const uint32_t tt[2] = {unit ? m.itt0 : m.dtt0, unit ? m.itt1 : m.dtt1};
-    for (uint32_t t : tt) { // base 31-24, mask 23-16; S field 0: user, 1: supervisor, 2 and 3: both (Figure 3-5)
-        if (!(t & TT040_E) || (((t ^ la) >> 24) & ~(t >> 16) & 0xff)) continue;
-        if (!(t & 0x4000) && ((t >> 13) & 1) != (uint32_t)(fc >> 2)) continue;
-        return !(write && (t & mmu040::W));
-    }
-    if (!(m.tc & TC040_E)) return true;
+    if (const uint32_t t = matchTtr040(la, fc)) return !(write && (t & mmu040::W));
+    if (!(u.mmu_.tc & TC040_E)) return true;
 
     const uint32_t offset = pageSize040() - 1;
-    const uint32_t key = (la & ~offset) | (uint32_t)(fc >> 2) << 1 | 1;
-    const int set = (int)(la / (offset + 1) & 15) * 4;
-    const uint32_t* const tags = u.atcTag_[unit];
+    const int unit = space - 1;
     u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
-    int i = set, invalid = -1;
-    for (; i < set + 4 && tags[i] != key; i++)
-        if (invalid < 0 && !(tags[i] & 1)) invalid = i;
-    if (i == set + 4) i = invalid >= 0 ? invalid : set + u.atcCounter_[unit];
+    bool hit;
+    const int i = slot040(la, fc, hit);
     uint32_t d = u.atcData_[unit][i];
     const bool denied = (d & mmu040::S) && !(fc & 4);
-    if (tags[i] != key || (write && (d & (mmu040::R | mmu040::W | mmu040::M)) == mmu040::R && !denied)) {
-        d = searchTables040(la, fc, write);
-        u.atcTag_[unit][i] = key;
-        u.atcData_[unit][i] = d;
-    }
+    if (!hit || (write && (d & (mmu040::R | mmu040::W | mmu040::M)) == mmu040::R && !denied))
+        d = loadAtc040(i, la, fc, write);
     if (!(d & mmu040::R) || ((d & mmu040::S) && !(fc & 4)) || (write && (d & mmu040::W))) return false;
     pa = (d & ~offset) | (la & offset);
     return true;
 }
 
-// The table search (Figures 3-9 and 3-10). Returns atcData_ for the page; without R if a descriptor is invalid or an
-// access has a bus error
+// The table search (Figures 3-9 and 3-10). Returns atcData_ for the page. If a descriptor is invalid, only W of those
+// before it; if an access has a bus error, only B
 template <int MODEL> uint32_t Core<MODEL>::searchTables040(uint32_t la, int fc, bool write) {
     const Mmu040Registers& m = unit040_->mmu_;
     const uint32_t offset = pageSize040() - 1;
@@ -78,7 +104,7 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables040(uint32_t la, int fc, 
         bool ok = walkRead040(at, d);
         if (used && !tryWrite040(usedAt, used, 4, FC_SUPER_DATA, true)) ok = false;
         used = 0;
-        if (!ok) return 0;
+        if (!ok) return mmu040::B;
         if (level == 2) break;
         if (!(d & mmu040::TABLE)) return wp;
         wp |= d & mmu040::W;
@@ -90,14 +116,14 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables040(uint32_t la, int fc, 
     }
     if ((d & mmu040::TYPE) == mmu040::INDIRECT) {
         at = d & ~3u;
-        if (!walkRead040(at, d)) return 0;
+        if (!walkRead040(at, d)) return mmu040::B;
     }
     if (!(d & mmu040::PAGE)) return wp; // also a second indirect one (UM40 3-17)
     wp |= d & mmu040::W;
     const bool denied = (d & mmu040::S) && !(fc & 4);
     if (write && !wp && !denied && !(d & mmu040::M)) {
         d |= mmu040::U | mmu040::M;
-        if (!tryWrite040(at, d, 4, FC_SUPER_DATA, true)) return 0;
+        if (!tryWrite040(at, d, 4, FC_SUPER_DATA, true)) return mmu040::B;
     } else if (!(d & mmu040::U)) {
         // A locked read-modify-write (UM40 3-21). In CAS2 the lock can be there already, if one of its operands took
         // the place of the other in the ATC
@@ -105,7 +131,7 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables040(uint32_t la, int fc, 
         if (lock) bus_->busLock(true);
         const bool ok = walkRead040(at, d) && tryWrite040(at, d | mmu040::U, 4, FC_SUPER_DATA, true);
         if (lock) bus_->busLock(false);
-        if (!ok) return 0;
+        if (!ok) return mmu040::B;
     }
     return (d & ~offset) | (d & mmu040::KEPT) | wp | mmu040::R;
 }
@@ -229,6 +255,51 @@ template <int MODEL> void Core<MODEL>::checkFrame040(uint32_t addr, int n) {
         noteAccess040(a, 4, 0, fcData(), true);
         if (const uint8_t why = locate040(a, 4, fcData(), true)) atcFault040(why | M68040Unit::ONLY_CHECKED);
     }
+}
+
+// PFLUSHN (An), PFLUSH (An), PFLUSHAN and PFLUSHA: bits 4-3 = 0 to 3 (PRM 6-35), in both ATCs, also with TC.E = 0
+// (UM40 3-4). N: not the global entries. The function code is in DFC; with 0, 3, 4 and 7, which are undefined, the
+// forms with An do nothing (a choice). As after MOVEC, the next words are fetched again
+template <int MODEL> void Core<MODEL>::opPflush040(uint16_t op) {
+    if (!sflag_) return privilegeViolation();
+    M68040Unit& u = *unit040_;
+    const bool all = (op & 0x10) != 0, global = (op & 8) != 0;
+    if (all || (dfc_ & 3) == 1 || (dfc_ & 3) == 2) {
+        const uint32_t key = atcTag040(a_[op & 7], dfc_);
+        for (int unit = 0; unit < 2; unit++)
+            for (int i = 0; i < 64; i++)
+                if ((all || u.atcTag_[unit][i] == key) && (global || !(u.atcData_[unit][i] & mmu040::G)))
+                    u.atcTag_[unit][i] = 0;
+    }
+    refetch();
+}
+
+// PTESTW (An) and PTESTR (An) (bit 5) (PRM 6-70, UM40 3-6, 3-33): the search of a write or a read with the function
+// code in DFC, a new entry in the ATC for it, and the result in the MMUSR. A bus error in the search sets B, there is
+// no exception. Choices:
+// - A TTR that matches gives T and R; the entry of the address is flushed then too, and no new one made
+// - Undefined in the manual: without a match, TC.E = 0 gives MMUSR = 0; DFC = 0, 3, 4 or 7 changes nothing
+// - After an invalid descriptor the MMUSR has only W, of the descriptors before it. Bit 12 is 0 with pages of 8 Kbytes
+template <int MODEL> void Core<MODEL>::opPtest040(uint16_t op) {
+    if (!sflag_) return privilegeViolation();
+    M68040Unit& u = *unit040_;
+    const uint32_t la = a_[op & 7];
+    const int fc = dfc_, unit = (fc & 3) - 1;
+    if (unit == 0 || unit == 1) {
+        const bool transparent = matchTtr040(la, fc) != 0;
+        if (transparent || (u.mmu_.tc & TC040_E)) {
+            bool hit;
+            int i = slot040(la, fc, hit);
+            if (hit) {
+                u.atcTag_[unit][i] = 0;
+                i = slot040(la, fc, hit);
+            }
+            u.mmu_.mmusr = transparent ? mmu040::T | mmu040::R : loadAtc040(i, la, fc, !(op & 0x20));
+        } else {
+            u.mmu_.mmusr = 0;
+        }
+    }
+    refetch();
 }
 
 } // namespace detail

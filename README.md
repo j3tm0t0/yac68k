@@ -488,7 +488,7 @@ bool start040(m68k::Cpu& cpu) {
   (UM40 7-6, 7-7). `Bus::portWidth()` is not called and `BusClass::portWidth` is ignored; the wait states of a class
   count.
 - No coprocessor interface: line F makes no CPU space access. PFLUSH, PTEST, CINV, CPUSH, FSAVE and FRESTORE are
-  privilege violations in user mode. The first four and MOVE16 are otherwise line F exceptions with frame $0 until they
+  privilege violations in user mode. CINV, CPUSH and MOVE16 are otherwise line F exceptions with frame $0 until they
   exist. CINV and CPUSH with scope 00 are line F in both modes (UM40 9-20; a choice, as PRM 6-4 calls it an
   illegal instruction).
 - MOVES: function codes 2 and 6 become 1 and 5. 0, 3, 4 and 7 go to `read8()`, `write8()` and so on as they are, never
@@ -542,7 +542,12 @@ bool start040(m68k::Cpu& cpu) {
     operands, UM40 8-28) and FSAVE fault before their first bus cycle, without a write-back. A line A, line F, illegal
     or unimplemented instruction or a CHK that traps, just before a missing page, gives the page fault first (UM40
     3-30). `CpuState::failedFetchAtc` marks a page fault of an instruction fetch.
-- Not yet: the MMU and cache instructions, MOVE16, the caches, saving the ATCs and the state of the FPU, and the 68040
+- PFLUSH and PTEST (PRM 6-35, 6-70). Both fetch the next words again, as MOVEC to an MMU register. Choices:
+  - With DFC 0, 3, 4 or 7 PTEST and the forms of PFLUSH with An do nothing.
+  - PTEST with a matching transparent translation register sets T and R in the MMUSR and flushes the entry of the
+    address. Without a match and with E of TC clear, the MMUSR becomes 0.
+  - After an invalid descriptor the MMUSR has only W, of the descriptors before it. Bit 12 is 0 with 8 Kbyte pages.
+- Not yet: the cache instructions, MOVE16, the caches, saving the ATCs and the state of the FPU, and the 68040
   timing. The design is in #17.
 
 ### Running: reset(), step() and run()

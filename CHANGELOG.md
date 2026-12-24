@@ -67,7 +67,8 @@ the changes listed under "Unreleased".
   `sizeof(Cpu)` grows by two pointers. Not complete yet
   ([README](README.md#cpu-model), #158).
 - Address translation of the 68040: transparent translation, table search and both ATCs; page faults in frame $7. The
-  ATCs are in `M68040Unit`. PFLUSH and PTEST do not exist yet (#163).
+  ATCs are in `M68040Unit`. (#163)
+- PFLUSH and PTEST of the 68040 (#164).
 - Bus errors of the 68040: the access error with frame $7 and its RTE ([README](README.md#cpu-model)). `CpuState`
   has the new field `failedFetch`, in version 5, and `sizeof(Cpu)` grows by 8 bytes (#165).
 - The FP instructions of the 68040, with its exceptions and the frames $2 and $3. `m68k::M68040Fpu` is in a library of
