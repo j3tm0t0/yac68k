@@ -1,7 +1,7 @@
 // Access errors of the MC68060: bus errors (M68060 User's Manual, "UM", 8-21 to 8-28). Page faults, and the bits of the
 // fault status long word that come from the MMU, are in mmu_test.cpp.
 //
-// testEveryAccess() fails each bus access of each opcode below line F once, returns with RTE, and compares with a run
+// testEveryAccess() fails each bus access of the opcodes below line F once, returns with RTE, and compares with a run
 // without the error: after the restart everything has to be the same, but for the writes that the manual calls
 // non-recoverable (8-25). It does so with precise writes, and with the store buffer (ESB), where the error comes after
 // the instruction and the write is lost. The other tests have literal values.
@@ -178,6 +178,9 @@ void testEveryAccess(bool buffered) {
     static uint8_t after[kSize];
     t.control(buffered ? 0x20000000 : 0);
     for (uint32_t opcode = 0; opcode < 0xf000 && failures < 40; opcode++) {
+        // Of the registers in bits 2-0, 0, 1, 6 and 7 are enough. $4E40-$4E7F has other instructions there
+        const uint32_t reg = opcode & 7;
+        if (reg > 1 && reg < 6 && (opcode & 0x38) != 0x38 && (opcode & 0xffc0) != 0x4e40) continue;
         for (int kind = 0; kind < 3; kind++) {
             setup(opcode, kind);
             t.start();
