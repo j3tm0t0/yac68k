@@ -662,6 +662,13 @@ public:
     void copEndConditional(bool tf);
     bool copEaTransfer(uint16_t w);
     void copRegister(uint16_t w);
+    void copBusy();
+    void copFromStream(int len);
+    bool copEaAddress();
+    void copStack(int len, bool toMem);
+    bool copControl(bool toCpu);
+    void copMainRegisters(bool toCpu);
+    void copStatus(bool toCpu, bool sp);
     bool copMultiple(uint16_t w);
     void copMove(uint32_t addr, int len, bool toMem, bool prog);
     void copRestoreWait();

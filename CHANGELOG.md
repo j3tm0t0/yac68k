@@ -9,20 +9,18 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
-- The 68030's MMU registers and ATC in `m68k::MmuState` (`Cpu::saveMmuState()`, `loadMmuState()`) and its caches in
-  `m68k::Cache030State` (`saveCache030State()`, `loadCache030State()`): loaded after `loadState()`, the CPU continues
-  exactly as it would have ([README](README.md#saving-and-restoring-state), #146).
-- `Cpu::translate()` for debuggers: the physical address of an access, or why it would fail, without a bus cycle and
-  without a change, on every model. `Bus::peek32()`, with a default, reads the translation
-  tables for it where there is no fast page ([README](README.md#translating-addresses-for-a-debugger), #146, #170).
-- The same for the 68040, 68LC040 and 68EC040: `m68k::Mmu040State` (`Cpu::saveMmu040State()`, `loadMmu040State()`),
-  `m68k::Cache040State` with the dirty lines (`saveCache040State()`, `loadCache040State()`) and `m68k::Fpu040State`
-  (`M68040Fpu::saveState()`, `loadState()`). They don't change `sizeof(Cpu)` or `M68040Unit` (#170).
+- The other response primitives of the coprocessor interface, on the 68020 and the 68030: busy, supervisor check,
+  transfer operation word, transfer from instruction stream, evaluate and transfer effective address, write to
+  previously evaluated effective address, take address and transfer data, transfer to/from top of stack, transfer
+  main processor control register, transfer multiple main processor registers, and transfer status register and
+  scanPC. They were protocol violations before. A cpGEN with T0 set is now traced after transfer status register and
+  scanPC with DR = 1, also after a wait between two steps; `CpuState::copInternal` has a bit for that (8)
+  ([README](README.md#mc68020), #236).
 - The 68EC030 (`Model::M68EC030`), in the builds with `YAC68K_WITH_68030`: the 68030 with the access control registers
   AC0 and AC1 and with ACUSR, their PMOVE and PTEST, and no paged translation. They are `tt0`, `tt1` and `mmusr` of
   `MmuRegisters`. `sizeof(Cpu)` does not change ([README](README.md#mc68030), #148).
-- `yac68k_bench` also takes the 68040 as its last argument: `68040`, with `c` for the caches and `m` for the MMU
-  (`68040c`, `68040m`, `68040cm`) (#175).
+- `yac68k_bench` also takes the 68030 and the 68040 as its last argument, with `c` for the caches and `m` for the MMU
+  (`68040`, `68040c`, `68040m`, `68040cm`) (#149, #175). It ends with an error if the program halts.
 - The first part of the 68060 (`Model::M68060`), with `YAC68K_WITH_68060` (off by default): it runs as the 68040
   without MMU, caches and FPU, with one supervisor stack, the 68060's MOVEC registers (BUSCR and PCR included), frames
   $0, $2, $3 and $4, no interrupt before the first instruction of a handler, and its line F map. The program supplies
@@ -33,12 +31,18 @@ the changes listed under "Unreleased".
   cache of the access is off. Clocks, faults, replacement counters and Bus calls stay as they were. `M68040Unit` grows
   by 1,184 bytes with 64-bit pointers and 672 with 32-bit ones, to about 12,600 bytes; `sizeof(Cpu)` stays
   ([README](README.md#cpu-model), #169).
+- The README has a section for the 68030 ([MC68030](README.md#mc68030)): how to switch it on, its `Bus`, what is exact
+  and what approximate, all choices in one table. `examples/m68030.cpp` shows the MMU, the caches and `Cpu::translate()`
+  (#149).
 - The 68030's MMU registers and ATC in `m68k::MmuState` (`Cpu::saveMmuState()`, `loadMmuState()`) and its caches in
   `m68k::Cache030State` (`saveCache030State()`, `loadCache030State()`): loaded after `loadState()`, the CPU continues
   exactly as it would have ([README](README.md#saving-and-restoring-state), #146).
 - `Cpu::translate()` for debuggers: the physical address of an access, or why it would fail, without a bus cycle and
-  without a change; on the 68030 and the models without an MMU. `Bus::peek32()`, with a default, reads the translation
-  tables for it where there is no fast page ([README](README.md#translating-addresses-for-a-debugger), #146).
+  without a change, on every model. `Bus::peek32()`, with a default, reads the translation
+  tables for it where there is no fast page ([README](README.md#translating-addresses-for-a-debugger), #146, #170).
+- The same for the 68040, 68LC040 and 68EC040: `m68k::Mmu040State` (`Cpu::saveMmu040State()`, `loadMmu040State()`),
+  `m68k::Cache040State` with the dirty lines (`saveCache040State()`, `loadCache040State()`) and `m68k::Fpu040State`
+  (`M68040Fpu::saveState()`, `loadState()`). They don't change `sizeof(Cpu)` or `M68040Unit` (#170).
 - Burst fills of the 68030's caches (CACR's IBE and DBE, CBREQ / CBACK): a line in wrap order, as `read32()` calls,
   from pages whose bus class has the new `BusClass::termination` 2 (synchronous with burst; 1 is synchronous). CIIN and
   bus errors in a burst as in UM30 6-18 and 6-19. Without such a class every fill stays a single long word, with the
