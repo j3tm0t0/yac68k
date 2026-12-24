@@ -9,6 +9,9 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- `examples/m68020_fpu.cpp` and a README section show the 68020 with an MC68881 or MC68882 on its Bus. `ftest`, the FPU
+  test of Motorola's M68060 Software Package, runs on the 68020 and the 68030 with both chips; the CMake option is
+  `YAC68K_FTEST_SA` ([README](README.md#an-fpu-for-the-68020), #89).
 - The other response primitives of the coprocessor interface, on the 68020 and the 68030: busy, supervisor check,
   transfer operation word, transfer from instruction stream, evaluate and transfer effective address, write to
   previously evaluated effective address, take address and transfer data, transfer to/from top of stack, transfer
