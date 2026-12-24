@@ -8,26 +8,14 @@
 // of the write comes instead, and the instruction starts again, so that the other exception comes then (a choice: UM60
 // 8-28 discards the other exception, and says that the PC has no relationship to the write).
 //
-// So the registers go back to what they were when the instruction began. They are all copied then
-// (rememberRegisters060()), not one by one as on the 68040, because an instruction that writes has changed its
+// So the registers go back to what they were when the instruction began. They are all copied then (beginInstruction(),
+// shared with the 68010 and 68020), not one by one as on the 68040, because an instruction that writes has changed its
 // condition codes, and MOVEM its registers. Exception processing notes the SR and the stack pointers in addition
 // (rememberSystem040()): the exception comes again after RTE; but a trace exception is lost, as the traced instruction
 // is complete and the frame has no bit for it (a choice).
 
 namespace m68k {
 namespace detail {
-
-// Before each instruction. The copies are those of the 68010, which has another use for them
-template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::rememberRegisters060() {
-    for (int i = 0; i < 8; i++) snapD_[i] = d_[i];
-    for (int i = 0; i < 8; i++) snapA_[i] = a_[i];
-    snapFlags_[0] = flagX_;
-    snapFlags_[1] = flagN_;
-    snapFlags_[2] = flagZ_;
-    snapFlags_[3] = flagV_;
-    snapFlags_[4] = flagC_;
-    undo040_ = UNDO_REGISTERS;
-}
 
 // For undoInstr040(), after the SR and the stack pointers of UNDO_SYSTEM. Not after an interrupt or a trace exception,
 // which come between two instructions

@@ -647,7 +647,6 @@ public:
     bool translate060(uint32_t la, int fc, bool write, uint32_t& pa, uint8_t& mode);
     void opPlpa060(uint16_t op);
     void writeField060(uint32_t addr, uint64_t v);
-    void rememberRegisters060();
     void undoRegisters060();
     bool modified060(uint32_t addr) const;
     void writeSlow060(uint32_t addr, uint32_t v, int size, int fc, bool fast);

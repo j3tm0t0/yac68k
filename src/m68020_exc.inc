@@ -27,7 +27,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr020(uint16
     frameInstr_ = pc_;
     flow_ = false;
     if (MODEL == 4) undo040_ = 0; // src/m68040_fault.inc
-    if (MODEL == 6) rememberRegisters060(); // src/m68060_fault.inc
+    if (MODEL == 6) undo040_ = UNDO_REGISTERS; // those of beginSnap020() (src/m68060_fault.inc)
     traceFlow_ = t0flag_ && !tflag_ && !srWrite020(op) && !(MODEL == 4 && syncTraced040(op));
     beginSnap020(); // (instrPc_ too)
     setInInstr(IS_INSTR);

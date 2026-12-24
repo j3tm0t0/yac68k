@@ -4905,8 +4905,10 @@
 @ m68060/exceptions_test
 
 [MC68060: SR bit 12 of an instruction does not reach M]
-- mflag_ = (sr & 0x1000) != 0;
+- if (MODEL == 6) {
+-     mflag_ = (sr & 0x1000) != 0;
 - } else if (MODEL >= 2) {
++ if (MODEL == 6) {
 + } else if (MODEL >= 2) {
 @ m68060/registers_test
 
@@ -7332,3 +7334,24 @@
 - a_[7] = sp + 12;
 + a_[7] = sp + 12;
 @ m68060/fpu_core_test
+
+[68020 faults: the $B frame of a write has the bytes of an earlier read at +$30]
+- const uint32_t part = inTrace ? frameInstr_ : carry ? faultPart_ : (data || cir) && !opWrite_ ? opPart_ : 0;
++ const uint32_t part = inTrace ? frameInstr_ : carry ? faultPart_ : opPart_;
+@ m68020/fault_sweep_test
+
+[68020 faults: a fetch of the handler after copTake() is one in the dialog]
+- copDialog_ = false;
+- setInInstr(0);
+- jumpVector(handler);
++ setInInstr(0);
++ jumpVector(handler);
+@ m68020/fault_sweep_test
+
+[68020 faults: a fetch of the handler after copTake() runs the instruction again]
+- copDialog_ = false;
+- setInInstr(0);
+- jumpVector(handler);
++ copDialog_ = false;
++ jumpVector(handler);
+@ m68020/fault_sweep_test

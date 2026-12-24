@@ -153,7 +153,13 @@ template <int MODEL> void Core<MODEL>::copTake(int vector, int format) {
     // with DR = 1 (UM20 7.5.2.5), the only one that sets flow_ before this in a cpGEN; so after a post-instruction
     // exception only then. A conditional instruction that takes one is traced, as a trap that is taken (TRAPcc) is
     const bool statusIn = flow_;
-    jumpVector(read<4>(vectorAddress(vector)));
+    const uint32_t handler = read<4>(vectorAddress(vector));
+    // The frame is written: a failed fetch of the handler is one of exception processing, as after an interrupt
+    // (src/m68020_fault.inc: marked, taken when the handler uses the word), not one in the dialog, nor one of the
+    // instruction, which would run again from its start without the coprocessor's answers
+    copDialog_ = false;
+    setInInstr(0);
+    jumpVector(handler);
     if (((copOp_ >> 6) & 7) == 0) flow_ = statusIn;
 }
 
