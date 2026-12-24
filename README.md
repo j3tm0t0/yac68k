@@ -609,9 +609,8 @@ bool start040(m68k::Cpu& cpu) {
   (UM40 7-6, 7-7). `Bus::portWidth()` is not called and `BusClass::portWidth` is ignored; the wait states of a class
   count.
 - No coprocessor interface: line F makes no CPU space access. PFLUSH, PTEST, CINV, CPUSH, FSAVE and FRESTORE are
-  privilege violations in user mode. CINV, CPUSH and MOVE16 are otherwise line F exceptions with frame $0 until they
-  exist. CINV and CPUSH with scope 00 are line F in both modes (UM40 9-20; a choice, as PRM 6-4 calls it an
-  illegal instruction).
+  privilege violations in user mode. CINV and CPUSH with scope 00 are line F in both modes (UM40 9-20; a choice, as
+  PRM 6-4 calls it an illegal instruction).
 - MOVES: function codes 2 and 6 become 1 and 5. 0, 3, 4 and 7 go to `read8()`, `write8()` and so on as they are, never
   to `cpuSpaceRead()` or `cpuSpaceWrite()`.
 - CAS and CAS2 without a match end the locked sequence with a write (UM40 7-26): CAS writes the value that it read, CAS2
@@ -675,8 +674,7 @@ bool start040(m68k::Cpu& cpu) {
     so too, but not a MOVEC or an addressing mode whose second word is illegal. `CpuState::failedFetchAtc` marks a page
     fault of an instruction fetch.
 - Caches (UM40 section 4): instructions and data, 4 Kbytes each, 4 lines of 16 bytes per set, physical addresses, with
-  the cache modes of the MMU. **Not complete without CINV and CPUSH** (line F exceptions so far, #167): an operating
-  system that uses copyback pages cannot run yet, and only a change of the model empties the instruction cache.
+  the cache modes of the MMU. As on the chip, a program that changes instructions has to use CPUSH or CINV.
   - On the Bus, a line fill calls `read32()` four times, a push `write32()` once, for a single dirty long word, or
     four times. With copyback, memory has old data until a line is pushed; `Cpu::hasDirtyCacheLines()` says whether
     there is any. A change of the memory by your program is not seen by the caches, as by a device without bus
@@ -726,10 +724,25 @@ bool start040(m68k::Cpu& cpu) {
     (PRM 6-70 has no such limit).
   - After an invalid descriptor the MMUSR has only W, of the descriptors before it. Bit 12 is 0 with 8 Kbyte pages.
   - PTEST does not step the counter for the replacement in the ATC.
-- Not yet: the cache instructions, MOVE16, `setCacheDisabled()` and bus snooping, saving the ATCs, the caches and the
-  state of the FPU, and the 68040 timing: until it is there, the 68040 takes the times of the 68020 ("Time (UM section
-  8)" above), an FP instruction only the time of its bus cycles, and each bus cycle of a table search adds 3 clocks and
-  its wait states. A line fill or a push counts as its four or fewer bus cycles. The design is in #17.
+- CINV, CPUSH and MOVE16 (PRM 6-3, 6-8, 4-126; UM40 4-5, 4-7). CINV and CPUSH take physical addresses and work on a
+  cache that is off too. On the Bus, MOVE16 calls `read32()` four times, unless the line is in the cache, then
+  `write32()` four times, each from the long word of its address on, wrapping at 16 bytes. Choices:
+  - CINV and CPUSH let no interrupt in before they are done, and the order of the lines is not defined. The page size
+    is TC.P, also with E of TC clear.
+  - A push that fails in CPUSH: the line is invalid, its data only in the frame (UM40 7-37), and CPUSH runs again
+    after RTE for the other lines.
+  - MOVE16 from a noncachable page pushes a dirty line first. The line at its destination becomes invalid without a
+    push, on every page. The unused bits of the second word are ignored. `MOVE16 (An)+,(An)+` adds 16 once (UM40
+    1-20).
+  - A bus error of the write of MOVE16 is write-back 1 of a complete instruction, with the data in PD0 to PD3 (UM40
+    8-29; 8-26 says no write-back 1). After any other fault it runs again; for a page fault of the write, write-back 2
+    is in the frame, but not to be written (UM40 8-30). TT is 1 for its reads too, and the fault address keeps the low
+    four bits of the operand's address.
+- Not yet: `setCacheDisabled()` and bus snooping, saving the ATCs, the caches and the state of the FPU, and the 68040
+  timing: until it is there, the 68040 takes the times of the 68020 ("Time (UM section 8)" above); an FP instruction,
+  MOVE16, CINV and CPUSH take 3 clocks for each of their bus cycles (at least 1), and each bus cycle of a table search
+  adds 3 clocks and its wait states. A line fill or a push counts as its four or fewer bus cycles. The design is in
+  #17.
 
 ### Running: reset(), step() and run()
 

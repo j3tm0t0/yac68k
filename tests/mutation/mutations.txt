@@ -3481,9 +3481,7 @@
 @ m68040/cache_test
 
 [MC68040 caches: a failed push has no address in write-back 1]
-- frame[10] = a.addr;
-- for (int i = 0; i < 4; i++) frame[11 + i] = unit040_->failedPush_[i];
-+ for (int i = 0; i < 4; i++) frame[11 + i] = unit040_->failedPush_[i];
+- if (a.why & M68040Unit::PUSH) frame[10] = a.addr;
 @ m68040/cache_test
 
 [MC68040 caches: a tag ignores the page]
@@ -3711,3 +3709,176 @@
 + chargeCycle(c, 4, true);
 + chargeCycle(c, 4, true);
 @ m68040/cache_test
+
+[MC68040 cache instructions: CINVL ignores the tag]
+- const uint32_t mask = scope == 1 ? ~15u :
++ const uint32_t mask = scope == 1 ? 0 :
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CPUSHP has pages of 4 KB only]
+- scope == 2 ? ~(pageSize040() - 1) : 0;
++ scope == 2 ? ~0xfffu : 0;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CINVA and CPUSHA take one page]
+- scope == 2 ? ~(pageSize040() - 1) : 0;
++ ~(pageSize040() - 1);
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CINV and CPUSH of one cache take both]
+- if (!(op & (0x40 << cache))) continue;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CINV pushes]
+- if (cache == 0 && (op & 0x20)) {
++ if (cache == 0) {
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CPUSH does not push]
+- if (cache == 0 && (op & 0x20)) {
++ if (false) {
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CPUSH goes on after a bus error]
+- if (!dropLine040(i)) pushFault040();
+- } else {
+- u.cacheTag_[cache][i] = 0;
++ (void)dropLine040(i);
++ } else {
++ u.cacheTag_[cache][i] = 0;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CINV and CPUSH in user mode]
+- if (!sflag_) return privilegeViolation();
+- M68040Unit& u = *unit040_;
+- const uint32_t addr = a_[op & 7];
+- const int scope
++ M68040Unit& u = *unit040_;
++ const uint32_t addr = a_[op & 7];
++ const int scope
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CPUSH does not fetch the next words again]
+- u.cacheTag_[cache][i] = 0;
+- }
+- }
+- }
+- refetch();
++ u.cacheTag_[cache][i] = 0;
++ }
++ }
++ }
++ prefetch();
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: scope 00 of CINV and CPUSH is an instruction]
+- if ((op & 0xff00) == 0xf400 && (op & 0x18) != 0)
++ if ((op & 0xff00) == 0xf400)
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: $F628 is a MOVE16]
+- if (op >= 0xf600 && op < 0xf628)
++ if (op >= 0xf600 && op < 0xf629)
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 does not see the data cache]
+- const int i = dataCache040() ? findLine040(0, pa) : -1;
+- if (dataCache040() && mode
++ const int i = -1;
++ if (dataCache040() && mode
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 from a noncachable page does not push]
+- if (i >= 0 && !dropLine040(i)) pushFault040();
+- u.access_.why
++ u.access_.why
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 leaves the line of its destination]
+- if (old >= 0) u.cacheTag_[0][old] = 0;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 writes from long word 0 on]
+- u.pushAddr_ = pa;
+- u.pushSize_ = 16;
++ u.pushAddr_ = pa & ~15u;
++ u.pushSize_ = 16;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: a failed write of MOVE16 is lost]
+- if (!tryPush040(fc)) addWrite040(to, 16, 0, fc, M68040Unit::LINE);
++ (void)tryPush040(fc);
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 writes with function code 5 only]
+- if (!tryPush040(fc)) addWrite040(to, 16, 0, fc, M68040Unit::LINE);
++ if (!tryPush040()) addWrite040(to, 16, 0, fc, M68040Unit::LINE);
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 (An)+,(An)+ adds 32]
+- if (y != x) a_[y] += 16;
++ a_[y] += 16;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 (Ay),(xxx).L adds 16]
+- if (!(op & 0x10)) a_[x] += 16;
++ a_[x] += 16;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: the frame of a failed MOVE16 has no data]
+- for (int n = 0; n < 4; n++) u.failedPush_[n] = u.fill_[n];
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: a page fault of MOVE16 has no write-back 2]
+- writeBack || move16 ? &u.access_ : nullptr
++ writeBack ? &u.access_ : nullptr
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: the SSW of MOVE16 has the size of a long word]
+- if (a.why & M68040Unit::LINE) return 0x68 | a.fc;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: the two cache bits of CINV and CPUSH are swapped]
+- if (!(op & (0x40 << cache))) continue;
++ if (!(op & (0x80 >> cache))) continue;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: the absolute forms of MOVE16 copy the other way]
+- if (op & 8)
+- copyLine040(addr, a_[x]);
++ if (!(op & 8))
++ copyLine040(addr, a_[x]);
+@ m68040/cache_ops_test
+
+# Only the random operations notice these four
+[MC68040 cache instructions: MOVE16 leaves the fourth line of a set]
+- if (old >= 0) u.cacheTag_[0][old] = 0;
++ if (old >= 0 && (old & 3) != 3) u.cacheTag_[0][old] = 0;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 does not see the fourth line of a set]
+- const int i = dataCache040() ? findLine040(0, pa) : -1;
++ int i = dataCache040() ? findLine040(0, pa) : -1;
++ if ((i & 3) == 3) i = -1;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CPUSH leaves the fourth line of a set]
+- if (cache == 0 && (op & 0x20)) {
++ if (cache == 0 && (op & 0x20)) {
++ if ((i & 3) == 3) continue;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: a failed MOVE16 write of a line from the cache loses PD3]
+- if (!tryPush040(fc)) addWrite040(to, 16, 0, fc, M68040Unit::LINE);
++ if (!tryPush040(fc)) {
++ if (i >= 0) u.failedPush_[3] = 0;
++ addWrite040(to, 16, 0, fc, M68040Unit::LINE);
++ }
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 and CPUSH take no time for their writes]
+- t.data++;
+- if (write)
++ if (!write) t.data++;
++ if (write)
+@ m68040/cache_ops_test

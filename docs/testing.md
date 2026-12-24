@@ -208,6 +208,10 @@ cd build && ctest
   exceptions, locked accesses, table searches, cache inhibit, and bus errors in each long word of a fill or push with the
   frame. 48,000 random accesses against a model of the data cache (`tests/m68040/cache_model.h`), and random programs in
   all cache modes, half of them with bus errors, that must end as the same program without caches
+- `m68040_cache_ops_test` (with `YAC68K_WITH_68040`): CINV, CPUSH and MOVE16 of the MC68040, from the manuals in the
+  same way. Every scope and cache with clean and dirty lines, MOVE16 with every state of both lines and in every cache
+  mode, each form with A7 and a bus error in each long word, page faults, and random operations, half of them with bus
+  errors, against a memory without caches
 - `fpu_060_test`: the same for the FPU of the MC68060 (`src/fpu_060.cpp`), written from the M68060 User's Manual.
   `tests/fpu_060_model.h` uses the arithmetic of the other model; the two choices that a test on a chip may change are
   one function each there. State frames and changes of tasks are included.

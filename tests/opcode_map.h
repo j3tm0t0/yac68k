@@ -343,9 +343,9 @@ const ModelForm kLaterForms[] = {
     {{"PFLUSH", 0xffe0, 0xf500, nullptr}, M68040, INSTRUCTION, 0},
     {{"PTESTW", 0xfff8, 0xf548, nullptr}, M68040, INSTRUCTION, 0},
     {{"PTESTR", 0xfff8, 0xf568, nullptr}, M68040, INSTRUCTION, 0},
-    // MOVE16 (PRM 4-128): pending #238
-    {{"MOVE16 (xxx).L", 0xffe0, 0xf600, nullptr}, M68040, PENDING, 0},
-    {{"MOVE16 (Ax)+,(Ay)+", 0xfff8, 0xf620, nullptr}, M68040, PENDING, 0},
+    // MOVE16 (PRM 4-128)
+    {{"MOVE16 (xxx).L", 0xffe0, 0xf600, nullptr}, M68040, INSTRUCTION, 0},
+    {{"MOVE16 (Ax)+,(Ay)+", 0xfff8, 0xf620, nullptr}, M68040, INSTRUCTION, 0},
 };
 
 struct Match {

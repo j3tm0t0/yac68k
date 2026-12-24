@@ -355,6 +355,7 @@ template <int MODEL> void Core<MODEL>::needOpcode040() {
 // 0, 3, 4 and 7 alternate accesses. Operands are data also in program space (UM40 8-28)
 template <int MODEL> uint32_t Core<MODEL>::transfer040(const M68040Unit::Access& a) {
     if (a.why & M68040Unit::PUSH) return a.size == 4 ? 0 : 0x60; // TT and TM 0 (UM40 8-29)
+    if (a.why & M68040Unit::LINE) return 0x68 | a.fc; // a line, TT = 1 (Table 5-2)
     const uint32_t size = a.size == 4 ? 0 : a.size;
     const bool alternate = (a.fc & 3) == 0 || (a.fc & 3) == 3;
     return size << 5 | (alternate ? 0x10u : 0) | a.fc;
@@ -386,10 +387,13 @@ void Core<MODEL>::accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const
         frame[6] = w3->addr;
         frame[7] = w3->value;
     }
-    if (w1 && w1->why) { // an ATC fault: write-back 2, its data not aligned (UM40 8-27, 8-29)
+    if (w1 && (w1->why & M68040Unit::ATC_FAULT)) { // page fault: write-back 2, its data not aligned (UM40 8-27, 8-29)
         frame[4] = (0x80 | transfer040(*w1)) << 16;
         frame[8] = w1->addr;
         frame[9] = w1->value;
+    } else if (w1 && w1->why) { // MOVE16: write-back 1, its data below (UM40 8-29; 8-26 has no write-back 1: a choice)
+        frame[4] = 0x80 | transfer040(*w1);
+        frame[10] = w1->addr;
     } else if (w1) { // write-back 1, its data on the byte lanes of the bus (Table 8-5)
         const uint32_t left = w1->value << (32 - 8 * w1->size);
         const int lane = 8 * (int)(w1->addr & 3);
@@ -397,8 +401,8 @@ void Core<MODEL>::accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const
         frame[10] = w1->addr;
         frame[11] = lane ? left >> lane | left << (32 - lane) : left;
     }
-    if (a.why & M68040Unit::PUSH) { // the address again as WB1A (UM40 8-26), and PD0 to PD3
-        frame[10] = a.addr;
+    if ((a.why & M68040Unit::PUSH) || (a.write && (a.why & M68040Unit::LINE))) { // PD0 to PD3
+        if (a.why & M68040Unit::PUSH) frame[10] = a.addr; // the address again as WB1A (UM40 8-26)
         for (int i = 0; i < 4; i++) frame[11 + i] = unit040_->failedPush_[i];
     }
     unit040_->access_.why = 0;
@@ -436,7 +440,8 @@ template <int MODEL> void Core<MODEL>::restart040() {
     const uint32_t ssp = sflag_ ? a_[7] : inactiveSp_;
     const bool writeBack = u.access_.write && !system && !push && !(u.access_.why & M68040Unit::ONLY_CHECKED) &&
                            ssp - 1 - u.access_.addr >= 59u + u.access_.size;
-    accessError040(pc, flags, ea, u.access_, writeBack ? &u.access_ : nullptr, nullptr);
+    const bool move16 = u.access_.write && (u.access_.why & M68040Unit::LINE); // not to be written (UM40 8-30)
+    accessError040(pc, flags, ea, u.access_, writeBack || move16 ? &u.access_ : nullptr, nullptr);
     if (level) { // the mask of the interrupt stays for the handler, so that the interrupt comes again only after RTE;
                  // but one of level 7 that came with mask 7 would be lost then: it comes at once (a choice)
         if (level == 7 && imask_ == 7) nmiPending_ = true;

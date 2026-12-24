@@ -444,7 +444,9 @@ public:
     void movec040(uint16_t op);
     void bkpt040(uint16_t op);
     void dbcc040(uint16_t op);
-    void opPrivileged040(uint16_t op);
+    void opCache040(uint16_t op);
+    void opMove16(uint16_t op);
+    void copyLine040(uint32_t from, uint32_t to);
     void opPflush040(uint16_t op);
     void opPtest040(uint16_t op);
     // 68040, bus errors (src/m68040_fault.inc)
@@ -513,13 +515,14 @@ public:
     int findLine040(int cache, uint32_t pa) const;
     int victim040(int cache, uint32_t pa) const;
     void takeLine040(int i);
-    void writePush040();
-    bool tryPush040();
+    void writePush040(int fc);
+    bool tryPush040(int fc = FC_SUPER_DATA);
     bool dropLine040(int i);
     [[noreturn]] void pushFault040();
     void addPush040();
     void tasLine040(uint32_t pa);
     bool inhibited040(uint32_t pa, int fc, bool fastPage);
+    void readLongs040(uint32_t pa, int fc, const uint8_t* p, const CycleClass& c);
     bool readLine040(uint32_t pa, int fc, bool fast);
     bool allocate040(int cache, int i, uint32_t pa, int fc, bool fast);
     uint32_t readData040(uint32_t pa, int left, int fc, bool fast, uint8_t mode, bool allocate);
