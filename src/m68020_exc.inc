@@ -7,7 +7,7 @@
 //   - $1, 4 words: the throwaway frame of an interrupt taken with M = 1.
 //   - $2, 6 words: CHK, CHK2, TRAPcc, TRAPV (and cpTRAPcc), trace, zero divide. +$08 is the address of the
 //     instruction that caused the exception.
-//   - $9, $A and $B (coprocessor, bus and address errors) are not made here.
+//   - $9 (coprocessor mid-instruction) is in src/m68020_cop.inc; $A and $B (bus and address errors) do not exist yet.
 // - Write order: UM 6-26 says the processor uses long-word transfers wherever possible and does not necessarily
 //   write the frame in sequential order; UM 6-1 that the order of the bus cycles is not guaranteed. Here every frame
 //   is written as long words in ascending address order (SP, SP + 4, SP + 8), and RTE reads the first two long words
@@ -80,6 +80,9 @@ template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc,
 // stack. With M = 1 that is the MSP; M is then cleared, and a $1 (throwaway) frame with the same PC and vector offset
 // goes on the ISP, its copy of the SR with S set (UM 6-17). The handler runs on the ISP with M = 0
 template <int MODEL> void Core<MODEL>::interrupt020(int level) {
+    // Between two reads of the response CIR of a coprocessor instruction: frame $9, which RTE continues (UM20 7.5.2.6)
+    const bool cop = copState_ == COP_RESPONSE;
+    copState_ = COP_NONE;
     setFaultPc(pc_);
     const uint16_t old = getSR();
     setSupervisor(true);
@@ -103,12 +106,17 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
     } else if (vec < 0) {
         vec = 24;
     }
-    a_[7] -= 8;
-    writeFrame020(0, vec, old, pc_);
+    if (cop) {
+        a_[7] -= 20;
+        copWriteFrame9(vec, old);
+    } else {
+        a_[7] -= 8;
+        writeFrame020(0, vec, old, pc_);
+    }
     if (mflag_) {
         setMaster(false);
         a_[7] -= 8;
-        writeFrame020(1, vec, (uint16_t)(old | 0x2000), pc_);
+        writeFrame020(1, vec, (uint16_t)(old | 0x2000), cop ? pc_ + 2 : pc_); // frame $9: the scanPC
     }
     jumpVector(read<4>(vectorAddress(vec)));
 }
@@ -118,7 +126,8 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
 // - $1 (throwaway): SP + 8 on the stack that holds the frame, then the SR, which may select another stack; then RTE
 //   starts again with the frame on top of the stack now active. If that SR has S = 0, it is the USP, read with the
 //   user data function code (UM 6-20: the next frame may be on any of the three stacks).
-// - Any other format, and $9, $A, $B until the coprocessor interface and the bus fault frames exist: the format error
+// - $9: the coprocessor dialog goes on (rteCop(), src/m68020_cop.inc).
+// - Any other format, and $A, $B until the bus fault frames exist: the format error
 //   exception (vector 14, frame $0 with the address of the RTE) below the frame, which stays (UM 6-22).
 // A chain of throwaway frames is followed at most 8 deep; a ninth is a format error. The manual sets no limit, but a
 // forged chain (memory full of $1 frames) would otherwise never end (a choice). The format error is in priority group
@@ -135,6 +144,7 @@ template <int MODEL> void Core<MODEL>::rte020() {
             setSR(sr);
             continue;
         }
+        if (format == 9) return rteCop(sp, hi, lo); // src/m68020_cop.inc
         if (format == 0 || format == 2) {
             a_[7] = sp + (format == 2 ? 12 : 8);
             setSR(sr);

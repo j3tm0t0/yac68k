@@ -360,7 +360,50 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     under 01 is traced like every SR write, so it does not stop (UM 6-10 says this for 10 only). A trap's frame is
     stacked before the trace frame, so the trace handler runs first and returns to the trap handler (UM 6-20; UM 6-6
     says instead that the trace comes after the RTE of the trap handler).
-- Not yet: CALLM and RTM, the coprocessor interface, the bus and address error frames $A and $B (bus and address
+- The coprocessor interface (UM20 section 7): line F instructions talk to a coprocessor through
+  `cpuSpaceRead()` / `cpuSpaceWrite()`, so an FPU or another coprocessor is whatever your Bus answers there:
+  - The coprocessor's interface registers are in CPU space at `0x20000 | id << 13 | offset` (id = bits 11-9 of the
+    instruction, 0 to 7; offset as in UM20 Figure 7-5). Each access is one call: size 2 for the response, control,
+    save, restore, operation word, command, condition and register select registers, 4 for the instruction and operand
+    address registers. The operand register ($10) gets long words, then one call of 1 or 2 bytes for the rest; 3
+    bytes are a word at $10 and a byte at $12, the bus cycles to a 16-bit port, as `cpuSpaceRead()` /
+    `cpuSpaceWrite()` have no size 3 (a choice). The value is in the low bytes of `value`, as for MOVES. Each access
+    costs 4 clocks for now.
+  - cpGEN, cpBcc, cpScc, cpDBcc, cpTRAPcc, cpSAVE and cpRESTORE. If the first access of an instruction gets no answer
+    (the call returns false, as by default, or calls `Cpu::busError()`), the instruction is a line F exception, frame
+    $0 with its address: a program without a coprocessor runs as before. Types 6 and 7 and encodings that fit no
+    instruction are line F without an access. A bus error on a later access is a bus error.
+  - Of the response primitives: null, evaluate effective address and transfer data, transfer single main processor
+    register, transfer multiple coprocessor registers (the operands of -(An) go down in memory, the bytes of each one
+    up), and take pre-, mid- and post-instruction exception. Every other primitive is a protocol violation (vector 13,
+    frame $9), which a handler can emulate (UM20 7.5.2.1). The PC bit is served in every primitive.
+  - Frame $9 (10 words): SR, scanPC, format and vector offset, the instruction's address, an internal word, the
+    operation word and the effective address. RTE of it reads the response register again; an operation word that is
+    not cpGEN or a conditional instruction there, or other bits in the internal word, is a format error (a choice: the
+    manual does not say).
+  - A coprocessor that is busy does not stop the CPU inside one `step()`: after a null primitive with CA = 1, and with
+    T1 set after one with CA = 0 and PF = 0 (the 68020 waits for the coprocessor before the trace), `step()` returns,
+    and the next one reads the response register again. With IA = 1 interrupts are taken in between, with frame $9;
+    with IA = 0 none. The same, without interrupts, when FRESTORE reads "not ready" ($01xx) from the restore register.
+    FSAVE that reads "not ready" from the save register starts again, so that interrupts in between use frame $0. While
+    an instruction waits, `pc()` and `Registers::pc` give its address and `Registers::prefetch` its first two words, and
+    `CpuState` holds the dialog (`copState` and the fields after it): a state saved then continues in another `Cpu`
+    with the same coprocessor state. `setRegisters()`, `reset()` and any change of model (also between the 68020 and
+    the 68EC020) give the waiting instruction up: it runs again from its start.
+  - With T1 set, an instruction is traced when the coprocessor has finished it; a post-instruction exception is
+    stacked below the trace frame, as a trap is. With T0 only, cpGEN is never traced (UM20 7.5.2.5: only the transfer
+    status register and scanPC primitive, which is not served, would make it a change of flow), and a conditional
+    instruction is traced when it branches (cpBcc, cpDBcc) or takes a trap (cpTRAPcc, a post-instruction exception),
+    as TRAPcc is. The RTE that continues a frame $9 is not traced itself.
+  - CpID 0 is a coprocessor like the others (a choice: UM20 6-7 and 5.4.3 give it to the MMU, 7.1.3 says that the
+    68020 never accesses it). The RESET instruction does not reach a coprocessor (UM20 7.5.3): reset it with the
+    machine.
+  - cpRESTORE with immediate data (`#<data>`) is a line F exception. The manuals contradict each other: the text of the
+    PRM (6-6) allows only control modes and (An)+, but its table lists `#<data>`, and UM 7-24 allows all memory modes
+    except -(An), which include immediate data (PRM Table 2-4). The PRM's page for FRESTORE (6-13) does not allow it.
+    This is a choice.
+  - Not yet: continuing an instruction after a bus error in the middle of its dialog (#40).
+- Not yet: CALLM and RTM, the bus and address error frames $A and $B (bus and address
   errors still stack the 68000's frame), and the 68020 timing (the new instructions and the exceptions take only their
   bus cycles and the internal cycles of the 68010, and a cache hit takes none; until then every 68020 instruction takes
   at least 2 clocks, the shortest cache-case time in UM section 8, so that a loop served by the cache still advances
