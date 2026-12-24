@@ -4430,3 +4430,70 @@
 - busy && (exception & kE1) ? kVectorUnsupportedType : kVectorSignalingNan
 + busy ? kVectorUnsupportedType : kVectorSignalingNan
 @ m68040/saved_state_test
+
+[MC68040 Mmu040State: the registers are lost]
+- u.mmu_ = s.registers;
++
+@ m68040/saved_state_test
+
+[MC68040 Mmu040State: the entries are lost]
+- u.atcTag_[unit][i] = valid ? from[unit]->tag[i] : 0;
++ u.atcTag_[unit][i] = 0;
+@ m68040/saved_state_test
+
+[MC68040 Mmu040State: the data of the entries is lost]
+- if (valid) u.atcData_[unit][i] = from[unit]->data[i];
++
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: the lines are lost]
+- u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0;
++ u.cacheTag_[cache][i] = 0;
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: the lines are clean after a load]
+- u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] : 0;
++ u.cacheTag_[cache][i] = valid ? from[cache]->tag[i] & ~(uint32_t)M68040Unit::LINE_DIRTY : 0;
+@ m68040/saved_state_test
+
+[MC68040 Cache040State: the data of the lines is lost]
+- for (int n = 0; n < 4 && valid; n++) u.cacheData_[cache][i][n] = from[cache]->data[i][n];
++
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: the control registers are lost]
+- fpu_.loadRegisters(s.fpcr, s.fpsr, s.fpiar);
++
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: FP7 is lost]
+- fpu_.loadRegisters(s.fpcr, s.fpsr, s.fpiar);
+- for (int i = 0; i < 8; i++) {
++ fpu_.loadRegisters(s.fpcr, s.fpsr, s.fpiar);
++ for (int i = 0; i < 7; i++) {
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: the frame is lost]
+- return false;
+- restoreFrame(frame);
+- } else {
++ return false;
++ } else {
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: a frame of the FPU before the load stays]
+- return false;
+- frameSaved();
+- }
+- used_ = used;
++ return false;
++ }
++ used_ = used;
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: the FPU is used after each load]
+- used_ = used;
+- pending_ = (uint8_t)pending;
++ used_ = true;
++ pending_ = (uint8_t)pending;
+@ m68040/saved_state_test
