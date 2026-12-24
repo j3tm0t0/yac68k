@@ -363,7 +363,8 @@ public:
         } // else SNAN or OPERR that the user has enabled: nothing to correct
 
         const int vector = enabled(i);
-        if (!finished) software = vector && computed_;
+        // Stays until the user's handler has it: another task without enabled exceptions can use the package before
+        if (vector && !finished) software = computed_;
         if (vector && computed_) {
             f.setException();
             if (vector == 53 || vector == 51 || vector == 49) f.setIntermediate(intermediate_);
