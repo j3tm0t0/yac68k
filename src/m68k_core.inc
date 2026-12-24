@@ -328,7 +328,7 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
 // Group 0 (bus error, address error). Abort the instruction with longjmp
 template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool write, int fc) {
     if (MODEL == 4 && !inGroup0_) restart040(); // frame $7 (src/m68040_fault.inc)
-    if (MODEL >= 2 && busLocked_) lockBus(false); // a bus error in CAS or CAS2 ends the locked sequence
+    if (MODEL >= 2 && busLocked_) lockBus(false); // a bus error in CAS, CAS2 or TAS ends the locked sequence
     if (inGroup0_) {
         // Another one during exception processing is a double fault: the CPU halts
         halted_ = true;
@@ -739,6 +739,7 @@ template <int MODEL> void Core<MODEL>::reset() {
         tc_ &= ~(uint32_t)TC_E;
         tt0_ &= ~(uint32_t)TT_E;
         tt1_ &= ~(uint32_t)TT_E;
+        forgetXlat();
     }
     setSupervisor(true);
     imask_ = 7;

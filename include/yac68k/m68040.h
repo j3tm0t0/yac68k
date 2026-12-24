@@ -14,7 +14,7 @@
 //
 // M68040Fpu also needs the library yac68k::fpu_040. Each Cpu needs its own objects. They must exist as long as the Cpu
 // uses them, and are state, not configuration.
-// Nothing here allocates memory. Still in progress (README, "CPU model").
+// Nothing here allocates memory. Still in progress (README, "MC68040").
 #pragma once
 #include "m68k.h"
 
