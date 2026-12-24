@@ -23,6 +23,7 @@ struct Fpu060Calls {
     bool (*unimplementedAddress)(const fpu::Command& c, bool immediate);
     bool (*readsOperand)(const fpu::Command& c);
     int (*pendingException)(const M68060Fpu& f);
+    int (*postInstructionException)(const M68060Fpu& f);
     int (*execute)(M68060Fpu& f, const fpu::Command& c, uint32_t address, uint32_t* data);
     int (*frameFormat)(const M68060Fpu& f);
     bool (*storesData)(const M68060Fpu& f);
@@ -30,7 +31,7 @@ struct Fpu060Calls {
     int (*registerList)(M68060Fpu& f, const fpu::Command& c, uint32_t dn, uint8_t* list);
     void (*readRegister)(const M68060Fpu& f, int n, uint32_t* data);
     void (*writeRegister)(M68060Fpu& f, int n, const uint32_t* data);
-    int (*condition)(M68060Fpu& f, uint16_t predicate, bool& result);
+    int (*condition)(M68060Fpu& f, uint16_t predicate, uint32_t address, bool& result);
     int (*unimplementedCondition)(M68060Fpu& f, uint32_t address);
     void (*saveFrame)(const M68060Fpu& f, uint32_t* frame);
     void (*frameSaved)(M68060Fpu& f);
@@ -52,8 +53,8 @@ public:
     M68060Fpu& operator=(const M68060Fpu&) = delete;
 
     // Not from a callback of the Bus. setRegisters() returns false and changes nothing if FPCR or FPSR has a bit that
-    // does not exist. It leaves a pending exception pending. FSAVE afterwards writes an IDLE frame, not a NULL one, as
-    // after an instruction; but writing the values that are there changes nothing.
+    // does not exist. It leaves a pending exception pending. If none is, FSAVE afterwards writes an IDLE frame, not a
+    // NULL one, as after an instruction; but writing the values that are there changes nothing.
     void getRegisters(M68060FpuRegisters& r) const;
     YAC68K_NODISCARD bool setRegisters(const M68060FpuRegisters& r);
     // The vector of the exception that waits for the next FP instruction, 48 to 55, or 0 (README, "CPU model")
@@ -63,7 +64,7 @@ private:
     friend struct M68060FpuAccess; // src/m68060_fpu.cpp
     template <int MODEL> friend class detail::Core;
     const detail::Fpu060Calls* calls_;
-    bool undo_; // during the store of an FMOVE to memory: a bus error calls undoStore()
+    bool undo_; // during accesses to memory: a bus error calls undoStore()
     fpu::Fpu060 fpu_;
 };
 

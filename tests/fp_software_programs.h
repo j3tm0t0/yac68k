@@ -44,7 +44,6 @@ struct Event { // what a handler of the user sees
     bool unfinished;        // the state frame has an exception that nobody has dealt with yet
     int destination;        // of that instruction, or -1
     bool software;          // the package gives an intermediate result for INEX alone
-    bool sameFpiar;         // FPIAR is that of the MC68881
     bool wrongFrame;        // a stack frame that the chip does not have for this vector
     uint32_t unknownStatus; // Machine::unknownStatus at this time
 };
@@ -207,7 +206,6 @@ private:
         e.operand = Extended{0, 0};
         e.unfinished = e.software = e.wrongFrame = false;
         e.destination = -1;
-        e.sameFpiar = true;
         e.unknownStatus = unknownStatus;
         Image copy = i;
         describe(copy, e);
@@ -361,7 +359,7 @@ private:
         // The MC68881 asks for the address of an instruction only if exceptions are enabled (UM881 7-6), the other
         // chips always keep it (UM40 9-6, UM60 6-7). So FPIAR is only the same after an exception
         if (b.vector < 48) check(what, "address in the frame $2", a.address, b.address);
-        else if (a.sameFpiar) check(what, "FPIAR", a.fpiar, b.fpiar);
+        else check(what, "FPIAR", a.fpiar, b.fpiar);
         check(what, "USP", a.usp, b.usp);
         check(what, "SSP before the exception", a.ssp, b.ssp);
         for (int n = 0; n < 15; n++) check(what, n < 8 ? "Dn" : "An", a.integers[n], b.integers[n]);

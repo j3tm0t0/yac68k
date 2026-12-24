@@ -53,8 +53,6 @@ protected:
         // UM Table 6-10, 8-20
         const bool either = i.vector >= 49 && i.vector != 50 && i.format == 3;
         e.wrongFrame = i.format != (i.vector < 48 ? 2 : 0) && !either;
-        // A choice of the core (docs/fpu.md, "FPIAR after BSUN"): FBcc does not load it. The stacked PC has the address
-        e.sameFpiar = i.vector != 48 || (ram.get(i.pc, 2) & 0x180) != 0x080;
     }
 
 private:

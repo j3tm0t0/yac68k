@@ -9,8 +9,18 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
-- `yac68k_bench` also takes the 68040 as its last argument: `68040`, with `c` for the caches and `m` for the MMU
-  (`68040c`, `68040m`, `68040cm`) (#175).
+- The other response primitives of the coprocessor interface, on the 68020 and the 68030: busy, supervisor check,
+  transfer operation word, transfer from instruction stream, evaluate and transfer effective address, write to
+  previously evaluated effective address, take address and transfer data, transfer to/from top of stack, transfer
+  main processor control register, transfer multiple main processor registers, and transfer status register and
+  scanPC. They were protocol violations before. A cpGEN with T0 set is now traced after transfer status register and
+  scanPC with DR = 1, also after a wait between two steps; `CpuState::copInternal` has a bit for that (8)
+  ([README](README.md#mc68020), #236).
+- The 68EC030 (`Model::M68EC030`), in the builds with `YAC68K_WITH_68030`: the 68030 with the access control registers
+  AC0 and AC1 and with ACUSR, their PMOVE and PTEST, and no paged translation. They are `tt0`, `tt1` and `mmusr` of
+  `MmuRegisters`. `sizeof(Cpu)` does not change ([README](README.md#mc68030), #148).
+- `yac68k_bench` also takes the 68030 and the 68040 as its last argument, with `c` for the caches and `m` for the MMU
+  (`68040`, `68040c`, `68040m`, `68040cm`) (#149, #175). It ends with an error if the program halts.
 - The first part of the 68060 (`Model::M68060`), with `YAC68K_WITH_68060` (off by default): it runs as the 68040
   without MMU, caches and FPU, with one supervisor stack, the 68060's MOVEC registers (BUSCR and PCR included), frames
   $0, $2, $3 and $4, no interrupt before the first instruction of a handler, and its line F map. The program supplies
@@ -21,6 +31,9 @@ the changes listed under "Unreleased".
   cache of the access is off. Clocks, faults, replacement counters and Bus calls stay as they were. `M68040Unit` grows
   by 1,184 bytes with 64-bit pointers and 672 with 32-bit ones, to about 12,600 bytes; `sizeof(Cpu)` stays
   ([README](README.md#cpu-model), #169).
+- The README has a section for the 68030 ([MC68030](README.md#mc68030)): how to switch it on, its `Bus`, what is exact
+  and what approximate, all choices in one table. `examples/m68030.cpp` shows the MMU, the caches and `Cpu::translate()`
+  (#149).
 - The 68030's MMU registers and ATC in `m68k::MmuState` (`Cpu::saveMmuState()`, `loadMmuState()`) and its caches in
   `m68k::Cache030State` (`saveCache030State()`, `loadCache030State()`): loaded after `loadState()`, the CPU continues
   exactly as it would have ([README](README.md#saving-and-restoring-state), #146).
@@ -32,6 +45,10 @@ the changes listed under "Unreleased".
   bus errors in a burst as in UM30 6-18 and 6-19. Without such a class every fill stays a single long word, with the
   same calls (a bus error in the first cycle of a fill with IBE / DBE set invalidates the whole line, UM30 6-19). `setBusClass()` refuses a termination other than 0 without `portWidth` 32. `sizeof(BusClass)` grows by
   one byte; `sizeof(Cpu)` and `extensionSize()` stay ([README](README.md#cpu-model), #145).
+- The 68LC040 and 68EC040 (`Model::M68LC040`, `Model::M68EC040`), in the builds with `YAC68K_WITH_68040`: the 68040
+  without its FPU, the 68EC040 also without paged translation and with access control registers. FP instructions take
+  vector 11 with frame $4. They need only the `M68040Unit`, `set68040(&unit, nullptr)`, and no library of the FPU.
+  `sizeof(Cpu)` does not change ([README](README.md#mc68040), #171).
 - A fast path for translated accesses of the 68030: an access to a page that an ATC entry has translated before usually
   needs one compare instead of a search of the 22 entries. It goes straight to the host memory of a fast page with a
   32-bit port (a write only if the page's `read` and `write` pointers are the same). Clocks, faults,
@@ -49,8 +66,8 @@ the changes listed under "Unreleased".
 - 68060: the FP instructions, FSAVE and FRESTORE, with the FPU of the chip in `M68060Fpu` and the new library
   `yac68k::fpu_060` (`YAC68K_FPU_060_SOURCES`, `YAC68K_FPU_060_SRCS`), which a program that uses the 68060 links. What
   the chip leaves to software takes vector 11 with frame $2 or vector 60 with frame $0; PCR.DFP turns the FPU off
-  (vector 11, frame $4). RTE from a frame $3 takes a pending FP exception at once ([README](README.md#cpu-model),
-  [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68060), #190).
+  (vector 11, frame $4). RTE from a frame $3 takes a pending FP exception of a store at once
+  ([README](README.md#cpu-model), [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68060), #190).
 - The 68030's instruction cache: 16 lines of 4 long words with logical tags, CACR's EI, FI, CEI and CI, CDIS
   (`setCacheDisabled()` now also on the 68030), CIOUT from TTx and the ATC. Fills are single long words (bursts: see above).
   The cache shares the storage of the 68020's; `sizeof(Cpu)` grows by 8 bytes ([README](README.md#mc68030), #142).

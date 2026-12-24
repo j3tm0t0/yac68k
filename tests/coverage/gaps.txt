@@ -296,11 +296,8 @@ all opcodes-68060 not-executed 6fb3,6fb5,6fb7,6fb9,6fbb,6fbd,6fbf,6fc1,6fc3,6fc5
 all opcodes-68060 not-executed 6fd1,6fd3,6fd5,6fd7,6fd9,6fdb,6fdd,6fdf,6fe1,6fe3,6fe5,6fe7,6fe9,6feb,6fed BRA/BSR/Bcc
 all opcodes-68060 not-executed 6fef,6ff1,6ff3,6ff5,6ff7,6ff9,6ffb,6ffd BRA/BSR/Bcc
 
-# The 68060's FSAVE, FRESTORE, CINV, CPUSH, PFLUSH and PLPA run only as privilege violations or line F exceptions so
-# far, which do not count as run to the end: FSAVE and FRESTORE come with #190, PFLUSH and PLPA with #192, CINV and
-# CPUSH with #194.
-all opcodes-68060 not-executed f310-f317,f320-f339 FSAVE
-all opcodes-68060 not-executed f350-f35f,f368-f37b FRESTORE
+# The 68060's CINV, CPUSH, PFLUSH and PLPA run only as privilege violations or line F exceptions so far, which do not
+# count as run to the end: PFLUSH and PLPA come with #192, CINV and CPUSH with #194.
 all opcodes-68060 not-executed f408-f40f,f448-f44f,f488-f48f,f4c8-f4cf CINVL
 all opcodes-68060 not-executed f410-f417,f450-f457,f490-f497,f4d0-f4d7 CINVP
 all opcodes-68060 not-executed f418-f41f,f458-f45f,f498-f49f,f4d8-f4df CINVA

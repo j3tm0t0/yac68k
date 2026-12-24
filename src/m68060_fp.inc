@@ -47,14 +47,15 @@ template <int MODEL> void Core<MODEL>::fpException060(int format, int vector, ui
     jumpVector(read<4>(vectorAddress(vector)));
 }
 
-// RTE from a frame $3 while the FPU has an exception pending: it is taken at once, with the SR and PC that RTE loaded
-// (UM60 8-20). The frame does not say whether the exception was one after an instruction; any one counts (a choice:
-// design 3.4), and the address field is that of the old frame (a choice). A handler that ends with RTE without FSAVE or
-// FRESTORE therefore comes back to itself. With PCR.DFP = 1 the FPU reports nothing; the exception waits until it is
-// enabled (a choice). False if none is taken; then RTE goes on as usual
+// RTE from a frame $3 while the FPU has a post-instruction exception pending: it is taken at once, with the SR and PC
+// that RTE loaded (UM60 8-20). One that waits for the next FP instruction (6-19) goes on waiting. After FRESTORE the
+// FPU does not know which it was; then any one counts that can have a frame $3 (a choice). The address field is that
+// of the old frame (a choice). A handler of a store that ends with RTE without FSAVE therefore comes back to itself.
+// With PCR.DFP = 1 the FPU reports nothing; the exception waits until it is enabled (a choice). False if none is
+// taken; then RTE goes on as usual
 template <int MODEL> bool Core<MODEL>::fpRte060(uint32_t sp, uint16_t sr, uint32_t pc) {
     if (fpDisabled060()) return false;
-    const int vector = fpu060_->calls_->pendingException(*fpu060_);
+    const int vector = fpu060_->calls_->postInstructionException(*fpu060_);
     if (!vector) return false;
     const uint32_t address = read<4>(sp + 8);
     a_[7] = sp + 12;
@@ -63,8 +64,17 @@ template <int MODEL> bool Core<MODEL>::fpRte060(uint32_t sp, uint16_t sr, uint32
     return true;
 }
 
-// A bus error during the store of an FMOVE or FMOVEM to memory, or the read of FMOVEM: the FPU is as before the
-// instruction, which starts again
+// The exception of the instruction itself. The FPU has noted it already, so a bus error on the frame undoes that: the
+// instruction starts again, and so does its exception (UM60 8-17)
+template <int MODEL> void Core<MODEL>::fpOwnException060(int format, int vector, uint32_t address) {
+    fpu060_->undo_ = true;
+    if (format) fpException060(format, vector, pc_ + 2, address);
+    else exception(vector, frameInstr_, 4); // BSUN
+    fpu060_->undo_ = false;
+}
+
+// A bus error during the store of an FMOVE or FMOVEM to memory, the read of FMOVEM, or the exception of the instruction
+// itself: the FPU is as before the instruction, which starts again
 template <int MODEL> void Core<MODEL>::fpUndo060() {
     if (fpu060_->undo_) fpu060_->calls_->undoStore(*fpu060_);
 }
@@ -139,7 +149,7 @@ template <int MODEL> void Core<MODEL>::opFpGeneral060(uint16_t op) {
     if (c.transfer == fpu::kUnimplemented || (c.transfer == fpu::kOperandIn && !f.calls_->readsOperand(c))) {
         if (c.length) addr = fpEaOnly060(op, c.length, false, false);
         const int vector = f.calls_->execute(f, c, frameInstr_, data);
-        return fpException060(2, vector, pc_ + 2, addr);
+        return fpOwnException060(2, vector, addr);
     }
     const bool out = c.transfer == fpu::kOperandOut || c.transfer == fpu::kControlOut;
     if (out && MODE > 1) addr = fpAddress040(op, c.length);
@@ -154,7 +164,7 @@ template <int MODEL> void Core<MODEL>::opFpGeneral060(uint16_t op) {
         }
         if (format != 2) fpFinishAn040(op, c.length); // packed decimal (frame $2) leaves An
     }
-    if (vector) return fpException060(format, vector, pc_ + 2, addr);
+    if (vector) return fpOwnException060(format, vector, addr);
     prefetch();
 }
 
@@ -204,8 +214,8 @@ template <int MODEL> void Core<MODEL>::opFpBcc060(uint16_t op) {
         target += sext16(irc_);
     }
     bool result = false;
-    const int vector = fpu060_->calls_->condition(*fpu060_, op, result);
-    if (vector) return exception(vector, frameInstr_, 4);
+    const int vector = fpu060_->calls_->condition(*fpu060_, op, frameInstr_, result);
+    if (vector) return fpOwnException060(0, vector, 0);
     if (target & 1) addressError(target, false, true);
     if (result) return jump(target);
     if (isLong) { // as bccLong(): past the high word, with the low word in IRC, so that it is fetched once
@@ -235,7 +245,7 @@ template <int MODEL> void Core<MODEL>::opFpCondition060(uint16_t op) {
     }
     if (disabled) return fpException060(4, 11, pc_ + 2, addr);
     const int vector = fpu060_->calls_->unimplementedCondition(*fpu060_, frameInstr_);
-    fpException060(2, vector, pc_ + 2, addr);
+    fpOwnException060(2, vector, addr);
 }
 
 // FSAVE (UM60 6-35, D-14): three long words, from the lowest address up (a choice). The FPU keeps its state until the

@@ -18,6 +18,11 @@ void* memcpy(void* dst, const void* src, size_t n) {
     return dst;
 }
 
+// What Clang calls to clear a large object, as the test's M68040Unit (run-time ABI for the Arm architecture)
+void __aeabi_memclr(void* dst, size_t n) { memset(dst, 0, n); }
+void __aeabi_memclr4(void* dst, size_t n) { memset(dst, 0, n); }
+void __aeabi_memclr8(void* dst, size_t n) { memset(dst, 0, n); }
+
 // m68k::Bus has pure virtual functions
 void __cxa_pure_virtual() {
     for (;;) {
