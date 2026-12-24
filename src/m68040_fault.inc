@@ -55,7 +55,7 @@ template <int MODEL> void Core<MODEL>::rememberSystem040(uint32_t pc) {
 // The registers as before the instruction or the exception
 template <int MODEL> void Core<MODEL>::undoInstr040() {
     M68040Unit& u = *unit040_;
-    if (hasFpu040() && fpu040_->undo_) fpUndo040(); // src/m68040_fp.inc
+    if (hasFp040() && fpu040_->undo_) undoFp040(); // src/m68040_fp.inc
     if (undo040_ & UNDO_SYSTEM) {
         const uint16_t sr = u.undoSr_;
         tflag_ = (sr & 0x8000) != 0;
@@ -480,11 +480,11 @@ template <int MODEL> void Core<MODEL>::rteAccess040(uint32_t sp, uint32_t hi, ui
     const uint32_t ssw = read<2>(sp + 12);
     int vector = 0, format = 2;
     if (ssw & SSW_CP) {
-        if (hasFpu040()) vector = fpu040_->calls_->pendingPostInstruction(*fpu040_);
+        if (hasFp040()) vector = fpu040_->calls_->pendingPostInstruction(*fpu040_);
         format = 3;
     } else if (ssw & SSW_CU) {
         vector = 11;
-        if (!hasFpu040()) format = 4;
+        if (!hasFp040()) format = 4;
     } else if (ssw & SSW_CT) {
         vector = 9;
     }

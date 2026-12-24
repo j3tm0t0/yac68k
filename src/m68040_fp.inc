@@ -48,7 +48,7 @@ void Core<MODEL>::fpException040(int format, int vector, uint32_t pc, uint32_t a
 // 8-23): it is taken at once, as if the instruction before the one returned to had caused it, with the address of the
 // old frame (a choice). False if there is none; then RTE goes on as usual
 template <int MODEL> bool Core<MODEL>::fpRte040(uint32_t sp, uint16_t sr, uint32_t pc) {
-    if (!hasFpu040()) return false;
+    if (!hasFp040()) return false;
     const int vector = fpu040_->calls_->pendingPostInstruction(*fpu040_);
     if (!vector) return false;
     const uint32_t address = read<4>(sp + 8);
@@ -60,7 +60,7 @@ template <int MODEL> bool Core<MODEL>::fpRte040(uint32_t sp, uint16_t sr, uint32
 
 // A bus error (group0()) or an addressing mode that does not exist (reservedEa()) in an instruction that has begun in
 // the FPU
-template <int MODEL> void Core<MODEL>::fpUndo040() { fpu040_->calls_->undoStore(*fpu040_); }
+template <int MODEL> void Core<MODEL>::undoFp040() { fpu040_->calls_->undoStore(*fpu040_); }
 
 // ---------------------------------------------------------------- operands
 
@@ -216,7 +216,7 @@ template <int MODEL> bool Core<MODEL>::fpPending040() {
 
 // The general type (PRM 5-1): arithmetic, FMOVE, and FMOVE and FMOVEM of control registers
 template <int MODEL> void Core<MODEL>::opFpGeneral040(uint16_t op) {
-    if (!hasFpu040()) return fpMissing040(op);
+    if (!hasFp040()) return fpMissing040(op);
     M68040Fpu& f = *fpu040_;
     useWord(pc_ + 2);
     const uint16_t word = irc_;
@@ -298,7 +298,7 @@ template <int MODEL> bool Core<MODEL>::fpCondition040(uint16_t predicate, bool& 
 // FBcc.W and FBcc.L (PRM 5-20); FNOP is FBF.W with a displacement of 0. An odd target is an address error also if the
 // branch is not taken, as for Bcc (UM40 8-8)
 template <int MODEL> void Core<MODEL>::opFpBcc040(uint16_t op) {
-    if (!hasFpu040()) return fpMissing040(op);
+    if (!hasFp040()) return fpMissing040(op);
     if (fpPending040()) return;
     const bool isLong = (op & 0x40) != 0;
     uint32_t target = pc_ + 2;
@@ -325,7 +325,7 @@ template <int MODEL> void Core<MODEL>::opFpBcc040(uint16_t op) {
 
 // FDBcc (PRM 5-55), as dbcc040()
 template <int MODEL> void Core<MODEL>::opFpDbcc040(uint16_t op) {
-    if (!hasFpu040()) return fpMissing040(op);
+    if (!hasFp040()) return fpMissing040(op);
     if (fpPending040()) return;
     const uint16_t predicate = readExt();
     useWord(pc_ + 2);
@@ -347,7 +347,7 @@ template <int MODEL> void Core<MODEL>::opFpDbcc040(uint16_t op) {
 
 // FScc (PRM 5-123)
 template <int MODEL> void Core<MODEL>::opFpScc040(uint16_t op) {
-    if (!hasFpu040()) return fpMissing040(op);
+    if (!hasFp040()) return fpMissing040(op);
     if (fpPending040()) return;
     const uint16_t predicate = readExt();
     bool result = false;
@@ -369,7 +369,7 @@ template <int MODEL> void Core<MODEL>::opFpScc040(uint16_t op) {
 
 // FTRAPcc (PRM 5-147): the operand words, 1, 2 or none for registers 2, 3 and 4, are only skipped
 template <int MODEL> void Core<MODEL>::opFpTrapcc040(uint16_t op) {
-    if (!hasFpu040()) return fpMissing040(op);
+    if (!hasFp040()) return fpMissing040(op);
     if (fpPending040()) return;
     const uint16_t predicate = readExt();
     for (int i = REG == 4 ? 0 : REG - 1; i > 0; i--) readExt();
@@ -381,7 +381,7 @@ template <int MODEL> void Core<MODEL>::opFpTrapcc040(uint16_t op) {
 
 // FSAVE (PRM 6-11), from the lowest address up (a choice). The FPU keeps its state until the last write is done
 template <int MODEL> void Core<MODEL>::opFsave040(uint16_t op) {
-    if (!hasFpu040()) return fpMissing040(op);
+    if (!hasFp040()) return fpMissing040(op);
     if (!sflag_) return privilegeViolation();
     M68040Fpu& f = *fpu040_;
     uint32_t frame[fpu::Fpu040::kLongestFrame];
@@ -397,7 +397,7 @@ template <int MODEL> void Core<MODEL>::opFsave040(uint16_t op) {
 
 // FRESTORE (PRM 6-14). An unknown format word is a format error, which changes nothing
 template <int MODEL> void Core<MODEL>::opFrestore040(uint16_t op) {
-    if (!hasFpu040()) return fpMissing040(op);
+    if (!hasFp040()) return fpMissing040(op);
     if (!sflag_) return privilegeViolation();
     M68040Fpu& f = *fpu040_;
     const uint32_t addr = fpAddress040(op, 0);

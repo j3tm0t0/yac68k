@@ -575,7 +575,7 @@ public:
     bool hasMmu() const { return model_ == Model::M68030; }
     // The 68040, 68LC040 and 68EC040 are one core. Only the 68040 has the FPU: on the others fpu040_ can be nullptr
     static bool is040(Model m) { return m == Model::M68040 || m == Model::M68LC040 || m == Model::M68EC040; }
-    bool hasFpu040() const { return model_ == Model::M68040; }
+    bool hasFp040() const { return model_ == Model::M68040; }
     // The bits of CACR that are stored: E and F on the 68020; on the 68030 also IBE, ED, FD, DBE and WA (UM 6-20)
     // 68040: DE and IE, the enable bits of its two caches
     static uint32_t cacrBits(Model m) {

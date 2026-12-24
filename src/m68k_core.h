@@ -561,7 +561,7 @@ public:
     static int fpOperand040(uint16_t word, int& modes);
     void fpMissing040(uint16_t op);
     bool fpRte040(uint32_t sp, uint16_t sr, uint32_t pc);
-    void fpUndo040();
+    void undoFp040();
     static uint32_t fpStep040(uint16_t op, int len);
     uint32_t fpAddress040(uint16_t op, int len);
     void fpFinishAn040(uint16_t op, int len);

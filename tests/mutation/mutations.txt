@@ -2953,7 +2953,7 @@
 [MC68040 core FP: a reset leaves the FPU as it is]
 - m.dtt1 &= ~(uint32_t)TT040_E;
 - updateTranslate040();
-- if (hasFpu040()) fpu040_->calls_->reset(*fpu040_);
+- if (hasFp040()) fpu040_->calls_->reset(*fpu040_);
 + m.dtt1 &= ~(uint32_t)TT040_E;
 + updateTranslate040();
 @ m68040/fpu_core_test
@@ -2961,14 +2961,14 @@
 [MC68040 core FP: a change of the model leaves the FPU as it is]
 - unit040_->atcCounter_[0] = unit040_->atcCounter_[1] = 0;
 - updateTranslate040();
-- if (hasFpu040()) fpu040_->calls_->reset(*fpu040_);
+- if (hasFp040()) fpu040_->calls_->reset(*fpu040_);
 + unit040_->atcCounter_[0] = unit040_->atcCounter_[1] = 0;
 + updateTranslate040();
 @ m68040/fpu_core_test
 
 [MC68040 core FP: every bus error takes back the last store]
-- if (MODEL == 4 && hasFpu040() && fpu040_->undo_) fpUndo040();
-+ if (MODEL == 4 && hasFpu040()) fpUndo040();
+- if (MODEL == 4 && hasFp040() && fpu040_->undo_) undoFp040();
++ if (MODEL == 4 && hasFp040()) undoFp040();
 @ m68040/fpu_core_test
 
 [MC68040 FPU: setControlRegisters() leaves the frame of an unimplemented instruction]
@@ -3060,7 +3060,7 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FScc with a reserved extension word changes the FPU]
-- if (MODEL == 4 && hasFpu040() && fpu040_->undo_) fpUndo040();
+- if (MODEL == 4 && hasFp040() && fpu040_->undo_) undoFp040();
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FMOVEM from memory with the last register first]
@@ -3123,7 +3123,7 @@
 @ m68040/access_error_test
 
 [MC68040 access error: the FPU is not restored]
-- if (hasFpu040() && fpu040_->undo_) fpUndo040();
+- if (hasFp040() && fpu040_->undo_) undoFp040();
 @ m68040/access_error_test
 
 [MC68040 access error: the fault address is that of the bus cycle]
@@ -4155,12 +4155,12 @@
 @ m68040/lc_ec_test
 
 [MC68LC040, MC68EC040: RTE does not take frame $4]
-- MODEL == 4 && format == 4 && !hasFpu040();
+- MODEL == 4 && format == 4 && !hasFp040();
 + false;
 @ m68040/lc_ec_test
 
 [MC68LC040, MC68EC040: RTE takes frame $4 on the 68040]
-- MODEL == 4 && format == 4 && !hasFpu040();
+- MODEL == 4 && format == 4 && !hasFp040();
 + MODEL == 4 && format == 4;
 @ m68040/model_test
 
@@ -4175,7 +4175,7 @@
 @ m68040/lc_ec_test
 
 [MC68LC040, MC68EC040: CU gives frame $0]
-- if (!hasFpu040()) format = 4;
+- if (!hasFp040()) format = 4;
 @ m68040/lc_ec_test
 
 [MC68LC040, MC68EC040: frame $4 without the PC of the instruction]

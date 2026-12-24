@@ -32,7 +32,7 @@ template <int MODEL> bool Core<MODEL>::syncTraced040(uint16_t op) {
 // this then
 template <int MODEL> void Core<MODEL>::addressError040(uint32_t addr) {
     if (writeFaults_) restartPush040(); // src/m68040_fault.inc
-    if (hasFpu040()) fpu040_->undo_ = false; // at the odd vector of an FP exception, whose frame is written
+    if (hasFp040()) fpu040_->undo_ = false; // at the odd vector of an FP exception, whose frame is written
     uint16_t old = getSR();
     // RTE to an odd address with a traced user mode: the copy of the loaded SR has S set (UM40 8-20)
     if (curOp_ == 0x4e73 && (old & 0xc000)) old |= 0x2000;
@@ -58,7 +58,7 @@ template <int MODEL> void Core<MODEL>::powerOn040() {
     unit040_->flushAtcs();
     unit040_->atcCounter_[0] = unit040_->atcCounter_[1] = 0;
     updateTranslate040();
-    if (hasFpu040()) fpu040_->calls_->reset(*fpu040_);
+    if (hasFp040()) fpu040_->calls_->reset(*fpu040_);
     unit040_->clearCaches();
 }
 
@@ -72,7 +72,7 @@ template <int MODEL> void Core<MODEL>::reset040() {
     m.dtt0 &= ~(uint32_t)TT040_E;
     m.dtt1 &= ~(uint32_t)TT040_E;
     updateTranslate040(); // the ATCs keep their entries (UM40 3-31)
-    if (hasFpu040()) fpu040_->calls_->reset(*fpu040_);
+    if (hasFp040()) fpu040_->calls_->reset(*fpu040_);
 }
 
 } // namespace detail

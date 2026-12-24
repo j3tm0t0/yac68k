@@ -129,7 +129,7 @@ static_assert(sizeof(Core<4>) == sizeof(detail::CpuCore) && alignof(Core<4>) == 
 // YAC68K_PICK3(G, f) is the choice among the cores from Core<3> on, YAC68K_PICK2 from Core<2> on, and so on
 #define YAC68K_IS_020 (core()->model_ == Model::M68020 || core()->model_ == Model::M68EC020)
 #ifdef YAC68K_WITH_68040
-#define YAC68K_PICK4(G, f) G(4, f)
+#define YAC68K_PICK4(G, f) G(4, f) // the MC68040, MC68LC040 and MC68EC040: CpuCore::is040()
 #endif
 #if defined(YAC68K_WITH_68030) && defined(YAC68K_PICK4)
 #define YAC68K_PICK3(G, f) (core()->model_ == Model::M68030 ? G(3, f) : YAC68K_PICK4(G, f))

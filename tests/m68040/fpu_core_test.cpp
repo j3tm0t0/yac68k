@@ -1572,6 +1572,50 @@ void testWithoutFpu() {
             }
         }
     }
+    // Every line F word in both modes, with 0 after it: F-TRUE conditions, FMOVE FP0,FP0, displacements of 0. Those with
+    // coprocessor ID 1 that exist give frame $4 (FSAVE and FRESTORE only in supervisor mode), and all others do what
+    // they do on the MC68040
+    t.settle();
+    lcBus.memory.count = 0;
+    for (int user = 0; user < 2; user++)
+        for (unsigned op = 0xf000; op < 0x10000; op++) {
+            Bus* const buses[] = {&t.bus, &lcBus};
+            m68k::Cpu* const cpus[] = {&t.cpu, &lc};
+            m68k::Registers r[2];
+            for (int i = 0; i < 2; i++) {
+                buses[i]->memory.undo(); // the word before may have written over a vector
+                buses[i]->memory.put(kCode, 2, op);
+                for (uint32_t n = 1; n < 9; n++) buses[i]->memory.put(kCode + 2 * n, 2, 0);
+                cpus[i]->reset();
+                cpus[i]->getRegisters(r[i]);
+                for (int n = 0; n < 8; n++) r[i].d[n] = (uint32_t)n;
+                for (int n = 0; n < 7; n++) r[i].a[n] = 0x3000 + 0x100 * (uint32_t)n;
+                r[i].usp = kUsp;
+                r[i].sr = user ? 0 : 0x2700;
+                cpus[i]->setRegisters(r[i]);
+                buses[i]->count = buses[i]->programCount = buses[i]->writes = 0;
+                cpus[i]->step();
+                cpus[i]->getRegisters(r[i]);
+            }
+            cases++;
+            char name[64];
+            snprintf(name, sizeof name, "68LC040, line F word %04x, %s", op, user ? "user" : "supervisor");
+            const uint32_t format = t.bus.memory.get(r[0].ssp + 6, 2);
+            const bool lineF = r[0].pc == handler(11) && format == 4 * 11, privilege = r[0].pc == handler(8);
+            if ((op & 0xfe00) == 0xf200 && !lineF && !privilege) {
+                check(name, "PC", r[1].pc, handler(11));
+                check(name, "SSP", r[1].ssp, kIsp - 16);
+                check(name, "format word", lcBus.memory.get(r[1].ssp + 6, 2), 0x4000 | 4 * 11);
+                check(name, "PC of the instruction", lcBus.memory.get(r[1].ssp + 12, 4), kCode);
+                continue;
+            }
+            check(name, "PC, as on the MC68040", r[1].pc, r[0].pc);
+            check(name, "SR", r[1].sr, r[0].sr);
+            check(name, "SSP", r[1].ssp, r[0].ssp);
+            check(name, "registers", memcmp(r[1].d, r[0].d, sizeof r[0].d) || memcmp(r[1].a, r[0].a, sizeof r[0].a), 0);
+            for (uint32_t n = 0; n < 8 && r[0].ssp < kIsp; n += 4)
+                check(name, "frame", lcBus.memory.get(r[1].ssp + n, 4), t.bus.memory.get(r[0].ssp + n, 4));
+        }
     t.settle();
 }
 

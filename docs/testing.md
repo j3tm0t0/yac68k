@@ -208,8 +208,9 @@ cd build && ctest
   instruction (`tests/m68040/fpu_core_model.h`) written from the manuals by an author who did not know the code. Literal
   cases for each exception with its frame, then 600,000 random instructions on one FPU: random command words, addressing
   modes, conditions, FSAVE, FRESTORE, RTE and trace, many with a bus error at any byte that the instruction uses, and
-  with a change of tasks in between that the program must not notice. At the end every command word with every
-  addressing mode on an MC68LC040 next to the MC68040: which words are FP instructions, and the addresses in frame `$4`
+  with a change of tasks in between that the program must not notice. At the end every line F word, and every command word
+  with every addressing mode, on an MC68LC040 next to the MC68040: which words are FP instructions, and the addresses
+  in frame `$4`
 - `m68040_lc_ec_test` (with `YAC68K_WITH_68040`): the MC68LC040 and MC68EC040, in a program without the library of the
   FPU. Frame `$4` of every kind of FP instruction and its RTE, faults and resets without an FPU, the access control
   registers, and what the MC68EC040 does not do: table searches, 8 Kbyte pages, PFLUSH, PTEST

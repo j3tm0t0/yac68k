@@ -179,7 +179,7 @@ template <int MODEL> void Core<MODEL>::rte020() {
         if (MODEL == 4 && format == 7) return rteAccess040(sp, hi, lo); // src/m68040_fault.inc
         // 68040: also $3 (floating-point post-instruction), as long as $2 (UM40 8-23)
         if (MODEL == 4 && format == 3 && fpRte040(sp, sr, hi << 16 | lo >> 16)) return; // src/m68040_fp.inc
-        const bool eight = MODEL == 4 && format == 4 && !hasFpu040(); // words
+        const bool eight = MODEL == 4 && format == 4 && !hasFp040(); // words
         if (format == 0 || format == 2 || (MODEL == 4 && format == 3) || eight) {
             a_[7] = sp + (format == 0 ? 8 : eight ? 16 : 12);
             setSR(sr);

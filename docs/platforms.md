@@ -47,7 +47,8 @@ the core is linked (no `--gc-sections`), also those the test does not call. What
   to it; it is not called unless you delete a bus). As C++14 and later, the sized `operator delete(void*, size_t)`.
 - Depending on the compiler and options, `__cxa_pure_virtual` and `memset` / `memcpy` (Clang may use
   `__aeabi_memcpy` / `__aeabi_memset` / `__aeabi_memclr` instead), which the build in CI did not refer to.
-  [runtime.cpp](../tests/baremetal/runtime.cpp) defines `__cxa_pure_virtual`, `memset` and `memcpy`.
+  [runtime.cpp](../tests/baremetal/runtime.cpp) defines `__cxa_pure_virtual`, `memset`, `memcpy` and
+  `__aeabi_memclr`. A program with an `M68040Unit` may refer to them too: the unit clears itself.
 - Only because the test has a global `Bus` subclass with a non-trivial destructor, depending on the compiler and
   options: `__cxa_atexit` (Clang) or `__aeabi_atexit` (GCC), and `__dso_handle`.
 
