@@ -14,7 +14,7 @@
 //
 // M68040Fpu also needs the library yac68k::fpu_040. Each Cpu needs its own objects. They must exist as long as the Cpu
 // uses them, and are state, not configuration.
-// Nothing here allocates memory. Still in progress (README, "CPU model").
+// Nothing here allocates memory. Still in progress (README, "MC68040").
 #pragma once
 #include "detail/unit_040.h"
 #include "m68k.h"
@@ -38,7 +38,7 @@ struct Mmu040Registers {
     uint32_t mmusr = 0; // status of PTEST: address 31-12, B 11, G 10, U1 9, U0 8, S 7, CM 6-5, M 4, W 2, T 1, R 0
 };
 
-// The memory management units and the caches of the MC68040, and what the access error needs. About 11,500
+// The memory management units and the caches of the MC68040, and what the access error needs. About 12,600
 // bytes, 8,192 of them the data of the caches: on a small system better a static object than one on the stack
 class M68040Unit : private detail::Unit040 {
 public:
@@ -50,7 +50,17 @@ private:
     friend class detail::CpuCore;
     template <int MODEL> friend class detail::Core;
     Mmu040Registers mmu_;
-    // The ATCs and the operand in progress: detail::Unit040. Access errors (src/m68040_fault.inc), within one step:
+    // The ATCs and the operand in progress: detail::Unit040
+    // The fast path (src/m68040_mmu.inc): what is known of the entries of both ATCs. known_: the bits below, and the bus
+    // class of the page in bits 7-4; host_: the host memory of its page, if it is a fast page; way_: for each set the
+    // way that was found last. Dropped by CpuCore::forgetXlat(), and for one entry when a new one takes its place
+    enum : uint8_t { KNOWN_READ = 1, KNOWN_WRITE = 2, HOST_READ = 4, HOST_WRITE = 8 };
+    uint8_t* host_[2][64] = {};
+    uint8_t known_[2][64] = {}, way_[2][16] = {};
+    void forgetXlat() {
+        for (int i = 0; i < 64; i++) known_[0][i] = known_[1][i] = 0;
+    }
+    // Access errors (src/m68040_fault.inc), within one step:
     Access writes_[2] = {};  // of the instruction: the write that failed, and the one after it
     bool writeLocked_ = false;
     uint8_t undoCcr_ = 0; // what an instruction has changed (CpuCore::undo040_ says which are in use)

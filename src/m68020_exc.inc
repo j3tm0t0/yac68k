@@ -12,7 +12,7 @@
 //   write the frame in sequential order; UM 6-1 that the order of the bus cycles is not guaranteed. Here every frame
 //   is written as long words in ascending address order (SP, SP + 4, SP + 8), and RTE reads the first two long words
 //   in the same order. This order is a choice: the manual does not give one.
-// - Clocks: placeholders until the 68020 timing (M10.10), as for the instructions.
+// - Clocks: src/m68020_timing.inc (exception processing is a unit of its own, or part of the instruction that takes it).
 
 namespace m68k {
 namespace detail {
