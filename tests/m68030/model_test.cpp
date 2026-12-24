@@ -877,7 +877,7 @@ void testCpId0Dialog() {
     bus.cpu = &cpu;
     if (!cpu.setModel(Model::M68030)) return;
     // cpGEN of coprocessor 1 ($F200, command $1234); the response "busy, interrupts allowed" ($8900: null, CA, IA)
-    // makes it wait between two steps (README "CPU model")
+    // makes it wait between two steps (README "MC68020")
     bus.present = 1 << 1;
     for (int variant = 0; variant < 3; variant++) {
         const char* name = variant == 0   ? "frame $9 of coprocessor 1, RTE"
