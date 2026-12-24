@@ -13,6 +13,11 @@ the changes listed under "Unreleased".
   the result without the trap, on the MC68881, MC68882, MC68040 and MC68060, on the last one also after an inexact
   result that is not stored. The register stays unchanged, as before; the codes did too
   ([docs/fpu.md](docs/fpu.md#where-the-manuals-contradict-each-other-or-say-nothing), #280).
+- 68060 address translation: the transparent translation registers, both ATCs (NAD, NAI, FOTC, FITC), the default
+  attributes of TC, the table search on the bus, PFLUSH, PLPAR and PLPAW. A page fault or a bus error is an access
+  error with frame $4 and the fault status long word, and the instruction starts again after RTE.
+  `setMmu060Registers()` flushes both ATCs. `sizeof(M68060Unit)` grows to about 1,150 bytes, `sizeof(M68040Unit)`
+  by 8 bytes on a 64-bit host; `sizeof(Cpu)` does not change ([README](README.md#mc68060), #192).
 - `examples/m68020_fpu.cpp` and a README section show the 68020 with an MC68881 or MC68882 on its Bus. `ftest`, the FPU
   test of Motorola's M68060 Software Package, runs on the 68020 and the 68030 with both chips; the CMake option is
   `YAC68K_FTEST_SA` ([README](README.md#an-fpu-for-the-68020), #89).
@@ -28,6 +33,9 @@ the changes listed under "Unreleased".
   `MmuRegisters`. `sizeof(Cpu)` does not change ([README](README.md#mc68030), #148).
 - `yac68k_bench` also takes the 68030 and the 68040 as its last argument, with `c` for the caches and `m` for the MMU
   (`68040`, `68040c`, `68040m`, `68040cm`) (#149, #175). It ends with an error if the program halts.
+- The core runs fewer host instructions: about 7% fewer on the 68000 with short `run()` calls and long words in fast
+  pages, 2 to 4% in a mixed loop, and about 1% on the 68020 and later (GCC 14, 64-bit Arm). The emulated behaviour is
+  the same. `yac68k_bench fixed short` measures that loop, with `run()` calls of 256 cycles (#130).
 - The first part of the 68060 (`Model::M68060`), with `YAC68K_WITH_68060` (off by default): it runs as the 68040
   without MMU, caches and FPU, with one supervisor stack, the 68060's MOVEC registers (BUSCR and PCR included), frames
   $0, $2, $3 and $4, no interrupt before the first instruction of a handler, and its line F map. The program supplies
@@ -48,7 +56,7 @@ the changes listed under "Unreleased".
   `m68k::Cache030State` (`saveCache030State()`, `loadCache030State()`): loaded after `loadState()`, the CPU continues
   exactly as it would have ([README](README.md#saving-and-restoring-state), #146).
 - `Cpu::translate()` for debuggers: the physical address of an access, or why it would fail, without a bus cycle and
-  without a change, on every model. `Bus::peek32()`, with a default, reads the translation
+  without a change, on every model but the 68060. `Bus::peek32()`, with a default, reads the translation
   tables for it where there is no fast page ([README](README.md#translating-addresses-for-a-debugger), #146, #170).
 - The same for the 68040, 68LC040 and 68EC040: `m68k::Mmu040State` (`Cpu::saveMmu040State()`, `loadMmu040State()`),
   `m68k::Cache040State` with the dirty lines (`saveCache040State()`, `loadCache040State()`) and `m68k::Fpu040State`

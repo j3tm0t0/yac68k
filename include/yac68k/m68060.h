@@ -15,6 +15,7 @@
 // Each Cpu needs its own objects. They must exist as long as the Cpu uses them, and are state, not configuration.
 // Nothing here allocates memory. Still in progress (README, "CPU model").
 #pragma once
+#include "detail/unit_040.h"
 #include "m68k.h"
 
 namespace m68k {
@@ -46,8 +47,9 @@ struct Control060Registers {
     uint32_t pcr = 0;
 };
 
-// The memory management units and the caches of the MC68060. So far only the registers
-class M68060Unit {
+// The memory management units of the MC68060, and what the access error needs. The caches are not there yet (#194).
+// About 1,200 bytes
+class M68060Unit : private detail::Unit040 {
 public:
     M68060Unit() {}
     M68060Unit(const M68060Unit&) = delete;
@@ -65,6 +67,11 @@ private:
     uint32_t buscr_ = 0;
     uint32_t pcr_ = 0; // EDEBUG, DFP and ESS: the bits that can be written
     uint8_t revision_ = 0;
+    // The ATCs and the operand in progress: detail::Unit040. The bits of the fault status long word (UM 8-22 to 8-24)
+    // that come from the translation: of the last one, of the two pages of the operand, and of the long word of
+    // instructions that could not be fetched (CpuCore::failedFetch_)
+    uint32_t fault_ = 0, matched_[2] = {}, fetchFault_ = 0;
+    bool extensionWord_ = false; // the word that could not be fetched is not the first one of its instruction
 };
 
 } // namespace m68k
