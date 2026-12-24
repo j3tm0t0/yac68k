@@ -731,7 +731,10 @@ void testSpecial() {
         c.cacheInhibit = (uint8_t)(k % 3);
         expect("setBusClass()", cpu.setBusClass(1, c) && cpu.setPageClass(CB >> 16, 1, 1));
         const bool fast = k >= 6;
-        inhibit = k >= 3 ? [](uint32_t) { return true; } : [](uint32_t) { return false; };
+        if (k >= 3)
+            inhibit = [](uint32_t) { return true; };
+        else
+            inhibit = [](uint32_t) { return false; };
         if (fast) expect("setFastPage32()", cpu.setFastPage32(true, CB >> 16, mem.memory.m[1], mem.memory.m[1]));
         const uint32_t was = load(CB);
         check("data", was, in(CB));
@@ -781,6 +784,13 @@ void testSpecial() {
     expect("loadState() refused", cpu.loadState(state));
     check("the line after loadState()", load(CB), 0x01020304);
     none("the line after loadState()");
+
+    title = "hasDirtyCacheLines()";
+    expect("a dirty line is not seen", cpu.hasDirtyCacheLines());
+    expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
+    expect("dirty on another model", !cpu.hasDirtyCacheLines());
+    expect("setModel() refused", cpu.setModel(m68k::Model::M68040));
+    expect("dirty after a change of the model", !cpu.hasDirtyCacheLines());
 }
 
 // ---- 3. Bus errors ----
