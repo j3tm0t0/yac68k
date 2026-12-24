@@ -4891,8 +4891,8 @@
 @ m68020/exception_test
 
 [68020: BFINS does not read the bytes of a field of whole bytes]
-- data = bfRead(addr, n, prog && MODEL != 4 ? fcProg() : fcData());
-+ data = kind == 7 && bit == 0 && width % 8 == 0 ? 0 : bfRead(addr, n, prog && MODEL != 4 ? fcProg() : fcData());
+- data = bfRead(addr, n, prog && MODEL < 4 ? fcProg() : fcData());
++ data = kind == 7 && bit == 0 && width % 8 == 0 ? 0 : bfRead(addr, n, prog && MODEL < 4 ? fcProg() : fcData());
 @ m68020/bitfield_test
 
 [68020 coprocessor: a post-instruction exception is not traced]
