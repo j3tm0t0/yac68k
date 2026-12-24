@@ -815,6 +815,79 @@ void testCiin() {
     }
 }
 
+// The bus cycles without a fill, of every size, with and without fast pages: MOVES makes its cycles without them
+void testPlain() {
+    const char* name = "plain cycles";
+    Machine m;
+    if (!m.ok) return;
+    m68k::ControlRegisters c;
+    m.cpu.getControlRegisters(c);
+    c.sfc = c.dfc = 5;
+    check(name, "setControlRegisters()", m.cpu.setControlRegisters(c), true);
+    // Not cachable (INH): a word, and a long word at +1 (3 bytes, then 1)
+    check(name, "word", rd(m.cpu, 2, INH + 2), 0x4243);
+    same("plain: word", calls(false), "r2 60002");
+    check(name, "long at +1", rd(m.cpu, 4, INH + 5), 0x45464748);
+    same("plain: long at +1", calls(false), "r1 60005 r2 60006 r1 60008");
+    // A misaligned long write: 3 bytes, then 1
+    wr(m.cpu, 4, D32 + 0x101, 0x11223344);
+    check(name, "long write at +1", mem.get(D32 + 0x101, 4), 0x11223344);
+    // MOVES: byte, word, long and a long at +1, read from INH and written to D32
+    static const struct {
+        uint16_t read, write; // MOVES.s (A0),D0 / MOVES.s D1,(A0)
+        int size;
+        uint32_t offset;
+    } moves[] = {{0x0e10, 0x0e10, 1, 0x11}, {0x0e50, 0x0e50, 2, 0x12}, {0x0e90, 0x0e90, 4, 0x14}, {0x0e90, 0x0e90, 4, 0x19}};
+    for (const auto& x : moves) {
+        run(m.cpu, {x.read, 0x0000}, INH + x.offset);
+        const uint32_t mask = x.size == 1 ? 0xff : x.size == 2 ? 0xffff : 0xffffffff;
+        check(name, "MOVES read", regs(m.cpu).d[0] & mask, mem.get(INH + x.offset, x.size));
+        run(m.cpu, {x.write, 0x1800}, D32 + 0x120 + x.offset, 0xa1b2c3d4);
+        check(name, "MOVES write", mem.get(D32 + 0x120 + x.offset, x.size), 0xa1b2c3d4 & mask);
+    }
+    // MOVES on a fast page makes its cycles through the Bus, which is asked for CIIN then
+    static uint8_t page[0x10000];
+    m.cpu.setFastPage(true, 2, page, page); // $20000
+    run(m.cpu, {0x0e90, 0x0000}, 0x20200);
+    same("MOVES on a fast page", calls(), "i 20200 r4 20200");
+}
+
+// The port width of a bus class decides the fill cycles
+void testClassWidth() {
+    const char* name = "class width";
+    alignas(void*) static unsigned char ext[m68k::Cpu::extensionSize(0)];
+    Machine m;
+    if (!m.ok) return;
+    check(name, "setExtension()", m.cpu.setExtension(ext, sizeof ext), true);
+    m68k::BusClass c;
+    c.portWidth = 16;
+    c.cacheInhibit = 1;
+    check(name, "class 1", m.cpu.setBusClass(1, c), true);
+    check(name, "page 1", m.cpu.setPageClass(1, 1, 1), true); // D32
+    check(name, "the byte", rd(m.cpu, 1, D32 + 3), 0x43);
+    same(name, calls(), "r2 10002 r2 10000");
+}
+
+// An ATC entry with B: a hit for its page is not used (the bus error of the translation); for another page it is
+void testInvalidEntry() {
+    const char* name = "ATC entry with B";
+    Machine m;
+    if (!m.ok) return;
+    mmuOn(m.cpu);
+    rd(m.cpu, 4, D32 + 0x20);
+    rd(m.cpu, 4, D32 + 0x1040); // page $11
+    mem.put(TABLE_B + 4 * 0x30, 4, 0); // page $30 invalid
+    mem.put(TABLE_B + 4 * 0x11, 4, 0); // page $11 invalid
+    m68k::MmuRegisters r;
+    m.cpu.getMmuRegisters(r);
+    check(name, "flush", m.cpu.setMmuRegisters(r), true);
+    run(m.cpu, {0xf010, 0x2215}, 0x30000); // PLOADR #5,(A0): an entry with B for page $30
+    check(name, "the hit of another page", cached(m.cpu, D32 + 0x20), true);
+    run(m.cpu, {0xf010, 0x2215}, D32 + 0x1000); // and for page $11
+    rd(m.cpu, 4, D32 + 0x1040);
+    check(name, "the hit of its page: the bus error", regs(m.cpu).pc, handler(2));
+}
+
 } // namespace
 
 int main() {
@@ -839,6 +912,9 @@ int main() {
     testCiout();
     testTableSearch();
     testCiin();
+    testPlain();
+    testClassWidth();
+    testInvalidEntry();
     if (failures) {
         printf("dcache_test: %d failures\n", failures);
         return 1;
