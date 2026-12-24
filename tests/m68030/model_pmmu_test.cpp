@@ -148,6 +148,17 @@ struct Counts {
 Counts counts;
 
 // The calls of a search as the core makes them: the lock pair around the model's accesses, none if it made none
+std::vector<Call> expectedSearch(const mmu_model::Walk& w);
+
+// A search that reads or writes below LOW: the instruction, the vectors and the stack are there, and the core sees them
+// as they are during the instruction while the model searched before it. The run ends before such a step (rare: the
+// tables are at random addresses)
+bool lowSearch(const mmu_model::Walk& w) {
+    for (const Call& c : expectedSearch(w))
+        if (c.size != 0 && c.address < LOW) return true;
+    return false;
+}
+
 std::vector<Call> expectedSearch(const mmu_model::Walk& w) {
     std::vector<Call> v;
     if (w.empty()) return v;
@@ -314,6 +325,7 @@ void oneRun(uint64_t seed) {
             words[1] = (uint16_t)(0x8000 | level << 10 | (readOp ? 0x200 : 0) | (an ? 0x100 | 1 << 5 : 0) |
                                   fcOperand(r, fc));
             const mmu_model::TestResult want = model.ptest(la, fc, !readOp, level);
+            if (lowSearch(want.walk)) break;
             const m68k::Registers g = runInstruction(words, n, la);
             counts.ptests++;
             if (g.pc != CODE + 4) {
@@ -365,6 +377,7 @@ void oneRun(uint64_t seed) {
             words[0] = 0xf010;
             words[1] = (uint16_t)(0x2000 | (readOp ? 0x200 : 0) | fcOperand(r, fc));
             const mmu_model::Walk want = model.pload(la, fc, !readOp);
+            if (lowSearch(want)) break;
             const m68k::Registers g = runInstruction(words, n, la);
             counts.ploads++;
             for (const mmu_model::WalkAccess& a : want) counts.ploadWrites += a.write;
@@ -417,6 +430,8 @@ void oneRun(uint64_t seed) {
             words[0] = 0x0e90;
             words[1] = readOp ? 0x2000 : 0x2800; // D2
             const mmu_model::Result want = model.access(la, fc, readOp ? mmu_model::kRead : mmu_model::kWrite);
+            // The same for the data: a write there could change a vector
+            if (lowSearch(want.walk) || (!want.fault && want.physical < LOW)) break;
             const m68k::Registers g = runInstruction(words, n, la);
             counts.moves++;
             std::vector<Call> wantCalls = expectedSearch(want.walk);
