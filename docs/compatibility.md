@@ -61,6 +61,31 @@ Source compatibility holds for code that uses the API as documented. It does not
 - depends on the size of a yac68k type;
 - has a method in a class derived from `Bus` with the same name as a method that a later version adds.
 
+## In progress
+
+Some models and parts of the API are in a release before they are finished, so that they can be tried. Until a
+release declares them complete in the changelog, the rules of this document do not hold for them: a minor version may
+change or remove them, and change their emulated behaviour, also where that would otherwise need a major version. They
+are off by default (a CMake option) or used only by a model that is, so a program that does not use them is not
+affected.
+
+In progress in 1.1:
+
+- The 68020 and 68EC020: `Model::M68020`, `Model::M68EC020` and the CMake option `YAC68K_WITH_68020` (off by default).
+- What only these models use:
+  - `Bus::read32()`, `Bus::write32()`, `Bus::portWidth()` and `Bus::busLock()`, and the calls of `cpuSpaceRead()` and
+    `cpuSpaceWrite()` that the 68020 makes (BKPT, CALLM and RTM, the coprocessor interface);
+  - the extension block: `Cpu::extensionSize()`, `setExtension()`, `setBusClass()`, `setPageClass()`,
+    `setFastPage32()` and `BusClass`;
+  - the instruction cache: `CacheState`, `Cpu::saveCacheState()`, `loadCacheState()` and `setCacheDisabled()`;
+  - the fields `cacr`, `caar`, `msp` and `isp` of `ControlRegisters`;
+  - `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()` (the MC68881 on the 68020's bus).
+- The fields of `CpuState` that only the 68020 uses. `CpuState` version 5 itself is fixed with 1.1, but a state saved
+  from a model in progress is not covered by the [saved states](#saved-states) rules: a later release may refuse it.
+
+The 68000, the 68010 (with `YAC68K_WITH_68010`, off by default) and the MC68881 / MC68882 as a peripheral are
+complete, and the rules hold for them.
+
 ## Changes that need a major version
 
 - Removing or renaming a public type, function, constant or field.
@@ -131,7 +156,7 @@ the value it was saved with.
 - A state saved by one version and loaded into a later one continues with the later version's emulated behaviour. It
   is the same CPU state, not a promise of the same results afterwards.
 
-1.0.0 ships `VERSION` 4. The next release has 5 and also accepts 4.
+1.0.0 ships `VERSION` 4. 1.1.0 ships 5 and also accepts 4. Later models add their fields in version 6.
 
 ### CPU models
 
