@@ -529,6 +529,7 @@ public:
     bool fpDisabled060() const;
     uint32_t fpEaOnly060(uint16_t op, int len, bool disabled, bool extended);
     void fpDisabledTrap060(uint16_t op, int len, bool extended);
+    void fpDisabledGeneral060(uint16_t op);
     bool fpPending060();
     void opFpGeneral060(uint16_t op);
     void fpMovem060(uint16_t op, uint16_t word);

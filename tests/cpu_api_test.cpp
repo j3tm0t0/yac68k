@@ -553,9 +553,13 @@ void testModels() {
     CHECK_EQ(cpu.setModel(m68k::Model::M68EC030), m68k::Cpu::modelAvailable(m68k::Model::M68030));
     CHECK_EQ(cpu.setModel(m68k::Model::M68000), true);
     // The 68LC040 and 68EC040 are in the builds with the 68040, and need its M68040Unit
-    const m68k::Model k040[] = {m68k::Model::M68LC040, m68k::Model::M68EC040};
-    for (m68k::Model model : k040) {
-        CHECK_EQ(m68k::Cpu::modelAvailable(model), m68k::Cpu::modelAvailable(m68k::Model::M68040));
+    // The 68LC060 and 68EC060 are in the builds with the 68060, and need its M68060Unit
+    const m68k::Model kLcEc[] = {m68k::Model::M68LC040, m68k::Model::M68EC040, m68k::Model::M68LC060,
+                                 m68k::Model::M68EC060};
+    for (m68k::Model model : kLcEc) {
+        const bool is040 = model == m68k::Model::M68LC040 || model == m68k::Model::M68EC040;
+        CHECK_EQ(m68k::Cpu::modelAvailable(model),
+                 m68k::Cpu::modelAvailable(is040 ? m68k::Model::M68040 : m68k::Model::M68060));
         CHECK_EQ(cpu.setModel(model), false);
         m68k::CpuState s;
         cpu.saveState(s);

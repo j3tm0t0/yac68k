@@ -200,6 +200,11 @@ cd build && ctest
 - `m68060_state_test` (with `YAC68K_WITH_68060` and `_68040`): a fetch that failed on the 68040 and fails again on
   the 68060 after `setModel()` or `loadState()` (frame $4 with the PC of that instruction), and `CpuState::cacheDisabled`,
   which `loadState()` refuses for the 68060 as `setCacheDisabled()` does.
+- `m68060_lc_ec_test` (with `YAC68K_WITH_68060`): the MC68LC060 and MC68EC060, in a program without the library of the
+  FPU: setModel(), the registers, the PCR and the saved state, frame `$4` of every kind of FP instruction in both modes,
+  RTE, a bus error on the pointer of an operand, and reset. `m68060_lc_ec_compare_test`: the two against a 68060 with
+  PCR.DFP set, for every line F word (the FP instructions with 527 second words): the same registers, bus cycles and
+  clocks.
 - `m68060_registers_test` and `m68060_exceptions_test` (with `YAC68K_WITH_68060`): the MC68060 as a model, written from
   the M68060 User's Manual by an author who did not know the code. The first: MOVEC with every code and bit in both
   modes, every value of the SR by each way to write it, the one supervisor stack pointer, reset, the PCR's revision,

@@ -223,8 +223,8 @@ build with `YAC68K_WITH_68020`, in the same ways (`-DYAC68K_WITH_68020=ON` in CM
 (`-DYAC68K_WITH_68040=ON`), and the MC68060 (`Model::M68060`) with `YAC68K_WITH_68060` (`-DYAC68K_WITH_68060=ON`),
 independent of the others. The 68040 and the 68060 also need two objects from the program (below). The MC68LC040
 (`Model::M68LC040`) and MC68EC040 (`Model::M68EC040`) are in the builds with the 68040, share its opcode table, and
-need one of the two objects. The MC68EC030 (`Model::M68EC030`) is in the builds with the 68030 and shares its table.
-See [MC68020](#mc68020).
+need one of the two objects; the same for the MC68LC060 (`Model::M68LC060`) and MC68EC060 (`Model::M68EC060`) with the
+68060. The MC68EC030 (`Model::M68EC030`) is in the builds with the 68030 and shares its table. See [MC68020](#mc68020).
 
 Each model adds its code and a 128 KB opcode table ([Platforms](docs/platforms.md)). In a build with more than one
 model, `step()` checks the model each time: with the 68000, `step()` takes 2-3% more instructions than in a build
@@ -1095,22 +1095,22 @@ bool start060(m68k::Cpu& cpu) {
   illegal instruction), and so are CINV and CPUSH with scope 00 (a choice: D-12 says "illegal instruction trap").
   MOVE16 is a line F exception until it exists.
 - The FPU (UM60 section 6, 8-8, 8-9) is the `M68060Fpu`, in the library `yac68k::fpu_060` (`YAC68K_FPU_060_SOURCES`,
-  `YAC68K_FPU_060_SRCS`); a 68060 build of the core links without it. `Cpu::reset()` and a change to the 68060 reset
-  it, and `M68060Fpu::getRegisters()` and `setRegisters()` reach its registers. FSAVE and FRESTORE are privileged and
-  write and read frames of three long words. What the chip leaves to software takes an exception for Motorola's
-  M68060 software package or the program's own handler; the core has no option to run it. With frame $2 and vector
-  11, the address of the next instruction and that of the operand, which is not read: the transcendental functions,
-  FGETEXP, FGETMAN, FMOD, FREM, FSCALE, FMOVECR, FScc, FDBcc and FTRAPcc. With frame $0 and vector 60, the address of
-  the instruction: FMOVEM.X with the list in Dn, FMOVEM.L of two or three control registers from an immediate, and an
-  immediate operand in extended or packed precision. FScc, FDBcc and FTRAPcc do not evaluate the condition, so BSUN
-  is left to the handler too (a choice: the chip does not have them, UM60 6-20). PCR.DFP = 1 turns the FPU off: every
-  FP instruction takes vector 11 with frame $4 (UM60 3-5, 8-9), and the FPU keeps its registers and a pending
-  exception. FSAVE and FRESTORE do too, in both modes, before the privilege check. In user mode this is a choice: 3-5
-  says "any attempt to execute a floating-point instruction" and 8-9 "an MC68881 instruction", and the MC68LC060 and
-  MC68EC060, which have no FPU, take the same exception for them (A-1, B-1); against it, 8-10 gives FSAVE and FRESTORE
-  in user mode the privilege violation without a condition. An operating system that switches tasks with the FPU off
-  has to clear DFP before FSAVE, or handle FSAVE in its vector 11 handler. Its registers are not part of `CpuState`,
-  as on the 68040. The order of the checks, the frames and the choices are in
+  `YAC68K_FPU_060_SRCS`); a 68060 build of the core links without it. `Cpu::reset()` and a change to the 68060 reset it,
+  and `M68060Fpu::getRegisters()` and `setRegisters()` reach its registers. FSAVE and FRESTORE are privileged and write
+  and read frames of three long words. What the chip leaves to software takes an exception for Motorola's M68060
+  software package or the program's own handler; the core has no option to run it. With frame $2 and vector 11, the
+  address of the next instruction and that of the operand, which is not read: the transcendental functions, FGETEXP,
+  FGETMAN, FMOD, FREM, FSCALE, FMOVECR, FScc, FDBcc and FTRAPcc. With frame $0 and vector 60, the address of the
+  instruction: FMOVEM.X with the list in Dn, FMOVEM.L of two or three control registers from an immediate, and an
+  immediate operand in extended or packed precision. FScc, FDBcc and FTRAPcc do not evaluate the condition, so BSUN is
+  left to the handler too (a choice: the chip does not have them, UM60 6-20). PCR.DFP = 1 turns the FPU off: every FP
+  instruction takes vector 11 with frame $4 (UM60 3-5, 8-9), and the FPU keeps its registers and a pending exception.
+  FSAVE and FRESTORE do too, in both modes, before the privilege check. In user mode this is a choice: 3-5 says "any
+  attempt to execute a floating-point instruction" and 8-9 "an MC68881 instruction", and the MC68LC060 and MC68EC060,
+  which have no FPU, take the same exception for them (1-3, A-1, B-1); against it, 8-10 gives FSAVE and FRESTORE in user
+  mode the privilege violation without a condition. An operating system that switches tasks with the FPU off has to
+  clear DFP before FSAVE, or handle FSAVE in its vector 11 handler. Its registers are not part of `CpuState`, as on the
+  68040. The order of the checks, the frames and the choices are in
   [docs/fpu.md](docs/fpu.md#in-the-cpu-of-the-mc68060).
 - BKPT, MOVES, CAS without a match and an odd branch target are as on the 68040. For the odd target this is a choice
   (UM60 8-7 names the branch, jump and subroutine call, but neither a Bcc that is not taken nor the order of the
@@ -1125,12 +1125,26 @@ bool start060(m68k::Cpu& cpu) {
 - LPSTOP #imm (UM60 D-19): a privilege violation in user mode and, before any bus cycle, with S clear in the immediate
   (a choice). Otherwise one `Bus::cpuSpaceWrite(0xfffffffe, 2, imm)`, whose result is ignored, then as STOP. With a
   second word other than $01C0 it is a line F exception in both modes (a choice, by the priorities of Table 8-3).
+- The MC68LC060 is the 68060 without the FPU, the MC68EC060 without the FPU and without paged translation (UM60 1-3,
+  appendices A and B). They need only the first object, `cpu.set68060(&unit, nullptr)`, and no library of the FPU; one
+  that is there is not used. `set68060()` and a change to the 68060 work as for the 68LC040 and 68040. What is above
+  about the 68060 holds for them too, except:
+  - Every FP instruction, FSAVE and FRESTORE included, takes the floating-point disabled exception, as on a 68060 with
+    PCR.DFP = 1: vector 11, frame $4 with the address of the operand and that of the instruction (UM60 8-9). A
+    command word or an addressing mode that does not exist is line F with frame $0, as on the 68060. The words are
+    known without an FPU, so the 68060 with DFP = 1 does the same without asking its FPU (a test compares the three
+    for every line F word). Unlike the 68LC040, FSAVE and FRESTORE in user mode take this exception, not the
+    privilege violation (the same choice as for DFP above).
+  - The PCR reads $0431 in bits 31-16 (UM60 A-1, B-1). DFP can be written and read, and has no effect (a choice).
+  - MC68EC060: PFLUSH does nothing, URP, SRP and E and P of TC have no effect, and PLPA does not search tables (UM60
+    B-1). Not yet: these come with the 68060's address translation (#192); until then the MC68EC060 is the MC68LC060
+    with another value of `Model`.
 - Not yet: address translation, access errors that can be continued (a bus error on an instruction fetch is taken at
   the fetch, also for a word that is never used, with the PC of the instruction that fetched it; the address in frame
   $4 is that of the bus cycle that failed, not the operand's address of a misaligned access or what UM60 8.4.4.2 asks
   for an extension word; RW is never 11 for a read-modify-write such as ADD D0,(A0); #192, #193), the copy of BUSCR's
   L and LE to SL and SLE on an exception (#195), the caches, the 68060 timing (the times of the 68020 for now) and the
-  MC68LC060 and MC68EC060. The design is in #18.
+  difference of the MC68EC060 above. The design is in #18.
 
 ### Running: reset(), step() and run()
 
@@ -1348,7 +1362,8 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 
 - Call them outside `step()`, `run()` and `reset()`.
 - The fast page tables and the Bus pointer are not part of the state. A 68040 state loads only into a `Cpu` that has its
-  two objects, one of a 68LC040 or 68EC040 only into one that has the `M68040Unit` ([CPU model](#cpu-model)).
+  two objects, one of a 68LC040 or 68EC040 only into one that has the `M68040Unit` ([CPU model](#cpu-model)); the
+  same for the 68060, 68LC060 and 68EC060.
 - **The MMU and the caches are not in `CpuState`.** They have structs of their own, each with its own `VERSION`:
 
   | Model | Struct | Functions | Contents |

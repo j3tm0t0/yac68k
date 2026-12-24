@@ -101,7 +101,7 @@ template <int MODEL> void Core<MODEL>::rte060() {
 template <int MODEL> void Core<MODEL>::powerOn060() {
     unit060_->mmu_ = Mmu060Registers();
     unit060_->buscr_ = unit060_->pcr_ = 0;
-    fpu060_->calls_->reset(*fpu060_);
+    if (hasFp060()) fpu060_->calls_->reset(*fpu060_);
 }
 
 // Reset (UM60 8-14 to 8-16, Figure 8-5; 4-4, 7-5): TC, BUSCR and the PCR's bits are cleared, and the E bits of the four
@@ -115,7 +115,7 @@ template <int MODEL> void Core<MODEL>::reset060() {
     m.dtt0 &= ~(uint32_t)TT040_E;
     m.dtt1 &= ~(uint32_t)TT040_E;
     unit060_->buscr_ = unit060_->pcr_ = 0;
-    fpu060_->calls_->reset(*fpu060_); // NANs in the FP registers, FPCR, FPSR and FPIAR 0 (UM60 8-15)
+    if (hasFp060()) fpu060_->calls_->reset(*fpu060_); // NANs in the FP registers, FPCR, FPSR and FPIAR 0 (UM60 8-15)
     interruptHeld_ = true; // reset() updates attention_
 }
 

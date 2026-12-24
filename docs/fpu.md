@@ -163,10 +163,10 @@ and a change to the 68060 reset the FPU (UM60 8-15). "UM60" is the M68060 User's
 (`src/m68060_fp.inc`):
 
 1. A command word or an addressing mode that does not exist is a line F exception with frame $0, before anything else.
-2. With PCR.DFP = 1 the FPU is disabled (UM60 3-5, 8-9): vector 11 with frame $4, the address of the next instruction,
-   the address of the operand at +$08 and that of the FP instruction at +$0C. The FPU does not see the instruction:
-   FPIAR and a pending exception stay. The extension words are read, and a memory indirect mode reads its pointer; the
-   operand is not read and An does not change.
+2. With PCR.DFP = 1 the FPU is disabled (UM60 3-5, 8-9), and the MC68LC060 and MC68EC060 have none (UM60 1-3): vector 11
+   with frame $4, the address of the next instruction, the address of the operand at +$08 and that of the FP instruction
+   at +$0C. The FPU does not see the instruction: FPIAR and a pending exception stay. The extension words are read, and
+   a memory indirect mode reads its pointer; the operand is not read and An does not change.
 3. An exception of an earlier instruction, with frame $0 and the address of this instruction (UM60 6-20). FSAVE and
    FRESTORE do not report it; it stays pending until FSAVE, FRESTORE or a reset, also after its handler has been entered.
 4. An addressing mode that the chip leaves to software (UM60 8-8): vector 60, frame $0 with the address of this
