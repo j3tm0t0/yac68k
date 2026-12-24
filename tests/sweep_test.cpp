@@ -169,6 +169,11 @@ struct Outcome {
     int vector = -1; // the exception taken, or -1
     bool stopped = false, halted = false;
     uint16_t format = 0; // with an exception: the format word of the frame (68010 and later)
+    // With an exception: the SR and PC at the start of the frame (on the 68000 outside the address error too), and the
+    // long word at +8 (the instruction address of format $2). Expected outcomes: whether frameSr and framePc are known
+    uint16_t frameSr = 0;
+    uint32_t framePc = 0, frameAddress = 0;
+    bool frameKnown = false;
     std::vector<std::pair<uint32_t, uint8_t> > writes;
     // Expected outcomes: the stack pointer at the start of the exception processing, and the 68000's frame, whose
     // bytes are not compared ([frameLow, frameHigh), empty if want has none)
@@ -235,7 +240,12 @@ Outcome run(m68k::Cpu& cpu, const m68k::CpuState& start, const Set& s, uint16_t 
     o.vector = o.r.pc >= HANDLERS && o.r.pc < HANDLERS + 0x400 && !(o.r.pc & 3) ? (int)(o.r.pc - HANDLERS) / 4 : -1;
     o.stopped = cpu.stopped();
     o.halted = cpu.halted();
-    if (o.vector >= 0) o.format = (uint16_t)bus.in(o.r.ssp + 6, 2);
+    if (o.vector >= 0) {
+        o.format = (uint16_t)bus.in(o.r.ssp + 6, 2);
+        o.frameSr = (uint16_t)bus.in(o.r.ssp, 2);
+        o.framePc = bus.in(o.r.ssp + 2, 4);
+        o.frameAddress = bus.in(o.r.ssp + 8, 4);
+    }
     o.writes = bus.written();
     bus.undo();
     return o;
@@ -331,6 +341,14 @@ bool same(const Model& m, uint16_t op, int set, const Outcome& got, const Outcom
             return report(m, op, set, "SSP after the exception", got.r.ssp, want.before - (uint32_t)size);
         low = got.r.ssp;
         high = want.before;
+        if (want.frameKnown) {
+            if ((got.frameSr & ~undefined) != (want.frameSr & ~undefined))
+                ok = report(m, op, set, "the stacked SR", got.frameSr, want.frameSr);
+            if (got.framePc != want.framePc) ok = report(m, op, set, "the stacked PC", got.framePc, want.framePc);
+            // Format $2: the address of the instruction that caused the exception (MC68030 UM Table 8-6, 8-33)
+            if (format == 0x2 && got.frameAddress != CODE)
+                ok = report(m, op, set, "the instruction address in the frame", got.frameAddress, CODE);
+        }
     }
     for (int i = 0; i < 8; i++)
         if (got.r.d[i] != want.r.d[i]) ok = report(m, op, set, "a data register", got.r.d[i], want.r.d[i]);
@@ -381,6 +399,9 @@ void check(Model& m, uint16_t op, int set, const Outcome& ref) {
     Outcome want = ref;
     // The 68000's frame: 7 words for the address error (UM Figure 6-7, 6-17), 3 for the others (Figure 6-5, 6-10).
     // Above it, the stack pointer when the exception processing began
+    // Outside the address error, the 68000's frame starts with the same SR and PC as the later ones (UM Figure 6-5,
+    // 6-10; Figure 6-6; MC68030 UM Table 8-6)
+    want.frameKnown = ref.vector >= 0 && ref.vector != 3;
     if (ref.vector >= 0) {
         want.frameLow = ref.r.ssp;
         want.frameHigh = want.before = ref.r.ssp + (ref.vector == 3 ? 14 : 6);
@@ -395,6 +416,9 @@ void check(Model& m, uint16_t op, int set, const Outcome& ref) {
         for (int i = 0; i < 7; i++) want.r.a[i] = s.a[i];
         want.r.usp = USP;
         want.before = SSP;
+        want.frameKnown = true; // the SR before, the PC of the MOVE (PRM 6-17; MC68030 UM Table 8-6: "first word")
+        want.frameSr = s.sr;
+        want.framePc = CODE;
     }
     // The 68010's address error (only BRA, BSR and Bcc to an odd address take one here): the frame holds the state to
     // continue the instruction (UM 6-17). The manual does not say which values the address registers have then; this

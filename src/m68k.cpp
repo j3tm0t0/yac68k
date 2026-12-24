@@ -41,6 +41,10 @@ template <int MODEL> Core<MODEL>* coreAs(unsigned char* storage) {
     return YAC68K_LAUNDER(reinterpret_cast<Core<MODEL>*>(storage));
 }
 
+template <int MODEL> const Core<MODEL>* coreAs(const unsigned char* storage) {
+    return YAC68K_LAUNDER(reinterpret_cast<const Core<MODEL>*>(storage));
+}
+
 // The opcode table of a model is built once, before its first core. C++11 initializes a function-local static once,
 // also when several threads get here at the same time (the compiler guards it, with __cxa_guard_acquire and
 // __cxa_guard_release on GCC and Clang: docs/platforms.md).
@@ -267,7 +271,7 @@ bool Cpu::setCacheDisabled(bool disabled) {
     return true;
 }
 
-// The contents of the 68020's cache (the 68030's: M12.10)
+// The contents of the 68020's cache
 #ifdef YAC68K_WITH_68020
 bool Cpu::saveCacheState(CacheState& s) const {
     if (!core()->has020Cache()) return false;
@@ -284,6 +288,54 @@ bool Cpu::loadCacheState(const CacheState& s) {
 bool Cpu::saveCacheState(CacheState&) const { return false; }
 bool Cpu::loadCacheState(const CacheState&) { return false; }
 #endif
+
+// The MMU and the caches of the 68030
+#ifdef YAC68K_WITH_68030
+bool Cpu::saveMmuState(MmuState& s) const {
+    if (!core()->hasMmu()) return false;
+    core()->saveMmuState(s);
+    return true;
+}
+
+bool Cpu::loadMmuState(const MmuState& s) {
+    if (!core()->hasMmu() || s.model != core()->model_ || !detail::CpuCore::validMmuState(s)) return false;
+    core()->assignMmuState(s);
+    return true;
+}
+
+bool Cpu::saveCache030State(Cache030State& s) const {
+    if (core()->model_ != Model::M68030) return false;
+    core()->saveCache030State(s);
+    return true;
+}
+
+bool Cpu::loadCache030State(const Cache030State& s) {
+    if (core()->model_ != Model::M68030 || s.model != core()->model_ || !detail::CpuCore::validCache030State(s))
+        return false;
+    core()->assignCache030State(s);
+    return true;
+}
+#else
+bool Cpu::saveMmuState(MmuState&) const { return false; }
+bool Cpu::loadMmuState(const MmuState&) { return false; }
+bool Cpu::saveCache030State(Cache030State&) const { return false; }
+bool Cpu::loadCache030State(const Cache030State&) { return false; }
+#endif
+
+bool Cpu::translate(uint32_t logical, int fc, bool write, Translation& t) const {
+    t.physical = logical & core()->addrMask_;
+    t.fault = TranslationFault::None;
+    t.source = TranslationSource::None;
+    t.cacheMode = CacheMode::WriteThrough;
+    t.writeProtected = t.supervisorOnly = false;
+    fc &= 7;
+    if (fc == 7) t.cacheMode = CacheMode::Noncachable; // CPU space is neither translated nor cached
+#ifdef YAC68K_WITH_68030
+    else if (core()->model_ == Model::M68030) coreAs<3>(storage_)->translateOnly030(logical, fc, write, t);
+#endif
+    (void)write;
+    return t.fault == TranslationFault::None;
+}
 
 #ifdef YAC68K_WITH_68040
 bool Cpu::cacheSnoopRead(uint32_t physical, uint32_t length) {

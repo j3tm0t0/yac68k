@@ -264,7 +264,7 @@ template <int MODEL> void Core<MODEL>::opPtest(uint16_t op, uint16_t w) {
             else status = (uint16_t)(((d & ATC_WP) ? mmu::SR_W : 0) | ((d & ATC_M) ? mmu::SR_M : 0));
         }
     } else {
-        MmuProbe probe = {level, 0, 0, 0};
+        MmuProbe probe = {level, 0, 0, 0, false};
         searchCaught(la, fc, write, &probe);
         status = (uint16_t)(probe.status | probe.tables);
         if (w & 0x100) a_[(w >> 5) & 7] = probe.last;
@@ -378,7 +378,7 @@ YAC68K_HOT uint8_t* Core<MODEL>::hostOperand(uint32_t addr, int fc, bool write) 
     const int i = knownEntry(addr, fc, write ? hostWrite_ : hostRead_);
     if (i < 0 || offset + S - 1 > last) return nullptr;
     atcUsed_ |= (uint32_t)1 << i;
-    const CycleClass c = {32, extMem_ ? ext()->classWaits[atcClass_[i]] : nullptr, 0};
+    const CycleClass c = {32, extMem_ ? ext()->classWaits[atcClass_[i]] : nullptr, 0, 0};
     const int n = 4 - (int)(addr & 3); // to the end of the long word
     if (n < S) {
         chargeCycle(c, n, write);
@@ -397,6 +397,44 @@ template <int MODEL> bool Core<MODEL>::atcBlocks(uint32_t la, int fc) const {
     if (!(tc_ & TC_E) || ttMatch(tt0_, la, fc, false, false) || ttMatch(tt1_, la, fc, false, false)) return false;
     const int i = atcFind(la, fc);
     return i < ATC_ENTRIES && (atcData_[i] & ATC_B) != 0;
+}
+
+// Cpu::translate(): what translateSlow() would do now for a read or a write, without the bus and without a change. The
+// table search is that of PTEST, with descriptors from peekLong(). Its U and M are not written: if tables overlap so
+// that a search reads a descriptor that it has changed itself, the result can differ
+template <int MODEL> void Core<MODEL>::translateOnly030(uint32_t la, int fc, bool write, Translation& t) const {
+    const bool t0 = ttMatch(tt0_, la, fc, write, false), t1 = ttMatch(tt1_, la, fc, write, false);
+    if (t0 || t1) {
+        t.source = TranslationSource::Transparent;
+        if (((t0 ? tt0_ : 0) | (t1 ? tt1_ : 0)) & TT_CI) t.cacheMode = CacheMode::Noncachable;
+        return;
+    }
+    if (!(tc_ & TC_E)) return;
+    const int i = atcFind(la, fc);
+    uint32_t d = i < ATC_ENTRIES ? atcData_[i] : 0;
+    if (i < ATC_ENTRIES && !(write && (d & (ATC_M | ATC_WP | ATC_B)) == 0)) {
+        t.source = TranslationSource::Atc;
+        if (d & ATC_B) t.fault = TranslationFault::FailedBefore;
+    } else {
+        t.source = TranslationSource::Tables;
+        MmuProbe probe = {7, 0, 0, 0, false}; // no search has more than 6 descriptors
+        d = searchTables(PeekWalk{this}, la, fc, write, &probe);
+        t.supervisorOnly = probe.supervisor;
+        if (probe.status & mmu::SR_B) t.fault = TranslationFault::Unreadable;
+        else if (probe.status & mmu::SR_L) t.fault = TranslationFault::Limit;
+        else if (probe.status & mmu::SR_I) t.fault = TranslationFault::Invalid;
+        else if (probe.status & mmu::SR_S) t.fault = TranslationFault::Supervisor;
+    }
+    if (t.fault != TranslationFault::None && t.fault != TranslationFault::Supervisor) {
+        t.physical = 0;
+        t.supervisorOnly = false;
+        return;
+    }
+    const uint32_t page = mmu::pageBits(tc_);
+    t.physical = (d & page) | (la & ~page);
+    t.writeProtected = (d & ATC_WP) != 0;
+    if (d & ATC_CI) t.cacheMode = CacheMode::Noncachable;
+    if (write && t.writeProtected && t.fault == TranslationFault::None) t.fault = TranslationFault::WriteProtected;
 }
 
 // The entry for a new translation: an invalid one first, otherwise the first from atcNext_ on whose history bit is
@@ -437,7 +475,7 @@ template <int MODEL> uint32_t Core<MODEL>::searchCaught(uint32_t la, int fc, boo
         if (probe) probe->status = mmu::SR_B | mmu::SR_I;
     } else {
         inWalk_ = true;
-        data = searchTables(la, fc, wr, probe);
+        data = searchTables(BusWalk{this}, la, fc, wr, probe);
         inWalk_ = false;
     }
     if (walkLocked_) walkLocked_ = false, bus_->busLock(false);
@@ -455,7 +493,10 @@ template <int MODEL> uint32_t Core<MODEL>::atcBits(uint32_t pd, bool wp) {
 // The table search for la in the space fc (wr: a write or read-modify-write access). Returns the ATC entry's data.
 // With a probe (PTEST), it writes nothing, stops after probe->level descriptors and leaves the MMUSR bits in the probe.
 // Kept out of searchCaught(), whose setjmp a bus error returns to: no local variable here is used after it
-template <int MODEL> uint32_t Core<MODEL>::searchTables(uint32_t la, int fc, bool wr, MmuProbe* probe) {
+// walk: the accesses, those of a bus (BusWalk) or of translateOnly030() (PeekWalk), whose reads can fail
+template <int MODEL>
+template <class WALK>
+uint32_t Core<MODEL>::searchTables(WALK walk, uint32_t la, int fc, bool wr, MmuProbe* probe) const {
     const uint32_t tc = tc_;
     const uint32_t page = mmu::pageBits(tc);
     const int is = (tc >> 16) & 15;
@@ -502,8 +543,8 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables(uint32_t la, int fc, boo
         }
         uint32_t pa = addr + index * (uint32_t)size;
         if (probe) probe->tables++;
-        uint32_t d = walkRead(pa);
-        uint32_t lo = size == 8 ? walkRead(pa + 4) : d;
+        uint32_t d, lo;
+        if (!walk.read(pa, size, d, lo)) return end.fault(mmu::SR_B);
         if (probe) probe->last = pa;
         if ((d & 3) == 0) return end.fault(0);
         const bool last = ti[x + 1] == 0;
@@ -513,18 +554,18 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables(uint32_t la, int fc, boo
             size = (d & 3) == 2 ? 4 : 8;
             pa = lo & 0xfffffffcu;
             if (probe) probe->tables++;
-            d = walkRead(pa);
-            lo = size == 8 ? walkRead(pa + 4) : d;
+            if (!walk.read(pa, size, d, lo)) return end.fault(mmu::SR_B);
             if (probe) probe->last = pa;
             if ((d & 3) != 1) return end.fault(0);
         }
         wp = wp || (d & mmu::WP);
         s = s || (size == 8 && (d & mmu::S));
+        if (probe) probe->supervisor = s;
         const bool denied = user && s;
         if ((d & 3) == 1) {
             // A page descriptor: at the last level a normal one, above it an early termination (UM30 9-33)
             const uint32_t nd = d | mmu::U | (wr && !wp && !denied ? (uint32_t)mmu::M : 0u);
-            if (!probe && !denied && nd != d) walkWrite(pa, nd);
+            if (!probe && !denied && nd != d) walk.write(pa, nd);
             if (!last && size == 8 && mmu::outOfLimit(d, mmu::field(la, used, ti[x + 1])))
                 return end.fault(mmu::SR_L);
             if (denied && !probe) return ATC_B;
@@ -534,7 +575,7 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables(uint32_t la, int fc, boo
             return end.good((phys & page) | atcBits(nd, wp), denied, wp, d);
         }
         // A table descriptor
-        if (!probe && !denied && !(d & mmu::U)) walkWrite(pa, d | mmu::U);
+        if (!probe && !denied && !(d & mmu::U)) walk.write(pa, d | mmu::U);
         if (probe && probe->tables == probe->level) return end.good(0, denied, wp, 0);
         limit = size == 8;
         hi = d;

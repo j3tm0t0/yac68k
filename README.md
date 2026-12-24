@@ -285,7 +285,11 @@ A `Bus` written for the 68000 works, but the 68020 calls it in other ways:
 
   The wait states of a class are added once per bus cycle, by its size (1, 2, or 3 and 4 bytes), also for fast pages
   and TAS. A class's port width applies to fast pages too; a fast page whose class has width 0 is a 32-bit port. On the
-  68030 a class's `cacheInhibit` is the CIIN input of its pages (see the 68030 below); other models ignore it.
+  68030 a class's `cacheInhibit` is the CIIN input of its pages, on the 68040 their TCI input; its `termination` says
+  how the devices end a bus cycle: 0 (the default) asynchronous, 1 synchronous, 2 synchronous with bursts, the last two
+  only with `portWidth` 32 (`setBusClass()` returns false otherwise). The 68030 bursts with 2 (see the 68030 below);
+  value 1 has no effect yet besides "no burst" (the times of the 68030's cycles come later), and the 68020 and 68040
+  ignore `termination`. The 68000 and 68010 ignore both.
   `extensionSize(n)` has room for `n` detail blocks (0 to 127): a 16 MB area above the first takes one when its pages
   differ in class, or for its fast pages. Detail blocks are not given back until the next `setExtension()`. The functions return
   false without a block or when no detail block is left. The block is configuration like the fast pages: it is not
@@ -678,19 +682,46 @@ third edition, "UM30"):
     the chip's bus cycles on a 16- or 32-bit port, counted in the time as a fill cycle.
   - CIIN, the cache inhibit input (UM30 5-7, 6-3, 6-10): `BusClass::cacheInhibit` of the page (0, the default: ask; 1
     cachable; 2 not cachable), or `Bus::cacheInhibit(addr, fc)` (default false: cachable) with the physical address
-    of the first byte a fill needs. It is asked once per fill of either cache, before its first bus cycle, and not for
-    writes, hits, table searches or reads that would not be stored anyway. A fast page is cachable unless its class
-    says 2. The answer decides for the whole long word, so give the same one for its four bytes (the chip needs CIIN
-    alike in all cycles of an entry, UM30 6-15).
-  - Every fill is a single long word: IBE and DBE are kept but have no effect yet (bursts need the synchronous bus
-    cycles that come with #145). Data writes do not change the instruction cache: changed code runs stale until CI,
+    of the first byte a fill needs. It is asked once per fill of either cache, before its first bus cycle, and before
+    each further cycle of a burst; not for writes, hits, table searches or reads that would not be stored anyway. An
+    access through a fast page is cachable unless its class says 2. The answer decides for the whole long word, so
+    give the same one for its four bytes (the chip needs CIIN alike in all cycles of an entry, UM30 6-15).
+  - Bursts (UM30 6-15 to 6-19, 7-59 to 7-62, 7-88): a fill requests one (CBREQ) when IBE or DBE is set for its cache,
+    the cache is not frozen, the read is not that of TAS, CAS or CAS2, and the line has another tag or no valid long
+    word; not for the first part of an operand that goes on in the next line. The burst happens if the bus class of
+    the first cycle's page says `termination` 2 (STERM with CBACK): after the long word of the first byte needed, the
+    other three long words of the line follow in wrap order (from $06: $04, $08, $0C, $00), each a `read32()` at its
+    physical address, and each fills its entry. A line never crosses a page, so the page's class and fast page apply
+    to the whole line: a fast page is read directly, without calls. Give `termination` 2 only to pages whose devices
+    can deliver any long word of a line this way, as a memory that bursts does; for devices with side effects on a
+    read, or that cannot give 32 bits, keep 0 or 1, as on the chip, where such a device does not assert CBACK.
+    Without an extension block, or with another termination, every fill is a single long word, with the same calls
+    as single entry fills (only a bus error in the first cycle of a fill with CBREQ invalidates more, see below). A
+    misaligned operand inside the line takes its second part from the burst. CIIN on the first part of such an
+    operand ends the request: the second part is read without CBREQ.
+    - CIIN in a later cycle: that long word is not cached and the burst ends; if it holds the operand's second part,
+      the CPU uses it without another cycle.
+    - A bus error in the first cycle with CBREQ asserted makes the whole line invalid (also the long words of the old
+      tag): "the entire associated cache line is marked 'invalid'" (UM30 6-19); the exception is that of any bus error
+      on a data read or an instruction fetch of the 68030 (as of the 68020). On an 8- or 16-bit port, where the
+      operand's cycles come first and other cycles complete the entry, the line is invalid only if one of the operand's
+      cycles fails; a bus error in a cycle that only completes the entry makes that entry invalid, as without CBREQ
+      ("the corresponding entry is marked invalid", UM30 6-15; a choice: the manual does not say which is the first
+      cycle of a burst on such a port, where no burst follows). Without CBREQ only the entry is invalid. Nothing is
+      invalidated when no cache fill runs: a frozen cache, CIIN, CIOUT, or a fault of the translation. A bus error in a
+      later cycle makes its entry invalid, ends the burst and is no exception; a second part of the operand there is
+      read again (without CBREQ), where a bus error is the exception.
+    - Until the 68030's timing, each further cycle of a burst counts as a fill cycle (a data cycle with the wait
+      states of `read32`).
+  - Data writes do not change the instruction cache: changed code runs stale until CI,
     CEI or a miss replaces it, as on the chip. Memory that changes behind the CPU (a host, another bus master) is
     stale in the data cache until CD, CED or a miss: there is no snooping on the chip.
   - CI and CD clear all entries of their cache, CEI and CED the long word of CAAR bits 7-2 without a tag compare,
     whatever the enable and freeze bits are; all four read 0. Reset clears all entries and CACR (UM30 6-20). A change
     of model, to the 68030 and from it, clears all entries and keeps the CACR bits that the new model has.
-  - `saveCacheState()` and `loadCacheState()` return false on the 68030 for now (#146). `loadState()` empties both
-    caches, as on the 68040 ([saving and restoring state](#saving-and-restoring-state)).
+  - `loadState()` empties both caches, as on the 68040. `saveCache030State()` and `loadCache030State()` save and restore
+    them ([saving and restoring state](#saving-and-restoring-state)); `saveCacheState()` and `loadCacheState()`, for the
+    68020's cache, return false.
 - The MMU registers TC, CRP, SRP, TT0, TT1 and MMUSR, in `m68k::MmuRegisters` with `getMmuRegisters()` and
   `setMmuRegisters()`. The layouts are those of UM30 Figures 9-35 to 9-38; bits that the manual shows as 0 are 0.
   - `setMmuRegisters()` returns false and changes nothing on another model, for such a bit, and for a register it
@@ -703,8 +734,9 @@ third edition, "UM30"):
   - Reset clears E of TC, TT0 and TT1 (UM30 9-55, 9-57); their other bits, CRP, SRP and MMUSR keep their values, and
     the ATC is not flushed (UM30 9-15).
   - A change of model clears all of them and flushes the ATC, to the 68030 and from it.
-  - They are not part of `CpuState` (a later `MmuState` will hold them with the ATC): `loadState()` of a 68030
-    state into a `Cpu` that is already a 68030 keeps them and the ATC, and into any other `Cpu` gives 0.
+  - They are not part of `CpuState`: `loadState()` of a 68030 state into a `Cpu` that is already a 68030 keeps them and
+    the ATC, and into any other `Cpu` gives 0. `m68k::MmuState` holds them with the ATC
+    ([saving and restoring state](#saving-and-restoring-state)).
 - Address translation (UM30 9-14 to 9-44). Each bus cycle is translated from its logical address and function code;
   the `Bus`, the bus classes and the fast pages see physical addresses.
   - CPU space (FC 7) is never translated. A match in TT0 or TT1 gives physical = logical: A31-A24 and the function
@@ -739,8 +771,8 @@ third edition, "UM30"):
     each page take the longer way once.
 - 32 address bits on the bus, as the 68020.
 - Not yet: the bus error frames of the 68030 (a fault stacks the 68000's frame for now, as the 68020 does; if the
-  `Bus` reports it, with the address given to `Cpu::busError()`, which is the physical one), burst fills (#145), the
-  cache contents in `CacheState` (#146), and the 68030's own timing: until it is there, the 68030 takes the times of
+  `Bus` reports it, with the address given to `Cpu::busError()`, which is the physical one), and the 68030's own timing:
+  until it is there, the 68030 takes the times of
   the 68020 ([Time of the 68020](#time-of-the-68020)), a PMMU instruction takes 3 clocks for each of its bus cycles (at
   least 1), and each bus cycle of a table search adds 3 clocks and its wait states. A data cache hit is no bus cycle,
   and the cycles that only complete a fill are data cycles like the others (3 clocks each beyond those of the row). The
@@ -879,7 +911,8 @@ bool start040(m68k::Cpu& cpu) {
     `cacheSnoopWrite(0, 0xffffffff)` first; go on only if both return true. A change of the model keeps it between the
     68020, the 68030 and the 68040.
   - The caches cost host time: programs run 2 to 4 times as long as without them, or with CDIS.
-  - The cache inhibit input (TCI) is `BusClass::cacheInhibit` or `Bus::cacheInhibit()`, asked once before a line fill.
+  - The cache inhibit input (TCI) is `BusClass::cacheInhibit` or `Bus::cacheInhibit()`, asked once before a line fill
+    (not for an access through a fast page).
   - A `Cpu` that becomes a 68040 has empty caches, and so has one after `loadState()`; a reset leaves the contents
     (UM40 4-5).
 
@@ -1181,8 +1214,9 @@ From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes
 read, such as `halted()`, `pc()` or `getRegisters()`. Call `busError()` only from the memory callbacks (`read8`,
 `read16`, `write8`, `write16`, `tasRead`, `tasWrite`, on the 68010 and later `cpuSpaceRead`, `cpuSpaceWrite`, and on
 the 68020 and later `read32`, `write32`) and from `interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not
-call `step()`, `run()`, `reset()`, `saveState()`, `loadState()` or `setCacheDisabled()`: a change in the middle of an
-operand would take one part of it from the cache and the other from memory. Do not snoop a line in a `read32()` or
+call `step()`, `run()`, `reset()`, `saveState()`, `loadState()`, `setCacheDisabled()`, `setControlRegisters()`,
+`setMmuRegisters()`, `setBusClass()` or `setPageClass()`: a change in the middle of an operand, a line fill or a burst
+would take one part of it from the cache and the other from memory, or translate or end its cycles in two ways. Do not snoop a line in a `read32()` or
 `write32()` of its own line fill or push: it is in no cache then, so the function does nothing for it, and the rest of
 the push writes old data over that of the device.
 
@@ -1239,11 +1273,28 @@ calling the Bus. Use it only for memory without side effects and without bus err
 and the internal state needed to continue exactly (pending level 7 interrupt, STOP, halted, cycle counter and so on).
 
 - Call them outside `step()`, `run()` and `reset()`.
-- The fast page tables and the Bus pointer are not part of the state. Neither are the MMU registers of the 68030 and the
-  68040, and a 68040 state loads only into a `Cpu` that has its two objects ([CPU model](#cpu-model)).
-- **The caches of the 68030 and the 68040 are not in the state yet** (#146, #170). Data in dirty lines of the 68040,
-  which is not in memory, is lost if you save the CPU and the memory while `hasDirtyCacheLines()` is true: call
-  `cacheSnoopRead(0, 0xffffffff)` before you save them, which writes it to memory unless there is a bus error.
+- The fast page tables and the Bus pointer are not part of the state. A 68040 state loads only into a `Cpu` that has its
+  two objects ([CPU model](#cpu-model)).
+- **The MMU and the caches are not in `CpuState`.** They have structs of their own, each with its own `VERSION`:
+
+  | Model | Struct | Functions | Contents |
+  |---|---|---|---|
+  | 68020, 68EC020 | `CacheState` | `saveCacheState()`, `loadCacheState()` | the instruction cache |
+  | 68030 | `MmuState` | `saveMmuState()`, `loadMmuState()` | the MMU registers and the ATC |
+  | 68030 | `Cache030State` | `saveCache030State()`, `loadCache030State()` | both caches |
+
+  With them, a 68030 continues exactly as without the interruption: the same bus cycles, table searches and clocks.
+  Call `loadState()` first, because it selects the model and empties the 68030's caches, then the others in any order,
+  and nothing after them that flushes (`setMmuRegisters()`). If you leave them out, a `Cpu` that was no 68030 before has
+  its MMU off; one that was keeps its MMU registers and ATC, which may not fit the memory that you restore.
+  Each function returns false and changes nothing on another model than its own, and a load function also for another
+  `VERSION`, for a state of another model, and for contents that no program can reach (the header lists them). Each
+  checks only its own struct. Of the 68030's replacement history only a full ATC without any history bit is refused;
+  other combinations that this library never reaches are accepted and only change which entry is replaced next. If one
+  of a group fails, load the state from before again, or use a new `Cpu`.
+- **The MMU, the caches and the FPU of the 68040 cannot be saved completely yet** (#170). Data in dirty lines of the
+  68040, which is not in memory, is lost if you save the CPU and the memory while `hasDirtyCacheLines()` is true:
+  call `cacheSnoopRead(0, 0xffffffff)` before you save them, which writes it to memory unless there is a bus error.
   `loadState()` of a 68030 or 68040 state empties both caches (a choice), so that the CPU reads the memory that you
   restore and nothing from after the state was saved; it does not write dirty lines to memory. A program that goes on
   after `saveState()` and `loadState()` into the same `Cpu` therefore reads its lines again, with more Bus calls and
@@ -1278,6 +1329,33 @@ if (!cpu4.loadState(saved)) {
     return 1;
 }
 ```
+
+### Translating addresses for a debugger
+
+`cpu.translate(logical, fc, write, result)` says where an access would go now, without making it: for breakpoints at
+logical addresses, memory views and disassembly in a system with an MMU.
+
+```cpp
+m68k::Translation t;
+if (cpu.translate(address, m68k::FC_USER_DATA, false, t)) show(memory + t.physical);
+```
+
+- `t.fault` is why the access would fail: a write to a protected address, a user access to a supervisor address, an
+  invalid descriptor, a limit, an ATC entry of an earlier search that failed (the processor uses it even if the tables
+  are right now), or a descriptor that could not be read. The function returns whether it is `None`.
+- `t.physical`; for the first two faults it is there as well. `t.writeProtected`, `t.supervisorOnly` (not known from the
+  68030's ATC, then false) and `t.cacheMode` describe the address, whatever the access is. `t.source` tells whether the
+  answer comes from a transparent translation register, the ATC or a search of the tables.
+- Nothing changes: not the ATC and its history, not the U and M bits in the tables, not the clocks. There are no bus
+  cycles. Descriptors are read from the fast pages for supervisor reads, and elsewhere with `Bus::peek32()`: override it
+  to return memory without any side effect. Its default returns false, and the result is then `Unreadable`.
+- You can call it at any time, also while the CPU is stopped or halted and in a callback of the `Bus`.
+- On a model without an MMU the physical address is the logical one, with the bits that the model has on its bus. The
+  68040 is not covered yet: it gives the logical address (#170).
+- An access of TAS, CAS or CAS2 is like a write, except that TT0 and TT1 match it only with RWM = 1. A read that hits in
+  a cache of the 68030 needs no translation, so it can work where `translate()` reports a fault.
+- A real search writes U and M, `translate()` does not. So the two can differ if such a write ends with a bus error, or if
+  tables overlap and the search reads a descriptor that it has just changed.
 
 ### MC68881
 
