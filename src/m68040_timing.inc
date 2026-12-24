@@ -571,7 +571,7 @@ template <int MODEL> void Core<MODEL>::noteEntry040(int entry, uint16_t code) {
         sel = SEL_MOVE040;
     } else if (code <= SP_FBCC) { // taken; notTaken040() has the rest
         r.cell = code == SP_BCC ? C(2, 0, 2) : code == SP_DBCC ? C(3, 0, 3) : C(7, 0, 7);
-        r.flags = code == SP_BCC ? 0 : code == SP_DBCC ? LOCK : FP_UNIT;
+        if (code != SP_BCC) r.flags = code == SP_DBCC ? LOCK : FP_UNIT;
         sel = SEL_BRANCH;
     }
     timeEntry_[entry] = r.cell | (uint64_t)r.flags << 32 | (uint64_t)g << 40 | (uint64_t)sel << 56;
@@ -624,7 +624,7 @@ template <int MODEL> void Core<MODEL>::lineCycle040(const CycleClass& c, bool wr
 template <int MODEL> int Core<MODEL>::column040(int f, int slot) const {
     const int k = columns040[f & 63];
     if (k != COL_IX) return k;
-    return slot < t020_.ixCount ? t020_.ixKind[slot] : COL_IX; // not decoded if an exception came first
+    return slot < t020_.ixCount ? t020_.ixKind[slot] : (int)COL_IX; // not decoded if an exception came first
 }
 
 template <int MODEL> uint32_t Core<MODEL>::groupTime040(int g, int column) const {
