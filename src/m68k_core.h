@@ -35,7 +35,8 @@ public:
     // vector offset, 4 * vector)
     static uint16_t formatWord(int format, int v) { return (uint16_t)((format << 12) | (((uint32_t)v * 4) & 0x0fff)); }
 
-    // SR: T0 and M exist on the 68020 only (CpuCore::getSR() / setSR() decide at run time, for the state functions)
+    // SR: T0 and M exist on the 68020 and later only (CpuCore::getSR() / setSR() decide at run time, for the state
+    // functions)
     uint16_t getSR() const { return MODEL >= 2 ? CpuCore::getSR() : getSR68000(); }
     void setSR(uint16_t sr) {
         if (MODEL >= 2) setSR68020(sr);
@@ -102,8 +103,9 @@ public:
     uint32_t busReadCycle(uint32_t addr, int n, int fc);
     void busWriteCycle(uint32_t addr, int n, uint32_t v, int fc);
     // FAST = false: never through a fast page (MOVES, whose space need not be the one of the page)
-    template <int S, bool FAST = true> uint32_t readCycles(uint32_t addr, int fc);
-    template <int S, bool FAST = true> void writeCycles(uint32_t addr, uint32_t v, int fc);
+    // XLATE = false: a physical address, not translated by the 68030's MMU (its table searches)
+    template <int S, bool FAST = true, bool XLATE = true> uint32_t readCycles(uint32_t addr, int fc);
+    template <int S, bool FAST = true, bool XLATE = true> void writeCycles(uint32_t addr, uint32_t v, int fc);
     // A word or long access at an odd address is an address error on the 68000 and 68010, but not on the 68020
     // (UM 5-14). An odd instruction fetch is one on all models
     static bool oddFault(uint32_t addr) { return MODEL < 2 && (addr & 1); }
@@ -165,7 +167,7 @@ public:
     [[noreturn]] void addressError(uint32_t addr, bool write, bool prog);
     [[noreturn]] void group0(int vector, uint32_t addr, bool write, int fc);
     [[noreturn]] void frame8(int vector, uint32_t addr, bool write, int fc, uint16_t sr);
-    // 68010: continuation (README, "CPU model"). The gates come before each bus cycle: true if the cycle is not run
+    // 68010: continuation (docs/m68010.md). The gates come before each bus cycle: true if the cycle is not run
     // (replayed, or done by the handler), with a read's value in v. Otherwise addr may be the frame's fault address
     bool replaying() const { return MODEL == 1 && (replayLeft_ | faultMode_) != 0; }
     bool gateRead(uint32_t& addr, uint16_t& v, bool word);
@@ -377,6 +379,28 @@ public:
     void opCpTrapcc(uint16_t op);
     void opCpSave(uint16_t op);
     void opCpRestore(uint16_t op);
+    // 68030 MMU (src/m68030_mmu.inc)
+    void opMmu(uint16_t op);
+    YAC68K_HOT uint32_t translate(uint32_t la, int fc, bool write, bool rmw);
+    YAC68K_NOINLINE uint32_t translateSlow(uint32_t la, int fc, bool write, bool rmw);
+    static bool ttMatch(uint32_t tt, uint32_t la, int fc, bool write, bool rmw);
+    int atcVictim();
+    int atcLoad(uint32_t la, int fc, bool wr, int slot);
+    YAC68K_NOINLINE uint32_t searchCaught(uint32_t la, int fc, bool wr);
+    YAC68K_NOINLINE uint32_t searchTables(uint32_t la, int fc, bool wr);
+    static uint32_t atcBits(uint32_t pd, bool wp);
+    // The accesses of a table search. The first one takes the bus lock unless TAS, CAS or CAS2 holds it
+    void walkLock() {
+        if (!busLocked_ && !walkLocked_) walkLocked_ = true, bus_->busLock(true);
+    }
+    uint32_t walkRead(uint32_t pa) {
+        walkLock();
+        return readCycles<4, true, false>(pa, FC_SUPER_DATA);
+    }
+    void walkWrite(uint32_t pa, uint32_t v) {
+        walkLock();
+        writeCycles<4, true, false>(pa, v, FC_SUPER_DATA);
+    }
     void copBegin(uint16_t op);
     uint32_t copAddr(int cir) const;
     bool copFirstAccess(int cir, bool write, uint32_t& v);
@@ -413,33 +437,24 @@ struct Table68000 {
     static Handler lineF();
 };
 
-// The same for the MC68010. Declared in every build, defined only in builds with YAC68K_WITH_68010. The table is built
-// when a Cpu first becomes a 68010
-struct Table68010 {
-    using Handler = Core<1>::Handler;
-    static uint16_t* index();
-    static Handler* handlers();
-    static int count();
-    static int maxHandlers();
-    static Handler decode(uint16_t op);
-    static Handler illegal();
-    static Handler lineA();
-    static Handler lineF();
-};
-
-// The same for the MC68020 and MC68EC020 (one table). Declared in every build, defined only in builds with
-// YAC68K_WITH_68020
-struct Table68020 {
-    using Handler = Core<2>::Handler;
-    static uint16_t* index();
-    static Handler* handlers();
-    static int count();
-    static int maxHandlers();
-    static Handler decode(uint16_t op);
-    static Handler illegal();
-    static Handler lineA();
-    static Handler lineF();
-};
+// The same for the MC68010, MC68020 (and 68EC020) and MC68030. Declared in every build, defined only in builds with
+// YAC68K_WITH_68010, YAC68K_WITH_68020 or YAC68K_WITH_68030. A table is built when a Cpu first becomes that model
+#define YAC68K_TABLE_STRUCT(T, M)                                                                                      \
+    struct T {                                                                                                         \
+        using Handler = Core<M>::Handler;                                                                              \
+        static uint16_t* index();                                                                                      \
+        static Handler* handlers();                                                                                    \
+        static int count();                                                                                            \
+        static int maxHandlers();                                                                                      \
+        static Handler decode(uint16_t op);                                                                            \
+        static Handler illegal();                                                                                      \
+        static Handler lineA();                                                                                        \
+        static Handler lineF();                                                                                        \
+    }
+YAC68K_TABLE_STRUCT(Table68010, 1);
+YAC68K_TABLE_STRUCT(Table68020, 2);
+YAC68K_TABLE_STRUCT(Table68030, 3);
+#undef YAC68K_TABLE_STRUCT
 
 } // namespace detail
 } // namespace m68k

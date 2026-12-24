@@ -59,9 +59,15 @@ cd build && ctest
   RTE. The handler is an RTE, with RR clear, or after doing the cycle itself with RR set. The registers after the RTE,
   the bus cycles from the faulted one on, and the memory that the instruction writes must be those of the run without a
   fault, and the log must fit the frame. Left out: the opcodes whose run without a fault halts, takes an address error
-  or leaves SSP odd or low, and the runs where the instruction reads or writes data below SP under the frame that it has
-  not pushed with -(A7) (README: the frame overwrites it, as an interrupt's would). Its -(A7) operands are compared: the
-  frame goes below them.
+  or leaves SSP odd or low, and the runs where the frame covers data below SP that the instruction has not pushed with
+  -(A7) and that it wrote before the fault or reads after it (docs/m68010.md: the frame overwrites it, as an
+  interrupt's would; 16 runs). Its -(A7) operands are compared: the frame goes below them.
+- `m68010_push_fault_test` (with `YAC68K_WITH_68010`): a push to -(A7) (MOVE, PEA, JSR, BSR, LINK) with SSP at $8000,
+  0, $01000000 and 4, each write of the push failed in turn and done by the handler (RR set), and a later bus cycle
+  of the instruction failed again: the registers and the pushed bytes are as without the faults.
+- `address_boundary_test`: MOVE and MOVEM with (An)+ and -(An), on A0 and A7, at addresses around $01000000,
+  $00000000 and $00FFF000; on the 68000 without faults, and with the 68010 each data cycle failed once in turn. The
+  expected values come from the address arithmetic.
 - `m68010_exception_test`, `m68010_fault_test`, `m68010_loop_test`, `m68010_timing_test`,
   `m68010_timing_tables_test` (with `YAC68K_WITH_68010`, in `tests/m68010/`): tests of the 68010 written from the
   manuals alone, apart from the core. Each runs in named groups (`--all`, a list of groups, `--no-clocks`); without
@@ -105,15 +111,28 @@ cd build && ctest
   compared in their order
 - `m68020_coprocessor_model_change_test` (with `YAC68K_WITH_68020`): a change of model while a coprocessor instruction
   waits, between every pair of models: the instruction is given up and runs again from its first word; `setModel()` to
-  the same model changes nothing
+  the same model changes nothing; `loadState()` into a `Cpu` of any model takes the dialog, or none, from the state
 - `m68020_fpu_test` (with `YAC68K_WITH_68020`): the 68020 with the library's `Mc68881` in its CPU space, as an MC68881
   and an MC68882, with and without `setTiming()`: every operation with every operand size and each
   addressing mode of the 68000, FMOVE to memory, FMOVEM, the conditional instructions, exceptions before and in an
   instruction with the RTE, and FSAVE / FRESTORE around another task. Compared with the FPU class called directly, and
   with addresses, frames and register lists computed in the test from the manuals
+- `m68030_state_test` (with `YAC68K_WITH_68030`): rules that the other tests do not reach: `loadState()` refuses a
+  68030 state in which an instruction of coprocessor 0 waits and accepts CDIS on the 68EC020, and `setMmuRegisters()`
+  takes a TC whose four index fields are all used; with EI in CACR the 68030 still fetches from the Bus (no cache yet)
 - `m68020_bitfield_test` (with `YAC68K_WITH_68020`): the bit field instructions, compared with the same model: every
   offset and width in a data register and in memory, offsets of all 32 bits, and that only the bytes of the field are
   read and written (BFINS may leave out the read of a byte that it replaces completely)
+- `m68030_translation_test` (with `YAC68K_WITH_68030`): the 68030's address translation (TTx, the table search, the
+  ATC, TAS / CAS / CAS2), each case against a list of Bus calls computed by hand from the User's Manual
+- `m68030_model_comparison_test` (with `YAC68K_WITH_68030`): the same against the reference model, on 20,000 random
+  trees with 12 reads and writes each, some with a bus error in the search: the accesses of the search with their
+  values between the lock calls, the bus error or the physical address. The model's options are set to the core's
+  choices; the runs that its other defaults would change are counted, not checked
+- `m68030_model_access_test` (with `YAC68K_WITH_68030`): the same comparison for the accesses that one does not
+  make: bytes, words, misaligned operands and operands across a page, PS 8 to 15, random TT0 / TT1, MOVES with
+  random SFC / DFC, and TAS, CAS and CAS2 in their bus lock; the bus calls come from the same instruction on a 68030
+  with translation off
 - `m68020_module_test` (with `YAC68K_WITH_68020`): CALLM and RTM, compared with the same model: every option, type,
   register, number of arguments and access status, the module frame, and the accesses to the access level hardware
 - `m68020_timing_test` (with `YAC68K_WITH_68020`): the clocks of the instructions, exceptions, interrupts and traces
@@ -169,8 +188,8 @@ cd build && ctest
   with the same option.
 - `tests/fpu_decimal_proof.py` (not a ctest test; Python 3, runs in CI): proves that the conversions from and to packed
   decimal round correctly for every operand. `tests/fpu_reduction_proof.py` does the same for the reduction of angles.
-- `hello`, `board`, `mc68881`, `fastpages_savestate`, `m68020_example`: the examples (the last one only says that
-  the build has no 68020 without `YAC68K_WITH_68020`).
+- `hello`, `board`, `mc68881`, `fastpages_savestate`, with the 68010 `m68010_paging`, and `m68020_example`: the
+  examples (the last one only says that the build has no 68020 without `YAC68K_WITH_68020`).
 - `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per instruction)
   and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles]` runs
   a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages), to

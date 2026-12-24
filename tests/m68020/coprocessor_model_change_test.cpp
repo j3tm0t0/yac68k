@@ -1,6 +1,8 @@
 // A change of model while a coprocessor instruction waits gives the instruction up, whatever the two models are: it
 // runs again from its first word, so the command word goes to the coprocessor again (README, the coprocessor
 // interface: "a change of model runs it again from its start"). setModel() to the model that is set changes nothing.
+// loadState() is not a change of model in this sense: the state it loads says whether an instruction waits, whatever
+// model the Cpu had before.
 #include <stdio.h>
 
 #include "coprocessor_bus.h"
@@ -54,8 +56,9 @@ int commandWrites() {
 } // namespace
 
 int main() {
-    const m68k::Model withInterface[] = {m68k::Model::M68020, m68k::Model::M68EC020};
-    const m68k::Model all[] = {m68k::Model::M68000, m68k::Model::M68010, m68k::Model::M68020, m68k::Model::M68EC020};
+    const m68k::Model withInterface[] = {m68k::Model::M68020, m68k::Model::M68EC020, m68k::Model::M68030};
+    const m68k::Model all[] = {m68k::Model::M68000, m68k::Model::M68010, m68k::Model::M68020, m68k::Model::M68EC020,
+                               m68k::Model::M68030};
     bool ran = false;
     for (m68k::Model from : withInterface) {
         if (!m68k::Cpu::modelAvailable(from)) continue;
@@ -79,7 +82,7 @@ int main() {
             }
             CHECK(s.copState == 0, "%d to %d: given up", (int)from, (int)to);
             CHECK(cpu.pc() == CODE, "%d to %d: pc %08x", (int)from, (int)to, cpu.pc());
-            if (to != m68k::Model::M68020 && to != m68k::Model::M68EC020) continue; // line F there
+            if (to == m68k::Model::M68000 || to == m68k::Model::M68010) continue; // line F there
             bus.answer(kResponse, {DONE});
             cpu.step();
             CHECK(commandWrites() == 2, "%d to %d: the command word again (%d writes)", (int)from, (int)to,
@@ -87,8 +90,41 @@ int main() {
             CHECK(cpu.pc() == CODE + 4, "%d to %d: done, pc %08x", (int)from, (int)to, cpu.pc());
         }
     }
+    // loadState() of a waiting state into a Cpu of any model: the dialog goes on. And of a state without one into a Cpu
+    // that waits on another model: nothing waits
+    for (m68k::Model from : withInterface) {
+        if (!m68k::Cpu::modelAvailable(from)) continue;
+        for (m68k::Model to : all) {
+            if (!m68k::Cpu::modelAvailable(to)) continue;
+            m68k::Cpu a(&bus);
+            waiting(a, from);
+            m68k::CpuState s;
+            a.saveState(s);
+            m68k::Cpu b(&bus);
+            CHECK(b.setModel(to), "setModel(%d)", (int)to);
+            CHECK(b.loadState(s), "loadState() of a waiting %d state into %d", (int)from, (int)to);
+            bus.cpu = &b;
+            m68k::CpuState t;
+            b.saveState(t);
+            CHECK(t.model == from && t.copState == s.copState, "%d state into %d: still waiting", (int)from, (int)to);
+            bus.answer(kResponse, {DONE});
+            b.step();
+            CHECK(bus.finished() && commandWrites() == 1 && b.pc() == CODE + 4, "%d state into %d: goes on (pc %08x)",
+                  (int)from, (int)to, b.pc());
+            if (to == from) continue;
+            // b is idle now; a still waits on `from`. A state of `to` without a dialog
+            m68k::CpuState idle;
+            CHECK(b.setModel(to), "setModel(%d)", (int)to);
+            b.saveState(idle);
+            bus.cpu = &a;
+            CHECK(a.loadState(idle), "loadState() of a %d state into a waiting %d", (int)to, (int)from);
+            a.saveState(t);
+            CHECK(t.model == to && t.copState == 0 && !t.copInterrupts, "%d state into a waiting %d: nothing waits",
+                  (int)to, (int)from);
+        }
+    }
     if (!ran) {
-        printf("SKIP: no MC68020 in this build\n");
+        printf("SKIP: no MC68020 or MC68030 in this build\n");
         return 0;
     }
     if (failures) {
