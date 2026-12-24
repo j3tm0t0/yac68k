@@ -51,9 +51,11 @@ struct Call {
     }
 };
 
-// The memory of mmu_tables.h with byte, word and long word calls
+// The memory of mmu_tables.h with byte, word and long word calls. mirror: the model's memory, which gets the same
+// bytes below LOW (code, vectors, handlers, stack, PMOVE data), unless the core writes them in a search
 struct Bytes {
     mmu_model::TableMemory mem;
+    mmu_model::TableMemory* mirror = nullptr;
     uint32_t get(uint32_t a, int n) const {
         uint32_t v = 0;
         for (int i = 0; i < n; i++) {
@@ -62,11 +64,12 @@ struct Bytes {
         }
         return v;
     }
-    void put(uint32_t a, int n, uint32_t v) {
+    void put(uint32_t a, int n, uint32_t v, bool search = false) {
         for (int i = 0; i < n; i++) {
             const uint32_t b = a + (uint32_t)i, shift = 8 * (3 - (b & 3));
             const uint32_t byte = v >> (8 * (n - 1 - i)) & 0xff;
             mem.words[b & ~3u] = (mem.peek(b & ~3u) & ~(0xffu << shift)) | byte << shift;
+            if (mirror && !search && b < LOW) mirror->words[b & ~3u] = mem.words[b & ~3u];
         }
     }
 };
@@ -104,15 +107,15 @@ public:
     }
     void write8(uint32_t a, uint8_t v, int fc) override {
         access(a, 1, true, v, fc);
-        b.put(a, 1, v);
+        b.put(a, 1, v, locked);
     }
     void write16(uint32_t a, uint16_t v, int fc) override {
         access(a, 2, true, v, fc);
-        b.put(a, 2, v);
+        b.put(a, 2, v, locked);
     }
     void write32(uint32_t a, uint32_t v, int fc) override {
         access(a, 4, true, v, fc);
-        b.put(a, 4, v);
+        b.put(a, 4, v, locked);
     }
     void busLock(bool on) override {
         locked = on;
@@ -225,6 +228,7 @@ void oneRun(uint64_t seed) {
     mmu_model::Random r(seed);
     // The memories: the same seed for the core's and the model's
     bus.b.mem.words.clear();
+    bus.b.mirror = nullptr; // (the last run's model memory is gone)
     bus.b.mem.seed = seed + 1;
     bus.b.mem.failAt = -1;
     mmu_model::TableMemory modelMem;
@@ -232,11 +236,13 @@ void oneRun(uint64_t seed) {
     mmu_model::Mmu model(modelMem);
     model.options.usedInViolatingDescriptor = false;
     model.options.initialShiftInOffset = true;
-    // Code, vectors (VBR 0), handlers, stack, the PMOVE data at $00xxxxxx, in both memories: TT0 maps them
+    // Code, vectors (VBR 0), handlers, stack, the PMOVE data at $00xxxxxx, in both memories (a table there reads the
+    // same in both): TT0 maps them
     for (uint32_t a = 0; a < LOW; a += 4) {
         bus.b.mem.words[a] = 0;
         modelMem.words[a] = 0;
     }
+    bus.b.mirror = &modelMem;
     for (int v = 2; v < 64; v++) bus.b.put(4 * (uint32_t)v, 4, handler(v));
     for (int v = 2; v < 64; v++) bus.b.put(handler(v), 2, 0x4e71);
 
