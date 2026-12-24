@@ -1027,6 +1027,8 @@ bool start060(m68k::Cpu& cpu) {
     CPUSH work on all lines, also on those that no access finds with this bit.
   - MOVE16 reads a dirty line from the cache without a push, also on a write-through page (UM60 5-9).
   - CPUSH lets no interrupt in (on the chip it may, UM60 5-7).
+  - `cacheSnoopRead()` and `cacheSnoopWrite()` work as on the 68040, with whole lines, also for data in copyback pages.
+    The snooping of the chip only invalidates, for reads too, and gives no guarantee for copyback pages (UM60 5-10).
 - Exceptions (UM60 section 8):
   - RTE takes formats $0, $2, $3 and $4. All others are format errors. An odd PC in the frame is an address error
     with the PC of the RTE.
@@ -1077,8 +1079,8 @@ bool start060(m68k::Cpu& cpu) {
   push of JSR and BSR): a Bcc or DBcc that is not taken takes the address error too, and JSR and BSR push the return
   address first.
 - Not yet: the instructions that the 68060 leaves to software (vector 61; #187), LPSTOP, the FPU, the copy of BUSCR's L
-  and LE to SL and SLE on an exception and `busLock()` for L (#195), `cacheSnoopRead()` and `cacheSnoopWrite()`, saving
-  the caches, the 68060 timing (the times of the 68020 for now) and the MC68LC060 and MC68EC060. The design is in #18.
+  and LE to SL and SLE on an exception and `busLock()` for L (#195), saving the
+  caches, the 68060 timing (the times of the 68020 for now) and the MC68LC060 and MC68EC060. The design is in #18.
 
 ### Running: reset(), step() and run()
 
@@ -1296,10 +1298,10 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 - Call them outside `step()`, `run()` and `reset()`.
 - The fast page tables and the Bus pointer are not part of the state. Neither are the MMU registers of the 68030 and the
   68040, and a 68040 state loads only into a `Cpu` that has its two objects ([CPU model](#cpu-model)).
-- **The caches of the 68030 and the 68040 are not in the state yet** (#146, #170). Data in dirty lines of the 68040,
+- **The caches of the 68030, the 68040 and the 68060 are not in the state yet** (#146, #170). Data in dirty lines,
   which is not in memory, is lost if you save the CPU and the memory while `hasDirtyCacheLines()` is true: call
   `cacheSnoopRead(0, 0xffffffff)` before you save them, which writes it to memory unless there is a bus error.
-  `loadState()` of a 68030 or 68040 state empties both caches (a choice), so that the CPU reads the memory that you
+  `loadState()` of a state of these models empties both caches (a choice), so that the CPU reads the memory that you
   restore and nothing from after the state was saved; it does not write dirty lines to memory. A program that goes on
   after `saveState()` and `loadState()` into the same `Cpu` therefore reads its lines again, with more Bus calls and
   clocks than without them. The 68020's instruction cache keeps its entries, as in 1.1.0.

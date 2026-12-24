@@ -866,10 +866,9 @@ public:
     // 0..7, sfc / dfc above 7, a control register other than 0 on the 68000). Otherwise it also switches to the
     // state's model.
     // Not in the state yet: the caches of the 68030, 68040 and 68060. saveState() of the last two then loses the data
-    // of dirty lines, those that are not in memory: on the 68040 call cacheSnoopRead(0, 0xffffffff) before you save the
-    // CPU and the memory, and go on only if it returns true; on the 68060 check hasDirtyCacheLines(). loadState()
-    // empties these caches, without a write of dirty lines; the 68020's keeps its entries (README, "Saving and
-    // restoring state").
+    // of dirty lines, those that are not in memory: call cacheSnoopRead(0, 0xffffffff) before you save the CPU and the
+    // memory, and go on only if it returns true. loadState() empties these caches, without a write of dirty lines; the
+    // 68020's keeps its entries (README, "Saving and restoring state").
     void saveState(CpuState& s) const { core()->saveState(s); }
     YAC68K_NODISCARD bool loadState(const CpuState& s);
     // An MC68000. Choose another model with setModel().
@@ -984,14 +983,14 @@ public:
     // before saveState(), or before your program reads the emulated memory directly. It looks at all lines, and costs
     // nothing while the CPU runs
     bool hasDirtyCacheLines() const { return core()->dirtyLines040(); }
-    // For a device, or your program, that uses the emulated memory directly while the 68040 has its data cache on:
-    // call cacheSnoopRead() before it reads length bytes from the physical address, cacheSnoopWrite() before it writes
-    // them. The first writes data that is only in the cache to memory; the second makes the lines there invalid in
-    // both caches, and first writes the data of a line that the range covers only in part. Also in a Bus callback, but
-    // not in one for a line that the CPU is just reading or writing. False: a write gave a bus error; no data is lost,
-    // but the device must not go on, as the data is still only in the cache. Both work on caches that are off too; a
-    // range that goes past $FFFFFFFF ends there. Up to three words at the PC are already fetched and run as they were
-    // (README, "MC68040"). On the other models true, without effect
+    // For a device, or your program, that uses the emulated memory directly while the 68040 or 68060 has its data cache
+    // on: call cacheSnoopRead() before it reads length bytes from the physical address, cacheSnoopWrite() before it
+    // writes them. The first writes data that is only in the cache to memory; the second makes the lines there invalid
+    // in both caches, and first writes the data of a line that the range covers only in part. Also in a Bus callback,
+    // but not in one for a line that the CPU is just reading or writing. False: a write gave a bus error; no data is
+    // lost, but the device must not go on, as the data is still only in the cache. Both work on caches that are off
+    // too; a range that goes past $FFFFFFFF ends there. Up to three words at the PC are already fetched and run as they
+    // were (README, "MC68040"). On the other models true, without effect
     YAC68K_NODISCARD bool cacheSnoopRead(uint32_t physical, uint32_t length);
     YAC68K_NODISCARD bool cacheSnoopWrite(uint32_t physical, uint32_t length);
 

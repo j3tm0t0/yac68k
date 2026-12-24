@@ -4676,7 +4676,9 @@
 @ m68060/cache_test
 
 [MC68060 caches: a write-through access makes a dirty line invalid]
+- takeLine040(i);
 - unit().cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
++ takeLine040(i);
 + unit().cacheTag_[0][i] = 0;
 @ m68060/cache_test
 
@@ -4837,20 +4839,22 @@
 @ m68040/snoop_test
 
 [MC68040 snooping: cacheSnoopRead() leaves the line dirty]
-- unit040_->cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
+- unit().cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
+- return true;
++ return true;
 @ m68040/snoop_test
 
 [MC68040 snooping: cacheSnoopRead() does not see a bus error]
 - return false;
 - }
-- unit040_->snoopAbort_ = &here;
+- unit().snoopAbort_ = &here;
 + return true;
 + }
-+ unit040_->snoopAbort_ = &here;
++ unit().snoopAbort_ = &here;
 @ m68040/snoop_test
 
 [MC68040 snooping: a bus error leaves the jmp_buf of the snoop behind]
-- unit040_->snoopAbort_ = outer;
+- unit().snoopAbort_ = outer;
 - return false;
 + return false;
 @ m68040/snoop_test
@@ -4925,11 +4929,24 @@
 @ m68040/snoop_test
 
 [MC68040 snooping: a bus error in a snoop ends the table search]
-- if (MODEL == 4 && unit040_->snoopAbort_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
-+ if (MODEL == 4 && unit040_->snoopAbort_ && !inWalk_)
-+ YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
-+ if (MODEL == 4) unit040_->snoopAbort_ = nullptr;
+- if (MODEL >= 4 && unit().snoopAbort_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit().snoopAbort_), 1);
++ if (MODEL >= 4 && unit().snoopAbort_ && !inWalk_)
++ YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit().snoopAbort_), 1);
++ if (MODEL >= 4) unit().snoopAbort_ = nullptr;
 @ m68040/snoop_test
+
+[MC68060 snooping: a snoop looks at half of the sets]
+- i < Unit::LINES; i += (i & 3) == 3 ? 253 : 1)
++ i < set + 4; i++)
+@ m68060/cache_random_test
+
+[MC68060 snooping: the 68060 has none]
+- if (core()->model_ == Model::M68060) return coreAs<6>(storage_)->snoop040(physical, length, false);
+@ m68060/cache_random_test
+
+[MC68060 snooping: cacheSnoopWrite() does nothing]
+- if (core()->model_ == Model::M68060) return coreAs<6>(storage_)->snoop040(physical, length, true);
+@ m68060/cache_random_test
 
 [MC68060: a failed fetch after a change of model stacks the PC of an earlier instruction]
 - undo040_ = 0;

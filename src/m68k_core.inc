@@ -707,7 +707,7 @@ template <int MODEL> void Core<MODEL>::addressError(uint32_t addr, bool write, b
 }
 
 template <int MODEL> void Core<MODEL>::busError(uint32_t addr, bool write, int fc) {
-    if (MODEL == 4 && unit040_->snoopAbort_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
+    if (MODEL >= 4 && unit().snoopAbort_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit().snoopAbort_), 1);
     // (a table search and the end of a data cache fill share the jmp_buf)
     if (inIack_ || (MODEL == 3 && (inWalk_ || inFill_))) YAC68K_LONGJMP(iackAbort_, 1);
     group0(2, addr, write, fc);

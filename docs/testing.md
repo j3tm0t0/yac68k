@@ -114,9 +114,9 @@ cd build && ctest
   run without the error. The same with the store buffer, where the write is lost, and both again with the caches on. The
   fault status long word of single instructions and the test for a device of UM 8-21, with literal values.
 - `m68060_cache_random_test` (with `YAC68K_WITH_68060`): random programs on two `Cpu`s, one with the caches off, the other
-  with cache modes and CACR bits that change while it runs, and with bus errors, also on pushes and buffered writes. The
-  reference is the same core without caches, so it tests the caches, not the instructions. Arguments: the number of
-  programs and the first one.
+  with cache modes and CACR bits that change while it runs, with bus errors, also on pushes and buffered writes, and
+  with a device beside it (the snoop functions). The reference is the same core without caches, so it tests the caches,
+  not the instructions. Arguments: the number of programs and the first one.
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
   from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
   MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code

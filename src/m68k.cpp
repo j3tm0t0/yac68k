@@ -285,17 +285,26 @@ bool Cpu::saveCacheState(CacheState&) const { return false; }
 bool Cpu::loadCacheState(const CacheState&) { return false; }
 #endif
 
-#ifdef YAC68K_WITH_68040
 bool Cpu::cacheSnoopRead(uint32_t physical, uint32_t length) {
-    return core()->model_ != Model::M68040 || coreAs<4>(storage_)->snoop040(physical, length, false);
+    (void)physical, (void)length; // without the 68040 and the 68060
+#ifdef YAC68K_WITH_68040
+    if (core()->model_ == Model::M68040) return coreAs<4>(storage_)->snoop040(physical, length, false);
+#endif
+#ifdef YAC68K_WITH_68060
+    if (core()->model_ == Model::M68060) return coreAs<6>(storage_)->snoop040(physical, length, false);
+#endif
+    return true;
 }
 bool Cpu::cacheSnoopWrite(uint32_t physical, uint32_t length) {
-    return core()->model_ != Model::M68040 || coreAs<4>(storage_)->snoop040(physical, length, true);
-}
-#else
-bool Cpu::cacheSnoopRead(uint32_t, uint32_t) { return true; }
-bool Cpu::cacheSnoopWrite(uint32_t, uint32_t) { return true; }
+    (void)physical, (void)length;
+#ifdef YAC68K_WITH_68040
+    if (core()->model_ == Model::M68040) return coreAs<4>(storage_)->snoop040(physical, length, true);
 #endif
+#ifdef YAC68K_WITH_68060
+    if (core()->model_ == Model::M68060) return coreAs<6>(storage_)->snoop040(physical, length, true);
+#endif
+    return true;
+}
 
 void Cpu::reset() { YAC68K_DISPATCH(reset()); }
 

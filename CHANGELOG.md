@@ -11,9 +11,9 @@ the changes listed under "Unreleased".
 
 - 68060 caches: 8 Kbytes each for instructions and data, with one dirty bit for a line, the bits of the CACR (NAD, NAI,
   DPI, FOC, FIC), CINV, CPUSH and MOVE16. A bus error on a push or on a write through the store buffer (ESB) is an
-  access error after the instruction, with PBE or SBE. `Cpu::hasDirtyCacheLines()` covers the 68060, and `loadState()`
-  empties its caches. `sizeof(M68060Unit)` grows to about 22 KB; `sizeof(Cpu)` does not change
-  ([README](README.md#cpu-model), #194).
+  access error after the instruction, with PBE or SBE. `Cpu::hasDirtyCacheLines()`, `cacheSnoopRead()`,
+  `cacheSnoopWrite()` and `setCacheDisabled()` cover the 68060, and `loadState()` empties its caches.
+  `sizeof(M68060Unit)` grows to about 22 KB; `sizeof(Cpu)` does not change ([README](README.md#cpu-model), #194).
 - 68060 store buffer: with ESB in the CACR, a bus error on a write to a write-through or a cache-inhibited imprecise page
   comes after the instruction, with SBE in the fault status long word ([README](README.md#cpu-model), #193).
 - 68060 address translation: the transparent translation registers, both ATCs (NAD, NAI, FOTC, FITC), the default

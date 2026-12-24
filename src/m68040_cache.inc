@@ -416,13 +416,13 @@ template <int MODEL> bool Core<MODEL>::walkWrite040(uint32_t pa, uint32_t d) {
 // The dirty long words of line i of the data cache to memory, without cycles of the CPU. Not through push_, which a
 // push may be using when a Bus callback calls this
 template <int MODEL> void Core<MODEL>::writeDirty040(int i) {
-    const uint32_t tag = unit040_->cacheTag_[0][i];
+    const uint32_t tag = unit().cacheTag_[0][i];
     const uint32_t line = (tag & M68040Unit::LINE_TAG) | (uint32_t)(i >> 2) << 4;
     CycleClass c;
     uint8_t* p = cyclePage(line, FC_SUPER_DATA, true, c);
     for (uint32_t n = 0; n < 4; n++) {
         if (!(tag & (M68040Unit::LINE_D0 << n))) continue;
-        const uint32_t v = unit040_->cacheData_[0][i][n];
+        const uint32_t v = unit().cacheData_[0][i][n];
         if (p) {
             uint8_t* q = p + (line & 0xffff) + 4 * n;
             q[0] = (uint8_t)(v >> 24);
@@ -439,24 +439,25 @@ template <int MODEL> void Core<MODEL>::writeDirty040(int i) {
 // this may run has its own jmp_buf, abort_ or iackAbort_, and goes on either way
 template <int MODEL> bool Core<MODEL>::snoopPush040(int i) {
     jmp_buf here;
-    void* const outer = unit040_->snoopAbort_; // of a snoop in whose write the Bus calls this one
+    void* const outer = unit().snoopAbort_; // of a snoop in whose write the Bus calls this one
     if (YAC68K_SETJMP(here)) {
-        unit040_->snoopAbort_ = outer;
+        unit().snoopAbort_ = outer;
         return false;
     }
-    unit040_->snoopAbort_ = &here;
+    unit().snoopAbort_ = &here;
     writeDirty040(i);
-    unit040_->snoopAbort_ = outer;
-    unit040_->cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
+    unit().snoopAbort_ = outer;
+    unit().cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
     return true;
 }
 
-// A device is going to read or write length bytes at the physical address addr (a simple form of UM40 4-8 to 4-10).
-// First the dirty lines that it does not overwrite completely go to memory. Only when that has worked do lines become
-// invalid: after a bus error the device does not write, and no data is lost
+// A device is going to read or write length bytes at the physical address addr (a simple form of UM40 4-8 to 4-10; the
+// 68060's snooping only invalidates, UM60 5-10, but this does the same for it). First the dirty lines that it does not
+// overwrite completely go to memory. Only when that has worked do lines become invalid: after a bus error the device
+// does not write, and no data is lost
 template <int MODEL> bool Core<MODEL>::snoop040(uint32_t addr, uint32_t length, bool write) {
     if (length == 0) return true;
-    M68040Unit& u = *unit040_;
+    Unit& u = unit();
     const uint32_t last = length - 1 > ~addr ? 0xffffffffu : addr + (length - 1);
     const uint32_t lines = (last >> 4) - (addr >> 4) + 1;
     bool ok = true;
@@ -464,7 +465,7 @@ template <int MODEL> bool Core<MODEL>::snoop040(uint32_t addr, uint32_t length, 
         const int cache = pass == 2 ? 1 : 0;
         for (uint32_t n = 0; n < lines && n < 64; n++) {
             const int set = (int)(((addr >> 4) + n) & 63) * 4;
-            for (int i = set; i < set + 4; i++) {
+            for (int i = set; i < Unit::LINES; i += (i & 3) == 3 ? 253 : 1) { // 68060: also those of set + 64
                 const uint32_t tag = u.cacheTag_[cache][i];
                 const uint32_t line = (tag & M68040Unit::LINE_TAG) | (uint32_t)(i >> 2) << 4;
                 if (!(tag & M68040Unit::LINE_VALID) || (line | 15) < addr || line > last) continue;

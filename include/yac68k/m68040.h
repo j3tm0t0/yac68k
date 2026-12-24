@@ -65,7 +65,6 @@ private:
     bool writeLocked_ = false;
     uint8_t undoCcr_ = 0; // what an instruction has changed (CpuCore::undo040_ says which are in use)
     uint32_t undoA_[2] = {}, movemEa_ = 0;
-    void* snoopAbort_ = nullptr; // while a snoop function writes a line: the jmp_buf for a bus error in it
 };
 
 } // namespace m68k
