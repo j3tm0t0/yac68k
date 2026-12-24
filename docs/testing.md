@@ -159,8 +159,8 @@ cd build && ctest
   reset, `set68040()` and `setModel()`, the MMU registers, exception frames, address errors, RTE, interrupts, the split
   of misaligned operands, CAS, CAS2, MOVES and BKPT
 - `m68060_registers_test` and `m68060_exceptions_test` (with `YAC68K_WITH_68060`): the MC68060 as a model, written from
-  the M68060 User's Manual by an author who did not know the code. The first: MOVEC with every code and bit in both
-  modes, every value of the SR by each way to write it, the one supervisor stack pointer, reset, the PCR's revision,
+  the M68060 User's Manual by an author who did not know the code. The first: MOVEC with every code in both
+  modes and with every bit, every value of the SR by each way to write it, the one supervisor stack pointer, reset, the PCR's revision,
   `set68060()` and `setModel()`, the get and set functions and the saved state. The second: the frames `$0` and `$2` of
   every exception, RTE of all 16 formats, address errors, every first word with trace, interrupts (none before the
   first instruction of a handler), the order of exceptions, the line F words, every other first word against the 68040
