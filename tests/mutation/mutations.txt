@@ -3781,3 +3781,41 @@
 [MC68040 cache instructions: the SSW of MOVE16 has the size of a long word]
 - if (a.why & M68040Unit::LINE) return 0x68 | a.fc;
 @ m68040/cache_ops_test
+
+[MC68040 cache instructions: the two cache bits of CINV and CPUSH are swapped]
+- if (!(op & (0x40 << cache))) continue;
++ if (!(op & (0x80 >> cache))) continue;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: the absolute forms of MOVE16 copy the other way]
+- if (op & 8)
+- copyLine040(addr, a_[x]);
++ if (!(op & 8))
++ copyLine040(addr, a_[x]);
+@ m68040/cache_ops_test
+
+# Only the random operations notice these four
+[MC68040 cache instructions: MOVE16 leaves the fourth line of a set]
+- if (old >= 0) u.cacheTag_[0][old] = 0;
++ if (old >= 0 && (old & 3) != 3) u.cacheTag_[0][old] = 0;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 does not see the fourth line of a set]
+- const int i = dataCache040() ? findLine040(0, pa) : -1;
++ int i = dataCache040() ? findLine040(0, pa) : -1;
++ if ((i & 3) == 3) i = -1;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CPUSH leaves the fourth line of a set]
+- if (cache == 0 && (op & 0x20)) {
++ if (cache == 0 && (op & 0x20)) {
++ if ((i & 3) == 3) continue;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: a failed MOVE16 write of a line from the cache loses PD3]
+- if (!tryPush040(fc)) addWrite040(to, 16, 0, fc, M68040Unit::LINE);
++ if (!tryPush040(fc)) {
++ if (i >= 0) u.failedPush_[3] = 0;
++ addWrite040(to, 16, 0, fc, M68040Unit::LINE);
++ }
+@ m68040/cache_ops_test
