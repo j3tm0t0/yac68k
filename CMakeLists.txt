@@ -238,9 +238,9 @@ if(YAC68K_BUILD_TESTS)
     add_test(NAME m68040_fpu_core_test COMMAND yac68k_m68040_fpu_core_test)
   endif()
   if(YAC68K_WITH_68060)
-    # The MC68060 as a model, written from its manual alone: MOVEC, SR, reset, setModel(); frames, RTE, trace, interrupts;
-    # the FP instructions
-    foreach(t registers_test exceptions_test fpu_core_test)
+    # The MC68060 as a model, written from its manual alone: MOVEC, SR, reset, setModel(); frames, RTE, trace,
+    # interrupts; the instructions of vector 61, LPSTOP; the FP instructions
+    foreach(t registers_test exceptions_test unimplemented_test fpu_core_test)
       add_executable(yac68k_m68060_${t} tests/m68060/${t}.cpp)
       target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::yac68k yac68k::fpu_060)
       if(YAC68K_WITH_68040)

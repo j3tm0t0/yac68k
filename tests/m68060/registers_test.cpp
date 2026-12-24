@@ -759,6 +759,9 @@ void testState() {
         bad.t0flag = true;
         refused("loadState(), T0", bad);
         bad = good;
+        bad.copState = 1;
+        refused("loadState(), a coprocessor instruction that waits", bad);
+        bad = good;
         bad.sfc = 8;
         refused("loadState(), SFC 8", bad);
         bad = good;
