@@ -4497,3 +4497,9 @@
 + used_ = true;
 + pending_ = (uint8_t)pending;
 @ m68040/saved_state_test
+
+[translate(): the function code has more than 3 bits]
+- fc &= 7;
+- if (fc == 7) t.cacheMode
++ if (fc == 7) t.cacheMode
+@ m68030/translate_test

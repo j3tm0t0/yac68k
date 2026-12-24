@@ -100,6 +100,18 @@ std::vector<uint64_t> state(const m68k::Cpu& cpu) {
     return f;
 }
 
+const uint32_t ATC_M = 1, ATC_WP = 2, ATC_B = 8; // of MmuState::atcData
+
+// Whether an access has to search the tables: no entry of the ATC is for it, or a write finds M, WP and B clear
+bool needsSearch(const m68k::MmuState& s, uint32_t la, int fc, bool write) {
+    const uint32_t page = ~((1u << (s.registers.tc >> 20 & 15)) - 1);
+    for (int i = 0; i < 22; i++) {
+        if (!(s.atcTag[i] & 1) || (int)(s.atcTag[i] >> 1 & 7) != fc || ((s.atcTag[i] ^ la) & page)) continue;
+        return write && (s.atcData[i] & (ATC_M | ATC_WP | ATC_B)) == 0;
+    }
+    return true;
+}
+
 uint64_t randomRoot(mmu_model::Random& r) {
     const int dt = r.chance(10) ? 1 : 2 + r.below(2);
     uint64_t limit = 0x7fff;
@@ -169,6 +181,8 @@ void runOne(uint64_t seed, Counts& n) {
         // Without and with a descriptor that cannot be read
         const std::vector<uint64_t> before = state(cpu);
         const size_t words = bus.mem.words.size();
+        m68k::MmuState mmu;
+        CHECK(cpu.saveMmuState(mmu), "saveMmuState()");
         Translation t, u;
         bus.calls = 0;
         bus.peeks = 0;
@@ -209,9 +223,8 @@ void runOne(uint64_t seed, Counts& n) {
         TranslationFault fault = TranslationFault::None;
         if (want.transparent) source = TranslationSource::Transparent;
         else if (!m.tc) source = TranslationSource::None;
-        else if (t.source == TranslationSource::Tables) source = t.source;
-        // A search has an access, but for a root pointer with DT = 1 and a limit that is not kept
-        if (!want.walk.empty()) source = TranslationSource::Tables;
+        else if (needsSearch(mmu, la, fc, write)) source = TranslationSource::Tables;
+        CHECK(want.walk.empty() || source == TranslationSource::Tables, "seed %d step %d: a search", (int)seed, step);
         CHECK(t.source == source, "seed %d step %d: source %d, not %d", (int)seed, step, (int)t.source, (int)source);
         if (want.fault) {
             if (source == TranslationSource::Atc)
@@ -326,6 +339,9 @@ void testFields() {
     expect(cpu, "limit", 0x00028000, 1, false, 0, TranslationFault::Limit, TABLES, CACHED, false, false);
     expect(cpu, "CPU space", 0x00028000, 7, false, 0x00028000, OK, TranslationSource::None, UNCACHED, false, false);
     expect(cpu, "bit 3 of the function code", 0x00001234, 9, true, 0x00a01234, OK, TABLES, CACHED, false, false);
+
+    expect(cpu, "function code -1 is 7", 0x00028000, -1, false, 0x00028000, OK, TranslationSource::None, UNCACHED, false,
+           false);
 
     // The same from the ATC: PLOADR loads it, then the tables change
     const uint16_t fc[2] = {0x2211, 0x2215}; // PLOADR #1,(A0) and #5,(A0)
