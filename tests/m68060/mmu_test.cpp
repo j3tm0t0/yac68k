@@ -623,12 +623,14 @@ struct Programs {
         t.cpu.getRegisters(r);
         const uint32_t address = get(ram, r.ssp + 8, 4), v = get(ram, r.ssp + 12, 4), rw = v >> 23 & 3;
         check("the fault is in a page of the program", address & 0xffff0000, kBase);
-        check("a fault of the MMU, and one of them", (v & 0x380) == 0x80 || (v & 0x380) == 0x100 || (v & 0x380) == 0x200, 1);
+        const uint32_t why = v & 0x380; // PF, SP, WP
+        check("a fault of the MMU, and one of them", why == 0x80 || why == 0x100 || why == 0x200, 1);
         errors[v & kIo ? 0 : rw == 2 ? 1 : rw == 1 ? 2 : 3]++;
         // The page that the FSLW names: a handler can find it (UM60 8-25)
         const uint32_t size = (v >> 21 & 3) == 0 ? 1 : (v >> 21 & 3) == 1 ? 2 : 4;
         const uint32_t next = (address & ~0xfffu) + 0x1000;
-        const uint32_t failed = !(v & kMa) || (address & 0xfff) == 0 || (!(v & kIo) && next - address > size) ? address : next;
+        const bool here = !(v & kMa) || (address & 0xfff) == 0 || (!(v & kIo) && next - address > size);
+        const uint32_t failed = here ? address : next;
         const int page = (int)(failed >> 12 & 15);
         const uint32_t before = get(ram, descriptor(page), 4);
         const bool good = (before & 1) && !(before & (rw & 1 ? kW | kS : kS));
@@ -731,7 +733,8 @@ struct Programs {
                 if (failures) return;
             }
         }
-        check(translated ? "end of the program" : "end of the program without translation", now.pc, kHandler + 16 * 34);
+        check(translated ? "end of the program" : "end of the program without translation", now.pc,
+              kHandler + 16 * 34);
     }
 };
 

@@ -8,8 +8,6 @@
 #include "yac68k/m68k.h"
 #include "yac68k/m68k_internal.h"
 
-#include <type_traits>
-
 // Compiler-specific function attributes. MSVC (cl) has no __attribute__; clang-cl defines _MSC_VER too, but
 // understands the GCC form.
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -30,6 +28,14 @@ namespace detail {
 namespace mmu060 { // the bits of the fault status long word that a translation gives (UM60 8-22 to 8-24)
 static constexpr uint32_t PTA = 0x1000, PTB = 0x800, IL = 0x400, PF = 0x200, SP = 0x100, WP = 0x80, TWE = 0x40, TTR = 8;
 } // namespace mmu060
+
+// The object with the units of the 68040 or the 68060. Not std::conditional: bare metal builds have no <type_traits>
+template <int MODEL> struct UnitOf {
+    typedef M68040Unit type;
+};
+template <> struct UnitOf<6> {
+    typedef M68060Unit type;
+};
 
 // MODEL: 0 for the MC68000, 1 for the MC68010, 2 for the MC68020 and MC68EC020, 3 for the MC68030, 4 for the MC68040,
 // 6 for the MC68060. Core<MODEL> adds no data members to
@@ -550,7 +556,7 @@ public:
         updateAttention();
     }
     // The object of the model with what the 68040 and the 68060 share
-    using Unit = typename std::conditional<MODEL == 6, M68060Unit, M68040Unit>::type;
+    using Unit = typename UnitOf<MODEL>::type;
     M68040Unit* unitOf(const M68040Unit*) const { return unit040_; }
     M68060Unit* unitOf(const M68060Unit*) const { return unit060_; }
     Unit& unit() const { return *unitOf(static_cast<const Unit*>(nullptr)); }
