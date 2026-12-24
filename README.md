@@ -502,9 +502,8 @@ third edition, "UM30"):
     (UM30 8-7, 9-4; the example handler of UM30 9-85 is not needed).
   - The table search: FC 5, physical addresses, `Bus::busLock(true)` before its first access and `busLock(false)`
     after its last (none for a search that reads nothing; inside TAS, CAS and CAS2, whose lock is held, it makes no
-    calls of its own). SRP for supervisor
-    accesses with SRE, function code lookup with FCL, short and long descriptors, limits, early termination at any
-    level, indirect descriptors. U is written back in every descriptor met and M in the page descriptor for a write,
+    calls of its own). SRP for supervisor accesses with SRE, function code lookup with FCL, short and long
+    descriptors, limits, early termination at any level, indirect descriptors. U is written back in every descriptor met and M in the page descriptor for a write,
     one long write of the long word that holds them, only when they change. An invalid descriptor, a limit or
     supervisor violation, or `Cpu::busError()` during the search loads the entry with B (UM30 9-19, 9-32).
   - Where the manual is unclear (the limit of an early termination, the address of an early termination with an
@@ -513,12 +512,10 @@ third edition, "UM30"):
     address; the bits of the table address below the page size have no effect, as the processor "internally calculates
     an ATC entry (page descriptor) ... within the current page" (UM30 9-53) and an ATC entry holds a page frame only.
 - 32 address bits on the bus, as the 68020.
-- Not yet: translation (TTx, TC, the table walk and the ATC), the PMMU instructions and the MMU configuration
-  exception (vector 56), the instruction and data caches and burst fills, and the 68030's own timing: until it is
-  there, the 68030 takes the times of the 68020 ("Time (UM section 8)" above). The design is in #16.
 - Not yet: the PMMU instructions and the MMU configuration exception (vector 56), the bus error frames of the 68030
-  (a fault stacks the 68000's frame for now, as the 68020 does), the instruction and data caches and burst fills,
-  and the 68030 timing (a table search takes its bus cycles only). The design is in #16.
+  (a fault stacks the 68000's frame for now, as the 68020 does), the instruction and data caches and burst fills, and
+  the 68030's own timing: until it is there, the 68030 takes the times of the 68020 ("Time (UM section 8)" above), and
+  each bus cycle of a table search counts 3 clocks and its wait states. The design is in #16.
 
 ### Running: reset(), step() and run()
 
