@@ -557,11 +557,11 @@ void testLiteral() {
         {"FDIV.L (A0),FP0: INEX2 enabled, not stored (UM C-19)", 0x2000, 0x0200, 0, kX1, kX0, {0xf210, 0x4020}, 2,
          {3, 0, 0}, 0, 0, 0, 0, 0x00000208, true, 0x3000, 0x300c, kInex},
         // FBcc (UM 6-24): BSUN with frame $0 before the instruction, FPIAR stays
-        {"FBOGT.W, NAN, BSUN enabled", 0x2000, 0x8000, 0x01000000, kX0, kX0, {0xf292, 0x0100}, 2, {0, 0, 0}, 48, 0, 0,
+        {"FBGT.W, NAN, BSUN enabled", 0x2000, 0x8000, 0x01000000, kX0, kX0, {0xf292, 0x0100}, 2, {0, 0, 0}, 48, 0, 0,
          0, 0x01008080, false, 0x3000, 0x300c, kBsun},
-        {"FBOGT.L, odd, NAN, BSUN enabled: BSUN first (choice)", 0x0000, 0x8000, 0x01000000, kX0, kX0,
+        {"FBGT.L, odd, NAN, BSUN enabled: BSUN first (choice)", 0x0000, 0x8000, 0x01000000, kX0, kX0,
          {0xf2d2, 0, 0x0101}, 3, {0, 0, 0}, 48, 0, 0, 0, 0x01008080, false, 0x3000, 0x300c, kBsun},
-        {"FBOGT.W, NAN, BSUN not enabled: not taken", 0x2000, 0, 0x01000000, kX0, kX0, {0xf292, 0x0100}, 2, {0, 0, 0},
+        {"FBGT.W, NAN, BSUN not enabled: not taken", 0x2000, 0, 0x01000000, kX0, kX0, {0xf292, 0x0100}, 2, {0, 0, 0},
          0, 0, 0, 0, 0x01008080, false, 0x3000, 0x300c, kIdle},
         {"FBF.L", 0x2000, PLAIN, {0xf2c0, 0, 0x0100}, 3, {0, 0, 0}, 0, 0, 0, 0, 0, false, 0x3000, 0x300c, kIdle},
         {"FNOP", 0x0000, PLAIN, {0xf280, 0}, 2, {0, 0, 0}, 0, 0, 0, 0, 0, false, 0x3000, 0x300c, kIdle},
@@ -625,7 +625,7 @@ void testDisabled() {
         {"FMOVEM.L #,FPCR/FPSR", 0x2000, NAN_BSUN, {0xf23c, 0x9800, 0, 1, 2, 3}, 6, {0, 0, 0}, DISABLED(12, 0)},
         {"FMOVEM.X D1,(A0)", 0x2000, NAN_BSUN, {0xf210, 0xf810}, 2, {0, 0, 0}, DISABLED(4, 0x3000)},
         // Conditions: no BSUN, no address error
-        {"FBOGT.W, odd", 0x2000, NAN_BSUN, {0xf292, 0x0101}, 2, {0, 0, 0}, DISABLED(4, 0)},
+        {"FBGT.W, odd", 0x2000, NAN_BSUN, {0xf292, 0x0101}, 2, {0, 0, 0}, DISABLED(4, 0)},
         {"FBT.L", 0x0000, NAN_BSUN, {0xf2cf, 0, 0x0100}, 3, {0, 0, 0}, DISABLED(6, 0)},
         {"FNOP", 0x2000, NAN_BSUN, {0xf280, 0}, 2, {0, 0, 0}, DISABLED(4, 0)},
         {"FST -(A1)", 0x2000, NAN_BSUN, {0xf261, 0x000f}, 2, {0, 0, 0}, DISABLED(4, 0x300b)},
@@ -867,7 +867,7 @@ void testNull() {
         t.setFpu(fp, 0xff00, 0x01000000, 7);
         m68k::Registers r;
         const uint16_t bsun[] = {0xf292, 0x0010};
-        check(name, "vector of FBOGT", (unsigned)runWords(bsun, 2, 0x2000, r), 48);
+        check(name, "vector of FBGT", (unsigned)runWords(bsun, 2, 0x2000, r), 48);
         if (how == 0) {
             const uint16_t restore[] = {0xf358};
             t.both(0x3000, 4, 0x123400ff);
