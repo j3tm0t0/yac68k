@@ -248,7 +248,7 @@ struct Fp {
     uint32_t address; // the effective address in the frame
 };
 
-// A0 = $3000, A1 = $3100 ... A6 = $3600; Dn = $1111000n
+// A0 = $3000, A1 = $3100 ... A6 = $3600; Dn = $1111000n, but D3 = $11110083
 const Fp kFp[] = {
     {"FADD.X FP1,FP2", {0xf200, 0x0522}, 2, 0},
     {"FSIN.X FP0 (68881)", {0xf200, 0x000e}, 2, 0},
@@ -283,7 +283,7 @@ const Fp kFp[] = {
     {"FMOVEM.L #1,#2,FPCR/FPSR", {0xf23c, 0x9800, 0, 1, 0, 2}, 6, 0},
     {"FMOVEM.X FP0-FP7,-(A3)", {0xf223, 0xe0ff}, 2, 0x3300 - 96},
     {"FMOVEM.X FP3,-(A3)", {0xf223, 0xe008}, 2, 0x32f4},
-    {"FMOVEM.X D3,-(A3)", {0xf223, 0xe830}, 2, 0x3300 - 24}, // D3 = $11110003: two registers
+    {"FMOVEM.X D3,-(A3)", {0xf223, 0xe830}, 2, 0x3300 - 36}, // D3 = $11110083: three registers
     {"FMOVEM.X without a register,-(A3)", {0xf223, 0xe000}, 2, 0x3300},
     {"FMOVEM.X (A3)+,FP0-FP7", {0xf21b, 0xd0ff}, 2, 0x3300},
     {"FMOVEM.X (8,A3),FP0", {0xf22b, 0xd080, 0x0008}, 3, 0x3308},
@@ -338,6 +338,8 @@ void testFp(Tester& t, Model model) {
             char name[96];
             snprintf(name, sizeof name, "%s, %s, SR %04x", nameOf(model), f.name, sr);
             t.start(f.words, 8, sr);
+            t.r.d[3] = 0x11110083;
+            t.load();
             t.cpu.step();
             const bool user = !(sr & 0x2000), saves = (f.words[0] & 0xff80) == 0xf300;
             if (!f.length) {
