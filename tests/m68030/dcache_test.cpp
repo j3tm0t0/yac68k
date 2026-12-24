@@ -490,8 +490,8 @@ void testReplace() {
     if (!m.ok) return;
     line5(m.cpu);
     rd(m.cpu, 4, D32 + 0x10050);
-    check(name, "long word 1 of the new tag", cached(m.cpu, D32 + 0x10054), false);
-    check(name, "the value", regs(m.cpu).d[0], mem.get(D32 + 0x10054, 4));
+    check(name, "long word 2 of the new tag", cached(m.cpu, D32 + 0x10058), false);
+    check(name, "the value", regs(m.cpu).d[0], mem.get(D32 + 0x10058, 4));
 }
 
 // ---- Bus errors (UM30 6-15, 7-83) ----

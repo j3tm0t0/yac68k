@@ -43,10 +43,10 @@ for the exact version (`find_package(yac68k 1.2.3 EXACT)`).
 Not part of it: `m68k::detail`, `m68k::fpu`, `include/yac68k/m68k_internal.h`, `include/yac68k/detail/`, the files in
 `src/` and their names, the test and bench programs, and the SingleStepTests baselines.
 
-The size and layout of `Cpu`, `Bus`, `Registers`, `ControlRegisters`, `CpuState`, `BusClass`, `Mc68881`,
-`Mc68881State`, `FpuState` and `FpuExtended` may change in a minor version, not in a patch version. Build the library with the same
-compiler, the same C++ version and the same `YAC68K_*` definitions as your program. With `find_package`, this means
-the installed library too.
+The size and layout of `Cpu`, `Bus`, `BusClass`, `Registers`, `ControlRegisters`, `CpuState`, `Mc68881`,
+`Mc68881State`, `FpuState` and `FpuExtended` may change in a minor version, not in a patch version. Build the library
+with the same compiler, the same C++ version and the same `YAC68K_*` definitions as your program. With `find_package`,
+this means the installed library too.
 
 The linker finds the usual mistake: a program that constructs a `Cpu` does not link with a library for which
 `detail::CpuCore` (the state of the CPU inside `Cpu`) has another size or alignment, or `CpuState` another size, for
@@ -56,7 +56,7 @@ differences are not detected, and neither are files of one program that were com
 
 Source compatibility holds for code that uses the API as documented. It does not cover code that:
 
-- initializes `Registers`, `ControlRegisters`, `CpuState`, `BusClass`, `Mc68881State`, `FpuState` or `FpuExtended` by
+- initializes `BusClass`, `Registers`, `ControlRegisters`, `CpuState`, `Mc68881State`, `FpuState` or `FpuExtended` by
   position, or takes them apart with structured bindings (fields may be added);
 - depends on the size of a yac68k type;
 - has a method in a class derived from `Bus` with the same name as a method that a later version adds.
@@ -87,8 +87,7 @@ Source compatibility holds for code that uses the API as documented. It does not
   the register, the field is that register: ISP and MSP of the 68020 have no value that means "as before". Read the
   struct with `getControlRegisters()`, change it, and write it back.
 - New fields in `CpuState`, `Mc68881State` or `FpuState`, under the [saved states](#saved-states) rules.
-- New fields in `BusClass`, each with a default member initializer that keeps the old behaviour. Set its fields by
-  name.
+- New fields in `BusClass`, with a default member initializer that keeps the old behaviour.
 - New source files. Use the variables of `yac68k.cmake` / `yac68k.mk`, or all of `src/*.cpp`, not a list of your own.
   `src/*.cpp` also has the sources of peripherals such as the MC68881, which a program without them does not need.
 - Changes of the emulated behaviour.
