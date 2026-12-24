@@ -279,15 +279,22 @@ void testRandom(uint32_t seed, int steps, bool inhibiting) {
     int bad = 0;
     for (int i = 0; i < steps && bad < 5; i++) {
         cases++;
-        if (r.below(60) == 0) setModes(kModes[r.below(5)], kModes[r.below(5)]);
+        if (r.below(60) == 0) {
+            const Mode one = kModes[r.below(5)], two = kModes[r.below(5)];
+            setModes(one, two);
+        }
         if (r.below(150) == 0) {
             cache.on = !cache.on;
             setCacr(cache.on ? DE : 0);
         }
         const int size = 1 << r.below(3);
         auto address = [&](int align) {
-            if (r.below(30) == 0 && align == 1) return (r.below(3) << 24 | 0xffffff) - r.below(4) + 1; // two banks
-            const uint32_t a = r.below(4) << 24 | (0xa000 + r.below(7) * 0x400 + r.below(2) * 0x10 + r.below(16));
+            if (r.below(30) == 0 && align == 1) { // two banks
+                const uint32_t bank = r.below(3) << 24;
+                return (bank | 0xffffff) - r.below(4) + 1;
+            }
+            const uint32_t bank = r.below(4) << 24, tag = r.below(7) * 0x400, line = r.below(2) * 0x10;
+            const uint32_t a = bank | (0xa000 + tag + line + r.below(16));
             return a & ~(uint32_t)(align - 1);
         };
         const int op = (int)r.below(14);
@@ -489,6 +496,9 @@ void testDataTable() {
                 fullSet(dirty);
                 write ? store(a, 0xabcd0123) : (void)load(a);
             };
+            fullSet(0);
+            uint32_t clean[4][4]; // memory before
+            for (uint32_t i = 0; i < 16; i++) clean[i / 4][i % 4] = in(old[i / 4] + i % 4 * 4);
             fifth();
             int lost = -1;
             for (int i = 0; i < 4; i++)
@@ -502,9 +512,8 @@ void testDataTable() {
             for (int i = 4, k = 0; k < 4; k++) { // the clean long words go too (UM 4-13), in this order (choice)
                 if (one && !(dirty >> k & 1)) continue;
                 const uint32_t at = old[lost] + 4 * (uint32_t)k;
-                if (dirty >> k & 1)
-                    check("D bits: pushed data", in(at), 0x11110000 * (uint32_t)(lost + 1) + (uint32_t)k);
-                if (i < mem.count) expect("the push", mem.log[i] == Call{'w', 4, at, in(at), 5, false});
+                const uint32_t v = dirty >> k & 1 ? 0x11110000 * (uint32_t)(lost + 1) + (uint32_t)k : clean[lost][k];
+                if (i < mem.count) expect("the push", mem.log[i] == Call{'w', 4, at, v, 5, false});
                 i++;
             }
             check("lines that stay", (unsigned)remaining(fifth, old, 4), 3);
@@ -742,6 +751,18 @@ void testInstructionTable() {
         else stay += here;
     }
     check("V1: lines that stay", (unsigned)stay, 3);
+    // UM 4-4: a counter that hits advance chooses the line. Which one is left open: the core counts long words
+    unsigned victims = 0;
+    for (int hits = 0; hits < 4; hits++) {
+        for (int i = 0; i < 4; i++) {
+            begin(IE);
+            for (int k = 0; k < 4; k++) jump(line[k]);
+            for (int k = 0; k < hits; k++) jump(line[0]);
+            jump(line[4]);
+            if (!codePresent(line[i])) victims |= 1u << i;
+        }
+    }
+    expect("V1: always the same line is replaced", (victims & (victims - 1)) != 0);
     begin(IE); // four lines fit
     for (int i = 0; i < 4; i++) jump(line[i]);
     for (int i = 0; i < 4; i++) expect("invalid lines are not used first", codePresent(line[i]));
@@ -771,6 +792,12 @@ void testInstructionTable() {
     setModes(NONCACHABLE, NONCACHABLE);
     load(code); // the push
     check("after the push", jump(code), 0x55);
+    begin(IE); // UM 4-5: a reset leaves the lines
+    jump(LINE);
+    mem.memory.put(LINE, 2, 0x7255);
+    cpu.reset();
+    setCacr(IE);
+    check("the line after a reset", jump(LINE), 1);
     // Noncachable by an ITT (UM 3-5)
     begin(IE);
     m68k::Mmu040Registers m;
@@ -808,7 +835,7 @@ void testInstructionTable() {
         cpu.getRegisters(regs);
         if (bad == 8) { // the first long word, which has the instruction
             check("PC: the access error", regs.pc, handler(2));
-            check("SSW", in(regs.ssp + 12, W), 0x0106);
+            check("SSW", in(regs.ssp + 12, W) & ~0x80u, 0x0106);
             check("fault address", in(regs.ssp + 20), LINE + 8);
             check("stacked PC", in(regs.ssp + 2), LINE + 8);
         } else if (bad == 12) { // UM 4-12: the data of the aborted cycle is ignored; only later instructions need it
@@ -1039,7 +1066,7 @@ void testSpecial() {
 // ---- 3. Bus errors ----
 
 const uint32_t V = 0x80;
-struct Frame {
+struct Frame { // of the SSW without bit 7, which is undefined (UM 8-26)
     uint32_t pc, ssw, s3, s2, s1, fa, a3, d3, a1, d1, pd[4];
 };
 // In the handler of an access error: its frame. The handler is still to run
@@ -1047,7 +1074,8 @@ bool faulted(const char* what, Frame& f) {
     if (!check(what, regs.pc, handler(2))) return false;
     const uint32_t s = regs.ssp;
     check("format and vector", in(s + 6, W), 0x7008);
-    f = Frame{in(s + 2), in(s + 0x0c, W), in(s + 0x0e, W), in(s + 0x10, W), in(s + 0x12, W), in(s + 0x14), in(s + 0x18),
+    f = Frame{in(s + 2), in(s + 0x0c, W) & ~0x80u,
+              in(s + 0x0e, W), in(s + 0x10, W), in(s + 0x12, W), in(s + 0x14), in(s + 0x18),
               in(s + 0x1c), in(s + 0x28), in(s + 0x2c), {0, in(s + 0x30), in(s + 0x34), in(s + 0x38)}};
     f.pd[0] = f.d1; // PD0 is WB1D (UM Figure 8-6)
     return true;
@@ -1375,7 +1403,10 @@ private:
         mem.memory.put(at, 2, w);
         at += 2;
     }
-    uint16_t offset() { return (uint16_t)(r.below(3) * 0x400 + r.below(0x60)); }
+    uint16_t offset() {
+        const uint32_t way = r.below(3); // one random number in each full expression: the order of two is not defined
+        return (uint16_t)(way * 0x400 + r.below(0x60));
+    }
     uint16_t base() { return (uint16_t)r.below(5); }     // A0-A4
     uint16_t data() { return (uint16_t)r.below(7); }     // D0-D6
     void move() {
@@ -1390,20 +1421,21 @@ private:
     }
     void instruction() {
         const uint16_t z = (uint16_t)(r.below(3) << 6);
+        const uint16_t dn = data(), an = base();
         switch (r.below(20)) {
-        case 0: put(0xd128 | (uint16_t)(data() << 9) | z | base()), put(offset()); break;  // ADD Dn,(d16,An)
-        case 1: put(0xb128 | (uint16_t)(data() << 9) | z | base()), put(offset()); break;  // EOR
-        case 2: put(0xd028 | (uint16_t)(data() << 9) | z | base()), put(offset()); break;  // ADD (d16,An),Dn
-        case 3: put(0x48e8 | base()), put(0x007f), put(offset()); break;                   // MOVEM.L D0-D6,(d16,An)
-        case 4: put(0x4ce8 | base()), put(0x007f), put(offset()); break;                   // MOVEM.L (d16,An),D0-D6
-        case 5: put(0x4ae8 | base()), put(offset()); break;                                // TAS
-        case 6: put(0x0ee8 | base()), put(0x0081), put(offset()); break;                   // CAS.L D1,D2
-        case 7: put(0x4be8 | base()), put(offset()), put(0x2b00 | data()), put(0x241d); break; // LEA, MOVE -(A5), (A5)+
+        case 0: put(0xd128 | (uint16_t)(dn << 9) | z | an), put(offset()); break;  // ADD Dn,(d16,An)
+        case 1: put(0xb128 | (uint16_t)(dn << 9) | z | an), put(offset()); break;  // EOR
+        case 2: put(0xd028 | (uint16_t)(dn << 9) | z | an), put(offset()); break;  // ADD (d16,An),Dn
+        case 3: put(0x48e8 | an), put(0x007f), put(offset()); break;                   // MOVEM.L D0-D6,(d16,An)
+        case 4: put(0x4ce8 | an), put(0x007f), put(offset()); break;                   // MOVEM.L (d16,An),D0-D6
+        case 5: put(0x4ae8 | an), put(offset()); break;                                // TAS
+        case 6: put(0x0ee8 | an), put(0x0081), put(offset()); break;                   // CAS.L D1,D2
+        case 7: put(0x4be8 | an), put(offset()), put(0x2b00 | dn), put(0x241d); break; // LEA, MOVE -(A5), (A5)+
         case 8: put(0x6100), put((uint16_t)(sub[r.below(4)] - at)); break;                 // BSR.W
         case 9: put(0x4e40 | (uint16_t)r.below(16)); break;                                // TRAP
         case 10: { // Bcc over a word
             put(0x6002 | (uint16_t)((2 + r.below(14)) << 8));
-            put(0x5280 | data());
+            put(0x5280 | dn);
             break;
         }
         case 11: // MOVE.L #...,D6 and MOVEC D6,DTTn: another mode. Not for the copyback data of a disabled cache
@@ -1415,16 +1447,16 @@ private:
             }
             break;
         case 12: // BFINS Dn,(d16,An){o:w}
-            put(0xefe8 | base()), put((uint16_t)(data() << 12 | r.below(1024))), put(offset());
+            put(0xefe8 | an), put((uint16_t)(dn << 12 | r.below(1024))), put(offset());
             break;
         case 13: // LEA, LEA, UNPK -(A5),-(A6),#...
-            put(0x4be8 | base()), put(offset()), put(0x4de8 | base()), put(offset()), put(0x8d8d), put(0x3030);
+            put(0x4be8 | an), put(offset()), put(0x4de8 | base()), put(offset()), put(0x8d8d), put(0x3030);
             break;
         case 14: // MOVEP
-            put((uint16_t)(0x0108 | data() << 9 | r.below(4) << 6 | base())), put(offset());
+            put((uint16_t)(0x0108 | dn << 9 | r.below(4) << 6 | an)), put(offset());
             break;
         case 15: // BFEXTU (d16,An){o:w},Dn
-            put(0xe9e8 | base()), put((uint16_t)(data() << 12 | r.below(1024))), put(offset());
+            put(0xe9e8 | an), put((uint16_t)(dn << 12 | r.below(1024))), put(offset());
             break;
         default: move();
         }
@@ -1537,7 +1569,7 @@ void testMorePushes() {
         load(descriptor);
         if (dirty) store(descriptor + 4, 0x11223344);
         store(one, 5);
-        const uint32_t set = real | 0x59;
+        const uint32_t set = real | 0x79;
         expect("no write to memory",
                mem.count > 1 && mem.log[mem.count - 2] == Call{'w', 4, descriptor, set, 5, false});
         check("the line has the M bit", load(descriptor), set);
@@ -1549,7 +1581,8 @@ void testMorePushes() {
         setCacr(cacr);
         page(one, real, NONCACHABLE, 0x08);
         store(one, 5);
-        check("the descriptor in memory", in(descriptor), real | 0x59);
+        check("the descriptor in memory", in(descriptor), real | 0x79);
+        setCacr(DE);
         expect("the write of the M bit makes a line", !cpu.hasDirtyCacheLines() && !present(descriptor));
     }
 
@@ -1613,6 +1646,21 @@ void testMorePushes() {
         none("the new line is not valid");
     }
 
+    // The frame lies on dirty lines of a noncachable page, which are pushed in their turn: PD0 to PD3 are of the first
+    title = "a push that fails, and pushes under its frame";
+    start();
+    for (uint32_t k = 0; k < 0x80; k += 4) store(CB + 0x100 + k, 0x44440000 + k);
+    for (uint32_t k = 0; k < 16; k += 4) store(CB + k, 0x01020304 + k);
+    setModes(NONCACHABLE, NONCACHABLE);
+    regs.ssp = CB + 0x180;
+    mem.failAt = 0;
+    load(CB);
+    if (faulted("the push", f)) {
+        for (uint32_t k = 0; k < 4; k++) check("push data", f.pd[k], 0x01020304 + 4 * k);
+        check("fault address", f.fa, CB);
+        check("SSP", regs.ssp, CB + 0x180 - FRAME);
+    }
+
     title = "a push that fails in a write to two lines"; // the rest of the write is in write-back 3 (choice)
     fullSet(1);
     const uint32_t a = tagged(CB, 4) + 14;
@@ -1659,9 +1707,18 @@ void testMorePushes() {
     exec({0xefd0, 0x1100}); // BFINS D1,(A0){4:32}
     if (faulted("the push", f)) {
         check("SSW", f.ssw, 0);
-        check("write-backs", (f.s1 | f.s2 | f.s3) & V, 0);
+        check("write-backs 1 and 2", (f.s1 | f.s2) & V, 0);
+        check("write-back 3", f.s3, V | 0x45); // the 2 bytes of the next line (choice)
+        check("write-back 3, address", f.a3, tagged(CB, 4) + 16);
         check("stacked PC", f.pc, CODE + 4);
         mem.memory.put(f.fa, 4, f.pd[0]);
+        const m68k::Registers inHandler = regs;
+        store(f.a3, f.d3, W);
+        regs = inHandler;
+        regs.pc = handler(2);
+        regs.prefetch[0] = RTE;
+        regs.prefetch[1] = NOP;
+        cpu.setRegisters(regs);
         handlerRte();
         check("bytes 1 and 2 of the field", load(tagged(CB, 4) + 14, W), 0xffff);
         check("the last byte of the field", load(tagged(CB, 4) + 17, B) >> 4, 0xf);

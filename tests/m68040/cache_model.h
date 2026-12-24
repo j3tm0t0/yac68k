@@ -40,7 +40,7 @@ struct Memory {
     }
 };
 
-enum Mode { WRITE_THROUGH = 0, COPYBACK = 1, NONCACHABLE = 2, SERIALIZED = 3, PAST = 4 }; // 0 to 3: CM (UM 3-6)
+enum Mode { WRITE_THROUGH = 0, COPYBACK = 1, SERIALIZED = 2, NONCACHABLE = 3, PAST = 4 }; // 0 to 3: CM (UM 3-6)
 
 class DataCache {
 public:
