@@ -2296,3 +2296,22 @@
 - KEPT = 0x7f0
 + KEPT = 0x3f0
 @ m68040/mmu_test
+
+[MC68040 MMU: MOVES with function code 7 is translated]
+- const int space = fc & 3;
++ if (fc == 7) fc = 5;
++ const int space = fc & 3;
+@ m68040/mmu_test
+
+[MC68040 MMU: CAS2 looks at its first operand after the lock]
+- checkLocked040(a1, S);
+@ m68040/mmu_test
+
+[MC68040 MMU: no new fetch after MOVEC to a root pointer]
+- if ((ext & 0xfff) == 0x806 || (ext & 0xfff) == 0x807) return refetch();
+@ m68040/mmu_test
+
+[MC68040 MMU: setRegisters() keeps that a fetch had an ATC fault]
+- failedFetch_ = 0, failedFetchAtc_ = false;
++ failedFetch_ = 0;
+@ m68040/mmu_test

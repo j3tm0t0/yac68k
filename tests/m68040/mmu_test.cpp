@@ -1224,6 +1224,33 @@ void testLastWord() {
         check("PC after the return and a NOP", now.pc, 0x12344ff2);
     }
 
+    // setRegisters() with another PC drops a fetch that has failed, and that it was an ATC fault: ILLEGAL there is no
+    // access error
+    cases++;
+    begin("setRegisters() after a failed fetch");
+    map(first, 1, 0x55a26009, 0xb, 0xb);
+    map(second, 1, 0, 0xb, 0xb);
+    t.both(0x55a26ffe, 2, 0x4e71);
+    m68k::Mmu040Registers low = t.registers();
+    low.itt1 = 0x0000a000;
+    t.set(low);
+    if (startUser(second - 2)) {
+        m68k::CpuState s;
+        t.cpu.saveState(s);
+        check("the fetch has failed", s.failedFetch != 0 && s.failedFetchAtc, 1);
+        t.both(kCode + 0x10, 2, 0x4afc);
+        t.pc = kCode + 0x10;
+        t.sr = 0x2700;
+        t.isp = kStack;
+        t.load();
+        t.cpu.saveState(s);
+        check("no failed fetch", s.failedFetch != 0 || s.failedFetchAtc, 0);
+        t.cpu.step();
+        m68k::Registers there;
+        t.cpu.getRegisters(there);
+        check("PC", there.pc, handler(4));
+    }
+
     // STOP on the end of a page: the next word is not needed before the interrupt has been taken
     cases++;
     begin("STOP before an invalid page");
@@ -1289,6 +1316,32 @@ void testPcRelative() {
         check("D1", now.d[1], kind ? 0x55667788 : 0x11223344);
         check("table accesses", t.bus.walk.size(), kind ? 0 : 3);
         check("function code", t.bus.bytes.count(ByteAccess{kind ? kCode + 0x102 : 0x55a26102, false, 5}), 1);
+    }
+}
+
+// The words after a MOVEC to any of the MMU registers are fetched again (choice). The word behind the MOVEC is in the
+// processor already when the memory changes
+void testMovecRefetch() {
+    for (uint32_t control : {0x003u, 0x004u, 0x005u, 0x006u, 0x007u, 0x806u, 0x807u}) {
+        cases++;
+        char name[40];
+        snprintf(name, sizeof name, "fetch after MOVEC to $%03X", (unsigned)control);
+        begin(name);
+        const m68k::Mmu040Registers r = t.registers();
+        t.d[0] = control == 0x003 ? r.tc : control == 0x005 ? r.itt1 : control == 0x007 ? r.dtt1
+                 : control >= 0x806 ? kRootS : 0;
+        t.both(kCode, 2, 0x4e71);
+        t.both(kCode + 2, 4, 0x4e7b0000 | control); // MOVEC D0,Rc
+        t.both(kCode + 6, 2, 0x7201);               // MOVEQ #1,D1
+        t.load();
+        t.cpu.step();
+        t.both(kCode + 6, 2, 0x7202); // MOVEQ #2,D1
+        t.cpu.step();
+        t.cpu.step();
+        m68k::Registers now;
+        t.cpu.getRegisters(now);
+        check("D1", now.d[1], 2);
+        check("PC", now.pc, kCode + 8);
     }
 }
 
@@ -1518,6 +1571,23 @@ void testLongOperands() {
         check("frame: write-back 3 address", at32(0x18), field + 4);
         check("frame: write-back 3 data", at32(0x1c) & 0xff, 0x85);
     }
+
+    // The pages of both operands are looked at before the lock, and in a search only the read-modify-write that sets U
+    // is locked (UM 3-21)
+    begin("CAS2, both operands with a search");
+    map(at, 5, 0x55a26019, 0xb, 0xb);
+    map(at + 0x1000, 5, 0x55a28019, 0xb, 0xb);
+    t.a[0] = at + 0x10;
+    t.a[1] = at + 0x1020;
+    t.d[0] = t.bus.ram.get(0x55a26010, 4);
+    t.d[1] = t.bus.ram.get(0x55a28020, 4);
+    t.both(kCode + 4, 2, 0x9081);
+    check("PC", run(0x0efc, 0x8080, 2), kCode + 6);
+    checkWalk(t.bus.walk, {rd(rootOf(at, 5), kPointers | 0xb), rd(pointerOf(at), kPages | 0xb),
+                           rd(kPages + 0x14, 0x55a26019), rd(rootOf(at, 5), kPointers | 0xb),
+                           rd(pointerOf(at), kPages | 0xb), rd(kPages + 0x18, 0x55a28019)});
+    check("locks", t.bus.locks, 1);
+    check("accesses to the operands without a lock", t.bus.unlocked, 0);
 
     // CAS2 whose second operand takes the place of the first in a full set of the ATC: a search while the bus is
     // locked. The lock is one from the first read to the last write (UM 7-26). Which entry is replaced is not known, so
@@ -1905,8 +1975,11 @@ void testPflush() {
     check("MMUSR", ptest(at, 5, false), 0);
     pflush(at, 5, kFlushN);
     t.both(kPages + 0x14, 4, 0x55a27009);
+    const uint32_t next = t.pc;
     check("search of a load", loadSearch(at), 3);
-    check("access error", t.error.taken, 0);
+    m68k::Registers now;
+    t.cpu.getRegisters(now);
+    check("PC after the load", now.pc, next + 2);
 
     // PFLUSHA and PFLUSHAN do not look at DFC
     for (uint32_t dfc : {0u, 3u, 4u, 7u}) {
@@ -2097,9 +2170,8 @@ void testRandom(long steps, bool translation) {
         }
         if (op == Tester::kCas) t.a[0] &= ~(uint32_t)(size - 1);
         if (op == Tester::kStorePre) t.a[0] += (uint32_t)size;
-        static const uint32_t kCodes[] = {0, 1, 2, 3, 4, 5, 6};
-        t.sfc = kCodes[g.below(7)];
-        t.dfc = kCodes[g.below(7)];
+        t.sfc = (uint32_t)g.below(8); // MOVES with 0, 3, 4 and 7 is not translated (UM Table 3-2)
+        t.dfc = (uint32_t)g.below(8);
         int variant = 0;
         if (op >= Tester::kPtest || op == Tester::kMovesLoad || op == Tester::kMovesStore) t.sr |= 0x2000;
         if (op == Tester::kPtest || op == Tester::kPflush) {
@@ -2491,6 +2563,7 @@ int main(int argc, char** argv) {
         testKeptEntries(kTcP);
         testFetch();
         testMovecFetch();
+        testMovecRefetch();
         testLastWord();
         testPcRelative();
         testStack();
