@@ -169,8 +169,14 @@ void testOtherFields() {
     static CpuState good, s;
     cpu.saveState(good);
     s = good;
-    s.copState = 1;
+    s.copState = 1; // a cpGEN that waits for its next primitive: right in all but the model
+    s.copOp = s.ird = 0xf200;
     CHECK_EQ(cpu.loadState(s), 0);
+    if (Cpu::modelAvailable(Model::M68020)) {
+        s.model = Model::M68020;
+        s.interruptHeld = false; // the 68060's, after reset
+        CHECK_EQ(cpu.loadState(s), 1);
+    }
     s = good;
     s.t0flag = true;
     CHECK_EQ(cpu.loadState(s), 0);

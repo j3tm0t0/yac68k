@@ -4242,6 +4242,11 @@
 + if (s.model == Model::M68060 && (s.copState != COP_NONE || s.caar != 0)) return false;
 @ m68060/registers_test
 
+[MC68060: loadState() takes a coprocessor instruction that waits]
+- if (s.model == Model::M68060 && (s.copState != COP_NONE || s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
++ if (s.model == Model::M68060 && (s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
+@ m68060/state_test
+
 [MC68060: loadState() takes interruptHeld for another model]
 - if (s.version >= 6 && s.interruptHeld && s.model != Model::M68060) return false;
 @ m68060/registers_test
