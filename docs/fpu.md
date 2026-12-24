@@ -87,7 +87,7 @@ concern the CPU are [below](#in-the-cpu).
 | FRESTORE: vector of an exception in the frame | not stated | by the same rule as when it was detected, with FPSR and FPCR at that time, so a change of tasks makes no difference |
 | FRESTORE of a frame with T set, then an FP instruction before RTE | not stated | reported before that instruction, with frame $0 |
 
-A program gives a `Cpu` this FPU as an `M68040Fpu` ([README](../README.md#cpu-model)). The core calls it through
+A program gives a `Cpu` this FPU as an `M68040Fpu` ([README](../README.md#mc68040)). The core calls it through
 pointers that its constructor sets, so a 68040 build of the core does not need the library `yac68k::fpu_040` to link.
 
 A program that uses only this FPU does not link the transcendental functions, packed decimal or the constants of
@@ -377,8 +377,8 @@ bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override { return fpu.cpuSp
 bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override { return fpu.cpuSpaceWrite(a, size, v); }
 ```
 
-This is preparation: the library has no 68020 yet. On a 68010 use `read16()` and `write16()`, because it has a 16-bit
-bus and splits a long word into two accesses.
+The 68020 of this library (`YAC68K_WITH_68020`, [README](../README.md#mc68020)) then runs FPU instructions with it.
+On a 68010 use `read16()` and `write16()`, because it has a 16-bit bus and splits a long word into two accesses.
 
 - They answer addresses with CPU space type 2 (A19-A16) and the ID of the coprocessor (A15-A13), 1 unless the last
   argument says otherwise. For others they return false, which the CPU takes as a bus error: no coprocessor. A read that
