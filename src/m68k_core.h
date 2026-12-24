@@ -104,6 +104,8 @@ public:
     // ---- bus access ----
     YAC68K_HOT uint16_t readWordRaw(uint32_t addr, int fc);
     YAC68K_HOT void writeWordRaw(uint32_t addr, uint16_t v, int fc);
+    YAC68K_HOT uint32_t readLongRaw(uint32_t addr, int fc);
+    YAC68K_HOT void writeLongRaw(uint32_t addr, uint32_t v, int fc);
     YAC68K_HOT uint8_t readByteRaw(uint32_t addr, int fc);
     YAC68K_HOT void writeByteRaw(uint32_t addr, uint8_t v, int fc);
     template <int S> YAC68K_HOT uint32_t read(uint32_t addr, bool prog = false);
