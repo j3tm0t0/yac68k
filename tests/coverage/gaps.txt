@@ -7,20 +7,19 @@
 # <set> is unit (unit tests alone), unit+sst (with SingleStepTests) or all (both). There are no line numbers: <which>
 # counts the lines with the same text in the file, "2,5-7" being the second and the fifth to seventh.
 
-# A pending NMI is taken by the same step() that samples it, so nmiPending_ is still set afterwards only in a state
-# that the caller made up for loadState().
-all src/m68k_core.inc never-false@030 1 if (ipl_ > imask_ || ipl_ == 7) {
-
-# As above for nmiPending_. "Stopped and halted" also exists only in a made-up state: a STOP ends (stopped_ = false)
+# "Stopped and halted" exists only in a state that the caller made up for loadState(): a STOP ends (stopped_ = false)
 # before the exception processing that could halt the CPU begins.
 all include/yac68k/m68k.h never-false@028 1 return stopped_ && !halted_ && !(ipl_ > imask_ || (ipl_ == 7 && (nmiPending_ || lastIpl_ != 7)));
-all include/yac68k/m68k.h never-true@074 1 return stopped_ && !halted_ && !(ipl_ > imask_ || (ipl_ == 7 && (nmiPending_ || lastIpl_ != 7)));
 
 # The placement operator delete of CpuCore, ExtDetail and ExtHeader pairs with their placement operator new (MSVC
 # warns, C4291, about a placement new without one). It would run only if a constructor threw during the placement
 # new, and the core has no exceptions. DirectCache's (the third in the file) has no code: its type is trivial, so no
 # constructor can throw.
 all include/yac68k/m68k.h line 1-2,4 static void operator delete(void*, void*) noexcept {}
+
+# An instruction whose operand write failed without an end by longjmp has done everything else, and nothing sets noTrace_
+# after an operand write: the exceptions and the instructions that are not traced write by writeRestart(), or before.
+all src/m68k_core.inc never-false@034 1 finishWrites040(trace && !noTrace_ && traced020());
 
 # buildTable() stops safely if the decoder ever has more than MAX_HANDLERS distinct handlers (the 68000 has 176 of
 # 512). Then the remaining opcodes take the illegal instruction handler, and opcode_test fails.

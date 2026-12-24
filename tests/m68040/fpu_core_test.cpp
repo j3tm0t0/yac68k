@@ -747,6 +747,50 @@ void testFetch() {
     }
 }
 
+// An exception of an earlier FP instruction comes before the access error of an extension word (UM Table 8-4: groups 2
+// and 7). Only the conditional instructions: for the other ones the word that fails decides whether they are FP
+// instructions, and the manual does not say what comes first then
+void testPendingFetch() {
+    static const Step kCases[] = {
+        {"FBF.W", {0x4e71, 0xf280, 0x0000}, 3},
+        {"FBF.L", {0x4e71, 0xf2c0, 0x0000, 0x0000}, 4},
+        {"FDBF D1", {0x4e71, 0xf249, 0x0000, 0x0010}, 4},
+        {"FST D1", {0x4e71, 0xf241, 0x000f}, 3},
+        {"FST (A0)", {0x4e71, 0xf250, 0x000f}, 3},
+        {"FTRAPF", {0x4e71, 0xf27c, 0x0000}, 3},
+    };
+    for (const Step& s : kCases) {
+        for (int pending = 0; pending < 2; pending++) {
+            cases++;
+            t.reset();
+            Extended fp[8];
+            for (Extended& x : fp) x = kX1;
+            fp[1] = kX0;
+            t.setFpu(fp, pending ? 0x0400 : 0, 0, 7); // DZ
+            m68k::Registers r;
+            const uint16_t divide[] = {0xf200, 0x0420}; // FDIV.X FP1,FP0
+            check(s.name, "vector of the FDIV", runWords(divide, 2, 0x2000, r), 0);
+            t.bus.fail = t.bus.failProgram = true;
+            t.bus.failAt = kCode + 4; // the first extension word, in another long word than the opcode
+            check(s.name, "vector of the NOP", runWords(s.words, s.length, 0x2000, r), 0);
+            check(s.name, "bus error", t.bus.fail, 0);
+            static m68k::CpuState saved;
+            t.cpu.saveState(saved);
+            check(s.name, "failedFetch", saved.failedFetch, (kCode + 4) | 3);
+            t.bus.fail = t.bus.failProgram = false;
+            t.cpu.step();
+            t.cpu.getRegisters(r);
+            check(s.name, "PC in the handler", r.pc, handler(pending ? 50 : 2));
+            check(s.name, "stacked PC", t.bus.memory.get(r.ssp + 2, 4), kCode + 2);
+            check(s.name, "format", t.bus.memory.get(r.ssp + 6, 2), pending ? 200 : 0x7008);
+            check(s.name, "A0", r.a[0], 0x3000);
+            check(s.name, "D1", r.d[1], 5);
+            check(s.name, "frame", frameWord(), pending ? 0x41300000 : 0x41000000);
+            t.settle();
+        }
+    }
+}
+
 // setRegisters() with a bit that does not exist changes nothing
 void testBadRegisters() {
     for (int i = 0; i < 2; i++) {
@@ -1444,6 +1488,7 @@ int main() {
     testPending();
     testNull();
     testFetch();
+    testPendingFetch();
     testBadRegisters();
     testSaveOrder();
     testListOrder();
