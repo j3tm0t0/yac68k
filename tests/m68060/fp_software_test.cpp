@@ -19,7 +19,7 @@ using software060::FpPackage;
 class Soft : public Machine {
 public:
     FpPackage package;
-    unsigned long destinations = 0;            // addresses in frames $3 that were compared
+    unsigned long destinations[8] = {};        // addresses in frames $3 that were compared, by the mode
     mutable unsigned long inexactOperands = 0; // operands of INEX with OVFL or UNFL that were compared
     Soft() { ready_ = cpu.set68060(&unit_, &fpu_) && cpu.setModel(m68k::Model::M68060); }
 
@@ -60,13 +60,15 @@ protected:
         uint32_t destination;
         if (out && destinationOf(i, word, destination)) {
             e.wrongFrame |= i.address != destination;
-            destinations++;
+            destinations[ram.get(i.fpiar, 2) >> 3 & 7]++;
+        } else if (out && (ram.get(i.fpiar, 2) & 0x38)) { // the address of a data register is undefined (UM 6-34)
+            e.wrongFrame = true;
         }
     }
 
 private:
     // The address of the operand of an FMOVE that is complete, from the registers after it. False: a data register, or
-    // a mode with an index
+    // a mode that the programs do not have
     bool destinationOf(const Image& i, uint16_t word, uint32_t& address) const {
         static const uint32_t kSizes[8] = {4, 4, 12, 12, 2, 8, 1, 12};
         const uint32_t op = ram.get(i.fpiar, 2), mode = op >> 3 & 7, n = op & 7;
@@ -76,6 +78,11 @@ private:
         case 2: case 4: address = an; return true;
         case 3: address = an - (n == 7 && size == 1 ? 2 : size); return true;
         case 5: address = an + (uint32_t)(int32_t)(int16_t)ram.get(i.fpiar + 4, 2); return true;
+        case 6: // ([d16,An],d16)
+            if (ram.get(i.fpiar + 4, 2) != 0x0162) return false;
+            address = ram.get(an + (uint32_t)(int32_t)(int16_t)ram.get(i.fpiar + 6, 2), 4) +
+                      (uint32_t)(int32_t)(int16_t)ram.get(i.fpiar + 8, 2);
+            return true;
         case 7:
             address = n ? ram.get(i.fpiar + 4, 4) : (uint32_t)(int32_t)(int16_t)ram.get(i.fpiar + 4, 2);
             return true;
@@ -276,9 +283,13 @@ void testCoverage(Comparison& c) {
         for (int f = 0; f < 4; f++) all += soft.package.handled[v][f];
     }
     c.check("package", "exceptions of another kind", all - known + soft.package.unexpected, 0);
-    c.check("frames $3 to the user", "addresses compared", soft.destinations != 0, 1);
+    unsigned long addresses = 0;
+    for (int mode = 2; mode < 8; mode++) {
+        addresses += soft.destinations[mode];
+        c.check("frames $3 to the user", "addresses compared in each mode", soft.destinations[mode] != 0, 1);
+    }
     c.check("INEX with OVFL or UNFL", "operands compared", soft.inexactOperands != 0, 1);
-    printf("\n  %lu addresses in frames $3, %lu operands of INEX with OVFL or UNFL", soft.destinations,
+    printf("\n  %lu addresses in frames $3, %lu operands of INEX with OVFL or UNFL", addresses,
            soft.inexactOperands);
     printf("\n  package:");
     for (int i = 0; i < FpPackage::kClasses; i++) {
