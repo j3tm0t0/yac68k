@@ -201,12 +201,12 @@
 + ird_ = fetch(addr + 2);
 
 [Trace: by the T bit after the instruction]
-- if (trace && !noTrace_ &&
-+ if (tflag_ && !noTrace_ &&
+- if (trace && !noTrace_ && (MODEL < 2 || traced020()))
++ if (tflag_ && !noTrace_ && (MODEL < 2 || traced020()))
 
 [Trace: also after an illegal or privileged instruction]
-- if (trace && !noTrace_ &&
-+ if (trace &&
+- if (trace && !noTrace_ && (MODEL < 2 || traced020()))
++ if (trace && (MODEL < 2 || traced020()))
 
 [Trace: 2 cycles too many]
 - if (MODEL >= 2) beginTrace020();
