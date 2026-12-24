@@ -62,6 +62,9 @@ public:
     // 68020: the row of the timing tables of each handler (src/m68020_timing.inc). Opcodes with the same handler and
     // different rows have separate entries in handlers_
     static uint16_t timeRows_[MODEL >= 2 ? MAX_HANDLERS : 1];
+    // 68020: what the end of an instruction needs of an entry without looking at the row (quickTime020()): the time of
+    // its row, and in bits 63-56 which effective address table it adds, or how its time is found
+    static uint64_t timeEntry_[MODEL >= 2 ? MAX_HANDLERS : 1];
     static void buildTable(); // once, before the first Core of this model (Cpu::Cpu())
     static Handler decode(uint16_t op);
     YAC68K_ALWAYS_INLINE bool execOne();
@@ -159,6 +162,10 @@ public:
     int eaKind020(int f, int slot, bool immLong) const;
     uint64_t exceptionTime020(int vector, uint16_t op);
     uint64_t rowTime020(uint16_t op);
+    bool quickTime020(uint16_t op, uint64_t& v);
+    void chargeRow020(uint64_t v);
+    void endUnit020(int64_t total);
+    static void noteEntry020(int entry, uint16_t code);
     uint64_t specialTime020(uint16_t op, uint16_t code);
     static uint16_t classify020(uint16_t op);
     // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
@@ -433,6 +440,8 @@ public:
     void bkpt040(uint16_t op);
     void dbcc040(uint16_t op);
     void opPrivileged040(uint16_t op);
+    void opPflush040(uint16_t op);
+    void opPtest040(uint16_t op);
     // 68040, bus errors (src/m68040_fault.inc)
     static constexpr uint32_t UNDO_COUNT = 3, UNDO_CCR = 0x1000, UNDO_SYSTEM = 0x2000, UNDO_TRACE = 0x4000,
                               UNDO_INTERRUPT = 0x8000, UNDO_FIELD = 0x10000, UNDO_MOVEM = 0x20000,
@@ -473,6 +482,12 @@ public:
     }
     // 68040, address translation (src/m68040_mmu.inc)
     uint32_t pageSize040() const { return unit040_->mmu_.tc & 0x4000 ? 0x2000 : 0x1000; }
+    uint32_t atcTag040(uint32_t la, int fc) const {
+        return (la & (0u - pageSize040())) | (uint32_t)(fc >> 2) << 1 | 1;
+    }
+    uint32_t matchTtr040(uint32_t la, int fc);
+    int slot040(uint32_t la, int fc, bool& hit);
+    uint32_t loadAtc040(int i, uint32_t la, int fc, bool write);
     bool translate040(uint32_t la, int fc, bool write, uint32_t& pa);
     uint32_t searchTables040(uint32_t la, int fc, bool write);
     bool walkRead040(uint32_t pa, uint32_t& d);

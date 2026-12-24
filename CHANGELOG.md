@@ -31,7 +31,8 @@ the changes listed under "Unreleased".
   `setModel()` returns false without it. `Cpu::getMmu040Registers()` and `setMmu040Registers()` reach its MMU registers.
   `sizeof(Cpu)` grows by two pointers. Not complete yet ([README](README.md#cpu-model), #158).
 - Address translation of the 68040: transparent translation, table search and both ATCs; page faults in frame $7. The
-  ATCs are in `M68040Unit`. PFLUSH and PTEST do not exist yet (#163).
+  ATCs are in `M68040Unit` (#163).
+- PFLUSH and PTEST of the 68040 (#164).
 - Bus errors of the 68040: the access error with frame $7 and its RTE ([README](README.md#cpu-model)). `sizeof(Cpu)`
   grows by 8 bytes (#165).
 - `CpuState` version 6, for what the models after 1.1 add: `failedFetch` (#165) and `failedFetchAtc` (#163). `loadState()`
@@ -103,6 +104,9 @@ peripheral. The 68020 and 68EC020 are in progress: they, and the API that only t
   address, more for code fetched from the Bus and for extra bus cycles, less the overlap after a write. It replaces
   the 2-clock minimum and the 4 clocks per bus cycle. `cycles()` never goes back. `CpuState` version 5 adds
   `overlap` (#42).
+- The 68020's timing costs less, with the same results: the usual instructions find their time without the row's
+  lookup. Its own cost per `step()` falls from about 94 to about 54 host instructions; `yac68k_bench fixed` on the
+  68020 retires 8 % to 13 % fewer instructions. The 68000 is unchanged (#208).
 - The 68020's exceptions: frames $0, $1 (throwaway, for an interrupt with M = 1) and $2, written as ascending long
   words, RTE of these frames with the format error for others, and the trace of a change of flow (T0).
   `sizeof(Cpu)` grows by 8 bytes (#39).

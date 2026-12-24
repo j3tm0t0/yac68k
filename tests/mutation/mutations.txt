@@ -1533,9 +1533,9 @@
 
 
 [68020 clocks: an overlap after a read]
--         t.reads++;
--         t.carryNext = 0;
-+         t.reads++;
+- else
+- t.carryNext = 0;
++
 @ m68020/timing_test
 
 
@@ -1652,8 +1652,40 @@
 
 
 [68020 clocks: a unit without a row does not count the program cycles]
-- total = 3 * (int64_t)(t.reads + t.writes + t.fetchCycles);
-+ total = 3 * (int64_t)(t.reads + t.writes);
+- int64_t total = 3 * (int64_t)(t020_.data + t020_.fetchCycles);
++ int64_t total = 3 * (int64_t)(t020_.data);
+@ m68020/timing_test
+
+[68020 clocks: Bcc not taken takes the time of a branch]
+- v = instr020[flow_ ? R_BCC_TAKEN : d == 0 ? R_BCC_W_NOT_TAKEN
++ v = instr020[true ? R_BCC_TAKEN : d == 0 ? R_BCC_W_NOT_TAKEN
+@ m68020/timing_test
+
+[68020 clocks: DBcc that does not branch takes the time of a branch]
+- return sel == SEL_DBCC && flow_;
++ return sel == SEL_DBCC;
+@ m68020/timing_test
+
+[68020 clocks: an indexed mode takes the time of (d8,An,Xn) in the usual path]
+- return k != EK_IX8;
++ return true;
+@ m68020/timing_test
+
+[68020 clocks: MOVE with an indexed mode in the usual path]
+- if ((src | dst) & NO) return false;
++
+@ m68020/timing_test
+
+[68020 clocks: a long immediate takes the time of a word in the usual path]
+- * 2 + ((code & T_IMM_EA) != 0);
++ * 2;
+@ m68020/timing_test
+
+[68020 clocks: an instruction without an effective address takes a clock more]
+- if (sel == 0) { // no effective address
+- v = w;
++ if (sel == 0) {
++ v = w + T020(0, 1, 1, 0, 0, 0);
 @ m68020/timing_test
 
 
@@ -2453,8 +2485,8 @@
 @ m68040/model_test
 
 [68040: CINV and CPUSH with scope 0 are privileged]
-- return (op & 0xff00) == 0xf400 && (op & 0x18) != 0;
-+ return (op & 0xff00) == 0xf400;
+- if ((op & 0xff00) == 0xf400 && (op & 0x18) != 0) return
++ if ((op & 0xff00) == 0xf400) return
 @ m68040/model_test
 
 [68040: FRESTORE has no (An)+]
@@ -2573,15 +2605,15 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: An changes before the operand is read]
-- if (len == 1) data[0] = read<1>(addr, prog) << 24;
-- if (len == 2) data[0] = read<2>(addr, prog) << 16;
-- for (int i = 0; i < len / 4; i++) data[i] = read<4>(addr + 4 * (uint32_t)i, prog);
+- if (len == 1) data[0] = read<1>(addr) << 24;
+- if (len == 2) data[0] = read<2>(addr) << 16;
+- for (int i = 0; i < len / 4; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
 - fpFinishAn040(op, len);
 + fpFinishAn040(op, len);
-+ if (len == 1) data[0] = read<1>(addr, prog) << 24;
-+ if (len == 2) data[0] = read<2>(addr, prog) << 16;
-+ for (int i = 0; i < len / 4; i++) data[i] = read<4>(addr + 4 * (uint32_t)i, prog);
-@ m68040/fpu_core_test
++ if (len == 1) data[0] = read<1>(addr) << 24;
++ if (len == 2) data[0] = read<2>(addr) << 16;
++ for (int i = 0; i < len / 4; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
+= equivalent: a bus error of a read puts An back (undoInstr040()) before the frame is written, no trace or FP exception comes between, and the address is computed before; only getRegisters() in the Bus callback of the read shows it, and when An changes inside an instruction is not specified
 
 [MC68040 core FP: an immediate byte in the upper half of its word]
 - if (len <= 2) data[0] = (uint32_t)readExt() << (32 - 8 * len);
@@ -2661,10 +2693,10 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FMOVEM loads register by register]
-- for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i, prog);
+- for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
 - for (int i = 0; i < n; i++) f.calls_->writeRegister(f, list[i], data + 3 * i);
 + for (int i = 0; i < 3 * n; i++) {
-+ data[i] = read<4>(addr + 4 * (uint32_t)i, prog);
++ data[i] = read<4>(addr + 4 * (uint32_t)i);
 + if (i % 3 == 2) f.calls_->writeRegister(f, list[i / 3], data + i - 2);
 + }
 @ m68040/fpu_core_test
@@ -2836,21 +2868,14 @@
 + f.calls_->readRegister(f, list[i], data);
 @ m68040/fpu_core_test
 
-[MC68040 core FP: an operand relative to the PC in data space]
-- const uint32_t addr = fpAddress040(op, len);
-- const bool prog = MODE == 7 && REG >= 2;
-+ const uint32_t addr = fpAddress040(op, len);
-+ const bool prog = false;
-@ m68040/fpu_core_test
-
 [MC68040 core FP: FRESTORE reports a pending exception]
 - M68040Fpu& f = *fpu040_;
 - const uint32_t addr = fpAddress040(op, 0);
-- const bool prog
+- uint32_t frame[fpu::Fpu040::kLongestFrame];
 + if (fpPending040()) return;
 + M68040Fpu& f = *fpu040_;
 + const uint32_t addr = fpAddress040(op, 0);
-+ const bool prog
++ uint32_t frame[fpu::Fpu040::kLongestFrame];
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FScc finds its address before BSUN]
@@ -2877,8 +2902,8 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FMOVEM from memory with the last register first]
-- for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i, prog);
-+ for (int i = 3 * n - 1; i >= 0; i--) data[i] = read<4>(addr + 4 * (uint32_t)i, prog);
+- for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
++ for (int i = 3 * n - 1; i >= 0; i--) data[i] = read<4>(addr + 4 * (uint32_t)i);
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FMOVEM to memory in ascending modes with the last register first]
@@ -3086,8 +3111,7 @@
 @ m68040/access_error_test
 
 [MC68040: loadState() takes a failed fetch anywhere]
-- (!s.halted && !prefetched(s.failedFetch, s.pc)))) return false;
-+ false)) return false;
+- if (s.failedFetch != 0 && !s.halted && !prefetched(s.failedFetch, s.pc)) return false;
 @ m68040/access_error_test
 
 [MC68040: setRegisters() keeps a failed fetch that is not of the two words]
@@ -3096,8 +3120,8 @@
 @ m68040/access_error_test
 
 [MC68040: loadState() refuses the failed fetch of a double fault]
-- (!s.halted && !prefetched(s.failedFetch, s.pc))
-+ (!prefetched(s.failedFetch, s.pc))
+- if (s.failedFetch != 0 && !s.halted && !prefetched(s.failedFetch, s.pc)) return false;
++ if (s.failedFetch != 0 && !prefetched(s.failedFetch, s.pc)) return false;
 @ m68040/access_error_test
 
 [MC68040 RTE of frame $7: CP without an exception is CU]
@@ -3182,12 +3206,12 @@
 @ m68040/access_error_test
 
 [MC68040 MMU: the second transparent translation register comes first]
-- {unit ? m.itt0 : m.dtt0, unit ? m.itt1 : m.dtt1};
-+ {unit ? m.itt1 : m.dtt1, unit ? m.itt0 : m.dtt0};
+- {program ? m.itt0 : m.dtt0, program ? m.itt1 : m.dtt1};
++ {program ? m.itt1 : m.dtt1, program ? m.itt0 : m.dtt0};
 @ m68040/mmu_test
 
 [MC68040 MMU: instructions use the data registers for transparent translation]
-- {unit ? m.itt0 : m.dtt0, unit ? m.itt1 : m.dtt1};
+- {program ? m.itt0 : m.dtt0, program ? m.itt1 : m.dtt1};
 + {m.dtt0, m.dtt1};
 @ m68040/mmu_test
 
@@ -3206,29 +3230,29 @@
 @ m68040/mmu_test
 
 [MC68040 MMU: TTRs only with TC.E]
-- const int unit = space - 1;
-+ if (!(m.tc & TC040_E)) return true;
-+ const int unit = space - 1;
+- const bool program = (fc & 3) == 2;
++ if (!(m.tc & TC040_E)) return 0;
++ const bool program = (fc & 3) == 2;
 @ m68040/mmu_test
 
 [MC68040 MMU: fetches look for their entry in the data ATC]
-- const uint32_t* const tags = u.atcTag_[unit];
-+ const uint32_t* const tags = u.atcTag_[0];
+- if (u.atcTag_[unit][i] == key) return i;
++ if (u.atcTag_[0][i] == key) return i;
 @ m68040/mmu_test
 
 [MC68040 MMU: user and supervisor share entries]
-- (la & ~offset) | (uint32_t)(fc >> 2) << 1 | 1;
-+ (la & ~offset) | 1;
+- return (la & (0u - pageSize040())) | (uint32_t)(fc >> 2) << 1 | 1;
++ return (la & (0u - pageSize040())) | 1;
 @ m68040/mmu_test
 
 [MC68040 MMU: a full set is used before an invalid entry]
-- if (i == set + 4) i = invalid >= 0 ? invalid : set + u.atcCounter_[unit];
-+ if (i == set + 4) i = set + u.atcCounter_[unit];
+- return invalid >= 0 ? invalid : set + u.atcCounter_[unit];
++ return set + u.atcCounter_[unit];
 @ m68040/mmu_test
 
 [MC68040 MMU: a write does not look at M of the entry]
-- if (tags[i] != key || (write && (d & (mmu040::R | mmu040::W | mmu040::M)) == mmu040::R && !denied)) {
-+ if (tags[i] != key) {
+- if (!hit || (write && (d & (mmu040::R | mmu040::W | mmu040::M)) == mmu040::R && !denied))
++ if (!hit)
 @ m68040/mmu_test
 
 [MC68040 MMU: a write to a protected page searches again]
@@ -3385,8 +3409,27 @@
 
 [MC68040 MMU: a table search takes the time of data cycles]
 - inWalk_ = true;
-- d = searchTables040(la, fc, write);
-+ d = searchTables040(la, fc, write);
+- const uint32_t d = searchTables040(la, fc, write);
++ const uint32_t d = searchTables040(la, fc, write);
+@ m68040/mmu_test
+
+[MC68040 MMU: the access after a table search takes the time of a search]
+- inWalk_ = false;
+- unit040_->atcTag_[unit][i] = atcTag040(la, fc);
++ unit040_->atcTag_[unit][i] = atcTag040(la, fc);
+@ m68040/mmu_test
+
+[MC68040 MMU: W before an invalid table descriptor is not reported]
+- if (!(d & mmu040::TABLE)) return wp;
++ if (!(d & mmu040::TABLE)) return 0;
+@ m68040/mmu_test
+
+[MC68040 MMU: PTEST steps the counter for the replacement]
+- if (unit == 0 || unit == 1) {
+- const bool transparent = matchTtr040(la, fc) != 0;
++ if (unit == 0 || unit == 1) {
++ u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
++ const bool transparent = matchTtr040(la, fc) != 0;
 @ m68040/mmu_test
 
 [MC68040 MMU: setRegisters() keeps the slow path]
@@ -3398,3 +3441,108 @@
 + }
 + pc_ = r.pc;
 = equivalent: only the speed of the host changes
+
+[MC68040 MMU: PFLUSH leaves the ATC for instructions]
+- for (int unit = 0; unit < 2; unit++)
+- for (int i = 0; i < 64; i++)
++ for (int unit = 0; unit < 1; unit++)
++ for (int i = 0; i < 64; i++)
+@ m68040/mmu_test
+
+[MC68040 MMU: PFLUSHN flushes global entries]
+- if ((all || u.atcTag_[unit][i] == key) && (global || !(u.atcData_[unit][i] & mmu040::G)))
++ if (all || u.atcTag_[unit][i] == key)
+@ m68040/mmu_test
+
+[MC68040 MMU: PFLUSH leaves global entries]
+- if ((all || u.atcTag_[unit][i] == key) && (global || !(u.atcData_[unit][i] & mmu040::G)))
++ if ((all || u.atcTag_[unit][i] == key) && !(u.atcData_[unit][i] & mmu040::G))
+@ m68040/mmu_test
+
+[MC68040 MMU: PFLUSH (An) flushes all entries]
+- if ((all || u.atcTag_[unit][i] == key) && (global || !(u.atcData_[unit][i] & mmu040::G)))
++ if (global || !(u.atcData_[unit][i] & mmu040::G))
+@ m68040/mmu_test
+
+[MC68040 MMU: PFLUSH uses SFC]
+- atcTag040(a_[op & 7], dfc_);
++ atcTag040(a_[op & 7], sfc_);
+@ m68040/mmu_test
+
+[MC68040 MMU: PFLUSHA needs a function code]
+- if (all || (dfc_ & 3) == 1 || (dfc_ & 3) == 2) {
++ if ((dfc_ & 3) == 1 || (dfc_ & 3) == 2) {
+@ m68040/mmu_test
+
+[MC68040 MMU: PFLUSH (An) with an undefined function code]
+- if (all || (dfc_ & 3) == 1 || (dfc_ & 3) == 2) {
++ {
+@ m68040/mmu_test
+
+[MC68040 MMU: PTEST uses SFC]
+- const int fc = dfc_, unit = (fc & 3) - 1;
++ const int fc = sfc_, unit = (fc & 3) - 1;
+@ m68040/mmu_test
+
+[MC68040 MMU: PTEST always takes A0]
+- const uint32_t la = a_[op & 7];
++ const uint32_t la = a_[0];
+@ m68040/mmu_test
+
+[MC68040 MMU: PTESTW searches for a read]
+- loadAtc040(i, la, fc, !(op & 0x20));
++ loadAtc040(i, la, fc, false);
+@ m68040/mmu_test
+
+[MC68040 MMU: PTESTR searches for a write]
+- loadAtc040(i, la, fc, !(op & 0x20));
++ loadAtc040(i, la, fc, true);
+@ m68040/mmu_test
+
+[MC68040 MMU: PTEST of a transparent address keeps the entry]
+- if (hit) {
++ if (hit && !transparent) {
+@ m68040/mmu_test
+
+[MC68040 MMU: PTEST with E = 0 leaves the MMUSR]
+- u.mmu_.mmusr = 0;
+@ m68040/mmu_test
+
+[MC68040 MMU: PTEST of a transparent address does not set R]
+- transparent ? mmu040::T | mmu040::R :
++ transparent ? +mmu040::T :
+@ m68040/mmu_test
+
+[MC68040 MMU: a bus error in the read of an indirect page descriptor is no B]
+- if (!walkRead040(at, d)) return mmu040::B;
++ if (!walkRead040(at, d)) return 0;
+@ m68040/mmu_test
+
+[MC68040 MMU: G is not in the entry]
+- KEPT = 0x7f0
++ KEPT = 0x3f0
+@ m68040/mmu_test
+
+[MC68040 MMU: MOVES with function code 7 is translated]
+- const int space = fc & 3;
++ if (fc == 7) fc = 5;
++ const int space = fc & 3;
+@ m68040/mmu_test
+
+[MC68040 MMU: CAS2 looks at its first operand after the lock]
+- checkLocked040(a1, S);
+@ m68040/mmu_test
+
+[MC68040 MMU: no new fetch after MOVEC to a root pointer]
+- if ((ext & 0xfff) == 0x806 || (ext & 0xfff) == 0x807) return refetch();
+@ m68040/mmu_test
+
+[MC68040 MMU: setRegisters() keeps that a fetch had an ATC fault]
+- failedFetchAtc_ = false;
+- updateSlow040();
+- }
+- pc_ = r.pc;
++ updateSlow040();
++ }
++ pc_ = r.pc;
+@ m68040/mmu_test

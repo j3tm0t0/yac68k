@@ -89,11 +89,10 @@ template <int MODEL> uint32_t Core<MODEL>::fpRead040(uint16_t op, int len, uint3
         for (int i = 0; i < len / 4; i++) data[i] = readExtLong();
         return addr;
     }
-    const uint32_t addr = fpAddress040(op, len);
-    const bool prog = MODE == 7 && REG >= 2;
-    if (len == 1) data[0] = read<1>(addr, prog) << 24;
-    if (len == 2) data[0] = read<2>(addr, prog) << 16;
-    for (int i = 0; i < len / 4; i++) data[i] = read<4>(addr + 4 * (uint32_t)i, prog);
+    const uint32_t addr = fpAddress040(op, len); // a data reference also if it is relative to the PC (UM40 8-28)
+    if (len == 1) data[0] = read<1>(addr) << 24;
+    if (len == 2) data[0] = read<2>(addr) << 16;
+    for (int i = 0; i < len / 4; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
     fpFinishAn040(op, len);
     return addr;
 }
@@ -179,8 +178,7 @@ template <int MODEL> void Core<MODEL>::fpMovem040(uint16_t op, uint16_t word) {
     f.undo_ = true;
     if (c.transfer == fpu::kRegistersIn) {
         uint32_t data[24];
-        const bool prog = MODE == 7 && REG >= 2;
-        for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i, prog);
+        for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
         for (int i = 0; i < n; i++) f.calls_->writeRegister(f, list[i], data + 3 * i);
     } else {
         for (int i = 0; i < n; i++) { // to -(An) the registers go down, the long words of each one up
@@ -309,12 +307,11 @@ template <int MODEL> void Core<MODEL>::opFrestore040(uint16_t op) {
     if (!sflag_) return privilegeViolation();
     M68040Fpu& f = *fpu040_;
     const uint32_t addr = fpAddress040(op, 0);
-    const bool prog = MODE == 7 && REG >= 2;
     uint32_t frame[fpu::Fpu040::kLongestFrame];
-    frame[0] = read<4>(addr, prog);
+    frame[0] = read<4>(addr);
     const int n = f.calls_->frameLength((uint16_t)(frame[0] >> 16));
     if (!n) return exception(14, frameInstr_, 4);
-    for (int i = 1; i < n; i++) frame[i] = read<4>(addr + 4 * (uint32_t)i, prog);
+    for (int i = 1; i < n; i++) frame[i] = read<4>(addr + 4 * (uint32_t)i);
     f.calls_->restoreFrame(f, frame);
     fpFinishAn040(op, 4 * n);
     flow_ = true;

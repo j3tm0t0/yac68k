@@ -242,9 +242,9 @@ struct CpuState {
     // Control registers (ControlRegisters). loadState() rejects sfc or dfc above 7, and any nonzero value for a model
     // without them (the 68000)
     uint32_t vbr, sfc, dfc;
-    // Version 5, the 68020 and 68030. Value-initialized (0 / false) for the other models, and loadState() rejects
-    // other values for them: SR bits T0 and M, the supervisor SP that mflag does not select (ISP if mflag, else MSP),
-    // CACR (the bits that the model keeps: ControlRegisters::cacr) and CAAR
+    // Since version 5: the 68020 and later models. Value-initialized (0 / false) for the others, and loadState()
+    // rejects other values for them: SR bits T0 and M, the supervisor SP that mflag does not select (ISP if mflag, else
+    // MSP), CACR (the bits that the model keeps: ControlRegisters::cacr) and CAAR
     bool t0flag, mflag;
     uint32_t otherSsp;
     uint32_t cacr, caar;
@@ -274,7 +274,9 @@ struct CpuState {
     uint64_t loopStart;
     // Version 6, the 68040: a long word of the instruction stream whose fetch had a bus error that has not been taken
     // yet (README, "CPU model"): the address (a multiple of 4) | 1 | FC2 << 1, or 0.
-    // loadState() takes it for every model: on another one the next step fetches the instruction again and clears it
+    // loadState() takes it for every model: on another one the next instruction is fetched again, and that clears it.
+    // It refuses a value that is not the long word of the word at pc or at pc + 2, unless halted is set.
+    // Cpu::setRegisters() drops such a value
     uint32_t failedFetch;
     bool failedFetchAtc; // it was an ATC fault, not a bus error; false if failedFetch is 0
 };
@@ -437,6 +439,36 @@ public:
     uint16_t curOp_ = 0; // opcode being executed (pushed in a group 0 exception frame)
     Model model_ = Model::M68000;
     uint32_t vbr_ = 0, sfc_ = 0, dfc_ = 0; // control registers (68010 and later)
+    // The timing of the 68020 and 68030 (src/m68020_timing.inc). A unit is an instruction, or exception processing
+    // outside one (an interrupt, a trace); while one runs, its bus cycles are counted here and only their wait states
+    // go to cycles_. Near the start of the object, as flow_ below: every instruction reads and writes them, and a small
+    // offset is a shorter access on some hosts (AArch64: one instruction up to 4 KB for a byte)
+    struct Timing020 {
+        // Set by the start of a unit (beginTiming020()): together, so that it takes few stores
+        uint16_t data = 0;                        // data cycles (reads and writes)
+        uint16_t fetchLongs = 0, fetchCycles = 0; // long words prefetched from the Bus, and their bus cycles
+        int16_t exc = -1;                         // the vector of the exception that the unit took, or -1
+        int16_t row = -1;                         // the row of an interrupt or trace unit, or -1
+        uint8_t ixCount = 0;   // the indexed modes used (ixKind)
+        uint8_t carryNext = 0; // the overlap that the unit leaves: 1 + the wait states if its last data cycle is a write
+        bool special = false;  // exc, row or bkpt is set
+        bool bkpt = false;     // BKPT runs the instruction that its acknowledge cycle gave
+        bool fetching = false; // a prefetch is on the Bus
+        bool counting = false; // a unit is running
+        uint8_t carry = 0;           // the overlap that the last unit left to this one (clocks)
+        uint8_t ixKind[2] = {0, 0}; // the kinds of the indexed modes used, in their order
+        // Set by the handlers that have several rows, whenever they run (not cleared by a unit's start): the case of
+        // the instruction (CHK2, DIVS.L, MOVES to memory, a bit field of 5 bytes, CALLM / RTM type, RTE format), and
+        // MOVEM's registers or CALLM's copied bytes
+        uint8_t var = 0;
+        uint16_t n = 0;
+        uint16_t op = 0; // the opcode whose row the unit takes (not curOp_: MOVE.B/W to -(An) sets that to the next)
+    } t020_;
+    // 68020 exceptions (src/m68020_exc.inc), set and used within one instruction: its address for the format $2
+    // frame (kept apart from instrPc_, which other code may move), flow_ when it changed the flow of control (jump()),
+    // traceFlow_ when T1 T0 was 01 at its start (trace only a change of flow)
+    uint32_t frameInstr_ = 0;
+    bool flow_ = false, traceFlow_ = false;
     // The bus cycle in progress, for the special status word and the data output buffer of the 68010's format $8
     // frame. Set by the 68010 only; not part of the saved state (it is used only inside a bus cycle)
     enum : uint8_t { CYCLE_DATA = 1, CYCLE_RMW = 2, CYCLE_HB = 4, CYCLE_BYTE = 8, CYCLE_PROG = 16 }; // PROG: program space
@@ -588,32 +620,6 @@ public:
     static bool validCacheState(const CacheState& s);
     void assignCacheState(const CacheState& s);
     unsigned char* extMem_ = nullptr; // the memory of the extension block, or nullptr (used by the 68020 and 68030)
-    // The timing of the 68020 and 68030 (src/m68020_timing.inc). A unit is an instruction, or exception processing outside one (an
-    // interrupt, a trace); while one runs, its bus cycles are counted here and only their wait states go to cycles_
-    struct Timing020 {
-        uint16_t reads = 0, writes = 0;           // data cycles
-        uint16_t fetchLongs = 0, fetchCycles = 0; // long words prefetched from the Bus, and their bus cycles
-        int16_t exc = -1;                         // the vector of the exception that the unit took, or -1
-        int16_t row = -1;                         // the row of an interrupt or trace unit, or -1
-        uint8_t ixCount = 0, ixKind[2] = {0, 0};  // the kinds of the indexed modes used, in their order
-        uint8_t carryNext = 0; // the overlap that the unit leaves: 1 + the wait states if its last data cycle is a write
-        uint8_t carry = 0;     // the overlap that the last unit left to this one (clocks)
-        bool special = false;  // exc, row or bkpt is set
-        bool bkpt = false;     // BKPT runs the instruction that its acknowledge cycle gave
-        bool fetching = false; // a prefetch is on the Bus
-        bool counting = false; // a unit is running
-        // Set by the handlers that have several rows, whenever they run (not cleared by a unit's start): the case of
-        // the instruction (CHK2, DIVS.L, MOVES to memory, a bit field of 5 bytes, CALLM / RTM type, RTE format), and
-        // MOVEM's registers or CALLM's copied bytes
-        uint8_t var = 0;
-        uint16_t n = 0;
-        uint16_t op = 0; // the opcode whose row the unit takes (not curOp_: MOVE.B/W to -(An) sets that to the next)
-    } t020_;
-    // 68020 exceptions (src/m68020_exc.inc), set and used within one instruction: its address for the format $2
-    // frame (kept apart from instrPc_, which other code may move), flow_ when it changed the flow of control (jump()),
-    // traceFlow_ when T1 T0 was 01 at its start (trace only a change of flow)
-    uint32_t frameInstr_ = 0;
-    bool flow_ = false, traceFlow_ = false;
     // 68020 coprocessor interface (src/m68020_cop.inc). The fields of the instruction in progress; copState_ is set
     // only while it waits between two steps (CpuState::copState), and then the other fields are in the saved state
     // (copState_ is with the other inputs of attention_, in the padding before faultPc_)
