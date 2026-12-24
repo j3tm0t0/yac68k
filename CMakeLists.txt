@@ -471,7 +471,7 @@ if(YAC68K_BUILD_TESTS)
   endif()
   # Speed and bus error cost (docs/platforms.md, Compilers); not a test
   add_executable(yac68k_bench tests/bench/bench.cpp)
-  target_link_libraries(yac68k_bench PRIVATE yac68k::yac68k)
+  target_link_libraries(yac68k_bench PRIVATE yac68k::yac68k yac68k::fpu_040)
   add_executable(yac68k_fpu_bench tests/bench/fpu_bench.cpp)
   target_link_libraries(yac68k_fpu_bench PRIVATE yac68k::mc68881)
   if(YAC68K_WITH_68030 OR YAC68K_WITH_68040)
