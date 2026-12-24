@@ -84,6 +84,9 @@ public:
     // not on its address bus); the value and result are ignored and the illegal instruction exception follows.
     // 68020: at address n << 2; if it returns true, the low word of value is executed in place of BKPT, otherwise
     // the illegal instruction exception follows.
+    // CALLM and RTM with type $01 (68020) access the access control registers at $10000 | register (CPU space type
+    // 1): size 1 for CAL, the status, IAL and DAL, size 4 for the descriptor address. Returning false or calling
+    // Cpu::busError() there gives the format error exception.
     virtual bool cpuSpaceRead(uint32_t addr, int size, uint32_t& value) {
         (void)addr;
         (void)size;
@@ -238,10 +241,10 @@ struct CpuState {
     bool copInterrupts;
     uint16_t copOp, copIrc, copInternal, copFormat;
     uint32_t copPc, copEa;
-    // Also version 5, the 68010's loop mode. Value-initialized for the other models and when not in a loop:
-    // loopArmed, a DBcc has branched back to a loopable instruction (loop mode begins at its next branch); loopActive,
-    // in loop mode, with loopOp the looped instruction and loopStart the cycle count at the start of the pass
-    bool loopArmed, loopActive;
+    // Also version 5, the 68010's loop mode. Value-initialized for the other models and when not in loop mode:
+    // loopActive, in loop mode, with loopOp the looped instruction and loopStart the cycle count at the start of the
+    // pass. loadState() refuses a loopOp that is not loopable, and ird other than loopOp or a DBcc
+    bool loopActive;
     uint16_t loopOp;
     uint64_t loopStart;
 };
@@ -330,6 +333,8 @@ public:
 
     void saveState(CpuState& s) const;
     static bool validState(const CpuState& s); // except the version and the model (Cpu::loadState())
+    // 68010 loop mode (UM appendix A): the instructions of table A-1 in their one-word forms
+    static bool loopable(uint16_t op);
     void assignState(const CpuState& s);
     void getRegisters(Registers& r) const;
     void setRegisters(const Registers& r);
@@ -400,7 +405,7 @@ public:
     uint32_t vbr_ = 0, sfc_ = 0, dfc_ = 0; // control registers (68010 and later)
     // The bus cycle in progress, for the special status word and the data output buffer of the 68010's format $8
     // frame. Set by the 68010 only; not part of the saved state (it is used only inside a bus cycle)
-    enum : uint8_t { CYCLE_DATA = 1, CYCLE_RMW = 2, CYCLE_HB = 4, CYCLE_BYTE = 8 };
+    enum : uint8_t { CYCLE_DATA = 1, CYCLE_RMW = 2, CYCLE_HB = 4, CYCLE_BYTE = 8, CYCLE_PROG = 16 }; // PROG: program space
     uint8_t cycleKind_ = 0;   // CYCLE_DATA: a data read (else, for a read, an instruction fetch)
     uint16_t cycleValue_ = 0; // the word or byte being written
     uint32_t instrPc_ = 0;    // address of the instruction being executed (68010 and 68020)
@@ -434,10 +439,10 @@ public:
     uint8_t replayPos_ = 0, replayN_ = 0;
     uint16_t replayLog_[FRAME8_LOG] = {};
     uint8_t faultMode_ = FAULT_NONE; // the faulted cycle, after the replayed ones
-    // 68010 loop mode (CpuState::loopArmed and the others)
-    bool loopActive_ = false, loopArmed_ = false;
+    // 68010 loop mode (CpuState::loopActive and the others)
+    bool loopActive_ = false;
     bool loopEnding_ = false; // the DBcc that ends loop mode reads the words after it (a fault: it was in loop mode)
-    uint16_t loopOp_ = 0; // the looped instruction (any value when the loop is neither armed nor active)
+    uint16_t loopOp_ = 0; // the looped instruction (any value when not in loop mode)
     uint64_t loopStart_ = 0; // the cycle count at the start of the pass, moved on by addCycles() (any value otherwise)
     bool rmwDone_ = false;           // FAULT_DONE on the read of TAS: its write is done too
     uint32_t faultAddr_ = 0;

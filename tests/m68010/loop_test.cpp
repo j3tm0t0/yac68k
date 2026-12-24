@@ -5,8 +5,11 @@
 // exits) and tables 9-3, 9-5, 9-7, 9-11, 9-13 and 9-17 as corrected in timing_tables.h.
 // - A table value is for the instruction and the DBcc together: a terminated loop has the two reads of the next
 //   instruction words, which only the DBcc can make.
-// - The clocks of the first two passes are not in the manual and not checked. The number of fetches is: the looped
-//   instruction and the first word of the DBcc are each fetched twice.
+// - "The looped instruction and the first word of the DBcc instruction are each fetched twice when the loop is
+//   entered. When the processor fetches the looped instruction the second time and determines that the looped
+//   instruction is a loop mode instruction, the processor automatically enters the loop mode" (appendix A): the
+//   branch of pass 0 reads the two words again, and pass 1 is in loop mode, with the clocks of the tables. The
+//   displacement word is fetched once. The clocks of pass 0 (ordinary instructions) are not checked.
 // - Table A-1 has no MOVE (Ay)+,(Ax)+, but it is the manual's own example (figure A-1) and in tables 9-3 and 9-5.
 // The registers and memory after each loop have to be those of the MC68000. The same MC68000 run tells which
 // condition ends a loop early, so "cc true" is tested where the instruction can cause it.
@@ -117,10 +120,11 @@ void testLoop(const Loop& l) {
     load(mem, cpu, l.op, 1, 0, 0);
     if (!check(name, "passes of the MC68000", (unsigned long)passes(name, cpu000, mem000, marks000), PASSES)) return;
     if (!check(name, "passes", (unsigned long)passes(name, cpu, mem, marks), PASSES)) return;
-    for (int i = 3; i < PASSES - 1; i++) checkPass(name, "continued", l, l.column, marks[i - 1], marks[i], 0);
+    for (int i = 1; i < PASSES - 1; i++) checkPass(name, "continued", l, l.column, marks[i - 1], marks[i], 0);
     checkPass(name, "count expired", l, l.column + 2 * l.step, marks[PASSES - 2], marks[PASSES - 1], 2);
     check(name, "fetches of the instruction", (unsigned long)mem.fetches(0, mem.count, LOOP, LOOP + 2), 2);
     check(name, "fetches of the DBcc", (unsigned long)mem.fetches(0, mem.count, LOOP + 2, LOOP + 4), 2);
+    check(name, "fetches of the displacement", (unsigned long)mem.fetches(0, mem.count, LOOP + 4, LOOP + 6), 1);
     sameAsMc68000(name);
 
     // cc true, in pass 5 to 8: search for a condition and data with the MC68000
@@ -244,7 +248,7 @@ uint64_t reference(Registers& r) {
 }
 
 // In loop mode an interrupt is taken after the DBcc, not between it and the looped instruction (UM appendix A); before
-// loop mode (passes 0 and 1) the two are ordinary instructions, and it is taken between them. The loop goes on after RTE
+// loop mode (pass 0) the two are ordinary instructions, and it is taken between them. The loop goes on after RTE
 void testInterrupt() {
     const char* name = "interrupt in a loop";
     Registers want;
@@ -265,7 +269,7 @@ void testInterrupt() {
             const uint32_t pc = mem.r32(SUPER_STACK - 6);
             const bool last = (registers(cpu).d[6] & 0xffff) == 0xffff;
             const uint32_t moves = (registers(cpu).a[1] - (DATA + 0x200)) / 2;
-            const bool ordinary = moves <= 2; // the MOVE of pass 0 or 1: the DBcc has not run
+            const bool ordinary = moves <= 1; // the MOVE of pass 0: the DBcc has not run
             check(name, "stacked PC", pc, ordinary ? LOOP + 2 : last ? END : LOOP);
             check(name, "D6 and A1 belong to the same pass", (COUNT - registers(cpu).d[6]) & 0xffff,
                   ordinary ? moves - 1 : moves);

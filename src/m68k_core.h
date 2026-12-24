@@ -173,11 +173,10 @@ public:
     void beginInstruction();
     void rteLong(uint32_t sp);
     // 68010: no instruction is being continued (a halt or a reset in the middle of one)
-    // 68010 loop mode (UM appendix A): the instructions of table A-1 in their one-word forms; the clocks of a pass,
-    // the instruction and the DBcc together (Tables 9-3, 9-5, 9-7, 9-11, 9-13, 9-17); its end
-    static bool loopable(uint16_t op);
+    // 68010 loop mode (UM appendix A; loopable() is in CpuCore): the clocks of a pass, the instruction and the DBcc
+    // together (Tables 9-3, 9-5, 9-7, 9-11, 9-13, 9-17); its end
     static int loopClocks(uint16_t op, int end); // end: 0 the loop goes on, 1 terminated by cc true, 2 count expired
-    void endLoop() { loopActive_ = loopArmed_ = loopEnding_ = false; }
+    void endLoop() { loopActive_ = loopEnding_ = false; }
     // The rest of the pass's clocks (none after an RTE that took longer). Waits added with addCycles() have moved
     // loopStart_ on. A difference, so that the cycle counter may wrap
     void loopIdle(int end) {
@@ -284,6 +283,11 @@ public:
     void bfWrite(uint32_t addr, int n, uint64_t v);
     template <bool UNPK> void opPack(uint16_t op);
     void movesWrite(uint32_t addr, int size, uint16_t v, int fc);
+    // src/m68020_module.inc
+    void opCallm(uint16_t op);
+    void opRtm(uint16_t op);
+    YAC68K_NOINLINE bool moduleAccess(uint32_t reg, int size, bool write, uint32_t& v);
+    void moduleFormatError();
     void opNop(uint16_t op);
     void opReset(uint16_t op);
     void opStop(uint16_t op);

@@ -330,6 +330,24 @@ differences:
     (its own `VERSION`); restore them after `loadState()`. The holding register and CDIS are in `CpuState`.
   - A bus error while a long word is fetched leaves the entry as it was; the exception is taken at once (taking it
     only when the word is used comes with the bus error frames).
+- CALLM and RTM (UM 9.7 to 9.8.2 on 9-15 to 9-20; PRM 4-64, 4-167), with module descriptors and frames of type $00
+  and $01. Type $01 talks to the access control hardware through `Bus::cpuSpaceRead()` / `cpuSpaceWrite()` in CPU
+  space type 1 (Figure 9-13): CAL at `$10000`, the access status at `$10004`, IAL at `$10008` and DAL at `$1000C`
+  (size 1), and the descriptor address at `$10040 + 4 x FC` (size 4). A status of 0 or above 7 (Table 9-6), a bus
+  error there, or a Bus that returns false is a format error (vector 14, a format $0 frame as in Table 6-5, the
+  stacked PC is that of CALLM or RTM, UM 6.1.8) that changes no register; it is traced as the format error of RTE is
+  (UM Table 6-4 puts both in group 2). So a system without access level hardware (the default `cpuSpaceRead()` returns
+  false) gets the format error for every type $01 descriptor or frame, and type $00 works without the Bus doing
+  anything. Where the manuals leave it open, the choices of this library:
+  - CALLM type $01 follows the steps of UM 9.8.1: CAL is read, then a byte at SP, then the descriptor address and IAL
+    are written, then the status is read. With a status of 4 to 7 the new SP comes from the descriptor (+$0C) and,
+    for opt 000, the arguments are copied a byte at a time from the lowest address. The module entry word is read
+    after these steps, so with the new access rights. RTM type $01 writes DAL, then reads the status (UM 9.8.2).
+  - The frame (Figure 9-12) is written from its highest long word down. For type $00 its access level is 0. UM 9-19
+    says the SP is not saved for type $00 with opt 000, but UM 8.2.16 counts 6 writes for type $00: the saved SP
+    (+$14) is written in every case. The reserved word at +6 is written as 0; RTM ignores it and bits 31-24.
+  - The high byte of the CALLM extension word and bits 11-0 of the module entry word (Figure 9-11) are not checked.
+    The entry word is read as an operand in program space.
 - Exceptions (UM section 6, Table 6-5):
   - Format $2 (6 words, the address of the instruction at +$08) for CHK, CHK2, TRAPcc, TRAPV, trace and zero divide;
     format $0 for the others. The stacked PC is that of the next instruction for those and for TRAP #n and
@@ -394,11 +412,10 @@ differences:
     except -(An), which include immediate data (PRM Table 2-4). The PRM's page for FRESTORE (6-13) does not allow it.
     This is a choice.
   - Not yet: continuing an instruction after a bus error in the middle of its dialog (#40).
-- Not yet: CALLM and RTM, the bus and address error frames $A and $B (bus and address
-  errors still stack the 68000's frame), and the 68020 timing (the new instructions and the exceptions take only their
-  bus cycles and the internal cycles of the 68010, and a cache hit takes none; until then every 68020 instruction takes
-  at least 2 clocks, the shortest cache-case time in UM section 8, so that a loop served by the cache still advances
-  `run()`).
+- Not yet: the bus and address error frames $A and $B (bus and address errors still stack the 68000's frame), and
+  the 68020 timing (the new instructions and the exceptions take only their bus cycles and the internal cycles of the
+  68010, and a cache hit takes none; until then every 68020 instruction takes at least 2 clocks, the shortest
+  cache-case time in UM section 8, so that a loop served by the cache still advances `run()`).
 
 ### Running: reset(), step() and run()
 
@@ -660,9 +677,11 @@ void addCycles(uint32_t clocks);    // time that has passed, in clocks of the FP
 Call `read16()` and `write16()` from your `Bus`. [docs/fpu.md](docs/fpu.md#as-a-peripheral-of-a-68000-or-68010) says
 what to do for byte accesses, and what differs with the MC68882. All results are the same on every platform. The
 transcendental functions are more accurate than the chip, so they are not equal to its results in every bit
-([details](docs/fpu.md#transcendental-functions)). Every instruction is complete at once, unless you call
-`setTiming(true)`. Then arithmetic and FMOVE take the clocks of the manual, and you have to call `addCycles()` with
-the time that passes ([details](docs/fpu.md#timing)).
+([details](docs/fpu.md#transcendental-functions)).
+[docs/fpu.md](docs/fpu.md#where-the-manuals-contradict-each-other-or-say-nothing) lists what is chosen where the
+manuals contradict each other or say nothing, also [for the FPU of the MC68060](docs/fpu.md#the-fpu-of-the-mc68060).
+Every instruction is complete at once, unless you call `setTiming(true)`. Then arithmetic and FMOVE take the clocks of
+the manual, and you have to call `addCycles()` with the time that passes ([details](docs/fpu.md#timing)).
 
 `cpuSpaceRead()` and `cpuSpaceWrite()` are for the functions of the same name in `Bus`
 ([details](docs/fpu.md#on-the-bus-of-a-68020)). They are preparation for the 68020, whose coprocessor instructions are
