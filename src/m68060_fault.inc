@@ -93,8 +93,9 @@ template <int MODEL> void Core<MODEL>::noteFetch060(bool atc) {
 }
 
 // The FSLW of the access in access_ (UM60 8-22 to 8-24). Choices:
-// - LK is set for a bus error of a table search only in its locked read-modify-write (Figure 4-9), which
-//   searchTables040() notes, or if the search is that of TAS or CAS: 8-22 lists "table searches" without more
+// - LK is that of the access that failed: the operand of TAS and CAS, and of a table search only its locked
+//   read-modify-write (Figure 4-9), which searchTables040() notes. 8-22 lists "table searches" without more. The
+//   translation for TAS and CAS comes before their lock
 // - An instruction fetch has SIZE = long
 // - A bit field in more than one byte has SIZE = long if it is not in 2 bytes; the two parts of one in 5 bytes are the
 //   first and a later access of one operand
@@ -111,7 +112,7 @@ template <int MODEL> uint32_t Core<MODEL>::faultStatus060() const {
     v |= modified060(a.addr) ? FSLW_READ | FSLW_WRITE : a.write ? FSLW_WRITE : FSLW_READ;
     const bool field = (undo040_ & UNDO_FIELD) != 0; // of 5 bytes
     v |= field || a.size > 2 ? FSLW_LONG : a.size == 2 ? FSLW_WORD : 0;
-    if (busLocked_ || (a.why & Unit040::LOCKED)) v |= FSLW_LK;
+    if (busLocked_) v |= FSLW_LK;
     bool later = field && a.addr != u.fieldAddr_;
     if (a.why) { // a fault of the MMU
         v |= u.fault_;
