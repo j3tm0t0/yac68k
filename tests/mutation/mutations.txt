@@ -5066,6 +5066,11 @@
 - if (is040(model_)) unit040_->forgetXlat();
 @ m68040/fast_path_test
 
+[68040 fast path: the MC68LC040 keeps what is known]
+- if (is040(model_)) unit040_->forgetXlat();
++ if (model_ == Model::M68040) unit040_->forgetXlat();
+@ m68040/fast_path_test
+
 [68040 fast path: a new entry keeps what was known of the old one]
 - unit040_->atcData_[unit][i] = d;
 - unit040_->known_[unit][i] = 0;
@@ -5124,13 +5129,13 @@
 = equivalent: the tag of the way is compared, and the set is searched if it differs
 
 [68040 fast path: a Bus callback turns the MMU off during a search]
-- if ((u.mmu_.tc & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
+- if ((u.tc_ & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
 + if (!matchTtr040(la, fc) && !xlatOff_) {
 @ m68040/fast_path_test
 
 [68040 fast path: a TTR that matches is forgotten]
-- if ((u.mmu_.tc & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
-+ if ((u.mmu_.tc & TC040_E) && !xlatOff_) {
+- if ((u.tc_ & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
++ if ((u.tc_ & TC040_E) && !xlatOff_) {
 @ m68040/fast_path_test
 
 # The MC68LC040 and MC68EC040
