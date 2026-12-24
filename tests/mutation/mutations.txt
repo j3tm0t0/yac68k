@@ -5068,6 +5068,12 @@
 + copStepPc_ = pc_;
 @ m68020/fault_sweep_test
 
+[68020 coprocessor: RTE of $B kind 7 fetches the words that the handler gave]
+- ird_ = stepIrd;
+- rteImages020(w, ssw);
++ ird_ = stepIrd;
+@ m68020/fault_sweep_test
+
 [68020 coprocessor: copTake does not save S, M and the trace bits]
 - saveSys();
 - setSupervisor(true);

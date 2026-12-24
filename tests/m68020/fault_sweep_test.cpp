@@ -1315,6 +1315,41 @@ int main() {
             if (q.pc != HANDLER + 48 * 16) { printf("  cop take exception, failed fetch, RTE: pc %x\n", q.pc); fails++; }
         }
     }
+    // A fetch fault in the dialog (transfer from instruction stream, its long word fails): $B at once, stage C the
+    // word that failed. The handler gives both words as images and clears RC and RB without mapping the page: RTE
+    // takes them and does not fetch the long word again (68020 UM 6.4.1); with RC and RB still set it fetches again;
+    // with only RC cleared (the page repaired) stage C comes from the frame and stage B from memory
+    for (int fill = 0; fill < 3; fill++) {
+        Test t = {"cpGEN stream", {0xf200, 0x1234, 0xaaaa, 0xbbbb, 0x4e71, 0x4e71}, 0, 0};
+        setup(t, 0x2700, 32);
+        b.resp = {0x8f04, 0x0802};
+        b.failProg = 0x1004;
+        cpu.step();
+        Registers q; cpu.getRegisters(q);
+        const uint32_t sp = q.ssp;
+        const uint16_t ssw = b.r16(sp + 0xa);
+        cases++;
+        if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || (b.r16(sp + 8) & 7) != 7 || !(ssw & 0x2000) ||
+            b.r32(sp + 0x24) != 0x1006) {
+            printf("  cop stream fetch: pc %x format %04x internal %04x ssw %04x stage B %x\n", q.pc, b.r16(sp + 6),
+                   b.r16(sp + 8), ssw, b.r32(sp + 0x24));
+            fails++;
+            continue;
+        }
+        if (fill) {
+            b.w16(sp + 0x0c, 0x1111);
+            b.w16(sp + 0x0e, 0x2222);
+            b.w16(sp + 0xa, ssw & (fill == 1 ? ~0x3000 : ~0x2000));
+            if (fill == 1) b.failProg = 0x1004; // still not there
+        }
+        cpu.step();
+        cpu.getRegisters(q);
+        const uint32_t want = fill == 1 ? 0x11112222 : fill == 2 ? 0x1111bbbb : 0xaaaabbbb;
+        if (q.pc != 0x1008 || b.cpuReg != want || b.respPos != 2) {
+            printf("  cop stream fetch, RTE (%d): pc %x operand %x\n", fill, q.pc, b.cpuReg);
+            fails++;
+        }
+    }
     // A coprocessor instruction that waits (busy, interrupts allowed) and an interrupt: a fault on the interrupt's
     // frame is one in the dialog before its response read (kind 7), not a return to the command word as an opcode:
     // RTE reads the response and goes on. The next primitive moves an operand to the top of the user stack: it goes

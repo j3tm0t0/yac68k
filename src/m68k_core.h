@@ -754,6 +754,7 @@ public:
     bool copContinue();
     void copSaveRest();
     bool copFrameValid(const uint16_t* w) const;
+    void rteImages020(const uint16_t* w, uint16_t ssw);
     void copSuspend(int state, bool interrupts);
     void copResume();
     void copEndGeneral();

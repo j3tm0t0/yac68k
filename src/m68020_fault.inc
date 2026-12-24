@@ -704,7 +704,10 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     w[0x1e / 2] = dialog ? copOp_ : instrOp_;
     w[0x20 / 2] = (uint16_t)(delta >> 16);
     w[0x22 / 2] = (uint16_t)delta;
-    const uint32_t stageB = used ? pfWord_ + 2 : instr + 4; // stage B address (UM 6-22); stage C is the word before
+    // Stage B address (UM 6-22); stage C is the word before. Kind 7: those after the PC of the step, whose IRC is the
+    // stage C image (snapIrc_, copMark()), as RTE fetches them first
+    const uint32_t stageB =
+        used ? pfWord_ + 2 : (dialog ? (copPhase_ == COPP_RESPONSE ? pc_ : copStepPc_) : instr) + 4;
     w[0x24 / 2] = (uint16_t)(stageB >> 16);
     w[0x26 / 2] = (uint16_t)stageB;
     w[0x28 / 2] = (uint16_t)((fits ? logN : 0) << 8 | (n & 0xff));
@@ -773,6 +776,17 @@ template <int MODEL> void Core<MODEL>::rteA020(uint32_t sp, uint32_t hi, uint32_
     if (pc & 1) return oddTarget020(pc);
     jump(pc);
     if (!(ssw & 0xa000)) irc_ = w[6];
+}
+
+// RTE of $B: stage C and B from their images where RC / RB are clear (the handler may have filled them), for the
+// run that RTE starts
+template <int MODEL> void Core<MODEL>::rteImages020(const uint16_t* w, uint16_t ssw) {
+    const uint32_t stageB = ((uint32_t)w[0x24 / 2] << 16 | w[0x26 / 2]) & busMask();
+    imgKey_[0] = (ssw & 0x2000) ? 0 : ((stageB - 2) & busMask()) | 1;
+    imgKey_[1] = (ssw & 0x1000) ? 0 : stageB | 1;
+    imgVal_[0] = w[0x0c / 2];
+    imgVal_[1] = w[0x0e / 2];
+    fetchHook_ = pfMark_[0] || imgKey_[0] || imgKey_[1];
 }
 
 // Kind 7: a position in the dialog that the instruction can go on from (a handler may have changed the frame)
@@ -871,15 +885,14 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         copSel_ = (uint32_t)c[10] << 16 | c[11];
         copHeld_ = (uint32_t)c[12] << 16 | c[13];
         const uint16_t stepIrd = c[14];
-        imgKey_[0] = imgKey_[1] = 0;
-        fetchHook_ = pfMark_[0] != 0;
         holdKey_ = 0;
         replayLeft_ = replayN_ = 0;
         movemResume_ = false;
         faultMode_ = FAULT_NONE;
         pc_ = stepPc;
         ird_ = stepIrd;
-        irc_ = fetch(stepPc + 2);
+        rteImages020(w, ssw); // a word that the handler gave, with RC or RB cleared, is not fetched again
+        irc_ = imgKey_[0] == (((stepPc + 2) & busMask()) | 1) ? imgVal_[0] : fetch(stepPc + 2);
         // An interface register that the handler read or wrote (DF clear): not made again
         copHandlerDid_ = !data && (ssw & 7) == 7 && !df;
         copHandlerValue_ = (uint32_t)w[0x2c / 2] << 16 | w[0x2e / 2];
@@ -894,13 +907,8 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     }
     // The pipe: stage C and B from their images where RC / RB are clear (the handler may have filled them), else
     // fetched again. The rerun reads its extension words from there
-    const uint32_t stageB = ((uint32_t)w[0x24 / 2] << 16 | w[0x26 / 2]) & busMask();
     if (kind != 7) {
-        imgKey_[0] = (ssw & 0x2000) ? 0 : ((stageB - 2) & busMask()) | 1;
-        imgKey_[1] = (ssw & 0x1000) ? 0 : stageB | 1;
-        imgVal_[0] = w[0x0c / 2];
-        imgVal_[1] = w[0x0e / 2];
-        fetchHook_ = pfMark_[0] || imgKey_[0] || imgKey_[1];
+        rteImages020(w, ssw);
         holdKey_ = 0;
         pc_ = instr;
         ird_ = w[0x1e / 2];
