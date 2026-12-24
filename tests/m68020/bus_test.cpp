@@ -1008,6 +1008,32 @@ void testAddressWidth() {
     }
 }
 
+// MOVEP on the 68020: its bytes go to the 32-bit addresses (A0 with the high byte set), one bus cycle each
+void testMovepAddress() {
+    static TestBus bus;
+    for (int write = 0; write < 2; write++) {
+        m68k::Cpu cpu(&bus);
+        if (!setModel(cpu, m68k::Model::M68020)) return;
+        bus.clear();
+        setVectors(bus);
+        const uint16_t code[] = {(uint16_t)(write ? 0x0388 : 0x0308), 0x0000}; // MOVEP.W D1,0(A0) / 0(A0),D1
+        putCode(bus, CODE, code, 2);
+        Setup su;
+        su.a0 = 0xab010100;
+        su.d1 = 0x1234;
+        runOne(cpu, bus, su);
+        int n = 0;
+        for (int i = 0; i < bus.n; i++) {
+            const Call& c = bus.log[i];
+            if (c.kind == 'P' || (c.addr >= CODE && c.addr < CODE_END)) continue;
+            CHECK(c.kind == (write ? 'w' : 'r') && c.size == 1 && c.addr == 0xab010100u + 2 * (uint32_t)n,
+                  "MOVEP %s: call %d at %lx", write ? "write" : "read", n, (unsigned long)c.addr);
+            n++;
+        }
+        CHECK(n == 2, "MOVEP %s: %d byte cycles", write ? "write" : "read", n);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1026,6 +1052,7 @@ int main() {
     testDefaults();
     testOldModels();
     testAddressWidth();
+    testMovepAddress();
     if (failures) {
         printf("%d failures\n", failures);
         return 1;

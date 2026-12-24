@@ -395,6 +395,51 @@ public:
     uint16_t curOp_ = 0; // opcode being executed (pushed in a group 0 exception frame)
     Model model_ = Model::M68000;
     uint32_t vbr_ = 0, sfc_ = 0, dfc_ = 0; // control registers (68010 and later)
+    // The bus cycle in progress, for the special status word and the data output buffer of the 68010's format $8
+    // frame. Set by the 68010 only; not part of the saved state (it is used only inside a bus cycle)
+    enum : uint8_t { CYCLE_DATA = 1, CYCLE_RMW = 2, CYCLE_HB = 4, CYCLE_BYTE = 8, CYCLE_PROG = 16 }; // PROG: program space
+    uint8_t cycleKind_ = 0;   // CYCLE_DATA: a data read (else, for a read, an instruction fetch)
+    uint16_t cycleValue_ = 0; // the word or byte being written
+    uint32_t instrPc_ = 0;    // address of the instruction being executed (68010 and 68020)
+    // 68010: continuing an instruction after RTE of a format $8 frame. The instruction is run again from its start,
+    // and the bus cycles it had completed before the fault are replayed from a log kept in the frame. Nothing of this
+    // outlives a step(): the frame holds it in between
+    static constexpr int FRAME8_LOG = 7; // words of read data in the frame
+    uint32_t snapD_[8] = {}, snapA_[8] = {}, snapInactiveSp_ = 0; // registers at the start of the instruction
+    uint32_t snapFlags_[5] = {};                                   // X N Z V C at the start (getSR() costs more)
+    uint32_t snapSys_ = 0; // T, S and the interrupt mask at the start, kept when they first change (ISTATE_SYS)
+    uint16_t snapIrc_ = 0, instrOp_ = 0; // instrOp_: its first word (curOp_ may change in MOVE)
+    // The state of the instruction, reset with one store: bits 7-0 the bus cycles completed, 15-8 the reads among them
+    // (their data in readLog_), 23-16 1 an instruction handler is running, 0 exception processing between
+    // instructions, 2 the trace exception; bit 24 restart (nothing changed yet that a run from the start would not
+    // redo: RTE reading its frame); bit 25 MOVEM to registers; bit 26 snapSys_ holds T, S and the mask at the start;
+    // bit 27 an interrupt taken out of STOP (IRD and IRC are STOP's, not those of the instruction at the PC); bit 28 a
+    // level 7 interrupt (taken on the edge: with the mask at 7, its request is gone once it is taken)
+    uint32_t istate_ = 0;
+    static constexpr uint32_t ISTATE_SYS = 1u << 26;
+    uint16_t readLog_[64] = {};
+    uint32_t sysBits() const { return (tflag_ ? 0x8000u : 0) | (sflag_ ? 0x2000u : 0) | (uint32_t)imask_ << 8; }
+    void saveSys() { // 68010: before T, S or the mask change in an instruction (the 68000 runs it, unused)
+        if (!(istate_ & ISTATE_SYS)) {
+            snapSys_ = sysBits();
+            istate_ |= ISTATE_SYS;
+        }
+    }
+    uint8_t rerunDepth_ = 0; // RTEs running an instruction again, one in the other (the instruction was an RTE)
+    enum : uint8_t { FAULT_NONE, FAULT_RERUN, FAULT_DONE, FAULT_SKIP_WRITE };
+    uint8_t replayLeft_ = 0; // completed cycles still to replay
+    uint8_t replayPos_ = 0, replayN_ = 0;
+    uint16_t replayLog_[FRAME8_LOG] = {};
+    uint8_t faultMode_ = FAULT_NONE; // the faulted cycle, after the replayed ones
+    bool rmwDone_ = false;           // FAULT_DONE on the read of TAS: its write is done too
+    uint32_t faultAddr_ = 0;
+    uint16_t faultValue_ = 0;
+    // MOVEM to registers keeps the registers it has loaded and the frame its progress, not their data
+    bool movemResume_ = false;
+    uint8_t movemDone_ = 0, movemSkip_ = 0;
+    bool movemA7_ = false; // MOVEM to registers has loaded A7
+    uint8_t movemFirst_ = 0, movemReg_ = 0; // reads of the transfers before the current one: not in the frame's log
+    uint32_t movemBase_ = 0;
     jmp_buf abort_{};
 
     // ---- SR ----
@@ -435,6 +480,7 @@ public:
         setMaster((sr & 0x1000) != 0);
     }
     void setSR68000(uint16_t sr) {
+        saveSys();
         tflag_ = (sr & 0x8000) != 0;
         setSupervisor((sr & 0x2000) != 0);
         imask_ = (sr >> 8) & 7;
@@ -477,7 +523,6 @@ public:
     static bool validCacheState(const CacheState& s);
     void assignCacheState(const CacheState& s);
     unsigned char* extMem_ = nullptr; // the memory of the extension block, or nullptr (used by the 68020 only)
-    uint32_t instrPc_ = 0;            // 68020: the address of the instruction being executed (set before each)
     // 68020 exceptions (src/m68020_exc.inc), set and used within one instruction: its address for the format $2
     // frame (kept apart from instrPc_, which other code may move), flow_ when it changed the flow of control (jump()),
     // traceFlow_ when T1 T0 was 01 at its start (trace only a change of flow)
@@ -631,6 +676,8 @@ public:
     // Same condition as interrupt acceptance: a level above the mask, or a rising edge to level 7 (NMI), wakes it.
     bool waitingInStop() const { return core()->waitingInStop(); }
 
+    // From a Bus callback: abort the access (README, "Bus errors"). addr is the access's address as the Bus got it: on
+    // the 68010 RTE runs the cycle again at the address in the frame
     [[noreturn]] void busError(uint32_t addr, bool write, int fc);
 
     // Fast memory pages. The 24-bit space is split into 64 KB pages. For a page that points to host memory (the

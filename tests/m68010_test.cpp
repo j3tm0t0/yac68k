@@ -28,6 +28,7 @@ int failures = 0;
 
 const uint32_t CODE = 0x1000;
 const uint32_t SSP = 0x8000;
+const uint32_t F8 = SSP - 58; // a format $8 frame (bus and address error) on the empty stack
 
 // 64 KB mirrored through the 24-bit space; NOP everywhere. CPU space (function code 7) is another 64 KB
 class Mem : public m68k::Bus {
@@ -404,14 +405,14 @@ void testBusError() {
     CHECK_EQ(cpu.setModel(m68k::Model::M68010), true);
     setControl(cpu, vbr);
     cpu.setRegisters(startRegs(mem, 0x2700));
-    // Until the format $8 frame (M9.6), a bus error pushes the 68000's 7-word frame on the 68010 too
-    CHECK_EQ(cpu.step() > 0, true);
+    // The format $8 frame, 29 words. The extension word fetched, the failed read, and 126 cycles (UM Table 9-19)
+    CHECK_EQ(cpu.step(), 4 + 4 + 126);
     CHECK_EQ(regs(cpu).pc, Mem::handler(2));
-    CHECK_EQ(regs(cpu).ssp, SSP - 14);
+    CHECK_EQ(regs(cpu).ssp, F8);
     cpu.setRegisters(startRegs(mem, 0x2700));
     CHECK_EQ(cpu.run(1) > 0, true);
     CHECK_EQ(regs(cpu).pc, Mem::handler(2));
-    CHECK_EQ(regs(cpu).ssp, SSP - 14);
+    CHECK_EQ(regs(cpu).ssp, F8);
 }
 
 // run() on the 68010 when the cycle counter is about to wrap (the loop that compares the elapsed cycles)
@@ -852,9 +853,9 @@ void testMovesFaults() {
         mem.clearLog();
         cpu.step();
         CHECK_EQ(regs(cpu).pc, Mem::handler(3));
-        CHECK_EQ(regs(cpu).ssp, SSP - 14);
-        CHECK_EQ(mem.r16(SSP - 14) & 0x17, (o.store ? 0x00 : 0x10) | (o.store ? 4 : 3)); // R/W and the function code
-        CHECK_EQ(mem.r32(SSP - 12), o.fault);
+        CHECK_EQ(regs(cpu).ssp, F8);
+        CHECK_EQ(mem.r16(F8 + 8) & 0x1107, (o.store ? 0x0000 : 0x1100) | (o.store ? 4 : 3)); // DF, RW and the FC
+        CHECK_EQ(mem.r32(F8 + 10), o.fault);
         CHECK_EQ(regs(cpu).d[1], r.d[1]);
         for (int i = 0; i < mem.count && i < 64; i++) CHECK_EQ(mem.log[i].fc == 3 || mem.log[i].fc == 4, false);
     }
@@ -874,9 +875,9 @@ void testMovesFaults() {
             mem.cpuSpaceFailAt = -1;
             const int at = failAt < 0 ? 0 : failAt;
             CHECK_EQ(regs(cpu).pc, Mem::handler(2));
-            CHECK_EQ(regs(cpu).ssp, SSP - 14);
-            CHECK_EQ(mem.r16(SSP - 14) & 0x17, (store ? 0x00 : 0x10) | 7);
-            CHECK_EQ(mem.r32(SSP - 12), DATA + 2 * (uint32_t)at);
+            CHECK_EQ(regs(cpu).ssp, F8);
+            CHECK_EQ(mem.r16(F8 + 8) & 0x1107, (store ? 0x0000 : 0x1100) | 7);
+            CHECK_EQ(mem.r32(F8 + 10), DATA + 2 * (uint32_t)at);
             CHECK_EQ(mem.cpuSpaceCalls, failAt < 0 ? 0 : failAt + 1); // no cycle after the one that failed
             CHECK_EQ(regs(cpu).d[1], r.d[1]);
         }
@@ -954,8 +955,9 @@ void testMovesCallbacks() {
     cpu.step();
     mem.berrOnWrite = false;
     CHECK_EQ(regs(cpu).pc, Mem::handler(2));
-    CHECK_EQ(mem.r16(SSP - 14) & 0x17, 7u); // a write, function code 7
-    CHECK_EQ(mem.r32(SSP - 12), DATA);
+    CHECK_EQ(mem.r16(F8 + 8) & 0x1107, 7u); // a write, function code 7
+    CHECK_EQ(mem.r32(F8 + 10), DATA);
+    CHECK_EQ(mem.r16(F8 + 16), (uint16_t)r.d[1]); // data output buffer
 }
 
 // ---------------------------------------------------------------- M9.4: BKPT
@@ -1025,8 +1027,8 @@ void testClrOdd() {
         mem.clearLog();
         cpu.step();
         CHECK_EQ(regs(cpu).pc, Mem::handler(3));
-        CHECK_EQ(mem.r16(SSP - 14) & 0x10, 0u); // a write
-        CHECK_EQ(mem.r32(SSP - 12), op == 0x4290 ? DATA + 3 : DATA + 1);
+        CHECK_EQ(mem.r16(F8 + 8) & 0x0100, 0u); // a write
+        CHECK_EQ(mem.r32(F8 + 10), op == 0x4290 ? DATA + 3 : DATA + 1);
         for (int i = 0; i < mem.count && i < 64; i++) CHECK_EQ((mem.log[i].addr & ~3u) == DATA, false);
     }
 }
@@ -1041,6 +1043,948 @@ void testM68000Unchanged() {
     cpu.step();
     CHECK_EQ(regs(cpu).pc, Mem::handler(35));
     CHECK_EQ(regs(cpu).ssp, SSP - 6);
+}
+
+// ---------------------------------------------------------------- M9.6: format $8 frame
+
+// A bus error at access number failAt after clearLog()
+class FailMem : public Mem {
+public:
+    m68k::Cpu* cpu = nullptr;
+    int failAt = -1;
+    void check(uint32_t a, bool write, int fc) {
+        if (count != failAt) return;
+        failAt = -1; // once: the faulted access is not logged, so the count stays
+        cpu->busError(a, write, fc);
+    }
+    uint8_t read8(uint32_t a, int fc) override {
+        check(a, false, fc);
+        return Mem::read8(a, fc);
+    }
+    uint16_t read16(uint32_t a, int fc) override {
+        check(a, false, fc);
+        return Mem::read16(a, fc);
+    }
+    void write8(uint32_t a, uint8_t v, int fc) override {
+        check(a, true, fc);
+        Mem::write8(a, v, fc);
+    }
+    void write16(uint32_t a, uint16_t v, int fc) override {
+        check(a, true, fc);
+        Mem::write16(a, v, fc);
+    }
+};
+
+// Runs one instruction with A0 = DATA, D0 = 0x12345678 and a bus error at access failAt; checks the frame's fixed
+// part and returns its special status word. The stacked PC (checked unless pc is 0) follows the 68000's rules
+uint16_t frame8(m68k::Cpu& cpu, FailMem& mem, std::initializer_list<uint16_t> code, int failAt, uint32_t fault,
+                uint32_t pc, uint32_t pushed = 0) {
+    start010(cpu, mem, 0x2700, code);
+    m68k::Registers r = regs(cpu);
+    r.a[0] = DATA;
+    r.d[0] = 0x12345678;
+    cpu.setRegisters(r);
+    for (uint32_t a = F8 - 8; a < SSP; a += 2) mem.w16(a, 0xa5a5);
+    mem.w16(DATA, 0x0102);
+    mem.clearLog();
+    mem.failAt = failAt;
+    cpu.step();
+    mem.failAt = -1;
+    CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+    const uint32_t f = F8 - pushed; // below what the instruction pushed
+    CHECK_EQ(regs(cpu).ssp, f);
+    CHECK_EQ(mem.r16(f), 0x2700);
+    if (pc) CHECK_EQ(mem.r32(f + 2), pc);
+    CHECK_EQ(mem.r16(f + 6), 0x8008);
+    CHECK_EQ(mem.r32(f + 10), fault);
+    CHECK_EQ(mem.r16(f + 14), 0xa5a5); // the three reserved words are not written
+    CHECK_EQ(mem.r16(f + 18), 0xa5a5);
+    CHECK_EQ(mem.r16(f + 22), 0xa5a5);
+    CHECK_EQ(mem.r16(f + 26), 1 << 10);           // version 1
+    CHECK_EQ(mem.r32(f + 28), CODE);              // internal information: the instruction
+    CHECK_EQ(mem.r16(f + 32), *code.begin());
+    CHECK_EQ(mem.r16(f + 34), mem.r16(CODE + 2)); // IRC at the start
+    CHECK_EQ(mem.r16(f + 36), 0x2700);            // SR at the start
+    return mem.r16(f + 8);
+}
+
+void testFrame8() {
+    static FailMem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.cpu = &cpu;
+    CHECK_EQ(cpu.setModel(m68k::Model::M68010), true);
+    const uint16_t DF = 0x1000, IF = 0x2000, RM = 0x0800, HB = 0x0400, BY = 0x0200, RW = 0x0100;
+    // MOVE.L D0,(A0): each word written; the data output buffer has the word
+    CHECK_EQ(frame8(cpu, mem, {0x2080, 0xabcd}, 0, DATA, 0), 5u);
+    CHECK_EQ(mem.r16(F8 + 16), 0x1234);
+    CHECK_EQ(mem.r16(F8 + 24), 0xabcd); // instruction input buffer: IRC, the word after the instruction
+    CHECK_EQ(frame8(cpu, mem, {0x2080}, 1, DATA + 2, 0), 5u);
+    CHECK_EQ(mem.r16(F8 + 16), 0x5678);
+    // MOVE.W (A0),D1: a data read
+    CHECK_EQ(frame8(cpu, mem, {0x3210}, 0, DATA, 0), (unsigned)(DF | RW | 5));
+    // NOP: the prefetch, an instruction fetch
+    CHECK_EQ(frame8(cpu, mem, {0x4e71}, 0, CODE + 4, CODE + 4), (unsigned)(IF | RW | 6));
+    // MOVEP.L D0,0(A0) and MOVEP.L 0(A0),D1: HB for bits 15-8 of a word of the register, the byte in that half
+    CHECK_EQ(frame8(cpu, mem, {0x01c8, 0}, 1, DATA, 0), (unsigned)(HB | BY | 5));
+    CHECK_EQ(mem.r16(F8 + 16), 0x1200);
+    CHECK_EQ(frame8(cpu, mem, {0x01c8, 0}, 2, DATA + 2, 0), (unsigned)(BY | 5));
+    CHECK_EQ(mem.r16(F8 + 16), 0x0034);
+    CHECK_EQ(frame8(cpu, mem, {0x0348, 0}, 1, DATA, 0), (unsigned)(DF | HB | BY | RW | 5));
+    CHECK_EQ(frame8(cpu, mem, {0x0348, 0}, 4, DATA + 6, 0), (unsigned)(DF | BY | RW | 5));
+    // TAS (A0): either cycle is read-modify-write; the byte written in the output buffer
+    CHECK_EQ(frame8(cpu, mem, {0x4ad0}, 0, DATA, 0), (unsigned)(DF | RM | BY | RW | 5));
+    CHECK_EQ(frame8(cpu, mem, {0x4ad0}, 1, DATA, 0), (unsigned)(RM | BY | 5));
+    CHECK_EQ(mem.r16(F8 + 16), 0x0081);
+    // BSR.S *+12: a fault at the branch target stacks the target, 6 words on (not limited to five words)
+    CHECK_EQ(frame8(cpu, mem, {0x610a}, 2, CODE + 12, CODE + 12, 4), (unsigned)(IF | RW | 6));
+    // MOVE.W (xxx).L,(xxx).L, fault in its last prefetch: at most five words on (UM 6.3.9.2)
+    CHECK_EQ(frame8(cpu, mem, {0x33f9, 0, DATA, 0, DATA + 2}, 6, CODE + 12, CODE + 10), (unsigned)(IF | RW | 6));
+    // Address error: 4 cycles for the access and 126 (UM Table 9-19)
+    start010(cpu, mem, 0x2700, {0x3010}); // MOVE.W (A0),D0
+    m68k::Registers r = regs(cpu);
+    r.a[0] = DATA + 1;
+    cpu.setRegisters(r);
+    CHECK_EQ(cpu.step(), 4 + 126);
+    CHECK_EQ(regs(cpu).ssp, F8);
+    CHECK_EQ(mem.r16(F8 + 6), 0x800c);
+    CHECK_EQ(mem.r16(F8 + 8), (unsigned)(DF | RW | 5));
+    // MOVES.L D0,-(A0) to an odd address: the low word, written first, in the output buffer
+    start010(cpu, mem, 0x2700, {0x0ea0, 0x0800});
+    r = regs(cpu);
+    r.a[0] = DATA + 5;
+    r.d[0] = 0x12345678;
+    cpu.setRegisters(r);
+    setControl(cpu, 0, 1, 1);
+    cpu.step();
+    CHECK_EQ(mem.r16(F8 + 8), 1u);
+    CHECK_EQ(mem.r16(F8 + 16), 0x5678);
+    CHECK_EQ(mem.r32(F8 + 10), DATA + 3);
+    // Address errors found before the bus cycle: the kind of cycle and the output buffer are those of that cycle.
+    // RTS to an odd address: an instruction fetch
+    start010(cpu, mem, 0x2700, {0x4e75});
+    mem.w32(SSP, DATA + 1);
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+    CHECK_EQ(mem.r16(regs(cpu).ssp + 8), (unsigned)(IF | RW | 6));
+    CHECK_EQ(mem.r32(regs(cpu).ssp + 10), DATA + 1);
+    // MOVE.L D0,(A0) and MOVE.L D0,-(A0) to an odd address: the word that would be written first
+    const uint16_t kMoves[] = {0x2080, 0x2100};
+    for (uint16_t op : kMoves) {
+        start010(cpu, mem, 0x2700, {op});
+        r = regs(cpu);
+        r.a[0] = DATA + 5;
+        r.d[0] = 0x12345678;
+        cpu.setRegisters(r);
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+        CHECK_EQ(mem.r16(F8 + 8), 5u);
+        CHECK_EQ(mem.r16(F8 + 16), op == 0x2100 ? 0x5678 : 0x1234);
+    }
+    // CMPM.W (A0)+,(A1)+ and ADDX.L -(A0),-(A1) from an odd address: data reads
+    const uint16_t kReads[] = {0xb348, 0xd388};
+    for (uint16_t op : kReads) {
+        start010(cpu, mem, 0x2700, {op});
+        r = regs(cpu);
+        r.a[0] = DATA + 5;
+        r.a[1] = DATA + 0x10;
+        cpu.setRegisters(r);
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+        CHECK_EQ(mem.r16(F8 + 8), (unsigned)(DF | RW | 5));
+    }
+    // CLR.W to an odd address after a write of another value (MOVE.W D0,(A1)): 0
+    start010(cpu, mem, 0x2700, {0x3280, 0x4250});
+    r = regs(cpu);
+    r.a[0] = DATA + 1;
+    r.a[1] = DATA + 0x10;
+    r.d[0] = 0x12345678;
+    cpu.setRegisters(r);
+    cpu.step();
+    cpu.step();
+    CHECK_EQ(mem.r16(F8 + 8), 5u);
+    CHECK_EQ(mem.r16(F8 + 16), 0u);
+    // A bus error on the stack while an interrupt is taken: the internal words name the instruction it comes before,
+    // and the stacked PC is that of the 68000's rules
+    start010(cpu, mem, 0x2000, {0x4e71});
+    cpu.setIPL(3);
+    mem.clearLog();
+    mem.failAt = 0;
+    cpu.step();
+    mem.failAt = -1;
+    CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+    const uint32_t f = regs(cpu).ssp;
+    CHECK_EQ(mem.r16(f + 6), 0x8008);
+    CHECK_EQ(mem.r32(f + 2), CODE);
+    CHECK_EQ(mem.r32(f + 28), CODE);
+    CHECK_EQ(mem.r16(f + 32), 0x4e71);
+    cpu.setIPL(0);
+    // MOVES.W A1,(A0) to an odd address: from an address register
+    start010(cpu, mem, 0x2700, {0x0e50, 0x9800});
+    r = regs(cpu);
+    r.a[0] = DATA + 1;
+    r.a[1] = 0xabcd1234;
+    cpu.setRegisters(r);
+    setControl(cpu, 0, 1, 1);
+    cpu.step();
+    CHECK_EQ(mem.r16(F8 + 16), 0x1234);
+}
+
+// ---------------------------------------------------------------- M9.7: RTE of a format $8 frame
+
+// A bus error while an interrupt or a trace is stacked: RTE goes back to where the exception processing started (the
+// interrupt is taken again, and so is the trace exception); frames this library cannot continue take the format error
+void testContinuationBetween() {
+    static FailMem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.cpu = &cpu;
+    // Interrupt: its first write fails
+    start010(cpu, mem, 0x2000, {0x4e71});
+    mem.w16(Mem::handler(2), 0x4e73);
+    cpu.setIPL(3);
+    mem.clearLog();
+    mem.failAt = 0;
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+    CHECK_EQ(regs(cpu).ssp, F8 - 8);        // below the 4 words the interrupt had made room for
+    CHECK_EQ(mem.r16(F8 - 8 + 26) & 7, 1u); // between instructions
+    cpu.step();                             // RTE
+    CHECK_EQ(regs(cpu).pc, CODE);
+    CHECK_EQ(regs(cpu).sr, 0x2000);
+    CHECK_EQ(regs(cpu).ssp, SSP);
+    cpu.step(); // the interrupt again
+    CHECK_EQ(regs(cpu).pc, Mem::handler(27));
+    CHECK_EQ(regs(cpu).ssp, SSP - 8);
+    cpu.setIPL(0);
+    // Trace after a NOP: the stacking fails; RTE takes the trace exception of the NOP again
+    start010(cpu, mem, 0xa000, {0x4e71});
+    mem.w16(Mem::handler(2), 0x4e73);
+    mem.clearLog();
+    mem.failAt = 1; // the NOP's prefetch is 0
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+    CHECK_EQ(regs(cpu).ssp, F8 - 8);
+    CHECK_EQ(mem.r16(F8 - 8 + 26) & 15, 8u | 1u); // kind 1, the trace exception
+    CHECK_EQ(mem.r32(F8 - 8 + 28), CODE + 2);
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(9));
+    CHECK_EQ(regs(cpu).ssp, SSP - 8);
+    CHECK_EQ(mem.r16(SSP - 8), 0xa000);
+    CHECK_EQ(mem.r32(SSP - 6), CODE + 2);
+    CHECK_EQ(mem.r16(SSP - 2), 9 * 4);
+}
+
+// The bus cycles that RTE makes after it has taken a frame, failing in their turn: the trace exception taken again
+// (kind 1), the trace exception after an instruction run again, and the fetch after a format $0 frame (also at an odd
+// PC). Each gives a frame that RTE continues
+void testRteSecondFault() {
+    static FailMem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.cpu = &cpu;
+    // The index of the first write of the next step(), from a run that does not fail
+    auto firstWrite = [&](void (*setup)(m68k::Cpu&, FailMem&)) {
+        setup(cpu, mem);
+        mem.clearLog();
+        cpu.step();
+        for (int k = 0; k < mem.count && k < 64; k++)
+            if (mem.log[k].write) return k;
+        return -1;
+    };
+    // Trace after a NOP, its stacking fails, and RTE's stacking of the trace exception fails too
+    void (*traceAgain)(m68k::Cpu&, FailMem&) = [](m68k::Cpu& c, FailMem& m) {
+        start010(c, m, 0xa000, {0x4e71});
+        m.w16(Mem::handler(2), 0x4e73);
+        m.clearLog();
+        m.failAt = 1;
+        c.step();
+    };
+    int w = firstWrite(traceAgain);
+    CHECK_EQ(w >= 26, true); // after the 26 reads of the frame
+    traceAgain(cpu, mem);
+    mem.clearLog();
+    mem.failAt = w;
+    cpu.step(); // RTE: the trace exception fails again
+    CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+    CHECK_EQ(mem.r16(regs(cpu).ssp + 26) & 15, 8u | 1u);
+    CHECK_EQ(mem.r32(regs(cpu).ssp + 28), CODE + 2);
+    cpu.step(); // RTE
+    CHECK_EQ(regs(cpu).pc, Mem::handler(9));
+    CHECK_EQ(regs(cpu).ssp, SSP - 8);
+    CHECK_EQ(mem.r32(SSP - 6), CODE + 2);
+    // MOVE.W (A0),D0 traced, its read fails; the instruction is run again by RTE, and its trace exception fails
+    void (*traced)(m68k::Cpu&, FailMem&) = [](m68k::Cpu& c, FailMem& m) {
+        start010(c, m, 0xa000, {0x3010});
+        m.w16(Mem::handler(2), 0x4e73);
+        m.w16(DATA, 0x1234);
+        m68k::Registers r = regs(c);
+        r.a[0] = DATA;
+        r.d[0] = 0;
+        c.setRegisters(r);
+        m.clearLog();
+        m.failAt = 0; // the read of (A0)
+        c.step();
+    };
+    w = firstWrite(traced);
+    CHECK_EQ(w >= 26, true); // after the 26 reads of the frame
+    traced(cpu, mem);
+    CHECK_EQ(mem.r32(regs(cpu).ssp + 10), DATA);
+    mem.clearLog();
+    mem.failAt = w;
+    cpu.step(); // RTE: the MOVE is done, its trace exception fails
+    CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+    CHECK_EQ(regs(cpu).d[0], 0x1234u);
+    CHECK_EQ(mem.r16(regs(cpu).ssp + 26) & 15, 8u | 1u);
+    CHECK_EQ(mem.r32(regs(cpu).ssp + 28), CODE + 2);
+    cpu.step(); // RTE
+    CHECK_EQ(regs(cpu).pc, Mem::handler(9));
+    CHECK_EQ(regs(cpu).d[0], 0x1234u);
+    // RTE of a format $0 frame, the fetch at the PC fails (first word, then second): kind 0, and RTE runs it again
+    for (int k = 0; k < 2; k++) {
+        start010(cpu, mem, 0x2700, {0x4e73});
+        mem.w16(Mem::handler(2), 0x4e73);
+        mem.w16(SSP, 0x2000);
+        mem.w32(SSP + 2, CODE + 0x100);
+        mem.w16(SSP + 6, 0x0000);
+        mem.w16(CODE + 0x100, 0x4e71);
+        mem.w16(CODE + 0x102, 0x4e71);
+        mem.w16(CODE + 0x104, 0x4e71);
+        mem.clearLog();
+        mem.failAt = 4 + k; // after SR, PC and the format word
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+        uint32_t f = regs(cpu).ssp;
+        CHECK_EQ(mem.r16(f + 26) & 7, 0u);
+        CHECK_EQ(mem.r32(f + 10), CODE + 0x100 + 2 * (uint32_t)k);
+        CHECK_EQ(mem.r32(f + 28), CODE);
+        cpu.step(); // RTE: the RTE again
+        CHECK_EQ(regs(cpu).pc, CODE + 0x100);
+        CHECK_EQ(regs(cpu).sr, 0x2000);
+        CHECK_EQ(regs(cpu).ssp, SSP + 8);
+        cpu.step(); // the NOP
+        CHECK_EQ(regs(cpu).pc, CODE + 0x102);
+    }
+    // MOVEM.L D0-D1,-(A7) and MOVE.L D0,-(A7): the last write fails. The frame goes below SP, which the instruction
+    // has not moved yet, over what it has written: RTE writes that again
+    for (int k = 0; k < 2; k++) {
+        if (k == 0)
+            start010(cpu, mem, 0x2700, {0x48e7, 0xc000});
+        else
+            start010(cpu, mem, 0x2700, {0x2f00});
+        mem.w16(Mem::handler(2), 0x4e73);
+        m68k::Registers r = regs(cpu);
+        r.d[0] = 0x11112222;
+        r.d[1] = 0x33334444;
+        cpu.setRegisters(r);
+        mem.clearLog();
+        cpu.step();
+        int last = -1;
+        for (int i = 0; i < mem.count; i++)
+            if (mem.log[i].write) last = i;
+        if (k == 0)
+            start010(cpu, mem, 0x2700, {0x48e7, 0xc000});
+        else
+            start010(cpu, mem, 0x2700, {0x2f00});
+        mem.w16(Mem::handler(2), 0x4e73);
+        cpu.setRegisters(r);
+        mem.clearLog();
+        mem.failAt = last;
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+        cpu.step(); // RTE
+        CHECK_EQ(regs(cpu).ssp, SSP - (k == 0 ? 8u : 4u));
+        CHECK_EQ(mem.r32(SSP - 4), k == 0 ? 0x33334444u : 0x11112222u);
+        if (k == 0) CHECK_EQ(mem.r32(SSP - 8), 0x11112222u);
+    }
+    // MOVEM.L D0-D7/A0-A6,-(A7): each write in turn fails; the frame goes below all 60 bytes, and after the RTE
+    // they hold the registers. MOVEM.L D0-D3,-32(A7) (data below SP, not pushed): the frame goes below SP, as with an
+    // interrupt
+    for (int which = 0; which < 2; which++) {
+        const uint16_t w1 = which ? 0x48ef : 0x48e7, w2 = which ? 0x000f : 0xfffe, w3 = which ? 0xffe0 : 0x4e71;
+        const uint32_t base = which ? SSP - 32 : SSP - 60, regsN = which ? 4 : 15;
+        m68k::Registers r;
+        int writes[64], nWrites = 0;
+        start010(cpu, mem, 0x2700, {w1, w2, w3});
+        r = regs(cpu);
+        for (int i = 0; i < 8; i++) r.d[i] = 0x11111111u * (uint32_t)(i + 1);
+        for (int i = 0; i < 7; i++) r.a[i] = 0x01010101u * (uint32_t)(i + 0x20);
+        cpu.setRegisters(r);
+        mem.clearLog();
+        cpu.step();
+        for (int i = 0; i < mem.count; i++)
+            if (mem.log[i].write && nWrites < 64) writes[nWrites++] = i;
+        for (int w = 0; w < nWrites; w++) {
+            const int at = writes[w];
+            start010(cpu, mem, 0x2700, {w1, w2, w3});
+            mem.w16(Mem::handler(2), 0x4e73);
+            cpu.setRegisters(r);
+            mem.clearLog();
+            mem.failAt = at;
+            cpu.step();
+            CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+            CHECK_EQ(regs(cpu).ssp, which ? SSP - 58 : base - 58);
+            cpu.step(); // RTE
+            CHECK_EQ(regs(cpu).ssp, which ? SSP : SSP - 60);
+            for (uint32_t k = 0; !which && k < regsN; k++)
+                CHECK_EQ(mem.r32(base + 4 * k), k < 8 ? r.d[k] : r.a[k - 8]);
+        }
+    }
+    // MOVEM.L D0-D1,-(A7) with SSP 0 (the stack wraps to the top of memory): the first write of D0 fails, after D1
+    // is written. The frame goes below both
+    {
+        start010(cpu, mem, 0x2700, {0x48e7, 0xc000});
+        mem.w16(Mem::handler(2), 0x4e73);
+        m68k::Registers r = regs(cpu);
+        r.ssp = 0;
+        r.d[0] = 0x01234567;
+        r.d[1] = 0x89abcdef;
+        cpu.setRegisters(r);
+        mem.clearLog();
+        mem.failAt = 2; // D1 low, D1 high, then D0 low
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+        CHECK_EQ(regs(cpu).ssp, 0u - 8 - 58);
+        cpu.step(); // RTE
+        CHECK_EQ(regs(cpu).ssp, 0u - 8);
+        CHECK_EQ(mem.r32(0xfff8), 0x01234567u);
+        CHECK_EQ(mem.r32(0xfffc), 0x89abcdefu);
+    }
+    // The same to an odd PC: an address error, kind 0; its RTE runs the RTE again, and takes the address error again
+    start010(cpu, mem, 0x2700, {0x4e73});
+    mem.w16(Mem::handler(3), 0x4e73);
+    mem.w16(SSP, 0x2000);
+    mem.w32(SSP + 2, CODE + 0x101);
+    mem.w16(SSP + 6, 0x0000);
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+    uint32_t f = regs(cpu).ssp;
+    CHECK_EQ(mem.r16(f + 26) & 7, 0u);
+    CHECK_EQ(mem.r32(f + 10), CODE + 0x101);
+    CHECK_EQ(mem.r16(f + 8) & 0x2000, 0x2000); // IF
+    cpu.step(); // RTE
+    CHECK_EQ(cpu.halted(), false);
+    CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+    CHECK_EQ(regs(cpu).ssp, f);
+    CHECK_EQ(mem.r32(f + 10), CODE + 0x101);
+}
+
+void testForgedFrame() {
+    static FailMem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.cpu = &cpu;
+    // MOVE.W (A0),D1 with its read failed, then the frame changed: kind 2 (the log did not fit), 5, too much read data
+    // for the log, more MOVEM registers than there are, the trace mark (bit 3) on an instruction
+    struct Change {
+        uint32_t offset;
+        uint16_t andMask, orMask;
+    };
+    const Change kChanges[] = {{26, 0xfff8, 2}, {26, 0xfff8, 5}, {42, 0x00ff, 0x0800}, {26, 0xfe08, 0x0114 | 4},
+                                {26, 0xfff0, 8}};
+    for (const Change& c : kChanges) {
+        start010(cpu, mem, 0x2700, {0x3210});
+        m68k::Registers r = regs(cpu);
+        r.a[0] = DATA;
+        cpu.setRegisters(r);
+        mem.w16(Mem::handler(2), 0x4e73);
+        mem.clearLog();
+        mem.failAt = 0;
+        cpu.step();
+        CHECK_EQ(regs(cpu).ssp, F8);
+        mem.w16(F8 + c.offset, (uint16_t)((mem.r16(F8 + c.offset) & c.andMask) | c.orMask));
+        cpu.step(); // RTE: the format error, SP unchanged
+        CHECK_EQ(regs(cpu).pc, Mem::handler(14));
+        CHECK_EQ(regs(cpu).ssp, F8 - 8);
+        CHECK_EQ(mem.r16(F8 - 2), 14 * 4);
+    }
+}
+
+// MOVE.L to an odd address, the handler doing each word and setting RR: the second word faults in its turn (low word
+// first for -(An)), then the instruction ends
+void testContinuationOddLong() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    const uint16_t kOps[] = {0x2080, 0x2100}; // MOVE.L D0,(A0) / D0,-(A0)
+    for (uint16_t op : kOps) {
+        start010(cpu, mem, 0x2700, {op});
+        mem.w16(Mem::handler(3), 0x4e73);
+        m68k::Registers r = regs(cpu);
+        r.a[0] = op == 0x2100 ? DATA + 5 : DATA + 1;
+        r.d[0] = 0x12345678;
+        cpu.setRegisters(r);
+        const uint32_t first = op == 0x2100 ? DATA + 3 : DATA + 1, second = op == 0x2100 ? DATA + 1 : DATA + 3;
+        cpu.step();
+        for (int word = 0; word < 2; word++) {
+            CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+            CHECK_EQ(mem.r32(F8 + 10), word ? second : first);
+            const uint32_t a = mem.r32(F8 + 10);
+            mem.w16(a, mem.r16(F8 + 16));
+            mem.w16(F8 + 8, (uint16_t)(mem.r16(F8 + 8) | 0x8000));
+            cpu.step();
+        }
+        CHECK_EQ(regs(cpu).pc, CODE + 2);
+        CHECK_EQ(mem.r32(DATA + 1), 0x12345678u);
+        CHECK_EQ(regs(cpu).a[0], DATA + 1);
+        CHECK_EQ(regs(cpu).sr, 0x2700);
+    }
+}
+
+// Frames changed so that RTE has less than it needs: the replay runs out of logged data (0 is read), a TAS write with
+// no cycles before it or no data for them, a TAS write without RM (only the write is run again)
+void testChangedLog() {
+    static FailMem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.cpu = &cpu;
+    start010(cpu, mem, 0x2700, {0x3210}); // MOVE.W (A0),D1, its read failed, 1 cycle and no data
+    mem.w16(Mem::handler(2), 0x4e73);
+    m68k::Registers r = regs(cpu);
+    r.a[0] = DATA;
+    cpu.setRegisters(r);
+    mem.clearLog();
+    mem.failAt = 0;
+    cpu.step();
+    mem.w16(F8 + 42, 1);
+    cpu.step();
+    CHECK_EQ(cpu.halted(), false);
+    CHECK_EQ(regs(cpu).d[1] & 0xffff, 0u);
+    for (int change = 0; change < 3; change++) {
+        start010(cpu, mem, 0x2700, {0x4ad0}); // TAS (A0), its write failed
+        mem.w16(Mem::handler(2), 0x4e73);
+        r = regs(cpu);
+        r.a[0] = DATA;
+        cpu.setRegisters(r);
+        mem.w16(DATA, 0x0102);
+        mem.clearLog();
+        mem.failAt = 1;
+        cpu.step();
+        CHECK_EQ(mem.r16(F8 + 8) & 0x0800, 0x0800u);
+        if (change == 0) mem.w16(F8 + 8, (uint16_t)(mem.r16(F8 + 8) & ~0x0800));
+        else mem.w16(F8 + 42, (uint16_t)(change - 1)); // 0 or 1 cycle before, no data
+        cpu.step();
+        CHECK_EQ(cpu.halted(), false);
+        CHECK_EQ(regs(cpu).pc, CODE + 2);
+        CHECK_EQ(mem.m[DATA], 0x81);
+    }
+}
+
+// A frame whose instruction is an RTE that reads the same frame again: bounded, then the format error. A continued
+// instruction that was traced is traced after the RTE
+void testRteNesting() {
+    static FailMem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.cpu = &cpu;
+    start010(cpu, mem, 0x2700, {0x3210}); // MOVE.W (A0),D1, its read failed
+    mem.w16(Mem::handler(2), 0x4e73);
+    m68k::Registers r = regs(cpu);
+    r.a[0] = DATA;
+    cpu.setRegisters(r);
+    mem.clearLog();
+    mem.failAt = 0;
+    cpu.step();
+    CHECK_EQ(regs(cpu).ssp, F8);
+    mem.w16(F8 + 32, 0x4e73);                    // the instruction: RTE
+    mem.w32(F8 + 38, (uint32_t)-58);             // its SP: this frame
+    mem.w16(F8 + 42, 0);                         // no cycles completed
+    mem.w32(F8 + 10, F8 + 6);                    // the faulted read: the format word
+    mem.w16(F8 + 8, (uint16_t)(0x1100 | 5));     // a data read, RR clear
+    cpu.step();
+    CHECK_EQ(cpu.halted(), false);
+    CHECK_EQ(regs(cpu).pc, Mem::handler(14));
+    // Traced
+    start010(cpu, mem, 0xa700, {0x3210});
+    mem.w16(Mem::handler(2), 0x4e73);
+    r = regs(cpu);
+    r.a[0] = DATA;
+    cpu.setRegisters(r);
+    mem.clearLog();
+    mem.failAt = 0;
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+    cpu.step(); // RTE, the MOVE, then the trace
+    CHECK_EQ(regs(cpu).pc, Mem::handler(9));
+    CHECK_EQ(mem.r32(SSP - 6), CODE + 2);
+    CHECK_EQ(mem.r16(SSP - 8), 0xa700);
+    // Traced, but not executed: ILLEGAL, whose first stack write failed. No trace after it
+    start010(cpu, mem, 0xa700, {0x4afc});
+    mem.w16(Mem::handler(2), 0x4e73);
+    mem.clearLog();
+    mem.failAt = 0;
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+    CHECK_EQ(mem.r16(regs(cpu).ssp + 32), 0x4afc);
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(4));
+    CHECK_EQ(regs(cpu).ssp, SSP - 8);
+    CHECK_EQ(mem.r16(SSP - 2), 4 * 4);
+    // The handler makes the fault address of a word odd: the rerun is an address error, not a word at an odd address.
+    // A read, a write, a fetch (the prefetch of MOVE.W (A0),D1)
+    for (int write = 0; write < 3; write++) {
+        start010(cpu, mem, 0x2700, {write == 1 ? (uint16_t)0x3081 : (uint16_t)0x3210}); // MOVE.W D1,(A0) / (A0),D1
+        mem.w16(Mem::handler(2), 0x4e73);
+        r = regs(cpu);
+        r.a[0] = DATA;
+        cpu.setRegisters(r);
+        mem.clearLog();
+        mem.failAt = write == 2 ? 1 : 0;
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+        const uint32_t f = regs(cpu).ssp;
+        CHECK_EQ(mem.r32(f + 10), write == 2 ? CODE + 4 : DATA);
+        mem.w32(f + 10, DATA + 1);
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+        CHECK_EQ(mem.r32(regs(cpu).ssp + 10), DATA + 1);
+        CHECK_EQ(mem.r16(regs(cpu).ssp + 8) & 0x3100, write == 0 ? 0x1100 : write == 1 ? 0 : 0x2100);
+    }
+}
+
+// MOVEM to registers (frame kind 4) with An in the list, .W and .L, (A0) and (A0)+: a fault in the read of the third
+// register (A0). The registers loaded before the fault stay loaded, so the handler sees them (the CPU loads them into
+// the register file as it goes, UM 6.3.9.2 lets it continue from there); a register the handler changes that is
+// loaded already keeps the handler's value, one not loaded yet gets the value from memory. Memory to registers is the
+// other direction: the handler's change to a register not stored yet is what the rest of the instruction stores
+void testMovemContinuation() {
+    static FailMem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.cpu = &cpu;
+    const uint16_t kOps[] = {0x4cd0, 0x4c90, 0x4cd8, 0x4c98}; // MOVEM.L / .W (A0) / (A0)+, D1-D2/A0/A2
+    const uint16_t mask = 0x0506;
+    for (uint16_t op : kOps) {
+        const bool lng = (op & 0x40) != 0, post = (op & 0x38) == 0x18;
+        const uint32_t s = lng ? 4 : 2;
+        for (int run = 0; run < 2; run++) {
+            start010(cpu, mem, 0x2700, {op, mask});
+            mem.w16(Mem::handler(2), 0x4e73);
+            for (uint32_t i = 0; i < 16; i++) mem.w16(DATA + 2 * i, (uint16_t)(0x1000 + 0x111 * i));
+            m68k::Registers r = regs(cpu);
+            r.a[0] = DATA;
+            for (int i = 0; i < 8; i++) r.d[i] = 0xd0d0d000u + (uint32_t)i;
+            r.a[2] = 0xa2a2a2a2u;
+            cpu.setRegisters(r);
+            mem.clearLog();
+            if (run == 0) { // without a fault: find the read of the third register
+                cpu.step();
+                const m68k::Registers want = regs(cpu);
+                int third = -1;
+                for (int k = 0; k < mem.count; k++)
+                    if (!mem.log[k].write && mem.log[k].addr == DATA + 2 * s) third = third < 0 ? k : third;
+                CHECK_EQ(third >= 0, true);
+                // With a fault there
+                start010(cpu, mem, 0x2700, {op, mask});
+                mem.w16(Mem::handler(2), 0x4e73);
+                cpu.setRegisters(r);
+                mem.clearLog();
+                mem.failAt = third;
+                cpu.step();
+                CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+                const m68k::Registers h = regs(cpu);
+                CHECK_EQ(mem.r16(h.ssp + 26) & 0x01f7, (2 << 4) | 4); // kind 4, two registers loaded
+                CHECK_EQ(h.d[1], want.d[1]);                         // loaded: the handler sees them
+                CHECK_EQ(h.d[2], want.d[2]);
+                CHECK_EQ(h.a[0], post ? DATA + 2 * s + 2 : DATA); // A0: not loaded yet ((A0)+: as on the 68000)
+                // The handler changes D1 (loaded) and A2 (not loaded yet)
+                m68k::Registers c = h;
+                c.d[1] = 0x11111111;
+                c.a[2] = 0x22222222;
+                cpu.setRegisters(c);
+                cpu.step(); // RTE
+                const m68k::Registers e = regs(cpu);
+                CHECK_EQ(e.pc, want.pc);
+                CHECK_EQ(e.d[1], 0x11111111u);
+                CHECK_EQ(e.d[2], want.d[2]);
+                CHECK_EQ(e.a[0], want.a[0]);
+                CHECK_EQ(e.a[2], want.a[2]);
+                CHECK_EQ(e.ssp, SSP);
+            } else {
+                // Registers to memory, MOVEM D1-D2/A0/A2,(A1): a fault in the third write; the handler changes A2
+                start010(cpu, mem, 0x2700, {(uint16_t)(lng ? 0x48d1 : 0x4891), mask});
+                mem.w16(Mem::handler(2), 0x4e73);
+                m68k::Registers w = regs(cpu); // with this instruction's prefetch
+                for (int i = 0; i < 8; i++) w.d[i] = r.d[i];
+                w.a[0] = DATA;
+                w.a[1] = DATA + 0x100;
+                w.a[2] = r.a[2];
+                cpu.setRegisters(w);
+                mem.clearLog();
+                mem.failAt = lng ? 5 : 3; // the mask, then two writes per long word: the first of A0's
+                cpu.step();
+                CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+                CHECK_EQ(mem.r32(regs(cpu).ssp + 10), DATA + 0x100 + 2 * s);
+                m68k::Registers c = regs(cpu);
+                c.a[2] = 0x22222222;
+                cpu.setRegisters(c);
+                cpu.step(); // RTE
+                CHECK_EQ(regs(cpu).pc, CODE + 4);
+                CHECK_EQ(mem.r16(DATA + 0x100 + 3 * s + s - 2), 0x2222); // A2's low word: the handler's
+                CHECK_EQ(mem.r16(DATA + 0x100 + 2 * s + s - 2), (uint16_t)DATA); // A0
+            }
+        }
+    }
+}
+
+// TAS (A0) with the fault address changed by the handler (RR clear), the read or the write failed: the read and the
+// write of the read-modify-write cycle both go to the new address. UM 6.3.9.2: "If the faulted bus cycle is a
+// read-modify-write, the entire cycle is rerun, whether the fault occurred during the read or the write operation."
+// With RR set: "the entire read-modify-write cycle is assumed to have been completed by software" (testChangedLog and
+// tests/m68010_continuation_test)
+void testTasMovedFault() {
+    static FailMem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.cpu = &cpu;
+    for (int failWrite = 0; failWrite < 2; failWrite++) {
+        start010(cpu, mem, 0x2700, {0x4ad0});
+        mem.w16(Mem::handler(2), 0x4e73);
+        m68k::Registers r = regs(cpu);
+        r.a[0] = DATA;
+        cpu.setRegisters(r);
+        mem.w16(DATA, 0x0100);
+        mem.w16(DATA + 0x10, 0x0200);
+        mem.clearLog();
+        mem.failAt = failWrite ? 1 : 0;
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+        const uint32_t f = regs(cpu).ssp;
+        CHECK_EQ(mem.r32(f + 10), DATA);
+        CHECK_EQ(mem.r16(f + 8) & 0x0800, 0x0800); // RM
+        mem.w32(f + 10, DATA + 0x10);
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, CODE + 2);
+        CHECK_EQ(mem.r16(DATA), 0x0100);      // not written
+        CHECK_EQ(mem.r16(DATA + 0x10), 0x8200); // read and written
+    }
+}
+
+// An address error whose fault address the handler makes even (RR clear): the word is read or written there
+void testAddressErrorMoved() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    for (int write = 0; write < 2; write++) {
+        start010(cpu, mem, 0x2700, {write ? (uint16_t)0x3080 : (uint16_t)0x3010}); // MOVE.W D0,(A0) / (A0),D0
+        mem.w16(Mem::handler(3), 0x4e73);
+        m68k::Registers r = regs(cpu);
+        r.a[0] = DATA + 1;
+        r.d[0] = write ? 0xabcd : 0;
+        cpu.setRegisters(r);
+        mem.w16(DATA + 0x20, 0x1234);
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+        const uint32_t f = regs(cpu).ssp;
+        CHECK_EQ(mem.r32(f + 10), DATA + 1);
+        mem.w32(f + 10, DATA + 0x20);
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, CODE + 2);
+        if (write) CHECK_EQ(mem.r16(DATA + 0x20), 0xabcd);
+        else CHECK_EQ(regs(cpu).d[0] & 0xffff, 0x1234u);
+    }
+}
+
+// An address error of a PC-relative read, run again by RTE with RR clear, faults again in program space: the second
+// frame is the first one (UM 6.3.10: "another address error exception occurs")
+void testAddressErrorAgainPcRelative() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    start010(cpu, mem, 0x2700, {0x303a, 0x0001}); // MOVE.W 1(PC),D0: the operand at CODE + 3
+    mem.w16(Mem::handler(3), 0x4e73);
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+    const uint32_t f = regs(cpu).ssp;
+    const uint16_t ssw = mem.r16(f + 8);
+    CHECK_EQ(ssw & 7, 6u); // supervisor program
+    CHECK_EQ(mem.r32(f + 10), CODE + 3);
+    cpu.step(); // RTE: the read again, the same address error
+    CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+    CHECK_EQ(regs(cpu).ssp, f);
+    CHECK_EQ(mem.r16(f + 8), ssw);
+    CHECK_EQ(mem.r32(f + 10), CODE + 3);
+}
+
+// Fable's and astra's points on the frame and its continuation:
+// - +32 is the instruction's first word also for MOVE.W D0,-(A0), whose write comes after the next opcode is read;
+// - all 32 bits of the fault address are in the frame (24 on the bus);
+// - a long word read at an odd address that the handler did word by word (RR set) is written back with a check;
+// - a MOVE.L whose fault addresses the handler moves (RR clear): each word goes to its moved address;
+// - an interrupt out of STOP whose stacking fails: RTE goes on with the instruction after STOP
+void testFrameDetails() {
+    static FailMem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.cpu = &cpu;
+    // MOVE.W D0,-(A0): a bus error on the write, and an address error
+    for (int odd = 0; odd < 2; odd++) {
+        start010(cpu, mem, 0x2700, {0x3100});
+        mem.w16(Mem::handler(2), 0x4e73);
+        mem.w16(Mem::handler(3), 0x4e73);
+        m68k::Registers r = regs(cpu);
+        r.a[0] = odd ? DATA + 3 : DATA + 2;
+        cpu.setRegisters(r);
+        mem.clearLog();
+        if (!odd) { // the first write
+            cpu.step();
+            int w = -1;
+            for (int k = 0; k < mem.count; k++)
+                if (mem.log[k].write && w < 0) w = k;
+            start010(cpu, mem, 0x2700, {0x3100});
+            mem.w16(Mem::handler(2), 0x4e73);
+            cpu.setRegisters(r);
+            mem.clearLog();
+            mem.failAt = w;
+        }
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(odd ? 3 : 2));
+        CHECK_EQ(mem.r16(regs(cpu).ssp + 32), 0x3100);
+        CHECK_EQ(mem.r32(regs(cpu).ssp + 28), CODE);
+    }
+    // A0 = $FF002001: the frame has $FF002001; moved to $FF003000 (RR clear), the read goes to $003000
+    start010(cpu, mem, 0x2700, {0x3010}); // MOVE.W (A0),D0
+    mem.w16(Mem::handler(3), 0x4e73);
+    m68k::Registers r = regs(cpu);
+    r.a[0] = 0xff002001;
+    r.d[0] = 0;
+    cpu.setRegisters(r);
+    mem.w16(DATA, 0x1234);
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+    uint32_t f = regs(cpu).ssp;
+    CHECK_EQ(mem.r32(f + 10), 0xff002001u);
+    mem.w32(f + 10, 0xff000000u | DATA);
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, CODE + 2);
+    CHECK_EQ(regs(cpu).d[0], 0x1234u);
+    // ADD.L D0,(A0) at an odd address, both reads done by the handler: the write back is an address error (low word
+    // first, as the write of a read-modify-write long word)
+    start010(cpu, mem, 0x2700, {0xd190});
+    mem.w16(Mem::handler(3), 0x4e73);
+    r = regs(cpu);
+    r.a[0] = DATA + 1;
+    r.d[0] = 1;
+    cpu.setRegisters(r);
+    for (int k = 0; k < 2; k++) {
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+        f = regs(cpu).ssp;
+        CHECK_EQ(mem.r32(f + 10), DATA + 1 + 2 * (uint32_t)k);
+        CHECK_EQ(mem.r16(f + 8) & 0x0100, 0x0100); // a read
+        mem.w16(f + 20, (uint16_t)(k ? 0x5678 : 0x1234));
+        mem.w16(f + 8, (uint16_t)(mem.r16(f + 8) | 0x8000));
+    }
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+    f = regs(cpu).ssp;
+    CHECK_EQ(mem.r32(f + 10), DATA + 3);
+    CHECK_EQ(mem.r16(f + 8) & 0x0100, 0); // a write
+    CHECK_EQ(mem.r16(f + 16), 0x5679);    // the low word of $12345678 + 1
+    // MOVE.L D0,(A0) at an odd address, both fault addresses moved by the handler (RR clear)
+    start010(cpu, mem, 0x2700, {0x2080});
+    mem.w16(Mem::handler(3), 0x4e73);
+    r = regs(cpu);
+    r.a[0] = DATA + 1;
+    r.d[0] = 0x11223344;
+    cpu.setRegisters(r);
+    cpu.step();
+    for (int k = 0; k < 2; k++) {
+        CHECK_EQ(regs(cpu).pc, Mem::handler(3));
+        f = regs(cpu).ssp;
+        CHECK_EQ(mem.r32(f + 10), DATA + 1 + 2 * (uint32_t)k);
+        mem.w32(f + 10, DATA + 0x20 + 2 * (uint32_t)k);
+        cpu.step();
+    }
+    CHECK_EQ(regs(cpu).pc, CODE + 2);
+    CHECK_EQ(mem.r32(DATA + 0x20), 0x11223344u);
+    // STOP #$2000, then an interrupt whose first stack write fails; the device drops its request. After the RTE the
+    // CPU runs the NOP after STOP (it does not stop again)
+    start010(cpu, mem, 0x2700, {0x4e72, 0x2000, 0x4e71});
+    mem.w16(Mem::handler(2), 0x4e73);
+    cpu.step(); // STOP
+    CHECK_EQ(cpu.stopped(), true);
+    cpu.setIPL(3);
+    mem.clearLog();
+    mem.failAt = 0;
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+    f = regs(cpu).ssp;
+    CHECK_EQ(mem.r16(f + 26) & 0x020f, 0x0201u); // kind 1, out of STOP
+    CHECK_EQ(mem.r32(f + 28), CODE + 4);
+    cpu.setIPL(0);
+    cpu.step(); // RTE
+    CHECK_EQ(cpu.stopped(), false);
+    CHECK_EQ(regs(cpu).pc, CODE + 4);
+    CHECK_EQ(regs(cpu).prefetch[0], 0x4e71);
+    cpu.step(); // the NOP
+    CHECK_EQ(regs(cpu).pc, CODE + 6);
+    // The same, and RTE's fetch of the instruction after STOP fails (its first word, then its second): the frame is the
+    // same kind 1 frame out of STOP, and its RTE goes on
+    for (int k = 0; k < 2; k++) {
+        start010(cpu, mem, 0x2700, {0x4e72, 0x2000, 0x4e71});
+        mem.w16(Mem::handler(2), 0x4e73);
+        cpu.step();
+        cpu.setIPL(3);
+        mem.clearLog();
+        mem.failAt = 0;
+        cpu.step();
+        cpu.setIPL(0);
+        mem.clearLog();
+        mem.failAt = 26 + k; // RTE reads 26 words of the frame, then the instruction
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+        f = regs(cpu).ssp;
+        CHECK_EQ(mem.r16(f + 26) & 0x020f, 0x0201u);
+        CHECK_EQ(mem.r32(f + 28), CODE + 4);
+        CHECK_EQ(mem.r32(f + 10), CODE + 4 + 2 * (uint32_t)k);
+        CHECK_EQ(mem.r16(f + 8) & 0x2000, 0x2000); // IF
+        CHECK_EQ(mem.r16(f), 0x2000); // the SR after the RTE: STOP's
+        cpu.step(); // RTE
+        CHECK_EQ(regs(cpu).pc, CODE + 4);
+        CHECK_EQ(regs(cpu).sr, 0x2000);
+        CHECK_EQ(regs(cpu).ssp, SSP);
+        cpu.step(); // the NOP
+        CHECK_EQ(regs(cpu).pc, CODE + 6);
+    }
+    // An NMI (level 7, the mask at 7) whose stacking fails: the frame marks it (bit 4 of +26), and after the RTE it is
+    // taken again although IPL has stayed at 7
+    start010(cpu, mem, 0x2700, {0x4e71, 0x4e71});
+    mem.w16(Mem::handler(2), 0x4e73);
+    cpu.setIPL(7);
+    mem.clearLog();
+    mem.failAt = 0;
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+    f = regs(cpu).ssp;
+    CHECK_EQ(mem.r16(f + 26) & 0x021f, 0x0011u);
+    cpu.step(); // RTE
+    CHECK_EQ(regs(cpu).pc, CODE);
+    cpu.step(); // the NMI again
+    CHECK_EQ(regs(cpu).pc, Mem::handler(31));
+    cpu.setIPL(0);
+    // The same, and the device drops its request before the RTE: the NMI is lost
+    start010(cpu, mem, 0x2700, {0x4e71, 0x4e71});
+    mem.w16(Mem::handler(2), 0x4e73);
+    cpu.step(); // a NOP at IPL 0, so that 7 is an edge
+    cpu.setIPL(7);
+    mem.clearLog();
+    mem.failAt = 0;
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+    CHECK_EQ(mem.r16(regs(cpu).ssp + 26) & 0x021f, 0x0011u);
+    cpu.setIPL(0);
+    cpu.step(); // RTE
+    CHECK_EQ(regs(cpu).pc, CODE + 2);
+    cpu.step(); // the NOP
+    CHECK_EQ(regs(cpu).pc, CODE + 4);
+    // The same out of STOP #$2700, and RTE's fetch after STOP fails too: the second frame keeps both marks
+    start010(cpu, mem, 0x2700, {0x4e72, 0x2700, 0x4e71});
+    mem.w16(Mem::handler(2), 0x4e73);
+    cpu.step();
+    cpu.setIPL(7);
+    mem.clearLog();
+    mem.failAt = 0;
+    cpu.step();
+    CHECK_EQ(mem.r16(regs(cpu).ssp + 26) & 0x021f, 0x0211u);
+    mem.clearLog();
+    mem.failAt = 26;
+    cpu.step(); // RTE: its fetch fails
+    CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+    CHECK_EQ(mem.r16(regs(cpu).ssp + 26) & 0x021f, 0x0211u);
+    cpu.step(); // RTE
+    CHECK_EQ(regs(cpu).pc, CODE + 4);
+    cpu.step(); // the NMI again
+    CHECK_EQ(regs(cpu).pc, Mem::handler(31));
+    cpu.setIPL(0);
 }
 
 } // namespace
@@ -1067,6 +2011,18 @@ int main() {
     testMovesCallbacks();
     testBkpt();
     testClrOdd();
+    testFrame8();
+    testContinuationBetween();
+    testForgedFrame();
+    testContinuationOddLong();
+    testChangedLog();
+    testRteNesting();
+    testMovemContinuation();
+    testTasMovedFault();
+    testAddressErrorMoved();
+    testAddressErrorAgainPcRelative();
+    testFrameDetails();
+    testRteSecondFault();
     printf(failures ? "FAILED (%d failures)\n" : "PASSED (%d failures)\n", failures);
     return failures ? 1 : 0;
 }
