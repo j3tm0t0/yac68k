@@ -5708,6 +5708,10 @@
 + const uint16_t imm = irc_;
 @ m68060/mmu_test
 
+[MC68060 access error: an interrupt of level 7 whose vector cannot be read is lost with mask 7]
+- if (interrupt == 7 && imask_ == 7) nmiPending_ = true;
+@ m68060/mmu_test
+
 [MC68060 access error: the address of the extension word]
 - if (fslw & FSLW_IO) addr = frameInstr_;
 @ m68060/mmu_test

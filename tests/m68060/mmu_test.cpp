@@ -762,11 +762,12 @@ void testBusErrors() {
         t.frame(now, kCode, kW1 | kLong | kFc5 | kWe | (part ? kMa | kTtr : 0), 0x00fffffe);
     }
 
-    for (int level = 3; level <= 7; level += 4) {
-        NAME("an interrupt of level %d whose vector cannot be read comes again after RTE", level);
+    for (int i = 0; i < 3; i++) {
+        const int level = i ? 7 : 3, mask = i == 2 ? 7 : 0; // level 7 comes again also with mask 7
+        NAME("an interrupt of level %d, mask %d, whose vector cannot be read comes again after RTE", level, mask);
         const uint32_t vector = 4 * (24 + (uint32_t)level), other = 0x3000;
         runWords({0x4e71, 0x4e71, 0x4e71}, 1, 0);
-        t.r.sr = 0x2000;
+        t.r.sr = 0x2000u | (uint32_t)mask << 8;
         t.cpu.setRegisters(t.r);
         put(t.bus.ram, vector, 4, other);
         put(t.bus.ram, kHandler, 2, 0x4e73); // RTE
@@ -780,7 +781,7 @@ void testBusErrors() {
         check("SR in the handler", now.sr, 0x2000u | (uint32_t)level << 8);
         t.cpu.step();
         t.cpu.getRegisters(now);
-        for (int i = 0; i < 2 && now.pc != other; i++) {
+        for (int k = 0; k < 2 && now.pc != other; k++) {
             t.cpu.step();
             t.cpu.getRegisters(now);
         }
