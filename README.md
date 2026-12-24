@@ -381,8 +381,10 @@ differences:
   - Reset clears E, F and all entries (UM 4-3). A change of model clears the entries.
   - The entries are saved apart from `CpuState`: `saveCacheState()` / `loadCacheState()` with `m68k::CacheState`
     (its own `VERSION`); restore them after `loadState()`. The holding register and CDIS are in `CpuState`.
-  - A bus error while a long word is fetched leaves the entry as it was; the exception is taken at once (taking it
-    only when the word is used comes with the bus error frames).
+  - A bus error while a long word is fetched for the cache marks its entry invalid (UM 5-56), whatever it held. With
+    F = 1, E = 0 or CDIS asserted the cache would not store the long word, and the entry stays as it was (a choice:
+    the manual names only the fill). The exception is taken at once (taking it only when the word is used comes with
+    the bus error frames).
 - CALLM and RTM (UM 9.7 to 9.8.2 on 9-15 to 9-20; PRM 4-64, 4-167), with module descriptors and frames of type $00
   and $01. Type $01 talks to the access control hardware through `Bus::cpuSpaceRead()` / `cpuSpaceWrite()` in CPU
   space type 1 (Figure 9-13): CAL at `$10000`, the access status at `$10004`, IAL at `$10008` and DAL at `$1000C`
@@ -613,6 +615,12 @@ third edition, "UM30"):
   - A root pointer with DT = 1 maps the logical address to its table address plus the page address bits of the logical
     address; the bits of the table address below the page size have no effect, as the processor "internally calculates
     an ATC entry (page descriptor) ... within the current page" (UM30 9-53) and an ATC entry holds a page frame only.
+  - Speed: once an access has used an ATC entry, the next ones to the page usually find it with one compare (a hint
+    of 64 places; two pages that share a place are searched for as before). They go straight to the host memory if the
+    page is a [fast page](#fast-pages) with a 32-bit port; for writes its `read` and `write` pointers have to be the
+    same. This changes no result: the clocks, faults, ATC history bits and Bus calls stay. A call of `setFastPage()`,
+    `setFastPage32()`, `clearFastPages()`, `setBusClass()`, `setPageClass()` or `setExtension()` makes the next access to
+    each page take the longer way once.
 - 32 address bits on the bus, as the 68020.
 - Not yet: the bus error frames of the 68030 (a fault stacks the 68000's frame for now, as the 68020 does; if the
   `Bus` reports it, with the address given to `Cpu::busError()`, which is the physical one), the cache contents in
