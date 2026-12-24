@@ -520,7 +520,7 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     This is a choice.
   - A bus error in the middle of the dialog (after the first access), also on an instruction fetch, is taken at once:
     $B with an empty log, whose RTE is a format error, as the accesses to the coprocessor are not logged. Not yet:
-    continuing an instruction after it.
+    continuing an instruction after it (#222).
 - Not yet: CALLM and RTM, and the 68020 timing (the new instructions and the exceptions take only their
   bus cycles and the internal cycles of the 68010, and a cache hit takes none; until then every 68020 instruction takes
   at least 2 clocks, the shortest cache-case time in UM section 8, so that a loop served by the cache still advances
