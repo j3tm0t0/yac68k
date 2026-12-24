@@ -106,6 +106,8 @@ template <int MODEL> bool Core<MODEL>::copFirstAccess(int cir, bool write, uint3
 template <int MODEL> uint32_t Core<MODEL>::copRead(int cir, int size) {
     cycles_ += 4;
     const uint32_t a = copAddr(cir);
+    opAddr_ = a; // for the frame of a bus error (src/m68020_fault.inc)
+    opSize_ = (uint8_t)size;
     uint32_t v = 0;
     if (!bus_->cpuSpaceRead(a, size, v)) busError(a, false, 7);
     return size == 4 ? v : v & ((1u << (8 * size)) - 1);
@@ -114,6 +116,8 @@ template <int MODEL> uint32_t Core<MODEL>::copRead(int cir, int size) {
 template <int MODEL> void Core<MODEL>::copWrite(int cir, int size, uint32_t v) {
     cycles_ += 4;
     const uint32_t a = copAddr(cir);
+    opAddr_ = a; // for the frame of a bus error (src/m68020_fault.inc)
+    opSize_ = (uint8_t)size;
     if (!bus_->cpuSpaceWrite(a, size, size == 4 ? v : v & ((1u << (8 * size)) - 1))) busError(a, true, 7);
 }
 
@@ -192,6 +196,7 @@ template <int MODEL> void Core<MODEL>::rteCop(uint32_t sp, uint32_t hi, uint32_t
     // operation word is read too (copIrc_), so that Registers shows the instruction from its start while it waits
     setFaultPc(pc_ + 2); // as jump() of the other RTEs (nothing set it before in this RTE)
     flowChanged();       // RTE loads the PC: the holding register is emptied, and T0 sees a change of flow
+    copDialog_ = true;   // a bus error on these fetches is one in the dialog (src/m68020_fault.inc, #222)
     copIrc_ = fetch(pc + 2);
     pc_ = scan - 2;
     ird_ = op;
@@ -306,6 +311,7 @@ template <int MODEL> void Core<MODEL>::copResume() {
     else
         copDialog();
     if ((t1 || t0) && !noTrace_) exception(9, pc_, 4);
+    if (!copState_ && pipeFault_) pipeBoundary020(); // the end of the instruction, as in execOne()
 }
 
 // The end of a general instruction: the next instruction is at the scanPC

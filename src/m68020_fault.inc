@@ -546,7 +546,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
         fits = false;
         logN = 0;
     }
-    const int kind = !inInstr ? 1 : again ? 3 : !fits ? 2 : inMovem ? 4 : locked ? 5 : 0;
+    const int kind = dialog ? 2 : !inInstr ? 1 : again ? 3 : !fits ? 2 : inMovem ? 4 : locked ? 5 : 0;
     const uint16_t snapSr = startSR();
     // The stack pointers at the start (S and M from the SR then) and now: USP, the SSP that M selects now (the frame
     // goes there: a fault does not change M), and the other SSP
@@ -579,13 +579,13 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     }
     const uint32_t delta = (kind == 4 && wasSuper && movemA7_ ? here : startHere) - a_[7];
     // The faulted operand: the bytes still to do (SIZE), where they start, and those done
-    const int rest = data ? opSize_ - opDone_ : 0;
-    const uint32_t faultAddr = data ? (opAddr_ + opDone_) & busMask() : 0;
+    const int rest = data ? opSize_ - opDone_ : cir ? opSize_ : 0;
+    const uint32_t faultAddr = data ? (opAddr_ + opDone_) & busMask() : cir ? opAddr_ : 0;
     uint16_t ssw = 0x1000; // RB: stage B is not modelled (its image is 0)
     if (data) {
         ssw |= (uint16_t)(0x0100 | (locked ? 0x80 : 0) | (opWrite_ ? 0 : 0x40) | (rest & 3) << 4 | opFc_);
     } else if (cir) {
-        ssw |= (uint16_t)(0x0100 | (write ? 0 : 0x40) | 7); // DF, RW, FC 7
+        ssw |= (uint16_t)(0x0100 | (write ? 0 : 0x40) | (rest & 3) << 4 | 7); // DF, RW, SIZE, FC 7
     } else if (inInstr) {
         ssw |= 0xa000; // FC, RC: an instruction fetch (run again by the rerun)
     }

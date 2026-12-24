@@ -43,7 +43,14 @@ struct B : Bus {
     uint8_t tasRead(uint32_t a, int fc) override { curSize = 1; hit(a, false, fc); return m[a & 0xfffff]; }
     void tasWrite(uint32_t a, uint8_t v, int fc) override { curSize = 1; hit(a, true, fc); m[a & 0xfffff] = v; }
     int portWidth(uint32_t, int) override { return width; }
-    bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override { curSize = size; hit(a, false, 7); v = cpuReg; return true; }
+    std::vector<uint16_t> resp; // scripted replies of a coprocessor's response register ($xx000 in CPU space)
+    size_t respPos = 0;
+    bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override {
+        curSize = size; hit(a, false, 7);
+        v = cpuReg;
+        if ((a & 0xf0000) == 0x20000 && (a & 0x1fff) == 0 && respPos < resp.size()) v = resp[respPos++];
+        return true;
+    }
     bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override { curSize = size; hit(a, true, 7); cpuReg = v; return true; }
     void w16(uint32_t a, uint16_t v) { m[a & 0xfffff] = v >> 8; m[(a + 1) & 0xfffff] = (uint8_t)v; }
     void w32(uint32_t a, uint32_t v) { w16(a, v >> 16); w16(a + 2, (uint16_t)v); }
@@ -59,6 +66,7 @@ static Model gModel = Model::M68020;
 static uint32_t gSspHigh = 0; // A31-A24 of the SSPs (the 68EC020 does not put them on the bus)
 static void setup(const Test& t, uint16_t sr, int width) {
     memset(b.m, 0, sizeof b.m);
+    b.resp.clear(); b.respPos = 0; b.failProg = 0;
     for (uint32_t i = 0; i < 0x2000; i++) b.m[0x20000 + i] = (uint8_t)(i * 7 + 3);
     b.w32(0x21000 + t.a1off, 0x22000); // a pointer for memory indirect
     for (int v = 2; v < 64; v++) b.w32(v * 4, HANDLER + v * 16);
@@ -747,12 +755,69 @@ int main() {
         Registers q; cpu.getRegisters(q);
         const uint32_t sp = q.ssp;
         cases++;
-        if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || (b.r16(sp + 0xa) & 0x01c7) != 0x0147 || (b.r16(sp + 0x28) >> 8) != 0) {
-            printf("  coprocessor dialog: pc %x format %04x ssw %04x log %x\n", q.pc, b.r16(sp + 6), b.r16(sp + 0xa), b.r16(sp + 0x28)); fails++;
+        // (the response register of coprocessor 1, a word: SIZE 2; the fault address that of the register)
+        if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || b.r16(sp + 0xa) != 0x1167 || b.r32(sp + 0x10) != 0x22000 || (b.r16(sp + 0x28) >> 8) != 0) {
+            printf("  coprocessor dialog: pc %x format %04x ssw %04x address %x log %x\n", q.pc, b.r16(sp + 6), b.r16(sp + 0xa), b.r32(sp + 0x10), b.r16(sp + 0x28)); fails++;
         } else {
             cpu.step();
             cpu.getRegisters(q);
             if (q.pc != HANDLER + 14 * 16 || q.ssp != sp - 8) { printf("  coprocessor dialog, RTE: pc %x ssp %x\n", q.pc, q.ssp); fails++; }
+        }
+    }
+    // A coprocessor instruction that waits (busy, interrupts allowed) and an interrupt: a fault on the interrupt's
+    // frame is one in the dialog (format error at its RTE, #222), not a return to the command word as an opcode
+    {
+        Test t = {"cpGEN busy", {0xf200, 0x1234}, 0, 0};
+        setup(t, 0x2000, 32);
+        b.resp = {0x8900, 0x0802};
+        cpu.step(); // the command, busy: it waits
+        CpuState st; cpu.saveState(st);
+        cases++;
+        if (st.copState != 1) { printf("  cop wait: copState %d\n", st.copState); fails++; }
+        else {
+            cpu.setIPL(3);
+            b.failAt = 1; b.dataCalls = 0;
+            cpu.step();
+            cpu.setIPL(0);
+            Registers q; cpu.getRegisters(q);
+            const uint32_t sp = q.ssp;
+            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || (b.r16(sp + 8) & 7) != 2) {
+                printf("  cop wait, interrupt frame: pc %x format %04x internal %04x\n", q.pc, b.r16(sp + 6), b.r16(sp + 8)); fails++;
+            } else {
+                cpu.step();
+                cpu.getRegisters(q);
+                if (q.pc != HANDLER + 14 * 16) { printf("  cop wait, interrupt frame, RTE: pc %x\n", q.pc); fails++; }
+            }
+        }
+        // RTE of frame $9 whose fetch of the instruction fails: taken at once, the dialog not left waiting
+        cases++;
+        setup(t, 0x2000, 32);
+        b.resp = {0x8900, 0x0802};
+        b.w32(27 * 4, 0x3800); b.w16(0x3800, 0x4e73);
+        cpu.step();
+        cpu.setIPL(3);
+        cpu.step(); // frame $9, the handler (RTE)
+        cpu.setIPL(0);
+        Registers q; cpu.getRegisters(q);
+        if (q.pc != 0x3800) { printf("  cop frame 9: pc %x\n", q.pc); fails++; }
+        else {
+            b.failProg = 0x1000;
+            cpu.step(); // RTE: the fetch of the instruction's long word fails
+            cpu.getRegisters(q);
+            cpu.saveState(st);
+            if (q.pc != HANDLER + 32 || b.r16(q.ssp + 6) != 0xb008 || st.copState != 0) {
+                printf("  cop frame 9, failed fetch: pc %x format %04x copState %d\n", q.pc, b.r16(q.ssp + 6), st.copState); fails++;
+            }
+        }
+        // A coprocessor branch that ends in a later step at an odd target: $A at the end of that step
+        cases++;
+        Test t2 = {"cpBcc.W odd", {0xf280, 0x0005}, 0, 0};
+        setup(t2, 0x2000, 32);
+        b.resp = {0x8900, 0x0801};
+        cpu.step(); cpu.step();
+        cpu.getRegisters(q);
+        if (q.pc != HANDLER + 3 * 16 || b.r16(q.ssp + 6) != 0xa00c || b.r32(q.ssp + 2) != 0x1007) {
+            printf("  cop branch to an odd target: pc %x format %04x pc %x\n", q.pc, b.r16(q.ssp + 6), b.r32(q.ssp + 2)); fails++;
         }
     }
     // An extension word that the instruction takes from IRC without readExt(), whose fetch failed: $B before it is used

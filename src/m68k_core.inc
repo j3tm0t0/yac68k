@@ -752,11 +752,11 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         idle(4);
         return ATTEND_DONE;
     }
-    if (MODEL >= 2 && pipeFault_ && pipeBoundary020()) return ATTEND_DONE; // src/m68020_fault.inc
-    if (MODEL >= 2 && copState_) { // the next step of a coprocessor instruction (src/m68020_cop.inc)
-        copResume();
+    if (MODEL >= 2 && copState_) { // the next step of a coprocessor instruction (src/m68020_cop.inc), which ends
+        copResume();               // with the checks of the instruction boundary
         return ATTEND_DONE;
     }
+    if (MODEL >= 2 && pipeFault_ && pipeBoundary020()) return ATTEND_DONE; // src/m68020_fault.inc
     return ATTEND_EXECUTE;
 }
 

@@ -101,6 +101,7 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
     const bool cop = copState_ == COP_RESPONSE;
     copState_ = COP_NONE;
     beginSnap020(); // a bus error on the frame: RTE goes back to the next instruction
+    copDialog_ = cop; // (or, during that dialog, is a format error: src/m68020_fault.inc, #222)
     setFaultPc(pc_);
     const uint16_t old = getSR();
     saveSys();
@@ -137,7 +138,9 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
         a_[7] -= 8;
         writeFrame020(1, vec, (uint16_t)(old | 0x2000), cop ? pc_ + 2 : pc_); // frame $9: the scanPC
     }
-    jumpVector(read<4>(vectorAddress(vec)));
+    const uint32_t handler = read<4>(vectorAddress(vec));
+    copDialog_ = false; // frame $9 is written: the dialog is in it
+    jumpVector(handler);
 }
 
 // RTE on the 68020 (UM 6.1.12, Figure 6-7), in supervisor mode. Reads the SR, PC and format word as two long words.
