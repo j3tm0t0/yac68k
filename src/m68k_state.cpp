@@ -348,10 +348,11 @@ bool CpuCore::validState(const CpuState& s) {
         if (s.copState == COP_RESTORE && (s.copInterrupts || !s.sflag || (s.copInternal & ~(COP_T1 | COP_T0)) != 0))
             return false;
     }
-    // Loop mode: the 68010 only, the fields 0 outside it; in it, a loopable instruction, and IRD holds it or the DBcc
+    // Loop mode: the 68010 only, the fields 0 outside it; in it, a loopable instruction, and IRD holds the DBcc, or the
+    // instruction with the DBcc in IRC
     if (s.model != Model::M68010 || !s.loopActive) {
         if (s.loopActive || s.loopOp != 0 || s.loopStart != 0) return false;
-    } else if (!loopable(s.loopOp) || (s.ird != s.loopOp && (s.ird & 0xf0f8) != 0x50c8)) {
+    } else if (!loopable(s.loopOp) || (s.ird == s.loopOp ? (s.irc & 0xf0f8) != 0x50c8 : (s.ird & 0xf0f8) != 0x50c8)) {
         return false;
     }
     return true;

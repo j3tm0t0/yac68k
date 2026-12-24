@@ -1679,8 +1679,8 @@
 @ m68010_test
 
 [68010 loop mode: loadState() takes a loop state whose instruction is not loopable]
-- } else if (!loopable(s.loopOp) || (s.ird != s.loopOp && (s.ird & 0xf0f8) != 0x50c8)) {
-+ } else if (false) {
+- } else if (!loopable(s.loopOp) || (s.ird == s.loopOp ? (s.irc & 0xf0f8) != 0x50c8 : (s.ird & 0xf0f8) != 0x50c8)) {
++ } else if (s.ird == s.loopOp ? (s.irc & 0xf0f8) != 0x50c8 : (s.ird & 0xf0f8) != 0x50c8) {
 @ m68010_test
 
 [68010 loop mode: an interrupt before loop mode waits for the DBcc]
@@ -1852,3 +1852,24 @@
 - const uint32_t format = first >> 8 & 0xff;
 + const uint32_t format = first >> 16 & 0xff;
 @ fpu_060_test
+
+[68010: a fault while RTE takes the format error for a frame gives kind 2, with RTE's reads as a log]
+- ((traceAgain || fromStop) && frameKind != 1) || loopBad) {
++ ((traceAgain || fromStop) && frameKind != 1) || loopBad) {
++ istate_ &= ~IS_RESTART;
+@ m68010_test
+
+[68010: after a made-up RM frame on another instruction than TAS, a read goes to the fault address of an earlier frame]
+- if (faultMode_ == FAULT_SKIP_WRITE) faultAddr_ = addr;
++ (void)0;
+@ m68010_test
+
+[68010 loop mode: loadState() takes the looped instruction in IRD without a DBcc in IRC]
+- } else if (!loopable(s.loopOp) || (s.ird == s.loopOp ? (s.irc & 0xf0f8) != 0x50c8 : (s.ird & 0xf0f8) != 0x50c8)) {
++ } else if (!loopable(s.loopOp) || (s.ird == s.loopOp ? false : (s.ird & 0xf0f8) != 0x50c8)) {
+@ m68010_test
+
+[68010 loop mode: RTE takes a frame of the looped instruction without a DBcc in IRC]
+- (looped == w[2] && (w[3] & 0xf0f8) != 0x50c8));
++ false);
+@ m68010_test

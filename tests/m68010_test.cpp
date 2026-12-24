@@ -1499,6 +1499,59 @@ void testForgedFrame() {
         CHECK_EQ(regs(cpu).ssp, F8 - 8);
         CHECK_EQ(mem.r16(F8 - 2), 14 * 4);
     }
+    // A bus error on each write of the format error's frame (kind 5 above): the RTE has changed nothing, so its frame
+    // is kind 3 (not kind 2 with RTE's own 26 reads as a log), and the RTE of that frame runs it again whole
+    for (int write = 0; write < 4; write++) {
+        start010(cpu, mem, 0x2700, {0x3210});
+        m68k::Registers r = regs(cpu);
+        r.a[0] = DATA;
+        cpu.setRegisters(r);
+        mem.w16(Mem::handler(2), 0x4e73);
+        mem.clearLog();
+        mem.failAt = 0;
+        cpu.step();
+        mem.w16(F8 + 26, (uint16_t)((mem.r16(F8 + 26) & 0xfff8) | 5));
+        mem.clearLog();
+        mem.failAt = 26 + write; // the RTE's 26 reads, then the format error's writes
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(2));
+        const uint32_t f = regs(cpu).ssp;
+        CHECK_EQ(mem.r16(f + 8) & 0x0100, 0u); // a write
+        CHECK_EQ(mem.r16(f + 26) & 7, 3u);
+        CHECK_EQ(mem.r32(f + 28), Mem::handler(2)); // the RTE
+        cpu.step(); // RTE of the bus error: the next step runs the RTE again
+        CHECK_EQ(regs(cpu).ssp, F8);
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(14));
+        CHECK_EQ(regs(cpu).ssp, F8 - 8);
+    }
+}
+
+// A frame made up with RR and RM set on an instruction that is not TAS: the handler did the read, and the next read is
+// the instruction's own (not one at the fault address of an earlier frame)
+void testForgedRmFrame() {
+    static FailMem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.cpu = &cpu;
+    start010(cpu, mem, 0x2700, {0xb348}); // CMPM.W (A0)+,(A1)+
+    m68k::Registers r = regs(cpu);
+    r.a[0] = DATA;
+    r.a[1] = DATA + 0x10;
+    cpu.setRegisters(r);
+    mem.w16(DATA, 0x1111);
+    mem.w16(DATA + 0x10, 0x2222);
+    mem.w16(Mem::handler(2), 0x4e73);
+    mem.clearLog();
+    mem.failAt = 0; // the read of (A0)
+    cpu.step();
+    CHECK_EQ(regs(cpu).ssp, F8);
+    mem.w16(F8 + 8, (uint16_t)(mem.r16(F8 + 8) | 0x8800)); // RR, RM
+    mem.w16(F8 + 20, 0x2222);
+    cpu.step(); // RTE
+    CHECK_EQ(regs(cpu).pc, CODE + 2);
+    CHECK_EQ(regs(cpu).a[0], DATA + 2);
+    CHECK_EQ(regs(cpu).a[1], DATA + 0x12);
+    CHECK_EQ(regs(cpu).sr & 4, 4); // Z: $2222 - $2222
 }
 
 // MOVE.L to an odd address, the handler doing each word and setting RR: the second word faults in its turn (low word
@@ -2065,13 +2118,14 @@ void testLoopState() {
     CHECK_EQ(st.loopActive, true);
     CHECK_EQ(st.loopOp, 0x32d8u);
     CHECK_EQ(st.ird, 0x51ceu);
-    for (int c = 0; c < 6; c++) {
+    for (int c = 0; c < 7; c++) {
         m68k::CpuState t = st;
         if (c == 1) t.loopOp = 0x4ef9; // JMP
         if (c == 2) t.ird = 0x4e71;
-        if (c == 3) t.ird = t.loopOp; // the start of a pass
+        if (c == 3) t.ird = t.loopOp, t.irc = 0x51ce; // the start of a pass
         if (c == 4) t.loopActive = false;
         if (c == 5) t.loopActive = false, t.loopOp = 0, t.loopStart = 0;
+        if (c == 6) t.ird = t.loopOp, t.irc = 0x4e71; // the instruction, but no DBcc after it
         CHECK_EQ(cpu.loadState(t), c == 0 || c == 3 || c == 5);
     }
 }
@@ -2145,6 +2199,38 @@ void testLoopClocks() {
     cpu.setIPL(0);
 }
 
+// A loop that ends in pass 1, the first pass in loop mode: by the count (D6 = 1) or by the condition (DBEQ, the second
+// word moved is 0). The pass has the "terminated" clocks of Table 9-3 (count expired 18, cc true 20) and reads only
+// the two words after the DBcc
+void testLoopEndsInPass1() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    for (int cc = 0; cc < 2; cc++) {
+        startLoop(cpu, mem, 0xfffc);
+        if (cc) mem.w16(CODE + 2, 0x57ce); // DBEQ D6
+        mem.w16(DATA, 0x1234);
+        mem.w16(DATA + 2, cc ? 0 : 0x5678);
+        m68k::Registers r = regs(cpu);
+        r.d[6] = cc ? 5 : 1;
+        r.prefetch[1] = mem.r16(CODE + 2); // the DBcc
+        cpu.setRegisters(r);
+        cpu.step();
+        cpu.step(); // pass 0: the DBcc branches back, loop mode starts
+        mem.clearLog();
+        const uint64_t at = cpu.cycles();
+        cpu.step();
+        cpu.step(); // pass 1: the MOVE and the DBcc that ends the loop
+        CHECK_EQ(cpu.cycles() - at, (cc ? 20u : 18u));
+        CHECK_EQ(regs(cpu).pc, CODE + 6);
+        CHECK_EQ(regs(cpu).d[6] & 0xffff, (cc ? 4u : 0xffffu));
+        CHECK_EQ(mem.readAt(CODE), false);
+        CHECK_EQ(mem.readAt(CODE + 2), false);
+        CHECK_EQ(mem.readAt(CODE + 4), false);
+        CHECK_EQ(mem.readAt(CODE + 6) && mem.readAt(CODE + 8), true);
+        CHECK_EQ(mem.r16(DATA + 0x102), (cc ? 0u : 0x5678u));
+    }
+}
+
 // setModel() ends the loop: the state of the other model is valid, and back on the 68010 the loop reads its words again
 void testLoopSetModel() {
     static Mem mem;
@@ -2199,19 +2285,20 @@ void testLoopChangedCode() {
     CHECK_EQ(regs(cpu).pc, CODE + 6);
 }
 
-// A frame of a fault in loop mode: RTE takes the loop state (bit 14 at +26) only for a loopable instruction, or the
-// DBcc after one (its looped instruction at +56); bit 15 must be 0
+// A frame of a fault in loop mode: RTE takes the loop state (bit 14 at +26) only for a loopable instruction with the
+// DBcc in IRC (+34), or the DBcc after one (its looped instruction at +56); bit 15 must be 0
 void testLoopFrame() {
     static FailMem mem;
     static m68k::Cpu cpu(&mem);
     mem.cpu = &cpu;
     struct Change {
-        uint16_t version, op, last;
+        uint16_t version, op, last, irc;
         bool ok;
     };
-    const Change kChanges[] = {{0x4000, 0x32d8, 0, true},    {0x8000, 0x32d8, 0, false},   {0xc000, 0x32d8, 0, false},
-                               {0x4000, 0x4e71, 0, false},   {0x4000, 0x51ce, 0x32d8, true},
-                               {0x8000, 0x51ce, 0x32d8, false}};
+    const Change kChanges[] = {{0x4000, 0x32d8, 0, 0x51ce, true},       {0x8000, 0x32d8, 0, 0x51ce, false},
+                               {0xc000, 0x32d8, 0, 0x51ce, false},      {0x4000, 0x4e71, 0, 0x51ce, false},
+                               {0x4000, 0x32d8, 0, 0x4e71, false},      {0x4000, 0x51ce, 0x32d8, 0xfffc, true},
+                               {0x8000, 0x51ce, 0x32d8, 0xfffc, false}};
     for (const Change& c : kChanges) {
         startLoop(cpu, mem, 0xfffc);
         mem.w16(Mem::handler(2), 0x4e73);
@@ -2221,6 +2308,7 @@ void testLoopFrame() {
         CHECK_EQ(regs(cpu).ssp, F8);
         mem.w16(F8 + 26, (uint16_t)(mem.r16(F8 + 26) | c.version));
         mem.w16(F8 + 32, c.op);
+        mem.w16(F8 + 34, c.irc); // IRC: after the looped instruction, its DBcc
         mem.w16(F8 + 56, c.last);
         cpu.step(); // RTE
         CHECK_EQ(regs(cpu).pc == Mem::handler(14), !c.ok);
@@ -2252,6 +2340,7 @@ int main() {
     testFrame8();
     testContinuationBetween();
     testForgedFrame();
+    testForgedRmFrame();
     testContinuationOddLong();
     testChangedLog();
     testRteNesting();
@@ -2264,6 +2353,7 @@ int main() {
     testLoopState();
     testLoopable();
     testLoopClocks();
+    testLoopEndsInPass1();
     testLoopSetModel();
     testLoopChangedCode();
     testLoopFrame();
