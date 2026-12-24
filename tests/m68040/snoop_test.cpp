@@ -316,6 +316,7 @@ void testOther() {
         expect("cacheSnoopRead()", cpu.cacheSnoopRead(0, 0xffffffff));
         expect("cacheSnoopWrite()", cpu.cacheSnoopWrite(0, 0xffffffff));
         check("calls", (unsigned)(mem.count + mem.fetches), 0);
+        expect("hasDirtyCacheLines()", !cpu.hasDirtyCacheLines());
         check("setCacheDisabled()", cpu.setCacheDisabled(true), model == m68k::Model::M68020);
         cpu.setCacheDisabled(false);
     }
