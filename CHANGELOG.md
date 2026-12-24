@@ -76,6 +76,8 @@ the changes listed under "Unreleased".
 - The README has a section on the 68020 ([MC68020](README.md#mc68020)): how to switch it on, how it calls the Bus,
   what is exact and what is approximate, and a list of its choices. `examples/m68020.cpp` runs a program with the
   instruction cache off and on; `yac68k_bench` takes a model (`68010`, `68020`, `68020c`) as its last argument (#45).
+- The 68020's overlap after a write (`CpuState::overlap`) is cleared by `setRegisters()` and by a change of model,
+  also between the 68020 and the 68EC020; `loadState()` takes the state's value (#45).
 
 ## 1.0.0 (2026-12-24)
 

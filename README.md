@@ -413,7 +413,8 @@ an interrupt or a trace) when it ends:
 
 Wait states are added to `cycles()` when their bus cycle happens. In a Bus call during an instruction, `cycles()` is
 the time at the start of the instruction plus the wait states so far. The overlap is part of the CPU state
-(`CpuState::overlap`); `setRegisters()` keeps it.
+(`CpuState::overlap`). `setRegisters()` and a change of model clear it, as they start a new instruction stream in which
+no write of the old one can be pending; `loadState()` takes the state's value.
 
 - The examples of UM 8-4 to 8-11 (Table 8-1: `MOVE.L D4,(A1)+`, `ADD.L D4,D5`, `MOVE.L (A1),-(A2)`,
   `ADD.L D5,D6`; 32-bit memory) in clocks, for each instruction:

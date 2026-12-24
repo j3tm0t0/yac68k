@@ -62,6 +62,7 @@ void CpuCore::setRegisters(const Registers& r) {
     halted_ = stopped_ = false;
     loopActive_ = false; // the next pass of a loop reads its words again
     copState_ = COP_NONE; // a coprocessor instruction that waited is given up: the registers say what runs next
+    t020_.carry = 0;      // 68020: a new instruction stream, so no write of the old one overlaps the next instruction
     updateAttention();
     inGroup0_ = false;
     faultPcSet_ = false;
@@ -292,7 +293,7 @@ void CpuCore::saveState(CpuState& s) const {
     s.holdData = holdData_;
     s.holdValid = (holdKey_ & HOLD_VALID) != 0;
     s.cacheDisabled = cacheDisabled_;
-    s.overlap = model_ == Model::M68020 || model_ == Model::M68EC020 ? t020_.carry : 0; // setModel() keeps it between the 68020 and 68EC020 only
+    s.overlap = model_ == Model::M68020 || model_ == Model::M68EC020 ? t020_.carry : 0; // 0 for the other models
     const bool cop = copState_ != COP_NONE; // the other fields only matter while it waits
     s.copState = copState_;
     s.copInterrupts = cop && copInterrupts_;
