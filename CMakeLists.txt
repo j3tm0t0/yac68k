@@ -240,6 +240,18 @@ if(YAC68K_BUILD_TESTS)
     target_link_libraries(yac68k_m68020_cas_test PRIVATE yac68k::yac68k)
     add_test(NAME m68020_cas_test COMMAND yac68k_m68020_cas_test)
   endif()
+  if(YAC68K_WITH_68030)
+    # The MC68030's address translation: TTx, the table search and the ATC, against lists computed from UM30 section 9
+    add_executable(yac68k_m68030_translation_test tests/m68030/translation_test.cpp)
+    target_link_libraries(yac68k_m68030_translation_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_translation_test COMMAND yac68k_m68030_translation_test)
+    add_executable(yac68k_m68030_model_comparison_test tests/m68030/model_comparison_test.cpp)
+    target_link_libraries(yac68k_m68030_model_comparison_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_model_comparison_test COMMAND yac68k_m68030_model_comparison_test)
+    add_executable(yac68k_m68030_model_access_test tests/m68030/model_access_test.cpp)
+    target_link_libraries(yac68k_m68030_model_access_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_model_access_test COMMAND yac68k_m68030_model_access_test)
+  endif()
   # The reference model of the MC68040's MMU against the manual. It has no code of the library
   # The reference model of the MMU of the MC68040 and the MC68060 against the manuals. It has no code of the library
   add_executable(yac68k_m68040_mmu_model_test tests/m68040/mmu_model_test.cpp)

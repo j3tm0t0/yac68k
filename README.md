@@ -483,15 +483,40 @@ third edition, "UM30"):
     or SRP with DT = 0 (UM30 9-53). A register that keeps its value is not checked, so that the values after a change
     of model (all 0, DT = 0) can be read, changed and written back. Bits 3-0 of CRP and SRP are ignored, as PMOVE
     ignores them.
-  - Reset clears E of TC, TT0 and TT1 (UM30 9-55, 9-57); their other bits, CRP, SRP and MMUSR keep their values.
-  - A change of model clears all of them, to the 68030 and from it.
+  - `setMmuRegisters()` flushes the ATC, as PMOVE to TC, CRP, SRP, TT0 or TT1 does (UM30 9-61).
+  - Reset clears E of TC, TT0 and TT1 (UM30 9-55, 9-57); their other bits, CRP, SRP and MMUSR keep their values, and
+    the ATC is not flushed (UM30 9-15).
+  - A change of model clears all of them and flushes the ATC, to the 68030 and from it.
   - They are not part of `CpuState` (a later `MmuState` will hold them with the ATC): `loadState()` of a 68030
-    state into a `Cpu` that is already a 68030 keeps them, and into any other `Cpu` gives 0.
-  - Addresses are not translated yet: the registers have no effect.
+    state into a `Cpu` that is already a 68030 keeps them and the ATC, and into any other `Cpu` gives 0.
+- Address translation (UM30 9-14 to 9-44). Each bus cycle is translated from its logical address and function code;
+  the `Bus`, the bus classes and the fast pages see physical addresses.
+  - CPU space (FC 7) is never translated. A match in TT0 or TT1 gives physical = logical: A31-A24 and the function
+    code against base and mask, R/W unless RWM = 1; the cycles of TAS, CAS and CAS2 match only with RWM = 1
+    (UM30 9-16, 9-58). With TC.E = 0, physical = logical.
+  - Otherwise the address translation cache: 22 entries, an invalid one replaced first (other choices of the
+    replacement are yac68k's: UM30 9-18 gives no algorithm). On a miss the tables are searched and the access is
+    retried. An entry with B gives a bus error; a write, or a cycle of TAS, CAS or CAS2, to an entry with WP gives
+    one, and to an entry with M = 0 searches the tables again to set M (UM30 9-15, 9-19). The frame of these
+    bus errors holds the logical address. TAS, CAS and CAS2 search the tables like any access, also when their page is not in the ATC
+    (UM30 8-7, 9-4; the example handler of UM30 9-85 is not needed).
+  - The table search: FC 5, physical addresses, `Bus::busLock(true)` before its first access and `busLock(false)`
+    after its last (none for a search that reads nothing; inside TAS, CAS and CAS2, whose lock is held, it makes no
+    calls of its own). SRP for supervisor accesses with SRE, function code lookup with FCL, short and long
+    descriptors, limits, early termination at any level, indirect descriptors. U is written back in every descriptor met and M in the page descriptor for a write,
+    one long write of the long word that holds them, only when they change. An invalid descriptor, a limit or
+    supervisor violation, or `Cpu::busError()` during the search loads the entry with B (UM30 9-19, 9-32).
+  - Where the manual is unclear (the limit of an early termination, the address of an early termination with an
+    initial shift, U and M after S or WP, indirect descriptors), the choices are listed in `src/m68030_mmu.inc`.
+  - A root pointer with DT = 1 maps the logical address to its table address plus the page address bits of the logical
+    address; the bits of the table address below the page size have no effect, as the processor "internally calculates
+    an ATC entry (page descriptor) ... within the current page" (UM30 9-53) and an ATC entry holds a page frame only.
 - 32 address bits on the bus, as the 68020.
-- Not yet: translation (TTx, TC, the table walk and the ATC), the PMMU instructions and the MMU configuration
-  exception (vector 56), the instruction and data caches and burst fills, and the 68030's own timing: until it is
-  there, the 68030 takes the times of the 68020 ("Time (UM section 8)" above). The design is in #16.
+- Not yet: the PMMU instructions and the MMU configuration exception (vector 56), the bus error frames of the 68030
+  (a fault stacks the 68000's frame for now, as the 68020 does; if the `Bus` reports it, with the address given to
+  `Cpu::busError()`, which is the physical one), the instruction and data caches and burst fills, and
+  the 68030's own timing: until it is there, the 68030 takes the times of the 68020 ("Time (UM section 8)" above), and
+  each bus cycle of a table search adds 3 clocks and its wait states. The design is in #16.
 
 ### Running: reset(), step() and run()
 

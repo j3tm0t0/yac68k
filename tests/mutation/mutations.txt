@@ -1471,6 +1471,20 @@
 @ m68030/model_test
 
 
+[68030: a table search takes no time]
+- cycles_ += 3;
+- t.carryNext = 0; // the write before it has ended
++ t.carryNext = 0;
+@ m68030/translation_test
+
+
+[68030: a write overlaps a table search after it]
+- cycles_ += 3;
+- t.carryNext = 0; // the write before it has ended
++ cycles_ += 3;
+@ m68030/translation_test
+
+
 [68030: a prefetch counts as a data cycle in its time]
 - t020_.fetching = true;
 + t020_.fetching = MODEL == 2;
@@ -1884,6 +1898,11 @@
 - const bool on = MODEL == 2 && (cacr_ & 1)
 + const bool on = (cacr_ & 1)
 @ m68030/state_test
+
+[68030: the write cycle of CAS is not read-modify-write for TTx]
+- if (MODEL == 3 && XLATE) a = translate(a, fc, true, busLocked_);
++ if (MODEL == 3 && XLATE) a = translate(a, fc, true, false);
+@ m68030/translation_test
 
 [68030: loadState() accepts a dialog of coprocessor 0]
 - if (s.model >= Model::M68030 && (s.copOp & 0x0e00) == 0) return false;

@@ -391,6 +391,7 @@ void CpuCore::assignState(const CpuState& s) {
     faultNotInstr_ = s.faultNotInstr;
     noTrace_ = s.noTrace;
     inIack_ = false; // only true inside step() / run() / reset(); its jmp_buf is not part of the state
+    inWalk_ = walkLocked_ = false;
     curOp_ = s.curOp;
     vbr_ = s.vbr;
     sfc_ = s.sfc;
@@ -477,7 +478,7 @@ void CpuCore::getMmuRegisters(MmuRegisters& r) const {
 
 // Everything is checked before anything changes. A changed register is checked as PMOVE checks it (UM 9-53, 9-54);
 // an unchanged one is not, so that the values after reset (CRP and SRP with DT = 0) can be written back. PMOVE without
-// FD also flushes the ATC; this will too, when the ATC exists (M12.3)
+// FD also flushes the ATC, and so does this, whatever changed
 bool CpuCore::setMmuRegisters(const MmuRegisters& r) {
     if (!hasMmu()) return false;
     if ((r.tc & ~TC_BITS) != 0 || ((r.tt0 | r.tt1) & ~TT_BITS) != 0 || (r.mmusr & ~MMUSR_BITS) != 0) return false;
@@ -492,6 +493,7 @@ bool CpuCore::setMmuRegisters(const MmuRegisters& r) {
     tt0_ = r.tt0;
     tt1_ = r.tt1;
     mmusr_ = r.mmusr;
+    flushAtc(); // as PMOVE to TC, CRP, SRP, TT0 or TT1 without FD (UM 9-61)
     return true;
 }
 
@@ -501,6 +503,7 @@ constexpr int CpuCore::FAST_PAGES;
 constexpr uint32_t CpuCore::NO_FAULT_PC;
 constexpr uint32_t CpuCore::HOLD_VALID;
 constexpr uint64_t CpuCore::RP_BITS;
+constexpr int CpuCore::ATC_ENTRIES;
 #endif
 
 } // namespace detail
