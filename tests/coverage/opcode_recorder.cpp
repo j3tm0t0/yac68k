@@ -1,42 +1,92 @@
 // Records which opcodes were executed (linked into the tests only in the coverage build, YAC68K_COVERAGE).
-// Without changing the core or the tests, it replaces every entry of the opcode table (Core<0>::handlers_, through
-// detail::Table68000) with a recording function. At exit it writes <pid>.ops into the directory in the environment
-// variable YAC68K_OPCODE_DIR:
+// Without changing the core or the tests, it replaces every entry of the opcode table of each model in the build
+// (Core<M>::handlers_, through detail::Table68000 to Table68040) with a recording function. At exit it writes
+// <pid>.<model>.ops for each model (68000, 68010, 68020, 68030, 68040; the 68EC020 shares the 68020's table) into the
+// directory in the environment variable YAC68K_OPCODE_DIR:
 // 65,536 characters,
 //   0: not executed
 //   1: started, but not completed because of a bus error, an address error or a privilege violation
 //   2: executed to the end. BRA and BSR with an odd 8-bit displacement always end in an address error, so they count
-//      as 2 if A7 was even at the start (the push of BSR does not take an address error and it reaches the branch)
+//      as 2 if A7 was even at the start (the push of BSR does not take an address error and it reaches the branch).
+//      On the 68020 and later, $FF is the 32-bit displacement, not an odd one.
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 
-#include "m68k_core.h" // src/: the opcode table
+#include "m68k_core.h" // src/: the opcode tables
 #include "yac68k/m68k.h"
+#ifdef YAC68K_WITH_68040
+#include "yac68k/m68040.h"
+#include "yac68k/m68040_fpu.h"
+#endif
 
 namespace {
 
-typedef m68k::detail::Table68000 T;
-T::Handler original[65536];
-char seen[65536];
+template <typename T, int M> struct Recorder {
+    static typename T::Handler original[65536];
+    static char seen[65536];
 
-void record(m68k::detail::Core<0>* cpu, uint16_t op) {
-    if (seen[op] == '0') seen[op] = '1';
-    if ((op & 0xfe01) == 0x6001 && !(cpu->a_[7] & 1)) seen[op] = '2';
-    original[op](cpu, op); // a group 0 exception leaves with longjmp and does not return here
-    if (!cpu->noTrace_) seen[op] = '2'; // a privilege violation (or illegal instruction) returns with noTrace_ set
-}
-
-void dump() {
-    const char* dir = getenv("YAC68K_OPCODE_DIR");
-    if (!dir) return;
-    char path[1024];
-    snprintf(path, sizeof path, "%s/%ld.ops", dir, (long)getpid());
-    FILE* f = fopen(path, "wb");
-    if (!f || fwrite(seen, 1, sizeof seen, f) != sizeof seen || fclose(f) != 0) {
-        fprintf(stderr, "%s: cannot write\n", path);
-        _exit(1);
+    static void record(m68k::detail::Core<M>* cpu, uint16_t op) {
+        if (seen[op] == '0') seen[op] = '1';
+        if ((op & 0xfe01) == 0x6001 && (M < 2 || (op & 0xff) != 0xff) && !(cpu->a_[7] & 1)) seen[op] = '2';
+        original[op](cpu, op); // a group 0 exception leaves with longjmp and does not return here
+        // A privilege violation or an illegal instruction (on the 68040 every exception but trace) sets noTrace_
+        if (!cpu->noTrace_) seen[op] = '2';
     }
+
+    // Call when the model's table is built
+    static void hook() {
+        for (int op = 0; op < 65536; op++) {
+            original[op] = T::handlers()[T::index()[op]];
+            seen[op] = '0';
+        }
+        // record() gets the opcode, so every handler of the table can be replaced by it
+        for (int i = 0; i < T::count(); i++) T::handlers()[i] = record;
+    }
+
+    static void dump(const char* model) {
+        const char* dir = getenv("YAC68K_OPCODE_DIR");
+        if (!dir) return;
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%ld.%s.ops", dir, (long)getpid(), model);
+        FILE* f = fopen(path, "wb");
+        if (!f || fwrite(seen, 1, sizeof seen, f) != sizeof seen || fclose(f) != 0) {
+            fprintf(stderr, "%s: cannot write\n", path);
+            _exit(1);
+        }
+    }
+};
+template <typename T, int M> typename T::Handler Recorder<T, M>::original[65536];
+template <typename T, int M> char Recorder<T, M>::seen[65536];
+
+typedef Recorder<m68k::detail::Table68000, 0> R68000;
+#ifdef YAC68K_WITH_68010
+typedef Recorder<m68k::detail::Table68010, 1> R68010;
+#endif
+#ifdef YAC68K_WITH_68020
+typedef Recorder<m68k::detail::Table68020, 2> R68020;
+#endif
+#ifdef YAC68K_WITH_68030
+typedef Recorder<m68k::detail::Table68030, 3> R68030;
+#endif
+#ifdef YAC68K_WITH_68040
+typedef Recorder<m68k::detail::Table68040, 4> R68040;
+#endif
+
+void dumpAll() {
+    R68000::dump("68000");
+#ifdef YAC68K_WITH_68010
+    R68010::dump("68010");
+#endif
+#ifdef YAC68K_WITH_68020
+    R68020::dump("68020");
+#endif
+#ifdef YAC68K_WITH_68030
+    R68030::dump("68030");
+#endif
+#ifdef YAC68K_WITH_68040
+    R68040::dump("68040");
+#endif
 }
 
 class NoBus : public m68k::Bus {
@@ -46,18 +96,43 @@ class NoBus : public m68k::Bus {
     void write16(uint32_t, uint16_t, int) override {}
 };
 
-struct Recorder {
-    Recorder() {
-        static NoBus bus;
-        static m68k::Cpu cpu(&bus); // the first Cpu builds the table
-        for (int op = 0; op < 65536; op++) {
-            original[op] = T::handlers()[T::index()[op]];
-            seen[op] = '0';
-        }
-        // record() gets the opcode, so every handler of the table can be replaced by it
-        for (int i = 0; i < T::count(); i++) T::handlers()[i] = record;
-        atexit(dump);
+// A model's table is built when a Cpu first becomes that model: this Cpu becomes each of them once, before main()
+void become(m68k::Cpu& cpu, m68k::Model model) {
+    if (!cpu.setModel(model)) {
+        fprintf(stderr, "opcode_recorder: setModel() failed\n");
+        _exit(1);
     }
-} recorder;
+}
+
+struct Start {
+    Start() {
+        static NoBus bus;
+        static m68k::Cpu cpu(&bus); // the first Cpu builds the 68000's table
+        R68000::hook();
+#ifdef YAC68K_WITH_68010
+        become(cpu, m68k::Model::M68010);
+        R68010::hook();
+#endif
+#ifdef YAC68K_WITH_68020
+        become(cpu, m68k::Model::M68020);
+        R68020::hook();
+#endif
+#ifdef YAC68K_WITH_68030
+        become(cpu, m68k::Model::M68030);
+        R68030::hook();
+#endif
+#ifdef YAC68K_WITH_68040
+        static m68k::M68040Unit unit;
+        static m68k::M68040Fpu fpu;
+        if (!cpu.set68040(&unit, &fpu)) {
+            fprintf(stderr, "opcode_recorder: set68040() failed\n");
+            _exit(1);
+        }
+        become(cpu, m68k::Model::M68040);
+        R68040::hook();
+#endif
+        atexit(dumpAll);
+    }
+} start;
 
 } // namespace

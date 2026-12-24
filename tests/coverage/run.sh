@@ -59,7 +59,9 @@ run() {
 run unit -E '^sst$' --no-tests=error
 run sst -R '^sst$' --no-tests=error
 
-LLVM_PROFILE_FILE=/dev/null "$build/yac68k_opcode_test" --list > "$build/data/opcodes.txt"
+for model in 68000 68010 68020 68030 68040; do
+    LLVM_PROFILE_FILE=/dev/null "$build/yac68k_opcode_test" --list $model > "$build/data/opcodes-$model.txt"
+done
 
 # The test programs, as arguments of llvm-cov
 objects=
