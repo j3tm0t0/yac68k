@@ -485,8 +485,8 @@ void testCallmFetch(uint8_t count) {
     check(name, "stacked PC", b.r32(r.ssp + 2), 0x1104);
 }
 
-// A change from the 68EC020 to the 68020 with two marks, their addresses in 24 bits: the one after the PC and one behind
-// it get the PC's bits 31-24, so the distance to the PC is signed
+// A change from the 68EC020 to the 68020 with two marks, their addresses in 24 bits: the one after the PC and one
+// behind it get the PC's bits 31-24, so the distance to the PC is signed
 void testWiderBus() {
     const char* name = "68EC020 to 68020 with marks before and after the PC";
     setup({0x4e71, 0x4e71});
