@@ -91,8 +91,7 @@ public:
     bool inCallback = false;
 
     Machine(const Tested& tested, uint32_t seed, bool fast, bool shadow)
-        : cpu(this), model(tested), events(seed ^ 0x5a5a5a5a), fastPages(fast),
-                                                     shadows(shadow) {
+        : cpu(this), model(tested), events(seed ^ 0x5a5a5a5a), fastPages(fast), shadows(shadow) {
         for (int i = 0; i < PAGES; i++) current[i] = 0;
     }
 
