@@ -651,10 +651,9 @@ YAC68K_ALWAYS_INLINE void Core<MODEL>::charge040(uint32_t cell, unsigned flags, 
             cycles_ += left;
             left = 0;
         }
-        if (flags & OWN_BUS && wait) {
-            const int own = base >= 44 ? 4 : 2; // the reads, and as many writes; CAS2 has two
+        if (flags & OWN_BUS) { // the reads; CAS2 has two. The writes are over long before the instruction
+            const int own = base >= 44 ? 4 : 2;
             wait = wait > own ? wait - own : 0;
-            bus = bus > (unsigned)own ? bus - (unsigned)own : 0;
         }
         if (flags & FP_UNIT) {
             const uint64_t busy = u.fpFree_ - cycles_;
@@ -720,7 +719,7 @@ template <int MODEL> uint32_t Core<MODEL>::rowTime040(uint16_t op, unsigned& fla
     switch (code) {
     case SP_BCC: return C(3, 0, 3); // not taken; endInstr040() has the others
     case SP_DBCC: return C(4, 0, 4); // the same: the condition is true, or the count is -1
-    case SP_FBCC: return flow_ ? (uint32_t)w : C(6, 0, 6); // FNOP too
+    case SP_FBCC: return C(6, 0, 6); // not taken, as FNOP and one that takes BSUN
     case SP_FDBCC: // var: the condition
         flags = FP_UNIT;
         return t.var ? fixed040[F_FDBCC].cell : C(11, 1, 9);
@@ -747,7 +746,8 @@ template <int MODEL> uint32_t Core<MODEL>::rowTime040(uint16_t op, unsigned& fla
     case SP_MOVES: g = t.var == 1 ? G_MOVES_MEM : t.var ? G_MOVES_AN : G_MOVES_DN; break; // 1: to memory, 2: to An
     case SP_MULL: g = t.var ? G_MULS_L : G_MULU_L; break;                                 // var: signed
     case SP_MOVEM_MEM:
-    case SP_MOVEM_REG: { // n: the register list. No data register counts as one (UM40 10-23)
+    case SP_MOVEM_REG: { // n: the register list. No data register counts as one (UM40 10-23). MOVEM.W to registers
+                         // of which none is an address register: nothing is added (the note is not clear on N = 0)
         const bool out = code == SP_MOVEM_MEM, swap = out && (op & 0x38) == 0x20; // -(An): D0 in bit 15
         const int data = popcount16(swap ? t.n & 0xff00 : t.n & 0xff), addr = popcount16(t.n) - data;
         g = out ? G_MOVEM_MEM : G_MOVEM_REG;

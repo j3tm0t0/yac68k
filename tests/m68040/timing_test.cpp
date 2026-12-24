@@ -574,10 +574,12 @@ void testFixed() {
         {"MOVEM.L A1-A2,(A0)", {0x48d0, 0x0600}, "5/1L4", LOCKS}, // no data register counts as one
         {"MOVEM.L (A0)+,D0-D2/A1", {0x4cd8, 0x0207}, "7/1L6", LOCKS},
         {"MOVEM.L (A0),A1-A2", {0x4cd0, 0x0600}, "6/1L5", LOCKS},
-        {"MOVEM.W (A0),D0-D2", {0x4c90, 0x0007}, "6/1L5", LOCKS}, // D' = 3, A' = 0
+        {"MOVEM.W (A0),D0-D2 (choice)", {0x4c90, 0x0007}, "6/1L5", LOCKS}, // D' = 3, A' = 0, and N - 2 is not added
         {"MOVEM.W (A0),D0/A1-A3", {0x4c90, 0x0e01}, "8/1L9", LOCKS}, // note c of 10-23
         {"MOVEM.W D0/A1-A3,(A0)", {0x4890, 0x0e01}, "6/1L5", LOCKS},
         {"MOVE ((0,A0)) with BR = PC", {0x203b, 0x0920 | 0x4000, 0x3000 - 0x0c}, "8/2L6", LOCKS}, // 10-3
+        {"ADD.L (bd,PC,D4.L),D1", {0xd2bb, 0x4920, 0x3000 - 0x0c}, "8/2L6", LOCKS},
+        {"ADD.L (bd,ZPC,D4.L),D1", {0xd2bb, 0x49a0, DATA}, "7/1L6", LOCKS}, // the PC is suppressed: no base register
         {"FMOVE.L FPCR/FPSR/FPIAR,(A0) (choice)", {0xf210, 0xbc00}, "6/2L5", NO_LOCK},
         {"FMOVEM.X FP0-FP2,(A0)", {0xf210, 0xf0e0}, "23/2L21", NO_LOCK}, // note b of 10-32
         {"FMOVEM.X D2,(A0), FP0-FP1", {0xf210, 0xf820}, "21/2L19", NO_LOCK},
@@ -1237,12 +1239,12 @@ void testFpExceptions() {
         long want;
     } list[] = {
         // {before it, the instruction}. MOVEQ, or an FDIV whose exception the next FP instruction takes
-        {"BSUN: FBGT (choice)", 0x8000, {0x7e00, 0xf292, 0x0004}, 48, 16 + 7},
+        {"BSUN: FBGT (choice)", 0x8000, {0x7e00, 0xf292, 0x0004}, 48, 16 + 6},
         {"OPERR: FMOVE.B FP1,D0 (choice)", 0x2000, {0x7e00, 0xf200, 0x7880}, 52, 16 + 9},
         // MULS.L leaves another case of its table than MULU.L does
         {"BSUN: FDBGT after MULU.L (choice)", 0x8000, {0x4c01, 0x1000, 0xf248, 0x0012, 0x0004}, 48, 16 + 11},
         {"BSUN: FDBGT after MULS.L (choice)", 0x8000, {0x4c01, 0x1800, 0xf248, 0x0012, 0x0004}, 48, 16 + 11},
-        {"DZ of FDIV.X FP4,FP0 (choice)", 0x0400, {0xf200, 0x1020, 0xf200, 0x0d80}, 50, 16 + 2 + 4},
+        {"DZ of FDIV.X FP4,FP0 (choice)", 0x0400, {0xf200, 0x1020, 0xf200, 0x0d80}, 50, 16 + 2 + 4}, // 4: the FDIV
     };
     for (const auto& f : list) {
         fresh();
