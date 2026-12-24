@@ -965,14 +965,15 @@ A `Bus` for the [68020](#the-bus-of-the-68020) with 32-bit memory works. What is
 - **There is no bus sizing.** `Bus::portWidth()` is not called and `BusClass::portWidth` is ignored; the wait states
   of a class count. Every operand is split into aligned bytes, words and long words, in ascending order, each as large
   as possible (UM40 7-6, 7-7).
-- **Reads can be larger than the operand.** While a cache is on, a read that misses fills a line of 16 bytes with four
-  calls of `read32()`; so does a write to a copyback page. With the MMU off all memory is cachable (UM40 4-6), I/O
-  registers too. Mark I/O areas as not cachable, as the hardware does with TCI: `BusClass::cacheInhibit` = 2 for their
-  pages, or override `Bus::cacheInhibit()`. (A program can do the same with CM in a page descriptor or in a
-  transparent translation register.)
-- **Reads and writes can be missing, or come later.** A hit makes no call, and data written to a copyback page reaches
-  the `Bus` only when its line is pushed. A device that uses the memory directly has to say so: see [the
-  caches](#the-caches-of-the-68040-and-snooping).
+- **Reads can be larger than the operand.** While the data cache is on, a read that misses reads a line of 16 bytes
+  with four calls of `read32()`, and so does a write to a copyback page. With the MMU off all memory is cachable (UM40
+  4-6), I/O registers too. If a read has a side effect in your I/O area, the program has to make it noncachable, with
+  CM in a page descriptor or in a transparent translation register: only then does the CPU read just the operand. The
+  TCI input (`BusClass::cacheInhibit` = 2, or `Bus::cacheInhibit()`) keeps the line out of the cache, so that each
+  read reaches the device, but all four long words are read.
+- **Reads and writes can be missing, or come later.** A read that hits makes no call, nor does a write that hits on a
+  copyback page: that data reaches the `Bus` only when its line is pushed. A device that uses the memory directly has
+  to say so: see [the caches](#the-caches-of-the-68040-and-snooping).
 - Operands with a PC-relative address are data for the Bus too, function codes 1 and 5 (UM40 8-28), and so
   are the two vectors of reset (UM40 8-4).
 - MOVES: function codes 2 and 6 become 1 and 5. 0, 3, 4 and 7 go to `read8()`, `write8()` and so on as they are, never
@@ -1105,8 +1106,8 @@ Approximate or missing:
   - A push that fails in CPUSH: the line is invalid, its data only in the frame (UM40 7-37), and CPUSH runs again
     after RTE for the other lines.
   - MOVE16 from a noncachable page pushes a dirty line first. The line at its destination becomes invalid without a
-    push, on every page. The unused bits of the second word are ignored. `MOVE16 (An)+,(An)+` adds 16 once (UM40
-    1-20).
+    push (UM40 4-7), on every page. Both only while the data cache is on: one that is off keeps its lines. The unused
+    bits of the second word are ignored. `MOVE16 (An)+,(An)+` adds 16 once (UM40 1-20).
   - A bus error of the write of MOVE16 is write-back 1 of a complete instruction, with the data in PD0 to PD3 (UM40
     8-29; 8-26 says no write-back 1). After any other fault it runs again; for a page fault of the write, write-back 2
     is in the frame, but not to be written (UM40 8-30). TT is 1 for its reads too, and the fault address keeps the low
@@ -1235,10 +1236,10 @@ FPU are in [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68040).
 | Trace | No trace exception follows a trap that the traced instruction takes, or a format error | UM40 8-20; 8-10 reads otherwise |
 | Access error | A read that fails: PC of the instruction, which runs again. A write that fails: PC of the next instruction, the write in write-back 1, and the other writes of the instruction are not made | left to the pipeline (UM40 8-6, 8-7) |
 | Access error | MOVEM, MOVEP and the FP instructions run again after a write that failed | left to the pipeline |
-| Access error | An access of another exception fails: that exception comes again after RTE. For an interrupt, the mask in the handler is its level | UM40 8-8 says that it must not happen |
+| Access error | An access of another exception fails: that exception comes again after RTE. For an interrupt, the mask in the handler is its level | UM40 8-8: the stacking must not have a bus error or an access fault; the rest not given |
 | Access error | A bus error while RTE reads the frame lets RTE start again | UM40 8-28; 8-7 calls it a double bus fault |
 | Access error | The fault address of a page fault is logical | UM40 8-26; 8-29 says physical |
-| Access error | The one of an FP instruction's opcode comes before a pending FP exception | UM40 Table 8-4 has the other order |
+| Access error | The one of an FP instruction's opcode, or of the second word of the general type, comes before a pending FP exception | UM40 Table 8-4 has the other order |
 | RTE, frame $7 | The first of CP, CU, CT and CM counts if there are several | undefined |
 | RTE, frame $7 | CM holds for every addressing mode of MOVEM; the trace of the RTE is dropped | UM40 8-27; 8-25 names PC-relative and indexed modes only |
 | Translation | Both pages of an operand are translated before its first bus cycle | UM40 4-3: the chip does the access to the first page twice |
@@ -1248,20 +1249,22 @@ FPU are in [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68040).
 | PFLUSH, PTEST | With DFC 0, 3, 4 or 7, PTEST and the forms of PFLUSH with An do nothing | not given |
 | PTEST | Looks only at the two transparent translation registers of the space of DFC | UM40 3-6, PRM 6-71: "an instruction or data" one |
 | PTEST | PTESTW sets M only where a write would | PRM 6-70 has no such limit |
-| PTEST | After an invalid descriptor the MMUSR has only W; bit 12 is 0 with 8 Kbyte pages; the replacement counter does not step | not given |
+| PTEST | After an invalid descriptor the MMUSR has only W; it is 0 without a match in a transparent translation register and with TC.E clear; bit 12 is 0 with 8 Kbyte pages; the replacement counter does not step | not given |
 | Caches | TAS, CAS and CAS2 count as noncachable on every page | UM40 3-21 says it for table searches; 4-7 calls them serialized |
 | Caches | A noncachable operand that hits pushes the line if it is dirty and makes it invalid; an instruction fetch does not | UM40 3-21 says it for table searches |
 | Caches | The long words of a push are written in ascending order, with function code 5 | not given |
 | Caches | The data counter steps for each half-line of a read, each line of a copyback write and each bus cycle of a write-through write; the instruction counter for each long word | UM40 4-4: half-lines for instructions too |
+| Caches | An instruction line that is not kept (inhibited, or with a bus error in it) gives only one long word; the next one reads the line again | UM40 4-5: the line register holds 8 bytes |
 | Caches | A copyback write goes to memory if its line has a bus error outside the operand | not given |
 | Caches | A push that fails in the locked part of a table search ends the search as a bus error, and the line stays dirty | not given |
 | Caches | After a push that fails, a read runs again; a write is complete, or in write-back 3 if it was to follow the push | left to the pipeline |
 | Snooping | `cacheSnoopRead()` and `cacheSnoopWrite()` work on caches that are off too, and take no clocks but those that the `Bus` adds | a simple form of UM40 4-8 to 4-10 |
 | CINV, CPUSH | No interrupt comes before they are done; the page size is TC.P also with E clear | not given |
 | CPUSH | After a push that fails it runs again for the other lines | not given |
-| MOVE16 | From a noncachable page it pushes a dirty line first; the line at the destination becomes invalid without a push | not given |
+| MOVE16 | With the data cache on, it pushes a dirty line of a noncachable source page first, and the line at the destination becomes invalid without a push, also on a noncachable page | UM40 4-7: a write hit invalidates the line; no word on noncachable pages |
 | MOVE16 | The unused bits of the second word are ignored | not given |
 | MOVE16 | A bus error of the write is write-back 1 of a complete instruction | UM40 8-29; 8-26 says no write-back 1 |
+| MOVE16 | In a frame $7, TT is 1 for its reads too, and the fault address keeps the low four bits of the operand's address | not given |
 | State | A change to the 68040 and `loadState()` leave the caches empty; after power-on they are empty too | UM40 4-5: a reset does not empty them |
 | FPU | See [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68040) | UM40 section 9 |
 | 68LC040, 68EC040 | See [above](#the-mc68lc040-and-mc68ec040): the address in frame $4, CU in a frame $7 | UM40 A-6; not given |
