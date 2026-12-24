@@ -53,6 +53,10 @@ template <int MODEL> void switchCore(unsigned char* storage, Model model) {
 // active stack stays the active one
 void clearMissing(detail::CpuCore* c) {
     if (c->model_ == Model::M68000) c->vbr_ = c->sfc_ = c->dfc_ = 0;
+    if (c->model_ != Model::M68010) { // the loop mode of the 68010
+        c->loopActive_ = c->loopEnding_ = false;
+        c->loopOp_ = 0;
+    }
     // A coprocessor instruction that waited runs again from its start on the new model, whatever the models are:
     // nothing of a dialog half done survives a change of model
     c->copGiveUp();

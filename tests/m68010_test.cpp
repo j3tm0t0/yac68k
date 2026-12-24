@@ -1052,7 +1052,9 @@ class FailMem : public Mem {
 public:
     m68k::Cpu* cpu = nullptr;
     int failAt = -1;
+    int wait = 0; // added to each access
     void check(uint32_t a, bool write, int fc) {
+        if (wait) cpu->addCycles(wait);
         if (count != failAt) return;
         failAt = -1; // once: the faulted access is not logged, so the count stays
         cpu->busError(a, write, fc);
@@ -1438,8 +1440,11 @@ void testRteSecondFault() {
         r.d[1] = 0x89abcdef;
         cpu.setRegisters(r);
         mem.clearLog();
-        mem.failAt = 2; // D1 low, D1 high, then D0 low
+        mem.failAt = 3; // the fetch of the next word, D1 low, D1 high, then D0 low
         cpu.step();
+        CHECK_EQ(mem.log[1].addr, 0xfffffeu); // D1 low and high written; D0 low (0xfffffa) failed, not logged
+        CHECK_EQ(mem.log[2].addr, 0xfffffcu);
+        CHECK_EQ(mem.log[3].addr != 0xfffffau, true);
         CHECK_EQ(regs(cpu).pc, Mem::handler(2));
         CHECK_EQ(regs(cpu).ssp, 0u - 8 - 58);
         cpu.step(); // RTE
@@ -1989,6 +1994,239 @@ void testFrameDetails() {
 
 } // namespace
 
+// ---------------------------------------------------------------- M9.8: loop mode (more in tests/m68010/loop_test.cpp)
+
+// MOVE.W (A0)+,(A1)+ (or looped) and DBF D6 with displacement disp
+void startLoop(m68k::Cpu& cpu, Mem& mem, uint16_t disp, uint16_t looped = 0x32d8) {
+    start010(cpu, mem, 0x2000, {looped, 0x51ce, disp});
+    m68k::Registers r = regs(cpu);
+    r.a[0] = DATA;
+    r.a[1] = DATA + 0x100;
+    r.d[6] = 5;
+    cpu.setRegisters(r);
+    mem.w16(Mem::handler(27), 0x4e73);
+}
+
+void testLoopState() {
+    // An interrupt pending after the MOVE of pass 0, 1 and 2: in loop mode (from the first branch back, so passes 1 and
+    // 2; UM A-2) the DBcc runs first, in the same step (stacked PC: the MOVE); in pass 0 the two are ordinary
+    // instructions, and the interrupt is taken before the DBcc (stacked PC: the DBcc). Also after MULU.W (A0)+,D1,
+    // which is not looped
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    for (int c = 0; c < 4; c++) {
+        const int pass = c == 3 ? 2 : c;
+        const bool loop = c == 1 || c == 2;
+        startLoop(cpu, mem, 0xfffc, c == 3 ? 0xc2d8 : 0x32d8);
+        for (int i = 0; i < 2 * pass + 1; i++) cpu.step(); // up to the MOVE (MULU) of the pass
+        cpu.setIPL(3);
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(27));
+        CHECK_EQ(mem.r32(regs(cpu).ssp + 2), loop ? CODE : CODE + 2);
+        CHECK_EQ(regs(cpu).d[6], 5u - (unsigned)pass - (loop ? 1 : 0));
+        cpu.setIPL(0);
+    }
+    // In loop mode, an interrupt requested after the DBcc is taken before the looped instruction, and ends the loop
+    startLoop(cpu, mem, 0xfffc);
+    for (int i = 0; i < 2; i++) cpu.step(); // the DBcc that starts loop mode
+    cpu.setIPL(3);
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(27));
+    CHECK_EQ(mem.r32(regs(cpu).ssp + 2), CODE);
+    CHECK_EQ(regs(cpu).d[6], 4u);
+    cpu.setIPL(0);
+    mem.clearLog();
+    cpu.step(); // RTE, then the MOVE is read again
+    CHECK_EQ(mem.readAt(CODE), true);
+    // In loop mode, a level 7 request that has gone (an NMI made pending by RTE): the step is the DBcc alone
+    startLoop(cpu, mem, 0xfffc);
+    for (int i = 0; i < 5; i++) cpu.step(); // the MOVE of pass 2, in loop mode
+    m68k::CpuState st;
+    cpu.saveState(st);
+    st.nmiPending = true;
+    CHECK_EQ(cpu.loadState(st), true);
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, CODE);
+    CHECK_EQ(regs(cpu).d[6], 2u);
+    // loadState(): the loop fields only for the 68010
+    static m68k::Cpu cpu000(&mem);
+    for (int field = 0; field < 3; field++) {
+        m68k::CpuState st;
+        cpu000.saveState(st);
+        if (field == 0) st.loopActive = true;
+        if (field == 1) st.loopOp = 0x32d8;
+        if (field == 2) st.loopStart = 1;
+        CHECK_EQ(cpu000.loadState(st), false);
+    }
+    // ... and on the 68010: in loop mode a loopable loopOp, and IRD that holds it or the DBcc; outside it, all 0
+    startLoop(cpu, mem, 0xfffc);
+    for (int i = 0; i < 3; i++) cpu.step(); // the MOVE of pass 1, in loop mode: IRD holds the DBcc
+    cpu.saveState(st);
+    CHECK_EQ(st.loopActive, true);
+    CHECK_EQ(st.loopOp, 0x32d8u);
+    CHECK_EQ(st.ird, 0x51ceu);
+    for (int c = 0; c < 6; c++) {
+        m68k::CpuState t = st;
+        if (c == 1) t.loopOp = 0x4ef9; // JMP
+        if (c == 2) t.ird = 0x4e71;
+        if (c == 3) t.ird = t.loopOp; // the start of a pass
+        if (c == 4) t.loopActive = false;
+        if (c == 5) t.loopActive = false, t.loopOp = 0, t.loopStart = 0;
+        CHECK_EQ(cpu.loadState(t), c == 0 || c == 3 || c == 5);
+    }
+}
+
+// Only an instruction of UM Table A-1 is looped: MULU.W (A0)+,D1 is read on each pass, MOVE.W (A0)+,(A1)+ only twice
+// (at the start, and by the first branch back)
+void testLoopable() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    for (uint16_t looped : {0x32d8, 0xc2d8}) {
+        startLoop(cpu, mem, 0xfffc, looped);
+        mem.clearLog();
+        for (int i = 0; i < 4; i++) cpu.step(); // two passes
+        mem.clearLog();
+        for (int i = 0; i < 4; i++) cpu.step();
+        CHECK_EQ(mem.readAt(CODE), looped == 0xc2d8);
+        CHECK_EQ(regs(cpu).d[6], 1u);
+    }
+}
+
+// The clocks of a pass in loop mode (MOVE.W (A0)+,(A1)+: 14, Table 9-3; already pass 1, after the first branch back)
+// with waits on top, across a wrap of the cycle counter, and an interrupt in loop mode after MOVE.W (A0)+,-(A1) and after RTE went on in loop mode; not when the DBcc
+// is the first instruction of a handler
+void testLoopClocks() {
+    static FailMem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.cpu = &cpu;
+    for (int c = 0; c < 3; c++) {
+        startLoop(cpu, mem, 0xfffc);
+        for (int i = 0; i < 2; i++) cpu.step(); // pass 0: loop mode from its DBcc
+        if (c == 2) cpu.setCycles(~0ull - 5);
+        mem.wait = c == 1 ? 2 : 0;
+        const uint64_t at = cpu.cycles();
+        cpu.step();
+        cpu.step();
+        CHECK_EQ(cpu.cycles() - at, c == 1 ? 18u : 14u);
+        mem.wait = 0;
+    }
+    for (int c = 0; c < 2; c++) {
+        startLoop(cpu, mem, 0xfffc, c == 0 ? 0x3318 : 0x32d8);
+        for (int i = 0; i < 4; i++) cpu.step(); // two passes: in loop mode
+        if (c == 1) { // a bus error on the read of the MOVE; the handler masks the interrupt until its RTE
+            mem.w16(Mem::handler(2), 0x46fc);
+            mem.w16(Mem::handler(2) + 2, 0x2700);
+            mem.w16(Mem::handler(2) + 4, 0x4e73);
+            mem.clearLog();
+            mem.failAt = 0;
+            cpu.step();
+            cpu.step(); // MOVE #$2700,SR
+            cpu.setIPL(3);
+        }
+        cpu.step(); // the MOVE (c == 1: RTE, and the MOVE again in loop mode)
+        cpu.setIPL(3);
+        cpu.step();
+        CHECK_EQ(regs(cpu).pc, Mem::handler(27));
+        CHECK_EQ(mem.r32(regs(cpu).ssp + 2), CODE);
+        CHECK_EQ(regs(cpu).d[6], 2u);
+        cpu.setIPL(0);
+    }
+    startLoop(cpu, mem, 0xfffc);
+    mem.w16(Mem::handler(2), 0x51ce);
+    mem.w16(Mem::handler(2) + 2, 0xfffc);
+    mem.clearLog();
+    mem.failAt = 0;
+    cpu.step(); // the bus error of the MOVE
+    cpu.setIPL(3);
+    cpu.step();
+    CHECK_EQ(regs(cpu).pc, Mem::handler(27));
+    CHECK_EQ(mem.r32(regs(cpu).ssp + 2), Mem::handler(2));
+    CHECK_EQ(regs(cpu).d[6], 5u);
+    cpu.setIPL(0);
+}
+
+// setModel() ends the loop: the state of the other model is valid, and back on the 68010 the loop reads its words again
+void testLoopSetModel() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    for (m68k::Model other : {m68k::Model::M68000, m68k::Model::M68020}) {
+        startLoop(cpu, mem, 0xfffc);
+        for (int i = 0; i < 5; i++) cpu.step(); // in loop mode, after the MOVE
+        if (!cpu.setModel(other)) continue; // a build without the 68020
+        m68k::CpuState st;
+        cpu.saveState(st);
+        CHECK_EQ(st.loopActive || st.loopOp != 0 || st.loopStart != 0, false);
+        CHECK_EQ(cpu.loadState(st), true);
+        CHECK_EQ(cpu.setModel(m68k::Model::M68010), true);
+        mem.clearLog();
+        cpu.step(); // DBcc: reads the MOVE again
+        CHECK_EQ(mem.readAt(CODE), true);
+    }
+}
+
+// Code changed by the looped instruction: loop mode starts only if the words read by the branch are a loopable
+// instruction and the same DBcc; once in it, no word is read, so a change of the loop's words is not seen (UM A-2)
+void testLoopChangedCode() {
+    static Mem mem;
+    static m68k::Cpu cpu(&mem);
+    // MOVE.W (A0)+,(A1)+ writes NOP over the DBcc, then a DBcc after the NOP (it branches to the NOP)
+    start010(cpu, mem, 0x2000, {0x32d8, 0x51ce, 0xfffc, 0xfffc});
+    m68k::Registers r = regs(cpu);
+    r.a[0] = DATA;
+    r.a[1] = CODE + 2;
+    r.d[6] = 5;
+    cpu.setRegisters(r);
+    mem.w16(DATA, 0x4e71);
+    mem.w16(DATA + 2, 0x51ce);
+    for (int i = 0; i < 6; i++) cpu.step(); // MOVE, DBcc, MOVE, NOP, DBcc at +4, NOP
+    CHECK_EQ(regs(cpu).a[1], CODE + 6);
+    CHECK_EQ(regs(cpu).a[0], DATA + 4);
+    CHECK_EQ(regs(cpu).pc, CODE + 4); // after the NOP, read at the branch of the DBcc at +4
+    CHECK_EQ(regs(cpu).d[6], 3u);
+    // MOVE.W (A0)+,(A1) writes +2 over the DBcc's displacement from pass 1 on, in loop mode: all six passes run
+    start010(cpu, mem, 0x2000, {0x3298, 0x51ce, 0xfffc, 0x4e71});
+    r = regs(cpu);
+    r.a[0] = DATA;
+    r.a[1] = CODE + 4;
+    r.d[6] = 5;
+    cpu.setRegisters(r);
+    mem.w16(DATA, 0xfffc);
+    for (uint32_t i = 1; i < 6; i++) mem.w16(DATA + 2 * i, 0x0002);
+    for (int i = 0; i < 12; i++) cpu.step();
+    CHECK_EQ(regs(cpu).a[0], DATA + 12);
+    CHECK_EQ(regs(cpu).d[6], 0xffffu);
+    CHECK_EQ(mem.r16(CODE + 4), 0x0002u);
+    CHECK_EQ(regs(cpu).pc, CODE + 6);
+}
+
+// A frame of a fault in loop mode: RTE takes the loop state (bit 14 at +26) only for a loopable instruction, or the
+// DBcc after one (its looped instruction at +56); bit 15 must be 0
+void testLoopFrame() {
+    static FailMem mem;
+    static m68k::Cpu cpu(&mem);
+    mem.cpu = &cpu;
+    struct Change {
+        uint16_t version, op, last;
+        bool ok;
+    };
+    const Change kChanges[] = {{0x4000, 0x32d8, 0, true},    {0x8000, 0x32d8, 0, false},   {0xc000, 0x32d8, 0, false},
+                               {0x4000, 0x4e71, 0, false},   {0x4000, 0x51ce, 0x32d8, true},
+                               {0x8000, 0x51ce, 0x32d8, false}};
+    for (const Change& c : kChanges) {
+        startLoop(cpu, mem, 0xfffc);
+        mem.w16(Mem::handler(2), 0x4e73);
+        mem.clearLog();
+        mem.failAt = 0; // the read of the MOVE
+        cpu.step();
+        CHECK_EQ(regs(cpu).ssp, F8);
+        mem.w16(F8 + 26, (uint16_t)(mem.r16(F8 + 26) | c.version));
+        mem.w16(F8 + 32, c.op);
+        mem.w16(F8 + 56, c.last);
+        cpu.step(); // RTE
+        CHECK_EQ(regs(cpu).pc == Mem::handler(14), !c.ok);
+    }
+}
+
 int main() {
     testSetModelKeepsState();
     testLoadStateSwitchesModel();
@@ -2023,6 +2261,12 @@ int main() {
     testAddressErrorAgainPcRelative();
     testFrameDetails();
     testRteSecondFault();
+    testLoopState();
+    testLoopable();
+    testLoopClocks();
+    testLoopSetModel();
+    testLoopChangedCode();
+    testLoopFrame();
     printf(failures ? "FAILED (%d failures)\n" : "PASSED (%d failures)\n", failures);
     return failures ? 1 : 0;
 }

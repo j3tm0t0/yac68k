@@ -241,6 +241,12 @@ struct CpuState {
     bool copInterrupts;
     uint16_t copOp, copIrc, copInternal, copFormat;
     uint32_t copPc, copEa;
+    // Also version 5, the 68010's loop mode. Value-initialized for the other models and when not in loop mode:
+    // loopActive, in loop mode, with loopOp the looped instruction and loopStart the cycle count at the start of the
+    // pass. loadState() refuses a loopOp that is not loopable, and ird other than loopOp or a DBcc
+    bool loopActive;
+    uint16_t loopOp;
+    uint64_t loopStart;
 };
 
 // The contents of the 68020's instruction cache (Cpu::saveCacheState() / loadCacheState()), apart from CpuState:
@@ -327,6 +333,8 @@ public:
 
     void saveState(CpuState& s) const;
     static bool validState(const CpuState& s); // except the version and the model (Cpu::loadState())
+    // 68010 loop mode (UM appendix A): the instructions of table A-1 in their one-word forms
+    static bool loopable(uint16_t op);
     void assignState(const CpuState& s);
     void getRegisters(Registers& r) const;
     void setRegisters(const Registers& r);
@@ -431,6 +439,11 @@ public:
     uint8_t replayPos_ = 0, replayN_ = 0;
     uint16_t replayLog_[FRAME8_LOG] = {};
     uint8_t faultMode_ = FAULT_NONE; // the faulted cycle, after the replayed ones
+    // 68010 loop mode (CpuState::loopActive and the others)
+    bool loopActive_ = false;
+    bool loopEnding_ = false; // the DBcc that ends loop mode reads the words after it (a fault: it was in loop mode)
+    uint16_t loopOp_ = 0; // the looped instruction (any value when not in loop mode)
+    uint64_t loopStart_ = 0; // the cycle count at the start of the pass, moved on by addCycles() (any value otherwise)
     bool rmwDone_ = false;           // FAULT_DONE on the read of TAS: its write is done too
     uint32_t faultAddr_ = 0;
     uint16_t faultValue_ = 0;
@@ -667,9 +680,15 @@ public:
     uint64_t cycles() const { return core()->cycles_; }
     // Add wait states (n >= 0). run() stops correctly as long as one instruction, with its exception processing and
     // all waits, takes less than 2^62 cycles.
-    void addCycles(int n) { core()->cycles_ += n; }
+    void addCycles(int n) {
+        core()->cycles_ += n;
+        core()->loopStart_ += n; // 68010 loop mode: a wait comes on top of the pass's clocks
+    }
     // Replace the cycle counter (e.g. to convert to the host's time base when the CPU clock changes)
-    void setCycles(uint64_t c) { core()->cycles_ = c; }
+    void setCycles(uint64_t c) {
+        core()->loopStart_ += c - core()->cycles_; // 68010 loop mode: the pass keeps its clocks
+        core()->cycles_ = c;
+    }
     bool halted() const { return core()->halted_; }
     bool stopped() const { return core()->stopped_; }
     // Stopped by STOP and the current interrupt request does not wake it (the next step() only waits 4 cycles).
