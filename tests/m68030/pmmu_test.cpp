@@ -557,44 +557,53 @@ void configurationModes() {
     }
 }
 
-// The clocks, as long as the 68030 takes the 68020's times (README): an instruction without a row of UM section 8, and
-// the MMU configuration exception after it, take 3 clocks for each bus cycle (prefetches, operands, stacking, vector,
-// and each descriptor that a table search reads or writes). 32-bit ports, no wait states, the instruction cache off
+// The clocks (README, "Time of the 68030"): the row of UM30 11-60 and the MMU effective address of 11-58 without
+// separation (11-59), here (An): 4 clocks, 1 prefetch. The instruction cache is off, so each long word of code fetched
+// adds its share of NCC - CC (truncated); 32-bit ports without a bus class: asynchronous, 1 wait state on every cycle
+// (UM30 7-28). The MMU configuration exception is part of the rows "invalid"
 void clocks() {
     Rig r;
     CHECK(r.mmu(NO_TC, NO_ROOT), "TT0 for the supervisor spaces");
-    const auto bus = [&](const char* name, int calls, bool exception) {
+    const auto bus = [&](const char* name, int calls, bool exception, int want) {
         CHECK(r.bus.calls == calls, "%s: %d bus calls, want %d", name, r.bus.calls, calls);
-        CHECK(r.clocks == 3 * r.bus.calls, "%s: %d clocks for %d bus calls", name, r.clocks, r.bus.calls);
+        CHECK(r.clocks == want, "%s: %d clocks, want %d", name, r.clocks, want);
         CHECK((r.vector() == 56) == exception, "%s: vector %d", name, r.vector());
     };
+    // CC + (NCC - CC) x fetched / prefetches + a wait state per bus call
+    const auto rows = [](int cc, int ncc, int prefetches, int fetched, int calls) {
+        return cc + (ncc - cc) * fetched / prefetches + calls;
+    };
     r.run({0xf000, PFLUSHA});
-    bus("PFLUSHA", 1, false);
+    bus("PFLUSHA", 1, false, rows(12, 14, 2, 1, 1));
     r.reg(true, 0, DATA);
     r.bus.put(DATA, 4, SYSTEM_TT);
     r.run({EA_A0, PMOVE_TT0});
-    bus("PMOVE (A0),TT0", 2, false);
+    bus("PMOVE (A0),TT0", 2, false, rows(12 + 4, 14 + 4, 2 + 1, 1, 2));
     r.run({EA_A0, PMOVE_TC | TO_MEMORY});
-    bus("PMOVE TC,(A0)", 2, false);
+    bus("PMOVE TC,(A0)", 2, false, rows(4 + 4, 5 + 4, 1 + 1, 1, 2));
     r.bus.put(DATA, 4, 0x7fff0001);
     r.bus.put(DATA + 4, 4, 0);
     r.run({EA_A0, PMOVE_CRP});
-    bus("PMOVE (A0),CRP", 3, false);
+    bus("PMOVE (A0),CRP", 3, false, rows(12 + 4, 14 + 4, 2 + 1, 1, 3));
     // The exception: the PMOVE's cycles, three long words of frame $2, the vector and the handler's first prefetch
     r.bus.put(DATA, 4, 0x7fff0000);
     r.run({EA_A0, PMOVE_CRP});
-    bus("PMOVE (A0),CRP to vector 56", 8, true);
+    bus("PMOVE (A0),CRP to vector 56", 8, true, rows(28 + 4, 30 + 4, 2 + 1, 2, 8));
     r.bus.put(DATA, 4, tcOf(false, false, 12, 0, 10, 9));
     r.run({EA_A0, PMOVE_TC});
-    bus("PMOVE (A0),TC to vector 56", 7, true);
-    // A search of two descriptors: PTEST reads them; PLOAD also writes U into both
+    bus("PMOVE (A0),TC to vector 56", 7, true, rows(56 + 4, 58 + 4, 2 + 1, 2, 7));
+    // A search of two short descriptors (UM30 11-54, 11-55): 7 + 8 + 8, and 3 + bus for each, bus 3 (asynchronous).
+    // PTEST reads them (its row of level 0 and the search); PLOAD also writes U into both: 4 + max(bus - 3, 0) for the
+    // table descriptor, 2 + max(bus - 3, 0) for the page descriptor. The prefetch has its wait state
     for (int k = 0; k < 2; k++) {
         ShortTables t;
         t.r.reg(true, 0, ShortTables::LA);
         t.r.run({EA_A0, k ? pload(true, fcImm(1)) : ptest(7, true, fcImm(1))});
         const char* name = k ? "PLOADR with a search" : "PTESTR level 7 with a search";
         CHECK(t.r.bus.calls == (k ? 5 : 3), "%s: %d bus calls", name, t.r.bus.calls);
-        CHECK(t.r.clocks == 3 * t.r.bus.calls, "%s: %d clocks", name, t.r.clocks);
+        const int search = 7 + 8 + 8 + 2 * (3 + 3) + (k ? 4 + 2 : 0);
+        const int want = (k ? rows(8 + 4, 10 + 4, 2 + 1, 1, 1) : rows(22 + 4, 22 + 4, 1 + 1, 1, 1)) + search;
+        CHECK(t.r.clocks == want, "%s: %d clocks, want %d", name, t.r.clocks, want);
     }
 }
 

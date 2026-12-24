@@ -1612,16 +1612,28 @@
 
 
 [68030: a table search takes no time]
-- cycles_ += 3;
-- t.carryNext = 0; // the write before it has ended
-+ t.carryNext = 0;
+- cycles_ += (uint64_t)clocks;
+- t.walkClocks030 = 0;
++ t.walkClocks030 = 0;
 @ m68030/translation_test
 
 
+[68030: the second long word of a descriptor takes the time of the first]
+- const int bus = first ? first : 2, second = two ? rest : bus;
++ const int bus = first ? first : 2, second = bus;
+@ m68030/timing_test
+
+
+[68030: an indirect long descriptor takes twice its first long word]
+- case WALK_INDIRECT_LONG: clocks = 2 + bus + second; break;
++ case WALK_INDIRECT_LONG: clocks = 2 + 2 * bus; break;
+@ m68030/timing_test
+
+
 [68030: a write overlaps a table search after it]
-- cycles_ += 3;
-- t.carryNext = 0; // the write before it has ended
-+ cycles_ += 3;
+- case WALK_START_FCL:
+- t.writeWait030 = 0;
++ case WALK_START_FCL:
 @ m68030/translation_test
 
 
@@ -1630,7 +1642,7 @@
 - t020_.fetching = true;
 + if (store) c.valid &= ~((uint64_t)1 << c.slot(addr));
 + t020_.fetching = MODEL == 2;
-@ m68030/model_test
+@ m68030/pmmu_test
 
 
 [68030: the overlap is not in the state]
@@ -2268,10 +2280,6 @@
 + if (fill) c.valid &= ~(cbreq ? (uint64_t)0xf << (c.slot(addr) & ~3) : (uint64_t)1 << c.slot(addr));
 @ m68030/icache_test
 
-[68030: a PMMU instruction from the cache takes no time]
-- if (total == 0) total = 1; // PFLUSHA, PLOAD and PTEST of the 68030 from the cache
-+
-@ m68030/icache_test
 
 [68030: the 68020's instruction cache when its own is off]
 - const bool on = MODEL == 2 && (cacr_ & 1)
@@ -2344,12 +2352,10 @@
 + status = (uint16_t)(probe.status);
 
 [68030 PTEST: An gets the second long word of a descriptor]
-- if (!walk.read(pa, size, d, lo)) return end.fault(mmu::SR_B);
 - if (probe) probe->last = pa;
-- if ((d & 3) == 0)
-+ if (!walk.read(pa, size, d, lo)) return end.fault(mmu::SR_B);
+- const bool last = ti[x + 1] == 0;
 + if (probe) probe->last = pa + 4;
-+ if ((d & 3) == 0)
++ const bool last = ti[x + 1] == 0;
 
 [68030 PTEST: an indirect descriptor not counted]
 - pa = lo & 0xfffffffcu;
@@ -2361,8 +2367,10 @@
 + if (probe && probe->tables > probe->level) return end.good(0, denied, wp, 0);
 
 [68030 PTEST: writes U in the tables]
-- if (!probe && !denied && !(d & mmu::U)) walk.write
-+ if (!denied && !(d & mmu::U)) walk.write
+- if (!probe && !denied && !(d & mmu::U)) {
+- walk.write(pa, d | mmu::U);
++ if (!denied && !(d & mmu::U)) {
++ walk.write(pa, d | mmu::U);
 
 [68030 PTEST: S for a supervisor access]
 - return end.good((phys & page) | atcBits(nd, wp), denied, wp, d);
@@ -2543,8 +2551,8 @@
 @ m68030/dcache_test
 
 [68030: the read of CAS hits in the data cache]
-- if (!busLocked_ && c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) return (c.data[s] >> shift) & mask;
-+ if (c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) return (c.data[s] >> shift) & mask;
+- if (!busLocked_ && c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) {
++ if (c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) {
 @ m68030/dcache_test
 
 [68030: the data cache fills while frozen]
@@ -2710,8 +2718,8 @@
 
 [68030: TAS's fill keeps the operand byte of the old entry]
 - c.data[s] = (c.data[s] & ~(0xffu << shift)) | ((uint32_t)v << shift);
-- if (fillRest(la, fc, false, (uint8_t)(1u << off))) {
-+ if (fillRest(la, fc, false, (uint8_t)(1u << off))) {
+- t020_.tasByte030 = (uint8_t)off;
++ t020_.tasByte030 = (uint8_t)off;
 = equivalent: TAS's write puts its byte into the entry right after (dcTas()), before anything can read it; and a 16- or 32-bit port reads that byte again in the fill
 
 [68030: TAS's fill keeps the other long words of another tag]
@@ -5900,7 +5908,7 @@
 @ m68030/dcache_test
 
 [68030 burst: the beats take no time]
-- chargeCycle(cls, 4, false);
+- burstCycle030(cls);
 + (void)0;
 @ m68030/dcache_test
 
