@@ -950,8 +950,9 @@ Approximate or missing:
     first word of the handler, and so does one in RTE after the checks of the frame (UM30 7-94, 8-8, 8-26). The
     prefetch of the word after the handler's first one is taken as any prefetch: only when it is used (in reset it
     halts). A bus error in the exception processing of anything else, TRAP or an interrupt for example, is an ordinary
-    one, whose RTE completes that processing. A supervisor stack on a page that faults halts the processor in
-    each case, as the frame of the bus error goes there too.
+    one, whose RTE completes that processing. When the table search for the page of the
+    supervisor stack ends in a bus error, the processor halts: the ATC entry then has B set, so the stacking of that
+    bus error's own frame fails too.
   - A bus error in the first cycle of a cache fill, or in one that has a part of the operand, is taken; in the cycles
     that only complete the entry, and in the second to fourth cycle of a burst, it is not (see the caches above). With
     the data cache on, the bytes of an operand done before a fault count per long word. RTE's run again reads the rest
