@@ -64,6 +64,7 @@ struct Test { const char* name; std::vector<uint16_t> code; uint32_t a0off, a1of
 static const uint32_t HANDLER = 0x3000, CODE = 0x1000;
 static Model gModel = Model::M68020;
 static uint32_t gSspHigh = 0; // A31-A24 of the SSPs (the 68EC020 does not put them on the bus)
+static uint32_t gCacr = 0;     // CACR in setup(): 1 enables the instruction cache
 static void setup(const Test& t, uint16_t sr, int width) {
     memset(b.m, 0, sizeof b.m);
     b.resp.clear(); b.respPos = 0; b.failProg = 0;
@@ -76,7 +77,7 @@ static void setup(const Test& t, uint16_t sr, int width) {
     b.w16(CODE + 2 * t.code.size() + 2, 0x4e71);
     b.width = width;
     if (!cpu.setModel(gModel)) printf("no 68020\n");
-    ControlRegisters c; cpu.getControlRegisters(c); c.vbr = 0; c.sfc = c.dfc = 7; b.cpuReg = 0x5a5aa5a5; c.isp = gSspHigh | 0x8000; c.msp = gSspHigh | 0x9000; if (!cpu.setControlRegisters(c)) printf("control\n");
+    ControlRegisters c; cpu.getControlRegisters(c); c.vbr = 0; c.sfc = c.dfc = 7; b.cpuReg = 0x5a5aa5a5; c.isp = gSspHigh | 0x8000; c.msp = gSspHigh | 0x9000; c.cacr = gCacr; if (!cpu.setControlRegisters(c)) printf("control\n");
     Registers r; cpu.getRegisters(r);
     for (int i = 0; i < 8; i++) r.d[i] = 0x11111111u * (i + 1) ^ 0x80402010u;
     for (int i = 0; i < 7; i++) r.a[i] = 0x23000 + 0x100 * i;
@@ -270,6 +271,17 @@ int main() {
         {"BRA.L", {0x60ff, 0x0000, 0x0010}, 0, 0},
     };
     for (auto& t : tests) run(t);
+    // The 68030 takes the same frames until its own (#140): the sweep again on it, with its instruction cache on, so
+    // that a failed fetch is deferred also when the cache is in the path (src/m68020_cache.inc)
+    if (Cpu::modelAvailable(Model::M68030)) {
+        const int before = cases;
+        gModel = Model::M68030;
+        gCacr = 1;
+        for (auto& t : tests) run(t);
+        gModel = Model::M68020;
+        gCacr = 0;
+        printf("  68030: %d cases\n", cases - before);
+    }
     // Exception processing between instructions: an interrupt (autovector 27, level 3) with M = 1, its frame on the
     // MSP and the $1 frame on the ISP, and a trace; a fault on any of their writes, RTE of the $B frame, the same end
     {
@@ -535,6 +547,35 @@ int main() {
         x.failedFetch[0] = 0x1007;
         if (cpu.loadState(x)) { printf("  loadState took a failed fetch on the 68000\n"); fails++; }
         if (!cpu.setModel(gModel) || !cpu.loadState(st)) printf("  back to the 68020\n");
+    }
+    // CpuState version 5 (1.1.0) has no failedFetch: a state of the 68020 that 1.1.0 saved (it had no failed fetch
+    // pending: its faults were taken at once) loads, whatever is in the field; version 6 keeps a mark
+    {
+        Test t = {"NOP", {0x4e71, 0x4e71, 0x4e71}, 0, 0};
+        setup(t, 0x2700, 32);
+        CpuState st; cpu.saveState(st);
+        CpuState v5 = st;
+        v5.version = 5;
+        v5.failedFetch[0] = 0x1234; v5.failedFetch[1] = 0x5678; // (not looked at: version 5 has no such field)
+        cases++;
+        if (!cpu.loadState(v5)) { printf("  loadState of a version 5 state of the 68020\n"); fails++; }
+        CpuState back; cpu.saveState(back);
+        if (back.version != 6 || back.failedFetch[0] != 0 || back.failedFetch[1] != 0) {
+            printf("  version 5: saved again as %u, marks %x %x\n", back.version, back.failedFetch[0], back.failedFetch[1]); fails++;
+        }
+        cpu.step();
+        Registers q; cpu.getRegisters(q);
+        cases++;
+        if (q.pc != CODE + 2 || q.ssp != gSspHigh + 0x8000) { printf("  version 5: pc %x ssp %x\n", q.pc, q.ssp); fails++; }
+        setup(t, 0x2700, 32);
+        b.failProg = 0x1004;
+        cpu.step(); // a mark of $1004, not taken yet
+        cpu.saveState(st);
+        cpu.reset();
+        cases++;
+        if (!cpu.loadState(st)) { printf("  loadState of version 6\n"); fails++; }
+        cpu.saveState(back);
+        if (back.failedFetch[0] != 0x1007) { printf("  version 6: mark %x\n", back.failedFetch[0]); fails++; }
     }
     // Frames that a handler made up: the rest of the operand (skip) not below the size of the operand that the run
     // again makes (here a byte: the whole operand at the fault address); stage C to fetch again (RC) with stage B's

@@ -103,15 +103,17 @@ template <int MODEL> void Core<MODEL>::busWriteCycle(uint32_t addr, int n, uint3
     }
 }
 
-// An operand of S bytes at any address
-template <int MODEL> template <int S, bool FAST> uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
+// An operand of S bytes at any address. On the 68030 each bus cycle is translated (src/m68030_mmu.inc): a cycle stays
+// inside its long word, so inside one page, while the operand may not
+template <int MODEL> template <int S, bool FAST, bool XLATE> uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
     uint32_t v = 0;
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
+        if (MODEL == 3 && XLATE) a = translate(a, fc, false, busLocked_);
         CycleClass c;
         const uint8_t* p = cyclePage(a, fc, false, c);
         if (!FAST) p = nullptr;
-        int n = cycleBytes(a, fc, p != nullptr, c.width);
+        int n = MODEL == 4 ? pieceBytes040(a, left) : cycleBytes(a, fc, p != nullptr, c.width);
         if (n > left) n = left;
         chargeCycle(c, n, false);
         uint32_t part;
@@ -123,21 +125,26 @@ template <int MODEL> template <int S, bool FAST> uint32_t Core<MODEL>::readCycle
             part = busReadCycle(a, n, fc);
         }
         v = n == 4 ? part : (v << (8 * n)) | part; // n = 4 only for a whole long, when v is still 0
-        opDone_ = (uint8_t)(opDone_ + n); // for a bus error on the next cycle (src/m68020_fault.inc)
-        opPart_ = n == 4 ? part : (opPart_ << (8 * n)) | part;
+        if (FAULT020 && XLATE) { // for a bus error on the next cycle (src/m68020_fault.inc); not a table search's
+            opDone_ = (uint8_t)(opDone_ + n);
+            opPart_ = n == 4 ? part : (opPart_ << (8 * n)) | part;
+        }
         addr += (uint32_t)n;
         left -= n;
     }
     return v;
 }
 
-template <int MODEL> template <int S, bool FAST> void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
+template <int MODEL>
+template <int S, bool FAST, bool XLATE>
+void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
+        if (MODEL == 3 && XLATE) a = translate(a, fc, true, busLocked_);
         CycleClass c;
         uint8_t* p = cyclePage(a, fc, true, c);
         if (!FAST) p = nullptr;
-        int n = cycleBytes(a, fc, p != nullptr, c.width);
+        int n = MODEL == 4 ? pieceBytes040(a, left) : cycleBytes(a, fc, p != nullptr, c.width);
         if (n > left) n = left;
         chargeCycle(c, n, true);
         uint32_t part = v >> (8 * (left - n));
@@ -148,7 +155,7 @@ template <int MODEL> template <int S, bool FAST> void Core<MODEL>::writeCycles(u
         } else {
             busWriteCycle(a, n, part, fc);
         }
-        opDone_ = (uint8_t)(opDone_ + n); // for a bus error on the next cycle (src/m68020_fault.inc)
+        if (FAULT020 && XLATE) opDone_ = (uint8_t)(opDone_ + n); // (as in readCycles())
         addr += (uint32_t)n;
         left -= n;
     }

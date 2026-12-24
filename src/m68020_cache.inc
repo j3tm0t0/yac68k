@@ -29,9 +29,10 @@ template <int MODEL> uint32_t Core<MODEL>::fetchLong020(uint32_t addr, int fc) {
         uint32_t v;
         if (fetchSpecial020(addr, fc, v)) return v;
     }
+    if (MODEL == 3 && (cacr_ & 1) && !cacheDisabled_) return fetchLong030(addr, fc); // src/m68030_cache.inc
     DirectCache<64, 1>& c = cache_.inst020;
     const uint32_t tag = (addr & ~0xffu) | (uint32_t)(fc >> 2);
-    const bool on = MODEL == 2 && (cacr_ & 1) && !cacheDisabled_; // the 68030: its own caches come with M12.7
+    const bool on = MODEL == 2 && (cacr_ & 1) && !cacheDisabled_;
     if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
     t020_.fetching = true; // the timing counts it as a prefetch (a bus error ends the unit, which clears this)
     const uint32_t v = readCycles<4>(addr, fc);

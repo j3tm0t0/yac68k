@@ -231,19 +231,15 @@
 [Exceptions: T is not cleared]
 - setSupervisor(true);
 - tflag_ = false;
-- if (MODEL >= 2) t0flag_ = false;
 - idle(idleBefore);
 + setSupervisor(true);
-+ if (MODEL >= 2) t0flag_ = false;
 + idle(idleBefore);
 
 [Interrupts: T is not cleared]
 - setSupervisor(true);
 - tflag_ = false;
-- if (MODEL >= 2) t0flag_ = false;
 - imask_ = level;
 + setSupervisor(true);
-+ if (MODEL >= 2) t0flag_ = false;
 + imask_ = level;
 
 [JSR: pushes before it reads the target]
@@ -294,17 +290,17 @@
 @ m68020/registers_test
 
 [68020: 24 address bits]
-- c->addrMask_ = c->model_ == Model::M68020 || c->model_ == Model::M68030 ? 0xffffffff : 0xffffff;
+- c->addrMask_ = c->hasMaster() && c->model_ != Model::M68EC020 ? 0xffffffff : 0xffffff;
 + c->addrMask_ = 0xffffff;
 @ m68020/registers_test
 
 [68EC020: 32 address bits]
-- c->addrMask_ = c->model_ == Model::M68020 || c->model_ == Model::M68030 ? 0xffffffff : 0xffffff;
+- c->addrMask_ = c->hasMaster() && c->model_ != Model::M68EC020 ? 0xffffffff : 0xffffff;
 + c->addrMask_ = 0xffffffff;
 @ m68020/registers_test
 
 [68030: 24 address bits]
-- c->addrMask_ = c->model_ == Model::M68020 || c->model_ == Model::M68030 ? 0xffffffff : 0xffffff;
+- c->addrMask_ = c->hasMaster() && c->model_ != Model::M68EC020 ? 0xffffffff : 0xffffff;
 + c->addrMask_ = c->model_ == Model::M68020 ? 0xffffffff : 0xffffff;
 @ m68020/registers_test
 
@@ -326,8 +322,9 @@
 @ m68020/registers_test
 
 [68020: an exception keeps T0]
-- if (MODEL >= 2) t0flag_ = false;
+- tflag_ = t0flag_ = false;
 - idle(idleBefore);
++ tflag_ = false;
 + idle(idleBefore);
 @ m68020/registers_test
 
@@ -338,8 +335,9 @@
 @ m68020/registers_test
 
 [68020: an interrupt keeps T0]
-- if (MODEL >= 2) t0flag_ = false;
+- tflag_ = t0flag_ = false;
 - imask_ = level;
++ tflag_ = false;
 + imask_ = level;
 @ m68020/registers_test
 
@@ -455,8 +453,11 @@
 
 [68020: MOVEC ignores An as the general register]
 - uint32_t& rn = (ext & 0x8000) ? a_[(ext >> 12) & 7] : d_[(ext >> 12) & 7];
+- readExt();
 + uint32_t& rn = d_[(ext >> 12) & 7];
++ readExt();
 @ m68020/registers_test
+
 [MC68040 FPU: FSGLDIV not in the hardware]
 - static const uint8_t kSupport[64] = {
 - 2, 1, 1, 1, 2, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1,
@@ -531,7 +532,9 @@
 
 [MC68040 FPU: a pending exception is not reported by a condition]
 - if (pending_) return pending_;
+- remember();
 - trap_ = kFrameNull;
++ remember();
 + trap_ = kFrameNull;
 @ fpu_040_test
 
@@ -1468,8 +1471,24 @@
 @ m68030/model_test
 
 
+[68030: a table search takes no time]
+- cycles_ += 3;
+- t.carryNext = 0; // the write before it has ended
++ t.carryNext = 0;
+@ m68030/translation_test
+
+
+[68030: a write overlaps a table search after it]
+- cycles_ += 3;
+- t.carryNext = 0; // the write before it has ended
++ cycles_ += 3;
+@ m68030/translation_test
+
+
 [68030: a prefetch counts as a data cycle in its time]
+- if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
 - t020_.fetching = true;
++ if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
 + t020_.fetching = MODEL == 2;
 @ m68030/model_test
 
@@ -1710,6 +1729,7 @@
 + if (MODEL == 1 && (loopActive_ || irc_ == 0xfffc) && (ird_ & 0xf0f8) == 0x50c8) {
 
 + t020_.special = true;
+
 [MC68060 FPU: FINTRZ not in the hardware]
 - return operation == kFint || operation == kFintrz ? kHardware : support040(operation);
 + return operation == kFint ? kHardware : support040(operation);
@@ -1879,19 +1899,56 @@
 - if (MODEL != 2) return nullptr; // the 68030 has neither: illegal (UM30 12-4)
 @ m68030/model_test
 
-[68030: the 68020's instruction cache]
+[68030: a bus error in an instruction cache fill keeps the entry]
+- if (!xlatCi_) cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
++
+@ m68030/icache_test
+
+[68030: a bus error under CIOUT clears the entry]
+- if (!xlatCi_) cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
++ cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
+@ m68030/icache_test
+
+[68030: a fault of the translation clears the entry of the fill]
+- fillSlot_ = 0; // not a bus cycle: a cache entry that a fill would read stays as it is
+- busError(la, write, fc);
++ busError(la, write, fc);
+@ m68030/icache_test
+
+[68030: a bus error with FI clears the entry]
+- if (!(cacr_ & 2)) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
++ fillSlot_ = (uint8_t)(c.slot(addr) + 1);
+@ m68030/icache_test
+
+[68030: a fill counts as a data cycle in its time]
+- fillSlot_ = (uint8_t)(c.slot(addr) + 1);
+- t020_.fetching = true;
++ fillSlot_ = (uint8_t)(c.slot(addr) + 1);
+@ m68030/icache_test
+
+[68030: a PMMU instruction from the cache takes no time]
+- if (total == 0) total = 1; // PFLUSHA, PLOAD and PTEST of the 68030 from the cache
++
+@ m68030/icache_test
+
+[68030: the 68020's instruction cache when its own is off]
 - const bool on = MODEL == 2 && (cacr_ & 1)
 + const bool on = (cacr_ & 1)
-@ m68030/state_test
+= equivalent: the 68030 gets here only with EI = 0 or CDIS, and then the 68020's path neither uses nor fills its cache
+
+[68030: the write cycle of CAS is not read-modify-write for TTx]
+- if (MODEL == 3 && XLATE) a = translate(a, fc, true, busLocked_);
++ if (MODEL == 3 && XLATE) a = translate(a, fc, true, false);
+@ m68030/translation_test
 
 [68030: loadState() accepts a dialog of coprocessor 0]
-- if (s.model >= Model::M68030 && (s.copOp & 0x0e00) == 0) return false;
+- if (s.model == Model::M68030 && (s.copOp & 0x0e00) == 0) return false;
 +
 @ m68030/state_test
 
 [68EC020: loadState() refuses CDIS]
-- if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020) return false;
-+ if (s.cacheDisabled && s.model != Model::M68020) return false;
+- if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020 && s.model != Model::M68030)
++ if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68030)
 @ m68030/state_test
 
 [68030: TC check ignores TID]
@@ -1919,3 +1976,834 @@
 - (looped == w[2] && (w[3] & 0xf0f8) != 0x50c8));
 + false);
 @ m68010_test
+
+# 68030 PMMU instructions (M12.4): tests/m68030/model_pmmu_test against tests/m68030/mmu_model.h
+
+[68030 PTEST level 0: TT1 not looked at]
+- if (ttMatch(tt0_, la, fc, write, false) || ttMatch(tt1_, la, fc, write, false)) {
++ if (ttMatch(tt0_, la, fc, write, false)) {
+
+[68030 PTEST: R and W the other way round]
+- const bool write = (w & 0x200) == 0;
+- const uint32_t la
++ const bool write = (w & 0x200) != 0;
++ const uint32_t la
+
+[68030 PTEST level 0: B without I]
+- else if (d & ATC_B) status = mmu::SR_B | mmu::SR_I;
++ else if (d & ATC_B) status = mmu::SR_B;
+
+[68030 PTEST level 0: W from M]
+- ((d & ATC_WP) ? mmu::SR_W : 0)
++ ((d & ATC_M) ? mmu::SR_W : 0)
+
+[68030 PTEST: no N (the number of tables)]
+- status = (uint16_t)(probe.status | probe.tables);
++ status = (uint16_t)(probe.status);
+
+[68030 PTEST: An gets the second long word of a descriptor]
+- uint32_t lo = size == 8 ? walkRead(pa + 4) : d;
+- if (probe) probe->last = pa;
++ uint32_t lo = size == 8 ? walkRead(pa + 4) : d;
++ if (probe) probe->last = pa + 4;
+
+[68030 PTEST: an indirect descriptor not counted]
+- pa = lo & 0xfffffffcu;
+- if (probe) probe->tables++;
++ pa = lo & 0xfffffffcu;
+
+[68030 PTEST: one level too many]
+- if (probe && probe->tables == probe->level) return end.good(0, denied, wp, 0);
++ if (probe && probe->tables > probe->level) return end.good(0, denied, wp, 0);
+
+[68030 PTEST: writes U in the tables]
+- if (!probe && !denied && !(d & mmu::U)) walkWrite
++ if (!denied && !(d & mmu::U)) walkWrite
+
+[68030 PTEST: S for a supervisor access]
+- return end.good((phys & page) | atcBits(nd, wp), denied, wp, d);
++ return end.good((phys & page) | atcBits(nd, wp), s, wp, d);
+
+[68030 PTEST: B without I]
+- if (probe) probe->status = mmu::SR_B | mmu::SR_I;
++ if (probe) probe->status = mmu::SR_B;
+
+[68030 PLOAD: the old entry stays]
+- const int i = atcFind(la, fc);
+- if (i < ATC_ENTRIES) {
++ const int i = atcFind(la, fc);
++ if (false) {
+
+[68030 PLOAD: no history bit]
+- atcUsed_ |= (uint32_t)1 << atcLoad(la, fc, (w & 0x200) == 0, ATC_ENTRIES);
++ (void)atcLoad(la, fc, (w & 0x200) == 0, ATC_ENTRIES);
+@ m68030/model_pmmu_test
+
+[68030 PFLUSHA: flushes nothing]
+- flushAtc();
+- return prefetch();
++ return prefetch();
+
+[68030 PFLUSH: the mask not used]
+- (((tag >> 1) ^ fc) & mask) != 0
++ (((tag >> 1) ^ fc) & 7) != 0
+
+[68030 PFLUSH <ea>: pages of 256 bytes]
+- const uint32_t page = p == 6 ? mmu::pageBits(tc_) : 0;
++ const uint32_t page = p == 6 ? 0xffffff00u : 0;
+@ m68030/model_pmmu_test
+
+[68030 PMOVE to TC: flushes with FD = 1]
+- tc_ = tc;
+- if (flush) flushAtc();
++ tc_ = tc;
++ flushAtc();
+
+[68030 PMOVE to TC: no flush]
+- tc_ = tc;
+- if (flush) flushAtc();
++ tc_ = tc;
+
+[68030 PMOVE to TC: reserved bits kept]
+- uint32_t tc = read<4>(addr) & TC_BITS;
++ uint32_t tc = read<4>(addr);
+
+[68030 PMOVE to MMUSR: reserved bits kept]
+- mmusr_ = (uint16_t)(read<2>(addr) & MMUSR_BITS);
++ mmusr_ = (uint16_t)(read<2>(addr));
+
+[68030 PMOVE from MMUSR: high byte only]
+- if (toMemory) write<2>(addr, mmusr_);
++ if (toMemory) write<2>(addr, mmusr_ & 0xff00);
+
+[68030 PMOVE: configuration exception keeps E]
+- if (config) tc &= ~(uint32_t)TC_E;
+
+[68030 PMOVE: configuration exception with the PC of the PMOVE]
+- if (config) return exception(56, pc_ + 2, 0);
++ if (config) return exception(56, pc_, 0);
+
+[68030 PMOVE from CRP / SRP: low long word first]
+- write<4>(addr, (uint32_t)(rp >> 32));
+- write<4>(addr + 4, (uint32_t)rp);
++ write<4>(addr, (uint32_t)rp);
++ write<4>(addr + 4, (uint32_t)(rp >> 32));
+
+[68030 PMOVE: SRP and CRP swapped]
+- uint64_t& rp = p == 2 ? srp_ : crp_;
++ uint64_t& rp = p == 3 ? srp_ : crp_;
+
+[68030 MMU FC operand Dn: bits 1-0 only]
+- if (f & 0x08) return (int)(d_[f & 7] & 7);
++ if (f & 0x08) return (int)(d_[f & 7] & 3);
+@ m68030/model_pmmu_test
+
+[68030 MMU FC operand: SFC and DFC swapped]
+- if (f == 0) return (int)(sfc_ & 7);
++ if (f == 0) return (int)(dfc_ & 7);
+
+[68030 ATC: an invalid entry not replaced first]
+- if (!(atcTag_[i] & ATC_V)) return i;
+@ m68030/model_pmmu_test
+
+[68030 ATC: an access sets no history bit]
+- atcUsed_ |= (uint32_t)1 << i;
+- const uint32_t d = atcData_[i];
++ const uint32_t d = atcData_[i];
+@ m68030/model_pmmu_test
+
+[68030 a change of model does not flush the ATC]
+- tc_ = tt0_ = tt1_ = 0, crp_ = srp_ = 0, mmusr_ = 0;
+- flushAtc();
++ tc_ = tt0_ = tt1_ = 0, crp_ = srp_ = 0, mmusr_ = 0;
+@ m68030/pmmu_cases_test
+
+[68030 CAS / CAS2: the write transparent under a TTx with RWM = 0]
+- if (MODEL == 3 && XLATE) a = translate(a, fc, true, busLocked_);
++ if (MODEL == 3 && XLATE) a = translate(a, fc, true, false);
+@ m68030/pmmu_cases_test
+
+[68030 root pointer with DT = 1: no M in the entry after a write]
+- (wr && !probe ? (uint32_t)ATC_M : 0u)
++ 0u
+@ m68030/pmmu_cases_test
+
+[68030 PTEST level 0: the R/W of TT0 the other way round]
+- if (ttMatch(tt0_, la, fc, write, false) || ttMatch(tt1_, la, fc, write, false)) {
++ if (ttMatch(tt0_, la, fc, !write, false) || ttMatch(tt1_, la, fc, write, false)) {
+@ m68030/pmmu_cases_test
+
+[68030: the instruction cache does not compare FC2]
+- DirectCache<16, 4>& c = cache_.inst030;
+- const uint32_t tag = (addr & ~0xffu) | (uint32_t)(fc >> 2);
++ DirectCache<16, 4>& c = cache_.inst030;
++ const uint32_t tag = addr & ~0xffu;
+@ m68030/icache_test
+
+[68030: the instruction cache ignores CDIS]
+- if (MODEL == 3 && (cacr_ & 1) && !cacheDisabled_) return fetchLong030(addr, fc);
++ if (MODEL == 3 && (cacr_ & 1)) return fetchLong030(addr, fc);
+@ m68030/icache_test
+
+[68030: the instruction cache fills while frozen]
+- if (!(cacr_ & 2) && !xlatCi_) c.store(addr, tag, v);
++ if (!xlatCi_) c.store(addr, tag, v);
+@ m68030/icache_test
+
+[68030: the instruction cache ignores CIOUT]
+- if (!(cacr_ & 2) && !xlatCi_) c.store(addr, tag, v);
++ if (!(cacr_ & 2)) c.store(addr, tag, v);
+@ m68030/icache_test
+
+[68030: a fetch keeps the CI of an earlier translation]
+- xlatCi_ = false; // translate() sets it when TTx or the ATC translates
+- if (!(cacr_ & 2)) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
++ if (!(cacr_ & 2)) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
+@ m68030/icache_test
+
+[68030: a cache hit ignores an ATC entry with B]
+- if (c.hit(addr, tag) && !(atcBad_ && atcBlocks(addr, fc))) return c.data[c.slot(addr)];
++ if (c.hit(addr, tag)) return c.data[c.slot(addr)];
+@ m68030/icache_test
+
+[68030: any ATC entry of the page takes the place of a cache hit]
+- return i < ATC_ENTRIES && (atcData_[i] & ATC_B) != 0;
++ return i < ATC_ENTRIES;
+@ m68030/icache_test
+
+[68030: a page without an ATC entry takes the place of a cache hit]
+- return i < ATC_ENTRIES && (atcData_[i] & ATC_B) != 0;
++ return i >= ATC_ENTRIES || (atcData_[i] & ATC_B) != 0;
+@ m68030/icache_test
+
+[68030: a cache hit under TT1 does not ignore an ATC entry with B]
+- ttMatch(tt0_, la, fc, false, false) || ttMatch(tt1_, la, fc, false, false)) return false;
++ ttMatch(tt0_, la, fc, false, false)) return false;
+@ m68030/icache_test
+
+[68030: the ATC does not note an entry with B]
+- if (data & ATC_B) atcBad_ |= (uint32_t)1 << slot;
++ if (false) atcBad_ |= (uint32_t)1 << slot;
+@ m68030/icache_test
+
+[68030: CI of a page descriptor is not CIOUT]
+- xlatCi_ = (d & ATC_CI) != 0;
++ xlatCi_ = false;
+@ m68030/icache_test
+
+[68030: CI of TT0 is not CIOUT]
+- xlatCi_ = (((t0 ? tt0_ : 0) | (t1 ? tt1_ : 0)) & TT_CI) != 0;
++ xlatCi_ = ((t1 ? tt1_ : 0) & TT_CI) != 0;
+@ m68030/icache_test
+
+[68030: CI of TT1 is not CIOUT]
+- xlatCi_ = (((t0 ? tt0_ : 0) | (t1 ? tt1_ : 0)) & TT_CI) != 0;
++ xlatCi_ = ((t0 ? tt0_ : 0) & TT_CI) != 0;
+@ m68030/icache_test
+
+[68030: CI of a TTx that does not match is CIOUT]
+- xlatCi_ = (((t0 ? tt0_ : 0) | (t1 ? tt1_ : 0)) & TT_CI) != 0;
++ xlatCi_ = ((tt0_ | tt1_) & TT_CI) != 0;
+@ m68030/icache_test
+
+[68030: TT0 decides CIOUT alone when both TTx match]
+- xlatCi_ = (((t0 ? tt0_ : 0) | (t1 ? tt1_ : 0)) & TT_CI) != 0;
++ xlatCi_ = ((t0 ? tt0_ : t1 ? tt1_ : 0) & TT_CI) != 0;
+@ m68030/icache_test
+
+[68030: CI clears only the first 16 long words]
+- if (v & 8) cache_.inst030.valid = 0;
++ if (v & 8) cache_.inst030.valid &= ~(uint64_t)0xffff;
+@ m68030/icache_test
+
+[68030: CEI uses 4 bits of CAAR]
+- if (v & 4) cache_.inst030.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
++ if (v & 4) cache_.inst030.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 15));
+@ m68030/icache_test
+
+[68030: setCacheDisabled() refused]
+- if (!core()->hasInstCache()) return false;
++ if (!core()->has020Cache()) return false;
+@ m68030/icache_test
+
+[68030: loadState() refuses CDIS]
+- if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020 && s.model != Model::M68030)
++ if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020)
+@ m68030/icache_test
+
+[68030: a change of model to the 68030 clears CDIS]
+- if (!c->hasInstCache()) c->cacheDisabled_ = false; // CDIS: the models with a cache
++ if (!c->has020Cache()) c->cacheDisabled_ = false;
+@ m68030/icache_test
+
+[68030: a change of model only clears the valid bits of the new model's member]
+- c->startCache(); // the entries belong to the old model (the 68020 and 68EC020 differ in addresses)
++ c->invalidateCache();
+= equivalent: both clear the valid bits of the new member; startCache() also begins its lifetime (C++)
+
+[68040: a long word at offset 3 as two bytes and a word]
+- return (addr & 2) || left < 4 ? 2 : 4;
++ return (addr & 2) || left == 2 ? 2 : left == 3 ? 1 : 4;
+@ m68040/model_test
+
+[68040: NOP is not traced with T0]
+- return op == 0x4e71 || (op & 0xfffe) == 0x4e7a ||
++ return (op & 0xfffe) == 0x4e7a ||
+@ m68040/model_test
+
+[68040: an address error keeps bit 0 of the address]
+- write<4>(sp + 8, addr & ~1u);
+- jumpVector(read<4>(vectorAddress(3)));
++ write<4>(sp + 8, addr);
++ jumpVector(read<4>(vectorAddress(3)));
+@ m68040/model_test
+
+[68040: RTE to an odd address does not set S]
+- if (curOp_ == 0x4e73 && (old & 0xc000)) old |= 0x2000;
++
+@ m68040/model_test
+
+[68040: a new 68040 keeps the MMU registers]
+- unit040_->mmu_ = Mmu040Registers();
++ (void)0;
+@ m68040/model_test
+
+[68040: reset clears TC]
+- m.tc &= ~(uint32_t)TC040_E;
++ m.tc = 0;
+@ m68040/model_test
+
+[68040: reset leaves DTT1 enabled]
+- m.dtt1 &= ~(uint32_t)TT040_E;
++
+@ m68040/model_test
+
+[68040: MOVEC has CAAR]
+- default: return opIllegal(op);
+-     }
+-     readExt();
+-     uint32_t& rn = (ext & 0x8000)
++ case 0x802: reg = &caar_; break;
++     default: return opIllegal(op);
++     }
++     readExt();
++     uint32_t& rn = (ext & 0x8000)
+@ m68040/model_test
+
+[68040: MOVEC writes bits that a register does not have]
+- *reg = rn & bits;
++ *reg = rn;
+@ m68040/model_test
+
+[68040: MOVEC to the MSP ignores M]
+- case 0x803: reg = mflag_ ? &a_[7] : &otherSsp_; break; // MSP
++ case 0x803: reg = &otherSsp_; break;
+@ m68040/model_test
+
+[68040: BKPT gives its number]
+- bus_->cpuSpaceRead(0, 1, value);
++ bus_->cpuSpaceRead((uint32_t)(op & 7) << 2, 1, value);
+@ m68040/model_test
+
+[68040: DBcc with an odd target that is not reached]
+- if (target & 1) addressError(target, false, true);
+-     if (taken) return jump(target);
+-     readExt();
++ if (taken && (target & 1)) addressError(target, false, true);
++     if (taken) return jump(target);
++     readExt();
+@ m68040/model_test
+
+[68040: DBcc counts after the address error]
+- if (!cond((op >> 8) & 15)) {
+-         const uint16_t count = (uint16_t)(d_[REG] - 1);
+-         setD<2>(REG, count);
+-         taken = count != 0xffff;
+-     }
+-     if (target & 1)
++ if (!cond((op >> 8) & 15)) {
++         const uint16_t count = (uint16_t)(d_[REG] - 1);
++         if (!(target & 1)) setD<2>(REG, count);
++         taken = count != 0xffff;
++     }
++     if (target & 1)
+@ m68040/model_test
+
+[68040: a trace after a trap]
+- if (MODEL == 4 && vector != 9) noTrace_ = true;
++
+@ m68040/model_test
+
+[68040: the mask in the throwaway frame is the old one]
+- if (MODEL == 4) sr = (uint16_t)((sr & ~0x0700) | level << 8);
++
+@ m68040/model_test
+
+[68040: RTE does not know format $3]
+- (MODEL == 4 && format == 3)
++ (MODEL == 5 && format == 3)
+@ m68040/model_test
+
+[68040: CAS without a match does not write]
+- if (MODEL == 4) writeCycles<S, false>(addr, v, fcData());
++
+@ m68040/model_test
+
+[68040: CAS2 without a match does not write]
+- if (MODEL == 4) writeCycles<S, false>(a2, v2, fcData());
++
+@ m68040/model_test
+
+[68040: MOVES keeps the program spaces]
+- if (MODEL == 4 && (fc == FC_USER_PROG || fc == FC_SUPER_PROG)) fc--;
++
+@ m68040/model_test
+
+[68040: CINV and CPUSH with scope 0 are privileged]
+- return (op & 0xff00) == 0xf400 && (op & 0x18) != 0;
++ return (op & 0xff00) == 0xf400;
+@ m68040/model_test
+
+[68040: FRESTORE has no (An)+]
+- case 5: return eaOk(op, EA_CTRL | EA_PI) ? &C::template thunk<&C::opFrestore040> : nullptr;
++ case 5: return eaOk(op, EA_CTRL) ? &C::template thunk<&C::opFrestore040> : nullptr;
+@ m68040/model_test
+
+[68040: setMmu040Registers() accepts any bit of the root pointers]
+- if ((r.tc & ~TC040_BITS) != 0 || ((r.urp | r.srp) & ~RP040_BITS) != 0) return false;
++ if ((r.tc & ~TC040_BITS) != 0) return false;
+@ m68040/model_test
+
+[68040: setModel() without the FPU]
+- return model != Model::M68040 || (c->unit040_ && c->fpu040_);
++ return model != Model::M68040 || c->unit040_;
+@ m68040/model_test
+
+[68040: set68040() on a 68040]
+- if (model_ == Model::M68040) return false;
+-         unit040_ = unit;
++ unit040_ = unit;
+@ m68040/model_test
+
+[68040: ControlRegisters accept CAAR]
+- if (model_ == Model::M68040 && r.caar != 0) return false;
++
+@ m68040/model_test
+
+[68040: CpuState accepts CAAR]
+- if (s.model == Model::M68040 && s.caar != 0) return false;
++
+@ m68040/model_test
+
+[68040: CAS2 without a match writes the first operand]
+- if (MODEL == 4) writeCycles<S, false>(a2, v2, fcData()); // operand 2 (UM40 7-26)
++ if (MODEL == 4) writeCycles<S, false>(a1, v1, fcData());
+@ m68040/model_test
+
+[68040: a failed CAS clears the upper bits of the compare register]
+- d_[dc] = (d_[dc] & ~m) | v;
++ d_[dc] = v;
+@ m68040/model_test
+
+[68040: a failed CAS writes back to the user's data space]
+- if (MODEL == 4) writeCycles<S, false>(addr, v, fcData());
++ if (MODEL == 4) writeCycles<S, false>(addr, v, 1);
+@ m68040/model_test
+
+[68040: RTE of a frame $3 has no time of its own]
+- R_RTE_SIX_WORD, R_RTE_SIX_WORD,
++ R_RTE_SIX_WORD, 0,
+@ m68040/model_test
+
+[68040: an address error takes the time of the instruction]
+- inGroup0_ = true; // a bus error from here on halts
+- faultTiming020(3);
++ inGroup0_ = true;
+@ m68040/model_test
+
+[68040: BKPT takes only the time of the illegal instruction exception]
+- plainCycle(false);
+- t020_.bkpt = t020_.special = true;
+- uint32_t value = 0;
++ uint32_t value = 0;
+@ m68040/model_test
+
+[MC68040 core FP: tracing goes on in the handler of a frame $2 or $3]
+- setSupervisor(true);
+- tflag_ = t0flag_ = false;
+- idle(4);
+- const uint32_t sp = a_[7] -= 12;
++ setSupervisor(true);
++ idle(4);
++ const uint32_t sp = a_[7] -= 12;
+@ m68040/fpu_core_test
+
+[MC68040 core FP: a trace exception after a frame $2 or $3]
+- noTrace_ = true;
+- setFaultPc(pc_);
+- const uint16_t old = getSR();
+- setSupervisor(true);
+- tflag_ = t0flag_ = false;
+- idle(4);
+- const uint32_t sp = a_[7] -= 12;
++ setFaultPc(pc_);
++ const uint16_t old = getSR();
++ setSupervisor(true);
++ tflag_ = t0flag_ = false;
++ idle(4);
++ const uint32_t sp = a_[7] -= 12;
+@ m68040/fpu_core_test
+
+[MC68040 core FP: RTE takes any pending exception]
+- const int vector = fpu040_->calls_->pendingPostInstruction(*fpu040_);
++ const int vector = fpu040_->calls_->pendingException(*fpu040_);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: the new frame of RTE goes below the old one]
+- a_[7] = sp + 12;
+- setSR(sr);
+- fpException040(3, vector, pc, address);
++ setSR(sr);
++ fpException040(3, vector, pc, address);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: a byte with A7 moves it by 1]
+- return len == 1 && REG == 7 ? 2 : (uint32_t)len;
++ return (uint32_t)len;
+@ m68040/fpu_core_test
+
+[MC68040 core FP: the frame has the address of An for -(An)]
+- if (MODE == 4) return a_[REG] - fpStep040(op, len);
++ if (MODE == 4) a_[REG] -= fpStep040(op, len);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: An changes before the operand is read]
+- if (len == 1) data[0] = read<1>(addr, prog) << 24;
+- if (len == 2) data[0] = read<2>(addr, prog) << 16;
+- for (int i = 0; i < len / 4; i++) data[i] = read<4>(addr + 4 * (uint32_t)i, prog);
+- fpFinishAn040(op, len);
++ fpFinishAn040(op, len);
++ if (len == 1) data[0] = read<1>(addr, prog) << 24;
++ if (len == 2) data[0] = read<2>(addr, prog) << 16;
++ for (int i = 0; i < len / 4; i++) data[i] = read<4>(addr + 4 * (uint32_t)i, prog);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: an immediate byte in the upper half of its word]
+- if (len <= 2) data[0] = (uint32_t)readExt() << (32 - 8 * len);
++ if (len <= 2) data[0] = (uint32_t)readExt() << 16;
+@ m68040/fpu_core_test
+
+[MC68040 core FP: no address of an immediate operand]
+- const uint32_t addr = pc_ + 2;
+- if (len <= 2)
++ const uint32_t addr = 0;
++ if (len <= 2)
+@ m68040/fpu_core_test
+
+[MC68040 core FP: a word to Dn clears the upper half]
+- else if (len == 2)
+- setD<2>(REG, v);
+- else
+- d_[REG] = v;
++ else
++ d_[REG] = v;
+@ m68040/fpu_core_test
+
+[MC68040 core FP: an illegal addressing mode is not found]
+- if (!(copEaBit(op) & (copEaClass(c.ea) | extra))) return opLineF(op);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FMOVEM to memory with (An)+]
+- c.transfer == fpu::kRegistersIn ? CEA_PI : CEA_PD;
++ CEA_PI | CEA_PD;
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FP register to FP register checks the addressing mode]
+- if (c.length) {
+- const int extra
++ {
++ const int extra
+@ m68040/fpu_core_test
+
+[MC68040 core FP: a pending exception after the operand is read]
+- if (fpPending040()) return;
+- readExt();
+- if (list) return fpMovem040(op, word);
++ readExt();
++ if (list) return fpMovem040(op, word);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FMOVE to memory writes always]
+- c.transfer == fpu::kControlOut || f.calls_->storesData(f)
++ true
+@ m68040/fpu_core_test
+
+[MC68040 core FP: a failed store stays in the FPU]
+- f.undo_ = true;
+- fpWrite040(op, c.length, addr, data);
++ fpWrite040(op, c.length, addr, data);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: a failed FMOVEM stays in the FPU]
+- f.undo_ = true;
+- if (c.transfer == fpu::kRegistersIn) {
++ if (c.transfer == fpu::kRegistersIn) {
+@ m68040/fpu_core_test
+
+[MC68040 core FP: the frames $2 and $3 exchanged]
+- c.transfer == fpu::kUnimplemented ? 2 : 3
++ c.transfer == fpu::kUnimplemented ? 3 : 2
+@ m68040/fpu_core_test
+
+[MC68040 core FP: the frames $2 and $3 have the address of the instruction]
+- c.transfer == fpu::kUnimplemented ? 2 : 3, vector, pc_ + 2, addr
++ c.transfer == fpu::kUnimplemented ? 2 : 3, vector, frameInstr_, addr
+@ m68040/fpu_core_test
+
+[MC68040 core FP: T0 traces a move of one control register]
+- c.transfer == fpu::kControlOut) && c.length > 4) flow_ = true;
++ c.transfer == fpu::kControlOut)) flow_ = true;
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FMOVEM loads register by register]
+- for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i, prog);
+- for (int i = 0; i < n; i++) f.calls_->writeRegister(f, list[i], data + 3 * i);
++ for (int i = 0; i < 3 * n; i++) {
++ data[i] = read<4>(addr + 4 * (uint32_t)i, prog);
++ if (i % 3 == 2) f.calls_->writeRegister(f, list[i / 3], data + i - 2);
++ }
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FMOVEM to -(An) with the registers in the other order]
+- MODE == 4 ? addr - 12 * (uint32_t)(i + 1) : addr + 12 * (uint32_t)i;
++ MODE == 4 ? addr - 12 * (uint32_t)(n - i) : addr + 12 * (uint32_t)i;
+@ m68040/fpu_core_test
+
+[MC68040 core FP: T0 does not trace FMOVEM]
+- fpFinishAn040(op, 12 * n);
+- flow_ = true;
++ fpFinishAn040(op, 12 * n);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: an odd target of FBcc only counts if it branches]
+- if (target & 1) addressError(target, false, true);
+- if (result) return jump(target);
++ if (result && (target & 1)) addressError(target, false, true);
++ if (result) return jump(target);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FBcc.L with a word]
+- target += (uint32_t)irc_ << 16 | low;
++ target += sext16(irc_);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FDBcc counts from the predicate]
+- const uint32_t target = pc_ + 2 + sext16(irc_);
+- bool taken = false;
+- if (!result) {
++ const uint32_t target = pc_ + sext16(irc_);
++ bool taken = false;
++ if (!result) {
+@ m68040/fpu_core_test
+
+[MC68040 core FP: an odd target of FDBcc only counts if it branches]
+- if (target & 1) addressError(target, false, true);
+- if (taken) return jump(target);
+- flow_ = true;
++ if (taken && (target & 1)) addressError(target, false, true);
++ if (taken) return jump(target);
++ flow_ = true;
+@ m68040/fpu_core_test
+
+[MC68040 core FP: T0 traces FDBcc only if it branches]
+- if (taken) return jump(target);
+- flow_ = true;
++ if (taken) return jump(target);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FScc sets one bit]
+- const uint32_t v = result ? 0xff : 0;
++ const uint32_t v = result ? 1 : 0;
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FTRAPcc.L has one operand word]
+- for (int i = REG == 4 ? 0 : REG - 1; i > 0; i--) readExt();
++ if (REG != 4) readExt();
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FTRAPcc has the address of the instruction]
+- if (result) return exception(7, pc_ + 2, 0);
++ if (result) return exception(7, frameInstr_, 0);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FSAVE has saved before the first write]
+- for (int i = 0; i < n; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
+- f.calls_->frameSaved(f);
++ f.calls_->frameSaved(f);
++ for (int i = 0; i < n; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FSAVE writes from the highest address down]
+- for (int i = 0; i < n; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
++ for (int i = n - 1; i >= 0; i--) write<4>(addr + 4 * (uint32_t)i, frame[i]);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: a format error moves An]
+- if (!n) return exception(14, frameInstr_, 4);
++ if (!n) fpFinishAn040(op, 4);
++ if (!n) return exception(14, frameInstr_, 4);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FRESTORE moves An by 4]
+- f.calls_->restoreFrame(f, frame);
+- fpFinishAn040(op, 4 * n);
++ f.calls_->restoreFrame(f, frame);
++ fpFinishAn040(op, 4);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: a reset leaves the FPU as it is]
+- m.dtt1 &= ~(uint32_t)TT040_E;
+- fpu040_->calls_->reset(*fpu040_);
++ m.dtt1 &= ~(uint32_t)TT040_E;
+@ m68040/fpu_core_test
+
+[MC68040 core FP: a change of the model leaves the FPU as it is]
+- unit040_->mmu_ = Mmu040Registers();
+- fpu040_->calls_->reset(*fpu040_);
++ unit040_->mmu_ = Mmu040Registers();
+@ m68040/fpu_core_test
+
+[MC68040 core FP: every bus error takes back the last store]
+- if (MODEL == 4 && fpu040_->undo_) fpUndo040();
+- if (inGroup0_) {
++ if (MODEL == 4) fpUndo040();
++ if (inGroup0_) {
+@ m68040/fpu_core_test
+
+[MC68040 FPU: setControlRegisters() leaves the frame of an unimplemented instruction]
+- if (!pending_) trap_ = kFrameNull;
+@ fpu_040_test
+
+[MC68040 FPU: setControlRegisters() drops a pending exception's frame]
+- if (!pending_) trap_ = kFrameNull;
++ trap_ = kFrameNull;
+@ fpu_040_test
+
+[MC68040 FPU: setControlRegisters() takes any FPCR]
+- if (!isControl(fpcr) || !isStatus(fpsr)) return false;
++ if (!isStatus(fpsr)) return false;
+@ fpu_040_test
+
+[MC68040 FPU: undoStore() knows nothing of a control register]
+- if (c.transfer == kOperandOut || c.transfer == kControlOut) remember();
++ if (c.transfer == kOperandOut) remember();
+@ fpu_040_test
+
+[MC68040 FPU: undoStore() knows nothing of FMOVEM]
+- remember();
+- return FpuRegisters::registerList(c, dn, list);
++ return FpuRegisters::registerList(c, dn, list);
+@ fpu_040_test
+
+[MC68040 FPU: every pending exception is a post-instruction one]
+- return trap_ != kFrameNull && state_.t ? pending_ : 0;
++ return pending_;
+@ fpu_040_test
+
+[MC68040 FPU object: setRegisters() with the same values ends the NULL state]
+- if (same) return true;
+@ m68040/fpu_core_test
+
+[MC68040 core FP: a failed FScc stays in the FPU]
+- fpu040_->undo_ = true;
+- const uint32_t addr = fpAddress040(op, 1);
+- write<1>(addr, v);
++ const uint32_t addr = fpAddress040(op, 1);
++ write<1>(addr, v);
+@ m68040/fpu_core_test
+
+[MC68040 FPU: undoStore() knows nothing of a condition]
+- remember();
+- trap_ = kFrameNull;
+- if (!evaluate(predicate, result)
++ trap_ = kFrameNull;
++ if (!evaluate(predicate, result)
+@ fpu_040_test
+
+[MC68040 core FP: FMOVEM to -(An) from the lowest address up]
+- for (int i = 0; i < n; i++) {
+- uint32_t data[3];
+- f.calls_->readRegister(f, list[i], data);
++ for (int i = n - 1; i >= 0; i--) {
++ uint32_t data[3];
++ f.calls_->readRegister(f, list[i], data);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: an operand relative to the PC in data space]
+- const uint32_t addr = fpAddress040(op, len);
+- const bool prog = MODE == 7 && REG >= 2;
++ const uint32_t addr = fpAddress040(op, len);
++ const bool prog = false;
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FRESTORE reports a pending exception]
+- M68040Fpu& f = *fpu040_;
+- const uint32_t addr = fpAddress040(op, 0);
+- const bool prog
++ if (fpPending040()) return;
++ M68040Fpu& f = *fpu040_;
++ const uint32_t addr = fpAddress040(op, 0);
++ const bool prog
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FScc finds its address before BSUN]
+- bool result = false;
+- if (!fpCondition040(predicate, result)) return;
+- const uint32_t v = result ? 0xff : 0;
+- if (MODE == 0) {
+- setD<1>(REG, v);
+- } else {
+- fpu040_->undo_ = true;
+- const uint32_t addr = fpAddress040(op, 1);
++ const uint32_t addr = MODE == 0 ? 0 : fpAddress040(op, 1);
++ bool result = false;
++ if (!fpCondition040(predicate, result)) return;
++ const uint32_t v = result ? 0xff : 0;
++ if (MODE == 0) {
++ setD<1>(REG, v);
++ } else {
++ fpu040_->undo_ = true;
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FScc with a reserved extension word changes the FPU]
+- if (MODEL == 4 && fpu040_->undo_) fpUndo040();
+- noTrace_ = true;
++ noTrace_ = true;
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FMOVEM from memory with the last register first]
+- for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i, prog);
++ for (int i = 3 * n - 1; i >= 0; i--) data[i] = read<4>(addr + 4 * (uint32_t)i, prog);
+@ m68040/fpu_core_test
+
+[MC68040 core FP: FMOVEM to memory in ascending modes with the last register first]
+- for (int i = 0; i < n; i++) {
+- uint32_t data[3];
+- f.calls_->readRegister(f, list[i], data);
++ for (int j = 0; j < n; j++) {
++ const int i = MODE == 4 ? j : n - 1 - j;
++ uint32_t data[3];
++ f.calls_->readRegister(f, list[i], data);
+@ m68040/fpu_core_test
+
+[MC68040 FPU: setRegisters() takes FPCR and FPSR as they are]
+- if (!fpu_.setControlRegisters(r.fpcr, r.fpsr, r.fpiar)) return false;
++ if (!fpu_.setControlRegisters(r.fpcr, r.fpsr, r.fpiar)) return true;
+@ m68040/fpu_core_test
+
+[MC68040 FPU: the exception of an unimplemented instruction takes only its bus cycles]
+- t020_.exc = (int16_t)vector;
+- t020_.special = true;
+- noTrace_ = true;
++ noTrace_ = true;
+@ m68040/fpu_core_test

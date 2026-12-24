@@ -1,6 +1,8 @@
 // yac68k: the functions of CpuCore that only read or write the state (registers, CpuState, fast pages)
 #include "yac68k/m68k.h"
 
+#include "yac68k/m68040.h"
+
 namespace m68k {
 
 namespace detail {
@@ -15,8 +17,7 @@ CpuCore::CpuCore(Bus* bus) : bus_(bus) {
     sflag_ = true;
     tflag_ = false;
     imask_ = 7;
-    new (&cache_.inst020) DirectCache<64, 1>; // the active member of the union from here on
-    cache_.inst020.clear();
+    startCache(); // the active member of the union from here on
     updateAttention();
 }
 
@@ -88,6 +89,7 @@ void CpuCore::getControlRegisters(ControlRegisters& r) const {
 bool CpuCore::setControlRegisters(const ControlRegisters& r) {
     if (model_ == Model::M68000 || r.sfc > 7 || r.dfc > 7) return false; // the 68000 has none
     if (!hasMaster() && (r.cacr | r.caar | r.msp | r.isp) != 0) return false;
+    if (model_ == Model::M68040 && r.caar != 0) return false; // it has no CAAR
     vbr_ = r.vbr;
     sfc_ = r.sfc;
     dfc_ = r.dfc;
@@ -334,13 +336,18 @@ bool CpuCore::validState(const CpuState& s) {
     if (s.model == Model::M68000 && (s.vbr | s.sfc | s.dfc) != 0) return false; // the 68000 has none
     if (s.version == 4) return true; // without the fields below
     bool m68020 = s.model >= Model::M68020; // and later models
-    if (!m68020 && s.copState != COP_NONE) return false; // a coprocessor instruction waits on the 68020 and later only
+    // A coprocessor instruction waits on the 68020 and 68030 only. The 68040 has no coprocessor interface and no CAAR
+    if ((!m68020 || s.model == Model::M68040) && s.copState != COP_NONE) return false;
+    if (s.model == Model::M68040 && s.caar != 0) return false;
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 and later
     if (!m68020 && (s.holdValid || (s.holdAddr | s.holdData | s.overlap) != 0)) return false;
-    if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020) return false; // setCacheDisabled()
+    if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020 && s.model != Model::M68030)
+        return false; // setCacheDisabled()
     if ((s.cacr & ~cacrBits(s.model)) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
-    for (int i = 0; i < 2; i++) // 0, or a mark (bit 0 set) of the 68020 and later; the second only after the first
-        if (s.failedFetch[i] != 0 && (!m68020 || !(s.failedFetch[i] & 1) || (i == 1 && !s.failedFetch[0])))
+    // Version 6: 0, or a mark (bit 0 set) of the 68020 or 68030; the second only after the first
+    const bool marks = s.model == Model::M68020 || s.model == Model::M68EC020 || s.model == Model::M68030;
+    for (int i = 0; s.version >= 6 && i < 2; i++)
+        if (s.failedFetch[i] != 0 && (!marks || !(s.failedFetch[i] & 1) || (i == 1 && !s.failedFetch[0])))
             return false;
     // A coprocessor instruction that waits: with copState 0 the other fields are 0, as saveState() writes
     // them. Its operation word and internal word are checked as RTE checks frame $9 (src/m68020_cop.inc)
@@ -349,7 +356,7 @@ bool CpuCore::validState(const CpuState& s) {
     } else {
         if (s.copState > COP_RESTORE || s.halted || s.stopped || s.ird != s.copOp) return false;
         // The 68030's coprocessor ID 0 is its MMU, not a coprocessor (UM 1-13, 10-4)
-        if (s.model >= Model::M68030 && (s.copOp & 0x0e00) == 0) return false;
+        if (s.model == Model::M68030 && (s.copOp & 0x0e00) == 0) return false;
         if (s.copState == COP_RESPONSE ? !copResumable(s.copOp, s.copInternal) || s.copFormat != 0
                                        : !copRestoreOp(s.copOp))
             return false;
@@ -398,6 +405,8 @@ void CpuCore::assignState(const CpuState& s) {
     faultNotInstr_ = s.faultNotInstr;
     noTrace_ = s.noTrace;
     inIack_ = false; // only true inside step() / run() / reset(); its jmp_buf is not part of the state
+    inWalk_ = walkLocked_ = false;
+    fillSlot_ = 0;
     curOp_ = s.curOp;
     vbr_ = s.vbr;
     sfc_ = s.sfc;
@@ -415,8 +424,8 @@ void CpuCore::assignState(const CpuState& s) {
     holdKey_ = v5 && s.holdValid ? s.holdAddr | HOLD_VALID : 0;
     holdData_ = v5 ? s.holdData : 0;
     cacheDisabled_ = v5 && s.cacheDisabled;
-    pfMark_[0] = v5 ? s.failedFetch[0] : 0;
-    pfMark_[1] = v5 ? s.failedFetch[1] : 0;
+    pfMark_[0] = s.version >= 6 ? s.failedFetch[0] : 0; // nor has version 5 these
+    pfMark_[1] = s.version >= 6 ? s.failedFetch[1] : 0;
     fetchHook_ = pipeFault_ = pfMark_[0] != 0;
     t020_.carry = v5 ? s.overlap : 0;
     t020_.counting = false;
@@ -432,8 +441,34 @@ void CpuCore::assignState(const CpuState& s) {
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
 }
 
-// ---- the instruction cache of the 68020 (the fetches: src/m68020_cache.inc). Only in builds with the 68020: the
-// other models never reach these functions
+// ---- the instruction caches (the fetches: src/m68020_cache.inc, src/m68030_cache.inc). The 68030's member of the
+// union only in builds with it
+
+// CI and CEI of the 68030's instruction cache (writeCacr(), invalidateCache())
+void CpuCore::clear030(uint32_t v) {
+#ifdef YAC68K_WITH_68030
+    if (v & 8) cache_.inst030.valid = 0;
+    if (v & 4) cache_.inst030.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
+#else
+    (void)v;
+#endif
+}
+
+void CpuCore::startCache() {
+#ifdef YAC68K_WITH_68030
+    if (model_ == Model::M68030) {
+        new (&cache_.inst030) DirectCache<16, 4>;
+        cache_.inst030.clear();
+        holdKey_ = holdData_ = 0;
+        return;
+    }
+#endif
+    new (&cache_.inst020) DirectCache<64, 1>;
+    cache_.inst020.clear();
+    holdKey_ = holdData_ = 0;
+}
+
+// The contents of the 68020's cache. Only in builds with the 68020: the other models never reach these functions
 #ifdef YAC68K_WITH_68020
 
 void CpuCore::saveCacheState(CacheState& s) const {
@@ -487,7 +522,7 @@ void CpuCore::getMmuRegisters(MmuRegisters& r) const {
 
 // Everything is checked before anything changes. A changed register is checked as PMOVE checks it (UM 9-53, 9-54);
 // an unchanged one is not, so that the values after reset (CRP and SRP with DT = 0) can be written back. PMOVE without
-// FD also flushes the ATC; this will too, when the ATC exists (M12.3)
+// FD also flushes the ATC, and so does this, whatever changed
 bool CpuCore::setMmuRegisters(const MmuRegisters& r) {
     if (!hasMmu()) return false;
     if ((r.tc & ~TC_BITS) != 0 || ((r.tt0 | r.tt1) & ~TT_BITS) != 0 || (r.mmusr & ~MMUSR_BITS) != 0) return false;
@@ -502,6 +537,20 @@ bool CpuCore::setMmuRegisters(const MmuRegisters& r) {
     tt0_ = r.tt0;
     tt1_ = r.tt1;
     mmusr_ = r.mmusr;
+    flushAtc(); // as PMOVE to TC, CRP, SRP, TT0 or TT1 without FD (UM 9-61)
+    return true;
+}
+
+void CpuCore::getMmu040Registers(Mmu040Registers& r) const {
+    r = model_ == Model::M68040 ? unit040_->mmu_ : Mmu040Registers();
+}
+
+// Everything is checked before anything changes: every bit has to exist in its register
+bool CpuCore::setMmu040Registers(const Mmu040Registers& r) {
+    if (model_ != Model::M68040) return false;
+    if ((r.tc & ~TC040_BITS) != 0 || ((r.urp | r.srp) & ~RP040_BITS) != 0) return false;
+    if (((r.itt0 | r.itt1 | r.dtt0 | r.dtt1) & ~TT040_BITS) != 0 || (r.mmusr & ~MMUSR040_BITS) != 0) return false;
+    unit040_->mmu_ = r;
     return true;
 }
 
@@ -511,6 +560,7 @@ constexpr int CpuCore::FAST_PAGES;
 constexpr uint32_t CpuCore::NO_FAULT_PC;
 constexpr uint32_t CpuCore::HOLD_VALID;
 constexpr uint64_t CpuCore::RP_BITS;
+constexpr int CpuCore::ATC_ENTRIES;
 #endif
 
 } // namespace detail

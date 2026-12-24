@@ -110,10 +110,31 @@ cd build && ctest
   the same model changes nothing; `loadState()` into a `Cpu` of any model takes the dialog, or none, from the state
 - `m68030_state_test` (with `YAC68K_WITH_68030`): rules that the other tests do not reach: `loadState()` refuses a
   68030 state in which an instruction of coprocessor 0 waits and accepts CDIS on the 68EC020, and `setMmuRegisters()`
-  takes a TC whose four index fields are all used; with EI in CACR the 68030 still fetches from the Bus (no cache yet)
+  takes a TC whose four index fields are all used
 - `m68020_bitfield_test` (with `YAC68K_WITH_68020`): the bit field instructions, compared with the same model: every
   offset and width in a data register and in memory, offsets of all 32 bits, and that only the bytes of the field are
   read and written (BFINS may leave out the read of a byte that it replaces completely)
+- `m68030_translation_test` (with `YAC68K_WITH_68030`): the 68030's address translation (TTx, the table search, the
+  ATC, TAS / CAS / CAS2), each case against a list of Bus calls computed by hand from the User's Manual
+- `m68030_model_comparison_test` (with `YAC68K_WITH_68030`): the same against the reference model, on 20,000 random
+  trees with 12 reads and writes each, some with a bus error in the search: the accesses of the search with their
+  values between the lock calls, the bus error or the physical address. The model's options are set to the core's
+  choices; the runs that its other defaults would change are counted, not checked
+- `m68030_model_access_test` (with `YAC68K_WITH_68030`): the same comparison for the accesses that one does not
+  make: bytes, words, misaligned operands and operands across a page, PS 8 to 15, random TT0 / TT1, MOVES with
+  random SFC / DFC, and TAS, CAS and CAS2 in their bus lock; the bus calls come from the same instruction on a 68030
+  with translation off
+- `m68030_icache_test` (with `YAC68K_WITH_68030`): the 68030's instruction cache, from the User's Manual: fills and
+  hits by the code reads of a loop, the line of four long words under one tag (another tag replaces it, the same tag
+  fills one long word), FC2 in the tag, EI, FI, CEI at any index without a tag compare, CI, CDIS, reset, a change of
+  model to and from the 68020, stale code after a data write, a bus error in a fill, hits without a table search, CIOUT
+  from a page descriptor, from TT0 and TT1 (ORed when both match), and the choice for an ATC entry with B
+- `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every
+  command word with a control and a non-control address mode against the PRM's formats (line F or not, the exact number
+  of instructions), privilege violations, PMOVE of each register both ways with its masks and flush, the MMU
+  configuration exception and its frame, PFLUSH by function code, mask and address, PLOAD with and without
+  translation, PTEST at level 0 and down the tables (MMUSR, N, the address register, bus errors, limits, S, WP, M,
+  indirect descriptors, FC lookup), and searches with TC values that PMOVE cannot enable
 - `m68020_module_test` (with `YAC68K_WITH_68020`): CALLM and RTM, compared with the same model: every option, type,
   register, number of arguments and access status, the module frame, and the accesses to the access level hardware
 - `m68020_timing_test` (with `YAC68K_WITH_68020`): the clocks of the instructions, exceptions, interrupts and traces
@@ -121,6 +142,10 @@ cd build && ctest
   worked examples; RTE of every frame, also behind throwaway frames; instructions of a scripted coprocessor, and line F
   without one; the overlap in `CpuState`; and that `Cpu::cycles()` never goes back, also with faults, STOP and a halted
   CPU
+- `m68040_model_test` (with `YAC68K_WITH_68040`): the MC68040 as a model: every first word against the 68030 (in builds
+  that have it) and with T1 and T0, but for the instructions that have no function yet; MOVEC with every code and bit,
+  reset, `set68040()` and `setModel()`, the MMU registers, exception frames, address errors, RTE, interrupts, the split
+  of misaligned operands, CAS, CAS2, MOVES and BKPT
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7
@@ -154,6 +179,11 @@ cd build && ctest
   stores (among them bits far below the 67 bits of the intermediate result), pending exceptions, conditions, and
   1.5 million generated steps on one FPU. State frames (`src/fpu_040_frame.cpp`): all format words, literal frames,
   random frames, and in the generated steps a change of tasks at any point that the program must not notice.
+- `m68040_fpu_core_test` (with `YAC68K_WITH_68040`): the FP instructions in the core, against a model of the whole
+  instruction (`tests/m68040/fpu_core_model.h`) written from the manuals by an author who did not know the code. Literal
+  cases for each exception with its frame, then 600,000 random instructions on one FPU: random command words, addressing
+  modes, conditions, FSAVE, FRESTORE, RTE and trace, many with a bus error at any byte that the instruction uses, and
+  with a change of tasks in between that the program must not notice
 - `fpu_060_test`: the same for the FPU of the MC68060 (`src/fpu_060.cpp`), written from the M68060 User's Manual.
   `tests/fpu_060_model.h` uses the arithmetic of the other model; the two choices that a test on a chip may change are
   one function each there. State frames and changes of tasks are included.
@@ -262,10 +292,17 @@ runs all unit tests with it, except those that need MPFR. An error that no test 
 does not show such gaps, because it only counts what was executed, not what was compared. SingleStepTests are not used.
 
 ```sh
-tests/mutation/run.py                 # all; about half a minute with 8 jobs
+tests/mutation/run.py                 # all; some hours on one machine
 tests/mutation/run.py --only MOVEM    # those with MOVEM in the name
 tests/mutation/run.py --check         # no mutation, only the unchanged core
+tests/mutation/run.py --shard 3/16    # every 16th entry, from the 3rd: one part of a run on 16 machines
 ```
+
+The workflow "Mutations" (`.github/workflows/mutation.yml`) runs all entries on 16 machines, each with `--shard I/16`,
+in some minutes. It runs for a push to a branch `mutation-*`, or by hand ("Run workflow" on the Actions page, or
+`gh workflow run mutation.yml --ref <branch>`); a push to a branch with another name, and a pull request, do not start
+it. `mutations-ok` passes when every part ends with `PASS`; its summary lists the problems of all parts (`SURVIVED`,
+`NOT ...`, `DOES NOT ...`) and adds up the entries noticed.
 
 It needs Python 3.8 and a C++ compiler (`--cxx`; default `$CXX`, or `c++`). Run it by hand after a change of the
 structure of the core or of the tests, and for a new CPU model. CI runs only `--check`: the unchanged core must pass, so

@@ -412,7 +412,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     uint32_t a = addr;
     uint16_t g;
     uint8_t v;
-    if (MODEL >= 2 && lockBegin020(a, v)) { // completed before a bus error after it (src/m68020_fault.inc)
+    if (FAULT020 && lockBegin020(a, v)) { // completed before a bus error after it (src/m68020_fault.inc)
         logic<1>(v);
         prefetch();
         return;
@@ -422,6 +422,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     } else {
         if (MODEL < 2) cycles_ += 4; // the 68020 counts it in tasWaits()
         if (MODEL >= 2) lockBus(true); // 68020: a read-modify-write cycle with RMC (UM 5-39, Figure 5-30)
+        if (MODEL == 3) a = translate(a, fcData(), false, true); // 68030: one translation for both cycles
         if (MODEL >= 2) tasWaits(a, false);
         v = bus_->tasRead(a & busMask(), fcData());
         noteRead(v);
@@ -433,7 +434,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
         cycleValue_ = (uint16_t)(v | 0x80);
     }
     // The write goes where the read went (after RTE: the frame's fault address, if the handler changed it)
-    if (MODEL >= 2) lockWrite020(v | 0x80);
+    if (FAULT020) lockWrite020(v | 0x80);
     if (!(MODEL == 1 && replaying() && gateWrite(a, false))) {
         if (MODEL < 2) cycles_ += 4;
         if (MODEL >= 2) tasWaits(a, true);
@@ -441,7 +442,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
         noteWrite();
     }
     if (MODEL >= 2) lockBus(false);
-    if (MODEL >= 2) lockEnd020(v);
+    if (FAULT020) lockEnd020(v);
     prefetch();
 }
 
@@ -602,6 +603,7 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
         return;
     }
     useIrc();
+    if (MODEL == 4) return movec040(op); // src/m68040_ops.inc
     uint16_t ext = irc_;
     int code = ext & 0xfff;
     // The 68020 adds CACR ($002), CAAR ($802), MSP ($803) and ISP ($804)
@@ -685,13 +687,16 @@ template <int MODEL> template <int S> void Core<MODEL>::moves020(uint32_t addr, 
     const int r = (ext >> 12) & 7;
     const uint32_t a = addr; // (the bus masks it)
     const uint32_t mask = S == 1 ? 0xff : S == 2 ? 0xffff : 0xffffffff;
+    // 68040 (src/m68040_ops.inc): the program spaces become the data spaces, and no function code is a CPU space access
+    if (MODEL == 4 && (fc == FC_USER_PROG || fc == FC_SUPER_PROG)) fc--;
+    const bool cpuSpace = MODEL != 4 && fc == 7;
     if (toMem) {
         const uint32_t v = ((ext & 0x8000) ? a_[r] : d_[r]) & mask;
-        if (fc != 7) writeOp020<S, false>(a, v, fc); // src/m68020_fault.inc: a bus error is continued
+        if (!cpuSpace) writeOp020<S, false>(a, v, fc); // src/m68020_fault.inc: a bus error is continued
         else cpuWrite020(a, S, v);
         return;
     }
-    const uint32_t v = fc != 7 ? readOp020<S, false>(a, fc) : cpuRead020(a, S);
+    const uint32_t v = !cpuSpace ? readOp020<S, false>(a, fc) : cpuRead020(a, S);
     if (ext & 0x8000) a_[r] = S == 1 ? sext8(v) : S == 2 ? sext16(v) : v; // An: sign-extended
     else setD<S>(r, v);
 }
@@ -898,6 +903,7 @@ template <int MODEL> void Core<MODEL>::opBcc(uint16_t op) {
         jump(target);
         return;
     }
+    if (MODEL == 4 && (target & 1)) addressError(target, false, true); // also when not taken (src/m68040_core.inc)
     if (cond(cc)) {
         idle(2);
         jump(target);
@@ -1010,6 +1016,7 @@ template <int MODEL> void Core<MODEL>::opDbcc(uint16_t op) {
         opDbccLoop(op);
         return;
     }
+    if (MODEL == 4) return dbcc040(op); // src/m68040_ops.inc
     int reg = REG;
     if (cond((op >> 8) & 15)) {
         idle(MODEL >= 1 ? 2 : 4); // 68010: 10 (Table 9-15)
@@ -1038,11 +1045,11 @@ template <int MODEL> void Core<MODEL>::opDbcc(uint16_t op) {
     idle(MODEL >= 1 ? 4 : 2);
     setFaultPc(pc_ + 4);
     noteCycle(0); // an instruction fetch
-    // 68020: the target is not taken, so an odd one is no address error (that comes only with a jump to it, at the
-    // boundary), and its word is not read
-    if (MODEL < 2 && (target & 1)) addressError(target, false, true);
+    // 68020 and 68030: the target is not taken, so an odd one is no address error (that comes only with a jump to it,
+    // at the boundary); the word read is the one at the even address below it, as instruction words are (a choice)
+    if (!FAULT020 && (target & 1)) addressError(target, false, true);
     setD<2>(reg, cnt);
-    if (MODEL < 2 || !(target & 1)) fetch(target);
+    fetch(FAULT020 ? target & ~1u : target);
     readExt();
     prefetch();
 }
@@ -1089,11 +1096,15 @@ template <int MODEL> void Core<MODEL>::opJsr(uint16_t op) {
         t = eaControlJump(mode, reg);
         ret = pc_ + 2 + 2 * jumpExtWords(mode, reg);
     }
+    if (MODEL == 4 && (t & 1)) { // the push is done when the address error is taken (src/m68040_core.inc)
+        push32(ret);
+        addressError(t, false, true);
+    }
     setFaultPc(ret);
     // First word of the target, push of the return address, second word of the target.
     // An odd target or a bus error on the first word comes before the push (the stacked PC is the return address)
     flowChanged(); // JSR loads the PC itself, not through jump()
-    if (MODEL >= 2 && (t & 1)) { // the push is made; the address error comes at the boundary (src/m68020_fault.inc)
+    if (FAULT020 && (t & 1)) { // the push is made; the address error comes at the boundary (src/m68020_fault.inc)
         push32(ret);
         return oddTarget020(t);
     }
@@ -1233,6 +1244,7 @@ template <int MODEL> void Core<MODEL>::opIllegal(uint16_t op) {
 // replaced; its extension words follow BKPT in memory). A bus error ends it with the illegal instruction exception, as
 // on the 68010
 template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
+    if (MODEL == 4) return bkpt040(op); // src/m68040_ops.inc
     plainCycle(false);
     volatile bool answered = false; // set between setjmp and a possible longjmp
     uint32_t value = 0;
@@ -1575,6 +1587,8 @@ template <int MODEL> void Core<MODEL>::opNbcd(uint16_t op) {
 
 #include "m68020_ops.inc"    // the 68020's instructions, with the macros above
 #include "m68020_module.inc" // CALLM and RTM
+#include "m68040_ops.inc"
+#include "m68040_fp.inc"
 
 #undef MODE
 #undef REG

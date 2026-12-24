@@ -679,6 +679,14 @@ void testEc020Tags() {
     mem.count = 0;
     steps(cpu, PASS);
     expect(name, "$00001000 hit the entries of $01001000", readLong(CODE) && readLong(CODE + 4));
+    // setCacheDisabled() is there for it too (m68k.h), so CpuState takes CDIS
+    static m68k::Cpu other(&mem);
+    m68k::CpuState st;
+    check(name, "setCacheDisabled(true)", cpu.setCacheDisabled(true), 1);
+    cpu.saveState(st);
+    check(name, "loadState() with CDIS", other.loadState(st), 1);
+    other.saveState(st);
+    check(name, "CDIS after loadState()", st.cacheDisabled, 1);
 }
 
 // ---- Stale code: data writes do not change the cache (UM 4-2: data accesses are not cached) ----

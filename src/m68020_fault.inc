@@ -32,6 +32,7 @@ template <int MODEL> void Core<MODEL>::noteRead020(uint32_t v) {
 }
 
 template <int MODEL> template <int S, bool FAST> YAC68K_HOT uint32_t Core<MODEL>::readOp020(uint32_t addr, int fc) {
+    if (!FAULT020) return readCycles<S, FAST>(addr, fc); // the 68040: no log (its frames are its own)
     uint32_t v;
     if (replaying()) return gateRead020(S, addr, fc);
     opAddr_ = addr;
@@ -48,6 +49,7 @@ template <int MODEL> template <int S, bool FAST> YAC68K_HOT uint32_t Core<MODEL>
 }
 
 template <int MODEL> template <int S, bool FAST> YAC68K_HOT void Core<MODEL>::writeOp020(uint32_t addr, uint32_t v, int fc) {
+    if (!FAULT020) return writeCycles<S, FAST>(addr, v, fc);
     if (replaying()) return gateWrite020(S, addr, v, fc);
     opAddr_ = addr;
     opSize_ = S;
@@ -62,6 +64,7 @@ template <int MODEL> template <int S, bool FAST> YAC68K_HOT void Core<MODEL>::wr
 }
 
 template <int MODEL> uint32_t Core<MODEL>::cpuRead020(uint32_t addr, int size) {
+    if (!FAULT020) return readRest020(size, addr, 7);
     uint32_t v;
     if (replaying()) return gateRead020(size, addr, 7);
     opAddr_ = addr;
@@ -78,6 +81,7 @@ template <int MODEL> uint32_t Core<MODEL>::cpuRead020(uint32_t addr, int size) {
 }
 
 template <int MODEL> void Core<MODEL>::cpuWrite020(uint32_t addr, int size, uint32_t v) {
+    if (!FAULT020) return writeRest020(size, addr, v, 7);
     if (replaying()) return gateWrite020(size, addr, v, 7);
     opAddr_ = addr;
     opSize_ = (uint8_t)size;
@@ -236,12 +240,14 @@ template <int MODEL> void Core<MODEL>::lockEnd020(uint8_t v) {
 // reads then come from the log, its writes are not made, and the bus is not locked again. A fault in it runs it again
 // whole (fault020() cuts the log back to opLock_)
 template <int MODEL> bool Core<MODEL>::lockStart020() {
+    if (!FAULT020) return false;
     if (replayLeft_) return true;
     opLock_ = (uint16_t)istate_;
     return false;
 }
 
 template <int MODEL> template <int S> uint32_t Core<MODEL>::lockedRead020(uint32_t addr) {
+    if (!FAULT020) return readCycles<S, false>(addr, fcData());
     uint32_t v;
     if (replayLeft_) {
         replayLeft_--;
@@ -263,6 +269,7 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::lockedRead020(uint32
 }
 
 template <int MODEL> template <int S> void Core<MODEL>::lockedWrite020(uint32_t addr, uint32_t v) {
+    if (!FAULT020) return writeCycles<S, false>(addr, v, fcData());
     if (replayLeft_) {
         replayLeft_--;
     } else {
