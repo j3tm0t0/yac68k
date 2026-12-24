@@ -1230,6 +1230,58 @@ int main() {
             if (q.pc != HANDLER + 14 * 16 || q.ssp != sp - 8) { printf("  coprocessor dialog, RTE: pc %x ssp %x\n", q.pc, q.ssp); fails++; }
         }
     }
+    // A bus error in a memory cycle of a primitive (transfer to / from top of stack, UM20 7.4.12: DR = 1 writes the
+    // operand to -(A7), DR = 0 reads it from (A7)+): also in the dialog, so $B at once with the operand's DF, RW, SIZE
+    // and address, an empty log and nothing at +$30; its RTE is a format error
+    for (int toMem = 0; toMem < 2; toMem++) {
+        Test t = {"cpGEN top of stack", {0xf200, 0x0000}, 0, 0};
+        setup(t, 0x2700, 32);
+        b.resp = {(uint16_t)(toMem ? 0xae04 : 0x8e04), 0x0802};
+        Registers q; cpu.getRegisters(q);
+        const uint32_t operand = toMem ? q.ssp - 4 : q.ssp;
+        b.w32(q.ssp, 0x11223344);
+        // the command written, the primitive read; DR = 1: the operand CIR read, then the failed write
+        b.failAt = toMem ? 4 : 3; b.dataCalls = 0;
+        cpu.step();
+        cpu.getRegisters(q);
+        const uint32_t sp = q.ssp;
+        cases++;
+        const uint16_t ssw = toMem ? 0x1105 : 0x1145; // RB, DF, RW, SIZE 0 (a long word), FC 5
+        if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || (b.r16(sp + 8) & 7) != 2 || b.r16(sp + 0xa) != ssw ||
+            b.r32(sp + 0x10) != operand || (b.r16(sp + 0x28) >> 8) != 0 || b.r32(sp + 0x30) != 0) {
+            printf("  cop top of stack (%s): pc %x format %04x internal %04x ssw %04x address %x log %x part %x\n",
+                   toMem ? "to memory" : "from memory", q.pc, b.r16(sp + 6), b.r16(sp + 8), b.r16(sp + 0xa),
+                   b.r32(sp + 0x10), b.r16(sp + 0x28), b.r32(sp + 0x30));
+            fails++;
+        } else {
+            cpu.step();
+            cpu.getRegisters(q);
+            if (q.pc != HANDLER + 14 * 16) { printf("  cop top of stack, RTE: pc %x\n", q.pc); fails++; }
+        }
+    }
+    // A fetch of the handler that fails after the coprocessor's take exception primitive (UM20 7.4.18): the dialog has
+    // ended with the frame, so it is an ordinary fetch fault, taken when the handler's opcode is used ($A: at the
+    // boundary), whose RTE goes to the handler
+    {
+        Test t = {"cpGEN take exception", {0xf200, 0x0000}, 0, 0};
+        setup(t, 0x2700, 32);
+        b.resp = {0x1c30}; // take pre-instruction exception, vector 48
+        b.failProg = HANDLER + 48 * 16;
+        cpu.step();
+        Registers q; cpu.getRegisters(q);
+        if (q.pc != HANDLER + 32) cpu.step(); // the handler's opcode is needed
+        cpu.getRegisters(q);
+        const uint32_t sp = q.ssp;
+        cases++;
+        if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xa008 || b.r32(sp + 2) != HANDLER + 48 * 16) {
+            printf("  cop take exception, failed fetch: pc %x format %04x pc %x\n", q.pc, b.r16(sp + 6), b.r32(sp + 2));
+            fails++;
+        } else {
+            cpu.step(); // RTE
+            cpu.getRegisters(q);
+            if (q.pc != HANDLER + 48 * 16) { printf("  cop take exception, failed fetch, RTE: pc %x\n", q.pc); fails++; }
+        }
+    }
     // A coprocessor instruction that waits (busy, interrupts allowed) and an interrupt: a fault on the interrupt's
     // frame is one in the dialog (format error at its RTE, #222), not a return to the command word as an opcode
     {
