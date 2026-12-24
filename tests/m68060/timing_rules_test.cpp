@@ -12,14 +12,15 @@
 // - whether MOVEQ is the "simple move long to register" of 10-9, and whether the result of LEA is an Address_result,
 //   which test 6 does not look at, or an Execute_result
 // - whether MOVE.W <ea>,Dn needs the old Dn as an input
-// - the stall for an index register that MOVE.L <mem>,An has loaded: not in the manual
 // - which of two changes counts if both instructions of a pair change the register
 //
 // Choices of the README that the test takes: "<= k" is k; each access costs w = 2 + the wait states; an interrupt and
-// BKPT take the rows named there; EBC on is an estimate.
+// BKPT take the rows named there; EBC on is an estimate. Choices of the core's author that the manual leaves open: an
+// index that MOVE.L <mem>,An has loaded stalls 1 clock as .L*1 or .L*4, else 3; the rest of a line fill holds up only
+// what needs the bus, not a hit.
 //
 // Not tested: the FPU, LPSTOP, PLPA, bus errors, what the 68060 leaves to software, and the time that a write in the
-// store buffer or the rest of a line costs a later access (only that it costs some).
+// store buffer costs a later access (only that it costs some).
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1091,9 +1092,10 @@ struct Changes { // what the last dispatch has changed
                 Range one = {9, 0};
                 for (int w = 0; w < 3; w++) {
                     if (!changed[g][w]) continue;
-                    const int n = stallOf((Writer)w, k ? (e.slow ? INDEX_OTHER : INDEX_L_1_4) : BASE);
-                    one.low = std::min(one.low, n < 0 ? 1 : n);
-                    one.high = std::max(one.high, n < 0 ? 3 : n);
+                    int n = stallOf((Writer)w, k ? (e.slow ? INDEX_OTHER : INDEX_L_1_4) : BASE);
+                    if (n < 0) n = e.slow ? 3 : 1; // not in the manual: LOAD_OF_AN and an index
+                    one.low = std::min(one.low, n);
+                    one.high = std::max(one.high, n);
                 }
                 if (one.low == 9) continue;
                 r.low = std::max(r.low, one.low);
@@ -1286,6 +1288,28 @@ void testMisses() {
         miss("writethrough, write, buffer", 0x2280, 0, kCaches, 1);
         m->control(kCaches);
         m->cacheMode(1);
+        // Two reads: the second one hits another line, the same line, or misses. A miss waits for the x + y + z of the
+        // first line, of which the clock of its own instruction may be a part
+        for (int second = 0; second < 3; second++) {
+            m->load({0x2011, 0x2412, kNop}); // MOVE.L (A1),D0; MOVE.L (A2),D2
+            int t = 0;
+            for (int pass = 0; pass < 2; pass++) {
+                m->execute({0xf478});
+                m->execute({0x4ab8, (uint16_t)kData}); // TST.L
+                m->start.a[1] = kFar + 0x100 * (uint32_t)pass;
+                m->start.a[2] = second == 0 ? kData : m->start.a[1] + (second == 1 ? 4 : 0x40);
+                m->begin();
+                check("line fill" + n, "clocks", m->cpu.step(), 1 + 2 + w);
+                t = m->cpu.step();
+            }
+            const int rest = 3 * (1 + waits), alone = 1 + 2 + w;
+            if (second == 0) check("a hit in another line during a line fill" + n, "clocks", t, 1);
+            if (second == 1) check("the same line during its line fill" + n, "clocks at most", t <= 1 + rest, 1);
+            if (second == 2 &&
+                !check("a miss during a line fill" + n, "waits", t == alone + rest - 1 || t == alone + rest, 1))
+                printf("    got %d, want %d or %d\n", t, alone + rest - 1, alone + rest);
+            resetRegisters();
+        }
 
         // The instruction cache: 32 NOPs in four lines
         const Words nops(32, kNop);
