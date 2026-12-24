@@ -910,6 +910,7 @@ template <int MODEL> void Core<MODEL>::opBcc(uint16_t op) {
         return;
     }
     uint32_t target = pc_ + 2 + disp;
+    if (MODEL == 6) t020_.var = (int32_t)(target - pc_) <= 0; // backward, for the timing (src/m68060_timing.inc)
     if (cc == 1) { // BSR
         uint32_t ret = pc_ + (word ? 4 : 2);
         idle(2);

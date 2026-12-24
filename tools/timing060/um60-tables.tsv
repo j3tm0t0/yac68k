@@ -1,0 +1,1328 @@
+page	table	row	column	clocks	reads	writes	max	marks	note
+10-4..10-6	10-2	ABCD	-	pOEP-only					
+10-4..10-6	10-2	ADD	-	pOEP|sOEP					
+10-4..10-6	10-2	ADDA	-	pOEP|sOEP					
+10-4..10-6	10-2	ADDI,Dx	-	pOEP|sOEP					
+10-4..10-6	10-2	ADDI,-(Ax)+	-	pOEP|sOEP					
+10-4..10-6	10-2	Remaining ADDI	-	pOEP-until-last					
+10-4..10-6	10-2	ADDQ	-	pOEP|sOEP					
+10-4..10-6	10-2	ADDX	-	pOEP-only					
+10-4..10-6	10-2	AND	-	pOEP|sOEP					
+10-4..10-6	10-2	ANDI,Dx	-	pOEP|sOEP					
+10-4..10-6	10-2	ANDI,-(Ax)+	-	pOEP|sOEP					
+10-4..10-6	10-2	Remaining ANDI	-	pOEP-until-last					
+10-4..10-6	10-2	ANDI to CCR	-	pOEP-only					
+10-4..10-6	10-2	ASL	-	pOEP|sOEP					
+10-4..10-6	10-2	ASR	-	pOEP|sOEP					
+10-4..10-6	10-2	Bcc	-	pOEP-only				1	
+10-4..10-6	10-2	BCHG Dy,	-	pOEP-only					
+10-4..10-6	10-2	BCHG #<imm>,	-	pOEP-until-last					
+10-4..10-6	10-2	BCLR Dy,	-	pOEP-only					
+10-4..10-6	10-2	BCLR #<imm>,	-	pOEP-until-last					
+10-4..10-6	10-2	BFCHG	-	pOEP-only					
+10-4..10-6	10-2	BFCLR	-	pOEP-only					
+10-4..10-6	10-2	BFEXTS	-	pOEP-only					
+10-4..10-6	10-2	BFEXTU	-	pOEP-only					
+10-4..10-6	10-2	BFFFO	-	pOEP-only					
+10-4..10-6	10-2	BFINS	-	pOEP-only					
+10-4..10-6	10-2	BFSET	-	pOEP-only					
+10-4..10-6	10-2	BFTST	-	pOEP-only					
+10-4..10-6	10-2	BKPT	-	pOEP-only					
+10-4..10-6	10-2	BRA	-	pOEP-only					
+10-4..10-6	10-2	BSET Dy,	-	pOEP-only					
+10-4..10-6	10-2	BSET #<imm>,	-	pOEP-until-last					
+10-4..10-6	10-2	BSR	-	pOEP-only					
+10-4..10-6	10-2	BTST Dy,	-	pOEP-only					
+10-4..10-6	10-2	BTST #<imm>,	-	pOEP-until-last					
+10-4..10-6	10-2	CAS	-	pOEP-only					
+10-4..10-6	10-2	CHK	-	pOEP-only					
+10-4..10-6	10-2	CLR	-	pOEP|sOEP					
+10-4..10-6	10-2	CMP	-	pOEP|sOEP					
+10-4..10-6	10-2	CMPA	-	pOEP|sOEP					
+10-4..10-6	10-2	CMPI,Dx	-	pOEP|sOEP					
+10-4..10-6	10-2	CMPI,-(Ax)+	-	pOEP|sOEP					
+10-4..10-6	10-2	Remaining CMPI	-	pOEP-until-last					
+10-4..10-6	10-2	CMPM	-	pOEP-until-last					
+10-4..10-6	10-2	DBcc	-	pOEP-only					
+10-4..10-6	10-2	DIVS.L	-	pOEP-only					
+10-4..10-6	10-2	DIVS.W	-	pOEP-only					
+10-4..10-6	10-2	DIVU.L	-	pOEP-only					
+10-4..10-6	10-2	DIVU.W	-	pOEP-only					
+10-4..10-6	10-2	EOR	-	pOEP|sOEP					
+10-4..10-6	10-2	EORI,Dx	-	pOEP|sOEP					
+10-4..10-6	10-2	EORI,-(Ax)+	-	pOEP|sOEP					
+10-4..10-6	10-2	Remaining EORI	-	pOEP-until-last					
+10-4..10-6	10-2	EORI to CCR	-	pOEP-only					
+10-4..10-6	10-2	EXG	-	pOEP-only					
+10-4..10-6	10-2	EXT	-	pOEP|sOEP					
+10-4..10-6	10-2	EXTB.L	-	pOEP|sOEP					
+10-4..10-6	10-2	ILLEGAL	-	pOEP|sOEP					
+10-4..10-6	10-2	JMP	-	pOEP-only					
+10-4..10-6	10-2	JSR	-	pOEP-only					
+10-4..10-6	10-2	LEA	-	pOEP|sOEP					
+10-4..10-6	10-2	LINK	-	pOEP-until-last					
+10-4..10-6	10-2	LSL	-	pOEP|sOEP					
+10-4..10-6	10-2	LSR	-	pOEP|sOEP					
+10-4..10-6	10-2	MOVE,Rx	-	pOEP|sOEP					
+10-4..10-6	10-2	MOVE Ry,	-	pOEP|sOEP					
+10-4..10-6	10-2	MOVE <mem>y,<mem>x	-	pOEP-until-last					
+10-4..10-6	10-2	MOVE #<imm>,<mem>x	-	pOEP-until-last					
+10-4..10-6	10-2	MOVEA	-	pOEP|sOEP					
+10-4..10-6	10-2	MOVE from CCR	-	pOEP-only					
+10-4..10-6	10-2	MOVE to CCR	-	pOEP|sOEP					
+10-4..10-6	10-2	MOVE16	-	pOEP-only					
+10-4..10-6	10-2	MOVEM	-	pOEP-only					
+10-4..10-6	10-2	MOVEQ	-	pOEP|sOEP					
+10-4..10-6	10-2	MULS.L	-	pOEP-only					
+10-4..10-6	10-2	MULS.W	-	pOEP-only					
+10-4..10-6	10-2	MULU.L	-	pOEP-only					
+10-4..10-6	10-2	MULU.W	-	pOEP-only					
+10-4..10-6	10-2	NBCD	-	pOEP-only					
+10-4..10-6	10-2	NEG	-	pOEP|sOEP					
+10-4..10-6	10-2	NEGX	-	pOEP-only					
+10-4..10-6	10-2	NOP	-	pOEP-only					
+10-4..10-6	10-2	NOT	-	pOEP|sOEP					
+10-4..10-6	10-2	OR	-	pOEP|sOEP					
+10-4..10-6	10-2	ORI,Dx	-	pOEP|sOEP					
+10-4..10-6	10-2	ORI,-(Ax)+	-	pOEP|sOEP					
+10-4..10-6	10-2	Remaining ORI	-	pOEP-until-last					
+10-4..10-6	10-2	ORI to CCR	-	pOEP-only					
+10-4..10-6	10-2	PACK	-	pOEP-only					
+10-4..10-6	10-2	PEA	-	pOEP-only					
+10-4..10-6	10-2	ROL	-	pOEP|sOEP					
+10-4..10-6	10-2	ROR	-	pOEP|sOEP					
+10-4..10-6	10-2	ROXL	-	pOEP-only					
+10-4..10-6	10-2	ROXR	-	pOEP-only					
+10-4..10-6	10-2	RTD	-	pOEP-only					
+10-4..10-6	10-2	RTR	-	pOEP-only					
+10-4..10-6	10-2	RTS	-	pOEP-only					
+10-4..10-6	10-2	SBCD	-	pOEP-only					
+10-4..10-6	10-2	Scc	-	pOEP-but-allows-sOEP					
+10-4..10-6	10-2	SUB	-	pOEP|sOEP					
+10-4..10-6	10-2	SUBA	-	pOEP|sOEP					
+10-4..10-6	10-2	SUBI,Dx	-	pOEP|sOEP					
+10-4..10-6	10-2	SUBI,-(Ax)+	-	pOEP|sOEP					
+10-4..10-6	10-2	Remaining SUBI	-	pOEP-until-last					
+10-4..10-6	10-2	SUBQ	-	pOEP|sOEP					
+10-4..10-6	10-2	SUBX	-	pOEP-only					
+10-4..10-6	10-2	SWAP	-	pOEP-only					
+10-4..10-6	10-2	TAS	-	pOEP-only					
+10-4..10-6	10-2	TRAP	-	pOEP|sOEP					
+10-4..10-6	10-2	TRAPF	-	pOEP|sOEP					
+10-4..10-6	10-2	remaining TRAPcc	-	pOEP-only					
+10-4..10-6	10-2	TRAPV	-	pOEP-only					
+10-4..10-6	10-2	TST	-	pOEP|sOEP					
+10-4..10-6	10-2	UNLK	-	pOEP-only					
+10-4..10-6	10-2	UNPK	-	pOEP-only					
+10-7	10-3	ANDI to SR	-	pOEP-only					
+10-7	10-3	CINV	-	pOEP-only					
+10-7	10-3	CPUSH	-	pOEP-only					
+10-7	10-3	EORI to SR	-	pOEP-only					
+10-7	10-3	MOVE from SR	-	pOEP-only					
+10-7	10-3	MOVE to SR	-	pOEP-only					
+10-7	10-3	MOVE USP	-	pOEP-only					
+10-7	10-3	MOVEC	-	pOEP-only					
+10-7	10-3	MOVES	-	pOEP-only					
+10-7	10-3	ORI to SR	-	pOEP-only					
+10-7	10-3	PFLUSH	-	pOEP-only					
+10-7	10-3	PLPA	-	pOEP-only					
+10-7	10-3	RESET	-	pOEP-only					
+10-7	10-3	RTE	-	pOEP-only					
+10-7	10-3	STOP	-	pOEP-only					
+10-7	10-4	FABS, FDABS, FSABS	-	pOEP-but-allows-sOEP				1	
+10-7	10-4	FADD, FDADD, FSADD	-	pOEP-but-allows-sOEP				1	
+10-7	10-4	FBcc	-	pOEP-only					
+10-7	10-4	FCMP	-	pOEP-but-allows-sOEP				1	
+10-7	10-4	FDIV, FDDIV, FSDIV, FSGLDIV	-	pOEP-but-allows-sOEP				1	
+10-7	10-4	FINT, FINTRZ	-	pOEP-but-allows-sOEP				1	
+10-7	10-4	FMOVE, FDMOVE, FSMOVE	-	pOEP-but-allows-sOEP				1	
+10-7	10-4	FMOVE system control register	-	pOEP-only					
+10-7	10-4	FMOVEM	-	pOEP-only					
+10-7	10-4	FMUL, FDMUL, FSMUL, FSGLMUL	-	pOEP-but-allows-sOEP				1	
+10-7	10-4	FNEG, FDNEG, FSNEG	-	pOEP-but-allows-sOEP				1	
+10-7	10-4	FNOP	-	pOEP-only					
+10-7	10-4	FSQRT	-	pOEP-but-allows-sOEP				1	
+10-7	10-4	FSUB, FDSUB, FSSUB	-	pOEP-but-allows-sOEP				1	
+10-7	10-4	FTST	-	pOEP-but-allows-sOEP				1	
+10-14	10-5	Dn	calculation	0	0	0	0		
+10-14	10-5	An	calculation	0	0	0	0		
+10-14	10-5	(An)	calculation	0	0	0	0		
+10-14	10-5	(An)+	calculation	0	0	0	0		
+10-14	10-5	-(An)	calculation	0	0	0	0		
+10-14	10-5	(d16,An)	calculation	0	0	0	0		
+10-14	10-5	(d8,An,Xi*SF)	calculation	0	0	0	0		
+10-14	10-5	(bd,An,Xi*SF)	calculation	1	0	0	0		
+10-14	10-5	([bd,An,Xn],od)	calculation	3	1	0	0		
+10-14	10-5	([bd,An],Xn,od)	calculation	3	1	0	0		
+10-14	10-5	(xxx).W	calculation	0	0	0	0		
+10-14	10-5	(xxx).L	calculation	0	0	0	0		
+10-14	10-5	(d16,PC)	calculation	0	0	0	0		
+10-14	10-5	(d8,PC,Xi*SF)	calculation	0	0	0	0		
+10-14	10-5	(bd,PC,Xi*SF)	calculation	1	0	0	0		
+10-14	10-5	#<data>	calculation	0	0	0	0		
+10-14	10-5	([bd,PC,Xn],od)	calculation	3	1	0	0		
+10-14	10-5	([bd,PC],Xn,od)	calculation	3	1	0	0		
+10-15	10-6	Dn	Dn	1	0	0	0		
+10-15	10-6	Dn	An	1	0	0	0		
+10-15	10-6	Dn	(An)	1	0	1	0		
+10-15	10-6	Dn	(An)+	1	0	1	0		
+10-15	10-6	Dn	-(An)	1	0	1	0		
+10-15	10-6	Dn	(d16,An)	1	0	1	0		
+10-15	10-6	Dn	(d8,An,Xi*SF)	1	0	1	0		
+10-15	10-6	Dn	(bd,An,Xi*SF)	2	0	1	0		
+10-15	10-6	Dn	(xxx).WL	1	0	1	0		
+10-15	10-6	An	Dn	1	0	0	0		
+10-15	10-6	An	An	1	0	0	0		
+10-15	10-6	An	(An)	1	0	1	0		
+10-15	10-6	An	(An)+	1	0	1	0		
+10-15	10-6	An	-(An)	1	0	1	0		
+10-15	10-6	An	(d16,An)	1	0	1	0		
+10-15	10-6	An	(d8,An,Xi*SF)	1	0	1	0		
+10-15	10-6	An	(bd,An,Xi*SF)	2	0	1	0		
+10-15	10-6	An	(xxx).WL	1	0	1	0		
+10-15	10-6	(An)	Dn	1	1	0	0		
+10-15	10-6	(An)	An	1	1	0	0		
+10-15	10-6	(An)	(An)	2	1	1	0		
+10-15	10-6	(An)	(An)+	2	1	1	0		
+10-15	10-6	(An)	-(An)	2	1	1	0		
+10-15	10-6	(An)	(d16,An)	2	1	1	0		
+10-15	10-6	(An)	(d8,An,Xi*SF)	2	1	1	0		
+10-15	10-6	(An)	(bd,An,Xi*SF)	3	1	1	0		
+10-15	10-6	(An)	(xxx).WL	2	1	1	0		
+10-15	10-6	(An)+	Dn	1	1	0	0		
+10-15	10-6	(An)+	An	1	1	0	0		
+10-15	10-6	(An)+	(An)	2	1	1	0		
+10-15	10-6	(An)+	(An)+	2	1	1	0		
+10-15	10-6	(An)+	-(An)	2	1	1	0		
+10-15	10-6	(An)+	(d16,An)	2	1	1	0		
+10-15	10-6	(An)+	(d8,An,Xi*SF)	2	1	1	0		
+10-15	10-6	(An)+	(bd,An,Xi*SF)	3	1	1	0		
+10-15	10-6	(An)+	(xxx).WL	2	1	1	0		
+10-15	10-6	-(An)	Dn	1	1	0	0		
+10-15	10-6	-(An)	An	1	1	0	0		
+10-15	10-6	-(An)	(An)	2	1	1	0		
+10-15	10-6	-(An)	(An)+	2	1	1	0		
+10-15	10-6	-(An)	-(An)	2	1	1	0		
+10-15	10-6	-(An)	(d16,An)	2	1	1	0		
+10-15	10-6	-(An)	(d8,An,Xi*SF)	2	1	1	0		
+10-15	10-6	-(An)	(bd,An,Xi*SF)	3	1	1	0		
+10-15	10-6	-(An)	(xxx).WL	2	1	1	0		
+10-15	10-6	(d16,An)	Dn	1	1	0	0		
+10-15	10-6	(d16,An)	An	1	1	0	0		
+10-15	10-6	(d16,An)	(An)	2	1	1	0		
+10-15	10-6	(d16,An)	(An)+	2	1	1	0		
+10-15	10-6	(d16,An)	-(An)	2	1	1	0		
+10-15	10-6	(d16,An)	(d16,An)	2	1	1	0		
+10-15	10-6	(d16,An)	(d8,An,Xi*SF)	2	1	1	0		
+10-15	10-6	(d16,An)	(bd,An,Xi*SF)	3	1	1	0		
+10-15	10-6	(d16,An)	(xxx).WL	2	1	1	0		
+10-15	10-6	(d8,An,Xi*SF)	Dn	1	1	0	0		
+10-15	10-6	(d8,An,Xi*SF)	An	1	1	0	0		
+10-15	10-6	(d8,An,Xi*SF)	(An)	2	1	1	0		
+10-15	10-6	(d8,An,Xi*SF)	(An)+	2	1	1	0		
+10-15	10-6	(d8,An,Xi*SF)	-(An)	2	1	1	0		
+10-15	10-6	(d8,An,Xi*SF)	(d16,An)	2	1	1	0		
+10-15	10-6	(d8,An,Xi*SF)	(d8,An,Xi*SF)	2	1	1	0		
+10-15	10-6	(d8,An,Xi*SF)	(bd,An,Xi*SF)	3	1	1	0		
+10-15	10-6	(d8,An,Xi*SF)	(xxx).WL	2	1	1	0		
+10-15	10-6	(bd,An,Xi*SF)	Dn	2	1	0	0		
+10-15	10-6	(bd,An,Xi*SF)	An	2	1	0	0		
+10-15	10-6	(bd,An,Xi*SF)	(An)	3	1	1	0		
+10-15	10-6	(bd,An,Xi*SF)	(An)+	3	1	1	0		
+10-15	10-6	(bd,An,Xi*SF)	-(An)	3	1	1	0		
+10-15	10-6	(bd,An,Xi*SF)	(d16,An)	3	1	1	0		
+10-15	10-6	(bd,An,Xi*SF)	(d8,An,Xi*SF)	3	1	1	0		
+10-15	10-6	(bd,An,Xi*SF)	(bd,An,Xi*SF)	4	1	1	0		
+10-15	10-6	(bd,An,Xi*SF)	(xxx).WL	3	1	1	0		
+10-15	10-6	(xxx).W	Dn	1	1	0	0		
+10-15	10-6	(xxx).W	An	1	1	0	0		
+10-15	10-6	(xxx).W	(An)	2	1	1	0		
+10-15	10-6	(xxx).W	(An)+	2	1	1	0		
+10-15	10-6	(xxx).W	-(An)	2	1	1	0		
+10-15	10-6	(xxx).W	(d16,An)	2	1	1	0		
+10-15	10-6	(xxx).W	(d8,An,Xi*SF)	2	1	1	0		
+10-15	10-6	(xxx).W	(bd,An,Xi*SF)	3	1	1	0		
+10-15	10-6	(xxx).W	(xxx).WL	2	1	1	0		
+10-15	10-6	(xxx).L	Dn	1	1	0	0		
+10-15	10-6	(xxx).L	An	1	1	0	0		
+10-15	10-6	(xxx).L	(An)	2	1	1	0		
+10-15	10-6	(xxx).L	(An)+	2	1	1	0		
+10-15	10-6	(xxx).L	-(An)	2	1	1	0		
+10-15	10-6	(xxx).L	(d16,An)	2	1	1	0		
+10-15	10-6	(xxx).L	(d8,An,Xi*SF)	2	1	1	0		
+10-15	10-6	(xxx).L	(bd,An,Xi*SF)	3	1	1	0		
+10-15	10-6	(xxx).L	(xxx).WL	2	1	1	0		
+10-15	10-6	(d16,PC)	Dn	1	1	0	0		
+10-15	10-6	(d16,PC)	An	1	1	0	0		
+10-15	10-6	(d16,PC)	(An)	2	1	1	0		
+10-15	10-6	(d16,PC)	(An)+	2	1	1	0		
+10-15	10-6	(d16,PC)	-(An)	2	1	1	0		
+10-15	10-6	(d16,PC)	(d16,An)	2	1	1	0		
+10-15	10-6	(d16,PC)	(d8,An,Xi*SF)	2	1	1	0		
+10-15	10-6	(d16,PC)	(bd,An,Xi*SF)	3	1	1	0		
+10-15	10-6	(d16,PC)	(xxx).WL	2	1	1	0		
+10-15	10-6	(d8,PC,Xi*SF)	Dn	1	1	0	0		
+10-15	10-6	(d8,PC,Xi*SF)	An	1	1	0	0		
+10-15	10-6	(d8,PC,Xi*SF)	(An)	2	1	1	0		
+10-15	10-6	(d8,PC,Xi*SF)	(An)+	2	1	1	0		
+10-15	10-6	(d8,PC,Xi*SF)	-(An)	2	1	1	0		
+10-15	10-6	(d8,PC,Xi*SF)	(d16,An)	2	1	1	0		
+10-15	10-6	(d8,PC,Xi*SF)	(d8,An,Xi*SF)	2	1	1	0		
+10-15	10-6	(d8,PC,Xi*SF)	(bd,An,Xi*SF)	3	1	1	0		
+10-15	10-6	(d8,PC,Xi*SF)	(xxx).WL	2	1	1	0		
+10-15	10-6	(bd,PC,Xi*SF)	Dn	2	1	0	0		
+10-15	10-6	(bd,PC,Xi*SF)	An	2	1	0	0		
+10-15	10-6	(bd,PC,Xi*SF)	(An)	3	1	1	0		
+10-15	10-6	(bd,PC,Xi*SF)	(An)+	3	1	1	0		
+10-15	10-6	(bd,PC,Xi*SF)	-(An)	3	1	1	0		
+10-15	10-6	(bd,PC,Xi*SF)	(d16,An)	3	1	1	0		
+10-15	10-6	(bd,PC,Xi*SF)	(d8,An,Xi*SF)	3	1	1	0		
+10-15	10-6	(bd,PC,Xi*SF)	(bd,An,Xi*SF)	4	1	1	0		
+10-15	10-6	(bd,PC,Xi*SF)	(xxx).WL	3	1	1	0		
+10-15	10-6	#<data>	Dn	1	0	0	0		
+10-15	10-6	#<data>	An	1	0	0	0		
+10-15	10-6	#<data>	(An)	1	0	1	0		
+10-15	10-6	#<data>	(An)+	1	0	1	0		
+10-15	10-6	#<data>	-(An)	1	0	1	0		
+10-15	10-6	#<data>	(d16,An)	2	0	1	0		
+10-15	10-6	#<data>	(d8,An,Xi*SF)	2	0	1	0		
+10-15	10-6	#<data>	(bd,An,Xi*SF)	3	0	1	0		
+10-15	10-6	#<data>	(xxx).WL	2	0	1	0		
+10-15	10-7	Dn	Dn	1	0	0	0		
+10-15	10-7	Dn	An	1	0	0	0		
+10-15	10-7	Dn	(An)	1	0	1	0		
+10-15	10-7	Dn	(An)+	1	0	1	0		
+10-15	10-7	Dn	-(An)	1	0	1	0		
+10-15	10-7	Dn	(d16,An)	1	0	1	0		
+10-15	10-7	Dn	(d8,An,Xi*SF)	1	0	1	0		
+10-15	10-7	Dn	(bd,An,Xi*SF)	2	0	1	0		
+10-15	10-7	Dn	(xxx).WL	1	0	1	0		
+10-15	10-7	An	Dn	1	0	0	0		
+10-15	10-7	An	An	1	0	0	0		
+10-15	10-7	An	(An)	1	0	1	0		
+10-15	10-7	An	(An)+	1	0	1	0		
+10-15	10-7	An	-(An)	1	0	1	0		
+10-15	10-7	An	(d16,An)	1	0	1	0		
+10-15	10-7	An	(d8,An,Xi*SF)	1	0	1	0		
+10-15	10-7	An	(bd,An,Xi*SF)	2	0	1	0		
+10-15	10-7	An	(xxx).WL	1	0	1	0		
+10-15	10-7	(An)	Dn	1	1	0	0		
+10-15	10-7	(An)	An	1	1	0	0		
+10-15	10-7	(An)	(An)	2	1	1	0		
+10-15	10-7	(An)	(An)+	2	1	1	0		
+10-15	10-7	(An)	-(An)	2	1	1	0		
+10-15	10-7	(An)	(d16,An)	2	1	1	0		
+10-15	10-7	(An)	(d8,An,Xi*SF)	2	1	1	0		
+10-15	10-7	(An)	(bd,An,Xi*SF)	3	1	1	0		
+10-15	10-7	(An)	(xxx).WL	2	1	1	0		
+10-15	10-7	(An)+	Dn	1	1	0	0		
+10-15	10-7	(An)+	An	1	1	0	0		
+10-15	10-7	(An)+	(An)	2	1	1	0		
+10-15	10-7	(An)+	(An)+	2	1	1	0		
+10-15	10-7	(An)+	-(An)	2	1	1	0		
+10-15	10-7	(An)+	(d16,An)	2	1	1	0		
+10-15	10-7	(An)+	(d8,An,Xi*SF)	2	1	1	0		
+10-15	10-7	(An)+	(bd,An,Xi*SF)	3	1	1	0		
+10-15	10-7	(An)+	(xxx).WL	2	1	1	0		
+10-15	10-7	-(An)	Dn	1	1	0	0		
+10-15	10-7	-(An)	An	1	1	0	0		
+10-15	10-7	-(An)	(An)	2	1	1	0		
+10-15	10-7	-(An)	(An)+	2	1	1	0		
+10-15	10-7	-(An)	-(An)	2	1	1	0		
+10-15	10-7	-(An)	(d16,An)	2	1	1	0		
+10-15	10-7	-(An)	(d8,An,Xi*SF)	2	1	1	0		
+10-15	10-7	-(An)	(bd,An,Xi*SF)	3	1	1	0		
+10-15	10-7	-(An)	(xxx).WL	2	1	1	0		
+10-15	10-7	(d16,An)	Dn	1	1	0	0		
+10-15	10-7	(d16,An)	An	1	1	0	0		
+10-15	10-7	(d16,An)	(An)	2	1	1	0		
+10-15	10-7	(d16,An)	(An)+	2	1	1	0		
+10-15	10-7	(d16,An)	-(An)	2	1	1	0		
+10-15	10-7	(d16,An)	(d16,An)	2	1	1	0		
+10-15	10-7	(d16,An)	(d8,An,Xi*SF)	2	1	1	0		
+10-15	10-7	(d16,An)	(bd,An,Xi*SF)	3	1	1	0		
+10-15	10-7	(d16,An)	(xxx).WL	2	1	1	0		
+10-15	10-7	(d8,An,Xi*SF)	Dn	1	1	0	0		
+10-15	10-7	(d8,An,Xi*SF)	An	1	1	0	0		
+10-15	10-7	(d8,An,Xi*SF)	(An)	2	1	1	0		
+10-15	10-7	(d8,An,Xi*SF)	(An)+	2	1	1	0		
+10-15	10-7	(d8,An,Xi*SF)	-(An)	2	1	1	0		
+10-15	10-7	(d8,An,Xi*SF)	(d16,An)	2	1	1	0		
+10-15	10-7	(d8,An,Xi*SF)	(d8,An,Xi*SF)	2	1	1	0		
+10-15	10-7	(d8,An,Xi*SF)	(bd,An,Xi*SF)	3	1	1	0		
+10-15	10-7	(d8,An,Xi*SF)	(xxx).WL	2	1	1	0		
+10-15	10-7	(bd,An,Xi*SF)	Dn	2	1	0	0		
+10-15	10-7	(bd,An,Xi*SF)	An	2	1	0	0		
+10-15	10-7	(bd,An,Xi*SF)	(An)	3	1	1	0		
+10-15	10-7	(bd,An,Xi*SF)	(An)+	3	1	1	0		
+10-15	10-7	(bd,An,Xi*SF)	-(An)	3	1	1	0		
+10-15	10-7	(bd,An,Xi*SF)	(d16,An)	3	1	1	0		
+10-15	10-7	(bd,An,Xi*SF)	(d8,An,Xi*SF)	3	1	1	0		
+10-15	10-7	(bd,An,Xi*SF)	(bd,An,Xi*SF)	4	1	1	0		
+10-15	10-7	(bd,An,Xi*SF)	(xxx).WL	3	1	1	0		
+10-15	10-7	(xxx).W	Dn	1	1	0	0		
+10-15	10-7	(xxx).W	An	1	1	0	0		
+10-15	10-7	(xxx).W	(An)	2	1	1	0		
+10-15	10-7	(xxx).W	(An)+	2	1	1	0		
+10-15	10-7	(xxx).W	-(An)	2	1	1	0		
+10-15	10-7	(xxx).W	(d16,An)	2	1	1	0		
+10-15	10-7	(xxx).W	(d8,An,Xi*SF)	2	1	1	0		
+10-15	10-7	(xxx).W	(bd,An,Xi*SF)	3	1	1	0		
+10-15	10-7	(xxx).W	(xxx).WL	2	1	1	0		
+10-15	10-7	(xxx).L	Dn	1	1	0	0		
+10-15	10-7	(xxx).L	An	1	1	0	0		
+10-15	10-7	(xxx).L	(An)	2	1	1	0		
+10-15	10-7	(xxx).L	(An)+	2	1	1	0		
+10-15	10-7	(xxx).L	-(An)	2	1	1	0		
+10-15	10-7	(xxx).L	(d16,An)	2	1	1	0		
+10-15	10-7	(xxx).L	(d8,An,Xi*SF)	2	1	1	0		
+10-15	10-7	(xxx).L	(bd,An,Xi*SF)	3	1	1	0		
+10-15	10-7	(xxx).L	(xxx).WL	2	1	1	0		
+10-15	10-7	(d16,PC)	Dn	1	1	0	0		
+10-15	10-7	(d16,PC)	An	1	1	0	0		
+10-15	10-7	(d16,PC)	(An)	2	1	1	0		
+10-15	10-7	(d16,PC)	(An)+	2	1	1	0		
+10-15	10-7	(d16,PC)	-(An)	2	1	1	0		
+10-15	10-7	(d16,PC)	(d16,An)	2	1	1	0		
+10-15	10-7	(d16,PC)	(d8,An,Xi*SF)	2	1	1	0		
+10-15	10-7	(d16,PC)	(bd,An,Xi*SF)	3	1	1	0		
+10-15	10-7	(d16,PC)	(xxx).WL	2	1	1	0		
+10-15	10-7	(d8,PC,Xi*SF)	Dn	1	1	0	0		
+10-15	10-7	(d8,PC,Xi*SF)	An	1	1	0	0		
+10-15	10-7	(d8,PC,Xi*SF)	(An)	2	1	1	0		
+10-15	10-7	(d8,PC,Xi*SF)	(An)+	2	1	1	0		
+10-15	10-7	(d8,PC,Xi*SF)	-(An)	2	1	1	0		
+10-15	10-7	(d8,PC,Xi*SF)	(d16,An)	2	1	1	0		
+10-15	10-7	(d8,PC,Xi*SF)	(d8,An,Xi*SF)	2	1	1	0		
+10-15	10-7	(d8,PC,Xi*SF)	(bd,An,Xi*SF)	3	1	1	0		
+10-15	10-7	(d8,PC,Xi*SF)	(xxx).WL	2	1	1	0		
+10-15	10-7	(bd,PC,Xi*SF)	Dn	2	1	0	0		
+10-15	10-7	(bd,PC,Xi*SF)	An	2	1	0	0		
+10-15	10-7	(bd,PC,Xi*SF)	(An)	3	1	1	0		
+10-15	10-7	(bd,PC,Xi*SF)	(An)+	3	1	1	0		
+10-15	10-7	(bd,PC,Xi*SF)	-(An)	3	1	1	0		
+10-15	10-7	(bd,PC,Xi*SF)	(d16,An)	3	1	1	0		
+10-15	10-7	(bd,PC,Xi*SF)	(d8,An,Xi*SF)	3	1	1	0		
+10-15	10-7	(bd,PC,Xi*SF)	(bd,An,Xi*SF)	4	1	1	0		
+10-15	10-7	(bd,PC,Xi*SF)	(xxx).WL	3	1	1	0		
+10-15	10-7	#<data>	Dn	1	0	0	0		
+10-15	10-7	#<data>	An	1	0	0	0		
+10-15	10-7	#<data>	(An)	1	0	1	0		
+10-15	10-7	#<data>	(An)+	1	0	1	0		
+10-15	10-7	#<data>	-(An)	1	0	1	0		
+10-15	10-7	#<data>	(d16,An)	2	0	1	0		
+10-15	10-7	#<data>	(d8,An,Xi*SF)	2	0	1	0		
+10-15	10-7	#<data>	(bd,An,Xi*SF)	3	0	1	0		
+10-15	10-7	#<data>	(xxx).WL	2	0	1	0		
+10-15	10-8	(Ay)	(xxx).L	18	1	1	0	1	
+10-15	10-8	(Ay)+	(Ax)+	18	1	1	0	1	
+10-15	10-8	(Ay)+	(xxx).L	18	1	1	0	1	
+10-15	10-8	(xxx).L	(Ax)	18	1	1	0	1	
+10-15	10-8	(xxx).L	(Ax)+	18	1	1	0	1	
+10-16	10-9	ADD Byte, Word	op <ea>,An	1	1	0	0	1	
+10-16	10-9	ADD Byte, Word	op <ea>,Dn	1	1	0	0		
+10-16	10-9	ADD Byte, Word	op Dn,<M>	1	1	1	0		
+10-16	10-9	ADD Long	op <ea>,An	1	1	0	0	1	
+10-16	10-9	ADD Long	op <ea>,Dn	1	1	0	0		
+10-16	10-9	ADD Long	op Dn,<M>	1	1	1	0		
+10-16	10-9	AND Byte, Word	op <ea>,Dn	1	1	0	0		
+10-16	10-9	AND Byte, Word	op Dn,<M>	1	1	1	0		
+10-16	10-9	AND Long	op <ea>,Dn	1	1	0	0		
+10-16	10-9	AND Long	op Dn,<M>	1	1	1	0		
+10-16	10-9	CMP Byte, Word	op <ea>,An	1	1	0	0	1	
+10-16	10-9	CMP Byte, Word	op <ea>,Dn	1	1	0	0		
+10-16	10-9	CMP Long	op <ea>,An	1	1	0	0	1	
+10-16	10-9	CMP Long	op <ea>,Dn	1	1	0	0		
+10-16	10-9	DIVS Word	op <ea>,Dn	22	1	0	1	2	
+10-16	10-9	DIVS Long	op <ea>,Dn	38	1	0	0	3	
+10-16	10-9	DIVU Word	op <ea>,Dn	22	1	0	1	2	
+10-16	10-9	DIVU Long	op <ea>,Dn	38	1	0	0	3	
+10-16	10-9	EOR Byte, Word	op <ea>,Dn	1	1	0	0		
+10-16	10-9	EOR Byte, Word	op Dn,<M>	1	1	1	0		
+10-16	10-9	EOR Long	op <ea>,Dn	1	1	0	0		
+10-16	10-9	EOR Long	op Dn,<M>	1	1	1	0		
+10-16	10-9	MULS Word	op <ea>,Dn	2	1	0	0		
+10-16	10-9	MULS Long	op <ea>,Dn	2	1	0	0	3	
+10-16	10-9	MULU Word	op <ea>,Dn	2	1	0	0		
+10-16	10-9	MULU Long	op <ea>,Dn	2	1	0	0	3	
+10-16	10-9	OR Byte, Word	op <ea>,Dn	1	1	0	0		
+10-16	10-9	OR Byte, Word	op Dn,<M>	1	1	1	0		
+10-16	10-9	OR Long	op <ea>,Dn	1	1	0	0		
+10-16	10-9	OR Long	op Dn,<M>	1	1	1	0		
+10-16	10-9	SUB Byte, Word	op <ea>,An	1	1	0	0	1	
+10-16	10-9	SUB Byte, Word	op <ea>,Dn	1	1	0	0		
+10-16	10-9	SUB Byte, Word	op Dn,<M>	1	1	1	0		
+10-16	10-9	SUB Long	op <ea>,An	1	1	0	0	1	
+10-16	10-9	SUB Long	op <ea>,Dn	1	1	0	0		
+10-16	10-9	SUB Long	op Dn,<M>	1	1	1	0		
+10-17	10-10	ADDI Byte, Word	Dn	1	0	0	0		
+10-17	10-10	ADDI Byte, Word	(An)	1	1	1	0		
+10-17	10-10	ADDI Byte, Word	(An)+	1	1	1	0		
+10-17	10-10	ADDI Byte, Word	-(An)	1	1	1	0		
+10-17	10-10	ADDI Byte, Word	(d16,An)	2	1	1	0		
+10-17	10-10	ADDI Byte, Word	(d8,An,Xi*SF)	2	1	1	0		
+10-17	10-10	ADDI Byte, Word	(bd,An,Xi*SF)	3	1	1	0	1	
+10-17	10-10	ADDI Byte, Word	(xxx).WL	2	1	1	0		
+10-17	10-10	ADDI Long	Dn	1	0	0	0		
+10-17	10-10	ADDI Long	(An)	1	1	1	0		
+10-17	10-10	ADDI Long	(An)+	1	1	1	0		
+10-17	10-10	ADDI Long	-(An)	1	1	1	0		
+10-17	10-10	ADDI Long	(d16,An)	2	1	1	0		
+10-17	10-10	ADDI Long	(d8,An,Xi*SF)	2	1	1	0		
+10-17	10-10	ADDI Long	(bd,An,Xi*SF)	3	1	1	0	1	
+10-17	10-10	ADDI Long	(xxx).WL	2	1	1	0		
+10-17	10-10	ADDQ Byte, Word	Dn	1	0	0	0		
+10-17	10-10	ADDQ Byte, Word	An	1	0	0	0		
+10-17	10-10	ADDQ Byte, Word	(An)	1	1	1	0		
+10-17	10-10	ADDQ Byte, Word	(An)+	1	1	1	0		
+10-17	10-10	ADDQ Byte, Word	-(An)	1	1	1	0		
+10-17	10-10	ADDQ Byte, Word	(d16,An)	1	1	1	0		
+10-17	10-10	ADDQ Byte, Word	(d8,An,Xi*SF)	1	1	1	0		
+10-17	10-10	ADDQ Byte, Word	(bd,An,Xi*SF)	2	1	1	0	1	
+10-17	10-10	ADDQ Byte, Word	(xxx).WL	1	1	1	0		
+10-17	10-10	ADDQ Long	Dn	1	0	0	0		
+10-17	10-10	ADDQ Long	An	1	0	0	0		
+10-17	10-10	ADDQ Long	(An)	1	1	1	0		
+10-17	10-10	ADDQ Long	(An)+	1	1	1	0		
+10-17	10-10	ADDQ Long	-(An)	1	1	1	0		
+10-17	10-10	ADDQ Long	(d16,An)	1	1	1	0		
+10-17	10-10	ADDQ Long	(d8,An,Xi*SF)	1	1	1	0		
+10-17	10-10	ADDQ Long	(bd,An,Xi*SF)	2	1	1	0	1	
+10-17	10-10	ADDQ Long	(xxx).WL	1	1	1	0		
+10-17	10-10	ANDI Byte, Word	Dn	1	0	0	0		
+10-17	10-10	ANDI Byte, Word	(An)	1	1	1	0		
+10-17	10-10	ANDI Byte, Word	(An)+	1	1	1	0		
+10-17	10-10	ANDI Byte, Word	-(An)	1	1	1	0		
+10-17	10-10	ANDI Byte, Word	(d16,An)	2	1	1	0		
+10-17	10-10	ANDI Byte, Word	(d8,An,Xi*SF)	2	1	1	0		
+10-17	10-10	ANDI Byte, Word	(bd,An,Xi*SF)	3	1	1	0	1	
+10-17	10-10	ANDI Byte, Word	(xxx).WL	2	1	1	0		
+10-17	10-10	ANDI Long	Dn	1	0	0	0		
+10-17	10-10	ANDI Long	(An)	1	1	1	0		
+10-17	10-10	ANDI Long	(An)+	1	1	1	0		
+10-17	10-10	ANDI Long	-(An)	1	1	1	0		
+10-17	10-10	ANDI Long	(d16,An)	2	1	1	0		
+10-17	10-10	ANDI Long	(d8,An,Xi*SF)	2	1	1	0		
+10-17	10-10	ANDI Long	(bd,An,Xi*SF)	3	1	1	0	1	
+10-17	10-10	ANDI Long	(xxx).WL	2	1	1	0		
+10-17	10-10	CMPI Byte, Word	Dn	1	0	0	0		
+10-17	10-10	CMPI Byte, Word	(An)	1	1	0	0		
+10-17	10-10	CMPI Byte, Word	(An)+	1	1	0	0		
+10-17	10-10	CMPI Byte, Word	-(An)	1	1	0	0		
+10-17	10-10	CMPI Byte, Word	(d16,An)	2	1	0	0		
+10-17	10-10	CMPI Byte, Word	(d8,An,Xi*SF)	2	1	0	0		
+10-17	10-10	CMPI Byte, Word	(bd,An,Xi*SF)	3	1	0	0	1	
+10-17	10-10	CMPI Byte, Word	(xxx).WL	2	1	0	0		
+10-17	10-10	CMPI Long	Dn	1	0	0	0		
+10-17	10-10	CMPI Long	(An)	1	1	0	0		
+10-17	10-10	CMPI Long	(An)+	1	1	0	0		
+10-17	10-10	CMPI Long	-(An)	1	1	0	0		
+10-17	10-10	CMPI Long	(d16,An)	2	1	0	0		
+10-17	10-10	CMPI Long	(d8,An,Xi*SF)	2	1	0	0		
+10-17	10-10	CMPI Long	(bd,An,Xi*SF)	3	1	0	0	1	
+10-17	10-10	CMPI Long	(xxx).WL	2	1	0	0		
+10-17	10-10	EORI Byte, Word	Dn	1	0	0	0		
+10-17	10-10	EORI Byte, Word	(An)	1	1	1	0		
+10-17	10-10	EORI Byte, Word	(An)+	1	1	1	0		
+10-17	10-10	EORI Byte, Word	-(An)	1	1	1	0		
+10-17	10-10	EORI Byte, Word	(d16,An)	2	1	1	0		
+10-17	10-10	EORI Byte, Word	(d8,An,Xi*SF)	2	1	1	0		
+10-17	10-10	EORI Byte, Word	(bd,An,Xi*SF)	3	1	1	0	1	
+10-17	10-10	EORI Byte, Word	(xxx).WL	2	1	1	0		
+10-17	10-10	EORI Long	Dn	1	0	0	0		
+10-17	10-10	EORI Long	(An)	1	1	1	0		
+10-17	10-10	EORI Long	(An)+	1	1	1	0		
+10-17	10-10	EORI Long	-(An)	1	1	1	0		
+10-17	10-10	EORI Long	(d16,An)	2	1	1	0		
+10-17	10-10	EORI Long	(d8,An,Xi*SF)	2	1	1	0		
+10-17	10-10	EORI Long	(bd,An,Xi*SF)	3	1	1	0	1	
+10-17	10-10	EORI Long	(xxx).WL	2	1	1	0		
+10-17	10-10	MOVEQ Long	Dn	1	0	0	0		
+10-17	10-10	ORI Byte, Word	Dn	1	0	0	0		
+10-17	10-10	ORI Byte, Word	(An)	1	1	1	0		
+10-17	10-10	ORI Byte, Word	(An)+	1	1	1	0		
+10-17	10-10	ORI Byte, Word	-(An)	1	1	1	0		
+10-17	10-10	ORI Byte, Word	(d16,An)	2	1	1	0		
+10-17	10-10	ORI Byte, Word	(d8,An,Xi*SF)	2	1	1	0		
+10-17	10-10	ORI Byte, Word	(bd,An,Xi*SF)	3	1	1	0	1	
+10-17	10-10	ORI Byte, Word	(xxx).WL	2	1	1	0		
+10-17	10-10	ORI Long	Dn	1	0	0	0		
+10-17	10-10	ORI Long	(An)	1	1	1	0		
+10-17	10-10	ORI Long	(An)+	1	1	1	0		
+10-17	10-10	ORI Long	-(An)	1	1	1	0		
+10-17	10-10	ORI Long	(d16,An)	2	1	1	0		
+10-17	10-10	ORI Long	(d8,An,Xi*SF)	2	1	1	0		
+10-17	10-10	ORI Long	(bd,An,Xi*SF)	3	1	1	0	1	
+10-17	10-10	ORI Long	(xxx).WL	2	1	1	0		
+10-17	10-10	SUBI Byte, Word	Dn	1	0	0	0		
+10-17	10-10	SUBI Byte, Word	(An)	1	1	1	0		
+10-17	10-10	SUBI Byte, Word	(An)+	1	1	1	0		
+10-17	10-10	SUBI Byte, Word	-(An)	1	1	1	0		
+10-17	10-10	SUBI Byte, Word	(d16,An)	2	1	1	0		
+10-17	10-10	SUBI Byte, Word	(d8,An,Xi*SF)	2	1	1	0		
+10-17	10-10	SUBI Byte, Word	(bd,An,Xi*SF)	3	1	1	0	1	
+10-17	10-10	SUBI Byte, Word	(xxx).WL	2	1	1	0		
+10-17	10-10	SUBI Long	Dn	1	0	0	0		
+10-17	10-10	SUBI Long	(An)	1	1	1	0		
+10-17	10-10	SUBI Long	(An)+	1	1	1	0		
+10-17	10-10	SUBI Long	-(An)	1	1	1	0		
+10-17	10-10	SUBI Long	(d16,An)	2	1	1	0		
+10-17	10-10	SUBI Long	(d8,An,Xi*SF)	2	1	1	0		
+10-17	10-10	SUBI Long	(bd,An,Xi*SF)	3	1	1	0	1	
+10-17	10-10	SUBI Long	(xxx).WL	2	1	1	0		
+10-17	10-10	SUBQ Byte, Word	Dn	1	0	0	0		
+10-17	10-10	SUBQ Byte, Word	An	1	0	0	0		
+10-17	10-10	SUBQ Byte, Word	(An)	1	1	1	0		
+10-17	10-10	SUBQ Byte, Word	(An)+	1	1	1	0		
+10-17	10-10	SUBQ Byte, Word	-(An)	1	1	1	0		
+10-17	10-10	SUBQ Byte, Word	(d16,An)	1	1	1	0		
+10-17	10-10	SUBQ Byte, Word	(d8,An,Xi*SF)	1	1	1	0		
+10-17	10-10	SUBQ Byte, Word	(bd,An,Xi*SF)	2	1	1	0	1	
+10-17	10-10	SUBQ Byte, Word	(xxx).WL	1	1	1	0		
+10-17	10-10	SUBQ Long	Dn	1	0	0	0		
+10-17	10-10	SUBQ Long	An	1	0	0	0		
+10-17	10-10	SUBQ Long	(An)	1	1	1	0		
+10-17	10-10	SUBQ Long	(An)+	1	1	1	0		
+10-17	10-10	SUBQ Long	-(An)	1	1	1	0		
+10-17	10-10	SUBQ Long	(d16,An)	1	1	1	0		
+10-17	10-10	SUBQ Long	(d8,An,Xi*SF)	1	1	1	0		
+10-17	10-10	SUBQ Long	(bd,An,Xi*SF)	2	1	1	0	1	
+10-17	10-10	SUBQ Long	(xxx).WL	1	1	1	0		
+10-18	10-11	CAS Byte, Word	Memory	19	1	1	0	1	
+10-18	10-11	CAS Long	Memory	19	1	1	0	1	
+10-18	10-11	NBCD Byte	Register	1	0	0	0		
+10-18	10-11	NBCD Byte	Memory	1	1	1	0	2	
+10-18	10-11	NEG Byte, Word	Register	1	0	0	0		
+10-18	10-11	NEG Byte, Word	Memory	1	1	1	0	2	
+10-18	10-11	NEG Long	Register	1	0	0	0		
+10-18	10-11	NEG Long	Memory	1	1	1	0	2	
+10-18	10-11	NEGX Byte, Word	Register	1	0	0	0		
+10-18	10-11	NEGX Byte, Word	Memory	1	1	1	0	2	
+10-18	10-11	NEGX Long	Register	1	0	0	0		
+10-18	10-11	NEGX Long	Memory	1	1	1	0	2	
+10-18	10-11	NOT Byte, Word	Register	1	0	0	0		
+10-18	10-11	NOT Byte, Word	Memory	1	1	1	0	2	
+10-18	10-11	NOT Long	Register	1	0	0	0		
+10-18	10-11	NOT Long	Memory	1	1	1	0	2	
+10-18	10-11	Scc Byte -> False	Register	1	0	0	0		
+10-18	10-11	Scc Byte -> False	Memory	1	1	1	0	2	
+10-18	10-11	Scc Byte -> True	Register	1	0	0	0		
+10-18	10-11	Scc Byte -> True	Memory	1	1	1	0	2	
+10-18	10-11	TAS Byte	Register	1	0	0	0		
+10-18	10-11	TAS Byte	Memory	17	1	1	0	2	
+10-18	10-11	TST Byte, Word	Register	1	0	0	0		
+10-18	10-11	TST Byte, Word	Memory	1	1	0	0	2	
+10-18	10-11	TST Long	Register	1	0	0	0		
+10-18	10-11	TST Long	Memory	1	1	0	0	2	
+10-18	10-12	Byte, Word	Dn	1	0	0	0		
+10-18	10-12	Byte, Word	(An)	1	0	1	0		
+10-18	10-12	Byte, Word	(An)+	1	0	1	0		
+10-18	10-12	Byte, Word	-(An)	1	0	1	0		
+10-18	10-12	Byte, Word	(d16,An)	1	0	1	0		
+10-18	10-12	Byte, Word	(d8,An,Xi*SF)	1	0	1	0		
+10-18	10-12	Byte, Word	(bd,An,Xi*SF)	2	0	1	0	1	
+10-18	10-12	Byte, Word	(xxx).WL	1	0	1	0		
+10-18	10-12	Long	Dn	1	0	0	0		
+10-18	10-12	Long	(An)	1	0	1	0		
+10-18	10-12	Long	(An)+	1	0	1	0		
+10-18	10-12	Long	-(An)	1	0	1	0		
+10-18	10-12	Long	(d16,An)	1	0	1	0		
+10-18	10-12	Long	(d8,An,Xi*SF)	1	0	1	0		
+10-18	10-12	Long	(bd,An,Xi*SF)	2	0	1	0	1	
+10-18	10-12	Long	(xxx).WL	1	0	1	0		
+10-19	10-13	ASL, ASR Byte, Word	Register	1	0	0	0		
+10-19	10-13	ASL, ASR Byte, Word	Memory	1	1	1	0	1	
+10-19	10-13	ASL, ASR Long	Register	1	0	0	0		
+10-19	10-13	LSL, LSR Byte, Word	Register	1	0	0	0		
+10-19	10-13	LSL, LSR Byte, Word	Memory	1	1	1	0	1	
+10-19	10-13	LSL, LSR Long	Register	1	0	0	0		
+10-19	10-13	ROL, ROR Byte, Word	Register	1	0	0	0		
+10-19	10-13	ROL, ROR Byte, Word	Memory	1	1	1	0	1	
+10-19	10-13	ROL, ROR Long	Register	1	0	0	0		
+10-19	10-13	ROXL, ROXR Byte, Word	Register	1	0	0	0		
+10-19	10-13	ROXL, ROXR Byte, Word	Memory	1	1	1	0	1	
+10-19	10-13	ROXL, ROXR Long	Register	1	0	0	0		
+10-19	10-14	BCHG Byte	Memory	1	1	1	0	1	
+10-19	10-14	BCHG Long	Register	1	0	0	0		
+10-19	10-14	BCLR Byte	Memory	1	1	1	0	1	
+10-19	10-14	BCLR Long	Register	1	0	0	0		
+10-19	10-14	BSET Byte	Memory	1	1	1	0	1	
+10-19	10-14	BSET Long	Register	1	0	0	0		
+10-19	10-14	BTST Byte	Memory	1	1	0	0	1	
+10-19	10-14	BTST Long	Register	1	0	0	0		
+10-20	10-15	BCHG Byte	(An)	1	1	1	0		
+10-20	10-15	BCHG Byte	(An)+	1	1	1	0		
+10-20	10-15	BCHG Byte	-(An)	1	1	1	0		
+10-20	10-15	BCHG Byte	(d16,An)	2	1	1	0		
+10-20	10-15	BCHG Byte	(d8,An,Xi*SF)	2	1	1	0		
+10-20	10-15	BCHG Byte	(bd,An,Xi*SF)	3	1	1	0	1	
+10-20	10-15	BCHG Byte	(xxx).WL	2	1	1	0		
+10-20	10-15	BCHG Long	Dn	1	0	0	0		
+10-20	10-15	BCLR Byte	(An)	1	1	1	0		
+10-20	10-15	BCLR Byte	(An)+	1	1	1	0		
+10-20	10-15	BCLR Byte	-(An)	1	1	1	0		
+10-20	10-15	BCLR Byte	(d16,An)	2	1	1	0		
+10-20	10-15	BCLR Byte	(d8,An,Xi*SF)	2	1	1	0		
+10-20	10-15	BCLR Byte	(bd,An,Xi*SF)	3	1	1	0	1	
+10-20	10-15	BCLR Byte	(xxx).WL	2	1	1	0		
+10-20	10-15	BCLR	Dn	1	0	0	0		
+10-20	10-15	BSET Byte	(An)	1	1	1	0		
+10-20	10-15	BSET Byte	(An)+	1	1	1	0		
+10-20	10-15	BSET Byte	-(An)	1	1	1	0		
+10-20	10-15	BSET Byte	(d16,An)	2	1	1	0		
+10-20	10-15	BSET Byte	(d8,An,Xi*SF)	2	1	1	0		
+10-20	10-15	BSET Byte	(bd,An,Xi*SF)	3	1	1	0	1	
+10-20	10-15	BSET Byte	(xxx).WL	2	1	1	0		
+10-20	10-15	BSET Long	Dn	1	0	0	0		
+10-20	10-15	BTST Byte	(An)	1	1	0	0		
+10-20	10-15	BTST Byte	(An)+	1	1	0	0		
+10-20	10-15	BTST Byte	-(An)	1	1	0	0		
+10-20	10-15	BTST Byte	(d16,An)	2	1	0	0		
+10-20	10-15	BTST Byte	(d8,An,Xi*SF)	2	1	0	0		
+10-20	10-15	BTST Byte	(bd,An,Xi*SF)	3	1	0	0	1	
+10-20	10-15	BTST Byte	(xxx).WL	2	1	0	0		
+10-20	10-15	BTST Long	Dn	1	0	0	0		
+10-20	10-16	BFCHG (< 5 Bytes)	Dn	8	0	0	0		
+10-20	10-16	BFCHG (< 5 Bytes)	(An)	8	2	1	0		
+10-20	10-16	BFCHG (< 5 Bytes)	(d16,An)	8	2	1	0		
+10-20	10-16	BFCHG (< 5 Bytes)	(d8,An,Xi*SF)	9	2	1	0		
+10-20	10-16	BFCHG (< 5 Bytes)	(bd,An,Xi*SF)	10	2	1	0	2	
+10-20	10-16	BFCHG (< 5 Bytes)	(xxx).WL	9	2	1	0		
+10-20	10-16	BFCHG (= 5 Bytes)	Dn	12	0	0	0		
+10-20	10-16	BFCHG (= 5 Bytes)	(An)	12	4	2	0		
+10-20	10-16	BFCHG (= 5 Bytes)	(d16,An)	12	4	2	0		
+10-20	10-16	BFCHG (= 5 Bytes)	(d8,An,Xi*SF)	13	4	2	0		
+10-20	10-16	BFCHG (= 5 Bytes)	(bd,An,Xi*SF)	14	4	2	0	2	
+10-20	10-16	BFCHG (= 5 Bytes)	(xxx).WL	13	4	2	0		
+10-20	10-16	BFCLR (< 5 Bytes)	Dn	8	0	0	0		
+10-20	10-16	BFCLR (< 5 Bytes)	(An)	8	2	1	0		
+10-20	10-16	BFCLR (< 5 Bytes)	(d16,An)	8	2	1	0		
+10-20	10-16	BFCLR (< 5 Bytes)	(d8,An,Xi*SF)	9	2	1	0		
+10-20	10-16	BFCLR (< 5 Bytes)	(bd,An,Xi*SF)	10	2	1	0	2	
+10-20	10-16	BFCLR (< 5 Bytes)	(xxx).WL	9	2	1	0		
+10-20	10-16	BFCLR (= 5 Bytes)	Dn	12	0	0	0		
+10-20	10-16	BFCLR (= 5 Bytes)	(An)	12	4	2	0		
+10-20	10-16	BFCLR (= 5 Bytes)	(d16,An)	12	4	2	0		
+10-20	10-16	BFCLR (= 5 Bytes)	(d8,An,Xi*SF)	13	4	2	0		
+10-20	10-16	BFCLR (= 5 Bytes)	(bd,An,Xi*SF)	14	4	2	0	2	
+10-20	10-16	BFCLR (= 5 Bytes)	(xxx).WL	13	4	2	0		
+10-20	10-16	BFEXTS (< 5 Bytes)	Dn	6	0	0	0		
+10-20	10-16	BFEXTS (< 5 Bytes)	(An)	6	1	0	0		
+10-20	10-16	BFEXTS (< 5 Bytes)	(d16,An)	6	1	0	0		
+10-20	10-16	BFEXTS (< 5 Bytes)	(d8,An,Xi*SF)	7	1	0	0		
+10-20	10-16	BFEXTS (< 5 Bytes)	(bd,An,Xi*SF)	8	1	0	0	2	
+10-20	10-16	BFEXTS (< 5 Bytes)	(xxx).WL	7	1	0	0		
+10-20	10-16	BFEXTS (= 5 Bytes)	Dn	8	0	0	0		
+10-20	10-16	BFEXTS (= 5 Bytes)	(An)	8	2	0	0		
+10-20	10-16	BFEXTS (= 5 Bytes)	(d16,An)	8	2	0	0		
+10-20	10-16	BFEXTS (= 5 Bytes)	(d8,An,Xi*SF)	9	2	0	0		
+10-20	10-16	BFEXTS (= 5 Bytes)	(bd,An,Xi*SF)	10	2	0	0	2	
+10-20	10-16	BFEXTS (= 5 Bytes)	(xxx).WL	9	2	0	0		
+10-20	10-16	BFEXTU (< 5 Bytes)	Dn	6	0	0	0		
+10-20	10-16	BFEXTU (< 5 Bytes)	(An)	6	1	0	0		
+10-20	10-16	BFEXTU (< 5 Bytes)	(d16,An)	6	1	0	0		
+10-20	10-16	BFEXTU (< 5 Bytes)	(d8,An,Xi*SF)	7	1	0	0		
+10-20	10-16	BFEXTU (< 5 Bytes)	(bd,An,Xi*SF)	8	1	0	0	2	
+10-20	10-16	BFEXTU (< 5 Bytes)	(xxx).WL	7	1	0	0		
+10-20	10-16	BFEXTU (= 5 Bytes)	Dn	8	0	0	0		
+10-20	10-16	BFEXTU (= 5 Bytes)	(An)	8	2	0	0		
+10-20	10-16	BFEXTU (= 5 Bytes)	(d16,An)	8	2	0	0		
+10-20	10-16	BFEXTU (= 5 Bytes)	(d8,An,Xi*SF)	9	2	0	0		
+10-20	10-16	BFEXTU (= 5 Bytes)	(bd,An,Xi*SF)	10	2	0	0	2	
+10-20	10-16	BFEXTU (= 5 Bytes)	(xxx).WL	9	2	0	0		
+10-20	10-16	BFFFO (< 5 Bytes)	Dn	9	0	0	0		
+10-20	10-16	BFFFO (< 5 Bytes)	(An)	9	1	0	0		
+10-20	10-16	BFFFO (< 5 Bytes)	(d16,An)	9	1	0	0		
+10-20	10-16	BFFFO (< 5 Bytes)	(d8,An,Xi*SF)	10	1	0	0		
+10-20	10-16	BFFFO (< 5 Bytes)	(bd,An,Xi*SF)	11	1	0	0	2	
+10-20	10-16	BFFFO (< 5 Bytes)	(xxx).WL	10	1	0	0		
+10-20	10-16	BFFFO (= 5 Bytes)	Dn	11	0	0	0		
+10-20	10-16	BFFFO (= 5 Bytes)	(An)	11	2	0	0		
+10-20	10-16	BFFFO (= 5 Bytes)	(d16,An)	11	2	0	0		
+10-20	10-16	BFFFO (= 5 Bytes)	(d8,An,Xi*SF)	12	2	0	0		
+10-20	10-16	BFFFO (= 5 Bytes)	(bd,An,Xi*SF)	13	2	0	0	2	
+10-20	10-16	BFFFO (= 5 Bytes)	(xxx).WL	12	2	0	0		
+10-20	10-16	BFINS (< 5 Bytes)	Dn	6	0	0	0		
+10-20	10-16	BFINS (< 5 Bytes)	(An)	6	1	1	0		
+10-20	10-16	BFINS (< 5 Bytes)	(d16,An)	6	1	1	0		
+10-20	10-16	BFINS (< 5 Bytes)	(d8,An,Xi*SF)	7	1	1	0		
+10-20	10-16	BFINS (< 5 Bytes)	(bd,An,Xi*SF)	8	1	1	0	2	
+10-20	10-16	BFINS (< 5 Bytes)	(xxx).WL	7	1	1	0		
+10-20	10-16	BFINS (= 5 Bytes)	Dn	6	0	0	0		
+10-20	10-16	BFINS (= 5 Bytes)	(An)	6	2	2	0		
+10-20	10-16	BFINS (= 5 Bytes)	(d16,An)	6	2	2	0		
+10-20	10-16	BFINS (= 5 Bytes)	(d8,An,Xi*SF)	7	2	2	0		
+10-20	10-16	BFINS (= 5 Bytes)	(bd,An,Xi*SF)	8	2	2	0	2	
+10-20	10-16	BFINS (= 5 Bytes)	(xxx).WL	7	2	2	0		
+10-20	10-16	BFSET (< 5 Bytes)	Dn	8	0	0	0		
+10-20	10-16	BFSET (< 5 Bytes)	(An)	8	2	1	0		
+10-20	10-16	BFSET (< 5 Bytes)	(d16,An)	8	2	1	0		
+10-20	10-16	BFSET (< 5 Bytes)	(d8,An,Xi*SF)	9	2	1	0		
+10-20	10-16	BFSET (< 5 Bytes)	(bd,An,Xi*SF)	10	2	1	0	2	
+10-20	10-16	BFSET (< 5 Bytes)	(xxx).WL	9	2	1	0		
+10-20	10-16	BFSET (= 5 Bytes)	Dn	12	0	0	0		
+10-20	10-16	BFSET (= 5 Bytes)	(An)	12	4	2	0		
+10-20	10-16	BFSET (= 5 Bytes)	(d16,An)	12	4	2	0		
+10-20	10-16	BFSET (= 5 Bytes)	(d8,An,Xi*SF)	13	4	2	0		
+10-20	10-16	BFSET (= 5 Bytes)	(bd,An,Xi*SF)	14	4	2	0	2	
+10-20	10-16	BFSET (= 5 Bytes)	(xxx).WL	13	4	2	0		
+10-20	10-16	BFTST (< 5 Bytes)	Dn	6	0	0	0		
+10-20	10-16	BFTST (< 5 Bytes)	(An)	6	1	0	0		
+10-20	10-16	BFTST (< 5 Bytes)	(d16,An)	6	1	0	0		
+10-20	10-16	BFTST (< 5 Bytes)	(d8,An,Xi*SF)	7	1	0	0		
+10-20	10-16	BFTST (< 5 Bytes)	(bd,An,Xi*SF)	8	1	0	0	2	
+10-20	10-16	BFTST (< 5 Bytes)	(xxx).WL	7	1	0	0		
+10-20	10-16	BFTST (= 5 Bytes)	Dn	8	0	0	0		
+10-20	10-16	BFTST (= 5 Bytes)	(An)	8	2	0	0		
+10-20	10-16	BFTST (= 5 Bytes)	(d16,An)	8	2	0	0		
+10-20	10-16	BFTST (= 5 Bytes)	(d8,An,Xi*SF)	9	2	0	0		
+10-20	10-16	BFTST (= 5 Bytes)	(bd,An,Xi*SF)	10	2	0	0	2	
+10-20	10-16	BFTST (= 5 Bytes)	(xxx).WL	9	2	0	0		
+10-21	10-17	Bcc	Not Predicted, Forward, Taken	7	0	0	0		
+10-21	10-17	Bcc	Not Predicted, Forward, Not Taken	1	0	0	0		
+10-21	10-17	Bcc	Not Predicted, Backward, Taken	3	0	0	0		
+10-21	10-17	Bcc	Not Predicted, Backward, Not Taken	7	0	0	0		
+10-21	10-17	Bcc	Predicted Correctly as Taken	0	0	0	0		
+10-21	10-17	Bcc	Predicted Correctly as Not Taken	1	0	0	0		
+10-21	10-17	Bcc	Predicted Incorrectly	7	0	0	0		
+10-21	10-17	BRA	Not Predicted, Forward, Taken	3	0	0	0		
+10-21	10-17	BRA	Not Predicted, Backward, Taken	3	0	0	0		
+10-21	10-17	BRA	Predicted Correctly as Taken	0	0	0	0		
+10-21	10-17	BSR	Not Predicted, Forward, Taken	3	0	1	0		
+10-21	10-17	BSR	Not Predicted, Backward, Taken	3	0	1	0		
+10-21	10-17	BSR	Predicted Correctly as Taken	1	0	1	0		
+10-21	10-17	DBcc	Not Predicted, Forward, Taken	3	0	0	0		
+10-21	10-17	DBcc	Not Predicted, Forward, Not Taken	8	0	0	0		
+10-21	10-17	DBcc	Not Predicted, Backward, Taken	3	0	0	0		
+10-21	10-17	DBcc	Not Predicted, Backward, Not Taken	8	0	0	0		
+10-21	10-17	DBcc	Predicted Correctly as Taken	2	0	0	0		
+10-21	10-17	DBcc	Predicted Correctly as Not Taken	2	0	0	0		
+10-21	10-17	DBcc	Predicted Incorrectly	8	0	0	0		
+10-21	10-17	DBRA	Not Predicted, Forward, Taken	3	0	0	0		
+10-21	10-17	DBRA	Not Predicted, Forward, Not Taken	7	0	0	0		
+10-21	10-17	DBRA	Not Predicted, Backward, Taken	3	0	0	0		
+10-21	10-17	DBRA	Not Predicted, Backward, Not Taken	7	0	0	0		
+10-21	10-17	DBRA	Predicted Correctly as Taken	1	0	0	0		
+10-21	10-17	DBRA	Predicted Correctly as Not Taken	1	0	0	0		
+10-21	10-17	DBRA	Predicted Incorrectly	7	0	0	0		
+10-21	10-17	FBcc	Not Predicted, Forward, Taken	8	0	0	0		
+10-21	10-17	FBcc	Not Predicted, Forward, Not Taken	2	0	0	0		
+10-21	10-17	FBcc	Not Predicted, Backward, Taken	8	0	0	0		
+10-21	10-17	FBcc	Not Predicted, Backward, Not Taken	2	0	0	0		
+10-21	10-17	FBcc	Predicted Correctly as Taken	2	0	0	0		
+10-21	10-17	FBcc	Predicted Correctly as Not Taken	2	0	0	0		
+10-21	10-17	FBcc	Predicted Incorrectly	8	0	0	0		
+10-21	10-18	JMP (d16,PC)	Not Predicted, Forward, Taken	3	0	0	0		
+10-21	10-18	JMP (d16,PC)	Not Predicted, Backward, Taken	3	0	0	0		
+10-21	10-18	JMP (d16,PC)	Predicted Correctly as Taken	0	0	0	0		
+10-21	10-18	JMP xxx.WL	Not Predicted, Forward, Taken	3	0	0	0		
+10-21	10-18	JMP xxx.WL	Not Predicted, Backward, Taken	3	0	0	0		
+10-21	10-18	JMP xxx.WL	Predicted Correctly as Taken	0	0	0	0		
+10-21	10-18	Remaining JMP	Not Predicted, Forward, Taken	5	0	0	0		
+10-21	10-18	Remaining JMP	Not Predicted, Backward, Taken	5	0	0	0		
+10-21	10-18	Remaining JMP	Predicted Correctly as Taken	5	0	0	0		
+10-21	10-18	JSR (d16,PC)	Not Predicted, Forward, Taken	3	0	1	0		
+10-21	10-18	JSR (d16,PC)	Not Predicted, Backward, Taken	3	0	1	0		
+10-21	10-18	JSR (d16,PC)	Predicted Correctly as Taken	1	0	1	0		
+10-21	10-18	JSR xxx.WL	Not Predicted, Forward, Taken	3	0	1	0		
+10-21	10-18	JSR xxx.WL	Not Predicted, Backward, Taken	3	0	1	0		
+10-21	10-18	JSR xxx.WL	Predicted Correctly as Taken	1	0	1	0		
+10-21	10-18	Remaining JSR	Not Predicted, Forward, Taken	5	0	1	0		
+10-21	10-18	Remaining JSR	Not Predicted, Backward, Taken	5	0	1	0		
+10-21	10-18	Remaining JSR	Predicted Correctly as Taken	5	0	1	0		
+10-21	10-19	RTD	-	7	1	0	0		
+10-21	10-19	RTE	-	17	3	0	0		
+10-21	10-19	RTR	-	8	2	0	0		
+10-21	10-19	RTS	-	7	1	0	0		
+10-22	10-20	LEA	(An)	1	0	0	0		
+10-22	10-20	LEA	(d16,An)	1	0	0	0		
+10-22	10-20	LEA	(d8,An,Xi*SF)	1	0	0	0		
+10-22	10-20	LEA	(bd,An,Xi*SF)	2	0	0	0	1	
+10-22	10-20	LEA	(xxx).WL	1	0	0	0		
+10-22	10-20	LEA	(d16,PC)	1	0	0	0		
+10-22	10-20	LEA	(d8,PC,Xi*SF)	1	0	0	0		
+10-22	10-20	LEA	(bd,PC,Xi*SF)	2	0	0	0	1	
+10-22	10-20	PEA	(An)	1	0	1	0		
+10-22	10-20	PEA	(d16,An)	2	0	1	0		
+10-22	10-20	PEA	(d8,An,Xi*SF)	2	0	1	0		
+10-22	10-20	PEA	(bd,An,Xi*SF)	3	0	1	0	1	
+10-22	10-20	PEA	(xxx).WL	1	0	1	0		
+10-22	10-20	PEA	(d16,PC)	1	0	1	0		
+10-22	10-20	PEA	(d8,PC,Xi*SF)	2	0	1	0		
+10-22	10-20	PEA	(bd,PC,Xi*SF)	2	0	1	0	1	
+10-22	10-20	MOVEM Mem->Reg	(An)	n	n	0	0	2	
+10-22	10-20	MOVEM Mem->Reg	(An)+	n	n	0	0		
+10-22	10-20	MOVEM Mem->Reg	(d16,An)	n	n	0	0		
+10-22	10-20	MOVEM Mem->Reg	(d8,An,Xi*SF)	1+n	n	0	0		
+10-22	10-20	MOVEM Mem->Reg	(bd,An,Xi*SF)	2+n	n	0	0	1	
+10-22	10-20	MOVEM Mem->Reg	(xxx).WL	1+n	n	0	0		
+10-22	10-20	MOVEM Mem->Reg	(d16,PC)	n	n	0	0		
+10-22	10-20	MOVEM Mem->Reg	(d8,PC,Xi*SF)	1+n	n	0	0		
+10-22	10-20	MOVEM Mem->Reg	(bd,PC,Xi*SF)	2+n	n	0	0	1	
+10-22	10-20	MOVEM Reg->Mem	(An)	n	0	n	0		
+10-22	10-20	MOVEM Reg->Mem	-(An)	n	0	n	0		
+10-22	10-20	MOVEM Reg->Mem	(d16,An)	n	0	n	0		
+10-22	10-20	MOVEM Reg->Mem	(d8,An,Xi*SF)	1+n	0	n	0		
+10-22	10-20	MOVEM Reg->Mem	(bd,An,Xi*SF)	2+n	0	n	0	1	
+10-22	10-20	MOVEM Reg->Mem	(xxx).WL	1+n	0	n	0		
+10-22	10-21	ADDX Byte, Word	op Dy,Dx	1	0	0	0		
+10-22	10-21	ADDX Byte, Word	op <ea>y,<ea>x	2	2	1	0	1	
+10-22	10-21	ADDX Long	op Dy,Dx	1	0	0	0		
+10-22	10-21	ADDX Long	op <ea>y,<ea>x	2	2	1	0	1	
+10-22	10-21	CMPM Byte, Word	op <ea>y,<ea>x	2	2	0	0	1	
+10-22	10-21	CMPM Long	op <ea>y,<ea>x	2	2	0	0	1	
+10-22	10-21	SUBX Byte, Word	op Dy,Dx	1	0	0	0		
+10-22	10-21	SUBX Byte, Word	op <ea>y,<ea>x	2	2	1	0	1	
+10-22	10-21	SUBX Long	op Dy,Dx	1	0	0	0		
+10-22	10-21	SUBX Long	op <ea>y,<ea>x	2	2	1	0	1	
+10-22	10-21	ABCD Byte	op Dy,Dx	1	0	0	0		
+10-22	10-21	ABCD Byte	op <ea>y,<ea>x	2	2	1	0	1	
+10-22	10-21	SBCD Byte	op Dy,Dx	1	0	0	0		
+10-22	10-21	SBCD Byte	op <ea>y,<ea>x	2	2	1	0	1	
+10-23	10-22	ANDI to SR	-	12	0	0	0		
+10-23	10-22	EORI to SR	-	12	0	0	0		
+10-23	10-22	MOVE from SR	-	1	0	1	0	1	
+10-23	10-22	MOVE to SR	-	12	1	0	0	1	
+10-23	10-22	ORI to SR	-	5	0	0	0		
+10-23	10-23	Source<SFC> -> Rn Byte, Word	(An)	1	1	0	0		
+10-23	10-23	Source<SFC> -> Rn Byte, Word	(An)+	1	1	0	0		
+10-23	10-23	Source<SFC> -> Rn Byte, Word	-(An)	1	1	0	0		
+10-23	10-23	Source<SFC> -> Rn Byte, Word	(d16,An)	1	1	0	0		
+10-23	10-23	Source<SFC> -> Rn Byte, Word	(d8,An,Xi*SF)	2	1	0	0		
+10-23	10-23	Source<SFC> -> Rn Byte, Word	(bd,An,Xi*SF)	3	1	0	0	1	
+10-23	10-23	Source<SFC> -> Rn Byte, Word	(xxx).WL	2	1	0	0		
+10-23	10-23	Source<SFC> -> Rn Long	(An)	1	1	0	0		
+10-23	10-23	Source<SFC> -> Rn Long	(An)+	1	1	0	0		
+10-23	10-23	Source<SFC> -> Rn Long	-(An)	1	1	0	0		
+10-23	10-23	Source<SFC> -> Rn Long	(d16,An)	1	1	0	0		
+10-23	10-23	Source<SFC> -> Rn Long	(d8,An,Xi*SF)	2	1	0	0		
+10-23	10-23	Source<SFC> -> Rn Long	(bd,An,Xi*SF)	3	1	0	0	1	
+10-23	10-23	Source<SFC> -> Rn Long	(xxx).WL	2	1	0	0		
+10-23	10-23	Rn -> Dest <DFC> Byte, Word	(An)	1	0	1	0		
+10-23	10-23	Rn -> Dest <DFC> Byte, Word	(An)+	1	0	1	0		
+10-23	10-23	Rn -> Dest <DFC> Byte, Word	-(An)	1	0	1	0		
+10-23	10-23	Rn -> Dest <DFC> Byte, Word	(d16,An)	1	0	1	0		
+10-23	10-23	Rn -> Dest <DFC> Byte, Word	(d8,An,Xi*SF)	2	0	1	0		
+10-23	10-23	Rn -> Dest <DFC> Byte, Word	(bd,An,Xi*SF)	3	0	1	0	1	
+10-23	10-23	Rn -> Dest <DFC> Byte, Word	(xxx).WL	2	0	1	0		
+10-23	10-23	Rn -> Dest <DFC> Long	(An)	1	0	1	0		
+10-23	10-23	Rn -> Dest <DFC> Long	(An)+	1	0	1	0		
+10-23	10-23	Rn -> Dest <DFC> Long	-(An)	1	0	1	0		
+10-23	10-23	Rn -> Dest <DFC> Long	(d16,An)	1	0	1	0		
+10-23	10-23	Rn -> Dest <DFC> Long	(d8,An,Xi*SF)	2	0	1	0		
+10-23	10-23	Rn -> Dest <DFC> Long	(bd,An,Xi*SF)	3	0	1	0	1	
+10-23	10-23	Rn -> Dest <DFC> Long	(xxx).WL	2	0	1	0		
+10-23..10-24	10-24	ANDI to CCR Byte	Register	1	0	0	0		
+10-23..10-24	10-24	CHK Word	Register	2	0	0	0		
+10-23..10-24	10-24	CHK Word	Memory	2	1	0	0	1	
+10-23..10-24	10-24	CHK Long	Register	2	0	0	0		
+10-23..10-24	10-24	CHK Long	Memory	2	1	0	0	1	
+10-23..10-24	10-24	CINVA	Memory	17	0	0	1		
+10-23..10-24	10-24	CINVL	Memory	18	0	0	1		
+10-23..10-24	10-24	CINVP	Memory	274	0	0	1		
+10-23..10-24	10-24	CPUSHA	Memory	5394	0	512	1	2	
+10-23..10-24	10-24	CPUSHL	Memory	26	0	1	1	2	
+10-23..10-24	10-24	CPUSHP	Memory	2838	0	256	1	2	
+10-23..10-24	10-24	EORI to CCR Byte	Register	1	0	0	0		
+10-23..10-24	10-24	EXG Long	Register	1	0	0	0		
+10-23..10-24	10-24	EXT Word	Register	1	0	0	0		
+10-23..10-24	10-24	EXT Long	Register	1	0	0	0		
+10-23..10-24	10-24	EXTB Long	Register	1	0	0	0		
+10-23..10-24	10-24	LINK Word	Register	2	0	1	0		
+10-23..10-24	10-24	LINK Long	Register	2	0	1	0		
+10-23..10-24	10-24	LPSTOP Word	Register	15	0	1	0		
+10-23..10-24	10-24	MOVE from CCR Word	Register	1	0	0	0		
+10-23..10-24	10-24	MOVE from CCR Word	Memory	1	0	1	0	1	
+10-23..10-24	10-24	MOVE to CCR Word	Register	1	0	0	0		
+10-23..10-24	10-24	MOVE to CCR Word	Memory	1	1	0	0	1	
+10-23..10-24	10-24	MOVE from USP Long	Register	1	0	0	0		
+10-23..10-24	10-24	MOVE to USP Long	Register	2	0	0	0		
+10-23..10-24	10-24	MOVEC (SFC,DFC,USP,VBR,PCR) Long	Reg -> Dest	12	0	0	0		
+10-23..10-24	10-24	MOVEC (SFC,DFC,USP,VBR,PCR) Long	Source -> Reg	11	0	0	0		
+10-23..10-24	10-24	MOVEC (CACR,TC,TTR,BUSCR,URP,SRP) Long	Reg -> Dest	15	0	0	0		
+10-23..10-24	10-24	MOVEC (CACR,TC,TTR,BUSCR,URP,SRP) Long	Source -> Reg	14	0	0	0		
+10-23..10-24	10-24	NOP	Register	9	0	0	0		
+10-23..10-24	10-24	ORI to CCR Byte	Register	1	0	0	0		
+10-23..10-24	10-24	PACK	Register	2	0	0	0		
+10-23..10-24	10-24	PACK	Memory	2	1	1	0		
+10-23..10-24	10-24	PLPA (ATC hit)	Register	15	0	0	0		
+10-23..10-24	10-24	PLPA (ATC miss)	Register	28	0	0	0		
+10-23..10-24	10-24	PFLUSH	Register	18	0	0	0		
+10-23..10-24	10-24	PFLUSHN	Register	18	0	0	0		
+10-23..10-24	10-24	PFLUSHAN	Register	33	0	0	0		
+10-23..10-24	10-24	PFLUSHA	Register	33	0	0	0		
+10-23..10-24	10-24	RESET	Register	520	0	0	0		
+10-23..10-24	10-24	STOP Word	Register	8	0	0	0		
+10-23..10-24	10-24	SWAP Word	Register	1	0	0	0		
+10-23..10-24	10-24	TRAPF	Register	1	0	0	0		
+10-23..10-24	10-24	TRAPcc	Register	1	0	0	0		
+10-23..10-24	10-24	TRAPV	Register	1	0	0	0		
+10-23..10-24	10-24	UNLK	Register	1	1	0	0		
+10-23..10-24	10-24	UNPK	Register	2	0	0	0		
+10-23..10-24	10-24	UNPK	Memory	2	1	1	0		
+10-24..10-25	10-25	FABS	FPn	1	0	0	0		
+10-24..10-25	10-25	FABS	Dn	3	0	0	0		
+10-24..10-25	10-25	FABS	(An)	1	1	0	0		
+10-24..10-25	10-25	FABS	(An)+	1	1	0	0		
+10-24..10-25	10-25	FABS	-(An)	1	1	0	0		
+10-24..10-25	10-25	FABS	(d16,An) (d16,PC)	1	1	0	0		
+10-24..10-25	10-25	FABS	(d8,An,Xi*SF) (d8,PC,Xi*SF)	2	1	0	0		
+10-24..10-25	10-25	FABS	(bd,An,XI*SF) (bd,PC,XI*SF)	3	1	0	0		
+10-24..10-25	10-25	FABS	(xxx).WL	2	1	0	0		
+10-24..10-25	10-25	FABS	#<imm>	2	0	0	0		
+10-24..10-25	10-25	FDABS	FPn	1	0	0	0		
+10-24..10-25	10-25	FDABS	Dn	3	0	0	0		
+10-24..10-25	10-25	FDABS	(An)	1	1	0	0		
+10-24..10-25	10-25	FDABS	(An)+	1	1	0	0		
+10-24..10-25	10-25	FDABS	-(An)	1	1	0	0		
+10-24..10-25	10-25	FDABS	(d16,An) (d16,PC)	1	1	0	0		
+10-24..10-25	10-25	FDABS	(d8,An,Xi*SF) (d8,PC,Xi*SF)	2	1	0	0		
+10-24..10-25	10-25	FDABS	(bd,An,XI*SF) (bd,PC,XI*SF)	3	1	0	0		
+10-24..10-25	10-25	FDABS	(xxx).WL	2	1	0	0		
+10-24..10-25	10-25	FDABS	#<imm>	2	0	0	0		
+10-24..10-25	10-25	FSABS	FPn	1	0	0	0		
+10-24..10-25	10-25	FSABS	Dn	3	0	0	0		
+10-24..10-25	10-25	FSABS	(An)	1	1	0	0		
+10-24..10-25	10-25	FSABS	(An)+	1	1	0	0		
+10-24..10-25	10-25	FSABS	-(An)	1	1	0	0		
+10-24..10-25	10-25	FSABS	(d16,An) (d16,PC)	1	1	0	0		
+10-24..10-25	10-25	FSABS	(d8,An,Xi*SF) (d8,PC,Xi*SF)	2	1	0	0		
+10-24..10-25	10-25	FSABS	(bd,An,XI*SF) (bd,PC,XI*SF)	3	1	0	0		
+10-24..10-25	10-25	FSABS	(xxx).WL	2	1	0	0		
+10-24..10-25	10-25	FSABS	#<imm>	2	0	0	0		
+10-24..10-25	10-25	FADD	FPn	3	0	0	0		
+10-24..10-25	10-25	FADD	Dn	5	0	0	0		
+10-24..10-25	10-25	FADD	(An)	3	1	0	0		
+10-24..10-25	10-25	FADD	(An)+	3	1	0	0		
+10-24..10-25	10-25	FADD	-(An)	3	1	0	0		
+10-24..10-25	10-25	FADD	(d16,An) (d16,PC)	3	1	0	0		
+10-24..10-25	10-25	FADD	(d8,An,Xi*SF) (d8,PC,Xi*SF)	4	1	0	0		
+10-24..10-25	10-25	FADD	(bd,An,XI*SF) (bd,PC,XI*SF)	5	1	0	0		
+10-24..10-25	10-25	FADD	(xxx).WL	4	1	0	0		
+10-24..10-25	10-25	FADD	#<imm>	4	0	0	0		
+10-24..10-25	10-25	FDADD	FPn	3	0	0	0		
+10-24..10-25	10-25	FDADD	Dn	5	0	0	0		
+10-24..10-25	10-25	FDADD	(An)	3	1	0	0		
+10-24..10-25	10-25	FDADD	(An)+	3	1	0	0		
+10-24..10-25	10-25	FDADD	-(An)	3	1	0	0		
+10-24..10-25	10-25	FDADD	(d16,An) (d16,PC)	3	1	0	0		
+10-24..10-25	10-25	FDADD	(d8,An,Xi*SF) (d8,PC,Xi*SF)	4	1	0	0		
+10-24..10-25	10-25	FDADD	(bd,An,XI*SF) (bd,PC,XI*SF)	5	1	0	0		
+10-24..10-25	10-25	FDADD	(xxx).WL	4	1	0	0		
+10-24..10-25	10-25	FDADD	#<imm>	4	0	0	0		
+10-24..10-25	10-25	FSADD	FPn	3	0	0	0		
+10-24..10-25	10-25	FSADD	Dn	5	0	0	0		
+10-24..10-25	10-25	FSADD	(An)	3	1	0	0		
+10-24..10-25	10-25	FSADD	(An)+	3	1	0	0		
+10-24..10-25	10-25	FSADD	-(An)	3	1	0	0		
+10-24..10-25	10-25	FSADD	(d16,An) (d16,PC)	3	1	0	0		
+10-24..10-25	10-25	FSADD	(d8,An,Xi*SF) (d8,PC,Xi*SF)	4	1	0	0		
+10-24..10-25	10-25	FSADD	(bd,An,XI*SF) (bd,PC,XI*SF)	5	1	0	0		
+10-24..10-25	10-25	FSADD	(xxx).WL	4	1	0	0		
+10-24..10-25	10-25	FSADD	#<imm>	4	0	0	0		
+10-24..10-25	10-25	FCMP	FPn	1	0	0	0		
+10-24..10-25	10-25	FCMP	Dn	3	0	0	0		
+10-24..10-25	10-25	FCMP	(An)	1	1	0	0		
+10-24..10-25	10-25	FCMP	(An)+	1	1	0	0		
+10-24..10-25	10-25	FCMP	-(An)	1	1	0	0		
+10-24..10-25	10-25	FCMP	(d16,An) (d16,PC)	1	1	0	0		
+10-24..10-25	10-25	FCMP	(d8,An,Xi*SF) (d8,PC,Xi*SF)	2	1	0	0		
+10-24..10-25	10-25	FCMP	(bd,An,XI*SF) (bd,PC,XI*SF)	3	1	0	0		
+10-24..10-25	10-25	FCMP	(xxx).WL	2	1	0	0		
+10-24..10-25	10-25	FCMP	#<imm>	2	0	0	0		
+10-24..10-25	10-25	FDIV	FPn	37	0	0	0		
+10-24..10-25	10-25	FDIV	Dn	39	0	0	0		
+10-24..10-25	10-25	FDIV	(An)	37	1	0	0		
+10-24..10-25	10-25	FDIV	(An)+	37	1	0	0		
+10-24..10-25	10-25	FDIV	-(An)	37	1	0	0		
+10-24..10-25	10-25	FDIV	(d16,An) (d16,PC)	37	1	0	0		
+10-24..10-25	10-25	FDIV	(d8,An,Xi*SF) (d8,PC,Xi*SF)	38	1	0	0		
+10-24..10-25	10-25	FDIV	(bd,An,XI*SF) (bd,PC,XI*SF)	39	1	0	0		
+10-24..10-25	10-25	FDIV	(xxx).WL	38	1	0	0		
+10-24..10-25	10-25	FDIV	#<imm>	38	0	0	0		
+10-24..10-25	10-25	FDDIV	FPn	37	0	0	0		
+10-24..10-25	10-25	FDDIV	Dn	39	0	0	0		
+10-24..10-25	10-25	FDDIV	(An)	37	1	0	0		
+10-24..10-25	10-25	FDDIV	(An)+	37	1	0	0		
+10-24..10-25	10-25	FDDIV	-(An)	37	1	0	0		
+10-24..10-25	10-25	FDDIV	(d16,An) (d16,PC)	37	1	0	0		
+10-24..10-25	10-25	FDDIV	(d8,An,Xi*SF) (d8,PC,Xi*SF)	38	1	0	0		
+10-24..10-25	10-25	FDDIV	(bd,An,XI*SF) (bd,PC,XI*SF)	39	1	0	0		
+10-24..10-25	10-25	FDDIV	(xxx).WL	38	1	0	0		
+10-24..10-25	10-25	FDDIV	#<imm>	38	0	0	0		
+10-24..10-25	10-25	FSDIV	FPn	37	0	0	0		
+10-24..10-25	10-25	FSDIV	Dn	39	0	0	0		
+10-24..10-25	10-25	FSDIV	(An)	37	1	0	0		
+10-24..10-25	10-25	FSDIV	(An)+	37	1	0	0		
+10-24..10-25	10-25	FSDIV	-(An)	37	1	0	0		
+10-24..10-25	10-25	FSDIV	(d16,An) (d16,PC)	37	1	0	0		
+10-24..10-25	10-25	FSDIV	(d8,An,Xi*SF) (d8,PC,Xi*SF)	38	1	0	0		
+10-24..10-25	10-25	FSDIV	(bd,An,XI*SF) (bd,PC,XI*SF)	39	1	0	0		
+10-24..10-25	10-25	FSDIV	(xxx).WL	38	1	0	0		
+10-24..10-25	10-25	FSDIV	#<imm>	38	0	0	0		
+10-24..10-25	10-25	FMOVE ,FPx	FPn	1	0	0	0		
+10-24..10-25	10-25	FMOVE ,FPx	Dn	3	0	0	0		
+10-24..10-25	10-25	FMOVE ,FPx	(An)	1	1	0	0		
+10-24..10-25	10-25	FMOVE ,FPx	(An)+	1	1	0	0		
+10-24..10-25	10-25	FMOVE ,FPx	-(An)	1	1	0	0		
+10-24..10-25	10-25	FMOVE ,FPx	(d16,An) (d16,PC)	1	1	0	0		
+10-24..10-25	10-25	FMOVE ,FPx	(d8,An,Xi*SF) (d8,PC,Xi*SF)	2	1	0	0		
+10-24..10-25	10-25	FMOVE ,FPx	(bd,An,XI*SF) (bd,PC,XI*SF)	3	1	0	0		
+10-24..10-25	10-25	FMOVE ,FPx	(xxx).WL	2	1	0	0		
+10-24..10-25	10-25	FMOVE ,FPx	#<imm>	1	0	0	0		
+10-24..10-25	10-25	FDMOVE ,FPx	FPn	1	0	0	0		
+10-24..10-25	10-25	FDMOVE ,FPx	Dn	3	0	0	0		
+10-24..10-25	10-25	FDMOVE ,FPx	(An)	1	1	0	0		
+10-24..10-25	10-25	FDMOVE ,FPx	(An)+	1	1	0	0		
+10-24..10-25	10-25	FDMOVE ,FPx	-(An)	1	1	0	0		
+10-24..10-25	10-25	FDMOVE ,FPx	(d16,An) (d16,PC)	1	1	0	0		
+10-24..10-25	10-25	FDMOVE ,FPx	(d8,An,Xi*SF) (d8,PC,Xi*SF)	2	1	0	0		
+10-24..10-25	10-25	FDMOVE ,FPx	(bd,An,XI*SF) (bd,PC,XI*SF)	3	1	0	0		
+10-24..10-25	10-25	FDMOVE ,FPx	(xxx).WL	2	1	0	0		
+10-24..10-25	10-25	FDMOVE ,FPx	#<imm>	1	0	0	0		
+10-24..10-25	10-25	FSMOVE ,FPx	FPn	1	0	0	0		
+10-24..10-25	10-25	FSMOVE ,FPx	Dn	3	0	0	0		
+10-24..10-25	10-25	FSMOVE ,FPx	(An)	1	1	0	0		
+10-24..10-25	10-25	FSMOVE ,FPx	(An)+	1	1	0	0		
+10-24..10-25	10-25	FSMOVE ,FPx	-(An)	1	1	0	0		
+10-24..10-25	10-25	FSMOVE ,FPx	(d16,An) (d16,PC)	1	1	0	0		
+10-24..10-25	10-25	FSMOVE ,FPx	(d8,An,Xi*SF) (d8,PC,Xi*SF)	2	1	0	0		
+10-24..10-25	10-25	FSMOVE ,FPx	(bd,An,XI*SF) (bd,PC,XI*SF)	3	1	0	0		
+10-24..10-25	10-25	FSMOVE ,FPx	(xxx).WL	2	1	0	0		
+10-24..10-25	10-25	FSMOVE ,FPx	#<imm>	1	0	0	0		
+10-24..10-25	10-25	FMOVE FPy,	Dn	3	0	0	0		
+10-24..10-25	10-25	FMOVE FPy,	(An)	1	0	1	0		
+10-24..10-25	10-25	FMOVE FPy,	(An)+	1	0	1	0		
+10-24..10-25	10-25	FMOVE FPy,	-(An)	1	0	1	0		
+10-24..10-25	10-25	FMOVE FPy,	(d16,An) (d16,PC)	1	1	0	0		
+10-24..10-25	10-25	FMOVE FPy,	(d8,An,Xi*SF) (d8,PC,Xi*SF)	2	0	1	0		
+10-24..10-25	10-25	FMOVE FPy,	(bd,An,XI*SF) (bd,PC,XI*SF)	3	0	1	0		
+10-24..10-25	10-25	FMOVE FPy,	(xxx).WL	2	0	1	0		
+10-24..10-25	10-25	FMOVE ,FPCR	Dn	8	0	0	0		
+10-24..10-25	10-25	FMOVE ,FPCR	(An)	6	1	0	0		
+10-24..10-25	10-25	FMOVE ,FPCR	(An)+	6	1	0	0		
+10-24..10-25	10-25	FMOVE ,FPCR	-(An)	6	1	0	0		
+10-24..10-25	10-25	FMOVE ,FPCR	(d16,An) (d16,PC)	6	1	0	0		
+10-24..10-25	10-25	FMOVE ,FPCR	(d8,An,Xi*SF) (d8,PC,Xi*SF)	7	1	0	0		
+10-24..10-25	10-25	FMOVE ,FPCR	(bd,An,XI*SF) (bd,PC,XI*SF)	8	1	0	0		
+10-24..10-25	10-25	FMOVE ,FPCR	(xxx).WL	7	1	0	0		
+10-24..10-25	10-25	FMOVE ,FPCR	#<imm>	7	0	0	0		
+10-24..10-25	10-25	FMOVE FPCR,	Dn	4	0	0	0		
+10-24..10-25	10-25	FMOVE FPCR,	(An)	2	0	1	0		
+10-24..10-25	10-25	FMOVE FPCR,	(An)+	2	0	1	0		
+10-24..10-25	10-25	FMOVE FPCR,	-(An)	2	0	1	0		
+10-24..10-25	10-25	FMOVE FPCR,	(d16,An) (d16,PC)	2	1	0	0		
+10-24..10-25	10-25	FMOVE FPCR,	(d8,An,Xi*SF) (d8,PC,Xi*SF)	3	0	1	0		
+10-24..10-25	10-25	FMOVE FPCR,	(bd,An,XI*SF) (bd,PC,XI*SF)	4	0	1	0		
+10-24..10-25	10-25	FMOVE FPCR,	(xxx).WL	3	0	1	0		
+10-24..10-25	10-25	FINT	FPn	3	0	0	0		
+10-24..10-25	10-25	FINT	Dn	4	0	0	0		
+10-24..10-25	10-25	FINT	(An)	3	1	0	0		
+10-24..10-25	10-25	FINT	(An)+	3	1	0	0		
+10-24..10-25	10-25	FINT	-(An)	3	1	0	0		
+10-24..10-25	10-25	FINT	(d16,An) (d16,PC)	3	1	0	0		
+10-24..10-25	10-25	FINT	(d8,An,Xi*SF) (d8,PC,Xi*SF)	3	1	0	0		
+10-24..10-25	10-25	FINT	(bd,An,XI*SF) (bd,PC,XI*SF)	5	1	0	0		
+10-24..10-25	10-25	FINT	(xxx).WL	3	1	0	0		
+10-24..10-25	10-25	FINT	#<imm>	3	0	0	0		
+10-24..10-25	10-25	FINTRZ	FPn	3	0	0	0		
+10-24..10-25	10-25	FINTRZ	Dn	4	0	0	0		
+10-24..10-25	10-25	FINTRZ	(An)	3	1	0	0		
+10-24..10-25	10-25	FINTRZ	(An)+	3	1	0	0		
+10-24..10-25	10-25	FINTRZ	-(An)	3	1	0	0		
+10-24..10-25	10-25	FINTRZ	(d16,An) (d16,PC)	3	1	0	0		
+10-24..10-25	10-25	FINTRZ	(d8,An,Xi*SF) (d8,PC,Xi*SF)	3	1	0	0		
+10-24..10-25	10-25	FINTRZ	(bd,An,XI*SF) (bd,PC,XI*SF)	5	1	0	0		
+10-24..10-25	10-25	FINTRZ	(xxx).WL	3	1	0	0		
+10-24..10-25	10-25	FINTRZ	#<imm>	3	0	0	0		
+10-24..10-25	10-25	FSGLDIV	FPn	37	0	0	0		
+10-24..10-25	10-25	FSGLDIV	Dn	39	0	0	0		
+10-24..10-25	10-25	FSGLDIV	(An)	37	1	0	0		
+10-24..10-25	10-25	FSGLDIV	(An)+	37	1	0	0		
+10-24..10-25	10-25	FSGLDIV	-(An)	37	1	0	0		
+10-24..10-25	10-25	FSGLDIV	(d16,An) (d16,PC)	37	1	0	0		
+10-24..10-25	10-25	FSGLDIV	(d8,An,Xi*SF) (d8,PC,Xi*SF)	38	1	0	0		
+10-24..10-25	10-25	FSGLDIV	(bd,An,XI*SF) (bd,PC,XI*SF)	39	1	0	0		
+10-24..10-25	10-25	FSGLDIV	(xxx).WL	38	1	0	0		
+10-24..10-25	10-25	FSGLDIV	#<imm>	38	0	0	0		
+10-24..10-25	10-25	FSGLMUL	FPn	3	0	0	0		
+10-24..10-25	10-25	FSGLMUL	Dn	5	0	0	0		
+10-24..10-25	10-25	FSGLMUL	(An)	3	1	0	0		
+10-24..10-25	10-25	FSGLMUL	(An)+	3	1	0	0		
+10-24..10-25	10-25	FSGLMUL	-(An)	3	1	0	0		
+10-24..10-25	10-25	FSGLMUL	(d16,An) (d16,PC)	3	1	0	0		
+10-24..10-25	10-25	FSGLMUL	(d8,An,Xi*SF) (d8,PC,Xi*SF)	4	1	0	0		
+10-24..10-25	10-25	FSGLMUL	(bd,An,XI*SF) (bd,PC,XI*SF)	5	1	0	0		
+10-24..10-25	10-25	FSGLMUL	(xxx).WL	4	1	0	0		
+10-24..10-25	10-25	FSGLMUL	#<imm>	4	0	0	0		
+10-24..10-25	10-25	FMOVEM ,FPx	(An)	1+3n	3n	0	0		
+10-24..10-25	10-25	FMOVEM ,FPx	(An)+	1+3n	3n	0	0		
+10-24..10-25	10-25	FMOVEM ,FPx	(d16,An) (d16,PC)	1+3n	3n	0	0		
+10-24..10-25	10-25	FMOVEM ,FPx	(d8,An,Xi*SF) (d8,PC,Xi*SF)	2+3n	3n	0	0		
+10-24..10-25	10-25	FMOVEM ,FPx	(bd,An,XI*SF) (bd,PC,XI*SF)	3+3n	3n	0	0		
+10-24..10-25	10-25	FMOVEM ,FPx	(xxx).WL	2+3n	3n	0	0		
+10-24..10-25	10-25	FMOVEM FPy,	(An)	1+3n	0	3n	0		
+10-24..10-25	10-25	FMOVEM FPy,	-(An)	1+3n	0	3n	0		
+10-24..10-25	10-25	FMOVEM FPy,	(d16,An) (d16,PC)	1+3n	0	3n	0		
+10-24..10-25	10-25	FMOVEM FPy,	(d8,An,Xi*SF) (d8,PC,Xi*SF)	2+3n	0	3n	0		
+10-24..10-25	10-25	FMOVEM FPy,	(bd,An,XI*SF) (bd,PC,XI*SF)	3+3n	0	3n	0		
+10-24..10-25	10-25	FMOVEM FPy,	(xxx).WL	2+3n	0	3n	0		
+10-24..10-25	10-25	FMUL	FPn	3	0	0	0		
+10-24..10-25	10-25	FMUL	Dn	5	0	0	0		
+10-24..10-25	10-25	FMUL	(An)	3	1	0	0		
+10-24..10-25	10-25	FMUL	(An)+	3	1	0	0		
+10-24..10-25	10-25	FMUL	-(An)	3	1	0	0		
+10-24..10-25	10-25	FMUL	(d16,An) (d16,PC)	3	1	0	0		
+10-24..10-25	10-25	FMUL	(d8,An,Xi*SF) (d8,PC,Xi*SF)	4	1	0	0		
+10-24..10-25	10-25	FMUL	(bd,An,XI*SF) (bd,PC,XI*SF)	5	1	0	0		
+10-24..10-25	10-25	FMUL	(xxx).WL	4	1	0	0		
+10-24..10-25	10-25	FMUL	#<imm>	4	0	0	0		
+10-24..10-25	10-25	FDMUL	FPn	3	0	0	0		
+10-24..10-25	10-25	FDMUL	Dn	5	0	0	0		
+10-24..10-25	10-25	FDMUL	(An)	3	1	0	0		
+10-24..10-25	10-25	FDMUL	(An)+	3	1	0	0		
+10-24..10-25	10-25	FDMUL	-(An)	3	1	0	0		
+10-24..10-25	10-25	FDMUL	(d16,An) (d16,PC)	3	1	0	0		
+10-24..10-25	10-25	FDMUL	(d8,An,Xi*SF) (d8,PC,Xi*SF)	4	1	0	0		
+10-24..10-25	10-25	FDMUL	(bd,An,XI*SF) (bd,PC,XI*SF)	5	1	0	0		
+10-24..10-25	10-25	FDMUL	(xxx).WL	4	1	0	0		
+10-24..10-25	10-25	FDMUL	#<imm>	4	0	0	0		
+10-24..10-25	10-25	FSMUL	FPn	3	0	0	0		
+10-24..10-25	10-25	FSMUL	Dn	5	0	0	0		
+10-24..10-25	10-25	FSMUL	(An)	3	1	0	0		
+10-24..10-25	10-25	FSMUL	(An)+	3	1	0	0		
+10-24..10-25	10-25	FSMUL	-(An)	3	1	0	0		
+10-24..10-25	10-25	FSMUL	(d16,An) (d16,PC)	3	1	0	0		
+10-24..10-25	10-25	FSMUL	(d8,An,Xi*SF) (d8,PC,Xi*SF)	4	1	0	0		
+10-24..10-25	10-25	FSMUL	(bd,An,XI*SF) (bd,PC,XI*SF)	5	1	0	0		
+10-24..10-25	10-25	FSMUL	(xxx).WL	4	1	0	0		
+10-24..10-25	10-25	FSMUL	#<imm>	4	0	0	0		
+10-24..10-25	10-25	FNEG	FPn	1	0	0	0		
+10-24..10-25	10-25	FNEG	Dn	3	0	0	0		
+10-24..10-25	10-25	FNEG	(An)	1	1	0	0		
+10-24..10-25	10-25	FNEG	(An)+	1	1	0	0		
+10-24..10-25	10-25	FNEG	-(An)	1	1	0	0		
+10-24..10-25	10-25	FNEG	(d16,An) (d16,PC)	1	1	0	0		
+10-24..10-25	10-25	FNEG	(d8,An,Xi*SF) (d8,PC,Xi*SF)	2	1	0	0		
+10-24..10-25	10-25	FNEG	(bd,An,XI*SF) (bd,PC,XI*SF)	3	1	0	0		
+10-24..10-25	10-25	FNEG	(xxx).WL	2	1	0	0		
+10-24..10-25	10-25	FNEG	#<imm>	2	0	0	0		
+10-24..10-25	10-25	FDNEG	FPn	1	0	0	0		
+10-24..10-25	10-25	FDNEG	Dn	3	0	0	0		
+10-24..10-25	10-25	FDNEG	(An)	1	1	0	0		
+10-24..10-25	10-25	FDNEG	(An)+	1	1	0	0		
+10-24..10-25	10-25	FDNEG	-(An)	1	1	0	0		
+10-24..10-25	10-25	FDNEG	(d16,An) (d16,PC)	1	1	0	0		
+10-24..10-25	10-25	FDNEG	(d8,An,Xi*SF) (d8,PC,Xi*SF)	2	1	0	0		
+10-24..10-25	10-25	FDNEG	(bd,An,XI*SF) (bd,PC,XI*SF)	3	1	0	0		
+10-24..10-25	10-25	FDNEG	(xxx).WL	2	1	0	0		
+10-24..10-25	10-25	FDNEG	#<imm>	2	0	0	0		
+10-24..10-25	10-25	FSNEG	FPn	1	0	0	0		
+10-24..10-25	10-25	FSNEG	Dn	3	0	0	0		
+10-24..10-25	10-25	FSNEG	(An)	1	1	0	0		
+10-24..10-25	10-25	FSNEG	(An)+	1	1	0	0		
+10-24..10-25	10-25	FSNEG	-(An)	1	1	0	0		
+10-24..10-25	10-25	FSNEG	(d16,An) (d16,PC)	1	1	0	0		
+10-24..10-25	10-25	FSNEG	(d8,An,Xi*SF) (d8,PC,Xi*SF)	2	1	0	0		
+10-24..10-25	10-25	FSNEG	(bd,An,XI*SF) (bd,PC,XI*SF)	3	1	0	0		
+10-24..10-25	10-25	FSNEG	(xxx).WL	2	1	0	0		
+10-24..10-25	10-25	FSNEG	#<imm>	2	0	0	0		
+10-24..10-25	10-25	FSUB	FPn	3	0	0	0		
+10-24..10-25	10-25	FSUB	Dn	5	0	0	0		
+10-24..10-25	10-25	FSUB	(An)	3	1	0	0		
+10-24..10-25	10-25	FSUB	(An)+	3	1	0	0		
+10-24..10-25	10-25	FSUB	-(An)	3	1	0	0		
+10-24..10-25	10-25	FSUB	(d16,An) (d16,PC)	3	1	0	0		
+10-24..10-25	10-25	FSUB	(d8,An,Xi*SF) (d8,PC,Xi*SF)	4	1	0	0		
+10-24..10-25	10-25	FSUB	(bd,An,XI*SF) (bd,PC,XI*SF)	5	1	0	0		
+10-24..10-25	10-25	FSUB	(xxx).WL	4	1	0	0		
+10-24..10-25	10-25	FSUB	#<imm>	3	0	0	0		
+10-24..10-25	10-25	FDSUB	FPn	3	0	0	0		
+10-24..10-25	10-25	FDSUB	Dn	5	0	0	0		
+10-24..10-25	10-25	FDSUB	(An)	3	1	0	0		
+10-24..10-25	10-25	FDSUB	(An)+	3	1	0	0		
+10-24..10-25	10-25	FDSUB	-(An)	3	1	0	0		
+10-24..10-25	10-25	FDSUB	(d16,An) (d16,PC)	3	1	0	0		
+10-24..10-25	10-25	FDSUB	(d8,An,Xi*SF) (d8,PC,Xi*SF)	4	1	0	0		
+10-24..10-25	10-25	FDSUB	(bd,An,XI*SF) (bd,PC,XI*SF)	5	1	0	0		
+10-24..10-25	10-25	FDSUB	(xxx).WL	4	1	0	0		
+10-24..10-25	10-25	FDSUB	#<imm>	3	0	0	0		
+10-24..10-25	10-25	FSSUB	FPn	3	0	0	0		
+10-24..10-25	10-25	FSSUB	Dn	5	0	0	0		
+10-24..10-25	10-25	FSSUB	(An)	3	1	0	0		
+10-24..10-25	10-25	FSSUB	(An)+	3	1	0	0		
+10-24..10-25	10-25	FSSUB	-(An)	3	1	0	0		
+10-24..10-25	10-25	FSSUB	(d16,An) (d16,PC)	3	1	0	0		
+10-24..10-25	10-25	FSSUB	(d8,An,Xi*SF) (d8,PC,Xi*SF)	4	1	0	0		
+10-24..10-25	10-25	FSSUB	(bd,An,XI*SF) (bd,PC,XI*SF)	5	1	0	0		
+10-24..10-25	10-25	FSSUB	(xxx).WL	4	1	0	0		
+10-24..10-25	10-25	FSSUB	#<imm>	3	0	0	0		
+10-24..10-25	10-25	FTST	FPn	1	0	0	0		
+10-24..10-25	10-25	FTST	Dn	3	0	0	0		
+10-24..10-25	10-25	FTST	(An)	1	1	0	0		
+10-24..10-25	10-25	FTST	(An)+	1	1	0	0		
+10-24..10-25	10-25	FTST	-(An)	1	1	0	0		
+10-24..10-25	10-25	FTST	(d16,An) (d16,PC)	1	1	0	0		
+10-24..10-25	10-25	FTST	(d8,An,Xi*SF) (d8,PC,Xi*SF)	2	1	0	0		
+10-24..10-25	10-25	FTST	(bd,An,XI*SF) (bd,PC,XI*SF)	3	1	0	0		
+10-24..10-25	10-25	FTST	(xxx).WL	2	1	0	0		
+10-24..10-25	10-25	FTST	#<imm>	1	0	0	0		
+10-24..10-25	10-25	FSQRT	FPn	68	0	0	0		
+10-24..10-25	10-25	FSQRT	Dn	70	0	0	0		
+10-24..10-25	10-25	FSQRT	(An)	68	1	0	0		
+10-24..10-25	10-25	FSQRT	(An)+	68	1	0	0		
+10-24..10-25	10-25	FSQRT	-(An)	68	1	0	0		
+10-24..10-25	10-25	FSQRT	(d16,An) (d16,PC)	68	1	0	0		
+10-24..10-25	10-25	FSQRT	(d8,An,Xi*SF) (d8,PC,Xi*SF)	69	1	0	0		
+10-24..10-25	10-25	FSQRT	(bd,An,XI*SF) (bd,PC,XI*SF)	70	1	0	0		
+10-24..10-25	10-25	FSQRT	(xxx).WL	69	1	0	0		
+10-24..10-25	10-25	FSQRT	#<imm>	69	0	0	0		
+10-24..10-25	10-25	FSSQRT	FPn	68	0	0	0		
+10-24..10-25	10-25	FSSQRT	Dn	70	0	0	0		
+10-24..10-25	10-25	FSSQRT	(An)	68	1	0	0		
+10-24..10-25	10-25	FSSQRT	(An)+	68	1	0	0		
+10-24..10-25	10-25	FSSQRT	-(An)	68	1	0	0		
+10-24..10-25	10-25	FSSQRT	(d16,An) (d16,PC)	68	1	0	0		
+10-24..10-25	10-25	FSSQRT	(d8,An,Xi*SF) (d8,PC,Xi*SF)	69	1	0	0		
+10-24..10-25	10-25	FSSQRT	(bd,An,XI*SF) (bd,PC,XI*SF)	70	1	0	0		
+10-24..10-25	10-25	FSSQRT	(xxx).WL	69	1	0	0		
+10-24..10-25	10-25	FSSQRT	#<imm>	69	0	0	0		
+10-24..10-25	10-25	FDSQRT	FPn	68	0	0	0		
+10-24..10-25	10-25	FDSQRT	Dn	70	0	0	0		
+10-24..10-25	10-25	FDSQRT	(An)	68	1	0	0		
+10-24..10-25	10-25	FDSQRT	(An)+	68	1	0	0		
+10-24..10-25	10-25	FDSQRT	-(An)	68	1	0	0		
+10-24..10-25	10-25	FDSQRT	(d16,An) (d16,PC)	68	1	0	0		
+10-24..10-25	10-25	FDSQRT	(d8,An,Xi*SF) (d8,PC,Xi*SF)	69	1	0	0		
+10-24..10-25	10-25	FDSQRT	(bd,An,XI*SF) (bd,PC,XI*SF)	70	1	0	0		
+10-24..10-25	10-25	FDSQRT	(xxx).WL	69	1	0	0		
+10-24..10-25	10-25	FDSQRT	#<imm>	69	0	0	0		
+10-24..10-25	10-25	FSAVE	(An)	3	0	3	0		
+10-24..10-25	10-25	FRESTORE	(An)	6	3	0	0		
+10-24..10-25	10-25	FMOVEM ,FPxR	(An)	7	n	0	0		
+10-24..10-25	10-25	FMOVEM FPxR,	(An)	5	0	n	0		
+10-26	10-26	CPU Reset	-	45	2	0	0	1	
+10-26	10-26	Bus Error	-	19	1	4	0		
+10-26	10-26	Address Error	-	19	1	3	0		
+10-26	10-26	Illegal Instruction	-	19	1	2	0		
+10-26	10-26	Integer Divide By Zero	-	20	1	3	0	2	
+10-26	10-26	CHK Instruction	-	20	1	3	0	2	
+10-26	10-26	TRAPV, TRAPcc Instructions	-	19	1	3	0		
+10-26	10-26	Privilege Violation	-	19	1	2	0		
+10-26	10-26	Trace	-	19	1	3	0		
+10-26	10-26	Line A Emulator	-	19	1	2	0		
+10-26	10-26	Line F Emulator	-	19	1	2	0		
+10-26	10-26	Unimplemented EA	-	19	1	2	0		
+10-26	10-26	Unimplemented Integer	-	19	1	2	0		
+10-26	10-26	Format Error	-	23	1	2	0		
+10-26	10-26	Nonsupported FP	-	19	1	3	0		
+10-26	10-26	Interrupt	-	23	1	2	0	3	
+10-26	10-26	TRAP Instructions	-	19	1	2	0		
+10-26	10-26	FP Branch on Unordered Condition	-	21	1	3	0		
+10-26	10-26	FP Inexact Result	-	19	1	3	0	4	
+10-26	10-26	FP Divide By Zero	-	19	1	3	0	4	
+10-26	10-26	FP Underflow	-	19	1	3	0	4	
+10-26	10-26	FP Operand Error	-	19	1	3	0	4	
+10-26	10-26	FP Overflow	-	19	1	3	0	4	
+10-26	10-26	FP Signaling NAN	-	19	1	3	0	4	
+10-26	10-26	FP Unimplemented Data Type	-	19	1	3	0		

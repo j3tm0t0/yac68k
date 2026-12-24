@@ -145,6 +145,7 @@ template <int MODEL> void Core<MODEL>::bccLong(uint16_t op) {
     const uint32_t hi = irc_, lo = fetch(pc_ + 4);
     useWord(pc_ + 4);
     const uint32_t target = pc_ + 2 + ((hi << 16) | lo);
+    if (MODEL == 6) t020_.var = (int32_t)(target - pc_) <= 0; // backward, for the timing (src/m68060_timing.inc)
     if (cc == 1) { // BSR
         remember040(7);
         push32(pc_ + 6);

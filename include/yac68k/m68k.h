@@ -773,7 +773,8 @@ public:
     enum : uint32_t { CACR040_DE = 0x80000000u, CACR040_IE = 0x8000u };
     // 68060: EDC and EIC are the same bits. NAD, ESB, DPI, FOC, NAI and FIC (UM60 5-5, 5-6)
     enum : uint32_t { CACR060_NAD = 0x40000000u, CACR060_ESB = 0x20000000u, CACR060_DPI = 0x10000000u,
-                      CACR060_FOC = 0x08000000u, CACR060_NAI = 0x4000u, CACR060_FIC = 0x2000u };
+                      CACR060_FOC = 0x08000000u, CACR060_EBC = 0x00800000u, CACR060_NAI = 0x4000u,
+                      CACR060_FIC = 0x2000u };
     bool dataCache040() const { return (cacr_ & CACR040_DE) && !cacheDisabled_; }
     bool instCache040() const { return (cacr_ & CACR040_IE) && !cacheDisabled_; }
     void updateSlow040() {

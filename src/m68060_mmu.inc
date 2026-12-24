@@ -60,6 +60,7 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
         if (u.fault_) return false;
     }
     if (!hit || (write && !(d & mmu040::M))) {
+        walk060(unit); // src/m68060_timing.inc
         inWalk_ = true; // for the time of its bus cycles (busCycle020())
         d = searchTables040(la, fc, write);
         inWalk_ = false;

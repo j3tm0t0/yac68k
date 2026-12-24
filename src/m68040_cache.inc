@@ -100,7 +100,10 @@ template <int MODEL> void Core<MODEL>::writePush040(int fc, bool fast) {
     if (!fast) p = nullptr;
     for (uint32_t n = 0; n < u.pushSize_; n += 4) {
         const uint32_t a = (u.pushAddr_ & ~15u) | ((u.pushAddr_ + n) & 12), v = u.push_[(a >> 2) & 3];
-        chargeCycle(c, 4, true);
+        if (MODEL == 6)
+            timedCycle060(c, 4, true, n ? Timing060::LINE_REST : Timing060::PUSH); // src/m68060_timing.inc
+        else
+            chargeCycle(c, 4, true);
         if (p) {
             uint8_t* q = p + (a & 0xffff);
             q[0] = (uint8_t)(v >> 24);
@@ -202,7 +205,10 @@ YAC68K_ALWAYS_INLINE void Core<MODEL>::readLongs040(uint32_t pa, int fc, const u
     Unit& u = unit();
     for (uint32_t n = 0; n < 16; n += 4) {
         const uint32_t a = (pa & ~15u) | ((pa + n) & 12);
-        chargeCycle(c, 4, false);
+        if (MODEL == 6)
+            timedCycle060(c, 4, false, n ? Timing060::LINE_REST : Timing060::LINE_FIRST); // src/m68060_timing.inc
+        else
+            chargeCycle(c, 4, false);
         uint32_t v;
         if (p) {
             const uint8_t* q = p + (a & 0xffff);

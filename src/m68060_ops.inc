@@ -13,6 +13,8 @@ namespace detail {
 template <int MODEL> void Core<MODEL>::movec060(uint16_t op) {
     useWord(pc_ + 2);
     const uint16_t ext = irc_;
+    const int code = ext & 0xfff; // the timing's row: SFC, DFC, USP, VBR, PCR or the others (src/m68060_timing.inc)
+    t020_.var = !(code <= 1 || code == 0x800 || code == 0x801 || code == 0x808);
     M68060Unit& u = *unit060_;
     Mmu060Registers& m = u.mmu_;
     uint32_t* reg = nullptr; // where the register is, and the bits that it has

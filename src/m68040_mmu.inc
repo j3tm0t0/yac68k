@@ -229,6 +229,7 @@ uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int size, int fc, bool fa
         if (const uint8_t why = locate040(addr, size, fc, busLocked_ || modified060(addr))) atcFault040(why);
     if (MODEL == 6 && lock060_) fast = false; // an operand of the lock of BUSCR goes to the Bus, as those of CAS
     const Unit& u = unit();
+    if (MODEL == 6) misaligned060(addr, size, u.mode_[0], false); // src/m68060_timing.inc
     const int rest = size - u.firstPart_;
     const uint32_t v = readData040(u.physical_[0], u.firstPart_, fc, fast, u.mode_[0], allocate);
     return rest ? v << (8 * rest) | readData040(u.physical_[1], rest, fc, fast, u.mode_[1], allocate) : v;

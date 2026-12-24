@@ -22,7 +22,19 @@ namespace m68k {
 
 namespace detail {
 template <int MODEL> class Core;
-}
+
+// What the 68060's timing keeps between the bus cycles of a unit and from one unit to the next
+// (src/m68060_timing.inc)
+struct Timing060 {
+    enum : uint8_t { NONE, LINE_FIRST, LINE_REST, PUSH, BUFFERED, PRECISE }; // kind: the bus cycle to come
+    uint64_t busFree = 0; // when the buffered writes, the pushes and the rest of a line of data are done
+    uint32_t misRead = 0; // the last misaligned read of the unit, if misReadSet
+    uint8_t kind = NONE;
+    uint8_t walkReads = 0, walks = 0; // the reads of the table search in progress; the searches of the unit
+    uint8_t ownReads = 0; // the reads of a unit whose row has its bus cycles
+    bool own = false, misReadSet = false; // own: the unit's row has its bus cycles
+};
+} // namespace detail
 
 // The registers of the MC68060's memory management units (Cpu::getMmu060Registers(), setMmu060Registers()), in the
 // layouts of the M68060 User's Manual 4.1 (Figures 4-3 to 4-5). Bits that the manual shows as 0 are 0. There is no
@@ -77,6 +89,8 @@ private:
     // The first buffered write or push of the instruction that had a bus error (CpuCore::writeFaults_)
     uint32_t lostAddr_ = 0, lostStatus_ = 0;
     uint32_t lockedAddr_ = 0; // while the bus is locked: the operand to which physical_ belongs
+    detail::Timing060 time_;
+    static constexpr uint64_t BUS_AHEAD = 4096; // more than any buffered cycles: a busFree further ahead is not right
     bool extensionWord_ = false; // the word that could not be fetched is not the first one of its instruction
 };
 

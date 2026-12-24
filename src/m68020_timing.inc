@@ -43,6 +43,7 @@
 // - The 68030 takes these times until it has its own, and for its PMMU instructions the bus cycles alone. Each bus
 //   cycle of a table search adds 3 clocks and its wait states as it happens, whatever comes of the instruction, and a
 //   search leaves no overlap from a write before it.
+// - The 68060 has its own, in m68060_timing.inc; here only the start of a unit is for it too.
 // - The 68040 takes these times too until it has its own, with its table searches as those of the 68030. Its FP
 //   instructions have no row; vector 11 takes that of the line F exception with each of its frames. The access error
 //   and RTE of its frame $7 take the rows of the short bus fault, with the further cycles of the longer frame. An
@@ -84,6 +85,7 @@ static const uint64_t* const eaTables020[6][2] = {
 
 // The kind of an indexed mode that indexed020() decoded (UM 8-13: B = base, I = index), once it is known valid
 template <int MODEL> void Core<MODEL>::noteIndexed020(uint16_t ext) {
+    if (MODEL == 6) return noteIndexed060(ext); // src/m68060_timing.inc
     uint8_t k;
     if (!(ext & 0x0100)) {
         k = EK_IX8;
@@ -105,6 +107,7 @@ template <int MODEL> void Core<MODEL>::noteIndexed020(uint16_t ext) {
 
 // One bus cycle. Outside a unit (reset, and the cycles of a halted or stopped CPU), 4 clocks and its wait states
 template <int MODEL> void Core<MODEL>::busCycle020(int waits, bool write) {
+    if (MODEL == 6) return busCycle060(waits, write); // src/m68060_timing.inc
     Timing020& t = t020_;
     cycles_ += (uint64_t)waits;
     if (!t.counting) {
@@ -135,6 +138,7 @@ template <int MODEL> void Core<MODEL>::beginTiming020() {
     t.carryNext = 0;
     t.special = t.bkpt = t.fetching = false;
     t.counting = true;
+    if (MODEL == 6) beginUnit060();
 }
 
 template <int MODEL> void Core<MODEL>::beginInterrupt020() {
@@ -159,6 +163,7 @@ template <int MODEL> void Core<MODEL>::faultTiming020(int vector) {
     t.exc = (int16_t)vector;
     t.bkpt = false;
     t.special = t.counting = true;
+    if (MODEL == 6) beginUnit060();
 }
 
 static constexpr uint64_t UNKNOWN_T = ~(uint64_t)0; // the time of a unit without a row
@@ -203,6 +208,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endUnit020(int64_t t
 
 // The end of an instruction (execOne()): the usual cases here (quickTime020()), the others in finishTiming020()
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr020() {
+    if (MODEL == 6) return endInstr060();
     uint64_t v;
     if (t020_.special || !quickTime020(t020_.op, v))
         finishTiming020();
@@ -211,6 +217,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr020() {
 }
 
 template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming020() {
+    if (MODEL == 6) return finishTiming060();
     const Timing020& t = t020_;
     uint64_t v;
     if (t.exc == 2 || t.exc == 3) {
@@ -274,6 +281,7 @@ enum TimeCode020 {
 static_assert(S_UNKNOWN < 256, "rows and codes fit a byte");
 
 template <int MODEL> uint16_t Core<MODEL>::classify020(uint16_t op) {
+    if (MODEL == 6) return classify060(op);
     const int mode = (op >> 3) & 7, reg = op & 7;
     const int sz = (op >> 6) & 3;
     const bool mem = mode >= 2;
@@ -555,6 +563,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::quickTime020(uint16_
 
 // For quickTime020(): the time of the row of an entry, and how the end of its instructions finds their time
 template <int MODEL> void Core<MODEL>::noteEntry020(int entry, uint16_t code) {
+    if (MODEL == 6) return noteEntry060(entry, code);
     timeRows_[entry] = code;
     const int row = code & 0xff;
     int sel = SEL_SLOW;

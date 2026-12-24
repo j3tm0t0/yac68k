@@ -889,6 +889,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     if (MODEL >= 2) {
         beginTiming020();
         t020_.op = op;
+        if (MODEL == 6) beginInstr060(op); // src/m68060_timing.inc
     }
     handlers_[index_[op]](this, op);
     if (MODEL >= 2) endInstr020();
@@ -1186,6 +1187,7 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68020_exc.inc"
 #include "m68020_cop.inc"
 #include "m68020_timing.inc"
+#include "m68060_timing.inc"
 #include "m68030_mmu.inc"
 #include "m68040_core.inc"
 #include "m68040_fault.inc"

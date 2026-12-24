@@ -189,7 +189,9 @@ public:
     void busCycle020(int waits, bool write); // one bus cycle: its time, or during a unit its count and wait states
     // A bus cycle that the Bus answers outside readCycles / writeCycles (TAS, CPU space, IACK): 4 clocks
     void plainCycle(bool write) {
-        if (MODEL >= 2)
+        if (MODEL == 6)
+            plainCycle060();
+        else if (MODEL >= 2)
             busCycle020(0, write);
         else
             cycles_ += 4;
@@ -211,6 +213,26 @@ public:
     static void noteEntry020(int entry, uint16_t code);
     uint64_t specialTime020(uint16_t op, uint16_t code);
     static uint16_t classify020(uint16_t op);
+    // The 68060's (src/m68060_timing.inc)
+    static uint16_t classify060(uint16_t op);
+    static void noteEntry060(int entry, uint16_t code);
+    void noteIndexed060(uint16_t ext);
+    void busWait060();
+    void busBeside060(int clocks);
+    void busCycle060(int waits, bool write);
+    void plainCycle060();
+    void walk060(int unit);
+    void misaligned060(uint32_t addr, int size, uint8_t mode, bool write);
+    void beginUnit060();
+    void beginInstr060(uint16_t op);
+    int eaKind060(int f, int slot) const;
+    int eaTime060(int f, int slot) const;
+    int rowTime060(uint16_t op, unsigned& flags);
+    int exceptionTime060(int vector, uint16_t op);
+    void charge060(int clocks, unsigned flags);
+    void endInstr060();
+    void finishTiming060();
+    void timedCycle060(const CycleClass& c, int n, bool write, uint8_t kind);
     // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
     void aborted() {
         inGroup0_ = false;

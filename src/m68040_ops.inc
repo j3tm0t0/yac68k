@@ -66,6 +66,7 @@ template <int MODEL> void Core<MODEL>::bkpt040(uint16_t op) {
 template <int MODEL> void Core<MODEL>::dbcc040(uint16_t op) {
     useWord(pc_ + 2);
     const uint32_t target = pc_ + 2 + sext16(irc_);
+    if (MODEL == 6) t020_.var = (int32_t)(target - pc_) <= 0; // backward, for the timing (src/m68060_timing.inc)
     bool taken = false;
     if (!cond((op >> 8) & 15)) {
         const uint16_t count = (uint16_t)(d_[REG] - 1);
