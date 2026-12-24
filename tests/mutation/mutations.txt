@@ -5289,9 +5289,9 @@
 @ m68020/ext_test
 
 [68020: a reserved extension word is traced]
-- if (MODEL == 4 && fpu040_->undo_) fpUndo040(); // FScc (src/m68040_fp.inc)
+- if (MODEL == 4 && hasFp040() && fpu040_->undo_) undoFp040(); // FScc (src/m68040_fp.inc)
 - noTrace_ = true;
-+ if (MODEL == 4 && fpu040_->undo_) fpUndo040(); // FScc (src/m68040_fp.inc)
++ if (MODEL == 4 && hasFp040() && fpu040_->undo_) undoFp040(); // FScc (src/m68040_fp.inc)
 = equivalent: reservedEa() ends the instruction with a longjmp past the trace (step() and run() go to aborted()), and the next instruction clears noTrace_; exception_test checks that no trace follows
 
 [68020: BKPT answered by BKPT is traced]
