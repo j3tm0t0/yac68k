@@ -5,7 +5,8 @@ A cycle-counting MC68000 CPU core in C++11, for use in emulators. MIT license.
 Status: 1.1: the MC68000; the MC68010 ([docs/m68010.md](docs/m68010.md)), in a build with `YAC68K_WITH_68010` (off by
 default); the MC68881 and MC68882 as a memory-mapped peripheral ([docs/fpu.md](docs/fpu.md)). The 68020, and on `main`
 after 1.1 the 68030, 68040 and 68060, are in the sources, off by default, and in progress: outside the rules until a
-release declares them complete ([CPU model](#cpu-model), [MC68020](#mc68020), [MC68030](#mc68030)). The API follows
+release declares them complete ([CPU model](#cpu-model), [MC68020](#mc68020), [MC68030](#mc68030),
+[MC68040](#mc68040), [MC68060](#mc68060)). The API follows
 the rules in [docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 - The 68000 instruction set, with the cycles of each instruction and the prefetch (IRD / IRC). Every bus access is
@@ -84,6 +85,8 @@ Complete programs, built and run by `ctest`:
   scaled index and a bit field instruction, run with the instruction cache off and on.
 - [examples/m68030.cpp](examples/m68030.cpp): the MC68030 ([MC68030](#mc68030)) with its MMU and caches, and
   `Cpu::translate()`.
+- [examples/m68040.cpp](examples/m68040.cpp): the MC68040 ([MC68040](#mc68040)) with its MMU, a copyback cache, a device
+  that uses the memory directly, and the FPU.
 - [examples/m68010_paging.cpp](examples/m68010_paging.cpp): demand paging on the 68010. A page answers with a bus error
   until the handler has it mapped; RTE continues the instruction that faulted.
 
@@ -223,10 +226,10 @@ build with `YAC68K_WITH_68020`, in the same ways (`-DYAC68K_WITH_68020=ON` in CM
 `YAC68K_WITH_68010`. Both share one opcode table. The MC68030 (`Model::M68030`) is in the build with
 `YAC68K_WITH_68030` (`-DYAC68K_WITH_68030=ON`), the MC68040 (`Model::M68040`) with `YAC68K_WITH_68040`
 (`-DYAC68K_WITH_68040=ON`), and the MC68060 (`Model::M68060`) with `YAC68K_WITH_68060` (`-DYAC68K_WITH_68060=ON`),
-independent of the others. The 68040 and the 68060 also need two objects from the program (below). The MC68LC040
+independent of the others. The 68040 and the 68060 also need two objects from the program. The MC68LC040
 (`Model::M68LC040`) and MC68EC040 (`Model::M68EC040`) are in the builds with the 68040, share its opcode table, and
 need one of the two objects. The MC68EC030 (`Model::M68EC030`) is in the builds with the 68030 and shares its table.
-[MC68020](#mc68020), [MC68030](#mc68030) and [MC68040](#mc68040) describe the later models.
+[MC68020](#mc68020), [MC68030](#mc68030), [MC68040](#mc68040) and [MC68060](#mc68060) describe the later models.
 
 Each model adds its code and a 128 KB opcode table ([Platforms](docs/platforms.md)). In a build with more than one
 model, `step()` checks the model each time: with the 68000, `step()` takes 2-3% more instructions than in a build
@@ -905,9 +908,12 @@ details.
 
 ### MC68040
 
-The 68040 is at its start (#17); for now it runs as the 68020 ([MC68020](#mc68020)), with the differences below (M68040 User's Manual,
-"UM40"). Its MMUs, caches and FPU are large, so a `Cpu` does not contain them: the program supplies two objects, which
-have to exist as long as the `Cpu` uses them. Without them `setModel()` returns false:
+The 68040, the 68LC040 and the 68EC040 are in the build with `YAC68K_WITH_68040` ([CPU model](#cpu-model)). They are
+not finished (#17); what is missing is listed under [Not yet](#not-yet-on-the-68040). The 68040 is the 68020 with two
+MMUs, two larger caches and an FPU on the chip, without CALLM, RTM and the coprocessor interface, so
+[MC68020](#mc68020) holds for it too, except where this section says otherwise. The MMUs, the caches and the FPU are
+large, so a `Cpu` does not contain them: the program supplies two objects, which have to exist as long as the `Cpu`
+uses them. Without them `setModel()` returns false:
 
 ```cpp
 #include "yac68k/m68040.h"     // M68040Unit: the MMUs and the caches
@@ -927,9 +933,77 @@ bool start040(m68k::Cpu& cpu) {
 - `set68040()` works on every other model, also in a build without the 68040; `nullptr` takes an object away.
   `loadState()` of a 68040 state needs the objects too. A change to the 68040 sets them to their state after power-on, a
   change to another model leaves them attached.
-- MOVEC (PRM 6-22): SFC, DFC, CACR ($002), TC ($003), ITT0, ITT1, DTT0, DTT1 ($004-$007), USP, VBR, MSP, ISP, MMUSR
-  ($805), URP ($806) and SRP ($807). Another code, CAAR ($802) too, is an illegal instruction; the privilege is
-  checked first. Bits that a register does not have are ignored and read 0 (a choice).
+- The FPU is in a library of its own: link `yac68k::fpu_040`, or add `YAC68K_FPU_040_SOURCES` (`YAC68K_FPU_040_SRCS`
+  with Make) to your sources.
+
+After `reset()` the MMUs and both caches are off. A system's own code turns them on, with MOVEC; a host that starts a
+program without a system can do it instead:
+
+```cpp
+m68k::Mmu040Registers mmu; // all 0
+mmu.urp = mmu.srp = 0x2000; // the root table, for user and supervisor mode
+mmu.tc = 0x8000;            // E; pages of 4 KB
+if (!cpu.setMmu040Registers(mmu)) return false; // false for a bit that does not exist
+m68k::ControlRegisters c;
+cpu.getControlRegisters(c);
+c.cacr = 0x80008000;        // DE and IE: both caches on
+if (!cpu.setControlRegisters(c)) return false;
+```
+
+[examples/m68040.cpp](examples/m68040.cpp) is a complete program: translation tables, a copyback page, a device that
+uses the memory directly, and the FPU. "UM40" below is the M68040 User's Manual, "PRM" the M68000 Family Programmer's
+Reference Manual.
+
+#### The Bus of the 68040
+
+A `Bus` for the [68020](#the-bus-of-the-68020) with 32-bit memory works. What is different:
+
+- **Addresses are physical.** The MMU translates before the `Bus`, the bus classes and the fast pages see an address.
+  The function code is that of the access.
+- **Table searches** are bus cycles with function code 5. `busLock()` marks only the read-modify-write that sets U in
+  a page descriptor.
+- **There is no bus sizing.** `Bus::portWidth()` is not called and `BusClass::portWidth` is ignored; the wait states
+  of a class count. Every operand is split into aligned bytes, words and long words, in ascending order, each as large
+  as possible (UM40 7-6, 7-7).
+- **Reads can be larger than the operand.** While a cache is on, a read that misses fills a line of 16 bytes with four
+  calls of `read32()`; so does a write to a copyback page. With the MMU off all memory is cachable (UM40 4-6), I/O
+  registers too. Mark I/O areas as not cachable, as the hardware does with TCI: `BusClass::cacheInhibit` = 2 for their
+  pages, or override `Bus::cacheInhibit()`. (A program can do the same with CM in a page descriptor or in a
+  transparent translation register.)
+- **Reads and writes can be missing, or come later.** A hit makes no call, and data written to a copyback page reaches
+  the `Bus` only when its line is pushed. A device that uses the memory directly has to say so: see [the
+  caches](#the-caches-of-the-68040-and-snooping).
+- Operands with a PC-relative address are data for the Bus too, function codes 1 and 5 (UM40 8-28), and so
+  are the two vectors of reset (UM40 8-4).
+- MOVES: function codes 2 and 6 become 1 and 5. 0, 3, 4 and 7 go to `read8()`, `write8()` and so on as they are, never
+  to `cpuSpaceRead()` or `cpuSpaceWrite()`.
+- CAS and CAS2 without a match end the locked sequence with a write (UM40 7-26): CAS writes the value that it read, CAS2
+  the second operand, to its address (a choice: PRM 4-68 names the first operand).
+- BKPT makes one `cpuSpaceRead(0, 1, value)` (UM40 7-35) and is always an illegal instruction exception.
+
+#### Exact and approximate on the 68040
+
+Exact, as far as the manual says: the translation of each access and its faults; the table searches with their bus
+cycles and the U and M bits; the hits, misses, fills and pushes of both caches, and so which bus cycles an instruction
+makes; the results of the MMU, cache and FPU instructions; the exception frames. Where the manual leaves something
+open, this library makes a choice, and each one is in the [list of choices](#choices-of-the-68040).
+
+Approximate or missing:
+
+- The clocks. For now they are the 68020's ([Time of the 68020](#time-of-the-68020)), so a program's total can be far
+  from the chip's (#172, #261). An FP instruction, MOVE16, CINV and CPUSH take 3 clocks for each of their bus cycles
+  (at least 1), and each bus cycle of a table search adds 3 clocks and its wait states. A line fill or a push counts
+  as its four or fewer bus cycles.
+- Which entry a new one replaces in a full set of an ATC or of a cache. The manual describes the counters, but
+  not their start value, nor exactly which accesses count, so a program can make other table searches and line fills
+  than on the chip.
+- The pipeline. Each instruction ends before the next one starts. The chip can find a failed write or an FP exception
+  some instructions later, so the PC in the frame can be another one there.
+- Three effects of the caches that are not modelled; they are at the end of [the
+  caches](#the-caches-of-the-68040-and-snooping).
+
+#### The MMU of the 68040
+
 - The MMU registers are also in `m68k::Mmu040Registers`, with `getMmu040Registers()` and `setMmu040Registers()`, which
   returns false and changes nothing on another model or for a bit that does not exist. They are not part of
   `CpuState`. Reset clears E of TC and of the four
@@ -952,78 +1026,20 @@ bool start040(m68k::Cpu& cpu) {
     68030) makes the next access to each page take the longer way once. None of this changes a result.
   - The write of U in a table descriptor is done also if the read of the next one has a bus error. A user access to a
     supervisor page sets U, but not M.
+- PFLUSH and PTEST (PRM 6-35, 6-70). Both fetch the next words again, as MOVEC to an MMU register. Choices:
+  - With DFC 0, 3, 4 or 7 PTEST and the forms of PFLUSH with An do nothing.
+  - PTEST with a matching transparent translation register sets T and R in the MMUSR and flushes the entry of the
+    address. It looks only at the two registers of the space of DFC, data or instructions (UM40 3-6 and PRM 6-71 say "an
+    instruction or data" one). Without a match and with E of TC clear, the MMUSR becomes 0.
+  - PTESTW sets M only where a write would: not on a page that is write-protected or, with DFC 1 or 2, a supervisor's
+    (PRM 6-70 has no such limit).
+  - After an invalid descriptor the MMUSR has only W, of the descriptors before it. Bit 12 is 0 with 8 Kbyte pages.
+  - PTEST does not step the counter for the replacement in the ATC.
+
+#### The caches of the 68040 and snooping
+
 - CACR has DE (bit 31) and IE (15). There is no CAAR: `setControlRegisters()` and `loadState()`
   refuse a nonzero one.
-- Operands with a PC-relative address are data for the Bus too, function codes 1 and 5 (UM40 8-28), and so
-  are the two vectors of reset (UM40 8-4).
-- Bus: every operand is split into aligned bytes, words and long words, in ascending order, each as large as possible
-  (UM40 7-6, 7-7). `Bus::portWidth()` is not called and `BusClass::portWidth` is ignored; the wait states of a class
-  count.
-- No coprocessor interface: line F makes no CPU space access. PFLUSH, PTEST, CINV, CPUSH, FSAVE and FRESTORE are
-  privilege violations in user mode. CINV and CPUSH with scope 00 are line F in both modes (UM40 9-20; a choice, as
-  PRM 6-4 calls it an illegal instruction).
-- MOVES: function codes 2 and 6 become 1 and 5. 0, 3, 4 and 7 go to `read8()`, `write8()` and so on as they are, never
-  to `cpuSpaceRead()` or `cpuSpaceWrite()`.
-- CAS and CAS2 without a match end the locked sequence with a write (UM40 7-26): CAS writes the value that it read, CAS2
-  the second operand, to its address (a choice: PRM 4-68 names the first operand).
-- BKPT makes one `cpuSpaceRead(0, 1, value)` (UM40 7-35) and is always an illegal instruction exception.
-- Exceptions:
-  - RTE takes formats $0 to $3 ($3 is 12 bytes) and $7. All others are format errors.
-  - An odd instruction address is an address error with frame $2: the stacked PC is that of the instruction that caused
-    it, +$08 has the address with bit 0 cleared (UM40 8-8, 8-22). The instruction completes first (a choice, by "after
-    the currently executing instructions have completed", UM40 8-8): BSR and JSR have pushed, RTS has popped, DBcc has
-    counted; no trace exception follows. Bcc with an odd target takes it also when it does not branch (UM40 8-8), and so
-    does DBcc (a choice).
-  - After RTE to an odd address the stacked SR is the loaded one, with S set if that has a trace bit (UM40 8-20).
-  - An odd exception vector gives the exception's frame, then the address error. Its PC is that of the instruction that
-    caused the exception, after an interrupt that of the next one (a choice). During a bus error, an address error or
-    reset the CPU halts.
-  - The frame $1 of an interrupt with M = 1 has the new interrupt mask in its SR, with M = 1 (a choice: UM40 8-15 calls
-    M clear, but RTE needs it set to find the second frame, as UM40 8-21 describes).
-  - T1 T0 = 01 also traces NOP, MOVEC, MOVES, MOVE USP, CAS and CAS2 (UM40 8-10). 11 is as 10 (a choice). No trace
-    exception follows a trap that the traced instruction takes or a format error (UM40 8-20; a choice, as 8-10 reads
-    otherwise): the handler has to look at the trace bits in the stacked SR.
-- FP instructions: the hardware's part of them, with exceptions, FSAVE and FRESTORE. Link `yac68k::fpu_040` as well, or
-  add `YAC68K_FPU_040_SOURCES` (`YAC68K_FPU_040_SRCS` with Make). What is left to software, and the choices:
-  [docs/fpu.md](docs/fpu.md#in-the-cpu). The registers of the FPU are not part of `CpuState`: `loadState()` of a 68040
-  state resets the FPU when it changes the model, and leaves the FPU as it is when the `Cpu` already is a 68040.
-- Bus errors are access errors with frame $7 (60 bytes; UM40 8-6, 8-24 to 8-31). RTE repeats no access, so the handler
-  has to do the writes that the frame lists as pending (UM40 8-29): write-back 1 is the write that failed,
-  write-back 3 the one after it. The manual leaves the stacked PC to the pipeline; the first four points are choices:
-  - A read that fails: PC of the instruction, with the registers as before it; it runs again after RTE.
-  - A write that fails: PC of the next instruction. The instruction is complete, and does not make its other writes on
-    the Bus (CAS2, UNPK, a bit field of 3 or 5 bytes).
-  - MOVEM, MOVEP and FP instructions that write to memory run again; the write is in the frame, unless it goes to where
-    the frame itself is. For MOVEM the frame has the CM bit and the address, An for (An)+ and -(An); other
-    registers that it has loaded already keep their new values.
-  - An access of another exception fails: that exception comes again after RTE, without a write-back. An
-    interrupt comes again only if the device still requests it: the CPU keeps nothing of an acknowledged one. The mask
-    in the access error handler is its level (a choice), and the SR in the frame has the old mask; one of level 7 at
-    mask 7 comes again at once. After a trace exception, or if the write of a traced instruction fails, the CT bit is
-    set.
-  - An instruction fetch that fails counts only when the word is needed (UM40 8-6). Until then no further words are
-    fetched. `CpuState::failedFetch` has the address. After a change of the model
-    the next step fetches the instruction again.
-  - RTE goes on as CP, CU, CT or CM say, the first of them if there are several (undefined in the manual). CM runs the
-    MOVEM in the same step, with the address in the frame for every addressing mode (UM40 8-27; 8-25 names only
-    PC-relative and indexed ones), and has no effect on another instruction. The SR of the frame then decides whether the
-    MOVEM is traced, and the trace of the RTE itself is dropped (a choice). The CPU never sets CP and CU.
-  - A bus error while RTE reads the frame, also its fields after the format word: RTE starts again after the access error
-    (UM40 8-28). It does not halt (UM40 8-7 calls that a double bus fault for the internal state of a frame).
-  - The access error of the opcode of an FP instruction, or of the second word of one of the general type, comes before an
-    exception that an earlier one left pending (UM40 Table 8-4 has them the other way round). That exception comes before
-    the access error of any other word: the ones after these, and the second word of FBcc, FDBcc, FScc and FTRAPcc.
-  - The fault address is the first byte of the operand, or the long word of a fetch. Fields without a meaning are 0. The
-    arguments of `Cpu::busError()` are not used.
-  - A bus error or an odd vector during an access error, an address error or reset, the fetches at the handler's
-    address included, halts the CPU.
-  - A page fault sets ATC in the SSW, and MA if it is on the second page of the operand. The write is in write-back 2,
-    and the fault address is logical (UM40 8-26; 8-29 says physical). TAS, CAS, CAS2 (both
-    operands, UM40 8-28) and FSAVE fault before their first bus cycle, without a write-back. A line A, line F, illegal
-    or unimplemented instruction or a CHK that traps, just before a missing page, gives the page fault first (UM40
-    3-30, for an instruction that is the last word of its page). Of longer instructions a CHK or an FP instruction does
-    so too, but not a MOVEC or an addressing mode whose second word is illegal. `CpuState::failedFetchAtc` marks a page
-    fault of an instruction fetch.
 - Caches (UM40 section 4): instructions and data, 4 Kbytes each, 4 lines of 16 bytes per set, physical addresses, with
   the cache modes of the MMU. As on the chip, a program that changes instructions has to use CPUSH or CINV.
   - On the Bus, a line fill calls `read32()` four times, a push `write32()` once, for a single dirty long word, or
@@ -1081,15 +1097,6 @@ bool start040(m68k::Cpu& cpu) {
     (UM40 4-3). A device sees one here.
   - After a locked access that would have hit while the data cache was off, the first other miss after it is on again
     makes no line on the chip (UM40 4-7).
-- PFLUSH and PTEST (PRM 6-35, 6-70). Both fetch the next words again, as MOVEC to an MMU register. Choices:
-  - With DFC 0, 3, 4 or 7 PTEST and the forms of PFLUSH with An do nothing.
-  - PTEST with a matching transparent translation register sets T and R in the MMUSR and flushes the entry of the
-    address. It looks only at the two registers of the space of DFC, data or instructions (UM40 3-6 and PRM 6-71 say "an
-    instruction or data" one). Without a match and with E of TC clear, the MMUSR becomes 0.
-  - PTESTW sets M only where a write would: not on a page that is write-protected or, with DFC 1 or 2, a supervisor's
-    (PRM 6-70 has no such limit).
-  - After an invalid descriptor the MMUSR has only W, of the descriptors before it. Bit 12 is 0 with 8 Kbyte pages.
-  - PTEST does not step the counter for the replacement in the ATC.
 - CINV, CPUSH and MOVE16 (PRM 6-3, 6-8, 4-126; UM40 4-5, 4-7). CINV and CPUSH take physical addresses and work on a
   cache that is off too. On the Bus, MOVE16 calls `read32()` four times, unless the line is in the cache, then
   `write32()` four times, each from the long word of its address on, wrapping at 16 bytes. Choices:
@@ -1104,33 +1111,170 @@ bool start040(m68k::Cpu& cpu) {
     8-29; 8-26 says no write-back 1). After any other fault it runs again; for a page fault of the write, write-back 2
     is in the frame, but not to be written (UM40 8-30). TT is 1 for its reads too, and the fault address keeps the low
     four bits of the operand's address.
-- The MC68LC040 is the 68040 without the FPU, the MC68EC040 without the FPU and without paged translation (UM40
-  appendices A and B). They need only the first object, `cpu.set68040(&unit, nullptr)`, and no library of the FPU; one
-  that is there is not used. `set68040()` returns false on these two as on the 68040: to go from one of them to the
-  68040, set both objects from the start, or change to another model such as the 68000 first, then call
-  `set68040(&unit, &fpu)` and `setModel(Model::M68040)`. What is above about the 68040 holds for them too, except:
-  - An FP instruction, also one that the 68040 leaves to software, takes vector 11 with frame $4 (16 bytes; UM40 A-5,
-    B-10): SR, PC of the next instruction (+$02), format and vector offset $402C (+$06), effective address (+$08), PC
-    of the FP instruction (+$0C). It does nothing else: the operand is not read (a memory indirect mode reads its
-    pointer), An keeps its value, and no trace exception follows. FSAVE and FRESTORE in user mode are a privilege
-    violation. A command word or an addressing mode that does not exist is line F with frame $0, as on the 68040.
-  - RTE takes frame $4 too, which is a format error on the 68040. Frame $3 is taken without a look at an FPU. In a
-    frame $7, CP has no effect, and CU gives frame $4 with the PC of the frame $7 in both places (a choice). RTE of
-    frame $4 takes the time of frame $2 for now.
-  - Effective address in frame $4, choices: 0 without an operand in memory, also for FBcc, FDBcc and FTRAPcc (UM40 A-6
-    says so for registers and immediate operands). For (An)+ An. For -(An) the address of the first byte: An less the
-    length of the operand, of all registers in the list of FMOVEM, or 4 for FSAVE (a null frame).
-  - MC68EC040: the registers ITT0, ITT1, DTT0 and DTT1 are its access control registers IACR0, IACR1, DACR0 and DACR1
-    (`Mmu040Registers::itt0` and so on), with the function of the transparent translation registers: cache mode and
-    write protection. The user attributes U0 and U1 are kept, but the `Bus` does not see them (UPA0, UPA1), as on the
-    68040. An address without a match is neither changed nor checked, and has the cache mode writethrough.
-  - MC68EC040: TC, URP, SRP and MMUSR can be written and read and have no effect (a choice; UM40 B-12 has the codes of
-    TC and MMUSR for compatibility). Pages for CINVP and CPUSHP have 4 Kbytes. PFLUSH and PTEST do nothing, but are
-    privileged (PRM 6-37, 6-72).
-- Not yet: saving the ATCs, the caches and the state of the FPU, and the 68040 timing: until it is there, the 68040
-  takes the times of the 68020 ([Time of the 68020](#time-of-the-68020)); an FP instruction, MOVE16, CINV and CPUSH
-  take 3 clocks for each of their bus cycles (at least 1), and each bus cycle of a table search adds 3 clocks and its
-  wait states. A line fill or a push counts as its four or fewer bus cycles. The design is in #17.
+
+#### The FPU of the 68040
+
+FMOVE, FMOVEM, FADD, FSUB, FMUL, FDIV, FSQRT, FABS, FNEG, FCMP, FTST, their forms with single and double rounding, and
+FSGLMUL and FSGLDIV work in the hardware, and so do the conditional instructions, FSAVE and FRESTORE. The others of
+the MC68881 (FSIN, FMOD, FINT and so on), packed and denormalized operands, overflow and underflow cause an exception,
+as on the chip: the system has to bring the software that finishes them.
+
+- FP instructions: the hardware's part of them, with exceptions, FSAVE and FRESTORE. What is left to software, and the
+  choices: [docs/fpu.md](docs/fpu.md#in-the-cpu). The registers of the FPU are not part of `CpuState`: `loadState()`
+  of a 68040 state resets the FPU when it changes the model, and leaves the FPU as it is when the `Cpu` already is a
+  68040.
+
+#### Details of the 68040
+
+- MOVEC (PRM 6-22): SFC, DFC, CACR ($002), TC ($003), ITT0, ITT1, DTT0, DTT1 ($004-$007), USP, VBR, MSP, ISP, MMUSR
+  ($805), URP ($806) and SRP ($807). Another code, CAAR ($802) too, is an illegal instruction; the privilege is
+  checked first. Bits that a register does not have are ignored and read 0 (a choice).
+- No coprocessor interface: line F makes no CPU space access. PFLUSH, PTEST, CINV, CPUSH, FSAVE and FRESTORE are
+  privilege violations in user mode. CINV and CPUSH with scope 00 are line F in both modes (UM40 9-20; a choice, as
+  PRM 6-4 calls it an illegal instruction).
+- Exceptions:
+  - RTE takes formats $0 to $3 ($3 is 12 bytes) and $7. All others are format errors.
+  - An odd instruction address is an address error with frame $2: the stacked PC is that of the instruction that caused
+    it, +$08 has the address with bit 0 cleared (UM40 8-8, 8-22). The instruction completes first (a choice, by "after
+    the currently executing instructions have completed", UM40 8-8): BSR and JSR have pushed, RTS has popped, DBcc has
+    counted; no trace exception follows. Bcc with an odd target takes it also when it does not branch (UM40 8-8), and so
+    does DBcc (a choice).
+  - After RTE to an odd address the stacked SR is the loaded one, with S set if that has a trace bit (UM40 8-20).
+  - An odd exception vector gives the exception's frame, then the address error. Its PC is that of the instruction that
+    caused the exception, after an interrupt that of the next one (a choice). During a bus error, an address error or
+    reset the CPU halts.
+  - The frame $1 of an interrupt with M = 1 has the new interrupt mask in its SR, with M = 1 (a choice: UM40 8-15 calls
+    M clear, but RTE needs it set to find the second frame, as UM40 8-21 describes).
+  - T1 T0 = 01 also traces NOP, MOVEC, MOVES, MOVE USP, CAS and CAS2 (UM40 8-10). 11 is as 10 (a choice). No trace
+    exception follows a trap that the traced instruction takes or a format error (UM40 8-20; a choice, as 8-10 reads
+    otherwise): the handler has to look at the trace bits in the stacked SR.
+- Bus errors are access errors with frame $7 (60 bytes; UM40 8-6, 8-24 to 8-31). RTE repeats no access, so the handler
+  has to do the writes that the frame lists as pending (UM40 8-29): write-back 1 is the write that failed,
+  write-back 3 the one after it. The manual leaves the stacked PC to the pipeline; the first four points are choices:
+  - A read that fails: PC of the instruction, with the registers as before it; it runs again after RTE.
+  - A write that fails: PC of the next instruction. The instruction is complete, and does not make its other writes on
+    the Bus (CAS2, UNPK, a bit field of 3 or 5 bytes).
+  - MOVEM, MOVEP and FP instructions that write to memory run again; the write is in the frame, unless it goes to where
+    the frame itself is. For MOVEM the frame has the CM bit and the address, An for (An)+ and -(An); other
+    registers that it has loaded already keep their new values.
+  - An access of another exception fails: that exception comes again after RTE, without a write-back. An
+    interrupt comes again only if the device still requests it: the CPU keeps nothing of an acknowledged one. The mask
+    in the access error handler is its level (a choice), and the SR in the frame has the old mask; one of level 7 at
+    mask 7 comes again at once. After a trace exception, or if the write of a traced instruction fails, the CT bit is
+    set.
+  - An instruction fetch that fails counts only when the word is needed (UM40 8-6). Until then no further words are
+    fetched. `CpuState::failedFetch` has the address. After a change of the model
+    the next step fetches the instruction again.
+  - RTE goes on as CP, CU, CT or CM say, the first of them if there are several (undefined in the manual). CM runs the
+    MOVEM in the same step, with the address in the frame for every addressing mode (UM40 8-27; 8-25 names only
+    PC-relative and indexed ones), and has no effect on another instruction. The SR of the frame then decides whether the
+    MOVEM is traced, and the trace of the RTE itself is dropped (a choice). The CPU never sets CP and CU.
+  - A bus error while RTE reads the frame, also its fields after the format word: RTE starts again after the access error
+    (UM40 8-28). It does not halt (UM40 8-7 calls that a double bus fault for the internal state of a frame).
+  - The access error of the opcode of an FP instruction, or of the second word of one of the general type, comes before an
+    exception that an earlier one left pending (UM40 Table 8-4 has them the other way round). That exception comes before
+    the access error of any other word: the ones after these, and the second word of FBcc, FDBcc, FScc and FTRAPcc.
+  - The fault address is the first byte of the operand, or the long word of a fetch. Fields without a meaning are 0. The
+    arguments of `Cpu::busError()` are not used.
+  - A bus error or an odd vector during an access error, an address error or reset, the fetches at the handler's
+    address included, halts the CPU.
+  - A page fault sets ATC in the SSW, and MA if it is on the second page of the operand. The write is in write-back 2,
+    and the fault address is logical (UM40 8-26; 8-29 says physical). TAS, CAS, CAS2 (both
+    operands, UM40 8-28) and FSAVE fault before their first bus cycle, without a write-back. A line A, line F, illegal
+    or unimplemented instruction or a CHK that traps, just before a missing page, gives the page fault first (UM40
+    3-30, for an instruction that is the last word of its page). Of longer instructions a CHK or an FP instruction does
+    so too, but not a MOVEC or an addressing mode whose second word is illegal. `CpuState::failedFetchAtc` marks a page
+    fault of an instruction fetch.
+
+#### The MC68LC040 and MC68EC040
+
+The MC68LC040 is the 68040 without the FPU, the MC68EC040 without the FPU and without paged translation (UM40
+appendices A and B). They need only the first object, `cpu.set68040(&unit, nullptr)`, and no library of the FPU; one
+that is there is not used. `set68040()` returns false on these two as on the 68040: to go from one of them to the
+68040, set both objects from the start, or change to another model such as the 68000 first, then call `set68040(&unit,
+&fpu)` and `setModel(Model::M68040)`. What is above about the 68040 holds for them too, except:
+
+- An FP instruction, also one that the 68040 leaves to software, takes vector 11 with frame $4 (16 bytes; UM40 A-5,
+  B-10): SR, PC of the next instruction (+$02), format and vector offset $402C (+$06), effective address (+$08), PC
+  of the FP instruction (+$0C). It does nothing else: the operand is not read (a memory indirect mode reads its
+  pointer), An keeps its value, and no trace exception follows. FSAVE and FRESTORE in user mode are a privilege
+  violation. A command word or an addressing mode that does not exist is line F with frame $0, as on the 68040.
+- RTE takes frame $4 too, which is a format error on the 68040. Frame $3 is taken without a look at an FPU. In a
+  frame $7, CP has no effect, and CU gives frame $4 with the PC of the frame $7 in both places (a choice). RTE of
+  frame $4 takes the time of frame $2 for now.
+- Effective address in frame $4, choices: 0 without an operand in memory, also for FBcc, FDBcc and FTRAPcc (UM40 A-6
+  says so for registers and immediate operands). For (An)+ An. For -(An) the address of the first byte: An less the
+  length of the operand, of all registers in the list of FMOVEM, or 4 for FSAVE (a null frame).
+- MC68EC040: the registers ITT0, ITT1, DTT0 and DTT1 are its access control registers IACR0, IACR1, DACR0 and DACR1
+  (`Mmu040Registers::itt0` and so on), with the function of the transparent translation registers: cache mode and
+  write protection. The user attributes U0 and U1 are kept, but the `Bus` does not see them (UPA0, UPA1), as on the
+  68040. An address without a match is neither changed nor checked, and has the cache mode writethrough.
+- MC68EC040: TC, URP, SRP and MMUSR can be written and read and have no effect (a choice; UM40 B-12 has the codes of
+  TC and MMUSR for compatibility). Pages for CINVP and CPUSHP have 4 Kbytes. PFLUSH and PTEST do nothing, but are
+  privileged (PRM 6-37, 6-72).
+
+#### Choices of the 68040
+
+Where the manual says nothing or contradicts itself, and results that it leaves undefined. The [choices of the
+68020](#choices-of-the-68020) hold too, for what the 68040 has in common with it. The sections above and the comments
+at the top of `src/m68040_mmu.inc`, `src/m68040_cache.inc` and `src/m68040_fault.inc` give the details; those of the
+FPU are in [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68040).
+
+| Area | Choice | The manual |
+| --- | --- | --- |
+| Interface | The MDIS input and the UPA1 and UPA0 outputs do not exist | UM40 3-31, 5-7; `setMmu040Registers()` can clear TC.E |
+| MOVEC | Bits that a register does not have are ignored and read 0 | not given |
+| MOVEC, MMU registers | The next words are fetched again after a MOVEC to TC, a root pointer or a transparent translation register, and after PFLUSH and PTEST | not given |
+| Line F | CINV and CPUSH with scope 00 are line F in both modes | UM40 9-20; PRM 6-4 calls it an illegal instruction |
+| CAS2 | Without a match, the second operand is written to its address | UM40 7-26; PRM 4-68 names the first operand |
+| Odd address | The instruction completes before the address error: BSR and JSR have pushed, DBcc has counted | UM40 8-8: "after the currently executing instructions have completed" |
+| Odd address | DBcc with an odd target takes the address error also when it does not branch, as Bcc | UM40 8-8 names Bcc only |
+| Odd exception vector | The address error's PC is that of the instruction that caused the exception, after an interrupt that of the next one | not given |
+| Interrupt | The SR in frame $1 has M = 1 | UM40 8-15 calls M clear; RTE needs it set (8-21) |
+| Trace | T1 T0 = 11 is as 10 | undefined |
+| Trace | No trace exception follows a trap that the traced instruction takes, or a format error | UM40 8-20; 8-10 reads otherwise |
+| Access error | A read that fails: PC of the instruction, which runs again. A write that fails: PC of the next instruction, the write in write-back 1, and the other writes of the instruction are not made | left to the pipeline (UM40 8-6, 8-7) |
+| Access error | MOVEM, MOVEP and the FP instructions run again after a write that failed | left to the pipeline |
+| Access error | An access of another exception fails: that exception comes again after RTE. For an interrupt, the mask in the handler is its level | UM40 8-8 says that it must not happen |
+| Access error | A bus error while RTE reads the frame lets RTE start again | UM40 8-28; 8-7 calls it a double bus fault |
+| Access error | The fault address of a page fault is logical | UM40 8-26; 8-29 says physical |
+| Access error | The one of an FP instruction's opcode comes before a pending FP exception | UM40 Table 8-4 has the other order |
+| RTE, frame $7 | The first of CP, CU, CT and CM counts if there are several | undefined |
+| RTE, frame $7 | CM holds for every addressing mode of MOVEM; the trace of the RTE is dropped | UM40 8-27; 8-25 names PC-relative and indexed modes only |
+| Translation | Both pages of an operand are translated before its first bus cycle | UM40 4-3: the chip does the access to the first page twice |
+| ATC | The replacement counter starts with 0, and each translation through that ATC counts | UM40 3-29: "incremented for each ATC access"; no start value |
+| Table search | U is written in a table descriptor also if the read of the next one has a bus error | UM40 Figure 3-10 has the write first |
+| Table search | A user access to a supervisor page sets U, but not M | UM40 3-21; Figure 3-10 does not look at S |
+| PFLUSH, PTEST | With DFC 0, 3, 4 or 7, PTEST and the forms of PFLUSH with An do nothing | not given |
+| PTEST | Looks only at the two transparent translation registers of the space of DFC | UM40 3-6, PRM 6-71: "an instruction or data" one |
+| PTEST | PTESTW sets M only where a write would | PRM 6-70 has no such limit |
+| PTEST | After an invalid descriptor the MMUSR has only W; bit 12 is 0 with 8 Kbyte pages; the replacement counter does not step | not given |
+| Caches | TAS, CAS and CAS2 count as noncachable on every page | UM40 3-21 says it for table searches; 4-7 calls them serialized |
+| Caches | A noncachable operand that hits pushes the line if it is dirty and makes it invalid; an instruction fetch does not | UM40 3-21 says it for table searches |
+| Caches | The long words of a push are written in ascending order, with function code 5 | not given |
+| Caches | The data counter steps for each half-line of a read, each line of a copyback write and each bus cycle of a write-through write; the instruction counter for each long word | UM40 4-4: half-lines for instructions too |
+| Caches | A copyback write goes to memory if its line has a bus error outside the operand | not given |
+| Caches | A push that fails in the locked part of a table search ends the search as a bus error, and the line stays dirty | not given |
+| Caches | After a push that fails, a read runs again; a write is complete, or in write-back 3 if it was to follow the push | left to the pipeline |
+| Snooping | `cacheSnoopRead()` and `cacheSnoopWrite()` work on caches that are off too, and take no clocks but those that the `Bus` adds | a simple form of UM40 4-8 to 4-10 |
+| CINV, CPUSH | No interrupt comes before they are done; the page size is TC.P also with E clear | not given |
+| CPUSH | After a push that fails it runs again for the other lines | not given |
+| MOVE16 | From a noncachable page it pushes a dirty line first; the line at the destination becomes invalid without a push | not given |
+| MOVE16 | The unused bits of the second word are ignored | not given |
+| MOVE16 | A bus error of the write is write-back 1 of a complete instruction | UM40 8-29; 8-26 says no write-back 1 |
+| State | A change to the 68040 and `loadState()` leave the caches empty; after power-on they are empty too | UM40 4-5: a reset does not empty them |
+| FPU | See [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68040) | UM40 section 9 |
+| 68LC040, 68EC040 | See [above](#the-mc68lc040-and-mc68ec040): the address in frame $4, CU in a frame $7 | UM40 A-6; not given |
+| 68EC040 | TC, URP, SRP and MMUSR are kept and have no effect; PFLUSH and PTEST do nothing | UM40 B-12, PRM 6-37, 6-72 |
+| Time | The 68020's times (until #172) | UM40 section 10 |
+
+#### Not yet on the 68040
+
+- The 68040's own clocks (#172, #261).
+- Saving the MMU registers, the ATCs, the caches and the FPU with the state of the CPU, and `Cpu::translate()`, which
+  gives the logical address for now (#170, #260).
+
+### MC68060
 
 The 68060 is at its start (#18); for now it runs as the 68040 above without its MMU, caches and FPU, with the
 differences below (M68060 User's Manual, "UM60"). As for the 68040, the program supplies two objects:
@@ -1412,7 +1556,7 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 
 - Call them outside `step()`, `run()` and `reset()`.
 - The fast page tables and the Bus pointer are not part of the state. A 68040 state loads only into a `Cpu` that has its
-  two objects, one of a 68LC040 or 68EC040 only into one that has the `M68040Unit` ([CPU model](#cpu-model)).
+  two objects, one of a 68LC040 or 68EC040 only into one that has the `M68040Unit` ([MC68040](#mc68040)).
 - **The MMU and the caches are not in `CpuState`.** They have structs of their own, each with its own `VERSION`:
 
   | Model | Struct | Functions | Contents |
