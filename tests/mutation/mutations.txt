@@ -2520,7 +2520,7 @@
 @ m68030/icache_test
 
 [68030: setCacheDisabled() refused]
-- if (!core()->hasInstCache()) return false;
+- if (!core()->hasCacheDisable()) return false;
 + if (!core()->has020Cache()) return false;
 @ m68030/icache_test
 
@@ -2530,7 +2530,7 @@
 @ m68030/icache_test
 
 [68030: a change of model to the 68030 clears CDIS]
-- if (!c->hasInstCache()) c->cacheDisabled_ = false; // CDIS: the models with a cache
+- if (!c->hasCacheDisable()) c->cacheDisabled_ = false; // CDIS: the models with a cache
 + if (!c->has020Cache()) c->cacheDisabled_ = false;
 @ m68030/icache_test
 
@@ -4656,53 +4656,29 @@
 + const bool cachable = mode < M68040Unit::NONCACHABLE;
 @ m68060/cache_test
 
-[MC68060 caches: no write is buffered]
-- if (precise || !(cacr_ & CACR060_ESB)) {
-+ if (true) {
-@ m68060/cache_test
-
 [MC68060 caches: writes are buffered without ESB]
-- if (precise || !(cacr_ & CACR060_ESB)) {
-+ if (precise) {
+- return (cacr_ & CACR060_ESB) && (mode <= 1 ||
++ return (mode <= 1 ||
 @ m68060/cache_test
 
-[MC68060 caches: writes to precise pages are buffered]
-- const bool precise = mode == Unit040::NONCACHABLE || mode == Unit040::BYPASS ||
-+ const bool precise = mode == Unit040::BYPASS ||
-@ m68060/cache_test
-
-[MC68060 caches: locked writes are buffered]
-- mode == Unit040::BYPASS || locked040() || exception040();
-+ mode == Unit040::BYPASS || exception040();
-@ m68060/cache_test
-
-[MC68060 caches: the frames of exceptions are buffered]
-- mode == Unit040::BYPASS || locked040() || exception040();
-+ mode == Unit040::BYPASS || locked040();
+[MC68060 caches: L in the BUSCR does not keep writes out of the store buffer]
+- (fc & 3) == 1 && !locked040() &&
++ (fc & 3) == 1 && !busLocked_ &&
 @ m68060/cache_test
 
 [MC68060 caches: a buffered write ends at its bus error]
-- pa += (uint32_t)n;
-- left -= n;
-- }
-- return true;
-+ break;
-+ }
-+ return true;
-@ m68060/cache_test
-
-[MC68060 caches: SBE is not set]
-- const uint32_t fslw = faultStatus060() | FSLW_SBE;
-+ const uint32_t fslw = faultStatus060();
+- lose060(faultStatus060() | FSLW_SBE, undo040_ & UNDO_FIELD ? u.fieldAddr_ : u.access_.addr);
++ lose060(faultStatus060() | FSLW_SBE, undo040_ & UNDO_FIELD ? u.fieldAddr_ : u.access_.addr);
++ return;
 @ m68060/cache_test
 
 [MC68060 caches: the second kind of late bus error is lost]
-- u.late_ |= fslw & (FSLW_SBE | FSLW_PBE);
+- u.lostStatus_ |= fslw & (FSLW_SBE | FSLW_PBE);
 @ m68060/cache_test
 
 [MC68060 caches: PBE is not set for a push]
-- late060(FSLW_PBE | FSLW_WRITE
-+ late060(FSLW_WRITE
+- lose060(FSLW_PBE | FSLW_WRITE
++ lose060(FSLW_WRITE
 @ m68060/cache_test
 
 [MC68060 caches: a push that fails in an exception does not end it]
@@ -4716,8 +4692,8 @@
 @ m68060/cache_test
 
 [MC68060 caches: a bus error of the write of MOVE16 is SBE]
-- late060(faultStatus060() | FSLW_PBE, u.access_.addr);
-+ late060(faultStatus060() | FSLW_SBE, u.access_.addr);
+- lose060(faultStatus060() | FSLW_PBE, u.access_.addr);
++ lose060(faultStatus060() | FSLW_SBE, u.access_.addr);
 @ m68060/cache_test
 
 [MC68060 caches: the line for a copyback write fails as a write]
@@ -4735,20 +4711,6 @@
 + u.cycleAddr_ = u.physical_[0];
 @ m68060/cache_test
 
-[MC68060 caches: the instruction with a late bus error starts again]
-- accessError060(pc_, unit060_->lateAddr_
-+ accessError060(frameInstr_, unit060_->lateAddr_
-@ m68060/cache_test
-
-[MC68060 caches: the last fault of an instruction is in the frame]
-- const uint32_t fslw = late ? u.late_ : faultStatus060();
-+ const uint32_t fslw = faultStatus060();
-@ m68060/cache_test
-
-[MC68060 caches: an odd address comes before a late bus error]
-- if (writeFaults_) restart060();
-@ m68060/cache_test
-
 [MC68060 caches: setModel() leaves the caches]
 - unit060_->clearCaches();
 - updateTranslate060();
@@ -4762,4 +4724,65 @@
 [MC68060 caches: hasDirtyCacheLines() is false]
 - : model_ == Model::M68060 ? unit060_->cacheTag_[0]
 + : model_ == Model::M68060 ? nullptr
+@ m68060/cache_test
+
+# The access errors of the 68060 (M14.8)
+[MC68060 access error: a buffered write restarts its instruction]
+- if (buffered060(fc, 0)) return writeBuffered060(addr, v, S, fc, FAST);
+@ m68060/access_error_test
+
+[MC68060 access error: copyback pages do not use the store buffer]
+- (mode <= 1 || mode == 3) && (fc & 3) == 1
++ (mode == 0 || mode == 3) && (fc & 3) == 1
+@ m68060/access_error_test
+
+[MC68060 access error: MOVES to an alternate space uses the store buffer]
+- (mode <= 1 || mode == 3) && (fc & 3) == 1
++ (mode <= 1 || mode == 3)
+@ m68060/access_error_test
+
+[MC68060 access error: CAS uses the store buffer]
+- && !locked040() && !inGroup0_ &&
++ && !inGroup0_ &&
+@ m68060/access_error_test
+
+[MC68060 access error: the frame of an access error uses the store buffer]
+- && !locked040() && !inGroup0_ &&
++ && !locked040() &&
+@ m68060/access_error_test
+
+[MC68060 access error: the frame of an exception uses the store buffer]
+- !inGroup0_ &&
+- !(undo040_ & UNDO_SYSTEM);
++ !inGroup0_;
+@ m68060/access_error_test
+
+[MC68060 access error: the last lost write counts]
+- if (writeFaults_) {
+- u.lostStatus_ |= fslw & (FSLW_SBE | FSLW_PBE);
+- return;
+- }
+@ m68060/access_error_test
+
+[MC68060 access error: no SBE]
+- lose060(faultStatus060() | FSLW_SBE,
++ lose060(faultStatus060(),
+@ m68060/access_error_test
+
+[MC68060 access error: a lost write before an odd target is forgotten]
+- if (writeFaults_) restart060();
+@ m68060/access_error_test
+
+[MC68060 access error: a later access error hides the lost write]
+- fslw = u.lostStatus_;
+@ m68060/access_error_test
+
+[MC68060 access error: the trace comes after a lost write]
+- finishWrites060();
+- return true;
++ finishWrites060();
+@ m68060/access_error_test
+
+[MC68060 caches: a trap comes before the bus error of a push]
+- if (MODEL == 6 && writeFaults_) restart060();
 @ m68060/cache_test

@@ -761,8 +761,7 @@ public:
     bool dataCache040() const { return (cacr_ & CACR040_DE) && !cacheDisabled_; }
     bool instCache040() const { return (cacr_ & CACR040_IE) && !cacheDisabled_; }
     void updateSlow040() {
-        slow040_ = writeFaults_ || failedFetch_ || translate040_ || dataCache040() || instCache040() ||
-                   (cacr_ & CACR060_ESB); // which no other model has
+        slow040_ = writeFaults_ || failedFetch_ || translate040_ || dataCache040() || instCache040();
     }
     bool dirtyLines040() const;
     void getMmu040Registers(Mmu040Registers& r) const;

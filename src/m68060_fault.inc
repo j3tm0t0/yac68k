@@ -9,19 +9,18 @@
 // (rememberSystem040()): the exception comes again after RTE; but a trace exception is lost, as the traced instruction
 // is complete and the frame has no bit for it (a choice).
 //
-// Bus errors on buffered writes are different (UM60 8-27, 8-28): the write is lost, and the access error comes after
-// the instruction, with the address of the next one (writeFaults_, finishWrites060()). They are
-// - writes through the store buffer: with ESB in the CACR, unless the page is noncachable precise or the operand
-//   locked. There is no buffer here, as every other bus access would wait until it is empty (5-14). Of a write in
-//   several bus cycles, those after the one that failed are done
-// - pushes of dirty lines, and the write of MOVE16 to a page that is not noncachable precise (8-27), with or without
-//   ESB; the bus cycles after the error are not done
-// Only the first one is reported, with SBE and PBE if there was one of each kind. It replaces the trace exception of
-// the instruction (8-28). Choices:
+// The exception are the bus errors on buffered writes (UM60 8-27, 8-28): the write is lost, and the access error comes
+// after the instruction, with the address of the next one (writeFaults_, finishWrites060()). They are
+// - writes through the store buffer (writeBuffered060()), with SBE: with ESB in the CACR, unless the page is
+//   noncachable precise or the operand locked. Of a write in several bus cycles, those after the one that failed are done
+// - pushes of dirty lines, and the write of MOVE16 to a page that is not noncachable precise (8-27), with PBE, with or
+//   without ESB. The bus cycles after the error are not done
+// Neither buffer is there, as every other bus access would wait until they are empty (5-14).
+// If the instruction does not get to its end, because of another access error, an odd branch target or a trap, the
+// error of the write comes instead, and the instruction starts again, so that the other exception comes then (a choice: UM60
+// 8-28 discards the other exception, and says that the PC has no relationship to the write). More choices:
 // - A copyback write that goes to memory (the data cache is off, or NAD) is buffered too: 8-27 counts copyback to the
 //   imprecise modes. MOVES with the function codes 0, 3, 4 and 7 is not
-// - If a later access of the same instruction has a fault, or it ends in an address error, the frame is that of the
-//   first write, but the instruction starts again
 // - The writes of exception processing are not buffered; a push that fails there ends it, and it starts again after RTE
 // - The FSLW has WE too, and for a push SIZE = 11, TT and TM = 0. The address is that of the operand, for a push the
 //   physical one of the line ("meaningless", 8-28)
@@ -105,43 +104,50 @@ template <int MODEL> void Core<MODEL>::writeSlow060(uint32_t addr, uint32_t v, i
     if (rest) writeData040(u.physical_[1], v, rest, fc, fast, u.mode_[1]);
 }
 
-// A part of a write that goes to memory, for writeData040(). The 68060 goes through the store buffer or, if a bus error
-// has to start the instruction again, not; false is only for the 68040
+// A part of a write that goes to memory, for writeData040(). False is only for the 68040
 template <int MODEL>
 bool Core<MODEL>::writeMemory040(uint32_t pa, uint32_t v, int left, int fc, bool fast, uint8_t mode) {
     if (MODEL != 6) return tryWrite040(pa, v, left, fc, fast);
-    const bool precise = mode == Unit040::NONCACHABLE || mode == Unit040::BYPASS || locked040() || exception040();
-    if (precise || !(cacr_ & CACR060_ESB)) {
-        writeRest040(pa, v, left, fc, fast);
-        return true;
-    }
-    while (left > 0 && !tryWrite040(pa, v, left, fc, fast)) {
-        const M68060Unit& u = *unit060_;
-        const uint32_t fslw = faultStatus060() | FSLW_SBE;
-        late060(fslw, undo040_ & UNDO_FIELD ? u.fieldAddr_ : u.access_.addr);
-        const int done = (int)(u.cycleAddr_ - pa); // go on after the bus cycle that failed
-        const int n = done + pieceBytes040(u.cycleAddr_, left - done);
-        pa += (uint32_t)n;
-        left -= n;
-    }
+    if (buffered060(fc, mode)) writeBuffered060(pa, v, left, fc, fast);
+    else writeRest040(pa, v, left, fc, fast);
     return true;
 }
 
-// A bus error on a buffered write or a push
-template <int MODEL> void Core<MODEL>::late060(uint32_t fslw, uint32_t addr) {
+// The last left bytes of a write that goes through the store buffer, at pa. The buffer itself is not modelled, as the
+// order on the bus is that of the program; but a bus error comes after the instruction, and the other writes are done
+template <int MODEL>
+void Core<MODEL>::writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bool fast) {
+    while (left > 0) {
+        const int n = pieceBytes040(pa, left);
+        const uint32_t part = v >> (8 * (left - n));
+        CycleClass c;
+        if (fast && cyclePage(pa, fc, true, c)) {
+            writeRest040(pa, part, n, fc, fast); // cannot fail
+        } else if (!tryWrite040(pa, part, n, fc, fast)) {
+            const M68060Unit& u = *unit060_;
+            lose060(faultStatus060() | FSLW_SBE, undo040_ & UNDO_FIELD ? u.fieldAddr_ : u.access_.addr);
+        }
+        pa += (uint32_t)n;
+        left -= n;
+    }
+}
+
+// A buffered write or a push is lost: the FSLW and the address for the frame. The first one counts, but SBE and PBE are
+// both set if there was one of each kind
+template <int MODEL> void Core<MODEL>::lose060(uint32_t fslw, uint32_t addr) {
     M68060Unit& u = *unit060_;
     if (writeFaults_) {
-        u.late_ |= fslw & (FSLW_SBE | FSLW_PBE);
+        u.lostStatus_ |= fslw & (FSLW_SBE | FSLW_PBE);
         return;
     }
-    u.late_ = fslw;
-    u.lateAddr_ = addr;
     writeFaults_ = 1;
+    u.lostStatus_ = fslw;
+    u.lostAddr_ = addr;
 }
 
 // A push of a dirty line failed. In exception processing it ends that; after a second fault the CPU halts
 template <int MODEL> void Core<MODEL>::latePush060() {
-    if (!inGroup0_) late060(FSLW_PBE | FSLW_WRITE | FSLW_LONG | FSLW_WORD | FSLW_WE, unit060_->pushAddr_);
+    if (!inGroup0_) lose060(FSLW_PBE | FSLW_WRITE | FSLW_LONG | FSLW_WORD | FSLW_WE, unit060_->pushAddr_);
     if (exception040()) pushFault040();
 }
 
@@ -150,7 +156,7 @@ template <int MODEL> void Core<MODEL>::moveLine060(int fc, uint8_t mode) {
     M68060Unit& u = *unit060_;
     u.access_.why = Unit040::LINE;
     if (mode == Unit040::NONCACHABLE || locked040()) writePush040(fc);
-    else if (!pushCycles040(fc)) late060(faultStatus060() | FSLW_PBE, u.access_.addr);
+    else if (!pushCycles040(fc)) lose060(faultStatus060() | FSLW_PBE, u.access_.addr);
     u.access_.why = 0;
 }
 
@@ -162,12 +168,14 @@ template <int MODEL> void Core<MODEL>::fillFault060(uint32_t pa) {
     group0(2, u.access_.addr, u.access_.write, u.access_.fc);
 }
 
-// The end of an instruction with a bus error on a buffered write or a push
+// The access error after an instruction with a buffered write that failed: the PC is that of the next instruction, and
+// the write is lost. A trace exception of the instruction does not come: the error takes the place of every other
+// exception (UM60 8-28)
 template <int MODEL> void Core<MODEL>::finishWrites060() {
     writeFaults_ = 0;
-    undo040_ = 0;
     updateSlow040();
-    accessError060(pc_, unit060_->lateAddr_, unit060_->late_);
+    undo040_ = 0;
+    accessError060(pc_, unit060_->lostAddr_, unit060_->lostStatus_);
     finishTiming020();
 }
 
@@ -239,20 +247,22 @@ template <int MODEL> void Core<MODEL>::accessError060(uint32_t pc, uint32_t addr
 // For restart040(): the access in access_ failed
 template <int MODEL> void Core<MODEL>::restart060() {
     const M68060Unit& u = *unit060_;
-    const bool late = writeFaults_ != 0; // a buffered write or a push before this access
-    const uint32_t fslw = late ? u.late_ : faultStatus060();
+    uint32_t fslw = faultStatus060();
     // An extension word is reported with the address of the first word (UM60 8-22), a bit field with that of the field
     uint32_t addr = u.access_.addr;
-    if (late) addr = u.lateAddr_;
-    else if (fslw & FSLW_IO) addr = frameInstr_;
+    if (fslw & FSLW_IO) addr = frameInstr_;
     else if (undo040_ & UNDO_FIELD) addr = u.fieldAddr_;
+    if (writeFaults_) { // an earlier buffered write or push of this instruction failed: that error comes now
+        fslw = u.lostStatus_;
+        addr = u.lostAddr_;
+        writeFaults_ = 0;
+        updateSlow040();
+    }
     if (busLocked_) lockBus(false);
     const int interrupt = undo040_ & UNDO_INTERRUPT ? imask_ : 0;
     undoInstr040();
     const uint32_t pc = undo040_ & UNDO_SYSTEM ? u.undoPc_ : frameInstr_;
     unit060_->access_.why = 0;
-    writeFaults_ = 0;
-    updateSlow040();
     undo040_ = 0; // the frame is not an operand of the instruction
     accessError060(pc, addr, fslw);
     if (interrupt) { // as on the 68040 (restart040()): the interrupt comes again only after RTE
