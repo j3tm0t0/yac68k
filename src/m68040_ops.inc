@@ -49,7 +49,6 @@ template <int MODEL> void Core<MODEL>::movec040(uint16_t op) {
 // instruction exception follows however it ends
 template <int MODEL> void Core<MODEL>::bkpt040(uint16_t op) {
     plainCycle(false);
-    t020_.bkpt = t020_.special = true; // the time: BKPT's row + the illegal instruction exception's
     uint32_t value = 0;
     if (YAC68K_SETJMP(iackAbort_)) {
         inIack_ = false; // Cpu::busError() in the cycle: no difference

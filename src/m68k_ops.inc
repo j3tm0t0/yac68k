@@ -733,6 +733,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMoves(uint16_t op) {
     const int mode = MODE, reg = REG, r = (ext >> 12) & 7;
     const bool toMem = (ext & 0x0800) != 0;
     if (MODEL >= 2) t020_.var = toMem; // the timing's case (src/m68020_timing.inc)
+    if (MODEL == 4 && !toMem && (ext & 0x8000)) t020_.var = 2; // to An
     const int fc = toMem ? dfc_ : sfc_;
     uint32_t addr = ea<S>(mode, reg);
     idle(kIdle[mode == 7 ? 5 + reg : mode - 2]);
@@ -774,7 +775,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMoves(uint16_t op) {
 template <int MODEL> template <int S> void Core<MODEL>::opMovemToMem(uint16_t op) {
     int mode = MODE, reg = REG;
     uint16_t mask = readExt();
-    if (MODEL >= 2) t020_.n = (uint16_t)popcount16(mask); // the timing's n
+    if (MODEL >= 2) t020_.n = MODEL == 4 ? mask : (uint16_t)popcount16(mask); // the timing's n
     setFaultPc(pc_ + 4);
     if (mode == 4) {
         uint32_t addr = MODEL == 4 ? movemEa040<S>(mode, reg) : a_[reg];
@@ -808,7 +809,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovemToMem(uint16_t op
 template <int MODEL> template <int S> void Core<MODEL>::opMovemToReg(uint16_t op) {
     int mode = MODE, reg = REG;
     uint16_t mask = readExt();
-    if (MODEL >= 2) t020_.n = (uint16_t)popcount16(mask);
+    if (MODEL >= 2) t020_.n = MODEL == 4 ? mask : (uint16_t)popcount16(mask);
     uint32_t addr = MODEL == 4 ? movemEa040<S>(mode, reg) : (mode == 3) ? a_[reg] : ea<S>(mode, reg);
     setFaultPc(pc_ + 4);
     const bool pcRel = mode == 7 && (reg == 2 || reg == 3);

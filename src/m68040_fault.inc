@@ -290,10 +290,9 @@ template <int MODEL> bool Core<MODEL>::fetchLong040(uint32_t addr, int fc) {
 template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::fetchPhysical040(uint32_t pa, int fc) {
     CycleClass c;
     const uint8_t* p = cyclePage(pa, fc, false, c);
-    t020_.fetching = true; // the timing counts it as a prefetch, as in fetchLong020()
+    t020_.fetching = true; // for the timing (src/m68040_timing.inc)
     chargeCycle(c, 4, false);
     t020_.fetching = false;
-    t020_.fetchLongs++;
     if (p) {
         p += pa & 0xffff;
         holdData_ = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];

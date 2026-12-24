@@ -89,7 +89,7 @@ template <int MODEL> void Core<MODEL>::writePush040(int fc) {
     uint8_t* p = cyclePage(u.pushAddr_, fc, true, c);
     for (uint32_t n = 0; n < u.pushSize_; n += 4) {
         const uint32_t a = (u.pushAddr_ & ~15u) | ((u.pushAddr_ + n) & 12), v = u.push_[(a >> 2) & 3];
-        chargeCycle(c, 4, true);
+        lineCycle040(c, true, n == 0);
         if (p) {
             uint8_t* q = p + (a & 0xffff);
             q[0] = (uint8_t)(v >> 24);
@@ -174,7 +174,7 @@ YAC68K_ALWAYS_INLINE void Core<MODEL>::readLongs040(uint32_t pa, int fc, const u
     M68040Unit& u = *unit040_;
     for (uint32_t n = 0; n < 16; n += 4) {
         const uint32_t a = (pa & ~15u) | ((pa + n) & 12);
-        chargeCycle(c, 4, false);
+        lineCycle040(c, false, n == 0);
         uint32_t v;
         if (p) {
             const uint8_t* q = p + (a & 0xffff);
@@ -313,10 +313,9 @@ template <int MODEL> bool Core<MODEL>::fetchCached040(uint32_t pa, int fc) {
     }
     const int old = victim040(1, pa);
     u.cacheCounter_[1]++;
-    t020_.fetching = true; // for the timing, one long word that was prefetched, and more bus cycles for it
+    t020_.fetching = true; // for the timing (src/m68040_timing.inc)
     allocate040(1, old, pa & ~7u, fc, true);
     t020_.fetching = false;
-    t020_.fetchLongs++;
     if (u.fillCount_ <= (w & 1)) return false;
     holdData_ = u.fill_[w];
     return true;
@@ -369,6 +368,7 @@ template <int MODEL> void Core<MODEL>::opCache040(uint16_t op) {
     const int scope = (op >> 3) & 3;
     const uint32_t mask = scope == 1 ? ~15u : scope == 2 ? ~(pageSize040() - 1) : 0;
     const int first = scope == 1 ? (int)((addr >> 4) & 63) * 4 : 0, end = scope == 1 ? first + 4 : 256;
+    uint16_t lines = 0; // pushed: they are in the time of CPUSHP and CPUSHA with 1 clock
     for (int cache = 0; cache < 2; cache++) {
         if (!(op & (0x40 << cache))) continue;
         for (int i = first; i < end; i++) {
@@ -377,11 +377,14 @@ template <int MODEL> void Core<MODEL>::opCache040(uint16_t op) {
             if (!(tag & M68040Unit::LINE_VALID) || ((line ^ addr) & mask)) continue;
             if (cache == 0 && (op & 0x20)) {
                 if (!dropLine040(i)) pushFault040();
+                if (scope != 1 && u.pushDirty_) lines++;
             } else {
                 u.cacheTag_[cache][i] = 0;
             }
         }
     }
+    t020_.data = (uint16_t)(t020_.fetchCycles - lines); // the instruction waits for its pushes (UM40 10-8)
+    t020_.fetchCycles = 0;
     refetch();
 }
 

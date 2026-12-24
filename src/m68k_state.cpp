@@ -454,11 +454,23 @@ void CpuCore::assignState(const CpuState& s) {
     // saved. Dirty lines of the 68040 are dropped, not written. The 68020's cache keeps its entries, as in 1.1.0
     if (model_ == Model::M68030) clear030(CACR_CD | CACR_CI);
 #ifdef YAC68K_WITH_68040
-    if (model_ == Model::M68040) unit040_->clearCaches();
+    if (model_ == Model::M68040) {
+        unit040_->clearCaches();
+        unit040_->busFree_ = unit040_->fpFree_ = cycles_; // nor are these in the state
+    }
 #endif
     updateSlow040();
     updateAttention();
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
+}
+
+void CpuCore::moveBusy040(uint64_t cycles) {
+#ifdef YAC68K_WITH_68040
+    unit040_->busFree_ += cycles - cycles_;
+    unit040_->fpFree_ += cycles - cycles_;
+#else
+    (void)cycles;
+#endif
 }
 
 // ---- the instruction caches (the fetches: src/m68020_cache.inc, src/m68030_cache.inc). The 68030's member of the
