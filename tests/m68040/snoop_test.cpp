@@ -331,6 +331,22 @@ void testCallbacks() {
         }
     }
 
+    title = "a snoop in the write of another one"; // the inner one fails, the outer one goes on
+    for (int write = 0; write < 2; write++) {
+        setUp(0x00032); // long words 0 and 1 of kLine[1], 1 of kLine[0]
+        device = Device{'w', kLine[1], write != 0, true, false, NOT_CALLED, -1, 0};
+        mem.device = callback;
+        expect("the outer one", cpu.cacheSnoopRead(kLine[1], 16));
+        mem.device = nullptr;
+        mem.failAt = -1;
+        check("the inner one", (unsigned)device.state, RETURNED_FALSE);
+        check("memory, long word 0", in(kLine[1]), data[1][0]);
+        check("memory, long word 1", in(kLine[1] + 4), data[1][1]);
+        check("memory, the line that failed", in(kLine[0] + 4), before[0][1]);
+        lines(0x1f, 2); // the outer one's line is clean
+        cases++;
+    }
+
     title = "the device calls busError() after a snoop that failed"; // the access that was running fails
     for (int write = 0; write < 2; write++) {
         for (int store32 = 0; store32 < 2; store32++) {
@@ -424,6 +440,8 @@ void testOther() {
     title = "other models"; // nothing to do
     const m68k::Model kModels[] = {m68k::Model::M68000, m68k::Model::M68010, m68k::Model::M68020};
     for (m68k::Model model : kModels) {
+        if (model == m68k::Model::M68010 && !YAC68K_TEST_HAS_68010) continue;
+        if (model == m68k::Model::M68020 && !YAC68K_TEST_HAS_68020) continue;
         fresh();
         expect("setModel()", cpu.setModel(model));
         mem.clear();
@@ -516,10 +534,12 @@ void testDisabled() {
     expect("dirty lines", !cpu.hasDirtyCacheLines());
 
     title = "CDIS and a change of the model"; // (choice)
-    expect("setModel()", cpu.setModel(m68k::Model::M68020));
-    check("68040 to 68020", saved(), 1);
-    expect("setModel()", cpu.setModel(m68k::Model::M68040));
-    check("68020 to 68040", saved(), 1);
+    if (YAC68K_TEST_HAS_68020) {
+        expect("setModel()", cpu.setModel(m68k::Model::M68020));
+        check("68040 to 68020", saved(), 1);
+        expect("setModel()", cpu.setModel(m68k::Model::M68040));
+        check("68020 to 68040", saved(), 1);
+    }
     expect("setModel()", cpu.setModel(m68k::Model::M68000));
     check("68040 to 68000", saved(), 0);
     static m68k::CpuState s;

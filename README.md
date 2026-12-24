@@ -880,7 +880,8 @@ it: on the 68010 it goes into the frame, and RTE runs the cycle again at the fra
 
 `busError()` does not return (it is `[[noreturn]]`, so a read callback can end with it). It leaves the callback with
 `longjmp` to `step()`, `run()` or `reset()` (from
-`interruptAck()`, back into the interrupt processing, which then takes a spurious interrupt). So:
+`interruptAck()`, back into the interrupt processing, which then takes a spurious interrupt; from a write of
+`cacheSnoopRead()` or `cacheSnoopWrite()`, back into that function, which then returns false). So:
 
 - Call it only inside a bus access that the CPU made, never from outside (for example from a debugger that reads
   memory).
@@ -897,7 +898,8 @@ From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes
 read, such as `halted()`, `pc()` or `getRegisters()`. Call `busError()` only from the memory callbacks (`read8`,
 `read16`, `write8`, `write16`, `tasRead`, `tasWrite`, on the 68010 and later `cpuSpaceRead`, `cpuSpaceWrite`, and on
 the 68020 and later `read32`, `write32`) and from `interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not
-call `step()`, `run()`, `reset()`, `saveState()` or `loadState()`.
+call `step()`, `run()`, `reset()`, `saveState()` or `loadState()`, and do not snoop a line in a call that reads or
+writes that same line.
 
 ### Registers and STOP
 
