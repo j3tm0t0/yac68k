@@ -1418,6 +1418,21 @@ void testStatus() {
             check("SSP", r.ssp, kStack);
         }
     }
+    // The words prefetched past the scanPC are fetched again (UM30 10.4.17): here the coprocessor has just written a new
+    // word there, so a word fetched before would be the old one
+    for (int sp = 0; sp < 2; sp++) {
+        NAME("SR from the coprocessor after a write to the scanPC, SP %d", sp);
+        start({kGen, kWord});
+        bus.answer(kOperandAddress, {kCode + 4});
+        bus.answer(kOperand, {0x7001, 0x2700});
+        if (sp) bus.answer(kInstructionAddress, {kCode + 4});
+        answers({0xa502, sp ? 0x2300u : 0x2200u});
+        cpu.step();
+        checkPc(kCode + 4);
+        check("IRD", registers().prefetch[0], 0x7001);
+        check("script used up", bus.finished(), true);
+    }
+
     NAME("an odd scanPC");
     start({kGen, kWord});
     bus.answer(kOperand, {0x2700});
@@ -1456,6 +1471,21 @@ void testStatus() {
         checkDialog({command(), response(0xa200), from(kOperand, 2, 0x6000), response(wait), response(kDone)});
         checkFrame(2, kTrace, 0x6000, kCode + 4);
     }
+    // The same after saveState() and loadState() in the wait (COP_FLOW is in CpuState::copInternal)
+    NAME("T0, SR from the coprocessor, then a wait, saved and loaded");
+    start({kGen, kWord}, 0x6000);
+    answers({0xa200, 0x8800});
+    bus.answer(kOperand, {0x6000});
+    cpu.step();
+    {
+        m68k::CpuState saved;
+        cpu.saveState(saved);
+        cpu.reset(); // gives the waiting instruction up
+        check("loadState()", cpu.loadState(saved), true);
+    }
+    answers({kDone});
+    runTo(handler(kTrace));
+    checkFrame(2, kTrace, 0x6000, kCode + 4);
     // T0 at the start counts: an SR without it from the coprocessor does not stop the trace
     NAME("T0, SR without T0 from the coprocessor");
     start({kGen, kWord}, 0x6700);
