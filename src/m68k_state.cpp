@@ -596,7 +596,15 @@ bool CpuCore::dirtyLines040() const {
     return false;
 }
 
+void CpuCore::forgetXlat() {
+    forgetEntries(0xffffffffu);
+#ifdef YAC68K_WITH_68040
+    if (is040(model_)) unit040_->forgetXlat();
+#endif
+}
+
 void CpuCore::updateTranslate040() {
+    forgetXlat(); // TC or a TTR may have changed
     const Mmu040Registers& m = unit040_->mmu_;
     unit040_->tc_ = model_ == Model::M68EC040 ? 0 : m.tc; // no table search there, and pages of 4 KB (UM40 B-7, B-12)
     translate040_ = (unit040_->tc_ & TC040_E) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
