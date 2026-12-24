@@ -4760,6 +4760,37 @@
 + const bool cachable = mode < M68040Unit::NONCACHABLE;
 @ m68060/cache_test
 
+[MC68060 caches: the frame of an exception makes a line]
+- const bool allocate = !exception040() && !(MODEL == 6 && (cacr_ & CACR060_NAD));
++ const bool allocate = !(MODEL == 6 && (cacr_ & CACR060_NAD));
+@ m68060/cache_test
+
+[MC68060 caches: MOVE16 from a write-through page does not push a dirty line]
+- if (mode == M68040Unit::WRITE_THROUGH) cleanLine060(i);
+- } else {
++ } else {
+@ m68060/cache_test
+
+[MC68060 caches: MOVE16 to a noncachable page does not push a dirty line]
+- if (MODEL == 6 && old >= 0 && (mode != M68040Unit::COPYBACK || locked040())) dropLine040(old);
++ if (MODEL == 6 && old >= 0 && (mode == M68040Unit::WRITE_THROUGH || locked040())) dropLine040(old);
+@ m68060/cache_test
+
+[MC68060 caches: MOVE16 to a write-through page does not push a dirty line]
+- if (MODEL == 6 && old >= 0 && (mode != M68040Unit::COPYBACK || locked040())) dropLine040(old);
++ if (MODEL == 6 && old >= 0 && (mode >= M68040Unit::NONCACHABLE || locked040())) dropLine040(old);
+@ m68060/cache_test
+
+[MC68060 caches: MOVE16 to a copyback page pushes a dirty line]
+- if (MODEL == 6 && old >= 0 && (mode != M68040Unit::COPYBACK || locked040())) dropLine040(old);
++ if (MODEL == 6 && old >= 0) dropLine040(old);
+@ m68060/cache_test
+
+[MC68060 caches: MOVE16 with L in the BUSCR drops a dirty line at its destination]
+- if (MODEL == 6 && old >= 0 && (mode != M68040Unit::COPYBACK || locked040())) dropLine040(old);
++ if (MODEL == 6 && old >= 0 && mode != M68040Unit::COPYBACK) dropLine040(old);
+@ m68060/cache_test
+
 [MC68060 caches: writes are buffered without ESB]
 - return (cacr_ & CACR060_ESB) && (mode <= 1 ||
 + return (mode <= 1 ||

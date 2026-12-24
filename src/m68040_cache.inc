@@ -537,6 +537,7 @@ template <int MODEL> void Core<MODEL>::copyLine040(uint32_t from, uint32_t to) {
     if (dataCache040() && cachable) u.cacheCounter_[0] = (uint8_t)(u.cacheCounter_[0] + 2);
     if (i >= 0 && cachable) {
         for (int n = 0; n < 4; n++) u.fill_[n] = u.cacheData_[0][i][n];
+        if (mode == M68040Unit::WRITE_THROUGH) cleanLine060(i);
     } else {
         if (i >= 0 && !dropLine040(i)) pushFault040();
         u.access_.why = M68040Unit::LINE; // for a bus error
@@ -552,6 +553,8 @@ template <int MODEL> void Core<MODEL>::copyLine040(uint32_t from, uint32_t to) {
     if (!translate040(to, fc, true, pa, mode)) atcFault040(M68040Unit::ATC_FAULT | M68040Unit::LINE);
     if (dataCache040()) {
         const int old = findLine040(0, pa);
+        // The 68060 pushes a dirty line first, but not on a copyback page (UM60 5-9, 5-10, 5-14)
+        if (MODEL == 6 && old >= 0 && (mode != M68040Unit::COPYBACK || locked040())) dropLine040(old);
         if (old >= 0) u.cacheTag_[0][old] = 0;
         if (mode < M68040Unit::NONCACHABLE) u.cacheCounter_[0]++;
     }

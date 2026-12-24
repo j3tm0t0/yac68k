@@ -752,7 +752,9 @@ void testSpecial() {
     check("the source line is kept", cached(src), true);
 
     // Exception stacking and the vector fetch do not allocate on a miss (UM60 5-9)
+    // on a copyback page, where another write that misses makes a line
     fresh("exception");
+    setDefault(COPYBACK);
     setCacr(EDC);
     run({0x4e40}, 0); // TRAP #0
     check("the handler", regs.pc, handler(32));
@@ -761,8 +763,9 @@ void testSpecial() {
     // ... but a hit is used: the stack line in the cache gets the frame
     readL(SSP - 16);
     run({0x4e40}, 0);
+    same("only the vector is read", calls(), "r4 80");
     uint32_t v;
-    cached(SSP - 8, &v);
+    expect("the stack line is still cached", cached(SSP - 8, &v));
     check("the frame in the cached line", v >> 16, 0x2700);
 
     // CDIS: the caches are not used and keep their lines (UM60 5-6)
@@ -783,6 +786,49 @@ void testSpecial() {
     check("and without the write of CDIS", w[2], pattern(A + 8));
 }
 
+// MOVE16 and dirty lines: the general rules of UM60 5-10 and 5-14 beside those of 5-9. A read hit on a write-through
+// page pushes the line, which stays valid; a write to any page but a copyback one pushes it before its own writes
+void testMove16Dirty() {
+    const uint32_t src = A, dst = BANK2 + 0x80;
+    static const char* const names[] = {"writethrough", "copyback", "precise", "imprecise"};
+    for (Mode m : {WRITETHROUGH, COPYBACK, PRECISE, IMPRECISE}) {
+        uint32_t old[4], now[4];
+        // The source: bank 1 has the dirty line
+        static std::string name;
+        name = std::string("MOVE16 from a dirty line, ") + names[m];
+        fresh(name.c_str());
+        setModes(COPYBACK, WRITETHROUGH);
+        setCacr(EDC);
+        writeL(src + 4, 0x51525354);
+        expect("the line is dirty", cpu.hasDirtyCacheLines());
+        for (uint32_t i = 0; i < 4; i++) old[i] = i == 1 ? 0x51525354 : pattern(src + 4 * i);
+        setModes(m, WRITETHROUGH);
+        run({0xf620, 0x9000}, src, dst); // MOVE16 (A0)+,(A1)+
+        const std::string pushed = m == COPYBACK ? "" : push(src, old);
+        const std::string read = m == PRECISE || m == IMPRECISE ? lineRead(src) : "";
+        same("push, read, write", calls(), join(join(pushed, read), push(dst, old)));
+        check("still dirty", cpu.hasDirtyCacheLines(), m == COPYBACK);
+        check("the line is kept", cached(src), m == COPYBACK || m == WRITETHROUGH);
+
+        // The destination: bank 2 has the dirty line
+        name = std::string("MOVE16 to a dirty line, ") + names[m];
+        fresh(name.c_str());
+        setModes(WRITETHROUGH, COPYBACK);
+        setCacr(EDC);
+        writeL(dst + 8, 0x61626364);
+        for (uint32_t i = 0; i < 4; i++) {
+            old[i] = i == 2 ? 0x61626364 : pattern(dst + 4 * i);
+            now[i] = pattern(src + 4 * i);
+        }
+        setModes(WRITETHROUGH, m);
+        run({0xf620, 0x9000}, src, dst);
+        same("read, push, write", calls(),
+             join(join(lineRead(src), m == COPYBACK ? "" : push(dst, old)), push(dst, now)));
+        check("nothing dirty", cpu.hasDirtyCacheLines(), false);
+        check("the line is invalid", cached(dst), false);
+    }
+}
+
 // ---- 5. Random accesses against a model of the data cache ----
 
 // A model of the data cache from Table 5-3: lines with tag, valid, dirty and data; a set of four
@@ -790,7 +836,7 @@ struct ModelCache {
     struct Line {
         uint32_t tag = 0; // the address of the line
         bool valid = false, dirty = false;
-        uint32_t d[4];
+        uint32_t d[4] = {0, 0, 0, 0};
     };
     Line set[128][4];
     bool half = false, noAllocate = false;
@@ -1343,6 +1389,19 @@ void testBuscrLock() {
     c.buscr = 0;
     expect("setControl060Registers()", cpu.setControl060Registers(c));
     check("invalid", cached(A), false);
+
+    fresh("BUSCR.L: MOVE16 to a dirty line");
+    setMode(A, COPYBACK);
+    setCacr(EDC);
+    writeL(A + 4, 0x13572468);
+    cpu.getControl060Registers(c);
+    c.buscr = 0x80000000;
+    expect("setControl060Registers()", cpu.setControl060Registers(c));
+    run({0xf620, 0x9000}, BANK2, A); // MOVE16 (A0)+,(A1)+
+    uint32_t moved[4];
+    for (uint32_t i = 0; i < 4; i++) moved[i] = pattern(BANK2 + 4 * i);
+    same("read, push, write", calls(), join(join(lineRead(BANK2), push(A, v)), push(A, moved)));
+
     fresh("BUSCR.L: a write is precise");
     setCacr(EDC | ESB);
     cpu.getControl060Registers(c);
@@ -1415,6 +1474,7 @@ int main() {
     testInstructionCache();
     testCacr();
     testSpecial();
+    testMove16Dirty();
     testRandom();
     testBufferedWrites();
     testPrecise();

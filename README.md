@@ -1025,7 +1025,9 @@ bool start060(m68k::Cpu& cpu) {
   - Half a cache (FOC, FIC) uses the first 64 of the 128 sets. A change of these bits flushes nothing, so a
     program should use CPUSHA first: otherwise a line can be in the cache twice, and dirty data can be lost. CINV and
     CPUSH work on all lines, also on those that no access finds with this bit.
-  - MOVE16 reads a dirty line from the cache without a push, also on a write-through page (UM60 5-9).
+  - MOVE16 that hits a dirty line follows the general rules (UM60 5-10, 5-14): at its source on a write-through page the
+    line is pushed and stays valid; at its destination it is pushed before the write, but on a copyback page only
+    invalidated (UM60 5-9).
   - CPUSH lets no interrupt in (on the chip it may, UM60 5-7).
   - `cacheSnoopRead()` and `cacheSnoopWrite()` work as on the 68040, with whole lines, also for data in copyback pages.
     The snooping of the chip only invalidates, for reads too, and gives no guarantee for copyback pages (UM60 5-10).
