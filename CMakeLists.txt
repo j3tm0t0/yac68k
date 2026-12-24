@@ -242,6 +242,9 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68030_model_comparison_test tests/m68030/model_comparison_test.cpp)
     target_link_libraries(yac68k_m68030_model_comparison_test PRIVATE yac68k::yac68k)
     add_test(NAME m68030_model_comparison_test COMMAND yac68k_m68030_model_comparison_test)
+    add_executable(yac68k_m68030_model_access_test tests/m68030/model_access_test.cpp)
+    target_link_libraries(yac68k_m68030_model_access_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_model_access_test COMMAND yac68k_m68030_model_access_test)
   endif()
   # The reference model of the MC68040's MMU against the manual. It has no code of the library
   # The reference model of the MMU of the MC68040 and the MC68060 against the manuals. It has no code of the library
