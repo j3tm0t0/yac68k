@@ -6813,6 +6813,11 @@
 + M68060Fpu& f = *fpu060_;
 @ m68060/lc_ec_test
 
+[CpuState: a failed fetch from the 68060 is refused on the 68EC060]
+- if (s.failedFetch == 0 && s.failedFetchAtc) return false;
++ if ((s.failedFetch == 0 || s.model == Model::M68EC060) && s.failedFetchAtc) return false;
+@ m68060/lc_ec_test
+
 [MC68EC040 Mmu040State: entries of the ATCs are accepted]
 - if ((s.inst.tag[i] | s.data.tag[i]) & 1) return false;
 +
