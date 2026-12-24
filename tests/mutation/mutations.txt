@@ -1989,8 +1989,8 @@
 @ m68030/state_test
 
 [68EC020: loadState() refuses CDIS]
-- if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020 && s.model != Model::M68030)
-+ if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68030)
+- if (s.cacheDisabled && !m68020) return false;
++ if (s.cacheDisabled && (!m68020 || s.model == Model::M68EC020)) return false;
 @ m68030/state_test
 
 [68030: TC check ignores TID]
@@ -2513,17 +2513,17 @@
 @ m68030/icache_test
 
 [68030: setCacheDisabled() refused]
-- if (!core()->hasInstCache()) return false;
+- if (!core()->hasCacheDisable()) return false;
 + if (!core()->has020Cache()) return false;
 @ m68030/icache_test
 
 [68030: loadState() refuses CDIS]
-- if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020 && s.model != Model::M68030)
-+ if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020)
+- if (s.cacheDisabled && !m68020) return false;
++ if (s.cacheDisabled && (!m68020 || s.model == Model::M68030)) return false;
 @ m68030/icache_test
 
 [68030: a change of model to the 68030 clears CDIS]
-- if (!c->hasInstCache()) c->cacheDisabled_ = false; // CDIS: the models with a cache
+- if (!c->hasCacheDisable()) c->cacheDisabled_ = false; // CDIS: the 68020 and later
 + if (!c->has020Cache()) c->cacheDisabled_ = false;
 @ m68030/icache_test
 
@@ -4295,3 +4295,101 @@
 - noCbreq = more && first;
 + noCbreq = more;
 @ m68030/dcache_test
+[MC68040 snooping: cacheSnoopRead() writes the clean long words too]
+- if (!(tag & (M68040Unit::LINE_D0 << n))) continue;
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopRead() leaves the line dirty]
+- unit040_->cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopRead() does not see a bus error]
+- return false;
+- }
+- unit040_->snoopAbort_ = &here;
++ return true;
++ }
++ unit040_->snoopAbort_ = &here;
+@ m68040/snoop_test
+
+[MC68040 snooping: a bus error leaves the jmp_buf of the snoop behind]
+- unit040_->snoopAbort_ = outer;
+- return false;
++ return false;
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopWrite() makes lines invalid after a bus error]
+- pass <= (write ? 2 : 0) && ok; pass++
++ pass <= (write ? 2 : 0); pass++
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopWrite() leaves the instruction cache]
+- pass <= (write ? 2 : 0) && ok; pass++
++ pass <= (write ? 1 : 0) && ok; pass++
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopRead() makes the lines invalid]
+- pass <= (write ? 2 : 0) && ok; pass++
++ pass <= 2 && ok; pass++
+@ m68040/snoop_test
+
+[MC68040 snooping: a range of 64 lines and more looks at one set less]
+- n < lines && n < 64; n++
++ n < lines && n < 63; n++
+@ m68040/snoop_test
+
+[MC68040 snooping: a range past the end goes on at 0]
+- length - 1 > ~addr ? 0xffffffffu : addr + (length - 1);
++ addr + (length - 1);
+@ m68040/snoop_test
+
+[MC68040 snooping: a snoop takes lines of other addresses]
+- if (!(tag & M68040Unit::LINE_VALID) || (line | 15) < addr || line > last) continue;
++ if (!(tag & M68040Unit::LINE_VALID)) continue;
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopWrite() writes a line that it overwrites]
+- else if ((tag & M68040Unit::LINE_DIRTY) && !(write && line >= addr && (line | 15) <= last))
++ else if (tag & M68040Unit::LINE_DIRTY)
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopWrite() loses the end of a line]
+- && !(write && line >= addr && (line | 15) <= last))
++ && !(write && line >= addr))
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopWrite() loses the start of a line]
+- && !(write && line >= addr && (line | 15) <= last))
++ && !(write && (line | 15) <= last))
+@ m68040/snoop_test
+
+[MC68040 snooping: a snoop stops at the first bus error]
+- ok = snoopPush040(i) && ok;
++ ok = ok && snoopPush040(i);
+@ m68040/snoop_test
+
+[MC68040 snooping: a snoop forgets a bus error]
+- ok = snoopPush040(i) && ok;
++ ok = snoopPush040(i);
+@ m68040/snoop_test
+
+[MC68040 snooping: CDIS leaves the data cache on]
+- return (cacr_ & CACR040_DE) && !cacheDisabled_;
++ return cacr_ & CACR040_DE;
+@ m68040/snoop_test
+
+[MC68040 snooping: CDIS leaves the instruction cache on]
+- return (cacr_ & CACR040_IE) && !cacheDisabled_;
++ return cacr_ & CACR040_IE;
+@ m68040/snoop_test
+
+[MC68040 snooping: the end of CDIS does not reach the fast path]
+- if (core()->model_ == Model::M68040) core()->updateSlow040();
+@ m68040/snoop_test
+
+[MC68040 snooping: a bus error in a snoop ends the table search]
+- if (MODEL == 4 && unit040_->snoopAbort_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
++ if (MODEL == 4 && unit040_->snoopAbort_ && !inWalk_)
++ YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
++ if (MODEL == 4) unit040_->snoopAbort_ = nullptr;
+@ m68040/snoop_test
