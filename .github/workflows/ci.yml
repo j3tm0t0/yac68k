@@ -63,12 +63,27 @@ jobs:
           cd build-030
           ctest --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
+      - name: The 68010 under AddressSanitizer and UndefinedBehaviorSanitizer (frames a program can change)
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S . -B build-san -DCMAKE_BUILD_TYPE=RelWithDebInfo -DYAC68K_WITH_68010=ON \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+          cmake --build build-san --parallel --target yac68k_m68010_random_frame_test yac68k_m68010_test \
+            yac68k_m68010_continuation_test
+          build-san/yac68k_m68010_random_frame_test 100000 100000
+          build-san/yac68k_m68010_test
+          # The exhaustive test takes more than the job may under the sanitizers on arm (about 0.6 ms a run there):
+          # MOVEM to -(An) and (An), MOVES, and RTE/RTD/RTR only (the job "sanitizers" runs other parts)
+          build-san/yac68k_m68010_continuation_test 48a0 48ff
+          build-san/yac68k_m68010_continuation_test 0e00 0eff
+          build-san/yac68k_m68010_continuation_test 4e70 4e7f
       - name: Bench
         run: |
           {
             echo '### Bench (${{ matrix.os }})'
             echo '```'
             build/yac68k_bench 1
+            build/yac68k_fpu_bench
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Use from other projects (add_subdirectory, find_package, FetchContent, yac68k.cmake, yac68k.mk, sources)
@@ -100,8 +115,10 @@ jobs:
           printf '#include "yac68k/m68k.h"\nbool f(m68k::Cpu& c, const m68k::CpuState& s) {\n#ifdef IGNORE\n  c.%s;\n#endif\n  return c.setModel(m68k::Model::M68010) && c.loadState(s);\n}\n' \
             'setModel(m68k::Model::M68010)' > build/nodiscard_setmodel.cpp
           sed 's/c\.setModel(m68k::Model::M68010);$/c.loadState(s);/' build/nodiscard_setmodel.cpp > build/nodiscard_loadstate.cpp
+          printf '#include "yac68k/mc68881.h"\nbool f(m68k::Mc68881& d, const m68k::Mc68881State& s) {\n#ifdef IGNORE\n  d.loadState(s);\n#endif\n  return d.loadState(s);\n}\n' \
+            > build/nodiscard_mc68881.cpp
           for std in c++11 c++17; do
-            for f in build/nodiscard_setmodel.cpp build/nodiscard_loadstate.cpp; do
+            for f in build/nodiscard_setmodel.cpp build/nodiscard_loadstate.cpp build/nodiscard_mc68881.cpp; do
               # -c, not -fsyntax-only: GCC reports warn_unused_result only when it compiles
               c++ -std=$std -Wall -Werror -Iinclude -c -o build/nodiscard.o $f
               if c++ -std=$std -Wall -Werror -Iinclude -c -o build/nodiscard.o -DIGNORE $f 2> build/nodiscard.log; then
@@ -275,12 +292,22 @@ jobs:
         run: |
           set -o pipefail
           cd build
-          ctest --no-tests=error --output-on-failure | tee ctest.log
+          # The exhaustive continuation test takes about 15 minutes here (the job's limit): parts of it below. The
+          # build jobs run it whole without the sanitizers
+          ctest --no-tests=error --output-on-failure -E '^m68010_continuation_test$' | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
+          ./yac68k_m68010_continuation_test 4ca0 4cff
+          ./yac68k_m68010_continuation_test 0000 00ff
+          ./yac68k_m68010_continuation_test 2e00 2eff
+          ./yac68k_m68010_continuation_test 4e70 4e7f
 
   # Line and branch coverage of src/ and include/, and the opcodes executed (docs/testing.md).
   # Fails when something is not covered that tests/coverage/gaps.txt does not list. The report is in the artifact "coverage".
+  # A pull request into another branch than main may have gaps that the branch above it closes: they are reported, but
+  # do not fail the job. The name says which of the two ran: main requires the check "coverage", and a change of the base
+  # branch alone starts no new run
   coverage:
+    name: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && 'coverage (gaps allowed)' || 'coverage' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -298,6 +325,8 @@ jobs:
       - name: Fetch SingleStepTests/m68000
         run: tests/sst/fetch.sh
       - name: Measure
+        env:
+          COVERAGE_ALLOW_GAPS: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && '1' || '' }}
         run: tests/coverage/run.sh build-sst/m68000
       - name: Summary
         if: ${{ !cancelled() }}
@@ -353,6 +382,7 @@ jobs:
             echo '### Bench (windows, ${{ matrix.compiler }}, test code /EHsc)'
             echo '```'
             build/Release/yac68k_bench.exe 1
+            build/Release/yac68k_fpu_bench.exe
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           cmake -S . -B build-noeh ${{ matrix.toolset }} -DYAC68K_BUILD_EXAMPLES=OFF \
@@ -365,7 +395,7 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # Single required check for branch protection: fails unless every job above succeeded.
+  # Required check for branch protection, together with "coverage": fails unless every job above succeeded.
   ci-ok:
     needs: [build, sst, fpu-oracle, sanitizers, coverage, windows]
     if: always()

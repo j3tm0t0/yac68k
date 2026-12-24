@@ -10,8 +10,9 @@ tests/*/*_test.cpp, except those that need GNU MPFR) runs with it. A change that
 Exit status 1 if a mutation survives, no longer fits the source, does not compile, is in code that is not compiled, is
 marked as equivalent but is noticed, or is not noticed by the test that the entry names. Run by hand: after a change of
 the structure of the core, after a change of the tests, and for a new CPU model. CI runs only --check, which
-builds and tests the unchanged core, so that the script keeps working. It lists entries that no longer fit the source,
-but does not fail for them. See docs/testing.md.
+builds and tests the unchanged core, so that the script keeps working, and fails (exit status 1) for entries that no
+longer fit the source or name a test that does not run, so that a change of the core updates them. See
+docs/testing.md.
 """
 import argparse
 import os
@@ -233,7 +234,7 @@ def main():
     def stale(m, error):
         print(f"DOES NOT APPLY  [{m.name}] (mutations.txt:{m.line}): {error}")
         if args.check and os.environ.get("GITHUB_ACTIONS") == "true":  # shown with the pull request
-            print(f"::warning file=tests/mutation/mutations.txt,line={m.line}::[{m.name}] does not apply: {error}")
+            print(f"::error file=tests/mutation/mutations.txt,line={m.line}::[{m.name}] does not apply: {error}")
 
     # All entries are looked up first, also those that --only leaves out
     places, bad = {}, 0
@@ -268,8 +269,11 @@ def main():
         if error:
             sys.exit(error)
         if args.check:
-            print(f"PASS: {len(builder.tests)} tests pass with the unchanged core" +
-                  (f"; {bad} of {len(mutations)} entries no longer apply" if bad else ""))
+            if bad:
+                print(f"FAIL: {len(builder.tests)} tests pass with the unchanged core, but {bad} of {len(mutations)} "
+                      "entries no longer apply: correct them in tests/mutation/mutations.txt")
+                return 1
+            print(f"PASS: {len(builder.tests)} tests pass with the unchanged core; every entry applies")
             return 0
 
         def check(item):
