@@ -192,6 +192,13 @@ cd build && ctest
   first instruction of a handler), the order of exceptions, the line F words, every other first word against the 68040
   (in builds that have it), BKPT, CAS, MOVES and the split of misaligned operands. Both list their choices, and what they leave out
   because the manual does not say it or because it comes later: frames `$3` and `$4` are only read, by RTE
+- `m68060_fp_software_test` (with `YAC68K_WITH_68060` and `YAC68K_WITH_68020`): programs on the MC68060 with a small
+  floating-point support package (`tests/m68060/fp_software.h`), written only from the manuals. It does what the chip
+  leaves to software (vectors 11, 55 and 60) and gives the results after an overflow, an underflow and an enabled
+  exception (vectors 49 and 51 to 54). The same program runs on an MC68020 with the library's MC68881: results, FPSR,
+  and what the user's handlers see must be the same. Literal cases, and 15,000 random programs with trace, and with
+  changes of tasks between any two instructions, also of the handlers. FMUL with a normalized result and the exponent 0
+  is the exception: the accrued UNFL bit of FPSR cannot be corrected. Motorola's package is not used.
 - `m68040_access_error_test` (with `YAC68K_WITH_68040`): bus errors of the 68040, written from the M68040 User's Manual
   by an author who did not know the code. Each data access of every opcode (several extension words, both modes, traced
   too), of the FPU's instructions and of tables of cases with known accesses fails in turn; a handler does the
