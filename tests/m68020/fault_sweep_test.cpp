@@ -345,6 +345,37 @@ int main() {
             mmu.tt0 = 0;
             if (!cpu.setMmuRegisters(mmu)) printf("  setMmuRegisters off\n");
         }
+        // A read across a page boundary with the data cache frozen (FD): its first long word goes straight to the host
+        // memory of a fast page (a known ATC entry), its second to the Bus, which fails: the first is done (+$10, skip)
+        {
+            gCacr = 0x301; // ED, FD
+            Test t = {"MOVE.L (A1),D1; MOVE.L (A0),D0", {0x2211, 0x2010}, 0, 0};
+            setup(t, 0x2700, 32);
+            Registers q; cpu.getRegisters(q);
+            q.a[0] = 0x2fffe;
+            q.a[1] = 0x2f000; // the page before the boundary: its ATC entry
+            cpu.setRegisters(q);
+            const uint32_t want = b.r32(0x2fffe);
+            MmuRegisters mmu;
+            mmu.tc = 0x80c0aa00;                           // E, PS 4 KB
+            mmu.crp = (uint64_t)(0x7fffu << 16 | 1) << 32; // DT = 1: physical = logical
+            if (!cpu.setMmuRegisters(mmu)) printf("  setMmuRegisters\n");
+            cpu.setFastPage(true, 2, b.m + 0x20000, b.m + 0x20000);
+            b.failData = 0x30000;
+            cpu.step();
+            cpu.step();
+            cpu.getRegisters(q);
+            cases++;
+            if (q.pc != HANDLER + 32 || b.r32(q.ssp + 0x10) != 0x30000 || (b.r16(q.ssp + 0x2a) & 7) != 2) {
+                printf("  host page, across: pc %x fault address %x skip %d\n", q.pc, b.r32(q.ssp + 0x10), b.r16(q.ssp + 0x2a) & 7); fails++;
+            }
+            cpu.step();
+            cpu.getRegisters(q);
+            if (q.pc != CODE + 4 || q.d[0] != want) { printf("  host page, across, after RTE: pc %x d0 %x/%x\n", q.pc, q.d[0], want); fails++; }
+            cpu.clearFastPages();
+            mmu.tc = 0;
+            if (!cpu.setMmuRegisters(mmu)) printf("  setMmuRegisters off\n");
+        }
         // The data cache: a read across two long words that fails in the second has done the first: the fault address
         // and the bytes done are those of the second (+$10, +$2A); RTE completes it
         {
@@ -672,12 +703,24 @@ int main() {
         Test t = {"NOP", {0x4e71}, 0, 0};
         setup(t, 0x2700, 32);
         CpuState st; cpu.saveState(st);
-        const uint32_t bad[][2] = {{0x1004, 0}, {0, 0x1005}, {0x1006, 0x100b}};
+        const uint32_t bad[][2] = {{0x1004, 0}, {0, 0x1005}, {0x1006, 0x100b}, {0x1007, 0x100a}};
         for (auto& f : bad) {
             CpuState x = st;
             x.failedFetch = f[0]; x.failedFetchNext = f[1];
             cases++;
             if (cpu.loadState(x)) { printf("  loadState took failedFetch %x %x\n", f[0], f[1]); fails++; }
+        }
+        // Two marks are a state of the 68020 (saveState() writes it); failedFetchAtc is the 68040's alone
+        {
+            CpuState x = st;
+            x.failedFetch = 0x1007; x.failedFetchNext = 0x100b;
+            cases++;
+            if (!cpu.loadState(x)) { printf("  loadState refused two marks\n"); fails++; }
+            x = st;
+            x.failedFetchAtc = true;
+            cases++;
+            if (cpu.loadState(x)) { printf("  loadState took failedFetchAtc on the 68020\n"); fails++; }
+            if (!cpu.loadState(st)) printf("  loadState\n");
         }
         if (!cpu.setModel(Model::M68000)) printf("no 68000\n");
         CpuState x; cpu.saveState(x);

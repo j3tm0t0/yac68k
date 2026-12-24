@@ -744,6 +744,7 @@ template <int MODEL> void Core<MODEL>::reset() {
         tc_ &= ~(uint32_t)TC_E;
         tt0_ &= ~(uint32_t)TT_E;
         tt1_ &= ~(uint32_t)TT_E;
+        forgetXlat();
     }
     setSupervisor(true);
     imask_ = 7;
@@ -1001,7 +1002,8 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::ea(int mode, int reg
     }
 }
 
-// JMP/JSR: the first extension word is taken from IRC without the refill read ((xxx).L fetches its second word)
+// JMP/JSR of the 68000 and 68010 (the 68020 and later read the words as ea() does): the first extension word is taken
+// from IRC without the refill read ((xxx).L fetches its second word)
 template <int MODEL> uint32_t Core<MODEL>::eaControlJump(int mode, int reg) {
     if (mode != 2) useIrc();
     switch (mode) {
@@ -1021,7 +1023,6 @@ template <int MODEL> uint32_t Core<MODEL>::eaControlJump(int mode, int reg) {
         case 1: {
             uint32_t hi = irc_;
             const uint32_t lo = fetch(pc_ + 4);
-            if (FAULT020 && pipeFault_) useWord020(pc_ + 4);
             return (hi << 16) | lo;
         }
         case 2:
