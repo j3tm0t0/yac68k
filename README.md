@@ -1096,7 +1096,9 @@ bool start060(m68k::Cpu& cpu) {
   - Bus cycles on the path of the instruction add the times of 10.3 with w = 2 + the wait states: a line of
     instructions w + x + y + z (each of x, y, z = 1 + the wait states), the first long word of a data line 2 + w (the
     rest goes on beside the instruction, and a later instruction with a memory operand waits for it, also if its
-    operand hits another line: 10.3.4 says "a memory data operand reference"), a read that is not cached 2 + w, a
+    operand hits another line: 10.3.4 says "a memory data operand reference", UM60 5-12 "all subsequent data cache
+    requests"; an approximation: the wait is taken at the start of the instruction, by whether its opcode has a
+    memory operand), a read that is not cached 2 + w, a
     write that is not buffered 3 + w, a table search 8 + 3w (data) or 10 + 3w (instructions) and more for its writes and further reads. Buffered writes (ESB) and
     pushes use the bus beside the instructions; a later cycle on the path, and an instruction that synchronizes the
     pipeline (10.2, 6.: NOP, MOVEC, RTE, ...), first waits for them.
@@ -1129,8 +1131,10 @@ bool start060(m68k::Cpu& cpu) {
     is longer than that of the first; only the dispatch just before counts for a stall (one instruction between
     removes the whole stall).
   - `reset()` takes the 45 clocks of Table 10-26, with its two reads.
-  - An access error takes the 19 clocks of Table 10-26 on top of the bus cycles before it, the failed one included
-    (a read that is not cached: 2 + w, so 23 without wait states). PLPA with an ATC miss takes the 28 of its row,
+  - The time of an exception in Table 10-26 counts its vector read and frame writes (its "(r/w)"): these add only
+    their wait states, whether the lines are in the cache or not, and the frame does not use the store buffer. An
+    access error takes the 19 clocks on top of the bus cycles before it, the failed one included (a read that is not
+    cached: 2 + w, so 23 without wait states). PLPA with an ATC miss takes the 28 of its row,
     which hold the table search: the search's cycles add only their wait states. CPUSH takes the maximum of its row
     ("<= 5394" for all lines), whatever it pushes.
 - Not yet: the instructions that the 68060 leaves to software (vector 61; #187), LPSTOP, the FPU (and its timing),

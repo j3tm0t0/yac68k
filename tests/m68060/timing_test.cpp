@@ -528,12 +528,12 @@ void testExceptions() {
     trap("CHK.W #-1,D1", {0x43bc, 0xffff}, 6, 20);
     trap("TRAPV", {0x44fc, 0x0002, 0x4e76}, 7, 19); // MOVE #2,CCR first: V set
     hit("TRAPV (V clear: no trap, 10-24)", {0x4e76}, 1);
-    // An exception without the lines in the cache: the vector is a read not cached (2 + w), and each long word of
-    // the frame a write not buffered (3 + w)
+    // An exception without the lines in the cache: Table 10-26 counts the vector read and the frame writes, which
+    // add only their wait states
     program("TRAP #0 with misses", {0x4e40});
     setCacr(EDC | EIC);
     copyback(true);
-    check("clocks", measure(), 19 + 4 + 2 * 5);
+    check("clocks", measure(), 19);
     check("reads", mem.reads, 1);
     check("writes", mem.writes, 2);
 }

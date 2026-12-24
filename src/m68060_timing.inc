@@ -327,6 +327,10 @@ template <int MODEL> void Core<MODEL>::busCycle060(int waits, bool write) {
         t.data = (uint16_t)(t.data + 2 + (write ? 6 : m.walkReads++ >= 3 ? 2 : 0));
         return;
     }
+    if (!t.fetching && (t.exc >= 0 || t.row >= 0)) { // the vector and the frame of an exception: in Table 10-26's time
+        cycles_ += (uint64_t)waits;
+        return;
+    }
     if (m.own) { // MOVE16, CPUSH, CAS, TAS: in the row's time
         cycles_ += (uint64_t)waits;
         if (!write) m.ownReads++;
