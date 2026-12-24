@@ -27,13 +27,18 @@ struct B : Bus {
     uint32_t cpuReg = 0x5a5aa5a5; // a CPU space register for MOVES
     int curSize = 0;
     uint32_t failProg = 0; // fail the first program fetch at this long word
+    uint32_t failData = 0; // fail the first data read at this long word
     void hit(uint32_t a, bool w, int fc) {
         if (failProg && (fc == 2 || fc == 6) && (a & ~3u) == failProg) { failProg = 0; gcpu->busError(a, w, fc); }
+        if (failData && !w && (fc == 1 || fc == 5) && (a & ~3u) == failData) { failData = 0; gcpu->busError(a, w, fc); }
         log.push_back({a, w, curSize, fc, 0});
         if (!any && !dataFc(fc)) return;
         dataCalls++;
         if (dataCalls == failAt) { failAt = -1; log.pop_back(); gcpu->busError(a, w, fc); }
     }
+    // 68030 data cache: only the operands at $20000 to $22FFF are cachable. The stack (the frames, which the test reads
+    // and changes in memory as a handler would through its own writes) stays out of it
+    bool cacheInhibit(uint32_t a, int) override { return a < 0x20000 || a >= 0x23000; }
     uint8_t read8(uint32_t a, int fc) override { curSize = 1; hit(a, false, fc); return m[a & 0xfffff]; }
     uint16_t read16(uint32_t a, int fc) override { curSize = 2; hit(a, false, fc); return (uint16_t)(m[a & 0xfffff] << 8 | m[(a + 1) & 0xfffff]); }
     uint32_t read32(uint32_t a, int fc) override { curSize = 4; hit(a, false, fc); uint32_t v = 0; for (int i = 0; i < 4; i++) v = v << 8 | m[(a + i) & 0xfffff]; return v; }
@@ -77,7 +82,7 @@ static uint32_t gSspHigh = 0; // A31-A24 of the SSPs (the 68EC020 does not put t
 static uint32_t gCacr = 0;     // CACR in setup(): 1 enables the instruction cache
 static void setup(const Test& t, uint16_t sr, int width) {
     memset(b.m, 0, sizeof b.m);
-    b.resp.clear(); b.respPos = 0; b.failProg = 0;
+    b.resp.clear(); b.respPos = 0; b.failProg = 0; b.failData = 0;
     for (uint32_t i = 0; i < 0x2000; i++) b.m[0x20000 + i] = (uint8_t)(i * 7 + 3);
     b.w32(0x21000 + t.a1off, 0x22000); // a pointer for memory indirect
     for (int v = 2; v < 64; v++) b.w32(v * 4, HANDLER + v * 16);
@@ -114,7 +119,16 @@ static bool same(const char* what, const Registers& x, const Registers& y, B& mr
 }
 // The handler repairs the fault itself (DF cleared): moves the remaining bytes, or emulates TAS
 static Registers gRef; static std::vector<uint8_t> gMem;
+// The 68030's data cache (CACR ED in gCacr): the test changes memory as a handler would with its own writes, which
+// would go through the cache; it empties the cache instead (CD)
+static bool dataCache() { return (gCacr & 0x100) != 0; }
+static void flushDataCache() {
+    ControlRegisters c; cpu.getControlRegisters(c);
+    c.cacr |= 0x800;
+    if (!cpu.setControlRegisters(c)) printf("  CD\n");
+}
 static void repair() {
+    if (dataCache()) flushDataCache();
     Registers r; cpu.getRegisters(r);
     uint32_t sp = r.ssp;
     if (b.r16(sp + 6) == 0xa008) return; // the next opcode could not be fetched: RTE fetches it again
@@ -206,7 +220,12 @@ static void run(const Test& t) {
             if (r.pc != HANDLER + 2 * 16) {
                 // a deferred fetch fault whose word was not used: the instruction completed, each data call once
                 cases++;
-                bool ok = any && same(what, ref, r, b, mem);
+                // (with the data cache: also a fault in the cycles that only complete a fill, which takes no exception)
+                bool ok = (any || dataCache()) && same(what, ref, r, b, mem);
+                if (dataCache()) { // the calls differ: the fill stopped, so its long word misses again
+                    if (!ok) { printf("  %s: no bus error handler, pc %x\n", what, r.pc); fails++; }
+                    continue;
+                }
                 std::vector<B::Call> x, y;
                 for (auto& c : refCalls) if (b.dataFc(c.fc)) x.push_back(c);
                 for (auto& c : b.log) if (b.dataFc(c.fc)) y.push_back(c);
@@ -227,7 +246,8 @@ static void run(const Test& t) {
             // the calls: those of the reference by data-call index
             long idx = 0, k2 = 0;
             for (auto& c : refCalls) { if (any || b.dataFc(c.fc)) idx++; if (b.dataFc(c.fc)) k2++; if (idx == k) break; }
-            if (ok && b.dataFc(refCalls.size() ? refCalls[0].fc : 0) + 1 && !checkCalls(what, refCalls, b.log, k2, frame, fix, strncmp(t.name, "TAS", 3) == 0 || strncmp(t.name, "CAS", 3) == 0)) ok = false;
+            // (with the data cache the calls are not those of the reference: hits and fills differ)
+            if (ok && !dataCache() && !checkCalls(what, refCalls, b.log, k2, frame, fix, strncmp(t.name, "TAS", 3) == 0 || strncmp(t.name, "CAS", 3) == 0)) ok = false;
             if (!ok) fails++;
         }
     }
@@ -285,13 +305,17 @@ int main() {
     // The 68030 takes the same frames until its own (#140): the sweep again on it, with its instruction cache on, so
     // that a failed fetch is deferred also when the cache is in the path (src/m68020_cache.inc)
     if (Cpu::modelAvailable(Model::M68030)) {
-        const int before = cases;
-        gModel = Model::M68030;
-        gCacr = 1;
-        for (auto& t : tests) run(t);
+        // Then with the data cache on as well, with write allocation (CACR ED, WA): a hit is no bus cycle, a fault
+        // in a fill or a write through it continues as one on the Bus
+        for (uint32_t cacr : {1u, 0x2101u}) {
+            const int before = cases;
+            gModel = Model::M68030;
+            gCacr = cacr;
+            for (auto& t : tests) run(t);
+            printf("  68030, CACR %x: %d cases\n", cacr, cases - before);
+        }
         gModel = Model::M68020;
         gCacr = 0;
-        printf("  68030: %d cases\n", cases - before);
     }
     // 68030 with translation: a failed fetch is marked at its logical address (the Bus sees the physical one), and the
     // fault comes when the word is used. Program space (FC 6) is translated 64 KB up (a root pointer with DT = 1),
@@ -320,6 +344,25 @@ int main() {
             mmu.tc = 0;
             mmu.tt0 = 0;
             if (!cpu.setMmuRegisters(mmu)) printf("  setMmuRegisters off\n");
+        }
+        // The data cache: a read across two long words that fails in the second has done the first: the fault address
+        // and the bytes done are those of the second (+$10, +$2A); RTE completes it
+        {
+            gCacr = 0x101;
+            Test t = {"MOVE.L (A0),D0 across", {0x2010}, 2, 0};
+            setup(t, 0x2700, 32);
+            const uint32_t want = b.r32(0x20002);
+            b.failData = 0x20004;
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            cases++;
+            if (q.pc != HANDLER + 32 || b.r32(q.ssp + 0x10) != 0x20004 || (b.r16(q.ssp + 0x2a) & 7) != 2) {
+                printf("  data cache, across: pc %x fault address %x skip %d\n", q.pc, b.r32(q.ssp + 0x10), b.r16(q.ssp + 0x2a) & 7); fails++;
+            }
+            cpu.step();
+            cpu.getRegisters(q);
+            if (q.pc != CODE + 2 || q.d[0] != want) { printf("  data cache, across, after RTE: pc %x d0 %x/%x\n", q.pc, q.d[0], want); fails++; }
+            gCacr = 1;
         }
         // A PMMU instruction whose command word failed: the bus error, not line F
         Test t = {"NOP, PFLUSHA", {0x4e71, 0xf000, 0x2400}, 0, 0};

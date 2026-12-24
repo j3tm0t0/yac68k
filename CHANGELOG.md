@@ -9,6 +9,12 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- The 68030's data cache: 16 lines of 4 long words with logical tags (FC2-FC0), write-through, CACR's ED, FD, CED, CD
+  and WA, the read-modify-write rules, and single entry fills, which read the whole long word in cycles of the
+  device's port width (UM30 figures 6-5 to 6-10). CIIN for both caches, with `BusClass::cacheInhibit` and
+  `Bus::cacheInhibit()` of the 68040. `loadState()` empties both caches of the 68030, as on the 68040; the 68020's
+  keeps its entries. `sizeof(Cpu)` grows by 136 bytes, measured on a 64-bit and a 32-bit host (both caches share the
+  storage of the 68020's instruction cache, in every build) ([README](README.md#cpu-model), #143).
 - The 68030's instruction cache: 16 lines of 4 long words with logical tags, CACR's EI, FI, CEI and CI, CDIS
   (`setCacheDisabled()` now also on the 68030), CIOUT from TTx and the ATC. Fills are single long words (no bursts yet).
   The cache shares the storage of the 68020's; `sizeof(Cpu)` grows by 8 bytes ([README](README.md#cpu-model), #142).
@@ -21,9 +27,9 @@ the changes listed under "Unreleased".
   for every bus cycle except CPU space. A fault is a bus error at the logical address. `setMmuRegisters()` flushes the
   cache. `sizeof(Cpu)` grows by 184 bytes ([README](README.md#cpu-model), #138).
 - The first part of the 68030 (`Model::M68030`), with `YAC68K_WITH_68030` (off by default): it runs as the 68020,
-  except that CALLM and RTM are illegal, coprocessor ID 0 is its MMU (no PMMU instruction yet: a privilege violation
-  in user mode, line F in supervisor mode) and CACR keeps the 68030's bits. Its MMU registers are in the new
-  `m68k::MmuRegisters`, with `Cpu::getMmuRegisters()` and `Cpu::setMmuRegisters()`; nothing is translated yet.
+  except that CALLM and RTM are illegal, coprocessor ID 0 is its MMU (its instructions take a privilege violation in
+  user mode) and CACR keeps the 68030's bits. Its MMU registers are in the new `m68k::MmuRegisters`, with
+  `Cpu::getMmuRegisters()` and `Cpu::setMmuRegisters()`.
   `sizeof(Cpu)` grows by 32 bytes. Not complete yet ([README](README.md#cpu-model), #136).
 - The first part of the 68040 (`Model::M68040`), with `YAC68K_WITH_68040` (off by default): it runs as the 68020, with
   the 68040's MOVEC registers, bus operands, address errors, trace and privileged line F instructions. The program
@@ -31,7 +37,13 @@ the changes listed under "Unreleased".
   `setModel()` returns false without it. `Cpu::getMmu040Registers()` and `setMmu040Registers()` reach its MMU registers.
   `sizeof(Cpu)` grows by two pointers. Not complete yet ([README](README.md#cpu-model), #158).
 - Address translation of the 68040: transparent translation, table search and both ATCs; page faults in frame $7. The
-  ATCs are in `M68040Unit`. PFLUSH and PTEST do not exist yet (#163).
+  ATCs are in `M68040Unit` (#163).
+- PFLUSH and PTEST of the 68040 (#164).
+- The instruction and the data cache of the 68040, with write-through, copyback and noncachable pages, and CINV, CPUSH
+  and MOVE16 (#167). The caches are not in `CpuState`: a state saved with dirty lines loses data, and `loadState()`
+  empties the caches without a write to memory. New: `BusClass::cacheInhibit` and `Bus::cacheInhibit()`, with defaults,
+  and `Cpu::hasDirtyCacheLines()`. `M68040Unit` grows to about 11,500 bytes; `sizeof(Cpu)` stays. `extensionSize()`
+  grows by 16 bytes (#166).
 - Bus errors of the 68040: the access error with frame $7 and its RTE ([README](README.md#cpu-model)). `sizeof(Cpu)`
   grows by 8 bytes (#165).
 - `CpuState` version 6, for what the models after 1.1 add: `failedFetch` (#165) and `failedFetchAtc` (#163). `loadState()`
@@ -105,6 +117,9 @@ peripheral. The 68020 and 68EC020 are in progress: they, and the API that only t
   address, more for code fetched from the Bus and for extra bus cycles, less the overlap after a write. It replaces
   the 2-clock minimum and the 4 clocks per bus cycle. `cycles()` never goes back. `CpuState` version 5 adds
   `overlap` (#42).
+- The 68020's timing costs less, with the same results: the usual instructions find their time without the row's
+  lookup. Its own cost per `step()` falls from about 94 to about 54 host instructions; `yac68k_bench fixed` on the
+  68020 retires 8 % to 13 % fewer instructions. The 68000 is unchanged (#208).
 - The 68020's exceptions: frames $0, $1 (throwaway, for an interrupt with M = 1) and $2, written as ascending long
   words, RTE of these frames with the format error for others, and the trace of a change of flow (T0).
   `sizeof(Cpu)` grows by 8 bytes (#39).

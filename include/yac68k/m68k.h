@@ -128,6 +128,17 @@ public:
     // ordinary calls in between; TAS on memory calls tasRead / tasWrite in between (TAS Dn makes no bus cycle). The
     // 68000 and 68010 never call it. By default nothing.
     virtual void busLock(bool locked) { (void)locked; }
+    // The cache inhibit input of the 68030 (CIIN; UM30 6-3, 6-10) and the 68040 (TCI): true if the data at addr is
+    // not to be cached. Asked once before the first bus cycle of what would go into a cache, with the address and
+    // function code of that cycle: on the 68040 the first read32() of a line (a write with copyback reads such a line
+    // too); on the 68030 the first byte that the read of an entry needs (its A1-A0 on the bus; the address of the read
+    // call if the answer is true). Not for other writes, for accesses that the MMU makes noncachable, for a fast page,
+    // or if the page's bus class decides (BusClass::cacheInhibit). By default everything is cachable
+    virtual bool cacheInhibit(uint32_t addr, int fc) {
+        (void)addr;
+        (void)fc;
+        return false;
+    }
 
 protected:
     // The defaults of read32 / write32: two 16-bit calls, high word first. In the library, so that the compiler does not
@@ -142,10 +153,13 @@ protected:
 struct WaitStates {
     uint8_t read8 = 0, read16 = 0, read32 = 0, write8 = 0, write16 = 0, write32 = 0;
 };
-// A class of 64 KB pages. portWidth: 8, 16 or 32 bits, or 0 (the default) to ask Bus::portWidth() for each bus cycle
+// A class of 64 KB pages. portWidth: 8, 16 or 32 bits, or 0 (the default) to ask Bus::portWidth() for each bus cycle.
+// cacheInhibit (68030, 68040): 1 cachable, 2 inhibited, or 0 (the default) to ask Bus::cacheInhibit(); a fast page is
+// cachable then
 struct BusClass {
     uint8_t portWidth = 0;
     WaitStates waits;
+    uint8_t cacheInhibit = 0;
 };
 
 struct Registers {
@@ -170,11 +184,11 @@ struct ControlRegisters {
     uint32_t vbr = 0;  // vector base register (68010 and later)
     uint32_t sfc = 0;  // source function code, 0..7 (68010 and later)
     uint32_t dfc = 0;  // destination function code, 0..7 (68010 and later)
-    // Cache control register (68020 and 68030). 68020: bit 0 E (enable), bit 1 F (freeze); setControlRegisters() also
-    // acts on bit 2 CE (clear the entry that caar selects, after caar is written) and bit 3 C (clear all entries), as
-    // MOVEC does. 68030: E, F, CE and C act on its instruction cache (EI, FI, CEI, CI); also bit 4 IBE, 8 ED, 9 FD,
-    // 12 DBE and 13 WA (its data cache is not there yet, so CED and CD do nothing). The other bits, the clear bits
-    // among them, read 0
+    // Cache control register (68020 and later). 68040: bit 31 DE (data cache), bit 15 IE (instruction cache). 68020:
+    // bit 0 E (enable), bit 1 F (freeze); setControlRegisters() also acts on bit 2 CE (clear the entry that caar
+    // selects, after caar is written) and bit 3 C (clear all entries), as MOVEC does. 68030: E, F, CE and C act on its
+    // instruction cache (EI, FI, CEI, CI); also bit 4 IBE, 8 ED, 9 FD, 12 DBE and 13 WA (its data cache is not there
+    // yet, so CED and CD do nothing). The other bits, the clear bits among them, read 0
     uint32_t cacr = 0;
     uint32_t caar = 0; // cache address register (68020 and 68030)
     uint32_t msp = 0;  // master stack pointer (68020)
@@ -242,9 +256,9 @@ struct CpuState {
     // Control registers (ControlRegisters). loadState() rejects sfc or dfc above 7, and any nonzero value for a model
     // without them (the 68000)
     uint32_t vbr, sfc, dfc;
-    // Version 5, the 68020 and 68030. Value-initialized (0 / false) for the other models, and loadState() rejects
-    // other values for them: SR bits T0 and M, the supervisor SP that mflag does not select (ISP if mflag, else MSP),
-    // CACR (the bits that the model keeps: ControlRegisters::cacr) and CAAR
+    // Since version 5: the 68020 and later models. Value-initialized (0 / false) for the others, and loadState()
+    // rejects other values for them: SR bits T0 and M, the supervisor SP that mflag does not select (ISP if mflag, else
+    // MSP), CACR (the bits that the model keeps: ControlRegisters::cacr) and CAAR
     bool t0flag, mflag;
     uint32_t otherSsp;
     uint32_t cacr, caar;
@@ -275,7 +289,9 @@ struct CpuState {
     // Version 6: a long word of the instruction stream whose fetch had a bus error that has not been taken yet (README,
     // "CPU model"): the address (a multiple of 4) | 1 | FC2 << 1, or 0. The 68040 has one; the 68020 and 68030 up to
     // two, the second in failedFetchNext (only after failedFetch; 0 for the other models). loadState() takes
-    // failedFetch for every model: on the 68000 and 68010 the next step fetches the instruction again and clears it
+    // failedFetch for every model: on the 68000 and 68010 the next instruction is fetched again, and that clears it.
+    // For the 68040, the 68000 and the 68010 it refuses a value that is not the long word of the word at pc or at
+    // pc + 2, unless halted is set. Cpu::setRegisters() drops such a value
     uint32_t failedFetch;
     uint32_t failedFetchNext;
     bool failedFetchAtc; // 68040: it was an ATC fault, not a bus error; false if failedFetch is 0, and on the 68020/030
@@ -315,6 +331,7 @@ struct ExtHeader {
     uint8_t lowClass[256];                       // the class of each page of the first 16 MB
     uint8_t area[256];                           // per 16 MB area ([0] unused): its class, or AREA_DETAIL + block
     uint8_t blocks, used;                        // detail blocks in the memory, and taken
+    uint8_t classInhibit[CLASSES];               // BusClass::cacheInhibit
 };
 constexpr size_t EXT_HEADER_SIZE = (sizeof(ExtHeader) + alignof(ExtDetail) - 1) / alignof(ExtDetail) * alignof(ExtDetail);
 constexpr int EXT_MAX_BLOCKS = 127;
@@ -439,6 +456,36 @@ public:
     uint16_t curOp_ = 0; // opcode being executed (pushed in a group 0 exception frame)
     Model model_ = Model::M68000;
     uint32_t vbr_ = 0, sfc_ = 0, dfc_ = 0; // control registers (68010 and later)
+    // The timing of the 68020 and 68030 (src/m68020_timing.inc). A unit is an instruction, or exception processing
+    // outside one (an interrupt, a trace); while one runs, its bus cycles are counted here and only their wait states
+    // go to cycles_. Near the start of the object, as flow_ below: every instruction reads and writes them, and a small
+    // offset is a shorter access on some hosts (AArch64: one instruction up to 4 KB for a byte)
+    struct Timing020 {
+        // Set by the start of a unit (beginTiming020()): together, so that it takes few stores
+        uint16_t data = 0;                        // data cycles (reads and writes)
+        uint16_t fetchLongs = 0, fetchCycles = 0; // long words prefetched from the Bus, and their bus cycles
+        int16_t exc = -1;                         // the vector of the exception that the unit took, or -1
+        int16_t row = -1;                         // the row of an interrupt or trace unit, or -1
+        uint8_t ixCount = 0;   // the indexed modes used (ixKind)
+        uint8_t carryNext = 0; // the overlap that the unit leaves: 1 + the wait states if its last data cycle is a write
+        bool special = false;  // exc, row or bkpt is set
+        bool bkpt = false;     // BKPT runs the instruction that its acknowledge cycle gave
+        bool fetching = false; // a prefetch is on the Bus
+        bool counting = false; // a unit is running
+        uint8_t carry = 0;           // the overlap that the last unit left to this one (clocks)
+        uint8_t ixKind[2] = {0, 0}; // the kinds of the indexed modes used, in their order
+        // Set by the handlers that have several rows, whenever they run (not cleared by a unit's start): the case of
+        // the instruction (CHK2, DIVS.L, MOVES to memory, a bit field of 5 bytes, CALLM / RTM type, RTE format), and
+        // MOVEM's registers or CALLM's copied bytes
+        uint8_t var = 0;
+        uint16_t n = 0;
+        uint16_t op = 0; // the opcode whose row the unit takes (not curOp_: MOVE.B/W to -(An) sets that to the next)
+    } t020_;
+    // 68020 exceptions (src/m68020_exc.inc), set and used within one instruction: its address for the format $2
+    // frame (kept apart from instrPc_, which other code may move), flow_ when it changed the flow of control (jump()),
+    // traceFlow_ when T1 T0 was 01 at its start (trace only a change of flow)
+    uint32_t frameInstr_ = 0;
+    bool flow_ = false, traceFlow_ = false;
     // The bus cycle in progress, for the special status word and the data output buffer of the 68010's format $8
     // frame. Set by the 68010 only; not part of the saved state (it is used only inside a bus cycle)
     enum : uint8_t { CYCLE_DATA = 1, CYCLE_RMW = 2, CYCLE_HB = 4, CYCLE_BYTE = 8, CYCLE_PROG = 16 }; // PROG: program space
@@ -548,7 +595,7 @@ public:
     bool hasMaster() const { return model_ >= Model::M68020; }
     bool hasMmu() const { return model_ == Model::M68030; }
     // The bits of CACR that are stored: E and F on the 68020; on the 68030 also IBE, ED, FD, DBE and WA (UM 6-20)
-    // 68040: DE and IE
+    // 68040: DE and IE, the enable bits of its two caches
     static uint32_t cacrBits(Model m) {
         return m == Model::M68040 ? 0x80008000u : m == Model::M68030 ? 0x3313u : 3u;
     }
@@ -576,20 +623,26 @@ public:
     uint32_t addrMask_ = 0xffffff; // address bits on the bus: 32 on the 68020 and 68030 (Core<2>, Core<3>; others 24)
     // The instruction cache and its holding register (src/m68020_cache.inc). cache_ is a union, as a core is one model
     // at a time: startCache() begins the lifetime of the member of the model (constructor, change of model)
+    struct Caches030 {
+        static void* operator new(size_t, void* p) noexcept { return p; }
+        static void operator delete(void*, void*) noexcept {}
+        DirectCache<16, 4> inst; // the instruction cache, 16 lines of 4 long words, tag A31-A8 and FC2 (UM30 6-4)
+        DirectCache<16, 4> data; // the data cache, the same with FC2-FC0 in the tag (UM30 6-6)
+    };
     union CacheStore {
         DirectCache<64, 1> inst020; // 68020: 64 entries of one long word (also the member of the 68000 and 68010)
-        DirectCache<16, 4> inst030; // 68030: the instruction cache, 16 lines of 4 long words (UM30 6-4)
+        Caches030 c030;             // 68030: both caches
     } cache_;
     uint32_t holdKey_ = 0;  // the holding register: long word address | HOLD_VALID | FC2 (bit 0); 0 = empty
     uint32_t holdData_ = 0;
     static constexpr uint32_t HOLD_VALID = 2;
     bool cacheDisabled_ = false; // the CDIS input
-    // The 68020's instruction cache (68020 and 68EC020); the 68030's instruction cache (its data cache is not there
-    // yet, M12.8)
+    // The 68020's instruction cache (68020 and 68EC020); the 68030's caches
     bool has020Cache() const { return model_ == Model::M68020 || model_ == Model::M68EC020; }
     bool hasInstCache() const { return has020Cache() || model_ == Model::M68030; }
     // MOVEC to CACR (UM 4-3, 4-4; UM30 6-22): C (68030: CI) clears all entries of the instruction cache, CE (CEI) the
-    // entry of CAAR bits 7-2 (no tag compare), whatever E and F are; both read 0. The bits of cacrBits() are kept
+    // entry of CAAR bits 7-2 (no tag compare), whatever E and F are; both read 0. The 68030's CD and CED do the same
+    // for its data cache. The bits of cacrBits() are kept
     void writeCacr(uint32_t v) {
         if (has020Cache()) {
             if (v & 8) cache_.inst020.valid = 0;
@@ -600,43 +653,19 @@ public:
         cacr_ = v & cacrBits(model_);
     }
     void invalidateCache() { // all entries and the holding register
-        if (model_ == Model::M68030) clear030(8);
+        if (model_ == Model::M68030) clear030(CACR_CI | CACR_CD);
         else cache_.inst020.valid = 0;
         holdKey_ = holdData_ = 0;
     }
+    enum : uint32_t { CACR_CEI = 4, CACR_CI = 8, CACR_ED = 0x100, CACR_FD = 0x200, CACR_CED = 0x400, CACR_CD = 0x800,
+                      CACR_WA = 0x2000 };
     // The 68030's part of the three (src/m68k_state.cpp, where builds without the 68030 leave it out)
     void clear030(uint32_t cacr);
     void startCache(); // the member of cache_ for model_, cleared, and the holding register empty
     void saveCacheState(CacheState& s) const;
     static bool validCacheState(const CacheState& s);
     void assignCacheState(const CacheState& s);
-    unsigned char* extMem_ = nullptr; // the memory of the extension block, or nullptr (used by the 68020 and 68030)
-    // The timing of the 68020 and 68030 (src/m68020_timing.inc). A unit is an instruction, or exception processing outside one (an
-    // interrupt, a trace); while one runs, its bus cycles are counted here and only their wait states go to cycles_
-    struct Timing020 {
-        uint16_t reads = 0, writes = 0;           // data cycles
-        uint16_t fetchLongs = 0, fetchCycles = 0; // long words prefetched from the Bus, and their bus cycles
-        int16_t exc = -1;                         // the vector of the exception that the unit took, or -1
-        int16_t row = -1;                         // the row of an interrupt or trace unit, or -1
-        uint8_t ixCount = 0, ixKind[2] = {0, 0};  // the kinds of the indexed modes used, in their order
-        uint8_t carryNext = 0; // the overlap that the unit leaves: 1 + the wait states if its last data cycle is a write
-        uint8_t carry = 0;     // the overlap that the last unit left to this one (clocks)
-        bool special = false;  // exc, row or bkpt is set
-        bool bkpt = false;     // BKPT runs the instruction that its acknowledge cycle gave
-        bool fetching = false; // a prefetch is on the Bus
-        bool counting = false; // a unit is running
-        // Set by the handlers that have several rows, whenever they run (not cleared by a unit's start): the case of
-        // the instruction (CHK2, DIVS.L, MOVES to memory, a bit field of 5 bytes, CALLM / RTM type, RTE format), and
-        // MOVEM's registers or CALLM's copied bytes
-        uint8_t var = 0;
-        uint16_t n = 0;
-        uint16_t op = 0; // the opcode whose row the unit takes (not curOp_: MOVE.B/W to -(An) sets that to the next)
-    } t020_;
-    // 68020 exceptions (src/m68020_exc.inc), set and used within one instruction: its address for the format $2
-    // frame (kept apart from instrPc_, which other code may move), flow_ when it changed the flow of control (jump()),
-    // traceFlow_ when T1 T0 was 01 at its start (trace only a change of flow)
-    uint32_t frameInstr_ = 0;
-    bool flow_ = false, traceFlow_ = false;
+    unsigned char* extMem_ = nullptr; // the memory of the extension block, or nullptr (used by the 68020 and later)
     // 68020 bus faults (src/m68020_fault.inc). The data operand in progress: where it starts, its size, the bytes
     // done (opPart_ holds those read), the value written and its function code. opActive_ is clear for an
     // instruction fetch. opLock_: the state when a locked (read-modify-write) sequence began, else 0xffff
@@ -696,7 +725,7 @@ public:
     // and that has not been used yet: address | 1 | FC2 << 1, or 0. undo040_: what the instruction has changed.
     // Above, with the other small members: writeFaults_, its writes that did not happen; failedFetchAtc_, failedFetch_
     // is an ATC fault; translate040_, TC or a TTR is enabled (updateTranslate040()); slow040_, set when writeFaults_,
-    // failedFetch_ or translate040_ is: one test for a write or a fetch. The slow paths look at each of the three
+    // failedFetch_ or translate040_ is, or a cache is on: one test for an access. The slow paths look at each of them
     uint32_t failedFetch_ = 0, undo040_ = 0;
     // Give up an instruction that waits: the pipe as at its start, so that it runs again from the beginning
     void copGiveUp() {
@@ -745,7 +774,7 @@ public:
     bool inWalk_ = false; // in a table search; on the 68030 Cpu::busError() then ends it (src/m68030_mmu.inc)
     bool walkLocked_ = false; // the table search took the bus lock (at its first access)
     bool xlatCi_ = false;     // CI of the TTx or ATC entry that translated the last address (CIOUT)
-    uint8_t fillSlot_ = 0;    // 1 + the instruction cache long word that a fill reads (a bus error clears it), or 0
+    bool inFill_ = false;     // in the bus cycles that only complete a cache entry: Cpu::busError() ends them
     uint32_t atcBad_ = 0;     // bit n: entry n was loaded with B (it may be invalid since)
     void flushAtc() {
         for (int i = 0; i < ATC_ENTRIES; i++) atcTag_[i] = 0;
@@ -765,7 +794,14 @@ public:
         return true;
     }
     void updateTranslate040();
-    void updateSlow040() { slow040_ = writeFaults_ || failedFetch_ || translate040_; }
+    // 68040: DE and IE of CACR (src/m68040_cache.inc)
+    enum : uint32_t { CACR040_DE = 0x80000000u, CACR040_IE = 0x8000u };
+    bool dataCache040() const { return (cacr_ & CACR040_DE) && !cacheDisabled_; }
+    bool instCache040() const { return (cacr_ & CACR040_IE) && !cacheDisabled_; }
+    void updateSlow040() {
+        slow040_ = writeFaults_ || failedFetch_ || translate040_ || dataCache040() || instCache040();
+    }
+    bool dirtyLines040() const;
     void getMmu040Registers(Mmu040Registers& r) const;
     bool setMmu040Registers(const Mmu040Registers& r);
 };
@@ -812,6 +848,9 @@ public:
     // does not have the model, or a value is out of range (flags other than 0 / 1, imask / ipl / lastIpl outside
     // 0..7, sfc / dfc above 7, a control register other than 0 on the 68000). Otherwise it also switches to the
     // state's model.
+    // Not in the state yet: the caches of the 68030 and 68040. saveState() of a 68040 then loses the data of dirty
+    // lines, those that are not in memory: check hasDirtyCacheLines(). loadState() empties the caches of the 68030 and
+    // 68040, without a write of dirty lines; the 68020's keeps its entries (README, "Saving and restoring state").
     void saveState(CpuState& s) const { core()->saveState(s); }
     YAC68K_NODISCARD bool loadState(const CpuState& s);
     // An MC68000. Choose another model with setModel().
@@ -895,16 +934,21 @@ public:
     // values (DT = 0) can be read, changed and written. Read, change, write, as for ControlRegisters.
     void getMmuRegisters(MmuRegisters& r) const { core()->getMmuRegisters(r); }
     YAC68K_NODISCARD bool setMmuRegisters(const MmuRegisters& r) { return core()->setMmuRegisters(r); }
-    // The MMU and caches, and the FPU, of the MC68040 (yac68k/m68040.h, yac68k/m68040_fpu.h). They are large, so the
-    // program supplies them; they must exist while they are set. Call it before setModel(Model::M68040), in any build
-    // and on any other model; nullptr takes an object away. Returns false, and changes nothing, while the model is the
-    // 68040. A change to the 68040 sets them to their state after power-on. A change to another model leaves them set.
+    // The MMU and caches, and the FPU, of the MC68040 (yac68k/m68040.h, yac68k/m68040_fpu.h). They are large, the
+    // first about 11,500 bytes: better not on the stack of a small system. So the program supplies them; they must
+    // exist while they are set. Call it before setModel(Model::M68040), in any build and on any other model; nullptr
+    // takes an object away. Returns false, and changes nothing, while the model is the 68040. A change to the 68040
+    // sets them to their state after power-on. A change to another model leaves them set.
     bool set68040(M68040Unit* unit, M68040Fpu* fpu) { return core()->set68040(unit, fpu); }
     // The MMU registers of the 68040 (Mmu040Registers), which are not part of CpuState. getMmu040Registers() gives 0 on
     // the other models. setMmu040Registers() writes all of them; it returns false, and changes nothing, on another
     // model or for a bit that the register does not have. It also flushes both ATCs, which MOVEC does not.
     void getMmu040Registers(Mmu040Registers& r) const { core()->getMmu040Registers(r); }
     YAC68K_NODISCARD bool setMmu040Registers(const Mmu040Registers& r) { return core()->setMmu040Registers(r); }
+    // Whether the data cache of the 68040 holds data that is not in memory yet; false on the other models. Ask before
+    // saveState(), or before your program reads the emulated memory directly. It looks at all 256 lines, and costs
+    // nothing while the CPU runs
+    bool hasDirtyCacheLines() const { return core()->dirtyLines040(); }
 
     uint64_t cycles() const { return core()->cycles_; }
     // Add wait states (n >= 0). run() stops correctly as long as one instruction, with its exception processing and

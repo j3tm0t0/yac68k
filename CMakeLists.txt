@@ -154,6 +154,9 @@ if(YAC68K_BUILD_TESTS)
   add_executable(yac68k_opcode_test tests/opcode_test.cpp)
   target_link_libraries(yac68k_opcode_test PRIVATE yac68k::yac68k)
   target_include_directories(yac68k_opcode_test PRIVATE src) # the opcode table (src/m68k_core.h)
+  if(YAC68K_WITH_68040)
+    target_link_libraries(yac68k_opcode_test PRIVATE yac68k::fpu_040) # M68040Fpu, to make a 68040
+  endif()
   add_test(NAME opcode_test COMMAND yac68k_opcode_test)
   # Several threads construct the first Cpu at the same time (its own executable: no Cpu may exist before)
   find_package(Threads REQUIRED)
@@ -309,6 +312,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68030_icache_test tests/m68030/icache_test.cpp)
     target_link_libraries(yac68k_m68030_icache_test PRIVATE yac68k::yac68k)
     add_test(NAME m68030_icache_test COMMAND yac68k_m68030_icache_test)
+    # The MC68030's data cache and cache inhibit (CIOUT, CIIN), from section 6 of its User's Manual
+    add_executable(yac68k_m68030_dcache_test tests/m68030/dcache_test.cpp)
+    target_link_libraries(yac68k_m68030_dcache_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_dcache_test COMMAND yac68k_m68030_dcache_test)
   endif()
   # The reference model of the MC68040's MMU against the manual. It has no code of the library
   # The reference model of the MMU of the MC68040 and the MC68060 against the manuals. It has no code of the library
@@ -336,6 +343,14 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68040_mmu_test tests/m68040/mmu_test.cpp)
     target_link_libraries(yac68k_m68040_mmu_test PRIVATE yac68k::yac68k yac68k::fpu_040)
     add_test(NAME m68040_mmu_test COMMAND yac68k_m68040_mmu_test)
+    # The instruction and data caches: line states, line fills and pushes, bus errors, and random programs
+    add_executable(yac68k_m68040_cache_test tests/m68040/cache_test.cpp)
+    target_link_libraries(yac68k_m68040_cache_test PRIVATE yac68k::yac68k yac68k::fpu_040)
+    add_test(NAME m68040_cache_test COMMAND yac68k_m68040_cache_test)
+    # CINV, CPUSH and MOVE16
+    add_executable(yac68k_m68040_cache_ops_test tests/m68040/cache_ops_test.cpp)
+    target_link_libraries(yac68k_m68040_cache_ops_test PRIVATE yac68k::yac68k yac68k::fpu_040)
+    add_test(NAME m68040_cache_ops_test COMMAND yac68k_m68040_cache_ops_test)
   endif()
   add_executable(yac68k_run_control_test tests/run_control_test.cpp)
   target_link_libraries(yac68k_run_control_test PRIVATE yac68k::yac68k)
@@ -448,15 +463,19 @@ if(YAC68K_BUILD_TESTS)
   endif()
 
   if(YAC68K_COVERAGE)
-    # Every test that executes instructions. Not opcode_test: it looks at the opcode table that the recorder replaces
-    # and executes invalid opcodes only. Not table_thread_test: the recorder constructs a Cpu before main(), and the
-    # test needs the first construction to happen in its threads.
-    foreach(test yac68k_cpu_test yac68k_cpu_api_test yac68k_cpu_divbcd_test yac68k_instruction_test
-                 yac68k_address_error_test yac68k_trace_test yac68k_bus_order_test yac68k_run_control_test
-                 yac68k_sst_runner)
-      if(TARGET ${test})
+    # Every test that executes instructions: those that link the core. Not opcode_test: it looks at the opcode tables
+    # that the recorder replaces and executes invalid opcodes only. Not table_thread_test: the recorder constructs a
+    # Cpu before main(), and the test needs the first construction to happen in its threads.
+    get_property(targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(test ${targets})
+      get_target_property(libraries ${test} LINK_LIBRARIES)
+      if(test MATCHES "^yac68k_.*(_test|_runner)$" AND NOT test MATCHES "^yac68k_(opcode|table_thread)_test$"
+         AND "yac68k::yac68k" IN_LIST libraries)
         target_sources(${test} PRIVATE tests/coverage/opcode_recorder.cpp)
-        target_include_directories(${test} PRIVATE src) # the opcode table (src/m68k_core.h)
+        target_include_directories(${test} PRIVATE src) # the opcode tables (src/m68k_core.h)
+        if(YAC68K_WITH_68040)
+          target_link_libraries(${test} PRIVATE yac68k::fpu_040) # M68040Fpu, to make a 68040
+        endif()
       endif()
     endforeach()
   endif()

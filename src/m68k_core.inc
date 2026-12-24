@@ -13,6 +13,7 @@ template <int MODEL> uint16_t Core<MODEL>::index_[65536];
 template <int MODEL> typename Core<MODEL>::Handler Core<MODEL>::handlers_[Core<MODEL>::MAX_HANDLERS];
 template <int MODEL> int Core<MODEL>::handlerCount_ = 0;
 template <int MODEL> uint16_t Core<MODEL>::timeRows_[MODEL >= 2 ? MAX_HANDLERS : 1];
+template <int MODEL> uint64_t Core<MODEL>::timeEntry_[MODEL >= 2 ? MAX_HANDLERS : 1];
 #if __cplusplus < 201703L
 template <int MODEL> constexpr int Core<MODEL>::MAX_HANDLERS;
 template <int MODEL> constexpr uint64_t Core<MODEL>::RUN_SLACK;
@@ -702,13 +703,8 @@ template <int MODEL> void Core<MODEL>::addressError(uint32_t addr, bool write, b
 }
 
 template <int MODEL> void Core<MODEL>::busError(uint32_t addr, bool write, int fc) {
-    if (inIack_ || (MODEL == 3 && inWalk_)) YAC68K_LONGJMP(iackAbort_, 1); // (a table search shares the jmp_buf)
-    if (MODEL == 3 && fillSlot_) {
-        // A bus error in the read that fills a cache entry marks the entry invalid (UM30 6-15, 7-83), unless CIOUT
-        // kept the cache out of it
-        if (!xlatCi_) cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
-        fillSlot_ = 0;
-    }
+    // (a table search and the end of a data cache fill share the jmp_buf)
+    if (inIack_ || (MODEL == 3 && (inWalk_ || inFill_))) YAC68K_LONGJMP(iackAbort_, 1);
     group0(2, addr, write, fc);
 }
 
@@ -1187,5 +1183,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68040_core.inc"
 #include "m68040_fault.inc"
 #include "m68040_mmu.inc"
+#include "m68040_cache.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

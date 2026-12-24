@@ -394,12 +394,16 @@ static H decodeLineE(uint16_t op) {
     return left ? shiftRegType<true>(type, sz) : shiftRegType<false>(type, sz);
 }
 
-// The line F instructions of the 68040 that are privileged: in user mode a privilege violation (UM40 8-9; PRM section
-// 6). PFLUSH $F500-$F51F, PTEST $F548-$F54F and $F568-$F56F, CINV and CPUSH with a scope (bits 4-3) other than 00,
-// which UM40 9-20 gives to line F. FSAVE and FRESTORE are in decodeFp040()
-static bool privileged040(uint16_t op) {
-    if ((op & 0xffe0) == 0xf500 || (op & 0xffd8) == 0xf548) return true;
-    return (op & 0xff00) == 0xf400 && (op & 0x18) != 0;
+// The instructions of the 68040 for its MMUs and caches: MOVE16 $F600-$F627, and those that are privileged: in user
+// mode a privilege violation (UM40 8-9; PRM section 6). PFLUSH $F500-$F51F, PTEST $F548-$F54F and $F568-$F56F
+// (src/m68040_mmu.inc), CINV and CPUSH (src/m68040_cache.inc) with a scope (bits 4-3) other than 00, which UM40 9-20
+// gives to line F. FSAVE and FRESTORE are in decodeFp040()
+static H decodeCache040(uint16_t op) {
+    if ((op & 0xffe0) == 0xf500) return &C::template thunk<&C::opPflush040>;
+    if ((op & 0xffd8) == 0xf548) return &C::template thunk<&C::opPtest040>;
+    if ((op & 0xff00) == 0xf400 && (op & 0x18) != 0) return &C::template thunk<&C::opCache040>;
+    if (op >= 0xf600 && op < 0xf628) return &C::template thunk<&C::opMove16>;
+    return nullptr;
 }
 
 // The FP instructions of the 68040, $F200 to $F3FF (PRM section 5; src/m68040_fp.inc). The addressing modes of the
@@ -424,7 +428,7 @@ static H decodeFp040(uint16_t op) {
 // none of them, and types 6 and 7, take the line F exception without any access to a coprocessor
 static H decodeLineF(uint16_t op) {
     if (MODEL == 4 && (op & 0x0e00) == 0x0200) return decodeFp040(op);
-    if (MODEL == 4) return privileged040(op) ? &C::template thunk<&C::opPrivileged040> : nullptr; // src/m68040_ops.inc
+    if (MODEL == 4) return decodeCache040(op);
     // 68030: coprocessor ID 0 is the MMU (src/m68030_mmu.inc)
     if (MODEL == 3 && (op & 0x0e00) == 0) return &C::template thunk<&C::opMmu>;
     switch ((op >> 6) & 7) {
@@ -497,7 +501,7 @@ template <int MODEL> void Core<MODEL>::buildTable() {
                 continue;
             }
             slot[i] = (uint16_t)handlerCount_;
-            if (MODEL >= 2) timeRows_[handlerCount_] = row;
+            if (MODEL >= 2) noteEntry020(handlerCount_, row);
             handlers_[handlerCount_++] = h;
         }
         if (op >= 0) index_[op] = slot[i];

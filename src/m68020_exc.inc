@@ -104,7 +104,7 @@ template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc,
     idle(idleBefore);
     a_[7] -= format == 2 ? 12 : 8;
     writeFrame020(format, vector, old, pushPc);
-    jumpVector(read<4>(vectorAddress(vector)));
+    jumpVector(readVector(vector));
 }
 
 // An interrupt on the 68020 (UM 6.1.9, Figure 6-5): the acknowledge cycle, then a $0 frame on the active supervisor
@@ -161,7 +161,7 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
         if (MODEL == 4) sr = (uint16_t)((sr & ~0x0700) | level << 8);
         writeFrame020(1, vec, sr, cop ? pc_ + 2 : pc_); // frame $9: the scanPC
     }
-    const uint32_t handler = read<4>(vectorAddress(vec));
+    const uint32_t handler = readVector(vec);
     copDialog_ = false; // frame $9 is written: the dialog is in it
     jumpVector(handler);
 }

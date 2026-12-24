@@ -753,8 +753,8 @@ void atc() {
     // setMmuRegisters() flushes it (UM30 9-61)
     CHECK(t.r.mmu(tcOf(false, false, 12, 0, 10, 10), root(false, NO_LIMIT, 2, ShortTables::ROOT)), "flush");
     CHECK(searched(2), "after a flush: search");
-    // (A change of model flushes it too, but cannot be seen here: it clears the registers, and only
-    // setMmuRegisters(), which flushes, can enable translation again until PMOVE comes with M12.4)
+    // (A change of model flushes it too, but cannot be seen here: it clears the registers, and setMmuRegisters(),
+    // which flushes, enables translation again. pmmu_cases_test sees it with PMOVE FD = 1 and PTEST)
     // Entries per function code: the same page in another space is another entry
     t.r.spaces(1, 1);
     CHECK(searched(2), "FC 1: search");

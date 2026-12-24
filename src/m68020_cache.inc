@@ -40,7 +40,7 @@ template <int MODEL> uint32_t Core<MODEL>::fetchLong020(uint32_t addr, int fc) {
     if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
     t020_.fetching = true; // the timing counts it as a prefetch (a bus error ends the unit, which clears this)
     fetchLa_ = addr;
-    const uint32_t v = readCycles<4>(addr, fc);
+    const uint32_t v = readCycles<4, true, true, false>(addr, fc);
     t020_.fetching = false;
     t020_.fetchLongs++;
     if (on && !(cacr_ & 2)) c.store(addr, tag, v);

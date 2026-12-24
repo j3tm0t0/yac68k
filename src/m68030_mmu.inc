@@ -297,10 +297,7 @@ template <int MODEL> uint32_t Core<MODEL>::translateSlow(uint32_t la, int fc, bo
     if (i == ATC_ENTRIES || (wr && (atcData_[i] & (ATC_M | ATC_WP | ATC_B)) == 0)) i = atcLoad(la, fc, wr, i);
     atcUsed_ |= (uint32_t)1 << i;
     const uint32_t d = atcData_[i];
-    if ((d & ATC_B) || (wr && (d & ATC_WP))) {
-        fillSlot_ = 0; // not a bus cycle: a cache entry that a fill would read stays as it is
-        busError(la, write, fc);
-    }
+    if ((d & ATC_B) || (wr && (d & ATC_WP))) busError(la, write, fc);
     xlatCi_ = (d & ATC_CI) != 0;
     return (d & page) | (la & ~page);
 }

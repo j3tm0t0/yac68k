@@ -1,8 +1,8 @@
 """Summarize the coverage measured by run.sh and compare the gaps with gaps.txt (see docs/testing.md, Coverage).
 
 Input:  REPORT/<set>.txt   llvm-cov show -show-branches=count -show-expansions -show-instantiations=false
-        DATA/opcodes.txt   yac68k_opcode_test --list: every opcode that is a 68000 instruction
-        DATA/<dir>/*.ops   opcode_recorder.cpp
+        DATA/opcodes-<model>.txt   yac68k_opcode_test --list <model>: every opcode that is an instruction of the model
+        DATA/<dir>/*.<model>.ops   opcode_recorder.cpp
 Output: REPORT/summary.md, REPORT/gaps-<set>.txt; exit status 1 if the gaps differ from gaps.txt
 (with --allow-gaps only a warning).
 
@@ -17,7 +17,11 @@ import pathlib
 import re
 import sys
 
-INSTRUCTIONS = 45815  # opcodes in the list of opcode_test, which checks the same number
+INSTRUCTIONS = 45815  # opcodes in the 68000's list of opcode_test, which checks the same number
+# The models whose opcodes are counted, and the name of their opcodes in gaps.txt. A coprocessor form counts once,
+# whatever the ID in bits 11-9: opcode_test --list gives each opcode the one that stands for its group
+MODELS = {"68000": "opcodes", "68010": "opcodes-68010", "68020": "opcodes-68020", "68030": "opcodes-68030",
+          "68040": "opcodes-68040"}
 # Declarations only, or data outside of functions, so llvm-cov does not list them
 NO_CODE = {"include/yac68k/detail/nodiscard.h", "include/yac68k/fpu_state.h", "include/yac68k/m68040_fpu.h",
            "src/fpu_arith.h", "src/fpu_clocks.h", "src/fpu_tables.inc", "src/m68020_timing_data.inc"}
@@ -87,27 +91,29 @@ def read_show(path, root):
     return files
 
 
-def read_opcodes(path):
-    """{opcode: (whether it has an effective address, name)}"""
+def read_opcodes(path, model):
+    """{opcode: (whether it has an effective address, name, the opcode that stands for its group)}"""
     valid = {}
     for line in path.read_text().splitlines():
-        op, ea, name = (line.split(" ", 2) + ["", ""])[:3]
-        if ea not in ("ea", "-") or not name:
+        op, ea, group, name = (line.split(" ", 3) + ["", "", ""])[:4]
+        if ea not in ("ea", "-") or not re.fullmatch(r"[0-9a-f]{4}", group) or not name:
             sys.exit(f"{path} is from another version: run tests/coverage/run.sh again")
         if int(op, 16) in valid:
             sys.exit(f"{path}: {op} appears twice")
-        valid[int(op, 16)] = (ea == "ea", name)
-    if len(valid) != INSTRUCTIONS or not all(0 <= op < 65536 for op in valid):
+        valid[int(op, 16)] = (ea == "ea", name, int(group, 16))
+    if not all(0 <= op < 65536 and valid[op][2] in valid for op in valid):
+        sys.exit(f"{path}: an opcode or group out of range")
+    if model == "68000" and len(valid) != INSTRUCTIONS:
         sys.exit(f"{path}: {len(valid)} opcodes, expected {INSTRUCTIONS}")
     return valid
 
 
-def read_executed(dirs):
+def read_executed(dirs, model):
     best = [0] * 65536
     for d in dirs:
-        files = sorted(d.glob("*.ops"))
+        files = sorted(d.glob(f"*.{model}.ops"))
         if not files:
-            sys.exit(f"{d}: no .ops files")
+            sys.exit(f"{d}: no .{model}.ops files")
         for f in files:
             data = f.read_text()
             if len(data) != 65536 or data.strip("012"):
@@ -122,7 +128,7 @@ def percent(missed, total):
     return f"{int(10000 * (total - missed) / total) / 100:.2f}%" if total else "-"
 
 
-def find_gaps(files, valid, missing):
+def find_gaps(files, opcodes):
     """Returns {(file, kind, which, text): location for people}. The key is what gaps.txt lists. It has no line numbers,
     so that changes elsewhere in the file do not matter: `which` counts the lines of the file with the same text."""
     gaps = {}
@@ -137,15 +143,23 @@ def find_gaps(files, valid, missing):
         for line, position, outcome in f.missed_branches():
             if f.lines.get(line) is not False:  # else the whole line is listed above
                 gaps[(name, f"never-{outcome}@{position}", which[line], f.source[line])] = f"{name}:{line}"
-    for op in missing:
-        gaps[("opcodes", "not-executed", f"{op:04x}", valid[op][1])] = f"{op:04x}"
+    for model, (valid, missing) in opcodes.items():
+        for op in missing:
+            gaps[(MODELS[model], "not-executed", f"{op:04x}", valid[op][1])] = f"{model} {op:04x}"
     return gaps
 
 
-def expand(which):
-    """1-3,5 -> 1 2 3 5. Opcodes (hexadecimal) are single."""
+def expand(which, opcodes=False):
+    """1-3,5 -> 1 2 3 5. Opcodes are hexadecimal: 0a00-0a02 -> 0a00 0a01 0a02."""
     out = []
     for part in which.split(","):
+        if opcodes:
+            m = re.match(r"^([0-9a-f]{4})(?:-([0-9a-f]{4}))?$", part)
+            numbers = [f"{n:04x}" for n in range(int(m[1], 16), int(m[2] or m[1], 16) + 1)] if m else []
+            if not numbers:
+                return []
+            out += numbers
+            continue
         m = re.match(r"^(\d+)-(\d+)$", part)
         numbers = [str(n) for n in range(int(m[1]), int(m[2]) + 1)] if m else [part]
         if not numbers or not part:
@@ -165,11 +179,12 @@ def read_expected(path):
             reason = reason or bool(line.lstrip("#").strip())
         else:
             m = re.match(r"^(\S+) (\S+) (line|never-(?:true|false)@\S+|not-executed) ([0-9a-f,-]+) (.+)$", line)
-            if not m or (m[1] != "all" and m[1] not in SETS) or not expand(m[4]):
+            opcodes = m and m[2] in MODELS.values()
+            if not m or (m[1] != "all" and m[1] not in SETS) or not expand(m[4], opcodes):
                 sys.exit(f"{path}:{n}: expected \"all|<set> <file>|opcodes <kind> <which> <source text>\"")
             if not reason:
                 sys.exit(f"{path}:{n}: no reason (a line with #) above this gap")
-            for which in expand(m[4]):
+            for which in expand(m[4], opcodes):
                 key = (m[2], m[3], which, m[5])
                 for name in SETS if m[1] == "all" else [m[1]]:
                     if key in expected[name]:
@@ -185,15 +200,15 @@ def main():
     ap.add_argument("--allow-gaps", action="store_true", help="gaps that differ from GAPS are only a warning")
     args = ap.parse_args()
 
-    valid = read_opcodes(args.data / "opcodes.txt")
+    valid = {model: read_opcodes(args.data / f"opcodes-{model}.txt", model) for model in MODELS}
     expected = read_expected(args.gaps)
     unlisted = []
     closed = []
     md = ["### Coverage", "",
           "| Tests | File | Lines | Lines missed | Branch outcomes | Outcomes missed |",
           "| --- | --- | ---: | ---: | ---: | ---: |"]
-    opcodes = ["", f"Opcodes executed, of the {len(valid)} instruction opcodes:", "",
-               "| Tests | Executed | Not executed |", "| --- | ---: | ---: |"]
+    opcodes = ["", "Opcodes executed, of the instruction opcodes of each model (a coprocessor form once for all IDs):", "",
+               "| Tests | Model | Executed | Not executed |", "| --- | --- | ---: | ---: |"]
     for name, dirs in SETS.items():
         files = dict(sorted(read_show(args.report / f"{name}.txt", args.root).items()))
         total = [0, 0, 0, 0]
@@ -204,11 +219,15 @@ def main():
                       f"| {percent(row[2], row[3])} | {row[2]} of {row[3]} |")
         md.append(f"| **{name}** | **total** | **{percent(total[0], total[1])}** | {total[0]} of {total[1]} "
                   f"| **{percent(total[2], total[3])}** | {total[2]} of {total[3]} |")
-        executed = read_executed([args.data / d for d in dirs])
-        missing = [op for op in valid if op not in executed]
-        opcodes.append(f"| {name} | {len(valid) - len(missing)} ({percent(len(missing), len(valid))}) "
-                       f"| {len(missing)} |")
-        gaps = find_gaps(files, valid, missing)
+        found = {}
+        for model, ops in valid.items():
+            executed = {ops[op][2] for op in read_executed([args.data / d for d in dirs], model) if op in ops}
+            groups = sorted({group for _, _, group in ops.values()})
+            missing = [group for group in groups if group not in executed]
+            found[model] = (ops, missing)
+            opcodes.append(f"| {name} | {model} | {len(groups) - len(missing)} ({percent(len(missing), len(groups))}) "
+                           f"| {len(missing)} |")
+        gaps = find_gaps(files, found)
         with (args.report / f"gaps-{name}.txt").open("w", encoding="utf-8") as out:
             for (_, kind, _, text), where in gaps.items():
                 out.write(f"{where}: {kind}: {text}\n")
