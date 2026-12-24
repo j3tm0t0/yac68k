@@ -5977,6 +5977,14 @@
 + (void)old;
 @ m68060/lock_test
 
+[MC68060 BUSCR: an FP exception with a frame of its own leaves the lock]
+- if (writeFaults_) restart060();
+- if (unit060_->buscr_) exceptionBuscr060();
+- setFaultPc(pc_);
++ if (writeFaults_) restart060();
++ setFaultPc(pc_);
+@ m68060/lock_test
+
 [MC68060 BUSCR: an exception does not copy L and LE]
 - u.buscr_ = (u.buscr_ & (BUSCR_L | BUSCR_LE)) >> 1;
 + u.buscr_ &= ~(BUSCR_L | BUSCR_LE);
@@ -6003,9 +6011,9 @@
 @ m68060/lock_test
 
 [MC68060 BUSCR: an address error keeps L]
-- if (writeFaults_) restart060(); // the push of BSR or JSR (src/m68060_fault.inc)
 - if (unit060_->buscr_) exceptionBuscr060();
-+ if (writeFaults_) restart060();
+- fpu060_->undo_ = false;
++ fpu060_->undo_ = false;
 @ m68060/lock_test
 
 [MC68060 BUSCR: an access error keeps L]
@@ -6661,7 +6669,9 @@
 [MC68060 access error: a lost write before an odd target is forgotten]
 - if (writeFaults_) restart060();
 - if (unit060_->buscr_) exceptionBuscr060();
+- fpu060_->undo_ = false;
 + if (unit060_->buscr_) exceptionBuscr060();
++ fpu060_->undo_ = false;
 @ m68060/access_error_test
 
 [MC68060 access error: a lost write stays pending after reset()]
@@ -7339,6 +7349,7 @@
 [MC68060 core FP: a trace exception follows an exception]
 - noTrace_ = true;
 - if (writeFaults_) restart060();
+- if (unit060_->buscr_) exceptionBuscr060();
 - setFaultPc(pc_);
 - rememberSystem040(frameInstr_);
 - const uint16_t old = getSR();
@@ -7347,6 +7358,7 @@
 - idle(4);
 - const uint32_t sp = a_[7] -= format == 4 ? 16 : 12;
 + if (writeFaults_) restart060();
++ if (unit060_->buscr_) exceptionBuscr060();
 + setFaultPc(pc_);
 + rememberSystem040(frameInstr_);
 + const uint16_t old = getSR();
@@ -7757,10 +7769,10 @@
 
 [MC68060 core FP: an FP exception comes before the bus error of a buffered store]
 - if (writeFaults_) restart060();
+- if (unit060_->buscr_) exceptionBuscr060();
 - setFaultPc(pc_);
-- rememberSystem040(frameInstr_);
++ if (unit060_->buscr_) exceptionBuscr060();
 + setFaultPc(pc_);
-+ rememberSystem040(frameInstr_);
 @ m68060/fpu_core_test
 
 [MC68060 core FP: RTE that takes an FP exception does not start again]
