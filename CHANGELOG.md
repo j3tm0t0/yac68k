@@ -61,6 +61,8 @@ the changes listed under "Unreleased".
   words of $B are the library's own, with a version ([README](README.md#cpu-model), #40).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
+- `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation
+  for the coprocessor instructions of that CPU (#89).
 
 ## 1.0.0 (2026-12-24)
 

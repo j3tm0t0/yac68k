@@ -75,6 +75,7 @@ jobs:
             echo '### Bench (${{ matrix.os }})'
             echo '```'
             build/yac68k_bench 1
+            build/yac68k_fpu_bench
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Use from other projects (add_subdirectory, find_package, FetchContent, yac68k.cmake, yac68k.mk, sources)
@@ -106,8 +107,10 @@ jobs:
           printf '#include "yac68k/m68k.h"\nbool f(m68k::Cpu& c, const m68k::CpuState& s) {\n#ifdef IGNORE\n  c.%s;\n#endif\n  return c.setModel(m68k::Model::M68010) && c.loadState(s);\n}\n' \
             'setModel(m68k::Model::M68010)' > build/nodiscard_setmodel.cpp
           sed 's/c\.setModel(m68k::Model::M68010);$/c.loadState(s);/' build/nodiscard_setmodel.cpp > build/nodiscard_loadstate.cpp
+          printf '#include "yac68k/mc68881.h"\nbool f(m68k::Mc68881& d, const m68k::Mc68881State& s) {\n#ifdef IGNORE\n  d.loadState(s);\n#endif\n  return d.loadState(s);\n}\n' \
+            > build/nodiscard_mc68881.cpp
           for std in c++11 c++17; do
-            for f in build/nodiscard_setmodel.cpp build/nodiscard_loadstate.cpp; do
+            for f in build/nodiscard_setmodel.cpp build/nodiscard_loadstate.cpp build/nodiscard_mc68881.cpp; do
               # -c, not -fsyntax-only: GCC reports warn_unused_result only when it compiles
               c++ -std=$std -Wall -Werror -Iinclude -c -o build/nodiscard.o $f
               if c++ -std=$std -Wall -Werror -Iinclude -c -o build/nodiscard.o -DIGNORE $f 2> build/nodiscard.log; then
@@ -365,6 +368,7 @@ jobs:
             echo '### Bench (windows, ${{ matrix.compiler }}, test code /EHsc)'
             echo '```'
             build/Release/yac68k_bench.exe 1
+            build/Release/yac68k_fpu_bench.exe
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           cmake -S . -B build-noeh ${{ matrix.toolset }} -DYAC68K_BUILD_EXAMPLES=OFF \

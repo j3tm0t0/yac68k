@@ -2,8 +2,8 @@
 
 A cycle-counting MC68000 CPU core in C++11, for use in emulators. MIT license.
 
-Status: 1.0, the MC68000 only. The 68010 and FPU instructions come in later versions. The API follows the rules in
-[docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+Status: 1.0, the MC68000 only. The 68010 and the FPU as a peripheral come with later versions. The API follows the
+rules in [docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 - The 68000 instruction set, with the cycles of each instruction and the prefetch (IRD / IRC). Every bus access is
   a call to your code, unless you map the memory as a [fast page](#fast-pages).
@@ -14,10 +14,11 @@ Status: 1.0, the MC68000 only. The 68010 and FPU instructions come in later vers
   ([Platforms](docs/platforms.md)).
 - All 317,500 tests of [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) pass (registers, memory,
   cycles). See [Accuracy](#accuracy).
-- An MC68881 or MC68882 as a memory-mapped peripheral, in a library of its own ([MC68881](#mc68881)).
+- An MC68881 or MC68882 as a memory-mapped peripheral, in a library of its own ([MC68881](#mc68881)): all instructions
+  and data formats, exceptions, FSAVE and FRESTORE, and optional execution times.
 
-Not supported: the 68020 and later CPUs, FPU instructions (in development: [docs/fpu.md](docs/fpu.md)), MMU, bus
-arbitration (BR / BG). The 68010 is in progress, and off by default (see [CPU model](#cpu-model)).
+Not supported: the 68020 and later CPUs, FPU instructions of the CPU (they need the coprocessor interface of the
+68020), MMU, bus arbitration (BR / BG). The 68010 is in progress, and off by default (see [CPU model](#cpu-model)).
 
 Requires C++11 or later. CI builds and tests it with GCC and Clang (Linux amd64 / arm64, macOS arm64) and with MSVC
 and clang-cl (Windows x64).
@@ -727,9 +728,12 @@ Mc68881();                          // an MC68881
 explicit Mc68881(m68k::FpuModel model); // or FpuModel::MC68882
 uint16_t read16(uint32_t address);  // address bits 4-1 select the register
 void write16(uint32_t address, uint16_t value);
+// The same registers in the CPU space of a 68020; false if the address is not that of coprocessor `id`
+bool cpuSpaceRead(uint32_t address, int size, uint32_t& value, int id = 1);
+bool cpuSpaceWrite(uint32_t address, int size, uint32_t value, int id = 1);
 void reset();
 void saveState(m68k::Mc68881State& s) const;
-bool loadState(const m68k::Mc68881State& s);
+bool loadState(const m68k::Mc68881State& s); // false: nothing changed
 void setTiming(bool on);            // execution times, off by default
 void addCycles(uint32_t clocks);    // time that has passed, in clocks of the FPU
 ```
@@ -741,11 +745,20 @@ transcendental functions are more accurate than the chip, so they are not equal 
 `setTiming(true)`. Then arithmetic and FMOVE take the clocks of the manual, and you have to call `addCycles()` with
 the time that passes ([details](docs/fpu.md#timing)).
 
+`cpuSpaceRead()` and `cpuSpaceWrite()` are for the functions of the same name in `Bus`
+([details](docs/fpu.md#on-the-bus-of-a-68020)). They are preparation for the 68020, whose coprocessor instructions are
+not in the library yet.
+
+The rules for saved states are those of `CpuState`: write the fields one by one, with `version`, and check
+`Mc68881State::VERSION` with a `static_assert` ([docs/compatibility.md](docs/compatibility.md#saved-states)).
+`loadState()` returns false and changes nothing if the state is not valid or from the other model.
+
 ### Threads
 
 Separate `Cpu` objects can run on separate threads. The opcode table (static) is built once, by the first `Cpu`
 constructor; threads that construct a `Cpu` at the same time wait for it (on bare metal, see
-[Platforms](docs/platforms.md)). One `Cpu`, and its `Bus`, must not be used by two threads at once.
+[Platforms](docs/platforms.md)). One `Cpu`, and its `Bus`, must not be used by two threads at once. The same holds for
+`Mc68881` objects, which share nothing.
 
 ## Accuracy
 
