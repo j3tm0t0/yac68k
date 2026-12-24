@@ -1224,8 +1224,8 @@ void testLastWord() {
         check("PC after the return and a NOP", now.pc, 0x12344ff2);
     }
 
-    // setRegisters() with another PC drops a fetch that has failed, and that it was an ATC fault: ILLEGAL there is no
-    // access error
+    // setRegisters() with another PC drops a fetch that has failed, and that it was an ATC fault (choice): ILLEGAL
+    // there is no access error
     cases++;
     begin("setRegisters() after a failed fetch");
     map(first, 1, 0x55a26009, 0xb, 0xb);
@@ -1319,8 +1319,9 @@ void testPcRelative() {
     }
 }
 
-// The words after a MOVEC to any of the MMU registers are fetched again (choice). The word behind the MOVEC is in the
-// processor already when the memory changes
+// The words after a MOVEC to one of the seven registers that control the translation (TC, the TTRs and the root
+// pointers, not MMUSR) are fetched again (choice). The word behind the MOVEC is in the processor already when the
+// memory changes
 void testMovecRefetch() {
     for (uint32_t control : {0x003u, 0x004u, 0x005u, 0x006u, 0x007u, 0x806u, 0x807u}) {
         cases++;
@@ -1572,8 +1573,8 @@ void testLongOperands() {
         check("frame: write-back 3 data", at32(0x1c) & 0xff, 0x85);
     }
 
-    // The pages of both operands are looked at before the lock, and in a search only the read-modify-write that sets U
-    // is locked (UM 3-21)
+    // The pages of both operands are looked at before the lock, the first operand first (choice), and in a search only
+    // the read-modify-write that sets U is locked (UM 3-21)
     begin("CAS2, both operands with a search");
     map(at, 5, 0x55a26019, 0xb, 0xb);
     map(at + 0x1000, 5, 0x55a28019, 0xb, 0xb);
