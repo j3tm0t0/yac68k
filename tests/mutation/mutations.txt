@@ -7350,6 +7350,27 @@
 + return gateWrite020(S, addr, v, fc);
 @ m68020/fault_test
 
+[68020 faults: a failed write to the coprocessor has no data output buffer]
+- uint32_t out = (data || cir) && opWrite_ ?
++ uint32_t out = data && opWrite_ ?
+@ m68020/fault_sweep_test
+
+[68020 faults: a failed read from the coprocessor stacks the value written before]
+- opPart_ = 0;
+- opWrite_ = false;
+- uint32_t v = 0;
++ opPart_ = 0;
++ uint32_t v = 0;
+@ m68020/fault_sweep_test
+
+[68020 faults: a failed read from the coprocessor stacks the bytes of an operand read before]
+- opPart_ = 0;
+- opWrite_ = false;
+- uint32_t v = 0;
++ opWrite_ = false;
++ uint32_t v = 0;
+@ m68020/fault_sweep_test
+
 [68020 faults: a fetch of the handler after copTake() is one in the dialog]
 - copDialog_ = false;
 - setInInstr(0);

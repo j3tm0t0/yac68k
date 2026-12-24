@@ -665,7 +665,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     } else if (inInstr) {
         ssw |= 0xa000; // FC, RC: an instruction fetch (run again by the rerun)
     }
-    uint32_t out = data && opWrite_ ? opValue_ & bytesMask(rest) : 0;
+    uint32_t out = (data || cir) && opWrite_ ? opValue_ & bytesMask(rest) : 0;
     // An instruction fetch in a run by RTE of $B that had not reached the faulted operand of that frame: the new frame
     // keeps it (DF set: it is made again; clear: the handler did it), so that RTE of this one does the same
     // (pending: a fault that is no data access, in a run by RTE that has read only what the log gave: kind 0 or 4)
