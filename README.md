@@ -690,8 +690,8 @@ The sections above give the details.
 - `Cpu cpu(&bus)` does not reset the CPU and makes no bus access. It starts with SR = $2700, all other registers
   zero, and the cycle counter at 0.
 - `reset()` does the reset exception: it reads the initial SSP from address 0 and the PC from address 4, then fetches
-  the first two words of the program. A successful reset takes 40 cycles (without wait states; 28 on the 68020: 16
-  internal, two long word reads and one long word fetch) and adds them to the cycle counter (it does not set the
+  the first two words of the program. A successful reset takes 40 cycles (without wait states; on the 68020 28 with a 32-bit port and
+  an initial PC at a multiple of 4: 16 internal, two long word reads and one long word fetch) and adds them to the cycle counter (it does not set the
   counter to 0). It sets S, clears T and sets the interrupt mask to 7. D0-D7, A0-A6,
   USP and the condition codes keep their values. It does not call `resetDevices()`. A bus error or an odd initial PC
   during the reset halts the CPU.
@@ -807,7 +807,7 @@ An instruction boundary is where `step()` returns, and the only place where `run
 - after one 4-cycle wait, while the CPU is stopped or halted. An interrupt that ends STOP costs only its own
   processing;
 - on the 68020, also while a coprocessor instruction waits for a busy coprocessor: after each read of its response
-  register ([Details](#details-of-the-68020)).
+  register, or for cpSAVE and cpRESTORE of their save or restore register ([Details](#details-of-the-68020)).
 
 Unless the CPU is halted, it samples the interrupt level at each boundary. So the loop above requests the timer
 interrupt at the first boundary at or after `nextEvent`, whether it uses `run()` or `step()`. Skipping ahead with
