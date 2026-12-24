@@ -499,6 +499,9 @@ in some minutes. It runs for a push to a branch `mutation-*`, or by hand ("Run w
 it. `mutations-ok` passes when every part ends with `PASS`; its summary lists the problems of all parts (`SURVIVED`,
 `NOT ...`, `DOES NOT ...`) and adds up the entries noticed.
 
+With a change, a test that runs longer than 5 minutes, or 5 times as long as with the unchanged core if that is more,
+counts as noticing it, with `(timeout)` in the output. With the unchanged core the limit is 30 minutes.
+
 It needs Python 3.8 and a C++ compiler (`--cxx`; default `$CXX`, or `c++`). Run it by hand after a change of the
 structure of the core or of the tests, and for a new CPU model. CI runs only `--check`: the unchanged core must pass, so
 that the script keeps working. Entries that no longer fit the source, or name a test that does not run, fail it too, so
