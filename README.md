@@ -642,7 +642,7 @@ bool start040(m68k::Cpu& cpu) {
   (UM40 7-6, 7-7). `Bus::portWidth()` is not called and `BusClass::portWidth` is ignored; the wait states of a class
   count.
 - No coprocessor interface: line F makes no CPU space access. PFLUSH, PTEST, CINV, CPUSH, FSAVE and FRESTORE are
-  privilege violations in user mode. The first four and MOVE16 are otherwise line F exceptions with frame $0 until they
+  privilege violations in user mode. CINV, CPUSH and MOVE16 are otherwise line F exceptions with frame $0 until they
   exist. CINV and CPUSH with scope 00 are line F in both modes (UM40 9-20; a choice, as PRM 6-4 calls it an
   illegal instruction).
 - MOVES: function codes 2 and 6 become 1 and 5. 0, 3, 4 and 7 go to `read8()`, `write8()` and so on as they are, never
@@ -689,11 +689,13 @@ bool start040(m68k::Cpu& cpu) {
     the next step fetches the instruction again.
   - RTE goes on as CP, CU, CT or CM say, the first of them if there are several (undefined in the manual). CM runs the
     MOVEM in the same step, with the address in the frame for every addressing mode (UM40 8-27; 8-25 names only
-    PC-relative and indexed ones), and has no effect on another instruction. The CPU never sets CP and CU.
+    PC-relative and indexed ones), and has no effect on another instruction. The SR of the frame then decides whether the
+    MOVEM is traced, and the trace of the RTE itself is dropped (a choice). The CPU never sets CP and CU.
   - A bus error while RTE reads the frame, also its fields after the format word: RTE starts again after the access error
     (UM40 8-28). It does not halt (UM40 8-7 calls that a double bus fault for the internal state of a frame).
-  - The access error of an FP instruction's words comes before an exception that an earlier one left pending (UM40 Table
-    8-4 has them the other way round).
+  - The access error of the opcode of an FP instruction, or of the second word of one of the general type, comes before an
+    exception that an earlier one left pending (UM40 Table 8-4 has them the other way round). That exception comes before
+    the access error of any other word: the ones after these, and the second word of FBcc, FDBcc, FScc and FTRAPcc.
   - The fault address is the first byte of the operand, or the long word of a fetch. Fields without a meaning are 0. The
     arguments of `Cpu::busError()` are not used.
   - A bus error or an odd vector during an access error, an address error or reset, the fetches at the handler's
@@ -705,8 +707,17 @@ bool start040(m68k::Cpu& cpu) {
     3-30, for an instruction that is the last word of its page). Of longer instructions a CHK or an FP instruction does
     so too, but not a MOVEC or an addressing mode whose second word is illegal. `CpuState::failedFetchAtc` marks a page
     fault of an instruction fetch.
-- Not yet: the MMU and cache instructions, MOVE16, the caches, saving the ATCs and the state of the FPU, and the 68040
-  timing: until it is there, the 68040 takes the times of the 68020 ("Time (UM section 8)" above), an FP instruction
+- PFLUSH and PTEST (PRM 6-35, 6-70). Both fetch the next words again, as MOVEC to an MMU register. Choices:
+  - With DFC 0, 3, 4 or 7 PTEST and the forms of PFLUSH with An do nothing.
+  - PTEST with a matching transparent translation register sets T and R in the MMUSR and flushes the entry of the
+    address. It looks only at the two registers of the space of DFC, data or instructions (UM40 3-6 and PRM 6-71 say "an
+    instruction or data" one). Without a match and with E of TC clear, the MMUSR becomes 0.
+  - PTESTW sets M only where a write would: not on a page that is write-protected or, with DFC 1 or 2, a supervisor's
+    (PRM 6-70 has no such limit).
+  - After an invalid descriptor the MMUSR has only W, of the descriptors before it. Bit 12 is 0 with 8 Kbyte pages.
+  - PTEST does not step the counter for the replacement in the ATC.
+- Not yet: the cache instructions, MOVE16, the caches, saving the ATCs and the state of the FPU, and the 68040 timing:
+  until it is there, the 68040 takes the times of the 68020 ("Time (UM section 8)" above), an FP instruction
   only the time of its bus cycles, and each bus cycle of a table search adds 3 clocks and its wait states. The design is
   in #17.
 

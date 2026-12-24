@@ -13,6 +13,7 @@ template <int MODEL> uint16_t Core<MODEL>::index_[65536];
 template <int MODEL> typename Core<MODEL>::Handler Core<MODEL>::handlers_[Core<MODEL>::MAX_HANDLERS];
 template <int MODEL> int Core<MODEL>::handlerCount_ = 0;
 template <int MODEL> uint16_t Core<MODEL>::timeRows_[MODEL >= 2 ? MAX_HANDLERS : 1];
+template <int MODEL> uint64_t Core<MODEL>::timeEntry_[MODEL >= 2 ? MAX_HANDLERS : 1];
 #if __cplusplus < 201703L
 template <int MODEL> constexpr int Core<MODEL>::MAX_HANDLERS;
 template <int MODEL> constexpr uint64_t Core<MODEL>::RUN_SLACK;
