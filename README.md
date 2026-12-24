@@ -1080,7 +1080,9 @@ if (cpu.translate(address, m68k::FC_USER_DATA, false, t)) show(memory + t.physic
 - Nothing changes: not the ATC and its history, not the U and M bits in the tables, not the clocks. There are no bus
   cycles. Descriptors are read from the fast pages for supervisor reads, and elsewhere with `Bus::peek32()`: override it
   to return memory without any side effect. Its default returns false, and the result is then `Unreadable`.
-- You can call it at any time, also while the CPU is stopped or halted and in a callback of the `Bus`.
+- You can call it at any time, also while the CPU is stopped or halted and in a callback of the `Bus`. In a callback it
+  sees the ATC, the caches and the memory as they are in the middle of the instruction, also a descriptor that is only
+  partly written.
 - On a model without an MMU the physical address is the logical one, with the bits that the model has on its bus.
 - 68040: function codes 2 and 6 are instruction fetches, with their own ATC and transparent translation registers. MOVES
   with these codes makes a data access, so ask for 1 or 5. A descriptor that is in the data cache is read there, as the

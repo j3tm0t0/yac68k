@@ -4285,6 +4285,11 @@
 + used_ = used;
 @ m68040/saved_state_test
 
+[MC68040 Fpu040State: control registers in the state after reset are accepted]
+- if (!s.used && (s.fpcr | s.fpsr | s.fpiar) != 0) return false;
++
+@ m68040/saved_state_test
+
 [MC68040 Fpu040State: vector 55 with an UNIMP frame is accepted]
 - busy ? kVectorUnsupportedType : kVectorSignalingNan
 + kVectorUnsupportedType

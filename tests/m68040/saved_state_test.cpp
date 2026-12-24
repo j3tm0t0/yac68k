@@ -472,7 +472,9 @@ void testFpu(Machine& m) {
     m.fpu.saveState(null);
     CHECK(null.version == m68k::Fpu040State::VERSION && !null.used && !null.pending && !null.frame[0], "after reset");
     EXPECT(null, true, (void)s);
-    EXPECT(null, true, s.fpcr = 0xfff0; s.fpsr = 0x0ffffff8; s.fpiar = 0x1234; s.fp[7].mant = 1; s.fp[0].signExp = 0x8001);
+    EXPECT(null, false, s.fpcr = 0x8000);
+    EXPECT(null, false, s.fpsr = 0x01000000);
+    EXPECT(null, false, s.fpiar = 0x1234);
     EXPECT(null, false, s.version = 0);
     EXPECT(null, false, s.version = 2);
     EXPECT(null, false, s.used = 1);
@@ -486,6 +488,7 @@ void testFpu(Machine& m) {
     idle.used = 1;
     idle.frame[0] = 0x41000000;
     EXPECT(idle, true, (void)s);
+    EXPECT(idle, true, s.fpcr = 0xfff0; s.fpsr = 0x0ffffff8; s.fpiar = 0x1234; s.fp[7].mant = 1; s.fp[0].signExp = 0x8001);
     EXPECT(idle, false, s.used = 0);
     EXPECT(idle, false, s.pending = 50);
     EXPECT(idle, false, s.frame[0] = 0x40000000);
@@ -518,10 +521,33 @@ void testFpu(Machine& m) {
     CHECK(fields(after) == fields(unimp), "reserved fields are 0");
 }
 
+// BSUN right after a reset: only moves to the control registers before FBcc
+void testBsun(Machine& m, Memory& memory) {
+    const uint16_t program[] = {0xf23c, 0x8800, 0x0100, 0x0000,  // FMOVE.L #NAN,FPSR
+                                0xf23c, 0x9000, 0x0000, 0x8000,  // FMOVE.L #BSUN,FPCR
+                                0xf292, 0x0002};                 // FBGT
+    for (uint32_t i = 0; i < 10; i++) memory.put(CODE + 2 * i, 2, program[i]);
+    memory.put(0, 4, STACK);
+    memory.put(4, 4, CODE);
+    memory.put(48 * 4, 4, HANDLER);
+    memory.put(HANDLER, 2, 0x4e71);
+    m.cpu.reset();
+    static m68k::Fpu040State s;
+    for (int i = 0; i < 3; i++) {
+        m.cpu.step();
+        m.fpu.saveState(s);
+        expect(m, s, true, "BSUN after a reset");
+        CHECK(m.fpu.loadState(s), "loadState()");
+    }
+    CHECK(m.cpu.pc() == HANDLER && s.pending == 48 && (s.frame[0] >> 16 & 0xff) == 48, "no BSUN: pending %d", s.pending);
+}
+
 void testRefused() {
     Memory memory;
     static Machine m(&memory);
     CHECK(m.cpu.setModel(m68k::Model::M68040), "setModel()");
+    testBsun(m, memory);
+    CHECK(m.cpu.setModel(m68k::Model::M68000) && m.cpu.setModel(m68k::Model::M68040), "setModel()"); // as new
     testMmu(m);
     testCache(m);
     testFpu(m);

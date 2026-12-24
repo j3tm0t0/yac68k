@@ -85,6 +85,7 @@ void M68040Fpu::saveState(Fpu040State& s) const {
 bool M68040Fpu::loadState(const Fpu040State& s) {
     if (s.version != Fpu040State::VERSION || s.used > 1) return false;
     if (!fpu::Fpu040::validControlRegisters(s.fpcr, s.fpsr)) return false;
+    if (!s.used && (s.fpcr | s.fpsr | s.fpiar) != 0) return false; // what writes them ends the state after reset
     if (!fpu_.resume(s.frame, s.used != 0, s.pending)) return false;
     undo_ = false;
     fpu_.loadRegisters(s.fpcr, s.fpsr, s.fpiar);
