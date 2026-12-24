@@ -326,6 +326,9 @@ void testCdis() {
     pass(m.cpu);
     check(name, "setCacheDisabled(true)", m.cpu.setCacheDisabled(true), true);
     check(name, "disabled: reads", (unsigned long)pass(m.cpu), 3);
+    check(name, "setCacheDisabled(false)", m.cpu.setCacheDisabled(false), true);
+    check(name, "enabled: the entries", (unsigned long)pass(m.cpu), 0);
+    check(name, "setCacheDisabled(true)", m.cpu.setCacheDisabled(true), true);
     m68k::CpuState s;
     m.cpu.saveState(s);
     check(name, "CpuState::cacheDisabled", s.cacheDisabled, true);
@@ -333,7 +336,8 @@ void testCdis() {
     check(name, "loadState() with cacheDisabled", m.cpu.loadState(s), true);
     check(name, "CDIS restored: reads", (unsigned long)pass(m.cpu), 3);
     check(name, "setCacheDisabled(false)", m.cpu.setCacheDisabled(false), true);
-    check(name, "enabled: the entries", (unsigned long)pass(m.cpu), 0);
+    check(name, "enabled: loadState() emptied the cache", (unsigned long)pass(m.cpu), 3);
+    check(name, "enabled: filled", (unsigned long)pass(m.cpu), 0);
     m68k::CacheState c;
     check(name, "saveCacheState(): not for the 68030 yet", m.cpu.saveCacheState(c), false);
 }
@@ -664,6 +668,22 @@ void testTime() {
     if (clocks[0][0]) {
         check(name, "a pass with fills: as the 68020", clocks[1][0], clocks[0][0]);
         check(name, "a pass with hits: as the 68020", clocks[1][1], clocks[0][1]);
+    }
+    // A data cycle after a fill in the same instruction counts as a data cycle, not as a prefetch: MOVE.L (d16,A4),D0
+    // and MOVE.L D0,(d16,A4) take the same clocks with EI = 1 (fills) as with EI = 0
+    static const uint16_t ops[] = {0x202c, 0x2940};
+    for (uint16_t op : ops) {
+        unsigned long t[2] = {0, 0};
+        for (int ei = 0; ei < 2; ei++) {
+            Machine m;
+            mem.put(CODE2, 2, op);
+            mem.put(CODE2 + 2, 2, 0x0010);
+            start(m.cpu, CODE2);
+            setReg(m.cpu, true, 4, STACK - 0x100);
+            setCacr(m.cpu, ei ? EI : 0);
+            t[ei] = (unsigned long)m.cpu.step();
+        }
+        check(name, op == 0x202c ? "a read after a fill" : "a write after a fill", t[1], t[0]);
     }
     Machine m;
     static const uint16_t loop[] = {0xf000, 0x2400, 0x60fa}; // PFLUSHA; BRA to it
