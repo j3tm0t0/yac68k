@@ -204,7 +204,9 @@ void setHardware(const Hardware& h, uint8_t level) {
 
 const int A0_INDIRECT = 020, PC_DISPLACEMENT = 072;
 
-// One CALLM. `field`: one of these two, or -1 for a random mode. False if the case was left out
+const int A7_INDIRECT = 027;
+
+// One CALLM. `field`: one of these three, or -1 for a random mode. False if the case was left out
 bool runCallm(uint32_t seed, int field, uint32_t first, uint32_t arguments, int reg, const Hardware& hardware) {
     Random rnd(seed ^ 0x43000000);
     Code c;
@@ -220,7 +222,8 @@ bool runCallm(uint32_t seed, int field, uint32_t first, uint32_t arguments, int 
     probe.pc += 4;
     const Operand o = probe.ea(field, 4);
     // Neither in the program nor in the stack (frame and arguments): the same byte would be read for two reasons
-    if (inTheWay(o.addr, 16) || o.addr - (t.m.a[7] - 0x200) < 0x400) return false;
+    // A descriptor at (A7) is the one exception: the bytes of the stack that CALLM reads are then the descriptor's too
+    if (inTheWay(o.addr, 16) || (field != A7_INDIRECT && o.addr - (t.m.a[7] - 0x200) < 0x400)) return false;
     const uint32_t entry = randomPc(), level = rnd.below(256), current = rnd.below(256);
     t.m.m.write(o.addr, 1, first);
     t.m.m.write(o.addr + 1, 1, level);
@@ -331,6 +334,19 @@ void testAccessLevels() {
                     return runCallm(s, pc ? PC_DISPLACEMENT : A0_INDIRECT, first, 4, -1, h);
                 });
             }
+        }
+    }
+}
+
+// CALLM (A7): the descriptor at the stack pointer, where CALLM also reads to verify the caller's right to read the
+// stack (UM 9.7). Both types and options, with and without arguments
+void testDescriptorOnStack() {
+    static const uint32_t firsts[] = {0x00, 0x80, 0x01, 0x81};
+    uint32_t seed = 40000;
+    for (uint32_t first : firsts) {
+        for (uint32_t n = 0; n < 8; n++) {
+            const Hardware h = {(uint8_t)(n % 7 + 1), 0, Bus::REFUSE};
+            always("CALLM (A7)", seed, [&](uint32_t s) { return runCallm(s, A7_INDIRECT, first, n, -1, h); });
         }
     }
 }
@@ -472,6 +488,7 @@ int main() {
     testOptionsAndTypes();
     testRegistersAndArguments();
     testAccessLevels();
+    testDescriptorOnStack();
     testRandom();
     testIllegal();
     testModels();
