@@ -105,7 +105,7 @@ public:
         return false;
     }
 
-    // MC68020 and MC68030 only (the 68000 and 68010 never call these; README, "MC68020"). The 68020 splits each
+    // MC68020 and later only (the 68000 and 68010 never call these; README, "MC68020"). The 68020 splits each
     // operand into bus cycles by the port width and the address, and passes each cycle as one call or, if no single
     // call fits, two: read16 / write16 get even addresses, read32 / write32 multiples of 4.
     // One 32-bit bus cycle. By default two 16-bit calls, high word first: in ascending address order, so a device
@@ -815,8 +815,8 @@ public:
     // too (Registers::ssp is the one that the M bit selects; of setRegisters() and this, the later call wins).
     void getControlRegisters(ControlRegisters& r) const { core()->getControlRegisters(r); }
     YAC68K_NODISCARD bool setControlRegisters(const ControlRegisters& r);
-    // The instruction cache of the 68020 and 68030 (README, "MC68020"). setCacheDisabled() is the CDIS input: while
-    // true the cache is not used and keeps its entries. The state functions save and restore the entries of the
+    // The instruction cache of the 68020 and 68030 (README, "MC68020", "MC68030"). setCacheDisabled() is the CDIS input:
+    // while true the cache is not used and keeps its entries. The state functions save and restore the entries of the
     // 68020's cache; restore them after loadState(). All three return false, and change nothing, on a model without the
     // cache, and the state functions on the 68030 for now; loadCacheState() also for another VERSION or model, or a tag
     // with bits 7-1 set.
