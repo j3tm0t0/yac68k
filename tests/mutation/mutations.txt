@@ -231,19 +231,15 @@
 [Exceptions: T is not cleared]
 - setSupervisor(true);
 - tflag_ = false;
-- if (MODEL >= 2) t0flag_ = false;
 - idle(idleBefore);
 + setSupervisor(true);
-+ if (MODEL >= 2) t0flag_ = false;
 + idle(idleBefore);
 
 [Interrupts: T is not cleared]
 - setSupervisor(true);
 - tflag_ = false;
-- if (MODEL >= 2) t0flag_ = false;
 - imask_ = level;
 + setSupervisor(true);
-+ if (MODEL >= 2) t0flag_ = false;
 + imask_ = level;
 
 [JSR: pushes before it reads the target]
@@ -325,8 +321,9 @@
 @ m68020/registers_test
 
 [68020: an exception keeps T0]
-- if (MODEL >= 2) t0flag_ = false;
+- tflag_ = t0flag_ = false;
 - idle(idleBefore);
++ tflag_ = false;
 + idle(idleBefore);
 @ m68020/registers_test
 
@@ -337,8 +334,9 @@
 @ m68020/registers_test
 
 [68020: an interrupt keeps T0]
-- if (MODEL >= 2) t0flag_ = false;
+- tflag_ = t0flag_ = false;
 - imask_ = level;
++ tflag_ = false;
 + imask_ = level;
 @ m68020/registers_test
 
