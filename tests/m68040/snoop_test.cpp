@@ -7,7 +7,8 @@
 //   stays dirty or becomes invalid). cacheSnoopWrite() is the "invalidate" of Table 4-1, but writes a dirty line first
 //   if the device overwrites only a part of it.
 // - A range ends at $FFFFFFFF. A write that fails gives false and no exception; then no line becomes invalid, and
-//   the other dirty lines are written all the same.
+//   the other dirty lines are written all the same. That is so inside a Bus callback too: the access that is running
+//   goes on.
 // - A change of the model keeps CDIS if both models have it.
 #include <stdio.h>
 #include <string.h>
@@ -199,10 +200,160 @@ void testBusErrors() {
     }
 }
 
+// ---- In a callback of the Bus ----
+
 enum { NOT_CALLED, CALLED, RETURNED_FALSE, RETURNED_TRUE };
-int deviceState; // of the function in the callback; CALLED if it did not return
-bool deviceWrites;
-uint32_t deviceMemory;
+const uint32_t ANY = 1; // no address of an access here
+struct Device { // it snoops the first long words of kLine[0], once, in the call of this kind and address
+    char kind;
+    uint32_t at;
+    bool writes, fails, ownError; // cacheSnoopWrite(); the write of the dirty line fails; then busError()
+    int state;                    // of the function; CALLED if it did not return
+    int call;                     // the place of the write of the dirty line in the log
+    uint32_t memory;              // that the device sees then
+} device;
+
+void callback(char kind, uint32_t a) {
+    if (device.state != NOT_CALLED || kind != device.kind) return;
+    if (device.at != ANY && a != device.at) return;
+    device.state = CALLED;
+    device.call = mem.count;
+    if (device.fails) mem.failAt = mem.count;
+    const bool ok = device.writes ? cpu.cacheSnoopWrite(kLine[0], 8) : cpu.cacheSnoopRead(kLine[0], 8);
+    device.state = ok ? RETURNED_TRUE : RETURNED_FALSE;
+    device.memory = in(kLine[0] + 4);
+    if (!ok && device.ownError) cpu.busError(a, kind == 'w', 5);
+}
+
+// Each runs one instruction, or takes one interrupt, with the call of the device in it
+const uint32_t OTHER = CB + 0x100, CODE2 = 0x0100d100; // lines of other sets than those of kLine
+struct Access {
+    const char* name;
+    char kind;
+    uint32_t at;
+    void (*run)();
+};
+void interrupt() {
+    regs.sr = 0x2000;
+    regs.pc = CODE;
+    regs.prefetch[0] = regs.prefetch[1] = NOP;
+    mem.memory.put(CODE, 4, 0x4e714e71);
+    cpu.setRegisters(regs);
+    mem.clear();
+    cpu.setIPL(4);
+    cpu.step();
+    cpu.setIPL(0);
+    cpu.getRegisters(regs);
+}
+void trap() { // its frame goes to a noncachable page
+    regs.ssp = NC + 0x40;
+    exec({0x4e40});
+}
+void replace() { // a line fill that pushes one of four dirty lines, of another set than those of kLine
+    for (int i = 0; i < 5; i++) store(tagged(OTHER, i), 0x11 * (uint32_t)(i + 1));
+}
+const Access kAccesses[] = {
+    {"read8()", 'r', NC, [] { load(NC, B); }},
+    {"read16()", 'r', NC, [] { load(NC, W); }},
+    {"read32()", 'r', NC, [] { load(NC, L); }},
+    {"write8()", 'w', NC, [] { store(NC, 0x12345678, B); }},
+    {"write16()", 'w', NC, [] { store(NC, 0x12345678, W); }},
+    {"write32()", 'w', NC, [] { store(NC, 0x12345678, L); }},
+    {"the first read of MOVEM", 'r', NC, [] { regs.a[0] = NC; exec({0x4cd0, 0x000e}); }},
+    {"the second write of MOVEM", 'w', NC + 4, [] { regs.a[0] = NC; exec({0x48d0, 0x000e}); }},
+    {"the read of TAS", 'r', NC, [] { regs.a[0] = NC; exec({0x4ad0}); }},
+    {"the write of TAS", 'w', NC, [] { regs.a[0] = NC; exec({0x4ad0}); }},
+    {"the frame of TRAP", 'w', NC + 0x38, trap},
+    {"interruptAck()", 'i', 4, interrupt},
+    {"a line fill, 1", 'r', OTHER, [] { load(OTHER); }},
+    {"a line fill, 2", 'r', OTHER + 4, [] { load(OTHER); }},
+    {"a line fill, 3", 'r', OTHER + 8, [] { load(OTHER); }},
+    {"a line fill, 4", 'r', OTHER + 12, [] { load(OTHER); }},
+    {"a line fill for a write", 'r', OTHER, [] { store(OTHER, 7); }},
+    {"a line fill of instructions", 'r', CODE2 + 4, [] { startCode(CODE2); jump(CODE2); }},
+    {"a push", 'w', ANY, replace},
+};
+
+// The function always returns, and the access that was running goes on (README, issue #168)
+void testCallbacks() {
+    static Memory memory[2];
+    static char name[80];
+    for (const Access& access : kAccesses) {
+        for (int write = 0; write < 2; write++) {
+            snprintf(name, sizeof name, "%s in %s", write ? "cacheSnoopWrite()" : "cacheSnoopRead()", access.name);
+            title = name;
+            m68k::Registers end[2];
+            static Call log[2][Mem::CALLS];
+            int count[2] = {0, 0};
+            for (int bad = 0; bad < 2; bad++) { // 0: only the access, for comparison
+                setUp(0x00002);
+                device = Device{access.kind, access.at, write != 0, true, false, bad ? NOT_CALLED : CALLED, -1, 0};
+                mem.device = callback;
+                access.run();
+                mem.device = nullptr;
+                mem.failAt = -1;
+                end[bad] = regs;
+                memcpy(&memory[bad], &mem.memory, sizeof mem.memory);
+                for (int i = 0; i < mem.logged(); i++)
+                    if (!bad || i != device.call) log[bad][count[bad]++] = mem.log[i];
+            }
+            check("the function", (unsigned)device.state, RETURNED_FALSE);
+            const Call& failed = mem.log[device.call < 0 ? 0 : device.call];
+            expect("the write of the dirty long word",
+                   failed.kind == 'w' && failed.addr == kLine[0] + 4 && failed.value == data[0][1]);
+            check("PC", end[1].pc, end[0].pc);
+            check("SR", end[1].sr, end[0].sr);
+            check("SSP", end[1].ssp, end[0].ssp);
+            for (int i = 0; i < 8; i++) check("a data register", end[1].d[i], end[0].d[i]);
+            for (int i = 0; i < 7; i++) check("an address register", end[1].a[i], end[0].a[i]);
+            expect("memory", !memcmp(&memory[1], &memory[0], sizeof memory[0]));
+            bool same = count[1] == count[0];
+            for (int i = 0; same && i < count[0]; i++) same = log[1][i] == log[0][i];
+            expect("the other calls", same);
+            expect("the bus is locked", !mem.locked);
+            regs.ssp = SSP;
+            regs.sr = 0x2700;
+            lines(0x1f, 0); // nothing is lost: all are valid, and the first is dirty
+
+            // Without a bus error
+            setUp(0x00002);
+            device = Device{access.kind, access.at, write != 0, false, false, NOT_CALLED, -1, 0};
+            mem.device = callback;
+            access.run();
+            mem.device = nullptr;
+            check("the function without a bus error", (unsigned)device.state, RETURNED_TRUE);
+            check("PC", regs.pc, end[0].pc);
+            check("the memory that the device reads", device.memory, data[0][1]);
+            regs.ssp = SSP;
+            regs.sr = 0x2700;
+            lines(write ? 0x1e : 0x1f, 1);
+            cases += 2;
+        }
+    }
+
+    title = "the device calls busError() after a snoop that failed"; // the access that was running fails
+    for (int write = 0; write < 2; write++) {
+        for (int store32 = 0; store32 < 2; store32++) {
+            setUp(0x00002);
+            device = Device{store32 ? 'w' : 'r', NC, write != 0, true, true, NOT_CALLED, -1, 0};
+            mem.device = callback;
+            if (store32)
+                store(NC, 1);
+            else
+                load(NC);
+            mem.device = nullptr;
+            check("the function", (unsigned)device.state, RETURNED_FALSE);
+            Frame f;
+            if (faulted("the access", f)) {
+                check("SSW", f.ssw, store32 ? 0x0005 : 0x0105); // RW, TM
+                check("fault address", f.fa, NC);
+            }
+            regs.ssp = SSP;
+            lines(0x1f, 0);
+            cases++;
+        }
+    }
+}
 
 void testOther() {
     title = "fast pages";
@@ -250,43 +401,6 @@ void testOther() {
             }
         }
         check("lines that stay", stay[1], stay[0]);
-    }
-
-    title = "a snoop in a callback"; // the write that starts the device calls it
-    for (int write = 0; write < 2; write++) {
-        for (int bad = 0; bad < 2; bad++) {
-            setUp(0x0000f);
-            deviceWrites = write != 0;
-            deviceState = NOT_CALLED;
-            mem.device = [](uint32_t a) {
-                if (a != NC) return;
-                deviceState = CALLED;
-                const bool ok = deviceWrites ? cpu.cacheSnoopWrite(kLine[0], 8) : cpu.cacheSnoopRead(kLine[0], 8);
-                deviceState = ok ? RETURNED_TRUE : RETURNED_FALSE;
-                deviceMemory = in(kLine[0] + 4);
-            };
-            mem.failAt = bad ? 2 : -1; // the call after the write to the device
-            store(NC, 1);
-            mem.device = nullptr;
-            if (!bad) {
-                check("the function", (unsigned)deviceState, RETURNED_TRUE);
-                check("PC", regs.pc, CODE + 2);
-                check("the memory that the device reads", deviceMemory, data[0][1]);
-                check("the line", present(kLine[0]), !write);
-                continue;
-            }
-            // It does not return, and the write to the device ends with the bus error (README)
-            check("the function", (unsigned)deviceState, CALLED);
-            Frame f;
-            if (faulted("the write to the device", f)) {
-                check("SSW", f.ssw, 0x0005);
-                check("fault address", f.fa, NC);
-            }
-            regs.ssp = SSP;
-            check("the data", load(kLine[0] + 4), data[0][1]);
-            none("the line became invalid");
-            expect("the line is clean", cpu.hasDirtyCacheLines());
-        }
     }
 
     title = "instruction words that are fetched already";
@@ -449,6 +563,7 @@ int main() {
     cpu.set68040(&unit, &fpu);
     testRanges();
     testBusErrors();
+    testCallbacks();
     testOther();
     testDisabled();
     for (uint32_t seed = 1; seed <= 8; seed++) testRandom(seed * 7919);
