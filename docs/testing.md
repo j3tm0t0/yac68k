@@ -123,7 +123,7 @@ cd build && ctest
   The rows that look like misprints of the manual are listed in the test.
 - `m68060_timing_rules_test` (with `YAC68K_WITH_68060`): the clocks of the 68060 core against these tables and the
   rules of section 10, written without reading the core: each row and addressing mode with hits, the misses of 10.3 with
-  0 to 3 wait states, misaligned operands, exceptions, and random programs with ESS on and off (pairs and stalls), also
+  0 to 3 wait states, misaligned operands, exceptions, the FPU beside the integer unit, and random programs with ESS on and off (pairs and stalls), also
   with `saveState()` and `loadState()` between two instructions. Where the manual is open it accepts both answers.
   Arguments: the number of programs and the first one.
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written

@@ -19,7 +19,12 @@
 // index that MOVE.L <mem>,An has loaded stalls 1 clock as .L*1 or .L*4, else 3; the rest of a line fill holds up only
 // what needs the bus, not a hit.
 //
-// Not tested: the FPU, PLPA and LPSTOP with wait states, what the 68060 leaves to software, and the time that a write
+// - whether FMOVE of FPCR takes the 3 clocks of a long word in addition to its row
+//
+// The manual gives FNOP no time: the test takes that of FBF, whose encoding it has. It takes 10-8 to mean that an FP
+// instruction holds the OEP for one clock and goes on beside the integer instructions until its time is over.
+//
+// Not tested: PLPA and LPSTOP with wait states, what the 68060 leaves to software, and the time that a write
 // in the store buffer costs a later access (only that it costs some).
 #include <stdint.h>
 #include <stdio.h>
@@ -1477,6 +1482,350 @@ void testExamples() {
     m->superscalar(false);
 }
 
+// --- The FPU: Tables 10-4 and 10-25, the exceptions of 10-26
+
+enum Format { FL, FS, FX, FP_PACKED, FW, FD, FB }; // the codes of the source specifier
+const int kFormatSize[] = {4, 4, 12, 12, 2, 8, 1};
+
+void resetFpu(uint32_t fpcr = 0) {
+    m68k::M68060FpuRegisters f;
+    memset(&f, 0, sizeof f);
+    for (m68k::FpuExtended& x : f.fp) {
+        x.signExp = 0x3fff; // 1.5
+        x.mant = 0xc000000000000000u;
+    }
+    f.fpcr = fpcr;
+    if (!m->fpu.setRegisters(f)) check("FPU", "registers accepted", 0, 1);
+}
+
+uint32_t fpcr = 0; // for fpu()
+int trapped;       // the vector that the last fpu() has come to, or 0
+
+// The clocks of w (count instructions) and a NOP, which waits for the end of the FPU's work, less those of the NOP: so
+// it does not matter which of the steps has the clocks. If an exception is due, there is no NOP
+int fpu(const Words& w, int count = 1) {
+    int sum = 0;
+    if (m->fpu.pendingException()) m->execute({0xf327}); // FSAVE -(A7) takes it away
+    m->load(join(w, {kNop}));
+    for (int pass = 0; pass < 2; pass++) {
+        resetFpu(fpcr);
+        m->begin();
+        m->bus.calls = 0;
+        sum = 0;
+        for (int i = 0; i < count; i++) sum += m->cpu.step();
+        trapped = m->vector();
+        if (!trapped) sum += m->cpu.step() - clocksOf(row(MISCELLANEOUS, "NOP").cells[0]);
+        // The handler must be in the instruction cache, too
+        for (int i = 0; i < 2 && !pass; i++) m->cpu.step();
+    }
+    return sum;
+}
+
+void fpSingle(const std::string& name, const Words& w, int want, int alternative = -1, int count = 1) {
+    const int got = fpu(w, count);
+    char text[80] = "";
+    for (size_t i = 0; i < w.size() && i < 8; i++) snprintf(text + 5 * i, 6, " %04x", w[i]);
+    check(name + text, "clocks", got, got == alternative ? got : want);
+    check(name + text, "bus cycles with hits", m->bus.calls, 0);
+    check(name + text, "vector", trapped, expected);
+}
+
+// 2 in a format, at an address
+void putTwo(Format f, uint32_t a) {
+    static const uint8_t kTwo[7][12] = {{0, 0, 0, 2}, {0x40}, {0x40, 0, 0, 0, 0x80}, {0}, {0, 2}, {0x40}, {2}};
+    for (int i = 0; i < kFormatSize[f]; i++) m->bus.put(a + (uint32_t)i, 1, kTwo[f][i]);
+}
+// The FPU's operand at kAt. D1, the index, is 8, so that a double-precision operand is aligned in each mode
+Ea fpAt(Mode mode, Format f) {
+    Ea e = at(mode, 1, 4, 1);
+    if (mode == PCINDEX) e.ext[0] = (uint16_t)(e.ext[0] - 4);
+    if (mode == IMM) {
+        e.ext = f == FL ? Words{0, 2} : f == FS ? Words{0x4000, 0} : f == FD ? Words{0x4000, 0, 0, 0} : Words{2};
+    }
+    return e;
+}
+uint32_t addressOf(Mode mode, Format f) {
+    const uint32_t a1 = m->start.a[1];
+    switch (mode) {
+    case PRE: return a1 - (uint32_t)kFormatSize[f];
+    case D16: return a1 + 0x20;
+    case INDEX: case FULL: return a1 + 0x28;
+    case ABSW: case ABSL: case PC16: return kData + 0x220;
+    case PCINDEX: return kNear;
+    case PCFULL: return kData + 0x228;
+    case MEMORY_INDIRECT: return m->bus.get(kPointers + 0x20, 4);
+    default: return a1;
+    }
+}
+
+void testFpuTimes() {
+    static const struct {
+        const char* row;
+        int opmode;
+    } kOps[] = {
+        {"FABS", 0x18}, {"FDABS", 0x5c}, {"FSABS", 0x58}, {"FADD", 0x22}, {"FDADD", 0x66}, {"FSADD", 0x62},
+        {"FCMP", 0x38}, {"FDIV", 0x20}, {"FDDIV", 0x64}, {"FSDIV", 0x60}, {"FMOVE ,FPx", 0x00},
+        {"FDMOVE ,FPx", 0x44}, {"FSMOVE ,FPx", 0x40}, {"FINT", 0x01}, {"FINTRZ", 0x03}, {"FSGLDIV", 0x24},
+        {"FSGLMUL", 0x27}, {"FMUL", 0x23}, {"FDMUL", 0x67}, {"FSMUL", 0x63}, {"FNEG", 0x1a}, {"FDNEG", 0x5e},
+        {"FSNEG", 0x5a}, {"FSUB", 0x28}, {"FDSUB", 0x6c}, {"FSSUB", 0x68}, {"FTST", 0x3a}, {"FSQRT", 0x04},
+        {"FSSQRT", 0x41}, {"FDSQRT", 0x45},
+    };
+    for (const auto& o : kOps) { // FP1 to FP0
+        fpSingle(std::string(o.row) + " FPn", {0xf200, (uint16_t)(1 << 10 | o.opmode)},
+                 clocksOf(row(FPU, o.row).cells[0]));
+    }
+    for (Format f : {FL, FS, FX, FW, FD, FB}) {
+        const int integer = f == FL || f == FW || f == FB ? 3 : 0, extended = f == FX ? 2 : 0;
+        const std::string format = std::string(1, "LSXPWDB"[f]);
+        for (int i = 0; i < kModes; i++) {
+            const Mode e = (Mode)i;
+            if (e == AN || (e == DN && (f == FX || f == FD)) || (e == IMM && f == FX)) continue;
+            m->start.d[1] = 8;
+            m->start.d[3] = f == FS ? 0x40000000 : 2;
+            const Ea a = fpAt(e, f);
+            if (isMemory(e)) {
+                m->bus.put(kPointers + 0x20, 4, kData + 0x280);
+                putTwo(f, addressOf(e, f));
+                m->warm();
+            }
+            const int add = integer + extended + (e == IMM && f == FD ? 1 : 0);
+            for (const auto& o : kOps) {
+                fpSingle(std::string(o.row) + "." + format + " " + kModeNames[e],
+                         join({(uint16_t)(0xf200 | a.field), (uint16_t)(0x4000 | f << 10 | o.opmode)}, a.ext),
+                         cell(row(FPU, o.row), FPU_COLUMNS, e) + add);
+            }
+            if (e == IMM || isPc(e)) continue;
+            // Note 2 of the format is for the "external operand": also for a destination
+            fpSingle("FMOVE." + format + " FP0, " + kModeNames[e],
+                     join({(uint16_t)(0xf200 | a.field), (uint16_t)(0x6000 | f << 10)}, a.ext),
+                     cell(row(FPU, "FMOVE FPy,"), FPU_COLUMNS, e) + add);
+        }
+    }
+    // Control registers. FPCR, FPSR and FPIAR are always long: the 3 clocks for a long word are open here, but one
+    // answer has to be that of all modes
+    int with = 0, without = 0;
+    for (int i = 0; i < kModes; i++) {
+        const Mode e = (Mode)i;
+        if (e == AN) continue;
+        m->start.d[1] = 8;
+        m->start.d[3] = 0;
+        Ea a = fpAt(e, FL);
+        if (e == IMM) a.ext = {0, 0};
+        if (isMemory(e)) {
+            m->bus.put(kPointers + 0x20, 4, kData + 0x280);
+            m->bus.put(addressOf(e, FL), 4, 0);
+            m->warm();
+        }
+        for (int store = 0; store < 2; store++) {
+            if (store && (e == IMM || isPc(e))) continue;
+            const char* name = store ? "FMOVE FPCR," : "FMOVE ,FPCR";
+            const int want = cell(row(FPU, name), FPU_COLUMNS, e);
+            const Words w = join({(uint16_t)(0xf200 | a.field), (uint16_t)(store ? 0xb000 : 0x9000)}, a.ext);
+            fpSingle(std::string(name) + " " + kModeNames[e], w, want, want + 3);
+            (fpu(w) == want ? without : with)++;
+        }
+    }
+    check("FMOVE of FPCR", "the 3 clocks for a long word in some modes only", with && without, 0);
+    // FMOVEM. Of control registers, FSAVE and FRESTORE the table has only (An)
+    for (int i = 0; i < kModes; i++) {
+        const Mode e = (Mode)i;
+        if (!isMemory(e)) continue;
+        m->start.d[1] = 8;
+        const Ea a = fpAt(e, FX);
+        for (uint32_t x = kData; x < kDataEnd; x += 12) putTwo(FX, x); // any value will do
+        m->bus.put(kPointers + 0x20, 4, kData + 0x280);
+        m->warm();
+        for (int mask : {0x01, 0x70, 0xff}) {
+            const int n = mask == 1 ? 1 : mask == 0x70 ? 3 : 8;
+            if (e != PRE) {
+                fpSingle(std::string("FMOVEM ,FPx ") + kModeNames[e],
+                         join({(uint16_t)(0xf200 | a.field), (uint16_t)(0xd000 | mask)}, a.ext),
+                         cell(row(FPU, "FMOVEM ,FPx"), FPU_COLUMNS, e, n));
+            }
+            if (e != POST && !isPc(e)) {
+                fpSingle(std::string("FMOVEM FPy, ") + kModeNames[e],
+                         join({(uint16_t)(0xf200 | a.field), (uint16_t)((e == PRE ? 0xe000 : 0xf000) | mask)}, a.ext),
+                         cell(row(FPU, "FMOVEM FPy,"), FPU_COLUMNS, e, n));
+            }
+        }
+    }
+    resetRegisters();
+    fillData(0); // zero is good for FPCR and FPSR, and a NULL frame
+    for (int list : {0x1800, 0x1c00}) {
+        fpSingle("FMOVEM ,FPxR", {0xf211, (uint16_t)(0x8000 | list)}, clocksOf(row(FPU, "FMOVEM ,FPxR").cells[2]));
+        fpSingle("FMOVEM FPxR,", {0xf211, (uint16_t)(0xa000 | list)}, clocksOf(row(FPU, "FMOVEM FPxR,").cells[2]));
+        fillData(0);
+    }
+    fpSingle("FRESTORE (A1)", {0xf351}, clocksOf(row(FPU, "FRESTORE").cells[2]));
+    fpSingle("FSAVE (A1)", {0xf311}, clocksOf(row(FPU, "FSAVE").cells[2]));
+
+    // FBT and FBF; FBcc as Bcc with EBC (a choice). FNOP is FBF to the next instruction
+    for (int ebc = 0; ebc < 2; ebc++) {
+        m->control(kCaches | (ebc ? kEbc : 0));
+        for (int back = 0; back < 2; back++) {
+            for (int taken = 0; taken < 2; taken++) {
+                const int c = !ebc ? (back ? BACKWARD_TAKEN : FORWARD_TAKEN) + !taken
+                              : back != taken ? MISPREDICTED : taken ? PREDICTED_TAKEN : PREDICTED_NOT_TAKEN;
+                const uint16_t d = back ? 0xffe0 : 32;
+                const std::string n = std::string(ebc ? "FBcc, EBC" : "FBcc") + (back ? ", backward" : ", forward") +
+                                      (taken ? ", taken" : ", not taken");
+                const uint16_t op = taken ? 0xf28f : 0xf280;
+                fpSingle(n, {op, d}, clocksOf(row(BRANCH, "FBcc").cells[c]));
+                fpSingle(n, {(uint16_t)(op | 0x40), (uint16_t)(back ? 0xffff : 0), d},
+                         clocksOf(row(BRANCH, "FBcc").cells[c]));
+            }
+        }
+    }
+    m->control(kCaches);
+    fpSingle("FNOP", {0xf280, 0}, clocksOf(row(BRANCH, "FBcc").cells[FORWARD_NOT_TAKEN]));
+
+    // Operands of 64 bits are aligned at a multiple of 8, those of 96 bits at a multiple of 4 (10.2, 5.)
+    for (uint32_t offset = 0; offset < 16; offset += 2) {
+        for (Format f : {FS, FD, FX}) {
+            const uint32_t boundary = f == FD ? 8 : 4;
+            m->start.a[1] = kData + 0x100 + offset;
+            putTwo(f, m->start.a[1]);
+            m->warm();
+            const std::string n = std::string(1, "LSXPWDB"[f]) + " at " + std::to_string(offset);
+            const int base = f == FX ? 2 : 0, mis = offset % boundary != 0;
+            fpSingle("FMOVE ,FP0 " + n, {0xf211, (uint16_t)(0x4000 | f << 10)},
+                     clocksOf(row(FPU, "FMOVE ,FPx").cells[2]) + base + (mis ? MISALIGNED_READ : 0));
+            fpSingle("FMOVE FP0, " + n, {0xf211, (uint16_t)(0x6000 | f << 10)},
+                     clocksOf(row(FPU, "FMOVE FPy,").cells[2]) + base + (mis ? MISALIGNED_WRITE : 0));
+        }
+    }
+    resetRegisters();
+}
+
+// 10-8: the integer unit goes on beside an FP instruction of several clocks. The next FP instruction waits for its end
+void testFpuOverlap() {
+    fillData(0);
+    static const struct {
+        const char* row;
+        int opmode;
+    } kLong[] = {{"FADD", 0x22}, {"FDIV", 0x20}, {"FSQRT", 0x04}};
+    const uint16_t move = 2 << 10 | 3 << 7; // FMOVE.X FP2,FP3
+    for (const auto& o : kLong) {
+        const int time = clocksOf(row(FPU, o.row).cells[0]), next = clocksOf(row(FPU, "FMOVE ,FPx").cells[0]);
+        const Words first = {0xf200, (uint16_t)(1 << 10 | o.opmode)};
+        for (int n : {0, 1, 2, 5, 36, 80}) {
+            for (int load = 0; load < 2; load++) { // ADD.L D1,D2 or MOVE.L (A1),D2
+                Words w = first;
+                for (int i = 0; i < n; i++) w.push_back(load ? 0x2411 : 0xd481);
+                const std::string name =
+                    std::string(o.row) + " and " + std::to_string(n) + (load ? " MOVE.L" : " ADD.L") + ", ";
+                // The first one takes the OEP for one clock
+                fpSingle(name + "NOP", w, std::max(time, 1 + n), -1, 1 + n);
+                fpSingle(name + "FMOVE", join(w, {0xf200, move}), std::max(time, 1 + n) + next, -1, 2 + n);
+                fpSingle(name + "FNOP", join(w, {0xf280, 0}),
+                         std::max(time, 1 + n) + clocksOf(row(BRANCH, "FBcc").cells[FORWARD_NOT_TAKEN]), -1, 2 + n);
+            }
+        }
+    }
+    // Pairs with ESS: an FP instruction lets an integer instruction go beside it, but not with an FP register,
+    // immediate data or an extended-precision operand in memory as its source (note 1 of Table 10-4)
+    m->superscalar(true);
+    putTwo(FX, m->start.a[1]);
+    m->warm();
+    static const struct {
+        const char* name;
+        Words words;
+        int second;
+    } kPairs[] = {
+        {"FMOVE.S (A1),FP0; ADD.L D1,D2", {0xf211, 0x4400, 0xd481}, 0},
+        {"FMOVE.D (A1),FP0; ADD.L D1,D2", {0xf211, 0x5400, 0xd481}, 0},
+        {"FMOVE.S (A1),FP0; MOVE.L (A2),D2", {0xf211, 0x4400, 0x2412}, 1},
+        {"FMOVE.X (A1),FP0; ADD.L D1,D2", {0xf211, 0x4800, 0xd481}, 1},
+        {"FMOVE.X FP1,FP0; ADD.L D1,D2", {0xf200, 0x0400, 0xd481}, 1},
+        {"FMOVE.S #2,FP0; ADD.L D1,D2", {0xf23c, 0x4400, 0x4000, 0, 0xd481}, 1},
+        {"FTST.S (A1); ADD.L D1,D2", {0xf211, 0x443a, 0xd481}, 0},
+        {"FNOP; ADD.L D1,D2", {0xf280, 0, 0xd481}, 1},
+        {"FMOVE.S (A1),FP0; SWAP D2", {0xf211, 0x4400, 0x4842}, 1},
+    };
+    for (const auto& x : kPairs) {
+        resetFpu();
+        check(x.name, "clocks of the second", m->measure(x.words, 2)[1], x.second);
+    }
+    // An integer instruction before it, which no FP instruction goes beside
+    resetFpu();
+    check("ADD.L D1,D2; FMOVE.S (A1),FP0", "clocks of the second", m->measure({0xd481, 0xf211, 0x4400}, 2)[1],
+          clocksOf(row(FPU, "FMOVE ,FPx").cells[2]));
+    m->superscalar(false);
+    resetRegisters();
+}
+
+void testFpuExceptions() {
+    fillData(0);
+    for (uint32_t v = 48; v < 56; v++) m->bus.put(kHandlers + 16 * v, 2, 0xf327); // FSAVE -(A7), for fpu()
+    // Before the next FP instruction, whose time in the OEP is in that of the exception. FP0 is 1.5
+    static const struct {
+        const char* row;
+        int vector;
+        uint32_t enable;
+        Words words;
+        int time; // of the instruction with the exception
+    } kPre[] = {
+        // FDIV.L D2,FP0 with D2 = 0; FMOVE.X FP2,FP3
+        {"FP Divide By Zero", 50, 0x400, {0xf202, 0x4020, 0xf200, 0x0980}, 39 + 3},
+        // FSQRT.L D1,FP0 with D1 = -1
+        {"FP Operand Error", 52, 0x2000, {0xf201, 0x4004, 0xf200, 0x0980}, 70 + 3},
+        // FDIV.L D3,FP0 with D3 = 7
+        {"FP Inexact Result", 49, 0x200, {0xf203, 0x4020, 0xf200, 0x0980}, 39 + 3},
+        // FADD.S D4,FP0 with a signaling NAN
+        {"FP Signaling NAN", 54, 0x4000, {0xf204, 0x4422, 0xf200, 0x0980}, 5},
+        // FADD.D (A1),FP0 with a denormalized number
+        {"FP Unimplemented Data Type", 55, 0, {0xf211, 0x5422, 0xf200, 0x0980}, 3},
+    };
+    m->start.d[1] = 0xffffffff;
+    m->start.d[2] = 0;
+    m->start.d[3] = 7;
+    m->start.d[4] = 0x7fa00000;
+    m->bus.put(m->start.a[1], 4, 0);
+    m->bus.put(m->start.a[1] + 4, 4, 1);
+    m->warm();
+    for (const auto& x : kPre) {
+        fpcr = x.enable;
+        expected = x.vector;
+        fpSingle(std::string(x.row) + ", before the next one", x.words,
+                 x.time + clocksOf(row(EXCEPTION, x.row).cells[0]), -1, 2);
+    }
+    // After the instruction itself: FMOVE to memory. Note 4: with its time less 1
+    m->start.d[1] = 4;
+    fpcr = 0x200; // FMOVE.L FP0,(A1): 1.5 is not exact
+    expected = 49;
+    fpSingle("FP Inexact Result, after FMOVE.L FP0,(A1)", {0xf211, 0x6000},
+             clocksOf(row(EXCEPTION, "FP Inexact Result").cells[0]) + clocksOf(row(FPU, "FMOVE FPy,").cells[2]) + 3 -
+                 1);
+    fpcr = 0x8000; // BSUN: FBGT with a NAN in FPSR, which FTST.S of a quiet NAN sets
+    m->start.d[4] = 0x7fc00000;
+    expected = 48;
+    fpSingle("FP Branch on Unordered Condition", {0xf204, 0x443a, 0xf292, 32},
+             clocksOf(row(FPU, "FTST").cells[1]) +
+                 clocksOf(row(EXCEPTION, "FP Branch on Unordered Condition").cells[0]),
+             -1, 2);
+    fpcr = 0;
+    expected = 60;
+    fpSingle("Unimplemented EA, FMOVEM.X (A1),D1", {0xf211, 0xd810},
+             clocksOf(row(EXCEPTION, "Unimplemented EA").cells[0]));
+    expected = 11;
+    fpSingle("Nonsupported FP, FSIN", {0xf200, 0x000e}, clocksOf(row(EXCEPTION, "Nonsupported FP").cells[0]));
+    for (uint32_t v = 48; v < 56; v++) m->bus.put(kHandlers + 16 * v, 2, kNop);
+    m->execute({}); // the instruction cache does not see put()
+    expected = 0;
+    resetRegisters();
+}
+
+void testFpu() {
+    resetFpu();
+    m->load({0xf200, 0x0418}); // FABS.X FP1,FP0
+    m->begin();
+    m->cpu.step();
+    if (!check("FPU", "a core with FP instructions", m->vector(), 0)) return;
+    testFpuTimes();
+    testFpuOverlap();
+    testFpuExceptions();
+}
+
 // --- 10.3, and misaligned operands
 
 void testMisses() {
@@ -1706,6 +2055,8 @@ int main(int argc, char** argv) {
     fillData(0x00040004);
     testBranches();
     testExceptions();
+    fillData(0x00040004);
+    testFpu();
     fillData(0x00040004);
     testExamples();
     testIndexes();
