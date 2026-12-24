@@ -756,7 +756,7 @@ void atc() {
     CHECK(searched(2), "FC 1: search");
 }
 
-// ---- The time of a table search: 3 clocks for each of its bus cycles, on top of the instruction (README) ----
+// ---- The time of a table search, on top of the instruction: the formula of UM30 11-54 / 11-55 (README) ----
 void searchTime() {
     enum { READ, FAULT, PREFETCH };
     for (int kind : {READ, FAULT, PREFETCH}) {
@@ -785,11 +785,13 @@ void searchTime() {
             r.cpu.saveState(st);
             overlap[hit] = st.overlap;
         }
-        const unsigned long long search = kind == PREFETCH ? 12 : 6;
+        // 7 + 8 + 8, and two short descriptors of 3 + bus each, where bus is 3: the cycles are asynchronous (the default
+        // bus class; UM30 7-28). The prefetch has two searches
+        const unsigned long long search = (kind == PREFETCH ? 2 : 1) * (7 + 8 + 8 + 2 * (3 + 3));
         CHECK(clocks[0] == clocks[1] + search, "%s: %llu clocks, without the search %llu", names[kind], clocks[0],
               clocks[1]);
-        if (kind == PREFETCH) // the search after the push ends its overlap
-            CHECK(overlap[0] == 0 && overlap[1] == 1, "%s: overlap %d, %d", names[kind], overlap[0], overlap[1]);
+        if (kind == PREFETCH) // the search does not change the tail: JSR's 0, and the wait state of its push (11-19)
+            CHECK(overlap[0] == 1 && overlap[1] == 1, "%s: overlap %d, %d", names[kind], overlap[0], overlap[1]);
     }
 }
 
