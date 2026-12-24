@@ -423,6 +423,14 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68030_dcache_test tests/m68030/dcache_test.cpp)
     target_link_libraries(yac68k_m68030_dcache_test PRIVATE yac68k::yac68k)
     add_test(NAME m68030_dcache_test COMMAND yac68k_m68030_dcache_test)
+    # Bus and address errors of the MC68030: the frames, RTE, double bus faults, faults of the MMU
+    add_executable(yac68k_m68030_fault_test tests/m68030/fault_test.cpp)
+    target_link_libraries(yac68k_m68030_fault_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_fault_test COMMAND yac68k_m68030_fault_test)
+    # Each bus cycle of many programs fails in turn, and RTE continues them; paging
+    add_executable(yac68k_m68030_continuation_test tests/m68030/continuation_test.cpp)
+    target_link_libraries(yac68k_m68030_continuation_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_continuation_test COMMAND yac68k_m68030_continuation_test)
     # The MC68EC030
     add_executable(yac68k_m68030_ec_test tests/m68030/ec_test.cpp)
     target_link_libraries(yac68k_m68030_ec_test PRIVATE yac68k::yac68k)

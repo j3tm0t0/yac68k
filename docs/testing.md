@@ -186,6 +186,14 @@ cd build && ctest
   class, a fast page and `Bus::cacheInhibit()` for both caches, and bursts of both caches: `BusClass::termination`,
   the wrap order, when CBREQ is asserted, operands inside and across lines, a fast page, CIIN on the first part of an
   operand and on each later cycle of a burst, a bus error on each cycle, and nothing invalidated without a bus cycle
+- `m68030_fault_test` (with `YAC68K_WITH_68030`): the 68030's bus and address errors, from the User's Manual: the
+  fields of the frames $A and $B, with logical addresses; what the handler supplies in the input buffer and the stage
+  images; skipped and used prefetch faults; which faults halt the processor and which are ordinary bus errors in another
+  exception; RTE's checks of the frame; failed table searches; a paging handler as a program; bursts.
+- `m68030_continuation_test` (with `YAC68K_WITH_68030`): each Bus call of 45 programs fails in turn, on every port width
+  and alignment, with and without the MMU and the caches, and after RTE (the CPU runs the cycle again, or the handler
+  did it) registers, memory and the later bus cycles are those of the run without the fault. Then all pages of the
+  program are absent or write-protected, and a handler finds them by the frame alone.
 - `m68030_fast_path_test` (with `YAC68K_WITH_68030`): random programs with and without the fast path of translated
   accesses: after each instruction the same registers, clocks, ATC entries, history bits and Bus calls, and the
   same memory at the end. The programs change TC, TT0, TT1 and the root pointers
