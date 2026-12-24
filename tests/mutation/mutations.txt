@@ -117,9 +117,9 @@
 
 [MOVEM to memory: A3 instead of A1]
 - uint32_t v = r < 8 ? d_[r] : a_[r - 8];
-- write
+- writeRestart
 + uint32_t v = r < 8 ? d_[r] : a_[(r - 8) | (r == 9 ? 2 : 0)];
-+ write
++ writeRestart
 
 [CMPM.L with an odd Ay: Ay increases by 4]
 - a_[ay] += 2;
@@ -273,7 +273,9 @@
 
 [ABCD -(An): wrong stacked PC in a bus error]
 - setFaultPc(pc_ + 4);
+- remember040(ry);
 - a_[ry] -= (ry == 7) ? 2 : 1;
++ remember040(ry);
 + a_[ry] -= (ry == 7) ? 2 : 1;
 
 # The 68020 (M10.1)

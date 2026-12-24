@@ -57,13 +57,14 @@ void CpuCore::setRegisters(const Registers& r) {
         a_[7] = r.usp;
         inactiveSp_ = r.ssp;
     }
+    // 68040: a failed instruction fetch stays, if these are the PC and the words of getRegisters()
+    if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_) failedFetch_ = 0;
     pc_ = r.pc;
     ird_ = r.prefetch[0];
     irc_ = r.prefetch[1];
     holdKey_ = 0; // the next fetch comes from the new PC
     halted_ = stopped_ = false;
     copState_ = COP_NONE; // a coprocessor instruction that waited is given up: the registers say what runs next
-    failedFetch_ = 0;
     updateAttention();
     inGroup0_ = false;
     faultPcSet_ = false;

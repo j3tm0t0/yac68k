@@ -510,7 +510,8 @@ bool start040(m68k::Cpu& cpu) {
   - A write that fails: PC of the next instruction. The instruction is complete, and does not make its other writes on
     the Bus (CAS2, UNPK, a bit field of 3 or 5 bytes).
   - MOVEM, MOVEP and FP instructions that write to memory run again; the write is in the frame, unless it goes to where
-    the frame itself is. For MOVEM the frame has the CM bit and the address, An for (An)+ and -(An).
+    the frame itself is. For MOVEM the frame has the CM bit and the address, An for (An)+ and -(An);
+    other registers that it has loaded already keep their new values.
   - An access of another exception fails: that exception comes again after RTE, without a write-back. After a trace
     exception, or if the write of a traced instruction fails, the CT bit is set.
   - An instruction fetch that fails counts only when the word is needed (UM40 8-6). Until then no further words are

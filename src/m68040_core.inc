@@ -31,6 +31,7 @@ template <int MODEL> bool Core<MODEL>::syncTraced040(uint16_t op) {
 // this then
 template <int MODEL> void Core<MODEL>::addressError040(uint32_t addr) {
     if (writeFaults_) restartPush040(); // src/m68040_fault.inc
+    fpu040_->undo_ = false; // at the odd vector of an FP exception, whose frame is written
     uint16_t old = getSR();
     // RTE to an odd address with a traced user mode: the copy of the loaded SR has S set (UM40 8-20)
     if (curOp_ == 0x4e73 && (old & 0xc000)) old |= 0x2000;
