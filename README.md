@@ -541,9 +541,8 @@ third edition, "UM30"):
   - CI and CD clear all entries of their cache, CEI and CED the long word of CAAR bits 7-2 without a tag compare,
     whatever the enable and freeze bits are; all four read 0. Reset clears all entries and CACR (UM30 6-20). A change
     of model, to the 68030 and from it, clears all entries and keeps the CACR bits that the new model has.
-  - `saveCacheState()` and `loadCacheState()` return false on the 68030 for now (#146). `loadState()` of a 68030 state
-    into a 68030 keeps the entries that the caches hold; clear them with CACR.CI and CD if they do not belong to that
-    state.
+  - `saveCacheState()` and `loadCacheState()` return false on the 68030 for now (#146). `loadState()` empties both
+    caches, as on the 68040 ([saving and restoring state](#saving-and-restoring-state)).
 - The MMU registers TC, CRP, SRP, TT0, TT1 and MMUSR, in `m68k::MmuRegisters` with `getMmuRegisters()` and
   `setMmuRegisters()`. The layouts are those of UM30 Figures 9-35 to 9-38; bits that the manual shows as 0 are 0.
   - `setMmuRegisters()` returns false and changes nothing on another model, for such a bit, and for a register it
@@ -972,10 +971,11 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 - Call them outside `step()`, `run()` and `reset()`.
 - The fast page tables and the Bus pointer are not part of the state. Neither are the MMU registers of the 68030 and the
   68040, and a 68040 state loads only into a `Cpu` that has its two objects ([CPU model](#cpu-model)).
-- **The caches of the 68040 are not in the state yet** (#170). Data in dirty lines, which is not in memory, is lost if
-  you save the CPU and the memory while `hasDirtyCacheLines()` is true. `loadState()` of a 68040 state empties both
-  caches (a choice), so that the CPU reads the memory that you restore and nothing from after the state was saved; it
-  does not write dirty lines to memory. For states that can be saved at any time, the pages of the program have to be
+- **The caches of the 68030 and the 68040 are not in the state yet** (#146, #170). Data in dirty lines of the 68040,
+  which is not in memory, is lost if you save the CPU and the memory while `hasDirtyCacheLines()` is true.
+  `loadState()` of a 68030 or 68040 state empties both caches (a choice), so that the CPU reads the memory that you
+  restore and nothing from after the state was saved; it does not write dirty lines to memory. The 68020's
+  instruction cache keeps its entries, as in 1.1.0. For states that can be saved at any time, the pages of the program have to be
   write-through or noncachable, or the data cache off from the start: turning it off later leaves dirty lines behind.
 - `saveState()` sets `version` to `m68k::CpuState::VERSION` (6) and `model` to the current model. `loadState()` accepts
   versions 4 (1.0.0, a 68000 or 68010 state), 5 (1.1.0, also a 68020 or 68EC020 state) and 6; the fields that a later

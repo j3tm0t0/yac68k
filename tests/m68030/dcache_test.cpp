@@ -484,6 +484,28 @@ void testStale() {
     check(name, "after CD", rd(m.cpu, 4, D32), 0x01020304);
 }
 
+// The caches are not in CpuState: loadState() empties both, so that nothing from after the state was saved is read.
+// Without it, both are stale
+void testLoadState() {
+    for (int load = 0; load < 2; load++) {
+        const char* name = load ? "loadState()" : "no loadState()";
+        Machine m(EI | ED);
+        if (!m.ok) return;
+        m68k::CpuState s;
+        m.cpu.saveState(s);
+        // MOVE.L #$11112222,D0: run() sets the first two words as the prefetch, the third is fetched with the cache.
+        // The instruction first: rd() runs at CODE too and would cache the word before it is written
+        run(m.cpu, {0x203c, 0x1111, 0x2222}, 0);
+        check(name, "first instruction", regs(m.cpu).d[0], 0x11112222);
+        rd(m.cpu, 4, D32);
+        mem.put(D32, 4, 0x01020304);
+        if (load) check(name, "accepted", m.cpu.loadState(s), true);
+        run(m.cpu, {0x203c, 0x1111, 0x3333}, 0);
+        check(name, "instruction", regs(m.cpu).d[0], load ? 0x11113333 : 0x11112222);
+        check(name, "data", rd(m.cpu, 4, D32), load ? 0x01020304 : 0x40414243);
+    }
+}
+
 // A fill for another tag takes the line: the other three long words of the old tag become invalid (UM30 6-6)
 void testReplace() {
     const char* name = "replace";
@@ -906,6 +928,7 @@ int main() {
     testClear();
     testResetAndModel();
     testStale();
+    testLoadState();
     testReplace();
     testBusErrors();
     testRmw();

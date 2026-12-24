@@ -326,6 +326,9 @@ void testCdis() {
     pass(m.cpu);
     check(name, "setCacheDisabled(true)", m.cpu.setCacheDisabled(true), true);
     check(name, "disabled: reads", (unsigned long)pass(m.cpu), 3);
+    check(name, "setCacheDisabled(false)", m.cpu.setCacheDisabled(false), true);
+    check(name, "enabled: the entries", (unsigned long)pass(m.cpu), 0);
+    check(name, "setCacheDisabled(true)", m.cpu.setCacheDisabled(true), true);
     m68k::CpuState s;
     m.cpu.saveState(s);
     check(name, "CpuState::cacheDisabled", s.cacheDisabled, true);
@@ -333,7 +336,8 @@ void testCdis() {
     check(name, "loadState() with cacheDisabled", m.cpu.loadState(s), true);
     check(name, "CDIS restored: reads", (unsigned long)pass(m.cpu), 3);
     check(name, "setCacheDisabled(false)", m.cpu.setCacheDisabled(false), true);
-    check(name, "enabled: the entries", (unsigned long)pass(m.cpu), 0);
+    check(name, "enabled: loadState() emptied the cache", (unsigned long)pass(m.cpu), 3);
+    check(name, "enabled: filled", (unsigned long)pass(m.cpu), 0);
     m68k::CacheState c;
     check(name, "saveCacheState(): not for the 68030 yet", m.cpu.saveCacheState(c), false);
 }

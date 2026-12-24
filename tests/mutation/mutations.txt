@@ -3950,3 +3950,18 @@
 + chargeCycle(c, 4, true);
 + chargeCycle(c, 4, true);
 @ m68040/cache_test
+
+[MC68030 caches: loadState() keeps the entries]
+- if (model_ == Model::M68030) clear030(CACR_CD | CACR_CI);
++ (void)0;
+@ m68030/dcache_test
+
+[MC68030 caches: loadState() keeps the instruction cache]
+- if (model_ == Model::M68030) clear030(CACR_CD | CACR_CI);
++ if (model_ == Model::M68030) clear030(CACR_CD);
+@ m68030/dcache_test
+
+[MC68030 caches: loadState() keeps the data cache]
+- if (model_ == Model::M68030) clear030(CACR_CD | CACR_CI);
++ if (model_ == Model::M68030) clear030(CACR_CI);
+@ m68030/dcache_test
