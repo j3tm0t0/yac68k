@@ -540,7 +540,7 @@ int main() {
             }
         }
     }
-    // A second frame in a run by RTE, before the instruction's -(A7): it goes below the first, which was below that
+    // A second frame in a run by RTE, before the instruction's -(A7): it goes where the first was, below that
     // operand (CMPI.L #,-(A7) in supervisor mode: the read of -(A7) fails, then the immediate's second word)
     {
         Test t = {"CMPI.L #imm,-(A7)", {0x0ca7, 0x1234, 0x5678}, 0, 0};
@@ -558,7 +558,7 @@ int main() {
             Registers q; cpu.getRegisters(q);
             uint32_t sp = q.ssp;
             cases++;
-            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || sp + 92 > (gSspHigh | 0x7ffc)) { printf("  -(A7) second $B: first $B pc %x sp %x\n", q.pc, sp); fails++; continue; }
+            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || sp + 92 != (gSspHigh | 0x7ffc)) { printf("  -(A7) second $B: first $B pc %x sp %x\n", q.pc, sp); fails++; continue; }
             const uint32_t first = sp;
             if (!df) {
                 b.w32(sp + 0x2c, 0x12345678);
@@ -691,6 +691,26 @@ int main() {
             cpu.step();
             cpu.getRegisters(q);
             if (q.pc != ref.pc || q.sr != ref.sr || q.ssp != ref.ssp) { printf("  CMPI -(A7) from SSP 0 (DF %d): pc %x/%x sr %x/%x ssp %x/%x\n", df, q.pc, ref.pc, q.sr, ref.sr, q.ssp, ref.ssp); fails++; }
+        }
+    }
+    // RTE of $B takes the changes that the handler made to the stacked SR: X, the mask, M (the rest of the run with
+    // them; S stays set: the frame was on the ISP, and with M set the MSP is the SP after RTE)
+    for (int df = 0; df < 2; df++) {
+        Test t = {"MOVE.L (A0),D1", {0x2210}, 0, 0};
+        setup(t, 0x2700, 32);
+        b.failAt = 1; b.dataCalls = 0;
+        cpu.step();
+        Registers q; cpu.getRegisters(q);
+        const uint32_t sp = q.ssp;
+        cases++;
+        if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008) { printf("  stacked SR: no $B, pc %x\n", q.pc); fails++; continue; }
+        if (!df) { b.w32(sp + 0x2c, b.r32(0x20000)); b.w16(sp + 0xa, b.r16(sp + 0xa) & ~0x100); }
+        b.w16(sp, (uint16_t)((b.r16(sp) & ~0x0700) | 0x1310)); // M, mask 3, X
+        cpu.step();
+        cpu.getRegisters(q);
+        ControlRegisters c; cpu.getControlRegisters(c);
+        if (q.pc != 0x1002 || (q.sr & 0xff10) != 0x3310 || q.d[1] != b.r32(0x20000) || c.isp != 0x8000 || q.ssp != 0x9000) {
+            printf("  stacked SR (DF %d): pc %x sr %x d1 %x isp %x ssp %x\n", df, q.pc, q.sr, q.d[1], c.isp, q.ssp); fails++;
         }
     }
     // An extension word that the instruction takes from IRC without readExt(), whose fetch failed: $B before it is used

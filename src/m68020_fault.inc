@@ -351,6 +351,14 @@ template <int MODEL> bool Core<MODEL>::pipeBoundary020() {
     return false;
 }
 
+// The 12 bits of an SR (T1 T0 S M, I2-I0, X N Z V C) in 12 bits, for the internal word at +$36
+template <int MODEL> uint16_t Core<MODEL>::packSR020(uint16_t sr) {
+    return (uint16_t)((sr >> 12) << 8 | ((sr >> 8) & 7) << 5 | (sr & 0x1f));
+}
+template <int MODEL> uint16_t Core<MODEL>::unpackSR020(uint16_t w) {
+    return (uint16_t)(((w >> 8) & 0xf) << 12 | ((w >> 5) & 7) << 8 | (w & 0x1f));
+}
+
 // MOVEM to registers run by RTE of $B (or after a deferred fetch fault) that faults before it has taken its resume state
 // (an extension word, the fetch of the next long word): that state stays, as if the fault were in its transfers. The
 // registers it had loaded are not loaded again, and their completed reads are still counted
@@ -611,7 +619,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     w[0x30 / 2] = (uint16_t)(part >> 16);
     w[0x32 / 2] = (uint16_t)part;
     w[0x34 / 2] = (uint16_t)(pc_ + 2 - instr); // kind 5: the length of the instruction (its extension words read)
-    w[0x36 / 2] = FRAME_B_VERSION << 12;
+    w[0x36 / 2] = (uint16_t)(FRAME_B_VERSION << 12 | packSR020(old)); // the SR at +$00 as stacked: what RTE sees changed
     int k = 0x38 / 2;
     if (kind == 4) {
         w[k++] = (uint16_t)(movemBase_ >> 16);
@@ -707,7 +715,9 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     }
     idle(4);
     const uint32_t instr = (uint32_t)w[0x14 / 2] << 16 | w[0x16 / 2];
-    const uint16_t startSr = w[0x1c / 2];
+    // The SR at the start, with the changes that the handler made to the stacked SR (+$00): RTE restores the state
+    // from the frame (UM 6.4)
+    const uint16_t startSr = (uint16_t)(w[0x1c / 2] ^ ((w[0] ^ unpackSR020(w[0x36 / 2])) & 0xf71f));
     a_[7] = sp + FRAME_B_SIZE + ((uint32_t)w[0x20 / 2] << 16 | w[0x22 / 2]);
     const bool df = (ssw & 0x0100) != 0;
     if (kind == 5 && !df) { // the handler did the whole read-modify-write instruction: go on after it

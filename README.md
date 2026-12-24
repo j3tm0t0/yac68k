@@ -456,7 +456,8 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     (this is not kept).
   - The words that the manual calls internal (+$08, +$14, +$1C to +$22, +$28 to +$2A, +$30 to +$34, +$36 bits 11-0
     and +$38 to +$5B) are this library's own: the state of the instruction, its log of up to 9 long words of reads, and the change
-    of the SP. Bits 15-12 of +$36 hold version 1; RTE of a $B frame of another version, or with values that do not fit,
+    of the SP. Bits 15-12 of +$36 hold version 1, bits 11-0 the SR stacked at +$00 (so that RTE runs the
+    instruction with the changes that the handler made there); RTE of a $B frame of another version, or with values that do not fit,
     is a format error. An instruction whose log does not fit takes the format error at its RTE, except RTE, which
     runs again from its start. A fault in exception processing (writing a frame, reading a vector) stacks $B with the
     PC of the instruction it was for; RTE goes back there (and takes the trace again if that was the one).

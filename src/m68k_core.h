@@ -349,6 +349,8 @@ public:
     void deferFetch020(uint32_t addr, int fc);
     void rerunFetch020();
     void keepMovem020();
+    static uint16_t packSR020(uint16_t sr);
+    static uint16_t unpackSR020(uint16_t w);
     uint32_t operandAddr020(uint32_t addr, int skip) const;
     void frameA020(int vector, uint16_t ssw);
     [[noreturn]] void fault020(int vector, uint32_t addr, bool write, int fc, uint16_t old);
