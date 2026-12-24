@@ -18,8 +18,9 @@ all include/yac68k/m68k.h never-true@074 1 return stopped_ && !halted_ && !(ipl_
 
 # The placement operator delete of CpuCore, ExtDetail and ExtHeader pairs with their placement operator new (MSVC
 # warns, C4291, about a placement new without one). It would run only if a constructor threw during the placement
-# new, and the core has no exceptions.
-all include/yac68k/m68k.h line 1-3 static void operator delete(void*, void*) noexcept {}
+# new, and the core has no exceptions. DirectCache's (the third in the file) has no code: its type is trivial, so no
+# constructor can throw.
+all include/yac68k/m68k.h line 1-2,4 static void operator delete(void*, void*) noexcept {}
 
 # buildTable() stops safely if the decoder ever has more than MAX_HANDLERS distinct handlers (the 68000 has 176 of
 # 512). Then the remaining opcodes take the illegal instruction handler, and opcode_test fails.

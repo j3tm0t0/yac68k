@@ -1,0 +1,38 @@
+// The MC68020's instruction cache and cache holding register (M10.9; UM 1-12, 1-13, 4-1 to 4-4, 5-21). Included by
+// src/m68k_core.inc. The storage, DirectCache and the functions that do not depend on the model are in CpuCore
+// (include/yac68k/m68k.h, src/m68k_state.cpp).
+//
+// Every instruction fetch reads the aligned long word that holds the word (UM 5-21, whatever the port width), into
+// the holding register, from which the next sequential fetch takes the other word without a bus cycle or a cache
+// access, whether the cache is enabled or not (UM 1-12, 1-13). A change of flow and the instructions after which the
+// pipe is refilled (refetch()) empty it. The cache: 64 long words, tag address bits 31-8 and FC2 (also on the
+// 68EC020: the full 32-bit address, UM 4-1), used while CACR.E = 1 and CDIS is not asserted; a miss is stored unless
+// CACR.F = 1 (UM 4-2). Only instruction fetches use it: a data write does not change a cached instruction.
+// A fast page only makes the read of a miss cheaper: hits and stale entries are the same with or without it.
+
+namespace m68k {
+namespace detail {
+
+template <int MODEL> uint16_t Core<MODEL>::fetch020(uint32_t addr) {
+    const int fc = fcProg();
+    const uint32_t key = (addr & ~3u) | HOLD_VALID | (uint32_t)(fc >> 2);
+    if (holdKey_ != key) {
+        holdData_ = fetchLong020(addr & ~3u, fc);
+        holdKey_ = key;
+    }
+    return (uint16_t)((addr & 2) ? holdData_ : holdData_ >> 16);
+}
+
+// The long word at addr (a multiple of 4): from the cache, or from the Bus. A bus error leaves the entry as it was
+template <int MODEL> uint32_t Core<MODEL>::fetchLong020(uint32_t addr, int fc) {
+    DirectCache<64, 1>& c = cache_.inst020;
+    const uint32_t tag = (addr & ~0xffu) | (uint32_t)(fc >> 2);
+    const bool on = (cacr_ & 1) && !cacheDisabled_;
+    if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
+    const uint32_t v = readCycles<4>(addr, fc);
+    if (on && !(cacr_ & 2)) c.store(addr, tag, v);
+    return v;
+}
+
+} // namespace detail
+} // namespace m68k

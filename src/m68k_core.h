@@ -85,6 +85,8 @@ public:
     template <int S> void writeLongLowFirst(uint32_t addr, uint32_t v);
     template <int S> YAC68K_HOT void writeBack(uint32_t addr, uint32_t v);
     YAC68K_HOT uint16_t fetch(uint32_t addr);
+    uint16_t fetch020(uint32_t addr);
+    uint32_t fetchLong020(uint32_t addr, int fc);
     // 68020 bus cycles (src/m68020_bus.inc)
     struct CycleClass {
         int width;           // 8, 16, 32, or 0: no class width
@@ -107,6 +109,12 @@ public:
     YAC68K_HOT void prefetch();
     void refetch();
     void jump(uint32_t addr, int gap = 0);
+    // 68020 and later: every load of the PC other than the sequential advance calls this first: jump() (branches,
+    // returns, exceptions) and JSR, which loads the PC itself to keep its order of accesses. It empties the holding
+    // register (src/m68020_cache.inc); the T0 trace of a change of flow (M10.7) and later models' needs belong here too
+    void flowChanged() {
+        if (MODEL >= 2) holdKey_ = 0;
+    }
     void jumpVector(uint32_t addr);
     void push32(uint32_t v);
     uint32_t pop32();

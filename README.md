@@ -263,8 +263,8 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
 - SR has T1 (bit 15), T0 (14), S (13) and M (12). `Registers::ssp` is the supervisor stack pointer that M selects:
   the ISP if M = 0, the MSP if M = 1. A write to SR that changes S or M switches A7 between USP, ISP and MSP.
 - MOVEC also reaches CACR ($002), CAAR ($802), MSP ($803) and ISP ($804).
-- `ControlRegisters` has CACR (bits E and F are kept), CAAR, MSP and ISP. On the 68020 every field of
-  `ControlRegisters` is a register, so read, change and write them:
+- `ControlRegisters` has CACR (bits E and F are kept; C and CE act as with MOVEC), CAAR, MSP and ISP. On the 68020
+  every field of `ControlRegisters` is a register, so read, change and write them:
 
   ```cpp
   m68k::ControlRegisters c;
@@ -320,11 +320,30 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   unsuccessful compare; the PRM gives the write-back as a 68040 feature). CAS2 reads operand 1, then
   operand 2, and on success writes operand 1, then operand 2 (the order of the writes is not in the PRM). Operands at
   odd addresses are no error.
-- Not yet: CALLM and RTM, the coprocessor interface, the long-word instruction
-  prefetch (instructions are still fetched a word at a time), the 68020 exception frames (an interrupt with M = 1 does
+- The instruction cache (UM 4-1 to 4-4) and the cache holding register (UM 1-12, 1-13):
+  - Every instruction fetch reads the aligned long word that holds the word (UM 5-21), split by port width as any
+    other operand. The next sequential fetch takes the other word from the holding register, without a bus cycle,
+    whether the cache is enabled or not.
+  - The holding register is emptied by a change of flow (a branch, a jump, an exception, `setRegisters()`) and after
+    MOVE to SR, ANDI, EORI and ORI to SR and MOVE to CCR, after which the pipe is refilled from the space that the new
+    SR selects (UM 2-3). The manual promises the hit for "the next sequential prefetch" only; emptying it at a change of
+    flow is our choice.
+  - The cache: 64 long words, tag address bits 31-8 and FC2, used while CACR.E = 1 and `Cpu::setCacheDisabled()` (the
+    CDIS input) is false; a miss is stored unless CACR.F = 1. On the 68EC020 the tag keeps A31-A24 (UM 4-1): addresses
+    that differ only there are different entries, although the `Bus` sees the same address.
+  - Only instruction fetches use the cache. A data write to code that is in the cache does not change the cached copy:
+    the program sees the old instruction until it clears the cache with CACR.C or CE, as on the chip. Fast pages do not
+    change this; they only make a miss cheaper.
+  - Reset clears E, F and all entries (UM 4-3). A change of model clears the entries.
+  - The entries are saved apart from `CpuState`: `saveCacheState()` / `loadCacheState()` with `m68k::CacheState`
+    (its own `VERSION`); restore them after `loadState()`. The holding register and CDIS are in `CpuState`.
+  - A bus error while a long word is fetched leaves the entry as it was; the exception is taken at once (taking it
+    only when the word is used comes with the bus error frames).
+- Not yet: CALLM and RTM, the coprocessor interface, the 68020 exception frames (an interrupt with M = 1 does
   not yet clear M and stack a throwaway frame on the ISP; the exceptions above still stack the 68010's format $0 frame)
-  and trace modes (T0 is kept but does not trace), the instruction cache, and the 68020 timing (the new instructions
-  take only their bus cycles).
+  and trace modes (T0 is kept but does not trace), and the 68020 timing (the new instructions take only their bus
+  cycles, and a cache hit takes none; until then every 68020 instruction takes at least 2 clocks, the shortest
+  cache-case time in UM section 8, so that a loop served by the cache still advances `run()`).
 
 ### Running: reset(), step() and run()
 
@@ -534,7 +553,8 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   accepts versions 4 (1.0.0, a 68000 or 68010 state; the fields that 5 adds are taken as 0) and 5. It returns false
   and changes nothing if the version is another one, the build does not have the model, or a value is out of range
   (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc` or `dfc` above 7, CACR bits other than E
-  and F, or a register that the model does not have other than 0). Otherwise it also switches to the model.
+  and F, a holding register address with bit 1 set, or a register that the model does not have other than 0).
+  Otherwise it also switches to the model.
   The comment on `CpuState` in `yac68k/m68k.h` says how to convert a state of an older version.
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
 - How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler.
