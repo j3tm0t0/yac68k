@@ -13,8 +13,7 @@
 // - An interrupt is taken only after the first instruction of an exception handler has run (UM60 8-3, 8-14), whatever
 //   the exception, reset included: jumpVector() and reset060() set interruptHeld_, attend() clears it before it runs
 //   that instruction.
-// - Bus errors: frame $4 with the address and a fault status long word (UM60 8-21 to 8-24). For now without restoring
-//   the registers that the instruction changed, and with only some bits of the FSLW (accessError060(), until #193).
+// - Bus errors and the faults of the MMUs: frame $4, and the instruction starts again (src/m68060_fault.inc).
 
 namespace m68k {
 namespace detail {
@@ -24,7 +23,7 @@ namespace detail {
 // have pushed; src/m68040_core.inc), and no trace exception follows. RTE to an odd address keeps the SR and SP as they
 // were before the RTE (rte060()). While inGroup0_ is set it is a double fault: addressError() does not call this then
 template <int MODEL> void Core<MODEL>::addressError060(uint32_t addr) {
-    fpu060_->undo_ = false; // at the odd vector of an FP exception, whose frame is written
+    if (hasFp060()) fpu060_->undo_ = false; // at the odd vector of an FP exception, whose frame is written
     const uint16_t old = getSR();
     inGroup0_ = true; // a bus error from here on halts
     faultTiming020(3);
@@ -37,35 +36,6 @@ template <int MODEL> void Core<MODEL>::addressError060(uint32_t addr) {
     write<4>(sp + 4, frameInstr_ << 16 | formatWord(2, 3));
     write<4>(sp + 8, addr & ~1u);
     jumpVector(read<4>(vectorAddress(3)));
-    faultPcSet_ = false;
-    inGroup0_ = false;
-    YAC68K_LONGJMP(abort_, 1);
-}
-
-// A bus error (UM60 8-2, 8-21 to 8-24): frame $4 with vector 2, the PC of the instruction, +$08 the address of the bus
-// cycle that failed (not yet what 8.4.4.2 asks for a misaligned operand or an extension word), +$0C the fault status
-// long word. Of the FSLW only RW (write 01, read 10; never 11 for a read-modify-write), TT = 0, TM (the function code),
-// IO for an instruction fetch, and RE or WE. Until #192 and #193: the registers that the instruction has changed are
-// not restored, SIZE and MA are 0, and the SR is the one at the time of the fault
-template <int MODEL> void Core<MODEL>::accessError060(uint32_t addr, bool write, int fc) {
-    fpUndo060(); // an access of an FP instruction or the frame of its exception failed (src/m68060_fp.inc)
-    const uint16_t old = getSR();
-    const bool fetch = fc == FC_USER_PROG || fc == FC_SUPER_PROG;
-    const uint32_t fslw = (write ? 1u << 23 : 2u << 23) | (uint32_t)(fc & 7) << 16 | (fetch ? 0x8000u : 0) |
-                          (write ? 0x10u : 0x20u);
-    if (busLocked_) lockBus(false);
-    inGroup0_ = true; // another bus error from here on halts
-    faultTiming020(2);
-    faultPcSet_ = faultNotInstr_ = false;
-    setSupervisor(true);
-    tflag_ = false;
-    idle(8);
-    const uint32_t sp = a_[7] -= 16;
-    this->write<4>(sp, (uint32_t)old << 16 | frameInstr_ >> 16);
-    this->write<4>(sp + 4, frameInstr_ << 16 | formatWord(4, 2));
-    this->write<4>(sp + 8, addr);
-    this->write<4>(sp + 12, fslw);
-    jumpVector(read<4>(vectorAddress(2)));
     faultPcSet_ = false;
     inGroup0_ = false;
     YAC68K_LONGJMP(abort_, 1);
@@ -101,8 +71,12 @@ template <int MODEL> void Core<MODEL>::rte060() {
 // A Cpu that becomes a 68060: the registers of the unit as after power-on. The revision is the chip's, and stays
 template <int MODEL> void Core<MODEL>::powerOn060() {
     unit060_->mmu_ = Mmu060Registers();
+    unit060_->flushAtcs();
+    unit060_->fetchFault_ = 0; // a fetch that failed on the 68040 waits still (CpuCore::failedFetch_)
+    unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
+    updateTranslate060();
     unit060_->buscr_ = unit060_->pcr_ = 0;
-    fpu060_->calls_->reset(*fpu060_);
+    if (hasFp060()) fpu060_->calls_->reset(*fpu060_);
 }
 
 // Reset (UM60 8-14 to 8-16, Figure 8-5; 4-4, 7-5): TC, BUSCR and the PCR's bits are cleared, and the E bits of the four
@@ -115,8 +89,9 @@ template <int MODEL> void Core<MODEL>::reset060() {
     m.itt1 &= ~(uint32_t)TT040_E;
     m.dtt0 &= ~(uint32_t)TT040_E;
     m.dtt1 &= ~(uint32_t)TT040_E;
+    updateTranslate060();
     unit060_->buscr_ = unit060_->pcr_ = 0;
-    fpu060_->calls_->reset(*fpu060_); // NANs in the FP registers, FPCR, FPSR and FPIAR 0 (UM60 8-15)
+    if (hasFp060()) fpu060_->calls_->reset(*fpu060_); // NANs in the FP registers, FPCR, FPSR and FPIAR 0 (UM60 8-15)
     interruptHeld_ = true; // reset() updates attention_
 }
 

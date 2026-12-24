@@ -158,10 +158,10 @@ void Fpu::operate(Context& c, int operation, int n, Extended src, int format, co
     arithmeticUnitClocks_ = fpu::arithmeticUnitClocks(operation, format, clocks_);
     const bool real = format == kFromRegister || format == 1 || format == 2 || format == 5;
     plainMove_ = operation == 0 && real && c.precision == kExtended && isOrdinary(source);
-    // With one of these exceptions enabled the instruction ends without a result (UM 6-7, 6-8, 6-13)
-    if (c.exc & (kSnan | kOperr | kDz) & fpcr_ >> 8) return;
-    if (store) {
-        codes = conditionCodes(r);
+    // The condition codes are set at the end of every operation (UM 2.3.1, 4.5.5.1), but with one of these exceptions
+    // enabled the register is not modified (UM 6-7, 6-8, 6-13)
+    if (store) codes = conditionCodes(r);
+    if (store && !(c.exc & (kSnan | kOperr | kDz) & fpcr_ >> 8)) {
         if (operation >= 0x30) fp_[operation & 7] = cosine; // first, so that the sine stays in the same register
         fp_[n] = r;
     }

@@ -23,8 +23,9 @@
 // - an exception that the software has found is an E1 exception in the state frame, whatever the instruction. UM 9-47
 //   leaves both CMDREG1B and CMDREG3B open. For OVFL, UNFL and INEX, FPTEMP has the intermediate result as Table 9-16
 //   says, but rounded to extended precision; if only INEX is reported, the rounded result
-// - an enabled SNAN leaves an FP register and the condition codes alone. UM 9-27 says so, and 9-28 that the handler
-//   stores a nonsignaling NAN. The MC68881 leaves the register alone (its User's Manual, 6-7)
+// - an enabled SNAN leaves an FP register alone. UM 9-27 says so, and 9-28 that the handler stores a nonsignaling NAN.
+//   The MC68881 leaves the register alone (its User's Manual, 6-7). The condition codes are those of the result that
+//   the register does not get, as the hardware sets them at the end of every operation (UM 9-4)
 #pragma once
 #include "../fp_software_image.h"
 
@@ -317,14 +318,13 @@ private:
             intermediate_.signExp = (uint16_t)((s.exceptional.signExp & 0x8000) |
                                                ((s.exceptional.signExp + bias) & 0x7fff));
         }
-        // An enabled SNAN, OPERR or DZ leaves the register alone (UM 9-28, 9-30, 9-36)
+        // An enabled SNAN, OPERR or DZ leaves the register alone (UM 9-27, 9-30, 9-36), but not the condition codes
         if (s.fpsr & i.fpcr & (kSnan | kOperr | kDz)) return;
         if (word >> 13 != 3) memcpy(i.fp, s.fp, sizeof s.fp);
     }
 
     // Unimplemented instructions and unsupported operands, to an FP register
     void operate(Image& i, const StateFrame& f, uint16_t word) {
-        const uint32_t codes = i.fpsr & 0x0f000000;
         uint32_t data[3] = {0, 0, 0};
         int precision = (int)(i.fpcr >> 6 & 3);
         if (word >> 10 == 0x17) { // FMOVECR
@@ -347,7 +347,6 @@ private:
             const uint16_t plain = (uint16_t)((packed ? 0x4c00 : 0x4800) | (word & 0x0380) | op);
             execute(i, plain, 0, data, precision, dyadic && !packed ? &dst : nullptr);
         }
-        if (i.fpsr & i.fpcr & (kSnan | kOperr | kDz)) i.fpsr = (i.fpsr & 0xf0ffffff) | codes;
     }
 
     // Writes an operand of FMOVE to memory or a data register (UM 9-31). The first bytes are the upper ones

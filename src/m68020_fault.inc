@@ -515,9 +515,11 @@ template <int MODEL> void Core<MODEL>::dropRerun020() {
 }
 
 template <int MODEL> void Core<MODEL>::endRteUnit020() {
-    rteTiming020(0);
-    finishTiming020();
-    rteUnitDone_ = true;
+    if (!rteUnitDone_) { // (a trace in a nested run has ended it, then a fetch of the trace handler fails)
+        rteTiming020(0);
+        finishTiming020();
+        rteUnitDone_ = true;
+    }
 }
 
 // The trace exception at the end of RTE of $B (in its handler): the time of the RTE, then the trace as a unit of its
@@ -701,7 +703,9 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
         w[0x2c / 2] = (uint16_t)(faultData_ >> 16);
         w[0x2e / 2] = (uint16_t)faultData_;
     }
-    const uint32_t part = inTrace ? frameInstr_ : carry ? faultPart_ : opPart_;
+    // The bytes of a read done (opPart_ is not cleared for a write, nor between operands: what is left of an earlier
+    // one is not stacked, as it is no part of the state that saveState() keeps)
+    const uint32_t part = inTrace ? frameInstr_ : carry ? faultPart_ : (data || cir) && !opWrite_ ? opPart_ : 0;
     w[0x30 / 2] = (uint16_t)(part >> 16);
     w[0x32 / 2] = (uint16_t)part;
     w[0x34 / 2] = (uint16_t)(pc_ + 2 - instr); // kind 5: the length of the instruction (its extension words read)

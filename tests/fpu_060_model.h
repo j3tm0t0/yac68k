@@ -159,8 +159,10 @@ inline Outcome operate(State& s, uint16_t word, uint32_t address, const uint32_t
     if ((o.op == kMul || o.op == kSglMul) && r.finite && expOf(r.x) == 0 && r.x.mant >> 63) r.exc |= kUnfl;
     s.fpsr |= (uint32_t)r.exc << 8 | accrued(r.exc);
     const int vector = vectorOf((uint8_t)(r.exc & (s.fpcr >> 8 | kOvfl | kUnfl))); // UM 6-28, 6-30
-    if (!vector || (vector == 49 && storesInexact(memory))) {
-        if (r.codes < 0) s.fp[n] = r.x;
+    if ((!vector || (vector == 49 && storesInexact(memory))) && r.codes < 0) s.fp[n] = r.x;
+    // "at the end of all arithmetic instructions" (UM 6-5), so also of one whose result SNAN, OPERR, DZ or INEX keeps
+    // out of the register. Choice: not with OVFL and UNFL, where the handler makes the result (UM 6-28, 6-30, C-16)
+    if (vector != 53 && vector != 51) {
         s.fpsr = (s.fpsr & 0x00ffffff) | (r.codes < 0 ? codesOf(r.x) : (uint32_t)r.codes) << 24;
     }
     if (vector) {

@@ -20,6 +20,7 @@ public:
     int writes = 0;
     bool fail = false; // a bus error at the access to the byte at failAt
     bool failProgram = false; // in program space
+    bool failWrites = false; // not at a read
     uint32_t failAt = 0;
     int atFailure = 0, programAtFailure = 0; // the lengths of the logs then
     Access program[kLog]; // reads in program space: instruction words
@@ -28,7 +29,7 @@ public:
     void access(uint32_t a, int size, bool write, int fc, uint32_t v) {
         const bool inProgram = (fc & 3) == 2;
         for (int i = 0; i < size; i++) {
-            if (fail && inProgram == failProgram && a + (uint32_t)i == failAt) {
+            if (fail && inProgram == failProgram && (write || !failWrites) && a + (uint32_t)i == failAt) {
                 fail = false;
                 atFailure = count;
                 programAtFailure = programCount;

@@ -55,6 +55,44 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::writeWordRaw(uint32_t addr, ui
     noteWrite();
 }
 
+// A long word of the 68000, high word first. If a fast page has both words, one lookup is enough. Otherwise the second
+// word is looked up on its own, after the first cycle: a callback can change the pages
+template <int MODEL> YAC68K_HOT uint32_t Core<MODEL>::readLongRaw(uint32_t addr, int fc) {
+    cycles_ += 4;
+    const uint32_t a = addr & 0xffffff;
+    uint32_t hi;
+    if (const uint8_t* p = fastRead_[(fc >> 2) & 1][a >> 16]) {
+        p += a & 0xffff;
+        if ((a & 0xffff) != 0xfffe) {
+            cycles_ += 4;
+            return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+        }
+        hi = (uint32_t)(p[0] << 8 | p[1]);
+    } else {
+        hi = bus_->read16(a, fc);
+    }
+    return hi << 16 | readWordRaw(addr + 2, fc);
+}
+
+template <int MODEL> YAC68K_HOT void Core<MODEL>::writeLongRaw(uint32_t addr, uint32_t v, int fc) {
+    cycles_ += 4;
+    const uint32_t a = addr & 0xffffff;
+    if (uint8_t* p = fastWrite_[(fc >> 2) & 1][a >> 16]) {
+        p += a & 0xffff;
+        p[0] = (uint8_t)(v >> 24);
+        p[1] = (uint8_t)(v >> 16);
+        if ((a & 0xffff) != 0xfffe) {
+            cycles_ += 4;
+            p[2] = (uint8_t)(v >> 8);
+            p[3] = (uint8_t)v;
+            return;
+        }
+    } else {
+        bus_->write16(a, (uint16_t)(v >> 16), fc);
+    }
+    writeWordRaw(addr + 2, (uint16_t)v, fc);
+}
+
 template <int MODEL> YAC68K_HOT uint8_t Core<MODEL>::readByteRaw(uint32_t addr, int fc) {
     uint16_t g;
     if (replaying() && gateRead(addr, g, false)) return (uint8_t)g;
@@ -88,6 +126,7 @@ template <int MODEL> template <int S> YAC68K_HOT uint32_t Core<MODEL>::read(uint
     // 68010: a replayed word, or one run again at the frame's fault address (checked there), is not checked here
     if ((addr & 1) && !replaying()) addressError(addr, false, prog);
     if (S == 2) return readWordRaw(addr, fc);
+    if (MODEL == 0) return readLongRaw(addr, fc);
     uint32_t hi = readWordRaw(addr, fc);
     // 68010: a word done by the handler at an odd address (RR set); the next one faults in its turn
     if (MODEL == 1 && (addr & 1) && !replaying()) addressError(addr + 2, false, prog);
@@ -110,6 +149,10 @@ template <int MODEL> template <int S> YAC68K_HOT void Core<MODEL>::write(uint32_
     if ((addr & 1) && !replaying()) addressError(addr, true, false);
     if (S == 2) {
         writeWordRaw(addr, (uint16_t)v, fcData());
+        return;
+    }
+    if (MODEL == 0) {
+        writeLongRaw(addr, v, fcData());
         return;
     }
     writeWordRaw(addr, (uint16_t)(v >> 16), fcData());
@@ -191,7 +234,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::prefetch() {
 // from the space that the new SR selects (UM 2-3), so its holding register is emptied
 template <int MODEL> void Core<MODEL>::refetch() {
     if (MODEL >= 2) holdKey_ = 0;
-    if (MODEL == 4) forgetFetch040();
+    if (MODEL >= 4) forgetFetch040();
     pc_ += 2;
     ird_ = fetch(pc_);
     irc_ = fetch(pc_ + 2);
@@ -335,8 +378,7 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
 
 // Group 0 (bus error, address error). Abort the instruction with longjmp
 template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool write, int fc) {
-    if (MODEL == 4 && !inGroup0_) restart040(); // frame $7 (src/m68040_fault.inc)
-    if (MODEL == 6 && !inGroup0_) accessError060(addr, write, fc); // frame $4 (src/m68060_core.inc)
+    if (MODEL >= 4 && !inGroup0_) restart040(); // frame $7 or $4 (src/m68040_fault.inc, src/m68060_fault.inc)
     if (MODEL >= 2 && busLocked_) lockBus(false); // a bus error in CAS, CAS2 or TAS ends the locked sequence
     if (inGroup0_) {
         // Another one during exception processing is a double fault: the CPU halts
@@ -806,17 +848,16 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         cycles_ += 4;
         return ATTEND_DONE;
     }
-    // 68040: an opcode whose fetch failed comes before an interrupt (UM40 Table 8-4)
-    if (MODEL == 4 && failedFetch_ && !stopped_) needOpcode040(); // src/m68040_fault.inc
-    // A fetch that failed on the 68040, before a change to the 68000 or 68010: that model fetches the instruction
-    // again (the 68020 and 68030 take it as their mark: clearMissing(), src/m68k.cpp)
+    // 68040: an opcode whose fetch failed comes before an interrupt (UM40 Table 8-4); 68060: Table 8-3
+    if (MODEL >= 4 && failedFetch_ && !stopped_) needOpcode040(); // src/m68040_fault.inc
+    // A fetch that failed on the 68040 or 68060, before a change to the 68000 or 68010: that model fetches the
+    // instruction again (the 68020 and 68030 take it as their mark: clearMissing(), src/m68k.cpp)
     if (MODEL < 2 && failedFetch_) {
         failedFetch_ = 0;
         failedFetchAtc_ = false;
         updateAttention();
         if (!stopped_) {
             setFaultPc(pc_);
-            instrPc_ = frameInstr_ = pc_; // the instruction of a bus error in the fetch, before beginInstr020()
             pc_ -= 2;
             refetch();
         }
@@ -939,8 +980,11 @@ template <int MODEL> int64_t Core<MODEL>::run(int64_t cycles) {
         runUntil(start + n);
     else
         runElapsed(start, n);
-    running_ = endRequest_ = false;
-    updateAttention();
+    running_ = false;
+    if (endRequest_) { // the only input of attention_ that changes here
+        endRequest_ = false;
+        updateAttention();
+    }
     return (int64_t)(cycles_ - start);
 }
 
@@ -1211,5 +1255,7 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68040_mmu.inc"
 #include "m68040_cache.inc"
 #include "m68060_core.inc"
+#include "m68060_fault.inc"
+#include "m68060_mmu.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

@@ -43,7 +43,7 @@ template <int MODEL> void Core<MODEL>::rememberCcr040() {
 // access error on the way. RTE and the exception that it may take keep the first copy
 template <int MODEL> void Core<MODEL>::rememberSystem040(uint32_t pc) {
     if (undo040_ & UNDO_SYSTEM) return;
-    M68040Unit& u = *unit040_;
+    Unit& u = unit();
     u.undoSr_ = getSR();
     u.undoSp_[0] = a_[7];
     u.undoSp_[1] = inactiveSp_;
@@ -54,8 +54,9 @@ template <int MODEL> void Core<MODEL>::rememberSystem040(uint32_t pc) {
 
 // The registers as before the instruction or the exception
 template <int MODEL> void Core<MODEL>::undoInstr040() {
-    M68040Unit& u = *unit040_;
+    Unit& u = unit();
     if (hasFp040() && fpu040_->undo_) undoFp040(); // src/m68040_fp.inc
+    if (MODEL == 6) fpUndo060();                   // src/m68060_fp.inc
     if (undo040_ & UNDO_SYSTEM) {
         const uint16_t sr = u.undoSr_;
         tflag_ = (sr & 0x8000) != 0;
@@ -69,15 +70,16 @@ template <int MODEL> void Core<MODEL>::undoInstr040() {
         otherSsp_ = u.undoSp_[2];
         updateAttention();
     }
-    if (undo040_ & UNDO_CCR) setCCR(u.undoCcr_);
-    for (uint32_t n = undo040_ & UNDO_COUNT; n > 0; n--) a_[(undo040_ >> (4 * n)) & 7] = u.undoA_[n - 1];
+    if (MODEL == 6) return undoRegisters060(); // src/m68060_fault.inc
+    if (undo040_ & UNDO_CCR) setCCR(unit040_->undoCcr_);
+    for (uint32_t n = undo040_ & UNDO_COUNT; n > 0; n--) a_[(undo040_ >> (4 * n)) & 7] = unit040_->undoA_[n - 1];
 }
 
 // ---------------------------------------------------------------- bus cycles
 
 // The operand whose bus cycle comes next, for a frame $7
 template <int MODEL> void Core<MODEL>::noteAccess040(uint32_t addr, int size, uint32_t v, int fc, bool write) {
-    M68040Unit::Access& a = unit040_->access_;
+    M68040Unit::Access& a = unit().access_;
     a.addr = addr;
     a.value = v;
     a.size = (uint8_t)size;
@@ -101,10 +103,11 @@ template <int MODEL> template <int S, bool FAST> uint32_t Core<MODEL>::readCycle
             part = p[0];
             for (int i = 1; i < n; i++) part = part << 8 | p[i];
         } else {
-            if (S == 3)
+            if (S == 3 && MODEL != 6)
                 noteAccess040(at, n, 0, fc, false); // of a bit field: there is no operand of 3 bytes
             else
                 noteAccess040(addr, S, 0, fc, false);
+            if (MODEL == 6) unit060_->cycleAddr_ = at;
             part = busReadCycle(at, n, fc);
         }
         v = n == 4 ? part : v << (8 * n) | part;
@@ -127,7 +130,7 @@ template <int MODEL> void Core<MODEL>::writeRest040(uint32_t addr, uint32_t v, i
             p += addr & 0xffff;
             for (int i = n - 1; i >= 0; i--, part >>= 8) p[i] = (uint8_t)part;
         } else {
-            unit040_->cycleAddr_ = addr;
+            unit().cycleAddr_ = addr;
             busWriteCycle(addr, n, part, fc);
         }
         addr += (uint32_t)n;
@@ -179,6 +182,10 @@ template <int MODEL> template <int S, bool FAST> void Core<MODEL>::writeCycles04
         for (int i = S - 1; i >= 0; i--, v >>= 8) p[i] = (uint8_t)v;
         return;
     }
+    if (MODEL == 6) { // the instruction starts again after RTE
+        noteAccess040(addr, S, v, fc, true);
+        return writeRest040(addr, v, S, fc, FAST);
+    }
     if (!tryWrite040(addr, v, S, fc, FAST)) addWrite040(addr, S, v, fc);
 }
 
@@ -194,13 +201,17 @@ template <int MODEL> template <int S> void Core<MODEL>::writeRestart(uint32_t ad
 // Before the bus cycles of TAS: the physical address of its operand
 template <int MODEL> uint32_t Core<MODEL>::tasTranslate040(uint32_t addr) {
     noteAccess040(addr, 1, 0, fcData(), false);
-    if (!translate040_) return addr;
+    if (MODEL != 6 && !translate040_) return addr;
     checkLocked040(addr, 1);
-    return unit040_->physical_[0];
+    return unit().physical_[0];
 }
 
 // The write cycle of TAS, at the physical address pa
 template <int MODEL> void Core<MODEL>::tasWrite040(uint32_t addr, uint32_t pa, uint8_t v) {
+    if (MODEL == 6) {
+        noteAccess040(addr, 1, v, fcData(), true);
+        return bus_->tasWrite(pa, v, fcData());
+    }
     if (YAC68K_SETJMP(iackAbort_)) {
         inIack_ = false;
         addWrite040(addr, 1, v, fcData());
@@ -285,12 +296,13 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::fetchPhysical040(uin
     t020_.fetching = true; // for the timing (src/m68040_timing.inc)
     chargeCycle(c, 4, false);
     t020_.fetching = false;
+    if (MODEL == 6) t020_.fetchLongs++; // it has the 68020's times for now, as in fetchLong020()
     if (p) {
         p += pa & 0xffff;
         holdData_ = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
         return true;
     }
-    if (inGroup0_) {
+    if (inGroup0_ && !deferred060(pa)) {
         holdData_ = bus_->read32(pa, fc);
         return true;
     }
@@ -300,6 +312,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::fetchPhysical040(uin
 template <int MODEL> void Core<MODEL>::failFetch040(uint32_t addr, int fc, bool atc) {
     failedFetch_ = addr | 1 | (uint32_t)(fc >> 2) << 1;
     failedFetchAtc_ = atc;
+    if (MODEL == 6) noteFetch060(atc); // src/m68060_fault.inc
     slow040_ = true;
     updateAttention();
 }
@@ -322,7 +335,8 @@ template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::tryFetch040(uint32_t pa, 
 template <int MODEL> void Core<MODEL>::needWord040(uint32_t addr) {
     if ((addr ^ failedFetch_) & ~3u) return;
     noteAccess040(addr & ~3u, 4, 0, failedFetch_ & 2 ? FC_SUPER_PROG : FC_USER_PROG, false);
-    if (failedFetchAtc_) unit040_->access_.why = M68040Unit::ATC_FAULT;
+    if (failedFetchAtc_) unit().access_.why = M68040Unit::ATC_FAULT;
+    if (MODEL == 6) unit060_->extensionWord_ = addr != frameInstr_;
     restart040();
 }
 
@@ -407,6 +421,7 @@ void Core<MODEL>::accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const
 
 // The access in access_ failed, and the instruction starts again after RTE, or the exception comes again
 template <int MODEL> void Core<MODEL>::restart040() {
+    if (MODEL == 6) restart060(); // src/m68060_fault.inc
     M68040Unit& u = *unit040_;
     uint32_t flags = busLocked_ || (u.access_.why & M68040Unit::LOCKED) ? SSW_LK : 0, ea = 0, pc = frameInstr_;
     if (busLocked_) lockBus(false);

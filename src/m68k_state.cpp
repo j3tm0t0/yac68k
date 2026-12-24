@@ -118,6 +118,7 @@ bool CpuCore::setControlRegisters(const ControlRegisters& r) {
     dfc_ = r.dfc;
     if (oneSsp()) {
         writeCacr(r.cacr);
+        updateSlow040();
         (sflag_ ? a_[7] : inactiveSp_) = r.isp;
     } else if (hasMaster()) {
         caar_ = r.caar; // first: CE clears the entry that the new CAAR selects
@@ -379,9 +380,10 @@ bool CpuCore::validState(const CpuState& s) {
     // A coprocessor instruction waits on the 68020 and 68030 only. The 68040 has no coprocessor interface and no CAAR
     if ((!m68020 || is040(s.model)) && s.copState != COP_NONE) return false;
     if (is040(s.model) && s.caar != 0) return false;
-    // Nor has the 68060, nor T0 or a second supervisor stack. Only it holds interrupts back after an exception
-    if (s.model == Model::M68060 && (s.copState != COP_NONE || s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
-    if (s.version >= 6 && s.interruptHeld && s.model != Model::M68060) return false;
+    // Nor has the 68060 (68LC060, 68EC060), nor T0 or a second supervisor stack. Only it holds interrupts back after an
+    // exception
+    if (is060(s.model) && (s.copState != COP_NONE || s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
+    if (s.version >= 6 && s.interruptHeld && !is060(s.model)) return false;
     // Bit 0 is set in every value but 0. 68040 and 68060: bits 31-2 are those of the opcode or of the word after it;
     // after a double fault, of any word of the instruction. The 68000 and 68010 have it after a change from the 68040,
     // until their next step. 68020 and 68030 (their marks, which may be ahead in the stream): failedFetchNext only
@@ -490,6 +492,7 @@ void CpuCore::assignState(const CpuState& s) {
     copEa_ = v5 ? s.copEa : 0;
     failedFetch_ = v6 && !marks ? s.failedFetch : 0;
     failedFetchAtc_ = v6 && !marks && s.failedFetchAtc;
+    if (unit060_) unit060_->fetchFault_ = 0; // not in the state: faultStatus060() then takes PF or RE
     interruptHeld_ = s.version >= 6 && s.interruptHeld;
     forgetXlat(); // to be safe, as in setRegisters()
     // The caches of the 68030 and 68040 are not in the state: empty, so that nothing reads data from after the state was
@@ -845,24 +848,26 @@ void CpuCore::assignCache040State(const Cache040State& s) {
 // ---- the 68060's registers outside CpuState
 
 uint32_t CpuCore::pcr060() const {
-    return PCR060_MC68060 | (uint32_t)unit060_->revision_ << 8 | unit060_->pcr_;
+    return (hasFp060() ? PCR060_MC68060 : PCR060_MC68LC060) | (uint32_t)unit060_->revision_ << 8 | unit060_->pcr_;
 }
 
 void CpuCore::getMmu060Registers(Mmu060Registers& r) const {
-    r = model_ == Model::M68060 ? unit060_->mmu_ : Mmu060Registers();
+    r = is060(model_) ? unit060_->mmu_ : Mmu060Registers();
 }
 
 // Everything is checked before anything changes: every bit has to exist in its register
 bool CpuCore::setMmu060Registers(const Mmu060Registers& r) {
-    if (model_ != Model::M68060) return false;
+    if (!is060(model_)) return false;
     if ((r.tc & ~TC060_BITS) != 0 || ((r.urp | r.srp) & ~RP040_BITS) != 0) return false;
     if (((r.itt0 | r.itt1 | r.dtt0 | r.dtt1) & ~TT040_BITS) != 0) return false;
     unit060_->mmu_ = r;
+    unit060_->flushAtcs();
+    updateTranslate060();
     return true;
 }
 
 void CpuCore::getControl060Registers(Control060Registers& r) const {
-    if (model_ != Model::M68060) {
+    if (!is060(model_)) {
         r = Control060Registers();
         return;
     }
@@ -871,7 +876,7 @@ void CpuCore::getControl060Registers(Control060Registers& r) const {
 }
 
 bool CpuCore::setControl060Registers(const Control060Registers& r) {
-    if (model_ != Model::M68060) return false;
+    if (!is060(model_)) return false;
     if ((r.buscr & ~BUSCR_BITS) != 0 || (r.pcr & ~(PCR060_ID | PCR060_BITS)) != 0) return false;
     if ((r.pcr & PCR060_ID) != (pcr060() & PCR060_ID)) return false; // identification and revision are the chip's
     unit060_->buscr_ = r.buscr;
@@ -884,6 +889,14 @@ bool CpuCore::dirtyLines040() const {
     for (int i = 0; i < 256; i++)
         if (unit040_->cacheTag_[0][i] & M68040Unit::LINE_DIRTY) return true;
     return false;
+}
+
+// With E = 0 the default attributes of TC count: they translate too, if one of DCO, DWO and DCI is not 0
+void CpuCore::updateTranslate060() {
+    const Mmu060Registers& m = unit060_->mmu_;
+    const uint32_t enable = model_ == Model::M68EC060 ? 0u : (uint32_t)TC040_E; // no table search there (UM60 B-1)
+    translate040_ = (m.tc & (enable | 0x0338)) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
+    updateSlow040();
 }
 
 void CpuCore::forgetXlat() {

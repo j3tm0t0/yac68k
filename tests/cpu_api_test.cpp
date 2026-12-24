@@ -216,6 +216,111 @@ void testFastPages() {
     CHECK_EQ(page[0x2340], 0);
 }
 
+// Two pages of 64 KB on the Bus, chosen by address bit 16, and a log of the accesses above the program. The first of
+// them can map or unmap the page of the next one
+class LongBus : public m68k::Bus {
+public:
+    m68k::Cpu* cpu = nullptr;
+    uint16_t prog[4] = {};
+    uint8_t mem[2][0x10000];
+    int accesses = 0;
+    uint32_t addr[4] = {};
+    int fc[4] = {};
+    uint64_t at[4] = {};           // the cycle counter in the callback
+    int change = -1;               // the page to change in the first access, or -1
+    uint8_t* changeTo = nullptr;   // its memory from then on
+    void note(uint32_t a, int f) {
+        if (accesses < 4) {
+            addr[accesses] = a;
+            fc[accesses] = f;
+            at[accesses] = cpu->cycles();
+        }
+        if (accesses++ == 0 && change >= 0) cpu->setFastPage((f & 4) != 0, change, changeTo, changeTo);
+    }
+    uint8_t read8(uint32_t, int) override { return 0; }
+    uint16_t read16(uint32_t a, int f) override {
+        if (a >= 0x400000 && a < 0x400008) return prog[(a & 7) >> 1];
+        note(a, f);
+        const uint8_t* p = mem[(a >> 16) & 1] + (a & 0xffff);
+        return (uint16_t)(p[0] << 8 | p[1]);
+    }
+    void write8(uint32_t, uint8_t, int) override {}
+    void write16(uint32_t a, uint16_t v, int f) override {
+        note(a, f);
+        uint8_t* p = mem[(a >> 16) & 1] + (a & 0xffff);
+        p[0] = (uint8_t)(v >> 8);
+        p[1] = (uint8_t)v;
+    }
+};
+
+// A long word whose two words are in one page or in two, each a fast page or on the Bus: every word comes from (goes
+// to) its own page, in order, 4 cycles each, also when the callback of the first word changes the page of the second
+void testFastPageLongs() {
+    static LongBus bus;
+    static m68k::Cpu cpu(&bus);
+    static uint8_t host[2][0x10000];
+    bus.cpu = &cpu;
+    const uint32_t kAddrs[] = {0x01fffa, 0x01fffc, 0x01fffe, 0x020000, 0x02fffe, 0xfffffe, 0x5501fffe};
+    for (uint32_t a : kAddrs) {
+        for (int n = 0; n < 48; n++) { // bits 0, 1: fast pages; 2: write; 3: user; 16 and up: the callback's change
+            const bool write = (n & 4) != 0, super = (n & 8) == 0;
+            const uint32_t word[2] = {a & 0xffffff, (a + 2) & 0xffffff};
+            const int pageOf[2] = {(int)(word[0] >> 16), (int)(word[1] >> 16)};
+            bool fast[2] = {(n & 1) != 0, (n & 2) != 0};
+            if (pageOf[0] == pageOf[1] && fast[0] != fast[1]) continue;
+            for (int i = 0; i < 0x10000; i++) {
+                for (int p = 0; p < 2; p++) {
+                    bus.mem[p][i] = (uint8_t)(i * 3 + p * 0x35 + 1);
+                    host[p][i] = (uint8_t)(i * 5 + p * 0x35 + 0x82);
+                }
+            }
+            cpu.clearFastPages();
+            for (int w = 0; w < 2; w++)
+                if (fast[w]) cpu.setFastPage(super, pageOf[w], host[pageOf[w] & 1], host[pageOf[w] & 1]);
+            bus.change = -1;
+            if (n >= 16 && !fast[0]) { // the first word is on the Bus: 16 maps the page of the second, 32 unmaps it
+                bus.change = pageOf[1];
+                bus.changeTo = n < 32 ? host[pageOf[1] & 1] : nullptr;
+                fast[1] = n < 32;
+            }
+            bus.prog[0] = write ? 0x2080 : 0x2010; // MOVE.L D0,(A0) or MOVE.L (A0),D0
+            bus.prog[1] = bus.prog[2] = bus.prog[3] = 0x4e71;
+            m68k::Registers r;
+            memset(&r, 0, sizeof r);
+            r.d[0] = 0x11223344;
+            r.a[0] = a;
+            r.sr = super ? 0x2700 : 0x0700;
+            r.pc = 0x400000;
+            r.prefetch[0] = bus.prog[0];
+            r.prefetch[1] = bus.prog[1];
+            cpu.setRegisters(r);
+            uint32_t want = 0;
+            for (int w = 0; w < 2; w++) {
+                const uint8_t* p = (fast[w] ? host : bus.mem)[pageOf[w] & 1] + (word[w] & 0xffff);
+                want = want << 16 | (uint32_t)(p[0] << 8 | p[1]);
+            }
+            bus.accesses = 0;
+            const uint64_t before = cpu.cycles();
+            CHECK_EQ(cpu.step(), 12);
+            int k = 0;
+            for (int w = 0; w < 2; w++) {
+                if (write) {
+                    const uint16_t part = w ? 0x3344 : 0x1122;
+                    const uint8_t* p = (fast[w] ? host : bus.mem)[pageOf[w] & 1] + (word[w] & 0xffff);
+                    CHECK_EQ((uint16_t)(p[0] << 8 | p[1]), part);
+                }
+                if (fast[w]) continue;
+                CHECK_EQ(bus.addr[k], word[w]);
+                CHECK_EQ(bus.fc[k], super ? 5 : 1);
+                CHECK_EQ(bus.at[k] - before, 4 * (w + 1));
+                k++;
+            }
+            CHECK_EQ(bus.accesses, k);
+            if (!write) CHECK_EQ(regs(cpu).d[0], want);
+        }
+    }
+}
+
 // True only when stopped by STOP and the current interrupt level does not wake the CPU. The wake condition is the
 // same as for taking an interrupt
 void testWaitingInStop() {
@@ -664,9 +769,13 @@ void testModels() {
     CHECK_EQ(cpu.setModel(m68k::Model::M68EC030), m68k::Cpu::modelAvailable(m68k::Model::M68030));
     CHECK_EQ(cpu.setModel(m68k::Model::M68000), true);
     // The 68LC040 and 68EC040 are in the builds with the 68040, and need its M68040Unit
-    const m68k::Model k040[] = {m68k::Model::M68LC040, m68k::Model::M68EC040};
-    for (m68k::Model model : k040) {
-        CHECK_EQ(m68k::Cpu::modelAvailable(model), m68k::Cpu::modelAvailable(m68k::Model::M68040));
+    // The 68LC060 and 68EC060 are in the builds with the 68060, and need its M68060Unit
+    const m68k::Model kLcEc[] = {m68k::Model::M68LC040, m68k::Model::M68EC040, m68k::Model::M68LC060,
+                                 m68k::Model::M68EC060};
+    for (m68k::Model model : kLcEc) {
+        const bool is040 = model == m68k::Model::M68LC040 || model == m68k::Model::M68EC040;
+        CHECK_EQ(m68k::Cpu::modelAvailable(model),
+                 m68k::Cpu::modelAvailable(is040 ? m68k::Model::M68040 : m68k::Model::M68060));
         CHECK_EQ(cpu.setModel(model), false);
         m68k::CpuState s;
         cpu.saveState(s);
@@ -804,6 +913,7 @@ int main() {
     testModels();
     testControlRegisters();
     testFastPages();
+    testFastPageLongs();
     testWaitingInStop();
     testHalted();
     testDoubleFaultTime();
