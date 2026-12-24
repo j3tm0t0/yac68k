@@ -1319,6 +1319,64 @@ void testUnusedFetches() {
     mem.undo();
 }
 
+// A failed fetch that waits: setRegisters(), setModel() and the values that loadState() refuses (README, m68k.h)
+void testWaitingFetch() {
+    fill();
+    sr0 = 0x2700;
+    nWords = 1;
+    words[0] = 0x7255; // MOVEQ #$55,D1
+    title = "setRegisters() of getRegisters() after a failed fetch";
+    State s;
+    if (startFetch(CODE)) {
+        getState(s);
+        cpu.setRegisters(s.r);
+        cpu.step();
+        checkFetchFrame(s, CODE);
+    }
+    mem.undo();
+    title = "setRegisters() with another PC after a failed fetch";
+    if (startFetch(CODE)) {
+        getState(s);
+        s.r.pc = 0x5000;
+        s.r.prefetch[0] = s.r.prefetch[1] = NOP;
+        cpu.setRegisters(s.r);
+        cpu.step();
+        cpu.getRegisters(s.r);
+        check("PC", s.r.pc, 0x5002);
+    }
+    mem.undo();
+    title = "setModel() after a failed fetch";
+    if (startFetch(CODE)) {
+        mem.badCode = 0;
+        expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
+        cpu.getRegisters(s.r);
+        for (int i = 0; i < 2 && s.r.pc == CODE; i++) { // the first step may only fetch
+            cpu.step();
+            cpu.getRegisters(s.r);
+        }
+        check("PC", s.r.pc, CODE + 2);
+        check("D1", s.r.d[1], 0x55);
+        expect("setModel() refused", cpu.setModel(m68k::Model::M68040));
+        cpu.reset();
+    }
+    mem.undo();
+    title = "loadState() with failedFetch";
+    static m68k::CpuState st;
+    cpu.saveState(st);
+    check("failedFetch without a failed fetch", st.failedFetch, 0);
+    st.failedFetch = CODE;
+    expect("a value without bit 0 accepted", !cpu.loadState(st));
+    st.failedFetch = 0x5001;
+    expect("a value with bit 0 refused", cpu.loadState(st));
+    expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
+    cpu.saveState(st);
+    st.failedFetch = 0x5001;
+    expect("a value for the 68000 accepted", !cpu.loadState(st));
+    expect("setModel() refused", cpu.setModel(m68k::Model::M68040));
+    cpu.reset();
+    mem.undo();
+}
+
 // Order against other exceptions (UM40 Table 8-4), and targets that cannot be fetched
 void testFetchOrder() {
     fill();
@@ -2132,6 +2190,7 @@ int main() {
                   {"opcodes", testOpcodes},
                   {"fetches", testFetches},
                   {"unused fetches", testUnusedFetches},
+                  {"waiting fetch", testWaitingFetch},
                   {"fetch order", testFetchOrder},
                   {"RTE", testRte},
                   {"RTE after a frame $1", testRteThrowaway},
