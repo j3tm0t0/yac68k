@@ -61,8 +61,9 @@ private:
     uint8_t mode_[2] = {};      // the cache modes of the two pages: CM (UM40 4-6), or
     enum : uint8_t { WRITE_THROUGH = 0, COPYBACK = 1, NONCACHABLE = 2, BYPASS = 4 }; // past the caches: MOVES
     // Access errors (src/m68040_fault.inc). Used only within one step
-    // ONLY_CHECKED: no write yet. PUSH: a line that leaves the data cache; its data is in failedPush_
-    enum : uint8_t { ATC_FAULT = 1, SECOND_PAGE = 2, ONLY_CHECKED = 4, LOCKED = 8, PUSH = 16 };
+    // ONLY_CHECKED: no write yet. PUSH: a line that leaves the data cache; its data is in failedPush_. LINE: of
+    // MOVE16; the data of a write is there too
+    enum : uint8_t { ATC_FAULT = 1, SECOND_PAGE = 2, ONLY_CHECKED = 4, LOCKED = 8, PUSH = 16, LINE = 32 };
     struct Access { // an operand, for the access error frame
         uint32_t addr, value;
         uint8_t size, fc; // size in bytes
