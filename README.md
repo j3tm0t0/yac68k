@@ -739,7 +739,16 @@ bool start060(m68k::Cpu& cpu) {
   11-4 calls it an illegal instruction), and so are CINV and CPUSH with scope 00 (a choice: D-12 says "illegal
   instruction trap"). MOVE16, LPSTOP and the other FP instructions are line F exceptions until they exist.
 - BKPT, MOVES, CAS without a match and an odd branch target are as on the 68040.
-- Not yet: the instructions that the 68060 leaves to software (vector 61; #187), LPSTOP, the FPU, address translation,
+- The instructions that the 68060 leaves to software (UM60 8-8, C-5) take the unimplemented integer instruction
+  exception, vector 61, frame $0 with the address of the instruction: MOVEP, CHK2, CMP2, CAS2, MULU.L and MULS.L with
+  a 64-bit product, DIVU.L and DIVS.L with a 64-bit dividend, and CAS.W and CAS.L at an address that is not a multiple
+  of the size. Nothing changes, no operand is read; CAS undoes (An)+ and -(An), a memory indirect mode has read its
+  pointer. A forbidden addressing mode is still an illegal instruction. The program needs a handler that does them
+  (Motorola's M68060 software package, or its own); the core has no option to run them itself.
+- LPSTOP #imm (UM60 D-19): a privilege violation in user mode and, before any bus cycle, with S clear in the immediate
+  (a choice). Otherwise one `Bus::cpuSpaceWrite(0xfffffffe, 2, imm)`, whose result is ignored, then as STOP. With a
+  second word other than $01C0 it is a line F exception in both modes (a choice, by the priorities of Table 8-3).
+- Not yet: the FPU, address translation,
   access errors that can be continued, the caches, the 68060 timing (the times of the 68020 for now) and the MC68LC060
   and MC68EC060. The design is in #18.
 
@@ -910,7 +919,7 @@ or `loadState()`.
   gives 0 for all three and `setControlRegisters()` returns false. `setControlRegisters()` also returns false for SFC
   or DFC above 7; when it returns false, nothing changes.
 - While stopped, `getRegisters()` gives the address of the STOP instruction as PC, and the STOP and its immediate
-  as the prefetch words.
+  as the prefetch words; after the 68060's LPSTOP, its address and its first two words, $F800 and $01C0.
 - Passing those registers back to `setRegisters()` leaves the stopped state, so the CPU executes the STOP again:
   - an interrupt taken before that returns to the STOP;
   - in user mode the STOP is a privilege violation;

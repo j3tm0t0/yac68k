@@ -8,6 +8,7 @@ namespace detail {
 // MULU.L / MULS.L <ea>,Dl or <ea>,Dh:Dl (PRM 4-135, 4-138). Extension word: 14-12 Dl, 11 signed, 10 64-bit result,
 // 2-0 Dh. A 64-bit result with Dh = Dl (undefined in the manual) leaves the high half there (it is written last)
 template <int MODEL> void Core<MODEL>::opMulL(uint16_t op) {
+    if (MODEL == 6 && (irc_ & 0x0400)) return unimplemented060(); // a 64-bit product (src/m68060_ops.inc)
     const uint16_t ext = readExt();
     uint32_t addr = 0;
     const uint32_t s = readOperand<4>(MODE, REG, addr);
@@ -37,6 +38,7 @@ template <int MODEL> void Core<MODEL>::opMulL(uint16_t op) {
 // Overflow: V = 1, C = 0, the registers, N and Z unchanged. Division by zero: C = 0, N, Z and V unchanged (undefined
 // in the manual), then the exception (vector 5)
 template <int MODEL> void Core<MODEL>::opDivL(uint16_t op) {
+    if (MODEL == 6 && (irc_ & 0x0400)) return unimplemented060(); // a 64-bit dividend (src/m68060_ops.inc)
     const uint16_t ext = readExt();
     uint32_t addr = 0;
     const uint32_t s = readOperand<4>(MODE, REG, addr);
@@ -352,7 +354,12 @@ template <int MODEL> template <int S> void Core<MODEL>::opCas(uint16_t op) {
     if (MODEL < 2) return; // decoded for the 68020 and later only
     const uint16_t ext = readExt();
     const int du = (ext >> 6) & 7, dc = ext & 7;
+    const uint32_t an = a_[REG];
     const uint32_t addr = ea<S>(MODE, REG);
+    if (MODEL == 6 && (addr & (S - 1))) { // a misaligned operand: (An)+ and -(An) undone (src/m68060_ops.inc)
+        a_[REG] = an;
+        return unimplemented060();
+    }
     const uint32_t m = Mask<S>::v;
     if (MODEL == 4) checkLocked040(addr, S); // src/m68040_mmu.inc
     lockBus(true);

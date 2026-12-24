@@ -10,8 +10,9 @@
 //      as 2 if A7 was even at the start (the push of BSR does not take an address error and it reaches the branch).
 //      On the 68020 and later, $FF is the 32-bit displacement, not an odd one. The instructions whose purpose is an
 //      exception count as 2 when their handler returns: BKPT (the illegal instruction exception when no instruction is
-//      given), and on the 68040 and 68060 TRAP, TRAPcc and CHK, as there every exception but trace sets noTrace_ (no trace
-//      after it), which otherwise marks an instruction that did not end.
+//      given), on the 68060 MOVEP, CHK2, CMP2 and CAS2 (vector 61), and on the 68040 and 68060 TRAP, TRAPcc and CHK,
+//      as there every exception but trace sets noTrace_ (no trace after it), which otherwise marks an instruction that
+//      did not end.
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -43,6 +44,8 @@ template <typename T, int M> struct Recorder {
     static bool trapping(uint16_t op) {
         if (M >= 1 && (op & 0xfff8) == 0x4848) return true;
         if (M < 4) return false;
+        // 68060: MOVEP, CHK2 / CMP2 and CAS2 always take vector 61
+        if (M == 6 && ((op & 0xf138) == 0x0108 || (op & 0xf9c0) == 0x00c0 || (op & 0xfdff) == 0x0cfc)) return true;
         const int cc = op & 0xf0ff;
         return (op & 0xfff0) == 0x4e40 || cc == 0x50fa || cc == 0x50fb || cc == 0x50fc || (op & 0xf1c0) == 0x4180 ||
                (op & 0xf1c0) == 0x4100;

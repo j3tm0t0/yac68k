@@ -462,6 +462,9 @@ public:
     void movec060(uint16_t op);
     static bool privileged060(uint16_t op);
     void opPrivileged060(uint16_t op);
+    void opUnimplemented060(uint16_t op);
+    void unimplemented060();
+    void opLpstop060(uint16_t op);
     // 68040, bus errors (src/m68040_fault.inc)
     static constexpr uint32_t UNDO_COUNT = 3, UNDO_CCR = 0x1000, UNDO_SYSTEM = 0x2000, UNDO_TRACE = 0x4000,
                               UNDO_INTERRUPT = 0x8000, UNDO_FIELD = 0x10000, UNDO_MOVEM = 0x20000,
