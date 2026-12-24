@@ -4,12 +4,6 @@
 namespace m68k {
 namespace detail {
 
-// CINV and CPUSH do not do their work yet: in supervisor mode the line F exception
-template <int MODEL> void Core<MODEL>::opPrivileged040(uint16_t op) {
-    if (!sflag_) return privilegeViolation();
-    opLineF(op);
-}
-
 // MOVEC (PRM 6-22), in supervisor mode. Not CAAR ($802), as the 68040 has none, but the registers of its MMUs. Another
 // code is an illegal instruction. The bits that a register does not have are ignored on a write and read 0 (a choice;
 // UM40 3-3 asks for zeros in bits 8-0 of the root pointers)
