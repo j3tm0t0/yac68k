@@ -141,6 +141,11 @@ cd build && ctest
   a change of model, stale data, bus errors in the operand, in the rest of a fill and in a write, TAS and CAS, CIOUT
   from a page and from TT0 (also a write hit under CI), a fault of a write, table searches, and CIIN from the bus
   class, a fast page and `Bus::cacheInhibit()` for both caches
+- `m68030_fast_path_test` (with `YAC68K_WITH_68030`): random programs with and without the fast path of translated
+  accesses: after each instruction the same registers, clocks, MMUSR and Bus calls (with the table searches, which show
+  the history bits of the ATC), and the same memory at the end. The programs change TC, TT0, TT1 and the root pointers
+  with and without FD, flush and load the ATC, use more pages than it holds, switch the caches, reset, and change the
+  fast pages, bus classes and extension block, also in a Bus callback. A quarter of them also runs without fast pages
 - `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every
   command word with a control and a non-control address mode against the PRM's formats (line F or not, the exact number
   of instructions), privilege violations, PMOVE of each register both ways with its masks and flush, the MMU
@@ -241,6 +246,8 @@ cd build && ctest
   machine disturbs less than the time.
 - `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
   ([Speed](fpu.md#speed)).
+- `yac68k_mmu_bench` (with `YAC68K_WITH_68030`; not a ctest test): the speed of the 68030 with its MMU off and on, and on
+  without the fast path of translated accesses, each through the Bus and with fast pages, the caches off and on.
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
   the test data is given with `YAC68K_SST_DIR`.
 - `itest`: `itest` of Motorola's M68060 Software Package on the 68020 (64-bit multiply and divide, CMP2 / CHK2,

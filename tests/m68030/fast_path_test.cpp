@@ -185,14 +185,15 @@ public:
             c.waits.write16 = (uint8_t)events.below(8), c.waits.write32 = (uint8_t)events.below(9);
             c.cacheInhibit = (uint8_t)events.below(3);
             cpu.setBusClass((int)events.below(4), c);
-        } else if (what < 90) {
+        } else if (what < 86) {
             const int n = dataPage(events);
             cpu.setPageClass(n == 32 ? HIGH : (uint32_t)n, 1, (int)events.below(4));
-        } else if (what < 95) {
+        } else if (what < 90) {
             cpu.clearFastPages();
         } else {
-            cpu.setExtension(nullptr, 0); // the classes and the fast page HIGH go
-            if (events.chance(80)) cpu.setExtension(extension, sizeof extension);
+            // Without a block, or with a new one: the classes and the fast page HIGH go
+            if (events.chance(30)) cpu.setExtension(nullptr, 0);
+            else cpu.setExtension(extension, sizeof extension);
         }
     }
     // Between two instructions also what a callback must not do
