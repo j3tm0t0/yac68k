@@ -1,4 +1,5 @@
-// The MC68020's instruction timing (M10.10): Core<MODEL> with MODEL >= 2 (included from m68k_core.inc).
+// The MC68020's instruction timing (M10.10): Core<MODEL> with MODEL >= 2 (included from m68k_core.inc). The 68040 has
+// its own, in m68040_timing.inc; here only the start of a unit is for it too.
 //
 // The manual gives no exact times (UM 8-1, 8-11, 8-12): for each instruction a best case (in the cache, with the
 // most overlap), a cache case (in the cache, no overlap) and a worst case (not in the cache, no overlap), with the
@@ -43,10 +44,8 @@
 // - The 68030 takes these times until it has its own, and for its PMMU instructions the bus cycles alone. Each bus
 //   cycle of a table search adds 3 clocks and its wait states as it happens, whatever comes of the instruction, and a
 //   search leaves no overlap from a write before it.
-// - The 68040 takes these times too until it has its own, with its table searches as those of the 68030. Its FP
-//   instructions have no row; vector 11 takes that of the line F exception with each of its frames. The access error
-//   and RTE of its frame $7 take the rows of the short bus fault, with the further cycles of the longer frame. An
-//   instruction whose write failed is complete: its own time comes before that of the access error.
+// - The 68060 takes these times until it has its own (#200). An instruction that it leaves to software (vector 61)
+//   takes the row of the illegal instruction, whatever it is; LPSTOP that of STOP and its broadcast cycle.
 // - Outside a unit (reset, a halted or stopped CPU), a bus cycle takes 4 clocks and internal steps their clocks.
 
 namespace m68k {
@@ -83,7 +82,8 @@ static const uint64_t* const eaTables020[6][2] = {
     {calcEa020, calcEa020},       {calcImmW020, calcImmL020}, {jumpEa020, jumpEa020}};
 
 // The kind of an indexed mode that indexed020() decoded (UM 8-13: B = base, I = index), once it is known valid
-template <int MODEL> void Core<MODEL>::noteIndexed020(uint16_t ext) {
+template <int MODEL> void Core<MODEL>::noteIndexed020(uint16_t ext, bool pc) {
+    if (MODEL == 4) return noteIndexed040(ext, pc); // src/m68040_timing.inc
     uint8_t k;
     if (!(ext & 0x0100)) {
         k = EK_IX8;
@@ -105,6 +105,7 @@ template <int MODEL> void Core<MODEL>::noteIndexed020(uint16_t ext) {
 
 // One bus cycle. Outside a unit (reset, and the cycles of a halted or stopped CPU), 4 clocks and its wait states
 template <int MODEL> void Core<MODEL>::busCycle020(int waits, bool write) {
+    if (MODEL == 4) return busCycle040(waits, write, 2, false); // src/m68040_timing.inc
     Timing020& t = t020_;
     cycles_ += (uint64_t)waits;
     if (!t.counting) {
@@ -203,6 +204,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endUnit020(int64_t t
 
 // The end of an instruction (execOne()): the usual cases here (quickTime020()), the others in finishTiming020()
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr020() {
+    if (MODEL == 4) return endInstr040();
     uint64_t v;
     if (t020_.special || !quickTime020(t020_.op, v))
         finishTiming020();
@@ -211,6 +213,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr020() {
 }
 
 template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming020() {
+    if (MODEL == 4) return finishTiming040();
     const Timing020& t = t020_;
     uint64_t v;
     if (t.exc == 2 || t.exc == 3) {
@@ -233,6 +236,7 @@ template <int MODEL> uint64_t Core<MODEL>::exceptionTime020(int vector, uint16_t
     case 8: return instr020[R_PRIVILEGE_VIOLATION];
     case 10: return instr020[R_A_LINE_TRAP];
     case 11: return instr020[R_F_LINE_TRAP];
+    case 61: return instr020[R_ILLEGAL_INSTRUCTION]; // the 68060's: not executed, so nothing of its own row
     case 7:
         if (op >= 0xf000) return UNKNOWN_T; // cpTRAPcc: a coprocessor instruction, without a row
         if (op == 0x4e76) return instr020[R_TRAPV_TRAP];
@@ -274,6 +278,7 @@ enum TimeCode020 {
 static_assert(S_UNKNOWN < 256, "rows and codes fit a byte");
 
 template <int MODEL> uint16_t Core<MODEL>::classify020(uint16_t op) {
+    if (MODEL == 4) return classify040(op);
     const int mode = (op >> 3) & 7, reg = op & 7;
     const int sz = (op >> 6) & 3;
     const bool mem = mode >= 2;
@@ -555,6 +560,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::quickTime020(uint16_
 
 // For quickTime020(): the time of the row of an entry, and how the end of its instructions finds their time
 template <int MODEL> void Core<MODEL>::noteEntry020(int entry, uint16_t code) {
+    if (MODEL == 4) return noteEntry040(entry, code);
     timeRows_[entry] = code;
     const int row = code & 0xff;
     int sel = SEL_SLOW;
@@ -629,12 +635,10 @@ template <int MODEL> YAC68K_NOINLINE uint64_t Core<MODEL>::specialTime020(uint16
         case S_RTM: return instr020[t.var ? R_RTM_TYPE_1 : R_RTM_TYPE_0];
         case S_RTE: {
             // The row of the frame that ends it, and RTE (Throwaway) for each throwaway frame before (UM 8-40: "Add
-            // the time for RTE on second stack frame"); a format error has no row (rte020() ends only with $0, $2,
-            // $3, $4 or $7 (68040), $9, $A or $B, or with the format error: var is then RTE_FORMAT_ERROR). $3 has no
-            // row of the 68020: that of $2, as long. Nor $4 (68LC040, 68EC040): that of $2. $7: that of the short bus
-            // fault, $A
-            static const int16_t rows[16] = {R_RTE_NORMAL, 0, R_RTE_SIX_WORD, R_RTE_SIX_WORD, R_RTE_SIX_WORD, 0, 0,
-                                             R_RTE_SHORT_FAULT, 0,
+            // the time for RTE on second stack frame"); a format error has no row
+            // (rte020() ends only with $0, $2, $3 (68060), $9, $A or $B, or with the format error: var is then
+            // RTE_FORMAT_ERROR). $3 has no row of the 68020: that of $2, as long
+            static const int16_t rows[16] = {R_RTE_NORMAL, 0, R_RTE_SIX_WORD, R_RTE_SIX_WORD, 0, 0, 0, 0, 0,
                                              R_RTE_COPROCESSOR, R_RTE_SHORT_FAULT, R_RTE_LONG_FAULT, 0, 0, 0, 0};
             if (t.var > 15) return UNKNOWN_T;
             s.add(instr020[R_RTE_THROWAWAY], t.n);

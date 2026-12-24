@@ -26,6 +26,7 @@ all src/m68020_timing.inc line 1 return (uint64_t)bc | (uint64_t)cc << 12 | (uin
 # The bound of ixKind[2]: an instruction has at most two indexed modes (MOVE). Kept so that a mistake in the core cannot
 # write behind the array.
 all src/m68020_timing.inc never-false@009 1 if (t.ixCount < 2) t.ixKind[t.ixCount++] = k;
+all src/m68040_timing.inc never-false@009 1 if (t.ixCount < 2) t.ixKind[t.ixCount++] = (uint8_t)k;
 
 # buildTable() stops safely if the decoder ever has more than MAX_HANDLERS distinct handlers (the 68000 has 176 of
 # 512). Then the remaining opcodes take the illegal instruction handler, and opcode_test fails.
