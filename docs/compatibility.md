@@ -87,8 +87,9 @@ In progress in 1.1 (and on `main` after 1.1, also the 68030 and the 68040):
   - the instruction cache: `CacheState`, `Cpu::saveCacheState()`, `loadCacheState()` and `setCacheDisabled()`;
   - the fields `cacr`, `caar`, `msp` and `isp` of `ControlRegisters`;
   - `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()` (the MC68881 on the 68020's bus).
-- The fields of `CpuState` that only the 68020 and later use. `CpuState` version 5 itself is fixed with 1.1, but a state saved
-  from a model in progress is not covered by the [saved states](#saved-states) rules: a later release may refuse it.
+- The fields of `CpuState` that only the 68020 and later use. `CpuState` version 5 itself is fixed with 1.1, but a state
+  saved from a model in progress is not covered by the [saved states](#saved-states) rules: a later release may refuse
+  it.
 
 The 68000, the 68010 (with `YAC68K_WITH_68010`, off by default) and the MC68881 / MC68882 as a peripheral are
 complete, and the rules hold for them.
