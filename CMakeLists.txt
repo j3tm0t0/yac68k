@@ -261,7 +261,7 @@ if(YAC68K_BUILD_TESTS)
     if(YAC68K_WITH_68040)
       # A failed fetch of the 68040 that the 68060 tries again; CpuState::cacheDisabled
       add_executable(yac68k_m68060_state_test tests/m68060/state_test.cpp)
-      target_link_libraries(yac68k_m68060_state_test PRIVATE yac68k::yac68k yac68k::fpu_040)
+      target_link_libraries(yac68k_m68060_state_test PRIVATE yac68k::yac68k yac68k::fpu_040 yac68k::fpu_060)
       add_test(NAME m68060_state_test COMMAND yac68k_m68060_state_test)
     endif()
   endif()
