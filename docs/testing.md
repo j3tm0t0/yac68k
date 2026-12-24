@@ -368,12 +368,12 @@ With `-DYAC68K_SST_DIR=DIR` for SingleStepTests/m68000.
 
 `tests/coverage/run.sh SST_DIR` measures the line and branch coverage of `src/` and `include/` with Clang and llvm-cov,
 and which of the instruction opcodes of each model (68000, 68010, 68020, 68030, 68040; `opcode_test --list MODEL`) were
-executed (what an MC68LC040 or MC68EC040 runs does not count for the 68040); a coprocessor form counts once, whatever
-its ID. For the FPU, `mc68881_test` checks itself that every kind of
-command ran, not every command word. Once for the unit tests alone (without `hello`) and once for the unit tests and
-SingleStepTests/m68000 together.
-The report goes to `build-coverage/report`: `summary.md`, the annotated source as HTML and text, and `gaps-*.txt` with
-every line, branch outcome (of the lines that were executed) and opcode that was not reached.
+executed (what an MC68LC040 or MC68EC040 runs does not count for the 68040, nor what an MC68LC060 or MC68EC060 runs for
+the 68060); a coprocessor form counts once, whatever its ID. For the FPU, `mc68881_test` checks itself that every kind
+of command ran, not every command word. Once for the unit tests alone (without `hello`) and once for the unit tests and
+SingleStepTests/m68000 together. The report goes to `build-coverage/report`: `summary.md`, the annotated source as HTML
+and text, and `gaps-*.txt` with every line, branch outcome (of the lines that were executed) and opcode that was not
+reached.
 
 ```sh
 tests/sst/fetch.sh
