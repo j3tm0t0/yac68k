@@ -1836,3 +1836,19 @@
 - result = result << 8 | (bus >> (24 - 8 * (offset + i)) & 0xff);
 + result = result << 8 | (bus >> (size == 2 ? 8 - 8 * i : 24 - 8 * (offset + i)) & 0xff);
 @ m68020/fpu_test
+
+[68020 with the FPU: FBcc does not branch]
+- if (tf)
+- jump(base + disp);
+- else
+- prefetch();
++ prefetch();
+@ m68020/fpu_test
+
+[68020 with the FPU: FDBcc counts but does not branch]
+- if (count != 0xffff) return jump(base + disp);
+- }
+- return prefetch();
++ }
++ return prefetch();
+@ m68020/fpu_test

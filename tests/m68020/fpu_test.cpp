@@ -6,12 +6,14 @@
 // come out is computed without it: the arithmetic by an Fpu object that is called directly; operand sizes, effective
 // addresses, address registers, register lists, branch targets and stack frames by this file, from the
 // MC68881/MC68882 User's Manual (UM), the MC68020 User's Manual (UM20) and the Programmer's Reference Manual (PRM).
-// After each instruction all registers of both chips and the whole memory are compared.
+// After each instruction all registers of both chips and the memory are compared, without the 512 bytes below the
+// stack, where the frames of exceptions are left.
 //
 // With setTiming(true) the chip is busy and makes the CPU wait: the results have to be the same.
 //
 // Not tested: exceptions of the MC68882 with timing, where it depends on the time which instruction reports them
-// (UM 6.1), and frames in the middle of an instruction (BUSY).
+// (UM 6.1), frames in the middle of an instruction (BUSY), and the full extension words of the 68020, which ea_test
+// has.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -116,34 +118,41 @@ void setHandlers(bool full) {
     for (int v = 0; v < 64; v++) {
         put(4 * (uint32_t)v, 4, handler(v));
         uint32_t a = handler(v);
-        if (v >= 48 && v <= 54 && full) {
+        const bool frame = v >= 48 && v <= 54 && full;
+        if (frame) {
             put(a, 2, 0xf327); // FSAVE -(A7)
             put(a + 2, 4, 0x08ef0003); // BSET #3,(d16,A7)
             put(a + 6, 2, model == FpuModel::MC68881 ? 0x18 : 0x38);
-            put(a + 8, 2, 0xf35f); // FRESTORE (A7)+
-            a += 10;
+            a += 8;
         }
         if (v == 48) {
             put(a, 4, 0xf23c9000); // FMOVE.L #0,FPCR
             put(a + 4, 4, 0);
             a += 8;
         }
+        if (frame) { // the last FPU instruction, right before the RTE (UM 5.2.2, 6-22)
+            put(a, 2, 0xf35f); // FRESTORE (A7)+
+            a += 2;
+        }
         put(a, 2, RTE);
         put(a + 2, 2, NOP);
     }
 }
 
-// Runs until the PC is `end` or the start of a handler. While the CPU waits for the chip, the PC is that of the
-// instruction
-void go(uint32_t end) {
+// Runs the instruction at CODE until it is complete or an exception starts a handler, or a handler until its RTE is
+// complete, and the instruction again if the RTE returns to it. While the CPU waits for the chip, the PC is that of the
+// instruction. compare() checks where it has gone: one step more would let a branch that is not taken pass
+void go() {
     Registers r;
     int n = 0;
+    bool again;
     do {
         cpu.step();
         cpu.getRegisters(r);
         if (r.pc == CODE) waits++;
-    } while (++n < 200000 && r.pc != end && !(r.pc >= HANDLERS && r.pc < HANDLERS + 64 * SLOT && r.pc % SLOT == 0));
-    if (n == 200000) check("the instruction does not end", 1, 0);
+        again = r.pc == CODE || (r.pc >= HANDLERS && r.pc < HANDLERS + 64 * SLOT && r.pc % SLOT != 0);
+    } while (again && ++n < 200000);
+    if (again) check("the instruction does not end", 1, 0);
 }
 
 bool sameFpu(const FpuState& a, const FpuState& b) {
@@ -161,8 +170,7 @@ bool sameFpu(const FpuState& a, const FpuState& b) {
     return ok & check("used", a.used, b.used);
 }
 
-void compare() {
-    runs++;
+void compareCpu() {
     Registers r;
     cpu.getRegisters(r);
     for (int i = 0; i < 8; i++) check("Dn", r.d[i], want.d[i]);
@@ -171,6 +179,19 @@ void compare() {
     check("USP", r.usp, want.usp);
     check("SR", r.sr, want.sr);
     check("PC", r.pc, want.pc);
+}
+
+void compareFpu() {
+    runs++;
+    static m68k::Mc68881State s;
+    chip->saveState(s);
+    FpuState f;
+    ref.saveState(f);
+    sameFpu(s.fpu, f);
+}
+
+void compare() {
+    compareCpu();
     // Below the stack pointer the frames of exceptions are left
     if (memcmp(board.ram, image, STACK - 0x200) || memcmp(board.ram + STACK, image + STACK, SIZE - STACK)) {
         for (uint32_t a = 0; a < SIZE; a++) {
@@ -183,11 +204,7 @@ void compare() {
         }
         memcpy(board.ram, image, SIZE);
     }
-    static m68k::Mc68881State s;
-    chip->saveState(s);
-    FpuState f;
-    ref.saveState(f);
-    sameFpu(s.fpu, f);
+    compareFpu();
 }
 
 // ---- Values ----
@@ -347,8 +364,8 @@ bool inHandler(int vector, int format, uint32_t pc) {
     return check("format and vector offset", get(r.ssp + 6, 2), (uint32_t)(format << 12 | vector * 4));
 }
 
-// Executes `code`, up to `end`. If the chip has an exception from an instruction before, it comes first: frame $0 with
-// the address of this instruction, which starts again after the RTE (UM20 7.4.18, UM 6.1.13)
+// Executes `code`; `end` is the PC after it. If the chip has an exception from an instruction before, it comes first:
+// frame $0 with the address of this instruction, which starts again after the RTE (UM20 7.4.18, UM 6.1.13)
 void run(const Code& code, uint32_t end, bool reports) {
     before.pc = CODE;
     start(code);
@@ -357,12 +374,12 @@ void run(const Code& code, uint32_t end, bool reports) {
     cpu.setRegisters(before);
     want.pc = end;
     const int vector = reports ? ref.pendingException() : 0;
-    go(end);
+    go();
     if (vector) {
         inHandler(vector, 0, CODE);
         preExceptions++;
         ref.acknowledgeException();
-        go(end);
+        go();
     }
 }
 
@@ -470,7 +487,7 @@ void moveOut(int format, Ea ea) {
             if (ea != DN) check("the first byte, in the handler", get(addr, 1), data[0] >> 24);
         }
         ref.acknowledgeException();
-        go(end); // the RTE does not store it again (UM 6-22)
+        go(); // the RTE does not store it again (UM 6-22)
     }
     compare();
 }
@@ -637,15 +654,15 @@ void conditional(Conditional kind, int predicate, Ea ea = DN) {
     if (bsun) {
         check("vector of BSUN", (unsigned)bsun, 48);
         preExceptions++;
-        inHandler(48, 0, CODE); // a pre-instruction exception (UM 6-5)
-        go(end);
+        inHandler(48, 0, CODE); // a pre-instruction exception (UM 6-6)
+        go();
     }
     ref = again;
     if (kind >= FTRAPCC && result) {
         traps++;
         // A post-instruction exception: the next instruction and this one (UM 6.2.1, UM20 7.5.2.4)
         if (inHandler(7, 2, next)) check("frame $2: address of the instruction", get(STACK - 12 + 8, 4), CODE);
-        go(end);
+        go();
     }
     compare();
 }
@@ -795,33 +812,49 @@ void testWrongModes() {
 
 // ---- FSAVE and FRESTORE ----
 
-// One instruction that does not use `ref`: a program of the test
-void plain(const char* what, uint16_t op, int word = -1, uint32_t absolute = 0) {
-    Code code;
-    code.add(op);
-    if (word >= 0) code.add((uint32_t)word);
-    if ((op & 077) == 071) code.add(absolute >> 16).add(absolute);
+// One instruction that `ref` does not know. A7 or A0 (reg) moves by `step`, and it writes `size` bytes at `at`, with
+// contents that are checked where they are read again
+void plain(const char* what, const Code& code, int reg, uint32_t step, uint32_t at = 0, uint32_t size = 0) {
     snprintf(title, sizeof title, "%s, %s", model == FpuModel::MC68881 ? "MC68881" : "MC68882", what);
-    Registers r = want;
-    for (int i = 0; i < 0x80; i++) put(CODE + 2 * (uint32_t)i, 2, i < code.n ? code.w[i] : NOP);
-    r.pc = CODE;
-    r.prefetch[0] = code.w[0];
-    r.prefetch[1] = code.n > 1 ? code.w[1] : NOP;
-    cpu.setRegisters(r);
-    go(CODE + 2 * (uint32_t)code.n);
-    cpu.getRegisters(r);
-    check("PC", r.pc, CODE + 2 * (uint32_t)code.n);
-    want = r;
+    before = want;
+    start(code);
+    before.pc = CODE;
+    before.prefetch[0] = want.prefetch[0];
+    before.prefetch[1] = want.prefetch[1];
+    cpu.setRegisters(before);
+    an(reg) += step;
+    want.pc = CODE + 2 * (uint32_t)code.n;
+    memcpy(image + STACK - 0x200, board.ram + STACK - 0x200, 0x200); // the frames of exceptions before
+    go();
+    memcpy(image + at, board.ram + at, size);
+    compareCpu();
+    check("nothing else is written", memcmp(board.ram, image, SIZE) != 0, 0);
+    memcpy(image, board.ram, SIZE);
 }
 
 void checkChip(const char* what) {
     snprintf(title, sizeof title, "%s, %s", model == FpuModel::MC68881 ? "MC68881" : "MC68882", what);
+    compareFpu();
+}
+
+// FDIV by zero, whose exception is not reported yet
+void makePending() {
+    fresh(0x0400 | (rnd() & kRounding)); // DZ
+    uint32_t zero[3] = {0, 0, 0}, one[3] = {0x3fff0000, 0x80000000, 0};
+    ref.writeRegister(1, zero);
+    ref.writeRegister(2, one);
     static m68k::Mc68881State s;
     chip->saveState(s);
-    FpuState f;
-    ref.saveState(f);
-    sameFpu(s.fpu, f);
-    runs++;
+    ref.saveState(s.fpu);
+    if (!chip->loadState(s)) check("loadState()", 0, 1);
+    before = want;
+    Code code;
+    code.add(0xf200).add(0x0520); // FDIV.X FP1,FP2
+    name("FDIV", 0xf200, 0x0520, EAS);
+    run(code, CODE + 4, true);
+    ref.execute(ref.decode(0x0520), CODE, 0, nullptr);
+    check("a pending exception", (unsigned)ref.pendingException(), 50);
+    compare();
 }
 
 // Two tasks: the first one is interrupted, with or without an exception that is not reported yet, the second one uses
@@ -829,100 +862,85 @@ void checkChip(const char* what) {
 void testContexts() {
     const uint32_t idle = model == FpuModel::MC68881 ? 0x1c : 0x3c; // UM 4-88
     for (int i = 0; i < 400; i++) {
-        const bool pending = i % 2;
-        fresh(pending ? 0x0400 | (rnd() & kRounding) : rnd() & kRounding); // DZ
-        if (pending) {
-            uint32_t zero[3] = {0, 0, 0}, one[3] = {0x3fff0000, 0x80000000, 0};
-            ref.writeRegister(1, zero);
-            ref.writeRegister(2, one);
-            static m68k::Mc68881State s;
-            chip->saveState(s);
-            ref.saveState(s.fpu);
-            if (!chip->loadState(s)) check("loadState()", 0, 1);
-            before = want;
-            Code code;
-            code.add(0xf200).add(0x0520); // FDIV.X FP1,FP2
-            name("FDIV", 0xf200, 0x0520, EAS);
-            run(code, CODE + 4, true);
-            ref.execute(ref.decode(0x0520), CODE, 0, nullptr);
-            check("a pending exception", (unsigned)ref.pendingException(), 50);
-            compare();
+        if (i % 2) {
+            makePending();
         } else {
+            fresh(rnd() & kRounding);
             arithmetic(0x22, 2, IND);
         }
         const Fpu first = ref;
+        want.ssp = STACK + 0x800; // above the bytes that compare() leaves out
         const uint32_t a7 = want.ssp;
-        plain("FSAVE -(A7)", 0xf327);
-        check("size of the idle frame", a7 - want.ssp, idle);
+        put(a7 - idle, 4, 0);
+        plain("FSAVE -(A7)", Code().add(0xf327), 7, 0 - idle, a7 - idle, idle);
         check("format word: size", get(want.ssp, 2) & 0xff, idle - 4);
         check("format word: a version", get(want.ssp, 1) != 0, 1);
         ref.acknowledgeException(); // the exception is only in the frame now (UM 4-88)
         checkChip("after FSAVE");
-        plain("FMOVEM.X FP0-FP7,-(A7)", 0xf227, 0xe0ff);
-        plain("FMOVEM.L FPCR/FPSR/FPIAR,-(A7)", 0xf227, 0xbc00);
-        check("size of the context", a7 - want.ssp, idle + 96 + 12);
-        const uint32_t context = want.ssp;
+        plain("FMOVEM.X FP0-FP7,-(A7)", Code().add(0xf227).add(0xe0ff), 7, 0 - 96, a7 - idle - 96, 96);
+        plain("FMOVEM.L FPCR/FPSR/FPIAR,-(A7)", Code().add(0xf227).add(0xbc00), 7, 0 - 12, a7 - idle - 108, 12);
 
         put(NULLS, 4, 0);
-        plain("FRESTORE (xxx).L, null", 0xf379, -1, NULLS);
+        plain("FRESTORE (xxx).L, null", Code().add(0xf379).add(0).add(NULLS), 0, 0);
         ref.reset();
         checkChip("after FRESTORE of a null frame"); // UM 6.4.2.1: the reset function
-        plain("FSAVE (xxx).L, null", 0xf339, -1, NULLS + 0x10);
+        put(NULLS + 0x10, 4, 0xffffffff);
+        plain("FSAVE (xxx).L, null", Code().add(0xf339).add(0).add(NULLS + 0x10), 0, 0, NULLS + 0x10, 4);
         check("the null frame: version", board.ram[NULLS + 0x10], 0);
-        check("nothing behind the null frame", get(NULLS + 0x14, 4), 0x01020304);
         checkChip("after FSAVE of a null frame");
-        memcpy(image, board.ram, SIZE); // the frames
         for (int k = 0; k < 3; k++) {
-            // Not on the stack: it has the context, and compare() leaves out what is below STACK
             before = want;
             const uint16_t word = (uint16_t)(0x4000 | rnd(8) << 7 | 0x22); // FADD.L D0,FPn
-            Code code;
-            code.add(0xf200).add(word);
             name("the second task", 0xf200, word, DN);
-            run(code, CODE + 4, true);
+            run(Code().add(0xf200).add(word), CODE + 4, true);
             uint32_t data[3] = {want.d[0], 0, 0};
             ref.execute(ref.decode(word), CODE, 0, data);
             compare();
         }
 
-        check("the context is where it was", want.ssp, context);
-        plain("FMOVEM.L (A7)+,FPCR/FPSR/FPIAR", 0xf21f, 0x9c00);
-        plain("FMOVEM.X (A7)+,FP0-FP7", 0xf21f, 0xd0ff);
-        plain("FRESTORE (A7)+", 0xf35f);
-        check("A7 as before", want.ssp, a7);
+        plain("FMOVEM.L (A7)+,FPCR/FPSR/FPIAR", Code().add(0xf21f).add(0x9c00), 7, 12);
+        plain("FMOVEM.X (A7)+,FP0-FP7", Code().add(0xf21f).add(0xd0ff), 7, 96);
+        plain("FRESTORE (A7)+", Code().add(0xf35f), 7, idle);
         ref = first;
         checkChip("the first task's FPU");
-        memcpy(image, board.ram, SIZE);
-        // The next instruction reports the exception
-        arithmetic(0x00, -1, DN);
+        want.ssp = STACK;
+        arithmetic(0x00, -1, DN); // the next instruction reports the exception
     }
 
-    // The other modes, and user mode
+    // The other modes. The frame has the exception, but not the registers (UM 6.4.2.2)
     static const struct {
         uint16_t save, restore;
         const char* title;
     } kModes[] = {{0xf310, 0xf350, "(A0)"}, {0xf328, 0xf368, "(d16,A0)"}, {0xf320, 0xf358, "-(A0) and (A0)+"}};
     for (const auto& m : kModes) {
-        fresh(0);
-        arithmetic(0x22, -1, DN);
-        const uint32_t a0 = want.a[0];
-        const bool d16 = m.save == 0xf328;
-        plain(m.title, m.save, d16 ? 0x0100 : -1);
-        const uint32_t at = m.save == 0xf320 ? a0 - idle : d16 ? a0 + 0x100 : a0;
-        check("A0 after FSAVE", want.a[0], m.save == 0xf320 ? at : a0);
+        makePending();
+        const bool d16 = m.save == 0xf328, moves = m.save == 0xf320;
+        const uint32_t at = want.a[0] + (moves ? 0 - idle : d16 ? 0x100 : 0);
+        Code save, restore;
+        save.add(m.save);
+        restore.add(m.restore);
+        if (d16) {
+            save.add(0x0100);
+            restore.add(0x0100);
+        }
+        put(at, 4, 0);
+        plain(m.title, save, 0, moves ? 0 - idle : 0, at, idle);
         check("the frame", get(at, 2) & 0xff, idle - 4);
         chip->reset();
-        plain(m.title, m.restore, d16 ? 0x0100 : -1);
-        check("A0 after FRESTORE", want.a[0], a0);
-        memcpy(image, board.ram, SIZE);
+        plain(m.title, restore, 0, moves ? idle : 0);
+        FpuState s;
+        ref.saveState(s);
+        const uint32_t operand[3] = {(uint32_t)s.exceptional.signExp << 16, (uint32_t)(s.exceptional.mant >> 32),
+                                     (uint32_t)s.exceptional.mant};
+        ref.reset();
+        ref.restore(operand, true);
+        checkChip(m.title);
     }
     for (int restore = 0; restore < 2; restore++) {
         fresh(0);
         want.sr = 0x0700;
         before = want;
-        before.sr = 0x0700;
-        Code code;
-        code.add(restore ? 0xf350 : 0xf310);
+        const Code code = Code().add(restore ? 0xf350 : 0xf310);
         name(restore ? "FRESTORE in user mode" : "FSAVE in user mode", code.w[0], 0, IND);
         run(code, CODE + 2, false);
         Registers r;
@@ -952,7 +970,6 @@ int main() {
         chip = board.chip = &device;
         for (uint32_t a = 0; a < SIZE; a++) board.ram[a] = (uint8_t)rnd();
         memcpy(image, board.ram, SIZE);
-        put(NULLS + 0x14, 4, 0x01020304);
         setHandlers(full);
         fresh(0);
         if (configuration != 2) {
