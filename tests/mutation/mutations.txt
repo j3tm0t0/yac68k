@@ -1603,6 +1603,12 @@
 @ m68020/timing_test
 
 
+[68020 clocks: the worst case of a trace is 33 clocks]
+- T020(25, 25, 32, 1, 2, 5), // R_TRACE
++ T020(25, 25, 33, 1, 2, 5), // R_TRACE
+@ m68020/timing_test
+
+
 [68020 clocks: CHK and a division by zero without the trap]
 - return v == UNKNOWN_T ? v : v + instr020[R_TRAPCC_TRAP];
 + return v;
@@ -1638,6 +1644,12 @@
 +
 @ m68020/timing_test
 
+[68020 clocks: the overlap survives setRegisters()]
+- copState_ = COP_NONE;
+- t020_.carry = 0;
++ copState_ = COP_NONE;
+@ m68020/timing_test
+
 
 [68020 clocks: a unit without a row does not count the program cycles]
 - int64_t total = 3 * (int64_t)(t020_.data + t020_.fetchCycles);
@@ -1650,8 +1662,13 @@
 @ m68020/timing_test
 
 [68020 clocks: DBcc that does not branch takes the time of a branch]
-- return sel == SEL_DBCC && flow_;
-+ return sel == SEL_DBCC;
+- if (sel == SEL_DBCC && flow_) {
++ if (sel == SEL_DBCC) {
+@ m68020/timing_test
+
+[68020 clocks: a long immediate takes the kind of a word immediate in the usual path]
+- const int k = eaSelKinds020[(sel - 1) & 1][op & 63];
++ const int k = eaSelKinds020[0][op & 63];
 @ m68020/timing_test
 
 [68020 clocks: an indexed mode takes the time of (d8,An,Xn) in the usual path]
@@ -1955,6 +1972,69 @@
 - const uint32_t format = first >> 8 & 0xff;
 + const uint32_t format = first >> 16 & 0xff;
 @ fpu_060_test
+
+[68020 with the FPU: FMOVEM to -(An) writes before it lowers An]
+- a_[reg] -= (uint32_t)len;
+- copMove(a_[reg], len, true, false);
++ copMove(a_[reg], len, true, false);
++ a_[reg] -= (uint32_t)len;
+@ m68020/fpu_test
+
+[68020 with the FPU: FSAVE writes from the lowest address up]
+- for (uint32_t i = size; i >= 4; i -= 4) write<4>(addr + i, copRead(0x10, 4));
++ for (uint32_t i = 4; i <= size; i += 4) write<4>(addr + i, copRead(0x10, 4));
+@ m68020/fpu_test
+
+[68020 with the FPU: an immediate byte comes from the upper half of its word]
+- copWrite(0x10, 1, readExt() & 0xff);
++ copWrite(0x10, 1, readExt() >> 8);
+@ m68020/fpu_test
+
+[68020 with the FPU: a byte with A7 moves it by 1]
+- const int step = len == 1 && reg == 7 ? 2 : len;
++ const int step = len;
+@ m68020/fpu_test
+
+[68020 with the FPU: the frame $9 has the instruction as its scanPC]
+- const uint32_t sp = a_[7], scan = pc_ + 2;
++ const uint32_t sp = a_[7], scan = copPc_;
+@ m68020/fpu_test
+
+[68020 with the FPU: the MC68881 keeps an exception after the acknowledge]
+- if (model_ == FpuModel::MC68881 || (phase_ == kException
++ if ((phase_ == kException
+@ m68020/fpu_test
+
+[68020 with the FPU: the operand register gives its last bytes in the lower half]
+- result = result << 8 | (bus >> (24 - 8 * (offset + i)) & 0xff);
++ result = result << 8 | (bus >> (size == 2 ? 8 - 8 * i : 24 - 8 * (offset + i)) & 0xff);
+@ m68020/fpu_test
+
+[68020 with the FPU: FBcc does not branch]
+- if (tf)
+- jump(base + disp);
+- else
+- prefetch();
++ prefetch();
+@ m68020/fpu_test
+
+[68020 with the FPU: FDBcc counts but does not branch]
+- if (count != 0xffff) return jump(base + disp);
+- }
+- return prefetch();
++ }
++ return prefetch();
+@ m68020/fpu_test
+
+[68020 decoder: PACK with -(Ay),-(Ax) is not an instruction]
+- if (MODEL >= 2 && opmode == 5 && mode <= 1) return
++ if (MODEL >= 2 && opmode == 5 && mode == 0) return
+@ opcode_test
+
+[68020 decoder: cpSAVE takes (An)+ too]
+- case 4: return eaOk(op, (EA_CTRL & EA_ALT) | EA_PD) ? &C::template thunk<&C::opCpSave>
++ case 4: return eaOk(op, (EA_CTRL & EA_ALT) | EA_PD | EA_PI) ? &C::template thunk<&C::opCpSave>
+@ opcode_test
 
 [68030: CALLM and RTM run as on the 68020]
 - if (MODEL != 2) return nullptr; // the 68030 has neither: illegal (UM30 12-4)
@@ -4241,6 +4321,11 @@
 - if (s.model == Model::M68060 && (s.copState != COP_NONE || s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
 + if (s.model == Model::M68060 && (s.copState != COP_NONE || s.caar != 0)) return false;
 @ m68060/registers_test
+
+[MC68060: loadState() takes a coprocessor instruction that waits]
+- if (s.model == Model::M68060 && (s.copState != COP_NONE || s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
++ if (s.model == Model::M68060 && (s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
+@ m68060/state_test
 
 [MC68060: loadState() takes interruptHeld for another model]
 - if (s.version >= 6 && s.interruptHeld && s.model != Model::M68060) return false;

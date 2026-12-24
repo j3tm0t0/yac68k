@@ -334,7 +334,7 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
 template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool write, int fc) {
     if (MODEL == 4 && !inGroup0_) restart040(); // frame $7 (src/m68040_fault.inc)
     if (MODEL == 6 && !inGroup0_) accessError060(addr, write, fc); // frame $4 (src/m68060_core.inc)
-    if (MODEL >= 2 && busLocked_) lockBus(false); // a bus error in CAS or CAS2 ends the locked sequence
+    if (MODEL >= 2 && busLocked_) lockBus(false); // a bus error in CAS, CAS2 or TAS ends the locked sequence
     if (inGroup0_) {
         // Another one during exception processing is a double fault: the CPU halts
         halted_ = true;
