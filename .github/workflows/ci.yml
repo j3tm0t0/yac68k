@@ -69,7 +69,8 @@ jobs:
       - name: With the 68030 (YAC68K_WITH_68030, off by default), alone
         run: |
           set -o pipefail
-          cmake -S . -B build-030 -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68030=ON
+          cmake -S . -B build-030 -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68030=ON \
+            -DYAC68K_FTEST_SA="$PWD/build-itest/ftest.sa"
           cmake --build build-030 --parallel
           cd build-030
           ctest --no-tests=error --output-on-failure | tee ctest.log

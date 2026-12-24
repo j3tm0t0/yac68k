@@ -511,7 +511,7 @@ These choices hold until results from real hardware show otherwise. Each has its
 | Operation codes $05, $07, $0B, $13, $17, $1B, $29 to $2F, $39 and $3B to $3F | "redundant with valid instructions", without telling which (UM 4-123) | a guess: the next lower valid code, such as FSQRT for $05 |
 | Conditions 32 to 63 | redundant with 0 to 31 (UM 4-130) | bit 5 is ignored |
 | BSUN after a conditional instruction that does not set it | "set if ..." (UM 4-28), not whether it is cleared otherwise | not changed |
-| Condition codes after an exception that leaves the destination register unchanged | not stated (Motorola's `ftest` for the MC68060 expects those of the result without the trap) | not changed, also for FCMP and FTST |
+| Condition codes after an exception that leaves the destination register unchanged | not named; the general rule sets them from the result at the end of every operation (UM 2.3.1, 4.5.5.1), and Motorola's `ftest` for the MC68060 expects those of the result without the trap | not changed, also for FCMP and FTST |
 | Exceptional operand if the inexact exception is the only one | not defined (UM 6-17) | the source operand, as after a signaling NAN, an operand error or a divide by zero; for FMOVECR the constant |
 | Exceptional operand of FMOVE to memory after an overflow or underflow, if its exponent does not fit in 15 bits | "normal" bias, 15 bits (UM 6-10, 6-12) | the lower 15 bits, so 2^-16384 (denormalized in the register) has the exponent $7FFF |
 | Exceptional operand of FMOVE to memory after a signaling NAN or an operand error | not stated | the number in the FP register |

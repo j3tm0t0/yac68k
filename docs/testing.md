@@ -366,7 +366,8 @@ cd build && ctest
   downloads it too; the test is added with `-DYAC68K_FTEST_SA=FILE`. Three kinds of results are not as the MC68060
   has them; the runner lists each with its reason, and fails if one is missing or another one comes: FPIAR while all
   exceptions are disabled, FSIN of pi, and the condition codes after an enabled SNAN, OPERR or DZ. `ftest` enables the
-  exceptions, but never lets one be taken; `m68020_fpu_test` does.
+  exceptions, but never lets one be taken; `m68020_fpu_test` and
+  `m68020_fpu_context_test` do.
 
 What the expected values rest on, where SingleStepTests/m68000 has no data:
 

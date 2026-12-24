@@ -42,8 +42,9 @@ SOFTWARE.
 - `ftest.sa`, the FPU test, SHA-256 d9c5adfb87f78b86d98588e7388126f89c8113c2972140a4d3fb1d74884d0166, which
   `tests/itest/ftest_runner.cpp` runs on the 68020 and the 68030 with an MC68881 and an MC68882
 
-The files are not in this repository and are not changed. The runners hold only the lines that the tests print when
-every group passes, and that of `ftest` the values of the results that differ, with the reason. Their notice allows
+The files are not in this repository and are not changed. The runners hold the lines that the tests print when every
+group passes. That of `ftest` also holds the results that differ, with the reason, the first 8 bytes of the subroutine
+that compares the registers, by which it finds it, and where the subroutine has them on the stack. Their notice allows
 this:
 
 ```
