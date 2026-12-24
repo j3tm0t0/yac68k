@@ -4341,7 +4341,7 @@
 @ m68060/mmu_test
 
 [MC68060 MMU: no default write protection]
-- if (!(write && unit == 0 && (tc & 0x20))) return true;
+- if (!(write && (tc & 0x20))) return true;
 + return true;
 @ m68060/mmu_test
 
@@ -4366,16 +4366,14 @@
 @ m68060/mmu_test
 
 [MC68060 MMU: the counter steps only for a miss]
-- if (hit) {
-- if ((d & mmu040::S) && !(fc & 4))
-+ if (hit) {
-+ u.atcCounter_[unit] = (u.atcCounter_[unit] + 3) & 3;
-+ if ((d & mmu040::S) && !(fc & 4))
+- if (hit && write && (d & mmu040::W)) {
++ if (hit) u.atcCounter_[unit] = (u.atcCounter_[unit] + 3) & 3;
++ if (hit && write && (d & mmu040::W)) {
 @ m68060/mmu_test
 
-[MC68060 MMU: WP before SP on a hit]
-- if ((d & mmu040::S) && !(fc & 4)) u.fault_ = mmu060::SP; else if (write && (d & mmu040::W)) u.fault_ = mmu060::WP;
-+ if (write && (d & mmu040::W)) u.fault_ = mmu060::WP; else if ((d & mmu040::S) && !(fc & 4)) u.fault_ = mmu060::SP;
+[MC68060 MMU: a write through an entry with W is allowed]
+- if (hit && write && (d & mmu040::W)) {
++ if (false) {
 @ m68060/mmu_test
 
 [MC68060 MMU: PLPA in the program space of DFC]

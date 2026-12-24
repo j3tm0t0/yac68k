@@ -43,7 +43,7 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
     const uint32_t tc = u.mmu_.tc;
     if (!(tc & TC040_E)) { // DCO 9-8, DWO 5, DCI 4-3
         mode = (tc >> (unit == 0 ? 8 : 3)) & 3;
-        if (!(write && unit == 0 && (tc & 0x20))) return true;
+        if (!(write && (tc & 0x20))) return true;
         u.fault_ = mmu060::WP;
         return false;
     }
@@ -53,12 +53,10 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
     bool hit;
     const int i = slot040(la, fc, hit);
     uint32_t d = u.atcData_[unit][i];
-    if (hit) {
-        if ((d & mmu040::S) && !(fc & 4))
-            u.fault_ = mmu060::SP;
-        else if (write && (d & mmu040::W))
-            u.fault_ = mmu060::WP;
-        if (u.fault_) return false;
+    // A user's entry never has S: a search that finds S makes none
+    if (hit && write && (d & mmu040::W)) {
+        u.fault_ = mmu060::WP;
+        return false;
     }
     if (!hit || (write && !(d & mmu040::M))) {
         inWalk_ = true; // for the time of its bus cycles (busCycle020())

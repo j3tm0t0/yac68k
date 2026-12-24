@@ -74,8 +74,7 @@ template <int MODEL> bool Core<MODEL>::modified060(uint32_t addr) const {
         return addr == a_[x] && (x == (op & 7) ? snapA_[x] - addr > (x == 7 && size == 0 ? 2u : 1u << size)
                                               : addr != snapA_[x]);
     case 0xe:
-        if (size != 3) return false;
-        if (!(op & 0x800)) return true; // the shifts of a word
+        if (!(op & 0x800)) return true; // the shifts of a word; those of a register have no operand to ask about
         return (op & 0x700) == 0x200 || (op & 0x700) == 0x400 || (op & 0x700) >= 0x600; // BFCHG, BFCLR, BFSET, BFINS
     default: return false;
     }
