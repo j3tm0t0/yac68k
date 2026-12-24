@@ -127,7 +127,8 @@ void buildProgram(Machine& m, Random& r) {
             else if (op < 98) // PMOVE TTS,TT0 or TT1, with or without FD
                 w.absolute(0xf039, 0x0800 | r.below(2) << 10 | r.below(2) << 8, TTS + r.below(8) * 4);
             else { // MOVEC to CACR
-                static const uint32_t kCacr[] = {0, 0, 1, 0x100, 0x2101, 0x0301, 0x0103, 0x0808, 0x2909};
+                static const uint32_t kCacr[] = {0, 0, 1, 0x100, 0x2101, 0x0301, 0x0103, 0x0808, 0x2909,
+                                                   0x0111, 0x1100, 0x1111, 0x3111}; // IBE, DBE
                 w.absolute(0x203c, kCacr[r.below(sizeof kCacr / sizeof kCacr[0])]);
                 w.words(0x4e7b, 0x0002);
             }

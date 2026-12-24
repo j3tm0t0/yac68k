@@ -288,6 +288,13 @@ if(YAC68K_BUILD_TESTS)
       endif()
       add_test(NAME m68060_${t} COMMAND yac68k_m68060_${t})
     endforeach()
+    if(YAC68K_WITH_68020)
+      # Programs on the MC68060 with a small floating-point support package (tests/m68060/fp_software.h), against the
+      # MC68020 with the MC68881
+      add_executable(yac68k_m68060_fp_software_test tests/m68060/fp_software_test.cpp)
+      target_link_libraries(yac68k_m68060_fp_software_test PRIVATE yac68k::yac68k yac68k::fpu_060 yac68k::mc68881)
+      add_test(NAME m68060_fp_software_test COMMAND yac68k_m68060_fp_software_test)
+    endif()
     if(YAC68K_WITH_68040)
       # A failed fetch of the 68040 that the 68060 tries again; CpuState::cacheDisabled
       add_executable(yac68k_m68060_state_test tests/m68060/state_test.cpp)

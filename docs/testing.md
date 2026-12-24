@@ -90,8 +90,7 @@ cd build && ctest
   the address error of Bcc to an odd address on the 68040 and 68060 also when it does not branch, and on the 68060
   MOVEP (vector 61) and SR without T0 and with an M that selects no stack. Each opcode has to run to its end on each
   model in at least one set (MOVEP on the 68060: to vector 61), but those Bcc on the 68040 and 68060 (1,778 opcodes
-  each, counted apart; they are in
-  `tests/coverage/gaps.txt`).
+  each, counted apart).
 - `m68020_registers_test` (with `YAC68K_WITH_68020`; `tests/m68020/registers_test.cpp`): SR with T0 and M, USP, ISP and
   MSP, the control registers, reset, 32 and 24 address bits, and saving and restoring the state. Written from the
   manuals. Random programs that switch S and M are compared with a small model. `--all` also runs the parts that wait
@@ -211,6 +210,14 @@ cd build && ctest
   the 68040 (in builds that have it), BKPT, CAS, MOVES and the split of misaligned operands. Both list their choices,
   and what they leave out because the manual does not say it or because it comes later: frames `$3` and `$4` are only
   read, by RTE.
+- `m68060_fp_software_test` (with `YAC68K_WITH_68060` and `YAC68K_WITH_68020`): programs on the MC68060 with a small
+  floating-point support package (`tests/m68060/fp_software.h`), written only from the manuals. It does what the chip
+  leaves to software (vectors 11, 55 and 60) and gives the results after an overflow, an underflow and an enabled
+  exception (vectors 49 and 51 to 54). The same program runs on an MC68020 with the library's MC68881: results, FPSR,
+  and what the user's handlers see must be the same. Literal cases, and 15,000 random programs with trace, and with
+  changes of tasks between any two instructions, also of the handlers: those of `m68040_fp_software_test`, and what only
+  the MC68060 leaves to software. FMUL with a normalized result and the exponent 0 is the exception: the accrued UNFL
+  bit of FPSR cannot be corrected. Motorola's package is not used.
 - `m68060_unimplemented_test` (with `YAC68K_WITH_68060`): what the MC68060 leaves to software, written from its User's
   Manual in the same way. Every form that takes vector 61 changes nothing and reads no operand (MOVEP, CHK2, CMP2,
   CAS2, MULx.L and DIVx.L with 64 bits, misaligned CAS), and the forms beside them run or are illegal. LPSTOP: the
@@ -283,7 +290,8 @@ cd build && ctest
   unimplemented instructions, unsupported operands, overflow, underflow and FMOVE to an integer from the stack frame,
   what FSAVE stores and FPIAR, and calls the user's handler and the trace handler. The same program runs on an MC68020
   with the library's MC68881 on its coprocessor bus: results, FPSR, and what the user's handlers see must be the same,
-  except where the chips differ (listed at the top of the test). In one case, marked `statusBefore`, the package gets
+  except where the chips differ (listed at the top of `tests/fp_software_programs.h`, which has the programs and the
+  comparison for this test and that of the MC68060). In one case, marked `statusBefore`, the package gets
   FPSR from before the instruction, which a real handler does not have ([fpu.md](fpu.md#the-fpu-of-the-mc68040)).
   The comparison cannot see: the arithmetic of the emulated instructions, which both sides take from the same code; EXC
   in FPSR as the hardware leaves it with vectors 11 and 55; the time; and fields of the state frame that the package
@@ -422,7 +430,8 @@ again then. The result depends on the LLVM version: the list is for LLVM 18 (`cl
   or a privilege violation (on the 68040, in any exception but trace). The instructions whose purpose is an exception
   count when they take it: BKPT on every model, and TRAP, TRAPcc and CHK on the 68040. The BRA and BSR
   opcodes with an odd 8-bit displacement (256; 254 on the 68020 and later, where $FF is the 32-bit displacement) always
-  end in an address error; they count when they start with an even stack pointer.
+  end in an address error; they count when they start with an even stack pointer. So do those of Bcc on the 68040 and
+  68060 (1,778), which take the address error also when they do not branch.
   `opcode_test` does not execute valid opcodes, so that it does not hide missing tests. The opcodes are recorded in
   every test that links the core, except `opcode_test` and `table_thread_test`
   (`tests/coverage/opcode_recorder.cpp`).

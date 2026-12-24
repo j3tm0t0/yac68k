@@ -1159,11 +1159,13 @@ bus cycle happens.
     copyback write then goes to memory. If its own long word fails, it is a failed write.
   - A push that fails gives an access error with TT and TM 0, the physical address (of a line, its first byte) and the
     data in PD0 to PD3 (UM40 8-29). A read, or a write of MOVEM, MOVEP or an FP instruction, runs again after RTE.
-    Another write is complete, unless it is to follow the push: then it is in write-back 3. So is the rest of a bit
-    field of 5 bytes, if the push was for the first part; a rest of 3 bytes is a long word with the byte before it. In
-    a table search the push is a bus error of the search, and the line stays dirty. The frame can lie on the line that
-    failed, if that was data below the stack pointer; the core does not look for it. The handler must not write the
-    bytes that its own frame covers (UM40 8-31 calls the error "normally" fatal).
+    Another write is complete, unless it is to follow the push: then it is in write-back 3, or two are in write-backs 2
+    and 3 (UM40 Table 8-6): the bytes of UNPK, or a bit field of 3 or 5 bytes whose page became noncachable between its
+    read and its write (a changed descriptor without PFLUSH). If the push was for the first part of a bit field of 5
+    bytes, the rest is in write-back 3; a rest of 3 bytes is a long word with the byte before it. In a table search the
+    push is a bus error of the search, and the line stays dirty. The frame can lie on the line that failed, if that was
+    data below the stack pointer; the core does not look for it. The handler must not write the bytes that its own frame
+    covers (UM40 8-31 calls the error "normally" fatal).
   - The snoop functions are a simple form of UM40 4-8 to 4-10. They work on caches that are off too, write dirty long
     words with function code 5, and cost no cycles but those that your Bus adds with `addCycles()`; a range that goes
     past $FFFFFFFF ends there. `busError()` may be called in these writes. The function then returns false, also in a

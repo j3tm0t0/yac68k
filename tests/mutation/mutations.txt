@@ -506,8 +506,8 @@
 @ fpu_040_test
 
 [MC68040 FPU: FSQRT reports with E1]
-- return base == kFsqrt || (base >= 0x20 && base <= 0x28);
-+ return base >= 0x20 && base <= 0x28;
+- return base == kFsqrt || base >= 0x20;
++ return base >= 0x20;
 @ fpu_040_test
 
 [MC68040 FPU: an unnormalized zero is a zero]
@@ -617,7 +617,7 @@
 @ fpu_040_test
 
 [MC68040 FPU: the largest negative integer is stored without OPERR]
-- if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= kOperr;
+- if (data[0] == 0x80000000) context.exc |= kOperr;
 @ fpu_040_test
 
 [MC68040 FPU: SNAN and OPERR of an integer trap only if enabled]
@@ -882,8 +882,8 @@
 @ m68040/fp_software_test
 
 [MC68040 FP software: FMOVE of the largest negative integer does not trap]
-- if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= kOperr;
-+ if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= 0;
+- if (data[0] == 0x80000000) context.exc |= kOperr;
++ if (data[0] == 0x80000000) context.exc |= 0;
 @ m68040/fp_software_test
 
 [68010 frame below MOVEM to -(A7): long transfers counted as words]
@@ -2025,6 +2025,78 @@
 - const uint32_t format = first >> 8 & 0xff;
 + const uint32_t format = first >> 16 & 0xff;
 @ fpu_060_test
+
+[MC68060 FP software: frame $2 has the address behind (An)+]
+- if (MODE == 3) return a_[REG];
+- if (MODE == 4) return disabled
++ if (MODE == 3) return a_[REG] + len;
++ if (MODE == 4) return disabled
+@ m68060/fp_software_test
+
+[MC68060 FP software: frame $2 of FScc to -(A7) has A7 - 1]
+- disabled && extended ? a_[REG] - 4 : a_[REG] - fpStep040(op, len);
++ disabled && extended ? a_[REG] - 4 : a_[REG] - len;
+@ m68060/fp_software_test
+
+[MC68060 FP software: FRESTORE without the upper bit of V]
+- pending_ = (uint8_t)(kVectorBsun + (frame[0] & 7));
++ pending_ = (uint8_t)(kVectorBsun + (frame[0] & 3));
+@ m68060/fp_software_test
+
+[MC68060 FP software: FSAVE without the exponent of the operand]
+- if (pending_) frame[0] |= (uint32_t)operand_.signExp << 16 | (uint32_t)(pending_ - kVectorBsun);
++ if (pending_) frame[0] |= (uint32_t)(pending_ - kVectorBsun);
+@ m68060/fp_software_test
+
+[MC68060 FP software: FSAVE without the lower half of the operand]
+- frame[2] = (uint32_t)operand_.mant;
++ frame[2] = 0;
+@ m68060/fp_software_test
+
+[MC68060 FP software: a result leaves the condition codes]
+- storesInexact(c.word))) {
+- if (writes) {
+- codes = conditionCodes(r);
++ storesInexact(c.word))) {
++ if (writes) {
+@ m68060/fp_software_test
+
+[MC68060 FP software: an instruction does not load FPIAR]
+- fpiar_ = address;
+- used_ = true;
+- fpsr_ &= ~(uint32_t)0xff00;
++ used_ = true;
++ fpsr_ &= ~(uint32_t)0xff00;
+@ m68060/fp_software_test
+
+[MC68060 FP software: a denormalized source in a register is supported]
+- unsupported = isUnsupported(src);
++ unsupported = false;
+@ m68060/fp_software_test
+
+[MC68060 FP software: a denormalized single is supported]
+- unsupported = !(data[0] & 0x7f800000) && (data[0] & 0x7fffff);
++ unsupported = false;
+@ m68060/fp_software_test
+
+[MC68060 FP software: FINT rounds to zero]
+- case kFint: r = integerPart(context, src); break;
++ case kFint: r = truncate(context, src); break;
+@ m68060/fp_software_test
+
+[MC68060 FP software: FSADD and the like round as FPCR says]
+- precisionOf(operation, fpcr_), 0};
+- Extended r = {0, 0};
++ precisionOf(base, fpcr_), 0};
++ Extended r = {0, 0};
+@ m68060/fp_software_test
+
+[MC68060 FP software: a store with OVFL or UNFL does not trap]
+- const uint8_t trapping = (uint8_t)(context.exc & (fpcr_ >> 8 | kOvfl | kUnfl));
+- if (!trapping) return kNoException;
++ const uint8_t trapping = (uint8_t)(context.exc & (fpcr_ >> 8));
++ if (!trapping) return kNoException;
+@ m68060/fp_software_test
 
 [68020 with the FPU: FMOVEM to -(An) writes before it lowers An]
 - a_[reg] -= (uint32_t)len;
@@ -3394,8 +3466,8 @@
 @ m68040/access_error_test
 
 [MC68040 access error: a second write is lost]
-- const bool two = writeFaults_ > 1;
-+ const bool two = false;
+- const int n = writeFaults_;
++ const int n = 1;
 @ m68040/access_error_test
 
 [MC68040 access error: a write after a failed one goes to the Bus]
@@ -4170,9 +4242,24 @@
 + if (rest) w = writeData040(u.physical_[1], a.value, rest, a.fc, true, u.mode_[1]);
 @ m68040/cache_test
 
-[MC68040 caches: after a push error, the second byte of UNPK is lost]
-- if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
-+ if (size == 8) {
+[MC68040 caches: after a push error, the first of two writes is not in the frame]
+- n > 2 ? &u.writes_[1] : nullptr, n > 1
++ nullptr, n > 1
+@ m68040/cache_test
+
+[MC68040 caches: after a push error, the second of two writes is not in the frame]
+- n > 1 ? &u.writes_[n - 1] : nullptr);
++ n > 1 ? &u.writes_[1] : nullptr);
+@ m68040/cache_test
+
+[MC68040 caches: the first of two writes after a push is write-back 1]
+- if (w1 && ((w1->why & M68040Unit::ATC_FAULT) || (a.why & M68040Unit::PUSH))) {
++ if (w1 && (w1->why & M68040Unit::ATC_FAULT)) {
+@ m68040/cache_test
+
+[MC68040 caches: a push error before the write of 5 bytes of a bit field: the write is lost]
+- return w == Written::DONE || w == Written::PUSHED;
++ return w != Written::FAILED;
 @ m68040/cache_test
 
 [MC68040 caches: after a push error, 3 bytes of a bit field are written as such]
@@ -4180,9 +4267,9 @@
 + const int size = 5 - first;
 @ m68040/cache_test
 
-[MC68040 caches: the frame of a push error has a write-back 1]
-- u.writes_[0].why & M68040Unit::PUSH ? nullptr : &u.writes_[0], two ? &u.writes_[1] : nullptr);
-+ &u.writes_[0], two ? &u.writes_[1] : nullptr);
+[MC68040 caches: the frame of a push error has the push as a write-back too]
+- !push ? &u.writes_[0] : n > 2 ? &u.writes_[1] : nullptr,
++ n < 3 || !push ? &u.writes_[0] : &u.writes_[1],
 @ m68040/cache_test
 
 [MC68040 caches: the frame of a push error has no PD0 to PD3]
