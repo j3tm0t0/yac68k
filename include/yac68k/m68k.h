@@ -123,6 +123,17 @@ public:
     // ordinary calls in between; TAS on memory calls tasRead / tasWrite in between (TAS Dn makes no bus cycle). The
     // 68000 and 68010 never call it. By default nothing.
     virtual void busLock(bool locked) { (void)locked; }
+    // The cache inhibit input of the 68030 (CIIN; UM30 6-3, 6-10) and the 68040 (TCI): true if the data at addr is
+    // not to be cached. Asked once before the first bus cycle of what would go into a cache (68030: an entry; 68040: a
+    // line), with the address and function code of that cycle: the 68040's read32() of the line; on the 68030 the first
+    // byte that the read needs (its A1-A0 on the bus; the address of the read call if the answer is true). Not for
+    // writes, for accesses that the MMU makes noncachable, for a fast page, or if the page's bus class decides
+    // (BusClass::cacheInhibit). By default everything is cachable
+    virtual bool cacheInhibit(uint32_t addr, int fc) {
+        (void)addr;
+        (void)fc;
+        return false;
+    }
 
 protected:
     // The defaults of read32 / write32: two 16-bit calls, high word first. In the library, so that the compiler does not
@@ -137,10 +148,13 @@ protected:
 struct WaitStates {
     uint8_t read8 = 0, read16 = 0, read32 = 0, write8 = 0, write16 = 0, write32 = 0;
 };
-// A class of 64 KB pages. portWidth: 8, 16 or 32 bits, or 0 (the default) to ask Bus::portWidth() for each bus cycle
+// A class of 64 KB pages. portWidth: 8, 16 or 32 bits, or 0 (the default) to ask Bus::portWidth() for each bus cycle.
+// cacheInhibit (68030, 68040): 1 cachable, 2 inhibited, or 0 (the default) to ask Bus::cacheInhibit(); a fast page is
+// cachable then
 struct BusClass {
     uint8_t portWidth = 0;
     WaitStates waits;
+    uint8_t cacheInhibit = 0;
 };
 
 struct Registers {
@@ -293,6 +307,7 @@ struct ExtHeader {
     uint8_t lowClass[256];                       // the class of each page of the first 16 MB
     uint8_t area[256];                           // per 16 MB area ([0] unused): its class, or AREA_DETAIL + block
     uint8_t blocks, used;                        // detail blocks in the memory, and taken
+    uint8_t classInhibit[CLASSES];               // BusClass::cacheInhibit
 };
 constexpr size_t EXT_HEADER_SIZE = (sizeof(ExtHeader) + alignof(ExtDetail) - 1) / alignof(ExtDetail) * alignof(ExtDetail);
 constexpr int EXT_MAX_BLOCKS = 127;
@@ -521,20 +536,26 @@ public:
     uint32_t addrMask_ = 0xffffff; // address bits on the bus: 32 on the 68020 and 68030 (Core<2>, Core<3>; others 24)
     // The instruction cache and its holding register (src/m68020_cache.inc). cache_ is a union, as a core is one model
     // at a time: startCache() begins the lifetime of the member of the model (constructor, change of model)
+    struct Caches030 {
+        static void* operator new(size_t, void* p) noexcept { return p; }
+        static void operator delete(void*, void*) noexcept {}
+        DirectCache<16, 4> inst; // the instruction cache, 16 lines of 4 long words, tag A31-A8 and FC2 (UM30 6-4)
+        DirectCache<16, 4> data; // the data cache, the same with FC2-FC0 in the tag (UM30 6-6)
+    };
     union CacheStore {
         DirectCache<64, 1> inst020; // 68020: 64 entries of one long word (also the member of the 68000 and 68010)
-        DirectCache<16, 4> inst030; // 68030: the instruction cache, 16 lines of 4 long words (UM30 6-4)
+        Caches030 c030;             // 68030: both caches
     } cache_;
     uint32_t holdKey_ = 0;  // the holding register: long word address | HOLD_VALID | FC2 (bit 0); 0 = empty
     uint32_t holdData_ = 0;
     static constexpr uint32_t HOLD_VALID = 2;
     bool cacheDisabled_ = false; // the CDIS input
-    // The 68020's instruction cache (68020 and 68EC020); the 68030's instruction cache (its data cache is not there
-    // yet, M12.8)
+    // The 68020's instruction cache (68020 and 68EC020); the 68030's caches
     bool has020Cache() const { return model_ == Model::M68020 || model_ == Model::M68EC020; }
     bool hasInstCache() const { return has020Cache() || model_ == Model::M68030; }
     // MOVEC to CACR (UM 4-3, 4-4; UM30 6-22): C (68030: CI) clears all entries of the instruction cache, CE (CEI) the
-    // entry of CAAR bits 7-2 (no tag compare), whatever E and F are; both read 0. The bits of cacrBits() are kept
+    // entry of CAAR bits 7-2 (no tag compare), whatever E and F are; both read 0. The 68030's CD and CED do the same
+    // for its data cache. The bits of cacrBits() are kept
     void writeCacr(uint32_t v) {
         if (has020Cache()) {
             if (v & 8) cache_.inst020.valid = 0;
@@ -545,10 +566,12 @@ public:
         cacr_ = v & cacrBits(model_);
     }
     void invalidateCache() { // all entries and the holding register
-        if (model_ == Model::M68030) clear030(8);
+        if (model_ == Model::M68030) clear030(CACR_CI | CACR_CD);
         else cache_.inst020.valid = 0;
         holdKey_ = holdData_ = 0;
     }
+    enum : uint32_t { CACR_CEI = 4, CACR_CI = 8, CACR_ED = 0x100, CACR_FD = 0x200, CACR_CED = 0x400, CACR_CD = 0x800,
+                      CACR_WA = 0x2000 };
     // The 68030's part of the three (src/m68k_state.cpp, where builds without the 68030 leave it out)
     void clear030(uint32_t cacr);
     void startCache(); // the member of cache_ for model_, cleared, and the holding register empty
@@ -623,7 +646,7 @@ public:
     bool inWalk_ = false; // in a table search: Cpu::busError() ends the search (src/m68030_mmu.inc)
     bool walkLocked_ = false; // the table search took the bus lock (at its first access)
     bool xlatCi_ = false;     // CI of the TTx or ATC entry that translated the last address (CIOUT)
-    uint8_t fillSlot_ = 0;    // 1 + the instruction cache long word that a fill reads (a bus error clears it), or 0
+    bool inFill_ = false;     // in the bus cycles that only complete a cache entry: Cpu::busError() ends them
     uint32_t atcBad_ = 0;     // bit n: entry n was loaded with B (it may be invalid since)
     void flushAtc() {
         for (int i = 0; i < ATC_ENTRIES; i++) atcTag_[i] = 0;

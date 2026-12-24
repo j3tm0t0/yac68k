@@ -59,6 +59,12 @@ the changes listed under "Unreleased".
   `sizeof(Cpu)` grows by 8 bytes (#39).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
+- The 68030's data cache: 16 lines of 4 long words with logical tags (FC2-FC0), write-through, CACR's ED, FD, CED, CD
+  and WA, the read-modify-write rules, and single entry fills, which read the whole long word in cycles of the
+  device's port width (UM30 figures 6-5 to 6-10). CIIN for both caches: `BusClass::cacheInhibit` and
+  `Bus::cacheInhibit()`, with defaults that keep everything cachable. `sizeof(Cpu)` grows by 136 bytes (both caches
+  share the storage of the 68020's instruction cache, in every build); the extension block by 16 bytes
+  ([README](README.md#cpu-model), #143).
 - The 68030's instruction cache: 16 lines of 4 long words with logical tags, CACR's EI, FI, CEI and CI, CDIS
   (`setCacheDisabled()` now also on the 68030), CIOUT from TTx and the ATC. Fills are single long words (no bursts yet).
   `sizeof(Cpu)` does not change: the cache shares the storage of the 68020's ([README](README.md#cpu-model), #142).

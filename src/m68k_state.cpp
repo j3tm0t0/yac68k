@@ -135,7 +135,7 @@ bool CpuCore::setExtension(void* memory, size_t size) {
     if ((uintptr_t)memory % alignof(ExtDetail) != 0 || size < EXT_HEADER_SIZE) return false;
     ExtHeader* e = new (memory) ExtHeader; // default-initialized: the loops below give the values
     for (int c = 0; c < ExtHeader::CLASSES; c++) {
-        e->classWidth[c] = 0;
+        e->classWidth[c] = e->classInhibit[c] = 0;
         for (int w = 0; w < 6; w++) e->classWaits[c][w] = 0;
     }
     for (int i = 0; i < 256; i++) e->lowClass[i] = e->area[i] = 0;
@@ -149,6 +149,7 @@ bool CpuCore::setExtension(void* memory, size_t size) {
 bool CpuCore::setBusClass(int n, const BusClass& c) {
     if (!extMem_ || n < 0 || n >= ExtHeader::CLASSES) return false;
     if (c.portWidth != 0 && c.portWidth != 8 && c.portWidth != 16 && c.portWidth != 32) return false;
+    if (c.cacheInhibit > 2) return false;
     ext()->classWidth[n] = c.portWidth;
     const WaitStates& w = c.waits;
     uint8_t* d = ext()->classWaits[n];
@@ -158,6 +159,7 @@ bool CpuCore::setBusClass(int n, const BusClass& c) {
     d[3] = w.write8;
     d[4] = w.write16;
     d[5] = w.write32;
+    ext()->classInhibit[n] = c.cacheInhibit;
     return true;
 }
 
@@ -360,8 +362,7 @@ void CpuCore::assignState(const CpuState& s) {
     faultNotInstr_ = s.faultNotInstr;
     noTrace_ = s.noTrace;
     inIack_ = false; // only true inside step() / run() / reset(); its jmp_buf is not part of the state
-    inWalk_ = walkLocked_ = false;
-    fillSlot_ = 0;
+    inWalk_ = walkLocked_ = inFill_ = false;
     curOp_ = s.curOp;
     vbr_ = s.vbr;
     sfc_ = s.sfc;
@@ -390,11 +391,14 @@ void CpuCore::assignState(const CpuState& s) {
 // ---- the instruction caches (the fetches: src/m68020_cache.inc, src/m68030_cache.inc). The 68030's member of the
 // union only in builds with it
 
-// CI and CEI of the 68030's instruction cache (writeCacr(), invalidateCache())
+// CI and CEI of the 68030's instruction cache, CD and CED of its data cache (writeCacr(), invalidateCache())
 void CpuCore::clear030(uint32_t v) {
 #ifdef YAC68K_WITH_68030
-    if (v & 8) cache_.inst030.valid = 0;
-    if (v & 4) cache_.inst030.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
+    const uint64_t entry = (uint64_t)1 << ((caar_ >> 2) & 63);
+    if (v & CACR_CI) cache_.c030.inst.valid = 0;
+    if (v & CACR_CEI) cache_.c030.inst.valid &= ~entry;
+    if (v & CACR_CD) cache_.c030.data.valid = 0;
+    if (v & CACR_CED) cache_.c030.data.valid &= ~entry;
 #else
     (void)v;
 #endif
@@ -403,8 +407,9 @@ void CpuCore::clear030(uint32_t v) {
 void CpuCore::startCache() {
 #ifdef YAC68K_WITH_68030
     if (model_ == Model::M68030) {
-        new (&cache_.inst030) DirectCache<16, 4>;
-        cache_.inst030.clear();
+        new (&cache_.c030) Caches030;
+        cache_.c030.inst.clear();
+        cache_.c030.data.clear();
         holdKey_ = holdData_ = 0;
         return;
     }
