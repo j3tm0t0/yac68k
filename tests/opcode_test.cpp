@@ -55,9 +55,8 @@ const int kInstructions68020 = kInstructions68010 + 6 + 25 + 84 + 16 + 28 + 126 
 const int kInstructions68030 = kInstructions68020 - 16 - 28 - 323 + 27;
 // The 68040: without RTM, CALLM and the coprocessors; the FPU's 323 words, CINV and CPUSH 192, PFLUSH 32, PTEST 16
 const int kInstructions68040 = kInstructions68020 - 16 - 28 - 8 * 323 + 323 + 192 + 32 + 16;
-// The 68060 so far: as the 68040, but of the FPU only FSAVE (34) and FRESTORE (36), PLPA (16) for PTEST (16), and
-// LPSTOP (1)
-const int kInstructions68060 = kInstructions68040 - 323 + 34 + 36 - 16 + 16 + 1;
+// The 68060 so far: as the 68040, but PLPA (16) for PTEST (16), and LPSTOP (1)
+const int kInstructions68060 = kInstructions68040 - 16 + 16 + 1;
 
 #define CHECK_OP(op, a, b)                                                                                \
     do {                                                                                                  \

@@ -91,6 +91,15 @@ void Fpu060::reset() {
     before_.used = false;
 }
 
+bool Fpu060::setControlRegisters(uint32_t fpcr, uint32_t fpsr, uint32_t fpiar) {
+    if (!isControl(fpcr) || !isStatus(fpsr)) return false;
+    fpcr_ = fpcr;
+    fpsr_ = fpsr;
+    fpiar_ = fpiar;
+    used_ = true;
+    return true;
+}
+
 Command Fpu060::decode(uint16_t word) const {
     const int opclass = word >> 13, format = word >> 10 & 7;
     Command c = {word, kIllegal, 0, kEaAny, kNoRegister, false};

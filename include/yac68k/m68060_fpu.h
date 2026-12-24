@@ -1,17 +1,70 @@
 // yac68k: the floating-point unit of the MC68060, for Cpu::set68060() (see yac68k/m68060.h)
 //
-// Not part of the core: only programs that use this class need the code of the FPU.
+// Not part of the core: only programs that use this class need the code of the FPU, the library yac68k::fpu_060 or the
+// sources in YAC68K_FPU_060_SOURCES. The Cpu does everything with it that a program can see; what is here is for
+// debuggers and the like.
 #pragma once
+#include <stdint.h>
+
+#include "detail/fpu_060.h"
+#include "detail/nodiscard.h"
 
 namespace m68k {
 
-// So far it has no function: every FP instruction is a line F exception, and FSAVE and FRESTORE are privileged
-// (README, "CPU model")
+class M68060Fpu;
+
+namespace detail {
+template <int MODEL> class Core;
+
+// What the core calls. It goes through pointers, so that the core does not need the FPU to link (docs/fpu.md)
+struct Fpu060Calls {
+    void (*reset)(M68060Fpu& f);
+    fpu::Command (*decode)(const M68060Fpu& f, uint16_t word);
+    bool (*unimplementedAddress)(const fpu::Command& c, bool immediate);
+    bool (*readsOperand)(const fpu::Command& c);
+    int (*pendingException)(const M68060Fpu& f);
+    int (*execute)(M68060Fpu& f, const fpu::Command& c, uint32_t address, uint32_t* data);
+    int (*frameFormat)(const M68060Fpu& f);
+    bool (*storesData)(const M68060Fpu& f);
+    void (*undoStore)(M68060Fpu& f);
+    int (*registerList)(M68060Fpu& f, const fpu::Command& c, uint32_t dn, uint8_t* list);
+    void (*readRegister)(const M68060Fpu& f, int n, uint32_t* data);
+    void (*writeRegister)(M68060Fpu& f, int n, const uint32_t* data);
+    int (*condition)(M68060Fpu& f, uint16_t predicate, bool& result);
+    int (*unimplementedCondition)(M68060Fpu& f, uint32_t address);
+    void (*saveFrame)(const M68060Fpu& f, uint32_t* frame);
+    void (*frameSaved)(M68060Fpu& f);
+    int (*frameLength)(uint32_t first);
+    void (*restoreFrame)(M68060Fpu& f, const uint32_t* frame);
+};
+} // namespace detail
+
+// The programmer's registers (M68060Fpu::getRegisters(), setRegisters())
+struct M68060FpuRegisters {
+    FpuExtended fp[8];
+    uint32_t fpcr, fpsr, fpiar;
+};
+
 class M68060Fpu {
 public:
-    M68060Fpu() {}
+    M68060Fpu();
     M68060Fpu(const M68060Fpu&) = delete;
     M68060Fpu& operator=(const M68060Fpu&) = delete;
+
+    // Not from a callback of the Bus. setRegisters() returns false and changes nothing if FPCR or FPSR has a bit that
+    // does not exist. It leaves a pending exception pending. FSAVE afterwards writes an IDLE frame, not a NULL one, as
+    // after an instruction; but writing the values that are there changes nothing.
+    void getRegisters(M68060FpuRegisters& r) const;
+    YAC68K_NODISCARD bool setRegisters(const M68060FpuRegisters& r);
+    // The vector of the exception that waits for the next FP instruction, 48 to 55, or 0 (README, "CPU model")
+    int pendingException() const { return fpu_.pendingException(); }
+
+private:
+    friend struct M68060FpuAccess; // src/m68060_fpu.cpp
+    template <int MODEL> friend class detail::Core;
+    const detail::Fpu060Calls* calls_;
+    bool undo_; // during the store of an FMOVE to memory: a bus error calls undoStore()
+    fpu::Fpu060 fpu_;
 };
 
 } // namespace m68k

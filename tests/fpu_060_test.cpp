@@ -843,6 +843,35 @@ void testSequence() {
     }
 }
 
+// setControlRegisters() (for the M68060Fpu of a Cpu): no other bits than the registers have, all three or nothing. A
+// pending exception stays
+void testSetControl() {
+    static const uint32_t kBad[][2] = {{0x00010000, 0}, {0x00000001, 0}, {0x00000008, 0}, {0x80000000, 0},
+                                       {0, 0x10000000}, {0, 0x80000000}, {0, 0x00000001}, {0, 0x00000004}};
+    for (int pending = 0; pending < 2; pending++) {
+        Fpu060 fpu;
+        if (pending) {
+            uint32_t packed[3] = {0, 0, 0};
+            CHECK_EQ(run(fpu, 0x4c00, packed), 55); // FMOVE.P: the operand is not read
+        }
+        const uint32_t fpcr = fpu.control(), fpsr = fpu.status(), fpiar = fpu.instructionAddress();
+        for (const uint32_t* bad : kBad) {
+            cases++;
+            CHECK_EQ(fpu.setControlRegisters(bad[0], bad[1], 5), 0);
+            CHECK_EQ(fpu.control(), fpcr);
+            CHECK_EQ(fpu.status(), fpsr);
+            CHECK_EQ(fpu.instructionAddress(), fpiar);
+        }
+        cases++;
+        CHECK_EQ(fpu.setControlRegisters(0xfff0, 0x0ffffff8, 0xffffffff), 1);
+        CHECK_EQ(fpu.control(), 0xfff0);
+        CHECK_EQ(fpu.status(), 0x0ffffff8);
+        CHECK_EQ(fpu.instructionAddress(), 0xffffffff);
+        CHECK_EQ(fpu.used(), 1);
+        CHECK_EQ(fpu.pendingException(), pending ? 55 : 0);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -855,6 +884,7 @@ int main() {
         {"moves", testMoves},           {"conditions", testConditions},
         {"frames", testFrames},         {"operand types", testOperandTypes},
         {"store types", testStoreTypes}, {"sequence", testSequence},
+        {"set control", testSetControl},
     };
     int all = 0;
     for (const auto& t : kTests) {

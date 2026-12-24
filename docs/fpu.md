@@ -128,7 +128,7 @@ Where the manual leaves something open:
 
 ## The FPU of the MC68060
 
-`yac68k/detail/fpu_060.h` (internal, no CPU uses it yet) is the same for the MC68060. It has FINT and FINTRZ in
+`yac68k/detail/fpu_060.h` (internal) is the same for the MC68060. It has FINT and FINTRZ in
 addition, but no FScc, FDBcc and FTRAPcc, and some addressing modes trap as well. It is the chip alone, without
 Motorola's software package. So with an enabled INEX exception, the result of an instruction with an operand in memory
 does not get into the FP register (M68060 User's Manual, C-19; 6-34 says that it does), and FMUL takes the UNFL
@@ -149,6 +149,49 @@ Choices where that manual is open. They hold until results from real hardware sh
 | Operand in the state frame of an exception | the source operand (C-18, C-19), but not correct for some operands in memory; not valid if INEX is the only exception (6-34); not provided for OVFL and UNFL | the correct source operand in extended precision, and 0 for BSUN and a packed source (`frameOperand()`) |
 | End of the NULL state | an "implemented" instruction except FSAVE (6-36) | every instruction except FSAVE and those with vector 60. Unimplemented ones change FPIAR, so an operating system has to save the registers |
 | Operand in NULL and IDLE frames | not described | 0 |
+
+A program gives a `Cpu` this FPU as an `M68060Fpu`, in the library `yac68k::fpu_060`, which the core calls through
+pointers as for the 68040.
+
+### In the CPU
+
+`M68060Fpu::getRegisters()` and `setRegisters()` reach the registers as `m68k::M68060FpuRegisters`; `setRegisters()`
+returns false and changes nothing for a bit that does not exist, and leaves a pending exception pending. `Cpu::reset()`
+and a change to the 68060 reset the FPU (UM60 8-15). "UM60" is the M68060 User's Manual. The order of an instruction
+(`src/m68060_fp.inc`):
+
+1. A command word or an addressing mode that does not exist is a line F exception with frame $0, before anything else.
+2. With PCR.DFP = 1 the FPU is disabled (UM60 3-5, 8-9): vector 11 with frame $4, the address of the next instruction,
+   the address of the operand at +$08 and that of the FP instruction at +$0C. The FPU does not see the instruction:
+   FPIAR and a pending exception stay. The extension words are read, and a memory indirect mode reads its pointer; the
+   operand is not read and An does not change.
+3. An exception of an earlier instruction, with frame $0 and the address of this instruction (UM60 6-20). FSAVE and
+   FRESTORE do not report it; it stays pending until FSAVE, FRESTORE or a reset, also after its handler has been entered.
+4. An addressing mode that the chip leaves to software (UM60 8-8): vector 60, frame $0 with the address of this
+   instruction; nothing else happens, FPIAR stays.
+5. Extension words and operands are read, the FPU operates, and the result is written. An changes after the last
+   access. After a bus error in the write of FMOVE to memory, the FPU is as before the instruction. FMOVEM reads all of
+   memory before it changes a register. BSUN of FBcc is taken before the branch: frame $0 with the address of this
+   instruction.
+6. An exception of the instruction itself has the address of the next one. Frame $2 for an instruction that the chip
+   leaves to software (vector 11; FScc, FDBcc and FTRAPcc too, UM60 6-20) and for a packed operand (vector 55): the
+   operand is not read or written, and An does not change. Frame $3 for FMOVE to memory or a data register (UM60
+   8-20); the exceptions of an instruction with an FP register as destination wait for the next FP instruction (frame
+   $0, step 3). No trace exception follows.
+
+RTE from a frame $3 while an exception is pending takes it at once with the SR and PC of the frame (UM60 8-21).
+
+Where the manual leaves something open:
+
+| Point | Manual | Here |
+|---|---|---|
+| FPU disabled: FSAVE and FRESTORE | "any attempt to execute a floating-point instruction" (3-5); Table 8-3 has line F (2.1) before the privilege violation (2.3) | vector 11, frame $4, in both modes |
+| FPU disabled: address for -(An) | An - 4 for extended precision (8-9) | as the manual; the address of the operand, An - size, for the other sizes, FSAVE and FRESTORE; 0 for an immediate operand |
+| Frame $2: address and An for (An)+ and -(An) | "the calculated <ea>" (8-20) | the address of the operand, An - 12 for -(An) in extended precision; An does not change |
+| Frame $2 of FScc, FDBcc and FTRAPcc | not stated | the address of the operand of FScc in memory, which is not written, 0 otherwise. The extension words are read; Dn of FDBcc does not change |
+| Order of disabled FPU, pending exception and vector 60 | not stated | disabled, then pending, then vector 60 |
+| Order of the writes of FSAVE | not stated | from the lowest address up |
+| RTE from a frame $3 with an exception pending | taken at once (8-21) | any pending exception counts, also one that was not after an instruction; its frame has the address of the old frame. A handler that returns without FSAVE comes back to itself |
 
 ## Registers and command words
 

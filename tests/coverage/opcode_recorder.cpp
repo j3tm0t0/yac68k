@@ -43,8 +43,9 @@ template <typename T, int M> struct Recorder {
     static bool trapping(uint16_t op) {
         if (M >= 1 && (op & 0xfff8) == 0x4848) return true;
         if (M < 4) return false;
-        // 68060: MOVEP, CHK2 / CMP2 and CAS2 always take vector 61
+        // 68060: MOVEP, CHK2 / CMP2 and CAS2 always take vector 61, FScc, FDBcc and FTRAPcc vector 11
         if (M == 6 && ((op & 0xf138) == 0x0108 || (op & 0xf9c0) == 0x00c0 || (op & 0xfdff) == 0x0cfc)) return true;
+        if (M == 6 && (op & 0xffc0) == 0xf240) return true;
         const int cc = op & 0xf0ff;
         return (op & 0xfff0) == 0x4e40 || cc == 0x50fa || cc == 0x50fb || cc == 0x50fc || (op & 0xf1c0) == 0x4180 ||
                (op & 0xf1c0) == 0x4100;

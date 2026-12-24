@@ -49,6 +49,11 @@ public:
     // Whether execute() needs the operand of kOperandIn. False for packed decimal, which always traps
     static bool readsOperand(const Command& c);
 
+    // FPCR, FPSR and FPIAR at once, for a debugger: false, and nothing changes, if FPCR or FPSR has a bit that does not
+    // exist. FSAVE then writes no NULL frame, as after an instruction. A pending exception stays pending
+    bool setControlRegisters(uint32_t fpcr, uint32_t fpsr, uint32_t fpiar);
+    void setStatus(uint32_t) = delete; // it would not follow that rule
+
     // The vector of the exception to take before the next FP instruction other than FSAVE and FRESTORE, or 0. It stays
     // until FSAVE (68060UM 6-35, D-14).
     int pendingException() const { return pending_; }

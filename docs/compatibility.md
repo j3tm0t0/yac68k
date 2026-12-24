@@ -79,7 +79,8 @@ In progress in 1.1 (and on `main` after 1.1, also the 68030, the 68040 and the 6
   `yac68k::fpu_040`, `YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`), and `Mmu040Registers` with
   `Cpu::getMmu040Registers()` and `setMmu040Registers()`.
 - After 1.1, the 68060: `Model::M68060`, the CMake option `YAC68K_WITH_68060` (off by default), `Cpu::set68060()` with
-  `M68060Unit` (`yac68k/m68060.h`) and `M68060Fpu` (`yac68k/m68060_fpu.h`), `Mmu060Registers` with
+  `M68060Unit` (`yac68k/m68060.h`) and `M68060Fpu` (`yac68k/m68060_fpu.h`) with `M68060FpuRegisters`, the library of
+  the FPU (the CMake target `yac68k::fpu_060`, `YAC68K_FPU_060_SOURCES`, `YAC68K_FPU_060_SRCS`), `Mmu060Registers` with
   `Cpu::getMmu060Registers()` and `setMmu060Registers()`, `Control060Registers` with `Cpu::getControl060Registers()` and
   `setControl060Registers()`, and `CpuState::interruptHeld`.
 - What only these models use:

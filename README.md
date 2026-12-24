@@ -689,12 +689,12 @@ bool start040(m68k::Cpu& cpu) {
   only the time of its bus cycles, and each bus cycle of a table search adds 3 clocks and its wait states. The design is
   in #17.
 
-The 68060 is at its start (#18); for now it runs as the 68040 above without its MMU, caches and FPU, with the
+The 68060 is at its start (#18); for now it runs as the 68040 above without its MMU and caches, with its own FPU and the
 differences below (M68060 User's Manual, "UM60"). As for the 68040, the program supplies two objects:
 
 ```cpp
 #include "yac68k/m68060.h"     // M68060Unit: the MMU registers, BUSCR and PCR
-#include "yac68k/m68060_fpu.h" // M68060Fpu: the floating-point unit (empty so far)
+#include "yac68k/m68060_fpu.h" // M68060Fpu: the floating-point unit (library yac68k::fpu_060)
 
 static m68k::M68060Unit unit; // each Cpu needs its own two objects
 static m68k::M68060Fpu fpu;
@@ -716,8 +716,8 @@ bool start060(m68k::Cpu& cpu) {
   VBR, URP ($806), SRP ($807) and PCR ($808). Another code, MSP, ISP, MMUSR and CAAR too, is an illegal instruction,
   also in user mode (UM60 Table 8-3 has it before the privilege violation).
   Bits that a register does not have are ignored and read 0. CACR keeps EDC, NAD, ESB, DPI, FOC, EBC, EIC, NAI and
-  FIC; CABC and CUBC read 0. The PCR reads $0430 in bits 31-16 and the revision in 15-8; EDEBUG, DFP and ESS are kept,
-  without effect so far.
+  FIC; CABC and CUBC read 0. The PCR reads $0430 in bits 31-16 and the revision in 15-8; EDEBUG and ESS are kept,
+  without effect so far, and DFP turns the FPU off (below).
 - The MMU registers are in `m68k::Mmu060Registers` (`getMmu060Registers()`, `setMmu060Registers()`), BUSCR and PCR in
   `m68k::Control060Registers` (`getControl060Registers()`, `setControl060Registers()`, which refuses another
   identification or revision). Neither is part of `CpuState`. Reset clears TC, BUSCR, the PCR's bits and E of the four
@@ -734,10 +734,21 @@ bool start060(m68k::Cpu& cpu) {
   - A bus error writes frame $4 with the address and a fault status long word (UM60 8-21) that has only RW, TM, IO,
     RE and WE so far; the registers stay as the instruction left them. Until #193 a handler cannot continue from it.
   - No trace exception follows an exception of group 2 or 3 that the traced instruction takes (UM60 8-11).
-- Line F: PFLUSH, PLPAR, PLPAW, CINV and CPUSH with a scope other than 00, FSAVE and FRESTORE are privilege violations
-  in user mode, and line F exceptions otherwise until they exist. PTEST is a line F exception (UM60 8-9; a choice, as
-  11-4 calls it an illegal instruction), and so are CINV and CPUSH with scope 00 (a choice: D-12 says "illegal
-  instruction trap"). MOVE16, LPSTOP and the other FP instructions are line F exceptions until they exist.
+- Line F: PFLUSH, PLPAR, PLPAW, CINV and CPUSH with a scope other than 00 are privilege violations in user mode, and
+  line F exceptions otherwise until they exist. PTEST is a line F exception (UM60 8-9; a choice, as 11-4 calls it an
+  illegal instruction), and so are CINV and CPUSH with scope 00 (a choice: D-12 says "illegal instruction trap").
+  MOVE16 is a line F exception until it exists.
+- The FPU (UM60 section 6, 8-8, 8-9) is the `M68060Fpu`, in the library `yac68k::fpu_060` (`YAC68K_FPU_060_SOURCES`,
+  `YAC68K_FPU_060_SRCS`); a 68060 build of the core links without it. `Cpu::reset()` and a change to the 68060 reset
+  it, and `M68060Fpu::getRegisters()` and `setRegisters()` reach its registers. FSAVE and FRESTORE are privileged and
+  write and read frames of three long words. What the chip leaves to software takes an exception for Motorola's
+  M68060 software package or the program's own handler; the core has no option to run it. With frame $2 and vector
+  11, the address of the next instruction and that of the operand, which is not read: the transcendental functions,
+  FGETEXP, FGETMAN, FMOD, FREM, FSCALE, FMOVECR, FScc, FDBcc and FTRAPcc. With frame $0 and vector 60, the address of
+  the instruction: FMOVEM.X with the list in Dn, FMOVEM.L of two or three control registers from an immediate, and an
+  immediate operand in extended or packed precision. PCR.DFP = 1 turns the FPU off: every FP instruction, FSAVE and
+  FRESTORE too in both modes, takes vector 11 with frame $4 (UM60 8-9), and the FPU keeps its registers and a pending
+  exception. The order of the checks, the frames and the choices are in [docs/fpu.md](docs/fpu.md#in-the-cpu-1).
 - BKPT, MOVES, CAS without a match and an odd branch target are as on the 68040.
 - The instructions that the 68060 leaves to software (UM60 8-8, C-5) take the unimplemented integer instruction
   exception, vector 61, frame $0 with the address of the instruction: MOVEP, CHK2, CMP2, CAS2, MULU.L and MULS.L with
@@ -748,8 +759,7 @@ bool start060(m68k::Cpu& cpu) {
 - LPSTOP #imm (UM60 D-19): a privilege violation in user mode and, before any bus cycle, with S clear in the immediate
   (a choice). Otherwise one `Bus::cpuSpaceWrite(0xfffffffe, 2, imm)`, whose result is ignored, then as STOP. With a
   second word other than $01C0 it is a line F exception in both modes (a choice, by the priorities of Table 8-3).
-- Not yet: the FPU, address translation,
-  access errors that can be continued, the caches, the 68060 timing (the times of the 68020 for now) and the MC68LC060
+- Not yet: address translation, access errors that can be continued, the caches, the 68060 timing (the times of the 68020 for now) and the MC68LC060
   and MC68EC060. The design is in #18.
 
 ### Running: reset(), step() and run()
