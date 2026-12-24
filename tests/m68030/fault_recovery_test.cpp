@@ -502,22 +502,27 @@ static void testFrames() {
         check(n, "SSW", m.frame(0xa, 2), 0xb000);
         if (low) check(n, "stage B address", m.frame(0x24, 4), target + 2);
     }
-    for (int more = 0; more < 2; more++) { // PTEST done, the prefetch after it fails: not run again
-        const char* n = more ? "PTEST at the end of a page, traced" : "PTEST at the end of a page";
-        Machine m(Model::M68030, more ? 0xa700 : 0x2700);
-        m.mem.put(PCODE + 0xffc, 4, 0xf0109e15); // PTESTR #5,(A0),#7
+    for (int traced = 0; traced < 2; traced++) { // PTEST done, its last prefetch fails: not run again
+        const char* n = traced ? "PTEST before the last word of a page, traced" : "PTEST before the last word of a page";
+        Machine m(Model::M68030, traced ? 0xa700 : 0x2700);
+        m.mem.put(PCODE + 0xffa, 4, 0xf0109e15); // PTESTR #5,(A0),#7; then a NOP at $FFE
         m.r.a[0] = LDATA;
         m.mem.put(TABLE_CODE + 4, 4, 0);
-        m.mem.failAt = 0;
-        m.go(LCODE + 0xffc);
-        m.mem.calls = 0;
+        m.go(LCODE + 0xffa);
         m.step();
-        // The search for A0 (2 long words) and for the next opcode (2); U is set in the entries of the second (2 writes
-        // at most: an invalid descriptor is not written)
-        check(n, "bus calls", (uint32_t)m.mem.calls, 5);
-        check(n, "PC", m.r.pc, HANDLER + (more ? 9 : 2) * 16);
-        check(n, "stacked PC", m.frame(2, 4), LCODE + 0x1000);
-        check(n, "format", m.frame(6, 2) >> 12, more ? 2 : 0xa);
+        // PTEST reads two descriptors. The prefetches: the search for this page (two reads, two writes of U) and the
+        // long word at $FFC, then the search for the next page (two reads, the second descriptor invalid)
+        check(n, "bus calls", (uint32_t)m.mem.calls, 9);
+        check(n, "PC", m.r.pc, traced ? HANDLER + 9 * 16 : LCODE + 0xffe);
+        if (traced) {
+            check(n, "format word", m.frame(6, 2), 0x2024);
+            check(n, "stacked PC", m.frame(2, 4), LCODE + 0xffe);
+            check(n, "address of the traced instruction", m.frame(8, 4), LCODE + 0xffa);
+        } else {
+            m.step(); // the NOP, then the next opcode's fault
+            check(n, "format word", m.frame(6, 2), 0xa008);
+            check(n, "stacked PC", m.frame(2, 4), LCODE + 0x1000);
+        }
         MmuRegisters u;
         m.cpu.getMmuRegisters(u);
         check(n, "MMUSR", u.mmusr, 0x0002);
