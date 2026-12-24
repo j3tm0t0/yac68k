@@ -1033,18 +1033,18 @@ further cycle of a burst takes 1 clock (UM30 7-48) and its wait states. Cycles i
 breakpoint) have no class: their wait states only. Outside an instruction (reset), a bus cycle takes 2 clocks and its
 wait states.
 
-A table search of the MMU takes the time of the formula of UM30 11-54 / 11-55, at once, whatever comes of the
-access: 23 clocks (21 with a function code level), each long descriptor 6 + bus + max(bus - 4, 0) (2 less for a long
-page descriptor, also at an early termination), each short one 3 + bus, an indirect descriptor (UM30 9-27, 9-28: the
-one that points to the page descriptor) 2 + 2 x bus (long) or 3 + bus (short) with the page descriptor behind it as a
-long or a short one, 3 for an early termination, each U bit written in a table descriptor 4 + max(bus - 3, 0), U or M
-in a page descriptor 2 + max(bus - 3, 0). bus is the clocks of a long word of the descriptor: all its bus cycles with
-their wait states, two on a 16-bit port and four on an 8-bit one (UM30 11-51). The script has one bus for both long
-words of a long descriptor; when they are on ports of different widths, the first is bus and the second takes the
-place of bus in max(bus - 4, 0) and in the second bus of 2 x bus (a choice). A search
-after a write of the instruction ends that write: its wait states are no longer in the tail (a choice). This gives
-the times of UM30 11-57 but one: xSLLx without U and M bits takes 42, where the table prints 44 (all other rows of
-that column are 2 below the page column, as the formula gives).
+A table search of the MMU takes the time of the formula of UM30 11-54 / 11-55, at once, whatever comes of the access: 23
+clocks (21 with a function code level), each long descriptor 6 + bus + max(bus - 4, 0) (2 less for a long page
+descriptor, also at an early termination), each short one 3 + bus, an indirect descriptor (UM30 9-27, 9-28: the one that
+points to the page descriptor) 2 + 2 x bus (long) or 3 + bus (short) with the page descriptor behind it as a long or a
+short one, 3 for an early termination, each U bit written in a table descriptor 4 + max(bus - 3, 0), U or M in a page
+descriptor 2 + max(bus - 3, 0). bus is the clocks of a long word of the descriptor: all its bus cycles with their wait
+states, two on a 16-bit port and four on an 8-bit one (UM30 11-51). The script has one bus for both long words of a long
+descriptor; when they are on ports of different widths, the first is bus and the second takes the place of bus in
+max(bus - 4, 0) and in the second bus of 2 x bus (a choice). A search after a write of the instruction ends that write:
+its wait states are no longer in the tail (a choice). This gives the times of UM30 11-57 but one: xSLLx without U and M
+bits takes 42, where the table prints 44 (all other rows of that column are 2 below the page column, as the formula
+gives).
 
 Choices where the tables say nothing, or say two things (`tools/timing030/README.md` has the corrections of printed
 values):
@@ -1064,10 +1064,10 @@ values):
 - BKPT's row comes before the instruction that its breakpoint cycle gives, or the illegal instruction exception;
   RTE (Throwaway) before RTE for each throwaway frame; both by equation 11-1.
 - NBCD in memory is timed as NEG, EXTB.L as EXT, TST An as TST Dn, MULS.L as MULU.L (the rows are equal).
-- PTEST: the row of level 0, and for levels 1 to 7 the time of the table search (the row of level 6 is a maximum
-  that includes a search: for its case, a function code level and four long levels with an indirect one, 2-clock
-  cycles, this gives 87 where the row prints 88). PLOAD: its row and the time of its search. PMOVE to TC: "translation disabled" when E = 0,
-  "valid" or "invalid" (with the MMU configuration exception) when E = 1.
+- PTEST: the row of level 0, and for levels 1 to 7 the time of the table search (the row of level 6 is a maximum that
+  includes a search: for its case, a function code level and four long levels with an indirect one, 2-clock cycles, this
+  gives 87 where the row prints 88). PLOAD: its row and the time of its search. PMOVE to TC: "translation disabled" when
+  E = 0, "valid" or "invalid" (with the MMU configuration exception) when E = 1.
 - Without a row, an instruction takes 2 clocks for each of its bus cycles, at least 1: a coprocessor instruction, and
   RTE that takes the format error.
 - The 68EC030 takes the rows of the 68030: PMOVE of AC0 and AC1 those of TT0 and TT1, of ACUSR those of MMUSR,
