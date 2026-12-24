@@ -75,6 +75,7 @@ void CpuCore::setRegisters(const Registers& r) {
     halted_ = stopped_ = false;
     loopActive_ = false; // the next pass of a loop reads its words again
     copState_ = COP_NONE; // a coprocessor instruction that waited is given up: the registers say what runs next
+    t020_.carry = 0;      // 68020: a new instruction stream, so no write of the old one overlaps the next instruction
     updateAttention();
     inGroup0_ = false;
     faultPcSet_ = false;
