@@ -53,9 +53,8 @@ all src/m68040_ops.inc line 1 opLineF(op);
 
 # The opcodes of the 68010 to 68040 that no test runs to its end yet (#233). The sweep test of #233 is to run every
 # opcode of these models; then these lines go. Most are Bcc with an odd 8-bit displacement (an address error when the
-# branch is taken, so only a run where it is not counts), BKPT (no test lets it end without the illegal instruction
-# exception), and the coprocessor forms (by form: one opcode for all IDs) that no test of these models runs.
-all opcodes-68010 not-executed 4848-484f BKPT
+# branch is taken, so only a run where it is not counts), the coprocessor forms (by form: one opcode for all IDs)
+# that no test of these models runs, and the 68040's PFLUSH and PTESTW with other address registers than the tests use.
 all opcodes-68010 not-executed 6201,6213,6217,621b,6225,6227,622d,622f,6241,6243,6245,624f,6251,6255,6259 BRA/BSR/Bcc
 all opcodes-68010 not-executed 625f,6265,626b,6277,6285,6287,628b,629b,62a1,62ad,62af,62b3,62b5,62c1,62cf BRA/BSR/Bcc
 all opcodes-68010 not-executed 62d1,62df,62e1,62e5,62ed,62f1,62f3,6407,6409,640b,640d,640f,6411,6417,641f BRA/BSR/Bcc
@@ -152,7 +151,6 @@ all opcodes-68020 not-executed f281-f28d,f28f-f294,f296-f2bf cpBcc.W
 all opcodes-68020 not-executed f2c1-f2d4,f2d6-f2ff cpBcc.L
 all opcodes-68020 not-executed f311-f317,f321-f326,f329-f32f,f331-f337 cpSAVE
 all opcodes-68020 not-executed f351-f357,f359-f35f,f368-f37b cpRESTORE
-all opcodes-68030 not-executed 4848-484f BKPT
 all opcodes-68030 not-executed 6201,6203,6205,6207,6209,620b,620d,620f,6211,6213,6215,6217,6219,621b,621d BRA/BSR/Bcc
 all opcodes-68030 not-executed 621f,6221,6223,6225,6227,6229,622b,622d,622f,6231,6233,6235,6237,6239,623b BRA/BSR/Bcc
 all opcodes-68030 not-executed 623d,623f,6241,6243,6245,6247,6249,624b,624d,624f,6251,6253,6255,6257,6259 BRA/BSR/Bcc
@@ -342,26 +340,14 @@ all opcodes-68040 not-executed 6f95,6f97,6f99,6f9b,6f9d,6f9f,6fa1,6fa3,6fa5,6fa7
 all opcodes-68040 not-executed 6fb3,6fb5,6fb7,6fb9,6fbb,6fbd,6fbf,6fc1,6fc3,6fc5,6fc7,6fc9,6fcb,6fcd,6fcf BRA/BSR/Bcc
 all opcodes-68040 not-executed 6fd1,6fd3,6fd5,6fd7,6fd9,6fdb,6fdd,6fdf,6fe1,6fe3,6fe5,6fe7,6fe9,6feb,6fed BRA/BSR/Bcc
 all opcodes-68040 not-executed 6fef,6ff1,6ff3,6ff5,6ff7,6ff9,6ffb,6ffd BRA/BSR/Bcc
+all opcodes-68040 not-executed f501-f507,f511-f517,f519-f51f PFLUSH
+all opcodes-68040 not-executed f549-f54f PTESTW
 
-# The 68040's CINV, CPUSH, PFLUSH and PTEST: a privilege violation in user mode, and line F in supervisor mode until
-# the core has them (#232, #238).
+# The 68040's CINV and CPUSH: a privilege violation in user mode, and line F in supervisor mode until the core has them
+# (#238).
 all opcodes-68040 not-executed f408-f40f,f448-f44f,f488-f48f,f4c8-f4cf CINVL
 all opcodes-68040 not-executed f410-f417,f450-f457,f490-f497,f4d0-f4d7 CINVP
 all opcodes-68040 not-executed f418-f41f,f458-f45f,f498-f49f,f4d8-f4df CINVA
 all opcodes-68040 not-executed f428-f42f,f468-f46f,f4a8-f4af,f4e8-f4ef CPUSHL
 all opcodes-68040 not-executed f430-f437,f470-f477,f4b0-f4b7,f4f0-f4f7 CPUSHP
 all opcodes-68040 not-executed f438-f43f,f478-f47f,f4b8-f4bf,f4f8-f4ff CPUSHA
-all opcodes-68040 not-executed f500-f51f PFLUSH
-all opcodes-68040 not-executed f548-f54f PTESTW
-all opcodes-68040 not-executed f568-f56f PTESTR
-
-# On the 68040 every exception other than trace leaves noTrace_ set (no trace after it, src/m68020_exc.inc), and the
-# recorder takes that for an instruction that did not end (tests/coverage/opcode_recorder.cpp): TRAP always, and
-# TRAPcc, CHK and BKPT when they trap. These are counted only when they do not.
-all opcodes-68040 not-executed 4300,4500-4501,4700-4702,4900-4903,4b00-4b04,4d00-4d05,4f00-4f06 CHK.L
-all opcodes-68040 not-executed 4380,4580-4581,4780-4782,4980-4983,4b80-4b84,4d80-4d85,4f80-4f86 CHK.W
-all opcodes-68040 not-executed 4848-484f BKPT
-all opcodes-68040 not-executed 4e40-4e4f TRAP
-all opcodes-68040 not-executed 50fa,58fa,5afa,5cfa TRAPcc.W
-all opcodes-68040 not-executed 50fb,58fb,5afb,5cfb TRAPcc.L
-all opcodes-68040 not-executed 50fc,58fc,5afc,5cfc TRAPcc
