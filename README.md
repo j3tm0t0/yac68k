@@ -749,8 +749,8 @@ third edition, "UM30"):
   - PMOVE to and from AC0, AC1 (long) and ACUSR (word). The register field of AC1 is 011. For AC0 both 001 and 010 are
     taken (a choice, as the manual contradicts itself: PRM 6-52 prints 001, but says that the 68030 calls these
     registers TT0 and TT1, and TT0 has 010 on 6-50).
-  - PTESTR and PTESTW FC,<ea> set bit 6 of ACUSR if AC0 or AC1 matches, and clear the others, which are undefined (a
-    choice).
+  - `PTESTR FC,<ea>` and `PTESTW FC,<ea>` set bit 6 of ACUSR if AC0 or AC1 matches, and clear the others, which are
+    undefined (a choice).
   - Every other word with ID 0, those of PFLUSH, PLOAD and PMOVE with FD too, takes the line F exception in supervisor
     mode, and the privilege violation in user mode (a choice: PRM A-6 says only that PFLUSH and PLOAD do not apply).
   - 32 address bits, as the PRM names no other width (a choice).

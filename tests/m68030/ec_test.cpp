@@ -302,6 +302,7 @@ void testAccess(Tester& t) {
         t.cpu.getControlRegisters(c);
         c.cacr = 0x0900; // the data cache on and cleared
         check(name, "setControlRegisters()", t.cpu.setControlRegisters(c), 1);
+        t.bus.put(0x3100, 4, 0x55555555);
         t.r.a[1] = 0x40003100;
         t.load();
         t.cpu.step();
