@@ -58,7 +58,17 @@ struct B : Bus {
     uint32_t r32(uint32_t a) { return (uint32_t)r16(a) << 16 | r16(a + 2); }
 };
 static B b;
-static Cpu cpu(&b);
+// The clocks of every step, folded into one number, to compare the time of all the cases between two builds
+static uint64_t gClockHash = 0;
+struct SweepCpu : Cpu {
+    explicit SweepCpu(Bus* bus) : Cpu(bus) {}
+    int step() {
+        const int n = Cpu::step();
+        gClockHash = gClockHash * 1000003u + (uint64_t)n;
+        return n;
+    }
+};
+static SweepCpu cpu(&b);
 static int fails = 0, cases = 0, deferred = 0;
 struct Test { const char* name; std::vector<uint16_t> code; uint32_t a0off, a1off; };
 static const uint32_t HANDLER = 0x3000, CODE = 0x1000;
@@ -1207,6 +1217,7 @@ int main() {
         cases++;
         if (q.pc != HANDLER + 14 * 16 || q.ssp != sp - 8) { printf("  version: pc %x ssp %x (frame at %x)\n", q.pc, q.ssp, sp); fails++; }
     }
+    printf("  clocks of all steps: %016llx\n", (unsigned long long)gClockHash);
     printf("%s: %d cases (%d deferred fetch faults without exception), %d failures\n", fails ? "FAIL" : "ok", cases, deferred, fails);
     return fails != 0;
 }
