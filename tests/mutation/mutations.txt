@@ -7396,3 +7396,99 @@
 + copDialog_ = false;
 + jumpVector(handler);
 @ m68020/fault_sweep_test
+
+# The 68030's bus errors (src/m68030_fault.inc, src/m68020_fault.inc)
+
+[68030 fault: $B has the version of the 68020]
+- FRAME_B_VERSION = MODEL == 3 ? 2 : 1;
++ FRAME_B_VERSION = 1;
+@ m68030/fault_recovery_test
+
+[68030 fault: a failed opcode at 4n + 2 takes $A]
+- if (MODEL == 3 && (pc_ & 2)) {
++ if (false) {
+@ m68030/fault_recovery_test
+
+[68030 fault: a read of MOVES made again in the space of SFC]
+- if (MODEL == 3) fc = faultSsw_ & 7; // the SSW's space: a handler may have changed SFC (UM30 8-29)
+- opAddr_ = operandAddr020(addr, skip);
+- opSize_ = (uint8_t)size;
+- opDone_ = (uint8_t)skip;
+- opPart_ = faultPart_;
++ opAddr_ = operandAddr020(addr, skip);
++ opSize_ = (uint8_t)size;
++ opDone_ = (uint8_t)skip;
++ opPart_ = faultPart_;
+@ m68030/fault_recovery_test
+
+[68030 fault: a write of MOVES made again in the space of DFC]
+- const int rest = size - skip;
+- if (MODEL == 3) fc = faultSsw_ & 7;
++ const int rest = size - skip;
+@ m68030/fault_recovery_test
+
+[68030 fault: FB not set for two words of the failed long word]
+- if (MODEL == 3) ssw |= 0x4000;
++
+@ m68030/fault_recovery_test
+
+[68030 fault: a fetch fault in a dialog names the words after the opcode]
+- stageB = (fetchAddr & ~3u) + 2;
++
+@ m68030/fault_recovery_test
+
+[68030 fault: a fetch fault in a dialog has the word after the opcode as stage C]
+- stageB = (fetchAddr & ~3u) + 2;
+- w[0x0c / 2] = 0;
++ stageB = (fetchAddr & ~3u) + 2;
+@ m68030/fault_recovery_test
+
+[68030 fault: a fault on the frame of a failed opcode does not halt]
+- inGroup0_ = true; // a fault on this frame halts (UM30 8-8)
+- const uint16_t old = getSR();
+- const uint32_t pc = pc_, stageB = pc + 2;
++ const uint16_t old = getSR();
++ const uint32_t pc = pc_, stageB = pc + 2;
+@ m68030/fault_recovery_test
+
+[68030 fault: the frame of a failed opcode with the wrong stage B address]
+- const uint32_t pc = pc_, stageB = pc + 2;
++ const uint32_t pc = pc_, stageB = pc + 4;
+@ m68030/fault_recovery_test
+
+[68030 fault: RTE does not take the opcode from stage C]
+- ird_ = (ssw & 0x2000) ? fetch(pc) : w[0x0c / 2];
++ ird_ = fetch(pc);
+@ m68030/fault_recovery_test
+
+[68030 fault: RTE does not take the word after the opcode from stage B]
+- irc_ = (ssw & 0x1000) ? fetch(pc + 2) : w[0x0e / 2];
++ irc_ = fetch(pc + 2);
+@ m68030/fault_recovery_test
+
+[68030 fault: the prefetch after the first word of a bus error handler halts]
+- idle(2);
+- inGroup0_ = false;
+- irc_ = fetch(addr + 2);
++ idle(2);
++ irc_ = fetch(addr + 2);
+@ m68030/fault_recovery_test
+
+[68030 fault: the first word of a bus error handler does not halt]
+- ird_ = fetch(addr);
+- idle(2);
+- inGroup0_ = false;
++ inGroup0_ = false;
++ ird_ = fetch(addr);
++ idle(2);
+@ m68030/fault_recovery_test
+
+[68030 fault: an MMU instruction runs again when its last prefetch fails]
+- mmuDone_ = true;
++
+@ m68030/fault_recovery_test
+
+[68030 fault: an MMU instruction whose last prefetch fails is not traced]
+- if ((tflag_ || t0flag_) && traced020()) {
++ if (false) {
+@ m68030/fault_recovery_test

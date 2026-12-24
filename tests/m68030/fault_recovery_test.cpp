@@ -21,7 +21,8 @@ static long runs = 0, faults = 0, emulated = 0;
 
 // Physical memory: vectors 0, supervisor stack $2000-$2FFF, handlers $3000, tables $8000-$BFFF, code $10000, data
 // $20000. Logical with the MMU: the first 16 MB as they are (TT0), code at $1000000, data at $2000000
-enum : uint32_t { STACK = 0x3000, HANDLER = 0x3000, PCODE = 0x10000, PDATA = 0x20000, LCODE = 0x1000000, LDATA = 0x2000000 };
+enum : uint32_t { STACK = 0x3000, HANDLER = 0x3000, PCODE = 0x10000, PDATA = 0x20000 };
+enum : uint32_t { LCODE = 0x1000000, LDATA = 0x2000000 };
 enum : uint32_t { ROOT = 0x8000, TABLE_CODE = 0xa000, TABLE_DATA = 0xb000, TC_ON = 0x80c0aa00 };
 enum : uint32_t { SAFE_END = 0x4000 }; // no bus error in the vectors, the stack and the handlers
 static const uint32_t DESC = 0x01, DESC_WP = 0x05; // page descriptors
@@ -31,7 +32,9 @@ struct Mem : Bus {
         uint32_t a, v;
         int size, fc;
         bool w;
-        bool operator==(const Call& o) const { return a == o.a && v == o.v && size == o.size && fc == o.fc && w == o.w; }
+        bool operator==(const Call& o) const {
+            return a == o.a && v == o.v && size == o.size && fc == o.fc && w == o.w;
+        }
     };
     std::vector<uint8_t> m;
     std::vector<Call> data; // the data cycles of the program
@@ -75,6 +78,12 @@ struct Mem : Bus {
     void write16(uint32_t a, uint16_t v, int fc) override { wr(a, 2, v, fc); }
     void write32(uint32_t a, uint32_t v, int fc) override { wr(a, 4, v, fc); }
     int portWidth(uint32_t, int) override { return width; }
+    uint32_t response = 0; // of a coprocessor (0: there is none)
+    bool cpuSpaceRead(uint32_t, int, uint32_t& v) override {
+        v = response;
+        return response != 0;
+    }
+    bool cpuSpaceWrite(uint32_t, int, uint32_t) override { return response != 0; }
     bool cacheInhibit(uint32_t a, int) override { return a < PCODE; } // the frames, which the test reads and changes
 };
 
@@ -156,7 +165,8 @@ static bool handle(Cpu& cpu, Mem& mem, const Setup& s, Cause cause, uint32_t bro
         const bool ok = (!df || (fault & mask) == broken) && (!fc || (stageC & mask) == broken) &&
                         (!fb || (stageB & mask) == broken);
         if (!ok) {
-            printf("%s: SSW %04x, fault %x, stage C %x, format %x; failed: %x\n", what, ssw, fault, stageC, format, broken);
+            printf("%s: SSW %04x, fault %x, stage C %x, format %x; failed: %x\n", what, ssw, fault, stageC, format,
+                   broken);
             return false;
         }
     }
@@ -223,7 +233,8 @@ static Result run(const Program& p, const Setup& s, Cause cause, uint32_t broken
     u.crp = (uint64_t)((cause == LIMIT ? LCODE >> 22 : 0x7fffu) << 16 | 2) << 32 | ROOT;
     u.tc = TC_ON;
     u.tt0 = 0x00008107; // every function code, reads and writes
-    for (uint32_t a = 0; a < 0x100; a += 8) mem.put(PDATA + 0x3800 + a, 4, 0x7fff0002), mem.put(PDATA + 0x3804 + a, 4, ROOT);
+    mem.put(PDATA + 0x3800, 4, 0x7fff0002); // the CRP
+    mem.put(PDATA + 0x3804, 4, ROOT);
     mem.put(PDATA + 0x3900, 4, TC_ON);
     mem.put(PDATA + 0x3910, 4, 0x7f000350); // for TT1, without E
     if (cause == INVALID) mem.put(descAddr(broken), 4, 0);
@@ -310,9 +321,11 @@ static bool same(const Result& x, const Result& y, const Setup& s, const Program
     if (!y.ended) return false;
     const bool probe = cause == BERR && p.code[0] == 0x2014; // A6: PTEST reports a bus error of its search
     bool ok = x.r.sr == y.r.sr && x.r.usp == y.r.usp && x.r.ssp == y.r.ssp;
-    for (int i = 0; i < 8; i++) ok = ok && x.r.d[i] == y.r.d[i] && (i == 7 || (i == 6 && probe) || x.r.a[i] == y.r.a[i]);
+    for (int i = 0; i < 8; i++) ok = ok && x.r.d[i] == y.r.d[i];
+    for (int i = 0; i < (probe ? 6 : 7); i++) ok = ok && x.r.a[i] == y.r.a[i];
     if (!ok) {
-        printf("%s: registers: sr %04x/%04x usp %x/%x ssp %x/%x\n", what, y.r.sr, x.r.sr, y.r.usp, x.r.usp, y.r.ssp, x.r.ssp);
+        printf("%s: registers: sr %04x/%04x usp %x/%x ssp %x/%x\n", what, y.r.sr, x.r.sr, y.r.usp, x.r.usp, y.r.ssp,
+               x.r.ssp);
         for (int i = 0; i < 7; i++) printf("  d%d %x/%x a%d %x/%x\n", i, y.r.d[i], x.r.d[i], i, y.r.a[i], x.r.a[i]);
         return false;
     }
@@ -328,7 +341,8 @@ static bool same(const Result& x, const Result& y, const Setup& s, const Program
     std::vector<Mem::Call> d = y.data;
     // A bus cycle of three bytes is two bus calls: both are made again if the second fails
     for (size_t i = 1; cause == BERR && d.size() > x.data.size() && i < d.size(); i++) {
-        if (d[i] == d[i - 1] && d[i].size < 4 && !(i < x.data.size() && d[i] == x.data[i])) d.erase(d.begin() + (long)i);
+        if (d[i] == d[i - 1] && d[i].size < 4 && !(i < x.data.size() && d[i] == x.data[i]))
+            d.erase(d.begin() + (long)i);
     }
     if (!s.cacr && !s.emulate && !p.locked && !(x.data == d)) {
         printf("%s: data cycles: %zu, want %zu\n", what, y.data.size(), x.data.size());
@@ -350,23 +364,21 @@ static void sweep(const Program& p, Setup s) {
         fails++;
         return;
     }
-    const char* model = s.mmu() ? "030" : "EC030";
-    if (s.mmu()) {
-        for (int cause = INVALID; cause <= LIMIT; cause++) {
-            for (int page = 0; page < (cause == LIMIT ? 1 : 5); page++) {
-                const uint32_t la = cause == LIMIT ? 0xffffffffu : page < 2 ? LCODE + ((uint32_t)page << 12) : LDATA + ((uint32_t)(page - 2) << 12);
-                snprintf(what, sizeof what, "%s, %s code -%d data +%d sr %04x cacr %x port %d%s%s: cause %d page %x", p.name,
-                         model, s.codeOff, s.dataOff, s.sr, s.cacr, s.width, newCpu ? ", new Cpu" : "",
-                         emulate ? ", emulating" : "", cause, la);
-                Setup t = s;
-                if (cause == LIMIT) t.emulate = false;
-                if (!same(ref, run(p, t, (Cause)cause, la, -1, what), t, p, (Cause)cause, what)) fails++;
-            }
+    char run1[160];
+    snprintf(run1, sizeof run1, "%s, %s code -%d data +%d sr %04x cacr %x port %d%s%s", p.name, s.mmu() ? "030" : "EC030",
+             s.codeOff, s.dataOff, s.sr, s.cacr, s.width, newCpu ? ", new Cpu" : "", emulate ? ", emulating" : "");
+    for (int cause = INVALID; s.mmu() && cause <= LIMIT; cause++) {
+        for (uint32_t page = 0; page < (cause == LIMIT ? 1 : 5); page++) {
+            uint32_t la = page < 2 ? LCODE + (page << 12) : LDATA + ((page - 2) << 12);
+            if (cause == LIMIT) la = 0xffffffffu;
+            snprintf(what, sizeof what, "%s: cause %d page %x", run1, cause, la);
+            Setup t = s;
+            if (cause == LIMIT) t.emulate = false;
+            if (!same(ref, run(p, t, (Cause)cause, la, -1, what), t, p, (Cause)cause, what)) fails++;
         }
     }
     for (long k = 1; k <= ref.calls; k++) {
-        snprintf(what, sizeof what, "%s, %s code -%d data +%d sr %04x cacr %x port %d%s%s: call %ld", p.name, model, s.codeOff,
-                 s.dataOff, s.sr, s.cacr, s.width, newCpu ? ", new Cpu" : "", emulate ? ", emulating" : "", k);
+        snprintf(what, sizeof what, "%s: call %ld", run1, k);
         if (!same(ref, run(p, s, BERR, 0xffffffffu, k, what), s, p, BERR, what)) fails++;
     }
 }
@@ -391,7 +403,8 @@ static const Program MMU_PROGRAMS[] = {
     {"PMOVE to memory", {0xf011, 0x4e00, 0xf029, 0x4200, 0x0010, 0xf011, 0x6200}, 0, true, false},
     {"PMOVE CRP, TC, TT1", {0xf012, 0x4c00, 0xf02a, 0x4000, 0x0100, 0xf02a, 0x0c00, 0x0110, 0x2010}, 0, true, false},
     {"PMOVE TC absolute", {0xf039, 0x4000, 0, 0, 0x2010}, 0, true, false}, // address: main()
-    {"PTEST, PLOAD, PFLUSH", {0x2014, 0xf014, 0x9fd5, 0xf014, 0x2215, 0xf014, 0x38f5, 0xf000, 0x2400, 0xf02c, 0x9e15, 0x0004, 0x2210}, 0, true, false},
+    {"PTEST, PLOAD, PFLUSH", {0x2014, 0xf014, 0x9fd5, 0xf014, 0x2215, 0xf014, 0x38f5, 0xf000, 0x2400, 0xf02c, 0x9e15,
+                              0x0004, 0x2210}, 0, true, false},
 };
 
 // ---- single cases: a machine with the same memory, tables and handlers, and the program at one address
@@ -503,7 +516,7 @@ static void testFrames() {
         if (low) check(n, "stage B address", m.frame(0x24, 4), target + 2);
     }
     for (int traced = 0; traced < 2; traced++) { // PTEST done, its last prefetch fails: not run again
-        const char* n = traced ? "PTEST before the last word of a page, traced" : "PTEST before the last word of a page";
+        const char* n = traced ? "PTEST before a page's last word, traced" : "PTEST before a page's last word";
         Machine m(Model::M68030, traced ? 0xa700 : 0x2700);
         m.mem.put(PCODE + 0xffa, 4, 0xf0109e15); // PTESTR #5,(A0),#7; then a NOP at $FFE
         m.r.a[0] = LDATA;
@@ -527,6 +540,51 @@ static void testFrames() {
         m.cpu.getMmuRegisters(u);
         check(n, "MMUSR", u.mmusr, 0x0002);
     }
+}
+
+// RTE of the $B frame of an opcode at 4n + 2: a stage comes from the frame if its rerun bit is clear, else from memory
+static void testOpcodeStages() {
+    for (int clear = 0; clear < 4; clear++) { // bit 0: RC, bit 1: RB
+        char n[80];
+        snprintf(n, sizeof n, "stages of a failed opcode, RC %d, RB %d", !(clear & 1), !(clear & 2));
+        const uint32_t target = LCODE + 0x1002;
+        Machine m;
+        m.mem.put(PCODE, 2, 0x4ed0); // JMP (A0)
+        m.mem.put(PCODE + 0x1002, 4, 0x70117222); // MOVEQ #$11,D0; MOVEQ #$22,D1
+        m.r.a[0] = target;
+        m.mem.failAddr = PCODE + 0x1000;
+        m.mem.failOnce = true;
+        m.go(LCODE);
+        m.step();
+        check(n, "format word", m.frame(6, 2), 0xb008);
+        const uint32_t f = m.r.ssp;
+        m.mem.put(f + 0xc, 4, 0x70337244); // MOVEQ #$33,D0; MOVEQ #$44,D1
+        m.mem.put(f + 0xa, 2, 0xb000u & ~((clear & 1) ? 0x2000u : 0u) & ~((clear & 2) ? 0x1000u : 0u));
+        m.step();
+        check(n, "PC after RTE", m.r.pc, target);
+        check(n, "SSP after RTE", m.r.ssp, STACK);
+        m.step();
+        m.step();
+        check(n, "D0", m.r.d[0], (clear & 1) ? 0x33 : 0x11);
+        check(n, "D1", m.r.d[1], (clear & 2) ? 0x44 : 0x22);
+    }
+}
+
+// A fetch fault in the dialog of a coprocessor instruction is taken at once: the frame names the long word that failed
+static void testDialogFetch() {
+    const char* n = "a fetch fault in a coprocessor's dialog";
+    Machine m;
+    m.mem.put(PCODE + 0xffa, 4, 0xf2391234); // cpGEN (xxx).L, coprocessor 1, its last word on the next page
+    m.mem.put(PCODE + 0xffe, 2, LDATA >> 16);
+    m.mem.response = 0x1604; // evaluate the effective address and transfer four bytes to the coprocessor
+    m.mem.put(TABLE_CODE + 4, 4, 0);
+    m.go(LCODE + 0xffa);
+    m.step();
+    check(n, "PC", m.r.pc, HANDLER + 32);
+    check(n, "format word", m.frame(6, 2), 0xb008);
+    check(n, "SSW", m.frame(0xa, 2) & 0xf100, 0xf000);
+    check(n, "stage B address", m.frame(0x24, 4), LCODE + 0x1002);
+    check(n, "stage C", m.frame(0xc, 2), 0);
 }
 
 // RTE of the frame of the other model is a format error (vector 14); its own is taken
@@ -621,6 +679,18 @@ static void testHalts() {
             }
         }
     }
+    for (int low = 0; low < 2; low++) { // $A, and $B of an opcode at 4n + 2
+        const char* n = low ? "a bus error on the frame, opcode at 4n + 2" : "a bus error on the frame, opcode at 4n";
+        Machine m;
+        m.mem.put(PCODE, 2, 0x4ed0); // JMP (A0)
+        m.r.a[0] = LCODE + 0x1000 + (low ? 2 : 0);
+        m.mem.put(TABLE_CODE + 4, 4, 0);
+        m.mem.failAddr = STACK - 8;
+        m.mem.failOnce = true;
+        m.go(LCODE);
+        m.step();
+        check(n, "halted", m.cpu.halted(), true);
+    }
     for (int second = 0; second < 2; second++) { // reset: the prefetch for the first instruction, both long words
         Machine m;
         m.mem.put(4, 4, PCODE + 2);
@@ -636,6 +706,8 @@ int main(int argc, char** argv) {
     const size_t common = programs.size();
     programs.insert(programs.end(), MMU_PROGRAMS, MMU_PROGRAMS + sizeof MMU_PROGRAMS / sizeof *MMU_PROGRAMS);
     testFrames();
+    testOpcodeStages();
+    testDialogFetch();
     testVersions();
     testHalts();
     int variant = 0;
@@ -659,8 +731,9 @@ int main(int argc, char** argv) {
                         s.newCpu = (variant % 3) == 0;
                         s.emulate = (variant % 7) < 3;
                         Program p = programs[i];
-                        if (p.code[0] == 0x2439) p.code[1] = (uint16_t)((s.data() + 0xffe) >> 16), p.code[2] = (uint16_t)(s.data() + 0xffe);
-                        if (p.code[0] == 0xf039) p.code[2] = (uint16_t)((s.data() + 0x3900) >> 16), p.code[3] = (uint16_t)(s.data() + 0x3900);
+                        const uint32_t a = s.data() + (p.code[0] == 0x2439 ? 0xffe : 0x3900);
+                        const size_t at = p.code[0] == 0x2439 ? 1 : p.code[0] == 0xf039 ? 2 : 0; // the address
+                        if (at) p.code[at] = (uint16_t)(a >> 16), p.code[at + 1] = (uint16_t)a;
                         sweep(p, s);
                     }
                 }

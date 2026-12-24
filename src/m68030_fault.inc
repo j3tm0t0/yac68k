@@ -40,7 +40,6 @@ template <int MODEL> void Core<MODEL>::frameOpcode030() {
     w[0x06 / 2] = formatWord(0xb, 2);
     w[0x08 / 2] = 6;
     w[0x0a / 2] = 0xb000;
-    w[0x1c / 2] = old;
     w[0x24 / 2] = (uint16_t)(stageB >> 16);
     w[0x26 / 2] = (uint16_t)stageB;
     w[0x36 / 2] = (uint16_t)(FRAME_B_VERSION << 12 | packSR020(old));
@@ -87,9 +86,7 @@ template <int MODEL> bool Core<MODEL>::deferMmu030() {
     irc_ = 0; // prefetch() has moved pc_ and ird_ on already
     if (rerunDepth_) endRteUnit020(); // run by RTE of $B: its time ends here
     rerunDepth_ = 0;
-    replayLeft_ = 0;
-    faultMode_ = FAULT_NONE;
-    imgKey_[0] = imgKey_[1] = 0;
+    dropRerun020(); // the stage images were for this run
     prefetchRerun_ = true;
     return true;
 }

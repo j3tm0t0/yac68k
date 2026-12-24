@@ -673,8 +673,9 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
         ssw |= (uint16_t)(0x0100 | (write ? 0 : 0x40) | (rest & 3) << 4 | 7); // DF, RW, SIZE, FC 7
     } else if (inInstr) {
         ssw |= 0xa000; // FC, RC: an instruction fetch (run again by the rerun)
-        // 68030: FB too if stage B, the word after stage C, is in the long word that failed: neither has its word
-        if (MODEL == 3 && !(used && (pfWord_ & 2))) ssw |= 0x4000;
+        // 68030: FB too, as stage B, the word after stage C, is in the long word that failed. (A word at 4n + 2 is
+        // never the first of its long word to be used here: at 4n + 2 only an opcode is, frameOpcode030())
+        if (MODEL == 3) ssw |= 0x4000;
     }
     uint32_t out = (data || cir) && opWrite_ ? opValue_ & bytesMask(rest) : 0;
     // An instruction fetch in a run by RTE of $B that had not reached the faulted operand of that frame: the new frame
