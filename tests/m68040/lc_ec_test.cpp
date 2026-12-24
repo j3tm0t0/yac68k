@@ -181,7 +181,8 @@ void testApi(Model model) {
     check(name, "MSP", c.msp, 0x5000);
     c.caar = 4;
     check(name, "a CAAR accepted", cpu.setControlRegisters(c), 0);
-    check(name, "setCacheDisabled()", cpu.setCacheDisabled(true), 0);
+    check(name, "setCacheDisabled(true)", cpu.setCacheDisabled(true), 1);
+    check(name, "setCacheDisabled(false)", cpu.setCacheDisabled(false), 1);
     check(name, "hasDirtyCacheLines()", cpu.hasDirtyCacheLines(), 0);
 
     Mmu040Registers m, now;
@@ -711,6 +712,46 @@ void testTranslation(Tester& t) {
     t.cpu.reset();
 }
 
+// The host's view of the data cache (CDIS and snooping, README), as on the MC68040
+void testSnoop(Tester& t, Model model) {
+    const char* const name = nameOf(model);
+    const uint16_t words[] = {0x2080, 0x2411, 0x2611}; // MOVE.L D0,(A0); MOVE.L (A1),D2; MOVE.L (A1),D3
+    t.start(words, 3);
+    Mmu040Registers m;
+    m.dtt1 = 0x3000c020; // copyback at $30xxxxxx
+    t.setMmu(name, m);
+    ControlRegisters c;
+    t.cpu.getControlRegisters(c);
+    c.cacr = 0x80000000;
+    check(name, "setControlRegisters()", t.cpu.setControlRegisters(c), 1);
+    t.bus.put(0x2100, 4, 0x01020304);
+    t.r.a[0] = t.r.a[1] = 0x30002100;
+    t.load();
+    t.cpu.step();
+    check(name, "memory before cacheSnoopRead()", t.bus.get(0x2100, 4), 0x01020304);
+    check(name, "cacheSnoopRead()", t.cpu.cacheSnoopRead(0x30002100, 4), 1);
+    check(name, "memory after cacheSnoopRead()", t.bus.get(0x2100, 4), 0x11110000);
+    t.bus.put(0x2100, 4, 0x05060708);
+    check(name, "setCacheDisabled(true)", t.cpu.setCacheDisabled(true), 1);
+    t.cpu.step();
+    check(name, "setCacheDisabled(false)", t.cpu.setCacheDisabled(false), 1);
+    t.cpu.step();
+    Registers now;
+    t.cpu.getRegisters(now);
+    check(name, "read with the caches disabled", now.d[2], 0x05060708);
+    check(name, "read from the cache", now.d[3], 0x11110000);
+    const uint16_t again[] = {0x2411};
+    t.start(again, 1);
+    t.r.a[1] = 0x30002100;
+    t.load();
+    check(name, "cacheSnoopWrite()", t.cpu.cacheSnoopWrite(0x30002100, 4), 1);
+    t.cpu.step();
+    t.cpu.getRegisters(now);
+    check(name, "read after cacheSnoopWrite()", now.d[2], 0x05060708);
+    t.setMmu(name, Mmu040Registers());
+    t.cpu.reset();
+}
+
 void testModel(Model model) {
     testApi(model);
     static Tester lc(Model::M68LC040), ec(Model::M68EC040);
@@ -720,6 +761,7 @@ void testModel(Model model) {
     testFaults(t, model);
     testMovec(t, model);
     testReset(t, model);
+    testSnoop(t, model);
     if (model == Model::M68EC040)
         testAccessControl(t);
     else

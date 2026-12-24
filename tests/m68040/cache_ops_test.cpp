@@ -65,7 +65,8 @@ void testLines() {
     for (int k = 0; k < 2 * 4 * 3 * 2 * 5 * 2; k++) {
         static const int kDirty[] = {0, 1, 8, 6, 15};
         const bool push = k & 1, large = k >> 1 & 1, on = k >> 2 & 1;
-        const int caches = k / 8 % 4, scope = 1 + k / 32 % 3, dirty = kDirty[k / 96 % 5], reg = k % 7;
+        const int caches = k / 8 % 4, scope = 1 + k / 32 % 3, dirty = kDirty[k / 96 % 5];
+        const int reg = ((k >> 1 & 3) + k / 96 * 9 / 2) % 8; // every one with each operation, cache and scope
         title = push ? "CPUSH" : "CINV";
         start();
         m68k::Mmu040Registers m;
@@ -84,13 +85,14 @@ void testLines() {
             }
         }
         if (!on) setCacr(0); // UM 4-5: they work with the caches off
-        regs.a[reg] = kLine[0] | (scope == LINES ? 15 : scope == PAGE ? 0x3f5 : 0x1234567);
+        uint32_t& an = reg == 7 ? regs.ssp : regs.a[reg];
+        an = kLine[0] | (scope == LINES ? 15 : scope == PAGE ? 0x3f5 : 0x1234567);
         regs.sr = 0x271f;
-        const m68k::Registers r = regs;
+        const uint32_t operand = an;
         exec({cacheOp(push, caches, scope, reg), NOP, NOP});
         check("PC", regs.pc, CODE + 2);
         check("SR", regs.sr, 0x271f);
-        check("An", regs.a[reg], r.a[reg]);
+        check("An", an, operand);
         uint32_t gone[4], goneData[4][4];
         int n = 0;
         for (int i = 0; i < 4; i++)
