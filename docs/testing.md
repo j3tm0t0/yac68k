@@ -141,7 +141,7 @@ cd build && ctest
 - `m68030_fault_recovery_test` (with `YAC68K_WITH_68030`): short programs across page boundaries, once without a fault
   and again with an invalid page, a write-protected page, a page outside the limit, and a bus error on each bus call,
   table searches included. The bus error handler repairs what its frame names, or does the access itself; registers,
-  memory, other exceptions and data cycles have to be those of the first run, also when a new `Cpu` takes over the state
+  memory, the MMU registers, other exceptions and data cycles have to be those of the first run, also when a new `Cpu` takes over the state
   after each step. Then single frames, and which faults halt. `--full` runs eight times as many (3 minutes)
 - `m68030_state_test` (with `YAC68K_WITH_68030`): rules that the other tests do not reach: `loadState()` refuses a
   68030 state in which an instruction of coprocessor 0 waits and accepts CDIS on the 68EC020, and `setMmuRegisters()`

@@ -756,11 +756,18 @@ template <int MODEL> void Core<MODEL>::rteA020(uint32_t sp, uint32_t hi, uint32_
     w[1] = (uint16_t)hi;
     w[2] = (uint16_t)(lo >> 16);
     w[3] = (uint16_t)lo;
-    for (int i = 4; i < FRAME_A_SIZE / 2; i += 2) {
+    int end = FRAME_A_SIZE / 2;
+    if (MODEL == 3) { // both ends first, then a bus error halts, as for $B (UM30 8-8, 8-26)
+        (void)read<4>(sp + FRAME_A_SIZE - 4); // (an internal word: not used)
+        end -= 2;
+        inGroup0_ = true;
+    }
+    for (int i = 4; i < end; i += 2) {
         const uint32_t v = read<4>(sp + 2 * (uint32_t)i);
         w[i] = (uint16_t)(v >> 16);
         w[i + 1] = (uint16_t)v;
     }
+    if (MODEL == 3) inGroup0_ = false;
     const uint32_t pc = (uint32_t)w[1] << 16 | w[2];
     const uint16_t ssw = w[5];
     a_[7] = sp + FRAME_A_SIZE;

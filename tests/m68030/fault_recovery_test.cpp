@@ -112,6 +112,7 @@ struct Setup {
 };
 struct Result {
     Registers r;
+    MmuRegisters mmu;
     std::vector<uint8_t> mem;
     std::vector<uint32_t> exceptions;
     std::vector<Mem::Call> data;
@@ -124,14 +125,28 @@ static uint32_t physical(const Setup& s, uint32_t la) {
     if (!s.mmu() || la < 0x10000) return la;
     return la - LDATA < 0x10000 ? la - LDATA + PDATA : la - LCODE + PCODE;
 }
-static bool takeOver(std::unique_ptr<Cpu>& cpu, Mem& mem, Model model) {
+// With both caches on and a 32-bit port: the code and the data answer with bursts (STERM and CBACK)
+static bool bursts(Cpu& cpu, void* ext, size_t size, const Setup& s) {
+    if (!cpu.setExtension(ext, size)) return false;
+    BusClass b;
+    b.portWidth = 32;
+    b.termination = s.width == 32 && (s.cacr & 0x1010) ? 2 : 0;
+    if (!cpu.setBusClass(1, b)) return false;
+    cpu.setPageClass(PCODE >> 16, 1, b.termination ? 1 : 0);
+    cpu.setPageClass(PDATA >> 16, 1, b.termination ? 1 : 0);
+    return true;
+}
+struct alignas(void*) Extension {
+    unsigned char bytes[Cpu::extensionSize(0)];
+};
+static bool takeOver(std::unique_ptr<Cpu>& cpu, Mem& mem, Extension& ext, const Setup& setup) {
     CpuState s;
     MmuState u;
     Cache030State c;
     cpu->saveState(s);
     if (!cpu->saveMmuState(u) || !cpu->saveCache030State(c)) return false;
     std::unique_ptr<Cpu> n(new Cpu(&mem));
-    if (!n->setModel(model) || !n->loadState(s) || !n->loadMmuState(u) || !n->loadCache030State(c)) return false;
+    if (!n->setModel(setup.model) || !bursts(*n, &ext, sizeof ext, setup) || !n->loadState(s) || !n->loadMmuState(u) || !n->loadCache030State(c)) return false;
     cpu.swap(n);
     mem.cpu = cpu.get();
     return true;
@@ -220,6 +235,7 @@ static bool handle(Cpu& cpu, Mem& mem, const Setup& s, Cause cause, uint32_t bro
 
 static Result run(const Program& p, const Setup& s, Cause cause, uint32_t broken, long failAt, const char* what) {
     static Mem mem;
+    static Extension ext[2]; // for each Cpu its own
     std::unique_ptr<Cpu> cpu(new Cpu(&mem));
     Result res;
     runs++;
@@ -248,7 +264,7 @@ static Result run(const Program& p, const Setup& s, Cause cause, uint32_t broken
     const uint32_t code = s.code(), end = code + 2 * (uint32_t)p.code.size();
     for (size_t i = 0; i < p.code.size(); i++) mem.put(physical(s, code + 2 * (uint32_t)i), 2, p.code[i]);
     for (uint32_t i = 0; i < 8; i++) mem.put(physical(s, end + 2 * i), 2, 0x4e71);
-    if (!cpu->setModel(s.model)) return res;
+    if (!cpu->setModel(s.model) || !bursts(*cpu, &ext[0], sizeof ext[0], s)) return res;
     if (s.mmu() && !cpu->setMmuRegisters(u)) return res;
     ControlRegisters c;
     cpu->getControlRegisters(c);
@@ -295,7 +311,7 @@ static Result run(const Program& p, const Setup& s, Cause cause, uint32_t broken
             printf("%s: halted\n", what);
             return res;
         }
-        if (s.newCpu && !takeOver(cpu, mem, s.model)) {
+        if (s.newCpu && !takeOver(cpu, mem, ext[(step + 1) & 1], s)) {
             printf("%s: the state is not taken over\n", what);
             return res;
         }
@@ -318,6 +334,7 @@ static Result run(const Program& p, const Setup& s, Cause cause, uint32_t broken
     }
     if (!res.ended) printf("%s: did not end, pc %x, %ld faults\n", what, r.pc, res.faults);
     res.r = r;
+    cpu->getMmuRegisters(res.mmu);
     res.mem.assign(mem.m.begin() + PDATA, mem.m.end());
     res.data = mem.data;
     res.calls = mem.calls;
@@ -339,6 +356,12 @@ static bool same(const Result& x, const Result& y, const Setup& s, const Program
     for (size_t i = 0; i < x.mem.size(); i++) {
         if (x.mem[i] == y.mem[i]) continue;
         printf("%s: data +%zx: %02x, want %02x\n", what, i, y.mem[i], x.mem[i]);
+        return false;
+    }
+    // (The handler for a limit loads another CRP; PTEST reports a bus error of its search in MMUSR)
+    if (x.mmu.tc != y.mmu.tc || x.mmu.tt0 != y.mmu.tt0 || x.mmu.tt1 != y.mmu.tt1 || x.mmu.srp != y.mmu.srp ||
+        (x.mmu.crp != y.mmu.crp && cause != LIMIT) || (x.mmu.mmusr != y.mmu.mmusr && !probe)) {
+        printf("%s: MMU registers: tc %x tt1 %x mmusr %x\n", what, y.mmu.tc, y.mmu.tt1, y.mmu.mmusr);
         return false;
     }
     if (x.exceptions != y.exceptions) {
@@ -687,6 +710,21 @@ static void testHalts() {
                 check(c.name, "SSP after TRAP", m.r.ssp, STACK);
             }
         }
+    }
+    for (int part = 0; part < 2; part++) { // RTE of $A: its last long word is checked, then it is loaded
+        const char* n = part ? "another long word of a $A frame, in RTE" : "the last long word of a $A frame, in RTE";
+        Machine m;
+        m.mem.put(PCODE, 2, 0x4ed0); // JMP (A0)
+        m.r.a[0] = LCODE + 0x1000;
+        m.mem.put(TABLE_CODE + 4, 4, 0);
+        m.go(LCODE);
+        m.step();
+        check(n, "format word", m.frame(6, 2), 0xa008);
+        m.mem.failOnce = true;
+        m.mem.failAddr = STACK - 32 + (part ? 8 : 28);
+        m.step();
+        check(n, "halted", m.cpu.halted(), part);
+        if (!part) check(n, "SSP, below the frame", m.r.ssp, STACK - 32 - 92);
     }
     for (int low = 0; low < 2; low++) { // $A, and $B of an opcode at 4n + 2
         const char* n = low ? "a bus error on the frame, opcode at 4n + 2" : "a bus error on the frame, opcode at 4n";

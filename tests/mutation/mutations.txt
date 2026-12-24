@@ -7497,3 +7497,9 @@
 - if ((tflag_ || t0flag_) && traced020()) {
 + if (false) {
 @ m68030/fault_recovery_test
+
+[68030 fault: a bus error on a $A frame that RTE loads does not halt]
+- end -= 2;
+- inGroup0_ = true;
++ end -= 2;
+@ m68030/fault_recovery_test
