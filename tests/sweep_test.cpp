@@ -9,9 +9,8 @@
 //   when an exception is taken, the vector, SR and the registers are compared, but not the supervisor stack pointer
 //   and the bytes written between its old and new value. The bus and address error
 //   frames are different again; their vector is compared the same way. The 68010's holds the internal state that RTE
-//   reloads to continue the instruction (UM 6-17, 6.3.9.2), so after its address error the address registers and the
-//   USP are not compared either: what the instruction had changed may be in the frame (BSR to an odd address has
-//   written its return address, but the USP is the one before the instruction).
+//   reloads to continue the instruction (UM 6-17, 6.3.9.2), and its address registers are those from before the
+//   instruction (docs/m68010.md): BSR to an odd address has written its return address, but A7 is back.
 // - RTE reads the format word on the 68010 and later (PRM 6-84): with format $0 the stack pointer ends 2 higher.
 // - Flags that the PRM leaves undefined: N and V of ABCD (4-2), NBCD (4-141) and SBCD (4-170); Z, V and C of CHK, and
 //   N within the bounds (4-69); N and Z of DIVS (4-92) and DIVU (4-96) on overflow, with V too on a division by zero.
@@ -25,9 +24,10 @@
 //
 // What the operands avoid, so that the models must agree: the scale and the full format of the extension word (bits
 // 10-8 are 0 in every extension word: PRM 2.4, the 68000 ignores them), odd data addresses (address errors on the
-// 68000, none on the 68020 and later), and the SR bits T0 and M of the 68020 (bits 14 and 12 are 0 in every word that
-// can reach SR: the extension words, the memory and the low words of the data registers). Not compared: clocks, the
-// order and number of bus accesses and the prefetch.
+// 68000, none on the 68020 and later), and the SR bits T0 and M of the 68020 in the immediates and the data registers
+// (bits 14 and 12 are 0 in the extension words and in the low words of the data registers). One set has memory of any
+// bytes: there MOVE <ea>,SR on the 68020 is computed with T0 and M. Not compared: clocks, the order and number of bus
+// accesses and the prefetch.
 //
 // The list of opcodes comes from tests/opcode_map.h (written from the PRM, independent of the core). Each opcode has
 // to run to its end on each model with at least one set, so that this test also runs every opcode of the 68000's
@@ -38,6 +38,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -53,7 +54,9 @@ namespace {
 int failures = 0;
 
 const uint32_t CODE = 0x00c00000, HANDLERS = 0x00e00000; // the handler of vector n is at HANDLERS + 4n
-const uint32_t SSP = 0x00a00000, USP = 0x00b00000;
+const uint32_t SSP = 0x00a00000, USP = 0x00b00000, MSP = 0x00a80000; // MSP: the 68020's master stack pointer
+// The opcodes of the 68000's forms (opcode_test checks the map's count); each later model has them all
+const int kOpcodes = 45815;
 
 // Memory of 16 MB, seen at A23-A0 by every model, so that a 68020's 32-bit addresses reach the same bytes as the
 // 68000's. Each byte written is journaled with its old value; undo() restores the memory after a run
@@ -99,11 +102,16 @@ public:
 };
 
 SweepBus bus;
+m68k::Cpu* reference;            // the 68000
+m68k::CpuState referenceStart;   // its state at the start of the set
 
-// Memory that no set gives a value: words of even bytes, none zero, with bits 15, 14 and 12 clear (no T1, T0 or M if
-// the program takes one as SR), so that data from memory is an even address and a divisor other than 0
-uint8_t pattern(uint32_t a) {
+// Memory that no set gives a value. Restricted: words of even bytes, none zero, with bits 15, 14 and 12 clear (no T1,
+// T0 or M if the program takes one as SR), so that data from memory is an even address and a divisor other than 0.
+// Full: any byte, so that memory operands reach carry, overflow and the sign (no address is taken from memory but the
+// stack frames below, which are written by fill(); MOVE <ea>,SR is computed for T0 and M)
+uint8_t pattern(uint32_t a, bool full) {
     const uint32_t h = (a * 0x9e3779b1u) >> 24;
+    if (full) return (uint8_t)h;
     return (uint8_t)(a & 1 ? (h & 0xfc) | 0x02 : (h & 0x2c) | 0x02);
 }
 
@@ -114,6 +122,7 @@ const uint16_t kUserFrame[4] = {0x0000, 0x3000, 0x0000, 0x3000};
 
 struct Set {
     uint16_t sr;
+    bool fullMemory; // pattern()
     uint16_t words[8]; // after the opcode: its extension words, whatever the instruction takes from them
     uint32_t d[8], a[7];
 };
@@ -123,19 +132,23 @@ struct Set {
 // The first word is the immediate of MOVE, ANDI, ORI, EORI to SR and of STOP: S set or a change to user mode
 const Set kSets[] = {
     {0x2000,
+     false,
      {0x2040, 0x0846, 0x6080, 0x00fe, 0x4810, 0x1006, 0x2808, 0x0002},
      {0, 2, 0x10, 0x2ffe, 0x80000000, 0x00000002, 0x00010000, 0x12348678},
      {0x00100000, 0x00110000, 0x00120000, 0x00130000, 0x00140000, 0x00150000, 0x00160000}},
     {0x201f,
+     true,
      {0x2848, 0x30f0, 0x0004, 0x8002, 0x4000, 0x6880, 0x00c0, 0x0010},
      {0x0000a0fe, 0x00000040, 0xffff8000, 0x00000006, 0x7fff8ffe, 0x00000100, 0x00008998, 0xfffe0000},
      {0x00100100, 0x00110100, 0x00120100, 0x00130100, 0x00140100, 0x00150100, 0x00160100}},
     {0x2018,
+     false,
      {0x0060, 0xf8fe, 0x0802, 0x2020, 0x8840, 0x0040, 0x1868, 0x4004},
      {0x00000032, 0x87652320, 0x0000001e, 0x00000002, 0x0000003e, 0x00000040, 0x00000400, 0x00002400},
      {0x00100200, 0x00fffff0, 0x00120200, 0x00130200, 0x00140200, 0x00fffffc, 0x00160200}},
     // User mode
     {0x0004,
+     false,
      {0x0848, 0x2040, 0x00fe, 0x9006, 0x0010, 0x4848, 0x6000, 0x0020},
      {0x00000008, 0x00000002, 0x00000064, 0x00000000, 0x0000000c, 0x00000000, 0x00002ffe, 0x00000000},
      {0x00100300, 0x00110300, 0x00120300, 0x00130300, 0x00140300, 0x00150300, 0x00160300}},
@@ -153,13 +166,13 @@ struct Model {
     m68k::Model model;
     unsigned map; // in opcode_map.h
     bool from68020;
-    m68k::Cpu* cpu;
+    std::unique_ptr<m68k::Cpu> cpu;
     m68k::CpuState start[kSetCount];
     int completed[65536]; // sets in which the opcode ran to its end
 };
 
 void fill(const Set& s) {
-    for (uint32_t a = 0; a < (1u << 24); a++) bus.m[a] = pattern(a);
+    for (uint32_t a = 0; a < (1u << 24); a++) bus.m[a] = pattern(a, s.fullMemory);
     for (uint32_t v = 0; v < 256; v++) bus.poke(4 * v, 4, HANDLERS + 4 * v);
     for (int i = 0; i < 8; i++) bus.poke(CODE + 2 + 2 * (uint32_t)i, 2, s.words[i]);
     for (int i = 0; i < 4; i++) {
@@ -180,6 +193,12 @@ bool prepare(m68k::Cpu& cpu, const Set& s, m68k::CpuState& state) {
     r.prefetch[0] = 0x4e71;
     r.prefetch[1] = s.words[0];
     cpu.setRegisters(r);
+    if (cpu.model() != m68k::Model::M68000 && cpu.model() != m68k::Model::M68010) {
+        m68k::ControlRegisters c;
+        cpu.getControlRegisters(c);
+        c.msp = MSP;
+        if (!cpu.setControlRegisters(c)) return false;
+    }
     cpu.saveState(state);
     return true;
 }
@@ -218,11 +237,19 @@ std::vector<std::pair<uint32_t, uint8_t> > withoutFrame(const Outcome& o) {
 
 int reported = 0;
 
-bool report(const Model& m, uint16_t op, int set, const char* what, unsigned long got, unsigned long want) {
+// A value for the report: -1 (no exception) as "none"
+const char* shown(long long v, char* text) {
+    if (v < 0) return "none";
+    snprintf(text, 20, "%llx", (unsigned long long)v);
+    return text;
+}
+
+bool report(const Model& m, uint16_t op, int set, const char* what, long long got, long long want) {
     failures++;
+    char g[20], w[20];
     if (++reported <= 60)
-        printf("  %s $%04x (%s) set %d: %s: got %lx, the 68000 gives %lx\n", m.name, op,
-               findModelForm(op, M68000).name, set, what, got, want);
+        printf("  %s $%04x (%s) set %d: %s: got %s, want %s\n", m.name, op, findModelForm(op, M68000).name, set, what,
+               shown(got, g), shown(want, w));
     return false;
 }
 
@@ -254,8 +281,8 @@ bool same(const Model& m, uint16_t op, int set, const Outcome& got, const Outcom
         while (i < g.size() && i < w.size() && g[i] == w[i]) i++;
         const unsigned long ga = i < g.size() ? g[i].first : 0, wa = i < w.size() ? w[i].first : 0;
         ok = report(m, op, set, ga == wa ? "the byte written at the address" : "the bytes written: an address",
-                    ga == wa ? (unsigned long)(ga << 8 | g[i].second) : ga,
-                    ga == wa ? (unsigned long)(wa << 8 | w[i].second) : wa);
+                    ga == wa ? (long long)(ga << 8 | g[i].second) : (long long)ga,
+                    ga == wa ? (long long)(wa << 8 | w[i].second) : (long long)wa);
     }
     return ok;
 }
@@ -288,14 +315,24 @@ void check(Model& m, uint16_t op, int set, const Outcome& ref) {
         for (int i = 0; i < 7; i++) want.r.a[i] = s.a[i];
         want.r.usp = USP;
     }
-    // The 68010's address error: the address registers may be in the frame (UM 6-17)
+    // The 68010's address error (only BRA, BSR and Bcc to an odd address take one here): the frame holds the state to
+    // continue the instruction (UM 6-17), and the address registers are those from before it. BSR has written its
+    // return address, but A7 is back (docs/m68010.md)
     if (!m.from68020 && ref.vector == 3 && got.vector == 3) {
-        for (int i = 0; i < 7; i++) want.r.a[i] = got.r.a[i];
-        want.r.usp = got.r.usp;
+        for (int i = 0; i < 7; i++) want.r.a[i] = s.a[i];
+        want.r.usp = USP;
     }
     // RTE: the format word (PRM 6-84)
     if (op == 0x4e73 && !user && ref.vector < 0) want.r.ssp += 2;
     if (m.from68020) {
+        // MOVE <ea>,SR in supervisor mode loads T0 and M too (MC68030 UM Figure 1-4, 1-8): the word comes from MOVE.W
+        // <ea>,D0 on the 68000. With M set, the active supervisor stack pointer is the MSP
+        if ((op & 0xffc0) == 0x46c0 && !user && ref.vector < 0) {
+            const Outcome source = run(*reference, referenceStart, s, (uint16_t)(0x3000 | (op & 0x3f)));
+            const uint16_t w = (uint16_t)source.r.d[0];
+            want.r.sr = (uint16_t)(w & 0xf71f);
+            if (w & 0x1000) want.r.ssp = MSP;
+        }
         // MOVEM registers to -(An), An in the list: the initial An less the size (PRM 4-128)
         if ((op & 0xffb8) == 0x48a0 && ref.vector < 0) {
             const int n = op & 7, size = op & 0x40 ? 4 : 2;
@@ -348,8 +385,15 @@ void check(Model& m, uint16_t op, int set, const Outcome& ref) {
 
 } // namespace
 
+#ifdef YAC68K_WITH_68040
+m68k::M68040Unit unit; // before storage: destroyed after the Cpus
+m68k::M68040Fpu fpu;
+#endif
+Model storage[4]; // static: 262 KB each
+
 int main() {
-    m68k::Cpu reference(&bus);
+    m68k::Cpu theM68000(&bus);
+    reference = &theM68000;
     std::vector<Model*> models;
     const struct {
         const char* name;
@@ -366,15 +410,13 @@ int main() {
     };
     for (const auto& k : kModels) {
         if (!m68k::Cpu::modelAvailable(k.model)) continue;
-        Model* m = new Model();
+        Model* m = &storage[models.size()];
         m->name = k.name;
         m->model = k.model;
         m->map = k.map;
         m->from68020 = k.from68020;
-        m->cpu = new m68k::Cpu(&bus);
+        m->cpu.reset(new m68k::Cpu(&bus));
 #ifdef YAC68K_WITH_68040
-        static m68k::M68040Unit unit;
-        static m68k::M68040Fpu fpu;
         if (k.model == m68k::Model::M68040 && !m->cpu->set68040(&unit, &fpu)) {
             printf("set68040 failed\n");
             return 1;
@@ -397,13 +439,16 @@ int main() {
         }
         if (s.words[0] & 0xd000) printf("set %d: T1, T0 or M in the first word\n", set), failures++;
         fill(s);
-        m68k::CpuState start;
-        prepare(reference, s, start);
-        for (size_t i = 0; i < models.size(); i++) prepare(*models[i]->cpu, s, models[i]->start[set]);
+        bool prepared = prepare(theM68000, s, referenceStart);
+        for (size_t i = 0; i < models.size(); i++) prepared &= prepare(*models[i]->cpu, s, models[i]->start[set]);
+        if (!prepared) {
+            printf("set %d: setControlRegisters failed\n", set);
+            return 1;
+        }
         for (int op = 0; op < 65536; op++) {
             const Match base = findModelForm(op, M68000);
             if (!base.name || base.kind != INSTRUCTION || base.ambiguous) continue;
-            const Outcome ref = run(reference, start, s, (uint16_t)op);
+            const Outcome ref = run(theM68000, referenceStart, s, (uint16_t)op);
             for (size_t i = 0; i < models.size(); i++) {
                 const Match later = findModelForm(op, models[i]->map);
                 if (!later.name || later.kind != INSTRUCTION || later.ambiguous) continue;
@@ -424,6 +469,7 @@ int main() {
             if (++never <= 20) printf("  %s $%04x (%s): never ran to its end\n", models[i]->name, op, base.name);
         }
         printf("%s: %d opcodes, %d never ran to their end\n", models[i]->name, count, never);
+        if (count != kOpcodes) printf("  %s: %d opcodes, not %d\n", models[i]->name, count, kOpcodes), failures++;
     }
     printf(failures ? "%d failures\n" : "OK\n", failures);
     return failures ? 1 : 0;

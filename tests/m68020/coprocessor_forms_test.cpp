@@ -220,9 +220,9 @@ int main() {
         const char* name;
         m68k::Model model;
     } kModels[] = {{"68020", m68k::Model::M68020}, {"68030", m68k::Model::M68030}};
-    int runs = 0;
     for (const auto& k : kModels) {
         if (!m68k::Cpu::modelAvailable(k.model)) continue;
+        int runs = 0;
         m68k::Cpu cpu(&bus);
         if (!cpu.setModel(k.model)) return 1;
         bus.cpu = &cpu;
@@ -232,8 +232,10 @@ int main() {
             runs++;
         }
         bus.cpu = nullptr;
+        // 323 instruction words for each of the 7 IDs (opcode_test counts them in the map)
+        printf("%s: %d words\n", k.name, runs);
+        if (runs != 7 * 323) printf("  not %d\n", 7 * 323), failures++;
     }
-    printf("%d words\n", runs);
     printf(failures ? "%d failures\n" : "OK\n", failures);
     return failures ? 1 : 0;
 }
