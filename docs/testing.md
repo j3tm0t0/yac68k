@@ -185,13 +185,17 @@ cd build && ctest
   the 68060 after `setModel()` or `loadState()` (frame $4 with the PC of that instruction), and `CpuState::cacheDisabled`,
   which `loadState()` refuses for the 68060 as `setCacheDisabled()` does.
 - `m68060_registers_test` and `m68060_exceptions_test` (with `YAC68K_WITH_68060`): the MC68060 as a model, written from
-  the M68060 User's Manual by an author who did not know the code. The first: MOVEC with every code and bit in both
-  modes, every value of the SR by each way to write it, the one supervisor stack pointer, reset, the PCR's revision,
+  the M68060 User's Manual by an author who did not know the code. The first: MOVEC with every code in both
+  modes and with every bit, every value of the SR by each way to write it, the one supervisor stack pointer, reset, the PCR's revision,
   `set68060()` and `setModel()`, the get and set functions and the saved state. The second: the frames `$0` and `$2` of
   every exception, RTE of all 16 formats, address errors, every first word with trace, interrupts (none before the
   first instruction of a handler), the order of exceptions, the line F words, every other first word against the 68040
   (in builds that have it), BKPT, CAS, MOVES and the split of misaligned operands. Both list their choices, and what they leave out
   because the manual does not say it or because it comes later: frames `$3` and `$4` are only read, by RTE
+- `m68060_unimplemented_test` (with `YAC68K_WITH_68060`): what the MC68060 leaves to software, written from its User's
+  Manual in the same way. Every form that takes vector 61 changes nothing and reads no operand (MOVEP, CHK2, CMP2,
+  CAS2, MULx.L and DIVx.L with 64 bits, misaligned CAS), and the forms beside them run or are illegal. LPSTOP: the
+  broadcast cycle, SR, privilege, trace, interrupts, reset and the saved state.
 - `m68040_access_error_test` (with `YAC68K_WITH_68040`): bus errors of the 68040, written from the M68040 User's Manual
   by an author who did not know the code. Each data access of every opcode (several extension words, both modes, traced
   too), of the FPU's instructions and of tables of cases with known accesses fails in turn; a handler does the
