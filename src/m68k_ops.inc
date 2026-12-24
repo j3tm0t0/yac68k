@@ -922,6 +922,7 @@ template <int MODEL> void Core<MODEL>::opRte(uint16_t) {
         privilegeViolation();
         return;
     }
+    if (MODEL >= 2) return rte020(); // src/m68020_exc.inc
     uint32_t sp = a_[7];
     if (MODEL >= 1) {
         // 68010: the format word decides the frame. Only format $0 so far; any other format takes the format error
@@ -1035,6 +1036,7 @@ template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
             return;
         }
         curOp_ = o;
+        if (traceFlow_ && srWrite020(o)) traceFlow_ = false; // T0: the replacement writes the SR (src/m68020_exc.inc)
         handlers_[index_[o]](this, o);
         return;
     }

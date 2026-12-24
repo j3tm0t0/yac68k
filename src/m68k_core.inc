@@ -153,7 +153,7 @@ template <int MODEL> void Core<MODEL>::refetch() {
 template <int MODEL> void Core<MODEL>::jump(uint32_t addr, int gap) {
     if (!faultPcSet_) setFaultPc(pc_ + 2);
     if (addr & 1) addressError(addr, false, true);
-    flowChanged(); // 68020: empties the holding register (README: our choice)
+    flowChanged(); // 68020: empties the holding register (README: our choice), T0 traces
     pc_ = addr;
     ird_ = fetch(addr);
     idle(gap);
@@ -202,6 +202,7 @@ template <int MODEL> uint32_t Core<MODEL>::pop32() {
 
 // Group 1 / 2 exceptions (traps, illegal instructions; interrupts have their own)
 template <int MODEL> void Core<MODEL>::exception(int vector, uint32_t pushPc, int idleBefore) {
+    if (MODEL >= 2) return exception020(vector, pushPc, idleBefore, format020(vector)); // src/m68020_exc.inc
     stopped_ = false; // exception processing ends the stopped state (e.g. a trace during STOP)
     updateAttention();
     setFaultPc(pc_);   // PC stacked by an address or bus error on the stack writes (not the value the instruction left)
@@ -232,6 +233,7 @@ template <int MODEL> void Core<MODEL>::privilegeViolation() {
 template <int MODEL> void Core<MODEL>::illegal(uint16_t) { exception(4, pc_, 4); }
 
 template <int MODEL> void Core<MODEL>::interrupt(int level) {
+    if (MODEL >= 2) return interrupt020(level); // src/m68020_exc.inc
     setFaultPc(pc_);
     uint16_t old = getSR();
     setSupervisor(true);
@@ -407,10 +409,10 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
         int r = attend();
         if (r != ATTEND_EXECUTE) return r == ATTEND_DONE;
     }
-    bool trace = tflag_;
+    bool trace = MODEL >= 2 ? tflag_ || t0flag_ : tflag_; // 68020: T1 or T0 (beginInstr020())
     uint16_t op = ird_;
     curOp_ = op;
-    if (MODEL >= 2) instrPc_ = pc_;
+    if (MODEL >= 2) beginInstr020(op);
     noTrace_ = false;
     faultPcSet_ = false;
     const uint64_t start = MODEL >= 2 ? cycles_ : 0;
@@ -690,5 +692,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68020_bus.inc"
 #include "m68020_cache.inc"
 #include "m68020_ea.inc"
+#include "m68020_exc.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

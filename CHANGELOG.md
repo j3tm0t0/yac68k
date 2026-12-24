@@ -50,6 +50,9 @@ the changes listed under "Unreleased".
   `Cpu::setCacheDisabled()` is the CDIS input. `CpuState` version 5 adds `holdAddr`, `holdData`, `holdValid` and
   `cacheDisabled`; the entries are saved with `Cpu::saveCacheState()` / `loadCacheState()` and `m68k::CacheState`
   (`VERSION` 1). `sizeof(Cpu)` grows by 536 bytes on a 64-bit host (#41).
+- The 68020's exceptions: frames $0, $1 (throwaway, for an interrupt with M = 1) and $2, written as ascending long
+  words, RTE of these frames with the format error for others, and the trace of a change of flow (T0).
+  `sizeof(Cpu)` grows by 8 bytes (#39).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
 - `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation

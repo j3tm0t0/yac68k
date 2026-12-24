@@ -111,9 +111,13 @@ public:
     void jump(uint32_t addr, int gap = 0);
     // 68020 and later: every load of the PC other than the sequential advance calls this first: jump() (branches,
     // returns, exceptions) and JSR, which loads the PC itself to keep its order of accesses. It empties the holding
-    // register (src/m68020_cache.inc); the T0 trace of a change of flow (M10.7) and later models' needs belong here too
+    // register (src/m68020_cache.inc) and marks the instruction for the T0 trace of a change of flow
+    // (src/m68020_exc.inc); later models' needs belong here too
     void flowChanged() {
-        if (MODEL >= 2) holdKey_ = 0;
+        if (MODEL >= 2) {
+            holdKey_ = 0;
+            flow_ = true;
+        }
     }
     void jumpVector(uint32_t addr);
     void push32(uint32_t v);
@@ -239,6 +243,16 @@ public:
     void opNbcd(uint16_t op);
     uint8_t abcd(uint8_t s, uint8_t d);
     uint8_t sbcd(uint8_t s, uint8_t d);
+
+    // ---- 68020 exceptions (src/m68020_exc.inc) ----
+    YAC68K_ALWAYS_INLINE void beginInstr020(uint16_t op);
+    static bool srWrite020(uint16_t op);
+    bool traced020() const;
+    static int format020(int vector);
+    void writeFrame020(int format, int vector, uint16_t sr, uint32_t pc);
+    void exception020(int vector, uint32_t pushPc, int idleBefore, int format);
+    void interrupt020(int level);
+    void rte020();
 };
 
 // For the tests (opcode_test, the coverage recorder): the MC68000's opcode table. These are plain functions defined in
