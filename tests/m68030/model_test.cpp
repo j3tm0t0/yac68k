@@ -1023,6 +1023,46 @@ void testModelChangeInDialog() {
 
 } // namespace
 
+// The time: the 68020's until the 68030 has its own (README), and the overlap after a write (CpuState::overlap) is part
+// of a 68030 state. A change of model ends the overlap
+void testTime() {
+    const char* name = "68030: the 68020's time and the overlap";
+    // MOVEQ #5,D0; MOVE.L D0,(A1); ADD.L D1,D0; SWAP D0; NOP; BRA to the start
+    static const uint16_t loop[] = {0x7005, 0x2280, 0xd081, 0x4840, NOP, 0x60f4};
+    static Mem mem;
+    unsigned long long clocks[2] = {0, 0};
+    for (int k = 0; k < 2; k++) {
+        const Model model = k ? Model::M68030 : Model::M68020;
+        if (!has(model)) continue;
+        fill(mem);
+        m68k::Cpu cpu(&mem), other(&mem);
+        if (!expect(name, "setModel()", cpu.setModel(model))) return;
+        start(cpu, mem, loop[0], loop[1], 0x2700, false);
+        for (int i = 0; i < 6; i++) mem.put(CODE + 2 * (uint32_t)i, 2, loop[i]);
+        const unsigned long long before = (unsigned long long)cpu.cycles();
+        for (int i = 0; i < 6 * 20 + 2; i++) cpu.step(); // the last one is the write
+        clocks[k] = (unsigned long long)cpu.cycles() - before;
+        CpuState st, again;
+        cpu.saveState(st);
+        check(name, "overlap after the write", st.overlap, 1);
+        if (expect(name, "loadState() with an overlap", other.loadState(st))) {
+            other.saveState(again);
+            check(name, "overlap after loadState()", again.overlap, 1);
+            other.step();
+            cpu.step();
+            check(name, "clocks after loadState()", (unsigned long long)other.cycles(),
+                  (unsigned long long)cpu.cycles());
+            expect(name, "loadState()", cpu.loadState(st));
+        }
+        if (has(Model::M68020) && has(Model::M68030)) {
+            expect(name, "setModel()", cpu.setModel(k ? Model::M68020 : Model::M68030));
+            cpu.saveState(again);
+            check(name, "overlap after a change of model", again.overlap, 0);
+        }
+    }
+    if (has(Model::M68020)) check(name, "clocks of 122 instructions", clocks[1], clocks[0]);
+}
+
 int main() {
     if (!m68k::Cpu::modelAvailable(Model::M68030)) {
         printf("FAIL: the library was built without the MC68030\n");
@@ -1039,6 +1079,7 @@ int main() {
     testNoCache();
     testCpId0Dialog();
     testRunning();
+    testTime();
     testModelChangeInDialog();
     printf(failures ? "FAIL: m68030 model (%d failures)\n" : "PASS: m68030 model (%d failures)\n", failures);
     return failures ? 1 : 0;

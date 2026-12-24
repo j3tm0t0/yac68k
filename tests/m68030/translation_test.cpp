@@ -756,6 +756,43 @@ void atc() {
     CHECK(searched(2), "FC 1: search");
 }
 
+// ---- The time of a table search: 3 clocks for each of its bus cycles, on top of the instruction (README) ----
+void searchTime() {
+    enum { READ, FAULT, PREFETCH };
+    for (int kind : {READ, FAULT, PREFETCH}) {
+        static const char* const names[] = {"time: read", "time: a search that ends in a bus error", "time: prefetch"};
+        // TIA $100, TIB 0. JSR reads the first word of its target before the push and the second one after it, so that
+        // the target at the end of a page has a search before the push and one after it
+        const uint32_t la = kind == PREFETCH ? 0x40000ffe : 0x40000010;
+        Rig r;
+        r.bus.put(0x11004, 4, 0x00201009);                      // TIB 1
+        r.bus.put(0x10400, 4, 0x0001100a);                      // short table, U set: no write in the search
+        r.bus.put(0x11000, 4, kind == FAULT ? 0 : 0x00200009u); // the page, U set, or invalid
+        CHECK(r.mmu(tcOf(false, false, 12, 0, 10, 10), root(false, NO_LIMIT, 2, 0x10000)), "%s", names[kind]);
+        unsigned long long clocks[2];
+        int overlap[2];
+        for (int hit = 0; hit < 2; hit++) {
+            r.run({0x4e71}); // no overlap from the instruction before
+            r.reg(true, 0, la);
+            const unsigned long long before = (unsigned long long)r.cpu.cycles();
+            const Log log = kind == PREFETCH ? r.run({0x4e90}) : r.run({0x2210}); // JSR (A0), MOVE.L (A0),D1
+            clocks[hit] = (unsigned long long)r.cpu.cycles() - before;
+            bool searched = false;
+            for (const std::string& s : log) searched = searched || s == r32(0x10400, 0x0001100a);
+            CHECK(searched == !hit, "%s: search in run %d", names[kind], hit);
+            CHECK(r.faulted() == (kind == FAULT), "%s: bus error in run %d", names[kind], hit);
+            m68k::CpuState st;
+            r.cpu.saveState(st);
+            overlap[hit] = st.overlap;
+        }
+        const unsigned long long search = kind == PREFETCH ? 12 : 6;
+        CHECK(clocks[0] == clocks[1] + search, "%s: %llu clocks, without the search %llu", names[kind], clocks[0],
+              clocks[1]);
+        if (kind == PREFETCH) // the search after the push ends its overlap
+            CHECK(overlap[0] == 0 && overlap[1] == 1, "%s: overlap %d, %d", names[kind], overlap[0], overlap[1]);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -775,6 +812,7 @@ int main() {
     indirect();
     readModifyWrite();
     atc();
+    searchTime();
     if (failures) {
         printf("%d failures\n", failures);
         return 1;

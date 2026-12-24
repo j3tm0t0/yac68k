@@ -56,6 +56,9 @@ public:
     static uint16_t index_[65536];
     static Handler handlers_[MAX_HANDLERS];
     static int handlerCount_;
+    // 68020: the row of the timing tables of each handler (src/m68020_timing.inc). Opcodes with the same handler and
+    // different rows have separate entries in handlers_
+    static uint16_t timeRows_[MODEL >= 2 ? MAX_HANDLERS : 1];
     static void buildTable(); // once, before the first Core of this model (Cpu::Cpu())
     static Handler decode(uint16_t op);
     YAC68K_ALWAYS_INLINE bool execOne();
@@ -126,12 +129,45 @@ public:
     uint32_t pop32();
     uint32_t readPredecLong(int reg);
 
+    // ---- 68020 timing (src/m68020_timing.inc) ----
+    // Internal clocks. On the 68020 during a unit they are in the unit's time from the tables, so they add nothing
+    void idle(int n) {
+        if (MODEL >= 2 && t020_.counting) return;
+        cycles_ += n;
+    }
+    void busCycle020(int waits, bool write); // one bus cycle: its time, or during a unit its count and wait states
+    // A bus cycle that the Bus answers outside readCycles / writeCycles (TAS, CPU space, IACK): 4 clocks
+    void plainCycle(bool write) {
+        if (MODEL >= 2)
+            busCycle020(0, write);
+        else
+            cycles_ += 4;
+    }
+    void noteIndexed020(uint16_t ext);
+    void beginTiming020();
+    void beginInterrupt020();
+    void beginTrace020();
+    void finishTiming020();
+    void endInstr020();
+    void chargeUnit020(uint64_t v);
+    void faultTiming020(int vector);
+    int eaKind020(int f, int slot, bool immLong) const;
+    uint64_t exceptionTime020(int vector, uint16_t op);
+    uint64_t rowTime020(uint16_t op);
+    uint64_t specialTime020(uint16_t op, uint16_t code);
+    static uint16_t classify020(uint16_t op);
+    // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
+    void aborted() {
+        inGroup0_ = false;
+        if (MODEL >= 2 && t020_.counting) finishTiming020();
+    }
+
     // ---- exceptions ----
     void exception(int vector, uint32_t pushPc, int idleBefore);
     [[noreturn]] void addressError(uint32_t addr, bool write, bool prog);
     [[noreturn]] void group0(int vector, uint32_t addr, bool write, int fc);
     [[noreturn]] void frame8(int vector, uint32_t addr, bool write, int fc, uint16_t sr);
-    // 68010: continuation (README, "CPU model"). The gates come before each bus cycle: true if the cycle is not run
+    // 68010: continuation (docs/m68010.md). The gates come before each bus cycle: true if the cycle is not run
     // (replayed, or done by the handler), with a read's value in v. Otherwise addr may be the frame's fault address
     bool replaying() const { return MODEL == 1 && (replayLeft_ | faultMode_) != 0; }
     bool gateRead(uint32_t& addr, uint16_t& v, bool word);
@@ -175,7 +211,20 @@ public:
     void beginInstruction();
     void rteLong(uint32_t sp);
     // 68010: no instruction is being continued (a halt or a reset in the middle of one)
+    // 68010 loop mode (UM appendix A; loopable() is in CpuCore): the clocks of a pass, the instruction and the DBcc
+    // together (Tables 9-3, 9-5, 9-7, 9-11, 9-13, 9-17); its end
+    static int loopClocks(uint16_t op, int end); // end: 0 the loop goes on, 1 terminated by cc true, 2 count expired
+    void endLoop() { loopActive_ = loopEnding_ = false; }
+    // The rest of the pass's clocks (none after an RTE that took longer). Waits added with addCycles() have moved
+    // loopStart_ on. A difference, so that the cycle counter may wrap
+    void loopIdle(int end) {
+        const int64_t left = (int64_t)(loopStart_ + (uint64_t)loopClocks(loopOp_, end) - cycles_);
+        if (left > 0) idle((int)left);
+    }
+    void opDbccLoop(uint16_t op);
+    void dbccBack(uint16_t op, uint32_t target);
     void endContinuation() {
+        endLoop();
         rerunDepth_ = 0;
         replayLeft_ = 0;
         faultMode_ = FAULT_NONE;

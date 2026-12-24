@@ -201,22 +201,18 @@
 + ird_ = fetch(addr + 2);
 
 [Trace: by the T bit after the instruction]
-- if (trace && !noTrace_)
-+ if (tflag_ && !noTrace_)
+- if (trace && !noTrace_ && (MODEL < 2 || traced020()))
++ if (tflag_ && !noTrace_ && (MODEL < 2 || traced020()))
 
 [Trace: also after an illegal or privileged instruction]
-- if (trace && !noTrace_)
-+ if (trace)
+- if (trace && !noTrace_ && (MODEL < 2 || traced020()))
++ if (trace && (MODEL < 2 || traced020()))
 
 [Trace: 2 cycles too many]
-- }
-- exception(9, pc_, 4);               // the trace exception takes 34 cycles
-- }
-- return true;
-+ }
+- if (MODEL >= 2) beginTrace020();
+- exception(9, pc_, 4);
++ if (MODEL >= 2) beginTrace020();
 + exception(9, pc_, 6);
-+ }
-+ return true;
 
 [Privilege violation: is traced]
 - noTrace_ = true;
@@ -1443,10 +1439,292 @@
 - if (!w) *out = value & 0xffu;
 + if (!w) *out = value & 0xffu;
 @ m68020/module_test
+
+
+[68020 clocks: every prefetch costs the whole of the worst case]
+- total += (int64_t)(wc - cc) * t.fetchLongs / p;
++ total += (int64_t)(wc - cc);
+@ m68020/timing_test
+
+
+[68020 clocks: extra data cycles take 4 clocks]
+- if (data > rw) total += 3 * (int64_t)(data - rw);
++ if (data > rw) total += 4 * (int64_t)(data - rw);
+@ m68020/timing_test
+
+
+[68020 clocks: extra data cycles are free]
+- if (data > rw) total += 3 * (int64_t)(data - rw);
++
+@ m68020/bus_test
+
+
+[68020 clocks: no overlap after a write]
+- total -= t.carry;
++
+@ m68020/timing_test
+
+
+[68030: a change of model keeps the 68020's overlap]
+-     c->t020_.carry = 0; // no overlap (CpuState::overlap) is left to the first instruction on another model
++
+@ m68030/model_test
+
+
+[68030: a table search takes no time]
+- cycles_ += 3;
+- t.carryNext = 0; // the write before it has ended
++ t.carryNext = 0;
+@ m68030/translation_test
+
+
+[68030: a write overlaps a table search after it]
+- cycles_ += 3;
+- t.carryNext = 0; // the write before it has ended
++ cycles_ += 3;
+@ m68030/translation_test
+
+
+[68030: a prefetch counts as a data cycle in its time]
+- t020_.fetching = true;
++ t020_.fetching = MODEL == 2;
+@ m68030/model_test
+
+
+[68030: the overlap is not in the state]
+- s.overlap = model_ >= Model::M68020 ? t020_.carry : 0;
++ s.overlap = model_ == Model::M68020 ? t020_.carry : 0;
+@ m68030/model_test
+
+
+[68020 clocks: the overlap goes below the best case]
+- if (total < bc) total = bc;
++
+@ m68020/timing_test
+
+
+[68020 clocks: the overlap has no wait states]
+- t.carryNext = (uint8_t)(waits < 254 ? 1 + waits : 255);
++ t.carryNext = 1;
+@ m68020/timing_test
+
+
+[68020 clocks: an overlap after a read]
+-         t.reads++;
+-         t.carryNext = 0;
++         t.reads++;
+@ m68020/timing_test
+
+
+[68020 clocks: the overlap is not left out of cycles(), which goes back]
+- cycles_ += (uint64_t)total;
+- t.carry = t.carryNext;
++ cycles_ += (uint64_t)(total - 2 * t.carry);
++ t.carry = t.carryNext;
+@ m68020/timing_test
+
+
+[68020 clocks: wait states are counted twice]
+- cycles_ += (uint64_t)waits;
+- if (!t.counting) {
++ cycles_ += 2 * (uint64_t)waits;
++ if (!t.counting) {
+@ m68020/timing_test
+
+
+[68020 clocks: (d16,An,Xn) as (d16,B)]
+- k = (ext & 0x00c0) == 0 ? EK_IX16 : EK_D16B;
++ k = EK_D16B;
+= equivalent: the test accepts both rows for a base and an index (the manual has two for the same thing)
+
+
+[68020 clocks: the second indexed mode takes the kind of the first]
+- const int d = eaKind020(((op >> 9) & 7) | ((op >> 3) & 0x38), indexedMode020(op) ? 1 : 0, false);
++ const int d = eaKind020(((op >> 9) & 7) | ((op >> 3) & 0x38), 0, false);
+@ m68020/timing_test
+
+
+[68020 clocks: a long immediate takes the time of a word]
+- if (k == EK_IMMW && immLong) return EK_IMML;
++
+@ m68020/timing_test
+
+
+[68020 clocks: CAS without a match takes the time of a match]
+- case S_CAS: row = flagZ_ ? R_CAS_SUCCESSFUL_COMPARE : R_CAS_UNSUCCESSFUL_COMPARE; break;
++ case S_CAS: row = R_CAS_SUCCESSFUL_COMPARE; break;
+@ m68020/timing_test
+
+
+[68020 clocks: CHK2 as CMP2]
+- case S_CMP2: row = t.var ? R_CHK2_EA_RN : R_CMP2_EA_RN; break;
++ case S_CMP2: row = R_CMP2_EA_RN; break;
+@ m68020/timing_test
+
+
+[68020 clocks: MOVEM's registers take no time]
+- s.add(perN020[N_MOVEM_RL_EA], t.n);
++
+@ m68020/timing_test
+
+
+[68020 clocks: an interrupt with M set takes the time of one stack]
+- t020_.row = mflag_ ? R_INTERRUPT_M_STACK : R_INTERRUPT_I_STACK; // the stack in use when the interrupt came
++ t020_.row = R_INTERRUPT_I_STACK;
+@ m68020/timing_test
+
+
+[68020 clocks: a trace takes no time]
+- t020_.row = R_TRACE;
++ t020_.row = R_NOP;
+@ m68020/timing_test
+
+
+[68020 clocks: CHK and a division by zero without the trap]
+- return v == UNKNOWN_T ? v : v + instr020[R_TRAPCC_TRAP];
++ return v;
+@ m68020/timing_test
+
+
+[68020 clocks: a bus error takes the time of the instruction]
+- if (t.exc == 2 || t.exc == 3) {
++ if (t.exc == 3) {
+@ m68020/timing_test
+
+
+[68020 clocks: an address error takes the time of the instruction]
+- if (t.exc == 2 || t.exc == 3) {
++ if (t.exc == 2) {
+@ m68020/timing_test
+
+
+[68020 clocks: BKPT adds nothing to the instruction that it runs]
+- if (t.bkpt && v != UNKNOWN_T) v += instr020[R_BKPT];
++
+@ m68020/timing_test
+
+
+[68020 clocks: a new stack of CALLM costs nothing]
+- t020_.var = 2;
++ t020_.var = 1;
+@ m68020/timing_test
+
+
+[68020 clocks: the overlap survives a change of model]
+- c->t020_.carry = 0;
++
+@ m68020/timing_test
+
+
+[68020 clocks: a unit without a row does not count the program cycles]
+- total = 3 * (int64_t)(t.reads + t.writes + t.fetchCycles);
++ total = 3 * (int64_t)(t.reads + t.writes);
+@ m68020/timing_test
+
+
+[68020 clocks: throwaway frames cost nothing]
+- s.add(instr020[R_RTE_THROWAWAY], t.n);
++
+@ m68020/timing_test
+
+
+[68020 clocks: a chain of throwaway frames costs one]
+- s.add(instr020[R_RTE_THROWAWAY], t.n);
++ s.add(instr020[R_RTE_THROWAWAY], t.n ? 1 : 0);
+@ m68020/timing_test
+
+
+[68020 clocks: a format error behind throwaway frames takes the row of an RTE]
+- t020_.var = RTE_FORMAT_ERROR; // the timing: no row
++ t020_.var = 0;
+@ m68020/timing_test
+
+
+[68020 clocks: the acknowledge cycle is not a bus cycle]
+- setSupervisor(true);
+- tflag_ = t0flag_ = false;
+- imask_ = level;
+- updateAttention();
+- idle(4);
+- plainCycle(false); // the acknowledge cycle
++ setSupervisor(true);
++ tflag_ = t0flag_ = false;
++ imask_ = level;
++ updateAttention();
++ idle(4);
+@ m68020/timing_test
+
+
+[68020 clocks: the first access to a coprocessor is not a bus cycle]
+- template <int MODEL> bool Core<MODEL>::copFirstAccess(int cir, bool write, uint32_t& v) {
+- plainCycle(write);
++ template <int MODEL> bool Core<MODEL>::copFirstAccess(int cir, bool write, uint32_t& v) {
+@ m68020/timing_test
+
+
 [68020: an exception does not end STOP]
-- if (vector == 9 && !traced020()) return;
+- t020_.special = true;
 - stopped_ = false;
-+ if (vector == 9 && !traced020()) return;
++ t020_.special = true;
+
+[68010 loop mode: never starts]
+- if (irc_ == op && loopable(ird_)) {
++ if (false) {
+@ m68010/loop_test
+
+[68010 loop mode: the looped instruction's prefetch makes a bus cycle]
+- if (MODEL == 1 && loopActive_) {
+-     irc_ = 0xfffc;
+-     return;
+- }
+@ m68010/loop_test
+
+[68010 loop mode: MULU and MULS loopable]
+- if (opmode == 3 || opmode == 7) return hi == 9 || hi == 11 || hi == 13;
++ if (opmode == 3 || opmode == 7) return true;
+@ m68010_test
+
+[68010 loop mode: -(An) takes the clocks of (An)]
+- add = opmode == 4 ? 2 : 0;
++ add = 0;
+@ m68010/loop_test
+
+[68010 loop mode: an interrupt in loop mode is taken between the looped instruction and the DBcc]
+- if (MODEL == 1 && loopActive_ && (ird_ & 0xf0f8) == 0x50c8) {
++ if (false) {
+
+[68010 loop mode: not kept in the frame of a bus error]
+- const int loopMarks = (frameKind == 0 || frameKind == 3) ? loopState : 0;
++ const int loopMarks = 0;
+
+[68010 loop mode: RTE takes a frame with bit 15 of the loop marks set]
+- const bool loopBad = loopMarks && (loopMarks != 1 ||
++ const bool loopBad = loopMarks && (false ||
+
+[68010 loop mode: waits taken out of the pass's clocks]
+- core()->loopStart_ += n;
+@ m68010_test
+
+[68010 loop mode: setModel() keeps the loop]
+- c->loopActive_ = c->loopEnding_ = false;
+- c->loopOp_ = 0;
+@ m68010_test
+
+[68010 loop mode: started although the word after the looped instruction is no longer the DBcc]
+- if (irc_ == op && loopable(ird_)) {
++ if (loopable(ird_)) {
+@ m68010_test
+
+[68010 loop mode: loadState() takes a loop state whose instruction is not loopable]
+- } else if (!loopable(s.loopOp) || (s.ird == s.loopOp ? (s.irc & 0xf0f8) != 0x50c8 : (s.ird & 0xf0f8) != 0x50c8)) {
++ } else if (s.ird == s.loopOp ? (s.irc & 0xf0f8) != 0x50c8 : (s.ird & 0xf0f8) != 0x50c8) {
+@ m68010_test
+
+[68010 loop mode: an interrupt before loop mode waits for the DBcc]
+- if (MODEL == 1 && loopActive_ && (ird_ & 0xf0f8) == 0x50c8) {
++ if (MODEL == 1 && (loopActive_ || irc_ == 0xfffc) && (ird_ & 0xf0f8) == 0x50c8) {
+
++ t020_.special = true;
 [MC68060 FPU: FINTRZ not in the hardware]
 - return operation == kFint || operation == kFintrz ? kHardware : support040(operation);
 + return operation == kFint ? kHardware : support040(operation);
@@ -1617,7 +1895,8 @@
 @ m68030/model_test
 
 [68030: the 68020's instruction cache]
-- if (MODEL != 2) return readCycles<4>(addr, fc); // the 68030: its own caches come with M12.7
+- const bool on = MODEL == 2 && (cacr_ & 1)
++ const bool on = (cacr_ & 1)
 @ m68030/state_test
 
 [68030: the write cycle of CAS is not read-modify-write for TTx]
@@ -1639,6 +1918,27 @@
 - for (int shift = 12; shift >= 0; shift -= 4) {
 + for (int shift = 12; shift > 0; shift -= 4) {
 @ m68030/state_test
+[68010: a fault while RTE takes the format error for a frame gives kind 2, with RTE's reads as a log]
+- ((traceAgain || fromStop) && frameKind != 1) || loopBad) {
++ ((traceAgain || fromStop) && frameKind != 1) || loopBad) {
++ istate_ &= ~IS_RESTART;
+@ m68010_test
+
+[68010: after a made-up RM frame on another instruction than TAS, a read goes to the fault address of an earlier frame]
+- if (faultMode_ == FAULT_SKIP_WRITE) faultAddr_ = addr;
++ (void)0;
+@ m68010_test
+
+[68010 loop mode: loadState() takes the looped instruction in IRD without a DBcc in IRC]
+- } else if (!loopable(s.loopOp) || (s.ird == s.loopOp ? (s.irc & 0xf0f8) != 0x50c8 : (s.ird & 0xf0f8) != 0x50c8)) {
++ } else if (!loopable(s.loopOp) || (s.ird == s.loopOp ? false : (s.ird & 0xf0f8) != 0x50c8)) {
+@ m68010_test
+
+[68010 loop mode: RTE takes a frame of the looped instruction without a DBcc in IRC]
+- (looped == w[2] && (w[3] & 0xf0f8) != 0x50c8));
++ false);
+@ m68010_test
+
 # 68030 PMMU instructions (M12.4): tests/m68030/model_pmmu_test against tests/m68030/mmu_model.h
 
 [68030 PTEST level 0: TT1 not looked at]
