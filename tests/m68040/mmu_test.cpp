@@ -73,6 +73,8 @@ struct Bus : public m68k::Bus {
     std::vector<uint32_t> fetches; // physical addresses of instruction words
     bool locked = false;
     int failWalk = -1; // the access of a search with this number ends with a bus error
+    bool fail = false; // so does a write to this physical address
+    uint32_t failAt = 0;
 
     void clear() {
         walk.clear();
@@ -101,6 +103,7 @@ struct Bus : public m68k::Bus {
             walk.push_back(WalkAccess{a, true, locked, v});
             if ((int)walk.size() - 1 == failWalk) cpu->busError(a, true, fc);
         } else {
+            if (fail && failAt - a < (uint32_t)size) cpu->busError(a, true, fc);
             for (int i = 0; i < size; i++) bytes.insert(ByteAccess{a + (uint32_t)i, true, fc});
         }
         ram.put(a, size, v);
@@ -1063,6 +1066,38 @@ void testStack() {
                            rd(kPages + 0x14, 0x55a28009), wr(kPages + 0x14, 0x55a28019)});
 }
 
+// A bus error of an operand that is translated: the frame has logical addresses, write-back 1 (UM 8-29, 3), and neither
+// ATC nor MA, also if the failed cycle is on the second page (UM 8-25, 8-26)
+void testBusError() {
+    const uint32_t at = 0x12345ffe, sp = kStack - 60;
+    for (int part = 0; part < 2; part++) {
+        cases++;
+        begin(part ? "bus error on the second page" : "bus error on the first page");
+        map(at, 1, 0x55a26019, 0xb, 0xb);
+        map(at + 2, 1, 0x66628019, 0xb, 0xb);
+        t.a[0] = at;
+        t.sr = 0;
+        t.both(kCode, 2, 0x2080); // MOVE.L D0,(A0)
+        t.load();
+        t.clear();
+        t.bus.fail = true;
+        t.bus.failAt = part ? 0x66628001 : 0x55a26ffe;
+        t.cpu.step();
+        t.bus.fail = false;
+        m68k::Registers r;
+        t.cpu.getRegisters(r);
+        check("PC", r.pc, handler(2));
+        check("frame: PC", t.bus.ram.get(sp + 2, 4), kCode + 2);
+        check("frame: SSW", t.bus.ram.get(sp + 0xc, 2), 0x0001);
+        check("frame: write-backs 3 and 2", t.bus.ram.get(sp + 0xe, 4), 0);
+        check("frame: write-back 1 status", t.bus.ram.get(sp + 0x12, 2), 0x81);
+        check("frame: fault address", t.bus.ram.get(sp + 0x14, 4), at);
+        check("frame: write-back 1 address", t.bus.ram.get(sp + 0x28, 4), at);
+        check("frame: write-back 1 data", t.bus.ram.get(sp + 0x2c, 4), 0x03040102); // UM Table 8-5
+        check("written on the first page", t.bus.bytes.count(ByteAccess{0x55a26ffe, true, 1}), (unsigned long)part);
+    }
+}
+
 // Operands of more than one long word: which writes the frame lists, and that nothing is written before
 void testLongOperands() {
     const uint32_t at = 0x12345000;
@@ -1494,8 +1529,8 @@ struct Programs {
 
     void run(Random& g) {
         begin("programs");
-        const bool traced = g.chance(30);
-        for (uint32_t i = 0; i < 16; i++) frame[i] = kFrames | i << 12 | (g.next() & 0xffff0000 & ~kMask);
+        const bool traced = g.chance(30), fast = g.chance(50);
+        for (uint32_t i = 0; i < 16; i++) frame[i] = kFrames | i << 12 | (fast ? 0 : g.next() & ~kMask);
         for (int i = 15; i > 0; i--) std::swap(frame[i], frame[g.below(i + 1)]);
         t.both(rootOf(kBase, 1), 4, kPointers | 3);
         t.both(pointerOf(kBase), 4, kPages | 3);
@@ -1554,8 +1589,18 @@ struct Programs {
             }
             check(translated ? "end of the program" : "end of the program without translation", 0, 1);
         };
+        // Half of the programs have their pages and the tables in fast pages: the physical address selects them
+        for (int page = 1; page < 3 && fast; page++) {
+            uint8_t* const p = t.bus.ram.b + 0x10000 * page;
+            t.cpu.setFastPage(false, page, p, p);
+            t.cpu.setFastPage(true, page, p, p);
+        }
         finish(cpu, x, false);
         finish(t.cpu, y, true);
+        t.cpu.clearFastPages();
+        size_t calls = t.bus.walk.size();
+        for (uint32_t a : t.bus.fetches) calls += (a & kMask) >= kFrames;
+        if (fast) check("calls of the Bus for fast pages", calls, 0);
         cases++;
         if (failures) return;
         for (int i = 0; i < 8; i++) check("Dn", y.d[i], x.d[i]);
@@ -1612,6 +1657,7 @@ int main(int argc, char** argv) {
         testStack();
         testPrivilege();
         testLongOperands();
+        testBusError();
     }
     if (!failures) testRandom(20000, false);
     if (!failures && !off) testRandom(300000, true);
