@@ -1,7 +1,7 @@
 | TRAPVFC.X: which function code does a real MC68000 put on the prefetch of a TRAPV that traps? (README.md)
 |
-| For an X68000 with an MC68000, under Human68k. TRAPV lies in the last long word of the main memory, so that only its
-| prefetch meets a bus error; the bus error frame holds the function code of the access.
+| For an X68000 with an MC68000 and 12 MB, under Human68k. TRAPV lies in the last long word of the main memory, so that
+| its prefetch reads the graphics memory, which gives a bus error in user mode and answers in supervisor mode.
 | Written for the GNU assembler (elf2x68k); position independent.
 
         .equ    kSuper, 0xff20
@@ -141,15 +141,15 @@ restore:
         moveq   #6,%d1
         bsr     hasFc
         bne     finish
-        move.l  %a4,%a2
-        lea     tIs6(%pc),%a0
-        bsr     hasFc
+        | Case 1. The function code in the frame need not be the one that was on the bus (README.md): only the graphics
+        | memory, which answers the supervisor and not the user, tells the latter
+        lea     tNoBus(%pc),%a0
+        cmp.l   #kMemoryLimit,memoryEnd-vars(%a6)
+        bne     finish
+        lea     tBus6(%pc),%a0
+        cmp.w   #7,(%a4)
         beq     finish
-        moveq   #2,%d1
-        lea     tIs2(%pc),%a0
-        bsr     hasFc
-        beq     finish
-        lea     tUnclear(%pc),%a0
+        lea     tBus2(%pc),%a0
 finish: bsr     print
         .word   kExit
 
@@ -261,15 +261,16 @@ t1:     .asciz  "1 TRAPV V=1 user       : "
 t2:     .asciz  "2 TRAPV V=0 user       : "
 t3:     .asciz  "3 NOP       user       : "
 t4:     .asciz  "4 TRAPV V=1 supervisor : "
-tTitle: .asciz  "TRAPVFC 1.0: function code of the prefetch of TRAPV\r\n"
+tTitle: .asciz  "TRAPVFC 1.1: function code of the prefetch of TRAPV\r\n"
 tMemoryEnd:     .asciz "end of the main memory: $"
 tBusError:      .asciz "bus error, FC="
 tFrame:         .asciz "  frame "
 tTrap:          .asciz "trap (no bus error)"
 tSpace:         .asciz " "
 tNewLine:       .asciz "\r\n"
-tIs2:   .asciz  "Result: FC=2 (user program)\r\n"
-tIs6:   .asciz  "Result: FC=6 (supervisor program)\r\n"
+tBus2:  .asciz  "Result: FC=2 (user program) on the bus: the graphics memory did not answer\r\n"
+tBus6:  .asciz  "Result: FC=6 (supervisor program) on the bus: the graphics memory answered\r\n"
+tNoBus: .asciz  "Result: the frame only. The FC on the bus needs 12 MB of main memory\r\n"
 tUnclear:       .asciz "Result: unclear, the cases 2 to 4 are not as expected\r\n"
 tNot68000:      .asciz "This is not an MC68000\r\n"
 tNoBusError:    .asciz "No bus error after the main memory: not measurable here\r\n"
