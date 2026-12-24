@@ -538,6 +538,9 @@ public:
     }
     uint32_t matchTtr040(uint32_t la, int fc);
     int slot040(uint32_t la, int fc, bool& hit);
+    YAC68K_HOT int knownEntry040(uint32_t la, int fc, uint8_t need);
+    void learnEntry040(int i, uint32_t la, int fc);
+    YAC68K_HOT uint8_t* hostOperand040(uint32_t addr, int size, int fc, uint8_t need);
     uint32_t loadAtc040(int i, uint32_t la, int fc, bool write);
     bool translate040(uint32_t la, int fc, bool write, uint32_t& pa, uint8_t& mode);
     uint32_t searchTables040(uint32_t la, int fc, bool write);
