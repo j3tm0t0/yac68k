@@ -1507,9 +1507,9 @@
 
 
 [68030: a prefetch counts as a data cycle in its time]
-- if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
+- if (store) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
 - t020_.fetching = true;
-+ if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
++ if (store) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
 + t020_.fetching = MODEL == 2;
 @ m68030/model_test
 
@@ -1952,6 +1952,21 @@
 - if (MODEL != 2) return nullptr; // the 68030 has neither: illegal (UM30 12-4)
 @ m68030/model_test
 
+[68020: a bus error in an instruction cache fill keeps the entry]
+- if (MODEL == 2) cache_.inst020.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
++ if (MODEL == 2) {}
+@ m68020/cache_test
+
+[68020: a bus error with F = 1 clears the entry]
+- if (store) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
++ if (on) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
+@ m68020/cache_test
+
+[68020: a bus error with the cache off clears the entry]
+- if (store) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
++ fillSlot_ = (uint8_t)(c.slot(addr) + 1);
+@ m68020/cache_test
+
 [68030: a bus error in an instruction cache fill keeps the entry]
 - if (!xlatCi_) cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
 +
@@ -1974,9 +1989,9 @@
 @ m68030/icache_test
 
 [68030: a fill counts as a data cycle in its time]
-- fillSlot_ = (uint8_t)(c.slot(addr) + 1);
-- t020_.fetching = true;
-+ fillSlot_ = (uint8_t)(c.slot(addr) + 1);
+- if (!(cacr_ & 2)) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
+- t020_.fetching = true; // as in fetchLong020()
++ if (!(cacr_ & 2)) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
 @ m68030/icache_test
 
 [68030: a PMMU instruction from the cache takes no time]

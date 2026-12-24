@@ -716,7 +716,8 @@ void testStaleCode() {
     }
 }
 
-// ---- A bus error while a long word is fetched leaves the entry as it was (design on #41) ----
+// ---- A bus error while a long word is fetched for the cache marks the entry invalid (UM 5-56, 5.5.1) ----
+// With F = 1 or E = 0 the cache would not store the long word, and the entry stays as it was (README: a choice)
 
 void testBusErrorInFill() {
     static m68k::Cpu cpu(&mem);
@@ -737,24 +738,43 @@ void testBusErrorInFill() {
     cpu.getRegisters(r);
     check(name, "D1", r.d[1], 2);
 
-    // The entry held other code (OTHER + 4): after the failed fetch of CODE + 4 it still does
-    const char* name2 = "bus error in a fill over a filled entry";
-    fill();
-    putOther();
-    cpu.reset();
-    setCacr(cpu, E);
-    start(cpu, OTHER, 0x2700, 1);
-    steps(cpu, 2 * PASS);
-    const m68k::CacheState before = cacheState(cpu);
-    check(name2, "entry 1 valid before", (unsigned long)(before.instValid >> 1 & 1), 1);
-    mem.failAddr = CODE + 4;
-    start(cpu, CODE, 0x2700, 1);
-    stepsToBusError(cpu, PASS, CODE + 4, name2);
-    const m68k::CacheState after = cacheState(cpu);
-    check(name2, "entry 1 valid", (unsigned long)(after.instValid >> 1 & 1), 1);
-    check(name2, "entry 1 tag", after.instTag[1], before.instTag[1]);
-    check(name2, "entry 1 data", after.instData[1], before.instData[1]);
-    check(name2, "entry 1 data is OTHER's", after.instData[1], mem.get(OTHER + 4, 4));
+    // The entry held other code (OTHER + 4). After the failed fetch of CODE + 4 it is invalid, so OTHER + 4 is read
+    // from the Bus again. With F = 1 the cache stores nothing and the entry keeps OTHER's long word; with E = 0 the
+    // cache is not used at all (then it is enabled again to look at it)
+    static const struct {
+        const char* name;
+        uint32_t cacr;
+        int valid;
+    } cases[] = {
+        {"bus error in a fill over a filled entry", E, 0},
+        {"bus error in a fill over a filled entry, F = 1", E | F, 1},
+        {"bus error in a fill over a filled entry, E = 0", 0, 1},
+    };
+    for (const auto& k : cases) {
+        fill();
+        putOther();
+        cpu.reset();
+        setCacr(cpu, E);
+        start(cpu, OTHER, 0x2700, 1);
+        steps(cpu, 2 * PASS);
+        const m68k::CacheState before = cacheState(cpu);
+        check(k.name, "entry 1 valid before", (unsigned long)(before.instValid >> 1 & 1), 1);
+        setCacr(cpu, k.cacr);
+        mem.failAddr = CODE + 4;
+        start(cpu, CODE, 0x2700, 1);
+        stepsToBusError(cpu, PASS, CODE + 4, k.name);
+        setCacr(cpu, E);
+        const m68k::CacheState after = cacheState(cpu);
+        check(k.name, "entry 1 valid", (unsigned long)(after.instValid >> 1 & 1), (unsigned long)k.valid);
+        if (k.valid) {
+            check(k.name, "entry 1 tag", after.instTag[1], before.instTag[1]);
+            check(k.name, "entry 1 data is OTHER's", after.instData[1], mem.get(OTHER + 4, 4));
+        }
+        // OTHER again: its long word at OTHER + 4 comes from the cache only if the entry stayed valid
+        start(cpu, OTHER, 0x2700, 1);
+        steps(cpu, PASS);
+        check(k.name, "OTHER + 4 read from the Bus", (unsigned long)readLong(OTHER + 4), (unsigned long)!k.valid);
+    }
 }
 
 // ---- Save and restore (m68k.h: CpuState, CacheState) ----
