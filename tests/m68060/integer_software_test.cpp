@@ -128,6 +128,7 @@ public:
             if (model_ == Model::M68060) {
                 if (pc == package.entry()) package.begin(), quiet = true;
                 if (pc == package.hook()) {
+                    if ((buscr() & 0xa0000000) != package.lockBits()) wrongLock++; // set or cleared by the last step
                     cpu.getRegisters(r);
                     package.handle(ram, r.ssp);
                     quiet = true;
