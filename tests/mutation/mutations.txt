@@ -6852,6 +6852,11 @@
 + flow_ = false;
 @ m68020/module_test
 
+[MC68060 access error: the second page of a bit field is taken to follow the first one in memory]
+- writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
++ writePart060(1, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, true);
+@ m68060/cache_random_test
+
 [MC68060 access error: a bit field on two pages is written with the cache mode of the first one]
 - writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
 + writePart060(0, u.physical_[1], (uint32_t)v, rest, fc, true);

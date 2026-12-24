@@ -32,6 +32,10 @@ uint32_t rnd(uint32_t n) { return (rnd() >> 8) % n; }
 const uint32_t kStack = 0x30000, kCode = 0x1000, kHandler = 0x800, kPush = 0x700, kInvalidate = 0x710;
 const uint32_t kData = 0x20000, kDataEnd = 0x25000, kSecond = 0x01000000; // the data is also at kSecond + kData
 const uint32_t kHalf = 0x100000;
+// Two pages with their own cache modes, next to each other only in the logical addresses. The MMU of the CPU with the
+// caches translates them, with tables in memory that nothing else uses; for the other CPU, without an MMU, the Bus does
+const uint32_t kPaged = 0x02000000, kPage = 0x1000, kTables = 0x10000, kTablesEnd = 0x10800;
+const uint32_t kPhysical[2] = {kSecond + kData + 0x1000, kData + 0x3000};
 const uint32_t kMa = 1u << 27, kWrite = 1u << 23, kPbe = 1u << 14, kSbe = 1u << 13, kRe = 1u << 5, kWe = 1u << 4;
 
 struct Bus : public m68k::Bus {
@@ -42,7 +46,10 @@ struct Bus : public m68k::Bus {
     uint32_t failedAddr = 0;
     int failedSize = 0;
 
-    static uint32_t index(uint32_t a) { return (a & (kHalf - 1)) | ((a >> 24 & 1) ? kHalf : 0); }
+    static uint32_t index(uint32_t a) {
+        if (a >= kPaged && a < kPaged + 2 * kPage) a = kPhysical[(a - kPaged) / kPage] + a % kPage;
+        return (a & (kHalf - 1)) | ((a >> 24 & 1) ? kHalf : 0);
+    }
     uint32_t get(uint32_t a, int size) const {
         uint32_t v = 0;
         for (int i = 0; i < size; i++) v = v << 8 | ram[index(a + (uint32_t)i)];
@@ -54,7 +61,7 @@ struct Bus : public m68k::Bus {
     // A long word that is written fails only as the last one of a line: of a line whose write ends early, the test
     // could not know the rest
     void cycle(uint32_t a, int size, int fc, bool write) {
-        if (!countdown || (fc & 3) == 2 || (write && size == 4 && (a & 12) != 12) || --countdown) return;
+        if (!countdown || (fc & 3) == 2 || (a >= kTables && a < kTablesEnd) || (write && size == 4 && (a & 12) != 12) || --countdown) return;
         failed = true;
         failedWrite = write;
         failedAddr = a;
@@ -124,10 +131,13 @@ void lea(uint32_t an, uint32_t address) {
 // Few lines of the same sets, in two pages with their own cache modes
 uint32_t address() { return (rnd(2) ? kSecond : 0) + kData + rnd(8) * 0x800 + 0x100 + rnd(64); }
 
+// The same for operands: some of them on both of the two pages, or near their border
+uint32_t operand() { return rnd(4) ? address() : kPaged + kPage - 12 + rnd(16); }
+
 void instruction() {
     static const uint32_t kMove[3] = {0x1000, 0x3000, 0x2000}; // .B, .W, .L
     const uint32_t an = 1 + rnd(3), am = 1 + rnd(3), d = rnd(8), size = rnd(3);
-    lea(an, address());
+    lea(an, operand());
     switch (rnd(16)) {
     case 0: word(kMove[size] | 0x0080 | an << 9 | d); break; // MOVE Dd,(An)
     case 1: word(kMove[size] | 0x0010 | d << 9 | an); break; // MOVE (An),Dd
@@ -145,7 +155,7 @@ void instruction() {
         word(0xf620 | an), word(0x8000 | am << 12);
         break;
     case 9: // MOVE (An)+,(Am)+
-        if (am != an) lea(am, address());
+        if (am != an) lea(am, operand());
         word(kMove[size] | 0x00d8 | am << 9 | an);
         break;
     case 10: word(0xf478); break;                                    // CPUSHA DC
@@ -157,12 +167,30 @@ void instruction() {
     }
 }
 
-// NAD, ESB, DPI and NAI, and the cache modes of the two pages. The fixed bits need CPUSHA before a change
+// The table search for the two pages, with their cache modes. U and M are set, so that it writes nothing
+bool map(uint32_t mode0, uint32_t mode1) {
+    Bus& bus = cached.bus;
+    bus.put(kTables + 4 * (kPaged >> 25), 4, (kTables + 0x200) | 0xb);
+    bus.put(kTables + 0x200, 4, (kTables + 0x400) | 0xb);
+    bus.put(kTables + 0x400, 4, kPhysical[0] | mode0 << 5 | 0x19);
+    bus.put(kTables + 0x404, 4, kPhysical[1] | mode1 << 5 | 0x19);
+    m68k::Mmu060Registers m;
+    cached.cpu.getMmu060Registers(m);
+    m.tc = 0x8000;
+    m.urp = m.srp = kTables;
+    m.itt0 = m.dtt0 = 0x0000c000;
+    m.dtt1 = 0x0100c000;
+    return cached.cpu.setMmu060Registers(m); // flushes the ATCs
+}
+
+// NAD, ESB, DPI and NAI, and the cache modes of the two halves and the two pages. The fixed bits need CPUSHA before a
+// change
 bool changeModes(uint32_t fixed) {
     m68k::ControlRegisters c;
     cached.cpu.getControlRegisters(c);
     c.cacr = fixed | (rnd() & 0x70004000);
     const bool ok = cached.cpu.setControlRegisters(c);
+    if (!map(rnd(4), rnd(4))) return false;
     m68k::Mmu060Registers m;
     cached.cpu.getMmu060Registers(m);
     m.dtt0 = 0x0000c000 | rnd(4) << 5;
@@ -196,7 +224,8 @@ bool handle(uint32_t instr, uint32_t next, const char*& why) {
     // cache can have read the old data from memory: on a cache-inhibited page, and TAS and CAS
     m68k::Mmu060Registers m;
     cached.cpu.getMmu060Registers(m);
-    const bool bypass = ((m.dtt0 | m.dtt1) & 0x40) || (op & 0xfff8) == 0x4ad0 || (op & 0xfff8) == 0x0ed0;
+    const uint32_t modes = m.dtt0 | m.dtt1 | bus.get(kTables + 0x400, 4) | bus.get(kTables + 0x404, 4);
+    const bool bypass = (modes & 0x40) || (op & 0xfff8) == 0x4ad0 || (op & 0xfff8) == 0x0ed0;
     if ((fslw & kPbe) && (op & 0xff00) != 0xf400 && bypass) return false;
     // Not the value of the failed bus cycle: after a push, the instruction itself can have written there
     bus.put(bus.failedAddr, bus.failedSize, plain.bus.get(bus.failedAddr, bus.failedSize));
