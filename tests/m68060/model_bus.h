@@ -126,7 +126,13 @@ public:
         if (count < 256) log[count++] = Call{kind, size, a, v, fc};
         else expect("memory", "log full", false);
     }
+    // A bus error at every access that touches the long words at failAt and, if set, failToo
+    uint32_t failAt = 0, failToo = 0;
+    void failing(uint32_t a, bool write, int fc) {
+        if (cpu && ((failAt && (a & ~3u) == failAt) || (failToo && (a & ~3u) == failToo))) cpu->busError(a, write, fc);
+    }
     uint32_t in(uint32_t a, int size, int fc) {
+        failing(a, false, fc);
         const uint32_t v = get(a, size);
         note('r', size, a, v, fc);
         if (raiseOnRead && cpu && (fc & 3) != 2) {
@@ -136,6 +142,7 @@ public:
         return v;
     }
     void out(uint32_t a, int size, uint32_t v, int fc) {
+        failing(a, true, fc);
         note('w', size, a, v, fc);
         put(a, size, v);
         if (raiseOnWrite && cpu) {
@@ -258,6 +265,7 @@ inline void start(m68k::Cpu& cpu, Mem& mem, uint16_t sr, bool odd = false) {
     if (cpu.model() == Model::M68060) releaseInterrupts(cpu);
     mem.count = mem.cpuReads = mem.cpuWrites = mem.acks = mem.ackLevel = 0;
     mem.raiseOnWrite = mem.raiseOnRead = mem.nextLevel = 0;
+    mem.failAt = mem.failToo = 0;
 }
 
 struct Storage {

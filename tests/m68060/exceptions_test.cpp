@@ -26,8 +26,9 @@
 // - PC-relative operands are read as data (README; the manual gives program space to instructions only).
 //
 // Not compared: clocks, and the order in which a frame is written (UM 8-19: "not necessarily" in sequence). Later
-// steps: the instructions of vector 61 and LPSTOP (#187), the FPU (#190), PFLUSH and PLPA (#192), access errors (#193),
-// CINV, CPUSH and MOVE16 (#194).
+// steps: the instructions of vector 61 and LPSTOP (#187), the FPU (#190), PFLUSH and PLPA (#192), access errors (#193;
+// here only the frame $4 of a simple read, write and instruction fetch, without LK, MA, SIZE and the registers), CINV,
+// CPUSH and MOVE16 (#194).
 //
 // Written without reading the core.
 #include "model_bus.h"
@@ -916,9 +917,10 @@ void testFirstInstruction() {
         // aborts otherwise)
         name = "another model in front of the first instruction, a step there";
         startHandler(name, trap, 0, false);
-        expect(name, "setModel(68020) refused", cpu.setModel(Model::M68020));
+        const Model other = has(Model::M68020) ? Model::M68020 : Model::M68000; // the 68000 is in every build
+        expect(name, "setModel() to the other model refused", cpu.setModel(other));
         cpu.step();
-        check(name, "PC (the 68020 runs the instruction)", pcOf(), h + 2);
+        check(name, "PC (the other model runs the instruction)", pcOf(), h + 2);
         expect(name, "setModel(68060) refused", cpu.setModel(Model::M68060));
         mem.undo();
     }
@@ -1356,6 +1358,49 @@ void testMoves() {
         }
 }
 
+// Frame $4 (UM 8-21 to 8-24): SR, the PC of the instruction, the address, and of the FSLW the bits RW, TT, TM, IO, RE
+// and WE; the bits of causes in the MMU and the buffers are 0. Another bus error while it is written halts (8-6). The
+// PC of a fetch that fails is not compared: by 8-6 it is that of the instruction which cannot be fetched (#193)
+void testAccessErrors() {
+    fill(mem);
+    mem.cpu = &cpu;
+    const uint32_t FSLW = 0x019ffffdu; // without the reserved bits, LK, MA and SIZE
+    const struct {
+        const char* name;
+        uint16_t op, sr;
+        uint32_t at, pc, fslw;
+    } kCases[] = {
+        {"MOVE.L (A0),D1, user", 0x2210, 0x8000, 0x3000, CODE, 0x01010020},
+        {"MOVE.L (A0),D1, supervisor", 0x2210, 0x2000, 0x3000, CODE, 0x01050020},
+        {"MOVE.L D1,(A0), user", 0x2081, 0x1000, 0x3000, CODE, 0x00810010},
+        {"MOVE.L D1,(A0), supervisor", 0x2081, 0xb700, 0x3000, CODE, 0x00850010},
+        {"JMP (A0), user", 0x4ed0, 0x0000, 0x3000, 0, 0x01028020},
+        {"JMP (A0), supervisor", 0x4ed0, 0x2000, 0x3000, 0, 0x01068020},
+    };
+    for (const auto& k : kCases)
+        for (int twice = 0; twice < 2; twice++) {
+            program(mem, k.op, NOP);
+            start(cpu, mem, k.sr);
+            mem.failAt = k.at;
+            mem.failToo = twice ? SSP - 16 : 0;
+            cpu.step();
+            // The fetch may fail in the step of the JMP or in the next one
+            if (cpu.pc() == k.at && !cpu.halted()) cpu.step();
+            if (twice) {
+                expect(k.name, "not halted after a bus error at the frame", cpu.halted());
+            } else if (checkFrame(k.name, cpu, mem, SSP - 16, 4, 2, k.sr, k.pc ? k.pc : mem.get(SSP - 14, 4))) {
+                checkHandlerSr(k.name, cpu, k.sr);
+                check(k.name, "fault address", mem.get(SSP - 8, 4), k.at);
+                check(k.name, "FSLW", mem.get(SSP - 4, 4) & FSLW, k.fslw);
+                expect(k.name, "an interrupt can come before the handler's first instruction", held(cpu));
+            }
+            mem.failAt = mem.failToo = 0;
+            mem.undo();
+        }
+    cpu.reset();
+    mem.cpu = nullptr;
+}
+
 } // namespace
 
 int main() {
@@ -1371,6 +1416,7 @@ int main() {
     testTraps();
     testVectorBase();
     testAddressErrors();
+    testAccessErrors();
     testBreakpoint();
     testRte();
     testTrace();

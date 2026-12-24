@@ -4391,6 +4391,16 @@
 + return alterable || mode == 3 || mode == 4 || (mode == 7 && (reg == 2 || reg == 3));
 @ m68060/exceptions_test
 
+[MC68060: the FSLW does not have the transfer modifier]
+- | (uint32_t)(fc & 7) << 16 | (fetch ? 0x8000u : 0) |
++ | (fetch ? 0x8000u : 0) |
+@ m68060/exceptions_test
+
+[MC68060: a bus error writes frame $7]
+- formatWord(4, 2)
++ formatWord(7, 2)
+@ m68060/exceptions_test
+
 [MC68060: BKPT runs the word of the answer]
 - if (MODEL >= 4) return bkpt040(op);
 + if (MODEL == 4) return bkpt040(op);
