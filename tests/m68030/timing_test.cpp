@@ -168,7 +168,7 @@ struct Walk {
     bool functionCode;
     int longs, shorts; // descriptors, those of the pages included, indirect ones not
     bool longPage, early;
-    int indirect; // 0 none, 1 short, 2 long
+    int indirect; // the indirect descriptor: 0 none, 1 short, 2 long
     int pointerWrites;
     bool pageWrite;
 };
@@ -920,7 +920,7 @@ void testArithmetic() {
                 {"CMPA EA,An", "CMPA Rn,An", 0xb2c0, 1}, {"CMPA EA,An", "CMPA Rn,An", 0xb3c0, 2}};
     for (const auto& t : toAn) RowTest(t.row, t.op, DATA_MODES | M_AN, t.size).forDn(t.registers).run();
     State inside = usual(), outside = usual();
-    outside.r.d[1] = 5;
+    outside.r.d[1] = 0xfffffffb; // -5: below 0 for CHK.W and CHK.L (PRM 4-69)
     for (uint32_t size = 0; size < 3; size++) {
         inside.r.d[1] = size == 2 ? inside.data : 1;
         const uint32_t op = 0x00c0 | size << 9;
@@ -1354,9 +1354,18 @@ struct Tables {
                 }
                 put(at + (uint32_t)(e * bytes), isLong, target, kind, bits);
             }
-            (isLong ? walk.longs : walk.shorts)++;
+            // The script of 11-52 to 11-55: the descriptor that points to the page descriptor is the indirect one (UM30
+            // 9-27, 9-28), by its own format; the page descriptor behind it counts as a long or a short one. A long
+            // page descriptor is "one box less", also at an early termination (only one at the root pointer is not)
+            if (pages && indirect) {
+                walk.indirect = isLong ? 2 : 1;
+                (indirect == 2 ? walk.longs : walk.shorts)++;
+                walk.longPage = indirect == 2;
+            } else {
+                (isLong ? walk.longs : walk.shorts)++;
+                if (pages) walk.longPage = isLong;
+            }
             if (updates == 2 && !pages) walk.pointerWrites++;
-            if (pages) walk.longPage = isLong && !early;
             at = next;
         }
     }

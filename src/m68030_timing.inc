@@ -35,9 +35,10 @@
 // class: their wait states only. Outside a unit (reset), a cycle takes 2 clocks and its wait states.
 // A table search of the MMU takes the time of the formula of UM30 11-54 / 11-55 (bus: the clocks of each descriptor's
 // first bus cycle, with its wait states), at once: 7 + 8 + 8 (FCL: 2 less), each long descriptor 6 + bus +
-// max(bus - 4, 0) (a long page descriptor 2 less), each short one 3 + bus, the page descriptor after an indirect one
-// 2 + 2 x bus (long) or 3 + bus (short), 3 for an early termination, a U bit written in a table descriptor 4 +
-// max(bus - 3, 0), U or M in a page descriptor 2 + max(bus - 3, 0).
+// max(bus - 4, 0) (a long page descriptor 2 less, also at an early termination), each short one 3 + bus, an indirect
+// descriptor (UM30 9-27, 9-28: the one that points to the page descriptor) 2 + 2 x bus (long) or 3 + bus (short), the
+// page descriptor behind it as a long or a short one, 3 for an early termination, a U bit written in a table
+// descriptor 4 + max(bus - 3, 0), U or M in a page descriptor 2 + max(bus - 3, 0).
 //
 // Cases the tables do not give, and the choices here (README, "MC68030"):
 // - Effective address rows: the full extension word format with a word displacement and the base An or PC takes the
