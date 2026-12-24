@@ -881,6 +881,11 @@
 + return kNoException;
 @ m68040/fp_software_test
 
+[MC68040 FP software: FMOVE of the largest negative integer does not trap]
+- if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= kOperr;
++ if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= 0;
+@ m68040/fp_software_test
+
 [68010 frame below MOVEM to -(A7): long transfers counted as words]
 - return n * ((op & 0x40) ? 4 : 2);
 + return n * 2;

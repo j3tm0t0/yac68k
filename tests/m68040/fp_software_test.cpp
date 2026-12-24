@@ -48,7 +48,7 @@ struct Event { // what a handler of the user sees
     uint32_t pc, address, ssp;
     uint32_t fpcr, fpsr, fpiar, usp, integers[15];
     Extended fp[8];
-    Extended operand;   // SNAN, OPERR, DZ: the source operand; OVFL, UNFL: the intermediate result
+    Extended operand;   // SNAN, OPERR, DZ: the source operand; OVFL, UNFL, INEX: the intermediate result
     bool unfinished;    // the state frame has an exception that nobody has dealt with yet
     int destination;    // of that instruction, or -1
 };
@@ -122,6 +122,7 @@ public:
                 stop = (int)(pc - kUnexpected) / 2;
                 return;
             }
+            // Only for instructions of the program itself: the handlers and the task code have no FMOVE to memory
             if (is040_ && pc < end && ram.get(pc, 1) == 0xf2 && ram.get(pc + 2, 1) >> 5 == 3) { // FMOVE to memory
                 m68k::M68040FpuRegisters f;
                 fpu_.getRegisters(f);
@@ -235,7 +236,7 @@ private:
             const uint16_t word = f.cmdreg1b();
             e.unfinished = f.e3() || (f.e1() && word >> 13 != 3 && fpsoftware::Package::native(word));
             e.destination = (f.e3() ? f.cmdreg3b() : word) >> 7 & 7;
-        } else if (i.vector == 53 || i.vector == 51) { // UM Table 9-16
+        } else if (i.vector == 53 || i.vector == 51 || i.vector == 49) { // UM Table 9-16
             e.operand = f.e3() ? f.wbtemp() : f.fptemp();
         } else {
             e.operand = fpsoftware::Package::source(f, (uint16_t)ram.get(i.fpiar + 2, 2));
@@ -285,8 +286,8 @@ bool checkExtended(const char* name, const char* what, Extended got, Extended wa
     return false;
 }
 
-// What the user's handler finds in the state frame. word: the command word on the MC68881
-void checkOperand(const char* name, const Event& a, const Event& b, uint32_t word) {
+// What the user's handler finds in the state frame. word: the command word on the MC68881, word040: on the MC68040
+void checkOperand(const char* name, const Event& a, const Event& b, uint32_t word, uint32_t word040) {
     if (b.vector == 54 || b.vector == 52 || b.vector == 50) { // UM Table 9-16; UM881 6-7, 6-8, 6-14
         const bool packed = word >> 10 == 0x13 || word >> 10 == 0x17; // or FMOVECR
         if (!packed) checkExtended(name, "operand in the state frame", a.operand, b.operand);
@@ -295,20 +296,36 @@ void checkOperand(const char* name, const Event& a, const Event& b, uint32_t wor
     // UM881 6-10, 6-13: rounded to extended precision, with a wrapped exponent for an FP register, or 0 if it does not
     // fit. The MC68040 has the lower 15 bits of the exponent; after OVFL the mantissa is rounded to the precision
     // of the instruction, and after UNFL not at all
-    if (b.vector != 53 && b.vector != 51) return;
     const bool memory = word >> 13 == 3;
+    if (b.vector == 49) {
+        // The MC68881 has nothing defined for INEX alone (UM881 6-16). Of an emulated instruction the package gives the
+        // rounded result (choice)
+        const bool emulated = !memory && (word >> 10 == 0x13 || !fpsoftware::Package::native((uint16_t)word));
+        const int n = word >> 7 & 7;
+        if (emulated && !(b.fpsr & 0x1800)) checkExtended(name, "result in the state frame", a.operand, a.fp[n]);
+        return;
+    }
+    if (b.vector != 53 && b.vector != 51) return;
     int want = b.operand.signExp & 0x7fff;
     if (!memory && !want) return;
     if (!memory) want = (want + (b.vector == 53 ? 0x6000 : -0x6000)) & 0x7fff;
     const int got = a.operand.signExp & 0x7fff;
-    const uint64_t top = (uint64_t)1 << 63, unit = (uint64_t)1 << 40; // of single precision
+    const uint64_t top = (uint64_t)1 << 63;
     const uint64_t x = a.operand.mant, y = b.operand.mant;
-    // The distance, also over the end of the mantissa
+    // The distance, also over the end of the mantissa. Only the number in the register of an FMOVE to memory can be
+    // denormalized, and then both have the same
     uint64_t distance = ~(uint64_t)0;
-    if (got == want) distance = x > y ? x - y : y - x;
+    if (!(x >> 63) || !(y >> 63)) distance = got == want && x == y ? 0 : distance;
+    else if (got == want) distance = x > y ? x - y : y - x;
     else if (got == ((want + 1) & 0x7fff)) distance = (x - top) + (0 - y);
     else if (want == ((got + 1) & 0x7fff)) distance = (y - top) + (0 - x);
-    const uint64_t allowed = b.vector == 53 || memory ? unit : 1;
+    const uint32_t format = word >> 10 & 7, op = word040 & 0x7f;
+    const uint32_t precision = memory ? (format == 1 ? 1 : format == 5 ? 2 : 0)
+                             : op >= 0x40 ? (op & 4 ? 2 : 1)
+                             : op == 0x24 || op == 0x27 ? 1 // FSGLDIV, FSGLMUL
+                             : a.fpcr >> 6 & 3;
+    const bool rounded = b.vector == 53 || memory; // one of the two is rounded to the precision
+    const uint64_t allowed = !rounded || !precision ? 1 : (uint64_t)1 << (precision == 1 ? 40 : 11);
     const bool ok = (a.operand.signExp & 0x8000) == (b.operand.signExp & 0x8000) && distance <= allowed;
     if (!ok) checkExtended(name, "intermediate result in the state frame", a.operand,
                            Extended{(uint16_t)((b.operand.signExp & 0x8000) | want), y});
@@ -354,7 +371,7 @@ bool runBoth(const char* name, const Program& p, uint16_t sr, fpu_cases::Generat
         for (int n = 0; n < 8; n++) {
             if (!a.unfinished || n != a.destination) checkExtended(what, "FPn", a.fp[n], b.fp[n]);
         }
-        checkOperand(what, a, b, reference.ram.get(b.fpiar + 2, 2));
+        checkOperand(what, a, b, reference.ram.get(b.fpiar + 2, 2), soft.ram.get(a.fpiar + 2, 2));
     }
     if (failures == before) {
         check(name, "number of exceptions", (unsigned)soft.eventCount, (unsigned)reference.eventCount);
@@ -527,6 +544,10 @@ void testLiterals() {
                     check(what, "stacked PC", e.pc, next); // of the FNOP
                     check(what, "FPIAR", e.fpiar, at);
                     check(what, "EXC and AEXC", e.fpsr & 0xffff, c.fpsr & 0xffff);
+                    if (m == &soft && c.vector == 49) { // only emulated instructions; FPTEMP is a choice of the package
+                        const fpu_cases::Words w = fpu_cases::wordsOf(e.operand);
+                        for (int i = 0; i < 3; i++) check(what, "FPTEMP", w.w[i], c.want[i]);
+                    }
                 }
                 // An enabled SNAN, OPERR or DZ leaves an FP register and the condition codes alone (UM881 6-7, 6-8,
                 // 6-14)
@@ -893,6 +914,14 @@ void testRandom(uint32_t count) {
     printf("; %lu to the user, %lu to trace; %lu changes of tasks\n", soft.package.passed, soft.package.traces,
            soft.tasks);
     check("package", "exceptions that no FP instruction causes", soft.package.unexpected, 0);
+    // Every kind of work has to come up. The results alone do not tell if the MC68040 did not trap
+    static const int kKinds[] = {11, 48, 51, 52, 53, 54, 55};
+    for (int v : kKinds) {
+        char what[40];
+        snprintf(what, sizeof what, "vector %d came up", v);
+        check("package", what, soft.package.handled[v] != 0, 1);
+    }
+    check("package", "OPERR of the largest negative integer came up", soft.package.notAnError != 0, 1);
 }
 
 } // namespace
