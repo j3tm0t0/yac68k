@@ -13,6 +13,8 @@
 // - CINV and CPUSH take no interrupt inside (the chip can, UM 4-5): an instruction is one step() here, as elsewhere.
 // - MOVE16 (Ax)+,(Ay)+ ignores the other bits of its second word. A noncachable read pushes and invalidates as other
 //   reads do; a write invalidates in each mode.
+// - The burst of MOVE16 starts with the long word that its address points to, and wraps (the text of PRM 4-126, and UM
+//   7-12). The example of PRM 4-126 starts with long word 0 for A0 = $1400F.
 // - The access errors of MOVE16 have TT = 1, for a read too, and the address as the instruction gives it. A bus error
 //   of the write has write-back 1 valid (UM 8-29, item 4, and Table 8-6; 8-26 says the opposite).
 #include <stdio.h>
@@ -286,7 +288,7 @@ void run() { // the instruction at CODE
     cpu.step();
     cpu.getRegisters(regs);
 }
-// Four calls from the long word of a on, wrapping in the line (PRM 4-126), at the place at in the log
+// Four calls from the long word of a on, wrapping in the line (choice), at the place at in the log
 void burst(const char* what, int at, char kind, uint32_t a, const uint32_t* line, int fc) {
     for (uint32_t i = 0; i < 4; i++) {
         const uint32_t k = ((a >> 2) + i) & 3;
@@ -632,6 +634,26 @@ void testMove16Errors() {
         check("A2", regs.a[2], m.to + 16);
         for (uint32_t w = 0; w < 4; w++) check("the destination", in(realTwo + 4 * w), in(real + 4 * w));
     }
+
+    // The user writes to a page of the supervisor, just where the frame of the access error goes: write-back 2 is there
+    // as after any page fault of the write (UM 8-29, item 5); it is not to be written (UM 8-30, note d)
+    title = "MOVE16 to where its frame goes";
+    startMmu();
+    page(one, real, WRITE_THROUGH);
+    page(two, realTwo, WRITE_THROUGH, 0x98); // S
+    regs.sr = 0;
+    regs.ssp = two + 0x100;
+    m = Move16{BOTH_INC, 1, 2, one, two + 0xe0};
+    m.put();
+    run();
+    check("PC", regs.pc, handler(2));
+    check("SSP", regs.ssp, two + 0x100 - FRAME);
+    const uint32_t s = realTwo + 0x100 - FRAME; // the frame, by its physical address
+    check("SSW", in(s + 0x0c, W) & ~0x80u, ATC | WRITE | 1);
+    check("fault address", in(s + 0x14), m.to);
+    check("write-back 2", in(s + 0x10, W), V | WRITE | 1);
+    check("write-back 2, address", in(s + 0x20), m.to);
+    for (uint32_t w = 0; w < 4; w++) check("PD0 to PD3", in(s + 0x2c + 4 * w), in(real + 4 * w));
 }
 
 // ---- 3. Random programs ----
