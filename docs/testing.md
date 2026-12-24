@@ -77,7 +77,7 @@ cd build && ctest
   MOVEC, MOVES and BKPT (46,002 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others. In a build
   with the 68020, 68030, 68040 or 68060 it compares their tables with `kLaterForms` in `tests/opcode_map.h`: what each
   model adds or does not have, written from the PRM and the User's Manuals with the page of each form (50,003, 49,663,
-  47,938 and 47,939 instructions). An instruction must not have the illegal instruction, line A or line F handler,
+  47,978 and 47,939 instructions). An instruction must not have the illegal instruction, line A or line F handler,
   every other opcode must have the one of its line. A form the core does not have yet is marked `PENDING` there (line
   F until it comes); whoever adds it removes the mark. The
   68030's words of coprocessor ID 0 that are no PMMU instruction are `PRIVILEGED`: a privilege violation in user mode.
@@ -135,6 +135,12 @@ cd build && ctest
   fills one long word), FC2 in the tag, EI, FI, CEI at any index without a tag compare, CI, CDIS, reset, a change of
   model to and from the 68020, stale code after a data write, a bus error in a fill, hits without a table search, CIOUT
   from a page descriptor, from TT0 and TT1 (ORed when both match), and the choice for an ATC entry with B
+- `m68030_dcache_test` (with `YAC68K_WITH_68030`): the 68030's data cache and cache inhibit, from the User's Manual:
+  the bus cycles of single entry fills for each port width (figures 6-5 to 6-10), hits and misses per long word, FC
+  in the tag, MOVES and PC-relative operands, the write examples of figure 6-4 with WA = 0 and 1, FD, CD, CED, reset,
+  a change of model, stale data, bus errors in the operand, in the rest of a fill and in a write, TAS and CAS, CIOUT
+  from a page and from TT0 (also a write hit under CI), a fault of a write, table searches, and CIIN from the bus
+  class, a fast page and `Bus::cacheInhibit()` for both caches
 - `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every
   command word with a control and a non-control address mode against the PRM's formats (line F or not, the exact number
   of instructions), privilege violations, PMOVE of each register both ways with its masks and flush, the MMU
@@ -152,6 +158,14 @@ cd build && ctest
   that have it) and with T1 and T0, but for the instructions that have no function yet; MOVEC with every code and bit,
   reset, `set68040()` and `setModel()`, the MMU registers, exception frames, address errors, RTE, interrupts, the split
   of misaligned operands, CAS, CAS2, MOVES and BKPT
+- `m68060_registers_test` and `m68060_exceptions_test` (with `YAC68K_WITH_68060`): the MC68060 as a model, written from
+  the M68060 User's Manual by an author who did not know the code. The first: MOVEC with every code and bit in both
+  modes, every value of the SR by each way to write it, the one supervisor stack pointer, reset, the PCR's revision,
+  `set68060()` and `setModel()`, the get and set functions and the saved state. The second: the frames `$0` and `$2` of
+  every exception, RTE of all 16 formats, address errors, every first word with trace, interrupts (none before the
+  first instruction of a handler), the order of exceptions, the line F words, every other first word against the 68040
+  (in builds that have it), BKPT, CAS, MOVES and the split of misaligned operands. Both list their choices, and what they leave out
+  because the manual does not say it or because it comes later: frames `$3` and `$4` are only read, by RTE
 - `m68040_access_error_test` (with `YAC68K_WITH_68040`): bus errors of the 68040, written from the M68040 User's Manual
   by an author who did not know the code. Each data access of every opcode (several extension words, both modes, traced
   too), of the FPU's instructions and of tables of cases with known accesses fails in turn; a handler does the
@@ -203,6 +217,18 @@ cd build && ctest
   cases for each exception with its frame, then 600,000 random instructions on one FPU: random command words, addressing
   modes, conditions, FSAVE, FRESTORE, RTE and trace, many with a bus error at any byte that the instruction uses, and
   with a change of tasks in between that the program must not notice
+- `m68040_cache_test` (with `YAC68K_WITH_68040`): the caches of the MC68040, from section 4 of its User's Manual by an
+  author who did not know the code. Tables 4-3 and 4-4 row by row, line fills, pushes and their order on the bus,
+  exceptions, locked accesses, table searches, cache inhibit, and bus errors in each long word of a fill or push with the
+  frame. 48,000 random accesses against a model of the data cache (`tests/m68040/cache_model.h`), and random programs in
+  all cache modes, half of them with bus errors, that must end as the same program without caches
+- `m68040_cache_ops_test` (with `YAC68K_WITH_68040`): CINV, CPUSH and MOVE16 of the MC68040, from the manuals in the
+  same way. Every scope and cache with clean and dirty lines, MOVE16 with every state of both lines and in every cache
+  mode, each form with A7 and a bus error in each long word, page faults, and random operations, half of them with bus
+  errors, against a memory without caches
+- `m68040_snoop_test` (with `YAC68K_WITH_68040`): `cacheSnoopRead()`, `cacheSnoopWrite()` and `setCacheDisabled()` on
+  the MC68040, from its User's Manual and the description of the functions: ranges over lines with every mix of dirty
+  long words, a bus error in each write, calls inside a Bus callback, and a random program with a device beside it
 - `fpu_060_test`: the same for the FPU of the MC68060 (`src/fpu_060.cpp`), written from the M68060 User's Manual.
   `tests/fpu_060_model.h` uses the arithmetic of the other model; the two choices that a test on a chip may change are
   one function each there. State frames and changes of tasks are included.

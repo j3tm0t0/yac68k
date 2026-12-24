@@ -1254,7 +1254,7 @@
 
 
 [68020: bit fields: PC-relative fields come from data space]
-- data = bfRead(addr, n, prog && MODEL != 4 ? fcProg() : fcData());
+- data = bfRead(addr, n, prog && MODEL < 4 ? fcProg() : fcData());
 + data = bfRead(addr, n, fcData());
 @ m68020/bitfield_test
 
@@ -1691,7 +1691,15 @@
 
 [68020 clocks: a format error behind throwaway frames takes the row of an RTE]
 - t020_.var = RTE_FORMAT_ERROR; // the timing: no row
+- exception(14, frameInstr_, 4);
+- return;
+-     }
+- }
 + t020_.var = 0;
++ exception(14, frameInstr_, 4);
++ return;
++     }
++ }
 @ m68020/timing_test
 
 
@@ -1952,31 +1960,20 @@
 - if (MODEL != 2) return nullptr; // the 68030 has neither: illegal (UM30 12-4)
 @ m68030/model_test
 
-[68030: a bus error in an instruction cache fill keeps the entry]
-- if (!xlatCi_) cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
-+
-@ m68030/icache_test
-
-[68030: a bus error under CIOUT clears the entry]
-- if (!xlatCi_) cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
-+ cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
-@ m68030/icache_test
-
-[68030: a fault of the translation clears the entry of the fill]
-- fillSlot_ = 0; // not a bus cycle: a cache entry that a fill would read stays as it is
-- busError(la, write, fc);
-+ busError(la, write, fc);
-@ m68030/icache_test
-
-[68030: a bus error with FI clears the entry]
-- if (!(cacr_ & 2)) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
-+ fillSlot_ = (uint8_t)(c.slot(addr) + 1);
+[68030: a data cycle after a fill counts as a prefetch]
+- const uint32_t v = readCycles<4, true, true, false>(addr, fc);
+- t020_.fetching = false;
+- t020_.fetchLongs++;
+- if (fill) c.store(addr, tag, v);
++ const uint32_t v = readCycles<4, true, true, false>(addr, fc);
++ t020_.fetchLongs++;
++ if (fill) c.store(addr, tag, v);
 @ m68030/icache_test
 
 [68030: a fill counts as a data cycle in its time]
-- fillSlot_ = (uint8_t)(c.slot(addr) + 1);
+- if (fill) c.valid &= ~((uint64_t)1 << c.slot(addr));
 - t020_.fetching = true;
-+ fillSlot_ = (uint8_t)(c.slot(addr) + 1);
++ if (fill) c.valid &= ~((uint64_t)1 << c.slot(addr));
 @ m68030/icache_test
 
 [68030: a PMMU instruction from the cache takes no time]
@@ -2000,8 +1997,8 @@
 @ m68030/state_test
 
 [68EC020: loadState() refuses CDIS]
-- if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020 && s.model != Model::M68030)
-+ if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68030)
+- if (s.cacheDisabled && !m68020) return false;
++ if (s.cacheDisabled && (!m68020 || s.model == Model::M68EC020)) return false;
 @ m68030/state_test
 
 [68030: TC check ignores TID]
@@ -2187,9 +2184,9 @@
 @ m68030/pmmu_cases_test
 
 [68030: the instruction cache does not compare FC2]
-- DirectCache<16, 4>& c = cache_.inst030;
+- DirectCache<16, 4>& c = cache_.c030.inst;
 - const uint32_t tag = (addr & ~0xffu) | (uint32_t)(fc >> 2);
-+ DirectCache<16, 4>& c = cache_.inst030;
++ DirectCache<16, 4>& c = cache_.c030.inst;
 + const uint32_t tag = addr & ~0xffu;
 @ m68030/icache_test
 
@@ -2199,20 +2196,268 @@
 @ m68030/icache_test
 
 [68030: the instruction cache fills while frozen]
-- if (!(cacr_ & 2) && !xlatCi_) c.store(addr, tag, v);
-+ if (!xlatCi_) c.store(addr, tag, v);
+- const bool fill = !(cacr_ & 2) && !xlatCi_ && cachable(pa, fc, true);
++ const bool fill = !xlatCi_ && cachable(pa, fc, true);
 @ m68030/icache_test
 
 [68030: the instruction cache ignores CIOUT]
-- if (!(cacr_ & 2) && !xlatCi_) c.store(addr, tag, v);
-+ if (!(cacr_ & 2)) c.store(addr, tag, v);
+- const bool fill = !(cacr_ & 2) && !xlatCi_ && cachable(pa, fc, true);
++ const bool fill = !(cacr_ & 2) && cachable(pa, fc, true);
 @ m68030/icache_test
+
+[68030: the instruction cache ignores CIIN]
+- const bool fill = !(cacr_ & 2) && !xlatCi_ && cachable(pa, fc, true);
++ const bool fill = !(cacr_ & 2) && !xlatCi_;
+@ m68030/dcache_test
 
 [68030: a fetch keeps the CI of an earlier translation]
 - xlatCi_ = false; // translate() sets it when TTx or the ATC translates
-- if (!(cacr_ & 2)) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
-+ if (!(cacr_ & 2)) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
+- const uint32_t pa = translate(addr, fc, false, false);
++ const uint32_t pa = translate(addr, fc, false, false);
 @ m68030/icache_test
+
+[68030: a bus error in an instruction cache fill keeps the entry]
+- if (fill) c.valid &= ~((uint64_t)1 << c.slot(addr)); // until the read is complete (a bus error leaves it so)
+@ m68030/icache_test
+
+[68030: the data cache is never used]
+- if (MODEL == 3 && XLATE && DATA && dataCacheOn()) return dcRead(addr, S, fc, FAST); // src/m68030_cache.inc
+@ m68030/dcache_test
+
+[68030: the data cache ignores CDIS]
+- bool dataCacheOn() const { return (cacr_ & CACR_ED) && !cacheDisabled_; }
++ bool dataCacheOn() const { return (cacr_ & CACR_ED) != 0; }
+@ m68030/dcache_test
+
+[68030: the data cache serves table searches]
+- if (MODEL == 3 && XLATE && DATA && dataCacheOn()) return dcRead(addr, S, fc, FAST); // src/m68030_cache.inc
++ if (MODEL == 3 && DATA && dataCacheOn()) return dcRead(addr, S, fc, FAST); // src/m68030_cache.inc
+@ m68030/dcache_test
+
+[68030: writes bypass the data cache]
+- if (MODEL == 3 && XLATE && DATA && dataCacheOn()) {
+- dcWrite(addr, S, v, fc, FAST);
++ if (false) {
++ dcWrite(addr, S, v, fc, FAST);
+@ m68030/dcache_test
+
+[68030: the data cache does not compare the function code]
+- const uint32_t tag = (la & ~0xffu) | (uint32_t)fc;
+- const int s = c.slot(la), off = (int)(la & 3), shift = 8 * (4 - off - n);
++ const uint32_t tag = la & ~0xffu;
++ const int s = c.slot(la), off = (int)(la & 3), shift = 8 * (4 - off - n);
+@ m68030/dcache_test
+
+[68030: the read of CAS hits in the data cache]
+- if (!busLocked_ && c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) return (c.data[s] >> shift) & mask;
++ if (c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) return (c.data[s] >> shift) & mask;
+@ m68030/dcache_test
+
+[68030: the data cache fills while frozen]
+- if ((cacr_ & CACR_FD) || xlatCi_ || !cachable(pa, fc, fast)) return plainRead(la, n, fc, fast);
++ if (xlatCi_ || !cachable(pa, fc, fast)) return plainRead(la, n, fc, fast);
+@ m68030/dcache_test
+
+[68030: the data cache ignores CIOUT on reads]
+- if ((cacr_ & CACR_FD) || xlatCi_ || !cachable(pa, fc, fast)) return plainRead(la, n, fc, fast);
++ if ((cacr_ & CACR_FD) || !cachable(pa, fc, fast)) return plainRead(la, n, fc, fast);
+@ m68030/dcache_test
+
+[68030: the data cache ignores CIIN]
+- if ((cacr_ & CACR_FD) || xlatCi_ || !cachable(pa, fc, fast)) return plainRead(la, n, fc, fast);
++ if ((cacr_ & CACR_FD) || xlatCi_) return plainRead(la, n, fc, fast);
+@ m68030/dcache_test
+
+[68030: a data read keeps the CI of an earlier translation]
+- xlatCi_ = false;
+- const uint32_t pa = translate(la, fc, false, busLocked_);
++ const uint32_t pa = translate(la, fc, false, busLocked_);
+@ m68030/dcache_test
+
+[68030: a bus error in a data fill keeps the entry]
+- c.valid &= ~((uint64_t)1 << s); // until the long word is complete (a bus error leaves it so)
+- uint8_t got = 0;                // bit i: byte i of the long word is in the entry
++ uint8_t got = 0;                // bit i: byte i of the long word is in the entry
+@ m68030/dcache_test
+
+[68030: a fill reads only the operand]
+- if (got == 0xf || fillRest(la, fc, fast, got)) {
++ if (got == 0xf) {
+@ m68030/dcache_test
+
+[68030: a bus error in the rest of a fill is an exception]
+- if (YAC68K_SETJMP(iackAbort_)) {
+- inFill_ = false;
+- } else {
+- inFill_ = true;
++ if (YAC68K_SETJMP(iackAbort_)) {
++ inFill_ = false;
++ } else {
++ inFill_ = false;
+@ m68030/dcache_test
+
+[68030: a failed fill is valid]
+- inFill_ = false;
+- done = true;
+- }
++ inFill_ = false;
++ done = true;
++ }
++ done = true;
+@ m68030/dcache_test
+
+[68030: a fill keeps the other long words of another tag]
+- if (got == 0xf || fillRest(la, fc, fast, got)) {
+- const int line = s / 4;
+- if (c.tag[line] != tag) {
+- c.valid &= ~((uint64_t)0xf << (line * 4));
+- c.tag[line] = tag;
++ if (got == 0xf || fillRest(la, fc, fast, got)) {
++ const int line = s / 4;
++ if (c.tag[line] != tag) {
++ c.tag[line] = tag;
+@ m68030/dcache_test
+
+[68030: a fill cycle moves only the bytes needed]
+- const int size = width == 8 ? 1 : width == 16 ? 2 : 4;
++ const int size = 1;
+@ m68030/dcache_test
+
+[68030: a fast page is not cachable]
+- if (p && fast) return true;
++ if (p && fast) return false;
+@ m68030/dcache_test
+
+[68030: the bus class's cache inhibit is ignored]
+- if (c.inhibit) return c.inhibit == 1;
+@ m68030/dcache_test
+
+[68030: class 1 is not cachable]
+- if (c.inhibit) return c.inhibit == 1;
++ if (c.inhibit) return c.inhibit == 2;
+@ m68030/dcache_test
+
+[68030: setBusClass() takes any cache inhibit]
+- if (c.cacheInhibit > 2) return false;
+@ m68030/dcache_test
+
+[68030: a fault of a write keeps the entry]
+- if (hit) c.valid &= ~bit; // a fault of the translation leaves it invalid (UM30 6-7)
+@ m68030/dcache_test
+
+[68030: a write hit is lost]
+- if (hit) c.valid |= bit;
+@ m68030/dcache_test
+
+[68030: writes ignore CIOUT]
+- if (!xlatCi_) {
+- if (hit) {
++ if (true) {
++ if (hit) {
+@ m68030/dcache_test
+
+[68030: a write hit is not updated]
+- c.data[s] = (c.data[s] & ~m) | (part << shift);
++ (void)m;
+@ m68030/dcache_test
+
+[68030: write allocation while frozen]
+- } else if ((cacr_ & (CACR_WA | CACR_FD)) == CACR_WA) {
+- if (n == 4) c.store(la, tag, part);              // an aligned long word: allocated
++ } else if (cacr_ & CACR_WA) {
++ if (n == 4) c.store(la, tag, part);              // an aligned long word: allocated
+@ m68030/dcache_test
+
+[68030: write allocation without WA]
+- } else if ((cacr_ & (CACR_WA | CACR_FD)) == CACR_WA) {
+- if (n == 4) c.store(la, tag, part);              // an aligned long word: allocated
++ } else if (!(cacr_ & CACR_FD)) {
++ if (n == 4) c.store(la, tag, part);              // an aligned long word: allocated
+@ m68030/dcache_test
+
+[68030: no allocation of an aligned long word]
+- if (n == 4) c.store(la, tag, part);              // an aligned long word: allocated
+- else c.valid &= ~bit; // smaller or misaligned: invalid
++ if (n == 4) (void)tag;
++ else c.valid &= ~bit; // smaller or misaligned: invalid
+@ m68030/dcache_test
+
+[68030: a smaller write of another tag keeps the entry]
+- else c.valid &= ~bit; // smaller or misaligned: invalid
+@ m68030/dcache_test
+
+[68030: the bus cycles of a write come before the cache]
+- plainWrite(la, n, part, fc, fast);
+- addr += (uint32_t)n;
++ addr += (uint32_t)n;
+@ m68030/dcache_test
+
+[68030: TAS's read fills nothing]
+- const bool fill = !(cacr_ & CACR_FD) && !xlatCi_ && cachable(pa, fc, false);
++ const bool fill = false;
+@ m68030/dcache_test
+
+[68030: TAS's read fills while frozen]
+- const bool fill = !(cacr_ & CACR_FD) && !xlatCi_ && cachable(pa, fc, false);
++ const bool fill = !xlatCi_ && cachable(pa, fc, false);
+@ m68030/dcache_test
+
+[68030: TAS's read ignores CIIN]
+- const bool fill = !(cacr_ & CACR_FD) && !xlatCi_ && cachable(pa, fc, false);
++ const bool fill = !(cacr_ & CACR_FD) && !xlatCi_;
+@ m68030/dcache_test
+
+[68030: a bus error in TAS's fill keeps the entry]
+- if (fill) c.valid &= ~((uint64_t)1 << s); // until the long word is complete (a bus error leaves it so)
+- const uint8_t v = bus_->tasRead(pa & busMask(), fc);
++ const uint8_t v = bus_->tasRead(pa & busMask(), fc);
+@ m68030/dcache_test
+
+[68030: TAS's fill keeps the operand byte of the old entry]
+- c.data[s] = (c.data[s] & ~(0xffu << shift)) | ((uint32_t)v << shift);
+- if (fillRest(la, fc, false, (uint8_t)(1u << off))) {
++ if (fillRest(la, fc, false, (uint8_t)(1u << off))) {
+= equivalent: TAS's write puts its byte into the entry right after (dcTas()), before anything can read it; and a 16- or 32-bit port reads that byte again in the fill
+
+[68030: TAS's fill keeps the other long words of another tag]
+- c.valid &= ~((uint64_t)0xf << (line * 4));
+- c.tag[line] = tag;
+- }
+- c.valid |= (uint64_t)1 << s;
+- }
+- }
+- return v;
++ c.tag[line] = tag;
++ }
++ c.valid |= (uint64_t)1 << s;
++ }
++ }
++ return v;
+@ m68030/dcache_test
+
+[68030: TAS's write does not invalidate another tag with WA]
+- else if ((cacr_ & (CACR_WA | CACR_FD)) == CACR_WA) c.valid &= ~((uint64_t)1 << s);
++ else if (false) c.valid &= ~((uint64_t)1 << s);
+@ m68030/dcache_test
+
+[68030: TAS ignores CIOUT for the data cache]
+- if (xlatCi_) return;
+- DirectCache<16, 4>& c = cache_.c030.data;
++ DirectCache<16, 4>& c = cache_.c030.data;
+@ m68030/dcache_test
+
+[68030: CD does not clear the data cache]
+- if (v & CACR_CD) cache_.c030.data.valid = 0;
+@ m68030/dcache_test
+
+[68030: CED does not clear the entry]
+- if (v & CACR_CED) cache_.c030.data.valid &= ~entry;
+@ m68030/dcache_test
+
+[68030: reset keeps the data cache]
+- if (model_ == Model::M68030) clear030(CACR_CI | CACR_CD);
++ if (model_ == Model::M68030) clear030(CACR_CI);
+@ m68030/dcache_test
 
 [68030: a cache hit ignores an ATC entry with B]
 - if (c.hit(addr, tag) && !(atcBad_ && atcBlocks(addr, fc))) return c.data[c.slot(addr)];
@@ -2265,27 +2510,27 @@
 @ m68030/icache_test
 
 [68030: CI clears only the first 16 long words]
-- if (v & 8) cache_.inst030.valid = 0;
-+ if (v & 8) cache_.inst030.valid &= ~(uint64_t)0xffff;
+- if (v & CACR_CI) cache_.c030.inst.valid = 0;
++ if (v & CACR_CI) cache_.c030.inst.valid &= ~(uint64_t)0xffff;
 @ m68030/icache_test
 
 [68030: CEI uses 4 bits of CAAR]
-- if (v & 4) cache_.inst030.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
-+ if (v & 4) cache_.inst030.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 15));
+- const uint64_t entry = (uint64_t)1 << ((caar_ >> 2) & 63);
++ const uint64_t entry = (uint64_t)1 << ((caar_ >> 2) & 15);
 @ m68030/icache_test
 
 [68030: setCacheDisabled() refused]
-- if (!core()->hasInstCache()) return false;
+- if (!core()->hasCacheDisable()) return false;
 + if (!core()->has020Cache()) return false;
 @ m68030/icache_test
 
 [68030: loadState() refuses CDIS]
-- if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020 && s.model != Model::M68030)
-+ if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020)
+- if (s.cacheDisabled && !m68020) return false;
++ if (s.cacheDisabled && (!m68020 || s.model == Model::M68030)) return false;
 @ m68030/icache_test
 
 [68030: a change of model to the 68030 clears CDIS]
-- if (!c->hasInstCache()) c->cacheDisabled_ = false; // CDIS: the models with a cache
+- if (!c->hasCacheDisable()) c->cacheDisabled_ = false; // CDIS: the 68020 and later
 + if (!c->has020Cache()) c->cacheDisabled_ = false;
 @ m68030/icache_test
 
@@ -2306,9 +2551,9 @@
 
 [68040: an address error keeps bit 0 of the address]
 - writeRestart<4>(sp + 8, addr & ~1u);
-- jumpVector(read<4>(vectorAddress(3)));
+- jumpVector(readVector(3));
 + writeRestart<4>(sp + 8, addr);
-+ jumpVector(read<4>(vectorAddress(3)));
++ jumpVector(readVector(3));
 @ m68040/model_test
 
 [68040: RTE to an odd address does not set S]
@@ -2329,7 +2574,8 @@
 
 [68040: reset leaves DTT1 enabled]
 - m.dtt1 &= ~(uint32_t)TT040_E;
-+
+- updateTranslate040();
++ updateTranslate040();
 @ m68040/model_test
 
 [68040: MOVEC has CAAR]
@@ -2346,7 +2592,9 @@
 
 [68040: MOVEC writes bits that a register does not have]
 - *reg = rn & bits;
+- updateTranslate040();
 + *reg = rn;
++ updateTranslate040();
 @ m68040/model_test
 
 [68040: MOVEC to the MSP ignores M]
@@ -2380,7 +2628,7 @@
 @ m68040/model_test
 
 [68040: a trace after a trap]
-- if (MODEL == 4 && vector != 9) noTrace_ = true;
+- if (MODEL >= 4 && vector != 9) noTrace_ = true;
 +
 @ m68040/model_test
 
@@ -2395,7 +2643,7 @@
 @ m68040/model_test
 
 [68040: CAS without a match does not write]
-- if (MODEL == 4) writeCycles<S, false>(addr, v, fcData());
+- if (MODEL >= 4) writeCycles<S, false>(addr, v, fcData());
 +
 @ m68040/model_test
 
@@ -2405,7 +2653,7 @@
 @ m68040/model_test
 
 [68040: MOVES keeps the program spaces]
-- if (MODEL == 4 && (fc == FC_USER_PROG || fc == FC_SUPER_PROG)) fc--;
+- if (MODEL >= 4 && (fc == FC_USER_PROG || fc == FC_SUPER_PROG)) fc--;
 +
 @ m68040/model_test
 
@@ -2425,8 +2673,8 @@
 @ m68040/model_test
 
 [68040: setModel() without the FPU]
-- return model != Model::M68040 || (c->unit040_ && c->fpu040_);
-+ return model != Model::M68040 || c->unit040_;
+- if (model == Model::M68040) return c->unit040_ && c->fpu040_;
++ if (model == Model::M68040) return c->unit040_;
 @ m68040/model_test
 
 [68040: set68040() on a 68040]
@@ -2456,8 +2704,8 @@
 @ m68040/model_test
 
 [68040: a failed CAS writes back to the user's data space]
-- if (MODEL == 4) writeCycles<S, false>(addr, v, fcData());
-+ if (MODEL == 4) writeCycles<S, false>(addr, v, 1);
+- if (MODEL >= 4) writeCycles<S, false>(addr, v, fcData());
++ if (MODEL >= 4) writeCycles<S, false>(addr, v, 1);
 @ m68040/model_test
 
 [68040: RTE of a frame $3 has no time of its own]
@@ -2466,8 +2714,10 @@
 @ m68040/model_test
 
 [68040: an address error takes the time of the instruction]
+- if (curOp_ == 0x4e73 && (old & 0xc000)) old |= 0x2000;
 - inGroup0_ = true; // a bus error from here on halts
 - faultTiming020(3);
++ if (curOp_ == 0x4e73 && (old & 0xc000)) old |= 0x2000;
 + inGroup0_ = true;
 @ m68040/model_test
 
@@ -3033,6 +3283,8 @@
 
 [MC68040 access error: takes the time of the instruction]
 - faultTiming020(2);
+- const uint32_t old = getSR();
++ const uint32_t old = getSR();
 @ m68040/access_error_test
 
 [MC68040: loadState() takes a failed fetch anywhere]
@@ -3056,7 +3308,7 @@
 @ m68040/access_error_test
 
 [MC68040 access error: a bit field of 5 bytes has the size of the bus cycle]
-- if ((undo040_ & UNDO_FIELD) && u.access_.addr != u.fieldAddr_ + 4) {
+- if ((undo040_ & UNDO_FIELD) && !push && u.access_.addr != u.fieldAddr_ + 4) {
 + if (false) {
 @ m68040/access_error_test
 
@@ -3097,7 +3349,7 @@
 @ m68040/access_error_test
 
 [MC68040: the vectors of reset are read from program space]
-- const int fc = MODEL == 4 ? FC_SUPER_DATA : FC_SUPER_PROG;
+- const int fc = MODEL >= 4 ? FC_SUPER_DATA : FC_SUPER_PROG;
 + const int fc = FC_SUPER_PROG;
 @ m68040/access_error_test
 
@@ -3126,7 +3378,7 @@
 @ m68040/fpu_core_test
 
 [MC68040: a PC-relative operand is read from program space]
-- int fc = prog && MODEL != 4 ? fcProg() : fcData();
+- int fc = prog && MODEL < 4 ? fcProg() : fcData();
 + int fc = prog ? fcProg() : fcData();
 @ m68040/access_error_test
 
@@ -3211,13 +3463,13 @@
 @ m68040/mmu_test
 
 [MC68040 MMU: U of a table descriptor is not written after a bus error]
-- if (used && !tryWrite040(usedAt, used, 4, FC_SUPER_DATA, true)) ok = false;
-+ if (used && ok && !tryWrite040(usedAt, used, 4, FC_SUPER_DATA, true)) ok = false;
+- if (used && !walkWrite040(usedAt, used)) ok = false;
++ if (used && ok && !walkWrite040(usedAt, used)) ok = false;
 @ m68040/mmu_test
 
 [MC68040 MMU: a bus error in the write of U is ignored]
-- if (used && !tryWrite040(usedAt, used, 4, FC_SUPER_DATA, true)) ok = false;
-+ if (used) tryWrite040(usedAt, used, 4, FC_SUPER_DATA, true);
+- if (used && !walkWrite040(usedAt, used)) ok = false;
++ if (used) walkWrite040(usedAt, used);
 @ m68040/mmu_test
 
 [MC68040 MMU: UDT 1 is resident]
@@ -3261,8 +3513,10 @@
 @ m68040/mmu_test
 
 [MC68040 MMU: the second page is the one after the first]
-- return translate040(addr + room, fc, write, u.physical_[1]) ? 0 :
-+ return (u.physical_[1] = u.physical_[0] + room, true) ? 0 :
+- if (translate040(addr + room, fc, write, u.physical_[1], u.mode_[1])) return 0;
++ u.physical_[1] = u.physical_[0] + room;
++ u.mode_[1] = u.mode_[0];
++ if (size) return 0;
 @ m68040/mmu_test
 
 [MC68040 MMU: MA is not set]
@@ -3425,7 +3679,9 @@
 @ m68040/mmu_test
 
 [MC68040 MMU: PTEST of a transparent address keeps the entry]
+- int i = slot040(la, fc, hit);
 - if (hit) {
++ int i = slot040(la, fc, hit);
 + if (hit && !transparent) {
 @ m68040/mmu_test
 
@@ -3471,3 +3727,770 @@
 + }
 + pc_ = r.pc;
 @ m68040/mmu_test
+
+[MC68040 caches: an instruction line fill takes the time of data cycles]
+- t020_.fetching = true;
+- allocate040(1, old, pa & ~7u, fc, true);
++ allocate040(1, old, pa & ~7u, fc, true);
+@ m68040/cache_test
+
+[MC68040 caches: a failed push has no address in write-back 1]
+- if (a.why & M68040Unit::PUSH) frame[10] = a.addr;
+@ m68040/cache_test
+
+[MC68040 caches: a tag ignores the page]
+- const uint32_t key = (pa & M68040Unit::LINE_TAG) | M68040Unit::LINE_VALID;
+- for (int i = set; i < set + 4; i++)
+- if ((tags[i] & (M68040Unit::LINE_TAG | M68040Unit::LINE_VALID)) == key) return i;
++ const uint32_t key = (pa & 0xffff0000u) | M68040Unit::LINE_VALID;
++ for (int i = set; i < set + 4; i++)
++ if ((tags[i] & (0xffff0000u | M68040Unit::LINE_VALID)) == key) return i;
+@ m68040/cache_test
+
+[MC68040 caches: a full set is assumed: the counter before the invalid lines]
+- if (!(u.cacheTag_[cache][i] & M68040Unit::LINE_VALID)) return i;
+@ m68040/cache_test
+
+[MC68040 caches: the counter never chooses another line]
+- return set + (u.cacheCounter_[cache] & 3);
++ return set;
+@ m68040/cache_test
+
+[MC68040 caches: a push of one long word writes the line]
+- if (!(dirty & (dirty - 1))) {
++ if (!dirty) {
+@ m68040/cache_test
+
+[MC68040 caches: a push of two long words writes one]
+- if (!(dirty & (dirty - 1))) {
++ if (dirty != M68040Unit::LINE_DIRTY) {
+@ m68040/cache_test
+
+[MC68040 caches: a noncachable hit leaves the line]
+- unit040_->cacheTag_[0][i] = 0;
+- return tryPush040();
++ return tryPush040();
+@ m68040/cache_test
+
+[MC68040 caches: a write to two long words makes one dirty]
+- return M68040Unit::LINE_D0 * 3 << w;
++ return M68040Unit::LINE_D0 << w;
+@ m68040/cache_test
+
+[MC68040 caches: a line fill starts at long word 0]
+- const uint32_t a = (pa & ~15u) | ((pa + n) & 12);
++ const uint32_t a = (pa & ~15u) | n;
+@ m68040/cache_test
+
+[MC68040 caches: an instruction line starts at the long word]
+- allocate040(1, old, pa & ~7u, fc, true);
++ allocate040(1, old, pa, fc, true);
+@ m68040/cache_test
+
+[MC68040 caches: a failed fill keeps the clean old line]
+- if (!(u.cacheTag_[cache][i] & M68040Unit::LINE_DIRTY)) u.cacheTag_[cache][i] = 0;
+@ m68040/cache_test
+
+[MC68040 caches: a failed fill loses the dirty old line]
+- if (!(u.cacheTag_[cache][i] & M68040Unit::LINE_DIRTY)) u.cacheTag_[cache][i] = 0;
++ u.cacheTag_[cache][i] = 0;
+@ m68040/cache_test
+
+[MC68040 caches: cache inhibit is ignored]
+- const bool keep = !inhibited040(pa & ~3u, fc, p != nullptr);
++ const bool keep = true;
+@ m68040/cache_test
+
+[MC68040 caches: cacheInhibit() gets the address of the operand]
+- const bool keep = !inhibited040(pa & ~3u, fc, p != nullptr);
++ const bool keep = !inhibited040(pa, fc, p != nullptr);
+@ m68040/cache_test
+
+[MC68040 caches: BusClass::cacheInhibit 1 inhibits]
+- return inhibit == 2;
++ return true;
+@ m68040/cache_test
+
+[MC68040 caches: cacheInhibit() is asked on fast pages]
+- return !fastPage && bus_->cacheInhibit(pa, fc);
++ return bus_->cacheInhibit(pa, fc);
+@ m68040/cache_test
+
+[MC68040 caches: any bus error of a fill is one of the operand]
+- if (u.fillCount_ < ((int)(at & 3) + n + 3) >> 2) group0(2, u.access_.addr, false, fc);
++ if (!kept && u.fillCount_ < 4) group0(2, u.access_.addr, false, fc);
+@ m68040/cache_test
+
+[MC68040 caches: the second long word of an operand is not checked]
+- if (u.fillCount_ < ((int)(at & 3) + n + 3) >> 2) group0(2, u.access_.addr, false, fc);
++ if (u.fillCount_ < 1) group0(2, u.access_.addr, false, fc);
+@ m68040/cache_test
+
+[MC68040 caches: a copyback write ignores the bus error of its long word]
+- } else if (u.fillCount_ < ((int)(at & 3) + n + 3) >> 2) {
++ } else if (u.fillCount_ < 0) {
+@ m68040/cache_test
+
+[MC68040 caches: a locked read hits]
+- if (mode >= M68040Unit::NONCACHABLE || busLocked_) {
+- if (i >= 0 && !dropLine040(i)) pushFault040();
++ if (mode >= M68040Unit::NONCACHABLE) {
++ if (i >= 0 && !dropLine040(i)) pushFault040();
+@ m68040/cache_test
+
+[MC68040 caches: the read of an exception makes a line]
+- } else if (!allocate) {
+- part = readPart040(pa, n, fc, fast);
+- } else {
++ } else {
+@ m68040/cache_test
+
+[MC68040 caches: an exception frame makes a line]
+- const bool exception = inGroup0_ || (undo040_ & UNDO_SYSTEM);
++ const bool exception = false;
+@ m68040/cache_test
+
+[MC68040 caches: the frame of an access error makes a line]
+- const bool exception = inGroup0_ || (undo040_ & UNDO_SYSTEM);
++ const bool exception = (undo040_ & UNDO_SYSTEM) != 0;
+@ m68040/cache_test
+
+[MC68040 caches: a write-through hit does not change the line]
+- if (i >= 0) setLineBytes040(u.cacheData_[0][i], at, n, part);
+@ m68040/cache_test
+
+[MC68040 caches: a copyback write does not make the line dirty]
+- u.cacheTag_[0][i] |= setLineBytes040(u.cacheData_[0][i], at, n, part);
++ setLineBytes040(u.cacheData_[0][i], at, n, part);
+@ m68040/cache_test
+
+[MC68040 caches: a copyback write goes to memory too]
+- memory = false;
+@ m68040/cache_test
+
+[MC68040 caches: the push error of a write is lost]
+- if (made && !tryPush040()) return left > 0 ? Written::PUSH_FIRST : Written::PUSHED;
++ if (made) (void)tryPush040();
+@ m68040/cache_test
+
+[MC68040 caches: a push error in a write over two lines: the rest is lost]
+- return left > 0 ? Written::PUSH_FIRST : Written::PUSHED;
++ return Written::PUSHED;
+@ m68040/cache_test
+
+[MC68040 caches: an instruction whose long word failed runs]
+- if (u.fillCount_ <= (w & 1)) return false;
+@ m68040/cache_test
+
+[MC68040 caches: a table search does not see the data cache]
+- d = u.cacheData_[0][i][(pa >> 2) & 3];
+- return true;
+@ m68040/cache_test
+
+[MC68040 caches: a locked table search does not push]
+- takeLine040(i);
+- if (!tryPush040()) return false;
+- u.cacheTag_[0][i] = 0;
++ u.cacheTag_[0][i] = 0;
+@ m68040/cache_test
+
+[MC68040 caches: a locked table search leaves the line]
+- if (!tryPush040()) return false;
+- u.cacheTag_[0][i] = 0;
++ if (!tryPush040()) return false;
+@ m68040/cache_test
+
+[MC68040 caches: a locked table search goes on after a push error]
+- if (!tryPush040()) return false;
+- u.cacheTag_[0][i] = 0;
++ (void)tryPush040();
++ u.cacheTag_[0][i] = 0;
+@ m68040/cache_test
+
+[MC68040 caches: the M bit is not written to the line of a descriptor]
+- if (i >= 0) u.cacheData_[0][i][(pa >> 2) & 3] = d;
+@ m68040/cache_test
+
+[MC68040 caches: a push error in a write over two pages: the rest is lost]
+- else if (rest && w == Written::PUSHED)
+- w = Written::PUSH_FIRST;
+@ m68040/cache_test
+
+[MC68040 caches: a restarted write goes on with the second page after a bus error]
+- if (rest && w == Written::DONE) w = writeData040(u.physical_[1], a.value, rest, a.fc, true, u.mode_[1]);
++ if (rest) w = writeData040(u.physical_[1], a.value, rest, a.fc, true, u.mode_[1]);
+@ m68040/cache_test
+
+[MC68040 caches: after a push error, the second byte of UNPK is lost]
+- if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
++ if (size == 8) {
+@ m68040/cache_test
+
+[MC68040 caches: after a push error, 3 bytes of a bit field are written as such]
+- const int size = first == 2 ? 4 : 5 - first;
++ const int size = 5 - first;
+@ m68040/cache_test
+
+[MC68040 caches: the frame of a push error has a write-back 1]
+- u.writes_[0].why & M68040Unit::PUSH ? nullptr : &u.writes_[0], two ? &u.writes_[1] : nullptr);
++ &u.writes_[0], two ? &u.writes_[1] : nullptr);
+@ m68040/cache_test
+
+[MC68040 caches: the frame of a push error has no PD0 to PD3]
+- for (int i = 0; i < 4; i++) frame[11 + i] = unit040_->failedPush_[i];
++ (void)0;
+@ m68040/cache_test
+
+[MC68040 caches: a push error in an instruction that starts again has a write-back 1]
+- const bool writeBack = u.access_.write && !system && !push && !(u.access_.why & M68040Unit::ONLY_CHECKED) &&
++ const bool writeBack = u.access_.write && !system && !(u.access_.why & M68040Unit::ONLY_CHECKED) &&
+@ m68040/cache_test
+
+[MC68040 caches: SIZE of a push error is the other one]
+- if (a.why & M68040Unit::PUSH) return a.size == 4 ? 0 : 0x60;
++ if (a.why & M68040Unit::PUSH) return a.size == 4 ? 0x60 : 0;
+@ m68040/cache_test
+
+[MC68040 caches: loadState() keeps the lines]
+- if (model_ == Model::M68040) unit040_->clearCaches();
++ (void)0;
+@ m68040/cache_test
+
+[MC68040 caches: each bus cycle of a push takes the time of two]
+- v = u.push_[(a >> 2) & 3];
+- chargeCycle(c, 4, true);
++ v = u.push_[(a >> 2) & 3];
++ chargeCycle(c, 4, true);
++ chargeCycle(c, 4, true);
+@ m68040/cache_test
+
+[MC68030 caches: loadState() keeps the entries]
+- if (model_ == Model::M68030) clear030(CACR_CD | CACR_CI);
++ (void)0;
+@ m68030/dcache_test
+
+[MC68030 caches: loadState() keeps the instruction cache]
+- if (model_ == Model::M68030) clear030(CACR_CD | CACR_CI);
++ if (model_ == Model::M68030) clear030(CACR_CD);
+@ m68030/dcache_test
+
+[MC68030 caches: loadState() keeps the data cache]
+- if (model_ == Model::M68030) clear030(CACR_CD | CACR_CI);
++ if (model_ == Model::M68030) clear030(CACR_CI);
+@ m68030/dcache_test
+
+[MC68040 cache instructions: CINVL ignores the tag]
+- const uint32_t mask = scope == 1 ? ~15u :
++ const uint32_t mask = scope == 1 ? 0 :
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CPUSHP has pages of 4 KB only]
+- scope == 2 ? ~(pageSize040() - 1) : 0;
++ scope == 2 ? ~0xfffu : 0;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CINVA and CPUSHA take one page]
+- scope == 2 ? ~(pageSize040() - 1) : 0;
++ ~(pageSize040() - 1);
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CINV and CPUSH of one cache take both]
+- if (!(op & (0x40 << cache))) continue;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CINV pushes]
+- if (cache == 0 && (op & 0x20)) {
++ if (cache == 0) {
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CPUSH does not push]
+- if (cache == 0 && (op & 0x20)) {
++ if (false) {
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CPUSH goes on after a bus error]
+- if (!dropLine040(i)) pushFault040();
+- } else {
+- u.cacheTag_[cache][i] = 0;
++ (void)dropLine040(i);
++ } else {
++ u.cacheTag_[cache][i] = 0;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CINV and CPUSH in user mode]
+- if (!sflag_) return privilegeViolation();
+- M68040Unit& u = *unit040_;
+- const uint32_t addr = a_[op & 7];
+- const int scope
++ M68040Unit& u = *unit040_;
++ const uint32_t addr = a_[op & 7];
++ const int scope
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CPUSH does not fetch the next words again]
+- u.cacheTag_[cache][i] = 0;
+- }
+- }
+- }
+- refetch();
++ u.cacheTag_[cache][i] = 0;
++ }
++ }
++ }
++ prefetch();
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: scope 00 of CINV and CPUSH is an instruction]
+- if ((op & 0xff00) == 0xf400 && (op & 0x18) != 0)
++ if ((op & 0xff00) == 0xf400)
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: $F628 is a MOVE16]
+- if (op >= 0xf600 && op < 0xf628)
++ if (op >= 0xf600 && op < 0xf629)
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 does not see the data cache]
+- const int i = dataCache040() ? findLine040(0, pa) : -1;
+- if (dataCache040() && mode
++ const int i = -1;
++ if (dataCache040() && mode
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 from a noncachable page does not push]
+- if (i >= 0 && !dropLine040(i)) pushFault040();
+- u.access_.why
++ u.access_.why
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 leaves the line of its destination]
+- if (old >= 0) u.cacheTag_[0][old] = 0;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 writes from long word 0 on]
+- u.pushAddr_ = pa;
+- u.pushSize_ = 16;
++ u.pushAddr_ = pa & ~15u;
++ u.pushSize_ = 16;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: a failed write of MOVE16 is lost]
+- if (!tryPush040(fc)) addWrite040(to, 16, 0, fc, M68040Unit::LINE);
++ (void)tryPush040(fc);
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 writes with function code 5 only]
+- if (!tryPush040(fc)) addWrite040(to, 16, 0, fc, M68040Unit::LINE);
++ if (!tryPush040()) addWrite040(to, 16, 0, fc, M68040Unit::LINE);
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 (An)+,(An)+ adds 32]
+- if (y != x) a_[y] += 16;
++ a_[y] += 16;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 (Ay),(xxx).L adds 16]
+- if (!(op & 0x10)) a_[x] += 16;
++ a_[x] += 16;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: the frame of a failed MOVE16 has no data]
+- for (int n = 0; n < 4; n++) u.failedPush_[n] = u.fill_[n];
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: a page fault of MOVE16 has no write-back 2]
+- writeBack || move16 ? &u.access_ : nullptr
++ writeBack ? &u.access_ : nullptr
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: the SSW of MOVE16 has the size of a long word]
+- if (a.why & M68040Unit::LINE) return 0x68 | a.fc;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: the two cache bits of CINV and CPUSH are swapped]
+- if (!(op & (0x40 << cache))) continue;
++ if (!(op & (0x80 >> cache))) continue;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: the absolute forms of MOVE16 copy the other way]
+- if (op & 8)
+- copyLine040(addr, a_[x]);
++ if (!(op & 8))
++ copyLine040(addr, a_[x]);
+@ m68040/cache_ops_test
+
+# Only the random operations notice these four
+[MC68040 cache instructions: MOVE16 leaves the fourth line of a set]
+- if (old >= 0) u.cacheTag_[0][old] = 0;
++ if (old >= 0 && (old & 3) != 3) u.cacheTag_[0][old] = 0;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 does not see the fourth line of a set]
+- const int i = dataCache040() ? findLine040(0, pa) : -1;
++ int i = dataCache040() ? findLine040(0, pa) : -1;
++ if ((i & 3) == 3) i = -1;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: CPUSH leaves the fourth line of a set]
+- if (cache == 0 && (op & 0x20)) {
++ if (cache == 0 && (op & 0x20)) {
++ if ((i & 3) == 3) continue;
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: a failed MOVE16 write of a line from the cache loses PD3]
+- if (!tryPush040(fc)) addWrite040(to, 16, 0, fc, M68040Unit::LINE);
++ if (!tryPush040(fc)) {
++ if (i >= 0) u.failedPush_[3] = 0;
++ addWrite040(to, 16, 0, fc, M68040Unit::LINE);
++ }
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 and CPUSH take no time for their writes]
+- t.data++;
+- if (write)
++ if (!write) t.data++;
++ if (write)
+@ m68040/cache_ops_test
+
+# ---- The MC68060 as a model (#186) ----
+
+[MC68060: an unknown MOVEC code in user mode is a privilege violation]
+- default: return opIllegal(op);
+- }
+- if (!sflag_) return privilegeViolation();
+- readExt();
++ default: return sflag_ ? opIllegal(op) : privilegeViolation();
++ }
++ if (!sflag_) return privilegeViolation();
++ readExt();
+@ m68060/registers_test
+
+[MC68060: MOVEC PCR gives the bits that can be written only]
+- rn = reg == &u.pcr_ ? pcr060() : *reg;
++ rn = *reg;
+@ m68060/registers_test
+
+[MC68060: MOVEC writes bits that a register does not have]
+- if (op & 1)
+-     *reg = rn & bits;
++ if (op & 1)
++     *reg = rn;
+@ m68060/registers_test
+
+[MC68060: MOVEC writes the MMU registers in another order]
+- case 0x006: reg = &m.dtt0, bits = TT040_BITS; break;
+- case 0x007: reg = &m.dtt1, bits = TT040_BITS; break;
+- case 0x008:
++ case 0x006: reg = &m.dtt1, bits = TT040_BITS; break;
++ case 0x007: reg = &m.dtt0, bits = TT040_BITS; break;
++ case 0x008:
+@ m68060/registers_test
+
+[MC68060: CACR keeps CUBC]
+- Model::M68060 ? 0xf880e000u
++ Model::M68060 ? 0xf8a0e000u
+@ m68060/registers_test
+
+[MC68060: TC has bit 0]
+- TC060_BITS = 0xfffeu
++ TC060_BITS = 0xffffu
+@ m68060/registers_test
+
+[MC68060: the PCR has bit 2]
+- PCR060_BITS = 0x83u
++ PCR060_BITS = 0x87u
+@ m68060/registers_test
+
+[MC68060: the revision is not in the PCR]
+- return PCR060_MC68060 | (uint32_t)unit060_->revision_ << 8 | unit060_->pcr_;
++ return PCR060_MC68060 | unit060_->pcr_;
+@ m68060/registers_test
+
+[MC68060: setControl060Registers() takes another identification]
+- if ((r.pcr & PCR060_ID) != (pcr060() & PCR060_ID)) return false;
+@ m68060/registers_test
+
+[MC68060: setControlRegisters() ignores an MSP]
+- if (oneSsp() && (r.caar | r.msp) != 0) return false;
++ if (oneSsp() && r.caar != 0) return false;
+@ m68060/registers_test
+
+[MC68060: setControlRegisters() writes A7 in user mode]
+- (sflag_ ? a_[7] : inactiveSp_) = r.isp;
++ a_[7] = r.isp;
+@ m68060/registers_test
+
+[MC68060: loadState() takes T0 and a second SSP]
+- if (s.model == Model::M68060 && (s.copState != COP_NONE || s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
++ if (s.model == Model::M68060 && (s.copState != COP_NONE || s.caar != 0)) return false;
+@ m68060/registers_test
+
+[MC68060: loadState() takes interruptHeld for another model]
+- if (s.version >= 6 && s.interruptHeld && s.model != Model::M68060) return false;
+@ m68060/registers_test
+
+[MC68060: the saved state has not that an interrupt waits]
+- interruptHeld_ = s.version >= 6 && s.interruptHeld;
++ interruptHeld_ = false;
+@ m68060/registers_test
+
+[MC68060: setModel() keeps T0 and the second SSP]
+- if (c->oneSsp()) c->t0flag_ = false, c->otherSsp_ = c->caar_ = 0;
+@ m68060/registers_test
+
+[MC68060: setModel() keeps that an interrupt waits]
+- c->interruptHeld_ = false;
+@ m68060/exceptions_test
+
+[MC68060: setModel() keeps the registers of the unit]
+- if (model == Model::M68060) coreAs<6>(storage)->powerOn060();
+@ m68060/registers_test
+
+[MC68060: setModel() without the FPU]
+- if (model == Model::M68060) return c->unit060_ && c->fpu060_;
++ if (model == Model::M68060) return c->unit060_;
+@ m68060/registers_test
+
+[MC68060: set68060() on a 68060]
+- if (model_ == Model::M68060) return false;
+- unit060_ = unit;
++ unit060_ = unit;
+@ m68060/registers_test
+
+[MC68060: reset keeps P of TC]
+- m.tc = 0;
++ m.tc &= 0x7fffu;
+@ m68060/registers_test
+
+[MC68060: reset leaves ITT1 enabled]
+- Mmu060Registers& m = unit060_->mmu_;
+- m.tc = 0;
+- m.itt0 &= ~(uint32_t)TT040_E;
+- m.itt1 &= ~(uint32_t)TT040_E;
++ Mmu060Registers& m = unit060_->mmu_;
++ m.tc = 0;
++ m.itt0 &= ~(uint32_t)TT040_E;
+@ m68060/registers_test
+
+[MC68060: reset keeps BUSCR]
+- unit060_->buscr_ = unit060_->pcr_ = 0;
+- interruptHeld_ = true;
++ unit060_->pcr_ = 0;
++ interruptHeld_ = true;
+@ m68060/registers_test
+
+[MC68060: an interrupt before the first instruction after reset]
+- unit060_->buscr_ = unit060_->pcr_ = 0;
+- interruptHeld_ = true;
++ unit060_->buscr_ = unit060_->pcr_ = 0;
+@ m68060/exceptions_test
+
+[MC68060: an interrupt before a handler's first instruction]
+- if (MODEL == 6) { // no interrupt before
+-     interruptHeld_ = true;
+-     updateAttention();
+- }
+@ m68060/exceptions_test
+
+[MC68060: no interrupt at all in a handler]
+- if (held) {
+-     interruptHeld_ = false;
+-     updateAttention();
+- }
+@ m68060/exceptions_test
+
+[MC68060: an interrupt keeps M]
+- if (MODEL == 6) mflag_ = false;
+@ m68060/exceptions_test
+
+[MC68060: SR bit 12 of an instruction does not reach M]
+- if (MODEL == 6)
+-     mflag_ = (sr & 0x1000) != 0;
+- else if (MODEL >= 2)
++ if (MODEL == 6) {
++ } else if (MODEL >= 2)
+@ m68060/registers_test
+
+[MC68060: a trace exception after a trap]
+- if (MODEL >= 4 && vector != 9) noTrace_ = true;
++ if (MODEL == 4 && vector != 9) noTrace_ = true;
+@ m68060/exceptions_test
+
+[MC68060: RTE takes format $1]
+- sizes[16] = {8, 0, 12, 12, 16,
++ sizes[16] = {8, 8, 12, 12, 16,
+@ m68060/exceptions_test
+
+[MC68060: RTE of a frame $4 leaves 4 bytes]
+- sizes[16] = {8, 0, 12, 12, 16,
++ sizes[16] = {8, 0, 12, 12, 12,
+@ m68060/exceptions_test
+
+[MC68060: RTE looks at the PC before the format]
+- const uint32_t sp = a_[7];
+- const uint32_t lo = read<4>(sp + 4); // PC low word, format word
++ const uint32_t sp = a_[7];
++ const uint32_t lo = read<4>(sp + 4);
++ if (lo >> 16 & 1) addressError((read<4>(sp) << 16 | lo >> 16), false, true);
+@ m68060/exceptions_test
+
+[MC68060: RTE to an odd address pops the frame]
+- if (pc & 1) addressError(pc, false, true);
+- a_[7] = sp + sizes[format];
++ a_[7] = sp + sizes[format];
++ if (pc & 1) addressError(pc, false, true);
+@ m68060/exceptions_test
+
+[MC68060: RTE to an odd address loads the SR]
+- if (pc & 1) addressError(pc, false, true);
+- a_[7] = sp + sizes[format];
++ if (pc & 1) setSR((uint16_t)(hi >> 16)), addressError(pc, false, true);
++ a_[7] = sp + sizes[format];
+@ m68060/exceptions_test
+
+[MC68060: an address error stacks the odd address]
+- write<4>(sp + 8, addr & ~1u);
+- jumpVector(read<4>(vectorAddress(3)));
+- faultPcSet_ = false;
+- inGroup0_ = false;
+- YAC68K_LONGJMP(abort_, 1);
+- }
+- 
+- // A bus error
++ write<4>(sp + 8, addr);
++ jumpVector(read<4>(vectorAddress(3)));
++ faultPcSet_ = false;
++ inGroup0_ = false;
++ YAC68K_LONGJMP(abort_, 1);
++ }
++ 
+@ m68060/exceptions_test
+
+[MC68060: DBcc to an odd address as on the 68020]
+- if (MODEL >= 4) return dbcc040(op);
++ if (MODEL == 4) return dbcc040(op);
+@ m68060/exceptions_test
+
+[MC68060: PTESTR is privileged]
+- if ((op & 0xffe0) == 0xf500 || (op & 0xffb8) == 0xf588) return true;
++ if ((op & 0xffe0) == 0xf500 || (op & 0xffb8) == 0xf588 || (op & 0xfff8) == 0xf568) return true;
+@ m68060/exceptions_test
+
+[MC68060: PLPAR is a line F word]
+- if ((op & 0xffe0) == 0xf500 || (op & 0xffb8) == 0xf588) return true;
++ if ((op & 0xffe0) == 0xf500 || (op & 0xfff8) == 0xf588) return true;
+@ m68060/exceptions_test
+
+[MC68060: CINV and CPUSH with scope 0 are privileged]
+- if ((op & 0xff00) == 0xf400) return (op & 0x18) != 0;
++ if ((op & 0xff00) == 0xf400) return true;
+@ m68060/exceptions_test
+
+[MC68060: FRESTORE has -(An)]
+- return alterable || mode == 3 || (mode == 7 && (reg == 2 || reg == 3));
++ return alterable || mode == 3 || mode == 4 || (mode == 7 && (reg == 2 || reg == 3));
+@ m68060/exceptions_test
+
+[MC68060: BKPT runs the word of the answer]
+- if (MODEL >= 4) return bkpt040(op);
++ if (MODEL == 4) return bkpt040(op);
+@ m68060/exceptions_test
+
+[MC68040 snooping: cacheSnoopRead() writes the clean long words too]
+- if (!(tag & (M68040Unit::LINE_D0 << n))) continue;
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopRead() leaves the line dirty]
+- unit040_->cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopRead() does not see a bus error]
+- return false;
+- }
+- unit040_->snoopAbort_ = &here;
++ return true;
++ }
++ unit040_->snoopAbort_ = &here;
+@ m68040/snoop_test
+
+[MC68040 snooping: a bus error leaves the jmp_buf of the snoop behind]
+- unit040_->snoopAbort_ = outer;
+- return false;
++ return false;
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopWrite() makes lines invalid after a bus error]
+- pass <= (write ? 2 : 0) && ok; pass++
++ pass <= (write ? 2 : 0); pass++
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopWrite() leaves the instruction cache]
+- pass <= (write ? 2 : 0) && ok; pass++
++ pass <= (write ? 1 : 0) && ok; pass++
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopRead() makes the lines invalid]
+- pass <= (write ? 2 : 0) && ok; pass++
++ pass <= 2 && ok; pass++
+@ m68040/snoop_test
+
+[MC68040 snooping: a range of 64 lines and more looks at one set less]
+- n < lines && n < 64; n++
++ n < lines && n < 63; n++
+@ m68040/snoop_test
+
+[MC68040 snooping: a range past the end goes on at 0]
+- length - 1 > ~addr ? 0xffffffffu : addr + (length - 1);
++ addr + (length - 1);
+@ m68040/snoop_test
+
+[MC68040 snooping: a snoop takes lines of other addresses]
+- if (!(tag & M68040Unit::LINE_VALID) || (line | 15) < addr || line > last) continue;
++ if (!(tag & M68040Unit::LINE_VALID)) continue;
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopWrite() writes a line that it overwrites]
+- else if ((tag & M68040Unit::LINE_DIRTY) && !(write && line >= addr && (line | 15) <= last))
++ else if (tag & M68040Unit::LINE_DIRTY)
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopWrite() loses the end of a line]
+- && !(write && line >= addr && (line | 15) <= last))
++ && !(write && line >= addr))
+@ m68040/snoop_test
+
+[MC68040 snooping: cacheSnoopWrite() loses the start of a line]
+- && !(write && line >= addr && (line | 15) <= last))
++ && !(write && (line | 15) <= last))
+@ m68040/snoop_test
+
+[MC68040 snooping: a snoop stops at the first bus error]
+- ok = snoopPush040(i) && ok;
++ ok = ok && snoopPush040(i);
+@ m68040/snoop_test
+
+[MC68040 snooping: a snoop forgets a bus error]
+- ok = snoopPush040(i) && ok;
++ ok = snoopPush040(i);
+@ m68040/snoop_test
+
+[MC68040 snooping: CDIS leaves the data cache on]
+- return (cacr_ & CACR040_DE) && !cacheDisabled_;
++ return cacr_ & CACR040_DE;
+@ m68040/snoop_test
+
+[MC68040 snooping: CDIS leaves the instruction cache on]
+- return (cacr_ & CACR040_IE) && !cacheDisabled_;
++ return cacr_ & CACR040_IE;
+@ m68040/snoop_test
+
+[MC68040 snooping: the end of CDIS does not reach the fast path]
+- if (core()->model_ == Model::M68040) core()->updateSlow040();
+@ m68040/snoop_test
+
+[MC68040 snooping: a bus error in a snoop ends the table search]
+- if (MODEL == 4 && unit040_->snoopAbort_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
++ if (MODEL == 4 && unit040_->snoopAbort_ && !inWalk_)
++ YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
++ if (MODEL == 4) unit040_->snoopAbort_ = nullptr;
+@ m68040/snoop_test

@@ -397,13 +397,15 @@ static H decodeLineE(uint16_t op) {
     return left ? shiftRegType<true>(type, sz) : shiftRegType<false>(type, sz);
 }
 
-// The line F instructions of the 68040 that are privileged: in user mode a privilege violation (UM40 8-9; PRM section
-// 6). PFLUSH $F500-$F51F, PTEST $F548-$F54F and $F568-$F56F (src/m68040_mmu.inc), CINV and CPUSH with a scope (bits
-// 4-3) other than 00, which UM40 9-20 gives to line F. FSAVE and FRESTORE are in decodeFp040()
-static H decodePrivileged040(uint16_t op) {
+// The instructions of the 68040 for its MMUs and caches: MOVE16 $F600-$F627, and those that are privileged: in user
+// mode a privilege violation (UM40 8-9; PRM section 6). PFLUSH $F500-$F51F, PTEST $F548-$F54F and $F568-$F56F
+// (src/m68040_mmu.inc), CINV and CPUSH (src/m68040_cache.inc) with a scope (bits 4-3) other than 00, which UM40 9-20
+// gives to line F. FSAVE and FRESTORE are in decodeFp040()
+static H decodeCache040(uint16_t op) {
     if ((op & 0xffe0) == 0xf500) return &C::template thunk<&C::opPflush040>;
     if ((op & 0xffd8) == 0xf548) return &C::template thunk<&C::opPtest040>;
-    if ((op & 0xff00) == 0xf400 && (op & 0x18) != 0) return &C::template thunk<&C::opPrivileged040>;
+    if ((op & 0xff00) == 0xf400 && (op & 0x18) != 0) return &C::template thunk<&C::opCache040>;
+    if (op >= 0xf600 && op < 0xf628) return &C::template thunk<&C::opMove16>;
     return nullptr;
 }
 
@@ -447,7 +449,7 @@ static H decodeFp060(uint16_t op) {
 // none of them, and types 6 and 7, take the line F exception without any access to a coprocessor
 static H decodeLineF(uint16_t op) {
     if (MODEL == 4 && (op & 0x0e00) == 0x0200) return decodeFp040(op);
-    if (MODEL == 4) return decodePrivileged040(op);
+    if (MODEL == 4) return decodeCache040(op);
     if (MODEL == 6 && (op & 0x0e00) == 0x0200) return decodeFp060(op);
     if (MODEL == 6 && op == 0xf800) return &C::template thunk<&C::opLpstop060>;
     if (MODEL == 6) return C::privileged060(op) ? &C::template thunk<&C::opPrivileged060> : nullptr;
