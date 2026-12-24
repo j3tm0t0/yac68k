@@ -503,6 +503,9 @@ void check(Model& m, uint16_t op, int set, const Outcome& ref) {
         want.r.sr = (uint16_t)((s.sr & 0x071f) | 0x2000);
         want.r.pc = HANDLERS + 4 * 61;
         want.before = SSP;
+        want.frameKnown = true; // the SR before, the PC of the MOVEP (UM60 8-8)
+        want.frameSr = s.sr;
+        want.framePc = CODE;
     }
     same(m, op, set, got, want, undefinedFlags(op, ref));
 }

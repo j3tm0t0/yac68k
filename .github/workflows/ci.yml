@@ -41,10 +41,6 @@ jobs:
           cd build
           ctest --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
-      - name: The script of the mutation check works (the mutations are run by hand, docs/testing.md)
-        # it does not depend on the processor
-        if: matrix.os != 'ubuntu-24.04-arm'
-        run: tests/mutation/run.py --check
       - name: With the 68010 (YAC68K_WITH_68010, off by default)
         run: |
           set -o pipefail
@@ -454,9 +450,21 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # The script of the mutation check works and every entry applies (docs/testing.md); it builds and runs all tests once
+  mutation-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest] # it does not depend on the processor
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: tests/mutation/run.py --check
+
   # Required check for branch protection, together with "coverage": fails unless every job above succeeded.
   ci-ok:
-    needs: [build, sanitizers-68010, sst, fpu-oracle, sanitizers, coverage, windows]
+    needs: [build, mutation-check, sanitizers-68010, sst, fpu-oracle, sanitizers, coverage, windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15
