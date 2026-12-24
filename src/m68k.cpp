@@ -64,6 +64,9 @@ void clearMissing(detail::CpuCore* c) {
     // nothing of a dialog half done survives a change of model
     c->copGiveUp();
     c->copInterrupts_ = false;
+    // Failed fetches of the 68020 that are not taken yet (CpuState::failedFetch): the 68000 and 68010 have no such
+    // state. They are dropped; the words in the pipe stay as they are (0)
+    if (c->model_ < Model::M68020) c->clearFaults020();
     if (!c->hasMaster()) {
         c->t0flag_ = c->mflag_ = false;
         c->otherSsp_ = c->cacr_ = c->caar_ = 0;

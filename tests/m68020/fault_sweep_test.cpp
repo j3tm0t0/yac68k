@@ -392,21 +392,24 @@ int main() {
     }
     // BKPT whose acknowledge cycle gives MOVE.L D0,(A0): the rerun by RTE of $B runs BKPT again, which sets the
     // timing's opcode and BKPT mark; RTE still takes RTE (Long Fault), at least 91 clocks
+    // (the time of RTE alone, with MOVE.L D0,(A0) itself, plus 3 for the acknowledge cycle, a data cycle beyond the
+    // row's)
     {
-        Test t = {"BKPT #0", {0x4848}, 0, 0};
-        setup(t, 0x2700, 32);
-        const uint32_t keep = b.cpuReg;
-        b.cpuReg = 0x2080;
-        b.failAt = 2; b.dataCalls = 0; // (1: the acknowledge cycle)
-        cpu.step();
-        Registers q; cpu.getRegisters(q);
-        cases++;
-        if (q.pc != HANDLER + 32 || b.r16(q.ssp + 6) != 0xb008) { printf("  BKPT: no $B, pc %x\n", q.pc); fails++; }
-        else {
-            const int clocks = cpu.step();
-            if (clocks < 91) { printf("  BKPT: RTE took %d clocks\n", clocks); fails++; }
+        int clocks[2] = {0, 0};
+        for (int viaBkpt = 0; viaBkpt < 2; viaBkpt++) {
+            Test t = {"BKPT #0", {viaBkpt ? (uint16_t)0x4848 : (uint16_t)0x2080}, 0, 0};
+            setup(t, 0x2700, 32);
+            const uint32_t keep = b.cpuReg;
+            b.cpuReg = 0x2080;
+            b.failAt = viaBkpt ? 2 : 1; b.dataCalls = 0; // (1: the acknowledge cycle)
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            if (q.pc != HANDLER + 32 || b.r16(q.ssp + 6) != 0xb008) { printf("  BKPT: no $B, pc %x\n", q.pc); fails++; }
+            clocks[viaBkpt] = cpu.step();
+            b.cpuReg = keep;
         }
-        b.cpuReg = keep;
+        cases++;
+        if (clocks[1] != clocks[0] + 3) { printf("  BKPT in the run again: RTE %d clocks, RTE of MOVE %d\n", clocks[1], clocks[0]); fails++; }
     }
     // The other way: RTE of $B run by a BKPT at the handler keeps BKPT's row (UM 8-39: 10 clocks in the cache case)
     {
@@ -420,12 +423,52 @@ int main() {
             b.failAt = 1; b.dataCalls = 0;
             cpu.step();
             Registers q; cpu.getRegisters(q);
-            if (q.pc != HANDLER + 32 || b.r16(q.ssp + 6) != 0xb008) printf("  BKPT runs RTE: no $B\n");
+            if (q.pc != HANDLER + 32 || b.r16(q.ssp + 6) != 0xb008) { printf("  BKPT runs RTE: no $B\n"); fails++; }
             clocks[viaBkpt] = cpu.step();
             b.cpuReg = keep;
         }
         cases++;
         if (clocks[1] != clocks[0] + 10) { printf("  BKPT runs RTE of $B: %d clocks, RTE alone %d\n", clocks[1], clocks[0]); fails++; }
+    }
+    // RTE in RTE: the first handler's RTE (or a BKPT that runs it) faults on its first frame read; the second handler's
+    // RTE runs it again, which runs the MOVE again. The step is the outer RTE's: a BKPT of the inner one adds only its
+    // acknowledge cycle (3 clocks), not its row
+    {
+        Test t = {"MOVE.L D0,(A0)", {0x2080}, 0, 0};
+        int clocks[2] = {0, 0};
+        for (int viaBkpt = 0; viaBkpt < 2; viaBkpt++) {
+            setup(t, 0x2700, 32);
+            if (viaBkpt) b.w16(HANDLER + 2 * 16, 0x4848);
+            const uint32_t keep = b.cpuReg;
+            b.cpuReg = 0x4e73;
+            b.failAt = 1; b.dataCalls = 0;
+            cpu.step(); // $B of the MOVE
+            b.w32(2 * 4, 0x3800); b.w16(0x3800, 0x4e73); // the second handler
+            b.failAt = viaBkpt ? 2 : 1; b.dataCalls = 0;
+            cpu.step(); // the first handler's RTE: $B on its first frame read
+            Registers q; cpu.getRegisters(q);
+            if (q.pc != 0x3800) { printf("  RTE in RTE: no second $B, pc %x\n", q.pc); fails++; }
+            clocks[viaBkpt] = cpu.step();
+            b.cpuReg = keep;
+        }
+        cases++;
+        if (clocks[1] != clocks[0] + 3) { printf("  RTE in RTE, inner by BKPT: %d clocks, %d without\n", clocks[1], clocks[0]); fails++; }
+    }
+    // A change to the 68000 or 68010 drops a pending failed fetch: the state saves and loads
+    {
+        Test t = {"NOP", {0x4e71, 0x4e71}, 0, 0};
+        const Model to[] = {Model::M68000, Model::M68010};
+        for (Model m : to) {
+            setup(t, 0x2700, 32);
+            b.failProg = 0x1004;
+            cpu.step();
+            CpuState st; cpu.saveState(st);
+            cases++;
+            if (st.failedFetch[0] != 0x1007) { printf("  model change: no mark (%x)\n", st.failedFetch[0]); fails++; continue; }
+            if (!cpu.setModel(m)) { printf("  model change: setModel\n"); fails++; continue; }
+            cpu.saveState(st);
+            if (st.failedFetch[0] != 0 || !cpu.loadState(st)) { printf("  model change to %d: state %x\n", (int)m, st.failedFetch[0]); fails++; }
+        }
     }
     // loadState() refuses failed fetches that saveState() never writes: a mark without bit 0, a second without a
     // first, and any on the 68000
@@ -440,14 +483,13 @@ int main() {
             cases++;
             if (cpu.loadState(x)) { printf("  loadState took failedFetch %x %x\n", f[0], f[1]); fails++; }
         }
-        cpu.setModel(Model::M68000);
+        if (!cpu.setModel(Model::M68000)) printf("no 68000\n");
         CpuState x; cpu.saveState(x);
         cases++;
         if (!cpu.loadState(x)) { printf("  loadState: a state of the 68000\n"); fails++; }
         x.failedFetch[0] = 0x1007;
         if (cpu.loadState(x)) { printf("  loadState took a failed fetch on the 68000\n"); fails++; }
-        cpu.setModel(gModel);
-        cpu.loadState(st);
+        if (!cpu.setModel(gModel) || !cpu.loadState(st)) printf("  back to the 68020\n");
     }
     // Frames that a handler made up: the rest of the operand (skip) not below the size of the operand that the run
     // again makes (here a byte: the whole operand at the fault address); stage C to fetch again (RC) with stage B's

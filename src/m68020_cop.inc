@@ -320,7 +320,6 @@ template <int MODEL> void Core<MODEL>::copResume() {
         beginTrace020();
         exception(9, pc_, 4); // attend() ends the trace's unit
     }
-    if (!copState_ && pipeFault_) pipeBoundary020(); // the end of the instruction, as in execOne()
 }
 
 // The end of a general instruction: the next instruction is at the scanPC

@@ -465,11 +465,15 @@ public:
         }
     }
     uint8_t rerunDepth_ = 0; // RTEs running an instruction again, one in the other (the instruction was an RTE)
-    // 68020: the timing case of RTE of $B (t020_.var, n), kept while it runs the instruction again, whose handler
-    // sets its own
-    uint8_t rteVar_ = 0;
-    uint16_t rteN_ = 0, rteOp_ = 0; // and its opcode, which BKPT replaces with that of the instruction it runs
-    bool rteBkpt_ = false;          // and BKPT's mark: RTE was run by a BKPT (a BKPT in the run again is not RTE's)
+    // 68020: RTE of $B's whole timing record but its counts (src/m68020_timing.inc), kept while it runs the
+    // instruction again: that instruction's handler (MOVES, MOVEM, BKPT, an exception) sets its own. One for each
+    // depth of RTE in RTE (rerunDepth_ < 8); the outermost is the step's unit
+    struct TimeCase020 {
+        uint16_t op = 0, n = 0;
+        int16_t exc = -1, row = -1;
+        uint8_t var = 0;
+        bool bkpt = false, special = false;
+    } rteCase_[8];
     enum : uint8_t { FAULT_NONE, FAULT_RERUN, FAULT_DONE, FAULT_SKIP_WRITE };
     uint8_t replayLeft_ = 0; // completed cycles still to replay
     uint8_t replayPos_ = 0, replayN_ = 0;
@@ -736,7 +740,9 @@ public:
     // did not select for the 68000 and 68010 (A7 keeps its value).
     // The 68010 needs the core built with YAC68K_WITH_68010, the 68020 and 68EC020 with YAC68K_WITH_68020, the 68030
     // with YAC68K_WITH_68030 (all off by default; README, "CPU model"). A change of model also clears the MMU
-    // registers (MmuRegisters), empties the instruction cache and ends the overlap (CpuState::overlap).
+    // registers (MmuRegisters), empties the instruction cache and ends the overlap (CpuState::overlap). A change to
+    // the 68000 or 68010 drops a failed instruction fetch of the 68020 that is not taken yet (CpuState::failedFetch;
+    // the words in the prefetch queue stay as they are, 0): reset() after it.
     YAC68K_NODISCARD bool setModel(Model model);
     Model model() const { return core()->model_; }
 

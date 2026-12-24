@@ -808,9 +808,6 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
             if (MODEL >= 2) beginInterrupt020();
             interrupt(ipl_);
             if (MODEL >= 2) finishTiming020();
-            // 68020: an odd handler address takes its $A in this step, as at the end of an instruction (it is not in
-            // the saved state)
-            if (MODEL >= 2 && pipeFault_) pipeBoundary020();
             return ATTEND_DONE;
         }
     }
@@ -823,8 +820,8 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
     if (MODEL >= 2 && copState_) { // the next step of a coprocessor instruction (src/m68020_cop.inc)
         beginTiming020(); // a unit without a row (src/m68020_timing.inc)
         t020_.op = copOp_;
-        copResume(); // ends with the checks of the instruction boundary, whose $A is a unit of its own
-        if (t020_.counting) finishTiming020();
+        copResume();
+        if (t020_.counting) finishTiming020(); // (a trace in it has ended this unit and begun its own)
         return ATTEND_DONE;
     }
     if (MODEL >= 2 && pipeFault_ && pipeBoundary020()) return ATTEND_DONE; // src/m68020_fault.inc
@@ -836,12 +833,16 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
 template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
 #ifdef YAC68K_CHECK_ATTENTION
     if (attention_ != computeAttention()) attentionMismatch();
+    if (MODEL >= 2 && pipeOdd_) attentionMismatch(); // endStep020() takes an odd target in the step that made it
 #endif
     // 68010: the frame of a fault records the instruction (or, for an interrupt taken before it, where it is)
     if (MODEL == 1) beginInstruction();
     if (attention_) {
         int r = attend();
-        if (r != ATTEND_EXECUTE) return r == ATTEND_DONE;
+        if (r != ATTEND_EXECUTE) {
+            endStep020();
+            return r == ATTEND_DONE;
+        }
     }
     bool trace = MODEL >= 2 ? tflag_ || t0flag_ : tflag_; // 68020: T1 or T0 (beginInstr020())
     uint16_t op = ird_;
@@ -865,8 +866,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
         exception(9, pc_, 4); // the trace exception takes 34 cycles (68000)
         if (MODEL >= 2) finishTiming020();
     }
-    // 68020: an odd target, or the next opcode whose fetch failed, takes its exception now (UM 6.1.3)
-    if (MODEL >= 2 && pipeFault_) pipeBoundary020();
+    endStep020();
     return true;
 }
 

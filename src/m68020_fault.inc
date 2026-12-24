@@ -419,7 +419,7 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
         // faultMode_ stays: in a run by RTE of $B, an operand that it has not reached yet is still the faulted one
         movemResume_ = inMovem;
         if (rerunDepth_) { // RTE of $B (its unit runs) ends here, with its time: the run again is a unit of its own
-            rteTiming020();
+            rteTiming020(0); // the outermost RTE: the step's unit
             finishTiming020();
         }
         rerunDepth_ = 0; // out of any RTE that was running it: the instruction runs from run() or step()
@@ -467,18 +467,33 @@ template <int MODEL> void Core<MODEL>::rerunFetch020() {
     }
     imgKey_[0] = imgKey_[1] = 0; // the images of a $B frame were for this run only
     fetchHook_ = pfMark_[0] != 0;
-    if (pipeFault_) pipeBoundary020();
-}
+} // (aborted() ends the step: endStep020())
 
 // The $A frame at the instruction boundary (vector 2 or 3), stacked PC the next instruction. An odd PC: RC and RB set
 // (UM 6-22: "either RB and RC are set, or only RC"), FC and FB clear (address errors set no fault bit)
-// RTE of $B after the instruction it ran again: its own timing case back (a BKPT in that run set its opcode and mark;
-// a BKPT that ran the RTE keeps its row)
-template <int MODEL> void Core<MODEL>::rteTiming020() {
-    t020_.var = rteVar_;
-    t020_.n = rteN_;
-    t020_.op = rteOp_;
-    t020_.bkpt = rteBkpt_;
+// RTE of $B around the instruction it runs again: its timing record kept, and put back in one place (the counts of
+// bus cycles go on: the run again is part of RTE's unit)
+template <int MODEL> void Core<MODEL>::saveRteTiming020(int depth) {
+    const Timing020& t = t020_;
+    TimeCase020& c = rteCase_[depth & 7];
+    c.op = t.op;
+    c.n = t.n;
+    c.exc = t.exc;
+    c.row = t.row;
+    c.var = t.var;
+    c.bkpt = t.bkpt;
+    c.special = t.special;
+}
+template <int MODEL> void Core<MODEL>::rteTiming020(int depth) {
+    Timing020& t = t020_;
+    const TimeCase020& c = rteCase_[depth & 7];
+    t.op = c.op;
+    t.n = c.n;
+    t.exc = c.exc;
+    t.row = c.row;
+    t.var = c.var;
+    t.bkpt = c.bkpt;
+    t.special = c.special;
 }
 
 template <int MODEL> void Core<MODEL>::trace020() {
@@ -818,12 +833,9 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     noTrace_ = false;
     const uint16_t op = ird_;
     beginInstr020(op);
-    rteVar_ = t020_.var; // RTE's timing case: the handler below sets that of the instruction
-    rteN_ = t020_.n;
-    rteOp_ = t020_.op;
-    rteBkpt_ = t020_.bkpt;
+    saveRteTiming020(rerunDepth_ - 1); // RTE's timing record: the handler below sets that of the instruction
     handlers_[index_[op]](this, op);
-    rteTiming020();
+    rteTiming020(rerunDepth_ - 1);
     rerunDepth_--;
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;
@@ -831,8 +843,7 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     imgKey_[0] = imgKey_[1] = 0;
     fetchHook_ = pfMark_[0] != 0;
     if ((startSr & 0xc000) && !noTrace_ && traced020()) trace020(); // traced as it was at its start
-    noTrace_ = true;
-    if (pipeFault_) pipeBoundary020();
+    noTrace_ = true; // (execOne() ends the step: endStep020())
 }
 
 } // namespace detail

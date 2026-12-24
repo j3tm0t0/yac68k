@@ -162,12 +162,18 @@ public:
     // 68020: or an instruction to run again after a deferred fetch fault, a unit of its own (src/m68020_fault.inc)
     void aborted() {
         inGroup0_ = false;
-        if (MODEL >= 2 && prefetchRerun_) {
+        if (MODEL >= 2 && prefetchRerun_)
             rerunFetch020();
-            return;
-        }
-        if (MODEL >= 2 && t020_.counting) finishTiming020();
-        if (MODEL >= 2 && pipeOdd_ && !halted_) pipeBoundary020(); // an odd handler address (reservedEa()): $A now
+        else if (MODEL >= 2 && t020_.counting)
+            finishTiming020();
+        endStep020();
+    }
+    // 68020: the end of every step, the one place for it (execOne(), both ways out, and aborted() after a longjmp to
+    // abort_): an odd target, or the next opcode whose fetch failed, takes its $A now (UM 6.1.3), as a unit of its
+    // own. Not while a coprocessor instruction waits (pc_ is then inside it), nor when halted. pipeOdd_ is not in
+    // CpuState: no step ends with it set
+    void endStep020() {
+        if (MODEL >= 2 && pipeFault_ && !copState_ && !halted_) pipeBoundary020();
     }
 
     // ---- exceptions ----
@@ -407,7 +413,8 @@ public:
     bool fetchSpecial020(uint32_t addr, int fc, uint32_t& v);
     void deferFetch020(uint32_t addr, int fc);
     void rerunFetch020();
-    void rteTiming020();
+    void saveRteTiming020(int depth);
+    void rteTiming020(int depth);
     void trace020(); // the trace exception at the end of a run of an instruction by RTE: a unit of its own
     void keepMovem020();
     static uint16_t packSR020(uint16_t sr);
