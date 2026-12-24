@@ -1533,9 +1533,9 @@
 
 
 [68020 clocks: an overlap after a read]
--         t.reads++;
--         t.carryNext = 0;
-+         t.reads++;
+- else
+- t.carryNext = 0;
++
 @ m68020/timing_test
 
 
@@ -1640,8 +1640,40 @@
 
 
 [68020 clocks: a unit without a row does not count the program cycles]
-- total = 3 * (int64_t)(t.reads + t.writes + t.fetchCycles);
-+ total = 3 * (int64_t)(t.reads + t.writes);
+- int64_t total = 3 * (int64_t)(t020_.data + t020_.fetchCycles);
++ int64_t total = 3 * (int64_t)(t020_.data);
+@ m68020/timing_test
+
+[68020 clocks: Bcc not taken takes the time of a branch]
+- v = instr020[flow_ ? R_BCC_TAKEN : d == 0 ? R_BCC_W_NOT_TAKEN
++ v = instr020[true ? R_BCC_TAKEN : d == 0 ? R_BCC_W_NOT_TAKEN
+@ m68020/timing_test
+
+[68020 clocks: DBcc that does not branch takes the time of a branch]
+- return sel == SEL_DBCC && flow_;
++ return sel == SEL_DBCC;
+@ m68020/timing_test
+
+[68020 clocks: an indexed mode takes the time of (d8,An,Xn) in the usual path]
+- return k != EK_IX8;
++ return true;
+@ m68020/timing_test
+
+[68020 clocks: MOVE with an indexed mode in the usual path]
+- if ((src | dst) & NO) return false;
++
+@ m68020/timing_test
+
+[68020 clocks: a long immediate takes the time of a word in the usual path]
+- * 2 + ((code & T_IMM_EA) != 0);
++ * 2;
+@ m68020/timing_test
+
+[68020 clocks: an instruction without an effective address takes a clock more]
+- if (sel == 0) { // no effective address
+- v = w;
++ if (sel == 0) {
++ v = w + T020(0, 1, 1, 0, 0, 0);
 @ m68020/timing_test
 
 
@@ -3665,6 +3697,19 @@
 + if (a.why & M68040Unit::PUSH) return a.size == 4 ? 0x60 : 0;
 @ m68040/cache_test
 
+[MC68040 caches: loadState() keeps the lines]
+- if (model_ == Model::M68040) unit040_->clearCaches();
++ (void)0;
+@ m68040/cache_test
+
+[MC68040 caches: each bus cycle of a push takes the time of two]
+- v = u.push_[(a >> 2) & 3];
+- chargeCycle(c, 4, true);
++ v = u.push_[(a >> 2) & 3];
++ chargeCycle(c, 4, true);
++ chargeCycle(c, 4, true);
+@ m68040/cache_test
+
 [MC68040 cache instructions: CINVL ignores the tag]
 - const uint32_t mask = scope == 1 ? ~15u :
 + const uint32_t mask = scope == 1 ? 0 :
@@ -3829,6 +3874,13 @@
 + if (i >= 0) u.failedPush_[3] = 0;
 + addWrite040(to, 16, 0, fc, M68040Unit::LINE);
 + }
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 and CPUSH take no time for their writes]
+- t.data++;
+- if (write)
++ if (!write) t.data++;
++ if (write)
 @ m68040/cache_ops_test
 
 [MC68040 snooping: cacheSnoopRead() writes the clean long words too]

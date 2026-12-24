@@ -501,7 +501,7 @@ template <int MODEL> void Core<MODEL>::buildTable() {
                 continue;
             }
             slot[i] = (uint16_t)handlerCount_;
-            if (MODEL >= 2) timeRows_[handlerCount_] = row;
+            if (MODEL >= 2) noteEntry020(handlerCount_, row);
             handlers_[handlerCount_++] = h;
         }
         if (op >= 0) index_[op] = slot[i];

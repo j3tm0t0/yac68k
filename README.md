@@ -686,7 +686,8 @@ bool start040(m68k::Cpu& cpu) {
     68020, the 68030 and the 68040.
   - The caches cost host time: programs run 2 to 4 times as long as without them, or with CDIS.
   - The cache inhibit input (TCI) is `BusClass::cacheInhibit` or `Bus::cacheInhibit()`, asked once before a line fill.
-  - A `Cpu` that becomes a 68040 has empty caches; a reset leaves the contents (UM40 4-5).
+  - A `Cpu` that becomes a 68040 has empty caches, and so has one after `loadState()`; a reset leaves the contents
+    (UM40 4-5).
 
   Choices:
   - TAS, CAS and CAS2 count as noncachable on every page, as the locked part of a table search does (UM40 3-21): a
@@ -713,9 +714,13 @@ bool start040(m68k::Cpu& cpu) {
     failed, if that was data below the stack pointer; the core does not look for it. The handler must not write the
     bytes that its own frame covers (UM40 8-31 calls the error "normally" fatal).
   - The snoop functions are a simple form of UM40 4-8 to 4-10. They work on caches that are off too, write dirty long
-    words with function code 5, and cost no cycles; a range that goes past $FFFFFFFF ends there. `busError()` may be
-    called in these writes. The function then returns false, also in a callback: that data stays in its line, no line
+    words with function code 5, and cost no cycles but those that your Bus adds with `addCycles()`; a range that goes
+    past $FFFFFFFF ends there. `busError()` may be called in these writes. The function then returns false, also in a callback: that data stays in its line, no line
     becomes invalid, and the device must not write. The access of the CPU that is running goes on.
+  - `cacheSnoopWrite()` does not change the words that the CPU has already fetched, as with every model: the two of
+    `Registers::prefetch`, and perhaps the one after them, in the holding register. To change code at the PC, for
+    example from a debugger, write the memory, then call `getRegisters()`, put the new words into `prefetch` and call
+    `setRegisters()`, which empties the holding register.
 
   Not modelled:
   - The line register keeps loops of a few instructions on the chip with the cache off (UM40 4-5). Here it holds 4 bytes.
@@ -965,9 +970,9 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   68040, and a 68040 state loads only into a `Cpu` that has its two objects ([CPU model](#cpu-model)).
 - **The caches of the 68040 are not in the state yet** (#170). Data in dirty lines, which is not in memory, is lost if
   you save the CPU and the memory while `hasDirtyCacheLines()` is true: call `cacheSnoopRead(0, 0xffffffff)` before
-  you save them, which writes it to memory unless there is a bus error. `loadState()` leaves the caches of a `Cpu`
-  that is a 68040 as they are, with lines from after the state was saved: change to another model first
-  (`setModel(m68k::Model::M68000)`), then `loadState()` starts with empty caches.
+  you save them, which writes it to memory unless there is a bus error. `loadState()` of a 68040 state empties both
+  caches (a choice), so that the CPU reads the memory that you restore and nothing from after the state was saved; it
+  does not write dirty lines to memory.
 - `saveState()` sets `version` to `m68k::CpuState::VERSION` (6) and `model` to the current model. `loadState()` accepts
   versions 4 (1.0.0, a 68000 or 68010 state), 5 (1.1.0, also a 68020 or 68EC020 state) and 6; the fields that a later
   version adds are taken as 0. It returns false and changes nothing if the version is another one, the build does not
