@@ -289,7 +289,7 @@ int main(int argc, char** argv) {
         // d a digit (680 or 680123 is a number)
         const char* v = argv[i];
         const size_t n = strlen(v);
-        const bool modelName = (n == 5 || (n > 5 && (v[5] == 'c' || v[5] == 'm'))) && strncmp(v, "680", 3) == 0 &&
+        const bool modelName = (n == 5 || (n > 5 && v[5] >= 'a' && v[5] <= 'z')) && strncmp(v, "680", 3) == 0 &&
                                v[3] >= '0' && v[3] <= '9' && v[4] == '0';
         if (modelName || i > (strcmp(argv[1], "fixed") == 0 ? 3 : 1)) {
             fprintf(stderr, "unknown model %s: 68000, 68010, 68020, 68020c, 68040, 68040c, 68040m or 68040cm\n",
