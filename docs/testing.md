@@ -75,9 +75,9 @@ cd build && ctest
   Whoever adds a feature removes its lines there.
 - `opcode_test` also checks the 68010's table in a build with it: the 68000's instructions plus MOVE from CCR, RTD,
   MOVEC, MOVES and BKPT (46,002 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others. In a build
-  with the 68020, 68030 or 68040 it compares their tables with `kLaterForms` in `tests/opcode_map.h`: what each model
-  adds or does not have, written from the PRM and the User's Manuals with the page of each form (50,003, 49,663 and
-  47,938 instructions). An instruction must not have the illegal instruction, line A or line F handler, every other
+  with the 68020, 68030, 68040 or 68060 it compares their tables with `kLaterForms` in `tests/opcode_map.h`: what each
+  model adds or does not have, written from the PRM and the User's Manuals with the page of each form (50,003, 49,663,
+  47,938 and 47,685 instructions; the 68060's FP instructions but FSAVE and FRESTORE are `PENDING`). An instruction must not have the illegal instruction, line A or line F handler, every other
   opcode must have the one of its line. A form the core does not have yet is marked `PENDING` there (line F until it
   comes); whoever adds it removes the mark. The 68030's words of coprocessor ID 0 that are no PMMU instruction are
   `PRIVILEGED`: a privilege violation in user mode.

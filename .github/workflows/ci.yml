@@ -73,6 +73,14 @@ jobs:
           cd build-040
           ctest --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
+      - name: With the 68060 (YAC68K_WITH_68060, off by default), alone
+        run: |
+          set -o pipefail
+          cmake -S . -B build-060 -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68060=ON
+          cmake --build build-060 --parallel
+          cd build-060
+          ctest --no-tests=error --output-on-failure | tee ctest.log
+          if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
       - name: Bench
         run: |
           {
@@ -211,12 +219,12 @@ jobs:
       - name: Build
         id: build
         run: |
-          # With the 68010 to the 68040 (unless models is OFF), so that their unit tests run with most compilers and
+          # With the 68010 to the 68060 (unless models is OFF), so that their unit tests run with most compilers and
           # the 68000 is checked in a build with more than one model
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DYAC68K_SST_DIR="$PWD/build-sst/m68000" \
             -DCMAKE_CXX_FLAGS="${{ matrix.cxxflags }}" -DYAC68K_WITH_68010=${{ matrix.models || 'ON' }} \
             -DYAC68K_WITH_68020=${{ matrix.models || 'ON' }} -DYAC68K_WITH_68030=${{ matrix.models || 'ON' }} \
-            -DYAC68K_WITH_68040=${{ matrix.models || 'ON' }}
+            -DYAC68K_WITH_68040=${{ matrix.models || 'ON' }} -DYAC68K_WITH_68060=${{ matrix.models || 'ON' }}
           cmake --build build --parallel
       - name: Unit tests
         run: |
@@ -310,7 +318,7 @@ jobs:
           flags="-O1 -fsanitize=address,undefined,local-bounds -fno-sanitize-recover=all -fno-omit-frame-pointer"
           cmake -S . -B build -DCMAKE_CXX_COMPILER=clang++-18 -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_CXX_FLAGS=$flags" \
             -DYAC68K_SST_DIR="$PWD/build-sst/m68000" -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON \
-            -DYAC68K_WITH_68030=ON -DYAC68K_WITH_68040=ON
+            -DYAC68K_WITH_68030=ON -DYAC68K_WITH_68040=ON -DYAC68K_WITH_68060=ON
           cmake --build build --parallel
       - name: Test
         env:
@@ -395,7 +403,7 @@ jobs:
       - name: Build
         run: |
           cmake -S . -B build ${{ matrix.toolset }} -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON \
-            -DYAC68K_WITH_68030=ON -DYAC68K_WITH_68040=ON
+            -DYAC68K_WITH_68030=ON -DYAC68K_WITH_68040=ON -DYAC68K_WITH_68060=ON
           cmake --build build --config Release --parallel
       - name: Test
         run: |
