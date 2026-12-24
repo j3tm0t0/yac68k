@@ -2,9 +2,11 @@
 
 A cycle-counting MC68000 CPU core in C++11, for use in emulators. MIT license.
 
-Status: 1.0, the MC68000 only. The 68010 ([docs/m68010.md](docs/m68010.md)) and the FPU as a peripheral come with
-later versions. The API follows the
-rules in [docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+Status: 1.1: the MC68000; the MC68010 ([docs/m68010.md](docs/m68010.md)), in a build with `YAC68K_WITH_68010` (off
+by default); the MC68881 and MC68882 as a memory-mapped peripheral ([docs/fpu.md](docs/fpu.md)). The 68020, and on
+`main` after 1.1 the 68030 and 68040, are in the sources, off by default, and in progress: outside the rules until a
+release declares them complete ([CPU model](#cpu-model)). The API follows the rules in
+[docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 - The 68000 instruction set, with the cycles of each instruction and the prefetch (IRD / IRC). Every bus access is
   a call to your code, unless you map the memory as a [fast page](#fast-pages).
@@ -108,7 +110,7 @@ cmake --install build-yac68k --prefix /path/to/prefix
 ```
 
 ```cmake
-find_package(yac68k 1.0 REQUIRED)     # with -DCMAKE_PREFIX_PATH=/path/to/prefix if it is not a default location
+find_package(yac68k 1.1 REQUIRED)     # with -DCMAKE_PREFIX_PATH=/path/to/prefix if it is not a default location
 target_link_libraries(your_emulator PRIVATE yac68k::yac68k)
 ```
 
@@ -892,12 +894,12 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 - Call them outside `step()`, `run()` and `reset()`.
 - The fast page tables and the Bus pointer are not part of the state. Neither are the MMU registers of the 68030 and the
   68040, and a 68040 state loads only into a `Cpu` that has its two objects ([CPU model](#cpu-model)).
-- `saveState()` sets `version` to `m68k::CpuState::VERSION` (5) and `model` to the current model. `loadState()`
-  accepts versions 4 (1.0.0, a 68000 or 68010 state; the fields that 5 adds are taken as 0) and 5. It returns false
-  and changes nothing if the version is another one, the build does not have the model, or a value is out of range
-  (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc` or `dfc` above 7, CACR bits that the
-  model does not keep, a holding register address with bit 1 set, or a register that the model does not have other
-  than 0). Otherwise it also switches to the model.
+- `saveState()` sets `version` to `m68k::CpuState::VERSION` (6) and `model` to the current model. `loadState()` accepts
+  versions 4 (1.0.0, a 68000 or 68010 state), 5 (1.1.0, also a 68020 or 68EC020 state) and 6; the fields that a later
+  version adds are taken as 0. It returns false and changes nothing if the version is another one, the build does not
+  have the model, or a value is out of range (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc`
+  or `dfc` above 7, CACR bits that the model does not keep, a holding register address with bit 1 set, or a register
+  that the model does not have other than 0). Otherwise it also switches to the model.
   The comment on `CpuState` in `yac68k/m68k.h` says how to convert a state of an older version.
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
 - How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler.

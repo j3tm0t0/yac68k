@@ -231,19 +231,15 @@
 [Exceptions: T is not cleared]
 - setSupervisor(true);
 - tflag_ = false;
-- if (MODEL >= 2) t0flag_ = false;
 - idle(idleBefore);
 + setSupervisor(true);
-+ if (MODEL >= 2) t0flag_ = false;
 + idle(idleBefore);
 
 [Interrupts: T is not cleared]
 - setSupervisor(true);
 - tflag_ = false;
-- if (MODEL >= 2) t0flag_ = false;
 - imask_ = level;
 + setSupervisor(true);
-+ if (MODEL >= 2) t0flag_ = false;
 + imask_ = level;
 
 [JSR: pushes before it reads the target]
@@ -327,8 +323,9 @@
 @ m68020/registers_test
 
 [68020: an exception keeps T0]
-- if (MODEL >= 2) t0flag_ = false;
+- tflag_ = t0flag_ = false;
 - idle(idleBefore);
++ tflag_ = false;
 + idle(idleBefore);
 @ m68020/registers_test
 
@@ -339,8 +336,9 @@
 @ m68020/registers_test
 
 [68020: an interrupt keeps T0]
-- if (MODEL >= 2) t0flag_ = false;
+- tflag_ = t0flag_ = false;
 - imask_ = level;
++ tflag_ = false;
 + imask_ = level;
 @ m68020/registers_test
 
@@ -438,6 +436,23 @@
 - bool v5 = s.version != 4; // version 4 has no fields of the 68020: 0
 + bool v5 = true;
 @ m68020/registers_test
+
+[A version 5 state takes the fields of version 6 as they are]
+- failedFetch_ = s.version >= 6 ? s.failedFetch : 0;
++ failedFetch_ = s.failedFetch;
+@ cpu_api_test
+
+[A version 5 state is checked for the fields of version 6]
+- if (s.version >= 6) {
+- if (s.failedFetch != 0 &&
++ {
++ if (s.failedFetch != 0 &&
+@ cpu_api_test
+
+[A version 5 state of a 68030 or 68040 is taken]
+- if (s.model >= Model::M68030) return false;
++ if (false) return false;
+@ m68030/model_test
 
 [68020: setModel() keeps T0 and M for an older model]
 - c->t0flag_ = c->mflag_ = false;
@@ -2996,8 +3011,8 @@
 @ m68040/access_error_test
 
 [MC68040: loadState() takes a failed fetch anywhere]
-- (!s.halted && !prefetched(s.failedFetch, s.pc))) return false;
-+ false) return false;
+- (!s.halted && !prefetched(s.failedFetch, s.pc)))) return false;
++ false)) return false;
 @ m68040/access_error_test
 
 [MC68040: setRegisters() keeps a failed fetch that is not of the two words]
@@ -3257,7 +3272,7 @@
 @ m68040/mmu_test
 
 [MC68040 MMU: loadState() forgets that a fetch had an ATC fault]
-- failedFetchAtc_ = v5 && s.failedFetchAtc;
+- failedFetchAtc_ = s.version >= 6 && s.failedFetchAtc;
 @ m68040/mmu_test
 
 [MC68040 MMU: the pages of TAS, CAS and CAS2 are checked for a read]
