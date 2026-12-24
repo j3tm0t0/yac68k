@@ -543,6 +543,14 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     is a format error. An instruction whose log does not fit takes the format error at its RTE, except RTE, which
     runs again from its start. A fault in exception processing (writing a frame, reading a vector) stacks $B with the
     PC of the instruction it was for; RTE goes back there (and takes the trace again if that was the one).
+  - A bus error in the dialog of a coprocessor instruction (any access after its first one: to an interface
+    register, to an operand, to the instruction stream, or to the frame or vector of an exception that the
+    coprocessor asks for) stacks $B at once, kind 7 in bits 2-0 of +$08, stacked PC the instruction. RTE goes on at
+    that point of the dialog (UM30 10.5.2.8): the accesses that were complete are not made again, and the one that
+    failed is made again as it was, or, with DF clear, not at all: the handler made it (a read of an interface
+    register or of an operand takes the data input buffer, +$2C). A failed write to an interface register has its
+    data in the data output buffer. A coprocessor sees the failed access as not made (a choice: the Bus has no way
+    to say that a device took part of it). The frame needs nothing outside itself, so RTE may run in another `Cpu`.
   - Instruction fetches are not logged: the run after RTE fetches its words again. The stage C and B images (+$0C,
     +$0E) are used in place of fetching those two words when the handler clears RC or RB, in that run only: an
     exception that the instruction takes ends it, and after that exception's handler the words come from memory.
@@ -672,14 +680,11 @@ The sections above give the details.
 | Coprocessor | A frame $9 with another operation word or other internal bits is a format error | not described |
 | Coprocessor | A busy response (null, CA = 1) ends the step; the next step reads the response register again | the chip keeps reading it (UM 7.4.4) |
 | Coprocessor | CpID 0 is a coprocessor | UM 6-7, 5.4.3 against 7.1.3 |
+| Coprocessor | An access in the dialog that has a bus error had no effect on the coprocessor: RTE of $B makes it again | UM30 10.5.2.8 says only that the CPU returns to the point of the fault |
 | Coprocessor | cpRESTORE #<data> is line F | PRM 6-6 text against its table, UM 7-24 |
 | Coprocessor | cpRESTORE moves the frame of the format word from memory | UM Figure 7-18, step M6 (7-24) |
 | Time | The cache case, a share of (worst - cache) per long word of code, 3 clocks per extra bus cycle, an overlap of 1 clock plus the waits after a write | UM 8-1, 8-9: no exact times; the examples of UM 8-4 to 8-11 |
 | Time | The rows for cases without one: see [Time](#time-of-the-68020) | UM section 8 |
-
-#### Not yet on the 68020
-
-- Continuing a coprocessor instruction after a bus error in the middle of its dialog (#222).
 
 ### MC68030
 

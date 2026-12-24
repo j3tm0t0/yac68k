@@ -2024,20 +2024,26 @@
 @ fpu_060_test
 
 [68020 with the FPU: FMOVEM to -(An) writes before it lowers An]
-- a_[reg] -= (uint32_t)len;
+- if (copStep()) {
+-     a_[reg] -= (uint32_t)len;
+-     copDone();
+- }
 - copMove(a_[reg], len, true, false);
 + copMove(a_[reg], len, true, false);
-+ a_[reg] -= (uint32_t)len;
++ if (copStep()) {
++     a_[reg] -= (uint32_t)len;
++     copDone();
++ }
 @ m68020/fpu_test
 
 [68020 with the FPU: FSAVE writes from the lowest address up]
-- for (uint32_t i = size; i >= 4; i -= 4) write<4>(addr + i, copRead(0x10, 4));
-+ for (uint32_t i = 4; i <= size; i += 4) write<4>(addr + i, copRead(0x10, 4));
+- for (uint32_t i = size; i >= 4; i -= 4) {
++ for (uint32_t i = 4; i <= size; i += 4) {
 @ m68020/fpu_test
 
 [68020 with the FPU: an immediate byte comes from the upper half of its word]
-- copWrite(0x10, 1, readExt() & 0xff);
-+ copWrite(0x10, 1, readExt() >> 8);
+- copHeld_ = readExt() & 0xff;
++ copHeld_ = readExt() >> 8;
 @ m68020/fpu_test
 
 [68020 with the FPU: a byte with A7 moves it by 1]
@@ -2062,18 +2068,17 @@
 
 [68020 with the FPU: FBcc does not branch]
 - if (tf)
-- jump(base + disp);
+-     jump(base + copHeld_);
 - else
-- prefetch();
+-     prefetch();
 + prefetch();
 @ m68020/fpu_test
 
 [68020 with the FPU: FDBcc counts but does not branch]
-- if (count != 0xffff) return jump(base + disp);
-- }
-- return prefetch();
-+ }
-+ return prefetch();
+- setD<2>(reg, count);
+- taken = count != 0xffff;
++ setD<2>(reg, count);
++ taken = false;
 @ m68020/fpu_test
 
 [68020 decoder: PACK with -(Ay),-(Ax) is not an instruction]
@@ -4923,9 +4928,9 @@
 
 [68020 coprocessor: supervisor check lets the user state through]
 - if (!sflag_) {
--     copWrite(0x02, 2, 1);
+-     if (copStep()) {
 + if (false) {
-+     copWrite(0x02, 2, 1);
++     if (copStep()) {
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: transfer operation word sends the next word]
@@ -4934,9 +4939,9 @@
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: an odd length from the instruction stream]
-- if ((conditional && !ca) || (w & 1)) return copTake(13, 9);
+- if ((conditional && !ca) || (w & 1)) return copTake(13, 9), COP_ENDED;
 - copFromStream(w & 0xff);
-+ if (conditional && !ca) return copTake(13, 9);
++ if (conditional && !ca) return copTake(13, 9), COP_ENDED;
 + copFromStream(w & 0xff);
 @ m68020/coprocessor_dialog_test
 
@@ -4946,9 +4951,8 @@
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: take address replaces the evaluated address]
-- copMove(copRead(0x1c, 4), w & 0xff, (w & 0x2000) != 0, false);
-+ copEa_ = copRead(0x1c, 4);
-+ copMove(copEa_, w & 0xff, (w & 0x2000) != 0, false);
+- copSel_ = copRead(0x1c, 4);
++ copSel_ = copEa_ = copRead(0x1c, 4);
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: top of stack moves A7 by 1 for a byte]
@@ -4957,8 +4961,8 @@
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: top of stack without CA in a conditional instruction]
-- if ((conditional && !ca) || (len != 1 && len != 2 && len != 4)) return copTake(13, 9);
-+ if (len != 1 && len != 2 && len != 4) return copTake(13, 9);
+- if ((conditional && !ca) || (len != 1 && len != 2 && len != 4)) return copTake(13, 9), COP_ENDED;
++ if (len != 1 && len != 2 && len != 4) return copTake(13, 9), COP_ENDED;
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: the control register USP in the user state is the inactive stack pointer]
@@ -4974,10 +4978,10 @@
 [68020 coprocessor: an unknown control register select code is VBR]
 - default: return false;
 - }
-- if (!toCpu) {
+- if (!copStep()) return true;
 + default: r = &vbr_; break;
 + }
-+ if (!toCpu) {
++ if (!copStep()) return true;
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: multiple main processor registers from A0]
@@ -4986,10 +4990,22 @@
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: SR before the scanPC to the coprocessor]
-- if (sp) copWrite(0x18, 4, pc_ + 2);
-- copWrite(0x10, 2, getSR());
-+ copWrite(0x10, 2, getSR());
-+ if (sp) copWrite(0x18, 4, pc_ + 2);
+- if (sp && copStep()) {
+-     copWrite(0x18, 4, pc_ + 2);
+-     copDone();
+- }
+- if (copStep()) {
+-     copWrite(0x10, 2, getSR());
+-     copDone();
+- }
++ if (copStep()) {
++     copWrite(0x10, 2, getSR());
++     copDone();
++ }
++ if (sp && copStep()) {
++     copWrite(0x18, 4, pc_ + 2);
++     copDone();
++ }
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: SR from the coprocessor keeps the prefetched word]
@@ -5011,15 +5027,52 @@
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: SR and scanPC in a conditional instruction]
-- if (conditional) return copTake(13, 9);
+- if (conditional) return copTake(13, 9), COP_ENDED;
 - copStatus((w & 0x2000) != 0, (w & 0x0100) != 0);
 + copStatus((w & 0x2000) != 0, (w & 0x0100) != 0);
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: a wait forgets the change of flow of SR and scanPC]
+- instrPc_ = frameInstr_ = copPc_;
+- const bool t1 = (copInternal_ & COP_T1) != 0, t0 = (copInternal_ & COP_T0) != 0;
 - flow_ = (copInternal_ & COP_FLOW) != 0;
++ instrPc_ = frameInstr_ = copPc_;
++ const bool t1 = (copInternal_ & COP_T1) != 0, t0 = (copInternal_ & COP_T0) != 0;
 + flow_ = false;
 @ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: RTE of $B kind 7 makes the steps that were done again]
+- copSkip_ = c[4];
++ copSkip_ = 0;
+@ m68020/coprocessor_fault_test
+
+[68020 coprocessor: a step that is done is not marked]
+- copStep_++;
+- copMark();
++ copStep_++;
+@ m68020/coprocessor_fault_test
+
+[68020 coprocessor: an interface register cycle that the handler made is made again]
+- copHandlerDid_ = !data && (ssw & 7) == 7 && !df;
++ copHandlerDid_ = false;
+@ m68020/coprocessor_fault_test
+
+[68020 coprocessor: a fault on an exception's frame in the dialog completes the operand]
+- gate = data && !(c[2] & 0x100);
++ gate = data;
+@ m68020/coprocessor_fault_test
+
+[68020 coprocessor: copTake does not save S, M and the trace bits]
+- saveSys();
+- setSupervisor(true);
+- tflag_ = t0flag_ = false;
+- idle(4);
+- if (format == 9) {
++ setSupervisor(true);
++ tflag_ = t0flag_ = false;
++ idle(4);
++ if (format == 9) {
+@ m68020/coprocessor_fault_test
 
 [68020 coprocessor: loadState() takes a change of flow for a conditional instruction]
 - if (internal & COP_FLOW) return false;

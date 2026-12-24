@@ -96,8 +96,8 @@ template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc,
         if (vector == 9) undo040_ = UNDO_TRACE;
         rememberSystem040(vector == 9 ? pc_ : frameInstr_);
     }
-    if (HAS_COP && copDialog_) copExc_ = true; // a trap at the end of a coprocessor instruction (cpTRAPcc)
     stopped_ = false; // exception processing ends the stopped state (e.g. a trace of STOP: UM 6-10)
+    if (HAS_COP && copDialog_) copExc_ = true; // a trap at the end of a coprocessor instruction (cpTRAPcc)
     updateAttention();
     setFaultPc(pc_); // PC stacked by an address or bus error on the stack writes
     const uint16_t old = getSR();

@@ -16,7 +16,12 @@
 //   coprocessor cycles with it: the manual contradicts itself, a choice).
 // - The first access of an instruction: a bus error there (the Bus returns false, or calls Cpu::busError()) means that
 //   no coprocessor answers: the line F exception, frame $0 with the address of the instruction (UM20 7.5.2.2). A bus
-//   error on any later access is an ordinary bus error.
+//   error on any later access is an ordinary bus error, $B, and its RTE goes on at the point in the dialog where it
+//   came (UM30 10.5.2.8). The dialog is a row of steps with at most one access each (copStep(), copDone()): what a
+//   step changes is kept only when its access is complete, and $B (kind 7) holds the phase, the number of steps done
+//   and the few values that later steps use (copSel_, copEa_, copHeld_). RTE skips the steps that were done: no access
+//   that was complete is made again; the one that failed is made again unchanged, or not at all when the handler made
+//   it (DF clear).
 // - Response primitives (UM20 7.4): all of them. A word whose bits 13-8 name none, a primitive in an instruction
 //   category that may not use it, and a length or select code that is not allowed are a protocol violation (vector 13,
 //   frame $9). The PC bit is served for every primitive, also one that ends in an exception (UM20 7.4.2).
