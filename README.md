@@ -708,7 +708,7 @@ third edition, "UM30"):
       cycles fails; a bus error in a cycle that only completes the entry makes that entry invalid, as without CBREQ
       ("the corresponding entry is marked invalid", UM30 6-15; a choice: the manual does not say which is the first
       cycle of a burst on such a port, where no burst follows). Without CBREQ only the entry is invalid. Nothing is
-      invalidated when no bus cycle runs: a frozen cache, CIIN, CIOUT, or a fault of the translation. A bus error in a
+      invalidated when no cache fill runs: a frozen cache, CIIN, CIOUT, or a fault of the translation. A bus error in a
       later cycle makes its entry invalid, ends the burst and is no exception; a second part of the operand there is
       read again (without CBREQ), where a bus error is the exception.
     - Until the 68030's timing, each further cycle of a burst counts as a fill cycle (a data cycle with the wait
