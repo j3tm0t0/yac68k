@@ -705,6 +705,7 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 
 #include "m68020_bus.inc"
 #include "m68020_cache.inc"
+#include "m68030_cache.inc"
 #include "m68020_ea.inc"
 #include "m68020_exc.inc"
 #include "m68020_cop.inc"

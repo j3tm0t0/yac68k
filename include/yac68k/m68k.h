@@ -292,7 +292,8 @@ constexpr int EXT_MAX_BLOCKS = 127;
 
 // A direct-mapped cache of 64 long words in LINES lines of LONGS long words, with a tag per line and a valid bit per
 // long word; long word n holds the address with bits 7-2 = n. The 68020's instruction cache is <64, 1> (UM 4-1); the
-// 68030's two caches will be <16, 4>. The tag is address bits 31-8 and the function code bits that the cache compares.
+// 68030's caches are <16, 4> (UM30 6-4). The tag is address bits 31-8 and the function code bits that the cache
+// compares.
 template <int LINES, int LONGS> struct DirectCache {
     static constexpr int SLOTS = 64;
     static_assert(LINES > 0 && LONGS > 0 && LONGS < 64 && LINES * LONGS == SLOTS, "64 long words in whole lines");
@@ -465,28 +466,44 @@ public:
     uint32_t otherSsp_ = 0;               // the supervisor SP that M does not select (ISP if M = 1, else MSP)
     uint32_t cacr_ = 0, caar_ = 0;
     uint32_t addrMask_ = 0xffffff; // address bits on the bus: 32 on the 68020 and 68030 (Core<2>, Core<3>; others 24)
-    // The instruction cache and its holding register (src/m68020_cache.inc). The 68030's two caches will share this
-    // storage (cache_ is a union: a core is one model at a time)
+    // The instruction cache and its holding register (src/m68020_cache.inc). cache_ is a union, as a core is one model
+    // at a time: startCache() begins the lifetime of the member of the model (constructor, change of model)
     union CacheStore {
-        DirectCache<64, 1> inst020; // 68020: 64 entries of one long word
-    } cache_;                       // cleared by the constructor, with clear() (no memset call on bare metal)
+        DirectCache<64, 1> inst020; // 68020: 64 entries of one long word (also the member of the 68000 and 68010)
+        DirectCache<16, 4> inst030; // 68030: the instruction cache, 16 lines of 4 long words (UM30 6-4)
+    } cache_;
     uint32_t holdKey_ = 0;  // the holding register: long word address | HOLD_VALID | FC2 (bit 0); 0 = empty
     uint32_t holdData_ = 0;
     static constexpr uint32_t HOLD_VALID = 2;
     bool cacheDisabled_ = false; // the CDIS input
-    // The 68020's instruction cache (68020 and 68EC020). The 68030's caches are not there yet (M12.7, M12.8)
+    // The 68020's instruction cache (68020 and 68EC020); the 68030's instruction cache (its data cache is not there
+    // yet, M12.8)
     bool has020Cache() const { return model_ == Model::M68020 || model_ == Model::M68EC020; }
-    // MOVEC to CACR (UM 4-3, 4-4): on the 68020 C clears all entries, CE the entry of CAAR bits 7-2, whatever E and F
-    // are; both read 0. The bits of cacrBits() are kept
+    bool hasInstCache() const { return has020Cache() || model_ == Model::M68030; }
+    // The valid bits of the instruction cache of the model (bit n: the long word with address bits 7-2 = n)
+    uint64_t& instValid() { return model_ == Model::M68030 ? cache_.inst030.valid : cache_.inst020.valid; }
+    // MOVEC to CACR (UM 4-3, 4-4; UM30 6-22): C (68030: CI) clears all entries of the instruction cache, CE (CEI) the
+    // entry of CAAR bits 7-2 (no tag compare), whatever E and F are; both read 0. The bits of cacrBits() are kept
     void writeCacr(uint32_t v) {
-        if (has020Cache()) {
-            if (v & 8) cache_.inst020.valid = 0;
-            if (v & 4) cache_.inst020.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
+        if (hasInstCache()) {
+            uint64_t& valid = instValid();
+            if (v & 8) valid = 0;
+            if (v & 4) valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
         }
         cacr_ = v & cacrBits(model_);
     }
     void invalidateCache() { // all entries and the holding register
-        cache_.inst020.valid = 0;
+        instValid() = 0;
+        holdKey_ = holdData_ = 0;
+    }
+    void startCache() { // the member of cache_ for model_, cleared, and the holding register empty
+        if (model_ == Model::M68030) {
+            new (&cache_.inst030) DirectCache<16, 4>;
+            cache_.inst030.clear();
+        } else {
+            new (&cache_.inst020) DirectCache<64, 1>;
+            cache_.inst020.clear();
+        }
         holdKey_ = holdData_ = 0;
     }
     void saveCacheState(CacheState& s) const;
@@ -534,6 +551,7 @@ public:
         TC_FCL = 0x01000000u,
         TT_BITS = 0xffff8777u,
         TT_E = 0x8000u,
+        TT_CI = 0x400u,
         TT_RW = 0x200u,
         TT_RWM = 0x100u
     };
@@ -559,9 +577,11 @@ public:
     uint8_t atcNext_ = 0;
     bool inWalk_ = false; // in a table search: Cpu::busError() ends the search (src/m68030_mmu.inc)
     bool walkLocked_ = false; // the table search took the bus lock (at its first access)
+    bool xlatCi_ = false;     // CI of the TTx or ATC entry that translated the last address (CIOUT)
+    uint32_t atcBad_ = 0;     // bit n: entry n was loaded with B (it may be invalid since)
     void flushAtc() {
         for (int i = 0; i < ATC_ENTRIES; i++) atcTag_[i] = 0;
-        atcUsed_ = 0;
+        atcUsed_ = atcBad_ = 0;
         atcNext_ = 0;
     }
 };

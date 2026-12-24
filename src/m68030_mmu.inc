@@ -285,7 +285,10 @@ template <int MODEL> bool Core<MODEL>::ttMatch(uint32_t tt, uint32_t la, int fc,
 }
 
 template <int MODEL> uint32_t Core<MODEL>::translateSlow(uint32_t la, int fc, bool write, bool rmw) {
-    if (ttMatch(tt0_, la, fc, write, rmw) || ttMatch(tt1_, la, fc, write, rmw) || !(tc_ & TC_E)) return la;
+    if (ttMatch(tt0_, la, fc, write, rmw)) return xlatCi_ = (tt0_ & TT_CI) != 0, la;
+    if (ttMatch(tt1_, la, fc, write, rmw)) return xlatCi_ = (tt1_ & TT_CI) != 0, la;
+    xlatCi_ = false;
+    if (!(tc_ & TC_E)) return la;
     const bool wr = write || rmw;
     const uint32_t page = ~(((uint32_t)1 << ((tc_ >> 20) & 15)) - 1); // the page address bits (PS = 8 to 15)
     int i = atcFind(la, fc);
@@ -293,7 +296,18 @@ template <int MODEL> uint32_t Core<MODEL>::translateSlow(uint32_t la, int fc, bo
     atcUsed_ |= (uint32_t)1 << i;
     const uint32_t d = atcData_[i];
     if ((d & ATC_B) || (wr && (d & ATC_WP))) busError(la, write, fc);
+    xlatCi_ = (d & ATC_CI) != 0;
     return (d & page) | (la & ~page);
+}
+
+// Whether a read of la in the space fc that hits in a cache must not use the hit: the address is translated by an ATC
+// entry with B. UM30 6-3: a hit ignores the MMU "unless an invalid translation resides in the MMU"; the access then
+// goes to the bus, and its translation takes the bus error (a choice: the manual does not say more). TTx and TC.E = 0
+// translate without the ATC. Reads only: the history bits stay as they are
+template <int MODEL> bool Core<MODEL>::atcBlocks(uint32_t la, int fc) const {
+    if (!(tc_ & TC_E) || ttMatch(tt0_, la, fc, false, false) || ttMatch(tt1_, la, fc, false, false)) return false;
+    const int i = atcFind(la, fc);
+    return i < ATC_ENTRIES && (atcData_[i] & ATC_B) != 0;
 }
 
 // The entry for a new translation: an invalid one first, otherwise the first from atcNext_ on whose history bit is
@@ -316,6 +330,8 @@ template <int MODEL> int Core<MODEL>::atcLoad(uint32_t la, int fc, bool wr, int 
     const uint32_t data = searchCaught(la, fc, wr);
     atcTag_[slot] = (la & 0xffffff00u) | (uint32_t)fc << 1 | ATC_V;
     atcData_[slot] = data;
+    if (data & ATC_B) atcBad_ |= (uint32_t)1 << slot;
+    else atcBad_ &= ~((uint32_t)1 << slot);
     return slot;
 }
 
