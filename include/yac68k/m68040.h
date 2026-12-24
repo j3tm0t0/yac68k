@@ -94,8 +94,8 @@ private:
     uint32_t tc_ = 0;
     // The ATCs, the caches and the operand in progress: detail::CacheUnit040. Access errors (src/m68040_fault.inc),
     // within one step:
-    Access writes_[3] = {};  // of the instruction: the write or push that failed; the writes after it, two of them only
-                             // after a push
+    Access writes_[4] = {};  // of the instruction: the write or push that failed; the writes after it, two of them only
+                             // after a push. The fourth is never used: with it an index & 3 is always a valid one
     bool writeLocked_ = false;
     uint8_t undoCcr_ = 0; // what an instruction has changed (CpuCore::undo040_ says which are in use)
     uint32_t undoA_[2] = {}, movemEa_ = 0;
