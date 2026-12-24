@@ -752,9 +752,9 @@ processing of another bus or address error halts the CPU (double fault).
 From a Bus callback you may call `addCycles()`, `cycles()`, `setIPL()` (it takes effect between instructions),
 `endRun()`, `cacheSnoopRead()`, `cacheSnoopWrite()`, `setFastPage()` / `clearFastPages()`, and the functions that only
 read, such as `halted()`, `pc()` or `getRegisters()`. Call `busError()` only from the memory callbacks (`read8`,
-`read16`, `write8`, `write16`, `tasRead`, `tasWrite`, on the 68010 and 68020 `cpuSpaceRead`, `cpuSpaceWrite`, and on
-the 68020 `read32`, `write32`) and from `interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not call
-`step()`, `run()`, `reset()`, `saveState()` or `loadState()`.
+`read16`, `write8`, `write16`, `tasRead`, `tasWrite`, on the 68010 and later `cpuSpaceRead`, `cpuSpaceWrite`, and on
+the 68020 and later `read32`, `write32`) and from `interruptAck()`, not from `portWidth()` or `resetDevices()`. Do not
+call `step()`, `run()`, `reset()`, `saveState()` or `loadState()`.
 
 ### Registers and STOP
 

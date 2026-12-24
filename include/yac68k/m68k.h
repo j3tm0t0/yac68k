@@ -748,7 +748,8 @@ public:
     // both caches, and first writes the data of a line that the range covers only in part. Also in a Bus callback, but
     // not in one for a line that the CPU is just reading or writing. False: a write gave a bus error; no data is lost,
     // but the device must not go on, as the data is still only in the cache. In a callback the function may not return
-    // then (README, "CPU model"). On the other models true, without effect
+    // then (README, "CPU model"). Both work on caches that are off too; a range that goes past $FFFFFFFF ends there.
+    // On the other models true, without effect
     bool cacheSnoopRead(uint32_t physical, uint32_t length);
     bool cacheSnoopWrite(uint32_t physical, uint32_t length);
 
