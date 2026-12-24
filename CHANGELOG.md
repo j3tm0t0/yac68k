@@ -12,7 +12,7 @@ the changes listed under "Unreleased".
 - The 68030's data cache: 16 lines of 4 long words with logical tags (FC2-FC0), write-through, CACR's ED, FD, CED, CD
   and WA, the read-modify-write rules, and single entry fills, which read the whole long word in cycles of the
   device's port width (UM30 figures 6-5 to 6-10). CIIN for both caches: `BusClass::cacheInhibit` and
-  `Bus::cacheInhibit()`, with defaults that keep everything cachable. `sizeof(Cpu)` grows by 136 bytes, measured on a
+  `Bus::cacheInhibit()`, with defaults that keep everything cachable. `sizeof(Cpu)` grows by 128 bytes, measured on a
   64-bit and a 32-bit host (both caches share the storage of the 68020's instruction cache, in every build); the
   extension block by 16 bytes
   ([README](README.md#cpu-model), #143).
