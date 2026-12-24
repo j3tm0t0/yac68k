@@ -144,6 +144,7 @@ Mem mem;
 m68k::Cpu cpu(&mem);
 m68k::M68060Unit unit;
 m68k::M68060Fpu fpu;
+m68k::Model model = m68k::Model::M68060; // main() runs all tests on the MC68LC060 and MC68EC060 too
 Mode bankMode[4] = {WRITETHROUGH, WRITETHROUGH, WRITETHROUGH, WRITETHROUGH};
 
 // The data calls as text: "r4 1000048 w4 1000040=12345678"; with values of writes
@@ -215,7 +216,7 @@ void setMode(uint32_t a, Mode m) { setModes((a >> 24 & 3) == 1 ? m : bankMode[1]
 
 void emptyCaches() { // (choice)
     expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
-    expect("setModel() refused", cpu.setModel(m68k::Model::M68060));
+    expect("setModel() refused", cpu.setModel(model));
 }
 
 uint32_t pattern(uint32_t a) { return (a & 0xffff) * 0x01010101u ^ (a >> 24) * 0x11111111u; }
@@ -1527,6 +1528,7 @@ void testFpVectors() {
     };
     for (Mode m : {WRITETHROUGH, COPYBACK})
         for (const auto& k : kCases) {
+            if (k.vector != 11 && model != m68k::Model::M68060) continue; // without an FPU it is always vector 11
             fresh(k.name);
             const uint32_t at = 4 * (uint32_t)k.vector, B = BANK2 + (at & ~15u);
             setDefault(m);
@@ -1669,30 +1671,35 @@ int main() {
     mem.inhibitLine = 1;
     mem.cpu = &cpu;
     expect("set68060() refused", cpu.set68060(&unit, &fpu));
-    testReadMiss();
-    testReadHit();
-    testWriteMiss();
-    testWriteHit();
-    testCinvCpush();
-    testInstructionCache();
-    testCacr();
-    testSpecial();
-    testMove16Dirty();
-    testRandom();
-    testBufferedWrites();
-    testPrecise();
-    testPushErrors();
-    testReadErrors();
-    testOneInstruction();
-    testPushErrorAndException();
-    testLateErrors();
-    testBuscrLock();
-    testLockedPush();
-    testFpVectors();
-    testFieldOnTwoPages();
-    testHalfInstructionCache();
-    testState();
-    testSnoop();
+    for (m68k::Model m : {m68k::Model::M68060, m68k::Model::M68LC060, m68k::Model::M68EC060}) {
+        const int before = failures;
+        model = m;
+        testReadMiss();
+        testReadHit();
+        testWriteMiss();
+        testWriteHit();
+        testCinvCpush();
+        testInstructionCache();
+        testCacr();
+        testSpecial();
+        testMove16Dirty();
+        testRandom();
+        testBufferedWrites();
+        testPrecise();
+        testPushErrors();
+        testReadErrors();
+        testOneInstruction();
+        testPushErrorAndException();
+        testLateErrors();
+        testBuscrLock();
+        testLockedPush();
+        testFpVectors();
+        testFieldOnTwoPages();
+        testHalfInstructionCache();
+        testState();
+        testSnoop();
+        if (failures != before) printf("  %d failures on model %d\n", failures - before, (int)m);
+    }
     printf("m68060 cache_test: %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures != 0;
 }

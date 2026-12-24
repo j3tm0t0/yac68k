@@ -15,10 +15,10 @@
 // FPCR counts at the time of the report). The exceptions, their frames, FSAVE and FRESTORE are in tests/m68020/, in
 // fpu_test.cpp and fpu_context_test.cpp.
 //
-// The package completes the FPU of the MC68060, so in three points it expects something else than an MC68881 does or
-// than this library chose (kDifferences and isAddress()). ftest leaves a group of tests at the first difference. So the
-// runner looks at the two copies of the FPU registers before ftest compares them, checks that they differ in exactly
-// these points, and makes them equal there. The image is not changed.
+// The package completes the FPU of the MC68060, so it expects something else than an MC68881 does in FPIAR
+// (isAddress()), and one of its results is less accurate than here (kDifferences). ftest leaves a group of tests at the
+// first difference. So the runner looks at the two copies of the FPU registers before ftest compares them, checks that
+// they differ in exactly these points, and makes them equal there. The image is not changed.
 #include <initializer_list>
 
 #include "package.h"
@@ -57,13 +57,6 @@ const Difference kDifferences[] = {
     {"Unimplemented FP instructions...", 1, 0, 0xbfbf0000, 0xbfbe0000},
     {"Unimplemented FP instructions...", 1, 1, 0x80000000, 0xece675d1},
     {"Unimplemented FP instructions...", 1, 2, 0x00000000, 0xfc8f8cbb},
-    // With the trap enabled, SNAN, OPERR and DZ leave the FP register unchanged. The MC68881/MC68882 User's Manual does
-    // not name the condition codes for this case; its general rule (2.3.1, 4.5.5.1) sets them at the end of every
-    // operation from the result. The package has those of the result without the trap (NAN with its sign, NAN,
-    // infinity); here they stay as they were (docs/fpu.md, the table of choices)
-    {"Enabled SNAN...", 1, FPSR, 0x09004080, 0x00004080},
-    {"Enabled OPERR...", 1, FPSR, 0x01002080, 0x00002080},
-    {"Enabled DZ...", 1, FPSR, 0x02000410, 0x00000410},
 };
 // An instruction gives its address to FPIAR "unless all arithmetic exceptions are disabled" (MC68881/MC68882 User's
 // Manual 2-7); the MC68060 always does. ftest clears FPIAR before, so it is still 0
