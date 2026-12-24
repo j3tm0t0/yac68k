@@ -90,8 +90,7 @@ cd build && ctest
   the address error of Bcc to an odd address on the 68040 and 68060 also when it does not branch, and on the 68060
   MOVEP (vector 61) and SR without T0 and with an M that selects no stack. Each opcode has to run to its end on each
   model in at least one set (MOVEP on the 68060: to vector 61), but those Bcc on the 68040 and 68060 (1,778 opcodes
-  each, counted apart; they are in
-  `tests/coverage/gaps.txt`).
+  each, counted apart).
 - `m68020_registers_test` (with `YAC68K_WITH_68020`; `tests/m68020/registers_test.cpp`): SR with T0 and M, USP, ISP and
   MSP, the control registers, reset, 32 and 24 address bits, and saving and restoring the state. Written from the
   manuals. Random programs that switch S and M are compared with a small model. `--all` also runs the parts that wait
@@ -410,7 +409,8 @@ again then. The result depends on the LLVM version: the list is for LLVM 18 (`cl
   or a privilege violation (on the 68040, in any exception but trace). The instructions whose purpose is an exception
   count when they take it: BKPT on every model, and TRAP, TRAPcc and CHK on the 68040. The BRA and BSR
   opcodes with an odd 8-bit displacement (256; 254 on the 68020 and later, where $FF is the 32-bit displacement) always
-  end in an address error; they count when they start with an even stack pointer.
+  end in an address error; they count when they start with an even stack pointer. So do those of Bcc on the 68040 and
+  68060 (1,778), which take the address error also when they do not branch.
   `opcode_test` does not execute valid opcodes, so that it does not hide missing tests. The opcodes are recorded in
   every test that links the core, except `opcode_test` and `table_thread_test`
   (`tests/coverage/opcode_recorder.cpp`).

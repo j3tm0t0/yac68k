@@ -22,8 +22,8 @@
 //   branch is taken where the 68000 takes the address error of the odd target, and not taken where the 68000 goes on.
 // - The 68040 takes the address error of Bcc with an odd 8-bit displacement also when the branch is not taken (MC68040
 //   UM 8-8, as the README gives it), and so does the 68060 (the README has it as the 68040; M68060 User's Manual,
-//   UM60 8-7, names the odd branch target). These never run to their end there (they stay in tests/coverage/gaps.txt).
-//   One run checks the same for a 16-bit displacement (oddWordBranch()).
+//   UM60 8-7, names the odd branch target). These never run to their end there; the address error counts for them. One
+//   run checks the same for a 16-bit displacement (oddWordBranch()).
 // - The 68060 leaves MOVEP to software: the unimplemented integer instruction exception, vector 61, before anything
 //   changes (UM60 8-8). Its SR has no T0, and M selects no other stack (UM60 Figure 3-4; one SSP, 3.2.2.1).
 //
@@ -648,7 +648,7 @@ int main() {
             if (!later.name || later.kind != INSTRUCTION || later.ambiguous) continue;
             count++;
             if (models[i]->completed[op]) continue;
-            if (from68040(*models[i]) && oddBranch040((uint16_t)op)) { // in gaps.txt
+            if (from68040(*models[i]) && oddBranch040((uint16_t)op)) { // check() has compared its address error
                 odd++;
                 continue;
             }
