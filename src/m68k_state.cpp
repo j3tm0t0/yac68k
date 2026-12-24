@@ -62,8 +62,11 @@ void CpuCore::setRegisters(const Registers& r) {
         inactiveSp_ = r.ssp;
     }
     // 68040: a failed fetch of these two words stays, if they are those of getRegisters()
-    if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_ || !prefetched(failedFetch_, pc_))
+    if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_ || !prefetched(failedFetch_, pc_)) {
         failedFetch_ = 0;
+        failedFetchAtc_ = false;
+        updateSlow040();
+    }
     pc_ = r.pc;
     ird_ = r.prefetch[0];
     irc_ = r.prefetch[1];
@@ -313,6 +316,7 @@ void CpuCore::saveState(CpuState& s) const {
     s.copPc = cop ? copPc_ : 0;
     s.copEa = cop ? copEa_ : 0;
     s.failedFetch = failedFetch_;
+    s.failedFetchAtc = failedFetchAtc_;
 }
 
 // Table A-1: MOVE between (Ay), (Ay)+, -(Ay) or Ry and (Ax), (Ax)+, -(Ax), but Ry to -(Ax); ADD, AND, CMP, OR, SUB
@@ -345,10 +349,12 @@ bool CpuCore::validState(const CpuState& s) {
     // A coprocessor instruction waits on the 68020 and 68030 only. The 68040 has no coprocessor interface and no CAAR
     if ((!m68020 || s.model == Model::M68040) && s.copState != COP_NONE) return false;
     if (s.model == Model::M68040 && s.caar != 0) return false;
-    // Bit 0 is set in every value but 0, bits 31-2 are those of the opcode or of the word after it; after a double fault,
-    // of any word of the instruction. Another model has it after a change from the 68040, until its next step
-    if (s.version >= 6 && s.failedFetch != 0) {
-        if (!(s.failedFetch & 1) || (!s.halted && !prefetched(s.failedFetch, s.pc))) return false;
+    // Bit 0 is set in every value but 0, bits 31-2 are those of the opcode or of the word after it; after a double
+    // fault, of any word of the instruction. Another model has it after a change from the 68040, until its next step
+    if (s.version >= 6) {
+        if (s.failedFetch != 0 && !(s.failedFetch & 1)) return false;
+        if (s.failedFetch != 0 && !s.halted && !prefetched(s.failedFetch, s.pc)) return false;
+        if (s.failedFetch == 0 && s.failedFetchAtc) return false;
     }
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 and later
     if (!m68020 && (s.holdValid || (s.holdAddr | s.holdData | s.overlap) != 0)) return false;
@@ -358,7 +364,8 @@ bool CpuCore::validState(const CpuState& s) {
     // A coprocessor instruction that waits: with copState 0 the other fields are 0, as saveState() writes
     // them. Its operation word and internal word are checked as RTE checks frame $9 (src/m68020_cop.inc)
     if (s.copState == COP_NONE) {
-        if (s.copInterrupts || (s.copOp | s.copIrc | s.copInternal | s.copFormat | s.copPc | s.copEa) != 0) return false;
+        if (s.copInterrupts) return false;
+        if ((s.copOp | s.copIrc | s.copInternal | s.copFormat | s.copPc | s.copEa) != 0) return false;
     } else {
         if (s.copState > COP_RESTORE || s.halted || s.stopped || s.ird != s.copOp) return false;
         // The 68030's coprocessor ID 0 is its MMU, not a coprocessor (UM 1-13, 10-4)
@@ -440,6 +447,8 @@ void CpuCore::assignState(const CpuState& s) {
     copPc_ = v5 ? s.copPc : 0;
     copEa_ = v5 ? s.copEa : 0;
     failedFetch_ = s.version >= 6 ? s.failedFetch : 0; // nor has version 5 this
+    failedFetchAtc_ = s.version >= 6 && s.failedFetchAtc;
+    updateSlow040();
     updateAttention();
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
 }
@@ -554,7 +563,15 @@ bool CpuCore::setMmu040Registers(const Mmu040Registers& r) {
     if ((r.tc & ~TC040_BITS) != 0 || ((r.urp | r.srp) & ~RP040_BITS) != 0) return false;
     if (((r.itt0 | r.itt1 | r.dtt0 | r.dtt1) & ~TT040_BITS) != 0 || (r.mmusr & ~MMUSR040_BITS) != 0) return false;
     unit040_->mmu_ = r;
+    unit040_->flushAtcs();
+    updateTranslate040();
     return true;
+}
+
+void CpuCore::updateTranslate040() {
+    const Mmu040Registers& m = unit040_->mmu_;
+    translate040_ = (m.tc & TC040_E) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
+    updateSlow040();
 }
 
 #if __cplusplus < 201703L

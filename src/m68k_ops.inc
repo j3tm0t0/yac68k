@@ -418,10 +418,10 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
         v = (uint8_t)g;
     } else {
         if (MODEL < 2) cycles_ += 4; // the 68020 counts it in tasWaits()
+        if (MODEL == 4) a = tasTranslate040(addr); // src/m68040_fault.inc
         if (MODEL >= 2) lockBus(true); // 68020: a read-modify-write cycle with RMC (UM 5-39, Figure 5-30)
         if (MODEL == 3) a = translate(a, fcData(), false, true); // 68030: one translation for both cycles
         if (MODEL >= 2) tasWaits(a, false);
-        if (MODEL == 4) noteAccess040(addr, 1, 0, fcData(), false);
         v = bus_->tasRead(a & busMask(), fcData());
         noteRead(v);
     }
@@ -436,7 +436,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
         if (MODEL < 2) cycles_ += 4;
         if (MODEL >= 2) tasWaits(a, true);
         if (MODEL == 4)
-            tasWrite040(addr, v | 0x80); // src/m68040_fault.inc
+            tasWrite040(addr, a, v | 0x80);
         else
             bus_->tasWrite(a & busMask(), v | 0x80, fcData());
         noteWrite();
@@ -1280,10 +1280,12 @@ template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
     opIllegal(op);
 }
 template <int MODEL> void Core<MODEL>::opLineA(uint16_t) {
+    pageEnd040();
     noTrace_ = true;
     exception(10, pc_, 4);
 }
 template <int MODEL> void Core<MODEL>::opLineF(uint16_t) {
+    pageEnd040();
     noTrace_ = true;
     exception(11, pc_, 4);
 }
@@ -1536,6 +1538,7 @@ template <int MODEL> void Core<MODEL>::opChk(uint16_t op) {
     flagN_ = v < 0;
     flagZ_ = v == 0;
     flagV_ = flagC_ = 0;
+    if (v > bound || v < 0) pageEnd040();
     if (v > bound) { // the upper bound is compared first
         exception(6, pc_ + 2, 8);
         return;

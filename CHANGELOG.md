@@ -28,13 +28,15 @@ the changes listed under "Unreleased".
 - The first part of the 68040 (`Model::M68040`), with `YAC68K_WITH_68040` (off by default): it runs as the 68020, with
   the 68040's MOVEC registers, bus operands, address errors, trace and privileged line F instructions. The program
   supplies the storage of its MMUs, caches and FPU with `Cpu::set68040()` (`yac68k/m68040.h`, `yac68k/m68040_fpu.h`);
-  `setModel()` returns false without it. `Cpu::getMmu040Registers()` and `setMmu040Registers()` reach its MMU registers;
-  nothing is translated yet. `sizeof(Cpu)` grows by two pointers. Not complete yet
-  ([README](README.md#cpu-model), #158).
+  `setModel()` returns false without it. `Cpu::getMmu040Registers()` and `setMmu040Registers()` reach its MMU registers.
+  `sizeof(Cpu)` grows by two pointers. Not complete yet ([README](README.md#cpu-model), #158).
+- Address translation of the 68040: transparent translation, table search and both ATCs; page faults in frame $7. The
+  ATCs are in `M68040Unit` (#163).
+- PFLUSH and PTEST of the 68040 (#164).
 - Bus errors of the 68040: the access error with frame $7 and its RTE ([README](README.md#cpu-model)). `sizeof(Cpu)`
   grows by 8 bytes (#165).
-- `CpuState` version 6, for what the models after 1.1 add: `failedFetch` (#165). `loadState()` also accepts versions 4
-  and 5.
+- `CpuState` version 6, for what the models after 1.1 add: `failedFetch` (#165) and `failedFetchAtc` (#163). `loadState()`
+  also accepts versions 4 and 5.
 - The FP instructions of the 68040, with its exceptions and the frames $2 and $3. `m68k::M68040Fpu` is in a library of
   its own, `yac68k::fpu_040` (`YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`) (#159, #161, #162).
 

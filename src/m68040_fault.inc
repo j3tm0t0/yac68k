@@ -82,10 +82,11 @@ template <int MODEL> void Core<MODEL>::noteAccess040(uint32_t addr, int size, ui
     a.value = v;
     a.size = (uint8_t)size;
     a.fc = (uint8_t)fc;
-    a.write = write;
+    a.write = write; // why is 0 here: accessError040() clears it
 }
 
 template <int MODEL> template <int S, bool FAST> uint32_t Core<MODEL>::readCycles040(uint32_t addr, int fc) {
+    if (translate040_) return readTranslated040(addr, S, fc, FAST); // src/m68040_mmu.inc
     uint32_t v = 0;
     uint32_t at = addr;
     for (int left = S; left > 0;) {
@@ -149,7 +150,7 @@ YAC68K_NOINLINE bool Core<MODEL>::tryWrite040(uint32_t addr, uint32_t v, int lef
 }
 
 // A write of the instruction that did not happen
-template <int MODEL> void Core<MODEL>::addWrite040(uint32_t addr, int size, uint32_t v, int fc) {
+template <int MODEL> void Core<MODEL>::addWrite040(uint32_t addr, int size, uint32_t v, int fc, uint8_t why) {
     M68040Unit& u = *unit040_;
     M68040Unit::Access& a = u.writes_[writeFaults_ ? 1 : 0]; // no instruction has a third one
     a.addr = addr;
@@ -157,12 +158,14 @@ template <int MODEL> void Core<MODEL>::addWrite040(uint32_t addr, int size, uint
     a.size = (uint8_t)size;
     a.fc = (uint8_t)fc;
     a.write = true;
+    a.why = why;
     if (!writeFaults_) u.writeLocked_ = busLocked_;
     writeFaults_++;
+    slow040_ = true;
 }
 
 template <int MODEL> template <int S, bool FAST> void Core<MODEL>::writeCycles040(uint32_t addr, uint32_t v, int fc) {
-    if (writeFaults_) return addWrite040(addr, S, v, fc);
+    if (slow040_) return writeSlow040(addr, v, S, fc, FAST); // src/m68040_mmu.inc
     CycleClass c;
     uint8_t* p = FAST ? cyclePage(addr, fc, true, c) : nullptr;
     if (p && (addr & 0xffff) + S <= 0x10000) { // all of it in a fast page: nothing can fail
@@ -182,17 +185,26 @@ template <int MODEL> template <int S> void Core<MODEL>::writeRestart(uint32_t ad
     if (MODEL != 4) return write<S>(addr, v);
     v &= Mask<S>::v;
     noteAccess040(addr, S, v, fcData(), true);
+    if (translate040_) return writeRestartTranslated040();
     writeRest040(addr, v, S, fcData(), true);
 }
 
-// The write cycle of TAS
-template <int MODEL> void Core<MODEL>::tasWrite040(uint32_t addr, uint8_t v) {
+// Before the bus cycles of TAS: the physical address of its operand
+template <int MODEL> uint32_t Core<MODEL>::tasTranslate040(uint32_t addr) {
+    noteAccess040(addr, 1, 0, fcData(), false);
+    if (!translate040_) return addr;
+    checkLocked040(addr, 1);
+    return unit040_->physical_[0];
+}
+
+// The write cycle of TAS, at the physical address pa
+template <int MODEL> void Core<MODEL>::tasWrite040(uint32_t addr, uint32_t pa, uint8_t v) {
     if (YAC68K_SETJMP(iackAbort_)) {
         inIack_ = false;
         addWrite040(addr, 1, v, fcData());
     } else {
         inIack_ = true;
-        bus_->tasWrite(addr, v, fcData());
+        bus_->tasWrite(pa, v, fcData());
         inIack_ = false;
     }
 }
@@ -216,9 +228,26 @@ template <int MODEL> void Core<MODEL>::bfWrite040(uint32_t addr, int n, uint64_t
     default: break;
     }
     const int first = 4 - (int)(addr & 3); // split at the long word boundary
-    if (!tryWrite040(addr, (uint32_t)(v >> (8 * (5 - first))), first, fc, true) ||
-        !tryWrite040(addr + (uint32_t)first, lo, 5 - first, fc, true)) {
-        if (unit040_->cycleAddr_ != addr + 4) addWrite040(addr, 4, (uint32_t)(v >> 8), fc);
+    const uint32_t second = addr + (uint32_t)first;
+    uint32_t pa[2] = {addr, second};
+    uint8_t why = 0, whyByte = 0; // of the long word, of the byte
+    if (translate040_) {
+        if (!translate040(addr, fc, true, pa[0])) {
+            why = M68040Unit::ATC_FAULT;
+        } else if (!translate040(second, fc, true, pa[1])) {
+            if (first < 4)
+                why = M68040Unit::ATC_FAULT | M68040Unit::SECOND_PAGE;
+            else
+                whyByte = M68040Unit::ATC_FAULT;
+        }
+    }
+    const uint32_t high = (uint32_t)(v >> (8 * (5 - first)));
+    if (whyByte) { // the long word is written
+        if (!tryWrite040(pa[0], high, first, fc, true)) addWrite040(addr, 4, high, fc);
+        addWrite040(second, 1, lo & 0xff, fc, writeFaults_ ? (uint8_t)0 : whyByte);
+    } else if (why || !tryWrite040(pa[0], high, first, fc, true) || !tryWrite040(pa[1], lo, 5 - first, fc, true)) {
+        const bool longDone = !why && !((unit040_->cycleAddr_ ^ (addr + 4)) & 0xfff);
+        if (!longDone) addWrite040(addr, 4, (uint32_t)(v >> 8), fc, why);
         addWrite040(addr + 4, 1, lo & 0xff, fc);
     }
 }
@@ -227,34 +256,45 @@ template <int MODEL> void Core<MODEL>::bfWrite040(uint32_t addr, int n, uint64_t
 // or in an earlier one that has not been used yet: then nothing further is fetched, as no word after it can be used.
 // In a reset, an access error or an address error the CPU halts instead
 template <int MODEL> bool Core<MODEL>::fetchLong040(uint32_t addr, int fc) {
-    if (failedFetch_) return false;
+    if (slow040_) return fetchSlow040(addr, fc); // src/m68040_mmu.inc
+    return fetchPhysical040(addr, fc);
+}
+
+// Its bus cycle, at the physical address pa. If it fails, failedFetch_ has pa
+template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::fetchPhysical040(uint32_t pa, int fc) {
     CycleClass c;
-    const uint8_t* p = cyclePage(addr, fc, false, c);
+    const uint8_t* p = cyclePage(pa, fc, false, c);
     t020_.fetching = true; // the timing counts it as a prefetch, as in fetchLong020()
     chargeCycle(c, 4, false);
     t020_.fetching = false;
     t020_.fetchLongs++;
     if (p) {
-        p += addr & 0xffff;
+        p += pa & 0xffff;
         holdData_ = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
         return true;
     }
     if (inGroup0_) {
-        holdData_ = bus_->read32(addr, fc);
+        holdData_ = bus_->read32(pa, fc);
         return true;
     }
-    return tryFetch040(addr, fc);
+    return tryFetch040(pa, fc);
 }
 
-template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::tryFetch040(uint32_t addr, int fc) {
+template <int MODEL> void Core<MODEL>::failFetch040(uint32_t addr, int fc, bool atc) {
+    failedFetch_ = addr | 1 | (uint32_t)(fc >> 2) << 1;
+    failedFetchAtc_ = atc;
+    slow040_ = true;
+    updateAttention();
+}
+
+template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::tryFetch040(uint32_t pa, int fc) {
     if (YAC68K_SETJMP(iackAbort_)) {
         inIack_ = false;
-        failedFetch_ = addr | 1 | (uint32_t)(fc >> 2) << 1;
-        updateAttention();
+        failFetch040(pa, fc, false);
         return false;
     } else {
         inIack_ = true;
-        holdData_ = bus_->read32(addr, fc);
+        holdData_ = bus_->read32(pa, fc);
         inIack_ = false;
         return true;
     }
@@ -265,10 +305,18 @@ template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::tryFetch040(uint32_t addr
 template <int MODEL> void Core<MODEL>::needWord040(uint32_t addr) {
     if ((addr ^ failedFetch_) & ~3u) return;
     noteAccess040(addr & ~3u, 4, 0, failedFetch_ & 2 ? FC_SUPER_PROG : FC_USER_PROG, false);
+    if (failedFetchAtc_) unit040_->access_.why = M68040Unit::ATC_FAULT;
     restart040();
 }
 
-// The same for the opcode at pc_, between two instructions
+// Before the exception of a line A, line F, illegal or unimplemented instruction, or of CHK: if the word after it is on
+// a page that is not there, the access error comes instead, with the address of this instruction, which starts again
+// after RTE (UM40 3-30, 3-31). Not after a bus error, which counts only when the word is used (UM40 4-12)
+template <int MODEL> void Core<MODEL>::pageEnd040() {
+    if (MODEL == 4 && failedFetchAtc_) needWord040(failedFetch_);
+}
+
+// needWord040() for the opcode at pc_, between two instructions
 template <int MODEL> void Core<MODEL>::needOpcode040() {
     undo040_ = 0; // of the instruction before
     frameInstr_ = pc_;
@@ -297,6 +345,8 @@ void Core<MODEL>::accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const
     setSupervisor(true);
     tflag_ = t0flag_ = false;
     idle(8);
+    if (a.why & M68040Unit::ATC_FAULT) flags |= SSW_ATC;
+    if (a.why & M68040Unit::SECOND_PAGE) flags |= SSW_MA;
     uint32_t frame[15];
     for (int i = 0; i < 15; i++) frame[i] = 0;
     frame[0] = old << 16 | pc >> 16;
@@ -309,13 +359,18 @@ void Core<MODEL>::accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const
         frame[6] = w3->addr;
         frame[7] = w3->value;
     }
-    if (w1) { // its data on the byte lanes of the bus (Table 8-5)
+    if (w1 && w1->why) { // an ATC fault: write-back 2, its data not aligned (UM40 8-27, 8-29)
+        frame[4] = (0x80 | transfer040(*w1)) << 16;
+        frame[8] = w1->addr;
+        frame[9] = w1->value;
+    } else if (w1) { // write-back 1, its data on the byte lanes of the bus (Table 8-5)
         const uint32_t left = w1->value << (32 - 8 * w1->size);
         const int lane = 8 * (int)(w1->addr & 3);
         frame[4] = 0x80 | transfer040(*w1);
         frame[10] = w1->addr;
         frame[11] = lane ? left >> lane | left << (32 - lane) : left;
     }
+    unit040_->access_.why = 0;
     const uint32_t sp = a_[7] -= 60;
     for (int i = 0; i < 15; i++) writeRestart<4>(sp + 4 * (uint32_t)i, frame[i]);
     jumpVector(read<4>(vectorAddress(2)));
@@ -326,7 +381,7 @@ void Core<MODEL>::accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const
 // The access in access_ failed, and the instruction starts again after RTE, or the exception comes again
 template <int MODEL> void Core<MODEL>::restart040() {
     M68040Unit& u = *unit040_;
-    uint32_t flags = busLocked_ ? SSW_LK : 0, ea = 0, pc = frameInstr_;
+    uint32_t flags = busLocked_ || (u.access_.why & M68040Unit::LOCKED) ? SSW_LK : 0, ea = 0, pc = frameInstr_;
     if (busLocked_) lockBus(false);
     const int level = undo040_ & UNDO_INTERRUPT ? imask_ : 0;
     undoInstr040();
@@ -340,13 +395,15 @@ template <int MODEL> void Core<MODEL>::restart040() {
         ea = u.movemEa_;
     }
     if ((undo040_ & UNDO_FIELD) && u.access_.addr != u.fieldAddr_ + 4) { // as in bfWrite040()
+        if (u.access_.why && u.access_.addr != u.fieldAddr_) u.access_.why |= M68040Unit::SECOND_PAGE;
         u.access_.addr = u.fieldAddr_;
         u.access_.size = 4;
     }
     // The failed write is in the frame, although the instruction repeats it; but not that of an exception's frame, and
     // not a write to where frame $7 goes now, as by MOVEM to -(A7): the handler would overwrite the frame (a choice)
     const uint32_t ssp = sflag_ ? a_[7] : inactiveSp_;
-    const bool writeBack = u.access_.write && !system && ssp - 1 - u.access_.addr >= 59u + u.access_.size;
+    const bool writeBack = u.access_.write && !system && !(u.access_.why & M68040Unit::ONLY_CHECKED) &&
+                           ssp - 1 - u.access_.addr >= 59u + u.access_.size;
     accessError040(pc, flags, ea, u.access_, writeBack ? &u.access_ : nullptr, nullptr);
     if (level) { // the mask of the interrupt stays for the handler, so that the interrupt comes again only after RTE;
                  // but one of level 7 that came with mask 7 would be lost then: it comes at once (a choice)
@@ -362,6 +419,7 @@ template <int MODEL> void Core<MODEL>::finishWrites040(bool trace) {
     M68040Unit& u = *unit040_;
     const bool two = writeFaults_ > 1;
     writeFaults_ = 0;
+    updateSlow040();
     accessError040(pc_, (u.writeLocked_ ? SSW_LK : 0) | (trace ? SSW_CT : 0), trace ? frameInstr_ : 0, u.writes_[0],
                    &u.writes_[0], two ? &u.writes_[1] : nullptr);
     finishTiming020();
@@ -370,6 +428,7 @@ template <int MODEL> void Core<MODEL>::finishWrites040(bool trace) {
 // An odd target of BSR or JSR after the push failed: the instruction starts again, so that the address error comes then
 template <int MODEL> void Core<MODEL>::restartPush040() {
     writeFaults_ = 0;
+    updateSlow040();
     unit040_->access_ = unit040_->writes_[0];
     restart040();
 }

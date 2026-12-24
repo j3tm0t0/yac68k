@@ -43,10 +43,10 @@
 // - The 68030 takes these times until it has its own, and for its PMMU instructions the bus cycles alone. Each bus
 //   cycle of a table search adds 3 clocks and its wait states as it happens, whatever comes of the instruction, and a
 //   search leaves no overlap from a write before it.
-// - The 68040 takes these times too until it has its own. Its FP instructions have no row; vector 11 takes that of the
-//   line F exception with each of its frames. The access error and RTE of its frame $7 take the rows of the short bus
-//   fault, with the further cycles of the longer frame. An instruction whose write failed is complete: its own time comes
-//   before that of the access error.
+// - The 68040 takes these times too until it has its own, with its table searches as those of the 68030. Its FP
+//   instructions have no row; vector 11 takes that of the line F exception with each of its frames. The access error
+//   and RTE of its frame $7 take the rows of the short bus fault, with the further cycles of the longer frame. An
+//   instruction whose write failed is complete: its own time comes before that of the access error.
 // - Outside a unit (reset, a halted or stopped CPU), a bus cycle takes 4 clocks and internal steps their clocks.
 
 namespace m68k {
@@ -111,7 +111,7 @@ template <int MODEL> void Core<MODEL>::busCycle020(int waits, bool write) {
         cycles_ += 4;
         return;
     }
-    if (MODEL == 3 && inWalk_) { // a table search of the 68030's MMU, for a prefetch or a data cycle: its own time
+    if (MODEL >= 3 && inWalk_) { // a table search of the MMU, for a prefetch or a data cycle: its own time
         cycles_ += 3;
         t.carryNext = 0; // the write before it has ended
         return;
