@@ -80,13 +80,14 @@ In progress in 1.1 (and on `main` after 1.1, also the 68030, the 68040 and the 6
 - After 1.1, the 68040: `Model::M68040`, the CMake option `YAC68K_WITH_68040` (off by default), `Cpu::set68040()` with
   `M68040Unit` (`yac68k/m68040.h`) and `M68040Fpu` (`yac68k/m68040_fpu.h`), the library of the FPU (the CMake target
   `yac68k::fpu_040`, `YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`), `Mmu040Registers` with
-  `Cpu::getMmu040Registers()` and `setMmu040Registers()`, `Bus::cacheInhibit()`, `Cpu::hasDirtyCacheLines()`,
+  `Cpu::getMmu040Registers()` and `setMmu040Registers()`, `Cpu::hasDirtyCacheLines()`,
   `Cpu::cacheSnoopRead()` and `cacheSnoopWrite()`, and `Mmu040State`, `Cache040State` and `Fpu040State` with the
   functions that save and load them.
 - After 1.1, the 68060: `Model::M68060`, the CMake option `YAC68K_WITH_68060` (off by default), `Cpu::set68060()` with
   `M68060Unit` (`yac68k/m68060.h`) and `M68060Fpu` (`yac68k/m68060_fpu.h`), `Mmu060Registers` with
   `Cpu::getMmu060Registers()` and `setMmu060Registers()`, `Control060Registers` with `Cpu::getControl060Registers()` and
   `setControl060Registers()`, and `CpuState::interruptHeld`.
+- After 1.1, for the 68030 and the 68040: `Bus::cacheInhibit()`, `BusClass::cacheInhibit` and `BusClass::termination`.
 - What only these models use:
   - `Bus::read32()`, `Bus::write32()`, `Bus::portWidth()` and `Bus::busLock()`, and the calls of `cpuSpaceRead()` and
     `cpuSpaceWrite()` that the 68020 and later make (BKPT, MOVES with function code 7, CALLM and RTM, the coprocessor

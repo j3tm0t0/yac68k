@@ -139,8 +139,9 @@ public:
     // not to be cached. Asked once before the first bus cycle of what would go into a cache, with the address and
     // function code of that cycle: on the 68040 the first read32() of a line (a write with copyback reads such a line
     // too); on the 68030 the first byte that the read of an entry needs (its A1-A0 on the bus; the address of the read
-    // call if the answer is true). Not for other writes, for accesses that the MMU makes noncachable, for a fast page,
-    // or if the page's bus class decides (BusClass::cacheInhibit). By default everything is cachable
+    // call if the answer is true), and before each further read32() of a burst (BusClass::termination). Not for other
+    // writes, for accesses that the MMU makes noncachable, for an access through a fast page, or if the page's bus
+    // class decides (BusClass::cacheInhibit). By default everything is cachable
     virtual bool cacheInhibit(uint32_t addr, int fc) {
         (void)addr;
         (void)fc;
@@ -172,12 +173,18 @@ struct WaitStates {
     uint8_t read8 = 0, read16 = 0, read32 = 0, write8 = 0, write16 = 0, write32 = 0;
 };
 // A class of 64 KB pages. portWidth: 8, 16 or 32 bits, or 0 (the default) to ask Bus::portWidth() for each bus cycle.
-// cacheInhibit (68030, 68040): 1 cachable, 2 inhibited, or 0 (the default) to ask Bus::cacheInhibit(); a fast page is
-// cachable then
+// cacheInhibit (68030, 68040): 1 cachable, 2 inhibited, or 0 (the default) to ask Bus::cacheInhibit(); an access
+// through a fast page is cachable then.
+// termination: how the devices end a bus cycle. 0 (the default): asynchronous, as on the 68020 (68030: DSACKx);
+// 1: synchronous (68030: STERM); 2: synchronous, and the device can burst (68030: STERM and CBACK; 68040: TBI negated).
+// 1 and 2 need portWidth 32. The 68030 bursts cache fills with 2 (README); 1 has no effect yet besides that (the times
+// of the cycles come with the 68030's timing); the 68020 and 68040 ignore it for now (the 68040's Bus sees four read32()
+// calls for a line either way)
 struct BusClass {
     uint8_t portWidth = 0;
     WaitStates waits;
     uint8_t cacheInhibit = 0;
+    uint8_t termination = 0;
 };
 
 struct Registers {
@@ -206,8 +213,8 @@ struct ControlRegisters {
     // EDC 31, NAD 30, ESB 29, DPI 28, FOC 27, EBC 23, EIC 15, NAI 14 and FIC 13 (CABC 22 and CUBC 21 read 0). 68020:
     // bit 0 E (enable), bit 1 F (freeze); setControlRegisters() also acts on bit 2 CE (clear the entry that caar
     // selects, after caar is written) and bit 3 C (clear all entries), as MOVEC does. 68030: E, F, CE and C act on its
-    // instruction cache (EI, FI, CEI, CI); also bit 4 IBE, and for its data cache 8 ED, 9 FD, 12 DBE and 13 WA, with
-    // the actions 10 CED and 11 CD. The other bits, the clear bits among them, read 0
+    // instruction cache (EI, FI, CEI, CI, IBE in bit 4); its data cache has bit 8 ED, 9 FD, 10 CED, 11 CD, 12 DBE and
+    // 13 WA. The other bits, the clear bits among them, read 0
     uint32_t cacr = 0;
     uint32_t caar = 0; // cache address register (68020 and 68030)
     uint32_t msp = 0;  // master stack pointer (68020 to 68040)
@@ -416,7 +423,7 @@ struct ExtHeader {
     uint8_t lowClass[256];                       // the class of each page of the first 16 MB
     uint8_t area[256];                           // per 16 MB area ([0] unused): its class, or AREA_DETAIL + block
     uint8_t blocks, used;                        // detail blocks in the memory, and taken
-    uint8_t classInhibit[CLASSES];               // BusClass::cacheInhibit
+    uint8_t classCache[CLASSES];                 // BusClass::cacheInhibit in bits 1-0, termination in bits 3-2
 };
 constexpr size_t EXT_HEADER_SIZE = (sizeof(ExtHeader) + alignof(ExtDetail) - 1) / alignof(ExtDetail) * alignof(ExtDetail);
 constexpr int EXT_MAX_BLOCKS = 127;
@@ -732,8 +739,8 @@ public:
         else cache_.inst020.valid = 0;
         holdKey_ = holdData_ = 0;
     }
-    enum : uint32_t { CACR_CEI = 4, CACR_CI = 8, CACR_ED = 0x100, CACR_FD = 0x200, CACR_CED = 0x400, CACR_CD = 0x800,
-                      CACR_WA = 0x2000 };
+    enum : uint32_t { CACR_CEI = 4, CACR_CI = 8, CACR_IBE = 0x10, CACR_ED = 0x100, CACR_FD = 0x200, CACR_CED = 0x400,
+                      CACR_CD = 0x800, CACR_DBE = 0x1000, CACR_WA = 0x2000 };
     // The 68030's part of the three (src/m68k_state.cpp, where builds without the 68030 leave it out)
     void clear030(uint32_t cacr);
     void startCache(); // the member of cache_ for model_, cleared, and the holding register empty

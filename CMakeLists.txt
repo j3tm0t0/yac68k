@@ -236,6 +236,13 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68040_fpu_core_test tests/m68040/fpu_core_test.cpp)
     target_link_libraries(yac68k_m68040_fpu_core_test PRIVATE yac68k::yac68k yac68k::fpu_040)
     add_test(NAME m68040_fpu_core_test COMMAND yac68k_m68040_fpu_core_test)
+    if(YAC68K_WITH_68020)
+      # Programs on the MC68040 with a small floating-point support package (tests/m68040/fp_software.h), against the
+      # MC68020 with the MC68881
+      add_executable(yac68k_m68040_fp_software_test tests/m68040/fp_software_test.cpp)
+      target_link_libraries(yac68k_m68040_fp_software_test PRIVATE yac68k::yac68k yac68k::fpu_040 yac68k::mc68881)
+      add_test(NAME m68040_fp_software_test COMMAND yac68k_m68040_fp_software_test)
+    endif()
   endif()
   if(YAC68K_WITH_68060)
     # The MC68060 as a model, written from its manual alone: MOVEC, SR, reset, setModel(); frames, RTE, trace, interrupts
@@ -479,7 +486,7 @@ if(YAC68K_BUILD_TESTS)
   endif()
   # Speed and bus error cost (docs/platforms.md, Compilers); not a test
   add_executable(yac68k_bench tests/bench/bench.cpp)
-  target_link_libraries(yac68k_bench PRIVATE yac68k::yac68k)
+  target_link_libraries(yac68k_bench PRIVATE yac68k::yac68k yac68k::fpu_040)
   add_executable(yac68k_fpu_bench tests/bench/fpu_bench.cpp)
   target_link_libraries(yac68k_fpu_bench PRIVATE yac68k::mc68881)
   if(YAC68K_WITH_68030 OR YAC68K_WITH_68040)
