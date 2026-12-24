@@ -551,7 +551,7 @@ public:
     // and that has not been used yet: address | 1 | FC2 << 1, or 0. undo040_: what the instruction has changed.
     // Above, with the other small members: writeFaults_, its writes that did not happen; failedFetchAtc_, failedFetch_
     // is an ATC fault; translate040_, TC or a TTR is enabled (updateTranslate040()); slow040_, set when writeFaults_,
-    // failedFetch_ or translate040_ is: one test for a write or a fetch. The slow paths look at each of the three
+    // failedFetch_ or translate040_ is, or a cache is on: one test for an access. The slow paths look at each of them
     uint32_t failedFetch_ = 0, undo040_ = 0;
     // Give up an instruction that waits: the pipe as at its start, so that it runs again from the beginning
     void copGiveUp() {
@@ -590,7 +590,9 @@ public:
     enum : uint32_t { CACR040_DE = 0x80000000u, CACR040_IE = 0x8000u };
     bool dataCache040() const { return (cacr_ & CACR040_DE) && !cacheDisabled_; }
     bool instCache040() const { return (cacr_ & CACR040_IE) && !cacheDisabled_; }
-    void updateSlow040() { slow040_ = writeFaults_ || failedFetch_ || translate040_ || dataCache040() || instCache040(); }
+    void updateSlow040() {
+        slow040_ = writeFaults_ || failedFetch_ || translate040_ || dataCache040() || instCache040();
+    }
     bool dirtyLines040() const;
     void getMmu040Registers(Mmu040Registers& r) const;
     bool setMmu040Registers(const Mmu040Registers& r);

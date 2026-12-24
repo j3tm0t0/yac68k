@@ -1,6 +1,6 @@
-// MC68040: the instruction and the data cache, Core<MODEL> with MODEL == 4 (included from m68k_core.inc). Source: M68040
-// User's Manual (UM40) section 4, 3-21, 7-37 and 8-29. The lines and counters are in M68040Unit; 64 sets by address bits
-// 9-4, 4 lines each, physical addresses.
+// MC68040: the instruction and the data cache, Core<MODEL> with MODEL == 4 (included from m68k_core.inc). Source:
+// M68040 User's Manual (UM40) section 4, 3-21, 7-37 and 8-29. The lines and counters are in M68040Unit; 64 sets by
+// address bits 9-4, 4 lines each, physical addresses.
 //
 // slow040_ is set while a cache is on, so that the fast paths need no test of their own; the accesses then come from
 // src/m68040_mmu.inc with a physical address and a cache mode, once for each page of the operand. Here they are split
@@ -8,7 +8,8 @@
 //
 // Choices where the manual is open:
 // - The four long words of a push are written in ascending order, with function code 5
-// - TAS, CAS and CAS2 are as noncachable in every mode (UM40 4-7 calls them serialized; 3-21 says it for table searches)
+// - TAS, CAS and CAS2 are as noncachable in every mode (UM40 4-7 calls them serialized; 3-21 says it for table
+//   searches)
 // - A noncachable instruction fetch leaves the instruction cache as it is
 // - A line that is not kept gives only the operand, or one long word of instructions; the next one reads it again
 // - A copyback write whose line cannot be read whole, but the long words of the operand can, goes to memory
