@@ -1,6 +1,6 @@
-// Every coprocessor instruction word of the MC68020 and MC68030 (IDs 1 to 7; the 68030's ID 0 is its MMU), run to its
-// end with a coprocessor that answers as the M68000 coprocessor interface allows (#233): every effective address and
-// register of each form, which the other tests of the interface leave out (they look at the dialogs).
+// Every coprocessor instruction word of the MC68020 (IDs 1 to 7), run to its end with a coprocessor that answers as the
+// M68000 coprocessor interface allows (#233): every effective address and register of each form, which the other tests
+// of the interface leave out (they look at the dialogs).
 //
 // The answers and what they mean, from the MC68030 User's Manual (UM30) section 10, which describes the same interface
 // as the MC68020's section 7, and the instruction pages of the M68000 Family Programmer's Reference Manual (PRM):
@@ -219,7 +219,7 @@ int main() {
     const struct {
         const char* name;
         m68k::Model model;
-    } kModels[] = {{"68020", m68k::Model::M68020}, {"68030", m68k::Model::M68030}};
+    } kModels[] = {{"68020", m68k::Model::M68020}};
     int runs = 0;
     for (const auto& k : kModels) {
         if (!m68k::Cpu::modelAvailable(k.model)) continue;

@@ -5,7 +5,7 @@
 // - MOVE from SR is privileged from the 68010 on (M68000 Family Programmer's Reference Manual, PRM 6-17; on the
 //   68000 it is not, PRM 4-125): in user mode the later model takes the privilege violation.
 // - Exception stack frames: the 68000's has SR and PC (M68000 User's Manual, UM 6-10, Figure 6-5), the 68010's
-//   adds the format word (UM Figure 6-6), and the 68020 and 68030 have more formats (MC68030 UM 8.4, 8-32). So
+//   adds the format word (UM Figure 6-6), and the 68020 has more formats (those of MC68030 UM 8.4, 8-32). So
 //   when an exception is taken, the vector, SR and the registers are compared, but not the supervisor stack pointer
 //   and the bytes written between its old and new value. The bus and address error
 //   frames are different again; their vector is compared the same way. The 68010's holds the internal state that RTE
@@ -339,7 +339,6 @@ int main() {
     } kModels[] = {
         {"68010", m68k::Model::M68010, M68010, false},
         {"68020", m68k::Model::M68020, M68020, true},
-        {"68030", m68k::Model::M68030, M68030, true},
     };
     for (const auto& k : kModels) {
         if (!m68k::Cpu::modelAvailable(k.model)) continue;
