@@ -333,7 +333,8 @@ struct CpuState {
     uint32_t holdAddr, holdData;
     bool holdValid;
     bool cacheDisabled;
-    // The 68020's overlap: clocks that the last instruction left to the next (README, "MC68020")
+    // The 68020's overlap: clocks that the last instruction left to the next (README, "MC68020"). On the 68040 also the
+    // last instruction's execute time
     uint8_t overlap;
     // Version 5, the 68020: a coprocessor instruction that waits between two steps (README, "MC68020"). copState 0:
     // none (then the other fields are 0); 1: it reads the response CIR again in the next step; 2: FRESTORE reads the
@@ -551,7 +552,8 @@ public:
     uint16_t curOp_ = 0; // opcode being executed (pushed in a group 0 exception frame)
     Model model_ = Model::M68000;
     uint32_t vbr_ = 0, sfc_ = 0, dfc_ = 0; // control registers (68010 and later)
-    // The timing of the 68020 and 68030 (src/m68020_timing.inc). A unit is an instruction, or exception processing
+    // The timing of the 68020 and 68030 (src/m68020_timing.inc), and of the 68040, which gives some of the members
+    // another meaning (src/m68040_timing.inc). A unit is an instruction, or exception processing
     // outside one (an interrupt, a trace); while one runs, its bus cycles are counted here and only their wait states
     // go to cycles_. Near the start of the object, as flow_ below: every instruction reads and writes them, and a small
     // offset is a shorter access on some hosts (AArch64: one instruction up to 4 KB for a byte)
@@ -767,9 +769,10 @@ public:
     // only while it waits between two steps (CpuState::copState), and then the other fields are in the saved state
     // (copState_ is with the other inputs of attention_, in the padding before faultPc_)
     enum : uint8_t { COP_NONE = 0, COP_RESPONSE = 1, COP_RESTORE = 2 };
-    // copInternal_, the internal word of frame $9: the trace bits T1 and T0 when the instruction started, and whether
-    // copEa_ holds an evaluated address. Other bits are 0
-    enum : uint16_t { COP_T1 = 1, COP_T0 = 2, COP_EA = 4, COP_INTERNAL_BITS = 7 };
+    // copInternal_, the internal word of frame $9: the trace bits T1 and T0 when the instruction started, whether
+    // copEa_ holds an evaluated address, and whether a transfer status register and scanPC primitive with DR = 1 made
+    // the instruction a change of flow (for T0). Other bits are 0
+    enum : uint16_t { COP_T1 = 1, COP_T0 = 2, COP_EA = 4, COP_FLOW = 8, COP_INTERNAL_BITS = 15 };
     // Whether a dialog can go on with this operation word: cpGEN or a conditional instruction (for RTE of frame $9 and
     // loadState()), or FRESTORE with its addressing modes
     static bool copResumable(uint16_t op, uint16_t internal);
@@ -861,6 +864,7 @@ public:
         fpu040_ = fpu;
         return true;
     }
+    void moveBusy040(uint64_t cycles); // before cycles_ is replaced: what M68040Unit has as a time
     void updateTranslate040();
     // 68040: DE and IE of CACR (src/m68040_cache.inc)
     enum : uint32_t { CACR040_DE = 0x80000000u, CACR040_IE = 0x8000u };
@@ -1128,6 +1132,7 @@ public:
     }
     // Replace the cycle counter (e.g. to convert to the host's time base when the CPU clock changes)
     void setCycles(uint64_t c) {
+        if (core()->is040(core()->model_)) core()->moveBusy040(c);
         core()->loopStart_ += c - core()->cycles_; // 68010 loop mode: the pass keeps its clocks
         core()->cycles_ = c;
     }

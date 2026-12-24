@@ -364,6 +364,26 @@ void testBreakpoint() {
         }
 }
 
+// The 68060 has the times of the 68020 for now: BKPT that of its row and of the exception, RTE of the frame $3 that of $2
+void testTimes() {
+    fill(mem);
+    int clocks[4];
+    const uint16_t ops[] = {0x4afc, 0x4848, RTE, RTE}; // ILLEGAL, BKPT, RTE with $2 and with $3
+    for (int i = 0; i < 4; i++) {
+        program(mem, ops[i], NOP);
+        start(cpu, mem, 0x2700);
+        if (i >= 2) {
+            mem.put(SSP, 2, 0x2700);
+            mem.put(SSP + 2, 4, CODE);
+            mem.put(SSP + 6, 2, formatWord(i, 33));
+        }
+        clocks[i] = cpu.step();
+        mem.undo();
+    }
+    expect("BKPT", "no longer than ILLEGAL", clocks[1] > clocks[0] + 3); // more than its cycle in CPU space
+    check("RTE, format $3", "clocks", (unsigned long long)clocks[3], (unsigned long long)clocks[2]);
+}
+
 // ---- RTE (UM 8-19 to 8-21) ----
 
 void putFrame(uint32_t sp, uint16_t sr, uint32_t pc, int format, int v) {
@@ -1370,6 +1390,7 @@ int main() {
     testVectorBase();
     testAddressErrors();
     testBreakpoint();
+    testTimes();
     testRte();
     testTrace();
     testInterrupts();

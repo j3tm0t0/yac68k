@@ -287,6 +287,49 @@ void Fpu040::operate(const Command& c, const uint32_t data[3]) {
     trap(state_.e3 ? kFrameBusy : kFrameUnimplemented, vector, false);
 }
 
+// In half clocks, as the table has some. "2(3)" there: the stage passes its data on after 2 clocks, but is busy for 3;
+// of the last stage the time in parentheses counts. Choices, where the table has no row: FTST as FMOVE with extended
+// precision, FSGLMUL and FSGLDIV as FMUL and FDIV, an operation on an integer as FMOVE of the integer and then the
+// operation on registers, and an operand of a type that the chip does not support as a NAN, a packed decimal one with
+// extended precision
+int Fpu040::clocks(const Command& c) const {
+    const int format = c.word >> 10 & 7, operation = c.word & 0x7f, base = baseOperation(operation);
+    const bool memory = (c.word & 0x4000) != 0, packed = memory && format == 3;
+    const bool extended = packed || (memory && format == 2);
+    const bool integer = memory && (format == 0 || format == 4 || format == 6);
+    const int s = packed ? (int)kTagNan : state_.stag, d = state_.dtag; // stag has nothing of a packed operand
+    const bool moves = base == kFmove || base == kFabs || base == kFneg || base == kFtst;
+    const Precision precision = base == kFtst ? kExtended : precisionOf(operation, fpcr_);
+    int half = 0;
+    if (integer) { // the conversion stage is busy until the end
+        half = 22 + (state_.etemp.signExp >> 15);
+        if (moves && format == 0 && precision == kSingle) half += 3;
+    }
+    if (moves) {
+        if (integer) return (half + 1) / 2;
+        const bool normal = s == kTagNormalized;
+        int n;
+        if (!memory)
+            n = precision == kExtended ? 2 : normal ? 5 : 3;
+        else if (extended)
+            n = precision == kExtended ? 4 : normal ? 6 : 5;
+        else
+            n = format == 5 && precision == kSingle ? (normal ? 5 : 4) : 3;
+        return n + (s >= kTagNan);
+    }
+    bool early; // the result is known after the conversion
+    if (base == kFsqrt)
+        early = s != kTagNormalized;
+    else if (base == kFadd || base == kFsub || base == kFcmp)
+        early = s > kTagZero || d > kTagZero || (s && d);
+    else
+        early = s || d;
+    if (early) return (half + (extended ? 10 : 8) + 1) / 2;
+    const int execution = base == kFsqrt ? 206 : base == kFdiv || base == kFsgldiv ? 75 :
+                          base == kFmul || base == kFsglmul ? 10 : 6;
+    return (half + (extended ? 6 : 4) + execution + (base == kFcmp ? 2 : 6) + 1) / 2;
+}
+
 int Fpu040::store(const Command& c, uint32_t data[3]) {
     const int format = c.word >> 10 & 7;
     const Extended x = fp_[c.word >> 7 & 7];
