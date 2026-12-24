@@ -98,6 +98,10 @@ cd build && ctest
   40,000 random trees with a bus error at each access. The model was written from the manual, has no code of the library,
   and does not test it: the tests of the 68030 will compare the core with it. Its `Options` list what the manual leaves
   open.
+- `m68030_timing_tables_test` (in every build; `tests/m68030/`): the copy of the MC68030's instruction timing tables for
+  the tests (`timing_tables.h`, every row of sections 11.6 and 11.7 of the User's Manual) checked against itself, the
+  worked examples and the times of table searches. It has no code of the library and does not test it. The rows that
+  look like misprints of the manual are listed in the test.
 - `m68040_mmu_model_test` (in every build; `tests/m68040/`): the reference model of the MC68040's MMU
   (`mmu_model.h`) checked against the example trees and flowcharts of the User's Manual, all rows of its Table 3-1, and
   40,000 random trees with a bus error at each access. The model was written from the manual, has no code of the library,

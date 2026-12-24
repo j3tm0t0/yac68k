@@ -303,6 +303,10 @@ if(YAC68K_BUILD_TESTS)
   add_executable(yac68k_m68030_mmu_model_test tests/m68030/mmu_model_test.cpp)
   target_compile_features(yac68k_m68030_mmu_model_test PRIVATE cxx_std_11)
   add_test(NAME m68030_mmu_model_test COMMAND yac68k_m68030_mmu_model_test)
+  # The copy of the MC68030's timing tables for the tests, against the rules and examples of the manual. No library code
+  add_executable(yac68k_m68030_timing_tables_test tests/m68030/timing_tables_test.cpp)
+  target_compile_features(yac68k_m68030_timing_tables_test PRIVATE cxx_std_11)
+  add_test(NAME m68030_timing_tables_test COMMAND yac68k_m68030_timing_tables_test)
   if(YAC68K_WITH_68020)
     # The extension block of the MC68020: bus classes, wait states, fast pages above 16 MB
     add_executable(yac68k_m68020_ext_test tests/m68020/ext_test.cpp)
