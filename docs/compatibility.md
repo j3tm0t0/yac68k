@@ -75,8 +75,8 @@ In progress in 1.1 (and on `main` after 1.1, also the 68030 and the 68040):
 - After 1.1, the 68030: `Model::M68030`, the CMake option `YAC68K_WITH_68030` (off by default), `MmuRegisters` with
   `Cpu::getMmuRegisters()` and `setMmuRegisters()`, and the 68030's bits of `ControlRegisters::cacr`.
 - After 1.1, the 68040: `Model::M68040`, the CMake option `YAC68K_WITH_68040` (off by default), `Cpu::set68040()` with
-  `M68040Unit` (`yac68k/m68040.h`) and `M68040Fpu` (`yac68k/m68040_fpu.h`), and `Mmu040Registers` with `Cpu::getMmu040Registers()` and
-  `setMmu040Registers()`.
+  `M68040Unit` (`yac68k/m68040.h`) and `M68040Fpu` (`yac68k/m68040_fpu.h`), and `Mmu040Registers` with
+  `Cpu::getMmu040Registers()` and `setMmu040Registers()`.
 - What only these models use:
   - `Bus::read32()`, `Bus::write32()`, `Bus::portWidth()` and `Bus::busLock()`, and the calls of `cpuSpaceRead()` and
     `cpuSpaceWrite()` that the 68020 and later make (BKPT, MOVES with function code 7, CALLM and RTM, the coprocessor
