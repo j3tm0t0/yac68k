@@ -9,6 +9,8 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- 68060 store buffer: with ESB in the CACR, a bus error on a write to a write-through or a cache-inhibited imprecise page
+  comes after the instruction, with SBE in the fault status long word ([README](README.md#mc68060), #193).
 - Condition codes of FPSR after an enabled SNAN, OPERR or DZ with an FP register as destination: they are now those of
   the result without the trap, on the MC68881, MC68882, MC68040 and MC68060, on the last one also after an inexact
   result that is not stored. The register stays unchanged, as before; the codes did too

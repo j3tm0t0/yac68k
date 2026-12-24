@@ -73,6 +73,8 @@ private:
     // that come from the translation: of the last one, of the two pages of the operand, and of the long word of
     // instructions that could not be fetched (CpuCore::failedFetch_)
     uint32_t fault_ = 0, matched_[2] = {}, fetchFault_ = 0;
+    // The first buffered write of the instruction that had a bus error (CpuCore::writeFaults_)
+    uint32_t lostAddr_ = 0, lostStatus_ = 0;
     bool extensionWord_ = false; // the word that could not be fetched is not the first one of its instruction
 };
 
