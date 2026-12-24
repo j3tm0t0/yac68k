@@ -323,7 +323,8 @@ const ModelForm kLaterForms[] = {
     CP_FORMS("cp", M68020, 0xff),
     CP_FORMS("cp", M68030, 0xfe),
     // The 68030's PMMU instructions (UM30 9.8; PRM 6-32 to 6-34, 6-43 to 6-50, 6-63 to 6-67): PMOVE, PFLUSH, PLOAD and
-    // PTEST with a control alterable <ea>, PFLUSHA and PFLUSH without one. The second word decides which
+    // PTEST with a control alterable <ea> (26 words), PFLUSHA and PFLUSH without one ($F000). The second word decides
+    // which. So 27 of the 512 words of ID 0 are instructions, and the other 485 are privileged (below)
     {{"PMMU <ea>", 0xffc0, 0xf000, EA_CTRL_ALT}, M68030, INSTRUCTION, 0},
     {{"PFLUSHA, PFLUSH FC,#mask", 0xffff, 0xf000, nullptr}, M68030, INSTRUCTION, 0},
     // Every other word of ID 0 is privileged: a privilege violation in user mode, line F in supervisor mode (UM30 9-64,

@@ -8,7 +8,10 @@
 //   1: started, but not completed because of a bus error, an address error or a privilege violation
 //   2: executed to the end. BRA and BSR with an odd 8-bit displacement always end in an address error, so they count
 //      as 2 if A7 was even at the start (the push of BSR does not take an address error and it reaches the branch).
-//      On the 68020 and later, $FF is the 32-bit displacement, not an odd one.
+//      On the 68020 and later, $FF is the 32-bit displacement, not an odd one. The instructions whose purpose is an
+//      exception count as 2 when their handler returns: BKPT (the illegal instruction exception when no instruction is
+//      given), and on the 68040 TRAP, TRAPcc and CHK, as there every exception but trace sets noTrace_ (no trace
+//      after it), which otherwise marks an instruction that did not end.
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -20,18 +23,32 @@
 #include "yac68k/m68040_fpu.h"
 #endif
 
+#if defined(YAC68K_WITH_68010) || defined(YAC68K_WITH_68020) || defined(YAC68K_WITH_68030) || defined(YAC68K_WITH_68040)
+#define YAC68K_OTHER_MODELS_IN_TEST 1
+#endif
+
 namespace {
 
 template <typename T, int M> struct Recorder {
     static typename T::Handler original[65536];
     static char seen[65536];
 
+    // BKPT, and on the 68040 TRAP, TRAPcc and CHK (only the forms of these instructions: the opcodes of this mask
+    // that are no instruction are not in the lists of opcode_test, and do not count)
+    static bool trapping(uint16_t op) {
+        if (M >= 1 && (op & 0xfff8) == 0x4848) return true;
+        if (M != 4) return false;
+        const int cc = op & 0xf0ff;
+        return (op & 0xfff0) == 0x4e40 || cc == 0x50fa || cc == 0x50fb || cc == 0x50fc || (op & 0xf1c0) == 0x4180 ||
+               (op & 0xf1c0) == 0x4100;
+    }
+
     static void record(m68k::detail::Core<M>* cpu, uint16_t op) {
         if (seen[op] == '0') seen[op] = '1';
         if ((op & 0xfe01) == 0x6001 && (M < 2 || (op & 0xff) != 0xff) && !(cpu->a_[7] & 1)) seen[op] = '2';
         original[op](cpu, op); // a group 0 exception leaves with longjmp and does not return here
         // A privilege violation or an illegal instruction (on the 68040 every exception but trace) sets noTrace_
-        if (!cpu->noTrace_) seen[op] = '2';
+        if (!cpu->noTrace_ || trapping(op)) seen[op] = '2';
     }
 
     // Call when the model's table is built
@@ -96,6 +113,7 @@ class NoBus : public m68k::Bus {
     void write16(uint32_t, uint16_t, int) override {}
 };
 
+#ifdef YAC68K_OTHER_MODELS_IN_TEST
 // A model's table is built when a Cpu first becomes that model: this Cpu becomes each of them once, before main()
 void become(m68k::Cpu& cpu, m68k::Model model) {
     if (!cpu.setModel(model)) {
@@ -103,6 +121,7 @@ void become(m68k::Cpu& cpu, m68k::Model model) {
         _exit(1);
     }
 }
+#endif
 
 struct Start {
     Start() {

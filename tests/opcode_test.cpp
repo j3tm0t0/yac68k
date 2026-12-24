@@ -38,27 +38,19 @@ int failures = 0;
 // The number of instruction opcodes (without ILLEGAL, 4AFC, the instruction that takes the illegal instruction
 // exception). Also in tests/coverage/report.py and docs/testing.md
 const int kInstructions = 45815;
-#if defined(YAC68K_WITH_68010) || defined(YAC68K_WITH_68020) || defined(YAC68K_WITH_68030) || defined(YAC68K_WITH_68040)
 // The 68010 adds MOVE from CCR (50 opcodes: the data alterable modes), RTD, the two MOVEC opcodes, MOVES (42
 // memory alterable modes in 3 sizes) and BKPT (8)
 const int kInstructions68010 = kInstructions + 50 + 1 + 2 + 3 * 42 + 8;
-#endif
 // The instructions of the later models, counted by hand from kLaterForms (opcode_map.h), so that a change of the map
 // shows here too. The 68020 adds to the 68010's: CMPI (PC) 6, TST 25, CHK2/CMP2 84, RTM 16, CALLM 28, CAS 126, CAS2 2,
 // CHK.L 424, LINK.L 8, EXTB.L 8, MULU.L/MULS.L 53, DIVU.L/DIVS.L 53, TRAPcc 48, PACK 128, UNPK 128, the bit fields
 // 280 and the 323 coprocessor words for each of the 8 IDs
-#if defined(YAC68K_WITH_68020) || defined(YAC68K_WITH_68030) || defined(YAC68K_WITH_68040)
 const int kInstructions68020 = kInstructions68010 + 6 + 25 + 84 + 16 + 28 + 126 + 2 + 424 + 8 + 8 + 53 + 53 + 48 +
                                128 + 128 + 280 + 8 * 323;
-#endif
 // The 68030: without RTM and CALLM, and ID 0 is the PMMU's (27 words), not a coprocessor's
-#ifdef YAC68K_WITH_68030
 const int kInstructions68030 = kInstructions68020 - 16 - 28 - 323 + 27;
-#endif
 // The 68040: without RTM, CALLM and the coprocessors; the FPU's 323 words, CINV and CPUSH 192, PFLUSH 32, PTEST 16
-#ifdef YAC68K_WITH_68040
 const int kInstructions68040 = kInstructions68020 - 16 - 28 - 8 * 323 + 323 + 192 + 32 + 16;
-#endif
 
 #define CHECK_OP(op, a, b)                                                                                \
     do {                                                                                                  \
@@ -238,15 +230,21 @@ template <typename T> void checkLater(unsigned model, const char* name, int inst
 const struct {
     const char* name;
     unsigned model;
-} kModels[] = {{"68000", M68000}, {"68010", M68010}, {"68020", M68020}, {"68030", M68030}, {"68040", M68040}};
+    int instructions;
+} kModels[] = {{"68000", M68000, kInstructions},
+               {"68010", M68010, kInstructions68010},
+               {"68020", M68020, kInstructions68020},
+               {"68030", M68030, kInstructions68030},
+               {"68040", M68040, kInstructions68040}};
 
 } // namespace
 
 int main(int argc, char** argv) {
     if ((argc == 2 || argc == 3) && strcmp(argv[1], "--list") == 0) {
         unsigned model = argc == 2 ? (unsigned)M68000 : 0u;
+        int instructions = kInstructions;
         for (const auto& k : kModels)
-            if (argc == 3 && strcmp(argv[2], k.name) == 0) model = k.model;
+            if (argc == 3 && strcmp(argv[2], k.name) == 0) model = k.model, instructions = k.instructions;
         if (!model) {
             fprintf(stderr, "unknown model %s\n", argv[2]);
             return 2;
@@ -259,7 +257,8 @@ int main(int argc, char** argv) {
             printf("%04x %s %04x %s\n", op, m.ea ? "ea" : "-", group, m.name);
             listed++;
         }
-        return failures || (model == M68000 && listed != kInstructions) ? 1 : 0;
+        if (listed != instructions) fprintf(stderr, "%d instructions listed, expected %d\n", listed, instructions);
+        return failures || listed != instructions ? 1 : 0;
     }
 
     checkModel<m68k::detail::Table68000>(false, kInstructions);
