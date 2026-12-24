@@ -224,3 +224,10 @@ MISC60(TRAPV, T60_MISC_TRAPV, T60H_ONE, 0)
 MISC60(UNLK, T60_MISC_UNLK, T60H_ONE, 0)
 MISC60(UNPK, T60_MISC_UNPK, T60H_MP, 0)
 #undef MISC60
+
+// The FPU. Table 10-25 by the command word (fpTime060()); FSAVE and FRESTORE have the column (An) only; FBcc (and FNOP,
+// which is FBF) the row of Table 10-17
+R60(FP, nullptr, nullptr, 0, 0, T60H_FP, T60F_FP)
+R60(FSAVE, &fp060[T60_FP_FSAVE][T60_FP_C_I_AN], nullptr, 0, 0, T60H_ONE, T60F_FP)
+R60(FRESTORE, &fp060[T60_FP_FRESTORE][T60_FP_C_I_AN], nullptr, 0, 0, T60H_ONE, T60F_FP)
+R60(FBCC, &branch060[T60_BRANCH_FBCC][0], nullptr, 0, 0, T60H_BRANCH, T60F_FP)

@@ -50,6 +50,15 @@ struct Timing060 {
     uint16_t lastExec = 0, lastAddr = 0;
     uint8_t lastMoveL = 0xff, lastOpL = 0xff;
     bool pairable = false, lastMem = false;
+    // The FPU (10-8): when it has done the instruction that runs beside the integer unit; of the unit's FP instruction
+    // the clocks after its one in the OEP, and whether its exception is that of an FMOVE to memory or Dn (frame $3)
+    uint64_t fpFree = 0;
+    uint8_t fpRest = 0;
+    bool fpPost = false;
+    // An operand of the FPU of 8 or 12 bytes in memory, while it is read or written: misaligned by its own size
+    uint8_t fpLen = 0;
+    bool fpCounted = false;
+    uint32_t fpAddr = 0;
 };
 } // namespace detail
 
@@ -105,7 +114,6 @@ private:
     uint32_t fault_ = 0, matched_[2] = {}, fetchFault_ = 0;
     // The first buffered write or push of the instruction that had a bus error (CpuCore::writeFaults_)
     uint32_t lostAddr_ = 0, lostStatus_ = 0;
-    uint32_t lockedAddr_ = 0; // while the bus is locked: the operand to which physical_ belongs
     detail::Timing060 time_;
     static constexpr uint64_t BUS_AHEAD = 4096; // more than any buffered cycles: a busFree further ahead is not right
     bool extensionWord_ = false; // the word that could not be fetched is not the first one of its instruction

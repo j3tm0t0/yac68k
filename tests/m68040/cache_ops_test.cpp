@@ -11,8 +11,8 @@
 // - The page size of CINVP and CPUSHP is TC.P with TC.E = 0 too.
 // - A push that fails in CPUSH: the instruction runs again after the handler and pushes the rest.
 // - CINV and CPUSH take no interrupt inside (the chip can, UM 4-5): an instruction is one step() here, as elsewhere.
-// - MOVE16 (Ax)+,(Ay)+ ignores the other bits of its second word. A noncachable read pushes and invalidates as other
-//   reads do; a write invalidates in each mode.
+// - MOVE16 (Ax)+,(Ay)+ ignores the other bits of its second word. A noncachable read or write pushes and invalidates
+//   as others do (UM 4-7); a write in the other modes only invalidates.
 // - The burst of MOVE16 starts with the long word that its address points to, and wraps (the text of PRM 4-126, and UM
 //   7-12). The example of PRM 4-126 starts with long word 0 for A0 = $1400F.
 // - The access errors of MOVE16 have TT = 1, for a read too, and the address as the instruction gives it. A bus error
@@ -319,13 +319,13 @@ void testMove16() {
         // The lines beforehand: none, valid or dirty
         const uint32_t source = r.below(3), target = same ? source : r.below(3);
         const int dirty = 1 + (int)r.below(15);
-        uint32_t data[4];
-        for (uint32_t w = 0; w < 4; w++) data[w] = in(from + 4 * w);
+        uint32_t data[4], replaced[4];
+        for (uint32_t w = 0; w < 4; w++) data[w] = in(from + 4 * w), replaced[w] = in(to + 4 * w);
         if (source) load(from);
         if (target) load(to);
         for (uint32_t w = 0; w < 4; w++) {
             if (source == 2 && dirty >> w & 1) store(from + 4 * w, data[w] = 0x51000000 + w);
-            if (target == 2 && !same) store(to + 4 * w, 0x61000000 + w);
+            if (target == 2 && !same && dirty >> w & 1) store(to + 4 * w, replaced[w] = 0x61000000 + w);
         }
         const Mode fromMode = kModes[r.below(4)], other = kModes[r.below(4)];
         setModes(fromMode, other);
@@ -346,17 +346,20 @@ void testMove16() {
         const bool push = on && source == 2 && !cachable;
         const uint32_t* moved = on ? data : inMemory;
         int at = 0;
-        if (push) { // (choice)
-            const bool one = !(dirty & (dirty - 1));
+        const bool one = !(dirty & (dirty - 1));
+        auto pushed = [&](uint32_t line, const uint32_t* values) {
             for (int k = 0; k < 4; k++) {
                 if (one && !(dirty >> k & 1)) continue;
-                expect("the push", mem.log[at++] == Call{'w', 4, from + 4 * (uint32_t)k, data[k], 5, false});
+                expect("the push", mem.log[at++] == Call{'w', 4, line + 4 * (uint32_t)k, values[k], 5, false});
             }
-        }
+        };
+        if (push) pushed(from, data); // (choice)
         if (!hit) {
             burst("the read", at, 'r', m.from, moved, fc);
             at += 4;
         }
+        const bool uncached = other == SERIALIZED || other == NONCACHABLE;
+        if (on && target == 2 && !same && uncached) pushed(to, replaced); // before the write (UM 4-7)
         burst("the write", at, 'w', m.to, moved, fc);
         check("calls", (unsigned)mem.count, (unsigned)at + 4);
         check("questions to cacheInhibit() (choice)", (unsigned)mem.asked, 0);
@@ -580,6 +583,36 @@ void testMove16Errors() {
         for (uint32_t w = 0; w < 4; w++) check("the destination", in(NC + 4 * w), 0x01020304 + w);
     }
 
+    // Before a noncachable write: the line, or its only dirty long word
+    title = "MOVE16, a push at the destination that fails";
+    for (Mode mode : {NONCACHABLE, SERIALIZED})
+        for (int one = 0; one < 2; one++) {
+            start();
+            for (uint32_t w = 0; w < 4; w++) store(CB + 4 * w, 0x01020304 + w);
+            setModes(WRITE_THROUGH, COPYBACK);
+            uint32_t line[4];
+            for (uint32_t w = 0; w < 4; w++) {
+                line[w] = one && w != 2 ? in(NC + 4 * w) : 0x05060708 + w;
+                if (!one || w == 2) store(NC + 4 * w, line[w]);
+            }
+            setModes(COPYBACK, mode);
+            m.put();
+            mem.failAt = one ? 0 : 1;
+            run();
+            if (!faulted("the push", f)) continue;
+            check("SSW", f.ssw, one ? 0 : 0x0060);
+            check("fault address", f.fa, one ? NC + 8 : NC);
+            check("write-back 1 address (UM 8-26)", f.a1, f.fa);
+            check("write-backs", (f.s1 | f.s2 | f.s3) & V, 0);
+            check("stacked PC", f.pc, CODE);
+            check("A4", regs.a[4], CB);
+            for (uint32_t w = 0; w < 4; w++) check("PD0 to PD3", f.pd[w], line[w]);
+            handlerRte();
+            next();
+            check("PC", regs.pc, end);
+            for (uint32_t w = 0; w < 4; w++) check("the destination", in(NC + 4 * w), 0x01020304 + w);
+        }
+
     title = "MOVE16 and page faults"; // UM 8-29, item 5
     const uint32_t one = 0x01000000, two = 0x01001000, real = 0x0200a000, realTwo = 0x0200c000;
     for (int k = 0; k < 8; k++) {
@@ -658,16 +691,15 @@ void testMove16Errors() {
     for (uint32_t w = 0; w < 4; w++) check("PD0 to PD3", in(s + 0x2c + 4 * w), in(real + 4 * w));
 }
 
-// 3 clocks for each bus cycle, the fetches after the instruction included, and at least 1: until the 68040 has times of
-// its own (README)
+// The clocks of the manual (UM 10-8, 10-12) and what the bus adds (README). The fetches after the instruction do not count
 void testTime() {
-    const auto clocks = [](int data, bool fetched) {
+    const auto clocks = [](int data, bool fetched, unsigned long want) {
+        cpu.addCycles(100); // the bus is idle
         const uint64_t before = cpu.cycles();
         run();
-        const unsigned cycles = (unsigned)(mem.count + mem.fetches);
         check("data cycles", (unsigned)mem.count, (unsigned)data);
         check("fetches", mem.fetches > 0, fetched);
-        check("clocks", cpu.cycles() - before, cycles ? 3 * cycles : 1);
+        check("clocks", cpu.cycles() - before, want);
         cases++;
     };
     for (int cached = 0; cached < 2; cached++) { // whether the instruction and those after it are in the cache
@@ -694,18 +726,21 @@ void testTime() {
             title = "time of CINV";
             prepare(cacheOp(false, DATA, scope, 1), NOP);
             regs.a[1] = CB;
-            clocks(0, !cached);
+            clocks(0, !cached, 9);
             title = "time of CPUSH";
             prepare(cacheOp(true, DATA, scope, 1), NOP);
             regs.a[1] = CB;
-            clocks(scope == ALL ? 9 : 1, !cached);
+            // The pushes take 2, 5 and 5 clocks, of which CPUSHA has 1 for each line in its time
+            clocks(scope == ALL ? 9 : 1, !cached, scope == ALL ? 267 + 1 + 4 + 4 : 6 + 2);
         }
         for (int hit = 0; hit < 2; hit++) {
             title = hit ? "time of MOVE16 of a line in the cache" : "time of MOVE16";
             prepare(0xf621, 0xa000); // MOVE16 (A1)+,(A2)+
             regs.a[1] = hit ? CB : CB + 0x100;
             regs.a[2] = CB + 0x200;
-            clocks(hit ? 4 : 8, !cached);
+            // 6 / 1L + 7, and the first cycle of a read. setRegisters() started a new program, so the lead overlaps
+            // nothing
+            clocks(hit ? 4 : 8, !cached, 1 + 7 + (hit ? 0 : 2));
         }
     }
 }

@@ -126,7 +126,13 @@ public:
         if (count < 256) log[count++] = Call{kind, size, a, v, fc};
         else expect("memory", "log full", false);
     }
+    // A bus error at every access that touches the long words at failAt and, if set, failToo
+    uint32_t failAt = 0, failToo = 0;
+    void failing(uint32_t a, bool write, int fc) {
+        if (cpu && ((failAt && (a & ~3u) == failAt) || (failToo && (a & ~3u) == failToo))) cpu->busError(a, write, fc);
+    }
     uint32_t in(uint32_t a, int size, int fc) {
+        failing(a, false, fc);
         const uint32_t v = get(a, size);
         note('r', size, a, v, fc);
         if (raiseOnRead && cpu && (fc & 3) != 2) {
@@ -136,6 +142,7 @@ public:
         return v;
     }
     void out(uint32_t a, int size, uint32_t v, int fc) {
+        failing(a, true, fc);
         note('w', size, a, v, fc);
         put(a, size, v);
         if (raiseOnWrite && cpu) {
@@ -168,8 +175,11 @@ public:
         if (answer) value = answerValue;
         return answer;
     }
-    bool cpuSpaceWrite(uint32_t, int, uint32_t) override {
+    Call cpuWrite = Call(); // the last write
+    bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override {
         cpuWrites++;
+        cpuWrite = Call{'w', size, a, v, 7};
+        if (fail && cpu) cpu->busError(a, true, 7);
         return answer;
     }
     // Interrupt acknowledge: the request ends, or another one follows
@@ -258,6 +268,7 @@ inline void start(m68k::Cpu& cpu, Mem& mem, uint16_t sr, bool odd = false) {
     if (cpu.model() == Model::M68060) releaseInterrupts(cpu);
     mem.count = mem.cpuReads = mem.cpuWrites = mem.acks = mem.ackLevel = 0;
     mem.raiseOnWrite = mem.raiseOnRead = mem.nextLevel = 0;
+    mem.failAt = mem.failToo = 0;
 }
 
 struct Storage {
@@ -284,6 +295,33 @@ inline bool checkFrame(const char* name, const m68k::Cpu& cpu, const Mem& mem, u
     ok &= check(name, "stacked PC", mem.get(sp + 2, 4), pc);
     if (format == 2) ok &= check(name, "address field", mem.get(sp + 8, 4), address);
     return ok;
+}
+// Every data access from log entry first on: writes of exactly size bytes from sp up, each byte once, and reads of the
+// vector only (at vectorAddress; -1: any reads are allowed)
+inline void checkStacking(const Mem& mem, const char* name, uint32_t sp, uint32_t size, int vector, int first = 0) {
+    uint32_t seen = 0;
+    bool once = true;
+    int vectorBytes = 0;
+    for (int i = first; i < mem.count; i++) {
+        const Call& c = mem.log[i];
+        if (c.kind == 'r') {
+            vectorBytes += c.size;
+            if (vector >= 0)
+                check(name, "function code of the vector", (unsigned long long)c.fc, 5); // UM 8-3
+            if (vector >= 0)
+                expect(name, "a read other than the vector's",
+                       c.addr >= 4u * (uint32_t)vector && c.addr + (uint32_t)c.size <= 4u * (uint32_t)vector + 4);
+            continue;
+        }
+        check(name, "function code of the stacking", (unsigned long long)c.fc, 5);
+        for (int k = 0; k < c.size; k++) {
+            const uint32_t at = c.addr + (uint32_t)k - sp;
+            if (at >= size || (seen >> at & 1)) once = false;
+            else seen |= 1u << at;
+        }
+    }
+    if (vector >= 0) check(name, "bytes read (the vector)", (unsigned long long)vectorBytes, 4);
+    expect(name, "the bytes written are not those of one frame", once && seen == (1u << size) - 1);
 }
 // The SR in the handler of an exception that is not an interrupt: S set, T clear, the rest kept, M too (UM 8-1, 11-1)
 inline void checkHandlerSr(const char* name, const m68k::Cpu& cpu, uint16_t sr) {

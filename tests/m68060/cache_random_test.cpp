@@ -1,8 +1,9 @@
 // Random programs on two MC68060s: one with the caches off, the other with random bits in the CACR and random cache
 // modes, which change while it runs, and with bus errors at random bus cycles. After each instruction the registers
-// have to be the same, and at the end, after CPUSHA, the memory. So the reference for the caches and the write buffers
-// is the core without them. It says nothing about the result of an instruction, nor about which bus cycles there are:
-// that is in cache_test.cpp, with literal values.
+// have to be the same, and at the end, after CPUSHA, the memory. Between them a device uses the memory, with
+// cacheSnoopRead() and cacheSnoopWrite(). So the reference for the caches and the write buffers is the core without
+// them. It says nothing about the result of an instruction, nor about which bus cycles there are: that is in
+// cache_test.cpp, with literal values.
 //
 // After an access error the frame tells what to do (M68060 User's Manual 8-25 to 8-28): with SBE or PBE the test
 // writes what was lost, and the program goes on; otherwise the instruction starts again. Two cases end a program: a
@@ -107,7 +108,7 @@ struct Machine {
 Machine plain, cached;
 
 struct Counts {
-    unsigned long complete = 0, push = 0, store = 0, restart = 0, unnoticed = 0, ended = 0;
+    unsigned long complete = 0, push = 0, store = 0, restart = 0, unnoticed = 0, ended = 0, device = 0, refused = 0;
 } n;
 
 uint32_t codeEnd;
@@ -211,6 +212,33 @@ const char* compare(const m68k::Registers& a, const m68k::Registers& b) {
     return a.pc != b.pc ? "PC" : a.sr != b.sr ? "SR" : a.ssp != b.ssp ? "SSP" : nullptr;
 }
 
+// A device reads or writes some of the data between two instructions. After a bus error it does nothing
+const char* device(bool errors) {
+    const uint32_t a = address(), length = rnd(3) ? 1 + rnd(64) : 1 + rnd(0x1000); // often all 64 set numbers
+    const bool write = rnd(2) != 0;
+    Bus& bus = cached.bus;
+    bus.failed = false;
+    bus.countdown = errors && rnd(2) == 0 ? 1 : 0;
+    const bool ok = write ? cached.cpu.cacheSnoopWrite(a, length) : cached.cpu.cacheSnoopRead(a, length);
+    bus.countdown = 0;
+    if (ok == bus.failed) return "the result of a snoop function";
+    if (!ok) {
+        n.refused++;
+        return nullptr;
+    }
+    n.device++;
+    for (uint32_t i = 0; i < length; i++) {
+        if (write) {
+            const uint32_t v = rnd();
+            plain.bus.put(a + i, 1, v);
+            bus.put(a + i, 1, v);
+        } else if (bus.get(a + i, 1) != plain.bus.get(a + i, 1)) {
+            return "what a device reads after cacheSnoopRead()";
+        }
+    }
+    return nullptr;
+}
+
 // Null, or what is wrong
 const char* program(uint32_t number, uint32_t& instr) {
     Bus& bus = plain.bus;
@@ -242,6 +270,8 @@ const char* program(uint32_t number, uint32_t& instr) {
     if (!changeModes(fixed)) return "changeModes()";
     while ((instr = plain.registers().pc) < end) {
         if (rnd(6) == 0 && !changeModes(fixed)) return "changeModes()";
+        if (rnd(8) == 0)
+            if (const char* why = device(errors)) return why;
         plain.cpu.step();
         const m68k::Registers want = plain.registers();
         cached.bus.failed = false;
@@ -284,9 +314,9 @@ int main(int argc, char** argv) {
         }
     }
     printf("  %lu programs to the end, %lu ended early; access errors: %lu PBE, %lu SBE, %lu restarts; %lu bus errors "
-           "that no operand needed\n",
-           n.complete, n.ended, n.push, n.store, n.restart, n.unnoticed);
-    if (argc == 1 && (n.complete < 500 || n.push < 100 || n.store < 500 || n.restart < 3000)) {
+           "that no operand needed; a device: %lu accesses, %lu refused\n",
+           n.complete, n.ended, n.push, n.store, n.restart, n.unnoticed, n.device, n.refused);
+    if (argc == 1 && (n.complete < 500 || n.push < 100 || n.store < 500 || n.restart < 3000 || n.refused < 50)) {
         printf("  too few of a kind\n");
         failures++;
     }

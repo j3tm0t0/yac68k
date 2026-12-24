@@ -71,6 +71,7 @@ enum : uint8_t {
     T60H_MOVEC,  // the row of SFC, DFC, USP, VBR, PCR, or of the others (row + 1): column a for Rn to the register
     T60H_DIVL,   // DIVU.L or DIVS.L by var
     T60H_MOVES,  // MOVES: the column of the effective address; var: a write, two rows on; .L the next row
+    T60H_FP,     // the FPU's instructions of the general type: Table 10-25 by the command word (fpTime060())
     T60H_NONE    // no row: the instruction always takes an exception (vector 61, illegal)
 };
 // Row060::flags
@@ -81,7 +82,8 @@ enum : uint8_t {
     T60F_LONG_EA = 8, // footnote 3 of 10-9 (and 1 of 10-11, CAS): 1 more for modes other than Rn, (An), (An)+, -(An),
                    // (d16,An) (10-9 also (d16,PC))
     T60F_CAS = 16,    // CAS: the calculation added too, as footnote 1 of 10-11 says
-    T60F_WALK = 32    // PLPA: the row of a miss has the table search; its cycles add only their wait states
+    T60F_WALK = 32,   // PLPA: the row of a miss has the table search; its cycles add only their wait states
+    T60F_FP = 64      // an FP instruction: it waits for the FPU (10-8)
 };
 
 struct Row060 {
@@ -267,7 +269,11 @@ template <int MODEL> uint16_t Core<MODEL>::classify060(uint16_t op) {
             return pf[(op >> 3) & 3];
         }
         if ((op & 0xffb8) == 0xf588) return C60_PLPA;
-        return C60_NONE;
+        if ((op & 0xffc0) == 0xf200) return C60_FP;
+        if ((op & 0xff80) == 0xf280) return C60_FBCC; // and FNOP
+        if ((op & 0xffc0) == 0xf300) return C60_FSAVE;
+        if ((op & 0xffc0) == 0xf340) return C60_FRESTORE;
+        return C60_NONE; // FScc, FDBcc, FTRAPcc: vector 11
     default: return C60_NONE; // 0xa: line A
     }
 }
@@ -327,6 +333,10 @@ template <int MODEL> void Core<MODEL>::busCycle060(int waits, bool write) {
         t.data = (uint16_t)(t.data + 2 + (write ? 6 : m.walkReads++ >= 3 ? 2 : 0));
         return;
     }
+    if (!t.fetching && (t.exc >= 0 || t.row >= 0)) { // the vector and the frame of an exception: in Table 10-26's time
+        cycles_ += (uint64_t)waits;
+        return;
+    }
     if (m.own) { // MOVE16, CPUSH, CAS, TAS: in the row's time
         cycles_ += (uint64_t)waits;
         if (!write) m.ownReads++;
@@ -378,6 +388,13 @@ template <int MODEL> void Core<MODEL>::walk060(int unit) {
 // An operand of size bytes at addr in a page of the given mode, read or written: 1 or 2 clocks if it is misaligned in a
 // cached page. A read and a write of the same operand (read-modify-write) take 2
 template <int MODEL> void Core<MODEL>::misaligned060(uint32_t addr, int size, uint8_t mode, bool write) {
+    if (unit060_->time_.fpLen) { // an operand of 8 or 12 bytes of the FPU: by its own size, once (fpOperand060())
+        Timing060& m = unit060_->time_;
+        if (m.fpCounted || mode > Unit040::COPYBACK || !dataCache040()) return;
+        m.fpCounted = true;
+        if (m.fpAddr & (m.fpLen == 8 ? 7u : 3u)) t020_.data = (uint16_t)(t020_.data + (write ? 2 : 1));
+        return;
+    }
     if (size < 2 || !(addr & (uint32_t)((size >= 4 ? 4 : size) - 1)) || mode > Unit040::COPYBACK) return;
     if (!dataCache040()) return;
     Timing060& m = unit060_->time_;
@@ -393,6 +410,15 @@ template <int MODEL> void Core<MODEL>::misaligned060(uint32_t addr, int size, ui
 }
 
 // A bus cycle of a line or a push (readLongs040(), writePush040())
+
+// An operand of the FPU in memory of len bytes at addr, before its accesses; len 0 after them. One of 8 bytes is
+// misaligned unless at a multiple of 8, one of 12 unless at a multiple of 4 (10.2, 5.), and that costs once
+template <int MODEL> void Core<MODEL>::fpOperand060(uint32_t addr, int len) {
+    Timing060& m = unit060_->time_;
+    m.fpLen = (uint8_t)(len >= 8 ? len : 0);
+    m.fpAddr = addr;
+    m.fpCounted = false;
+}
 template <int MODEL> void Core<MODEL>::timedCycle060(const CycleClass& c, int n, bool write, uint8_t kind) {
     Timing060& m = unit060_->time_;
     const uint8_t old = m.kind;
@@ -408,6 +434,7 @@ template <int MODEL> void Core<MODEL>::beginUnit060() {
     m.own = m.ownWalk = false;
     m.ownReads = m.walks = 0;
     m.misReadSet = false;
+    m.fpLen = 0; // after a bus error in the middle of an operand of the FPU
 }
 
 // ---------------------------------------------------------------- the end of a unit
@@ -451,6 +478,75 @@ static int eaCell060(const uint16_t* cells, const int8_t* columns, int k) {
     if (c < 0 && k >= EA060_D16PC && k <= EA060_BDPC) c = columns[k - (EA060_D16PC - EA060_D16)];
     if (c < 0 || cells[c] == NONE_060) return -1;
     return cells[c] + more;
+}
+
+// An FP instruction of the general type by its command word (Table 10-25 and its notes): its clocks, -1 if it has no
+// row (it takes an exception), and whether it goes on beside the integer unit after one clock in the OEP (10-8: those
+// that Table 10-4 calls pOEP-but-allows-sOEP, but for a source in Dn, an immediate or extended precision in memory,
+// note 1). FMOVE to memory or Dn takes its whole time in the OEP (a choice: its result goes to the integer side)
+template <int MODEL> int Core<MODEL>::fpTime060(uint16_t op, bool& beside) const {
+    const uint16_t cmd = unit060_->time_.ext;
+    const int opclass = cmd >> 13, format = (cmd >> 10) & 7, f = op & 63;
+    beside = false;
+    if (opclass == 0 || opclass == 2) { // FPm or <ea> to FPn
+        static const int8_t rows[128] = {
+            // 0x00 FMOVE, 0x01 FINT, 0x03 FINTRZ, 0x04 FSQRT, 0x18 FABS, 0x1a FNEG, 0x20 FDIV, 0x22 FADD, 0x23 FMUL,
+            // 0x24 FSGLDIV, 0x27 FSGLMUL, 0x28 FSUB, 0x38 FCMP, 0x3a FTST; 0x40 and up: the S and D forms
+            T60_FP_FMOVE_EA_TO_FPX, T60_FP_FINT, -1, T60_FP_FINTRZ, T60_FP_FSQRT, -1, -1, -1,
+            -1, -1, -1, -1, -1, -1, -1, -1,
+            -1, -1, -1, -1, -1, -1, -1, -1,
+            T60_FP_FABS, -1, T60_FP_FNEG, -1, -1, -1, -1, -1,
+            T60_FP_FDIV, -1, T60_FP_FADD, T60_FP_FMUL, T60_FP_FSGLDIV, -1, -1, T60_FP_FSGLMUL,
+            T60_FP_FSUB, -1, -1, -1, -1, -1, -1, -1,
+            -1, -1, -1, -1, -1, -1, -1, -1,
+            T60_FP_FCMP, -1, T60_FP_FTST, -1, -1, -1, -1, -1,
+            T60_FP_FSMOVE_EA_TO_FPX, T60_FP_FSSQRT, -1, -1, T60_FP_FDMOVE_EA_TO_FPX, T60_FP_FDSQRT, -1, -1,
+            -1, -1, -1, -1, -1, -1, -1, -1,
+            -1, -1, -1, -1, -1, -1, -1, -1,
+            T60_FP_FSABS, -1, T60_FP_FSNEG, -1, T60_FP_FDABS, -1, T60_FP_FDNEG, -1,
+            T60_FP_FSDIV, -1, T60_FP_FSADD, T60_FP_FSMUL, T60_FP_FDDIV, -1, T60_FP_FDADD, T60_FP_FDMUL,
+            T60_FP_FSSUB, -1, -1, -1, T60_FP_FDSUB, -1, -1, -1,
+            -1, -1, -1, -1, -1, -1, -1, -1,
+            -1, -1, -1, -1, -1, -1, -1, -1};
+        const int row = rows[cmd & 0x7f];
+        if (row < 0 || (opclass == 2 && (format == 3 || format == 7))) return -1; // packed, FMOVECR: vector 11 or 55
+        if (opclass == 0) {
+            beside = true;
+            return fp060[row][T60_FP_C_FPN];
+        }
+        const int k = eaKind060(f, 0);
+        int time = eaCell060(fp060[row], fpColumnEa, k);
+        if (time < 0) return -1;
+        if (format == 0 || format == 4 || format == 6) time += 3; // byte, word, long
+        if (format == 2) time += 2;                               // extended
+        if (format == 5 && k == EA060_IMM) time++;                // a double immediate
+        beside = k != EA060_DN && k != EA060_IMM && format != 2;
+        return time;
+    }
+    if (opclass == 3) { // FMOVE FPn,<ea>
+        if (format == 3 || format == 7) return -1;
+        int time = eaCell060(fp060[T60_FP_FMOVE_FPY_TO_EA], fpColumnEa, eaKind060(f, 0));
+        if (time < 0) return -1;
+        if (format == 0 || format == 4 || format == 6) time += 3;
+        if (format == 2) time += 2;
+        return time;
+    }
+    if (opclass == 4 || opclass == 5) { // control registers: one by its row, two or three by that of FMOVEM, (An)
+        const int list = (cmd >> 10) & 7;
+        if (list & (list - 1))
+            return fp060[opclass == 4 ? T60_FP_FMOVEM_EA_TO_FPXR : T60_FP_FMOVEM_FPXR_TO_EA][T60_FP_C_I_AN];
+        return eaCell060(fp060[opclass == 4 ? T60_FP_FMOVE_EA_TO_FPCR : T60_FP_FMOVE_FPCR_TO_EA], fpColumnEa,
+                         eaKind060(f, 0));
+    }
+    if (opclass >= 6) { // FMOVEM of FP registers, with the list in the command word
+        const int c = eaCell060(fp060[opclass == 6 ? T60_FP_FMOVEM_EA_TO_FPX : T60_FP_FMOVEM_FPY_TO_EA], fpColumnEa,
+                                eaKind060(f, 0));
+        if (c < 0) return -1;
+        int n = 0;
+        for (unsigned l = cmd & 0xffu; l; l &= l - 1) n++;
+        return (c & 0x1fff) + (c >> 13) * n;
+    }
+    return -1;
 }
 
 // The clocks of the instruction op, whatever it did, and the flags of its row
@@ -537,8 +633,17 @@ template <int MODEL> int Core<MODEL>::rowTime060(uint16_t op, unsigned& flags) {
     case T60H_MOVES:
         clocks = eaCell060(r.cells + ((t.var ? 2 : 0) + (sz == 2)) * T60_MOVES_COLUMNS, r.ea, eaKind060(f, 0));
         break;
+    case T60H_FP: {
+        bool beside;
+        const int time = fpTime060(op, beside);
+        if (time < 0) break;
+        clocks = beside ? 1 : time; // the rest beside the integer unit (charge060())
+        unit060_->time_.fpRest = (uint8_t)(time - clocks);
+        return clocks;
+    }
     default: break;
     }
+    if (r.flags & T60F_FP) unit060_->time_.fpRest = 0;
     if (clocks < 0) return 1; // a mode that the tables leave out
     clocks &= 0x1fff;
     if (r.flags & (T60F_AN_EA | T60F_LONG_EA | T60F_CAS)) {
@@ -770,6 +875,22 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
         r.ab = r.exec = (uint16_t)(1u << reg);
         if (op & 0x20) r.ab |= dn; // the count in Dx
         break;
+    case 0xf:
+        if ((op & 0xffc0) == 0xf200) { // the general type: its command word decides (Table 10-4)
+            const uint16_t cmd = unit060_->time_.ext;
+            const int opclass = cmd >> 13;
+            bool beside;
+            if (fpTime060(op, beside) >= 0 && (beside || opclass == 3)) r.cls = Res060::AS;
+            if (opclass == 0 || ((opclass == 4 || opclass == 5) && !(cmd & 0x1c00))) break; // no operand in <ea>
+            eaRes060(f, 0, r);
+            if (mode <= 1) {
+                if (opclass == 3 || opclass == 5) r.exec = rn; // FMOVE to Dn (or An: FPIAR)
+                else r.ab = rn;
+            }
+        } else if ((op & 0xff80) != 0xf280) { // FSAVE, FRESTORE, and the rest that has an <ea>
+            eaRes060(f, 0, r);
+        }
+        break;
     default: break;
     }
     // <op>.L to Dx, for the second exception of test 6 (10-9): an instruction of the size long whose one result is a Dn
@@ -866,12 +987,19 @@ template <int MODEL> int Core<MODEL>::exceptionTime060(int vector, uint16_t op) 
     case 11: return exception060[T60_EXCEPTION_LINE_F_EMULATOR][0];
     case 14: return exception060[T60_EXCEPTION_FORMAT_ERROR][0];
     case 48: return exception060[T60_EXCEPTION_FP_BRANCH_ON_UNORDERED_CONDITION][0];
-    case 55: return exception060[T60_EXCEPTION_NONSUPPORTED_FP][0];
+    case 55: return exception060[T60_EXCEPTION_FP_UNIMPLEMENTED_DATA_TYPE][0];
     case 60: return exception060[T60_EXCEPTION_UNIMPLEMENTED_EA][0];
     case 61: return exception060[T60_EXCEPTION_UNIMPLEMENTED_INTEGER][0];
     }
     if ((vector & ~15) == 32) return exception060[T60_EXCEPTION_TRAP_INSTRUCTIONS][0];
-    if (vector >= 49 && vector <= 54) return exception060[T60_EXCEPTION_FP_INEXACT_RESULT][0];
+    if (vector >= 49 && vector <= 54) {
+        int clocks = exception060[T60_EXCEPTION_FP_INEXACT_RESULT][0];
+        if (unit060_->time_.fpPost) { // of FMOVE to memory or Dn itself: its time less 1 more (note 4 of 10-26)
+            unsigned flags;
+            clocks += rowTime060(op, flags) - 1;
+        }
+        return clocks;
+    }
     if (vector >= 24 && vector <= 31) return exception060[T60_EXCEPTION_INTERRUPT][0];
     return 19;
 }
@@ -879,13 +1007,26 @@ template <int MODEL> int Core<MODEL>::exceptionTime060(int vector, uint16_t op) 
 // The end of a unit of so many clocks
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::charge060(int clocks, unsigned flags) {
     Timing020& t = t020_;
-    if (flags & T60F_SYNC) busWait060();
+    Timing060& m = unit060_->time_;
+    if (flags & (T60F_SYNC | T60F_FP)) {
+        // An FP instruction, and one that synchronizes the pipeline (an exception too), waits for the FPU (10-8); the
+        // second waits for the bus as well, for whichever is done last
+        const uint64_t now = cycles_ + t.data;
+        uint64_t left = m.fpFree - now;
+        if (left > M68060Unit::BUS_AHEAD) left = 0;
+        if (flags & T60F_SYNC) {
+            const uint64_t bus = m.busFree - now;
+            if (bus <= M68060Unit::BUS_AHEAD && bus > left) left = bus;
+        }
+        t.data = (uint16_t)(t.data + left);
+    }
     int time = clocks + t.data;
     if (time == 0 && (t.carry & 1)) time = 1; // two in a row never take 0 together
     t.carry = (uint8_t)(time == 0);
     cycles_ += (uint64_t)time;
     t.counting = false;
-    unit060_->time_.own = false;
+    m.own = false;
+    if (flags & T60F_FP) m.fpFree = cycles_ + m.fpRest; // the FP instruction goes on beside the next ones
 }
 
 // The end of an instruction (execOne())
@@ -902,7 +1043,11 @@ template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming060() {
     unit060_->time_.changed = 0;
     if (t.row >= 0) // an interrupt or trace (beginInterrupt020(), beginTrace020())
         return charge060(exception060[t.row == R_TRACE ? T60_EXCEPTION_TRACE : T60_EXCEPTION_INTERRUPT][0], T60F_SYNC);
-    if (t.exc >= 0) return charge060(exceptionTime060(t.exc, t.op), T60F_SYNC);
+    if (t.exc >= 0) {
+        const int clocks = exceptionTime060(t.exc, t.op);
+        unit060_->time_.fpPost = false;
+        return charge060(clocks, T60F_SYNC);
+    }
     unsigned flags;
     const int clocks = rowTime060(t.op, flags);
     charge060(dispatch060(t.op, clocks), flags);
