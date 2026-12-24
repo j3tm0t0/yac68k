@@ -1047,10 +1047,12 @@ Approximate or missing:
     error, and An keeps its value.
   - The table searches go past the data cache, so the tables must not be in copyback pages (UM60 5-9, 8-26).
 - Choices, also in the [list](#choices-of-the-68060):
-  - The read of TAS, CAS and every instruction that writes its operand back (ADD Dn,<ea>, NOT, BSET, BFINS ...) is
-    translated as a write (UM60 4-22 and 4-28 name only "read-modify-write" accesses), so the fault comes before the
-    instruction's first bus cycle for that operand.
-  - A user's access to a page with S sets U of the page descriptor, and then faults (UM60 4-19 "for any access").
+  - TAS and CAS translate their operand once, as a write. The read of another instruction that writes its operand back
+    (ADD Dn,<ea>, NOT, BSET ...) is translated as a read, and sets no M (UM60 4-13, 4-28: only a locked
+    read-modify-write counts as a write). So on a page with W it reads the operand before the fault of the write.
+  - All pages of an operand are translated before its first write, also those of a bit field in 5 bytes.
+  - A user's access to a page with S sets U of the page descriptor, and then faults (UM60 4-19 "for any access"); not a
+    write if the page has W too (Table 4-1).
   - A protection fault makes no entry (UM60 4-22, 4-26; 8-26 says that the ATC "has been updated"). An entry that was
     there stays, so a handler that changes a descriptor has to use PFLUSH.
   - A write ends its search at the first table descriptor with W set, and leaves U of this one clear. Below W it changes
@@ -1156,12 +1158,14 @@ not buffered. The registers and the condition codes are those of before the inst
 
 - The address is the operand's first byte, whichever of its bus cycles failed, and the first word of the instruction for
   an extension word (UM60 8-22). An instruction word that could not be fetched counts when it is used, with the PC of
-  its own instruction (UM60 5-12, 8-21).
-- An instruction that has written a part of its own operand (in memory or in the cache) when a later bus cycle fails
-  is not recoverable, as on the chip (UM60 8-25, 8-28).
+  its own instruction (UM60 5-12, 8-5, 8-21).
+- When a later bus cycle of a write fails, the bytes before it are written (in memory or in the cache). The instruction
+  starts again and is not recoverable if it reads them: a read-modify-write, or a MOVE whose operands overlap, as on the
+  chip (UM60 8-25, 8-28).
 - Choices:
-  - LK is also set for a bus error in a table search (TWE), and while L in the BUSCR is set. TTR is set for each fault
-    of an access that a transparent translation register matched.
+  - LK is set for TAS and CAS, while L in the BUSCR is set, and for a bus error in the locked read-modify-write of a
+    table search, which sets U in a page descriptor; not for the search's other accesses. TTR is set for each fault of
+    an access that a transparent translation register matched.
   - RW is 11 for each instruction that reads an operand and writes it back, also for the fault of the write.
   - An instruction fetch has SIZE = long word. MOVE16 never sets MA. A bit field in 5 bytes is one long word operand at
     the address of its first byte.
@@ -1187,7 +1191,8 @@ instruction, and WE is set.
   - Exception frames, TAS, CAS, MOVES with function code 0, 3, 4 or 7, and operands while L in the BUSCR is set do not
     use the store buffer. A push that fails in exception processing ends it, and the exception comes again.
 
-A bus error during an access error, an address error or reset halts the CPU.
+A bus error during an access error, an address error or a reset is a double fault, which halts the CPU. Of the handler's
+code only the long word with its first word counts for that (UM60 Figure 8-1).
 
 #### Choices of the 68060
 
@@ -1209,15 +1214,16 @@ too, for what the 68060 has in common with them. The sections above and the comm
 | Interrupt | A level 7 request that goes away during the first instruction of a handler is lost | UM60 8-13 asks for the level to stay until the acknowledge |
 | Interrupt | Level 7 waits for the first instruction of a handler too | UM60 8-3; 8-14 excepts level 7 from the mask only |
 | Odd address | A Bcc or DBcc that is not taken takes the address error too; JSR and BSR push first | UM60 8-7 names the branch, jump and subroutine call |
-| Translation | The read of an instruction that writes its operand back counts as a write | UM60 4-22, 4-28: "read-modify-write" accesses |
-| Table search | A user access to a page with S sets U | UM60 4-19: "for any access" |
+| Translation | Only TAS and CAS translate their read as a write | UM60 4-13, 4-28: a locked read-modify-write |
+| Translation | All pages of an operand are translated before its first write, also of a bit field in 5 bytes | not given |
+| Table search | A user access to a page with S sets U, but not a write if the page has W too | UM60 4-19: "for any access"; Table 4-1 |
 | Table search | A write ends at the first table descriptor with W and leaves its U clear | UM60 4-22 |
 | ATC | No entry after a protection fault; an entry that was there stays | UM60 4-22, 4-26; 8-26 says "has been updated" |
 | ATC | The replacement counter starts with 0, and each translation through that ATC counts, that of PLPA too | UM60 4-27; no start value |
 | ATC, caches | Half size drops the highest bit of the index; a change of the bit flushes nothing | not given |
 | PLPA | Always in the data MMU; with DFC 0, 3, 4 or 7 nothing changes; its access error has SIZE = byte | UM60 D-23; not given |
 | FSLW | SP and not WP if a page has both | not given |
-| FSLW | LK is set for a bus error in a table search | UM60 8-22 lists the table searches as locked |
+| FSLW | Of a table search, only a bus error in its locked read-modify-write sets LK | UM60 Figure 4-9; 8-22 names "table searches" |
 | FSLW | RW is 11 for the read and the write of an instruction that does both | UM60 8-23 |
 | FSLW | SIZE = long word for an instruction fetch and for a bit field in 5 bytes; MOVE16 never sets MA | not given |
 | FSLW | A copyback write whose line cannot be read has RE and RW = 01 (or 11) | not given |
