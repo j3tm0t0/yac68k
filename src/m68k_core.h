@@ -301,7 +301,8 @@ public:
     void tasWrite040(uint32_t addr, uint32_t pa, uint8_t v);
     void bfWrite040(uint32_t addr, int n, uint64_t v);
     bool fetchLong040(uint32_t addr, int fc);
-    bool tryFetch040(uint32_t addr, uint32_t pa, int fc);
+    bool fetchPhysical040(uint32_t pa, int fc);
+    bool tryFetch040(uint32_t pa, int fc);
     void failFetch040(uint32_t addr, int fc, bool atc);
     // The word at addr is used next (a word that is taken from IRC). Nothing on the other models
     void useWord(uint32_t addr) {
@@ -313,6 +314,7 @@ public:
         if (!failedFetch_) return;
         failedFetch_ = 0;
         failedFetchAtc_ = false;
+        updateSlow040();
         updateAttention();
     }
     // 68040, address translation (src/m68040_mmu.inc)
@@ -324,7 +326,8 @@ public:
     uint8_t locate040(uint32_t addr, int size, int fc, bool write);
     [[noreturn]] void atcFault040(uint8_t why);
     YAC68K_NOINLINE uint32_t readTranslated040(uint32_t addr, int size, int fc, bool fast);
-    YAC68K_NOINLINE void writeTranslated040(uint32_t addr, uint32_t v, int size, int fc, bool fast);
+    YAC68K_NOINLINE void writeSlow040(uint32_t addr, uint32_t v, int size, int fc, bool fast);
+    YAC68K_NOINLINE bool fetchSlow040(uint32_t addr, int fc);
     YAC68K_NOINLINE void writeRestartTranslated040();
     void checkFrame040(uint32_t addr, int n);
     static uint32_t transfer040(const M68040Unit::Access& a);

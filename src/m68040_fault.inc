@@ -82,8 +82,7 @@ template <int MODEL> void Core<MODEL>::noteAccess040(uint32_t addr, int size, ui
     a.value = v;
     a.size = (uint8_t)size;
     a.fc = (uint8_t)fc;
-    a.write = write;
-    a.why = 0;
+    a.write = write; // why is 0 here: accessError040() clears it
 }
 
 template <int MODEL> template <int S, bool FAST> uint32_t Core<MODEL>::readCycles040(uint32_t addr, int fc) {
@@ -162,11 +161,11 @@ template <int MODEL> void Core<MODEL>::addWrite040(uint32_t addr, int size, uint
     a.why = why;
     if (!writeFaults_) u.writeLocked_ = busLocked_;
     writeFaults_++;
+    slow040_ = true;
 }
 
 template <int MODEL> template <int S, bool FAST> void Core<MODEL>::writeCycles040(uint32_t addr, uint32_t v, int fc) {
-    if (writeFaults_) return addWrite040(addr, S, v, fc);
-    if (translate040_) return writeTranslated040(addr, v, S, fc, FAST);
+    if (slow040_) return writeSlow040(addr, v, S, fc, FAST); // src/m68040_mmu.inc
     CycleClass c;
     uint8_t* p = FAST ? cyclePage(addr, fc, true, c) : nullptr;
     if (p && (addr & 0xffff) + S <= 0x10000) { // all of it in a fast page: nothing can fail
@@ -257,13 +256,12 @@ template <int MODEL> void Core<MODEL>::bfWrite040(uint32_t addr, int n, uint64_t
 // or in an earlier one that has not been used yet: then nothing further is fetched, as no word after it can be used.
 // In a reset, an access error or an address error the CPU halts instead
 template <int MODEL> bool Core<MODEL>::fetchLong040(uint32_t addr, int fc) {
-    if (failedFetch_) return false;
-    uint32_t pa = addr;
-    if (translate040_ && !translate040(addr, fc, false, pa)) {
-        if (inGroup0_) group0(2, addr, false, fc);
-        failFetch040(addr, fc, true);
-        return false;
-    }
+    if (slow040_) return fetchSlow040(addr, fc); // src/m68040_mmu.inc
+    return fetchPhysical040(addr, fc);
+}
+
+// Its bus cycle, at the physical address pa. If it fails, failedFetch_ has pa
+template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::fetchPhysical040(uint32_t pa, int fc) {
     CycleClass c;
     const uint8_t* p = cyclePage(pa, fc, false, c);
     chargeCycle(c, 4, false);
@@ -276,19 +274,20 @@ template <int MODEL> bool Core<MODEL>::fetchLong040(uint32_t addr, int fc) {
         holdData_ = bus_->read32(pa, fc);
         return true;
     }
-    return tryFetch040(addr, pa, fc);
+    return tryFetch040(pa, fc);
 }
 
 template <int MODEL> void Core<MODEL>::failFetch040(uint32_t addr, int fc, bool atc) {
     failedFetch_ = addr | 1 | (uint32_t)(fc >> 2) << 1;
     failedFetchAtc_ = atc;
+    slow040_ = true;
     updateAttention();
 }
 
-template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::tryFetch040(uint32_t addr, uint32_t pa, int fc) {
+template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::tryFetch040(uint32_t pa, int fc) {
     if (YAC68K_SETJMP(iackAbort_)) {
         inIack_ = false;
-        failFetch040(addr, fc, false);
+        failFetch040(pa, fc, false);
         return false;
     } else {
         inIack_ = true;
@@ -360,6 +359,7 @@ void Core<MODEL>::accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const
         frame[10] = w1->addr;
         frame[11] = lane ? left >> lane | left << (32 - lane) : left;
     }
+    unit040_->access_.why = 0;
     const uint32_t sp = a_[7] -= 60;
     for (int i = 0; i < 15; i++) writeRestart<4>(sp + 4 * (uint32_t)i, frame[i]);
     jumpVector(read<4>(vectorAddress(2)));
@@ -408,6 +408,7 @@ template <int MODEL> void Core<MODEL>::finishWrites040(bool trace) {
     M68040Unit& u = *unit040_;
     const bool two = writeFaults_ > 1;
     writeFaults_ = 0;
+    updateSlow040();
     accessError040(pc_, (u.writeLocked_ ? SSW_LK : 0) | (trace ? SSW_CT : 0), trace ? frameInstr_ : 0, u.writes_[0],
                    &u.writes_[0], two ? &u.writes_[1] : nullptr);
 }
@@ -415,6 +416,7 @@ template <int MODEL> void Core<MODEL>::finishWrites040(bool trace) {
 // An odd target of BSR or JSR after the push failed: the instruction starts again, so that the address error comes then
 template <int MODEL> void Core<MODEL>::restartPush040() {
     writeFaults_ = 0;
+    updateSlow040();
     unit040_->access_ = unit040_->writes_[0];
     restart040();
 }

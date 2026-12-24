@@ -1347,7 +1347,8 @@
 @ m68040/access_error_test
 
 [MC68040 access error: a write after a failed one goes to the Bus]
-- if (writeFaults_) return addWrite040(addr, S, v, fc);
+- if (writeFaults_) return addWrite040(addr, size, v, fc);
++
 @ m68040/access_error_test
 
 [MC68040 access error: LK is not set for a failed write]
