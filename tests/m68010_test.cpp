@@ -2181,6 +2181,8 @@ void testLoopChangedCode() {
     for (int i = 0; i < 6; i++) cpu.step(); // MOVE, DBcc, MOVE, NOP, DBcc at +4, NOP
     CHECK_EQ(regs(cpu).a[1], CODE + 6);
     CHECK_EQ(regs(cpu).a[0], DATA + 4);
+    CHECK_EQ(regs(cpu).pc, CODE + 4); // after the NOP, read at the branch of the DBcc at +4
+    CHECK_EQ(regs(cpu).d[6], 3u);
     // MOVE.W (A0)+,(A1) writes +2 over the DBcc's displacement from pass 1 on, in loop mode: all six passes run
     start010(cpu, mem, 0x2000, {0x3298, 0x51ce, 0xfffc, 0x4e71});
     r = regs(cpu);
