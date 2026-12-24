@@ -1,7 +1,8 @@
 // Tests of the address translation, PFLUSH and PTEST of the MC68040 in the core (yac68k issues #163, #164), written
 // without looking at the code.
-// Sources: M68040 User's Manual (UM) section 3 and 8-24 to 8-31, the PRM's pages of PTEST (6-70), PFLUSH (6-35) and
-// MOVEC (6-22), and for what the manuals leave open the design on issue #17, sections 3, 4 and 6. "Choice" marks that.
+// Sources: M68040 User's Manual (UM) section 3 and 8-24 to 8-31, the PRM's pages of PTEST (6-70, 6-71), PFLUSH
+// (6-35, 6-36) and MOVEC (6-22), and for what the manuals leave open the design on issue #17, sections 3, 4 and 6.
+// "Choice" marks that.
 //
 // - testLiteral and the functions after it: single cases with values from the manual
 // - testRandom: one Cpu and the reference model (mmu_model.h) side by side, for many instructions on random tables.
@@ -373,7 +374,7 @@ struct Tester {
         case kMovesStore: i = {op, size, 0, {(uint16_t)(0x0e10 | field), 0x0800}, 2}; break; // MOVES D0,(A0)
         case kMovemStore: i = {op, 4, 0, {0x48d0, 0x000f}, 2}; break; // MOVEM.L D0-D3,(A0)
         case kMovemLoad: i = {op, 4, 0, {0x4cd0, 0x00f0}, 2}; break;  // MOVEM.L (A0),D4-D7
-        case kPtest: i.words[0] = variant ? 0xf548 : 0xf568; break;   // PRM 6-70
+        case kPtest: i.words[0] = variant ? 0xf548 : 0xf568; break;   // PRM 6-71
         case kPflush: i.words[0] = (uint16_t)(0xf500 | variant << 3); break; // PRM 6-36
         case kMovecTo: i = {op, 4, variant, {0x4e7b, (uint16_t)variant}, 2}; break;   // MOVEC D0,Rc
         case kMovecFrom: i = {op, 4, variant, {0x4e7a, (uint16_t)variant}, 2}; break; // MOVEC Rc,D0
@@ -1670,14 +1671,17 @@ void testPtest() {
     t.both(descriptor, 4, 0x55a27009);
     t.a[0] = at;
     t.step(Tester::make(Tester::kLoad, 4));
-    check("access error", t.error.taken, 1);
+    m68k::Registers now;
+    t.cpu.getRegisters(now);
+    check("access error", now.pc, handler(2));
     check("search", t.bus.walk.size(), 0);
     // A bus error of the search is B alone, and no exception (UM 3-6)
     for (int fail = 0; fail < 3; fail++) {
         begin("PTESTW with a bus error");
         map(at, 5, 0x55a277e5, 0xf, 0xf);
         check("MMUSR", ptest(at, 5, true, fail), 0x800);
-        check("PC", t.pc, kCode + 2);
+        t.cpu.getRegisters(now);
+        check("PC", now.pc, kCode + 2);
     }
 
     // DFC selects the root pointer and the ATC (UM 3-33)
@@ -1690,15 +1694,44 @@ void testPtest() {
         map(at, 5, 0x00026009, 0xb, 0xb);
         for (uint32_t i = 0; i < 0x1000; i += 2) t.both(0x26000 + i, 2, 0x4e71);
         ptest(at, dfc, false);
-        check("root descriptor", t.bus.walk[0].address, rootOf(at, (int)dfc));
+        if (check("search", t.bus.walk.size(), 3)) {
+            check("root descriptor", t.bus.walk[0].address, rootOf(at, (int)dfc));
+        }
         // A look at one ATC does not change the other. Both are looked at for the privilege of DFC
         const bool data = (dfc & 3) == 1;
         check("entry for data", loadSearch(at, !(dfc & 4)) == 0, data);
         check("entry for instructions", (dfc & 4 ? fetchSearch(at) : userFetchSearch(at)) == 0, !data);
     }
 
+    // PTEST flushes only the entry in the ATC of DFC (PRM 6-70): the other three of the address stay, with the old page
+    for (uint32_t dfc : {1u, 2u, 5u, 6u}) {
+        char name[40];
+        snprintf(name, sizeof name, "other entries, DFC = %d", (int)dfc);
+        begin(name);
+        onlyLowCode();
+        map(at, 1, 0x00026009, 0xb, 0xb);
+        map(at, 5, 0x00026009, 0xb, 0xb);
+        for (uint32_t i = 0; i < 0x4000; i += 2) t.both(0x26000 + i, 2, 0x4e71);
+        loadSearch(at);
+        loadSearch(at, true);
+        fetchSearch(at);
+        userFetchSearch(at);
+        t.both(descriptor, 4, 0x00028009);
+        check("MMUSR", ptest(at, dfc, false), 0x00028001);
+        const auto page = [&](uint32_t want) { return want ? 0x28678u : 0x26678u; };
+        check("supervisor data", loadSearch(at), 0);
+        check("its page", t.bus.bytes.count(ByteAccess{page(dfc == 5), false, 5}), 1);
+        check("user data", loadSearch(at, true), 0);
+        check("its page", t.bus.bytes.count(ByteAccess{page(dfc == 1), false, 1}), 1);
+        const auto fetched = [&](uint32_t a) { return std::count(t.bus.fetches.begin(), t.bus.fetches.end(), a) > 0; };
+        check("supervisor code", fetchSearch(at), 0);
+        check("its page", fetched(page(dfc == 6)), 1);
+        check("user code", userFetchSearch(at), 0);
+        check("its page", fetched(page(dfc == 2)), 1);
+    }
+
     // A TTR matches: T and R alone (UM 3-7), without a search. The TTRs are those of the ATC that DFC selects, and W is
-    // no matter. The entry of the address is flushed all the same (choice), also with E = 0 in TC (choice)
+    // no matter. With E = 0 in TC the result is the same (choice, as UM 3-4 has it undefined)
     for (uint32_t tc : {kTcE, 0u}) {
         begin("PTESTW, transparent address", tc);
         onlyLowCode();
@@ -1710,25 +1743,31 @@ void testPtest() {
         check("search", t.bus.walk.size(), 0);
         if (tc) check("MMUSR for instructions", ptest(at, 6, true), 0x55a27011);
     }
-    begin("PTEST of a transparent address flushes");
-    map(at, 5, 0x55a27009, 0xb, 0xb);
-    loadSearch(at);
-    const auto movec = [&](uint32_t value) { // DTT0: MOVEC does not flush
+    // The entry of the address is flushed all the same (choice)
+    const auto movec = [&](int control, uint32_t value) { // does not flush
+        t.sr = 0x2700;
         t.d[0] = value;
-        t.step(Tester::make(Tester::kMovecTo, 4, 0x006));
+        t.step(Tester::make(Tester::kMovecTo, 4, control));
     };
-    movec(0x1200a000);
-    check("MMUSR", ptest(at, 5, false), 3);
-    movec(0);
-    check("search of a load", loadSearch(at), 3);
+    for (int e = 0; e < 2; e++) {
+        begin(e ? "PTEST of a transparent address flushes" : "PTEST of a transparent address flushes, E = 0");
+        map(at, 5, 0x55a27009, 0xb, 0xb);
+        loadSearch(at);
+        movec(0x006, 0x1200a000);
+        if (!e) movec(0x003, 0);
+        check("MMUSR", ptest(at, 5, false), 3);
+        movec(0x006, 0);
+        movec(0x003, kTcE);
+        check("search of a load", loadSearch(at), 3);
+    }
 
     // Without translation and TTR the result is undefined (UM 3-4): 0, no search, all entries stay (choice)
     begin("PTEST with E = 0 in TC");
     map(at, 5, 0x55a27009, 0xb, 0xb);
     loadSearch(at);
-    t.d[0] = 0;
-    t.step(Tester::make(Tester::kMovecTo, 4, 0x003));
-    m68k::Registers now;
+    movec(0x805, 0x12345005);
+    movec(0x003, 0);
+    t.dfc = 5;
     t.both(kCode, 2, 0xf568); // PTESTR (A0). Not in the model
     t.a[0] = at;
     t.pc = kCode;
@@ -1739,12 +1778,12 @@ void testPtest() {
     m68k::Mmu040Registers r;
     t.cpu.getMmu040Registers(r);
     check("MMUSR", r.mmusr, 0);
+    check("search", t.bus.walk.size(), 0);
     t.mmusr = r.mmusr;
-    t.d[0] = kTcE;
-    t.step(Tester::make(Tester::kMovecTo, 4, 0x003));
+    movec(0x003, kTcE);
     check("search of a load", loadSearch(at), 0);
 
-    // Every address register (the register field, PRM 6-36, 6-70)
+    // Every address register (the register field, PRM 6-36, 6-71)
     for (uint32_t n = 0; n < 8; n++) {
         begin("PTESTR (An) and PFLUSH (An)");
         map(at, 5, 0x55a27009, 0xb, 0xb);
@@ -1754,7 +1793,7 @@ void testPtest() {
             cases++;
             m68k::Registers x;
             memset(&x, 0, sizeof x);
-            for (uint32_t k = 0; k < 7; k++) x.a[k] = 0x00300000 * (k + 1); // transparent: DTT1
+            for (uint32_t k = 0; k < 7; k++) x.a[k] = 0x00300000 * (k + 1); // others
             x.ssp = kStack;
             (n < 7 ? x.a[n] : x.ssp) = at;
             x.sr = 0x2700;
@@ -1891,6 +1930,7 @@ void testAfterFlush() {
         map(0x12345678, 5, 0x55a27009, 0xb, 0xb);
         t.both(kCode, 2, word);
         t.a[0] = 0x12345678;
+        t.dfc = 5;
         t.sr = 0x601f;
         t.load();
         t.clear();
@@ -1902,27 +1942,31 @@ void testAfterFlush() {
         check("stacked PC", t.bus.ram.get(r.ssp + 2, 4), kCode + 2);
     }
 
-    // The code page gets another physical page, and PFLUSHA makes that count for the next instruction
+    // The code page gets another physical page, and each of them makes that count for the next instruction
     const uint32_t first = 0x12344000;
-    cases++;
-    begin("the instruction after PFLUSHA");
-    onlyLowCode();
-    map(first, 5, 0x55a26009, 0xb, 0xb);
-    for (uint32_t i = 0; i < 0x1000; i += 2) {
-        t.both(0x55a26000 + i, 2, 0x7001); // MOVEQ #1,D0
-        t.both(0x66628000 + i, 2, 0x7002); // MOVEQ #2,D0
+    for (uint16_t word : kWords) {
+        cases++;
+        begin("the instruction after PFLUSH or PTEST of its page");
+        onlyLowCode();
+        map(first, 5, 0x55a26009, 0xb, 0xb);
+        for (uint32_t i = 0; i < 0x1000; i += 2) {
+            t.both(0x55a26000 + i, 2, 0x7001); // MOVEQ #1,D0
+            t.both(0x66628000 + i, 2, 0x7002); // MOVEQ #2,D0
+        }
+        t.both(0x55a26100, 2, word);
+        t.dfc = 6;
+        t.a[0] = first;
+        check("search for the code", fetchSearch(first + 0x100), 3);
+        t.both(kPages + 0x10, 4, 0x66628009);
+        t.bus.clear();
+        t.cpu.step();
+        check("search", t.bus.walk.size(), word == 0xf548 ? 4 : 3); // PTESTW sets M
+        t.cpu.step();
+        m68k::Registers r;
+        t.cpu.getRegisters(r);
+        check("D0", r.d[0], 2);
+        check("PC", r.pc, first + 0x104);
     }
-    t.both(0x55a26100, 2, 0xf518);
-    check("search for the code", fetchSearch(first + 0x100), 3);
-    t.both(kPages + 0x10, 4, 0x66628009);
-    t.bus.clear();
-    t.cpu.step();
-    check("search after PFLUSHA", t.bus.walk.size(), 3);
-    t.cpu.step();
-    m68k::Registers r;
-    t.cpu.getRegisters(r);
-    check("D0", r.d[0], 2);
-    check("PC", r.pc, first + 0x104);
 }
 
 // PFLUSH and PTEST in user mode (PRM 6-35, 6-70): vector 8, and the ATC stays as it is

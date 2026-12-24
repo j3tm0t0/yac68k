@@ -88,7 +88,8 @@ cd build && ctest
   instruction fetches (used and unused words), RTE of frames made by hand (CP, CU, CT, CM), double bus faults. The
   choices of yac68k are listed at the top of the file.
 - `m68040_mmu_test` (with `YAC68K_WITH_68040`): the address translation, PFLUSH and PTEST of the 68040, written from
-  the M68040 User's Manual by an author who did not know the code. Literal cases; 300,000 random instructions on random
+  the M68040 User's Manual and the Programmer's Reference Manual by an author who did not know the code; the choices of
+  yac68k are marked in the file. Literal cases; 300,000 random instructions on random
   tables next to the reference model `tests/m68040/mmu_model.h`, compared in table accesses, physical addresses,
   registers, memory and frame `$7`, with bus errors in table searches; and 1,500 random user programs in pages that
   become invalid or protected between two instructions, which have to end as without translation.
