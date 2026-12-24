@@ -1095,8 +1095,9 @@ bool start060(m68k::Cpu& cpu) {
   own state) are not modelled.
   - Bus cycles on the path of the instruction add the times of 10.3 with w = 2 + the wait states: a line of
     instructions w + x + y + z (each of x, y, z = 1 + the wait states), the first long word of a data line 2 + w (the
-    rest goes on beside the instruction), a read that is not cached 2 + w, a write that is not buffered 3 + w, a table
-    search 8 + 3w (data) or 10 + 3w (instructions) and more for its writes and further reads. Buffered writes (ESB) and
+    rest goes on beside the instruction, and a later instruction with a memory operand waits for it, also if its
+    operand hits another line: 10.3.4 says "a memory data operand reference"), a read that is not cached 2 + w, a
+    write that is not buffered 3 + w, a table search 8 + 3w (data) or 10 + 3w (instructions) and more for its writes and further reads. Buffered writes (ESB) and
     pushes use the bus beside the instructions; a later cycle on the path, and an instruction that synchronizes the
     pipeline (10.2, 6.: NOP, MOVEC, RTE, ...), first waits for them.
   - A misaligned operand in a cached page adds 1 clock for a read, 2 for a write (10.2, 5.).
@@ -1107,7 +1108,8 @@ bool start060(m68k::Cpu& cpu) {
   - A register that the instruction (or pair) before changed and that this one uses for an address stalls it (10.2,
     3.): 2 clocks for a base or an index .L*1 or .L*4, 3 for an index .W, .L*2 or .L*8, 1 after MOVE.L <mem>,An, and
     none for a base or .L*1/.L*4 index after LEA, MOVE.L #imm,Rn, MOVEQ, CLR.L Dn or the An of (An)+ and -(An). A
-    register counts as changed if the instruction names it as its result or its value changed.
+    register counts as changed if the instruction names it as its result (also in its extension word: MULx.L,
+    DIVx.L, MOVEM, MOVEC, the bit fields) or its value changed.
   - Branches (Tables 10-17, 10-18): with EBC in the CACR off, the columns "not predicted". With EBC on, the branch
     cache is not modelled: BRA, BSR, JMP and JSR count as predicted correctly, and so do a Bcc or DBcc backward that is
     taken and one forward that is not; the others as predicted incorrectly.
@@ -1124,7 +1126,13 @@ bool start060(m68k::Cpu& cpu) {
     test 6; the An of LEA is an address result, so a second instruction may use it as an operand; MOVE.B and MOVE.W
     to Dn do not need the old Dn; an index loaded by MOVE.L <mem>,An stalls 1 clock (3 for .W, .L*2, .L*8); the
     second instruction of a pair waits for a register that the dispatch before the pair changed, as far as its stall
-    is longer than that of the first; only the dispatch just before counts for a stall.
+    is longer than that of the first; only the dispatch just before counts for a stall (one instruction between
+    removes the whole stall).
+  - `reset()` takes the 45 clocks of Table 10-26, with its two reads.
+  - An access error takes the 19 clocks of Table 10-26 on top of the bus cycles before it, the failed one included
+    (a read that is not cached: 2 + w, so 23 without wait states). PLPA with an ATC miss takes the 28 of its row,
+    which hold the table search: the search's cycles add only their wait states. CPUSH takes the maximum of its row
+    ("<= 5394" for all lines), whatever it pushes.
 - Not yet: the instructions that the 68060 leaves to software (vector 61; #187), LPSTOP, the FPU (and its timing),
   `cacheSnoopRead()` and `cacheSnoopWrite()`, saving the caches, and the MC68LC060 and MC68EC060. The design is in
   #18.

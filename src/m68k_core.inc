@@ -762,7 +762,7 @@ template <int MODEL> void Core<MODEL>::reset() {
     }
     // A bus or address error during reset halts without stacking (as a double fault)
     inGroup0_ = true;
-    idle(16);
+    idle(MODEL == 6 ? 39 : 16); // 68060: 45 clocks with the two reads (UM60 Table 10-26)
     uint32_t sp, pc;
     if (MODEL >= 2) { // two long reads; on the 68040 and 68060 of data, as for the other vectors (UM40 8-4, UM60 8-3)
         const int fc = MODEL >= 4 ? FC_SUPER_DATA : FC_SUPER_PROG;

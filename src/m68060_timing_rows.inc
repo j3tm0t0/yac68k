@@ -90,7 +90,8 @@ R60(CLR_BW, &clr060[T60_CLR_BYTE_WORD][0], clrColumnEa, 0, 0, T60H_EA, 0)
 R60(CLR_L, &clr060[T60_CLR_LONG][0], clrColumnEa, 0, 0, T60H_EA, 0)
 
 // Table 10-13: Register, Memory (word only)
-#define SHIFT60(name, row) R60(name, &shift060[row][0], nullptr, T60_SHIFT_C_REGISTER, T60_SHIFT_C_MEMORY, T60H_SHIFT, 0)
+#define SHIFT60(name, row) \
+    R60(name, &shift060[row][0], nullptr, T60_SHIFT_C_REGISTER, T60_SHIFT_C_MEMORY, T60H_SHIFT, 0)
 SHIFT60(AS_BW, T60_SHIFT_ASL_ASR_BYTE_WORD)
 SHIFT60(AS_L, T60_SHIFT_ASL_ASR_LONG)
 SHIFT60(LS_BW, T60_SHIFT_LSL_LSR_BYTE_WORD)

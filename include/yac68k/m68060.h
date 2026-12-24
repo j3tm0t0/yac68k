@@ -43,6 +43,8 @@ struct Timing060 {
     // The same of the dispatch before the last one, and the stall of the last: for a second instruction beside it
     uint16_t prevChanged = 0, prevQuick = 0, prevLoaded = 0;
     uint8_t lastStall = 0;
+    uint16_t ext = 0;                    // the first extension word of the instruction
+    uint64_t lineFree = 0, lineWait = 0; // the end of the fill of a data line; its value when the instruction began
     // The last instruction, if it went to the primary pipeline and a next one may go beside it: its results, whether
     // it had a memory operand, the Rx of MOVE.L to Rx and the Dx of <op>.L to Dx (0xff: none)
     uint16_t lastExec = 0, lastAddr = 0;

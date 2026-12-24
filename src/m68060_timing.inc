@@ -135,7 +135,8 @@ template <int MODEL> uint16_t Core<MODEL>::classify060(uint16_t op) {
             return C60_NONE; // CAS2, CHK2, CMP2: vector 61
         }
         if (k == 7) return C60_MOVES; // the direction is in the extension word
-        static const uint8_t bw[8] = {C60_ORI_BW, C60_ANDI_BW, C60_SUBI_BW, C60_ADDI_BW, 0, C60_EORI_BW, C60_CMPI_BW, 0};
+        static const uint8_t bw[8] = {C60_ORI_BW, C60_ANDI_BW, C60_SUBI_BW, C60_ADDI_BW,
+                                      0,          C60_EORI_BW, C60_CMPI_BW, 0};
         static const uint8_t l[8] = {C60_ORI_L, C60_ANDI_L, C60_SUBI_L, C60_ADDI_L, 0, C60_EORI_L, C60_CMPI_L, 0};
         return lng ? l[k] : bw[k];
     }
@@ -343,6 +344,7 @@ template <int MODEL> void Core<MODEL>::busCycle060(int waits, bool write) {
             t.data = (uint16_t)(t.data + 1);
         } else {
             busBeside060(1 + waits);
+            m.lineFree = m.busFree; // an operand reference of a later instruction waits for it (10.3.4)
         }
         return;
     case Timing060::PUSH: busBeside060(2 + waits); return; // its other long words: LINE_REST
@@ -646,7 +648,7 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
                 r.ab = rn;
                 if ((op & 0xff00) != 0x4a00) r.exec = rn;
             }
-        } else if ((op & 0xfeb8) == 0x4880 || (op & 0xfff8) == 0x49c0) { // EXT.W, EXT.L, EXTB.L
+        } else if ((op & 0xfff8) == 0x4880 || (op & 0xfff8) == 0x48c0 || (op & 0xfff8) == 0x49c0) { // EXT, EXTB
             r.cls = Res060::PS;
             r.ab = r.exec = rn;
         } else if ((op & 0xffc0) == 0x44c0) { // MOVE to CCR
@@ -660,6 +662,24 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
             r.mem = true;
             r.ab = (uint16_t)(0x100u << reg) | 0x8000;
             r.exec = r.ab;
+        } else {
+            // pOEP-only: the results that the extension word names, and the An of -(An) and (An)+ (10.2, 3.)
+            const uint16_t ext = unit060_->time_.ext;
+            if ((op & 0xfb80) == 0x4880 && mode >= 2) { // MOVEM
+                r.mem = true;
+                if (op & 0x0400) r.exec = ext;
+                if (mode == 3 || mode == 4) r.addr = (uint16_t)(0x100u << reg);
+            } else if ((op & 0xffc0) == 0x4c00) { // MULU.L, MULS.L
+                r.exec = (uint16_t)(1u << ((ext >> 12) & 7) | ((ext & 0x0400) ? 1u << (ext & 7) : 0));
+            } else if ((op & 0xffc0) == 0x4c40) { // DIVU.L, DIVS.L: quotient and remainder
+                r.exec = (uint16_t)(1u << ((ext >> 12) & 7) | 1u << (ext & 7));
+            } else if ((op & 0xfff8) == 0x4840) { // SWAP
+                r.exec = rn;
+            } else if ((op & 0xff00) == 0x4000 && sz != 3 && mode == 0) { // NEGX Dn
+                r.exec = rn;
+            } else if (op == 0x4e7a) { // MOVEC to Rn
+                r.exec = (uint16_t)(1u << (ext >> 12));
+            }
         }
         break;
     case 0x5:
@@ -706,8 +726,16 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
                 r.cls = Res060::UL;
                 r.mem = true;
                 r.addr = (uint16_t)(an | 0x100u << reg);
+            } else if (line == 0xc && (opmode == 5 || opmode == 6)) { // EXG
+                r.exec = (uint16_t)((opmode == 5 && mode == 0 ? dn : an) | rn);
+                if (opmode == 6) r.exec = (uint16_t)(dn | rn);
+            } else if (mode == 1) { // ABCD, SBCD, ADDX, SUBX, PACK, UNPK -(Ay),-(Ax)
+                r.mem = true;
+                r.addr = (uint16_t)(an | 0x100u << reg);
+            } else {
+                r.exec = dn;
             }
-            break; // ABCD, SBCD, ADDX, SUBX, PACK, UNPK, EXG
+            break; // pOEP-only
         }
         r.cls = Res060::PS;
         eaRes060(f, 0, r);
@@ -722,13 +750,22 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
         break;
     }
     case 0xe:
-        if ((op & 0xf8c0) == 0xe8c0) break; // bit fields
+        if ((op & 0xf8c0) == 0xe8c0) { // bit fields: BFEXTU, BFEXTS, BFFFO write Dn of the extension word
+            eaRes060(f, 0, r);
+            const int k = (op >> 8) & 7; // 0 BFTST, 1 BFEXTU, 2 BFCHG, 3 BFEXTS, 4 BFCLR, 5 BFFFO, 6 BFSET, 7 BFINS
+            if (k == 1 || k == 3 || k == 5) r.exec = (uint16_t)(1u << ((unit060_->time_.ext >> 12) & 7));
+            if (mode == 0 && (k == 2 || k == 4 || k >= 6)) r.exec = rn;
+            break;
+        }
         if (sz == 3) {                      // memory, by 1
             if (((op >> 9) & 3) != 2) r.cls = Res060::PS;
             eaRes060(f, 0, r);
             break;
         }
-        if (((op >> 3) & 3) == 2) break; // ROXL, ROXR
+        if (((op >> 3) & 3) == 2) { // ROXL, ROXR
+            r.exec = (uint16_t)(1u << reg);
+            break;
+        }
         r.cls = Res060::PS;
         r.ab = r.exec = (uint16_t)(1u << reg);
         if (op & 0x20) r.ab |= dn; // the count in Dx
@@ -739,7 +776,8 @@ template <int MODEL> void Core<MODEL>::resources060(uint16_t op, Res060& r) cons
     const int line = op >> 12, opm = (op >> 6) & 7;
     const bool lng = line == 7 || (line == 0x4 && ((op & 0xfff8) == 0x48c0 || (op & 0xfff8) == 0x49c0)) ||
                      ((line == 0x0 || line == 0x5 || line == 0xe || (line == 0x4 && !(op & 0x0800))) && sz == 2) ||
-                     ((line == 0x8 || line == 0x9 || line == 0xb || line == 0xc || line == 0xd) && (opm == 2 || opm == 6));
+                     ((line == 0x8 || line == 0x9 || line == 0xb || line == 0xc || line == 0xd) &&
+                      (opm == 2 || opm == 6));
     if (r.opL == 0xff && lng && r.exec && !(r.exec & 0xff00) && !(r.exec & (r.exec - 1)))
         for (int i = 0; i < 8; i++)
             if (r.exec == (1u << i)) r.opL = (uint8_t)i;
@@ -791,9 +829,13 @@ template <int MODEL> int Core<MODEL>::dispatch060(uint16_t op, int clocks) {
         m.pairable = false;
         return clocks;
     }
-    const int stall = stall060(uses, r.slow, m.changed, m.quick, m.loaded);
+    int stall = stall060(uses, r.slow, m.changed, m.quick, m.loaded);
+    if (r.mem && !t020_.data) { // the fill of a data line by an instruction before (10.3.4); a miss waited already
+        const uint64_t left = m.lineWait - cycles_;
+        if (left <= M68060Unit::BUS_AHEAD && (int)left > stall) stall = (int)left;
+    }
     clocks += stall;
-    m.lastStall = (uint8_t)stall;
+    m.lastStall = (uint8_t)(stall < 255 ? stall : 255);
     m.prevChanged = m.changed;
     m.prevQuick = m.quick;
     m.prevLoaded = m.loaded;
@@ -872,6 +914,8 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr060(uint16
     const unsigned flags = (unsigned)timeEntry_[index_[op]];
     m.own = (flags & T60F_OWN) != 0;
     m.ownWalk = (flags & T60F_WALK) != 0;
+    m.ext = irc_;
+    m.lineWait = m.lineFree;
 }
 
 } // namespace detail

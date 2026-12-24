@@ -5430,13 +5430,16 @@
 @ m68060/timing_test
 
 [MC68060 timing: setCycles() leaves the bus busy time where it was]
-- if (unit060_) unit060_->time_.busFree += by;
+- unit060_->time_.busFree += by;
 + (void)by;
 @ m68060/timing_test
 
 [MC68060 timing: loadState() keeps what the instructions before left]
-- clearTiming060(); // the 68060: not saved
-+ (void)0;
+- t020_.counting = false;
+- clearTiming060();
+- copState_
++ t020_.counting = false;
++ copState_
 @ m68060/timing_test
 
 [MC68060 timing: shifts of a register as of memory]

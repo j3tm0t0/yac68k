@@ -723,7 +723,10 @@ void detail::CpuCore::clearTiming060() {
 }
 
 void detail::CpuCore::moveTiming060(uint64_t by) {
-    if (unit060_) unit060_->time_.busFree += by;
+    if (!unit060_) return;
+    unit060_->time_.busFree += by;
+    unit060_->time_.lineFree += by;
+    unit060_->time_.lineWait += by;
 }
 
 } // namespace m68k
