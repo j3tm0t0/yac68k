@@ -13,6 +13,7 @@
 // - RTE of a $1 frame to a frame on the USP whose read fails: the CPU is in user mode at the fault.
 // - A halted CPU with a marked opcode, and a coprocessor instruction that waits with a mark (also traced): neither
 //   takes the mark's $A at the end of the step.
+// - MOVEM that loads A7 in a run by RTE with two marks: a third failed fetch after A7.
 #include <stdio.h>
 #include <string.h>
 
@@ -605,6 +606,46 @@ void testCopWaitWithMark(bool traced) {
     check(name, "stacked PC: the opcode at $1004", b.r32(r.ssp + 2), 0x1004);
 }
 
+// MOVEM.L (A0),A7 at $1002 ($9000 at $20000): a fault on its read, then its RTE (at $3022) starts with two marks (a
+// state from loadState(): $3024 and $2004). The run again loads A7, and its fetch of $1008 fails: a third failed
+// fetch is taken at once, $B after A7 is loaded (kind 4, README). That frame goes below the SSP of the start, the
+// lower one, and its RTE gives A7 its new value without loading it again: the end is as without the faults
+void testMovemA7ThirdMark() {
+    const char* name = "MOVEM to A7, then a third failed fetch";
+    const std::vector<uint16_t> code = {0x4e71, 0x4cd0, 0x8000};
+    setup(code);
+    b.put(0x20000, 4, 0x9000);
+    cpu.step();
+    cpu.step();
+    const Registers ref = regs();
+    check(name, "the reference: A7", ref.ssp, 0x9000);
+    setup(code);
+    b.put(0x20000, 4, 0x9000);
+    b.put(8, 4, 0x3022); // the bus error handler: RTE at $3022, so that its next word is in another long word
+    b.w16(0x3022, 0x4e73);
+    cpu.step(); // NOP
+    b.failAt = b.dataCalls + 1;
+    cpu.step(); // MOVEM: its read fails
+    Registers r = regs();
+    if (!check(name, "the first $B", r.pc, 0x3022)) return;
+    CpuState st;
+    cpu.saveState(st);
+    st.failedFetch = 0x3027;     // $3024, supervisor program
+    st.failedFetchNext = 0x2007; // $2004
+    if (!expect(name, "loadState() with two marks", cpu.loadState(st))) return;
+    b.failProg = 0x1008;
+    b.failProgCount = 1;
+    cpu.step(); // RTE: MOVEM again, loads A7; the fetch of $1008 fails
+    r = regs();
+    if (!check(name, "the second $B at once", r.pc, 0x3022)) return;
+    check(name, "kind 4: MOVEM", b.r16(r.ssp + 8) & 7, 4);
+    check(name, "the frame below the SSP of the start, the lower one", r.ssp, SSP - 92);
+    cpu.step(); // RTE: MOVEM goes on after A7
+    r = regs();
+    check(name, "PC", r.pc, ref.pc);
+    check(name, "A7", r.ssp, ref.ssp);
+}
+
 int main() {
     gcpu = &cpu;
     if (!Cpu::modelAvailable(Model::M68020)) {
@@ -624,6 +665,7 @@ int main() {
     testHaltWithMark();
     testCopWaitWithMark(false);
     testCopWaitWithMark(true);
+    testMovemA7ThirdMark();
     printf("m68020 fault_gaps_test: %s (%d cases, %d failures)\n", fails ? "FAIL" : "PASS", cases, fails);
     return fails != 0;
 }

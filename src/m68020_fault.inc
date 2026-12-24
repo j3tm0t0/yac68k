@@ -602,9 +602,10 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
         if (logN < room) log[logN++] = v;
         all++;
     };
-    // The reads of this run, but not MOVEM's transfers (from movemFirst_ on: the fault is in the next one)
-    for (int c = 0; c < reads && !(inMovem && c >= movemFirst_); c++)
-        add((uint32_t)readLog_[(2 * c) & 63] << 16 | readLog_[(2 * c + 1) & 63]);
+    // The reads of this run, but not MOVEM's transfers before the current one (after the last: a failed fetch that is
+    // taken at once, with two marks)
+    for (int c = 0; c < reads; c++)
+        if (!inMovem || c < movemFirst_ || c >= movemReg_) add((uint32_t)readLog_[(2 * c) & 63] << 16 | readLog_[(2 * c + 1) & 63]);
     n += leftOps;
     for (int p = leftOps ? leftFrom : leftTo; p < leftTo; p++) add((uint32_t)replayLog_[2 * p] << 16 | replayLog_[2 * p + 1]);
     bool fits = all == logN;
@@ -631,6 +632,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     faultNotInstr_ = false;
     setSupervisor(true);
     tflag_ = t0flag_ = false;
+    const uint32_t here = a_[7]; // MOVEM to registers that has loaded A7 in supervisor mode goes on with it
     // The registers go back to their values at the start (MOVEM to registers keeps those it has loaded). The frame goes
     // below the SSP at the start, or as it is if lower (an (A7)+ operand above it is not overwritten), and below the
     // bytes that the instruction pushes with -(A7) from there (predecA7Bytes(): MOVEM to -(A7) moves A7 at its end; a
@@ -648,8 +650,8 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
         inactiveSp_ = startUsp;
         otherSsp_ = startOther;
     }
-    // (MOVEM to registers loads A7 last: no transfer can fault after it, and its fetch fault is deferred)
-    const uint32_t delta = startHere - a_[7];
+    // (MOVEM loads A7 last: after it only a failed fetch that is taken at once, a third mark, comes here)
+    const uint32_t delta = (kind == 4 && wasSuper && movemA7_ ? here : startHere) - a_[7];
     // The faulted operand: the bytes still to do (SIZE), where they start, and those done
     const int rest = data ? opSize_ - opDone_ : cir ? opSize_ : 0;
     const uint32_t faultAddr = data ? (opAddr_ + opDone_) & busMask() : cir ? opAddr_ : 0;
