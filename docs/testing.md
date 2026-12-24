@@ -110,7 +110,8 @@ cd build && ctest
   of all 4,096 line F words, with and without a coprocessor; then the dialog of each response primitive, the
   conditional instructions, cpSAVE and cpRESTORE, frames $0, $2 and $9 with RTE, trace, interrupts while the
   coprocessor is busy, bus errors and saving the state in the middle of a dialog. All accesses to the coprocessor are
-  compared in their order
+  compared in their order. `m68030_coprocessor_dialog_test` (with `YAC68K_WITH_68030` as well) runs the dialogs on the
+  68030
 - `m68020_coprocessor_model_change_test` (with `YAC68K_WITH_68020`): a change of model while a coprocessor instruction
   waits, between every pair of models: the instruction is given up and runs again from its first word; `setModel()` to
   the same model changes nothing; `loadState()` into a `Cpu` of any model takes the dialog, or none, from the state

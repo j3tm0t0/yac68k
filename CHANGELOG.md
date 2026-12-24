@@ -9,6 +9,12 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- The other response primitives of the coprocessor interface, on the 68020 and the 68030: busy, supervisor check,
+  transfer operation word, transfer from instruction stream, evaluate and transfer effective address, write to
+  previously evaluated effective address, take address and transfer data, transfer to/from top of stack, transfer
+  main processor control register, transfer multiple main processor registers, and transfer status register and
+  scanPC. They were protocol violations before. A cpGEN with T0 set is now traced after transfer status register and
+  scanPC with DR = 1 ([README](README.md#cpu-model), #236).
 - The 68030's data cache: 16 lines of 4 long words with logical tags (FC2-FC0), write-through, CACR's ED, FD, CED, CD
   and WA, the read-modify-write rules, and single entry fills, which read the whole long word in cycles of the
   device's port width (UM30 figures 6-5 to 6-10). CIIN for both caches, with `BusClass::cacheInhibit` and
