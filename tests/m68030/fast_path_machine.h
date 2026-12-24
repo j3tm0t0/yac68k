@@ -1,4 +1,4 @@
-// The random programs of tests/m68030/fast_path_test.cpp and tests/m68040/fast_path_test.cpp, for a model with an MMU:
+// The random programs of fast_path_test.cpp in tests/m68030, tests/m68040 and tests/m68060, for a model with an MMU:
 // the memory, the Bus, what the host changes while a program runs, and the comparison of the runs.
 //
 // Memory: physical pages of 64 KB, 0 to 31 and $0100 (above 16 MB). Page 0 has the code, vectors and stacks, page 16
@@ -73,6 +73,11 @@ public:
     virtual void turnOff(m68k::Cpu& cpu) const = 0;                   // the host clears TC.E
     // MMUSR, the MMU registers and the ATC after a step; with all, also what takes long. Returns TC.E
     virtual bool note(m68k::Cpu& cpu, Record& rec, bool all) const = 0;
+    // Whether an access to the device page has a bus error
+    virtual bool fails(uint32_t a, bool write) const {
+        (void)write;
+        return (a & 0x1f0) == 0x120;
+    }
 };
 
 // [page][0, 1]: its two buffers; [page][2]: where the writes of a shadowed page go
@@ -131,7 +136,7 @@ public:
         }
         if (a >> 16 != DEVICE) return;
         if (events.chance(10)) change(); // in the middle of an instruction
-        if ((a & 0x1f0) == 0x120) cpu.busError(a, write, fc);
+        if (model.fails(a, write)) cpu.busError(a, write, fc);
     }
     uint8_t read8(uint32_t a, int fc) override {
         access(1, a, get(a, 1), fc, false);

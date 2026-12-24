@@ -29,6 +29,8 @@ the changes listed under "Unreleased".
   two objects with `Cpu::set68060()` (`yac68k/m68060.h`, `yac68k/m68060_fpu.h`); the MMU registers are in
   `m68k::Mmu060Registers`, BUSCR and PCR in `m68k::Control060Registers`. `CpuState` version 6 gets `interruptHeld`.
   `sizeof(Cpu)` grows by 16 bytes. Not complete yet ([README](README.md#cpu-model), #186).
+- The same fast path for the 68060 as for the 68040 (below), also with the store buffer on. `M68060Unit` grows by 1,184
+  bytes with 64-bit pointers and 672 with 32-bit ones, to about 22,900 bytes; the other sizes stay (#196).
 - A fast path for translated accesses of the 68040, as on the 68030: straight to the host memory of a fast page while the
   cache of the access is off. Clocks, faults, replacement counters and Bus calls stay as they were. `M68040Unit` grows
   by 1,184 bytes with 64-bit pointers and 672 with 32-bit ones, to about 12,600 bytes; `sizeof(Cpu)` stays

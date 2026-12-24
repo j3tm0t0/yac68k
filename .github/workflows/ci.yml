@@ -105,6 +105,7 @@ jobs:
             done
             build-030/yac68k_mmu_bench
             build-040/yac68k_mmu_bench
+            build-060/yac68k_mmu_bench
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Use from other projects (add_subdirectory, find_package, FetchContent, yac68k.cmake, yac68k.mk, sources)
