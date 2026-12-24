@@ -40,7 +40,7 @@ struct Mmu040Registers {
 
 // The memory management units and the caches of the MC68040, and what the access error needs. About 11,500
 // bytes, 8,192 of them the data of the caches: on a small system better a static object than one on the stack
-class M68040Unit : private detail::Unit040 {
+class M68040Unit : private detail::CacheUnit040<64> {
 public:
     M68040Unit() {}
     M68040Unit(const M68040Unit&) = delete;
@@ -50,28 +50,12 @@ private:
     friend class detail::CpuCore;
     template <int MODEL> friend class detail::Core;
     Mmu040Registers mmu_;
-    // The ATCs and the operand in progress: detail::Unit040. Access errors (src/m68040_fault.inc), within one step:
+    // The ATCs, the caches and the operand in progress: detail::CacheUnit040. Access errors (src/m68040_fault.inc),
+    // within one step:
     Access writes_[2] = {};  // of the instruction: the write that failed, and the one after it
     bool writeLocked_ = false;
     uint8_t undoCcr_ = 0; // what an instruction has changed (CpuCore::undo040_ says which are in use)
     uint32_t undoA_[2] = {}, movemEa_ = 0;
-    // The caches (UM40 4-2 to 4-4; src/m68040_cache.inc), data and instructions: 64 sets of 4 lines of 4 long words.
-    // cacheTag_: physical address bits 31-10, D3 to D0 in bits 4-1, V in bit 0
-    enum : uint32_t { LINE_TAG = 0xfffffc00u, LINE_DIRTY = 0x1e, LINE_D0 = 2, LINE_VALID = 1 };
-    // The push buffer: what tryPush040() writes, 16 bytes or one long word, if pushDirty_. push_: the whole line
-    // failedPush_: the line of a push that failed, until the frame is written; a table search may push another before
-    uint32_t push_[4] = {}, failedPush_[4] = {}, pushAddr_ = 0;
-    uint8_t pushSize_ = 0;
-    bool pushDirty_ = false;
-    uint8_t fillCount_ = 0; // of the last line fill: the long words that could be read, in fill_
-    uint8_t cacheCounter_[2] = {};
-    uint32_t fill_[4] = {};
-    uint32_t cacheTag_[2][256] = {};
-    uint32_t cacheData_[2][256][4]; // read only where a tag is valid, so not initialized
-    void clearCaches() {
-        for (int i = 0; i < 256; i++) cacheTag_[0][i] = cacheTag_[1][i] = 0;
-        cacheCounter_[0] = cacheCounter_[1] = 0;
-    }
 };
 
 } // namespace m68k

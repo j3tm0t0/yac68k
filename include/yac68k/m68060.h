@@ -49,7 +49,7 @@ struct Control060Registers {
 
 // The memory management units of the MC68060, and what the access error needs. The caches are not there yet (#194).
 // About 1,200 bytes
-class M68060Unit : private detail::Unit040 {
+class M68060Unit : private detail::CacheUnit040<128> {
 public:
     M68060Unit() {}
     M68060Unit(const M68060Unit&) = delete;

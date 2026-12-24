@@ -1,6 +1,7 @@
 // yac68k: what the on-chip units of the MC68040 and the MC68060 have in common (internal): the address translation
-// caches, and the operand and the instruction in progress. M68040Unit (yac68k/m68040.h) and M68060Unit
-// (yac68k/m68060.h) derive from it; the code that uses it is in src/m68040_mmu.inc and src/m68040_fault.inc.
+// caches, the caches, and the operand and the instruction in progress. M68040Unit (yac68k/m68040.h) and M68060Unit
+// (yac68k/m68060.h) derive from it; the code that uses it is in src/m68040_mmu.inc, src/m68040_cache.inc and
+// src/m68040_fault.inc.
 //
 // Internal, as everything in yac68k/detail: it may change in any version.
 #pragma once
@@ -37,6 +38,29 @@ struct Unit040 {
     uint16_t undoSr_ = 0;    // what an exception has changed (CpuCore::undo040_ says whether it is in use)
     uint32_t undoSp_[3] = {}, undoPc_ = 0;
     uint32_t fieldAddr_ = 0; // of a bit field of 5 bytes
+};
+
+// The same with the two caches, data and instructions, of SETS sets of 4 lines of 4 long words (UM40 4-2 to 4-4, UM60 5-1
+// to 5-4; src/m68040_cache.inc)
+template <int SETS> struct CacheUnit040 : Unit040 {
+    static constexpr int LINES = 4 * SETS;
+    // cacheTag_: physical address bits 31-10, D3 to D0 in bits 4-1, V in bit 0. The 68060 has one D bit: there all four
+    // are set or clear
+    enum : uint32_t { LINE_TAG = 0xfffffc00u, LINE_DIRTY = 0x1e, LINE_D0 = 2, LINE_VALID = 1 };
+    // The push buffer: what tryPush040() writes, 16 bytes or one long word, if pushDirty_. push_: the whole line
+    // failedPush_: the line of a push that failed, until the frame is written; a table search may push another before
+    uint32_t push_[4] = {}, failedPush_[4] = {}, pushAddr_ = 0;
+    uint8_t pushSize_ = 0;
+    bool pushDirty_ = false;
+    uint8_t fillCount_ = 0; // of the last line fill: the long words that could be read, in fill_
+    uint8_t cacheCounter_[2] = {};
+    uint32_t fill_[4] = {};
+    uint32_t cacheTag_[2][4 * SETS] = {};
+    uint32_t cacheData_[2][4 * SETS][4]; // read only where a tag is valid, so not initialized
+    void clearCaches() {
+        for (int i = 0; i < 4 * SETS; i++) cacheTag_[0][i] = cacheTag_[1][i] = 0;
+        cacheCounter_[0] = cacheCounter_[1] = 0;
+    }
 };
 
 } // namespace detail
