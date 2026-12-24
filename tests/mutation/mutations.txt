@@ -506,8 +506,8 @@
 @ fpu_040_test
 
 [MC68040 FPU: FSQRT reports with E1]
-- return base == kFsqrt || (base >= 0x20 && base <= 0x28);
-+ return base >= 0x20 && base <= 0x28;
+- return base == kFsqrt || base >= 0x20;
++ return base >= 0x20;
 @ fpu_040_test
 
 [MC68040 FPU: an unnormalized zero is a zero]
@@ -617,7 +617,7 @@
 @ fpu_040_test
 
 [MC68040 FPU: the largest negative integer is stored without OPERR]
-- if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= kOperr;
+- if (data[0] == 0x80000000) context.exc |= kOperr;
 @ fpu_040_test
 
 [MC68040 FPU: SNAN and OPERR of an integer trap only if enabled]
@@ -882,8 +882,8 @@
 @ m68040/fp_software_test
 
 [MC68040 FP software: FMOVE of the largest negative integer does not trap]
-- if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= kOperr;
-+ if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= 0;
+- if (data[0] == 0x80000000) context.exc |= kOperr;
++ if (data[0] == 0x80000000) context.exc |= 0;
 @ m68040/fp_software_test
 
 [68010 frame below MOVEM to -(A7): long transfers counted as words]
@@ -2026,6 +2026,78 @@
 + const uint32_t format = first >> 16 & 0xff;
 @ fpu_060_test
 
+[MC68060 FP software: frame $2 has the address behind (An)+]
+- if (MODE == 3) return a_[REG];
+- if (MODE == 4) return disabled
++ if (MODE == 3) return a_[REG] + len;
++ if (MODE == 4) return disabled
+@ m68060/fp_software_test
+
+[MC68060 FP software: frame $2 of FScc to -(A7) has A7 - 1]
+- disabled && extended ? a_[REG] - 4 : a_[REG] - fpStep040(op, len);
++ disabled && extended ? a_[REG] - 4 : a_[REG] - len;
+@ m68060/fp_software_test
+
+[MC68060 FP software: FRESTORE without the upper bit of V]
+- pending_ = (uint8_t)(kVectorBsun + (frame[0] & 7));
++ pending_ = (uint8_t)(kVectorBsun + (frame[0] & 3));
+@ m68060/fp_software_test
+
+[MC68060 FP software: FSAVE without the exponent of the operand]
+- if (pending_) frame[0] |= (uint32_t)operand_.signExp << 16 | (uint32_t)(pending_ - kVectorBsun);
++ if (pending_) frame[0] |= (uint32_t)(pending_ - kVectorBsun);
+@ m68060/fp_software_test
+
+[MC68060 FP software: FSAVE without the lower half of the operand]
+- frame[2] = (uint32_t)operand_.mant;
++ frame[2] = 0;
+@ m68060/fp_software_test
+
+[MC68060 FP software: a result leaves the condition codes]
+- storesInexact(c.word))) {
+- if (writes) {
+- codes = conditionCodes(r);
++ storesInexact(c.word))) {
++ if (writes) {
+@ m68060/fp_software_test
+
+[MC68060 FP software: an instruction does not load FPIAR]
+- fpiar_ = address;
+- used_ = true;
+- fpsr_ &= ~(uint32_t)0xff00;
++ used_ = true;
++ fpsr_ &= ~(uint32_t)0xff00;
+@ m68060/fp_software_test
+
+[MC68060 FP software: a denormalized source in a register is supported]
+- unsupported = isUnsupported(src);
++ unsupported = false;
+@ m68060/fp_software_test
+
+[MC68060 FP software: a denormalized single is supported]
+- unsupported = !(data[0] & 0x7f800000) && (data[0] & 0x7fffff);
++ unsupported = false;
+@ m68060/fp_software_test
+
+[MC68060 FP software: FINT rounds to zero]
+- case kFint: r = integerPart(context, src); break;
++ case kFint: r = truncate(context, src); break;
+@ m68060/fp_software_test
+
+[MC68060 FP software: FSADD and the like round as FPCR says]
+- precisionOf(operation, fpcr_), 0};
+- Extended r = {0, 0};
++ precisionOf(base, fpcr_), 0};
++ Extended r = {0, 0};
+@ m68060/fp_software_test
+
+[MC68060 FP software: a store with OVFL or UNFL does not trap]
+- const uint8_t trapping = (uint8_t)(context.exc & (fpcr_ >> 8 | kOvfl | kUnfl));
+- if (!trapping) return kNoException;
++ const uint8_t trapping = (uint8_t)(context.exc & (fpcr_ >> 8));
++ if (!trapping) return kNoException;
+@ m68060/fp_software_test
+
 [68020 with the FPU: FMOVEM to -(An) writes before it lowers An]
 - a_[reg] -= (uint32_t)len;
 - copMove(a_[reg], len, true, false);
@@ -2933,12 +3005,16 @@
 [MC68040 core FP: An changes before the operand is read]
 - if (len == 1) data[0] = read<1>(addr) << 24;
 - if (len == 2) data[0] = read<2>(addr) << 16;
+- if (MODEL == 6 && isDouble) beginDouble060(addr);
 - for (int i = 0; i < len / 4; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
+- if (MODEL == 6) undo040_ &= ~UNDO_DOUBLE;
 - fpFinishAn040(op, len);
 + fpFinishAn040(op, len);
 + if (len == 1) data[0] = read<1>(addr) << 24;
 + if (len == 2) data[0] = read<2>(addr) << 16;
++ if (MODEL == 6 && isDouble) beginDouble060(addr);
 + for (int i = 0; i < len / 4; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
++ if (MODEL == 6) undo040_ &= ~UNDO_DOUBLE;
 = equivalent: a bus error of a read puts An back (undoInstr040()) before the frame is written, no trace or FP exception comes between, and the address is computed before; only getRegisters() in the Bus callback of the read shows it, and when An changes inside an instruction is not specified
 
 [MC68040 core FP: an immediate byte in the upper half of its word]
@@ -3342,11 +3418,13 @@
 @ m68040/fpu_core_test
 
 [MC68040 FPU: the exception of an unimplemented instruction takes only its bus cycles]
+- uint32_t faulted) {
 - t020_.exc = (int16_t)vector;
 - t020_.special = true;
 - noTrace_ = true;
 - setFaultPc(pc_);
 - rememberSystem040(frameInstr_);
++ uint32_t faulted) {
 + noTrace_ = true;
 + setFaultPc(pc_);
 + rememberSystem040(frameInstr_);
@@ -3394,8 +3472,8 @@
 @ m68040/access_error_test
 
 [MC68040 access error: a second write is lost]
-- const bool two = writeFaults_ > 1;
-+ const bool two = false;
+- const int n = writeFaults_;
++ const int n = 1;
 @ m68040/access_error_test
 
 [MC68040 access error: a write after a failed one goes to the Bus]
@@ -4170,9 +4248,24 @@
 + if (rest) w = writeData040(u.physical_[1], a.value, rest, a.fc, true, u.mode_[1]);
 @ m68040/cache_test
 
-[MC68040 caches: after a push error, the second byte of UNPK is lost]
-- if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
-+ if (size == 8) {
+[MC68040 caches: after a push error, the first of two writes is not in the frame]
+- n > 2 ? &u.writes_[1] : nullptr, n > 1
++ nullptr, n > 1
+@ m68040/cache_test
+
+[MC68040 caches: after a push error, the second of two writes is not in the frame]
+- n > 1 ? &u.writes_[n - 1] : nullptr);
++ n > 1 ? &u.writes_[1] : nullptr);
+@ m68040/cache_test
+
+[MC68040 caches: the first of two writes after a push is write-back 1]
+- if (w1 && ((w1->why & M68040Unit::ATC_FAULT) || (a.why & M68040Unit::PUSH))) {
++ if (w1 && (w1->why & M68040Unit::ATC_FAULT)) {
+@ m68040/cache_test
+
+[MC68040 caches: a push error before the write of 5 bytes of a bit field: the write is lost]
+- return w == Written::DONE || w == Written::PUSHED;
++ return w != Written::FAILED;
 @ m68040/cache_test
 
 [MC68040 caches: after a push error, 3 bytes of a bit field are written as such]
@@ -4180,9 +4273,9 @@
 + const int size = 5 - first;
 @ m68040/cache_test
 
-[MC68040 caches: the frame of a push error has a write-back 1]
-- u.writes_[0].why & M68040Unit::PUSH ? nullptr : &u.writes_[0], two ? &u.writes_[1] : nullptr);
-+ &u.writes_[0], two ? &u.writes_[1] : nullptr);
+[MC68040 caches: the frame of a push error has the push as a write-back too]
+- !push ? &u.writes_[0] : n > 2 ? &u.writes_[1] : nullptr,
++ n < 3 || !push ? &u.writes_[0] : &u.writes_[1],
 @ m68040/cache_test
 
 [MC68040 caches: the frame of a push error has no PD0 to PD3]
@@ -6323,8 +6416,8 @@
 
 [MC68060 access error: the frame of an FP exception counts as the double precision operand that was written]
 - undo040_ &= ~UNDO_DOUBLE;
-- }
-+ }
+- f.undo_ = false;
++ f.undo_ = false;
 @ m68060/access_error_test
 
 [MC68060 access error: a lost write stays pending after setRegisters()]
@@ -6507,11 +6600,13 @@
 - if (out) {
 - if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 - f.undo_ = true;
+- if (isDouble) beginDouble060(addr);
 - fpWrite040(op, c.length, addr, data);
 + const int format = vector ? f.calls_->frameFormat(f) : 0;
 + if (out) {
 + {
 + f.undo_ = true;
++ if (isDouble) beginDouble060(addr);
 + fpWrite040(op, c.length, addr, data);
 @ m68060/fpu_core_test
 
@@ -6520,11 +6615,13 @@
 - if (out) {
 - if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 - f.undo_ = true;
+- if (isDouble) beginDouble060(addr);
 - fpWrite040(op, c.length, addr, data);
 + const int format = vector ? f.calls_->frameFormat(f) : 0;
 + if (out) {
 + if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 + f.undo_ = c.transfer == fpu::kOperandOut;
++ if (isDouble) beginDouble060(addr);
 + fpWrite040(op, c.length, addr, data);
 @ m68060/fpu_core_test
 
@@ -6741,6 +6838,30 @@
 - const Extended none = {0, 0};
 + const Extended none = {0, 0};
 @ m68060/fpu_core_test
+
+[68020: frame $2 with the instruction address of the next word]
+- if (format == 2) writeRestart<4>(sp + 8, frameInstr_);
++ if (format == 2) writeRestart<4>(sp + 8, frameInstr_ + 2);
+@ sweep_test
+
+[68020: frame $2 of cpTRAPcc with the instruction address of the next word]
+- if (format == 2) writeRestart<4>(sp + 8, frameInstr_);
++ if (format == 2) writeRestart<4>(sp + 8, frameInstr_ + 2);
+@ m68020/coprocessor_forms_test
+
+[68020: frames $0 and $2 with bit 10 of the stacked SR flipped]
+- writeRestart<4>(sp, (uint32_t)sr << 16 | pc >> 16);
++ writeRestart<4>(sp, (uint32_t)(sr ^ 0x0400) << 16 | pc >> 16);
+@ sweep_test
+
+[68020: frames $0 and $2 with bit 1 of the stacked PC flipped]
+- writeRestart<4>(sp, (uint32_t)sr << 16 | pc >> 16);
+- writeRestart<4>(sp + 4, pc << 16 | formatWord(format, vector));
++ writeRestart<4>(sp, (uint32_t)sr << 16 | pc >> 16);
++ writeRestart<4>(sp + 4, (pc ^ 2) << 16 | formatWord(format, vector));
+@ m68020/coprocessor_forms_test
+
+# FP exceptions and access errors: a bus error on the frame, and a page that is not there
 
 [MC68060 core FP: a bus error on the frame of an FP exception does not restore SR and stack pointers]
 - rememberSystem040(frameInstr_);

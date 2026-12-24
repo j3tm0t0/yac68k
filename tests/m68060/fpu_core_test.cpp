@@ -1167,6 +1167,130 @@ void testStoreBuffer() {
     }
 }
 
+// Operands over two pages of which one is not there (UM 4-19, 8-21): the access error has PF, the address of the
+// instruction, and the registers and the FPU of before it. The handler makes the page resident; then the instruction
+// runs again and does the same as without the fault. FSAVE in the handler shows that a NULL state stays NULL
+void testPageFaults() {
+    const uint32_t kRoot = 0xa0000, kPointer = 0xa0200, kPages = 0xa0400; // 1 MB mapped to itself, pages of 4 KB
+    static const struct {
+        Step s;
+        uint32_t a0;
+        bool supervisor, isStore;
+    } kCases[] = {
+        {{"FMOVE.D (A0)+,FP1", {0xf218, 0x5480}, 2}, 0x2ffc, false, false},
+        {{"FMOVE.X (A0),FP1", {0xf210, 0x4880}, 2}, 0x2ff8, false, false},
+        {{"FADD.D -(A0),FP2", {0xf220, 0x5522}, 2}, 0x3004, false, false},
+        {{"FMOVE.D FP2,(A0)+", {0xf218, 0x7500}, 2}, 0x2ffc, false, true},
+        {{"FMOVE.X FP2,-(A0)", {0xf220, 0x6900}, 2}, 0x3004, false, true},
+        {{"FMOVEM.X (A0)+,FP0-FP3", {0xf218, 0xd0f0}, 2}, 0x2ff0, false, false},
+        {{"FMOVEM.X FP0-FP3,-(A0)", {0xf220, 0xe00f}, 2}, 0x3010, false, true},
+        {{"FMOVEM.L (A0)+,FPCR/FPSR/FPIAR", {0xf218, 0x9c00}, 2}, 0x2ffc, false, false},
+        {{"FMOVEM.L FPCR/FPSR/FPIAR,-(A0)", {0xf220, 0xbc00}, 2}, 0x3004, false, true},
+        {{"FSAVE -(A0)", {0xf320}, 1}, 0x3004, true, true},
+        {{"FRESTORE (A0)+", {0xf358}, 1}, 0x2ffc, true, false},
+    };
+    const Extended fp[8] = {kX1, kX15, kX1, kX15, kX1, kX15, kX1, kX15};
+    const auto pageOf = [&](uint32_t a) { return kPages + 4 * (a >> 12); };
+    for (const auto& c : kCases) {
+        const char* const name = c.s.name;
+        const uint16_t sr = c.supervisor ? 0x2000 : 0x0000;
+        for (int null = 0; null < 2; null++) {
+            const auto prepare = [&](uint32_t absent) {
+                t.reset();
+                if (!null) t.setFpu(fp, 0, 0x01000000, 7);
+                for (uint32_t i = 0; i < 128; i++) t.both(kRoot + 4 * i, 4, i ? 0 : kPointer | 3);
+                for (uint32_t i = 0; i < 128; i++) t.both(kPointer + 4 * i, 4, i < 4 ? (kPages + 0x100 * i) | 3 : 0);
+                t.settle();
+                for (uint32_t i = 0; i < 256; i++) t.both(kPages + 4 * i, 4, i << 12 | 0x19);
+                if (absent) t.both(pageOf(absent), 4, 0);
+                // Operands: 1.0 in each format, small values for the control registers, or an IDLE frame
+                static const uint32_t kValues[4] = {0x3ff00000, 0, 0x80000000, 0};
+                for (uint32_t i = 0; i < 16; i++) t.both(0x2fe0 + 4 * i, 4, 0x00010000 * i);
+                if (c.s.words[1] == 0x5480 || c.s.words[1] == 0x5522) {
+                    for (uint32_t i = 0; i < 2; i++) t.both(0x2ffc + 4 * i, 4, kValues[i]);
+                } else if (c.s.words[1] == 0x4880 || c.s.words[1] == 0xd0f0) {
+                    for (uint32_t i = 0; i < 12; i++) t.both(0x2ff0 + 4 * i, 4, i % 3 == 0 ? 0x3fff0000 : 0x80000000);
+                } else if (c.s.words[1] == 0x9c00) {
+                    const uint32_t v[] = {0x10, 0x04000000, 0x1234};
+                    for (uint32_t i = 0; i < 3; i++) t.both(0x2ffc + 4 * i, 4, v[i]);
+                } else if (c.s.words[0] == 0xf358) {
+                    for (uint32_t i = 0; i < 3; i++) t.both(0x2ffc + 4 * i, 4, i ? 0 : kIdle);
+                }
+                m68k::Mmu060Registers m;
+                memset(&m, 0, sizeof m);
+                m.tc = 0x8000;
+                m.urp = m.srp = kRoot;
+                check(name, "setMmu060Registers()", t.cpu.setMmu060Registers(m), 1);
+            };
+            m68k::Registers r;
+            const auto go = [&] {
+                t.m.a[0] = c.a0;
+                t.code(c.s.words, c.s.length);
+                t.m.sr = sr;
+                t.m.pc = kCode;
+                t.m.isp = kSsp;
+                t.load();
+                t.cpu.step();
+                t.cpu.getRegisters(r);
+            };
+            prepare(0);
+            go();
+            check(name, "PC without a fault", r.pc, kCode + 2 * (uint32_t)c.s.length);
+            const uint32_t wantA0 = r.a[0];
+            M68060FpuRegisters want;
+            t.fpu.getRegisters(want);
+            uint32_t memory[16];
+            for (uint32_t i = 0; i < 16; i++) memory[i] = t.bus.memory.get(0x2fe0 + 4 * i, 4);
+            for (uint32_t absent = 0x2000; absent <= 0x3000; absent += 0x1000) {
+                for (int save = 0; save < 2; save++) { // FSAVE in the handler
+                    cases++;
+                    prepare(absent);
+                    const model060::State before = t.m.state;
+                    t.both(handler(2), 2, 0x4e73);
+                    go();
+                    check(name, "page fault: PC", r.pc, handler(2));
+                    check(name, "page fault: A0", r.a[0], c.a0);
+                    check(name, "page fault: SSP", r.ssp, kSsp - 16);
+                    check(name, "page fault: USP", r.usp, kUsp);
+                    check(name, "page fault: stacked SR", t.bus.memory.get(kSsp - 16, 2), sr);
+                    check(name, "page fault: stacked PC", t.bus.memory.get(kSsp - 14, 4), kCode);
+                    check(name, "page fault: format word", t.bus.memory.get(kSsp - 10, 2), 0x4008);
+                    const uint32_t fslw = t.bus.memory.get(kSsp - 4, 4);
+                    check(name, "page fault: PF alone", fslw & 0xffff, 0x200);
+                    check(name, "page fault: RW", fslw >> 23 & 3, c.isStore ? 1 : 2);
+                    t.compareFpu(name, before);
+                    if (save) {
+                        check(name, "FSAVE in the handler", frameWord() & 0xffff, null ? kNull : kIdle);
+                        t.both(handler(2), 2, 0x4e71);
+                        continue;
+                    }
+                    t.both(pageOf(absent), 4, absent | 0x19); // the failed search has made no entry (UM 4-22)
+                    t.cpu.step(); // RTE
+                    t.cpu.step();
+                    t.cpu.getRegisters(r);
+                    check(name, "again: PC", r.pc, kCode + 2 * (uint32_t)c.s.length);
+                    check(name, "again: A0", r.a[0], wantA0);
+                    M68060FpuRegisters got;
+                    t.fpu.getRegisters(got);
+                    for (int i = 0; i < 8; i++) {
+                        check(name, "again: FP register, exponent", got.fp[i].signExp, want.fp[i].signExp);
+                        check(name, "again: FP register, mantissa", got.fp[i].mant, want.fp[i].mant);
+                    }
+                    check(name, "again: FPCR", got.fpcr, want.fpcr);
+                    check(name, "again: FPSR", got.fpsr, want.fpsr);
+                    check(name, "again: FPIAR", got.fpiar, want.fpiar);
+                    for (uint32_t i = 0; i < 16; i++)
+                        check(name, "again: memory", t.bus.memory.get(0x2fe0 + 4 * i, 4), memory[i]);
+                    t.both(handler(2), 2, 0x4e71);
+                }
+            }
+            t.settle();
+        }
+    }
+    t.reset();
+    t.settle();
+}
+
 // MOVEC to the PCR turns the FPU off and on; EDEBUG and ESS do not (UM 3-5)
 void testMovec() {
     const char* const name = "MOVEC D1,PCR";
@@ -1853,6 +1977,7 @@ int main() {
     testFrameRestart();
     testReturnRestart();
     testStoreBuffer();
+    testPageFaults();
     testMovec();
     testFetch();
     testBadRegisters();

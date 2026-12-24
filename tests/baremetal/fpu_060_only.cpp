@@ -10,7 +10,7 @@ int testMain() {
         bool result;
         vectors += fpu.pendingException();
         vectors += fpu.execute(fpu.decode((uint16_t)word), 0, data);
-        vectors += fpu.condition((uint16_t)word, result);
+        vectors += fpu.condition((uint16_t)word, 0, result);
         vectors += fpu.unimplementedCondition(0);
         uint32_t frame[m68k::fpu::Fpu060::kFrameLength];
         fpu.saveFrame(frame);

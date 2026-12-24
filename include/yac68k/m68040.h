@@ -67,7 +67,8 @@ private:
         for (int i = 0; i < 64; i++) known_[0][i] = known_[1][i] = 0;
     }
     // Access errors (src/m68040_fault.inc), within one step:
-    Access writes_[2] = {};  // of the instruction: the write that failed, and the one after it
+    Access writes_[3] = {};  // of the instruction: the write or push that failed; the writes after it, two of them only
+                             // after a push
     bool writeLocked_ = false;
     uint8_t undoCcr_ = 0; // what an instruction has changed (CpuCore::undo040_ says which are in use)
     uint32_t undoA_[2] = {}, movemEa_ = 0;
