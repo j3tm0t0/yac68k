@@ -507,7 +507,8 @@ template <int MODEL> void Core<MODEL>::resumeMovem040(uint32_t ea) {
         needWord040(pc_);
     }
     const uint16_t op = ird_;
-    const Handler h = handlers_[index_[op]];
+    // From the decoder, not from the table: a test may replace the table's entries (tests/coverage/opcode_recorder.cpp)
+    const Handler h = decode(op);
     if (h != &Core::template thunk<&Core::template opMovemToMem<2>> &&
         h != &Core::template thunk<&Core::template opMovemToMem<4>> &&
         h != &Core::template thunk<&Core::template opMovemToReg<2>> &&
