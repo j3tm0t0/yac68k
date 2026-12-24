@@ -779,6 +779,32 @@ void testBusErrorInFill() {
         steps(cpu, PASS);
         check(k.name, "OTHER + 4 read from the Bus", (unsigned long)readLong(OTHER + 4), (unsigned long)!k.valid);
     }
+
+    // A data bus error after a good fill leaves the entry valid: at CODE2 four NOPs (CODE2 + 4 is entry 33), then
+    // MOVE.L (A0),D2, whose read fails
+    const char* name3 = "a data bus error after a good fill";
+    const uint32_t data = 0x9000;
+    fill();
+    mem.put(CODE2 + 8, 2, 0x2410); // MOVE.L (A0),D2
+    cpu.reset();
+    setCacr(cpu, E);
+    start(cpu, CODE2, 0x2700, 1);
+    m68k::Registers r3;
+    cpu.getRegisters(r3);
+    r3.a[0] = data;
+    cpu.setRegisters(r3);
+    mem.failAddr = data;
+    int n = 0;
+    for (; n < 10; n++) {
+        steps(cpu, 1);
+        cpu.getRegisters(r3);
+        if (r3.pc == handler(2)) break;
+    }
+    expect(name3, "the bus error was not taken", n < 10);
+    check(name3, "the data read failed", mem.failAddr, 0xffffffff);
+    const m68k::CacheState c3 = cacheState(cpu);
+    check(name3, "entry 33 valid", (unsigned long)(c3.instValid >> 33 & 1), 1);
+    check(name3, "entry 33 data", c3.instData[33], mem.get(CODE2 + 4, 4));
 }
 
 // ---- Save and restore (m68k.h: CpuState, CacheState) ----

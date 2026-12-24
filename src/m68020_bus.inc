@@ -32,8 +32,9 @@ template <int MODEL> uint8_t* Core<MODEL>::cyclePage(uint32_t addr, int fc, bool
     if (e) {
         c.width = e->classWidth[cls];
         c.waits = e->classWaits[cls];
+        c.inhibit = e->classInhibit[cls];
     } else {
-        c.width = 0;
+        c.width = c.inhibit = 0;
         c.waits = nullptr;
     }
     return p;
@@ -105,8 +106,11 @@ template <int MODEL> void Core<MODEL>::busWriteCycle(uint32_t addr, int n, uint3
 
 // An operand of S bytes at any address. On the 68030 each bus cycle is translated (src/m68030_mmu.inc): a cycle stays
 // inside its long word, so inside one page, while the operand may not
-template <int MODEL> template <int S, bool FAST, bool XLATE> uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
+template <int MODEL>
+template <int S, bool FAST, bool XLATE, bool DATA>
+uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
     if (MODEL == 4) return readCycles040<S, FAST>(addr, fc); // src/m68040_fault.inc
+    if (MODEL == 3 && XLATE && DATA && dataCacheOn()) return dcRead(addr, S, fc, FAST); // src/m68030_cache.inc
     uint32_t v = 0;
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
@@ -133,9 +137,13 @@ template <int MODEL> template <int S, bool FAST, bool XLATE> uint32_t Core<MODEL
 }
 
 template <int MODEL>
-template <int S, bool FAST, bool XLATE>
+template <int S, bool FAST, bool XLATE, bool DATA>
 void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
     if (MODEL == 4) return writeCycles040<S, FAST>(addr, v, fc); // src/m68040_fault.inc
+    if (MODEL == 3 && XLATE && DATA && dataCacheOn()) {
+        dcWrite(addr, S, v, fc, FAST);
+        return;
+    }
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
         if (MODEL == 3 && XLATE) a = translate(a, fc, true, busLocked_);

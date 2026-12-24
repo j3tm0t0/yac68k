@@ -58,7 +58,8 @@ enum : int {
 // 68020's manual (see "Time (UM section 8)" in the README). To add wait states, call Cpu::addCycles(). To signal a bus
 // error, call Cpu::busError() (it does not return).
 // Notes:
-// - Call busError() only inside a bus access made from Cpu::step() / run() / reset()
+// - Call busError() only inside a bus access made from Cpu::step() / run() / reset() / cacheSnoopRead() /
+//   cacheSnoopWrite()
 //   (calling it from outside, e.g. from a debugger reading memory, longjmps into a function that has returned)
 // - busError() leaves the Bus function with longjmp. Do not call it while holding locks or local variables
 //   with destructors
@@ -128,10 +129,12 @@ public:
     // ordinary calls in between; TAS on memory calls tasRead / tasWrite in between (TAS Dn makes no bus cycle). The
     // 68000 and 68010 never call it. By default nothing.
     virtual void busLock(bool locked) { (void)locked; }
-    // The cache inhibit input of the 68040 (TCI): true if the line at addr is not to be cached. Asked once before the
-    // first read32() of a line that would go into a cache, with the address and function code of that call; a write
-    // with copyback reads such a line too. Not for other writes, for accesses that the MMU makes noncachable, for a
-    // fast page, or if the page's bus class decides (BusClass::cacheInhibit). By default everything is cachable
+    // The cache inhibit input of the 68030 (CIIN; UM30 6-3, 6-10) and the 68040 (TCI): true if the data at addr is
+    // not to be cached. Asked once before the first bus cycle of what would go into a cache, with the address and
+    // function code of that cycle: on the 68040 the first read32() of a line (a write with copyback reads such a line
+    // too); on the 68030 the first byte that the read of an entry needs (its A1-A0 on the bus; the address of the read
+    // call if the answer is true). Not for other writes, for accesses that the MMU makes noncachable, for a fast page,
+    // or if the page's bus class decides (BusClass::cacheInhibit). By default everything is cachable
     virtual bool cacheInhibit(uint32_t addr, int fc) {
         (void)addr;
         (void)fc;
@@ -152,8 +155,8 @@ struct WaitStates {
     uint8_t read8 = 0, read16 = 0, read32 = 0, write8 = 0, write16 = 0, write32 = 0;
 };
 // A class of 64 KB pages. portWidth: 8, 16 or 32 bits, or 0 (the default) to ask Bus::portWidth() for each bus cycle.
-// cacheInhibit (68040): 1 cachable, 2 inhibited, or 0 (the default) to ask Bus::cacheInhibit(); a fast page is cachable
-// then
+// cacheInhibit (68030, 68040): 1 cachable, 2 inhibited, or 0 (the default) to ask Bus::cacheInhibit(); a fast page is
+// cachable then
 struct BusClass {
     uint8_t portWidth = 0;
     WaitStates waits;
@@ -598,20 +601,27 @@ public:
     uint32_t addrMask_ = 0xffffff; // address bits on the bus: 32 on the 68020 and 68030 (Core<2>, Core<3>; others 24)
     // The instruction cache and its holding register (src/m68020_cache.inc). cache_ is a union, as a core is one model
     // at a time: startCache() begins the lifetime of the member of the model (constructor, change of model)
+    struct Caches030 {
+        static void* operator new(size_t, void* p) noexcept { return p; }
+        static void operator delete(void*, void*) noexcept {}
+        DirectCache<16, 4> inst; // the instruction cache, 16 lines of 4 long words, tag A31-A8 and FC2 (UM30 6-4)
+        DirectCache<16, 4> data; // the data cache, the same with FC2-FC0 in the tag (UM30 6-6)
+    };
     union CacheStore {
         DirectCache<64, 1> inst020; // 68020: 64 entries of one long word (also the member of the 68000 and 68010)
-        DirectCache<16, 4> inst030; // 68030: the instruction cache, 16 lines of 4 long words (UM30 6-4)
+        Caches030 c030;             // 68030: both caches
     } cache_;
     uint32_t holdKey_ = 0;  // the holding register: long word address | HOLD_VALID | FC2 (bit 0); 0 = empty
     uint32_t holdData_ = 0;
     static constexpr uint32_t HOLD_VALID = 2;
     bool cacheDisabled_ = false; // the CDIS input
-    // The 68020's instruction cache (68020 and 68EC020); the 68030's instruction cache (its data cache is not there
-    // yet, M12.8)
+    bool hasCacheDisable() const { return hasInstCache() || model_ == Model::M68040; }
+    // The 68020's instruction cache (68020 and 68EC020); the 68030's caches
     bool has020Cache() const { return model_ == Model::M68020 || model_ == Model::M68EC020; }
     bool hasInstCache() const { return has020Cache() || model_ == Model::M68030; }
     // MOVEC to CACR (UM 4-3, 4-4; UM30 6-22): C (68030: CI) clears all entries of the instruction cache, CE (CEI) the
-    // entry of CAAR bits 7-2 (no tag compare), whatever E and F are; both read 0. The bits of cacrBits() are kept
+    // entry of CAAR bits 7-2 (no tag compare), whatever E and F are; both read 0. The 68030's CD and CED do the same
+    // for its data cache. The bits of cacrBits() are kept
     void writeCacr(uint32_t v) {
         if (has020Cache()) {
             if (v & 8) cache_.inst020.valid = 0;
@@ -622,10 +632,12 @@ public:
         cacr_ = v & cacrBits(model_);
     }
     void invalidateCache() { // all entries and the holding register
-        if (model_ == Model::M68030) clear030(8);
+        if (model_ == Model::M68030) clear030(CACR_CI | CACR_CD);
         else cache_.inst020.valid = 0;
         holdKey_ = holdData_ = 0;
     }
+    enum : uint32_t { CACR_CEI = 4, CACR_CI = 8, CACR_ED = 0x100, CACR_FD = 0x200, CACR_CED = 0x400, CACR_CD = 0x800,
+                      CACR_WA = 0x2000 };
     // The 68030's part of the three (src/m68k_state.cpp, where builds without the 68030 leave it out)
     void clear030(uint32_t cacr);
     void startCache(); // the member of cache_ for model_, cleared, and the holding register empty
@@ -703,7 +715,7 @@ public:
     bool inWalk_ = false; // in a table search; on the 68030 Cpu::busError() then ends it (src/m68030_mmu.inc)
     bool walkLocked_ = false; // the table search took the bus lock (at its first access)
     bool xlatCi_ = false;     // CI of the TTx or ATC entry that translated the last address (CIOUT)
-    uint8_t fillSlot_ = 0;    // 1 + the instruction cache entry that a fill reads (a bus error clears it), or 0
+    bool inFill_ = false;     // in the bus cycles that only complete a cache entry: Cpu::busError() ends them
     uint32_t atcBad_ = 0;     // bit n: entry n was loaded with B (it may be invalid since)
     void flushAtc() {
         for (int i = 0; i < ATC_ENTRIES; i++) atcTag_[i] = 0;
@@ -777,9 +789,10 @@ public:
     // does not have the model, or a value is out of range (flags other than 0 / 1, imask / ipl / lastIpl outside
     // 0..7, sfc / dfc above 7, a control register other than 0 on the 68000). Otherwise it also switches to the
     // state's model.
-    // Not in the state yet: the caches of the 68040. saveState() then loses the data of dirty lines, those that are not
-    // in memory: check hasDirtyCacheLines(). loadState() empties the caches of the 68040 and does not write
-    // their dirty lines (README, "Saving and restoring state").
+    // Not in the state yet: the caches of the 68030 and 68040. saveState() of a 68040 then loses the data of dirty
+    // lines, those that are not in memory: call cacheSnoopRead(0, 0xffffffff) before you save the CPU and the memory,
+    // and go on only if it returns true. loadState() empties the caches of the 68030 and 68040, without a write of
+    // dirty lines; the 68020's keeps its entries (README, "Saving and restoring state").
     void saveState(CpuState& s) const { core()->saveState(s); }
     YAC68K_NODISCARD bool loadState(const CpuState& s);
     // An MC68000. Choose another model with setModel().
@@ -844,12 +857,13 @@ public:
     // too (Registers::ssp is the one that the M bit selects; of setRegisters() and this, the later call wins).
     void getControlRegisters(ControlRegisters& r) const { core()->getControlRegisters(r); }
     YAC68K_NODISCARD bool setControlRegisters(const ControlRegisters& r);
-    // The instruction cache of the 68020 and 68030 (README, "CPU model"). setCacheDisabled() is the CDIS input: while
-    // true the cache is not used and keeps its entries. The state functions save and restore the entries of the
-    // 68020's cache; restore them after loadState(). All three return false, and change nothing, on a model without the
-    // cache, and the state functions on the 68030 for now; loadCacheState() also for another VERSION or model, or a tag
-    // with bits 7-1 set.
+    // The CDIS input of the 68020, 68030 and 68040 (README, "CPU model"): while true the caches are not used and keep
+    // their entries, those of the 68040 also data that is not in memory yet. Returns false, and changes nothing, on
+    // another model. Not in a Bus callback
     bool setCacheDisabled(bool disabled);
+    // The 68020's instruction cache. Save and restore the entries; restore them after loadState(). Both return false,
+    // and change nothing, on a model without this cache; loadCacheState() also for another VERSION or model, or a tag
+    // with bits 7-1 set.
     bool saveCacheState(CacheState& s) const;
     YAC68K_NODISCARD bool loadCacheState(const CacheState& s);
     // The MMU registers of the 68030 (see MmuRegisters), for debuggers, monitors and boot code. getMmuRegisters()
@@ -876,6 +890,16 @@ public:
     // saveState(), or before your program reads the emulated memory directly. It looks at all 256 lines, and costs
     // nothing while the CPU runs
     bool hasDirtyCacheLines() const { return core()->dirtyLines040(); }
+    // For a device, or your program, that uses the emulated memory directly while the 68040 has its data cache on:
+    // call cacheSnoopRead() before it reads length bytes from the physical address, cacheSnoopWrite() before it writes
+    // them. The first writes data that is only in the cache to memory; the second makes the lines there invalid in
+    // both caches, and first writes the data of a line that the range covers only in part. Also in a Bus callback, but
+    // not in one for a line that the CPU is just reading or writing. False: a write gave a bus error; no data is lost,
+    // but the device must not go on, as the data is still only in the cache. Both work on caches that are off too; a
+    // range that goes past $FFFFFFFF ends there. Up to three words at the PC are already fetched and run as they were
+    // (README, "CPU model"). On the other models true, without effect
+    YAC68K_NODISCARD bool cacheSnoopRead(uint32_t physical, uint32_t length);
+    YAC68K_NODISCARD bool cacheSnoopWrite(uint32_t physical, uint32_t length);
 
     uint64_t cycles() const { return core()->cycles_; }
     // Add wait states (n >= 0). run() stops correctly as long as one instruction, with its exception processing and
