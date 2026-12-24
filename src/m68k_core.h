@@ -116,6 +116,8 @@ public:
     // ---- bus access ----
     YAC68K_HOT uint16_t readWordRaw(uint32_t addr, int fc);
     YAC68K_HOT void writeWordRaw(uint32_t addr, uint16_t v, int fc);
+    YAC68K_HOT uint32_t readLongRaw(uint32_t addr, int fc);
+    YAC68K_HOT void writeLongRaw(uint32_t addr, uint32_t v, int fc);
     YAC68K_HOT uint8_t readByteRaw(uint32_t addr, int fc);
     YAC68K_HOT void writeByteRaw(uint32_t addr, uint8_t v, int fc);
     template <int S> YAC68K_HOT uint32_t read(uint32_t addr, bool prog = false);
@@ -587,6 +589,7 @@ public:
     bool fpDisabled060() const;
     uint32_t fpEaOnly060(uint16_t op, int len, bool disabled, bool extended);
     void fpDisabledTrap060(uint16_t op, int len, bool extended);
+    void fpDisabledGeneral060(uint16_t op);
     bool fpPending060();
     void opFpGeneral060(uint16_t op);
     void fpMovem060(uint16_t op, uint16_t word);
@@ -650,7 +653,8 @@ public:
     bool exception040() const { return inGroup0_ || (undo040_ & UNDO_SYSTEM); } // writes the frame of an exception
     // 68040, address translation (src/m68040_mmu.inc)
     static uint32_t tcOf(const M68040Unit& u) { return u.tc_; }
-    static uint32_t tcOf(const M68060Unit& u) { return u.mmu_.tc; }
+    // MC68EC060: E and P have no effect (UM60 B-1), so no search is made and nothing makes an entry in an ATC
+    uint32_t tcOf(const M68060Unit& u) const { return model_ == Model::M68EC060 ? u.mmu_.tc & ~0xc000u : u.mmu_.tc; }
     uint32_t pageSize040() const { return tcOf(unit()) & 0x4000 ? 0x2000 : 0x1000; }
     // The bits of the number of a set. 68060: half of the sets with FOTC (data, unit 0) or FITC (UM60 4-4). The manual
     // does not say which 32 entries stay: here the number loses its highest bit, and a change flushes nothing
@@ -667,17 +671,21 @@ public:
     bool translate040(uint32_t la, int fc, bool write, uint32_t& pa, uint8_t& mode);
     // The accesses of searchTables040(). false: a bus error, or for PeekWalk040 a descriptor that cannot be read
     struct BusWalk040 {
+        static constexpr bool ANY_PAGE = false;
         Core* core;
         bool read(uint32_t pa, uint32_t& d) const { return core->walkRead040(pa, d); }
         bool write(uint32_t pa, uint32_t d) const { return core->walkWrite040(pa, d); }
         bool setUsed(uint32_t pa, uint32_t& d) const { return core->walkSetUsed040(pa, d); }
     };
-    struct PeekWalk040 { // writes nothing
+    template <bool ANY> struct ReadWalk040 { // writes nothing
+        static constexpr bool ANY_PAGE = ANY; // 68060: finds a supervisor page for a user access too
         const Core* core;
         bool read(uint32_t pa, uint32_t& d) const { return core->peek040(pa, d, false); }
         bool write(uint32_t, uint32_t) const { return true; }
         bool setUsed(uint32_t pa, uint32_t& d) const { return core->peek040(pa, d, true); }
     };
+    typedef ReadWalk040<false> PeekWalk040;
+    typedef ReadWalk040<true> PageWalk060;
     template <class WALK> uint32_t searchTables040(WALK walk, uint32_t la, int fc, bool write) const;
     bool walkSetUsed040(uint32_t at, uint32_t& d);
     void translateOnly040(uint32_t la, int fc, bool write, Translation& t) const;

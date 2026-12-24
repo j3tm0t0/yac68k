@@ -220,6 +220,11 @@ cd build && ctest
 - `m68060_state_test` (with `YAC68K_WITH_68060` and `_68040`): a fetch that failed on the 68040 and fails again on
   the 68060 after `setModel()` or `loadState()` (frame $4 with the PC of that instruction), and `CpuState::cacheDisabled`,
   which `loadState()` refuses for the 68060 as `setCacheDisabled()` does.
+- `m68060_lc_ec_test` (with `YAC68K_WITH_68060`): the MC68LC060 and MC68EC060, in a program without the library of the
+  FPU: setModel(), the registers, the PCR and the saved state, frame `$4` of every kind of FP instruction in both modes,
+  RTE, a bus error on the pointer of an operand, and reset. `m68060_lc_ec_compare_test`: the two against a 68060 with
+  PCR.DFP set, for every line F word (the FP instructions with 527 second words): the same registers, bus cycles and
+  clocks.
 - `m68060_registers_test` and `m68060_exceptions_test` (with `YAC68K_WITH_68060`): the MC68060 as a model, written from
   the M68060 User's Manual by an author who did not know the code. The first: MOVEC with every code in both modes and
   with every bit, every value of the SR by each way to write it, the one supervisor stack pointer, reset, the PCR's
@@ -247,6 +252,19 @@ cd build && ctest
   between writes to BUSCR; the calculation is C++. Random programs with interrupts and trace have to give the same
   registers, flags, memory and exceptions as on the MC68020 and MC68040 of the build, and literal cases the results of
   the PRM.
+- `m68060_saved_state_test` (with `YAC68K_WITH_68060`): random programs on two MC68060. One runs on, the other one is
+  saved after each step and loaded into another `Cpu`; clocks, calls of the `Bus` and registers stay the same, also
+  with STOP, LPSTOP, trace, interrupts, bus errors, BUSCR and FP instructions. An instruction fetch that fails, for each
+  cause in the fault status long word. States that are damaged, impossible, of an older version or of another model. The
+  states of the MMU, the caches and the FPU are saved and loaded with them.
+- `m68060_saved_state_fields_test` (with `YAC68K_WITH_68060`): `Mmu060State`, `Cache060State` and `Fpu060State`
+  field by field: which values are accepted and refused, that a refused state changes nothing, and that a load alone
+  brings back BUSCR, PCR, the MMU registers, the ATCs and dirty lines. The first two also on the MC68LC060 and MC68EC060;
+  the latter refuses each ATC entry.
+- `m68060_translate_test` (with `YAC68K_WITH_68060`): `Cpu::translate()` for reads and writes with each function code on
+  random trees with random bits in TC, against the reference model of the MMU, and against the accesses of MOVES and
+  PLPA in the core. Then every field after the faults that end a search early, and descriptors that cannot be read, also
+  on the MC68LC060; and the MC68EC060, which has no table search.
 - `m68040_access_error_test` (with `YAC68K_WITH_68040`): bus errors of the 68040, written from the M68040 User's Manual
   by an author who did not know the code. Each data access of every opcode (several extension words, both modes, traced
   too), of the FPU's instructions and of tables of cases with known accesses fails in turn; a handler does the
@@ -356,12 +374,14 @@ cd build && ctest
 - `hello`, `board`, `mc68881`, `fastpages_savestate`, `m68020_example`, `m68030_example`,
   `m68040_example`, and with the 68010 `m68010_paging`: the examples.
 - `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per instruction)
-  and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles] [model]`
-  runs a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages), to
+  and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step|short
+  [M cycles] [model]` runs a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, `step()`
+  with fast pages, or a loop of long words with fast pages and `run()` calls of 256 cycles), to
   compare two builds or two models by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux),
-  which a busy machine disturbs less than the time. The model is 68000 (the default), 68010, 68020, 68030 or 68040.
-  `68020c`, `68030c` and `68040c` have the caches on, `68030m` and `68040m` the MMU, `68030cm` and `68040cm` both. Do
-  not compare the forms of one model with each other by `fixed`: their cycles per instruction differ.
+  which a busy machine disturbs less than the time. The model is 68000 (the default), 68010, 68020, 68030, 68040 or 68060.
+  `68020c`, `68030c` and `68040c` have the caches on, `68030m`, `68040m` and `68060m` the MMU, `68030cm` and `68040cm`
+  both (the 68060 has no caches yet). Do not compare the forms of one model with each other by `fixed`: their cycles per
+  instruction differ.
 - `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
   ([Speed](fpu.md#speed)).
 - `yac68k_mmu_bench` (with `YAC68K_WITH_68030` or `YAC68K_WITH_68040`; not a ctest test): the speed of these models with
@@ -382,11 +402,10 @@ cd build && ctest
 - `ftest`: the FPU test of the same package on the 68020 and the 68030, those in the build, with the library's MC68881
   and MC68882, without and with execution times: FMUL, FABS, FADD, FDIV, FSIN, FTAN, FMOVECR, FScc, FDBcc, FTRAPcc,
   FMOVEM, immediate, packed, denormalized and unnormalized operands, and the six arithmetic exceptions. The script above
-  downloads it too; the test is added with `-DYAC68K_FTEST_SA=FILE`. Three kinds of results are not as the MC68060
+  downloads it too; the test is added with `-DYAC68K_FTEST_SA=FILE`. Two kinds of results are not as the MC68060
   has them; the runner lists each with its reason, and fails if one is missing or another one comes: FPIAR while all
-  exceptions are disabled, FSIN of pi, and the condition codes after an enabled SNAN, OPERR or DZ. `ftest` enables the
-  exceptions, but never lets one be taken; `m68020_fpu_test` and
-  `m68020_fpu_context_test` do.
+  exceptions are disabled, and FSIN of pi. `ftest` enables the exceptions, but never lets one be taken; `m68020_fpu_test`
+  and `m68020_fpu_context_test` do.
 
 What the expected values rest on, where SingleStepTests/m68000 has no data:
 
@@ -425,12 +444,12 @@ With `-DYAC68K_SST_DIR=DIR` for SingleStepTests/m68000.
 
 `tests/coverage/run.sh SST_DIR` measures the line and branch coverage of `src/` and `include/` with Clang and llvm-cov,
 and which of the instruction opcodes of each model (68000, 68010, 68020, 68030, 68040; `opcode_test --list MODEL`) were
-executed (what an MC68LC040 or MC68EC040 runs does not count for the 68040); a coprocessor form counts once, whatever
-its ID. For the FPU, `mc68881_test` checks itself that every kind of
-command ran, not every command word. Once for the unit tests alone (without `hello`) and once for the unit tests and
-SingleStepTests/m68000 together.
-The report goes to `build-coverage/report`: `summary.md`, the annotated source as HTML and text, and `gaps-*.txt` with
-every line, branch outcome (of the lines that were executed) and opcode that was not reached.
+executed (what an MC68LC040 or MC68EC040 runs does not count for the 68040, nor what an MC68LC060 or MC68EC060 runs for
+the 68060); a coprocessor form counts once, whatever its ID. For the FPU, `mc68881_test` checks itself that every kind
+of command ran, not every command word. Once for the unit tests alone (without `hello`) and once for the unit tests and
+SingleStepTests/m68000 together. The report goes to `build-coverage/report`: `summary.md`, the annotated source as HTML
+and text, and `gaps-*.txt` with every line, branch outcome (of the lines that were executed) and opcode that was not
+reached.
 
 ```sh
 tests/sst/fetch.sh

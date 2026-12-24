@@ -230,7 +230,8 @@ build with `YAC68K_WITH_68020`, in the same ways (`-DYAC68K_WITH_68020=ON` in CM
 (`-DYAC68K_WITH_68040=ON`), and the MC68060 (`Model::M68060`) with `YAC68K_WITH_68060` (`-DYAC68K_WITH_68060=ON`),
 independent of the others. The 68040 and the 68060 also need two objects from the program. The MC68LC040
 (`Model::M68LC040`) and MC68EC040 (`Model::M68EC040`) are in the builds with the 68040, share its opcode table, and
-need one of the two objects. The MC68EC030 (`Model::M68EC030`) is in the builds with the 68030 and shares its table.
+need one of the two objects; the same for the MC68LC060 (`Model::M68LC060`) and MC68EC060 (`Model::M68EC060`) with the
+68060. The MC68EC030 (`Model::M68EC030`) is in the builds with the 68030 and shares its table.
 [MC68020](#mc68020), [MC68030](#mc68030), [MC68040](#mc68040) and [MC68060](#mc68060) describe the later models.
 
 Each model adds its code and a 128 KB opcode table ([Platforms](docs/platforms.md)). In a build with more than one
@@ -1525,7 +1526,7 @@ bool start060(m68k::Cpu& cpu) {
   FP instruction takes vector 11 with frame $4 (UM60 3-5, 8-9), and the FPU keeps its registers and a pending
   exception. FSAVE and FRESTORE do too, in both modes, before the privilege check. In user mode this is a choice: 3-5
   says "any attempt to execute a floating-point instruction" and 8-9 "an MC68881 instruction", and the MC68LC060 and
-  MC68EC060, which have no FPU, take the same exception for them (A-1, B-1); against it, 8-10, D-13 and D-16
+  MC68EC060, which have no FPU, take the same exception for them (1-3, A-1, B-1); against it, 8-10, D-13 and D-16
   give FSAVE and FRESTORE in user mode the privilege violation without a condition. An operating system that switches
   tasks with the FPU off has to clear DFP before FSAVE, or handle FSAVE in its vector 11 handler. Its registers are not
   part of `CpuState`, as on the 68040. The order of the checks, the frames and the choices are in
@@ -1543,9 +1544,23 @@ bool start060(m68k::Cpu& cpu) {
 - LPSTOP #imm (UM60 D-19): a privilege violation in user mode and, before the broadcast cycle, with S clear in the
   immediate (a choice). Otherwise one `Bus::cpuSpaceWrite(0xfffffffe, 2, imm)`, whose result is ignored, then as STOP.
   With a second word other than $01C0 it is a line F exception in both modes (a choice, by the priorities of Table 8-3).
-- Not yet: the copy of BUSCR's L and LE to SL and SLE on an exception and `busLock()` for L (#195), saving the caches
-  and the state of the FPU, the 68060 timing (the times of the 68020 for now; vector 61 that of an illegal
-  instruction, LPSTOP that of STOP and a bus cycle) and the MC68LC060 and MC68EC060. The design is in #18.
+- The MC68LC060 is the 68060 without the FPU, the MC68EC060 without the FPU and without paged translation (UM60 1-3,
+  appendices A and B). They need only the first object, `cpu.set68060(&unit, nullptr)`, and no library of the FPU; one
+  that is there is not used. `set68060()` and a change to the 68060 work as for the 68LC040 and 68040. What is above
+  about the 68060 holds for them too, except:
+  - Every FP instruction, FSAVE and FRESTORE included, takes the floating-point disabled exception, as on a 68060 with
+    PCR.DFP = 1: vector 11, frame $4 with the address of the operand and that of the instruction (UM60 8-9). A
+    command word or an addressing mode that does not exist is line F with frame $0, as on the 68060. The words are
+    known without an FPU, so the 68060 with DFP = 1 does the same without asking its FPU (a test compares the three
+    for every line F word). Unlike the 68LC040, FSAVE and FRESTORE in user mode take this exception, not the
+    privilege violation (the same choice as for DFP above).
+  - The PCR reads $0431 in bits 31-16 (UM60 A-1, B-1). DFP can be written and read, and has no effect (a choice).
+  - MC68EC060 (UM60 B-1): there is no table search. The transparent translation registers and the default attributes of
+    TC work as on the 68060; E and P of TC, URP and SRP can be written and read and have no effect. PFLUSH does nothing;
+    PLPA leaves An as it is and gives an access error only if a TTR or TC.DWO protects the address from the write.
+- Not yet: the copy of BUSCR's L and LE to SL and SLE on an exception and `busLock()` for L (#195), and the 68060 timing
+  (the times of the 68020 for now; vector 61 that of an illegal instruction, LPSTOP that of STOP and a bus cycle). The
+  design is in #18.
 
 ### Running: reset(), step() and run()
 
@@ -1762,9 +1777,9 @@ calling the Bus. Use it only for memory without side effects and without bus err
 and the internal state needed to continue exactly (pending level 7 interrupt, STOP, halted, cycle counter and so on).
 
 - Call them outside `step()`, `run()` and `reset()`.
-- The fast page tables and the Bus pointer are not part of the state. A 68040 or 68060 state loads only into a `Cpu`
-  that has its two objects, one of a 68LC040 or 68EC040 only into one that has the `M68040Unit` ([CPU
-  model](#cpu-model)).
+- The fast page tables and the Bus pointer are not part of the state. A 68040 state loads only into a `Cpu` that has its
+  two objects, one of a 68LC040 or 68EC040 only into one that has the `M68040Unit` ([MC68040](#mc68040)); the same
+  for the 68060, 68LC060 and 68EC060 ([MC68060](#mc68060)).
 - **The MMU and the caches are not in `CpuState`.** They have structs of their own, each with its own `VERSION`:
 
   | Model | Struct | Functions | Contents |
@@ -1775,21 +1790,24 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   | 68040, 68LC040, 68EC040 | `Mmu040State` (`yac68k/m68040.h`) | `saveMmu040State()`, `loadMmu040State()` | the MMU registers and both ATCs (68EC040: the access control registers, and no entry) |
   | 68040, 68LC040, 68EC040 | `Cache040State` (`yac68k/m68040.h`) | `saveCache040State()`, `loadCache040State()` | both caches, with the dirty lines, and how long the bus and the FPU are still busy; about 10 Kbytes |
   | 68040 | `Fpu040State` (`yac68k/m68040_fpu.h`) | `saveState()`, `loadState()` of the `M68040Fpu` | the registers, a pending exception and the frame for FSAVE |
+  | 68060, 68LC060, 68EC060 | `Mmu060State` (`yac68k/m68060.h`) | `saveMmu060State()`, `loadMmu060State()` | the MMU registers, BUSCR and PCR, both ATCs (68EC060: no entry), and why an instruction fetch that waits has failed |
+  | 68060, 68LC060, 68EC060 | `Cache060State` (`yac68k/m68060.h`) | `saveCache060State()`, `loadCache060State()` | both caches, with the dirty lines; about 20 Kbytes |
+  | 68060 | `Fpu060State` (`yac68k/m68060_fpu.h`) | `saveState()`, `loadState()` of the `M68060Fpu` | the registers and a pending exception with its operand |
 
-  With them, a 68030 or 68040 continues exactly as without the interruption: the same bus cycles, table searches and
-  clocks. Call `loadState()` first, because it selects the model and empties the caches, then the others in any order,
-  and nothing after them that flushes (`setMmuRegisters()`, `setMmu040Registers()`). If you leave them out, a `Cpu` that
-  had another model before has its MMU off and its FPU as after a reset; one that had the same model keeps its MMU
-  registers, ATC and FPU, which may not fit the memory that you restore.
-  Each function of `Cpu` returns false and changes nothing on another model than its own. A load function does so for
-  another `VERSION`, for a state of another model, and for contents that no program can reach (the header lists them).
-  Each checks only its own struct. Of the 68030's replacement history only a full ATC without any history bit is
-  refused; other combinations that this library never reaches are accepted and only change which entry is replaced next.
-  If one of a group fails, load the state from before again, or use a new `Cpu`.
+  With them, a 68030, 68040 or 68060 continues exactly as without the interruption: the same bus cycles, table searches
+  and clocks. Call `loadState()` first, because it selects the model and empties the caches, then the others in any
+  order, and nothing after them that flushes (`setMmuRegisters()`, `setMmu040Registers()`, `setMmu060Registers()`). If
+  you leave them out, a `Cpu` that had another model before has its MMU off and its FPU as after a reset; one that had
+  the same model keeps its MMU registers, ATC and FPU, which may not fit the memory that you restore. Each function of
+  `Cpu` returns false and changes nothing on another model than its own. A load function does so for another `VERSION`,
+  for a state of another model, and for contents that no program can reach (the header lists them). Each checks only its
+  own struct, but `loadMmu060State()` also compares the reason of a failed fetch with `CpuState::failedFetch`, and the
+  revision in PCR with that of the `M68060Unit`. Of the 68030's replacement history only a full ATC without any history
+  bit is refused; other combinations that this library never reaches are accepted and only change which entry is
+  replaced next. If one of a group fails, load the state from before again, or use a new `Cpu`.
 - **Data in dirty lines of the 68040 and 68060 is not in memory.** It is lost if you save the CPU and the memory while
-  `hasDirtyCacheLines()` is true. Save `Cache040State` too (68040; the 68060's caches, MMU and FPU cannot be saved
-  yet, #170), or call `cacheSnoopRead(0, 0xffffffff)` before you save them, which writes it to memory unless there is a
-  bus error.
+  `hasDirtyCacheLines()` is true. Save `Cache040State` or `Cache060State` too, or call
+  `cacheSnoopRead(0, 0xffffffff)` before you save them, which writes it to memory unless there is a bus error.
   `loadState()` of a 68030, 68040 or 68060 state empties both caches (a choice), so that the CPU reads the memory that you
   restore and nothing from after the state was saved; it does not write dirty lines to memory. Without the state of the
   caches, a program that goes on after `saveState()` and `loadState()` into the same `Cpu` therefore reads its lines
@@ -1847,15 +1865,18 @@ if (cpu.translate(address, m68k::FC_USER_DATA, false, t)) show(memory + t.physic
 - You can call it at any time, also while the CPU is stopped or halted and in a callback of the `Bus`. In a callback it
   sees the ATC, the caches and the memory as they are in the middle of the instruction, also a descriptor that is only
   partly written.
-- On a model without an MMU the physical address is the logical one, with the bits that the model has on its bus. So it
-  is on the 68060, whose address translation does not work here yet.
-- 68040 (and 68LC040, 68EC040): function codes 2 and 6 are instruction fetches, with their own ATC and transparent
-  translation registers. MOVES with these codes makes a data access, so ask for 1 or 5. A descriptor that is in the data
-  cache is read there, as the processor does; but the locked read before U is set in a page descriptor goes to memory,
-  unless the line has dirty data that it would push first. So the result can be `Unreadable` with the descriptor in the
-  cache. With different `read` and `write` buffers of the fast page the pushed data does not reach the read, and the
-  answer is that of the `read` buffer. If only one of the two is a buffer and the other the Bus, the library cannot know
-  whether they are the same memory: the result is `Unreadable` if the pushed descriptor and the one to be read differ.
+- On a model without an MMU the physical address is the logical one, with the bits that the model has on its bus.
+- 68040 and 68060 (and their LC and EC models): function codes 2 and 6 are instruction fetches, with their own ATC and
+  transparent translation registers. MOVES with these codes makes a data access, so ask for 1 or 5.
+- 68040: a descriptor that is in the data cache is read there, as the processor does; but the locked read before U is
+  set in a page descriptor goes to memory, unless the line has dirty data that it would push first. So the result can be
+  `Unreadable` with the descriptor in the cache. With different `read` and `write` buffers of the fast page the pushed
+  data does not reach the read, and the answer is that of the `read` buffer. If only one of the two is a buffer and the
+  other the Bus, the library cannot know whether they are the same memory: the result is `Unreadable` if the pushed
+  descriptor and the one to be read differ.
+- 68060: a table search goes past the data cache, so a descriptor in a dirty line is not seen. A search for a write ends
+  at the first descriptor with W, and a user access at one with S. `translate()` looks further then, so that
+  `t.physical` has the page; it is 0 if there is none or if a descriptor cannot be read.
 - An access of TAS, CAS or CAS2 is like a write, except that TT0 and TT1 of the 68030 match it only with RWM = 1. A
   read that hits in a cache of the 68030 needs no translation, so it can work where `translate()` reports a fault.
 - A real search writes U and M, `translate()` does not. So the two can differ if such a write ends with a bus error, or if

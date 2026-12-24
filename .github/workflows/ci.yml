@@ -105,6 +105,10 @@ jobs:
               echo "$model:"
               build-040/yac68k_bench 1 $model
             done
+            for model in 68060 68060m; do
+              echo "$model:"
+              build-060/yac68k_bench 1 $model
+            done
             build-030/yac68k_mmu_bench
             build-040/yac68k_mmu_bench
             echo '```'
