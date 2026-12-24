@@ -433,6 +433,8 @@ public:
     void bkpt040(uint16_t op);
     void dbcc040(uint16_t op);
     void opPrivileged040(uint16_t op);
+    void opPflush040(uint16_t op);
+    void opPtest040(uint16_t op);
     // 68040, bus errors (src/m68040_fault.inc)
     static constexpr uint32_t UNDO_COUNT = 3, UNDO_CCR = 0x1000, UNDO_SYSTEM = 0x2000, UNDO_TRACE = 0x4000,
                               UNDO_INTERRUPT = 0x8000, UNDO_FIELD = 0x10000, UNDO_MOVEM = 0x20000,
@@ -473,6 +475,12 @@ public:
     }
     // 68040, address translation (src/m68040_mmu.inc)
     uint32_t pageSize040() const { return unit040_->mmu_.tc & 0x4000 ? 0x2000 : 0x1000; }
+    uint32_t atcTag040(uint32_t la, int fc) const {
+        return (la & (0u - pageSize040())) | (uint32_t)(fc >> 2) << 1 | 1;
+    }
+    uint32_t matchTtr040(uint32_t la, int fc);
+    int slot040(uint32_t la, int fc, bool& hit);
+    uint32_t loadAtc040(int i, uint32_t la, int fc, bool write);
     bool translate040(uint32_t la, int fc, bool write, uint32_t& pa);
     uint32_t searchTables040(uint32_t la, int fc, bool write);
     bool walkRead040(uint32_t pa, uint32_t& d);

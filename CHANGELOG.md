@@ -31,7 +31,8 @@ the changes listed under "Unreleased".
   `setModel()` returns false without it. `Cpu::getMmu040Registers()` and `setMmu040Registers()` reach its MMU registers.
   `sizeof(Cpu)` grows by two pointers. Not complete yet ([README](README.md#cpu-model), #158).
 - Address translation of the 68040: transparent translation, table search and both ATCs; page faults in frame $7. The
-  ATCs are in `M68040Unit`. PFLUSH and PTEST do not exist yet (#163).
+  ATCs are in `M68040Unit` (#163).
+- PFLUSH and PTEST of the 68040 (#164).
 - Bus errors of the 68040: the access error with frame $7 and its RTE ([README](README.md#cpu-model)). `sizeof(Cpu)`
   grows by 8 bytes (#165).
 - `CpuState` version 6, for what the models after 1.1 add: `failedFetch` (#165) and `failedFetchAtc` (#163). `loadState()`

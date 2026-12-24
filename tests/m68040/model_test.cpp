@@ -886,6 +886,10 @@ void testSetModel() {
         expect(name, "CAAR accepted", !cpu.loadState(st));
         unchanged("CAAR: the Cpu changed");
         st.caar = 0;
+        st.version = 5; // 1.1.0, which had no 68040
+        expect(name, "a version 5 state accepted", !cpu.loadState(st));
+        unchanged("version 5: the Cpu changed");
+        st.version = m68k::CpuState::VERSION;
         st.failedFetchAtc = true; // without a failed fetch
         expect(name, "failedFetchAtc alone accepted", !cpu.loadState(st));
         unchanged("failedFetchAtc: the Cpu changed");
