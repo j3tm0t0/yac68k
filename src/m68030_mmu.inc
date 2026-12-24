@@ -353,7 +353,7 @@ template <int MODEL> uint8_t Core<MODEL>::classOf(const CycleClass& c) const {
 // the registers as they are now: a Bus callback in the search may have changed them
 template <int MODEL> void Core<MODEL>::learnEntry(int i, uint32_t la, int fc) {
     const uint32_t bit = (uint32_t)1 << i, d = atcData_[i];
-    forgetXlat(bit);
+    forgetEntries(bit);
     if (!(tc_ & TC_E) || xlatOff_) return;
     atcHint_[hintOf(la, fc, (int)(tc_ >> 20) & 15)] = (uint8_t)i;
     if (!ttMatch(tt0_, la, fc, false, false) && !ttMatch(tt1_, la, fc, false, false)) xlatRead_ |= bit;
@@ -419,7 +419,7 @@ template <int MODEL> int Core<MODEL>::atcLoad(uint32_t la, int fc, bool wr, int 
     const uint32_t data = searchCaught(la, fc, wr);
     atcTag_[slot] = (la & 0xffffff00u) | (uint32_t)fc << 1 | ATC_V;
     atcData_[slot] = data;
-    forgetXlat((uint32_t)1 << slot);
+    forgetEntries((uint32_t)1 << slot);
     if (data & ATC_B) atcBad_ |= (uint32_t)1 << slot;
     else atcBad_ &= ~((uint32_t)1 << slot);
     return slot;
