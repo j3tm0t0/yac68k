@@ -657,7 +657,7 @@ void failOne(const Case& c, const Outcome& clean, size_t n, size_t firstAccess, 
     if (mode == kOtherCoprocessor && !initial)
         expect("no access to the other coprocessor", bus.reads[kResponse].empty());
     Dialog want = clean.dialog;
-    if (mode == kSoftware) {
+    if (mode == kSoftware && !onStack(f)) { // the dialog has no accesses to the stack
         size_t k = 0;
         for (size_t i = 0; i < n; i++) k += !onStack(clean.log[i]);
         want.erase(want.begin() + (long)k);
@@ -826,6 +826,7 @@ void testDamaged() {
             start(*c);
             if (go(c->end) != kEnd) return;
             const Outcome clean = outcome();
+            if ((size_t)n >= clean.log.size()) break; // no such access in this case
             if (!inHandler(*c, n)) return;
             const uint32_t sp = registers().ssp, version = bus.peek(sp + kVersion, 2);
             bus.poke(sp + kVersion, 2, version ^ 0x8000);
