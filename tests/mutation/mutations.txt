@@ -4322,7 +4322,7 @@
 @ m68040/cache_test
 
 [MC68040 caches: after a push error, the second of two writes is not in the frame]
-- n > 1 ? &u.writes_[n - 1] : nullptr);
+- n > 1 ? &u.writes_[(n - 1) & 3] : nullptr);
 + n > 1 ? &u.writes_[1] : nullptr);
 @ m68040/cache_test
 
