@@ -5,7 +5,7 @@
 // 6-68, 6-69 (PTEST), 8-22 to 8-25 (formats), A-6 (PFLUSH, PLOAD: not on the MC68EC030). The caches are those of the
 // MC68030 (User's Manual, third edition, section 6).
 //
-// "Choice" marks what the manual leaves open (README, "CPU model").
+// "Choice" marks what the manual leaves open (README, "MC68030").
 #include <stdio.h>
 #include <string.h>
 

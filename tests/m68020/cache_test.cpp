@@ -163,7 +163,7 @@ void putOther() {
     mem.put(OTHER + 4, 2, 0x5282);
 }
 // Steps up to n instructions until one reads the long word at failAddr (mem.failAddr set: that read fails). The bus
-// error is taken at once (README, "CPU model"): right after that step the PC is the handler's. Returns whether it
+// error is taken at once (README, "MC68020"): right after that step the PC is the handler's. Returns whether it
 // happened
 bool stepsToBusError(m68k::Cpu& cpu, int n, uint32_t failAddr, const char* name) {
     for (int i = 0; i < n; i++) {
@@ -1173,7 +1173,7 @@ void testCcrImmediates() {
     }
 }
 
-// ---- The holding register is emptied by a change of flow (choice of yac68k, README "CPU model") ----
+// ---- The holding register is emptied by a change of flow (choice of yac68k, README "MC68020") ----
 
 // The manual promises the holding register only to the next sequential fetch (UM 1-12); emptying it at a change of
 // flow is yac68k's choice, written in the README. Each instruction at CODE changes the PC to CODE + 4. Before it runs,

@@ -16,7 +16,7 @@
 // uses them, and are state, not configuration.
 // The MC68LC040 (Model::M68LC040) and MC68EC040 (Model::M68EC040) have no FPU: cpu.set68040(&unit, nullptr), without
 // yac68k/m68040_fpu.h and its library.
-// Nothing here allocates memory. Still in progress (README, "CPU model").
+// Nothing here allocates memory. Still in progress (README, "MC68040").
 #pragma once
 #include "m68k.h"
 

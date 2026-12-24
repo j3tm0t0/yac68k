@@ -1639,7 +1639,7 @@ void testStates() {
         check(name, "VBR of the other", other.setControlRegisters(c), 1);
         cpu.saveState(with);
         other.saveState(without);
-        M68040FpuRegisters f;
+        M68040FpuRegisters f = M68040FpuRegisters();
         f.fpcr = 0x10;
         check(name, "FPCR", fpus[0].setRegisters(f), 1);
         // The 68040 becomes the other model, and a 68040 again, with an FPU as after a reset
