@@ -15,6 +15,21 @@
 
 #include "cache_bus.h"
 
+#ifndef YAC68K_TEST_HAS_68010 // a build without CMake: as YAC68K_WITH_68010 says
+#ifdef YAC68K_WITH_68010
+#define YAC68K_TEST_HAS_68010 1
+#else
+#define YAC68K_TEST_HAS_68010 0
+#endif
+#endif
+#ifndef YAC68K_TEST_HAS_68020 // a build without CMake: as YAC68K_WITH_68020 says
+#ifdef YAC68K_WITH_68020
+#define YAC68K_TEST_HAS_68020 1
+#else
+#define YAC68K_TEST_HAS_68020 0
+#endif
+#endif
+
 namespace {
 
 using namespace model040;
