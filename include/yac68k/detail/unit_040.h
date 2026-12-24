@@ -38,7 +38,7 @@ struct Unit040 {
     uint32_t cycleAddr_ = 0; // the last bus cycle of a write; 68060: of any operand
     uint16_t undoSr_ = 0;    // what an exception has changed (CpuCore::undo040_ says whether it is in use)
     uint32_t undoSp_[3] = {}, undoPc_ = 0;
-    uint32_t fieldAddr_ = 0; // of a bit field of 5 bytes
+    uint32_t fieldAddr_ = 0; // of a bit field of 5 bytes, on the 68060 also of a double precision operand
 };
 
 // The same with the two caches, data and instructions, of SETS sets of 4 lines of 4 long words (UM40 4-2 to 4-4, UM60
@@ -53,6 +53,7 @@ template <int SETS> struct CacheUnit040 : Unit040 {
     uint32_t push_[4] = {}, failedPush_[4] = {}, pushAddr_ = 0;
     uint8_t pushSize_ = 0;
     bool pushDirty_ = false;
+    void* snoopAbort_ = nullptr; // while a snoop function writes a line: the jmp_buf for a bus error in it
     uint8_t fillCount_ = 0; // of the last line fill: the long words that could be read, in fill_
     uint8_t cacheCounter_[2] = {};
     uint32_t fill_[4] = {};

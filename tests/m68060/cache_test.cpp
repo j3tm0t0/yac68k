@@ -12,6 +12,7 @@
 // 6. Access errors with the caches and buffers: buffered writes (SBE), pushes (PBE), precise writes, line reads,
 //    several in one instruction (UM60 8-21 to 8-28, design section 6).
 // 7. BUSCR.L, FIC, hasDirtyCacheLines() and loadState().
+// 8. cacheSnoopRead() and cacheSnoopWrite() on every part of both caches (choice: as on the 68040, with whole lines).
 //
 // Memory: four banks of 64 KB, chosen by address bits 25-24. Bank 0 has the program, the vectors and the stack, in the
 // default mode of TCR (DCO = 0: writethrough, UM60 4-5). Banks 1 and 2 have their mode from DTT0 and DTT1.
@@ -202,6 +203,14 @@ void setModes(Mode one, Mode two) {
     r.dtt1 = 0x0200c000 | (uint32_t)two << 5;
     expect("setMmu060Registers() refused", cpu.setMmu060Registers(r));
 }
+// Bank 0 and 3: the default mode of TCR (DCO, UM60 4-5)
+void setDefault(Mode m) {
+    bankMode[0] = bankMode[3] = m;
+    m68k::Mmu060Registers r;
+    cpu.getMmu060Registers(r);
+    r.tc = (r.tc & ~0x300u) | (uint32_t)m << 8;
+    expect("setMmu060Registers() refused", cpu.setMmu060Registers(r));
+}
 void setMode(uint32_t a, Mode m) { setModes((a >> 24 & 3) == 1 ? m : bankMode[1], (a >> 24 & 3) == 2 ? m : bankMode[2]); }
 
 void emptyCaches() { // (choice)
@@ -215,6 +224,7 @@ uint32_t pattern(uint32_t a) { return (a & 0xffff) * 0x01010101u ^ (a >> 24) * 0
 void fresh(const char* name) {
     title = name;
     mem.fails.clear();
+    bankMode[0] = bankMode[3] = WRITETHROUGH;
     mem.inhibitLine = 1;
     mem.locked = false;
     emptyCaches();
@@ -742,18 +752,22 @@ void testSpecial() {
     check("the destination line is invalid", cached(dst), false);
     check("the source line is kept", cached(src), true);
 
-    // Exception stacking and the vector fetch do not allocate on a miss (UM60 5-9)
+    // Exception stacking and the vector fetch do not allocate on a miss (UM60 5-9), on a copyback page, where another
+    // write that misses makes a line
     fresh("exception");
+    setDefault(COPYBACK);
     setCacr(EDC);
     run({0x4e40}, 0); // TRAP #0
     check("the handler", regs.pc, handler(32));
     check("the stack is not allocated", cached(SSP - 8), false);
     check("the vector is not allocated", cached(32 * 4), false);
     // ... but a hit is used: the stack line in the cache gets the frame
+    mem.put(SSP - 8, 4, 0xdeadbeef); // not the frame of the first TRAP
     readL(SSP - 16);
     run({0x4e40}, 0);
+    same("only the vector is read", calls(), "r4 80");
     uint32_t v;
-    cached(SSP - 8, &v);
+    expect("the stack line is still cached", cached(SSP - 8, &v));
     check("the frame in the cached line", v >> 16, 0x2700);
 
     // CDIS: the caches are not used and keep their lines (UM60 5-6)
@@ -774,6 +788,49 @@ void testSpecial() {
     check("and without the write of CDIS", w[2], pattern(A + 8));
 }
 
+// MOVE16 and dirty lines: the general rules of UM60 5-10 and 5-14 beside those of 5-9. A read hit on a write-through
+// page pushes the line, which stays valid; a write to any page but a copyback one pushes it before its own writes
+void testMove16Dirty() {
+    const uint32_t src = A, dst = BANK2 + 0x80;
+    static const char* const names[] = {"writethrough", "copyback", "precise", "imprecise"};
+    for (Mode m : {WRITETHROUGH, COPYBACK, PRECISE, IMPRECISE}) {
+        uint32_t old[4], now[4];
+        // The source: bank 1 has the dirty line
+        static std::string name;
+        name = std::string("MOVE16 from a dirty line, ") + names[m];
+        fresh(name.c_str());
+        setModes(COPYBACK, WRITETHROUGH);
+        setCacr(EDC);
+        writeL(src + 4, 0x51525354);
+        expect("the line is dirty", cpu.hasDirtyCacheLines());
+        for (uint32_t i = 0; i < 4; i++) old[i] = i == 1 ? 0x51525354 : pattern(src + 4 * i);
+        setModes(m, WRITETHROUGH);
+        run({0xf620, 0x9000}, src, dst); // MOVE16 (A0)+,(A1)+
+        const std::string pushed = m == COPYBACK ? "" : push(src, old);
+        const std::string read = m == PRECISE || m == IMPRECISE ? lineRead(src) : "";
+        same("push, read, write", calls(), join(join(pushed, read), push(dst, old)));
+        check("still dirty", cpu.hasDirtyCacheLines(), m == COPYBACK);
+        check("the line is kept", cached(src), m == COPYBACK || m == WRITETHROUGH);
+
+        // The destination: bank 2 has the dirty line
+        name = std::string("MOVE16 to a dirty line, ") + names[m];
+        fresh(name.c_str());
+        setModes(WRITETHROUGH, COPYBACK);
+        setCacr(EDC);
+        writeL(dst + 8, 0x61626364);
+        for (uint32_t i = 0; i < 4; i++) {
+            old[i] = i == 2 ? 0x61626364 : pattern(dst + 4 * i);
+            now[i] = pattern(src + 4 * i);
+        }
+        setModes(WRITETHROUGH, m);
+        run({0xf620, 0x9000}, src, dst);
+        same("read, push, write", calls(),
+             join(join(lineRead(src), m == COPYBACK ? "" : push(dst, old)), push(dst, now)));
+        check("nothing dirty", cpu.hasDirtyCacheLines(), false);
+        check("the line is invalid", cached(dst), false);
+    }
+}
+
 // ---- 5. Random accesses against a model of the data cache ----
 
 // A model of the data cache from Table 5-3: lines with tag, valid, dirty and data; a set of four
@@ -781,7 +838,7 @@ struct ModelCache {
     struct Line {
         uint32_t tag = 0; // the address of the line
         bool valid = false, dirty = false;
-        uint32_t d[4];
+        uint32_t d[4] = {0, 0, 0, 0};
     };
     Line set[128][4];
     bool half = false, noAllocate = false;
@@ -1101,30 +1158,98 @@ void testPushErrors() {
         check("PBE", frame().fslw & KINDS, PBE | WE);
     }
     mem.fails.clear();
-    // MOVE16: its write is a push (8-27)
-    fresh("PBE: MOVE16");
-    setModes(COPYBACK, WRITETHROUGH);
-    setCacr(EDC);
-    const uint32_t dst = BANK2 + 0x80;
-    mem.fails.push_back({'w', dst});
-    if (expect("the access error", runToError({0xf620, 0x9000}, A, dst))) { // MOVE16 (A0)+,(A1)+
-        const Frame f = frame();
-        check("stacked PC: the next instruction", f.pc, CODE + 4);
-        check("PBE (choice)", f.fslw & KINDS, PBE | WE);
-        check("SIZE: line", sizeOf(f.fslw), 3);
-        check("TT: MOVE16 (choice)", ttOf(f.fslw), 1);
+    // MOVE16: its write is a push (8-27), whatever ESB is, in every mode but cache-inhibited precise, where it is
+    // precise and starts again. MA is never set (choice)
+    for (Mode m : {WRITETHROUGH, COPYBACK, IMPRECISE, PRECISE})
+        for (uint32_t esb : {0u, ESB}) {
+            static const char* const names[] = {"MOVE16 to a writethrough page", "MOVE16 to a copyback page",
+                                                "MOVE16 to a precise page", "MOVE16 to an imprecise page"};
+            fresh(names[m]);
+            setModes(COPYBACK, m);
+            setCacr(EDC | esb);
+            const uint32_t dst = BANK2 + 0x80;
+            mem.fails.push_back({'w', dst});
+            if (!expect("the access error", runToError({0xf620, 0x9000}, A, dst))) continue; // MOVE16 (A0)+,(A1)+
+            const Frame f = frame();
+            check("MA clear (choice)", f.fslw & MA, 0);
+            if (m == PRECISE) {
+                check("stacked PC: MOVE16", f.pc, CODE);
+                check("WE only", f.fslw & KINDS, WE);
+                rte(true);
+                check("RTE: MOVE16 again", regs.pc, CODE + 4);
+                check("RTE: the line is written", mem.get(dst + 12, 4), pattern(A + 12));
+            } else {
+                check("stacked PC: the next instruction", f.pc, CODE + 4);
+                check("PBE", f.fslw & KINDS, PBE | WE);
+                check("SIZE: line", sizeOf(f.fslw), 3);
+                check("TT: MOVE16 (choice)", ttOf(f.fslw), 1);
+                check("the push ends at once (8-27)", writesTo(dst, dst + 16), 1);
+                check("the line is lost", mem.get(dst + 12, 4), pattern(dst + 12));
+                rte();
+                check("RTE: on after MOVE16", regs.pc, CODE + 4);
+            }
+        }
+    // MOVE16 to a dirty line: the push of the old line fails in its second long word and ends there; PBE after the
+    // instruction, whose own write is made
+    for (Mode m : {WRITETHROUGH, PRECISE, IMPRECISE}) {
+        fresh("PBE: the push of the line at the destination of MOVE16");
+        const uint32_t dst = BANK2 + 0x80;
+        setModes(COPYBACK, COPYBACK);
+        setCacr(EDC);
+        for (uint32_t i = 0; i < 4; i++) writeL(dst + 4 * i, 0x71000000 + i);
+        setModes(COPYBACK, m);
+        mem.fails.push_back({'w', dst + 4});
+        const bool reached = runToError({0xf620, 0x9000}, A, dst);
+        uint32_t old[4], now[4];
+        for (uint32_t i = 0; i < 4; i++) old[i] = 0x71000000 + i, now[i] = pattern(A + 4 * i);
+        const std::string pushed = push(dst, old);
+        const std::string two = pushed.substr(0, pushed.find(" w4 2000088"));
+        const std::string all = join(join(lineRead(A), two), push(dst, now));
+        same("read, two writes of the push, write", calls().substr(0, all.size()), all);
+        check("six writes", writesTo(dst, dst + 16), 6);
+        if (expect("the access error", reached)) {
+            const Frame f = frame();
+            check("stacked PC: the next instruction", f.pc, CODE + 4);
+            check("PBE", f.fslw & KINDS, PBE | WE);
+            check("A0", regs.a[0], A + 16);
+            check("A1", regs.a[1], dst + 16);
+            rte();
+            check("RTE: on after MOVE16", regs.pc, CODE + 4);
+        }
+        mem.fails.clear();
+        for (uint32_t i = 0; i < 4; i++) check("the new line in memory", mem.get(dst + 4 * i, 4), now[i]);
+        check("nothing dirty", cpu.hasDirtyCacheLines(), false);
+        check("the line is invalid", cached(dst), false);
     }
-    fresh("MOVE16 to a precise page");
-    setModes(COPYBACK, PRECISE);
-    setCacr(EDC | ESB);
-    mem.fails.push_back({'w', dst});
-    if (expect("the access error", runToError({0xf620, 0x9000}, A, dst))) {
+    // A writethrough write that hits a dirty line pushes it first: the push fails, PBE after the instruction; the write
+    // itself is made
+    fresh("PBE: a writethrough hit on a dirty line");
+    setMode(A, COPYBACK);
+    setCacr(EDC);
+    writeL(A + 4, 0x44444444);
+    setMode(A, WRITETHROUGH);
+    mem.fails.push_back({'w', A});
+    if (expect("the access error", runToError({0x2081}, A + 8, 0, 0x88888888))) {
         const Frame f = frame();
-        check("stacked PC: MOVE16", f.pc, CODE);
-        check("WE only (choice)", f.fslw & KINDS, WE);
+        check("stacked PC: the next instruction", f.pc, CODE + 2);
+        check("PBE", f.fslw & PBE, PBE);
+        check("the push ends at once", mem.get(A + 4, 4), pattern(A + 4));
+        check("the write is made", mem.get(A + 8, 4), 0x88888888);
+    }
+    // The frame of TRAP hits a dirty line of a writethrough stack: its push fails. PBE, and TRAP comes again after
+    // RTE (choice)
+    fresh("PBE: a push while TRAP's frame is written");
+    setCacr(EDC);
+    setDefault(COPYBACK);
+    writeL(SSP - 8, 0x12345678); // the line of the frame, dirty
+    setDefault(WRITETHROUGH);
+    mem.fails.push_back({'w', SSP - 16});
+    if (expect("the access error", runToError({0x4e40}, 0))) { // TRAP #0
+        const Frame f = frame();
+        check("PBE", f.fslw & PBE, PBE);
+        check("stacked PC: TRAP", f.pc, CODE);
         rte(true);
-        check("RTE: MOVE16 again", regs.pc, CODE + 4);
-        check("RTE: the line is written", mem.get(dst + 12, 4), pattern(A + 12));
+        check("RTE: TRAP again", regs.pc, handler(32));
     }
 }
 
@@ -1144,15 +1269,17 @@ void testReadErrors() {
             check("the fault address", f.addr, A + 8);
             check("the line is not kept", cached(A + 12), false);
         }
-        // Another long word of the line: no exception, the line is not kept
-        fresh(m == COPYBACK ? "a line read fails later, copyback" : "a line read fails later, writethrough");
-        setMode(A, m);
-        setCacr(EDC);
-        mem.fails.push_back({'r', A + 4});
-        check("the value", readL(A + 8), pattern(A + 8));
-        if (regs.pc != CODE + 2) cpu.step(), cpu.getRegisters(regs);
-        check("no exception", regs.pc, CODE + 2);
-        check("the line is not kept", cached(A + 8), false);
+        // Each other long word of the line (wrap order from $8: $C, $0, $4): no exception, the line is not kept
+        for (uint32_t k : {0xcu, 0x0u, 0x4u}) {
+            fresh(m == COPYBACK ? "a line read fails later, copyback" : "a line read fails later, writethrough");
+            setMode(A, m);
+            setCacr(EDC);
+            mem.fails.push_back({'r', A + k});
+            check("the value", readL(A + 8), pattern(A + 8));
+            if (regs.pc != CODE + 2) cpu.step(), cpu.getRegisters(regs);
+            check("no exception", regs.pc, CODE + 2);
+            check("the line is not kept", cached(A + 8), false);
+        }
     }
     // A copyback write miss whose line read fails: RE, RW = 01 (choice), restart
     fresh("RE: a copyback write miss");
@@ -1250,6 +1377,33 @@ void testPushErrorAndException() {
     }
 }
 
+// Rule 3 (8-28): an instruction whose push fails and that also takes an exception: that exception is discarded, the
+// access error taken. CHK.W (A0),D1 with D1 negative, its read replaces a dirty line
+void testLateErrors() {
+    fresh("PBE and CHK in one instruction");
+    setMode(A, COPYBACK);
+    setCacr(EDC);
+    for (int w = 0; w < 4; w++) writeL(way(A, w), 0xd0000000u + (uint32_t)w);
+    for (int w = 0; w < 4; w++) mem.fails.push_back({'w', way(A, w)});
+    run({0x4390}, way(A, 4), 0, 0xffff); // CHK.W (A0),D1
+    check("the access error, not CHK", regs.pc, handler(2));
+    check("PBE", frame().fslw & PBE, PBE);
+    check("one frame", regs.ssp, SSP - 16);
+    mem.fails.clear();
+    // reset() after an instruction whose buffered write failed: no access error after it
+    fresh("reset() after a late error");
+    setCacr(EDC | ESB);
+    mem.fails.push_back({'w', A});
+    run({0x2081}, A, 0, 1); // MOVE.L D1,(A0): one step
+    cpu.reset();
+    cpu.getRegisters(regs);
+    check("reset: the PC of vector 1", regs.pc, CODE);
+    mem.fails.clear();
+    cpu.step();
+    cpu.getRegisters(regs);
+    check("no access error after reset", regs.pc, CODE + 2);
+}
+
 // BUSCR.L (UM60 7-4, 5-5): operands are locked: they go past the data cache, a hit is pushed and invalidated, and
 // writes are not buffered
 void testBuscrLock() {
@@ -1272,6 +1426,19 @@ void testBuscrLock() {
     expect("setControl060Registers()", cpu.setControl060Registers(c));
     check("LOCK negated", mem.locked, false);
     check("invalid", cached(A), false);
+
+    fresh("BUSCR.L: MOVE16 to a dirty line");
+    setMode(A, COPYBACK);
+    setCacr(EDC);
+    writeL(A + 4, 0x13572468);
+    cpu.getControl060Registers(c);
+    c.buscr = 0x80000000;
+    expect("setControl060Registers()", cpu.setControl060Registers(c));
+    run({0xf620, 0x9000}, BANK2, A); // MOVE16 (A0)+,(A1)+
+    uint32_t moved[4];
+    for (uint32_t i = 0; i < 4; i++) moved[i] = pattern(BANK2 + 4 * i);
+    same("read, push, write", calls(), join(join(lineRead(BANK2), push(A, v)), push(A, moved)));
+
     fresh("BUSCR.L: a write is precise");
     setCacr(EDC | ESB);
     cpu.getControl060Registers(c);
@@ -1326,6 +1493,57 @@ void testState() {
     check("memory is old", mem.get(A, 4), pattern(A));
 }
 
+// ---- 8. Snooping ----
+
+// The 68060 has 128 sets, twice those of the 68040: lines in both halves, and in the first and last way
+void testSnoop() {
+    for (uint32_t set : {4u, 63u, 64u, 68u, 127u}) {
+        const uint32_t a = BANK1 + 16 * set;
+        uint32_t v[4][4];
+        auto fill = [&](const char* name) { // four dirty lines in the set
+            fresh(name);
+            setMode(a, COPYBACK);
+            setCacr(EDC);
+            for (int w = 0; w < 4; w++)
+                for (uint32_t i = 0; i < 4; i++) writeL(way(a, w) + 4 * i, v[w][i] = 0x12345600 + 16 * (uint32_t)w + i);
+            mem.log.clear();
+        };
+        for (int w = 0; w < 4; w++) {
+            const uint32_t line = way(a, w);
+            fill("cacheSnoopRead() of a dirty line");
+            expect("the result", cpu.cacheSnoopRead(line + 8, 4));
+            same("a push", calls(), push(line, v[w]));
+            check("the line is kept", cached(line), true);
+            mem.log.clear();
+            cpush(1, 1, line);
+            same("not dirty any more", calls(), "");
+
+            fill("cacheSnoopWrite() to a part of a dirty line");
+            expect("the result", cpu.cacheSnoopWrite(line + 8, 4));
+            same("a push", calls(), push(line, v[w]));
+            check("the line is invalid", cached(line), false);
+            check("the next line of the set is kept", cached(way(a, (w + 1) & 3)), true);
+
+            fill("cacheSnoopWrite() to a whole dirty line");
+            expect("the result", cpu.cacheSnoopWrite(line, 16));
+            same("no push", calls(), "");
+            check("the line is invalid", cached(line), false);
+        }
+    }
+    for (uint32_t l : {CODE + 0x80, CODE + 0x480}) { // sets 8 and 72
+        fresh("snooping and the instruction cache");
+        setCacr(EIC);
+        fetchLine(l);
+        same("a hit", fetchLine(l), "");
+        expect("the result", cpu.cacheSnoopRead(l, 16));
+        same("cacheSnoopRead() keeps the line", fetchLine(l), "");
+        expect("the result", cpu.cacheSnoopWrite(l + 16, 16));
+        same("cacheSnoopWrite() to the next line keeps it", fetchLine(l), "");
+        expect("the result", cpu.cacheSnoopWrite(l + 4, 1));
+        expect("cacheSnoopWrite() invalidates it", !fetchLine(l).empty());
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1344,6 +1562,7 @@ int main() {
     testInstructionCache();
     testCacr();
     testSpecial();
+    testMove16Dirty();
     testRandom();
     testBufferedWrites();
     testPrecise();
@@ -1351,9 +1570,11 @@ int main() {
     testReadErrors();
     testOneInstruction();
     testPushErrorAndException();
+    testLateErrors();
     testBuscrLock();
     testHalfInstructionCache();
     testState();
+    testSnoop();
     printf("m68060 cache_test: %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
     return failures != 0;
 }

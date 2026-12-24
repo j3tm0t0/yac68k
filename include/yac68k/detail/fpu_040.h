@@ -91,6 +91,10 @@ public:
     // What an earlier instruction left for FSAVE is gone afterwards, except after kControlOut and those three.
     int execute(const Command& c, uint32_t address, uint32_t data[3]);
 
+    // After execute() of kOperandIn or kNoTransfer: the clocks that the FPU takes for it (68040UM 10.7.3), its three
+    // stages one after the other, rounded up
+    int clocks(const Command& c) const;
+
     // After execute() of kOperandOut: whether data is to be stored. False for vector 55, and for SNAN and OPERR with
     // an integer.
     bool storesData() const { return storesData_; }
@@ -109,6 +113,13 @@ public:
     // false and changes nothing if a value has bits that the register does not have.
     bool setControlRegisters(uint32_t fpcr, uint32_t fpsr, uint32_t fpiar);
     void setStatus(uint32_t) = delete; // it would not follow that rule
+    // For M68040Fpu::loadState(), without that rule
+    static bool validControlRegisters(uint32_t fpcr, uint32_t fpsr) { return isControl(fpcr) && isStatus(fpsr); }
+    void loadRegisters(uint32_t fpcr, uint32_t fpsr, uint32_t fpiar) {
+        fpcr_ = fpcr;
+        fpsr_ = fpsr;
+        fpiar_ = fpiar;
+    }
 
     // For FSAVE: which frame to write, and its fields for kFrameUnimplemented and kFrameBusy
     FrameKind frameKind() const { return trap_ != kFrameNull ? trap_ : used_ ? kFrameIdle : kFrameNull; }
@@ -128,6 +139,10 @@ public:
     // operand, otherwise the vector that FPSR and FPCR give now. That can be none, although E1 or E3 is set. The other
     // fields come back with the next saveFrame(), unless an instruction is executed before.
     void restoreFrame(const uint32_t frame[kLongestFrame]);
+
+    // For M68040Fpu::loadState(): a frame of saveFrame(), with used() and pendingException() as they were then. The
+    // registers stay. Returns false and changes nothing if they do not fit together
+    bool resume(const uint32_t frame[kLongestFrame], bool used, int pending);
 
 private:
     TrapState state_;

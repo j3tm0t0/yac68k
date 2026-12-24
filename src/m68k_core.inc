@@ -341,6 +341,9 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
         faultPcSet_ = false;
         faultNotInstr_ = false;
         if (MODEL >= 2) {
+            // 68040: the exception that did not come to its end (src/m68040_timing.inc); before the first one and in a
+            // reset, the clocks are there already
+            if (MODEL == 4 && t020_.counting) cycles_ += 16;
             t020_.counting = false; // a halted CPU's time is that of attend()
             t020_.carry = 0;
             if (MODEL == 6) clearTiming060();
@@ -708,7 +711,7 @@ template <int MODEL> void Core<MODEL>::addressError(uint32_t addr, bool write, b
 }
 
 template <int MODEL> void Core<MODEL>::busError(uint32_t addr, bool write, int fc) {
-    if (MODEL == 4 && unit040_->snoopAbort_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
+    if (MODEL >= 4 && unit().snoopAbort_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit().snoopAbort_), 1);
     // (a table search and the end of a data cache fill share the jmp_buf)
     if (inIack_ || (MODEL == 3 && (inWalk_ || inFill_))) YAC68K_LONGJMP(iackAbort_, 1);
     group0(2, addr, write, fc);
@@ -722,8 +725,9 @@ template <int MODEL> void Core<MODEL>::reset() {
     halted_ = stopped_ = false;
     failedFetch_ = 0;
     failedFetchAtc_ = false;
+    writeFaults_ = 0; // these two: of an instruction that a C++ exception out of a Bus callback has ended
+    inIack_ = false;
     inGroup0_ = false;
-    writeFaults_ = 0;
     if (MODEL == 1) endContinuation();
     faultPcSet_ = false;
     faultNotInstr_ = false;
@@ -806,7 +810,6 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         updateAttention();
         if (!stopped_) {
             setFaultPc(pc_);
-            instrPc_ = frameInstr_ = pc_; // the instruction of a bus error in the fetch, before beginInstr020()
             pc_ -= 2;
             refetch();
         }
@@ -1189,6 +1192,7 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68020_exc.inc"
 #include "m68020_cop.inc"
 #include "m68020_timing.inc"
+#include "m68040_timing.inc"
 #include "m68060_timing.inc"
 #include "m68030_mmu.inc"
 #include "m68040_core.inc"

@@ -105,7 +105,6 @@ private:
     uint32_t fault_ = 0, matched_[2] = {}, fetchFault_ = 0;
     // The first buffered write or push of the instruction that had a bus error (CpuCore::writeFaults_)
     uint32_t lostAddr_ = 0, lostStatus_ = 0;
-    uint32_t lockedAddr_ = 0; // while the bus is locked: the operand to which physical_ belongs
     detail::Timing060 time_;
     static constexpr uint64_t BUS_AHEAD = 4096; // more than any buffered cycles: a busFree further ahead is not right
     bool extensionWord_ = false; // the word that could not be fetched is not the first one of its instruction

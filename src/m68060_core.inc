@@ -25,6 +25,7 @@ namespace detail {
 template <int MODEL> void Core<MODEL>::addressError060(uint32_t addr) {
     if (writeFaults_) restart060(); // the push of BSR or JSR (src/m68060_fault.inc)
     if (unit060_->buscr_) exceptionBuscr060(); // src/m68k_state.cpp
+    fpu060_->undo_ = false; // at the odd vector of an FP exception, whose frame is written
     const uint16_t old = getSR();
     inGroup0_ = true; // a bus error from here on halts
     faultTiming020(3);
@@ -45,8 +46,8 @@ template <int MODEL> void Core<MODEL>::addressError060(uint32_t addr) {
 // RTE (UM60 8-19 to 8-21), in supervisor mode. The format word is read first; a format other than $0, $2, $3 and $4 is
 // the format error (vector 14, frame $0 with the address of the RTE). Then the SR and the PC: an odd PC is an address
 // error with the PC of the RTE, the SR and the SP as they were. Otherwise SP + 8 ($0), 12 ($2, $3) or 16 ($4), and the
-// rest of the frame is not read: the 68060 restarts the instruction of an access error as any other. A pending
-// floating-point exception after $3 comes with the FPU (#190)
+// rest of the frame is not read: the 68060 restarts the instruction of an access error as any other. After $3 a pending
+// floating-point exception is taken at once (fpRte060())
 template <int MODEL> void Core<MODEL>::rte060() {
     static const uint8_t sizes[16] = {8, 0, 12, 12, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     const uint32_t sp = a_[7];
@@ -63,6 +64,7 @@ template <int MODEL> void Core<MODEL>::rte060() {
     const uint32_t hi = read<4>(sp); // SR, PC high word
     const uint32_t pc = hi << 16 | lo >> 16;
     if (pc & 1) addressError(pc, false, true);
+    if (format == 3 && fpRte060(sp, (uint16_t)(hi >> 16), pc)) return; // src/m68060_fp.inc
     a_[7] = sp + sizes[format];
     setSR((uint16_t)(hi >> 16));
     jump(pc);
@@ -72,6 +74,7 @@ template <int MODEL> void Core<MODEL>::rte060() {
 template <int MODEL> void Core<MODEL>::powerOn060() {
     unit060_->mmu_ = Mmu060Registers();
     unit060_->flushAtcs();
+    unit060_->fetchFault_ = 0; // a fetch that failed on the 68040 waits still (CpuCore::failedFetch_)
     unit060_->atcCounter_[0] = unit060_->atcCounter_[1] = 0;
     unit060_->clearCaches();
     updateTranslate060();
@@ -79,6 +82,7 @@ template <int MODEL> void Core<MODEL>::powerOn060() {
     unit060_->lock_ = LOCK_NONE;
     lock060_ = false;
     updateSlow040();
+    fpu060_->calls_->reset(*fpu060_);
 }
 
 // Reset (UM60 8-14 to 8-16, Figure 8-5; 4-4, 7-5): TC, BUSCR and the PCR's bits are cleared, and the E bits of the four
@@ -94,6 +98,7 @@ template <int MODEL> void Core<MODEL>::reset060() {
     updateTranslate060();
     writeBuscr060(0); // LOCK is negated (src/m68k_state.cpp)
     unit060_->pcr_ = 0;
+    fpu060_->calls_->reset(*fpu060_); // NANs in the FP registers, FPCR, FPSR and FPIAR 0 (UM60 8-15)
     interruptHeld_ = true; // reset() updates attention_
 }
 

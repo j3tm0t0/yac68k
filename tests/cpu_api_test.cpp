@@ -549,6 +549,20 @@ void testModels() {
     CHECK_EQ(m68k::Cpu::modelAvailable(m68k::Model::M68EC020), YAC68K_TEST_HAS_68020);
     CHECK_EQ(m68k::Cpu::modelAvailable(m68k::Model::M68060), YAC68K_TEST_HAS_68060);
     CHECK_EQ(m68k::Cpu::modelAvailable(static_cast<m68k::Model>(200)), false);
+    CHECK_EQ(m68k::Cpu::modelAvailable(m68k::Model::M68EC030), m68k::Cpu::modelAvailable(m68k::Model::M68030));
+    CHECK_EQ(cpu.setModel(m68k::Model::M68EC030), m68k::Cpu::modelAvailable(m68k::Model::M68030));
+    CHECK_EQ(cpu.setModel(m68k::Model::M68000), true);
+    // The 68LC040 and 68EC040 are in the builds with the 68040, and need its M68040Unit
+    const m68k::Model k040[] = {m68k::Model::M68LC040, m68k::Model::M68EC040};
+    for (m68k::Model model : k040) {
+        CHECK_EQ(m68k::Cpu::modelAvailable(model), m68k::Cpu::modelAvailable(m68k::Model::M68040));
+        CHECK_EQ(cpu.setModel(model), false);
+        m68k::CpuState s;
+        cpu.saveState(s);
+        s.model = model;
+        CHECK_EQ(cpu.loadState(s), false);
+        CHECK_EQ(cpu.model() == m68k::Model::M68000, true);
+    }
     CHECK_EQ(cpu.model() == m68k::Model::M68000, true);
     start(cpu, mem, 0x2700);
     cpu.step();
