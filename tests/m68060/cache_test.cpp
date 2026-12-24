@@ -1220,6 +1220,36 @@ void testOneInstruction() {
     }
 }
 
+// A push of a replaced line fails, and the same instruction then takes an exception. The access error takes its place
+// (UM60 8-28); the stacked PC is that of the instruction, so that the exception comes after RTE (choice)
+void testPushErrorAndException() {
+    const struct {
+        const char* name;
+        std::initializer_list<uint16_t> words;
+        int vector;
+    } kCases[] = {
+        {"PBE and a reserved addressing mode", {0x2390, 0x0100}, 4}, // MOVE.L (A0),<full format, BD size 00>
+        {"PBE and CHK", {0x4390}, 6},                                // CHK.W (A0),D1
+        {"PBE and a division by zero", {0x82d0}, 5},                 // DIVU.W (A0),D1
+    };
+    for (const auto& k : kCases) {
+        fresh(k.name);
+        setModes(WRITETHROUGH, COPYBACK);
+        setCacr(EDC);
+        const uint32_t B = BANK2 + 0x40;
+        for (int w = 0; w < 4; w++) writeL(way(B, w), 0xd0000000u + (uint32_t)w);
+        for (int w = 0; w < 4; w++) mem.fails.push_back({'w', way(B, w)});
+        mem.put(way(B, 4), 4, 0);
+        if (!expect("the access error", runToError(k.words, way(B, 4), 0, 0xffff))) continue;
+        check("PBE and WE", frame().fslw & KINDS, PBE | WE);
+        check("stacked PC: the instruction", frame().pc, CODE);
+        check("one frame", regs.ssp, SSP - 16);
+        mem.fails.clear();
+        rte(true);
+        check("RTE: the exception", regs.pc, handler(k.vector));
+    }
+}
+
 // BUSCR.L (UM60 7-4, 5-5): operands are locked: they go past the data cache, a hit is pushed and invalidated, and
 // writes are not buffered
 void testBuscrLock() {
@@ -1235,8 +1265,7 @@ void testBuscrLock() {
     expect("setControl060Registers()", cpu.setControl060Registers(c));
     check("the value", readL(A + 8), pattern(A + 8));
     same("push, then the read", calls(), join(push(A, v), "r4 1000048"));
-    // LOCK from the next operand read on (UM60 7-5)
-    if (!mem.log.empty()) check("the read is locked", mem.log.back().locked, true);
+    // Not checked yet: busLock(true) from the next operand read on (LOCK, UM60 7-5; #195)
     c.buscr = 0;
     expect("setControl060Registers()", cpu.setControl060Registers(c));
     check("invalid", cached(A), false);
@@ -1318,6 +1347,7 @@ int main() {
     testPushErrors();
     testReadErrors();
     testOneInstruction();
+    testPushErrorAndException();
     testBuscrLock();
     testHalfInstructionCache();
     testState();

@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <initializer_list>
+
 #include "yac68k/m68040.h"
 #include "yac68k/m68040_fpu.h"
 #include "yac68k/m68060.h"
