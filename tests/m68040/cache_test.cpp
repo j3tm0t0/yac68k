@@ -724,11 +724,18 @@ void testSpecial() {
     }
     title = "BusClass::cacheInhibit";
     alignas(void*) static unsigned char ext[m68k::Cpu::extensionSize(2)];
-    for (int k = 0; k < 9; k++) { // by the class and, if that is 0, by the Bus; 6 to 8 on a fast page
+    // By the class and, if that is 0, by the Bus; 6 to 8 on a fast page. From 9 on the same with termination 2, which the
+    // 68040 ignores (it shares a byte with cacheInhibit)
+    for (int t = 0; t < 18; t++) {
+        const int k = t % 9;
         start();
         expect("setExtension()", cpu.setExtension(ext, sizeof ext));
         m68k::BusClass c;
         c.cacheInhibit = (uint8_t)(k % 3);
+        if (t >= 9) {
+            c.portWidth = 32;
+            c.termination = 2;
+        }
         expect("setBusClass()", cpu.setBusClass(1, c) && cpu.setPageClass(CB >> 16, 1, 1));
         const bool fast = k >= 6;
         if (k >= 3)

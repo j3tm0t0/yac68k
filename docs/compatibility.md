@@ -56,8 +56,8 @@ differences are not detected, and neither are files of one program that were com
 
 Source compatibility holds for code that uses the API as documented. It does not cover code that:
 
-- initializes `BusClass`, `Registers`, `ControlRegisters`, `CpuState`, `Mc68881State`, `FpuState` or `FpuExtended` by
-  position, or takes them apart with structured bindings (fields may be added);
+- initializes `BusClass`, `Registers`, `ControlRegisters`, `CpuState`, `Translation`, `Mc68881State`, `FpuState` or
+  `FpuExtended` by position, or takes them apart with structured bindings (fields may be added);
 - depends on the size of a yac68k type;
 - has a method in a class derived from `Bus` with the same name as a method that a later version adds.
 
@@ -69,16 +69,24 @@ change or remove them, and change their emulated behaviour, also where that woul
 are off by default (a CMake option) or used only by a model that is, so a program that does not use them is not
 affected.
 
-In progress in 1.1 (and on `main` after 1.1, also the 68030 and the 68040):
+In progress in 1.1 (and on `main` after 1.1, also the 68030, the 68040 and the 68060):
 
 - The 68020 and 68EC020: `Model::M68020`, `Model::M68EC020` and the CMake option `YAC68K_WITH_68020` (off by default).
-- After 1.1, the 68030: `Model::M68030`, the CMake option `YAC68K_WITH_68030` (off by default), `MmuRegisters` with
-  `Cpu::getMmuRegisters()` and `setMmuRegisters()`, and the 68030's bits of `ControlRegisters::cacr`.
-- After 1.1, the 68040: `Model::M68040`, the CMake option `YAC68K_WITH_68040` (off by default), `Cpu::set68040()` with
-  `M68040Unit` (`yac68k/m68040.h`) and `M68040Fpu` (`yac68k/m68040_fpu.h`), the library of the FPU (the CMake target
-  `yac68k::fpu_040`, `YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`), `Mmu040Registers` with
-  `Cpu::getMmu040Registers()` and `setMmu040Registers()`, `Bus::cacheInhibit()`, `Cpu::hasDirtyCacheLines()`,
-  `Cpu::cacheSnoopRead()` and `cacheSnoopWrite()`.
+- After 1.1, the 68030 and 68EC030: `Model::M68030`, `Model::M68EC030`, the CMake option `YAC68K_WITH_68030` (off by
+  default), `MmuRegisters` with `Cpu::getMmuRegisters()` and `setMmuRegisters()`, `MmuState` and `Cache030State` with
+  the functions that save and load them, and the 68030's bits of `ControlRegisters::cacr`.
+- After 1.1, `Cpu::translate()` with `Translation`, `TranslationFault`, `TranslationSource` and `CacheMode`, and
+  `Bus::peek32()`.
+- After 1.1, the 68040, 68LC040 and 68EC040: `Model::M68040`, `Model::M68LC040`, `Model::M68EC040`, the CMake option
+  `YAC68K_WITH_68040` (off by default), `Cpu::set68040()` with `M68040Unit` (`yac68k/m68040.h`) and `M68040Fpu`
+  (`yac68k/m68040_fpu.h`), the library of the FPU (the CMake target `yac68k::fpu_040`, `YAC68K_FPU_040_SOURCES`,
+  `YAC68K_FPU_040_SRCS`), `Mmu040Registers` with `Cpu::getMmu040Registers()` and `setMmu040Registers()`,
+  `Cpu::hasDirtyCacheLines()`, `Cpu::cacheSnoopRead()` and `cacheSnoopWrite()`.
+- After 1.1, the 68060: `Model::M68060`, the CMake option `YAC68K_WITH_68060` (off by default), `Cpu::set68060()` with
+  `M68060Unit` (`yac68k/m68060.h`) and `M68060Fpu` (`yac68k/m68060_fpu.h`), `Mmu060Registers` with
+  `Cpu::getMmu060Registers()` and `setMmu060Registers()`, `Control060Registers` with `Cpu::getControl060Registers()` and
+  `setControl060Registers()`, and `CpuState::interruptHeld`.
+- After 1.1, for the 68030 and the 68040: `Bus::cacheInhibit()`, `BusClass::cacheInhibit` and `BusClass::termination`.
 - What only these models use:
   - `Bus::read32()`, `Bus::write32()`, `Bus::portWidth()` and `Bus::busLock()`, and the calls of `cpuSpaceRead()` and
     `cpuSpaceWrite()` that the 68020 and later make (BKPT, MOVES with function code 7, CALLM and RTM, the coprocessor

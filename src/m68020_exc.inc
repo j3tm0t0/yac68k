@@ -12,7 +12,7 @@
 //   write the frame in sequential order; UM 6-1 that the order of the bus cycles is not guaranteed. Here every frame
 //   is written as long words in ascending address order (SP, SP + 4, SP + 8), and RTE reads the first two long words
 //   in the same order. This order is a choice: the manual does not give one.
-// - Clocks: placeholders until the 68020 timing (M10.10), as for the instructions.
+// - Clocks: src/m68020_timing.inc (exception processing is a unit of its own, or part of the instruction that takes it).
 
 namespace m68k {
 namespace detail {
@@ -72,7 +72,7 @@ template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc,
     t020_.special = true;
     // 68040: no trace exception after a trap or a format error; its handler has to look at the stacked SR (UM40 8-20).
     // The 68020 stacks both
-    if (MODEL == 4 && vector != 9) noTrace_ = true;
+    if (MODEL >= 4 && vector != 9) noTrace_ = true; // and the 68060 (UM60 8-11)
     if (MODEL == 4) { // a bus error on the frame (src/m68040_fault.inc)
         if (vector == 9) undo040_ = UNDO_TRACE;
         rememberSystem040(vector == 9 ? pc_ : frameInstr_);
@@ -101,8 +101,10 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
         undo040_ = UNDO_INTERRUPT;
         rememberSystem040(pc_); // for a bus error on the frame (src/m68040_fault.inc)
     }
+    if (MODEL == 6) frameInstr_ = pc_; // as for the 68040
     setFaultPc(pc_);
     const uint16_t old = getSR();
+    if (MODEL == 6) mflag_ = false; // the 68060: M cleared, no throwaway frame (UM60 11-1)
     setSupervisor(true);
     tflag_ = t0flag_ = false;
     imask_ = level;
@@ -151,6 +153,7 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
 // - $9: the coprocessor dialog goes on (rteCop(), src/m68020_cop.inc). A format error on the 68040.
 // - $7, on the 68040 only: rteAccess040() (src/m68040_fault.inc).
 // - $3, on the 68040 only: as $2, unless another floating-point post-instruction exception is pending.
+// - $4, on the 68LC040 and 68EC040 only: SR and PC, SP + 16 (UM40 A-7, B-11).
 // - Any other format, and $A, $B until the bus fault frames exist: the format error
 //   exception (vector 14, frame $0 with the address of the RTE) below the frame, which stays (UM 6-22).
 // A chain of throwaway frames is followed at most 8 deep; a ninth is a format error. The manual sets no limit, but a
@@ -160,6 +163,7 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
 static const uint8_t RTE_FORMAT_ERROR = 16; // t020_.var after RTE took the format error (src/m68020_timing.inc)
 
 template <int MODEL> void Core<MODEL>::rte020() {
+    if (MODEL == 6) return rte060(); // src/m68060_core.inc
     if (MODEL == 4) rememberSystem040(frameInstr_); // src/m68040_fault.inc
     for (int depth = 0;; depth++) {
         const uint32_t sp = a_[7];
@@ -178,8 +182,9 @@ template <int MODEL> void Core<MODEL>::rte020() {
         if (MODEL == 4 && format == 7) return rteAccess040(sp, hi, lo); // src/m68040_fault.inc
         // 68040: also $3 (floating-point post-instruction), as long as $2 (UM40 8-23)
         if (MODEL == 4 && format == 3 && fpRte040(sp, sr, hi << 16 | lo >> 16)) return; // src/m68040_fp.inc
-        if (format == 0 || format == 2 || (MODEL == 4 && format == 3)) {
-            a_[7] = sp + (format == 0 ? 8 : 12);
+        const bool eight = MODEL == 4 && format == 4 && !hasFp040(); // words
+        if (format == 0 || format == 2 || (MODEL == 4 && format == 3) || eight) {
+            a_[7] = sp + (format == 0 ? 8 : eight ? 16 : 12);
             setSR(sr);
             jump(hi << 16 | lo >> 16);
             return;

@@ -40,6 +40,16 @@
 // 0, page sizes below 256 bytes keep only the physical address bits 31-8, and no shift exceeds 31 bits. The manual does
 // not say what the processor does then.
 //
+// The MC68EC030 (PRM 1-11 to 1-13, 6-51, 6-52, 6-68, 6-69) has no paged translation: its registers are AC0, AC1 (tt0_,
+// tt1_, in the same layout) and ACUSR (mmusr_), and as its tc_ is always 0, the code below never searches a table.
+// A match drives CIOUT as with TTx. Its instructions are PMOVE of these registers, without FD, and PTESTR and PTESTW
+// FC,<ea>, which set only bit 6 of ACUSR: a match in AC0 or AC1. The other bits are undefined (PRM 1-11); here 0.
+// Choices:
+// - The P-register field of AC0 is 001 or 010, that of AC1 011. The manual contradicts itself: PRM 6-52 prints 001 and
+//   011, but also says that the MC68030 calls the two registers TT0 and TT1, and TT0 has 010 (PRM 6-50)
+// - Every other word of ID 0, PFLUSH and PLOAD among them (PRM A-6: not on the MC68EC030), takes the line F exception,
+//   in user mode the privilege violation, as on the MC68030
+//
 // Address translation (UM30 9-14 to 9-43): each bus cycle of a 68030 access is translated in readCycles() /
 // writeCycles() (src/m68020_bus.inc), from its logical address and function code:
 // - CPU space (FC 7) is never translated;
@@ -58,6 +68,22 @@
 // held already, it makes no busLock calls of its own. A short descriptor is one long read; a long one two, the long
 // word with DT and the status bits first, also when it is invalid. A descriptor is written back, one long write of the
 // long word with U and M, only when U or M changes. Cpu::busError() in a search ends it and loads the entry with B.
+//
+// The fast path (not on the chip; the results are the same without it). The first access that an ATC entry translates
+// goes the way above; learnEntry() then notes what the next ones need not find out again: that no TTx matches, that a
+// read or a write takes no fault and no search (xlatRead_, xlatWrite_), and the host memory of a fast page (hostRead_,
+// hostWrite_). A later access finds the entry with atcHint_ and one compare of its tag, instead of a search of the 22;
+// if two pages in use share a hint, it is searched for again.
+// - translateSlow() then takes the physical address from the entry; so do the accesses of both caches and those that
+//   reach the Bus.
+// - readCycles() and writeCycles() go straight to the host memory for an operand inside one page (hostOperand()),
+//   with the bus cycles of a 32-bit port counted as ever. A page whose class has a port of 8 or 16 bits goes the way
+//   above, and so do writes if the page's read and write pointers differ.
+// Both set the entry's history bit. The cycles of TAS, CAS and CAS2 (busLocked_) always go the way above: they use
+// no fast page. A page of at most 32 KB, whose frame the entry holds, lies inside one fast page. CpuCore::forgetXlat()
+// drops what is known; it has the list of what has to call it. The hint is the entry that atcFind() gives: two entries
+// can match one address (after a PMOVE to TC with FD = 1), but everything is forgotten then, and a match is loaded only
+// when there is none.
 //
 // Points where the manual is unclear, and the choice made here:
 // - The limit of an early termination page descriptor (long format) is checked against the next index field, as UM30
@@ -124,12 +150,21 @@ template <int MODEL> void Core<MODEL>::opMmu(uint16_t op) {
     }
 }
 
-// Whether op with the command word w is a PMMU instruction of the 68030 (the rules at the top of this file)
+// Whether op with the command word w is an instruction of the 68030's MMU, or of the 68EC030's access control unit (the
+// rules at the top of this file)
 template <int MODEL> bool Core<MODEL>::mmuSupported(uint16_t op, uint16_t w) const {
     if ((op & 0x01c0) != 0) return false; // only type 0 (general) has 68030 instructions
     const int mode = (op >> 3) & 7, reg = op & 7;
     const bool control = mode == 2 || mode == 5 || mode == 6 || (mode == 7 && reg <= 1);
     const int p = (w >> 10) & 7;
+    if (model_ == Model::M68EC030) {
+        switch (w >> 13) {
+        case 0: return control && p >= 1 && p <= 3 && (w & 0x1ff) == 0; // PMOVE AC0 (1, 2) / AC1 (3)
+        case 3: return control && p == 0 && (w & 0x1ff) == 0;           // PMOVE ACUSR
+        case 4: return control && (w & 0x1de0) == 0 && mmuFc(w) >= 0;   // PTEST
+        default: return false;
+        }
+    }
     switch (w >> 13) {
     case 0: return control && (p == 2 || p == 3) && (w & 0xff) == 0;           // PMOVE TT0 / TT1
     case 2: return control && (p == 0 || p == 2 || p == 3) && (w & 0xff) == 0; // PMOVE TC / SRP / CRP
@@ -167,11 +202,12 @@ template <int MODEL> void Core<MODEL>::opPmove(uint16_t op, uint16_t w) {
         if (toMemory) write<2>(addr, mmusr_);
         else mmusr_ = (uint16_t)(read<2>(addr) & MMUSR_BITS); // never flushes
     } else if ((w >> 13) == 0) {
-        uint32_t& tt = p == 2 ? tt0_ : tt1_;
+        uint32_t& tt = p == 3 ? tt1_ : tt0_;
         if (toMemory) {
             write<4>(addr, tt);
         } else {
             tt = read<4>(addr) & TT_BITS;
+            forgetXlat(); // also with FD = 1
             if (flush) flushAtc();
         }
     } else if (p == 0) {
@@ -182,6 +218,7 @@ template <int MODEL> void Core<MODEL>::opPmove(uint16_t op, uint16_t w) {
             config = (tc & TC_E) != 0 && !tcValid(tc);
             if (config) tc &= ~(uint32_t)TC_E;
             tc_ = tc;
+            forgetXlat(); // also with FD = 1
             if (flush) flushAtc();
         }
     } else {
@@ -214,8 +251,7 @@ template <int MODEL> void Core<MODEL>::opPflush(uint16_t op, uint16_t w) {
     for (int i = 0; i < ATC_ENTRIES; i++) {
         const uint32_t tag = atcTag_[i];
         if (!(tag & ATC_V) || (((tag >> 1) ^ fc) & mask) != 0 || ((tag ^ la) & page) != 0) continue;
-        atcTag_[i] = 0;
-        atcUsed_ &= ~((uint32_t)1 << i);
+        dropAtc(i);
     }
     prefetch();
 }
@@ -225,10 +261,7 @@ template <int MODEL> void Core<MODEL>::opPload(uint16_t op, uint16_t w) {
     const int fc = mmuFc(w);
     const uint32_t la = ea<4>((op >> 3) & 7, op & 7);
     const int i = atcFind(la, fc);
-    if (i < ATC_ENTRIES) {
-        atcTag_[i] = 0;
-        atcUsed_ &= ~((uint32_t)1 << i);
-    }
+    if (i < ATC_ENTRIES) dropAtc(i);
     atcUsed_ |= (uint32_t)1 << atcLoad(la, fc, (w & 0x200) == 0, ATC_ENTRIES);
     prefetch();
 }
@@ -241,7 +274,9 @@ template <int MODEL> void Core<MODEL>::opPtest(uint16_t op, uint16_t w) {
     uint16_t status;
     if (level == 0) {
         if (ttMatch(tt0_, la, fc, write, false) || ttMatch(tt1_, la, fc, write, false)) {
-            status = mmu::SR_T;
+            status = mmu::SR_T; // on the 68EC030: AC, the same bit
+        } else if (model_ == Model::M68EC030) {
+            status = 0;
         } else {
             const int i = atcFind(la, fc);
             const uint32_t d = i < ATC_ENTRIES ? atcData_[i] : 0;
@@ -250,7 +285,7 @@ template <int MODEL> void Core<MODEL>::opPtest(uint16_t op, uint16_t w) {
             else status = (uint16_t)(((d & ATC_WP) ? mmu::SR_W : 0) | ((d & ATC_M) ? mmu::SR_M : 0));
         }
     } else {
-        MmuProbe probe = {level, 0, 0, 0};
+        MmuProbe probe = {level, 0, 0, 0, false};
         searchCaught(la, fc, write, &probe);
         status = (uint16_t)(probe.status | probe.tables);
         if (w & 0x100) a_[(w >> 5) & 7] = probe.last;
@@ -285,6 +320,15 @@ template <int MODEL> bool Core<MODEL>::ttMatch(uint32_t tt, uint32_t la, int fc,
 }
 
 template <int MODEL> uint32_t Core<MODEL>::translateSlow(uint32_t la, int fc, bool write, bool rmw) {
+    if (!rmw) {
+        const int k = knownEntry(la, fc, write ? xlatWrite_ : xlatRead_);
+        if (k >= 0) {
+            atcUsed_ |= (uint32_t)1 << k;
+            const uint32_t d = atcData_[k], offset = ((uint32_t)1 << ((tc_ >> 20) & 15)) - 1;
+            xlatCi_ = (d & ATC_CI) != 0;
+            return (d & ~offset) | (la & offset);
+        }
+    }
     // TTx: CIOUT is the OR of the CI bits of the registers that match (UM30 9-16)
     const bool t0 = ttMatch(tt0_, la, fc, write, rmw), t1 = ttMatch(tt1_, la, fc, write, rmw);
     xlatCi_ = (((t0 ? tt0_ : 0) | (t1 ? tt1_ : 0)) & TT_CI) != 0;
@@ -297,8 +341,73 @@ template <int MODEL> uint32_t Core<MODEL>::translateSlow(uint32_t la, int fc, bo
     atcUsed_ |= (uint32_t)1 << i;
     const uint32_t d = atcData_[i];
     if ((d & ATC_B) || (wr && (d & ATC_WP))) busError(la, write, fc);
+    learnEntry(i, la, fc);
     xlatCi_ = (d & ATC_CI) != 0;
     return (d & page) | (la & ~page);
+}
+
+// ---- the fast path (at the top of this file)
+
+// The place in atcHint_ of the page of la in the space fc
+inline int hintOf(uint32_t la, int fc, int pageShift) {
+    return (int)(((la >> pageShift) ^ ((uint32_t)fc << 3)) & (CpuCore::ATC_HINTS - 1));
+}
+
+// The entry for la in the space fc if it is known to be one of entries (xlatRead_ and the others), or -1. With TC.E = 0
+// none is known
+template <int MODEL> YAC68K_HOT int Core<MODEL>::knownEntry(uint32_t la, int fc, uint32_t entries) const {
+    const int shift = (int)(tc_ >> 20) & 15;
+    const int i = atcHint_[hintOf(la, fc, shift)];
+    const uint32_t key = (la & 0xffffff00u) | (uint32_t)fc << 1 | ATC_V;
+    if (((atcTag_[i] ^ key) & ((0xffffffffu << shift) | 0xf)) != 0 || !((entries >> i) & 1)) return -1;
+    return i;
+}
+
+// The number of the class that cyclePage() gave (0 without an extension block)
+template <int MODEL> uint8_t Core<MODEL>::classOf(const CycleClass& c) const {
+    int n = 0;
+    while (c.waits && c.waits != ext()->classWaits[n]) n++;
+    return (uint8_t)n;
+}
+
+// Entry i, which has no B, has just translated an access to la in the space fc: note what holds for the next ones. From
+// the registers as they are now: a Bus callback in the search may have changed them
+template <int MODEL> void Core<MODEL>::learnEntry(int i, uint32_t la, int fc) {
+    const uint32_t bit = (uint32_t)1 << i, d = atcData_[i];
+    forgetEntries(bit);
+    if (!(tc_ & TC_E) || xlatOff_) return;
+    atcHint_[hintOf(la, fc, (int)(tc_ >> 20) & 15)] = (uint8_t)i;
+    if (!ttMatch(tt0_, la, fc, false, false) && !ttMatch(tt1_, la, fc, false, false)) xlatRead_ |= bit;
+    if ((d & (ATC_M | ATC_WP)) == ATC_M && !ttMatch(tt0_, la, fc, true, false) && !ttMatch(tt1_, la, fc, true, false))
+        xlatWrite_ |= bit;
+    const uint32_t pa = d & mmu::pageBits(tc_);
+    CycleClass c;
+    uint8_t* const p = cyclePage(pa, fc, false, c);
+    if (!p || (c.width != 0 && c.width != 32)) return;
+    atcHost_[i] = p + (pa & 0xffff);
+    atcClass_[i] = classOf(c);
+    hostRead_ |= xlatRead_ & bit;
+    if (cyclePage(pa, fc, true, c) == p) hostWrite_ |= xlatWrite_ & bit;
+}
+
+// The host memory of an operand of S bytes that lies in a page known to be a fast page, with its bus cycles counted and
+// the history bit set; nullptr: the access goes the long way. xlatCi_ is not set: who needs it calls translate()
+template <int MODEL>
+template <int S>
+YAC68K_HOT uint8_t* Core<MODEL>::hostOperand(uint32_t addr, int fc, bool write) {
+    const uint32_t last = ((uint32_t)1 << ((tc_ >> 20) & 15)) - 1, offset = addr & last;
+    const int i = knownEntry(addr, fc, write ? hostWrite_ : hostRead_);
+    if (i < 0 || offset + S - 1 > last) return nullptr;
+    atcUsed_ |= (uint32_t)1 << i;
+    const CycleClass c = {32, extMem_ ? ext()->classWaits[atcClass_[i]] : nullptr, 0, 0};
+    const int n = 4 - (int)(addr & 3); // to the end of the long word
+    if (n < S) {
+        chargeCycle(c, n, write);
+        chargeCycle(c, S - n, write);
+    } else {
+        chargeCycle(c, S, write);
+    }
+    return atcHost_[i] + offset;
 }
 
 // Whether a read of la in the space fc that hits in a cache must not use the hit: the address is translated by an ATC
@@ -309,6 +418,44 @@ template <int MODEL> bool Core<MODEL>::atcBlocks(uint32_t la, int fc) const {
     if (!(tc_ & TC_E) || ttMatch(tt0_, la, fc, false, false) || ttMatch(tt1_, la, fc, false, false)) return false;
     const int i = atcFind(la, fc);
     return i < ATC_ENTRIES && (atcData_[i] & ATC_B) != 0;
+}
+
+// Cpu::translate(): what translateSlow() would do now for a read or a write, without the bus and without a change. The
+// table search is that of PTEST, with descriptors from peekLong(). Its U and M are not written: if tables overlap so
+// that a search reads a descriptor that it has changed itself, the result can differ
+template <int MODEL> void Core<MODEL>::translateOnly030(uint32_t la, int fc, bool write, Translation& t) const {
+    const bool t0 = ttMatch(tt0_, la, fc, write, false), t1 = ttMatch(tt1_, la, fc, write, false);
+    if (t0 || t1) {
+        t.source = TranslationSource::Transparent;
+        if (((t0 ? tt0_ : 0) | (t1 ? tt1_ : 0)) & TT_CI) t.cacheMode = CacheMode::Noncachable;
+        return;
+    }
+    if (!(tc_ & TC_E)) return;
+    const int i = atcFind(la, fc);
+    uint32_t d = i < ATC_ENTRIES ? atcData_[i] : 0;
+    if (i < ATC_ENTRIES && !(write && (d & (ATC_M | ATC_WP | ATC_B)) == 0)) {
+        t.source = TranslationSource::Atc;
+        if (d & ATC_B) t.fault = TranslationFault::FailedBefore;
+    } else {
+        t.source = TranslationSource::Tables;
+        MmuProbe probe = {7, 0, 0, 0, false}; // no search has more than 6 descriptors
+        d = searchTables(PeekWalk{this}, la, fc, write, &probe);
+        t.supervisorOnly = probe.supervisor;
+        if (probe.status & mmu::SR_B) t.fault = TranslationFault::Unreadable;
+        else if (probe.status & mmu::SR_L) t.fault = TranslationFault::Limit;
+        else if (probe.status & mmu::SR_I) t.fault = TranslationFault::Invalid;
+        else if (probe.status & mmu::SR_S) t.fault = TranslationFault::Supervisor;
+    }
+    if (t.fault != TranslationFault::None && t.fault != TranslationFault::Supervisor) {
+        t.physical = 0;
+        t.supervisorOnly = false;
+        return;
+    }
+    const uint32_t page = mmu::pageBits(tc_);
+    t.physical = (d & page) | (la & ~page);
+    t.writeProtected = (d & ATC_WP) != 0;
+    if (d & ATC_CI) t.cacheMode = CacheMode::Noncachable;
+    if (write && t.writeProtected && t.fault == TranslationFault::None) t.fault = TranslationFault::WriteProtected;
 }
 
 // The entry for a new translation: an invalid one first, otherwise the first from atcNext_ on whose history bit is
@@ -331,6 +478,7 @@ template <int MODEL> int Core<MODEL>::atcLoad(uint32_t la, int fc, bool wr, int 
     const uint32_t data = searchCaught(la, fc, wr);
     atcTag_[slot] = (la & 0xffffff00u) | (uint32_t)fc << 1 | ATC_V;
     atcData_[slot] = data;
+    forgetEntries((uint32_t)1 << slot);
     if (data & ATC_B) atcBad_ |= (uint32_t)1 << slot;
     else atcBad_ &= ~((uint32_t)1 << slot);
     return slot;
@@ -348,7 +496,7 @@ template <int MODEL> uint32_t Core<MODEL>::searchCaught(uint32_t la, int fc, boo
         if (probe) probe->status = mmu::SR_B | mmu::SR_I;
     } else {
         inWalk_ = true;
-        data = searchTables(la, fc, wr, probe);
+        data = searchTables(BusWalk{this}, la, fc, wr, probe);
         inWalk_ = false;
     }
     if (walkLocked_) walkLocked_ = false, bus_->busLock(false);
@@ -366,7 +514,10 @@ template <int MODEL> uint32_t Core<MODEL>::atcBits(uint32_t pd, bool wp) {
 // The table search for la in the space fc (wr: a write or read-modify-write access). Returns the ATC entry's data.
 // With a probe (PTEST), it writes nothing, stops after probe->level descriptors and leaves the MMUSR bits in the probe.
 // Kept out of searchCaught(), whose setjmp a bus error returns to: no local variable here is used after it
-template <int MODEL> uint32_t Core<MODEL>::searchTables(uint32_t la, int fc, bool wr, MmuProbe* probe) {
+// walk: the accesses, those of a bus (BusWalk) or of translateOnly030() (PeekWalk), whose reads can fail
+template <int MODEL>
+template <class WALK>
+uint32_t Core<MODEL>::searchTables(WALK walk, uint32_t la, int fc, bool wr, MmuProbe* probe) const {
     const uint32_t tc = tc_;
     const uint32_t page = mmu::pageBits(tc);
     const int is = (tc >> 16) & 15;
@@ -413,8 +564,8 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables(uint32_t la, int fc, boo
         }
         uint32_t pa = addr + index * (uint32_t)size;
         if (probe) probe->tables++;
-        uint32_t d = walkRead(pa);
-        uint32_t lo = size == 8 ? walkRead(pa + 4) : d;
+        uint32_t d, lo;
+        if (!walk.read(pa, size, d, lo)) return end.fault(mmu::SR_B);
         if (probe) probe->last = pa;
         if ((d & 3) == 0) return end.fault(0);
         const bool last = ti[x + 1] == 0;
@@ -424,18 +575,18 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables(uint32_t la, int fc, boo
             size = (d & 3) == 2 ? 4 : 8;
             pa = lo & 0xfffffffcu;
             if (probe) probe->tables++;
-            d = walkRead(pa);
-            lo = size == 8 ? walkRead(pa + 4) : d;
+            if (!walk.read(pa, size, d, lo)) return end.fault(mmu::SR_B);
             if (probe) probe->last = pa;
             if ((d & 3) != 1) return end.fault(0);
         }
         wp = wp || (d & mmu::WP);
         s = s || (size == 8 && (d & mmu::S));
+        if (probe) probe->supervisor = s;
         const bool denied = user && s;
         if ((d & 3) == 1) {
             // A page descriptor: at the last level a normal one, above it an early termination (UM30 9-33)
             const uint32_t nd = d | mmu::U | (wr && !wp && !denied ? (uint32_t)mmu::M : 0u);
-            if (!probe && !denied && nd != d) walkWrite(pa, nd);
+            if (!probe && !denied && nd != d) walk.write(pa, nd);
             if (!last && size == 8 && mmu::outOfLimit(d, mmu::field(la, used, ti[x + 1])))
                 return end.fault(mmu::SR_L);
             if (denied && !probe) return ATC_B;
@@ -445,7 +596,7 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables(uint32_t la, int fc, boo
             return end.good((phys & page) | atcBits(nd, wp), denied, wp, d);
         }
         // A table descriptor
-        if (!probe && !denied && !(d & mmu::U)) walkWrite(pa, d | mmu::U);
+        if (!probe && !denied && !(d & mmu::U)) walk.write(pa, d | mmu::U);
         if (probe && probe->tables == probe->level) return end.good(0, denied, wp, 0);
         limit = size == 8;
         hi = d;
