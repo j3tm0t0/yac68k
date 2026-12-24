@@ -152,6 +152,14 @@ cd build && ctest
   that have it) and with T1 and T0, but for the instructions that have no function yet; MOVEC with every code and bit,
   reset, `set68040()` and `setModel()`, the MMU registers, exception frames, address errors, RTE, interrupts, the split
   of misaligned operands, CAS, CAS2, MOVES and BKPT
+- `m68060_registers_test` and `m68060_exceptions_test` (with `YAC68K_WITH_68060`): the MC68060 as a model, written from
+  the M68060 User's Manual by an author who did not know the code. The first: MOVEC with every code and bit in both
+  modes, every value of the SR by each way to write it, the one supervisor stack pointer, reset, the PCR's revision,
+  `set68060()` and `setModel()`, the get and set functions and the saved state. The second: the frames `$0` and `$2` of
+  every exception, RTE of all 16 formats, address errors, every first word with trace, interrupts (none before the
+  first instruction of a handler), the order of exceptions, the line F words, every other first word against the 68040
+  (in builds that have it), BKPT, CAS, MOVES and the split of misaligned operands. Both list their choices, and what they leave out
+  because the manual does not say it or because it comes later: frames `$3` and `$4` are only read, by RTE
 - `m68040_access_error_test` (with `YAC68K_WITH_68040`): bus errors of the 68040, written from the M68040 User's Manual
   by an author who did not know the code. Each data access of every opcode (several extension words, both modes, traced
   too), of the FPU's instructions and of tables of cases with known accesses fails in turn; a handler does the

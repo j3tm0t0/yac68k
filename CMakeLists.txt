@@ -237,6 +237,17 @@ if(YAC68K_BUILD_TESTS)
     target_link_libraries(yac68k_m68040_fpu_core_test PRIVATE yac68k::yac68k yac68k::fpu_040)
     add_test(NAME m68040_fpu_core_test COMMAND yac68k_m68040_fpu_core_test)
   endif()
+  if(YAC68K_WITH_68060)
+    # The MC68060 as a model, written from its manual alone: MOVEC, SR, reset, setModel(); frames, RTE, trace, interrupts
+    foreach(t registers_test exceptions_test)
+      add_executable(yac68k_m68060_${t} tests/m68060/${t}.cpp)
+      target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::yac68k)
+      if(YAC68K_WITH_68040)
+        target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::fpu_040) # M68040Fpu, to compare with a 68040
+      endif()
+      add_test(NAME m68060_${t} COMMAND yac68k_m68060_${t})
+    endforeach()
+  endif()
   if(YAC68K_WITH_68020)
     # The programming model of the MC68020: SR, the stack pointers, control registers, reset, saving the state
     add_executable(yac68k_m68020_registers_test tests/m68020/registers_test.cpp)
