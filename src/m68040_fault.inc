@@ -163,7 +163,7 @@ template <int MODEL> void Core<MODEL>::addWrite040(uint32_t addr, int size, uint
     }
     M68040Unit::Access& a = u.writes_[writeFaults_ ? 1 : 0];
     a.addr = addr;
-    a.value = size == 4 ? v : v & ((1u << (8 * size)) - 1);
+    a.value = size >= 4 ? v : v & ((1u << (8 * size)) - 1);
     a.size = (uint8_t)size;
     a.fc = (uint8_t)fc;
     a.write = true;
