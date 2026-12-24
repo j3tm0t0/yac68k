@@ -5581,6 +5581,20 @@
 + noTrace_ = true;
 @ m68020/coprocessor_dialog_test
 
+[68020 coprocessor: an exception that the coprocessor starts does not save S, M and the trace bits]
+- const uint16_t old = getSR();
+- saveSys();
+- setSupervisor(true);
+- tflag_ = t0flag_ = false;
+- idle(4);
+- if (format == 9) {
++ const uint16_t old = getSR();
++ setSupervisor(true);
++ tflag_ = t0flag_ = false;
++ idle(4);
++ if (format == 9) {
+@ m68020/fault_sweep_test
+
 [68020 coprocessor: supervisor check lets the user state through]
 - if (!sflag_) {
 -     copWrite(0x02, 2, 1);

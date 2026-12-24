@@ -142,6 +142,7 @@ template <int MODEL> void Core<MODEL>::copTake(int vector, int format) {
     const uint32_t scan = pc_ + 2;
     setFaultPc(pc_);
     const uint16_t old = getSR();
+    saveSys(); // a bus error on the frame or the vector puts S, M and the trace bits back (src/m68020_fault.inc)
     setSupervisor(true);
     tflag_ = t0flag_ = false;
     idle(4);
