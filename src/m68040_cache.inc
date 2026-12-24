@@ -129,13 +129,16 @@ template <int MODEL> void Core<MODEL>::pushFault040() {
     if (!inGroup0_) { // otherwise the CPU halts
         noteAccess040(u.pushAddr_, u.pushSize_, 0, 0, true);
         u.access_.why = M68040Unit::PUSH;
+        for (int n = 0; n < 4; n++) u.failedPush_[n] = u.push_[n];
     }
     group0(2, u.pushAddr_, true, FC_SUPER_DATA);
 }
 
 // A push failed in a write of an instruction that goes on: its first write fault
 template <int MODEL> void Core<MODEL>::addPush040() {
-    addWrite040(unit040_->pushAddr_, unit040_->pushSize_, 0, 0, M68040Unit::PUSH);
+    M68040Unit& u = *unit040_;
+    for (int n = 0; n < 4; n++) u.failedPush_[n] = u.push_[n];
+    addWrite040(u.pushAddr_, u.pushSize_, 0, 0, M68040Unit::PUSH);
 }
 
 // Before the first cycle of TAS, inside the lock: its line leaves the data cache

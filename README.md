@@ -546,9 +546,10 @@ bool start040(m68k::Cpu& cpu) {
 - Caches (UM40 section 4): instructions and data, 4 Kbytes each, 4 lines of 16 bytes per set, physical addresses, with
   the cache modes of the MMU. **Not complete without CINV and CPUSH** (line F exceptions so far, #167): an operating
   system that uses copyback pages cannot run yet, and only a change of the model empties the instruction cache.
-  - Line fills and pushes call `read32()` and `write32()` four times. With copyback, memory has old data until a line
-    is pushed; `Cpu::hasDirtyCacheLines()` says whether there is any. A change of the memory by your program is not
-    seen by the caches, as by a device without bus snooping on the chip.
+  - On the Bus, a line fill calls `read32()` four times, a push `write32()` once, for a single dirty long word, or
+    four times. With copyback, memory has old data until a line is pushed; `Cpu::hasDirtyCacheLines()` says whether
+    there is any. A change of the memory by your program is not seen by the caches, as by a device without bus
+    snooping on the chip.
   - The cache inhibit input (TCI) is `BusClass::cacheInhibit` or `Bus::cacheInhibit()`, asked once before a line fill.
   - A `Cpu` that becomes a 68040 has empty caches; a reset leaves the contents (UM40 4-5).
 
@@ -571,10 +572,11 @@ bool start040(m68k::Cpu& cpu) {
     copyback write then goes to memory. If its own long word fails, it is a failed write.
   - A push that fails gives an access error with TT and TM 0, the physical address (of a line, its first byte) and the
     data in PD0 to PD3 (UM40 8-29). A read, or a write of MOVEM, MOVEP or an FP instruction, runs again after RTE.
-    Another write is complete, unless it is to follow the push: then it is in write-back 3. In a table search the push
-    is a bus error of the search, and the line stays dirty. The frame can lie on the line that failed, if that was
-    data below the stack pointer; the core does not look for it. The handler must not write the bytes that its own
-    frame covers (UM40 8-31 calls the error "normally" fatal).
+    Another write is complete, unless it is to follow the push: then it is in write-back 3. So is the rest of a bit
+    field of 5 bytes, if the push was for the first part; a rest of 3 bytes is a long word with the byte before it. In
+    a table search the push is a bus error of the search, and the line stays dirty. The frame can lie on the line that
+    failed, if that was data below the stack pointer; the core does not look for it. The handler must not write the
+    bytes that its own frame covers (UM40 8-31 calls the error "normally" fatal).
 - PFLUSH and PTEST (PRM 6-35, 6-70). Both fetch the next words again, as MOVEC to an MMU register. Choices:
   - With DFC 0, 3, 4 or 7 PTEST and the forms of PFLUSH with An do nothing.
   - PTEST with a matching transparent translation register sets T and R in the MMUSR and flushes the entry of the
@@ -790,10 +792,11 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 - The fast page tables and the Bus pointer are not part of the state. Neither are the MMU registers of the 68030 and the
   68040, and a 68040 state loads only into a `Cpu` that has its two objects ([CPU model](#cpu-model)).
 - **The caches of the 68040 are not in the state yet** (#170). Data in dirty lines, which is not in memory, is lost if
-  you save the CPU and the memory while `hasDirtyCacheLines()` is true. `loadState()` leaves the caches of a `Cpu` that
-  is a 68040 as they are, with lines from after the state was saved: change to another model first
-  (`setModel(m68k::Model::M68000)`), then `loadState()` starts with empty caches. The pages of the program have to be
-  write-through or noncachable, or the data cache off, for states that can be loaded at any time.
+  you save the CPU and the memory while `hasDirtyCacheLines()` is true. `loadState()` leaves the caches of a `Cpu`
+  that is a 68040 as they are, with lines from after the state was saved: change to another model first
+  (`setModel(m68k::Model::M68000)`), then `loadState()` starts with empty caches. For states that can be saved at any
+  time, the pages of the program have to be write-through or noncachable, or the data cache off from the start:
+  turning it off later leaves dirty lines behind.
 - `saveState()` sets `version` to `m68k::CpuState::VERSION` (5) and `model` to the current model. `loadState()`
   accepts versions 4 (1.0.0, a 68000 or 68010 state; the fields that 5 adds are taken as 0) and 5. It returns false
   and changes nothing if the version is another one, the build does not have the model, or a value is out of range

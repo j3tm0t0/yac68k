@@ -76,6 +76,7 @@ template <int MODEL> bool Core<MODEL>::translate040(uint32_t la, int fc, bool wr
     if (space == 0 || space == 3) return true;
     M68040Unit& u = *unit040_;
     mode = M68040Unit::WRITE_THROUGH; // without translation (UM40 4-6)
+    if (!translate040_) return true;
     if (const uint32_t t = matchTtr040(la, fc)) {
         mode = (t >> 5) & 3;
         return !(write && (t & mmu040::W));

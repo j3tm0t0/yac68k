@@ -264,7 +264,14 @@ template <int MODEL> void Core<MODEL>::bfWrite040(uint32_t addr, int n, uint64_t
     if (whyByte) { // the long word is written
         if (!writeField040(pa[0], high, first, mode[0])) addWrite040(addr, 4, high, fc);
         addWrite040(second, 1, lo & 0xff, fc, writeFaults_ ? (uint8_t)0 : whyByte);
-    } else if (why || !writeField040(pa[0], high, first, mode[0]) || !writeField040(pa[1], lo, 5 - first, mode[1])) {
+        return;
+    }
+    const bool firstDone = !why && writeField040(pa[0], high, first, mode[0]);
+    if (firstDone && writeFaults_) { // a push failed: the rest is write-back 3; 3 bytes with the one before them
+        const int size = first == 2 ? 4 : 5 - first;
+        return addWrite040(addr + (uint32_t)(5 - size), size, lo, fc);
+    }
+    if (!firstDone || !writeField040(pa[1], lo, 5 - first, mode[1])) {
         const bool longDone = !why && !((unit040_->cycleAddr_ ^ (addr + 4)) & 0xfff);
         if (!longDone) addWrite040(addr, 4, (uint32_t)(v >> 8), fc, why);
         addWrite040(addr + 4, 1, lo & 0xff, fc);
@@ -387,7 +394,7 @@ void Core<MODEL>::accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const
         frame[11] = lane ? left >> lane | left << (32 - lane) : left;
     }
     if (a.why & M68040Unit::PUSH) // PD0 to PD3
-        for (int i = 0; i < 4; i++) frame[11 + i] = unit040_->push_[i];
+        for (int i = 0; i < 4; i++) frame[11 + i] = unit040_->failedPush_[i];
     unit040_->access_.why = 0;
     const uint32_t sp = a_[7] -= 60;
     for (int i = 0; i < 15; i++) writeRestart<4>(sp + 4 * (uint32_t)i, frame[i]);
