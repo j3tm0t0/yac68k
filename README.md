@@ -83,6 +83,8 @@ Complete programs, built and run by `ctest`:
   that finishes with the same result and cycle count.
 - [examples/m68020.cpp](examples/m68020.cpp): the MC68020 ([MC68020](#mc68020)) with a Bus of 32-bit cycles, a
   scaled index and a bit field instruction, run with the instruction cache off and on.
+- [examples/m68020_fpu.cpp](examples/m68020_fpu.cpp): the MC68020 with an MC68881 ([FPU](#an-fpu-for-the-68020)), its
+  execution times, and the line F exception when there is no FPU.
 - [examples/m68030.cpp](examples/m68030.cpp): the MC68030 ([MC68030](#mc68030)) with its MMU and caches, and
   `Cpu::translate()`.
 - [examples/m68040.cpp](examples/m68040.cpp): the MC68040 ([MC68040](#mc68040)) with its MMU, a copyback cache, a device
@@ -583,6 +585,34 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
     then answers the empty / reset format ($00xx): step M6 of UM Figure 7-18 (7-24) does not say which of the two
     format words it tests (a choice).
 
+#### An FPU for the 68020
+
+The 68020 has no FPU of its own, and `Cpu` has no setting for one: the FPU is there if your `Bus` has one. `Mc68881`
+([MC68881](#mc68881)) is an MC68881 or MC68882. Forward the two CPU space functions to it, and the CPU executes FPU
+instructions, FSAVE and FRESTORE included, also as a 68030:
+
+```cpp
+#include "yac68k/m68k.h"
+#include "yac68k/mc68881.h" // link yac68k::mc68881 too
+
+struct Board : m68k::Bus {
+    m68k::Mc68881 fpu; // or fpu{m68k::FpuModel::MC68882}
+    bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override { return fpu.cpuSpaceRead(a, size, v); }
+    bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override { return fpu.cpuSpaceWrite(a, size, v); }
+    // read8(), read16(), write8(), write16() as for every Bus
+};
+```
+
+- The FPU answers coprocessor ID 1 only, and returns false for everything else in CPU space. A Bus that has more there
+  (breakpoint cycles, another coprocessor) looks at the address, or goes on when the FPU returns false.
+- Without an FPU (the functions return false, the default) its instructions are line F exceptions, vector 11.
+- Call `fpu.reset()` when the machine is reset; the RESET instruction does not reach it.
+- The state of the FPU is not in `CpuState`: save it with `Mc68881::saveState()` beside that of the `Cpu`.
+- An instruction takes only the clocks of its bus cycles, unless you call `fpu.setTiming(true)` and pass the time that
+  goes by with `addCycles()` ([docs/fpu.md](docs/fpu.md#on-the-bus-of-a-68020)).
+
+[examples/m68020_fpu.cpp](examples/m68020_fpu.cpp) is a complete program, with the execution times and without an FPU.
+
 #### Choices of the 68020
 
 Where the manuals say nothing or contradict each other, and the results of instructions that they leave undefined.
@@ -945,8 +975,8 @@ bool start040(m68k::Cpu& cpu) {
 ```
 
 - `set68040()` works on every other model, also in a build without the 68040; `nullptr` takes an object away.
-  `loadState()` of a 68040 state needs the objects too. A change to the 68040 sets them to their state after power-on, a
-  change to another model leaves them attached.
+  `loadState()` needs them too: both for a 68040 state, only the `M68040Unit` for one of a 68LC040 or 68EC040. A change
+  to the 68040 sets them to their state after power-on, a change to another model leaves them attached.
 - The FPU is in a library of its own: link `yac68k::fpu_040`, or add `YAC68K_FPU_040_SOURCES` (`YAC68K_FPU_040_SRCS`
   with Make) to your sources.
 
@@ -986,9 +1016,10 @@ A `Bus` for the [68020](#the-bus-of-the-68020) with 32-bit memory works. What is
   register: only then does the CPU read just the operand. The TCI input (`BusClass::cacheInhibit` = 2, or
   `Bus::cacheInhibit()`) keeps the line out of the cache, so that each read reaches the device, but all four long
   words are read.
-- **Reads and writes can be missing, or come later.** A read that hits makes no call, nor does a write that hits on a
-  copyback page: that data reaches the `Bus` only when its line is pushed. A device that uses the memory directly has
-  to say so: see [the caches](#the-caches-of-the-68040-and-snooping).
+- **Reads and writes can be missing, or come later.** While the data cache is on, a read that hits
+  makes no call, and a write to a copyback page (without TCI) makes no write call: that data reaches the `Bus` only
+  when its line is pushed. A device that uses the memory directly has to say so: see
+  [the caches](#the-caches-of-the-68040-and-snooping).
 - Operands with a PC-relative address are data for the Bus too, function codes 1 and 5 (UM40 8-28), and so
   are the two vectors of reset (UM40 8-4).
 - MOVES: function codes 2 and 6 become 1 and 5. 0, 3, 4 and 7 go to `read8()`, `write8()` and so on as they are, never
@@ -1104,7 +1135,8 @@ bus cycle happens.
     memory was written since. To set it later without that, call `cacheSnoopRead(0, 0xffffffff)` and then
     `cacheSnoopWrite(0, 0xffffffff)` first; go on only if both return true. A change of the model keeps it between the
     68020, the 68030 and the 68040.
-  - The caches cost host time: programs run 2 to 4 times as long as without them, or with CDIS.
+  - The caches cost host time: in the measurement of #237, programs took 2.2 to 3.8 times as many host
+    instructions as with the caches off.
   - The cache inhibit input (TCI) is `BusClass::cacheInhibit` or `Bus::cacheInhibit()`, asked once before a line fill
     (not for an access through a fast page).
   - A `Cpu` that becomes a 68040 has empty caches, and so has one after `loadState()`; a reset leaves the contents
