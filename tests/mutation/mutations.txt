@@ -3819,3 +3819,8 @@
 + addWrite040(to, 16, 0, fc, M68040Unit::LINE);
 + }
 @ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 and CPUSH take no time for their writes]
+- total = 3 * (int64_t)(t.reads + t.writes + t.fetchCycles);
++ total = 3 * (int64_t)(t.reads + t.fetchCycles);
+@ m68040/cache_ops_test
