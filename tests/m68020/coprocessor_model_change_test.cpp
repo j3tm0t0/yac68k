@@ -109,7 +109,7 @@ int main() {
             CHECK(t.model == from && t.copState == s.copState, "%d state into %d: still waiting", (int)from, (int)to);
             bus.answer(kResponse, {DONE});
             b.step();
-            CHECK(commandWrites() == 1 && b.pc() == CODE + 4, "%d state into %d: goes on (pc %08x)", (int)from,
+            CHECK(bus.finished() && commandWrites() == 1 && b.pc() == CODE + 4, "%d state into %d: goes on (pc %08x)", (int)from,
                   (int)to, b.pc());
             if (to == from) continue;
             // b is idle now; a still waits on `from`. A state of `to` without a dialog

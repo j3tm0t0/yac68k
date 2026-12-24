@@ -738,7 +738,8 @@ public:
 
     // The extension block of the MC68020, MC68EC020 and MC68030 (README, "CPU model"): bus classes (port width and wait
     // states per 64 KB page) and fast pages above the first 16 MB. Optional: without it the CPU asks Bus::portWidth()
-    // for each bus cycle, adds no wait states, and has fast pages only below 16 MB. The 68000 and 68010 ignore it.
+    // for each bus cycle (but a fast page, a 32-bit port), adds no wait states, and has fast pages only below 16 MB.
+    // The 68000 and 68010 ignore it.
     // The memory comes from the user and must stay valid while it is set: at least extensionSize(n) bytes, aligned
     // for a pointer, with n detail blocks (0 to 127) for 16 MB areas above the first. The CPU never allocates or frees
     // it. The block is configuration, not part of CpuState, and stays set across setModel().
