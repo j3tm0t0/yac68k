@@ -837,6 +837,55 @@
 - if (c.transfer == kControlIn) trap_ = kFrameNull;
 @ fpu_040_test
 
+# What the support software of the MC68040 needs from the frames (M13.16)
+
+[MC68040 FP software: the first long word of a packed source at another place]
+- state_.fptemp.mant = data[0];
++ state_.fptemp.mant = (uint64_t)data[0] << 32;
+@ m68040/fp_software_test
+
+[MC68040 FP software: FSAVE without bit 15 of the exponent]
+- bit(s.wbte15, kWbte15);
++ 0;
+@ m68040/fp_software_test
+
+[MC68040 FP software: FSAVE without the sticky bit]
+- bit(s.guard, kWbtm1) | bit(s.round, kWbtm0) |
+- bit(s.sticky, kSbit);
++ bit(s.guard, kWbtm1) | bit(s.round, kWbtm0);
+@ m68040/fp_software_test
+
+[MC68040 FP software: only E1 makes an exception pending after FRESTORE]
+- if (!s.e1 && !s.e3) return kNoException;
++ if (!s.e1) return kNoException;
+@ m68040/fp_software_test
+
+[MC68040 FP software: OVFL and UNFL are only pending after FRESTORE if they are enabled]
+- uint8_t always = kOvfl | kUnfl;
+- const bool toInteger
++ uint8_t always = 0;
++ const bool toInteger
+@ m68040/fp_software_test
+
+[MC68040 FP software: FRESTORE exchanges the operands]
+- s.fptemp = get(w + 7);
+- s.etemp = get(w + 10);
++ s.fptemp = get(w + 10);
++ s.etemp = get(w + 7);
+@ m68040/fp_software_test
+
+[MC68040 FP software: FMOVE of a packed or denormalized number traps before it]
+- trap(kFrameBusy, kVectorUnsupportedType, true);
+- return kVectorUnsupportedType;
++ trap(kFrameBusy, kVectorUnsupportedType, true);
++ return kNoException;
+@ m68040/fp_software_test
+
+[MC68040 FP software: FMOVE of the largest negative integer does not trap]
+- if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= kOperr;
++ if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= 0;
+@ m68040/fp_software_test
+
 [68010 frame below MOVEM to -(A7): long transfers counted as words]
 - return n * ((op & 0x40) ? 4 : 2);
 + return n * 2;
