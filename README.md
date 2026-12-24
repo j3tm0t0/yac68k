@@ -844,9 +844,10 @@ bool start060(m68k::Cpu& cpu) {
   - An address error is as on the 68040: frame $2 with the PC of the instruction and the address with bit 0 cleared.
   - An access error (a bus error or a fault of the MMU) writes frame $4 with the logical address and the fault status
     long word (UM60 8-21 to 8-24). The address is the operand's first byte, whichever of its bus cycles failed, and the
-    first word of the instruction for an extension word (UM60 8-22). An instruction word that could not be fetched counts
-    when it is used, with the PC of its own instruction (UM60 5-12, 8-21). The registers and the condition codes are those of before the instruction, which
-    starts again after RTE. BPE and SBE are never set (no branch cache; buffered writes: #193). Choices:
+    first word of the instruction for an extension word (UM60 8-22). An instruction word that could not be fetched
+    counts when it is used, with the PC of its own instruction (UM60 5-12, 8-21). The registers and the condition codes
+    are those of before the instruction, which starts again after RTE. BPE and SBE are never set (no branch cache;
+    buffered writes: #193). Choices:
     - LK is also set for a bus error in a table search (TWE). TTR is set for each fault of an access that a
       transparent translation register matched.
     - RW is 11 for each instruction that reads an operand and writes it back, also for the fault of the write.
@@ -855,8 +856,8 @@ bool start060(m68k::Cpu& cpu) {
     - An exception whose frame or vector fails comes again after RTE, but not a trace exception.
   - No trace exception follows an exception of group 2 or 3 that the traced instruction takes (UM60 8-11).
 - Line F: PFLUSH, PLPAR, PLPAW, CINV and CPUSH with a scope other than 00, FSAVE and FRESTORE are privilege violations
-  in user mode; the last four are line F exceptions otherwise until they exist. PTEST is a line F exception (UM60 8-9; a choice, as
-  11-4 calls it an illegal instruction), and so are CINV and CPUSH with scope 00 (a choice: D-12 says "illegal
+  in user mode; the last four are line F exceptions otherwise until they exist. PTEST is a line F exception (UM60 8-9; a
+  choice, as 11-4 calls it an illegal instruction), and so are CINV and CPUSH with scope 00 (a choice: D-12 says "illegal
   instruction trap"). MOVE16, LPSTOP and the other FP instructions are line F exceptions until they exist.
 - BKPT, MOVES, CAS without a match and an odd branch target are as on the 68040.
 - Not yet: the instructions that the 68060 leaves to software (vector 61; #187), LPSTOP, the FPU, access

@@ -572,7 +572,8 @@ void testFrame() {
     // UM60 8-22: "for instruction extension word faults, this field points to the logical address of the instruction
     // opword and not the extension word"; IO, MA = 1, 1
     NAME("the third word of MOVE.L #n,D0, on another long word");
-    t.frame(runWords({0x203c, 0x1234, 0x5678, 0x4e71}, kCode + 4, 1), kCode, kMa | kIo | kR1 | kLong | kFc6 | kRe, kCode);
+    t.frame(runWords({0x203c, 0x1234, 0x5678, 0x4e71}, kCode + 4, 1), kCode, kMa | kIo | kR1 | kLong | kFc6 | kRe,
+            kCode);
     // UM60 8-23: read-modify-write "does not imply a locked sequence", with ADD D0,<ea> as the example
     NAME("ADD.W D0,(A1), the read");
     t.frame(runWords({0xd151, 0x4e71}, 0x21000, 1), kCode, kR1 | kW1 | kWordSize | kFc5 | kRe, 0x21000);
@@ -854,8 +855,8 @@ void testPrograms(int count, uint64_t seed) {
     if (failures) return;
     for (unsigned long e : p.errors) check("programs: access errors of a kind: at least 300", e >= 300, 1);
     check("programs: trace exceptions", p.traces >= 300, 1);
-    printf("  %d programs: access errors %lu instruction, %lu read, %lu write, %lu read and write\n", count, p.errors[0],
-           p.errors[1], p.errors[2], p.errors[3]);
+    printf("  %d programs: access errors %lu instruction, %lu read, %lu write, %lu read and write\n", count,
+           p.errors[0], p.errors[1], p.errors[2], p.errors[3]);
 }
 
 // Every opcode, once in pages that can be written and once in pages with W. What the instruction has read and written
