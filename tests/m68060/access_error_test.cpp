@@ -394,10 +394,93 @@ void testStatus() {
             const bool lost = part != precise;
             once("MOVE.L D1,(A0) on two pages", {0x2081}, part ? 0x01000000 : 0x00fffffe, 0x00fffffe, lost, 0x00fffffe,
                  w | kTtr | (part ? kMa : 0) | (lost ? kSbe : 0));
+            NAME("BFCHG (A0){4:32} on two pages, part %d, precise %d", part, precise);
+            t.clear();
+            t.code({0xead0, 0x0100});
+            t.r.a[0] = 0x00fffffe;
+            t.bus.device[0] = part ? 0x01000000 : 0x00fffffe;
+            t.bus.writesOnly = true;
+            t.start();
+            const m68k::Registers now = t.step();
+            t.frame(now, lost ? now.sr : 0x2700u, lost ? kCode + 4 : kCode, 0x00fffffe,
+                    w | kRead | kTtr | (part ? kMa : 0) | (lost ? kSbe : 0));
         }
     }
     t.control(esb);
     once("TAS (A0), ESB", {0x4ad0}, d, d, false, d, kLk | kRead | kWrite | tm(5) | kRe);
+}
+
+// Operands of the FPU. A double precision operand is one access with SIZE = 11 (UM 8-23) and the address of its first
+// byte (8-22). MA: beyond the next multiple of 8, so never if it is aligned. Each other long word is an access
+void testFpOperands() {
+    const uint32_t d = kData, two = kLong | kWord | tm(5);
+    const uint32_t r = kRead | two | kRe, w = kWrite | two | kWe;
+    m68k::M68060FpuRegisters f;
+    memset(&f, 0, sizeof f);
+    f.fp[0].signExp = 0x3fff;
+    f.fp[0].mant = 0x8000000000000000ull;
+    check("setRegisters() of the FPU", t.fpu.setRegisters(f), 1);
+    static const struct {
+        uint32_t offset, device;
+        bool ma;
+    } doubles[] = {{0, 0, false}, {0, 4, false}, {4, 4, false}, {4, 8, true},  {2, 2, false},
+                   {2, 4, false}, {2, 6, false}, {2, 8, true},  {1, 1, false}, {7, 7, false},
+                   {7, 8, true},  {7, 14, true}};
+    for (const auto& c : doubles) {
+        const uint32_t ma = c.ma ? kMa : 0, at = d + c.offset;
+        t.control(0);
+        once("FMOVE.D (A0),FP1", {0xf210, 0x5480}, d + c.device, at, false, at, r | ma);
+        once("FMOVE.D FP0,(A0)", {0xf210, 0x7400}, d + c.device, at, false, at, w | ma);
+        t.control(0x20000000);
+        once("FMOVE.D FP0,(A0), ESB", {0xf210, 0x7400}, d + c.device, at, true, at, w | ma | kSbe);
+        t.control(0, 0, 0x0000c040); // the same with a TTR
+        once("FMOVE.D (A0),FP1, TTR", {0xf210, 0x5480}, d + c.device, at, false, at, r | ma | kTtr);
+    }
+    t.control(0);
+    const uint32_t rl = kRead | kLong | tm(5) | kRe, wl = kWrite | kLong | tm(5) | kWe;
+    once("FMOVE.D ([A0]),FP1, the pointer", {0xf230, 0x5480, 0x0151}, d, d, false, d, rl);
+    once("FMOVE.X (A0),FP1", {0xf210, 0x4880}, d + 8, d, false, d + 8, rl);
+    once("FMOVE.X FP0,(A0)", {0xf210, 0x6800}, d + 4, d, false, d + 4, wl);
+    once("FMOVEM.X (A0),FP1", {0xf210, 0xd040}, d + 4, d, false, d + 4, rl);
+    once("FMOVEM.L (A0),FPCR/FPSR", {0xf210, 0x9800}, d + 4, d, false, d + 4, rl);
+    once("FMOVEM.L FPCR/FPSR,(A0)", {0xf210, 0xb800}, d + 4, d, false, d + 4, wl);
+
+    NAME("FMOVE.D (A0),FP1: the second page is missing");
+    for (int first = 2; first < 8; first += 2) { // bytes on the first page
+        t.clear();
+        t.bus.put(0x4000, 4, 0x4203);
+        t.bus.put(0x4004, 4, 0x4203);
+        t.bus.put(0x4200, 4, 0x4403);
+        t.bus.put(0x4400, 4, 0x9019);
+        m68k::Mmu060Registers m;
+        memset(&m, 0, sizeof m);
+        m.tc = 0x8000;
+        m.srp = 0x4000;
+        m.itt0 = 0x00ffc000;
+        m.dtt0 = 0x0000c000;
+        check("setMmu060Registers()", t.cpu.setMmu060Registers(m), 1);
+        t.code({0xf210, 0x5480});
+        t.r.a[0] = 0x02001000 - (uint32_t)first;
+        t.start();
+        const m68k::Registers now = t.step();
+        t.frame(now, 0x2700, kCode, t.r.a[0], kMa | kRead | two | 1u << 9);
+    }
+
+    // The exception of a store comes in the same instruction: a bus error on its vector is not one of the operand
+    NAME("the vector after FMOVE.D FP0,(A0) with an overflow");
+    t.control(0);
+    f.fpcr = 0x1000;
+    f.fp[0].signExp = 0x7000;
+    check("setRegisters() of the FPU", t.fpu.setRegisters(f), 1);
+    t.clear();
+    t.code({0xf210, 0x7400});
+    t.r.a[0] = kData;
+    t.bus.device[0] = 4 * 53;
+    t.start();
+    const m68k::Registers now = t.step();
+    t.frame(now, 0x2700, kCode, 4 * 53, rl);
+    memset(&f, 0, sizeof f);
+    check("setRegisters() of the FPU", t.fpu.setRegisters(f), 1);
 }
 
 // NOP, a write to a device that is not there, NOP: the test for a device that the manual proposes (UM 8-21)
@@ -586,6 +669,7 @@ void testStoreBuffer() {
 
 int main() {
     testStatus();
+    testFpOperands();
     testDevice();
     testStoreBuffer();
     for (int i = 0; i < 4; i++) testEveryAccess(i & 1, i & 2);

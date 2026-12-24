@@ -306,6 +306,11 @@ all opcodes-68060 not-executed f428-f42f,f468-f46f,f4a8-f4af,f4e8-f4ef CPUSHL
 all opcodes-68060 not-executed f430-f437,f470-f477,f4b0-f4b7,f4f0-f4f7 CPUSHP
 all opcodes-68060 not-executed f438-f43f,f478-f47f,f4b8-f4bf,f4f8-f4ff CPUSHA
 
+# On the 68060 no instruction writes an operand before an exception that comes through exception020(): the odd target of
+# BSR and JSR and the exceptions of the FPU have checks of their own. Kept for the pushes of the data cache (#194), after
+# which CHK, TRAPcc or DIVU can follow.
+all src/m68020_exc.inc never-true@023 1 if (MODEL == 6 && writeFaults_) restart060(); // src/m68060_fault.inc
+
 # PeekWalk is the walk of Cpu::translate(). Its search has a probe, so it never writes; the function is there because
 # searchTables() is a template whose other walk does.
 all src/m68k_core.h line 1 void write(uint32_t, uint32_t) const {}

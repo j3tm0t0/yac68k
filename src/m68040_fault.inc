@@ -22,7 +22,7 @@ namespace detail {
 // which; UNDO_CCR and UNDO_SYSTEM: undoCcr_, or the SR and the stack pointers are saved; UNDO_TRACE: the exception
 // being taken is a trace; UNDO_INTERRUPT: it is an interrupt; UNDO_FIELD: fieldAddr_ is the address of a bit field
 // of 5 bytes that is being read; UNDO_MOVEM: the address of a MOVEM is in movemEa_; UNDO_RESUME: that came from a frame
-// $7
+// $7; UNDO_DOUBLE (68060): fieldAddr_ is the address of a double precision operand
 
 // Before An changes in an instruction that can still start again. At most two registers do so
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::remember040(int reg) {

@@ -4526,7 +4526,7 @@
 @ m68060/mmu_test
 
 [MC68060 access error: the address of the second part of a bit field]
-- else if (undo040_ & UNDO_FIELD) addr = u.fieldAddr_;
+- else if (undo040_ & (UNDO_FIELD | UNDO_DOUBLE)) addr = u.fieldAddr_;
 @ m68060/mmu_test
 
 [MC68060 access error: no LK for a bus error in the locked accesses of a search]
@@ -6272,13 +6272,59 @@
 @ m68060/access_error_test
 
 [MC68060 access error: the second part of a write has the cache mode of the first]
-- if (buffered060(fc, u.mode_[i]))
-+ if (buffered060(fc, u.mode_[0]))
+- if (buffered060(fc, unit060_->mode_[page]))
++ if (buffered060(fc, unit060_->mode_[0]))
+@ m68060/access_error_test
+
+[MC68060 access error: a bit field on two pages is written with the cache mode of the first one]
+- writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
++ writePart060(0, u.physical_[1], (uint32_t)v, rest, fc, true);
+@ m68060/access_error_test
+
+[MC68060 access error: the address of a lost double precision operand is that of its long word]
+- unit060_->lostAddr_ = undo040_ & (UNDO_FIELD | UNDO_DOUBLE) ? unit060_->fieldAddr_ : unit060_->access_.addr;
++ unit060_->lostAddr_ = undo040_ & UNDO_FIELD ? unit060_->fieldAddr_ : unit060_->access_.addr;
 @ m68060/access_error_test
 
 [MC68060 access error: the address of a lost bit field write is that of its part]
-- unit060_->lostAddr_ = undo040_ & UNDO_FIELD ? unit060_->fieldAddr_ : unit060_->access_.addr;
-+ unit060_->lostAddr_ = unit060_->access_.addr;
+- unit060_->lostAddr_ = undo040_ & (UNDO_FIELD | UNDO_DOUBLE) ? unit060_->fieldAddr_ : unit060_->access_.addr;
++ unit060_->lostAddr_ = undo040_ & UNDO_DOUBLE ? unit060_->fieldAddr_ : unit060_->access_.addr;
+@ m68060/access_error_test
+
+[MC68060 access error: a double precision operand has SIZE = long]
+- v |= FSLW_LONG | FSLW_WORD;
++ v |= FSLW_LONG;
+@ m68060/access_error_test
+
+[MC68060 access error: MA for each later cycle of a double precision operand]
+- later = a.addr + done - u.fieldAddr_ >= 8 - (u.fieldAddr_ & 7);
++ later = a.addr + done != u.fieldAddr_;
+@ m68060/access_error_test
+
+[MC68060 access error: MA of a double precision operand by its long words alone]
+- later = a.addr + done - u.fieldAddr_ >= 8 - (u.fieldAddr_ & 7);
++ later = a.addr - u.fieldAddr_ >= 8 - (u.fieldAddr_ & 7);
+@ m68060/access_error_test
+
+[MC68060 access error: the second page of a double precision operand is not a later access]
+- : a.why & Unit040::SECOND_PAGE ? u.firstPart_
+- : 0;
++ : 0;
+@ m68060/access_error_test
+
+[MC68060 access error: FMOVEM of two control registers has SIZE = double]
+- const bool isDouble = c.length == 8 && (c.transfer == fpu::kOperandIn || c.transfer == fpu::kOperandOut);
++ const bool isDouble = c.length == 8;
+@ m68060/access_error_test
+
+[MC68060 access error: the frame of an FP exception counts as the double precision operand that was read]
+- if (MODEL == 6) undo040_ &= ~UNDO_DOUBLE;
+= equivalent: after the read only the fetches of the instruction follow, and an exception for it waits for the next FP instruction
+
+[MC68060 access error: the frame of an FP exception counts as the double precision operand that was written]
+- undo040_ &= ~UNDO_DOUBLE;
+- }
++ }
 @ m68060/access_error_test
 
 [MC68060 access error: a lost write stays pending after setRegisters()]

@@ -108,7 +108,7 @@ void Core<MODEL>::writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bo
         const uint32_t part = v >> (8 * (left - n));
         if (!tryWrite040(pa, part, n, fc, fast) && !writeFaults_) {
             writeFaults_ = 1;
-            unit060_->lostAddr_ = undo040_ & UNDO_FIELD ? unit060_->fieldAddr_ : unit060_->access_.addr;
+            unit060_->lostAddr_ = undo040_ & (UNDO_FIELD | UNDO_DOUBLE) ? unit060_->fieldAddr_ : unit060_->access_.addr;
             unit060_->lostStatus_ = faultStatus060() | FSLW_SBE;
         }
         pa += (uint32_t)n;
@@ -140,6 +140,10 @@ template <int MODEL> void Core<MODEL>::noteFetch060(bool atc) {
 // - An instruction fetch has SIZE = long
 // - A bit field in more than one byte has SIZE = long if it is not in 2 bytes; the two parts of one in 5 bytes are the
 //   first and a later access of one operand
+// - A double precision operand has SIZE = double ("the original access size"), though the core accesses it as two long
+//   words. It is misaligned if its address is not a multiple of 8; what is beyond the next one is the later access.
+//   Extended precision and packed decimal operands and FMOVEM: the manual has no size for them, so each long word is an
+//   operand
 template <int MODEL> uint32_t Core<MODEL>::faultStatus060() const {
     const M68060Unit& u = *unit060_;
     const Unit040::Access& a = u.access_;
@@ -165,7 +169,22 @@ template <int MODEL> uint32_t Core<MODEL>::faultStatus060() const {
         if (before) later = true;
         if (slow040_) v |= u.matched_[before >= u.firstPart_ ? 1 : 0];
     }
+    if (undo040_ & UNDO_DOUBLE) {
+        v |= FSLW_LONG | FSLW_WORD; // SIZE = 11
+        // The bytes of the long word in access_ before the one that failed. On the second page the difference of the
+        // physical addresses is another number, but not a small one: always a later access
+        const uint32_t done = !a.why ? u.cycleAddr_ - (slow040_ ? u.physical_[0] : a.addr)
+                              : a.why & Unit040::SECOND_PAGE ? u.firstPart_
+                              : 0;
+        later = a.addr + done - u.fieldAddr_ >= 8 - (u.fieldAddr_ & 7);
+    }
     return later ? v | FSLW_MA : v;
+}
+
+// Before the accesses to a double precision operand at addr. The caller clears UNDO_DOUBLE after them
+template <int MODEL> void Core<MODEL>::beginDouble060(uint32_t addr) {
+    unit060_->fieldAddr_ = addr;
+    undo040_ |= UNDO_DOUBLE;
 }
 
 // Frame $4 with vector 2 (UM60 8-21), and the handler
@@ -197,7 +216,7 @@ template <int MODEL> void Core<MODEL>::restart060() {
     // the opword (UM60 8-22, 8.4.4.2); MA says that it was a later bus cycle or an extension word
     uint32_t addr = u.access_.addr;
     if (fslw & FSLW_IO) addr = frameInstr_;
-    else if (undo040_ & UNDO_FIELD) addr = u.fieldAddr_;
+    else if (undo040_ & (UNDO_FIELD | UNDO_DOUBLE)) addr = u.fieldAddr_;
     if (writeFaults_) { // an earlier write of this instruction failed in the store buffer: that error comes now
         fslw = u.lostStatus_;
         addr = u.lostAddr_;

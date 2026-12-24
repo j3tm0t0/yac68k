@@ -1261,6 +1261,10 @@ bool start060(m68k::Cpu& cpu) {
     - RW is 11 for each instruction that reads an operand and writes it back, also for the fault of the write.
     - An instruction fetch has SIZE = long word.
     - A bit field in 5 bytes is one long word operand at the address of its first byte.
+    - A double precision operand has SIZE = double (8-23: "the original access size") and the address of its first byte.
+      MA is set only if this address is not a multiple of 8, for the bytes from the next multiple of 8 on. The manual
+      names no size for 12 bytes: each long word of an extended precision or packed decimal operand and of FMOVEM is an
+      operand of its own.
     - An exception whose frame or vector fails comes again after RTE, but not a trace exception.
     - When a later bus cycle of a write fails, the bytes before it are written. The instruction starts again and is not
       recoverable if it reads them: a read-modify-write, or a MOVE whose operands overlap, as on the chip (UM60 8-25,

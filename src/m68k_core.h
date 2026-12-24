@@ -558,6 +558,7 @@ public:
     // the first word of the handler halts the CPU (Figure 8-1)
     bool deferred060(uint32_t a) const { return MODEL == 6 && ((a ^ pc_) & 0xffc); }
     uint32_t faultStatus060() const;
+    void beginDouble060(uint32_t addr);
     void accessError060(uint32_t pc, uint32_t addr, uint32_t fslw);
     [[noreturn]] void restart060();
     // Bits of the FSLW (UM60 Figure 8-6); those of the translation are in mmu060
@@ -591,7 +592,8 @@ public:
     // 68040, bus errors (src/m68040_fault.inc)
     static constexpr uint32_t UNDO_COUNT = 3, UNDO_CCR = 0x1000, UNDO_SYSTEM = 0x2000, UNDO_TRACE = 0x4000,
                               UNDO_INTERRUPT = 0x8000, UNDO_FIELD = 0x10000, UNDO_MOVEM = 0x20000,
-                              UNDO_RESUME = 0x40000, UNDO_REGISTERS = 0x80000, UNDO_POINTER = 0x100000;
+                              UNDO_RESUME = 0x40000, UNDO_REGISTERS = 0x80000, UNDO_POINTER = 0x100000,
+                              UNDO_DOUBLE = 0x200000;
     static constexpr uint32_t SSW_CP = 0x8000, SSW_CU = 0x4000, SSW_CT = 0x2000, SSW_CM = 0x1000, SSW_MA = 0x800,
                               SSW_ATC = 0x400, SSW_LK = 0x200, SSW_RW = 0x100;
     void remember040(int reg);
@@ -705,7 +707,7 @@ public:
     static uint32_t fpStep040(uint16_t op, int len);
     uint32_t fpAddress040(uint16_t op, int len);
     void fpFinishAn040(uint16_t op, int len);
-    uint32_t fpRead040(uint16_t op, int len, uint32_t* data);
+    uint32_t fpRead040(uint16_t op, int len, uint32_t* data, bool isDouble = false);
     void fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data);
     void fpMovem040(uint16_t op, uint16_t word);
     bool fpPending040();
