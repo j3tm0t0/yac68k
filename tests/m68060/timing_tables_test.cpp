@@ -529,8 +529,9 @@ void testExceptions() {
         {"CHK Instruction", 2}, {"TRAPV, TRAPcc Instructions", 2}, {"Privilege Violation", 0}, {"Trace", 2},
         {"Line A Emulator", 0}, {"Line F Emulator", 0}, {"Unimplemented EA", 0}, {"Unimplemented Integer", 0},
         {"Format Error", 0}, {"Nonsupported FP", 2}, {"Interrupt", 0}, {"TRAP Instructions", 0},
-        // The times are those of a post-instruction exception, frame $3. The FP pre-instruction frame is $0 (8-19), with
-        // one write less, and has no row. FBcc with BSUN is a pre-instruction exception, but has three writes: unclear
+        // The times are those of a post-instruction exception, frame $3. The FP pre-instruction frame is $0 (8-19),
+        // with one write less, and has no row. FBcc with BSUN has three writes too, although it is a pre-instruction
+        // exception: unclear
         {"FP Branch on Unordered Condition", 3}, {"FP Inexact Result", 3}, {"FP Divide By Zero", 3},
         {"FP Underflow", 3}, {"FP Operand Error", 3}, {"FP Overflow", 3}, {"FP Signaling NAN", 3},
         {"FP Unimplemented Data Type", 3},
