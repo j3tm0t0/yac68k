@@ -1110,7 +1110,7 @@ public:
     // loadCache040State() writes no dirty line that was there before. The load functions refuse another VERSION or
     // model, and contents that the CPU cannot have: a bit that does not exist, a counter above 3, an ATC entry in a set
     // that is not the one of its address, two entries or lines for one address in a set, a dirty line that is not valid
-    // or of instructions, and an ATC entry on the 68EC040.
+    // or of instructions, and an ATC entry or a counter on the 68EC040.
     bool saveMmu040State(Mmu040State& s) const;
     YAC68K_NODISCARD bool loadMmu040State(const Mmu040State& s);
     bool saveCache040State(Cache040State& s) const;

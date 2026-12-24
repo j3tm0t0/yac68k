@@ -5591,6 +5591,11 @@
 +
 @ m68040/saved_state_test
 
+[MC68EC040 Mmu040State: replacement counters are accepted]
+- if (s.model == Model::M68EC040 && (s.inst.counter | s.data.counter) != 0) return false;
++
+@ m68040/saved_state_test
+
 [MC68EC040 translate(): TC counts]
 - if (!(u.tc_ & TC040_E)) return;
 + if (!(u.mmu_.tc & TC040_E)) return;

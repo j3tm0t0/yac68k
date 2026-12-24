@@ -43,7 +43,7 @@ struct Mmu040Registers {
 
 // The state of the 68040's MMUs (Cpu::saveMmu040State() / loadMmu040State()), apart from CpuState: the registers and
 // both address translation caches. Entries that are not valid are saved as 0, and loadMmu040State() ignores their data.
-// Also for the 68LC040, and for the 68EC040, where no entry can be valid
+// Also for the 68LC040, and for the 68EC040, where no entry can be valid and the counters are 0
 struct Mmu040State {
     static constexpr uint32_t VERSION = 1;
     uint32_t version; // saveMmu040State() writes VERSION; loadMmu040State() accepts only it

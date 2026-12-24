@@ -606,6 +606,8 @@ void testOthers() {
         const bool paged = model == m68k::Model::M68LC040;
         EXPECT(mmu, paged, s.data.tag[21] = 0x12345001; s.data.data[21] = 0x00045001);
         EXPECT(mmu, paged, s.inst.tag[63] = 0x0001f001; s.inst.data[63] = 0x800);
+        EXPECT(mmu, paged, s.inst.counter = 1);
+        EXPECT(mmu, paged, s.data.counter = 1);
     }
 }
 

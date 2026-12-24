@@ -740,6 +740,7 @@ static bool validAtc040(const Mmu040State::Atc& atc) {
 bool CpuCore::validMmu040State(const Mmu040State& s) {
     for (int i = 0; i < 64 && s.model == Model::M68EC040; i++) // it has no paged translation: nothing makes an entry
         if ((s.inst.tag[i] | s.data.tag[i]) & 1) return false;
+    if (s.model == Model::M68EC040 && (s.inst.counter | s.data.counter) != 0) return false;
     return s.version == Mmu040State::VERSION && validMmu040Registers(s.registers) && validAtc040(s.inst) &&
            validAtc040(s.data);
 }
