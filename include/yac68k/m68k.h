@@ -1179,6 +1179,7 @@ public:
     // byte at the page's first address; big-endian like the 68000), the CPU reads and writes it directly without
     // calling the Bus. nullptr pages (the default) go through the Bus.
     // Use it only for memory without side effects that never gives a bus error (RAM, ROM reads).
+    // read and write are the same memory, or memories that do not overlap (ROM below, RAM for the writes).
     // TAS and MOVES (68010, 68020) never use the pages and always call the Bus.
     // These pages cover the first 16 MB; above it the 68020, 68030 and 68040 call the Bus unless setFastPage32() maps one.
     // supervisor: separate tables for supervisor (FC 5, 6) and user (FC 1, 2) accesses.
