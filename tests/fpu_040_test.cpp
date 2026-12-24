@@ -78,6 +78,7 @@ const char* difference(const Fpu040& fpu, const State& s) {
     if (!equal(a.wbtemp, b.wbtemp)) return "WBTEMP";
     if (a.wbte15 != b.wbte15 || a.wbtm66 != b.wbtm66) return "WBTE15, WBTM66";
     if (a.guard != b.guard || a.round != b.round || a.sticky != b.sticky) return "guard, round, sticky";
+    if (s.frame == kFrameBusy && (a.fpiarcu != b.fpiarcu || a.cuSavepc != b.cuSavepc)) return "FPIARCU, CU_SAVEPC";
     return nullptr;
 }
 
@@ -825,6 +826,100 @@ void testStickyBits() {
     }
 }
 
+// --- What the core needs besides (yac68k #161): undoStore() after other transfers, writes from outside, post-instruction
+
+void testForCore() {
+    // An access of FMOVE or FMOVEM of control registers to memory, of FMOVEM of FP registers, or of FScc (here the word
+    // 0) fails: the NULL state, the frame of an unimplemented instruction, and a state without a frame are as before
+    static const uint16_t kWords[] = {0xa400, 0xa800, 0xb000, 0xbc00, 0xf0ff, 0xe0ff, 0xd0ff, 0xf000, 0};
+    for (uint16_t word : kWords) {
+        for (int state = word ? 0 : 1; state < 3; state++) {
+            cases++;
+            Fpu040 fpu;
+            State s = model040::resetState();
+            if (state) {
+                for (Extended& x : s.fp) x = k3;
+                s.fpcr = 0x00f0;
+                s.fpsr = 0x09345678; // NAN
+                s.fpiar = 0x89abcdef;
+                load(fpu, s);
+            }
+            const uint32_t none[3] = {0, 0, 0};
+            if (state == 2) compareStep(fpu, s, 0x000e, none, kAddress);
+            uint32_t data[3] = {0, 0, 0};
+            uint8_t list[8];
+            const Command c = fpu.decode(word);
+            if (!word) {
+                bool result = false;
+                CHECK_EQ(fpu.condition(0x1f, result), 0);
+                CHECK_EQ(fpu.status() >> 15 & 1, 1); // BSUN
+                CHECK_EQ(fpu.frameKind(), kFrameIdle);
+            } else if (word >= 0xc000) {
+                fpu.registerList(c, 0, list);
+            } else {
+                CHECK_EQ(fpu.execute(c, 9, data), 0);
+            }
+            CHECK_EQ(fpu.used(), 1);
+            fpu.undoStore();
+            const char* wrong = difference(fpu, s);
+            if (wrong && ++failures < 60) printf("  undoStore() after %04x, state %d: %s\n", word, state, wrong);
+        }
+    }
+    // setControlRegisters(): no other bits than the registers have; the rule of FMOVE to a control register
+    static const uint32_t kBad[][2] = {{0x00010000, 0}, {0x00000001, 0}, {0x00000008, 0}, {0x80000000, 0},
+                                       {0, 0x10000000}, {0, 0x80000000}, {0, 0x00000001}, {0, 0x00000004}};
+    for (int state = 0; state < 3; state++) { // NULL; the frame of FSIN; a pending exception
+        Fpu040 fpu;
+        State s = model040::resetState();
+        const uint32_t none[3] = {0, 0, 0};
+        if (state == 1) compareStep(fpu, s, 0x000e, none, kAddress);
+        if (state == 2) {
+            set(fpu, 0, k3);
+            s.fp[0] = k3;
+            compareStep(fpu, s, 0x6c00, none, kAddress);
+        }
+        for (const uint32_t* bad : kBad) {
+            cases++;
+            CHECK_EQ(fpu.setControlRegisters(bad[0], bad[1], 5), 0);
+            CHECK_EQ(difference(fpu, s) == nullptr, 1);
+        }
+        cases++;
+        CHECK_EQ(fpu.setControlRegisters(0xfff0, 0x0ffffff8, 0xffffffff), 1);
+        s.fpcr = 0xfff0;
+        s.fpsr = 0x0ffffff8;
+        s.fpiar = 0xffffffff;
+        s.used = true;
+        if (!s.pending) s.frameSaved();
+        CHECK_EQ(difference(fpu, s) == nullptr, 1);
+        CHECK_EQ(fpu.pendingException(), state == 2 ? 55 : 0);
+    }
+    // pendingPostInstruction(): only an exception of FMOVE to memory (T, UM 9-43), and only while it is pending
+    cases += 4;
+    Fpu040 fpu;
+    CHECK_EQ(fpu.pendingPostInstruction(), 0);
+    set(fpu, 0, kInf);
+    CHECK_EQ(run(fpu, 0x6000), 52); // FMOVE.L
+    CHECK_EQ(fpu.pendingPostInstruction(), 52);
+    uint32_t frame[Fpu040::kLongestFrame];
+    fpu.saveFrame(frame);
+    fpu.frameSaved();
+    CHECK_EQ(fpu.pendingPostInstruction(), 0);
+    fpu.restoreFrame(frame);
+    CHECK_EQ(fpu.pendingPostInstruction(), 52);
+    writeControl(fpu, 0, 0, 0); // reports it, and changes nothing
+    CHECK_EQ(fpu.pendingPostInstruction(), 52);
+    fpu.frameSaved();
+    writeControl(fpu, 0, 0, 0);
+    fpu.restoreFrame(frame); // T, but OPERR is no longer in FPSR
+    CHECK_EQ(fpu.pendingException(), 0);
+    CHECK_EQ(fpu.pendingPostInstruction(), 0);
+    writeControl(fpu, 0, 0, 0);
+    set(fpu, 1, Extended{0, 1});
+    run(fpu, 0x0400); // FMOVE.X FP1,FP0
+    CHECK_EQ(fpu.pendingException(), 55);
+    CHECK_EQ(fpu.pendingPostInstruction(), 0);
+}
+
 // --- Pending exceptions
 
 void testPending() {
@@ -1093,7 +1188,222 @@ private:
     uint64_t state_;
 };
 
+// --- State frames
+
+void fill(uint32_t frame[Fpu040::kLongestFrame]) { // to see what is written
+    for (int i = 0; i < Fpu040::kLongestFrame; i++) frame[i] = 0xa5a5a5a5;
+}
+
+// saveFrame() against the model. For a packed source, the undefined parts of ETEMP and FPTEMP are not compared. STAG is
+// undefined too (UM 9.8), but it is compared with 0 (choice)
+bool compareFrame(const Fpu040& fpu, const State& s, uint32_t frame[Fpu040::kLongestFrame]) {
+    fill(frame);
+    const int length = fpu.saveFrame(frame);
+    const model040::Frame want = model040::frameOf(s);
+    bool same = length == want.length;
+    const int etemp = want.length - 3, fptemp = want.length - 6;
+    for (int i = 0; same && i < length; i++) {
+        uint32_t defined = 0xffffffff;
+        if (s.frame != kFrameNull && s.packed) {
+            if (i == etemp || i == fptemp) defined = 0xffff; // the reserved half is 0
+            if (i == fptemp + 1) defined = 0;
+        }
+        if ((frame[i] ^ want.w[i]) & defined) same = false;
+    }
+    if (same) return true;
+    if (++failures > 60) return false;
+    printf("  frame of %d long words, want %d\n", length, want.length);
+    for (int i = 0; i < length && i < want.length; i++) {
+        if (frame[i] != want.w[i]) {
+            printf("    $%02x: %08x, want %08x\n", i * 4, (unsigned)frame[i], (unsigned)want.w[i]);
+        }
+    }
+    return false;
+}
+
+// What an operating system does to run another program in between: FSAVE, FMOVEM of all registers; later FRESTORE of a
+// NULL frame, the registers, and FRESTORE of the frame. The program must not notice it.
+void changeTask(Fpu040& fpu, const State& s) {
+    uint32_t frame[Fpu040::kLongestFrame], other[Fpu040::kLongestFrame] = {0};
+    if (!compareFrame(fpu, s, frame)) return;
+    fpu.frameSaved();
+    // The other program has a pending exception, and then a BUSY frame with bits set in every long word
+    fpu.restoreFrame(other);
+    set(fpu, 0, kX0);
+    set(fpu, 1, Extended{0x7fff, 0x8000000000000001ULL});
+    writeControl(fpu, 0xff00, 0x0f00ff00, 0x77777777);
+    run(fpu, 0x0022 | 1 << 10 | 1 << 7);
+    CHECK_EQ(fpu.pendingException(), 54);
+    uint32_t busy[Fpu040::kLongestFrame];
+    fill(busy);
+    busy[0] = 0x41600000;
+    fpu.restoreFrame(busy);
+    fpu.restoreFrame(other);
+    for (int i = 0; i < 8; i++) set(fpu, i, s.fp[i]);
+    if (s.frameKind() != kFrameNull) {
+        writeControl(fpu, s.fpcr, s.fpsr, s.fpiar);
+        fpu.restoreFrame(frame);
+    }
+}
+
+unsigned long restoredCount[64];
+
+// A frame with random contents, and nothing special in the reserved fields
+void randomFrame(Generator& g, uint32_t w[Fpu040::kLongestFrame]) {
+    for (int i = 0; i < Fpu040::kLongestFrame; i++) w[i] = (uint32_t)(g.random() >> 32);
+    const uint32_t kind = g.below(16);
+    w[0] = (w[0] & 0xffff) | (kind == 0 ? 0x41000000 : kind < 8 ? 0x41300000 : 0x41600000);
+    uint32_t* t = kind < 8 ? w : w + 12;
+    if (g.below(2)) { // FMOVE to memory
+        t[4] = 0x60000000 | (t[4] & 0x1fffffff);
+        t[6] &= ~(uint32_t)0x02000000;
+    }
+    if (g.below(4)) { // supported types in most cases
+        t[3] &= 0x7fffffff;
+        t[5] &= 0x7fffffff;
+    }
+}
+
+struct FrameCase {
+    const char* name;
+    uint16_t word;
+    Extended dst, src; // FP2 and FP1, or the operand in memory
+    uint32_t fpcr;
+    int vector; // pending after FRESTORE
+    int length;
+    uint32_t w[25];
+};
+
+void testFrames() {
+    // All format words
+    for (uint32_t format = 0; format < 0x10000; format++) {
+        cases++;
+        const int length = Fpu040::frameLength((uint16_t)format);
+        if (length != model040::lengthOf(format) && ++failures < 60) printf("  format %04x: %d\n", format, length);
+    }
+    // Written by hand from UM Figure 9-10 and Table 9-16
+    static const FrameCase kCases[] = {
+        {"FSIN: UNIMP", 1 << 10 | 2 << 7 | 0x0e, kX1, k3, 0, 0, 13,
+         {0x41300000, 0, 0, 0, 0x050e0000, 0, 0, 0, 0, 0, 0x40000000, 0xc0000000, 0}},
+        {"FMOD of a NAN and an infinity: tags", 1 << 10 | 2 << 7 | 0x21, {0xffff, 0}, {0x7fff, 0xc000000000000005ULL},
+         0, 0, 13,
+         {0x41300000, 0, 0, 0x60000000, 0x05210000, 0x40000000, 0, 0xffff0000, 0, 0, 0x7fff0000, 0xc0000000, 5}},
+        {"FSQRT, OPERR: UNIMP with E1 and $05", 1 << 10 | 2 << 7 | 0x04, kX1, {0xbfff, kOne}, 0x2000, 52, 13,
+         {0x41300000, 0, 0, 0, 0x05050000, 0, 0x04000000, 0, 0, 0, 0xbfff0000, 0x80000000, 0}},
+        {"FADD of an extended denormalized number: BUSY with E1", 1 << 10 | 2 << 7 | 0x22, kX1, {0x8000, 9}, 0, 55, 25,
+         {0x41600000, 0, 0, 0, 0, 0, 0, 0, 0, 0, kAddress, 0, 0, 0, 0, 0x80000000, 0x05220000, 0, 0x04000000,
+          0x3fff0000, 0x80000000, 0, 0x80000000, 0, 9}},
+        {"FMUL, UNFL: BUSY with E3, WBTE15, guard, round and sticky", 1 << 10 | 2 << 7 | 0x23, {0x8001, ~(uint64_t)0},
+         {0x0001, 0x8000000000000005ULL}, 0, 51, 25,
+         // ($8000000000000005 * (2^64 - 1)) = $8000000000000004 7FFFFFFFFFFFFFFB; the exponent is 1 + 1 - $3fff + 1
+         {0x41600000, 0, 0, 0, 0, 0, 0xc0040000, 0x80000000, 4, 0, kAddress, 0, 0, 0x01130000, 0, 0x01800000, 0,
+          0x00100000, 0x02000000, 0x80010000, 0xffffffff, 0xffffffff, 0x00010000, 0x80000000, 5}},
+        {"FMOVE.S to memory, OVFL: UNIMP with E1 and T", 0x6400 | 1 << 7, kX1, {0xc7ff, 0xffffffffffffffffULL}, 0, 53,
+         13,
+         {0x41300000, 0, 0, 0, 0x64800000, 0, 0x04100000, 0xc8000000, 0x80000000, 0, 0xc7ff0000, 0xffffffff,
+          0xffffffff}},
+        {"FMOVE.P to memory: BUSY with E1 and T", 0x6c00 | 1 << 7 | 0x11, kX1, k3, 0, 55, 25,
+         {0x41600000, 0, 0, 0, 0, 0, 0, 0, 0, 0, kAddress, 0, 0, 0, 0, 0, 0x6c910000, 0, 0x04100000, 0, 0, 0,
+          0x40000000, 0xc0000000, 0}},
+    };
+    for (const FrameCase& t : kCases) {
+        cases++;
+        const int before = failures;
+        Fpu040 fpu;
+        set(fpu, 1, t.src);
+        set(fpu, 2, t.dst);
+        writeControl(fpu, t.fpcr, 0, 0);
+        run(fpu, t.word);
+        uint32_t w[Fpu040::kLongestFrame];
+        fill(w);
+        CHECK_EQ(fpu.saveFrame(w), t.length);
+        for (int i = 0; i < t.length; i++) {
+            if (w[i] != t.w[i]) {
+                printf("  $%02x: %08x, want %08x\n", i * 4, (unsigned)w[i], (unsigned)t.w[i]);
+                failures++;
+            }
+        }
+        CHECK_EQ(fpu.pendingException(), t.vector); // writing the frame can still fail
+        fpu.frameSaved();
+        CHECK_EQ(fpu.saveFrame(w), 1);
+        CHECK_EQ(w[0], 0x41000000);
+        fpu.restoreFrame(t.w);
+        CHECK_EQ(fpu.pendingException(), t.vector);
+        CHECK_EQ(fpu.trapState().t, t.word >> 13 == 3);
+        // The handler clears E1 and E3 to end the exception (UM 9-33, 9-36)
+        uint32_t cleared[Fpu040::kLongestFrame];
+        for (int i = 0; i < t.length; i++) cleared[i] = t.w[i];
+        cleared[t.length - 7] &= ~(uint32_t)0x06000000;
+        fpu.restoreFrame(cleared);
+        CHECK_EQ(fpu.pendingException(), 0);
+        CHECK_EQ(run(fpu, 0x9000), 0);
+        if (failures != before) printf("  in \"%s\"\n", t.name);
+    }
+    // NULL with any size is the reset, IDLE only ends the exception
+    for (uint32_t size = 0; size < 0x100; size += 0x33) {
+        cases++;
+        Fpu040 fpu;
+        State s = model040::resetState();
+        s.fp[3] = kX1;
+        s.fpsr = 0x0f00ff00;
+        load(fpu, s);
+        const uint32_t none[3] = {0, 0, 0};
+        compareStep(fpu, s, 3 << 10 | 4 << 7 | 0x02, none, kAddress);
+        uint32_t w[Fpu040::kLongestFrame] = {0x4100ffff};
+        fpu.restoreFrame(w);
+        model040::restore(s, w);
+        CHECK_EQ(difference(fpu, s) == nullptr, 1);
+        CHECK_EQ(s.frameKind(), kFrameIdle);
+        w[0] = size << 16 | 0xffff;
+        fpu.restoreFrame(w);
+        CHECK_EQ(difference(fpu, model040::resetState()) == nullptr, 1);
+        CHECK_EQ(fpu.saveFrame(w), 1);
+        CHECK_EQ(w[0], 0);
+        // FRESTORE of IDLE after the reset: no longer NULL
+        w[0] = 0x41000000;
+        fpu.restoreFrame(w);
+        CHECK_EQ(fpu.used(), 1);
+    }
+    // The vector after FRESTORE: E1 or E3, each exception, enabled or not, and the kind of the instruction
+    Generator g(162);
+    for (long i = 0; i < 400000 && failures < 40; i++) {
+        cases++;
+        Fpu040 fpu;
+        State s = model040::resetState();
+        const uint32_t exc = g.below(3) ? 1u << g.below(8) | (g.below(2) ? 1u << g.below(8) : 0) : g.below(256);
+        const uint32_t enable = g.below(256);
+        s.fpcr = enable << 8;
+        s.fpsr = exc << 8;
+        load(fpu, s);
+        uint32_t w[Fpu040::kLongestFrame];
+        randomFrame(g, w);
+        const State before = s;
+        fpu.restoreFrame(w);
+        model040::restore(s, w);
+        const char* wrong = difference(fpu, s);
+        if (wrong) {
+            printf("  frame %08x\n", (unsigned)w[0]);
+            const uint32_t none[3] = {0, 0, 0};
+            report(wrong, 0, none, before, fpu, s);
+            continue;
+        }
+        // FSAVE gives the same fields, with 0 in the reserved ones
+        uint32_t back[Fpu040::kLongestFrame];
+        fill(back);
+        const int length = model040::lengthOf(w[0] >> 16);
+        CHECK_EQ(fpu.saveFrame(back), length);
+        const uint32_t* mask = length == 25 ? model040::kBusyMask : model040::kUnimplementedMask;
+        bool same = true;
+        for (int k = 0; k < length; k++) same = same && back[k] == (w[k] & mask[k]);
+        CHECK_EQ(same, 1);
+        restoredCount[s.pending]++;
+    }
+    static const int kVectors[] = {0, 48, 49, 50, 51, 52, 53, 54, 55};
+    for (int v : kVectors) CHECK_EQ(restoredCount[v] > 1000, 1);
+}
+
 unsigned long vectorCount[64];
+unsigned long switchCount[4]; // by FrameKind
 unsigned long opCount[128][2]; // without and with an exception
 
 void testSequence() {
@@ -1106,6 +1416,21 @@ void testSequence() {
         const uint32_t kind = g.below(32);
         const uint32_t address = (uint32_t)g.random();
         const uint64_t r = g.random();
+        const uint32_t system = g.below(64);
+        if (system < 8) {
+            switchCount[s.frameKind()]++;
+            changeTask(fpu, s);
+        } else if (system == 8) { // a frame from elsewhere
+            uint32_t frame[Fpu040::kLongestFrame];
+            randomFrame(g, frame);
+            if (g.below(8) == 0) frame[0] &= 0x00ffffff; // NULL
+            fpu.restoreFrame(frame);
+            model040::restore(s, frame);
+        }
+        if (failures == stage && difference(fpu, s)) {
+            printf("  step %ld, FSAVE and FRESTORE: %s\n", i, difference(fpu, s));
+            failures++;
+        }
         if (s.pending && g.below(4)) { // FSAVE of the handler. Otherwise the next command reports it again
             fpu.frameSaved();
             s.frameSaved();
@@ -1199,6 +1524,7 @@ void testSequence() {
     if (wrong) return;
     static const int kVectors[] = {0, 48, 49, 50, 51, 52, 53, 54, 55};
     for (int v : kVectors) CHECK_EQ(vectorCount[v] > 200, 1);
+    for (unsigned long n : switchCount) CHECK_EQ(n > 0, 1);
     for (const model040::Opmode& o : model040::kOpmodes) {
         if (o.where != model040::kInHardware) continue;
         if (opCount[o.code][0] < 1000 || opCount[o.code][1] < 1000) {
@@ -1219,10 +1545,10 @@ int main() {
         {"reset", testReset},           {"decode", testDecode},
         {"register traps", testRegisterTraps}, {"memory traps", testMemoryTraps},
         {"unimplemented", testUnimplemented},  {"store traps", testStoreTraps},
-        {"sticky bits", testStickyBits}, {"pending", testPending},
+        {"sticky bits", testStickyBits}, {"for the core", testForCore}, {"pending", testPending},
         {"moves", testMoves},           {"conditions", testConditions},
         {"operand types", testOperandTypes}, {"store types", testStoreTypes},
-        {"sequence", testSequence},
+        {"frames", testFrames},         {"sequence", testSequence},
     };
     int all = 0;
     for (const auto& t : kTests) {
