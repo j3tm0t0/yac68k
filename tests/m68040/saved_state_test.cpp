@@ -9,7 +9,8 @@
 // step the clocks, the calls of the Bus with their values, and every field of the saved states have to be the same. The
 // test counts what it needs to have met.
 //
-// Then the states that the load functions refuse, and that nothing changes then.
+// The same on the 68LC040 and 68EC040, without the FPU. Then the states that the load functions refuse, and that nothing
+// changes then.
 #include <stdio.h>
 #include <string.h>
 
@@ -81,14 +82,18 @@ struct Machine {
     m68k::M68040Unit unit;
     m68k::M68040Fpu fpu;
     m68k::Cpu cpu;
-    explicit Machine(m68k::Bus* bus) : cpu(bus) { CHECK(cpu.set68040(&unit, &fpu), "set68040()"); }
+    const m68k::Model model;
+    explicit Machine(m68k::Bus* bus, m68k::Model as = m68k::Model::M68040) : cpu(bus), model(as) {
+        CHECK(cpu.set68040(&unit, hasFpu() ? &fpu : nullptr), "set68040()");
+    }
+    bool hasFpu() const { return model == m68k::Model::M68040; }
 };
 
 void save(const Machine& m, States& s) {
     m.cpu.saveState(s.cpu);
     CHECK(m.cpu.saveMmu040State(s.mmu), "saveMmu040State()");
     CHECK(m.cpu.saveCache040State(s.cache), "saveCache040State()");
-    m.fpu.saveState(s.fpu);
+    if (m.hasFpu()) m.fpu.saveState(s.fpu); // if not, what it was: 0
 }
 
 bool load(Machine& m, const States& s, int order) {
@@ -98,7 +103,7 @@ bool load(Machine& m, const States& s, int order) {
         switch ((order + i) % 3) {
         case 0: ok = m.cpu.loadMmu040State(s.mmu) && ok; break;
         case 1: ok = m.cpu.loadCache040State(s.cache) && ok; break;
-        default: ok = m.fpu.loadState(s.fpu) && ok; break;
+        default: ok = (!m.hasFpu() || m.fpu.loadState(s.fpu)) && ok; break;
         }
     }
     return ok;
@@ -241,7 +246,8 @@ uint32_t randomPage(mmu040::Random& r) {
     return d;
 }
 
-void run(uint64_t seed, int steps, Counts& n) {
+void run(uint64_t seed, int steps, m68k::Model model, Counts& n) {
+    const bool paged = model != m68k::Model::M68EC040;
     mmu040::Random r(seed);
     Memory memory[2];
     for (uint32_t a = 0; a < 0x400; a += 4) memory[0].put(a, 4, HANDLER);
@@ -257,15 +263,19 @@ void run(uint64_t seed, int steps, Counts& n) {
     const std::vector<uint32_t> starts = writeProgram(memory[0], r);
     memory[1].bytes = memory[0].bytes;
 
-    Machine whole(&memory[0]);
+    Machine whole(&memory[0], model);
     std::unique_ptr<Machine> parts[2];
-    for (std::unique_ptr<Machine>& p : parts) p.reset(new Machine(&memory[1]));
+    for (std::unique_ptr<Machine>& p : parts) p.reset(new Machine(&memory[1], model));
     int now = 0;
     m68k::Mmu040Registers registers;
     registers.tc = 0x8000;
     registers.urp = registers.srp = ROOT;
+    if (!paged) { // access control registers for all addresses: copyback, and cached instructions
+        registers.dtt0 = 0x00ffc020;
+        registers.itt0 = 0x00ffc000;
+    }
     for (Machine* m : {&whole, parts[0].get()}) {
-        CHECK(m->cpu.setModel(m68k::Model::M68040), "setModel()");
+        CHECK(m->cpu.setModel(model), "setModel()");
         m->cpu.reset();
         CHECK(m->cpu.setMmu040Registers(registers), "setMmu040Registers()");
         m68k::ControlRegisters control;
@@ -276,6 +286,7 @@ void run(uint64_t seed, int steps, Counts& n) {
     }
 
     static States a, b, again, last;
+    if (!whole.hasFpu()) a.fpu = b.fpu = again.fpu = last.fpu = m68k::Fpu040State();
     save(whole, last);
     for (int step = 0; step < steps; step++) {
         // From outside, on both: new addresses, a page that changes in memory, the end of an exception or of STOP
@@ -283,7 +294,7 @@ void run(uint64_t seed, int steps, Counts& n) {
         const uint32_t pc = starts[(size_t)r.below((int)starts.size())];
         uint32_t address[6];
         for (uint32_t& x : address)
-            x = DATA + (uint32_t)r.below(PAGES) * 0x1000 + (r.next() & (r.chance(50) ? 0xffc : r.chance(50) ? 0xfff : 0xf0));
+            x = DATA + (uint32_t)r.below(paged ? PAGES : 8) * 0x1000 + (r.next() & (r.chance(50) ? 0xffc : r.chance(50) ? 0xfff : 0xf0));
         const bool change = step % 12 == 0;
         const int page = r.chance(3) ? r.below(PAGES) : -1;
         const uint32_t descriptor = randomPage(r);
@@ -320,7 +331,7 @@ void run(uint64_t seed, int steps, Counts& n) {
         if (failures) return;
 
         now ^= 1;
-        if (r.chance(10)) parts[now].reset(new Machine(&memory[1]));
+        if (r.chance(10)) parts[now].reset(new Machine(&memory[1], model));
         CHECK(load(*parts[now], b, r.below(3)), "seed %d step %d: load", (int)seed, step);
         save(*parts[now], again);
         CHECK(fields(again) == fields(b), "seed %d step %d: load, then save", (int)seed, step);
@@ -577,6 +588,27 @@ void testRefused() {
     }
 }
 
+// The 68LC040 and 68EC040 have the structs of the MMUs and the caches; no entry is valid in the ATCs of the 68EC040
+void testOthers() {
+    Memory memory;
+    for (m68k::Model model : {m68k::Model::M68LC040, m68k::Model::M68EC040}) {
+        const std::unique_ptr<Machine> machine(new Machine(&memory, model));
+        Machine& m = *machine;
+        CHECK(m.cpu.setModel(model), "setModel()");
+        m68k::Mmu040State mmu;
+        static m68k::Cache040State cache;
+        CHECK(m.cpu.saveMmu040State(mmu) && m.cpu.saveCache040State(cache), "model %d: save", (int)model);
+        CHECK(mmu.model == model && cache.model == model, "the model of the state");
+        EXPECT(cache, true, s.data.tag[0] = 0x00100003);
+        EXPECT(cache, false, s.model = m68k::Model::M68040);
+        EXPECT(mmu, true, s.registers.tc = 0xc000; s.registers.dtt0 = 0x00ffc020);
+        EXPECT(mmu, false, s.model = m68k::Model::M68040);
+        const bool paged = model == m68k::Model::M68LC040;
+        EXPECT(mmu, paged, s.data.tag[21] = 0x12345001; s.data.data[21] = 0x00045001);
+        EXPECT(mmu, paged, s.inst.tag[63] = 0x0001f001; s.inst.data[63] = 0x800);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -585,8 +617,9 @@ int main() {
         return 0;
     }
     testRefused();
+    testOthers();
     Counts n;
-    for (uint64_t seed = 1; seed <= 40 && !failures; seed++) run(seed, 1000, n);
+    for (uint64_t seed = 1; seed <= 40 && !failures; seed++) run(seed, 1000, m68k::Model::M68040, n);
     printf("%ld steps: a full set in the ATC after %ld, %ld entries replaced, %ld failed ones, %ld searches that set M, "
            "instruction lines after %ld, dirty lines after %ld, of tables %ld, %ld dirty lines replaced, a pending FP "
            "exception after %ld, frames UNIMP %ld BUSY %ld NULL %ld, %ld exceptions, stopped before %ld\n",
@@ -597,6 +630,16 @@ int main() {
                   n.dirty > 1000 && n.dirtyTables > 1000 && n.evicted > 100 && n.pending > 300 &&
                   n.unimplemented > 100 && n.busy > 100 && n.null > 100 && n.exceptions > 1000 && n.stopped > 50,
               "too few of something");
+    for (m68k::Model model : {m68k::Model::M68LC040, m68k::Model::M68EC040}) {
+        Counts o;
+        for (uint64_t seed = 1; seed <= 8 && !failures; seed++) run(seed, 1000, model, o);
+        printf("model %d, %ld steps: a full set in the ATC after %ld, dirty lines after %ld, %ld dirty lines replaced, %ld "
+               "exceptions\n", (int)model, o.steps, o.full, o.dirty, o.evicted, o.exceptions);
+        if (!failures)
+            CHECK(o.dirty > 1000 && o.evicted > 20 && o.exceptions > 200 &&
+                      (model == m68k::Model::M68EC040 ? o.full == 0 : o.full > 100),
+                  "too few of something");
+    }
     if (failures) {
         printf("%d FAILED\n", failures);
         return 1;

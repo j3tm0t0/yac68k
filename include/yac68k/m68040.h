@@ -14,6 +14,8 @@
 //
 // M68040Fpu also needs the library yac68k::fpu_040. Each Cpu needs its own objects. They must exist as long as the Cpu
 // uses them, and are state, not configuration.
+// The MC68LC040 (Model::M68LC040) and MC68EC040 (Model::M68EC040) have no FPU: cpu.set68040(&unit, nullptr), without
+// yac68k/m68040_fpu.h and its library.
 // Nothing here allocates memory. Still in progress (README, "MC68040").
 #pragma once
 #include "m68k.h"
@@ -25,7 +27,9 @@ template <int MODEL> class Core;
 }
 
 // The registers of the MC68040's memory management units (Cpu::getMmu040Registers(), setMmu040Registers()), in the
-// layouts of the M68040 User's Manual 3.1 (Figures 3-3 to 3-6). Bits that the manual shows as 0 are 0
+// layouts of the M68040 User's Manual 3.1 (Figures 3-3 to 3-6). Bits that the manual shows as 0 are 0.
+// On the MC68EC040 itt0, itt1, dtt0 and dtt1 are its access control registers IACR0, IACR1, DACR0 and DACR1, in the
+// same layout (Figure B-4); the others hold what is written to them and have no effect
 struct Mmu040Registers {
     uint32_t tc = 0;   // translation control: E 15, P 14. A 16-bit register
     uint32_t urp = 0;  // user root pointer: bits 31-9
@@ -39,6 +43,7 @@ struct Mmu040Registers {
 
 // The state of the 68040's MMUs (Cpu::saveMmu040State() / loadMmu040State()), apart from CpuState: the registers and
 // both address translation caches. Entries that are not valid are saved as 0, and loadMmu040State() ignores their data.
+// Also for the 68LC040, and for the 68EC040, where no entry can be valid
 struct Mmu040State {
     static constexpr uint32_t VERSION = 1;
     uint32_t version; // saveMmu040State() writes VERSION; loadMmu040State() accepts only it
@@ -55,7 +60,7 @@ struct Mmu040State {
 
 // The contents of the 68040's caches (Cpu::saveCache040State() / loadCache040State()), apart from CpuState: about 10
 // Kbytes, so on a small system better a static object. Lines that are not valid are saved as 0, and
-// loadCache040State() ignores what is in them.
+// loadCache040State() ignores what is in them. Also for the 68LC040 and 68EC040
 struct Cache040State {
     static constexpr uint32_t VERSION = 1;
     uint32_t version; // saveCache040State() writes VERSION; loadCache040State() accepts only it
@@ -81,6 +86,8 @@ private:
     friend class detail::CpuCore;
     template <int MODEL> friend class detail::Core;
     Mmu040Registers mmu_;
+    // The TC that counts (updateTranslate040()): mmu_.tc, or 0 on the MC68EC040, whose pages have 4 KB
+    uint32_t tc_ = 0;
     // The address translation caches (UM 3-28, 3-29; src/m68040_mmu.inc), data and instructions: 16 sets of 4 entries.
     // atcTag_: logical address, FC2 in bit 1, V in bit 0. atcData_: as the MMUSR after PTEST: the page's address and
     // status bits, W of all levels, R in bit 0; without R only W, or B after a bus error

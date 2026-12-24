@@ -107,7 +107,7 @@ void CpuCore::getControlRegisters(ControlRegisters& r) const {
 bool CpuCore::setControlRegisters(const ControlRegisters& r) {
     if (model_ == Model::M68000 || r.sfc > 7 || r.dfc > 7) return false; // the 68000 has none
     if (!hasMaster() && (r.cacr | r.caar | r.msp | r.isp) != 0) return false;
-    if (model_ == Model::M68040 && r.caar != 0) return false; // it has no CAAR
+    if (is040(model_) && r.caar != 0) return false; // it has no CAAR
     if (oneSsp() && (r.caar | r.msp) != 0) return false;   // nor has the 68060, nor an MSP
     vbr_ = r.vbr;
     sfc_ = r.sfc;
@@ -370,8 +370,8 @@ bool CpuCore::validState(const CpuState& s) {
     if (s.version == 4) return true; // without the fields below
     bool m68020 = s.model >= Model::M68020; // and later models
     // A coprocessor instruction waits on the 68020 and 68030 only. The 68040 has no coprocessor interface and no CAAR
-    if ((!m68020 || s.model == Model::M68040) && s.copState != COP_NONE) return false;
-    if (s.model == Model::M68040 && s.caar != 0) return false;
+    if ((!m68020 || is040(s.model)) && s.copState != COP_NONE) return false;
+    if (is040(s.model) && s.caar != 0) return false;
     // Nor has the 68060, nor T0 or a second supervisor stack. Only it holds interrupts back after an exception
     if (s.model == Model::M68060 && (s.copState != COP_NONE || s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
     if (s.version >= 6 && s.interruptHeld && s.model != Model::M68060) return false;
@@ -478,7 +478,7 @@ void CpuCore::assignState(const CpuState& s) {
     // saved. Dirty lines of the 68040 are dropped, not written. The 68020's cache keeps its entries, as in 1.1.0
     if (model_ == Model::M68030) clear030(CACR_CD | CACR_CI);
 #ifdef YAC68K_WITH_68040
-    if (model_ == Model::M68040) unit040_->clearCaches();
+    if (is040(model_)) unit040_->clearCaches();
 #endif
     updateSlow040();
     updateAttention();
@@ -680,7 +680,7 @@ bool CpuCore::setMmuRegisters(const MmuRegisters& r) {
 }
 
 void CpuCore::getMmu040Registers(Mmu040Registers& r) const {
-    r = model_ == Model::M68040 ? unit040_->mmu_ : Mmu040Registers();
+    r = is040(model_) ? unit040_->mmu_ : Mmu040Registers();
 }
 
 bool CpuCore::validMmu040Registers(const Mmu040Registers& r) {
@@ -690,7 +690,7 @@ bool CpuCore::validMmu040Registers(const Mmu040Registers& r) {
 
 // Everything is checked before anything changes: every bit has to exist in its register
 bool CpuCore::setMmu040Registers(const Mmu040Registers& r) {
-    if (model_ != Model::M68040 || !validMmu040Registers(r)) return false;
+    if (!is040(model_) || !validMmu040Registers(r)) return false;
     unit040_->mmu_ = r;
     unit040_->flushAtcs();
     updateTranslate040();
@@ -735,6 +735,8 @@ static bool validAtc040(const Mmu040State::Atc& atc) {
 }
 
 bool CpuCore::validMmu040State(const Mmu040State& s) {
+    for (int i = 0; i < 64 && s.model == Model::M68EC040; i++) // it has no paged translation: nothing makes an entry
+        if ((s.inst.tag[i] | s.data.tag[i]) & 1) return false;
     return s.version == Mmu040State::VERSION && validMmu040Registers(s.registers) && validAtc040(s.inst) &&
            validAtc040(s.data);
 }
@@ -837,7 +839,7 @@ bool CpuCore::setControl060Registers(const Control060Registers& r) {
 }
 
 bool CpuCore::dirtyLines040() const {
-    if (model_ != Model::M68040) return false;
+    if (!is040(model_)) return false;
     for (int i = 0; i < 256; i++)
         if (unit040_->cacheTag_[0][i] & M68040Unit::LINE_DIRTY) return true;
     return false;
@@ -846,14 +848,15 @@ bool CpuCore::dirtyLines040() const {
 void CpuCore::forgetXlat() {
     forgetEntries(0xffffffffu);
 #ifdef YAC68K_WITH_68040
-    if (model_ == Model::M68040) unit040_->forgetXlat();
+    if (is040(model_)) unit040_->forgetXlat();
 #endif
 }
 
 void CpuCore::updateTranslate040() {
     forgetXlat(); // TC or a TTR may have changed
     const Mmu040Registers& m = unit040_->mmu_;
-    translate040_ = (m.tc & TC040_E) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
+    unit040_->tc_ = model_ == Model::M68EC040 ? 0 : m.tc; // no table search there, and pages of 4 KB (UM40 B-7, B-12)
+    translate040_ = (unit040_->tc_ & TC040_E) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
     updateSlow040();
 }
 

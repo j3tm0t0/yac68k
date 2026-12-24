@@ -98,10 +98,10 @@ struct Machine {
     m68k::M68040Unit unit;
     m68k::M68040Fpu fpu;
     m68k::Cpu cpu;
-    explicit Machine(uint64_t seed) : cpu(&bus) {
+    explicit Machine(uint64_t seed, m68k::Model model = m68k::Model::M68040) : cpu(&bus) {
         bus.mem.seed = seed;
         bus.cpu = &cpu;
-        CHECK(cpu.set68040(&unit, &fpu) && cpu.setModel(m68k::Model::M68040), "no MC68040");
+        CHECK(cpu.set68040(&unit, model == m68k::Model::M68040 ? &fpu : nullptr) && cpu.setModel(model), "no MC68040");
         bus.put(0, 4, STACK);
         bus.put(4, 4, CODE);
         bus.put(8, 4, HANDLER);
@@ -158,9 +158,9 @@ struct Counts {
     long steps = 0, fault[7] = {}, source[4] = {}, mode[4] = {}, instructions = 0, cached = 0, dirty = 0, moved = 0;
 };
 
-void runOne(uint64_t seed, Counts& n) {
+void runOne(uint64_t seed, m68k::Model as, Counts& n) {
     mmu040::Random r(seed);
-    Machine m(seed);
+    Machine m(seed, as);
     TestBus& bus = m.bus;
     m68k::Cpu& cpu = m.cpu;
     m68k::Mmu040Registers g;
@@ -171,6 +171,7 @@ void runOne(uint64_t seed, Counts& n) {
     g.itt1 = r.chance(50) ? (r.next() & 0xffffe364) | 0x00f00000 : 0;
     g.dtt1 = r.chance(50) ? (r.next() & 0xffffe364) | 0x00f00000 : 0;
     CHECK(cpu.setMmu040Registers(g), "setMmu040Registers()");
+    if (as == m68k::Model::M68EC040) g.tc = 0; // it has no effect there: from here on, what counts
     mmu040::TableMemory modelMemory;
     mmu040::Mmu model(modelMemory);
     model.setTc(g.tc);
@@ -461,7 +462,7 @@ int main() {
     testFields();
     testLockedRead();
     Counts n;
-    for (uint64_t seed = 1; seed <= 6000 && !failures; seed++) runOne(seed, n);
+    for (uint64_t seed = 1; seed <= 6000 && !failures; seed++) runOne(seed, m68k::Model::M68040, n);
     for (uint64_t seed = 1; seed <= 3000 && !failures; seed++) runCached(seed, n);
     printf("%ld accesses, %ld of them instruction fetches. Faults:", n.steps, n.instructions);
     for (long f : n.fault) printf(" %ld", f);
@@ -476,6 +477,15 @@ int main() {
         for (long s : n.source) CHECK(s > 1000, "a source that is too rare");
         for (long s : n.mode) CHECK(s > 1000, "a cache mode that is too rare");
         CHECK(n.instructions > 1000 && n.cached > 1000 && n.dirty > 1000 && n.moved > 1000, "too few of something");
+    }
+    for (m68k::Model model : {m68k::Model::M68LC040, m68k::Model::M68EC040}) {
+        Counts o;
+        for (uint64_t seed = 1; seed <= 1000 && !failures; seed++) runOne(seed, model, o);
+        const long atc = o.source[(int)TranslationSource::Atc], tables = o.source[(int)TranslationSource::Tables];
+        printf("model %d: %ld accesses, %ld from the ATC, %ld from the tables\n", (int)model, o.steps, atc, tables);
+        if (!failures)
+            CHECK(model == m68k::Model::M68EC040 ? atc + tables == 0 && o.steps > 5000 : atc > 100 && tables > 1000,
+                  "model %d: the sources", (int)model);
     }
     if (failures) {
         printf("%d FAILED\n", failures);

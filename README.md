@@ -221,8 +221,9 @@ with `YAC68K_WITH_68020`, in the same ways (`-DYAC68K_WITH_68020=ON` in CMake). 
 `YAC68K_WITH_68010`. Both share one opcode table. The MC68030 (`Model::M68030`) is in the build with
 `YAC68K_WITH_68030` (`-DYAC68K_WITH_68030=ON`), the MC68040 (`Model::M68040`) with `YAC68K_WITH_68040`
 (`-DYAC68K_WITH_68040=ON`), and the MC68060 (`Model::M68060`) with `YAC68K_WITH_68060` (`-DYAC68K_WITH_68060=ON`),
-independent of the others. The 68040 and the 68060 also need two objects from the program (below). See
-[MC68020](#mc68020).
+independent of the others. The 68040 and the 68060 also need two objects from the program (below). The MC68LC040
+(`Model::M68LC040`) and MC68EC040 (`Model::M68EC040`) are in the builds with the 68040, share its opcode table, and
+need one of the two objects. See [MC68020](#mc68020).
 
 Each model adds its code and a 128 KB opcode table ([Platforms](docs/platforms.md)). In a build with more than one
 model, `step()` checks the model each time: with the 68000, `step()` takes 2-3% more instructions than in a build
@@ -981,6 +982,29 @@ bool start040(m68k::Cpu& cpu) {
     8-29; 8-26 says no write-back 1). After any other fault it runs again; for a page fault of the write, write-back 2
     is in the frame, but not to be written (UM40 8-30). TT is 1 for its reads too, and the fault address keeps the low
     four bits of the operand's address.
+- The MC68LC040 is the 68040 without the FPU, the MC68EC040 without the FPU and without paged translation (UM40
+  appendices A and B). They need only the first object, `cpu.set68040(&unit, nullptr)`, and no library of the FPU; one
+  that is there is not used. `set68040()` returns false on these two as on the 68040: to go from one of them to the
+  68040, set both objects from the start, or change to another model such as the 68000 first, then call
+  `set68040(&unit, &fpu)` and `setModel(Model::M68040)`. What is above about the 68040 holds for them too, except:
+  - An FP instruction, also one that the 68040 leaves to software, takes vector 11 with frame $4 (16 bytes; UM40 A-5,
+    B-10): SR, PC of the next instruction (+$02), format and vector offset $402C (+$06), effective address (+$08), PC
+    of the FP instruction (+$0C). It does nothing else: the operand is not read (a memory indirect mode reads its
+    pointer), An keeps its value, and no trace exception follows. FSAVE and FRESTORE in user mode are a privilege
+    violation. A command word or an addressing mode that does not exist is line F with frame $0, as on the 68040.
+  - RTE takes frame $4 too, which is a format error on the 68040. Frame $3 is taken without a look at an FPU. In a
+    frame $7, CP has no effect, and CU gives frame $4 with the PC of the frame $7 in both places (a choice). RTE of
+    frame $4 takes the time of frame $2 for now.
+  - Effective address in frame $4, choices: 0 without an operand in memory, also for FBcc, FDBcc and FTRAPcc (UM40 A-6
+    says so for registers and immediate operands). For (An)+ An. For -(An) the address of the first byte: An less the
+    length of the operand, of all registers in the list of FMOVEM, or 4 for FSAVE (a null frame).
+  - MC68EC040: the registers ITT0, ITT1, DTT0 and DTT1 are its access control registers IACR0, IACR1, DACR0 and DACR1
+    (`Mmu040Registers::itt0` and so on), with the function of the transparent translation registers: cache mode and
+    write protection. The user attributes U0 and U1 are kept, but the `Bus` does not see them (UPA0, UPA1), as on the
+    68040. An address without a match is neither changed nor checked, and has the cache mode writethrough.
+  - MC68EC040: TC, URP, SRP and MMUSR can be written and read and have no effect (a choice; UM40 B-12 has the codes of
+    TC and MMUSR for compatibility). Pages for CINVP and CPUSHP have 4 Kbytes. PFLUSH and PTEST do nothing, but are
+    privileged (PRM 6-37, 6-72).
 - Not yet: the 68040 timing: until it is there, the 68040 takes the times of the 68020
   ([Time of the 68020](#time-of-the-68020)); an FP instruction, MOVE16, CINV and CPUSH take 3 clocks for each of their
   bus cycles (at least 1), and each bus cycle of a table search adds 3 clocks and its wait states. A line fill or a
@@ -1266,7 +1290,7 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 
 - Call them outside `step()`, `run()` and `reset()`.
 - The fast page tables and the Bus pointer are not part of the state. A 68040 state loads only into a `Cpu` that has its
-  two objects ([CPU model](#cpu-model)).
+  two objects, one of a 68LC040 or 68EC040 only into one that has the `M68040Unit` ([CPU model](#cpu-model)).
 - **The MMU and the caches are not in `CpuState`.** They have structs of their own, each with its own `VERSION`:
 
   | Model | Struct | Functions | Contents |
@@ -1283,6 +1307,8 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   and nothing after them that flushes (`setMmuRegisters()`, `setMmu040Registers()`). If you leave them out, a `Cpu` that
   had another model before has its MMU off and its FPU as after a reset; one that had the same model keeps its MMU
   registers, ATC and FPU, which may not fit the memory that you restore.
+  The 68LC040 and 68EC040 use `Mmu040State` and `Cache040State` too; they have no FPU to save. In a state of the
+  68EC040 both ATCs have to be empty, as there.
   Each function of `Cpu` returns false and changes nothing on another model than its own. A load function does so for
   another `VERSION`, for a state of another model, and for contents that no program can reach (the header lists them).
   Each checks only its own struct. Of the 68030's replacement history only a full ATC without any history bit is
@@ -1350,7 +1376,7 @@ if (cpu.translate(address, m68k::FC_USER_DATA, false, t)) show(memory + t.physic
   partly written.
 - On a model without an MMU the physical address is the logical one, with the bits that the model has on its bus. So it
   is on the 68060, whose address translation does not work here yet.
-- 68040: function codes 2 and 6 are instruction fetches, with their own ATC and transparent translation registers. MOVES
+- 68040 (and 68LC040, 68EC040): function codes 2 and 6 are instruction fetches, with their own ATC and transparent translation registers. MOVES
   with these codes makes a data access, so ask for 1 or 5. A descriptor that is in the data cache is read there, as the
   processor does; but the locked read before U is set in a page descriptor goes to memory, unless the line has dirty data
   that it would push first. So the result can be `Unreadable` with the descriptor in the cache.
