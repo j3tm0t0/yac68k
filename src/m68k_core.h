@@ -223,6 +223,10 @@ public:
     // 68020: or an instruction to run again after a deferred fetch fault, a unit of its own (src/m68020_fault.inc)
     void aborted() {
         inGroup0_ = false;
+        if (HAS_COP) { // a continuation of a coprocessor dialog (RTE of $B kind 7) that the exception has ended
+            copSkip_ = 0;
+            copResuming_ = copHandlerDid_ = false;
+        }
         if (FAULT020 && prefetchRerun_) {
             rerunFetch020();
         } else if (MODEL >= 2) {

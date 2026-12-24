@@ -1317,11 +1317,14 @@ int main() {
     }
     // A coprocessor instruction that waits (busy, interrupts allowed) and an interrupt: a fault on the interrupt's
     // frame is one in the dialog before its response read (kind 7), not a return to the command word as an opcode:
-    // RTE reads the response and goes on
+    // RTE reads the response and goes on. The next primitive moves an operand to the top of the user stack: it goes
+    // there, not to the frame's fault address
     {
         Test t = {"cpGEN busy", {0xf200, 0x1234}, 0, 0};
-        setup(t, 0x2000, 32);
-        b.resp = {0x8900, 0x0802};
+        setup(t, 0x0000, 32);
+        b.resp = {0x8900, 0xae04, 0x0802};
+        Registers u; cpu.getRegisters(u);
+        const uint32_t usp = u.usp;
         cpu.step(); // the command, busy: it waits
         CpuState st; cpu.saveState(st);
         cases++;
@@ -1338,7 +1341,10 @@ int main() {
             } else {
                 cpu.step();
                 cpu.getRegisters(q);
-                if (q.pc != 0x1004 || b.respPos != 2) { printf("  cop wait, interrupt frame, RTE: pc %x\n", q.pc); fails++; }
+                if (q.pc != 0x1004 || b.respPos != 3 || q.usp != usp - 4 || b.r32(usp - 4) != 0x1234) {
+                    printf("  cop wait, interrupt frame, RTE: pc %x usp %x operand %x\n", q.pc, q.usp, b.r32(usp - 4));
+                    fails++;
+                }
             }
         }
         // RTE of frame $9 whose fetch of the instruction fails: taken at once, the dialog not left waiting

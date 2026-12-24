@@ -5062,6 +5062,12 @@
 + gate = data;
 @ m68020/coprocessor_fault_test
 
+[68020 coprocessor: a fault on the frame of an interrupt in a wait completes the next operand]
+- copStepPc_ = pc_;
+- copExc_ = true;
++ copStepPc_ = pc_;
+@ m68020/fault_sweep_test
+
 [68020 coprocessor: copTake does not save S, M and the trace bits]
 - saveSys();
 - setSupervisor(true);

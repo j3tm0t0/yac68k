@@ -39,8 +39,6 @@ template <int MODEL> void Core<MODEL>::beginSnap020() {
     beginInstruction();
     snapOtherSsp_ = otherSsp_;
     copDialog_ = false;
-    copHandlerDid_ = copResuming_ = false; // (a continuation that an exception has left)
-    copSkip_ = 0;
 }
 
 // Whether op writes the SR: MOVE to SR, ANDI / ORI / EORI to SR, STOP and RTE
@@ -128,6 +126,7 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
         copPhase_ = COPP_RESPONSE;
         copStep_ = 0;
         copStepPc_ = pc_;
+        copExc_ = true; // (its frame and vector are written and read again)
     }
     if (MODEL == 6) frameInstr_ = pc_; // as for the 68040
     setFaultPc(pc_);
