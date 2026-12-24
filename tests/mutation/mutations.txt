@@ -5168,8 +5168,8 @@
 @ m68040/saved_state_test
 
 [MC68040 Fpu040State: vector 55 with an UNIMP frame is accepted]
-- const bool type = busy && (exception & kE1) && unsupported(
-+ const bool type = (exception & kE1) && unsupported(
+- const bool type = busy && !(exception & kE3) && unsupported(
++ const bool type = !(exception & kE3) && unsupported(
 @ m68040/saved_state_test
 
 [MC68040 Fpu040State: an exception without one in the frame is accepted]
@@ -5482,15 +5482,15 @@
 + (tag & 0x1000)
 @ m68040/saved_state_test
 
-[MC68040 Fpu040State: vector 55 with E3 alone is accepted]
-- const bool type = busy && (exception & kE1) && unsupported(
+[MC68040 Fpu040State: vector 55 with E3 is accepted]
+- const bool type = busy && !(exception & kE3) && unsupported(
 + const bool type = busy && unsupported(
 @ m68040/saved_state_test
 
 [MC68040 Fpu040State: vector 55 without an unsupported operand is accepted]
 - const int last = type ? kVectorUnsupportedType : kVectorSignalingNan;
 + (void)type;
-+ const int last = busy && (exception & kE1) ? kVectorUnsupportedType : kVectorSignalingNan;
++ const int last = busy && !(exception & kE3) ? kVectorUnsupportedType : kVectorSignalingNan;
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: the registers are lost]
@@ -6811,6 +6811,11 @@
 - if (fpDisabled060()) return fpDisabledGeneral060(op);
 - M68060Fpu& f = *fpu060_;
 + M68060Fpu& f = *fpu060_;
+@ m68060/lc_ec_test
+
+[CpuState: a failed fetch from the 68060 is refused on the 68EC060]
+- if (s.failedFetch == 0 && s.failedFetchAtc) return false;
++ if ((s.failedFetch == 0 || s.model == Model::M68EC060) && s.failedFetchAtc) return false;
 @ m68060/lc_ec_test
 
 [MC68EC040 Mmu040State: entries of the ATCs are accepted]
