@@ -718,9 +718,8 @@ The sections above give the details.
 ### MC68030
 
 The 68030 and the 68EC030 are in the build with `YAC68K_WITH_68030` ([CPU model](#cpu-model)). They are not finished
-(#16); what is missing is listed under [Not yet](#not-yet-on-the-68030). The 68030 is the 68020 with an MMU and a data
-cache on the chip, without CALLM and RTM, so [MC68020](#mc68020) holds for it too, except where this section says
-otherwise. Choose the model before `reset()`, and check the result:
+(#16). The 68030 is the 68020 with an MMU and a data cache on the chip, without CALLM and RTM, so [MC68020](#mc68020)
+holds for it too, except where this section says otherwise. Choose the model before `reset()`, and check the result:
 
 ```cpp
 m68k::Cpu cpu(&board);
@@ -772,8 +771,8 @@ Approximate or missing:
   68030](#time-of-the-68030)). They are a model of the chip's overlap, not a measurement of it.
 - Which ATC entry a new one replaces when all 22 are valid. The manual gives no algorithm, so a program with many
   pages can make other table searches than on the chip.
-- The bus error frames: the 68020's $A and $B for now, with which RTE continues an instruction after a page fault,
-  but not the fields of the 68030's own ([Not yet](#not-yet-on-the-68030)).
+- The internal words of the bus error frames, which the manual leaves open, are yac68k's own ([Details of the
+  68030](#details-of-the-68030)).
 
 #### Details of the 68030
 
@@ -1041,7 +1040,10 @@ values):
 - An exception that an instruction takes after it started (division by zero, the format error) adds TRAPcc (Trap)
   to the instruction's rows by equation 11-1. CHK and CHK2 have rows with the exception (UM30 11-49). TRAP #n, TRAPcc
   and TRAPV have rows of their own; an illegal or privileged instruction, line A and line F take only their row.
-- A bus or address error takes Bus Cycle Fault (Short) (UM30 11-51) in place of the instruction it ends.
+- A bus error with frame $B takes Bus Cycle Fault (Long) (UM30 11-51) in place of the instruction it ends; frame $A, at
+  the instruction boundary, takes Bus Cycle Fault (Short) after the instruction. RTE of $A and $B takes RTE (Short
+  Fault) and RTE (Long Fault); the instruction that RTE of $B runs again is part of that unit, its bus cycles beyond
+  the row's 2 clocks each.
 - BKPT's row comes before the instruction that its breakpoint cycle gives, or the illegal instruction exception;
   RTE (Throwaway) before RTE for each throwaway frame; both by equation 11-1.
 - NBCD in memory is timed as NEG, EXTB.L as EXT, TST An as TST Dn, MULS.L as MULU.L (the rows are equal).

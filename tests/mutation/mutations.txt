@@ -7493,6 +7493,11 @@
 +
 @ m68030/fault_recovery_test
 
+[68030 timing: $B takes the time of the short frame]
+- s.op = instr030[t.row == R_BUS_CYCLE_FAULT_LONG ? R30_BUS_CYCLE_FAULT_LONG : R30_BUS_CYCLE_FAULT_SHORT];
++ s.op = instr030[R30_BUS_CYCLE_FAULT_SHORT];
+@ m68030/timing_test
+
 [68030 fault: an MMU instruction whose last prefetch fails is not traced]
 - if ((tflag_ || t0flag_) && traced020()) {
 + if (false) {

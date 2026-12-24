@@ -50,8 +50,8 @@
 // - An exception taken by an instruction after it started (division by zero, the format error): the instruction's
 //   rows, then TRAPcc (Trap). CHK and CHK2 have their own rows; an illegal or privileged instruction, line A and line F
 //   take only their exception's row.
-// - A bus or address error: Bus Cycle Fault (Short) in place of the unit it ends, whose wait states stay. The long
-//   frame and RTE of the fault frames come with the 68030's fault frames (#181, #140).
+// - A bus or address error: Bus Cycle Fault (Short) or (Long), by its frame, in place of the unit it ends, whose wait
+//   states stay.
 // - NBCD in memory: as NEG; EXTB.L as EXT; TST An as TST Dn; MULS.L as MULU.L (the same row; gen.py checks).
 // - PTEST: the row of level 0, and the time of the table search for levels 1 to 7 (the row of level 6 is a maximum
 //   that includes a search).
@@ -371,7 +371,7 @@ template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming030() {
     Parts030 s;
     const bool fault = t.exc == 2 || t.exc == 3; // a bus or address error
     if (fault) {
-        s.op = instr030[R30_BUS_CYCLE_FAULT_SHORT];
+        s.op = instr030[t.row == R_BUS_CYCLE_FAULT_LONG ? R30_BUS_CYCLE_FAULT_LONG : R30_BUS_CYCLE_FAULT_SHORT];
     } else if (t.row >= 0) {
         s.op = instr030[t.row == R_TRACE ? R30_TRACE : t.row == R_INTERRUPT_M_STACK ? R30_INTERRUPT_M_STACK
                                                                                      : R30_INTERRUPT_I_STACK];
