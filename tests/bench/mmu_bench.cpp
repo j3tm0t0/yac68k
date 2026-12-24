@@ -1,6 +1,6 @@
-// Measures the run speed of the MC68030 and the MC68040, those in the build, with the MMU off and on, through the Bus and with fast pages, with its caches
-// off and on, and with the fast path of translated accesses (src/m68030_mmu.inc, src/m68040_mmu.inc) switched off, for
-// comparison.
+// Measures the run speed of the MC68030 and the MC68040, those in the build, with the MMU off and on,
+// through the Bus and with fast pages, with the caches off and on, and with the fast path of translated accesses
+// (src/m68030_mmu.inc, src/m68040_mmu.inc) switched off, for comparison.
 // Not a pass/fail test: CI runs it and prints the numbers.
 //
 //   yac68k_mmu_bench [seconds per measurement, default 0.5]

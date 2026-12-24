@@ -1,9 +1,9 @@
 // The fast path of translated accesses of the MC68040 (src/m68040_mmu.inc) changes no result: as
 // tests/m68030/fast_path_test.cpp, with and without it (CpuCore::xlatOff_) the same registers, clocks, ATCs, replacement
-// counters and Bus calls after each instruction, and the same memory at the end. The programs change TC (pages of 4 and 8 KB), the root
-// pointers and the four TTRs without a flush, use PFLUSH, PTEST, CINV, CPUSH and MOVE16 and more pages than a set of an
-// ATC holds, and switch the caches; the host changes the fast pages, bus classes and extension block, also in a Bus
-// callback.
+// counters and Bus calls after each instruction, and the same memory at the end. The programs change TC (pages of 4 and
+// 8 KB), the root pointers and the four TTRs without a flush, use PFLUSH, PTEST, CINV, CPUSH and MOVE16 and more pages
+// than a set of an ATC holds, and switch the caches; the host changes the fast pages, bus classes and extension block,
+// also in a Bus callback.
 #include "../m68030/fast_path_machine.h"
 #include "yac68k/m68040.h"
 #include "yac68k/m68040_fpu.h"

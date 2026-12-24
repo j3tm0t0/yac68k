@@ -90,7 +90,8 @@ public:
     uint32_t searches = 0;
     bool inCallback = false;
 
-    Machine(const Tested& tested, uint32_t seed, bool fast, bool shadow) : cpu(this), model(tested), events(seed ^ 0x5a5a5a5a), fastPages(fast),
+    Machine(const Tested& tested, uint32_t seed, bool fast, bool shadow)
+        : cpu(this), model(tested), events(seed ^ 0x5a5a5a5a), fastPages(fast),
                                                      shadows(shadow) {
         for (int i = 0; i < PAGES; i++) current[i] = 0;
     }
@@ -306,8 +307,8 @@ inline bool same(const Result& a, const Result& b, bool allCalls, uint32_t seed,
         const Record* both[2] = {&x, &y};
         for (int k = 0; k < 2; k++)
             printf("  pc %08x sr %04x mmusr %08x cycles %llu registers %08x atc %08x calls %08x %08x\n",
-                   (unsigned)both[k]->pc, both[k]->sr, (unsigned)both[k]->mmusr, (unsigned long long)both[k]->cycles, (unsigned)both[k]->registers,
-                   (unsigned)both[k]->atc, (unsigned)both[k]->allCalls, (unsigned)both[k]->someCalls);
+                   (unsigned)both[k]->pc, both[k]->sr, (unsigned)both[k]->mmusr, (unsigned long long)both[k]->cycles,
+                   (unsigned)both[k]->registers, (unsigned)both[k]->atc, (unsigned)both[k]->allCalls, (unsigned)both[k]->someCalls);
         return false;
     }
     if (a.records.size() == b.records.size() && a.memory == b.memory) return true;
