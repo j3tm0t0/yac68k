@@ -2,7 +2,7 @@
 // above 16 MB, and the detail blocks that they take.
 //
 // Sources: the interface on yac68k issue #34 ("M10.2b: extension block, bus classes, fast pages above 16 MB") and the
-// public comments of include/yac68k/m68k.h and README ("CPU model"). Not taken from the core. Wait states are whole
+// public comments of include/yac68k/m68k.h and README ("MC68020"). Not taken from the core. Wait states are whole
 // clocks (UM 5-24). The splitting of operands into bus cycles is that of M10.2a (UM Table 5-6, tests/m68020/
 // bus_test.cpp on its own branch).
 //
@@ -269,8 +269,9 @@ bool onBus(m68k::Cpu& cpu, TestBus& bus, uint32_t addr, uint16_t sr = 0x2700) {
 void testSizes() {
     const size_t s0 = m68k::Cpu::extensionSize(0), s1 = m68k::Cpu::extensionSize(1);
     CHECK(s0 > 0 && m68k::Cpu::extensionSize() == s0, "extensionSize(0) %zu", s0);
-    // 512 class bytes (a class per page of the first 16 MB, a class per 16 MB area) and 16 classes at least
-    CHECK(s0 >= 512 + 16 * sizeof(m68k::BusClass), "extensionSize(0) %zu is too small", s0);
+    // 512 class bytes (a class per page of the first 16 MB, a class per 16 MB area) and 16 classes at least: port
+    // width, six wait states, and one byte for cacheInhibit and termination
+    CHECK(s0 >= 512 + 16 * 8, "extensionSize(0) %zu is too small", s0);
     // A detail block: a class byte and four fast page pointers per page of its area
     CHECK(s1 - s0 >= 256 + 4 * 256 * sizeof(void*), "a detail block takes %zu bytes", s1 - s0);
     const size_t block = 256 + 4 * 256 * sizeof(void*);

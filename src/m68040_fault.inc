@@ -2,7 +2,7 @@
 // instruction fetches, the access error with frame $7, and RTE of that frame.
 //
 // Sources: M68040 User's Manual (UM40) 8-6 to 8-8, 8-19 to 8-31, and Tables 5-2 to 5-4 for the transfer type and
-// modifier. The choices are in the README ("CPU model").
+// modifier. The choices are in the README ("MC68040").
 //
 // RTE of frame $7 repeats no access. So an instruction either starts again or is complete:
 // - A read that fails: the registers go back to what they were, and the instruction starts again after RTE.

@@ -14,7 +14,7 @@
 // - A line that is not kept gives only the operand, or one long word of instructions; the next one reads it again
 // - A copyback write whose line cannot be read whole, but the long words of the operand can, goes to memory
 // - A push that fails in the locked part of a table search ends the search as a bus error, and the line stays dirty
-// - The replacement counters: README, "CPU model"
+// - The replacement counters: README, "MC68040"
 
 namespace m68k {
 namespace detail {
@@ -162,7 +162,7 @@ template <int MODEL> bool Core<MODEL>::inhibited040(uint32_t pa, int fc, bool fa
             cls = e->area[page >> 8];
             if (cls & ExtHeader::AREA_DETAIL) cls = extDetail(cls & 0x7f)->pageClass[page & 255];
         }
-        if (const uint8_t inhibit = e->classInhibit[cls]) return inhibit == 2;
+        if (const int inhibit = e->classCache[cls] & 3) return inhibit == 2;
     }
     return !fastPage && bus_->cacheInhibit(pa, fc);
 }

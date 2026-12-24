@@ -74,9 +74,11 @@ void CpuCore::setRegisters(const Registers& r) {
     ird_ = r.prefetch[0];
     irc_ = r.prefetch[1];
     holdKey_ = 0; // the next fetch comes from the new PC
+    forgetXlat(); // to be safe: no register here changes a translation
     halted_ = stopped_ = false;
     loopActive_ = false; // the next pass of a loop reads its words again
     copState_ = COP_NONE; // a coprocessor instruction that waited is given up: the registers say what runs next
+    t020_.carry = 0;      // 68020: a new instruction stream, so no write of the old one overlaps the next instruction
     updateAttention();
     inGroup0_ = false;
     faultPcSet_ = false;
@@ -128,9 +130,11 @@ void CpuCore::setFastPage(bool supervisor, int page, const uint8_t* read, uint8_
     page &= FAST_PAGES - 1;
     fastRead_[supervisor ? 1 : 0][page] = read;
     fastWrite_[supervisor ? 1 : 0][page] = write;
+    forgetXlat();
 }
 
 void CpuCore::clearFastPages() {
+    forgetXlat();
     for (int s = 0; s < 2; s++) {
         for (int i = 0; i < FAST_PAGES; i++) {
             fastRead_[s][i] = nullptr;
@@ -156,12 +160,13 @@ bool CpuCore::setExtension(void* memory, size_t size) {
     if (!memory) {
         if (size != 0) return false;
         extMem_ = nullptr;
+        forgetXlat();
         return true;
     }
     if ((uintptr_t)memory % alignof(ExtDetail) != 0 || size < EXT_HEADER_SIZE) return false;
     ExtHeader* e = new (memory) ExtHeader; // default-initialized: the loops below give the values
     for (int c = 0; c < ExtHeader::CLASSES; c++) {
-        e->classWidth[c] = e->classInhibit[c] = 0;
+        e->classWidth[c] = e->classCache[c] = 0;
         for (int w = 0; w < 6; w++) e->classWaits[c][w] = 0;
     }
     for (int i = 0; i < 256; i++) e->lowClass[i] = e->area[i] = 0;
@@ -169,13 +174,14 @@ bool CpuCore::setExtension(void* memory, size_t size) {
     e->blocks = (uint8_t)(blocks > (size_t)EXT_MAX_BLOCKS ? EXT_MAX_BLOCKS : blocks);
     e->used = 0;
     extMem_ = static_cast<unsigned char*>(memory);
+    forgetXlat();
     return true;
 }
 
 bool CpuCore::setBusClass(int n, const BusClass& c) {
     if (!extMem_ || n < 0 || n >= ExtHeader::CLASSES) return false;
     if (c.portWidth != 0 && c.portWidth != 8 && c.portWidth != 16 && c.portWidth != 32) return false;
-    if (c.cacheInhibit > 2) return false;
+    if (c.cacheInhibit > 2 || c.termination > 2 || (c.termination != 0 && c.portWidth != 32)) return false;
     ext()->classWidth[n] = c.portWidth;
     const WaitStates& w = c.waits;
     uint8_t* d = ext()->classWaits[n];
@@ -185,7 +191,8 @@ bool CpuCore::setBusClass(int n, const BusClass& c) {
     d[3] = w.write8;
     d[4] = w.write16;
     d[5] = w.write32;
-    ext()->classInhibit[n] = c.cacheInhibit;
+    ext()->classCache[n] = (uint8_t)(c.cacheInhibit | c.termination << 2);
+    forgetXlat();
     return true;
 }
 
@@ -220,6 +227,7 @@ bool CpuCore::setPageClass(uint32_t firstPage, uint32_t count, int n) {
         if (!(a & ExtHeader::AREA_DETAIL) && !whole && a != n) needed++;
     }
     if (needed > ext()->blocks - ext()->used) return false;
+    forgetXlat();
     for (uint32_t page = firstPage; page <= last;) {
         uint32_t area = page >> 8, end = (area << 8) + 255 < last ? (area << 8) + 255 : last;
         if (area == 0) {
@@ -251,6 +259,7 @@ bool CpuCore::setFastPage32(bool supervisor, uint32_t page, const uint8_t* read,
     if (!d) return false;
     d->fastRead[supervisor ? 1 : 0][page & 255] = read;
     d->fastWrite[supervisor ? 1 : 0][page & 255] = write;
+    forgetXlat();
     return true;
 }
 
@@ -375,7 +384,7 @@ bool CpuCore::validState(const CpuState& s) {
     }
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 and later
     if (!m68020 && (s.holdValid || (s.holdAddr | s.holdData | s.overlap) != 0)) return false;
-    if (s.cacheDisabled && !m68020) return false; // setCacheDisabled()
+    if (s.cacheDisabled && !cacheDisableOf(s.model)) return false; // as setCacheDisabled()
     if ((s.cacr & ~cacrBits(s.model)) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
     // A coprocessor instruction that waits: with copState 0 the other fields are 0, as saveState() writes
     // them. Its operation word and internal word are checked as RTE checks frame $9 (src/m68020_cop.inc)
@@ -464,6 +473,7 @@ void CpuCore::assignState(const CpuState& s) {
     failedFetch_ = s.version >= 6 ? s.failedFetch : 0; // nor has version 5 this
     failedFetchAtc_ = s.version >= 6 && s.failedFetchAtc;
     interruptHeld_ = s.version >= 6 && s.interruptHeld;
+    forgetXlat(); // to be safe, as in setRegisters()
     // The caches of the 68030 and 68040 are not in the state: empty, so that nothing reads data from after the state was
     // saved. Dirty lines of the 68040 are dropped, not written. The 68020's cache keeps its entries, as in 1.1.0
     if (model_ == Model::M68030) clear030(CACR_CD | CACR_CI);
@@ -532,6 +542,96 @@ void CpuCore::assignCacheState(const CacheState& s) {
         cache_.inst020.data[i] = s.instData[i];
     }
     cache_.inst020.valid = s.instValid;
+}
+#endif
+
+// The MMU and the caches of the 68030. What is not valid is saved as 0, so that equal states give equal structs
+#ifdef YAC68K_WITH_68030
+
+void CpuCore::saveMmuState(MmuState& s) const {
+    s.version = MmuState::VERSION;
+    s.model = model_;
+    getMmuRegisters(s.registers);
+    for (int i = 0; i < ATC_ENTRIES; i++) {
+        s.atcTag[i] = atcTag_[i]; // 0 if it is not valid
+        s.atcData[i] = atcTag_[i] ? atcData_[i] : 0;
+    }
+    s.atcUsed = atcUsed_;
+    s.atcNext = atcNext_;
+}
+
+// Only what no program can reach is refused. Two entries for one address can exist: PMOVEFD changes the page size without
+// a flush. A CRP or SRP with DT = 0 too, after a change of model or a PMOVE with the configuration exception
+bool CpuCore::validMmuState(const MmuState& s) {
+    const MmuRegisters& r = s.registers;
+    if (s.version != MmuState::VERSION || s.atcNext >= ATC_ENTRIES || (s.atcUsed >> ATC_ENTRIES) != 0) return false;
+    if ((r.tc & ~TC_BITS) != 0 || ((r.tt0 | r.tt1) & ~TT_BITS) != 0 || (r.mmusr & ~MMUSR_BITS) != 0) return false;
+    if (((r.crp | r.srp) & ~RP_BITS) != 0 || ((r.tc & TC_E) != 0 && !tcValid(r.tc))) return false;
+    uint32_t valid = 0;
+    for (int i = 0; i < ATC_ENTRIES; i++) {
+        const uint32_t tag = s.atcTag[i];
+        if (!(tag & ATC_V)) continue; // the program may have left out its data: not even read
+        const uint32_t data = s.atcData[i];
+        if ((tag & 0xf0) != 0 || (data & 0xf0) != 0) return false;
+        if ((data & ATC_B) != 0 && data != ATC_B) return false;
+        valid |= (uint32_t)1 << i;
+    }
+    // The last entry that was loaded has its history bit, until a flush or the next one
+    return valid != ((uint32_t)1 << ATC_ENTRIES) - 1 || s.atcUsed != 0;
+}
+
+void CpuCore::assignMmuState(const MmuState& s) {
+    tc_ = s.registers.tc;
+    crp_ = s.registers.crp;
+    srp_ = s.registers.srp;
+    tt0_ = s.registers.tt0;
+    tt1_ = s.registers.tt1;
+    mmusr_ = s.registers.mmusr;
+    flushAtc();
+    for (int i = 0; i < ATC_ENTRIES; i++) {
+        if (!(s.atcTag[i] & ATC_V)) continue;
+        const uint32_t bit = (uint32_t)1 << i;
+        atcTag_[i] = s.atcTag[i];
+        atcData_[i] = s.atcData[i];
+        atcUsed_ |= s.atcUsed & bit;
+        if (s.atcData[i] & ATC_B) atcBad_ |= bit;
+    }
+    atcNext_ = s.atcNext;
+}
+
+void CpuCore::saveCache030State(Cache030State& s) const {
+    s.version = Cache030State::VERSION;
+    s.model = model_;
+    const DirectCache<16, 4>* const from[2] = {&cache_.c030.inst, &cache_.c030.data};
+    Cache030State::Lines* const to[2] = {&s.inst, &s.data};
+    for (int c = 0; c < 2; c++) {
+        const uint64_t valid = to[c]->valid = from[c]->valid;
+        for (int i = 0; i < 16; i++) to[c]->tag[i] = (valid >> (4 * i)) & 15 ? from[c]->tag[i] : 0;
+        for (int i = 0; i < 64; i++) to[c]->data[i] = (valid >> i) & 1 ? from[c]->data[i] : 0;
+    }
+}
+
+bool CpuCore::validCache030State(const Cache030State& s) {
+    if (s.version != Cache030State::VERSION) return false;
+    for (int i = 0; i < 16; i++) {
+        if (((s.inst.valid >> (4 * i)) & 15) != 0 && (s.inst.tag[i] & 0xfe) != 0) return false;
+        if (((s.data.valid >> (4 * i)) & 15) != 0 && ((s.data.tag[i] & 0xf8) != 0 || (s.data.tag[i] & 7) == 7))
+            return false; // CPU space is never cached
+    }
+    return true;
+}
+
+void CpuCore::assignCache030State(const Cache030State& s) {
+    const Cache030State::Lines* const from[2] = {&s.inst, &s.data};
+    DirectCache<16, 4>* const to[2] = {&cache_.c030.inst, &cache_.c030.data};
+    for (int c = 0; c < 2; c++) {
+        // The program may have left out what is not valid: not even read
+        const uint64_t valid = to[c]->valid = from[c]->valid;
+        for (int i = 0; i < 16; i++)
+            if ((valid >> (4 * i)) & 15) to[c]->tag[i] = from[c]->tag[i];
+        for (int i = 0; i < 64; i++)
+            if ((valid >> i) & 1) to[c]->data[i] = from[c]->data[i];
+    }
 }
 #endif
 
@@ -638,7 +738,15 @@ bool CpuCore::dirtyLines040() const {
     return false;
 }
 
+void CpuCore::forgetXlat() {
+    forgetEntries(0xffffffffu);
+#ifdef YAC68K_WITH_68040
+    if (model_ == Model::M68040) unit040_->forgetXlat();
+#endif
+}
+
 void CpuCore::updateTranslate040() {
+    forgetXlat(); // TC or a TTR may have changed
     const Mmu040Registers& m = unit040_->mmu_;
     translate040_ = (m.tc & TC040_E) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
     updateSlow040();
@@ -651,6 +759,7 @@ constexpr uint32_t CpuCore::NO_FAULT_PC;
 constexpr uint32_t CpuCore::HOLD_VALID;
 constexpr uint64_t CpuCore::RP_BITS;
 constexpr int CpuCore::ATC_ENTRIES;
+constexpr int CpuCore::ATC_HINTS;
 #endif
 
 } // namespace detail
@@ -658,6 +767,8 @@ constexpr int CpuCore::ATC_ENTRIES;
 #if __cplusplus < 201703L
 constexpr uint32_t CpuState::VERSION;
 constexpr uint32_t CacheState::VERSION;
+constexpr uint32_t MmuState::VERSION;
+constexpr uint32_t Cache030State::VERSION;
 constexpr int Cpu::FAST_PAGES;
 #endif
 

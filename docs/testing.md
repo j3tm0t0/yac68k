@@ -81,6 +81,14 @@ cd build && ctest
   every other opcode must have the one of its line. A form the core does not have yet is marked `PENDING` there (line
   F until it comes); whoever adds it removes the mark. The
   68030's words of coprocessor ID 0 that are no PMMU instruction are `PRIVILEGED`: a privilege violation in user mode.
+- `sweep_test` (with the 68010 to 68040): every opcode of the 68000's forms (`tests/opcode_map.h`) on each of
+  these models in the build, with four sets of operands (three in supervisor mode, one in user mode), compared with a
+  68000 in the same build: registers, SR, PC, `stopped()`, `halted()` and the bytes written. The differences that the
+  manuals name are written out at the top of the file, with their pages: MOVE from SR in user mode, exception frames
+  (their format, and the stack pointer after them), RTE's format word, flags left undefined, MOVEM to -(An) with An
+  in the list, the 32-bit displacement of Bcc on the 68020 and later, and the address error of Bcc to an odd address
+  on the 68040 also when it does not branch. Each opcode has to run to its end on each model in at least one set, but
+  those Bcc on the 68040 (1,778 opcodes, counted apart; they are in `tests/coverage/gaps.txt`).
 - `m68020_registers_test` (with `YAC68K_WITH_68020`; `tests/m68020/registers_test.cpp`): SR with T0 and M, USP, ISP and
   MSP, the control registers, reset, 32 and 24 address bits, and saving and restoring the state. Written from the
   manuals. Random programs that switch S and M are compared with a small model. `--all` also runs the parts that wait
@@ -117,6 +125,14 @@ cd build && ctest
 - `m68030_state_test` (with `YAC68K_WITH_68030`): rules that the other tests do not reach: `loadState()` refuses a
   68030 state in which an instruction of coprocessor 0 waits and accepts CDIS on the 68EC020, and `setMmuRegisters()`
   takes a TC whose four index fields are all used
+- `m68030_saved_state_test` (with `YAC68K_WITH_68030`): random programs with the MMU and both caches on, more pages than
+  the ATC has entries, and faults: one CPU runs on, the other one is saved after each step and loaded into another `Cpu`
+  (`CpuState`, `MmuState`, `Cache030State`). Clocks, calls of the `Bus` and all fields of the states are the same after
+  every step. Then the states that the load functions refuse
+- `m68030_translate_test` (with `YAC68K_WITH_68030`): `Cpu::translate()` on random trees before each access: the answer
+  is what the core then does, and what the reference model says about the fault, WP, S and CIOUT; nothing changes, also
+  when it is called in the callbacks of the access. Each field in directed cases, fast pages, `Bus::peek32()`, a stopped
+  and a halted CPU, the other models
 - `m68020_bitfield_test` (with `YAC68K_WITH_68020`): the bit field instructions, compared with the same model: every
   offset and width in a data register and in memory, offsets of all 32 bits, and that only the bytes of the field are
   read and written (BFINS may leave out the read of a byte that it replaces completely)
@@ -139,8 +155,15 @@ cd build && ctest
   the bus cycles of single entry fills for each port width (figures 6-5 to 6-10), hits and misses per long word, FC
   in the tag, MOVES and PC-relative operands, the write examples of figure 6-4 with WA = 0 and 1, FD, CD, CED, reset,
   a change of model, stale data, bus errors in the operand, in the rest of a fill and in a write, TAS and CAS, CIOUT
-  from a page and from TT0 (also a write hit under CI), a fault of a write, table searches, and CIIN from the bus
-  class, a fast page and `Bus::cacheInhibit()` for both caches
+  from a page and from TT0 (also a write hit under CI), a fault of a write, table searches, CIIN from the bus
+  class, a fast page and `Bus::cacheInhibit()` for both caches, and bursts of both caches: `BusClass::termination`,
+  the wrap order, when CBREQ is asserted, operands inside and across lines, a fast page, CIIN on the first part of an
+  operand and on each later cycle of a burst, a bus error on each cycle, and nothing invalidated without a bus cycle
+- `m68030_fast_path_test` (with `YAC68K_WITH_68030`): random programs with and without the fast path of translated
+  accesses: after each instruction the same registers, clocks, ATC entries, history bits and Bus calls, and the
+  same memory at the end. The programs change TC, TT0, TT1 and the root pointers
+  with and without FD, flush and load the ATC, use more pages than it holds, switch the caches, reset, and change the
+  fast pages, bus classes and extension block, also in a Bus callback. A quarter of them also runs without fast pages
 - `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every
   command word with a control and a non-control address mode against the PRM's formats (line F or not, the exact number
   of instructions), privilege violations, PMOVE of each register both ways with its masks and flush, the MMU
@@ -148,16 +171,29 @@ cd build && ctest
   translation, PTEST at level 0 and down the tables (MMUSR, N, the address register, bus errors, limits, S, WP, M,
   indirect descriptors, FC lookup), and searches with TC values that PMOVE cannot enable
 - `m68020_module_test` (with `YAC68K_WITH_68020`): CALLM and RTM, compared with the same model: every option, type,
-  register, number of arguments and access status, the module frame, and the accesses to the access level hardware
+  register, number of arguments and access status, the module frame, and the accesses to the access level hardware;
+  also with the descriptor at (A7)
+- `m68020_coprocessor_forms_test` (with `YAC68K_WITH_68020` or `YAC68K_WITH_68030`): every coprocessor instruction
+  word of IDs 1 to 7 on the 68020 and the 68030 in the build, run to its end with the condition true and false, with
+  only the coprocessor of the word's ID present: cpScc and cpDBcc against ST / SF and DBT / DBF on a 68000, the
+  effective address of cpSAVE and cpRESTORE against LEA (the format word written or read there), the branches and
+  traps from the PRM
 - `m68020_timing_test` (with `YAC68K_WITH_68020`): the clocks of the instructions, exceptions, interrupts and traces
   against a copy of the tables in the User's Manual: in the cache, without it, after a write and with wait states; the
   worked examples; RTE of every frame, also behind throwaway frames; instructions of a scripted coprocessor, and line F
   without one; the overlap in `CpuState`; and that `Cpu::cycles()` never goes back, also with faults, STOP and a halted
   CPU
+- `m68040_fast_path_test` (with `YAC68K_WITH_68040`): the same as `m68030_fast_path_test` for the 68040, on the same
+  machine (`tests/m68030/fast_path_machine.h`): pages of 4 and 8 KB, the four TTRs, PFLUSH, PTEST, CINV, CPUSH, MOVE16
+  and both caches. It compares both ATCs, the replacement counters, the tags of the
+  caches and, after each 50 instructions, their data
 - `m68040_model_test` (with `YAC68K_WITH_68040`): the MC68040 as a model: every first word against the 68030 (in builds
   that have it) and with T1 and T0, but for the instructions that have no function yet; MOVEC with every code and bit,
   reset, `set68040()` and `setModel()`, the MMU registers, exception frames, address errors, RTE, interrupts, the split
   of misaligned operands, CAS, CAS2, MOVES and BKPT
+- `m68060_state_test` (with `YAC68K_WITH_68060` and `_68040`): a fetch that failed on the 68040 and fails again on
+  the 68060 after `setModel()` or `loadState()` (frame $4 with the PC of that instruction), and `CpuState::cacheDisabled`,
+  which `loadState()` refuses for the 68060 as `setCacheDisabled()` does.
 - `m68060_registers_test` and `m68060_exceptions_test` (with `YAC68K_WITH_68060`): the MC68060 as a model, written from
   the M68060 User's Manual by an author who did not know the code. The first: MOVEC with every code in both
   modes and with every bit, every value of the SR by each way to write it, the one supervisor stack pointer, reset, the PCR's revision,
@@ -259,6 +295,9 @@ cd build && ctest
   machine disturbs less than the time.
 - `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
   ([Speed](fpu.md#speed)).
+- `yac68k_mmu_bench` (with `YAC68K_WITH_68030` or `YAC68K_WITH_68040`; not a ctest test): the speed of these models with
+  the MMU off and on, and on without the fast path of translated accesses, each through the Bus and with fast pages, the
+  caches off and on.
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
   the test data is given with `YAC68K_SST_DIR`.
 - `itest`: `itest` of Motorola's M68060 Software Package on the 68020 (64-bit multiply and divide, CMP2 / CHK2,
@@ -325,7 +364,8 @@ again then. The result depends on the LLVM version: the list is for LLVM 18 (`cl
 - Lines and branches of a template are counted once, as covered if any instantiation covers them. The opcode count
   shows whether each size and addressing mode was used. Templates that nothing instantiates do not appear at all.
 - An opcode counts as executed when the instruction ran to its end, not when it ended in a bus error, an address error
-  or a privilege violation (on the 68040, in any exception but trace: TRAP never counts there). The BRA and BSR
+  or a privilege violation (on the 68040, in any exception but trace). The instructions whose purpose is an exception
+  count when they take it: BKPT on every model, and TRAP, TRAPcc and CHK on the 68040. The BRA and BSR
   opcodes with an odd 8-bit displacement (256; 254 on the 68020 and later, where $FF is the 32-bit displacement) always
   end in an address error; they count when they start with an even stack pointer.
   `opcode_test` does not execute valid opcodes, so that it does not hide missing tests. The opcodes are recorded in
