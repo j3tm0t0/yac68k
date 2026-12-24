@@ -445,6 +445,7 @@ public:
 };
 
 // The step that ends in a double fault takes time, so that run(1) ends with it, too, and its bus cycles are not free.
+// A longer run() goes on with the halted CPU, 4 clocks at a time and without a bus cycle, to the end of its budget.
 // A choice (README): on the 68020 3 clocks for each bus cycle of the exception processing that failed, on the 68030 2
 // and its wait states: 1 for an asynchronous cycle, also in the first cycle that failed; none for a synchronous one
 void testDoubleFaultTime() {
@@ -463,9 +464,10 @@ void testDoubleFaultTime() {
             // -2: ILLEGAL whose vector and that of the address error are odd. -1: a bus error whose vector is odd. From
             // 0: a bus error in that bus cycle of the first one's processing, until it does not halt any more
             for (int k = -2; k < 60; k++) {
-                int took[2] = {0, 0}, cycles[2] = {0, 0};
-                bool halted = false;
-                for (int way = 0; way < 2; way++) {
+                const int kBudget = 2000;
+                int took[3] = {0, 0, 0}, cycles[3] = {0, 0, 0}; // by step(), run(1) and run(kBudget)
+                bool halted[3] = {false, false, false};
+                for (int way = 0; way < 3; way++) {
                     m68k::Cpu cpu(&bus);
                     bus.cpu = &cpu;
                     memset(bus.m, 0, sizeof bus.m);
@@ -494,19 +496,24 @@ void testDoubleFaultTime() {
                     bus.again = k;
                     bus.cycles = 0;
                     const uint64_t before = cpu.cycles();
-                    took[way] = way ? (int)cpu.run(1) : cpu.step();
+                    took[way] = way ? (int)cpu.run(way == 1 ? 1 : kBudget) : cpu.step();
                     CHECK_EQ(cpu.cycles() - before, took[way]);
                     cycles[way] = bus.cycles;
-                    halted = cpu.halted();
-                    if (halted && m68020 && k > -2) CHECK_EQ(took[way], 3 * bus.since);
-                    if (halted && m68030 && k > -2) CHECK_EQ(took[way], sync ? 2 * bus.since : 3 * bus.since + 1);
+                    halted[way] = cpu.halted();
                     bus.cpu = nullptr;
+                    if (!halted[way] || way == 2 || k == -2) continue;
+                    if (m68020) CHECK_EQ(took[way], 3 * bus.since);
+                    if (m68030) CHECK_EQ(took[way], sync ? 2 * bus.since : 3 * bus.since + 1);
                 }
                 CHECK_EQ(took[0], took[1]);
                 CHECK_EQ(cycles[0], cycles[1]);
                 CHECK_EQ(took[0] > 0, true);
-                if (k < 0) CHECK_EQ(halted, true);
-                if (!halted) break;
+                CHECK_EQ(halted[1], halted[0]);
+                CHECK_EQ(halted[2], halted[0]);
+                if (k < 0) CHECK_EQ(halted[0], true);
+                if (!halted[0]) break;
+                CHECK_EQ(cycles[2], cycles[0]);
+                CHECK_EQ(took[2], took[0] + (kBudget - took[0] + 3) / 4 * 4);
                 halts++;
             }
             CHECK_EQ(halts >= 5, true);
