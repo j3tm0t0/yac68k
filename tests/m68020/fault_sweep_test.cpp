@@ -1230,6 +1230,24 @@ int main() {
             if (q.pc != HANDLER + 14 * 16 || q.ssp != sp - 8) { printf("  coprocessor dialog, RTE: pc %x ssp %x\n", q.pc, q.ssp); fails++; }
         }
     }
+    // A failed write to an interface register in the dialog (the transfer operation word primitive, UM20 7.4.6, writes
+    // the operation word to the operation word CIR): its data in the data output buffer (+$18), FC 7, the CIR's address
+    {
+        Test t = {"cpGEN operation word", {0xf200, 0x0000}, 0, 0};
+        setup(t, 0x2700, 32);
+        b.resp = {0x8700, 0x0802};
+        b.failAt = 3; b.dataCalls = 0; // the command, the response, then the write of the operation word
+        cpu.step();
+        Registers q; cpu.getRegisters(q);
+        const uint32_t sp = q.ssp;
+        cases++;
+        if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || b.r16(sp + 0xa) != 0x1127 || b.r32(sp + 0x10) != 0x22008 ||
+            b.r32(sp + 0x18) != 0xf200) {
+            printf("  cop CIR write: pc %x format %04x ssw %04x address %x dob %x\n", q.pc, b.r16(sp + 6),
+                   b.r16(sp + 0xa), b.r32(sp + 0x10), b.r32(sp + 0x18));
+            fails++;
+        }
+    }
     // A bus error in a memory cycle of a primitive (transfer to / from top of stack, UM20 7.4.12: DR = 1 writes the
     // operand to -(A7), DR = 0 reads it from (A7)+): also in the dialog, so $B at once with the operand's DF, RW, SIZE
     // and address, an empty log and nothing at +$30; its RTE is a format error

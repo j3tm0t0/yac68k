@@ -118,8 +118,9 @@ template <int MODEL> uint32_t Core<MODEL>::copRead(int cir, int size) {
 template <int MODEL> void Core<MODEL>::copWrite(int cir, int size, uint32_t v) {
     plainCycle(true);
     const uint32_t a = copAddr(cir);
-    opAddr_ = a; // for the frame of a bus error (src/m68020_fault.inc)
+    opAddr_ = a; // for the frame of a bus error (src/m68020_fault.inc): also the data, for its DOB
     opSize_ = (uint8_t)size;
+    opValue_ = v;
     if (!bus_->cpuSpaceWrite(a, size, size == 4 ? v : v & ((1u << (8 * size)) - 1))) busError(a, true, 7);
 }
 

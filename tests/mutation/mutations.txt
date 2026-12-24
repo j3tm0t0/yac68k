@@ -5926,3 +5926,8 @@
 + copDialog_ = false;
 + jumpVector(handler);
 @ m68020/fault_sweep_test
+
+[68020 faults: a failed write to an interface register has no data in the DOB]
+- uint32_t out = (data && opWrite_) || (cir && write) ? opValue_ & bytesMask(rest) : 0;
++ uint32_t out = data && opWrite_ ? opValue_ & bytesMask(rest) : 0;
+@ m68020/fault_sweep_test

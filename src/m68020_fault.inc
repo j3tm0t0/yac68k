@@ -675,7 +675,8 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     } else if (inInstr) {
         ssw |= 0xa000; // FC, RC: an instruction fetch (run again by the rerun)
     }
-    uint32_t out = data && opWrite_ ? opValue_ & bytesMask(rest) : 0;
+    // The data output buffer: the data of a failed write, to memory or to a coprocessor interface register
+    uint32_t out = (data && opWrite_) || (cir && write) ? opValue_ & bytesMask(rest) : 0;
     // An instruction fetch in a run by RTE of $B that had not reached the faulted operand of that frame: the new frame
     // keeps it (DF set: it is made again; clear: the handler did it), so that RTE of this one does the same
     const bool carry = pending != FAULT_NONE && (kind == 0 || kind == 4);
