@@ -668,7 +668,8 @@ bool start040(m68k::Cpu& cpu) {
     operands, UM40 8-28) and FSAVE fault before their first bus cycle, without a write-back. A line A, line F, illegal
     or unimplemented instruction or a CHK that traps, just before a missing page, gives the page fault first (UM40
     3-30, for an instruction that is the last word of its page). Of longer instructions a CHK or an FP instruction does
-    so too, but not a MOVEC or an addressing mode whose second word is illegal. `CpuState::failedFetchAtc` marks a page fault of an instruction fetch.
+    so too, but not a MOVEC or an addressing mode whose second word is illegal. `CpuState::failedFetchAtc` marks a page
+    fault of an instruction fetch.
 - Not yet: the MMU and cache instructions, MOVE16, the caches, saving the ATCs and the state of the FPU, and the 68040
   timing: until it is there, the 68040 takes the times of the 68020 ("Time (UM section 8)" above), an FP instruction
   only the time of its bus cycles, and each bus cycle of a table search adds 3 clocks and its wait states. The design is
