@@ -51,7 +51,6 @@
 // - A bus or address error: Bus Cycle Fault (Short) in place of the unit it ends, whose wait states stay. The long
 //   frame and RTE of the fault frames come with the 68030's fault frames (#181, #140).
 // - NBCD in memory: as NEG; EXTB.L as EXT; TST An as TST Dn; MULS.L as MULU.L (the same row; gen.py checks).
-// - LSd and ASR Dx,Dy whose Dx is Dy: the row for a count up to the size.
 // - PTEST: the row of level 0, and the time of the table search for levels 1 to 7 (the row of level 6 is a maximum
 //   that includes a search).
 // - A unit without a row (a coprocessor instruction; RTE with the format error) takes 2 clocks for each bus cycle
@@ -188,8 +187,8 @@ template <int MODEL> void Core<MODEL>::burstCycle030(const CycleClass& c) {
 template <int MODEL> void Core<MODEL>::busCycle030(int waits, bool write) {
     Timing020& t = t020_;
     if (inWalk_) { // a table search: its formula (walkTime030()) uses the clocks of the cycles
-        if (t.walkN030 < 2) t.walk030[t.walkN030] = (uint8_t)(waits < 253 ? 2 + waits : 255);
-        if (t.walkN030 < 255) t.walkN030++;
+        const int sum = t.walkClocks030 + 2 + waits;
+        t.walkClocks030 = (uint16_t)(sum < 65535 ? sum : 65535);
         return;
     }
     if (!t.counting) {
@@ -228,10 +227,13 @@ template <int MODEL> void Core<MODEL>::hitRead030() {
     noteRead030(0);
 }
 
-// The table search (searchTables(), src/m68030_mmu.inc): its start, and each descriptor read or written
+// The table search (searchTables(), src/m68030_mmu.inc): its start, and each descriptor read or written. bus: the
+// clocks of one long word of the descriptor, with all the cycles that a narrow port needs for it (UM30 11-51: "the
+// time required for two bus cycles in the case of a 16-bit data bus", four on an 8-bit one)
 template <int MODEL> void Core<MODEL>::walkTime030(int what) {
     Timing020& t = t020_;
-    const int bus = t.walkN030 ? t.walk030[0] : 2;
+    const int longs = what == WALK_LONG || what == WALK_LONG_PAGE || what == WALK_INDIRECT_LONG ? 2 : 1;
+    const int bus = t.walkClocks030 ? t.walkClocks030 / longs : 2;
     const int over4 = bus > 4 ? bus - 4 : 0, over3 = bus > 3 ? bus - 3 : 0;
     int clocks = 0;
     switch (what) {
@@ -250,14 +252,14 @@ template <int MODEL> void Core<MODEL>::walkTime030(int what) {
     case WALK_PAGE_UM: clocks = 2 + over3; break;
     }
     cycles_ += (uint64_t)clocks;
-    t.walkN030 = 0;
+    t.walkClocks030 = 0;
 }
 
 // A bus error in a table search: the cycles since the last descriptor as they took
 template <int MODEL> void Core<MODEL>::walkAbort030() {
     Timing020& t = t020_;
-    for (int i = 0; i < t.walkN030 && i < 2; i++) cycles_ += t.walk030[i];
-    t.walkN030 = 0;
+    cycles_ += t.walkClocks030;
+    t.walkClocks030 = 0;
 }
 
 template <int MODEL> void Core<MODEL>::begin030() {

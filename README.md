@@ -886,8 +886,10 @@ instruction (or the processing of an interrupt or a trace) when it ends, by the 
    the operation (11-59): the head is that of its table (with "+op head"), the tail the operation's, which is
    equation 11-2 with the address part's tail 0.
 2. For each long word of code really fetched from the Bus, a share of the no-cache case: (the rows' NCC - the CC of
-   1 with its overlap inside the instruction) / the NCC's prefetches, as the NCC assumes no overlap (UM30 11-8); 2
-   clocks for each further bus cycle of a prefetch (a narrow port).
+   1 with its overlap inside the instruction) / the NCC's prefetches, as the NCC assumes no overlap (UM30 11-8),
+   truncated for each instruction; 2 clocks for each further bus cycle of a prefetch (a narrow port). The example
+   of UM30 11-9 and 11-10 (MOVE.L (d16,An,Dn),Dn; CMPI.W #data,(d16,An), 16 clocks at both alignments) comes out as
+   15 at both: each instruction loses the fraction of its share.
 3. The data cache (UM30 11-16): when the operand read of a fetch effective address (fea, fiea) hits, a tail of 1
    becomes 0 and CC - 1, a tail above 1 becomes 1 and CC - (tail - 1). A hit makes no bus cycle, so it has no wait
    states. Other hits change nothing; the read of TAS, CAS and CAS2 always misses (UM30 6-10).
@@ -929,9 +931,9 @@ values):
 - BKPT's row comes before the instruction that its breakpoint cycle gives, or the illegal instruction exception;
   RTE (Throwaway) before RTE for each throwaway frame; both by equation 11-1.
 - NBCD in memory is timed as NEG, EXTB.L as EXT, TST An as TST Dn, MULS.L as MULU.L (the rows are equal).
-- LSd and ASR Dx,Dy with Dx = Dy: the row for a count up to the size.
 - PTEST: the row of level 0, and for levels 1 to 7 the time of the table search (the row of level 6 is a maximum
-  that includes a search). PLOAD: its row and the time of its search. PMOVE to TC: "translation disabled" when E = 0,
+  that includes a search: for its case, a function code level and four long levels with an indirect one, 2-clock
+  cycles, this gives 87 where the row prints 88). PLOAD: its row and the time of its search. PMOVE to TC: "translation disabled" when E = 0,
   "valid" or "invalid" (with the MMU configuration exception) when E = 1.
 - Without a row, an instruction takes 2 clocks for each of its bus cycles, at least 1: a coprocessor instruction, and
   RTE that takes the format error.

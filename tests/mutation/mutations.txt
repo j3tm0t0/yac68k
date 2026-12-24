@@ -1543,8 +1543,8 @@
 
 [68030: a table search takes no time]
 - cycles_ += (uint64_t)clocks;
-- t.walkN030 = 0;
-+ t.walkN030 = 0;
+- t.walkClocks030 = 0;
++ t.walkClocks030 = 0;
 @ m68030/translation_test
 
 

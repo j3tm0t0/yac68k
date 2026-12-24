@@ -415,7 +415,9 @@ YAC68K_HOT uint8_t* Core<MODEL>::hostOperand(uint32_t addr, int fc, bool write) 
     const int i = knownEntry(addr, fc, write ? hostWrite_ : hostRead_);
     if (i < 0 || offset + S - 1 > last) return nullptr;
     atcUsed_ |= (uint32_t)1 << i;
-    const CycleClass c = {32, extMem_ ? ext()->classWaits[atcClass_[i]] : nullptr, 0, 0};
+    // Its class: the wait states, and the termination for the time of the cycles (cycle030(), src/m68030_timing.inc)
+    const CycleClass c = {32, extMem_ ? ext()->classWaits[atcClass_[i]] : nullptr, 0,
+                          extMem_ ? ext()->classCache[atcClass_[i]] >> 2 : 0};
     const int n = 4 - (int)(addr & 3); // to the end of the long word
     if (n < S) {
         chargeCycle(c, n, write);

@@ -584,14 +584,13 @@ public:
         // 68030 (src/m68030_timing.inc), set by the start of a unit: its data reads (bus cycles, and data cache hits,
         // which make none), and of these the hits (hitBits030: bit i for read i < 8), the wait states of reads 0 to 3
         // (with the clock of an asynchronous cycle), the sum over all reads of their wait states up to 2 (MOVEM), the
-        // data writes and the wait states of the last. walk030: the clocks of the bus cycles of a table search since
-        // its last descriptor (walkN030 of them). tasByte030: the byte of TAS's operand while its fill reads the rest
+        // data writes and the wait states of the last. walkClocks030: the clocks of the bus cycles of a table search
+        // since its last descriptor. tasByte030: the byte of TAS's operand while its fill reads the rest
         // of the long word (src/m68030_cache.inc), 0xff otherwise
         uint8_t reads030 = 0, hits030 = 0, hitBits030 = 0, writes030 = 0, writeWait030 = 0;
         uint8_t readWait030[4] = {0, 0, 0, 0};
         uint16_t capped030 = 0;
-        uint8_t walkN030 = 0;
-        uint8_t walk030[2] = {0, 0};
+        uint16_t walkClocks030 = 0;
         uint8_t tasByte030 = 0xff;
     } t020_;
     // 68020 exceptions (src/m68020_exc.inc), set and used within one instruction: its address for the format $2

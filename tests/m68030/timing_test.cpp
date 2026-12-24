@@ -536,12 +536,13 @@ struct Result {
     int next; // the clocks of LONG_HEAD behind it, or -1
 };
 
+int portWidth = 0; // when not 0, setClass() gives this port width (with termination 0)
 void setClass(const char* name, int waits, int termination) {
     m68k::BusClass cls;
     cls.waits.read8 = cls.waits.read16 = cls.waits.read32 = (uint8_t)waits;
     cls.waits.write8 = cls.waits.write16 = cls.waits.write32 = (uint8_t)waits;
     cls.termination = (uint8_t)termination;
-    cls.portWidth = termination ? 32 : 0;
+    cls.portWidth = (uint8_t)(portWidth ? portWidth : termination ? 32 : 0);
     expect(cpu.setBusClass(0, cls), name, "setBusClass()");
 }
 
@@ -1469,6 +1470,31 @@ void testSearch(const char* formats, int updates, bool early, int indirect, cons
     }
 }
 
+// A narrow port: "the time required for two bus cycles in the case of a 16-bit data bus ... four bus cycles in the case
+// of an 8-bit data bus" is the bus cycle time of the script (UM30 11-51, 11-52). Two short descriptors, asynchronous
+// cycles of 3 clocks: 7 + 8 + 8 + 2 x (3 + bus) with bus 3, 6 and 12. A long one reads two long words, each of which
+// takes the time of one bus cycle of the script. And wait states up to 255 (a 32-bit cycle of 258 clocks)
+void testNarrowSearches() {
+    static const struct {
+        const char* formats;
+        int width, waits, clocks;
+    } cases[] = {{"xSSxx", 32, 0, 35}, {"xSSxx", 16, 0, 41}, {"xSSxx", 8, 0, 53},
+                 {"xLSxx", 16, 0, 7 + 8 + 8 + (6 + 6 + 2) + (3 + 6)},
+                 {"xSLxx", 8, 0, 7 + 8 + 8 + (3 + 12) + (6 + 12 + 8 - 2)},
+                 {"xSSxx", 32, 255, 7 + 8 + 8 + 2 * (3 + 258)}};
+    for (const auto& c : cases) {
+        char name[80];
+        snprintf(name, sizeof name, "search %s, port of %d bits, %d waits", c.formats, c.width, c.waits);
+        Tables t;
+        t.build(c.formats, 0, false, 0);
+        portWidth = c.width;
+        const Miss m = measureMiss(name, Code().add(0x2210), t, c.waits, 0, false, usual()); // MOVE.L (A0),D1
+        portWidth = 0;
+        expect(m.miss - m.hit == c.clocks, name, "clocks", m.miss - m.hit, c.clocks);
+        runs++;
+    }
+}
+
 void testSearches() {
     for (const Search& s : SEARCHES) {
         const Search::Count* const columns[] = {&s.none, &s.page, &s.all};
@@ -1859,6 +1885,7 @@ int main() {
         {"trace", testTrace},
         {"frame $9", testCoprocessorFrame},
         {"table searches", testSearches},
+        {"table searches on narrow ports", testNarrowSearches},
         {"examples", testExamples},
         {"alignments", testAlignments},
         {"more bus cycles", testMoreCycles},
