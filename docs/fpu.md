@@ -89,6 +89,8 @@ concern the CPU are [below](#in-the-cpu).
 
 A program gives a `Cpu` this FPU as an `M68040Fpu` ([README](../README.md#mc68040)). The core calls it through
 pointers that its constructor sets, so a 68040 build of the core does not need the library `yac68k::fpu_040` to link.
+The MC68LC040 and MC68EC040 have no FPU: their FP instructions are left to software
+([README](../README.md#mc68040)).
 
 A program that uses only this FPU does not link the transcendental functions, packed decimal or the constants of
 FMOVECR.

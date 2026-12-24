@@ -253,7 +253,12 @@ cd build && ctest
   instruction (`tests/m68040/fpu_core_model.h`) written from the manuals by an author who did not know the code. Literal
   cases for each exception with its frame, then 600,000 random instructions on one FPU: random command words, addressing
   modes, conditions, FSAVE, FRESTORE, RTE and trace, many with a bus error at any byte that the instruction uses, and
-  with a change of tasks in between that the program must not notice
+  with a change of tasks in between that the program must not notice. At the end every line F word, and every command
+  word with every addressing mode, on an MC68LC040 next to the MC68040: which words are FP instructions, and the
+  addresses in frame `$4`. Saved states between the MC68040 and the two models without an FPU
+- `m68040_lc_ec_test` (with `YAC68K_WITH_68040`): the MC68LC040 and MC68EC040, in a program without the library of the
+  FPU. Frame `$4` of every kind of FP instruction and its RTE, faults and resets without an FPU, the access control
+  registers, and what the MC68EC040 does not do: table searches, 8 Kbyte pages, PFLUSH, PTEST
 - `m68040_fp_software_test` (with `YAC68K_WITH_68040` and `YAC68K_WITH_68020`): programs on the MC68040 with a small
   floating-point support package (`tests/m68040/fp_software.h`), written only from the manuals. It finishes
   unimplemented instructions, unsupported operands, overflow, underflow and FMOVE to an integer from the stack frame,
@@ -357,7 +362,8 @@ With `-DYAC68K_SST_DIR=DIR` for SingleStepTests/m68000.
 
 `tests/coverage/run.sh SST_DIR` measures the line and branch coverage of `src/` and `include/` with Clang and llvm-cov,
 and which of the instruction opcodes of each model (68000, 68010, 68020, 68030, 68040; `opcode_test --list MODEL`) were
-executed; a coprocessor form counts once, whatever its ID. For the FPU, `mc68881_test` checks itself that every kind of
+executed (what an MC68LC040 or MC68EC040 runs does not count for the 68040); a coprocessor form counts once, whatever
+its ID. For the FPU, `mc68881_test` checks itself that every kind of
 command ran, not every command word. Once for the unit tests alone (without `hello`) and once for the unit tests and
 SingleStepTests/m68000 together.
 The report goes to `build-coverage/report`: `summary.md`, the annotated source as HTML and text, and `gaps-*.txt` with

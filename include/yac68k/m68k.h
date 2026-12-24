@@ -228,6 +228,8 @@ enum class Model : uint8_t {
     M68EC020 = 3, // in builds with YAC68K_WITH_68020; as the 68020 with 24-bit addresses
     M68030 = 4,   // in builds with YAC68K_WITH_68030; still in progress (no data cache yet)
     M68040 = 6,   // in builds with YAC68K_WITH_68040; still in progress. Needs Cpu::set68040()
+    M68LC040 = 7, // in builds with YAC68K_WITH_68040: the 68040 without its FPU. Needs Cpu::set68040(), no M68040Fpu
+    M68EC040 = 8, // the same without paged translation too, with access control registers
     M68060 = 9,   // in builds with YAC68K_WITH_68060; still in progress. Needs Cpu::set68060()
 };
 
@@ -668,12 +670,15 @@ public:
     bool hasMaster() const { return model_ >= Model::M68020; }
     bool oneSsp() const { return model_ == Model::M68060; }
     bool hasMmu() const { return model_ == Model::M68030; }
+    // The 68040, 68LC040 and 68EC040 are one core. Only the 68040 has the FPU: on the others fpu040_ can be nullptr
+    static bool is040(Model m) { return m == Model::M68040 || m == Model::M68LC040 || m == Model::M68EC040; }
+    bool hasFp040() const { return model_ == Model::M68040; }
     // The bits of CACR that are stored: E and F on the 68020; on the 68030 also IBE, ED, FD, DBE and WA (UM 6-20)
     // 68040: DE and IE, the enable bits of its two caches. 68060: EDC, NAD, ESB, DPI, FOC, EBC, EIC, NAI and FIC (UM60
     // 5-5, 5-6)
     static uint32_t cacrBits(Model m) {
         return m == Model::M68060   ? 0xf880e000u
-               : m == Model::M68040 ? 0x80008000u
+               : is040(m)           ? 0x80008000u
                : m == Model::M68030 ? 0x3313u
                                     : 3u;
     }
@@ -718,9 +723,9 @@ public:
     bool hasCacheDisable() const { return cacheDisableOf(model_); }
     // The models with CDIS: setCacheDisabled() and CpuState::cacheDisabled. Not the 68060 (until its caches, #194)
     static bool cacheDisableOf(Model m) {
-        return m == Model::M68020 || m == Model::M68EC020 || m == Model::M68030 || m == Model::M68040;
+        return m == Model::M68020 || m == Model::M68EC020 || m == Model::M68030 || is040(m);
     }
-    // The 68020's instruction cache (68020 and 68EC020)
+    // The 68020's instruction cache (68020 and 68EC020); the 68030's caches
     bool has020Cache() const { return model_ == Model::M68020 || model_ == Model::M68EC020; }
     // MOVEC to CACR (UM 4-3, 4-4; UM30 6-22): C (68030: CI) clears all entries of the instruction cache, CE (CEI) the
     // entry of CAAR bits 7-2 (no tag compare), whatever E and F are; both read 0. The 68030's CD and CED do the same
@@ -848,7 +853,7 @@ public:
     enum : uint32_t { TC040_BITS = 0xc000u, TC040_E = 0x8000u, RP040_BITS = 0xfffffe00u, TT040_BITS = 0xffffe364u,
                       TT040_E = 0x8000u, MMUSR040_BITS = 0xfffffff7u };
     bool set68040(M68040Unit* unit, M68040Fpu* fpu) {
-        if (model_ == Model::M68040) return false;
+        if (is040(model_)) return false;
         unit040_ = unit;
         fpu040_ = fpu;
         return true;
@@ -977,8 +982,8 @@ public:
     // Mmu060Registers), empties the instruction cache and ends the overlap (CpuState::overlap). The 68060 has one
     // supervisor stack: a change to it keeps the SSP that M selected and drops the other one.
     // The 68040 also needs its two objects: without a call of set68040() with both, setModel(Model::M68040) returns
-    // false, and so does loadState() of a 68040's state. modelAvailable() tells about the build only. The same for the
-    // 68060 and set68060().
+    // false, and so does loadState() of a 68040's state. The 68LC040 and 68EC040, in the same builds, need only the
+    // M68040Unit. The same for the 68060 and set68060(). modelAvailable() tells about the build only.
     YAC68K_NODISCARD bool setModel(Model model);
     Model model() const { return core()->model_; }
 
@@ -1072,10 +1077,13 @@ public:
     // exist while they are set. Call it before setModel(Model::M68040), in any build and on any other model; nullptr
     // takes an object away. Returns false, and changes nothing, while the model is the 68040. A change to the 68040
     // sets them to their state after power-on. A change to another model leaves them set.
+    // The same for the 68LC040 and 68EC040, which do not use fpu: set68040(&unit, nullptr). A program with only these
+    // models does not need the library of the FPU.
     bool set68040(M68040Unit* unit, M68040Fpu* fpu) { return core()->set68040(unit, fpu); }
-    // The MMU registers of the 68040 (Mmu040Registers), which are not part of CpuState. getMmu040Registers() gives 0 on
-    // the other models. setMmu040Registers() writes all of them; it returns false, and changes nothing, on another
-    // model or for a bit that the register does not have. It also flushes both ATCs, which MOVEC does not.
+    // The MMU registers of the 68040 and 68LC040, and the access control registers of the 68EC040 (Mmu040Registers),
+    // which are not part of CpuState. getMmu040Registers() gives 0 on the other models. setMmu040Registers() writes
+    // all of them; it returns false, and changes nothing, on another model or for a bit that the register does not
+    // have. It also flushes both ATCs, which MOVEC does not.
     void getMmu040Registers(Mmu040Registers& r) const { core()->getMmu040Registers(r); }
     YAC68K_NODISCARD bool setMmu040Registers(const Mmu040Registers& r) { return core()->setMmu040Registers(r); }
     // The MMU and caches, and the FPU, of the MC68060 (yac68k/m68060.h, yac68k/m68060_fpu.h), as set68040(): call it
@@ -1115,7 +1123,7 @@ public:
     }
     // Replace the cycle counter (e.g. to convert to the host's time base when the CPU clock changes)
     void setCycles(uint64_t c) {
-        if (core()->model_ == Model::M68040) core()->moveBusy040(c);
+        if (core()->is040(core()->model_)) core()->moveBusy040(c);
         core()->loopStart_ += c - core()->cycles_; // 68010 loop mode: the pass keeps its clocks
         core()->cycles_ = c;
     }

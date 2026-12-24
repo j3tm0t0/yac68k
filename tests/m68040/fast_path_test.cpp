@@ -4,7 +4,7 @@
 // same memory at the end. The programs change TC (pages of 4 and 8 KB), the root pointers and the four TTRs without a
 // flush, use PFLUSH, PTEST, CINV, CPUSH and MOVE16 and more pages than a set of an ATC holds, and switch the caches; the
 // host changes the fast pages, bus classes and extension block, also in a Bus callback, and the MMU registers during a
-// table search.
+// table search. The MC68LC040 runs some of the programs too.
 #include "../m68030/fast_path_machine.h"
 #include "yac68k/m68040.h"
 #include "yac68k/m68040_fpu.h"
@@ -146,11 +146,14 @@ void buildProgram(Machine& m, Random& r) {
 }
 
 class M68040 : public Tested {
+    m68k::Model model_;
+
 public:
+    explicit M68040(m68k::Model model) : model_(model) {}
     bool select(m68k::Cpu& cpu) const override {
         static m68k::M68040Unit unit;
         static m68k::M68040Fpu fpu;
-        return cpu.set68040(&unit, &fpu) && cpu.setModel(m68k::Model::M68040);
+        return cpu.set68040(&unit, &fpu) && cpu.setModel(model_);
     }
     void build(Machine& m, Random& r) const override {
         buildTables(m, r);
@@ -180,4 +183,10 @@ public:
 
 } // namespace
 
-int main(int argc, char** argv) { return compareRuns(M68040(), argc, argv); }
+int main(int argc, char** argv) {
+    if (compareRuns(M68040(m68k::Model::M68040), argc, argv)) return 1;
+    // The MC68LC040 has the same MMUs. A few programs show that it drops what is known when it has to
+    char name[] = "68LC040", programs[] = "60";
+    char* lc[] = {name, programs, nullptr};
+    return compareRuns(M68040(m68k::Model::M68LC040), argc > 1 ? argc : 2, argc > 1 ? argv : lc);
+}
