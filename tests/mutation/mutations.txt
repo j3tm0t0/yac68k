@@ -1668,9 +1668,9 @@
 
 
 [68020: an exception does not end STOP]
-- t020_.special = true;
+- if (MODEL == 4 && vector != 9) noTrace_ = true;
 - stopped_ = false;
-+ t020_.special = true;
++ if (MODEL == 4 && vector != 9) noTrace_ = true;
 
 [68010 loop mode: never starts]
 - if (irc_ == op && loopable(ird_)) {
