@@ -4,7 +4,7 @@
 // Not a pass/fail test: CI runs it on each compiler and prints the numbers (docs/platforms.md, Compilers).
 //
 //   yac68k_bench [seconds per measurement, default 1] [model]
-//   yac68k_bench fixed bus|fast|step [million cycles, default 300] [model]
+//   yac68k_bench fixed bus|fast|step|short [million cycles, default 300] [model]
 // model: 68000 (the default), 68010, 68020 (instruction cache off), 68020c (cache on), 68030 or 68040, if the build has
 // it. The 68030 and 68040 can have c (both caches on), m (address translation on, with pages of 4 KB) or cm after it.
 // The 68040's pages are write-through, as all of the memory is without translation, so that c and cm do the same work.
@@ -14,7 +14,8 @@
 // The second form runs the mixed loop for a fixed number of emulated cycles (run() through the Bus, run() with fast
 // pages, or step() with fast pages) and prints nothing else, for comparing
 // builds with a fixed amount of work (for example with the instructions retired that `/usr/bin/time -l` or
-// `perf stat` report), which a shared or noisy machine does not disturb as much as the time.
+// `perf stat` report), which a shared or noisy machine does not disturb as much as the time. short: a loop of long
+// words in fast pages with run(256), as embedders that run devices between short run() calls do.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -103,6 +104,20 @@ const uint16_t kWork[] = {
     0xe39a,         // $1022        rol.l   #1,d2
     0x51c9, 0xfff8, // $1024        dbra    d1,sum
     0x60d6,         // $1028        bra.s   start
+};
+
+// The loop of "fixed short": copies the running sum of 256 long words, repeated forever
+const uint16_t kLongs[] = {
+    0x41f9, 0x0000, 0x2000, // $1000 start: lea     $2000,a0
+    0x43f9, 0x0000, 0x3000, // $1006        lea     $3000,a1
+    0x303c, 0x00ff,         // $100c        move.w  #255,d0
+    0x2218,                 // $1010 loop:  move.l  (a0)+,d1
+    0xd481,                 // $1012        add.l   d1,d2
+    0x22c2,                 // $1014        move.l  d2,(a1)+
+    0xe38b,                 // $1016        lsl.l   #1,d3
+    0xb682,                 // $1018        cmp.l   d2,d3
+    0x51c8, 0xfff4,         // $101a        dbra    d0,loop
+    0x60e0,                 // $101e        bra.s   start
 };
 
 // A loop that reads FAULT_ADDR; the bus error handler drops the frame (14 bytes on the 68000, 58 on the 68010) and
@@ -268,9 +283,10 @@ double cyclesPerInstruction(m68k::Cpu& cpu) {
 }
 
 int fixedWork(const char* mode, double mcycles, m68k::Model model) {
-    bool step = strcmp(mode, "step") == 0, fast = step || strcmp(mode, "fast") == 0;
+    const bool step = strcmp(mode, "step") == 0, shortRuns = strcmp(mode, "short") == 0;
+    const bool fast = step || shortRuns || strcmp(mode, "fast") == 0;
     if (!fast && strcmp(mode, "bus") != 0) {
-        fprintf(stderr, "fixed: mode is bus, fast or step\n");
+        fprintf(stderr, "fixed: mode is bus, fast, step or short\n");
         return 2;
     }
     if (!(mcycles > 0 && mcycles < 1e9)) {
@@ -280,7 +296,12 @@ int fixedWork(const char* mode, double mcycles, m68k::Model model) {
     m68k::Cpu cpu(&board);
     board.cpu = &cpu;
     if (model != m68k::Model::M68000 && !selectModel(cpu, model)) return 2;
-    load(kWork, sizeof kWork / sizeof kWork[0]);
+    if (shortRuns)
+        load(kLongs, sizeof kLongs / sizeof kLongs[0]);
+    else
+        load(kWork, sizeof kWork / sizeof kWork[0]);
+    if (shortRuns) // the long words that it adds up
+        for (uint32_t i = 0; i < 1024; i++) board.ram[0x2000 + i] = (uint8_t)(i * 7);
     if (fast) {
         cpu.setFastPage(false, 0, board.ram, board.ram);
         cpu.setFastPage(true, 0, board.ram, board.ram);
@@ -291,7 +312,7 @@ int fixedWork(const char* mode, double mcycles, m68k::Model model) {
     if (step) {
         while (cpu.cycles() < total && !cpu.halted()) cpu.step();
     } else {
-        while (cpu.cycles() < total && !cpu.halted()) cpu.run(100000);
+        while (cpu.cycles() < total && !cpu.halted()) cpu.run(shortRuns ? 256 : 100000);
     }
     return halted(cpu) ? 1 : 0;
 }

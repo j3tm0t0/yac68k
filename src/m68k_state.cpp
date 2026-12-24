@@ -114,6 +114,7 @@ bool CpuCore::setControlRegisters(const ControlRegisters& r) {
     dfc_ = r.dfc;
     if (oneSsp()) {
         writeCacr(r.cacr);
+        updateSlow040();
         (sflag_ ? a_[7] : inactiveSp_) = r.isp;
     } else if (hasMaster()) {
         caar_ = r.caar; // first: CE clears the entry that the new CAAR selects
@@ -474,6 +475,7 @@ void CpuCore::assignState(const CpuState& s) {
     copEa_ = v5 ? s.copEa : 0;
     failedFetch_ = s.version >= 6 ? s.failedFetch : 0; // nor has version 5 this
     failedFetchAtc_ = s.version >= 6 && s.failedFetchAtc;
+    if (unit060_) unit060_->fetchFault_ = 0; // not in the state: faultStatus060() then takes PF or RE
     interruptHeld_ = s.version >= 6 && s.interruptHeld;
     forgetXlat(); // to be safe, as in setRegisters()
     // The caches of the 68030 and 68040 are not in the state: empty, so that nothing reads data from after the state was
@@ -842,6 +844,8 @@ bool CpuCore::setMmu060Registers(const Mmu060Registers& r) {
     if ((r.tc & ~TC060_BITS) != 0 || ((r.urp | r.srp) & ~RP040_BITS) != 0) return false;
     if (((r.itt0 | r.itt1 | r.dtt0 | r.dtt1) & ~TT040_BITS) != 0) return false;
     unit060_->mmu_ = r;
+    unit060_->flushAtcs();
+    updateTranslate060();
     return true;
 }
 
@@ -868,6 +872,13 @@ bool CpuCore::dirtyLines040() const {
     for (int i = 0; i < 256; i++)
         if (unit040_->cacheTag_[0][i] & M68040Unit::LINE_DIRTY) return true;
     return false;
+}
+
+// With E = 0 the default attributes of TC count: they translate too, if one of DCO, DWO and DCI is not 0
+void CpuCore::updateTranslate060() {
+    const Mmu060Registers& m = unit060_->mmu_;
+    translate040_ = (m.tc & (TC040_E | 0x0338)) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
+    updateSlow040();
 }
 
 void CpuCore::forgetXlat() {

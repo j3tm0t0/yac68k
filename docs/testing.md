@@ -111,6 +111,10 @@ cd build && ctest
   comment at its top list the choices where the manual is open, and what must not be compared.
 - `m68060_mmu_model_test` (in every build; `tests/m68040/`): the MC68060 mode of the same model, against section 4 of its
   User's Manual: Table 4-1, failed searches and the FSLW, the bits of TC, PLPA, and 40,000 random trees.
+- `m68060_mmu_test` (with `YAC68K_WITH_68060`): the 68060 core against that model: 200,000 random instructions, with the
+  accesses of the table searches, the physical addresses of the operands, and the frame of each access error. Every
+  opcode below line F on write-protected pages, for RW of the fault status long word. Random programs whose pages come
+  and go, against a `Cpu` without translation. Arguments: the number of instructions and the seed.
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
   from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
   MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code
@@ -352,8 +356,9 @@ cd build && ctest
 - `hello`, `board`, `mc68881`, `fastpages_savestate`, `m68020_example`, `m68030_example`,
   `m68040_example`, and with the 68010 `m68010_paging`: the examples.
 - `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per instruction)
-  and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles] [model]`
-  runs a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages), to
+  and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step|short
+  [M cycles] [model]` runs a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, `step()`
+  with fast pages, or a loop of long words with fast pages and `run()` calls of 256 cycles), to
   compare two builds or two models by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux),
   which a busy machine disturbs less than the time. The model is 68000 (the default), 68010, 68020, 68030 or 68040.
   `68020c`, `68030c` and `68040c` have the caches on, `68030m` and `68040m` the MMU, `68030cm` and `68040cm` both. Do

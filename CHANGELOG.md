@@ -9,10 +9,11 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
-- The 68030's own times, from MC68030 User's Manual section 11 (heads, tails, the cache and no-cache cases, the data
-  cache and wait state rules, the table search formula), in place of the 68020's. An asynchronous bus cycle (a bus
-  class with `termination` 0, the default) takes 1 clock more than a synchronous one. `sizeof(Cpu)` grows by 16
-  bytes ([README](README.md#time-of-the-68030), #147).
+- 68060 address translation: the transparent translation registers, both ATCs (NAD, NAI, FOTC, FITC), the default
+  attributes of TC, the table search on the bus, PFLUSH, PLPAR and PLPAW. A page fault or a bus error is an access
+  error with frame $4 and the fault status long word, and the instruction starts again after RTE.
+  `setMmu060Registers()` flushes both ATCs. `sizeof(M68060Unit)` grows to about 1,150 bytes, `sizeof(M68040Unit)`
+  by 8 bytes on a 64-bit host; `sizeof(Cpu)` does not change ([README](README.md#mc68060), #192).
 - `examples/m68020_fpu.cpp` and a README section show the 68020 with an MC68881 or MC68882 on its Bus. `ftest`, the FPU
   test of Motorola's M68060 Software Package, runs on the 68020 and the 68030 with both chips; the CMake option is
   `YAC68K_FTEST_SA` ([README](README.md#an-fpu-for-the-68020), #89).
@@ -28,6 +29,9 @@ the changes listed under "Unreleased".
   `MmuRegisters`. `sizeof(Cpu)` does not change ([README](README.md#mc68030), #148).
 - `yac68k_bench` also takes the 68030 and the 68040 as its last argument, with `c` for the caches and `m` for the MMU
   (`68040`, `68040c`, `68040m`, `68040cm`) (#149, #175). It ends with an error if the program halts.
+- The core runs fewer host instructions: about 7% fewer on the 68000 with short `run()` calls and long words in fast
+  pages, 2 to 4% in a mixed loop, and about 1% on the 68020 and later (GCC 14, 64-bit Arm). The emulated behaviour is
+  the same. `yac68k_bench fixed short` measures that loop, with `run()` calls of 256 cycles (#130).
 - The first part of the 68060 (`Model::M68060`), with `YAC68K_WITH_68060` (off by default): it runs as the 68040
   without MMU, caches and FPU, with one supervisor stack, the 68060's MOVEC registers (BUSCR and PCR included), frames
   $0, $2, $3 and $4, no interrupt before the first instruction of a handler, and its line F map. The program supplies
@@ -48,7 +52,7 @@ the changes listed under "Unreleased".
   `m68k::Cache030State` (`saveCache030State()`, `loadCache030State()`): loaded after `loadState()`, the CPU continues
   exactly as it would have ([README](README.md#saving-and-restoring-state), #146).
 - `Cpu::translate()` for debuggers: the physical address of an access, or why it would fail, without a bus cycle and
-  without a change, on every model. `Bus::peek32()`, with a default, reads the translation
+  without a change, on every model but the 68060. `Bus::peek32()`, with a default, reads the translation
   tables for it where there is no fast page ([README](README.md#translating-addresses-for-a-debugger), #146, #170).
 - The same for the 68040, 68LC040 and 68EC040: `m68k::Mmu040State` (`Cpu::saveMmu040State()`, `loadMmu040State()`),
   `m68k::Cache040State` with the dirty lines (`saveCache040State()`, `loadCache040State()`) and `m68k::Fpu040State`
@@ -62,6 +66,10 @@ the changes listed under "Unreleased".
   without its FPU, the 68EC040 also without paged translation and with access control registers. FP instructions take
   vector 11 with frame $4. They need only the `M68040Unit`, `set68040(&unit, nullptr)`, and no library of the FPU.
   `sizeof(Cpu)` does not change ([README](README.md#mc68040), #171).
+- The 68030's own times, from MC68030 User's Manual section 11 (heads, tails, the cache and no-cache cases, the data
+  cache and wait state rules, the table search formula), in place of the 68020's. An asynchronous bus cycle (a bus
+  class with `termination` 0, the default) takes 1 clock more than a synchronous one. `sizeof(Cpu)` grows by 16
+  bytes ([README](README.md#time-of-the-68030), #147).
 - A fast path for translated accesses of the 68030: an access to a page that an ATC entry has translated before usually
   needs one compare instead of a search of the 22 entries. It goes straight to the host memory of a fast page with a
   32-bit port (a write only if the page's `read` and `write` pointers are the same). Clocks, faults,
