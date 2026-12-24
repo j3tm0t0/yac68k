@@ -498,22 +498,19 @@ static const uint64_t* const eaSelCells020[21] = {
     YAC68K_SEL020(eaTables020[EA_CALC]), YAC68K_SEL020(eaTables020[EA_CALC_IMM]), YAC68K_SEL020(eaTables020[EA_JUMP])};
 #undef YAC68K_SEL020
 static_assert(EA_FETCH == 1 && EA_JUMP == 5, "the selectors follow the footnotes");
-// MOVE: the cell of move020 (rows by the source, columns by the destination) at the sum of a source's offset, by bits
-// 5-0 (with a word or a long immediate), and a destination's column, by bits 11-6 (register, mode); NO for an
-// indexed mode
-static constexpr uint16_t NO = 0x8000;
-static const uint16_t moveSrc020[2][64] = {{
-     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 66, 66, 66, 66, 66, 66, 66, 66, 88, 88, 88, 88, 88, 88, 88, 88,
-     110, 110, 110, 110, 110, 110, 110, 110, 132, 132, 132, 132, 132, 132, 132, 132, NO, NO, NO, NO, NO, NO, NO, NO,
-     154, 176, 132, NO, 22, 22, 22, 22},
-    {
-     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 66, 66, 66, 66, 66, 66, 66, 66, 88, 88, 88, 88, 88, 88, 88, 88,
-     110, 110, 110, 110, 110, 110, 110, 110, 132, 132, 132, 132, 132, 132, 132, 132, NO, NO, NO, NO, NO, NO, NO, NO,
-     154, 176, 132, NO, 44, 44, 44, 44}};
-static const uint16_t moveDst020[64] = {
-     0, 1, 2, 3, 4, 5, NO, 6, 0, 1, 2, 3, 4, 5, NO, 7, 0, 1, 2, 3, 4, 5, NO, 5, 0, 1, 2, 3, 4, 5, NO, NO, 0, 1, 2, 3,
-     4, 5, NO, 6, 0, 1, 2, 3, 4, 5, NO, 6, 0, 1, 2, 3, 4, 5, NO, 6, 0, 1, 2, 3, 4, 5, NO, 6};
-static_assert(sizeof move020[0] / sizeof move020[0][0] == 22, "moveSrc020 counts 22 cells a row");
+// MOVE: the row of move020 by the source's bits 5-0 (mode, register; with a word or a long immediate), the column by
+// the destination's bits 11-6 (register, mode); NO for an indexed mode. Rows: Rn 0, #<data>.B/W 1, #<data>.L 2, (An)
+// 3 to (xxx).L 8, (d16,PC) as (d16,An); columns: Dn 0, An 1, (An) 2 to (xxx).L 7 (mode 7 with registers 2 to 7 is
+// no destination of MOVE)
+static constexpr uint8_t NO = 0x80;
+static const uint8_t moveSrc020[2][64] = {
+    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3,  3,  3,  3,  3,  3,  3,  3,  4, 4, 4, 4,  4, 4, 4, 4,
+     5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, NO, NO, NO, NO, NO, NO, NO, NO, 7, 8, 6, NO, 1, 1, 1, 1},
+    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3,  3,  3,  3,  3,  3,  3,  3,  4, 4, 4, 4,  4, 4, 4, 4,
+     5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, NO, NO, NO, NO, NO, NO, NO, NO, 7, 8, 6, NO, 2, 2, 2, 2}};
+static const uint8_t moveDst020[64] = {0, 1, 2, 3, 4, 5, NO, 6, 0, 1, 2, 3, 4, 5, NO, 7, 0, 1, 2, 3, 4, 5, NO, 5,
+                                       0, 1, 2, 3, 4, 5, NO, NO, 0, 1, 2, 3, 4, 5, NO, 6, 0, 1, 2, 3, 4, 5, NO, 6,
+                                       0, 1, 2, 3, 4, 5, NO, 6, 0, 1, 2, 3, 4, 5, NO, 6};
 
 // The time of the instruction op from the tables, with its effective addresses: the sum of the cells, or UNKNOWN_T
 template <int MODEL> YAC68K_ALWAYS_INLINE uint64_t Core<MODEL>::rowTime020(uint16_t op) {
@@ -542,9 +539,9 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::quickTime020(uint16_
         return k != EK_IX8;
     }
     if (sel <= SEL_MOVE_L) {
-        const unsigned cell = moveSrc020[sel - SEL_MOVE_W][op & 63] + moveDst020[(op >> 6) & 63];
-        if (cell >= NO) return false;
-        v = (&move020[0][0])[cell];
+        const unsigned src = moveSrc020[sel - SEL_MOVE_W][op & 63], dst = moveDst020[(op >> 6) & 63];
+        if ((src | dst) & NO) return false;
+        v = move020[src][dst];
         return true;
     }
     if (sel == SEL_BCC) {

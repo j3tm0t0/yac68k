@@ -1640,7 +1640,7 @@
 @ m68020/timing_test
 
 [68020 clocks: MOVE with an indexed mode in the usual path]
-- if (cell >= NO) return false;
+- if ((src | dst) & NO) return false;
 +
 @ m68020/timing_test
 
