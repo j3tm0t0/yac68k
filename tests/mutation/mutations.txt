@@ -1565,8 +1565,8 @@
 @ m68040/model_test
 
 [68040: CINV and CPUSH with scope 0 are privileged]
-- return (op & 0xff00) == 0xf400 && (op & 0x18) != 0;
-+ return (op & 0xff00) == 0xf400;
+- if ((op & 0xff00) == 0xf400 && (op & 0x18) != 0) return
++ if ((op & 0xff00) == 0xf400) return
 @ m68040/model_test
 
 [68040: FRESTORE has no (An)+]

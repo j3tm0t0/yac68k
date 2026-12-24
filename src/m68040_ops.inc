@@ -4,7 +4,7 @@
 namespace m68k {
 namespace detail {
 
-// The privileged line F instructions. None of them does its work yet: in supervisor mode the line F exception
+// CINV and CPUSH do not do their work yet: in supervisor mode the line F exception
 template <int MODEL> void Core<MODEL>::opPrivileged040(uint16_t op) {
     if (!sflag_) return privilegeViolation();
     opLineF(op);
