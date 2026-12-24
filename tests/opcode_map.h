@@ -1,5 +1,5 @@
-// The 68000 instructions, and those that the 68010 adds. Each instruction form has its opcode bits and the addressing
-// modes it allows.
+// The 68000 instructions, and those that the 68010 and the 68020 add. Each instruction form has its opcode bits and the
+// addressing modes it allows.
 //
 // Written from the instruction formats in section 8.2 and the addressing mode tables of each instruction in chapter 4
 // (those that apply to the 68000) of the M68000 Family Programmer's Reference Manual (M68000PM/AD). Kept independent
@@ -21,6 +21,14 @@ namespace {
 #define EA_CTRL "--1--111111-"       // control
 #define EA_TO_MEM "--1-11111---"     // MOVEM registers to memory
 #define EA_TO_REG "--11-111111-"     // MOVEM memory to registers
+// From the 68020 on. The new modes, with a base displacement or a memory indirection, are other extension words of
+// (d8,An,Xn) and (d8,PC,Xn), not other opcodes
+#define EA_FIELD "1-1--111111-"      // Dn and control
+#define EA_FIELD_ALT "1-1--1111---"  // Dn and control alterable
+#define EA_CTRL_ALT_PRE "--1-11111---" // control alterable and -(An): cpSAVE
+#define EA_AN "-1----------"
+#define EA_PC "---------11-"
+#define EA_PC_IMM "---------111"
 
 struct Form {
     const char* name;
@@ -232,6 +240,80 @@ const Form kForms68010[] = {
     {"BKPT", 0xfff8, 0x4848, nullptr}, // PRM 4-53: the illegal instruction exception after a CPU space cycle
 };
 
+// The forms that the 68020 adds, without those of line F. Which instructions it has: PRM Table A-1; their opcodes and
+// addressing modes: the instruction pages. Instructions with the same opcode, told apart by the extension word, are
+// one form. An instruction of kForms that allows more addressing modes on the 68020 has a second line here with those.
+// Bcc.L, BRA.L and BSR.L are no new opcodes: the displacement $FF is one of the 68000's too
+const Form kForms68020[] = {
+    {"CMP2/CHK2.B", 0xffc0, 0x00c0, EA_CTRL}, // PRM 4-72, 4-83
+    {"CMP2/CHK2.W", 0xffc0, 0x02c0, EA_CTRL},
+    {"CMP2/CHK2.L", 0xffc0, 0x04c0, EA_CTRL},
+    {"RTM", 0xfff0, 0x06c0, nullptr}, // PRM 4-167: Dn or An
+    {"CALLM", 0xffc0, 0x06c0, EA_CTRL}, // PRM 4-64
+    {"CAS.B", 0xffc0, 0x0ac0, EA_MEM_ALT}, // PRM 4-67
+    {"CAS.W", 0xffc0, 0x0cc0, EA_MEM_ALT},
+    {"CAS.L", 0xffc0, 0x0ec0, EA_MEM_ALT},
+    {"CAS2.W", 0xffff, 0x0cfc, nullptr}, // PRM 4-68
+    {"CAS2.L", 0xffff, 0x0efc, nullptr},
+    {"CMPI.B", 0xffc0, 0x0c00, EA_PC}, // PRM 4-80
+    {"CMPI.W", 0xffc0, 0x0c40, EA_PC},
+    {"CMPI.L", 0xffc0, 0x0c80, EA_PC},
+    {"CHK.L", 0xf1c0, 0x4100, EA_DATA}, // PRM 4-69, 4-70
+    {"LINK.L", 0xfff8, 0x4808, nullptr}, // PRM 4-111
+    {"EXTB.L", 0xfff8, 0x49c0, nullptr}, // PRM 4-106
+    {"TST.B", 0xffc0, 0x4a00, EA_PC_IMM}, // PRM 4-193: An only for word and long
+    {"TST.W", 0xffc0, 0x4a40, EA_PC_IMM},
+    {"TST.L", 0xffc0, 0x4a80, EA_PC_IMM},
+    {"TST.W An", 0xffc0, 0x4a40, EA_AN},
+    {"TST.L An", 0xffc0, 0x4a80, EA_AN},
+    {"MULU.L/MULS.L", 0xffc0, 0x4c00, EA_DATA}, // PRM 4-137, 4-140
+    // PRM 4-94, 4-98. The text for DIVS says "data alterable", but the table has the PC relative modes and #<data>
+    {"DIVU.L/DIVS.L", 0xffc0, 0x4c40, EA_DATA}, // and DIVUL.L, DIVSL.L
+    {"TRAPcc.W", 0xf0ff, 0x50fa, nullptr}, // PRM 4-190
+    {"TRAPcc.L", 0xf0ff, 0x50fb, nullptr},
+    {"TRAPcc", 0xf0ff, 0x50fc, nullptr},
+    {"PACK", 0xf1f0, 0x8140, nullptr}, // PRM 4-157
+    {"UNPK", 0xf1f0, 0x8180, nullptr}, // PRM 4-196
+    {"BFTST", 0xffc0, 0xe8c0, EA_FIELD}, // PRM 4-51, 4-52
+    {"BFEXTU", 0xffc0, 0xe9c0, EA_FIELD}, // PRM 4-40, 4-41
+    {"BFCHG", 0xffc0, 0xeac0, EA_FIELD_ALT}, // PRM 4-33, 4-34
+    {"BFEXTS", 0xffc0, 0xebc0, EA_FIELD}, // PRM 4-37, 4-38
+    {"BFCLR", 0xffc0, 0xecc0, EA_FIELD_ALT}, // PRM 4-35, 4-36
+    {"BFFFO", 0xffc0, 0xedc0, EA_FIELD}, // PRM 4-43, 4-44
+    {"BFSET", 0xffc0, 0xeec0, EA_FIELD_ALT}, // PRM 4-49, 4-50
+    {"BFINS", 0xffc0, 0xefc0, EA_FIELD_ALT}, // PRM 4-46, 4-47
+};
+
+// The coprocessor instructions of the 68020, for any of the 8 coprocessor IDs in bits 11-9. (ID 0 is not one of the
+// 68020's own: only the MC68030 takes the line F exception for it, or has its MMU there.) Without a coprocessor that
+// answers, each of them takes the line F exception too, but after a bus cycle in CPU space
+const Form kFormsCoprocessor[] = {
+    // PRM 4-86: which modes are allowed depends on the operation, and the main processor does not know it
+    {"cpGEN", 0xf1c0, 0xf000, nullptr},
+    {"cpDBcc", 0xf1f8, 0xf048, nullptr}, // PRM 4-85
+    {"cpTRAPcc.W", 0xf1ff, 0xf07a, nullptr}, // PRM 4-89
+    {"cpTRAPcc.L", 0xf1ff, 0xf07b, nullptr},
+    {"cpTRAPcc", 0xf1ff, 0xf07c, nullptr},
+    {"cpScc", 0xf1c0, 0xf040, EA_DATA_ALT}, // PRM 4-87, 4-88
+    {"cpBcc.W", 0xf1c0, 0xf080, nullptr}, // PRM 4-84: bits 5-0 are the condition
+    {"cpBcc.L", 0xf1c0, 0xf0c0, nullptr},
+    {"cpSAVE", 0xf1c0, 0xf100, EA_CTRL_ALT_PRE}, // PRM 6-7, 6-8
+    // PRM 6-6. Its table lists #<data>, against its text ("only postincrement or control"): not an instruction here, as
+    // in m68020/coprocessor_opcodes.h
+    {"cpRESTORE", 0xf1c0, 0xf140, EA_TO_REG},
+};
+
+// The number of opcodes in each table (without ILLEGAL, 4AFC). kForms: 45,815
+//   The 68010's: MOVE from CCR 50, RTD 1, MOVEC 2, MOVES 3 x 42, BKPT 8
+//   The 68020's: CMP2/CHK2 3 x 28, RTM 16, CALLM 28, CAS 3 x 42, CAS2 2, CMPI 3 x 2, CHK.L 8 x 53, LINK.L 8, EXTB.L 8,
+//   TST 3 x 3 + 2 x 8, MULx.L 53, DIVx.L 53, TRAPcc 3 x 16, PACK 128, UNPK 128, bit fields 4 x 36 + 4 x 34
+//   Coprocessor, for each ID: cpGEN 64, cpDBcc 8, cpTRAPcc 3, cpScc 50, cpBcc 2 x 64, cpSAVE 34, cpRESTORE 36
+const int kCount68000 = 45815;
+const int kCount68010 = 50 + 1 + 2 + 3 * 42 + 8;
+const int kCount68020 = 3 * 28 + 16 + 28 + 3 * 42 + 2 + 3 * 2 + 8 * 53 + 8 + 8 + 3 * 3 + 2 * 8 + 53 + 53 + 3 * 16 +
+                        128 + 128 + 4 * 36 + 4 * 34;
+const int kCountCoprocessor = 8 * (64 + 8 + 3 + 50 + 2 * 64 + 34 + 36);
+
 bool eaAllowed(const char* ea, int op) {
     int mode = (op >> 3) & 7, reg = op & 7;
     if (mode == 7 && reg > 4) return false; // undefined
@@ -240,21 +322,22 @@ bool eaAllowed(const char* ea, int op) {
 
 const Form kAmbiguous = {"(two forms)", 0, 0, nullptr};
 
-// The instruction form that matches op on the 68000, or with m68010 on the 68010. nullptr if none; &kAmbiguous if more
-// than one (an error in the table)
-const Form* findForm(int op, bool m68010 = false) {
-    const Form* found = nullptr;
-    for (const Form& f : kForms) {
+// The form of the table that matches op, found if none does; &kAmbiguous if there is another one
+template <int N> const Form* findIn(const Form (&forms)[N], int op, const Form* found) {
+    for (const Form& f : forms) {
         if ((op & f.mask) != f.value || (f.ea && !eaAllowed(f.ea, op))) continue;
         if (found) return &kAmbiguous;
         found = &f;
     }
-    if (!m68010) return found;
-    for (const Form& f : kForms68010) {
-        if ((op & f.mask) != f.value || (f.ea && !eaAllowed(f.ea, op))) continue;
-        if (found) return &kAmbiguous;
-        found = &f;
-    }
+    return found;
+}
+
+// The instruction form that matches op on the 68000 (model 0), 68010 (1) or 68020 (2: line F, the coprocessor
+// instructions, included). nullptr if none; &kAmbiguous if more than one (an error in the tables)
+const Form* findForm(int op, int model = 0) {
+    const Form* found = findIn(kForms, op, nullptr);
+    if (model >= 1) found = findIn(kForms68010, op, found);
+    if (model >= 2) found = findIn(kFormsCoprocessor, op, findIn(kForms68020, op, found));
     return found;
 }
 

@@ -1543,6 +1543,12 @@
 @ m68020/timing_test
 
 
+[68020 clocks: the worst case of a trace is 33 clocks]
+- T020(25, 25, 32, 1, 2, 5), // R_TRACE
++ T020(25, 25, 33, 1, 2, 5), // R_TRACE
+@ m68020/timing_test
+
+
 [68020 clocks: CHK and a division by zero without the trap]
 - return v == UNKNOWN_T ? v : v + instr020[R_TRAPCC_TRAP];
 + return v;
