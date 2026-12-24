@@ -113,7 +113,7 @@ void setup(const Case& c, uint32_t ssp) {
 
 bool sameRegs(const m68k::Registers& a, const m68k::Registers& b) {
     for (int i = 0; i < 8; i++)
-        if (a.d[i] != b.d[i] || a.a[i] != b.a[i]) return false;
+        if (a.d[i] != b.d[i] || (i < 7 && a.a[i] != b.a[i])) return false; // Registers::a is A0-A6
     return a.usp == b.usp && a.ssp == b.ssp && a.sr == b.sr && a.pc == b.pc;
 }
 
