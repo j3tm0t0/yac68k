@@ -61,7 +61,8 @@ struct Bus : public m68k::Bus {
     // A long word that is written fails only as the last one of a line: of a line whose write ends early, the test
     // could not know the rest
     void cycle(uint32_t a, int size, int fc, bool write) {
-        if (!countdown || (fc & 3) == 2 || (a >= kTables && a < kTablesEnd) || (write && size == 4 && (a & 12) != 12) || --countdown) return;
+        if (!countdown || (fc & 3) == 2 || (a >= kTables && a < kTablesEnd)) return;
+        if ((write && size == 4 && (a & 12) != 12) || --countdown) return;
         failed = true;
         failedWrite = write;
         failedAddr = a;
