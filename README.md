@@ -441,8 +441,10 @@ differences:
     - Busy ends `step()` with the PC at the instruction, as it was before it began; the next step starts it again
       (interrupts first, with frame $0). An instruction that a breakpoint acknowledge cycle gave is in IRD, so it
       starts again without a new cycle; after an interrupt the RTE goes back to the BKPT, whose cycle comes again
-      (UM30 10.4.3 describes this for the 68030).
+      (the special case of UM20 7.4.3 and UM30 10.4.3).
     - Supervisor check with S = 1 reads the response again also when CA = 0.
+    - Transfer multiple main processor registers goes D0 to D7, then A0 to A7, as UM30 10.4.15 says; UM20 7.4.15 says
+      "D7-D0 and then A7-A0" with the same mask (Figure 7-36).
     - Write to previously evaluated effective address, when no address has been evaluated in the instruction, writes
       at address 0 (UM20: "undefined"). Bits 15-12 of the control register select code are not looked at (the table
       writes them as x).

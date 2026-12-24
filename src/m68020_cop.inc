@@ -498,7 +498,7 @@ template <int MODEL> void Core<MODEL>::copMove(uint32_t addr, int len, bool toMe
 // Busy (UM20 7.4.3): the instruction starts again from its operation word, so that interrupts are taken first with
 // frame $0 (pre-instruction): step() returns with the PC, IRD and IRC of its start. It is not complete, so it is not
 // traced. An instruction that a breakpoint acknowledge cycle gave is in IRD: it starts again without a new cycle, and
-// after an interrupt the RTE returns to the BKPT, whose cycle comes again (UM30 10.4.3 says so of the 68030)
+// after an interrupt the RTE returns to the BKPT, whose cycle comes again (the special case of UM20 7.4.3)
 template <int MODEL> void Core<MODEL>::copBusy() {
     pc_ = copPc_;
     ird_ = copOp_;
@@ -576,7 +576,7 @@ template <int MODEL> bool Core<MODEL>::copControl(bool toCpu) {
 }
 
 // Transfer multiple main processor registers (UM20 7.4.15): the mask from the register select CIR, D0 to D7 then A0
-// to A7 (bits 0 to 15), a long word each
+// to A7 (bits 0 to 15), a long word each. The order is that of UM30 10.4.15; UM20 says D7-D0, then A7-A0 (a choice)
 template <int MODEL> void Core<MODEL>::copMainRegisters(bool toCpu) {
     const uint32_t mask = copRead(0x14, 2);
     for (int i = 0; i < 16; i++) {
