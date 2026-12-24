@@ -34,9 +34,10 @@ public:
         for (int i = 0; i < size; i++) m[(a + (uint32_t)i) & MASK] = (uint8_t)(v >> (8 * (size - 1 - i)));
     }
     void note(uint32_t a, int size, int fc, bool write, uint32_t v) {
-        if (count + 2 > 256) return;
+        if (count + 3 > 256) return;
         log[count++] = a;
-        log[count++] = (uint32_t)size | (uint32_t)fc << 4 | (write ? 0x80u : 0) | v << 8;
+        log[count++] = (uint32_t)size | (uint32_t)fc << 4 | (write ? 0x80u : 0);
+        log[count++] = v;
     }
     uint8_t read8(uint32_t a, int fc) override { return (uint8_t)(note(a, 1, fc, false, 0), get(a, 1)); }
     uint16_t read16(uint32_t a, int fc) override { return (uint16_t)(note(a, 2, fc, false, 0), get(a, 2)); }
@@ -53,6 +54,7 @@ struct Machine {
     m68k::M68060Fpu fpu;
     Registers after;
     uint64_t clocks = 0;
+    bool ready = false;
 
     explicit Machine(Model model) : cpu(&bus) {
         for (int v = 0; v < 256; v++) bus.put(4 * (uint32_t)v, 4, v == 0 ? SSP : v == 1 ? CODE : 0x9000 + 0x10u * v);
@@ -64,7 +66,8 @@ struct Machine {
         Control060Registers k;
         cpu.getControl060Registers(k);
         k.pcr |= 2; // DFP: on the 68060 the FPU is disabled, on the others it has no effect
-        if (!cpu.setControl060Registers(k)) printf("FAIL: DFP\n");
+        ready = cpu.setControl060Registers(k);
+        if (!ready) printf("FAIL: DFP\n");
     }
     void run(const uint16_t* words, uint16_t sr) {
         for (int i = 0; i < 8; i++) bus.put(CODE + 2 * (uint32_t)i, 2, words[i]);
@@ -105,6 +108,7 @@ int main() {
         return 0;
     }
     static Machine m060(Model::M68060), lc(Model::M68LC060), ec(Model::M68EC060);
+    if (!m060.ready || !lc.ready || !ec.ready) return 1;
     // Second words: every operation and format of the general type with FP0 and FP1, the control registers and lists,
     // FMOVEM with every mode, the conditions, and some of no instruction. The words after them: an extension word for
     // the indexed modes and immediate data

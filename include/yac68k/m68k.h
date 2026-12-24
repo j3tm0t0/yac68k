@@ -1132,7 +1132,8 @@ public:
     bool saveCache040State(Cache040State& s) const;
     YAC68K_NODISCARD bool loadCache040State(const Cache040State& s);
     // The MMU and caches, and the FPU, of the MC68060 (yac68k/m68060.h, yac68k/m68060_fpu.h), as set68040(): call it
-    // before setModel(Model::M68060). Returns false, and changes nothing, while the model is the 68060.
+    // before setModel(Model::M68060). The 68LC060 and 68EC060 need no FPU: fpu may be nullptr for them. Returns false,
+    // and changes nothing, while the model is one of the three.
     bool set68060(M68060Unit* unit, M68060Fpu* fpu) { return core()->set68060(unit, fpu); }
     // The MMU registers of the 68060 (Mmu060Registers) and its BUSCR and PCR (Control060Registers), which are not part
     // of CpuState. The get functions give 0 on the other models. The set functions write all of them; they return

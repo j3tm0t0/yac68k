@@ -84,7 +84,7 @@ the changes listed under "Unreleased".
   ([README](README.md#mc68060), [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68060), #190).
 - The 68LC060 and 68EC060 (`Model::M68LC060`, `Model::M68EC060`), in the builds with `YAC68K_WITH_68060`: the 68060
   without its FPU, the 68EC060 also without paged translation. Every FP instruction takes
-  vector 11 with frame $4, as on a 68060 with PCR.DFP set; the PCR reads $0431. They need only the `M68060Unit`,
+  vector 11 with frame $4, as on a 68060 with PCR.DFP set; bits 31-16 of the PCR read $0431. They need only the `M68060Unit`,
   `set68060(&unit, nullptr)`, and no library of the FPU. `sizeof(Cpu)` does not change ([README](README.md#mc68060),
   #198).
 - The 68030's instruction cache: 16 lines of 4 long words with logical tags, CACR's EI, FI, CEI and CI, CDIS
