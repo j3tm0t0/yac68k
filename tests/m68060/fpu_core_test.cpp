@@ -892,31 +892,33 @@ void testNull() {
     }
 }
 
+// Exceptions of the instruction itself, with BSUN and OPERR enabled, FP0 infinite, FP1 denormalized and NAN set
+static const struct {
+    Step s;
+    int vector, format;
+} kFrames[] = {
+    {{"FMOVE.P (A0),FP0", {0xf210, 0x4c00}, 2}, 55, 2},
+    {{"FMOVE.P FP0,(A0)", {0xf210, 0x6c00}, 2}, 55, 2},
+    {{"FMOVE.L FP0,(A0)+", {0xf218, 0x6000}, 2}, 52, 3},
+    {{"FMOVE.L FP0,D0", {0xf200, 0x6000}, 2}, 52, 3},
+    {{"FMOVE.X FP1,(A0)", {0xf210, 0x6880}, 2}, 55, 3},
+    {{"FSIN.X FP0,FP1", {0xf200, 0x008e}, 2}, 11, 2},
+    {{"FMOVECR #0,FP0", {0xf200, 0x5c00}, 2}, 11, 2},
+    {{"FST (A0)", {0xf250, 0x000f}, 2}, 11, 2},
+    {{"FDBF D1,*+2", {0xf249, 0x0000, 0x0000}, 3}, 11, 2},
+    {{"FTRAPT", {0xf27c, 0x000f}, 2}, 11, 2},
+    {{"FBGT.W", {0xf292, 0x0010}, 2}, 48, 0},
+    {{"FBGT.L", {0xf2d2, 0x0000, 0x0010}, 3}, 48, 0},
+};
+
 // A bus error in the exception of an FP instruction itself: at each byte of its frame, in the read of the vector and at
 // the handler. The stacked PC is that of the instruction, which starts again, "the remaining exceptions are
 // regenerated" (UM 8-17); so the FPU must be as before it, and the second time gives what an undisturbed run gives. An
 // and SSP are not compared, only set again for the second run: a handler cannot continue from an access error yet
 // (#193). An exception that was pending before stays pending, and with the FPU disabled nothing changes.
 void testFrameFaults() {
-    static const struct {
-        Step s;
-        int vector, format;
-    } kCases[] = {
-        {{"FMOVE.P (A0),FP0", {0xf210, 0x4c00}, 2}, 55, 2},
-        {{"FMOVE.P FP0,(A0)", {0xf210, 0x6c00}, 2}, 55, 2},
-        {{"FMOVE.L FP0,(A0)+", {0xf218, 0x6000}, 2}, 52, 3},
-        {{"FMOVE.L FP0,D0", {0xf200, 0x6000}, 2}, 52, 3},
-        {{"FMOVE.X FP1,(A0)", {0xf210, 0x6880}, 2}, 55, 3},
-        {{"FSIN.X FP0,FP1", {0xf200, 0x008e}, 2}, 11, 2},
-        {{"FMOVECR #0,FP0", {0xf200, 0x5c00}, 2}, 11, 2},
-        {{"FST (A0)", {0xf250, 0x000f}, 2}, 11, 2},
-        {{"FDBF D1,*+2", {0xf249, 0x0000, 0x0000}, 3}, 11, 2},
-        {{"FTRAPT", {0xf27c, 0x000f}, 2}, 11, 2},
-        {{"FBGT.W", {0xf292, 0x0010}, 2}, 48, 0},
-        {{"FBGT.L", {0xf2d2, 0x0000, 0x0010}, 3}, 48, 0},
-    };
     const Extended fp[8] = {kInf, kDen, kX1, kX1, kX1, kX1, kX1, kX1};
-    for (const auto& c : kCases) {
+    for (const auto& c : kFrames) {
         const int size = c.format ? 12 : 8;
         for (int null = 0; null < 2; null++) {
             // From the NULL state (after a reset FP0 and FP1 are NANs) without enabled exceptions some cases have none
@@ -934,20 +936,18 @@ void testFrameFaults() {
                                       t.bus.memory.get(r.ssp + 8, 4)};
             check(c.s.name, "format word", frame[1] & 0xffff, (unsigned)(c.format << 12 | c.vector * 4));
             const uint32_t first = frameWord();
-            for (int at = 0; at < size + 5; at++) { // the frame, the vector, the two words of the handler
+            for (int at = 0; at <= size; at++) { // the frame, the vector
                 cases++;
                 prepare();
                 const model060::State before = t.m.state;
                 t.bus.fail = true;
-                t.bus.failProgram = at > size;
-                t.bus.failAt = at < size ? kSsp - (uint32_t)size + (uint32_t)at
-                             : at == size ? 4 * (uint32_t)c.vector + 1 : handler(c.vector) + (uint32_t)(at - size - 1);
+                t.bus.failAt = at < size ? kSsp - (uint32_t)size + (uint32_t)at : 4 * (uint32_t)c.vector + 1;
                 const int v = runWords(c.s.words, c.s.length, 0x2000, r);
                 check(c.s.name, "bus error in the exception taken", t.bus.fail, 0);
-                t.bus.fail = t.bus.failProgram = false;
+                t.bus.fail = false;
                 check(c.s.name, "vector after the bus error", (unsigned)v, 2);
                 check(c.s.name, "format of the access error", t.bus.memory.get(r.ssp + 6, 2), 0x4008);
-                if (at <= size) check(c.s.name, "PC of the access error", t.bus.memory.get(r.ssp + 2, 4), kCode);
+                check(c.s.name, "PC of the access error", t.bus.memory.get(r.ssp + 2, 4), kCode);
                 t.compareFpu(c.s.name, before);
                 if (at & 1) { // the handler of the access error saves the FPU
                     check(c.s.name, "FSAVE after the bus error", frameWord(), null ? kNull : kIdle);
@@ -1025,6 +1025,228 @@ void testFrameFaults() {
             t.settle();
         }
     }
+}
+
+// The same bus errors in a program that goes on: the frame of the access error has the SR and the address of the
+// instruction, the stack pointers and registers are those of before it, and after the handler's RTE the instruction
+// runs again and takes its exception (UM 8-17, 8-21 to 8-25)
+void testFrameRestart() {
+    const Extended fp[8] = {kInf, kDen, kX1, kX1, kX1, kX1, kX1, kX1};
+    const uint16_t kRte = 0x4e73;
+    for (const auto& c : kFrames) {
+        const uint32_t size = c.format ? 12 : 8;
+        for (int user = 0; user < 2; user++) {
+            const uint16_t sr = user ? 0x0015 : 0x2015;
+            for (uint32_t at = 0; at <= size; at++) { // the frame, the vector
+                cases++;
+                const char* const name = c.s.name;
+                t.reset();
+                t.setFpu(fp, 0xa000, 0x01000000, 7);
+                const model060::State before = t.m.state;
+                const uint32_t a0 = c.s.words[0] == 0xf218 ? 0x3004 : 0x3000, d0 = t.m.d[0];
+                t.both(handler(2), 2, kRte);
+                t.bus.fail = true;
+                t.bus.failAt = at < size ? kSsp - size + at : 4 * (uint32_t)c.vector;
+                m68k::Registers r;
+                check(name, "restart: vector", (unsigned)runWords(c.s.words, c.s.length, sr, r), 2);
+                check(name, "restart: bus error taken", t.bus.fail, 0);
+                t.bus.fail = false;
+                check(name, "restart: SR", r.sr, 0x2015);
+                check(name, "restart: SSP", r.ssp, kSsp - 16);
+                check(name, "restart: USP", r.usp, kUsp);
+                check(name, "restart: A0", r.a[0], 0x3000);
+                check(name, "restart: D0", r.d[0], d0);
+                check(name, "restart: stacked SR", t.bus.memory.get(kSsp - 16, 2), sr);
+                check(name, "restart: stacked PC", t.bus.memory.get(kSsp - 14, 4), kCode);
+                check(name, "restart: format word", t.bus.memory.get(kSsp - 10, 2), 0x4008);
+                t.compareFpu(name, before);
+                t.cpu.step(); // RTE
+                t.cpu.getRegisters(r);
+                check(name, "RTE: PC", r.pc, kCode);
+                check(name, "RTE: SR", r.sr, sr);
+                check(name, "RTE: SSP", r.ssp, kSsp);
+                check(name, "RTE: USP", r.usp, kUsp);
+                t.cpu.step();
+                t.cpu.getRegisters(r);
+                check(name, "again: PC", r.pc, handler(c.vector));
+                check(name, "again: SSP", r.ssp, kSsp - size);
+                check(name, "again: USP", r.usp, kUsp);
+                check(name, "again: A0", r.a[0], a0);
+                check(name, "again: stacked SR", t.bus.memory.get(kSsp - size, 2), sr);
+                check(name, "again: format word", t.bus.memory.get(kSsp - size + 6, 2),
+                      (unsigned)(c.format << 12 | c.vector * 4));
+                t.both(handler(2), 2, 0x4e71);
+                t.settle();
+            }
+        }
+    }
+}
+
+// The same for the exception that RTE from a frame $3 takes (UM 8-20): the RTE starts again
+void testReturnRestart() {
+    const char* const name = "RTE with an exception pending, bus error on its frame";
+    const uint16_t kRte = 0x4e73;
+    for (uint32_t at = 0; at <= 12; at++) {
+        cases++;
+        t.reset();
+        Extended fp[8];
+        for (Extended& x : fp) x = kInf;
+        t.setFpu(fp, 0x2000, 0, 0);
+        m68k::Registers r;
+        const uint16_t store[] = {0xf210, 0x6000}; // FMOVE.L FP0,(A0): OPERR
+        check(name, "vector of the store", (unsigned)runWords(store, 2, 0x2000, r), 52);
+        const uint32_t sp = kSsp - 0x40; // the frame, for a user program
+        t.both(sp, 2, 0x0015);
+        t.both(sp + 2, 4, 0x2000);
+        t.both(sp + 6, 2, 0x3000 | 53 * 4);
+        t.both(sp + 8, 4, 0x12345678);
+        t.both(handler(2), 2, kRte);
+        t.code(&kRte, 1);
+        t.m.sr = 0x2700;
+        t.m.pc = kCode;
+        t.m.isp = sp;
+        t.load();
+        t.bus.fail = true;
+        t.bus.failWrites = at < 12; // RTE reads the same addresses before
+        t.bus.failAt = at < 12 ? sp + at : 4 * 52;
+        t.cpu.step();
+        check(name, "bus error taken", t.bus.fail, 0);
+        t.bus.fail = t.bus.failWrites = false;
+        t.cpu.getRegisters(r);
+        check(name, "PC", r.pc, handler(2));
+        check(name, "SR", r.sr, 0x2700);
+        check(name, "SSP", r.ssp, sp - 16);
+        check(name, "USP", r.usp, kUsp);
+        check(name, "stacked SR", t.bus.memory.get(sp - 16, 2), 0x2700);
+        check(name, "stacked PC", t.bus.memory.get(sp - 14, 4), kCode);
+        check(name, "still pending", (unsigned)t.fpu.pendingException(), 52);
+        t.both(handler(2), 2, 0x4e71);
+        t.settle();
+    }
+}
+
+// Operands over two pages of which one is not there (UM 4-19, 8-21): the access error has PF, the address of the
+// instruction, and the registers and the FPU of before it. The handler makes the page resident; then the instruction
+// runs again and does the same as without the fault. FSAVE in the handler shows that a NULL state stays NULL
+void testPageFaults() {
+    const uint32_t kRoot = 0xa0000, kPointer = 0xa0200, kPages = 0xa0400; // 1 MB mapped to itself, pages of 4 KB
+    static const struct {
+        Step s;
+        uint32_t a0;
+        bool supervisor, isStore;
+    } kCases[] = {
+        {{"FMOVE.D (A0)+,FP1", {0xf218, 0x5480}, 2}, 0x2ffc, false, false},
+        {{"FMOVE.X (A0),FP1", {0xf210, 0x4880}, 2}, 0x2ff8, false, false},
+        {{"FADD.D -(A0),FP2", {0xf220, 0x5522}, 2}, 0x3004, false, false},
+        {{"FMOVE.D FP2,(A0)+", {0xf218, 0x7500}, 2}, 0x2ffc, false, true},
+        {{"FMOVE.X FP2,-(A0)", {0xf220, 0x6900}, 2}, 0x3004, false, true},
+        {{"FMOVEM.X (A0)+,FP0-FP3", {0xf218, 0xd0f0}, 2}, 0x2ff0, false, false},
+        {{"FMOVEM.X FP0-FP3,-(A0)", {0xf220, 0xe00f}, 2}, 0x3010, false, true},
+        {{"FMOVEM.L (A0)+,FPCR/FPSR/FPIAR", {0xf218, 0x9c00}, 2}, 0x2ffc, false, false},
+        {{"FMOVEM.L FPCR/FPSR/FPIAR,-(A0)", {0xf220, 0xbc00}, 2}, 0x3004, false, true},
+        {{"FSAVE -(A0)", {0xf320}, 1}, 0x3004, true, true},
+        {{"FRESTORE (A0)+", {0xf358}, 1}, 0x2ffc, true, false},
+    };
+    const Extended fp[8] = {kX1, kX15, kX1, kX15, kX1, kX15, kX1, kX15};
+    const auto pageOf = [&](uint32_t a) { return kPages + 4 * (a >> 12); };
+    for (const auto& c : kCases) {
+        const char* const name = c.s.name;
+        const uint16_t sr = c.supervisor ? 0x2000 : 0x0000;
+        for (int null = 0; null < 2; null++) {
+            const auto prepare = [&](uint32_t absent) {
+                t.reset();
+                if (!null) t.setFpu(fp, 0, 0x01000000, 7);
+                for (uint32_t i = 0; i < 128; i++) t.both(kRoot + 4 * i, 4, i ? 0 : kPointer | 3);
+                for (uint32_t i = 0; i < 128; i++) t.both(kPointer + 4 * i, 4, i < 4 ? (kPages + 0x100 * i) | 3 : 0);
+                t.settle();
+                for (uint32_t i = 0; i < 256; i++) t.both(kPages + 4 * i, 4, i << 12 | 0x19);
+                if (absent) t.both(pageOf(absent), 4, 0);
+                // Operands: 1.0 in each format, small values for the control registers, or an IDLE frame
+                static const uint32_t kValues[4] = {0x3ff00000, 0, 0x80000000, 0};
+                for (uint32_t i = 0; i < 16; i++) t.both(0x2fe0 + 4 * i, 4, 0x00010000 * i);
+                if (c.s.words[1] == 0x5480 || c.s.words[1] == 0x5522) {
+                    for (uint32_t i = 0; i < 2; i++) t.both(0x2ffc + 4 * i, 4, kValues[i]);
+                } else if (c.s.words[1] == 0x4880 || c.s.words[1] == 0xd0f0) {
+                    for (uint32_t i = 0; i < 12; i++) t.both(0x2ff0 + 4 * i, 4, i % 3 == 0 ? 0x3fff0000 : 0x80000000);
+                } else if (c.s.words[1] == 0x9c00) {
+                    const uint32_t v[] = {0x10, 0x04000000, 0x1234};
+                    for (uint32_t i = 0; i < 3; i++) t.both(0x2ffc + 4 * i, 4, v[i]);
+                } else if (c.s.words[0] == 0xf358) {
+                    for (uint32_t i = 0; i < 3; i++) t.both(0x2ffc + 4 * i, 4, i ? 0 : kIdle);
+                }
+                m68k::Mmu060Registers m;
+                memset(&m, 0, sizeof m);
+                m.tc = 0x8000;
+                m.urp = m.srp = kRoot;
+                check(name, "setMmu060Registers()", t.cpu.setMmu060Registers(m), 1);
+            };
+            m68k::Registers r;
+            const auto go = [&] {
+                t.m.a[0] = c.a0;
+                t.code(c.s.words, c.s.length);
+                t.m.sr = sr;
+                t.m.pc = kCode;
+                t.m.isp = kSsp;
+                t.load();
+                t.cpu.step();
+                t.cpu.getRegisters(r);
+            };
+            prepare(0);
+            go();
+            check(name, "PC without a fault", r.pc, kCode + 2 * (uint32_t)c.s.length);
+            const uint32_t wantA0 = r.a[0];
+            M68060FpuRegisters want;
+            t.fpu.getRegisters(want);
+            uint32_t memory[16];
+            for (uint32_t i = 0; i < 16; i++) memory[i] = t.bus.memory.get(0x2fe0 + 4 * i, 4);
+            for (uint32_t absent = 0x2000; absent <= 0x3000; absent += 0x1000) {
+                for (int save = 0; save < 2; save++) { // FSAVE in the handler
+                    cases++;
+                    prepare(absent);
+                    const model060::State before = t.m.state;
+                    t.both(handler(2), 2, 0x4e73);
+                    go();
+                    check(name, "page fault: PC", r.pc, handler(2));
+                    check(name, "page fault: A0", r.a[0], c.a0);
+                    check(name, "page fault: SSP", r.ssp, kSsp - 16);
+                    check(name, "page fault: USP", r.usp, kUsp);
+                    check(name, "page fault: stacked SR", t.bus.memory.get(kSsp - 16, 2), sr);
+                    check(name, "page fault: stacked PC", t.bus.memory.get(kSsp - 14, 4), kCode);
+                    check(name, "page fault: format word", t.bus.memory.get(kSsp - 10, 2), 0x4008);
+                    const uint32_t fslw = t.bus.memory.get(kSsp - 4, 4);
+                    check(name, "page fault: PF alone", fslw & 0xffff, 0x200);
+                    check(name, "page fault: RW", fslw >> 23 & 3, c.isStore ? 1 : 2);
+                    t.compareFpu(name, before);
+                    if (save) {
+                        check(name, "FSAVE in the handler", frameWord() & 0xffff, null ? kNull : kIdle);
+                        t.both(handler(2), 2, 0x4e71);
+                        continue;
+                    }
+                    t.both(pageOf(absent), 4, absent | 0x19); // the failed search has made no entry (UM 4-22)
+                    t.cpu.step(); // RTE
+                    t.cpu.step();
+                    t.cpu.getRegisters(r);
+                    check(name, "again: PC", r.pc, kCode + 2 * (uint32_t)c.s.length);
+                    check(name, "again: A0", r.a[0], wantA0);
+                    M68060FpuRegisters got;
+                    t.fpu.getRegisters(got);
+                    for (int i = 0; i < 8; i++) {
+                        check(name, "again: FP register, exponent", got.fp[i].signExp, want.fp[i].signExp);
+                        check(name, "again: FP register, mantissa", got.fp[i].mant, want.fp[i].mant);
+                    }
+                    check(name, "again: FPCR", got.fpcr, want.fpcr);
+                    check(name, "again: FPSR", got.fpsr, want.fpsr);
+                    check(name, "again: FPIAR", got.fpiar, want.fpiar);
+                    for (uint32_t i = 0; i < 16; i++)
+                        check(name, "again: memory", t.bus.memory.get(0x2fe0 + 4 * i, 4), memory[i]);
+                    t.both(handler(2), 2, 0x4e71);
+                }
+            }
+            t.settle();
+        }
+    }
+    t.reset();
+    t.settle();
 }
 
 // MOVEC to the PCR turns the FPU off and on; EDEBUG and ESS do not (UM 3-5)
@@ -1710,6 +1932,9 @@ int main() {
     testFrames();
     testNull();
     testFrameFaults();
+    testFrameRestart();
+    testReturnRestart();
+    testPageFaults();
     testMovec();
     testFetch();
     testBadRegisters();

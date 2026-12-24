@@ -730,8 +730,9 @@ public:
         updateAttention();
         setCCR((uint8_t)sr);
     }
-    int fcData() const { return sflag_ ? FC_SUPER_DATA : FC_USER_DATA; }
-    int fcProg() const { return sflag_ ? FC_SUPER_PROG : FC_USER_PROG; }
+    // From sflag_ without a choice, so that the page tables are indexed with sflag_ itself (src/m68k_core.inc)
+    int fcData() const { return FC_USER_DATA | (int)sflag_ << 2; }
+    int fcProg() const { return FC_USER_PROG | (int)sflag_ << 2; }
     const uint8_t* fastRead_[2][FAST_PAGES]; // [0] user, [1] supervisor
     uint8_t* fastWrite_[2][FAST_PAGES];
     // 68020. 0 / false on the other models. After the fast page tables, so that the members that the 68000 uses in
@@ -967,6 +968,7 @@ public:
         fpu060_ = fpu;
         return true;
     }
+    void updateTranslate060();
     uint32_t pcr060() const; // the PCR as MOVEC reads it
     void getMmu060Registers(Mmu060Registers& r) const;
     bool setMmu060Registers(const Mmu060Registers& r);
@@ -1196,7 +1198,8 @@ public:
     // The MMU registers of the 68060 (Mmu060Registers) and its BUSCR and PCR (Control060Registers), which are not part
     // of CpuState. The get functions give 0 on the other models. The set functions write all of them; they return
     // false, and change nothing, on another model or for a bit that the register does not have. The identification and
-    // revision of the PCR (bits 31-8) must be those that get gives.
+    // revision of the PCR (bits 31-8) must be those that get gives. setMmu060Registers() also flushes both ATCs, which
+    // MOVEC does not.
     void getMmu060Registers(Mmu060Registers& r) const { core()->getMmu060Registers(r); }
     YAC68K_NODISCARD bool setMmu060Registers(const Mmu060Registers& r) { return core()->setMmu060Registers(r); }
     void getControl060Registers(Control060Registers& r) const { core()->getControl060Registers(r); }

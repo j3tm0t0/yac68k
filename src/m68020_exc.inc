@@ -27,6 +27,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr020(uint16
     frameInstr_ = pc_;
     flow_ = false;
     if (MODEL == 4) undo040_ = 0; // src/m68040_fault.inc
+    if (MODEL == 6) rememberRegisters060(); // src/m68060_fault.inc
     traceFlow_ = t0flag_ && !tflag_ && !srWrite020(op) && !(MODEL == 4 && syncTraced040(op));
     beginSnap020(); // (instrPc_ too)
     setInInstr(IS_INSTR);
@@ -90,7 +91,7 @@ template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc,
         beginSnap020();
         setInInstr(IS_TRACE);
     }
-    if (MODEL == 4) { // a bus error on the frame (src/m68040_fault.inc)
+    if (MODEL >= 4) { // a bus error on the frame (src/m68040_fault.inc)
         if (vector == 9) undo040_ = UNDO_TRACE;
         rememberSystem040(vector == 9 ? pc_ : frameInstr_);
     }
@@ -114,14 +115,13 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
     // Between two reads of the response CIR of a coprocessor instruction: frame $9, which RTE continues (UM20 7.5.2.6)
     const bool cop = HAS_COP && copState_ == COP_RESPONSE;
     copState_ = COP_NONE;
-    if (MODEL == 4) {
+    if (MODEL >= 4) {
         frameInstr_ = pc_; // for an address error at an odd vector (src/m68040_core.inc)
         undo040_ = UNDO_INTERRUPT;
         rememberSystem040(pc_); // for a bus error on the frame (src/m68040_fault.inc)
     }
     beginSnap020(); // a bus error on the frame: RTE goes back to the next instruction
     copDialog_ = cop; // (or, during that dialog, is a format error: src/m68020_fault.inc, #222)
-    if (MODEL == 6) frameInstr_ = pc_; // as for the 68040
     setFaultPc(pc_);
     const uint16_t old = getSR();
     saveSys();
