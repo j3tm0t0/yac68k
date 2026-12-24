@@ -2166,10 +2166,7 @@
 + if (probe) probe->status = mmu::SR_B;
 
 [68030 PLOAD: the old entry stays]
-- const int i = atcFind(la, fc);
-- if (i < ATC_ENTRIES) {
-+ const int i = atcFind(la, fc);
-+ if (false) {
+- if (i < ATC_ENTRIES) dropAtc(i);
 
 [68030 PLOAD: no history bit]
 - atcUsed_ |= (uint32_t)1 << atcLoad(la, fc, (w & 0x200) == 0, ATC_ENTRIES);
@@ -2192,14 +2189,17 @@
 
 [68030 PMOVE to TC: flushes with FD = 1]
 - tc_ = tc;
+- forgetXlat();
 - if (flush) flushAtc();
 + tc_ = tc;
 + flushAtc();
 
 [68030 PMOVE to TC: no flush]
 - tc_ = tc;
+- forgetXlat();
 - if (flush) flushAtc();
 + tc_ = tc;
++ forgetXlat();
 
 [68030 PMOVE to TC: reserved bits kept]
 - uint32_t tc = read<4>(addr) & TC_BITS;
@@ -2572,7 +2572,9 @@
 @ m68030/icache_test
 
 [68030: CI of a page descriptor is not CIOUT]
+- learnEntry(i, la, fc);
 - xlatCi_ = (d & ATC_CI) != 0;
++ learnEntry(i, la, fc);
 + xlatCi_ = false;
 @ m68030/icache_test
 
@@ -4330,3 +4332,150 @@
 + YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
 + if (MODEL == 4) unit040_->snoopAbort_ = nullptr;
 @ m68040/snoop_test
+
+# The fast path of translated accesses of the 68030 (M12.6): tests/m68030/fast_path_test, with and without it
+
+[68030 fast path: no history bit for an operand in host memory]
+- atcUsed_ |= (uint32_t)1 << i;
+- const CycleClass c
++ const CycleClass c
+@ m68030/fast_path_test
+
+[68030 fast path: no history bit for a known entry]
+- atcUsed_ |= (uint32_t)1 << k;
+@ m68030/fast_path_test
+
+[68030 fast path: CI of a known entry is lost]
+- offset = ((uint32_t)1 << ((tc_ >> 20) & 15)) - 1;
+- xlatCi_ = (d & ATC_CI) != 0;
++ offset = ((uint32_t)1 << ((tc_ >> 20) & 15)) - 1;
+@ m68030/fast_path_test
+
+[68030 fast path: the function code of the hint is not compared]
+- ((0xffffffffu << shift) | 0xf)
++ ((0xffffffffu << shift) | 1)
+@ m68030/fast_path_test
+
+[68030 fast path: an operand across the end of the page]
+- if (i < 0 || offset + S - 1 > last) return nullptr;
++ if (i < 0) return nullptr;
+@ m68030/fast_path_test
+
+[68030 fast path: a read-modify-write access uses a known entry]
+- if (!rmw) {
+- const int k
++ {
++ const int k
+@ m68030/fast_path_test
+
+[68030 fast path: a write to a page with M = 0]
+- if ((d & (ATC_M | ATC_WP)) == ATC_M && !ttMatch
++ if ((d & ATC_WP) == 0 && !ttMatch
+@ m68030/fast_path_test
+
+[68030 fast path: a write to a page with WP]
+- if ((d & (ATC_M | ATC_WP)) == ATC_M && !ttMatch
++ if ((d & ATC_M) == ATC_M && !ttMatch
+@ m68030/fast_path_test
+
+[68030 fast path: a Bus callback turns the MMU off during a search]
+- if (!(tc_ & TC_E) || xlatOff_) return;
++ if (xlatOff_) return;
+@ m68030/fast_path_test
+
+[68030 fast path: TT1 does not count for reads]
+- if (!ttMatch(tt0_, la, fc, false, false) && !ttMatch(tt1_, la, fc, false, false)) xlatRead_ |= bit;
++ if (!ttMatch(tt0_, la, fc, false, false)) xlatRead_ |= bit;
+@ m68030/fast_path_test
+
+[68030 fast path: TT0 does not count for writes]
+- == ATC_M && !ttMatch(tt0_, la, fc, true, false) && !ttMatch
++ == ATC_M && !ttMatch
+@ m68030/fast_path_test
+
+[68030 fast path: PMOVE to TT0 or TT1 with FD = 1 keeps what is known]
+- tt = read<4>(addr) & TT_BITS;
+- forgetXlat();
++ tt = read<4>(addr) & TT_BITS;
+@ m68030/fast_path_test
+
+[68030 fast path: PMOVE to TC with FD = 1 keeps what is known]
+- tc_ = tc;
+- forgetXlat();
++ tc_ = tc;
+@ m68030/fast_path_test
+
+[68030 fast path: a new entry keeps what was known of the old one]
+- atcData_[slot] = data;
+- forgetXlat((uint32_t)1 << slot);
++ atcData_[slot] = data;
+@ m68030/fast_path_test
+
+[68030 fast path: reset keeps what is known]
+- tt1_ &= ~(uint32_t)TT_E;
+- forgetXlat();
++ tt1_ &= ~(uint32_t)TT_E;
+@ m68030/fast_path_test
+
+[68030 fast path: setFastPage() keeps the old pointer]
+- fastWrite_[supervisor ? 1 : 0][page] = write;
+- forgetXlat();
++ fastWrite_[supervisor ? 1 : 0][page] = write;
+@ m68030/fast_path_test
+
+[68030 fast path: setFastPage32() above 16 MB keeps the old pointer]
+- d->fastWrite[supervisor ? 1 : 0][page & 255] = write;
+- forgetXlat();
++ d->fastWrite[supervisor ? 1 : 0][page & 255] = write;
+@ m68030/fast_path_test
+
+[68030 fast path: clearFastPages() keeps the pointers]
+- void CpuCore::clearFastPages() {
+- forgetXlat();
++ void CpuCore::clearFastPages() {
+@ m68030/fast_path_test
+
+[68030 fast path: removing the extension block keeps what is known]
+- extMem_ = nullptr;
+- forgetXlat();
++ extMem_ = nullptr;
+@ m68030/fast_path_test
+
+[68030 fast path: a new extension block keeps what is known]
+- extMem_ = static_cast<unsigned char*>(memory);
+- forgetXlat();
++ extMem_ = static_cast<unsigned char*>(memory);
+@ m68030/fast_path_test
+
+[68030 fast path: setBusClass() keeps what is known]
+- ext()->classInhibit[n] = c.cacheInhibit;
+- forgetXlat();
++ ext()->classInhibit[n] = c.cacheInhibit;
+@ m68030/fast_path_test
+
+[68030 fast path: setPageClass() keeps what is known]
+- if (needed > ext()->blocks - ext()->used) return false;
+- forgetXlat();
++ if (needed > ext()->blocks - ext()->used) return false;
+@ m68030/fast_path_test
+
+[68030 fast path: the wait states of class 0]
+- extMem_ ? ext()->classWaits[atcClass_[i]] : nullptr
++ extMem_ ? ext()->classWaits[0] : nullptr
+@ m68030/fast_path_test
+
+[68030 fast path: a misaligned operand is one bus cycle]
+- if (n < S) {
+- chargeCycle(c, n, write);
++ if (n < S) {
+@ m68030/fast_path_test
+
+[68030 fast path: a page with a 16-bit port is taken for 32 bits]
+- if (!p || (c.width != 0 && c.width != 32)) return;
++ if (!p || c.width == 8) return;
+@ m68030/fast_path_test
+
+[68030 fast path: writes go to the read pointer]
+- if (cyclePage(pa, fc, true, c) == p) hostWrite_ |= xlatWrite_ & bit;
++ hostWrite_ |= xlatWrite_ & bit;
+@ m68030/fast_path_test
