@@ -263,8 +263,8 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
 - SR has T1 (bit 15), T0 (14), S (13) and M (12). `Registers::ssp` is the supervisor stack pointer that M selects:
   the ISP if M = 0, the MSP if M = 1. A write to SR that changes S or M switches A7 between USP, ISP and MSP.
 - MOVEC also reaches CACR ($002), CAAR ($802), MSP ($803) and ISP ($804).
-- `ControlRegisters` has CACR (bits E and F are kept), CAAR, MSP and ISP. On the 68020 every field of
-  `ControlRegisters` is a register, so read, change and write them:
+- `ControlRegisters` has CACR (bits E and F are kept; C and CE act as with MOVEC), CAAR, MSP and ISP. On the 68020
+  every field of `ControlRegisters` is a register, so read, change and write them:
 
   ```cpp
   m68k::ControlRegisters c;
@@ -276,11 +276,138 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   `setRegisters()` writes `Registers::ssp`, `setControlRegisters()` writes ISP and MSP: the later call wins.
 - Reset clears T1, T0 and M, sets S and the mask 7, clears VBR and CACR, and loads the ISP from vector 0. SFC, DFC, CAAR,
   MSP and USP keep their values: the manual does not say, and this is our choice.
-- Not yet: the new instructions and addressing modes, the long-word instruction prefetch (instructions are still fetched
-  a word at a time), the 68020's bus cycles for MOVES (it still makes the 68010's word cycles, with an address error at
-  an odd address), BKPT as on the 68020 (the breakpoint cycle that can return an instruction; it acts as on the 68010),
-  the 68020 exception frames (an interrupt with M = 1 does not yet clear M and stack a throwaway frame on the ISP) and
-  trace modes (T0 is kept but does not trace), the instruction cache, and the 68020 timing.
+- The addressing modes of the 68020 (PRM 2.2): the scale of the index in the brief extension word, and the full
+  extension word with base and outer displacements, suppressed base or index, and memory indirect pre- and
+  post-indexed.
+  - A full extension word with a reserved value (bit 3 set, base displacement size 00, I/IS 100, or I/IS 101 to 111
+    with the index suppressed) is an illegal instruction exception that stacks the address of the instruction.
+    Registers that the instruction changed before (an (An)+ source, for example) keep the change. The manuals do not
+    define these values; this is a choice.
+  - With the PC as base (suppressed or not), the pointer of a memory indirect mode is read from program space, as the
+    operand is. PRM 2-1 calls PC-relative references program references, but no manual we have names the space of
+    this pointer read: this is a choice.
+- CLR does not read its operand, as on the 68010, and MOVEM to registers reads no word after the last register. The
+  68000 does both reads.
+- The new integer instructions (PRM section 4): MULU.L, MULS.L, DIVU.L, DIVS.L, DIVUL.L, DIVSL.L, CHK.L, CHK2, CMP2,
+  LINK.L, EXTB.L, TRAPcc, PACK, UNPK, and Bcc / BRA / BSR with a 32-bit displacement. Also on the 68020: CMPI with a
+  PC-relative destination; TST with An, PC-relative and immediate operands; MOVEM to -(An) with An in the list stores
+  the initial An minus the operand size. Where the manual leaves a result undefined:
+  - MULU.L / MULS.L with a 64-bit result and Dh = Dl: the register holds the high half.
+  - DIVx.L: on overflow V = 1, C = 0, and N, Z and the registers are unchanged; on division by zero C = 0, and N, Z
+    and V are unchanged. With Dr = Dq only the quotient is kept.
+  - CHK.L sets N, Z, V and C as CHK.W does (N from Dn, Z if Dn = 0, V = C = 0). CHK2 and CMP2 leave N and V unchanged.
+  - CHK2 / CMP2: the manual asks for the lower bound to be the smaller one (signed or unsigned, as the program
+    means them). The range is taken as going up from the lower bound to the upper bound with wraparound, which is
+    right for both kinds; bounds in the other order give that wrapped range.
+  - PACK and UNPK on memory move bytes: the word side is two byte accesses, low-order byte first (at the higher
+    address).
+- MOVES makes the 68020's bus cycles in the space of SFC / DFC (split by port width, no error at an odd address, never
+  a fast page). In CPU space (FC 7) it makes one `cpuSpaceRead` / `cpuSpaceWrite` call per operand, of size 1, 2 or
+  4.
+- BKPT #n reads the breakpoint acknowledge cycle with `cpuSpaceRead(n << 2, 2, value)`. If it returns true, the low
+  word of `value` is executed in place of BKPT; if it returns false or calls `Cpu::busError()`, BKPT is an illegal
+  instruction exception, as on the 68010.
+- The bit field instructions (BFTST, BFEXTU, BFEXTS, BFFFO, BFCHG, BFCLR, BFSET, BFINS) read in memory only the 1 to 5
+  bytes that hold the field, as one operand of that size, and write the same bytes back. On a data register the field
+  wraps from bit 0 to bit 31. The manuals do not give the bus cycles; this library's choices, which the tests check:
+  - 5 bytes are split at the long word boundary inside them, so that a 32-bit port sees one bus cycle per long word.
+  - All reads come before the writes. BFINS, BFCHG, BFCLR and BFSET also read bytes that they replace completely.
+- CAS, CAS2 and TAS on memory are locked sequences (read-modify-write cycles with RMC, UM 5-39 and Figure 5-30):
+  `Bus::busLock(true)` before the first read, `busLock(false)` after the last access (also when a bus error ends the
+  instruction). CAS and CAS2 make ordinary calls in between and never use a fast page; TAS calls `tasRead()` /
+  `tasWrite()` in between, as on the other models, which do not call `busLock()`. When the
+  comparison fails, nothing is written (UM 5-39 and the timing table on UM 8-38, which has no write cycle for an
+  unsuccessful compare; the PRM gives the write-back as a 68040 feature). CAS2 reads operand 1, then
+  operand 2, and on success writes operand 1, then operand 2 (the order of the writes is not in the PRM). Operands at
+  odd addresses are no error.
+- The instruction cache (UM 4-1 to 4-4) and the cache holding register (UM 1-12, 1-13):
+  - Every instruction fetch reads the aligned long word that holds the word (UM 5-21), split by port width as any
+    other operand. The next sequential fetch takes the other word from the holding register, without a bus cycle,
+    whether the cache is enabled or not.
+  - The holding register is emptied by a change of flow (a branch, a jump, an exception, `setRegisters()`) and after
+    MOVE to SR, ANDI, EORI and ORI to SR and MOVE to CCR, after which the pipe is refilled from the space that the new
+    SR selects (UM 2-3). The manual promises the hit for "the next sequential prefetch" only; emptying it at a change of
+    flow is our choice.
+  - The cache: 64 long words, tag address bits 31-8 and FC2, used while CACR.E = 1 and `Cpu::setCacheDisabled()` (the
+    CDIS input) is false; a miss is stored unless CACR.F = 1. On the 68EC020 the tag keeps A31-A24 (UM 4-1): addresses
+    that differ only there are different entries, although the `Bus` sees the same address.
+  - Only instruction fetches use the cache. A data write to code that is in the cache does not change the cached copy:
+    the program sees the old instruction until it clears the cache with CACR.C or CE, as on the chip. Fast pages do not
+    change this; they only make a miss cheaper.
+  - Reset clears E, F and all entries (UM 4-3). A change of model clears the entries.
+  - The entries are saved apart from `CpuState`: `saveCacheState()` / `loadCacheState()` with `m68k::CacheState`
+    (its own `VERSION`); restore them after `loadState()`. The holding register and CDIS are in `CpuState`.
+  - A bus error while a long word is fetched leaves the entry as it was; the exception is taken at once (taking it
+    only when the word is used comes with the bus error frames).
+- Exceptions (UM section 6, Table 6-5):
+  - Format $2 (6 words, the address of the instruction at +$08) for CHK, CHK2, TRAPcc, TRAPV, trace and zero divide;
+    format $0 for the others. The stacked PC is that of the next instruction for those and for TRAP #n and
+    interrupts, and that of the instruction itself for illegal instructions, line A, line F, privilege violations and
+    the format error.
+  - An interrupt taken with M = 1 stacks its frame on the MSP, clears M and stacks a format $1 (throwaway) frame with
+    the same PC and vector offset on the ISP, with S set in its copy of the SR. The SR on the MSP is the SR before the
+    interrupt, S as it was (UM 6-17 allows either: a choice). The handler runs on the ISP.
+  - Each frame is written as long words in ascending address order. The manual gives no order (UM 6-1, 6-26): this is
+    a choice.
+  - RTE takes formats $0, $1 and $2. After a $1 frame it loads the SR and starts again with the frame on the stack
+    that is then active (the USP, with user function codes, if that SR has S = 0: UM 6-20 allows the next frame on
+    any of the three stacks), at most 8 throwaway frames in a row (a choice, so that a forged chain ends); a ninth, and
+    every other format, is the format error exception, whose frame goes below the faulty one. As TRAP, a traced RTE
+    that takes the format error is followed by the trace exception (UM Table 6-4 puts both in group 2).
+  - Trace (UM 6.1.7): T1 T0 = 10 traces every instruction, 01 only a change of flow: a branch taken, a jump, a return,
+    TRAP and a trap that is taken, and MOVE to SR, ANDI / ORI / EORI to SR, STOP and RTE. Instructions that write only
+    the CCR are not a change of flow, and the reserved 11 traces every instruction, as 10 does (both choices). STOP
+    under 01 is traced like every SR write, so it does not stop (UM 6-10 says this for 10 only). A trap's frame is
+    stacked before the trace frame, so the trace handler runs first and returns to the trap handler (UM 6-20; UM 6-6
+    says instead that the trace comes after the RTE of the trap handler).
+- The coprocessor interface (UM20 section 7): line F instructions talk to a coprocessor through
+  `cpuSpaceRead()` / `cpuSpaceWrite()`, so an FPU or another coprocessor is whatever your Bus answers there:
+  - The coprocessor's interface registers are in CPU space at `0x20000 | id << 13 | offset` (id = bits 11-9 of the
+    instruction, 0 to 7; offset as in UM20 Figure 7-5). Each access is one call: size 2 for the response, control,
+    save, restore, operation word, command, condition and register select registers, 4 for the instruction and operand
+    address registers. The operand register ($10) gets long words, then one call of 1 or 2 bytes for the rest; 3
+    bytes are a word at $10 and a byte at $12, the bus cycles to a 16-bit port, as `cpuSpaceRead()` /
+    `cpuSpaceWrite()` have no size 3 (a choice). The value is in the low bytes of `value`, as for MOVES. Each access
+    costs 4 clocks for now.
+  - cpGEN, cpBcc, cpScc, cpDBcc, cpTRAPcc, cpSAVE and cpRESTORE. If the first access of an instruction gets no answer
+    (the call returns false, as by default, or calls `Cpu::busError()`), the instruction is a line F exception, frame
+    $0 with its address: a program without a coprocessor runs as before. Types 6 and 7 and encodings that fit no
+    instruction are line F without an access. A bus error on a later access is a bus error.
+  - Of the response primitives: null, evaluate effective address and transfer data, transfer single main processor
+    register, transfer multiple coprocessor registers (the operands of -(An) go down in memory, the bytes of each one
+    up), and take pre-, mid- and post-instruction exception. Every other primitive is a protocol violation (vector 13,
+    frame $9), which a handler can emulate (UM20 7.5.2.1). The PC bit is served in every primitive.
+  - Frame $9 (10 words): SR, scanPC, format and vector offset, the instruction's address, an internal word, the
+    operation word and the effective address. RTE of it reads the response register again; an operation word that is
+    not cpGEN or a conditional instruction there, or other bits in the internal word, is a format error (a choice: the
+    manual does not say).
+  - A coprocessor that is busy does not stop the CPU inside one `step()`: after a null primitive with CA = 1, and with
+    T1 set after one with CA = 0 and PF = 0 (the 68020 waits for the coprocessor before the trace), `step()` returns,
+    and the next one reads the response register again. With IA = 1 interrupts are taken in between, with frame $9;
+    with IA = 0 none. The same, without interrupts, when FRESTORE reads "not ready" ($01xx) from the restore register.
+    FSAVE that reads "not ready" from the save register starts again, so that interrupts in between use frame $0. While
+    an instruction waits, `pc()` and `Registers::pc` give its address and `Registers::prefetch` its first two words, and
+    `CpuState` holds the dialog (`copState` and the fields after it): a state saved then continues in another `Cpu`
+    with the same coprocessor state. `setRegisters()`, `reset()` and any change of model (also between the 68020 and
+    the 68EC020) give the waiting instruction up: it runs again from its start.
+  - With T1 set, an instruction is traced when the coprocessor has finished it; a post-instruction exception is
+    stacked below the trace frame, as a trap is. With T0 only, cpGEN is never traced (UM20 7.5.2.5: only the transfer
+    status register and scanPC primitive, which is not served, would make it a change of flow), and a conditional
+    instruction is traced when it branches (cpBcc, cpDBcc) or takes a trap (cpTRAPcc, a post-instruction exception),
+    as TRAPcc is. The RTE that continues a frame $9 is not traced itself.
+  - CpID 0 is a coprocessor like the others (a choice: UM20 6-7 and 5.4.3 give it to the MMU, 7.1.3 says that the
+    68020 never accesses it). The RESET instruction does not reach a coprocessor (UM20 7.5.3): reset it with the
+    machine.
+  - cpRESTORE with immediate data (`#<data>`) is a line F exception. The manuals contradict each other: the text of the
+    PRM (6-6) allows only control modes and (An)+, but its table lists `#<data>`, and UM 7-24 allows all memory modes
+    except -(An), which include immediate data (PRM Table 2-4). The PRM's page for FRESTORE (6-13) does not allow it.
+    This is a choice.
+  - Not yet: continuing an instruction after a bus error in the middle of its dialog (#40).
+- Not yet: CALLM and RTM, the bus and address error frames $A and $B (bus and address
+  errors still stack the 68000's frame), and the 68020 timing (the new instructions and the exceptions take only their
+  bus cycles and the internal cycles of the 68010, and a cache hit takes none; until then every 68020 instruction takes
+  at least 2 clocks, the shortest cache-case time in UM section 8, so that a loop served by the cache still advances
+  `run()`).
 
 ### Running: reset(), step() and run()
 
@@ -467,12 +594,12 @@ calling the Bus. Use it only for memory without side effects and without bus err
 - `read` and `write` are separate. `nullptr` means "call the Bus" (the default). For ROM, give `read` and leave
   `write` as `nullptr`, so that writes still reach the Bus.
 - User (FC 1, 2) and supervisor (FC 5, 6) accesses have separate tables. Map both if both see the same memory.
-- All memory accesses except TAS and the 68010's MOVES use the tables, including instruction fetches and the vector
+- All memory accesses except TAS and MOVES (68010, 68020) use the tables, including instruction fetches and the vector
   reads of the reset and of exceptions.
 - An access through a fast page still counts 4 cycles, but cannot have wait states or a bus error.
 - TAS does not use the table: it always calls `tasRead()` / `tasWrite()` (by default `read8()` / `write8()`). If
   programs use TAS on memory that is mapped as a fast page, the Bus must also handle that memory. The same holds for
-  the operand of MOVES on the 68010, whatever its function code (this library's choice: SFC and DFC can name any
+  the operand of MOVES on the 68010 and 68020, whatever its function code (this library's choice: SFC and DFC can name any
   address space, and the tables cover only the user and supervisor data and program spaces).
 - The tables can be changed at any time, also from a Bus callback. `clearFastPages()` clears both tables.
 - The tables are not part of the saved state.
@@ -490,7 +617,8 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   accepts versions 4 (1.0.0, a 68000 or 68010 state; the fields that 5 adds are taken as 0) and 5. It returns false
   and changes nothing if the version is another one, the build does not have the model, or a value is out of range
   (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc` or `dfc` above 7, CACR bits other than E
-  and F, or a register that the model does not have other than 0). Otherwise it also switches to the model.
+  and F, a holding register address with bit 1 set, or a register that the model does not have other than 0).
+  Otherwise it also switches to the model.
   The comment on `CpuState` in `yac68k/m68k.h` says how to convert a state of an older version.
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
 - How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler.
@@ -589,6 +717,7 @@ Where the manual gives a different value:
 | BTST Dn,#data (immediate destination) | 8 cycles, with the immediate (Tables 8-1, 8-8) | 10, with the immediate | SST |
 | CHK, trap taken | 40 cycles (Table 8-14) | 38 if Dn > bound (checked first); otherwise, for Dn < 0, 40, or 38 when the 16-bit Dn - bound overflows to a positive value | SST |
 | LINK A7 | SP - 4 -> SP; An -> (SP), so it pushes the new A7 | pushes A7 as it was before the decrement | SST |
+| LINK.L A7 (68020) | the same operation as LINK.W (PRM 4-111), so it would push the new A7 | pushes A7 as it was before the decrement, as LINK.W | Inferred |
 | UNLK A7 | An -> SP; (SP) -> An; SP + 4 -> SP, so A7 = value read + 4 | A7 = the value read | SST |
 | Address error | 50 cycles (Table 8-14) | 58 from the faulting access (4 for that access, 8 internal, 7 writes, the vector, 2 fetches with 2 internal cycles between them) | SST |
 | Bus error | 50 cycles (Table 8-14) | 58, as for an address error | Inferred |

@@ -137,7 +137,8 @@ template <int MODEL> template <int S, int OP> void Core<MODEL>::opImm(uint16_t o
         d = d_[reg] & Mask<S>::v;
     else {
         addr = ea<S>(mode, reg);
-        d = read<S>(addr);
+        // CMPI with a PC-relative destination (68020): program space
+        d = read<S>(addr, MODEL >= 2 && OP == IMM_CMPI && mode == 7 && reg >= 2);
     }
     uint32_t r = 0;
     switch (OP) {
@@ -175,7 +176,9 @@ template <int MODEL> template <int OP> void Core<MODEL>::opImmSr(uint16_t op) {
     else
         setCCR((uint8_t)v);
     idle(8);
-    if (MODEL >= 1)
+    if (MODEL >= 2 && toSr)
+        refetch(); // 68020: the pipe is refilled after ANDI, EORI, ORI to SR (UM 2-3)
+    else if (MODEL >= 1)
         prefetch(); // 68010: 16(2/0), without the refetch of the 68000's 20(3/0) (Table 9-18)
     else
         refetch();
@@ -349,7 +352,9 @@ template <int MODEL> template <int S, int OP> void Core<MODEL>::opUnary(uint16_t
         d = d_[reg];
     } else {
         addr = ea<S>(mode, reg);
-        if (OP == UN_CLR && MODEL >= 1) { // 68010: CLR does not read (Table 9-10); 2 more for (d8,An,Xn)
+        // The 68010 (UM Table 9-10) and the 68020 (PRM, CLR: only the MC68000 and MC68008 read first): CLR does not
+        // read. 68010: 2 more for (d8,An,Xn) (the 68020 takes them too until its timing, M10.10)
+        if (OP == UN_CLR && MODEL >= 1) {
             if (mode == 6) idle(2);
             if (S != 1 && oddFault(addr)) addressError(S == 4 ? addr + 2 : addr, true, false); // the first word written
         } else {
@@ -394,6 +399,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     uint32_t addr = ea<1>(mode, reg);
     if (MODEL >= 1) idle(noFetchIdle(mode)); // 68010: 14(2/1) and the "no fetch" address calculation (Table 9-9)
     cycles_ += 4;
+    if (MODEL >= 2) lockBus(true); // 68020: a read-modify-write cycle with RMC (UM 5-39, Figure 5-30)
     if (MODEL >= 2) tasWaits(addr, false);
     uint8_t v = bus_->tasRead(addr & busMask(), fcData());
     logic<1>(v);
@@ -401,6 +407,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     cycles_ += 4;
     if (MODEL >= 2) tasWaits(addr, true);
     bus_->tasWrite(addr & busMask(), v | 0x80, fcData());
+    if (MODEL >= 2) lockBus(false);
     prefetch();
 }
 
@@ -579,7 +586,7 @@ template <int MODEL> void Core<MODEL>::opMovec(uint16_t op) {
         case 0x001: dfc_ = v & 7; break;
         case 0x800: inactiveSp_ = v; break; // in supervisor mode, the USP is the inactive stack pointer
         case 0x801: vbr_ = v; break;
-        case 0x002: cacr_ = v & 3; break; // C and CE (bits 3, 2) only act and read as 0; F and E (bits 1, 0) stay
+        case 0x002: writeCacr(v); break;
         case 0x802: caar_ = v; break;
         case 0x803: (mflag_ ? a_[7] : otherSsp_) = v; break; // in supervisor mode, M selects the active one
         default: (mflag_ ? otherSsp_ : a_[7]) = v; break;    // ISP
@@ -625,6 +632,35 @@ template <int MODEL> void Core<MODEL>::movesWrite(uint32_t addr, int size, uint1
     else bus_->write16(addr, v, fc);
 }
 
+// MOVES on the 68020: the operand in one piece through the 68020 bus cycles (split by the port width, ascending, no
+// address error at an odd address), never through a fast page. CPU space (fc 7): one call of Bus::cpuSpaceRead /
+// cpuSpaceWrite with the size of the operand (1, 2 or 4)
+template <int MODEL> template <int S> void Core<MODEL>::moves020(uint32_t addr, uint16_t ext, bool toMem, int fc) {
+    const int r = (ext >> 12) & 7;
+    const uint32_t a = addr & busMask();
+    const uint32_t mask = S == 1 ? 0xff : S == 2 ? 0xffff : 0xffffffff;
+    if (toMem) {
+        const uint32_t v = ((ext & 0x8000) ? a_[r] : d_[r]) & mask;
+        if (fc != 7) {
+            writeCycles<S, false>(a, v, fc);
+        } else {
+            cycles_ += 4;
+            if (!bus_->cpuSpaceWrite(a, S, v)) busError(a, true, 7);
+        }
+        return;
+    }
+    uint32_t v = 0;
+    if (fc != 7) {
+        v = readCycles<S, false>(a, fc);
+    } else {
+        cycles_ += 4;
+        if (!bus_->cpuSpaceRead(a, S, v)) busError(a, false, 7);
+        v &= mask;
+    }
+    if (ext & 0x8000) a_[r] = S == 1 ? sext8(v) : S == 2 ? sext16(v) : v; // An: sign-extended
+    else setD<S>(r, v);
+}
+
 // MOVES Rn,<ea> / <ea>,Rn (PRM 6-24): the operand in the address space of DFC (writes) or SFC (reads). Cycles from UM
 // Table 9-16: its totals less 4 per bus cycle (and the 2 that ea() adds for -(An) and (d8,An,Xn)) are internal
 // cycles, placed after the address calculation and before the check for an odd address and the operand access (the
@@ -644,6 +680,11 @@ template <int MODEL> template <int S> void Core<MODEL>::opMoves(uint16_t op) {
     const int fc = toMem ? dfc_ : sfc_;
     uint32_t addr = ea<S>(mode, reg);
     idle(kIdle[mode == 7 ? 5 + reg : mode - 2]);
+    if (MODEL >= 2) {
+        moves020<S>(addr, ext, toMem, fc);
+        prefetch();
+        return;
+    }
     if (S != 1 && (addr & 1)) {
         cycles_ += 4;
         group0(3, (S == 4 && toMem && mode == 4) ? addr + 2 : addr, toMem, fc);
@@ -680,6 +721,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovemToMem(uint16_t op
             if (!(mask & (1 << i))) continue;
             int r = 15 - i;
             uint32_t v = r < 8 ? d_[r] : a_[r - 8];
+            if (MODEL >= 2 && r == reg + 8) v = a_[reg] - S; // 68020: An in the list is stored as An - size (PRM 4-128)
             addr -= S;
             if (S == 4)
                 writeLongLowFirst<4>(addr, v);
@@ -719,7 +761,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opMovemToReg(uint16_t op
             a_[r - 8] = v;
         addr += S;
     }
-    read<2>(addr, pcRel);
+    if (MODEL < 2) read<2>(addr, pcRel); // the 68000 reads one word more; the 68020 reads only the registers
     if (mode == 3) a_[reg] = addr;
     prefetch();
 }
@@ -745,6 +787,10 @@ template <int MODEL> void Core<MODEL>::opBcc(uint16_t op) {
     uint32_t disp = sext8(op);
     bool word = (op & 0xff) == 0;
     if (word) disp = sext16(irc_);
+    if (MODEL >= 2 && (op & 0xff) == 0xff) { // 68020: a 32-bit displacement follows (PRM 4-25)
+        bccLong(op);
+        return;
+    }
     uint32_t target = pc_ + 2 + disp;
     if (cc == 1) { // BSR
         uint32_t ret = pc_ + (word ? 4 : 2);
@@ -816,7 +862,7 @@ template <int MODEL> void Core<MODEL>::opPea(uint16_t op) {
 }
 
 template <int MODEL> void Core<MODEL>::opJmp(uint16_t op) {
-    uint32_t t = eaControlJump(MODE, REG);
+    uint32_t t = MODEL >= 2 ? ea<4>(MODE, REG) : eaControlJump(MODE, REG);
     jump(t);
 }
 
@@ -828,11 +874,18 @@ static inline int jumpExtWords(int mode, int reg) {
 
 template <int MODEL> void Core<MODEL>::opJsr(uint16_t op) {
     int mode = MODE, reg = REG;
-    uint32_t t = eaControlJump(mode, reg);
-    uint32_t ret = pc_ + 2 + 2 * jumpExtWords(mode, reg);
+    uint32_t t, ret;
+    if (MODEL >= 2) { // the extension words of the new modes are read as for other instructions (timing: M10.10)
+        t = ea<4>(mode, reg);
+        ret = pc_ + 2;
+    } else {
+        t = eaControlJump(mode, reg);
+        ret = pc_ + 2 + 2 * jumpExtWords(mode, reg);
+    }
     setFaultPc(ret);
     // First word of the target, push of the return address, second word of the target.
     // An odd target or a bus error on the first word comes before the push (the stacked PC is the return address)
+    flowChanged(); // JSR loads the PC itself, not through jump()
     uint16_t first = fetch(t);
     push32(ret);
     pc_ = t;
@@ -869,6 +922,7 @@ template <int MODEL> void Core<MODEL>::opRte(uint16_t) {
         privilegeViolation();
         return;
     }
+    if (MODEL >= 2) return rte020(); // src/m68020_exc.inc
     uint32_t sp = a_[7];
     if (MODEL >= 1) {
         // 68010: the format word decides the frame. Only format $0 so far; any other format takes the format error
@@ -958,15 +1012,33 @@ template <int MODEL> void Core<MODEL>::opIllegal(uint16_t op) {
 // a read of size 2 at address 0 through Bus::cpuSpaceRead(); its value and result are ignored, and Cpu::busError()
 // in it is caught as in interrupt acknowledge. Cycles: UM Table 9-19 prints 45(5/4), which cannot be (odd); 46 is
 // taken here, as for an interrupt, the other exception with a 4-clock acknowledge cycle and 5 reads and 4 writes
+// On the 68020 (UM 5.4.2 on 5-50, 6.1.10 on 6-18) the cycle has the number on A4-A2 (address n << 2), and when it ends normally, the word
+// that it read is executed in place of BKPT (the debugger's copy of the instruction that BKPT replaced; its extension
+// words follow BKPT in memory). A bus error ends it with the illegal instruction exception, as on the 68010
 template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
     cycles_ += 4;
+    volatile bool answered = false; // set between setjmp and a possible longjmp
+    uint32_t value = 0;
     if (YAC68K_SETJMP(iackAbort_)) {
         inIack_ = false; // Cpu::busError() in the cycle: the same as a refused cycle
     } else {
         inIack_ = true;
-        uint32_t ignored = 0;
-        (void)bus_->cpuSpaceRead(0, 2, ignored);
+        answered = bus_->cpuSpaceRead(MODEL >= 2 ? (uint32_t)(op & 7) << 2 : 0, 2, value);
         inIack_ = false;
+    }
+    if (MODEL >= 2 && answered) {
+        const uint16_t o = (uint16_t)value;
+        ird_ = o;
+        if ((o & 0xfff8) == 0x4848) {
+            // Another BKPT: it runs as the next instruction, so that a Bus that always answers with BKPT does not
+            // recurse here; step() and run() see one instruction per breakpoint cycle
+            noTrace_ = true;
+            return;
+        }
+        curOp_ = o;
+        if (traceFlow_ && srWrite020(o)) traceFlow_ = false; // T0: the replacement writes the SR (src/m68020_exc.inc)
+        handlers_[index_[o]](this, o);
+        return;
     }
     idle(4);
     opIllegal(op);
@@ -1278,9 +1350,11 @@ template <int MODEL> void Core<MODEL>::opNbcd(uint16_t op) {
     write<1>(addr, r);
 }
 
+} // namespace detail
+} // namespace m68k
+
+#include "m68020_ops.inc" // the 68020's instructions, with the macros above
+
 #undef MODE
 #undef REG
 #undef REG9
-
-} // namespace detail
-} // namespace m68k

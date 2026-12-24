@@ -15,6 +15,8 @@ CpuCore::CpuCore(Bus* bus) : bus_(bus) {
     sflag_ = true;
     tflag_ = false;
     imask_ = 7;
+    new (&cache_.inst020) DirectCache<64, 1>; // the active member of the union from here on
+    cache_.inst020.clear();
     updateAttention();
 }
 
@@ -31,7 +33,7 @@ void CpuCore::getRegisters(Registers& r) const {
     r.sr = getSR();
     r.pc = pc(); // the address of the STOP while stopped
     r.prefetch[0] = ird_;
-    r.prefetch[1] = irc_;
+    r.prefetch[1] = copState_ ? copIrc_ : irc_; // a coprocessor instruction that waits: the words at its address
 }
 
 void CpuCore::setRegisters(const Registers& r) {
@@ -56,7 +58,9 @@ void CpuCore::setRegisters(const Registers& r) {
     pc_ = r.pc;
     ird_ = r.prefetch[0];
     irc_ = r.prefetch[1];
+    holdKey_ = 0; // the next fetch comes from the new PC
     halted_ = stopped_ = false;
+    copState_ = COP_NONE; // a coprocessor instruction that waited is given up: the registers say what runs next
     updateAttention();
     inGroup0_ = false;
     faultPcSet_ = false;
@@ -86,8 +90,8 @@ bool CpuCore::setControlRegisters(const ControlRegisters& r) {
     sfc_ = r.sfc;
     dfc_ = r.dfc;
     if (hasMaster()) {
-        cacr_ = r.cacr & CACR_BITS; // C and CE read 0 (their effect on the cache: M10.9), the other bits do not exist
-        caar_ = r.caar;
+        caar_ = r.caar; // first: CE clears the entry that the new CAAR selects
+        writeCacr(r.cacr);
         uint32_t& selected = sflag_ ? a_[7] : inactiveSp_;
         selected = mflag_ ? r.msp : r.isp;
         otherSsp_ = mflag_ ? r.isp : r.msp;
@@ -223,6 +227,24 @@ bool CpuCore::setFastPage32(bool supervisor, uint32_t page, const uint8_t* read,
     return true;
 }
 
+// The coprocessor instructions whose dialog can wait between two steps (src/m68020_cop.inc, UM20 7.2): cpGEN (type
+// 0, any ea field), cpBcc (2, 3), and of type 1 cpDBcc (mode 1), cpTRAPcc (mode 7, register 2 to 4) and cpScc (data
+// alterable modes)
+bool CpuCore::copResumable(uint16_t op, uint16_t internal) {
+    if ((op & 0xf000) != 0xf000 || (internal & ~COP_INTERNAL_BITS) != 0) return false;
+    const int type = (op >> 6) & 7, mode = (op >> 3) & 7, reg = op & 7;
+    if (type == 0 || type == 2 || type == 3) return true;
+    if (type != 1) return false;
+    return mode != 7 || reg <= 4; // 1 is cpDBcc; 7 with 0, 1 (absolute) cpScc, 2 to 4 cpTRAPcc
+}
+
+// FRESTORE (type 5) with a control mode or (An)+
+bool CpuCore::copRestoreOp(uint16_t op) {
+    const int mode = (op >> 3) & 7, reg = op & 7;
+    if ((op & 0xf1c0) != 0xf140) return false;
+    return mode == 2 || mode == 3 || mode == 5 || mode == 6 || (mode == 7 && reg <= 3);
+}
+
 void CpuCore::saveState(CpuState& s) const {
     s.version = CpuState::VERSION;
     for (int i = 0; i < 8; i++) {
@@ -262,6 +284,19 @@ void CpuCore::saveState(CpuState& s) const {
     s.otherSsp = otherSsp_;
     s.cacr = cacr_;
     s.caar = caar_;
+    s.holdAddr = holdKey_ & ~HOLD_VALID;
+    s.holdData = holdData_;
+    s.holdValid = (holdKey_ & HOLD_VALID) != 0;
+    s.cacheDisabled = cacheDisabled_;
+    const bool cop = copState_ != COP_NONE; // the other fields only matter while it waits
+    s.copState = copState_;
+    s.copInterrupts = cop && copInterrupts_;
+    s.copOp = cop ? copOp_ : 0;
+    s.copIrc = cop ? copIrc_ : 0;
+    s.copInternal = cop ? copInternal_ : 0;
+    s.copFormat = copState_ == COP_RESTORE ? copFormat_ : 0; // only FRESTORE uses it
+    s.copPc = cop ? copPc_ : 0;
+    s.copEa = cop ? copEa_ : 0;
 }
 
 bool CpuCore::validState(const CpuState& s) {
@@ -272,8 +307,23 @@ bool CpuCore::validState(const CpuState& s) {
     if (s.model == Model::M68000 && (s.vbr | s.sfc | s.dfc) != 0) return false; // the 68000 has none
     if (s.version == 4) return true; // without the fields below
     bool m68020 = s.model == Model::M68020 || s.model == Model::M68EC020;
+    if (!m68020 && s.copState != COP_NONE) return false; // a coprocessor instruction waits on the 68020 only
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 only
-    if ((s.cacr & ~CACR_BITS) != 0) return false;
+    if (!m68020 && (s.holdValid || s.cacheDisabled || (s.holdAddr | s.holdData) != 0)) return false;
+    if ((s.cacr & ~CACR_BITS) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
+    // A coprocessor instruction that waits: with copState 0 the other fields are 0, as saveState() writes
+    // them. Its operation word and internal word are checked as RTE checks frame $9 (src/m68020_cop.inc)
+    if (s.copState == COP_NONE) {
+        if (s.copInterrupts || (s.copOp | s.copIrc | s.copInternal | s.copFormat | s.copPc | s.copEa) != 0) return false;
+    } else {
+        if (s.copState > COP_RESTORE || s.halted || s.stopped || s.ird != s.copOp) return false;
+        if (s.copState == COP_RESPONSE ? !copResumable(s.copOp, s.copInternal) || s.copFormat != 0
+                                       : !copRestoreOp(s.copOp))
+            return false;
+        // FRESTORE waits only in supervisor mode, without interrupts, and with no evaluated address of a primitive
+        if (s.copState == COP_RESTORE && (s.copInterrupts || !s.sflag || (s.copInternal & ~(COP_T1 | COP_T0)) != 0))
+            return false;
+    }
     return true;
 }
 
@@ -317,20 +367,64 @@ void CpuCore::assignState(const CpuState& s) {
     otherSsp_ = v5 ? s.otherSsp : 0;
     cacr_ = v5 ? s.cacr : 0;
     caar_ = v5 ? s.caar : 0;
+    holdKey_ = v5 && s.holdValid ? s.holdAddr | HOLD_VALID : 0;
+    holdData_ = v5 ? s.holdData : 0;
+    cacheDisabled_ = v5 && s.cacheDisabled;
+    copState_ = v5 ? s.copState : (uint8_t)COP_NONE;
+    copInterrupts_ = v5 && s.copInterrupts;
+    copOp_ = v5 ? s.copOp : 0;
+    copIrc_ = v5 ? s.copIrc : 0;
+    copInternal_ = v5 ? s.copInternal : 0;
+    copFormat_ = v5 ? s.copFormat : 0;
+    copPc_ = v5 ? s.copPc : 0;
+    copEa_ = v5 ? s.copEa : 0;
+    updateAttention();
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
 }
+
+// ---- the instruction cache of the 68020 (the fetches: src/m68020_cache.inc). Only in builds with the 68020: the
+// other models never reach these functions
+#ifdef YAC68K_WITH_68020
+
+void CpuCore::saveCacheState(CacheState& s) const {
+    s.version = CacheState::VERSION;
+    s.model = model_;
+    for (int i = 0; i < 64; i++) {
+        s.instTag[i] = cache_.inst020.tag[i];
+        s.instData[i] = cache_.inst020.data[i];
+    }
+    s.instValid = cache_.inst020.valid;
+}
+
+bool CpuCore::validCacheState(const CacheState& s) {
+    if (s.version != CacheState::VERSION) return false;
+    for (int i = 0; i < 64; i++)
+        if (s.instTag[i] & 0xfe) return false;
+    return true;
+}
+
+void CpuCore::assignCacheState(const CacheState& s) {
+    for (int i = 0; i < 64; i++) {
+        cache_.inst020.tag[i] = s.instTag[i];
+        cache_.inst020.data[i] = s.instData[i];
+    }
+    cache_.inst020.valid = s.instValid;
+}
+#endif
 
 #if __cplusplus < 201703L
 // Before C++17, odr-used static constexpr members need a definition outside the class
 constexpr int CpuCore::FAST_PAGES;
 constexpr uint32_t CpuCore::NO_FAULT_PC;
 constexpr uint32_t CpuCore::CACR_BITS;
+constexpr uint32_t CpuCore::HOLD_VALID;
 #endif
 
 } // namespace detail
 
 #if __cplusplus < 201703L
 constexpr uint32_t CpuState::VERSION;
+constexpr uint32_t CacheState::VERSION;
 constexpr int Cpu::FAST_PAGES;
 #endif
 

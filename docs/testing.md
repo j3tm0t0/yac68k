@@ -58,6 +58,33 @@ cd build && ctest
   40,000 random trees with a bus error at each access. The model was written from the manual, has no code of the library,
   and does not test it: the tests of the 68030 will compare the core with it. Its `Options` list what the manual leaves
   open.
+- `m68040_mmu_model_test` (in every build; `tests/m68040/`): the reference model of the MC68040's MMU
+  (`mmu_model.h`) checked against the example trees and flowcharts of the User's Manual, all rows of its Table 3-1, and
+  40,000 random trees with a bus error at each access. The model was written from the manual, has no code of the library,
+  and does not test it: the tests of the 68040 will compare the core with it. Its `Options` and the
+  comment at its top list the choices where the manual is open, and what must not be compared.
+- `m68060_mmu_model_test` (in every build; `tests/m68040/`): the MC68060 mode of the same model, against section 4 of its
+  User's Manual: Table 4-1, failed searches and the FSLW, the bits of TC, PLPA, and 40,000 random trees.
+- `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
+  from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
+  MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code
+- `m68020_instruction_test` (with `YAC68K_WITH_68020`): the integer instructions that the 68020 adds or extends, MOVES and
+  BKPT, with random operands and addressing modes, compared with the same model. Results that the manual leaves
+  undefined are not compared
+- `m68020_cpu_space_test` (with `YAC68K_WITH_68020`): the cycles of MOVES and BKPT in CPU space get no wait states from
+  the bus classes
+- `m68020_coprocessor_test` and `m68020_coprocessor_dialog_test` (with `YAC68K_WITH_68020`): the coprocessor interface,
+  written from the manual with a scripted coprocessor on the Bus (`tests/m68020/coprocessor_bus.h`). The first access
+  of all 4,096 line F words, with and without a coprocessor; then the dialog of each response primitive, the
+  conditional instructions, cpSAVE and cpRESTORE, frames $0, $2 and $9 with RTE, trace, interrupts while the
+  coprocessor is busy, bus errors and saving the state in the middle of a dialog. All accesses to the coprocessor are
+  compared in their order
+- `m68020_coprocessor_model_change_test` (with `YAC68K_WITH_68020`): a change of model while a coprocessor instruction
+  waits, between every pair of models: the instruction is given up and runs again from its first word; `setModel()` to
+  the same model changes nothing
+- `m68020_bitfield_test` (with `YAC68K_WITH_68020`): the bit field instructions, compared with the same model: every
+  offset and width in a data register and in memory, offsets of all 32 bits, and that only the bytes of the field are
+  read and written (BFINS may leave out the read of a byte that it replaces completely)
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7
@@ -70,7 +97,7 @@ cd build && ctest
   modes (of 1,406) that SingleStepTests do not run to the end
   ([Combinations](#combinations-of-instruction-and-addressing-mode)).
 - `cpu_api_test`: fast pages, `waitingInStop()`, the halted state, spurious and autovectored interrupts,
-  bus error frames, `run()` across a bus error, `loadState()` checks.
+  bus error frames, `run()` across a bus error, `loadState()` checks, `pc()`.
 - `fpu_arith_test`: the arithmetic of the MC68881/MC68882 (`src/fpu_*.cpp`, see
   [fpu.md](fpu.md)): cases from its User's Manual, and a checksum over 20,000 generated cases.
 - `fpu_test`: the registers and command words of the same FPU (`src/fpu.cpp`): all 65,536 command words against a table
@@ -116,6 +143,11 @@ cd build && ctest
   ([Speed](fpu.md#speed)).
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
   the test data is given with `YAC68K_SST_DIR`.
+- `itest`: `itest` of Motorola's M68060 Software Package on the 68020 (64-bit multiply and divide, CMP2 / CHK2,
+  MOVEP, addressing modes, CAS, CAS2; [THIRD_PARTY.md](../THIRD_PARTY.md)). `tests/itest/fetch.sh` downloads the image
+  at a pinned commit and checksum; the test is added only when it is given with `-DYAC68K_ITEST_SA=FILE` (with
+  `YAC68K_WITH_68020`). It was written for the 68060's emulation package, so it is a cross-check of the 68020, not a
+  reference: the main tests of each 68020 instruction are the models written from the manuals.
 
 What the expected values rest on, where SingleStepTests/m68000 has no data:
 

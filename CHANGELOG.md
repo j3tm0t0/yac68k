@@ -32,10 +32,37 @@ the changes listed under "Unreleased".
 - The 68020's extension block, in memory from the user: `Cpu::extensionSize()`, `setExtension()`, bus classes
   (`BusClass`, `WaitStates`, `setBusClass()`, `setPageClass()`) with port width and wait states per 64 KB page, and
   `setFastPage32()` for fast pages above 16 MB. `sizeof(Cpu)` grows by one pointer (#34).
+- The 68020's addressing modes: scaled index, base and outer displacements, memory indirect. Reserved full extension
+  words are an illegal instruction exception. `sizeof(Cpu)` grows by 4 bytes plus padding (8 on Cortex-M3)
+  (the address of the current instruction) (#35).
+- The 68020's integer instructions: MULU.L, MULS.L, DIVU.L, DIVS.L, DIVUL.L, DIVSL.L, CHK.L, CHK2, CMP2, LINK.L,
+  EXTB.L, TRAPcc, PACK, UNPK, and Bcc / BRA / BSR with a 32-bit displacement; CMPI, TST and MOVEM as on the 68020.
+  MOVES makes the 68020's bus cycles, and in CPU space one `cpuSpaceRead` / `cpuSpaceWrite` call per operand (size
+  up to 4). BKPT executes the instruction that the breakpoint acknowledge cycle returns (#36).
+- The 68020's bit field instructions: BFTST, BFEXTU, BFEXTS, BFFFO, BFCHG, BFCLR, BFSET and BFINS, on a data register
+  or in memory, where only the bytes that hold the field are read and written (#37).
+- The 68020's CAS and CAS2, and `Bus::busLock()`, the bus lock (RMC) around their accesses and those of TAS on
+  memory. It has a default that does
+  nothing; as with `read32`, the new virtual function changes the vtable of `Bus`, so recompile code that derives from
+  `Bus` (#38).
+- The 68020's instruction cache and cache holding register: instructions are fetched as aligned long words, the
+  cache is used while CACR.E is set, CACR.C and CE clear it (also through `setControlRegisters()`), and
+  `Cpu::setCacheDisabled()` is the CDIS input. `CpuState` version 5 adds `holdAddr`, `holdData`, `holdValid` and
+  `cacheDisabled`; the entries are saved with `Cpu::saveCacheState()` / `loadCacheState()` and `m68k::CacheState`
+  (`VERSION` 1). `sizeof(Cpu)` grows by 536 bytes on a 64-bit host (#41).
+- The 68020's exceptions: frames $0, $1 (throwaway, for an interrupt with M = 1) and $2, written as ascending long
+  words, RTE of these frames with the format error for others, and the trace of a change of flow (T0).
+  `sizeof(Cpu)` grows by 8 bytes (#39).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
 - `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation
   for the coprocessor instructions of that CPU (#89).
+- The 68020's coprocessor interface: the line F instructions of a coprocessor (cpGEN, cpBcc, cpScc, cpDBcc, cpTRAPcc,
+  cpSAVE, cpRESTORE) speak its protocol through `Bus::cpuSpaceRead()` / `cpuSpaceWrite()`, with seven response
+  primitives, frame $9 and its RTE. Without an answer to the first access they stay the line F exception. A busy
+  coprocessor makes `step()` return between two reads of its response. `CpuState` version 5 adds `copState`,
+  `copInterrupts`, `copOp`, `copIrc`, `copInternal`, `copFormat`, `copPc` and `copEa` for that; the 68020 is not complete, so
+  these fields may still change. `sizeof(Cpu)` grows by 16 bytes (#44).
 
 ## 1.0.0 (2026-12-24)
 
@@ -72,8 +99,8 @@ emulated behaviour does not change from 0.1.0.
 ## 0.1.0 (not tagged)
 
 The first version: `main` up to commit `e231ac9` (#46). It was never tagged. Programs that used an earlier commit
-may see other cycle counts for interrupts with a vector number, STOP and address errors, and other results where the
-first commit was wrong (for example LINK A7, CHK and bus error frames).
+may see other cycle counts for interrupts with a vector number, STOP and address errors, and other results where
+earlier commits were wrong (for example LINK A7, CHK and bus error frames).
 
 - A cycle-counting MC68000 core: the whole instruction set with the cycles of each instruction and the prefetch,
   bus and address errors, double fault, trace, interrupts (autovectored, vectored, spurious, level 7 edge), STOP,

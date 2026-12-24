@@ -76,12 +76,14 @@ public:
     virtual int interruptAck(int level) { (void)level; return -1; }
     // The RESET instruction asserted the RESET line
     virtual void resetDevices() {}
-    // CPU space (function code 7), on the 68010: the cycles of MOVES with SFC / DFC = 7. One call per bus cycle;
-    // size is 1 or 2 (bytes), with the value in the low bits. A long word is two calls of size 2, in the order of
-    // MOVE.L. Return false to end the cycle with a bus error, as the default does (nothing answers in CPU space).
-    // Calling Cpu::busError() here works as well.
-    // BKPT #n calls cpuSpaceRead(0, 2, value) once for its breakpoint acknowledge cycle (the number n is not on the
-    // address bus of the 68010). Its value and result are ignored: the illegal instruction exception follows.
+    // CPU space (function code 7), on the 68010 and 68020: the cycles of MOVES with SFC / DFC = 7, with the value in
+    // the low bits. 68010: one call per bus cycle, size 1 or 2 (bytes); a long word is two calls of size 2, in the
+    // order of MOVE.L. 68020: one call per operand, size 1, 2 or 4. Return false to end the cycle with a bus error, as
+    // the default does (nothing answers in CPU space). Calling Cpu::busError() here works as well.
+    // BKPT #n calls cpuSpaceRead() once with size 2 for its breakpoint acknowledge cycle. 68010: at address 0 (n is
+    // not on its address bus); the value and result are ignored and the illegal instruction exception follows.
+    // 68020: at address n << 2; if it returns true, the low word of value is executed in place of BKPT, otherwise
+    // the illegal instruction exception follows.
     virtual bool cpuSpaceRead(uint32_t addr, int size, uint32_t& value) {
         (void)addr;
         (void)size;
@@ -113,6 +115,11 @@ public:
         (void)fc;
         return 32;
     }
+    // The RMC signal (bus lock) of the 68020's read-modify-write cycles (UM 5-39): busLock(true) before the first
+    // read, busLock(false) after the last access, also when a bus error ends the instruction. CAS and CAS2 make
+    // ordinary calls in between; TAS on memory calls tasRead / tasWrite in between (TAS Dn makes no bus cycle). The
+    // 68000 and 68010 never call it. By default nothing.
+    virtual void busLock(bool locked) { (void)locked; }
 
 protected:
     // The defaults of read32 / write32: two 16-bit calls, high word first. In the library, so that the compiler does not
@@ -155,7 +162,9 @@ struct ControlRegisters {
     uint32_t vbr = 0;  // vector base register (68010 and later)
     uint32_t sfc = 0;  // source function code, 0..7 (68010 and later)
     uint32_t dfc = 0;  // destination function code, 0..7 (68010 and later)
-    uint32_t cacr = 0; // cache control register (68020): bit 0 E (enable), bit 1 F (freeze); the others read 0
+    uint32_t cacr = 0; // cache control register (68020): bit 0 E (enable), bit 1 F (freeze); the others read 0.
+                       // setControlRegisters() also acts on bit 2 CE (clear the entry that caar selects, after caar
+                       // is written) and bit 3 C (clear all entries), as MOVEC does
     uint32_t caar = 0; // cache address register (68020)
     uint32_t msp = 0;  // master stack pointer (68020)
     uint32_t isp = 0;  // interrupt stack pointer (68020)
@@ -214,6 +223,33 @@ struct CpuState {
     bool t0flag, mflag;
     uint32_t otherSsp;
     uint32_t cacr, caar;
+    // The 68020's cache holding register (the last long word of instructions fetched: its address with FC2 in bit 0,
+    // bit 1 clear, and its value) and the CDIS input (Cpu::setCacheDisabled()). The cache entries: CacheState
+    uint32_t holdAddr, holdData;
+    bool holdValid;
+    bool cacheDisabled;
+    // Version 5, the 68020: a coprocessor instruction that waits between two steps (README, "CPU model"). copState 0:
+    // none (then the other fields are 0); 1: it reads the response CIR again in the next step; 2: FRESTORE reads the
+    // restore CIR again. copInterrupts: interrupts may be taken before that (frame $9). copOp, copPc: the operation
+    // word and its address (pc, ird and irc are then those inside the instruction: pc is the scanPC - 2), copIrc: the
+    // word after the operation word, copEa: the effective address evaluated last, copInternal: the internal word of
+    // frame $9, copFormat: the format word that FRESTORE read from memory
+    uint8_t copState;
+    bool copInterrupts;
+    uint16_t copOp, copIrc, copInternal, copFormat;
+    uint32_t copPc, copEa;
+};
+
+// The contents of the 68020's instruction cache (Cpu::saveCacheState() / loadCacheState()), apart from CpuState:
+// restore with loadState() first (it selects the model), then loadCacheState(). Entry n holds the long word whose
+// address has bits 7-2 = n.
+struct CacheState {
+    static constexpr uint32_t VERSION = 1;
+    uint32_t version; // saveCacheState() writes VERSION; loadCacheState() accepts only it
+    Model model;      // loadCacheState() returns false for another model than the Cpu's
+    uint32_t instTag[64];  // address bits 31-8 of each entry, with FC2 in bit 0 (bits 7-1 are 0)
+    uint32_t instData[64]; // the long word, the word at the lower address in bits 31-16
+    uint64_t instValid;    // bit n: entry n is valid
 };
 
 namespace detail {
@@ -242,6 +278,40 @@ struct ExtHeader {
 constexpr size_t EXT_HEADER_SIZE = (sizeof(ExtHeader) + alignof(ExtDetail) - 1) / alignof(ExtDetail) * alignof(ExtDetail);
 constexpr int EXT_MAX_BLOCKS = 127;
 
+// A direct-mapped cache of 64 long words in LINES lines of LONGS long words, with a tag per line and a valid bit per
+// long word; long word n holds the address with bits 7-2 = n. The 68020's instruction cache is <64, 1> (UM 4-1); the
+// 68030's two caches will be <16, 4>. The tag is address bits 31-8 and the function code bits that the cache compares.
+template <int LINES, int LONGS> struct DirectCache {
+    static constexpr int SLOTS = 64;
+    static_assert(LINES > 0 && LONGS > 0 && LONGS < 64 && LINES * LONGS == SLOTS, "64 long words in whole lines");
+    // Placement form only: CpuCore starts the union member's lifetime with it (no <new>, and no memset call)
+    static void* operator new(size_t, void* p) noexcept { return p; }
+    static void operator delete(void*, void*) noexcept {}
+    void clear() {
+        for (int i = 0; i < LINES; i++) tag[i] = 0;
+        for (int i = 0; i < SLOTS; i++) data[i] = 0;
+        valid = 0;
+    }
+    uint32_t tag[LINES];
+    uint32_t data[SLOTS];
+    uint64_t valid;
+    static int slot(uint32_t addr) { return (int)((addr >> 2) & (SLOTS - 1)); }
+    bool hit(uint32_t addr, uint32_t t) const {
+        const int s = slot(addr);
+        return ((valid >> s) & 1) && tag[s / LONGS] == t;
+    }
+    // Store a long word; a new tag invalidates the other long words of the line
+    void store(uint32_t addr, uint32_t t, uint32_t v) {
+        const int s = slot(addr), line = s / LONGS;
+        if (tag[line] != t) {
+            valid &= ~((((uint64_t)1 << LONGS) - 1) << (line * LONGS));
+            tag[line] = t;
+        }
+        data[s] = v;
+        valid |= (uint64_t)1 << s;
+    }
+};
+
 // The state of the CPU, shared by all models, and the functions that only read or write the state. The instruction
 // code is in the class template Core<MODEL> (src/m68k_core.h), derived from this class without data members of its
 // own. Internal: use Cpu.
@@ -260,7 +330,8 @@ public:
     // Registers::pc of getRegisters(). While stopped by STOP, pc_ points at the next instruction and IRD / IRC still
     // hold STOP and its immediate: give the address of the STOP, so that PC and the two prefetch words agree
     // (setRegisters() with them runs STOP again)
-    uint32_t pc() const { return stopped_ ? pc_ - 4 : pc_; }
+    // 68020: while a coprocessor instruction waits between two steps, pc_ is its scanPC - 2: give the instruction's address
+    uint32_t pc() const { return stopped_ ? pc_ - 4 : copState_ ? copPc_ : pc_; }
     void getControlRegisters(ControlRegisters& r) const;
     bool setControlRegisters(const ControlRegisters& r);
     bool waitingInStop() const {
@@ -300,11 +371,13 @@ public:
     bool attention_ = false;
     bool running_ = false;    // inside run()
     bool endRequest_ = false; // endRun() was called in this run()
+    uint8_t copState_ = 0;    // 68020: a coprocessor instruction waits between two steps (src/m68020_cop.inc)
     bool computeAttention() const {
-        return halted_ || stopped_ || nmiPending_ || ipl_ != lastIpl_ || ipl_ > imask_ || endRequest_;
+        return halted_ || stopped_ || nmiPending_ || ipl_ != lastIpl_ || ipl_ > imask_ || endRequest_ || copState_;
     }
     void updateAttention() { attention_ = computeAttention(); }
     bool inGroup0_ = false;
+    bool busLocked_ = false; // between Bus::busLock(true) and busLock(false) (CAS, CAS2)
     static constexpr uint32_t NO_FAULT_PC = 0xffffffff;
     uint32_t faultPc_ = 0;     // PC pushed by a group 0 exception if faultPcSet_ (else pc_ + 2)
     bool faultPcSet_ = false;  // reset per instruction
@@ -377,7 +450,60 @@ public:
     uint32_t cacr_ = 0, caar_ = 0;
     static constexpr uint32_t CACR_BITS = 3; // E and F: the bits of CACR that are stored
     uint32_t addrMask_ = 0xffffff; // address bits on the bus: 32 on the 68020 (Core<2> only; the others mask 24)
+    // The instruction cache and its holding register (src/m68020_cache.inc). The 68030's two caches will share this
+    // storage (cache_ is a union: a core is one model at a time)
+    union CacheStore {
+        DirectCache<64, 1> inst020; // 68020: 64 entries of one long word
+    } cache_;                       // cleared by the constructor, with clear() (no memset call on bare metal)
+    uint32_t holdKey_ = 0;  // the holding register: long word address | HOLD_VALID | FC2 (bit 0); 0 = empty
+    uint32_t holdData_ = 0;
+    static constexpr uint32_t HOLD_VALID = 2;
+    bool cacheDisabled_ = false; // the CDIS input
+    // MOVEC to CACR (UM 4-3, 4-4): C clears all entries, CE the entry of CAAR bits 7-2, whatever E and F are; both
+    // read 0. E and F are kept
+    void writeCacr(uint32_t v) {
+        if (v & 8) cache_.inst020.valid = 0;
+        if (v & 4) cache_.inst020.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
+        cacr_ = v & CACR_BITS;
+    }
+    void invalidateCache() { // all entries and the holding register
+        cache_.inst020.valid = 0;
+        holdKey_ = holdData_ = 0;
+    }
+    void saveCacheState(CacheState& s) const;
+    static bool validCacheState(const CacheState& s);
+    void assignCacheState(const CacheState& s);
     unsigned char* extMem_ = nullptr; // the memory of the extension block, or nullptr (used by the 68020 only)
+    uint32_t instrPc_ = 0;            // 68020: the address of the instruction being executed (set before each)
+    // 68020 exceptions (src/m68020_exc.inc), set and used within one instruction: its address for the format $2
+    // frame (kept apart from instrPc_, which other code may move), flow_ when it changed the flow of control (jump()),
+    // traceFlow_ when T1 T0 was 01 at its start (trace only a change of flow)
+    uint32_t frameInstr_ = 0;
+    bool flow_ = false, traceFlow_ = false;
+    // 68020 coprocessor interface (src/m68020_cop.inc). The fields of the instruction in progress; copState_ is set
+    // only while it waits between two steps (CpuState::copState), and then the other fields are in the saved state
+    // (copState_ is with the other inputs of attention_, in the padding before faultPc_)
+    enum : uint8_t { COP_NONE = 0, COP_RESPONSE = 1, COP_RESTORE = 2 };
+    // copInternal_, the internal word of frame $9: the trace bits T1 and T0 when the instruction started, and whether
+    // copEa_ holds an evaluated address. Other bits are 0
+    enum : uint16_t { COP_T1 = 1, COP_T0 = 2, COP_EA = 4, COP_INTERNAL_BITS = 7 };
+    // Whether a dialog can go on with this operation word: cpGEN or a conditional instruction (for RTE of frame $9 and
+    // loadState()), or FRESTORE with its addressing modes
+    static bool copResumable(uint16_t op, uint16_t internal);
+    static bool copRestoreOp(uint16_t op);
+    // (validState() also takes FRESTORE's internal word with the trace bits only, in supervisor mode)
+    bool copInterrupts_ = false;
+    uint16_t copOp_ = 0, copIrc_ = 0, copInternal_ = 0, copFormat_ = 0;
+    uint32_t copPc_ = 0, copEa_ = 0;
+    // Give up an instruction that waits: the pipe as at its start, so that it runs again from the beginning
+    void copGiveUp() {
+        if (!copState_) return;
+        pc_ = copPc_;
+        ird_ = copOp_;
+        irc_ = copIrc_;
+        copState_ = COP_NONE;
+        updateAttention();
+    }
 };
 
 } // namespace detail
@@ -482,6 +608,13 @@ public:
     // too (Registers::ssp is the one that the M bit selects; of setRegisters() and this, the later call wins).
     void getControlRegisters(ControlRegisters& r) const { core()->getControlRegisters(r); }
     YAC68K_NODISCARD bool setControlRegisters(const ControlRegisters& r);
+    // The 68020's instruction cache (README, "CPU model"). setCacheDisabled() is the CDIS input: while true the cache
+    // is not used and keeps its entries. The state functions save and restore the entries; restore them after
+    // loadState(). All three return false, and change nothing, on a model without the cache; loadCacheState() also
+    // for another VERSION or model, or a tag with bits 7-1 set.
+    bool setCacheDisabled(bool disabled);
+    bool saveCacheState(CacheState& s) const;
+    YAC68K_NODISCARD bool loadCacheState(const CacheState& s);
 
     uint64_t cycles() const { return core()->cycles_; }
     // Add wait states (n >= 0). run() stops correctly as long as one instruction, with its exception processing and
@@ -501,7 +634,7 @@ public:
     // byte at the page's first address; big-endian like the 68000), the CPU reads and writes it directly without
     // calling the Bus. nullptr pages (the default) go through the Bus.
     // Use it only for memory without side effects that never gives a bus error (RAM, ROM reads).
-    // TAS and the 68010's MOVES never use the pages and always call the Bus.
+    // TAS and MOVES (68010, 68020) never use the pages and always call the Bus.
     // The pages cover the first 16 MB: on the 68020, an access at or above 16 MB always calls the Bus.
     // supervisor: separate tables for supervisor (FC 5, 6) and user (FC 1, 2) accesses.
     // The tables may be changed inside a Bus callback (in the middle of an instruction).
