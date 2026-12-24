@@ -9,8 +9,9 @@
 //   as before the instruction. The frame of the bus error itself is not looked at (M13.8)
 // - a bus error at every byte of the operands of FMOVE, FMOVEM, FSAVE and FRESTORE, one after the other
 // - a change of tasks at every step of a program, and at random before the random instructions
-// - every command word with every addressing mode on an MC68LC040 next to the MC68040: the same words are no FP
-//   instructions, and frame $4 has the address and the next PC that the MC68040 uses (UM A-6)
+// - the command words with every addressing mode on an MC68LC040 next to the MC68040, one for all that differ only in
+//   the FP register or in bits without a function: the same words are no FP instructions, and frame $4 has the address
+//   and the next PC that the MC68040 uses (UM A-6)
 //
 // "Choice" marks what the manuals leave open; those rules are from yac68k issue #161. Not compared: clocks, instruction
 // fetches, the size and order of the accesses (but the order of FSAVE and FMOVEM), what RTE reads, and FMOVEM with a

@@ -45,7 +45,8 @@
 // A match drives CIOUT as with TTx. Its instructions are PMOVE of these registers, without FD, and PTESTR and PTESTW
 // FC,<ea>, which set only bit 6 of ACUSR: a match in AC0 or AC1. The other bits are undefined (PRM 1-11); here 0.
 // Choices:
-// - The P-register field is 001 for AC0 and 011 for AC1, as PRM 6-52 prints it, not 010 as for TT0 (PRM 6-50)
+// - The P-register field of AC0 is 001 or 010, that of AC1 011. The manual contradicts itself: PRM 6-52 prints 001 and
+//   011, but also says that the MC68030 calls the two registers TT0 and TT1, and TT0 has 010 (PRM 6-50)
 // - Every other word of ID 0, PFLUSH and PLOAD among them (PRM A-6: not on the MC68EC030), takes the line F exception,
 //   in user mode the privilege violation, as on the MC68030
 //
@@ -158,9 +159,9 @@ template <int MODEL> bool Core<MODEL>::mmuSupported(uint16_t op, uint16_t w) con
     const int p = (w >> 10) & 7;
     if (model_ == Model::M68EC030) {
         switch (w >> 13) {
-        case 0: return control && (p == 1 || p == 3) && (w & 0x1ff) == 0; // PMOVE AC0 / AC1
-        case 3: return control && p == 0 && (w & 0x1ff) == 0;             // PMOVE ACUSR
-        case 4: return control && (w & 0x1de0) == 0 && mmuFc(w) >= 0;     // PTEST
+        case 0: return control && p >= 1 && p <= 3 && (w & 0x1ff) == 0; // PMOVE AC0 (1, 2) / AC1 (3)
+        case 3: return control && p == 0 && (w & 0x1ff) == 0;           // PMOVE ACUSR
+        case 4: return control && (w & 0x1de0) == 0 && mmuFc(w) >= 0;   // PTEST
         default: return false;
         }
     }

@@ -4491,14 +4491,24 @@
 
 # The MC68EC030
 
-[MC68EC030: AC0 has the field of TT0]
-- (p == 1 || p == 3) && (w & 0x1ff) == 0
-+ (p == 2 || p == 3) && (w & 0x1ff) == 0
+[MC68EC030: AC0 has only the field of TT0]
+- p >= 1 && p <= 3 && (w & 0x1ff) == 0
++ p >= 2 && p <= 3 && (w & 0x1ff) == 0
+@ m68030/ec_test
+
+[MC68EC030: AC0 does not have the field of TT0]
+- p >= 1 && p <= 3 && (w & 0x1ff) == 0
++ (p == 1 || p == 3) && (w & 0x1ff) == 0
+@ m68030/ec_test
+
+[MC68EC030: PMOVE with the field 010 goes to AC1]
+- uint32_t& tt = p == 3 ? tt1_ : tt0_;
++ uint32_t& tt = p >= 2 ? tt1_ : tt0_;
 @ m68030/ec_test
 
 [MC68EC030: PMOVE with FD exists]
-- (p == 1 || p == 3) && (w & 0x1ff) == 0
-+ (p == 1 || p == 3) && (w & 0xff) == 0
+- p >= 1 && p <= 3 && (w & 0x1ff) == 0
++ p >= 1 && p <= 3 && (w & 0xff) == 0
 @ m68030/ec_test
 
 [MC68EC030: PTEST has levels and an address register]

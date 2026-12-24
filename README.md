@@ -596,13 +596,15 @@ third edition, "UM30"):
     each page take the longer way once.
 - 32 address bits on the bus, as the 68020.
 - The MC68EC030 is the 68030 with an access control unit in place of the paged MMU (PRM 1-11 to 1-13, 6-51, 6-52, 6-68,
-  6-69). What is above about the 68030 holds for it too, except:
+  6-69). The MC68EC030 User's Manual was not available: the Programmer's Reference Manual is the only source. What is
+  above about the 68030 holds for it too, except:
   - No address is translated and no access is refused. Its registers are AC0 and AC1, in the layout of TT0 and TT1,
     and ACUSR: `MmuRegisters::tt0`, `tt1` and `mmusr`. A match in AC0 or AC1 with CI puts nothing new into the caches;
     what is there already is still used, as on the 68030. `setMmuRegisters()` returns false if `tc`, `crp` or `srp` is
     not 0.
-  - PMOVE to and from AC0, AC1 (long) and ACUSR (word). The register field is 001 for AC0 and 011 for AC1, as PRM 6-52
-    and 8-22 print it (a choice: a note on 6-52 names TT0 and TT1, and TT0 has 010 on 6-50).
+  - PMOVE to and from AC0, AC1 (long) and ACUSR (word). The register field of AC1 is 011. For AC0 both 001 and 010 are
+    taken (a choice, as the manual contradicts itself: PRM 6-52 prints 001, but says that the 68030 calls these
+    registers TT0 and TT1, and TT0 has 010 on 6-50).
   - PTESTR and PTESTW FC,<ea> set bit 6 of ACUSR if AC0 or AC1 matches, and clear the others, which are undefined (a
     choice).
   - Every other word with ID 0, those of PFLUSH, PLOAD and PMOVE with FD too, takes the line F exception in supervisor

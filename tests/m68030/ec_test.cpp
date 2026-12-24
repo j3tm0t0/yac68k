@@ -130,15 +130,16 @@ bool exists(unsigned op, unsigned w) {
     if (op & 0x1c0) return false;
     if (!(mode == 2 || mode == 5 || mode == 6 || (mode == 7 && reg < 2))) return false; // control alterable
     const unsigned noRw = w & 0xfdff;
-    if (noRw == 0x0400 || noRw == 0x0c00 || noRw == 0x6000) return true; // PMOVE AC0, AC1, ACUSR
-    return (noRw & 0xffe0) == 0x8000 && fcExists(w);                     // PTEST
+    // PMOVE AC0 (001 as PRM 6-52 prints it, and 010 as for the MC68030's TT0), AC1, ACUSR
+    if (noRw == 0x0400 || noRw == 0x0800 || noRw == 0x0c00 || noRw == 0x6000) return true;
+    return (noRw & 0xffe0) == 0x8000 && fcExists(w); // PTEST
 }
 
 void testWords(Tester& t) {
     // Every command word with (A1), and with $xxxx.W; then every operation word with one word of each instruction, and
     // with one of each instruction that only the MC68030 has
     const uint16_t kEa[] = {0xf011, 0xf038}, kWords[] = {0x0400, 0x0e00, 0x6000, 0x8211, 0x0800, 0x4000, 0x4800,
-                                                         0x2400, 0x3010, 0x2010, 0x9e11, 0x0500};
+                                                         0x2400, 0x3010, 0x2010, 0x9e11, 0x0500, 0x0900};
     for (int user = 0; user < 2; user++) {
         const uint16_t sr = user ? 0 : 0x2700;
         const auto one = [&](unsigned op, unsigned w) {
@@ -181,7 +182,10 @@ void testPmove(Tester& t) {
         int size;
         uint32_t bits;
         int field;
-    } kRegisters[] = {{"AC0", 0x0400, 4, AC_BITS, 0}, {"AC1", 0x0c00, 4, AC_BITS, 1}, {"ACUSR", 0x6000, 2, 0xee47, 2}};
+    } kRegisters[] = {{"AC0", 0x0400, 4, AC_BITS, 0},
+                      {"AC0 (as TT0)", 0x0800, 4, AC_BITS, 0},
+                      {"AC1", 0x0c00, 4, AC_BITS, 1},
+                      {"ACUSR", 0x6000, 2, 0xee47, 2}};
     const struct {
         uint16_t mode, x, y;
         uint32_t address;
