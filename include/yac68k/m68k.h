@@ -101,7 +101,7 @@ public:
         return false;
     }
 
-    // MC68020 only (the 68000 and 68010 never call these; README, "CPU model"). The 68020 splits each operand into
+    // MC68020 only (the 68000 and 68010 never call these; README, "MC68020"). The 68020 splits each operand into
     // bus cycles by the port width and the address, and passes each cycle as one call or, if no single call fits,
     // two: read16 / write16 get even addresses, read32 / write32 multiples of 4.
     // One 32-bit bus cycle. By default two 16-bit calls, high word first: in ascending address order, so a device
@@ -133,7 +133,7 @@ protected:
     void writeTwo16(uint32_t addr, uint32_t value, int fc);
 };
 
-// MC68020 bus classes (Cpu::setBusClass(), README "CPU model"). Wait states in clocks, added to each bus cycle by its
+// MC68020 bus classes (Cpu::setBusClass(), README "MC68020"). Wait states in clocks, added to each bus cycle by its
 // size: a 1-byte cycle uses read8 / write8, a 2-byte cycle read16 / write16, a 3- or 4-byte cycle read32 / write32.
 struct WaitStates {
     uint8_t read8 = 0, read16 = 0, read32 = 0, write8 = 0, write16 = 0, write32 = 0;
@@ -232,9 +232,9 @@ struct CpuState {
     uint32_t holdAddr, holdData;
     bool holdValid;
     bool cacheDisabled;
-    // The 68020's overlap: clocks that the last instruction left to the next (README, "CPU model")
+    // The 68020's overlap: clocks that the last instruction left to the next (README, "MC68020")
     uint8_t overlap;
-    // Version 5, the 68020: a coprocessor instruction that waits between two steps (README, "CPU model"). copState 0:
+    // Version 5, the 68020: a coprocessor instruction that waits between two steps (README, "MC68020"). copState 0:
     // none (then the other fields are 0); 1: it reads the response CIR again in the next step; 2: FRESTORE reads the
     // restore CIR again. copInterrupts: interrupts may be taken before that (frame $9). copOp, copPc: the operation
     // word and its address (pc, ird and irc are then those inside the instruction: pc is the scanPC - 2), copIrc: the
@@ -383,7 +383,7 @@ public:
     }
     void updateAttention() { attention_ = computeAttention(); }
     bool inGroup0_ = false;
-    bool busLocked_ = false; // between Bus::busLock(true) and busLock(false) (CAS, CAS2)
+    bool busLocked_ = false; // between Bus::busLock(true) and busLock(false) (CAS, CAS2, TAS on memory)
     static constexpr uint32_t NO_FAULT_PC = 0xffffffff;
     uint32_t faultPc_ = 0;     // PC pushed by a group 0 exception if faultPcSet_ (else pc_ + 2)
     bool faultPcSet_ = false;  // reset per instruction
@@ -679,7 +679,7 @@ public:
     // too (Registers::ssp is the one that the M bit selects; of setRegisters() and this, the later call wins).
     void getControlRegisters(ControlRegisters& r) const { core()->getControlRegisters(r); }
     YAC68K_NODISCARD bool setControlRegisters(const ControlRegisters& r);
-    // The 68020's instruction cache (README, "CPU model"). setCacheDisabled() is the CDIS input: while true the cache
+    // The 68020's instruction cache (README, "MC68020"). setCacheDisabled() is the CDIS input: while true the cache
     // is not used and keeps its entries. The state functions save and restore the entries; restore them after
     // loadState(). All three return false, and change nothing, on a model without the cache; loadCacheState() also
     // for another VERSION or model, or a tag with bits 7-1 set.
@@ -708,7 +708,7 @@ public:
     // calling the Bus. nullptr pages (the default) go through the Bus.
     // Use it only for memory without side effects that never gives a bus error (RAM, ROM reads).
     // TAS and MOVES (68010, 68020) never use the pages and always call the Bus.
-    // The pages cover the first 16 MB: on the 68020, an access at or above 16 MB always calls the Bus.
+    // The pages cover the first 16 MB; above, the 68020 has setFastPage32() with an extension block (below).
     // supervisor: separate tables for supervisor (FC 5, 6) and user (FC 1, 2) accesses.
     // The tables may be changed inside a Bus callback (in the middle of an instruction).
     static constexpr int FAST_PAGES = detail::CpuCore::FAST_PAGES;
@@ -717,7 +717,7 @@ public:
     }
     void clearFastPages() { core()->clearFastPages(); }
 
-    // The extension block of the MC68020 (README, "CPU model"): bus classes (port width and wait states per 64 KB page)
+    // The extension block of the MC68020 (README, "MC68020"): bus classes (port width and wait states per 64 KB page)
     // and fast pages above the first 16 MB. Optional: without it the 68020 asks Bus::portWidth() for each bus cycle,
     // adds no wait states, and has fast pages only below 16 MB. Other models ignore it.
     // The memory comes from the user and must stay valid while it is set: at least extensionSize(n) bytes, aligned
