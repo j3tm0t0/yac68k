@@ -1267,7 +1267,7 @@ void testBuscrLock() {
     same("push, then the read", calls(), join(push(A, v), "r4 1000048"));
     // LOCK from the next operand access on (UM60 7-5), after the push (choice, as TAS: C-7)
     if (!mem.log.empty()) check("the read is locked", mem.log.back().locked, true);
-    check("the push is not", mem.log.front().locked, false);
+    if (!mem.log.empty()) check("the push is not", mem.log.front().locked, false);
     c.buscr = 0;
     expect("setControl060Registers()", cpu.setControl060Registers(c));
     check("LOCK negated", mem.locked, false);

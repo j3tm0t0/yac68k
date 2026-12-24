@@ -158,7 +158,7 @@ template <int MODEL> void Core<MODEL>::moveLine060(int fc, uint8_t mode) {
     u.access_.why = Unit040::LINE;
     if (mode == Unit040::NONCACHABLE || locked040()) {
         lockOperand060();
-        writePush040(fc);
+        writePush040(fc, !locked040());
         lockWritten060();
     } else if (!pushCycles040(fc)) lose060(faultStatus060() | FSLW_PBE, u.access_.addr);
     u.access_.why = 0;

@@ -90,6 +90,9 @@ void clearMissing(detail::CpuCore* c) {
 }
 
 void switchTo(unsigned char* storage, Model model) {
+    // A lock of BUSCR ends with the 68060 (src/m68k_state.cpp)
+    detail::CpuCore* old = YAC68K_LAUNDER(reinterpret_cast<detail::CpuCore*>(storage));
+    if (old->model_ == Model::M68060 && old->lock060_) old->setLock060(detail::CpuCore::LOCK_NONE);
     // An if chain, not a switch: coverage would count the #ifdef lines between the cases as code that never runs
     void (*make)(unsigned char*, Model) = &switchCore<0>;
 #ifdef YAC68K_WITH_68010

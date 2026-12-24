@@ -986,11 +986,12 @@ bool start060(m68k::Cpu& cpu) {
   - After that write the accesses are not locked while L stays set; a MOVEC that writes L = 1 again starts a new
     sequence. LE without L does nothing. If the last write is misaligned (the manual forbids it), the lock ends after
     its part on the first page.
-  - A locked operand always calls the Bus, also in a fast page, as those of CAS. TAS, CAS and the update of U in a table
-    search make no calls of their own inside the sequence.
+  - While L is set, every operand calls the Bus, also in a fast page, as those of CAS. TAS, CAS and the update of U in a
+    table search make no calls of their own inside the sequence.
   - Every exception copies L to SL and LE to SLE, clears L and LE, and calls `busLock(false)` if the lock was asserted:
     before its frame, and for an interrupt before the acknowledge cycle. SLE is a copy, although Figure 7-5 gives it the
-    opposite sense. A second exception, a bus error on the frame for example, copies again. Reset ends the lock too.
+    opposite sense. A second exception, a bus error on the frame for example, copies again. Reset and a change of
+    model end the lock too.
   - `setControl060Registers()` writes BUSCR as MOVEC does. Whether the lock is asserted is not saved: with L set, it
     comes with the next operand access unless it is asserted already.
   - LK in the FSLW: for an operand's access error while L is set (UM60 8-22), also after the write with LE; not for an

@@ -17,11 +17,13 @@
 // - After the write with LE has ended the sequence, the next accesses are not locked while L stays set; a MOVEC that
 //   writes L = 1 again arms LOCK again.
 // - SLE is a copy of LE (Figure 7-5 gives it the opposite sense).
-// - A locked operand calls the Bus also in a fast page, as those of CAS. Instruction fetches inside the sequence are
-//   not checked.
+// - While L is set, every operand calls the Bus, also in a fast page, as those of CAS. Instruction fetches inside the
+//   sequence are not checked.
+// - A change of model ends the lock.
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
 #include <initializer_list>
 #include <string>
 #include <vector>
@@ -343,17 +345,18 @@ void testCache() {
     mem.log.clear();
     steps(3);
     std::string t = text();
-    same("push, then the locked read", t.substr(t.find("L+")), "L+ r4 3000* L-");
-    expect("the push first", t.find("w4 3000=") < t.find("L+"));
+    same("push, then the locked read", t.substr(std::min(t.find("L+"), t.size())), "L+ r4 3000* L-");
+    expect("the push first", t.find("w4 3000=") < t.find("L+") && t.find("L+") != std::string::npos);
     steps(1);
     same("the line is gone: no allocation under L either", text().substr(t.size()), " r4 3000 r4 3004 r4 3008 r4 300c");
 
-    start("a hit in writethrough mode", {READ, MOVEC_TO, BY_D6, READ, MOVEC_TO, 0x2008}, L);
+    start("a hit in writethrough mode", {READ, MOVEC_TO, BY_D6, READ, MOVEC_TO, 0x2008, READ}, L);
     setCacr(EDC);
     steps(1);
     mem.log.clear();
-    steps(3);
-    same("the line is invalidated, the read locked", text(), "L+ r4 3000* L-");
+    steps(4);
+    same("the read locked, then the line is read again", text(),
+         "L+ r4 3000* L- r4 3000 r4 3004 r4 3008 r4 300c");
 
     start("a miss does not allocate", {MOVEC_TO, BY_D6, READ, MOVEC_TO, 0x2008, READ}, L);
     copyback(true);
@@ -361,10 +364,11 @@ void testCache() {
     steps(4);
     same("then a line read", text(), "L+ r4 3000* L- r4 3000 r4 3004 r4 3008 r4 300c");
 
-    start("a write is not buffered", {MOVEC_TO, BY_D6, WRITE}, L | LE);
+    // (that the write is precise, not buffered, is checked in cache_test)
+    start("a write with ESB", {MOVEC_TO, BY_D6, WRITE}, L | LE);
     setCacr(EDC | ESB);
     steps(2);
-    same("written at once", text(), "L+ w4 3100=5* L-");
+    same("locked", text(), "L+ w4 3100=5* L-");
 }
 
 // MOVE16 (A0)+,(A1)+ (UM60 5-4: its line goes past the cache too) and a fast page
@@ -380,6 +384,16 @@ void testOther() {
     cpu.setFastPage(false, 0, mem.m, mem.m);
     steps(7);
     same("only the locked operands call the Bus (choice)", text(), "L+ r4 3000* w4 3100=5* L-");
+
+    start("MOVE16 in a fast page", {MOVEC_TO, BY_D6, 0xf620, 0x9000, 0xf620, 0x9000}, L | LE);
+    cpu.setFastPage(true, 0, mem.m, mem.m);
+    cpu.setFastPage(false, 0, mem.m, mem.m);
+    steps(3);
+    // While L is set the operands call the Bus, also after the end of the sequence (choice)
+    same("both call the Bus", text(),
+         "L+ r4 3000* r4 3004* r4 3008* r4 300c* w4 3100=30003002* w4 3104=30043006* w4 3108=3008300a* "
+         "w4 310c=300c300e* L- r4 3010 r4 3014 r4 3018 r4 301c w4 3110=30103012 w4 3114=30143016 w4 3118=3018301a "
+         "w4 311c=301c301e");
 }
 
 // ---- 4. Exceptions ----
@@ -396,9 +410,11 @@ void afterException(uint32_t before, int vector, bool asserted) {
     check("BUSCR: SL and SLE", buscr(), (before & (L | LE)) >> 1);
     const std::string t = text();
     const size_t off = t.find("L-"), write = t.find(" w");
-    if (asserted) expect("LOCK negated before the frame", off != std::string::npos && off < write);
+    if (asserted)
+        expect("LOCK negated before the frame", off != std::string::npos && write != std::string::npos && off < write);
     else expect("no LOCK", t.find('L') == std::string::npos);
-    if (asserted && vector == 25) expect("LOCK negated before the acknowledge", off < t.find("iack"));
+    if (asserted && vector == 25)
+        expect("LOCK negated before the acknowledge", off != std::string::npos && off < t.find("iack"));
     expect("nothing locked after", t.find('*', off == std::string::npos ? 0 : off) == std::string::npos);
     check("busLock() doubled", (unsigned)mem.doubled, 0);
 }
@@ -500,6 +516,13 @@ void testOutside() {
     steps(1);
     same("0 negates it", text(), "L+ r4 3000* L- r4 3000");
     check("busLock() doubled", (unsigned)mem.doubled, 0);
+
+    start("a change of model", {MOVEC_TO, BY_D6, READ}, L);
+    steps(2);
+    expect("setModel() refused", cpu.setModel(m68k::Model::M68040) || cpu.setModel(m68k::Model::M68000));
+    same("ends the lock", text(), "L+ r4 3000* L-");
+    expect("setModel() refused", cpu.setModel(m68k::Model::M68060));
+    check("BUSCR", buscr(), 0);
 }
 
 } // namespace

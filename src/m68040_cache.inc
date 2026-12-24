@@ -93,10 +93,11 @@ template <int MODEL> void Core<MODEL>::takeLine040(int i) {
 }
 
 // The bus cycles of the push buffer, from pushAddr_ on; a line wraps at its end (MOVE16)
-template <int MODEL> void Core<MODEL>::writePush040(int fc) {
+template <int MODEL> void Core<MODEL>::writePush040(int fc, bool fast) {
     const Unit& u = unit();
     CycleClass c;
     uint8_t* p = cyclePage(u.pushAddr_, fc, true, c);
+    if (!fast) p = nullptr;
     for (uint32_t n = 0; n < u.pushSize_; n += 4) {
         const uint32_t a = (u.pushAddr_ & ~15u) | ((u.pushAddr_ + n) & 12), v = u.push_[(a >> 2) & 3];
         chargeCycle(c, 4, true);
@@ -542,6 +543,7 @@ template <int MODEL> void Core<MODEL>::copyLine040(uint32_t from, uint32_t to) {
         u.access_.why = M68040Unit::LINE; // for a bus error
         CycleClass c;
         const uint8_t* p = cyclePage(pa, fc, false, c);
+        if (MODEL == 6 && locked040()) p = nullptr; // a locked operand goes to the Bus, as those of CAS
         u.fillCount_ = 0;
         lockOperand060(); // src/m68k_core.h
         readLongs040(pa, fc, p, c);

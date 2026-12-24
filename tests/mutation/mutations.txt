@@ -5094,9 +5094,9 @@
 @ m68060/lock_test
 
 [MC68060 BUSCR: the write of MOVE16 does not end the lock]
-- writePush040(fc);
+- writePush040(fc, !locked040());
 - lockWritten060();
-+ writePush040(fc);
++ writePush040(fc, !locked040());
 @ m68060/lock_test
 
 [MC68060 BUSCR: TAS and CAS end the lock of BUSCR]
@@ -5122,6 +5122,21 @@
 [MC68060 BUSCR: a locked write in a fast page does not call the Bus]
 - if (locked040()) fast = false;
 + (void)0;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the locked read of MOVE16 in a fast page does not call the Bus]
+- if (MODEL == 6 && locked040()) p = nullptr;
++ (void)0;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the locked write of MOVE16 in a fast page does not call the Bus]
+- writePush040(fc, !locked040());
++ writePush040(fc);
+@ m68060/lock_test
+
+[MC68060 BUSCR: a change of model leaves the bus locked]
+- if (old->model_ == Model::M68060 && old->lock060_) old->setLock060(detail::CpuCore::LOCK_NONE);
++ (void)old;
 @ m68060/lock_test
 
 [MC68060 BUSCR: an exception does not copy L and LE]

@@ -622,7 +622,7 @@ public:
     int findLine040(int cache, uint32_t pa) const;
     int victim040(int cache, uint32_t pa) const;
     void takeLine040(int i);
-    void writePush040(int fc);
+    void writePush040(int fc, bool fast = true);
     bool pushCycles040(int fc);
     bool tryPush040(int fc = FC_SUPER_DATA);
     void cleanLine060(int i);
