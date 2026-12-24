@@ -1472,7 +1472,7 @@ void testWaitingFetch() {
         mem.undo();
     }
     // The same with failedFetch in the state of the stopped CPU, which loadState() accepts: a stopped CPU fetches and
-    // executes nothing (PRM 6-85), and the interrupt makes the words behind STOP be fetched again
+    // executes nothing (PRM 6-85), and the RTE of the interrupt fetches the words behind STOP again
     for (int k = 0; k < 4; k++) {
         const bool other = k >= 2; // another model
         title = other ? "a stopped MC68000 with failedFetch" : "a stopped CPU with failedFetch";
@@ -1491,9 +1491,15 @@ void testWaitingFetch() {
         cpu.saveState(stopped);
         stopped.failedFetch = (k & 1 ? CODE - 4 : CODE) | 3; // the long word of STOP, or the one behind it
         expect("the state is refused", cpu.loadState(stopped));
+        cpu.saveState(stopped);
+        check("failedFetch after loadState()", stopped.failedFetch, (k & 1 ? CODE - 4 : CODE) | 3);
         mem.count = mem.fetches = 0;
         for (int i = 0; i < 3; i++) cpu.step();
         expect("not stopped after loadState()", cpu.stopped());
+        if (!other) { // the failed fetch is still there; another model may drop it (m68k.h: the next step clears it)
+            cpu.saveState(stopped);
+            check("failedFetch while stopped", stopped.failedFetch, (k & 1 ? CODE - 4 : CODE) | 3);
+        }
         check("data calls while stopped", (unsigned)mem.count, 0);
         check("fetches while stopped", (unsigned)mem.fetches, 0);
         cpu.setIPL(4);

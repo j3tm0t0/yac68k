@@ -774,6 +774,9 @@ void testPendingFetch() {
             t.bus.failAt = kCode + 4; // the first extension word, in another long word than the opcode
             check(s.name, "vector of the NOP", runWords(s.words, s.length, 0x2000, r), 0);
             check(s.name, "bus error", t.bus.fail, 0);
+            static m68k::CpuState saved;
+            t.cpu.saveState(saved);
+            check(s.name, "failedFetch", saved.failedFetch, (kCode + 4) | 3);
             t.bus.fail = t.bus.failProgram = false;
             t.cpu.step();
             t.cpu.getRegisters(r);
