@@ -5404,8 +5404,8 @@
 @ m68060/timing_test
 
 [MC68060 timing: an index .W does not stall 3]
-- int s = (r.slow & bit) ? 3 :
-+ int s =
+- const int s = (slow & bit) ? 3 :
++ const int s =
 @ m68060/timing_test
 
 [MC68060 timing: MOVEQ is not one of the instructions without a stall]
@@ -5415,11 +5415,34 @@
 @ m68060/timing_test
 
 [MC68060 timing: no stall after MOVE.L <mem>,An]
-- (m.loaded & bit) ? 1 : 2;
+- (loaded & bit) ? 1 : 2;
 + 2;
 @ m68060/timing_test
 
 [MC68060 timing: superscalar dispatch without PCR ESS]
 - m.pairable = (unit060_->pcr_ & 1) && r.cls != Res060::PO;
 + m.pairable = r.cls != Res060::PO;
+@ m68060/timing_test
+
+[MC68060 timing: the second of a pair waits for nothing]
+- clocks = stall > m.lastStall ? stall - m.lastStall : 0;
++ clocks = 0;
+@ m68060/timing_test
+
+[MC68060 timing: setCycles() leaves the bus busy time where it was]
+- unit060_->time_.busFree += by;
++ (void)by;
+@ m68060/timing_test
+
+[MC68060 timing: loadState() keeps what the instructions before left]
+- t020_.counting = false;
+- clearTiming060();
+- copState_
++ t020_.counting = false;
++ copState_
+@ m68060/timing_test
+
+[MC68060 timing: shifts of a register as of memory]
+- clocks = sz == 3 ? r.cells[r.b] + eaTime060(f, 0) : r.cells[r.a];
++ clocks = r.cells[r.b] + eaTime060(f, 0);
 @ m68060/timing_test
