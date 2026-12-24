@@ -86,7 +86,7 @@ void Fpu060::reset() {
     resetRegisters();
     clearException();
     frameFormat_ = 0;
-    storesData_ = false;
+    storesData_ = waits_ = false;
     before_.fpsr = before_.fpiar = 0;
     before_.used = false;
 }
@@ -133,8 +133,9 @@ bool Fpu060::unimplementedAddress(const Command& c, bool immediate) {
 
 bool Fpu060::readsOperand(const Command& c) { return c.transfer == kOperandIn && !isPacked(c.word); }
 
-void Fpu060::trap(int vector, uint16_t word, Extended source) {
+void Fpu060::trap(int vector, uint16_t word, Extended source, bool waits) {
     pending_ = (uint8_t)vector;
+    waits_ = waits;
     operand_ = frameOperand(vector, word, source);
 }
 
@@ -164,7 +165,7 @@ int Fpu060::execute(const Command& c, uint32_t address, uint32_t data[3]) {
     if (isPacked(c.word)) { // the operand was not read
         const Extended none = {0, 0};
         frameFormat_ = 2;
-        trap(kVectorUnsupportedType, c.word, none);
+        trap(kVectorUnsupportedType, c.word, none, false);
         return kVectorUnsupportedType;
     }
     operate(c, data);
@@ -184,7 +185,7 @@ void Fpu060::operate(const Command& c, const uint32_t data[3]) {
         src = loadOperand(format, data, unsupported);
     }
     if (unsupported || (readsDestination(base) && isUnsupported(dst))) {
-        trap(kVectorUnsupportedType, c.word, src);
+        trap(kVectorUnsupportedType, c.word, src, true);
         return;
     }
     Context context = {(Rounding)(fpcr_ >> 4 & 3), precisionOf(operation, fpcr_), 0};
@@ -223,7 +224,7 @@ void Fpu060::operate(const Command& c, const uint32_t data[3]) {
         }
         fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)codes << 24;
     }
-    if (trapping) trap(vectorOf(trapping), c.word, src);
+    if (trapping) trap(vectorOf(trapping), c.word, src, true);
 }
 
 int Fpu060::store(const Command& c, uint32_t data[3]) {
@@ -234,7 +235,7 @@ int Fpu060::store(const Command& c, uint32_t data[3]) {
     frameFormat_ = packed ? 2 : 3;
     storesData_ = !packed && !isUnsupported(x);
     if (!storesData_) {
-        trap(kVectorUnsupportedType, c.word, x);
+        trap(kVectorUnsupportedType, c.word, x, false);
         return kVectorUnsupportedType;
     }
     Context context = {(Rounding)(fpcr_ >> 4 & 3), kExtended, 0};
@@ -261,7 +262,7 @@ int Fpu060::store(const Command& c, uint32_t data[3]) {
     const uint8_t trapping = (uint8_t)(context.exc & (fpcr_ >> 8 | kOvfl | kUnfl));
     if (!trapping) return kNoException;
     const int vector = vectorOf(trapping);
-    trap(vector, c.word, x);
+    trap(vector, c.word, x, false);
     return vector;
 }
 
@@ -289,7 +290,7 @@ int Fpu060::condition(uint16_t predicate, bool& result) {
     used_ = true;
     if (!evaluate(predicate, result) || !(fpcr_ >> 8 & kBsun)) return kNoException;
     const Extended none = {0, 0};
-    trap(kVectorBsun, 0, none);
+    trap(kVectorBsun, 0, none, true);
     return kVectorBsun;
 }
 
@@ -333,6 +334,7 @@ void Fpu060::restoreFrame(const uint32_t frame[kFrameLength]) {
     clearException();
     if (format != kFrameException) return;
     pending_ = (uint8_t)(kVectorBsun + (frame[0] & 7));
+    waits_ = pending_ == kVectorBsun || pending_ == kVectorDivideByZero;
     operand_.signExp = (uint16_t)(frame[0] >> 16);
     operand_.mant = (uint64_t)frame[1] << 32 | frame[2];
 }

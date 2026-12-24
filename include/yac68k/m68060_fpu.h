@@ -23,6 +23,7 @@ struct Fpu060Calls {
     bool (*unimplementedAddress)(const fpu::Command& c, bool immediate);
     bool (*readsOperand)(const fpu::Command& c);
     int (*pendingException)(const M68060Fpu& f);
+    int (*postInstructionException)(const M68060Fpu& f);
     int (*execute)(M68060Fpu& f, const fpu::Command& c, uint32_t address, uint32_t* data);
     int (*frameFormat)(const M68060Fpu& f);
     bool (*storesData)(const M68060Fpu& f);

@@ -261,10 +261,9 @@ private:
         sp() += format == 0 ? 8u : format == 4 ? 16u : 12u;
         sr = newSr & kSrBits;
         pc = newPc;
-        // UM 8-20: a post-instruction exception. By Table 6-10 vectors 48 and 50 never are one. Choices: any other
-        // counts; the address field is that of the old frame; not while the FPU is disabled
-        const bool after = state.pending && state.pending != 48 && state.pending != 50;
-        if (format == 3 && after && !disabled) exception(state.pending, 3, pc, address);
+        // UM 8-20: a post-instruction exception, not one that waits for the next FP instruction. Choices: the address
+        // field is that of the old frame; not while the FPU is disabled
+        if (format == 3 && state.pending && !state.waits && !disabled) exception(state.pending, 3, pc, address);
     }
 };
 

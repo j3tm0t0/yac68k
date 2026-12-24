@@ -302,6 +302,7 @@ void changeTask(const char* name) {
     check(name, "SSP after the task change", t.m.isp, kSsp);
     t.bus.memory.undo();
     t.m = before;
+    if (t.m.state.pending) t.m.state.waits = t.m.state.pending == 48 || t.m.state.pending == 50; // choice: FRESTORE
 }
 
 // Runs the words at kCode on the Cpu alone, with A0 = $3000, A6 = $5000 and D1 = 5; returns the vector or 0
@@ -1150,9 +1151,11 @@ void testReturn() {
     const char* const name = "RTE with an exception pending";
     static const int kFormats[] = {0, 2, 3, 4};
     for (int format : kFormats) {
-        for (int how = 0; how < 5; how++) {
+        for (int how = 0; how < 6; how++) {
             // 0: pending after FMOVE to memory, 1: the same after FSAVE and FRESTORE, 2: after FSAVE alone, 3: pending
-            // from an instruction with its result in a register (choice), 4: as 0, with the FPU disabled (choice)
+            // from an instruction with its result in a register, which waits for the next FP instruction (UM 6-28), 4:
+            // as 0, with the FPU disabled (choice), 5: as 3 after FSAVE and FRESTORE (choice: it counts, as the frame
+            // of FSAVE is the same as in 1)
             cases++;
             t.reset();
             Extended fp[8];
@@ -1161,10 +1164,11 @@ void testReturn() {
             m68k::Registers r;
             const uint16_t store[] = {0xf210, 0x6000}; // FMOVE.L FP0,(A0): OPERR
             const uint16_t subtract[] = {0xf200, 0x0028}; // FSUB.X FP0,FP0: OPERR
-            const uint16_t* const first = how == 3 ? subtract : store;
-            check(name, "vector of the first instruction", (unsigned)runWords(first, 2, 0x2000, r), how == 3 ? 0 : 52);
-            if (how == 1 || how == 2) check(name, "FSAVE", frameWord() & 0xffff, kOperr);
-            if (how == 1) check(name, "FRESTORE", (unsigned)runWords(&kFrestoreA6, 1, 0x2700, r), 0);
+            const bool result = how == 3 || how == 5;
+            const uint16_t* const first = result ? subtract : store;
+            check(name, "vector of the first instruction", (unsigned)runWords(first, 2, 0x2000, r), result ? 0 : 52);
+            if (how == 1 || how == 2 || how == 5) check(name, "FSAVE", frameWord() & 0xffff, kOperr);
+            if (how == 1 || how == 5) check(name, "FRESTORE", (unsigned)runWords(&kFrestoreA6, 1, 0x2700, r), 0);
             // The frame, for a user program
             const uint32_t sp = kSsp - 0x40;
             t.both(sp, 2, 0x8015);
@@ -1180,7 +1184,7 @@ void testReturn() {
             t.load();
             t.cpu.step();
             t.cpu.getRegisters(r);
-            if (format == 3 && how != 2 && how != 4) {
+            if (format == 3 && how != 2 && how != 3 && how != 4) {
                 const Memory& mem = t.bus.memory;
                 int written = 0;
                 for (int i = 0; i < t.bus.count; i++) written += t.bus.log[i].write && t.bus.log[i].addr - sp < 12;
@@ -1687,7 +1691,7 @@ void testRandom() {
     for (unsigned long n : frameCount) check("random", "state frames of a kind: at least 200", n >= 200, 1);
     check("random", "bus errors relative to the PC: at least 500", failRelativeCount >= 500, 1);
     check("random", "FRESTORE with an exception pending: at least 500", replacedCount >= 500, 1);
-    check("random", "exceptions at RTE: at least 500", rteCount >= 500, 1);
+    check("random", "exceptions at RTE: at least 300", rteCount >= 300, 1);
     check("random", "instructions with the FPU disabled: at least 10000", disabledCount >= 10000, 1);
     printf("  random: %ld left out, %lu bus errors, %lu disabled, %lu at RTE, frames %lu %lu %lu; vectors", left,
         failCount,

@@ -58,6 +58,10 @@ public:
     // The vector of the exception to take before the next FP instruction other than FSAVE and FRESTORE, or 0. It stays
     // until FSAVE (68060UM 6-35, D-14).
     int pendingException() const { return pending_; }
+    // The same, but 0 for one that only the next FP instruction reports (a "pre-instruction exception", 68060UM 6-19):
+    // that of an instruction with an FP register as destination, BSUN and divide by zero (Table 6-10). After
+    // restoreFrame() any other than these two counts, as the frame does not have the difference. For RTE (8-20)
+    int postInstructionException() const { return waits_ ? 0 : pending_; }
 
     // Executes a command, except FMOVEM of FP registers. Call it only if pendingException() is 0; otherwise it changes
     // nothing and returns that vector. address: of the instruction. data: as for Fpu::execute().
@@ -109,7 +113,7 @@ public:
 private:
     Extended operand_;
     uint8_t pending_, frameFormat_;
-    bool storesData_;
+    bool storesData_, waits_; // waits_: only valid if pending_ is not 0
     struct {
         uint32_t fpsr, fpiar;
         bool used;
@@ -120,7 +124,7 @@ private:
     void start(uint32_t address);
     void operate(const Command& c, const uint32_t data[3]);
     int store(const Command& c, uint32_t data[3]);
-    void trap(int vector, uint16_t word, Extended source);
+    void trap(int vector, uint16_t word, Extended source, bool waits);
     void clearException();
 };
 

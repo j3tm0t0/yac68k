@@ -1863,9 +1863,9 @@
 @ fpu_060_test
 
 [MC68060 FPU: packed decimal traps before the next instruction]
-- trap(kVectorUnsupportedType, c.word, none);
+- trap(kVectorUnsupportedType, c.word, none, false);
 - return kVectorUnsupportedType;
-+ trap(kVectorUnsupportedType, c.word, none);
++ trap(kVectorUnsupportedType, c.word, none, false);
 + return kNoException;
 @ fpu_060_test
 
@@ -4628,12 +4628,12 @@
 @ m68060/fpu_core_test
 
 [MC68060 core FP: the exception at RTE has the address of the RTE]
-- const int vector = fpu060_->calls_->pendingException(*fpu060_);
-- if (!vector || vector == fpu::kVectorBsun || vector == fpu::kVectorDivideByZero) return false;
+- const int vector = fpu060_->calls_->postInstructionException(*fpu060_);
+- if (!vector) return false;
 - const uint32_t address = read<4>(sp + 8);
 - a_[7] = sp + 12;
-+ const int vector = fpu060_->calls_->pendingException(*fpu060_);
-+ if (!vector || vector == fpu::kVectorBsun || vector == fpu::kVectorDivideByZero) return false;
++ const int vector = fpu060_->calls_->postInstructionException(*fpu060_);
++ if (!vector) return false;
 + const uint32_t address = frameInstr_;
 + a_[7] = sp + 12;
 @ m68060/fpu_core_test
@@ -5124,12 +5124,42 @@
 + fpiar_ = address;
 @ m68060/fpu_core_test
 
-[MC68060 core FP: RTE from a frame $3 takes BSUN]
-- if (!vector || vector == fpu::kVectorBsun || vector == fpu::kVectorDivideByZero) return false;
-+ if (!vector || vector == fpu::kVectorDivideByZero) return false;
+[MC68060 FPU: RTE from a frame $3 takes BSUN after FRESTORE]
+- waits_ = pending_ == kVectorBsun || pending_ == kVectorDivideByZero;
++ waits_ = pending_ == kVectorDivideByZero;
 @ m68060/fpu_core_test
 
-[MC68060 core FP: RTE from a frame $3 takes a divide by zero]
-- if (!vector || vector == fpu::kVectorBsun || vector == fpu::kVectorDivideByZero) return false;
-+ if (!vector || vector == fpu::kVectorBsun) return false;
+[MC68060 FPU: RTE from a frame $3 takes a divide by zero after FRESTORE]
+- waits_ = pending_ == kVectorBsun || pending_ == kVectorDivideByZero;
++ waits_ = pending_ == kVectorBsun;
+@ m68060/fpu_core_test
+
+[MC68060 FPU: RTE from a frame $3 takes BSUN]
+- trap(kVectorBsun, 0, none, true);
++ trap(kVectorBsun, 0, none, false);
+@ m68060/fpu_core_test
+
+[MC68060 FPU: RTE from a frame $3 takes an exception that waits for the next FP instruction]
+- trap(vectorOf(trapping), c.word, src, true);
++ trap(vectorOf(trapping), c.word, src, false);
+@ m68060/fpu_core_test
+
+[MC68060 FPU: RTE from a frame $3 takes an unsupported operand that waits]
+- trap(kVectorUnsupportedType, c.word, src, true);
++ trap(kVectorUnsupportedType, c.word, src, false);
+@ m68060/fpu_core_test
+
+[MC68060 FPU: RTE from a frame $3 leaves the exception of a store]
+- trap(vector, c.word, x, false);
++ trap(vector, c.word, x, true);
+@ m68060/fpu_core_test
+
+[MC68060 FPU: RTE from a frame $3 leaves an unsupported operand of a store]
+- trap(kVectorUnsupportedType, c.word, x, false);
++ trap(kVectorUnsupportedType, c.word, x, true);
+@ m68060/fpu_core_test
+
+[MC68060 FPU: RTE from a frame $3 leaves a packed operand]
+- trap(kVectorUnsupportedType, c.word, none, false);
++ trap(kVectorUnsupportedType, c.word, none, true);
 @ m68060/fpu_core_test

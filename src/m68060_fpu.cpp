@@ -14,6 +14,7 @@ struct M68060FpuAccess {
     }
     static bool readsOperand(const fpu::Command& c) { return fpu::Fpu060::readsOperand(c); }
     static int pendingException(const M68060Fpu& f) { return f.fpu_.pendingException(); }
+    static int postInstructionException(const M68060Fpu& f) { return f.fpu_.postInstructionException(); }
     static int execute(M68060Fpu& f, const fpu::Command& c, uint32_t address, uint32_t* data) {
         return f.fpu_.execute(c, address, data);
     }
@@ -39,9 +40,10 @@ struct M68060FpuAccess {
 };
 
 const detail::Fpu060Calls M68060FpuAccess::kCalls = {
-    &reset,        &decode,     &unimplementedAddress, &readsOperand,  &pendingException, &execute,
-    &frameFormat,  &storesData, &undoStore,            &registerList,  &readRegister,     &writeRegister,
-    &condition,    &unimplementedCondition,            &saveFrame,     &frameSaved,       &frameLength,
+    &reset,        &decode,       &unimplementedAddress,     &readsOperand, &pendingException,
+    &postInstructionException,    &execute,                  &frameFormat,  &storesData,
+    &undoStore,    &registerList, &readRegister,             &writeRegister, &condition,
+    &unimplementedCondition,      &saveFrame,                &frameSaved,   &frameLength,
     &restoreFrame,
 };
 

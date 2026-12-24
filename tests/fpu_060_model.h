@@ -21,6 +21,7 @@ struct State {
     uint32_t fpcr, fpsr, fpiar;
     bool used;
     int pending;
+    bool waits; // the pending exception is for the next FP instruction (UM 6-19), not at once after this one
     Extended operand; // of the EXCP frame
 
     void frameSaved() {
@@ -135,6 +136,7 @@ inline Outcome operate(State& s, uint16_t word, uint32_t address, const uint32_t
     }
     if (memory && field == kP) { // UM 6-21. Choice: at once, because only this frame has an address
         s.pending = out.vector = 55;
+        s.waits = false;
         out.frame = 2;
         return out;
     }
@@ -146,6 +148,7 @@ inline Outcome operate(State& s, uint16_t word, uint32_t address, const uint32_t
     if (isDyadic(o.op) && tagOf(s.fp[n]) >= m68k::fpu::kTagDenormalized) supported = false;
     if (!supported) { // before the next FP instruction
         s.pending = 55;
+        s.waits = true;
         s.operand = model060::exceptionOperand(src);
         return out;
     }
@@ -162,6 +165,7 @@ inline Outcome operate(State& s, uint16_t word, uint32_t address, const uint32_t
     }
     if (vector) {
         s.pending = vector;
+        s.waits = true;
         s.operand = model060::exceptionOperand(src);
     }
     return out;
@@ -224,6 +228,7 @@ inline Outcome store(State& s, uint16_t word, uint32_t address) {
     }
     if (out.vector) {
         s.pending = out.vector;
+        s.waits = false;
         s.operand = model060::exceptionOperand(x);
     }
     return out;
@@ -253,6 +258,7 @@ inline int conditional(State& s, int predicate, bool& result) {
     s.used = true; // choice: UM 6-36 has no exception for these, unlike the MC68040
     s.fpsr = t.fpsr;
     s.pending = vector;
+    s.waits = true;
     s.operand = Extended{0, 0};
     return vector;
 }
@@ -294,6 +300,8 @@ inline void restore(State& s, const uint32_t w[3]) {
     s.frameSaved();
     if (format != 0xe0) return;
     s.pending = 48 + (int)(w[0] & 7);
+    // The frame does not say it. UM Table 6-10: vectors 48 and 50 always wait. Choice: the others do not
+    s.waits = s.pending == 48 || s.pending == 50;
     s.operand = Extended{(uint16_t)(w[0] >> 16), (uint64_t)w[1] << 32 | w[2]};
 }
 
