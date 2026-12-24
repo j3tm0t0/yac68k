@@ -241,6 +241,9 @@ YAC68K_TABLE_HOOK(Table68000, 0)
 #ifdef YAC68K_WITH_68010
 YAC68K_TABLE_HOOK(Table68010, 1)
 #endif
+#ifdef YAC68K_WITH_68020
+YAC68K_TABLE_HOOK(Table68020, 2)
+#endif
 } // namespace detail
 
 } // namespace m68k

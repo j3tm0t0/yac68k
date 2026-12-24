@@ -68,7 +68,11 @@ cd build && ctest
   arguments it leaves out the groups listed in `tests/m68010/pending.h`, the features the core does not have yet.
   Whoever adds a feature removes its lines there.
 - `opcode_test` also checks the 68010's table in a build with it: the 68000's instructions plus MOVE from CCR, RTD,
-  MOVEC, MOVES and BKPT (46,002 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others.
+  MOVEC, MOVES and BKPT (46,002 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others. And the
+  68020's in a build with it: 50,003 opcodes, of which 2,584 are coprocessor instructions (line F); the others take
+  the 4-word frame without a CPU space cycle (their clocks are in `m68020_timing_test`). The table of the 68020's forms
+  in `tests/opcode_map.h` was written from the Programmer's Reference Manual by another author than the decoder.
+  `yac68k_opcode_test --list MODEL` prints the instructions of a model.
 - `m68020_registers_test` (with `YAC68K_WITH_68020`; `tests/m68020/registers_test.cpp`): SR with T0 and M, USP, ISP and
   MSP, the control registers, reset, 32 and 24 address bits, and saving and restoring the state. Written from the
   manuals. Random programs that switch S and M are compared with a small model. `--all` also runs the parts that wait
@@ -220,8 +224,8 @@ With `-DYAC68K_SST_DIR=DIR` for SingleStepTests/m68000.
 ## Coverage
 
 `tests/coverage/run.sh SST_DIR` measures the line and branch coverage of `src/` and `include/` with Clang and llvm-cov,
-and which of the instruction opcodes were executed (of the 68000's table; the 68010's instructions are seen only in the
-line and branch coverage; for the FPU, `mc68881_test` checks itself that every kind of command ran, not every command
+and which of the instruction opcodes of each model were executed (each model's table has its own count; only the
+68000's are gated, the 68010's and 68020's are reported until a test executes all of their opcodes; for the FPU, `mc68881_test` checks itself that every kind of command ran, not every command
 word): once for the unit tests alone (without `hello`) and once for the unit tests and SingleStepTests/m68000 together.
 The report goes to `build-coverage/report`: `summary.md`, the annotated source as HTML and text, and `gaps-*.txt` with
 every line, branch outcome (of the lines that were executed) and opcode that was not reached.

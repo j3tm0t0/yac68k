@@ -17,7 +17,7 @@ import collections
 import pathlib
 import sys
 
-from report import read_executed, read_opcodes
+from report import MODELS, read_executed, read_opcodes
 
 MODES = ["Dn", "An", "(An)", "(An)+", "-(An)", "(d16,An)", "(d8,An,Xn)"]
 MODES7 = ["(xxx).W", "(xxx).L", "(d16,PC)", "(d8,PC,Xn)", "#<data>"]
@@ -54,11 +54,11 @@ def main():
     data = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else root / "build-coverage") / "data"
     if len(sys.argv) > 2:
         sys.exit(__doc__)
-    if not (data / "opcodes.txt").is_file():
-        sys.exit(f"{data}/opcodes.txt is missing: run tests/coverage/run.sh first\n\n{__doc__}")
+    if not (data / "opcodes-68000.txt").is_file():
+        sys.exit(f"{data}/opcodes-68000.txt is missing: run tests/coverage/run.sh first\n\n{__doc__}")
     opcodes = collections.defaultdict(list)
     names = set()  # of the forms without an effective address
-    for op, (ea, name) in read_opcodes(data / "opcodes.txt").items():
+    for op, (ea, name) in read_opcodes(data / "opcodes-68000.txt", MODELS["68000"][0]).items():
         opcodes[combination(op, ea, name)].append(op)
         if not ea:
             names.add(name)
@@ -70,7 +70,7 @@ def main():
     if gone:
         sys.exit(f"no longer forms without an effective address, correct the lists in {__file__}: {sorted(gone)}")
 
-    executed = {name: read_executed([data / name]) for name in ("sst", "unit")}
+    executed = {name: read_executed([data / name], "68000") for name in ("sst", "unit")}
     executed["unit+sst"] = executed["sst"] | executed["unit"]
 
     for name, done in executed.items():

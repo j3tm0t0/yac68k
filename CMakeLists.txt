@@ -361,9 +361,19 @@ if(YAC68K_BUILD_TESTS)
     # Every test that executes instructions. Not opcode_test: it looks at the opcode table that the recorder replaces
     # and executes invalid opcodes only. Not table_thread_test: the recorder constructs a Cpu before main(), and the
     # test needs the first construction to happen in its threads.
+    # The tests of the 68010 and 68020 record those models' opcodes (opcode_recorder.cpp writes one file per model).
     foreach(test yac68k_cpu_test yac68k_cpu_api_test yac68k_cpu_divbcd_test yac68k_instruction_test
                  yac68k_address_error_test yac68k_trace_test yac68k_bus_order_test yac68k_run_control_test
-                 yac68k_sst_runner)
+                 yac68k_sst_runner
+                 yac68k_m68010_test yac68k_m68010_continuation_test yac68k_m68010_random_frame_test
+                 yac68k_m68010_push_fault_test yac68k_m68010_exception_test yac68k_m68010_fault_test
+                 yac68k_m68010_loop_test yac68k_m68010_timing_test
+                 yac68k_m68020_registers_test yac68k_m68020_bus_test yac68k_m68020_cache_test yac68k_m68020_ea_test
+                 yac68k_m68020_instruction_test yac68k_m68020_cpu_space_test yac68k_m68020_bitfield_test
+                 yac68k_m68020_module_test yac68k_m68020_timing_test yac68k_m68020_exception_test
+                 yac68k_m68020_ext_test yac68k_m68020_ext_limits_test yac68k_m68020_cas_test yac68k_m68020_fpu_test
+                 yac68k_m68020_coprocessor_test yac68k_m68020_coprocessor_dialog_test
+                 yac68k_m68020_coprocessor_model_change_test yac68k_itest_runner)
       if(TARGET ${test})
         target_sources(${test} PRIVATE tests/coverage/opcode_recorder.cpp)
         target_include_directories(${test} PRIVATE src) # the opcode table (src/m68k_core.h)

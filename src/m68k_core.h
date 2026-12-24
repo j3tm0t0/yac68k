@@ -427,5 +427,19 @@ struct Table68010 {
     static Handler lineF();
 };
 
+// The same for the MC68020 and MC68EC020 (one table). Declared in every build, defined only in builds with
+// YAC68K_WITH_68020
+struct Table68020 {
+    using Handler = Core<2>::Handler;
+    static uint16_t* index();
+    static Handler* handlers();
+    static int count();
+    static int maxHandlers();
+    static Handler decode(uint16_t op);
+    static Handler illegal();
+    static Handler lineA();
+    static Handler lineF();
+};
+
 } // namespace detail
 } // namespace m68k

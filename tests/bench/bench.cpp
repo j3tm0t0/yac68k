@@ -249,9 +249,12 @@ int main(int argc, char** argv) {
     m68k::Model model = m68k::Model::M68000;
     if (argc > 1 && parseModel(argv[argc - 1], model, gCache)) argc--;
     for (int i = 1; i < argc; i++) {
-        // An argument after the numbers, or a model name that this program does not know: 680x0 or 680x0c
-        // (680 alone is a number of cycles)
-        const bool modelName = strncmp(argv[i], "680", 3) == 0 && (strlen(argv[i]) == 5 || strlen(argv[i]) == 6);
+        // An argument after the numbers, or a model name that this program does not know: 680d0 or 680d0c, d a digit
+        // (680 or 680123 is a number)
+        const char* v = argv[i];
+        const size_t n = strlen(v);
+        const bool modelName = (n == 5 || (n == 6 && v[5] == 'c')) && strncmp(v, "680", 3) == 0 && v[3] >= '0' &&
+                               v[3] <= '9' && v[4] == '0';
         if (modelName || i > (strcmp(argv[1], "fixed") == 0 ? 3 : 1)) {
             fprintf(stderr, "unknown model %s: 68000, 68010, 68020 or 68020c\n", argv[i]);
             return 2;
