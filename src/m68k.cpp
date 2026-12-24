@@ -104,7 +104,7 @@ void switchTo(unsigned char* storage, Model model) {
     if (model == Model::M68020 || model == Model::M68EC020) make = &switchCore<2>;
 #endif
 #ifdef YAC68K_WITH_68030
-    if (model == Model::M68030) make = &switchCore<3>;
+    if (detail::CpuCore::is030(model)) make = &switchCore<3>;
 #endif
 #ifdef YAC68K_WITH_68040
     if (detail::CpuCore::is040(model)) make = &switchCore<4>;
@@ -160,7 +160,7 @@ static_assert(sizeof(Core<6>) == sizeof(detail::CpuCore) && alignof(Core<6>) == 
 #define YAC68K_PICK4(G, f) YAC68K_PICK6(G, f)
 #endif
 #if defined(YAC68K_WITH_68030) && defined(YAC68K_PICK4)
-#define YAC68K_PICK3(G, f) (core()->model_ == Model::M68030 ? G(3, f) : YAC68K_PICK4(G, f))
+#define YAC68K_PICK3(G, f) (detail::CpuCore::is030(core()->model_) ? G(3, f) : YAC68K_PICK4(G, f))
 #elif defined(YAC68K_WITH_68030)
 #define YAC68K_PICK3(G, f) G(3, f)
 #elif defined(YAC68K_PICK4)
@@ -204,7 +204,7 @@ bool Cpu::modelAvailable(Model model) {
     if (model == Model::M68020 || model == Model::M68EC020) return true;
 #endif
 #ifdef YAC68K_WITH_68030
-    if (model == Model::M68030) return true;
+    if (detail::CpuCore::is030(model)) return true;
 #endif
 #ifdef YAC68K_WITH_68040
     if (detail::CpuCore::is040(model)) return true;
@@ -305,13 +305,14 @@ bool Cpu::loadMmuState(const MmuState& s) {
 }
 
 bool Cpu::saveCache030State(Cache030State& s) const {
-    if (core()->model_ != Model::M68030) return false;
+    if (!detail::CpuCore::is030(core()->model_)) return false;
     core()->saveCache030State(s);
     return true;
 }
 
 bool Cpu::loadCache030State(const Cache030State& s) {
-    if (core()->model_ != Model::M68030 || s.model != core()->model_ || !detail::CpuCore::validCache030State(s))
+    if (!detail::CpuCore::is030(core()->model_) || s.model != core()->model_ ||
+        !detail::CpuCore::validCache030State(s))
         return false;
     core()->assignCache030State(s);
     return true;
@@ -366,7 +367,7 @@ bool Cpu::translate(uint32_t logical, int fc, bool write, Translation& t) const 
     fc &= 7;
     if (fc == 7) t.cacheMode = CacheMode::Noncachable; // CPU space is neither translated nor cached
 #ifdef YAC68K_WITH_68030
-    else if (core()->model_ == Model::M68030) coreAs<3>(storage_)->translateOnly030(logical, fc, write, t);
+    else if (detail::CpuCore::is030(core()->model_)) coreAs<3>(storage_)->translateOnly030(logical, fc, write, t);
 #endif
 #ifdef YAC68K_WITH_68040
     else if (detail::CpuCore::is040(core()->model_)) coreAs<4>(storage_)->translateOnly040(logical, fc, write, t);
