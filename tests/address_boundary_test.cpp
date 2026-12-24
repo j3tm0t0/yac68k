@@ -83,7 +83,7 @@ void check(const char* what, const char* name, const char* model, uint32_t an, i
            unsigned long want) {
     if (got == want) return;
     failures++;
-    if (failuresInCase++ < 3 && getenv("ALL") || failures <= 40)
+    if ((failuresInCase++ < 3 && getenv("ALL")) || failures <= 40)
         printf("  %s, %s, An = $%08lx, fault at data call %d: %s: got $%08lx, want $%08lx\n", model, name,
                (unsigned long)an, fault, what, got, want);
 }
