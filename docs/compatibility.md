@@ -74,9 +74,11 @@ In progress in 1.1:
 - The 68020 and 68EC020: `Model::M68020`, `Model::M68EC020` and the CMake option `YAC68K_WITH_68020` (off by default).
 - What only these models use:
   - `Bus::read32()`, `Bus::write32()`, `Bus::portWidth()` and `Bus::busLock()`, and the calls of `cpuSpaceRead()` and
-    `cpuSpaceWrite()` that the 68020 makes (BKPT, CALLM and RTM, the coprocessor interface);
+    `cpuSpaceWrite()` that the 68020 makes (BKPT, MOVES with function code 7, CALLM and RTM, the coprocessor
+    interface);
   - the extension block: `Cpu::extensionSize()`, `setExtension()`, `setBusClass()`, `setPageClass()`,
-    `setFastPage32()` and `BusClass`;
+    `setFastPage32()` (for the pages above the first 256; below, it does what `setFastPage()` does), `BusClass`
+    and `WaitStates`;
   - the instruction cache: `CacheState`, `Cpu::saveCacheState()`, `loadCacheState()` and `setCacheDisabled()`;
   - the fields `cacr`, `caar`, `msp` and `isp` of `ControlRegisters`;
   - `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()` (the MC68881 on the 68020's bus).
