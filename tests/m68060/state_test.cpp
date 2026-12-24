@@ -181,6 +181,21 @@ void testOtherFields() {
         s.interruptHeld = false; // the 68060's, after reset
         CHECK_EQ(cpu.loadState(s), 1);
     }
+    // Stopped, with the first word of the 68060's LPSTOP as IRD: on another model that is no LPSTOP, so 4 bytes back
+    s = good;
+    s.model = Model::M68000;
+    s.interruptHeld = false;
+    s.vbr = s.sfc = s.dfc = s.cacr = s.holdAddr = s.holdData = 0;
+    s.holdValid = false;
+    s.overlap = 0;
+    s.stopped = true;
+    s.ird = 0xf800;
+    s.pc = 0x2006;
+    CHECK_EQ(cpu.loadState(s), 1);
+    CHECK_EQ(cpu.pc(), 0x2002);
+    s.model = Model::M68060;
+    CHECK_EQ(cpu.loadState(s), 1);
+    CHECK_EQ(cpu.pc(), 0x2000);
     s = good;
     s.t0flag = true;
     CHECK_EQ(cpu.loadState(s), 0);

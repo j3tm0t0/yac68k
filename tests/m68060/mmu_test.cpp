@@ -793,47 +793,34 @@ void testBusErrors() {
     t.cpu.reset();
 }
 
-// CAS2, whose operands are on two pages, after an instruction with an operand on a third one
-void testCas2() {
-    for (int nad = 0; nad < 2; nad++) {
-        for (int size = 2; size <= 4; size += 2) {
-            for (int match = 0; match < 2; match++) {
-                NAME("CAS2 size %d, match %d, NAD %d", size, match, nad);
-                runWords({0x2e12, size == 2 ? 0x0cfcu : 0x0efcu, 0x8080, 0x90c1}, 1, 0);
-                memset(t.bus.ram + kTables, 0, kFrames - kTables);
-                put(t.bus.ram, kRoots, 4, kPointers | 0xb);
-                put(t.bus.ram, kPointers, 4, kPages | 0xb);
-                for (uint32_t i = 0; i < 64; i++) put(t.bus.ram, kPages + 4 * i, 4, i << 12 | 0x19);
-                for (uint32_t i = 0; i < 3; i++) { // $2x000 at $3x000
-                    put(t.bus.ram, kPages + 4 * (0x20 + i), 4, (0x30000 + 0x1000 * i) | 0x19);
-                    put(t.bus.ram, 0x30000 + 0x1000 * i, 4, 0x11111111 * (i + 1));
-                }
-                m68k::Mmu060Registers m;
-                memset(&m, 0, sizeof m);
-                m.tc = kTcE | (nad ? kTcNad : 0);
-                m.srp = m.urp = kRoots;
-                check("setMmu060Registers()", t.cpu.setMmu060Registers(m), 1);
-                for (uint32_t i = 0; i < 3; i++) t.r.a[i] = 0x20000 + 0x1000 * i;
-                t.r.d[0] = match ? 0x11111111 : 0x33333333;
-                t.r.d[1] = match ? 0x22222222 : 0x33333333;
-                t.r.d[2] = 0xaaaaaaaa;
-                t.r.d[3] = 0xbbbbbbbb;
-                t.cpu.setRegisters(t.r);
-                t.cpu.step();
-                t.bus.bytes.clear();
-                t.cpu.step();
-                m68k::Registers now;
-                t.cpu.getRegisters(now);
-                const uint32_t shift = size == 2 ? 16 : 0, low = size == 2 ? 0xffff0000 : 0;
-                check("Z", now.sr >> 2 & 1, (unsigned long)match);
-                check("operand 1", get(t.bus.ram, 0x30000, size), (match ? 0xaaaaaaaa : 0x11111111) >> shift);
-                check("operand 2", get(t.bus.ram, 0x31000, size), (match ? 0xbbbbbbbb : 0x22222222) >> shift);
-                check("the third page", get(t.bus.ram, 0x32000, 4), 0x33333333);
-                check("D0", now.d[0], match ? t.r.d[0] : (t.r.d[0] & low) | 0x11111111u >> shift);
-                check("D1", now.d[1], match ? t.r.d[1] : (t.r.d[1] & low) | 0x22222222u >> shift);
-                for (const Byte& b : t.bus.bytes) check("a bus cycle on the third page", b.address >> 12 == 0x32, 0);
-            }
-        }
+// What the 68060 leaves to software takes vector 61 without a search for the operand (UM60 8-8); LPSTOP uses its words
+void testUnimplemented() {
+    m68k::Registers now;
+    for (int i = 0; i < 2; i++) {
+        NAME(i ? "CAS2.L on pages that are not there" : "CAS.L D1,D0,(A1)+ from one page to one that is not there");
+        if (i) runWords({0x0efc, 0x9080, 0xa0c1}, 1, 0);
+        else runWords({0x0ed9, 0x0040, 0x4e71}, 1, 0);
+        mapPages(33);
+        t.r.a[1] = i ? 0x21000 : 0x20ffe;
+        t.r.a[2] = 0x21004;
+        t.cpu.setRegisters(t.r);
+        t.cpu.step();
+        t.cpu.getRegisters(now);
+        check("PC", now.pc, kHandler);
+        check("A1", now.a[1], t.r.a[1]);
+        check("PC in the frame", get(t.bus.ram, now.ssp + 2, 4), kCode);
+        check("format and vector", get(t.bus.ram, now.ssp + 6, 2), 4 * 61);
+    }
+    for (int word = 1; word <= 2; word++) {
+        NAME("LPSTOP, word %d cannot be fetched", word);
+        const uint32_t nops = 2 - (uint32_t)word % 2, at = kCode + 2 * nops; // the word is the first one of a long word
+        if (word == 1) runWords({0x4e71, 0xf800, 0x01c0, 0x2000}, 1, 0);
+        else runWords({0x4e71, 0x4e71, 0xf800, 0x01c0, 0x2000}, 1, 0);
+        t.bus.failAddress = kCode + (word == 1 ? 4 : 8);
+        for (uint32_t i = 0; i <= nops; i++) t.cpu.step();
+        t.bus.failAddress = 1;
+        t.cpu.getRegisters(now);
+        t.frame(now, at, kIo | kMa | kR1 | 2u << 21 | 6u << 16 | kRe, at);
     }
 }
 
@@ -966,6 +953,8 @@ struct Programs {
         both(kHandler + 16 * 33, 2, 0x4e73);
         both(kHandler + 16 * 9, 4, 0x52b80000 | kCounter); // ADDQ.L #1,(kCounter).W
         both(kHandler + 16 * 9 + 4, 2, 0x4e73);
+        both(kHandler + 16 * 61, 4, 0x5caf0002); // CAS.L at an odd address: ADDQ.L #6,(2,A7), RTE
+        both(kHandler + 16 * 61 + 4, 2, 0x4e73);
         both(kCounter, 4, 0);
         for (uint32_t a = kBase; a < kBase + 0x10000;) word(a, g.next());
         uint32_t at = kBase + 0x1000 - 2 * (uint32_t)g.below(20);
@@ -1145,7 +1134,7 @@ int main(int argc, char** argv) {
     }
     check("instructions with a search", t.walks > 1000, 1);
     check("ATC hits", t.hits > 1000, 1);
-    testCas2();
+    testUnimplemented();
     testHandlerFetch();
     testHistory();
     testBusErrors();

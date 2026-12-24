@@ -97,6 +97,8 @@ public:
     // CALLM and RTM with type $01 (68020) access the access control registers at $10000 | register (CPU space type
     // 1): size 1 for CAL, the status, IAL and DAL, size 4 for the descriptor address. Returning false or calling
     // Cpu::busError() there gives the format error exception.
+    // LPSTOP (68060) makes one cpuSpaceWrite(0xfffffffe, 2, immediate), its broadcast cycle, before it stops; its
+    // result is ignored, and so is Cpu::busError() there.
     virtual bool cpuSpaceRead(uint32_t addr, int size, uint32_t& value) {
         (void)addr;
         (void)size;
@@ -488,7 +490,8 @@ public:
     // hold STOP and its immediate: give the address of the STOP, so that PC and the two prefetch words agree
     // (setRegisters() with them runs STOP again)
     // 68020: while a coprocessor instruction waits between two steps, pc_ is its scanPC - 2: give the instruction's address
-    uint32_t pc() const { return stopped_ ? pc_ - 4 : copState_ ? copPc_ : pc_; }
+    // While stopped: the address of the STOP, or of the 68060's LPSTOP ($F800, 6 bytes)
+    uint32_t pc() const { return stopped_ ? pc_ - (oneSsp() && ird_ == 0xf800 ? 6 : 4) : copState_ ? copPc_ : pc_; }
     void getControlRegisters(ControlRegisters& r) const;
     bool setControlRegisters(const ControlRegisters& r);
     bool waitingInStop() const {

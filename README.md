@@ -1263,17 +1263,29 @@ bool start060(m68k::Cpu& cpu) {
     - An exception whose frame or vector fails comes again after RTE, but not a trace exception.
   - No trace exception follows an exception of group 2 or 3 that the traced instruction takes (UM60 8-11).
 - Line F: PFLUSH, PLPAR, PLPAW, CINV and CPUSH with a scope other than 00, FSAVE and FRESTORE are privilege violations
-  in user mode; the last four are line F exceptions otherwise until they exist. PTEST is a line F exception (UM60 8-9; a
-  choice, as 11-4 calls it an illegal instruction), and so are CINV and CPUSH with scope 00 (a choice: D-12 says "illegal
-  instruction trap"). MOVE16, LPSTOP and the other FP instructions are line F exceptions until they exist.
+  in user mode; the last four are line F exceptions otherwise until they exist. PTEST is a line F exception, and so are CINV and CPUSH
+  with scope 00. This is a choice, as the manual contradicts itself: by UM60 8-9 a line F word that the 68060 does not
+  recognize, "e.g., PTEST", takes vector 11, but 11-4 calls PTEST an illegal instruction, and UM60 D-12 (CPUSH) and
+  PRM 6-4 (CINV) say that scope 00 "causes illegal instruction trap". MOVE16 and the other FP instructions are line F
+  exceptions until they exist.
 - BKPT, MOVES, CAS without a match and an odd branch target are as on the 68040. For the odd target this is a choice
   (UM60 8-7 names the branch, jump and subroutine call, but neither a Bcc that is not taken nor the order of the
   push of JSR and BSR): a Bcc or DBcc that is not taken takes the address error too, and JSR and BSR push the return
   address first.
-- Not yet: the instructions that the 68060 leaves to software (vector 61; #187), LPSTOP, the FPU, access errors of
-  buffered writes (#193), the lock of BUSCR (L) with LK in the fault status long word, and the copy of L and LE to SL
-  and SLE on an exception (#195), the caches, the 68060
-  timing (the times of the 68020 for now) and the MC68LC060 and MC68EC060. The design is in #18.
+- The instructions that the 68060 leaves to software (UM60 8-8, C-5) take the unimplemented integer instruction
+  exception, vector 61, frame $0 with the address of the instruction: MOVEP, CHK2, CMP2, CAS2, MULU.L and MULS.L with
+  a 64-bit product, DIVU.L and DIVS.L with a 64-bit dividend, and CAS.W and CAS.L at an address that is not a multiple
+  of the size. Nothing changes, no operand is read; CAS undoes (An)+ and -(An), a memory indirect mode has read its
+  pointer. A forbidden addressing mode is still an illegal instruction. The program needs a handler that does them
+  (Motorola's M68060 software package, or its own); the core has no option to run them itself.
+- LPSTOP #imm (UM60 D-19): a privilege violation in user mode and, before the broadcast cycle, with S clear in the
+  immediate (a choice). Otherwise one `Bus::cpuSpaceWrite(0xfffffffe, 2, imm)`, whose result is ignored, then as STOP.
+  With a second word other than $01C0 it is a line F exception in both modes (a choice, by the priorities of Table
+  8-3).
+- Not yet: the FPU, access errors of buffered writes (#193), the lock of BUSCR (L) with LK in the fault status long
+  word, and the copy of L and LE to SL and SLE on an exception (#195), the caches, the 68060 timing (the times of the
+  68020 for now; vector 61 that of an illegal instruction, LPSTOP that of STOP and a bus cycle) and the MC68LC060 and
+  MC68EC060. The design is in #18.
 
 ### Running: reset(), step() and run()
 
@@ -1451,7 +1463,7 @@ the push writes old data over that of the device.
   gives 0 for all three and `setControlRegisters()` returns false. `setControlRegisters()` also returns false for SFC
   or DFC above 7; when it returns false, nothing changes.
 - While stopped, `getRegisters()` gives the address of the STOP instruction as PC, and the STOP and its immediate
-  as the prefetch words.
+  as the prefetch words; after the 68060's LPSTOP, its address and its first two words, $F800 and $01C0.
 - Passing those registers back to `setRegisters()` leaves the stopped state, so the CPU executes the STOP again:
   - an interrupt taken before that returns to the STOP;
   - in user mode the STOP is a privilege violation;
