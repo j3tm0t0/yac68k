@@ -84,9 +84,9 @@ the changes listed under "Unreleased".
   for every bus cycle except CPU space. A fault is a bus error at the logical address. `setMmuRegisters()` flushes the
   cache. `sizeof(Cpu)` grows by 184 bytes ([README](README.md#cpu-model), #138).
 - The first part of the 68030 (`Model::M68030`), with `YAC68K_WITH_68030` (off by default): it runs as the 68020,
-  except that CALLM and RTM are illegal, coprocessor ID 0 is its MMU (no PMMU instruction yet: a privilege violation
-  in user mode, line F in supervisor mode) and CACR keeps the 68030's bits. Its MMU registers are in the new
-  `m68k::MmuRegisters`, with `Cpu::getMmuRegisters()` and `Cpu::setMmuRegisters()`; nothing is translated yet.
+  except that CALLM and RTM are illegal, coprocessor ID 0 is its MMU (its instructions take a privilege violation in
+  user mode) and CACR keeps the 68030's bits. Its MMU registers are in the new `m68k::MmuRegisters`, with
+  `Cpu::getMmuRegisters()` and `Cpu::setMmuRegisters()`.
   `sizeof(Cpu)` grows by 32 bytes. Not complete yet ([README](README.md#cpu-model), #136).
 - `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation
   for the coprocessor instructions of that CPU (#89).

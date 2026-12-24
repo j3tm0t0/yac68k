@@ -240,7 +240,8 @@ void testFills() {
         check(c.name, "the value", rd(m.cpu, c.size, c.addr), want);
         same(c.name, calls(), c.calls);
         for (int i = 0; i < mem.count; i++)
-            if (mem.log[i].kind != 'l' && (mem.log[i].fc & 3) != 2) check(c.name, "FC", (unsigned long)mem.log[i].fc, 5);
+            if (mem.log[i].kind != 'l' && (mem.log[i].fc & 3) != 2)
+                check(c.name, "FC", (unsigned long)mem.log[i].fc, 5);
         // The same operand again: a hit, no call
         check(c.name, "again: the value", rd(m.cpu, c.size, c.addr), want);
         same(c.name, calls(), "");
