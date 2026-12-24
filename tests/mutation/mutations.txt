@@ -4212,6 +4212,20 @@
 + u.access_.why
 @ m68040/cache_ops_test
 
+[MC68040 cache instructions: MOVE16 to a noncachable page does not push]
+- if (old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: MOVE16 to every page pushes]
+- if (old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
++ if (old >= 0 && !dropLine040(old)) pushFault040();
+@ m68040/cache_ops_test
+
+[MC68040 cache instructions: a failed push at the destination of MOVE16 is lost]
+- if (old >= 0 && mode >= M68040Unit::NONCACHABLE && !dropLine040(old)) pushFault040();
++ if (old >= 0 && mode >= M68040Unit::NONCACHABLE) dropLine040(old);
+@ m68040/cache_ops_test
+
 [MC68040 cache instructions: MOVE16 leaves the line of its destination]
 - if (old >= 0) u.cacheTag_[0][old] = 0;
 @ m68040/cache_ops_test

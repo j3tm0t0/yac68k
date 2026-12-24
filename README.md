@@ -972,9 +972,9 @@ bool start040(m68k::Cpu& cpu) {
     is TC.P, also with E of TC clear.
   - A push that fails in CPUSH: the line is invalid, its data only in the frame (UM40 7-37), and CPUSH runs again
     after RTE for the other lines.
-  - MOVE16 from a noncachable page pushes a dirty line first. The line at its destination becomes invalid without a
-    push, on every page. The unused bits of the second word are ignored. `MOVE16 (An)+,(An)+` adds 16 once (UM40
-    1-20).
+  - MOVE16 from or to a noncachable page pushes a dirty line there first (UM40 4-7). On the other pages the line at
+    its destination becomes invalid without a push. The unused bits of the second word are ignored. `MOVE16
+    (An)+,(An)+` adds 16 once (UM40 1-20).
   - A bus error of the write of MOVE16 is write-back 1 of a complete instruction, with the data in PD0 to PD3 (UM40
     8-29; 8-26 says no write-back 1). After any other fault it runs again; for a page fault of the write, write-back 2
     is in the frame, but not to be written (UM40 8-30). TT is 1 for its reads too, and the fault address keeps the low
