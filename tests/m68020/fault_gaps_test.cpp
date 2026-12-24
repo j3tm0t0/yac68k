@@ -332,13 +332,15 @@ void testImages() {
     struct Case {
         const char* name;
         std::vector<uint16_t> code;
-        bool stageB; // the image of stage B ($1006), else of stage C ($1004)
+        bool stageB;   // the reserved word is the image of stage B ($1006), else of stage C ($1004)
+        bool rc;       // RC set: stage C is fetched again, only stage B's image is used
         uint32_t fail; // the long word whose fetch fails in the run after RTE
     };
     const Case cs[] = {
-        {"stage C image", {0x4e71, 0x2030, 0x1000}, false, 0x1008},
-        {"stage C image, no failed fetch", {0x4e71, 0x2030, 0x1000}, false, 0},
-        {"stage B image", {0x4e71, 0x21a9, 0x0010, 0x1000}, true, 0x1008},
+        {"stage C image", {0x4e71, 0x2030, 0x1000}, false, false, 0x1008},
+        {"stage C image, no failed fetch", {0x4e71, 0x2030, 0x1000}, false, false, 0},
+        {"stage B image", {0x4e71, 0x21a9, 0x0010, 0x1000}, true, true, 0x1008},
+        {"stage C and B images", {0x4e71, 0x21a9, 0x0010, 0x1000}, true, false, 0x1008},
     };
     for (const Case& t : cs) {
         char name[96];
@@ -356,7 +358,8 @@ void testImages() {
         if (!check(name, "the first $B", r.pc, handler(2))) continue;
         const uint32_t sp = r.ssp;
         const uint16_t ssw = b.r16(sp + 0x0a);
-        b.w16(sp + 0x0a, (uint16_t)(ssw & ~(t.stageB ? 0x1000 : 0x2000)));
+        // (a data fault leaves RC clear and sets RB)
+        b.w16(sp + 0x0a, (uint16_t)((t.rc ? ssw | 0x2000 : ssw & ~0x2000) & ~(t.stageB ? 0x1000 : 0)));
         b.w16(sp + (t.stageB ? 0x0e : 0x0c), 0x0118); // full format, bit 3: reserved
         b.failProg = t.fail;
         b.failProgCount = t.fail != 0;
