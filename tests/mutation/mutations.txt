@@ -4896,6 +4896,118 @@
 + if (MODEL == 4) unit040_->snoopAbort_ = nullptr;
 @ m68040/snoop_test
 
+[68020 coprocessor: busy does not start the instruction again]
+- pc_ = copPc_;
+- ird_ = copOp_;
+- irc_ = copIrc_;
+- noTrace_ = true;
++ noTrace_ = true;
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: supervisor check lets the user state through]
+- if (!sflag_) {
+-     copWrite(0x02, 2, 1);
++ if (false) {
++     copWrite(0x02, 2, 1);
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: transfer operation word sends the next word]
+- copWrite(0x08, 2, copOp_);
++ copWrite(0x08, 2, copIrc_);
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: an odd length from the instruction stream]
+- if ((conditional && !ca) || (w & 1)) return copTake(13, 9);
+- copFromStream(w & 0xff);
++ if (conditional && !ca) return copTake(13, 9);
++ copFromStream(w & 0xff);
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: evaluate and transfer effective address takes the control modes]
+- if (!(copEaBit(copOp_) & CEA_CALT)) {
++ if (!(copEaBit(copOp_) & CEA_CTRL)) {
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: take address replaces the evaluated address]
+- copMove(copRead(0x1c, 4), w & 0xff, (w & 0x2000) != 0, false);
++ copEa_ = copRead(0x1c, 4);
++ copMove(copEa_, w & 0xff, (w & 0x2000) != 0, false);
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: top of stack moves A7 by 1 for a byte]
+- const uint32_t step = len == 1 ? 2 : (uint32_t)len;
++ const uint32_t step = (uint32_t)len;
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: top of stack without CA in a conditional instruction]
+- if ((conditional && !ca) || (len != 1 && len != 2 && len != 4)) return copTake(13, 9);
++ if (len != 1 && len != 2 && len != 4) return copTake(13, 9);
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: the control register USP in the user state is the inactive stack pointer]
+- case 0x800: r = sflag_ ? &inactiveSp_ : &a_[7]; break;
++ case 0x800: r = &inactiveSp_; break;
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: the control register MSP ignores M]
+- case 0x803: r = mflag_ ? &ssp : &otherSsp_; break;
++ case 0x803: r = &otherSsp_; break;
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: an unknown control register select code is VBR]
+- default: return false;
+- }
+- if (!toCpu) {
++ default: r = &vbr_; break;
++ }
++ if (!toCpu) {
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: multiple main processor registers from A0]
+- uint32_t& r = i < 8 ? d_[i] : a_[i - 8];
++ uint32_t& r = i < 8 ? a_[i] : d_[i - 8];
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: SR before the scanPC to the coprocessor]
+- if (sp) copWrite(0x18, 4, pc_ + 2);
+- copWrite(0x10, 2, getSR());
++ copWrite(0x10, 2, getSR());
++ if (sp) copWrite(0x18, 4, pc_ + 2);
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: SR from the coprocessor keeps the prefetched word]
+- pc_ = scan - 2;
+- irc_ = fetch(scan);
++ if (pc_ != scan - 2) irc_ = fetch(scan);
++ pc_ = scan - 2;
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: SR from the coprocessor is no change of flow]
+- if (scan & 1) addressError(scan, false, true);
+- flowChanged();
++ if (scan & 1) addressError(scan, false, true);
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: T0 does not trace a cpGEN after a post-instruction exception]
+- if (((copOp_ >> 6) & 7) == 0) flow_ = statusIn;
++ if (((copOp_ >> 6) & 7) == 0) flow_ = false;
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: SR and scanPC in a conditional instruction]
+- if (conditional) return copTake(13, 9);
+- copStatus((w & 0x2000) != 0, (w & 0x0100) != 0);
++ copStatus((w & 0x2000) != 0, (w & 0x0100) != 0);
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: a wait forgets the change of flow of SR and scanPC]
+- flow_ = (copInternal_ & COP_FLOW) != 0;
++ flow_ = false;
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: loadState() takes a change of flow for a conditional instruction]
+- if (internal & COP_FLOW) return false;
++
+@ m68020/coprocessor_dialog_test
 [MC68060: the retry of a failed fetch after a change of model stacks the PC of an earlier instruction]
 - setFaultPc(pc_);
 - instrPc_ = frameInstr_ = pc_;
@@ -5615,8 +5727,8 @@
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: cpGEN traced under T0 after a post-instruction exception]
-- if (((copOp_ >> 6) & 7) == 0) flow_ = false;
-+ if (false) flow_ = false;
+- if (((copOp_ >> 6) & 7) == 0) flow_ = statusIn;
++ if (false) flow_ = statusIn;
 @ m68020/coprocessor_dialog_test
 
 [68020 coprocessor: RTE of frame $9 allows interrupts before the response]

@@ -779,9 +779,10 @@ public:
     // only while it waits between two steps (CpuState::copState), and then the other fields are in the saved state
     // (copState_ is with the other inputs of attention_, in the padding before faultPc_)
     enum : uint8_t { COP_NONE = 0, COP_RESPONSE = 1, COP_RESTORE = 2 };
-    // copInternal_, the internal word of frame $9: the trace bits T1 and T0 when the instruction started, and whether
-    // copEa_ holds an evaluated address. Other bits are 0
-    enum : uint16_t { COP_T1 = 1, COP_T0 = 2, COP_EA = 4, COP_INTERNAL_BITS = 7 };
+    // copInternal_, the internal word of frame $9: the trace bits T1 and T0 when the instruction started, whether
+    // copEa_ holds an evaluated address, and whether a transfer status register and scanPC primitive with DR = 1 made
+    // the instruction a change of flow (for T0). Other bits are 0
+    enum : uint16_t { COP_T1 = 1, COP_T0 = 2, COP_EA = 4, COP_FLOW = 8, COP_INTERNAL_BITS = 15 };
     // Whether a dialog can go on with this operation word: cpGEN or a conditional instruction (for RTE of frame $9 and
     // loadState()), or FRESTORE with its addressing modes
     static bool copResumable(uint16_t op, uint16_t internal);
