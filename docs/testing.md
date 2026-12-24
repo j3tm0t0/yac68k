@@ -124,6 +124,12 @@ cd build && ctest
   make: bytes, words, misaligned operands and operands across a page, PS 8 to 15, random TT0 / TT1, MOVES with
   random SFC / DFC, and TAS, CAS and CAS2 in their bus lock; the bus calls come from the same instruction on a 68030
   with translation off
+- `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every
+  command word with a control and a non-control address mode against the PRM's formats (line F or not, the exact number
+  of instructions), privilege violations, PMOVE of each register both ways with its masks and flush, the MMU
+  configuration exception and its frame, PFLUSH by function code, mask and address, PLOAD with and without
+  translation, PTEST at level 0 and down the tables (MMUSR, N, the address register, bus errors, limits, S, WP, M,
+  indirect descriptors, FC lookup), and searches with TC values that PMOVE cannot enable
 - `m68020_module_test` (with `YAC68K_WITH_68020`): CALLM and RTM, compared with the same model: every option, type,
   register, number of arguments and access status, the module frame, and the accesses to the access level hardware
 - `m68020_timing_test` (with `YAC68K_WITH_68020`): the clocks of the instructions, exceptions, interrupts and traces

@@ -138,8 +138,10 @@ void runOne(uint64_t seed, Counts& n) {
     mmu_model::Mmu model(modelMem), other0(otherMem[0]), other1(otherMem[1]);
     mmu_model::Mmu* const others[2] = {&other0, &other1};
     for (mmu_model::Mmu* x : {&model, &other0, &other1}) {
-        x->options.usedInViolatingDescriptor = false; // src/m68030_mmu.inc: no U in a descriptor with S = 1
-        x->options.initialShiftInOffset = true;       // the IS bits stay in the offset of an early termination
+        // Two choices of src/m68030_mmu.inc, where the manual can be read either way (README, the table search):
+        x->options.usedInViolatingDescriptor = false; // no U in a descriptor with S = 1 (UM30 9-21; figure 9-29: U)
+        x->options.initialShiftInOffset = true; // the IS bits stay in an early termination's address (UM30 9-34;
+                                                // 9-33 and 9-10: cleared)
     }
     other0.options.usedInViolatingDescriptor = true; // the model's defaults, one at a time
     other1.options.initialShiftInOffset = false;

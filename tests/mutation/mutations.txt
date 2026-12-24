@@ -1918,7 +1918,6 @@
 - for (int shift = 12; shift >= 0; shift -= 4) {
 + for (int shift = 12; shift > 0; shift -= 4) {
 @ m68030/state_test
-
 [68010: a fault while RTE takes the format error for a frame gives kind 2, with RTE's reads as a log]
 - ((traceAgain || fromStop) && frameKind != 1) || loopBad) {
 + ((traceAgain || fromStop) && frameKind != 1) || loopBad) {
@@ -1939,3 +1938,159 @@
 - (looped == w[2] && (w[3] & 0xf0f8) != 0x50c8));
 + false);
 @ m68010_test
+
+# 68030 PMMU instructions (M12.4): tests/m68030/model_pmmu_test against tests/m68030/mmu_model.h
+
+[68030 PTEST level 0: TT1 not looked at]
+- if (ttMatch(tt0_, la, fc, write, false) || ttMatch(tt1_, la, fc, write, false)) {
++ if (ttMatch(tt0_, la, fc, write, false)) {
+
+[68030 PTEST: R and W the other way round]
+- const bool write = (w & 0x200) == 0;
+- const uint32_t la
++ const bool write = (w & 0x200) != 0;
++ const uint32_t la
+
+[68030 PTEST level 0: B without I]
+- else if (d & ATC_B) status = mmu::SR_B | mmu::SR_I;
++ else if (d & ATC_B) status = mmu::SR_B;
+
+[68030 PTEST level 0: W from M]
+- ((d & ATC_WP) ? mmu::SR_W : 0)
++ ((d & ATC_M) ? mmu::SR_W : 0)
+
+[68030 PTEST: no N (the number of tables)]
+- status = (uint16_t)(probe.status | probe.tables);
++ status = (uint16_t)(probe.status);
+
+[68030 PTEST: An gets the second long word of a descriptor]
+- uint32_t lo = size == 8 ? walkRead(pa + 4) : d;
+- if (probe) probe->last = pa;
++ uint32_t lo = size == 8 ? walkRead(pa + 4) : d;
++ if (probe) probe->last = pa + 4;
+
+[68030 PTEST: an indirect descriptor not counted]
+- pa = lo & 0xfffffffcu;
+- if (probe) probe->tables++;
++ pa = lo & 0xfffffffcu;
+
+[68030 PTEST: one level too many]
+- if (probe && probe->tables == probe->level) return end.good(0, denied, wp, 0);
++ if (probe && probe->tables > probe->level) return end.good(0, denied, wp, 0);
+
+[68030 PTEST: writes U in the tables]
+- if (!probe && !denied && !(d & mmu::U)) walkWrite
++ if (!denied && !(d & mmu::U)) walkWrite
+
+[68030 PTEST: S for a supervisor access]
+- return end.good((phys & page) | atcBits(nd, wp), denied, wp, d);
++ return end.good((phys & page) | atcBits(nd, wp), s, wp, d);
+
+[68030 PTEST: B without I]
+- if (probe) probe->status = mmu::SR_B | mmu::SR_I;
++ if (probe) probe->status = mmu::SR_B;
+
+[68030 PLOAD: the old entry stays]
+- const int i = atcFind(la, fc);
+- if (i < ATC_ENTRIES) {
++ const int i = atcFind(la, fc);
++ if (false) {
+
+[68030 PLOAD: no history bit]
+- atcUsed_ |= (uint32_t)1 << atcLoad(la, fc, (w & 0x200) == 0, ATC_ENTRIES);
++ (void)atcLoad(la, fc, (w & 0x200) == 0, ATC_ENTRIES);
+@ m68030/model_pmmu_test
+
+[68030 PFLUSHA: flushes nothing]
+- flushAtc();
+- return prefetch();
++ return prefetch();
+
+[68030 PFLUSH: the mask not used]
+- (((tag >> 1) ^ fc) & mask) != 0
++ (((tag >> 1) ^ fc) & 7) != 0
+
+[68030 PFLUSH <ea>: pages of 256 bytes]
+- const uint32_t page = p == 6 ? mmu::pageBits(tc_) : 0;
++ const uint32_t page = p == 6 ? 0xffffff00u : 0;
+@ m68030/model_pmmu_test
+
+[68030 PMOVE to TC: flushes with FD = 1]
+- tc_ = tc;
+- if (flush) flushAtc();
++ tc_ = tc;
++ flushAtc();
+
+[68030 PMOVE to TC: no flush]
+- tc_ = tc;
+- if (flush) flushAtc();
++ tc_ = tc;
+
+[68030 PMOVE to TC: reserved bits kept]
+- uint32_t tc = read<4>(addr) & TC_BITS;
++ uint32_t tc = read<4>(addr);
+
+[68030 PMOVE to MMUSR: reserved bits kept]
+- mmusr_ = (uint16_t)(read<2>(addr) & MMUSR_BITS);
++ mmusr_ = (uint16_t)(read<2>(addr));
+
+[68030 PMOVE from MMUSR: high byte only]
+- if (toMemory) write<2>(addr, mmusr_);
++ if (toMemory) write<2>(addr, mmusr_ & 0xff00);
+
+[68030 PMOVE: configuration exception keeps E]
+- if (config) tc &= ~(uint32_t)TC_E;
+
+[68030 PMOVE: configuration exception with the PC of the PMOVE]
+- if (config) return exception(56, pc_ + 2, 0);
++ if (config) return exception(56, pc_, 0);
+
+[68030 PMOVE from CRP / SRP: low long word first]
+- write<4>(addr, (uint32_t)(rp >> 32));
+- write<4>(addr + 4, (uint32_t)rp);
++ write<4>(addr, (uint32_t)rp);
++ write<4>(addr + 4, (uint32_t)(rp >> 32));
+
+[68030 PMOVE: SRP and CRP swapped]
+- uint64_t& rp = p == 2 ? srp_ : crp_;
++ uint64_t& rp = p == 3 ? srp_ : crp_;
+
+[68030 MMU FC operand Dn: bits 1-0 only]
+- if (f & 0x08) return (int)(d_[f & 7] & 7);
++ if (f & 0x08) return (int)(d_[f & 7] & 3);
+@ m68030/model_pmmu_test
+
+[68030 MMU FC operand: SFC and DFC swapped]
+- if (f == 0) return (int)(sfc_ & 7);
++ if (f == 0) return (int)(dfc_ & 7);
+
+[68030 ATC: an invalid entry not replaced first]
+- if (!(atcTag_[i] & ATC_V)) return i;
+@ m68030/model_pmmu_test
+
+[68030 ATC: an access sets no history bit]
+- atcUsed_ |= (uint32_t)1 << i;
+- const uint32_t d = atcData_[i];
++ const uint32_t d = atcData_[i];
+@ m68030/model_pmmu_test
+
+[68030 a change of model does not flush the ATC]
+- tc_ = tt0_ = tt1_ = 0, crp_ = srp_ = 0, mmusr_ = 0;
+- flushAtc();
++ tc_ = tt0_ = tt1_ = 0, crp_ = srp_ = 0, mmusr_ = 0;
+@ m68030/pmmu_cases_test
+
+[68030 CAS / CAS2: the write transparent under a TTx with RWM = 0]
+- if (MODEL == 3 && XLATE) a = translate(a, fc, true, busLocked_);
++ if (MODEL == 3 && XLATE) a = translate(a, fc, true, false);
+@ m68030/pmmu_cases_test
+
+[68030 root pointer with DT = 1: no M in the entry after a write]
+- (wr && !probe ? (uint32_t)ATC_M : 0u)
++ 0u
+@ m68030/pmmu_cases_test
+
+[68030 PTEST level 0: the R/W of TT0 the other way round]
+- if (ttMatch(tt0_, la, fc, write, false) || ttMatch(tt1_, la, fc, write, false)) {
++ if (ttMatch(tt0_, la, fc, !write, false) || ttMatch(tt1_, la, fc, write, false)) {
+@ m68030/pmmu_cases_test

@@ -34,9 +34,12 @@ template <int MODEL> bool Core<MODEL>::srWrite020(uint16_t op) {
 }
 
 // The frame format of an exception that exception() takes on the 68020: $2 for the instruction traps that UM Table
-// 6-5 lists with it (zero divide 5, CHK and CHK2 6, TRAPcc, TRAPV and cpTRAPcc 7) and for trace (9); $0 for the
-// others. Interrupts do not come here (interrupt020()), so a device's vector number never selects $2
-template <int MODEL> int Core<MODEL>::format020(int vector) { return (vector >= 5 && vector <= 7) || vector == 9 ? 2 : 0; }
+// 6-5 lists with it (zero divide 5, CHK and CHK2 6, TRAPcc, TRAPV and cpTRAPcc 7) and for trace (9), and on the 68030
+// for the MMU configuration exception (56, UM30 8-21, 8-22); $0 for the others. Interrupts do not come here
+// (interrupt020()), so a device's vector number never selects $2
+template <int MODEL> int Core<MODEL>::format020(int vector) {
+    return (vector >= 5 && vector <= 7) || vector == 9 || (MODEL == 3 && vector == 56) ? 2 : 0;
+}
 
 // Whether the trace exception is taken after this instruction. With T1 set (10 or 11): always. With 01 only after a
 // change of flow (UM 6.1.7): a branch taken, a jump, a return, an instruction trap (jump() sets flow_, and so does
