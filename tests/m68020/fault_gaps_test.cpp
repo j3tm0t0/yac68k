@@ -1,0 +1,476 @@
+// MC68020 bus faults (M10.8, #181): the cases that fault_test.cpp and fault_sweep_test.cpp do not reach, each with its
+// outcome checked against a run without the fault, or the frame against the MC68020 User's Manual (UM) 6.1.2, 6.1.3,
+// 6.2 and 6.4 and the README ("Bus and address errors").
+// - MOVEM to registers through a memory indirect address: the pointer is a completed read before MOVEM's transfers,
+//   logged in the frame of a fault in a transfer, and in the log of a deferred fetch fault at its end. A second fault
+//   in the run after RTE, on its extension word, keeps what the first frame had not replayed yet.
+// - Three failed fetches: the third is taken at once.
+// - The stage C and B images of a $B frame (RC or RB cleared by the handler) are for the run after RTE only: an
+//   exception that ends that run does not leave them for the next time the instruction is fetched.
+// - CALLM with a change of stack copies its arguments one byte at a time: more completed reads than the frame or the
+//   log of a deferred fetch can hold. Its fault is kind 2 (README: the format error at RTE).
+#include <stdio.h>
+#include <string.h>
+
+#include <vector>
+
+#include "yac68k/m68k.h"
+
+using namespace m68k;
+
+namespace {
+
+Cpu* gcpu;
+int fails = 0, cases = 0;
+
+const uint32_t CODE = 0x1000, HANDLER = 0x3000, SSP = 0x8000;
+uint32_t handler(int v) { return HANDLER + 16 * (uint32_t)v; }
+
+struct B : Bus {
+    uint8_t m[1 << 20];
+    struct Call {
+        uint32_t a;
+        bool w;
+        int size, fc;
+    };
+    std::vector<Call> log;
+    long dataCalls = 0, failAt = -1; // the data call that fails (1 = the first), once
+    uint32_t failProg = 0;           // the first program fetch of this long word fails
+    int failProgCount = 0;           // ... this many times
+    uint8_t accessStatus = 4;        // CALLM type $01: the access status (4: a change of stack)
+    static bool dataFc(int fc) { return fc == 1 || fc == 5; }
+    void hit(uint32_t a, bool w, int fc, int size) {
+        if (failProgCount && (fc == 2 || fc == 6) && (a & ~3u) == failProg) {
+            failProgCount--;
+            gcpu->busError(a, w, fc);
+        }
+        if (dataFc(fc) && ++dataCalls == failAt) {
+            failAt = -1;
+            gcpu->busError(a, w, fc);
+        }
+        log.push_back({a, w, size, fc});
+    }
+    uint32_t get(uint32_t a, int n) {
+        uint32_t v = 0;
+        for (int i = 0; i < n; i++) v = v << 8 | m[(a + (uint32_t)i) & 0xfffff];
+        return v;
+    }
+    void put(uint32_t a, int n, uint32_t v) {
+        for (int i = n - 1; i >= 0; i--, v >>= 8) m[(a + (uint32_t)i) & 0xfffff] = (uint8_t)v;
+    }
+    uint8_t read8(uint32_t a, int fc) override { return hit(a, false, fc, 1), (uint8_t)get(a, 1); }
+    uint16_t read16(uint32_t a, int fc) override { return hit(a, false, fc, 2), (uint16_t)get(a, 2); }
+    uint32_t read32(uint32_t a, int fc) override { return hit(a, false, fc, 4), get(a, 4); }
+    void write8(uint32_t a, uint8_t v, int fc) override { hit(a, true, fc, 1), put(a, 1, v); }
+    void write16(uint32_t a, uint16_t v, int fc) override { hit(a, true, fc, 2), put(a, 2, v); }
+    void write32(uint32_t a, uint32_t v, int fc) override { hit(a, true, fc, 4), put(a, 4, v); }
+    // The access control hardware of CALLM type $01 (UM 9-18): the current level 0, the status as set
+    bool cpuSpaceRead(uint32_t a, int, uint32_t& v) override {
+        v = a == 0x10004 ? accessStatus : 0;
+        return true;
+    }
+    bool cpuSpaceWrite(uint32_t, int, uint32_t) override { return true; }
+    void w16(uint32_t a, uint16_t v) { put(a, 2, v); }
+    uint16_t r16(uint32_t a) { return (uint16_t)get(a, 2); }
+    uint32_t r32(uint32_t a) { return get(a, 4); }
+};
+B b;
+Cpu cpu(&b);
+
+bool expect(const char* name, const char* what, bool ok) {
+    cases++;
+    if (!ok) {
+        printf("  %s: %s\n", name, what);
+        fails++;
+    }
+    return ok;
+}
+bool check(const char* name, const char* what, uint32_t got, uint32_t want) {
+    cases++;
+    if (got == want) return true;
+    printf("  %s: %s: got %x, want %x\n", name, what, got, want);
+    fails++;
+    return false;
+}
+
+// Memory: data from $20000, a pointer at $21000 to $22000, vectors to handlers of one RTE; the code at `at`
+void setup(const std::vector<uint16_t>& code, uint32_t at = CODE) {
+    memset(b.m, 0, sizeof b.m);
+    for (uint32_t i = 0; i < 0x3000; i++) b.m[0x20000 + i] = (uint8_t)(i * 7 + 3);
+    b.put(0x21000, 4, 0x22000);
+    for (int v = 2; v < 64; v++) {
+        b.put(4 * (uint32_t)v, 4, handler(v));
+        b.w16(handler(v), 0x4e73); // RTE
+    }
+    for (uint32_t a = CODE; a < CODE + 0x100; a += 2) b.w16(a, 0x4e71); // NOP
+    for (size_t i = 0; i < code.size(); i++) b.w16(at + 2 * (uint32_t)i, code[i]);
+    b.failAt = -1;
+    b.failProgCount = 0;
+    b.dataCalls = 0;
+    b.accessStatus = 4;
+    if (!cpu.setModel(Model::M68020)) printf("no 68020\n");
+    ControlRegisters c;
+    cpu.getControlRegisters(c);
+    c.vbr = 0;
+    c.isp = SSP;
+    c.msp = 0x9000;
+    if (!cpu.setControlRegisters(c)) printf("control\n");
+    Registers r;
+    cpu.getRegisters(r);
+    for (int i = 0; i < 8; i++) r.d[i] = 0x11111111u * (uint32_t)(i + 1) ^ 0x80402010u;
+    for (int i = 0; i < 7; i++) r.a[i] = 0x23000 + 0x100 * (uint32_t)i;
+    r.a[0] = 0x20000;
+    r.a[1] = 0x21000;
+    r.usp = 0x7000;
+    r.sr = 0x2700;
+    r.ssp = SSP;
+    r.pc = CODE;
+    r.prefetch[0] = b.r16(CODE);
+    r.prefetch[1] = b.r16(CODE + 2);
+    cpu.setRegisters(r);
+    b.log.clear();
+}
+
+Registers regs() {
+    Registers r;
+    cpu.getRegisters(r);
+    return r;
+}
+
+// The registers (D0-D7, A0-A6, USP, SR, PC) of two runs; SSP only where no frame is left
+bool sameRegs(const char* name, const Registers& x, const Registers& y) {
+    bool ok = x.usp == y.usp && x.sr == y.sr && x.pc == y.pc && x.ssp == y.ssp;
+    for (int i = 0; i < 8; i++) ok = ok && x.d[i] == y.d[i] && (i == 7 || x.a[i] == y.a[i]);
+    if (!expect(name, "registers as in the run without the fault", ok))
+        printf("    got  pc %x sr %04x ssp %x d0 %x d3 %x a0 %x a1 %x\n    want pc %x sr %04x ssp %x d0 %x d3 %x a0 %x a1 "
+               "%x\n",
+               y.pc, y.sr, y.ssp, y.d[0], y.d[3], y.a[0], y.a[1], x.pc, x.sr, x.ssp, x.d[0], x.d[3], x.a[0], x.a[1]);
+    return ok;
+}
+// How often each data read of [lo, hi) is on the Bus
+std::vector<int> readCounts(const std::vector<B::Call>& log, uint32_t lo, uint32_t hi) {
+    std::vector<int> n(hi - lo);
+    for (const B::Call& c : log)
+        if (!c.w && B::dataFc(c.fc) && c.a >= lo && c.a < hi) n[c.a - lo]++;
+    return n;
+}
+
+// ---- MOVEM.L ([A1]),D0-D3: the pointer at $21000, then four long words at $22000 ----
+
+const std::vector<uint16_t> MOVEM_INDIRECT = {0x4cf1, 0x000f, 0x0151};
+
+// A fault on each data read, then RTE with DF set (the read is made again) or cleared by a handler that put the long
+// word into the data input buffer (+$2C, UM 6-25). The end: the registers of the run without the fault, each other
+// read once
+void testMovemData() {
+    setup(MOVEM_INDIRECT);
+    cpu.step();
+    const Registers ref = regs();
+    const std::vector<int> refReads = readCounts(b.log, 0x20000, 0x23000);
+    const long n = b.dataCalls;
+    check("MOVEM.L ([A1]),D0-D3", "data calls", (uint32_t)n, 5);
+    for (long k = 1; k <= n; k++)
+        for (int df = 1; df >= 0; df--) {
+            char name[96];
+            snprintf(name, sizeof name, "MOVEM.L ([A1]),D0-D3, read %ld, DF %s", k, df ? "set" : "cleared");
+            setup(MOVEM_INDIRECT);
+            b.failAt = k;
+            cpu.step();
+            Registers r = regs();
+            const uint32_t sp = r.ssp;
+            if (!check(name, "the bus error handler", r.pc, handler(2))) continue;
+            check(name, "format $B, vector 2", b.r16(sp + 6), 0xb008);
+            check(name, "stacked PC: the instruction", b.r32(sp + 2), CODE);
+            const uint16_t ssw = b.r16(sp + 0x0a);
+            check(name, "SSW: DF, RW, size long, supervisor data", ssw & 0x1ff, 0x145);
+            const uint32_t fault = b.r32(sp + 0x10);
+            check(name, "fault address", fault, k == 1 ? 0x21000u : 0x22000u + 4 * (uint32_t)(k - 2));
+            if (!df) {
+                b.put(sp + 0x2c, 4, b.r32(fault));
+                b.w16(sp + 0x0a, (uint16_t)(ssw & ~0x100));
+            }
+            cpu.step(); // RTE
+            r = regs();
+            sameRegs(name, ref, r);
+            std::vector<int> reads = readCounts(b.log, 0x20000, 0x23000);
+            // (the failed call is not in the log: DF set makes it again, once; DF cleared does not)
+            for (uint32_t a = 0; a < reads.size(); a++)
+                if (reads[a] != refReads[a] - (!df && a == fault - 0x20000)) {
+                    printf("  %s: read of %x %d times\n", name, 0x20000 + a, reads[a]);
+                    fails++;
+                    break;
+                }
+        }
+}
+
+// The run after RTE of a fault in the third transfer fails on its extension word (the full format word at $1004, a
+// stage that the handler leaves to be fetched again): the second $B. Its log still has the pointer and its transfers
+// done; RTE of it completes MOVEM
+void testMovemTwice() {
+    const char* name = "MOVEM.L ([A1]),D0-D3, a fault in the run after RTE";
+    setup(MOVEM_INDIRECT);
+    cpu.step();
+    const Registers ref = regs();
+    setup(MOVEM_INDIRECT);
+    b.failAt = 4; // D2
+    cpu.step();
+    Registers r = regs();
+    if (!check(name, "the first $B", r.pc, handler(2))) return;
+    const uint32_t first = r.ssp;
+    check(name, "first frame: MOVEM, kind 4", b.r16(first + 8) & 7, 4);
+    b.log.clear();
+    b.failProg = 0x1004;
+    b.failProgCount = 1;
+    cpu.step(); // RTE: the run again fails on the long word at $1004
+    r = regs();
+    if (!check(name, "the second $B", r.pc, handler(2))) return;
+    const uint32_t sp = r.ssp;
+    check(name, "second frame: format $B, vector 2", b.r16(sp + 6), 0xb008);
+    check(name, "second frame: stacked PC", b.r32(sp + 2), CODE);
+    // The faulted transfer of the first frame is not reached yet: the second keeps it, DF and its fault address
+    // (README: a fetch in a run by RTE of $B)
+    check(name, "second frame: SSW FC, RC, RB, DF", b.r16(sp + 0x0a) & 0xf100, 0xb100);
+    check(name, "second frame: the fault address of the first", b.r32(sp + 0x10), 0x22008);
+    check(name, "second frame: MOVEM, kind 4", b.r16(sp + 8) & 7, 4);
+    check(name, "second frame at the place of the first", sp, first);
+    const std::vector<int> reads = readCounts(b.log, 0x20000, 0x23000);
+    int made = 0;
+    for (int x : reads) made += x;
+    check(name, "no operand read before the failed fetch", (uint32_t)made, 0);
+    b.log.clear();
+    cpu.step(); // RTE
+    r = regs();
+    sameRegs(name, ref, r);
+    const std::vector<int> after = readCounts(b.log, 0x20000, 0x23000);
+    check(name, "then the pointer is not read again", (uint32_t)after[0x1000], 0);
+    for (uint32_t a = 0x2000; a < 0x2008; a++) check(name, "nor D0 and D1", (uint32_t)after[a], 0);
+    check(name, "D2 is read again", (uint32_t)after[0x2008], 1);
+    check(name, "and D3", (uint32_t)after[0x200c], 1);
+}
+
+// MOVEM at $1000 to $1005, NOPs after it. The long word at $1008 fails when MOVEM fetches the word after its next
+// opcode: the fetch is deferred, MOVEM runs again with its reads from the log, and the fault is taken where the word
+// is used: as the opcode after the NOP at $1006, $A at the boundary (UM 6-22), stacked PC $1008, FC, RC and RB
+void testMovemDeferred() {
+    const char* name = "MOVEM.L ([A1]),D0-D3, deferred fetch";
+    setup(MOVEM_INDIRECT);
+    cpu.step();
+    cpu.step();
+    cpu.step();
+    const Registers ref = regs();
+    const std::vector<int> refReads = readCounts(b.log, 0x20000, 0x23000);
+    setup(MOVEM_INDIRECT);
+    b.failProg = 0x1008;
+    b.failProgCount = 1;
+    cpu.step(); // MOVEM
+    Registers r = regs();
+    check(name, "no exception after MOVEM", r.pc, 0x1006);
+    check(name, "D3", r.d[3], ref.d[3]);
+    check(name, "the pointer", r.a[1], ref.a[1]);
+    CpuState st;
+    cpu.saveState(st);
+    check(name, "the mark of $1008", st.failedFetch, 0x100b);
+    const std::vector<int> reads = readCounts(b.log, 0x20000, 0x23000);
+    for (uint32_t a = 0; a < reads.size(); a++)
+        if (reads[a] != refReads[a]) {
+            printf("  %s: read of %x %d times, want %d\n", name, 0x20000 + a, reads[a], refReads[a]);
+            fails++;
+            break;
+        }
+    cpu.step(); // NOP at $1006, then the opcode at $1008
+    r = regs();
+    if (check(name, "the bus error handler", r.pc, handler(2))) {
+        check(name, "format $A, vector 2", b.r16(r.ssp + 6), 0xa008);
+        check(name, "stacked PC", b.r32(r.ssp + 2), 0x1008);
+        check(name, "SSW: FC, RC, RB", b.r16(r.ssp + 0x0a), 0xb000);
+    }
+    cpu.step(); // RTE
+    cpu.step(); // NOP at $1008
+    sameRegs(name, ref, regs());
+}
+
+// Two marks from loadState(): $1004 (the word after the opcode at $1002) and $2000. BRA.S at $1002 to $1010, whose
+// fetch fails: a third failed fetch is taken at once, $B with FC and RC (README: at most two marks). RTE runs BRA
+// again
+void testThirdMark() {
+    const char* name = "a third failed fetch";
+    const std::vector<uint16_t> code = {0x4e71, 0x600c};
+    setup(code);
+    cpu.step();
+    cpu.step();
+    const Registers ref = regs();
+    check(name, "the reference: BRA to $1010", ref.pc, 0x1010);
+    setup(code);
+    cpu.step(); // NOP
+    CpuState st;
+    cpu.saveState(st);
+    st.failedFetch = 0x1007;     // $1004, supervisor program
+    st.failedFetchNext = 0x2007; // $2004
+    if (!expect(name, "loadState() with two marks", cpu.loadState(st))) return;
+    b.failProg = 0x1010;
+    b.failProgCount = 1;
+    cpu.step(); // BRA
+    Registers r = regs();
+    if (!check(name, "the bus error handler at once", r.pc, handler(2))) return;
+    const uint32_t sp = r.ssp;
+    check(name, "format $B, vector 2", b.r16(sp + 6), 0xb008);
+    check(name, "stacked PC: BRA", b.r32(sp + 2), 0x1002);
+    check(name, "SSW: FC, RC, RB, no DF", b.r16(sp + 0x0a) & 0xf100, 0xb000);
+    check(name, "kind 0: an instruction", b.r16(sp + 8) & 7, 0);
+    cpu.saveState(st);
+    check(name, "no mark left", st.failedFetch | st.failedFetchNext, 0);
+    cpu.step(); // RTE: BRA again
+    sameRegs(name, ref, regs());
+}
+
+// MOVE.L (d8,A0,D1.W),D0 or MOVE.L (d16,A1),(d8,A0,D1.W) at $1002: a fault on the data access, then the handler
+// clears RC or RB and puts a reserved extension word (full format, bit 3 set) into the stage image. The run after
+// RTE: the next long word fails on its fetch (deferred), then the reserved word is the illegal instruction exception
+// (vector 4, stacked PC the instruction). The images were for that run only (README): when the handler of vector 4
+// returns, the instruction fetches its words from memory and completes
+void testImages() {
+    struct Case {
+        const char* name;
+        std::vector<uint16_t> code;
+        bool stageB; // the image of stage B ($1006), else of stage C ($1004)
+        uint32_t fail; // the long word whose fetch fails in the run after RTE
+    };
+    const Case cs[] = {
+        {"stage C image", {0x4e71, 0x2030, 0x1000}, false, 0x1008},
+        {"stage C image, no failed fetch", {0x4e71, 0x2030, 0x1000}, false, 0},
+        {"stage B image", {0x4e71, 0x21a9, 0x0010, 0x1000}, true, 0x1008},
+    };
+    for (const Case& t : cs) {
+        char name[96];
+        snprintf(name, sizeof name, "images: %s", t.name);
+        setup(t.code);
+        cpu.step();
+        cpu.step();
+        const Registers ref = regs();
+        const std::vector<uint8_t> refMem(b.m + 0x20000, b.m + 0x30000);
+        setup(t.code);
+        cpu.step(); // NOP
+        b.failAt = b.dataCalls + 1;
+        cpu.step();
+        Registers r = regs();
+        if (!check(name, "the first $B", r.pc, handler(2))) continue;
+        const uint32_t sp = r.ssp;
+        const uint16_t ssw = b.r16(sp + 0x0a);
+        b.w16(sp + 0x0a, (uint16_t)(ssw & ~(t.stageB ? 0x1000 : 0x2000)));
+        b.w16(sp + (t.stageB ? 0x0e : 0x0c), 0x0118); // full format, bit 3: reserved
+        b.failProg = t.fail;
+        b.failProgCount = t.fail != 0;
+        cpu.step(); // RTE: the run again
+        r = regs();
+        if (!check(name, "illegal instruction", r.pc, handler(4))) continue;
+        check(name, "stacked SR", b.r16(r.ssp), 0x2700);
+        check(name, "stacked PC: the instruction", b.r32(r.ssp + 2), 0x1002);
+        check(name, "format $0, vector 4", b.r16(r.ssp + 6), 0x0010);
+        check(name, "the frame at the SSP of the start", r.ssp, SSP - 8);
+        cpu.step(); // RTE of vector 4: the instruction again, its words from memory
+        cpu.step();
+        r = regs();
+        check(name, "the instruction completed", r.pc, ref.pc);
+        check(name, "D0", r.d[0], ref.d[0]);
+        size_t i = 0;
+        while (i < refMem.size() && b.m[0x20000 + i] == refMem[i]) i++;
+        if (!check(name, "memory as in the run without the fault: first difference", 0x20000 + (uint32_t)i,
+                   0x20000 + (uint32_t)refMem.size()))
+            printf("    %02x, want %02x\n", b.m[0x20000 + i], refMem[i]);
+        check(name, "SSP", r.ssp, ref.ssp);
+    }
+}
+
+// ---- CALLM (A0) with a change of stack: type $01, opt 000, access status 4 (UM 9-17 to 9-19) ----
+
+// The descriptor at $20000: type $01, the entry at $1100 (D7 gets the data pointer), the new stack at $9800. The
+// arguments are copied a byte at a time: with `count` of them more reads than the log has
+void callmSetup(uint8_t count) {
+    setup({0x06d0, count});
+    b.put(0x20000, 4, 0x01000000);
+    b.put(0x20004, 4, 0x1100);
+    b.put(0x20008, 4, 0x12345678);
+    b.put(0x2000c, 4, 0x9800);
+    b.w16(0x1100, 0x7000);
+    for (uint32_t a = 0x1102; a < 0x1120; a += 2) b.w16(a, 0x4e71);
+    for (uint32_t i = 0; i < 256; i++) b.m[SSP + i] = (uint8_t)(0xa0 + i);
+}
+
+// A fault on a read late in the copy: the log does not fit, kind 2. RTE of it is the format error (vector 14, frame
+// $0, stacked PC CALLM; README), below the $B frame
+void testCallmData() {
+    const char* name = "CALLM, 20 bytes of arguments, a fault in the copy";
+    callmSetup(20);
+    cpu.step();
+    const Registers ref = regs();
+    if (!check(name, "the reference: the module's entry", ref.pc, 0x1102)) return;
+    check(name, "the reference: D7", ref.d[7], 0x12345678);
+    callmSetup(20);
+    b.failAt = 34; // head, entry, data, the byte at SP, the new SP, then a read and a write for each byte: the 15th
+    cpu.step();
+    Registers r = regs();
+    if (!check(name, "the bus error handler", r.pc, handler(2))) return;
+    const uint32_t sp = r.ssp;
+    check(name, "format $B, vector 2", b.r16(sp + 6), 0xb008);
+    check(name, "stacked PC: CALLM", b.r32(sp + 2), CODE);
+    check(name, "fault address: the 15th byte", b.r32(sp + 0x10), SSP + 14);
+    check(name, "kind 2: the log does not fit", b.r16(sp + 8) & 7, 2);
+    check(name, "SP at the start", r.ssp + 92, SSP);
+    cpu.step(); // RTE: the format error
+    r = regs();
+    if (!check(name, "RTE: the format error", r.pc, handler(14))) return;
+    check(name, "format $0, vector 14", b.r16(r.ssp + 6), 0x0038);
+    check(name, "below the $B frame", r.ssp, sp - 8);
+}
+
+// The long word at $1104 fails on its fetch after a copy of `count` bytes (the module's code: NOPs from $1102): the
+// fetch is deferred (UM 5-55), and the fault comes when the opcode at $1104 is used, after the NOP at $1102: $A at
+// the boundary, stacked PC $1104 (UM 6-22). Each read of CALLM is made once
+void testCallmFetch(uint8_t count) {
+    char name[96];
+    snprintf(name, sizeof name, "CALLM, %u bytes of arguments, the module's code fails", count);
+    callmSetup(count);
+    cpu.step();
+    const Registers ref = regs();
+    const std::vector<int> refReads = readCounts(b.log, 0, 0x30000);
+    callmSetup(count);
+    b.failProg = 0x1104;
+    b.failProgCount = 1;
+    cpu.step(); // CALLM
+    Registers r = regs();
+    if (!check(name, "no exception after CALLM", r.pc, ref.pc)) return;
+    check(name, "D7", r.d[7], ref.d[7]);
+    check(name, "SSP", r.ssp, ref.ssp);
+    const std::vector<int> reads = readCounts(b.log, 0, 0x30000);
+    for (uint32_t a = 0; a < reads.size(); a++)
+        if (reads[a] != refReads[a]) {
+            printf("  %s: read of %x %d times, want %d\n", name, a, reads[a], refReads[a]);
+            fails++;
+            break;
+        }
+    cpu.step(); // NOP at $1102, then the opcode at $1104
+    r = regs();
+    if (!check(name, "the bus error handler, $A", r.pc, handler(2))) return;
+    check(name, "format $A, vector 2", b.r16(r.ssp + 6), 0xa008);
+    check(name, "stacked PC", b.r32(r.ssp + 2), 0x1104);
+}
+
+} // namespace
+
+int main() {
+    gcpu = &cpu;
+    if (!Cpu::modelAvailable(Model::M68020)) {
+        printf("m68020 fault_gaps_test: no 68020 in this build\n");
+        return 0;
+    }
+    testMovemData();
+    testMovemTwice();
+    testMovemDeferred();
+    testThirdMark();
+    testImages();
+    testCallmData();
+    testCallmFetch(20);
+    testCallmFetch(40);
+    printf("m68020 fault_gaps_test: %s (%d cases, %d failures)\n", fails ? "FAIL" : "PASS", cases, fails);
+    return fails != 0;
+}
