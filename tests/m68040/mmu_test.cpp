@@ -1035,6 +1035,31 @@ void testMovecFetch() {
     check("PC", now.pc, kCode + 6);
 }
 
+// A PC relative operand is data: the data TTRs and the data ATC translate it, not those of its
+// instruction (UM 3-30)
+void testPcRelative() {
+    for (int kind = 0; kind < 2; kind++) {
+        cases++;
+        begin(kind ? "PC relative operand through a data TTR" : "PC relative operand through the tables");
+        map(kCode + 0x102, 5, 0x55a26009, 0xb, 0xb);
+        t.bus.ram.put(0x55a26102, 4, 0x11223344);
+        t.bus.ram.put(kCode + 0x102, 4, 0x55667788);
+        m68k::Mmu040Registers r = t.registers();
+        r.dtt0 = kind ? 0x0000a000 : 0; // logical addresses $00xxxxxx, supervisor
+        r.dtt1 = 0;
+        t.set(r);
+        t.both(kCode, 4, 0x223a0100); // MOVE.L ($100,PC),D1
+        t.load();
+        t.clear();
+        t.cpu.step();
+        m68k::Registers now;
+        t.cpu.getRegisters(now);
+        check("D1", now.d[1], kind ? 0x55667788 : 0x11223344);
+        check("table accesses", t.bus.walk.size(), kind ? 0 : 3);
+        check("function code", t.bus.bytes.count(ByteAccess{kind ? kCode + 0x102 : 0x55a26102, false, 5}), 1);
+    }
+}
+
 // Exception processing goes through the data MMU: a frame that cannot be written gives an access error, and one of the
 // access error itself stops the processor (UM 8-7)
 void testStack() {
@@ -1654,6 +1679,7 @@ int main(int argc, char** argv) {
         testKeptEntries();
         testFetch();
         testMovecFetch();
+        testPcRelative();
         testStack();
         testPrivilege();
         testLongOperands();
