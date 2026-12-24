@@ -17,17 +17,23 @@
 // - Effective addresses with an immediate that have no row, or only one whose label is misprinted, take the row without
 //   the immediate and that of the immediate with Dn.
 // - The format error of RTE with a format that the MC68020 does not have: 3 clocks for each bus cycle, and nothing for
-//   a BKPT that gave the RTE.
+//   a BKPT that gave the RTE. The same for one behind a throwaway frame, whose cycles count in the same way.
+// - A coprocessor instruction: 3 clocks for each of its bus cycles, those in CPU space, those that continue it after a
+//   null primitive or an RTE, and those of an exception that it takes, included.
+// - The row RTE (Throwaway) has a worst case of 23 clocks more, but no prefetches: they are part of what the prefetches
+//   of the second frame's row share, so that the worst case of both is the manual's.
 //
 // Where the manual has two rows for the same thing, (d16,An,Xn) and (d16,B) with B = An + Xn, both are accepted.
 //
 // Not tested:
 // - The worst case where the table has less than for the cache case (MOVE #,<ea> and some of MOVE to ([B],I))
 // - CMPI and BTST #,<ea> with the PC: the rows of 8.2.2 contradict each other
-// - RTE of other frames than format $0, but for the format error of those that no MC68020 has
+// - RTE of the frames $A and $B, which the core does not have yet (#40)
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+
+#include <initializer_list>
 
 #include "timing_tables.h"
 #include "yac68k/m68k.h"
@@ -75,14 +81,39 @@ public:
             v = (uint32_t)moduleStatus;
             return true;
         }
+        if (a >= 0x20000) return coprocessorRead(a & 0x1f, v);
         v = (uint32_t)answer;
         return answer >= 0;
     }
-    bool cpuSpaceWrite(uint32_t a, int, uint32_t) override {
+    bool cpuSpaceWrite(uint32_t a, int, uint32_t v) override {
         clock();
         spaceCalls++;
-        return a < 0x20000; // no coprocessor (CPU space type 2, UM20 7.2) answers
+        if (a >= 0x20000 && (a & 0x1f) == 0x06) format = v;
+        return a < 0x20000 || script; // CPU space type 2 (UM 7.2)
     }
+
+    // A coprocessor, if script is not null: it answers with these words when the response register is read, then with
+    // "null, done". The save and restore registers give the format word $xx04: a state frame of one long word
+    const uint16_t* script = nullptr;
+    int scriptLength = 0, scriptAt = 0;
+    uint32_t format = 0;
+    bool coprocessorRead(uint32_t reg, uint32_t& v) {
+        switch (reg) {
+        case 0x00: v = scriptAt < scriptLength ? script[scriptAt++] : 0x0802u; break; // response
+        case 0x04: v = 0x1804; break;                                                 // save
+        case 0x06: v = format; break;                                                 // restore
+        default: v = 0;
+        }
+        return script != nullptr;
+    }
+
+    int acknowledged = 0; // interrupt acknowledge cycles
+    int interruptAck(int) override {
+        clock();
+        acknowledged++;
+        return -1;
+    }
+    int spaceCycles() const { return spaceCalls + acknowledged; }
 
     bool pcOperands = false; // the instruction reads operands in program space
     // Instruction fetches are whole long words (UM 8-2). Operands in program space are not among the code
@@ -133,7 +164,8 @@ public:
     void write8(uint32_t a, uint8_t v, int) override { out(a, 1, v); }
     void write16(uint32_t a, uint16_t v, int) override { out(a, 2, v); }
     void write32(uint32_t a, uint32_t v, int) override { out(a, 4, v); }
-    int portWidth(uint32_t, int) override { return 32; }
+    int stackPort = 32; // the port width of the stack, for more bus cycles than the tables have
+    int portWidth(uint32_t a, int) override { return a >= STACK - 0x400 && a < DATA - 0x100 ? stackPort : 32; }
 };
 uint8_t Bus::mem[0x20000];
 
@@ -215,7 +247,7 @@ int addEa(Code& c, int form, int reg, int variant, uint32_t at) { // returns the
 
 struct State {
     m68k::Registers r;
-    uint32_t stack[6]; // on the stack
+    uint32_t stack[20]; // on the stack
     int stackCount;
     uint32_t data; // all of the memory from DATA - 4 to DATA + 0x400
 };
@@ -276,7 +308,7 @@ Result measure(const char* name, const Code& code, const State& s, bool cache, i
         cpu.setRegisters(r);
         for (int i = 0; i < 2 + shift; i++) cpu.step();
         cpu.setIPL(level);
-        bus.program = bus.data = bus.spaceCalls = 0;
+        bus.program = bus.data = bus.spaceCalls = bus.acknowledged = bus.scriptAt = 0;
         const uint64_t start = cpu.cycles();
         bus.start = start;
         bus.waits = waits;
@@ -831,7 +863,7 @@ Rows operator+(const Rows& a, const Rows& b) { return Rows(sum(a.cache, b.cache)
 void testUnit(const char* name, const Code& code, const State& s, const Rows& rows, int level = 0) {
     const Time& t = rows.cache;
     const Result r = measure(name, code, s, true, 0, NOTHING, 0, level);
-    const int data = r.data + bus.spaceCalls;
+    const int data = r.data + bus.spaceCycles();
     const int want = t.clocks + 3 * larger(0, data - t.reads - t.writes);
     expect(r.program == 0, name, "program cycles from the cache", r.program);
     expect(r.clocks == want, name, "clocks, cache case", r.clocks, want);
@@ -844,6 +876,35 @@ void testUnit(const char* name, const Code& code, const State& s, const Rows& ro
         expect(u.program > 0, name, "no program cycles without the cache");
         expect(u.clocks >= least && u.clocks <= most, name, "clocks without the cache", u.clocks, least);
     }
+    runs++;
+}
+
+// An instruction with a trace bit in `sr`, from the cache: after `skip` steps, its `own` clocks and, if it goes to the
+// handler, the row of the trace. In the same step as the instruction or in one of its own
+void testTraced(const char* name, const Code& code, uint16_t sr, int skip, int own, uint32_t pc) {
+    measure(name, code, usual(), true, 0, NOTHING, 0); // sets the memory and fills the cache
+    m68k::Registers now;
+    int clocks = 0;
+    for (int pass = 0; pass < 2; pass++) { // the first one brings the handler into the cache
+        m68k::Registers r = usual().r;
+        r.pc = CODE + 4;
+        r.sr = sr;
+        r.prefetch[0] = code.w[0];
+        r.prefetch[1] = code.n > 1 ? code.w[1] : NOP;
+        cpu.setRegisters(r);
+        bus.scriptAt = 0;
+        for (int i = 0; i < skip; i++) cpu.step();
+        bus.data = bus.program = bus.spaceCalls = 0;
+        clocks = cpu.step();
+        cpu.getRegisters(now);
+        if (pc == HANDLER && now.pc != HANDLER) clocks += cpu.step();
+        cpu.getRegisters(now);
+    }
+    expect(now.pc == pc, name, "PC", (long)now.pc, (long)pc);
+    expect(bus.program == 0, name, "program cycles from the cache", bus.program);
+    const Time t = find("Trace")->cache;
+    const int want = own + (pc == HANDLER ? t.clocks + 3 * larger(0, bus.data - t.reads - t.writes) : 0);
+    expect(clocks == want, name, "clocks", clocks, want);
     runs++;
 }
 
@@ -913,9 +974,6 @@ void testUnits() {
         }
         bus.answer = -1;
     }
-
-    // Line F without a coprocessor: nothing answers its first cycle in CPU space
-    testUnit("line F, no coprocessor", Code().add(0xf200).add(0), s, find("F-Line Trap"));
 
     // CALLM and RTM of type $01. The descriptor (UM 9-15) and the module frame (9-17) are on the stack, at (A0) too
     for (int kind = 0; kind < 4; kind++) { // no change of stack; a change, without and with a copy of 4 bytes; RTM
@@ -992,6 +1050,14 @@ void testUnits() {
         runs++;
     }
 
+    // T0: a trace only after a change of flow (UM 6-10)
+    for (int branch = 0; branch < 2; branch++) {
+        const char* const name = branch ? "BRA under T0" : "NOP under T0";
+        const int own = find(branch ? "Bcc (Taken)" : "NOP")->cache.clocks;
+        testTraced(name, branch ? Code().add(0x6000 | (TARGET - (CODE + 6))) : nop, 0x6700, 0, own,
+                   branch ? HANDLER : CODE + 6);
+    }
+
     // STOP, and an interrupt that ends it
     {
         const char* const name = "STOP, then an interrupt";
@@ -1032,6 +1098,253 @@ void testUnits() {
         bus.clock();
         runs++;
     }
+}
+
+// The stack on ports of 32, 16 and 8 bits, and at an address that is not a multiple of 4: the bus cycles beyond those
+// of the row, 3 clocks each. The acknowledge cycle is one of the two reads of an interrupt (UM 8-39)
+void testStacking() {
+    const Code nop = Code().add(NOP);
+    static const uint16_t words[] = {0xf200, 0xf440, 0xf048, 0xf27a, 0xf280, 0xf2c0, 0xf310, 0xf350, // types 0 to 5
+                                     0xf380, 0xf3c0, 0xf3ff, 0xf308}; // no instruction, so not even a bus cycle
+    static const int ports[] = {32, 16, 8};
+    for (int port : ports)
+        for (uint32_t low = 0; low < 4; low += 2) {
+            bus.stackPort = port;
+            char name[80];
+            State s = usual();
+            s.r.ssp -= 0x100 - low;
+            static const uint32_t levels[] = {1, 3, 7};
+            for (uint32_t level : levels) {
+                snprintf(name, sizeof name, "interrupt %d, I stack, %d-bit port, SP + %d", (int)level, port, (int)low);
+                s.r.sr = 0x2000;
+                testUnit(name, nop, s, find("Interrupt (I-Stack)"), (int)level);
+                expect(bus.acknowledged == 1, name, "acknowledge cycles", bus.acknowledged, 1);
+                // The master stack too: only its row and the cycles are of interest, not where it is
+                snprintf(name, sizeof name, "interrupt %d, M stack, %d-bit port, SP + %d", (int)level, port, (int)low);
+                s.r.sr = 0x3000;
+                testUnit(name, nop, s, find("Interrupt (M-Stack)"), (int)level);
+                expect(bus.acknowledged == 1, name, "acknowledge cycles", bus.acknowledged, 1);
+            }
+            s.r.sr = 0x2700;
+            snprintf(name, sizeof name, "TRAP #1, %d-bit port, SP + %d", port, (int)low);
+            testUnit(name, Code().add(0x4e41), s, find("TRAP #n"));
+            // Line F without a coprocessor, whether its first access is made and not answered, or never made
+            for (uint32_t w : words) {
+                snprintf(name, sizeof name, "line F %04x, no answer, %d-bit port, SP + %d", (unsigned)w, port,
+                         (int)low);
+                testUnit(name, Code().add(w).add(0).add(0), s, find("F-Line Trap"));
+                expect(bus.spaceCalls == ((w >> 6 & 7) >= 6 || w == 0xf308 ? 0 : 1), name, "cycles in CPU space",
+                       bus.spaceCalls);
+                m68k::Registers now;
+                cpu.getRegisters(now);
+                expect(now.pc == HANDLER, name, "no exception", (long)now.pc, HANDLER);
+            }
+        }
+    bus.stackPort = 32;
+}
+
+// RTE of the frames $0, $1 and $2, one behind the other on the same stack. "RTE (Throwaway)": "*Add the time for RTE on
+// second stack frame" (UM 8-40)
+void testRte() {
+    // A ninth throwaway frame is a format error (README)
+    static const int kinds[][10] = {{0, -1}, {2, -1}, {1, 0, -1}, {1, 2, -1}, {1, 1, 0, -1}, {1, 3, -1}, {1, 15, -1},
+                                    {1, 1, 1, 1, 1, 1, 1, 1, 0, -1}, {1, 1, 1, 1, 1, 1, 1, 1, 1, -1}};
+    static const int ports[] = {32, 16, 8};
+    for (const auto& k : kinds)
+        for (int port : ports) {
+            State s = usual();
+            s.r.ssp -= 0x100;
+            const Time none = {0, 0, 0, 0};
+            Rows want(none, none);
+            bool error = false;
+            char name[80] = "RTE of format";
+            for (int i = 0; k[i] >= 0; i++) {
+                s.stack[s.stackCount++] = 0x27000000 | TARGET >> 16;
+                s.stack[s.stackCount++] = TARGET << 16 | (uint32_t)k[i] << 12 | 0x20;
+                if (k[i] == 2) s.stack[s.stackCount++] = CODE;
+                const size_t n = strlen(name);
+                snprintf(name + n, sizeof name - n, " $%x", (unsigned)k[i]);
+                if (k[i] == 1) {
+                    want = want + find("RTE (Throwaway)*");
+                    error = i == 8;
+                } else if (k[i] < 3) {
+                    want = want + find(k[i] ? "RTE (Six Word)" : "RTE (Normal)");
+                } else {
+                    error = true;
+                }
+            }
+            const size_t n = strlen(name);
+            snprintf(name + n, sizeof name - n, ", %d-bit port", port);
+            bus.stackPort = port;
+            m68k::Registers now;
+            if (!error) {
+                testUnit(name, Code().add(0x4e73), s, want);
+                cpu.getRegisters(now);
+                expect(now.pc == TARGET, name, "PC", (long)now.pc, TARGET);
+                continue;
+            }
+            const Result r = measure(name, Code().add(0x4e73), s, true, 0, NOTHING, 0);
+            cpu.getRegisters(now);
+            expect(now.pc == HANDLER, name, "no format error", (long)now.pc, HANDLER);
+            expect(r.clocks == 3 * r.data, name, "clocks", r.clocks, 3 * r.data);
+            runs++;
+        }
+    bus.stackPort = 32;
+}
+
+// 3 clocks for each bus cycle, `space` of them in CPU space, for one step(). `pc`: where it goes on
+void testCoprocessorStep(const char* name, const Code& code, const State& s, std::initializer_list<uint16_t> script,
+                         int space, uint32_t pc) {
+    static uint16_t words[8];
+    int n = 0;
+    for (uint16_t w : script) words[n++] = w;
+    bus.script = words;
+    bus.scriptLength = n;
+    for (int k = 0; k < 4; k++) { // from the cache; with 5 waits; without the cache, at an even and an odd word
+        const Result r = measure(name, code, s, k < 2, k == 3, NOTHING, k == 1 ? 5 : 0);
+        const int cycles = r.data + r.program + bus.spaceCycles();
+        const int want = 3 * cycles + (k == 1 ? 5 * (r.data + r.program) : 0);
+        expect(r.clocks == want, name, k == 1 ? "clocks with 5 waits" : k ? "clocks without the cache" : "clocks",
+               r.clocks, want);
+        if (k < 2) expect(r.program == 0, name, "program cycles from the cache", r.program);
+        expect(bus.spaceCycles() == space, name, "cycles in CPU space", bus.spaceCycles(), space);
+        m68k::Registers now;
+        cpu.getRegisters(now);
+        const uint32_t to = pc == HANDLER ? pc : pc + (k == 3 ? 2 : 0); // a branch is relative to the PC
+        expect(now.pc == to, name, "PC", (long)now.pc, (long)to);
+    }
+    bus.script = nullptr;
+    runs++;
+}
+
+// The coprocessor interface has no rows in section 8 (README). The primitives: UM 7.4
+void testCoprocessor() {
+    const State s = usual();
+    const uint32_t at = CODE + 4, there = TARGET - (at + 2);
+    testCoprocessorStep("cpGEN", Code().add(0xf200).add(0), s, {0x0802}, 2, at + 4);
+    testCoprocessorStep("cpGEN, (A0) to the coprocessor", Code().add(0xf210).add(0), s, {0x9504, 0x0802}, 4, at + 4);
+    testCoprocessorStep("cpGEN, 12 bytes from the coprocessor", Code().add(0xf210).add(0), s, {0xb20c, 0x0802}, 6,
+                        at + 4);
+    testCoprocessorStep("cpGEN, null with CA: the step ends", Code().add(0xf200).add(0), s, {0x8900}, 2, at);
+    testCoprocessorStep("cpBcc, not taken", Code().add(0xf280).add(there), s, {0x0800}, 2, at + 4);
+    testCoprocessorStep("cpBcc, taken", Code().add(0xf280).add(there), s, {0x0801}, 2, TARGET);
+    testCoprocessorStep("cpBcc.L, taken", Code().add(0xf2c0).addLong(there), s, {0x0801}, 2, TARGET);
+    testCoprocessorStep("cpScc (A0)", Code().add(0xf250).add(0), s, {0x0801}, 2, at + 4);
+    testCoprocessorStep("cpDBcc, branches", Code().add(0xf249).add(0).add(there - 2), s, {0x0800}, 2, TARGET);
+    testCoprocessorStep("cpTRAPcc, no trap", Code().add(0xf27c).add(0), s, {0x0800}, 2, at + 4);
+    testCoprocessorStep("cpTRAPcc, trap", Code().add(0xf27c).add(0), s, {0x0801}, 2, HANDLER);
+    testCoprocessorStep("cpSAVE (A0)", Code().add(0xf310), s, {}, 2, at + 2);
+    // FILL has no valid format word: one of 4 bytes. The word is written and read back, then the operand is written
+    State t = s;
+    t.data = 0x18041804;
+    testCoprocessorStep("cpRESTORE (A0)", Code().add(0xf350), t, {}, 3, at + 2);
+    // Exceptions: pre-instruction, with an acknowledge in the control register, and a primitive that does not exist
+    // (protocol violation), without (UM 7-53)
+    testCoprocessorStep("cpGEN, pre-instruction exception", Code().add(0xf200).add(0), s, {0x1c30}, 3, HANDLER);
+    testCoprocessorStep("cpGEN, protocol violation", Code().add(0xf200).add(0), s, {0x0000}, 2, HANDLER);
+    const int stackPorts[] = {16, 8};
+    for (int port : stackPorts) {
+        bus.stackPort = port;
+        testCoprocessorStep("cpGEN, pre-instruction exception, narrow stack", Code().add(0xf200).add(0), s, {0x1c30}, 3,
+                            HANDLER);
+    }
+
+    // The steps after the first one. An instruction that waits reads the response register again: 3 clocks
+    static const uint16_t waiting[] = {0x8900, 0x8900, 0x0802};
+    bus.script = waiting;
+    bus.scriptLength = 3;
+    const Code general = Code().add(0xf200).add(0);
+    {
+        const char* const name = "cpGEN that waits, the next steps";
+        for (int cache = 0; cache < 2; cache++) {
+            measure(name, general, s, cache != 0, 0, NOTHING, 0);
+            m68k::Registers now;
+            for (int i = 0; i < 2; i++) {
+                bus.data = bus.program = bus.spaceCalls = 0;
+                const int clocks = cpu.step(), cycles = bus.data + bus.program + bus.spaceCalls;
+                expect(bus.spaceCalls == 1, name, "cycles in CPU space", bus.spaceCalls, 1);
+                expect(clocks == 3 * cycles, name, "clocks", clocks, 3 * cycles);
+                cpu.getRegisters(now);
+                expect(now.pc == (i ? at + 4 : at), name, "PC", (long)now.pc, (long)(i ? at + 4 : at));
+            }
+            runs++;
+        }
+    }
+    // Traced: the step that ends the instruction, then the trace with its row
+    {
+        static const uint16_t twice[] = {0x8900, 0x0802};
+        bus.script = twice;
+        bus.scriptLength = 2;
+        testTraced("cpGEN that waits, T1", general, 0xa700, 1, 3, HANDLER);
+        bus.scriptLength = 0;
+        testTraced("cpGEN, T1", general, 0xa700, 0, 6, HANDLER);
+        bus.script = waiting;
+        bus.scriptLength = 3;
+    }
+    // An interrupt in between, with frame $9: the row of an interrupt and the cycles beyond it. Then the RTE, with its
+    // row, and the instruction that goes on with 3 clocks for the response, in the same step or in the next
+    for (int port = 32; port >= 8; port /= 2)
+        for (int throwaway = 0; throwaway < 2; throwaway++) {
+            char name[80];
+            snprintf(name, sizeof name, "frame $9, %d-bit port%s", port, throwaway ? ", a throwaway frame" : "");
+            State u = usual();
+            u.r.sr = 0x2000;
+            u.r.ssp -= 0x100;
+            bus.stackPort = port;
+            int least = 0, clocks = 0, cycles = 0, space = 0;
+            m68k::Registers now;
+            for (int pass = 0; pass < 2; pass++) { // the second one has the handler in the cache
+                if (!pass) {
+                    measure(name, general, u, true, 0, NOTHING, 0);
+                } else { // again, without clearing the cache
+                    m68k::Registers r = u.r;
+                    r.pc = at;
+                    r.prefetch[0] = 0xf200;
+                    r.prefetch[1] = 0;
+                    cpu.setRegisters(r);
+                    bus.scriptAt = 0;
+                    cpu.step();
+                }
+                bus.put16(HANDLER, 0x4e73);
+                bus.data = bus.program = bus.spaceCalls = bus.acknowledged = 0;
+                cpu.setIPL(3);
+                clocks = cpu.step();
+                cpu.setIPL(0);
+                cpu.getRegisters(now);
+                expect(now.pc == HANDLER, name, "no interrupt", (long)now.pc, HANDLER);
+                expect(bus.mem[now.ssp + 6] == 0x90, name, "not a frame $9", bus.mem[now.ssp + 6], 0x90);
+                cycles = bus.data + bus.spaceCycles();
+                least = find("Interrupt (I-Stack)")->cache.clocks + 3 * larger(0, cycles - 6);
+                if (pass) expect(clocks == least, name, "clocks of the interrupt", clocks, least);
+                if (throwaway) { // below the frame $9
+                    now.ssp -= 8;
+                    bus.put32(now.ssp, 0x20000000);
+                    bus.put32(now.ssp + 4, 0x0000106c);
+                    now.prefetch[0] = 0x4e73;
+                    cpu.setRegisters(now);
+                }
+                bus.scriptAt = 2; // done
+                bus.data = bus.program = bus.spaceCalls = 0;
+                clocks = 0;
+                for (int i = 0; i < 2; i++) {
+                    clocks += cpu.step();
+                    cpu.getRegisters(now);
+                    if (now.pc == at + 4) break;
+                }
+                space = bus.spaceCalls;
+            }
+            expect(now.pc == at + 4, name, "PC after the RTE", (long)now.pc, (long)at + 4);
+            expect(bus.program == 0, name, "program cycles from the cache", bus.program);
+            expect(space == 1, name, "cycles in CPU space", space, 1);
+            const int reads = 7 + (throwaway ? 4 : 0);
+            const int want = find("RTE (Coprocessor)")->cache.clocks +
+                             (throwaway ? find("RTE (Throwaway)*")->cache.clocks : 0) +
+                             3 * larger(0, bus.data - reads) + 3 * space;
+            expect(clocks == want, name, "clocks of the RTE and the response", clocks, want);
+            runs++;
+        }
+    bus.stackPort = 32;
+    bus.script = nullptr;
 }
 
 // Effective addresses with an immediate that have no row of their own: ([d16,B],I,d32) (8-14, 8-15), and -(An) where
@@ -1188,6 +1501,9 @@ int main() {
     testExceptions();
     testExamples();
     testUnits();
+    testStacking();
+    testRte();
+    testCoprocessor();
     testCellsWithoutRow();
     testNext();
     testOverlap();

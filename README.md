@@ -271,13 +271,13 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     throwaway frame before it (UM 8-40); RTE that takes the format error (a format without a row: 3 to 8, $C to $F,
     or a ninth throwaway frame) takes 3 clocks for each of its bus cycles and those of the format error, without the
     trap time or BKPT's row; so does a coprocessor instruction (UM section 8 has no rows for them), with the
-    exceptions that the coprocessor asks for, while line F without an answer, a privilege violation and a bus error
-    keep their rows; NBCD in memory is timed as NEG, EXTB.L and CHK.L as EXT and CHK, MOVE from CCR as MOVE from SR;
-    the two CALLM rows that UM 8-38 prints alike are told apart by their reads (5: no change of stack, 6: a change).
-    Four rows of the immediate tables have labels that do not say which cell they are (UM 8-15, 8-17, 8-18;
-    `tools/timing020/gen.py` names them) and are not used; for those cells, and for the kinds the immediate tables
-    do not list (An, and -(An) in the calculate tables), the time is the table without immediate plus the
-    immediate's row with Dn. The tables are in `tools/timing020/um20-section8.tsv`.
+    exceptions that the coprocessor asks for and the trap of cpTRAPcc, while line F without an answer, a privilege
+    violation and a bus error keep their rows; NBCD in memory is timed as NEG, EXTB.L and CHK.L as EXT and CHK, MOVE
+    from CCR as MOVE from SR; the two CALLM rows that UM 8-38 prints alike are told apart by their reads (5: no
+    change of stack, 6: a change). Four rows of the immediate tables have labels that do not say which cell they are
+    (UM 8-15, 8-17, 8-18; `tools/timing020/gen.py` names them) and are not used; for those cells, and for the kinds
+    the immediate tables do not list (An, and -(An) in the calculate tables), the time is the table without
+    immediate plus the immediate's row with Dn. The tables are in `tools/timing020/um20-section8.tsv`.
   - Outside an instruction (reset, a halted or stopped CPU) a bus cycle takes 4 clocks, as before.
 - Bus classes and fast pages above 16 MB need an extension block, memory that you give the CPU (optional):
 
