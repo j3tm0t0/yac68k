@@ -60,6 +60,7 @@ template <int MODEL> void Core<MODEL>::powerOn040() {
     updateTranslate040();
     if (hasFp040()) fpu040_->calls_->reset(*fpu040_);
     unit040_->clearCaches();
+    unit040_->busFree_ = unit040_->fpFree_ = cycles_;
 }
 
 // Reset (UM40 3-31, 9-39): the MMUs and the transparent translation are off, their other bits keep their values. The
@@ -73,6 +74,7 @@ template <int MODEL> void Core<MODEL>::reset040() {
     m.dtt1 &= ~(uint32_t)TT040_E;
     updateTranslate040(); // the ATCs keep their entries (UM40 3-31)
     if (hasFp040()) fpu040_->calls_->reset(*fpu040_);
+    unit040_->busFree_ = unit040_->fpFree_ = cycles_;
 }
 
 } // namespace detail

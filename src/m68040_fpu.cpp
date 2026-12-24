@@ -14,6 +14,7 @@ struct M68040FpuAccess {
     static int execute(M68040Fpu& f, const fpu::Command& c, uint32_t address, uint32_t* data) {
         return f.fpu_.execute(c, address, data);
     }
+    static int clocks(const M68040Fpu& f, const fpu::Command& c) { return f.fpu_.clocks(c); }
     static bool storesData(const M68040Fpu& f) { return f.fpu_.storesData(); }
     static void undoStore(M68040Fpu& f) {
         f.undo_ = false;
@@ -34,9 +35,9 @@ struct M68040FpuAccess {
 };
 
 const detail::Fpu040Calls M68040FpuAccess::kCalls = {
-    &reset,     &decode,       &pendingException, &pendingPostInstruction, &execute,
-    &storesData, &undoStore,   &registerList,     &readRegister,           &writeRegister,
-    &condition, &saveFrame,    &frameSaved,       &frameLength,            &restoreFrame,
+    &reset,         &decode,    &pendingException, &pendingPostInstruction, &execute,       &clocks,
+    &storesData,    &undoStore, &registerList,     &readRegister,           &writeRegister, &condition,
+    &saveFrame,     &frameSaved, &frameLength,     &restoreFrame,
 };
 
 M68040Fpu::M68040Fpu() : calls_(&M68040FpuAccess::kCalls), undo_(false) {}

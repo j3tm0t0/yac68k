@@ -133,7 +133,7 @@ Fields fields(const m68k::Mmu040State& s) {
 }
 
 Fields fields(const m68k::Cache040State& s) {
-    Fields f = {s.version, (uint64_t)s.model};
+    Fields f = {s.version, (uint64_t)s.model, s.busBusy, s.fpuBusy};
     add(f, s.inst);
     add(f, s.data);
     return f;
@@ -165,7 +165,7 @@ Fields fields(const States& s) {
 
 struct Counts {
     long steps = 0, full = 0, replaced = 0, failed = 0, modified = 0, inst = 0, dirty = 0, dirtyTables = 0, evicted = 0,
-         pending = 0, unimplemented = 0, busy = 0, null = 0, exceptions = 0, stopped = 0;
+         pending = 0, unimplemented = 0, busy = 0, null = 0, exceptions = 0, stopped = 0, busBusy = 0, fpuBusy = 0;
 };
 
 // A program at CODE. Returns the addresses of its instructions
@@ -358,6 +358,8 @@ void run(uint64_t seed, int steps, m68k::Model model, Counts& n) {
         n.dirty += dirty;
         n.dirtyTables += tables;
         n.inst += inst;
+        n.busBusy += a.cache.busBusy != 0;
+        n.fpuBusy += a.cache.fpuBusy != 0;
         n.pending += a.fpu.pending != 0;
         n.unimplemented += (a.fpu.frame[0] >> 16 & 0xff) == 48;
         n.busy += (a.fpu.frame[0] >> 16 & 0xff) == 96;
@@ -458,6 +460,8 @@ void testCache(Machine& m) {
     cache.inst.data[255][3] = 0x4e714e71;
     cache.data.counter = 3;
     cache.inst.counter = 1;
+    cache.busBusy = 6;
+    cache.fpuBusy = 255;
     expect(m, cache, true, "lines");
     CHECK(m.cpu.loadCache040State(cache) && m.cpu.hasDirtyCacheLines(), "loadCache040State()");
     EXPECT(cache, false, s.version = 0);
@@ -465,6 +469,7 @@ void testCache(Machine& m) {
     EXPECT(cache, false, s.model = m68k::Model::M68030);
     EXPECT(cache, false, s.data.counter = 4);
     EXPECT(cache, false, s.inst.counter = 4);
+    EXPECT(cache, false, s.busBusy = 7);
     EXPECT(cache, false, s.data.tag[38] |= 0x20);
     EXPECT(cache, false, s.data.tag[38] |= 0x200);
     EXPECT(cache, false, s.inst.tag[255] |= 0x20);
@@ -602,6 +607,8 @@ void testOthers() {
         CHECK(mmu.model == model && cache.model == model, "the model of the state");
         EXPECT(cache, true, s.data.tag[0] = 0x00100003);
         EXPECT(cache, false, s.model = m68k::Model::M68040);
+        EXPECT(cache, true, s.busBusy = 6);
+        EXPECT(cache, false, s.fpuBusy = 1); // they have no FPU
         EXPECT(mmu, true, s.registers.tc = 0xc000; s.registers.dtt0 = 0x00ffc020);
         EXPECT(mmu, false, s.model = m68k::Model::M68040);
         const bool paged = model == m68k::Model::M68LC040;
@@ -625,13 +632,15 @@ int main() {
     for (uint64_t seed = 1; seed <= 40 && !failures; seed++) run(seed, 1000, m68k::Model::M68040, n);
     printf("%ld steps: a full set in the ATC after %ld, %ld entries replaced, %ld failed ones, %ld searches that set M, "
            "instruction lines after %ld, dirty lines after %ld, of tables %ld, %ld dirty lines replaced, a pending FP "
-           "exception after %ld, frames UNIMP %ld BUSY %ld NULL %ld, %ld exceptions, stopped before %ld\n",
+           "exception after %ld, frames UNIMP %ld BUSY %ld NULL %ld, %ld exceptions, stopped before %ld, "
+           "the bus busy after %ld, the FPU after %ld\n",
            n.steps, n.full, n.replaced, n.failed, n.modified, n.inst, n.dirty, n.dirtyTables, n.evicted, n.pending,
-           n.unimplemented, n.busy, n.null, n.exceptions, n.stopped);
+           n.unimplemented, n.busy, n.null, n.exceptions, n.stopped, n.busBusy, n.fpuBusy);
     if (!failures)
         CHECK(n.full > 1000 && n.replaced > 100 && n.failed > 1000 && n.modified > 500 && n.inst > 1000 &&
                   n.dirty > 1000 && n.dirtyTables > 1000 && n.evicted > 100 && n.pending > 300 &&
-                  n.unimplemented > 100 && n.busy > 100 && n.null > 100 && n.exceptions > 1000 && n.stopped > 50,
+                  n.unimplemented > 100 && n.busy > 100 && n.null > 100 && n.exceptions > 1000 && n.stopped > 50 &&
+                  n.busBusy > 1000 && n.fpuBusy > 300,
               "too few of something");
     for (m68k::Model model : {m68k::Model::M68LC040, m68k::Model::M68EC040}) {
         Counts o;

@@ -480,11 +480,23 @@ void CpuCore::assignState(const CpuState& s) {
     // saved. Dirty lines of the 68040 are dropped, not written. The 68020's cache keeps its entries, as in 1.1.0
     if (is030(model_)) clear030(CACR_CD | CACR_CI);
 #ifdef YAC68K_WITH_68040
-    if (is040(model_)) unit040_->clearCaches();
+    if (is040(model_)) {
+        unit040_->clearCaches();
+        unit040_->busFree_ = unit040_->fpFree_ = cycles_; // nor are these in the state
+    }
 #endif
     updateSlow040();
     updateAttention();
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
+}
+
+void CpuCore::moveBusy040(uint64_t cycles) {
+#ifdef YAC68K_WITH_68040
+    unit040_->busFree_ += cycles - cycles_;
+    unit040_->fpFree_ += cycles - cycles_;
+#else
+    (void)cycles;
+#endif
 }
 
 // ---- the instruction caches (the fetches: src/m68020_cache.inc, src/m68030_cache.inc). The 68030's member of the
@@ -774,10 +786,15 @@ void CpuCore::saveCache040State(Cache040State& s) const {
         }
         to[cache]->counter = u.cacheCounter_[cache] & 3;
     }
+    // A time that is over is a large difference, also when cycles_ wraps
+    const uint64_t bus = u.busFree_ - cycles_, fpu = u.fpFree_ - cycles_;
+    s.busBusy = bus <= BUS_AHEAD040 ? (uint8_t)bus : 0;
+    s.fpuBusy = fpu <= 255 ? (uint8_t)fpu : 0;
 }
 
 bool CpuCore::validCache040State(const Cache040State& s) {
     if (s.version != Cache040State::VERSION || s.inst.counter > 3 || s.data.counter > 3) return false;
+    if (s.busBusy > BUS_AHEAD040 || (s.fpuBusy != 0 && s.model != Model::M68040)) return false;
     for (int i = 0; i < 256; i++) {
         const uint32_t inst = s.inst.tag[i], data = s.data.tag[i];
         if (inst & M68040Unit::LINE_DIRTY) return false;
@@ -804,6 +821,8 @@ void CpuCore::assignCache040State(const Cache040State& s) {
         }
         u.cacheCounter_[cache] = from[cache]->counter;
     }
+    u.busFree_ = cycles_ + s.busBusy;
+    u.fpFree_ = cycles_ + s.fpuBusy;
 }
 #endif
 

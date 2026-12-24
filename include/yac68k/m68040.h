@@ -72,6 +72,9 @@ struct Cache040State {
         uint32_t data[256][4]; // the long words, the byte at the lowest address in bits 31-24
         uint8_t counter;       // 0 to 3: the line of a full set that is replaced next
     } inst, data;
+    // No contents of a cache, but nor are they in CpuState: the clocks from CpuState::cycles on for which the bus still
+    // works beside the instructions, on writes and lines (0 to 6), and the FPU on its last instruction (0 without FPU)
+    uint8_t busBusy, fpuBusy;
 };
 
 // The memory management units and the caches of the MC68040, and what the access error needs. About 12,600
@@ -140,6 +143,7 @@ private:
     uint8_t cacheCounter_[2] = {};
     uint32_t fill_[4] = {};
     uint32_t cacheTag_[2][256] = {};
+    uint64_t busFree_ = 0, fpFree_ = 0; // the time when the bus and the FPU are idle again (src/m68040_timing.inc)
     uint32_t cacheData_[2][256][4]; // read only where a tag is valid, so not initialized
     void clearCaches() {
         for (int i = 0; i < 256; i++) cacheTag_[0][i] = cacheTag_[1][i] = 0;
