@@ -1471,6 +1471,48 @@ void testWaitingFetch() {
         }
         mem.undo();
     }
+    // The same with failedFetch in the state of the stopped CPU, which loadState() accepts: a stopped CPU fetches and
+    // executes nothing (PRM 6-85), and the interrupt makes the words behind STOP be fetched again
+    for (int k = 0; k < 4; k++) {
+        const bool other = k >= 2; // another model
+        title = other ? "a stopped MC68000 with failedFetch" : "a stopped CPU with failedFetch";
+        words[0] = 0x7255;
+        pc0 = CODE - 4;
+        const Poke p[] = {{CODE - 4, 4, 0x4e722000}, {handler(28), 2, RTE}};
+        pokes = p;
+        nPokes = 2;
+        start();
+        nPokes = 0;
+        pc0 = CODE;
+        cpu.step();
+        expect("not stopped", cpu.stopped());
+        if (other) expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
+        static m68k::CpuState stopped;
+        cpu.saveState(stopped);
+        stopped.failedFetch = (k & 1 ? CODE - 4 : CODE) | 3; // the long word of STOP, or the one behind it
+        expect("the state is refused", cpu.loadState(stopped));
+        mem.count = mem.fetches = 0;
+        for (int i = 0; i < 3; i++) cpu.step();
+        expect("not stopped after loadState()", cpu.stopped());
+        check("data calls while stopped", (unsigned)mem.count, 0);
+        check("fetches while stopped", (unsigned)mem.fetches, 0);
+        cpu.setIPL(4);
+        cpu.step();
+        cpu.setIPL(0);
+        cpu.getRegisters(s.r);
+        check("PC", s.r.pc, handler(28));
+        check("stacked PC", mem.get(s.r.ssp + 2, 4), CODE);
+        cpu.step();
+        cpu.step();
+        cpu.getRegisters(s.r);
+        check("PC", s.r.pc, CODE + 2);
+        check("D1", s.r.d[1], 0x55);
+        if (other) {
+            expect("setModel() refused", cpu.setModel(m68k::Model::M68040));
+            cpu.reset();
+        }
+        mem.undo();
+    }
     title = "loadState() with failedFetch";
     static m68k::CpuState st;
     cpu.saveState(st);

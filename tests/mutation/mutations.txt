@@ -1902,6 +1902,18 @@
 - if (same) return true;
 @ m68040/fpu_core_test
 
+[MC68040 access error: a stopped CPU takes the failed fetch behind it]
+- if (MODEL == 4 && failedFetch_ && !stopped_) needOpcode040();
++ if (MODEL == 4 && failedFetch_) needOpcode040();
+@ m68040/access_error_test
+
+[MC68040 access error: another model fetches behind STOP]
+- if (!stopped_) {
+- setFaultPc(pc_);
++ {
++ setFaultPc(pc_);
+@ m68040/access_error_test
+
 [MC68040 core FP: FSF and so on without the exception of an earlier instruction]
 - if (fpPending040()) return;
 - const uint16_t predicate = readExt();
