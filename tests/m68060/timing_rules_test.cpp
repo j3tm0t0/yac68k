@@ -1574,11 +1574,15 @@ void testOpwords() {
         snprintf(name, sizeof name, "%04x", op);
         if (!k.set) { // legal or not: with extension words 0
             const int t = m->measure(w, 1)[0];
-            // CINV and CPUSH have their own maxima, by the scope
-            static const char* const kSlow[] = {"", "CPUSHL", "CPUSHP", "CPUSHA"};
+            // CINV and CPUSH take their maxima, by the scope
+            static const char* const kCache[2][4] = {{"", "CINVL", "CINVP", "CINVA"},
+                                                      {"", "CPUSHL", "CPUSHP", "CPUSHA"}};
             const int scope = (op & 0xff00) == 0xf400 ? op >> 3 & 3 : 0;
-            const int most = scope ? clocksOf(row(MISCELLANEOUS, kSlow[scope]).cells[1]) : 120;
-            if (!check(name, "a sane number of clocks", t >= 1 && t <= most, 1)) printf("    got %d\n", t);
+            if (scope) {
+                check(name, "clocks", t, clocksOf(row(MISCELLANEOUS, kCache[op >> 5 & 1][scope]).cells[1]));
+            } else if (!check(name, "a sane number of clocks", t >= 1 && t <= 120, 1)) {
+                printf("    got %d\n", t);
+            }
             bounded++;
         } else {
             w = k.words;
@@ -1672,7 +1676,8 @@ void testLeftovers() {
 void testReset() {
     const uint64_t from = m->cpu.cycles();
     m->cpu.reset();
-    check("reset()", "clocks", (long)(m->cpu.cycles() - from), clocksOf(row(EXCEPTION, "CPU Reset").cells[0]));
+    const int want = clocksOf(row(EXCEPTION, "CPU Reset").cells[0]);
+    check("reset()", "clocks as in Table 10-26", m->cpu.cycles() - from == (uint64_t)want, 1);
     m->control(kCaches);
     m->cacheMode(1);
     m68k::ControlRegisters c;
@@ -2293,7 +2298,9 @@ void testMisses() {
         const int normal = m->measure(w, 3)[2];
         m->begin();
         m->cpu.step();
-        m->cpu.setCycles(back ? m->cpu.cycles() - 1000 : m->cpu.cycles() + 1000);
+        const uint64_t cycles = back ? m->cpu.cycles() - 1000 : m->cpu.cycles() + 1000;
+        m->cpu.setCycles(cycles);
+        check("setCycles() with a write in the buffer", "cycles()", m->cpu.cycles() == cycles, 1);
         m->cpu.step();
         check("setCycles() with a write in the buffer", back ? "clocks, counter back" : "clocks, counter forward",
               m->cpu.step(), normal);
