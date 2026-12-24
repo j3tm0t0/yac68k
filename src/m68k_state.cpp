@@ -451,6 +451,11 @@ void CpuCore::assignState(const CpuState& s) {
     copEa_ = v5 ? s.copEa : 0;
     failedFetch_ = s.version >= 6 ? s.failedFetch : 0; // nor has version 5 this
     failedFetchAtc_ = s.version >= 6 && s.failedFetchAtc;
+#ifdef YAC68K_WITH_68040
+    // The caches are not in the state: empty, so that nothing reads data from after the state was saved. Dirty lines
+    // are dropped, not written
+    if (model_ == Model::M68040) unit040_->clearCaches();
+#endif
     updateSlow040();
     updateAttention();
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
