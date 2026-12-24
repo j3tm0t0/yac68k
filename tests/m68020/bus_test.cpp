@@ -342,7 +342,7 @@ void testTable56Consistent() {
 }
 
 // Every row of Table 5-6 with MOVE.B/W/L, reads and writes, in supervisor mode (data FC 5). Also: no address error
-// for a word or long at an odd address (UM 5-14), and 4 clocks per bus cycle.
+// for a word or long at an odd address (UM 5-14), and 3 clocks for each further bus cycle.
 void testTable56() {
     static TestBus bus;
     m68k::Cpu cpu(&bus);
@@ -386,10 +386,10 @@ void testTable56() {
                         CHECK(r.d[1] == want1, "%s: d1 %lx, want %lx", name, (unsigned long)r.d[1],
                               (unsigned long)want1);
                     }
-                    // 4 clocks per bus cycle: the same instruction, compared with its 1-cycle form (aligned, 32-bit
-                    // port), takes 4 clocks more for each further bus cycle
+                    // 3 clocks per bus cycle (UM 5-24, 8-9): the same instruction, compared with its 1-cycle form
+                    // (aligned, 32-bit port), takes 3 clocks more for each further bus cycle
                     if (p == 0 && o == 0) referenceCycles = cycles;
-                    CHECK(cycles - referenceCycles == 4 * (kTable56[s][o][p] - 1), "%s: %d cycles, %d for one bus "
+                    CHECK(cycles - referenceCycles == 3 * (kTable56[s][o][p] - 1), "%s: %d cycles, %d for one bus "
                           "cycle", name, cycles, referenceCycles);
                 }
             }
@@ -811,7 +811,7 @@ void testFastPages() {
             CHECK(bus.get(c.a0, 4) == D1, "%s: memory %lx", c.name, (unsigned long)bus.get(c.a0, 4));
         else
             CHECK((r.d[1] & sizeMask(size)) == bus.get(c.a0, size), "%s: d1 %lx", c.name, (unsigned long)r.d[1]);
-        // A fast page is a 32-bit port: the bus cycles are those of a 32-bit port, at 4 clocks each. In the Bus-only
+        // A fast page is a 32-bit port: the bus cycles are those of a 32-bit port, at 3 clocks each. In the Bus-only
         // run, page 1 is on a 32-bit port too, so the number of bus cycles and the clocks are the same, also for the
         // operands that cross into or out of the fast page.
         CHECK(cycles == busOnly, "%s: %d cycles, %d with page 1 on a 32-bit port of the Bus", c.name, cycles,
@@ -1008,6 +1008,32 @@ void testAddressWidth() {
     }
 }
 
+// MOVEP on the 68020: its bytes go to the 32-bit addresses (A0 with the high byte set), one bus cycle each
+void testMovepAddress() {
+    static TestBus bus;
+    for (int write = 0; write < 2; write++) {
+        m68k::Cpu cpu(&bus);
+        if (!setModel(cpu, m68k::Model::M68020)) return;
+        bus.clear();
+        setVectors(bus);
+        const uint16_t code[] = {(uint16_t)(write ? 0x0388 : 0x0308), 0x0000}; // MOVEP.W D1,0(A0) / 0(A0),D1
+        putCode(bus, CODE, code, 2);
+        Setup su;
+        su.a0 = 0xab010100;
+        su.d1 = 0x1234;
+        runOne(cpu, bus, su);
+        int n = 0;
+        for (int i = 0; i < bus.n; i++) {
+            const Call& c = bus.log[i];
+            if (c.kind == 'P' || (c.addr >= CODE && c.addr < CODE_END)) continue;
+            CHECK(c.kind == (write ? 'w' : 'r') && c.size == 1 && c.addr == 0xab010100u + 2 * (uint32_t)n,
+                  "MOVEP %s: call %d at %lx", write ? "write" : "read", n, (unsigned long)c.addr);
+            n++;
+        }
+        CHECK(n == 2, "MOVEP %s: %d byte cycles", write ? "write" : "read", n);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1026,6 +1052,7 @@ int main() {
     testDefaults();
     testOldModels();
     testAddressWidth();
+    testMovepAddress();
     if (failures) {
         printf("%d failures\n", failures);
         return 1;

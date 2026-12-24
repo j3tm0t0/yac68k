@@ -59,6 +59,10 @@ template <int MODEL> void switchCore(unsigned char* storage, Model model) {
 // active stack stays the active one
 void clearMissing(detail::CpuCore* c) {
     if (c->model_ == Model::M68000) c->vbr_ = c->sfc_ = c->dfc_ = 0;
+    if (c->model_ != Model::M68010) { // the loop mode of the 68010
+        c->loopActive_ = c->loopEnding_ = false;
+        c->loopOp_ = 0;
+    }
     // A coprocessor instruction that waited runs again from its start on the new model, whatever the models are:
     // nothing of a dialog half done survives a change of model
     c->copGiveUp();
@@ -69,10 +73,11 @@ void clearMissing(detail::CpuCore* c) {
     }
     if (c->model_ == Model::M68040) c->caar_ = 0;
     c->cacr_ &= detail::CpuCore::cacrBits(c->model_);
-    if (!c->hasCacheDisable()) c->cacheDisabled_ = false; // the CDIS input: not for the 68030 so far
+    if (!c->hasCacheDisable()) c->cacheDisabled_ = false; // CDIS: the 68020 and later
+    c->t020_.carry = 0; // no overlap (CpuState::overlap) is left to the first instruction on another model
     // The MMU registers: 0 on the other models, and 0 after a change to the 68030
     c->clearMmu();
-    c->invalidateCache(); // the entries belong to the old model (the 68020 and 68EC020 differ in addresses)
+    c->startCache(); // the entries belong to the old model (the 68020 and 68EC020 differ in addresses)
     // The 68EC020 puts only 24 address bits on the bus (Core<2> and later mask with addrMask_; the other cores with
     // 0xffffff)
     c->addrMask_ = c->hasMaster() && c->model_ != Model::M68EC020 ? 0xffffffff : 0xffffff;
@@ -230,6 +235,7 @@ bool Cpu::setCacheDisabled(bool disabled) {
     return true;
 }
 
+// The contents of the 68020's cache (the 68030's: M12.10)
 #ifdef YAC68K_WITH_68020
 bool Cpu::saveCacheState(CacheState& s) const {
     if (!core()->has020Cache()) return false;
@@ -266,7 +272,7 @@ namespace {
 template <int MODEL> int stepCore(Core<MODEL>* c) {
     uint64_t start = c->cycles_;
     if (YAC68K_SETJMP(c->abort_)) {
-        c->inGroup0_ = false;
+        c->aborted();
         return (int)(c->cycles_ - start);
     }
     c->execOne();
@@ -288,7 +294,7 @@ int Cpu::step() {
     Core<0>* c = coreAs<0>(storage_);
     uint64_t start = c->cycles_;
     if (YAC68K_SETJMP(c->abort_)) {
-        c->inGroup0_ = false;
+        c->aborted();
         return (int)(c->cycles_ - start);
     }
     c->execOne();

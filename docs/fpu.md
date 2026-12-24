@@ -126,6 +126,30 @@ Where the manual leaves something open:
 | Bus error in a write | the PC depends on the pipeline (UM40 8-7) | every FP instruction runs again, FScc and FSAVE too; the write is also in the frame $7 |
 | T1 T0 = 01 | traces FMOVEM, FSAVE, FRESTORE, FDBcc and FBcc if it branches (UM40 8-10) | a move of two or three control registers counts as FMOVEM, of one it does not; FNOP is not traced |
 
+## The FPU of the MC68060
+
+`yac68k/detail/fpu_060.h` (internal, no CPU uses it yet) is the same for the MC68060. It has FINT and FINTRZ in
+addition, but no FScc, FDBcc and FTRAPcc, and some addressing modes trap as well. It is the chip alone, without
+Motorola's software package. So with an enabled INEX exception, the result of an instruction with an operand in memory
+does not get into the FP register (M68060 User's Manual, C-19; 6-34 says that it does), and FMUL takes the UNFL
+exception for a normalized result with the exponent 0 (6-31).
+
+`saveFrame()` and `restoreFrame()` have the NULL, IDLE and EXCP frames of FSAVE and FRESTORE. FRESTORE of an EXCP frame
+makes the exception in the frame pending, whatever FPSR and FPCR contain.
+
+Choices where that manual is open. They hold until results from real hardware show otherwise.
+
+| Case | Manual | Here |
+| --- | --- | --- |
+| FSGLDIV, FSGLMUL | unimplemented by Table 6-12 and page D-3; execution times in Table 10-25 | in the hardware |
+| Packed operand | vector 55; the stack frame is not clear | frame `$2`, for both directions. A source in memory is not read, and a destination is not written |
+| INEX traps, source and destination are FP registers | the result is written (6-34); not stored "for opclass two", with a source in memory or Dn (C-19) | the result is stored (`storesInexact()` in `src/fpu_060.cpp`) |
+| FMOVE to memory or Dn with an arithmetic exception | an undefined result is stored (6-28 and 6-31 for OVFL and UNFL, Table C-2); the default result is not stored (C-18, C-19) | the result of the MC68881 is stored |
+| UNFL for a result with the exponent 0 | "a floating-point multiply" (6-31) | also for FSGLMUL; the exponent after rounding counts |
+| Operand in the state frame of an exception | the source operand (C-18, C-19), but not correct for some operands in memory; not valid if INEX is the only exception (6-34); not provided for OVFL and UNFL | the correct source operand in extended precision, and 0 for BSUN and a packed source (`frameOperand()`) |
+| End of the NULL state | an "implemented" instruction except FSAVE (6-36) | every instruction except FSAVE and those with vector 60. Unimplemented ones change FPIAR, so an operating system has to save the registers |
+| Operand in NULL and IDLE frames | not described | 0 |
+
 ## Registers and command words
 
 `yac68k/detail/fpu.h` (internal) has the FPU without a CPU: the registers, and the command words, the second word of an
@@ -412,6 +436,7 @@ These choices hold until results from real hardware show otherwise. Each has its
 | FATANH of 1 and -1 | minus infinity for 1 and plus infinity for -1 (UM 4-26 and 6-13, PRM 5-20, M68060UM 6-33), the opposite of the limits of the function. Suspected error in the manuals, not confirmed on a chip; the errata of the PRM do not mention it | as in the manuals |
 | Move of control registers with an empty list | as FPIAR, but reserved (UM 4-127) | as FPIAR |
 | FMOVEM from memory to FP registers with the list of -(An) | not useful, transferred in the order FP7 to FP0 (UM 4-128) | as stated |
+| FMOVEM to memory with the list type of the other direction: that of (An) for -(An), or the reverse | not stated | the list type gives the order of the registers, the addressing mode that of the addresses |
 | Bits of the command word that should be zero in FMOVE to memory and in FMOVEM | ignored for FMOVE and control registers (UM 4-125, 4-126), not stated for FMOVEM of FP registers | ignored |
 | Operation codes $05, $07, $0B, $13, $17, $1B, $29 to $2F, $39 and $3B to $3F | "redundant with valid instructions", without telling which (UM 4-123) | a guess: the next lower valid code, such as FSQRT for $05 |
 | Conditions 32 to 63 | redundant with 0 to 31 (UM 4-130) | bit 5 is ignored |

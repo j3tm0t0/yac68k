@@ -37,6 +37,7 @@ template <int MODEL> void Core<MODEL>::addressError040(uint32_t addr) {
     // RTE to an odd address with a traced user mode: the copy of the loaded SR has S set (UM40 8-20)
     if (curOp_ == 0x4e73 && (old & 0xc000)) old |= 0x2000;
     inGroup0_ = true; // a bus error from here on halts
+    faultTiming020(3);
     faultPcSet_ = faultNotInstr_ = false;
     setSupervisor(true);
     tflag_ = t0flag_ = false;
