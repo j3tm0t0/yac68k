@@ -13,11 +13,13 @@ namespace detail {
 struct Unit040 {
     // The address translation caches (UM40 3-28, 3-29, UM60 4-24 to 4-27; src/m68040_mmu.inc), data and instructions:
     // 16 sets of 4 entries. atcTag_: logical address, FC2 in bit 1, V in bit 0. atcData_: as the MMUSR after PTEST: the
-    // page's address and status bits, W of all levels, R in bit 0; without R (68040 only) only W, or B after a bus error
+    // page's address and status bits, W of all levels, R in bit 0; without R (68040 only) only W, or B after a bus
+    // error
     uint32_t atcTag_[2][64] = {}, atcData_[2][64] = {};
-    // The fast path (src/m68040_mmu.inc): what is known of the entries of both ATCs. known_: the bits below, and the bus
-    // class of the page in bits 7-4; host_: the host memory of its page, if it is a fast page; way_: for each set the
-    // way that was found last. Dropped by CpuCore::forgetXlat(), and for one entry when a new one takes its place
+    // The fast path (src/m68040_mmu.inc): what is known of the entries of both ATCs. known_: the bits below, and
+    // the bus class of the page in bits 7-4; host_: the host memory of its page, if it is a fast page; way_: for
+    // each set the way that was found last. Dropped by CpuCore::forgetXlat(), and for one entry when a new one
+    // takes its place
     enum : uint8_t { KNOWN_READ = 1, KNOWN_WRITE = 2, HOST_READ = 4, HOST_WRITE = 8 };
     uint8_t* host_[2][64] = {};
     uint8_t known_[2][64] = {}, way_[2][16] = {};
@@ -47,7 +49,7 @@ struct Unit040 {
     uint32_t cycleAddr_ = 0; // the last bus cycle of a write; 68060: of any operand
     uint16_t undoSr_ = 0;    // what an exception has changed (CpuCore::undo040_ says whether it is in use)
     uint32_t undoSp_[3] = {}, undoPc_ = 0;
-    uint32_t fieldAddr_ = 0; // of a bit field of 5 bytes
+    uint32_t fieldAddr_ = 0; // of a bit field of 5 bytes, on the 68060 also of a double precision operand
 };
 
 // The same with the two caches, data and instructions, of SETS sets of 4 lines of 4 long words (UM40 4-2 to 4-4, UM60

@@ -202,6 +202,7 @@ public:
             c.waits.read32 = (uint8_t)events.below(6), c.waits.write8 = (uint8_t)events.below(7);
             c.waits.write16 = (uint8_t)events.below(8), c.waits.write32 = (uint8_t)events.below(9);
             c.cacheInhibit = (uint8_t)events.below(3);
+            if (c.portWidth == 32) c.termination = (uint8_t)events.below(3); // 2: the 68030 can burst
             cpu.setBusClass((int)events.below(4), c);
         } else if (what < 86) {
             const int n = dataPage(events);

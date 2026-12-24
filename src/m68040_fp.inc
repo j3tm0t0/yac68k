@@ -27,7 +27,7 @@ namespace detail {
 // which has the address of the instruction, faulted, too. As exception020(), without a trace
 template <int MODEL>
 void Core<MODEL>::fpException040(int format, int vector, uint32_t pc, uint32_t address, uint32_t faulted) {
-    t020_.exc = (int16_t)vector; // the unit's time (src/m68020_timing.inc)
+    t020_.exc = (int16_t)vector; // the unit's time (src/m68040_timing.inc)
     t020_.special = true;
     noTrace_ = true;
     setFaultPc(pc_);
@@ -82,8 +82,8 @@ template <int MODEL> void Core<MODEL>::fpFinishAn040(uint16_t op, int len) {
 }
 
 // Reads the operand of len bytes to data, the first byte in the highest bits. Returns its address for the exception
-// frame: that of the first extension word if it is immediate, 0 for a register (choices)
-template <int MODEL> uint32_t Core<MODEL>::fpRead040(uint16_t op, int len, uint32_t* data) {
+// frame: that of the first extension word if it is immediate, 0 for a register (choices). isDouble: only for the 68060
+template <int MODEL> uint32_t Core<MODEL>::fpRead040(uint16_t op, int len, uint32_t* data, bool isDouble) {
     if (MODE <= 1) {
         data[0] = (MODE ? a_[REG] : d_[REG]) << (32 - 8 * len);
         return 0;
@@ -97,7 +97,9 @@ template <int MODEL> uint32_t Core<MODEL>::fpRead040(uint16_t op, int len, uint3
     const uint32_t addr = fpAddress040(op, len); // a data reference also if it is relative to the PC (UM40 8-28)
     if (len == 1) data[0] = read<1>(addr) << 24;
     if (len == 2) data[0] = read<2>(addr) << 16;
+    if (MODEL == 6 && isDouble) beginDouble060(addr); // src/m68060_fault.inc
     for (int i = 0; i < len / 4; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
+    if (MODEL == 6) undo040_ &= ~UNDO_DOUBLE;
     fpFinishAn040(op, len);
     return addr;
 }
@@ -214,6 +216,23 @@ template <int MODEL> bool Core<MODEL>::fpPending040() {
     return vector != 0;
 }
 
+// The table of UM40 10.7 for an instruction of the general type, with 0x80 if it has no effective address. Of an
+// exception that comes before it, only the calculate time counts
+template <int MODEL> uint8_t Core<MODEL>::fpGroup040(int transfer, int format, bool operand) {
+    static const uint8_t in[8] = {G_FP_LS, G_FP_LS, G_FP_X, G_FP_X, G_FP_BW, G_FP_D, G_FP_BW, G_FP_X};
+    static const uint8_t out[8] = {G_FOUT_INT, G_FOUT_SD, G_FOUT_X,   G_FOUT_X,
+                                   G_FOUT_INT, G_FOUT_SD, G_FOUT_INT, G_FOUT_X};
+    if (!operand) return 0x80 | G_FP_X;
+    switch (transfer) {
+    case fpu::kOperandOut: return out[format];
+    case fpu::kControlIn:
+    case fpu::kControlOut: return G_FCONTROL;
+    case fpu::kRegistersIn:
+    case fpu::kRegistersOut: return G_FMOVEM;
+    default: return in[format];
+    }
+}
+
 // The general type (PRM 5-1): arithmetic, FMOVE, and FMOVE and FMOVEM of control registers
 template <int MODEL> void Core<MODEL>::opFpGeneral040(uint16_t op) {
     if (!hasFp040()) return fpMissing040(op);
@@ -227,6 +246,8 @@ template <int MODEL> void Core<MODEL>::opFpGeneral040(uint16_t op) {
         const int extra = !list ? 0 : c.transfer == fpu::kRegistersIn ? CEA_PI : CEA_PD;
         if (!(copEaBit(op) & (copEaClass(c.ea) | extra))) return opLineF(op);
     }
+    t020_.var = fpGroup040(c.transfer, word >> 10 & 7, c.length != 0); // the timing's case
+    t020_.n = 0;
     if (fpPending040()) return;
     readExt();
     if (list) return fpMovem040(op, word);
@@ -235,6 +256,10 @@ template <int MODEL> void Core<MODEL>::opFpGeneral040(uint16_t op) {
     if (out && MODE > 1) addr = fpAddress040(op, c.length);
     if (!out && c.length) addr = fpRead040(op, c.length, data);
     const int vector = f.calls_->execute(f, c, frameInstr_, data);
+    if (c.transfer == fpu::kOperandIn || c.transfer == fpu::kNoTransfer)
+        t020_.n = (uint16_t)f.calls_->clocks(f, c);
+    else if (c.length > 4 && c.transfer != fpu::kOperandOut)
+        t020_.n = (uint16_t)(c.length / 4 - 1); // the control registers beyond the first
     if (out) {
         if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
             f.undo_ = true;
@@ -263,6 +288,7 @@ template <int MODEL> void Core<MODEL>::fpMovem040(uint16_t op, uint16_t word) {
     uint8_t list[8];
     const uint32_t dn = c.dataRegister == fpu::kNoRegister ? 0 : d_[c.dataRegister];
     const int n = f.calls_->registerList(f, c, dn, list);
+    t020_.n = (uint16_t)((n > 1 ? 3 * (n - 1) : 0) + (c.dataRegister != fpu::kNoRegister)); // UM40 10-32
     f.undo_ = true;
     if (c.transfer == fpu::kRegistersIn) {
         uint32_t data[24];
@@ -326,11 +352,13 @@ template <int MODEL> void Core<MODEL>::opFpBcc040(uint16_t op) {
 // FDBcc (PRM 5-55), as dbcc040()
 template <int MODEL> void Core<MODEL>::opFpDbcc040(uint16_t op) {
     if (!hasFp040()) return fpMissing040(op);
+    t020_.var = 0; // the timing's case: the condition. Not true if there is an exception instead
     if (fpPending040()) return;
     const uint16_t predicate = readExt();
     useWord(pc_ + 2);
     bool result = false;
     if (!fpCondition040(predicate, result)) return;
+    t020_.var = result;
     const uint32_t target = pc_ + 2 + sext16(irc_);
     bool taken = false;
     if (!result) {
@@ -386,6 +414,7 @@ template <int MODEL> void Core<MODEL>::opFsave040(uint16_t op) {
     M68040Fpu& f = *fpu040_;
     uint32_t frame[fpu::Fpu040::kLongestFrame];
     const int n = f.calls_->saveFrame(f, frame);
+    t020_.var = n == 1 ? 0 : n == 13 ? 1 : 2; // the timing's case
     const uint32_t addr = fpAddress040(op, 4 * n);
     checkFrame040(addr, n); // src/m68040_mmu.inc
     for (int i = 0; i < n; i++) writeRestart<4>(addr + 4 * (uint32_t)i, frame[i]);
@@ -402,9 +431,11 @@ template <int MODEL> void Core<MODEL>::opFrestore040(uint16_t op) {
     M68040Fpu& f = *fpu040_;
     const uint32_t addr = fpAddress040(op, 0);
     uint32_t frame[fpu::Fpu040::kLongestFrame];
+    t020_.var = 0;
     frame[0] = read<4>(addr);
     const int n = f.calls_->frameLength((uint16_t)(frame[0] >> 16));
     if (!n) return exception(14, frameInstr_, 4);
+    t020_.var = n == 1 ? 0 : n == 13 ? 1 : 2;
     for (int i = 1; i < n; i++) frame[i] = read<4>(addr + 4 * (uint32_t)i);
     f.calls_->restoreFrame(f, frame);
     fpFinishAn040(op, 4 * n);

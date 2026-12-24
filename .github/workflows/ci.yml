@@ -41,10 +41,6 @@ jobs:
           cd build
           ctest --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
-      - name: The script of the mutation check works (the mutations are run by hand, docs/testing.md)
-        # it does not depend on the processor
-        if: matrix.os != 'ubuntu-24.04-arm'
-        run: tests/mutation/run.py --check
       - name: With the 68010 (YAC68K_WITH_68010, off by default)
         run: |
           set -o pipefail
@@ -53,14 +49,15 @@ jobs:
           cd build-010
           ctest --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
-      - name: Fetch itest of the M68060 Software Package
+      - name: Fetch itest and ftest of the M68060 Software Package
         run: tests/itest/fetch.sh
-      - name: With the 68020 (YAC68K_WITH_68020, off by default), alone and with the 68010, and itest
+      - name: With the 68020 (YAC68K_WITH_68020, off by default), alone and with the 68010, itest and ftest
         run: |
           set -o pipefail
           for with010 in OFF ON; do
             cmake -S . -B build-020-$with010 -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68020=ON \
-              -DYAC68K_WITH_68010=$with010 -DYAC68K_ITEST_SA="$PWD/build-itest/itest.sa"
+              -DYAC68K_WITH_68010=$with010 -DYAC68K_ITEST_SA="$PWD/build-itest/itest.sa" \
+              -DYAC68K_FTEST_SA="$PWD/build-itest/ftest.sa"
             cmake --build build-020-$with010 --parallel
             (cd build-020-$with010 && ctest --no-tests=error --output-on-failure | tee ctest.log)
             if grep -q 'Skipped' build-020-$with010/ctest.log; then echo "a test was skipped"; exit 1; fi
@@ -68,7 +65,8 @@ jobs:
       - name: With the 68030 (YAC68K_WITH_68030, off by default), alone
         run: |
           set -o pipefail
-          cmake -S . -B build-030 -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68030=ON
+          cmake -S . -B build-030 -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68030=ON \
+            -DYAC68K_FTEST_SA="$PWD/build-itest/ftest.sa"
           cmake --build build-030 --parallel
           cd build-030
           ctest --no-tests=error --output-on-failure | tee ctest.log
@@ -99,7 +97,11 @@ jobs:
             echo 'The 68020 (instruction cache off, then on):'
             build-020-ON/yac68k_bench 1 68020
             build-020-ON/yac68k_bench 1 68020c
-            for model in 68040 68040c 68040m 68040cm; do # c: caches on, m: MMU on
+            for model in 68030 68030c 68030m 68030cm; do # c: caches on, m: MMU on
+              echo "$model:"
+              build-030/yac68k_bench 1 $model
+            done
+            for model in 68040 68040c 68040m 68040cm; do
               echo "$model:"
               build-040/yac68k_bench 1 $model
             done
@@ -449,9 +451,21 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # The script of the mutation check works and every entry applies (docs/testing.md); it builds and runs all tests once
+  mutation-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest] # it does not depend on the processor
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: tests/mutation/run.py --check
+
   # Required check for branch protection, together with "coverage": fails unless every job above succeeded.
   ci-ok:
-    needs: [build, sanitizers-68010, sst, fpu-oracle, sanitizers, coverage, windows]
+    needs: [build, mutation-check, sanitizers-68010, sst, fpu-oracle, sanitizers, coverage, windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15

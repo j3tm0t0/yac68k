@@ -14,6 +14,7 @@ struct M68040FpuAccess {
     static int execute(M68040Fpu& f, const fpu::Command& c, uint32_t address, uint32_t* data) {
         return f.fpu_.execute(c, address, data);
     }
+    static int clocks(const M68040Fpu& f, const fpu::Command& c) { return f.fpu_.clocks(c); }
     static bool storesData(const M68040Fpu& f) { return f.fpu_.storesData(); }
     static void undoStore(M68040Fpu& f) {
         f.undo_ = false;
@@ -34,9 +35,9 @@ struct M68040FpuAccess {
 };
 
 const detail::Fpu040Calls M68040FpuAccess::kCalls = {
-    &reset,     &decode,       &pendingException, &pendingPostInstruction, &execute,
-    &storesData, &undoStore,   &registerList,     &readRegister,           &writeRegister,
-    &condition, &saveFrame,    &frameSaved,       &frameLength,            &restoreFrame,
+    &reset,         &decode,    &pendingException, &pendingPostInstruction, &execute,       &clocks,
+    &storesData,    &undoStore, &registerList,     &readRegister,           &writeRegister, &condition,
+    &saveFrame,     &frameSaved, &frameLength,     &restoreFrame,
 };
 
 M68040Fpu::M68040Fpu() : calls_(&M68040FpuAccess::kCalls), undo_(false) {}
@@ -67,5 +68,38 @@ bool M68040Fpu::setRegisters(const M68040FpuRegisters& r) {
     }
     return true;
 }
+
+void M68040Fpu::saveState(Fpu040State& s) const {
+    M68040FpuRegisters r;
+    getRegisters(r);
+    s.version = Fpu040State::VERSION;
+    for (int i = 0; i < 8; i++) s.fp[i] = r.fp[i];
+    s.fpcr = r.fpcr;
+    s.fpsr = r.fpsr;
+    s.fpiar = r.fpiar;
+    s.used = fpu_.used();
+    s.pending = (uint8_t)fpu_.pendingException();
+    for (uint32_t& w : s.frame) w = 0;
+    fpu_.saveFrame(s.frame);
+}
+
+bool M68040Fpu::loadState(const Fpu040State& s) {
+    if (s.version != Fpu040State::VERSION || s.used > 1) return false;
+    if (!fpu::Fpu040::validControlRegisters(s.fpcr, s.fpsr)) return false;
+    if (!s.used && (s.fpcr | s.fpsr | s.fpiar) != 0) return false; // what writes them ends the state after reset
+    if (!fpu_.resume(s.frame, s.used != 0, s.pending)) return false;
+    undo_ = false;
+    fpu_.loadRegisters(s.fpcr, s.fpsr, s.fpiar);
+    for (int i = 0; i < 8; i++) {
+        const uint32_t data[3] = {(uint32_t)s.fp[i].signExp << 16, (uint32_t)(s.fp[i].mant >> 32),
+                                  (uint32_t)s.fp[i].mant};
+        fpu_.writeRegister(i, data);
+    }
+    return true;
+}
+
+#if __cplusplus < 201703L
+constexpr uint32_t Fpu040State::VERSION;
+#endif
 
 } // namespace m68k
