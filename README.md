@@ -213,7 +213,8 @@ timing, and what this library chose where the manuals are open.
 The MC68020 (`Model::M68020`) and the MC68EC020 (`Model::M68EC020`, the same CPU with 24 address bits) are in the build
 with `YAC68K_WITH_68020`, in the same ways (`-DYAC68K_WITH_68020=ON` in CMake). It is independent of
 `YAC68K_WITH_68010`. Both share one opcode table. The MC68030 (`Model::M68030`) is in the build with
-`YAC68K_WITH_68030` (`-DYAC68K_WITH_68030=ON`), independent of the other two.
+`YAC68K_WITH_68030` (`-DYAC68K_WITH_68030=ON`), and the MC68040 (`Model::M68040`) with `YAC68K_WITH_68040`
+(`-DYAC68K_WITH_68040=ON`), independent of the others. The 68040 also needs two objects from the program (below).
 
 Each model adds its code and a 128 KB opcode table ([Platforms](docs/platforms.md)). In a build with more than one
 model, `step()` checks the model each time: with the 68000, `step()` takes 2-3% more instructions than in a build
@@ -490,9 +491,25 @@ third edition, "UM30"):
   - The search with a TC that PMOVE cannot enable (PLOAD and PTEST also run with E = 0) is defined but not from the
     manual: see `src/m68030_mmu.inc`.
 - CACR keeps EI (bit 0), FI (1), IBE (4), ED (8), FD (9), DBE (12) and WA (13); the other bits read 0 (UM30 6-20).
-  The caches themselves are not there yet: the bits have no effect, and `setCacheDisabled()`, `saveCacheState()` and
-  `loadCacheState()` return false. Instructions are fetched as long words through the holding register, as on the
-  68020, but never from a cache.
+- The instruction cache (UM30 6-1 to 6-6, 6-20 to 6-23): 16 lines of 4 long words, a valid bit per long word, the tag
+  logical address bits 31-8 and FC2. Fetches go through the holding register as on the 68020; the long word that it
+  misses comes from the cache while EI = 1 and `setCacheDisabled()` (CDIS) is false.
+  - A hit uses no translation and no bus cycle: no table search, no ATC history bit (UM30 6-3). One exception, the
+    choice for the manual's "unless an invalid translation resides in the MMU": when the ATC holds an entry with B for
+    the address (and neither TTx nor TC.E = 0 bypasses the ATC), the hit is not used, and the fetch takes the bus error
+    of its translation.
+  - A miss reads the long word and stores it unless FI = 1 or the translation has CI set, from the matching TTx or the
+    ATC entry (CIOUT; UM30 6-3, 6-4). A tag that differs replaces the line, so its other long words become invalid; a
+    tag that matches fills only the missing long word. A bus error in the read marks that long word invalid, whatever
+    tag it had (UM30 6-15, 7-83); not with FI or CIOUT, and not for a fault of the translation.
+  - Every fill is a single long word: IBE is kept but has no effect yet (bursts need the synchronous bus cycles that
+    come with #145). Data writes do not change the instruction cache: changed code runs stale until CI, CEI or a miss
+    replaces it, as on the chip.
+  - CI clears all entries, CEI the long word of CAAR bits 7-2 without a tag compare, whatever EI and FI are; both read
+    0. Reset clears all entries and CACR (UM30 6-20). A change of model, to the 68030 and from it, clears all entries
+    and keeps the CACR bits that the new model has.
+  - `saveCacheState()` and `loadCacheState()` return false on the 68030 for now (#146). `loadState()` of a 68030 state
+    into a 68030 keeps the entries that the cache holds; clear them with CACR.CI if they do not belong to that state.
 - The MMU registers TC, CRP, SRP, TT0, TT1 and MMUSR, in `m68k::MmuRegisters` with `getMmuRegisters()` and
   `setMmuRegisters()`. The layouts are those of UM30 Figures 9-35 to 9-38; bits that the manual shows as 0 are 0.
   - `setMmuRegisters()` returns false and changes nothing on another model, for such a bit, and for a register it
@@ -535,9 +552,74 @@ third edition, "UM30"):
     an ATC entry (page descriptor) ... within the current page" (UM30 9-53) and an ATC entry holds a page frame only.
 - 32 address bits on the bus, as the 68020.
 - Not yet: the bus error frames of the 68030 (a fault stacks the 68000's frame for now, as the 68020 does; if the
-  `Bus` reports it, with the address given to `Cpu::busError()`, which is the physical one), the instruction and data
-  caches and burst fills, and the 68030's own timing: until it is there, the 68030 takes the times of the 68020 ("Time
-  (UM section 8)" above), and each bus cycle of a table search adds 3 clocks and its wait states. The design is in #16.
+  `Bus` reports it, with the address given to `Cpu::busError()`, which is the physical one), the data cache (#143),
+  cache inhibit in (CIIN), burst fills (#145), the cache contents in `CacheState` (#146), and the 68030's own timing:
+  until it is there, the 68030 takes the times of the 68020 ("Time (UM section 8)" above), a PMMU instruction takes 3
+  clocks for each of its bus cycles (at least 1), and each bus cycle of a table search adds 3 clocks and its wait
+  states. The design is in #16.
+
+The 68040 is at its start (#17); for now it runs as the 68020 above, with the differences below (M68040 User's Manual,
+"UM40"). Its MMUs, caches and FPU are large, so a `Cpu` does not contain them: the program supplies two objects, which
+have to exist as long as the `Cpu` uses them. Without them `setModel()` returns false:
+
+```cpp
+#include "yac68k/m68040.h"     // M68040Unit: the MMUs and the caches
+#include "yac68k/m68040_fpu.h" // M68040Fpu: the floating-point unit
+
+static m68k::M68040Unit unit; // each Cpu needs its own two objects
+static m68k::M68040Fpu fpu;
+
+bool start040(m68k::Cpu& cpu) {
+    if (!cpu.set68040(&unit, &fpu)) return false;           // false if cpu is a 68040 already
+    if (!cpu.setModel(m68k::Model::M68040)) return false;   // false if the build has no 68040
+    cpu.reset();
+    return true;
+}
+```
+
+- `set68040()` works on every other model, also in a build without the 68040; `nullptr` takes an object away.
+  `loadState()` of a 68040 state needs the objects too. A change to the 68040 sets them to their state after power-on, a
+  change to another model leaves them attached.
+- MOVEC (PRM 6-22): SFC, DFC, CACR ($002), TC ($003), ITT0, ITT1, DTT0, DTT1 ($004-$007), USP, VBR, MSP, ISP, MMUSR
+  ($805), URP ($806) and SRP ($807). Another code, CAAR ($802) too, is an illegal instruction; the privilege is
+  checked first. Bits that a register does not have are ignored and read 0 (a choice).
+- The MMU registers are also in `m68k::Mmu040Registers`, with `getMmu040Registers()` and `setMmu040Registers()`, which
+  returns false and changes nothing on another model or for a bit that does not exist. They are not part of
+  `CpuState`. **They have no effect yet: addresses are not translated.** Reset clears E of TC and of the four
+  transparent translation registers and leaves the rest (UM40 3-31).
+- CACR has DE (bit 31) and IE (15), without effect so far. There is no CAAR: `setControlRegisters()` and `loadState()`
+  refuse a nonzero one.
+- Bus: every operand is split into aligned bytes, words and long words, in ascending order, each as large as possible
+  (UM40 7-6, 7-7). `Bus::portWidth()` is not called and `BusClass::portWidth` is ignored; the wait states of a class
+  count.
+- No coprocessor interface: line F makes no CPU space access. PFLUSH, PTEST, CINV, CPUSH, FSAVE and FRESTORE are
+  privilege violations in user mode. They, MOVE16 and the FP instructions are otherwise line F exceptions with frame $0
+  until they exist. CINV and CPUSH with scope 00 are line F in both modes (UM40 9-20; a choice, as PRM 6-4 calls it an
+  illegal instruction).
+- MOVES: function codes 2 and 6 become 1 and 5. 0, 3, 4 and 7 go to `read8()`, `write8()` and so on as they are, never
+  to `cpuSpaceRead()` or `cpuSpaceWrite()`.
+- CAS and CAS2 without a match end the locked sequence with a write (UM40 7-26): CAS writes the value that it read, CAS2
+  the second operand, to its address (a choice: PRM 4-68 names the first operand).
+- BKPT makes one `cpuSpaceRead(0, 1, value)` (UM40 7-35) and is always an illegal instruction exception.
+- Exceptions:
+  - RTE takes formats $0 to $3 ($3 is 12 bytes). All others are format errors, for now also $7.
+  - An odd instruction address is an address error with frame $2: the stacked PC is that of the instruction that caused
+    it, +$08 has the address with bit 0 cleared (UM40 8-8, 8-22). The instruction completes first (a choice, by "after
+    the currently executing instructions have completed", UM40 8-8): BSR and JSR have pushed, RTS has popped, DBcc has
+    counted; no trace exception follows. Bcc with an odd target takes it also when it does not branch (UM40 8-8), and so
+    does DBcc (a choice).
+  - After RTE to an odd address the stacked SR is the loaded one, with S set if that has a trace bit (UM40 8-20).
+  - An odd exception vector gives the exception's frame, then the address error. Its PC is that of the instruction that
+    caused the exception, after an interrupt that of the next one (a choice). During a bus error, an address error or
+    reset the CPU halts.
+  - The frame $1 of an interrupt with M = 1 has the new interrupt mask in its SR, with M = 1 (a choice: UM40 8-15 calls
+    M clear, but RTE needs it set to find the second frame, as UM40 8-21 describes).
+  - T1 T0 = 01 also traces NOP, MOVEC, MOVES, MOVE USP, CAS and CAS2 (UM40 8-10). 11 is as 10 (a choice). No trace
+    exception follows a trap that the traced instruction takes or a format error (UM40 8-20; a choice, as 8-10 reads
+    otherwise): the handler has to look at the trace bits in the stacked SR.
+- Not yet: translation, the MMU and cache instructions, MOVE16, the caches, the FPU, the access error frame $7 (a bus
+  error still stacks the 68000's frame), and the 68040 timing: until it is there, the 68040 takes the times of the
+  68020 ("Time (UM section 8)" above). The design is in #17.
 
 ### Running: reset(), step() and run()
 
@@ -745,7 +827,8 @@ calling the Bus. Use it only for memory without side effects and without bus err
 and the internal state needed to continue exactly (pending level 7 interrupt, STOP, halted, cycle counter and so on).
 
 - Call them outside `step()`, `run()` and `reset()`.
-- The fast page tables and the Bus pointer are not part of the state.
+- The fast page tables and the Bus pointer are not part of the state. Neither are the MMU registers of the 68030 and the
+  68040, and a 68040 state loads only into a `Cpu` that has its two objects ([CPU model](#cpu-model)).
 - `saveState()` sets `version` to `m68k::CpuState::VERSION` (5) and `model` to the current model. `loadState()`
   accepts versions 4 (1.0.0, a 68000 or 68010 state; the fields that 5 adds are taken as 0) and 5. It returns false
   and changes nothing if the version is another one, the build does not have the model, or a value is out of range

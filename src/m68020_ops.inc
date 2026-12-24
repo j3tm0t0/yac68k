@@ -145,6 +145,7 @@ template <int MODEL> void Core<MODEL>::bccLong(uint16_t op) {
         jump(target);
         return;
     }
+    if (MODEL == 4 && (target & 1)) addressError(target, false, true); // also when not taken (src/m68040_core.inc)
     if (cond(cc)) {
         jump(target);
         return;
@@ -342,10 +343,13 @@ template <int MODEL> template <int S> void Core<MODEL>::opCas(uint16_t op) {
     lockBus(true);
     const uint32_t v = readCycles<S, false>(addr, fcData());
     cmp<S>(d_[dc], v);
-    if (flagZ_)
+    if (flagZ_) {
         writeCycles<S, false>(addr, d_[du] & m, fcData());
-    else
+    } else {
         d_[dc] = (d_[dc] & ~m) | v;
+        // 68040: the value read is written back, so that the locked sequence ends with a write (UM40 7-26)
+        if (MODEL == 4) writeCycles<S, false>(addr, v, fcData());
+    }
     lockBus(false);
     prefetch();
 }
@@ -376,6 +380,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opCas2(uint16_t op) {
     } else {
         d_[dc2] = (d_[dc2] & ~m) | v2;
         d_[dc1] = (d_[dc1] & ~m) | v1;
+        if (MODEL == 4) writeCycles<S, false>(a2, v2, fcData()); // operand 2 (UM40 7-26; PRM 4-68: 1)
     }
     lockBus(false);
     prefetch();

@@ -17,6 +17,7 @@ template <int MODEL> uint64_t Core<MODEL>::timeEntry_[MODEL >= 2 ? MAX_HANDLERS 
 #if __cplusplus < 201703L
 template <int MODEL> constexpr int Core<MODEL>::MAX_HANDLERS;
 template <int MODEL> constexpr uint64_t Core<MODEL>::RUN_SLACK;
+template <int MODEL> constexpr bool Core<MODEL>::HAS_COP;
 #endif
 
 // ---------------------------------------------------------------- bus access
@@ -260,7 +261,6 @@ template <int MODEL> void Core<MODEL>::exception(int vector, uint32_t pushPc, in
     if (MODEL == 1) saveSys();
     setSupervisor(true);
     tflag_ = false;
-    if (MODEL >= 2) t0flag_ = false;
     idle(idleBefore);
     if (MODEL >= 1) {
         // 68010: the 4-word format $0 frame, with the format / vector offset word at SP + 6. The manuals do not give
@@ -291,7 +291,6 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
     if (MODEL == 1) saveSys();
     setSupervisor(true);
     tflag_ = false;
-    if (MODEL >= 2) t0flag_ = false; // the M bit and the throwaway frame: M10.7
     imask_ = level;
     updateAttention();
     idle(MODEL >= 1 ? 4 : 6); // 68010: 46 with the extra write of the format word (UM Table 9-19)
@@ -689,12 +688,19 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
 }
 
 template <int MODEL> void Core<MODEL>::addressError(uint32_t addr, bool write, bool prog) {
+    if (MODEL == 4 && !inGroup0_) addressError040(addr); // src/m68040_core.inc
     idle(4); // a bus cycle to an odd address takes 4 cycles too, without asserting AS (68020: in the fault's time)
     group0(3, addr, write, prog ? fcProg() : fcData());
 }
 
 template <int MODEL> void Core<MODEL>::busError(uint32_t addr, bool write, int fc) {
     if (inIack_ || (MODEL == 3 && inWalk_)) YAC68K_LONGJMP(iackAbort_, 1); // (a table search shares the jmp_buf)
+    if (MODEL == 3 && fillSlot_) {
+        // A bus error in the read that fills a cache entry marks the entry invalid (UM30 6-15, 7-83), unless CIOUT
+        // kept the cache out of it
+        if (!xlatCi_) cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
+        fillSlot_ = 0;
+    }
     group0(2, addr, write, fc);
 }
 
@@ -720,7 +726,8 @@ template <int MODEL> void Core<MODEL>::reset() {
         invalidateCache(); // UM 4-3: all valid bits cleared; and the holding register
         copState_ = COP_NONE; // a coprocessor instruction that waited is given up
     }
-    if (MODEL >= 3) {
+    if (MODEL == 4) reset040(); // src/m68040_core.inc
+    if (MODEL == 3) {
         // 68030 (UM 9-61, 9-57): E of TC, TT0 and TT1 cleared, so that addresses are not translated. CACR's enable,
         // freeze, burst and write allocate bits are cleared above (UM 6-20). The other MMU fields keep their values,
         // and the ATC is not flushed (UM 9-61)
@@ -780,7 +787,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
     }
     bool ranDbcc = false;
     // 68020: a coprocessor instruction that waits with IA = 0 takes no interrupt before it goes on
-    if ((ipl_ > imask_ || nmiPending_) && !(MODEL >= 2 && copState_ && !copInterrupts_)) {
+    if ((ipl_ > imask_ || nmiPending_) && !(HAS_COP && copState_ && !copInterrupts_)) {
         // 68010 loop mode: not between the looped instruction and the DBcc (UM appendix A); the DBcc runs first, in
         // the same step. Before loop mode the two are ordinary instructions
         if (MODEL == 1 && loopActive_ && (ird_ & 0xf0f8) == 0x50c8) {
@@ -813,7 +820,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         idle(4);
         return ATTEND_DONE;
     }
-    if (MODEL >= 2 && copState_) { // the next step of a coprocessor instruction (src/m68020_cop.inc)
+    if (HAS_COP && copState_) { // the next step of a coprocessor instruction (src/m68020_cop.inc)
         beginTiming020(); // a unit without a row (src/m68020_timing.inc)
         t020_.op = copOp_;
         copResume();
@@ -1127,10 +1134,12 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 
 #include "m68020_bus.inc"
 #include "m68020_cache.inc"
+#include "m68030_cache.inc"
 #include "m68020_ea.inc"
 #include "m68020_exc.inc"
 #include "m68020_cop.inc"
 #include "m68020_timing.inc"
 #include "m68030_mmu.inc"
+#include "m68040_core.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

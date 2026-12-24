@@ -66,6 +66,9 @@ the changes listed under "Unreleased".
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr`, `caar`, and for the 68010's loop mode `loopActive`,
   `loopOp` and `loopStart`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
+- The 68030's instruction cache: 16 lines of 4 long words with logical tags, CACR's EI, FI, CEI and CI, CDIS
+  (`setCacheDisabled()` now also on the 68030), CIOUT from TTx and the ATC. Fills are single long words (no bursts yet).
+  The cache shares the storage of the 68020's; `sizeof(Cpu)` grows by 8 bytes ([README](README.md#cpu-model), #142).
 - The 68030's PMMU instructions: PMOVE (and PMOVEFD) to and from TC, CRP, SRP, TT0, TT1 and MMUSR, PFLUSHA and
   PFLUSH, PLOADR and PLOADW, PTESTR and PTESTW with levels 0 to 7 and an address register, and the MMU configuration
   exception (vector 56, frame $2). The other line F words with coprocessor ID 0 take the line F exception in
@@ -81,6 +84,12 @@ the changes listed under "Unreleased".
   `sizeof(Cpu)` grows by 32 bytes. Not complete yet ([README](README.md#cpu-model), #136).
 - `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation
   for the coprocessor instructions of that CPU (#89).
+- The first part of the 68040 (`Model::M68040`), with `YAC68K_WITH_68040` (off by default): it runs as the 68020, with
+  the 68040's MOVEC registers, bus operands, address errors, trace and privileged line F instructions. The program
+  supplies the storage of its MMUs, caches and FPU with `Cpu::set68040()` (`yac68k/m68040.h`, `yac68k/m68040_fpu.h`);
+  `setModel()` returns false without it. `Cpu::getMmu040Registers()` and `setMmu040Registers()` reach its MMU registers;
+  nothing is translated yet, and there is no FPU. `sizeof(Cpu)` grows by two pointers. Not complete yet
+  ([README](README.md#cpu-model), #158).
 - The 68020's coprocessor interface: the line F instructions of a coprocessor (cpGEN, cpBcc, cpScc, cpDBcc, cpTRAPcc,
   cpSAVE, cpRESTORE) speak its protocol through `Bus::cpuSpaceRead()` / `cpuSpaceWrite()`, with seven response
   primitives, frame $9 and its RTE. Without an answer to the first access they stay the line F exception. A busy

@@ -52,10 +52,11 @@ the core is linked (no `--gc-sections`), also those the test does not call. What
   options: `__cxa_atexit` (Clang) or `__aeabi_atexit` (GCC), and `__dso_handle`.
 
 Each CPU model in the build has its own opcode table (the 68000's; the 68010's with `YAC68K_WITH_68010`; one for the
-68020 and 68EC020 with `YAC68K_WITH_68020`; the 68030's with `YAC68K_WITH_68030`). A table
-is static and filled when the first `Cpu` of that model is constructed or switched to, so it takes RAM (`.bss`): a
-16-bit index per opcode (128 KB) into an array of the distinct handlers (512 entries: 2 KB with 32-bit pointers, 4 KB
-with 64-bit pointers), and a 2 KB hash used only while it is built (also static, so it stays allocated).
+68020 and 68EC020 with `YAC68K_WITH_68020`; the 68030's with `YAC68K_WITH_68030`; the 68040's with
+`YAC68K_WITH_68040`). A table is static and filled when the first `Cpu` of that model is constructed or switched to,
+so it takes RAM (`.bss`): a 16-bit index per opcode (128 KB) into an array of the distinct handlers (512 entries: 2 KB
+with 32-bit pointers, 4 KB with 64-bit pointers), and a 2 KB hash used only while it is built (also static, so it
+stays allocated).
 `Cpu::setModel()` and a `loadState()` that changes the model copy the CPU's state on the stack (about 4 KB with
 32-bit pointers, mostly the fast page tables).
 
