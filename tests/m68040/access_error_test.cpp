@@ -442,6 +442,26 @@ bool accessWith(int n, uint32_t addr, int size, Access& a) {
     return false;
 }
 
+// A bit field of 5 bytes from call k on: a long word and a byte in the frame. On the bus it is one operand of 5 bytes
+// (README), so that a call can have bytes of both: that one counts as part of the long word, and hi has no call
+bool fieldAt(int k, uint32_t addr, Access& lo, Access& hi) {
+    uint32_t at[5];
+    int bytes[5];
+    const int n = split(addr, 5, at, bytes);
+    if (k + n > cycles) return false;
+    uint64_t v = 0;
+    int second = k + n;
+    for (int i = 0; i < n; i++) {
+        const Call& c = clean[k + i];
+        if (c.addr != at[i] || c.size != bytes[i] || c.kind != clean[k].kind || c.fc != clean[k].fc) return false;
+        v = v << (8 * c.size) | c.value;
+        if (c.addr == addr + 4) second = k + i;
+    }
+    lo = Access{k, second, addr, (uint32_t)(v >> 8), 4};
+    hi = Access{second, k + n, addr + 4, (uint32_t)v & 0xff, 1};
+    return true;
+}
+
 // ---- What an instruction does, by its first word (PRM) ----
 
 struct Known { // the accesses of a case, in their order
@@ -453,6 +473,8 @@ struct Known { // the accesses of a case, in their order
 };
 const Known* known = nullptr;
 int nKnown = 0;
+Access knownAt[8];      // their calls in the run without a fault
+bool continues = false; // an RTE that continues a trace exception: it is not traced itself
 
 bool isMovem() { return (words[0] & 0xfb80) == 0x4880 && (words[0] & 0x38) >= 0x10; }
 bool isMovep() { return (words[0] & 0xf138) == 0x0108; }
@@ -517,7 +539,7 @@ void sweep() {
         expect("an access error without a failed access", false);
         return;
     }
-    const bool traced = v == 9;
+    const bool traced = v == 9 && !continues;
     // The frame of the instruction's own exception
     const uint32_t own = want.r.ssp;
     uint32_t ownSize = 0;
@@ -535,15 +557,24 @@ void sweep() {
     if (known) {
         int k = 0;
         for (int i = 0; i < nKnown; i++) {
-            Access a;
-            const bool found = accessAt(k, known[i].addr, known[i].size, a);
+            Access& a = knownAt[i];
+            const bool second = i > 0 && known[i].size == 1 && known[i - 1].size == 4 &&
+                                known[i].kind == known[i - 1].kind && known[i].addr == known[i - 1].addr + 4;
+            const bool field = i + 1 < nKnown && known[i].size == 4 && known[i + 1].size == 1 &&
+                               known[i + 1].kind == known[i].kind && known[i + 1].addr == known[i].addr + 4;
+            const bool found = second || (field ? fieldAt(k, known[i].addr, a, knownAt[i + 1])
+                                                : accessAt(k, known[i].addr, known[i].size, a));
             if (!expect("accesses of the run without a fault: address or size", found)) return;
-            expect("accesses of the run without a fault: direction, function code or lock",
-                   clean[k].kind == known[i].kind && clean[k].fc == known[i].fc && clean[k].lock == known[i].lock);
+            if (a.first < a.end)
+                expect("accesses of the run without a fault: direction, function code or lock",
+                       clean[k].kind == known[i].kind && clean[k].fc == known[i].fc && clean[k].lock == known[i].lock);
             k = a.end;
         }
         if (!traced && !v) check("number of calls of the run without a fault", (unsigned)cycles, (unsigned)k);
     }
+    // The calls of the exception itself come last: its frame and its vector
+    int firstStack = cycles;
+    for (int left = v ? (int)ownSize + 4 : 0; left > 0 && firstStack > 0;) left -= clean[--firstStack].size;
     // MOVEM: where its transfers start
     int firstTransfer = CALLS;
     uint32_t start0 = 0;
@@ -551,10 +582,7 @@ void sweep() {
     if (isMovem() && (v == 0 || traced)) {
         int bytes = 0;
         for (int i = 0; i < 16; i++) bytes += words[1] >> i & 1 ? (words[0] & 0x40 ? 4 : 2) : 0;
-        int end = cycles;
-        while (traced && end > 0 && (clean[end - 1].kind == 'r' ? off(clean[end - 1].addr, 4 * 9) < 4
-                                                                : off(clean[end - 1].addr, own) < ownSize))
-            end--;
+        const int end = firstStack;
         for (firstTransfer = end; bytes > 0 && firstTransfer > 0;) bytes -= clean[--firstTransfer].size;
         if (firstTransfer < end) start0 = clean[firstTransfer].addr;
         if (mode == 3 || mode == 4) start0 = reg == 7 ? (sr0 & S ? before.r.ssp : before.r.usp) : before.r.a[reg];
@@ -562,9 +590,7 @@ void sweep() {
     for (int n = 0; n < cycles; n++) {
         failing = n;
         const Call& c = clean[n];
-        const bool stacking =
-            irq || (v && (c.kind == 'w' ? off(c.addr, own) < ownSize && c.fc == 5
-                                        : off(c.addr, 4 * (uint32_t)v) < 4 && c.fc == 5 && n >= cycles - 4));
+        const bool stacking = irq || n >= firstStack;
         const bool write = c.kind == 'w' && !stacking; // of an operand: a write-back
         const bool transfer = n >= firstTransfer && !stacking;
         const bool again = isMovem() || isMovep() || lineF() || (v == 3 && isCall()); // starts again after a write
@@ -572,12 +598,17 @@ void sweep() {
         const State& in = complete ? done : before; // in the handler
         const uint32_t f = in.r.ssp - FRAME;
 
-        // Left out: the instruction uses the memory below its supervisor SP where the frame lies
-        bool uses = false;
+        // Left out: the instruction uses the memory below its supervisor SP where the frame lies, or it or the frame
+        // overwrites vector 2, the handler, the vector of the instruction's own exception or the program
+        bool uses = overlap(f, FRAME, 8, 4) || overlap(f, FRAME, handler(2), 4) || overlap(f, FRAME, CODE, 24) ||
+                    (v && overlap(f, FRAME, 4 * (uint32_t)v, 4));
         for (int k = 0; k < cycles; k++) {
+            if (clean[k].kind == 'w' && (complete || k <= n))
+                uses = uses || overlap(clean[k].addr, (uint32_t)clean[k].size, 8, 4) ||
+                       overlap(clean[k].addr, (uint32_t)clean[k].size, handler(2), 4);
             if (!overlap(clean[k].addr, (uint32_t)clean[k].size, f, FRAME)) continue;
             if (clean[k].kind == 'r') uses = uses || !complete;
-            else uses = uses || (complete && off(clean[k].addr, own) >= ownSize) || (write && k <= n);
+            else uses = uses || (complete && k < firstStack) || (write && k <= n);
         }
         if (uses) {
             leftOut++;
@@ -619,9 +650,13 @@ void sweep() {
         // The frame. The size of the access: known, or that of the frame if it fits the calls
         Access a = Access{0, 0, 0, 0, 0};
         bool fits = false;
+        const Access* next = nullptr; // the access after it
         if (known && !stacking) {
-            for (int i = 0, k = 0; i < nKnown && !fits; i++, k = a.end)
-                fits = accessAt(k, known[i].addr, known[i].size, a) && a.end > n;
+            for (int i = 0; i < nKnown && !fits; i++) {
+                a = knownAt[i];
+                fits = a.end > n;
+                if (fits && i + 1 < nKnown) next = &knownAt[i + 1];
+            }
         } else {
             fits = accessWith(n, mem.get(f + 0x14, 4), sizeOf(mem.get(f + 0x0c, 2)), a);
         }
@@ -646,12 +681,15 @@ void sweep() {
             w.s1 = V | sizeBits(a.size) | typeBits(c.fc);
             w.a1 = a.addr;
             w.d1 = aligned(a.addr, a.size, a.value);
-            int end = cycles;
-            while (v && end > a.end && (clean[end - 1].kind == 'r' || off(clean[end - 1].addr, own) < ownSize)) end--;
-            if (complete && a.end < end) { // the second write
+            const int end = firstStack;
+            Access b;
+            if (complete && next) {
+                w.s3 = V | sizeBits(next->size) | typeBits(c.fc);
+                w.a3 = next->addr;
+                w.d3 = next->value;
+            } else if (complete && a.end < end) { // the second write
                 int bytes = 0;
                 for (int k = a.end; k < end; k++) bytes += clean[k].size;
-                Access b;
                 if (expect("the writes after the failed one are not one access", accessAt(a.end, clean[a.end].addr,
                                                                                           bytes, b) && b.end == end)) {
                     w.s3 = V | sizeBits(b.size) | typeBits(clean[b.first].fc);
@@ -809,7 +847,6 @@ void runCase(const Case& c, uint32_t offset, int dataFc) {
         if (k[i].addr >= DATA - 16 && k[i].addr < DATA + 0x1000) k[i].addr += offset;
         if (k[i].fc == 0) k[i].fc = dataFc;
     }
-    // A bit field of 5 bytes starts at (A0): the same accesses at every address (a long word, then a byte)
     known = nKnown ? k : nullptr;
     offset0 = offset;
     sweep();
@@ -1203,7 +1240,7 @@ void testUnusedFetches() {
         {"JMP (A0)", 1, {0x4ed0}, CODE, 0x2700, A0, 0},
         {"JMP (d16,A0)", 2, {0x4ee8, 0x0010}, CODE, 0x2700, A0 + 0x10, 0},
         {"JSR (A0)", 1, {0x4e90}, CODE, 0x2700, A0, 0},
-        {"RTS", 1, {0x4e75}, CODE, 0x2700, 0x27000000, 0},
+        {"RTS", 1, {0x4e75}, CODE, 0x2700, 0x2000, 0},
         {"RTE", 1, {0x4e73}, CODE, 0x2700, 0x2000, 0},
         {"TRAP #1", 1, {0x4e41}, CODE, 0x2700, 0, 33},
         {"TRAPV", 1, {0x4e76}, CODE, 0x2702, 0, 7},
@@ -1223,6 +1260,7 @@ void testUnusedFetches() {
             pc0 = at;
             start();
             pc0 = CODE;
+            if (c.w[0] == 0x4e75) mem.put(SSP, 4, c.pc); // elsewhere it has the SR and half of the PC for RTE
             mem.badCode = c.bad;
             cpu.step();
             Registers r;
@@ -1453,25 +1491,20 @@ void testRteFpu() {
     const uint16_t kSsw[] = {CP, CP | CU, CP | CT, CP | CM, CP | CU | CT | CM};
     for (uint16_t ssw : kSsw)
         for (int pending = 0; pending < 2; pending++) {
+            // The only post-instruction exceptions are those of FMOVE to memory (UM40 8-19). One that is not saved
+            // with FSAVE is still pending in the handler (8-23)
             title = pending ? "RTE with CP, an exception pending" : "RTE with CP";
             nWords = 2;
-            words[0] = 0xf200; // FDIV.X FP1,FP0
-            words[1] = 0x0420;
-            fpcr0 = 0x0400; // DZ enabled
+            words[0] = 0xf210; // FMOVE.B FP7,(A0), too large, or of FP0
+            words[1] = pending ? 0x7b80 : 0x7800;
+            fpcr0 = pending ? 0x2000 : 0; // OPERR
             sr0 = 0x2700;
             start();
-            m68k::M68040FpuRegisters f;
-            fpu.getRegisters(f);
-            if (pending) {
-                f.fp[1].signExp = 0;
-                f.fp[1].mant = 0;
-            }
-            expect("setRegisters() of the FPU refused", fpu.setRegisters(f));
             cpu.step();
             Registers r;
             cpu.getRegisters(r);
-            check("PC after the FDIV", r.pc, CODE + 4);
-            mem.put(CODE + 4, 2, RTE);
+            check("PC after the FMOVE", r.pc, pending ? handler(52) : CODE + 4);
+            mem.put(r.pc, 2, RTE);
             putFrame(0x2015, 0x5000, 0x00123456, ssw);
             r.ssp = F;
             r.prefetch[0] = RTE;
@@ -1480,12 +1513,12 @@ void testRteFpu() {
             cpu.step();
             cpu.getRegisters(r);
             if (pending) {
-                check("PC", r.pc, handler(50));
+                check("PC", r.pc, handler(52));
                 check("SSP", r.ssp, SSP - 12);
                 check("SR", r.sr, 0x2015);
                 check("stacked SR", mem.get(SSP - 12, 2), 0x2015);
                 check("stacked PC", mem.get(SSP - 10, 4), 0x5000);
-                check("format and vector offset", mem.get(SSP - 6, 2), 0x3000 | 200);
+                check("format and vector offset", mem.get(SSP - 6, 2), 0x3000 | 208);
                 check("address", mem.get(SSP - 4, 4), 0x00123456);
             } else if (ssw == CP || ssw == (CP | CM)) { // a choice; with CU or CT too it is undefined twice
                 check("PC", r.pc, 0x5000);
@@ -1495,6 +1528,8 @@ void testRteFpu() {
             mem.undo();
         }
     fpcr0 = 0;
+    cpu.reset(); // nothing pending any more
+    mem.undo();
 }
 
 // CM: the MOVEM at the PC runs with the address of the frame, not with its own (UM40 8-25, 8-27), in the same step
@@ -1571,7 +1606,9 @@ void testRteFaults() {
             nWords = 1;
             words[0] = RTE;
             const long runs0 = runs;
+            continues = ssw == CT;
             sweep();
+            continues = false;
             expect("nothing was tested", runs > runs0);
         }
     nPokes = 0;
@@ -1792,7 +1829,7 @@ void testDoubleFaults() {
     mem.put(handler(2), 4, 0x4e714e71);
     mem.failAt = 0;
     mem.badCode = handler(2) + 4;
-    for (int i = 0; i < 3; i++) cpu.step();
+    for (int i = 0; i < 4; i++) cpu.step(); // the MOVE, two NOPs, and the word that is missing
     State s;
     getState(s);
     expect("halted", !cpu.halted());
