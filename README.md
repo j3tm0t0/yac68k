@@ -548,6 +548,7 @@ bool start040(m68k::Cpu& cpu) {
   - PTEST with a matching transparent translation register sets T and R in the MMUSR and flushes the entry of the
     address. Without a match and with E of TC clear, the MMUSR becomes 0.
   - After an invalid descriptor the MMUSR has only W, of the descriptors before it. Bit 12 is 0 with 8 Kbyte pages.
+  - PTEST does not step the counter for the replacement in the ATC.
 - Not yet: the cache instructions, MOVE16, the caches, saving the ATCs and the state of the FPU, and the 68040
   timing. The design is in #17.
 

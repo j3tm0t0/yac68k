@@ -280,6 +280,7 @@ template <int MODEL> void Core<MODEL>::opPflush040(uint16_t op) {
 // - A TTR that matches gives T and R; the entry of the address is flushed then too, and no new one made
 // - Undefined in the manual: without a match, TC.E = 0 gives MMUSR = 0; DFC = 0, 3, 4 or 7 changes nothing
 // - After an invalid descriptor the MMUSR has only W, of the descriptors before it. Bit 12 is 0 with pages of 8 Kbytes
+// - The replacement counter does not step (UM40 3-29: "each access"; whether PTEST is one is open)
 template <int MODEL> void Core<MODEL>::opPtest040(uint16_t op) {
     if (!sflag_) return privilegeViolation();
     M68040Unit& u = *unit040_;
