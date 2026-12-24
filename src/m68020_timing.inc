@@ -40,7 +40,7 @@
 //   row for them; its accesses in CPU space are bus cycles) with its exceptions, and RTE with a frame format that has
 //   no row (and its format error). RTE takes the row of the frame that ends it, plus RTE (Throwaway) for each
 //   throwaway frame before it (the footnote of UM 8-40).
-// - The 68030 takes these times until it has its own. Each bus cycle of a table search adds 3 clocks and its wait
+// - The 68030 takes these times until it has its own, and for its PMMU instructions the bus cycles alone. Each bus cycle of a table search adds 3 clocks and its wait
 //   states as it happens, whatever comes of the instruction, and a search leaves no overlap from a write before it.
 // - Outside a unit (reset, a halted or stopped CPU), a bus cycle takes 4 clocks and internal steps their clocks.
 
