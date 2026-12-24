@@ -115,8 +115,8 @@ bool Fpu040::resume(const uint32_t frame[kLongestFrame], bool used, int pending)
     const uint32_t version = frame[0] >> 24, size = frame[0] >> 16 & 0xff;
     const bool busy = version == kVersion && size == kBusySize;
     if (busy || (version == kVersion && size == kUnimplementedSize)) {
-        const bool exception = (frame[busy ? 18 : 6] & (kE1 | kE3)) != 0;
-        const int last = busy ? kVectorUnsupportedType : kVectorSignalingNan;
+        const uint32_t exception = frame[busy ? 18 : 6] & (kE1 | kE3);
+        const int last = busy && (exception & kE1) ? kVectorUnsupportedType : kVectorSignalingNan;
         if (!used || (pending && (!exception || pending < kVectorBsun || pending > last))) return false;
         restoreFrame(frame);
     } else {

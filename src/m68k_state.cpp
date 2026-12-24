@@ -695,10 +695,12 @@ static bool validAtc040(const Mmu040State::Atc& atc) {
     enum : uint32_t { R = 1, W = 4, B = 0x800, NEVER = 0xa }; // of the MMUSR; T and U are never in an entry
     if (atc.counter > 3) return false;
     for (uint32_t i = 0; i < 64; i++) {
-        const uint32_t tag = atc.tag[i], data = atc.data[i], set = i / 4;
-        if (!(tag & 1)) continue;
+        const uint32_t tag = atc.tag[i], set = i / 4;
+        if (!(tag & 1)) continue; // the program may have left out its data: not even read
+        const uint32_t data = atc.data[i];
         if ((tag & 0xffc) != 0 || (data & NEVER) != 0) return false;
-        if (((tag >> 12) & 15) != set && ((tag & 0x1000) != 0 || ((tag >> 13) & 15) != set)) return false;
+        // The set of a page of 4 Kbytes, or of 8 Kbytes, whose addresses have bit 12 = 0
+        if (((tag >> 12) & 15) != set && (((tag | data) & 0x1000) != 0 || ((tag >> 13) & 15) != set)) return false;
         if (data & R ? (data & B) != 0 : (data & ~(uint32_t)W) != 0 && data != B) return false;
         for (uint32_t k = set * 4; k < i; k++)
             if (atc.tag[k] == tag) return false;

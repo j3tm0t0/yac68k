@@ -1086,9 +1086,10 @@ if (cpu.translate(address, m68k::FC_USER_DATA, false, t)) show(memory + t.physic
 - On a model without an MMU the physical address is the logical one, with the bits that the model has on its bus.
 - 68040: function codes 2 and 6 are instruction fetches, with their own ATC and transparent translation registers. MOVES
   with these codes makes a data access, so ask for 1 or 5. A descriptor that is in the data cache is read there, as the
-  processor does.
-- An access of TAS, CAS or CAS2 is like a write, except that TT0 and TT1 of the 68030 match it only with RWM = 1. A read that hits in
-  a cache of the 68030 needs no translation, so it can work where `translate()` reports a fault.
+  processor does; but the locked read before U is set in a page descriptor goes to memory, unless the line has dirty data
+  that it would push first. So the result can be `Unreadable` with the descriptor in the cache.
+- An access of TAS, CAS or CAS2 is like a write, except that TT0 and TT1 of the 68030 match it only with RWM = 1. A
+  read that hits in a cache of the 68030 needs no translation, so it can work where `translate()` reports a fault.
 - A real search writes U and M, `translate()` does not. So the two can differ if such a write ends with a bus error, or if
   tables overlap and the search reads a descriptor that it has just changed.
 

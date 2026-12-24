@@ -985,7 +985,8 @@ public:
     // CPU is stopped or halted, and in a callback of the Bus; for an instruction in progress the ATC is as it is at that
     // moment.
     // Any model: one without an MMU gives the address with the bits that the bus has. 68040: function codes 2 and 6 are
-    // instruction fetches, as MOVES uses 1 and 5 instead; and a descriptor in the data cache is read there.
+    // instruction fetches, as MOVES uses 1 and 5 instead; and a descriptor in the data cache is read there,
+    // but in memory again (Bus::peek32()) for the locked access that sets U, if the line has no data to push.
     // Not covered: read-modify-write accesses (TAS, CAS, CAS2), which are as writes, except that a TTx of the 68030
     // matches them only with RWM = 1; a cache hit of the 68030, which needs no translation; and what the writes of U
     // and M do in a real search: one can end with a bus error, or change a descriptor that the same search reads later,

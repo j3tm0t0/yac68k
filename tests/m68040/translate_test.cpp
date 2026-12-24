@@ -420,6 +420,37 @@ void testFields() {
     expect(cpu, "stopped", L, 1, false, 0x00a00234, OK, ATC, WT, false, false);
 }
 
+// The page descriptor in a clean line. With U = 0 the locked read goes to memory, which peek32() may not give
+void testLockedRead() {
+    for (uint32_t used = 0; used <= 8; used += 8) {
+        Machine m(0);
+        m.bus.put(ROOT + 4 * (LOGICAL >> 25), 4, POINTERS | 0xa);
+        m.bus.put(POINTERS, 4, PAGES | 0xa);
+        m.bus.put(PAGES, 4, 0x00a00001 | used);
+        m68k::Mmu040Registers g;
+        g.tc = 0x8000;
+        g.urp = g.srp = ROOT;
+        g.itt0 = TT_LOW;
+        g.dtt0 = 0x0000a020; // copyback
+        CHECK(m.cpu.setMmu040Registers(g), "setMmu040Registers()");
+        m68k::ControlRegisters c;
+        m.cpu.getControlRegisters(c);
+        c.cacr = 0x80000000;
+        CHECK(m.cpu.setControlRegisters(c), "setControlRegisters()");
+        CHECK(m.step(0x2210, 0x4e71, PAGES, 5), "MOVE.L (A0),D1");
+        for (int fail = -1; fail <= 2; fail++) { // 0: the root descriptor, 1: the pointer, 2: the locked read
+            m.bus.peeks = 0;
+            m.bus.failPeek = fail;
+            Translation t;
+            const bool works = m.cpu.translate(LOGICAL, 5, false, t);
+            const bool readable = fail < 0 || (fail == 2 && used);
+            CHECK(works == readable && (works || t.fault == TranslationFault::Unreadable) &&
+                      (fail >= 0 || m.bus.peeks == (used ? 2 : 3)),
+                  "U = %d, peek %d fails: fault %d after %d", used != 0, fail, (int)t.fault, m.bus.peeks);
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -428,6 +459,7 @@ int main() {
         return 0;
     }
     testFields();
+    testLockedRead();
     Counts n;
     for (uint64_t seed = 1; seed <= 6000 && !failures; seed++) runOne(seed, n);
     for (uint64_t seed = 1; seed <= 3000 && !failures; seed++) runCached(seed, n);

@@ -49,7 +49,7 @@ struct Mmu040State {
         // 16-13 with pages of 8 Kbytes (TC.P when the entry was made)
         uint32_t tag[64];  // logical address bits 31-12 (31-13 with 8 Kbytes), FC2 in bit 1; bit 0: the entry is valid
         uint32_t data[64]; // as Mmu040Registers::mmusr after PTEST. R = 0: a search that failed, then only W, or only B
-        uint8_t counter;   // 0 to 3: the entry of a full set that is replaced next
+        uint8_t counter;   // 0 to 3, for the entry of a full set that is replaced: an access adds 1 first, PTEST does not
     } inst, data;
 };
 

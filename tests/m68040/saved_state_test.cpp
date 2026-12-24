@@ -417,7 +417,9 @@ void testMmu(Machine& m) {
     EXPECT(mmu, false, s.data.tag[21] |= 0x800);
     EXPECT(mmu, false, s.data.tag[21] ^= 0x1000);       // another set
     EXPECT(mmu, false, s.inst.tag[12] = 0x00007001);    // bits 16-13 are those of the set, but bit 12 is 1
+    EXPECT(mmu, false, s.inst.data[12] = 0x00003001);   // nor is bit 12 of the physical address 0
     EXPECT(mmu, true, s.inst.tag[12] = 0x00003001);
+    EXPECT(mmu, true, s.inst.tag[12] = 0x00003001; s.inst.data[12] = 0x00003001);
     EXPECT(mmu, false, s.data.tag[22] = s.data.tag[21]); // twice the same address
     EXPECT(mmu, true, s.data.tag[22] = s.data.tag[21] ^ 2);
     EXPECT(mmu, false, s.data.data[21] |= 2);           // T
@@ -513,6 +515,8 @@ void testFpu(Machine& m) {
     busy.pending = 55;
     EXPECT(busy, true, (void)s);
     EXPECT(busy, false, s.pending = 56);
+    EXPECT(busy, false, s.frame[18] = 0x02000000); // E3 alone is never vector 55
+    EXPECT(busy, true, s.frame[18] = 0x02000000; s.pending = 53);
     EXPECT(busy, false, s.frame[18] = 0);
     odd = unimp;
     odd.frame[2] = odd.frame[13] = 0xffffffff; // reserved, and after the frame

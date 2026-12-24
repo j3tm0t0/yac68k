@@ -4240,13 +4240,13 @@
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: an entry in another set is accepted]
-- if (((tag >> 12) & 15) != set && ((tag & 0x1000) != 0 || ((tag >> 13) & 15) != set)) return false;
+- if (((tag >> 12) & 15) != set && (((tag | data) & 0x1000) != 0 || ((tag >> 13) & 15) != set)) return false;
 +
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: an entry of 8 Kbytes with bit 12 is accepted]
-- ((tag & 0x1000) != 0 || ((tag >> 13) & 15) != set)
-+ ((tag >> 13) & 15) != set
+- ((tag | data) & 0x1000)
++ (data & 0x1000)
 @ m68040/saved_state_test
 
 [MC68040 Mmu040State: two entries for one address are accepted]
@@ -4291,7 +4291,7 @@
 @ m68040/saved_state_test
 
 [MC68040 Fpu040State: vector 55 with an UNIMP frame is accepted]
-- busy ? kVectorUnsupportedType : kVectorSignalingNan
+- busy && (exception & kE1) ? kVectorUnsupportedType : kVectorSignalingNan
 + kVectorUnsupportedType
 @ m68040/saved_state_test
 
@@ -4420,3 +4420,13 @@
 + YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
 + if (MODEL == 4) unit040_->snoopAbort_ = nullptr;
 @ m68040/snoop_test
+
+[MC68040 Mmu040State: a physical address with bit 12 in an entry of 8 Kbytes is accepted]
+- ((tag | data) & 0x1000)
++ (tag & 0x1000)
+@ m68040/saved_state_test
+
+[MC68040 Fpu040State: vector 55 with E3 alone is accepted]
+- busy && (exception & kE1) ? kVectorUnsupportedType : kVectorSignalingNan
++ busy ? kVectorUnsupportedType : kVectorSignalingNan
+@ m68040/saved_state_test
