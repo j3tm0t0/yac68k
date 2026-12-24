@@ -1486,7 +1486,9 @@
 
 
 [68030: a prefetch counts as a data cycle in its time]
+- if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
 - t020_.fetching = true;
++ if (on && c.hit(addr, tag)) return c.data[c.slot(addr)];
 + t020_.fetching = MODEL == 2;
 @ m68030/model_test
 
@@ -1916,8 +1918,9 @@
 @ m68030/icache_test
 
 [68030: a fill counts as a data cycle in its time]
-- t020_.fetching = true; // as in fetchLong020()
-+
+- fillSlot_ = (uint8_t)(c.slot(addr) + 1);
+- t020_.fetching = true;
++ fillSlot_ = (uint8_t)(c.slot(addr) + 1);
 @ m68030/icache_test
 
 [68030: a PMMU instruction from the cache takes no time]
