@@ -4332,7 +4332,7 @@
 @ m68040/timing_test
 
 [MC68040 time: a branch that is not taken takes the time of one that is]
-- case SP_BCC: return flow_ ? (uint32_t)w : C(3, 0, 3);
+- case SP_BCC: return C(3, 0, 3);
 + case SP_BCC: return (uint32_t)w;
 @ m68040/timing_test
 
@@ -4371,7 +4371,7 @@
 @ m68040/timing_test
 
 [MC68040 time: setCycles() ends the work of the bus and the FPU]
-- if (core()->unit040_) core()->moveBusy040(c);
+- if (core()->model_ == Model::M68040) core()->moveBusy040(c);
 @ m68040/timing_test
 
 [MC68040 time: loadState() keeps the work of the FPU]
@@ -4397,4 +4397,22 @@
 [MC68040 time: the FPU's half clocks are lost]
 - + (base == kFcmp ? 2 : 6) + 1) / 2;
 + + (base == kFcmp ? 2 : 6)) / 2;
+@ m68040/timing_test
+
+[MC68040 time: MOVEM after RTE with CM takes the time of a brief index]
+- if (mode == 6 || pc) noteIndexed040(ext, pc);
+@ m68040/timing_test
+
+[MC68040 time: the case of FDBcc is that of an earlier instruction]
+- t020_.var = 0;
+- if (fpPending040()) return;
++ if (fpPending040()) return;
+@ m68040/timing_test
+
+[MC68040 time: a reset does not end the work of the FPU]
+- updateTranslate040();
+- fpu040_->calls_->reset(*fpu040_);
+- unit040_->busFree_ = unit040_->fpFree_ = cycles_;
++ updateTranslate040();
++ fpu040_->calls_->reset(*fpu040_);
 @ m68040/timing_test

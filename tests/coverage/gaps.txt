@@ -26,6 +26,7 @@ all src/m68020_timing.inc line 1 return (uint64_t)bc | (uint64_t)cc << 12 | (uin
 # The bound of ixKind[2]: an instruction has at most two indexed modes (MOVE). Kept so that a mistake in the core cannot
 # write behind the array.
 all src/m68020_timing.inc never-false@009 1 if (t.ixCount < 2) t.ixKind[t.ixCount++] = k;
+all src/m68040_timing.inc never-false@009 1 if (t.ixCount < 2) t.ixKind[t.ixCount++] = (uint8_t)k;
 
 # buildTable() stops safely if the decoder ever has more than MAX_HANDLERS distinct handlers (the 68000 has 176 of
 # 512). Then the remaining opcodes take the illegal instruction handler, and opcode_test fails.
@@ -54,8 +55,8 @@ all src/m68040_fault.inc never-false@045 1 if (size == 1 && first.size == 1 && a
 
 # The opcodes of the 68010 to 68040 that no test runs to its end yet (#233). The sweep test of #233 is to run every
 # opcode of these models; then these lines go. Most are Bcc with an odd 8-bit displacement (an address error when the
-# branch is taken, so only a run where it is not counts), the coprocessor forms (by form: one opcode for all IDs)
-# that no test of these models runs, and the 68040's PFLUSH and PTESTW with other address registers than the tests use.
+# branch is taken, so only a run where it is not counts), and the coprocessor forms (by form: one opcode for all IDs)
+# that no test of these models runs.
 all opcodes-68010 not-executed 6201,6213,6217,621b,6225,6227,622d,622f,6241,6243,6245,624f,6251,6255,6259 BRA/BSR/Bcc
 all opcodes-68010 not-executed 625f,6265,626b,6277,6285,6287,628b,629b,62a1,62ad,62af,62b3,62b5,62c1,62cf BRA/BSR/Bcc
 all opcodes-68010 not-executed 62d1,62df,62e1,62e5,62ed,62f1,62f3,6407,6409,640b,640d,640f,6411,6417,641f BRA/BSR/Bcc
@@ -341,5 +342,3 @@ all opcodes-68040 not-executed 6f95,6f97,6f99,6f9b,6f9d,6f9f,6fa1,6fa3,6fa5,6fa7
 all opcodes-68040 not-executed 6fb3,6fb5,6fb7,6fb9,6fbb,6fbd,6fbf,6fc1,6fc3,6fc5,6fc7,6fc9,6fcb,6fcd,6fcf BRA/BSR/Bcc
 all opcodes-68040 not-executed 6fd1,6fd3,6fd5,6fd7,6fd9,6fdb,6fdd,6fdf,6fe1,6fe3,6fe5,6fe7,6fe9,6feb,6fed BRA/BSR/Bcc
 all opcodes-68040 not-executed 6fef,6ff1,6ff3,6ff5,6ff7,6ff9,6ffb,6ffd BRA/BSR/Bcc
-all opcodes-68040 not-executed f501-f507,f511-f517,f519-f51f PFLUSH
-all opcodes-68040 not-executed f549-f54f PTESTW

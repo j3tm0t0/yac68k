@@ -803,8 +803,9 @@ bool start040(m68k::Cpu& cpu) {
   - The FPU works beside the integer unit. An FP instruction waits until the one before it is complete (UM40 10.7.3);
     the overlap of the FPU's own three stages is not emulated, so a sequence of independent FP instructions takes
     longer than on the chip.
-  - Accuracy: a single instruction with all accesses in the caches takes exactly the time of its table, and the overlap
-    is that of the manual's Figures 10-1 to 10-3. The figures print other stage times than the tables for some
+  - Accuracy: an instruction with a row in the tables, all accesses in the caches, and nothing before it that the
+    stages, the bus or the FPU still work on takes exactly the time of that row. The overlap is that of the manual's
+    Figures 10-1 to 10-3. The figures print other stage times than the tables for some
     instructions (ABCD, `ADD.L 4(A0,D3)`, TRAPF); the tables count here, so those programs differ from the figures by
     up to 4 clocks for each such instruction. The bus is the least exact part: the manual has no tables for accesses
     that miss.
@@ -823,7 +824,7 @@ bool start040(m68k::Cpu& cpu) {
 - `Cpu cpu(&bus)` does not reset the CPU and makes no bus access. It starts with SR = $2700, all other registers
   zero, and the cycle counter at 0.
 - `reset()` does the reset exception: it reads the initial SSP from address 0 and the PC from address 4, then fetches
-  the first two words of the program. A successful reset takes 40 cycles (without wait states) and adds them to the
+  the first two words of the program. A successful reset takes 40 cycles on the 68000 (without wait states) and adds them to the
   cycle counter (it does not set the counter to 0). It sets S, clears T and sets the interrupt mask to 7. D0-D7, A0-A6,
   USP and the condition codes keep their values. It does not call `resetDevices()`. A bus error or an odd initial PC
   during the reset halts the CPU.
@@ -852,7 +853,7 @@ bool start040(m68k::Cpu& cpu) {
   takes 4 cycles, and `run()` goes on in steps of 4 cycles. `waitingInStop()` is true while stopped and the current
   interrupt level would not wake the CPU. The host can then skip ahead to its next device event with `setCycles()` (see
   [A host loop](#a-host-loop)).
-- The RESET instruction calls `resetDevices()` at its start and takes 132 cycles.
+- The RESET instruction calls `resetDevices()` at its start and takes 132 cycles on the 68000, 521 on the 68040.
 - Cycle counts in this README are without wait states. Instruction cycle counts in the
   [tables](#differences-from-the-manual) are without the effective address time, as in the manual, unless a row says
   otherwise.

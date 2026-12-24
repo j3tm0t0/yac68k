@@ -260,12 +260,13 @@ template <int MODEL> void Core<MODEL>::opFpBcc040(uint16_t op) {
 
 // FDBcc (PRM 5-55), as dbcc040()
 template <int MODEL> void Core<MODEL>::opFpDbcc040(uint16_t op) {
+    t020_.var = 0; // the timing's case: the condition. Not true if there is an exception instead
     if (fpPending040()) return;
     const uint16_t predicate = readExt();
     useWord(pc_ + 2);
     bool result = false;
     if (!fpCondition040(predicate, result)) return;
-    t020_.var = result; // the timing's case
+    t020_.var = result;
     const uint32_t target = pc_ + 2 + sext16(irc_);
     bool taken = false;
     if (!result) {

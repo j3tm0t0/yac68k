@@ -718,8 +718,8 @@ template <int MODEL> uint32_t Core<MODEL>::rowTime040(uint16_t op, unsigned& fla
     int g = code - ROW_GROUP;
     uint32_t more = 0;
     switch (code) {
-    case SP_BCC: return flow_ ? (uint32_t)w : C(3, 0, 3);
-    case SP_DBCC: return flow_ ? (uint32_t)w : C(4, 0, 4); // the condition is true, or the count is -1
+    case SP_BCC: return C(3, 0, 3); // not taken; endInstr040() has the others
+    case SP_DBCC: return C(4, 0, 4); // the same: the condition is true, or the count is -1
     case SP_FBCC: return flow_ ? (uint32_t)w : C(6, 0, 6); // FNOP too
     case SP_FDBCC: // var: the condition
         flags = FP_UNIT;

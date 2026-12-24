@@ -913,7 +913,7 @@ public:
     }
     // Replace the cycle counter (e.g. to convert to the host's time base when the CPU clock changes)
     void setCycles(uint64_t c) {
-        if (core()->unit040_) core()->moveBusy040(c);
+        if (core()->model_ == Model::M68040) core()->moveBusy040(c);
         core()->loopStart_ += c - core()->cycles_; // 68010 loop mode: the pass keeps its clocks
         core()->cycles_ = c;
     }

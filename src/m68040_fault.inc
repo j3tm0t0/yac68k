@@ -548,7 +548,9 @@ template <int MODEL> void Core<MODEL>::skipEa040(int mode, int reg) {
     if (mode < 5) return;
     const uint16_t ext = readExt();
     if (mode == 7 && reg == 1) readExt();
-    if ((mode == 6 || (mode == 7 && reg == 3)) && (ext & 0x0100)) {
+    const bool pc = mode == 7 && reg == 3;
+    if (mode == 6 || pc) noteIndexed040(ext, pc); // for the timing, as indexed020()
+    if ((mode == 6 || pc) && (ext & 0x0100)) {
         const int base = (ext >> 4) & 3, outer = ext & 3; // 0, 1: none, 2: a word, 3: a long word
         for (int n = (base > 1 ? base - 1 : 0) + (outer > 1 ? outer - 1 : 0); n > 0; n--) readExt();
     }

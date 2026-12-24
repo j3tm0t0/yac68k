@@ -45,7 +45,7 @@ const uint16_t MOVEQ = 0x7e00, NOP = 0x4e71; // MOVEQ #0,D7: 1 / 1
 class Memory : public m68k::Bus {
 public:
     uint8_t mem[0x10000];
-    int cycles = 0;
+    int calls = 0;
     uint32_t failAt = 1; // a bus error at this address
     m68k::Cpu* cpu = nullptr;
 
@@ -58,16 +58,16 @@ public:
         for (int i = n - 1; i >= 0; i--, v >>= 8) mem[(a + (uint32_t)i) & 0xffff] = (uint8_t)v;
     }
     uint32_t in(uint32_t a, int n, int fc) {
-        cycles++;
+        calls++;
         if (a == failAt) cpu->busError(a, false, fc);
         return get(a, n);
     }
     uint8_t read8(uint32_t a, int fc) override { return (uint8_t)in(a, 1, fc); }
     uint16_t read16(uint32_t a, int fc) override { return (uint16_t)in(a, 2, fc); }
     uint32_t read32(uint32_t a, int fc) override { return in(a, 4, fc); }
-    void write8(uint32_t a, uint8_t v, int) override { cycles++, put(a, 1, v); }
-    void write16(uint32_t a, uint16_t v, int) override { cycles++, put(a, 2, v); }
-    void write32(uint32_t a, uint32_t v, int) override { cycles++, put(a, 4, v); }
+    void write8(uint32_t a, uint8_t v, int) override { calls++, put(a, 1, v); }
+    void write16(uint32_t a, uint16_t v, int) override { calls++, put(a, 2, v); }
+    void write32(uint32_t a, uint32_t v, int) override { calls++, put(a, 4, v); }
 };
 
 Memory mem;
@@ -147,6 +147,7 @@ std::vector<long> times(const Words& program, int steps) {
     enter(program);
     for (int pass = caches ? 0 : 1; pass < 2; pass++) {
         start();
+        mem.calls = 0; // those of the pass that is measured
         t.clear();
         for (int i = 0; i < steps; i++) t.push_back(step());
     }
@@ -176,6 +177,8 @@ const Words FULL = {0x7e00, 0x7e00, 0x7e00, 0x7e00, 0x8ac2}; // the stages are f
 const Words EMPTY = {0x7e00, 0x7e00, 0x7e00, 0x7e00, 0x7e00};
 const Words LEA = {0x43fa, 0x0010}; // LEA d16(PC),A1: 4 / 3L + 1
 
+int ownCalls = 0; // of TAS and CAS, which use the bus although all is in the caches
+
 // at: where the instruction goes on, for a LEA there (0: after it)
 void row(const std::string& name, const Words& w, const Time& t, Interlock lock, uint32_t at = 0) {
     if (at)
@@ -186,6 +189,7 @@ void row(const std::string& name, const Words& w, const Time& t, Interlock lock,
     std::vector<long> c = times(p, 7);
     const int alone = std::max(t.lead + t.base, t.calc);
     check(name, "clocks after an empty pipe", c[5], alone);
+    check(name, "Bus calls, with all in the caches", mem.calls, ownCalls);
     int ahead = std::min(alone - t.calc, alone - 1);
     check(name, "clocks of a LEA after it", c[6], 1 + std::max(0, 3 - ahead));
     p = FULL;
@@ -424,6 +428,7 @@ void testTables() {
             append(w, m.ext);
             Interlock lock = t.lock;
             if (c >= 9 && lock == NO_LOCK) lock = LOCKS; // every indexed mode (UM 10-4)
+            ownCalls = c > 0 && (!strcmp(i.table, "TAS") || !strcmp(i.table, "CAS")) ? 2 : 0;
             row(name, w, parse(text), lock, i.data == CODE_THERE ? DATA : 0);
         }
     }
@@ -778,6 +783,35 @@ void testExceptions() {
     check("halted", "clocks", step(), 4);
 }
 
+// MOVEM that RTE continues, as CM is set (UM 8-31): the time of its addressing mode, here ([bd,A0],D4.L,od) at the
+// address that the frame has
+void testContinuedMovem() {
+    long got[2];
+    for (int mode = 0; mode < 2; mode++) {
+        fresh();
+        prepare();
+        const Words w = mode ? Words{0x4cf0, 0x0002, 0x4926, 0, 0} : Words{0x4cf0, 0x0002, 0x4800};
+        for (size_t i = 0; i < w.size(); i++) mem.put(DATA + 2 * (uint32_t)i, 2, w[i]);
+        mem.put(STACK, 2, 0x2700);
+        mem.put(STACK + 2, 4, DATA);
+        mem.put(STACK + 6, 2, 0x7008);
+        for (uint32_t i = 8; i < 60; i += 4) mem.put(STACK + i, 4, 0);
+        mem.put(STACK + 8, 4, DATA + 0x100);
+        mem.put(STACK + 12, 2, 0x1000 | 0x0105);
+        enter({0x7e00, 0x4e73});
+        for (int pass = 0; pass < 2; pass++) {
+            start();
+            cpu.step();
+            got[mode] = step();
+        }
+        m68k::Registers r;
+        cpu.getRegisters(r);
+        check("RTE with CM", "the instruction after MOVEM", (long)r.pc, (long)(DATA + 2 * w.size()));
+    }
+    // MOVEM_REG: 18 / 5L + 13 and 10 / 2L + 8, and N = 1 for both. RTE leaves enough time for both leads
+    check("RTE with CM", "clocks more for the longer mode", got[1] - got[0], 13 - 8);
+}
+
 // RTE that goes on with an exception (choices)
 void testContinued() {
     for (int kind = 0; kind < 3; kind++) { // CU, CT and a $3 frame with a pending exception
@@ -877,6 +911,7 @@ void testBus() {
     }
     // A read between them comes first, and the writes wait for it
     check("two writes, a read", "clocks", clocks({0x7e00, 0x2080, 0x2080, 0x2210, NOP}, 5, 3), 3);
+    check("two writes and a read", "Bus calls", mem.calls, 3);
     check("NOP after two writes and a read", "clocks", clocks({0x7e00, 0x2080, 0x2080, 0x2210, NOP}, 5, 4), 8 + 1);
     // TAS and CAS have their own cycles in their time, a misaligned CAS more of them
     check("TAS (A0)", "clocks", clocks({0x7e00, 0x4ad0}, 2, 1), 26);
@@ -1120,7 +1155,7 @@ void testFpu() {
         append(p, FNOP);
         check(f.name, "FNOP after three of them", run(p, 4), 6 + std::max(0L, clocks - 3));
     }
-    // The time goes on through Cpu::setCycles(), and a reset or loadState() ends it
+    // The time goes on through Cpu::setCycles(), and loadState() ends it
     for (int how = 0; how < 3; how++) {
         fresh();
         prepare();
@@ -1145,6 +1180,38 @@ void testFpu() {
         if (how < 2) check("setCycles()", "FNOP after FDIV", got, 6 + 43);
         else check("loadState()", "FNOP does not wait for the FPU", got < 20, 1);
     }
+    // A reset ends it too. FSQRT takes 108 clocks, more than the reset
+    fresh();
+    prepare();
+    mem.put(0, 4, STACK);
+    mem.put(4, 4, HANDLER);
+    mem.put(HANDLER, 4, 0xf2800000);
+    enter({0x7e00, 0xf200, 0x0404, 0xf280, 0});
+    start();
+    for (int i = 0; i < 2; i++) cpu.step();
+    cpu.reset();
+    check("reset", "FNOP does not wait for the FPU", step() < 20, 1);
+    // Writes that the bus has not done yet: loadState() ends them
+    long nop[2];
+    for (int writes = 0; writes < 2; writes++) {
+        fresh();
+        prepare();
+        m68k::ControlRegisters c;
+        cpu.getControlRegisters(c);
+        c.cacr = 0x8000;
+        if (!cpu.setControlRegisters(c)) failures++;
+        const uint16_t op = writes ? 0x2080 : MOVEQ;
+        enter({op, op, op, NOP});
+        for (int pass = 0; pass < 2; pass++) {
+            start();
+            for (int i = 0; i < 3; i++) cpu.step();
+        }
+        m68k::CpuState s;
+        cpu.saveState(s);
+        if (!cpu.loadState(s)) failures++;
+        nop[writes] = step();
+    }
+    check("loadState()", "NOP does not wait for writes", nop[1], nop[0]);
 }
 
 // Exceptions of the FPU: 16 clocks and the calculate time of the instruction that takes it (choice)
@@ -1159,6 +1226,9 @@ void testFpExceptions() {
         // {before it, the instruction}. MOVEQ, or an FDIV whose exception the next FP instruction takes
         {"BSUN: FBGT (choice)", 0x8000, {0x7e00, 0xf292, 0x0004}, 48, 16 + 7},
         {"OPERR: FMOVE.B FP1,D0 (choice)", 0x2000, {0x7e00, 0xf200, 0x7880}, 52, 16 + 9},
+        // MULS.L leaves another case of its table than MULU.L does
+        {"BSUN: FDBGT after MULU.L (choice)", 0x8000, {0x4c01, 0x1000, 0xf248, 0x0012, 0x0004}, 48, 16 + 11},
+        {"BSUN: FDBGT after MULS.L (choice)", 0x8000, {0x4c01, 0x1800, 0xf248, 0x0012, 0x0004}, 48, 16 + 11},
         {"DZ of FDIV.X FP4,FP0 (choice)", 0x0400, {0xf200, 0x1020, 0xf200, 0x0d80}, 50, 16 + 2 + 4},
     };
     for (const auto& f : list) {
@@ -1251,6 +1321,7 @@ int main() {
     testReturns();
     testExceptions();
     testContinued();
+    testContinuedMovem();
     testFigures();
     testBus();
     testFpu();
