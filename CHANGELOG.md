@@ -9,6 +9,12 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- The first part of the 68060 (`Model::M68060`), with `YAC68K_WITH_68060` (off by default): it runs as the 68040
+  without MMU, caches and FPU, with one supervisor stack, the 68060's MOVEC registers (BUSCR and PCR included), frames
+  $0, $2, $3 and $4, no interrupt before the first instruction of a handler, and its line F map. The program supplies
+  two objects with `Cpu::set68060()` (`yac68k/m68060.h`, `yac68k/m68060_fpu.h`); the MMU registers are in
+  `m68k::Mmu060Registers`, BUSCR and PCR in `m68k::Control060Registers`. `CpuState` version 6 gets `interruptHeld`.
+  `sizeof(Cpu)` grows by 16 bytes. Not complete yet ([README](README.md#cpu-model), #186).
 - A fast path for translated accesses of the 68040, as on the 68030: straight to the host memory of a fast page while the
   cache of the access is off. Clocks, faults, replacement counters and Bus calls stay as they were. `M68040Unit` grows
   by 1,184 bytes with 64-bit pointers and 672 with 32-bit ones, to about 12,600 bytes; `sizeof(Cpu)` stays

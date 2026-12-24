@@ -75,12 +75,12 @@ cd build && ctest
   Whoever adds a feature removes its lines there.
 - `opcode_test` also checks the 68010's table in a build with it: the 68000's instructions plus MOVE from CCR, RTD,
   MOVEC, MOVES and BKPT (46,002 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others. In a build
-  with the 68020, 68030 or 68040 it compares their tables with `kLaterForms` in `tests/opcode_map.h`: what each model
-  adds or does not have, written from the PRM and the User's Manuals with the page of each form (50,003, 49,663 and
-  47,978 instructions). An instruction must not have the illegal instruction, line A or line F handler, every other
-  opcode must have the one of its line. A form the core does not have yet is marked `PENDING` there (line F until it
-  comes); whoever adds it removes the mark. The 68030's words of coprocessor ID 0 that are no PMMU instruction are
-  `PRIVILEGED`: a privilege violation in user mode.
+  with the 68020, 68030, 68040 or 68060 it compares their tables with `kLaterForms` in `tests/opcode_map.h`: what each
+  model adds or does not have, written from the PRM and the User's Manuals with the page of each form (50,003, 49,663,
+  47,978 and 47,685 instructions; the 68060's FP instructions but FSAVE and FRESTORE are `PENDING`). An instruction must
+  not have the illegal instruction, line A or line F handler, every other opcode must have the one of its line. A form
+  the core does not have yet is marked `PENDING` there (line F until it comes); whoever adds it removes the mark. The
+  68030's words of coprocessor ID 0 that are no PMMU instruction are `PRIVILEGED`: a privilege violation in user mode.
 - `sweep_test` (with the 68010 to 68040): every opcode of the 68000's forms (`tests/opcode_map.h`) on each of
   these models in the build, with four sets of operands (three in supervisor mode, one in user mode), compared with a
   68000 in the same build: registers, SR, PC, `stopped()`, `halted()` and the bytes written. The differences that the
@@ -181,6 +181,17 @@ cd build && ctest
   that have it) and with T1 and T0, but for the instructions that have no function yet; MOVEC with every code and bit,
   reset, `set68040()` and `setModel()`, the MMU registers, exception frames, address errors, RTE, interrupts, the split
   of misaligned operands, CAS, CAS2, MOVES and BKPT
+- `m68060_state_test` (with `YAC68K_WITH_68060` and `_68040`): a fetch that failed on the 68040 and fails again on
+  the 68060 after `setModel()` or `loadState()` (frame $4 with the PC of that instruction), and `CpuState::cacheDisabled`,
+  which `loadState()` refuses for the 68060 as `setCacheDisabled()` does.
+- `m68060_registers_test` and `m68060_exceptions_test` (with `YAC68K_WITH_68060`): the MC68060 as a model, written from
+  the M68060 User's Manual by an author who did not know the code. The first: MOVEC with every code and bit in both
+  modes, every value of the SR by each way to write it, the one supervisor stack pointer, reset, the PCR's revision,
+  `set68060()` and `setModel()`, the get and set functions and the saved state. The second: the frames `$0` and `$2` of
+  every exception, RTE of all 16 formats, address errors, every first word with trace, interrupts (none before the
+  first instruction of a handler), the order of exceptions, the line F words, every other first word against the 68040
+  (in builds that have it), BKPT, CAS, MOVES and the split of misaligned operands. Both list their choices, and what they leave out
+  because the manual does not say it or because it comes later: frames `$3` and `$4` are only read, by RTE
 - `m68040_access_error_test` (with `YAC68K_WITH_68040`): bus errors of the 68040, written from the M68040 User's Manual
   by an author who did not know the code. Each data access of every opcode (several extension words, both modes, traced
   too), of the FPU's instructions and of tables of cases with known accesses fails in turn; a handler does the

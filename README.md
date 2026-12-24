@@ -2,9 +2,9 @@
 
 A cycle-counting MC68000 CPU core in C++11, for use in emulators. MIT license.
 
-Status: 1.1: the MC68000; the MC68010 ([docs/m68010.md](docs/m68010.md)), in a build with `YAC68K_WITH_68010` (off
-by default); the MC68881 and MC68882 as a memory-mapped peripheral ([docs/fpu.md](docs/fpu.md)). The 68020, and on
-`main` after 1.1 the 68030 and 68040, are in the sources, off by default, and in progress: outside the rules until a
+Status: 1.1: the MC68000; the MC68010 ([docs/m68010.md](docs/m68010.md)), in a build with `YAC68K_WITH_68010` (off by
+default); the MC68881 and MC68882 as a memory-mapped peripheral ([docs/fpu.md](docs/fpu.md)). The 68020, and on `main`
+after 1.1 the 68030, 68040 and 68060, are in the sources, off by default, and in progress: outside the rules until a
 release declares them complete ([CPU model](#cpu-model), [MC68020](#mc68020)). The API follows the rules in
 [docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
@@ -219,8 +219,9 @@ timing, and what this library chose where the manuals are open.
 The MC68020 (`Model::M68020`) and the MC68EC020 (`Model::M68EC020`, the same CPU with 24 address bits) are in the build
 with `YAC68K_WITH_68020`, in the same ways (`-DYAC68K_WITH_68020=ON` in CMake). It is independent of
 `YAC68K_WITH_68010`. Both share one opcode table. The MC68030 (`Model::M68030`) is in the build with
-`YAC68K_WITH_68030` (`-DYAC68K_WITH_68030=ON`), and the MC68040 (`Model::M68040`) with `YAC68K_WITH_68040`
-(`-DYAC68K_WITH_68040=ON`), independent of the others. The 68040 also needs two objects from the program (below). See
+`YAC68K_WITH_68030` (`-DYAC68K_WITH_68030=ON`), the MC68040 (`Model::M68040`) with `YAC68K_WITH_68040`
+(`-DYAC68K_WITH_68040=ON`), and the MC68060 (`Model::M68060`) with `YAC68K_WITH_68060` (`-DYAC68K_WITH_68060=ON`),
+independent of the others. The 68040 and the 68060 also need two objects from the program (below). See
 [MC68020](#mc68020).
 
 Each model adds its code and a 128 KB opcode table ([Platforms](docs/platforms.md)). In a build with more than one
@@ -949,6 +950,70 @@ bool start040(m68k::Cpu& cpu) {
   takes the times of the 68020 ([Time of the 68020](#time-of-the-68020)); an FP instruction, MOVE16, CINV and CPUSH
   take 3 clocks for each of their bus cycles (at least 1), and each bus cycle of a table search adds 3 clocks and its
   wait states. A line fill or a push counts as its four or fewer bus cycles. The design is in #17.
+
+The 68060 is at its start (#18); for now it runs as the 68040 above without its MMU, caches and FPU, with the
+differences below (M68060 User's Manual, "UM60"). As for the 68040, the program supplies two objects:
+
+```cpp
+#include "yac68k/m68060.h"     // M68060Unit: the MMU registers, BUSCR and PCR
+#include "yac68k/m68060_fpu.h" // M68060Fpu: the floating-point unit (empty so far)
+
+static m68k::M68060Unit unit; // each Cpu needs its own two objects
+static m68k::M68060Fpu fpu;
+
+bool start060(m68k::Cpu& cpu) {
+    unit.setRevision(1);                                    // PCR bits 15-8, read-only for the program; 0 by default
+    if (!cpu.set68060(&unit, &fpu)) return false;           // false if cpu is a 68060 already
+    if (!cpu.setModel(m68k::Model::M68060)) return false;   // false if the build has no 68060
+    cpu.reset();
+    return true;
+}
+```
+
+- `set68060()` works as `set68040()`; the two pairs of objects are independent.
+- One supervisor stack pointer (UM60 11-1): `ControlRegisters::isp` is it, `msp` and `caar` have to be 0. The M bit of
+  SR is kept and selects nothing; an interrupt clears it and writes no throwaway frame. There is no T0: SR bit 14 reads
+  0 (a choice: Figure 3-4 does not show it), so nothing is traced as a change of flow.
+- MOVEC (UM60 D-22, D-23): SFC, DFC, CACR ($002), TC ($003), ITT0, ITT1, DTT0, DTT1 ($004-$007), BUSCR ($008), USP,
+  VBR, URP ($806), SRP ($807) and PCR ($808). Another code, MSP, ISP, MMUSR and CAAR too, is an illegal instruction,
+  also in user mode (UM60 Table 8-3 has it before the privilege violation).
+  Bits that a register does not have are ignored and read 0. CACR keeps EDC, NAD, ESB, DPI, FOC, EBC, EIC, NAI and
+  FIC; CABC and CUBC read 0. The PCR reads $0430 in bits 31-16 and the revision in 15-8; EDEBUG, DFP and ESS are kept,
+  without effect so far.
+- The MMU registers are in `m68k::Mmu060Registers` (`getMmu060Registers()`, `setMmu060Registers()`), BUSCR and PCR in
+  `m68k::Control060Registers` (`getControl060Registers()`, `setControl060Registers()`, which refuses another
+  identification or revision). Neither is part of `CpuState`. Reset clears TC, BUSCR, the PCR's bits and E of the four
+  transparent translation registers (UM60 8-14). Nothing is translated yet.
+- Operands, PC-relative ones too, the exception vectors and the reset vectors are data accesses (UM60 4-2, 8-3; a
+  choice for PC-relative operands, as the instruction MMU serves the prefetches). The Bus sees operands in aligned
+  pieces, as on the 68040.
+- Exceptions (UM60 section 8):
+  - RTE takes formats $0, $2, $3 and $4. All others are format errors. An odd PC in the frame is an address error
+    with the PC of the RTE.
+  - No interrupt is taken before the first instruction of an exception handler has run (UM60 8-3, 8-14), after reset
+    too, level 7 included (8-14 excepts level 7 from the mask that the first instruction may set, not from the wait).
+    A level 7 request that goes away during that instruction is lost (a choice: UM60 8-13 asks for the level to stay
+    until the acknowledge). `CpuState::interruptHeld` keeps this; `setRegisters()` does not change it.
+  - An address error is as on the 68040: frame $2 with the PC of the instruction and the address with bit 0 cleared.
+  - A bus error writes frame $4 with an address and a fault status long word (UM60 8-21) that has only RW (01 or 10),
+    TM, IO, RE and WE so far; the registers stay as the instruction left them. Until #193 a handler cannot continue
+    from it.
+  - No trace exception follows an exception of group 2 or 3 that the traced instruction takes (UM60 8-11).
+- Line F: PFLUSH, PLPAR, PLPAW, CINV and CPUSH with a scope other than 00, FSAVE and FRESTORE are privilege violations
+  in user mode, and line F exceptions otherwise until they exist. PTEST is a line F exception (UM60 8-9; a choice, as
+  11-4 calls it an illegal instruction), and so are CINV and CPUSH with scope 00 (a choice: D-12 says "illegal
+  instruction trap"). MOVE16, LPSTOP and the other FP instructions are line F exceptions until they exist.
+- BKPT, MOVES, CAS without a match and an odd branch target are as on the 68040. For the odd target this is a choice
+  (UM60 8-7 names the branch, jump and subroutine call, but neither a Bcc that is not taken nor the order of the
+  push of JSR and BSR): a Bcc or DBcc that is not taken takes the address error too, and JSR and BSR push the return
+  address first.
+- Not yet: the instructions that the 68060 leaves to software (vector 61; #187), LPSTOP, the FPU, address translation,
+  access errors that can be continued (a bus error on an instruction fetch is taken at the fetch, also for a word
+  that is never used, with the PC of the instruction that fetched it; the address in frame $4 is that of the bus
+  cycle that failed, not the operand's address of a misaligned access or what UM60 8.4.4.2 asks for an extension word;
+  RW is never 11 for a read-modify-write such as ADD D0,(A0); #192, #193), the copy of BUSCR's L and LE to SL and
+  SLE on an exception (#195), the caches, the 68060 timing (the times of the 68020 for now) and the MC68LC060 and
+  MC68EC060. The design is in #18.
 
 ### Running: reset(), step() and run()
 
