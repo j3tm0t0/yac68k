@@ -2392,7 +2392,7 @@
 
 [68040: RTE of a frame $3 has no time of its own]
 - R_RTE_SIX_WORD, R_RTE_SIX_WORD,
-+ R_RTE_SIX_WORD, R_RTE_NORMAL,
++ R_RTE_SIX_WORD, 0,
 @ m68040/model_test
 
 [68040: an address error takes the time of the instruction]
