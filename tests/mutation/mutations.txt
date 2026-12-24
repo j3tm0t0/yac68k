@@ -1956,16 +1956,16 @@
 - const uint32_t v = readCycles<4, true, true, false>(addr, fc);
 - t020_.fetching = false;
 - t020_.fetchLongs++;
-- if (fill) c.store(addr, tag, v);
+- if (fill) {
 + const uint32_t v = readCycles<4, true, true, false>(addr, fc);
 + t020_.fetchLongs++;
-+ if (fill) c.store(addr, tag, v);
++ if (fill) {
 @ m68030/icache_test
 
 [68030: a fill counts as a data cycle in its time]
-- if (fill) c.valid &= ~((uint64_t)1 << c.slot(addr));
+- if (fill) c.valid &= ~(cbreq ? (uint64_t)0xf << (c.slot(addr) & ~3) : (uint64_t)1 << c.slot(addr));
 - t020_.fetching = true;
-+ if (fill) c.valid &= ~((uint64_t)1 << c.slot(addr));
++ if (fill) c.valid &= ~(cbreq ? (uint64_t)0xf << (c.slot(addr) & ~3) : (uint64_t)1 << c.slot(addr));
 @ m68030/icache_test
 
 [68030: a PMMU instruction from the cache takes no time]
@@ -2209,7 +2209,7 @@
 @ m68030/icache_test
 
 [68030: a bus error in an instruction cache fill keeps the entry]
-- if (fill) c.valid &= ~((uint64_t)1 << c.slot(addr)); // until the read is complete (a bus error leaves it so)
+- if (fill) c.valid &= ~(cbreq ? (uint64_t)0xf << (c.slot(addr) & ~3) : (uint64_t)1 << c.slot(addr));
 @ m68030/icache_test
 
 [68030: the data cache is never used]
@@ -2267,9 +2267,9 @@
 @ m68030/dcache_test
 
 [68030: a bus error in a data fill keeps the entry]
-- c.valid &= ~((uint64_t)1 << s); // until the long word is complete (a bus error leaves it so)
-- uint8_t got = 0;                // bit i: byte i of the long word is in the entry
-+ uint8_t got = 0;                // bit i: byte i of the long word is in the entry
+- c.valid &= ~(cbreq ? (uint64_t)0xf << (s & ~3) : (uint64_t)1 << s);
+- uint8_t got = 0;
++ uint8_t got = 0;
 @ m68030/dcache_test
 
 [68030: a fill reads only the operand]
@@ -2330,7 +2330,8 @@
 @ m68030/dcache_test
 
 [68030: setBusClass() takes any cache inhibit]
-- if (c.cacheInhibit > 2) return false;
+- if (c.cacheInhibit > 2 || c.termination > 2 || (c.termination != 0 && c.portWidth != 32)) return false;
++ if (c.termination > 2 || (c.termination != 0 && c.portWidth != 32)) return false;
 @ m68030/dcache_test
 
 [68030: a fault of a write keeps the entry]
@@ -4233,8 +4234,9 @@
 @ m68030/dcache_test
 
 [68030 burst: a bus error in a later cycle is an exception]
-- inFill_ = true; // Cpu::busError() ends the burst
-+ (void)0;
+- inFill_ = true;
+- for (uint32_t k = 4; k < 16; k += 4) {
++ for (uint32_t k = 4; k < 16; k += 4) {
 @ m68030/dcache_test
 
 [68030 burst: the second part of an operand is read again after CIIN]
