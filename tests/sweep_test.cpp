@@ -246,13 +246,13 @@ int frameSize(int format) {
     }
 }
 
-// The bytes written outside two frames, [l1, h1) and [l2, h2)
+// The bytes written outside a frame, [low, high)
 typedef std::vector<std::pair<uint32_t, uint8_t> > Writes;
-Writes without(const Writes& writes, uint32_t l1, uint32_t h1, uint32_t l2, uint32_t h2) {
+Writes without(const Writes& writes, uint32_t low, uint32_t high) {
     Writes w;
     for (size_t i = 0; i < writes.size(); i++) {
         const uint32_t a = writes[i].first;
-        if (!(a >= l1 && a < h1) && !(a >= l2 && a < h2)) w.push_back(writes[i]);
+        if (!(a >= low && a < high)) w.push_back(writes[i]);
     }
     return w;
 }
@@ -328,8 +328,9 @@ bool same(const Model& m, uint16_t op, int set, const Outcome& got, const Outcom
     if (got.vector < 0 && got.r.ssp != want.r.ssp) ok = report(m, op, set, "SSP", got.r.ssp, want.r.ssp);
     if ((got.r.sr & ~undefined) != (want.r.sr & ~undefined)) ok = report(m, op, set, "SR", got.r.sr, want.r.sr);
     if (got.r.pc != want.r.pc) ok = report(m, op, set, "PC", got.r.pc, want.r.pc);
-    const Writes g = without(got.writes, low, high, want.frameLow, want.frameHigh),
-                 w = without(want.writes, low, high, want.frameLow, want.frameHigh);
+    // Each without its own frame only: a write of the model next to its frame is compared (the 68010's frame may end
+    // 4 bytes lower than the 68000's)
+    const Writes g = without(got.writes, low, high), w = without(want.writes, want.frameLow, want.frameHigh);
     if (g != w) {
         size_t i = 0;
         while (i < g.size() && i < w.size() && g[i] == w[i]) i++;
@@ -496,9 +497,7 @@ const bool kBuilt68030 = true;
 const bool kBuilt68030 = false;
 #endif
 #ifdef YAC68K_WITH_68040
-const bool kBuilt68040 = true;
-#else
-const bool kBuilt68040 = false;
+const bool kBuilt68040 = true; // its entry exists only in such a build
 #endif
 Model storage[4]; // static: 262 KB each
 
