@@ -834,8 +834,10 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
             ranDbcc = true;
         }
         // An NMI whose request has gone (68010: made pending again by RTE) is lost. 68020: it stays pending while a
-        // coprocessor instruction holds interrupts back (as before the merge with the 68010's rule)
-        if (MODEL < 2 || ipl_ == 7) nmiPending_ = false;
+        // coprocessor instruction holds interrupts back (as before the merge with the 68010's rule). 68060: lost also
+        // when it went while the first instruction of a handler held it back (a choice: UM60 8-13 asks for the level
+        // to stay until the acknowledge)
+        if (MODEL < 2 || MODEL == 6 || ipl_ == 7) nmiPending_ = false;
         if (ipl_ > imask_ || ipl_ == 7) {
             if (MODEL == 1 && stopped_) istate_ |= IS_FROM_STOP;
             if (MODEL == 1 && ipl_ == 7) istate_ |= IS_NMI;

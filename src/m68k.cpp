@@ -77,6 +77,7 @@ void clearMissing(detail::CpuCore* c) {
     if (c->model_ == Model::M68040) c->caar_ = 0;
     if (c->oneSsp()) c->t0flag_ = false, c->otherSsp_ = c->caar_ = 0; // the 68060: the SSP that M selected stays
     c->interruptHeld_ = false; // a handler's first instruction belongs to the old model
+    c->updateAttention();
     c->cacr_ &= detail::CpuCore::cacrBits(c->model_);
     if (!c->hasCacheDisable()) c->cacheDisabled_ = false; // CDIS: the 68020 and later
     c->t020_.carry = 0; // no overlap (CpuState::overlap) is left to the first instruction on another model

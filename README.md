@@ -830,7 +830,9 @@ bool start060(m68k::Cpu& cpu) {
   - RTE takes formats $0, $2, $3 and $4. All others are format errors. An odd PC in the frame is an address error
     with the PC of the RTE.
   - No interrupt is taken before the first instruction of an exception handler has run (UM60 8-3, 8-14), after reset
-    too. `CpuState::interruptHeld` keeps this; `setRegisters()` does not change it.
+    too, level 7 included (8-14 excepts level 7 from the mask that the first instruction may set, not from the wait).
+    A level 7 request that goes away during that instruction is lost (a choice: UM60 8-13 asks for the level to stay
+    until the acknowledge). `CpuState::interruptHeld` keeps this; `setRegisters()` does not change it.
   - An address error is as on the 68040: frame $2 with the PC of the instruction and the address with bit 0 cleared.
   - A bus error writes frame $4 with the address and a fault status long word (UM60 8-21) that has only RW, TM, IO,
     RE and WE so far; the registers stay as the instruction left them. Until #193 a handler cannot continue from it.
@@ -839,10 +841,15 @@ bool start060(m68k::Cpu& cpu) {
   in user mode, and line F exceptions otherwise until they exist. PTEST is a line F exception (UM60 8-9; a choice, as
   11-4 calls it an illegal instruction), and so are CINV and CPUSH with scope 00 (a choice: D-12 says "illegal
   instruction trap"). MOVE16, LPSTOP and the other FP instructions are line F exceptions until they exist.
-- BKPT, MOVES, CAS without a match and an odd branch target are as on the 68040.
+- BKPT, MOVES, CAS without a match and an odd branch target are as on the 68040. For the odd target this is a choice
+  (UM60 8-7 names the branch, jump and subroutine call, but neither a Bcc that is not taken nor the order of the
+  push of JSR and BSR): a Bcc or DBcc that is not taken takes the address error too, and JSR and BSR push the return
+  address first.
 - Not yet: the instructions that the 68060 leaves to software (vector 61; #187), LPSTOP, the FPU, address translation,
-  access errors that can be continued, the caches, the 68060 timing (the times of the 68020 for now) and the MC68LC060
-  and MC68EC060. The design is in #18.
+  access errors that can be continued (a bus error on an instruction fetch is taken at the fetch, also for a word
+  that is never used, with the PC of the instruction that fetched it; #193), the copy of BUSCR's L and LE to SL and
+  SLE on an exception (#195), the caches, the 68060 timing (the times of the 68020 for now) and the MC68LC060 and
+  MC68EC060. The design is in #18.
 
 ### Running: reset(), step() and run()
 
