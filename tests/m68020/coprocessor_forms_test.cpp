@@ -136,6 +136,7 @@ void testWord(m68k::Cpu& cpu, const char* model, uint16_t word, int tf) {
     bus.logProgram = true; // the operand of cpRESTORE by the PC
     m68k::Registers want = start();
     std::vector<Access> wantWrites;
+    uint32_t next = 0; // cpTRAPcc: the next instruction
     switch (f.kind) {
     case kGeneral:
         bus.answer(kResponse, {0x0802});
@@ -149,12 +150,11 @@ void testWord(m68k::Cpu& cpu, const char* model, uint16_t word, int tf) {
         bus.answer(kResponse, {0x0800u | (uint32_t)tf});
         want = onTheM68000((uint16_t)((tf ? 0x50c8 : 0x51c8) | reg), true, &wantWrites);
         break;
-    case kTrap: {
+    case kTrap:
         bus.answer(kResponse, {0x0800u | (uint32_t)tf});
-        const uint32_t next = kCode + 4 + ((word & 7) == 2 ? 2 : (word & 7) == 3 ? 4 : 0);
+        next = kCode + 4 + ((word & 7) == 2 ? 2 : (word & 7) == 3 ? 4 : 0);
         want.pc = tf ? kHandlers + 16 * 7 : next;
         break;
-    }
     case kBranchWord:
         bus.answer(kResponse, {0x0800u | (uint32_t)tf});
         want.pc = tf ? kCode + 2 + (uint32_t)(int16_t)kWords[0] : kCode + 4;
@@ -235,8 +235,17 @@ void testWord(m68k::Cpu& cpu, const char* model, uint16_t word, int tf) {
     m68k::Registers got;
     cpu.getRegisters(got);
     if (f.kind == kTrap && tf) {
-        check(model, word, tf, "PC", got.pc, want.pc);
+        // The TRAPcc exception with frame $2 (UM30 Table 8-6, 8-33): SR, the PC of the next instruction, the format
+        // and vector offset, and the address of the cpTRAPcc. Nothing else changes
+        want.ssp = kStack - 12;
+        compareRegisters(model, word, tf, got, want);
+        check(model, word, tf, "the stacked SR", bus.peek(kStack - 12, 2), 0x2700);
+        check(model, word, tf, "the stacked PC", bus.peek(kStack - 10, 4), next);
         check(model, word, tf, "the format and vector", bus.peek(kStack - 6, 2), 0x2000 | 7 * 4);
+        check(model, word, tf, "the instruction address", bus.peek(kStack - 4, 4), kCode);
+        for (const Access& a : writes(bus))
+            if (a.address < kStack - 12 || (uint64_t)a.address + (uint64_t)a.size > kStack)
+                check(model, word, tf, "a write outside the frame", a.address, kStack - 12);
     } else {
         compareRegisters(model, word, tf, got, want);
     }

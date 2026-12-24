@@ -26,9 +26,9 @@ namespace m68k {
 namespace detail {
 
 // MODEL: 0 for the MC68000, 1 for the MC68010, 2 for the MC68020 and MC68EC020, 3 for the MC68030, 4 for the MC68040,
-// 6 for the MC68060. Core<MODEL> adds no data members to
-// CpuCore, so that Cpu can hold any model's core in the same storage. MODEL >= 1 is code for the 68010 and later;
-// where the 68020 differs from the 68010, the code tests MODEL == 1 or MODEL >= 2.
+// MC68LC040 and MC68EC040, 6 for the MC68060. Core<MODEL> adds no data members to CpuCore, so that Cpu can hold any
+// model's core in the same storage. MODEL >= 1 is code for the 68010 and later; where the 68020 differs from the
+// 68010, the code tests MODEL == 1 or MODEL >= 2.
 template <int MODEL> class Core : public CpuCore {
 public:
     explicit Core(Bus* bus) : CpuCore(bus) {}
@@ -576,7 +576,7 @@ public:
         updateAttention();
     }
     // 68040, address translation (src/m68040_mmu.inc)
-    uint32_t pageSize040() const { return unit040_->mmu_.tc & 0x4000 ? 0x2000 : 0x1000; }
+    uint32_t pageSize040() const { return unit040_->tc_ & 0x4000 ? 0x2000 : 0x1000; }
     uint32_t atcTag040(uint32_t la, int fc) const {
         return (la & (0u - pageSize040())) | (uint32_t)(fc >> 2) << 1 | 1;
     }
@@ -631,9 +631,11 @@ public:
     template <int S> uint32_t movemEa040(int mode, int reg);
     void skipEa040(int mode, int reg);
     // 68040, the FP instructions (src/m68040_fp.inc)
-    void fpException040(int format, int vector, uint32_t pc, uint32_t address);
+    void fpException040(int format, int vector, uint32_t pc, uint32_t address, uint32_t faulted = 0);
+    static int fpOperand040(uint16_t word, int& modes);
+    void fpMissing040(uint16_t op);
     bool fpRte040(uint32_t sp, uint16_t sr, uint32_t pc);
-    void fpUndo040();
+    void undoFp040();
     static uint32_t fpStep040(uint16_t op, int len);
     uint32_t fpAddress040(uint16_t op, int len);
     void fpFinishAn040(uint16_t op, int len);
@@ -661,6 +663,13 @@ public:
     void copEndConditional(bool tf);
     bool copEaTransfer(uint16_t w);
     void copRegister(uint16_t w);
+    void copBusy();
+    void copFromStream(int len);
+    bool copEaAddress();
+    void copStack(int len, bool toMem);
+    bool copControl(bool toCpu);
+    void copMainRegisters(bool toCpu);
+    void copStatus(bool toCpu, bool sp);
     bool copMultiple(uint16_t w);
     void copMove(uint32_t addr, int len, bool toMem, bool prog);
     void copRestoreWait();
@@ -685,9 +694,9 @@ struct Table68000 {
     static Handler lineF();
 };
 
-// The same for the MC68010, MC68020 (and 68EC020), MC68030, MC68040 and MC68060. Declared in every build, defined only
-// in builds with YAC68K_WITH_68010, _68020, _68030, _68040 or _68060. A table is built when a Cpu first becomes that
-// model
+// The same for the MC68010, MC68020 (and 68EC020), MC68030, MC68040 (and 68LC040, 68EC040) and MC68060. Declared in
+// every build, defined only in builds with YAC68K_WITH_68010, _68020, _68030, _68040 or _68060. A table is built when a
+// Cpu first becomes that model
 #define YAC68K_TABLE_STRUCT(T, M)                                                                                      \
     struct T {                                                                                                         \
         using Handler = Core<M>::Handler;                                                                              \
