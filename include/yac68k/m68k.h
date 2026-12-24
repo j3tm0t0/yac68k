@@ -633,6 +633,7 @@ public:
     // The 68020's instruction cache (68020 and 68EC020); the 68030's caches
     bool has020Cache() const { return model_ == Model::M68020 || model_ == Model::M68EC020; }
     bool hasInstCache() const { return has020Cache() || model_ == Model::M68030; }
+    bool hasCacheDisable() const { return hasInstCache() || model_ == Model::M68040 || model_ == Model::M68060; }
     // MOVEC to CACR (UM 4-3, 4-4; UM30 6-22): C (68030: CI) clears all entries of the instruction cache, CE (CEI) the
     // entry of CAAR bits 7-2 (no tag compare), whatever E and F are; both read 0. The 68030's CD and CED do the same
     // for its data cache. The bits of cacrBits() are kept
@@ -830,8 +831,8 @@ public:
     // does not have the model, or a value is out of range (flags other than 0 / 1, imask / ipl / lastIpl outside
     // 0..7, sfc / dfc above 7, a control register other than 0 on the 68000). Otherwise it also switches to the
     // state's model.
-    // Not in the state yet: the caches of the 68030 and 68040. saveState() of a 68040 then loses the data of dirty
-    // lines, those that are not in memory: check hasDirtyCacheLines(). loadState() empties the caches of the 68030 and
+    // Not in the state yet: the caches of the 68030, 68040 and 68060. saveState() of the last two then loses the data of
+    // dirty lines, those that are not in memory: check hasDirtyCacheLines(). loadState() empties the caches of the 68030 and
     // 68040, without a write of dirty lines; the 68020's keeps its entries (README, "Saving and restoring state").
     void saveState(CpuState& s) const { core()->saveState(s); }
     YAC68K_NODISCARD bool loadState(const CpuState& s);
@@ -942,8 +943,8 @@ public:
     YAC68K_NODISCARD bool setControl060Registers(const Control060Registers& r) {
         return core()->setControl060Registers(r);
     }
-    // Whether the data cache of the 68040 holds data that is not in memory yet; false on the other models. Ask before
-    // saveState(), or before your program reads the emulated memory directly. It looks at all 256 lines, and costs
+    // Whether the data cache of the 68040 or 68060 holds data that is not in memory yet; false on the other models. Ask
+    // before saveState(), or before your program reads the emulated memory directly. It looks at all lines, and costs
     // nothing while the CPU runs
     bool hasDirtyCacheLines() const { return core()->dirtyLines040(); }
 
