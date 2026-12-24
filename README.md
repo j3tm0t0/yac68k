@@ -1062,6 +1062,8 @@ if (cpu.translate(address, m68k::FC_USER_DATA, false, t)) show(memory + t.physic
   68040 is not covered yet: it gives the logical address (#170).
 - An access of TAS, CAS or CAS2 is like a write, except that TT0 and TT1 match it only with RWM = 1. A read that hits in
   a cache of the 68030 needs no translation, so it can work where `translate()` reports a fault.
+- A real search writes U and M, `translate()` does not. So the two can differ if such a write ends with a bus error, or if
+  tables overlap and the search reads a descriptor that it has just changed.
 
 ### MC68881
 

@@ -543,13 +543,16 @@ bool CpuCore::validMmuState(const MmuState& s) {
     if (s.version != MmuState::VERSION || s.atcNext >= ATC_ENTRIES || (s.atcUsed >> ATC_ENTRIES) != 0) return false;
     if ((r.tc & ~TC_BITS) != 0 || ((r.tt0 | r.tt1) & ~TT_BITS) != 0 || (r.mmusr & ~MMUSR_BITS) != 0) return false;
     if (((r.crp | r.srp) & ~RP_BITS) != 0 || ((r.tc & TC_E) != 0 && !tcValid(r.tc))) return false;
+    uint32_t valid = 0;
     for (int i = 0; i < ATC_ENTRIES; i++) {
         const uint32_t tag = s.atcTag[i], data = s.atcData[i];
         if (!(tag & ATC_V)) continue;
         if ((tag & 0xf0) != 0 || (data & 0xf0) != 0) return false;
         if ((data & ATC_B) != 0 && data != ATC_B) return false;
+        valid |= (uint32_t)1 << i;
     }
-    return true;
+    // The last entry that was loaded has its history bit, until a flush or the next one
+    return valid != ((uint32_t)1 << ATC_ENTRIES) - 1 || s.atcUsed != 0;
 }
 
 void CpuCore::assignMmuState(const MmuState& s) {
@@ -597,9 +600,12 @@ void CpuCore::assignCache030State(const Cache030State& s) {
     const Cache030State::Lines* const from[2] = {&s.inst, &s.data};
     DirectCache<16, 4>* const to[2] = {&cache_.c030.inst, &cache_.c030.data};
     for (int c = 0; c < 2; c++) {
-        for (int i = 0; i < 16; i++) to[c]->tag[i] = from[c]->tag[i];
-        for (int i = 0; i < 64; i++) to[c]->data[i] = from[c]->data[i];
-        to[c]->valid = from[c]->valid;
+        // The program may have left out what is not valid: not even read
+        const uint64_t valid = to[c]->valid = from[c]->valid;
+        for (int i = 0; i < 16; i++)
+            if ((valid >> (4 * i)) & 15) to[c]->tag[i] = from[c]->tag[i];
+        for (int i = 0; i < 64; i++)
+            if ((valid >> i) & 1) to[c]->data[i] = from[c]->data[i];
     }
 }
 #endif

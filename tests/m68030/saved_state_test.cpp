@@ -355,6 +355,8 @@ void testRefused() {
     MMU(false, s.atcData[3] |= 8);
     MMU(false, s.atcData[21] |= 0x100);
     MMU(true, s.atcTag[4] = s.atcTag[3]); // with PMOVEFD and another page size, a program gets there
+    MMU(false, for (uint32_t i = 0; i < 22; i++) { s.atcTag[i] = i << 12 | 3; s.atcData[i] = 0; } s.atcUsed = 0);
+    MMU(true, for (uint32_t i = 0; i < 22; i++) { s.atcTag[i] = i << 12 | 3; s.atcData[i] = 0; } s.atcUsed = 1);
 #undef MMU
     // What is in an entry that is not valid does not matter
     m68k::MmuState odd = mmu, after;

@@ -957,8 +957,8 @@ public:
     // order: loadState() selects the model and empties the caches. Nothing after them may flush the ATC, as
     // setMmuRegisters() does. All four return false, and change nothing, on another model; the load functions also for
     // another VERSION or model in the state, and for contents that the CPU cannot have: a bit that does not exist, a TC
-    // with E = 1 that fails the consistency check, atcNext above 21, an entry with B and other bits, or data of CPU
-    // space in the data cache. (A CRP or SRP with DT = 0 is accepted: PMOVE can load it.)
+    // with E = 1 that fails the consistency check, atcNext above 21, an entry with B and other bits, a full ATC
+    // without any history bit, or data of CPU space in the data cache. (A CRP or SRP with DT = 0 is accepted: PMOVE can load it.)
     bool saveMmuState(MmuState& s) const;
     YAC68K_NODISCARD bool loadMmuState(const MmuState& s);
     bool saveCache030State(Cache030State& s) const;
@@ -972,7 +972,9 @@ public:
     // moment.
     // Any model: one without an MMU gives the address with the bits that the bus has. Not for the 68040 yet.
     // Not covered: read-modify-write accesses (TAS, CAS, CAS2), which the 68030 treats as writes, except that a TTx
-    // matches them only with RWM = 1; and a cache hit of the 68030, which needs no translation.
+    // matches them only with RWM = 1; a cache hit of the 68030, which needs no translation; and what the writes of U
+    // and M do in a real search: one can end with a bus error, or change a descriptor that the same search reads later,
+    // if tables overlap.
     bool translate(uint32_t logical, int fc, bool write, Translation& result) const;
     // The MMU and caches, and the FPU, of the MC68040 (yac68k/m68040.h, yac68k/m68040_fpu.h). They are large, the
     // first about 11,500 bytes: better not on the stack of a small system. So the program supplies them; they must
