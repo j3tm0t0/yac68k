@@ -557,12 +557,17 @@ void testDisabled() {
     load(WT);
     for (int n = 0; n < 2; n++) {
         expect("setCacheDisabled()", cpu.setCacheDisabled(true));
-        load(WT);
+        regs.a[0] = WT;
+        exec({0x2210, 0x2210, 0x2210}); // MOVE.L (A0),D1
         check("calls with CDIS", (unsigned)mem.count, 1);
-        setCacr(DE);
+        // The next ones without setRegisters() between them, so that nothing else tells the core of the change
         expect("setCacheDisabled()", cpu.setCacheDisabled(false));
-        load(WT);
+        next();
         none("a line that is there");
+        expect("setCacheDisabled()", cpu.setCacheDisabled(true));
+        next();
+        check("calls with CDIS again", (unsigned)mem.count, 1);
+        expect("setCacheDisabled()", cpu.setCacheDisabled(false));
     }
 
     title = "CPUSH with CDIS";
