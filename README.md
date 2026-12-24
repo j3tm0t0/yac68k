@@ -1446,9 +1446,8 @@ bool start060(m68k::Cpu& cpu) {
     first word of the instruction for an extension word (UM60 8-22). An instruction word that could not be fetched
     counts when it is used, with the PC of its own instruction (UM60 5-12, 8-5, 8-21), also behind the first word of
     the handler of an access error, an address error or a reset; only the long word with that first word is a double
-    fault, which halts the CPU (UM60 Figure 8-1). The registers and the condition codes
-    are those of before the instruction, which starts again after RTE. BPE and SBE are never set (no branch cache;
-    buffered writes: #193). Choices:
+    fault, which halts the CPU (UM60 Figure 8-1). The registers and the condition codes are those of before the
+    instruction, which starts again after RTE. BPE is never set (no branch cache), PBE not yet (#194). Choices:
     - LK is set for a bus error in a locked access: the operand of TAS and CAS, and the read-modify-write of a table
       search that sets U in a page descriptor. Not for the search's other accesses, nor for a fault of the translation
       for TAS and CAS, which comes before their lock (UM60 Figure 4-9; 8-22 names "table searches"). TTR is
@@ -1456,7 +1455,25 @@ bool start060(m68k::Cpu& cpu) {
     - RW is 11 for each instruction that reads an operand and writes it back, also for the fault of the write.
     - An instruction fetch has SIZE = long word.
     - A bit field in 5 bytes is one long word operand at the address of its first byte.
+    - A double precision operand has SIZE = double (8-23: "the original access size") and the address of its first byte.
+      MA is set only if this address is not a multiple of 8, for the bytes from the next multiple of 8 on. The manual
+      names no size for 12 bytes: each long word of an extended precision or packed decimal operand and of FMOVEM is an
+      operand of its own.
     - An exception whose frame or vector fails comes again after RTE, but not a trace exception.
+    - When a later bus cycle of a write fails, the bytes before it are written. The instruction starts again and is not
+      recoverable if it reads them: a read-modify-write, or a MOVE whose operands overlap, as on the chip (UM60 8-25,
+      8-28).
+  - The store buffer (ESB of the CACR) has no effect on the order of the writes. With it, a bus error on a write to a
+    write-through or a cache-inhibited imprecise page comes after the instruction: SBE and WE are set, the PC is that of
+    the next instruction, the instruction's other writes are done, and the failed one is lost (UM60 8-21, 8-27).
+    Choices:
+    - The fault address is that of the operand ("meaningless" in UM60 8-28), and of several failed writes the first
+      counts. A trace exception of the instruction does not come.
+    - If another access of the same instruction has an access error, its target is odd, or an FMOVE has a floating-point
+      exception of its own, the frame has SBE and the write's address, but the PC of the instruction, which starts
+      again. If the write works then, the other exception comes; if it fails again, so does this access error.
+    - Exception frames, TAS, CAS and MOVES with function code 0, 3, 4 or 7 do not use the buffer, nor do copyback pages
+      while there is no data cache.
   - No trace exception follows an exception of group 2 or 3 that the traced instruction takes (UM60 8-11).
 - Line F: PFLUSH, PLPAR, PLPAW, CINV and CPUSH with a scope other than 00 are privilege violations in user mode; the
   last two are line F exceptions otherwise until they exist (#194). PTEST is a line F exception, and so are CINV and
@@ -1495,10 +1512,9 @@ bool start060(m68k::Cpu& cpu) {
 - LPSTOP #imm (UM60 D-19): a privilege violation in user mode and, before the broadcast cycle, with S clear in the
   immediate (a choice). Otherwise one `Bus::cpuSpaceWrite(0xfffffffe, 2, imm)`, whose result is ignored, then as STOP.
   With a second word other than $01C0 it is a line F exception in both modes (a choice, by the priorities of Table 8-3).
-- Not yet: access errors of buffered writes (#193), the lock of BUSCR (L) with LK in the fault status long word, and the
-  copy of L and LE to SL and SLE on an exception (#195), the caches, the 68060 timing (the times of the 68020 for now;
-  vector 61 that of an illegal instruction, LPSTOP that of STOP and a bus cycle) and the MC68LC060 and MC68EC060. The
-  design is in #18.
+- Not yet: the lock of BUSCR (#195: L makes writes precise and sets LK in the fault status long word, and an exception
+  copies L and LE to SL and SLE), the caches, the 68060 timing (the times of the 68020 for now; vector 61 that of an
+  illegal instruction, LPSTOP that of STOP and a bus cycle) and the MC68LC060 and MC68EC060. The design is in #18.
 
 ### Running: reset(), step() and run()
 

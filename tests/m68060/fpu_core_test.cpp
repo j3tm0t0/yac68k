@@ -1125,6 +1125,48 @@ void testReturnRestart() {
     }
 }
 
+// FMOVE to memory with the store buffer (ESB of the CACR), a bus error on the store and an exception of its own. The
+// access error comes first, with SBE and the address of the FMOVE, which starts again: then its exception comes (a
+// choice, as for every other trap; README)
+void testStoreBuffer() {
+    const Extended fp[8] = {kInf, kDen, kX1, kX1, kX1, kX1, kX1, kX1};
+    const Step k = {"FMOVE.L FP0,(A0)+, ESB, bus error on the store", {0xf218, 0x6000}, 2};
+    for (int user = 0; user < 2; user++) {
+        cases++;
+        const uint16_t sr = user ? 0x0015 : 0x2015;
+        t.reset();
+        m68k::ControlRegisters c;
+        t.cpu.getControlRegisters(c);
+        c.cacr = 0x20000000;
+        check(k.name, "setControlRegisters()", t.cpu.setControlRegisters(c), 1);
+        t.setFpu(fp, 0x2000, 0, 7);
+        const model060::State before = t.m.state;
+        t.both(handler(2), 2, 0x4e73);
+        t.bus.fail = true;
+        t.bus.failAt = 0x3000;
+        m68k::Registers r;
+        check(k.name, "vector", (unsigned)runWords(k.words, k.length, sr, r), 2);
+        check(k.name, "bus error taken", t.bus.fail, 0);
+        t.bus.fail = false;
+        check(k.name, "A0", r.a[0], 0x3000);
+        check(k.name, "SSP", r.ssp, kSsp - 16);
+        check(k.name, "USP", r.usp, kUsp);
+        check(k.name, "stacked SR", t.bus.memory.get(kSsp - 16, 2), sr);
+        check(k.name, "stacked PC", t.bus.memory.get(kSsp - 14, 4), kCode);
+        check(k.name, "address", t.bus.memory.get(kSsp - 8, 4), 0x3000);
+        check(k.name, "SBE and WE", t.bus.memory.get(kSsp - 4, 4) & 0x2030, 0x2010);
+        t.compareFpu(k.name, before);
+        t.cpu.step(); // RTE
+        t.cpu.step();
+        t.cpu.getRegisters(r);
+        check(k.name, "again: PC", r.pc, handler(52));
+        check(k.name, "again: A0", r.a[0], 0x3004);
+        check(k.name, "again: the store", t.bus.memory.get(0x3000, 4), 0x7fffffff);
+        t.both(handler(2), 2, 0x4e71);
+        t.settle();
+    }
+}
+
 // Operands over two pages of which one is not there (UM 4-19, 8-21): the access error has PF, the address of the
 // instruction, and the registers and the FPU of before it. The handler makes the page resident; then the instruction
 // runs again and does the same as without the fault. FSAVE in the handler shows that a NULL state stays NULL
@@ -1934,6 +1976,7 @@ int main() {
     testFrameFaults();
     testFrameRestart();
     testReturnRestart();
+    testStoreBuffer();
     testPageFaults();
     testMovec();
     testFetch();

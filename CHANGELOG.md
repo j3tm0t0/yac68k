@@ -9,6 +9,8 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- 68060 store buffer: with ESB in the CACR, a bus error on a write to a write-through or a cache-inhibited imprecise page
+  comes after the instruction, with SBE in the fault status long word ([README](README.md#mc68060), #193).
 - 68060 address translation: the transparent translation registers, both ATCs (NAD, NAI, FOTC, FITC), the default
   attributes of TC, the table search on the bus, PFLUSH, PLPAR and PLPAW. A page fault or a bus error is an access
   error with frame $4 and the fault status long word, and the instruction starts again after RTE.

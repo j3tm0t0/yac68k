@@ -23,6 +23,7 @@ namespace detail {
 // have pushed; src/m68040_core.inc), and no trace exception follows. RTE to an odd address keeps the SR and SP as they
 // were before the RTE (rte060()). While inGroup0_ is set it is a double fault: addressError() does not call this then
 template <int MODEL> void Core<MODEL>::addressError060(uint32_t addr) {
+    if (writeFaults_) restart060(); // the push of BSR or JSR (src/m68060_fault.inc)
     fpu060_->undo_ = false; // at the odd vector of an FP exception, whose frame is written
     const uint16_t old = getSR();
     inGroup0_ = true; // a bus error from here on halts

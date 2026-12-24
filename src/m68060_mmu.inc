@@ -84,8 +84,9 @@ template <int MODEL> void Core<MODEL>::writeField060(uint32_t addr, uint64_t v) 
     noteAccess040(addr, 5, (uint32_t)v, fc, true);
     if (const uint8_t why = locate040(addr, 5, fc, true)) atcFault040(why);
     const M68060Unit& u = *unit060_;
-    writeRest040(u.physical_[0], (uint32_t)(v >> (8 * rest)), first, fc, true);
-    writeRest040(u.firstPart_ == 5 ? u.physical_[0] + (uint32_t)first : u.physical_[1], (uint32_t)v, rest, fc, true);
+    writePart060(0, u.physical_[0], (uint32_t)(v >> (8 * rest)), first, fc, true);
+    if (u.firstPart_ == 5) return writePart060(0, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, true);
+    writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
 }
 
 // PLPAW (An) and PLPAR (An) (bit 6) (UM60 4-30, D-23), in supervisor mode: An becomes the physical address of An in the
