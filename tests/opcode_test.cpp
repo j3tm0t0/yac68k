@@ -244,7 +244,7 @@ const struct {
 
 int main(int argc, char** argv) {
     if ((argc == 2 || argc == 3) && strcmp(argv[1], "--list") == 0) {
-        unsigned model = argc == 2 ? M68000 : 0;
+        unsigned model = argc == 2 ? (unsigned)M68000 : 0u;
         for (const auto& k : kModels)
             if (argc == 3 && strcmp(argv[2], k.name) == 0) model = k.model;
         if (!model) {
