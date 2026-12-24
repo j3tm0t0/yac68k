@@ -546,8 +546,10 @@ bool start040(m68k::Cpu& cpu) {
   the cache modes of the MMU. As on the chip, a program that changes instructions has to use CPUSH or CINV.
   - On the Bus, a line fill calls `read32()` four times, a push `write32()` once, for a single dirty long word, or
     four times. With copyback, memory has old data until a line is pushed; `Cpu::hasDirtyCacheLines()` says whether
-    there is any. A change of the memory by your program is not seen by the caches, as by a device without bus
-    snooping on the chip.
+    there is any. A device, or your program, that uses the memory directly calls `Cpu::cacheSnoopRead()` before it
+    reads and `Cpu::cacheSnoopWrite()` before it writes, with the physical address and the length. Or
+    `Cpu::setCacheDisabled(true)`, the CDIS input, from the start: no cache effects, and faster; set later, it leaves
+    dirty lines behind.
   - The cache inhibit input (TCI) is `BusClass::cacheInhibit` or `Bus::cacheInhibit()`, asked once before a line fill.
   - A `Cpu` that becomes a 68040 has empty caches; a reset leaves the contents (UM40 4-5).
 
@@ -575,6 +577,9 @@ bool start040(m68k::Cpu& cpu) {
     a table search the push is a bus error of the search, and the line stays dirty. The frame can lie on the line that
     failed, if that was data below the stack pointer; the core does not look for it. The handler must not write the
     bytes that its own frame covers (UM40 8-31 calls the error "normally" fatal).
+  - The snoop functions are a simple form of UM40 4-8 to 4-10. They write dirty long words with function code 5, cost
+    no cycles, and return false if that gives a bus error; the line then stays dirty. In a Bus callback during an
+    access of the CPU, that access ends with the bus error instead, and the function does not return.
 - PFLUSH and PTEST (PRM 6-35, 6-70). Both fetch the next words again, as MOVEC to an MMU register. Choices:
   - With DFC 0, 3, 4 or 7 PTEST and the forms of PFLUSH with An do nothing.
   - PTEST with a matching transparent translation register sets T and R in the MMUSR and flushes the entry of the
@@ -595,8 +600,7 @@ bool start040(m68k::Cpu& cpu) {
     8-29; 8-26 says no write-back 1). After any other fault it runs again; for a page fault of the write, write-back 2
     is in the frame, but not to be written (UM40 8-30). TT is 1 for its reads too, and the fault address keeps the low
     four bits of the operand's address.
-- Not yet: `setCacheDisabled()` and bus snooping, saving the ATCs, the caches and the state of the FPU, and the 68040
-  timing. The design is in #17.
+- Not yet: saving the ATCs, the caches and the state of the FPU, and the 68040 timing. The design is in #17.
 
 ### Running: reset(), step() and run()
 

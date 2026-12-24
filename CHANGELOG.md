@@ -71,8 +71,10 @@ the changes listed under "Unreleased".
 - PFLUSH and PTEST of the 68040 (#164).
 - The instruction and the data cache of the 68040, with write-through, copyback and noncachable pages, and CINV, CPUSH
   and MOVE16 (#167). The caches are not in `CpuState`: a state saved with dirty lines loses data. New:
-  `BusClass::cacheInhibit` and `Bus::cacheInhibit()`, with defaults, and `Cpu::hasDirtyCacheLines()`. `M68040Unit`
-  grows to about 11,500 bytes; `sizeof(Cpu)` stays. `extensionSize()` grows by 16 bytes (#166).
+  `BusClass::cacheInhibit` and `Bus::cacheInhibit()`, with defaults, `Cpu::hasDirtyCacheLines()`, and
+  `Cpu::cacheSnoopRead()` and `cacheSnoopWrite()` for devices that use the memory directly (#168);
+  `Cpu::setCacheDisabled()` works on the 68040 too. `M68040Unit` grows to about 11,500 bytes; `sizeof(Cpu)` stays.
+  `extensionSize()` grows by 16 bytes (#166).
 - Bus errors of the 68040: the access error with frame $7 and its RTE ([README](README.md#cpu-model)). `CpuState`
   has the new field `failedFetch`, in version 5, and `sizeof(Cpu)` grows by 8 bytes (#165).
 - The FP instructions of the 68040, with its exceptions and the frames $2 and $3. `m68k::M68040Fpu` is in a library of

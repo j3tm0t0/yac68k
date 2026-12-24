@@ -353,6 +353,72 @@ template <int MODEL> bool Core<MODEL>::walkWrite040(uint32_t pa, uint32_t d) {
     return tryWrite040(pa, d, 4, FC_SUPER_DATA, true);
 }
 
+// ---------------------------------------------------------------- snooping (Cpu::cacheSnoopRead(), cacheSnoopWrite())
+
+// The dirty long words of line i of the data cache to memory, without cycles of the CPU. Not through push_, which a
+// push may be using when a Bus callback calls this
+template <int MODEL> void Core<MODEL>::writeDirty040(int i) {
+    const uint32_t tag = unit040_->cacheTag_[0][i];
+    const uint32_t line = (tag & M68040Unit::LINE_TAG) | (uint32_t)(i >> 2) << 4;
+    CycleClass c;
+    uint8_t* p = cyclePage(line, FC_SUPER_DATA, true, c);
+    for (uint32_t n = 0; n < 4; n++) {
+        if (!(tag & (M68040Unit::LINE_D0 << n))) continue;
+        const uint32_t v = unit040_->cacheData_[0][i][n];
+        if (p) {
+            uint8_t* q = p + (line & 0xffff) + 4 * n;
+            q[0] = (uint8_t)(v >> 24);
+            q[1] = (uint8_t)(v >> 16);
+            q[2] = (uint8_t)(v >> 8);
+            q[3] = (uint8_t)v;
+        } else {
+            bus_->write32(line + 4 * n, v, FC_SUPER_DATA);
+        }
+    }
+}
+
+// The same, and the line is clean then. False: bus error, and it stays dirty. In a callback of an access that has set
+// iackAbort_ itself, a bus error ends that access instead
+template <int MODEL> bool Core<MODEL>::snoopPush040(int i) {
+    if (inIack_) {
+        writeDirty040(i);
+    } else if (YAC68K_SETJMP(iackAbort_)) {
+        inIack_ = false;
+        return false;
+    } else {
+        inIack_ = true;
+        writeDirty040(i);
+        inIack_ = false;
+    }
+    unit040_->cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
+    return true;
+}
+
+// A device is going to read or write length bytes at the physical address addr (a simple form of UM40 4-8 to 4-10)
+template <int MODEL> bool Core<MODEL>::snoop040(uint32_t addr, uint32_t length, bool write) {
+    if (length == 0) return true;
+    M68040Unit& u = *unit040_;
+    const uint32_t last = length - 1 > ~addr ? 0xffffffffu : addr + (length - 1);
+    const uint32_t lines = (last >> 4) - (addr >> 4) + 1;
+    bool ok = true;
+    for (uint32_t n = 0; n < lines && n < 64; n++) {
+        const int set = (int)(((addr >> 4) + n) & 63) * 4;
+        for (int i = set; i < set + 4; i++) {
+            for (int cache = 0; cache <= (write ? 1 : 0); cache++) {
+                const uint32_t tag = u.cacheTag_[cache][i];
+                const uint32_t line = (tag & M68040Unit::LINE_TAG) | (uint32_t)(i >> 2) << 4;
+                if (!(tag & M68040Unit::LINE_VALID) || (line | 15) < addr || line > last) continue;
+                const bool whole = write && line >= addr && (line | 15) <= last; // the device writes all of it
+                if ((tag & M68040Unit::LINE_DIRTY) && !whole && !snoopPush040(i))
+                    ok = false;
+                else if (write)
+                    u.cacheTag_[cache][i] = 0;
+            }
+        }
+    }
+    return ok;
+}
+
 // ---------------------------------------------------------------- the instructions
 
 // CINV (bit 5 = 0) and CPUSH (PRM 6-3, 6-8; UM40 4-5), also for a cache that is off. Bits 7-6: the caches, 4-3: a line,

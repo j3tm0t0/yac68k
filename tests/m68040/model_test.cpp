@@ -886,10 +886,6 @@ void testSetModel() {
         expect(name, "CAAR accepted", !cpu.loadState(st));
         unchanged("CAAR: the Cpu changed");
         st.caar = 0;
-        st.cacheDisabled = true; // Cpu::setCacheDisabled() is for the 68020 only
-        expect(name, "cacheDisabled accepted", !cpu.loadState(st));
-        unchanged("cacheDisabled: the Cpu changed");
-        st.cacheDisabled = false;
         expect(name, "refused after all that", cpu.loadState(st));
         mem40.undo();
     }
