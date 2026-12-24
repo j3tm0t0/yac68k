@@ -69,7 +69,7 @@ struct Cache040State {
     } inst, data;
 };
 
-// The memory management units and the caches of the MC68040, and what the access error needs. About 11,500
+// The memory management units and the caches of the MC68040, and what the access error needs. About 12,600
 // bytes, 8,192 of them the data of the caches: on a small system better a static object than one on the stack
 class M68040Unit {
 public:
@@ -88,6 +88,15 @@ private:
     uint8_t atcCounter_[2] = {};
     void flushAtcs() {
         for (int i = 0; i < 64; i++) atcTag_[0][i] = atcTag_[1][i] = 0;
+    }
+    // The fast path (src/m68040_mmu.inc): what is known of the entries of both ATCs. known_: the bits below, and the bus
+    // class of the page in bits 7-4; host_: the host memory of its page, if it is a fast page; way_: for each set the
+    // way that was found last. Dropped by CpuCore::forgetXlat(), and for one entry when a new one takes its place
+    enum : uint8_t { KNOWN_READ = 1, KNOWN_WRITE = 2, HOST_READ = 4, HOST_WRITE = 8 };
+    uint8_t* host_[2][64] = {};
+    uint8_t known_[2][64] = {}, way_[2][16] = {};
+    void forgetXlat() {
+        for (int i = 0; i < 64; i++) known_[0][i] = known_[1][i] = 0;
     }
     uint32_t physical_[2] = {}; // of the operand in progress, on its first and second page
     uint8_t firstPart_ = 0;     // its bytes on the first one
