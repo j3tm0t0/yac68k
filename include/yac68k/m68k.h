@@ -469,6 +469,7 @@ public:
     // sets its own
     uint8_t rteVar_ = 0;
     uint16_t rteN_ = 0, rteOp_ = 0; // and its opcode, which BKPT replaces with that of the instruction it runs
+    bool rteBkpt_ = false;          // and BKPT's mark: RTE was run by a BKPT (a BKPT in the run again is not RTE's)
     enum : uint8_t { FAULT_NONE, FAULT_RERUN, FAULT_DONE, FAULT_SKIP_WRITE };
     uint8_t replayLeft_ = 0; // completed cycles still to replay
     uint8_t replayPos_ = 0, replayN_ = 0;

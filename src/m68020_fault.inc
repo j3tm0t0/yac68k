@@ -418,7 +418,7 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
         replayPos_ = 0;
         // faultMode_ stays: in a run by RTE of $B, an operand that it has not reached yet is still the faulted one
         movemResume_ = inMovem;
-        if (rerunDepth_ && t020_.counting) { // RTE of $B ends here, with its time: the run again is a unit of its own
+        if (rerunDepth_) { // RTE of $B (its unit runs) ends here, with its time: the run again is a unit of its own
             rteTiming020();
             finishTiming020();
         }
@@ -472,16 +472,17 @@ template <int MODEL> void Core<MODEL>::rerunFetch020() {
 
 // The $A frame at the instruction boundary (vector 2 or 3), stacked PC the next instruction. An odd PC: RC and RB set
 // (UM 6-22: "either RB and RC are set, or only RC"), FC and FB clear (address errors set no fault bit)
-// RTE of $B after the instruction it ran again: its own timing case back (BKPT in that run set its row too)
+// RTE of $B after the instruction it ran again: its own timing case back (a BKPT in that run set its opcode and mark;
+// a BKPT that ran the RTE keeps its row)
 template <int MODEL> void Core<MODEL>::rteTiming020() {
     t020_.var = rteVar_;
     t020_.n = rteN_;
     t020_.op = rteOp_;
-    t020_.bkpt = false;
+    t020_.bkpt = rteBkpt_;
 }
 
 template <int MODEL> void Core<MODEL>::trace020() {
-    if (t020_.counting) finishTiming020(); // the time of the RTE, then the trace, as execOne() does
+    finishTiming020(); // the time of the RTE (its unit runs: this is in its handler), then the trace, as execOne()
     beginTrace020();
     exception(9, pc_, 4); // execOne() ends the trace's unit
 }
@@ -820,6 +821,7 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     rteVar_ = t020_.var; // RTE's timing case: the handler below sets that of the instruction
     rteN_ = t020_.n;
     rteOp_ = t020_.op;
+    rteBkpt_ = t020_.bkpt;
     handlers_[index_[op]](this, op);
     rteTiming020();
     rerunDepth_--;

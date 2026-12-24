@@ -408,6 +408,90 @@ int main() {
         }
         b.cpuReg = keep;
     }
+    // The other way: RTE of $B run by a BKPT at the handler keeps BKPT's row (UM 8-39: 10 clocks in the cache case)
+    {
+        Test t = {"MOVE.L D0,(A0)", {0x2080}, 0, 0};
+        int clocks[2] = {0, 0};
+        for (int viaBkpt = 0; viaBkpt < 2; viaBkpt++) {
+            setup(t, 0x2700, 32);
+            if (viaBkpt) b.w16(HANDLER + 2 * 16, 0x4848);
+            const uint32_t keep = b.cpuReg;
+            b.cpuReg = 0x4e73; // the acknowledge cycle gives RTE
+            b.failAt = 1; b.dataCalls = 0;
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            if (q.pc != HANDLER + 32 || b.r16(q.ssp + 6) != 0xb008) printf("  BKPT runs RTE: no $B\n");
+            clocks[viaBkpt] = cpu.step();
+            b.cpuReg = keep;
+        }
+        cases++;
+        if (clocks[1] != clocks[0] + 10) { printf("  BKPT runs RTE of $B: %d clocks, RTE alone %d\n", clocks[1], clocks[0]); fails++; }
+    }
+    // loadState() refuses failed fetches that saveState() never writes: a mark without bit 0, a second without a
+    // first, and any on the 68000
+    {
+        Test t = {"NOP", {0x4e71}, 0, 0};
+        setup(t, 0x2700, 32);
+        CpuState st; cpu.saveState(st);
+        const uint32_t bad[][2] = {{0x1004, 0}, {0, 0x1005}, {0x1006, 0x100b}};
+        for (auto& f : bad) {
+            CpuState x = st;
+            x.failedFetch[0] = f[0]; x.failedFetch[1] = f[1];
+            cases++;
+            if (cpu.loadState(x)) { printf("  loadState took failedFetch %x %x\n", f[0], f[1]); fails++; }
+        }
+        cpu.setModel(Model::M68000);
+        CpuState x; cpu.saveState(x);
+        cases++;
+        if (!cpu.loadState(x)) { printf("  loadState: a state of the 68000\n"); fails++; }
+        x.failedFetch[0] = 0x1007;
+        if (cpu.loadState(x)) { printf("  loadState took a failed fetch on the 68000\n"); fails++; }
+        cpu.setModel(gModel);
+        cpu.loadState(st);
+    }
+    // Frames that a handler made up: the rest of the operand (skip) not below the size of the operand that the run
+    // again makes (here a byte: the whole operand at the fault address); stage C to fetch again (RC) with stage B's
+    // image kept (RB clear)
+    {
+        const Test ts[] = {{"MOVE.B D0,(A0)", {0x1080}, 0, 0}, {"MOVE.B (A0),D0", {0x1010}, 0, 0}};
+        for (const Test& t : ts) {
+            setup(t, 0x2700, 32);
+            b.failAt = 1; b.dataCalls = 0;
+            cpu.step();
+            Registers q; cpu.getRegisters(q);
+            const uint32_t sp = q.ssp;
+            cases++;
+            if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008) { printf("  made-up skip, %s: no $B\n", t.name); fails++; continue; }
+            b.w16(sp + 0x2a, 0x0041); // size 4, skip 1
+            cpu.step();
+            cpu.getRegisters(q);
+            const bool write = t.code[0] == 0x1080;
+            const bool done = write ? b.m[0x20000] == (uint8_t)q.d[0] : (uint8_t)q.d[0] == b.m[0x20000];
+            if (q.pc != CODE + 2 || q.ssp != gSspHigh + 0x8000 || !done) { printf("  made-up skip, %s: pc %x\n", t.name, q.pc); fails++; }
+        }
+        Test t = {"MOVE.L D0,(d16,A0)", {0x2140, 0x0010}, 0, 0};
+        setup(t, 0x2700, 32);
+        b.failAt = 1; b.dataCalls = 0;
+        cpu.step();
+        Registers q; cpu.getRegisters(q);
+        const uint32_t sp = q.ssp;
+        b.w16(sp + 0xa, (uint16_t)(b.r16(sp + 0xa) | 0x2000)); // RC: stage C fetched again
+        cpu.step();
+        cpu.getRegisters(q);
+        cases++;
+        if (q.pc != CODE + 4 || b.r32(0x20010) != q.d[0]) { printf("  made-up RC: pc %x\n", q.pc); fails++; }
+    }
+    // T0 (trace a change of flow): an instruction run again after a deferred fetch fault that does not change the flow
+    // is not traced
+    {
+        Test t = {"NOP", {0x4e71, 0x4e71, 0x4e71, 0x4e71}, 0, 0};
+        setup(t, 0x6700, 32);
+        b.failProg = 0x1004;
+        cpu.step();
+        Registers q; cpu.getRegisters(q);
+        cases++;
+        if (q.pc != CODE + 2 || q.ssp != gSspHigh + 0x8000) { printf("  T0, deferred fetch: pc %x ssp %x\n", q.pc, q.ssp); fails++; }
+    }
     // A reserved effective address whose exception handler address is odd: $A at the end of that step
     {
         Test t = {"MOVE.L reserved", {0x2030, 0x0100}, 0, 0};
