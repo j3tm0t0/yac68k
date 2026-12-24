@@ -105,7 +105,9 @@ public:
     // BKPT's breakpoint acknowledge (m68k.h): if bkptValid, the word to execute in place of BKPT
     bool bkptValid = false;
     uint16_t bkptWord = 0;
-    bool cpuSpaceRead(uint32_t, int, uint32_t& value) override {
+    uint32_t bkptAddress = 0xffffffff; // of the last cycle
+    bool cpuSpaceRead(uint32_t a, int, uint32_t& value) override {
+        bkptAddress = a;
         value = bkptWord;
         return bkptValid;
     }
@@ -651,24 +653,24 @@ void testTraceNotTaken() {
         check(name, "A1 (unchanged)", state().r.a[1], a1);
     }
     // BKPT whose breakpoint cycle gives BKPT: that BKPT runs as the next instruction, in the next step (README, time
-    // of BKPT); nothing was executed, so nothing is traced. When the cycle then gives NOP, NOP runs in place of BKPT
-    // and is traced (UM 6-9: the trace follows the instruction)
+    // of BKPT); nothing was executed, so nothing is traced. BKPT #0 gets BKPT #1, whose cycle (README: at n << 2) gives
+    // NOP: NOP runs in place of it and is traced (UM 6-9: the trace follows the instruction)
     {
         const char* name = "T1: BKPT answered by BKPT";
         const uint16_t bkpt[] = {0x4848}; // BKPT #0
         load(0xa700, bkpt, 1);
         mem.bkptValid = true;
-        mem.bkptWord = 0x4848;
-        for (int i = 0; i < 2; i++) {
-            cpu.step();
-            check(name, "PC (BKPT runs again)", state().r.pc, CODE);
-            check(name, "SR", state().r.sr, 0xa700);
-            checkStacks(name, USP, ISP, MSP);
-            checkFrameWrites(name, 0, 0); // no write at all
-        }
+        mem.bkptWord = 0x4849; // BKPT #1
+        cpu.step();
+        check(name, "breakpoint cycle of BKPT #0", mem.bkptAddress, 0);
+        check(name, "PC (the other BKPT runs next)", state().r.pc, CODE);
+        check(name, "SR", state().r.sr, 0xa700);
+        checkStacks(name, USP, ISP, MSP);
+        checkFrameWrites(name, 0, 0); // no write at all
         mem.bkptWord = NOP;
         mem.count = 0;
         cpu.step();
+        check(name, "breakpoint cycle of BKPT #1", mem.bkptAddress, 4);
         checkFrame("T1: BKPT answered by NOP", ISP - 12, 2, TRACE, 0xa700, CODE + 2, CODE);
         check("T1: BKPT answered by NOP", "PC", state().r.pc, handler(TRACE));
         mem.bkptValid = false;

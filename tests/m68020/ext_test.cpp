@@ -874,6 +874,7 @@ void testFastPageInClassedArea() {
     CHECK(!asksPortWidth(cpu, bus, 0x01000100) && !asksPortWidth(cpu, bus, 0x010f0100) &&
               !asksPortWidth(cpu, bus, 0x01200100) && !asksPortWidth(cpu, bus, 0x01ff0100),
           "pages of area 1 lost class 3 when the fast page took the block");
+    CHECK(!onBus(cpu, bus, 0x01100100), "the supervisor fast page is not used");
     // The fast page is for supervisor accesses: a user access there goes to the Bus, in class 3
     CHECK(onBus(cpu, bus, 0x01100100, 0x0000), "a user access to the supervisor fast page");
     {
