@@ -534,6 +534,9 @@ third edition, "UM30"):
     state into a `Cpu` that is already a 68030 keeps them, and into any other `Cpu` gives 0.
   - Addresses are not translated yet: the registers have no effect.
 - 32 address bits on the bus, as the 68020.
+- Bus and address errors stack the 68020's $A and $B frames ("Bus and address errors" above), with the 68020's
+  special status word and internal words. The 68030's frames have the same sizes but fields of their own (UM30 8.2),
+  and its MMU faults are not there yet: both come with #140.
 - Not yet: translation (TTx, TC, the table walk and the ATC), the PMMU instructions and the MMU configuration
   exception (vector 56), the instruction and data caches and burst fills, and the 68030's own timing: until it is
   there, the 68030 takes the times of the 68020 ("Time (UM section 8)" above). The design is in #16.
