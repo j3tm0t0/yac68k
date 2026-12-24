@@ -199,6 +199,11 @@ template <int MODEL> void Core<MODEL>::opPmove(uint16_t op, uint16_t w) {
     const bool toMemory = (w & 0x200) != 0, flush = (w & 0x100) == 0;
     const int p = (w >> 10) & 7;
     bool config = false;
+    // The timing's row (src/m68030_timing.inc)
+    t020_.var = (w >> 13) == 3 ? (toMemory ? R30_PMOVE_FROM_MMUSR : R30_PMOVE_TO_MMUSR)
+                : (w >> 13) == 0 ? (toMemory ? R30_PMOVE_FROM_TT0_TT1 : R30_PMOVE_TO_TT0_TT1)
+                : p == 0 ? (toMemory ? R30_PMOVE_FROM_TC : R30_PMOVE_TO_TC)
+                : (toMemory ? R30_PMOVE_FROM_CRP_SRP : R30_PMOVE_TO_CRP_SRP_VALID);
     if ((w >> 13) == 3) {
         if (toMemory) write<2>(addr, mmusr_);
         else mmusr_ = (uint16_t)(read<2>(addr) & MMUSR_BITS); // never flushes
@@ -217,6 +222,7 @@ template <int MODEL> void Core<MODEL>::opPmove(uint16_t op, uint16_t w) {
         } else {
             uint32_t tc = read<4>(addr) & TC_BITS;
             config = (tc & TC_E) != 0 && !tcValid(tc);
+            if (tc & TC_E) t020_.var = config ? R30_PMOVE_TO_TC_INVALID : R30_PMOVE_TO_TC_VALID;
             if (config) tc &= ~(uint32_t)TC_E;
             tc_ = tc;
             forgetXlat(); // also with FD = 1
@@ -232,6 +238,7 @@ template <int MODEL> void Core<MODEL>::opPmove(uint16_t op, uint16_t w) {
             const uint32_t lo = read<4>(addr + 4);
             rp = (hi << 32 | lo) & RP_BITS;
             config = ((rp >> 32) & 3) == 0;
+            if (config) t020_.var = R30_PMOVE_TO_CRP_SRP_INVALID;
             if (flush) flushAtc();
         }
     }
@@ -242,6 +249,12 @@ template <int MODEL> void Core<MODEL>::opPmove(uint16_t op, uint16_t w) {
 // PFLUSHA (001), PFLUSH FC,#mask (100), PFLUSH FC,#mask,<ea> (110)
 template <int MODEL> void Core<MODEL>::opPflush(uint16_t op, uint16_t w) {
     const int p = (w >> 10) & 7;
+    const bool sfc = (w & 0x18) == 0; // the FC operand is SFC or DFC: the timing's row (src/m68030_timing.inc)
+    t020_.var = p == 1   ? R30_PFLUSHA
+                : p == 4 ? (sfc ? R30_PFLUSH_FC_MASK_FC_IS_IN_SFC_OR_DFC_REGISTER
+                                : R30_PFLUSH_FC_MASK_FC_IS_IMMEDIATE_OR_DATA_REGISTER)
+                         : (sfc ? R30_PFLUSH_FC_MASK_EA_FC_IS_IN_SFC_OR_DFC_REGISTER
+                                : R30_PFLUSH_FC_MASK_EA_FC_IS_IMMEDIATE_OR_DATA_REGISTER);
     if (p == 1) {
         flushAtc();
         return prefetch();
@@ -260,6 +273,8 @@ template <int MODEL> void Core<MODEL>::opPflush(uint16_t op, uint16_t w) {
 // PLOADR (R/W = 1) and PLOADW (R/W = 0)
 template <int MODEL> void Core<MODEL>::opPload(uint16_t op, uint16_t w) {
     const int fc = mmuFc(w);
+    t020_.var = (w & 0x18) == 0 ? R30_PLOAD_R_W_FC_EA_FC_IS_IN_SFC_OR_DFC_REGISTER // the timing's row
+                                : R30_PLOAD_R_W_FC_EA_FC_IS_IMMEDIATE_OR_DATA_REGISTER;
     const uint32_t la = ea<4>((op >> 3) & 7, op & 7);
     const int i = atcFind(la, fc);
     if (i < ATC_ENTRIES) dropAtc(i);
@@ -270,6 +285,7 @@ template <int MODEL> void Core<MODEL>::opPload(uint16_t op, uint16_t w) {
 // PTESTR (R/W = 1) and PTESTW (R/W = 0), level 0 to 7, An with A = 1
 template <int MODEL> void Core<MODEL>::opPtest(uint16_t op, uint16_t w) {
     const int fc = mmuFc(w), level = (w >> 10) & 7;
+    t020_.var = R30_PTEST_R_W_FC_EA_0; // the timing: levels 1 to 7 add the time of their search
     const bool write = (w & 0x200) == 0;
     const uint32_t la = ea<4>((op >> 3) & 7, op & 7);
     uint16_t status;
@@ -400,7 +416,9 @@ YAC68K_HOT uint8_t* Core<MODEL>::hostOperand(uint32_t addr, int fc, bool write) 
     const int i = knownEntry(addr, fc, write ? hostWrite_ : hostRead_);
     if (i < 0 || offset + S - 1 > last) return nullptr;
     atcUsed_ |= (uint32_t)1 << i;
-    const CycleClass c = {32, extMem_ ? ext()->classWaits[atcClass_[i]] : nullptr, 0, 0};
+    // Its class: the wait states, and the termination for the time of the cycles (cycle030(), src/m68030_timing.inc)
+    const CycleClass c = {32, extMem_ ? ext()->classWaits[atcClass_[i]] : nullptr, 0,
+                          extMem_ ? ext()->classCache[atcClass_[i]] >> 2 : 0};
     const int n = 4 - (int)(addr & 3); // to the end of the long word
     if (n < S) {
         chargeCycle(c, n, write);
@@ -494,6 +512,7 @@ template <int MODEL> uint32_t Core<MODEL>::searchCaught(uint32_t la, int fc, boo
     walkLocked_ = false;
     if (YAC68K_SETJMP(iackAbort_)) {
         inWalk_ = false;
+        walkAbort030(); // the timing (src/m68030_timing.inc)
         if (probe) probe->status = mmu::SR_B | mmu::SR_I;
     } else {
         inWalk_ = true;
@@ -547,6 +566,7 @@ uint32_t Core<MODEL>::searchTables(WALK walk, uint32_t la, int fc, bool wr, MmuP
     // A root pointer with DT = 0: PMOVE loads it with the MMU configuration exception (UM30 9-53, 9-62), and the zero
     // CRP and SRP of a change of model can stay. No search
     if ((hi & 3) == 0) return end.fault(0);
+    walk.time((tc & TC_FCL) ? WALK_START_FCL : WALK_START); // the time of the search (src/m68030_timing.inc)
     if ((hi & 3) == 1) {
         // Early termination at the root: physical = table address + logical address (UM30 9-34, 9-53)
         if (mmu::outOfLimit(hi, mmu::field(la, is, ti[0]))) return end.fault(mmu::SR_L);
@@ -568,8 +588,11 @@ uint32_t Core<MODEL>::searchTables(WALK walk, uint32_t la, int fc, bool wr, MmuP
         uint32_t d, lo;
         if (!walk.read(pa, size, d, lo)) return end.fault(mmu::SR_B);
         if (probe) probe->last = pa;
-        if ((d & 3) == 0) return end.fault(0);
         const bool last = ti[x + 1] == 0;
+        // The time (UM30 11-54, 11-55): an indirect descriptor (DT 2 or 3 at the last level) by its own terms
+        if ((d & 3) >= 2 && last) walk.time(size == 8 ? WALK_INDIRECT_LONG : WALK_INDIRECT_SHORT);
+        else walk.time((d & 3) == 1 && size == 8 ? WALK_LONG_PAGE : size == 8 ? WALK_LONG : WALK_SHORT);
+        if ((d & 3) == 0) return end.fault(0);
         if ((d & 3) != 1 && last) {
             // An indirect descriptor: the page descriptor at its address, handled below (UM30 9-34, 9-37)
             if (probe && probe->tables == probe->level) return end.good(0, user && s, wp, 0);
@@ -578,6 +601,7 @@ uint32_t Core<MODEL>::searchTables(WALK walk, uint32_t la, int fc, bool wr, MmuP
             if (probe) probe->tables++;
             if (!walk.read(pa, size, d, lo)) return end.fault(mmu::SR_B);
             if (probe) probe->last = pa;
+            walk.time(size == 8 ? WALK_LONG_PAGE : WALK_SHORT); // the page descriptor behind it
             if ((d & 3) != 1) return end.fault(0);
         }
         wp = wp || (d & mmu::WP);
@@ -587,7 +611,11 @@ uint32_t Core<MODEL>::searchTables(WALK walk, uint32_t la, int fc, bool wr, MmuP
         if ((d & 3) == 1) {
             // A page descriptor: at the last level a normal one, above it an early termination (UM30 9-33)
             const uint32_t nd = d | mmu::U | (wr && !wp && !denied ? (uint32_t)mmu::M : 0u);
-            if (!probe && !denied && nd != d) walk.write(pa, nd);
+            if (!probe && !denied && nd != d) {
+                walk.write(pa, nd);
+                walk.time(WALK_PAGE_UM);
+            }
+            if (!last) walk.time(WALK_EARLY);
             if (!last && size == 8 && mmu::outOfLimit(d, mmu::field(la, used, ti[x + 1])))
                 return end.fault(mmu::SR_L);
             if (denied && !probe) return ATC_B;
@@ -597,7 +625,10 @@ uint32_t Core<MODEL>::searchTables(WALK walk, uint32_t la, int fc, bool wr, MmuP
             return end.good((phys & page) | atcBits(nd, wp), denied, wp, d);
         }
         // A table descriptor
-        if (!probe && !denied && !(d & mmu::U)) walk.write(pa, d | mmu::U);
+        if (!probe && !denied && !(d & mmu::U)) {
+            walk.write(pa, d | mmu::U);
+            walk.time(WALK_TABLE_U);
+        }
         if (probe && probe->tables == probe->level) return end.good(0, denied, wp, 0);
         limit = size == 8;
         hi = d;

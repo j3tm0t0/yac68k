@@ -63,6 +63,7 @@ template <int MODEL> int Core<MODEL>::cycleBytes(uint32_t addr, int fc, bool fas
 
 // A bus cycle of n bytes, with the wait states of its class (src/m68020_timing.inc counts it)
 template <int MODEL> void Core<MODEL>::chargeCycle(const CycleClass& c, int n, bool write) {
+    if (MODEL == 3) return cycle030(c, n, write); // src/m68030_timing.inc
     busCycle020(c.waits ? c.waits[(write ? 3 : 0) + (n == 1 ? 0 : n == 2 ? 1 : 2)] : 0, write);
 }
 
@@ -203,6 +204,7 @@ void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
 template <int MODEL> void Core<MODEL>::tasWaits(uint32_t addr, bool write) {
     CycleClass c;
     cyclePage(addr & busMask(), fcData(), write, c);
+    if (MODEL == 3) return cycle030(c, 1, write); // src/m68030_timing.inc
     busCycle020(c.waits ? c.waits[write ? 3 : 0] : 0, write);
 }
 

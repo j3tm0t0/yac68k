@@ -179,9 +179,9 @@ struct WaitStates {
 // through a fast page is cachable then.
 // termination: how the devices end a bus cycle. 0 (the default): asynchronous, as on the 68020 (68030: DSACKx);
 // 1: synchronous (68030: STERM); 2: synchronous, and the device can burst (68030: STERM and CBACK; 68040: TBI negated).
-// 1 and 2 need portWidth 32. The 68030 bursts cache fills with 2 (README); 1 has no effect yet besides that (the times
-// of the cycles come with the 68030's timing); the 68020 and 68040 ignore it for now (the 68040's Bus sees four read32()
-// calls for a line either way)
+// 1 and 2 need portWidth 32. The 68030 bursts cache fills with 2 (README), and times an asynchronous cycle 1 clock
+// longer than a synchronous one (README, "MC68030"); the 68020 and 68040 ignore it for now (the 68040's Bus sees four
+// read32() calls for a line either way)
 struct BusClass {
     uint8_t portWidth = 0;
     WaitStates waits;
@@ -588,6 +588,17 @@ public:
         uint8_t var = 0;
         uint16_t n = 0;
         uint16_t op = 0; // the opcode whose row the unit takes (not curOp_: MOVE.B/W to -(An) sets that to the next)
+        // 68030 (src/m68030_timing.inc), set by the start of a unit: its data reads (bus cycles, and data cache hits,
+        // which make none), and of these the hits (hitBits030: bit i for read i < 8), the wait states of reads 0 to 3
+        // (with the clock of an asynchronous cycle), the sum over all reads of their wait states up to 2 (MOVEM), the
+        // data writes and the wait states of the last. walkClocks030: the clocks of the bus cycles of a table search
+        // since its last descriptor, walkFirst030 those of the first long word of a long one. tasByte030: the byte of
+        // TAS's operand while its fill reads the rest of the long word (src/m68030_cache.inc), 0xff otherwise
+        uint8_t reads030 = 0, hits030 = 0, hitBits030 = 0, writes030 = 0, writeWait030 = 0;
+        uint8_t readWait030[4] = {0, 0, 0, 0};
+        uint8_t tasByte030 = 0xff;
+        uint16_t capped030 = 0;
+        uint16_t walkClocks030 = 0, walkFirst030 = 0;
     } t020_;
     // 68020 exceptions (src/m68020_exc.inc), set and used within one instruction: its address for the format $2
     // frame (kept apart from instrPc_, which other code may move), flow_ when it changed the flow of control (jump()),

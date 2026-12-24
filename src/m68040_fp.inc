@@ -82,8 +82,8 @@ template <int MODEL> void Core<MODEL>::fpFinishAn040(uint16_t op, int len) {
 }
 
 // Reads the operand of len bytes to data, the first byte in the highest bits. Returns its address for the exception
-// frame: that of the first extension word if it is immediate, 0 for a register (choices)
-template <int MODEL> uint32_t Core<MODEL>::fpRead040(uint16_t op, int len, uint32_t* data) {
+// frame: that of the first extension word if it is immediate, 0 for a register (choices). isDouble: only for the 68060
+template <int MODEL> uint32_t Core<MODEL>::fpRead040(uint16_t op, int len, uint32_t* data, bool isDouble) {
     if (MODE <= 1) {
         data[0] = (MODE ? a_[REG] : d_[REG]) << (32 - 8 * len);
         return 0;
@@ -97,7 +97,9 @@ template <int MODEL> uint32_t Core<MODEL>::fpRead040(uint16_t op, int len, uint3
     const uint32_t addr = fpAddress040(op, len); // a data reference also if it is relative to the PC (UM40 8-28)
     if (len == 1) data[0] = read<1>(addr) << 24;
     if (len == 2) data[0] = read<2>(addr) << 16;
+    if (MODEL == 6 && isDouble) beginDouble060(addr); // src/m68060_fault.inc
     for (int i = 0; i < len / 4; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
+    if (MODEL == 6) undo040_ &= ~UNDO_DOUBLE;
     fpFinishAn040(op, len);
     return addr;
 }

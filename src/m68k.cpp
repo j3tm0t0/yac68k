@@ -94,6 +94,8 @@ void clearMissing(detail::CpuCore* c) {
     }
     if (detail::CpuCore::is040(c->model_)) c->caar_ = 0;
     if (c->oneSsp()) c->t0flag_ = false, c->otherSsp_ = c->caar_ = 0; // the 68060: the SSP that M selected stays
+    c->inIack_ = false; // this and writeFaults_: as in Core::reset()
+    c->writeFaults_ = 0;
     c->interruptHeld_ = false; // a handler's first instruction belongs to the old model
     c->updateAttention();
     c->cacr_ &= detail::CpuCore::cacrBits(c->model_);
