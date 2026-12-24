@@ -10,8 +10,9 @@
 //      the 68020 and later, $FF is the 32-bit displacement, not an odd one. The same for all Bcc on the 68040 and
 //      68060, which take the address error also when they do not branch (UM40 8-8). The instructions whose purpose is
 //      an exception count as 2 when their handler returns: BKPT (the illegal instruction exception when no instruction
-//      is given), and on the 68040 and 68060 TRAP, TRAPcc and CHK, as there every exception but trace sets noTrace_
-//      (no trace after it), which otherwise marks an instruction that did not end.
+//      is given), on the 68060 MOVEP, CHK2, CMP2 and CAS2 (vector 61), and on the 68040 and 68060 TRAP, TRAPcc and
+//      CHK, as there every exception but trace sets noTrace_ (no trace after it), which otherwise marks an instruction
+//      that did not end.
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -43,6 +44,9 @@ template <typename T, int M> struct Recorder {
     static bool trapping(uint16_t op) {
         if (M >= 1 && (op & 0xfff8) == 0x4848) return true;
         if (M < 4) return false;
+        // 68060: MOVEP, CHK2 / CMP2 and CAS2 always take vector 61, FScc, FDBcc and FTRAPcc vector 11
+        if (M == 6 && ((op & 0xf138) == 0x0108 || (op & 0xf9c0) == 0x00c0 || (op & 0xfdff) == 0x0cfc)) return true;
+        if (M == 6 && (op & 0xffc0) == 0xf240) return true;
         const int cc = op & 0xf0ff;
         return (op & 0xfff0) == 0x4e40 || cc == 0x50fa || cc == 0x50fb || cc == 0x50fc || (op & 0xf1c0) == 0x4180 ||
                (op & 0xf1c0) == 0x4100;
@@ -51,7 +55,8 @@ template <typename T, int M> struct Recorder {
     static void record(m68k::detail::Core<M>* cpu, uint16_t op) {
         if (M == 4 && cpu->model_ != m68k::Model::M68040) return original[op](cpu, op); // the 68LC040 or 68EC040
         if (seen[op] == '0') seen[op] = '1';
-        if ((op & (M < 4 ? 0xfe01 : 0xf001)) == 0x6001 && (M < 2 || (op & 0xff) != 0xff) && !(cpu->a_[7] & 1)) seen[op] = '2';
+        if ((op & (M < 4 ? 0xfe01 : 0xf001)) == 0x6001 && (M < 2 || (op & 0xff) != 0xff) && !(cpu->a_[7] & 1))
+            seen[op] = '2';
         original[op](cpu, op); // a group 0 exception leaves with longjmp and does not return here
         // A privilege violation or an illegal instruction (on the 68040 and 68060 every exception but trace) sets
         // noTrace_

@@ -1,4 +1,4 @@
-// Every opcode of the 68000's instruction forms, run on the 68010 to 68040 with a few sets of operands and compared
+// Every opcode of the 68000's instruction forms, run on the 68010 to 68060 with a few sets of operands and compared
 // with a 68000 in the same build (#233). The 68000 is checked against SingleStepTests (docs/testing.md); a later model
 // has to give the same registers, flags and memory, apart from the differences that the manuals name:
 //
@@ -21,8 +21,11 @@
 //   (PRM 4-25, 4-55, 4-59); on the 68000 it is an odd displacement. On those models the outcome is computed: the
 //   branch is taken where the 68000 takes the address error of the odd target, and not taken where the 68000 goes on.
 // - The 68040 takes the address error of Bcc with an odd 8-bit displacement also when the branch is not taken (MC68040
-//   UM 8-8, as the README gives it). These never run to their end there; the address error counts for them. One run
-//   checks the same for a 16-bit displacement (oddWordBranch()).
+//   UM 8-8, as the README gives it), and so does the 68060 (the README has it as the 68040; M68060 User's Manual,
+//   UM60 8-7, names the odd branch target). These never run to their end there; the address error counts for them. One
+//   run checks the same for a 16-bit displacement (oddWordBranch()).
+// - The 68060 leaves MOVEP to software: the unimplemented integer instruction exception, vector 61, before anything
+//   changes (UM60 8-8). Its SR has no T0, and M selects no other stack (UM60 Figure 3-4; one SSP, 3.2.2.1).
 //
 // What the operands avoid, so that the models must agree: the scale and the full format of the extension word (bits
 // 10-8 are 0 in every extension word: PRM 2.4, the 68000 ignores them), odd data addresses (address errors on the
@@ -49,6 +52,10 @@
 #ifdef YAC68K_WITH_68040
 #include "yac68k/m68040.h"
 #include "yac68k/m68040_fpu.h"
+#endif
+#ifdef YAC68K_WITH_68060
+#include "yac68k/m68060.h"
+#include "yac68k/m68060_fpu.h"
 #endif
 
 namespace {
@@ -205,7 +212,8 @@ bool prepare(m68k::Cpu& cpu, const Set& s, m68k::CpuState& state) {
     r.prefetch[0] = 0x4e71;
     r.prefetch[1] = s.words[0];
     cpu.setRegisters(r);
-    if (cpu.model() != m68k::Model::M68000 && cpu.model() != m68k::Model::M68010) {
+    const m68k::Model model = cpu.model();
+    if (model != m68k::Model::M68000 && model != m68k::Model::M68010 && model != m68k::Model::M68060) {
         m68k::ControlRegisters c;
         cpu.getControlRegisters(c);
         c.msp = MSP;
@@ -296,12 +304,16 @@ uint16_t undefinedFlags(uint16_t op, const Outcome& ref) {
     return 0;
 }
 
+// The 68040 and the 68060
+bool from68040(const Model& m) { return m.model == m68k::Model::M68040 || m.model == m68k::Model::M68060; }
+
 // The frame formats of the model for an exception: $0, the 68010's $8 for the address error (UM 6-10, 6-18); on the
 // 68020 $2 for CHK, zero divide and TRAPV, and $A or $B for the address error (MC68030 UM Table 8-6, 8-33, 8-34)
-// The 68040: $2 for the address error too (README, "MC68040")
+// The 68040: $2 for the address error too (README, "MC68040"), as the 68060; there vector 61 has $0
 bool formatAllowed(const Model& m, int vector, int format) {
     if (!m.from68020) return format == (vector == 3 ? 0x8 : 0x0);
-    if (m.model == m68k::Model::M68040) return format == (vector == 3 || (vector >= 5 && vector <= 7) ? 0x2 : 0x0);
+    if (from68040(m)) // the 68060: UM60 Table 8-1, 8-4
+        return format == (vector == 3 || (vector >= 5 && vector <= 7) ? 0x2 : 0x0);
     if (vector == 3) return format == 0xa || format == 0xb;
     if (vector == 5 || vector == 6 || vector == 7) return format == 0x2;
     return format == 0x0;
@@ -317,7 +329,7 @@ bool same(const Model& m, uint16_t op, int set, const Outcome& got, const Outcom
         // The frame: its format and vector offset, and the stack pointer after it
         const int format = got.format >> 12;
         int size = frameSize(format);
-        if (m.from68020 && m.model != m68k::Model::M68040 && got.vector == 3 && format != 0xa && format != 0xb) {
+        if (m.from68020 && !from68040(m) && got.vector == 3 && format != 0xa && format != 0xb) {
             size = 14; // the README (68020): "Not yet: the bus and address error frames $A and $B", the 68000's frame
         } else {
             if (!formatAllowed(m, got.vector, format) || size < 0)
@@ -362,8 +374,11 @@ bool same(const Model& m, uint16_t op, int set, const Outcome& got, const Outcom
     return ok;
 }
 
-// Bcc (not BRA or BSR) with an odd 8-bit displacement, which never runs to its end on the 68040
+// Bcc (not BRA or BSR) with an odd 8-bit displacement, which never runs to its end on the 68040 and the 68060
 bool oddBranch040(uint16_t op) { return (op & 0xf001) == 0x6001 && (op & 0x0e00) && (op & 0xff) != 0xff; }
+
+// MOVEP, which the 68060 leaves to software
+bool unimplemented060(uint16_t op) { return (op & 0xf138) == 0x0108; }
 
 // Whether the instruction ran to its end: no exception, or the one that is its purpose
 bool ranToEnd(const Model& m, uint16_t op, const Outcome& o) {
@@ -371,6 +386,8 @@ bool ranToEnd(const Model& m, uint16_t op, const Outcome& o) {
     if ((op & 0xfff0) == 0x4e40) return o.vector == 32 + (op & 15); // TRAP
     // BRA, BSR with an odd displacement ($FF is none on the 68020 and later)
     if ((op & 0xfe01) == 0x6001 && (!m.from68020 || (op & 0xff) != 0xff)) return o.vector == 3;
+    // MOVEP on the 68060: the exception that lets software do it (UM60 8-8)
+    if (m.model == m68k::Model::M68060 && unimplemented060(op)) return o.vector == 61;
     return false;
 }
 
@@ -421,8 +438,12 @@ void check(Model& m, uint16_t op, int set, const Outcome& ref) {
         if ((op & 0xffc0) == 0x46c0 && !user && ref.vector < 0) {
             const Outcome source = run(*reference, referenceStart, s, (uint16_t)(0x3000 | (op & 0x3f)));
             const uint16_t w = (uint16_t)source.r.d[0];
-            want.r.sr = (uint16_t)(w & 0xf71f);
-            if (w & 0x1000) want.r.ssp = MSP;
+            if (m.model == m68k::Model::M68060) {
+                want.r.sr = (uint16_t)(w & 0xb71f); // no T0 (UM60 Figure 3-4), and M selects no other stack
+            } else {
+                want.r.sr = (uint16_t)(w & 0xf71f);
+                if (w & 0x1000) want.r.ssp = MSP;
+            }
         }
         // MOVEM registers to -(An), An in the list: the initial An less the size (PRM 4-128)
         if ((op & 0xffb8) == 0x48a0 && ref.vector < 0) {
@@ -460,9 +481,9 @@ void check(Model& m, uint16_t op, int set, const Outcome& ref) {
             }
         }
     }
-    // The 68040: Bcc with an odd target takes the address error also when it does not branch (MC68040 UM 8-8, as the
-    // README gives it)
-    if (m.model == m68k::Model::M68040 && oddBranch040(op) && ref.vector < 0) {
+    // The 68040 and the 68060: Bcc with an odd target takes the address error also when it does not branch (MC68040
+    // UM 8-8, as the README gives it; the README has the 68060 as the 68040 there, and UM60 8-7 names the odd target)
+    if (from68040(m) && oddBranch040(op) && ref.vector < 0) {
         want = Outcome();
         want.vector = 3;
         for (int i = 0; i < 8; i++) want.r.d[i] = s.d[i];
@@ -472,11 +493,22 @@ void check(Model& m, uint16_t op, int set, const Outcome& ref) {
         want.r.pc = HANDLERS + 4 * 3;
         want.before = SSP;
     }
+    // The 68060: MOVEP takes the unimplemented integer instruction exception (UM60 8-8), before it changes anything
+    if (m.model == m68k::Model::M68060 && unimplemented060(op)) {
+        want = Outcome();
+        want.vector = 61;
+        for (int i = 0; i < 8; i++) want.r.d[i] = s.d[i];
+        for (int i = 0; i < 7; i++) want.r.a[i] = s.a[i];
+        want.r.usp = USP;
+        want.r.sr = (uint16_t)((s.sr & 0x071f) | 0x2000);
+        want.r.pc = HANDLERS + 4 * 61;
+        want.before = SSP;
+    }
     same(m, op, set, got, want, undefinedFlags(op, ref));
 }
 
-// Set 0's memory: BEQ.W with the odd displacement 3, not taken (Z clear). The 68040 takes the address error also then
-// (MC68040 UM 8-8, as the README gives it), with the registers before the instruction; the others go on after it
+// Set 0's memory: BEQ.W with the odd displacement 3, not taken (Z clear). The 68040 and 68060 take the address error
+// also then (MC68040 UM 8-8, as the README gives it), with the registers before the instruction; the others go on
 void oddWordBranch(Model& m) {
     Set s = kSets[0];
     s.words[0] = 0x0003;
@@ -491,7 +523,7 @@ void oddWordBranch(Model& m) {
     want.r.sr = s.sr;
     want.r.pc = CODE + 4;
     want.before = SSP;
-    if (m.model == m68k::Model::M68040) {
+    if (from68040(m)) {
         want.vector = 3;
         want.r.sr = (uint16_t)((s.sr & 0x071f) | 0x2000);
         want.r.pc = HANDLERS + 4 * 3;
@@ -504,6 +536,10 @@ void oddWordBranch(Model& m) {
 #ifdef YAC68K_WITH_68040
 m68k::M68040Unit unit; // before storage: destroyed after the Cpus
 m68k::M68040Fpu fpu;
+#endif
+#ifdef YAC68K_WITH_68060
+m68k::M68060Unit unit060;
+m68k::M68060Fpu fpu060;
 #endif
 #ifdef YAC68K_WITH_68010
 const bool kBuilt68010 = true;
@@ -520,10 +556,7 @@ const bool kBuilt68030 = true;
 #else
 const bool kBuilt68030 = false;
 #endif
-#ifdef YAC68K_WITH_68040
-const bool kBuilt68040 = true; // its entry exists only in such a build
-#endif
-Model storage[4]; // static: 262 KB each
+Model storage[5]; // static: 262 KB each
 
 int main() {
     m68k::Cpu theM68000(&bus);
@@ -540,7 +573,10 @@ int main() {
         {"68020", m68k::Model::M68020, M68020, true, kBuilt68020},
         {"68030", m68k::Model::M68030, M68030, true, kBuilt68030},
 #ifdef YAC68K_WITH_68040
-        {"68040", m68k::Model::M68040, M68040, true, kBuilt68040},
+        {"68040", m68k::Model::M68040, M68040, true, true},
+#endif
+#ifdef YAC68K_WITH_68060
+        {"68060", m68k::Model::M68060, M68060, true, true},
 #endif
     };
     for (const auto& k : kModels) {
@@ -558,6 +594,12 @@ int main() {
 #ifdef YAC68K_WITH_68040
         if (k.model == m68k::Model::M68040 && !m->cpu->set68040(&unit, &fpu)) {
             printf("set68040 failed\n");
+            return 1;
+        }
+#endif
+#ifdef YAC68K_WITH_68060
+        if (k.model == m68k::Model::M68060 && !m->cpu->set68060(&unit060, &fpu060)) {
+            printf("set68060 failed\n");
             return 1;
         }
 #endif
@@ -606,7 +648,7 @@ int main() {
             if (!later.name || later.kind != INSTRUCTION || later.ambiguous) continue;
             count++;
             if (models[i]->completed[op]) continue;
-            if (models[i]->model == m68k::Model::M68040 && oddBranch040((uint16_t)op)) { // check() has compared its address error
+            if (from68040(*models[i]) && oddBranch040((uint16_t)op)) { // check() has compared its address error
                 odd++;
                 continue;
             }
@@ -614,7 +656,7 @@ int main() {
             if (++never <= 20) printf("  %s $%04x (%s): never ran to its end\n", models[i]->name, op, base.name);
         }
         printf("%s: %d opcodes, %d never ran to their end", models[i]->name, count, never);
-        if (models[i]->model == m68k::Model::M68040) {
+        if (from68040(*models[i])) {
             // 14 conditions, 127 odd displacements but $FF
             printf(", %d Bcc with an odd displacement that take the address error", odd);
             if (odd != 14 * 127) printf("\n  not %d", 14 * 127), failures++;

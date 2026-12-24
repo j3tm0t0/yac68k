@@ -185,54 +185,56 @@ void testBusCycles() {
 }
 
 // README (bit fields): "BFINS, BFCHG, BFCLR and BFSET also read bytes that they replace completely". A field of whole
-// bytes, (A0){0:8n}: each of its bytes is read once, then written once, and no other byte is touched
+// bytes, (A0){8m:8n} with m = 0 to 3: each of its bytes is read once, then written once, and no other byte is touched
 void testWholeBytes() {
     const uint32_t ops[] = {0xead0, 0xecd0, 0xeed0, 0xefd0}; // BFCHG, BFCLR, BFSET, BFINS (D1)
     const char* names[] = {"BFCHG", "BFCLR", "BFSET", "BFINS"};
     for (int o = 0; o < 4; o++) {
         for (uint32_t bytes = 1; bytes <= 4; bytes++) {
             for (uint32_t start = 0; start < 4; start++) {
-                CycleBus bus;
-                Cpu cpu(&bus);
-                bus.cpu = &cpu;
-                bus.m.clear(bytes * 4 + start);
-                const uint32_t ext = (o == 3 ? 0x1000 : 0) | ((bytes * 8) & 31);
-                bus.m.write(CODE, 2, ops[o]);
-                bus.m.write(CODE + 2, 2, ext);
-                m68k::Registers r;
-                memset(&r, 0, sizeof r);
-                r.sr = 0x2000;
-                r.ssp = 0x00500000;
-                r.pc = CODE;
-                r.d[1] = 0x5a3c96e1;
-                r.a[0] = 0x00600000 + start;
-                r.prefetch[0] = (uint16_t)ops[o];
-                r.prefetch[1] = (uint16_t)ext;
-                cpu.setRegisters(r);
-                cpu.step();
-                int reads[4] = {0}, writes[4] = {0};
-                bool other = false, order = true, wrote = false;
-                for (int i = 0; i < bus.count; i++) {
-                    const Touch& x = bus.log[i];
-                    if ((x.fc & 3) != 1) continue;
-                    const uint32_t k = x.addr - r.a[0];
-                    if (k >= bytes) {
-                        other = true;
-                        continue;
+                for (uint32_t skip = 0; skip < 4; skip++) { // the offset in bytes
+                    CycleBus bus;
+                    Cpu cpu(&bus);
+                    bus.cpu = &cpu;
+                    bus.m.clear(bytes * 16 + start * 4 + skip);
+                    const uint32_t ext = (o == 3 ? 0x1000 : 0) | skip * 8 << 6 | ((bytes * 8) & 31);
+                    bus.m.write(CODE, 2, ops[o]);
+                    bus.m.write(CODE + 2, 2, ext);
+                    m68k::Registers r;
+                    memset(&r, 0, sizeof r);
+                    r.sr = 0x2000;
+                    r.ssp = 0x00500000;
+                    r.pc = CODE;
+                    r.d[1] = 0x5a3c96e1;
+                    r.a[0] = 0x00600000 + start;
+                    r.prefetch[0] = (uint16_t)ops[o];
+                    r.prefetch[1] = (uint16_t)ext;
+                    cpu.setRegisters(r);
+                    cpu.step();
+                    int reads[4] = {0}, writes[4] = {0};
+                    bool other = false, order = true, wrote = false;
+                    for (int i = 0; i < bus.count; i++) {
+                        const Touch& x = bus.log[i];
+                        if ((x.fc & 3) != 1) continue;
+                        const uint32_t k = x.addr - r.a[0] - skip;
+                        if (k >= bytes) {
+                            other = true;
+                            continue;
+                        }
+                        if (x.write) {
+                            writes[k]++;
+                            wrote = true;
+                        } else {
+                            reads[k]++;
+                            order = order && !wrote;
+                        }
                     }
-                    if (x.write) {
-                        writes[k]++;
-                        wrote = true;
-                    } else {
-                        reads[k]++;
-                        order = order && !wrote;
-                    }
+                    bool once = true;
+                    for (uint32_t k = 0; k < bytes; k++) once = once && reads[k] == 1 && writes[k] == 1;
+                    t.expect(once, names[o], "a byte of a whole-byte field not read once and written once");
+                    t.expect(!other, names[o], "a byte outside the field touched");
+                    t.expect(order, names[o], "a read after a write");
                 }
-                bool once = true;
-                for (uint32_t k = 0; k < bytes; k++) once = once && reads[k] == 1 && writes[k] == 1;
-                t.expect(once, names[o], "a byte of a whole-byte field not read once and written once");
-                t.expect(!other, names[o], "a byte outside the field touched");
-                t.expect(order, names[o], "a read after a write");
             }
         }
     }
