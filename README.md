@@ -660,318 +660,250 @@ A `Bus` for the [68020](#the-bus-of-the-68020) works. What is different:
   descriptors, and write U and M back. A search inside the locked sequence of TAS, CAS or CAS2 makes no `busLock()`
   calls of its own.
 - **Reads can be larger than the operand.** While the data cache is on, a byte read fills a whole long word, so an I/O
-  register next to the one that a program reads is read as well. Mark I/O areas as not cachable, as the hardware
-  does with CIIN: `BusClass::cacheInhibit` = 2 for their pages, or override `Bus::cacheInhibit()`. (A program can do
-  the same with CI in a page descriptor or in TT0 / TT1.)
-- **Reads can be missing.** A hit in a cache makes no call. The chip does not watch the bus, so memory that something
-  else than this CPU writes is stale in the cache until the program clears it.
-- **Bursts** happen only on pages whose bus class has `termination` 2; without one, every fill is a single long word.
-
-#### Exact and approximate on the 68030
-
-Exact, as far as the manual says: the translation of each access and its faults; the table searches with their bus
-cycles and the U and M bits; the hits, misses and fills of both caches, and so which bus cycles an instruction makes;
-the results of the MMU instructions. Where the manual leaves something open, this library makes a choice, and each one
-is in the [list of choices](#choices-of-the-68030).
-
-Approximate or missing:
-
-- The clocks. For now they are the 68020's ([Time of the 68020](#time-of-the-68020)), so a program's total can be
-  far from the chip's. A PMMU instruction takes 3 clocks for each of its bus cycles (at least 1), and each bus cycle of
-  a table search adds 3 clocks and its wait states. A data cache hit is no bus cycle, and the cycles that only complete
-  a fill are data cycles like the others (3 clocks each beyond those of the row).
-- Which ATC entry a new one replaces when all 22 are valid. The manual gives no algorithm, so a program with many
-  pages can make other table searches than on the chip.
-- The bus error frames ([Not yet](#not-yet-on-the-68030)): a system that brings in pages on demand does not work yet.
-
-#### Details of the 68030
-
-- CALLM and RTM are illegal instructions (UM30 12-4).
-- Coprocessor ID 0 is its MMU, not a coprocessor (UM30 1-13, 10-4): no line F word with ID 0 makes a coprocessor
-  access. A frame $9 or a saved state with a dialog of coprocessor 0 is refused (format error, `loadState()` false).
-  The other IDs reach coprocessors as on the 68020.
-- The PMMU instructions (UM30 9.8; PRM 6-32 to 6-34, 6-43 to 6-50, 6-63 to 6-67), all privileged: in user mode every
-  word with ID 0 takes the privilege violation. In supervisor mode the words that the 68030 does not support take the
-  line F exception (UM30 9-64, 9-65): the MC68851's instructions and registers, the other instruction types, an
-  effective address that is not control alterable, an FC operand that does not exist, PTEST with level 0 and an
-  address register, and (choices) a form with other bits than the PRM's format shows as 0.
-  - PMOVE to and from TC, TT0, TT1 (long), CRP, SRP (quad) and MMUSR (word). A load of TC, TT0, TT1, CRP or SRP
-    with FD = 0 flushes the ATC (transfers to memory and MMUSR do not). A TC with E = 1 that fails the consistency
-    check is loaded with E cleared, a CRP or SRP with DT = 0 as it is, and the MMU configuration exception follows
-    (vector 56, frame $2 with the next PC and the PMOVE's address; UM30 8-21, 8-22, 9-54, 9-62). Its flush comes before
-    the exception (a choice). With TC.E = 1, a CRP with DT = 0 makes each search of its tables end in a bus error, so
-    the stacking of that exception fails and the CPU halts (double fault), unless the supervisor stack is mapped
-    otherwise (a TTx, the SRP with SRE = 1, or an entry that FD = 1 left in the ATC).
-  - PFLUSHA, PFLUSH FC,#mask and PFLUSH FC,#mask,<ea>; PLOADR and PLOADW, which search the tables as an access would
-    and load the entry whatever TC.E is (UM30 9-55) and whatever TTx are (a choice: the manual speaks of E only).
-  - PTEST: level 0 reads the ATC (or reports T for a TTx match) and changes nothing else, not even the history bits
-    (a choice); levels 1 to 7 search the tables without writing U or M or loading the ATC, and stop after that many
-    descriptors. The MMUSR bits that the manual leaves undefined when I is set are 0. With an address register: the
-    last descriptor read completely, 0 for a root pointer with DT = 1 (PRM 6-64) and 0 if none was read (a choice).
-  - The search with a TC that PMOVE cannot enable (PLOAD and PTEST also run with E = 0) is defined but not from the
-    manual: see `src/m68030_mmu.inc`.
-- CACR keeps EI (bit 0), FI (1), IBE (4), ED (8), FD (9), DBE (12) and WA (13); the other bits read 0 (UM30 6-20).
-- The instruction and data caches (UM30 section 6): each 16 lines of 4 long words, a valid bit per long word, logical
-  tags: address bits 31-8 and FC2 for instructions, bits 31-8 and FC2-FC0 for data. Fetches go through the holding
-  register as on the 68020; the long word that it misses comes from the instruction cache while EI = 1 and
-  `setCacheDisabled()` (CDIS) is false. The data cache sees every data access while ED = 1 and CDIS is false:
-  operands, the stack, vectors, PC-relative operands (FC 2 and 6) and MOVES, in every space but CPU space, never a
-  table search. An operand that spans two long words is two accesses, a hit or a miss each (UM30 6-6).
-  - A hit uses no translation and no bus cycle: no table search, no ATC history bit, and the CI bits are not looked at
-    (UM30 6-3). One exception, the choice for the manual's "unless an invalid translation resides in the MMU": when the
-    ATC holds an entry with B for the address (and neither TTx nor TC.E = 0 bypasses the ATC), the hit is not used,
-    and the access takes the bus error of its translation.
-  - A miss is translated first. Its long word is stored only if the cache is not frozen (FI, FD), the translation has
-    no CI (CIOUT: the matching TTx, both ORed when both match, or the ATC entry; UM30 6-3, 6-4) and CIIN is negated
-    (below). A tag that differs replaces the line, so its other long words become invalid; a tag that matches fills
-    only the missing long word. A bus error in a fill marks that long word invalid, whatever tag it had (UM30 6-15,
-    7-83); a fault of the translation (no bus cycle) leaves it.
-  - A data fill reads the whole long word (UM30 6-10 to 6-14): first the operand's bytes, then the rest of the long
-    word from its first byte up. Each bus cycle moves the whole port of the device at the first byte it needs, as one
-    call at a multiple of its size: a byte at $03 is `read32($00)` from a 32-bit port, `read16($02)` then
-    `read16($00)` from a 16-bit port, and `read8` of $03, $00, $01 and $02 from an 8-bit port. A long word at $06 is
-    `read32($04)` and `read32($08)`. A bus error in the operand's bytes is the bus error exception; in the rest it
-    only ends the fill, without an exception (UM30 6-15). Without a fill (not cachable, frozen, disabled) the bus
-    cycles are those of the 68020.
-  - Data writes are write-through. A write is translated first; a fault invalidates an entry that holds the address
-    (UM30 6-7). With CIOUT the cache is not touched, so a hit there keeps its old data (UM30 6-9). Otherwise a hit is
-    updated, also when frozen. A miss with WA = 1 (not frozen: FD makes WA ignored, UM30 6-21) allocates an aligned
-    long word, whose new tag invalidates the other three long words of the line, and invalidates the long word of
-    another tag for a smaller or misaligned write; a miss with WA = 0 changes nothing (UM30 figure 6-4; its example 5
-    is partly unreadable, and both long words that the write touches are invalidated). The cache is updated before
-    the bus cycles, so a bus error there leaves the new data (UM30 6-7, 7-83).
-  - TAS, CAS and CAS2 (UM30 6-10): the read always misses and fills when cachable, inside the bus lock; the write is a
-    write. TAS's read is `Bus::tasRead()` for its byte; when cachable, the rest of the long word follows as fill
-    cycles (ordinary read calls), still inside the lock. As `tasRead()` gives one byte, the fill reads the port of
-    the operand's byte again (a choice: the chip takes the whole port from the one cycle): one read call more than
-    the chip's bus cycles on a 16- or 32-bit port, counted in the time as a fill cycle.
-  - CIIN, the cache inhibit input (UM30 5-7, 6-3, 6-10): `BusClass::cacheInhibit` of the page (0, the default: ask; 1
-    cachable; 2 not cachable), or `Bus::cacheInhibit(addr, fc)` (default false: cachable) with the physical address
-    of the first byte a fill needs. It is asked once per fill of either cache, before its first bus cycle, and before
-    each further cycle of a burst; not for writes, hits, table searches or reads that would not be stored anyway. An
-    access through a fast page is cachable unless its class says 2. The answer decides for the whole long word, so
-    give the same one for its four bytes (the chip needs CIIN alike in all cycles of an entry, UM30 6-15).
-  - Bursts (UM30 6-15 to 6-19, 7-59 to 7-62, 7-88): a fill requests one (CBREQ) when IBE or DBE is set for its cache,
-    the cache is not frozen, the read is not that of TAS, CAS or CAS2, and the line has another tag or no valid long
-    word; not for the first part of an operand that goes on in the next line. The burst happens if the bus class of
-    the first cycle's page says `termination` 2 (STERM with CBACK): after the long word of the first byte needed, the
-    other three long words of the line follow in wrap order (from $06: $04, $08, $0C, $00), each a `read32()` at its
-    physical address, and each fills its entry. A line never crosses a page, so the page's class and fast page apply
-    to the whole line: a fast page is read directly, without calls. Give `termination` 2 only to pages whose devices
-    can deliver any long word of a line this way, as a memory that bursts does; for devices with side effects on a
-    read, or that cannot give 32 bits, keep 0 or 1, as on the chip, where such a device does not assert CBACK.
-    Without an extension block, or with another termination, every fill is a single long word, with the same calls
-    as single entry fills (only a bus error in the first cycle of a fill with CBREQ invalidates more, see below). A
-    misaligned operand inside the line takes its second part from the burst. CIIN on the first part of such an
-    operand ends the request: the second part is read without CBREQ.
-    - CIIN in a later cycle: that long word is not cached and the burst ends; if it holds the operand's second part,
-      the CPU uses it without another cycle.
-    - A bus error in the first cycle with CBREQ asserted makes the whole line invalid (also the long words of the old
-      tag): "the entire associated cache line is marked 'invalid'" (UM30 6-19); the exception is that of any bus error
-      on a data read or an instruction fetch of the 68030 (as of the 68020). On an 8- or 16-bit port, where the
-      operand's cycles come first and other cycles complete the entry, the line is invalid only if one of the operand's
-      cycles fails; a bus error in a cycle that only completes the entry makes that entry invalid, as without CBREQ
-      ("the corresponding entry is marked invalid", UM30 6-15; a choice: the manual does not say which is the first
-      cycle of a burst on such a port, where no burst follows). Without CBREQ only the entry is invalid. Nothing is
-      invalidated when no cache fill runs: a frozen cache, CIIN, CIOUT, or a fault of the translation. A bus error in a
-      later cycle makes its entry invalid, ends the burst and is no exception; a second part of the operand there is
-      read again (without CBREQ), where a bus error is the exception.
-    - Until the 68030's timing, each further cycle of a burst counts as a fill cycle (a data cycle with the wait
-      states of `read32`).
-  - Data writes do not change the instruction cache: changed code runs stale until CI,
-    CEI or a miss replaces it, as on the chip. Memory that changes behind the CPU (a host, another bus master) is
-    stale in the data cache until CD, CED or a miss: there is no snooping on the chip.
-  - CI and CD clear all entries of their cache, CEI and CED the long word of CAAR bits 7-2 without a tag compare,
-    whatever the enable and freeze bits are; all four read 0. Reset clears all entries and CACR (UM30 6-20). A change
-    of model, to the 68030 and from it, clears all entries and keeps the CACR bits that the new model has.
-  - `loadState()` empties both caches, as on the 68040. `saveCache030State()` and `loadCache030State()` save and restore
-    them ([saving and restoring state](#saving-and-restoring-state)); `saveCacheState()` and `loadCacheState()`, for the
-    68020's cache, return false.
-- The MMU registers TC, CRP, SRP, TT0, TT1 and MMUSR, in `m68k::MmuRegisters` with `getMmuRegisters()` and
-  `setMmuRegisters()`. The layouts are those of UM30 Figures 9-35 to 9-38; bits that the manual shows as 0 are 0.
-  - `setMmuRegisters()` returns false and changes nothing on another model, for such a bit, and for a register it
-    changes to a value that PMOVE would load with the MMU configuration exception: a TC with E = 1 that fails the
-    consistency check (PS 8 or more, and PS, IS and the TIx fields up to the first 0 add up to 32; UM30 9-54), or a CRP
-    or SRP with DT = 0 (UM30 9-53). A register that keeps its value is not checked, so that the values after a change
-    of model (all 0, DT = 0) can be read, changed and written back. Bits 3-0 of CRP and SRP are ignored, as PMOVE
-    ignores them.
-  - `setMmuRegisters()` flushes the ATC, as PMOVE to TC, CRP, SRP, TT0 or TT1 does (UM30 9-61).
-  - Reset clears E of TC, TT0 and TT1 (UM30 9-55, 9-57); their other bits, CRP, SRP and MMUSR keep their values, and
-    the ATC is not flushed (UM30 9-15).
-  - A change of model clears all of them and flushes the ATC, to the 68030 and from it.
-  - They are not part of `CpuState`: `loadState()` of a 68030 state into a `Cpu` that is already a 68030 keeps them and
-    the ATC, and into any other `Cpu` gives 0. `m68k::MmuState` holds them with the ATC
-    ([saving and restoring state](#saving-and-restoring-state)).
-- Address translation (UM30 9-14 to 9-44). Each bus cycle is translated from its logical address and function code;
-  the `Bus`, the bus classes and the fast pages see physical addresses.
-  - CPU space (FC 7) is never translated. A match in TT0 or TT1 gives physical = logical: A31-A24 and the function
-    code against base and mask, R/W unless RWM = 1; the cycles of TAS, CAS and CAS2 match only with RWM = 1
-    (UM30 9-16, 9-58). With TC.E = 0, physical = logical.
-  - Otherwise the address translation cache: 22 entries, an invalid one replaced first (other choices of the
-    replacement are yac68k's: UM30 9-18 gives no algorithm). On a miss the tables are searched and the access is
-    retried. An entry with B gives a bus error; a write, or a cycle of TAS, CAS or CAS2, to an entry with WP gives
-    one, and to an entry with M = 0 searches the tables again to set M (UM30 9-15, 9-19). The frame of these
-    bus errors holds the logical address. TAS, CAS and CAS2 search the tables like any access, also when their page is
-    not in the ATC (UM30 8-7, 9-4; the example handler of UM30 9-85 is not needed).
-  - The table search: FC 5, physical addresses, `Bus::busLock(true)` before its first access and `busLock(false)` after
-    its last (none for a search that reads nothing; inside TAS, CAS and CAS2, whose lock is held, it makes no calls of
-    its own). SRP for supervisor accesses with SRE, function code lookup with FCL, short and long descriptors, limits,
-    early termination at any level, indirect descriptors. U is written back in every descriptor met and M in the page
-    descriptor for a write, one long write of the long word that holds them, only when they change. An invalid
-    descriptor, a limit or supervisor violation, or `Cpu::busError()` during the search loads the entry with B (UM30
-    9-19, 9-32).
-  - Where the manual is unclear (the limit of an early termination, the address of an early termination with an
-    initial shift, U and M after S or WP, indirect descriptors), the choices are listed in `src/m68030_mmu.inc`. Two
-    of them can be read either way in the manual: the initial shift bits stay in the address of an early termination
-    (UM30 9-34; 9-33 and 9-10 can be read as clearing them), and a user access sets no U in a descriptor with S = 1
-    (UM30 9-21; figure 9-29 can be read as setting it).
-  - A root pointer with DT = 1 maps the logical address to its table address plus the page address bits of the logical
-    address; the bits of the table address below the page size have no effect, as the processor "internally calculates
-    an ATC entry (page descriptor) ... within the current page" (UM30 9-53) and an ATC entry holds a page frame only.
-  - Speed: once an access has used an ATC entry, the next ones to the page usually find it with one compare (a hint
-    of 64 places; two pages that share a place are searched for as before). They go straight to the host memory if the
-    page is a [fast page](#fast-pages) with a 32-bit port; for writes its `read` and `write` pointers have to be the
-    same. This changes no result: the clocks, faults, ATC history bits and Bus calls stay. A call of `setFastPage()`,
-    `setFastPage32()`, `clearFastPages()`, `setBusClass()`, `setPageClass()` or `setExtension()` makes the next access to
-    each page take the longer way once.
-- 32 address bits on the bus, as the 68020.
-
-#### The MC68EC030
-
-The MC68EC030 is the 68030 with an access control unit in place of the paged MMU (PRM 1-11 to 1-13, 6-51, 6-52, 6-68,
-6-69). The MC68EC030 User's Manual was not available: the Programmer's Reference Manual is the only source. What is
-above about the 68030 holds for it too, except:
-
-- No address is translated and no access is refused. Its registers are AC0 and AC1, in the layout of TT0 and TT1,
-  and ACUSR: `MmuRegisters::tt0`, `tt1` and `mmusr`. A match in AC0 or AC1 with CI puts nothing new into the caches;
-  what is there already is still used, as on the 68030. `setMmuRegisters()` returns false if `tc`, `crp` or `srp` is
-  not 0.
-- PMOVE to and from AC0, AC1 (long) and ACUSR (word). The register field of AC1 is 011. For AC0 both 001 and 010 are
-  taken (a choice, as the manual contradicts itself: PRM 6-52 prints 001, but says that the 68030 calls these
-  registers TT0 and TT1, and TT0 has 010 on 6-50).
-- `PTESTR FC,<ea>` and `PTESTW FC,<ea>` set bit 6 of ACUSR if AC0 or AC1 matches, and clear the others, which are
-  undefined (a choice).
-- Every other word with ID 0, those of PFLUSH, PLOAD and PMOVE with FD too, takes the line F exception in supervisor
-  mode, and the privilege violation in user mode (a choice: PRM A-6 says only that PFLUSH and PLOAD do not apply).
-- `MmuState` and `Cache030State` hold its registers and its caches. It has no ATC, so `loadMmuState()` returns false
-  for a state with a valid ATC entry, an `atcNext` other than 0, or a `tc`, `crp` or `srp` that is not 0 (a choice),
-  and for a state of the 68030, as that of the 68030 for one of the 68EC030. `translate()` gives the logical address,
-  `TranslationSource::Transparent` for a match in AC0 or AC1, and its cache mode.
-- 32 address bits, as the PRM names no other width (a choice).
-
-#### Choices of the 68030
-
-Where the manual says nothing, contradicts itself, or is unreadable in the copy that was used, and results that it
-leaves undefined. The [choices of the 68020](#choices-of-the-68020) hold too, for what the 68030 has in common with
-it. The sections above and the comments at the top of `src/m68030_mmu.inc` and `src/m68030_cache.inc` give the
-details.
-
-| Area | Choice | The manual |
-| --- | --- | --- |
-| Instructions | CALLM and RTM are illegal instructions (vector 4), not line F | UM30 12-4 says "unimplemented instruction"; 8-9 and 8-10 use that word for line A and line F only |
-| Interface | The MMUDIS input and the STATUS and REFILL outputs do not exist | signals for debugging hardware; `setMmuRegisters()` can clear TC.E |
-| PMMU instructions | A form with a bit set that the format shows as 0 is line F, except FD in a PMOVE to memory of a register other than MMUSR; so is PTEST with A = 0 and an address register | PRM 6-66: the field "must contain 0"; the rest not given |
-| PMMU instructions | The effective address must be control alterable; PFLUSHA and PFLUSH FC,#mask do not look at the field | UM30 12-5 and the PRM, against UM30 9-63 ("CPU register or memory location") |
-| PMOVE | A TC that fails the check is loaded with E = 0 | UM30 9-54, 9-62, against PRM 6-47 |
-| PMOVE | The flush of the ATC comes before the MMU configuration exception | not given |
-| PLOAD | Searches and loads the entry whatever TT0 and TT1 are | UM30 9-55 speaks of TC.E only |
-| PLOAD, PTEST | With a TC that PMOVE cannot enable: an index field of 0 gives index 0, a page size below 256 bytes keeps address bits 31-8 | not given |
-| PTEST | Level 0 changes nothing but the MMUSR, not even the history bits | not given |
-| PTEST | Bits of the MMUSR that are undefined when I is set are 0; the address register gets 0 if no descriptor was read | undefined; not given |
-| Translation | TAS, CAS and CAS2 search the tables on an ATC miss, like any access | UM30 8-7, 9-4, against the example handler on 9-85 |
-| ATC | One history bit per entry, set by each use; the first entry without it from a rotating pointer is replaced, and the pointer clears the bits it passes | UM30 9-18: "pseudo least recently used", no algorithm |
-| ATC | An entry with M = 0 that a write finds is replaced in place | not given |
-| Table search | The limit of a root pointer is checked against TIA; with FCL = 1 only if its DT is 1 (with DT = 2 or 3 it is not used, and a long function code descriptor has the limit for TIA) | UM30 9-53, against 9-23 and 9-55 (not used with FCL) |
-| Table search | The limit of an early termination is checked at the function code level too | UM30 9-22, 9-33; figure 9-28 leaves that level out |
-| Table search | DT = 2 is a table of short descriptors, 3 of long ones | UM30 9-21, 9-53, against one place on 9-34 |
-| Table search | The initial shift bits stay in the address of an early termination | UM30 9-34; 9-33 and 9-10 can be read as clearing them |
-| Table search | A user access sets no U in a descriptor with S = 1, nor in a later one | UM30 9-21; figure 9-29 can be read as setting it |
-| Table search | An indirect descriptor is not written, and its other bits do not count | figures 9-17 and 9-18 show no status bits |
-| Table search | Root pointer with DT = 1: the bits of its table address below the page size do not count | UM30 9-53 |
-| Table search | Root pointer with DT = 1: the entry gets M = 1 for a write, or for a read of TAS, CAS or CAS2 | there is no descriptor to hold M |
-| Table search | M is not set in a page descriptor whose own WP is set | UM30 9-21, 9-22, 9-32 |
-| Caches | A hit is not used while the ATC holds an entry with B for the address, unless TC.E = 0 or TT0 / TT1 matches: the access takes the bus error | UM30 6-3: "unless an invalid translation resides in the MMU" |
-| Caches | A bus error on an instruction prefetch is taken at once, as on the 68020 (until #181) | UM30 7-82: not before the word is used; 8-7: the processor "may delay" it |
-| Data cache | A misaligned write that misses with WA = 1 (cachable, cache not frozen) invalidates both long words that it touches, if they hold other tags | UM30 figure 6-4; its example 5 is partly unreadable |
-| Data cache | TAS's fill from a 16- or 32-bit port reads the port of the operand's byte again: one call more than the chip's cycles | `Bus::tasRead()` gives one byte |
-| Bursts | On an 8- or 16-bit port the whole line becomes invalid only if a cycle of the operand fails | UM30 6-19 against 6-15 |
-| 68EC030 | See [The MC68EC030](#the-mc68ec030): the register field of AC0, the undefined bits of ACUSR, the words that are line F, `MmuState`, 32 address bits | PRM 6-50, 6-52, 1-11, A-6 |
-| Time | The 68020's times (until #147) | UM30 section 11 |
-
-#### Not yet on the 68030
-
-- The bus error and address error frames, and going on with an instruction after a page fault (#140, #181). For now a
-  fault stacks the 68000's 7-word frame, as on the 68020. Its address is the logical one for a fault of the MMU, and the
-  one given to `Cpu::busError()`, a physical one, for a bus error that the `Bus` reports.
-- A bus error on an instruction prefetch that waits until the word is used (UM30 7-82, #181): here it is taken at once,
-  also for a word that is never used.
-- The 68030's own clocks (#147), and with them the effect of `termination` 1 and 2 on the length of a cycle.
-
-### MC68040
-
-The 68040, the 68LC040 and the 68EC040 are in the build with `YAC68K_WITH_68040` ([CPU model](#cpu-model)). They are
-not finished (#17); what is missing is listed under [Not yet](#not-yet-on-the-68040). The 68040 is the 68020 with two
-MMUs, two larger caches and an FPU on the chip, without CALLM, RTM and the coprocessor interface, so
-[MC68020](#mc68020) holds for it too, except where this section says otherwise. The MMUs, the caches and the FPU are
-large, so a `Cpu` does not contain them: the program supplies two objects, which have to exist as long as the `Cpu`
-uses them. Without them `setModel()` returns false:
-
-```cpp
-#include "yac68k/m68040.h"     // M68040Unit: the MMUs and the caches
-#include "yac68k/m68040_fpu.h" // M68040Fpu: the floating-point unit
-
-static m68k::M68040Unit unit; // each Cpu needs its own two objects; this one has about 12,600 bytes
-static m68k::M68040Fpu fpu;
-
-bool start040(m68k::Cpu& cpu) {
-    if (!cpu.set68040(&unit, &fpu)) return false;           // false if cpu is a 68040 already
-    if (!cpu.setModel(m68k::Model::M68040)) return false;   // false if the build has no 68040
-    cpu.reset();
-    return true;
-}
-```
-
-- `set68040()` works on every other model, also in a build without the 68040; `nullptr` takes an object away.
-  `loadState()` of a 68040 state needs the objects too. A change to the 68040 sets them to their state after power-on, a
-  change to another model leaves them attached.
-- The FPU is in a library of its own: link `yac68k::fpu_040`, or add `YAC68K_FPU_040_SOURCES` (`YAC68K_FPU_040_SRCS`
-  with Make) to your sources.
-
-After `reset()` the MMUs and both caches are off. A system's own code turns them on, with MOVEC; a host that starts a
-program without a system can do it instead:
-
-```cpp
-m68k::Mmu040Registers mmu; // all 0
-mmu.urp = mmu.srp = 0x2000; // the root table, for user and supervisor mode
-mmu.tc = 0x8000;            // E; pages of 4 KB
-if (!cpu.setMmu040Registers(mmu)) return false; // false for a bit that does not exist
-m68k::ControlRegisters c;
-cpu.getControlRegisters(c);
-c.cacr = 0x80008000;        // DE and IE: both caches on
-if (!cpu.setControlRegisters(c)) return false;
-```
-
-[examples/m68040.cpp](examples/m68040.cpp) is a complete program: translation tables, a copyback page, a device that
-uses the memory directly, and the FPU. "UM40" below is the M68040 User's Manual, "PRM" the M68000 Family Programmer's
-Reference Manual.
-
-#### The Bus of the 68040
-
-A `Bus` for the [68020](#the-bus-of-the-68020) with 32-bit memory works. What is different:
-
-- **Addresses are physical.** The MMU translates before the `Bus`, the bus classes and the fast pages see an address.
-  The function code is that of the access.
-- **Table searches** are bus cycles with function code 5. `busLock()` marks only the read-modify-write that sets U in
-  a page descriptor.
-- **There is no bus sizing.** `Bus::portWidth()` is not called and `BusClass::portWidth` is ignored; the wait states
-  of a class count. Every operand is split into aligned bytes, words and long words, in ascending order, each as large
-  as possible (UM40 7-6, 7-7).
-- **Reads can be larger than the operand.** While the data cache is on, a read that misses reads a line of 16 bytes
-  with four calls of `read32()`, and so does a write to a copyback page. With the MMU off all memory is cachable (UM40
-  4-6), I/O registers too. If a read has a side effect in your I/O area, the program has to make it noncachable, with
-  CM in a page descriptor or in a transparent translation register: only then does the CPU read just the operand. The
-  TCI input (`BusClass::cacheInhibit` = 2, or `Bus::cacheInhibit()`) keeps the line out of the cache, so that each
-  read reaches the device, but all four long words are read.
+  register next to the one that a program reads is read as well. Mark I/O areas as not cachable, as the hardware does
+  with CIIN: `BusClass::cacheInhibit` = 2 for their pages, or override `Bus::cacheInhibit()`. (A program can do the
+  same with CI in a page descriptor or in TT0 / TT1.) - **Reads can be missing.** A hit in a cache makes no call. The
+  chip does not watch the bus, so memory that something else than this CPU writes is stale in the cache until the
+  program clears it. - **Bursts** happen only on pages whose bus class has `termination` 2; without one, every fill is
+  a single long word. #### Exact and approximate on the 68030 Exact, as far as the manual says: the translation of
+  each access and its faults; the table searches with their bus cycles and the U and M bits; the hits, misses and
+  fills of both caches, and so which bus cycles an instruction makes; the results of the MMU instructions. Where the
+  manual leaves something open, this library makes a choice, and each one is in the [list of
+  choices](#choices-of-the-68030). Approximate or missing: - The clocks. For now they are the 68020's ([Time of the
+  68020](#time-of-the-68020)), so a program's total can be far from the chip's. A PMMU instruction takes 3 clocks for
+  each of its bus cycles (at least 1), and each bus cycle of a table search adds 3 clocks and its wait states. A data
+  cache hit is no bus cycle, and the cycles that only complete a fill are data cycles like the others (3 clocks each
+  beyond those of the row). - Which ATC entry a new one replaces when all 22 are valid. The manual gives no algorithm,
+  so a program with many pages can make other table searches than on the chip. - The bus error frames ([Not
+  yet](#not-yet-on-the-68030)): a system that brings in pages on demand does not work yet. #### Details of the 68030 -
+  CALLM and RTM are illegal instructions (UM30 12-4). - Coprocessor ID 0 is its MMU, not a coprocessor (UM30 1-13,
+  10-4): no line F word with ID 0 makes a coprocessor access. A frame $9 or a saved state with a dialog of coprocessor
+  0 is refused (format error, `loadState()` false). The other IDs reach coprocessors as on the 68020. - The PMMU
+  instructions (UM30 9.8; PRM 6-32 to 6-34, 6-43 to 6-50, 6-63 to 6-67), all privileged: in user mode every word with
+  ID 0 takes the privilege violation. In supervisor mode the words that the 68030 does not support take the line F
+  exception (UM30 9-64, 9-65): the MC68851's instructions and registers, the other instruction types, an effective
+  address that is not control alterable, an FC operand that does not exist, PTEST with level 0 and an address
+  register, and (choices) a form with other bits than the PRM's format shows as 0. - PMOVE to and from TC, TT0, TT1
+  (long), CRP, SRP (quad) and MMUSR (word). A load of TC, TT0, TT1, CRP or SRP with FD = 0 flushes the ATC (transfers
+  to memory and MMUSR do not). A TC with E = 1 that fails the consistency check is loaded with E cleared, a CRP or SRP
+  with DT = 0 as it is, and the MMU configuration exception follows (vector 56, frame $2 with the next PC and the
+  PMOVE's address; UM30 8-21, 8-22, 9-54, 9-62). Its flush comes before the exception (a choice). With TC.E = 1, a CRP
+  with DT = 0 makes each search of its tables end in a bus error, so the stacking of that exception fails and the CPU
+  halts (double fault), unless the supervisor stack is mapped otherwise (a TTx, the SRP with SRE = 1, or an entry that
+  FD = 1 left in the ATC). - PFLUSHA, PFLUSH FC,#mask and PFLUSH FC,#mask,<ea>; PLOADR and PLOADW, which search the
+  tables as an access would and load the entry whatever TC.E is (UM30 9-55) and whatever TTx are (a choice: the manual
+  speaks of E only). - PTEST: level 0 reads the ATC (or reports T for a TTx match) and changes nothing else, not even
+  the history bits (a choice); levels 1 to 7 search the tables without writing U or M or loading the ATC, and stop
+  after that many descriptors. The MMUSR bits that the manual leaves undefined when I is set are 0. With an address
+  register: the last descriptor read completely, 0 for a root pointer with DT = 1 (PRM 6-64) and 0 if none was read (a
+  choice). - The search with a TC that PMOVE cannot enable (PLOAD and PTEST also run with E = 0) is defined but not
+  from the manual: see `src/m68030_mmu.inc`. - CACR keeps EI (bit 0), FI (1), IBE (4), ED (8), FD (9), DBE (12) and WA
+  (13); the other bits read 0 (UM30 6-20). - The instruction and data caches (UM30 section 6): each 16 lines of 4 long
+  words, a valid bit per long word, logical tags: address bits 31-8 and FC2 for instructions, bits 31-8 and FC2-FC0
+  for data. Fetches go through the holding register as on the 68020; the long word that it misses comes from the
+  instruction cache while EI = 1 and `setCacheDisabled()` (CDIS) is false. The data cache sees every data access while
+  ED = 1 and CDIS is false: operands, the stack, vectors, PC-relative operands (FC 2 and 6) and MOVES, in every space
+  but CPU space, never a table search. An operand that spans two long words is two accesses, a hit or a miss each
+  (UM30 6-6). - A hit uses no translation and no bus cycle: no table search, no ATC history bit, and the CI bits are
+  not looked at (UM30 6-3). One exception, the choice for the manual's "unless an invalid translation resides in the
+  MMU": when the ATC holds an entry with B for the address (and neither TTx nor TC.E = 0 bypasses the ATC), the hit is
+  not used, and the access takes the bus error of its translation. - A miss is translated first. Its long word is
+  stored only if the cache is not frozen (FI, FD), the translation has no CI (CIOUT: the matching TTx, both ORed when
+  both match, or the ATC entry; UM30 6-3, 6-4) and CIIN is negated (below). A tag that differs replaces the line, so
+  its other long words become invalid; a tag that matches fills only the missing long word. A bus error in a fill
+  marks that long word invalid, whatever tag it had (UM30 6-15, 7-83); a fault of the translation (no bus cycle)
+  leaves it. - A data fill reads the whole long word (UM30 6-10 to 6-14): first the operand's bytes, then the rest of
+  the long word from its first byte up. Each bus cycle moves the whole port of the device at the first byte it needs,
+  as one call at a multiple of its size: a byte at $03 is `read32($00)` from a 32-bit port, `read16($02)` then
+  `read16($00)` from a 16-bit port, and `read8` of $03, $00, $01 and $02 from an 8-bit port. A long word at $06 is
+  `read32($04)` and `read32($08)`. A bus error in the operand's bytes is the bus error exception; in the rest it only
+  ends the fill, without an exception (UM30 6-15). Without a fill (not cachable, frozen, disabled) the bus cycles are
+  those of the 68020. - Data writes are write-through. A write is translated first; a fault invalidates an entry that
+  holds the address (UM30 6-7). With CIOUT the cache is not touched, so a hit there keeps its old data (UM30 6-9).
+  Otherwise a hit is updated, also when frozen. A miss with WA = 1 (not frozen: FD makes WA ignored, UM30 6-21)
+  allocates an aligned long word, whose new tag invalidates the other three long words of the line, and invalidates
+  the long word of another tag for a smaller or misaligned write; a miss with WA = 0 changes nothing (UM30 figure 6-4;
+  its example 5 is partly unreadable, and both long words that the write touches are invalidated). The cache is
+  updated before the bus cycles, so a bus error there leaves the new data (UM30 6-7, 7-83). - TAS, CAS and CAS2 (UM30
+  6-10): the read always misses and fills when cachable, inside the bus lock; the write is a write. TAS's read is
+  `Bus::tasRead()` for its byte; when cachable, the rest of the long word follows as fill cycles (ordinary read
+  calls), still inside the lock. As `tasRead()` gives one byte, the fill reads the port of the operand's byte again (a
+  choice: the chip takes the whole port from the one cycle): one read call more than the chip's bus cycles on a 16- or
+  32-bit port, counted in the time as a fill cycle. - CIIN, the cache inhibit input (UM30 5-7, 6-3, 6-10):
+  `BusClass::cacheInhibit` of the page (0, the default: ask; 1 cachable; 2 not cachable), or `Bus::cacheInhibit(addr,
+  fc)` (default false: cachable) with the physical address of the first byte a fill needs. It is asked once per fill
+  of either cache, before its first bus cycle, and before each further cycle of a burst; not for writes, hits, table
+  searches or reads that would not be stored anyway. An access through a fast page is cachable unless its class says
+  2. The answer decides for the whole long word, so give the same one for its four bytes (the chip needs CIIN alike in
+  all cycles of an entry, UM30 6-15). - Bursts (UM30 6-15 to 6-19, 7-59 to 7-62, 7-88): a fill requests one (CBREQ)
+  when IBE or DBE is set for its cache, the cache is not frozen, the read is not that of TAS, CAS or CAS2, and the
+  line has another tag or no valid long word; not for the first part of an operand that goes on in the next line. The
+  burst happens if the bus class of the first cycle's page says `termination` 2 (STERM with CBACK): after the long
+  word of the first byte needed, the other three long words of the line follow in wrap order (from $06: $04, $08, $0C,
+  $00), each a `read32()` at its physical address, and each fills its entry. A line never crosses a page, so the
+  page's class and fast page apply to the whole line: a fast page is read directly, without calls. Give `termination`
+  2 only to pages whose devices can deliver any long word of a line this way, as a memory that bursts does; for
+  devices with side effects on a read, or that cannot give 32 bits, keep 0 or 1, as on the chip, where such a device
+  does not assert CBACK. Without an extension block, or with another termination, every fill is a single long word,
+  with the same calls as single entry fills (only a bus error in the first cycle of a fill with CBREQ invalidates
+  more, see below). A misaligned operand inside the line takes its second part from the burst. CIIN on the first part
+  of such an operand ends the request: the second part is read without CBREQ. - CIIN in a later cycle: that long word
+  is not cached and the burst ends; if it holds the operand's second part, the CPU uses it without another cycle. - A
+  bus error in the first cycle with CBREQ asserted makes the whole line invalid (also the long words of the old tag):
+  "the entire associated cache line is marked 'invalid'" (UM30 6-19); the exception is that of any bus error on a data
+  read or an instruction fetch of the 68030 (as of the 68020). On an 8- or 16-bit port, where the operand's cycles
+  come first and other cycles complete the entry, the line is invalid only if one of the operand's cycles fails; a bus
+  error in a cycle that only completes the entry makes that entry invalid, as without CBREQ ("the corresponding entry
+  is marked invalid", UM30 6-15; a choice: the manual does not say which is the first cycle of a burst on such a port,
+  where no burst follows). Without CBREQ only the entry is invalid. Nothing is invalidated when no cache fill runs: a
+  frozen cache, CIIN, CIOUT, or a fault of the translation. A bus error in a later cycle makes its entry invalid, ends
+  the burst and is no exception; a second part of the operand there is read again (without CBREQ), where a bus error
+  is the exception. - Until the 68030's timing, each further cycle of a burst counts as a fill cycle (a data cycle
+  with the wait states of `read32`). - Data writes do not change the instruction cache: changed code runs stale until
+  CI, CEI or a miss replaces it, as on the chip. Memory that changes behind the CPU (a host, another bus master) is
+  stale in the data cache until CD, CED or a miss: there is no snooping on the chip. - CI and CD clear all entries of
+  their cache, CEI and CED the long word of CAAR bits 7-2 without a tag compare, whatever the enable and freeze bits
+  are; all four read 0. Reset clears all entries and CACR (UM30 6-20). A change of model, to the 68030 and from it,
+  clears all entries and keeps the CACR bits that the new model has. - `loadState()` empties both caches, as on the
+  68040. `saveCache030State()` and `loadCache030State()` save and restore them ([saving and restoring
+  state](#saving-and-restoring-state)); `saveCacheState()` and `loadCacheState()`, for the 68020's cache, return
+  false. - The MMU registers TC, CRP, SRP, TT0, TT1 and MMUSR, in `m68k::MmuRegisters` with `getMmuRegisters()` and
+  `setMmuRegisters()`. The layouts are those of UM30 Figures 9-35 to 9-38; bits that the manual shows as 0 are 0. -
+  `setMmuRegisters()` returns false and changes nothing on another model, for such a bit, and for a register it
+  changes to a value that PMOVE would load with the MMU configuration exception: a TC with E = 1 that fails the
+  consistency check (PS 8 or more, and PS, IS and the TIx fields up to the first 0 add up to 32; UM30 9-54), or a CRP
+  or SRP with DT = 0 (UM30 9-53). A register that keeps its value is not checked, so that the values after a change of
+  model (all 0, DT = 0) can be read, changed and written back. Bits 3-0 of CRP and SRP are ignored, as PMOVE ignores
+  them. - `setMmuRegisters()` flushes the ATC, as PMOVE to TC, CRP, SRP, TT0 or TT1 does (UM30 9-61). - Reset clears E
+  of TC, TT0 and TT1 (UM30 9-55, 9-57); their other bits, CRP, SRP and MMUSR keep their values, and the ATC is not
+  flushed (UM30 9-15). - A change of model clears all of them and flushes the ATC, to the 68030 and from it. - They
+  are not part of `CpuState`: `loadState()` of a 68030 state into a `Cpu` that is already a 68030 keeps them and the
+  ATC, and into any other `Cpu` gives 0. `m68k::MmuState` holds them with the ATC ([saving and restoring
+  state](#saving-and-restoring-state)). - Address translation (UM30 9-14 to 9-44). Each bus cycle is translated from
+  its logical address and function code; the `Bus`, the bus classes and the fast pages see physical addresses. - CPU
+  space (FC 7) is never translated. A match in TT0 or TT1 gives physical = logical: A31-A24 and the function code
+  against base and mask, R/W unless RWM = 1; the cycles of TAS, CAS and CAS2 match only with RWM = 1 (UM30 9-16,
+  9-58). With TC.E = 0, physical = logical. - Otherwise the address translation cache: 22 entries, an invalid one
+  replaced first (other choices of the replacement are yac68k's: UM30 9-18 gives no algorithm). On a miss the tables
+  are searched and the access is retried. An entry with B gives a bus error; a write, or a cycle of TAS, CAS or CAS2,
+  to an entry with WP gives one, and to an entry with M = 0 searches the tables again to set M (UM30 9-15, 9-19). The
+  frame of these bus errors holds the logical address. TAS, CAS and CAS2 search the tables like any access, also when
+  their page is not in the ATC (UM30 8-7, 9-4; the example handler of UM30 9-85 is not needed). - The table search: FC
+  5, physical addresses, `Bus::busLock(true)` before its first access and `busLock(false)` after its last (none for a
+  search that reads nothing; inside TAS, CAS and CAS2, whose lock is held, it makes no calls of its own). SRP for
+  supervisor accesses with SRE, function code lookup with FCL, short and long descriptors, limits, early termination
+  at any level, indirect descriptors. U is written back in every descriptor met and M in the page descriptor for a
+  write, one long write of the long word that holds them, only when they change. An invalid descriptor, a limit or
+  supervisor violation, or `Cpu::busError()` during the search loads the entry with B (UM30 9-19, 9-32). - Where the
+  manual is unclear (the limit of an early termination, the address of an early termination with an initial shift, U
+  and M after S or WP, indirect descriptors), the choices are listed in `src/m68030_mmu.inc`. Two of them can be read
+  either way in the manual: the initial shift bits stay in the address of an early termination (UM30 9-34; 9-33 and
+  9-10 can be read as clearing them), and a user access sets no U in a descriptor with S = 1 (UM30 9-21; figure 9-29
+  can be read as setting it). - A root pointer with DT = 1 maps the logical address to its table address plus the page
+  address bits of the logical address; the bits of the table address below the page size have no effect, as the
+  processor "internally calculates an ATC entry (page descriptor) ... within the current page" (UM30 9-53) and an ATC
+  entry holds a page frame only. - Speed: once an access has used an ATC entry, the next ones to the page usually find
+  it with one compare (a hint of 64 places; two pages that share a place are searched for as before). They go straight
+  to the host memory if the page is a [fast page](#fast-pages) with a 32-bit port; for writes its `read` and `write`
+  pointers have to be the same. This changes no result: the clocks, faults, ATC history bits and Bus calls stay. A
+  call of `setFastPage()`, `setFastPage32()`, `clearFastPages()`, `setBusClass()`, `setPageClass()` or
+  `setExtension()` makes the next access to each page take the longer way once. - 32 address bits on the bus, as the
+  68020. #### The MC68EC030 The MC68EC030 is the 68030 with an access control unit in place of the paged MMU (PRM 1-11
+  to 1-13, 6-51, 6-52, 6-68, 6-69). The MC68EC030 User's Manual was not available: the Programmer's Reference Manual
+  is the only source. What is above about the 68030 holds for it too, except: - No address is translated and no access
+  is refused. Its registers are AC0 and AC1, in the layout of TT0 and TT1, and ACUSR: `MmuRegisters::tt0`, `tt1` and
+  `mmusr`. A match in AC0 or AC1 with CI puts nothing new into the caches; what is there already is still used, as on
+  the 68030. `setMmuRegisters()` returns false if `tc`, `crp` or `srp` is not 0. - PMOVE to and from AC0, AC1 (long)
+  and ACUSR (word). The register field of AC1 is 011. For AC0 both 001 and 010 are taken (a choice, as the manual
+  contradicts itself: PRM 6-52 prints 001, but says that the 68030 calls these registers TT0 and TT1, and TT0 has 010
+  on 6-50). - `PTESTR FC,<ea>` and `PTESTW FC,<ea>` set bit 6 of ACUSR if AC0 or AC1 matches, and clear the others,
+  which are undefined (a choice). - Every other word with ID 0, those of PFLUSH, PLOAD and PMOVE with FD too, takes
+  the line F exception in supervisor mode, and the privilege violation in user mode (a choice: PRM A-6 says only that
+  PFLUSH and PLOAD do not apply). - `MmuState` and `Cache030State` hold its registers and its caches. It has no ATC,
+  so `loadMmuState()` returns false for a state with a valid ATC entry, an `atcNext` other than 0, or a `tc`, `crp` or
+  `srp` that is not 0 (a choice), and for a state of the 68030, as that of the 68030 for one of the 68EC030.
+  `translate()` gives the logical address, `TranslationSource::Transparent` for a match in AC0 or AC1, and its cache
+  mode. - 32 address bits, as the PRM names no other width (a choice). #### Choices of the 68030 Where the manual says
+  nothing, contradicts itself, or is unreadable in the copy that was used, and results that it leaves undefined. The
+  [choices of the 68020](#choices-of-the-68020) hold too, for what the 68030 has in common with it. The sections above
+  and the comments at the top of `src/m68030_mmu.inc` and `src/m68030_cache.inc` give the details. | Area | Choice |
+  The manual | | --- | --- | --- | | Instructions | CALLM and RTM are illegal instructions (vector 4), not line F |
+  UM30 12-4 says "unimplemented instruction"; 8-9 and 8-10 use that word for line A and line F only | | Interface |
+  The MMUDIS input and the STATUS and REFILL outputs do not exist | signals for debugging hardware;
+  `setMmuRegisters()` can clear TC.E | | PMMU instructions | A form with a bit set that the format shows as 0 is line
+  F, except FD in a PMOVE to memory of a register other than MMUSR; so is PTEST with A = 0 and an address register |
+  PRM 6-66: the field "must contain 0"; the rest not given | | PMMU instructions | The effective address must be
+  control alterable; PFLUSHA and PFLUSH FC,#mask do not look at the field | UM30 12-5 and the PRM, against UM30 9-63
+  ("CPU register or memory location") | | PMOVE | A TC that fails the check is loaded with E = 0 | UM30 9-54, 9-62,
+  against PRM 6-47 | | PMOVE | The flush of the ATC comes before the MMU configuration exception | not given | | PLOAD
+  | Searches and loads the entry whatever TT0 and TT1 are | UM30 9-55 speaks of TC.E only | | PLOAD, PTEST | With a TC
+  that PMOVE cannot enable: an index field of 0 gives index 0, a page size below 256 bytes keeps address bits 31-8 |
+  not given | | PTEST | Level 0 changes nothing but the MMUSR, not even the history bits | not given | | PTEST | Bits
+  of the MMUSR that are undefined when I is set are 0; the address register gets 0 if no descriptor was read |
+  undefined; not given | | Translation | TAS, CAS and CAS2 search the tables on an ATC miss, like any access | UM30
+  8-7, 9-4, against the example handler on 9-85 | | ATC | One history bit per entry, set by each use; the first entry
+  without it from a rotating pointer is replaced, and the pointer clears the bits it passes | UM30 9-18: "pseudo least
+  recently used", no algorithm | | ATC | An entry with M = 0 that a write finds is replaced in place | not given | |
+  Table search | The limit of a root pointer is checked against TIA; with FCL = 1 only if its DT is 1 (with DT = 2 or
+  3 it is not used, and a long function code descriptor has the limit for TIA) | UM30 9-53, against 9-23 and 9-55 (not
+  used with FCL) | | Table search | The limit of an early termination is checked at the function code level too | UM30
+  9-22, 9-33; figure 9-28 leaves that level out | | Table search | DT = 2 is a table of short descriptors, 3 of long
+  ones | UM30 9-21, 9-53, against one place on 9-34 | | Table search | The initial shift bits stay in the address of
+  an early termination | UM30 9-34; 9-33 and 9-10 can be read as clearing them | | Table search | A user access sets
+  no U in a descriptor with S = 1, nor in a later one | UM30 9-21; figure 9-29 can be read as setting it | | Table
+  search | An indirect descriptor is not written, and its other bits do not count | figures 9-17 and 9-18 show no
+  status bits | | Table search | Root pointer with DT = 1: the bits of its table address below the page size do not
+  count | UM30 9-53 | | Table search | Root pointer with DT = 1: the entry gets M = 1 for a write, or for a read of
+  TAS, CAS or CAS2 | there is no descriptor to hold M | | Table search | M is not set in a page descriptor whose own
+  WP is set | UM30 9-21, 9-22, 9-32 | | Caches | A hit is not used while the ATC holds an entry with B for the
+  address, unless TC.E = 0 or TT0 / TT1 matches: the access takes the bus error | UM30 6-3: "unless an invalid
+  translation resides in the MMU" | | Caches | A bus error on an instruction prefetch is taken at once, as on the
+  68020 (until #181) | UM30 7-82: not before the word is used; 8-7: the processor "may delay" it | | Data cache | A
+  misaligned write that misses with WA = 1 (cachable, cache not frozen) invalidates both long words that it touches,
+  if they hold other tags | UM30 figure 6-4; its example 5 is partly unreadable | | Data cache | TAS's fill from a 16-
+  or 32-bit port reads the port of the operand's byte again: one call more than the chip's cycles | `Bus::tasRead()`
+  gives one byte | | Bursts | On an 8- or 16-bit port the whole line becomes invalid only if a cycle of the operand
+  fails | UM30 6-19 against 6-15 | | 68EC030 | See [The MC68EC030](#the-mc68ec030): the register field of AC0, the
+  undefined bits of ACUSR, the words that are line F, `MmuState`, 32 address bits | PRM 6-50, 6-52, 1-11, A-6 | | Time
+  | The 68020's times (until #147) | UM30 section 11 | #### Not yet on the 68030 - The bus error and address error
+  frames, and going on with an instruction after a page fault (#140, #181). For now a fault stacks the 68000's 7-word
+  frame, as on the 68020. Its address is the logical one for a fault of the MMU, and the one given to
+  `Cpu::busError()`, a physical one, for a bus error that the `Bus` reports. - A bus error on an instruction prefetch
+  that waits until the word is used (UM30 7-82, #181): here it is taken at once, also for a word that is never used. -
+  The 68030's own clocks (#147), and with them the effect of `termination` 1 and 2 on the length of a cycle. ###
+  MC68040 The 68040, the 68LC040 and the 68EC040 are in the build with `YAC68K_WITH_68040` ([CPU model](#cpu-model)).
+  They are not finished (#17); what is missing is listed under [Not yet](#not-yet-on-the-68040). The 68040 is the
+  68020 with two MMUs, two larger caches and an FPU on the chip, without CALLM, RTM and the coprocessor interface, so
+  [MC68020](#mc68020) holds for it too, except where this section says otherwise. The MMUs, the caches and the FPU are
+  large, so a `Cpu` does not contain them: the program supplies two objects, which have to exist as long as the `Cpu`
+  uses them. Without them `setModel()` returns false: ```cpp #include "yac68k/m68040.h" // M68040Unit: the MMUs and
+  the caches #include "yac68k/m68040_fpu.h" // M68040Fpu: the floating-point unit static m68k::M68040Unit unit; //
+  each Cpu needs its own two objects; this one has about 12,600 bytes static m68k::M68040Fpu fpu; bool
+  start040(m68k::Cpu& cpu) { if (!cpu.set68040(&unit, &fpu)) return false; // false if cpu is a 68040 already if
+  (!cpu.setModel(m68k::Model::M68040)) return false; // false if the build has no 68040 cpu.reset(); return true; }
+  ``` - `set68040()` works on every other model, also in a build without the 68040; `nullptr` takes an object away.
+  `loadState()` of a 68040 state needs the objects too. A change to the 68040 sets them to their state after power-on,
+  a change to another model leaves them attached. - The FPU is in a library of its own: link `yac68k::fpu_040`, or add
+  `YAC68K_FPU_040_SOURCES` (`YAC68K_FPU_040_SRCS` with Make) to your sources. After `reset()` the MMUs and both caches
+  are off. A system's own code turns them on, with MOVEC; a host that starts a program without a system can do it
+  instead: ```cpp m68k::Mmu040Registers mmu; // all 0 mmu.urp = mmu.srp = 0x2000; // the root table, for user and
+  supervisor mode mmu.tc = 0x8000; // E; pages of 4 KB if (!cpu.setMmu040Registers(mmu)) return false; // false for a
+  bit that does not exist m68k::ControlRegisters c; cpu.getControlRegisters(c); c.cacr = 0x80008000; // DE and IE:
+  both caches on if (!cpu.setControlRegisters(c)) return false; ``` [examples/m68040.cpp](examples/m68040.cpp) is a
+  complete program: translation tables, a copyback page, a device that uses the memory directly, and the FPU. "UM40"
+  below is the M68040 User's Manual, "PRM" the M68000 Family Programmer's Reference Manual. #### The Bus of the 68040
+  A `Bus` for the [68020](#the-bus-of-the-68020) with 32-bit memory works. What is different: - **Addresses are
+  physical.** The MMU translates before the `Bus`, the bus classes and the fast pages see an address. The function
+  code is that of the access. - **Table searches** are bus cycles with function code 5. `busLock()` marks only the
+  read-modify-write that sets U in a page descriptor. - **There is no bus sizing.** `Bus::portWidth()` is not called
+  and `BusClass::portWidth` is ignored; the wait states of a class count. Every operand is split into aligned bytes,
+  words and long words, in ascending order, each as large as possible (UM40 7-6, 7-7). - **Reads can be larger than
+  the operand.** While the data cache is on, a read that misses reads a line of 16 bytes with four calls of
+  `read32()`, and so does a write to a copyback page. With the MMU off, all memory without a match in a transparent
+  translation register is cachable (UM40 3-4, 4-6), I/O registers too. If a read has a side effect in your I/O area,
+  the program has to make it noncachable, with CM in a page descriptor or in a transparent translation register: only
+  then does the CPU read just the operand. The TCI input (`BusClass::cacheInhibit` = 2, or `Bus::cacheInhibit()`)
+  keeps the line out of the cache, so that each read reaches the device, but all four long words are read.
 - **Reads and writes can be missing, or come later.** A read that hits makes no call, nor does a write that hits on a
   copyback page: that data reaches the `Bus` only when its line is pushed. A device that uses the memory directly has
   to say so: see [the caches](#the-caches-of-the-68040-and-snooping).
@@ -988,7 +920,8 @@ A `Bus` for the [68020](#the-bus-of-the-68020) with 32-bit memory works. What is
 Exact, as far as the manual says: the translation of each access and its faults; the table searches with their bus
 cycles and the U and M bits; the hits, misses, fills and pushes of both caches, and so which bus cycles an instruction
 makes; the results of the MMU, cache and FPU instructions; the exception frames. Where the manual leaves something
-open, this library makes a choice, and each one is in the [list of choices](#choices-of-the-68040).
+open, this library makes a choice. The [list of choices](#choices-of-the-68040) has them, with the places where the
+library knowingly does something else than the manual says.
 
 Approximate or missing:
 
@@ -1031,7 +964,7 @@ Approximate or missing:
 - PFLUSH and PTEST (PRM 6-35, 6-70). Both fetch the next words again, as MOVEC to an MMU register. Choices:
   - With DFC 0, 3, 4 or 7 PTEST and the forms of PFLUSH with An do nothing.
   - PTEST with a matching transparent translation register sets T and R in the MMUSR and flushes the entry of the
-    address. It looks only at the two registers of the space of DFC, data or instructions (UM40 3-6 and PRM 6-71 say "an
+    address. It looks only at the two registers of the space of DFC, data or instructions (UM40 3-7 and PRM 6-71 say "an
     instruction or data" one). Without a match and with E of TC clear, the MMUSR becomes 0.
   - PTESTW sets M only where a write would: not on a page that is write-protected or, with DFC 1 or 2, a supervisor's
     (PRM 6-70 has no such limit).
@@ -1061,8 +994,8 @@ Approximate or missing:
 
   Choices:
   - TAS, CAS and CAS2 count as noncachable on every page, as the locked part of a table search does (UM40 3-21): a
-    line that matches is pushed if dirty, and becomes invalid. So it does for every noncachable operand (UM40 3-21 says
-    it only for table searches). A noncachable instruction fetch leaves the instruction cache as it is. MOVES with
+    line that matches is pushed if dirty, and becomes invalid. So it does for every noncachable operand (UM40 4-7).
+    A noncachable instruction fetch leaves the instruction cache as it is. MOVES with
     function code 0, 3, 4 or 7 goes past the data cache.
   - Exception frames and vectors make no new line, but use one that is there (UM40 4-7). The reads of RTE are
     ordinary.
@@ -1102,17 +1035,23 @@ Approximate or missing:
 - CINV, CPUSH and MOVE16 (PRM 6-3, 6-8, 4-126; UM40 4-5, 4-7). CINV and CPUSH take physical addresses and work on a
   cache that is off too. On the Bus, MOVE16 calls `read32()` four times, unless the line is in the cache, then
   `write32()` four times, each from the long word of its address on, wrapping at 16 bytes. Choices:
-  - CINV and CPUSH let no interrupt in before they are done, and the order of the lines is not defined. The page size
+  - CINV and CPUSH let no interrupt in before they are done; on the chip one can come in between (UM40 4-5). The order
+    of the lines is not defined. The page size
     is TC.P, also with E of TC clear.
   - A push that fails in CPUSH: the line is invalid, its data only in the frame (UM40 7-37), and CPUSH runs again
     after RTE for the other lines.
-  - MOVE16 from a noncachable page pushes a dirty line first. The line at its destination becomes invalid without a
-    push (UM40 4-7), on every page. Both only while the data cache is on: one that is off keeps its lines. The unused
-    bits of the second word are ignored. `MOVE16 (An)+,(An)+` adds 16 once (UM40 1-20).
+  - MOVE16 from or to a noncachable page pushes a dirty line there first (UM40 4-7), that of the destination after it
+    has read the source. On the other pages the line at its destination becomes invalid without a push. All this only
+    while the data cache is on: one that is off keeps its lines. The unused bits of the second word are ignored.
+    `MOVE16 (An)+,(An)+` adds 16 once (UM40 1-20).
+  - A push of MOVE16 that fails: it runs again after RTE and reads the source again, also from a noncachable page. The
+    frame has no write-back 2 for its own write.
   - A bus error of the write of MOVE16 is write-back 1 of a complete instruction, with the data in PD0 to PD3 (UM40
-    8-29; 8-26 says no write-back 1). After any other fault it runs again; for a page fault of the write, write-back 2
-    is in the frame, but not to be written (UM40 8-30). TT is 1 for its reads too, and the fault address keeps the low
-    four bits of the operand's address.
+    8-29; 8-26 says no write-back 1). After any other fault it runs again. TT is 1 for its reads too (UM40 5-5), and the
+    fault address keeps the low four bits of the operand's address.
+  - After a page fault of its write, write-back 2 is in the frame, but not to be written: the handler maps the page, and
+    MOVE16 runs again. If the source must not be read twice, the handler writes PD0 to PD3 itself, moves the stacked
+    PC past the MOVE16 and changes the address registers of (An)+ (UM40 8-29 to 8-31).
 
 #### The FPU of the 68040
 
@@ -1235,9 +1174,9 @@ FPU are in [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68040).
 | Interrupt | The SR in frame $1 has M = 1 | UM40 8-15 calls M clear; RTE needs it set (8-21) |
 | Trace | T1 T0 = 11 is as 10 | undefined |
 | Trace | No trace exception follows a trap that the traced instruction takes, or a format error | UM40 8-20; 8-10 reads otherwise |
-| Access error | A read that fails: PC of the instruction, which runs again. A write that fails: PC of the next instruction, the write in write-back 1, and the other writes of the instruction are not made | left to the pipeline (UM40 8-6, 8-7) |
-| Access error | MOVEM, MOVEP and the FP instructions run again after a write that failed | left to the pipeline |
-| Access error | An access of another exception fails: that exception comes again after RTE. For an interrupt, the mask in the handler is its level | UM40 8-8: the stacking must not have a bus error or an access fault; the rest not given |
+| Access error | A read that fails: PC of the instruction, which runs again. A write that fails: PC of the next instruction, the write in write-back 1 (after a page fault 2), and the other writes of the instruction are not made | left to the pipeline (UM40 8-6, 8-7) |
+| Access error | MOVEM, MOVEP and the FP instructions run again after a write that failed, and so do BSR and JSR with an odd target | left to the pipeline |
+| Access error | An access of another exception fails: that exception comes again after RTE, an interrupt only if the device still requests it. For an interrupt, the mask in the handler is its level | UM40 8-8: the stacking must not have a bus error or an access fault; the rest not given |
 | Access error | A bus error while RTE reads the frame lets RTE start again | UM40 8-28; 8-7 calls it a double bus fault |
 | Access error | The fault address of a page fault is logical | UM40 8-26; 8-29 says physical |
 | Access error | The one of an FP instruction's opcode, or of the second word of the general type, comes before a pending FP exception | UM40 Table 8-4 has the other order |
@@ -1247,12 +1186,13 @@ FPU are in [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68040).
 | ATC | The replacement counter starts with 0, and each translation through that ATC counts | UM40 3-29: "incremented for each ATC access"; no start value |
 | Table search | U is written in a table descriptor also if the read of the next one has a bus error | UM40 Figure 3-10 has the write first |
 | Table search | A user access to a supervisor page sets U, but not M | UM40 3-21; Figure 3-10 does not look at S |
-| PFLUSH, PTEST | With DFC 0, 3, 4 or 7, PTEST and the forms of PFLUSH with An do nothing | not given |
-| PTEST | Looks only at the two transparent translation registers of the space of DFC | UM40 3-6, PRM 6-71: "an instruction or data" one |
+| PFLUSH, PTEST | With DFC 0, 3, 4 or 7, PTEST and the forms of PFLUSH with An do nothing | PRM 6-35, 6-70: undefined |
+| PTEST | Looks only at the two transparent translation registers of the space of DFC | UM40 3-7, PRM 6-71: "an instruction or data" one |
 | PTEST | PTESTW sets M only where a write would | PRM 6-70 has no such limit |
-| PTEST | After an invalid descriptor the MMUSR has only W; it is 0 without a match in a transparent translation register and with TC.E clear; bit 12 is 0 with 8 Kbyte pages; the replacement counter does not step | not given |
+| PTEST | With TC.E clear and no match in a transparent translation register the MMUSR becomes 0; bit 12 is 0 with 8 Kbyte pages | UM40 3-4, 3-6: undefined |
+| PTEST | After an invalid descriptor the MMUSR has only W; the replacement counter does not step | not given |
 | Caches | TAS, CAS and CAS2 count as noncachable on every page | UM40 3-21 says it for table searches; 4-7 calls them serialized |
-| Caches | A noncachable operand that hits pushes the line if it is dirty and makes it invalid; an instruction fetch does not | UM40 3-21 says it for table searches |
+| Caches | A noncachable instruction fetch leaves the instruction cache as it is | UM40 4-7 speaks of data lines only |
 | Caches | The long words of a push are written in ascending order, with function code 5 | not given |
 | Caches | The data counter steps for each half-line of a read, each line of a copyback write and each bus cycle of a write-through write; the instruction counter for each long word | UM40 4-4: half-lines for instructions too |
 | Caches | An instruction line that is not kept (inhibited, or with a bus error in it) gives only one long word; the next one reads the line again | UM40 4-5: the line register holds 8 bytes |
@@ -1260,12 +1200,14 @@ FPU are in [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68040).
 | Caches | A push that fails in the locked part of a table search ends the search as a bus error, and the line stays dirty | not given |
 | Caches | After a push that fails, a read runs again; a write is complete, or in write-back 3 if it was to follow the push | left to the pipeline |
 | Snooping | `cacheSnoopRead()` and `cacheSnoopWrite()` work on caches that are off too, and take no clocks but those that the `Bus` adds | a simple form of UM40 4-8 to 4-10 |
-| CINV, CPUSH | No interrupt comes before they are done; the page size is TC.P also with E clear | not given |
+| CINV, CPUSH | No interrupt comes before they are done | UM40 4-5: they can be interrupted |
+| CINV, CPUSH | The page size is TC.P also with E clear | not given |
 | CPUSH | After a push that fails it runs again for the other lines | not given |
-| MOVE16 | With the data cache on, it pushes a dirty line of a noncachable source page first, and the line at the destination becomes invalid without a push, also on a noncachable page | UM40 4-7: a write hit invalidates the line; no word on noncachable pages |
+| MOVE16 | A dirty line at a noncachable destination is pushed after the source has been read | UM40 4-7 gives no order |
+| MOVE16 | After a push that fails, the frame has no write-back 2 for the write of MOVE16, and a noncachable source is read again after RTE | UM40 8-31: Table 8-6 has write-back 2 valid for a MOVE16, which must not have read from the bus (note b) |
 | MOVE16 | The unused bits of the second word are ignored | not given |
 | MOVE16 | A bus error of the write is write-back 1 of a complete instruction | UM40 8-29; 8-26 says no write-back 1 |
-| MOVE16 | In a frame $7, TT is 1 for its reads too, and the fault address keeps the low four bits of the operand's address | not given |
+| MOVE16 | The fault address keeps the low four bits of the operand's address | not given |
 | State | A change to the 68040 and `loadState()` leave the caches empty; after power-on they are empty too | UM40 4-5: a reset does not empty them |
 | FPU | See [docs/fpu.md](docs/fpu.md#the-fpu-of-the-mc68040) | UM40 section 9 |
 | 68LC040, 68EC040 | See [above](#the-mc68lc040-and-mc68ec040): the address in frame $4, CU in a frame $7 | UM40 A-6; not given |
