@@ -217,8 +217,8 @@ void Fpu060::operate(const Command& c, const uint32_t data[3]) {
     if (isFalseUnderflow(base, r)) context.exc |= kUnfl;
     fpsr_ = withExceptions(fpsr_, context.exc);
     const uint8_t trapping = (uint8_t)(context.exc & (fpcr_ >> 8 | kOvfl | kUnfl));
-    // The condition codes are set at the end of every operation (UM 6.1.3.1), also if the register is not modified. Not with
-    // OVFL and UNFL: the software for them makes the result
+    // The condition codes are set at the end of every operation (UM 6.1.3.1), also if the register is not modified. Not
+    // with OVFL and UNFL: the software for them makes the result
     if (!(trapping & (kOvfl | kUnfl))) {
         if (writes) codes = conditionCodes(r);
         fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)codes << 24;

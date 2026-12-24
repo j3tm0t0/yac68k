@@ -16,9 +16,9 @@
 // fpu_test.cpp and fpu_context_test.cpp.
 //
 // The package completes the FPU of the MC68060, so it expects something else than an MC68881 does in FPIAR
-// (isAddress()), and one of its results is less accurate than here (kDifferences). ftest leaves a group of tests at the first difference. So the
-// runner looks at the two copies of the FPU registers before ftest compares them, checks that they differ in exactly
-// these points, and makes them equal there. The image is not changed.
+// (isAddress()), and one of its results is less accurate than here (kDifferences). ftest leaves a group of tests at the
+// first difference. So the runner looks at the two copies of the FPU registers before ftest compares them, checks that
+// they differ in exactly these points, and makes them equal there. The image is not changed.
 #include <initializer_list>
 
 #include "package.h"
