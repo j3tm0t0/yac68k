@@ -301,6 +301,7 @@
 [68030: 24 address bits]
 - c->addrMask_ = c->model_ == Model::M68020 || c->model_ == Model::M68030 ? 0xffffffff : 0xffffff;
 + c->addrMask_ = c->model_ == Model::M68020 ? 0xffffffff : 0xffffff;
+@ m68020/registers_test
 
 [68020: fast pages repeat above 16 MB]
 - uint32_t page = addr >> 16;
@@ -940,6 +941,22 @@
 - (writes ? EA_CTRL & ~(EA_PCD | EA_PCX) : EA_CTRL)
 + EA_CTRL
 @ m68020/instruction_test
+
+
+[68030: loadState() accepts a dialog of coprocessor 0]
+- if (s.model >= Model::M68030 && (s.copOp & 0x0e00) == 0) return false;
++
+@ m68030/state_test
+
+[68EC020: loadState() refuses CDIS]
+- if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020 && s.model != Model::M68030)
++ if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68030)
+@ m68030/state_test
+
+[68030: TC check ignores TID]
+- for (int shift = 12; shift >= 0; shift -= 4) {
++ for (int shift = 12; shift > 0; shift -= 4) {
+@ m68030/state_test
 
 
 [68030: the instruction cache does not compare FC2]
