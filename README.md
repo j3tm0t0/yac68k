@@ -844,8 +844,9 @@ bool start060(m68k::Cpu& cpu) {
 
   Choices:
   - The replacement counters step as on the 68040; the manual says only "pseudo round-robin" (UM60 5-4).
-  - Half a cache (FOC, FIC) uses the first 64 of the 128 sets. A change of these bits flushes nothing. CINV and CPUSH
-    work on all lines, also on those that no access finds with this bit.
+  - Half a cache (FOC, FIC) uses the first 64 of the 128 sets. A change of these bits flushes nothing, so a
+    program should use CPUSHA first: otherwise a line can be in the cache twice, and dirty data can be lost. CINV and
+    CPUSH work on all lines, also on those that no access finds with this bit.
   - MOVE16 reads a dirty line from the cache without a push, also on a write-through page (UM60 5-9).
   - CPUSH lets no interrupt in (on the chip it may, UM60 5-7).
 - The store buffer (ESB in the CACR) and the push buffer have no effect but on bus errors, as the chip empties them
@@ -865,6 +866,10 @@ bool start060(m68k::Cpu& cpu) {
     the instruction's own PC: it starts again.
   - The writes of exception processing are not buffered. After a bus error on a push in it the exception comes again.
   - A copyback write whose line cannot be read has RE and RW = 01 (or 11), and the instruction starts again.
+
+  As on the chip, a misaligned operand that an instruction reads and writes, such as that of ADD Dn,<ea>, is not
+  recoverable if only the second part of the write fails: the first part is in memory or in the cache, and the
+  instruction reads it again after RTE. The frame has RW = 11 and MA then (UM60 8-25, 8-28).
 - Exceptions (UM60 section 8):
   - RTE takes formats $0, $2, $3 and $4. All others are format errors. An odd PC in the frame is an address error
     with the PC of the RTE.

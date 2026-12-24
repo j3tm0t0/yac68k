@@ -4643,7 +4643,12 @@
 @ m68060/cache_test
 
 [MC68060 caches: the line of TAS stays in the data cache]
+- if (MODEL == 6) {
+- const Unit& u = unit();
 - tasLine040(u.physical_[0]);
++ if (false) {
++ const Unit& u = unit();
++ tasLine040(u.physical_[0]);
 @ m68060/cache_test
 
 [MC68060 caches: MOVE16 with L in the BUSCR reads the data cache]

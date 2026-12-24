@@ -167,7 +167,7 @@ template <int MODEL> void Core<MODEL>::addPush040() {
     addWrite040(u.pushAddr_, u.pushSize_, 0, 0, M68040Unit::PUSH);
 }
 
-// Before the first cycle of TAS, inside the lock: its line leaves the data cache
+// Before the first cycle of TAS, inside the lock (68060: before it, also for CAS): its line leaves the data cache
 template <int MODEL> void Core<MODEL>::tasLine040(uint32_t pa) {
     if (!dataCache040()) return;
     const int i = findLine040(0, pa);
@@ -340,8 +340,8 @@ typename Core<MODEL>::Written Core<MODEL>::writeData040(uint32_t pa, uint32_t v,
     return Written::DONE;
 }
 
-// A write-through write of n bytes to line i. The line after the memory, for each bus cycle, so that it has nothing of a
-// write that failed and that the instruction does again after RTE
+// A write-through write of n bytes to line i. The line after the memory, for each bus cycle, so that it has nothing of
+// a write that failed and that the instruction does again after RTE
 template <int MODEL>
 void Core<MODEL>::writeThrough060(int i, uint32_t pa, uint32_t v, int n, int fc, bool fast) {
     cleanLine060(i);
