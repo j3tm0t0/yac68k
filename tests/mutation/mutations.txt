@@ -3560,9 +3560,9 @@
 @ m68020/ext_test
 
 [68020: a reserved extension word is traced]
-- template <int MODEL> void Core<MODEL>::reservedEa() {
+- if (MODEL == 4 && fpu040_->undo_) fpUndo040(); // FScc (src/m68040_fp.inc)
 - noTrace_ = true;
-+ template <int MODEL> void Core<MODEL>::reservedEa() {
++ if (MODEL == 4 && fpu040_->undo_) fpUndo040(); // FScc (src/m68040_fp.inc)
 = equivalent: reservedEa() ends the instruction with a longjmp past the trace (step() and run() go to aborted()), and the next instruction clears noTrace_; exception_test checks that no trace follows
 
 [68020: BKPT answered by BKPT is traced]
@@ -3579,8 +3579,8 @@
 @ m68020/exception_test
 
 [68020: BFINS does not read the bytes of a field of whole bytes]
-- data = bfRead(addr, n, prog ? fcProg() : fcData());
-+ data = kind == 7 && bit == 0 && width % 8 == 0 ? 0 : bfRead(addr, n, prog ? fcProg() : fcData());
+- data = bfRead(addr, n, prog && MODEL != 4 ? fcProg() : fcData());
++ data = kind == 7 && bit == 0 && width % 8 == 0 ? 0 : bfRead(addr, n, prog && MODEL != 4 ? fcProg() : fcData());
 @ m68020/bitfield_test
 
 [68020 coprocessor: a post-instruction exception is not traced]
