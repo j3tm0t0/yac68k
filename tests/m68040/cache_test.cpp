@@ -1724,13 +1724,14 @@ void testMorePushes() {
         check("the last byte of the field", load(tagged(CB, 4) + 17, B) >> 4, 0xf);
     }
 
-    title = "a failed fetch after JSR, and the write of JSR fails"; // the fetch is forgotten, the write is not
-    for (uint32_t cacr : {0u, DE | IE}) {
+    title = "a failed fetch after JSR or BSR, whose write fails"; // the fetch is forgotten, the write is not
+    for (int k = 0; k < 4; k++) {
+        const uint32_t target = CODE + 0x40;
         start();
-        setCacr(cacr);
-        mem.memory.put(CODE + 2, 2, 0x4e90); // JSR (A0)
-        regs.a[0] = 0x3000;
-        mem.memory.put(0x3000, 2, NOP);
+        setCacr(k & 1 ? DE | IE : 0);
+        mem.memory.put(CODE + 2, 2, k & 2 ? 0x613c : 0x4e90); // BSR.B, JSR (A0)
+        regs.a[0] = target;
+        mem.memory.put(target, 2, NOP);
         mem.failFetch = CODE + 4;
         exec({NOP});
         check("PC", regs.pc, CODE + 2);
@@ -1741,7 +1742,7 @@ void testMorePushes() {
         if (faulted("the write", f)) {
             check("SSW", f.ssw, 0x0005);
             check("fault address", f.fa, SSP - 4);
-            check("stacked PC", f.pc, 0x3000);
+            check("stacked PC", f.pc, target);
             check("write-back 1, data", f.d1, CODE + 4);
         }
     }
