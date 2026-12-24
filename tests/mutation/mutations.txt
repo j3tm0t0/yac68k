@@ -7340,6 +7340,16 @@
 + const uint32_t part = inTrace ? frameInstr_ : carry ? faultPart_ : opPart_;
 @ m68020/fault_sweep_test
 
+[68020 faults: MOVES reads its operand again through the fast pages]
+- return gateRead020<FAST>(S, addr, fc);
++ return gateRead020(S, addr, fc);
+@ m68020/fault_test
+
+[68020 faults: MOVES writes its operand again through the fast pages]
+- return gateWrite020<FAST>(S, addr, v, fc);
++ return gateWrite020(S, addr, v, fc);
+@ m68020/fault_test
+
 [68020 faults: a fetch of the handler after copTake() is one in the dialog]
 - copDialog_ = false;
 - setInInstr(0);

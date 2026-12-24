@@ -34,7 +34,7 @@ template <int MODEL> void Core<MODEL>::noteRead020(uint32_t v) {
 template <int MODEL> template <int S, bool FAST> YAC68K_HOT uint32_t Core<MODEL>::readOp020(uint32_t addr, int fc) {
     if (!FAULT020) return readCycles<S, FAST>(addr, fc); // the 68040: no log (its frames are its own)
     uint32_t v;
-    if (replaying()) return gateRead020(S, addr, fc);
+    if (replaying()) return gateRead020<FAST>(S, addr, fc);
     opAddr_ = addr;
     opSize_ = S;
     opDone_ = 0;
@@ -50,7 +50,7 @@ template <int MODEL> template <int S, bool FAST> YAC68K_HOT uint32_t Core<MODEL>
 
 template <int MODEL> template <int S, bool FAST> YAC68K_HOT void Core<MODEL>::writeOp020(uint32_t addr, uint32_t v, int fc) {
     if (!FAULT020) return writeCycles<S, FAST>(addr, v, fc);
-    if (replaying()) return gateWrite020(S, addr, v, fc);
+    if (replaying()) return gateWrite020<FAST>(S, addr, v, fc);
     opAddr_ = addr;
     opSize_ = S;
     opDone_ = 0;
@@ -98,7 +98,7 @@ template <int MODEL> void Core<MODEL>::cpuWrite020(uint32_t addr, int size, uint
 }
 
 // The rest of an operand, n bytes (1 to 4) at addr
-template <int MODEL> uint32_t Core<MODEL>::readRest020(int n, uint32_t addr, int fc) {
+template <int MODEL> template <bool FAST> uint32_t Core<MODEL>::readRest020(int n, uint32_t addr, int fc) {
     if (fc == 7) { // CPU space: one call, the whole operand (n is its size: CPU space has no partial operand)
         uint32_t v = 0;
         plainCycle(false);
@@ -107,17 +107,17 @@ template <int MODEL> uint32_t Core<MODEL>::readRest020(int n, uint32_t addr, int
     }
     switch (n) {
     case 1:
-        return readCycles<1>(addr, fc);
+        return readCycles<1, FAST>(addr, fc);
     case 2:
-        return readCycles<2>(addr, fc);
+        return readCycles<2, FAST>(addr, fc);
     case 3:
-        return readCycles<3>(addr, fc);
+        return readCycles<3, FAST>(addr, fc);
     default:
-        return readCycles<4>(addr, fc);
+        return readCycles<4, FAST>(addr, fc);
     }
 }
 
-template <int MODEL> void Core<MODEL>::writeRest020(int n, uint32_t addr, uint32_t v, int fc) {
+template <int MODEL> template <bool FAST> void Core<MODEL>::writeRest020(int n, uint32_t addr, uint32_t v, int fc) {
     if (fc == 7) {
         plainCycle(true);
         if (!bus_->cpuSpaceWrite(addr & busMask(), n, v & bytesMask(n))) busError(addr & busMask(), true, 7);
@@ -125,16 +125,16 @@ template <int MODEL> void Core<MODEL>::writeRest020(int n, uint32_t addr, uint32
     }
     switch (n) {
     case 1:
-        writeCycles<1>(addr, v, fc);
+        writeCycles<1, FAST>(addr, v, fc);
         return;
     case 2:
-        writeCycles<2>(addr, v, fc);
+        writeCycles<2, FAST>(addr, v, fc);
         return;
     case 3:
-        writeCycles<3>(addr, v, fc);
+        writeCycles<3, FAST>(addr, v, fc);
         return;
     default:
-        writeCycles<4>(addr, v, fc);
+        writeCycles<4, FAST>(addr, v, fc);
     }
 }
 
@@ -147,7 +147,7 @@ template <int MODEL> uint32_t Core<MODEL>::operandAddr020(uint32_t addr, int ski
 
 // The gates of a rerun, before each data operand: an operand replayed from the log, done by the handler, or the faulted
 // one made again at the frame's fault address; a read returns its value
-template <int MODEL> uint32_t Core<MODEL>::gateRead020(int size, uint32_t addr, int fc) {
+template <int MODEL> template <bool FAST> uint32_t Core<MODEL>::gateRead020(int size, uint32_t addr, int fc) {
     uint32_t v;
     if (replayLeft_) {
         replayLeft_--;
@@ -170,7 +170,7 @@ template <int MODEL> uint32_t Core<MODEL>::gateRead020(int size, uint32_t addr, 
         opFc_ = (uint8_t)fc;
         opWrite_ = false;
         opActive_ = true;
-        low = readRest020(rest, faultAddr_, fc);
+        low = readRest020<FAST>(rest, faultAddr_, fc);
         opActive_ = false;
     }
     v = skip ? faultPart_ << (8 * rest) | low : low;
@@ -178,7 +178,7 @@ template <int MODEL> uint32_t Core<MODEL>::gateRead020(int size, uint32_t addr, 
     return v;
 }
 
-template <int MODEL> void Core<MODEL>::gateWrite020(int size, uint32_t addr, uint32_t v, int fc) {
+template <int MODEL> template <bool FAST> void Core<MODEL>::gateWrite020(int size, uint32_t addr, uint32_t v, int fc) {
     if (replayLeft_) {
         replayLeft_--;
         istate_ += IS_CYCLE;
@@ -197,7 +197,7 @@ template <int MODEL> void Core<MODEL>::gateWrite020(int size, uint32_t addr, uin
         opFc_ = (uint8_t)fc;
         opWrite_ = true;
         opActive_ = true;
-        writeRest020(rest, faultAddr_, v & bytesMask(rest), fc);
+        writeRest020<FAST>(rest, faultAddr_, v & bytesMask(rest), fc);
         opActive_ = false;
     }
     istate_ += IS_CYCLE;

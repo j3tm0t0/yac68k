@@ -497,10 +497,11 @@ public:
     // error continues as any other operand (MOVES; the coprocessor interface)
     uint32_t cpuRead020(uint32_t addr, int size);
     void cpuWrite020(uint32_t addr, int size, uint32_t v);
-    uint32_t readRest020(int n, uint32_t addr, int fc);
-    void writeRest020(int n, uint32_t addr, uint32_t v, int fc);
-    uint32_t gateRead020(int size, uint32_t addr, int fc);
-    void gateWrite020(int size, uint32_t addr, uint32_t v, int fc);
+    // FAST as for readOp020(): the operand made again by RTE goes where the first try went (MOVES: always the Bus)
+    template <bool FAST = true> uint32_t readRest020(int n, uint32_t addr, int fc);
+    template <bool FAST = true> void writeRest020(int n, uint32_t addr, uint32_t v, int fc);
+    template <bool FAST = true> uint32_t gateRead020(int size, uint32_t addr, int fc);
+    template <bool FAST = true> void gateWrite020(int size, uint32_t addr, uint32_t v, int fc);
     bool lockBegin020(uint32_t addr, uint8_t& v);
     void lockWrite020(uint32_t v);
     bool lockStart020();

@@ -1662,6 +1662,54 @@ void testCpuSpaceFault() {
     }
 }
 
+// MOVES never uses the fast pages, also when RTE makes its operand again: a fast page with other bytes than the Bus is
+// at the address. Every size and alignment, with the first or the last byte of the operand failing
+void testMovesFastPage() {
+    static uint8_t page[0x10000];
+    const uint32_t base = 0x50100;
+    for (int i = 0; i < 2 * 3 * 4 * 2; i++) {
+        const int write = i & 1, size = 1 << (i >> 1) % 3, offset = i / 6 % 4;
+        const bool last = i >= 24;
+        const uint32_t a = base + (uint32_t)offset, mask = size == 4 ? 0xffffffff : (1u << (8 * size)) - 1;
+        char name[96];
+        snprintf(name, sizeof name, "MOVES, %s of %d bytes at +%d, the %s byte fails, fast page",
+                 write ? "write" : "read", size, offset, last ? "last" : "first");
+        fill();
+        mem.put(base, 4, 0xa1b2c3d4);
+        mem.put(base + 4, 4, 0xe5f60718);
+        const uint32_t want = write ? 0x11223344 & mask : mem.get(a, size);
+        const uint16_t code[] = {(uint16_t)(0x0e10 | (size >> 1) << 6), (uint16_t)(write ? 0x1800 : 0x1000), NOP};
+        start(code, 3, 0x2700);
+        m68k::Registers r = regs();
+        r.a[0] = a;
+        cpu.setRegisters(r);
+        m68k::ControlRegisters c;
+        cpu.getControlRegisters(c);
+        c.sfc = c.dfc = 1;
+        expect(name, "setControlRegisters() refused", cpu.setControlRegisters(c));
+        memset(page, 0xee, sizeof page);
+        cpu.setFastPage(false, 5, page, page);
+        cpu.setFastPage(true, 5, page, page);
+        mem.failKind = write ? 'w' : 'r';
+        mem.failAddr = last ? a + (uint32_t)size - 1 : a;
+        cpu.step();
+        if (const uint32_t f = inHandler(name, 2, 0xb)) {
+            const int field = mem.get(f + 0x0a, 2) >> 4 & 3, rest = field ? field : 4; // SIZE: the bytes to do
+            mem.count = 0;
+            cpu.step(); // RTE, DF set
+            check(name, "PC", regs().pc, CODE + 4);
+            check(name, "bytes on the Bus after RTE", (unsigned long)completed(write ? 'w' : 'r', a, (uint32_t)size),
+                  (unsigned long)rest);
+            if (write) check(name, "memory", mem.get(a, size), want);
+            else check(name, "D1", regs().d[1] & mask, want);
+            bool same = true;
+            for (uint8_t x : page) same = same && x == 0xee;
+            expect(name, "the fast page was written", same);
+        }
+        cpu.clearFastPages();
+    }
+}
+
 // The program in [CODE, CODE + $60) with some long words unreadable, run until a PC is reached: each handler of a bus
 // error removes the causes and returns (RTE). An unreadable long word that is never used gives no exception, one that
 // is used gives one before its word is used (UM 5-55). The instruction at the end of the path (ADDQ.L #1,D2) runs
@@ -1940,6 +1988,7 @@ int main() {
     testMovemA7();
     testInterruptAndFetchFault();
     testCpuSpaceFault();
+    testMovesFastPage();
     testFetchFaultSweep();
     testHintedFetchFaults();
     if (failures) {
