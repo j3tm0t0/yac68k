@@ -13,8 +13,8 @@ the changes listed under "Unreleased".
   register, SFC and DFC, exception frames with a format word, all new instructions (MOVEC, MOVES, RTD, BKPT, MOVE from
   CCR), MOVE from SR as a privileged instruction, the timing of UM section 9, the frame of bus and address errors, RTE of
   that frame continuing the instruction, and loop mode ([docs/m68010.md](docs/m68010.md), #81, #98, #105, #108, #110,
-  #125, #212). The 68010 runs slower than the 68000 for the same work (`yac68k_bench fixed`, instructions retired): +38 %
-  through the bus, +41 % with fast pages, +35 % with `step()`. The 68000 is unchanged.
+  #125, #212). The 68010 runs slower than the 68000 for the same work (`yac68k_bench fixed <mode> 2000 68010` against `68000`,
+  instructions retired): +35 % through the bus, +42 % with fast pages, +35 % with `step()`. The 68000 is unchanged.
 - `docs/m68010.md` (the 68010, and what this library chose where the manuals are open) and
   `examples/m68010_paging.cpp` (demand paging with RTE continuing the instruction) (#79).
 - `Bus::cpuSpaceRead()` and `Bus::cpuSpaceWrite()`, for the CPU space cycles of the 68010 and later models. They have
