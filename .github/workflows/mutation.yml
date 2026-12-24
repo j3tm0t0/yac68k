@@ -7,6 +7,11 @@ on:
   push:
     branches: ['mutation-*']
 
+# A new push to a branch cancels its old run
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -16,6 +21,7 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
+      max-parallel: 8 # half of the machines, so that the CI of pull requests does not wait for the whole run
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:

@@ -71,6 +71,7 @@ void CpuCore::setRegisters(const Registers& r) {
     ird_ = r.prefetch[0];
     irc_ = r.prefetch[1];
     holdKey_ = 0; // the next fetch comes from the new PC
+    forgetXlat(); // to be safe: no register here changes a translation
     halted_ = stopped_ = false;
     loopActive_ = false; // the next pass of a loop reads its words again
     copState_ = COP_NONE; // a coprocessor instruction that waited is given up: the registers say what runs next
@@ -118,9 +119,11 @@ void CpuCore::setFastPage(bool supervisor, int page, const uint8_t* read, uint8_
     page &= FAST_PAGES - 1;
     fastRead_[supervisor ? 1 : 0][page] = read;
     fastWrite_[supervisor ? 1 : 0][page] = write;
+    forgetXlat();
 }
 
 void CpuCore::clearFastPages() {
+    forgetXlat();
     for (int s = 0; s < 2; s++) {
         for (int i = 0; i < FAST_PAGES; i++) {
             fastRead_[s][i] = nullptr;
@@ -146,6 +149,7 @@ bool CpuCore::setExtension(void* memory, size_t size) {
     if (!memory) {
         if (size != 0) return false;
         extMem_ = nullptr;
+        forgetXlat();
         return true;
     }
     if ((uintptr_t)memory % alignof(ExtDetail) != 0 || size < EXT_HEADER_SIZE) return false;
@@ -159,6 +163,7 @@ bool CpuCore::setExtension(void* memory, size_t size) {
     e->blocks = (uint8_t)(blocks > (size_t)EXT_MAX_BLOCKS ? EXT_MAX_BLOCKS : blocks);
     e->used = 0;
     extMem_ = static_cast<unsigned char*>(memory);
+    forgetXlat();
     return true;
 }
 
@@ -176,6 +181,7 @@ bool CpuCore::setBusClass(int n, const BusClass& c) {
     d[4] = w.write16;
     d[5] = w.write32;
     ext()->classInhibit[n] = c.cacheInhibit;
+    forgetXlat();
     return true;
 }
 
@@ -210,6 +216,7 @@ bool CpuCore::setPageClass(uint32_t firstPage, uint32_t count, int n) {
         if (!(a & ExtHeader::AREA_DETAIL) && !whole && a != n) needed++;
     }
     if (needed > ext()->blocks - ext()->used) return false;
+    forgetXlat();
     for (uint32_t page = firstPage; page <= last;) {
         uint32_t area = page >> 8, end = (area << 8) + 255 < last ? (area << 8) + 255 : last;
         if (area == 0) {
@@ -241,6 +248,7 @@ bool CpuCore::setFastPage32(bool supervisor, uint32_t page, const uint8_t* read,
     if (!d) return false;
     d->fastRead[supervisor ? 1 : 0][page & 255] = read;
     d->fastWrite[supervisor ? 1 : 0][page & 255] = write;
+    forgetXlat();
     return true;
 }
 
@@ -449,6 +457,7 @@ void CpuCore::assignState(const CpuState& s) {
     copEa_ = v5 ? s.copEa : 0;
     failedFetch_ = s.version >= 6 ? s.failedFetch : 0; // nor has version 5 this
     failedFetchAtc_ = s.version >= 6 && s.failedFetchAtc;
+    forgetXlat(); // to be safe, as in setRegisters()
     // The caches of the 68030 and 68040 are not in the state: empty, so that nothing reads data from after the state was
     // saved. Dirty lines of the 68040 are dropped, not written. The 68020's cache keeps its entries, as in 1.1.0
     if (model_ == Model::M68030) clear030(CACR_CD | CACR_CI);
@@ -600,6 +609,7 @@ constexpr uint32_t CpuCore::NO_FAULT_PC;
 constexpr uint32_t CpuCore::HOLD_VALID;
 constexpr uint64_t CpuCore::RP_BITS;
 constexpr int CpuCore::ATC_ENTRIES;
+constexpr int CpuCore::ATC_HINTS;
 #endif
 
 } // namespace detail

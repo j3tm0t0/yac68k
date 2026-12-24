@@ -8,6 +8,14 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run of the old one. Runs of main and release-* always end, and so does a
+# "Re-run" (run_attempt > 1): that of an old head must not cancel the run of the newest
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{
+    github.event_name == 'pull_request' && github.run_attempt == 1 && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 defaults:
   run:
     shell: bash
@@ -80,6 +88,7 @@ jobs:
             echo '```'
             build/yac68k_bench 1
             build/yac68k_fpu_bench
+            build-030/yac68k_mmu_bench
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Use from other projects (add_subdirectory, find_package, FetchContent, yac68k.cmake, yac68k.mk, sources)
@@ -410,6 +419,7 @@ jobs:
             echo '```'
             build/Release/yac68k_bench.exe 1
             build/Release/yac68k_fpu_bench.exe
+            build/Release/yac68k_mmu_bench.exe
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
           cmake -S . -B build-noeh ${{ matrix.toolset }} -DYAC68K_BUILD_EXAMPLES=OFF \
