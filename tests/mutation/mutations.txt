@@ -1616,6 +1616,27 @@
 - if (MODEL != 2) return nullptr; // the 68030 has neither: illegal (UM30 12-4)
 @ m68030/model_test
 
+[68030: a bus error in an instruction cache fill keeps the entry]
+- if (!xlatCi_) cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
++
+@ m68030/icache_test
+
+[68030: a bus error under CIOUT clears the entry]
+- if (!xlatCi_) cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
++ cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
+@ m68030/icache_test
+
+[68030: a fault of the translation clears the entry of the fill]
+- fillSlot_ = 0; // not a bus cycle: a cache entry that a fill would read stays as it is
+- busError(la, write, fc);
++ busError(la, write, fc);
+@ m68030/icache_test
+
+[68030: a bus error with FI clears the entry]
+- if (!(cacr_ & 2)) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
++ fillSlot_ = (uint8_t)(c.slot(addr) + 1);
+@ m68030/icache_test
+
 [68030: the 68020's instruction cache when its own is off]
 - if (MODEL != 2) return readCycles<4>(addr, fc);
 = equivalent: the 68030 gets here only with EI = 0 or CDIS, and then the 68020's path neither uses nor fills its cache
@@ -1665,8 +1686,8 @@
 
 [68030: a fetch keeps the CI of an earlier translation]
 - xlatCi_ = false; // translate() sets it when TTx or the ATC translates
-- const uint32_t v = readCycles<4>(addr, fc);
-+ const uint32_t v = readCycles<4>(addr, fc);
+- if (!(cacr_ & 2)) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
++ if (!(cacr_ & 2)) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
 @ m68030/icache_test
 
 [68030: a cache hit ignores an ATC entry with B]

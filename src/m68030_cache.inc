@@ -10,7 +10,8 @@
 //   no ATC history bit, no table search. The one exception: an ATC entry with B for the address (atcBlocks()).
 // - A miss reads the long word through the translation. It is stored unless CACR.FI = 1 or the translation has CI set
 //   (CIOUT; UM30 6-3, 6-4): a tag that differs replaces the line, so the other three long words become invalid; a tag
-//   that matches fills only the missing long word (UM30 6-6). A bus error stores nothing.
+//   that matches fills only the missing long word (UM30 6-6). A bus error in the read marks the long word invalid,
+//   whatever tag it had (UM30 6-15, 7-83); a fault of the translation (no bus cycle), FI = 1 or CIOUT leaves it.
 // - Every fill is a single entry (UM30 6-10): IBE is stored, but bursts need a synchronous bus with burst support,
 //   which comes with M12.9. CIIN (the Bus's cache inhibit input) comes with M12.8.
 // - Data writes do not change the instruction cache: code that a program writes runs stale from the cache until CI,
@@ -27,7 +28,9 @@ template <int MODEL> uint32_t Core<MODEL>::fetchLong030(uint32_t addr, int fc) {
     const uint32_t tag = (addr & ~0xffu) | (uint32_t)(fc >> 2);
     if (c.hit(addr, tag) && !(atcBad_ && atcBlocks(addr, fc))) return c.data[c.slot(addr)];
     xlatCi_ = false; // translate() sets it when TTx or the ATC translates
+    if (!(cacr_ & 2)) fillSlot_ = (uint8_t)(c.slot(addr) + 1);
     const uint32_t v = readCycles<4>(addr, fc);
+    fillSlot_ = 0;
     if (!(cacr_ & 2) && !xlatCi_) c.store(addr, tag, v);
     return v;
 }

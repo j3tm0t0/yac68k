@@ -377,21 +377,26 @@ void testStale() {
 
 // A bus error in a fill stores nothing: the line keeps its tag and long words (UM30 6-6: the entry is loaded when the
 // data comes without BERR)
+void mmuOn(m68k::Cpu& cpu, uint32_t tc, uint32_t tt0, uint32_t tt1);
+
 void testBusError() {
     const char* name = "bus error";
     Machine m;
     setCacr(m.cpu, EI);
     pass(m.cpu);
-    // Another tag: the fetch at OTHER fails; CODE's line stays
+    // Another tag: the fetch at OTHER + 4 fails; the long word it would fill becomes invalid (UM30 6-15, 7-83), the
+    // rest of CODE's line stays
     mem.put(CODE2, 2, 0x4ed4); // JMP (A4)
     start(m.cpu, CODE2);
-    setReg(m.cpu, true, 4, OTHER);
-    mem.failAddr = OTHER;
+    setReg(m.cpu, true, 4, OTHER + 4);
+    mem.failAddr = OTHER + 4;
     if (!check(name, "the handler", stepTo(m.cpu, handler(2)), true)) return;
-    check(name, "the failed read was OTHER's", mem.failAddr, 0xffffffff);
+    check(name, "the failed read was OTHER + 4's", mem.failAddr, 0xffffffff);
     start(m.cpu, CODE); // the prefetch holds the first long word
+    mem.count = 0;
     steps(m.cpu, PASS);
-    check(name, "CODE's line kept", (unsigned long)codeReads(CODE + 4, CODE + 12), 0);
+    check(name, "CODE + 4 invalid, CODE + 8 and + 12 kept", (unsigned long)codeReads(CODE + 4, CODE + 12), 1);
+    check(name, "the read is CODE + 4", readLong(CODE + 4), true);
     // The same tag: the fetch of the long word that CEI cleared fails; the others stay valid
     setCacr(m.cpu, EI | CEI, CODE + 4);
     mem.put(CODE2, 2, 0x4ed2); // JMP (A2)
@@ -403,6 +408,27 @@ void testBusError() {
     steps(m.cpu, PASS);
     check(name, "only the failed long word again", (unsigned long)codeReads(CODE + 4, CODE + 12), 1);
     check(name, "it is CODE + 4", readLong(CODE + 4), true);
+    // With FI, and under CIOUT (TT0 with CI), the cache is out of the fill: the bus error leaves CODE + 4 valid
+    for (int ci = 0; ci < 2; ci++) {
+        const char* what = ci ? "CIOUT: CODE + 4 kept" : "FI: CODE + 4 kept";
+        if (ci) {
+            mmuOn(m.cpu, 0, 0x00008507, 0); // TC.E = 0, TT0: all addresses and FC, RWM, CI
+            setCacr(m.cpu, EI);
+        } else {
+            setCacr(m.cpu, EI | FI);
+        }
+        mem.put(CODE2, 2, 0x4ed4); // JMP (A4)
+        start(m.cpu, CODE2);
+        setReg(m.cpu, true, 4, OTHER + 4);
+        mem.failAddr = OTHER + 4;
+        if (!check(what, "the handler", stepTo(m.cpu, handler(2)), true)) return;
+        if (ci) mmuOn(m.cpu, 0, 0, 0);
+        setCacr(m.cpu, EI);
+        start(m.cpu, CODE);
+        mem.count = 0;
+        steps(m.cpu, PASS);
+        check(what, "no read", (unsigned long)codeReads(CODE + 4, CODE + 12), 0);
+    }
 }
 
 // A change of model empties the cache, also into and out of the 68030 (README, "CPU model")
@@ -445,7 +471,8 @@ void testModels() {
 const uint32_t TABLE_A = 0x80000, TABLE_B = 0x81000;
 const uint32_t TC_ON = 0x80c0aa00;
 uint32_t pageDescriptor(uint32_t page) { return page << 12 | 1; }
-void mmuOn(m68k::Cpu& cpu, uint32_t tc = TC_ON, uint32_t tt0 = 0, uint32_t tt1 = 0) {
+void mmuOn(m68k::Cpu& cpu, uint32_t tc = TC_ON, uint32_t tt0 = 0, uint32_t tt1 = 0);
+void mmuOn(m68k::Cpu& cpu, uint32_t tc, uint32_t tt0, uint32_t tt1) {
     mem.put(TABLE_A, 4, TABLE_B | 2);
     for (uint32_t p = 0; p < 0x100; p++) mem.put(TABLE_B + 4 * p, 4, pageDescriptor(p));
     m68k::MmuRegisters r;
@@ -557,6 +584,13 @@ void testInvalidTranslation() {
         m.cpu.getMmuRegisters(r);
         if (k == 1) {
             check(name, "entry with B: the bus error", stepTo(m.cpu, handler(2), 4), true);
+            // A fault of the translation is not a bus cycle: the entries stay valid
+            r.tc = 0;
+            check(name, "setMmuRegisters()", m.cpu.setMmuRegisters(r), true);
+            mem.count = 0;
+            start(m.cpu, CODE);
+            steps(m.cpu, PASS);
+            check(name, "after the fault: the line still cached", (unsigned long)codeReads(CODE, CODE + 16), 0);
             continue;
         }
         check(name, k == 2 ? "TT0" : "TC.E = 0", k == 2 ? r.tt0 : r.tc, mem.get(0x9000, 4));

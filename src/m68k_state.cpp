@@ -361,6 +361,7 @@ void CpuCore::assignState(const CpuState& s) {
     noTrace_ = s.noTrace;
     inIack_ = false; // only true inside step() / run() / reset(); its jmp_buf is not part of the state
     inWalk_ = walkLocked_ = false;
+    fillSlot_ = 0;
     curOp_ = s.curOp;
     vbr_ = s.vbr;
     sfc_ = s.sfc;
