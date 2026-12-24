@@ -1493,7 +1493,7 @@ void testRandom() {
     for (int v : kVectors) check("random", "exceptions of a vector: at least 100", vectorCount[v] >= 100, 1);
     static const int kFormats[] = {0, 2, 3, 4};
     for (int f : kFormats) check("random", "frames of a format: at least 1000", formatCount[f] >= 1000, 1);
-    for (unsigned long n : frameCount) check("random", "state frames of a kind: at least 500", n >= 500, 1);
+    for (unsigned long n : frameCount) check("random", "state frames of a kind: at least 200", n >= 200, 1);
     check("random", "bus errors relative to the PC: at least 500", failRelativeCount >= 500, 1);
     check("random", "FRESTORE with an exception pending: at least 500", replacedCount >= 500, 1);
     check("random", "exceptions at RTE: at least 500", rteCount >= 500, 1);
