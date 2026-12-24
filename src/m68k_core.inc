@@ -348,6 +348,7 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
             // 68040: the exception that did not come to its end (src/m68040_timing.inc); before the first one and in a
             // reset, the clocks are there already
             if (MODEL == 4 && t020_.counting) cycles_ += 16;
+            if ((MODEL == 2 || MODEL == 3) && t020_.counting) endHalted020(); // src/m68020_timing.inc
             t020_.counting = false; // a halted CPU's time is that of attend()
             t020_.carry = 0;
         }

@@ -1701,6 +1701,10 @@
 @ m68020/timing_test
 
 
+[68020 timing: a double fault takes no time]
+- if ((MODEL == 2 || MODEL == 3) && t020_.counting) endHalted020();
+@ cpu_api_test
+
 [68020 clocks: a unit without a row does not count the program cycles]
 - int64_t total = 3 * (int64_t)(t020_.data + t020_.fetchCycles);
 + int64_t total = 3 * (int64_t)(t020_.data);

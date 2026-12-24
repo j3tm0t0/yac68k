@@ -376,6 +376,8 @@ Choices where the tables say nothing (each is also in the [list of choices](#cho
   RTE that takes the format error for a format without a row (3 to 8, $C to $F, or a ninth throwaway frame), with the
   format error itself, without the trap time or BKPT's row. Line F (without an answer, or as the vector that the coprocessor asks
   for), a privilege violation and a bus error keep their rows.
+- Exception processing that ends in a double fault takes 3 clocks for each of its bus cycles, the last one included (a
+  choice: the tables have no row for it), at least 1 clock.
 - RTE of a frame $9 that it refuses (see [Details](#details-of-the-68020)) takes RTE (Coprocessor) and the trap time of
   the format error, as an instruction that takes an exception after it started.
 - NBCD in memory is timed as NEG, EXTB.L and CHK.L as EXT and CHK, MOVE from CCR as MOVE from SR.

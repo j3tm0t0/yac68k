@@ -178,6 +178,10 @@ template <int MODEL> void Core<MODEL>::chargeUnit020(uint64_t v) {
     endUnit020(total);
 }
 
+// A double fault ends the unit (group0()): the tables have no row for that, so its bus cycles so far count, 3 clocks
+// each, and at least 1 clock: time goes on in every step
+template <int MODEL> void Core<MODEL>::endHalted020() { chargeUnit020(UNKNOWN_T); }
+
 // The end of a unit with a row, whose cells sum to v
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::chargeRow020(uint64_t v) {
     const Timing020& t = t020_;
