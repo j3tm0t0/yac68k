@@ -44,6 +44,7 @@ template <int MODEL> void Core<MODEL>::opDivL(uint16_t op) {
     const bool sgn = (ext & 0x0800) != 0, wide = (ext & 0x0400) != 0;
     t020_.var = sgn; // the timing's case (src/m68020_timing.inc)
     if (s == 0) {
+        rememberCcr040();
         flagC_ = 0;
         exception(5, pc_ + 2, 0);
         return;
@@ -86,10 +87,12 @@ template <int MODEL> void Core<MODEL>::opChkL(uint16_t op) {
     uint32_t addr = 0;
     const int32_t bound = (int32_t)readOperand<4>(MODE, REG, addr);
     const int32_t v = (int32_t)d_[REG9];
+    rememberCcr040();
     flagN_ = v < 0;
     flagZ_ = v == 0;
     flagV_ = flagC_ = 0;
     if (v > bound || v < 0) {
+        pageEnd040(); // src/m68040_fault.inc
         exception(6, pc_ + 2, 0);
         return;
     }
@@ -122,6 +125,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opChk2(uint16_t op) {
     } else {
         v = d_[r] & Mask<S>::v;
     }
+    rememberCcr040();
     flagZ_ = v == lo || v == hi;
     // Unsigned distances from the lower bound: inside if v - lo <= hi - lo (for the size of the comparison)
     const uint32_t m = (ext & 0x8000) ? 0xffffffffu : Mask<S>::v;
@@ -137,14 +141,18 @@ template <int MODEL> template <int S> void Core<MODEL>::opChk2(uint16_t op) {
 // relative to the address of its first word (opcode + 2). Each word is fetched once: the high word is in IRC
 template <int MODEL> void Core<MODEL>::bccLong(uint16_t op) {
     const int cc = (op >> 8) & 15;
+    useWord(pc_ + 2);
     const uint32_t hi = irc_, lo = fetch(pc_ + 4);
+    useWord(pc_ + 4);
     const uint32_t target = pc_ + 2 + ((hi << 16) | lo);
     if (cc == 1) { // BSR
+        remember040(7);
         push32(pc_ + 6);
         setFaultPc(target);
         jump(target);
         return;
     }
+    if (MODEL == 4 && (target & 1)) addressError(target, false, true); // also when not taken (src/m68040_core.inc)
     if (cond(cc)) {
         jump(target);
         return;
@@ -197,6 +205,7 @@ template <int MODEL> template <bool UNPK> void Core<MODEL>::opPack(uint16_t op) 
             setD<2>(y, ((((b & 0xf0) << 4) | (b & 0x0f)) + adj) & 0xffff);
         }
     } else if (!UNPK) {
+        remember040(x);
         a_[x] -= 1;
         const uint32_t lo = read<1>(a_[x]);
         a_[x] -= 1;
@@ -205,6 +214,7 @@ template <int MODEL> template <bool UNPK> void Core<MODEL>::opPack(uint16_t op) 
         a_[y] -= y == 7 ? 2 : 1;
         write<1>(a_[y], ((v >> 4) & 0xf0) | (v & 0x0f));
     } else {
+        remember040(x);
         a_[x] -= x == 7 ? 2 : 1;
         const uint32_t b = read<1>(a_[x]);
         const uint32_t v = ((((b & 0xf0) << 4) | (b & 0x0f)) + adj) & 0xffff;
@@ -236,11 +246,16 @@ template <int MODEL> void Core<MODEL>::bfWritePart(uint32_t addr, int n, uint32_
 }
 template <int MODEL> uint64_t Core<MODEL>::bfRead(uint32_t addr, int n, int fc) {
     if (n < 5) return bfReadPart(addr, n, fc);
+    if (MODEL == 4) { // src/m68040_fault.inc
+        unit040_->fieldAddr_ = addr;
+        undo040_ |= UNDO_FIELD;
+    }
     const int first = 4 - (int)(addr & 3);
     const uint64_t hi = bfReadPart(addr, first, fc);
     return hi << (8 * (5 - first)) | bfReadPart(addr + (uint32_t)first, 5 - first, fc);
 }
 template <int MODEL> void Core<MODEL>::bfWrite(uint32_t addr, int n, uint64_t v) {
+    if (MODEL == 4) return bfWrite040(addr, n, v); // src/m68040_fault.inc
     const int fc = fcData();
     if (n < 5) {
         bfWritePart(addr, n, (uint32_t)v, fc);
@@ -260,7 +275,7 @@ template <int MODEL> void Core<MODEL>::bfWrite(uint32_t addr, int n, uint64_t v)
 // - Flags from the field (BFINS: from the inserted value): N its most significant bit, Z if all zero, V = C = 0, X
 //   kept. BFFFO gives offset + the position of the first set bit in the field, or offset + width if there is none.
 template <int MODEL> void Core<MODEL>::opBitField(uint16_t op) {
-    if (MODEL < 2) return; // decoded for the 68020 only
+    if (MODEL < 2) return; // decoded for the 68020 and later only
     const int kind = (op >> 8) & 7;
     const uint16_t ext = readExt();
     const int mode = MODE, reg = REG, dn = (ext >> 12) & 7;
@@ -286,8 +301,8 @@ template <int MODEL> void Core<MODEL>::opBitField(uint16_t op) {
         n = (bit + width + 7) / 8;
         t020_.var = n == 5; // the timing's case
         shift = n * 8 - bit - width;
-        const bool prog = mode == 7 && (reg == 2 || reg == 3); // the reading ones take PC-relative modes
-        data = bfRead(addr, n, prog ? fcProg() : fcData());
+        const bool prog = mode == 7 && (reg == 2 || reg == 3); // only for the reading ones; 68040: UM40 8-28
+        data = bfRead(addr, n, prog && MODEL != 4 ? fcProg() : fcData());
         field = (uint32_t)(data >> shift) & ones;
     }
     uint32_t flagsFrom = field, result = field;
@@ -334,18 +349,22 @@ template <int MODEL> void Core<MODEL>::lockBus(bool locked) {
 // comparison fails, no write cycle follows (UM 5-39; UM 8-38 gives CAS 12(1/0/0) and CAS2 19(2/0/0) for an
 // unsuccessful compare, with no write; the PRM, 4-68, names writing the operand back as a 68040 feature).
 template <int MODEL> template <int S> void Core<MODEL>::opCas(uint16_t op) {
-    if (MODEL < 2) return; // decoded for the 68020 only
+    if (MODEL < 2) return; // decoded for the 68020 and later only
     const uint16_t ext = readExt();
     const int du = (ext >> 6) & 7, dc = ext & 7;
     const uint32_t addr = ea<S>(MODE, REG);
     const uint32_t m = Mask<S>::v;
+    if (MODEL == 4) checkLocked040(addr, S); // src/m68040_mmu.inc
     lockBus(true);
     const uint32_t v = readCycles<S, false>(addr, fcData());
     cmp<S>(d_[dc], v);
-    if (flagZ_)
+    if (flagZ_) {
         writeCycles<S, false>(addr, d_[du] & m, fcData());
-    else
+    } else {
         d_[dc] = (d_[dc] & ~m) | v;
+        // 68040: the value read is written back, so that the locked sequence ends with a write (UM40 7-26)
+        if (MODEL == 4) writeCycles<S, false>(addr, v, fcData());
+    }
     lockBus(false);
     prefetch();
 }
@@ -358,13 +377,17 @@ template <int MODEL> template <int S> void Core<MODEL>::opCas(uint16_t op) {
 // read and written in the order above.
 template <int MODEL> template <int S> void Core<MODEL>::opCas2(uint16_t op) {
     (void)op;
-    if (MODEL < 2) return; // decoded for the 68020 only
+    if (MODEL < 2) return; // decoded for the 68020 and later only
     const uint16_t e1 = readExt();
     const uint16_t e2 = readExt();
     const uint32_t m = Mask<S>::v;
     const uint32_t a1 = (e1 & 0x8000) ? a_[(e1 >> 12) & 7] : d_[(e1 >> 12) & 7];
     const uint32_t a2 = (e2 & 0x8000) ? a_[(e2 >> 12) & 7] : d_[(e2 >> 12) & 7];
     const int dc1 = e1 & 7, dc2 = e2 & 7, du1 = (e1 >> 6) & 7, du2 = (e2 >> 6) & 7;
+    if (MODEL == 4) {
+        checkLocked040(a1, S);
+        checkLocked040(a2, S);
+    }
     lockBus(true);
     const uint32_t v1 = readCycles<S, false>(a1, fcData());
     const uint32_t v2 = readCycles<S, false>(a2, fcData());
@@ -376,6 +399,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opCas2(uint16_t op) {
     } else {
         d_[dc2] = (d_[dc2] & ~m) | v2;
         d_[dc1] = (d_[dc1] & ~m) | v1;
+        if (MODEL == 4) writeCycles<S, false>(a2, v2, fcData()); // operand 2 (UM40 7-26; PRM 4-68: 1)
     }
     lockBus(false);
     prefetch();

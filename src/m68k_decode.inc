@@ -191,6 +191,7 @@ static H decodeLine0(uint16_t op) {
                       : k == 6 ? &C::template thunk<&C::template opCas<2>> : &C::template thunk<&C::template opCas<4>>;
     }
     if (MODEL >= 2 && sz == 3 && k == 3) { // $06C0-$06FF (68020): RTM Rn, CALLM #,<ea> (src/m68020_module.inc)
+        if (MODEL != 2) return nullptr; // the 68030 has neither: illegal (UM30 12-4)
         if (((op >> 3) & 7) <= 1) return &C::template thunk<&C::opRtm>;
         return eaOk(op, EA_CTRL) ? &C::template thunk<&C::opCallm> : nullptr;
     }
@@ -393,9 +394,41 @@ static H decodeLineE(uint16_t op) {
     return left ? shiftRegType<true>(type, sz) : shiftRegType<false>(type, sz);
 }
 
+// The line F instructions of the 68040 that are privileged: in user mode a privilege violation (UM40 8-9; PRM section
+// 6). PFLUSH $F500-$F51F, PTEST $F548-$F54F and $F568-$F56F (src/m68040_mmu.inc), CINV and CPUSH with a scope (bits
+// 4-3) other than 00, which UM40 9-20 gives to line F. FSAVE and FRESTORE are in decodeFp040()
+static H decodePrivileged040(uint16_t op) {
+    if ((op & 0xffe0) == 0xf500) return &C::template thunk<&C::opPflush040>;
+    if ((op & 0xffd8) == 0xf548) return &C::template thunk<&C::opPtest040>;
+    if ((op & 0xff00) == 0xf400 && (op & 0x18) != 0) return &C::template thunk<&C::opPrivileged040>;
+    return nullptr;
+}
+
+// The FP instructions of the 68040, $F200 to $F3FF (PRM section 5; src/m68040_fp.inc). The addressing modes of the
+// general type depend on the second word
+static H decodeFp040(uint16_t op) {
+    const int mode = (op >> 3) & 7, reg = op & 7;
+    switch ((op >> 6) & 7) {
+    case 0: return &C::template thunk<&C::opFpGeneral040>;
+    case 1:
+        if (mode == 1) return &C::template thunk<&C::opFpDbcc040>;
+        if (mode == 7 && reg >= 2 && reg <= 4) return &C::template thunk<&C::opFpTrapcc040>;
+        return eaOk(op, EA_DALT) ? &C::template thunk<&C::opFpScc040> : nullptr;
+    case 2:
+    case 3: return &C::template thunk<&C::opFpBcc040>;
+    case 4: return eaOk(op, (EA_CTRL & EA_ALT) | EA_PD) ? &C::template thunk<&C::opFsave040> : nullptr;
+    case 5: return eaOk(op, EA_CTRL | EA_PI) ? &C::template thunk<&C::opFrestore040> : nullptr;
+    default: return nullptr;
+    }
+}
+
 // Line F on the 68020: the coprocessor instructions by the type in bits 8-6 (UM20 7.2, 7.5.2.2). An encoding that fits
 // none of them, and types 6 and 7, take the line F exception without any access to a coprocessor
 static H decodeLineF(uint16_t op) {
+    if (MODEL == 4 && (op & 0x0e00) == 0x0200) return decodeFp040(op);
+    if (MODEL == 4) return decodePrivileged040(op);
+    // 68030: coprocessor ID 0 is the MMU (src/m68030_mmu.inc)
+    if (MODEL == 3 && (op & 0x0e00) == 0) return &C::template thunk<&C::opMmu>;
     switch ((op >> 6) & 7) {
     case 0: return &C::template thunk<&C::opCpGen>; // bits 5-0 matter only if the coprocessor asks for the ea
     case 1:
@@ -466,7 +499,7 @@ template <int MODEL> void Core<MODEL>::buildTable() {
                 continue;
             }
             slot[i] = (uint16_t)handlerCount_;
-            if (MODEL >= 2) timeRows_[handlerCount_] = row;
+            if (MODEL >= 2) noteEntry020(handlerCount_, row);
             handlers_[handlerCount_++] = h;
         }
         if (op >= 0) index_[op] = slot[i];

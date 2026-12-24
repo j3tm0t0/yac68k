@@ -8,11 +8,9 @@
 # <set> is unit (unit tests alone), unit+sst (with SingleStepTests) or all (both). There are no line numbers: <which>
 # counts the lines with the same text in the file, "2,5-7" being the second and the fifth to seventh.
 
-# A pending NMI is taken, or dropped, by the step() that samples it, so nmiPending_ is still set between steps only in a
-# state that the caller made up for loadState(). "Stopped and halted" also exists only in a made-up state: a STOP ends
-# (stopped_ = false) before the exception processing that could halt the CPU begins.
+# "Stopped and halted" exists only in a state that the caller made up for loadState(): a STOP ends (stopped_ = false)
+# before the exception processing that could halt the CPU begins.
 all include/yac68k/m68k.h never-false@028 1 return stopped_ && !halted_ && !(ipl_ > imask_ || (ipl_ == 7 && (nmiPending_ || lastIpl_ != 7)));
-all include/yac68k/m68k.h never-true@074 1 return stopped_ && !halted_ && !(ipl_ > imask_ || (ipl_ == 7 && (nmiPending_ || lastIpl_ != 7)));
 
 # The placement operator delete of CpuCore, ExtDetail and ExtHeader pairs with their placement operator new (MSVC
 # warns, C4291, about a placement new without one). It would run only if a constructor threw during the placement
@@ -42,6 +40,12 @@ all src/fpu_040.cpp never-false@074 1 bool usesWriteBack(int base) { return base
 all src/fpu_040.cpp never-false@038 1 if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= kOperr;
 
 # On the 68010 the log of an instruction always fits its format $8 frame (tests/m68010_continuation_test fails each bus
-# cycle of every opcode): frame kind 2, RTE's format error for it, is a safeguard.
+# cycle of every opcode): frame kind 2, RTE's format error for it, is a safeguard. RTE's own reads are not in a log:
+# a fault while RTE takes the format error for a frame gives kind 3 (m68010_test, testForgedFrame).
 all src/m68k_core.inc never-false@022 1 const int kept = fits ? logN : 0;
 all src/m68k_core.inc never-true@062 1 const int frameKind = inInstr() != 1 ? 1 : restart ? 3 : !fits ? 2 : inMovem ? 4 : 0;
+
+# The privileged line F instructions of the 68040 do nothing yet in supervisor mode but take the line F exception. A test
+# of that would only hold until they exist (#164, #167).
+all src/m68040_ops.inc never-false@009 1 if (!sflag_) return privilegeViolation();
+all src/m68040_ops.inc line 1 opLineF(op);

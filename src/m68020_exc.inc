@@ -25,7 +25,8 @@ namespace detail {
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::beginInstr020(uint16_t op) {
     instrPc_ = frameInstr_ = pc_;
     flow_ = false;
-    traceFlow_ = t0flag_ && !tflag_ && !srWrite020(op);
+    if (MODEL == 4) undo040_ = 0; // src/m68040_fault.inc
+    traceFlow_ = t0flag_ && !tflag_ && !srWrite020(op) && !(MODEL == 4 && syncTraced040(op));
 }
 
 // Whether op writes the SR: MOVE to SR, ANDI / ORI / EORI to SR, STOP and RTE
@@ -34,9 +35,12 @@ template <int MODEL> bool Core<MODEL>::srWrite020(uint16_t op) {
 }
 
 // The frame format of an exception that exception() takes on the 68020: $2 for the instruction traps that UM Table
-// 6-5 lists with it (zero divide 5, CHK and CHK2 6, TRAPcc, TRAPV and cpTRAPcc 7) and for trace (9); $0 for the
-// others. Interrupts do not come here (interrupt020()), so a device's vector number never selects $2
-template <int MODEL> int Core<MODEL>::format020(int vector) { return (vector >= 5 && vector <= 7) || vector == 9 ? 2 : 0; }
+// 6-5 lists with it (zero divide 5, CHK and CHK2 6, TRAPcc, TRAPV and cpTRAPcc 7) and for trace (9), and on the 68030
+// for the MMU configuration exception (56, UM30 8-21, 8-22); $0 for the others. Interrupts do not come here
+// (interrupt020()), so a device's vector number never selects $2
+template <int MODEL> int Core<MODEL>::format020(int vector) {
+    return (vector >= 5 && vector <= 7) || vector == 9 || (MODEL == 3 && vector == 56) ? 2 : 0;
+}
 
 // Whether the trace exception is taken after this instruction. With T1 set (10 or 11): always. With 01 only after a
 // change of flow (UM 6.1.7): a branch taken, a jump, a return, an instruction trap (jump() sets flow_, and so does
@@ -55,9 +59,9 @@ template <int MODEL> bool Core<MODEL>::traced020() const {
 // format $2 only
 template <int MODEL> void Core<MODEL>::writeFrame020(int format, int vector, uint16_t sr, uint32_t pc) {
     const uint32_t sp = a_[7];
-    write<4>(sp, (uint32_t)sr << 16 | pc >> 16);
-    write<4>(sp + 4, pc << 16 | formatWord(format, vector));
-    if (format == 2) write<4>(sp + 8, frameInstr_);
+    writeRestart<4>(sp, (uint32_t)sr << 16 | pc >> 16);
+    writeRestart<4>(sp + 4, pc << 16 | formatWord(format, vector));
+    if (format == 2) writeRestart<4>(sp + 8, frameInstr_);
 }
 
 // A group 1 or 2 exception (exception() with MODEL >= 2): frame $0 or $2 on the active supervisor stack, the MSP if
@@ -66,6 +70,13 @@ template <int MODEL> void Core<MODEL>::writeFrame020(int format, int vector, uin
 template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc, int idleBefore, int format) {
     t020_.exc = (int16_t)vector; // the unit's time (src/m68020_timing.inc); a unit takes at most one exception here
     t020_.special = true;
+    // 68040: no trace exception after a trap or a format error; its handler has to look at the stacked SR (UM40 8-20).
+    // The 68020 stacks both
+    if (MODEL == 4 && vector != 9) noTrace_ = true;
+    if (MODEL == 4) { // a bus error on the frame (src/m68040_fault.inc)
+        if (vector == 9) undo040_ = UNDO_TRACE;
+        rememberSystem040(vector == 9 ? pc_ : frameInstr_);
+    }
     stopped_ = false; // exception processing ends the stopped state (e.g. a trace of STOP: UM 6-10)
     updateAttention();
     setFaultPc(pc_); // PC stacked by an address or bus error on the stack writes
@@ -83,8 +94,13 @@ template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc,
 // goes on the ISP, its copy of the SR with S set (UM 6-17). The handler runs on the ISP with M = 0
 template <int MODEL> void Core<MODEL>::interrupt020(int level) {
     // Between two reads of the response CIR of a coprocessor instruction: frame $9, which RTE continues (UM20 7.5.2.6)
-    const bool cop = copState_ == COP_RESPONSE;
+    const bool cop = HAS_COP && copState_ == COP_RESPONSE;
     copState_ = COP_NONE;
+    if (MODEL == 4) {
+        frameInstr_ = pc_; // for an address error at an odd vector (src/m68040_core.inc)
+        undo040_ = UNDO_INTERRUPT;
+        rememberSystem040(pc_); // for a bus error on the frame (src/m68040_fault.inc)
+    }
     setFaultPc(pc_);
     const uint16_t old = getSR();
     setSupervisor(true);
@@ -118,7 +134,11 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
     if (mflag_) {
         setMaster(false);
         a_[7] -= 8;
-        writeFrame020(1, vec, (uint16_t)(old | 0x2000), cop ? pc_ + 2 : pc_); // frame $9: the scanPC
+        uint16_t sr = (uint16_t)(old | 0x2000);
+        // 68040: also the new interrupt mask (UM40 8-15). M stays 1, so that RTE goes to the frame on the MSP, as UM40
+        // 8-21 describes it; 8-15 calls the M bit of this copy clear (a choice)
+        if (MODEL == 4) sr = (uint16_t)((sr & ~0x0700) | level << 8);
+        writeFrame020(1, vec, sr, cop ? pc_ + 2 : pc_); // frame $9: the scanPC
     }
     jumpVector(read<4>(vectorAddress(vec)));
 }
@@ -128,15 +148,19 @@ template <int MODEL> void Core<MODEL>::interrupt020(int level) {
 // - $1 (throwaway): SP + 8 on the stack that holds the frame, then the SR, which may select another stack; then RTE
 //   starts again with the frame on top of the stack now active. If that SR has S = 0, it is the USP, read with the
 //   user data function code (UM 6-20: the next frame may be on any of the three stacks).
-// - $9: the coprocessor dialog goes on (rteCop(), src/m68020_cop.inc).
+// - $9: the coprocessor dialog goes on (rteCop(), src/m68020_cop.inc). A format error on the 68040.
+// - $7, on the 68040 only: rteAccess040() (src/m68040_fault.inc).
+// - $3, on the 68040 only: as $2, unless another floating-point post-instruction exception is pending.
 // - Any other format, and $A, $B until the bus fault frames exist: the format error
 //   exception (vector 14, frame $0 with the address of the RTE) below the frame, which stays (UM 6-22).
 // A chain of throwaway frames is followed at most 8 deep; a ninth is a format error. The manual sets no limit, but a
 // forged chain (memory full of $1 frames) would otherwise never end (a choice). The format error is in priority group
-// 2 with the traps (UM Table 6-4), so a traced RTE that takes it is followed by the trace exception, as TRAP is
+// 2 with the traps (UM Table 6-4), so a traced RTE that takes it is followed by the trace exception, as TRAP is; not
+// on the 68040 (exception020())
 static const uint8_t RTE_FORMAT_ERROR = 16; // t020_.var after RTE took the format error (src/m68020_timing.inc)
 
 template <int MODEL> void Core<MODEL>::rte020() {
+    if (MODEL == 4) rememberSystem040(frameInstr_); // src/m68040_fault.inc
     for (int depth = 0;; depth++) {
         const uint32_t sp = a_[7];
         const uint32_t hi = read<4>(sp);     // SR, PC high word
@@ -150,9 +174,12 @@ template <int MODEL> void Core<MODEL>::rte020() {
             setSR(sr);
             continue;
         }
-        if (format == 9) return rteCop(sp, hi, lo); // src/m68020_cop.inc
-        if (format == 0 || format == 2) {
-            a_[7] = sp + (format == 2 ? 12 : 8);
+        if (HAS_COP && format == 9) return rteCop(sp, hi, lo); // src/m68020_cop.inc
+        if (MODEL == 4 && format == 7) return rteAccess040(sp, hi, lo); // src/m68040_fault.inc
+        // 68040: also $3 (floating-point post-instruction), as long as $2 (UM40 8-23)
+        if (MODEL == 4 && format == 3 && fpRte040(sp, sr, hi << 16 | lo >> 16)) return; // src/m68040_fp.inc
+        if (format == 0 || format == 2 || (MODEL == 4 && format == 3)) {
+            a_[7] = sp + (format == 0 ? 8 : 12);
             setSR(sr);
             jump(hi << 16 | lo >> 16);
             return;

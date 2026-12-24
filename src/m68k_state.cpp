@@ -1,6 +1,8 @@
 // yac68k: the functions of CpuCore that only read or write the state (registers, CpuState, fast pages)
 #include "yac68k/m68k.h"
 
+#include "yac68k/m68040.h"
+
 namespace m68k {
 
 namespace detail {
@@ -15,8 +17,7 @@ CpuCore::CpuCore(Bus* bus) : bus_(bus) {
     sflag_ = true;
     tflag_ = false;
     imask_ = 7;
-    new (&cache_.inst020) DirectCache<64, 1>; // the active member of the union from here on
-    cache_.inst020.clear();
+    startCache(); // the active member of the union from here on
     updateAttention();
 }
 
@@ -34,6 +35,11 @@ void CpuCore::getRegisters(Registers& r) const {
     r.pc = pc(); // the address of the STOP while stopped
     r.prefetch[0] = ird_;
     r.prefetch[1] = copState_ ? copIrc_ : irc_; // a coprocessor instruction that waits: the words at its address
+}
+
+// 68040: whether a failed fetch (failedFetch_) is that of a long word with the opcode at pc or the word after it
+static bool prefetched(uint32_t failed, uint32_t pc) {
+    return !((failed ^ pc) & ~3u) || !((failed ^ (pc + 2)) & ~3u);
 }
 
 void CpuCore::setRegisters(const Registers& r) {
@@ -55,12 +61,20 @@ void CpuCore::setRegisters(const Registers& r) {
         a_[7] = r.usp;
         inactiveSp_ = r.ssp;
     }
+    // 68040: a failed fetch of these two words stays, if they are those of getRegisters()
+    if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_ || !prefetched(failedFetch_, pc_)) {
+        failedFetch_ = 0;
+        failedFetchAtc_ = false;
+        updateSlow040();
+    }
     pc_ = r.pc;
     ird_ = r.prefetch[0];
     irc_ = r.prefetch[1];
     holdKey_ = 0; // the next fetch comes from the new PC
     halted_ = stopped_ = false;
+    loopActive_ = false; // the next pass of a loop reads its words again
     copState_ = COP_NONE; // a coprocessor instruction that waited is given up: the registers say what runs next
+    t020_.carry = 0;      // 68020: a new instruction stream, so no write of the old one overlaps the next instruction
     updateAttention();
     inGroup0_ = false;
     faultPcSet_ = false;
@@ -86,6 +100,7 @@ void CpuCore::getControlRegisters(ControlRegisters& r) const {
 bool CpuCore::setControlRegisters(const ControlRegisters& r) {
     if (model_ == Model::M68000 || r.sfc > 7 || r.dfc > 7) return false; // the 68000 has none
     if (!hasMaster() && (r.cacr | r.caar | r.msp | r.isp) != 0) return false;
+    if (model_ == Model::M68040 && r.caar != 0) return false; // it has no CAAR
     vbr_ = r.vbr;
     sfc_ = r.sfc;
     dfc_ = r.dfc;
@@ -284,11 +299,14 @@ void CpuCore::saveState(CpuState& s) const {
     s.otherSsp = otherSsp_;
     s.cacr = cacr_;
     s.caar = caar_;
+    s.loopActive = loopActive_;
+    s.loopOp = loopActive_ ? loopOp_ : 0;
+    s.loopStart = loopActive_ ? loopStart_ : 0;
     s.holdAddr = holdKey_ & ~HOLD_VALID;
     s.holdData = holdData_;
     s.holdValid = (holdKey_ & HOLD_VALID) != 0;
     s.cacheDisabled = cacheDisabled_;
-    s.overlap = model_ == Model::M68020 || model_ == Model::M68EC020 ? t020_.carry : 0; // setModel() keeps it between the 68020 and 68EC020 only
+    s.overlap = model_ >= Model::M68020 ? t020_.carry : 0; // a change of model clears it
     const bool cop = copState_ != COP_NONE; // the other fields only matter while it waits
     s.copState = copState_;
     s.copInterrupts = cop && copInterrupts_;
@@ -298,6 +316,27 @@ void CpuCore::saveState(CpuState& s) const {
     s.copFormat = copState_ == COP_RESTORE ? copFormat_ : 0; // only FRESTORE uses it
     s.copPc = cop ? copPc_ : 0;
     s.copEa = cop ? copEa_ : 0;
+    s.failedFetch = failedFetch_;
+    s.failedFetchAtc = failedFetchAtc_;
+}
+
+// Table A-1: MOVE between (Ay), (Ay)+, -(Ay) or Ry and (Ax), (Ax)+, -(Ax), but Ry to -(Ax); ADD, AND, CMP, OR, SUB
+// <ea>,Dx; ADDA, CMPA, SUBA <ea>,Ax; ADD, AND, EOR, OR, SUB Dx,<ea>; ABCD, SBCD, ADDX, SUBX -(Ay),-(Ax); CMPM; CLR,
+// NEG, NEGX, NOT, TST, NBCD <ea>; the shifts and rotates of a memory word. <ea> is (An), (An)+ or -(An)
+bool CpuCore::loopable(uint16_t op) {
+    const int hi = op >> 12, mode = (op >> 3) & 7, size = (op >> 6) & 3, opmode = (op >> 6) & 7;
+    const bool mem = mode >= 2 && mode <= 4;
+    if (hi >= 1 && hi <= 3) // MOVE (not MOVEA; MOVE.B has no An source)
+        return opmode >= 2 && opmode <= 4 && (mem || ((mode == 0 || (mode == 1 && hi != 1)) && opmode != 4));
+    if (hi == 4) // NEGX, CLR, NEG, NOT, TST; NBCD
+        return mem && ((((op & 0x0900) == 0 || (op & 0x0f00) == 0x0a00) && size != 3) || (op & 0x0fc0) == 0x0800);
+    if (hi == 14) return mem && (op & 0x08c0) == 0x00c0; // a memory word shifted or rotated by one
+    if (hi != 8 && hi != 9 && hi != 11 && hi != 12 && hi != 13) return false;
+    if ((op & 0x0138) == 0x0108) // ADDX, SUBX, CMPM; ABCD, SBCD (other sizes: EXG and PACK, UNPK)
+        return (hi == 12 || hi == 8) ? size == 0 : size != 3;
+    if (!mem) return false;
+    if (opmode == 3 || opmode == 7) return hi == 9 || hi == 11 || hi == 13; // SUBA, CMPA, ADDA (not MULx, DIVx)
+    return true;                                                            // to Dx, or Dx to <ea> (EOR for CMP)
 }
 
 bool CpuCore::validState(const CpuState& s) {
@@ -307,23 +346,44 @@ bool CpuCore::validState(const CpuState& s) {
     if (s.sfc > 7 || s.dfc > 7) return false;
     if (s.model == Model::M68000 && (s.vbr | s.sfc | s.dfc) != 0) return false; // the 68000 has none
     if (s.version == 4) return true; // without the fields below
-    bool m68020 = s.model == Model::M68020 || s.model == Model::M68EC020;
-    if (!m68020 && s.copState != COP_NONE) return false; // a coprocessor instruction waits on the 68020 only
-    if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 only
-    if (!m68020 && (s.holdValid || s.cacheDisabled || (s.holdAddr | s.holdData | s.overlap) != 0)) return false;
-    if ((s.cacr & ~CACR_BITS) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
+    bool m68020 = s.model >= Model::M68020; // and later models
+    // A coprocessor instruction waits on the 68020 and 68030 only. The 68040 has no coprocessor interface and no CAAR
+    if ((!m68020 || s.model == Model::M68040) && s.copState != COP_NONE) return false;
+    if (s.model == Model::M68040 && s.caar != 0) return false;
+    // Bit 0 is set in every value but 0, bits 31-2 are those of the opcode or of the word after it; after a double
+    // fault, of any word of the instruction. Another model has it after a change from the 68040, until its next step
+    if (s.version >= 6) {
+        if (s.failedFetch != 0 && !(s.failedFetch & 1)) return false;
+        if (s.failedFetch != 0 && !s.halted && !prefetched(s.failedFetch, s.pc)) return false;
+        if (s.failedFetch == 0 && s.failedFetchAtc) return false;
+    }
+    if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 and later
+    if (!m68020 && (s.holdValid || (s.holdAddr | s.holdData | s.overlap) != 0)) return false;
+    if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020 && s.model != Model::M68030)
+        return false; // setCacheDisabled()
+    if ((s.cacr & ~cacrBits(s.model)) != 0 || (s.holdAddr & HOLD_VALID) != 0) return false;
     // A coprocessor instruction that waits: with copState 0 the other fields are 0, as saveState() writes
     // them. Its operation word and internal word are checked as RTE checks frame $9 (src/m68020_cop.inc)
     if (s.copState == COP_NONE) {
-        if (s.copInterrupts || (s.copOp | s.copIrc | s.copInternal | s.copFormat | s.copPc | s.copEa) != 0) return false;
+        if (s.copInterrupts) return false;
+        if ((s.copOp | s.copIrc | s.copInternal | s.copFormat | s.copPc | s.copEa) != 0) return false;
     } else {
         if (s.copState > COP_RESTORE || s.halted || s.stopped || s.ird != s.copOp) return false;
+        // The 68030's coprocessor ID 0 is its MMU, not a coprocessor (UM 1-13, 10-4)
+        if (s.model == Model::M68030 && (s.copOp & 0x0e00) == 0) return false;
         if (s.copState == COP_RESPONSE ? !copResumable(s.copOp, s.copInternal) || s.copFormat != 0
                                        : !copRestoreOp(s.copOp))
             return false;
         // FRESTORE waits only in supervisor mode, without interrupts, and with no evaluated address of a primitive
         if (s.copState == COP_RESTORE && (s.copInterrupts || !s.sflag || (s.copInternal & ~(COP_T1 | COP_T0)) != 0))
             return false;
+    }
+    // Loop mode: the 68010 only, the fields 0 outside it; in it, a loopable instruction, and IRD holds the DBcc, or the
+    // instruction with the DBcc in IRC
+    if (s.model != Model::M68010 || !s.loopActive) {
+        if (s.loopActive || s.loopOp != 0 || s.loopStart != 0) return false;
+    } else if (!loopable(s.loopOp) || (s.ird == s.loopOp ? (s.irc & 0xf0f8) != 0x50c8 : (s.ird & 0xf0f8) != 0x50c8)) {
+        return false;
     }
     return true;
 }
@@ -358,6 +418,8 @@ void CpuCore::assignState(const CpuState& s) {
     faultNotInstr_ = s.faultNotInstr;
     noTrace_ = s.noTrace;
     inIack_ = false; // only true inside step() / run() / reset(); its jmp_buf is not part of the state
+    inWalk_ = walkLocked_ = false;
+    fillSlot_ = 0;
     curOp_ = s.curOp;
     vbr_ = s.vbr;
     sfc_ = s.sfc;
@@ -368,6 +430,10 @@ void CpuCore::assignState(const CpuState& s) {
     otherSsp_ = v5 ? s.otherSsp : 0;
     cacr_ = v5 ? s.cacr : 0;
     caar_ = v5 ? s.caar : 0;
+    loopActive_ = v5 && s.loopActive;
+    loopOp_ = v5 ? s.loopOp : 0;
+    loopStart_ = v5 ? s.loopStart : 0;
+    loopEnding_ = false;
     holdKey_ = v5 && s.holdValid ? s.holdAddr | HOLD_VALID : 0;
     holdData_ = v5 ? s.holdData : 0;
     cacheDisabled_ = v5 && s.cacheDisabled;
@@ -381,12 +447,41 @@ void CpuCore::assignState(const CpuState& s) {
     copFormat_ = v5 ? s.copFormat : 0;
     copPc_ = v5 ? s.copPc : 0;
     copEa_ = v5 ? s.copEa : 0;
+    failedFetch_ = s.version >= 6 ? s.failedFetch : 0; // nor has version 5 this
+    failedFetchAtc_ = s.version >= 6 && s.failedFetchAtc;
+    updateSlow040();
     updateAttention();
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
 }
 
-// ---- the instruction cache of the 68020 (the fetches: src/m68020_cache.inc). Only in builds with the 68020: the
-// other models never reach these functions
+// ---- the instruction caches (the fetches: src/m68020_cache.inc, src/m68030_cache.inc). The 68030's member of the
+// union only in builds with it
+
+// CI and CEI of the 68030's instruction cache (writeCacr(), invalidateCache())
+void CpuCore::clear030(uint32_t v) {
+#ifdef YAC68K_WITH_68030
+    if (v & 8) cache_.inst030.valid = 0;
+    if (v & 4) cache_.inst030.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
+#else
+    (void)v;
+#endif
+}
+
+void CpuCore::startCache() {
+#ifdef YAC68K_WITH_68030
+    if (model_ == Model::M68030) {
+        new (&cache_.inst030) DirectCache<16, 4>;
+        cache_.inst030.clear();
+        holdKey_ = holdData_ = 0;
+        return;
+    }
+#endif
+    new (&cache_.inst020) DirectCache<64, 1>;
+    cache_.inst020.clear();
+    holdKey_ = holdData_ = 0;
+}
+
+// The contents of the 68020's cache. Only in builds with the 68020: the other models never reach these functions
 #ifdef YAC68K_WITH_68020
 
 void CpuCore::saveCacheState(CacheState& s) const {
@@ -415,12 +510,78 @@ void CpuCore::assignCacheState(const CacheState& s) {
 }
 #endif
 
+// The consistency check of TC with E = 1 (UM 9-54, 9-56): PS is 8 or more, and PS, IS and the TIx fields up to the
+// first one that is 0 add up to 32
+bool CpuCore::tcValid(uint32_t tc) {
+    const unsigned ps = (tc >> 20) & 15, is = (tc >> 16) & 15;
+    if (ps < 8) return false;
+    unsigned sum = ps + is;
+    for (int shift = 12; shift >= 0; shift -= 4) {
+        const unsigned ti = (tc >> shift) & 15;
+        if (ti == 0) break;
+        sum += ti;
+    }
+    return sum == 32;
+}
+
+void CpuCore::getMmuRegisters(MmuRegisters& r) const {
+    r.tc = tc_;
+    r.crp = crp_;
+    r.srp = srp_;
+    r.tt0 = tt0_;
+    r.tt1 = tt1_;
+    r.mmusr = mmusr_;
+}
+
+// Everything is checked before anything changes. A changed register is checked as PMOVE checks it (UM 9-53, 9-54);
+// an unchanged one is not, so that the values after reset (CRP and SRP with DT = 0) can be written back. PMOVE without
+// FD also flushes the ATC, and so does this, whatever changed
+bool CpuCore::setMmuRegisters(const MmuRegisters& r) {
+    if (!hasMmu()) return false;
+    if ((r.tc & ~TC_BITS) != 0 || ((r.tt0 | r.tt1) & ~TT_BITS) != 0 || (r.mmusr & ~MMUSR_BITS) != 0) return false;
+    if (((r.crp | r.srp) & ~(RP_BITS | 15)) != 0) return false;
+    if (r.tc != tc_ && (r.tc & TC_E) != 0 && !tcValid(r.tc)) return false;
+    const uint64_t crp = r.crp & RP_BITS, srp = r.srp & RP_BITS;
+    if (crp != crp_ && ((crp >> 32) & 3) == 0) return false;
+    if (srp != srp_ && ((srp >> 32) & 3) == 0) return false;
+    tc_ = r.tc;
+    crp_ = crp;
+    srp_ = srp;
+    tt0_ = r.tt0;
+    tt1_ = r.tt1;
+    mmusr_ = r.mmusr;
+    flushAtc(); // as PMOVE to TC, CRP, SRP, TT0 or TT1 without FD (UM 9-61)
+    return true;
+}
+
+void CpuCore::getMmu040Registers(Mmu040Registers& r) const {
+    r = model_ == Model::M68040 ? unit040_->mmu_ : Mmu040Registers();
+}
+
+// Everything is checked before anything changes: every bit has to exist in its register
+bool CpuCore::setMmu040Registers(const Mmu040Registers& r) {
+    if (model_ != Model::M68040) return false;
+    if ((r.tc & ~TC040_BITS) != 0 || ((r.urp | r.srp) & ~RP040_BITS) != 0) return false;
+    if (((r.itt0 | r.itt1 | r.dtt0 | r.dtt1) & ~TT040_BITS) != 0 || (r.mmusr & ~MMUSR040_BITS) != 0) return false;
+    unit040_->mmu_ = r;
+    unit040_->flushAtcs();
+    updateTranslate040();
+    return true;
+}
+
+void CpuCore::updateTranslate040() {
+    const Mmu040Registers& m = unit040_->mmu_;
+    translate040_ = (m.tc & TC040_E) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
+    updateSlow040();
+}
+
 #if __cplusplus < 201703L
 // Before C++17, odr-used static constexpr members need a definition outside the class
 constexpr int CpuCore::FAST_PAGES;
 constexpr uint32_t CpuCore::NO_FAULT_PC;
-constexpr uint32_t CpuCore::CACR_BITS;
 constexpr uint32_t CpuCore::HOLD_VALID;
+constexpr uint64_t CpuCore::RP_BITS;
+constexpr int CpuCore::ATC_ENTRIES;
 #endif
 
 } // namespace detail

@@ -2,7 +2,7 @@ name: Bare metal
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release-*'] # release-*: docs/release.md, "From a release branch"
   pull_request:
 
 permissions:
@@ -69,6 +69,20 @@ jobs:
           make -s -C tests/baremetal sizes $args
           timeout 60 make -C tests/baremetal run $args 2>&1 | tee baremetal-020.log
           grep -qx PASS baremetal-020.log
+      - name: With the 68030 in the core (YAC68K_WITH_68030)
+        run: |
+          set -o pipefail
+          args="COMPILER=${{ matrix.compiler }} CXXSTD=-std=${{ matrix.std }} MODELS=-DYAC68K_WITH_68030"
+          make -s -C tests/baremetal sizes $args
+          timeout 60 make -C tests/baremetal run $args 2>&1 | tee baremetal-030.log
+          grep -qx PASS baremetal-030.log
+      - name: With the 68040 in the core (YAC68K_WITH_68040)
+        run: |
+          set -o pipefail
+          args="COMPILER=${{ matrix.compiler }} CXXSTD=-std=${{ matrix.std }} MODELS=-DYAC68K_WITH_68040"
+          make -s -C tests/baremetal sizes $args
+          timeout 60 make -C tests/baremetal run $args 2>&1 | tee baremetal-040.log
+          grep -qx PASS baremetal-040.log
 
   # Single required check for branch protection: fails unless every job above succeeded.
   baremetal-ok:

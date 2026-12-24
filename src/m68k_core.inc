@@ -13,9 +13,11 @@ template <int MODEL> uint16_t Core<MODEL>::index_[65536];
 template <int MODEL> typename Core<MODEL>::Handler Core<MODEL>::handlers_[Core<MODEL>::MAX_HANDLERS];
 template <int MODEL> int Core<MODEL>::handlerCount_ = 0;
 template <int MODEL> uint16_t Core<MODEL>::timeRows_[MODEL >= 2 ? MAX_HANDLERS : 1];
+template <int MODEL> uint64_t Core<MODEL>::timeEntry_[MODEL >= 2 ? MAX_HANDLERS : 1];
 #if __cplusplus < 201703L
 template <int MODEL> constexpr int Core<MODEL>::MAX_HANDLERS;
 template <int MODEL> constexpr uint64_t Core<MODEL>::RUN_SLACK;
+template <int MODEL> constexpr bool Core<MODEL>::HAS_COP;
 #endif
 
 // ---------------------------------------------------------------- bus access
@@ -79,7 +81,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::writeByteRaw(uint32_t addr, ui
 // prog = true: a PC-relative operand read (with the program space FC)
 template <int MODEL> template <int S> YAC68K_HOT uint32_t Core<MODEL>::read(uint32_t addr, bool prog) {
     if (MODEL == 1) cycleKind_ = (uint8_t)(CYCLE_DATA | (S == 1 ? CYCLE_BYTE : 0) | (prog ? CYCLE_PROG : 0));
-    int fc = prog ? fcProg() : fcData();
+    int fc = prog && MODEL != 4 ? fcProg() : fcData(); // 68040: operands are data references (UM40 8-28)
     if (MODEL >= 2) return readCycles<S>(addr, fc);
     if (S == 1) return readByteRaw(addr, fc);
     // 68010: a replayed word, or one run again at the frame's fault address (checked there), is not checked here
@@ -160,6 +162,7 @@ template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::fetch(uint32_t addr) {
 
 // Take the extension word in IRC and read the next word into IRC
 template <int MODEL> YAC68K_HOT uint16_t Core<MODEL>::readExt() {
+    useWord(pc_ + 2);
     uint16_t v = irc_;
     pc_ += 2;
     irc_ = fetch(pc_ + 2);
@@ -175,6 +178,11 @@ template <int MODEL> uint32_t Core<MODEL>::readExtLong() {
 template <int MODEL> YAC68K_HOT void Core<MODEL>::prefetch() {
     pc_ += 2;
     ird_ = irc_;
+    // 68010 loop mode: the looped instruction's prefetch, of the DBcc's displacement, makes no bus cycle
+    if (MODEL == 1 && loopActive_) {
+        irc_ = 0xfffc;
+        return;
+    }
     irc_ = fetch(pc_ + 2);
 }
 
@@ -182,6 +190,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::prefetch() {
 // from the space that the new SR selects (UM 2-3), so its holding register is emptied
 template <int MODEL> void Core<MODEL>::refetch() {
     if (MODEL >= 2) holdKey_ = 0;
+    if (MODEL == 4) forgetFetch040();
     pc_ += 2;
     ird_ = fetch(pc_);
     irc_ = fetch(pc_ + 2);
@@ -223,6 +232,7 @@ template <int MODEL> void Core<MODEL>::push32(uint32_t v) {
 
 template <int MODEL> uint32_t Core<MODEL>::readPredecLong(int reg) {
     if (MODEL >= 2) {
+        remember040(reg);
         a_[reg] -= 4;
         return read<4>(a_[reg]);
     }
@@ -245,6 +255,7 @@ template <int MODEL> uint32_t Core<MODEL>::pop32() {
 
 // Group 1 / 2 exceptions (traps, illegal instructions; interrupts have their own)
 template <int MODEL> void Core<MODEL>::exception(int vector, uint32_t pushPc, int idleBefore) {
+    if (MODEL == 1) endLoop();
     if (MODEL >= 2) return exception020(vector, pushPc, idleBefore, format020(vector)); // src/m68020_exc.inc
     stopped_ = false; // exception processing ends the stopped state (e.g. a trace during STOP)
     updateAttention();
@@ -253,7 +264,6 @@ template <int MODEL> void Core<MODEL>::exception(int vector, uint32_t pushPc, in
     if (MODEL == 1) saveSys();
     setSupervisor(true);
     tflag_ = false;
-    if (MODEL >= 2) t0flag_ = false;
     idle(idleBefore);
     if (MODEL >= 1) {
         // 68010: the 4-word format $0 frame, with the format / vector offset word at SP + 6. The manuals do not give
@@ -274,16 +284,19 @@ template <int MODEL> void Core<MODEL>::privilegeViolation() {
     noTrace_ = true;
     exception(8, pc_, 4);
 }
-template <int MODEL> void Core<MODEL>::illegal(uint16_t) { exception(4, pc_, 4); }
+template <int MODEL> void Core<MODEL>::illegal(uint16_t) {
+    pageEnd040();
+    exception(4, pc_, 4);
+}
 
 template <int MODEL> void Core<MODEL>::interrupt(int level) {
+    if (MODEL == 1) endLoop();
     if (MODEL >= 2) return interrupt020(level); // src/m68020_exc.inc
     setFaultPc(pc_);
     uint16_t old = getSR();
     if (MODEL == 1) saveSys();
     setSupervisor(true);
     tflag_ = false;
-    if (MODEL >= 2) t0flag_ = false; // the M bit and the throwaway frame: M10.7
     imask_ = level;
     updateAttention();
     idle(MODEL >= 1 ? 4 : 6); // 68010: 46 with the extra write of the format word (UM Table 9-19)
@@ -314,6 +327,7 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
 
 // Group 0 (bus error, address error). Abort the instruction with longjmp
 template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool write, int fc) {
+    if (MODEL == 4 && !inGroup0_) restart040(); // frame $7 (src/m68040_fault.inc)
     if (MODEL >= 2 && busLocked_) lockBus(false); // a bus error in CAS, CAS2 or TAS ends the locked sequence
     if (inGroup0_) {
         // Another one during exception processing is a double fault: the CPU halts
@@ -360,9 +374,13 @@ template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool wr
 // written. The three "reserved" words (+14, +18, +22) are the ones not written (Figure 6-8; an inference). The order
 // of the writes is not documented: from the top of the frame down. The stacked PC follows the 68000's rules, which
 // the manual allows ("advanced by as many as five words"). The version number is in bits 13-10 of the word at +26;
-// the internal information (+28 to +56) is this library's own (README). 126 cycles after the faulting access: 26
+// the internal information (+28 to +56) is this library's own (docs/m68010.md). 126 cycles after the faulting access: 26
 // writes, 4 reads and 6 internal (UM Table 9-19)
 template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool write, int fc, uint16_t old) {
+    // Loop mode as at the start of the instruction: only the DBcc changes it, before its words are read
+    const int loopState = loopActive_ || loopEnding_;
+    endLoop();
+    loopEnding_ = false;
     const uint8_t kind = cycleKind_;
     uint16_t ssw = (uint16_t)(fc | (write ? 0 : 0x0100) | (kind & CYCLE_BYTE ? 0x0200 : 0) |
                               (kind & CYCLE_HB ? 0x0400 : 0) | (kind & CYCLE_RMW ? 0x0800 : 0));
@@ -373,7 +391,7 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     // The 68000's default, start + 2 per word fetched + 2, gives 6 words for a fault in the last prefetch of a 5-word
     // instruction; the manual allows at most five (UM 6.3.9.2). A PC set by the instruction (a branch target) stays
     if (!faultPcSet_ && pushPc - instrPc_ > 10) pushPc = instrPc_ + 10;
-    // What RTE needs to run the instruction again (README, "CPU model"). Nothing is replayed while the frame is
+    // What RTE needs to run the instruction again (docs/m68010.md). Nothing is replayed while the frame is
     // written: the cycles of the instruction end here
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;
@@ -391,7 +409,8 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     // fit (RTE takes the format error), 3 an instruction that has changed nothing yet (run again from the start)
     // 4 MOVEM to registers (it goes on after the registers it has loaded; the log starts with the address of its first
     // transfer)
-    // tests/m68010_continuation_test shows that the log of an instruction always fits: kind 2 is a safeguard
+    // tests/m68010_continuation_test shows that the log of an instruction always fits: kind 2 is a safeguard. RTE's own
+    // reads do not count: a fault while RTE takes the format error for a frame is kind 3
     const bool fits = logN <= (inMovem ? FRAME8_LOG - 2 : FRAME8_LOG);
     const int kept = fits ? logN : 0;
     const int frameKind = inInstr() != 1 ? 1 : restart ? 3 : !fits ? 2 : inMovem ? 4 : 0;
@@ -434,6 +453,10 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
         data[k++] = (uint16_t)movemBase_;
     }
     for (int i = 0; i < kept; i++) data[k++] = reads[i];
+    // Loop mode: an instruction that RTE runs again, or that runs again whole, goes on in it. For the DBcc, the last
+    // word of the log holds the looped instruction (it has read at most one word before)
+    const int loopMarks = (frameKind == 0 || frameKind == 3) ? loopState : 0;
+    if ((loopMarks & 1) && (op & 0xf0f8) == 0x50c8) data[FRAME8_LOG - 1] = loopOp_;
     istate_ = 0;
     movemResume_ = false;
     rerunDepth_ = 0; // a fault in an instruction that RTE ran again ends it
@@ -458,7 +481,7 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
     // Kind 1: bit 9 out of STOP, RTE reads the instruction at the PC (IRD and IRC are STOP's); bit 4 an NMI, RTE makes
     // it pending again
     const int marks = (frameKind == 4 ? movemDone_ << 4 : 0) | (traceAgain ? 8 : 0) |
-                      (frameKind == 1 && fromStop ? 0x200 : 0) | (frameKind == 1 && nmi ? 0x10 : 0);
+                      (frameKind == 1 && fromStop ? 0x200 : 0) | (frameKind == 1 && nmi ? 0x10 : 0) | loopMarks << 14;
     this->write<2>(sp + 26, (uint16_t)(FRAME8_VERSION << 10 | marks | frameKind));
     this->write<2>(sp + 24, irc_);  // instruction input buffer
     this->write<2>(sp + 20, 0);     // data input buffer
@@ -502,7 +525,10 @@ template <int MODEL> bool Core<MODEL>::gateRead(uint32_t& addr, uint16_t& v, boo
         faultMode_ = rmwDone_ ? FAULT_SKIP_WRITE : FAULT_NONE;
         return true;
     }
-    addr = rerunAddress(word, false); // FAULT_RERUN (FAULT_SKIP_WRITE is only ever followed by the write of TAS)
+    // FAULT_RERUN. FAULT_SKIP_WRITE before a read: RM on an instruction that is not TAS (a frame made up), so the read is
+    // the instruction's own, at its own address (checked for odd there, as the gate skipped the check)
+    if (faultMode_ == FAULT_SKIP_WRITE) faultAddr_ = addr;
+    addr = rerunAddress(word, false);
     return false;
 }
 
@@ -574,19 +600,25 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
     (void)read<2>(sp + 16);
     for (int i = 0; i < 14; i++) w[i] = (uint16_t)read<2>(sp + 28 + 2 * (uint32_t)i);
     inGroup0_ = false;
-    istate_ &= ~IS_RESTART;
     idle(4);
     const int frameKind = version & 7;
     const bool traceAgain = (version & 8) != 0, fromStop = (version & 0x200) != 0;
     const int n = w[7] & 0xff, logN = w[7] >> 8, movemDone = (version >> 4) & 31;
     const int first = frameKind == 4 ? 2 : 0; // the log after the address of MOVEM's first transfer
+    // Loop mode (bit 14 in it; bit 15 is 0): of a loopable instruction, or of the DBcc after one
+    const int loopMarks = version >> 14;
+    const uint16_t looped = (w[2] & 0xf0f8) == 0x50c8 ? w[14] : w[2];
+    const bool loopBad = loopMarks && (loopMarks != 1 || (frameKind != 0 && frameKind != 3) || !loopable(looped) ||
+                                       (looped == w[2] && (w[3] & 0xf0f8) != 0x50c8)); // IRC: the DBcc
     if (frameKind == 2 || frameKind > 4 || logN > FRAME8_LOG - first || movemDone > 16 ||
-        ((traceAgain || fromStop) && frameKind != 1)) {
-        // not a frame this library can continue: SP unchanged
+        ((traceAgain || fromStop) && frameKind != 1) || loopBad) {
+        // not a frame this library can continue: SP unchanged. The RTE has changed nothing, so a fault while the
+        // format error is stacked runs it again whole (kind 3)
         noTrace_ = true;
         exception(14, pc_, 4);
         return;
     }
+    istate_ &= ~IS_RESTART;
     // The state at the start of the instruction. D0-D7, A0-A6 and USP are those the handler leaves: the fault put
     // them back to their start values
     a_[7] = sp + 58 + ((uint32_t)w[5] << 16 | w[6]);
@@ -610,6 +642,11 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
         beginInstruction();
         setInInstr(IS_TRACE);
         exception(9, pc_, 4);
+    }
+    if (loopMarks) {
+        loopActive_ = true;
+        loopOp_ = looped;
+        loopStart_ = cycles_; // the pass's clocks count from here
     }
     if (frameKind == 1 || frameKind == 3) return;
     // Run the instruction again: its first n bus cycles are replayed, then the faulted one is run again (RR clear) at
@@ -658,12 +695,19 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
 }
 
 template <int MODEL> void Core<MODEL>::addressError(uint32_t addr, bool write, bool prog) {
+    if (MODEL == 4 && !inGroup0_) addressError040(addr); // src/m68040_core.inc
     idle(4); // a bus cycle to an odd address takes 4 cycles too, without asserting AS (68020: in the fault's time)
     group0(3, addr, write, prog ? fcProg() : fcData());
 }
 
 template <int MODEL> void Core<MODEL>::busError(uint32_t addr, bool write, int fc) {
-    if (inIack_) YAC68K_LONGJMP(iackAbort_, 1);
+    if (inIack_ || (MODEL == 3 && inWalk_)) YAC68K_LONGJMP(iackAbort_, 1); // (a table search shares the jmp_buf)
+    if (MODEL == 3 && fillSlot_) {
+        // A bus error in the read that fills a cache entry marks the entry invalid (UM30 6-15, 7-83), unless CIOUT
+        // kept the cache out of it
+        if (!xlatCi_) cache_.inst030.valid &= ~((uint64_t)1 << (fillSlot_ - 1));
+        fillSlot_ = 0;
+    }
     group0(2, addr, write, fc);
 }
 
@@ -673,6 +717,8 @@ template <int MODEL> void Core<MODEL>::reset() {
     vbr_ = 0; // the vectors are read from address 0 (68010 and later; on the 68000 it is always 0. SFC and DFC: the
               // manuals say nothing, they keep their values)
     halted_ = stopped_ = false;
+    failedFetch_ = 0;
+    failedFetchAtc_ = false;
     inGroup0_ = false;
     if (MODEL == 1) endContinuation();
     faultPcSet_ = false;
@@ -689,6 +735,15 @@ template <int MODEL> void Core<MODEL>::reset() {
         invalidateCache(); // UM 4-3: all valid bits cleared; and the holding register
         copState_ = COP_NONE; // a coprocessor instruction that waited is given up
     }
+    if (MODEL == 4) reset040(); // src/m68040_core.inc
+    if (MODEL == 3) {
+        // 68030 (UM 9-61, 9-57): E of TC, TT0 and TT1 cleared, so that addresses are not translated. CACR's enable,
+        // freeze, burst and write allocate bits are cleared above (UM 6-20). The other MMU fields keep their values,
+        // and the ATC is not flushed (UM 9-61)
+        tc_ &= ~(uint32_t)TC_E;
+        tt0_ &= ~(uint32_t)TT_E;
+        tt1_ &= ~(uint32_t)TT_E;
+    }
     setSupervisor(true);
     imask_ = 7;
     updateAttention();
@@ -702,9 +757,10 @@ template <int MODEL> void Core<MODEL>::reset() {
     inGroup0_ = true;
     idle(16);
     uint32_t sp, pc;
-    if (MODEL >= 2) { // two long reads
-        sp = readCycles<4>(0, FC_SUPER_PROG);
-        pc = readCycles<4>(4, FC_SUPER_PROG);
+    if (MODEL >= 2) { // two long reads; on the 68040 of data, as for the other vectors (UM40 8-4)
+        const int fc = MODEL == 4 ? FC_SUPER_DATA : FC_SUPER_PROG;
+        sp = readCycles<4>(0, fc);
+        pc = readCycles<4>(4, fc);
     } else {
         uint32_t hi = readWordRaw(0, FC_SUPER_PROG);
         sp = (hi << 16) | readWordRaw(2, FC_SUPER_PROG);
@@ -734,13 +790,39 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         cycles_ += 4;
         return ATTEND_DONE;
     }
+    // 68040: an opcode whose fetch failed comes before an interrupt (UM40 Table 8-4)
+    if (MODEL == 4 && failedFetch_ && !stopped_) needOpcode040(); // src/m68040_fault.inc
+    // A fetch that failed on the 68040, before a change of the model: the new model fetches the instruction again
+    if (MODEL != 4 && failedFetch_) {
+        failedFetch_ = 0;
+        failedFetchAtc_ = false;
+        updateAttention();
+        if (!stopped_) {
+            setFaultPc(pc_);
+            pc_ -= 2;
+            refetch();
+        }
+    }
     // Interrupts: level 7 is taken on the edge (NMI)
     if (ipl_ != lastIpl_) {
         if (ipl_ == 7) nmiPending_ = true;
         lastIpl_ = ipl_;
     }
+    bool ranDbcc = false;
     // 68020: a coprocessor instruction that waits with IA = 0 takes no interrupt before it goes on
-    if ((ipl_ > imask_ || nmiPending_) && !(MODEL >= 2 && copState_ && !copInterrupts_)) {
+    if ((ipl_ > imask_ || nmiPending_) && !(HAS_COP && copState_ && !copInterrupts_)) {
+        // 68010 loop mode: not between the looped instruction and the DBcc (UM appendix A); the DBcc runs first, in
+        // the same step. Before loop mode the two are ordinary instructions
+        if (MODEL == 1 && loopActive_ && (ird_ & 0xf0f8) == 0x50c8) {
+            const uint16_t op = ird_;
+            curOp_ = op;
+            noTrace_ = false;
+            faultPcSet_ = false;
+            setInInstr(IS_INSTR);
+            handlers_[index_[op]](this, op);
+            beginInstruction();
+            ranDbcc = true;
+        }
         // An NMI whose request has gone (68010: made pending again by RTE) is lost. 68020: it stays pending while a
         // coprocessor instruction holds interrupts back (as before the merge with the 68010's rule)
         if (MODEL < 2 || ipl_ == 7) nmiPending_ = false;
@@ -756,11 +838,12 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         }
     }
     updateAttention();
+    if (MODEL == 1 && ranDbcc) return ATTEND_DONE; // an NMI whose request had gone: the step was the DBcc
     if (stopped_) {
         idle(4);
         return ATTEND_DONE;
     }
-    if (MODEL >= 2 && copState_) { // the next step of a coprocessor instruction (src/m68020_cop.inc)
+    if (HAS_COP && copState_) { // the next step of a coprocessor instruction (src/m68020_cop.inc)
         beginTiming020(); // a unit without a row (src/m68020_timing.inc)
         t020_.op = copOp_;
         copResume();
@@ -795,6 +878,10 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::execOne() {
     }
     handlers_[index_[op]](this, op);
     if (MODEL >= 2) endInstr020();
+    if (MODEL == 4 && writeFaults_) { // the access error, before the trace (src/m68040_fault.inc)
+        finishWrites040(trace && traced020());
+        return true;
+    }
     if (trace && !noTrace_ && (MODEL < 2 || traced020())) { // 68020: T0 traces only a change of flow
         if (MODEL == 1) {
             beginInstruction(); // a fault in it: the instruction is done; RTE goes on after it, with the trace
@@ -856,6 +943,7 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::ea(int mode, int reg
         return a_[reg];
     case 3: {
         uint32_t a = a_[reg];
+        remember040(reg);
         // Long (An)+ with an odd address: An is not advanced, and the access that follows gives an address error
         if (S == 4 && oddFault(a)) return a;
         a_[reg] += (S == 1 && reg == 7) ? 2 : S;
@@ -863,6 +951,7 @@ template <int MODEL> template <int S> uint32_t Core<MODEL>::ea(int mode, int reg
     }
     case 4:
         idle(pdIdle);
+        remember040(reg);
         a_[reg] -= (S == 1 && reg == 7) ? 2 : S;
         if (S != 4) setFaultPc(pc_ + 4); // byte / word -(An): PC advances while An decrements (bytes: bus errors only)
         return a_[reg];
@@ -1074,9 +1163,14 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 
 #include "m68020_bus.inc"
 #include "m68020_cache.inc"
+#include "m68030_cache.inc"
 #include "m68020_ea.inc"
 #include "m68020_exc.inc"
 #include "m68020_cop.inc"
 #include "m68020_timing.inc"
+#include "m68030_mmu.inc"
+#include "m68040_core.inc"
+#include "m68040_fault.inc"
+#include "m68040_mmu.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

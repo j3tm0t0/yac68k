@@ -90,7 +90,8 @@ public:
     // do nothing for another size, or if A19-A13 of the address do not select the coprocessor with this ID (CPU space
     // type 2; the MC68020 User's Manual, 7.1.4.2). A read that returns false leaves `value` as it was.
     // $10 to $1F is a 32-bit port here (UM Table 9-3): one bus cycle of any size at the operand register transfers one
-    // long word of the operand, or its last bytes, which are in the upper part. An access that the 68020 makes in
+    // long word of the operand, or its last bytes, which are in the upper part; a read of the unused lower half gives
+    // ones (a choice). An access that the 68020 makes in
     // several bus cycles acts on the registers in ascending order. If it leaves the addresses of the coprocessor, it
     // returns false there; what came before has taken effect, as with a bus error on the chip.
     bool cpuSpaceRead(uint32_t address, int size, uint32_t& value, int id = 1);

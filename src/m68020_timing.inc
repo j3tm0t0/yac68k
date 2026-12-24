@@ -20,7 +20,7 @@
 //
 // cycles_ never goes back: in a unit only wait states are added; at its end, 0 or more. A unit takes at least 1
 // clock unless the overlap took it all (UM 8-5: ADD #2 takes 0): every row and MOVE cell has a cache case of 1 or more
-// (gen.py checks it), and a unit without a row has bus cycles. Every row with a write has a best case above 0, so
+// (gen.py checks it), and a unit without a row takes 1 or more. Every row with a write has a best case above 0, so
 // time advances over any two units.
 //
 // Cases the tables do not give, and the choices made here (README, "MC68020"):
@@ -36,10 +36,17 @@
 //   stack, 6 with one.
 // - (d16,An,Xn) of the tables is the full format with a word displacement, a base and an index; a word displacement
 //   without one of them is (d16,B).
-// - A unit without a row takes 3 clocks for each of its bus cycles: a coprocessor instruction (UM section 8 has no
-//   row for them; its accesses in CPU space are bus cycles) with its exceptions, and RTE with a frame format that has
-//   no row (and its format error). RTE takes the row of the frame that ends it, plus RTE (Throwaway) for each
-//   throwaway frame before it (the footnote of UM 8-40).
+// - A unit without a row takes 3 clocks for each of its bus cycles, and at least 1 clock: a coprocessor instruction
+//   (UM section 8 has no row for them; its accesses in CPU space are bus cycles) with its exceptions, and RTE with a
+//   frame format that has no row (and its format error). RTE takes the row of the frame that ends it, plus RTE
+//   (Throwaway) for each throwaway frame before it (the footnote of UM 8-40).
+// - The 68030 takes these times until it has its own, and for its PMMU instructions the bus cycles alone. Each bus
+//   cycle of a table search adds 3 clocks and its wait states as it happens, whatever comes of the instruction, and a
+//   search leaves no overlap from a write before it.
+// - The 68040 takes these times too until it has its own, with its table searches as those of the 68030. Its FP
+//   instructions have no row; vector 11 takes that of the line F exception with each of its frames. The access error
+//   and RTE of its frame $7 take the rows of the short bus fault, with the further cycles of the longer frame. An
+//   instruction whose write failed is complete: its own time comes before that of the access error.
 // - Outside a unit (reset, a halted or stopped CPU), a bus cycle takes 4 clocks and internal steps their clocks.
 
 namespace m68k {
@@ -104,22 +111,25 @@ template <int MODEL> void Core<MODEL>::busCycle020(int waits, bool write) {
         cycles_ += 4;
         return;
     }
+    if (MODEL >= 3 && inWalk_) { // a table search of the MMU, for a prefetch or a data cycle: its own time
+        cycles_ += 3;
+        t.carryNext = 0; // the write before it has ended
+        return;
+    }
     if (t.fetching) {
         t.fetchCycles++;
         return;
     }
-    if (write) {
-        t.writes++;
+    t.data++;
+    if (write)
         t.carryNext = (uint8_t)(waits < 254 ? 1 + waits : 255);
-    } else {
-        t.reads++;
+    else
         t.carryNext = 0;
-    }
 }
 
 template <int MODEL> void Core<MODEL>::beginTiming020() {
     Timing020& t = t020_;
-    t.reads = t.writes = t.fetchLongs = t.fetchCycles = 0;
+    t.data = t.fetchLongs = t.fetchCycles = 0;
     t.exc = t.row = -1;
     t.ixCount = 0;
     t.carryNext = 0;
@@ -143,7 +153,7 @@ template <int MODEL> void Core<MODEL>::beginTrace020() {
 // other than the wait states already added
 template <int MODEL> void Core<MODEL>::faultTiming020(int vector) {
     Timing020& t = t020_;
-    t.reads = t.writes = t.fetchLongs = t.fetchCycles = 0;
+    t.data = t.fetchLongs = t.fetchCycles = 0;
     t.carryNext = 0;
     t.fetching = false;
     t.exc = (int16_t)vector;
@@ -154,39 +164,50 @@ template <int MODEL> void Core<MODEL>::faultTiming020(int vector) {
 static constexpr uint64_t UNKNOWN_T = ~(uint64_t)0; // the time of a unit without a row
 
 // The end of a unit: its time, less the wait states already in cycles_. v: the sum of its cells, or UNKNOWN_T
-template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::chargeUnit020(uint64_t v) {
-    Timing020& t = t020_;
-    int64_t total;
+template <int MODEL> void Core<MODEL>::chargeUnit020(uint64_t v) {
     if (v != UNKNOWN_T) {
-        const int bc = (int)(v & 0xfff), cc = (int)(v >> 12 & 0xfff);
-        total = cc;
-        // The prefetches that went to the Bus, each with its share of the worst case's extra time
-        if (t.fetchLongs) {
-            const int wc = (int)(v >> 24 & 0xfff), p = (int)(v >> 36 & 0xff);
-            if (p > 0 && wc > cc) total += (int64_t)(wc - cc) * t.fetchLongs / p;
-            if (t.fetchCycles > t.fetchLongs) total += 3 * (int64_t)(t.fetchCycles - t.fetchLongs);
-        }
-        const int data = t.reads + t.writes, rw = (int)(v >> 44 & 0xfff);
-        if (data > rw) total += 3 * (int64_t)(data - rw);
-        total -= t.carry;
-        if (total < bc) total = bc;
-    } else {
-        total = 3 * (int64_t)(t.reads + t.writes + t.fetchCycles); // no row: the bus cycles alone
+        chargeRow020(v);
+        return;
     }
-    // Without overlap, at least 1 clock: the cache case of every row is 1 or more. A unit with
-    // a write has a best case above 0 in every row, so time always advances over two units
+    int64_t total = 3 * (int64_t)(t020_.data + t020_.fetchCycles); // no row: the bus cycles alone
+    if (total == 0) total = 1; // PFLUSHA, PLOAD and PTEST of the 68030 from the cache
+    endUnit020(total);
+}
+
+// The end of a unit with a row, whose cells sum to v
+template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::chargeRow020(uint64_t v) {
+    const Timing020& t = t020_;
+    const int bc = (int)(v & 0xfff), cc = (int)(v >> 12 & 0xfff);
+    int64_t total = cc;
+    // The prefetches that went to the Bus, each with its share of the worst case's extra time
+    if (t.fetchLongs) {
+        const int wc = (int)(v >> 24 & 0xfff), p = (int)(v >> 36 & 0xff);
+        if (p > 0 && wc > cc) total += (int64_t)(wc - cc) * t.fetchLongs / p;
+        if (t.fetchCycles > t.fetchLongs) total += 3 * (int64_t)(t.fetchCycles - t.fetchLongs);
+    }
+    const int data = t.data, rw = (int)(v >> 44 & 0xfff);
+    if (data > rw) total += 3 * (int64_t)(data - rw);
+    total -= t.carry;
+    if (total < bc) total = bc;
+    endUnit020(total);
+}
+
+// Without overlap, at least 1 clock: the cache case of every row is 1 or more. A unit with a write has a best case
+// above 0 in every row, so time always advances over two units
+template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endUnit020(int64_t total) {
+    Timing020& t = t020_;
     cycles_ += (uint64_t)total;
     t.carry = t.carryNext;
     t.counting = false;
 }
 
-// The end of an instruction (execOne()): the usual case here, the others in finishTiming020()
+// The end of an instruction (execOne()): the usual cases here (quickTime020()), the others in finishTiming020()
 template <int MODEL> YAC68K_ALWAYS_INLINE void Core<MODEL>::endInstr020() {
-    if (t020_.special) {
+    uint64_t v;
+    if (t020_.special || !quickTime020(t020_.op, v))
         finishTiming020();
-        return;
-    }
-    chargeUnit020(rowTime020(t020_.op));
+    else
+        chargeRow020(v);
 }
 
 template <int MODEL> YAC68K_NOINLINE void Core<MODEL>::finishTiming020() {
@@ -448,6 +469,52 @@ template <int MODEL> int Core<MODEL>::eaKind020(int f, int slot, bool immLong) c
 
 static inline bool indexedMode020(int f) { return eaKinds020[f & 63] == EK_IX8; }
 
+// quickTime020(): an entry's selector (bits 63-56 of timeEntry_) names the effective address table of its row's footnote, with the
+// size of its immediates: 1 + ((footnote - 1) * 2 + T_IMM_L) * 2 + T_IMM_EA, 0 for none. Each has its kinds by bits 5-0
+// (EK_IX8: indexed, found by rowTime020()) and its cells. The other selectors: MOVE (.W / .L immediate), Bcc, DBcc
+// and the others, which rowTime020() finds
+enum { SEL_MOVE_W = 21, SEL_MOVE_L, SEL_BCC, SEL_DBCC, SEL_SLOW };
+static constexpr uint64_t SEL_BITS = (uint64_t)0xff << 56; // the selector in an entry (timeEntry_); T020() uses 56 bits
+// The kinds by bits 5-0 for each selector: none (the cell of noEa020, 0), then eaKinds020 with a word and with a long
+// immediate, by turns
+#define YAC68K_KINDS020 {\
+      EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN,\
+      EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI,\
+      EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI,\
+      EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_AW, EK_AL, EK_DI, EK_IX8, EK_IMMW, EK_IMMW,\
+      EK_IMMW, EK_IMMW}
+#define YAC68K_KINDSL020 {\
+      EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN,\
+      EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI,\
+      EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI,\
+      EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_AW, EK_AL, EK_DI, EK_IX8, EK_IMML, EK_IMML,\
+      EK_IMML, EK_IMML}
+static const uint8_t eaSelKinds020[21][64] = {{}, YAC68K_KINDS020, YAC68K_KINDSL020, YAC68K_KINDS020, YAC68K_KINDSL020,
+    YAC68K_KINDS020, YAC68K_KINDSL020, YAC68K_KINDS020, YAC68K_KINDSL020, YAC68K_KINDS020, YAC68K_KINDSL020,
+    YAC68K_KINDS020, YAC68K_KINDSL020, YAC68K_KINDS020, YAC68K_KINDSL020, YAC68K_KINDS020, YAC68K_KINDSL020,
+    YAC68K_KINDS020, YAC68K_KINDSL020, YAC68K_KINDS020, YAC68K_KINDSL020};
+#undef YAC68K_KINDS020
+#undef YAC68K_KINDSL020
+#define YAC68K_SEL020(t) t[0], t[0], t[1], t[1]
+static const uint64_t* const eaSelCells020[21] = {
+    noEa020, YAC68K_SEL020(eaTables020[EA_FETCH]), YAC68K_SEL020(eaTables020[EA_FETCH_IMM]),
+    YAC68K_SEL020(eaTables020[EA_CALC]), YAC68K_SEL020(eaTables020[EA_CALC_IMM]), YAC68K_SEL020(eaTables020[EA_JUMP])};
+#undef YAC68K_SEL020
+static_assert(EA_FETCH == 1 && EA_JUMP == 5, "the selectors follow the footnotes");
+// MOVE: the row of move020 by the source's bits 5-0 (mode, register; with a word or a long immediate), the column by
+// the destination's bits 11-6 (register, mode); NO for an indexed mode. Rows: Rn 0, #<data>.B/W 1, #<data>.L 2, (An)
+// 3 to (xxx).L 8, (d16,PC) as (d16,An); columns: Dn 0, An 1, (An) 2 to (xxx).L 7 (mode 7 with registers 2 to 7 is
+// no destination of MOVE)
+static constexpr uint8_t NO = 0x80;
+static const uint8_t moveSrc020[2][64] = {
+    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3,  3,  3,  3,  3,  3,  3,  3,  4, 4, 4, 4,  4, 4, 4, 4,
+     5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, NO, NO, NO, NO, NO, NO, NO, NO, 7, 8, 6, NO, 1, 1, 1, 1},
+    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3,  3,  3,  3,  3,  3,  3,  3,  4, 4, 4, 4,  4, 4, 4, 4,
+     5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, NO, NO, NO, NO, NO, NO, NO, NO, 7, 8, 6, NO, 2, 2, 2, 2}};
+static const uint8_t moveDst020[64] = {0, 1, 2, 3, 4, 5, NO, 6, 0, 1, 2, 3, 4, 5, NO, 7, 0, 1, 2, 3, 4, 5, NO, 5,
+                                       0, 1, 2, 3, 4, 5, NO, NO, 0, 1, 2, 3, 4, 5, NO, 6, 0, 1, 2, 3, 4, 5, NO, 6,
+                                       0, 1, 2, 3, 4, 5, NO, 6, 0, 1, 2, 3, 4, 5, NO, 6};
+
 // The time of the instruction op from the tables, with its effective addresses: the sum of the cells, or UNKNOWN_T
 template <int MODEL> YAC68K_ALWAYS_INLINE uint64_t Core<MODEL>::rowTime020(uint16_t op) {
     const uint16_t code = timeRows_[index_[op]];
@@ -457,6 +524,55 @@ template <int MODEL> YAC68K_ALWAYS_INLINE uint64_t Core<MODEL>::rowTime020(uint1
     const int mark = instrEa020[row];
     if (mark != EA_NONE) v += eaTables020[mark][(code & T_IMM_L) != 0][eaKind020(op, 0, (code & T_IMM_EA) != 0)];
     return v;
+}
+
+// The usual cases of rowTime020(), from what noteEntry020() stored for the entry of op: a row and an effective
+// address that is not indexed, MOVE without an indexed mode, a Bcc, and a DBcc that branched. jump() sets flow_, so a
+// branch taken is one that changed the flow (an exception that it took is in finishTiming020()). False for the others
+template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::quickTime020(uint16_t op, uint64_t& v) {
+    const uint64_t w = timeEntry_[index_[op]];
+    const unsigned sel = (unsigned)(w >> 56);
+    if (sel == 0) { // no effective address
+        v = w;
+        return true;
+    }
+    if (sel < SEL_MOVE_W) {
+        const int k = eaSelKinds020[sel][op & 63];
+        v = (w & ~SEL_BITS) + eaSelCells020[sel][k];
+        return k != EK_IX8;
+    }
+    if (sel <= SEL_MOVE_L) {
+        const unsigned src = moveSrc020[sel - SEL_MOVE_W][op & 63], dst = moveDst020[(op >> 6) & 63];
+        if ((src | dst) & NO) return false;
+        v = move020[src][dst];
+        return true;
+    }
+    if (sel == SEL_BCC) {
+        const int d = op & 0xff;
+        v = instr020[flow_ ? R_BCC_TAKEN : d == 0 ? R_BCC_W_NOT_TAKEN : d == 0xff ? R_BCC_L_NOT_TAKEN : R_BCC_B_NOT_TAKEN];
+        return true;
+    }
+    v = instr020[R_DBCC_CC_FALSE_COUNT_NOT_EXPIRED];
+    return sel == SEL_DBCC && flow_;
+}
+
+// For quickTime020(): the time of the row of an entry, and how the end of its instructions finds their time
+template <int MODEL> void Core<MODEL>::noteEntry020(int entry, uint16_t code) {
+    timeRows_[entry] = code;
+    const int row = code & 0xff;
+    int sel = SEL_SLOW;
+    if (row < R_COUNT) {
+        const int mark = instrEa020[row];
+        sel = mark == EA_NONE ? 0
+                              : 1 + ((mark - 1) * 2 + ((code & T_IMM_L) != 0)) * 2 + ((code & T_IMM_EA) != 0);
+    } else if (row == S_MOVE) {
+        sel = (code & T_IMM_EA) ? SEL_MOVE_L : SEL_MOVE_W;
+    } else if (row == S_BCC) {
+        sel = SEL_BCC;
+    } else if (row == S_DBCC) {
+        sel = SEL_DBCC;
+    }
+    timeEntry_[entry] = (row < R_COUNT ? instr020[row] : 0) | (uint64_t)sel << 56;
 }
 
 // The instructions whose row depends on what they did
@@ -517,8 +633,10 @@ template <int MODEL> YAC68K_NOINLINE uint64_t Core<MODEL>::specialTime020(uint16
         case S_RTE: {
             // The row of the frame that ends it, and RTE (Throwaway) for each throwaway frame before (UM 8-40: "Add
             // the time for RTE on second stack frame"); a format error has no row
-            // (rte020() ends only with $0, $2, $9, $A or $B, or with the format error: var is then RTE_FORMAT_ERROR)
-            static const int16_t rows[16] = {R_RTE_NORMAL, 0, R_RTE_SIX_WORD, 0, 0, 0, 0, 0, 0,
+            // (rte020() ends only with $0, $2, $3 or $7 (68040), $9, $A or $B, or with the format error: var is then
+            // RTE_FORMAT_ERROR). $3 has no row of the 68020: that of $2, as long. $7: that of the short bus fault, $A
+            static const int16_t rows[16] = {R_RTE_NORMAL, 0, R_RTE_SIX_WORD, R_RTE_SIX_WORD, 0, 0, 0,
+                                             R_RTE_SHORT_FAULT, 0,
                                              R_RTE_COPROCESSOR, R_RTE_SHORT_FAULT, R_RTE_LONG_FAULT, 0, 0, 0, 0};
             if (t.var > 15) return UNKNOWN_T;
             s.add(instr020[R_RTE_THROWAWAY], t.n);

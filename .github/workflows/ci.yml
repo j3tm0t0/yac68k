@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release-*'] # release-*: docs/release.md, "From a release branch"
   pull_request:
 
 permissions:
@@ -34,6 +34,8 @@ jobs:
           ctest --no-tests=error --output-on-failure | tee ctest.log
           if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
       - name: The script of the mutation check works (the mutations are run by hand, docs/testing.md)
+        # it does not depend on the processor
+        if: matrix.os != 'ubuntu-24.04-arm'
         run: tests/mutation/run.py --check
       - name: With the 68010 (YAC68K_WITH_68010, off by default)
         run: |
@@ -55,20 +57,22 @@ jobs:
             (cd build-020-$with010 && ctest --no-tests=error --output-on-failure | tee ctest.log)
             if grep -q 'Skipped' build-020-$with010/ctest.log; then echo "a test was skipped"; exit 1; fi
           done
-      - name: The 68010 under AddressSanitizer and UndefinedBehaviorSanitizer (frames a program can change)
-        if: runner.os == 'Linux'
+      - name: With the 68030 (YAC68K_WITH_68030, off by default), alone
         run: |
-          cmake -S . -B build-san -DCMAKE_BUILD_TYPE=RelWithDebInfo -DYAC68K_WITH_68010=ON \
-            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
-          cmake --build build-san --parallel --target yac68k_m68010_random_frame_test yac68k_m68010_test \
-            yac68k_m68010_continuation_test
-          build-san/yac68k_m68010_random_frame_test 100000 100000
-          build-san/yac68k_m68010_test
-          # The exhaustive test takes more than the job may under the sanitizers on arm (about 0.6 ms a run there):
-          # MOVEM to -(An) and (An), MOVES, and RTE/RTD/RTR only (the job "sanitizers" runs other parts)
-          build-san/yac68k_m68010_continuation_test 48a0 48ff
-          build-san/yac68k_m68010_continuation_test 0e00 0eff
-          build-san/yac68k_m68010_continuation_test 4e70 4e7f
+          set -o pipefail
+          cmake -S . -B build-030 -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68030=ON
+          cmake --build build-030 --parallel
+          cd build-030
+          ctest --no-tests=error --output-on-failure | tee ctest.log
+          if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
+      - name: With the 68040 (YAC68K_WITH_68040, off by default), alone
+        run: |
+          set -o pipefail
+          cmake -S . -B build-040 -DCMAKE_BUILD_TYPE=Release -DYAC68K_WITH_68040=ON
+          cmake --build build-040 --parallel
+          cd build-040
+          ctest --no-tests=error --output-on-failure | tee ctest.log
+          if grep -q 'Skipped' ctest.log; then echo "a test was skipped"; exit 1; fi
       - name: Bench
         run: |
           {
@@ -95,7 +99,7 @@ jobs:
             src/m68k.cpp src/m68k_state.cpp examples/hello.cpp -o build/hello11
           build/hello11
           # Every test, the SST runner, the FPU sources and the examples, so that a new file needs no change here
-          for f in tests/*_test.cpp tests/sst/sst_runner.cpp src/fpu*.cpp src/mc68881.cpp examples/*.cpp; do
+          for f in tests/*_test.cpp tests/sst/sst_runner.cpp src/fpu*.cpp src/mc68881.cpp src/m68040_fpu.cpp examples/*.cpp; do
             inc=-Iinclude
             case $f in
               # They need GNU MPFR, which this job does not install
@@ -127,6 +131,34 @@ jobs:
             -DCMAKE_CXX_FLAGS="-I$PWD/tests/setjmp -DYAC68K_EXPECT_TEST_SETJMP_HEADER"
           cmake --build build-setjmp --parallel
           (cd build-setjmp && ctest --no-tests=error --output-on-failure)
+
+  # The 68010 under AddressSanitizer and UndefinedBehaviorSanitizer: frames that a program can change
+  sanitizers-68010:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S . -B build-san -DCMAKE_BUILD_TYPE=RelWithDebInfo -DYAC68K_WITH_68010=ON \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+          cmake --build build-san --parallel --target yac68k_m68010_random_frame_test yac68k_m68010_test \
+            yac68k_m68010_continuation_test
+      - name: Test
+        run: |
+          build-san/yac68k_m68010_random_frame_test 100000 100000
+          build-san/yac68k_m68010_test
+      - name: Continuation after a bus error
+        # The exhaustive test takes more than the job may under the sanitizers on arm (about 0.6 ms a run there):
+        # MOVEM to -(An) and (An), MOVES, and RTE/RTD/RTR only (the job "sanitizers" runs other parts), in parallel.
+        # xargs fails when one of them does
+        run: |
+          printf '%s\n' '48a0 48a7' '48a8 48d7' '48d8 48e7' '48e8 48ff' '0e00 0e3f' '0e40 0e7f' '0e80 0ebf' '0ec0 0eff' \
+            '4e70 4e7f' | xargs -P 4 -L 1 build-san/yac68k_m68010_continuation_test
 
   # Unit tests and the SingleStepTests/m68000 comparison (docs/testing.md) with GCC and Clang on Linux amd64 and arm64,
   # and with Apple Clang on macOS arm64.
@@ -182,11 +214,12 @@ jobs:
       - name: Build
         id: build
         run: |
-          # With the 68010 and the 68020 (unless models is OFF), so that their unit tests run with most compilers and the
-          # 68000 is checked in a build with more than one model
+          # With the 68010 to the 68040 (unless models is OFF), so that their unit tests run with most compilers and
+          # the 68000 is checked in a build with more than one model
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DYAC68K_SST_DIR="$PWD/build-sst/m68000" \
             -DCMAKE_CXX_FLAGS="${{ matrix.cxxflags }}" -DYAC68K_WITH_68010=${{ matrix.models || 'ON' }} \
-            -DYAC68K_WITH_68020=${{ matrix.models || 'ON' }}
+            -DYAC68K_WITH_68020=${{ matrix.models || 'ON' }} -DYAC68K_WITH_68030=${{ matrix.models || 'ON' }} \
+            -DYAC68K_WITH_68040=${{ matrix.models || 'ON' }}
           cmake --build build --parallel
       - name: Unit tests
         run: |
@@ -279,7 +312,8 @@ jobs:
         run: |
           flags="-O1 -fsanitize=address,undefined,local-bounds -fno-sanitize-recover=all -fno-omit-frame-pointer"
           cmake -S . -B build -DCMAKE_CXX_COMPILER=clang++-18 -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_CXX_FLAGS=$flags" \
-            -DYAC68K_SST_DIR="$PWD/build-sst/m68000" -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON
+            -DYAC68K_SST_DIR="$PWD/build-sst/m68000" -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON \
+            -DYAC68K_WITH_68030=ON -DYAC68K_WITH_68040=ON
           cmake --build build --parallel
       - name: Test
         env:
@@ -304,7 +338,7 @@ jobs:
   coverage:
     name: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && 'coverage (gaps allowed)' || 'coverage' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Install LLVM 18
@@ -363,7 +397,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build
         run: |
-          cmake -S . -B build ${{ matrix.toolset }} -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON
+          cmake -S . -B build ${{ matrix.toolset }} -DYAC68K_WITH_68010=ON -DYAC68K_WITH_68020=ON \
+            -DYAC68K_WITH_68030=ON -DYAC68K_WITH_68040=ON
           cmake --build build --config Release --parallel
       - name: Test
         run: |
@@ -392,7 +427,7 @@ jobs:
 
   # Required check for branch protection, together with "coverage": fails unless every job above succeeded.
   ci-ok:
-    needs: [build, sst, fpu-oracle, sanitizers, coverage, windows]
+    needs: [build, sanitizers-68010, sst, fpu-oracle, sanitizers, coverage, windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15
