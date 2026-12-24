@@ -4284,7 +4284,7 @@
 @ m68060/mmu_test
 
 [MC68060 access error: TAS and CAS are translated again under the lock]
-- if (!(MODEL == 6 && busLocked_)) if (const uint8_t why
+- if (!(MODEL == 6 && busLocked_ && addr == unit060_->lockedAddr_)) if (const uint8_t why
 + if (const uint8_t why
 @ m68060/mmu_test
 
@@ -4531,3 +4531,22 @@
 - if (MODEL >= 4) return bkpt040(op);
 + if (MODEL == 4) return bkpt040(op);
 @ m68060/exceptions_test
+
+[MC68060 MMU: the second read of CAS2 is at the address of the first one]
+- if (!(MODEL == 6 && busLocked_ && addr == unit060_->lockedAddr_))
++ if (!(MODEL == 6 && busLocked_))
+@ m68060/mmu_test
+
+[MC68060 MMU: the writes of CAS2 are both at the second operand]
+- if (!busLocked_ || addr != unit060_->lockedAddr_)
++ if (!busLocked_)
+@ m68060/mmu_test
+
+[MC68060 access error: the address of the extension word]
+- if (fslw & FSLW_IO) addr = frameInstr_;
+@ m68060/mmu_test
+
+[MC68060 access error: RW = 11 only for locked accesses]
+- if (MODEL != 6 || (undo040_ & (UNDO_REGISTERS | UNDO_SYSTEM | UNDO_POINTER)) != UNDO_REGISTERS) return false;
++ if (!busLocked_) return false;
+@ m68060/mmu_test

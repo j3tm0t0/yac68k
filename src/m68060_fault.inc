@@ -79,7 +79,7 @@ template <int MODEL> bool Core<MODEL>::modified060(uint32_t addr) const {
 // For writeSlow040(): both pages of the operand are translated before its first bus cycle
 template <int MODEL> void Core<MODEL>::writeSlow060(uint32_t addr, uint32_t v, int size, int fc, bool fast) {
     noteAccess040(addr, size, v, fc, true);
-    if (!busLocked_) // TAS and CAS: checkLocked040() has done it
+    if (!busLocked_ || addr != unit060_->lockedAddr_) // of TAS and CAS checkLocked040() has done it
         if (const uint8_t why = locate040(addr, size, fc, true)) atcFault040(why);
     const M68060Unit& u = *unit060_;
     const int rest = size - u.firstPart_;
@@ -153,7 +153,8 @@ template <int MODEL> void Core<MODEL>::accessError060(uint32_t pc, uint32_t addr
 template <int MODEL> void Core<MODEL>::restart060() {
     const M68060Unit& u = *unit060_;
     const uint32_t fslw = faultStatus060();
-    // An extension word is reported with the address of the first word (UM60 8-22), a bit field with that of the field
+    // The address is the operand's, "regardless of which bus cycle actually faulted", and for an extension word that of
+    // the opword (UM60 8-22, 8.4.4.2); MA says that it was a later bus cycle or an extension word
     uint32_t addr = u.access_.addr;
     if (fslw & FSLW_IO) addr = frameInstr_;
     else if (undo040_ & UNDO_FIELD) addr = u.fieldAddr_;
