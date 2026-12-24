@@ -195,7 +195,9 @@ tests/coverage/run.sh build-sst/m68000
 
 `tests/coverage/gaps.txt` lists what is not covered, with the reason for each gap. CI fails when something is not
 covered that the file does not list, and also when a listed gap is covered or gone; the summary shows what to add or
-remove. The result depends on the LLVM version: the list is for LLVM 18 (`clang-18` and
+remove. For a pull request into another branch than main the job is named `coverage (gaps allowed)` and only warns: the
+branch above may close the gap. main requires the check `coverage`, and a change of the base to main starts no new run: push
+again then. The result depends on the LLVM version: the list is for LLVM 18 (`clang-18` and
 `llvm-18` of Ubuntu 24.04).
 
 - Lines and branches of a template are counted once, as covered if any instantiation covers them. The opcode count
