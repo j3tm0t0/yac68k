@@ -79,11 +79,12 @@ template <int MODEL> void Core<MODEL>::fpOwnException060(int format, int vector,
 // A bus error during the store of an FMOVE or FMOVEM to memory, the read of FMOVEM, or the exception of the instruction
 // itself: the FPU is as before the instruction, which starts again
 template <int MODEL> void Core<MODEL>::fpUndo060() {
-    if (fpu060_->undo_) fpu060_->calls_->undoStore(*fpu060_);
+    if (hasFp060() && fpu060_->undo_) fpu060_->calls_->undoStore(*fpu060_);
 }
 
-// PCR.DFP (UM60 3-5)
-template <int MODEL> bool Core<MODEL>::fpDisabled060() const { return (unit060_->pcr_ & 2) != 0; }
+// PCR.DFP (UM60 3-5). The MC68LC060 and MC68EC060 have no FPU, and take the same exception for every FP instruction
+// (UM60 1-3, 8-9); there DFP can be written and read, and has no effect (a choice)
+template <int MODEL> bool Core<MODEL>::fpDisabled060() const { return !hasFp060() || (unit060_->pcr_ & 2) != 0; }
 
 // ---------------------------------------------------------------- operands
 
@@ -110,6 +111,21 @@ template <int MODEL> void Core<MODEL>::fpDisabledTrap060(uint16_t op, int len, b
     fpException060(4, 11, pc_ + 2, addr);
 }
 
+// An instruction of the general type with the FPU disabled, or without an FPU. It is known by its command word without
+// the FPU (fpOperand040(), the instructions of the MC68881 and the MC68040, which the 68060 recognizes: UM60 8-9), so
+// that the 68LC060 and 68EC060 need no FPU object and a disabled FPU is not asked
+template <int MODEL> void Core<MODEL>::fpDisabledGeneral060(uint16_t op) {
+    useWord(pc_ + 2);
+    const uint16_t word = irc_;
+    int modes;
+    const int len = fpOperand040(word, modes);
+    if (len < 0 || (len && !(copEaBit(op) & modes))) return opLineF(op);
+    readExt();
+    // In extended precision: FMOVEM of FP registers (len is 12 for it), and FMOVE.X
+    const int opclass = word >> 13;
+    fpDisabledTrap060(op, len, opclass >= 6 || ((opclass == 2 || opclass == 3) && (word >> 10 & 7) == 2));
+}
+
 // Takes the exception of an earlier instruction, before this one has done anything. False if there is none
 template <int MODEL> bool Core<MODEL>::fpPending060() {
     const int vector = fpu060_->calls_->pendingException(*fpu060_);
@@ -119,15 +135,9 @@ template <int MODEL> bool Core<MODEL>::fpPending060() {
 
 // ---------------------------------------------------------------- instructions
 
-// Whether an operand of this command is in extended precision (or FP registers), for the address in frame $4
-static inline bool fpExtended060(const fpu::Command& c) {
-    if (c.transfer == fpu::kRegistersIn || c.transfer == fpu::kRegistersOut) return true;
-    const int opclass = c.word >> 13;
-    return (opclass == 2 || opclass == 3) && (c.word >> 10 & 7) == 2;
-}
-
 // The general type (PRM 5-1): arithmetic, FMOVE, FMOVECR, and FMOVE and FMOVEM of control and FP registers
 template <int MODEL> void Core<MODEL>::opFpGeneral060(uint16_t op) {
+    if (fpDisabled060()) return fpDisabledGeneral060(op);
     M68060Fpu& f = *fpu060_;
     useWord(pc_ + 2);
     const uint16_t word = irc_;
@@ -137,10 +147,6 @@ template <int MODEL> void Core<MODEL>::opFpGeneral060(uint16_t op) {
     if (c.length) { // without an operand the bits of the addressing mode are ignored (a choice, as on the 68040)
         const int extra = !list ? 0 : c.transfer == fpu::kRegistersIn ? CEA_PI : CEA_PD;
         if (!(copEaBit(op) & (copEaClass(c.ea) | extra))) return opLineF(op);
-    }
-    if (fpDisabled060()) {
-        readExt();
-        return fpDisabledTrap060(op, list ? 12 : c.length, fpExtended060(c));
     }
     if (fpPending060()) return;
     if (f.calls_->unimplementedAddress(c, MODE == 7 && REG == 4))

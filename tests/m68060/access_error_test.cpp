@@ -267,7 +267,7 @@ void testEveryAccess(bool buffered, bool supervisor, bool caches) {
                 }
                 if (fslw & kSbe) {
                     n.lost++;
-                    check("SBE only for buffered writes of the instruction", buffered && operand && a.write, 1);
+                    check("SBE only for buffered writes of the instruction", buffered && operand && a.write && !locked, 1);
                     if (want.pc == Tester::handler(3)) { // an odd target after a push
                         n.discarded++;
                     } else {
@@ -334,7 +334,7 @@ void testEveryAccess(bool buffered, bool supervisor, bool caches) {
 
 // One instruction with one failing address
 void once(const char* name, std::vector<uint32_t> words, uint32_t device, uint32_t a0, bool done, uint32_t address,
-          uint32_t fslw) {
+          uint32_t fslw, bool writesOnly = false) {
     NAME("%s", name);
     t.clear();
     t.code(words);
@@ -342,6 +342,7 @@ void once(const char* name, std::vector<uint32_t> words, uint32_t device, uint32
     t.r.a[1] = kData + 0x100;
     t.r.d[1] = 0x11223344;
     t.bus.device[0] = device;
+    t.bus.writesOnly = writesOnly;
     t.start();
     const m68k::Registers now = t.step();
     t.frame(now, done ? now.sr : 0x2700u, done ? kCode + 2 * (uint32_t)words.size() : kCode, address, fslw);
@@ -410,6 +411,12 @@ void testStatus() {
     }
     t.control(esb);
     once("TAS (A0), ESB", {0x4ad0}, d, d, false, d, kLk | kRead | kWrite | tm(5) | kRe);
+    // Locked writes do not use the store buffer (UM 5-5). CAS writes, as D0 and the operand are 0
+    const uint32_t locked = kLk | kRead | kWrite | tm(5) | kWe;
+    once("TAS (A0), ESB, the write", {0x4ad0}, d, d, false, d, locked, true);
+    once("CAS.B D0,D1,(A0), ESB, the write", {0x0ad0, 0x0040}, d, d, false, d, locked, true);
+    once("CAS.W D0,D1,(A0), ESB, the write", {0x0cd0, 0x0040}, d, d, false, d, locked | kWord, true);
+    once("CAS.L D0,D1,(A0), ESB, the write", {0x0ed0, 0x0040}, d, d, false, d, locked | kLong, true);
 }
 
 // Operands of the FPU. A double precision operand is one access with SIZE = 11 (UM 8-23) and the address of its first
@@ -621,7 +628,7 @@ void testStoreBuffer() {
             t.step();
             check("step() is left", 0, 1);
         }
-        check("the push was tried", !t.bus.log.empty() && t.bus.log[t.bus.log.size() - 2].address == kStack - 4, 1);
+        check("the push was tried", t.bus.log.size() >= 2 && t.bus.log[t.bus.log.size() - 2].address == kStack - 4, 1);
         t.bus.leave = t.bus.device[0] = kNone;
         t.code({0x4e71, 0x4e71});
         if (how == 0) t.cpu.reset();
@@ -632,27 +639,67 @@ void testStoreBuffer() {
         check("SSP", now.ssp, kStack);
     }
 
-    // The same from the callback of a write: a bus error after that is one of the next instruction
-    for (int how = 0; how < 2; how++) {
-        NAME("a write that leaves step(), then %s", how ? "setRegisters()" : "reset()");
+    // The same from the callback of a write. A bus error after that does not belong to the write: tried before the first
+    // fetch, as each fetch ends the write's part anyway
+    for (int how = 0; how < 4; how++) {
+        static const char* const names[] = {"reset()", "setRegisters()", "loadState()", "setModel()"};
+        NAME("a write that leaves step(), then %s", names[how]);
         t.clear();
         t.control(esb);
         t.bus.put(4, 4, kCode);
-        t.code({0x2081});
-        t.r.a[0] = t.bus.leave = kData;
+        t.code({0x2010, 0x4e71}); // MOVE.L (A0),D0
+        t.r.a[0] = kData;
+        t.start();
+        t.cpu.saveState(state);
+        t.code({0x2081, 0x4e71});
+        t.bus.leave = kData;
         t.start();
         if (!setjmp(t.bus.out_)) {
             t.step();
             check("step() is left", 0, 1);
         }
         t.bus.leave = kNone;
-        t.code({0x2038, 0x0040}); // MOVE.L ($40).W,D0
-        t.bus.device[0] = 0x40;
-        if (how == 0) t.cpu.reset();
-        else t.start();
+        t.bus.device[0] = how == 0 ? 0 : kData;
+        t.code({0x2010, 0x4e71});
+        if (how == 0) { // the vector of the SSP
+            t.cpu.reset();
+            check("halted", t.cpu.halted(), 1);
+            t.bus.device[0] = kNone;
+            t.cpu.reset();
+            continue;
+        }
+        if (how == 3) { // it keeps the registers: the write comes again, on the 68000
+            check("setModel()", t.cpu.setModel(m68k::Model::M68000), 1);
+            now = t.step();
+            check("bus error of the 68000", now.pc, Tester::handler(2));
+            check("its frame", now.ssp, kStack - 14);
+            check("setModel()", t.cpu.setModel(m68k::Model::M68060), 1);
+            continue;
+        }
+        if (how == 1) t.start();
+        if (how == 2) check("loadState()", t.cpu.loadState(state), 1);
         now = t.step();
-        t.frame(now, now.sr, kCode, 0x40, kRead | kLong | tm(5) | kRe);
+        t.frame(now, 0x2700, kCode, kData, kRead | kLong | tm(5) | kRe);
     }
+
+    NAME("half of a write is lost, the other half leaves step(), then setModel()");
+    t.clear();
+    t.control(esb);
+    t.code({0x2081, 0x4e71});
+    t.r.a[0] = kData + 2;
+    t.bus.device[0] = kData + 2;
+    t.bus.leave = kData + 4;
+    t.start();
+    if (!setjmp(t.bus.out_)) {
+        t.step();
+        check("step() is left", 0, 1);
+    }
+    t.bus.device[0] = t.bus.leave = kNone;
+    check("setModel()", t.cpu.setModel(m68k::Model::M68000), 1);
+    check("setModel()", t.cpu.setModel(m68k::Model::M68060), 1);
+    now = t.step(); // the write comes again
+    check("PC", now.pc, kCode + 2);
+    check("SSP", now.ssp, kStack);
 
     NAME("a bus error on the frame of the access error of a lost write");
     t.control(esb);
