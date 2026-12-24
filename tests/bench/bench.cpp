@@ -247,11 +247,13 @@ int fixedWork(const char* mode, double mcycles, m68k::Model model) {
 
 int main(int argc, char** argv) {
     m68k::Model model = m68k::Model::M68000;
-    if (argc > 1 && parseModel(argv[argc - 1], model, gCache)) {
-        argc--;
-    } else if (argc > (argc > 1 && strcmp(argv[1], "fixed") == 0 ? 4 : 2)) {
-        fprintf(stderr, "unknown model %s: 68000, 68010, 68020 or 68020c\n", argv[argc - 1]);
-        return 2;
+    if (argc > 1 && parseModel(argv[argc - 1], model, gCache)) argc--;
+    for (int i = 1; i < argc; i++) {
+        // a model name that this program does not know (not a number of seconds or cycles)
+        if (strncmp(argv[i], "680", 3) == 0 || i > (strcmp(argv[1], "fixed") == 0 ? 3 : 1)) {
+            fprintf(stderr, "unknown model %s: 68000, 68010, 68020 or 68020c\n", argv[i]);
+            return 2;
+        }
     }
     if (argc > 1 && strcmp(argv[1], "fixed") == 0)
         return fixedWork(argc > 2 ? argv[2] : "bus", argc > 3 ? atof(argv[3]) : 300, model);
