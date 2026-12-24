@@ -15,6 +15,7 @@
 //   takes the mark's $A at the end of the step.
 // - MOVEM that loads A7 in a run by RTE with two marks: a third failed fetch after A7.
 // - Nested RTE of $B, a trace, and a failed fetch of the trace handler: RTE's time once.
+// - A mark behind the PC, from 24 to 32 address bits.
 #include <stdio.h>
 #include <string.h>
 
@@ -685,6 +686,24 @@ void testNestedRteTrace() {
     check(name, "the failed fetch's clocks, nested", (uint32_t)(twoFail - two), (uint32_t)(oneFail - one));
 }
 
+// A halted 68EC020 with a mark behind its PC (loadState() takes any mark when halted), then a change to the 68030:
+// the mark's address is the PC's less the distance in 24 bits, across bit 24 ($00FFFFF8 below the PC $01000004)
+void testHaltedMarkBehind() {
+    const char* name = "a mark behind the PC to 32 address bits";
+    if (!Cpu::modelAvailable(Model::M68EC020) || !Cpu::modelAvailable(Model::M68030)) return;
+    setup({0x4e71});
+    if (!expect(name, "68EC020", cpu.setModel(Model::M68EC020))) return;
+    CpuState st;
+    cpu.saveState(st);
+    st.pc = 0x01000004;
+    st.halted = true;
+    st.failedFetch = 0x00fffffb; // $FFFFF8 on its bus, supervisor program
+    if (!expect(name, "loadState()", cpu.loadState(st))) return;
+    if (!expect(name, "68030", cpu.setModel(Model::M68030))) return;
+    cpu.saveState(st);
+    check(name, "the mark", st.failedFetch, 0x00fffffb);
+}
+
 int main() {
     gcpu = &cpu;
     if (!Cpu::modelAvailable(Model::M68020)) {
@@ -706,6 +725,7 @@ int main() {
     testCopWaitWithMark(true);
     testMovemA7ThirdMark();
     testNestedRteTrace();
+    testHaltedMarkBehind();
     printf("m68020 fault_gaps_test: %s (%d cases, %d failures)\n", fails ? "FAIL" : "PASS", cases, fails);
     return fails != 0;
 }
