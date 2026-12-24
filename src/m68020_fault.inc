@@ -584,6 +584,9 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     const bool locked = data && opLock_ != 0xffff;
     const uint16_t lock = opLock_;
     keepMovem020();
+    // Stage C, the word after the first, of a long word whose fetch failed, and not used yet: RC without FC
+    // (UM30 8-28: "a fault occurred during a prefetch for the corresponding stage"), so that RTE fetches it again
+    const bool noStageC = !used && pfMarked020(instrPc_ + 2, (startSR() & 0x2000) ? 6 : 2);
     clearFaults020();
     updateAttention();
     // Operands of a replay (RTE of $B) not given yet: completed, after those of this run
@@ -665,6 +668,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     } else if (inInstr) {
         ssw |= 0xa000; // FC, RC: an instruction fetch (run again by the rerun)
     }
+    if (noStageC) ssw |= 0x2000;
     uint32_t out = (data || cir) && opWrite_ ? opValue_ & bytesMask(rest) : 0;
     // An instruction fetch in a run by RTE of $B that had not reached the faulted operand of that frame: the new frame
     // keeps it (DF set: it is made again; clear: the handler did it), so that RTE of this one does the same
@@ -683,7 +687,7 @@ template <int MODEL> void Core<MODEL>::fault020(int vector, uint32_t addr, bool 
     // Bit 9: kind 1, the trace exception, taken again by RTE (+$30: the address of the traced instruction)
     w[0x08 / 2] = (uint16_t)(kind | (data || carry ? 8 : 0) | (kind == 4 ? movemDone_ << 4 : 0) | (inTrace ? 0x200 : 0));
     w[0x0a / 2] = ssw;
-    w[0x0c / 2] = used ? 0 : snapIrc_; // stage C: the word after the first, as at the start; a failed word: 0
+    w[0x0c / 2] = used || noStageC ? 0 : snapIrc_; // stage C: the word after the first, as at the start; failed: 0
     w[0x10 / 2] = (uint16_t)((carry ? faultAddr_ : faultAddr) >> 16);
     w[0x12 / 2] = (uint16_t)(carry ? faultAddr_ : faultAddr);
     w[0x14 / 2] = (uint16_t)(instr >> 16);

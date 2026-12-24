@@ -7396,3 +7396,13 @@
 + copDialog_ = false;
 + jumpVector(handler);
 @ m68020/fault_sweep_test
+
+[68020 faults: a data fault stacks a failed stage C as valid]
+- if (noStageC) ssw |= 0x2000;
++ (void)noStageC;
+@ m68020/fault_test
+
+[68020 faults: a failed stage C behind a data fault is looked for in supervisor space only]
+- (startSR() & 0x2000) ? 6 : 2);
++ 6);
+@ m68020/fault_test
