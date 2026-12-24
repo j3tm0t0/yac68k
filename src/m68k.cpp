@@ -360,6 +360,24 @@ bool Cpu::saveCache040State(Cache040State&) const { return false; }
 bool Cpu::loadCache040State(const Cache040State&) { return false; }
 #endif
 
+// The MMUs of the 68060
+#ifdef YAC68K_WITH_68060
+bool Cpu::saveMmu060State(Mmu060State& s) const {
+    if (!detail::CpuCore::is060(core()->model_)) return false;
+    core()->saveMmu060State(s);
+    return true;
+}
+
+bool Cpu::loadMmu060State(const Mmu060State& s) {
+    if (!detail::CpuCore::is060(core()->model_) || !core()->validMmu060State(s)) return false;
+    core()->assignMmu060State(s);
+    return true;
+}
+#else
+bool Cpu::saveMmu060State(Mmu060State&) const { return false; }
+bool Cpu::loadMmu060State(const Mmu060State&) { return false; }
+#endif
+
 bool Cpu::translate(uint32_t logical, int fc, bool write, Translation& t) const {
     t.physical = logical & core()->addrMask_;
     t.fault = TranslationFault::None;
@@ -373,6 +391,9 @@ bool Cpu::translate(uint32_t logical, int fc, bool write, Translation& t) const 
 #endif
 #ifdef YAC68K_WITH_68040
     else if (detail::CpuCore::is040(core()->model_)) coreAs<4>(storage_)->translateOnly040(logical, fc, write, t);
+#endif
+#ifdef YAC68K_WITH_68060
+    else if (detail::CpuCore::is060(core()->model_)) coreAs<6>(storage_)->translateOnly040(logical, fc, write, t);
 #endif
     (void)write;
     return t.fault == TranslationFault::None;
