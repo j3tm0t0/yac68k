@@ -3764,6 +3764,16 @@
 + if (MODEL >= 4 && failedFetch_) needOpcode040();
 @ m68040/access_error_test
 
+[MC68060: an opcode whose fetch failed on the 68040 is run]
+- if (MODEL >= 4 && failedFetch_ && !stopped_) needOpcode040();
++ if (MODEL == 4 && failedFetch_ && !stopped_) needOpcode040();
+@ m68060/state_test
+
+[MC68060: an extension word whose fetch failed on the 68040 is used]
+- if (MODEL >= 4 && failedFetch_) needWord040(addr);
++ if (MODEL == 4 && failedFetch_) needWord040(addr);
+@ m68060/state_test
+
 [MC68040 access error: another model fetches behind STOP]
 - if (!stopped_) {
 - setFaultPc(pc_);
