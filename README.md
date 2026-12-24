@@ -777,11 +777,11 @@ bool start040(m68k::Cpu& cpu) {
   adds 3 clocks and its wait states. A line fill or a push counts as its four or fewer bus cycles. The design is in
   #17.
 
-The 68060 is at its start (#18); for now it runs as the 68040 above without its caches and FPU, with the
-differences below (M68060 User's Manual, "UM60"). As for the 68040, the program supplies two objects:
+The 68060 is at its start (#18); for now it runs as the 68040 above without its FPU, with the differences
+below (M68060 User's Manual, "UM60"). As for the 68040, the program supplies two objects:
 
 ```cpp
-#include "yac68k/m68060.h"     // M68060Unit: the MMU registers, BUSCR and PCR
+#include "yac68k/m68060.h"     // M68060Unit: the MMUs, the caches (about 22 KB), BUSCR, PCR
 #include "yac68k/m68060_fpu.h" // M68060Fpu: the floating-point unit (empty so far)
 
 static m68k::M68060Unit unit; // each Cpu needs its own two objects
@@ -832,6 +832,39 @@ bool start060(m68k::Cpu& cpu) {
   - As after MOVEC to an MMU register and PFLUSH on the 68040, the next words are fetched again after MOVEC to TC, a
     transparent translation register, URP or SRP.
   - `setMmu060Registers()` also flushes both ATCs, as `setMmu040Registers()` does. The ATCs are not saved yet.
+- Caches (UM60 section 5) as on the 68040, but 8 Kbytes each, with these differences:
+  - One dirty bit for a line: a push always writes 16 bytes.
+  - A write-through access, a read too, that hits a dirty line pushes it first; the line stays valid (UM60 5-10).
+  - With NAD or NAI in the CACR a miss makes no line. DPI: CPUSH leaves the lines of the data cache valid. EBC is kept,
+    CABC and CUBC do nothing: there is no branch cache, which programs could tell only by the time.
+  - The lines of TAS and CAS are pushed before the lock. While L in the BUSCR is set, every operand goes past the data
+    cache as those of TAS and CAS do (UM60 5-5).
+  - The table searches go past the data cache, so the tables must not be in copyback pages (UM60 5-9, 8-26).
+  - A line of instructions is read from the long word on that is needed.
+
+  Choices:
+  - The replacement counters step as on the 68040; the manual says only "pseudo round-robin" (UM60 5-4).
+  - Half a cache (FOC, FIC) uses the first 64 of the 128 sets. A change of these bits flushes nothing. CINV and CPUSH
+    work on all lines, also on those that no access finds with this bit.
+  - MOVE16 reads a dirty line from the cache without a push, also on a write-through page (UM60 5-9).
+  - CPUSH lets no interrupt in (on the chip it may, UM60 5-7).
+- The store buffer (ESB in the CACR) and the push buffer have no effect but on bus errors, as the chip empties them
+  before every other bus access (UM60 5-14). A write is buffered with ESB set, unless its page is noncachable precise or
+  the operand locked. A bus error on a buffered write or on a push comes after the instruction (UM60 8-27, 8-28): the
+  frame has the PC of the next one and SBE or PBE, the write is lost, and no trace exception follows. The other bus
+  cycles of a misaligned write are done, those of a push are not. Choices:
+  - A copyback write that goes to memory, as with the data cache off, is buffered too (8-27 counts copyback to the
+    imprecise modes; 5-6 names only write-through and noncachable imprecise). MOVES with function code 0, 3, 4 or 7 is
+    not.
+  - The write of MOVE16 goes through the push buffer (8-27): PBE, with ESB clear too, unless the page is noncachable
+    precise.
+  - Only the first error is in the frame, with both bits if there was one of each kind. WE is set too. For a push, SIZE
+    is 11, TT and TM are 0, and the address is the physical one of the line ("meaningless", 8-28). The line is then as
+    after a push without an error.
+  - If a later access of the same instruction fails, or its target is odd, the frame describes the first write, but has
+    the instruction's own PC: it starts again.
+  - The writes of exception processing are not buffered. After a bus error on a push in it the exception comes again.
+  - A copyback write whose line cannot be read has RE and RW = 01 (or 11), and the instruction starts again.
 - Exceptions (UM60 section 8):
   - RTE takes formats $0, $2, $3 and $4. All others are format errors. An odd PC in the frame is an address error
     with the PC of the RTE.
@@ -840,8 +873,9 @@ bool start060(m68k::Cpu& cpu) {
   - An address error is as on the 68040: frame $2 with the PC of the instruction and the address with bit 0 cleared.
   - An access error (a bus error or a fault of the MMU) writes frame $4 with the logical address and the fault status
     long word (UM60 8-21 to 8-24). The registers and the condition codes are those of before the instruction, which
-    starts again after RTE. BPE and SBE are never set (no branch cache; buffered writes: #193). Choices:
-    - LK is also set for a bus error in a table search (TWE). TTR is set for each fault of an access that a
+    starts again after RTE. BPE is never set (no
+    branch cache). SBE and PBE: above. Choices:
+    - LK is also set for a bus error in a table search (TWE), and while L in the BUSCR is set. TTR is set for each fault of an access that a
       transparent translation register matched.
     - RW is 11 for each instruction that reads an operand and writes it back, also for the fault of the write.
     - MA is set for a fault on the second page, in a later bus cycle of the operand, and for an extension word, whose
@@ -850,13 +884,12 @@ bool start060(m68k::Cpu& cpu) {
     - An exception whose frame or vector fails comes again after RTE, but not a trace exception.
   - No trace exception follows an exception of group 2 or 3 that the traced instruction takes (UM60 8-11).
 - Line F: PFLUSH, PLPAR, PLPAW, CINV and CPUSH with a scope other than 00, FSAVE and FRESTORE are privilege violations
-  in user mode; the last four are line F exceptions otherwise until they exist. PTEST is a line F exception (UM60 8-9; a choice, as
+  in user mode; the last two are line F exceptions otherwise until they exist. PTEST is a line F exception (UM60 8-9; a choice, as
   11-4 calls it an illegal instruction), and so are CINV and CPUSH with scope 00 (a choice: D-12 says "illegal
-  instruction trap"). MOVE16, LPSTOP and the other FP instructions are line F exceptions until they exist.
+  instruction trap"). LPSTOP and the other FP instructions are line F exceptions until they exist.
 - BKPT, MOVES, CAS without a match and an odd branch target are as on the 68040.
-- Not yet: the instructions that the 68060 leaves to software (vector 61; #187), LPSTOP, the FPU, access
-  errors of buffered writes (#193), the caches, the 68060 timing (the times of the 68020 for now) and the MC68LC060 and
-  MC68EC060. The design is in #18.
+- Not yet: the instructions that the 68060 leaves to software (vector 61; #187), LPSTOP, the FPU,
+  saving the caches, the 68060 timing (the times of the 68020 for now) and the MC68LC060 and MC68EC060. The design is in #18.
 
 ### Running: reset(), step() and run()
 

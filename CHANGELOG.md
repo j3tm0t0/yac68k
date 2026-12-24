@@ -9,6 +9,11 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- 68060 caches: 8 Kbytes each for instructions and data, with one dirty bit for a line, the bits of the CACR (NAD, NAI,
+  DPI, FOC, FIC), CINV, CPUSH and MOVE16. A bus error on a push or on a write through the store buffer (ESB) is an
+  access error after the instruction, with PBE or SBE. `Cpu::hasDirtyCacheLines()` covers the 68060, and `loadState()`
+  empties its caches. `sizeof(M68060Unit)` grows to about 22 KB; `sizeof(Cpu)` does not change
+  ([README](README.md#cpu-model), #194).
 - 68060 address translation: the transparent translation registers, both ATCs (NAD, NAI, FOTC, FITC), the default
   attributes of TC, the table search on the bus, PFLUSH, PLPAR and PLPAW. A page fault or a bus error is an access error
   with frame $4 and the fault status long word, and the instruction starts again after RTE. `setMmu060Registers()`

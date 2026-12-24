@@ -359,11 +359,9 @@ const ModelForm kLaterForms[] = {
     {{"PTESTR", 0xfff8, 0xf568, nullptr}, M68040, INSTRUCTION, 0},
     {{"PLPAW", 0xfff8, 0xf588, nullptr}, M68060, INSTRUCTION, 0},
     {{"PLPAR", 0xfff8, 0xf5c8, nullptr}, M68060, INSTRUCTION, 0},
-    // MOVE16 (PRM 4-128): pending #194 on the 68060
-    {{"MOVE16 (xxx).L", 0xffe0, 0xf600, nullptr}, M68040, INSTRUCTION, 0},
-    {{"MOVE16 (xxx).L", 0xffe0, 0xf600, nullptr}, M68060, PENDING, 0},
-    {{"MOVE16 (Ax)+,(Ay)+", 0xfff8, 0xf620, nullptr}, M68040, INSTRUCTION, 0},
-    {{"MOVE16 (Ax)+,(Ay)+", 0xfff8, 0xf620, nullptr}, M68060, PENDING, 0},
+    // MOVE16 (PRM 4-128)
+    {{"MOVE16 (xxx).L", 0xffe0, 0xf600, nullptr}, FROM_68040, INSTRUCTION, 0},
+    {{"MOVE16 (Ax)+,(Ay)+", 0xfff8, 0xf620, nullptr}, FROM_68040, INSTRUCTION, 0},
     // LPSTOP (UM60 D-19): pending #187. Its second word is $01C0
     {{"LPSTOP", 0xffff, 0xf800, nullptr}, M68060, PENDING, 0},
 };

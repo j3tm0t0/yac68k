@@ -3730,8 +3730,8 @@
 
 [MC68040 caches: an instruction line fill takes the time of data cycles]
 - t020_.fetching = true;
-- allocate040(1, old, pa & ~7u, fc, true);
-+ allocate040(1, old, pa & ~7u, fc, true);
+- allocate040(1, old, MODEL == 6 ? pa : pa & ~7u, fc, true);
++ allocate040(1, old, MODEL == 6 ? pa : pa & ~7u, fc, true);
 @ m68040/cache_test
 
 [MC68040 caches: a failed push has no address in write-back 1]
@@ -3767,7 +3767,7 @@
 @ m68040/cache_test
 
 [MC68040 caches: a noncachable hit leaves the line]
-- unit040_->cacheTag_[0][i] = 0;
+- unit().cacheTag_[0][i] = 0;
 - return tryPush040();
 + return tryPush040();
 @ m68040/cache_test
@@ -3783,7 +3783,7 @@
 @ m68040/cache_test
 
 [MC68040 caches: an instruction line starts at the long word]
-- allocate040(1, old, pa & ~7u, fc, true);
+- allocate040(1, old, MODEL == 6 ? pa : pa & ~7u, fc, true);
 + allocate040(1, old, pa, fc, true);
 @ m68040/cache_test
 
@@ -3817,13 +3817,21 @@
 @ m68040/cache_test
 
 [MC68040 caches: any bus error of a fill is one of the operand]
-- if (u.fillCount_ < ((int)(at & 3) + n + 3) >> 2) group0(2, u.access_.addr, false, fc);
-+ if (!kept && u.fillCount_ < 4) group0(2, u.access_.addr, false, fc);
+- if (u.fillCount_ < ((int)(at & 3) + n + 3) >> 2) {
+- if (MODEL == 6) fillFault060(pa);
+- group0(
++ if (!kept && u.fillCount_ < 4) {
++ if (MODEL == 6) fillFault060(pa);
++ group0(
 @ m68040/cache_test
 
 [MC68040 caches: the second long word of an operand is not checked]
-- if (u.fillCount_ < ((int)(at & 3) + n + 3) >> 2) group0(2, u.access_.addr, false, fc);
-+ if (u.fillCount_ < 1) group0(2, u.access_.addr, false, fc);
+- if (u.fillCount_ < ((int)(at & 3) + n + 3) >> 2) {
+- if (MODEL == 6) fillFault060(pa);
+- group0(
++ if (u.fillCount_ < 1) {
++ if (MODEL == 6) fillFault060(pa);
++ group0(
 @ m68040/cache_test
 
 [MC68040 caches: a copyback write ignores the bus error of its long word]
@@ -3832,7 +3840,7 @@
 @ m68040/cache_test
 
 [MC68040 caches: a locked read hits]
-- if (mode >= M68040Unit::NONCACHABLE || busLocked_) {
+- if (mode >= M68040Unit::NONCACHABLE || locked040()) {
 - if (i >= 0 && !dropLine040(i)) pushFault040();
 + if (mode >= M68040Unit::NONCACHABLE) {
 + if (i >= 0 && !dropLine040(i)) pushFault040();
@@ -3846,26 +3854,30 @@
 @ m68040/cache_test
 
 [MC68040 caches: an exception frame makes a line]
-- const bool exception = inGroup0_ || (undo040_ & UNDO_SYSTEM);
-+ const bool exception = false;
+- const bool allocate = !exception040() &&
++ const bool allocate =
 @ m68040/cache_test
 
 [MC68040 caches: the frame of an access error makes a line]
-- const bool exception = inGroup0_ || (undo040_ & UNDO_SYSTEM);
-+ const bool exception = (undo040_ & UNDO_SYSTEM) != 0;
+- const bool allocate = !exception040() &&
++ const bool allocate = !(undo040_ & UNDO_SYSTEM) &&
 @ m68040/cache_test
 
 [MC68040 caches: a write-through hit does not change the line]
-- if (i >= 0) setLineBytes040(u.cacheData_[0][i], at, n, part);
+- } else if (i >= 0) {
+- setLineBytes040(u.cacheData_[0][i], at, n, part);
++ } else if (i >= 0) {
 @ m68040/cache_test
 
 [MC68040 caches: a copyback write does not make the line dirty]
-- u.cacheTag_[0][i] |= setLineBytes040(u.cacheData_[0][i], at, n, part);
-+ setLineBytes040(u.cacheData_[0][i], at, n, part);
+- u.cacheTag_[0][i] |= MODEL == 6 ? (uint32_t)M68040Unit::LINE_DIRTY : dirty;
++ if (MODEL == 6) u.cacheTag_[0][i] |= dirty;
 @ m68040/cache_test
 
 [MC68040 caches: a copyback write goes to memory too]
 - memory = false;
+- if (made
++ if (made
 @ m68040/cache_test
 
 [MC68040 caches: the push error of a write is lost]
@@ -3879,7 +3891,7 @@
 @ m68040/cache_test
 
 [MC68040 caches: an instruction whose long word failed runs]
-- if (u.fillCount_ <= (w & 1)) return false;
+- if (u.fillCount_ <= (MODEL == 6 ? 0 : w & 1)) return false;
 @ m68040/cache_test
 
 [MC68040 caches: a table search does not see the data cache]
@@ -4019,10 +4031,10 @@
 
 [MC68040 cache instructions: CINV and CPUSH in user mode]
 - if (!sflag_) return privilegeViolation();
-- M68040Unit& u = *unit040_;
+- Unit& u = unit();
 - const uint32_t addr = a_[op & 7];
 - const int scope
-+ M68040Unit& u = *unit040_;
++ Unit& u = unit();
 + const uint32_t addr = a_[op & 7];
 + const int scope
 @ m68040/cache_ops_test
@@ -4032,8 +4044,10 @@
 - }
 - }
 - }
+- }
 - refetch();
 + u.cacheTag_[cache][i] = 0;
++ }
 + }
 + }
 + }
@@ -4052,9 +4066,9 @@
 
 [MC68040 cache instructions: MOVE16 does not see the data cache]
 - const int i = dataCache040() ? findLine040(0, pa) : -1;
-- if (dataCache040() && mode
+- if (dataCache040() && cachable
 + const int i = -1;
-+ if (dataCache040() && mode
++ if (dataCache040() && cachable
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: MOVE16 from a noncachable page does not push]
@@ -4486,7 +4500,7 @@
 
 [MC68060: an address error stacks the odd address]
 - write<4>(sp + 8, addr & ~1u);
-- jumpVector(read<4>(vectorAddress(3)));
+- jumpVector(readVector(3));
 - faultPcSet_ = false;
 - inGroup0_ = false;
 - YAC68K_LONGJMP(abort_, 1);
@@ -4494,7 +4508,7 @@
 - 
 - // A bus error
 + write<4>(sp + 8, addr);
-+ jumpVector(read<4>(vectorAddress(3)));
++ jumpVector(readVector(3));
 + faultPcSet_ = false;
 + inGroup0_ = false;
 + YAC68K_LONGJMP(abort_, 1);
@@ -4531,3 +4545,216 @@
 - if (MODEL >= 4) return bkpt040(op);
 + if (MODEL == 4) return bkpt040(op);
 @ m68060/exceptions_test
+
+[MC68060 caches: the caches have 64 sets]
+- return (int)((pa >> 4) & (half ? 63 : 127));
++ return (int)((pa >> 4) & 63);
+@ m68060/cache_test
+
+[MC68060 caches: FOC and FIC are swapped]
+- (cacr_ & (cache ? CACR060_FIC : CACR060_FOC))
++ (cacr_ & (cache ? CACR060_FOC : CACR060_FIC))
+@ m68060/cache_test
+
+[MC68060 caches: L in the BUSCR does not lock the operands]
+- return busLocked_ || (MODEL == 6 && (unit060_->buscr_ & BUSCR_L));
++ return busLocked_;
+@ m68060/cache_test
+
+[MC68060 caches: a write-through read leaves a dirty line]
+- if (mode == M68040Unit::WRITE_THROUGH) cleanLine060(i);
+- part
++ part
+@ m68060/cache_test
+
+[MC68060 caches: a write-through write leaves a dirty line]
+- cleanLine060(i);
+- while (n > 0) {
++ while (n > 0) {
+@ m68060/cache_test
+
+[MC68060 caches: a write-through access makes a dirty line invalid]
+- unit().cacheTag_[0][i] &= ~(uint32_t)M68040Unit::LINE_DIRTY;
++ unit().cacheTag_[0][i] = 0;
+@ m68060/cache_test
+
+[MC68060 caches: one dirty bit for each long word]
+- u.cacheTag_[0][i] |= MODEL == 6 ? (uint32_t)M68040Unit::LINE_DIRTY : dirty;
++ u.cacheTag_[0][i] |= dirty;
+@ m68060/cache_test
+
+[MC68060 caches: NAD does not hold for reads]
+- if (MODEL == 6 && (cacr_ & CACR060_NAD)) allocate = false;
+@ m68060/cache_test
+
+[MC68060 caches: NAD does not hold for writes]
+- const bool allocate = !exception040() && !(MODEL == 6 && (cacr_ & CACR060_NAD));
++ const bool allocate = !exception040();
+@ m68060/cache_test
+
+[MC68060 caches: NAI is ignored]
+- if (MODEL == 6 && (cacr_ & CACR060_NAI)) return fetchPhysical040(pa, fc);
+@ m68060/cache_test
+
+[MC68060 caches: a line of instructions starts at the half-line]
+- allocate040(1, old, MODEL == 6 ? pa : pa & ~7u, fc, true);
++ allocate040(1, old, pa & ~7u, fc, true);
+@ m68060/cache_test
+
+[MC68060 caches: table searches read the data cache]
+- if (MODEL != 6 && dataCache040()) {
+- Unit& u = unit();
+- const int i = findLine040(0, pa);
+- if (locked) {
++ if (dataCache040()) {
++ Unit& u = unit();
++ const int i = findLine040(0, pa);
++ if (locked) {
+@ m68060/cache_test
+
+[MC68060 caches: table searches write the data cache]
+- if (MODEL != 6 && dataCache040()) {
+- Unit& u = unit();
+- const int i = findLine040(0, pa);
+- if (i >= 0)
++ if (dataCache040()) {
++ Unit& u = unit();
++ const int i = findLine040(0, pa);
++ if (i >= 0)
+@ m68060/cache_test
+
+[MC68060 caches: DPI is ignored]
+- const bool keep = MODEL == 6 && (cacr_ & CACR060_DPI);
++ const bool keep = false;
+@ m68060/cache_test
+
+[MC68060 caches: CINV and CPUSH of a line look into one set]
+- const int next = scope == 1 ? 256 :
++ const int next = scope == 1 ? 512 :
+@ m68060/cache_test
+
+[MC68060 caches: CINV and CPUSH are line F words]
+- if ((op & 0xff00) == 0xf400) return opCache040(op);
+@ m68060/cache_test
+
+[MC68060 caches: the fetch of a vector makes a line]
+- if (MODEL >= 4 && slow040_) return readTranslated040(
++ if (MODEL == 4 && slow040_) return readTranslated040(
+@ m68060/cache_test
+
+[MC68060 caches: the line of TAS stays in the data cache]
+- tasLine040(u.physical_[0]);
+@ m68060/cache_test
+
+[MC68060 caches: MOVE16 with L in the BUSCR reads the data cache]
+- const bool cachable = mode < M68040Unit::NONCACHABLE && !(MODEL == 6 && locked040());
++ const bool cachable = mode < M68040Unit::NONCACHABLE;
+@ m68060/cache_test
+
+[MC68060 caches: no write is buffered]
+- if (precise || !(cacr_ & CACR060_ESB)) {
++ if (true) {
+@ m68060/cache_test
+
+[MC68060 caches: writes are buffered without ESB]
+- if (precise || !(cacr_ & CACR060_ESB)) {
++ if (precise) {
+@ m68060/cache_test
+
+[MC68060 caches: writes to precise pages are buffered]
+- const bool precise = mode == Unit040::NONCACHABLE || mode == Unit040::BYPASS ||
++ const bool precise = mode == Unit040::BYPASS ||
+@ m68060/cache_test
+
+[MC68060 caches: locked writes are buffered]
+- mode == Unit040::BYPASS || locked040() || exception040();
++ mode == Unit040::BYPASS || exception040();
+@ m68060/cache_test
+
+[MC68060 caches: the frames of exceptions are buffered]
+- mode == Unit040::BYPASS || locked040() || exception040();
++ mode == Unit040::BYPASS || locked040();
+@ m68060/cache_test
+
+[MC68060 caches: a buffered write ends at its bus error]
+- pa += (uint32_t)n;
+- left -= n;
+- }
+- return true;
++ break;
++ }
++ return true;
+@ m68060/cache_test
+
+[MC68060 caches: SBE is not set]
+- const uint32_t fslw = faultStatus060() | FSLW_SBE;
++ const uint32_t fslw = faultStatus060();
+@ m68060/cache_test
+
+[MC68060 caches: the second kind of late bus error is lost]
+- u.late_ |= fslw & (FSLW_SBE | FSLW_PBE);
+@ m68060/cache_test
+
+[MC68060 caches: PBE is not set for a push]
+- late060(FSLW_PBE | FSLW_WRITE
++ late060(FSLW_WRITE
+@ m68060/cache_test
+
+[MC68060 caches: a push that fails in an exception does not end it]
+- if (exception040()) pushFault040();
++ if (inGroup0_) pushFault040();
+@ m68060/cache_test
+
+[MC68060 caches: MOVE16 to a precise page is buffered]
+- if (mode == Unit040::NONCACHABLE || locked040()) writePush040(fc);
++ if (locked040()) writePush040(fc);
+@ m68060/cache_test
+
+[MC68060 caches: a bus error of the write of MOVE16 is SBE]
+- late060(faultStatus060() | FSLW_PBE, u.access_.addr);
++ late060(faultStatus060() | FSLW_SBE, u.access_.addr);
+@ m68060/cache_test
+
+[MC68060 caches: the line for a copyback write fails as a write]
+- v |= a.write && !(a.why & Unit040::FILL) ? FSLW_WE : FSLW_RE;
++ v |= a.write ? FSLW_WE : FSLW_RE;
+@ m68060/cache_test
+
+[MC68060 caches: SIZE of MOVE16 is long]
+- v |= line ? FSLW_LONG | FSLW_WORD | FSLW_LINE :
++ v |= line ? FSLW_LONG | FSLW_LINE :
+@ m68060/cache_test
+
+[MC68060 caches: a line that fails later is the first access]
+- u.cycleAddr_ = u.fillCount_ ? (pa & ~3u) + 4u * u.fillCount_ : pa;
++ u.cycleAddr_ = u.physical_[0];
+@ m68060/cache_test
+
+[MC68060 caches: the instruction with a late bus error starts again]
+- accessError060(pc_, unit060_->lateAddr_
++ accessError060(frameInstr_, unit060_->lateAddr_
+@ m68060/cache_test
+
+[MC68060 caches: the last fault of an instruction is in the frame]
+- const uint32_t fslw = late ? u.late_ : faultStatus060();
++ const uint32_t fslw = faultStatus060();
+@ m68060/cache_test
+
+[MC68060 caches: an odd address comes before a late bus error]
+- if (writeFaults_) restart060();
+@ m68060/cache_test
+
+[MC68060 caches: setModel() leaves the caches]
+- unit060_->clearCaches();
+- updateTranslate060();
++ updateTranslate060();
+@ m68060/cache_test
+
+[MC68060 caches: loadState() leaves the caches]
+- if (model_ == Model::M68060) unit060_->clearCaches();
+@ m68060/cache_test
+
+[MC68060 caches: hasDirtyCacheLines() is false]
+- : model_ == Model::M68060 ? unit060_->cacheTag_[0]
++ : model_ == Model::M68060 ? nullptr
+@ m68060/cache_test
