@@ -16,6 +16,7 @@ template <int MODEL> uint16_t Core<MODEL>::timeRows_[MODEL >= 2 ? MAX_HANDLERS :
 #if __cplusplus < 201703L
 template <int MODEL> constexpr int Core<MODEL>::MAX_HANDLERS;
 template <int MODEL> constexpr uint64_t Core<MODEL>::RUN_SLACK;
+template <int MODEL> constexpr bool Core<MODEL>::HAS_COP;
 #endif
 
 // ---------------------------------------------------------------- bus access
@@ -688,6 +689,7 @@ template <int MODEL> void Core<MODEL>::rteLong(uint32_t sp) {
 }
 
 template <int MODEL> void Core<MODEL>::addressError(uint32_t addr, bool write, bool prog) {
+    if (MODEL == 4 && !inGroup0_) addressError040(addr); // src/m68040_core.inc
     idle(4); // a bus cycle to an odd address takes 4 cycles too, without asserting AS (68020: in the fault's time)
     group0(3, addr, write, prog ? fcProg() : fcData());
 }
@@ -725,7 +727,8 @@ template <int MODEL> void Core<MODEL>::reset() {
         invalidateCache(); // UM 4-3: all valid bits cleared; and the holding register
         copState_ = COP_NONE; // a coprocessor instruction that waited is given up
     }
-    if (MODEL >= 3) {
+    if (MODEL == 4) reset040(); // src/m68040_core.inc
+    if (MODEL == 3) {
         // 68030 (UM 9-61, 9-57): E of TC, TT0 and TT1 cleared, so that addresses are not translated. CACR's enable,
         // freeze, burst and write allocate bits are cleared above (UM 6-20). The other MMU fields keep their values,
         // and the ATC is not flushed (UM 9-61)
@@ -785,7 +788,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
     }
     bool ranDbcc = false;
     // 68020: a coprocessor instruction that waits with IA = 0 takes no interrupt before it goes on
-    if ((ipl_ > imask_ || nmiPending_) && !(MODEL >= 2 && copState_ && !copInterrupts_)) {
+    if ((ipl_ > imask_ || nmiPending_) && !(HAS_COP && copState_ && !copInterrupts_)) {
         // 68010 loop mode: not between the looped instruction and the DBcc (UM appendix A); the DBcc runs first, in
         // the same step. Before loop mode the two are ordinary instructions
         if (MODEL == 1 && loopActive_ && (ird_ & 0xf0f8) == 0x50c8) {
@@ -818,7 +821,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         idle(4);
         return ATTEND_DONE;
     }
-    if (MODEL >= 2 && copState_) { // the next step of a coprocessor instruction (src/m68020_cop.inc)
+    if (HAS_COP && copState_) { // the next step of a coprocessor instruction (src/m68020_cop.inc)
         beginTiming020(); // a unit without a row (src/m68020_timing.inc)
         t020_.op = copOp_;
         copResume();
@@ -1138,5 +1141,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68020_cop.inc"
 #include "m68020_timing.inc"
 #include "m68030_mmu.inc"
+#include "m68040_core.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"

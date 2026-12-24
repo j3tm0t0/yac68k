@@ -1,6 +1,8 @@
 // yac68k: the functions of CpuCore that only read or write the state (registers, CpuState, fast pages)
 #include "yac68k/m68k.h"
 
+#include "yac68k/m68040.h"
+
 namespace m68k {
 
 namespace detail {
@@ -86,6 +88,7 @@ void CpuCore::getControlRegisters(ControlRegisters& r) const {
 bool CpuCore::setControlRegisters(const ControlRegisters& r) {
     if (model_ == Model::M68000 || r.sfc > 7 || r.dfc > 7) return false; // the 68000 has none
     if (!hasMaster() && (r.cacr | r.caar | r.msp | r.isp) != 0) return false;
+    if (model_ == Model::M68040 && r.caar != 0) return false; // it has no CAAR
     vbr_ = r.vbr;
     sfc_ = r.sfc;
     dfc_ = r.dfc;
@@ -330,7 +333,9 @@ bool CpuCore::validState(const CpuState& s) {
     if (s.model == Model::M68000 && (s.vbr | s.sfc | s.dfc) != 0) return false; // the 68000 has none
     if (s.version == 4) return true; // without the fields below
     bool m68020 = s.model >= Model::M68020; // and later models
-    if (!m68020 && s.copState != COP_NONE) return false; // a coprocessor instruction waits on the 68020 and later only
+    // A coprocessor instruction waits on the 68020 and 68030 only. The 68040 has no coprocessor interface and no CAAR
+    if ((!m68020 || s.model == Model::M68040) && s.copState != COP_NONE) return false;
+    if (s.model == Model::M68040 && s.caar != 0) return false;
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 and later
     if (!m68020 && (s.holdValid || (s.holdAddr | s.holdData | s.overlap) != 0)) return false;
     if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020 && s.model != Model::M68030)
@@ -343,7 +348,7 @@ bool CpuCore::validState(const CpuState& s) {
     } else {
         if (s.copState > COP_RESTORE || s.halted || s.stopped || s.ird != s.copOp) return false;
         // The 68030's coprocessor ID 0 is its MMU, not a coprocessor (UM 1-13, 10-4)
-        if (s.model >= Model::M68030 && (s.copOp & 0x0e00) == 0) return false;
+        if (s.model == Model::M68030 && (s.copOp & 0x0e00) == 0) return false;
         if (s.copState == COP_RESPONSE ? !copResumable(s.copOp, s.copInternal) || s.copFormat != 0
                                        : !copRestoreOp(s.copOp))
             return false;
@@ -521,6 +526,19 @@ bool CpuCore::setMmuRegisters(const MmuRegisters& r) {
     tt1_ = r.tt1;
     mmusr_ = r.mmusr;
     flushAtc(); // as PMOVE to TC, CRP, SRP, TT0 or TT1 without FD (UM 9-61)
+    return true;
+}
+
+void CpuCore::getMmu040Registers(Mmu040Registers& r) const {
+    r = model_ == Model::M68040 ? unit040_->mmu_ : Mmu040Registers();
+}
+
+// Everything is checked before anything changes: every bit has to exist in its register
+bool CpuCore::setMmu040Registers(const Mmu040Registers& r) {
+    if (model_ != Model::M68040) return false;
+    if ((r.tc & ~TC040_BITS) != 0 || ((r.urp | r.srp) & ~RP040_BITS) != 0) return false;
+    if (((r.itt0 | r.itt1 | r.dtt0 | r.dtt1) & ~TT040_BITS) != 0 || (r.mmusr & ~MMUSR040_BITS) != 0) return false;
+    unit040_->mmu_ = r;
     return true;
 }
 

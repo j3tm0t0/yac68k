@@ -293,17 +293,17 @@
 @ m68020/registers_test
 
 [68020: 24 address bits]
-- c->addrMask_ = c->model_ == Model::M68020 || c->model_ == Model::M68030 ? 0xffffffff : 0xffffff;
+- c->addrMask_ = c->hasMaster() && c->model_ != Model::M68EC020 ? 0xffffffff : 0xffffff;
 + c->addrMask_ = 0xffffff;
 @ m68020/registers_test
 
 [68EC020: 32 address bits]
-- c->addrMask_ = c->model_ == Model::M68020 || c->model_ == Model::M68030 ? 0xffffffff : 0xffffff;
+- c->addrMask_ = c->hasMaster() && c->model_ != Model::M68EC020 ? 0xffffffff : 0xffffff;
 + c->addrMask_ = 0xffffffff;
 @ m68020/registers_test
 
 [68030: 24 address bits]
-- c->addrMask_ = c->model_ == Model::M68020 || c->model_ == Model::M68030 ? 0xffffffff : 0xffffff;
+- c->addrMask_ = c->hasMaster() && c->model_ != Model::M68EC020 ? 0xffffffff : 0xffffff;
 + c->addrMask_ = c->model_ == Model::M68020 ? 0xffffffff : 0xffffff;
 @ m68020/registers_test
 
@@ -454,8 +454,11 @@
 
 [68020: MOVEC ignores An as the general register]
 - uint32_t& rn = (ext & 0x8000) ? a_[(ext >> 12) & 7] : d_[(ext >> 12) & 7];
+- readExt();
 + uint32_t& rn = d_[(ext >> 12) & 7];
++ readExt();
 @ m68020/registers_test
+
 [MC68040 FPU: FSGLDIV not in the hardware]
 - static const uint8_t kSupport[64] = {
 - 2, 1, 1, 1, 2, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1,
@@ -1665,9 +1668,9 @@
 
 
 [68020: an exception does not end STOP]
-- t020_.special = true;
+- if (MODEL == 4 && vector != 9) noTrace_ = true;
 - stopped_ = false;
-+ t020_.special = true;
++ if (MODEL == 4 && vector != 9) noTrace_ = true;
 
 [68010 loop mode: never starts]
 - if (irc_ == op && loopable(ird_)) {
@@ -1727,6 +1730,7 @@
 + if (MODEL == 1 && (loopActive_ || irc_ == 0xfffc) && (ird_ & 0xf0f8) == 0x50c8) {
 
 + t020_.special = true;
+
 [MC68060 FPU: FINTRZ not in the hardware]
 - return operation == kFint || operation == kFintrz ? kHardware : support040(operation);
 + return operation == kFint ? kHardware : support040(operation);
@@ -1939,7 +1943,7 @@
 @ m68030/translation_test
 
 [68030: loadState() accepts a dialog of coprocessor 0]
-- if (s.model >= Model::M68030 && (s.copOp & 0x0e00) == 0) return false;
+- if (s.model == Model::M68030 && (s.copOp & 0x0e00) == 0) return false;
 +
 @ m68030/state_test
 
@@ -1952,6 +1956,7 @@
 - for (int shift = 12; shift >= 0; shift -= 4) {
 + for (int shift = 12; shift > 0; shift -= 4) {
 @ m68030/state_test
+
 [68010: a fault while RTE takes the format error for a frame gives kind 2, with RTE's reads as a log]
 - ((traceAgain || fromStop) && frameKind != 1) || loopBad) {
 + ((traceAgain || fromStop) && frameKind != 1) || loopBad) {
@@ -2236,3 +2241,184 @@
 - c->startCache(); // the entries belong to the old model (the 68020 and 68EC020 differ in addresses)
 + c->invalidateCache();
 = equivalent: both clear the valid bits of the new member; startCache() also begins its lifetime (C++)
+
+[68040: a long word at offset 3 as two bytes and a word]
+- return (addr & 2) || left < 4 ? 2 : 4;
++ return (addr & 2) || left == 2 ? 2 : left == 3 ? 1 : 4;
+@ m68040/model_test
+
+[68040: NOP is not traced with T0]
+- return op == 0x4e71 || (op & 0xfffe) == 0x4e7a ||
++ return (op & 0xfffe) == 0x4e7a ||
+@ m68040/model_test
+
+[68040: an address error keeps bit 0 of the address]
+- write<4>(sp + 8, addr & ~1u);
+- jumpVector(read<4>(vectorAddress(3)));
++ write<4>(sp + 8, addr);
++ jumpVector(read<4>(vectorAddress(3)));
+@ m68040/model_test
+
+[68040: RTE to an odd address does not set S]
+- if (curOp_ == 0x4e73 && (old & 0xc000)) old |= 0x2000;
++
+@ m68040/model_test
+
+[68040: a new 68040 keeps the MMU registers]
+- unit040_->mmu_ = Mmu040Registers(); }
++ (void)0; }
+@ m68040/model_test
+
+[68040: reset clears TC]
+- m.tc &= ~(uint32_t)TC040_E;
++ m.tc = 0;
+@ m68040/model_test
+
+[68040: reset leaves DTT1 enabled]
+- m.dtt1 &= ~(uint32_t)TT040_E;
++
+@ m68040/model_test
+
+[68040: MOVEC has CAAR]
+- default: return opIllegal(op);
+-     }
+-     readExt();
+-     uint32_t& rn = (ext & 0x8000)
++ case 0x802: reg = &caar_; break;
++     default: return opIllegal(op);
++     }
++     readExt();
++     uint32_t& rn = (ext & 0x8000)
+@ m68040/model_test
+
+[68040: MOVEC writes bits that a register does not have]
+- *reg = rn & bits;
++ *reg = rn;
+@ m68040/model_test
+
+[68040: MOVEC to the MSP ignores M]
+- case 0x803: reg = mflag_ ? &a_[7] : &otherSsp_; break; // MSP
++ case 0x803: reg = &otherSsp_; break;
+@ m68040/model_test
+
+[68040: BKPT gives its number]
+- bus_->cpuSpaceRead(0, 1, value);
++ bus_->cpuSpaceRead((uint32_t)(op & 7) << 2, 1, value);
+@ m68040/model_test
+
+[68040: DBcc with an odd target that is not reached]
+- if (target & 1) addressError(target, false, true);
+-     if (taken)
++ if (taken && (target & 1)) addressError(target, false, true);
++     if (taken)
+@ m68040/model_test
+
+[68040: DBcc counts after the address error]
+- setD<2>(REG, count);
+-         taken = count != 0xffff;
+-     }
+-     if (target & 1)
++ if (!(target & 1)) setD<2>(REG, count);
++         taken = count != 0xffff;
++     }
++     if (target & 1)
+@ m68040/model_test
+
+[68040: a trace after a trap]
+- if (MODEL == 4 && vector != 9) noTrace_ = true;
++
+@ m68040/model_test
+
+[68040: the mask in the throwaway frame is the old one]
+- if (MODEL == 4) sr = (uint16_t)((sr & ~0x0700) | level << 8);
++
+@ m68040/model_test
+
+[68040: RTE does not know format $3]
+- (MODEL == 4 && format == 3)
++ (MODEL == 5 && format == 3)
+@ m68040/model_test
+
+[68040: CAS without a match does not write]
+- if (MODEL == 4) writeCycles<S, false>(addr, v, fcData());
++
+@ m68040/model_test
+
+[68040: CAS2 without a match does not write]
+- if (MODEL == 4) writeCycles<S, false>(a2, v2, fcData());
++
+@ m68040/model_test
+
+[68040: MOVES keeps the program spaces]
+- if (MODEL == 4 && (fc == FC_USER_PROG || fc == FC_SUPER_PROG)) fc--;
++
+@ m68040/model_test
+
+[68040: CINV and CPUSH with scope 0 are privileged]
+- if ((op & 0xff00) == 0xf400) return (op & 0x18) != 0;
++ if ((op & 0xff00) == 0xf400) return true;
+@ m68040/model_test
+
+[68040: FRESTORE has no (An)+]
+- return (op & 0xffc0) == 0xf340 && eaOk(op, EA_CTRL | EA_PI);
++ return (op & 0xffc0) == 0xf340 && eaOk(op, EA_CTRL);
+@ m68040/model_test
+
+[68040: setMmu040Registers() accepts any bit of the root pointers]
+- if ((r.tc & ~TC040_BITS) != 0 || ((r.urp | r.srp) & ~RP040_BITS) != 0) return false;
++ if ((r.tc & ~TC040_BITS) != 0) return false;
+@ m68040/model_test
+
+[68040: setModel() without the FPU]
+- return model != Model::M68040 || (c->unit040_ && c->fpu040_);
++ return model != Model::M68040 || c->unit040_;
+@ m68040/model_test
+
+[68040: set68040() on a 68040]
+- if (model_ == Model::M68040) return false;
+-         unit040_ = unit;
++ unit040_ = unit;
+@ m68040/model_test
+
+[68040: ControlRegisters accept CAAR]
+- if (model_ == Model::M68040 && r.caar != 0) return false;
++
+@ m68040/model_test
+
+[68040: CpuState accepts CAAR]
+- if (s.model == Model::M68040 && s.caar != 0) return false;
++
+@ m68040/model_test
+
+[68040: CAS2 without a match writes the first operand]
+- if (MODEL == 4) writeCycles<S, false>(a2, v2, fcData()); // operand 2 (UM40 7-26)
++ if (MODEL == 4) writeCycles<S, false>(a1, v1, fcData());
+@ m68040/model_test
+
+[68040: a failed CAS clears the upper bits of the compare register]
+- d_[dc] = (d_[dc] & ~m) | v;
++ d_[dc] = v;
+@ m68040/model_test
+
+[68040: a failed CAS writes back to the user's data space]
+- if (MODEL == 4) writeCycles<S, false>(addr, v, fcData());
++ if (MODEL == 4) writeCycles<S, false>(addr, v, 1);
+@ m68040/model_test
+
+[68040: RTE of a frame $3 has no time of its own]
+- R_RTE_SIX_WORD, R_RTE_SIX_WORD,
++ R_RTE_SIX_WORD, 0,
+@ m68040/model_test
+
+[68040: an address error takes the time of the instruction]
+- inGroup0_ = true; // a bus error from here on halts
+- faultTiming020(3);
++ inGroup0_ = true;
+@ m68040/model_test
+
+[68040: BKPT takes only the time of the illegal instruction exception]
+- plainCycle(false);
+- t020_.bkpt = t020_.special = true;
+- uint32_t value = 0;
++ uint32_t value = 0;
+@ m68040/model_test

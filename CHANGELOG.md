@@ -84,6 +84,12 @@ the changes listed under "Unreleased".
   `sizeof(Cpu)` grows by 32 bytes. Not complete yet ([README](README.md#cpu-model), #136).
 - `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation
   for the coprocessor instructions of that CPU (#89).
+- The first part of the 68040 (`Model::M68040`), with `YAC68K_WITH_68040` (off by default): it runs as the 68020, with
+  the 68040's MOVEC registers, bus operands, address errors, trace and privileged line F instructions. The program
+  supplies the storage of its MMUs, caches and FPU with `Cpu::set68040()` (`yac68k/m68040.h`, `yac68k/m68040_fpu.h`);
+  `setModel()` returns false without it. `Cpu::getMmu040Registers()` and `setMmu040Registers()` reach its MMU registers;
+  nothing is translated yet, and there is no FPU. `sizeof(Cpu)` grows by two pointers. Not complete yet
+  ([README](README.md#cpu-model), #158).
 - The 68020's coprocessor interface: the line F instructions of a coprocessor (cpGEN, cpBcc, cpScc, cpDBcc, cpTRAPcc,
   cpSAVE, cpRESTORE) speak its protocol through `Bus::cpuSpaceRead()` / `cpuSpaceWrite()`, with seven response
   primitives, frame $9 and its RTE. Without an answer to the first access they stay the line F exception. A busy
