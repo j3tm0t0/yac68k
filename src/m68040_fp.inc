@@ -37,7 +37,7 @@ template <int MODEL> void Core<MODEL>::fpException040(int format, int vector, ui
     writeRestart<4>(sp, (uint32_t)old << 16 | pc >> 16);
     writeRestart<4>(sp + 4, pc << 16 | formatWord(format, vector));
     writeRestart<4>(sp + 8, address);
-    jumpVector(read<4>(vectorAddress(vector)));
+    jumpVector(readVector(vector));
 }
 
 // RTE from a frame $3 with another post-instruction exception pending, after FRESTORE of a frame with T set (UM40

@@ -106,6 +106,7 @@ bool CpuCore::setControlRegisters(const ControlRegisters& r) {
     if (hasMaster()) {
         caar_ = r.caar; // first: CE clears the entry that the new CAAR selects
         writeCacr(r.cacr);
+        updateSlow040();
         uint32_t& selected = sflag_ ? a_[7] : inactiveSp_;
         selected = mflag_ ? r.msp : r.isp;
         otherSsp_ = mflag_ ? r.isp : r.msp;
@@ -449,6 +450,11 @@ void CpuCore::assignState(const CpuState& s) {
     copEa_ = v5 ? s.copEa : 0;
     failedFetch_ = s.version >= 6 ? s.failedFetch : 0; // nor has version 5 this
     failedFetchAtc_ = s.version >= 6 && s.failedFetchAtc;
+#ifdef YAC68K_WITH_68040
+    // The caches are not in the state: empty, so that nothing reads data from after the state was saved. Dirty lines
+    // are dropped, not written
+    if (model_ == Model::M68040) unit040_->clearCaches();
+#endif
     updateSlow040();
     updateAttention();
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
@@ -571,6 +577,13 @@ bool CpuCore::setMmu040Registers(const Mmu040Registers& r) {
     unit040_->flushAtcs();
     updateTranslate040();
     return true;
+}
+
+bool CpuCore::dirtyLines040() const {
+    if (model_ != Model::M68040) return false;
+    for (int i = 0; i < 256; i++)
+        if (unit040_->cacheTag_[0][i] & M68040Unit::LINE_DIRTY) return true;
+    return false;
 }
 
 void CpuCore::updateTranslate040() {

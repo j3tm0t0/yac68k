@@ -424,6 +424,7 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
             xlatCi_ = false;
             a = translate(a, fcData(), false, true); // 68030: one translation for both cycles
         }
+        if (MODEL == 4) tasLine040(a); // src/m68040_cache.inc
         if (MODEL >= 2) tasWaits(a, false);
         if (MODEL == 3 && dataCacheOn()) v = dcTasRead(addr, a, fcData()); // src/m68030_cache.inc
         else v = bus_->tasRead(a & busMask(), fcData());
