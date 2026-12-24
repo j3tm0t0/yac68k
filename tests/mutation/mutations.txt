@@ -3262,10 +3262,10 @@
 
 [MC68040 RTE of frame $7: a CM without a MOVEM ends the trace of the RTE]
 - const uint16_t op = ird_;
-- const Handler h = handlers_[index_[op]];
+- const Handler h = decode(op);
 + noTrace_ = true;
 + const uint16_t op = ird_;
-+ const Handler h = handlers_[index_[op]];
++ const Handler h = decode(op);
 @ m68040/access_error_test
 
 [MC68040 access error: takes the time of the instruction]

@@ -69,8 +69,9 @@ job, and the SingleStepTests commit in `tests/sst/fetch.sh`.
 
 ## What CI checks
 
-Both workflows run for every pull request and every push to `main`. Branch protection requires `ci-ok` and
-`baremetal-ok`. Each passes only when every other job of its workflow passed.
+Both workflows run for every pull request and every push to `main` or to a branch `release-*` ([From a release
+branch](#from-a-release-branch)). Branch protection requires `ci-ok` and `baremetal-ok`. Each passes only when every
+other job of its workflow passed.
 
 `build`, on Linux amd64, Linux arm64 and macOS arm64 with the default compilers:
 
@@ -86,8 +87,8 @@ Both workflows run for every pull request and every push to `main`. Branch prote
 SingleStepTests/m68000. It fails when the pass count of a file, or of its bus order or bus timing, falls below the
 baselines in `tests/sst/`.
 
-`coverage`, on Linux with LLVM 18: fails when the gaps in line, branch or opcode coverage differ from
-`tests/coverage/gaps.txt`, in either direction.
+`coverage`, on Linux with LLVM 18: fails when the gaps in line, branch or opcode coverage (the opcodes of each model)
+differ from `tests/coverage/gaps.txt`, in either direction.
 
 `windows`, with MSVC and clang-cl: a Release build, the unit tests, and the bench with the test code built with
 `/EHsc` and with `/EHs-c-`. SingleStepTests and the consumer tests do not run here.

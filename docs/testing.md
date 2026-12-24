@@ -74,7 +74,13 @@ cd build && ctest
   arguments it leaves out the groups listed in `tests/m68010/pending.h`, the features the core does not have yet.
   Whoever adds a feature removes its lines there.
 - `opcode_test` also checks the 68010's table in a build with it: the 68000's instructions plus MOVE from CCR, RTD,
-  MOVEC, MOVES and BKPT (46,002 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others.
+  MOVEC, MOVES and BKPT (46,002 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others. In a build
+  with the 68020, 68030 or 68040 it compares their tables with `kLaterForms` in `tests/opcode_map.h`: what each model
+  adds or does not have, written from the PRM and the User's Manuals with the page of each form (50,003, 49,663 and
+  47,938 instructions). An instruction must not have the illegal instruction, line A or line F handler, every other
+  opcode must have the one of its line. A form the core does not have yet is marked `PENDING` there (line F until it
+  comes); whoever adds it removes the mark. The 68030's words of coprocessor ID 0 that are no PMMU instruction are
+  `PRIVILEGED`: a privilege violation in user mode.
 - `m68020_registers_test` (with `YAC68K_WITH_68020`; `tests/m68020/registers_test.cpp`): SR with T0 and M, USP, ISP and
   MSP, the control registers, reset, 32 and 24 address bits, and saving and restoring the state. Written from the
   manuals. Random programs that switch S and M are compared with a small model. `--all` also runs the parts that wait
@@ -270,9 +276,10 @@ With `-DYAC68K_SST_DIR=DIR` for SingleStepTests/m68000.
 ## Coverage
 
 `tests/coverage/run.sh SST_DIR` measures the line and branch coverage of `src/` and `include/` with Clang and llvm-cov,
-and which of the instruction opcodes were executed (of the 68000's table; the 68010's instructions are seen only in the
-line and branch coverage; for the FPU, `mc68881_test` checks itself that every kind of command ran, not every command
-word): once for the unit tests alone (without `hello`) and once for the unit tests and SingleStepTests/m68000 together.
+and which of the instruction opcodes of each model (68000, 68010, 68020, 68030, 68040; `opcode_test --list MODEL`) were
+executed; a coprocessor form counts once, whatever its ID. For the FPU, `mc68881_test` checks itself that every kind of
+command ran, not every command word. Once for the unit tests alone (without `hello`) and once for the unit tests and
+SingleStepTests/m68000 together.
 The report goes to `build-coverage/report`: `summary.md`, the annotated source as HTML and text, and `gaps-*.txt` with
 every line, branch outcome (of the lines that were executed) and opcode that was not reached.
 
@@ -291,9 +298,12 @@ again then. The result depends on the LLVM version: the list is for LLVM 18 (`cl
 - Lines and branches of a template are counted once, as covered if any instantiation covers them. The opcode count
   shows whether each size and addressing mode was used. Templates that nothing instantiates do not appear at all.
 - An opcode counts as executed when the instruction ran to its end, not when it ended in a bus error, an address error
-  or a privilege violation. The 256 BRA and BSR opcodes with an odd 8-bit displacement always end in an address error;
-  they count when they start with an even stack pointer. `opcode_test` does not execute valid opcodes, so that it does
-  not hide missing tests.
+  or a privilege violation (on the 68040, in any exception but trace: TRAP never counts there). The BRA and BSR
+  opcodes with an odd 8-bit displacement (256; 254 on the 68020 and later, where $FF is the 32-bit displacement) always
+  end in an address error; they count when they start with an even stack pointer.
+  `opcode_test` does not execute valid opcodes, so that it does not hide missing tests. The opcodes are recorded in
+  every test that links the core, except `opcode_test` and `table_thread_test`
+  (`tests/coverage/opcode_recorder.cpp`).
 - Coverage counts what was executed, also by SingleStepTests that fail and are accepted by `tests/sst/baseline.txt`.
 
 ### Combinations of instruction and addressing mode
