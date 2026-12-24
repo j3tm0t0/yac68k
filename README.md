@@ -572,7 +572,9 @@ bool start040(m68k::Cpu& cpu) {
   - A push that fails gives an access error with TT and TM 0, the physical address (of a line, its first byte) and the
     data in PD0 to PD3 (UM40 8-29). A read, or a write of MOVEM, MOVEP or an FP instruction, runs again after RTE.
     Another write is complete, unless it is to follow the push: then it is in write-back 3. In a table search the push
-    is a bus error of the search, and the line stays dirty.
+    is a bus error of the search, and the line stays dirty. The frame can lie on the line that failed, if that was
+    data below the stack pointer; the core does not look for it. The handler must not write the bytes that its own
+    frame covers (UM40 8-31 calls the error "normally" fatal).
 - PFLUSH and PTEST (PRM 6-35, 6-70). Both fetch the next words again, as MOVEC to an MMU register. Choices:
   - With DFC 0, 3, 4 or 7 PTEST and the forms of PFLUSH with An do nothing.
   - PTEST with a matching transparent translation register sets T and R in the MMUSR and flushes the entry of the

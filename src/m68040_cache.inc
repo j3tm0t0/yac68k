@@ -176,12 +176,13 @@ template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::readLine040(uint32_t pa, 
         inIack_ = true;
         CycleClass c;
         const uint8_t* p = cyclePage(pa, fc, false, c);
+        if (!fast) p = nullptr;
         const bool keep = !inhibited040(pa & ~3u, fc, p != nullptr);
         for (uint32_t n = 0; n < 16; n += 4) {
             const uint32_t a = (pa & ~15u) | ((pa + n) & 12);
             chargeCycle(c, 4, false);
             uint32_t v;
-            if (p && fast) {
+            if (p) {
                 const uint8_t* q = p + (a & 0xffff);
                 v = (uint32_t)q[0] << 24 | (uint32_t)q[1] << 16 | (uint32_t)q[2] << 8 | q[3];
             } else {

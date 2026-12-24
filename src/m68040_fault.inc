@@ -391,7 +391,7 @@ void Core<MODEL>::accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const
     unit040_->access_.why = 0;
     const uint32_t sp = a_[7] -= 60;
     for (int i = 0; i < 15; i++) writeRestart<4>(sp + 4 * (uint32_t)i, frame[i]);
-    jumpVector(read<4>(vectorAddress(2)));
+    jumpVector(readVector(2));
     faultPcSet_ = false;
     inGroup0_ = false;
 }
