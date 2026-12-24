@@ -262,6 +262,7 @@ template <int MODEL> void Core<MODEL>::bfWrite(uint32_t addr, int n, uint64_t v)
         return;
     }
     const int first = 4 - (int)(addr & 3), rest = 5 - first;
+    if (MODEL == 6) checkField060(addr + (uint32_t)first, rest); // src/m68060_mmu.inc
     bfWritePart(addr, first, (uint32_t)(v >> (8 * rest)), fc);
     bfWritePart(addr + (uint32_t)first, rest, (uint32_t)v & (uint32_t)((1ull << (8 * rest)) - 1), fc);
 }

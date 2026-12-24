@@ -4376,8 +4376,33 @@
 - else if (undo040_ & UNDO_FIELD) addr = u.fieldAddr_;
 @ m68060/mmu_test
 
-[MC68060 access error: no LK for a bus error in a search]
-- if (u.fault_ & mmu060::TWE) v |= FSLW_LK;
+[MC68060 access error: no LK for a bus error in the locked accesses of a search]
+- if (!ok) return MODEL == 6 ? busError | FSLW_LK : busError;
++ if (!ok) return busError;
+@ m68060/mmu_test
+
+[MC68060 MMU: the read of ADD Dn,<ea> counts as a write]
+- locate040(addr, size, fc, busLocked_)
++ locate040(addr, size, fc, busLocked_ || modified060(addr))
+@ m68060/mmu_test
+
+[MC68060 MMU: a bit field is written before its second page is checked]
+- if (MODEL == 6) checkField060(addr + (uint32_t)first, rest);
+@ m68060/mmu_test
+
+[MC68060 access error: a failed fetch behind the first word of the handler halts, logical]
+- if (inGroup0_ && !deferred060(addr)) group0(2, addr, false, fc);
++ if (inGroup0_) group0(2, addr, false, fc);
+@ m68060/mmu_test
+
+[MC68060 access error: a failed fetch behind the first word of the handler halts, physical]
+- if (inGroup0_ && !deferred060(pa)) {
++ if (inGroup0_) {
+@ m68060/mmu_test
+
+[MC68060 access error: a handler whose first word cannot be read does not halt]
+- return MODEL == 6 && ((a ^ pc_) & 0xffc);
++ return MODEL == 6;
 @ m68060/mmu_test
 
 [MC68060 access error: TAS and CAS are translated again under the lock]

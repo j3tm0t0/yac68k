@@ -8,8 +8,8 @@
 // the ATCs is compared too: the counter of both starts with 0 and counts each translation (a choice of both).
 //
 // The model decides about one access. Which accesses an instruction makes, and whether they count as a write, is from
-// the M14 design (issue #18): the operand of an instruction that writes it back counts as a write when it is read;
-// TAS and CAS translate once.
+// the M14 design (issue #18) and UM60 4-13, 4-28: an instruction that writes its operand back translates it for the
+// read and again for the write; TAS and CAS translate once, as a write.
 //
 // testPrograms() runs random user programs in pages that come and go; the handler only repairs the page and returns.
 // At the end everything has to be as on a Cpu without translation: each instruction that met an access error has to
@@ -193,6 +193,8 @@ struct Tester {
         bool moves;
         uint32_t physical[5];
     };
+    // LK for a search that ended with a bus error in its locked accesses
+    static uint32_t lockedWalk(const Result& t) { return t.fslw & kTwe && t.walk.back().locked ? kLk : 0; }
     bool translate(Operand& o, bool locked = false) {
         const uint32_t page = mmu.tc() & kTcP ? 0x2000 : 0x1000;
         const int first = std::min(o.size, (int)(page - (o.at & (page - 1))));
@@ -206,7 +208,7 @@ struct Tester {
                 const bool alternate = (o.fc & 3) == 0 || (o.fc & 3) == 3;
                 check("an alternate access does not fault", alternate, 0);
                 fault = t.fslw | o.rw | size060(o.size) | (uint32_t)t.fc << 16 | (part ? kMa : 0) |
-                        (locked || t.fslw & kTwe ? kLk : 0);
+                        (locked ? kLk : lockedWalk(t));
                 faultAddress = o.at;
                 return false;
             }
@@ -235,7 +237,7 @@ struct Tester {
         return true;
     }
     bool modify(uint32_t at, int size) {
-        Operand o = {at, size, dataFc(), kReadModifyWrite, kR1 | kW1, false, {}};
+        Operand o = {at, size, dataFc(), kRead, kR1 | kW1, false, {}};
         if (!translate(o)) return false;
         log(o, false);
         o.kind = kWrite;
@@ -270,7 +272,7 @@ struct Tester {
         const uint32_t move = size == 1 ? 0x1000 : size == 2 ? 0x3000 : 0x2000, a0 = r.a[0], a1 = r.a[1];
         const uint32_t field = (size == 1 ? 0u : size == 2 ? 1u : 2u) << 6;
         uint32_t words = 0;
-        uint32_t newA0 = a0, target = 0, jumpFault = 0;
+        uint32_t newA0 = a0, target = 0, jumpFault = 0, value[4] = {};
         bool secondFetch = false;
         std::vector<uint32_t> fetches;
         switch (op) {
@@ -299,7 +301,14 @@ struct Tester {
         case kMovesStore: words = (0x0e10 | field) << 16 | 0x0800; moves(a0, size, true); break;
         case kMovemLoad: // MOVEM.L (A0),D0/D1/A0/A1: the base register too
             words = 0x4cd00303;
-            for (uint32_t i = 0; i < 4 && !fault; i++) read(a0 + 4 * i, 4);
+            for (uint32_t i = 0; i < 4 && !fault; i++) {
+                Operand o = {a0 + 4 * i, 4, dataFc(), kRead, kR1, false, {}};
+                if (!translate(o)) break;
+                log(o, false);
+                value[i] = 0;
+                for (uint32_t p : {o.physical[0], o.physical[1], o.physical[2], o.physical[3]})
+                    value[i] = value[i] << 8 | get(bus.ram, p, 1);
+            }
             break;
         case kMovemStore:
             words = 0x48d00303;
@@ -310,12 +319,14 @@ struct Tester {
             const bool set = op == kFieldSet;
             words = set ? 0xeed00100 : 0xe9d03100;
             const int first = 4 - (int)(a0 & 3);
-            for (int pass = 0; pass < (set ? 2 : 1) && !fault; pass++) {
-                for (int part = 0; part < 2 && !fault; part++) {
+            const bool twoPages = !((a0 + (uint32_t)first) & ((mmu.tc() & kTcP ? 0x2000 : 0x1000) - 1));
+            for (int pass = 0; pass < (set ? 3 : 1) && !fault; pass++) { // 1: the second page can be written; 2: write
+                if (pass == 1 && !twoPages) continue;
+                for (int part = pass == 1; part < 2 && !fault; part++) {
                     Operand o = {part ? a0 + (uint32_t)first : a0, part ? 5 - first : first, dataFc(),
-                                 pass ? kWrite : set ? kReadModifyWrite : kRead, set ? kR1 | kW1 : kR1, false, {}};
+                                 pass ? kWrite : kRead, set ? kR1 | kW1 : kR1, false, {}};
                     if (translate(o)) {
-                        log(o, pass != 0);
+                        if (pass != 1) log(o, pass == 2);
                     } else { // one operand for the frame
                         fault = (fault & ~(3u << 21)) | 2u << 21 | (part ? kMa : 0);
                         faultAddress = a0;
@@ -335,7 +346,7 @@ struct Tester {
                     if ((t.physical & kMask) >= kFrames) fetches.push_back(t.physical);
                 } else {
                     secondFetch = at != (a0 & ~3u);
-                    jumpFault = t.fslw | kR1 | 2u << 21 | (uint32_t)fc << 16 | kIo | (t.fslw & kTwe ? kLk : 0);
+                    jumpFault = t.fslw | kR1 | 2u << 21 | (uint32_t)fc << 16 | kIo | lockedWalk(t);
                 }
             }
             break;
@@ -347,7 +358,7 @@ struct Tester {
             if (t.fault == kNone) {
                 newA0 = t.physical;
             } else {
-                fault = t.fslw | (variant ? kW1 : kR1) | (uint32_t)t.fc << 16 | (t.fslw & kTwe ? kLk : 0);
+                fault = t.fslw | (variant ? kW1 : kR1) | (uint32_t)t.fc << 16 | lockedWalk(t);
                 faultAddress = a0;
             }
             break;
@@ -398,7 +409,12 @@ struct Tester {
         m68k::Registers now;
         cpu.getRegisters(now);
         if (fault) return frame(now, kCode, fault, faultAddress);
-        check("A0", now.a[0], op == kMovemLoad ? now.a[0] : newA0);
+        if (op == kMovemLoad) {
+            const uint32_t loaded[4] = {now.d[0], now.d[1], now.a[0], now.a[1]};
+            for (int i = 0; i < 4; i++) check("MOVEM's registers", loaded[i], value[i]);
+        } else {
+            check("A0", now.a[0], newA0);
+        }
         check("PC", now.pc, op == kJump ? target : kCode + (words & 0xffff ? 4u : 2u));
         if (jumpFault && !secondFetch) { // when the first word is to be executed
             cpu.step();
@@ -436,8 +452,8 @@ void fillTables(Random& g) {
     }
     for (uint32_t a = kPages; a < kPages + 0x900; a += 4) { // the last 0x100 are targets of indirect descriptors
         const int kind = g.below(20);
-        uint32_t d = (g.next() & ~kMask) | kFrames | (g.next() & 0x1f7f8);
-        if (!g.chance(12)) d &= ~kW;
+        uint32_t d = (g.next() & ~kMask) | kFrames | (g.next() & 0x1f7fc);
+        if (!g.chance(25)) d &= ~kW;
         d = (d & ~kS) | (g.chance(15) ? kS : 0);
         d |= kind == 0 ? 0 : kind < 3 ? 2 : g.chance(50) ? 1 : 3;
         if (kind == 1 || kind == 2) d = (g.next() & ~kMask) | (kPages + 0x800 + 4 * (uint32_t)g.below(64)) | 2;
@@ -594,6 +610,104 @@ void testFrame() {
     check("PC in the frame", get(t.bus.ram, now.ssp + 2, 4), 0x3000);
     check("PC in the frame of the TRAP", get(t.bus.ram, now.ssp + 16 + 2, 4), kCode + 2);
     put(t.bus.ram, 4 * 32, 4, kHandler);
+}
+
+// A tree that maps the first 64 pages to themselves, for both root pointers, with U and M set. Page `invalid` is not
+// there; `bits` are those of the page at $20000
+void mapPages(uint32_t invalid, uint32_t bits = 0x19) {
+    memset(t.bus.ram + kTables, 0, kFrames - kTables);
+    put(t.bus.ram, kRoots, 4, kPointers | 0xb);
+    put(t.bus.ram, kPointers, 4, kPages | 0xb);
+    for (uint32_t i = 0; i < 64; i++)
+        put(t.bus.ram, kPages + 4 * i, 4, i << 12 | (i == invalid ? 0 : i == 32 ? bits : 0x19));
+    m68k::Mmu060Registers m;
+    memset(&m, 0, sizeof m);
+    m.tc = kTcE;
+    m.srp = m.urp = kRoots;
+    check("setMmu060Registers()", t.cpu.setMmu060Registers(m), 1);
+}
+
+// The words after the first one of a handler, on a page that is not there or with a bus error: they count when they are
+// used (UM60 8-5), the long word with the first one is a double fault (Figure 8-1)
+void testHandlerFetch() {
+    m68k::Registers now;
+    for (int kind = 0; kind < 6; kind++) { // 0, 1: an access error; 2, 3: an address error; 4, 5: reset
+        for (int paged = 0; paged < (kind < 4 ? 2 : 1); paged++) {
+            const bool first = kind & 1;
+            NAME("handler of kind %d, %s", kind, paged ? "invalid page" : "bus error");
+            const uint32_t handler = first ? 0x3000 : 0x2ffe;
+            put(t.bus.ram, 0x2ffe, 2, 0x60fe); // BRA.S to itself
+            for (uint32_t v : {1u, 2u, 3u}) put(t.bus.ram, 4 * v, 4, handler);
+            // MOVE.L ($3000).L,D0 or JMP ($3001).L
+            runWords({kind < 2 ? 0x2039u : 0x4ef9u, 0x0000, kind < 2 ? 0x3000u : 0x3001u, 0x4e71}, 1, 0);
+            if (paged) mapPages(3);
+            else t.bus.failAddress = 0x3000;
+            if (kind < 4) t.cpu.step();
+            else t.cpu.reset();
+            check("halted", t.cpu.halted(), first);
+            if (!first) {
+                for (int i = 0; i < 3; i++) {
+                    t.cpu.getRegisters(now);
+                    check("PC", now.pc, handler);
+                    t.cpu.step();
+                }
+                check("halted later", t.cpu.halted(), 0);
+            }
+            t.bus.failAddress = 1;
+            for (uint32_t v : {1u, 2u, 3u}) put(t.bus.ram, 4 * v, 4, kHandler);
+            put(t.bus.ram, 0x2ffe, 2, 0x4e71);
+            t.cpu.reset();
+        }
+    }
+}
+
+// M and LK, with literal values
+void testHistory() {
+    const uint32_t descriptor = kPages + 4 * 32, kTw = 1u << 6;
+    NAME("ADD.W D0,(A1): a bus error on the read leaves M clear (UM60 4-13: only a locked read counts as a write)");
+    runWords({0xd151, 0x4e71}, 1, 0);
+    mapPages(64, 0x09);
+    t.cpu.setRegisters([] { t.r.a[1] = 0x20000; return t.r; }());
+    t.bus.failAddress = 0x20000;
+    t.cpu.step();
+    m68k::Registers now;
+    t.cpu.getRegisters(now);
+    t.frame(now, kCode, kR1 | kW1 | 1u << 21 | 5u << 16 | kRe, 0x20000);
+    check("the descriptor", get(t.bus.ram, descriptor, 4), 0x20009);
+    t.bus.failAddress = 1;
+    t.cpu.setRegisters(t.r);
+    t.cpu.step();
+    check("the descriptor after the write", get(t.bus.ram, descriptor, 4), 0x20019);
+
+    // MOVE.L (A1),D2 with U clear in the page descriptor: three reads, then the locked read and write (Figure 4-9)
+    for (int fail = 0; fail < 5; fail++) {
+        NAME("a bus error at access %d of a table search", fail);
+        runWords({0x2411, 0x4e71}, 1, 0);
+        mapPages(64, 0x01);
+        t.r.a[1] = 0x20000;
+        m68k::Mmu060Registers m;
+        t.cpu.getMmu060Registers(m);
+        m.itt0 = 0x0000c000; // no search for the instructions
+        check("setMmu060Registers()", t.cpu.setMmu060Registers(m), 1);
+        t.cpu.setRegisters(t.r);
+        t.bus.walk.clear();
+        t.bus.failWalk = fail;
+        t.cpu.step();
+        t.bus.failWalk = -1;
+        t.cpu.getRegisters(now);
+        t.frame(now, kCode, (fail >= 3 ? kLk : 0) | kR1 | 2u << 21 | 5u << 16 | kTw, 0x20000);
+    }
+    NAME("BFSET ($20FFC){4:32}, whose second page cannot be written: nothing is written");
+    runWords({0xeed1, 0x0100}, 1, 0);
+    mapPages(33);
+    put(t.bus.ram, kPages + 4 * 33, 4, 0x21000 | 0x1d);
+    put(t.bus.ram, 0x20ffc, 4, 0);
+    t.r.a[1] = 0x20ffc;
+    t.cpu.setRegisters(t.r);
+    t.cpu.step();
+    t.cpu.getRegisters(now);
+    t.frame(now, kCode, kMa | kR1 | kW1 | 2u << 21 | 5u << 16 | 0x80, 0x20ffc);
+    check("the first long word", get(t.bus.ram, 0x20ffc, 4), 0);
 }
 
 // CAS2, whose operands are on two pages, after an instruction with an operand on a third one
@@ -864,7 +978,7 @@ void testPrograms(int count, uint64_t seed) {
 
 // Every opcode, once in pages that can be written and once in pages with W. What the instruction has read and written
 // in the first run says what the fault in the second one has to be: no fault if it writes nothing; RW = 11 if it has
-// read the operand that it writes, before any bus cycle for that operand; RW = 01 otherwise
+// read the operand that it writes; RW = 01 otherwise. In both cases before any write
 void testReadModifyWrite() {
     const uint32_t kBase = 0x12360000;
     unsigned long both = 0, writes = 0, reads = 0;
@@ -922,8 +1036,7 @@ void testReadModifyWrite() {
                 check("RW", fslw >> 23 & 3, read ? 3 : 1);
                 check("WP", fslw & 0xffff, 0x80);
                 (read ? both : writes)++;
-                for (const Byte& b : t.bus.bytes)
-                    check("a bus cycle for the operand", written.count(b.address), 0);
+                for (const Byte& b : t.bus.bytes) check("a write", b.write, 0);
             }
         }
     }
@@ -940,8 +1053,7 @@ int main(int argc, char** argv) {
     if (argc > 2) seed = (uint64_t)strtoull(argv[2], nullptr, 0);
     testReset();
     testFrame();
-    testCas2();
-    testRandom(steps, seed);
+    testRandom(steps, seed); // before the tests with translation without the model: the counters of both start at 0
     printf("  %ld instructions, %lu with a table search, %lu ATC hits, %lu on two pages, %lu faults\n", steps, t.walks,
            t.hits, t.second, t.faults);
     NAME("counts");
@@ -950,6 +1062,9 @@ int main(int argc, char** argv) {
     }
     check("instructions with a search", t.walks > 1000, 1);
     check("ATC hits", t.hits > 1000, 1);
+    testCas2();
+    testHandlerFetch();
+    testHistory();
     testReadModifyWrite();
     testPrograms(1500, seed);
     if (failures) printf("m68060 mmu_test: %d failures\n", failures);

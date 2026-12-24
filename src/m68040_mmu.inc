@@ -178,7 +178,7 @@ template <int MODEL> bool Core<MODEL>::translate040(uint32_t la, int fc, bool wr
 }
 
 // The table search (Figures 3-9 and 3-10). Returns atcData_ for the page. If a descriptor is invalid, only W of those
-// before it; if an access has a bus error, only B. 68060: if there is a fault, its bit in the FSLW, without R
+// before it; if an access has a bus error, only B. 68060: if there is a fault, its bits in the FSLW, without R
 template <int MODEL> uint32_t Core<MODEL>::searchTables040(uint32_t la, int fc, bool write) {
     const auto& m = unit().mmu_;
     const uint32_t offset = pageSize040() - 1;
@@ -222,7 +222,7 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables040(uint32_t la, int fc, 
         if (lock) bus_->busLock(true);
         const bool ok = walkRead040(at, d, true) && tryWrite040(at, d | mmu040::U, 4, FC_SUPER_DATA, true);
         if (lock) bus_->busLock(false);
-        if (!ok) return busError;
+        if (!ok) return MODEL == 6 ? busError | FSLW_LK : busError;
     }
     if (MODEL == 6 && denied) return mmu060::SP;
     return (d & ~offset) | (d & mmu040::KEPT) | wp | mmu040::R;
@@ -306,7 +306,7 @@ uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int size, int fc, bool fa
     noteAccess040(addr, size, 0, fc, false);
     // 68060: TAS and CAS translate once, before the lock (checkLocked040()); CAS2 has two operands
     if (!(MODEL == 6 && busLocked_ && addr == unit060_->lockedAddr_))
-        if (const uint8_t why = locate040(addr, size, fc, busLocked_ || modified060(addr))) atcFault040(why);
+        if (const uint8_t why = locate040(addr, size, fc, busLocked_)) atcFault040(why);
     const Unit& u = unit();
     const int rest = size - u.firstPart_;
     const uint32_t v = readData040(u.physical_[0], u.firstPart_, fc, fast, u.mode_[0], allocate);
@@ -354,7 +354,7 @@ template <int MODEL> bool Core<MODEL>::fetchSlow040(uint32_t addr, int fc) {
     const bool atc = !translate040(addr, fc, false, pa, mode);
     if (!atc && (instCache040() && mode < M68040Unit::NONCACHABLE ? fetchCached040(pa, fc) : fetchPhysical040(pa, fc)))
         return true;
-    if (inGroup0_) group0(2, addr, false, fc);
+    if (inGroup0_ && !deferred060(addr)) group0(2, addr, false, fc);
     failFetch040(addr, fc, atc);
     return false;
 }

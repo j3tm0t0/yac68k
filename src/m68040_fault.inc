@@ -309,7 +309,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::fetchPhysical040(uin
         holdData_ = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
         return true;
     }
-    if (inGroup0_) {
+    if (inGroup0_ && !deferred060(pa)) {
         holdData_ = bus_->read32(pa, fc);
         return true;
     }

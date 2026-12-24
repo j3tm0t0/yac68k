@@ -995,10 +995,12 @@ bool start060(m68k::Cpu& cpu) {
   - PLPAR and PLPAW in place of PTEST. A fault is an access error, and An keeps its value.
 
   Choices:
-  - The read of TAS, CAS and every instruction that writes its operand back (ADD Dn,<ea>, NOT, BSET, BFINS ...) is
-    translated as a write (UM60 4-22 and 4-28 name only "read-modify-write" accesses), so the fault comes before the
-    instruction's first bus cycle for that operand.
-  - A user's access to a page with S sets U of the page descriptor, and then faults (UM60 4-19 "for any access").
+  - TAS and CAS translate their operand once, as a write. The read of another instruction that writes its operand back
+    (ADD Dn,<ea>, NOT, BSET ...) is translated as a read, and sets no M (UM60 4-13, 4-28: only a locked
+    read-modify-write counts as a write). So on a page with W it reads the operand before the fault of the write.
+  - All pages of an operand are translated before its first write, also those of a bit field in 5 bytes.
+  - A user's access to a page with S sets U of the page descriptor, and then faults (UM60 4-19 "for any access"); not a
+    write if the page has W too (Table 4-1).
   - A protection fault makes no entry (UM60 4-22, 4-26; 8-26 says that the ATC "has been updated"). An entry that was
     there stays, so a handler that changes a descriptor has to use PFLUSH.
   - A write ends its search at the first table descriptor with W set, and leaves U of this one clear. Below W it changes
@@ -1021,11 +1023,14 @@ bool start060(m68k::Cpu& cpu) {
   - An access error (a bus error or a fault of the MMU) writes frame $4 with the logical address and the fault status
     long word (UM60 8-21 to 8-24). The address is the operand's first byte, whichever of its bus cycles failed, and the
     first word of the instruction for an extension word (UM60 8-22). An instruction word that could not be fetched
-    counts when it is used, with the PC of its own instruction (UM60 5-12, 8-21). The registers and the condition codes
+    counts when it is used, with the PC of its own instruction (UM60 5-12, 8-5, 8-21), also behind the first word of
+    the handler of an access error, an address error or a reset; only the long word with that first word is a double
+    fault, which halts the CPU (UM60 Figure 8-1). The registers and the condition codes
     are those of before the instruction, which starts again after RTE. BPE and SBE are never set (no branch cache;
     buffered writes: #193). Choices:
-    - LK is also set for a bus error in a table search (TWE). TTR is set for each fault of an access that a
-      transparent translation register matched.
+    - LK is set for TAS and CAS, and for a bus error in the locked read-modify-write of a table search, which sets U in
+      a page descriptor; not for the search's other accesses (UM60 Figure 4-9; 8-22 names "table searches"). TTR is
+      set for each fault of an access that a transparent translation register matched.
     - RW is 11 for each instruction that reads an operand and writes it back, also for the fault of the write.
     - An instruction fetch has SIZE = long word.
     - A bit field in 5 bytes is one long word operand at the address of its first byte.
@@ -1040,7 +1045,8 @@ bool start060(m68k::Cpu& cpu) {
   push of JSR and BSR): a Bcc or DBcc that is not taken takes the address error too, and JSR and BSR push the return
   address first.
 - Not yet: the instructions that the 68060 leaves to software (vector 61; #187), LPSTOP, the FPU, access errors of
-  buffered writes (#193), the copy of BUSCR's L and LE to SL and SLE on an exception (#195), the caches, the 68060
+  buffered writes (#193), the lock of BUSCR (L) with LK in the fault status long word, and the copy of L and LE to SL
+  and SLE on an exception (#195), the caches, the 68060
   timing (the times of the 68020 for now) and the MC68LC060 and MC68EC060. The design is in #18.
 
 ### Running: reset(), step() and run()
