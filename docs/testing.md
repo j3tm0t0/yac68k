@@ -256,7 +256,8 @@ cd build && ctest
   manuals: MC68060 code saves the registers and makes each operand access with MOVES, for CAS2 and misaligned CAS
   between writes to BUSCR; the calculation is C++. Random programs with interrupts and trace have to give the same
   registers, flags, memory and exceptions as on the MC68020 and MC68040 of the build, and literal cases the results of
-  the PRM.
+  the PRM. The test fails if it has not compared every program; in a build without the other two models, only the
+  literal cases have expected results.
 - `m68040_access_error_test` (with `YAC68K_WITH_68040`): bus errors of the 68040, written from the M68040 User's Manual
   by an author who did not know the code. Each data access of every opcode (several extension words, both modes, traced
   too), of the FPU's instructions and of tables of cases with known accesses fails in turn; a handler does the
