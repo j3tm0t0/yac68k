@@ -81,6 +81,12 @@ cd build && ctest
   opcode must have the one of its line. A form the core does not have yet is marked `PENDING` there (line F until it
   comes); whoever adds it removes the mark. The 68030's words of coprocessor ID 0 that are no PMMU instruction are
   `PRIVILEGED`: a privilege violation in user mode.
+- `sweep_test` (with the 68010, 68020 or 68030): every opcode of the 68000's forms (`tests/opcode_map.h`) on each of
+  these models in the build, with four sets of operands (three in supervisor mode, one in user mode), compared with a
+  68000 in the same build: registers, SR, PC and the bytes written. The differences that the manuals name are written
+  out at the top of the file, with their pages: MOVE from SR in user mode, exception frames, RTE's format word, flags
+  left undefined, MOVEM to -(An) with An in the list, and the 32-bit displacement of Bcc on the 68020 and later. Each
+  opcode has to run to its end on each model in at least one set.
 - `m68020_registers_test` (with `YAC68K_WITH_68020`; `tests/m68020/registers_test.cpp`): SR with T0 and M, USP, ISP and
   MSP, the control registers, reset, 32 and 24 address bits, and saving and restoring the state. Written from the
   manuals. Random programs that switch S and M are compared with a small model. `--all` also runs the parts that wait
@@ -142,7 +148,11 @@ cd build && ctest
   translation, PTEST at level 0 and down the tables (MMUSR, N, the address register, bus errors, limits, S, WP, M,
   indirect descriptors, FC lookup), and searches with TC values that PMOVE cannot enable
 - `m68020_module_test` (with `YAC68K_WITH_68020`): CALLM and RTM, compared with the same model: every option, type,
-  register, number of arguments and access status, the module frame, and the accesses to the access level hardware
+  register, number of arguments and access status, the module frame, and the accesses to the access level hardware;
+  also with the descriptor at (A7)
+- `m68020_coprocessor_forms_test` (with `YAC68K_WITH_68020`): every coprocessor instruction word of IDs 1 to 7 on the
+  68020 and the 68030, run to its end with the condition true and false: cpScc and cpDBcc against ST / SF and DBT /
+  DBF on a 68000, the effective address of cpSAVE and cpRESTORE against LEA, the branches and traps from the PRM
 - `m68020_timing_test` (with `YAC68K_WITH_68020`): the clocks of the instructions, exceptions, interrupts and traces
   against a copy of the tables in the User's Manual: in the cache, without it, after a write and with wait states; the
   worked examples; RTE of every frame, also behind throwaway frames; instructions of a scripted coprocessor, and line F
@@ -292,7 +302,8 @@ again then. The result depends on the LLVM version: the list is for LLVM 18 (`cl
 - Lines and branches of a template are counted once, as covered if any instantiation covers them. The opcode count
   shows whether each size and addressing mode was used. Templates that nothing instantiates do not appear at all.
 - An opcode counts as executed when the instruction ran to its end, not when it ended in a bus error, an address error
-  or a privilege violation (on the 68040, in any exception but trace: TRAP never counts there). The BRA and BSR
+  or a privilege violation (on the 68040, in any exception but trace). The instructions whose purpose is an exception
+  count when they take it: BKPT on every model, and TRAP, TRAPcc and CHK on the 68040. The BRA and BSR
   opcodes with an odd 8-bit displacement (256; 254 on the 68020 and later, where $FF is the 32-bit displacement) always
   end in an address error; they count when they start with an even stack pointer.
   `opcode_test` does not execute valid opcodes, so that it does not hide missing tests. The opcodes are recorded in

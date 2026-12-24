@@ -5,8 +5,9 @@
 // - MOVE from SR is privileged from the 68010 on (M68000 Family Programmer's Reference Manual, PRM 6-17; on the
 //   68000 it is not, PRM 4-125): in user mode the later model takes the privilege violation.
 // - Exception stack frames: the 68000's has SR and PC (M68000 User's Manual, UM 6-10, Figure 6-5), the 68010's
-//   adds the format word (UM Figure 6-6), and the 68020 and 68030 have more formats (MC68030 UM 8.4). So when an exception is taken, the vector, SR and the registers are compared, but not the
-//   supervisor stack pointer and the bytes written between its old and new value. The bus and address error
+//   adds the format word (UM Figure 6-6), and the 68020 and 68030 have more formats (MC68030 UM 8.4, 8-32). So
+//   when an exception is taken, the vector, SR and the registers are compared, but not the supervisor stack pointer
+//   and the bytes written between its old and new value. The bus and address error
 //   frames are different again; their vector is compared the same way. The 68010's holds the internal state that RTE
 //   reloads to continue the instruction (UM 6-17, 6.3.9.2), so after its address error the address registers and the
 //   USP are not compared either: what the instruction had changed may be in the frame (BSR to an odd address has
@@ -23,8 +24,8 @@
 // What the operands avoid, so that the models must agree: the scale and the full format of the extension word (bits
 // 10-8 are 0 in every extension word: PRM 2.4, the 68000 ignores them), odd data addresses (address errors on the
 // 68000, none on the 68020 and later), and the SR bits T0 and M of the 68020 (bits 14 and 12 are 0 in every word that
-// can reach SR: the extension words, the memory and the low words of the data registers). Not compared: clocks, the order and number
-// of bus accesses and the prefetch.
+// can reach SR: the extension words, the memory and the low words of the data registers). Not compared: clocks, the
+// order and number of bus accesses and the prefetch.
 //
 // The list of opcodes comes from tests/opcode_map.h (written from the PRM, independent of the core). Each opcode has
 // to run to its end on each model with at least one set, so that this test also runs every opcode of the 68000's
@@ -317,7 +318,8 @@ void check(Model& m, uint16_t op, int set, const Outcome& ref) {
                 if (user) want.r.usp -= 4;
                 else want.r.ssp -= 4;
                 const uint32_t sp = user ? want.r.usp : want.r.ssp, ret = CODE + 6;
-                for (int i = 0; i < 4; i++) want.writes.push_back(std::make_pair(sp + (uint32_t)i, (uint8_t)(ret >> (24 - 8 * i))));
+                for (int i = 0; i < 4; i++)
+                    want.writes.push_back(std::make_pair(sp + (uint32_t)i, (uint8_t)(ret >> (24 - 8 * i))));
             }
         }
     }
