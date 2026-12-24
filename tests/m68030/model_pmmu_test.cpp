@@ -2,24 +2,27 @@
 // random translation trees (mmu_tables.h), TC, CRP, SRP and TT1. Each run is a sequence of steps sharing the ATC:
 // - PTEST levels 0 to 7, R and W, with and without A1 (levels 1 to 7): the MMUSR (the bits the model defines for the
 //   case), A1 (the last descriptor, where the model has one), and the bus calls: those of the model's search (reads
-//   only, UM30 9-60: PTEST writes no U or M) inside one busLock(true) / busLock(false), none for level 0;
+//   only, PRM 6-63: PTEST writes no U or M) inside one busLock(true) / busLock(false), none for level 0;
 // - PLOADR / PLOADW: the search with its U and M writes (UM30 9-64), the entry loaded;
 // - PFLUSHA, PFLUSH FC,#mask and PFLUSH FC,#mask,<ea> (PRM 6-32): no bus calls;
 // - MOVES.L reads and writes with SFC / DFC (to fill the ATC by accesses): the search, then the physical address of the
 //   data call, or the bus error;
 // - PMOVE (A2) to TC, CRP, SRP and TT1 with FD = 0 (the ATC flushed) or 1 (kept), and PMOVE of TC, CRP, SRP, TT0, TT1
-//   to memory (the values the model holds, CRP / SRP high long word first; PRM 6-41);
+//   to memory (the values the model holds, CRP / SRP high long word first; PRM 6-47 to 6-50);
 // - PMOVE of a TC with E = 1 that is not valid, or of a root pointer with DT = 0: the MMU configuration exception
-//   (vector 56, frame $2 with the PC of the next instruction and the address of the PMOVE, UM30 9-54), the TC
+//   (vector 56, frame $2 with the PC of the next instruction and the address of the PMOVE, UM30 9-62), the TC
 //   loaded with E cleared; the run ends there (the manual does not define searches with such a TC).
 // After each step the ATC of the core is compared with the model's by PTEST level 0 of every page and function code
-// the run uses (level 0 changes nothing, UM30 9-60), and the descriptors in memory (U and M written) are compared.
+// the run uses (PTEST does not alter the ATC, UM30 9-64, PRM 6-63), and the descriptors in memory (U and M written)
+// are compared.
 // Sometimes one access of a search ends with Cpu::busError(): PTEST sets B, PLOAD loads an entry with B, MOVES takes
 // the bus error.
 //
 // The two choices where the manual reads either way are set as the core makes them (#139): no U in a descriptor with
-// S = 1 for a user access (UM30 9-21), and the IS bits kept in an early termination's address (UM30 9-34). At most 6
-// pages and 3 function codes per run: the ATC never has to replace a valid entry (that order is open, UM30 9-18).
+// S = 1 for a user access (UM30 9-21), and the IS bits kept in an early termination's address (UM30 9-34). Most runs
+// use 6 pages and 3 function codes, so the ATC never has to replace a valid entry; a quarter use 12 pages, and then the
+// entry replaced is the library's choice, which the model makes too (#16; the manual leaves the order open, UM30
+// 9-18): that compares the history that PLOAD and accesses leave.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -79,7 +82,7 @@ public:
     int walkAccesses = 0, failAt = -1;
 
     void access(uint32_t a, int n, bool write, uint32_t v, int fc) {
-        if (fc == 6) return;
+        if (fc == 6 && !write && !locked) return; // the program
         const bool walk = locked && fc == 5 && n == 4;
         const bool fail = walk && walkAccesses++ == failAt;
         calls.push_back(Call{a, fail && !write ? 0 : v, write, fc, n, locked});
@@ -194,6 +197,28 @@ std::vector<Call> searchCalls() {
     return v;
 }
 
+// The FC operand of a command word for the function code fc (PRM 6-32): #fc (10XXX), Dn (01DDD, only bits 2-0 of Dn
+// count), SFC (00000) or DFC (00001); the register is set here, the other one of SFC / DFC to another value
+uint16_t fcOperand(mmu_model::Random& r, int fc) {
+    const int kind = r.below(4);
+    if (kind == 0) return (uint16_t)(0x10 | fc);
+    if (kind == 1) {
+        const int d = r.below(8);
+        m68k::Registers g;
+        cpu.getRegisters(g);
+        g.d[d] = (r.next() & ~7u) | (uint32_t)fc;
+        cpu.setRegisters(g);
+        return (uint16_t)(0x08 | d);
+    }
+    m68k::ControlRegisters cr;
+    cpu.getControlRegisters(cr);
+    const uint32_t other = (uint32_t)((fc + 1 + r.below(7)) & 7);
+    cr.sfc = kind == 2 ? (uint32_t)fc : other;
+    cr.dfc = kind == 3 ? (uint32_t)fc : other;
+    if (!cpu.setControlRegisters(cr) && ++failures <= 40) printf("  setControlRegisters() refused SFC / DFC\n");
+    return kind == 2 ? 0x00 : 0x01;
+}
+
 void oneRun(uint64_t seed) {
     mmu_model::Random r(seed);
     // The memories: the same seed for the core's and the model's
@@ -232,10 +257,11 @@ void oneRun(uint64_t seed) {
     model.setTt(1, m.tt1);
     counts.runs++;
 
-    // 3 pages (and the pages after them) and 3 function codes of 0 to 5 (the bus here takes FC 6 for the program)
+    // 3 or 6 pages (and the pages after them) and 3 function codes of 0 to 5 (the bus here takes FC 6 for the program)
     const uint32_t ps = 1u << (m.tc >> 20 & 15);
-    uint32_t pages[6];
-    for (int i = 0; i < 3; i++) {
+    const int nPages = r.chance(25) ? 12 : 6;
+    std::vector<uint32_t> pages(nPages);
+    for (int i = 0; i < nPages / 2; i++) {
         pages[2 * i] = r.next() & ~(ps - 1);
         pages[2 * i + 1] = pages[2 * i] + ps;
     }
@@ -253,16 +279,21 @@ void oneRun(uint64_t seed) {
     int fcs[3];
     for (int i = 0; i < 3; i++) fcs[i] = r.below(6);
 
-    for (int step = 0; step < 20; step++) {
+    uint16_t lastStatus = 0, lastDefined = 0xffff; // the MMUSR that the core has to hold, and its defined bits
+    // With 12 pages: more steps, most of them loading entries (PLOAD, MOVES), so that the ATC fills and entries are
+    // replaced
+    const int steps = nPages == 12 ? 80 : 20;
+    for (int step = 0; step < steps; step++) {
         counts.steps++;
-        const uint32_t la = pages[r.below(6)] + (r.next() & (ps - 1) & ~3u);
+        const uint32_t la = pages[r.below(nPages)] + (r.next() & (ps - 1) & ~3u);
         const int fc = fcs[r.below(3)];
         const bool readOp = r.chance(50);
         const int failAt = r.chance(10) ? r.below(4) : -1;
         bus.failAt = failAt;
         modelMem.failAt = failAt;
         modelMem.accesses = 0;
-        const int what = r.below(100);
+        int what = r.below(100);
+        if (nPages == 12 && r.chance(60)) what = r.chance(50) ? 35 + r.below(20) : 65 + r.below(20); // PLOAD, MOVES
         char op[64];
         uint16_t words[4];
         int n = 2;
@@ -272,7 +303,8 @@ void oneRun(uint64_t seed) {
             snprintf(op, sizeof op, "PTEST%c #%d,%08lx,fc%d%s", readOp ? 'R' : 'W', level, (unsigned long)la, fc,
                      an ? ",A1" : "");
             words[0] = 0xf010;
-            words[1] = (uint16_t)(0x8000 | level << 10 | (readOp ? 0x200 : 0) | (an ? 0x100 | 1 << 5 : 0) | 0x10 | fc);
+            words[1] = (uint16_t)(0x8000 | level << 10 | (readOp ? 0x200 : 0) | (an ? 0x100 | 1 << 5 : 0) |
+                                  fcOperand(r, fc));
             const mmu_model::TestResult want = model.ptest(la, fc, !readOp, level);
             const m68k::Registers g = runInstruction(words, n, la);
             counts.ptests++;
@@ -287,6 +319,7 @@ void oneRun(uint64_t seed) {
                 if (failures <= 40) printf("    core %04x, model %04x (defined %04x)\n", got.mmusr, want.status,
                                            want.defined);
             }
+            if (!an && (g.a[1] != 0xdeadbeef || g.a[0] != la)) fail(seed, step, op, "An changed without A (PRM 6-63)");
             if (an && want.hasLast) {
                 counts.lasts++;
                 if (g.a[1] != want.last) {
@@ -312,10 +345,17 @@ void oneRun(uint64_t seed) {
             counts.ptestS += !!(st & mmu_model::kStatusS);
             counts.ptestM += !!(st & mmu_model::kStatusM);
             counts.ptestT += !!(st & mmu_model::kStatusT);
+            if (r.chance(30)) {
+                // The MMUSR as PTEST left it, by PMOVE MMUSR,(A2): the defined bits (N and T are in the low byte)
+                const uint16_t pm[2] = {0xf012, 0x6200};
+                bus.b.put(DATA, 2, (uint16_t)~want.status);
+                runInstruction(pm, 2, la);
+                if ((bus.b.get(DATA, 2) & want.defined) != st) fail(seed, step, op, "PMOVE MMUSR,(A2) after it");
+            }
         } else if (what < 55) { // PLOAD
             snprintf(op, sizeof op, "PLOAD%c %08lx,fc%d", readOp ? 'R' : 'W', (unsigned long)la, fc);
             words[0] = 0xf010;
-            words[1] = (uint16_t)(0x2000 | (readOp ? 0x200 : 0) | 0x10 | fc);
+            words[1] = (uint16_t)(0x2000 | (readOp ? 0x200 : 0) | fcOperand(r, fc));
             const mmu_model::Walk want = model.pload(la, fc, !readOp);
             const m68k::Registers g = runInstruction(words, n, la);
             counts.ploads++;
@@ -341,11 +381,11 @@ void oneRun(uint64_t seed) {
                 model.flushAll();
             } else if (kind == 1) {
                 snprintf(op, sizeof op, "PFLUSH fc%d,#%d", fc, mask);
-                words[1] = (uint16_t)(0x3000 | mask << 5 | 0x10 | fc);
+                words[1] = (uint16_t)(0x3000 | mask << 5 | fcOperand(r, fc));
                 model.flush(fc, mask);
             } else {
                 snprintf(op, sizeof op, "PFLUSH fc%d,#%d,%08lx", fc, mask, (unsigned long)la);
-                words[1] = (uint16_t)(0x3800 | mask << 5 | 0x10 | fc);
+                words[1] = (uint16_t)(0x3800 | mask << 5 | fcOperand(r, fc));
                 model.flush(fc, mask, la);
             }
             const m68k::Registers g = runInstruction(words, n, la);
@@ -356,8 +396,16 @@ void oneRun(uint64_t seed) {
             snprintf(op, sizeof op, "MOVES.L %s %08lx,fc%d", readOp ? "read" : "write", (unsigned long)la, fc);
             m68k::ControlRegisters cr;
             cpu.getControlRegisters(cr);
-            cr.sfc = cr.dfc = (uint32_t)fc;
+            // The register that MOVES does not use holds another function code
+            const uint32_t otherFc = (uint32_t)((fc + 1 + r.below(5)) % 6);
+            cr.sfc = readOp ? (uint32_t)fc : otherFc;
+            cr.dfc = readOp ? otherFc : (uint32_t)fc;
             if (!cpu.setControlRegisters(cr)) fail(seed, step, op, "setControlRegisters()");
+            const uint32_t value = r.next();
+            m68k::Registers d2;
+            cpu.getRegisters(d2);
+            d2.d[2] = value;
+            cpu.setRegisters(d2);
             words[0] = 0x0e90;
             words[1] = readOp ? 0x2000 : 0x2800; // D2
             const mmu_model::Result want = model.access(la, fc, readOp ? mmu_model::kRead : mmu_model::kWrite);
@@ -372,31 +420,64 @@ void oneRun(uint64_t seed) {
                     printCalls("model", wantCalls);
                 }
             }
+            // The other calls: on a fault only those of the exception (FC 5 in the low memory: the frame and the
+            // vector), otherwise exactly one data call at the physical address (with D2 for a write)
+            std::vector<Call> other;
+            for (const Call& c : bus.calls)
+                if (c.size != 0 && !c.locked) other.push_back(c);
             if (want.fault) {
                 counts.movesFaults++;
                 if (g.pc != handler(2)) fail(seed, step, op, "no bus error");
+                for (const Call& c : other)
+                    if (c.fc != 5 || c.address >= LOW) {
+                        fail(seed, step, op, "a data call despite the fault");
+                        break;
+                    }
             } else {
-                bool seen = false;
-                for (const Call& c : bus.calls) {
-                    if (c.size != 4 || c.locked || c.fc != fc) continue;
-                    if (c.address != want.physical || c.write == readOp) fail(seed, step, op, "data call differs");
-                    if (c.write) modelMem.words[c.address] = c.value; // the data, in the model's memory as well
-                    seen = true;
-                    break;
+                if (other.size() != 1) {
+                    fail(seed, step, op, "not exactly one data call");
+                    if (failures <= 40) printCalls("core", bus.calls);
+                } else {
+                    const Call& c = other[0];
+                    if (c.address != want.physical || c.write == readOp || c.fc != fc || c.size != 4 ||
+                        (c.write && c.value != value))
+                        fail(seed, step, op, "data call differs");
+                    if (c.write) modelMem.words[c.address] = value; // the data, in the model's memory as well
+                    if (!c.write && g.d[2] != bus.b.get(c.address, 4)) fail(seed, step, op, "D2 differs");
                 }
-                if (!seen) fail(seed, step, op, "no data call");
                 if (g.pc != CODE + 4) fail(seed, step, op, "did not complete");
             }
         } else if (what < 95) { // PMOVE to memory
-            const int reg = r.below(5); // TC, SRP, CRP, TT0, TT1
-            const uint16_t cmd[] = {0x4000, 0x4800, 0x4c00, 0x0800, 0x0c00};
-            const char* names[] = {"TC", "SRP", "CRP", "TT0", "TT1"};
+            const int reg = r.below(6); // TC, SRP, CRP, TT0, TT1, MMUSR (a word)
+            const uint16_t cmd[] = {0x4000, 0x4800, 0x4c00, 0x0800, 0x0c00, 0x6000};
+            const char* names[] = {"TC", "SRP", "CRP", "TT0", "TT1", "MMUSR"};
             snprintf(op, sizeof op, "PMOVE %s,(A2)", names[reg]);
             words[0] = 0xf012;
             words[1] = (uint16_t)(cmd[reg] | 0x0200);
             bus.failAt = -1;
             modelMem.failAt = -1;
+            uint64_t expect = 0;
+            switch (reg) {
+            case 0: expect = model.tc(); break;
+            case 1: expect = model.srp(); break;
+            case 2: expect = model.crp(); break;
+            case 5: expect = lastStatus; break;
+            default: expect = model.tt(reg - 3); break;
+            }
+            // The destination holds other values first, so that a missing write shows
+            const bool quad = reg == 1 || reg == 2;
+            bus.b.put(DATA, 4, ~(uint32_t)(quad ? expect >> 32 : reg == 5 ? expect << 16 : expect));
+            bus.b.put(DATA + 4, 4, ~(uint32_t)expect);
             const m68k::Registers g = runInstruction(words, n, la);
+            int writes = 0;
+            for (const Call& c : bus.calls) {
+                if (!c.write || c.size == 0) continue;
+                writes++;
+                const int size = reg == 5 ? 2 : 4;
+                const uint32_t at = DATA + 4 * (uint32_t)(writes - 1);
+                if (c.fc != 5 || c.size != size || c.address != at) fail(seed, step, op, "a write differs");
+            }
+            if (writes != (quad ? 2 : 1)) fail(seed, step, op, "number of writes");
             counts.pmoves++;
             if (g.pc != CODE + 4) fail(seed, step, op, "did not complete");
             uint64_t want = 0, got = 0;
@@ -404,9 +485,11 @@ void oneRun(uint64_t seed) {
             case 0: want = model.tc(); break;
             case 1: want = model.srp(); break;
             case 2: want = model.crp(); break;
+            case 5: want = lastStatus & lastDefined; break; // of the last PTEST (the ATC check's)
             default: want = model.tt(reg - 3); break;
             }
             got = reg == 1 || reg == 2 ? (uint64_t)bus.b.get(DATA, 4) << 32 | bus.b.get(DATA + 4, 4)
+                  : reg == 5           ? bus.b.get(DATA, 2) & lastDefined
                                        : bus.b.get(DATA, 4);
             if (got != want) {
                 fail(seed, step, op, "value differs");
@@ -414,16 +497,16 @@ void oneRun(uint64_t seed) {
                                            (unsigned long long)want);
             }
         } else { // PMOVE (A2) to TC, SRP, CRP or TT1, FD = 0 or 1
-            const int reg = r.below(4); // TC, SRP, CRP, TT1
-            const bool keep = r.chance(50);
-            const uint16_t cmd[] = {0x4000, 0x4800, 0x4c00, 0x0c00};
-            const char* names[] = {"TC", "SRP", "CRP", "TT1"};
+            const int reg = r.below(5); // TC, SRP, CRP, TT1, MMUSR
+            const bool keep = r.chance(50) && reg < 4;
+            const uint16_t cmd[] = {0x4000, 0x4800, 0x4c00, 0x0c00, 0x6000};
+            const char* names[] = {"TC", "SRP", "CRP", "TT1", "MMUSR"};
             snprintf(op, sizeof op, "PMOVE (A2),%s%s", names[reg], keep ? " FD" : "");
             words[0] = 0xf012;
             words[1] = (uint16_t)(cmd[reg] | (keep ? 0x0100 : 0));
             bus.failAt = -1;
             modelMem.failAt = -1;
-            bool config = false;
+            bool config = false, mmusrWritten = false;
             const bool bad = r.chance(10);
             if (reg == 0) {
                 // A valid TC with the page size of the run (the pages stay pages), or one that is not valid
@@ -435,17 +518,25 @@ void oneRun(uint64_t seed) {
                 if ((tc >> 20 & 15) != (m.tc >> 20 & 15)) continue;
                 if (bad) tc = (tc & ~0xf000u) | (((tc >> 12 & 15) + 1) & 15) << 12; // the sum is no longer 32
                 if (bad && mmu_model::Mmu::validTc(tc)) continue;
-                bus.b.put(DATA, 4, tc);
+                bus.b.put(DATA, 4, tc | (r.chance(30) ? r.next() & 0x7c000000 : 0)); // reserved bits: ignored
                 config = model.setTc(tc, !keep);
             } else if (reg < 3) {
                 uint64_t root = randomRoot(r);
                 if (bad) root &= ~(3ull << 32); // DT = 0
-                bus.b.put(DATA, 4, (uint32_t)(root >> 32));
-                bus.b.put(DATA + 4, 4, (uint32_t)root);
+                const uint64_t junk = r.chance(30) ? ((uint64_t)r.next() << 32 | r.next()) & ~0xffff0003fffffff0ull : 0;
+                bus.b.put(DATA, 4, (uint32_t)((root | junk) >> 32));
+                bus.b.put(DATA + 4, 4, (uint32_t)(root | junk));
                 config = reg == 1 ? model.setSrp(root, !keep) : model.setCrp(root, !keep);
+            } else if (reg == 4) {
+                // The MMUSR as written: its bits of UM30 Figure 9-38 only ($EE47); it flushes nothing (PRM 6-47)
+                const uint16_t v = (uint16_t)r.next();
+                bus.b.put(DATA, 2, v);
+                lastStatus = v & 0xee47;
+                lastDefined = 0xffff;
+                mmusrWritten = true;
             } else {
                 const uint32_t tt = randomTt(r);
-                bus.b.put(DATA, 4, tt);
+                bus.b.put(DATA, 4, tt | (r.chance(30) ? r.next() & ~0xffff8777u : 0));
                 model.setTt(1, tt, !keep);
             }
             const m68k::Registers g = runInstruction(words, n, la);
@@ -453,10 +544,12 @@ void oneRun(uint64_t seed) {
             counts.pmoveKeep += keep;
             if (config) {
                 counts.configs++;
-                // Vector 56, frame $2: SR, PC of the next instruction, $20E0, the address of the PMOVE (UM30 9-54)
+                // Vector 56, frame $2: SR, PC of the next instruction, $20E0, the address of the PMOVE (UM30 9-62)
                 if (g.pc != handler(56)) fail(seed, step, op, "no configuration exception");
                 else {
                     const uint32_t f = g.ssp;
+                    if (f != STACK - 12) fail(seed, step, op, "frame address (12 bytes below the SSP)");
+                    if (bus.b.get(f, 2) != 0x2700) fail(seed, step, op, "stacked SR");
                     if (bus.b.get(f + 2, 4) != CODE + 4) fail(seed, step, op, "stacked PC");
                     if (bus.b.get(f + 6, 2) != 0x20e0) fail(seed, step, op, "format / vector word");
                     if (bus.b.get(f + 8, 4) != CODE) fail(seed, step, op, "instruction address");
@@ -472,6 +565,7 @@ void oneRun(uint64_t seed) {
             cpu.getMmuRegisters(got);
             if (got.tc != model.tc() || got.crp != model.crp() || got.srp != model.srp() || got.tt1 != model.tt(1))
                 fail(seed, step, op, "registers differ");
+            if (mmusrWritten && got.mmusr != lastStatus) fail(seed, step, op, "MMUSR differs");
         }
 
         // The ATC: PTEST level 0 (R) of every page and function code of the run
@@ -481,11 +575,15 @@ void oneRun(uint64_t seed) {
             for (int f : fcs) {
                 const uint16_t w[2] = {0xf010, (uint16_t)(0x8000 | 0x200 | 0x10 | f)};
                 const mmu_model::TestResult want = model.ptest(p, f, false, 0);
-                runInstruction(w, 2, p);
+                const m68k::Registers g = runInstruction(w, 2, p);
+                if (g.pc != CODE + 4) fail(seed, step, op, "after it, PTEST level 0 did not complete");
+                if (!bus.calls.empty()) fail(seed, step, op, "after it, PTEST level 0 made bus calls");
                 m68k::MmuRegisters got;
                 cpu.getMmuRegisters(got);
                 counts.atcChecks++;
-                counts.atcValid += !(want.status & mmu_model::kStatusI);
+                lastStatus = want.status;
+                lastDefined = want.defined;
+                counts.atcValid += !(want.status & (mmu_model::kStatusI | mmu_model::kStatusT));
                 if ((got.mmusr & want.defined) != (want.status & want.defined)) {
                     char what2[96];
                     snprintf(what2, sizeof what2, "after it, PTEST level 0 of %08lx fc%d: core %04x, model %04x",

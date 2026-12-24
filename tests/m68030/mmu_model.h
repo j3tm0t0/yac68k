@@ -151,10 +151,10 @@ public:
         const bool write = kind != kRead;
         Entry* e = find(logical, fc);
         // The search for a write to a page with M = 0 replaces the entry (UM 9-19). The checks of B and WP come before
-        // it (Figure 9-8)
+        // it (Figure 9-8). The new entry takes the old one's place (the library's choice: the manual says only that
+        // the entry is replaced; it shows when the ATC is full)
         if (!e || (write && !e->b && !e->wp && !e->m)) {
-            if (e) e->valid = false;
-            e = load(logical, fc, write, r.walk);
+            e = load(logical, fc, write, r.walk, e);
         }
         e->used = true;
         r.fault = e->b || (write && e->wp);
@@ -285,9 +285,9 @@ private:
         }
     }
 
-    Entry* load(uint32_t logical, int fc, bool write, Walk& walk) {
+    Entry* load(uint32_t logical, int fc, bool write, Walk& walk, Entry* into = nullptr) {
         const Search s = search(logical, fc, write, true, 7, walk);
-        Entry& e = victim();
+        Entry& e = into ? *into : victim();
         e.valid = true;
         e.fc = fc;
         e.logical = logical & ~(pageSize() - 1);
