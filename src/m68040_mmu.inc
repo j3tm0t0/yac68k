@@ -75,7 +75,7 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables040(uint32_t la, int fc, 
     const uint32_t index[3] = {la >> 25, (la >> 18) & 0x7f, (la & 0x3ffff) / (offset + 1)};
     uint32_t table = fc & 4 ? m.srp : m.urp, at = 0, d = 0, wp = 0;
     uint32_t usedAt = 0, used = 0; // U of the descriptor before: written after the read of the next one
-    for (int level = 0; level < 3; level++) {
+    for (int level = 0;; level++) {
         at = table | index[level] << 2;
         bool ok = walkRead040(at, d);
         if (used && !tryWrite040(usedAt, used, 4, FC_SUPER_DATA, true)) ok = false;
