@@ -1616,6 +1616,10 @@
 - if (MODEL != 2) return nullptr; // the 68030 has neither: illegal (UM30 12-4)
 @ m68030/model_test
 
+[68030: the 68020's instruction cache]
+- if (MODEL != 2) return readCycles<4>(addr, fc); // the 68030: its own caches come with M12.7
+@ m68030/state_test
+
 [68030: loadState() accepts a dialog of coprocessor 0]
 - if (s.model >= Model::M68030 && (s.copOp & 0x0e00) == 0) return false;
 +
