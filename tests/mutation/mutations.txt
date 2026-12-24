@@ -117,9 +117,9 @@
 
 [MOVEM to memory: A3 instead of A1]
 - uint32_t v = r < 8 ? d_[r] : a_[r - 8];
-- write
+- writeRestart
 + uint32_t v = r < 8 ? d_[r] : a_[(r - 8) | (r == 9 ? 2 : 0)];
-+ write
++ writeRestart
 
 [CMPM.L with an odd Ay: Ay increases by 4]
 - a_[ay] += 2;
@@ -273,7 +273,9 @@
 
 [ABCD -(An): wrong stacked PC in a bus error]
 - setFaultPc(pc_ + 4);
+- remember040(ry);
 - a_[ry] -= (ry == 7) ? 2 : 1;
++ remember040(ry);
 + a_[ry] -= (ry == 7) ? 2 : 1;
 
 # The 68020 (M10.1)
@@ -434,6 +436,21 @@
 - bool v5 = s.version != 4; // version 4 has no fields of the 68020: 0
 + bool v5 = true;
 @ m68020/registers_test
+
+[A version 5 state takes the fields of version 6 as they are]
+- failedFetch_ = s.version >= 6 ? s.failedFetch : 0;
++ failedFetch_ = s.failedFetch;
+@ cpu_api_test
+
+[A version 5 state is checked for the fields of version 6]
+- if (s.version >= 6 && s.failedFetch != 0) {
++ if (s.failedFetch != 0) {
+@ cpu_api_test
+
+[A version 5 state of a 68030 or 68040 is taken]
+- if (s.model >= Model::M68030) return false;
++ if (false) return false;
+@ m68030/model_test
 
 [68020: setModel() keeps T0 and M for an older model]
 - c->t0flag_ = c->mflag_ = false;
@@ -1235,10 +1252,9 @@
 
 
 [68020: bit fields: PC-relative fields come from data space]
-- data = bfRead(addr, n, prog ? fcProg() : fcData());
+- data = bfRead(addr, n, prog && MODEL != 4 ? fcProg() : fcData());
 + data = bfRead(addr, n, fcData());
 @ m68020/bitfield_test
-
 
 [68020: bit fields: BFEXTS as BFEXTU]
 - d_[dn] = width == 32 ? field : (uint32_t)(((int32_t)(field << (32 - width))) >> (32 - width));
@@ -1668,9 +1684,11 @@
 
 
 [68020: an exception does not end STOP]
-- if (MODEL == 4 && vector != 9) noTrace_ = true;
+- rememberSystem040(vector == 9 ? pc_ : frameInstr_);
+- }
 - stopped_ = false;
-+ if (MODEL == 4 && vector != 9) noTrace_ = true;
++ rememberSystem040(vector == 9 ? pc_ : frameInstr_);
++ }
 
 [68010 loop mode: never starts]
 - if (irc_ == op && loopable(ird_)) {
@@ -2253,9 +2271,9 @@
 @ m68040/model_test
 
 [68040: an address error keeps bit 0 of the address]
-- write<4>(sp + 8, addr & ~1u);
+- writeRestart<4>(sp + 8, addr & ~1u);
 - jumpVector(read<4>(vectorAddress(3)));
-+ write<4>(sp + 8, addr);
++ writeRestart<4>(sp + 8, addr);
 + jumpVector(read<4>(vectorAddress(3)));
 @ m68040/model_test
 
@@ -2266,7 +2284,8 @@
 
 [68040: a new 68040 keeps the MMU registers]
 - unit040_->mmu_ = Mmu040Registers();
-+ (void)0;
+- fpu040_->calls_->reset(*fpu040_);
++ fpu040_->calls_->reset(*fpu040_);
 @ m68040/model_test
 
 [68040: reset clears TC]
@@ -2308,26 +2327,22 @@
 
 [68040: DBcc with an odd target that is not reached]
 - if (target & 1) addressError(target, false, true);
--     if (taken) return jump(target);
--     readExt();
+- if (taken) return jump(target);
+- readExt();
 + if (taken && (target & 1)) addressError(target, false, true);
-+     if (taken) return jump(target);
-+     readExt();
++ if (taken) return jump(target);
++ readExt();
 @ m68040/model_test
 
 [68040: DBcc counts after the address error]
 - if (!cond((op >> 8) & 15)) {
--         const uint16_t count = (uint16_t)(d_[REG] - 1);
--         setD<2>(REG, count);
--         taken = count != 0xffff;
--     }
--     if (target & 1)
+- const uint16_t count = (uint16_t)(d_[REG] - 1);
+- setD<2>(REG, count);
+- taken = count != 0xffff;
 + if (!cond((op >> 8) & 15)) {
-+         const uint16_t count = (uint16_t)(d_[REG] - 1);
-+         if (!(target & 1)) setD<2>(REG, count);
-+         taken = count != 0xffff;
-+     }
-+     if (target & 1)
++ const uint16_t count = (uint16_t)(d_[REG] - 1);
++ if (!(target & 1)) setD<2>(REG, count);
++ taken = count != 0xffff;
 @ m68040/model_test
 
 [68040: a trace after a trap]
@@ -2442,12 +2457,14 @@
 [MC68040 core FP: a trace exception after a frame $2 or $3]
 - noTrace_ = true;
 - setFaultPc(pc_);
+- rememberSystem040(frameInstr_);
 - const uint16_t old = getSR();
 - setSupervisor(true);
 - tflag_ = t0flag_ = false;
 - idle(4);
 - const uint32_t sp = a_[7] -= 12;
 + setFaultPc(pc_);
++ rememberSystem040(frameInstr_);
 + const uint16_t old = getSR();
 + setSupervisor(true);
 + tflag_ = t0flag_ = false;
@@ -2638,15 +2655,15 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FSAVE has saved before the first write]
-- for (int i = 0; i < n; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
+- for (int i = 0; i < n; i++) writeRestart<4>(addr + 4 * (uint32_t)i, frame[i]);
 - f.calls_->frameSaved(f);
 + f.calls_->frameSaved(f);
-+ for (int i = 0; i < n; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
++ for (int i = 0; i < n; i++) writeRestart<4>(addr + 4 * (uint32_t)i, frame[i]);
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FSAVE writes from the highest address down]
-- for (int i = 0; i < n; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
-+ for (int i = n - 1; i >= 0; i--) write<4>(addr + 4 * (uint32_t)i, frame[i]);
+- for (int i = 0; i < n; i++) writeRestart<4>(addr + 4 * (uint32_t)i, frame[i]);
++ for (int i = n - 1; i >= 0; i--) writeRestart<4>(addr + 4 * (uint32_t)i, frame[i]);
 @ m68040/fpu_core_test
 
 [MC68040 core FP: a format error moves An]
@@ -2676,9 +2693,7 @@
 
 [MC68040 core FP: every bus error takes back the last store]
 - if (MODEL == 4 && fpu040_->undo_) fpUndo040();
-- if (inGroup0_) {
 + if (MODEL == 4) fpUndo040();
-+ if (inGroup0_) {
 @ m68040/fpu_core_test
 
 [MC68040 FPU: setControlRegisters() leaves the frame of an unimplemented instruction]
@@ -2696,8 +2711,8 @@
 @ fpu_040_test
 
 [MC68040 FPU: undoStore() knows nothing of a control register]
-- if (c.transfer == kOperandOut || c.transfer == kControlOut) remember();
-+ if (c.transfer == kOperandOut) remember();
+- if (c.transfer == kOperandOut || c.transfer == kControlOut || c.transfer == kUnimplemented) remember();
++ if (c.transfer == kOperandOut || c.transfer == kUnimplemented) remember();
 @ fpu_040_test
 
 [MC68040 FPU: undoStore() knows nothing of FMOVEM]
@@ -2718,9 +2733,9 @@
 [MC68040 core FP: a failed FScc stays in the FPU]
 - fpu040_->undo_ = true;
 - const uint32_t addr = fpAddress040(op, 1);
-- write<1>(addr, v);
+- writeRestart<1>(addr, v);
 + const uint32_t addr = fpAddress040(op, 1);
-+ write<1>(addr, v);
++ writeRestart<1>(addr, v);
 @ m68040/fpu_core_test
 
 [MC68040 FPU: undoStore() knows nothing of a condition]
@@ -2778,8 +2793,6 @@
 
 [MC68040 core FP: FScc with a reserved extension word changes the FPU]
 - if (MODEL == 4 && fpu040_->undo_) fpUndo040();
-- noTrace_ = true;
-+ noTrace_ = true;
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FMOVEM from memory with the last register first]
@@ -2808,3 +2821,281 @@
 - noTrace_ = true;
 + noTrace_ = true;
 @ m68040/fpu_core_test
+
+[MC68040 access error: PC of the next instruction after a failed read]
+- uint32_t flags = busLocked_ ? SSW_LK : 0, ea = 0, pc = frameInstr_;
++ uint32_t flags = busLocked_ ? SSW_LK : 0, ea = 0, pc = pc_;
+@ m68040/access_error_test
+
+[MC68040 access error: An is not restored]
+- for (uint32_t n = undo040_ & UNDO_COUNT; n > 0; n--) a_[(undo040_ >> (4 * n)) & 7] = u.undoA_[n - 1];
+@ m68040/access_error_test
+
+[MC68040 access error: only one An is restored]
+- for (uint32_t n = undo040_ & UNDO_COUNT; n > 0; n--) a_[(undo040_ >> (4 * n)) & 7] = u.undoA_[n - 1];
++ if (undo040_ & UNDO_COUNT) a_[(undo040_ >> 4) & 7] = u.undoA_[0];
+@ m68040/access_error_test
+
+[MC68040 access error: the condition codes are not restored]
+- if (undo040_ & UNDO_CCR) setCCR(u.undoCcr_);
+@ m68040/access_error_test
+
+[MC68040 access error: an interrupt of level 7 is lost]
+- if (level == 7 && imask_ == 7) nmiPending_ = true;
+@ m68040/access_error_test
+
+[MC68040 access error: M is not restored]
+- mflag_ = (sr & 0x1000) != 0;
+- imask_ = (sr >> 8) & 7;
+- setCCR((uint8_t)sr);
+- a_[7] = u.undoSp_[0];
++ imask_ = (sr >> 8) & 7;
++ setCCR((uint8_t)sr);
++ a_[7] = u.undoSp_[0];
+@ m68040/access_error_test
+
+[MC68040 access error: the FPU is not restored]
+- if (fpu040_->undo_) fpUndo040();
+@ m68040/access_error_test
+
+[MC68040 access error: the fault address is that of the bus cycle]
+- noteAccess040(addr, S, 0, fc, false);
++ noteAccess040(at, S, 0, fc, false);
+@ m68040/access_error_test
+
+[MC68040 access error: a second write is lost]
+- const bool two = writeFaults_ > 1;
++ const bool two = false;
+@ m68040/access_error_test
+
+[MC68040 access error: a write after a failed one goes to the Bus]
+- if (writeFaults_) return addWrite040(addr, S, v, fc);
+@ m68040/access_error_test
+
+[MC68040 access error: LK is not set for a failed write]
+- accessError040(pc_, (u.writeLocked_ ? SSW_LK : 0) | (trace ? SSW_CT : 0),
++ accessError040(pc_, (trace ? SSW_CT : 0),
+@ m68040/access_error_test
+
+[MC68040 access error: LK is not set for a failed read]
+- uint32_t flags = busLocked_ ? SSW_LK : 0, ea = 0,
++ uint32_t flags = 0, ea = 0,
+@ m68040/access_error_test
+
+[MC68040 access error: the bus stays locked]
+- if (busLocked_) lockBus(false);
+- const int level = undo040_ & UNDO_INTERRUPT ? imask_ : 0;
++ const int level = undo040_ & UNDO_INTERRUPT ? imask_ : 0;
+@ m68040/access_error_test
+
+[MC68040 access error: no CT for a traced instruction whose write fails]
+- (u.writeLocked_ ? SSW_LK : 0) | (trace ? SSW_CT : 0), trace ? frameInstr_ : 0,
++ (u.writeLocked_ ? SSW_LK : 0), 0,
+@ m68040/access_error_test
+
+[MC68040 access error: no CT if the frame of a trace exception fails]
+- flags |= SSW_CT;
+- ea = frameInstr_;
+@ m68040/access_error_test
+
+[MC68040 access error: no CM]
+- flags |= SSW_CM;
+- ea = u.movemEa_;
+@ m68040/access_error_test
+
+[MC68040 access error: WB1D right-aligned]
+- const uint32_t left = w1->value << (32 - 8 * w1->size);
+- const int lane = 8 * (int)(w1->addr & 3);
++ const uint32_t left = w1->value;
++ const int lane = 0;
+@ m68040/access_error_test
+
+[MC68040 access error: WB1D does not follow the address]
+- const int lane = 8 * (int)(w1->addr & 3);
++ const int lane = 0;
+@ m68040/access_error_test
+
+[MC68040 access error: every MOVES is a normal access]
+- const bool alternate = (a.fc & 3) == 0 || (a.fc & 3) == 3;
++ const bool alternate = false;
+@ m68040/access_error_test
+
+[MC68040 access error: RW also for a write]
+- (flags | (a.write ? 0 : SSW_RW) | transfer040(a))
++ (flags | SSW_RW | transfer040(a))
+@ m68040/access_error_test
+
+[MC68040 access error: the trace bits stay set in the handler]
+- tflag_ = t0flag_ = false;
+- idle(8);
+- uint32_t frame[15];
++ idle(8);
++ uint32_t frame[15];
+@ m68040/access_error_test
+
+[MC68040 access error: a write-back over the frame]
+- const bool writeBack = u.access_.write && !system && ssp - 1 - u.access_.addr >= 59u + u.access_.size;
++ const bool writeBack = u.access_.write && !system;
+@ m68040/access_error_test
+
+[MC68040 access error: a write-back for the frame of an exception]
+- const bool writeBack = u.access_.write && !system &&
++ const bool writeBack = u.access_.write &&
+@ m68040/access_error_test
+
+[MC68040 access error: a failed fetch counts at once]
+- if ((addr ^ failedFetch_) & ~3u) return;
+@ m68040/access_error_test
+
+[MC68040 access error: a fetch after a failed one goes to the Bus]
+- if (failedFetch_) return false;
+@ m68040/access_error_test
+
+[MC68040 access error: a failed fetch is in the supervisor space]
+- failedFetch_ & 2 ? FC_SUPER_PROG : FC_USER_PROG
++ FC_SUPER_PROG
+@ m68040/access_error_test
+
+[MC68040 access error: an odd target after a failed push of BSR]
+- if (writeFaults_) restartPush040();
+@ m68040/access_error_test
+
+[MC68040 RTE of frame $7: CM computes the address again]
+- if (undo040_ & UNDO_RESUME) {
++ if (false) {
+@ m68040/access_error_test
+
+[MC68040 RTE of frame $7: CM goes wrong with displacements of an index word]
+- const int base = (ext >> 4) & 3, outer = ext & 3;
++ const int base = 0, outer = 0;
+@ m68040/access_error_test
+
+[MC68040 RTE of frame $7: CM is lost if the MOVEM cannot be fetched]
+- undo040_ = UNDO_MOVEM;
+- unit040_->movemEa_ = ea;
+- frameInstr_ = pc_;
++ frameInstr_ = pc_;
+@ m68040/access_error_test
+
+[MC68040 RTE of frame $7: a MOVEM with CM is not traced]
+- endInstr020();
+- beginTrace020();
+- exception(9, pc_, 4);
++ endInstr020();
+@ m68040/access_error_test
+
+[MC68040 RTE of frame $7: T0 traces a MOVEM with CM]
+- if (trace && traced020()) {
+-     endInstr020();
++ if (trace) {
++     endInstr020();
+@ m68040/access_error_test
+
+[MC68040 RTE of frame $7: a CM without a MOVEM ends the trace of the RTE]
+- const uint16_t op = ird_;
+- const Handler h = handlers_[index_[op]];
++ noTrace_ = true;
++ const uint16_t op = ird_;
++ const Handler h = handlers_[index_[op]];
+@ m68040/access_error_test
+
+[MC68040 access error: takes the time of the instruction]
+- faultTiming020(2);
+@ m68040/access_error_test
+
+[MC68040: loadState() takes a failed fetch anywhere]
+- (!s.halted && !prefetched(s.failedFetch, s.pc))) return false;
++ false) return false;
+@ m68040/access_error_test
+
+[MC68040: setRegisters() keeps a failed fetch that is not of the two words]
+- r.prefetch[1] != irc_ || !prefetched(failedFetch_, pc_))
++ r.prefetch[1] != irc_)
+@ m68040/access_error_test
+
+[MC68040: loadState() refuses the failed fetch of a double fault]
+- (!s.halted && !prefetched(s.failedFetch, s.pc))
++ (!prefetched(s.failedFetch, s.pc))
+@ m68040/access_error_test
+
+[MC68040 RTE of frame $7: CP without an exception is CU]
+- } else if (ssw & SSW_CU) {
++ }
++ if (!vector && (ssw & SSW_CU)) {
+@ m68040/access_error_test
+
+[MC68040 access error: a bit field of 5 bytes has the size of the bus cycle]
+- if ((undo040_ & UNDO_FIELD) && u.access_.addr != u.fieldAddr_ + 4) {
++ if (false) {
+@ m68040/access_error_test
+
+[MC68040 access error: a failed push of a bit field's first bytes loses the last one]
+- if (unit040_->cycleAddr_ != addr + 4) addWrite040(addr, 4, (uint32_t)(v >> 8), fc);
+- addWrite040(addr + 4, 1, lo & 0xff, fc);
++ if (unit040_->cycleAddr_ != addr + 4) return addWrite040(addr, 4, (uint32_t)(v >> 8), fc);
++ addWrite040(addr + 4, 1, lo & 0xff, fc);
+@ m68040/access_error_test
+
+[MC68040 access error: setModel() keeps a failed fetch as an instruction]
+- pc_ -= 2;
+- refetch();
+- }
++ }
+@ m68040/access_error_test
+
+[MC68040 access error: setRegisters() drops a failed fetch]
+- if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_ || !prefetched(failedFetch_, pc_))
+-     failedFetch_ = 0;
++ failedFetch_ = 0;
+@ m68040/access_error_test
+
+[MC68040 access error: the handler of a failed interrupt has the old mask]
+- imask_ = level;
+- updateAttention();
+- }
+- YAC68K_LONGJMP(abort_, 1);
++ updateAttention();
++ }
++ YAC68K_LONGJMP(abort_, 1);
+@ m68040/access_error_test
+
+[MC68040 RTE of frame $7: a continued exception keeps the SR of the handler]
+- setSR((uint16_t)(hi >> 16));
+- if (vector) {
++ if (!vector) setSR((uint16_t)(hi >> 16));
++ if (vector) {
+@ m68040/access_error_test
+
+[MC68040: the vectors of reset are read from program space]
+- const int fc = MODEL == 4 ? FC_SUPER_DATA : FC_SUPER_PROG;
++ const int fc = FC_SUPER_PROG;
+@ m68040/access_error_test
+
+[MC68040 access error: a stopped CPU takes the failed fetch behind it]
+- if (MODEL == 4 && failedFetch_ && !stopped_) needOpcode040();
++ if (MODEL == 4 && failedFetch_) needOpcode040();
+@ m68040/access_error_test
+
+[MC68040 access error: another model fetches behind STOP]
+- if (!stopped_) {
+- setFaultPc(pc_);
++ {
++ setFaultPc(pc_);
+@ m68040/access_error_test
+
+[MC68040 core FP: FSF and so on without the exception of an earlier instruction]
+- if (fpPending040()) return;
+- const uint16_t predicate = readExt();
+- bool result = false;
+- if (!fpCondition040(predicate, result)) return;
+- const uint32_t v
++ const uint16_t predicate = readExt();
++ bool result = false;
++ if (!fpCondition040(predicate, result)) return;
++ const uint32_t v
+@ m68040/fpu_core_test
+
+[MC68040: a PC-relative operand is read from program space]
+- int fc = prog && MODEL != 4 ? fcProg() : fcData();
++ int fc = prog ? fcProg() : fcData();
+@ m68040/access_error_test

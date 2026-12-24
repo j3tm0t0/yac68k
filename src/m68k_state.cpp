@@ -37,6 +37,11 @@ void CpuCore::getRegisters(Registers& r) const {
     r.prefetch[1] = copState_ ? copIrc_ : irc_; // a coprocessor instruction that waits: the words at its address
 }
 
+// 68040: whether a failed fetch (failedFetch_) is that of a long word with the opcode at pc or the word after it
+static bool prefetched(uint32_t failed, uint32_t pc) {
+    return !((failed ^ pc) & ~3u) || !((failed ^ (pc + 2)) & ~3u);
+}
+
 void CpuCore::setRegisters(const Registers& r) {
     for (int i = 0; i < 8; i++) d_[i] = r.d[i];
     for (int i = 0; i < 7; i++) a_[i] = r.a[i];
@@ -56,6 +61,9 @@ void CpuCore::setRegisters(const Registers& r) {
         a_[7] = r.usp;
         inactiveSp_ = r.ssp;
     }
+    // 68040: a failed fetch of these two words stays, if they are those of getRegisters()
+    if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_ || !prefetched(failedFetch_, pc_))
+        failedFetch_ = 0;
     pc_ = r.pc;
     ird_ = r.prefetch[0];
     irc_ = r.prefetch[1];
@@ -304,6 +312,7 @@ void CpuCore::saveState(CpuState& s) const {
     s.copFormat = copState_ == COP_RESTORE ? copFormat_ : 0; // only FRESTORE uses it
     s.copPc = cop ? copPc_ : 0;
     s.copEa = cop ? copEa_ : 0;
+    s.failedFetch = failedFetch_;
 }
 
 // Table A-1: MOVE between (Ay), (Ay)+, -(Ay) or Ry and (Ax), (Ax)+, -(Ax), but Ry to -(Ax); ADD, AND, CMP, OR, SUB
@@ -336,6 +345,11 @@ bool CpuCore::validState(const CpuState& s) {
     // A coprocessor instruction waits on the 68020 and 68030 only. The 68040 has no coprocessor interface and no CAAR
     if ((!m68020 || s.model == Model::M68040) && s.copState != COP_NONE) return false;
     if (s.model == Model::M68040 && s.caar != 0) return false;
+    // Bit 0 is set in every value but 0, bits 31-2 are those of the opcode or of the word after it; after a double fault,
+    // of any word of the instruction. Another model has it after a change from the 68040, until its next step
+    if (s.version >= 6 && s.failedFetch != 0) {
+        if (!(s.failedFetch & 1) || (!s.halted && !prefetched(s.failedFetch, s.pc))) return false;
+    }
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 and later
     if (!m68020 && (s.holdValid || (s.holdAddr | s.holdData | s.overlap) != 0)) return false;
     if (s.cacheDisabled && s.model != Model::M68020 && s.model != Model::M68EC020 && s.model != Model::M68030)
@@ -425,6 +439,7 @@ void CpuCore::assignState(const CpuState& s) {
     copFormat_ = v5 ? s.copFormat : 0;
     copPc_ = v5 ? s.copPc : 0;
     copEa_ = v5 ? s.copEa : 0;
+    failedFetch_ = s.version >= 6 ? s.failedFetch : 0; // nor has version 5 this
     updateAttention();
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
 }

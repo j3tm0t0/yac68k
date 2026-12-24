@@ -9,11 +9,9 @@
 # <set> is unit (unit tests alone), unit+sst (with SingleStepTests) or all (both). There are no line numbers: <which>
 # counts the lines with the same text in the file, "2,5-7" being the second and the fifth to seventh.
 
-# A pending NMI is taken, or dropped, by the step() that samples it, so nmiPending_ is still set between steps only in a
-# state that the caller made up for loadState(). "Stopped and halted" also exists only in a made-up state: a STOP ends
-# (stopped_ = false) before the exception processing that could halt the CPU begins.
+# "Stopped and halted" exists only in a state that the caller made up for loadState(): a STOP ends (stopped_ = false)
+# before the exception processing that could halt the CPU begins.
 all include/yac68k/m68k.h never-false@028 1 return stopped_ && !halted_ && !(ipl_ > imask_ || (ipl_ == 7 && (nmiPending_ || lastIpl_ != 7)));
-all include/yac68k/m68k.h never-true@074 1 return stopped_ && !halted_ && !(ipl_ > imask_ || (ipl_ == 7 && (nmiPending_ || lastIpl_ != 7)));
 
 # The placement operator delete of CpuCore, ExtDetail and ExtHeader pairs with their placement operator new (MSVC
 # warns, C4291, about a placement new without one). It would run only if a constructor threw during the placement

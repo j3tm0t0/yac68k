@@ -591,6 +591,8 @@ bool start040(m68k::Cpu& cpu) {
   transparent translation registers and leaves the rest (UM40 3-31).
 - CACR has DE (bit 31) and IE (15), without effect so far. There is no CAAR: `setControlRegisters()` and `loadState()`
   refuse a nonzero one.
+- Operands with a PC-relative address are data for the Bus too, function codes 1 and 5 (UM40 8-28), and so
+  are the two vectors of reset (UM40 8-4).
 - Bus: every operand is split into aligned bytes, words and long words, in ascending order, each as large as possible
   (UM40 7-6, 7-7). `Bus::portWidth()` is not called and `BusClass::portWidth` is ignored; the wait states of a class
   count.
@@ -604,7 +606,7 @@ bool start040(m68k::Cpu& cpu) {
   the second operand, to its address (a choice: PRM 4-68 names the first operand).
 - BKPT makes one `cpuSpaceRead(0, 1, value)` (UM40 7-35) and is always an illegal instruction exception.
 - Exceptions:
-  - RTE takes formats $0 to $3 ($3 is 12 bytes). All others are format errors, for now also $7.
+  - RTE takes formats $0 to $3 ($3 is 12 bytes) and $7. All others are format errors.
   - An odd instruction address is an address error with frame $2: the stacked PC is that of the instruction that caused
     it, +$08 has the address with bit 0 cleared (UM40 8-8, 8-22). The instruction completes first (a choice, by "after
     the currently executing instructions have completed", UM40 8-8): BSR and JSR have pushed, RTS has popped, DBcc has
@@ -623,10 +625,37 @@ bool start040(m68k::Cpu& cpu) {
   add `YAC68K_FPU_040_SOURCES` (`YAC68K_FPU_040_SRCS` with Make). What is left to software, and the choices:
   [docs/fpu.md](docs/fpu.md#in-the-cpu). The registers of the FPU are not part of `CpuState`: `loadState()` of a 68040
   state resets the FPU when it changes the model, and leaves the FPU as it is when the `Cpu` already is a 68040.
-- Not yet: translation, the MMU and cache instructions, MOVE16, the caches, saving the state of the FPU, the access
-  error frame $7 (a bus error still stacks the 68000's frame), and the 68040 timing: until it is there, the 68040 takes
-  the times of the 68020 ("Time (UM section 8)" above), and an FP instruction only the time of its bus cycles. The
-  design is in #17.
+- Bus errors are access errors with frame $7 (60 bytes; UM40 8-6, 8-24 to 8-31). RTE repeats no access, so the handler
+  has to do the writes that the frame lists as pending (UM40 8-29): write-back 1 is the write that failed,
+  write-back 3 the one after it. The manual leaves the stacked PC to the pipeline; the first four points are choices:
+  - A read that fails: PC of the instruction, with the registers as before it; it runs again after RTE.
+  - A write that fails: PC of the next instruction. The instruction is complete, and does not make its other writes on
+    the Bus (CAS2, UNPK, a bit field of 3 or 5 bytes).
+  - MOVEM, MOVEP and FP instructions that write to memory run again; the write is in the frame, unless it goes to where
+    the frame itself is. For MOVEM the frame has the CM bit and the address, An for (An)+ and -(An); other
+    registers that it has loaded already keep their new values.
+  - An access of another exception fails: that exception comes again after RTE, without a write-back. An
+    interrupt comes again only if the device still requests it: the CPU keeps nothing of an acknowledged one. The mask
+    in the access error handler is its level (a choice), and the SR in the frame has the old mask; one of level 7 at
+    mask 7 comes again at once. After a trace exception, or if the write of a traced instruction fails, the CT bit is
+    set.
+  - An instruction fetch that fails counts only when the word is needed (UM40 8-6). Until then no further words are
+    fetched. `CpuState::failedFetch` has the address. After a change of the model
+    the next step fetches the instruction again.
+  - RTE goes on as CP, CU, CT or CM say, the first of them if there are several (undefined in the manual). CM runs the
+    MOVEM in the same step, with the address in the frame for every addressing mode (UM40 8-27; 8-25 names only
+    PC-relative and indexed ones), and has no effect on another instruction. The CPU never sets CP and CU.
+  - A bus error while RTE reads the frame, also its fields after the format word: RTE starts again after the access error
+    (UM40 8-28). It does not halt (UM40 8-7 calls that a double bus fault for the internal state of a frame).
+  - The access error of an FP instruction's words comes before an exception that an earlier one left pending (UM40 Table
+    8-4 has them the other way round).
+  - The fault address is the first byte of the operand, or the long word of a fetch. Fields without a meaning are 0. The
+    arguments of `Cpu::busError()` are not used.
+  - A bus error or an odd vector during an access error, an address error or reset, the fetches at the handler's
+    address included, halts the CPU.
+- Not yet: translation (so no page faults in frame $7), the MMU and cache instructions, MOVE16, the caches, saving the
+  state of the FPU, and the 68040 timing: until it is there, the 68040 takes the times of the 68020 ("Time (UM section
+  8)" above), and an FP instruction only the time of its bus cycles. The design is in #17.
 
 ### Running: reset(), step() and run()
 
@@ -836,12 +865,12 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 - Call them outside `step()`, `run()` and `reset()`.
 - The fast page tables and the Bus pointer are not part of the state. Neither are the MMU registers of the 68030 and the
   68040, and a 68040 state loads only into a `Cpu` that has its two objects ([CPU model](#cpu-model)).
-- `saveState()` sets `version` to `m68k::CpuState::VERSION` (5) and `model` to the current model. `loadState()`
-  accepts versions 4 (1.0.0, a 68000 or 68010 state; the fields that 5 adds are taken as 0) and 5. It returns false
-  and changes nothing if the version is another one, the build does not have the model, or a value is out of range
-  (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc` or `dfc` above 7, CACR bits that the
-  model does not keep, a holding register address with bit 1 set, or a register that the model does not have other
-  than 0). Otherwise it also switches to the model.
+- `saveState()` sets `version` to `m68k::CpuState::VERSION` (6) and `model` to the current model. `loadState()` accepts
+  versions 4 (1.0.0, a 68000 or 68010 state), 5 (1.1.0, also a 68020 or 68EC020 state) and 6; the fields that a later
+  version adds are taken as 0. It returns false and changes nothing if the version is another one, the build does not
+  have the model, or a value is out of range (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc`
+  or `dfc` above 7, CACR bits that the model does not keep, a holding register address with bit 1 set, or a register
+  that the model does not have other than 0). Otherwise it also switches to the model.
   The comment on `CpuState` in `yac68k/m68k.h` says how to convert a state of an older version.
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
 - How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler.

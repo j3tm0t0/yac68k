@@ -92,8 +92,7 @@ struct Machine {
     uint32_t start;
     int vector;             // of the exception, or 0
     bool looseAccesses;     // not compared: RTE (what it reads of the frame)
-    bool program;           // the operand and its pointers are in program space: relative to the PC (PRM 2-21 ff.; for the
-                            // pointers a choice)
+    bool relative;          // the operand is relative to the PC. It is a data reference all the same (UM 8-28)
     uint32_t flowPc;        // the PC after the instruction itself, where it may have fetched already
     bool undocumented;      // the manuals don't say what this instruction does
     uint32_t savedAt;       // where FSAVE has written
@@ -107,7 +106,7 @@ struct Machine {
     uint32_t& an(int r) { return r == 7 ? sp() : a[r]; }
 
     void touch(uint32_t addr, int size, bool write, uint32_t v) {
-        const int fc = (sr & kS ? 5 : 1) + (program && !write ? 1 : 0);
+        const int fc = sr & kS ? 5 : 1;
         for (int i = 0; i < size && touches < kTouched; i++) {
             touched[touches++] = Access{addr + (uint32_t)i, write, fc, (uint8_t)(v >> (8 * (size - 1 - i)))};
         }
@@ -171,10 +170,10 @@ struct Machine {
         case kLong: o.addr = longWord(); break;
         case kPcDisplacement:
             o.addr = base + extend(word());
-            program = true;
+            relative = true;
             break;
         case kPcIndexed:
-            program = true;
+            relative = true;
             o.addr = indexed(base);
             break;
         default: // #<data>: a byte is the lower half of a word
@@ -217,7 +216,6 @@ struct Machine {
     void exception(int v, int format, uint32_t stacked, uint32_t address = 0) {
         body = touches;
         flowPc = pc;
-        program = false;
         const uint16_t old = sr;
         sr = (uint16_t)((sr & ~(kT1 | kT0)) | kS);
         uint32_t& stack = sp();
@@ -248,7 +246,7 @@ struct Machine {
     void step() {
         start = pc;
         vector = 0;
-        looseAccesses = program = undocumented = savedPacked = false;
+        looseAccesses = relative = undocumented = savedPacked = false;
         savedLength = touches = 0;
         body = -1;
         const uint16_t traceBits = sr & (kT1 | kT0);
