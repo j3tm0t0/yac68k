@@ -4066,11 +4066,12 @@
 @ m68040/cache_test
 
 [MC68040 caches: each bus cycle of a push takes the time of two]
-- v = u.push_[(a >> 2) & 3];
+- else
 - chargeCycle(c, 4, true);
-+ v = u.push_[(a >> 2) & 3];
++ else {
 + chargeCycle(c, 4, true);
 + chargeCycle(c, 4, true);
++ }
 @ m68040/cache_test
 
 [MC68030 caches: loadState() keeps the entries]
@@ -4157,8 +4158,8 @@
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: $F628 is a MOVE16]
-- if (op >= 0xf600 && op < 0xf628)
-+ if (op >= 0xf600 && op < 0xf629)
+- if (op >= 0xf600 && op < 0xf628) return &C
++ if (op >= 0xf600 && op < 0xf629) return &C
 @ m68040/cache_ops_test
 
 [MC68040 cache instructions: MOVE16 does not see the data cache]
@@ -5329,3 +5330,96 @@
 - if (cyclePage(pa, fc, true, c) == p) hostWrite_ |= xlatWrite_ & bit;
 + hostWrite_ |= xlatWrite_ & bit;
 @ m68030/fast_path_test
+
+[MC68060 timing: a table search costs no clocks of its own]
+- t.data = (uint16_t)(t.data + (unit ? 10 : 8));
++ (void)unit;
+@ m68060/timing_test
+
+[MC68060 timing: the first long word of a data line is w, not 2 + w]
+- t.data = (uint16_t)(t.data + (t.fetching ? 2 : 4));
++ t.data = (uint16_t)(t.data + 2);
+@ m68060/timing_test
+
+[MC68060 timing: a write not buffered takes as long as a read]
+- t.data = (uint16_t)(t.data + (write ? 5 : 4));
++ t.data = (uint16_t)(t.data + 4);
+@ m68060/timing_test
+
+[MC68060 timing: a buffered write holds up the instruction]
+- case Timing060::BUFFERED: busBeside060(2 + waits); return;
++ case Timing060::BUFFERED: break;
+@ m68060/timing_test
+
+[MC68060 timing: the next instruction does not wait for the write buffer before NOP]
+- if (flags & T60F_SYNC) busWait060();
++ (void)0;
+@ m68060/timing_test
+
+[MC68060 timing: two instructions of no clocks in a row]
+- if (time == 0 && (t.carry & 1)) time = 1;
++ (void)0;
+@ m68060/timing_test
+
+[MC68060 timing: a misaligned read costs nothing]
+- m.misReadSet = true;
+- t.data = (uint16_t)(t.data + 1);
++ m.misReadSet = true;
+@ m68060/timing_test
+
+[MC68060 timing: memory indirect as (bd,An,Xi*SF)]
+- k--;
+- more = 2;
++ k--;
+@ m68060/timing_test
+
+[MC68060 timing: MOVEM without the registers]
+- if (c >= 0) clocks = (c & 0x1fff) + (c >> 13) * t.n;
++ if (c >= 0) clocks = c & 0x1fff;
+@ m68060/timing_test
+
+[MC68060 timing: no instruction goes beside another]
+- paired = !(r.ab & m.lastExec) || m.lastMoveL < 16 || (m.lastOpL < 8 && r.moveDx == m.lastOpL);
++ paired = false;
+@ m68060/timing_test
+
+[MC68060 timing: test 6 without the MOVE.L to Rx exception]
+- paired = !(r.ab & m.lastExec) || m.lastMoveL < 16 ||
++ paired = !(r.ab & m.lastExec) ||
+@ m68060/timing_test
+
+[MC68060 timing: test 4 lets two operands in memory go together]
+- !(m.lastMem && r.mem) &&
++ true &&
+@ m68060/timing_test
+
+[MC68060 timing: test 3 lets the PC-relative modes into the sOEP]
+- if (mode == 7) r.secondary = false;
++ (void)0;
+@ m68060/timing_test
+
+[MC68060 timing: test 5 sees no conflict]
+- !(uses & (m.lastExec | m.lastAddr))) {
++ true) {
+@ m68060/timing_test
+
+[MC68060 timing: an index .W does not stall 3]
+- int s = (r.slow & bit) ? 3 :
++ int s =
+@ m68060/timing_test
+
+[MC68060 timing: MOVEQ is not one of the instructions without a stall]
+- r.exec = dn;
+- r.quick = true;
++ r.exec = dn;
+@ m68060/timing_test
+
+[MC68060 timing: no stall after MOVE.L <mem>,An]
+- (m.loaded & bit) ? 1 : 2;
++ 2;
+@ m68060/timing_test
+
+[MC68060 timing: superscalar dispatch without PCR ESS]
+- m.pairable = (unit060_->pcr_ & 1) && r.cls != Res060::PO;
++ m.pairable = r.cls != Res060::PO;
+@ m68060/timing_test
