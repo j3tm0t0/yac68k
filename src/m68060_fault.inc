@@ -51,8 +51,8 @@ template <int MODEL> bool Core<MODEL>::modified060(uint32_t addr) const {
     if (mode == 0) return false;
     switch (op >> 12) {
     case 0x0:
-        if (op & 0x100) return mode != 1 && size != 0; // BCHG, BCLR, BSET Dn; not BTST and MOVEP
-        if ((op & 0xf00) == 0x800) return size != 0;   // the same with #n
+        if (op & 0x100) return size != 0; // BCHG, BCLR, BSET Dn; not BTST
+        if ((op & 0xf00) == 0x800) return size != 0; // the same with #n
         if (size == 3) return (op & 0x800) != 0;       // CAS; CHK2 and CMP2 have no write
         return (op & 0xf00) != 0xc00 && (op & 0xf00) != 0xe00; // ORI, ANDI, SUBI, ADDI, EORI; not CMPI and MOVES
     case 0x4:
@@ -83,7 +83,7 @@ template <int MODEL> bool Core<MODEL>::modified060(uint32_t addr) const {
 // For writeSlow040(): both pages of the operand are translated before its first bus cycle
 template <int MODEL> void Core<MODEL>::writeSlow060(uint32_t addr, uint32_t v, int size, int fc, bool fast) {
     noteAccess040(addr, size, v, fc, true);
-    if (!busLocked_ || addr != unit060_->lockedAddr_) // of TAS and CAS checkLocked040() has done it
+    if (!busLocked_) // of TAS and CAS checkLocked040() has done it
         if (const uint8_t why = locate040(addr, size, fc, true)) atcFault040(why);
     const M68060Unit& u = *unit060_;
     const int rest = size - u.firstPart_;

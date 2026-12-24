@@ -305,6 +305,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::fetchPhysical040(uin
     t020_.fetching = true; // for the timing (src/m68040_timing.inc)
     chargeCycle(c, 4, false);
     t020_.fetching = false;
+    if (MODEL == 6) t020_.fetchLongs++; // it has the 68020's times for now, as in fetchLong020()
     if (p) {
         p += pa & 0xffff;
         holdData_ = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];

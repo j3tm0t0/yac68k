@@ -1277,10 +1277,10 @@ bool start060(m68k::Cpu& cpu) {
   - No trace exception follows an exception of group 2 or 3 that the traced instruction takes (UM60 8-11).
 - Line F: PFLUSH, PLPAR, PLPAW, CINV and CPUSH with a scope other than 00 are privilege violations in user mode; the
   last two are line F exceptions otherwise until they exist (#194). PTEST is a line F exception, and so are CINV and
-  CPUSH with scope 00.
-  This is a choice, as the manual contradicts itself: by UM60 8-9 a line F word that the 68060 does not recognize,
-  "e.g., PTEST", takes vector 11, but 11-4 calls PTEST an illegal instruction, and UM60 D-12 (CPUSH) and PRM 6-4
-  (CINV) say that scope 00 "causes illegal instruction trap". MOVE16 is a line F exception until it exists.
+  CPUSH with scope 00. This is a choice, as the manual contradicts itself: by UM60 8-9 a line F word that the 68060
+  does not recognize, "e.g., PTEST", takes vector 11, but 11-4 calls PTEST an illegal instruction, and UM60 D-12
+  (CPUSH) and PRM 6-4 (CINV) say that scope 00 "causes illegal instruction trap". MOVE16 is a line F exception until it
+  exists.
 - The FPU (UM60 section 6, 8-8, 8-9) is the `M68060Fpu`, in the library `yac68k::fpu_060` (`YAC68K_FPU_060_SOURCES`,
   `YAC68K_FPU_060_SRCS`); a 68060 build of the core links without it. `Cpu::reset()` and a change to the 68060 reset
   it, and `M68060Fpu::getRegisters()` and `setRegisters()` reach its registers. FSAVE and FRESTORE are privileged and

@@ -90,15 +90,16 @@ template <int MODEL> void Core<MODEL>::unimplemented060() {
 // exception ends it at once. While stopped, getRegisters() gives the address of LPSTOP and its first two words, as for
 // STOP: given back to setRegisters(), they run it again
 template <int MODEL> void Core<MODEL>::opLpstop060(uint16_t op) {
+    useWord(pc_ + 2);
     if (irc_ != 0x01c0) return opLineF(op);
     if (!sflag_) return privilegeViolation();
     readExt();
+    useWord(pc_ + 2);
     const uint16_t imm = irc_;
     if (!(imm & 0x2000)) {
         pc_ = frameInstr_; // the stacked PC is that of LPSTOP
         return privilegeViolation();
     }
-    useWord(pc_ + 2);
     if (YAC68K_SETJMP(iackAbort_)) {
         inIack_ = false;
     } else {
