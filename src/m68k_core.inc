@@ -321,6 +321,7 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
 // Group 0 (bus error, address error). Abort the instruction with longjmp
 template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool write, int fc) {
     if (MODEL >= 2 && busLocked_) lockBus(false); // a bus error in CAS or CAS2 ends the locked sequence
+    if (MODEL == 4 && fpu040_->undo_) fpUndo040(); // an FP instruction that starts again (src/m68040_fp.inc)
     if (inGroup0_) {
         // Another one during exception processing is a double fault: the CPU halts
         halted_ = true;

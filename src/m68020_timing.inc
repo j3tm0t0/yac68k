@@ -43,7 +43,8 @@
 // - The 68030 takes these times until it has its own, and for its PMMU instructions the bus cycles alone. Each bus
 //   cycle of a table search adds 3 clocks and its wait states as it happens, whatever comes of the instruction, and a
 //   search leaves no overlap from a write before it.
-// - The 68040 takes these times too until it has its own.
+// - The 68040 takes these times too until it has its own. Its FP instructions have no row; vector 11 takes that of the
+//   line F exception with each of its frames.
 // - Outside a unit (reset, a halted or stopped CPU), a bus cycle takes 4 clocks and internal steps their clocks.
 
 namespace m68k {

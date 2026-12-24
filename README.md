@@ -593,8 +593,8 @@ bool start040(m68k::Cpu& cpu) {
   (UM40 7-6, 7-7). `Bus::portWidth()` is not called and `BusClass::portWidth` is ignored; the wait states of a class
   count.
 - No coprocessor interface: line F makes no CPU space access. PFLUSH, PTEST, CINV, CPUSH, FSAVE and FRESTORE are
-  privilege violations in user mode. They, MOVE16 and the FP instructions are otherwise line F exceptions with frame $0
-  until they exist. CINV and CPUSH with scope 00 are line F in both modes (UM40 9-20; a choice, as PRM 6-4 calls it an
+  privilege violations in user mode. The first four and MOVE16 are otherwise line F exceptions with frame $0 until they
+  exist. CINV and CPUSH with scope 00 are line F in both modes (UM40 9-20; a choice, as PRM 6-4 calls it an
   illegal instruction).
 - MOVES: function codes 2 and 6 become 1 and 5. 0, 3, 4 and 7 go to `read8()`, `write8()` and so on as they are, never
   to `cpuSpaceRead()` or `cpuSpaceWrite()`.
@@ -617,9 +617,14 @@ bool start040(m68k::Cpu& cpu) {
   - T1 T0 = 01 also traces NOP, MOVEC, MOVES, MOVE USP, CAS and CAS2 (UM40 8-10). 11 is as 10 (a choice). No trace
     exception follows a trap that the traced instruction takes or a format error (UM40 8-20; a choice, as 8-10 reads
     otherwise): the handler has to look at the trace bits in the stacked SR.
-- Not yet: translation, the MMU and cache instructions, MOVE16, the caches, the FPU, the access error frame $7 (a bus
-  error still stacks the 68000's frame), and the 68040 timing: until it is there, the 68040 takes the times of the
-  68020 ("Time (UM section 8)" above). The design is in #17.
+- FP instructions: the hardware's part of them, with exceptions, FSAVE and FRESTORE. Link `yac68k::fpu_040` as well, or
+  add `YAC68K_FPU_040_SOURCES` (`YAC68K_FPU_040_SRCS` with Make). What is left to software, and the choices:
+  [docs/fpu.md](docs/fpu.md#in-the-cpu). The registers of the FPU are not part of `CpuState`: `loadState()` of a 68040
+  state resets the FPU when it changes the model, and leaves the FPU as it is when the `Cpu` already is a 68040.
+- Not yet: translation, the MMU and cache instructions, MOVE16, the caches, saving the state of the FPU, the access
+  error frame $7 (a bus error still stacks the 68000's frame), and the 68040 timing: until it is there, the 68040 takes
+  the times of the 68020 ("Time (UM section 8)" above), and an FP instruction only the time of its bus cycles. The
+  design is in #17.
 
 ### Running: reset(), step() and run()
 

@@ -150,23 +150,40 @@ void Fpu040::trap(FrameKind frame, int vector, bool post) {
     state_.t = post;
 }
 
+void Fpu040::remember() {
+    before_.fpsr = fpsr_;
+    before_.fpiar = fpiar_;
+    before_.used = used_;
+    before_.trap = trap_;
+    if (trap_ != kFrameNull) copy(before_.state, state_);
+}
+
+int Fpu040::registerList(const Command& c, uint32_t dn, uint8_t list[8]) {
+    remember();
+    return FpuRegisters::registerList(c, dn, list);
+}
+
+bool Fpu040::setControlRegisters(uint32_t fpcr, uint32_t fpsr, uint32_t fpiar) {
+    if (!isControl(fpcr) || !isStatus(fpsr)) return false;
+    fpcr_ = fpcr;
+    fpsr_ = fpsr;
+    fpiar_ = fpiar;
+    used_ = true;
+    if (!pending_) trap_ = kFrameNull;
+    return true;
+}
+
 int Fpu040::execute(const Command& c, uint32_t address, uint32_t data[3]) {
     if (pending_) return pending_;
     if (c.transfer == kIllegal) return kVectorLineF;
     if (c.transfer == kRegistersIn || c.transfer == kRegistersOut) return kNoException; // not for execute()
+    if (c.transfer == kOperandOut || c.transfer == kControlOut) remember();
     if (c.transfer == kControlIn || c.transfer == kControlOut) {
         moveControl(c, data);
         // A frame that nobody saved is no longer that of the last instruction (UM 9-39). It must not stay when FPCR or
         // FPSR changes: FSAVE and FRESTORE could then find an exception in it that was not pending before.
         if (c.transfer == kControlIn) trap_ = kFrameNull;
         return kNoException;
-    }
-    if (c.transfer == kOperandOut) {
-        before_.fpsr = fpsr_;
-        before_.fpiar = fpiar_;
-        before_.used = used_;
-        before_.trap = trap_;
-        if (trap_ != kFrameNull) copy(before_.state, state_);
     }
     fpiar_ = address;
     used_ = true;
@@ -371,6 +388,7 @@ void Fpu040::frameSaved() {
 
 int Fpu040::condition(uint16_t predicate, bool& result) {
     if (pending_) return pending_;
+    remember();
     trap_ = kFrameNull;
     if (!evaluate(predicate, result) || !(fpcr_ >> 8 & kBsun)) return kNoException;
     // Nothing in the frame is of use to the handler (UM 9-26), but FSAVE has to end the exception
