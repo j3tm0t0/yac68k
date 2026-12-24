@@ -18,6 +18,16 @@
 // - unimplemented instruction: the exceptional state goes back into the FPU, and the next FP instruction reports it
 //   (UM 9-22). CMDREG1B has the code of the instruction (UM 9-47, note), which tells the package that it is complete
 // - all others: at once, with the stack frame of the hardware
+//
+// Choices, where the manual is open or contradicts itself:
+// - UM 9-23 describes the end of an instruction with an unsupported operand without a report of arithmetic exceptions,
+//   and refers to Motorola's package for that. Here they are reported at once, because the exception for the operand
+//   came where an MC68881 would report them: before the next FP instruction, or after FMOVE to memory
+// - an exception that the software has found is an E1 exception in the state frame, whatever the instruction. UM 9-47
+//   leaves both CMDREG1B and CMDREG3B open. For OVFL, UNFL and INEX, FPTEMP has the intermediate result as Table 9-16
+//   says, but rounded to extended precision; if only INEX is reported, the rounded result
+// - an enabled SNAN leaves an FP register and the condition codes alone. UM 9-27 says so, and 9-28 that the handler
+//   stores a nonsignaling NAN. The MC68881 leaves the register alone (its User's Manual, 6-7)
 #pragma once
 #include <stdint.h>
 #include <string.h>
@@ -200,9 +210,13 @@ public:
         return (int)(busy_[6] >> 16 & 0x7fff) - (w_[5] >> 20 & 1 ? 0x8000 : 0);
     }
     int guardRoundSticky() const { return (int)(w_[3] >> 23 & 7); }
-    // After an unimplemented instruction: an exception that was found by the software
-    void setException() {
-        w_[6] = (w_[6] & ~((uint32_t)1 << 20 | (uint32_t)1 << 25)) | (uint32_t)1 << 26;
+    // An exception that was found by the software. T stays as the hardware has set it
+    void setException() { w_[6] = (w_[6] & ~((uint32_t)1 << 25)) | (uint32_t)1 << 26; }
+    void setIntermediate(Extended x) { // UM Table 9-16
+        w_[7] = (uint32_t)x.signExp << 16;
+        w_[8] = (uint32_t)(x.mant >> 32);
+        w_[9] = (uint32_t)x.mant;
+        w_[3] &= 0x1fffffff; // STAG: normalized
     }
 
 private:
@@ -308,6 +322,15 @@ public:
         const int longs = stateLongs(ram.get(sp + kReserved + kState, 2));
         Image i;
         i.load(ram, sp, longs ? longs : 1);
+        computed_ = false;
+        // What the MC68040 can give to these handlers (UM 8-21 to 8-23): checked before anything uses it
+        const bool known = i.vector == 11 ? i.format == 2 : i.vector == 48 ? i.format == 0
+                         : i.vector >= 51 && i.vector <= 55 && (i.format == 0 || i.format == 3);
+        if (!known) {
+            unexpected++;
+            i.store(ram, sp, code, false, code.restore + kExitRte);
+            return;
+        }
         handled[i.vector]++;
         if (i.vector == 48) { // UM 9-26
             i.fpiar = i.pc;
@@ -326,7 +349,6 @@ public:
         // An instruction that this package has finished before (see above)
         const bool finished = i.vector != 11 && !f.e3() && opclass != 3 && !native(word);
         if (i.vector == 11) {
-            if (i.format != 2) unexpected++;
             operate(i, f, word);
         } else if (finished) {
             // only the user's handler is left
@@ -340,8 +362,11 @@ public:
         } // else SNAN or OPERR that the user has enabled: nothing to correct
 
         const int vector = enabled(i);
-        if (vector && i.vector == 11) { // the next FP instruction reports it
+        if (vector && computed_) {
             f.setException();
+            if (vector == 53 || vector == 51 || vector == 49) f.setIntermediate(intermediate_);
+        }
+        if (vector && i.vector == 11) { // the next FP instruction reports it
             finish(ram, sp, i, true);
         } else if (vector) {
             // "restores the FPU to its exceptional state" and continues at the user's handler (UM 9-28 and others)
@@ -356,7 +381,29 @@ public:
         }
     }
 
+    // Whether the MC68040 has the instruction (UM Table 9-10 has those that it does not have). CMDREG1B
+    static bool native(uint16_t word) {
+        if (word >> 10 == 0x17) return false; // FMOVECR
+        const int op = word & 0x7f;
+        if (op >= 0x40) return true;
+        switch (op) {
+        case 0x00: case 0x04: case 0x05: case 0x18: case 0x1a: case 0x20: case 0x22: case 0x23: case 0x24: case 0x27:
+        case 0x28: case 0x38: case 0x3a: return true;
+        default: return false;
+        }
+    }
+    // The source operand in ETEMP (UM Figure 9-9 on 9-24, 9-43). word: with the format of the operand
+    static Extended source(const StateFrame& f, uint16_t word) {
+        Extended x = f.etemp();
+        if (f.stag() != 5) return x;
+        const bool single = (word >> 10 & 7) == 1;
+        return normalized(x.signExp & 0x8000, 0x3fff - (single ? 126 : 1022), x.mant);
+    }
+
 private:
+    bool computed_ = false; // execute() has done the instruction, and this is what it leaves for FPTEMP
+    Extended intermediate_ = {0, 0};
+
     void finish(Ram& ram, uint32_t sp, Image& i, bool restore) {
         // UM 8-20. With the format $0 the instruction at the stacked PC has not been executed yet
         if (i.format != 0 && (i.sr & 0x8000)) {
@@ -383,17 +430,6 @@ private:
         const int format = word >> 10 & 7;
         return format == 0 || format == 4 || format == 6;
     }
-    // Whether the MC68040 has the instruction (UM Table 9-10 has those that it does not have). CMDREG1B
-    static bool native(uint16_t word) {
-        if (word >> 10 == 0x17) return false; // FMOVECR
-        const int op = word & 0x7f;
-        if (op >= 0x40) return true;
-        switch (op) {
-        case 0x00: case 0x04: case 0x05: case 0x18: case 0x1a: case 0x20: case 0x22: case 0x23: case 0x24: case 0x27:
-        case 0x28: case 0x38: case 0x3a: return true;
-        default: return false;
-        }
-    }
     // The instruction of the MC68881 for a code from CMDREG1B, and its precision (PRM: FSADD, FDADD and so on)
     static int plainOperation(int op, int& precision) {
         if (op < 0x40) return op == 0x05 ? 0x04 : op; // UM 9-42: FSQRT
@@ -414,16 +450,8 @@ private:
         return (uint16_t)((w & 0x43) | (w & 0x1c) << 1 | (w >> 3 & 4));
     }
 
-    // The source operand in ETEMP (UM Figure 9-9, 9-23, 9-43)
-    static Extended source(const StateFrame& f, uint16_t word) {
-        Extended x = f.etemp();
-        if (f.stag() != 5) return x;
-        const bool single = (word >> 10 & 7) == 1;
-        return normalized(x.signExp & 0x8000, 0x3fff - (single ? 126 : 1022), x.mant);
-    }
-
     // The software's arithmetic. Results, FPSR and condition codes get into the image
-    static void execute(Image& i, uint16_t word, uint32_t dn, uint32_t data[3], int precision, const Extended* dst) {
+    void execute(Image& i, uint16_t word, uint32_t dn, uint32_t data[3], int precision, const Extended* dst) {
         m68k::fpu::FpuState s = m68k::fpu::FpuState();
         s.version = m68k::fpu::FpuState::VERSION;
         memcpy(s.fp, i.fp, sizeof s.fp);
@@ -438,6 +466,18 @@ private:
         fpu.execute(fpu.decode(word), i.fpiar, dn, data);
         fpu.saveState(s);
         i.fpsr = s.fpsr;
+        // The MC68881 keeps the intermediate result of an overflow or underflow with another bias of the exponent if it
+        // is for an FP register (its User's Manual, 6-10, 6-13); an exponent of 0 is not valid
+        computed_ = true;
+        const bool memory = word >> 13 == 3;
+        intermediate_ = s.exceptional;
+        if (!(s.fpsr & (kOvfl | kUnfl))) {
+            intermediate_ = memory ? *dst : s.fp[n];
+        } else if (!memory && s.exceptional.signExp & 0x7fff) {
+            const int bias = s.fpsr & kOvfl ? 0x6000 : -0x6000;
+            intermediate_.signExp = (uint16_t)((s.exceptional.signExp & 0x8000) |
+                                               ((s.exceptional.signExp + bias) & 0x7fff));
+        }
         // An enabled SNAN, OPERR or DZ leaves the register alone (UM 9-28, 9-30, 9-36)
         if (s.fpsr & i.fpcr & (kSnan | kOperr | kDz)) return;
         if (word >> 13 != 3) memcpy(i.fp, s.fp, sizeof s.fp);
@@ -472,11 +512,15 @@ private:
     }
 
     // Writes an operand of FMOVE to memory or a data register (UM 9-31). The first bytes are the upper ones
-    static void put(Ram& ram, Image& i, uint16_t word, const uint32_t data[3]) {
+    void put(Ram& ram, Image& i, uint16_t word, const uint32_t data[3]) {
         static const int kSizes[8] = {4, 4, 12, 12, 2, 8, 1, 12};
         const int size = kSizes[word >> 10 & 7];
         const uint32_t op = ram.get(i.fpiar, 2);
         if (!(op & 0x38)) {
+            if (size > 4) { // no such instruction
+                unexpected++;
+                return;
+            }
             uint32_t& d = i.integers[op & 7];
             const int shift = 32 - 8 * size;
             d = (size == 4 ? 0 : d >> (8 * size) << (8 * size)) | data[0] >> shift;
@@ -486,7 +530,7 @@ private:
     }
 
     // FMOVE to memory of an unsupported number, or in packed decimal
-    static void convert(Ram& ram, Image& i, const StateFrame& f, uint16_t word) {
+    void convert(Ram& ram, Image& i, const StateFrame& f, uint16_t word) {
         uint32_t data[3] = {0, 0, 0};
         const Extended x = f.etemp();
         const uint32_t dn = i.integers[word >> 4 & 7]; // the k-factor of format 7 (PRM 5-79)
@@ -516,7 +560,7 @@ private:
     }
 
     // Overflow and underflow (UM 9-31 to 9-35), from the intermediate result
-    static void outOfRange(Ram& ram, Image& i, const StateFrame& f, uint16_t word) {
+    void outOfRange(Ram& ram, Image& i, const StateFrame& f, uint16_t word) {
         const bool e3 = f.e3(), memory = !e3 && word >> 13 == 3;
         const int mode = (int)(i.fpcr >> 4 & 3);
         int precision = (int)(i.fpcr >> 6 & 3), op = 0;

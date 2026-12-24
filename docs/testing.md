@@ -213,7 +213,9 @@ cd build && ctest
   floating-point support package (`tests/m68040/fp_software.h`), written only from the manuals. It finishes
   unimplemented instructions, unsupported operands, overflow, underflow and FMOVE to an integer from the stack frame,
   what FSAVE stores and FPIAR, and calls the user's handler and the trace handler. The same program runs on an MC68020
-  with the library's MC68881 on its coprocessor bus: results, FPSR, and what the user's handlers see must be the same.
+  with the library's MC68881 on its coprocessor bus: results, FPSR, and what the user's handlers see must be the same,
+  except where the chips differ (listed at the top of the test). In one case, marked `statusBefore`, the package gets
+  FPSR from before the instruction, which a real handler does not have ([fpu.md](fpu.md#the-fpu-of-the-mc68040)).
   Literal cases, and 15,000 random programs, half of them with changes of tasks between any two instructions, also of
   the handlers. Motorola's package is not used
 - `m68040_cache_test` (with `YAC68K_WITH_68040`): the caches of the MC68040, from section 4 of its User's Manual by an

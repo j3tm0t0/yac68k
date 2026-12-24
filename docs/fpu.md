@@ -77,7 +77,7 @@ concern the CPU are [below](#in-the-cpu).
 | FPSR when an instruction traps | not stated when EXC is cleared | every operation clears EXC at its start, also one that traps with vector 11 or 55. The condition codes change only with a stored result |
 | FMOVE to memory with OVFL or UNFL | "an undefined result is stored" (UM40 9-31 ff.) | the result of the MC68881 |
 | FMOVE to a byte, word or long word with SNAN or OPERR | not stated; "undefined" in Table C-2 of the M68060 User's Manual | the destination stays unchanged. The handler has to store the result in either case |
-| FMOVE of the largest negative integer, or of a number that rounds to it | traps with vector 52 (UM40 9-30), without a word on FPSR | OPERR and the accrued IOP are set |
+| FMOVE of the largest negative integer, or of a number that rounds to it | traps with vector 52 (UM40 9-30), without a word on FPSR; the accrued byte combines the exception bits of each instruction (UM40 9-6) | OPERR and the accrued IOP are set. The handler can take OPERR back, but not IOP: nothing in the frames tells whether it was set before. So a program can find IOP set where an MC68881 leaves it clear. A test on a chip would settle it |
 | FSAVE: E1 after an unimplemented instruction | always 1 (UM40 Table 9-16); set for a packed source (9-42) | set for a packed source only |
 | FSAVE: E3 | FADD, FSUB, FMUL, FDIV and FSQRT (UM40 9-42) | also their FS and FD forms, FSGLMUL and FSGLDIV |
 | FSAVE: rounded integer after OPERR of FMOVE to memory | in WBTEMP (UM40 Table 9-16), which the UNIMP frame does not have | not in the frame |
