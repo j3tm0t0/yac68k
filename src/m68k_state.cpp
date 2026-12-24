@@ -352,10 +352,11 @@ bool CpuCore::validState(const CpuState& s) {
     // A coprocessor instruction waits on the 68020 and 68030 only. The 68040 has no coprocessor interface and no CAAR
     if ((!m68020 || s.model == Model::M68040) && s.copState != COP_NONE) return false;
     if (s.model == Model::M68040 && s.caar != 0) return false;
-    // Bit 0 is set in every value but 0, bits 31-2 are those of the opcode or of the word after it; after a double fault,
-    // of any word of the instruction. Another model has it after a change from the 68040, until its next step
+    // Bit 0 is set in every value but 0, bits 31-2 are those of the opcode or of the word after it; after a double
+    // fault, of any word of the instruction. Another model has it after a change from the 68040, until its next step
     if (s.version >= 6) {
-        if (s.failedFetch != 0 && (!(s.failedFetch & 1) || (!s.halted && !prefetched(s.failedFetch, s.pc)))) return false;
+        if (s.failedFetch != 0 && !(s.failedFetch & 1)) return false;
+        if (s.failedFetch != 0 && !s.halted && !prefetched(s.failedFetch, s.pc)) return false;
         if (s.failedFetch == 0 && s.failedFetchAtc) return false;
     }
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 and later
@@ -366,7 +367,8 @@ bool CpuCore::validState(const CpuState& s) {
     // A coprocessor instruction that waits: with copState 0 the other fields are 0, as saveState() writes
     // them. Its operation word and internal word are checked as RTE checks frame $9 (src/m68020_cop.inc)
     if (s.copState == COP_NONE) {
-        if (s.copInterrupts || (s.copOp | s.copIrc | s.copInternal | s.copFormat | s.copPc | s.copEa) != 0) return false;
+        if (s.copInterrupts) return false;
+        if ((s.copOp | s.copIrc | s.copInternal | s.copFormat | s.copPc | s.copEa) != 0) return false;
     } else {
         if (s.copState > COP_RESTORE || s.halted || s.stopped || s.ird != s.copOp) return false;
         // The 68030's coprocessor ID 0 is its MMU, not a coprocessor (UM 1-13, 10-4)
