@@ -26,7 +26,7 @@ the changes listed under "Unreleased".
   `getRegisters()` (#129).
 - The first part of the 68020 and 68EC020 (`Model::M68020`, `Model::M68EC020`), with `YAC68K_WITH_68020` (off by
   default): 32 address bits on the 68020, the T0 and M bits of SR with the master and interrupt stack pointers, and
-  CACR, CAAR, MSP and ISP in `ControlRegisters` and for MOVEC. Not complete yet ([README](README.md#cpu-model), #33).
+  CACR, CAAR, MSP and ISP in `ControlRegisters` and for MOVEC. Not complete yet ([README](README.md#mc68020), #33).
 - The 68020's bus cycles: `Bus::read32`, `Bus::write32` and `Bus::portWidth`, with defaults, called only by the 68020.
   Operands are split into bus cycles by port width and address, and data at odd addresses is no error (#34). The new
   virtual functions change the vtable of `Bus`: recompile code that derives from `Bus` against the new header (a
@@ -71,6 +71,9 @@ the changes listed under "Unreleased".
   coprocessor makes `step()` return between two reads of its response. `CpuState` version 5 adds `copState`,
   `copInterrupts`, `copOp`, `copIrc`, `copInternal`, `copFormat`, `copPc` and `copEa` for that; the 68020 is not complete, so
   these fields may still change. `sizeof(Cpu)` grows by 16 bytes (#44).
+- The README has a section on the 68020 ([MC68020](README.md#mc68020)): how to switch it on, how it calls the Bus,
+  what is exact and what is approximate, and a list of its choices. `examples/m68020.cpp` runs a program with the
+  instruction cache off and on; `yac68k_bench` takes a model (`68010`, `68020`, `68020c`) as its last argument (#45).
 
 ## 1.0.0 (2026-12-24)
 

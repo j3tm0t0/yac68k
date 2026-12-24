@@ -160,12 +160,15 @@ cd build && ctest
   with the same option.
 - `tests/fpu_decimal_proof.py` (not a ctest test; Python 3, runs in CI): proves that the conversions from and to packed
   decimal round correctly for every operand. `tests/fpu_reduction_proof.py` does the same for the reduction of angles.
-- `hello`, `board`, `mc68881`, `fastpages_savestate`: the examples.
+- `hello`, `board`, `mc68881`, `fastpages_savestate`, `m68020_example`: the examples (the last one only says that
+  the build has no 68020 without `YAC68K_WITH_68020`).
 - `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per instruction)
   and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles]` runs
   a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages), to
   compare two builds by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux), which a busy
-  machine disturbs less than the time.
+  machine disturbs less than the time. A last argument `68010`, `68020` or `68020c` (the 68020 with its instruction
+  cache on) runs the same program on that model, if the build has it; the 68020 has no bus error measurement yet.
+  Emulated cycles of different models are not the same work: the 68020 takes fewer clocks for the same loop.
 - `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
   ([Speed](fpu.md#speed)).
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when

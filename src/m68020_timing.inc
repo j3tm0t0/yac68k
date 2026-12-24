@@ -23,7 +23,7 @@
 // (gen.py checks it), and a unit without a row has bus cycles. Every row with a write has a best case above 0, so
 // time advances over any two units.
 //
-// Cases the tables do not give, and the choices made here (README, "CPU model"):
+// Cases the tables do not give, and the choices made here (README, "MC68020"):
 // - An exception taken by an instruction after it started (CHK, CHK2, division by zero, the format error) costs the
 //   instruction's own time plus the trap time of TRAPcc; TRAP #n, TRAPcc and TRAPV have their own rows; an illegal
 //   or privileged instruction, line A and line F take only their exception row.

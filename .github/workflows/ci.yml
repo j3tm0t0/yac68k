@@ -76,6 +76,9 @@ jobs:
             echo '```'
             build/yac68k_bench 1
             build/yac68k_fpu_bench
+            echo 'The 68020 (instruction cache off, then on):'
+            build-020-ON/yac68k_bench 1 68020
+            build-020-ON/yac68k_bench 1 68020c
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Use from other projects (add_subdirectory, find_package, FetchContent, yac68k.cmake, yac68k.mk, sources)

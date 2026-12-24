@@ -272,8 +272,8 @@ bool cpuSpaceRead(uint32_t a, int size, uint32_t& v) override { return fpu.cpuSp
 bool cpuSpaceWrite(uint32_t a, int size, uint32_t v) override { return fpu.cpuSpaceWrite(a, size, v); }
 ```
 
-This is preparation: the library has no 68020 yet. On a 68010 use `read16()` and `write16()`, because it has a 16-bit
-bus and splits a long word into two accesses.
+The 68020 of this library (`YAC68K_WITH_68020`, [README](../README.md#mc68020)) then runs FPU instructions with it.
+On a 68010 use `read16()` and `write16()`, because it has a 16-bit bus and splits a long word into two accesses.
 
 - They answer addresses with CPU space type 2 (A19-A16) and the ID of the coprocessor (A15-A13), 1 unless the last
   argument says otherwise. For others they return false, which the CPU takes as a bus error: no coprocessor. A read that
