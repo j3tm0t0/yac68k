@@ -78,6 +78,7 @@ struct Bus : public m68k::Bus {
     bool locked = false;
     int failWalk = -1; // the access of a search with this number ends with a bus error
     bool fail = false; // so does an access to this physical address
+    bool failWrites = false; // the same for writes only
     uint32_t failAt = 0;
 
     void clear() {
@@ -111,7 +112,7 @@ struct Bus : public m68k::Bus {
             walk.push_back(WalkAccess{a, true, locked, v});
             if ((int)walk.size() - 1 == failWalk) cpu->busError(a, true, fc);
         } else {
-            if (fail && failAt - a < (uint32_t)size) cpu->busError(a, true, fc);
+            if ((fail || failWrites) && failAt - a < (uint32_t)size) cpu->busError(a, true, fc);
             unlocked += !locked && (a & kMask) >= kFrames;
             for (int i = 0; i < size; i++) bytes.insert(ByteAccess{a + (uint32_t)i, true, fc});
         }
@@ -123,7 +124,10 @@ struct Bus : public m68k::Bus {
     void write8(uint32_t a, uint8_t v, int fc) override { out(a, 1, v, fc); }
     void write16(uint32_t a, uint16_t v, int fc) override { out(a, 2, v, fc); }
     void write32(uint32_t a, uint32_t v, int fc) override { out(a, 4, v, fc); }
-    void busLock(bool on) override { locked = on; }
+    void busLock(bool on) override {
+        check("busLock(): the lock before", locked, !on); // no lock in a lock
+        locked = on;
+    }
 };
 
 struct ModelMemory : public Memory { // of the reference model
@@ -554,8 +558,8 @@ struct Tester {
     }
 
     void compare(const Instruction& i) {
-        // Also for TAS and CAS only the accesses that set U are locked (UM 3-21), as their pages are looked at before the
-        // operand is read (UM 8-28)
+        // Also for TAS and CAS, whose pages are looked at before the operand is read (UM 8-28), a search has a lock only
+        // for the read-modify-write that sets U alone in a page descriptor (UM 3-21, 3-22)
         checkWalk(bus.walk, walk);
         check("bus lock after the instruction", bus.locked, 0);
         m68k::Registers r;
@@ -1422,8 +1426,91 @@ void testLongOperands() {
     check("frame: write-back 3 address", t.bus.ram.get(sp + 0x18, 4), at + 0x104);
     check("frame: write-back 3 data", t.bus.ram.get(sp + 0x1c, 4) & 0xff, 0x85);
 
-    // CAS2: the read of a protected operand is the access that fails (UM 8-28), and nothing is written
-    // is read or written "unless all pages touched by the instruction" can be written
+    // The field on two pages, of which the second is protected, so that the reads are good
+    for (int kind = 0; kind < 3; kind++) {
+        begin(kind == 0 ? "BFINS, long word on two pages" : kind == 1 ? "BFINS, byte on the second page"
+                                                                      : "BFINS, bus error and protected page");
+        map(at, 5, 0x55a26019, 0xb, 0xb);
+        map(at + 0x1000, 5, 0x55a2801d, 0xb, 0xb);
+        const uint32_t room = kind ? 4 : 2, field = at + 0x1000 - room;
+        for (uint32_t i = 0; i < 5; i++) t.both(i < room ? 0x55a27000 - room + i : 0x55a28000 + i - room, 1, 0x11 * (i + 1));
+        t.a[0] = field;
+        t.d[0] = 0xabcdef98;
+        t.both(kCode, 4, 0xefd00100);
+        t.pc = kCode;
+        t.isp = kStack;
+        t.sr = 0x2700;
+        t.load();
+        t.clear();
+        cases++;
+        t.bus.failWrites = kind == 2; // the reads of the field are good
+        t.bus.failAt = 0x55a26ffc;
+        t.cpu.step();
+        t.bus.failWrites = false;
+        m68k::Registers r;
+        t.cpu.getRegisters(r);
+        check("PC", r.pc, handler(2));
+        check("frame: PC", t.bus.ram.get(sp + 2, 4), kCode + 4);
+        const auto at32 = [&](uint32_t offset) { return t.bus.ram.get(sp + offset, 4); };
+        const auto at16 = [&](uint32_t offset) { return t.bus.ram.get(sp + offset, 2); };
+        if (kind == 1) { // only the byte fails: write-back 2
+            check("bytes written", written(), 4);
+            check("the long word", t.bus.ram.get(0x55a26ffc, 4), 0x1abcdef9);
+            check("frame: SSW", sswAt(t.bus.ram, sp), 0x0425);
+            check("frame: write-back 3 status", at16(0xe), 0);
+            check("frame: write-back 2 status", at16(0x10), 0xa5);
+            check("frame: write-back 1 status", at16(0x12), 0);
+            check("frame: fault address", at32(0x14), at + 0x1000);
+            check("frame: write-back 2 address", at32(0x20), at + 0x1000);
+            check("frame: write-back 2 data", at32(0x24) & 0xff, 0x85);
+            continue;
+        }
+        check("bytes written", written(), 0);
+        // An ATC fault on the second page, or the bus error: write-back 2 or 1 (UM 8-29). The byte is in write-back 3
+        check("frame: SSW", sswAt(t.bus.ram, sp), kind ? 0x0005 : 0x0c05);
+        check("frame: write-back 3 status", at16(0xe), 0xa5);
+        check("frame: write-back 2 status", at16(0x10), kind ? 0 : 0x85);
+        check("frame: write-back 1 status", at16(0x12), kind ? 0x85 : 0);
+        check("frame: fault address", at32(0x14), field);
+        check("frame: address of the long word", at32(kind ? 0x28 : 0x20), field);
+        check("frame: the long word", at32(kind ? 0x2c : 0x24), 0x1abcdef9);
+        check("frame: write-back 3 address", at32(0x18), field + 4);
+        check("frame: write-back 3 data", at32(0x1c) & 0xff, 0x85);
+    }
+
+    // CAS2 whose second operand takes the place of the first in a full set of the ATC: a search while the bus is locked.
+    // Which entry is replaced is not known, so there are four phases, and one of them has it. In memory U of the first
+    // page is 0 again
+    int inside = 0;
+    for (uint32_t phase = 0; phase < 4; phase++) {
+        begin("CAS2, two pages of a full set");
+        for (uint32_t i = 0; i < 4; i++) map(0x12005000 + i * 0x10000, 5, 0x00020019 + (i << 12), 0xb, 0xb);
+        // The fifth is behind the next pointer descriptor, with a page table of its own
+        t.both(pointerOf(0x12045000), 4, (kPages + 0x100) | 0xb);
+        t.both(kPages + 0x114, 4, 0x00024019);
+        for (uint32_t i = 0; i < 4 + phase; i++) {
+            t.a[0] = 0x12005000 + (i & 3) * 0x10000;
+            t.step(Tester::make(Tester::kLoad, 4));
+        }
+        t.both(kPages + 0x14, 4, 0x00020011);
+        t.a[0] = 0x12005010;
+        t.a[1] = 0x12045020;
+        t.d[0] = t.bus.ram.get(0x20010, 4);
+        t.d[1] = t.bus.ram.get(0x24020, 4);
+        t.d[2] = 0x5a5a1234;
+        t.both(kCode + 4, 2, 0x9081);
+        check("PC", run(0x0efc, 0x8080, 2), kCode + 6);
+        check("first operand", t.bus.ram.get(0x20010, 4), 0x5a5a1234);
+        check("second operand", t.bus.ram.get(0x24020, 4), 0x5a5a1234);
+        check("bus lock after it", t.bus.locked, 0);
+        const bool again = t.bus.walk.size() > 3; // the search for the second page has three
+        inside += again;
+        check("U of the first page", t.bus.ram.get(kPages + 0x14, 4), again ? 0x00020019 : 0x00020011);
+    }
+    check("searches in the lock of CAS2", inside >= 1, 1);
+
+    // CAS2: the read of a protected operand is the access that fails (UM 8-28). Nothing is read or written
+    // "unless all pages touched by the instruction" can be written
     for (int kind = 0; kind < 3; kind++) {
         begin(kind == 0 ? "CAS2, first operand protected" : kind == 1 ? "CAS2, second operand protected"
                                                                       : "CAS2, second page of the second operand");
@@ -1435,7 +1522,6 @@ void testLongOperands() {
         t.d[0] = t.bus.ram.get(0x55a26010, 4);
         t.d[1] = t.bus.ram.get(0x55a28020, 4);
         t.both(kCode + 4, 2, 0x9081); // CAS2.L D0:D1,D2:D2,(A0):(A1)
-        cases++;
         check("vector", (run(0x0efc, 0x8080, 2) - handler(0)) / 16, 2);
         check("bytes written", written(), 0);
         unsigned long touched = 0;
@@ -1670,7 +1756,7 @@ struct Programs {
     m68k::M68040Fpu fpu;
     uint32_t frame[16];
     unsigned long errors[4] = {0, 0, 0, 0}; // instruction, read, write, second page
-    bool wasBad[16];                        // not for user code, at some time since the last repair
+    int failedPage = -1;                    // of an instruction fetch that has failed, but is not taken yet
     unsigned long thirds = 0;               // with a write-back 3
     unsigned long savedFetches = 0;         // states with a failed fetch
 
@@ -1780,9 +1866,14 @@ struct Programs {
     }
 
     // The page at the logical address, as the descriptor says it
-    void pageBits(int page, uint32_t bits) {
-        t.both(descriptor(page), 4, frame[page] | bits);
-        if (!(bits & 1) || bits & kS) wasBad[page] = true;
+    void pageBits(int page, uint32_t bits) { t.both(descriptor(page), 4, frame[page] | bits); }
+    bool executable(int page) const { return (t.bus.ram.get(descriptor(page), 4) & (1 | kS)) == 1; }
+
+    // After each step: a fetch that has failed in it was on a page that is not for user code
+    void lookAtFetch(const m68k::CpuState& s) {
+        const int page = s.failedFetch && s.failedFetchAtc ? (int)(s.failedFetch >> 12 & 15) : -1;
+        if (page >= 0 && page != failedPage) check("the page of a failed fetch", executable(page), 0);
+        failedPage = page;
     }
 
     void handle() {
@@ -1802,11 +1893,12 @@ struct Programs {
         // some instructions ago (UM 8-6)
         const bool reads = (ssw & (kSswRw | kSswLk)) == kSswRw;
         const bool good = (before & 1) != 0 && !(before & (reads ? kS : kW | kS));
-        if ((ssw & 7) == 2) check("the page was not for user code", wasBad[page], 1);
-        else check("the page is invalid or protected", good, 0);
-        wasBad[page] = false;
+        if ((ssw & 7) != 2) check("the page is invalid or protected", good, 0);
+        else if (page != failedPage) check("the page of the failed fetch", executable(page), 0);
+        failedPage = -1;
         pageBits(page, 1);
-        // A failed write is in write-back 2 (UM 8-29, 5), and only then there may be a second one, just behind it
+        // A failed write is in write-back 2 (UM 8-29, 5). A second one, the bytes just behind it, only comes together with
+        // that (choice of #165: the core does no write of an earlier instruction later, as in the first case of UM 8-29)
         const bool writes = !(ssw & kSswRw);
         check("write-back 2", ram.get(sp + 0x10, 2), writes ? 0x80u | (ssw & 0x7fu) : 0);
         if (writes) check("address of write-back 2", ram.get(sp + 0x20, 4), address);
@@ -1836,7 +1928,7 @@ struct Programs {
         t.both(rootOf(kBase, 1), 4, kPointers | 3);
         t.both(pointerOf(kBase), 4, kPages | 3);
         for (int i = 0; i < 16; i++) pageBits(i, 1);
-        for (bool& bad : wasBad) bad = false;
+        failedPage = -1;
         t.bus.ram.put(handler(2), 2, 0x4e73);
         t.both(handler(33), 2, 0x4e73);
         t.both(handler(9), 4, 0x52b80000 | kCounter); // ADDQ.L #1,(kCounter).W
@@ -1876,9 +1968,12 @@ struct Programs {
                     t.set(t.registers());
                 }
                 c.step();
+                m68k::CpuState s;
+                c.saveState(s);
+                m68k::Registers there;
+                c.getRegisters(there);
+                if (translated && there.pc != handler(2)) lookAtFetch(s);
                 if (translated && g.chance(20)) { // the state has a fetch that failed and is not taken yet
-                    m68k::CpuState s;
-                    c.saveState(s);
                     if (s.failedFetch && s.failedFetchAtc) savedFetches++;
                     m68k::Registers other; // which drops the fetch, so that loadState() has to bring it back
                     c.getRegisters(other);
