@@ -325,11 +325,17 @@ if(YAC68K_BUILD_TESTS)
   if(YAC68K_WITH_68020)
     # The coprocessor interface of the MC68020 with a scripted coprocessor (tests/m68020/coprocessor_bus.h): the first
     # access of all line F words, and the dialogs of each primitive, frames, RTE, trace, interrupts and the saved state
-    foreach(t coprocessor_test coprocessor_dialog_test coprocessor_model_change_test coprocessor_forms_test)
+    foreach(t coprocessor_test coprocessor_dialog_test coprocessor_model_change_test)
       add_executable(yac68k_m68020_${t} tests/m68020/${t}.cpp)
       target_link_libraries(yac68k_m68020_${t} PRIVATE yac68k::yac68k)
       add_test(NAME m68020_${t} COMMAND yac68k_m68020_${t})
     endforeach()
+  endif()
+  if(YAC68K_WITH_68020 OR YAC68K_WITH_68030)
+    # Every coprocessor instruction word with each effective address, on the 68020 and the 68030 in the build
+    add_executable(yac68k_m68020_coprocessor_forms_test tests/m68020/coprocessor_forms_test.cpp)
+    target_link_libraries(yac68k_m68020_coprocessor_forms_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68020_coprocessor_forms_test COMMAND yac68k_m68020_coprocessor_forms_test)
   endif()
   if(YAC68K_WITH_68040)
     # Access errors of the MC68040: frame $7, restart, write-backs, RTE (M13.8)

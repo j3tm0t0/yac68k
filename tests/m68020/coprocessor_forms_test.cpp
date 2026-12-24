@@ -81,15 +81,25 @@ void run(m68k::Cpu& cpu, ScriptedBus& b, uint32_t pc) {
     cpu.step();
 }
 
-// The memory writes (not to CPU space) of a run, as address and value
+// The memory writes (not to CPU space) of a run, as address, size and value
 std::vector<Access> writes(const ScriptedBus& b) {
     std::vector<Access> w;
     for (const Access& a : b.log)
-        if (a.write && a.fc != 7) w.push_back(Access{a.address & 0xfffff, a.size, true, 0, a.value});
+        if (a.write && a.fc != 7) w.push_back(Access{a.address, a.size, true, 0, a.value});
     return w;
 }
 
+
 ScriptedBus bus, reference;
+
+// Every access to CPU space goes to the coprocessor of the word's ID (A15-A13 of the address, UM30 10-6), the only
+// one present; the others would end with a bus error
+void checkId(const char* model, uint16_t word, int tf) {
+    const unsigned id = word >> 9 & 7;
+    for (const Access& a : bus.log)
+        if (a.fc == 7) check(model, word, tf, "the ID of a CPU space access", a.address >> 13 & 7, id);
+}
+
 m68k::Cpu m68000(&reference);
 
 // The 68000 runs `op` at kCode + 2 (for cpScc and cpDBcc, whose condition word is at kCode + 2), or at kCode
@@ -122,7 +132,8 @@ void testWord(m68k::Cpu& cpu, const char* model, uint16_t word, int tf) {
     const bool second = f.kind == kGeneral || f.kind == kSet || f.kind == kDecrement || f.kind == kTrap;
     fill(bus, word, second ? kCode + 4 : kCode + 2);
     if (second) bus.poke(kCode + 2, 2, 0x0010);
-    bus.present = 0xfe;
+    bus.present = (uint8_t)(1 << (word >> 9 & 7));
+    bus.logProgram = true; // the operand of cpRESTORE by the PC
     m68k::Registers want = start();
     std::vector<Access> wantWrites;
     switch (f.kind) {
@@ -180,14 +191,31 @@ void testWord(m68k::Cpu& cpu, const char* model, uint16_t word, int tf) {
         cpu.getRegisters(got);
         compareRegisters(model, word, tf, got, want);
         check(model, word, tf, "every answer taken", bus.finished(), 1);
-        bool wrote = false, restored = false;
+        checkId(model, word, tf);
+        // cpSAVE writes the frame, the format word first, at the effective address and nothing else; cpRESTORE reads
+        // the format word there (a program space reference by the PC, UM30 2-16) and writes no memory
+        const bool byPc = mode == 7 && (reg == 2 || reg == 3);
+        bool wrote = false, read = false, restored = false;
         for (const Access& a : bus.log) {
-            if (a.write && a.fc != 7 && (a.address & 0xfffff) == (at & 0xfffff) && a.value >> (8 * (a.size - 2)) == 0)
-                wrote = true;
-            if (a.write && a.fc == 7 && a.address == address(word, kRestore) && a.value == 0) restored = true;
+            if (a.fc == 7) {
+                if (a.write && a.address == address(word, kRestore) && a.value == 0) restored = true;
+                continue;
+            }
+            if (a.size != 2 && a.size != 4) continue; // not the format word
+            if (a.address == at && a.value >> (8 * (a.size - 2)) == 0) {
+                if (a.write) wrote = true;
+                else if (a.fc == (byPc ? 6 : 5)) read = true;
+            }
         }
-        if (save) check(model, word, tf, "the format word at the effective address", wrote, 1);
-        else check(model, word, tf, "the format word to the restore CIR", restored, 1);
+        for (const Access& a : writes(bus))
+            if (!save || a.address < at || a.address + (uint32_t)a.size > at + 4)
+                check(model, word, tf, "a write outside the frame", a.address, at);
+        if (save) {
+            check(model, word, tf, "the format word at the effective address", wrote, 1);
+        } else {
+            check(model, word, tf, "the format word read at the effective address", read, 1);
+            check(model, word, tf, "the format word to the restore CIR", restored, 1);
+        }
         return;
     }
     case kLineF:
@@ -203,11 +231,13 @@ void testWord(m68k::Cpu& cpu, const char* model, uint16_t word, int tf) {
         compareRegisters(model, word, tf, got, want);
     }
     check(model, word, tf, "every answer taken", bus.finished(), 1);
+    checkId(model, word, tf);
     const std::vector<Access> w = writes(bus);
     if (!(f.kind == kTrap && tf)) {
         check(model, word, tf, "memory writes", w.size(), wantWrites.size());
         for (size_t i = 0; i < w.size() && i < wantWrites.size(); i++) {
             check(model, word, tf, "address written", w[i].address, wantWrites[i].address);
+            check(model, word, tf, "size written", (unsigned long)w[i].size, (unsigned long)wantWrites[i].size);
             check(model, word, tf, "value written", w[i].value, wantWrites[i].value);
         }
     }
@@ -220,8 +250,10 @@ int main() {
         const char* name;
         m68k::Model model;
     } kModels[] = {{"68020", m68k::Model::M68020}, {"68030", m68k::Model::M68030}};
+    int models = 0;
     for (const auto& k : kModels) {
         if (!m68k::Cpu::modelAvailable(k.model)) continue;
+        models++;
         int runs = 0;
         m68k::Cpu cpu(&bus);
         if (!cpu.setModel(k.model)) return 1;
@@ -236,6 +268,15 @@ int main() {
         printf("%s: %d words\n", k.name, runs);
         if (runs != 7 * 323) printf("  not %d\n", 7 * 323), failures++;
     }
+    // The build has the 68020, the 68030 or both (CMakeLists.txt)
+    int built = 0;
+#ifdef YAC68K_WITH_68020
+    built++;
+#endif
+#ifdef YAC68K_WITH_68030
+    built++;
+#endif
+    if (models != built) printf("%d of the %d models of the build available\n", models, built), failures++;
     printf(failures ? "%d failures\n" : "OK\n", failures);
     return failures ? 1 : 0;
 }

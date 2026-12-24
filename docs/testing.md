@@ -83,11 +83,12 @@ cd build && ctest
   `PRIVILEGED`: a privilege violation in user mode.
 - `sweep_test` (with the 68010 to 68040): every opcode of the 68000's forms (`tests/opcode_map.h`) on each of
   these models in the build, with four sets of operands (three in supervisor mode, one in user mode), compared with a
-  68000 in the same build: registers, SR, PC and the bytes written. The differences that the manuals name are written
-  out at the top of the file, with their pages: MOVE from SR in user mode, exception frames, RTE's format word, flags
-  left undefined, MOVEM to -(An) with An in the list, the 32-bit displacement of Bcc on the 68020 and later, and the address error of Bcc to an
-  odd address on the 68040 also when it does not branch. Each
-  opcode has to run to its end on each model in at least one set.
+  68000 in the same build: registers, SR, PC, `stopped()`, `halted()` and the bytes written. The differences that the
+  manuals name are written out at the top of the file, with their pages: MOVE from SR in user mode, exception frames
+  (their format, and the stack pointer after them), RTE's format word, flags left undefined, MOVEM to -(An) with An
+  in the list, the 32-bit displacement of Bcc on the 68020 and later, and the address error of Bcc to an odd address
+  on the 68040 also when it does not branch. Each opcode has to run to its end on each model in at least one set, but
+  those Bcc on the 68040 (1,778 opcodes, counted apart; they are in `tests/coverage/gaps.txt`).
 - `m68020_registers_test` (with `YAC68K_WITH_68020`; `tests/m68020/registers_test.cpp`): SR with T0 and M, USP, ISP and
   MSP, the control registers, reset, 32 and 24 address bits, and saving and restoring the state. Written from the
   manuals. Random programs that switch S and M are compared with a small model. `--all` also runs the parts that wait
@@ -157,9 +158,11 @@ cd build && ctest
 - `m68020_module_test` (with `YAC68K_WITH_68020`): CALLM and RTM, compared with the same model: every option, type,
   register, number of arguments and access status, the module frame, and the accesses to the access level hardware;
   also with the descriptor at (A7)
-- `m68020_coprocessor_forms_test` (with `YAC68K_WITH_68020`): every coprocessor instruction word of IDs 1 to 7 on the
-  68020 and the 68030, run to its end with the condition true and false: cpScc and cpDBcc against ST / SF and DBT /
-  DBF on a 68000, the effective address of cpSAVE and cpRESTORE against LEA, the branches and traps from the PRM
+- `m68020_coprocessor_forms_test` (with `YAC68K_WITH_68020` or `YAC68K_WITH_68030`): every coprocessor instruction
+  word of IDs 1 to 7 on the 68020 and the 68030 in the build, run to its end with the condition true and false, with
+  only the coprocessor of the word's ID present: cpScc and cpDBcc against ST / SF and DBT / DBF on a 68000, the
+  effective address of cpSAVE and cpRESTORE against LEA (the format word written or read there), the branches and
+  traps from the PRM
 - `m68020_timing_test` (with `YAC68K_WITH_68020`): the clocks of the instructions, exceptions, interrupts and traces
   against a copy of the tables in the User's Manual: in the cache, without it, after a write and with wait states; the
   worked examples; RTE of every frame, also behind throwaway frames; instructions of a scripted coprocessor, and line F

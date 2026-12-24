@@ -1959,15 +1959,24 @@ void testPtest() {
     }
 
     // The other forms with every register: PTESTW (An) gives what PTESTW (A0) gives; PFLUSHN (An), and PFLUSHAN and
-    // PFLUSHA whatever their register field, flush the entry that PTESTR has loaded (PRM 6-36, 6-71)
+    // PFLUSHA whatever their register field, flush the entry that PTESTR has loaded (PRM 6-36, 6-71). Of the entries
+    // of two other pages, one global, PFLUSHAN flushes the other one and PFLUSHA both (testPflush() has the modes with
+    // A0 in detail)
     uint32_t written = 0;
     size_t accesses = 0;
     for (uint16_t form : {0xf548, 0xf500, 0xf510, 0xf518}) {
         for (uint32_t n = 0; n < 8; n++) {
             begin(form == 0xf548 ? "PTESTW (An)" : "PFLUSHN (An), PFLUSHAN, PFLUSHA with each register field");
             map(at, 5, 0x55a27009, 0xb, 0xb);
+            const uint32_t plain = at ^ 0x1000, global = at ^ 0x2000;
             t.dfc = 5;
             t.load();
+            if (form != 0xf548) {
+                map(plain, 5, 0x00026009, 0xb, 0xb);
+                map(global, 5, 0x00028009 | kG, 0xb, 0xb);
+                loadSearch(plain);
+                loadSearch(global);
+            }
             for (int step = form == 0xf548 ? 1 : 0; step < 2; step++) {
                 cases++;
                 m68k::Registers x;
@@ -1995,7 +2004,15 @@ void testPtest() {
             }
             t.mmusr = r.mmusr;
             t.isp = kStack;
-            if (form != 0xf548) check("search of a load", loadSearch(at), 3);
+            if (form != 0xf548) {
+                // The reference model did not see the two steps: it flushes as the PRM says
+                if (form == 0xf500) t.mmu.pflushn(at, 5);
+                else if (form == 0xf510) t.mmu.pflushan();
+                else t.mmu.pflusha();
+                check("search of a load", loadSearch(at), 3);
+                check("another page flushed", loadSearch(plain) != 0, form != 0xf500);
+                check("a global page flushed", loadSearch(global) != 0, form == 0xf518);
+            }
         }
     }
 
