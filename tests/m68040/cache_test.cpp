@@ -788,7 +788,7 @@ void testSpecial() {
     expect("dirty after loadState()", !cpu.hasDirtyCacheLines());
     check("the memory after loadState()", in(CB), old);
     check("read after loadState()", load(CB), old);
-    expect("no line fill after loadState()", mem.count > 0);
+    check("calls of a line fill", (unsigned)mem.count, 4);
 
     title = "hasDirtyCacheLines()";
     store(CB, 0x01020304);
