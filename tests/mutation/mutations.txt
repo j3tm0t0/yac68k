@@ -2965,20 +2965,20 @@
 [MC68040 core FP: an illegal addressing mode is not found]
 - if (!(copEaBit(op) & (copEaClass(c.ea) | extra))) return opLineF(op);
 - }
-- if (fpPending040()) return;
+- t020_.var = fpGroup040(c.transfer
 + }
-+ if (fpPending040()) return;
++ t020_.var = fpGroup040(c.transfer
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FMOVEM to memory with (An)+]
 - c.transfer == fpu::kRegistersIn ? CEA_PI : CEA_PD;
 - if (!(copEaBit(op) & (copEaClass(c.ea) | extra))) return opLineF(op);
 - }
-- if (fpPending040()) return;
+- t020_.var = fpGroup040(c.transfer
 + CEA_PI | CEA_PD;
 + if (!(copEaBit(op) & (copEaClass(c.ea) | extra))) return opLineF(op);
 + }
-+ if (fpPending040()) return;
++ t020_.var = fpGroup040(c.transfer
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FP register to FP register checks the addressing mode]
@@ -2987,13 +2987,13 @@
 - = !list ? 0 : c.transfer == fpu::kRegistersIn ? CEA_PI : CEA_PD;
 - if (!(copEaBit(op) & (copEaClass(c.ea) | extra))) return opLineF(op);
 - }
-- if (fpPending040()) return;
+- t020_.var = fpGroup040(c.transfer
 + {
 + const int extra
 + = !list ? 0 : c.transfer == fpu::kRegistersIn ? CEA_PI : CEA_PD;
 + if (!(copEaBit(op) & (copEaClass(c.ea) | extra))) return opLineF(op);
 + }
-+ if (fpPending040()) return;
++ t020_.var = fpGroup040(c.transfer
 @ m68040/fpu_core_test
 
 [MC68040 core FP: a pending exception after the operand is read]
@@ -3005,33 +3005,33 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FMOVE to memory writes always]
-- const int vector = f.calls_->execute(f, c, frameInstr_, data);
+- t020_.n = (uint16_t)(c.length / 4 - 1);
 - if (out) {
 - if (
 - c.transfer == fpu::kControlOut || f.calls_->storesData(f)
-+ const int vector = f.calls_->execute(f, c, frameInstr_, data);
++ t020_.n = (uint16_t)(c.length / 4 - 1);
 + if (out) {
 + if (
 + true
 @ m68040/fpu_core_test
 
 [MC68040 core FP: a failed store stays in the FPU]
-- const int vector = f.calls_->execute(f, c, frameInstr_, data);
+- t020_.n = (uint16_t)(c.length / 4 - 1);
 - if (out) {
 - if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 - f.undo_ = true;
 - fpWrite040(op, c.length, addr, data);
-+ const int vector = f.calls_->execute(f, c, frameInstr_, data);
++ t020_.n = (uint16_t)(c.length / 4 - 1);
 + if (out) {
 + if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
 + fpWrite040(op, c.length, addr, data);
 @ m68040/fpu_core_test
 
 [MC68040 core FP: a failed FMOVEM stays in the FPU]
-- const int n = f.calls_->registerList(f, c, dn, list);
+- t020_.n = (uint16_t)((n > 1 ? 3 * (n - 1) : 0) + (c.dataRegister != fpu::kNoRegister));
 - f.undo_ = true;
 - if (c.transfer == fpu::kRegistersIn) {
-+ const int n = f.calls_->registerList(f, c, dn, list);
++ t020_.n = (uint16_t)((n > 1 ? 3 * (n - 1) : 0) + (c.dataRegister != fpu::kNoRegister));
 + if (c.transfer == fpu::kRegistersIn) {
 @ m68040/fpu_core_test
 
@@ -3051,13 +3051,13 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FMOVEM loads register by register]
-- const int n = f.calls_->registerList(f, c, dn, list);
+- t020_.n = (uint16_t)((n > 1 ? 3 * (n - 1) : 0) + (c.dataRegister != fpu::kNoRegister));
 - f.undo_ = true;
 - if (c.transfer == fpu::kRegistersIn) {
 - uint32_t data[24];
 - for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
 - for (int i = 0; i < n; i++) f.calls_->writeRegister(f, list[i], data + 3 * i);
-+ const int n = f.calls_->registerList(f, c, dn, list);
++ t020_.n = (uint16_t)((n > 1 ? 3 * (n - 1) : 0) + (c.dataRegister != fpu::kNoRegister));
 + f.undo_ = true;
 + if (c.transfer == fpu::kRegistersIn) {
 + uint32_t data[24];
@@ -3300,12 +3300,12 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FMOVEM from memory with the last register first]
-- const int n = f.calls_->registerList(f, c, dn, list);
+- t020_.n = (uint16_t)((n > 1 ? 3 * (n - 1) : 0) + (c.dataRegister != fpu::kNoRegister));
 - f.undo_ = true;
 - if (c.transfer == fpu::kRegistersIn) {
 - uint32_t data[24];
 - for (int i = 0; i < 3 * n; i++) data[i] = read<4>(addr + 4 * (uint32_t)i);
-+ const int n = f.calls_->registerList(f, c, dn, list);
++ t020_.n = (uint16_t)((n > 1 ? 3 * (n - 1) : 0) + (c.dataRegister != fpu::kNoRegister));
 + f.undo_ = true;
 + if (c.transfer == fpu::kRegistersIn) {
 + uint32_t data[24];
