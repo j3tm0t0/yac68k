@@ -30,6 +30,8 @@ template <int MODEL> bool Core<MODEL>::syncTraced040(uint16_t op) {
 // While inGroup0_ is set (reset, a bus or address error in progress) it is a double fault: addressError() does not call
 // this then
 template <int MODEL> void Core<MODEL>::addressError040(uint32_t addr) {
+    if (writeFaults_) restartPush040(); // src/m68040_fault.inc
+    fpu040_->undo_ = false; // at the odd vector of an FP exception, whose frame is written
     uint16_t old = getSR();
     // RTE to an odd address with a traced user mode: the copy of the loaded SR has S set (UM40 8-20)
     if (curOp_ == 0x4e73 && (old & 0xc000)) old |= 0x2000;
@@ -40,9 +42,9 @@ template <int MODEL> void Core<MODEL>::addressError040(uint32_t addr) {
     tflag_ = t0flag_ = false;
     idle(8);
     const uint32_t sp = a_[7] -= 12;
-    write<4>(sp, (uint32_t)old << 16 | frameInstr_ >> 16);
-    write<4>(sp + 4, frameInstr_ << 16 | formatWord(2, 3));
-    write<4>(sp + 8, addr & ~1u);
+    writeRestart<4>(sp, (uint32_t)old << 16 | frameInstr_ >> 16);
+    writeRestart<4>(sp + 4, frameInstr_ << 16 | formatWord(2, 3));
+    writeRestart<4>(sp + 8, addr & ~1u);
     jumpVector(read<4>(vectorAddress(3)));
     faultPcSet_ = false;
     inGroup0_ = false;
@@ -50,9 +52,13 @@ template <int MODEL> void Core<MODEL>::addressError040(uint32_t addr) {
 }
 
 // A Cpu that becomes a 68040: the objects as after power-on
-template <int MODEL> void Core<MODEL>::powerOn040() { unit040_->mmu_ = Mmu040Registers(); }
+template <int MODEL> void Core<MODEL>::powerOn040() {
+    unit040_->mmu_ = Mmu040Registers();
+    fpu040_->calls_->reset(*fpu040_);
+}
 
-// Reset (UM40 3-31): the MMUs and the transparent translation are off. The other bits keep their values
+// Reset (UM40 3-31, 9-39): the MMUs and the transparent translation are off, their other bits keep their values. The
+// FPU is in its reset state, of which FSAVE writes a null frame
 template <int MODEL> void Core<MODEL>::reset040() {
     Mmu040Registers& m = unit040_->mmu_;
     m.tc &= ~(uint32_t)TC040_E;
@@ -60,6 +66,7 @@ template <int MODEL> void Core<MODEL>::reset040() {
     m.itt1 &= ~(uint32_t)TT040_E;
     m.dtt0 &= ~(uint32_t)TT040_E;
     m.dtt1 &= ~(uint32_t)TT040_E;
+    fpu040_->calls_->reset(*fpu040_);
 }
 
 } // namespace detail

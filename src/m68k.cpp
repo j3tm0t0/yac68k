@@ -211,10 +211,13 @@ void Bus::writeTwo16(uint32_t addr, uint32_t value, int fc) {
 }
 
 bool Cpu::loadState(const CpuState& s) {
-    // Version 4 (1.0) lacks the fields of the 68020: validState() and assignState() take them as 0. (No copy of s: a
-    // struct copy can call a memcpy variant that a target without a C library does not have)
+    // Version 4 (1.0) lacks the fields of the 68020, version 5 (1.1) those of the later models: validState() and
+    // assignState() take them as 0. (No copy of s: a struct copy can call a memcpy variant that a target without a C
+    // library does not have)
     if (s.version == 4) {
         if (s.model != Model::M68000 && s.model != Model::M68010) return false; // version 4 had no other model
+    } else if (s.version == 5) {
+        if (s.model >= Model::M68030) return false; // nor version 5 these
     } else if (s.version != CpuState::VERSION) {
         return false;
     }

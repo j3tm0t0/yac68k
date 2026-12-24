@@ -146,6 +146,13 @@ cd build && ctest
   that have it) and with T1 and T0, but for the instructions that have no function yet; MOVEC with every code and bit,
   reset, `set68040()` and `setModel()`, the MMU registers, exception frames, address errors, RTE, interrupts, the split
   of misaligned operands, CAS, CAS2, MOVES and BKPT
+- `m68040_access_error_test` (with `YAC68K_WITH_68040`): bus errors of the 68040, written from the M68040 User's Manual
+  by an author who did not know the code. Each data access of every opcode (several extension words, both modes, traced
+  too), of the FPU's instructions and of tables of cases with known accesses fails in turn; a handler does the
+  write-backs with nothing but frame `$7` and returns with RTE, and registers and memory have to be those of a run
+  without the fault. The whole frame, the registers in the handler and the bus calls are compared too. Failed
+  instruction fetches (used and unused words), RTE of frames made by hand (CP, CU, CT, CM), double bus faults. The
+  choices of yac68k are listed at the top of the file.
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7
@@ -179,6 +186,11 @@ cd build && ctest
   stores (among them bits far below the 67 bits of the intermediate result), pending exceptions, conditions, and
   1.5 million generated steps on one FPU. State frames (`src/fpu_040_frame.cpp`): all format words, literal frames,
   random frames, and in the generated steps a change of tasks at any point that the program must not notice.
+- `m68040_fpu_core_test` (with `YAC68K_WITH_68040`): the FP instructions in the core, against a model of the whole
+  instruction (`tests/m68040/fpu_core_model.h`) written from the manuals by an author who did not know the code. Literal
+  cases for each exception with its frame, then 600,000 random instructions on one FPU: random command words, addressing
+  modes, conditions, FSAVE, FRESTORE, RTE and trace, many with a bus error at any byte that the instruction uses, and
+  with a change of tasks in between that the program must not notice
 - `fpu_060_test`: the same for the FPU of the MC68060 (`src/fpu_060.cpp`), written from the M68060 User's Manual.
   `tests/fpu_060_model.h` uses the arithmetic of the other model; the two choices that a test on a chip may change are
   one function each there. State frames and changes of tasks are included.

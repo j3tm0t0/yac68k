@@ -12,7 +12,8 @@
 //   if (!cpu.setModel(m68k::Model::M68040)) ... // not in this build, or an object is missing
 //   cpu.reset();
 //
-// Each Cpu needs its own objects. They must exist as long as the Cpu uses them, and are state, not configuration.
+// M68040Fpu also needs the library yac68k::fpu_040. Each Cpu needs its own objects. They must exist as long as the Cpu
+// uses them, and are state, not configuration.
 // Nothing here allocates memory. Still in progress (README, "CPU model").
 #pragma once
 #include "m68k.h"
@@ -36,7 +37,7 @@ struct Mmu040Registers {
     uint32_t mmusr = 0; // status of PTEST: address 31-12, B 11, G 10, U1 9, U0 8, S 7, CM 6-5, M 4, W 2, T 1, R 0
 };
 
-// The memory management units and the caches of the MC68040. So far only the registers
+// The memory management units and the caches of the MC68040. So far only the registers, and what the access error needs
 class M68040Unit {
 public:
     M68040Unit() {}
@@ -47,6 +48,20 @@ private:
     friend class detail::CpuCore;
     template <int MODEL> friend class detail::Core;
     Mmu040Registers mmu_;
+    // Bus errors (src/m68040_fault.inc). Used only within one step
+    struct Access { // an operand, for the access error frame
+        uint32_t addr, value;
+        uint8_t size, fc; // size in bytes
+        bool write;
+    };
+    Access access_ = {};     // the one in progress
+    Access writes_[2] = {};  // of the instruction: the write that failed, and the one after it
+    uint32_t cycleAddr_ = 0; // the last bus cycle of a write
+    bool writeLocked_ = false;
+    uint8_t undoCcr_ = 0; // what an instruction or exception has changed (CpuCore::undo040_ says which are in use)
+    uint16_t undoSr_ = 0;
+    uint32_t undoA_[2] = {}, undoSp_[3] = {}, undoPc_ = 0;
+    uint32_t movemEa_ = 0, fieldAddr_ = 0;
 };
 
 } // namespace m68k

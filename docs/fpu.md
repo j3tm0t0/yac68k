@@ -1,8 +1,8 @@
 # FPU
 
-The library has the MC68881 as a peripheral of a 68000 or 68010 (`yac68k/mc68881.h`). A CPU with the coprocessor
-instructions does not exist yet: on the 68000, line F opcodes take the line F exception. This file describes the FPU and
-the decisions behind it.
+The library has the MC68881 as a peripheral of a 68000 or 68010 (`yac68k/mc68881.h`), and
+[the FPU of the MC68040](#the-fpu-of-the-mc68040) for `Model::M68040` (`yac68k/m68040_fpu.h`). This file describes both
+and the decisions behind them.
 
 The model is the MC68881/MC68882. The sources are the MC68881/MC68882 User's Manual, first edition, 1987 (UM), and the
 M68000 Family Programmer's Reference Manual (PRM).
@@ -54,18 +54,77 @@ the FPU gets into the program. CI checks this with the map file (`make -C tests/
 
 ## The FPU of the MC68040
 
-`yac68k/detail/fpu_040.h` (internal, no CPU uses it yet) has the FPU on the chip of the MC68040, with the same registers
-and the same arithmetic. It executes only FMOVE, FABS, FNEG, FADD, FSUB, FMUL, FDIV, FSQRT, FSGLMUL, FSGLDIV, FCMP and
+`yac68k/detail/fpu_040.h` (internal) has the FPU on the chip of the MC68040, with the same registers and the same
+arithmetic. It executes only FMOVE, FABS, FNEG, FADD, FSUB, FMUL, FDIV, FSQRT, FSGLMUL, FSGLDIV, FCMP and
 FTST, and the forms that round to single or double precision (FSADD, FDADD and so on). For the other instructions of
 the MC68881, for denormalized and packed operands, and for every overflow and underflow it causes an exception. It
 keeps the operands or the exact result for the software that finishes the instruction (M68040 User's Manual, section 9).
-`saveFrame()` and `restoreFrame()` have the NULL, IDLE, UNIMP and BUSY frames of FSAVE and FRESTORE (`src/fpu_040_frame.cpp`).
+`saveFrame()` and `restoreFrame()` have the NULL, IDLE, UNIMP and BUSY frames of FSAVE and FRESTORE
+(`src/fpu_040_frame.cpp`).
 
-When FMOVE to a byte, word or long word traps with SNAN or OPERR, the destination stays unchanged. The M68040 User's
-Manual does not say what the chip writes there. Table C-2 of the M68060 User's Manual says that the MC68040 writes an
-undefined result. The handler of the exception has to store the result in either case.
+Choices where that manual ("UM40") is open. They hold until results from real hardware show otherwise. Those that
+concern the CPU are [below](#in-the-cpu).
 
-A program that uses only this FPU does not link the transcendental functions, packed decimal or the constants of FMOVECR.
+| Case | Manual | Here |
+|---|---|---|
+| FSGLMUL, FSGLDIV | in the hardware by UM40 9-36, Table 9-10 and PRM Table 5-1; software in UM40 Table 9-11 and PRM A-4 | in the hardware |
+| Unassigned operation codes | the MC68881 treats those below $40 as redundant; UM40 9-20 says line F for what is no instruction | line F |
+| Denormalized operand together with a signaling NAN | not stated | vector 55 |
+| Extended operand with a mantissa of 0 and an exponent other than 0 | not stated | unnormalized, so vector 55 |
+| When vector 55 comes for a result in an FP register | "pre-instruction", but also "identical" to an unimplemented instruction, which comes at once (UM40 9-23) | before the next FP instruction |
+| Which instructions report a pending exception | "any other floating-point instruction" (UM40 9-39) | all except FSAVE and FRESTORE, so also FMOVEM and moves of control registers |
+| Exception of a result in an FP register that the next instruction stores | can come after the store, with frame $3 (UM40 9-32) | always before the next instruction, with frame $0 |
+| FPSR when an instruction traps | not stated when EXC is cleared | every operation clears EXC at its start, also one that traps with vector 11 or 55. The condition codes change only with a stored result |
+| FMOVE to memory with OVFL or UNFL | "an undefined result is stored" (UM40 9-31 ff.) | the result of the MC68881 |
+| FMOVE to a byte, word or long word with SNAN or OPERR | not stated; "undefined" in Table C-2 of the M68060 User's Manual | the destination stays unchanged. The handler has to store the result in either case |
+| FMOVE of the largest negative integer, or of a number that rounds to it | traps with vector 52 (UM40 9-30), without a word on FPSR | OPERR and the accrued IOP are set |
+| FSAVE: E1 after an unimplemented instruction | always 1 (UM40 Table 9-16); set for a packed source (9-42) | set for a packed source only |
+| FSAVE: E3 | FADD, FSUB, FMUL, FDIV and FSQRT (UM40 9-42) | also their FS and FD forms, FSGLMUL and FSGLDIV |
+| FSAVE: rounded integer after OPERR of FMOVE to memory | in WBTEMP (UM40 Table 9-16), which the UNIMP frame does not have | not in the frame |
+| FSAVE: signaling NAN | stored "with its SNAN bit set" (UM40 9-28), which can mean either value | stored as it was |
+| FSAVE: CU_SAVEPC and FPIARCU | addresses in the pipeline | 0, and the value of FPIAR |
+| FSAVE: tag of a packed source, reserved fields | undefined | 0 |
+| FRESTORE: vector of an exception in the frame | not stated | by the same rule as when it was detected, with FPSR and FPCR at that time, so a change of tasks makes no difference |
+| FRESTORE of a frame with T set, then an FP instruction before RTE | not stated | reported before that instruction, with frame $0 |
+
+A program gives a `Cpu` this FPU as an `M68040Fpu` ([README](../README.md#cpu-model)). The core calls it through
+pointers that its constructor sets, so a 68040 build of the core does not need the library `yac68k::fpu_040` to link.
+
+A program that uses only this FPU does not link the transcendental functions, packed decimal or the constants of
+FMOVECR.
+
+### In the CPU
+
+`M68040Fpu::getRegisters()` and `setRegisters()` reach the registers as `m68k::M68040FpuRegisters`; `setRegisters()`
+returns false and changes nothing for a bit that does not exist. `Cpu::reset()` and a change to the 68040 reset the FPU.
+"UM40" is the M68040 User's Manual. The order of an instruction (`src/m68040_fp.inc`):
+
+1. A command word or an addressing mode that does not exist is a line F exception with frame $0, before anything else.
+   (A reserved format of an indexed mode's extension word is an illegal instruction, as elsewhere.)
+2. An exception of an earlier instruction comes next, with frame $0 and the address of this instruction. FSAVE and
+   FRESTORE do not report it.
+3. Extension words and operands are read. After a bus error in them, or in a write of the operand, An, the registers
+   and the state for FSAVE are as before the instruction, which runs again after RTE. FMOVEM reads all of memory before
+   it changes a register. The fetch of the words after the instruction comes last, when it is complete, as for the
+   integer instructions.
+4. BSUN is taken before the conditional instruction does anything, also before FScc reads a pointer of its addressing
+   mode: frame $0 with the address of this instruction (UM40 9-26).
+5. Another exception of the instruction itself has the address of the next one: frame $2 with vector 11 for an
+   instruction that the chip leaves to software (UM40 9-21), $3 for FMOVE to memory or a data register (UM40 8-23). No
+   trace exception follows.
+
+Where the manual leaves something open:
+
+| Point | Manual | Here |
+|---|---|---|
+| Addressing mode bits of an instruction without an operand | not stated | ignored |
+| Bits 15 to 5 of the word with the condition, bit 5 for FBcc | not stated | ignored |
+| Address in the frames $2 and $3 without an operand in memory | "calculated effective address" (UM40 9-21, 8-23) | 0; for an immediate operand that of its first extension word |
+| Odd target of an FBcc or FDBcc that does not branch | an address error for "a conditional branch instruction" (UM40 8-8) | an address error for both, for FDBcc after the count |
+| Order of the writes of FSAVE | not stated | from the lowest address up |
+| RTE from a frame $3 with another post-instruction exception pending | taken at once (UM40 8-23), without the address in its frame | the address in the old frame |
+| Bus error in a write | the PC depends on the pipeline (UM40 8-7) | every FP instruction runs again, FScc and FSAVE too; the write is also in the frame $7 |
+| T1 T0 = 01 | traces FMOVEM, FSAVE, FRESTORE, FDBcc and FBcc if it branches (UM40 8-10) | a move of two or three control registers counts as FMOVEM, of one it does not; FNOP is not traced |
 
 ## The FPU of the MC68060
 
@@ -377,6 +436,7 @@ These choices hold until results from real hardware show otherwise. Each has its
 | FATANH of 1 and -1 | minus infinity for 1 and plus infinity for -1 (UM 4-26 and 6-13, PRM 5-20, M68060UM 6-33), the opposite of the limits of the function. Suspected error in the manuals, not confirmed on a chip; the errata of the PRM do not mention it | as in the manuals |
 | Move of control registers with an empty list | as FPIAR, but reserved (UM 4-127) | as FPIAR |
 | FMOVEM from memory to FP registers with the list of -(An) | not useful, transferred in the order FP7 to FP0 (UM 4-128) | as stated |
+| FMOVEM to memory with the list type of the other direction: that of (An) for -(An), or the reverse | not stated | the list type gives the order of the registers, the addressing mode that of the addresses |
 | Bits of the command word that should be zero in FMOVE to memory and in FMOVEM | ignored for FMOVE and control registers (UM 4-125, 4-126), not stated for FMOVEM of FP registers | ignored |
 | Operation codes $05, $07, $0B, $13, $17, $1B, $29 to $2F, $39 and $3B to $3F | "redundant with valid instructions", without telling which (UM 4-123) | a guess: the next lower valid code, such as FSQRT for $05 |
 | Conditions 32 to 63 | redundant with 0 to 31 (UM 4-130) | bit 5 is ignored |

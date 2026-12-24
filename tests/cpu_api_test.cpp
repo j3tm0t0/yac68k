@@ -461,6 +461,18 @@ void testLoadStateRanges() {
     cpu.saveState(after);
     CHECK_EQ(sameState(after, other), true);
     CHECK_EQ(cpu.loadState(before), true);
+    s.version = 5; // 1.1: without the fields that 6 adds
+    s.otherSsp = s.cacr = 0;
+    s.failedFetch = 2; // refused in version 6 (bit 0 clear)
+    CHECK_EQ(cpu.loadState(s), true);
+    cpu.saveState(after);
+    CHECK_EQ(after.version, m68k::CpuState::VERSION);
+    CHECK_EQ(after.failedFetch, 0);
+    CHECK_EQ(sameState(after, other), true);
+    CHECK_EQ(cpu.loadState(before), true);
+    s.version = 6;
+    checkLoad(cpu, s, false);
+    s.failedFetch = 0;
     s.version = 3;
     checkLoad(cpu, s, false);
     s.version = m68k::CpuState::VERSION + 1;

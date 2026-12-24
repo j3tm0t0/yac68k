@@ -2,6 +2,7 @@
 #pragma once
 
 #include "yac68k/m68040.h"
+#include "yac68k/m68040_fpu.h"
 #include "yac68k/m68k.h"
 #include "yac68k/m68k_internal.h"
 
@@ -129,6 +130,7 @@ public:
             holdKey_ = 0;
             flow_ = true;
         }
+        if (MODEL == 4) forgetFetch040();
     }
     void jumpVector(uint32_t addr);
     void push32(uint32_t v);
@@ -428,7 +430,7 @@ public:
         walkLock();
         writeCycles<4, true, false>(pa, v, FC_SUPER_DATA);
     }
-    // 68040 (src/m68040_core.inc, src/m68040_ops.inc)
+    // 68040, the integer part (src/m68040_core.inc, src/m68040_ops.inc)
     static int pieceBytes040(uint32_t addr, int left);
     static bool syncTraced040(uint16_t op);
     [[noreturn]] void addressError040(uint32_t addr);
@@ -438,6 +440,67 @@ public:
     void bkpt040(uint16_t op);
     void dbcc040(uint16_t op);
     void opPrivileged040(uint16_t op);
+    // 68040, bus errors (src/m68040_fault.inc)
+    static constexpr uint32_t UNDO_COUNT = 3, UNDO_CCR = 0x1000, UNDO_SYSTEM = 0x2000, UNDO_TRACE = 0x4000,
+                              UNDO_INTERRUPT = 0x8000, UNDO_FIELD = 0x10000, UNDO_MOVEM = 0x20000,
+                              UNDO_RESUME = 0x40000;
+    static constexpr uint32_t SSW_CP = 0x8000, SSW_CU = 0x4000, SSW_CT = 0x2000, SSW_CM = 0x1000, SSW_LK = 0x200,
+                              SSW_RW = 0x100;
+    void remember040(int reg);
+    void rememberCcr040();
+    void rememberSystem040(uint32_t pc);
+    void undoInstr040();
+    void noteAccess040(uint32_t addr, int size, uint32_t v, int fc, bool write);
+    template <int S, bool FAST> uint32_t readCycles040(uint32_t addr, int fc);
+    template <int S, bool FAST> void writeCycles040(uint32_t addr, uint32_t v, int fc);
+    void writeRest040(uint32_t addr, uint32_t v, int left, int fc, bool fast);
+    bool tryWrite040(uint32_t addr, uint32_t v, int left, int fc, bool fast);
+    void addWrite040(uint32_t addr, int size, uint32_t v, int fc);
+    template <int S> void writeRestart(uint32_t addr, uint32_t v);
+    void tasWrite040(uint32_t addr, uint8_t v);
+    void bfWrite040(uint32_t addr, int n, uint64_t v);
+    bool fetchLong040(uint32_t addr, int fc);
+    bool tryFetch040(uint32_t addr, int fc);
+    // The word at addr is used next (a word that is taken from IRC). Nothing on the other models
+    void useWord(uint32_t addr) {
+        if (MODEL == 4 && failedFetch_) needWord040(addr);
+    }
+    void needWord040(uint32_t addr);
+    void needOpcode040();
+    void forgetFetch040() {
+        if (!failedFetch_) return;
+        failedFetch_ = 0;
+        updateAttention();
+    }
+    static uint32_t transfer040(const M68040Unit::Access& a);
+    void accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const M68040Unit::Access& a,
+                        const M68040Unit::Access* w1, const M68040Unit::Access* w3);
+    [[noreturn]] void restart040();
+    void finishWrites040(bool trace);
+    [[noreturn]] void restartPush040();
+    void rteAccess040(uint32_t sp, uint32_t hi, uint32_t lo);
+    void resumeMovem040(uint32_t ea);
+    template <int S> uint32_t movemEa040(int mode, int reg);
+    void skipEa040(int mode, int reg);
+    // 68040, the FP instructions (src/m68040_fp.inc)
+    void fpException040(int format, int vector, uint32_t pc, uint32_t address);
+    bool fpRte040(uint32_t sp, uint16_t sr, uint32_t pc);
+    void fpUndo040();
+    static uint32_t fpStep040(uint16_t op, int len);
+    uint32_t fpAddress040(uint16_t op, int len);
+    void fpFinishAn040(uint16_t op, int len);
+    uint32_t fpRead040(uint16_t op, int len, uint32_t* data);
+    void fpWrite040(uint16_t op, int len, uint32_t addr, const uint32_t* data);
+    void fpMovem040(uint16_t op, uint16_t word);
+    bool fpPending040();
+    bool fpCondition040(uint16_t predicate, bool& result);
+    void opFpGeneral040(uint16_t op);
+    void opFpBcc040(uint16_t op);
+    void opFpDbcc040(uint16_t op);
+    void opFpScc040(uint16_t op);
+    void opFpTrapcc040(uint16_t op);
+    void opFsave040(uint16_t op);
+    void opFrestore040(uint16_t op);
     void copBegin(uint16_t op);
     uint32_t copAddr(int cir) const;
     bool copFirstAccess(int cir, bool write, uint32_t& v);

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release-*'] # release-*: docs/release.md, "From a release branch"
   pull_request:
 
 permissions:
@@ -96,7 +96,7 @@ jobs:
             src/m68k.cpp src/m68k_state.cpp examples/hello.cpp -o build/hello11
           build/hello11
           # Every test, the SST runner, the FPU sources and the examples, so that a new file needs no change here
-          for f in tests/*_test.cpp tests/sst/sst_runner.cpp src/fpu*.cpp src/mc68881.cpp examples/*.cpp; do
+          for f in tests/*_test.cpp tests/sst/sst_runner.cpp src/fpu*.cpp src/mc68881.cpp src/m68040_fpu.cpp examples/*.cpp; do
             inc=-Iinclude
             case $f in
               # They need GNU MPFR, which this job does not install

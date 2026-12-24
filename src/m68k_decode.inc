@@ -396,17 +396,34 @@ static H decodeLineE(uint16_t op) {
 
 // The line F instructions of the 68040 that are privileged: in user mode a privilege violation (UM40 8-9; PRM section
 // 6). PFLUSH $F500-$F51F, PTEST $F548-$F54F and $F568-$F56F, CINV and CPUSH with a scope (bits 4-3) other than 00,
-// which UM40 9-20 gives to line F, and FSAVE and FRESTORE with a valid addressing mode
+// which UM40 9-20 gives to line F. FSAVE and FRESTORE are in decodeFp040()
 static bool privileged040(uint16_t op) {
     if ((op & 0xffe0) == 0xf500 || (op & 0xffd8) == 0xf548) return true;
-    if ((op & 0xff00) == 0xf400) return (op & 0x18) != 0;
-    if ((op & 0xffc0) == 0xf300) return eaOk(op, (EA_CTRL & EA_ALT) | EA_PD);
-    return (op & 0xffc0) == 0xf340 && eaOk(op, EA_CTRL | EA_PI);
+    return (op & 0xff00) == 0xf400 && (op & 0x18) != 0;
+}
+
+// The FP instructions of the 68040, $F200 to $F3FF (PRM section 5; src/m68040_fp.inc). The addressing modes of the
+// general type depend on the second word
+static H decodeFp040(uint16_t op) {
+    const int mode = (op >> 3) & 7, reg = op & 7;
+    switch ((op >> 6) & 7) {
+    case 0: return &C::template thunk<&C::opFpGeneral040>;
+    case 1:
+        if (mode == 1) return &C::template thunk<&C::opFpDbcc040>;
+        if (mode == 7 && reg >= 2 && reg <= 4) return &C::template thunk<&C::opFpTrapcc040>;
+        return eaOk(op, EA_DALT) ? &C::template thunk<&C::opFpScc040> : nullptr;
+    case 2:
+    case 3: return &C::template thunk<&C::opFpBcc040>;
+    case 4: return eaOk(op, (EA_CTRL & EA_ALT) | EA_PD) ? &C::template thunk<&C::opFsave040> : nullptr;
+    case 5: return eaOk(op, EA_CTRL | EA_PI) ? &C::template thunk<&C::opFrestore040> : nullptr;
+    default: return nullptr;
+    }
 }
 
 // Line F on the 68020: the coprocessor instructions by the type in bits 8-6 (UM20 7.2, 7.5.2.2). An encoding that fits
 // none of them, and types 6 and 7, take the line F exception without any access to a coprocessor
 static H decodeLineF(uint16_t op) {
+    if (MODEL == 4 && (op & 0x0e00) == 0x0200) return decodeFp040(op);
     if (MODEL == 4) return privileged040(op) ? &C::template thunk<&C::opPrivileged040> : nullptr; // src/m68040_ops.inc
     // 68030: coprocessor ID 0 is the MMU (src/m68030_mmu.inc)
     if (MODEL == 3 && (op & 0x0e00) == 0) return &C::template thunk<&C::opMmu>;
