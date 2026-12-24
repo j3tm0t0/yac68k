@@ -4462,6 +4462,11 @@
 + if (len < 0) return opLineF(op);
 @ m68040/lc_ec_test
 
+[MC68LC040, MC68EC040: a change of model keeps the CAAR]
+- if (detail::CpuCore::is040(c->model_)) c->caar_ = 0;
++ if (c->model_ == Model::M68040) c->caar_ = 0;
+@ m68040/lc_ec_test
+
 [MC68LC040, MC68EC040: FMOVEM's length from the word only]
 - uint32_t list = (word & 0x800 ? d_[(word >> 4) & 7] : word) & 0xff;
 + uint32_t list = word & 0xff;

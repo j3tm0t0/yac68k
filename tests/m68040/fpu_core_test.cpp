@@ -1557,7 +1557,8 @@ void testWithoutFpu() {
             }
             check(name, "SSP", sp, kIsp - 16);
             check(name, "format word", lcBus.memory.get(sp + 6, 2), 0x4000 | 4 * 11);
-            check(name, "stacked PC", lcBus.memory.get(sp + 2, 4), trapped ? t.bus.memory.get(r[0].ssp + 2, 4) : r[0].pc);
+            check(name, "stacked PC", lcBus.memory.get(sp + 2, 4),
+                  trapped ? t.bus.memory.get(r[0].ssp + 2, 4) : r[0].pc);
             check(name, "PC of the instruction", lcBus.memory.get(sp + 12, 4), kCode);
             check(name, "A1", r[1].a[1], kAn);
             const uint32_t address = lcBus.memory.get(sp + 8, 4);
@@ -1572,9 +1573,9 @@ void testWithoutFpu() {
             }
         }
     }
-    // Every line F word in both modes, with 0 after it: F-TRUE conditions, FMOVE FP0,FP0, displacements of 0. Those with
-    // coprocessor ID 1 that exist give frame $4 (FSAVE and FRESTORE only in supervisor mode), and all others do what
-    // they do on the MC68040
+    // Every line F word in both modes, with 0 after it: F-TRUE conditions, FMOVE FP0,FP0, displacements of 0. Those
+    // with coprocessor ID 1 that exist give frame $4 (FSAVE and FRESTORE only in supervisor mode), and all others do
+    // what they do on the MC68040
     t.settle();
     lcBus.memory.count = 0;
     for (int user = 0; user < 2; user++)
@@ -1619,6 +1620,44 @@ void testWithoutFpu() {
     t.settle();
 }
 
+// Saved states between the MC68040 and the two models without an FPU, in a Cpu that has both objects
+void testStates() {
+    const m68k::Model kOthers[] = {m68k::Model::M68LC040, m68k::Model::M68EC040};
+    for (m68k::Model model : kOthers) {
+        const char* const name = model == m68k::Model::M68LC040 ? "states, 68LC040" : "states, 68EC040";
+        static m68k::CpuState with, without;
+        m68k::Cpu cpu(&t.bus), other(&t.bus);
+        static m68k::M68040Unit units[2];
+        static m68k::M68040Fpu fpus[2];
+        check(name, "a 68040", cpu.set68040(&units[0], &fpus[0]) && cpu.setModel(m68k::Model::M68040), 1);
+        check(name, "the other model", other.set68040(&units[1], &fpus[1]) && other.setModel(model), 1);
+        m68k::ControlRegisters c;
+        c.vbr = 0x1000;
+        check(name, "VBR of the 68040", cpu.setControlRegisters(c), 1);
+        c.vbr = 0x2000;
+        check(name, "VBR of the other", other.setControlRegisters(c), 1);
+        cpu.saveState(with);
+        other.saveState(without);
+        M68040FpuRegisters f;
+        f.fpcr = 0x10;
+        check(name, "FPCR", fpus[0].setRegisters(f), 1);
+        // The 68040 becomes the other model, and a 68040 again, with an FPU as after a reset
+        check(name, "loadState() into the 68040", cpu.loadState(without), 1);
+        check(name, "its model", cpu.model() == model, 1);
+        cpu.getControlRegisters(c);
+        check(name, "its VBR", c.vbr, 0x2000);
+        check(name, "set68040() while it is the other model", cpu.set68040(&units[0], nullptr), 0);
+        check(name, "loadState() back", cpu.loadState(with), 1);
+        check(name, "its model then", cpu.model() == m68k::Model::M68040, 1);
+        cpu.getControlRegisters(c);
+        check(name, "its VBR then", c.vbr, 0x1000);
+        fpus[0].getRegisters(f);
+        check(name, "its FPCR then", f.fpcr, 0);
+        check(name, "loadState() of the 68040 into the other", other.loadState(with), 1);
+        check(name, "the model of the other", other.model() == m68k::Model::M68040, 1);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1636,6 +1675,7 @@ int main() {
     testTime();
     testEveryAccess();
     if (!failures) testRandom();
+    testStates();
     testWithoutFpu(); // the last one: it leaves other memory and registers
     printf("%s: %lu cases, %d failures\n", failures ? "FAIL" : "PASS", cases, failures);
     return failures != 0;

@@ -796,15 +796,17 @@ bool start040(m68k::Cpu& cpu) {
     four bits of the operand's address.
 - The MC68LC040 is the 68040 without the FPU, the MC68EC040 without the FPU and without paged translation (UM40
   appendices A and B). They need only the first object, `cpu.set68040(&unit, nullptr)`, and no library of the FPU; one
-  that is there is not used. What is above about the 68040 holds for them too, except:
+  that is there is not used. `set68040()` returns false on these two as on the 68040: to go from one of them to the
+  68040, set both objects from the start, or change to another model such as the 68000 first, then call
+  `set68040(&unit, &fpu)` and `setModel(Model::M68040)`. What is above about the 68040 holds for them too, except:
   - An FP instruction, also one that the 68040 leaves to software, takes vector 11 with frame $4 (16 bytes; UM40 A-5,
     B-10): SR, PC of the next instruction (+$02), format and vector offset $402C (+$06), effective address (+$08), PC
-    of the FP instruction (+$0C). It does nothing else: the
-    operand is not read (a memory indirect mode reads its pointer), An keeps its value, and no trace exception follows.
-    FSAVE and FRESTORE in user mode are a privilege violation. A command word or an addressing mode that does not exist
-    is line F with frame $0, as on the 68040.
+    of the FP instruction (+$0C). It does nothing else: the operand is not read (a memory indirect mode reads its
+    pointer), An keeps its value, and no trace exception follows. FSAVE and FRESTORE in user mode are a privilege
+    violation. A command word or an addressing mode that does not exist is line F with frame $0, as on the 68040.
   - RTE takes frame $4 too, which is a format error on the 68040. Frame $3 is taken without a look at an FPU. In a
-    frame $7, CP has no effect, and CU gives frame $4 with the PC of the frame $7 in both places (a choice).
+    frame $7, CP has no effect, and CU gives frame $4 with the PC of the frame $7 in both places (a choice). RTE of
+    frame $4 takes the time of frame $2 for now.
   - Effective address in frame $4, choices: 0 without an operand in memory, also for FBcc, FDBcc and FTRAPcc (UM40 A-6
     says so for registers and immediate operands). For (An)+ An. For -(An) the address of the first byte: An less the
     length of the operand, of all registers in the list of FMOVEM, or 4 for FSAVE (a null frame).

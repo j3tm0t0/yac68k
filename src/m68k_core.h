@@ -621,8 +621,8 @@ struct Table68000 {
     static Handler lineF();
 };
 
-// The same for the MC68010, MC68020 (and 68EC020), MC68030 and MC68040 (and 68LC040, 68EC040). Declared in every build, defined only in builds
-// with YAC68K_WITH_68010, _68020, _68030 or _68040. A table is built when a Cpu first becomes that model
+// The same for the MC68010, MC68020 (and 68EC020), MC68030 and MC68040 (and 68LC040, 68EC040). Declared in every build,
+// defined only in builds with YAC68K_WITH_68010, _68020, _68030 or _68040. A table is built when a Cpu first becomes that model
 #define YAC68K_TABLE_STRUCT(T, M)                                                                                      \
     struct T {                                                                                                         \
         using Handler = Core<M>::Handler;                                                                              \

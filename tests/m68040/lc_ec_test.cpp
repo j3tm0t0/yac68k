@@ -163,7 +163,7 @@ void testApi(Model model) {
     m68k::Cpu cpu(&bus);
     static m68k::M68040Unit unit, unit2;
     check(name, "modelAvailable()", m68k::Cpu::modelAvailable(model), 1);
-    check(name, "its value, which saved states have", (unsigned)model, model == Model::M68LC040 ? 10 : 11);
+    check(name, "its value, which saved states have", (unsigned)model, model == Model::M68LC040 ? 7 : 8);
     check(name, "setModel() without the unit", cpu.setModel(model), 0);
     check(name, "the model after that", (unsigned)cpu.model(), 0);
     check(name, "set68040()", cpu.set68040(&unit, nullptr), 1);
@@ -225,6 +225,39 @@ void testApi(Model model) {
         check(name, "loadState() of version 5", other.loadState(s), 0);
         s.version = CpuState::VERSION;
         check(name, "loadState() again", other.loadState(s), 1);
+        // A 68040's state needs the FPU: refused, and nothing changes
+        static CpuState before, after;
+        Mmu040Registers r;
+        r.tc = 0x4000, r.dtt0 = 0x55000000;
+        check(name, "setMmu040Registers()", other.setMmu040Registers(r), 1);
+        other.saveState(before);
+        s.model = Model::M68040;
+        s.vbr = 0x7000;
+        check(name, "loadState() of a 68040 without an FPU", other.loadState(s), 0);
+        other.saveState(after);
+        check(name, "model after that", (unsigned)other.model(), (unsigned)model);
+        check(name, "VBR after that", after.vbr, before.vbr);
+        check(name, "CACR after that", after.cacr, before.cacr);
+        other.getMmu040Registers(r);
+        check(name, "TC after that", r.tc, 0x4000);
+        check(name, "DTT0 after that", r.dtt0, 0x55000000);
+    }
+    // From a 68020 or 68030 with a CAAR, which the two do not have: 0, and the Cpu takes its own state
+    const Model kCaar[] = {Model::M68020, Model::M68030};
+    for (Model from : kCaar) {
+        if (!m68k::Cpu::modelAvailable(from)) continue;
+        m68k::Cpu other(&bus);
+        check(name, "setModel() to a model with a CAAR", other.setModel(from), 1);
+        ControlRegisters x;
+        x.caar = 4;
+        check(name, "setControlRegisters() with a CAAR", other.setControlRegisters(x), 1);
+        check(name, "set68040()", other.set68040(&unit2, nullptr), 1);
+        check(name, "setModel() from there", other.setModel(model), 1);
+        other.getControlRegisters(x);
+        check(name, "CAAR then", x.caar, 0);
+        static CpuState own;
+        other.saveState(own);
+        check(name, "loadState() of its own state", other.loadState(own), 1);
     }
     // To the other of the two, and to the 68000: the MMU registers are 0, the common ones stay
     const Model to = model == Model::M68LC040 ? Model::M68EC040 : Model::M68LC040;
@@ -560,8 +593,9 @@ void testReset(Tester& t, Model model) {
     t.cpu.reset();
     t.cpu.getMmu040Registers(m);
     check(name, "TC after a reset", m.tc, 0x4000);
-    check(name, "the TTRs or ACRs after a reset", (m.itt0 ^ 0x00ff6364) | (m.itt1 ^ 0x00ff6364) | (m.dtt0 ^ 0x00ff6364) |
-                                                     (m.dtt1 ^ 0x00ff6364), 0);
+    const uint32_t changed =
+        (m.itt0 ^ 0x00ff6364) | (m.itt1 ^ 0x00ff6364) | (m.dtt0 ^ 0x00ff6364) | (m.dtt1 ^ 0x00ff6364);
+    check(name, "the TTRs or ACRs after a reset", changed, 0);
     check(name, "URP after a reset", m.urp, 0x1200);
     t.setMmu(name, Mmu040Registers());
 }
@@ -606,7 +640,8 @@ void testAccessControl(Tester& t) {
         check(name, "fault address", t.stacked(20, 4), 0x10003000);
         check(name, "written", t.bus.touched(0x10003000, 4), 0);
     }
-    // Which accesses match (UM B-6, B-7, figure B-4), by the write protection of DACR0, and that DACR0 counts if both do
+    // Which accesses match (UM B-6, B-7, figure B-4), by the write protection of DACR0, and that DACR0
+    // counts if both do
     const struct {
         const char* name;
         uint32_t dacr0, dacr1, address;
@@ -641,8 +676,8 @@ void testAccessControl(Tester& t) {
             t.cpu.getRegisters(now);
             check(name, "PC", now.pc, (user ? x.user : x.supervisor) ? handler(2) : CODE + 2);
         }
-    // IACR0 and IACR1 are for instructions only: the same address is cached or not by each. An operand relative to the PC
-    // is data (UM 8-28). The code at $1000 is noncachable in one of the two caches
+    // IACR0 and IACR1 are for instructions only: the same address is cached or not by each. An operand relative to
+    // the PC is data (UM 8-28). The code at $1000 is noncachable in one of the two caches
     for (int i = 0; i < 4; i++) {
         const bool inst = i & 1, data = i & 2; // noncachable
         char name[96];

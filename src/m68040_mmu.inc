@@ -11,8 +11,9 @@
 // (src/m68040_fault.inc). A failed search makes an entry too, with which every access faults until it is flushed.
 // With the address comes the cache mode of the page, for src/m68040_cache.inc.
 //
-// The MC68EC040 (UM40 B-5 to B-12) has no paged translation: its access control registers are the transparent translation
-// registers, and unit040_->tc_ is 0, whatever its TC holds. So there is no table search, and its ATCs stay empty.
+// The MC68EC040 (UM40 B-5 to B-12) has no paged translation: its access control registers are the transparent
+// translation registers, and unit040_->tc_ is 0, whatever its TC holds. So there is no table search, and its ATCs
+// stay empty.
 //
 // Choices where the manual is open:
 // - Both pages of an operand are translated before its first bus cycle, so that no part of it is done twice. On the
@@ -288,8 +289,8 @@ template <int MODEL> void Core<MODEL>::checkFrame040(uint32_t addr, int n) {
 
 // PFLUSHN (An), PFLUSH (An), PFLUSHAN and PFLUSHA: bits 4-3 = 0 to 3 (PRM 6-35), in both ATCs, also with TC.E = 0
 // (UM40 3-4). N: not the global entries. The function code is in DFC; with 0, 3, 4 and 7, which are undefined, the
-// forms with An do nothing (a choice). As after MOVEC, the next words are fetched again. The MC68EC040 does nothing else
-// (PRM 6-37)
+// forms with An do nothing (a choice). As after MOVEC, the next words are fetched again. The MC68EC040 does nothing
+// else (PRM 6-37)
 template <int MODEL> void Core<MODEL>::opPflush040(uint16_t op) {
     if (!sflag_) return privilegeViolation();
     M68040Unit& u = *unit040_;
