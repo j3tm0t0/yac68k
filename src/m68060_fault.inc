@@ -46,8 +46,8 @@ template <int MODEL> bool Core<MODEL>::modified060(uint32_t addr) const {
     if (mode == 0) return false;
     switch (op >> 12) {
     case 0x0:
-        if (op & 0x100) return mode != 1 && size != 0; // BCHG, BCLR, BSET Dn; not BTST and MOVEP
-        if ((op & 0xf00) == 0x800) return size != 0;   // the same with #n
+        if (op & 0x100) return size != 0; // BCHG, BCLR, BSET Dn; not BTST
+        if ((op & 0xf00) == 0x800) return size != 0; // the same with #n
         if (size == 3) return (op & 0x800) != 0;       // CAS; CHK2 and CMP2 have no write
         return (op & 0xf00) != 0xc00 && (op & 0xf00) != 0xe00; // ORI, ANDI, SUBI, ADDI, EORI; not CMPI and MOVES
     case 0x4:
