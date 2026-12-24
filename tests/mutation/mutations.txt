@@ -837,6 +837,55 @@
 - if (c.transfer == kControlIn) trap_ = kFrameNull;
 @ fpu_040_test
 
+# What the support software of the MC68040 needs from the frames (M13.16)
+
+[MC68040 FP software: the first long word of a packed source at another place]
+- state_.fptemp.mant = data[0];
++ state_.fptemp.mant = (uint64_t)data[0] << 32;
+@ m68040/fp_software_test
+
+[MC68040 FP software: FSAVE without bit 15 of the exponent]
+- bit(s.wbte15, kWbte15);
++ 0;
+@ m68040/fp_software_test
+
+[MC68040 FP software: FSAVE without the sticky bit]
+- bit(s.guard, kWbtm1) | bit(s.round, kWbtm0) |
+- bit(s.sticky, kSbit);
++ bit(s.guard, kWbtm1) | bit(s.round, kWbtm0);
+@ m68040/fp_software_test
+
+[MC68040 FP software: only E1 makes an exception pending after FRESTORE]
+- if (!s.e1 && !s.e3) return kNoException;
++ if (!s.e1) return kNoException;
+@ m68040/fp_software_test
+
+[MC68040 FP software: OVFL and UNFL are only pending after FRESTORE if they are enabled]
+- uint8_t always = kOvfl | kUnfl;
+- const bool toInteger
++ uint8_t always = 0;
++ const bool toInteger
+@ m68040/fp_software_test
+
+[MC68040 FP software: FRESTORE exchanges the operands]
+- s.fptemp = get(w + 7);
+- s.etemp = get(w + 10);
++ s.fptemp = get(w + 10);
++ s.etemp = get(w + 7);
+@ m68040/fp_software_test
+
+[MC68040 FP software: FMOVE of a packed or denormalized number traps before it]
+- trap(kFrameBusy, kVectorUnsupportedType, true);
+- return kVectorUnsupportedType;
++ trap(kFrameBusy, kVectorUnsupportedType, true);
++ return kNoException;
+@ m68040/fp_software_test
+
+[MC68040 FP software: FMOVE of the largest negative integer does not trap]
+- if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= kOperr;
++ if (data[0] == 0x80000000 && state_.stag != kTagNan) context.exc |= 0;
+@ m68040/fp_software_test
+
 [68010 frame below MOVEM to -(A7): long transfers counted as words]
 - return n * ((op & 0x40) ? 4 : 2);
 + return n * 2;
@@ -5289,3 +5338,72 @@
 [MC68EC030: setMmuRegisters() takes a TC]
 - if (model_ == Model::M68EC030 && (r.tc | r.crp | r.srp) != 0) return false;
 @ m68030/ec_test
+
+# Gaps from the reviews of #121, #123, #128, #133, #144, #154 and #177 (#45)
+
+[68020: a new detail block does not take the class of its area]
+- d->pageClass[i] = a;
++ d->pageClass[i] = 0;
+@ m68020/ext_test
+
+[68EC020: TAS takes the waits of the page with A31-A24]
+- cyclePage(addr & busMask(), fcData(), write, c);
++ cyclePage(addr, fcData(), write, c);
+@ m68020/ext_test
+
+[68020: a reserved extension word is traced]
+- if (MODEL == 4 && hasFp040() && fpu040_->undo_) undoFp040(); // FScc (src/m68040_fp.inc)
+- noTrace_ = true;
++ if (MODEL == 4 && hasFp040() && fpu040_->undo_) undoFp040(); // FScc (src/m68040_fp.inc)
+= equivalent: reservedEa() ends the instruction with a longjmp past the trace (step() and run() go to aborted()), and the next instruction clears noTrace_; exception_test checks that no trace follows
+
+[68020: BKPT answered by BKPT is traced]
+- if ((o & 0xfff8) == 0x4848) {
+- noTrace_ = true;
++ if ((o & 0xfff8) == 0x4848) {
+@ m68020/exception_test
+
+[68020: an interrupt keeps T0 (interrupt020)]
+- tflag_ = t0flag_ = false;
+- imask_ = level;
++ tflag_ = false;
++ imask_ = level;
+@ m68020/exception_test
+
+[68020: BFINS does not read the bytes of a field of whole bytes]
+- data = bfRead(addr, n, prog && MODEL < 4 ? fcProg() : fcData());
++ data = kind == 7 && bit == 0 && width % 8 == 0 ? 0 : bfRead(addr, n, prog && MODEL < 4 ? fcProg() : fcData());
+@ m68020/bitfield_test
+
+[68020 coprocessor: a post-instruction exception is not traced]
+- noTrace_ = format != 2;
++ noTrace_ = true;
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: cpGEN traced under T0 after a post-instruction exception]
+- if (((copOp_ >> 6) & 7) == 0) flow_ = false;
++ if (false) flow_ = false;
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: RTE of frame $9 allows interrupts before the response]
+- copSuspend(COP_RESPONSE, false);
++ copSuspend(COP_RESPONSE, true);
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: loadState() drops copIrc]
+- copIrc_ = v5 ? s.copIrc : 0;
++ copIrc_ = 0;
+@ m68020/coprocessor_dialog_test
+
+[68020 coprocessor: RTE of frame $9 does not read the word after the operation word]
+- copIrc_ = fetch(pc + 2);
++ copIrc_ = 0;
+@ m68020/coprocessor_dialog_test
+
+[68020: a format error of CALLM / RTM is not traced under T0]
+- template <int MODEL> void Core<MODEL>::moduleFormatError() {
+- exception(14, instrPc_, 4);
++ template <int MODEL> void Core<MODEL>::moduleFormatError() {
++ exception(14, instrPc_, 4);
++ flow_ = false;
+@ m68020/module_test
