@@ -426,16 +426,30 @@ void oneRun(uint64_t seed) {
             // bytes below the SSP, and the read of vector 2), otherwise exactly one data call at the physical address
             // (with D2 for a write)
             std::vector<Call> other;
-            for (const Call& c : bus.calls)
-                if (c.size != 0 && !c.locked) other.push_back(c);
+            size_t lastLocked = 0, firstOther = bus.calls.size(); // positions + 1 / position in bus.calls
+            for (size_t i = 0; i < bus.calls.size(); i++) {
+                const Call& c = bus.calls[i];
+                if (c.locked) lastLocked = i + 1;
+                if (c.size != 0 && !c.locked) {
+                    if (other.empty()) firstOther = i;
+                    other.push_back(c);
+                }
+            }
+            // The search comes first, then the data call or the exception
+            if (!other.empty() && firstOther < lastLocked) fail(seed, step, op, "a call before the end of the search");
             if (want.fault) {
                 counts.movesFaults++;
                 if (g.pc != handler(2)) fail(seed, step, op, "no bus error");
-                for (const Call& c : other)
-                    if (c.fc != 5 || (c.write ? c.address < STACK - 92 || c.address >= STACK : c.address != 8)) {
+                int vectorReads = 0;
+                for (const Call& c : other) {
+                    const bool frame = c.write && c.address >= STACK - 92 && c.address + (uint32_t)c.size <= STACK;
+                    const bool vector = !c.write && c.address == 8 && c.size == 4 && ++vectorReads == 1;
+                    if (c.fc != 5 || !(frame || vector)) {
                         fail(seed, step, op, "a data call despite the fault");
                         break;
                     }
+                }
+                if (vectorReads != 1) fail(seed, step, op, "vector 2 not read once");
             } else {
                 if (other.size() != 1) {
                     fail(seed, step, op, "not exactly one data call");
