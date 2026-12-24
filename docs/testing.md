@@ -77,18 +77,20 @@ cd build && ctest
   MOVEC, MOVES and BKPT (46,002 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others. In a build
   with the 68020, 68030, 68040 or 68060 it compares their tables with `kLaterForms` in `tests/opcode_map.h`: what each
   model adds or does not have, written from the PRM and the User's Manuals with the page of each form (50,003, 49,663,
-  47,978 and 47,686 instructions; the 68060's FP instructions but FSAVE and FRESTORE are `PENDING`). An instruction must
-  not have the illegal instruction, line A or line F handler, every other opcode must have the one of its line. A form
-  the core does not have yet is marked `PENDING` there (line F until it comes); whoever adds it removes the mark. The
+  47,978 and 47,939 instructions). An instruction must not have the illegal instruction, line A or line F handler,
+  every other opcode must have the one of its line. A form the core does not have yet is marked `PENDING` there (line
+  F until it comes); whoever adds it removes the mark. The
   68030's words of coprocessor ID 0 that are no PMMU instruction are `PRIVILEGED`: a privilege violation in user mode.
-- `sweep_test` (with the 68010 to 68040): every opcode of the 68000's forms (`tests/opcode_map.h`) on each of these
-  models in the build, with four sets of operands (three in supervisor mode, one in user mode), compared with a 68000 in
-  the same build: registers, SR, PC, `stopped()`, `halted()` and the bytes written. The differences that the manuals
-  name are written out at the top of the file, with their pages: MOVE from SR in user mode, exception frames (their
-  format, the stack pointer after them, and but for the address error the stacked SR and PC), RTE's format word, flags
-  left undefined, MOVEM to -(An) with An in the list, the 32-bit displacement of Bcc on the 68020 and later, and the
-  address error of Bcc to an odd address on the 68040 also when it does not branch. Each opcode has to run to its end on
-  each model in at least one set, but those Bcc on the 68040 (1,778 opcodes, counted apart; they are in
+- `sweep_test` (with the 68010 to 68060): every opcode of the 68000's forms (`tests/opcode_map.h`) on each of
+  these models in the build, with four sets of operands (three in supervisor mode, one in user mode), compared with a
+  68000 in the same build: registers, SR, PC, `stopped()`, `halted()` and the bytes written. The differences that the
+  manuals name are written out at the top of the file, with their pages: MOVE from SR in user mode, exception frames
+  (their format, the stack pointer after them, and but for the address error the stacked SR and PC), RTE's format
+  word, flags left undefined, MOVEM to -(An) with An in the list, the 32-bit displacement of Bcc on the 68020 and later,
+  the address error of Bcc to an odd address on the 68040 and 68060 also when it does not branch, and on the 68060
+  MOVEP (vector 61) and SR without T0 and with an M that selects no stack. Each opcode has to run to its end on each
+  model in at least one set (MOVEP on the 68060: to vector 61), but those Bcc on the 68040 and 68060 (1,778 opcodes
+  each, counted apart; they are in
   `tests/coverage/gaps.txt`).
 - `m68020_registers_test` (with `YAC68K_WITH_68020`; `tests/m68020/registers_test.cpp`): SR with T0 and M, USP, ISP and
   MSP, the control registers, reset, 32 and 24 address bits, and saving and restoring the state. Written from the
@@ -222,6 +224,12 @@ cd build && ctest
   Manual in the same way. Every form that takes vector 61 changes nothing and reads no operand (MOVEP, CHK2, CMP2,
   CAS2, MULx.L and DIVx.L with 64 bits, misaligned CAS), and the forms beside them run or are illegal. LPSTOP: the
   broadcast cycle, SR, privilege, trace, interrupts, reset and the saved state.
+- `m68060_integer_software_test` (with `YAC68K_WITH_68060`): programs on the MC68060 with software for the integer
+  instructions that it does not have. The handler of vector 61, `tests/m68060/integer_software.h`, is written from the
+  manuals: MC68060 code saves the registers and makes each operand access with MOVES, for CAS2 and misaligned CAS
+  between writes to BUSCR; the calculation is C++. Random programs with interrupts and trace have to give the same
+  registers, flags, memory and exceptions as on the MC68020 and MC68040 of the build, and literal cases the results of
+  the PRM.
 - `m68040_access_error_test` (with `YAC68K_WITH_68040`): bus errors of the 68040, written from the M68040 User's Manual
   by an author who did not know the code. Each data access of every opcode (several extension words, both modes, traced
   too), of the FPU's instructions and of tables of cases with known accesses fails in turn; a handler does the
@@ -312,6 +320,9 @@ cd build && ctest
 - `fpu_060_test`: the same for the FPU of the MC68060 (`src/fpu_060.cpp`), written from the M68060 User's Manual.
   `tests/fpu_060_model.h` uses the arithmetic of the other model; the two choices that a test on a chip may change are
   one function each there. State frames and changes of tasks are included.
+- `m68060_fpu_core_test` (with `YAC68K_WITH_68060`): the same as `m68040_fpu_core_test` for the MC68060, against
+  `tests/m68060/fpu_core_model.h`: also vector 60, the FPU disabled by PCR.DFP (frame $4) and the state frames of three
+  long words. `tests/m68040/fpu_core_tools.h` has the bus and the random operands for both.
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
   (LGPL), which nothing else uses. Many operands are next to the hard places: table entries and the midpoints between
@@ -324,8 +335,8 @@ cd build && ctest
   with the same option.
 - `tests/fpu_decimal_proof.py` (not a ctest test; Python 3, runs in CI): proves that the conversions from and to packed
   decimal round correctly for every operand. `tests/fpu_reduction_proof.py` does the same for the reduction of angles.
-- `hello`, `board`, `mc68881`, `fastpages_savestate`, `m68020_example`, `m68030_example`, and with the
-  68010 `m68010_paging`: the examples.
+- `hello`, `board`, `mc68881`, `fastpages_savestate`, `m68020_example`, `m68030_example`,
+  `m68040_example`, and with the 68010 `m68010_paging`: the examples.
 - `yac68k_bench` (not a ctest test): run speed (`run()` through the bus and with fast pages, `step()` per instruction)
   and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles] [model]`
   runs a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages), to

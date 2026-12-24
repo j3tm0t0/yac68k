@@ -1611,6 +1611,7 @@ template <int MODEL> void Core<MODEL>::opNbcd(uint16_t op) {
 #include "m68040_ops.inc"
 #include "m68060_ops.inc"
 #include "m68040_fp.inc"
+#include "m68060_fp.inc"
 
 #undef MODE
 #undef REG

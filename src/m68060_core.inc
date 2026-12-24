@@ -24,6 +24,7 @@ namespace detail {
 // have pushed; src/m68040_core.inc), and no trace exception follows. RTE to an odd address keeps the SR and SP as they
 // were before the RTE (rte060()). While inGroup0_ is set it is a double fault: addressError() does not call this then
 template <int MODEL> void Core<MODEL>::addressError060(uint32_t addr) {
+    fpu060_->undo_ = false; // at the odd vector of an FP exception, whose frame is written
     const uint16_t old = getSR();
     inGroup0_ = true; // a bus error from here on halts
     faultTiming020(3);
@@ -47,6 +48,7 @@ template <int MODEL> void Core<MODEL>::addressError060(uint32_t addr) {
 // IO for an instruction fetch, and RE or WE. Until #192 and #193: the registers that the instruction has changed are
 // not restored, SIZE and MA are 0, and the SR is the one at the time of the fault
 template <int MODEL> void Core<MODEL>::accessError060(uint32_t addr, bool write, int fc) {
+    fpUndo060(); // an access of an FP instruction or the frame of its exception failed (src/m68060_fp.inc)
     const uint16_t old = getSR();
     const bool fetch = fc == FC_USER_PROG || fc == FC_SUPER_PROG;
     const uint32_t fslw = (write ? 1u << 23 : 2u << 23) | (uint32_t)(fc & 7) << 16 | (fetch ? 0x8000u : 0) |
@@ -72,8 +74,8 @@ template <int MODEL> void Core<MODEL>::accessError060(uint32_t addr, bool write,
 // RTE (UM60 8-19 to 8-21), in supervisor mode. The format word is read first; a format other than $0, $2, $3 and $4 is
 // the format error (vector 14, frame $0 with the address of the RTE). Then the SR and the PC: an odd PC is an address
 // error with the PC of the RTE, the SR and the SP as they were. Otherwise SP + 8 ($0), 12 ($2, $3) or 16 ($4), and the
-// rest of the frame is not read: the 68060 restarts the instruction of an access error as any other. A pending
-// floating-point exception after $3 comes with the FPU (#190)
+// rest of the frame is not read: the 68060 restarts the instruction of an access error as any other. After $3 a pending
+// floating-point exception is taken at once (fpRte060())
 template <int MODEL> void Core<MODEL>::rte060() {
     static const uint8_t sizes[16] = {8, 0, 12, 12, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     const uint32_t sp = a_[7];
@@ -90,6 +92,7 @@ template <int MODEL> void Core<MODEL>::rte060() {
     const uint32_t hi = read<4>(sp); // SR, PC high word
     const uint32_t pc = hi << 16 | lo >> 16;
     if (pc & 1) addressError(pc, false, true);
+    if (format == 3 && fpRte060(sp, (uint16_t)(hi >> 16), pc)) return; // src/m68060_fp.inc
     a_[7] = sp + sizes[format];
     setSR((uint16_t)(hi >> 16));
     jump(pc);
@@ -99,6 +102,7 @@ template <int MODEL> void Core<MODEL>::rte060() {
 template <int MODEL> void Core<MODEL>::powerOn060() {
     unit060_->mmu_ = Mmu060Registers();
     unit060_->buscr_ = unit060_->pcr_ = 0;
+    fpu060_->calls_->reset(*fpu060_);
 }
 
 // Reset (UM60 8-14 to 8-16, Figure 8-5; 4-4, 7-5): TC, BUSCR and the PCR's bits are cleared, and the E bits of the four
@@ -112,6 +116,7 @@ template <int MODEL> void Core<MODEL>::reset060() {
     m.dtt0 &= ~(uint32_t)TT040_E;
     m.dtt1 &= ~(uint32_t)TT040_E;
     unit060_->buscr_ = unit060_->pcr_ = 0;
+    fpu060_->calls_->reset(*fpu060_); // NANs in the FP registers, FPCR, FPSR and FPIAR 0 (UM60 8-15)
     interruptHeld_ = true; // reset() updates attention_
 }
 

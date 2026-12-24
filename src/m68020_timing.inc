@@ -42,7 +42,9 @@
 //   frame format that has no row (and its format error). RTE takes the row of the frame that ends it, plus RTE
 //   (Throwaway) for each throwaway frame before it (the footnote of UM 8-40).
 // - The 68060 takes these times until it has its own (#200). An instruction that it leaves to software (vector 61)
-//   takes the row of the illegal instruction, whatever it is; LPSTOP that of STOP and its broadcast cycle.
+//   takes the row of the illegal instruction, whatever it is; LPSTOP that of STOP and its broadcast cycle. Its FP
+//   instructions have no row, nor have their exceptions but vector 11, which takes that of the line F exception with
+//   each of its frames.
 // - Outside a unit (reset, a halted or stopped CPU), a bus cycle takes 4 clocks and internal steps their clocks.
 
 namespace m68k {
