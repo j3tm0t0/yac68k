@@ -419,6 +419,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68020_fpu_test tests/m68020/fpu_test.cpp)
     target_link_libraries(yac68k_m68020_fpu_test PRIVATE yac68k::yac68k yac68k::mc68881)
     add_test(NAME m68020_fpu_test COMMAND yac68k_m68020_fpu_test)
+    # The same with interrupts and saved states in the middle of the instructions
+    add_executable(yac68k_m68020_fpu_context_test tests/m68020/fpu_context_test.cpp)
+    target_link_libraries(yac68k_m68020_fpu_context_test PRIVATE yac68k::yac68k yac68k::mc68881)
+    add_test(NAME m68020_fpu_context_test COMMAND yac68k_m68020_fpu_context_test)
   endif()
   if(YAC68K_WITH_68020 OR YAC68K_WITH_68030)
     # Every coprocessor instruction word with each effective address, on the 68020 and the 68030 in the build
