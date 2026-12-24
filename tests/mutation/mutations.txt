@@ -209,7 +209,9 @@
 + if (trace)
 
 [Trace: 2 cycles too many]
+- if (MODEL >= 2) beginTrace020();
 - exception(9, pc_, 4);
++ if (MODEL >= 2) beginTrace020();
 + exception(9, pc_, 6);
 
 [Privilege violation: is traced]
@@ -221,8 +223,10 @@
 - stopped_ = false;
 - updateAttention();
 - setFaultPc(pc_);
+- uint16_t old = getSR();
 + updateAttention();
 + setFaultPc(pc_);
++ uint16_t old = getSR();
 
 [Exceptions: T is not cleared]
 - setSupervisor(true);
@@ -1054,9 +1058,15 @@
 @ m68020/module_test
 
 
+[68020: a format error of CALLM / RTM is not traced]
+- template <int MODEL> void Core<MODEL>::moduleFormatError() {
++ template <int MODEL> void Core<MODEL>::moduleFormatError() { noTrace_ = true;
+@ m68020/module_test
+
 [68020: modules: no answer is taken as one]
 - if (!answered) return false;
-+
+- if (!w) *out = value & 0xffu;
++ if (!w) *out = value & 0xffu;
 @ m68020/module_test
 
 
@@ -1207,3 +1217,7 @@
 - total = 3 * (int64_t)(t.reads + t.writes + t.fetchCycles);
 + total = 3 * (int64_t)(t.reads + t.writes);
 @ m68020/timing_test
+[68020: an exception does not end STOP]
+- t020_.special = true;
+- stopped_ = false;
++ t020_.special = true;

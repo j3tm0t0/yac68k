@@ -8,6 +8,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "detail/nodiscard.h"
+
 #ifdef YAC68K_SETJMP_HEADER
 // Without a libc: name a header that declares jmp_buf, setjmp and longjmp (e.g. -DYAC68K_SETJMP_HEADER='"my_setjmp.h"')
 #include YAC68K_SETJMP_HEADER
@@ -232,6 +234,16 @@ struct CpuState {
     bool cacheDisabled;
     // The 68020's overlap: clocks that the last instruction left to the next (README, "CPU model")
     uint8_t overlap;
+    // Version 5, the 68020: a coprocessor instruction that waits between two steps (README, "CPU model"). copState 0:
+    // none (then the other fields are 0); 1: it reads the response CIR again in the next step; 2: FRESTORE reads the
+    // restore CIR again. copInterrupts: interrupts may be taken before that (frame $9). copOp, copPc: the operation
+    // word and its address (pc, ird and irc are then those inside the instruction: pc is the scanPC - 2), copIrc: the
+    // word after the operation word, copEa: the effective address evaluated last, copInternal: the internal word of
+    // frame $9, copFormat: the format word that FRESTORE read from memory
+    uint8_t copState;
+    bool copInterrupts;
+    uint16_t copOp, copIrc, copInternal, copFormat;
+    uint32_t copPc, copEa;
 };
 
 // The contents of the 68020's instruction cache (Cpu::saveCacheState() / loadCacheState()), apart from CpuState:
@@ -324,7 +336,8 @@ public:
     // Registers::pc of getRegisters(). While stopped by STOP, pc_ points at the next instruction and IRD / IRC still
     // hold STOP and its immediate: give the address of the STOP, so that PC and the two prefetch words agree
     // (setRegisters() with them runs STOP again)
-    uint32_t pc() const { return stopped_ ? pc_ - 4 : pc_; }
+    // 68020: while a coprocessor instruction waits between two steps, pc_ is its scanPC - 2: give the instruction's address
+    uint32_t pc() const { return stopped_ ? pc_ - 4 : copState_ ? copPc_ : pc_; }
     void getControlRegisters(ControlRegisters& r) const;
     bool setControlRegisters(const ControlRegisters& r);
     bool waitingInStop() const {
@@ -364,8 +377,9 @@ public:
     bool attention_ = false;
     bool running_ = false;    // inside run()
     bool endRequest_ = false; // endRun() was called in this run()
+    uint8_t copState_ = 0;    // 68020: a coprocessor instruction waits between two steps (src/m68020_cop.inc)
     bool computeAttention() const {
-        return halted_ || stopped_ || nmiPending_ || ipl_ != lastIpl_ || ipl_ > imask_ || endRequest_;
+        return halted_ || stopped_ || nmiPending_ || ipl_ != lastIpl_ || ipl_ > imask_ || endRequest_ || copState_;
     }
     void updateAttention() { attention_ = computeAttention(); }
     bool inGroup0_ = false;
@@ -487,6 +501,35 @@ public:
         uint16_t n = 0;
         uint16_t op = 0; // the opcode whose row the unit takes (not curOp_: MOVE.B/W to -(An) sets that to the next)
     } t020_;
+    // 68020 exceptions (src/m68020_exc.inc), set and used within one instruction: its address for the format $2
+    // frame (kept apart from instrPc_, which other code may move), flow_ when it changed the flow of control (jump()),
+    // traceFlow_ when T1 T0 was 01 at its start (trace only a change of flow)
+    uint32_t frameInstr_ = 0;
+    bool flow_ = false, traceFlow_ = false;
+    // 68020 coprocessor interface (src/m68020_cop.inc). The fields of the instruction in progress; copState_ is set
+    // only while it waits between two steps (CpuState::copState), and then the other fields are in the saved state
+    // (copState_ is with the other inputs of attention_, in the padding before faultPc_)
+    enum : uint8_t { COP_NONE = 0, COP_RESPONSE = 1, COP_RESTORE = 2 };
+    // copInternal_, the internal word of frame $9: the trace bits T1 and T0 when the instruction started, and whether
+    // copEa_ holds an evaluated address. Other bits are 0
+    enum : uint16_t { COP_T1 = 1, COP_T0 = 2, COP_EA = 4, COP_INTERNAL_BITS = 7 };
+    // Whether a dialog can go on with this operation word: cpGEN or a conditional instruction (for RTE of frame $9 and
+    // loadState()), or FRESTORE with its addressing modes
+    static bool copResumable(uint16_t op, uint16_t internal);
+    static bool copRestoreOp(uint16_t op);
+    // (validState() also takes FRESTORE's internal word with the trace bits only, in supervisor mode)
+    bool copInterrupts_ = false;
+    uint16_t copOp_ = 0, copIrc_ = 0, copInternal_ = 0, copFormat_ = 0;
+    uint32_t copPc_ = 0, copEa_ = 0;
+    // Give up an instruction that waits: the pipe as at its start, so that it runs again from the beginning
+    void copGiveUp() {
+        if (!copState_) return;
+        pc_ = copPc_;
+        ird_ = copOp_;
+        irc_ = copIrc_;
+        copState_ = COP_NONE;
+        updateAttention();
+    }
 };
 
 } // namespace detail
@@ -514,20 +557,6 @@ inline ExtDetail* CpuCore::extDetail(int block) const {
     return YAC68K_LAUNDER(reinterpret_cast<ExtDetail*>(extMem_ + EXT_HEADER_SIZE + (size_t)block * sizeof(ExtDetail)));
 }
 } // namespace detail
-
-// For functions whose result says whether they did anything (setModel(), setControlRegisters(), loadState()): a
-// warning when it is ignored.
-// [[nodiscard]] from C++17 (MSVC: with /std:c++17 or later), warn_unused_result with GCC and Clang before that.
-// GCC's warn_unused_result is not silenced by a cast to void. Define YAC68K_NODISCARD to override.
-#ifndef YAC68K_NODISCARD
-#if __cplusplus >= 201703L || (defined(_MSVC_LANG) && _MSVC_LANG >= 201703L)
-#define YAC68K_NODISCARD [[nodiscard]]
-#elif defined(__GNUC__) || defined(__clang__)
-#define YAC68K_NODISCARD __attribute__((warn_unused_result))
-#else
-#define YAC68K_NODISCARD
-#endif
-#endif
 
 namespace detail {
 // The constructor of Cpu passes this, with the sizes that the program sees. The library defines the constructor only

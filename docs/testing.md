@@ -53,6 +53,11 @@ cd build && ctest
   MSP, the control registers, reset, 32 and 24 address bits, and saving and restoring the state. Written from the
   manuals. Random programs that switch S and M are compared with a small model. `--all` also runs the parts that wait
   for a later step of the 68020; without it they are listed as `pending`.
+- `m68030_mmu_model_test` (in every build; `tests/m68030/`): the reference model of the MC68030's MMU
+  (`mmu_model.h`) checked against the example trees, flowcharts and access counts of the User's Manual, and against
+  40,000 random trees with a bus error at each access. The model was written from the manual, has no code of the library,
+  and does not test it: the tests of the 68030 will compare the core with it. Its `Options` list what the manual leaves
+  open.
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
   from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
   MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code
@@ -61,6 +66,15 @@ cd build && ctest
   undefined are not compared
 - `m68020_cpu_space_test` (with `YAC68K_WITH_68020`): the cycles of MOVES and BKPT in CPU space get no wait states from
   the bus classes
+- `m68020_coprocessor_test` and `m68020_coprocessor_dialog_test` (with `YAC68K_WITH_68020`): the coprocessor interface,
+  written from the manual with a scripted coprocessor on the Bus (`tests/m68020/coprocessor_bus.h`). The first access
+  of all 4,096 line F words, with and without a coprocessor; then the dialog of each response primitive, the
+  conditional instructions, cpSAVE and cpRESTORE, frames $0, $2 and $9 with RTE, trace, interrupts while the
+  coprocessor is busy, bus errors and saving the state in the middle of a dialog. All accesses to the coprocessor are
+  compared in their order
+- `m68020_coprocessor_model_change_test` (with `YAC68K_WITH_68020`): a change of model while a coprocessor instruction
+  waits, between every pair of models: the instruction is given up and runs again from its first word; `setModel()` to
+  the same model changes nothing
 - `m68020_bitfield_test` (with `YAC68K_WITH_68020`): the bit field instructions, compared with the same model: every
   offset and width in a data register and in memory, offsets of all 32 bits, and that only the bytes of the field are
   read and written (BFINS may leave out the read of a byte that it replaces completely)
@@ -82,7 +96,7 @@ cd build && ctest
   modes (of 1,406) that SingleStepTests do not run to the end
   ([Combinations](#combinations-of-instruction-and-addressing-mode)).
 - `cpu_api_test`: fast pages, `waitingInStop()`, the halted state, spurious and autovectored interrupts,
-  bus error frames, `run()` across a bus error, `loadState()` checks.
+  bus error frames, `run()` across a bus error, `loadState()` checks, `pc()`.
 - `fpu_arith_test`: the arithmetic of the MC68881/MC68882 (`src/fpu_*.cpp`, see
   [fpu.md](fpu.md)): cases from its User's Manual, and a checksum over 20,000 generated cases.
 - `fpu_test`: the registers and command words of the same FPU (`src/fpu.cpp`): all 65,536 command words against a table
@@ -91,10 +105,11 @@ cd build && ctest
 - `fpu_clocks_test`: the execution times (`src/fpu_clocks.cpp`) against the detailed tables of the manual, for all formats
   and types of operands, and against its table of typical times.
 - `mc68881_test`: the MC68881 as a peripheral (`src/mc68881.cpp`): the first responses to all 65,536 command words
-  against a table written from the manual, 100,000 generated instructions through a driver against the FPU used directly,
-  every access in every phase of the dialogs, exceptions, saved state in the middle of dialogs, the frames of FSAVE and
-  FRESTORE, with another program between any two accesses and with damaged frames, the MC68882, and a
-  checksum.
+  against a table written from the manual, 100,000 generated instructions through a driver against the FPU used
+  directly (every operation with every format and register as the source, and every kind of move, runs to its end at
+  least once), every access in every phase of the dialogs, exceptions, saved state in the middle of dialogs, the
+  frames of FSAVE and FRESTORE, with another program between any two accesses and with damaged frames, the MC68882,
+  and a checksum.
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
   (LGPL), which nothing else uses. Many operands are next to the hard places: table entries and the midpoints between
@@ -112,6 +127,8 @@ cd build && ctest
   a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages), to
   compare two builds by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux), which a busy
   machine disturbs less than the time.
+- `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
+  ([Speed](fpu.md#speed)).
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
   the test data is given with `YAC68K_SST_DIR`.
 - `itest`: `itest` of Motorola's M68060 Software Package on the 68020 (64-bit multiply and divide, CMP2 / CHK2,
@@ -156,11 +173,11 @@ With `-DYAC68K_SST_DIR=DIR` for SingleStepTests/m68000.
 ## Coverage
 
 `tests/coverage/run.sh SST_DIR` measures the line and branch coverage of `src/` and `include/` with Clang and llvm-cov,
-and which of the instruction opcodes were executed (of the 68000's table; the 68010's instructions are seen only in
-the line and branch coverage): once for the unit tests alone (without `hello`) and once for the unit tests and
-SingleStepTests/m68000 together. The report goes to `build-coverage/report`: `summary.md`, the
-annotated source as HTML and text, and `gaps-*.txt` with every line, branch outcome (of the lines that were executed)
-and opcode that was not reached.
+and which of the instruction opcodes were executed (of the 68000's table; the 68010's instructions are seen only in the
+line and branch coverage; for the FPU, `mc68881_test` checks itself that every kind of command ran, not every command
+word): once for the unit tests alone (without `hello`) and once for the unit tests and SingleStepTests/m68000 together.
+The report goes to `build-coverage/report`: `summary.md`, the annotated source as HTML and text, and `gaps-*.txt` with
+every line, branch outcome (of the lines that were executed) and opcode that was not reached.
 
 ```sh
 tests/sst/fetch.sh
@@ -200,10 +217,11 @@ tests/mutation/run.py --only MOVEM    # those with MOVEM in the name
 tests/mutation/run.py --check         # no mutation, only the unchanged core
 ```
 
-It needs Python 3.8 and a C++ compiler (`--cxx`; default `$CXX`, or `c++`). Run it by hand after a change of the structure
-of the core or of the tests, and for a new CPU model. CI runs only `--check`: the unchanged core must pass, so that the
-script keeps working. Entries that no longer fit the source, or name a test that does not run, give a warning there, not a
-failure. The entries are in `tests/mutation/mutations.txt`:
+It needs Python 3.8 and a C++ compiler (`--cxx`; default `$CXX`, or `c++`). Run it by hand after a change of the
+structure of the core or of the tests, and for a new CPU model. CI runs only `--check`: the unchanged core must pass, so
+that the script keeps working. Entries that no longer fit the source, or name a test that does not run, fail it too, so
+that a change of the core that moves an entry's text corrects the entry in the same pull request. The entries are in
+`tests/mutation/mutations.txt`:
 
 ```
 [CHK: exception for a value equal to the bound]

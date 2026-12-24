@@ -36,6 +36,9 @@
 //   stack, 6 with one.
 // - (d16,An,Xn) of the tables is the full format with a word displacement, a base and an index; a word displacement
 //   without one of them is (d16,B).
+// - A unit without a row takes 3 clocks for each of its bus cycles: a coprocessor instruction (UM section 8 has no
+//   row for them; its accesses in CPU space are bus cycles) with its exceptions, and RTE with a frame format that has
+//   no row (and its format error). RTE takes the row of the first frame that it reads.
 // - Outside a unit (reset, a halted or stopped CPU), a bus cycle takes 4 clocks and internal steps their clocks.
 
 namespace m68k {
@@ -241,7 +244,7 @@ enum TimeCode020 {
     S_CALLM,   // var, n
     S_RTM,     // var: type $01
     S_RTE,     // var: the format
-    S_UNKNOWN,
+    S_UNKNOWN, // no row: the coprocessor instructions (UM section 8 has none); the bus cycles alone
     T_IMM_EA = 0x100,
     T_IMM_L = 0x200
 };
@@ -420,7 +423,7 @@ template <int MODEL> uint16_t Core<MODEL>::classify020(uint16_t op) {
         }
     }
     case 0xa: return R_A_LINE_TRAP;
-    default: return R_F_LINE_TRAP; // 0xf (every other value of op >> 12 has its case)
+    default: return S_UNKNOWN; // 0xf (every other value of op >> 12 has its case): the coprocessor instructions
     }
 }
 
@@ -514,7 +517,7 @@ template <int MODEL> YAC68K_NOINLINE uint64_t Core<MODEL>::specialTime020(uint16
                                              R_RTE_COPROCESSOR, R_RTE_SHORT_FAULT, R_RTE_LONG_FAULT, -1, -1, -1, -1};
             return rows[t.var & 15] < 0 ? UNKNOWN_T : instr020[rows[t.var & 15]];
         }
-        default: return UNKNOWN_T;
+        default: return UNKNOWN_T; // S_UNKNOWN
         }
     }
     s.t += instr020[row];

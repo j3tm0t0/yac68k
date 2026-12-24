@@ -195,7 +195,15 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68020_timing_test tests/m68020/timing_test.cpp)
     target_link_libraries(yac68k_m68020_timing_test PRIVATE yac68k::yac68k)
     add_test(NAME m68020_timing_test COMMAND yac68k_m68020_timing_test)
+    # Exception processing of the MC68020: frames $0 / $1 / $2, RTE, trace, master stack (M10.7)
+    add_executable(yac68k_m68020_exception_test tests/m68020/exception_test.cpp)
+    target_link_libraries(yac68k_m68020_exception_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68020_exception_test COMMAND yac68k_m68020_exception_test)
   endif()
+  # The reference model of the MC68030's MMU against the manual. It has no code of the library
+  add_executable(yac68k_m68030_mmu_model_test tests/m68030/mmu_model_test.cpp)
+  target_compile_features(yac68k_m68030_mmu_model_test PRIVATE cxx_std_11)
+  add_test(NAME m68030_mmu_model_test COMMAND yac68k_m68030_mmu_model_test)
   if(YAC68K_WITH_68020)
     # The extension block of the MC68020: bus classes, wait states, fast pages above 16 MB
     add_executable(yac68k_m68020_ext_test tests/m68020/ext_test.cpp)
@@ -208,6 +216,15 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68020_cas_test tests/m68020/cas_test.cpp)
     target_link_libraries(yac68k_m68020_cas_test PRIVATE yac68k::yac68k)
     add_test(NAME m68020_cas_test COMMAND yac68k_m68020_cas_test)
+  endif()
+  if(YAC68K_WITH_68020)
+    # The coprocessor interface of the MC68020 with a scripted coprocessor (tests/m68020/coprocessor_bus.h): the first
+    # access of all line F words, and the dialogs of each primitive, frames, RTE, trace, interrupts and the saved state
+    foreach(t coprocessor_test coprocessor_dialog_test coprocessor_model_change_test)
+      add_executable(yac68k_m68020_${t} tests/m68020/${t}.cpp)
+      target_link_libraries(yac68k_m68020_${t} PRIVATE yac68k::yac68k)
+      add_test(NAME m68020_${t} COMMAND yac68k_m68020_${t})
+    endforeach()
   endif()
   add_executable(yac68k_run_control_test tests/run_control_test.cpp)
   target_link_libraries(yac68k_run_control_test PRIVATE yac68k::yac68k)
@@ -260,6 +277,8 @@ if(YAC68K_BUILD_TESTS)
   # Speed and bus error cost (docs/platforms.md, Compilers); not a test
   add_executable(yac68k_bench tests/bench/bench.cpp)
   target_link_libraries(yac68k_bench PRIVATE yac68k::yac68k)
+  add_executable(yac68k_fpu_bench tests/bench/fpu_bench.cpp)
+  target_link_libraries(yac68k_fpu_bench PRIVATE yac68k::mc68881)
 
   # SingleStepTests/m68000 (docs/testing.md). The runner (POSIX <dirent.h>) is built where that header exists; the test
   # is added only when the data directory (tests/sst/fetch.sh) is given, so that ctest does not report it as skipped.

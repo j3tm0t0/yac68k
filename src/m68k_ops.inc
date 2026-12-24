@@ -925,6 +925,7 @@ template <int MODEL> void Core<MODEL>::opRte(uint16_t) {
         privilegeViolation();
         return;
     }
+    if (MODEL >= 2) return rte020(); // src/m68020_exc.inc
     uint32_t sp = a_[7];
     if (MODEL >= 1) {
         // 68010: the format word decides the frame. Only format $0 so far; any other format takes the format error
@@ -932,7 +933,6 @@ template <int MODEL> void Core<MODEL>::opRte(uint16_t) {
         // of the format error: the format word is read first, and the format error stacks the address of the RTE
         // (as the other exceptions of an instruction that is not executed)
         uint16_t format = (uint16_t)read<2>(sp + 6);
-        if (MODEL >= 2) t020_.var = (uint8_t)(format >> 12); // the timing's case
         if ((format >> 12) != 0) {
             noTrace_ = true;
             // 50 cycles (UM Table 9-19, 50(7/4)). Its two reads beyond the format word and those of the exception are
@@ -1042,6 +1042,7 @@ template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
         curOp_ = o;
         t020_.op = o;
         t020_.bkpt = t020_.special = true; // the timing adds BKPT's row to the time of o
+        if (traceFlow_ && srWrite020(o)) traceFlow_ = false; // T0: the replacement writes the SR (src/m68020_exc.inc)
         handlers_[index_[o]](this, o);
         return;
     }

@@ -2,8 +2,8 @@
 
 A cycle-counting MC68000 CPU core in C++11, for use in emulators. MIT license.
 
-Status: 1.0, the MC68000 only. The 68010 and FPU instructions come in later versions. The API follows the rules in
-[docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+Status: 1.0, the MC68000 only. The 68010 and the FPU as a peripheral come with later versions. The API follows the
+rules in [docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 - The 68000 instruction set, with the cycles of each instruction and the prefetch (IRD / IRC). Every bus access is
   a call to your code, unless you map the memory as a [fast page](#fast-pages).
@@ -14,10 +14,11 @@ Status: 1.0, the MC68000 only. The 68010 and FPU instructions come in later vers
   ([Platforms](docs/platforms.md)).
 - All 317,500 tests of [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) pass (registers, memory,
   cycles). See [Accuracy](#accuracy).
-- An MC68881 or MC68882 as a memory-mapped peripheral, in a library of its own ([MC68881](#mc68881)).
+- An MC68881 or MC68882 as a memory-mapped peripheral, in a library of its own ([MC68881](#mc68881)): all instructions
+  and data formats, exceptions, FSAVE and FRESTORE, and optional execution times.
 
-Not supported: the 68020 and later CPUs, FPU instructions (in development: [docs/fpu.md](docs/fpu.md)), MMU, bus
-arbitration (BR / BG). The 68010 is in progress, and off by default (see [CPU model](#cpu-model)).
+Not supported: the 68020 and later CPUs, FPU instructions of the CPU (they need the coprocessor interface of the
+68020), MMU, bus arbitration (BR / BG). The 68010 is in progress, and off by default (see [CPU model](#cpu-model)).
 
 Requires C++11 or later. CI builds and tests it with GCC and Clang (Linux amd64 / arm64, macOS arm64) and with MSVC
 and clang-cl (Windows x64).
@@ -267,7 +268,9 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     address error takes the short bus fault time (UM 8-40) in place of the instruction it ends; BKPT adds its row
     (UM 8-39) to the time of the instruction that its breakpoint cycle gives, or, when nothing answers, to the time of
     the illegal instruction exception; RTE with a frame format that has no row in UM 8-40 (3 to 8, $C to $F) takes
-    3 clocks for each of its bus cycles and those of its format error, without the trap time or BKPT's row; NBCD in
+    3 clocks for each of its bus cycles and those of its format error, without the trap time or BKPT's row, and so
+    does a coprocessor instruction (UM section 8 has no rows for them), with its exceptions; RTE takes the row of the
+    first frame that it reads (a throwaway frame: RTE (Throwaway)); NBCD in
     memory is timed as NEG, EXTB.L and CHK.L as EXT and CHK, MOVE from CCR as MOVE from SR; the two CALLM rows that UM 8-38
     prints alike are told apart by their reads (5: no change of stack, 6: a change). Four rows of the immediate tables
     have labels that do not say which cell they are (UM 8-15, 8-17, 8-18; `tools/timing020/gen.py` names them) and
@@ -381,9 +384,10 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   space type 1 (Figure 9-13): CAL at `$10000`, the access status at `$10004`, IAL at `$10008` and DAL at `$1000C`
   (size 1), and the descriptor address at `$10040 + 4 x FC` (size 4). A status of 0 or above 7 (Table 9-6), a bus
   error there, or a Bus that returns false is a format error (vector 14, a format $0 frame as in Table 6-5, the
-  stacked PC is that of CALLM or RTM, UM 6.1.8) that changes no register. So a system without access level hardware
-  (the default `cpuSpaceRead()` returns false) gets the format error for every type $01 descriptor or frame, and
-  type $00 works without the Bus doing anything. Where the manuals leave it open, the choices of this library:
+  stacked PC is that of CALLM or RTM, UM 6.1.8) that changes no register; it is traced as the format error of RTE is
+  (UM Table 6-4 puts both in group 2). So a system without access level hardware (the default `cpuSpaceRead()` returns
+  false) gets the format error for every type $01 descriptor or frame, and type $00 works without the Bus doing
+  anything. Where the manuals leave it open, the choices of this library:
   - CALLM type $01 follows the steps of UM 9.8.1: CAL is read, then a byte at SP, then the descriptor address and IAL
     are written, then the status is read. With a status of 4 to 7 the new SP comes from the descriptor (+$0C) and,
     for opt 000, the arguments are copied a byte at a time from the lowest address. The module entry word is read
@@ -393,9 +397,72 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     (+$14) is written in every case. The reserved word at +6 is written as 0; RTM ignores it and bits 31-24.
   - The high byte of the CALLM extension word and bits 11-0 of the module entry word (Figure 9-11) are not checked.
     The entry word is read as an operand in program space.
-- Not yet: the coprocessor interface, the 68020 exception frames (an interrupt with M = 1 does
-  not yet clear M and stack a throwaway frame on the ISP; the exceptions above still stack the 68010's format $0 frame)
-  and trace modes (T0 is kept but does not trace).
+- Exceptions (UM section 6, Table 6-5):
+  - Format $2 (6 words, the address of the instruction at +$08) for CHK, CHK2, TRAPcc, TRAPV, trace and zero divide;
+    format $0 for the others. The stacked PC is that of the next instruction for those and for TRAP #n and
+    interrupts, and that of the instruction itself for illegal instructions, line A, line F, privilege violations and
+    the format error.
+  - An interrupt taken with M = 1 stacks its frame on the MSP, clears M and stacks a format $1 (throwaway) frame with
+    the same PC and vector offset on the ISP, with S set in its copy of the SR. The SR on the MSP is the SR before the
+    interrupt, S as it was (UM 6-17 allows either: a choice). The handler runs on the ISP.
+  - Each frame is written as long words in ascending address order. The manual gives no order (UM 6-1, 6-26): this is
+    a choice.
+  - RTE takes formats $0, $1 and $2. After a $1 frame it loads the SR and starts again with the frame on the stack
+    that is then active (the USP, with user function codes, if that SR has S = 0: UM 6-20 allows the next frame on
+    any of the three stacks), at most 8 throwaway frames in a row (a choice, so that a forged chain ends); a ninth, and
+    every other format, is the format error exception, whose frame goes below the faulty one. As TRAP, a traced RTE
+    that takes the format error is followed by the trace exception (UM Table 6-4 puts both in group 2).
+  - Trace (UM 6.1.7): T1 T0 = 10 traces every instruction, 01 only a change of flow: a branch taken, a jump, a return,
+    TRAP and a trap that is taken, and MOVE to SR, ANDI / ORI / EORI to SR, STOP and RTE. Instructions that write only
+    the CCR are not a change of flow, and the reserved 11 traces every instruction, as 10 does (both choices). STOP
+    under 01 is traced like every SR write, so it does not stop (UM 6-10 says this for 10 only). A trap's frame is
+    stacked before the trace frame, so the trace handler runs first and returns to the trap handler (UM 6-20; UM 6-6
+    says instead that the trace comes after the RTE of the trap handler).
+- The coprocessor interface (UM20 section 7): line F instructions talk to a coprocessor through
+  `cpuSpaceRead()` / `cpuSpaceWrite()`, so an FPU or another coprocessor is whatever your Bus answers there:
+  - The coprocessor's interface registers are in CPU space at `0x20000 | id << 13 | offset` (id = bits 11-9 of the
+    instruction, 0 to 7; offset as in UM20 Figure 7-5). Each access is one call: size 2 for the response, control,
+    save, restore, operation word, command, condition and register select registers, 4 for the instruction and operand
+    address registers. The operand register ($10) gets long words, then one call of 1 or 2 bytes for the rest; 3
+    bytes are a word at $10 and a byte at $12, the bus cycles to a 16-bit port, as `cpuSpaceRead()` /
+    `cpuSpaceWrite()` have no size 3 (a choice). The value is in the low bytes of `value`, as for MOVES. Each access
+    is a bus cycle; UM section 8 has no rows for these instructions, so one takes 3 clocks for each of its bus cycles
+    (README, "Time (UM section 8)").
+  - cpGEN, cpBcc, cpScc, cpDBcc, cpTRAPcc, cpSAVE and cpRESTORE. If the first access of an instruction gets no answer
+    (the call returns false, as by default, or calls `Cpu::busError()`), the instruction is a line F exception, frame
+    $0 with its address: a program without a coprocessor runs as before. Types 6 and 7 and encodings that fit no
+    instruction are line F without an access. A bus error on a later access is a bus error.
+  - Of the response primitives: null, evaluate effective address and transfer data, transfer single main processor
+    register, transfer multiple coprocessor registers (the operands of -(An) go down in memory, the bytes of each one
+    up), and take pre-, mid- and post-instruction exception. Every other primitive is a protocol violation (vector 13,
+    frame $9), which a handler can emulate (UM20 7.5.2.1). The PC bit is served in every primitive.
+  - Frame $9 (10 words): SR, scanPC, format and vector offset, the instruction's address, an internal word, the
+    operation word and the effective address. RTE of it reads the response register again; an operation word that is
+    not cpGEN or a conditional instruction there, or other bits in the internal word, is a format error (a choice: the
+    manual does not say).
+  - A coprocessor that is busy does not stop the CPU inside one `step()`: after a null primitive with CA = 1, and with
+    T1 set after one with CA = 0 and PF = 0 (the 68020 waits for the coprocessor before the trace), `step()` returns,
+    and the next one reads the response register again. With IA = 1 interrupts are taken in between, with frame $9;
+    with IA = 0 none. The same, without interrupts, when FRESTORE reads "not ready" ($01xx) from the restore register.
+    FSAVE that reads "not ready" from the save register starts again, so that interrupts in between use frame $0. While
+    an instruction waits, `pc()` and `Registers::pc` give its address and `Registers::prefetch` its first two words, and
+    `CpuState` holds the dialog (`copState` and the fields after it): a state saved then continues in another `Cpu`
+    with the same coprocessor state. `setRegisters()`, `reset()` and any change of model (also between the 68020 and
+    the 68EC020) give the waiting instruction up: it runs again from its start.
+  - With T1 set, an instruction is traced when the coprocessor has finished it; a post-instruction exception is
+    stacked below the trace frame, as a trap is. With T0 only, cpGEN is never traced (UM20 7.5.2.5: only the transfer
+    status register and scanPC primitive, which is not served, would make it a change of flow), and a conditional
+    instruction is traced when it branches (cpBcc, cpDBcc) or takes a trap (cpTRAPcc, a post-instruction exception),
+    as TRAPcc is. The RTE that continues a frame $9 is not traced itself.
+  - CpID 0 is a coprocessor like the others (a choice: UM20 6-7 and 5.4.3 give it to the MMU, 7.1.3 says that the
+    68020 never accesses it). The RESET instruction does not reach a coprocessor (UM20 7.5.3): reset it with the
+    machine.
+  - cpRESTORE with immediate data (`#<data>`) is a line F exception. The manuals contradict each other: the text of the
+    PRM (6-6) allows only control modes and (An)+, but its table lists `#<data>`, and UM 7-24 allows all memory modes
+    except -(An), which include immediate data (PRM Table 2-4). The PRM's page for FRESTORE (6-13) does not allow it.
+    This is a choice.
+  - Not yet: continuing an instruction after a bus error in the middle of its dialog (#40).
+- Not yet: the bus and address error frames $A and $B (bus and address errors still stack the 68000's frame).
 
 ### Running: reset(), step() and run()
 
@@ -643,9 +710,12 @@ Mc68881();                          // an MC68881
 explicit Mc68881(m68k::FpuModel model); // or FpuModel::MC68882
 uint16_t read16(uint32_t address);  // address bits 4-1 select the register
 void write16(uint32_t address, uint16_t value);
+// The same registers in the CPU space of a 68020; false if the address is not that of coprocessor `id`
+bool cpuSpaceRead(uint32_t address, int size, uint32_t& value, int id = 1);
+bool cpuSpaceWrite(uint32_t address, int size, uint32_t value, int id = 1);
 void reset();
 void saveState(m68k::Mc68881State& s) const;
-bool loadState(const m68k::Mc68881State& s);
+bool loadState(const m68k::Mc68881State& s); // false: nothing changed
 void setTiming(bool on);            // execution times, off by default
 void addCycles(uint32_t clocks);    // time that has passed, in clocks of the FPU
 ```
@@ -657,11 +727,20 @@ transcendental functions are more accurate than the chip, so they are not equal 
 `setTiming(true)`. Then arithmetic and FMOVE take the clocks of the manual, and you have to call `addCycles()` with
 the time that passes ([details](docs/fpu.md#timing)).
 
+`cpuSpaceRead()` and `cpuSpaceWrite()` are for the functions of the same name in `Bus`
+([details](docs/fpu.md#on-the-bus-of-a-68020)). They are preparation for the 68020, whose coprocessor instructions are
+not in the library yet.
+
+The rules for saved states are those of `CpuState`: write the fields one by one, with `version`, and check
+`Mc68881State::VERSION` with a `static_assert` ([docs/compatibility.md](docs/compatibility.md#saved-states)).
+`loadState()` returns false and changes nothing if the state is not valid or from the other model.
+
 ### Threads
 
 Separate `Cpu` objects can run on separate threads. The opcode table (static) is built once, by the first `Cpu`
 constructor; threads that construct a `Cpu` at the same time wait for it (on bare metal, see
-[Platforms](docs/platforms.md)). One `Cpu`, and its `Bus`, must not be used by two threads at once.
+[Platforms](docs/platforms.md)). One `Cpu`, and its `Bus`, must not be used by two threads at once. The same holds for
+`Mc68881` objects, which share nothing.
 
 ## Accuracy
 

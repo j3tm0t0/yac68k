@@ -418,6 +418,54 @@ void testModels() {
     }
 }
 
+// A format error of CALLM or RTM with T1 set is traced, as that of RTE: it is part of the instruction (UM Table 6-4,
+// group 2), and the trace frame goes below its frame
+void testTrace() {
+    const uint32_t descriptor = 0x00600000, stack = 0x00500000;
+    for (int call = 0; call < 2; call++) {
+        const char* name = call ? "CALLM, traced format error" : "RTM, traced format error";
+        Bus bus; // no access level hardware: every access in CPU space gets no answer
+        Cpu cpu(&bus);
+        bus.cpu = &cpu;
+        bus.m.clear(1);
+        t.expect(cpu.setModel(m68k::Model::M68020), name, "setModel()");
+        bus.m.write(CODE, 4, call ? 0x06d00002 : 0x06c34e71); // CALLM #2,(A0) / RTM D3; NOP
+        bus.m.write(CODE + 4, 2, 0x4e71);
+        bus.m.write(descriptor, 4, 0x01000000); // type $01
+        bus.m.write(stack, 4, 0x01000000);      // RTM: a frame of type $01
+        bus.m.write(VECTORS + 4 * 9, 4, handler(9));
+        bus.m.write(VECTORS + 4 * 14, 4, handler(14));
+        m68k::Registers r;
+        memset(&r, 0, sizeof r);
+        r.sr = 0xa700; // T1, S
+        r.ssp = stack;
+        r.pc = CODE;
+        r.a[0] = descriptor;
+        r.prefetch[0] = (uint16_t)bus.m.read(CODE, 2);
+        r.prefetch[1] = (uint16_t)bus.m.read(CODE + 2, 2);
+        cpu.setRegisters(r);
+        m68k::ControlRegisters cr;
+        cpu.getControlRegisters(cr);
+        cr.vbr = VECTORS;
+        t.expect(cpu.setControlRegisters(cr), name, "setControlRegisters()");
+        cpu.step();
+        cpu.getRegisters(r);
+        if (r.pc == handler(14)) {
+            cpu.step();
+            cpu.getRegisters(r);
+        }
+        const uint32_t format = stack - 8, trace = format - 12;
+        t.expect(r.pc == handler(9), name, "the trace handler runs");
+        t.expect(r.ssp == trace, name, "two frames");
+        t.expect(bus.m.read(format, 2) == 0xa700 && bus.m.read(format + 2, 4) == CODE &&
+                     bus.m.read(format + 6, 2) == 14 * 4,
+                 name, "format error frame: SR, the address of the instruction, format $0");
+        t.expect(bus.m.read(trace, 2) == 0x2700 && bus.m.read(trace + 2, 4) == handler(14) &&
+                     bus.m.read(trace + 6, 2) == (0x2000 | 9 * 4),
+                 name, "trace frame below it: the format error handler, format $2");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -427,5 +475,6 @@ int main() {
     testRandom();
     testIllegal();
     testModels();
+    testTrace();
     return t.finish("m68020 module_test");
 }

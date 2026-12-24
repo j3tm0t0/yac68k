@@ -71,17 +71,17 @@ public:
     bool cpuSpaceRead(uint32_t a, int, uint32_t& v) override {
         clock();
         spaceCalls++;
-        if (a >= 0x10000) { // access level control (UM figure 9-13, 9-18)
+        if (a >= 0x10000 && a < 0x20000) { // access level control (UM figure 9-13, 9-18)
             v = (uint32_t)moduleStatus;
             return true;
         }
         v = (uint32_t)answer;
         return answer >= 0;
     }
-    bool cpuSpaceWrite(uint32_t, int, uint32_t) override {
+    bool cpuSpaceWrite(uint32_t a, int, uint32_t) override {
         clock();
         spaceCalls++;
-        return true;
+        return a < 0x20000; // no coprocessor (CPU space type 2, UM20 7.2) answers
     }
 
     bool pcOperands = false; // the instruction reads operands in program space
