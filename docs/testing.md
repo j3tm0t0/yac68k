@@ -70,6 +70,13 @@ cd build && ctest
 - `m68020_bitfield_test` (with `YAC68K_WITH_68020`): the bit field instructions, compared with the same model: every
   offset and width in a data register and in memory, offsets of all 32 bits, and that only the bytes of the field are
   read and written (BFINS may leave out the read of a byte that it replaces completely)
+- `m68040_access_error_test` (with `YAC68K_WITH_68040`): bus errors of the 68040, written from the M68040 User's Manual
+  by an author who did not know the code. Each data access of every opcode (several extension words, both modes, traced
+  too), of the FPU's instructions and of tables of cases with known accesses fails in turn; a handler does the
+  write-backs with nothing but frame `$7` and returns with RTE, and registers and memory have to be those of a run
+  without the fault. The whole frame, the registers in the handler and the bus calls are compared too. Failed
+  instruction fetches (used and unused words), RTE of frames made by hand (CP, CU, CT, CM), double bus faults. The
+  choices of yac68k are listed at the top of the file.
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7
