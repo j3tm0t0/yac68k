@@ -814,9 +814,7 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
   you save the CPU and the memory while `hasDirtyCacheLines()` is true: call `cacheSnoopRead(0, 0xffffffff)` before
   you save them, which writes it to memory unless there is a bus error. `loadState()` leaves the caches of a `Cpu`
   that is a 68040 as they are, with lines from after the state was saved: change to another model first
-  (`setModel(m68k::Model::M68000)`), then `loadState()` starts with empty caches. For states that can be saved at any
-  time, the pages of the program have to be write-through or noncachable, or the data cache off from the start:
-  turning it off later leaves dirty lines behind.
+  (`setModel(m68k::Model::M68000)`), then `loadState()` starts with empty caches.
 - `saveState()` sets `version` to `m68k::CpuState::VERSION` (5) and `model` to the current model. `loadState()`
   accepts versions 4 (1.0.0, a 68000 or 68010 state; the fields that 5 adds are taken as 0) and 5. It returns false
   and changes nothing if the version is another one, the build does not have the model, or a value is out of range
