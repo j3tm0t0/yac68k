@@ -84,6 +84,9 @@ public:
     // not on its address bus); the value and result are ignored and the illegal instruction exception follows.
     // 68020: at address n << 2; if it returns true, the low word of value is executed in place of BKPT, otherwise
     // the illegal instruction exception follows.
+    // CALLM and RTM with type $01 (68020) access the access control registers at $10000 | register (CPU space type
+    // 1): size 1 for CAL, the status, IAL and DAL, size 4 for the descriptor address. Returning false or calling
+    // Cpu::busError() there gives the format error exception.
     virtual bool cpuSpaceRead(uint32_t addr, int size, uint32_t& value) {
         (void)addr;
         (void)size;

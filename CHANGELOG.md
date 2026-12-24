@@ -50,16 +50,18 @@ the changes listed under "Unreleased".
   `Cpu::setCacheDisabled()` is the CDIS input. `CpuState` version 5 adds `holdAddr`, `holdData`, `holdValid` and
   `cacheDisabled`; the entries are saved with `Cpu::saveCacheState()` / `loadCacheState()` and `m68k::CacheState`
   (`VERSION` 1). `sizeof(Cpu)` grows by 536 bytes on a 64-bit host (#41).
+- The 68020's CALLM and RTM, with module descriptors of type $00 and $01; type $01 uses CPU space type 1 through
+  `Bus::cpuSpaceRead()` / `cpuSpaceWrite()`; a format error of either is traced, as that of RTE (#43).
 - The 68020's exceptions: frames $0, $1 (throwaway, for an interrupt with M = 1) and $2, written as ascending long
   words, RTE of these frames with the format error for others, and the trace of a change of flow (T0).
   `sizeof(Cpu)` grows by 8 bytes (#39).
 - `CpuState` version 5 adds `t0flag`, `mflag`, `otherSsp`, `cacr` and `caar`. `loadState()` also accepts version 4,
   with these fields 0 (#33).
 - The first part of the 68030 (`Model::M68030`), with `YAC68K_WITH_68030` (off by default): it runs as the 68020,
-  except that coprocessor ID 0 is its MMU (no PMMU instruction yet: a privilege violation in user mode, line F in
-  supervisor mode) and CACR keeps the 68030's bits. Its MMU registers are in the new `m68k::MmuRegisters`, with
-  `Cpu::getMmuRegisters()` and `Cpu::setMmuRegisters()`; nothing is translated yet. `sizeof(Cpu)` grows by 32 bytes.
-  Not complete yet ([README](README.md#cpu-model), #136).
+  except that CALLM and RTM are illegal, coprocessor ID 0 is its MMU (no PMMU instruction yet: a privilege violation
+  in user mode, line F in supervisor mode) and CACR keeps the 68030's bits. Its MMU registers are in the new
+  `m68k::MmuRegisters`, with `Cpu::getMmuRegisters()` and `Cpu::setMmuRegisters()`; nothing is translated yet.
+  `sizeof(Cpu)` grows by 32 bytes. Not complete yet ([README](README.md#cpu-model), #136).
 - `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()`: its registers on the 32-bit bus of a 68020, as preparation
   for the coprocessor instructions of that CPU (#89).
 - The 68020's coprocessor interface: the line F instructions of a coprocessor (cpGEN, cpBcc, cpScc, cpDBcc, cpTRAPcc,

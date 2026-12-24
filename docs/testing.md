@@ -88,6 +88,8 @@ cd build && ctest
 - `m68020_bitfield_test` (with `YAC68K_WITH_68020`): the bit field instructions, compared with the same model: every
   offset and width in a data register and in memory, offsets of all 32 bits, and that only the bytes of the field are
   read and written (BFINS may leave out the read of a byte that it replaces completely)
+- `m68020_module_test` (with `YAC68K_WITH_68020`): CALLM and RTM, compared with the same model: every option, type,
+  register, number of arguments and access status, the module frame, and the accesses to the access level hardware
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,
   `resetDevices()`, followed by `busError()`, with a trace exception) and outside `run()`, compared with the same
   program run by `step()`; and when interrupts are taken: a level raised or lowered inside an instruction, level 7
@@ -121,6 +123,9 @@ cd build && ctest
   stores (among them bits far below the 67 bits of the intermediate result), pending exceptions, conditions, and
   1.5 million generated steps on one FPU. State frames (`src/fpu_040_frame.cpp`): all format words, literal frames,
   random frames, and in the generated steps a change of tasks at any point that the program must not notice.
+- `fpu_060_test`: the same for the FPU of the MC68060 (`src/fpu_060.cpp`), written from the M68060 User's Manual.
+  `tests/fpu_060_model.h` uses the arithmetic of the other model; the two choices that a test on a chip may change are
+  one function each there. State frames and changes of tasks are included.
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
   (LGPL), which nothing else uses. Many operands are next to the hard places: table entries and the midpoints between
@@ -198,7 +203,9 @@ tests/coverage/run.sh build-sst/m68000
 
 `tests/coverage/gaps.txt` lists what is not covered, with the reason for each gap. CI fails when something is not
 covered that the file does not list, and also when a listed gap is covered or gone; the summary shows what to add or
-remove. The result depends on the LLVM version: the list is for LLVM 18 (`clang-18` and
+remove. For a pull request into another branch than main the job is named `coverage (gaps allowed)` and only warns: the
+branch above may close the gap. main requires the check `coverage`, and a change of the base to main starts no new run: push
+again then. The result depends on the LLVM version: the list is for LLVM 18 (`clang-18` and
 `llvm-18` of Ubuntu 24.04).
 
 - Lines and branches of a template are counted once, as covered if any instantiation covers them. The opcode count

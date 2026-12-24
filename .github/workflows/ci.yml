@@ -283,7 +283,11 @@ jobs:
 
   # Line and branch coverage of src/ and include/, and the opcodes executed (docs/testing.md).
   # Fails when something is not covered that tests/coverage/gaps.txt does not list. The report is in the artifact "coverage".
+  # A pull request into another branch than main may have gaps that the branch above it closes: they are reported, but
+  # do not fail the job. The name says which of the two ran: main requires the check "coverage", and a change of the base
+  # branch alone starts no new run
   coverage:
+    name: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && 'coverage (gaps allowed)' || 'coverage' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -301,6 +305,8 @@ jobs:
       - name: Fetch SingleStepTests/m68000
         run: tests/sst/fetch.sh
       - name: Measure
+        env:
+          COVERAGE_ALLOW_GAPS: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && '1' || '' }}
         run: tests/coverage/run.sh build-sst/m68000
       - name: Summary
         if: ${{ !cancelled() }}
@@ -369,7 +375,7 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # Single required check for branch protection: fails unless every job above succeeded.
+  # Required check for branch protection, together with "coverage": fails unless every job above succeeded.
   ci-ok:
     needs: [build, sst, fpu-oracle, sanitizers, coverage, windows]
     if: always()

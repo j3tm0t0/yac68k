@@ -1353,7 +1353,8 @@ template <int MODEL> void Core<MODEL>::opNbcd(uint16_t op) {
 } // namespace detail
 } // namespace m68k
 
-#include "m68020_ops.inc" // the 68020's instructions, with the macros above
+#include "m68020_ops.inc"    // the 68020's instructions, with the macros above
+#include "m68020_module.inc" // CALLM and RTM
 
 #undef MODE
 #undef REG
