@@ -7,9 +7,9 @@ page	section	table	group	marks	instruction	operands	head	tail	cc	cc_r	cc_p	cc_w	
 11-26	11.6.1	Fetch Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			(d16,An) or (d16,PC)	2	2	4	1	0	0	4	1	1	0	checked in PDF
 11-26	11.6.1	Fetch Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			(xxx).W	2	2	4	1	0	0	4	1	1	0	checked in PDF
 11-26	11.6.1	Fetch Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			(xxx).L	1	0	4	1	0	0	5	1	1	0	checked in PDF
-11-26	11.6.1	Fetch Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#(data).B	2	0	2	0	0	0	2	0	1	0	checked in PDF
-11-26	11.6.1	Fetch Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#(data).W	2	0	2	0	0	0	2	0	1	0	checked in PDF
-11-26	11.6.1	Fetch Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#(data).L	4	0	4	0	0	0	4	0	1	0	checked in PDF
+11-26	11.6.1	Fetch Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#<data>.B	2	0	2	0	0	0	2	0	1	0	checked in PDF
+11-26	11.6.1	Fetch Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#<data>.W	2	0	2	0	0	0	2	0	1	0	checked in PDF
+11-26	11.6.1	Fetch Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#<data>.L	4	0	4	0	0	0	4	0	1	0	checked in PDF
 11-26	11.6.1	Fetch Effective Address	BRIEF FORMAT EXTENSION WORD			(d8,An,Xn) or (d8,PC,Xn)	4	2	6	1	0	0	6	1	1	0	checked in PDF
 11-27	11.6.1	Fetch Effective Address	FULL FORMAT EXTENSION WORD(S)			(d16,An) or (d16,PC)	2	0	6	1	0	0	7	1	1	0	checked in PDF
 11-27	11.6.1	Fetch Effective Address	FULL FORMAT EXTENSION WORD(S)			(d16,An,Xn) or (d16,PC,Xn)	4	0	6	1	0	0	7	1	1	0	checked in PDF
@@ -41,81 +41,81 @@ page	section	table	group	marks	instruction	operands	head	tail	cc	cc_r	cc_p	cc_w	
 11-27	11.6.1	Fetch Effective Address	FULL FORMAT EXTENSION WORD(S)			([d32,B],d32)	4	0	18	2	0	0	21	2	3	0	checked in PDF
 11-27	11.6.1	Fetch Effective Address	FULL FORMAT EXTENSION WORD(S)			([d32,B],I,d32)	4	0	18	2	0	0	21	2	3	0	checked in PDF
 11-27	11.6.1	Fetch Effective Address			#legend												B = Base Address; 0, An, PC, Xn, An+Xn, PC+Xn. Form does not affect timing. I = Index; 0, Xn. % = No clock cycles incurred by effective address fetch. NOTE: Xn cannot be in B and I at the same time. Scaling and size of Xn do not affect timing.
-11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#(data).W,Dn	2+op head	0	2	0	0	0	2	0	1	0	checked in PDF
-11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#(data).L,Dn	4+op head	0	4	0	0	0	4	0	1	0	checked in PDF
-11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#(data).W,(An)	1	1	3	1	0	0	4	1	1	0	checked in PDF
-11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#(data).L,(An)	1	0	4	1	0	0	5	1	1	0	checked in PDF
-11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#(data).W,(An)+	2	1	5	1	0	0	5	1	1	0	checked in PDF
-11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#(data).L,(An)+	4	1	7	1	0	0	7	1	1	0	checked in PDF
-11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#(data).W,-(An)	2	2	4	1	0	0	4	1	1	0	checked in PDF
-11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#(data).L,-(An)	2	0	4	1	0	0	5	1	1	0	checked in PDF
-11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#(data).W,(d16,An)	2	0	4	1	0	0	5	1	1	0	checked in PDF
-11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#(data).L,(d16,An)	4	0	6	1	0	0	8	1	2	0	checked in PDF
-11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#(data).W,$XXX.W	4	2	6	1	0	0	6	1	1	0	checked in PDF
-11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#(data).L,$XXX.W	6	2	8	1	0	0	8	1	2	0	checked in PDF
-11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#(data).W,$XXX.L	3	0	6	1	0	0	7	1	2	0	checked in PDF
-11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#(data).L,$XXX.L	5	0	8	1	0	0	9	1	2	0	checked in PDF
-11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#(data).W,#(data).L	6+op head	0	6	0	0	0	6	0	2	0	checked in PDF
-11-28	11.6.2	Fetch Immediate Effective Address	BRIEF FORMAT EXTENSION WORD			#(data).W,(d8,An,Xn) or (d8,PC,Xn)	6	2	8	1	0	0	8	1	2	0	checked in PDF
-11-28	11.6.2	Fetch Immediate Effective Address	BRIEF FORMAT EXTENSION WORD			#(data).L,(d8,An,Xn) or (d8,PC,Xn)	8	2	10	1	0	0	10	1	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,(d16,An) or (d16,PC)	4	0	8	1	0	0	9	1	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,(d16,An) or (d16,PC)	6	0	10	1	0	0	11	1	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,(d16,An,Xn) or (d16,PC,Xn)	6	0	8	1	0	0	9	1	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,(d16,An,Xn) or (d16,PC,Xn)	8	0	10	1	0	0	11	1	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([d16,An]) or ([d16,PC])	4	0	12	2	0	0	12	2	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([d16,An]) or ([d16,PC])	6	0	14	2	0	0	14	2	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([d16,An],Xn) or ([d16,PC],Xn)	4	0	12	2	0	0	12	2	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([d16,An],Xn) or ([d16,PC],Xn)	6	0	14	2	0	0	14	2	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([d16,An],d16) or ([d16,PC],d16)	4	0	14	2	0	0	15	2	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([d16,An],d16) or ([d16,PC],d16)	6	0	16	2	0	0	17	2	3	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([d16,An],Xn,d16) or ([d16,PC],Xn,d16)	4	0	14	2	0	0	15	2	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([d16,An],Xn,d16) or ([d16,PC],Xn,d16)	6	0	16	2	0	0	17	2	3	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([d16,An],d32) or ([d16,PC],d32)	4	0	14	2	0	0	16	2	3	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([d16,An],d32) or ([d16,PC],d32)	6	0	16	2	0	0	18	2	3	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([d16,An],Xn,d32) or ([d16,PC],Xn,d32)	4	0	14	2	0	0	16	2	3	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([d16,An],Xn,d32) or ([d16,PC],Xn,d32)	6	0	16	2	0	0	18	2	3	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,(B)	6	0	8	1	0	0	9	1	1	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,(B)	8	0	10	1	0	0	11	1	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,(d16,B)	6	0	10	1	0	0	12	1	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,(d16,B)	8	0	12	1	0	0	14	1	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,(d32,B)	10	0	14	1	0	0	16	1	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,(d32,B)	12	0	16	1	0	0	18	1	3	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([B])	6	0	12	2	0	0	12	2	1	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([B])	8	0	14	2	0	0	14	2	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([B],I)	6	0	12	2	0	0	12	2	1	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([B],I)	8	0	14	2	0	0	14	2	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([B],d16)	6	0	14	2	0	0	15	2	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([B],d16)	8	0	16	2	0	0	17	2	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([B],I,d16)	6	0	14	2	0	0	15	2	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([B],I,d16)	8	0	16	2	0	0	17	2	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([B],d32)	6	0	14	2	0	0	16	2	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([B],d32)	8	0	16	2	0	0	18	2	3	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([B],I,d32)	6	0	14	2	0	0	16	2	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([B],I,d32)	8	0	16	2	0	0	18	2	3	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([d16,B])	6	0	14	2	0	0	15	2	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([d16,B])	8	0	16	2	0	0	17	2	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([d16,B],I)	6	0	14	2	0	0	15	2	2	0	checked in PDF
-11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([d16,B],I)	8	0	16	2	0	0	17	2	2	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d16,B],d16)	6	0	16	2	0	0	18	2	2	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d16,B],d16)	8	0	18	2	0	0	20	2	3	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d16,B],I,d16)	6	0	16	2	0	0	18	2	2	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d16,B],I,d16)	8	0	18	2	0	0	20	2	3	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d16,B],d32)	6	0	16	2	0	0	19	2	3	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d16,B],d32)	8	0	18	2	0	0	21	2	3	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d16,B],I,d32)	6	0	16	2	0	0	19	2	3	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d16,B],I,d32)	8	0	18	2	0	0	21	2	3	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d32,B])	6	0	18	2	0	0	19	2	2	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d32,B])	8	0	20	2	0	0	21	2	3	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d32,B],I)	6	0	18	2	0	0	19	2	2	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d32,B],I)	8	0	20	2	0	0	21	2	3	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d32,B],d16)	6	0	20	2	0	0	22	2	3	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d32,B],d16)	8	0	22	2	0	0	24	2	3	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d32,B],I,d16)	6	0	20	2	0	0	22	2	3	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d32,B],I,d16)	8	0	22	2	0	0	24	2	3	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d32,B],d32)	6	0	20	2	0	0	23	2	3	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d32,B],d32)	8	0	22	2	0	0	25	2	4	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d32,B],I,d32)	6	0	20	2	0	0	23	2	3	0	checked in PDF
-11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d32,B],I,d32)	8	0	22	2	0	0	25	2	4	0	checked in PDF
+11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#<data>.W,Dn	2+op head	0	2	0	0	0	2	0	1	0	checked in PDF
+11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#<data>.L,Dn	4+op head	0	4	0	0	0	4	0	1	0	checked in PDF
+11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#<data>.W,(An)	1	1	3	1	0	0	4	1	1	0	checked in PDF
+11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#<data>.L,(An)	1	0	4	1	0	0	5	1	1	0	checked in PDF
+11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#<data>.W,(An)+	2	1	5	1	0	0	5	1	1	0	checked in PDF
+11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#<data>.L,(An)+	4	1	7	1	0	0	7	1	1	0	checked in PDF
+11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#<data>.W,-(An)	2	2	4	1	0	0	4	1	1	0	checked in PDF
+11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#<data>.L,-(An)	2	0	4	1	0	0	5	1	1	0	checked in PDF
+11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#<data>.W,(d16,An)	2	0	4	1	0	0	5	1	1	0	checked in PDF
+11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#<data>.L,(d16,An)	4	0	6	1	0	0	8	1	2	0	checked in PDF
+11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#<data>.W,$XXX.W	4	2	6	1	0	0	6	1	1	0	checked in PDF
+11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#<data>.L,$XXX.W	6	2	8	1	0	0	8	1	2	0	checked in PDF
+11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#<data>.W,$XXX.L	3	0	6	1	0	0	7	1	2	0	checked in PDF
+11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#<data>.L,$XXX.L	5	0	8	1	0	0	9	1	2	0	checked in PDF
+11-28	11.6.2	Fetch Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#<data>.W,#<data>.L	6+op head	0	6	0	0	0	6	0	2	0	checked in PDF
+11-28	11.6.2	Fetch Immediate Effective Address	BRIEF FORMAT EXTENSION WORD			#<data>.W,(d8,An,Xn) or (d8,PC,Xn)	6	2	8	1	0	0	8	1	2	0	checked in PDF
+11-28	11.6.2	Fetch Immediate Effective Address	BRIEF FORMAT EXTENSION WORD			#<data>.L,(d8,An,Xn) or (d8,PC,Xn)	8	2	10	1	0	0	10	1	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,(d16,An) or (d16,PC)	4	0	8	1	0	0	9	1	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,(d16,An) or (d16,PC)	6	0	10	1	0	0	11	1	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,(d16,An,Xn) or (d16,PC,Xn)	6	0	8	1	0	0	9	1	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,(d16,An,Xn) or (d16,PC,Xn)	8	0	10	1	0	0	11	1	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([d16,An]) or ([d16,PC])	4	0	12	2	0	0	12	2	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([d16,An]) or ([d16,PC])	6	0	14	2	0	0	14	2	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([d16,An],Xn) or ([d16,PC],Xn)	4	0	12	2	0	0	12	2	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([d16,An],Xn) or ([d16,PC],Xn)	6	0	14	2	0	0	14	2	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([d16,An],d16) or ([d16,PC],d16)	4	0	14	2	0	0	15	2	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([d16,An],d16) or ([d16,PC],d16)	6	0	16	2	0	0	17	2	3	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([d16,An],Xn,d16) or ([d16,PC],Xn,d16)	4	0	14	2	0	0	15	2	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([d16,An],Xn,d16) or ([d16,PC],Xn,d16)	6	0	16	2	0	0	17	2	3	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([d16,An],d32) or ([d16,PC],d32)	4	0	14	2	0	0	16	2	3	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([d16,An],d32) or ([d16,PC],d32)	6	0	16	2	0	0	18	2	3	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([d16,An],Xn,d32) or ([d16,PC],Xn,d32)	4	0	14	2	0	0	16	2	3	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([d16,An],Xn,d32) or ([d16,PC],Xn,d32)	6	0	16	2	0	0	18	2	3	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,(B)	6	0	8	1	0	0	9	1	1	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,(B)	8	0	10	1	0	0	11	1	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,(d16,B)	6	0	10	1	0	0	12	1	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,(d16,B)	8	0	12	1	0	0	14	1	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,(d32,B)	10	0	14	1	0	0	16	1	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,(d32,B)	12	0	16	1	0	0	18	1	3	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([B])	6	0	12	2	0	0	12	2	1	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([B])	8	0	14	2	0	0	14	2	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([B],I)	6	0	12	2	0	0	12	2	1	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([B],I)	8	0	14	2	0	0	14	2	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([B],d16)	6	0	14	2	0	0	15	2	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([B],d16)	8	0	16	2	0	0	17	2	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([B],I,d16)	6	0	14	2	0	0	15	2	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([B],I,d16)	8	0	16	2	0	0	17	2	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([B],d32)	6	0	14	2	0	0	16	2	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([B],d32)	8	0	16	2	0	0	18	2	3	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([B],I,d32)	6	0	14	2	0	0	16	2	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([B],I,d32)	8	0	16	2	0	0	18	2	3	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([d16,B])	6	0	14	2	0	0	15	2	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([d16,B])	8	0	16	2	0	0	17	2	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([d16,B],I)	6	0	14	2	0	0	15	2	2	0	checked in PDF
+11-29	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([d16,B],I)	8	0	16	2	0	0	17	2	2	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d16,B],d16)	6	0	16	2	0	0	18	2	2	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d16,B],d16)	8	0	18	2	0	0	20	2	3	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d16,B],I,d16)	6	0	16	2	0	0	18	2	2	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d16,B],I,d16)	8	0	18	2	0	0	20	2	3	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d16,B],d32)	6	0	16	2	0	0	19	2	3	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d16,B],d32)	8	0	18	2	0	0	21	2	3	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d16,B],I,d32)	6	0	16	2	0	0	19	2	3	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d16,B],I,d32)	8	0	18	2	0	0	21	2	3	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d32,B])	6	0	18	2	0	0	19	2	2	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d32,B])	8	0	20	2	0	0	21	2	3	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d32,B],I)	6	0	18	2	0	0	19	2	2	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d32,B],I)	8	0	20	2	0	0	21	2	3	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d32,B],d16)	6	0	20	2	0	0	22	2	3	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d32,B],d16)	8	0	22	2	0	0	24	2	3	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d32,B],I,d16)	6	0	20	2	0	0	22	2	3	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d32,B],I,d16)	8	0	22	2	0	0	24	2	3	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d32,B],d32)	6	0	20	2	0	0	23	2	3	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d32,B],d32)	8	0	22	2	0	0	25	2	4	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d32,B],I,d32)	6	0	20	2	0	0	23	2	3	0	checked in PDF
+11-30	11.6.2	Fetch Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d32,B],I,d32)	8	0	22	2	0	0	25	2	4	0	checked in PDF
 11-30	11.6.2	Fetch Immediate Effective Address			#legend												B = Base Address; 0, An, PC, Xn, An+Xn, PC+Xn. Form does not affect timing. I = Index; 0, Xn. % = Total head for fetch immediate effective address timing includes the head time for the operation. NOTE: Xn cannot be in B and I at the same time. Scaling and size of Xn do not affect timing.
 11-31	11.6.3	Calculate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		Dn	-	-	0	0	0	0	0	0	0	0	checked in PDF
 11-31	11.6.3	Calculate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		An	-	-	0	0	0	0	0	0	0	0	checked in PDF
@@ -156,80 +156,80 @@ page	section	table	group	marks	instruction	operands	head	tail	cc	cc_r	cc_p	cc_w	
 11-32	11.6.3	Calculate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			([d32,B],d32)	4	0	18	1	0	0	20	1	3	0	checked in PDF
 11-32	11.6.3	Calculate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			([d32,B],I,d32)	4	0	18	1	0	0	20	1	3	0	checked in PDF
 11-32	11.6.3	Calculate Effective Address			#legend												B = Base address; 0, An, PC, Xn, An+Xn, PC+Xn. Form does not affect timing. I = Index; 0, Xn. % = No clock cycles incurred by effective address calculation. NOTE: Xn cannot be in B and I at the same time. Scaling and size of Xn do not affect timing.
-11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#(data).W,Dn	2+op head	0	2	0	0	0	2	0	1	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#(data).L,Dn	4+op head	0	4	0	0	0	4	0	1	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#(data).W,(An)	2+op head	0	2	0	0	0	2	0	1	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#(data).L,(An)	4+op head	0	4	0	0	0	4	0	1	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#(data).W,(An)+	2	0	4	0	0	0	4	0	1	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#(data).L,(An)+	4	0	6	0	0	0	6	0	1	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#(data).W,-(An)	2+op head	0	2	0	0	0	2	0	1	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#(data).L,-(An)	4+op head	0	4	0	0	0	4	0	1	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#(data).W,(d16,An)	4+op head	0	4	0	0	0	4	0	1	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#(data).L,(d16,An)	6+op head	0	6	0	0	0	7	0	2	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#(data).W,$XXX.W	4+op head	0	4	0	0	0	4	0	1	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#(data).L,$XXX.W	6+op head	0	6	0	0	0	6	0	2	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#(data).W,$XXX.L	6+op head	0	6	0	0	0	6	0	2	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#(data).L,$XXX.L	8+op head	0	8	0	0	0	8	0	2	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	BRIEF FORMAT EXTENSION WORD	%		#(data).W,(d8,An,Xn) or (d8,PC,Xn)	6+op head	0	6	0	0	0	6	0	2	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	BRIEF FORMAT EXTENSION WORD	%		#(data).L,(d8,An,Xn) or (d8,PC,Xn)	8+op head	0	8	0	0	0	8	0	2	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,(d16,An) or (d16,PC)	4	0	8	0	0	0	8	0	2	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,(d16,An) or (d16,PC)	6	0	10	0	0	0	10	0	2	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)	%		#(data).W,(d16,An,Xn) or (d16,PC,Xn)	8+op head	0	8	0	0	0	8	0	2	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)	%		#(data).L,(d16,An,Xn) or (d16,PC,Xn)	10+op head	0	10	0	0	0	10	0	2	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([d16,An]) or ([d16,PC])	4	0	12	1	0	0	12	1	2	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([d16,An]) or ([d16,PC])	6	0	14	1	0	0	14	1	1	0	NCC 1 prefetch where the .W row has 2
-11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([d16,An],Xn) or ([d16,PC],Xn)	4	0	12	1	0	0	12	1	2	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([d16,An],Xn) or ([d16,PC],Xn)	6	0	14	1	0	0	14	1	1	0	NCC 1 prefetch where the .W row has 2
-11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([d16,An],d16) or ([d16,PC],d16)	4	0	14	1	0	0	15	1	2	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([d16,An],d16) or ([d16,PC],d16)	6	0	16	1	0	0	17	1	3	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([d16,An],Xn,d16) or ([d16,PC],Xn,d16)	4	0	14	1	0	0	15	1	2	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([d16,An],Xn,d16) or ([d16,PC],Xn,d16)	6	0	16	1	0	0	17	1	3	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([d16,An],d32) or ([d16,PC],d32)	4	0	14	1	0	0	16	1	3	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([d16,An],d32) or ([d16,PC],d32)	6	0	16	1	0	0	17	1	3	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).W,([d16,An],Xn,d32) or ([d16,PC],Xn,d32)	4	0	14	1	0	0	15	1	3	0	NCC 15 where the row without Xn has 16 (200 dpi image checked)
-11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#(data).L,([d16,An],Xn,d32) or ([d16,PC],Xn,d32)	6	0	16	1	0	0	17	1	3	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)	%		#(data).W,(B)	8+op head	0	8	0	0	0	8	0	1	0	checked in PDF
-11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)	%		#(data).L,(B)	10+op head	0	10	0	0	0	10	0	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,(d16,B)	6	0	10	0	0	0	11	0	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,(d16,B)	8	0	12	0	0	0	13	0	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,(d32,B)	6	0	14	0	0	0	15	0	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,(d32,B)	8	0	16	0	0	0	17	0	3	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([B])	6	0	12	1	0	0	12	1	1	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([B])	8	0	14	1	0	0	14	1	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([B],I)	6	0	12	1	0	0	12	1	1	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([B],I)	8	0	14	1	0	0	14	1	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([B],d16)	6	0	14	1	0	0	15	1	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([B],d16)	8	0	16	1	0	0	17	1	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([B],I,d16)	6	0	14	1	0	0	15	1	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([B],I,d16)	8	0	16	2	0	0	17	1	2	0	misprint? CC 2 reads, NCC 1 read (200 dpi image checked)
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([B],d32)	6	0	14	1	0	0	15	1	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([B],d32)	8	0	16	1	0	0	17	1	3	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([B],I,d32)	6	0	14	1	0	0	15	1	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([B],I,d32)	8	0	16	1	0	0	17	1	3	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d16,B])	6	0	14	1	0	0	15	1	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d16,B])	8	0	16	1	0	0	17	1	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d16,B],I)	6	0	14	1	0	0	15	1	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d16,B],I)	8	0	16	1	0	0	17	1	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d16,B],d16)	6	0	16	1	0	0	18	1	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d16,B],d16)	8	0	18	1	0	0	20	1	3	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d16,B],I,d16)	6	0	16	1	0	0	18	1	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d16,B],I,d16)	8	0	18	1	0	0	20	1	3	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d16,B],d32)	6	0	16	1	0	0	18	1	3	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d16,B],d32)	8	0	18	1	0	0	20	1	3	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d16,B],I,d32)	6	0	16	1	0	0	18	1	3	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d16,B],I,d32)	8	0	18	1	0	0	20	1	3	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d32,B])	6	0	18	1	0	0	19	1	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d32,B])	8	0	20	1	0	0	21	1	3	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d32,B],I)	6	0	18	1	0	0	19	1	2	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d32,B],I)	8	0	20	1	0	0	21	1	3	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d32,B],d16)	6	0	20	1	0	0	22	1	3	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d32,B],d16)	8	0	22	1	0	0	24	1	3	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d32,B],I,d16)	6	0	20	1	0	0	22	1	3	0	checked in PDF
-11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d32,B],I,d16)	8	0	22	1	0	0	24	1	3	0	checked in PDF
-11-35	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d32,B],d32)	6	0	20	1	0	0	22	1	3	0	checked in PDF
-11-35	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d32,B],d32)	8	0	22	1	0	0	24	1	4	0	checked in PDF
-11-35	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).W,([d32,B],I,d32)	6	0	20	1	0	0	22	1	3	0	checked in PDF
-11-35	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#(data).L,([d32,B],I,d32)	8	0	22	1	0	0	24	1	4	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#<data>.W,Dn	2+op head	0	2	0	0	0	2	0	1	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#<data>.L,Dn	4+op head	0	4	0	0	0	4	0	1	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#<data>.W,(An)	2+op head	0	2	0	0	0	2	0	1	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#<data>.L,(An)	4+op head	0	4	0	0	0	4	0	1	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#<data>.W,(An)+	2	0	4	0	0	0	4	0	1	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT			#<data>.L,(An)+	4	0	6	0	0	0	6	0	1	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#<data>.W,-(An)	2+op head	0	2	0	0	0	2	0	1	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#<data>.L,-(An)	4+op head	0	4	0	0	0	4	0	1	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#<data>.W,(d16,An)	4+op head	0	4	0	0	0	4	0	1	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#<data>.L,(d16,An)	6+op head	0	6	0	0	0	7	0	2	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#<data>.W,$XXX.W	4+op head	0	4	0	0	0	4	0	1	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#<data>.L,$XXX.W	6+op head	0	6	0	0	0	6	0	2	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#<data>.W,$XXX.L	6+op head	0	6	0	0	0	6	0	2	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		#<data>.L,$XXX.L	8+op head	0	8	0	0	0	8	0	2	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	BRIEF FORMAT EXTENSION WORD	%		#<data>.W,(d8,An,Xn) or (d8,PC,Xn)	6+op head	0	6	0	0	0	6	0	2	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	BRIEF FORMAT EXTENSION WORD	%		#<data>.L,(d8,An,Xn) or (d8,PC,Xn)	8+op head	0	8	0	0	0	8	0	2	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,(d16,An) or (d16,PC)	4	0	8	0	0	0	8	0	2	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,(d16,An) or (d16,PC)	6	0	10	0	0	0	10	0	2	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)	%		#<data>.W,(d16,An,Xn) or (d16,PC,Xn)	8+op head	0	8	0	0	0	8	0	2	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)	%		#<data>.L,(d16,An,Xn) or (d16,PC,Xn)	10+op head	0	10	0	0	0	10	0	2	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([d16,An]) or ([d16,PC])	4	0	12	1	0	0	12	1	2	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([d16,An]) or ([d16,PC])	6	0	14	1	0	0	14	1	1	0	NCC 1 prefetch where the .W row has 2
+11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([d16,An],Xn) or ([d16,PC],Xn)	4	0	12	1	0	0	12	1	2	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([d16,An],Xn) or ([d16,PC],Xn)	6	0	14	1	0	0	14	1	1	0	NCC 1 prefetch where the .W row has 2
+11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([d16,An],d16) or ([d16,PC],d16)	4	0	14	1	0	0	15	1	2	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([d16,An],d16) or ([d16,PC],d16)	6	0	16	1	0	0	17	1	3	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([d16,An],Xn,d16) or ([d16,PC],Xn,d16)	4	0	14	1	0	0	15	1	2	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([d16,An],Xn,d16) or ([d16,PC],Xn,d16)	6	0	16	1	0	0	17	1	3	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([d16,An],d32) or ([d16,PC],d32)	4	0	14	1	0	0	16	1	3	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([d16,An],d32) or ([d16,PC],d32)	6	0	16	1	0	0	17	1	3	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.W,([d16,An],Xn,d32) or ([d16,PC],Xn,d32)	4	0	14	1	0	0	15	1	3	0	NCC 15 where the row without Xn has 16 (200 dpi image checked)
+11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)			#<data>.L,([d16,An],Xn,d32) or ([d16,PC],Xn,d32)	6	0	16	1	0	0	17	1	3	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)	%		#<data>.W,(B)	8+op head	0	8	0	0	0	8	0	1	0	checked in PDF
+11-33	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S)	%		#<data>.L,(B)	10+op head	0	10	0	0	0	10	0	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,(d16,B)	6	0	10	0	0	0	11	0	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,(d16,B)	8	0	12	0	0	0	13	0	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,(d32,B)	6	0	14	0	0	0	15	0	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,(d32,B)	8	0	16	0	0	0	17	0	3	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([B])	6	0	12	1	0	0	12	1	1	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([B])	8	0	14	1	0	0	14	1	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([B],I)	6	0	12	1	0	0	12	1	1	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([B],I)	8	0	14	1	0	0	14	1	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([B],d16)	6	0	14	1	0	0	15	1	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([B],d16)	8	0	16	1	0	0	17	1	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([B],I,d16)	6	0	14	1	0	0	15	1	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([B],I,d16)	8	0	16	2	0	0	17	1	2	0	misprint? CC 2 reads, NCC 1 read (200 dpi image checked)
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([B],d32)	6	0	14	1	0	0	15	1	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([B],d32)	8	0	16	1	0	0	17	1	3	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([B],I,d32)	6	0	14	1	0	0	15	1	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([B],I,d32)	8	0	16	1	0	0	17	1	3	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d16,B])	6	0	14	1	0	0	15	1	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d16,B])	8	0	16	1	0	0	17	1	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d16,B],I)	6	0	14	1	0	0	15	1	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d16,B],I)	8	0	16	1	0	0	17	1	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d16,B],d16)	6	0	16	1	0	0	18	1	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d16,B],d16)	8	0	18	1	0	0	20	1	3	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d16,B],I,d16)	6	0	16	1	0	0	18	1	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d16,B],I,d16)	8	0	18	1	0	0	20	1	3	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d16,B],d32)	6	0	16	1	0	0	18	1	3	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d16,B],d32)	8	0	18	1	0	0	20	1	3	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d16,B],I,d32)	6	0	16	1	0	0	18	1	3	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d16,B],I,d32)	8	0	18	1	0	0	20	1	3	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d32,B])	6	0	18	1	0	0	19	1	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d32,B])	8	0	20	1	0	0	21	1	3	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d32,B],I)	6	0	18	1	0	0	19	1	2	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d32,B],I)	8	0	20	1	0	0	21	1	3	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d32,B],d16)	6	0	20	1	0	0	22	1	3	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d32,B],d16)	8	0	22	1	0	0	24	1	3	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d32,B],I,d16)	6	0	20	1	0	0	22	1	3	0	checked in PDF
+11-34	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d32,B],I,d16)	8	0	22	1	0	0	24	1	3	0	checked in PDF
+11-35	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d32,B],d32)	6	0	20	1	0	0	22	1	3	0	checked in PDF
+11-35	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d32,B],d32)	8	0	22	1	0	0	24	1	4	0	checked in PDF
+11-35	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.W,([d32,B],I,d32)	6	0	20	1	0	0	22	1	3	0	checked in PDF
+11-35	11.6.4	Calculate Immediate Effective Address	FULL FORMAT EXTENSION WORD(S) (CONTINUED)			#<data>.L,([d32,B],I,d32)	8	0	22	1	0	0	24	1	4	0	checked in PDF
 11-35	11.6.4	Calculate Immediate Effective Address			#legend												B = Base address; 0, An, PC, Xn, An+Xn, PC+Xn. Form does not affect timing. I = Index; 0, Xn. % = Total head for address timing includes the head time for the operation. NOTE: Xn cannot be in B and I at the same time. Scaling and size of Xn do not affect timing.
 11-35	11.6.5	Jump Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		(An)	2+op head	0	2	0	0	0	2	0	0	0	checked in PDF
 11-35	11.6.5	Jump Effective Address	SINGLE EFFECTIVE ADDRESS INSTRUCTION FORMAT	%		(d16,An)	4+op head	0	4	0	0	0	4	0	0	0	checked in PDF
@@ -337,7 +337,7 @@ page	section	table	group	marks	instruction	operands	head	tail	cc	cc_r	cc_p	cc_w	
 11-40	11.6.8	Arithmetical/Logical Instructions			ADDA.W	Rn,An	4	0	4	0	0	0	4	0	1	0	checked in PDF
 11-40	11.6.8	Arithmetical/Logical Instructions			ADDA.L	Rn,An	2	0	2	0	0	0	2	0	1	0	checked in PDF
 11-40	11.6.8	Arithmetical/Logical Instructions		*	ADD	EA,Dn	0	0	2	0	0	0	2	0	1	0	checked in PDF
-11-40	11.6.8	Arithmetical/Logical Instructions		*	ADD.W	EA,An	0	0	4	0	0	0	4	0	1	0	checked in PDF
+11-40	11.6.8	Arithmetical/Logical Instructions		*	ADD.W	EA,An	0	0	4	0	0	0	4	0	1	0	printed ADD.W where the Rn,An rows and SUBA.W EA,An (11-41) have ADDA.W (220 dpi image checked)
 11-40	11.6.8	Arithmetical/Logical Instructions		*	ADDA.L	EA,An	0	0	2	0	0	0	2	0	1	0	checked in PDF
 11-40	11.6.8	Arithmetical/Logical Instructions		*	ADD	Dn,EA	0	1	3	0	0	1	4	0	1	1	checked in PDF
 11-40	11.6.8	Arithmetical/Logical Instructions			AND	Dn,Dn	2	0	2	0	0	0	2	0	1	0	checked in PDF
@@ -373,23 +373,23 @@ page	section	table	group	marks	instruction	operands	head	tail	cc	cc_r	cc_p	cc_w	
 11-41	11.6.8	Arithmetical/Logical Instructions		**+	DIVU.L	Dn,Dn	6	0	78	0	0	0	78	0	1	0	checked in PDF
 11-41	11.6.8	Arithmetical/Logical Instructions		**+	DIVU.L	EA,Dn	0	0	78	0	0	0	78	0	1	0	checked in PDF
 11-41	11.6.8	Arithmetical/Logical Instructions			#legend												* Add Fetch Effective Address Time. ** Add Fetch Immediate Effective Address Time. + Indicates Maximum Time (Acutal time is data dependent).
-11-42	11.6.9	Immediate Arithmetical/Logical Instructions			MOVEQ	#(data),Dn	2	0	2	0	0	0	2	0	1	0	checked in PDF
-11-42	11.6.9	Immediate Arithmetical/Logical Instructions			ADDQ	#(data),Rn	2	0	2	0	0	0	2	0	1	0	checked in PDF
-11-42	11.6.9	Immediate Arithmetical/Logical Instructions		*	ADDQ	#(data),Mem	0	1	3	0	0	1	4	0	1	1	checked in PDF
-11-42	11.6.9	Immediate Arithmetical/Logical Instructions			SUBQ	#(data),Rn	2	0	2	0	0	0	2	0	1	0	checked in PDF
-11-42	11.6.9	Immediate Arithmetical/Logical Instructions		*	SUBQ	#(data),Mem	0	1	3	0	0	1	4	0	1	1	checked in PDF
-11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	ADDI	#(data),Dn	2	0	2	0	0	0	2	0	1	0	checked in PDF
-11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	ADDI	#(data),Mem	0	1	3	0	0	1	4	0	1	1	checked in PDF
-11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	ANDI	#(data),Dn	2	0	2	0	0	0	2	0	1	0	checked in PDF
-11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	ANDI	#(data),Mem	0	1	3	0	0	1	4	0	1	1	checked in PDF
-11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	EORI	#(data),Dn	2	0	2	0	0	0	2	0	1	0	checked in PDF
-11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	EORI	#(data),Mem	0	1	3	0	0	1	4	0	1	1	checked in PDF
-11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	ORI	#(data),Dn	2	0	2	0	0	0	2	0	1	0	checked in PDF
-11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	ORI	#(data),Mem	0	1	3	0	0	1	4	0	1	1	checked in PDF
-11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	SUBI	#(data),Dn	2	0	2	0	0	0	2	0	1	0	checked in PDF
-11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	SUBI	#(data),Mem	0	1	3	0	0	1	4	0	1	1	checked in PDF
-11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	CMPI	#(data),Dn	2	0	2	0	0	0	2	0	1	0	checked in PDF
-11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	CMPI	#(data),Mem	0	0	2	0	0	0	2	0	1	0	checked in PDF
+11-42	11.6.9	Immediate Arithmetical/Logical Instructions			MOVEQ	#<data>,Dn	2	0	2	0	0	0	2	0	1	0	checked in PDF
+11-42	11.6.9	Immediate Arithmetical/Logical Instructions			ADDQ	#<data>,Rn	2	0	2	0	0	0	2	0	1	0	checked in PDF
+11-42	11.6.9	Immediate Arithmetical/Logical Instructions		*	ADDQ	#<data>,Mem	0	1	3	0	0	1	4	0	1	1	checked in PDF
+11-42	11.6.9	Immediate Arithmetical/Logical Instructions			SUBQ	#<data>,Rn	2	0	2	0	0	0	2	0	1	0	checked in PDF
+11-42	11.6.9	Immediate Arithmetical/Logical Instructions		*	SUBQ	#<data>,Mem	0	1	3	0	0	1	4	0	1	1	checked in PDF
+11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	ADDI	#<data>,Dn	2	0	2	0	0	0	2	0	1	0	checked in PDF
+11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	ADDI	#<data>,Mem	0	1	3	0	0	1	4	0	1	1	checked in PDF
+11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	ANDI	#<data>,Dn	2	0	2	0	0	0	2	0	1	0	checked in PDF
+11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	ANDI	#<data>,Mem	0	1	3	0	0	1	4	0	1	1	checked in PDF
+11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	EORI	#<data>,Dn	2	0	2	0	0	0	2	0	1	0	checked in PDF
+11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	EORI	#<data>,Mem	0	1	3	0	0	1	4	0	1	1	checked in PDF
+11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	ORI	#<data>,Dn	2	0	2	0	0	0	2	0	1	0	checked in PDF
+11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	ORI	#<data>,Mem	0	1	3	0	0	1	4	0	1	1	checked in PDF
+11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	SUBI	#<data>,Dn	2	0	2	0	0	0	2	0	1	0	checked in PDF
+11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	SUBI	#<data>,Mem	0	1	3	0	0	1	4	0	1	1	checked in PDF
+11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	CMPI	#<data>,Dn	2	0	2	0	0	0	2	0	1	0	checked in PDF
+11-42	11.6.9	Immediate Arithmetical/Logical Instructions		**	CMPI	#<data>,Mem	0	0	2	0	0	0	2	0	1	0	checked in PDF
 11-42	11.6.9	Immediate Arithmetical/Logical Instructions			#legend												* Add Fetch Effective Address Time. ** Add Fetch Immediate Effective Address Time.
 11-43	11.6.10	Binary-Coded Decimal and Extended Instructions			ABCD	Dn,Dn	0	0	4	0	0	0	4	0	1	0	checked in PDF
 11-43	11.6.10	Binary-Coded Decimal and Extended Instructions			ABCD	-(An),-(An)	2	1	13	2	0	1	14	2	1	1	checked in PDF
@@ -400,10 +400,10 @@ page	section	table	group	marks	instruction	operands	head	tail	cc	cc_r	cc_p	cc_w	
 11-43	11.6.10	Binary-Coded Decimal and Extended Instructions			SUBX	Dn,Dn	2	0	2	0	0	0	2	0	1	0	checked in PDF
 11-43	11.6.10	Binary-Coded Decimal and Extended Instructions			SUBX	-(An),-(An)	2	1	9	2	0	1	10	2	1	1	checked in PDF
 11-43	11.6.10	Binary-Coded Decimal and Extended Instructions			CMPM	(An)+,(An)+	0	0	8	2	0	0	8	2	1	0	checked in PDF
-11-43	11.6.10	Binary-Coded Decimal and Extended Instructions			PACK	Dn,Dn,#(data)	6	0	6	0	0	0	6	0	1	0	checked in PDF
-11-43	11.6.10	Binary-Coded Decimal and Extended Instructions			PACK	-(An),-(An),#(data)	2	1	11	1	0	1	11	1	1	1	checked in PDF
-11-43	11.6.10	Binary-Coded Decimal and Extended Instructions			UNPK	Dn,Dn,#(data)	8	0	8	0	0	0	8	0	1	0	checked in PDF
-11-43	11.6.10	Binary-Coded Decimal and Extended Instructions			UNPK	-(An),-(An),#(data)	2	1	11	1	0	1	11	1	1	1	checked in PDF
+11-43	11.6.10	Binary-Coded Decimal and Extended Instructions			PACK	Dn,Dn,#<data>	6	0	6	0	0	0	6	0	1	0	checked in PDF
+11-43	11.6.10	Binary-Coded Decimal and Extended Instructions			PACK	-(An),-(An),#<data>	2	1	11	1	0	1	11	1	1	1	checked in PDF
+11-43	11.6.10	Binary-Coded Decimal and Extended Instructions			UNPK	Dn,Dn,#<data>	8	0	8	0	0	0	8	0	1	0	checked in PDF
+11-43	11.6.10	Binary-Coded Decimal and Extended Instructions			UNPK	-(An),-(An),#<data>	2	1	11	1	0	1	11	1	1	1	checked in PDF
 11-44	11.6.11	Single Operand Instructions			CLR	Dn	2	0	2	0	0	0	2	0	1	0	checked in PDF
 11-44	11.6.11	Single Operand Instructions		**	CLR	Mem	0	1	3	0	0	1	4	0	1	1	checked in PDF
 11-44	11.6.11	Single Operand Instructions			NEG	Dn	2	0	2	0	0	0	2	0	1	0	checked in PDF
@@ -421,38 +421,38 @@ page	section	table	group	marks	instruction	operands	head	tail	cc	cc_r	cc_p	cc_w	
 11-44	11.6.11	Single Operand Instructions			TST	Dn	0	0	2	0	0	0	2	0	1	0	checked in PDF
 11-44	11.6.11	Single Operand Instructions		*	TST	Mem	0	0	2	0	0	0	2	0	1	0	checked in PDF
 11-44	11.6.11	Single Operand Instructions			#legend												* Add Fetch Effective Address Time. ** Add Calculate Effective Address Time.
-11-45	11.6.12	Shift/Rotate Instructions			LSd	#(data),Dy	4	0	4	0	0	0	4	0	1	0	checked in PDF
+11-45	11.6.12	Shift/Rotate Instructions			LSd	#<data>,Dy	4	0	4	0	0	0	4	0	1	0	checked in PDF
 11-45	11.6.12	Shift/Rotate Instructions		%	LSd	Dx,Dy	6	0	6	0	0	0	6	0	1	0	checked in PDF
 11-45	11.6.12	Shift/Rotate Instructions		+	LSd	Dx,Dy	8	0	8	0	0	0	8	0	1	0	checked in PDF
 11-45	11.6.12	Shift/Rotate Instructions		*	LSd	Mem by 1	0	0	4	0	0	1	4	0	1	1	checked in PDF
-11-45	11.6.12	Shift/Rotate Instructions			ASL	#(data),Dy	2	0	6	0	0	0	6	0	1	0	checked in PDF
+11-45	11.6.12	Shift/Rotate Instructions			ASL	#<data>,Dy	2	0	6	0	0	0	6	0	1	0	checked in PDF
 11-45	11.6.12	Shift/Rotate Instructions			ASL	Dx,Dy	4	0	8	0	0	0	8	0	1	0	checked in PDF
 11-45	11.6.12	Shift/Rotate Instructions		*	ASL	Mem by 1	0	0	6	0	0	1	6	0	1	1	checked in PDF
-11-45	11.6.12	Shift/Rotate Instructions			ASR	#(data),Dy	4	0	4	0	0	0	4	0	1	0	checked in PDF
+11-45	11.6.12	Shift/Rotate Instructions			ASR	#<data>,Dy	4	0	4	0	0	0	4	0	1	0	checked in PDF
 11-45	11.6.12	Shift/Rotate Instructions		%	ASR	Dx,Dy	6	0	6	0	0	0	6	0	1	0	checked in PDF
 11-45	11.6.12	Shift/Rotate Instructions		+	ASR	Dx,Dy	10	0	10	0	0	0	10	0	1	0	checked in PDF
 11-45	11.6.12	Shift/Rotate Instructions		*	ASR	Mem by 1	0	0	4	0	0	1	4	0	1	1	checked in PDF
-11-45	11.6.12	Shift/Rotate Instructions			ROd	#(data),Dy	4	0	6	0	0	0	6	0	1	0	checked in PDF
+11-45	11.6.12	Shift/Rotate Instructions			ROd	#<data>,Dy	4	0	6	0	0	0	6	0	1	0	checked in PDF
 11-45	11.6.12	Shift/Rotate Instructions			ROd	Dx,Dy	6	0	8	0	0	0	8	0	1	0	checked in PDF
 11-45	11.6.12	Shift/Rotate Instructions		*	ROd	Mem by 1	0	0	6	0	0	1	6	0	1	1	checked in PDF
 11-45	11.6.12	Shift/Rotate Instructions			ROXd	Dn	10	0	12	0	0	0	12	0	1	0	checked in PDF
 11-45	11.6.12	Shift/Rotate Instructions		*	ROXd	Mem by 1	0	0	4	0	0	0	4	0	1	0	no write cycle printed for a memory operand (220 dpi image checked)
 11-45	11.6.12	Shift/Rotate Instructions			#legend												d Direction of shift/rotate: L or R. * Add Fetch Effective Address Time. % Indicates shift count is less than or equal to the size of data. + Indicates shift count is greater than size of data.
-11-46	11.6.13	Bit Manipulation Instructions			BTST	#(data),Dn	4	0	4	0	0	0	4	0	1	0	checked in PDF
+11-46	11.6.13	Bit Manipulation Instructions			BTST	#<data>,Dn	4	0	4	0	0	0	4	0	1	0	checked in PDF
 11-46	11.6.13	Bit Manipulation Instructions			BTST	Dn,Dn	4	0	4	0	0	0	4	0	1	0	checked in PDF
-11-46	11.6.13	Bit Manipulation Instructions		#	BTST	#(data),Mem	0	0	4	0	0	0	4	0	1	0	checked in PDF
+11-46	11.6.13	Bit Manipulation Instructions		#	BTST	#<data>,Mem	0	0	4	0	0	0	4	0	1	0	checked in PDF
 11-46	11.6.13	Bit Manipulation Instructions		*	BTST	Dn,Mem	0	0	4	0	0	0	4	0	1	0	checked in PDF
-11-46	11.6.13	Bit Manipulation Instructions			BCHG	#(data),Dn	6	0	6	0	0	0	6	0	1	0	checked in PDF
+11-46	11.6.13	Bit Manipulation Instructions			BCHG	#<data>,Dn	6	0	6	0	0	0	6	0	1	0	checked in PDF
 11-46	11.6.13	Bit Manipulation Instructions			BCHG	Dn,Dn	6	0	6	0	0	0	6	0	1	0	checked in PDF
-11-46	11.6.13	Bit Manipulation Instructions		#	BCHG	#(data),Mem	0	0	6	0	0	1	6	0	1	1	checked in PDF
+11-46	11.6.13	Bit Manipulation Instructions		#	BCHG	#<data>,Mem	0	0	6	0	0	1	6	0	1	1	checked in PDF
 11-46	11.6.13	Bit Manipulation Instructions		*	BCHG	Dn,Mem	0	0	6	0	0	1	6	0	1	1	checked in PDF
-11-46	11.6.13	Bit Manipulation Instructions			BCLR	#(data),Dn	6	0	6	0	0	0	6	0	1	0	checked in PDF
+11-46	11.6.13	Bit Manipulation Instructions			BCLR	#<data>,Dn	6	0	6	0	0	0	6	0	1	0	checked in PDF
 11-46	11.6.13	Bit Manipulation Instructions			BCLR	Dn,Dn	6	0	6	0	0	0	6	0	1	0	checked in PDF
-11-46	11.6.13	Bit Manipulation Instructions		#	BCLR	#(data),Mem	0	0	6	0	0	1	6	0	1	1	checked in PDF
+11-46	11.6.13	Bit Manipulation Instructions		#	BCLR	#<data>,Mem	0	0	6	0	0	1	6	0	1	1	checked in PDF
 11-46	11.6.13	Bit Manipulation Instructions		*	BCLR	Dn,Mem	0	0	6	0	0	1	6	0	1	1	checked in PDF
-11-46	11.6.13	Bit Manipulation Instructions			BSET	#(data),Dn	6	0	6	0	0	0	6	0	1	0	checked in PDF
+11-46	11.6.13	Bit Manipulation Instructions			BSET	#<data>,Dn	6	0	6	0	0	0	6	0	1	0	checked in PDF
 11-46	11.6.13	Bit Manipulation Instructions			BSET	Dn,Dn	6	0	6	0	0	0	6	0	1	0	checked in PDF
-11-46	11.6.13	Bit Manipulation Instructions		#	BSET	#(data),Mem	0	0	6	0	0	1	6	0	1	1	checked in PDF
+11-46	11.6.13	Bit Manipulation Instructions		#	BSET	#<data>,Mem	0	0	6	0	0	1	6	0	1	1	checked in PDF
 11-46	11.6.13	Bit Manipulation Instructions		*	BSET	Dn,Mem	0	0	6	0	0	1	6	0	1	1	checked in PDF
 11-46	11.6.13	Bit Manipulation Instructions			#legend												* Add Fetch Effective Address Time. # Add Fetch Immediate Effective Address Time.
 11-47	11.6.14	Bit Field Manipulation Instructions			BFTST	Dn	8	0	8	0	0	0	8	0	1	0	checked in PDF
@@ -487,62 +487,62 @@ page	section	table	group	marks	instruction	operands	head	tail	cc	cc_r	cc_p	cc_w	
 11-48	11.6.15	Conditional Branch Instructions			DBcc	(cc=False, Count Not Expired)	6	0	6	0	0	0	8	0	2	0	checked in PDF
 11-48	11.6.15	Conditional Branch Instructions			DBcc	(cc=False, Count Expired)	10	0	10	0	0	0	13	0	3	0	checked in PDF
 11-48	11.6.15	Conditional Branch Instructions			DBcc	(cc=True)	6	0	6	0	0	0	8	0	1	0	checked in PDF
-11-49	11.6.16	Control Instructions			ANDI	to SR	4	0	12	0	0	0	14	0	2	0	checked in PDF
-11-49	11.6.16	Control Instructions			EORI	to SR	4	0	12	0	0	0	14	0	2	0	checked in PDF
-11-49	11.6.16	Control Instructions			ORI	to SR	4	0	12	0	0	0	14	0	2	0	checked in PDF
-11-49	11.6.16	Control Instructions			ANDI	to CCR	4	0	12	0	0	0	14	0	2	0	checked in PDF
-11-49	11.6.16	Control Instructions			EORI	to CCR	4	0	12	0	0	0	14	0	2	0	checked in PDF
-11-49	11.6.16	Control Instructions			ORI	to CCR	4	0	12	0	0	0	14	0	2	0	checked in PDF
-11-49	11.6.16	Control Instructions				BSR	2	0	6	0	0	1	9	0	2	1	checked in PDF
-11-49	11.6.16	Control Instructions		##	CAS	(Successful Compare)	1	0	13	1	0	1	13	1	1	1	checked in PDF
-11-49	11.6.16	Control Instructions		##	CAS	(Unsuccessful Compare)	1	0	11	1	0	0	11	1	1	0	checked in PDF
-11-49	11.6.16	Control Instructions		+	CAS2	(Successful Compare)	2	0	24	2	0	2	26	2	2	2	checked in PDF
-11-49	11.6.16	Control Instructions		+	CAS2	(Unsuccessful Compare)	2	0	24	2	0	0	24	2	2	0	checked in PDF
-11-49	11.6.16	Control Instructions			CHK	Dn,Dn (No Exception)	8	0	8	0	0	0	8	0	1	0	checked in PDF
-11-49	11.6.16	Control Instructions		+	CHK	Dn,Dn (Exception Taken)	4	0	28	1	0	4	30	1	3	4	checked in PDF
-11-49	11.6.16	Control Instructions		*	CHK	EA,Dn (No Exception)	0	0	8	0	0	0	8	0	1	0	checked in PDF
-11-49	11.6.16	Control Instructions		*+	CHK	EA,Dn (Exception Taken)	0	0	28	1	0	4	30	1	3	4	checked in PDF
-11-49	11.6.16	Control Instructions		#+	CHK2	Mem,Rn (No Exception)	2	0	18	1	0	0	18	1	1	0	checked in PDF
-11-49	11.6.16	Control Instructions		#+	CHK2	Mem,Rn (Exception Taken)	2	0	40	2	0	4	42	2	3	4	checked in PDF
-11-49	11.6.16	Control Instructions		%		JMP	4	0	4	0	0	0	6	0	2	0	checked in PDF
-11-49	11.6.16	Control Instructions		%		JSR	0	0	4	0	0	1	7	0	2	1	checked in PDF
-11-49	11.6.16	Control Instructions		**		LEA	2	0	2	0	0	0	2	0	1	0	checked in PDF
-11-49	11.6.16	Control Instructions				LINK.W	0	0	4	0	0	1	5	0	1	1	checked in PDF
-11-49	11.6.16	Control Instructions				LINK.L	2	0	6	0	0	1	7	0	2	1	checked in PDF
-11-49	11.6.16	Control Instructions				NOP	0	0	2	0	0	0	2	0	1	0	checked in PDF
-11-49	11.6.16	Control Instructions		**		PEA	0	2	4	0	0	1	4	0	1	1	checked in PDF
-11-49	11.6.16	Control Instructions				RTD	2	0	10	1	0	0	12	1	2	0	checked in PDF
-11-49	11.6.16	Control Instructions				RTR	1	0	12	2	0	0	14	2	2	0	checked in PDF
-11-49	11.6.16	Control Instructions				RTS	1	0	9	1	0	0	11	1	2	0	checked in PDF
-11-49	11.6.16	Control Instructions				UNLK	0	0	5	1	0	0	5	1	1	0	checked in PDF
+11-49	11.6.16	Control Instructions			ANDI to SR		4	0	12	0	0	0	14	0	2	0	checked in PDF
+11-49	11.6.16	Control Instructions			EORI to SR		4	0	12	0	0	0	14	0	2	0	checked in PDF
+11-49	11.6.16	Control Instructions			ORI to SR		4	0	12	0	0	0	14	0	2	0	checked in PDF
+11-49	11.6.16	Control Instructions			ANDI to CCR		4	0	12	0	0	0	14	0	2	0	checked in PDF
+11-49	11.6.16	Control Instructions			EORI to CCR		4	0	12	0	0	0	14	0	2	0	checked in PDF
+11-49	11.6.16	Control Instructions			ORI to CCR		4	0	12	0	0	0	14	0	2	0	checked in PDF
+11-49	11.6.16	Control Instructions			BSR		2	0	6	0	0	1	9	0	2	1	checked in PDF
+11-49	11.6.16	Control Instructions		##	CAS (Successful Compare)		1	0	13	1	0	1	13	1	1	1	checked in PDF
+11-49	11.6.16	Control Instructions		##	CAS (Unsuccessful Compare)		1	0	11	1	0	0	11	1	1	0	checked in PDF
+11-49	11.6.16	Control Instructions		+	CAS2 (Successful Compare)		2	0	24	2	0	2	26	2	2	2	checked in PDF
+11-49	11.6.16	Control Instructions		+	CAS2 (Unsuccessful Compare)		2	0	24	2	0	0	24	2	2	0	checked in PDF
+11-49	11.6.16	Control Instructions			CHK Dn,Dn (No Exception)		8	0	8	0	0	0	8	0	1	0	checked in PDF
+11-49	11.6.16	Control Instructions		+	CHK Dn,Dn (Exception Taken)		4	0	28	1	0	4	30	1	3	4	checked in PDF
+11-49	11.6.16	Control Instructions		*	CHK EA,Dn (No Exception)		0	0	8	0	0	0	8	0	1	0	checked in PDF
+11-49	11.6.16	Control Instructions		*+	CHK EA,Dn (Exception Taken)		0	0	28	1	0	4	30	1	3	4	checked in PDF
+11-49	11.6.16	Control Instructions		#+	CHK2 Mem,Rn (No Exception)		2	0	18	1	0	0	18	1	1	0	checked in PDF
+11-49	11.6.16	Control Instructions		#+	CHK2 Mem,Rn (Exception Taken)		2	0	40	2	0	4	42	2	3	4	checked in PDF
+11-49	11.6.16	Control Instructions		%	JMP		4	0	4	0	0	0	6	0	2	0	checked in PDF
+11-49	11.6.16	Control Instructions		%	JSR		0	0	4	0	0	1	7	0	2	1	checked in PDF
+11-49	11.6.16	Control Instructions		**	LEA		2	0	2	0	0	0	2	0	1	0	checked in PDF
+11-49	11.6.16	Control Instructions			LINK.W		0	0	4	0	0	1	5	0	1	1	checked in PDF
+11-49	11.6.16	Control Instructions			LINK.L		2	0	6	0	0	1	7	0	2	1	checked in PDF
+11-49	11.6.16	Control Instructions			NOP		0	0	2	0	0	0	2	0	1	0	checked in PDF
+11-49	11.6.16	Control Instructions		**	PEA		0	2	4	0	0	1	4	0	1	1	checked in PDF
+11-49	11.6.16	Control Instructions			RTD		2	0	10	1	0	0	12	1	2	0	checked in PDF
+11-49	11.6.16	Control Instructions			RTR		1	0	12	2	0	0	14	2	2	0	checked in PDF
+11-49	11.6.16	Control Instructions			RTS		1	0	9	1	0	0	11	1	2	0	checked in PDF
+11-49	11.6.16	Control Instructions			UNLK		0	0	5	1	0	0	5	1	1	0	checked in PDF
 11-49	11.6.16	Control Instructions			#legend												+ Indicates Maximum Time. * Add Fetch Effective Address Time. ** Add Calculate Effective Address Time. # Add Fetch Immediate Address Time. ## Add Calculate Immediate Address Time. % Add Jump Effective Address Time.
-11-50	11.6.17	Exception-Related Instructions and Operations				BKPT	1	0	9	1	0	0	9	1	0	0	NCC with no prefetch; the M12 design comment on #16 lists BKPT as CC 9 > NCC 8, this printing has 9 and 9 (220 dpi image checked)
-11-50	11.6.17	Exception-Related Instructions and Operations			Interrupt	(I-Stack)	0	0	23	2	0	4	24	2	2	4	checked in PDF
-11-50	11.6.17	Exception-Related Instructions and Operations			Interrupt	(M-Stack)	0	0	33	2	0	8	34	2	2	8	checked in PDF
-11-50	11.6.17	Exception-Related Instructions and Operations			RESET	Instruction	0	0	518	0	0	0	518	0	1	0	checked in PDF
-11-50	11.6.17	Exception-Related Instructions and Operations				STOP	0	0	8	0	0	0	8	0	2	0	checked in PDF
-11-50	11.6.17	Exception-Related Instructions and Operations				TRACE	0	0	22	1	0	5	24	1	2	5	checked in PDF
-11-50	11.6.17	Exception-Related Instructions and Operations			TRAP	#n	0	0	18	1	0	4	20	1	2	4	checked in PDF
-11-50	11.6.17	Exception-Related Instructions and Operations			Illegal	Instruction	0	0	18	1	0	4	20	1	2	4	checked in PDF
-11-50	11.6.17	Exception-Related Instructions and Operations				A-Line Trap	0	0	18	1	0	4	20	1	2	4	checked in PDF
-11-50	11.6.17	Exception-Related Instructions and Operations				F-Line Trap	0	0	18	1	0	4	20	1	2	4	checked in PDF
-11-50	11.6.17	Exception-Related Instructions and Operations			Privilege	Violation	0	0	18	1	0	4	20	1	2	4	checked in PDF
-11-50	11.6.17	Exception-Related Instructions and Operations			TRAPcc	(Trap)	2	0	22	1	0	5	24	1	2	5	checked in PDF
-11-50	11.6.17	Exception-Related Instructions and Operations			TRAPcc	(No Trap)	4	0	4	0	0	0	4	0	1	0	checked in PDF
-11-50	11.6.17	Exception-Related Instructions and Operations			TRAPcc.W	(Trap)	5	0	24	1	0	5	26	1	3	5	checked in PDF
-11-50	11.6.17	Exception-Related Instructions and Operations			TRAPcc.W	(No Trap)	6	0	6	0	0	0	6	0	1	0	checked in PDF
-11-50	11.6.17	Exception-Related Instructions and Operations			TRAPcc.L	(Trap)	6	0	26	1	0	5	28	1	3	5	checked in PDF
-11-50	11.6.17	Exception-Related Instructions and Operations			TRAPcc.L	(No Trap)	8	0	8	0	0	0	8	0	2	0	checked in PDF
-11-50	11.6.17	Exception-Related Instructions and Operations			TRAPV	(Trap)	2	0	22	1	0	5	24	1	2	5	checked in PDF
-11-50	11.6.17	Exception-Related Instructions and Operations			TRAPV	(No Trap)	4	0	4	0	0	0	4	0	1	0	checked in PDF
-11-51	11.6.18	Save and Restore Operations			Bus	Cycle Fault (Short)	0	0	36	1	0	10	38	1	2	10	checked in PDF
-11-51	11.6.18	Save and Restore Operations			Bus	Cycle Fault (Long)	0	0	62	1	0	24	64	1	2	24	checked in PDF
-11-51	11.6.18	Save and Restore Operations			RTE	(Normal Four Word)	1	0	18	4	0	0	20	4	2	0	checked in PDF
-11-51	11.6.18	Save and Restore Operations			RTE	(Six Word)	1	0	18	4	0	0	20	4	2	0	checked in PDF
-11-51	11.6.18	Save and Restore Operations			RTE	(Throwaway)	1	0	12	4	0	0	12	4	0	0	checked in PDF
-11-51	11.6.18	Save and Restore Operations			RTE	(Coprocessor)	1	0	26	7	0	0	26	7	2	0	checked in PDF
-11-51	11.6.18	Save and Restore Operations			RTE	(Short Fault)	1	0	36	10	0	0	26	10	2	0	misprint? CC 36 > NCC 26 (250 dpi image checked)
-11-51	11.6.18	Save and Restore Operations			RTE	(Long Fault)	1	0	76	25	0	0	76	25	2	0	checked in PDF
+11-50	11.6.17	Exception-Related Instructions and Operations			BKPT		1	0	9	1	0	0	9	1	0	0	NCC with no prefetch; the M12 design comment on #16 lists BKPT as CC 9 > NCC 8, this printing has 9 and 9 (220 dpi image checked)
+11-50	11.6.17	Exception-Related Instructions and Operations			Interrupt (I-Stack)		0	0	23	2	0	4	24	2	2	4	checked in PDF
+11-50	11.6.17	Exception-Related Instructions and Operations			Interrupt (M-Stack)		0	0	33	2	0	8	34	2	2	8	checked in PDF
+11-50	11.6.17	Exception-Related Instructions and Operations			RESET Instruction		0	0	518	0	0	0	518	0	1	0	checked in PDF
+11-50	11.6.17	Exception-Related Instructions and Operations			STOP		0	0	8	0	0	0	8	0	2	0	checked in PDF
+11-50	11.6.17	Exception-Related Instructions and Operations			TRACE		0	0	22	1	0	5	24	1	2	5	checked in PDF
+11-50	11.6.17	Exception-Related Instructions and Operations			TRAP #n		0	0	18	1	0	4	20	1	2	4	checked in PDF
+11-50	11.6.17	Exception-Related Instructions and Operations			Illegal Instruction		0	0	18	1	0	4	20	1	2	4	checked in PDF
+11-50	11.6.17	Exception-Related Instructions and Operations			A-Line Trap		0	0	18	1	0	4	20	1	2	4	checked in PDF
+11-50	11.6.17	Exception-Related Instructions and Operations			F-Line Trap		0	0	18	1	0	4	20	1	2	4	checked in PDF
+11-50	11.6.17	Exception-Related Instructions and Operations			Privilege Violation		0	0	18	1	0	4	20	1	2	4	checked in PDF
+11-50	11.6.17	Exception-Related Instructions and Operations			TRAPcc (Trap)		2	0	22	1	0	5	24	1	2	5	checked in PDF
+11-50	11.6.17	Exception-Related Instructions and Operations			TRAPcc (No Trap)		4	0	4	0	0	0	4	0	1	0	checked in PDF
+11-50	11.6.17	Exception-Related Instructions and Operations			TRAPcc.W (Trap)		5	0	24	1	0	5	26	1	3	5	checked in PDF
+11-50	11.6.17	Exception-Related Instructions and Operations			TRAPcc.W (No Trap)		6	0	6	0	0	0	6	0	1	0	checked in PDF
+11-50	11.6.17	Exception-Related Instructions and Operations			TRAPcc.L (Trap)		6	0	26	1	0	5	28	1	3	5	checked in PDF
+11-50	11.6.17	Exception-Related Instructions and Operations			TRAPcc.L (No Trap)		8	0	8	0	0	0	8	0	2	0	checked in PDF
+11-50	11.6.17	Exception-Related Instructions and Operations			TRAPV (Trap)		2	0	22	1	0	5	24	1	2	5	checked in PDF
+11-50	11.6.17	Exception-Related Instructions and Operations			TRAPV (No Trap)		4	0	4	0	0	0	4	0	1	0	checked in PDF
+11-51	11.6.18	Save and Restore Operations			Bus Cycle Fault (Short)		0	0	36	1	0	10	38	1	2	10	checked in PDF
+11-51	11.6.18	Save and Restore Operations			Bus Cycle Fault (Long)		0	0	62	1	0	24	64	1	2	24	checked in PDF
+11-51	11.6.18	Save and Restore Operations			RTE (Normal Four Word)		1	0	18	4	0	0	20	4	2	0	checked in PDF
+11-51	11.6.18	Save and Restore Operations			RTE (Six Word)		1	0	18	4	0	0	20	4	2	0	checked in PDF
+11-51	11.6.18	Save and Restore Operations			RTE (Throwaway)		1	0	12	4	0	0	12	4	0	0	checked in PDF
+11-51	11.6.18	Save and Restore Operations			RTE (Coprocessor)		1	0	26	7	0	0	26	7	2	0	checked in PDF
+11-51	11.6.18	Save and Restore Operations			RTE (Short Fault)		1	0	36	10	0	0	26	10	2	0	misprint? CC 36 > NCC 26 (250 dpi image checked)
+11-51	11.6.18	Save and Restore Operations			RTE (Long Fault)		1	0	76	25	0	0	76	25	2	0	checked in PDF
 11-58	11.7.1	MMU Effective Address Calculation				(An)	4+op head	0	4	0	0	0	4	0	1	0	checked in PDF
 11-58	11.7.1	MMU Effective Address Calculation				(d16,An)	4+op head	0	4	0	0	0	4	0	1	0	checked in PDF
 11-58	11.7.1	MMU Effective Address Calculation				(xxx).W	4+op head	0	4	0	0	0	4	0	1	0	checked in PDF
@@ -577,24 +577,24 @@ page	section	table	group	marks	instruction	operands	head	tail	cc	cc_r	cc_p	cc_w	
 11-59	11.7.1	MMU Effective Address Calculation	FULL FORMATION EXTENSION WORD(S) (CONTINUED)			([d32,B],d32)	6	0	22	1	0	0	22	1	3	0	checked in PDF
 11-59	11.7.1	MMU Effective Address Calculation	FULL FORMATION EXTENSION WORD(S) (CONTINUED)			([d32,B],I,d32)	6	0	22	1	0	0	22	1	3	0	checked in PDF
 11-59	11.7.1	MMU Effective Address Calculation			#legend												B = Base address; 0, An, Xn, An+Xn. Form does not affect timing. I = Index; 0, Xn. * No separation on effective address and operation in timing. Head and tail are the operation's. NOTE: Xn cannot be in B and I at the same time. Scaling and size of Xn do not affect timing.
-11-60	11.7.2	MMU Instruction Timing		*	PMOVE	(from CRP, SRP)	0	0	4	0	0	2	5	0	1	2	NCC 5 is less than its 3 bus cycles (6 clocks)
-11-60	11.7.2	MMU Instruction Timing		*	PMOVE	(to CRP, SRP, valid)	0	0	12	2	0	0	14	2	2	0	checked in PDF
-11-60	11.7.2	MMU Instruction Timing		1*	PMOVE	(to CRP, SRP, invalid)	0	0	28	3	0	4	30	3	2	4	checked in PDF
-11-60	11.7.2	MMU Instruction Timing		*	PMOVE	(from TT0, TT1)	0	0	8	0	0	1	8	0	1	1	checked in PDF
-11-60	11.7.2	MMU Instruction Timing		*	PMOVE	(to TT0, TT1)	0	0	12	1	0	0	14	1	2	0	checked in PDF
-11-60	11.7.2	MMU Instruction Timing		*	PMOVE	(from MMUSR)	2	0	4	0	0	1	5	0	1	1	checked in PDF
-11-60	11.7.2	MMU Instruction Timing		*	PMOVE	(to MMUSR)	0	0	6	1	0	0	6	1	1	0	checked in PDF
-11-60	11.7.2	MMU Instruction Timing		*	PMOVE	(from TC)	2	0	4	0	0	1	5	0	1	1	checked in PDF
-11-60	11.7.2	MMU Instruction Timing		2*	PMOVE	(to TC, valid)	0	0	38	1	0	0	40	1	2	0	checked in PDF
-11-60	11.7.2	MMU Instruction Timing		3*	PMOVE	(to TC, invalid)	0	0	56	2	0	4	58	2	2	4	checked in PDF
-11-60	11.7.2	MMU Instruction Timing		4*	PMOVE	(to TC)	0	0	14	1	0	0	16	1	2	0	checked in PDF
-11-60	11.7.2	MMU Instruction Timing				PFLUSHA	0	0	12	0	0	0	14	0	2	0	checked in PDF
-11-60	11.7.2	MMU Instruction Timing			PFLUSH	(fc),#(mask) (fc is immediate or data register)	0	0	16	0	0	0	18	0	2	0	checked in PDF
-11-60	11.7.2	MMU Instruction Timing			PFLUSH	(fc),#(mask) (fc is in SFC or DFC register)	0	0	20	0	0	0	22	0	2	0	checked in PDF
-11-60	11.7.2	MMU Instruction Timing		*	PFLUSH	(fc),#(mask),(ea) (fc is immediate or data register)	0	0	16	0	0	0	18	0	2	0	checked in PDF
-11-60	11.7.2	MMU Instruction Timing		*	PFLUSH	(fc),#(mask),(ea) (fc is in SFC or DFC register)	0	0	20	0	0	0	22	0	2	0	checked in PDF
-11-60	11.7.2	MMU Instruction Timing		**	PLOAD[R:W]	(fc),(ea) (fc is immediate or data register)	0	0	8	0	0	0	10	0	2	0	checked in PDF
-11-60	11.7.2	MMU Instruction Timing		**	PLOAD[R:W]	(fc),(ea) (fc is in SFC or DFC register)	0	0	12	0	0	0	14	0	2	0	checked in PDF
-11-60	11.7.2	MMU Instruction Timing		* ***	PTEST[R:W]	(fc),(ea),#6	0	0	88	12	0	0	88	12	1	0	checked in PDF
-11-60	11.7.2	MMU Instruction Timing		*	PTEST[R:W]	(fc),(ea),#0	0	0	22	0	0	0	22	0	1	0	checked in PDF
+11-60	11.7.2	MMU Instruction Timing		*	PMOVE (from CRP, SRP)		0	0	4	0	0	2	5	0	1	2	NCC 5 is less than its 3 bus cycles (6 clocks)
+11-60	11.7.2	MMU Instruction Timing		*	PMOVE (to CRP, SRP, valid)		0	0	12	2	0	0	14	2	2	0	checked in PDF
+11-60	11.7.2	MMU Instruction Timing		1*	PMOVE (to CRP, SRP, invalid)		0	0	28	3	0	4	30	3	2	4	checked in PDF
+11-60	11.7.2	MMU Instruction Timing		*	PMOVE (from TT0, TT1)		0	0	8	0	0	1	8	0	1	1	checked in PDF
+11-60	11.7.2	MMU Instruction Timing		*	PMOVE (to TT0, TT1)		0	0	12	1	0	0	14	1	2	0	checked in PDF
+11-60	11.7.2	MMU Instruction Timing		*	PMOVE (from MMUSR)		2	0	4	0	0	1	5	0	1	1	checked in PDF
+11-60	11.7.2	MMU Instruction Timing		*	PMOVE (to MMUSR)		0	0	6	1	0	0	6	1	1	0	checked in PDF
+11-60	11.7.2	MMU Instruction Timing		*	PMOVE (from TC)		2	0	4	0	0	1	5	0	1	1	checked in PDF
+11-60	11.7.2	MMU Instruction Timing		2*	PMOVE (to TC, valid)		0	0	38	1	0	0	40	1	2	0	checked in PDF
+11-60	11.7.2	MMU Instruction Timing		3*	PMOVE (to TC, invalid)		0	0	56	2	0	4	58	2	2	4	checked in PDF
+11-60	11.7.2	MMU Instruction Timing		4*	PMOVE (to TC)		0	0	14	1	0	0	16	1	2	0	checked in PDF
+11-60	11.7.2	MMU Instruction Timing			PFLUSHA		0	0	12	0	0	0	14	0	2	0	checked in PDF
+11-60	11.7.2	MMU Instruction Timing			PFLUSH <fc>,#<mask> (fc is immediate or data register)		0	0	16	0	0	0	18	0	2	0	checked in PDF
+11-60	11.7.2	MMU Instruction Timing			PFLUSH <fc>,#<mask> (fc is in SFC or DFC register)		0	0	20	0	0	0	22	0	2	0	checked in PDF
+11-60	11.7.2	MMU Instruction Timing		*	PFLUSH <fc>,#<mask>,<ea> (fc is immediate or data register)		0	0	16	0	0	0	18	0	2	0	checked in PDF
+11-60	11.7.2	MMU Instruction Timing		*	PFLUSH <fc>,#<mask>,<ea> (fc is in SFC or DFC register)		0	0	20	0	0	0	22	0	2	0	checked in PDF
+11-60	11.7.2	MMU Instruction Timing		**	PLOAD[R:W] <fc>,<ea> (fc is immediate or data register)		0	0	8	0	0	0	10	0	2	0	checked in PDF
+11-60	11.7.2	MMU Instruction Timing		**	PLOAD[R:W] <fc>,<ea> (fc is in SFC or DFC register)		0	0	12	0	0	0	14	0	2	0	checked in PDF
+11-60	11.7.2	MMU Instruction Timing		* ***	PTEST[R:W] <fc>,<ea>,#6		0	0	88	12	0	0	88	12	1	0	checked in PDF
+11-60	11.7.2	MMU Instruction Timing		*	PTEST[R:W] <fc>,<ea>,#0		0	0	22	0	0	0	22	0	1	0	checked in PDF
 11-60	11.7.2	MMU Instruction Timing			#legend												Marks are printed after the instruction on this page. NOTES: 1. Attempt to load invalid root pointer. 2. Translation enabled. 3. Number is maximum, assuming valid page size but TIx fields do not add up to 32. Translation enabled. 4. Translation disabled. * Add the appropriate effective address calculation time. ** Add the appropriate effective address calculation time and the table search time. *** Number given is the maximum for a six-level table (FC lookup, a, b, c, and d levels with indirect level, all long descriptors).
