@@ -58,7 +58,7 @@ private:
     uint32_t physical_[2] = {}; // of the operand in progress, on its first and second page
     uint8_t firstPart_ = 0;     // its bytes on the first one
     // Access errors (src/m68040_fault.inc). Used only within one step
-    enum : uint8_t { ATC_FAULT = 1, SECOND_PAGE = 2, ONLY_CHECKED = 4 }; // ONLY_CHECKED: no write yet
+    enum : uint8_t { ATC_FAULT = 1, SECOND_PAGE = 2, ONLY_CHECKED = 4, LOCKED = 8 }; // ONLY_CHECKED: no write yet
     struct Access { // an operand, for the access error frame
         uint32_t addr, value;
         uint8_t size, fc; // size in bytes

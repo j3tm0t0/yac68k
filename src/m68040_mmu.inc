@@ -99,7 +99,8 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables040(uint32_t la, int fc, 
         d |= mmu040::U | mmu040::M;
         if (!tryWrite040(at, d, 4, FC_SUPER_DATA, true)) return 0;
     } else if (!(d & mmu040::U)) {
-        // A locked read-modify-write (UM40 3-21), in the lock of TAS, CAS or CAS2 if there is one
+        // A locked read-modify-write (UM40 3-21). In CAS2 the lock can be there already, if one of its operands took
+        // the place of the other in the ATC
         const bool lock = !busLocked_;
         if (lock) bus_->busLock(true);
         const bool ok = walkRead040(at, d) && tryWrite040(at, d | mmu040::U, 4, FC_SUPER_DATA, true);
@@ -208,6 +209,14 @@ template <int MODEL> void Core<MODEL>::writeRestartTranslated040() {
     const int rest = a.size - u.firstPart_;
     writeRest040(u.physical_[0], a.value >> (8 * rest), u.firstPart_, a.fc, true);
     writeRest040(u.physical_[1], a.value, rest, a.fc, true);
+}
+
+// An operand of TAS, CAS or CAS2 before the bus is locked: every page that the instruction touches has to be writable
+// before its first read (UM40 8-28), and of a table search only the read-modify-write is locked (UM40 3-21)
+template <int MODEL> void Core<MODEL>::checkLocked040(uint32_t addr, int size) {
+    if (!translate040_) return;
+    noteAccess040(addr, size, 0, fcData(), false);
+    if (const uint8_t why = locate040(addr, size, fcData(), true)) atcFault040(why | M68040Unit::LOCKED);
 }
 
 // Before FSAVE writes its first long word: the pages of all n have to be there (UM40 7-38). No write-back

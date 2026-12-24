@@ -402,9 +402,9 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     uint32_t addr = ea<1>(mode, reg);
     if (MODEL >= 1) idle(noFetchIdle(mode)); // 68010: 14(2/1) and the "no fetch" address calculation (Table 9-9)
     cycles_ += 4;
-    if (MODEL >= 2) lockBus(true); // 68020: a read-modify-write cycle with RMC (UM 5-39, Figure 5-30)
     const uint32_t la = addr;
     if (MODEL == 4) addr = tasTranslate040(la); // src/m68040_fault.inc
+    if (MODEL >= 2) lockBus(true); // 68020: a read-modify-write cycle with RMC (UM 5-39, Figure 5-30)
     if (MODEL >= 2) tasWaits(addr, false);
     uint8_t v = bus_->tasRead(addr & busMask(), fcData());
     logic<1>(v);
@@ -1073,10 +1073,12 @@ template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
     opIllegal(op);
 }
 template <int MODEL> void Core<MODEL>::opLineA(uint16_t) {
+    pageEnd040();
     noTrace_ = true;
     exception(10, pc_, 4);
 }
 template <int MODEL> void Core<MODEL>::opLineF(uint16_t) {
+    pageEnd040();
     noTrace_ = true;
     exception(11, pc_, 4);
 }
@@ -1329,6 +1331,7 @@ template <int MODEL> void Core<MODEL>::opChk(uint16_t op) {
     flagN_ = v < 0;
     flagZ_ = v == 0;
     flagV_ = flagC_ = 0;
+    if (v > bound || v < 0) pageEnd040();
     if (v > bound) { // the upper bound is compared first
         exception(6, pc_ + 2, 8);
         return;

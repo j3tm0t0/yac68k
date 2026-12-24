@@ -310,6 +310,7 @@ public:
     }
     void needWord040(uint32_t addr);
     void needOpcode040();
+    void pageEnd040();
     void forgetFetch040() {
         if (!failedFetch_) return;
         failedFetch_ = 0;
@@ -330,6 +331,7 @@ public:
     YAC68K_NOINLINE bool fetchSlow040(uint32_t addr, int fc);
     YAC68K_NOINLINE void writeRestartTranslated040();
     void checkFrame040(uint32_t addr, int n);
+    void checkLocked040(uint32_t addr, int size);
     static uint32_t transfer040(const M68040Unit::Access& a);
     void accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const M68040Unit::Access& a,
                         const M68040Unit::Access* w1, const M68040Unit::Access* w3);

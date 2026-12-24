@@ -1301,8 +1301,8 @@
 @ m68040/model_test
 
 [MC68040 access error: PC of the next instruction after a failed read]
-- uint32_t flags = busLocked_ ? SSW_LK : 0, ea = 0, pc = frameInstr_;
-+ uint32_t flags = busLocked_ ? SSW_LK : 0, ea = 0, pc = pc_;
+- uint32_t flags = busLocked_ || (u.access_.why & M68040Unit::LOCKED) ? SSW_LK : 0, ea = 0, pc = frameInstr_;
++ uint32_t flags = busLocked_ || (u.access_.why & M68040Unit::LOCKED) ? SSW_LK : 0, ea = 0, pc = pc_;
 @ m68040/access_error_test
 
 [MC68040 access error: An is not restored]
@@ -1357,8 +1357,8 @@
 @ m68040/access_error_test
 
 [MC68040 access error: LK is not set for a failed read]
-- uint32_t flags = busLocked_ ? SSW_LK : 0, ea = 0,
-+ uint32_t flags = 0, ea = 0,
+- uint32_t flags = busLocked_ || (u.access_.why & M68040Unit::LOCKED) ? SSW_LK : 0,
++ uint32_t flags = 0,
 @ m68040/access_error_test
 
 [MC68040 access error: the bus stays locked]
