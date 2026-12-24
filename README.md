@@ -2,9 +2,9 @@
 
 A cycle-counting MC68000 CPU core in C++11, for use in emulators. MIT license.
 
-Status: 1.1: the MC68000; the MC68010 ([docs/m68010.md](docs/m68010.md)), in a build with `YAC68K_WITH_68010` (off
-by default); the MC68881 and MC68882 as a memory-mapped peripheral ([docs/fpu.md](docs/fpu.md)). The 68020, and on
-`main` after 1.1 the 68030, 68040 and 68060, are in the sources, off by default, and in progress: outside the rules until a
+Status: 1.1: the MC68000; the MC68010 ([docs/m68010.md](docs/m68010.md)), in a build with `YAC68K_WITH_68010` (off by
+default); the MC68881 and MC68882 as a memory-mapped peripheral ([docs/fpu.md](docs/fpu.md)). The 68020, and on `main`
+after 1.1 the 68030, 68040 and 68060, are in the sources, off by default, and in progress: outside the rules until a
 release declares them complete ([CPU model](#cpu-model)). The API follows the rules in
 [docs/compatibility.md](docs/compatibility.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 

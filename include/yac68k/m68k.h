@@ -250,8 +250,8 @@ struct CpuState {
     uint32_t vbr, sfc, dfc;
     // Since version 5: the 68020 and later models. Value-initialized (0 / false) for the others, and loadState()
     // rejects other values for them: SR bits T0 and M, the supervisor SP that mflag does not select (ISP if mflag, else
-    // MSP), CACR (the bits that the model keeps: ControlRegisters::cacr) and CAAR. The 68060 has no T0, no second supervisor SP
-    // and no CAAR: t0flag, otherSsp and caar are 0 there
+    // MSP), CACR (the bits that the model keeps: ControlRegisters::cacr) and CAAR. The 68060 has no T0, no second
+    // supervisor SP and no CAAR: t0flag, otherSsp and caar are 0 there
     bool t0flag, mflag;
     uint32_t otherSsp;
     uint32_t cacr, caar;
