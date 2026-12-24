@@ -216,7 +216,9 @@
 
 [Privilege violation: is traced]
 - noTrace_ = true;
+- if (FAULT020) dropRerun020();
 - exception(8, pc_, 4);
++ if (FAULT020) dropRerun020();
 + exception(8, pc_, 4);
 
 [STOP: an exception does not end it]
@@ -1553,10 +1555,10 @@
 
 
 [68030: a prefetch counts as a data cycle in its time]
-- if (store) c.valid &= ~((uint64_t)1 << c.slot(addr));
 - t020_.fetching = true;
-+ if (store) c.valid &= ~((uint64_t)1 << c.slot(addr));
+- fetchLa_ = addr;
 + t020_.fetching = MODEL == 2;
++ fetchLa_ = addr;
 @ m68030/model_test
 
 
@@ -2105,16 +2107,16 @@
 - const uint32_t v = readCycles<4, true, true, false>(addr, fc);
 - t020_.fetching = false;
 - t020_.fetchLongs++;
-- if (fill) {
+- return v;
 + const uint32_t v = readCycles<4, true, true, false>(addr, fc);
 + t020_.fetchLongs++;
-+ if (fill) {
++ return v;
 @ m68030/icache_test
 
 [68030: a fill counts as a data cycle in its time]
-- if (fill) c.valid &= ~(cbreq ? (uint64_t)0xf << (c.slot(addr) & ~3) : (uint64_t)1 << c.slot(addr));
 - t020_.fetching = true;
-+ if (fill) c.valid &= ~(cbreq ? (uint64_t)0xf << (c.slot(addr) & ~3) : (uint64_t)1 << c.slot(addr));
+- fetchLa_ = addr;
++ fetchLa_ = addr;
 @ m68030/icache_test
 
 [68030: a PMMU instruction from the cache takes no time]
@@ -2392,8 +2394,8 @@
 @ m68030/dcache_test
 
 [68030: the read of CAS hits in the data cache]
-- if (!busLocked_ && c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) return (c.data[s] >> shift) & mask;
-+ if (c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) return (c.data[s] >> shift) & mask;
+- if (!busLocked_ && c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) {
++ if (c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) {
 @ m68030/dcache_test
 
 [68030: the data cache fills while frozen]
@@ -3720,7 +3722,9 @@
 
 [MC68040 MMU: ILLEGAL at the end of a page]
 - pageEnd040();
+- if (FAULT020) dropRerun020();
 - exception(4, pc_, 4);
++ if (FAULT020) dropRerun020();
 + exception(4, pc_, 4);
 @ m68040/mmu_test
 
@@ -4731,8 +4735,10 @@
 @ m68030/dcache_test
 
 [68030 burst: the second part of an operand is read again after CIIN]
-- if (kept) part = held >> (8 * (4 - n));
-+ if (false) part = held >> (8 * (4 - n));
+- if (kept) {
+- part = held >> (8 * (4 - n));
++ if (false) {
++ part = held >> (8 * (4 - n));
 @ m68030/dcache_test
 
 [68030 burst: data fills ignore DBE]
