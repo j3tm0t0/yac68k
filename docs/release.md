@@ -27,6 +27,17 @@ How to release a version. The version rules are in [compatibility.md](compatibil
    Do not move a tag after it is pushed. If it is wrong, release a new patch version.
 7. Make a GitHub release from the tag, with the changelog part of that version as the text.
 
+### From a release branch
+
+When `main` already has changes that should not be in the version, the version can be released from a branch made
+from an earlier commit of `main`. The pull request of step 2 is then opened from that branch, and steps 3 to 6 change:
+
+- The tag goes on the head of the branch, after `ci-ok` and `baremetal-ok` have passed on that head in the pull
+  request, and after the full mutation run of step 2 has ended with `PASS` on the same `src/`, `include/` and `tests/`.
+  Step 5 uses that head as `GIT_TAG`.
+- The branch is merged into `main` after the tag. The changelog entries of what `main` had and the version does not
+  stay under "Unreleased", above the heading of the version.
+
 ## Where the version is
 
 `project(yac68k VERSION ...)` in `CMakeLists.txt` is the only place the build reads. The other places are text and

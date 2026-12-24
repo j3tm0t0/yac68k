@@ -81,7 +81,7 @@ peripheral. The 68020 and 68EC020 are in progress: they, and the API that only t
   primitives, frame $9 and its RTE. Without an answer to the first access they stay the line F exception. A busy
   coprocessor makes `step()` return between two reads of its response. `CpuState` version 5 adds `copState`,
   `copInterrupts`, `copOp`, `copIrc`, `copInternal`, `copFormat`, `copPc` and `copEa` for that; the 68020 is not complete, so
-  these fields may still change. `sizeof(Cpu)` grows by 16 bytes (#44).
+  these fields may still change, in a later `VERSION`. `sizeof(Cpu)` grows by 16 bytes (#44).
 - `docs/compatibility.md` has a section "In progress": the 68020 and 68EC020, and what only they use.
 
 ### Emulated behaviour

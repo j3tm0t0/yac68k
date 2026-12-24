@@ -27,10 +27,10 @@ set(YAC68K_SETJMP_HEADER "" CACHE STRING "Header for setjmp/longjmp, e.g. <my_se
 if(YAC68K_SETJMP_HEADER)
   target_compile_definitions(yac68k PUBLIC "YAC68K_SETJMP_HEADER=${YAC68K_SETJMP_HEADER}")
 endif()
-# CPU models besides the MC68000 (README, "CPU model"). Off by default: they are not finished. Each model adds its
-# code and a 128 KB opcode table (.bss); the 68020 and the 68EC020 share one. PUBLIC: code that links yac68k sees the
-# same macro. A build from the plain source lists (yac68k.mk, yac68k.cmake) has the 68000 only, unless
-# YAC68K_WITH_68010 or YAC68K_WITH_68020 is defined.
+# CPU models besides the MC68000 (README, "CPU model"). Off by default. The 68010 is complete; the 68020 and 68EC020
+# are in progress (docs/compatibility.md, "In progress"). Each model adds its code and a 128 KB opcode table (.bss);
+# the 68020 and the 68EC020 share one. PUBLIC: code that links yac68k sees the same macro. A build from the plain
+# source lists (yac68k.mk, yac68k.cmake) has the 68000 only, unless YAC68K_WITH_68010 or YAC68K_WITH_68020 is defined.
 option(YAC68K_WITH_68010 "Include the MC68010 (Cpu::setModel(m68k::Model::M68010))" OFF)
 if(YAC68K_WITH_68010)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68010)
