@@ -1569,6 +1569,11 @@
 + if ((op & 0xff00) == 0xf400) return
 @ m68040/model_test
 
+[68040: FRESTORE has no (An)+]
+- case 5: return eaOk(op, EA_CTRL | EA_PI) ? &C::template thunk<&C::opFrestore040> : nullptr;
++ case 5: return eaOk(op, EA_CTRL) ? &C::template thunk<&C::opFrestore040> : nullptr;
+@ m68040/model_test
+
 [68040: setMmu040Registers() accepts any bit of the root pointers]
 - if ((r.tc & ~TC040_BITS) != 0 || ((r.urp | r.srp) & ~RP040_BITS) != 0) return false;
 + if ((r.tc & ~TC040_BITS) != 0) return false;
@@ -2006,3 +2011,307 @@
 - int fc = prog && MODEL != 4 ? fcProg() : fcData();
 + int fc = prog ? fcProg() : fcData();
 @ m68040/access_error_test
+
+# The address translation of the MC68040
+
+[MC68040 MMU: the second transparent translation register comes first]
+- {program ? m.itt0 : m.dtt0, program ? m.itt1 : m.dtt1};
++ {program ? m.itt1 : m.dtt1, program ? m.itt0 : m.dtt0};
+@ m68040/mmu_test
+
+[MC68040 MMU: instructions use the data registers for transparent translation]
+- {program ? m.itt0 : m.dtt0, program ? m.itt1 : m.dtt1};
++ {m.dtt0, m.dtt1};
+@ m68040/mmu_test
+
+[MC68040 MMU: the mask of a TTR has no effect]
+- if (!(t & TT040_E) || (((t ^ la) >> 24) & ~(t >> 16) & 0xff)) continue;
++ if (!(t & TT040_E) || (((t ^ la) >> 24) & 0xff)) continue;
+@ m68040/mmu_test
+
+[MC68040 MMU: the S field of a TTR has no effect]
+- if (!(t & 0x4000) && ((t >> 13) & 1) != (uint32_t)(fc >> 2)) continue;
+@ m68040/mmu_test
+
+[MC68040 MMU: W of a TTR has no effect]
+- return !(write && (t & mmu040::W));
++ return true;
+@ m68040/mmu_test
+
+[MC68040 MMU: TTRs only with TC.E]
+- const bool program = (fc & 3) == 2;
++ if (!(m.tc & TC040_E)) return 0;
++ const bool program = (fc & 3) == 2;
+@ m68040/mmu_test
+
+[MC68040 MMU: fetches look for their entry in the data ATC]
+- if (u.atcTag_[unit][i] == key) return i;
++ if (u.atcTag_[0][i] == key) return i;
+@ m68040/mmu_test
+
+[MC68040 MMU: user and supervisor share entries]
+- return (la & (0u - pageSize040())) | (uint32_t)(fc >> 2) << 1 | 1;
++ return (la & (0u - pageSize040())) | 1;
+@ m68040/mmu_test
+
+[MC68040 MMU: a full set is used before an invalid entry]
+- return invalid >= 0 ? invalid : set + u.atcCounter_[unit];
++ return set + u.atcCounter_[unit];
+@ m68040/mmu_test
+
+[MC68040 MMU: a write does not look at M of the entry]
+- if (!hit || (write && (d & (mmu040::R | mmu040::W | mmu040::M)) == mmu040::R && !denied))
++ if (!hit)
+@ m68040/mmu_test
+
+[MC68040 MMU: a write to a protected page searches again]
+- (d & (mmu040::R | mmu040::W | mmu040::M)) == mmu040::R && !denied
++ (d & (mmu040::R | mmu040::M)) == mmu040::R && !denied
+@ m68040/mmu_test
+
+[MC68040 MMU: a denied write searches again]
+- (d & (mmu040::R | mmu040::W | mmu040::M)) == mmu040::R && !denied
++ (d & (mmu040::R | mmu040::W | mmu040::M)) == mmu040::R
+@ m68040/mmu_test
+
+[MC68040 MMU: S has no effect]
+- if (!(d & mmu040::R) || ((d & mmu040::S) && !(fc & 4)) || (write && (d & mmu040::W))) return false;
++ if (!(d & mmu040::R) || (write && (d & mmu040::W))) return false;
+@ m68040/mmu_test
+
+[MC68040 MMU: W has no effect]
+- if (!(d & mmu040::R) || ((d & mmu040::S) && !(fc & 4)) || (write && (d & mmu040::W))) return false;
++ if (!(d & mmu040::R) || ((d & mmu040::S) && !(fc & 4))) return false;
+@ m68040/mmu_test
+
+[MC68040 MMU: 8 KB: bit 12 comes from the descriptor]
+- pa = (d & ~offset) | (la & offset);
++ pa = (d & ~0xfffu) | (la & 0xfff);
+@ m68040/mmu_test
+
+[MC68040 MMU: one root pointer]
+- uint32_t table = fc & 4 ? m.srp : m.urp,
++ uint32_t table = m.srp,
+@ m68040/mmu_test
+
+[MC68040 MMU: U of a table descriptor is not written after a bus error]
+- if (used && !tryWrite040(usedAt, used, 4, FC_SUPER_DATA, true)) ok = false;
++ if (used && ok && !tryWrite040(usedAt, used, 4, FC_SUPER_DATA, true)) ok = false;
+@ m68040/mmu_test
+
+[MC68040 MMU: a bus error in the write of U is ignored]
+- if (used && !tryWrite040(usedAt, used, 4, FC_SUPER_DATA, true)) ok = false;
++ if (used) tryWrite040(usedAt, used, 4, FC_SUPER_DATA, true);
+@ m68040/mmu_test
+
+[MC68040 MMU: UDT 1 is resident]
+- if (!(d & mmu040::TABLE)) return wp;
++ if (!(d & 3)) return wp;
+@ m68040/mmu_test
+
+[MC68040 MMU: W of the tables has no effect]
+- wp |= d & mmu040::W;
+- if (!(d & mmu040::U)) {
++ if (!(d & mmu040::U)) {
+@ m68040/mmu_test
+
+[MC68040 MMU: the page table of 8 KB pages is 256 bytes aligned]
+- large ? 0xffffff80u : 0xffffff00u
++ 0xffffff00u
+@ m68040/mmu_test
+
+[MC68040 MMU: a second indirect descriptor is followed]
+- if ((d & mmu040::TYPE) == mmu040::INDIRECT) {
++ while ((d & mmu040::TYPE) == mmu040::INDIRECT) {
+@ m68040/mmu_test
+
+[MC68040 MMU: M is set on a protected page]
+- if (write && !wp && !denied && !(d & mmu040::M)) {
++ if (write && !denied && !(d & mmu040::M)) {
+@ m68040/mmu_test
+
+[MC68040 MMU: M is set for a denied write]
+- if (write && !wp && !denied && !(d & mmu040::M)) {
++ if (write && !wp && !(d & mmu040::M)) {
+@ m68040/mmu_test
+
+[MC68040 MMU: M is set without U]
+- d |= mmu040::U | mmu040::M;
++ d |= mmu040::M;
+@ m68040/mmu_test
+
+[MC68040 MMU: U of a page is set without a lock]
+- if (lock) bus_->busLock(true);
+@ m68040/mmu_test
+
+[MC68040 MMU: the second page is the one after the first]
+- return translate040(addr + room, fc, write, u.physical_[1]) ? 0 :
++ return (u.physical_[1] = u.physical_[0] + room, true) ? 0 :
+@ m68040/mmu_test
+
+[MC68040 MMU: MA is not set]
+- M68040Unit::ATC_FAULT | M68040Unit::SECOND_PAGE;
+- }
++ M68040Unit::ATC_FAULT;
++ }
+@ m68040/mmu_test
+
+[MC68040 MMU: FSAVE looks at its first page only]
+- if (i > 0 && !(((a - 1) ^ (a + 3)) & page)) continue;
++ if (i > 0) continue;
+@ m68040/mmu_test
+
+[MC68040 MMU: the frame lists the first long word of FSAVE]
+- !(u.access_.why & M68040Unit::ONLY_CHECKED) &&
+@ m68040/mmu_test
+
+[MC68040 MMU: setMmu040Registers() keeps the ATCs]
+- unit040_->flushAtcs();
+- updateTranslate040();
++ updateTranslate040();
+@ m68040/mmu_test
+
+[MC68040 MMU: an ATC fault of a fetch has no ATC bit]
+- if (failedFetchAtc_) unit040_->access_.why = M68040Unit::ATC_FAULT;
+@ m68040/mmu_test
+
+[MC68040 MMU: no new fetch after MOVEC to TC]
+- if ((ext & 0xfff) >= 0x003 && (ext & 0xfff) <= 0x007) return refetch();
+@ m68040/mmu_test
+
+[MC68040 MMU: loadState() forgets that a fetch had an ATC fault]
+- failedFetchAtc_ = v5 && s.failedFetchAtc;
+@ m68040/mmu_test
+
+[MC68040 MMU: the pages of TAS, CAS and CAS2 are checked for a read]
+- if (const uint8_t why = locate040(addr, size, fcData(), true)) atcFault040(why | M68040Unit::LOCKED);
++ if (const uint8_t why = locate040(addr, size, fcData(), false)) atcFault040(why | M68040Unit::LOCKED);
+@ m68040/mmu_test
+
+[MC68040 MMU: no LK in the frame of TAS, CAS and CAS2]
+- atcFault040(why | M68040Unit::LOCKED);
++ atcFault040(why);
+@ m68040/mmu_test
+
+[MC68040 MMU: CAS2 reads the first operand before it looks at the second]
+- checkLocked040(a2, S);
+@ m68040/mmu_test
+
+[MC68040 MMU: a bus error replaces the exception of the last word of a page]
+- if (MODEL == 4 && failedFetchAtc_) needWord040(failedFetch_);
++ if (MODEL == 4 && failedFetch_) needWord040(failedFetch_);
+@ m68040/mmu_test
+
+[MC68040 MMU: ILLEGAL at the end of a page]
+- pageEnd040();
+- exception(4, pc_, 4);
++ exception(4, pc_, 4);
+@ m68040/mmu_test
+
+[MC68040 MMU: FSIN at the end of a page]
+- if (c.transfer == fpu::kUnimplemented) pageEnd040();
+@ m68040/mmu_test
+
+[MC68040 MMU: CHK.W at the end of a page]
+- if (v > bound || v < 0) pageEnd040();
+@ m68040/mmu_test
+
+[MC68040 MMU: PFLUSH leaves the ATC for instructions]
+- for (int unit = 0; unit < 2; unit++)
+- for (int i = 0; i < 64; i++)
++ for (int unit = 0; unit < 1; unit++)
++ for (int i = 0; i < 64; i++)
+@ m68040/mmu_test
+
+[MC68040 MMU: PFLUSHN flushes global entries]
+- if ((all || u.atcTag_[unit][i] == key) && (global || !(u.atcData_[unit][i] & mmu040::G)))
++ if (all || u.atcTag_[unit][i] == key)
+@ m68040/mmu_test
+
+[MC68040 MMU: PFLUSH leaves global entries]
+- if ((all || u.atcTag_[unit][i] == key) && (global || !(u.atcData_[unit][i] & mmu040::G)))
++ if ((all || u.atcTag_[unit][i] == key) && !(u.atcData_[unit][i] & mmu040::G))
+@ m68040/mmu_test
+
+[MC68040 MMU: PFLUSH (An) flushes all entries]
+- if ((all || u.atcTag_[unit][i] == key) && (global || !(u.atcData_[unit][i] & mmu040::G)))
++ if (global || !(u.atcData_[unit][i] & mmu040::G))
+@ m68040/mmu_test
+
+[MC68040 MMU: PFLUSH uses SFC]
+- atcTag040(a_[op & 7], dfc_);
++ atcTag040(a_[op & 7], sfc_);
+@ m68040/mmu_test
+
+[MC68040 MMU: PFLUSHA needs a function code]
+- if (all || (dfc_ & 3) == 1 || (dfc_ & 3) == 2) {
++ if ((dfc_ & 3) == 1 || (dfc_ & 3) == 2) {
+@ m68040/mmu_test
+
+[MC68040 MMU: PFLUSH (An) with an undefined function code]
+- if (all || (dfc_ & 3) == 1 || (dfc_ & 3) == 2) {
++ {
+@ m68040/mmu_test
+
+[MC68040 MMU: PTEST uses SFC]
+- const int fc = dfc_, unit = (fc & 3) - 1;
++ const int fc = sfc_, unit = (fc & 3) - 1;
+@ m68040/mmu_test
+
+[MC68040 MMU: PTEST always takes A0]
+- const uint32_t la = a_[op & 7];
++ const uint32_t la = a_[0];
+@ m68040/mmu_test
+
+[MC68040 MMU: PTESTW searches for a read]
+- loadAtc040(i, la, fc, !(op & 0x20));
++ loadAtc040(i, la, fc, false);
+@ m68040/mmu_test
+
+[MC68040 MMU: PTESTR searches for a write]
+- loadAtc040(i, la, fc, !(op & 0x20));
++ loadAtc040(i, la, fc, true);
+@ m68040/mmu_test
+
+[MC68040 MMU: PTEST of a transparent address keeps the entry]
+- if (hit) {
++ if (hit && !transparent) {
+@ m68040/mmu_test
+
+[MC68040 MMU: PTEST with E = 0 leaves the MMUSR]
+- u.mmu_.mmusr = 0;
+@ m68040/mmu_test
+
+[MC68040 MMU: PTEST of a transparent address does not set R]
+- transparent ? mmu040::T | mmu040::R :
++ transparent ? +mmu040::T :
+@ m68040/mmu_test
+
+[MC68040 MMU: a bus error in the read of an indirect page descriptor is no B]
+- if (!walkRead040(at, d)) return mmu040::B;
++ if (!walkRead040(at, d)) return 0;
+@ m68040/mmu_test
+
+[MC68040 MMU: G is not in the entry]
+- KEPT = 0x7f0
++ KEPT = 0x3f0
+@ m68040/mmu_test
+
+[MC68040 MMU: MOVES with function code 7 is translated]
+- const int space = fc & 3;
++ if (fc == 7) fc = 5;
++ const int space = fc & 3;
+@ m68040/mmu_test
+
+[MC68040 MMU: CAS2 looks at its first operand after the lock]
+- checkLocked040(a1, S);
+@ m68040/mmu_test
+
+[MC68040 MMU: no new fetch after MOVEC to a root pointer]
+- if ((ext & 0xfff) == 0x806 || (ext & 0xfff) == 0x807) return refetch();
+@ m68040/mmu_test
+
+[MC68040 MMU: setRegisters() keeps that a fetch had an ATC fault]
+- failedFetch_ = 0, failedFetchAtc_ = false;
++ failedFetch_ = 0;
+@ m68040/mmu_test
