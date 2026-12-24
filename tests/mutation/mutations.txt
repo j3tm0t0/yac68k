@@ -1662,8 +1662,13 @@
 @ m68020/timing_test
 
 [68020 clocks: DBcc that does not branch takes the time of a branch]
-- return sel == SEL_DBCC && flow_;
-+ return sel == SEL_DBCC;
+- if (sel == SEL_DBCC && flow_) {
++ if (sel == SEL_DBCC) {
+@ m68020/timing_test
+
+[68020 clocks: a long immediate takes the kind of a word immediate in the usual path]
+- const int k = eaSelKinds020[(sel - 1) & 1][op & 63];
++ const int k = eaSelKinds020[0][op & 63];
 @ m68020/timing_test
 
 [68020 clocks: an indexed mode takes the time of (d8,An,Xn) in the usual path]

@@ -469,37 +469,31 @@ template <int MODEL> int Core<MODEL>::eaKind020(int f, int slot, bool immLong) c
 
 static inline bool indexedMode020(int f) { return eaKinds020[f & 63] == EK_IX8; }
 
-// quickTime020(): an entry's selector (bits 63-56 of timeEntry_) names the effective address table of its row's footnote, with the
-// size of its immediates: 1 + ((footnote - 1) * 2 + T_IMM_L) * 2 + T_IMM_EA, 0 for none. Each has its kinds by bits 5-0
-// (EK_IX8: indexed, found by rowTime020()) and its cells. The other selectors: MOVE (.W / .L immediate), Bcc, DBcc
-// and the others, which rowTime020() finds
+// quickTime020(): an entry's selector (bits 63-56 of timeEntry_) names the effective address table of its row's
+// footnote, with the size of its immediates: 1 + ((footnote - 1) * 2 + T_IMM_L) * 2 + T_IMM_EA, 0 for none. Selectors 13
+// to 16 (EA_CALC_IMM) are never made: the rows with that footnote (MOVEM, MOVES, bit fields in memory, CAS) depend on
+// what the instruction did, and take SEL_SLOW. The other selectors: MOVE (.W / .L immediate), Bcc, DBcc and the others,
+// which rowTime020() finds
 enum { SEL_MOVE_W = 21, SEL_MOVE_L, SEL_BCC, SEL_DBCC, SEL_SLOW };
 static constexpr uint64_t SEL_BITS = (uint64_t)0xff << 56; // the selector in an entry (timeEntry_); T020() uses 56 bits
-// The kinds by bits 5-0 for each selector: none (the cell of noEa020, 0), then eaKinds020 with a word and with a long
-// immediate, by turns
-#define YAC68K_KINDS020 {\
-      EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN,\
-      EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI,\
-      EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI,\
-      EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_AW, EK_AL, EK_DI, EK_IX8, EK_IMMW, EK_IMMW,\
-      EK_IMMW, EK_IMMW}
-#define YAC68K_KINDSL020 {\
-      EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN,\
-      EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI,\
-      EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI,\
-      EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_AW, EK_AL, EK_DI, EK_IX8, EK_IMML, EK_IMML,\
-      EK_IMML, EK_IMML}
-static const uint8_t eaSelKinds020[21][64] = {{}, YAC68K_KINDS020, YAC68K_KINDSL020, YAC68K_KINDS020, YAC68K_KINDSL020,
-    YAC68K_KINDS020, YAC68K_KINDSL020, YAC68K_KINDS020, YAC68K_KINDSL020, YAC68K_KINDS020, YAC68K_KINDSL020,
-    YAC68K_KINDS020, YAC68K_KINDSL020, YAC68K_KINDS020, YAC68K_KINDSL020, YAC68K_KINDS020, YAC68K_KINDSL020,
-    YAC68K_KINDS020, YAC68K_KINDSL020, YAC68K_KINDS020, YAC68K_KINDSL020};
-#undef YAC68K_KINDS020
-#undef YAC68K_KINDSL020
-#define YAC68K_SEL020(t) t[0], t[0], t[1], t[1]
+// The kinds by bits 5-0, with a word and with a long immediate as the effective address (T_IMM_EA: bit 0 of the
+// selector - 1); EK_IX8, an indexed mode, is found by rowTime020()
+static const uint8_t eaSelKinds020[2][64] = {
+    {EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN,
+     EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI,
+     EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI,
+     EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_AW, EK_AL, EK_DI, EK_IX8, EK_IMMW, EK_IMMW,
+     EK_IMMW, EK_IMMW},
+    {EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_DN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN, EK_AN,
+     EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_AI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI, EK_PI,
+     EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_PD, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI, EK_DI,
+     EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_IX8, EK_AW, EK_AL, EK_DI, EK_IX8, EK_IMML, EK_IMML,
+     EK_IMML, EK_IMML}};
+// The cells by selector (as eaTables020, named directly so that the table needs no constructor at run time)
 static const uint64_t* const eaSelCells020[21] = {
-    noEa020, YAC68K_SEL020(eaTables020[EA_FETCH]), YAC68K_SEL020(eaTables020[EA_FETCH_IMM]),
-    YAC68K_SEL020(eaTables020[EA_CALC]), YAC68K_SEL020(eaTables020[EA_CALC_IMM]), YAC68K_SEL020(eaTables020[EA_JUMP])};
-#undef YAC68K_SEL020
+    noEa020,      fetchEa020,   fetchEa020,   fetchEa020,   fetchEa020,  fetchImmW020, fetchImmW020,
+    fetchImmL020, fetchImmL020, calcEa020,    calcEa020,    calcEa020,   calcEa020,    calcImmW020,
+    calcImmW020,  calcImmL020,  calcImmL020,  jumpEa020,    jumpEa020,   jumpEa020,    jumpEa020};
 static_assert(EA_FETCH == 1 && EA_JUMP == 5, "the selectors follow the footnotes");
 // MOVE: the row of move020 by the source's bits 5-0 (mode, register; with a word or a long immediate), the column by
 // the destination's bits 11-6 (register, mode); NO for an indexed mode. Rows: Rn 0, #<data>.B/W 1, #<data>.L 2, (An)
@@ -537,7 +531,7 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::quickTime020(uint16_
         return true;
     }
     if (sel < SEL_MOVE_W) {
-        const int k = eaSelKinds020[sel][op & 63];
+        const int k = eaSelKinds020[(sel - 1) & 1][op & 63];
         v = (w & ~SEL_BITS) + eaSelCells020[sel][k];
         return k != EK_IX8;
     }
@@ -552,8 +546,11 @@ template <int MODEL> YAC68K_ALWAYS_INLINE bool Core<MODEL>::quickTime020(uint16_
         v = instr020[flow_ ? R_BCC_TAKEN : d == 0 ? R_BCC_W_NOT_TAKEN : d == 0xff ? R_BCC_L_NOT_TAKEN : R_BCC_B_NOT_TAKEN];
         return true;
     }
-    v = instr020[R_DBCC_CC_FALSE_COUNT_NOT_EXPIRED];
-    return sel == SEL_DBCC && flow_;
+    if (sel == SEL_DBCC && flow_) { // the condition false and the count not expired: it branched
+        v = instr020[R_DBCC_CC_FALSE_COUNT_NOT_EXPIRED];
+        return true;
+    }
+    return false; // a DBcc that did not branch, and SEL_SLOW
 }
 
 // For quickTime020(): the time of the row of an entry, and how the end of its instructions finds their time

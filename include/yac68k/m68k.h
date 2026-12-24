@@ -464,7 +464,8 @@ public:
         int16_t row = -1;                         // the row of an interrupt or trace unit, or -1
         uint8_t ixCount = 0;   // the indexed modes used (ixKind)
         uint8_t carryNext = 0; // the overlap that the unit leaves: 1 + the wait states if its last data cycle is a write
-        bool special = false;  // exc, row or bkpt is set
+        bool special = false;  // exc, row or bkpt is set: whoever sets one sets this too, or endInstr020() takes
+                               // the quick path (quickTime020()) and the unit loses that time
         bool bkpt = false;     // BKPT runs the instruction that its acknowledge cycle gave
         bool fetching = false; // a prefetch is on the Bus
         bool counting = false; // a unit is running
