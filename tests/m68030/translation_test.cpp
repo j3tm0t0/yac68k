@@ -294,6 +294,17 @@ void transparentTranslation() {
         same("TAS and RWM", r.run({0x4ad0}),
              {LOCK, call("tasr", pa, 0, 5), call("tasw", pa, 0x80, 5), UNLOCK});
     }
+    // The same for CAS, whose cycles are the ordinary read and write inside the lock: its write cycle is part of the
+    // read-modify-write, so R/W = 0 (writes) with RWM = 0 does not match it either
+    for (uint32_t tt1 : {0x50008250u, 0x50008050u, 0x50008150u}) {
+        Rig r;
+        CHECK(r.mmu(tc, up, 0x7fff000100000000ull, SYSTEM_TT, tt1), "CAS");
+        r.reg(false, 2, 0);          // Dc: equal to the operand
+        r.reg(false, 3, 0x55667788); // Du
+        r.reg(true, 0, la);
+        const uint32_t pa = (tt1 & 0x100) ? la : moved;
+        same("CAS and RWM", r.run({0x0ed0, 0x00c2}), {LOCK, r32(pa, 0, 5), w32(pa, 0x55667788, 5), UNLOCK});
+    }
 }
 
 // ---- Root pointer with DT = 1: physical = logical + table address; its limit on TIA (UM30 9-53) ----

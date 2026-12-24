@@ -112,8 +112,12 @@ cd build && ctest
   ATC, TAS / CAS / CAS2), each case against a list of Bus calls computed by hand from the User's Manual
 - `m68030_model_comparison_test` (with `YAC68K_WITH_68030`): the same against the reference model, on 20,000 random
   trees with 12 reads and writes each, some with a bus error in the search: the accesses of the search with their
-  values between the lock calls, the bus error or the physical address. The model's options are set to the core's choices; the
-  runs that its other defaults would change are counted, not checked
+  values between the lock calls, the bus error or the physical address. The model's options are set to the core's
+  choices; the runs that its other defaults would change are counted, not checked
+- `m68030_model_access_test` (with `YAC68K_WITH_68030`): the same comparison for the accesses that one does not
+  make: bytes, words, misaligned operands and operands across a page, PS 8 to 15, random TT0 / TT1, MOVES with
+  random SFC / DFC, and TAS, CAS and CAS2 in their bus lock; the bus calls come from the same instruction on a 68030
+  with translation off
 - `m68020_module_test` (with `YAC68K_WITH_68020`): CALLM and RTM, compared with the same model: every option, type,
   register, number of arguments and access status, the module frame, and the accesses to the access level hardware
 - `run_control_test`: `endRun()` from each kind of callback (reads, writes, TAS, `interruptAck()`,

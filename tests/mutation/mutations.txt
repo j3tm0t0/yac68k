@@ -1620,6 +1620,11 @@
 - if (MODEL != 2) return readCycles<4>(addr, fc); // the 68030: its own caches come with M12.7
 @ m68030/state_test
 
+[68030: the write cycle of CAS is not read-modify-write for TTx]
+- if (MODEL == 3 && XLATE) a = translate(a, fc, true, busLocked_);
++ if (MODEL == 3 && XLATE) a = translate(a, fc, true, false);
+@ m68030/translation_test
+
 [68030: loadState() accepts a dialog of coprocessor 0]
 - if (s.model >= Model::M68030 && (s.copOp & 0x0e00) == 0) return false;
 +
