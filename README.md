@@ -865,12 +865,12 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 - Call them outside `step()`, `run()` and `reset()`.
 - The fast page tables and the Bus pointer are not part of the state. Neither are the MMU registers of the 68030 and the
   68040, and a 68040 state loads only into a `Cpu` that has its two objects ([CPU model](#cpu-model)).
-- `saveState()` sets `version` to `m68k::CpuState::VERSION` (6) and `model` to the current model. `loadState()`
-  accepts versions 4 (1.0.0, a 68000 or 68010 state), 5 (1.1.0, also a 68020 or 68EC020 state) and 6; the fields that
-  a later version adds are taken as 0. It returns false and changes nothing if the version is another one, the build does not have the model, or a value is out of range
-  (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc` or `dfc` above 7, CACR bits that the
-  model does not keep, a holding register address with bit 1 set, or a register that the model does not have other
-  than 0). Otherwise it also switches to the model.
+- `saveState()` sets `version` to `m68k::CpuState::VERSION` (6) and `model` to the current model. `loadState()` accepts
+  versions 4 (1.0.0, a 68000 or 68010 state), 5 (1.1.0, also a 68020 or 68EC020 state) and 6; the fields that a later
+  version adds are taken as 0. It returns false and changes nothing if the version is another one, the build does not
+  have the model, or a value is out of range (flags other than 0 or 1, `imask`, `ipl` or `lastIpl` outside 0-7, `sfc`
+  or `dfc` above 7, CACR bits that the model does not keep, a holding register address with bit 1 set, or a register
+  that the model does not have other than 0). Otherwise it also switches to the model.
   The comment on `CpuState` in `yac68k/m68k.h` says how to convert a state of an older version.
   It always clears `inIack` and `inGroup0`, which are only true inside `step()`, `run()` and `reset()`.
 - How you write the struct to a file is up to you. Writing it as raw memory depends on the compiler.
