@@ -1520,15 +1520,25 @@
 @ m68030/model_test
 
 [68030: a table search takes no time]
-- cycles_ += 3;
-- t.carryNext = 0; // the write before it has ended
-+ t.carryNext = 0;
+- cycles_ += (uint64_t)clocks;
+- t.walkClocks030 = 0;
++ t.walkClocks030 = 0;
 @ m68030/translation_test
 
+[68030: the second long word of a descriptor takes the time of the first]
+- const int bus = first ? first : 2, second = two ? rest : bus;
++ const int bus = first ? first : 2, second = bus;
+@ m68030/timing_test
+
+[68030: an indirect long descriptor takes twice its first long word]
+- case WALK_INDIRECT_LONG: clocks = 2 + bus + second; break;
++ case WALK_INDIRECT_LONG: clocks = 2 + 2 * bus; break;
+@ m68030/timing_test
+
 [68030: a write overlaps a table search after it]
-- cycles_ += 3;
-- t.carryNext = 0; // the write before it has ended
-+ cycles_ += 3;
+- case WALK_START_FCL:
+- t.writeWait030 = 0;
++ case WALK_START_FCL:
 @ m68030/translation_test
 
 [68030: a prefetch counts as a data cycle in its time]
@@ -1536,7 +1546,7 @@
 - t020_.fetching = true;
 + if (store) c.valid &= ~((uint64_t)1 << c.slot(addr));
 + t020_.fetching = MODEL == 2;
-@ m68030/model_test
+@ m68030/pmmu_test
 
 [68030: the overlap is not in the state]
 - s.overlap = model_ >= Model::M68020 ? t020_.carry : 0;
@@ -2146,11 +2156,6 @@
 + if (fill) c.valid &= ~(cbreq ? (uint64_t)0xf << (c.slot(addr) & ~3) : (uint64_t)1 << c.slot(addr));
 @ m68030/icache_test
 
-[68030: a PMMU instruction from the cache takes no time]
-- if (total == 0) total = 1; // PFLUSHA, PLOAD and PTEST of the 68030 from the cache
-+
-@ m68030/icache_test
-
 [68030: the 68020's instruction cache when its own is off]
 - const bool on = MODEL == 2 && (cacr_ & 1)
 + const bool on = (cacr_ & 1)
@@ -2222,12 +2227,10 @@
 + status = (uint16_t)(probe.status);
 
 [68030 PTEST: An gets the second long word of a descriptor]
-- if (!walk.read(pa, size, d, lo)) return end.fault(mmu::SR_B);
 - if (probe) probe->last = pa;
-- if ((d & 3) == 0)
-+ if (!walk.read(pa, size, d, lo)) return end.fault(mmu::SR_B);
+- const bool last = ti[x + 1] == 0;
 + if (probe) probe->last = pa + 4;
-+ if ((d & 3) == 0)
++ const bool last = ti[x + 1] == 0;
 
 [68030 PTEST: an indirect descriptor not counted]
 - pa = lo & 0xfffffffcu;
@@ -2239,8 +2242,10 @@
 + if (probe && probe->tables > probe->level) return end.good(0, denied, wp, 0);
 
 [68030 PTEST: writes U in the tables]
-- if (!probe && !denied && !(d & mmu::U)) walk.write
-+ if (!denied && !(d & mmu::U)) walk.write
+- if (!probe && !denied && !(d & mmu::U)) {
+- walk.write(pa, d | mmu::U);
++ if (!denied && !(d & mmu::U)) {
++ walk.write(pa, d | mmu::U);
 
 [68030 PTEST: S for a supervisor access]
 - return end.good((phys & page) | atcBits(nd, wp), denied, wp, d);
@@ -2421,8 +2426,8 @@
 @ m68030/dcache_test
 
 [68030: the read of CAS hits in the data cache]
-- if (!busLocked_ && c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) return (c.data[s] >> shift) & mask;
-+ if (c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) return (c.data[s] >> shift) & mask;
+- if (!busLocked_ && c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) {
++ if (c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) {
 @ m68030/dcache_test
 
 [68030: the data cache fills while frozen]
@@ -2588,8 +2593,8 @@
 
 [68030: TAS's fill keeps the operand byte of the old entry]
 - c.data[s] = (c.data[s] & ~(0xffu << shift)) | ((uint32_t)v << shift);
-- if (fillRest(la, fc, false, (uint8_t)(1u << off))) {
-+ if (fillRest(la, fc, false, (uint8_t)(1u << off))) {
+- t020_.tasByte030 = (uint8_t)off;
++ t020_.tasByte030 = (uint8_t)off;
 = equivalent: TAS's write puts its byte into the entry right after (dcTas()), before anything can read it; and a 16- or 32-bit port reads that byte again in the fill
 
 [68030: TAS's fill keeps the other long words of another tag]
@@ -5076,8 +5081,8 @@
 @ m68060/cache_test
 
 [MC68060 caches: PBE is not set for a push]
-- lose060(FSLW_PBE | FSLW_WRITE
-+ lose060(FSLW_WRITE
+- lose060(lock | FSLW_PBE | FSLW_WRITE
++ lose060(lock | FSLW_WRITE
 @ m68060/cache_test
 
 [MC68060 caches: a push that fails in an exception does not end it]
@@ -5118,6 +5123,16 @@
 
 [MC68060 caches: loadState() leaves the caches]
 - if (is060(model_)) unit060_->clearCaches();
+@ m68060/cache_test
+
+[MC68LC060, MC68EC060 caches: loadState() leaves the caches]
+- if (is060(model_)) unit060_->clearCaches();
++ if (model_ == Model::M68060) unit060_->clearCaches();
+@ m68060/cache_test
+
+[MC68LC060, MC68EC060 caches: hasDirtyCacheLines() is false]
+- : is060(model_) ? unit060_->cacheTag_[0]
++ : model_ == Model::M68060 ? unit060_->cacheTag_[0]
 @ m68060/cache_test
 
 [MC68060 caches: hasDirtyCacheLines() is false]
@@ -6040,7 +6055,7 @@
 @ m68030/dcache_test
 
 [68030 burst: the beats take no time]
-- chargeCycle(cls, 4, false);
+- burstCycle030(cls);
 + (void)0;
 @ m68030/dcache_test
 
@@ -6821,6 +6836,33 @@
 [MC68060 access error: a lost write stays pending after setModel()]
 - c->writeFaults_ = 0;
 @ m68060/access_error_test
+
+[MC68060 access error: the second page of a bit field is taken to follow the first one in memory]
+- writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
++ writePart060(1, u.physical_[0] + (uint32_t)first, (uint32_t)v, rest, fc, true);
+@ m68060/cache_random_test
+
+[MC68060 caches: MA of a double whose line cannot be read is that of a page fault]
+- const uint32_t done = !(a.why & Unit040::ATC_FAULT) ? u.cycleAddr_
++ const uint32_t done = !a.why ? u.cycleAddr_
+@ m68060/access_error_test
+
+[MC68060 caches: no LK for a push while BUSCR.L is set]
+- lose060(lock | FSLW_PBE
++ lose060(FSLW_PBE
+@ m68060/cache_test
+
+[MC68060 caches: no LK for an instruction fetch while BUSCR.L is set]
+- if (locked040()) u.fetchFault_ |= FSLW_LK; // when the word was fetched, not when it is used
++
+@ m68060/access_error_test
+
+[MC68060 caches: the vector of an FP exception makes a line in the data cache]
+- if (format == 4) write<4>(sp + 12, frameInstr_);
+- jumpVector(readVector(vector));
++ if (format == 4) write<4>(sp + 12, frameInstr_);
++ jumpVector(read<4>(vectorAddress(vector)));
+@ m68060/cache_test
 
 [MC68060 access error: a bit field on two pages is written with the cache mode of the first one]
 - writePart060(1, u.physical_[1], (uint32_t)v, rest, fc, true);
@@ -7615,16 +7657,6 @@
 + (void)s;
 @ m68060/saved_state_test
 
-[MC68LC060, MC68EC060: loadState() leaves the caches]
-- if (is060(model_)) unit060_->clearCaches();
-+ if (model_ == Model::M68060) unit060_->clearCaches();
-@ m68060/saved_state_fields_test
-
-[MC68LC060, MC68EC060: hasDirtyCacheLines() is false]
-- : is060(model_) ? unit060_->cacheTag_[0]
-+ : model_ == Model::M68060 ? unit060_->cacheTag_[0]
-@ m68060/saved_state_fields_test
-
 [MC68060 translate(): a descriptor in the data cache counts]
 - if (MODEL != 6 && dataCache040()) i = findLine040(0, pa);
 - if (MODEL != 6 && i >= 0) {
@@ -7632,3 +7664,8 @@
 + if (MODEL == 6 && i >= 0) { d = unit().cacheData_[0][i][(pa >> 2) & 3]; return true; }
 + if (MODEL != 6 && i >= 0) {
 @ m68060/translate_test
+
+[MC68060 Mmu060State: a fetch that failed while BUSCR.L was set is refused]
+- v &= ~(uint32_t)LK;
++
+@ m68060/saved_state_fields_test

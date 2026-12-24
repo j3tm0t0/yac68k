@@ -945,13 +945,15 @@ static bool validData060(uint32_t tag, uint32_t data) {
 }
 
 // The bits of the FSLW that an instruction fetch leaves (Core::noteFetch060(), UM60 8-22 to 8-24): those of a fault of
-// the MMU, of which there is one, or RE, with TTR if a transparent translation register matched
+// the MMU, of which there is one, or RE, with TTR if a transparent translation register matched.
+// LK: BUSCR.L was set then, or it was the locked read of a table search
 static bool validFetchFault060(uint32_t v, bool atc) {
     enum : uint32_t { LK = 0x02000000, PTA = 0x1000, PTB = 0x800, IL = 0x400, PF = 0x200, SP = 0x100, TWE = 0x40,
                       RE = 0x20, TTR = 8 };
     if (v == 0) return true; // not known
+    v &= ~(uint32_t)LK;
     if (!atc) return (v & ~(uint32_t)TTR) == RE;
-    return v == PTA || v == PTB || v == IL || v == PF || v == SP || v == TWE || v == (TWE | LK);
+    return v == PTA || v == PTB || v == IL || v == PF || v == SP || v == TWE;
 }
 
 bool CpuCore::validMmu060State(const Mmu060State& s) const {

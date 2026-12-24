@@ -1,0 +1,28 @@
+page	table	applies_to	condition	quantity	expression	note
+11-11	11.3.4 (11-1)	a sequence of instructions	all	cc	CC1+[CC2-min(H2,T1)]+[CC3-min(H3,T2)]+...	CCn, Tn, Hn: instruction-cache case, tail and head of instruction n
+11-11	11.3.4 (11-2)	a sequence with effective address times	all	cc	CCea1+[CCop1-min(Hop1,Tea1)]+[CCea2-min(Hea2,Top1)]+[CCop2-min(Hop2,Tea2)]+[CCea3-min(Hea3,Top2)]+...	ea: the effective address table's row; op: the operation's row
+11-16	11.4 rule 1a	fea or fiea row with a data cache hit	Tailt=0	tail,cc	no change	Tailt, CCt: the values in the tables
+11-16	11.4 rule 1b	fea or fiea row with a data cache hit	Tailt=1	tail	Tailt-1	
+11-16	11.4 rule 1b	fea or fiea row with a data cache hit	Tailt=1	cc	CCt-1	
+11-16	11.4 rule 1c	fea or fiea row with a data cache hit	Tailt>1	tail	Tailt-(Tailt-1)=1	
+11-16	11.4 rule 1c	fea or fiea row with a data cache hit	Tailt>1	cc	CCt-(Tailt-1)	
+11-16	11.4 rule 2	memory indirect mode (two data reads) with a data cache hit	all	tail,cc	as for one data read	
+11-17	11.4 note	operations with an operand fetch in CCop (e.g. BFFFO, CHK2)	data cache hit	cc	ignored	
+11-17	11.4 note	RMC cycles (e.g. TAS, CAS)	all	cc	no effect: forced to miss on data cache reads	
+11-18	11.5 rule 1a	non memory indirect ea timing with an operand read	w wait states	tail,cc	+w	head not affected
+11-18	11.5 rule 1b	memory indirect calculate <ea> timing with one data read	w wait states	cc	+w	head and tail not affected
+11-18	11.5 rule 1c	memory indirect fetch <ea> timing with two data reads	w wait states	cc	+2w	
+11-18	11.5 rule 1c	memory indirect fetch <ea> timing with two data reads	w wait states	tail	+w	head not affected
+11-19	11.5 rule 2a	operation timing with a data read (e.g. BFFFO, TAS)	w wait states	cc	+w	head and tail not affected; MOVEM: the formulas of 11-39
+11-19	11.5 rule 2b	operation with more than one data read	w wait states	cc	+w for each read	head and tail not affected
+11-19	11.5 rule 3a	operation timing with a data write	w wait states	tail,cc	+w	head not affected
+11-19	11.5 rule 3b	operation with more than one write	w wait states	tail	+w	
+11-19	11.5 rule 3b	operation with more than one write	w wait states	cc	+w for each write	
+11-23	11.5	average no-cache case	W wait states	ncc	NCCt+(# of data reads and writes)*W+(max. # of instruction accesses)*W	NCCt: the value in the table
+11-39	11.6.7	MOVEM EA,RL	w<=2	cc	(8+4n)	n registers (n > 0), w wait states
+11-39	11.6.7	MOVEM EA,RL	w>2	cc	(8+4n)+(w-2)n	
+11-39	11.6.7	MOVEM EA,RL	all w	tail	0	Tail=0 for all Wait States
+11-39	11.6.7	MOVEM RL,EA	w<=2	cc	(4+2n)+(n-1)w	
+11-39	11.6.7	MOVEM RL,EA	w>2	cc	(4+2n)+(n-1)w+(w-2)	
+11-39	11.6.7	MOVEM RL,EA	w<=2	tail	(n-1)w	
+11-39	11.6.7	MOVEM RL,EA	w>2	tail	(n)w+(n)(w-2)	

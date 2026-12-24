@@ -83,6 +83,10 @@ the changes listed under "Unreleased".
   without its FPU, the 68EC040 also without paged translation and with access control registers. FP instructions take
   vector 11 with frame $4. They need only the `M68040Unit`, `set68040(&unit, nullptr)`, and no library of the FPU.
   `sizeof(Cpu)` does not change ([README](README.md#mc68040), #171).
+- The 68030's own times, from MC68030 User's Manual section 11 (heads, tails, the cache and no-cache cases, the data
+  cache and wait state rules, the table search formula), in place of the 68020's. An asynchronous bus cycle (a bus
+  class with `termination` 0, the default) takes 1 clock more than a synchronous one. `sizeof(Cpu)` grows by 16
+  bytes ([README](README.md#time-of-the-68030), #147).
 - A fast path for translated accesses of the 68030: an access to a page that an ATC entry has translated before usually
   needs one compare instead of a search of the 22 entries. It goes straight to the host memory of a fast page with a
   32-bit port (a write only if the page's `read` and `write` pointers are the same). Clocks, faults,

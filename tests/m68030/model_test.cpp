@@ -1028,14 +1028,14 @@ void testModelChangeInDialog() {
 
 } // namespace
 
-// The time: the 68020's until the 68030 has its own (README), and the overlap after a write (CpuState::overlap) is part
-// of a 68030 state. A change of model ends the overlap
+// The overlap after a write (CpuState::overlap) is part of a 68030 state. On the 68020 it is 1 clock after a write; on
+// the 68030 it is the tail of the instruction: MOVE Rn,(An) has tail 1 (UM30 11-37), and its write, asynchronous (the
+// default bus class: 3 clocks, UM30 7-28), adds its wait state to it (UM30 11-19 rule 3a). A change of model ends it
 void testTime() {
-    const char* name = "68030: the 68020's time and the overlap";
+    const char* name = "68030: the overlap";
     // MOVEQ #5,D0; MOVE.L D0,(A1); ADD.L D1,D0; SWAP D0; NOP; BRA to the start
     static const uint16_t loop[] = {0x7005, 0x2280, 0xd081, 0x4840, NOP, 0x60f4};
     static Mem mem;
-    unsigned long long clocks[2] = {0, 0};
     for (int k = 0; k < 2; k++) {
         const Model model = k ? Model::M68030 : Model::M68020;
         if (!has(model)) continue;
@@ -1044,15 +1044,14 @@ void testTime() {
         if (!expect(name, "setModel()", cpu.setModel(model))) return;
         start(cpu, mem, loop[0], loop[1], 0x2700, false);
         for (int i = 0; i < 6; i++) mem.put(CODE + 2 * (uint32_t)i, 2, loop[i]);
-        const unsigned long long before = (unsigned long long)cpu.cycles();
         for (int i = 0; i < 6 * 20 + 2; i++) cpu.step(); // the last one is the write
-        clocks[k] = (unsigned long long)cpu.cycles() - before;
         CpuState st, again;
         cpu.saveState(st);
-        check(name, "overlap after the write", st.overlap, 1);
+        const unsigned overlap = k ? 2 : 1;
+        check(name, "overlap after the write", st.overlap, overlap);
         if (expect(name, "loadState() with an overlap", other.loadState(st))) {
             other.saveState(again);
-            check(name, "overlap after loadState()", again.overlap, 1);
+            check(name, "overlap after loadState()", again.overlap, overlap);
             other.step();
             cpu.step();
             check(name, "clocks after loadState()", (unsigned long long)other.cycles(),
@@ -1065,7 +1064,28 @@ void testTime() {
             check(name, "overlap after a change of model", again.overlap, 0);
         }
     }
-    if (has(Model::M68020)) check(name, "clocks of 122 instructions", clocks[1], clocks[0]);
+}
+
+// The loop of testTime() from the instruction cache (UM30 11-37 to 11-49; equation 11-2 with the tail of the
+// instruction before): MOVEQ 2; MOVE.L D0,(A1) 3, with the wait state of its asynchronous write (UM30 7-28, 11-19);
+// ADD.L D1,D0 2 - min(head 2, tail 1 + 1); SWAP 4; NOP 2; BRA 6. 18 clocks
+void testLoopClocks() {
+    const char* name = "68030: a loop from the instruction cache";
+    static const uint16_t loop[] = {0x7005, 0x2280, 0xd081, 0x4840, NOP, 0x60f4};
+    static Mem mem;
+    fill(mem);
+    m68k::Cpu cpu(&mem);
+    if (!expect(name, "setModel()", cpu.setModel(Model::M68030))) return;
+    start(cpu, mem, loop[0], loop[1], 0x2700, false);
+    for (int i = 0; i < 6; i++) mem.put(CODE + 2 * (uint32_t)i, 2, loop[i]);
+    ControlRegisters c;
+    cpu.getControlRegisters(c);
+    c.cacr = 1; // EI
+    expect(name, "setControlRegisters()", cpu.setControlRegisters(c));
+    for (int i = 0; i < 12; i++) cpu.step(); // two passes: the second from the cache
+    const unsigned long long before = (unsigned long long)cpu.cycles();
+    for (int i = 0; i < 6; i++) cpu.step();
+    check(name, "clocks of a pass", (unsigned long long)cpu.cycles() - before, 18);
 }
 
 int main() {
@@ -1085,6 +1105,7 @@ int main() {
     testCpId0Dialog();
     testRunning();
     testTime();
+    testLoopClocks();
     testModelChangeInDialog();
     printf(failures ? "FAIL: m68030 model (%d failures)\n" : "PASS: m68030 model (%d failures)\n", failures);
     return failures ? 1 : 0;

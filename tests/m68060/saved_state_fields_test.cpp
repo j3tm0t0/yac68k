@@ -155,11 +155,12 @@ void testMmu(Model model) {
         cpu.failedFetchAtc = atc != 0;
         CHECK(m.cpu.loadState(cpu), "a failed fetch");
         EXPECT(s0, true, s.fetchFault = 0);
-        for (uint32_t why : {0x1000u, 0x800u, 0x400u, 0x200u, 0x100u, 0x40u, 0x02000040u})
+        for (uint32_t why : {0x1000u, 0x800u, 0x400u, 0x200u, 0x100u, 0x40u, 0x02000040u, 0x02000200u, 0x02001000u})
             EXPECT(s0, atc != 0 && pages, s.fetchFault = why);
         EXPECT(s0, atc == 0, s.fetchFault = 0x20);
         EXPECT(s0, atc == 0, s.fetchFault = 0x28);
-        for (uint32_t why : {0x80u, 0x8u, 0x300u, 0x60u, 0x02000200u, 0x02000020u, 0x10u, 0x80000000u})
+        EXPECT(s0, atc == 0, s.fetchFault = 0x02000028); // LK: with BUSCR.L
+        for (uint32_t why : {0x80u, 0x8u, 0x300u, 0x60u, 0x02000000u, 0x02000300u, 0x10u, 0x80000000u})
             EXPECT(s0, false, s.fetchFault = why);
     }
 }
