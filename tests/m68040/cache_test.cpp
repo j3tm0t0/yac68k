@@ -93,7 +93,7 @@ void testRandom(uint32_t seed, int steps, bool inhibiting) {
         const uint32_t a0 = address(op == 9 ? size : 1), a1 = address(1), v = r.next(), w = r.next();
         const bool user = r.below(4) == 0;
         const int fc = user ? 1 : 5;
-        uint32_t space = 1 + r.below(7);
+        const uint32_t space = r.below(8);
         for (int k = 0; k < 8; k++) regs.d[k] = r.next();
         regs.a[0] = a0;
         regs.a[1] = a1;
@@ -159,10 +159,9 @@ void testRandom(uint32_t seed, int steps, bool inhibiting) {
             for (int k = 0; k < 4; k++) want.d[k] = modelRead(a0 + 4 * (uint32_t)k, L, fc);
             exec({0x4cd0, 0x000f});
             break;
-        default: { // MOVES: FC 2 and 6 become data references (UM 8-28); 3, 4 and 7 pass the cache (choice)
+        default: { // MOVES: FC 2 and 6 become data references (UM 8-28); 0, 3, 4 and 7 pass the cache (choice)
             name = op == 12 ? "MOVES (A0),D1" : "MOVES D1,(A0)";
-            if (space == 7) space = 4; // no CPU space here
-            const bool past = space == 3 || space == 4;
+            const bool past = (space & 3) == 0 || (space & 3) == 3;
             const int to = past ? (int)space : space & 4 ? 5 : 1;
             setSpaces(space, space);
             regs.sr = want.sr = 0x2700;
@@ -1317,7 +1316,7 @@ void testMorePushes() {
         check("stacked PC", f.pc, CODE);
         check("effective address", in(regs.ssp + 8), a);
         mem.memory.put(f.fa, 4, f.pd[0]);
-        handlerRte(); // the core runs the MOVEM in the same step
+        handlerRte(); // the core runs the MOVEM in the same step (choice)
         check("PC", regs.pc, CODE + 4);
         check("D2", regs.d[2], write ? 0x21222324 : was[0]);
         check("D3", regs.d[3], write ? 0x31323334 : was[1]);
@@ -1492,7 +1491,7 @@ void testMorePushes() {
     if (faulted("the write", f)) {
         check("fault address", f.fa, one + 0xffe);
         check("the second part", in(0x02001000, W), second);
-        handlerRte(); // the core runs the MOVEM in the same step
+        handlerRte(); // the core runs the MOVEM in the same step (choice)
         check("PC", regs.pc, CODE + 4);
         check("the operand", in(0x02000ffe, W) << 16 | in(0x02001000, W), 0x01020304);
     }
@@ -1517,6 +1516,5 @@ int main() {
     expect("few bus errors", allErrors > 1000);
     printf("  programs: %ld data calls and %ld fetches without caches, %ld and %ld with them; %ld access errors\n",
            allCalls[0], allFetches[0], allCalls[1], allFetches[1], allErrors);
-    printf("%s: m68040 caches (%ld cases, %d failures)\n", failures ? "FAIL" : "PASS", cases, failures);
-    return failures != 0;
+    return summary("m68040 caches");
 }

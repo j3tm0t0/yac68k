@@ -2179,3 +2179,43 @@
 [MC68040 caches: the M bit is not written to the line of a descriptor]
 - if (i >= 0) u.cacheData_[0][i][(pa >> 2) & 3] = d;
 @ m68040/cache_test
+
+[MC68040 caches: a push error in a write over two pages: the rest is lost]
+- else if (rest && w == Written::PUSHED)
+- w = Written::PUSH_FIRST;
+@ m68040/cache_test
+
+[MC68040 caches: a restarted write goes on with the second page after a bus error]
+- if (rest && w == Written::DONE) w = writeData040(u.physical_[1], a.value, rest, a.fc, true, u.mode_[1]);
++ if (rest) w = writeData040(u.physical_[1], a.value, rest, a.fc, true, u.mode_[1]);
+@ m68040/cache_test
+
+[MC68040 caches: after a push error, the second byte of UNPK is lost]
+- if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
++ if (size == 8) {
+@ m68040/cache_test
+
+[MC68040 caches: after a push error, 3 bytes of a bit field are written as such]
+- const int size = first == 2 ? 4 : 5 - first;
++ const int size = 5 - first;
+@ m68040/cache_test
+
+[MC68040 caches: the frame of a push error has a write-back 1]
+- u.writes_[0].why & M68040Unit::PUSH ? nullptr : &u.writes_[0], two ? &u.writes_[1] : nullptr);
++ &u.writes_[0], two ? &u.writes_[1] : nullptr);
+@ m68040/cache_test
+
+[MC68040 caches: the frame of a push error has no PD0 to PD3]
+- for (int i = 0; i < 4; i++) frame[11 + i] = unit040_->failedPush_[i];
++ (void)0;
+@ m68040/cache_test
+
+[MC68040 caches: a push error in an instruction that starts again has a write-back 1]
+- const bool writeBack = u.access_.write && !system && !push && !(u.access_.why & M68040Unit::ONLY_CHECKED) &&
++ const bool writeBack = u.access_.write && !system && !(u.access_.why & M68040Unit::ONLY_CHECKED) &&
+@ m68040/cache_test
+
+[MC68040 caches: SIZE of a push error is the other one]
+- if (a.why & M68040Unit::PUSH) return a.size == 4 ? 0 : 0x60;
++ if (a.why & M68040Unit::PUSH) return a.size == 4 ? 0x60 : 0;
+@ m68040/cache_test
