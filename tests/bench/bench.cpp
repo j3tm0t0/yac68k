@@ -5,12 +5,12 @@
 //
 //   yac68k_bench [seconds per measurement, default 1] [model]
 //   yac68k_bench fixed bus|fast|step [million cycles, default 300] [model]
-// model: 68000 (the default), 68010, 68020 (instruction cache off), 68020c (cache on) or 68040, if the build has it.
-// The 68040 can have c (both caches on), m (address translation on, with pages of 4 KB) or cm after it. Its pages are
-// write-through, as all of the memory is without translation, so that c and cm do the same work. All models run the
-// same program. For the 68040 the first form also prints instructions/s, as the cycles per instruction differ with the
-// caches and between versions. The bus error measurement is for the 68000 and 68010 only (the 68020's frames $A and $B
-// are not written yet).
+// model: 68000 (the default), 68010, 68020 (instruction cache off), 68020c (cache on), 68030 or 68040, if the build has
+// it. The 68030 and 68040 can have c (both caches on), m (address translation on, with pages of 4 KB) or cm after it.
+// The 68040's pages are write-through, as all of the memory is without translation, so that c and cm do the same work.
+// All models run the same program. For the 68030 and 68040 the first form also prints instructions/s, as the cycles per
+// instruction differ with the caches and between versions. The bus error measurement is for the 68000 and 68010 only
+// (the frames $A and $B of the 68020 and 68030 are not written yet).
 // The second form runs the mixed loop for a fixed number of emulated cycles (run() through the Bus, run() with fast
 // pages, or step() with fast pages) and prints nothing else, for comparing
 // builds with a fixed amount of work (for example with the instructions retired that `/usr/bin/time -l` or
@@ -62,7 +62,7 @@ public:
         ram[addr] = (uint8_t)(value >> 8);
         ram[addr + 1] = (uint8_t)value;
     }
-    // 68020 only: one call per 32-bit bus cycle (the default would make two 16-bit calls)
+    // 68020 and 68030 only: one call per 32-bit bus cycle (the default would make two 16-bit calls)
     uint32_t read32(uint32_t addr, int) override {
         addr &= RAM_SIZE - 1;
         return (uint32_t)ram[addr] << 24 | (uint32_t)ram[addr + 1] << 16 | (uint32_t)ram[addr + 2] << 8 | ram[addr + 3];
@@ -118,7 +118,7 @@ uint16_t kFaultHandler[] = {
 
 bool gCache = false, gMmu = false;
 
-const uint32_t ROOT = 0xe000, POINTERS = 0xe200, PAGES = 0xe400; // the 68040's translation tables
+const uint32_t ROOT = 0xe000, POINTERS = 0xe200, PAGES = 0xe400; // the 68040's translation tables; the 68030's is at ROOT
 
 void load(const uint16_t* prog, size_t n) {
     memset(board.ram, 0, sizeof board.ram);
@@ -132,6 +132,10 @@ void load(const uint16_t* prog, size_t n) {
     put(0x1100, kFaultHandler, sizeof kFaultHandler / sizeof kFaultHandler[0]);
     if (!gMmu) return;
     // Physical = logical for the RAM
+    if (board.cpu->model() == m68k::Model::M68030) { // one table, of all the logical address bits that count
+        for (uint32_t i = 0; i < 32; i++) board.write32(ROOT + 4 * i, i << 12 | 0x19, 5); // M, U, a page
+        return;
+    }
     board.write32(ROOT, POINTERS | 0xa, 5);                                          // U, resident
     board.write32(POINTERS, PAGES | 0xa, 5);                                         // U, resident
     for (uint32_t i = 0; i < 16; i++) board.write32(PAGES + 4 * i, i << 12 | 0x19, 5); // write-through, M, U, resident
@@ -147,12 +151,12 @@ bool parseModel(const char* name, m68k::Model& model, bool& cache, bool& mmu) {
     } else if (strcmp(name, "68020") == 0 || strcmp(name, "68020c") == 0) {
         model = m68k::Model::M68020;
         cache = name[5] == 'c';
-    } else if (strncmp(name, "68040", 5) == 0) {
+    } else if (strncmp(name, "68030", 5) == 0 || strncmp(name, "68040", 5) == 0) {
         const char* after = name + 5;
         if (*after == 'c') cache = true, after++;
         if (*after == 'm') mmu = true, after++;
         if (*after) return false;
-        model = m68k::Model::M68040;
+        model = name[3] == '3' ? m68k::Model::M68030 : m68k::Model::M68040;
     } else {
         return false;
     }
@@ -171,9 +175,15 @@ bool selectModel(m68k::Cpu& cpu, m68k::Model model) {
     return true;
 }
 
-// After reset(), which switches them off: the caches, and the 68040's address translation
+// After reset(), which switches them off: the caches, and address translation
 void startCacheAndMmu(m68k::Cpu& cpu) {
-    if (gMmu) {
+    const bool m68030 = cpu.model() == m68k::Model::M68030;
+    if (gMmu && m68030) {
+        m68k::MmuRegisters m;
+        m.tc = 0x80cf5000;                               // E, pages of 4 KB, 15 bits ignored, one table of 32 entries
+        m.crp = m.srp = (uint64_t)0x7fff0002 << 32 | ROOT; // no limit, short descriptors
+        if (!cpu.setMmuRegisters(m)) fprintf(stderr, "setMmuRegisters() failed\n");
+    } else if (gMmu) {
         m68k::Mmu040Registers m;
         m.tc = 0x8000; // E, pages of 4 KB
         m.urp = m.srp = ROOT;
@@ -182,8 +192,15 @@ void startCacheAndMmu(m68k::Cpu& cpu) {
     if (!gCache) return;
     m68k::ControlRegisters c;
     cpu.getControlRegisters(c);
-    c.cacr = cpu.model() == m68k::Model::M68040 ? 0x80008000 : 1; // DE and IE; the 68020's E
+    // DE and IE; ED and EI; the 68020's E
+    c.cacr = cpu.model() == m68k::Model::M68040 ? 0x80008000 : m68030 ? 0x101 : 1;
     if (!cpu.setControlRegisters(c)) fprintf(stderr, "setControlRegisters() failed\n");
+}
+
+// The program never halts: if it did, the numbers would mean nothing
+bool halted(const m68k::Cpu& cpu) {
+    if (cpu.halted()) fprintf(stderr, "the CPU has halted: the program does not run\n");
+    return cpu.halted();
 }
 
 double now() {
@@ -228,7 +245,7 @@ uint64_t loopCycles(m68k::Cpu& cpu, uint32_t loopPc) {
     startCacheAndMmu(cpu);
     m68k::Registers r;
     // run to the start of the second iteration, then measure one
-    for (int seen = 0; seen < 2;) {
+    for (int seen = 0; seen < 2 && !cpu.halted();) {
         cpu.step();
         cpu.getRegisters(r);
         if (r.pc == loopPc) seen++;
@@ -237,7 +254,7 @@ uint64_t loopCycles(m68k::Cpu& cpu, uint32_t loopPc) {
     do {
         cpu.step();
         cpu.getRegisters(r);
-    } while (r.pc != loopPc);
+    } while (r.pc != loopPc && !cpu.halted());
     return cpu.cycles() - c0;
 }
 
@@ -272,11 +289,11 @@ int fixedWork(const char* mode, double mcycles, m68k::Model model) {
     startCacheAndMmu(cpu);
     const uint64_t total = (uint64_t)(mcycles * 1e6);
     if (step) {
-        while (cpu.cycles() < total) cpu.step();
+        while (cpu.cycles() < total && !cpu.halted()) cpu.step();
     } else {
-        while (cpu.cycles() < total) cpu.run(100000);
+        while (cpu.cycles() < total && !cpu.halted()) cpu.run(100000);
     }
-    return 0;
+    return halted(cpu) ? 1 : 0;
 }
 
 } // namespace
@@ -292,7 +309,7 @@ int main(int argc, char** argv) {
         const bool modelName = (n == 5 || (n > 5 && v[5] >= 'a' && v[5] <= 'z')) && strncmp(v, "680", 3) == 0 &&
                                v[3] >= '0' && v[3] <= '9' && v[4] == '0';
         if (modelName || i > (strcmp(argv[1], "fixed") == 0 ? 3 : 1)) {
-            fprintf(stderr, "unknown model %s: 68000, 68010, 68020, 68020c, 68040, 68040c, 68040m or 68040cm\n",
+            fprintf(stderr, "unknown model %s: 68000, 68010, 68020, 68020c, 68030 or 68040 (c, m or cm after it)\n",
                     argv[i]);
             return 2;
         }
@@ -310,6 +327,7 @@ int main(int argc, char** argv) {
     Rate work = measure(cpu, seconds, 1);
     printf("mixed loop:              %8.1f M emulated cycles/s (%.0fx an 8 MHz 68000)\n", work.cyclesPerSec / 1e6,
            work.cyclesPerSec / 8e6);
+    if (halted(cpu)) return 1;
     double stepped = measureStep(cpu, seconds);
     printf("mixed loop, step():      %8.1f M emulated cycles/s\n", stepped / 1e6);
     cpu.setFastPage(false, 0, board.ram, board.ram);
@@ -320,7 +338,8 @@ int main(int argc, char** argv) {
     printf("mixed loop, fast pages:  %8.1f M emulated cycles/s, %.1f M with step()\n", fast.cyclesPerSec / 1e6,
            fastStepped / 1e6);
 
-    if (model == m68k::Model::M68040) {
+    if (halted(cpu)) return 1;
+    if (model == m68k::Model::M68030 || model == m68k::Model::M68040) {
         cpu.setFastPage(false, 0, board.ram, board.ram);
         cpu.setFastPage(true, 0, board.ram, board.ram);
         const double c = cyclesPerInstruction(cpu) * 1e6;
@@ -336,6 +355,7 @@ int main(int argc, char** argv) {
     board.faults = true;
     uint64_t faultLoop = loopCycles(cpu, 0x1000);
     Rate fault = measure(cpu, seconds, faultLoop);
+    if (halted(cpu)) return 1;
     printf("read loop, no bus error: %8.2f M loops/s (%llu cycles per loop)\n", ok.loopsPerSec / 1e6,
            (unsigned long long)okLoop);
     printf("read loop, bus error:    %8.2f M loops/s (%llu cycles per loop), %.0f ns per bus error\n",
