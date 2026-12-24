@@ -165,7 +165,9 @@ cd build && ctest
   and the cost of a bus error ([Compilers](platforms.md#compilers)). `yac68k_bench fixed bus|fast|step [M cycles]` runs
   a fixed amount of work instead (`run()` through the bus, `run()` with fast pages, or `step()` with fast pages), to
   compare two builds by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux), which a busy
-  machine disturbs less than the time.
+  machine disturbs less than the time. A last argument `68010`, `68020` or `68020c` (the 68020 with its instruction
+  cache on) runs the same program on that model, if the build has it; the 68020 has no bus error measurement yet.
+  Emulated cycles of different models are not the same work: the 68020 takes fewer clocks for the same loop.
 - `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
   ([Speed](fpu.md#speed)).
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
