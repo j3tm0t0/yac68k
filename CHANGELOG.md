@@ -9,6 +9,11 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- The 68030's bus errors: $B has a version of its own (2), so the 68020 and the 68030 refuse each other's frame with the
+  format error; a failed opcode at 4n + 2 takes $B, whose stage C address is that of the opcode; FB is set with FC when both
+  stages are in the long word that failed; RTE makes an access of MOVES again in the space that the frame has; the
+  prefetch after the first word of a bus error handler no longer halts; PMOVE, PFLUSH, PLOAD and PTEST are not run
+  twice when their last prefetch fails. `sizeof(Cpu)` does not change ([README](README.md#mc68030), #140).
 - 68060 store buffer: with ESB in the CACR, a bus error on a write to a write-through or a cache-inhibited imprecise page
   comes after the instruction, with SBE in the fault status long word ([README](README.md#mc68060), #193).
 - Condition codes of FPSR after an enabled SNAN, OPERR or DZ with an FP register as destination: they are now those of
@@ -142,7 +147,7 @@ the changes listed under "Unreleased".
   its own, `yac68k::fpu_040` (`YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`) (#159, #161, #162).
 - The 68020's bus and address errors: the $A and $B frames, RTE of them continuing the instruction without making a
   completed bus access again, bus errors on instruction fetches taken only when the word is used, and the address
-  error of an odd branch target at the end of the instruction. The 68030 takes the same frames until its own (#140);
+  error of an odd branch target at the end of the instruction. The 68030 takes the same frames;
   the 68040 keeps the 68000's frame until its access error frame. The internal words of $B are the library's own,
   with a version. `sizeof(Cpu)` grows by 296 bytes on a 64-bit host ([README](README.md#cpu-model), #40).
 - `CpuState` version 6 also adds `failedFetchNext`, and `failedFetch` holds the first failed fetch of the 68020 and 68030

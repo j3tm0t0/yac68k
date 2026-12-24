@@ -926,14 +926,39 @@ Approximate or missing:
     `setFastPage32()`, `clearFastPages()`, `setBusClass()`, `setPageClass()` or `setExtension()` makes the next access to
     each page take the longer way once.
 - 32 address bits on the bus, as the 68020.
-- Bus and address errors stack the 68020's $A and $B frames ("Bus and address errors" in
-  [Details of the 68020](#details-of-the-68020)), with the 68020's special status word and internal words; so do the
-  bus errors of the MMU (an entry with B, a write to one with WP). The addresses in them are logical: the data cycle
-  fault address is that of the operand, not the address given to `Cpu::busError()`, which is the physical one with
-  translation on. The 68030's frames have the same sizes but fields of their own (UM30 8.2), which come with #140.
-  With the data cache on, the bytes of an operand done before a fault count per bus cycle, in a fill too (a fault in
-  the cycles that only complete a fill or a burst takes no exception); RTE's run again reads the rest through the cache
-  like any read, and a write that it makes again updates a hit again.
+- Bus and address errors (UM30 7.5, 8.1.2, 8.2) stack the $A and $B frames, and RTE of them goes on with the instruction,
+  as on the 68020 ("Bus and address errors" in [Details of the 68020](#details-of-the-68020)), with these differences and
+  additions:
+  - The MMU's faults are bus errors: an ATC entry with B (an invalid descriptor, a limit, a bus error in the table
+    search), and a write to an entry with WP. Every cycle of TAS, CAS and CAS2 counts as a write (UM30 8-31). A fault does
+    not change MMUSR (a choice). An entry with B stays until it is flushed or loaded again: a handler that repairs the
+    tables uses PFLUSH or PLOAD before its RTE, or the access fails again. A read-modify-write sequence to a page that is
+    not in the ATC searches the tables like any access, and fails only if the search does (a choice: the example of UM30
+    9-85 has a handler with PLOAD for that case, which also works).
+  - All addresses in the frames are logical, also when `Cpu::busError()` was given the physical one.
+  - The internal words of $B have version 2: RTE of a $B frame of the 68020 is a format error, and so is RTE of the
+    68030's on the 68020.
+  - Stage C and stage B of a frame whose FC or FB is set are words of the long word that failed (UM30 8-27: stage B is at PC + 4 in
+    $A, at the address at +$24 in $B, stage C 2 before it). So a failed opcode at 4n + 2, whose PC + 2 is in the next
+    long word and perhaps on the next page, takes $B and not $A: stacked PC the opcode, stage C the opcode, stage B the
+    word after it. RTE takes both from the frame if the handler filled them and cleared RC and RB. FB is set
+    with FC when both words are in the failed long word (a choice), so that a handler that fills the stages itself fills
+    both. The images are two words: when an instruction has failed words in more than one long word, a handler that only
+    fills images does not get to its end, and has to repair the page (as for a failed opcode at 4n, in $A).
+  - The access that RTE makes again has the function code of the frame: a handler may change SFC and DFC.
+  - A bus error in the exception processing of a bus error, an address error or a reset halts the processor, up to the
+    first word of the handler, and so does one in RTE after the checks of the frame (UM30 7-94, 8-8, 8-26). The
+    prefetch of the word after the handler's first one is taken as any prefetch: only when it is used (in reset it
+    halts). A bus error in the exception processing of anything else, TRAP or an interrupt for example, is an ordinary
+    one, whose RTE completes that processing. A supervisor stack on a page that faults halts the processor in
+    each case, as the frame of the bus error goes there too.
+  - A bus error in the first cycle of a cache fill, or in one that has a part of the operand, is taken; in the cycles
+    that only complete the entry, and in the second to fourth cycle of a burst, it is not (see the caches above). With
+    the data cache on, the bytes of an operand done before a fault count per long word. RTE's run again reads the rest
+    through the cache like any read, and a write that it makes again updates a hit again.
+  - PMOVE, PFLUSH, PLOAD and PTEST are not run again when their last prefetch fails: no table search is made twice.
+  - A frame is all there is: `saveState()` with `saveMmuState()` and `saveCache030State()` in the handler, and RTE in
+    another `Cpu`, give the same result.
 
 #### The MC68EC030
 
@@ -1065,14 +1090,13 @@ details.
 | Data cache | A misaligned write that misses with WA = 1 (cachable, cache not frozen) invalidates both long words that it touches, if they hold other tags | UM30 figure 6-4; its example 5 is partly unreadable |
 | Data cache | TAS's fill from a 16- or 32-bit port reads the port of the operand's byte again: one call more than the chip's cycles | `Bus::tasRead()` gives one byte |
 | Bursts | On an 8- or 16-bit port the whole line becomes invalid only if a cycle of the operand fails | UM30 6-19 against 6-15 |
+| Bus errors | A fault of the MMU does not change MMUSR | UM30 9-59: the result of PTEST |
+| Bus errors | A failed opcode at 4n takes $A, one at 4n + 2 takes $B at the instruction boundary, with the opcode as stage C | UM30 8-27 gives only the stage addresses; stage C of $A would be in a long word that did not fail |
+| Bus errors | FB is set with FC when stage B is in the long word that failed, also if that word is not used yet | UM30 8-28: set when the processor "attempted to use" the stage |
+| Bus errors | The prefetch of the word after a bus error handler's first one does not halt | UM30 7-94, 8-8, against 8-7: a prefetch may wait until it is used |
+| Bus errors | $B has version 2, and is refused by the 68020 | UM30 8-25: the check of the version; no values |
 | 68EC030 | See [The MC68EC030](#the-mc68ec030): the register field of AC0, the undefined bits of ACUSR, the words that are line F, `MmuState`, 32 address bits | PRM 6-50, 6-52, 1-11, A-6 |
 | Time | See [Time of the 68030](#time-of-the-68030): the full format rows, exceptions, PTEST, rows without a value | UM30 section 11 |
-
-#### Not yet on the 68030
-
-- The fields of the 68030's own bus error frames (UM30 8.2, #140): until then it stacks the 68020's $A and $B frames
-  (above).
-- The times of the long bus fault frame and of RTE of the fault frames, with the 68030's own frames (#140).
 
 ### MC68040
 
