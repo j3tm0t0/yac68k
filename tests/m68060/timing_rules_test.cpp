@@ -91,6 +91,9 @@ Class classOf(const char* name) {
     for (const Classification& c : INTEGER) {
         if (!strcmp(c.name, name)) return c.c;
     }
+    for (const Classification& c : PRIVILEGED) {
+        if (!strcmp(c.name, name)) return c.c;
+    }
     printf("no class %s\n", name);
     exit(1);
 }
@@ -1264,7 +1267,7 @@ bool follows(const std::vector<Ins>& p, const std::vector<int>& t, bool ess, std
     Changes c;
     for (size_t i = 0; i < p.size(); i++) {
         const Stalls s = c.stall(p[i]);
-        const int first = t[i] - p[i].clocks;
+        const int first = t[i] < p[i].clocks ? -1 : t[i] - p[i].clocks;
         if (first < 0 || first > 3 || !(s >> first & 1)) {
             why = "instruction " + std::to_string(i) + " takes " + std::to_string(t[i]) + ", want " +
                   std::to_string(p[i].clocks) + " and a stall of " + text(s);
@@ -1346,8 +1349,10 @@ void testRandom(int count, uint32_t seed) {
         // Neither does setCycles()
         m->begin();
         for (int i = 0; i < length; i++) {
-            m->cpu.setCycles(r.next());
+            const uint64_t cycles = r.next();
+            m->cpu.setCycles(cycles);
             check(name, "clocks with setCycles()", m->cpu.step(), t[(size_t)i]);
+            check(name, "cycles() after setCycles()", m->cpu.cycles() == cycles + (uint64_t)t[(size_t)i], 1);
         }
         // After setRegisters() nothing is left of what ran before: no pair and no stall with it
         {
@@ -1415,10 +1420,25 @@ void testIndexes() {
         Writer writer;
         bool memory;
         int clocks;
+        int index; // the register that it changes
+        const char* kind;
+        int base; // that it uses for an address, or -1
     } kWriters[] = {
-        {"MOVEA.L (A6),A3", {0x2656}, LOAD_OF_AN, true, 1},   {"LEA (8).W,A3", {0x47f8, 8}, OPTIMIZED, false, 1},
-        {"TST.L (A3)+", {0x4a9b}, OPTIMIZED, true, 1},        {"TST.L -(A3)", {0x4aa3}, OPTIMIZED, true, 1},
-        {"MOVEA.L #8,A3", {0x267c, 0, 8}, OPTIMIZED, false, 1}, {"ADDQ.L #4,A3", {0x588b}, ANY_OTHER, false, 1},
+        {"MOVEA.L (A6),A3", {0x2656}, LOAD_OF_AN, true, 1, 11, "MOVEA", 14},
+        {"LEA (8).W,A3", {0x47f8, 8}, OPTIMIZED, false, 1, 11, "LEA", -1},
+        {"TST.L (A3)+", {0x4a9b}, OPTIMIZED, true, 1, 11, "TST", 11},
+        {"TST.L -(A3)", {0x4aa3}, OPTIMIZED, true, 1, 11, "TST", 11},
+        {"MOVEA.L #8,A3", {0x267c, 0, 8}, OPTIMIZED, false, 1, 11, "MOVEA", -1},
+        {"ADDQ.L #4,A3", {0x588b}, ANY_OTHER, false, 1, 11, "ADDQ", -1},
+        // "any op (An)+, any op -(An)"
+        {"ADDX.L -(A3),-(A5)", {0xdb8b}, OPTIMIZED, true, 2, 11, "ADDX", 11},
+        {"CMPM.L (A3)+,(A5)+", {0xbb8b}, OPTIMIZED, true, 2, 11, "CMPM", 11},
+        {"MOVEM.L (A3)+,D0", {0x4cdb, 1}, OPTIMIZED, true, 1, 11, "MOVEM", 11},
+        // The result is in the extension word
+        {"MOVEM.L (A6),A3", {0x4cd6, 0x0800}, ANY_OTHER, true, 1, 11, "MOVEM", 14},
+        {"MULU.L D1,D3", {0x4c01, 0x3000}, ANY_OTHER, false, 2, 3, "MULU.L", -1},
+        {"BFEXTU D1{0:32},D3", {0xe9c1, 0x3000}, ANY_OTHER, false, 6, 3, "BFEXTU", -1},
+        {"MOVEC VBR,D3", {0x4e7a, 0x3801}, ANY_OTHER, false, 11, 3, "MOVEC", -1},
     };
     for (const auto& o : kWriters) {
         for (int k = 0; k < 32; k++) {
@@ -1429,22 +1449,21 @@ void testIndexes() {
             writer.words = o.words;
             writer.clocks = o.clocks;
             writer.memory = o.memory;
-            if (o.words[0] == 0x4a9b || o.words[0] == 0x4aa3) {
-                writer.addresses.push_back(ea(o.words[0] == 0x4a9b ? POST : PRE, 3, 0));
-            } else {
-                writer.result = 11;
-                writer.writer = o.writer;
-                if (o.memory) writer.addresses.push_back(ea(IND, 6, 0));
-            }
+            writer.c = classOf(o.kind);
+            writer.result = o.index;
+            writer.writer = o.writer;
+            if (o.base >= 0) writer.addresses.push_back(ea(IND, o.base - 8, 0));
             other.name = "ADD.L D1,D2";
             other.words = {0xd481};
             other.clocks = 1;
             other.a = 1;
             other.b = other.result = 2;
-            user.name = "MOVE.L (0,A4,A3),D0";
+            other.c = classOf("ADD");
+            user.c = classOf("MOVE,Rx");
+            user.name = "MOVE.L (0,A4,Xi),D0";
             user.clocks = 1;
             user.memory = true;
-            user.addresses.push_back(ea(INDEX, 4, 0, 4, 11, scale, isLong));
+            user.addresses.push_back(ea(INDEX, 4, 0, 4, o.index, scale, isLong));
             user.words = join({(uint16_t)(0x2000 | user.addresses[0].field)}, user.addresses[0].ext);
             user.result = 0;
             std::vector<Ins> p = {writer};
@@ -1456,7 +1475,7 @@ void testIndexes() {
             m->superscalar(ess);
             const std::vector<int> t = m->measure(w, (int)p.size());
             std::string why;
-            const std::string name = std::string(o.name) + (between ? ", ADD.L" : "") + ", index A3" +
+            const std::string name = std::string(o.name) + (between ? ", ADD.L" : "") + ", index" +
                                      (isLong ? ".L*" : ".W*") + std::to_string(1 << scale) + (ess ? ", ESS: " : ": ");
             if (!follows(p, t, ess, why)) check(name + why, "clocks", 0, 1);
             checks++;
@@ -1546,10 +1565,13 @@ void testOpwords() {
         Words w = {op, 0, 0, 0, 0, 0};
         char name[16];
         snprintf(name, sizeof name, "%04x", op);
-        if (!k.set) { // legal or not: with extension words 0, and a bound that only CINV, CPUSH, RESET and STOP pass
+        if (!k.set) { // legal or not: with extension words 0
             const int t = m->measure(w, 1)[0];
-            const bool slow = (op & 0xff00) == 0xf400 || op == 0x4e70 || op == 0x4e72;
-            if (!slow && !check(name, "a sane number of clocks", t >= 0 && t <= 120, 1)) printf("    got %d\n", t);
+            // CINV and CPUSH have their own maxima, by the scope
+            static const char* const kSlow[] = {"", "CPUSHL", "CPUSHP", "CPUSHA"};
+            const int scope = (op & 0xff00) == 0xf400 ? op >> 3 & 3 : 0;
+            const int most = scope ? clocksOf(row(MISCELLANEOUS, kSlow[scope]).cells[1]) : 120;
+            if (!check(name, "a sane number of clocks", t >= 1 && t <= most, 1)) printf("    got %d\n", t);
             bounded++;
         } else {
             w = k.words;
@@ -1563,7 +1585,8 @@ void testOpwords() {
                 const uint32_t value = k.start.a[was];
                 if (reg == 7) m->start.ssp = value;
                 else m->start.a[reg] = value;
-                if (jump && reg == 7) continue; // the push of JSR would be misaligned
+                // The target is no multiple of 4: JSR with A7 pushes to a misaligned address
+                if (jump && reg == 7 && !(op & 0x40)) want += MISALIGNED_WRITE;
             }
             // Note 1 of Table 10-9: the same register in ADDA, SUBA and CMPA (Ay)+,An or -(Ay),An
             if ((line == 9 || line == 11 || line == 13) && (op & 0xc0) == 0xc0 && (mode == 3 || mode == 4)) {
@@ -1635,6 +1658,20 @@ void testLeftovers() {
     m->waits(0);
     m->control(kCaches);
     m->cacheMode(1);
+    m->warm();
+}
+
+// Table 10-26: from the end of RSTI to the first instruction, with the two reads
+void testReset() {
+    const uint64_t from = m->cpu.cycles();
+    m->cpu.reset();
+    check("reset()", "clocks", (long)(m->cpu.cycles() - from), clocksOf(row(EXCEPTION, "CPU Reset").cells[0]));
+    m->control(kCaches);
+    m->cacheMode(1);
+    m68k::ControlRegisters c;
+    m->cpu.getControlRegisters(c);
+    c.sfc = c.dfc = 5;
+    if (!m->cpu.setControlRegisters(c)) check("SFC", "accepted", 0, 1);
     m->warm();
 }
 
@@ -1907,6 +1944,7 @@ int main(int argc, char** argv) {
     testBranchPairs();
     testOpwords();
     testLeftovers();
+    testReset();
     fillData(0x00040004);
     testMisses();
     testRandom(argc > 1 ? atoi(argv[1]) : 6000, argc > 2 ? (uint32_t)strtoul(argv[2], nullptr, 0) : 1);
