@@ -375,9 +375,10 @@ bool CpuCore::validState(const CpuState& s) {
     // A coprocessor instruction waits on the 68020 and 68030 only. The 68040 has no coprocessor interface and no CAAR
     if ((!m68020 || is040(s.model)) && s.copState != COP_NONE) return false;
     if (is040(s.model) && s.caar != 0) return false;
-    // Nor has the 68060, nor T0 or a second supervisor stack. Only it holds interrupts back after an exception
-    if (s.model == Model::M68060 && (s.copState != COP_NONE || s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
-    if (s.version >= 6 && s.interruptHeld && s.model != Model::M68060) return false;
+    // Nor has the 68060 (68LC060, 68EC060), nor T0 or a second supervisor stack. Only it holds interrupts back after an
+    // exception
+    if (is060(s.model) && (s.copState != COP_NONE || s.t0flag || (s.caar | s.otherSsp) != 0)) return false;
+    if (s.version >= 6 && s.interruptHeld && !is060(s.model)) return false;
     // Bit 0 is set in every value but 0, bits 31-2 are those of the opcode or of the word after it; after a double
     // fault, of any word of the instruction. Another model has it after a change from the 68040, until its next step
     if (s.version >= 6) {
@@ -741,6 +742,13 @@ template <class STATE> static void assignAtcs(Unit040& u, const STATE& s) {
     }
 }
 
+// An entry, or a counter that has moved: the MC68EC040 and MC68EC060 have no paged translation, and nothing does either
+template <class STATE> static bool usedAtcs(const STATE& s) {
+    for (int i = 0; i < 64; i++)
+        if ((s.inst.tag[i] | s.data.tag[i]) & 1) return true;
+    return (s.inst.counter | s.data.counter) != 0;
+}
+
 // Whether a program can reach this ATC, but for what validData(tag, data) says about an entry. MOVEC to TC does not
 // flush: an entry can be from a time with the other page size, or with half of the sets on the 68060 (halfSets), and
 // then its set has the number of other address bits
@@ -780,9 +788,7 @@ static bool validData040(uint32_t, uint32_t data) {
 }
 
 bool CpuCore::validMmu040State(const Mmu040State& s) {
-    for (int i = 0; i < 64 && s.model == Model::M68EC040; i++) // it has no paged translation: nothing makes an entry
-        if ((s.inst.tag[i] | s.data.tag[i]) & 1) return false;
-    if (s.model == Model::M68EC040 && (s.inst.counter | s.data.counter) != 0) return false;
+    if (s.model == Model::M68EC040 && usedAtcs(s)) return false;
     return s.version == Mmu040State::VERSION && validMmu040Registers(s.registers) &&
            validAtc(s.inst, false, &validData040) && validAtc(s.data, false, &validData040);
 }
@@ -849,11 +855,11 @@ void CpuCore::assignCache040State(const Cache040State& s) {
 // ---- the 68060's registers outside CpuState
 
 uint32_t CpuCore::pcr060() const {
-    return PCR060_MC68060 | (uint32_t)unit060_->revision_ << 8 | unit060_->pcr_;
+    return (hasFp060() ? PCR060_MC68060 : PCR060_MC68LC060) | (uint32_t)unit060_->revision_ << 8 | unit060_->pcr_;
 }
 
 void CpuCore::getMmu060Registers(Mmu060Registers& r) const {
-    r = model_ == Model::M68060 ? unit060_->mmu_ : Mmu060Registers();
+    r = is060(model_) ? unit060_->mmu_ : Mmu060Registers();
 }
 
 bool CpuCore::validMmu060Registers(const Mmu060Registers& r) {
@@ -863,7 +869,7 @@ bool CpuCore::validMmu060Registers(const Mmu060Registers& r) {
 
 // Everything is checked before anything changes: every bit has to exist in its register
 bool CpuCore::setMmu060Registers(const Mmu060Registers& r) {
-    if (model_ != Model::M68060 || !validMmu060Registers(r)) return false;
+    if (!is060(model_) || !validMmu060Registers(r)) return false;
     unit060_->mmu_ = r;
     unit060_->flushAtcs();
     updateTranslate060();
@@ -871,7 +877,7 @@ bool CpuCore::setMmu060Registers(const Mmu060Registers& r) {
 }
 
 void CpuCore::getControl060Registers(Control060Registers& r) const {
-    if (model_ != Model::M68060) {
+    if (!is060(model_)) {
         r = Control060Registers();
         return;
     }
@@ -885,7 +891,7 @@ bool CpuCore::validControl060Registers(const Control060Registers& r) const {
 }
 
 bool CpuCore::setControl060Registers(const Control060Registers& r) {
-    if (model_ != Model::M68060 || !validControl060Registers(r)) return false;
+    if (!is060(model_) || !validControl060Registers(r)) return false;
     unit060_->buscr_ = r.buscr;
     unit060_->pcr_ = r.pcr & PCR060_BITS;
     return true;
@@ -922,6 +928,8 @@ static bool validFetchFault060(uint32_t v, bool atc) {
 bool CpuCore::validMmu060State(const Mmu060State& s) const {
     if (s.version != Mmu060State::VERSION || s.model != model_) return false;
     if (!validMmu060Registers(s.registers) || !validControl060Registers(s.control)) return false;
+    if (s.model == Model::M68EC060 && usedAtcs(s)) return false;
+    if (s.model == Model::M68EC060 && failedFetchAtc_ && s.fetchFault != 0) return false; // nor does a search fail there
     if (failedFetch_ ? !validFetchFault060(s.fetchFault, failedFetchAtc_) : s.fetchFault != 0) return false;
     return validAtc(s.inst, true, &validData060) && validAtc(s.data, true, &validData060);
 }
@@ -947,7 +955,8 @@ bool CpuCore::dirtyLines040() const {
 // With E = 0 the default attributes of TC count: they translate too, if one of DCO, DWO and DCI is not 0
 void CpuCore::updateTranslate060() {
     const Mmu060Registers& m = unit060_->mmu_;
-    translate040_ = (m.tc & (TC040_E | 0x0338)) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
+    const uint32_t enable = model_ == Model::M68EC060 ? 0u : (uint32_t)TC040_E; // no table search there (UM60 B-1)
+    translate040_ = (m.tc & (enable | 0x0338)) || ((m.itt0 | m.itt1 | m.dtt0 | m.dtt1) & TT040_E);
     updateSlow040();
 }
 

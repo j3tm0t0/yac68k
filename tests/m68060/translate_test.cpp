@@ -74,9 +74,9 @@ struct Machine {
     m68k::M68060Unit unit;
     m68k::M68060Fpu fpu;
     m68k::Cpu cpu;
-    explicit Machine(uint64_t seed) : cpu(&bus) {
+    explicit Machine(uint64_t seed, m68k::Model model = m68k::Model::M68060) : cpu(&bus) {
         bus.mem.seed = seed;
-        CHECK(cpu.set68060(&unit, &fpu) && cpu.setModel(m68k::Model::M68060), "no MC68060");
+        CHECK(cpu.set68060(&unit, model == m68k::Model::M68060 ? &fpu : nullptr) && cpu.setModel(model), "model %d", (int)model);
         bus.put(0, 4, STACK);
         bus.put(4, 4, CODE);
         bus.put(8, 4, HANDLER);
@@ -237,7 +237,7 @@ struct Case {
 };
 
 // Each field after the faults with which the search of the processor ends early
-void testFields() {
+void testFields(m68k::Model model) {
     typedef TranslationFault F;
     const uint32_t P = 0x00a00234;
     const Case cases[] = {
@@ -258,7 +258,7 @@ void testFields() {
         {0x0, 0x01, 1, false, F::Invalid, 0, false, false},
     };
     for (const Case& c : cases) {
-        Machine m(0);
+        Machine m(0, model);
         m.bus.put(ROOT + 4 * (LOGICAL >> 25), 4, POINTERS | 2);
         m.bus.put(POINTERS, 4, PAGES | c.pointer);
         m.bus.put(PAGES, 4, 0x00a00040 | c.page);
@@ -288,6 +288,44 @@ void testFields() {
     }
 }
 
+// The MC68EC060 (UM60 B-1): E and P of TC, URP and SRP do nothing, so no descriptor is read. The TTRs and the default
+// attributes of TC count. Against the accesses of MOVES too
+void testNoPages() {
+    typedef TranslationFault F;
+    const uint32_t la = LOGICAL + 0x234;
+    Machine m(0, m68k::Model::M68EC060);
+    m.bus.put(ROOT + 4 * (LOGICAL >> 25), 4, POINTERS | 2);
+    m.bus.put(POINTERS, 4, PAGES | 2);
+    m.bus.put(PAGES, 4, 0x00a00041);
+    for (uint32_t enable : {0u, 0x4000u, 0x8000u, 0xc000u})
+        for (uint32_t bits = 0; bits < 64; bits++) { // DCO 9-8, DWO 5, DCI 4-3; bit 5 of bits: a DTT0 with W for la
+            const uint32_t dco = bits & 3, dci = bits >> 2 & 3, dwo = bits >> 4 & 1;
+            const bool match = (bits & 32) != 0;
+            m68k::Mmu060Registers g;
+            g.tc = enable | dco << 8 | dwo << 5 | dci << 3;
+            g.urp = g.srp = ROOT;
+            g.itt0 = g.dtt1 = TT_LOW;
+            if (match) g.dtt0 = (LOGICAL & 0xff000000) | 0xc044; // E, both modes, CM 2, W
+            CHECK(m.cpu.setMmu060Registers(g), "setMmu060Registers()");
+            m.bus.peeks = 0;
+            for (int fc : {1, 2, 5, 6})
+                for (int write = 0; write < 2; write++) {
+                    const bool data = (fc & 3) == 1, w = data && (match || dwo);
+                    const Translation t = ask(m, la, fc, write != 0);
+                    CHECK(t.physical == la && t.fault == (w && write ? F::WriteProtected : F::None) &&
+                              t.source == (data && match ? TranslationSource::Transparent : TranslationSource::None) &&
+                              t.writeProtected == w && !t.supervisorOnly &&
+                              (uint32_t)t.cacheMode == (!data ? dci : match ? 2 : dco),
+                          "TC %04x, DTT0 %08x, fc %d, write %d: %08x, fault %d, source %d, mode %d", g.tc, g.dtt0, fc,
+                          write, t.physical, (int)t.fault, (int)t.source, (int)t.cacheMode);
+                }
+            CHECK(m.bus.peeks == 0, "TC %04x: a descriptor was read", g.tc);
+            // MOVES.B D0,(A0): an access error exactly if translate() gives a fault
+            const bool fault = ask(m, la, 1, true).fault != F::None;
+            CHECK(m.step(0x0e10, 0x0800, la, 1) == !fault, "TC %04x, DTT0 %08x: MOVES", g.tc, g.dtt0);
+        }
+}
+
 } // namespace
 
 int main() {
@@ -295,7 +333,9 @@ int main() {
         printf("SKIP: no MC68060 in this build\n");
         return 0;
     }
-    testFields();
+    testFields(m68k::Model::M68060);
+    testFields(m68k::Model::M68LC060);
+    testNoPages();
     Counts n;
     for (uint64_t seed = 1; seed <= 4000 && !failures; seed++) runOne(seed, n);
     printf("%ld answers. Faults:", n.steps);

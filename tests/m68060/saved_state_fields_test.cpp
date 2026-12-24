@@ -1,4 +1,4 @@
-// MC68060: Mmu060State and Fpu060State field by field: which values the load functions accept, that a refused state
+// MC68060, MC68LC060 and MC68EC060: Mmu060State and Fpu060State field by field: which values the load functions accept, that a refused state
 // changes nothing and an accepted one is saved again as it was, and that a load alone brings back everything. The
 // programs that are saved and loaded after each step are in saved_state_test.cpp.
 #include <stdio.h>
@@ -50,17 +50,19 @@ public:
     void write32(uint32_t a, uint32_t v, int) override { put(a, 4, v); }
 };
 
+using m68k::Model;
+
 struct Machine {
     Memory memory;
     m68k::M68060Unit unit;
     m68k::M68060Fpu fpu;
     m68k::Cpu cpu;
-    Machine() : cpu(&memory) {
+    explicit Machine(Model model) : cpu(&memory) {
         memory.cpu = &cpu;
         memory.put(0, 4, STACK);
         memory.put(4, 4, CODE);
         for (uint32_t a = CODE; a < CODE + 0x100; a += 2) memory.put(a, 2, 0x4e71);
-        CHECK(cpu.set68060(&unit, &fpu) && cpu.setModel(m68k::Model::M68060), "no MC68060");
+        CHECK(cpu.set68060(&unit, model == Model::M68060 ? &fpu : nullptr) && cpu.setModel(model), "model %d", (int)model);
         cpu.reset();
     }
 };
@@ -90,15 +92,18 @@ template <class STATE> void expect(Machine& m, const STATE& s, bool accepted, co
         expect(m, s, accepted, #__VA_ARGS__);                                                                         \
     } while (0)
 
-void testMmu() {
-    Machine m;
+// The MC68EC060 has no paged translation: it refuses each entry and counter
+void testMmu(Model model) {
+    const bool pages = model != Model::M68EC060;
+    Machine m(model);
     m68k::Mmu060State s0;
     clear(s0);
     CHECK(save(m, s0), "saveMmu060State()");
     EXPECT(s0, true, (void)s);
     EXPECT(s0, false, s.version = 0);
     EXPECT(s0, false, s.version = m68k::Mmu060State::VERSION + 1);
-    EXPECT(s0, false, s.model = m68k::Model::M68040);
+    for (Model other : {Model::M68040, Model::M68060, Model::M68LC060, Model::M68EC060})
+        EXPECT(s0, other == model, s.model = other);
     EXPECT(s0, true, s.registers.tc = 0xfffe);
     EXPECT(s0, false, s.registers.tc = 1);
     EXPECT(s0, true, s.registers.urp = 0xfffffe00);
@@ -111,24 +116,25 @@ void testMmu() {
     EXPECT(s0, false, s.control.pcr |= 4);
     EXPECT(s0, false, s.control.pcr ^= 0x100); // another revision
     EXPECT(s0, false, s.control.pcr = 0);
-    EXPECT(s0, true, s.data.counter = 3);
+    EXPECT(s0, false, s.control.pcr ^= 0x10000); // $0430 or $0431: the identification of another model
+    EXPECT(s0, pages, s.data.counter = 3);
     EXPECT(s0, false, s.inst.counter = 4);
     // Entries: tag (with V in bit 0 and FC2 in bit 1) and data (with R in bit 0)
-    EXPECT(s0, true, s.data.tag[21] = 0x12345003; s.data.data[21] = 0x000457f5);
+    EXPECT(s0, pages, s.data.tag[21] = 0x12345003; s.data.data[21] = 0x000457f5);
     EXPECT(s0, false, s.data.tag[21] = 0x12345003; s.data.data[21] = 0x000457f4);  // R = 0: a failed search
     EXPECT(s0, false, s.data.tag[21] = 0x12345003; s.data.data[21] = 0x00045fff);  // B, U, T
     EXPECT(s0, false, s.data.tag[21] = 0x12345007; s.data.data[21] = 0x00045001);
-    EXPECT(s0, true, s.data.tag[21] = 0x12345001; s.data.data[21] = 0x00045001);
+    EXPECT(s0, pages, s.data.tag[21] = 0x12345001; s.data.data[21] = 0x00045001);
     EXPECT(s0, false, s.data.tag[21] = 0x12345001; s.data.data[21] = 0x00045081);  // S, but of a user access
-    EXPECT(s0, true, s.data.tag[21] = 0x1234d001; s.data.data[21] = 0x00045001);   // $D, in set 5 with FOTC
+    EXPECT(s0, pages, s.data.tag[21] = 0x1234d001; s.data.data[21] = 0x00045001);   // $D, in set 5 with FOTC
     EXPECT(s0, false, s.data.tag[21] = 0x12344001; s.data.data[21] = 0x00045001);  // neither $4 nor $A
-    EXPECT(s0, true, s.inst.tag[21] = 0x1234a001; s.inst.data[21] = 0x00044001);   // 8 Kbytes
-    EXPECT(s0, true, s.inst.tag[21] = 0x1235a001; s.inst.data[21] = 0x00044001);   // 8 Kbytes, $D
+    EXPECT(s0, pages, s.inst.tag[21] = 0x1234a001; s.inst.data[21] = 0x00044001);   // 8 Kbytes
+    EXPECT(s0, pages, s.inst.tag[21] = 0x1235a001; s.inst.data[21] = 0x00044001);   // 8 Kbytes, $D
     EXPECT(s0, false, s.inst.tag[21] = 0x1234a001; s.inst.data[21] = 0x00045001);  // not a page of 8 Kbytes
-    EXPECT(s0, true, s.inst.tag[53] = 0x1234d001; s.inst.data[53] = 0x00044001);
+    EXPECT(s0, pages, s.inst.tag[53] = 0x1234d001; s.inst.data[53] = 0x00044001);
     EXPECT(s0, false, s.inst.tag[53] = 0x12345001; s.inst.data[53] = 0x00045001);  // set 13 has no address with $5
     EXPECT(s0, false, s.data.tag[20] = s.data.tag[23] = 0x12345001; s.data.data[20] = s.data.data[23] = 0x00045001);
-    EXPECT(s0, true, s.data.tag[20] = 0x12345001; s.data.tag[23] = 0x12345003; s.data.data[20] = s.data.data[23] = 1);
+    EXPECT(s0, pages, s.data.tag[20] = 0x12345001; s.data.tag[23] = 0x12345003; s.data.data[20] = s.data.data[23] = 1);
 
     // What is in an entry that is not valid does not count
     m68k::Mmu060State s = s0;
@@ -148,7 +154,7 @@ void testMmu() {
         CHECK(m.cpu.loadState(cpu), "a failed fetch");
         EXPECT(s0, true, s.fetchFault = 0);
         for (uint32_t why : {0x1000u, 0x800u, 0x400u, 0x200u, 0x100u, 0x40u, 0x02000040u})
-            EXPECT(s0, atc != 0, s.fetchFault = why);
+            EXPECT(s0, atc != 0 && pages, s.fetchFault = why);
         EXPECT(s0, atc == 0, s.fetchFault = 0x20);
         EXPECT(s0, atc == 0, s.fetchFault = 0x28);
         for (uint32_t why : {0x80u, 0x8u, 0x300u, 0x60u, 0x02000200u, 0x02000020u, 0x10u, 0x80000000u})
@@ -157,7 +163,7 @@ void testMmu() {
 }
 
 void testFpu() {
-    Machine m;
+    Machine m(Model::M68060);
     m68k::Fpu060State s0;
     clear(s0);
     CHECK(save(m, s0), "saveState()");
@@ -184,8 +190,8 @@ void testFpu() {
 }
 
 // A load alone, into another Cpu: a translated access, and the registers of the processor
-void testLoad() {
-    Machine to;
+void testLoad(Model model) {
+    Machine to(model);
     m68k::Mmu060State s;
     clear(s);
     CHECK(save(to, s), "saveMmu060State()");
@@ -214,20 +220,21 @@ void testLoad() {
     CHECK(c.buscr == 0x20000000 && (c.pcr & 0xff) == 1, "BUSCR %08x, PCR %08x", c.buscr, c.pcr);
 
     // The other models have no such state
-    CHECK(to.cpu.setModel(m68k::Model::M68000), "setModel()");
+    CHECK(to.cpu.setModel(Model::M68000), "setModel()");
     CHECK(!save(to, s) && !load(to, s), "a state of the 68060 on a 68000");
 }
 
 } // namespace
 
 int main() {
-    if (!m68k::Cpu::modelAvailable(m68k::Model::M68060)) {
+    if (!m68k::Cpu::modelAvailable(Model::M68060)) {
         printf("SKIP: no MC68060 in this build\n");
         return 0;
     }
-    testMmu();
+    for (Model model : {Model::M68060, Model::M68LC060, Model::M68EC060}) testMmu(model);
     testFpu();
-    testLoad();
+    testLoad(Model::M68060);
+    testLoad(Model::M68LC060);
     if (failures) {
         printf("%d FAILED\n", failures);
         return 1;

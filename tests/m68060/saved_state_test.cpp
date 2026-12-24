@@ -550,9 +550,10 @@ void testPrograms() {
                (int)model, n.steps, n.runs, n.stopped, n.traced, n.interrupts, n.held, n.errors, n.returned,
                n.unimplemented, n.locked, n.pending, n.failedFetch, n.translated, n.cached);
         if (failures) return;
-        const long few = (long)seeds; // on average one in each program
+        // On average one in each program. The MC68EC060 has only bus errors to return from, no faults of the MMU
+        const long few = (long)seeds;
         CHECK(n.stopped > few && n.traced > few && n.interrupts > few && n.held > few && n.errors > few &&
-                  n.returned > few && n.unimplemented > few && n.locked > few && n.runs > few,
+                  n.returned > (model == ec060<Model>(0) ? 0 : few) && n.unimplemented > few && n.locked > few && n.runs > few,
               "too few of something");
         CHECK(!kFpu || model != Model::M68060 || n.pending > few, "too few FP exceptions");
         CHECK(!kMmu || model == ec060<Model>(0) || n.translated > few, "the MMU was off");

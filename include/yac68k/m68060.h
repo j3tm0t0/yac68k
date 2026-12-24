@@ -12,6 +12,8 @@
 //   if (!cpu.setModel(m68k::Model::M68060)) ... // not in this build, or an object is missing
 //   cpu.reset();
 //
+// The MC68LC060 (Model::M68LC060) and MC68EC060 (Model::M68EC060) have no FPU: cpu.set68060(&unit, nullptr), without
+// yac68k/m68060_fpu.h and its library.
 // Each Cpu needs its own objects. They must exist as long as the Cpu uses them, and are state, not configuration.
 // Nothing here allocates memory. Still in progress (README, "CPU model").
 #pragma once
@@ -42,13 +44,14 @@ struct Mmu060Registers {
 // The two control registers that only the MC68060 has (Cpu::getControl060Registers(), setControl060Registers())
 struct Control060Registers {
     uint32_t buscr = 0; // bus control (UM 7-4, 7-5): L 31, SL 30, LE 29, SLE 28
-    // Processor configuration (UM 3-5): identification 31-16 ($0430) and revision 15-8, which MOVEC does not change;
-    // EDEBUG 7, DFP 1, ESS 0
+    // Processor configuration (UM 3-5): identification 31-16 ($0430; $0431 on the MC68LC060 and MC68EC060, UM A-1,
+    // B-1) and revision 15-8, which MOVEC does not change; EDEBUG 7, DFP 1, ESS 0
     uint32_t pcr = 0;
 };
 
 // The state of the 68060's MMUs and of its own control registers (Cpu::saveMmu060State() / loadMmu060State()), apart from
-// CpuState. Entries that are not valid are saved as 0, and loadMmu060State() ignores their data
+// CpuState. Entries that are not valid are saved as 0, and loadMmu060State() ignores their data. Also for
+// the 68LC060, and for the 68EC060, where no entry can be valid and the counters are 0
 struct Mmu060State {
     static constexpr uint32_t VERSION = 1;
     uint32_t version; // saveMmu060State() writes VERSION; loadMmu060State() accepts only it
