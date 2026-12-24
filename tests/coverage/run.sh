@@ -60,8 +60,7 @@ run() {
 run unit -E '^sst$' --no-tests=error --parallel "$(getconf _NPROCESSORS_ONLN)"
 run sst -R '^sst$' --no-tests=error
 
-# The instruction opcodes of each model in the build (report.py counts those whose list is there)
-for model in 68000 68010 68020; do
+for model in 68000 68010 68020 68030 68040; do
     LLVM_PROFILE_FILE=/dev/null "$build/yac68k_opcode_test" --list $model > "$build/data/opcodes-$model.txt"
 done
 

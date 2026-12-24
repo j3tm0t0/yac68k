@@ -17,7 +17,7 @@ import collections
 import pathlib
 import sys
 
-from report import MODELS, read_executed, read_opcodes
+from report import read_executed, read_opcodes
 
 MODES = ["Dn", "An", "(An)", "(An)+", "-(An)", "(d16,An)", "(d8,An,Xn)"]
 MODES7 = ["(xxx).W", "(xxx).L", "(d16,PC)", "(d8,PC,Xn)", "#<data>"]
@@ -58,7 +58,7 @@ def main():
         sys.exit(f"{data}/opcodes-68000.txt is missing: run tests/coverage/run.sh first\n\n{__doc__}")
     opcodes = collections.defaultdict(list)
     names = set()  # of the forms without an effective address
-    for op, (ea, name) in read_opcodes(data / "opcodes-68000.txt", MODELS["68000"][0]).items():
+    for op, (ea, name, _) in read_opcodes(data / "opcodes-68000.txt", "68000").items():
         opcodes[combination(op, ea, name)].append(op)
         if not ea:
             names.add(name)
