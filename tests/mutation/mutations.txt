@@ -3930,3 +3930,15 @@
 [MC68040 snooping: the end of CDIS does not reach the fast path]
 - if (core()->model_ == Model::M68040) core()->updateSlow040();
 @ m68040/snoop_test
+
+[MC68040 snooping: a bus error in a snoop ends the table search]
+- if (MODEL == 4 && unit040_->snoopAbort_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
++ if (MODEL == 4 && unit040_->snoopAbort_ && !inWalk_)
++ YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
++ if (MODEL == 4) unit040_->snoopAbort_ = nullptr;
+@ m68040/snoop_test
+
+[MC68040 cache instructions: MOVE16 and CPUSH take no time for their writes]
+- total = 3 * (int64_t)(t.reads + t.writes + t.fetchCycles);
++ total = 3 * (int64_t)(t.reads + t.fetchCycles);
+@ m68040/cache_ops_test
