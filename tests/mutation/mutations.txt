@@ -4504,3 +4504,117 @@
 + YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
 + if (MODEL == 4) unit040_->snoopAbort_ = nullptr;
 @ m68040/snoop_test
+
+# ---- The MC68060: vector 61 and LPSTOP (#187) ----
+
+[MC68060: MULx.L with a 64-bit product runs]
+- template <int MODEL> void Core<MODEL>::opMulL(uint16_t op) {
+- if (MODEL == 6 && (irc_ & 0x0400)) return unimplemented060();
++ template <int MODEL> void Core<MODEL>::opMulL(uint16_t op) {
+@ m68060/unimplemented_test
+
+[MC68060: DIVx.L with a 64-bit dividend runs]
+- template <int MODEL> void Core<MODEL>::opDivL(uint16_t op) {
+- if (MODEL == 6 && (irc_ & 0x0400)) return unimplemented060();
++ template <int MODEL> void Core<MODEL>::opDivL(uint16_t op) {
+@ m68060/unimplemented_test
+
+[MC68060: CAS.L at an even address runs]
+- if (MODEL == 6 && (addr & (S - 1))) {
++ if (MODEL == 6 && (addr & 1) && S > 1) {
+@ m68060/unimplemented_test
+
+[MC68060: a misaligned CAS keeps the change of An]
+- a_[REG] = an;
+- return unimplemented060();
++ return unimplemented060();
+@ m68060/unimplemented_test
+
+[MC68060: vector 61 with the PC of the next word]
+- exception(61, frameInstr_, 0);
++ exception(61, pc_, 0);
+@ m68060/unimplemented_test
+
+[MC68060: MOVEP runs]
+- if ((op & 0x0138) == 0x0108 && MODEL == 6) return &C::template thunk<&C::opUnimplemented060>;
+@ m68060/unimplemented_test
+
+[MC68060: CAS2 runs]
+- if (MODEL == 6) return &C::template thunk<&C::opUnimplemented060>;
+- return k == 6 ?
++ return k == 6 ?
+@ m68060/unimplemented_test
+
+[MC68060: CHK2 and CMP2 run]
+- if (MODEL == 6) return &C::template thunk<&C::opUnimplemented060>;
+- return k == 0 ?
++ return k == 0 ?
+@ m68060/unimplemented_test
+
+[MC68060: CHK2 and CMP2 with a forbidden mode take vector 61]
+- if (!eaOk(op, EA_CTRL)) return nullptr;
+- if (MODEL == 6) return &C::template thunk<&C::opUnimplemented060>;
++ if (MODEL == 6) return &C::template thunk<&C::opUnimplemented060>;
++ if (!eaOk(op, EA_CTRL)) return nullptr;
+@ m68060/unimplemented_test
+
+[MC68060: LPSTOP with any second word]
+- if (irc_ != 0x01c0) return opLineF(op);
+@ m68060/unimplemented_test
+
+[MC68060: LPSTOP in user mode]
+- if (irc_ != 0x01c0) return opLineF(op);
+- if (!sflag_) return privilegeViolation();
++ if (irc_ != 0x01c0) return opLineF(op);
+@ m68060/unimplemented_test
+
+[MC68060: LPSTOP clears S]
+- if (!(imm & 0x2000)) {
+- pc_ = frameInstr_;
++ if (false) {
++ pc_ = frameInstr_;
+@ m68060/unimplemented_test
+
+[MC68060: LPSTOP with S clear stacks a later PC]
+- pc_ = frameInstr_;
+- return privilegeViolation();
++ return privilegeViolation();
+@ m68060/unimplemented_test
+
+[MC68060: LPSTOP without the broadcast cycle]
+- bus_->cpuSpaceWrite(0xfffffffe, 2, imm);
+@ m68060/unimplemented_test
+
+[MC68060: LPSTOP is 4 bytes long]
+- pc_ += 4;
+- irc_ = 0x01c0;
++ pc_ += 2;
++ irc_ = 0x01c0;
+@ m68060/unimplemented_test
+
+[MC68060: the immediate as the second prefetch word of LPSTOP]
+- irc_ = 0x01c0;
+- idle(4);
++ idle(4);
+@ m68060/unimplemented_test
+
+[MC68060: LPSTOP does not stop]
+- idle(4);
+- stopped_ = true;
+- updateAttention();
+- }
+- 
+- }
+- }
++ idle(4);
++ updateAttention();
++ }
++ 
++ }
++ }
+@ m68060/unimplemented_test
+
+[MC68060: the PC of a stopped Cpu is 4 back also for LPSTOP]
+- (ird_ == 0xf800 ? 6 : 4)
++ 4
+@ m68060/unimplemented_test
