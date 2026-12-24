@@ -269,8 +269,9 @@ bool onBus(m68k::Cpu& cpu, TestBus& bus, uint32_t addr, uint16_t sr = 0x2700) {
 void testSizes() {
     const size_t s0 = m68k::Cpu::extensionSize(0), s1 = m68k::Cpu::extensionSize(1);
     CHECK(s0 > 0 && m68k::Cpu::extensionSize() == s0, "extensionSize(0) %zu", s0);
-    // 512 class bytes (a class per page of the first 16 MB, a class per 16 MB area) and 16 classes at least
-    CHECK(s0 >= 512 + 16 * sizeof(m68k::BusClass), "extensionSize(0) %zu is too small", s0);
+    // 512 class bytes (a class per page of the first 16 MB, a class per 16 MB area) and 16 classes at least: port
+    // width, six wait states, and one byte for cacheInhibit and termination
+    CHECK(s0 >= 512 + 16 * 8, "extensionSize(0) %zu is too small", s0);
     // A detail block: a class byte and four fast page pointers per page of its area
     CHECK(s1 - s0 >= 256 + 4 * 256 * sizeof(void*), "a detail block takes %zu bytes", s1 - s0);
     const size_t block = 256 + 4 * 256 * sizeof(void*);

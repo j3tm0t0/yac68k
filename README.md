@@ -291,7 +291,11 @@ differences:
 
   The wait states of a class are added once per bus cycle, by its size (1, 2, or 3 and 4 bytes), also for fast pages
   and TAS. A class's port width applies to fast pages too; a fast page whose class has width 0 is a 32-bit port. On the
-  68030 a class's `cacheInhibit` is the CIIN input of its pages (see the 68030 below); other models ignore it.
+  68030 a class's `cacheInhibit` is the CIIN input of its pages, on the 68040 their TCI input; its `termination` says
+  how the devices end a bus cycle: 0 (the default) asynchronous, 1 synchronous, 2 synchronous with bursts, the last two
+  only with `portWidth` 32 (`setBusClass()` returns false otherwise). The 68030 bursts with 2 (see the 68030 below);
+  value 1 has no effect yet besides "no burst" (the times of the 68030's cycles come later), and the 68020 and 68040
+  ignore `termination`. The 68000 and 68010 ignore both.
   `extensionSize(n)` has room for `n` detail blocks (0 to 127): a 16 MB area above the first takes one when its pages
   differ in class, or for its fast pages. Detail blocks are not given back until the next `setExtension()`. The functions return
   false without a block or when no detail block is left. The block is configuration like the fast pages: it is not
@@ -530,12 +534,32 @@ third edition, "UM30"):
     the chip's bus cycles on a 16- or 32-bit port, counted in the time as a fill cycle.
   - CIIN, the cache inhibit input (UM30 5-7, 6-3, 6-10): `BusClass::cacheInhibit` of the page (0, the default: ask; 1
     cachable; 2 not cachable), or `Bus::cacheInhibit(addr, fc)` (default false: cachable) with the physical address
-    of the first byte a fill needs. It is asked once per fill of either cache, before its first bus cycle, and not for
-    writes, hits, table searches or reads that would not be stored anyway. A fast page is cachable unless its class
-    says 2. The answer decides for the whole long word, so give the same one for its four bytes (the chip needs CIIN
-    alike in all cycles of an entry, UM30 6-15).
-  - Every fill is a single long word: IBE and DBE are kept but have no effect yet (bursts need the synchronous bus
-    cycles that come with #145). Data writes do not change the instruction cache: changed code runs stale until CI,
+    of the first byte a fill needs. It is asked once per fill of either cache, before its first bus cycle, and before
+    each further cycle of a burst; not for writes, hits, table searches or reads that would not be stored anyway. An
+    access through a fast page is cachable unless its class says 2. The answer decides for the whole long word, so
+    give the same one for its four bytes (the chip needs CIIN alike in all cycles of an entry, UM30 6-15).
+  - Bursts (UM30 6-15 to 6-19, 7-59 to 7-62, 7-88): a fill requests one (CBREQ) when IBE or DBE is set for its cache,
+    the cache is not frozen, the read is not that of TAS, CAS or CAS2, and the line has another tag or no valid long
+    word; not for the first part of an operand that goes on in the next line. The burst happens if the bus class of
+    the first cycle's page says `termination` 2 (STERM with CBACK): after the long word of the first byte needed, the
+    other three long words of the line follow in wrap order (from $06: $04, $08, $0C, $00), each a `read32()` at its
+    physical address, and each fills its entry. A line never crosses a page, so the page's class and fast page apply
+    to the whole line: a fast page is read directly, without calls. Give `termination` 2 only to pages whose devices
+    can deliver any long word of a line this way, as a memory that bursts does; for devices with side effects on a
+    read, or that cannot give 32 bits, keep 0 or 1, as on the chip, where such a device does not assert CBACK.
+    Without an extension block, or with another termination, every fill is a single long word, with the same calls
+    as before. A misaligned operand inside the line takes its second part from the burst.
+    - CIIN in a later cycle: that long word is not cached and the burst ends; if it holds the operand's second part,
+      the CPU uses it without another cycle.
+    - A bus error in the first cycle with CBREQ asserted makes the whole line invalid (also the long words of the old
+      tag): "the entire associated cache line is marked 'invalid'" (UM30 6-19); for data the exception follows at
+      once, for an instruction when it is used. Without CBREQ only the entry is invalid. Nothing is invalidated when
+      no bus cycle runs: a frozen cache, CIIN, CIOUT, or a fault of the translation. A bus error in a later cycle
+      makes its entry invalid, ends the burst and is no exception; a second part of the operand there is read again
+      (without CBREQ), where a bus error is the exception.
+    - Until the 68030's timing, each further cycle of a burst counts as a fill cycle (a data cycle with the wait
+      states of `read32`).
+  - Data writes do not change the instruction cache: changed code runs stale until CI,
     CEI or a miss replaces it, as on the chip. Memory that changes behind the CPU (a host, another bus master) is
     stale in the data cache until CD, CED or a miss: there is no snooping on the chip.
   - CI and CD clear all entries of their cache, CEI and CED the long word of CAAR bits 7-2 without a tag compare,
@@ -585,8 +609,8 @@ third edition, "UM30"):
     an ATC entry (page descriptor) ... within the current page" (UM30 9-53) and an ATC entry holds a page frame only.
 - 32 address bits on the bus, as the 68020.
 - Not yet: the bus error frames of the 68030 (a fault stacks the 68000's frame for now, as the 68020 does; if the
-  `Bus` reports it, with the address given to `Cpu::busError()`, which is the physical one), burst fills (#145), the
-  cache contents in `CacheState` (#146), and the 68030's own timing: until it is there, the 68030 takes the times of
+  `Bus` reports it, with the address given to `Cpu::busError()`, which is the physical one), the cache contents in
+  `CacheState` (#146), and the 68030's own timing: until it is there, the 68030 takes the times of
   the 68020 ("Time (UM section 8)" above), a PMMU instruction takes 3 clocks for each of its bus cycles (at least 1),
   and each bus cycle of a table search adds 3 clocks and its wait states. A data cache hit is no bus cycle, and the
   cycles that only complete a fill are data cycles like the others (3 clocks each beyond those of the row). The design
@@ -712,7 +736,8 @@ bool start040(m68k::Cpu& cpu) {
     there is any. A change of the memory by your program is not seen by the caches, as by a device without bus
     snooping on the chip.
   - The caches cost host time: programs run 2 to 4 times as long as without them.
-  - The cache inhibit input (TCI) is `BusClass::cacheInhibit` or `Bus::cacheInhibit()`, asked once before a line fill.
+  - The cache inhibit input (TCI) is `BusClass::cacheInhibit` or `Bus::cacheInhibit()`, asked once before a line fill
+    (not for an access through a fast page).
   - A `Cpu` that becomes a 68040 has empty caches, and so has one after `loadState()`; a reset leaves the contents
     (UM40 4-5).
 

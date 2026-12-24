@@ -1,10 +1,11 @@
-// Tests of the MC68030's data cache and of cache inhibit (M12.8).
+// Tests of the MC68030's data cache, of cache inhibit (M12.8) and of burst fills of both caches (M12.9).
 //
 // Sources: the MC68030 User's Manual (UM30), section 6: 6-1 to 6-3 (CIOUT, CIIN, CDIS, a hit ignores the MMU), 6-6
 // to 6-10 (the data cache: tags with FC2-FC0, write-through, write allocation and figure 6-4, read-modify-write),
-// 6-10 to 6-15 (single entry fills and figures 6-5 to 6-10, bus errors in a fill), 6-20 to 6-23 (CACR: ED, FD, CED,
-// CD, WA; CAAR), and 7-83 (a bus error marks the entry invalid); the M12 design on yac68k issue #16 (section 5) and
-// the public interface in yac68k/m68k.h (Bus::cacheInhibit(), BusClass::cacheInhibit). Written from these, apart
+// 6-10 to 6-15 (single entry fills and figures 6-5 to 6-10, bus errors in a fill), 6-15 to 6-19 and 7-59 to 7-62
+// (bursts, figures 6-12 and 6-13), 6-20 to 6-23 (CACR: IBE, ED, FD, CED, CD, DBE, WA; CAAR), and 7-83 and 7-88 (bus
+// errors); the M12 design on yac68k issue #16 (section 5) and the public interface in yac68k/m68k.h
+// (Bus::cacheInhibit(), BusClass::cacheInhibit and termination). Written from these, apart
 // from src/m68030_cache.inc.
 //
 // Each case runs one instruction and compares the Bus calls of its operand (not the instruction fetches) with the
@@ -34,7 +35,7 @@ uint32_t handler(int vector) { return 0x6000 + (uint32_t)vector * 0x10; }
 const uint32_t D32 = 0x10000, D16 = 0x50000, D8 = 0x40000, INH = 0x60000;
 
 // CACR (UM30 6-21)
-const uint32_t EI = 1, ED = 0x100, FD = 0x200, CED = 0x400, CD = 0x800, WA = 0x2000;
+const uint32_t EI = 1, IBE = 0x10, ED = 0x100, FD = 0x200, CED = 0x400, CD = 0x800, DBE = 0x1000, WA = 0x2000;
 
 // ---- The bus: 1 MB, mirrored. Ports by area; logs reads, writes, busLock() and cacheInhibit(); can fail one read ----
 
@@ -53,6 +54,7 @@ public:
     int count = 0;
     uint32_t failAddr = 0xffffffff;  // the next read that includes this byte fails, once
     uint32_t failWrite = 0xffffffff; // the next write that includes this byte fails, once (memory unchanged)
+    uint32_t inhibitLong = 0xffffffff; // cacheInhibit() is true for the long word at this address too
 
     uint8_t& at(uint32_t a) { return m[a & 0xfffff]; }
     uint32_t get(uint32_t a, int size) {
@@ -98,6 +100,7 @@ public:
     }
     bool cacheInhibit(uint32_t a, int fc) override {
         note('i', 0, a, fc);
+        if ((a & ~3u) == inhibitLong) return true;
         a &= 0xfffff;
         return a >= INH && a < INH + 0x10000;
     }
@@ -912,6 +915,310 @@ void testInvalidEntry() {
 
 } // namespace
 
+// ---- Bursts (UM30 6-15 to 6-19, 7-59 to 7-62, 7-88): BusClass::termination 2 on the page of D32 ----
+
+// A Machine whose page 1 (D32) has a 32-bit class with the given termination
+struct BurstMachine : Machine {
+    alignas(void*) unsigned char ext[m68k::Cpu::extensionSize(0)];
+    explicit BurstMachine(uint32_t cacr, int termination = 2) : Machine(cacr) {
+        if (!ok) return;
+        check("burst", "setExtension()", cpu.setExtension(ext, sizeof ext), true);
+        m68k::BusClass c;
+        c.portWidth = 32;
+        c.termination = (uint8_t)termination;
+        check("burst", "setBusClass()", cpu.setBusClass(1, c), true);
+        check("burst", "setPageClass()", cpu.setPageClass(1, 1, 1), true);
+        cpu.setPageClass(0, 1, 1); // the code too (CODE is on page 0)
+        mem.count = 0;
+    }
+};
+
+void testBurstClass() {
+    const char* name = "setBusClass() with termination";
+    alignas(void*) static unsigned char ext[m68k::Cpu::extensionSize(0)];
+    m68k::Cpu cpu(&mem);
+    check(name, "setExtension()", cpu.setExtension(ext, sizeof ext), true);
+    m68k::BusClass c;
+    for (int width : {0, 8, 16, 32})
+        for (int t = 0; t < 4; t++) {
+            c.portWidth = (uint8_t)width;
+            c.termination = (uint8_t)t;
+            check(name, "accepted", cpu.setBusClass(1, c), t == 0 || (t < 3 && width == 32));
+        }
+    // termination and cacheInhibit side by side
+    c.portWidth = 32;
+    c.termination = 2;
+    c.cacheInhibit = 2;
+    check(name, "both", cpu.setBusClass(2, c), true);
+}
+
+void testBurst() {
+    // A long word in line 4: the long word itself, then the rest of the line in wrap order, all four cached
+    {
+        const char* name = "burst";
+        BurstMachine m(ED | DBE);
+        if (!m.ok) return;
+        check(name, "the value", rd(m.cpu, 4, D32 + 0x48), mem.get(D32 + 0x48, 4));
+        same(name, calls(), "i 10048 r4 10048 i 1004c r4 1004c i 10040 r4 10040 i 10044 r4 10044");
+        for (uint32_t a : {0x40u, 0x44u, 0x4cu}) check(name, "cached", cached(m.cpu, D32 + a), true);
+        // A byte: the long word of its first byte first
+        rd(m.cpu, 1, D32 + 0x5b);
+        same("burst: a byte", calls(), "i 1005b r4 10058 i 1005c r4 1005c i 10050 r4 10050 i 10054 r4 10054");
+        // A tag that matches with a valid long word: that long word alone
+        setCacr(m.cpu, ED | DBE | CED, 0x60);
+        rd(m.cpu, 4, D32 + 0x60);
+        same("burst: the tag matches", calls(), "i 10060 r4 10060 i 10064 r4 10064 i 10068 r4 10068 i 1006c r4 1006c");
+        setCacr(m.cpu, ED | DBE | CED, 0x64);
+        rd(m.cpu, 4, D32 + 0x64);
+        same("burst: the tag matches, another valid", calls(), "i 10064 r4 10064");
+        // The same tag, all four invalid: a burst
+        setCacr(m.cpu, ED | DBE | CD);
+        rd(m.cpu, 4, D32 + 0x64);
+        same("burst: all four invalid", calls(), "i 10064 r4 10064 i 10068 r4 10068 i 1006c r4 1006c i 10060 r4 10060");
+        // Another tag in the line: a burst, and the old tag's long words are gone
+        rd(m.cpu, 4, D32 + 0x168);
+        same("burst: another tag", calls(), "i 10168 r4 10168 i 1016c r4 1016c i 10160 r4 10160 i 10164 r4 10164");
+        rd(m.cpu, 4, D32 + 0x60);
+        same("burst: the old tag", calls(), "i 10060 r4 10060 i 10064 r4 10064 i 10068 r4 10068 i 1006c r4 1006c");
+    }
+    // No CBREQ: DBE = 0; or no CBACK: termination 0 or 1, no class, another port width
+    for (int k = 0; k < 4; k++) {
+        static const char* const names[] = {"DBE = 0", "termination 0", "termination 1", "no extension block"};
+        BurstMachine m(k == 0 ? ED : ED | DBE, k == 0 ? 2 : k == 1 ? 0 : 1);
+        if (!m.ok) return;
+        if (k == 3) m.cpu.setExtension(nullptr, 0);
+        rd(m.cpu, 4, D32 + 0x48);
+        same(names[k], calls(), "i 10048 r4 10048");
+        rd(m.cpu, 4, D16 + 0x48);
+        same(names[k], calls(), "i 50048 r2 50048 r2 5004a");
+    }
+    // Frozen: no fill; a read-modify-write: the read fills its long word only (no CBREQ)
+    {
+        BurstMachine m(ED | DBE | FD);
+        if (!m.ok) return;
+        rd(m.cpu, 4, D32 + 0x48);
+        same("burst: frozen", calls(), "r4 10048");
+        setCacr(m.cpu, ED | DBE);
+        // CAS.L D2,D3,(A0)
+        run(m.cpu, {0x0ed0, 0x00c2}, D32 + 0x70, 0, 0, 0);
+        same("burst: CAS", calls(), "l1 i 10070 r4 10070 l0");
+        rd(m.cpu, 4, D32 + 0x74);
+        same("burst: CAS filled one", calls(), "i 10074 r4 10074");
+    }
+    // A misaligned operand inside the line: the burst brings its second part, no other cycle
+    {
+        const char* name = "burst: misaligned";
+        BurstMachine m(ED | DBE);
+        if (!m.ok) return;
+        check(name, "the value", rd(m.cpu, 4, D32 + 0x46), mem.get(D32 + 0x46, 4));
+        same(name, calls(), "i 10046 r4 10044 i 10048 r4 10048 i 1004c r4 1004c i 10040 r4 10040");
+    }
+    // An operand that goes on in the next line: no CBREQ for its first part; the second part bursts
+    {
+        const char* name = "burst: across lines";
+        BurstMachine m(ED | DBE);
+        if (!m.ok) return;
+        check(name, "the value", rd(m.cpu, 4, D32 + 0x4e), mem.get(D32 + 0x4e, 4));
+        same(name, calls(), "i 1004e r4 1004c i 10050 r4 10050 i 10054 r4 10054 i 10058 r4 10058 i 1005c r4 1005c");
+        rd(m.cpu, 4, D32 + 0x48);
+        same("burst: across lines, the first line", calls(),
+             "i 10048 r4 10048"); // a long word of the first line was valid: no CBREQ
+    }
+    // A fast page: the burst reads the page, no call
+    {
+        const char* name = "burst: fast page";
+        BurstMachine m(ED | DBE);
+        if (!m.ok) return;
+        static uint8_t page[0x10000];
+        for (int i = 0; i < 0x10000; i++) page[i] = (uint8_t)i;
+        m.cpu.setFastPage(true, 1, page, page); // D32
+        check(name, "the value", rd(m.cpu, 4, D32 + 0x48), 0x48494a4b);
+        same(name, calls(), "");
+        page[0x40] = page[0x44] = page[0x4c] = 0xff;
+        check(name, "cached 0", rd(m.cpu, 4, D32 + 0x40), 0x40414243);
+        check(name, "cached 1", rd(m.cpu, 4, D32 + 0x44), 0x44454647);
+        check(name, "cached 3", rd(m.cpu, 4, D32 + 0x4c), 0x4c4d4e4f);
+    }
+}
+
+void testBurstErrors() {
+    // A bus error in the first cycle: the exception, and the whole line is invalid, the old tag's long words too
+    for (int dbe = 0; dbe < 2; dbe++) {
+        const char* name = dbe ? "burst: bus error in the first cycle" : "no CBREQ: bus error in the first cycle";
+        BurstMachine m(ED);
+        if (!m.ok) return;
+        rd(m.cpu, 4, D32 + 0x140);
+        rd(m.cpu, 4, D32 + 0x144);
+        setCacr(m.cpu, dbe ? ED | DBE : ED);
+        mem.failAddr = D32 + 0x48;
+        run(m.cpu, {0x2010}, D32 + 0x48);
+        check(name, "the handler", regs(m.cpu).pc, handler(2));
+        setCacr(m.cpu, ED);
+        check(name, "the old tag's other long word", cached(m.cpu, D32 + 0x144), dbe == 0);
+    }
+    // A bus error in a later cycle: no exception, that long word invalid, the burst ends
+    for (uint32_t fail : {0x4cu, 0x40u, 0x44u}) {
+        const char* name = "burst: bus error in a later cycle";
+        BurstMachine m(ED | DBE);
+        if (!m.ok) return;
+        mem.failAddr = D32 + fail;
+        check(name, "the value", rd(m.cpu, 4, D32 + 0x48), mem.get(D32 + 0x48, 4));
+        check(name, "no exception", regs(m.cpu).pc, CODE + 2);
+        const int reads = dataReads();
+        check(name, "the burst ends", (unsigned long)reads, fail == 0x4c ? 2 : fail == 0x40 ? 3 : 4);
+        setCacr(m.cpu, ED); // no more bursts: each check reads one long word
+        check(name, "the first", cached(m.cpu, D32 + 0x48), true);
+        for (uint32_t a : {0x4cu, 0x40u, 0x44u}) {
+            const bool before = (a - 0x48) % 16 < (fail - 0x48) % 16;
+            check(name, "a later long word", cached(m.cpu, D32 + a), before);
+        }
+    }
+    // A misaligned operand whose second part fails in the burst: it is read again, without CBREQ
+    {
+        const char* name = "burst: bus error in the second part";
+        BurstMachine m(ED | DBE);
+        if (!m.ok) return;
+        mem.failAddr = D32 + 0x48;
+        check(name, "the value", rd(m.cpu, 4, D32 + 0x46), mem.get(D32 + 0x46, 4));
+        check(name, "no exception", regs(m.cpu).pc, CODE + 2);
+        same(name, calls(), "i 10046 r4 10044 i 10048 r4 10048 i 10048 r4 10048");
+    }
+}
+
+// No bus cycle for the cache, so nothing is invalidated: frozen, CIIN, CIOUT, a fault of the translation. The line 4
+// of another tag keeps its long words
+void testBurstNoCycle() {
+    for (int k = 0; k < 4; k++) {
+        static const char* const names[] = {"no burst: frozen", "no burst: CIIN", "no burst: CIOUT",
+                                            "no burst: a fault of the translation"};
+        BurstMachine m(ED);
+        if (!m.ok) return;
+        rd(m.cpu, 4, D32 + 0x140);
+        rd(m.cpu, 4, D32 + 0x144);
+        setCacr(m.cpu, k == 0 ? ED | DBE | FD : ED | DBE);
+        uint32_t la = k == 0 ? D32 + 0x48 : INH + 0x48;
+        if (k >= 2) {
+            mmuOn(m.cpu, 0, k == 2 ? 0x40u : 0u); // page $12: CI
+            la = 0x12048;
+            if (k == 3) mem.put(TABLE_B + 4 * 0x12, 4, 0); // page $12: invalid
+        }
+        run(m.cpu, {0x2010}, la);
+        check(names[k], "exception", regs(m.cpu).pc, k == 3 ? handler(2) : CODE + 2);
+        setCacr(m.cpu, ED);
+        check(names[k], "the other tag's long word 0", cached(m.cpu, D32 + 0x140), true);
+        check(names[k], "the other tag's long word 1", cached(m.cpu, D32 + 0x144), true);
+    }
+}
+
+void testBurstCiin() {
+    // CIIN in a later cycle: its data is not cached, and the burst ends
+    {
+        const char* name = "burst: CIIN in a later cycle";
+        BurstMachine m(ED | DBE);
+        if (!m.ok) return;
+        mem.inhibitLong = D32 + 0x40;
+        rd(m.cpu, 4, D32 + 0x48);
+        same(name, calls(), "i 10048 r4 10048 i 1004c r4 1004c i 10040 r4 10040");
+        mem.inhibitLong = 0xffffffff;
+        setCacr(m.cpu, ED);
+        check(name, "the one before", cached(m.cpu, D32 + 0x4c), true);
+        check(name, "not cached", cached(m.cpu, D32 + 0x40), false);
+        check(name, "not read", cached(m.cpu, D32 + 0x44), false);
+    }
+    // ... and if that cycle has the second part of the operand, the CPU takes it from there
+    {
+        const char* name = "burst: CIIN in the second part";
+        BurstMachine m(ED | DBE);
+        if (!m.ok) return;
+        mem.inhibitLong = D32 + 0x48;
+        check(name, "the value", rd(m.cpu, 4, D32 + 0x46), mem.get(D32 + 0x46, 4));
+        same(name, calls(), "i 10046 r4 10044 i 10048 r4 10048");
+        check(name, "a word", rd(m.cpu, 2, D32 + 0x147), mem.get(D32 + 0x147, 2));
+        mem.inhibitLong = 0xffffffff;
+        setCacr(m.cpu, ED);
+        check(name, "not cached", cached(m.cpu, D32 + 0x48), false);
+    }
+    // CIIN in a cycle after the second part: the second part is in the cache
+    {
+        const char* name = "burst: CIIN after the second part";
+        BurstMachine m(ED | DBE);
+        if (!m.ok) return;
+        mem.inhibitLong = D32 + 0x40;
+        check(name, "the value", rd(m.cpu, 4, D32 + 0x46), mem.get(D32 + 0x46, 4));
+        same(name, calls(), "i 10046 r4 10044 i 10048 r4 10048 i 1004c r4 1004c i 10040 r4 10040");
+        mem.inhibitLong = 0xffffffff;
+    }
+}
+
+// The instruction cache bursts too (IBE); the fetches as text, as calls() for the operand
+const char* fetches() {
+    static char s[1024];
+    s[0] = 0;
+    size_t len = 0;
+    for (int i = 0; i < mem.count && len < sizeof s - 32; i++) {
+        const Call& c = mem.log[i];
+        if (c.kind == 'l' || (c.fc & 3) != 2) continue;
+        if (len) s[len++] = ' ';
+        if (c.kind == 'i') len += (size_t)snprintf(s + len, sizeof s - len, "i %x", c.addr);
+        else len += (size_t)snprintf(s + len, sizeof s - len, "%c%d %x", c.kind, c.size, c.addr);
+    }
+    return s;
+}
+// Runs NOPs from pc on (its two words in the prefetch) for n instructions
+void nops(m68k::Cpu& cpu, uint32_t pc, int n) {
+    m68k::Registers r = regs(cpu);
+    r.pc = pc;
+    r.sr = 0x2700;
+    r.prefetch[0] = r.prefetch[1] = NOP;
+    cpu.setRegisters(r);
+    mem.count = 0;
+    for (int i = 0; i < n; i++) cpu.step();
+}
+
+void testBurstInstructions() {
+    {
+        const char* name = "instruction burst";
+        BurstMachine m(EI | IBE);
+        if (!m.ok) return;
+        nops(m.cpu, CODE + 0x48, 1);
+        same(name, fetches(), "i 104c r4 104c i 1040 r4 1040 i 1044 r4 1044 i 1048 r4 1048");
+        nops(m.cpu, CODE + 0x40, 7);
+        same("instruction burst: cached", fetches(), "i 1050 r4 1050 i 1054 r4 1054 i 1058 r4 1058 i 105c r4 105c");
+    }
+    {
+        const char* name = "instruction burst: IBE = 0";
+        BurstMachine m(EI);
+        if (!m.ok) return;
+        nops(m.cpu, CODE + 0x48, 1);
+        same(name, fetches(), "i 104c r4 104c");
+    }
+    // A bus error in a later cycle: no exception, that long word is fetched again
+    {
+        const char* name = "instruction burst: bus error in a later cycle";
+        BurstMachine m(EI | IBE);
+        if (!m.ok) return;
+        mem.failAddr = CODE + 0x44;
+        nops(m.cpu, CODE + 0x48, 1);
+        same(name, fetches(), "i 104c r4 104c i 1040 r4 1040 i 1044 r4 1044");
+        check(name, "no exception", regs(m.cpu).pc, CODE + 0x4a);
+        nops(m.cpu, CODE + 0x40, 3);
+        same("instruction burst: after the bus error", fetches(), "i 1044 r4 1044 i 1048 r4 1048");
+    }
+    // A bus error in the first cycle: the whole line is invalid, the old tag's long words too
+    for (int ibe = 0; ibe < 2; ibe++) {
+        const char* name = ibe ? "instruction burst: bus error in the first cycle" : "no CBREQ: bus error in the first fetch";
+        BurstMachine m(EI);
+        if (!m.ok) return;
+        nops(m.cpu, CODE + 0x140, 3); // fetches $1144 and $1148 with IBE = 0
+        setCacr(m.cpu, ibe ? EI | IBE : EI);
+        mem.failAddr = CODE + 0x4c;
+        nops(m.cpu, CODE + 0x48, 1);
+        setCacr(m.cpu, EI);
+        nops(m.cpu, CODE + 0x140, 3);
+        same(name, fetches(), ibe ? "i 1144 r4 1144 i 1148 r4 1148" : "");
+    }
+}
+
 int main() {
     {
         Machine m;
@@ -938,6 +1245,12 @@ int main() {
     testPlain();
     testClassWidth();
     testInvalidEntry();
+    testBurstClass();
+    testBurst();
+    testBurstErrors();
+    testBurstNoCycle();
+    testBurstCiin();
+    testBurstInstructions();
     if (failures) {
         printf("dcache_test: %d failures\n", failures);
         return 1;
