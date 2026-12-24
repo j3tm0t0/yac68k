@@ -283,6 +283,7 @@ template <int MODEL> template <int S> void Core<MODEL>::lockedWrite020(uint32_t 
 
 // A jump to an odd address: no bus cycle. The address error is taken before the next instruction (attend())
 template <int MODEL> void Core<MODEL>::oddTarget020(uint32_t addr) {
+    if (inGroup0_) addressError(addr, false, true); // in reset or a bus error's processing: the CPU halts (UM 6-6)
     pc_ = addr;
     ird_ = irc_ = 0;
     flowChanged();
@@ -418,10 +419,7 @@ template <int MODEL> void Core<MODEL>::deferFetch020(uint32_t addr, int fc) {
         replayPos_ = 0;
         // faultMode_ stays: in a run by RTE of $B, an operand that it has not reached yet is still the faulted one
         movemResume_ = inMovem;
-        if (rerunDepth_) { // RTE of $B (its unit runs) ends here, with its time: the run again is a unit of its own
-            rteTiming020(0); // the outermost RTE: the step's unit
-            finishTiming020();
-        }
+        if (rerunDepth_) endRteUnit020(); // RTE of $B ends here, with its time: the run again is a unit of its own
         rerunDepth_ = 0; // out of any RTE that was running it: the instruction runs from run() or step()
         movemSkip_ = movemDone_;
         pc_ = instrPc_;
@@ -469,10 +467,10 @@ template <int MODEL> void Core<MODEL>::rerunFetch020() {
     fetchHook_ = pfMark_[0] != 0;
 } // (aborted() ends the step: endStep020())
 
-// The $A frame at the instruction boundary (vector 2 or 3), stacked PC the next instruction. An odd PC: RC and RB set
-// (UM 6-22: "either RB and RC are set, or only RC"), FC and FB clear (address errors set no fault bit)
 // RTE of $B around the instruction it runs again: its timing record kept, and put back in one place (the counts of
-// bus cycles go on: the run again is part of RTE's unit)
+// bus cycles go on: the run again is part of RTE's unit). The step's unit is the outermost RTE's: whatever ends it
+// before that RTE returns (a trace, a deferred fetch fault, a longjmp out of the run again) goes through
+// endRteUnit020(), with the outermost record; then no RTE puts its record back
 template <int MODEL> void Core<MODEL>::saveRteTiming020(int depth) {
     const Timing020& t = t020_;
     TimeCase020& c = rteCase_[depth & 7];
@@ -496,13 +494,28 @@ template <int MODEL> void Core<MODEL>::rteTiming020(int depth) {
     t.special = c.special;
 }
 
+template <int MODEL> void Core<MODEL>::endRteUnit020() {
+    if (!rteUnitDone_) {
+        rteTiming020(0);
+        finishTiming020();
+        rteUnitDone_ = true;
+    }
+}
+
+// The trace exception at the end of RTE of $B (in its handler): the time of the RTE, then the trace as a unit of its
+// own, as in execOne()
 template <int MODEL> void Core<MODEL>::trace020() {
-    finishTiming020(); // the time of the RTE (its unit runs: this is in its handler), then the trace, as execOne()
+    if (rerunDepth_)
+        endRteUnit020();
+    else
+        finishTiming020();
     beginTrace020();
     exception(9, pc_, 4); // execOne() ends the trace's unit
 }
 
 // The time: Bus Cycle Fault (Short), UM 8-40, a unit of its own (after the instruction's, if it has not ended)
+// The $A frame at the instruction boundary (vector 2 or 3), stacked PC the next instruction. An odd PC: RC and RB set
+// (UM 6-22: "either RB and RC are set, or only RC"), FC and FB clear (address errors set no fault bit)
 template <int MODEL> void Core<MODEL>::frameA020(int vector, uint16_t ssw) {
     if (t020_.counting) finishTiming020();
     faultTiming020(vector, false);
@@ -829,13 +842,14 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
         faultSsw_ = (uint16_t)(ssw & 0x01ff);
         faultOut_ = (uint32_t)w[0x18 / 2] << 16 | w[0x1a / 2];
     }
+    if (!rerunDepth_) rteUnitDone_ = false; // the outermost RTE: the step's unit is its own
     rerunDepth_++;
     noTrace_ = false;
     const uint16_t op = ird_;
     beginInstr020(op);
     saveRteTiming020(rerunDepth_ - 1); // RTE's timing record: the handler below sets that of the instruction
     handlers_[index_[op]](this, op);
-    rteTiming020(rerunDepth_ - 1);
+    if (!rteUnitDone_) rteTiming020(rerunDepth_ - 1);
     rerunDepth_--;
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;

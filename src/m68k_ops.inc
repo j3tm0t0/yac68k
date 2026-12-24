@@ -1038,9 +1038,11 @@ template <int MODEL> void Core<MODEL>::opDbcc(uint16_t op) {
     idle(MODEL >= 1 ? 4 : 2);
     setFaultPc(pc_ + 4);
     noteCycle(0); // an instruction fetch
-    if (target & 1) addressError(target, false, true);
+    // 68020: the target is not taken, so an odd one is no address error (that comes only with a jump to it, at the
+    // boundary), and its word is not read
+    if (MODEL < 2 && (target & 1)) addressError(target, false, true);
     setD<2>(reg, cnt);
-    fetch(target);
+    if (MODEL < 2 || !(target & 1)) fetch(target);
     readExt();
     prefetch();
 }

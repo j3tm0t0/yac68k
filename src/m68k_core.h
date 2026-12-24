@@ -162,10 +162,13 @@ public:
     // 68020: or an instruction to run again after a deferred fetch fault, a unit of its own (src/m68020_fault.inc)
     void aborted() {
         inGroup0_ = false;
-        if (MODEL >= 2 && prefetchRerun_)
+        if (MODEL >= 2 && prefetchRerun_) {
             rerunFetch020();
-        else if (MODEL >= 2 && t020_.counting)
-            finishTiming020();
+        } else if (MODEL >= 2) {
+            if (rerunDepth_) endRteUnit020(); // a longjmp out of the run again by RTE of $B (reservedEa())
+            rerunDepth_ = 0;
+            if (t020_.counting) finishTiming020();
+        }
         endStep020();
     }
     // 68020: the end of every step, the one place for it (execOne(), both ways out, and aborted() after a longjmp to
@@ -414,6 +417,7 @@ public:
     void deferFetch020(uint32_t addr, int fc);
     void rerunFetch020();
     void saveRteTiming020(int depth);
+    void endRteUnit020();
     void rteTiming020(int depth);
     void trace020(); // the trace exception at the end of a run of an instruction by RTE: a unit of its own
     void keepMovem020();

@@ -474,6 +474,7 @@ public:
         uint8_t var = 0;
         bool bkpt = false, special = false;
     } rteCase_[8];
+    bool rteUnitDone_ = false; // the step's unit, the outermost RTE's, has ended (endRteUnit020())
     enum : uint8_t { FAULT_NONE, FAULT_RERUN, FAULT_DONE, FAULT_SKIP_WRITE };
     uint8_t replayLeft_ = 0; // completed cycles still to replay
     uint8_t replayPos_ = 0, replayN_ = 0;

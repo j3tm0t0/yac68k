@@ -431,28 +431,73 @@ int main() {
         if (clocks[1] != clocks[0] + 10) { printf("  BKPT runs RTE of $B: %d clocks, RTE alone %d\n", clocks[1], clocks[0]); fails++; }
     }
     // RTE in RTE: the first handler's RTE (or a BKPT that runs it) faults on its first frame read; the second handler's
-    // RTE runs it again, which runs the MOVE again. The step is the outer RTE's: a BKPT of the inner one adds only its
-    // acknowledge cycle (3 clocks), not its row
-    {
+    // RTE (or a BKPT that runs it) runs it again, which runs the MOVE again. The step's unit is the outer RTE's: a BKPT
+    // of the inner one adds only its acknowledge cycle (3 clocks), one of the outer one its row (10); also with T1 set,
+    // where the trace after the run again is a unit of its own
+    for (int traced = 0; traced < 2; traced++) {
         Test t = {"MOVE.L D0,(A0)", {0x2080}, 0, 0};
-        int clocks[2] = {0, 0};
-        for (int viaBkpt = 0; viaBkpt < 2; viaBkpt++) {
-            setup(t, 0x2700, 32);
-            if (viaBkpt) b.w16(HANDLER + 2 * 16, 0x4848);
+        int clocks[3] = {0, 0, 0};
+        for (int how = 0; how < 3; how++) { // 0 neither, 1 the inner RTE by BKPT, 2 the outer one
+            setup(t, traced ? 0xa700 : 0x2700, 32);
+            if (how == 1) b.w16(HANDLER + 2 * 16, 0x4848);
             const uint32_t keep = b.cpuReg;
             b.cpuReg = 0x4e73;
             b.failAt = 1; b.dataCalls = 0;
             cpu.step(); // $B of the MOVE
-            b.w32(2 * 4, 0x3800); b.w16(0x3800, 0x4e73); // the second handler
-            b.failAt = viaBkpt ? 2 : 1; b.dataCalls = 0;
+            b.w32(2 * 4, 0x3800); b.w16(0x3800, how == 2 ? 0x4848 : 0x4e73); // the second handler
+            b.failAt = how == 1 ? 2 : 1; b.dataCalls = 0;
             cpu.step(); // the first handler's RTE: $B on its first frame read
             Registers q; cpu.getRegisters(q);
             if (q.pc != 0x3800) { printf("  RTE in RTE: no second $B, pc %x\n", q.pc); fails++; }
-            clocks[viaBkpt] = cpu.step();
+            clocks[how] = cpu.step();
             b.cpuReg = keep;
         }
         cases++;
-        if (clocks[1] != clocks[0] + 3) { printf("  RTE in RTE, inner by BKPT: %d clocks, %d without\n", clocks[1], clocks[0]); fails++; }
+        if (clocks[1] != clocks[0] + 3 || clocks[2] != clocks[0] + 10) {
+            printf("  RTE in RTE%s: %d, inner BKPT %d, outer BKPT %d clocks\n", traced ? ", traced" : "", clocks[0], clocks[1], clocks[2]);
+            fails++;
+        }
+    }
+    // A reserved address mode while RTE of $B runs the instruction again: its longjmp ends RTE's unit, and nothing of
+    // that RTE is left for a later deferred fetch fault (the first NOP of the handler takes its own time)
+    {
+        int clocks[2] = {0, 0};
+        for (int viaB = 0; viaB < 2; viaB++) {
+            Test t = {"NOP, MOVE.L reserved", {0x4e71, 0x2030, 0x0100}, 0, 0};
+            setup(t, 0x2700, 32);
+            b.w32(4 * 4, 0x3040);
+            for (uint32_t a = 0x3040; a < 0x3060; a += 2) b.w16(a, 0x4e71);
+            if (viaB) b.failProg = 0x1004;
+            Registers q;
+            for (int i = 0; i < 6; i++) { cpu.step(); cpu.getRegisters(q); if (q.pc == 0x3040) break; }
+            if (q.pc != 0x3040) { printf("  reserved EA in the run again: pc %x\n", q.pc); fails++; }
+            b.failProg = 0x3044;
+            clocks[viaB] = cpu.step();
+        }
+        cases++;
+        if (clocks[1] != clocks[0]) { printf("  reserved EA in the run again: NOP %d clocks, %d without\n", clocks[1], clocks[0]); fails++; }
+    }
+    // Reset with an odd initial PC: the CPU halts (an address error in reset, UM 6-6); no odd target is left pending
+    {
+        Test t = {"NOP", {0x4e71}, 0, 0};
+        setup(t, 0x2700, 32);
+        b.w32(0, 0x8000); b.w32(4, 0x1001);
+        cpu.reset();
+        cases++;
+        if (!cpu.halted()) { printf("  reset with an odd PC: not halted\n"); fails++; }
+    }
+    // DBcc whose count runs out, with an odd displacement: the target is not taken, no address error (68020)
+    {
+        Test t = {"DBF D0,odd", {0x51c8, 0x0003}, 0, 0};
+        setup(t, 0x2700, 32);
+        Registers q; cpu.getRegisters(q);
+        q.d[0] = 0; cpu.setRegisters(q);
+        cpu.step();
+        cpu.getRegisters(q);
+        cases++;
+        if (q.pc != CODE + 4 || (q.d[0] & 0xffff) != 0xffff || q.ssp != gSspHigh + 0x8000) {
+            printf("  DBF, count out, odd target: pc %x d0 %x ssp %x\n", q.pc, q.d[0], q.ssp); fails++;
+        }
     }
     // A change to the 68000 or 68010 drops a pending failed fetch: the state saves and loads
     {
