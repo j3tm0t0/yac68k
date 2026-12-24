@@ -256,7 +256,8 @@ cd build && ctest
   manuals: MC68060 code saves the registers and makes each operand access with MOVES, for CAS2 and misaligned CAS
   between writes to BUSCR; the calculation is C++. Random programs with interrupts and trace have to give the same
   registers, flags, memory and exceptions as on the MC68020 and MC68040 of the build, and literal cases the results of
-  the PRM.
+  the PRM. The test fails if it has not compared every program; in a build without the other two models, only the
+  literal cases have expected results.
 - `m68060_saved_state_test` (with `YAC68K_WITH_68060`): random programs on two MC68060. One runs on, the other one is
   saved after each step and loaded into another `Cpu`; clocks, calls of the `Bus` and registers stay the same, also
   with STOP, LPSTOP, trace, interrupts, bus errors, BUSCR and FP instructions. An instruction fetch that fails, for each

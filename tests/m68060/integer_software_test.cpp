@@ -6,11 +6,14 @@
 // - literal cases, whose results are from the PRM and not from the other models
 // - random programs: every one of these instructions with every addressing mode and size, between other instructions,
 //   in user and supervisor mode, and against the MC68040 also with trace (the MC68020 traces after CHK and a division
-//   by zero as well). On the MC68060 interrupts come between any two instructions, also of the package
+//   by zero as well). On the MC68060 interrupts come between any two instructions, also of the package and of the
+//   handlers behind it
 //
 // Compared in front of each instruction and at each exception that a handler of the user gets: SR, PC, all registers;
-// at exceptions the vector and the address in the frame. At the end: the memory. The flags that the PRM leaves
-// undefined are left out, and a MOVE to CCR follows.
+// at exceptions the vector and the address in the frame, and S, T1 and the interrupt mask in the handler. At the end:
+// the memory, and with the MC68020 the bytes that were read as program references. The flags that the PRM leaves
+// undefined are left out, and a MOVE to CCR follows. After a division by zero these are N, Z and V; C is defined, 0
+// (PRM 4-92, 4-96).
 //
 // UM: M68060 User's Manual, PRM: M68000 Family Programmer's Reference Manual.
 #include <initializer_list>
@@ -45,6 +48,7 @@ const int kInstructions = 160;
 
 // The bits of the SR that all three models have: without T0 and M
 const uint32_t kSrBits = 0xa71f;
+const uint32_t kSystemBits = 0xa700; // those of them that a handler starts with, whatever the program's flags are
 
 struct Record {
     int vector;  // 0: in front of an instruction of the program
@@ -67,6 +71,9 @@ public:
     int count = 0;
     bool finished = false;
     unsigned long interrupts = 0;          // taken
+    unsigned long inHandlers = 0;          // of them: in a handler that the package went to from a locked sequence
+    uint64_t programReads = 0;             // the sum of a number for each byte of data that was a program reference
+    unsigned long programBytes = 0;        // and how many
     unsigned long inLock = 0, lastWrites = 0; // accesses to operands with L in BUSCR, and with L and LE
     unsigned long wrongLock = 0;           // with other bits than the package wants, or a read with LE
     Package package;
@@ -94,6 +101,8 @@ public:
         }
         count = 0;
         finished = false;
+        package.lockedAt = 0;
+        programReads = 0;
         cpu.setIPL(0);
         cpu.reset();
         Registers r;
@@ -121,8 +130,16 @@ public:
             }
             if (pc >= kHandlers && pc < kHandlers + 0x400 && !(pc & 3)) {
                 const int vector = (int)(pc - kHandlers) / 4;
-                if (vector == 24 + 2) interrupts++;
-                else record(vector);
+                if (vector == 24 + 2) {
+                    interrupts++;
+                    cpu.getRegisters(r);
+                    const uint32_t from = ram.get(r.ssp + 2, 4); // in a handler with a frame $2 below this one?
+                    if (from >= kHandlers && from < kHandlers + 0x400 && package.lockedAt &&
+                        ram.get(r.ssp + 16, 4) == package.lockedAt)
+                        inHandlers++;
+                } else {
+                    record(vector);
+                }
                 quiet = true;
             }
             if (model_ == Model::M68060) {
@@ -150,9 +167,9 @@ public:
         return c.buscr;
     }
 
-    uint8_t read8(uint32_t a, int) override { return (uint8_t)read(a, 1); }
-    uint16_t read16(uint32_t a, int) override { return (uint16_t)read(a, 2); }
-    uint32_t read32(uint32_t a, int) override { return read(a, 4); }
+    uint8_t read8(uint32_t a, int fc) override { return (uint8_t)read(a, 1, fc); }
+    uint16_t read16(uint32_t a, int fc) override { return (uint16_t)read(a, 2, fc); }
+    uint32_t read32(uint32_t a, int fc) override { return read(a, 4, fc); }
     void write8(uint32_t a, uint8_t v, int) override { write(a, 1, v); }
     void write16(uint32_t a, uint16_t v, int) override { write(a, 2, v); }
     void write32(uint32_t a, uint32_t v, int) override { write(a, 4, v); }
@@ -167,8 +184,19 @@ private:
     m68k::M68060Unit unit60_;
     m68k::M68060Fpu fpu60_;
 
-    uint32_t read(uint32_t a, int size) {
+    uint32_t read(uint32_t a, int size, int fc) {
         checkLock(a, false);
+        if (a >= kData && a < kEnd) { // no instructions there
+            // The bus does not show it on the MC68060 (UM Table 4-2), but SFC does: only the package sets it
+            uint32_t space = (uint32_t)fc;
+            if (model_ == Model::M68060) {
+                m68k::ControlRegisters c;
+                cpu.getControlRegisters(c);
+                space = c.sfc;
+            }
+            for (int i = 0; i < size && (space & 3) == 2; i++, programBytes++)
+                programReads += (a + (uint32_t)i) * (uint64_t)0x9e3779b97f4a7c15ULL ^ space;
+        }
         return ram.get(a, size);
     }
     void write(uint32_t a, int size, uint32_t v) {
@@ -204,7 +232,7 @@ public:
     Generator(uint64_t seed, Ram& ram, Program& p, bool supervisor, bool traced)
         : state_(seed), ram_(ram), p_(p), supervisor_(supervisor), at_(kStart) {
         p.count = 0;
-        p.sr = (uint16_t)((supervisor ? 0x2000 : 0) | (traced ? 0x8000 : 0) | below(32));
+        p.sr = (uint16_t)((supervisor ? 0x2000 : 0) | (traced ? 0x8000 : 0) | below(2) << 8 | below(32));
         for (uint32_t a = kData; a < kEnd; a += 4) ram.put(a, 4, (uint32_t)random());
         if (supervisor) set(15, kStackData);
         while (p.count < kInstructions - 24) {
@@ -485,7 +513,13 @@ private:
 
 // ---- The comparison ----
 
-bool same(const char* name, uint64_t seed, const Program& p, const Machine& other, const Machine& m) {
+Machine m68060(Model::M68060), m68040(Model::M68040), m68020(Model::M68020);
+
+struct Compared {
+    unsigned long programs, records, bytes; // bytes of memory
+};
+
+bool same(const char* name, uint64_t seed, const Program& p, const Machine& other, const Machine& m, Compared& n) {
     if (failures > 20) return false;
     const char* what = nullptr;
     int i = 0;
@@ -498,6 +532,7 @@ bool same(const char* name, uint64_t seed, const Program& p, const Machine& othe
         else if (a.pc != b.pc) w = "PC";
         else if ((a.sr ^ b.sr) & kSrBits & ~b.unknown) w = "SR";
         else if (a.address != b.address) w = "address in the frame";
+        else if (a.vector && ((a.r.sr ^ b.r.sr) & kSystemBits)) w = "SR in the handler";
         else if (memcmp(a.r.d, b.r.d, sizeof a.r.d) != 0) w = "D0 to D7";
         else if (memcmp(a.r.a, b.r.a, sizeof a.r.a) != 0) w = "A0 to A6";
         else if (a.r.usp != b.r.usp || a.r.ssp != b.r.ssp) w = "A7";
@@ -505,12 +540,16 @@ bool same(const char* name, uint64_t seed, const Program& p, const Machine& othe
             what = w;
             break;
         }
+        n.records++;
     }
     if (!what && m.count != other.count) what = "number of exceptions";
     uint32_t where = 0;
-    for (uint32_t a = kData; a < kEnd && !what && !where; a++)
+    for (uint32_t a = kData; a < kEnd && !what && !where; a++, n.bytes++)
         if (other.ram.m[a] != m.ram.m[a]) where = a;
     if (where) what = "memory";
+    // The MC68040 has only data references for operands
+    if (!what && &other == &m68020 && other.programReads != m.programReads) what = "program references";
+    n.programs++;
     if (!what) return true;
     failures++;
     printf("  %s, seed %llx: %s, record %d", name, (unsigned long long)seed, what, i);
@@ -528,8 +567,6 @@ bool same(const char* name, uint64_t seed, const Program& p, const Machine& othe
     return false;
 }
 
-Machine m68060(Model::M68060), m68040(Model::M68040), m68020(Model::M68020);
-
 void check(const char* name, const char* what, bool ok) {
     if (ok) return;
     if (failures++ < 20) printf("  %s: %s\n", name, what);
@@ -538,7 +575,8 @@ void check(const char* name, const char* what, bool ok) {
 void testPrograms() {
     static Ram ram;
     static Program p;
-    unsigned long programs = 0, exceptions[256] = {};
+    unsigned long programs = 0, instructions[2] = {}, exceptions[256] = {};
+    Compared compared[2] = {}; // with the 68040, with the 68020
     for (uint64_t i = 0; i < 2400; i++) {
         const uint64_t seed = 0x9e3779b97f4a7c15ULL * (i + 1);
         const bool supervisor = i & 1, traced = i % 3 == 0;
@@ -554,7 +592,8 @@ void testPrograms() {
             if (!kOthers[k]->ready()) continue; // not in this build
             kOthers[k]->ram = ram;
             kOthers[k]->run(p, 0);
-            same(kOthers[k] == &m68040 ? "68040" : "68020", seed, p, *kOthers[k], m68060);
+            same(k ? "68020" : "68040", seed, p, *kOthers[k], m68060, compared[k]);
+            instructions[k] += (unsigned long)p.count;
         }
         for (int k = 0; k < m68060.count; k++) exceptions[m68060.records[k].vector]++;
         programs++;
@@ -564,12 +603,27 @@ void testPrograms() {
           m68060.wrongLock == 0 && m68060.lastWrites == m68060.package.locked &&
               m68060.inLock >= 2 * m68060.package.locked);
     printf("  %lu programs: %lu instructions by software, %lu of them locked; %lu CHK2, %lu division by zero, "
-           "%lu trace exceptions; %lu interrupts\n",
+           "%lu trace exceptions; %lu interrupts, %lu of them in a handler behind a locked sequence\n",
            programs, m68060.package.done, m68060.package.locked, exceptions[6], exceptions[5], exceptions[9],
-           m68060.interrupts);
+           m68060.interrupts, m68060.inHandlers);
     check("random programs", "a kind of exception never came",
           m68060.interrupts > 1000 && exceptions[5] > 100 && exceptions[6] > 100 && exceptions[9] > 1000 &&
               m68060.package.locked > 1000);
+    check("random programs", "no interrupts in the handlers behind a locked sequence", m68060.inHandlers > 100);
+    check("random programs", "no program references", m68060.programBytes > 1000);
+    // Everything has been compared, with each model of the build: the programs, a record for each instruction and one
+    // for the end at least, all data
+    for (int k = 0; k < 2; k++) {
+        const char* const name = k ? "68020" : "68040";
+        const bool ready = (k ? m68020 : m68040).ready();
+        const Compared& n = compared[k];
+        const unsigned long expected = !ready ? 0 : k ? programs - programs / 3 : programs;
+        printf("  %s: %lu programs, %lu records%s\n", name, n.programs, n.records, ready ? "" : " (not in this build)");
+        if (!failures)
+            check(name, "not everything was compared",
+                  n.programs == expected && n.records >= instructions[k] + expected &&
+                      n.bytes == expected * (kEnd - kData) && (!ready || instructions[k] > 100000));
+    }
 }
 
 // ---- Literal cases: the results are from the PRM ----
@@ -582,7 +636,7 @@ struct Case {
     uint32_t m0, m1;                // the long words at $6000 and $6004
     int vector;                     // that a handler of the user gets, or 0
     uint32_t r0, r1, r2, n0, n1;    // D0 to D2 and the memory after
-    uint32_t flags, unknown;        // X N Z V C after; before: X only
+    uint32_t flags, unknown;        // X N Z V C after, and those that the PRM leaves undefined
 };
 const uint32_t A = 0x6000;
 const Case kCases[] = {
@@ -668,11 +722,16 @@ const Case kCases[] = {
 
 void testLiteral() {
     static Program p;
+    unsigned long compared = 0;
     for (const Case& c : kCases)
-        for (int mode = 0; mode < 4; mode++) {
+        for (int mode = 0; mode < 8; mode++) {
             const uint32_t t = mode & 1 ? 0x8000 : 0;
-            char name[96];
-            snprintf(name, sizeof name, "%s, %s%s", c.name, mode & 2 ? "supervisor" : "user", t ? ", traced" : "");
+            const uint32_t before = mode & 4 ? 31 : 16; // the flags: all, or X
+            const bool isMovep = (c.words[0] & 0xf138) == 0x0108; // changes no flags
+            const uint32_t flags = isMovep ? before : c.flags | (before & c.unknown);
+            char name[128];
+            snprintf(name, sizeof name, "%s, %s%s%s", c.name, mode & 2 ? "supervisor" : "user", t ? ", traced" : "",
+                     mode & 4 ? ", all flags set" : "");
             memset(m68060.ram.m, 0, sizeof m68060.ram.m);
             uint32_t at = kStart;
             p.count = 0;
@@ -681,12 +740,12 @@ void testLiteral() {
                 m68060.ram.put(at, 2, op), m68060.ram.put(at + 2, 4, v), at += 6;
             };
             load(0x203c, c.d0), load(0x223c, c.d1), load(0x243c, c.d2), load(0x207c, c.a0), load(0x227c, c.a1);
-            m68060.ram.put(at, 4, 0x44fc0010), p.starts[p.count++] = at, at += 4; // MOVE #$10,CCR
+            m68060.ram.put(at, 4, 0x44fc0000 | before), p.starts[p.count++] = at, at += 4; // MOVE #before,CCR
             const uint32_t instruction = at;
             for (int i = 0; i < c.length; i++) m68060.ram.put(at, 2, c.words[i]), at += 2;
             p.starts[p.count++] = instruction;
             p.end = at;
-            p.sr = (uint16_t)(t | (mode & 2 ? 0x2000 : 0));
+            p.sr = (uint16_t)(t | (mode & 2 ? 0x2000 : 0) | (mode & 4 ? 0x300 : 0));
             m68060.ram.put(A, 4, c.m0), m68060.ram.put(A + 4, 4, c.m1);
             const unsigned long done = m68060.package.done;
             m68060.run(p, 0);
@@ -694,11 +753,11 @@ void testLiteral() {
             check(name, "not by software", m68060.package.done == done + 1);
             if (!m68060.finished || m68060.count < 2) continue;
             const Record& e = m68060.records[m68060.count - 1];
-            const uint32_t sr = p.sr | c.flags, known = kSrBits & ~c.unknown;
+            const uint32_t sr = p.sr | flags, known = kSrBits & ~c.unknown;
             check(name, "D0 to D2", e.r.d[0] == c.r0 && e.r.d[1] == c.r1 && e.r.d[2] == c.r2);
             check(name, "A0, A1", e.r.a[0] == c.a0 && e.r.a[1] == c.a1);
             check(name, "SR", ((e.sr ^ sr) & known) == 0);
-            check(name, "undefined flags changed (UM C.2.1)", !(e.sr & c.unknown));
+            check(name, "undefined flags changed (UM C.2.1)", !((e.sr ^ before) & c.unknown));
             check(name, "memory", m68060.ram.get(A, 4) == c.n0 && m68060.ram.get(A + 4, 4) == c.n1);
             check(name, "stack pointers", e.r.usp == kUsp && e.r.ssp == kIsp);
             // The exception between the instruction and the end: a frame $2 (UM 8-20)
@@ -708,8 +767,12 @@ void testLiteral() {
             if (vector) {
                 check(name, "frame", x.pc == p.end && x.address == instruction && ((x.sr ^ sr) & known) == 0);
                 check(name, "SSP in the handler", x.r.ssp == kIsp - 12);
+                check(name, "SR in the handler", (x.r.sr & kSystemBits) == (0x2000u | (p.sr & 0x700u)));
             }
+            compared++;
         }
+    printf("  %lu literal cases\n", compared);
+    check("literal cases", "not all were compared", compared == 8 * (sizeof kCases / sizeof *kCases));
 }
 
 } // namespace
