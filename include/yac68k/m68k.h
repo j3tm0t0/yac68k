@@ -750,7 +750,7 @@ public:
     void dropAtc(int i) { // PFLUSH and PLOAD: one entry
         atcTag_[i] = 0;
         atcUsed_ &= ~((uint32_t)1 << i);
-        forgetXlat((uint32_t)1 << i);
+        forgetEntries((uint32_t)1 << i);
     }
     // 68040: the objects of Cpu::set68040() (yac68k/m68040.h). They stay set on the other models, which don't use them
     M68040Unit* unit040_ = nullptr;
@@ -813,8 +813,9 @@ public:
     bool xlatOff_ = false; // nothing is noted, so every access goes the long way: for the test that compares the two
     // Everything that can change a translation or what is behind a physical page calls this: a change of TC or TTx, of
     // an ATC entry, of the fast pages, the bus classes and the extension block. The next access to a page finds it out
-    // again
-    void forgetXlat(uint32_t entries = 0xffffffffu) {
+    // again. On the 68040 what is known is in M68040Unit (src/m68k_state.cpp)
+    void forgetXlat();
+    void forgetEntries(uint32_t entries) { // of the 68030's ATC
         xlatRead_ &= ~entries;
         xlatWrite_ &= ~entries;
         hostRead_ &= ~entries;
@@ -955,7 +956,7 @@ public:
     void getMmuRegisters(MmuRegisters& r) const { core()->getMmuRegisters(r); }
     YAC68K_NODISCARD bool setMmuRegisters(const MmuRegisters& r) { return core()->setMmuRegisters(r); }
     // The MMU and caches, and the FPU, of the MC68040 (yac68k/m68040.h, yac68k/m68040_fpu.h). They are large, the
-    // first about 11,500 bytes: better not on the stack of a small system. So the program supplies them; they must
+    // first about 12,600 bytes: better not on the stack of a small system. So the program supplies them; they must
     // exist while they are set. Call it before setModel(Model::M68040), in any build and on any other model; nullptr
     // takes an object away. Returns false, and changes nothing, while the model is the 68040. A change to the 68040
     // sets them to their state after power-on. A change to another model leaves them set.
