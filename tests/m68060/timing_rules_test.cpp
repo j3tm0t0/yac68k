@@ -12,14 +12,15 @@
 // - whether MOVEQ is the "simple move long to register" of 10-9, and whether the result of LEA is an Address_result,
 //   which test 6 does not look at, or an Execute_result
 // - whether MOVE.W <ea>,Dn needs the old Dn as an input
-// - the stall for an index register that MOVE.L <mem>,An has loaded: not in the manual
 // - which of two changes counts if both instructions of a pair change the register
 //
 // Choices of the README that the test takes: "<= k" is k; each access costs w = 2 + the wait states; an interrupt and
-// BKPT take the rows named there; EBC on is an estimate.
+// BKPT take the rows named there; EBC on is an estimate. Choices of the core's author that the manual leaves open: an
+// index that MOVE.L <mem>,An has loaded stalls 1 clock as .L*1 or .L*4, else 3; the rest of a line fill holds up only
+// what needs the bus, not a hit.
 //
-// Not tested: the FPU, LPSTOP, PLPA, bus errors, what the 68060 leaves to software, and the time that a write in the
-// store buffer or the rest of a line costs a later access (only that it costs some).
+// Not tested: the FPU, PLPA and LPSTOP with wait states, what the 68060 leaves to software, and the time that a write
+// in the store buffer costs a later access (only that it costs some).
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -98,6 +99,12 @@ const uint32_t kNear = 0x20b0; // the target of (d8,PC,Xi*SF) from Machine::kAt
 struct Memory : m68k::Bus {
     uint8_t m[0x100000];
     long calls = 0;
+    m68k::Cpu* cpu = nullptr;
+    uint32_t failAt = 0; // the long word whose cycles end with a bus error, or 0
+    void cycle(uint32_t a) {
+        calls++;
+        if (failAt && (a & ~3u) == failAt) cpu->busError(a, false, 5);
+    }
     uint32_t get(uint32_t a, int size) const {
         uint32_t v = 0;
         for (int i = 0; i < size; i++) v = v << 8 | m[(a + (uint32_t)i) & 0xfffff];
@@ -106,12 +113,12 @@ struct Memory : m68k::Bus {
     void put(uint32_t a, int size, uint32_t v) {
         for (int i = size; i-- > 0; v >>= 8) m[(a + (uint32_t)i) & 0xfffff] = (uint8_t)v;
     }
-    uint8_t read8(uint32_t a, int) override { return calls++, (uint8_t)get(a, 1); }
-    uint16_t read16(uint32_t a, int) override { return calls++, (uint16_t)get(a, 2); }
-    uint32_t read32(uint32_t a, int) override { return calls++, get(a, 4); }
-    void write8(uint32_t a, uint8_t v, int) override { calls++, put(a, 1, v); }
-    void write16(uint32_t a, uint16_t v, int) override { calls++, put(a, 2, v); }
-    void write32(uint32_t a, uint32_t v, int) override { calls++, put(a, 4, v); }
+    uint8_t read8(uint32_t a, int) override { return cycle(a), (uint8_t)get(a, 1); }
+    uint16_t read16(uint32_t a, int) override { return cycle(a), (uint16_t)get(a, 2); }
+    uint32_t read32(uint32_t a, int) override { return cycle(a), get(a, 4); }
+    void write8(uint32_t a, uint8_t v, int) override { cycle(a), put(a, 1, v); }
+    void write16(uint32_t a, uint16_t v, int) override { cycle(a), put(a, 2, v); }
+    void write32(uint32_t a, uint32_t v, int) override { cycle(a), put(a, 4, v); }
 };
 
 const uint32_t kEdc = 0x80000000u, kEsb = 0x20000000u, kEbc = 0x00800000u, kEic = 0x8000u;
@@ -135,6 +142,7 @@ struct Machine {
         bus.put(4, 4, kCode);
         for (uint32_t v = 2; v < 256; v++) bus.put(4 * v, 4, kHandlers);
         for (uint32_t a = kHandlers; a < kHandlers + 64; a += 2) bus.put(a, 2, kNop);
+        bus.cpu = &cpu;
         cpu.reset();
     }
     void waits(int w) {
@@ -627,6 +635,7 @@ void testOthers() {
         {"PFLUSH", "", {0xf508}, 0},                  {"PFLUSHN", "", {0xf500}, 0},
         {"PFLUSHAN", "", {0xf510}, 0},                {"PFLUSHA", "", {0xf518}, 0},
         {"RESET", "", {0x4e70}, 0},                   {"STOP", "Word", {0x4e72, 0x2700}, 0},
+        {"LPSTOP", "Word", {0xf800, 0x01c0, 0x2700}, 0},
     };
     for (const auto& p : kPlain) {
         m68k::Registers keep = m->start;
@@ -782,6 +791,27 @@ void testExceptions() {
     m->go(Machine::kAt);
     check("NOP and trace", "clocks", m->cpu.step(),
           clocksOf(row(MISCELLANEOUS, "NOP").cells[0]) + clocksOf(row(EXCEPTION, "Trace").cells[0]));
+    // An access error without a bus cycle: a write where a transparent translation register protects it
+    m68k::Mmu060Registers protect;
+    protect.tc = 0x100;
+    protect.dtt0 = 0x0100c024; // $01xxxxxx, copyback, write protected
+    if (!m->cpu.setMmu060Registers(protect)) check("DTT0", "accepted", 0, 1);
+    resetRegisters();
+    m->start.a[1] = 0x01000000 + kFar;
+    single("MOVE.L D0,(A1), write protected", {0x2280}, clocksOf(row(EXCEPTION, "Bus Error").cells[0]));
+    m->cacheMode(1);
+    // A bus error on a read: the time of the cycle is in it, as with any other miss (10.3.4)
+    for (int waits = 0; waits < 4; waits += 3) {
+        m->waits(waits);
+        m->start.a[1] = kFar + 0x400;
+        m->bus.failAt = kFar + 0x400;
+        const std::vector<int> t = m->measure({0x2011}, 1);
+        m->bus.failAt = 0;
+        check("MOVE.L (A1),D0, bus error with " + std::to_string(waits) + " wait states", "clocks", t[0],
+              clocksOf(row(EXCEPTION, "Bus Error").cells[0]) + 2 + 2 + waits);
+    }
+    m->waits(0);
+    resetRegisters();
     m->start.sr = 0x2000;
     const std::vector<int> t = m->measure({kNop, kNop}, 1, 4);
     check("interrupt", "clocks", t[0], clocksOf(row(EXCEPTION, "Interrupt").cells[0]));
@@ -1091,9 +1121,10 @@ struct Changes { // what the last dispatch has changed
                 Range one = {9, 0};
                 for (int w = 0; w < 3; w++) {
                     if (!changed[g][w]) continue;
-                    const int n = stallOf((Writer)w, k ? (e.slow ? INDEX_OTHER : INDEX_L_1_4) : BASE);
-                    one.low = std::min(one.low, n < 0 ? 1 : n);
-                    one.high = std::max(one.high, n < 0 ? 3 : n);
+                    int n = stallOf((Writer)w, k ? (e.slow ? INDEX_OTHER : INDEX_L_1_4) : BASE);
+                    if (n < 0) n = e.slow ? 3 : 1; // not in the manual: LOAD_OF_AN and an index
+                    one.low = std::min(one.low, n);
+                    one.high = std::max(one.high, n);
                 }
                 if (one.low == 9) continue;
                 r.low = std::max(r.low, one.low);
@@ -1209,14 +1240,17 @@ void testRandom(int count, uint32_t seed) {
         for (int i = 0; i < cut; i++) m->cpu.step();
         m->cpu.saveState(s);
         memcpy(copy, m->bus.m + kData, sizeof copy);
-        for (int pass = 0; pass < 3; pass++) {
+        const uint64_t cycles = s.cycles;
+        for (int pass = 0; pass < 5; pass++) {
             if (pass == 1) m->begin(); // after two NOPs, or after the end of the program
+            if (pass > 2) s.cycles = pass == 3 ? cycles + 1000 : m->cpu.cycles() + 1000; // the counter does not matter
             memcpy(m->bus.m + kData, copy, sizeof copy);
             if (!m->cpu.loadState(s)) check(name, "loadState()", 0, 1);
             std::vector<int> after;
             for (int i = cut; i < length; i++) after.push_back(m->cpu.step());
             if (pass == 0) before = after;
-            check(name, "clocks after loadState()", after == before, 1);
+            check(name, pass < 3 ? "clocks after loadState()" : "clocks after loadState(), another counter",
+                  after == before, 1);
         }
         m->cacheMode(1);
         m->warm();
@@ -1286,6 +1320,28 @@ void testMisses() {
         miss("writethrough, write, buffer", 0x2280, 0, kCaches, 1);
         m->control(kCaches);
         m->cacheMode(1);
+        // Two reads: the second one hits another line, the same line, or misses. A miss waits for the x + y + z of the
+        // first line, of which the clock of its own instruction may be a part
+        for (int second = 0; second < 3; second++) {
+            m->load({0x2011, 0x2412, kNop}); // MOVE.L (A1),D0; MOVE.L (A2),D2
+            int t = 0;
+            for (int pass = 0; pass < 2; pass++) {
+                m->execute({0xf478});
+                m->execute({0x4ab8, (uint16_t)kData}); // TST.L
+                m->start.a[1] = kFar + 0x100 * (uint32_t)pass;
+                m->start.a[2] = second == 0 ? kData : m->start.a[1] + (second == 1 ? 4 : 0x40);
+                m->begin();
+                check("line fill" + n, "clocks", m->cpu.step(), 1 + 2 + w);
+                t = m->cpu.step();
+            }
+            const int rest = 3 * (1 + waits), alone = 1 + 2 + w;
+            if (second == 0) check("a hit in another line during a line fill" + n, "clocks", t, 1);
+            if (second == 1) check("the same line during its line fill" + n, "clocks at most", t <= 1 + rest, 1);
+            if (second == 2 &&
+                !check("a miss during a line fill" + n, "waits", t == alone + rest - 1 || t == alone + rest, 1))
+                printf("    got %d, want %d or %d\n", t, alone + rest - 1, alone + rest);
+            resetRegisters();
+        }
 
         // The instruction cache: 32 NOPs in four lines
         const Words nops(32, kNop);
@@ -1336,6 +1392,23 @@ void testMisses() {
             check(std::string("data ATC, ") + s.name + n, "clocks", m->cpu.step(), 1 + x.clocks + x.w * w);
             m->begin();
             check(std::string("data ATC, ") + s.name + n, "clocks with a hit", m->cpu.step(), 1);
+            m->cacheMode(1);
+        }
+        // PLPAR and PLPAW: Table 10-24 has no wait states and no bus cycles, so only without wait states
+        for (int write = 0; write < 2 && !waits; write++) {
+            const std::string plpa = write ? "PLPAW" : "PLPAR";
+            const uint16_t op = (uint16_t)(write ? 0xf589 : 0xf5c9);
+            m->load({op, op, kNop});
+            m->bus.put(entry, 4, kFar | 0x39);
+            for (int pass = 0; pass < 2; pass++) { // the first one fills the instruction cache
+                if (!m->cpu.setMmu060Registers(on)) check("MMU", "accepted", 0, 1);
+                m->start.a[1] = kFar;
+                m->begin();
+                const int miss1 = m->cpu.step(), hit = m->cpu.step();
+                if (!pass) continue;
+                check(plpa + ", ATC miss", "clocks", miss1, clocksOf(row(MISCELLANEOUS, "PLPA (ATC miss)").cells[0]));
+                check(plpa + ", ATC hit", "clocks", hit, clocksOf(row(MISCELLANEOUS, "PLPA (ATC hit)").cells[0]));
+            }
             m->cacheMode(1);
         }
         // Instructions: the program goes over the end of a page
