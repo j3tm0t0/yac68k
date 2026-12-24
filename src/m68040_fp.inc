@@ -158,6 +158,7 @@ template <int MODEL> void Core<MODEL>::opFpGeneral040(uint16_t op) {
     }
     if (vector) {
         f.undo_ = true; // a bus error on the frame: the instruction starts again, and so does its exception
+        if (c.transfer == fpu::kUnimplemented) pageEnd040();
         fpException040(c.transfer == fpu::kUnimplemented ? 2 : 3, vector, pc_ + 2, addr);
         f.undo_ = false;
         return;
@@ -295,6 +296,7 @@ template <int MODEL> void Core<MODEL>::opFsave040(uint16_t op) {
     uint32_t frame[fpu::Fpu040::kLongestFrame];
     const int n = f.calls_->saveFrame(f, frame);
     const uint32_t addr = fpAddress040(op, 4 * n);
+    checkFrame040(addr, n); // src/m68040_mmu.inc
     for (int i = 0; i < n; i++) writeRestart<4>(addr + 4 * (uint32_t)i, frame[i]);
     f.calls_->frameSaved(f);
     fpFinishAn040(op, 4 * n);

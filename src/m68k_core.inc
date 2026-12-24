@@ -284,7 +284,10 @@ template <int MODEL> void Core<MODEL>::privilegeViolation() {
     noTrace_ = true;
     exception(8, pc_, 4);
 }
-template <int MODEL> void Core<MODEL>::illegal(uint16_t) { exception(4, pc_, 4); }
+template <int MODEL> void Core<MODEL>::illegal(uint16_t) {
+    pageEnd040();
+    exception(4, pc_, 4);
+}
 
 template <int MODEL> void Core<MODEL>::interrupt(int level) {
     if (MODEL == 1) endLoop();
@@ -716,6 +719,7 @@ template <int MODEL> void Core<MODEL>::reset() {
               // manuals say nothing, they keep their values)
     halted_ = stopped_ = false;
     failedFetch_ = 0;
+    failedFetchAtc_ = false;
     inGroup0_ = false;
     if (MODEL >= 1) endContinuation();
     if (MODEL >= 2) {
@@ -796,6 +800,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
     // again (the 68020 and 68030 take it as their mark: clearMissing(), src/m68k.cpp)
     if (MODEL < 2 && failedFetch_) {
         failedFetch_ = 0;
+        failedFetchAtc_ = false;
         updateAttention();
         if (!stopped_) {
             setFaultPc(pc_);
@@ -1181,5 +1186,6 @@ template <int MODEL> uint8_t Core<MODEL>::sbcd(uint8_t s, uint8_t d) {
 #include "m68030_mmu.inc"
 #include "m68040_core.inc"
 #include "m68040_fault.inc"
+#include "m68040_mmu.inc"
 #include "m68k_ops.inc"
 #include "m68k_decode.inc"
