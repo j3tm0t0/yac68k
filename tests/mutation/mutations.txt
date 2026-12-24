@@ -4245,18 +4245,18 @@
 @ m68030/dcache_test
 
 [68030 burst: data fills ignore DBE]
-- const bool cbreq = (cacr_ & CACR_DBE) && !busLocked_ && !(more && (la & 12) == 12) && burstLine(c, la, tag);
-+ const bool cbreq = !busLocked_ && !(more && (la & 12) == 12) && burstLine(c, la, tag);
+- const bool cbreq = (cacr_ & CACR_DBE) && !busLocked_ && first && !noCbreq && burstLine(c, la, tag);
++ const bool cbreq = !busLocked_ && first && !noCbreq && burstLine(c, la, tag);
 @ m68030/dcache_test
 
 [68030 burst: the read of CAS bursts]
-- const bool cbreq = (cacr_ & CACR_DBE) && !busLocked_ && !(more && (la & 12) == 12) && burstLine(c, la, tag);
-+ const bool cbreq = (cacr_ & CACR_DBE) && !(more && (la & 12) == 12) && burstLine(c, la, tag);
+- const bool cbreq = (cacr_ & CACR_DBE) && !busLocked_ && first && !noCbreq && burstLine(c, la, tag);
++ const bool cbreq = (cacr_ & CACR_DBE) && first && !noCbreq && burstLine(c, la, tag);
 @ m68030/dcache_test
 
 [68030 burst: the first part of an operand across lines bursts]
-- const bool cbreq = (cacr_ & CACR_DBE) && !busLocked_ && !(more && (la & 12) == 12) && burstLine(c, la, tag);
-+ const bool cbreq = (cacr_ & CACR_DBE) && !busLocked_ && burstLine(c, la, tag);
+- const bool cbreq = (cacr_ & CACR_DBE) && !busLocked_ && first && !noCbreq && burstLine(c, la, tag);
++ const bool cbreq = (cacr_ & CACR_DBE) && !busLocked_ && !noCbreq && burstLine(c, la, tag);
 @ m68030/dcache_test
 
 [68030 burst: a data fill with CBREQ keeps the old long words until it is complete]
@@ -4279,4 +4279,19 @@
 - volatile bool kept = false;
 + p = nullptr;
 + volatile bool kept = false;
+@ m68030/dcache_test
+
+[MC68040 caches: the class's cacheInhibit with the termination bits]
+- if (const int inhibit = e->classCache[cls] & 3) return inhibit == 2;
++ if (const int inhibit = e->classCache[cls]) return inhibit == 2;
+@ m68040/cache_test
+
+[68030 burst: CIIN on the first part does not stop CBREQ for the rest]
+- noCbreq = more && first;
++ (void)0;
+@ m68030/dcache_test
+
+[68030 burst: CIIN on the first part of an operand across lines stops the burst of the next line]
+- noCbreq = more && first;
++ noCbreq = more;
 @ m68030/dcache_test

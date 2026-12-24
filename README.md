@@ -548,7 +548,9 @@ third edition, "UM30"):
     can deliver any long word of a line this way, as a memory that bursts does; for devices with side effects on a
     read, or that cannot give 32 bits, keep 0 or 1, as on the chip, where such a device does not assert CBACK.
     Without an extension block, or with another termination, every fill is a single long word, with the same calls
-    as before. A misaligned operand inside the line takes its second part from the burst.
+    as single entry fills (only a bus error in the first cycle of a fill with CBREQ invalidates more, see below). A
+    misaligned operand inside the line takes its second part from the burst. CIIN on the first part of such an
+    operand ends the request: the second part is read without CBREQ.
     - CIIN in a later cycle: that long word is not cached and the burst ends; if it holds the operand's second part,
       the CPU uses it without another cycle.
     - A bus error in the first cycle with CBREQ asserted makes the whole line invalid (also the long words of the old

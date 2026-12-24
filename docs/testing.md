@@ -141,8 +141,8 @@ cd build && ctest
   a change of model, stale data, bus errors in the operand, in the rest of a fill and in a write, TAS and CAS, CIOUT
   from a page and from TT0 (also a write hit under CI), a fault of a write, table searches, CIIN from the bus
   class, a fast page and `Bus::cacheInhibit()` for both caches, and bursts of both caches: `BusClass::termination`,
-  the wrap order, when CBREQ is asserted, operands inside and across lines, a fast page, CIIN and a bus error on each
-  cycle of a burst
+  the wrap order, when CBREQ is asserted, operands inside and across lines, a fast page, CIIN on the first part of an
+  operand and on each later cycle of a burst, a bus error on each cycle, and nothing invalidated without a bus cycle
 - `m68030_pmmu_test` (with `YAC68K_WITH_68030`): the PMMU instructions, from the User's Manual and the PRM: every
   command word with a control and a non-control address mode against the PRM's formats (line F or not, the exact number
   of instructions), privilege violations, PMOVE of each register both ways with its masks and flush, the MMU

@@ -950,6 +950,18 @@ void testBurstClass() {
     c.termination = 2;
     c.cacheInhibit = 2;
     check(name, "both", cpu.setBusClass(2, c), true);
+    // and both apply: not cached, so no burst
+    BurstMachine m(ED | DBE);
+    if (!m.ok) return;
+    check(name, "inhibited class", m.cpu.setBusClass(1, c), true);
+    rd(m.cpu, 4, D32 + 0x48);
+    same("termination 2 and cacheInhibit 2", calls(), "r4 10048");
+    rd(m.cpu, 4, D32 + 0x48);
+    same("termination 2 and cacheInhibit 2: again", calls(), "r4 10048");
+    c.cacheInhibit = 1;
+    check(name, "cachable class", m.cpu.setBusClass(1, c), true);
+    rd(m.cpu, 4, D32 + 0x58);
+    same("termination 2 and cacheInhibit 1", calls(), "r4 10058 r4 1005c r4 10050 r4 10054");
 }
 
 void testBurst() {
@@ -1093,8 +1105,7 @@ void testBurstNoCycle() {
                                             "no burst: a fault of the translation"};
         BurstMachine m(ED);
         if (!m.ok) return;
-        rd(m.cpu, 4, D32 + 0x140);
-        rd(m.cpu, 4, D32 + 0x144);
+        for (uint32_t a : {0x140u, 0x144u, 0x148u}) rd(m.cpu, 4, D32 + a);
         setCacr(m.cpu, k == 0 ? ED | DBE | FD : ED | DBE);
         uint32_t la = k == 0 ? D32 + 0x48 : INH + 0x48;
         if (k >= 2) {
@@ -1105,8 +1116,8 @@ void testBurstNoCycle() {
         run(m.cpu, {0x2010}, la);
         check(names[k], "exception", regs(m.cpu).pc, k == 3 ? handler(2) : CODE + 2);
         setCacr(m.cpu, ED);
-        check(names[k], "the other tag's long word 0", cached(m.cpu, D32 + 0x140), true);
-        check(names[k], "the other tag's long word 1", cached(m.cpu, D32 + 0x144), true);
+        for (uint32_t a : {0x140u, 0x144u, 0x148u})
+            check(names[k], "the other tag's long word", cached(m.cpu, D32 + a), true);
     }
 }
 
@@ -1133,10 +1144,26 @@ void testBurstCiin() {
         mem.inhibitLong = D32 + 0x48;
         check(name, "the value", rd(m.cpu, 4, D32 + 0x46), mem.get(D32 + 0x46, 4));
         same(name, calls(), "i 10046 r4 10044 i 10048 r4 10048");
-        check(name, "a word", rd(m.cpu, 2, D32 + 0x147), mem.get(D32 + 0x147, 2));
         mem.inhibitLong = 0xffffffff;
         setCacr(m.cpu, ED);
         check(name, "not cached", cached(m.cpu, D32 + 0x48), false);
+        check(name, "the first part cached", cached(m.cpu, D32 + 0x44), true);
+    }
+    // CIIN on the first part of a misaligned operand: no burst, and the rest is read without CBREQ (UM30 6-19)
+    {
+        const char* name = "burst: CIIN on the first part";
+        BurstMachine m(ED | DBE);
+        if (!m.ok) return;
+        mem.inhibitLong = D32 + 0x44;
+        check(name, "the value", rd(m.cpu, 4, D32 + 0x46), mem.get(D32 + 0x46, 4));
+        same(name, calls(), "i 10046 r2 10046 i 10048 r4 10048");
+        mem.inhibitLong = 0xffffffff;
+        // Across lines a CIIN on the first part (which has no CBREQ) leaves the burst of the next line
+        mem.inhibitLong = D32 + 0x8c;
+        check(name, "across lines", rd(m.cpu, 4, D32 + 0x8e), mem.get(D32 + 0x8e, 4));
+        same("burst: CIIN on the first part, across lines", calls(),
+             "i 1008e r2 1008e i 10090 r4 10090 i 10094 r4 10094 i 10098 r4 10098 i 1009c r4 1009c");
+        mem.inhibitLong = 0xffffffff;
     }
     // CIIN in a cycle after the second part: the second part is in the cache
     {
@@ -1206,7 +1233,8 @@ void testBurstInstructions() {
     }
     // A bus error in the first cycle: the whole line is invalid, the old tag's long words too
     for (int ibe = 0; ibe < 2; ibe++) {
-        const char* name = ibe ? "instruction burst: bus error in the first cycle" : "no CBREQ: bus error in the first fetch";
+        const char* name =
+            ibe ? "instruction burst: bus error in the first cycle" : "no CBREQ: bus error in the first fetch";
         BurstMachine m(EI);
         if (!m.ok) return;
         nops(m.cpu, CODE + 0x140, 3); // fetches $1144 and $1148 with IBE = 0

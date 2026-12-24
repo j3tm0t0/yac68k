@@ -133,14 +133,15 @@ bool Core<MODEL>::burst(DirectCache<16, 4>& c, uint32_t la, uint32_t pa, int fc,
 // An operand of size bytes (1 to 4) at addr: one access per long word that it touches
 template <int MODEL> uint32_t Core<MODEL>::dcRead(uint32_t addr, int size, int fc, bool fast) {
     uint32_t v = 0, held = 0;
-    bool kept = false; // a burst cycle that CIIN kept out of the cache read the rest: no other cycle (UM30 6-19)
+    bool kept = false;    // a burst cycle that CIIN kept out of the cache read the rest: no other cycle (UM30 6-19)
+    bool noCbreq = false; // CIIN on the first part ended the burst request: the rest is read without CBREQ (6-19)
     while (size > 0) {
         const uint32_t la = addr & busMask();
         int n = 4 - (int)(la & 3);
         if (n > size) n = size;
         uint32_t part;
         if (kept) part = held >> (8 * (4 - n)); // the rest starts at byte 0 of its long word
-        else part = dcReadPart(la, n, fc, fast, size > n, kept, held);
+        else part = dcReadPart(la, n, fc, fast, size > n, kept, held, noCbreq);
         v = n == 4 ? part : (v << (8 * n)) | part; // n = 4 only for a whole aligned long, when v is still 0
         addr += (uint32_t)n;
         size -= n;
@@ -148,9 +149,11 @@ template <int MODEL> uint32_t Core<MODEL>::dcRead(uint32_t addr, int size, int f
     return v;
 }
 
-// n bytes at la, inside one long word. more: the operand goes on in the next long word; kept and held: as burst()
+// n bytes at la, inside one long word. more: the operand goes on in the next long word; kept and held: as burst();
+// noCbreq: no CBREQ for this part, and set for the next part if CIIN ends this one's request
 template <int MODEL>
-uint32_t Core<MODEL>::dcReadPart(uint32_t la, int n, int fc, bool fast, bool more, bool& kept, uint32_t& held) {
+uint32_t Core<MODEL>::dcReadPart(uint32_t la, int n, int fc, bool fast, bool more, bool& kept, uint32_t& held,
+                                 bool& noCbreq) {
     DirectCache<16, 4>& c = cache_.c030.data;
     const uint32_t tag = (la & ~0xffu) | (uint32_t)fc;
     const int s = c.slot(la), off = (int)(la & 3), shift = 8 * (4 - off - n);
@@ -159,9 +162,14 @@ uint32_t Core<MODEL>::dcReadPart(uint32_t la, int n, int fc, bool fast, bool mor
     if (!busLocked_ && c.hit(la, tag) && !(atcBad_ && atcBlocks(la, fc))) return (c.data[s] >> shift) & mask;
     xlatCi_ = false;
     const uint32_t pa = translate(la, fc, false, busLocked_);
-    if ((cacr_ & CACR_FD) || xlatCi_ || !cachable(pa, fc, fast)) return plainRead(la, n, fc, fast);
+    if ((cacr_ & CACR_FD) || xlatCi_) return plainRead(la, n, fc, fast);
     // No CBREQ in a read-modify-write, nor for the first part of an operand that goes on in the next line (UM30 6-18)
-    const bool cbreq = (cacr_ & CACR_DBE) && !busLocked_ && !(more && (la & 12) == 12) && burstLine(c, la, tag);
+    const bool first = !(more && (la & 12) == 12);
+    if (!cachable(pa, fc, fast)) {
+        noCbreq = more && first; // "a second read cycle is initiated ... with CBREQ negated" (UM30 6-19)
+        return plainRead(la, n, fc, fast);
+    }
+    const bool cbreq = (cacr_ & CACR_DBE) && !busLocked_ && first && !noCbreq && burstLine(c, la, tag);
     // Invalid until the long word is complete (a bus error leaves it so); with CBREQ the whole line (UM30 6-19)
     c.valid &= ~(cbreq ? (uint64_t)0xf << (s & ~3) : (uint64_t)1 << s);
     uint8_t got = 0;                // bit i: byte i of the long word is in the entry

@@ -12,7 +12,7 @@ the changes listed under "Unreleased".
 - Burst fills of the 68030's caches (CACR's IBE and DBE, CBREQ / CBACK): a line in wrap order, as `read32()` calls,
   from pages whose bus class has the new `BusClass::termination` 2 (synchronous with burst; 1 is synchronous). CIIN and
   bus errors in a burst as in UM30 6-18 and 6-19. Without such a class every fill stays a single long word, with the
-  same calls. `setBusClass()` refuses a termination other than 0 without `portWidth` 32. `sizeof(BusClass)` grows by
+  same calls (a bus error in the first cycle of a fill with IBE / DBE set invalidates the whole line, UM30 6-19). `setBusClass()` refuses a termination other than 0 without `portWidth` 32. `sizeof(BusClass)` grows by
   one byte; `sizeof(Cpu)` and `extensionSize()` stay ([README](README.md#cpu-model), #145).
 - The 68030's data cache: 16 lines of 4 long words with logical tags (FC2-FC0), write-through, CACR's ED, FD, CED, CD
   and WA, the read-modify-write rules, and single entry fills, which read the whole long word in cycles of the
@@ -21,7 +21,7 @@ the changes listed under "Unreleased".
   keeps its entries. `sizeof(Cpu)` grows by 136 bytes, measured on a 64-bit and a 32-bit host (both caches share the
   storage of the 68020's instruction cache, in every build) ([README](README.md#cpu-model), #143).
 - The 68030's instruction cache: 16 lines of 4 long words with logical tags, CACR's EI, FI, CEI and CI, CDIS
-  (`setCacheDisabled()` now also on the 68030), CIOUT from TTx and the ATC. Fills are single long words (no bursts yet).
+  (`setCacheDisabled()` now also on the 68030), CIOUT from TTx and the ATC. Fills are single long words (bursts: see above).
   The cache shares the storage of the 68020's; `sizeof(Cpu)` grows by 8 bytes ([README](README.md#cpu-model), #142).
 - The 68030's PMMU instructions: PMOVE (and PMOVEFD) to and from TC, CRP, SRP, TT0, TT1 and MMUSR, PFLUSHA and
   PFLUSH, PLOADR and PLOADW, PTESTR and PTESTW with levels 0 to 7 and an address register, and the MMU configuration
