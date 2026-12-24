@@ -517,9 +517,10 @@ template <int MODEL> YAC68K_NOINLINE uint64_t Core<MODEL>::specialTime020(uint16
         case S_RTE: {
             // The row of the frame that ends it, and RTE (Throwaway) for each throwaway frame before (UM 8-40: "Add
             // the time for RTE on second stack frame"); a format error has no row
-            static const int16_t rows[16] = {R_RTE_NORMAL, -1, R_RTE_SIX_WORD, -1, -1, -1, -1, -1, -1,
-                                             R_RTE_COPROCESSOR, R_RTE_SHORT_FAULT, R_RTE_LONG_FAULT, -1, -1, -1, -1};
-            if (t.var > 15 || rows[t.var] < 0) return UNKNOWN_T;
+            // (rte020() ends only with $0, $2, $9, $A or $B, or with the format error: var is then RTE_FORMAT_ERROR)
+            static const int16_t rows[16] = {R_RTE_NORMAL, 0, R_RTE_SIX_WORD, 0, 0, 0, 0, 0, 0,
+                                             R_RTE_COPROCESSOR, R_RTE_SHORT_FAULT, R_RTE_LONG_FAULT, 0, 0, 0, 0};
+            if (t.var > 15) return UNKNOWN_T;
             s.add(instr020[R_RTE_THROWAWAY], t.n);
             row = rows[t.var];
             break;

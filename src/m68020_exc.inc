@@ -61,9 +61,9 @@ template <int MODEL> void Core<MODEL>::writeFrame020(int format, int vector, uin
 }
 
 // A group 1 or 2 exception (exception() with MODEL >= 2): frame $0 or $2 on the active supervisor stack, the MSP if
-// M = 1 (only interrupts change M). pushPc is the stacked PC
+// M = 1 (only interrupts change M). pushPc is the stacked PC. The trace (vector 9) comes here only when traced020():
+// its callers, execOne() and copResume(), ask before they start the trace's unit
 template <int MODEL> void Core<MODEL>::exception020(int vector, uint32_t pushPc, int idleBefore, int format) {
-    if (vector == 9 && !traced020()) return;
     t020_.exc = (int16_t)vector; // the unit's time (src/m68020_timing.inc); a unit takes at most one exception here
     t020_.special = true;
     stopped_ = false; // exception processing ends the stopped state (e.g. a trace of STOP: UM 6-10)
