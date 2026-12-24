@@ -253,8 +253,9 @@ if(YAC68K_BUILD_TESTS)
     endif()
   endif()
   if(YAC68K_WITH_68060)
-    # The MC68060 as a model, written from its manual alone: MOVEC, SR, reset, setModel(); frames, RTE, trace, interrupts
-    foreach(t registers_test exceptions_test)
+    # The MC68060 as a model, written from its manual alone: MOVEC, SR, reset, setModel(); frames, RTE, trace,
+    # interrupts; the instructions of vector 61, LPSTOP
+    foreach(t registers_test exceptions_test unimplemented_test)
       add_executable(yac68k_m68060_${t} tests/m68060/${t}.cpp)
       target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::yac68k)
       if(YAC68K_WITH_68040)
