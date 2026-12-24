@@ -317,10 +317,17 @@ runs all unit tests with it, except those that need MPFR. An error that no test 
 does not show such gaps, because it only counts what was executed, not what was compared. SingleStepTests are not used.
 
 ```sh
-tests/mutation/run.py                 # all; about half a minute with 8 jobs
+tests/mutation/run.py                 # all; some hours on one machine
 tests/mutation/run.py --only MOVEM    # those with MOVEM in the name
 tests/mutation/run.py --check         # no mutation, only the unchanged core
+tests/mutation/run.py --shard 3/16    # every 16th entry, from the 3rd: one part of a run on 16 machines
 ```
+
+The workflow "Mutations" (`.github/workflows/mutation.yml`) runs all entries on 16 machines, each with `--shard I/16`,
+in some minutes. It runs for a push to a branch `mutation-*`, or by hand ("Run workflow" on the Actions page, or
+`gh workflow run mutation.yml --ref <branch>`); a push to a branch with another name, and a pull request, do not start
+it. `mutations-ok` passes when every part ends with `PASS`; its summary lists the problems of all parts (`SURVIVED`,
+`NOT ...`, `DOES NOT ...`) and adds up the entries noticed.
 
 It needs Python 3.8 and a C++ compiler (`--cxx`; default `$CXX`, or `c++`). Run it by hand after a change of the
 structure of the core or of the tests, and for a new CPU model. CI runs only `--check`: the unchanged core must pass, so

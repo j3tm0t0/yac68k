@@ -61,6 +61,41 @@ Source compatibility holds for code that uses the API as documented. It does not
 - depends on the size of a yac68k type;
 - has a method in a class derived from `Bus` with the same name as a method that a later version adds.
 
+## In progress
+
+Some models and parts of the API are in a release before they are finished, so that they can be tried. Until a
+release declares them complete in the changelog, the rules of this document do not hold for them: a minor version may
+change or remove them, and change their emulated behaviour, also where that would otherwise need a major version. They
+are off by default (a CMake option) or used only by a model that is, so a program that does not use them is not
+affected.
+
+In progress in 1.1 (and on `main` after 1.1, also the 68030 and the 68040):
+
+- The 68020 and 68EC020: `Model::M68020`, `Model::M68EC020` and the CMake option `YAC68K_WITH_68020` (off by default).
+- After 1.1, the 68030: `Model::M68030`, the CMake option `YAC68K_WITH_68030` (off by default), `MmuRegisters` with
+  `Cpu::getMmuRegisters()` and `setMmuRegisters()`, and the 68030's bits of `ControlRegisters::cacr`.
+- After 1.1, the 68040: `Model::M68040`, the CMake option `YAC68K_WITH_68040` (off by default), `Cpu::set68040()` with
+  `M68040Unit` (`yac68k/m68040.h`) and `M68040Fpu` (`yac68k/m68040_fpu.h`), the library of the FPU (the CMake target
+  `yac68k::fpu_040`, `YAC68K_FPU_040_SOURCES`, `YAC68K_FPU_040_SRCS`), `Mmu040Registers` with
+  `Cpu::getMmu040Registers()` and `setMmu040Registers()`, `Bus::cacheInhibit()`, `Cpu::hasDirtyCacheLines()`,
+  `Cpu::cacheSnoopRead()` and `cacheSnoopWrite()`.
+- What only these models use:
+  - `Bus::read32()`, `Bus::write32()`, `Bus::portWidth()` and `Bus::busLock()`, and the calls of `cpuSpaceRead()` and
+    `cpuSpaceWrite()` that the 68020 and later make (BKPT, MOVES with function code 7, CALLM and RTM, the coprocessor
+    interface);
+  - the extension block: `Cpu::extensionSize()`, `setExtension()`, `setBusClass()`, `setPageClass()`,
+    `setFastPage32()` (for the pages above the first 256; below, it does what `setFastPage()` does), `BusClass`
+    and `WaitStates`;
+  - the instruction cache: `CacheState`, `Cpu::saveCacheState()`, `loadCacheState()` and `setCacheDisabled()`;
+  - the fields `cacr`, `caar`, `msp` and `isp` of `ControlRegisters`;
+  - `Mc68881::cpuSpaceRead()` and `Mc68881::cpuSpaceWrite()` (the MC68881 on the 68020's bus).
+- The fields of `CpuState` that only the 68020 and later use. `CpuState` version 5 itself is fixed with 1.1, but a state
+  saved from a model in progress is not covered by the [saved states](#saved-states) rules: a later release may refuse
+  it.
+
+The 68000, the 68010 (with `YAC68K_WITH_68010`, off by default) and the MC68881 / MC68882 as a peripheral are
+complete, and the rules hold for them.
+
 ## Changes that need a major version
 
 - Removing or renaming a public type, function, constant or field.
@@ -132,7 +167,8 @@ the value it was saved with.
 - A state saved by one version and loaded into a later one continues with the later version's emulated behaviour. It
   is the same CPU state, not a promise of the same results afterwards.
 
-1.0.0 ships `VERSION` 4. The next release has 5 and also accepts 4.
+1.0.0 ships `VERSION` 4. 1.1.0 ships 5 and also accepts 4. `main` has 6 since then, where the later models add their
+fields, and accepts 4 and 5.
 
 ### CPU models
 
