@@ -416,6 +416,24 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
     (its own `VERSION`); restore them after `loadState()`. The holding register and CDIS are in `CpuState`.
   - A bus error while a long word is fetched leaves the entry as it was (see "Bus and address errors" below for when
     its exception is taken).
+- CALLM and RTM (UM 9.7 to 9.8.2 on 9-15 to 9-20; PRM 4-64, 4-167), with module descriptors and frames of type $00
+  and $01. Type $01 talks to the access control hardware through `Bus::cpuSpaceRead()` / `cpuSpaceWrite()` in CPU
+  space type 1 (Figure 9-13): CAL at `$10000`, the access status at `$10004`, IAL at `$10008` and DAL at `$1000C`
+  (size 1), and the descriptor address at `$10040 + 4 x FC` (size 4). A status of 0 or above 7 (Table 9-6), a bus
+  error there, or a Bus that returns false is a format error (vector 14, a format $0 frame as in Table 6-5, the
+  stacked PC is that of CALLM or RTM, UM 6.1.8) that changes no register; it is traced as the format error of RTE is
+  (UM Table 6-4 puts both in group 2). So a system without access level hardware (the default `cpuSpaceRead()` returns
+  false) gets the format error for every type $01 descriptor or frame, and type $00 works without the Bus doing
+  anything. Where the manuals leave it open, the choices of this library:
+  - CALLM type $01 follows the steps of UM 9.8.1: CAL is read, then a byte at SP, then the descriptor address and IAL
+    are written, then the status is read. With a status of 4 to 7 the new SP comes from the descriptor (+$0C) and,
+    for opt 000, the arguments are copied a byte at a time from the lowest address. The module entry word is read
+    after these steps, so with the new access rights. RTM type $01 writes DAL, then reads the status (UM 9.8.2).
+  - The frame (Figure 9-12) is written from its highest long word down. For type $00 its access level is 0. UM 9-19
+    says the SP is not saved for type $00 with opt 000, but UM 8.2.16 counts 6 writes for type $00: the saved SP
+    (+$14) is written in every case. The reserved word at +6 is written as 0; RTM ignores it and bits 31-24.
+  - The high byte of the CALLM extension word and bits 11-0 of the module entry word (Figure 9-11) are not checked.
+    The entry word is read as an operand in program space.
 - Exceptions (UM section 6, Table 6-5):
   - Format $2 (6 words, the address of the instruction at +$08) for CHK, CHK2, TRAPcc, TRAPV, trace and zero divide;
     format $0 for the others. The stacked PC is that of the next instruction for those and for TRAP #n and
@@ -521,10 +539,9 @@ The 68020 is at its start (#14); for now it runs as the 68010 above, with these 
   - A bus error in the middle of the dialog (after the first access), also on an instruction fetch, is taken at once:
     $B with an empty log, whose RTE is a format error, as the accesses to the coprocessor are not logged. Not yet:
     continuing an instruction after it (#222).
-- Not yet: CALLM and RTM, and the 68020 timing (the new instructions and the exceptions take only their
-  bus cycles and the internal cycles of the 68010, and a cache hit takes none; until then every 68020 instruction takes
-  at least 2 clocks, the shortest cache-case time in UM section 8, so that a loop served by the cache still advances
-  `run()`).
+- Not yet: the 68020 timing (the new instructions and the exceptions take only their bus cycles and the internal
+  cycles of the 68010, and a cache hit takes none; until then every 68020 instruction takes at least 2 clocks, the
+  shortest cache-case time in UM section 8, so that a loop served by the cache still advances `run()`).
 
 ### Running: reset(), step() and run()
 

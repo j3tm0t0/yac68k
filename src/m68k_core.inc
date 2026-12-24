@@ -77,7 +77,7 @@ template <int MODEL> YAC68K_HOT void Core<MODEL>::writeByteRaw(uint32_t addr, ui
 
 // prog = true: a PC-relative operand read (with the program space FC)
 template <int MODEL> template <int S> YAC68K_HOT uint32_t Core<MODEL>::read(uint32_t addr, bool prog) {
-    if (MODEL == 1) cycleKind_ = CYCLE_DATA | (S == 1 ? CYCLE_BYTE : 0);
+    if (MODEL == 1) cycleKind_ = (uint8_t)(CYCLE_DATA | (S == 1 ? CYCLE_BYTE : 0) | (prog ? CYCLE_PROG : 0));
     int fc = prog ? fcProg() : fcData();
     if (MODEL >= 2) return readOp020<S>(addr, fc); // src/m68020_fault.inc
     if (S == 1) return readByteRaw(addr, fc);
@@ -479,7 +479,9 @@ template <int MODEL> void Core<MODEL>::frame8(int vector, uint32_t addr, bool wr
 // an address error, as it would be for the instruction itself
 template <int MODEL> uint32_t Core<MODEL>::rerunAddress(bool word, bool write) {
     faultMode_ = FAULT_NONE;
-    if (word && (faultAddr_ & 1)) addressError(faultAddr_, write, !write && !(cycleKind_ & CYCLE_DATA));
+    // A read in program space: an instruction fetch, or a PC-relative operand (FC 6 or 2 again)
+    if (word && (faultAddr_ & 1))
+        addressError(faultAddr_, write, !write && (!(cycleKind_ & CYCLE_DATA) || (cycleKind_ & CYCLE_PROG)));
     return faultAddr_;
 }
 
@@ -737,7 +739,9 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
     }
     // 68020: a coprocessor instruction that waits with IA = 0 takes no interrupt before it goes on
     if ((ipl_ > imask_ || nmiPending_) && !(MODEL >= 2 && copState_ && !copInterrupts_)) {
-        nmiPending_ = false; // an NMI whose request has gone (68010: made pending again by RTE) is lost
+        // An NMI whose request has gone (68010: made pending again by RTE) is lost. 68020: it stays pending while a
+        // coprocessor instruction holds interrupts back (as before the merge with the 68010's rule)
+        if (MODEL < 2 || ipl_ == 7) nmiPending_ = false;
         if (ipl_ > imask_ || ipl_ == 7) {
             if (MODEL == 1 && stopped_) istate_ |= IS_FROM_STOP;
             if (MODEL == 1 && ipl_ == 7) istate_ |= IS_NMI;

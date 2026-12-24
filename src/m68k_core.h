@@ -148,11 +148,9 @@ public:
             istate_ = st + (IS_CYCLE | IS_READ);
         }
     }
-    // The bytes that an instruction's -(A7) operands take below SP at most (4 for each; MOVEM: its transfers, the mask
-    // is the extension word). Also counts a few opcodes whose bits only look like -(A7), such as Bcc with displacement
-    // $27: their frame then goes a little lower, which RTE undoes
-    // The bytes that an instruction pushes with -(A7) (4 for each, whatever the size; an opcode of another kind whose
-    // bits match counts too: the frame only goes lower). 68010 and 68020
+    // The bytes that an instruction pushes with -(A7) below SP at most (4 for each, whatever the size; MOVEM: its
+    // transfers, the mask is the extension word). Also counts a few opcodes whose bits only look like it, such as Bcc
+    // with displacement $27: their frame then goes a little lower, which RTE undoes. 68010 and 68020
     static uint32_t predecA7Bytes(uint16_t op, uint16_t ext) {
         if ((op & 0xffbf) == 0x48a7) { // MOVEM regs,-(A7)
             uint32_t n = 0;
@@ -280,6 +278,11 @@ public:
     void bfWrite(uint32_t addr, int n, uint64_t v);
     template <bool UNPK> void opPack(uint16_t op);
     void movesWrite(uint32_t addr, int size, uint16_t v, int fc);
+    // src/m68020_module.inc
+    void opCallm(uint16_t op);
+    void opRtm(uint16_t op);
+    YAC68K_NOINLINE bool moduleAccess(uint32_t reg, int size, bool write, uint32_t& v);
+    void moduleFormatError();
     void opNop(uint16_t op);
     void opReset(uint16_t op);
     void opStop(uint16_t op);

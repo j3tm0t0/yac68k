@@ -11,6 +11,7 @@
 #include <yac68k/m68k.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifndef YAC68K_WITH_68010
@@ -45,22 +46,30 @@ public:
     int count = 0;
     int failAt = -1;
     bool rmw = false;
-    // Undo journal: every write since clear()
-    uint16_t jAddr[4096];
-    uint8_t jOld[4096];
+    // Undo journal: every write since clear(). Large enough for a whole run (the fill of the MOVEM data alone is 4096
+    // writes); a run that overflows it stops the test, so that each run starts from the same memory
+    static const int JOURNAL = 65536;
+    uint16_t jAddr[JOURNAL];
+    uint8_t jOld[JOURNAL];
     int jN = 0;
 
     void set8(uint32_t a, uint8_t v) {
         a &= 0xffff;
-        if (jN < 4096) {
-            jAddr[jN] = (uint16_t)a;
-            jOld[jN++] = m[a];
+        if (jN == JOURNAL) {
+            printf("FAIL: the undo journal is full\n");
+            exit(1);
         }
+        jAddr[jN] = (uint16_t)a;
+        jOld[jN++] = m[a];
         m[a] = v;
     }
     void w16(uint32_t a, uint16_t v) {
         set8(a, (uint8_t)(v >> 8));
         set8(a + 1, (uint8_t)v);
+    }
+    void base16(uint32_t a, uint16_t v) { // the base state, not journaled
+        m[a & 0xffff] = (uint8_t)(v >> 8);
+        m[(a + 1) & 0xffff] = (uint8_t)v;
     }
     uint16_t r16(uint32_t a) const { return (uint16_t)(m[a & 0xffff] << 8 | m[(a + 1) & 0xffff]); }
     void undo() {
@@ -349,13 +358,12 @@ long testAll(unsigned first, unsigned last, uint16_t sr, uint16_t ext, uint16_t 
 int main(int argc, char** argv) {
     mem.cpu = &cpu;
     memset(mem.m, 0, sizeof mem.m);
-    for (uint32_t a = 0; a < 0x10000; a += 2) mem.w16(a, NOP);
+    for (uint32_t a = 0; a < 0x10000; a += 2) mem.base16(a, NOP);
     for (int v = 2; v < 256; v++) {
-        mem.w16(4 * (uint32_t)v, (uint16_t)(handler(v) >> 16));
-        mem.w16(4 * (uint32_t)v + 2, (uint16_t)handler(v));
+        mem.base16(4 * (uint32_t)v, (uint16_t)(handler(v) >> 16));
+        mem.base16(4 * (uint32_t)v + 2, (uint16_t)handler(v));
     }
-    mem.w16(handler(2), RTE);
-    mem.jN = 0; // the base state
+    mem.base16(handler(2), RTE);
     if (!cpu.setModel(m68k::Model::M68010)) {
         printf("FAIL: no 68010\n");
         return 1;
