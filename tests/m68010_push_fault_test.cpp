@@ -224,7 +224,9 @@ int main() {
                     check(nm, "PC", r.pc, want.pc);
                     check(nm, "SSP", r.ssp, want.ssp);
                     check(nm, "SR", r.sr, want.sr);
-                    for (int i = 0; i < 8; i++) check(nm, "An", r.a[i], want.a[i]);
+                    check(nm, "USP", r.usp, want.usp);
+                    for (int i = 0; i < 8; i++) check(nm, "Dn", r.d[i], want.d[i]);
+                    for (int i = 0; i < 7; i++) check(nm, "An", r.a[i], want.a[i]);
                 }
                 for (int i = 0; i < c.pushed; i++)
                     check(nm, "a pushed byte", bus.m[(ssp - (uint32_t)c.pushed + (uint32_t)i) & 0xffffff], pushed[i]);
