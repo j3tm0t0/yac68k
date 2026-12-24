@@ -89,7 +89,9 @@ bool show(const m68k::Cpu& cpu, uint32_t logical, bool write, m68k::TranslationF
     const bool ok = cpu.translate(logical, m68k::FC_SUPER_DATA, write, t);
     printf("%-5s $%08x: ", write ? "write" : "read", (unsigned)logical);
     if (ok) printf("physical $%08x\n", (unsigned)t.physical);
-    else printf("%s\n", t.fault == m68k::TranslationFault::WriteProtected ? "write protected" : "no page");
+    else if (t.fault == m68k::TranslationFault::WriteProtected) printf("write protected\n");
+    else if (t.fault == m68k::TranslationFault::Invalid) printf("no page\n");
+    else printf("fault %d\n", (int)t.fault);
     return t.fault == expected && (!ok || t.physical == physical);
 }
 
@@ -114,5 +116,6 @@ int main() {
                     show(cpu, 0x00402000, false, Fault::None, 0x7000) &&
                     show(cpu, 0x00402000, true, Fault::WriteProtected, 0) &&
                     show(cpu, 0x00403000, false, Fault::Invalid, 0);
+    printf("%s\n", ok ? "as expected" : "NOT as expected");
     return ok ? 0 : 1;
 }

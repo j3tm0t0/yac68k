@@ -83,7 +83,7 @@ Complete programs, built and run by `ctest`:
 - [examples/m68020.cpp](examples/m68020.cpp): the MC68020 ([MC68020](#mc68020)) with a Bus of 32-bit cycles, a
   scaled index and a bit field instruction, run with the instruction cache off and on.
 - [examples/m68030.cpp](examples/m68030.cpp): the MC68030 ([MC68030](#mc68030)) with its MMU and caches, and
-  `Cpu::translate()`
+  `Cpu::translate()`.
 - [examples/m68010_paging.cpp](examples/m68010_paging.cpp): demand paging on the 68010. A page answers with a bus error
   until the handler has it mapped; RTE continues the instruction that faulted.
 
@@ -866,8 +866,8 @@ details.
 | --- | --- | --- |
 | Instructions | CALLM and RTM are illegal instructions (vector 4), not line F | UM30 12-4 says "unimplemented instruction"; 8-9 and 8-10 use that word for line A and line F only |
 | Interface | The MMUDIS input and the STATUS and REFILL outputs do not exist | signals for debugging hardware; `setMmuRegisters()` can clear TC.E |
-| PMMU instructions | A form with a bit set that the format shows as 0 is line F; so is PTEST with A = 0 and an address register | PRM 6-66: the field "must contain 0"; the rest not given |
-| PMMU instructions | The effective address must be control alterable | UM30 12-5 and the PRM, against UM30 9-63 ("CPU register or memory location") |
+| PMMU instructions | A form with a bit set that the format shows as 0 is line F, except FD in a PMOVE to memory of a register other than MMUSR; so is PTEST with A = 0 and an address register | PRM 6-66: the field "must contain 0"; the rest not given |
+| PMMU instructions | The effective address must be control alterable; PFLUSHA and PFLUSH FC,#mask do not look at the field | UM30 12-5 and the PRM, against UM30 9-63 ("CPU register or memory location") |
 | PMOVE | A TC that fails the check is loaded with E = 0 | UM30 9-54, 9-62, against PRM 6-47 |
 | PMOVE | The flush of the ATC comes before the MMU configuration exception | not given |
 | PLOAD | Searches and loads the entry whatever TT0 and TT1 are | UM30 9-55 speaks of TC.E only |
@@ -877,17 +877,19 @@ details.
 | Translation | TAS, CAS and CAS2 search the tables on an ATC miss, like any access | UM30 8-7, 9-4, against the example handler on 9-85 |
 | ATC | One history bit per entry, set by each use; the first entry without it from a rotating pointer is replaced, and the pointer clears the bits it passes | UM30 9-18: "pseudo least recently used", no algorithm |
 | ATC | An entry with M = 0 that a write finds is replaced in place | not given |
-| Table search | The limit of a root pointer applies to the first table index, not to the function code; with DT = 1 it is checked against TIA whatever FCL is | UM30 9-53, 9-23 |
+| Table search | The limit of a root pointer is checked against TIA; with FCL = 1 only if its DT is 1 (with DT = 2 or 3 it is not used, and a long function code descriptor has the limit for TIA) | UM30 9-53, against 9-23 and 9-55 (not used with FCL) |
 | Table search | The limit of an early termination is checked at the function code level too | UM30 9-22, 9-33; figure 9-28 leaves that level out |
 | Table search | DT = 2 is a table of short descriptors, 3 of long ones | UM30 9-21, 9-53, against one place on 9-34 |
 | Table search | The initial shift bits stay in the address of an early termination | UM30 9-34; 9-33 and 9-10 can be read as clearing them |
 | Table search | A user access sets no U in a descriptor with S = 1, nor in a later one | UM30 9-21; figure 9-29 can be read as setting it |
 | Table search | An indirect descriptor is not written, and its other bits do not count | figures 9-17 and 9-18 show no status bits |
 | Table search | Root pointer with DT = 1: the bits of its table address below the page size do not count | UM30 9-53 |
-| Caches | A hit is not used while the ATC holds an entry with B for the address: the access takes the bus error | UM30 6-3: "unless an invalid translation resides in the MMU" |
+| Table search | Root pointer with DT = 1: the entry gets M = 1 for a write, or for a read of TAS, CAS or CAS2 | there is no descriptor to hold M |
+| Table search | M is not set in a page descriptor whose own WP is set | UM30 9-21, 9-22, 9-32 |
+| Caches | A hit is not used while the ATC holds an entry with B for the address, unless TC.E = 0 or TT0 / TT1 matches: the access takes the bus error | UM30 6-3: "unless an invalid translation resides in the MMU" |
 | Caches | A bus error on an instruction prefetch is taken at once, as on the 68020 (until #181) | UM30 7-82: not before the word is used; 8-7: the processor "may delay" it |
-| Data cache | A misaligned write that misses with WA = 1 invalidates both long words that it touches, if they hold other tags | UM30 figure 6-4; its example 5 is partly unreadable |
-| Data cache | TAS's fill reads the port of the operand's byte again: one call more than the chip's cycles | `Bus::tasRead()` gives one byte |
+| Data cache | A misaligned write that misses with WA = 1 (cachable, cache not frozen) invalidates both long words that it touches, if they hold other tags | UM30 figure 6-4; its example 5 is partly unreadable |
+| Data cache | TAS's fill from a 16- or 32-bit port reads the port of the operand's byte again: one call more than the chip's cycles | `Bus::tasRead()` gives one byte |
 | Bursts | On an 8- or 16-bit port the whole line becomes invalid only if a cycle of the operand fails | UM30 6-19 against 6-15 |
 | 68EC030 | See [The MC68EC030](#the-mc68ec030): the register field of AC0, the undefined bits of ACUSR, the words that are line F, `MmuState`, 32 address bits | PRM 6-50, 6-52, 1-11, A-6 |
 | Time | The 68020's times (until #147) | UM30 section 11 |
