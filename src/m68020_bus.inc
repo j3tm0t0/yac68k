@@ -2,7 +2,7 @@
 // UM 5-5 to 5-21 and Table 5-6. Each operand is split into bus cycles. A cycle moves the bytes from its address up to
 // the next boundary of the port width (the device's, from Bus::portWidth(); 32 bits for a fast page), at most the rest
 // of the operand, in ascending address order. A cycle is one call, or two if no single call can make it (3 bytes, or
-// 2 bytes at 4n+1); it costs one bus cycle (4 clocks, until the 68020 timing). The Bus never gets a misaligned read16,
+// 2 bytes at 4n+1); it is one bus cycle, which src/m68020_timing.inc counts. The Bus never gets a misaligned read16,
 // read32, write16 or write32.
 
 namespace m68k {
@@ -47,10 +47,9 @@ template <int MODEL> int Core<MODEL>::cycleBytes(uint32_t addr, int fc, bool fas
     return port - (int)(addr & (uint32_t)(port - 1));
 }
 
-// The cost of a bus cycle of n bytes: 4 clocks (until the 68020 timing) and the wait states of its class
+// A bus cycle of n bytes, with the wait states of its class (src/m68020_timing.inc counts it)
 template <int MODEL> void Core<MODEL>::chargeCycle(const CycleClass& c, int n, bool write) {
-    cycles_ += 4;
-    if (c.waits) cycles_ += c.waits[(write ? 3 : 0) + (n == 1 ? 0 : n == 2 ? 1 : 2)];
+    busCycle020(c.waits ? c.waits[(write ? 3 : 0) + (n == 1 ? 0 : n == 2 ? 1 : 2)] : 0, write);
 }
 
 // One bus cycle of n bytes (1 to 4, inside one long word) through the Bus
@@ -104,12 +103,14 @@ template <int MODEL> void Core<MODEL>::busWriteCycle(uint32_t addr, int n, uint3
     }
 }
 
-// An operand of S bytes at any address
-template <int MODEL> template <int S, bool FAST> uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
+// An operand of S bytes at any address. On the 68030 each bus cycle is translated (src/m68030_mmu.inc): a cycle stays
+// inside its long word, so inside one page, while the operand may not
+template <int MODEL> template <int S, bool FAST, bool XLATE> uint32_t Core<MODEL>::readCycles(uint32_t addr, int fc) {
     if (MODEL == 4) return readCycles040<S, FAST>(addr, fc); // src/m68040_fault.inc
     uint32_t v = 0;
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
+        if (MODEL == 3 && XLATE) a = translate(a, fc, false, busLocked_);
         CycleClass c;
         const uint8_t* p = cyclePage(a, fc, false, c);
         if (!FAST) p = nullptr;
@@ -131,10 +132,13 @@ template <int MODEL> template <int S, bool FAST> uint32_t Core<MODEL>::readCycle
     return v;
 }
 
-template <int MODEL> template <int S, bool FAST> void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
+template <int MODEL>
+template <int S, bool FAST, bool XLATE>
+void Core<MODEL>::writeCycles(uint32_t addr, uint32_t v, int fc) {
     if (MODEL == 4) return writeCycles040<S, FAST>(addr, v, fc); // src/m68040_fault.inc
     for (int left = S; left > 0;) {
         uint32_t a = addr & busMask();
+        if (MODEL == 3 && XLATE) a = translate(a, fc, true, busLocked_);
         CycleClass c;
         uint8_t* p = cyclePage(a, fc, true, c);
         if (!FAST) p = nullptr;
@@ -158,7 +162,7 @@ template <int MODEL> template <int S, bool FAST> void Core<MODEL>::writeCycles(u
 template <int MODEL> void Core<MODEL>::tasWaits(uint32_t addr, bool write) {
     CycleClass c;
     cyclePage(addr & busMask(), fcData(), write, c);
-    if (c.waits) cycles_ += c.waits[write ? 3 : 0];
+    busCycle020(c.waits ? c.waits[write ? 3 : 0] : 0, write);
 }
 
 } // namespace detail

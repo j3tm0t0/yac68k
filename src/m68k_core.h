@@ -64,6 +64,9 @@ public:
     static uint16_t index_[65536];
     static Handler handlers_[MAX_HANDLERS];
     static int handlerCount_;
+    // 68020: the row of the timing tables of each handler (src/m68020_timing.inc). Opcodes with the same handler and
+    // different rows have separate entries in handlers_
+    static uint16_t timeRows_[MODEL >= 2 ? MAX_HANDLERS : 1];
     static void buildTable(); // once, before the first Core of this model (Cpu::Cpu())
     static Handler decode(uint16_t op);
     YAC68K_ALWAYS_INLINE bool execOne();
@@ -96,6 +99,7 @@ public:
     YAC68K_HOT uint16_t fetch(uint32_t addr);
     uint16_t fetch020(uint32_t addr);
     uint32_t fetchLong020(uint32_t addr, int fc);
+    YAC68K_NOINLINE uint32_t fetchLong030(uint32_t addr, int fc);
     // 68020 bus cycles (src/m68020_bus.inc)
     struct CycleClass {
         int width;           // 8, 16, 32, or 0: no class width
@@ -108,8 +112,9 @@ public:
     uint32_t busReadCycle(uint32_t addr, int n, int fc);
     void busWriteCycle(uint32_t addr, int n, uint32_t v, int fc);
     // FAST = false: never through a fast page (MOVES, whose space need not be the one of the page)
-    template <int S, bool FAST = true> uint32_t readCycles(uint32_t addr, int fc);
-    template <int S, bool FAST = true> void writeCycles(uint32_t addr, uint32_t v, int fc);
+    // XLATE = false: a physical address, not translated by the 68030's MMU (its table searches)
+    template <int S, bool FAST = true, bool XLATE = true> uint32_t readCycles(uint32_t addr, int fc);
+    template <int S, bool FAST = true, bool XLATE = true> void writeCycles(uint32_t addr, uint32_t v, int fc);
     // A word or long access at an odd address is an address error on the 68000 and 68010, but not on the 68020
     // (UM 5-14). An odd instruction fetch is one on all models
     static bool oddFault(uint32_t addr) { return MODEL < 2 && (addr & 1); }
@@ -134,10 +139,117 @@ public:
     uint32_t pop32();
     uint32_t readPredecLong(int reg);
 
+    // ---- 68020 timing (src/m68020_timing.inc) ----
+    // Internal clocks. On the 68020 during a unit they are in the unit's time from the tables, so they add nothing
+    void idle(int n) {
+        if (MODEL >= 2 && t020_.counting) return;
+        cycles_ += n;
+    }
+    void busCycle020(int waits, bool write); // one bus cycle: its time, or during a unit its count and wait states
+    // A bus cycle that the Bus answers outside readCycles / writeCycles (TAS, CPU space, IACK): 4 clocks
+    void plainCycle(bool write) {
+        if (MODEL >= 2)
+            busCycle020(0, write);
+        else
+            cycles_ += 4;
+    }
+    void noteIndexed020(uint16_t ext);
+    void beginTiming020();
+    void beginInterrupt020();
+    void beginTrace020();
+    void finishTiming020();
+    void endInstr020();
+    void chargeUnit020(uint64_t v);
+    void faultTiming020(int vector);
+    int eaKind020(int f, int slot, bool immLong) const;
+    uint64_t exceptionTime020(int vector, uint16_t op);
+    uint64_t rowTime020(uint16_t op);
+    uint64_t specialTime020(uint16_t op, uint16_t code);
+    static uint16_t classify020(uint16_t op);
+    // After a longjmp to abort_: the unit that a group 0 exception or reservedEa() ended
+    void aborted() {
+        inGroup0_ = false;
+        if (MODEL >= 2 && t020_.counting) finishTiming020();
+    }
+
     // ---- exceptions ----
     void exception(int vector, uint32_t pushPc, int idleBefore);
     [[noreturn]] void addressError(uint32_t addr, bool write, bool prog);
     [[noreturn]] void group0(int vector, uint32_t addr, bool write, int fc);
+    [[noreturn]] void frame8(int vector, uint32_t addr, bool write, int fc, uint16_t sr);
+    // 68010: continuation (docs/m68010.md). The gates come before each bus cycle: true if the cycle is not run
+    // (replayed, or done by the handler), with a read's value in v. Otherwise addr may be the frame's fault address
+    bool replaying() const { return MODEL == 1 && (replayLeft_ | faultMode_) != 0; }
+    bool gateRead(uint32_t& addr, uint16_t& v, bool word);
+    bool gateWrite(uint32_t& addr, bool word);
+    uint32_t rerunAddress(bool word, bool write);
+    enum : uint32_t { IS_CYCLE = 1, IS_READ = 0x100, IS_INSTR = 0x10000, IS_TRACE = 0x20000, IS_RESTART = 1u << 24,
+                      IS_MOVEM = 1u << 25,
+                      IS_FROM_STOP = 1u << 27, IS_NMI = 1u << 28 };
+    void noteRead(uint16_t v) {
+        if (MODEL == 1) {
+            const uint32_t st = istate_;
+            readLog_[(st >> 8) & 63] = v;
+            istate_ = st + (IS_CYCLE | IS_READ);
+        }
+    }
+    // The bytes that an instruction's -(A7) operands take below SP at most (4 for each; MOVEM: its transfers, the mask
+    // is the extension word). Also counts a few opcodes whose bits only look like -(A7), such as Bcc with displacement
+    // $27: their frame then goes a little lower, which RTE undoes
+    static uint32_t predecA7Bytes(uint16_t op, uint16_t ext) {
+        if ((op & 0xffbf) == 0x48a7) { // MOVEM regs,-(A7)
+            uint32_t n = 0;
+            for (uint16_t m = ext; m; m &= (uint16_t)(m - 1)) n++;
+            return n * ((op & 0x40) ? 4 : 2);
+        }
+        // The effective address field (MOVE to -(A7) moves A7 before its write: the frame goes below it anyway)
+        uint32_t bytes = (op & 0x3f) == 0x27 ? 4 : 0;
+        // ADDX, SUBX, ABCD, SBCD -(Ay),-(Ax)
+        if ((op & 0xa000) == 0x8000 && (op & 0x0138) == 0x0108 && (op & 0xc0) != 0xc0) {
+            if ((op & 7) == 7) bytes += 4;
+            if ((op & 0x0e00) == 0x0e00) bytes += 4;
+        }
+        return bytes;
+    }
+    void noteWrite() {
+        if (MODEL == 1) istate_ += IS_CYCLE;
+    }
+    int cycleNo() const { return (int)(istate_ & 0xff); }
+    int readNo() const { return (int)((istate_ >> 8) & 0xff); }
+    int inInstr() const { return (int)((istate_ >> 16) & 0xff); }
+    void setInInstr(uint32_t v) { istate_ = (istate_ & ~0xff0000u) | v; }
+    void beginInstruction();
+    void rteLong(uint32_t sp);
+    // 68010: no instruction is being continued (a halt or a reset in the middle of one)
+    // 68010 loop mode (UM appendix A; loopable() is in CpuCore): the clocks of a pass, the instruction and the DBcc
+    // together (Tables 9-3, 9-5, 9-7, 9-11, 9-13, 9-17); its end
+    static int loopClocks(uint16_t op, int end); // end: 0 the loop goes on, 1 terminated by cc true, 2 count expired
+    void endLoop() { loopActive_ = loopEnding_ = false; }
+    // The rest of the pass's clocks (none after an RTE that took longer). Waits added with addCycles() have moved
+    // loopStart_ on. A difference, so that the cycle counter may wrap
+    void loopIdle(int end) {
+        const int64_t left = (int64_t)(loopStart_ + (uint64_t)loopClocks(loopOp_, end) - cycles_);
+        if (left > 0) idle((int)left);
+    }
+    void opDbccLoop(uint16_t op);
+    void dbccBack(uint16_t op, uint32_t target);
+    void endContinuation() {
+        endLoop();
+        rerunDepth_ = 0;
+        replayLeft_ = 0;
+        faultMode_ = FAULT_NONE;
+        movemResume_ = false;
+        istate_ = 0;
+    }
+    // 68010: the kind of the bus cycle about to be made (CYCLE_*, 0 for a write or an instruction fetch) and the value
+    // written, for the frame of a fault found before the cycle starts
+    void noteCycle(uint8_t kind, uint16_t value = 0) {
+        if (MODEL == 1) {
+            cycleKind_ = kind;
+            cycleValue_ = value;
+        }
+    }
+    static constexpr uint16_t FRAME8_VERSION = 1; // bits 13-10 of the word at +26 of a format $8 frame
     void interrupt(int level);
     void privilegeViolation();
     void illegal(uint16_t op);
@@ -173,7 +285,7 @@ public:
     template <int S> void opAddq(uint16_t op);
     template <int S> void opSubq(uint16_t op);
     template <int S> void opMove(uint16_t op);
-    [[noreturn]] void moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int sreg, int dmode, bool absLongMem);
+    void moveLongWriteFault(uint32_t addr, uint32_t v, int smode, int sreg, int dmode, bool absLongMem);
     template <int S> void opMovea(uint16_t op);
     void opMoveq(uint16_t op);
     template <int S, int OP> void opUnary(uint16_t op);
@@ -219,6 +331,11 @@ public:
     void bfWrite(uint32_t addr, int n, uint64_t v);
     template <bool UNPK> void opPack(uint16_t op);
     void movesWrite(uint32_t addr, int size, uint16_t v, int fc);
+    // src/m68020_module.inc
+    void opCallm(uint16_t op);
+    void opRtm(uint16_t op);
+    YAC68K_NOINLINE bool moduleAccess(uint32_t reg, int size, bool write, uint32_t& v);
+    void moduleFormatError();
     void opNop(uint16_t op);
     void opReset(uint16_t op);
     void opStop(uint16_t op);
@@ -274,7 +391,43 @@ public:
     void opCpSave(uint16_t op);
     void opCpRestore(uint16_t op);
     // 68030 MMU (src/m68030_mmu.inc)
+    // What PTEST with a level of 1 to 7 asks of a table search, and what it gets: the search reads only and stops
+    // after `level` descriptors. Kept by the caller of searchCaught(), outside its setjmp
+    struct MmuProbe {
+        int level;
+        int tables;      // N of the MMUSR: the descriptors read, also one whose read ended with a bus error
+        uint16_t status; // B, L, S, W, I and M of the MMUSR
+        uint32_t last;   // the address of the last descriptor read completely (0: none, or a root pointer with DT 1)
+    };
     void opMmu(uint16_t op);
+    bool mmuSupported(uint16_t op, uint16_t w) const;
+    int mmuFc(uint16_t w) const;
+    void opPmove(uint16_t op, uint16_t w);
+    void opPflush(uint16_t op, uint16_t w);
+    void opPload(uint16_t op, uint16_t w);
+    void opPtest(uint16_t op, uint16_t w);
+    int atcFind(uint32_t la, int fc) const;
+    YAC68K_NOINLINE bool atcBlocks(uint32_t la, int fc) const;
+    YAC68K_HOT uint32_t translate(uint32_t la, int fc, bool write, bool rmw);
+    YAC68K_NOINLINE uint32_t translateSlow(uint32_t la, int fc, bool write, bool rmw);
+    static bool ttMatch(uint32_t tt, uint32_t la, int fc, bool write, bool rmw);
+    int atcVictim();
+    int atcLoad(uint32_t la, int fc, bool wr, int slot);
+    YAC68K_NOINLINE uint32_t searchCaught(uint32_t la, int fc, bool wr, MmuProbe* probe = nullptr);
+    YAC68K_NOINLINE uint32_t searchTables(uint32_t la, int fc, bool wr, MmuProbe* probe);
+    static uint32_t atcBits(uint32_t pd, bool wp);
+    // The accesses of a table search. The first one takes the bus lock unless TAS, CAS or CAS2 holds it
+    void walkLock() {
+        if (!busLocked_ && !walkLocked_) walkLocked_ = true, bus_->busLock(true);
+    }
+    uint32_t walkRead(uint32_t pa) {
+        walkLock();
+        return readCycles<4, true, false>(pa, FC_SUPER_DATA);
+    }
+    void walkWrite(uint32_t pa, uint32_t v) {
+        walkLock();
+        writeCycles<4, true, false>(pa, v, FC_SUPER_DATA);
+    }
     // 68040, the integer part (src/m68040_core.inc, src/m68040_ops.inc)
     static int pieceBytes040(uint32_t addr, int left);
     static bool syncTraced040(uint16_t op);

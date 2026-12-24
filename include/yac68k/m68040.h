@@ -50,7 +50,8 @@ private:
     template <int MODEL> friend class detail::Core;
     Mmu040Registers mmu_;
     // The address translation caches (UM 3-28, 3-29; src/m68040_mmu.inc), data and instructions: 16 sets of 4 entries.
-    // atcTag_: logical address, FC2 in bit 1, V in bit 0. atcData_: a page descriptor, with R in bit 0
+    // atcTag_: logical address, FC2 in bit 1, V in bit 0. atcData_: as the MMUSR after PTEST: the page's address and
+    // status bits, W of all levels, R in bit 0; without R only W, or B after a bus error
     uint32_t atcTag_[2][64] = {}, atcData_[2][64] = {};
     uint8_t atcCounter_[2] = {};
     void flushAtcs() {

@@ -306,7 +306,10 @@ template <int MODEL> bool Core<MODEL>::fetchCached040(uint32_t pa, int fc) {
     }
     const int old = victim040(1, pa);
     u.cacheCounter_[1]++;
+    t020_.fetching = true; // for the timing, one long word that was prefetched, and more bus cycles for it
     allocate040(1, old, pa & ~7u, fc, true);
+    t020_.fetching = false;
+    t020_.fetchLongs++;
     if (u.fillCount_ <= (w & 1)) return false;
     holdData_ = u.fill_[w];
     return true;
