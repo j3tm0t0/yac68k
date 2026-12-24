@@ -164,6 +164,26 @@
 - write<S>(daddr, v);
 + write<S>(daddr, v);
 
+[68000: a long read across two pages takes the second word from the first page]
+- return hi << 16 | readWordRaw(addr + 2, fc);
++ return hi << 16 | readWordRaw((addr & ~0xffffu) | ((addr + 2) & 0xffff), fc);
+@ cpu_api_test
+
+[68000: a long read from a fast page takes 4 cycles]
+- cycles_ += 4;
+- return (uint32_t)p[0] << 24
++ return (uint32_t)p[0] << 24
+
+[68000: a long write across two pages puts the second word into the first page]
+- writeWordRaw(addr + 2, (uint16_t)v, fc);
++ writeWordRaw((addr & ~0xffffu) | ((addr + 2) & 0xffff), (uint16_t)v, fc);
+@ cpu_api_test
+
+[68000: a long write to a fast page takes 4 cycles]
+- cycles_ += 4;
+- p[2] = (uint8_t)(v >> 8);
++ p[2] = (uint8_t)(v >> 8);
+
 [Long write, low word first, at an odd address: wrong access address]
 - if ((addr & 1) && !replaying()) addressError(addr + 2, true, false);
 + if ((addr & 1) && !replaying()) addressError(addr, true, false);
