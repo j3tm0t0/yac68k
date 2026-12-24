@@ -46,10 +46,6 @@ all src/fpu_040.cpp never-false@038 1 if (data[0] == 0x80000000 && state_.stag !
 all src/m68k_core.inc never-false@022 1 const int kept = fits ? logN : 0;
 all src/m68k_core.inc never-true@062 1 const int frameKind = inInstr() != 1 ? 1 : restart ? 3 : !fits ? 2 : inMovem ? 4 : 0;
 
-# setCacheDisabled() (the CDIS input) does not take the 68040 yet (#168).
-all include/yac68k/m68k.h never-false@064 1 bool dataCache040() const { return (cacr_ & CACR040_DE) && !cacheDisabled_; }
-all include/yac68k/m68k.h never-false@064 1 bool instCache040() const { return (cacr_ & CACR040_IE) && !cacheDisabled_; }
-
 # A write after a failed push and a failed write is the second byte of UNPK, just below the first; no other instruction
 # goes on with a third.
 all src/m68040_fault.inc never-false@013 1 if (size == 1 && first.size == 1 && addr + 1 == first.addr) {
@@ -59,8 +55,7 @@ all src/m68040_fault.inc never-false@045 1 if (size == 1 && first.size == 1 && a
 # The opcodes of the 68010 to 68040 that no test runs to its end yet (#233). The sweep test of #233 is to run every
 # opcode of these models; then these lines go. Most are Bcc with an odd 8-bit displacement (an address error when the
 # branch is taken, so only a run where it is not counts), the coprocessor forms (by form: one opcode for all IDs)
-# that no test of these models runs, and the 68040's PFLUSH, PTESTW, CINV and CPUSH with other address registers than
-# the tests use.
+# that no test of these models runs, and the 68040's PFLUSH and PTESTW with other address registers than the tests use.
 all opcodes-68010 not-executed 6201,6213,6217,621b,6225,6227,622d,622f,6241,6243,6245,624f,6251,6255,6259 BRA/BSR/Bcc
 all opcodes-68010 not-executed 625f,6265,626b,6277,6285,6287,628b,629b,62a1,62ad,62af,62b3,62b5,62c1,62cf BRA/BSR/Bcc
 all opcodes-68010 not-executed 62d1,62df,62e1,62e5,62ed,62f1,62f3,6407,6409,640b,640d,640f,6411,6417,641f BRA/BSR/Bcc
@@ -348,12 +343,6 @@ all opcodes-68040 not-executed 6fd1,6fd3,6fd5,6fd7,6fd9,6fdb,6fdd,6fdf,6fe1,6fe3
 all opcodes-68040 not-executed 6fef,6ff1,6ff3,6ff5,6ff7,6ff9,6ffb,6ffd BRA/BSR/Bcc
 all opcodes-68040 not-executed f501-f507,f511-f517,f519-f51f PFLUSH
 all opcodes-68040 not-executed f549-f54f PTESTW
-all opcodes-68040 not-executed f40f,f44f,f48f,f4cf CINVL
-all opcodes-68040 not-executed f417,f457,f497,f4d7 CINVP
-all opcodes-68040 not-executed f41f,f45f,f49f,f4df CINVA
-all opcodes-68040 not-executed f42f,f46f,f4af,f4ef CPUSHL
-all opcodes-68040 not-executed f437,f477,f4b7,f4f7 CPUSHP
-all opcodes-68040 not-executed f43f,f47f,f4bf,f4ff CPUSHA
 
 # PeekWalk is the walk of Cpu::translate(). Its search has a probe, so it never writes; the function is there because
 # searchTables() is a template whose other walk does.
