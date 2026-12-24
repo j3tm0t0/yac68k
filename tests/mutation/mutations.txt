@@ -1900,6 +1900,16 @@
 - if (MODEL != 2) return nullptr; // the 68030 has neither: illegal (UM30 12-4)
 @ m68030/model_test
 
+[68030: a data cycle after a fill counts as a prefetch]
+- const uint32_t v = readCycles<4, true, true, false>(addr, fc);
+- t020_.fetching = false;
+- t020_.fetchLongs++;
+- if (fill) c.store(addr, tag, v);
++ const uint32_t v = readCycles<4, true, true, false>(addr, fc);
++ t020_.fetchLongs++;
++ if (fill) c.store(addr, tag, v);
+@ m68030/icache_test
+
 [68030: a fill counts as a data cycle in its time]
 - if (fill) c.valid &= ~((uint64_t)1 << c.slot(addr));
 - t020_.fetching = true;

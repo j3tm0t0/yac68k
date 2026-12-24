@@ -665,6 +665,22 @@ void testTime() {
         check(name, "a pass with fills: as the 68020", clocks[1][0], clocks[0][0]);
         check(name, "a pass with hits: as the 68020", clocks[1][1], clocks[0][1]);
     }
+    // A data cycle after a fill in the same instruction counts as a data cycle, not as a prefetch: MOVE.L (d16,A4),D0
+    // and MOVE.L D0,(d16,A4) take the same clocks with EI = 1 (fills) as with EI = 0
+    static const uint16_t ops[] = {0x202c, 0x2940};
+    for (uint16_t op : ops) {
+        unsigned long t[2] = {0, 0};
+        for (int ei = 0; ei < 2; ei++) {
+            Machine m;
+            mem.put(CODE2, 2, op);
+            mem.put(CODE2 + 2, 2, 0x0010);
+            start(m.cpu, CODE2);
+            setReg(m.cpu, true, 4, STACK - 0x100);
+            setCacr(m.cpu, ei ? EI : 0);
+            t[ei] = (unsigned long)m.cpu.step();
+        }
+        check(name, op == 0x202c ? "a read after a fill" : "a write after a fill", t[1], t[0]);
+    }
     Machine m;
     static const uint16_t loop[] = {0xf000, 0x2400, 0x60fa}; // PFLUSHA; BRA to it
     for (int i = 0; i < 3; i++) mem.put(CODE + 2 * (uint32_t)i, 2, loop[i]);
