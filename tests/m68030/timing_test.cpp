@@ -114,10 +114,11 @@ Adjusted adjust(const Part& p, int opHead, int w, int how) {
 
 struct Model { // one instruction: what the manual adds up
     std::vector<Part> parts;
+    std::vector<const Row*> rows; // all its rows, those without clocks included: compare() marks them as used
     Model() {}
     Model& add(const Row* r, Kind k = OPERATION, int items = 0) {
         if (!r) return *this;
-        used.insert(r);
+        rows.push_back(r);
         if (k == OPERATION || r->cache.clocks) parts.push_back(Part{r, k, items});
         return *this;
     }
@@ -290,8 +291,9 @@ public:
     void write32(uint32_t a, uint32_t v, int) override { out(a, 4, v); }
     int dataPort = 32; // the port width of the data, for more bus cycles than the tables have
     int tablePort = 32; // that of the MMU's tables
+    int secondPort = 0; // when not 0, that of the second long word of each long descriptor (at an address 8n + 4)
     int portWidth(uint32_t a, int) override {
-        if (a >= TABLES && a < TABLES + 0x1000) return tablePort;
+        if (a >= TABLES && a < TABLES + 0x1000) return secondPort && (a & 4) ? secondPort : tablePort;
         return a >= STACK - 0x600 && a < DATA + 0x800 ? dataPort : 32;
     }
 };
@@ -658,15 +660,20 @@ enum {
     HANDLED = 8, // it must end in the handler
 };
 
+// Marks the rows of a model as used (testAllUsed()) when the core gave its clocks
+void credit(bool good, const Model& m) {
+    if (good) used.insert(m.rows.begin(), m.rows.end());
+}
+
 // Compares one instruction in all situations with a model, or with the better one of several
 void compare(const char* name, const Code& code, const State& s, const std::vector<Model>& models, int flags = 0,
              int level = 0) {
     char what[96];
     bool ok = false;
     runs++;
-    for (size_t k = 0; k < models.size() && !ok; k++) {
+    for (size_t k = 0; k < models.size(); k++) { // all of them, so that each row that gives the time counts as used
         const Model& m = models[k];
-        const bool report = k + 1 == models.size();
+        const bool report = k + 1 == models.size() && !ok;
         int bad = 0;
         const auto test = [&](bool good, const char* text, long got, long want) {
             if (good) return;
@@ -751,7 +758,8 @@ void compare(const char* name, const Code& code, const State& s, const std::vect
             snprintf(what, sizeof what, "clocks without the cache, %d fetches, word %d, %d waits", f, u.shift, w);
             test(r.clocks >= least && r.clocks <= most, what, r.clocks, least);
         }
-        ok = !bad;
+        ok = ok || !bad;
+        credit(!bad, m); // only a model that the core matched
     }
 }
 
@@ -1261,6 +1269,7 @@ void testTrace() {
             const int want = m.clocksAfter(0, w) + (more > 0 ? more * (2 + w) : more * w);
             expect(bus.program == 0, name, "program cycles from the cache", bus.program);
             expect(clocks == want, name, "clocks", clocks, want);
+            credit(clocks == want, m);
             runs++;
         }
     }
@@ -1306,6 +1315,7 @@ void testCoprocessorFrame() {
     m.add(find("RTE (Coprocessor)"));
     const int more = data - m.reads(), want = m.clocksAfter(0, 1) + (more > 0 ? 3 * more : more) + 3 * space;
     expect(clocks == want - space, name, "clocks of the RTE and the response", clocks, want - space);
+    credit(clocks == want - space, m);
     bus.script = nullptr;
     runs++;
 }
@@ -1499,18 +1509,27 @@ void testSearch(const char* formats, int updates, bool early, int indirect, cons
         for (const auto& l : loads) {
             const Miss m = measureMiss(l.row, Code().add(0xf010).add(l.word), t, b.waits, b.termination, true,
                                        usual());
-            const int all = Model().add(address, CALCULATED).add(find(l.row)).clocksAfter(0) + want;
+            const Model load = Model().add(address, CALCULATED).add(find(l.row));
+            const int all = load.clocksAfter(0) + want;
             expect(m.data == cycles, name, "bus cycles of PLOAD", m.data, cycles);
             expect(m.miss == all, name, "clocks of PLOAD", m.miss, all);
+            credit(m.miss == all, load);
         }
         if (!w && !updates) {
             const Row* const none = find("PTEST[R:W] <fc>,<ea>,#0");
             const Row* const six = find("PTEST[R:W] <fc>,<ea>,#6");
             for (uint32_t level = 1; level < 8; level++) {
                 const Miss m = measureMiss(name, Code().add(0xf010).add(0x8215 | level << 10), t, 0, 1, true, usual());
-                const int least = Model().add(address, CALCULATED).add(none).clocksAfter(0);
+                const Model zero = Model().add(address, CALCULATED).add(none);
+                const int least = zero.clocksAfter(0);
                 const int most = Model().add(address, CALCULATED).add(six).clocksAfter(0);
                 expect(m.miss >= least && m.miss <= most, name, "clocks of PTEST", m.miss, most);
+                // A level that reaches the page: the row of level 0 and the whole search (UM30 11-50)
+                const int levels = t.walk.longs + t.walk.shorts + (t.walk.indirect ? 1 : 0);
+                if ((int)level >= levels) {
+                    expect(m.miss == least + want, name, "clocks of PTEST to the page", m.miss, least + want);
+                    credit(m.miss == least + want, zero);
+                }
             }
         }
         runs++;
@@ -1537,6 +1556,26 @@ void testNarrowSearches() {
         portWidth = c.width;
         const Miss m = measureMiss(name, Code().add(0x2210), t, c.waits, 0, false, usual()); // MOVE.L (A0),D1
         portWidth = 0;
+        expect(m.miss - m.hit == c.clocks, name, "clocks", m.miss - m.hit, c.clocks);
+        runs++;
+    }
+    // The long words of each long descriptor on different ports, asynchronous: 3 clocks for the first, 6 for the
+    // second over 16 bits. The script has one bus for both; the second takes the place of the bus in max(bus - 4, 0)
+    // and in the second bus of 2 x bus (README)
+    static const struct {
+        const char* formats;
+        int indirect, clocks;
+    } mixed[] = {{"xLLxx", 0, 7 + 8 + 8 + (6 + 3 + 2) + (6 + 3 + 2 - 2)},
+                 {"xLLxx", 2, 7 + 8 + 8 + (6 + 3 + 2) + (2 + 3 + 6) + (6 + 3 + 2 - 2)}};
+    for (const auto& c : mixed) {
+        char name[80];
+        snprintf(name, sizeof name, "search %s, indirect %d, long words on ports of 32 and 16 bits", c.formats,
+                 c.indirect);
+        Tables t;
+        t.build(c.formats, 0, false, c.indirect);
+        bus.secondPort = 16;
+        const Miss m = measureMiss(name, Code().add(0x2210), t, 0, 0, false, usual()); // MOVE.L (A0),D1
+        bus.secondPort = 0;
         expect(m.miss - m.hit == c.clocks, name, "clocks", m.miss - m.hit, c.clocks);
         runs++;
     }
@@ -1642,7 +1681,7 @@ void testExample(const Example& e) {
             sum += want;
             char what[40];
             snprintf(what, sizeof what, "clocks of instruction %d", (int)i + 1);
-            if (pass) expect(n == want, e.name, what, n, want);
+            if (pass) expect(n == want, e.name, what, n, want), credit(n == want, m);
         }
         expect(now().pc == CODE + 4 + 2 * (uint32_t)e.code.n, e.name, "PC", (long)now().pc);
         if (!pass) continue;
@@ -1756,6 +1795,7 @@ void testAlignments() {
             const int least = cached + (m.noCache(0) - cached) * f / m.prefetches();
             const char* const what = i ? "clocks of CMPI" : "clocks of MOVE";
             expect(clocks >= least && clocks <= least + 1, name, what, clocks, least);
+            credit(clocks >= least && clocks <= least + 1, m);
         }
         expect(bus.program == 3, name, "fetches", bus.program, 3);
         uint32_t next = 0;
@@ -1820,16 +1860,50 @@ void testMoreCycles() {
                     const bool calls = r.data == cycles || (low & 1 && port == 32 && r.data == cycles + 1);
                     expect(calls, name, "data cycles", r.data, cycles);
                     expect(r.clocks == want, name, "clocks", r.clocks, want);
+                    credit(calls && r.clocks == want, model);
                     runs++;
                 }
 }
 
 // (d16,Xn), the base suppressed: the row of (d16,B)
+// in each table that has the row, and as the destination of MOVE
 void testNoBase() {
-    const Code code = Code().add(0x2230).add(0x79a0).add(DATA + 0x10);
-    Model m;
-    m.add(findAddress(TABLE(FETCH), "", false, "(d16,B)"), FETCHED).add(find("MOVE EA,Dn"));
-    compare("MOVE.L (d16,D7.L),D1", code, usual(), std::vector<Model>(1, m));
+    State jump = usual();
+    jump.data = LONG_HEAD;
+    const struct {
+        const char* name;
+        uint16_t op;
+        uint32_t between; // what comes before the extension word, in `words` words
+        int words;
+        const Row* rows;
+        int count;
+        const char* prefix;
+        Kind kind;
+        const char* operation;
+        const State& s;
+    } cases[] = {
+        {"MOVE.L (d16,D7.L),D1", 0x2230, 0, 0, TABLE(FETCH), "", FETCHED, "MOVE EA,Dn", usual()},
+        {"CMPI.W #1,(d16,D7.L)", 0x0c70, 1, 1, TABLE(FETCH_IMM), "#<data>.W,", FETCHED, "CMPI #<data>,Mem", usual()},
+        {"CMPI.L #1,(d16,D7.L)", 0x0cb0, 1, 2, TABLE(FETCH_IMM), "#<data>.L,", FETCHED, "CMPI #<data>,Mem", usual()},
+        {"LEA (d16,D7.L),A1", 0x43f0, 0, 0, TABLE(CALC), "", CALCULATED, "LEA", usual()},
+        {"MOVES.L (d16,D7.L),D1", 0x0eb0, 0x1000, 1, TABLE(CALC_IMM), "#<data>.W,", CALCULATED, "MOVES EA,Rn",
+         usual()},
+        {"JMP (d16,D7.L)", 0x4ef0, 0, 0, TABLE(JUMP), "", CALCULATED, "JMP", jump},
+        {"PFLUSH #5,#0,(d16,D7.L)", 0xf030, 0x38e0 | 0x15, 1, TABLE(CALC_MMU), "", CALCULATED,
+         "PFLUSH <fc>,#<mask>,<ea> (fc is immediate or data register)", usual()},
+        {"MOVE.L D1,(d16,D7.L)", 0x2181, 0, 0, nullptr, 0, "", OPERATION, "MOVE EA,(d16,B)", usual()},
+    };
+    for (const auto& c : cases) {
+        Code code = Code().add(c.op);
+        if (c.words == 2) code.addLong(c.between);
+        if (c.words == 1) code.add((uint16_t)c.between);
+        code.add(0x79a0).add(DATA + 0x10);
+        code.jump = c.s.data == LONG_HEAD;
+        Model m;
+        if (c.rows) m.add(findAddress(c.rows, c.count, c.prefix, false, "(d16,B)"), c.kind);
+        m.add(find(c.operation));
+        compare(c.name, code, c.s, std::vector<Model>(1, m), c.words == 2 ? LONG_IMMEDIATE : 0);
+    }
 }
 
 // The most wait states that a class can have, with the clock of an asynchronous cycle or without it
@@ -1845,6 +1919,7 @@ void testLongCycles() {
             const Result r = measure("MOVE.L with 255 waits", Code().add(op), usual(), u);
             const int want = m.clocksAfter(0, 255 + (termination ? 0 : 1));
             expect(r.clocks == want, "MOVE.L with 255 waits", "clocks", r.clocks, want);
+            credit(r.clocks == want, m);
             runs++;
         }
     }
@@ -1938,7 +2013,9 @@ void testTime() {
             int tail = 0, want = store.clocks(tail, w);
             want += quick.clocks(tail, w);
             want += branch.clocks(tail, w);
-            expect((int)(cpu.cycles() - before) == want, "loop", "clocks", (long)(cpu.cycles() - before), want);
+            const bool good = (int)(cpu.cycles() - before) == want;
+            expect(good, "loop", "clocks", (long)(cpu.cycles() - before), want);
+            credit(good, store), credit(good, quick), credit(good, branch);
         }
         const uint64_t before = cpu.cycles();
         const int64_t used0 = cpu.run(1000);
@@ -1993,6 +2070,10 @@ void testAllUsed() {
                         (t.rows == CALC_IMM && (strstr(r.name, "#<data>.L") || strstr(r.name, ",Dn")));
             // The second of two rows with one name (11-36)
             if (i && !strcmp(r.name, t.rows[i - 1].name)) known = true;
+            // The rows of ([d16,An]) beside those of ([d16,B]) (11-27): the core takes the second (top of the file)
+            if (strstr(r.name, "[d16,An]")) known = true;
+            // The row of PTEST level 6 is a maximum; the core takes the row of level 0 and the search (README)
+            if (!strcmp(r.name, "PTEST[R:W] <fc>,<ea>,#6")) known = true;
             expect(known != (used.count(&r) != 0), t.name, r.name, used.count(&r) != 0, !known);
         }
 }

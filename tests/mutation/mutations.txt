@@ -1548,6 +1548,18 @@
 @ m68030/translation_test
 
 
+[68030: the second long word of a descriptor takes the time of the first]
+- const int bus = first ? first : 2, second = two && rest ? rest : bus;
++ const int bus = first ? first : 2, second = bus;
+@ m68030/timing_test
+
+
+[68030: an indirect long descriptor takes twice its first long word]
+- case WALK_INDIRECT_LONG: clocks = 2 + bus + second; break;
++ case WALK_INDIRECT_LONG: clocks = 2 + 2 * bus; break;
+@ m68030/timing_test
+
+
 [68030: a write overlaps a table search after it]
 - case WALK_START_FCL:
 - t.writeWait030 = 0;

@@ -501,6 +501,7 @@ public:
         Core* core;
         bool read(uint32_t pa, int size, uint32_t& d, uint32_t& lo) const {
             d = core->walkRead(pa);
+            core->t020_.walkFirst030 = core->t020_.walkClocks030; // its long words can be on different ports
             lo = size == 8 ? core->walkRead(pa + 4) : d;
             return true;
         }

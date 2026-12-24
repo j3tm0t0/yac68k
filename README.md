@@ -720,10 +720,8 @@ is in the [list of choices](#choices-of-the-68030).
 
 Approximate or missing:
 
-- The clocks. For now they are the 68020's ([Time of the 68020](#time-of-the-68020)), so a program's total can be
-  far from the chip's. A PMMU instruction takes 3 clocks for each of its bus cycles (at least 1), and each bus cycle of
-  a table search adds 3 clocks and its wait states. A data cache hit is no bus cycle, and the cycles that only complete
-  a fill are data cycles like the others (3 clocks each beyond those of the row).
+- The clocks: those of UM30 section 11, with the choices where it leaves something open ([Time of the
+  68030](#time-of-the-68030)). They are a model of the chip's overlap, not a measurement of it.
 - Which ATC entry a new one replaces when all 22 are valid. The manual gives no algorithm, so a program with many
   pages can make other table searches than on the chip.
 - The bus error frames ([Not yet](#not-yet-on-the-68030)): a system that brings in pages on demand does not work yet.
@@ -941,7 +939,10 @@ access: 23 clocks (21 with a function code level), each long descriptor 6 + bus 
 page descriptor, also at an early termination), each short one 3 + bus, an indirect descriptor (UM30 9-27, 9-28: the
 one that points to the page descriptor) 2 + 2 x bus (long) or 3 + bus (short) with the page descriptor behind it as a
 long or a short one, 3 for an early termination, each U bit written in a table descriptor 4 + max(bus - 3, 0), U or M
-in a page descriptor 2 + max(bus - 3, 0). bus is the clocks of the descriptor's first bus cycle with its wait states. A search
+in a page descriptor 2 + max(bus - 3, 0). bus is the clocks of a long word of the descriptor: all its bus cycles with
+their wait states, two on a 16-bit port and four on an 8-bit one (UM30 11-51). The script has one bus for both long
+words of a long descriptor; when they are on ports of different widths, the first is bus and the second takes the
+place of bus in max(bus - 4, 0) and in the second bus of 2 x bus (a choice). A search
 after a write of the instruction ends that write: its wait states are no longer in the tail (a choice). This gives
 the times of UM30 11-57 but one: xSLLx without U and M bits takes 42, where the table prints 44 (all other rows of
 that column are 2 below the page column, as the formula gives).

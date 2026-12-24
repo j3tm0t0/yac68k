@@ -33,12 +33,14 @@
 // for the rules above. A synchronous one (1 or 2) takes the 2 clocks of the tables; each further cycle of a burst 1
 // clock (UM30 7-48), with its wait states, at once. Cycles in CPU space (interrupt acknowledge, breakpoint) have no
 // class: their wait states only. Outside a unit (reset), a cycle takes 2 clocks and its wait states.
-// A table search of the MMU takes the time of the formula of UM30 11-54 / 11-55 (bus: the clocks of each descriptor's
-// first bus cycle, with its wait states), at once: 7 + 8 + 8 (FCL: 2 less), each long descriptor 6 + bus +
-// max(bus - 4, 0) (a long page descriptor 2 less, also at an early termination), each short one 3 + bus, an indirect
-// descriptor (UM30 9-27, 9-28: the one that points to the page descriptor) 2 + 2 x bus (long) or 3 + bus (short), the
-// page descriptor behind it as a long or a short one, 3 for an early termination, a U bit written in a table
-// descriptor 4 + max(bus - 3, 0), U or M in a page descriptor 2 + max(bus - 3, 0).
+// A table search of the MMU takes the time of the formula of UM30 11-54 / 11-55 (bus: the clocks of a long word of
+// the descriptor, all its bus cycles with their wait states), at once: 7 + 8 + 8 (FCL: 2 less), each long descriptor
+// 6 + bus + max(bus - 4, 0) (a long page descriptor 2 less, also at an early termination), each short one 3 + bus, an
+// indirect descriptor (UM30 9-27, 9-28: the one that points to the page descriptor) 2 + 2 x bus (long) or 3 + bus
+// (short), the page descriptor behind it as a long or a short one, 3 for an early termination, a U bit written in a
+// table descriptor 4 + max(bus - 3, 0), U or M in a page descriptor 2 + max(bus - 3, 0). The two long words of a long
+// descriptor on ports of different widths: the first is bus, the second the bus of max(bus - 4, 0) or of 2 x bus (a
+// choice).
 //
 // Cases the tables do not give, and the choices here (README, "MC68030"):
 // - Effective address rows: the full extension word format with a word displacement and the base An or PC takes the
@@ -228,12 +230,15 @@ template <int MODEL> void Core<MODEL>::hitRead030() {
 
 // The table search (searchTables(), src/m68030_mmu.inc): its start, and each descriptor read or written. bus: the
 // clocks of one long word of the descriptor, with all the cycles that a narrow port needs for it (UM30 11-51: "the
-// time required for two bus cycles in the case of a 16-bit data bus", four on an 8-bit one)
+// time required for two bus cycles in the case of a 16-bit data bus", four on an 8-bit one). The script has one bus
+// for both long words of a long descriptor; here the first is `bus`, the second `second` (6 + bus + max(second - 4,
+// 0), 2 + bus + second: a choice for long words on ports of different widths, README)
 template <int MODEL> void Core<MODEL>::walkTime030(int what) {
     Timing020& t = t020_;
-    const int longs = what == WALK_LONG || what == WALK_LONG_PAGE || what == WALK_INDIRECT_LONG ? 2 : 1;
-    const int bus = t.walkClocks030 ? t.walkClocks030 / longs : 2;
-    const int over4 = bus > 4 ? bus - 4 : 0, over3 = bus > 3 ? bus - 3 : 0;
+    const bool two = what == WALK_LONG || what == WALK_LONG_PAGE || what == WALK_INDIRECT_LONG;
+    const int first = two ? t.walkFirst030 : t.walkClocks030, rest = t.walkClocks030 - first;
+    const int bus = first ? first : 2, second = two && rest ? rest : bus;
+    const int over4 = second > 4 ? second - 4 : 0, over3 = bus > 3 ? bus - 3 : 0;
     int clocks = 0;
     switch (what) {
     case WALK_START:
@@ -244,7 +249,7 @@ template <int MODEL> void Core<MODEL>::walkTime030(int what) {
     case WALK_LONG: clocks = 6 + bus + over4; break;
     case WALK_LONG_PAGE: clocks = 6 + bus + over4 - 2; break;
     case WALK_SHORT: clocks = 3 + bus; break;
-    case WALK_INDIRECT_LONG: clocks = 2 + 2 * bus; break;
+    case WALK_INDIRECT_LONG: clocks = 2 + bus + second; break;
     case WALK_INDIRECT_SHORT: clocks = 3 + bus; break;
     case WALK_EARLY: clocks = 3; break;
     case WALK_TABLE_U: clocks = 4 + over3; break;
