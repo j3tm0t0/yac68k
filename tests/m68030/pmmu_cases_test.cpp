@@ -6,11 +6,11 @@
 //   read. A MOVE.L to the same address is
 //   transparent (the TTx works).
 // - A change of model flushes the ATC (README: "A change of model clears all of them and flushes the ATC, to the
-//   68030 and from it"). An entry is loaded, the model changed to the 68020 and back, the registers restored by
+//   68030 and from it"). An entry is loaded, the model changed to the 68000 and back, the registers restored by
 //   PMOVE with FD = 1 (which does not flush, PRM 6-47): PTEST level 0 then finds no entry. Without the change of
 //   model it does.
 // - A root pointer with DT = 1 (UM30 9-53: the processor calculates an ATC entry, a page descriptor): a write sets
-//   M in the entry (UM30 9-15: "a write operation to a page sets the M bit in both the ATC and the page descriptor";
+//   M in the entry (UM30 9-19: "a write operation to a page sets the M bit in both the ATC and the page descriptor";
 //   with DT = 1 there is no descriptor in memory). A read alone leaves M clear.
 //
 // The translation in all three: CRP with DT = 1 and table address $00100000 (physical = logical + $00100000), TC
@@ -214,7 +214,7 @@ void testCas() {
             // The two writes in either order
             bool x = false, y = false;
             for (size_t i = 2; i < v.size(); i++) {
-                if (!v[i].write || v[i].size != 4) continue;
+                if (!v[i].write || v[i].size != 4 || v[i].fc != 5) continue;
                 x |= v[i].address == X + OFFSET;
                 y |= v[i].address == Y + OFFSET;
             }
@@ -263,7 +263,7 @@ void testModelChange() {
     // With one, it is gone
     if (!reset(name, 0)) return;
     loadEntry(name);
-    if (!expect(name, "setModel(M68020)", cpu.setModel(m68k::Model::M68020))) return;
+    if (!expect(name, "setModel(M68000)", cpu.setModel(m68k::Model::M68000))) return;
     if (!expect(name, "setModel(M68030)", cpu.setModel(m68k::Model::M68030))) return;
     m68k::MmuRegisters m;
     cpu.getMmuRegisters(m);
