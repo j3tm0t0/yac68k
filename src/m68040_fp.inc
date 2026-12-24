@@ -156,6 +156,7 @@ template <int MODEL> void Core<MODEL>::opFpGeneral040(uint16_t op) {
     }
     if (vector) {
         f.undo_ = true; // a bus error on the frame: the instruction starts again, and so does its exception
+        if (c.transfer == fpu::kUnimplemented) pageEnd040();
         fpException040(c.transfer == fpu::kUnimplemented ? 2 : 3, vector, pc_ + 2, addr);
         f.undo_ = false;
         return;

@@ -350,6 +350,7 @@ template <int MODEL> template <int S> void Core<MODEL>::opCas(uint16_t op) {
     const int du = (ext >> 6) & 7, dc = ext & 7;
     const uint32_t addr = ea<S>(MODE, REG);
     const uint32_t m = Mask<S>::v;
+    if (MODEL == 4) checkLocked040(addr, S); // src/m68040_mmu.inc
     lockBus(true);
     const uint32_t v = readCycles<S, false>(addr, fcData());
     cmp<S>(d_[dc], v);
@@ -379,6 +380,10 @@ template <int MODEL> template <int S> void Core<MODEL>::opCas2(uint16_t op) {
     const uint32_t a1 = (e1 & 0x8000) ? a_[(e1 >> 12) & 7] : d_[(e1 >> 12) & 7];
     const uint32_t a2 = (e2 & 0x8000) ? a_[(e2 >> 12) & 7] : d_[(e2 >> 12) & 7];
     const int dc1 = e1 & 7, dc2 = e2 & 7, du1 = (e1 >> 6) & 7, du2 = (e2 >> 6) & 7;
+    if (MODEL == 4) {
+        checkLocked040(a1, S);
+        checkLocked040(a2, S);
+    }
     lockBus(true);
     const uint32_t v1 = readCycles<S, false>(a1, fcData());
     const uint32_t v2 = readCycles<S, false>(a2, fcData());

@@ -234,7 +234,10 @@ template <int MODEL> void Core<MODEL>::privilegeViolation() {
     noTrace_ = true;
     exception(8, pc_, 4);
 }
-template <int MODEL> void Core<MODEL>::illegal(uint16_t) { exception(4, pc_, 4); }
+template <int MODEL> void Core<MODEL>::illegal(uint16_t) {
+    pageEnd040();
+    exception(4, pc_, 4);
+}
 
 template <int MODEL> void Core<MODEL>::interrupt(int level) {
     if (MODEL >= 2) return interrupt020(level); // src/m68020_exc.inc

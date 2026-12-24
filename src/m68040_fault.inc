@@ -189,11 +189,11 @@ template <int MODEL> template <int S> void Core<MODEL>::writeRestart(uint32_t ad
     writeRest040(addr, v, S, fcData(), true);
 }
 
-// Before the read cycle of TAS: the physical address of its operand
+// Before the bus cycles of TAS: the physical address of its operand
 template <int MODEL> uint32_t Core<MODEL>::tasTranslate040(uint32_t addr) {
     noteAccess040(addr, 1, 0, fcData(), false);
     if (!translate040_) return addr;
-    if (const uint8_t why = locate040(addr, 1, fcData(), true)) atcFault040(why);
+    checkLocked040(addr, 1);
     return unit040_->physical_[0];
 }
 
@@ -306,7 +306,14 @@ template <int MODEL> void Core<MODEL>::needWord040(uint32_t addr) {
     restart040();
 }
 
-// The same for the opcode at pc_, between two instructions
+// Before the exception of a line A, line F, illegal or unimplemented instruction, or of CHK: if the word after it is on
+// a page that is not there, the access error comes instead, with the address of this instruction, which starts again
+// after RTE (UM40 3-30, 3-31). Not after a bus error, which counts only when the word is used (UM40 4-12)
+template <int MODEL> void Core<MODEL>::pageEnd040() {
+    if (MODEL == 4 && failedFetchAtc_) needWord040(failedFetch_);
+}
+
+// needWord040() for the opcode at pc_, between two instructions
 template <int MODEL> void Core<MODEL>::needOpcode040() {
     undo040_ = 0; // of the instruction before
     frameInstr_ = pc_;
@@ -370,7 +377,7 @@ void Core<MODEL>::accessError040(uint32_t pc, uint32_t flags, uint32_t ea, const
 // The access in access_ failed, and the instruction starts again after RTE, or the exception comes again
 template <int MODEL> void Core<MODEL>::restart040() {
     M68040Unit& u = *unit040_;
-    uint32_t flags = busLocked_ ? SSW_LK : 0, ea = 0, pc = frameInstr_;
+    uint32_t flags = busLocked_ || (u.access_.why & M68040Unit::LOCKED) ? SSW_LK : 0, ea = 0, pc = frameInstr_;
     if (busLocked_) lockBus(false);
     const int level = undo040_ & UNDO_INTERRUPT ? imask_ : 0;
     undoInstr040();

@@ -538,8 +538,10 @@ bool start040(m68k::Cpu& cpu) {
   - A bus error or an odd vector during an access error, an address error or reset, the fetches at the handler's
     address included, halts the CPU.
   - A page fault sets ATC in the SSW, and MA if it is on the second page of the operand. The write is in write-back 2,
-    and the fault address is logical (UM40 8-26; 8-29 says physical). TAS, CAS and CAS2 fault at the read, FSAVE before
-    its first write, both without a write-back. `CpuState::failedFetchAtc` marks a page fault of an instruction fetch.
+    and the fault address is logical (UM40 8-26; 8-29 says physical). TAS, CAS, CAS2 (both
+    operands, UM40 8-28) and FSAVE fault before their first bus cycle, without a write-back. A line A, line F, illegal
+    or unimplemented instruction or a CHK that traps, just before a missing page, gives the page fault first (UM40
+    3-30). `CpuState::failedFetchAtc` marks a page fault of an instruction fetch.
 - Not yet: the MMU and cache instructions, MOVE16, the caches, saving the ATCs and the state of the FPU, and the 68040
   timing. The design is in #17.
 
