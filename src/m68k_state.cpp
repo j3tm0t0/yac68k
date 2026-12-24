@@ -64,6 +64,11 @@ void CpuCore::setRegisters(const Registers& r) {
         a_[7] = r.usp;
         inactiveSp_ = r.ssp;
     }
+    inIack_ = false; // this and writeFaults_: as in Core::reset()
+    if (writeFaults_) {
+        writeFaults_ = 0;
+        updateSlow040();
+    }
     // 68040: a failed fetch of these two words stays, if they are those of getRegisters()
     if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_ || !prefetched(failedFetch_, pc_)) {
         failedFetch_ = 0;
@@ -476,6 +481,7 @@ void CpuCore::assignState(const CpuState& s) {
     copEa_ = v5 ? s.copEa : 0;
     failedFetch_ = s.version >= 6 ? s.failedFetch : 0; // nor has version 5 this
     failedFetchAtc_ = s.version >= 6 && s.failedFetchAtc;
+    writeFaults_ = 0; // as in Core::reset()
     if (unit060_) unit060_->fetchFault_ = 0; // not in the state: faultStatus060() then takes PF or RE
     interruptHeld_ = s.version >= 6 && s.interruptHeld;
     forgetXlat(); // to be safe, as in setRegisters()

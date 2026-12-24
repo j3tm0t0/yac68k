@@ -34,6 +34,7 @@ template <int MODEL> void Core<MODEL>::fpException060(int format, int vector, ui
     t020_.exc = (int16_t)vector; // the unit's time (src/m68020_timing.inc)
     t020_.special = true;
     noTrace_ = true;
+    if (writeFaults_) restart060(); // the store of an FMOVE (src/m68060_fault.inc), as in exception020()
     setFaultPc(pc_);
     rememberSystem040(frameInstr_); // for a bus error on the frame (src/m68060_fault.inc)
     const uint16_t old = getSR();
@@ -161,13 +162,17 @@ template <int MODEL> void Core<MODEL>::opFpGeneral060(uint16_t op) {
     }
     const bool out = c.transfer == fpu::kOperandOut || c.transfer == fpu::kControlOut;
     if (out && MODE > 1) addr = fpAddress040(op, c.length);
-    if (!out && c.length) addr = fpRead040(op, c.length, data);
+    // Of 8 bytes, not for FMOVEM of two control registers
+    const bool isDouble = c.length == 8 && (c.transfer == fpu::kOperandIn || c.transfer == fpu::kOperandOut);
+    if (!out && c.length) addr = fpRead040(op, c.length, data, isDouble);
     const int vector = f.calls_->execute(f, c, frameInstr_, data);
     const int format = vector ? f.calls_->frameFormat(f) : 0;
     if (out) {
         if (c.transfer == fpu::kControlOut || f.calls_->storesData(f)) {
             f.undo_ = true;
+            if (isDouble) beginDouble060(addr);
             fpWrite040(op, c.length, addr, data);
+            undo040_ &= ~UNDO_DOUBLE;
             f.undo_ = false;
         }
         if (format != 2) fpFinishAn040(op, c.length); // packed decimal (frame $2) leaves An
