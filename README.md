@@ -20,8 +20,8 @@ release declares them complete ([CPU model](#cpu-model), [MC68020](#mc68020)). T
 - An MC68881 or MC68882 as a memory-mapped peripheral, in a library of its own ([MC68881](#mc68881)): all instructions
   and data formats, exceptions, FSAVE and FRESTORE, and optional execution times.
 
-Not supported: the 68040 and later CPUs, bus arbitration (BR / BG). The 68010 is complete, and off by default (see
-[CPU model](#cpu-model)). The 68020 and the 68030 are in progress, and off by default; the 68020 runs FPU
+Not supported: the 68060, bus arbitration (BR / BG). The 68010 is complete, and off by default (see
+[CPU model](#cpu-model)). The 68020, 68030 and 68040 are in progress, and off by default; the 68020 runs FPU
 instructions through its coprocessor interface, with an FPU that your Bus answers in CPU space (for example
 `Mc68881`).
 
@@ -737,7 +737,9 @@ third edition, "UM30"):
   and the cycles that only complete a fill are data cycles like the others (3 clocks each beyond those of the row). The
   design is in #16.
 
-The 68040 is at its start (#17); for now it runs as the 68020 above, with the differences below (M68040 User's Manual,
+### MC68040
+
+The 68040 is at its start (#17); for now it runs as the 68020 ([MC68020](#mc68020)), with the differences below (M68040 User's Manual,
 "UM40"). Its MMUs, caches and FPU are large, so a `Cpu` does not contain them: the program supplies two objects, which
 have to exist as long as the `Cpu` uses them. Without them `setModel()` returns false:
 

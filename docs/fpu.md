@@ -87,7 +87,7 @@ concern the CPU are [below](#in-the-cpu).
 | FRESTORE: vector of an exception in the frame | not stated | by the same rule as when it was detected, with FPSR and FPCR at that time, so a change of tasks makes no difference |
 | FRESTORE of a frame with T set, then an FP instruction before RTE | not stated | reported before that instruction, with frame $0 |
 
-A program gives a `Cpu` this FPU as an `M68040Fpu` ([README](../README.md#cpu-model)). The core calls it through
+A program gives a `Cpu` this FPU as an `M68040Fpu` ([README](../README.md#mc68040)). The core calls it through
 pointers that its constructor sets, so a 68040 build of the core does not need the library `yac68k::fpu_040` to link.
 
 A program that uses only this FPU does not link the transcendental functions, packed decimal or the constants of

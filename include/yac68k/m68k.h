@@ -288,7 +288,7 @@ struct CpuState {
     uint16_t loopOp;
     uint64_t loopStart;
     // Version 6, the 68040: a long word of the instruction stream whose fetch had a bus error that has not been taken
-    // yet (README, "CPU model"): the address (a multiple of 4) | 1 | FC2 << 1, or 0.
+    // yet (README, "MC68040"): the address (a multiple of 4) | 1 | FC2 << 1, or 0.
     // loadState() takes it for every model: on another one the next instruction is fetched again, and that clears it.
     // It refuses a value that is not the long word of the word at pc or at pc + 2, unless halted is set.
     // Cpu::setRegisters() drops such a value
@@ -858,7 +858,7 @@ public:
     // too (Registers::ssp is the one that the M bit selects; of setRegisters() and this, the later call wins).
     void getControlRegisters(ControlRegisters& r) const { core()->getControlRegisters(r); }
     YAC68K_NODISCARD bool setControlRegisters(const ControlRegisters& r);
-    // The CDIS input of the 68020, 68030 and 68040 (README, "MC68020", "MC68030", "CPU model"): while true the caches
+    // The CDIS input of the 68020, 68030 and 68040 (README, "MC68020", "MC68030", "MC68040"): while true the caches
     // are not used and keep their entries, those of the 68040 also data that is not in memory yet. Returns false, and
     // changes nothing, on another model. Not in a Bus callback
     bool setCacheDisabled(bool disabled);
@@ -898,7 +898,7 @@ public:
     // not in one for a line that the CPU is just reading or writing. False: a write gave a bus error; no data is lost,
     // but the device must not go on, as the data is still only in the cache. Both work on caches that are off too; a
     // range that goes past $FFFFFFFF ends there. Up to three words at the PC are already fetched and run as they were
-    // (README, "CPU model"). On the other models true, without effect
+    // (README, "MC68040"). On the other models true, without effect
     YAC68K_NODISCARD bool cacheSnoopRead(uint32_t physical, uint32_t length);
     YAC68K_NODISCARD bool cacheSnoopWrite(uint32_t physical, uint32_t length);
 
@@ -929,7 +929,7 @@ public:
     // calling the Bus. nullptr pages (the default) go through the Bus.
     // Use it only for memory without side effects that never gives a bus error (RAM, ROM reads).
     // TAS and MOVES (68010, 68020) never use the pages and always call the Bus.
-    // These pages cover the first 16 MB; above it the 68020 and 68030 call the Bus unless setFastPage32() maps one.
+    // These pages cover the first 16 MB; above it the 68020, 68030 and 68040 call the Bus unless setFastPage32() maps one.
     // supervisor: separate tables for supervisor (FC 5, 6) and user (FC 1, 2) accesses.
     // The tables may be changed inside a Bus callback (in the middle of an instruction).
     static constexpr int FAST_PAGES = detail::CpuCore::FAST_PAGES;
@@ -938,7 +938,7 @@ public:
     }
     void clearFastPages() { core()->clearFastPages(); }
 
-    // The extension block of the MC68020, MC68EC020 and MC68030 (README, "MC68020"): bus classes (port width and wait
+    // The extension block of the MC68020, MC68EC020, MC68030 and MC68040 (README, "MC68020"): bus classes (port width and wait
     // states per 64 KB page) and fast pages above the first 16 MB. Optional: without it the CPU asks Bus::portWidth()
     // for each bus cycle (but a fast page, a 32-bit port), adds no wait states, and has fast pages only below 16 MB.
     // The 68000 and 68010 ignore it.
