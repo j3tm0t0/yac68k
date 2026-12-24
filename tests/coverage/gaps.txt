@@ -310,3 +310,7 @@ all opcodes-68060 not-executed f438-f43f,f478-f47f,f4b8-f4bf,f4f8-f4ff CPUSHA
 all opcodes-68060 not-executed f500-f51f PFLUSH
 all opcodes-68060 not-executed f588-f58f PLPAW
 all opcodes-68060 not-executed f5c8-f5cf PLPAR
+
+# PeekWalk is the walk of Cpu::translate(). Its search has a probe, so it never writes; the function is there because
+# searchTables() is a template whose other walk does.
+all src/m68k_core.h line 1 void write(uint32_t, uint32_t) const {}
