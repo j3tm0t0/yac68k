@@ -471,7 +471,8 @@ bool start040(m68k::Cpu& cpu) {
   transparent translation registers and leaves the rest (UM40 3-31).
 - CACR has DE (bit 31) and IE (15), without effect so far. There is no CAAR: `setControlRegisters()` and `loadState()`
   refuse a nonzero one.
-- Operands with a PC-relative address are data for the Bus too, function codes 1 and 5 (UM40 8-28).
+- Operands with a PC-relative address are data for the Bus too, function codes 1 and 5 (UM40 8-28), and so
+  are the two vectors of reset (UM40 8-4).
 - Bus: every operand is split into aligned bytes, words and long words, in ascending order, each as large as possible
   (UM40 7-6, 7-7). `Bus::portWidth()` is not called and `BusClass::portWidth` is ignored; the wait states of a class
   count.
@@ -510,12 +511,14 @@ bool start040(m68k::Cpu& cpu) {
   - A write that fails: PC of the next instruction. The instruction is complete, and does not make its other writes on
     the Bus (CAS2, UNPK, a bit field of 3 or 5 bytes).
   - MOVEM, MOVEP and FP instructions that write to memory run again; the write is in the frame, unless it goes to where
-    the frame itself is. For MOVEM the frame has the CM bit and the address, An for (An)+ and -(An);
-    other registers that it has loaded already keep their new values.
-  - An access of another exception fails: that exception comes again after RTE, without a write-back. After a trace
-    exception, or if the write of a traced instruction fails, the CT bit is set.
+    the frame itself is. For MOVEM the frame has the CM bit and the address, An for (An)+ and -(An); other
+    registers that it has loaded already keep their new values.
+  - An access of another exception fails: that exception comes again after RTE, without a write-back. For an
+    interrupt the mask of the access error handler is its level; one of level 7 at mask 7 comes again at once. After a
+    trace exception, or if the write of a traced instruction fails, the CT bit is set.
   - An instruction fetch that fails counts only when the word is needed (UM40 8-6). Until then no further words are
-    fetched. `CpuState::failedFetch` has the address.
+    fetched. `CpuState::failedFetch` has the address. After a change of the model
+    the next step fetches the instruction again.
   - RTE goes on as CP, CU, CT or CM say, the first of them if there are several (undefined in the manual). CM runs the
     MOVEM in the same step, and has no effect on another instruction. The CPU never sets CP and CU.
   - The fault address is the first byte of the operand, or the long word of a fetch. Fields without a meaning are 0. The

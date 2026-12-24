@@ -282,7 +282,8 @@ public:
     void opPrivileged040(uint16_t op);
     // 68040, bus errors (src/m68040_fault.inc)
     static constexpr uint32_t UNDO_COUNT = 3, UNDO_CCR = 0x1000, UNDO_SYSTEM = 0x2000, UNDO_TRACE = 0x4000,
-                              UNDO_NMI = 0x8000, UNDO_FIELD = 0x10000, UNDO_MOVEM = 0x20000, UNDO_RESUME = 0x40000;
+                              UNDO_INTERRUPT = 0x8000, UNDO_FIELD = 0x10000, UNDO_MOVEM = 0x20000,
+                              UNDO_RESUME = 0x40000;
     static constexpr uint32_t SSW_CP = 0x8000, SSW_CU = 0x4000, SSW_CT = 0x2000, SSW_CM = 0x1000, SSW_LK = 0x200,
                               SSW_RW = 0x100;
     void remember040(int reg);

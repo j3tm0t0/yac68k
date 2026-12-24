@@ -72,13 +72,6 @@ void clearMissing(detail::CpuCore* c) {
         c->copInterrupts_ = false;
         c->caar_ = 0;
     }
-    // A word whose fetch failed on the 68040 (src/m68040_fault.inc) is not in the pipe: BRA to itself makes the new
-    // model fetch the instruction again. While stopped, the end of STOP does that
-    if (c->failedFetch_) {
-        if (!c->stopped_) c->ird_ = 0x60fe;
-        c->failedFetch_ = 0;
-        c->updateAttention();
-    }
     c->cacr_ &= detail::CpuCore::cacrBits(c->model_);
     if (!c->has020Cache()) c->cacheDisabled_ = false; // CDIS: only the 68020 has a cache so far
     // The MMU registers: 0 on the other models, and 0 after a change to the 68030
