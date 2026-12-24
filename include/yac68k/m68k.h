@@ -260,6 +260,7 @@ struct CpuState {
     // Version 5, the 68040: a long word of the instruction stream whose fetch had a bus error that has not been taken
     // yet (README, "CPU model"): the address (a multiple of 4) | 1 | FC2 << 1, or 0
     uint32_t failedFetch;
+    bool failedFetchAtc; // it was an ATC fault, not a bus error; false if failedFetch is 0
 };
 
 // The contents of the 68020's instruction cache (Cpu::saveCacheState() / loadCacheState()), apart from CpuState:
@@ -529,11 +530,13 @@ public:
     // (validState() also takes FRESTORE's internal word with the trace bits only, in supervisor mode)
     bool copInterrupts_ = false;
     uint8_t writeFaults_ = 0; // 68040, below
+    bool failedFetchAtc_ = false, translate040_ = false;
     uint16_t copOp_ = 0, copIrc_ = 0, copInternal_ = 0, copFormat_ = 0;
     uint32_t copPc_ = 0, copEa_ = 0;
     // 68040 bus errors (src/m68040_fault.inc). failedFetch_: a long word of the instruction stream whose fetch failed
     // and that has not been used yet: address | 1 | FC2 << 1, or 0. undo040_: what the instruction has changed.
-    // writeFaults_ (above, in the padding): its writes that did not happen
+    // In the padding above: writeFaults_, its writes that did not happen; failedFetchAtc_, failedFetch_ is an ATC fault;
+    // translate040_, TC or a TTR is enabled (updateTranslate040())
     uint32_t failedFetch_ = 0, undo040_ = 0;
     // Give up an instruction that waits: the pipe as at its start, so that it runs again from the beginning
     void copGiveUp() {
@@ -567,6 +570,7 @@ public:
         fpu040_ = fpu;
         return true;
     }
+    void updateTranslate040();
     void getMmu040Registers(Mmu040Registers& r) const;
     bool setMmu040Registers(const Mmu040Registers& r);
 };
@@ -699,7 +703,7 @@ public:
     bool set68040(M68040Unit* unit, M68040Fpu* fpu) { return core()->set68040(unit, fpu); }
     // The MMU registers of the 68040 (Mmu040Registers), which are not part of CpuState. getMmu040Registers() gives 0 on
     // the other models. setMmu040Registers() writes all of them; it returns false, and changes nothing, on another
-    // model or for a bit that the register does not have.
+    // model or for a bit that the register does not have. It also flushes both ATCs, which MOVEC does not.
     void getMmu040Registers(Mmu040Registers& r) const { core()->getMmu040Registers(r); }
     YAC68K_NODISCARD bool setMmu040Registers(const Mmu040Registers& r) { return core()->setMmu040Registers(r); }
 

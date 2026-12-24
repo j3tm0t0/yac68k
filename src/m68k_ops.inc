@@ -403,15 +403,16 @@ template <int MODEL> void Core<MODEL>::opTas(uint16_t op) {
     if (MODEL >= 1) idle(noFetchIdle(mode)); // 68010: 14(2/1) and the "no fetch" address calculation (Table 9-9)
     cycles_ += 4;
     if (MODEL >= 2) lockBus(true); // 68020: a read-modify-write cycle with RMC (UM 5-39, Figure 5-30)
+    const uint32_t la = addr;
+    if (MODEL == 4) addr = tasTranslate040(la); // src/m68040_fault.inc
     if (MODEL >= 2) tasWaits(addr, false);
-    if (MODEL == 4) noteAccess040(addr, 1, 0, fcData(), false);
     uint8_t v = bus_->tasRead(addr & busMask(), fcData());
     logic<1>(v);
     idle(2);
     cycles_ += 4;
     if (MODEL >= 2) tasWaits(addr, true);
     if (MODEL == 4)
-        tasWrite040(addr, v | 0x80); // src/m68040_fault.inc
+        tasWrite040(la, addr, v | 0x80); // src/m68040_fault.inc
     else
         bus_->tasWrite(addr & busMask(), v | 0x80, fcData());
     if (MODEL >= 2) lockBus(false);

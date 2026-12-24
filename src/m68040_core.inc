@@ -53,6 +53,9 @@ template <int MODEL> void Core<MODEL>::addressError040(uint32_t addr) {
 // A Cpu that becomes a 68040: the objects as after power-on
 template <int MODEL> void Core<MODEL>::powerOn040() {
     unit040_->mmu_ = Mmu040Registers();
+    unit040_->flushAtcs();
+    unit040_->atcCounter_[0] = unit040_->atcCounter_[1] = 0;
+    updateTranslate040();
     fpu040_->calls_->reset(*fpu040_);
 }
 
@@ -65,6 +68,7 @@ template <int MODEL> void Core<MODEL>::reset040() {
     m.itt1 &= ~(uint32_t)TT040_E;
     m.dtt0 &= ~(uint32_t)TT040_E;
     m.dtt1 &= ~(uint32_t)TT040_E;
+    updateTranslate040(); // the ATCs keep their entries (UM40 3-31)
     fpu040_->calls_->reset(*fpu040_);
 }
 

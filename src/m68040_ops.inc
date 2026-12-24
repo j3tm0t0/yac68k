@@ -39,10 +39,15 @@ template <int MODEL> void Core<MODEL>::movec040(uint16_t op) {
     }
     readExt();
     uint32_t& rn = (ext & 0x8000) ? a_[(ext >> 12) & 7] : d_[(ext >> 12) & 7];
-    if (op & 1)
+    if (op & 1) {
         *reg = rn & bits;
-    else
+        updateTranslate040();
+        // The instructions after a change of the translation come through the new one (a choice)
+        if ((ext & 0xfff) >= 0x003 && (ext & 0xfff) <= 0x007) return refetch();
+        if ((ext & 0xfff) == 0x806 || (ext & 0xfff) == 0x807) return refetch();
+    } else {
         rn = *reg;
+    }
     prefetch();
 }
 

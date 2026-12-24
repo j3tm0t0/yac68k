@@ -1,0 +1,213 @@
+// MC68040: address translation, Core<MODEL> with MODEL == 4 (included from m68k_core.inc). Source: M68040 User's Manual
+// (UM40) section 3, 7-26 and 8.4.6. The registers, both ATCs and the counters are in M68040Unit.
+//
+// An operand is translated once for each page that it touches, before its first bus cycle; an instruction fetch once per
+// long word. translate040_ is false while TC and the four TTRs are off: then nothing here runs. In this order:
+// - MOVES with function code 0, 3, 4 or 7: not translated (Table 3-2)
+// - a transparent translation register that matches, the first one before the second (UM40 3-30)
+// - TC.E = 0: the physical address is the logical one (UM40 3-4)
+// - the ATC, after a table search if it has no entry or a write finds M = 0 (Figures 3-9, 3-10, 3-22)
+// A read of TAS, CAS and CAS2 counts as a write (UM40 8-28). A fault is an access error with the ATC bit
+// (src/m68040_fault.inc). A failed search makes an entry too, with which every access faults until it is flushed.
+//
+// Choices where the manual is open:
+// - Both pages of an operand are translated before its first bus cycle, so that no part of it is done twice. On the chip
+//   the access to the first page "always happens twice" (UM40 4-3)
+// - The counter for the replacement starts with 0, and each translation through an ATC counts (UM40 3-29)
+// - The scheduled write of U in a table descriptor is done also if the read of the next descriptor has a bus error
+//   (Figure 3-10: the write comes before the check)
+// - A user access to a supervisor page sets U, but not M (UM40 3-21; Figure 3-10 does not look at S)
+
+namespace m68k {
+namespace detail {
+
+namespace mmu040 {
+// Bits of the descriptors (Figures 3-11, 3-12). In atcData_: a page descriptor without U, W of all levels, and R
+enum : uint32_t { R = 1, W = 4, U = 8, M = 0x10, S = 0x80, KEPT = 0x7f0 }; // KEPT: G, U1, U0, S, CM, M
+enum : uint32_t { TABLE = 2, INDIRECT = 2, TYPE = 3, PAGE = 1 };
+} // namespace mmu040
+
+// The physical address of la for an access with function code fc. False: an ATC fault
+template <int MODEL> bool Core<MODEL>::translate040(uint32_t la, int fc, bool write, uint32_t& pa) {
+    pa = la;
+    const int space = fc & 3; // 1: data, 2: program
+    if (space == 0 || space == 3) return true;
+    M68040Unit& u = *unit040_;
+    const Mmu040Registers& m = u.mmu_;
+    const int unit = space - 1;
+    const uint32_t tt[2] = {unit ? m.itt0 : m.dtt0, unit ? m.itt1 : m.dtt1};
+    for (uint32_t t : tt) { // base 31-24, mask 23-16; S field 0: user, 1: supervisor, 2 and 3: both (Figure 3-5)
+        if (!(t & TT040_E) || (((t ^ la) >> 24) & ~(t >> 16) & 0xff)) continue;
+        if (!(t & 0x4000) && ((t >> 13) & 1) != (uint32_t)(fc >> 2)) continue;
+        return !(write && (t & mmu040::W));
+    }
+    if (!(m.tc & TC040_E)) return true;
+
+    const uint32_t offset = pageSize040() - 1;
+    const uint32_t key = (la & ~offset) | (uint32_t)(fc >> 2) << 1 | 1;
+    const int set = (int)(la / (offset + 1) & 15) * 4;
+    const uint32_t* const tags = u.atcTag_[unit];
+    u.atcCounter_[unit] = (u.atcCounter_[unit] + 1) & 3;
+    int i = set, invalid = -1;
+    for (; i < set + 4 && tags[i] != key; i++)
+        if (invalid < 0 && !(tags[i] & 1)) invalid = i;
+    if (i == set + 4) i = invalid >= 0 ? invalid : set + u.atcCounter_[unit];
+    uint32_t d = u.atcData_[unit][i];
+    const bool denied = (d & mmu040::S) && !(fc & 4);
+    if (tags[i] != key || (write && (d & (mmu040::R | mmu040::W | mmu040::M)) == mmu040::R && !denied)) {
+        d = searchTables040(la, fc, write);
+        u.atcTag_[unit][i] = key;
+        u.atcData_[unit][i] = d;
+    }
+    if (!(d & mmu040::R) || ((d & mmu040::S) && !(fc & 4)) || (write && (d & mmu040::W))) return false;
+    pa = (d & ~offset) | (la & offset);
+    return true;
+}
+
+// The table search (Figures 3-9 and 3-10). Returns atcData_ for the page; without R if a descriptor is invalid or an
+// access has a bus error
+template <int MODEL> uint32_t Core<MODEL>::searchTables040(uint32_t la, int fc, bool write) {
+    const Mmu040Registers& m = unit040_->mmu_;
+    const uint32_t offset = pageSize040() - 1;
+    const bool large = offset != 0xfff;
+    const uint32_t index[3] = {la >> 25, (la >> 18) & 0x7f, (la & 0x3ffff) / (offset + 1)};
+    uint32_t table = fc & 4 ? m.srp : m.urp, at = 0, d = 0, wp = 0;
+    uint32_t usedAt = 0, used = 0; // U of the descriptor before: written after the read of the next one
+    for (int level = 0; level < 3; level++) {
+        at = table | index[level] << 2;
+        bool ok = walkRead040(at, d);
+        if (used && !tryWrite040(usedAt, used, 4, FC_SUPER_DATA, true)) ok = false;
+        used = 0;
+        if (!ok) return 0;
+        if (level == 2) break;
+        if (!(d & mmu040::TABLE)) return wp;
+        wp |= d & mmu040::W;
+        if (!(d & mmu040::U)) {
+            usedAt = at;
+            used = d | mmu040::U;
+        }
+        table = d & (level == 0 ? 0xfffffe00u : large ? 0xffffff80u : 0xffffff00u);
+    }
+    if ((d & mmu040::TYPE) == mmu040::INDIRECT) {
+        at = d & ~3u;
+        if (!walkRead040(at, d)) return 0;
+    }
+    if (!(d & mmu040::PAGE)) return wp; // also a second indirect one (UM40 3-17)
+    wp |= d & mmu040::W;
+    const bool denied = (d & mmu040::S) && !(fc & 4);
+    if (write && !wp && !denied && !(d & mmu040::M)) {
+        d |= mmu040::U | mmu040::M;
+        if (!tryWrite040(at, d, 4, FC_SUPER_DATA, true)) return 0;
+    } else if (!(d & mmu040::U)) { // a locked read-modify-write (UM40 3-21), in the lock of TAS, CAS or CAS2 if there is one
+        const bool lock = !busLocked_;
+        if (lock) bus_->busLock(true);
+        const bool ok = walkRead040(at, d) && tryWrite040(at, d | mmu040::U, 4, FC_SUPER_DATA, true);
+        if (lock) bus_->busLock(false);
+        if (!ok) return 0;
+    }
+    return (d & ~offset) | (d & mmu040::KEPT) | wp | mmu040::R;
+}
+
+// A descriptor, at a physical address. False: bus error
+template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::walkRead040(uint32_t pa, uint32_t& d) {
+    if (YAC68K_SETJMP(iackAbort_)) {
+        inIack_ = false;
+        return false;
+    } else {
+        inIack_ = true;
+        d = readPart040(pa, 4, FC_SUPER_DATA, true);
+        inIack_ = false;
+        return true;
+    }
+}
+
+// The bus cycles of a part of an operand (1 to 4 bytes inside a page) at a physical address
+template <int MODEL> uint32_t Core<MODEL>::readPart040(uint32_t pa, int left, int fc, bool fast) {
+    uint32_t v = 0;
+    while (left > 0) {
+        CycleClass c;
+        const uint8_t* p = cyclePage(pa, fc, false, c);
+        const int n = pieceBytes040(pa, left);
+        chargeCycle(c, n, false);
+        uint32_t part = 0;
+        if (p && fast) {
+            p += pa & 0xffff;
+            for (int i = 0; i < n; i++) part = part << 8 | p[i];
+        } else {
+            part = busReadCycle(pa, n, fc);
+        }
+        v = n == 4 ? part : v << (8 * n) | part;
+        pa += (uint32_t)n;
+        left -= n;
+    }
+    return v;
+}
+
+// Translates an operand: physical_[0] is the address of its first firstPart_ bytes, physical_[1] that of the rest, on
+// the next page. Returns 0, or why there is an access error
+template <int MODEL> uint8_t Core<MODEL>::locate040(uint32_t addr, int size, int fc, bool write) {
+    M68040Unit& u = *unit040_;
+    const uint32_t room = pageSize040() - (addr & (pageSize040() - 1));
+    u.firstPart_ = (uint8_t)size;
+    if (!translate040(addr, fc, write, u.physical_[0])) return M68040Unit::ATC_FAULT;
+    if ((uint32_t)size <= room) return 0;
+    u.firstPart_ = (uint8_t)room;
+    return translate040(addr + room, fc, write, u.physical_[1]) ? 0 : M68040Unit::ATC_FAULT | M68040Unit::SECOND_PAGE;
+}
+
+// An ATC fault of the operand in access_, after which the instruction or the exception starts again
+template <int MODEL> void Core<MODEL>::atcFault040(uint8_t why) {
+    M68040Unit::Access& a = unit040_->access_;
+    a.why = why;
+    group0(2, a.addr, a.write, a.fc);
+}
+
+template <int MODEL> uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int size, int fc, bool fast) {
+    if (size == 3) { // of a bit field: there is no operand of 3 bytes
+        const int n = pieceBytes040(addr, 3);
+        const uint32_t v = readTranslated040(addr, n, fc, fast);
+        return v << (8 * (3 - n)) | readTranslated040(addr + (uint32_t)n, 3 - n, fc, fast);
+    }
+    noteAccess040(addr, size, 0, fc, false);
+    if (const uint8_t why = locate040(addr, size, fc, busLocked_)) atcFault040(why);
+    const M68040Unit& u = *unit040_;
+    const int rest = size - u.firstPart_;
+    const uint32_t v = readPart040(u.physical_[0], u.firstPart_, fc, fast);
+    return rest ? v << (8 * rest) | readPart040(u.physical_[1], rest, fc, fast) : v;
+}
+
+template <int MODEL>
+void Core<MODEL>::writeTranslated040(uint32_t addr, uint32_t v, int size, int fc, bool fast) {
+    const uint8_t why = locate040(addr, size, fc, true);
+    if (why) return addWrite040(addr, size, v, fc, why);
+    const M68040Unit& u = *unit040_;
+    const int rest = size - u.firstPart_;
+    if (!tryWrite040(u.physical_[0], v >> (8 * rest), u.firstPart_, fc, fast) ||
+        !tryWrite040(u.physical_[1], v, rest, fc, fast))
+        addWrite040(addr, size, v, fc);
+}
+
+// For writeRestart(), with the operand in access_
+template <int MODEL> void Core<MODEL>::writeRestartTranslated040() {
+    const M68040Unit& u = *unit040_;
+    const M68040Unit::Access& a = u.access_;
+    if (const uint8_t why = locate040(a.addr, a.size, a.fc, true)) atcFault040(why);
+    const int rest = a.size - u.firstPart_;
+    writeRest040(u.physical_[0], a.value >> (8 * rest), u.firstPart_, a.fc, true);
+    writeRest040(u.physical_[1], a.value, rest, a.fc, true);
+}
+
+// Before FSAVE writes its first long word: the pages of all n have to be there (UM40 7-38). No write-back
+template <int MODEL> void Core<MODEL>::checkFrame040(uint32_t addr, int n) {
+    if (!translate040_) return;
+    const uint32_t page = ~(pageSize040() - 1);
+    for (int i = 0; i < n; i++) {
+        const uint32_t a = addr + 4 * (uint32_t)i;
+        if (i > 0 && !(((a - 1) ^ (a + 3)) & page)) continue; // on the page of the long word before
+        noteAccess040(a, 4, 0, fcData(), true);
+        if (const uint8_t why = locate040(a, 4, fcData(), true)) atcFault040(why | M68040Unit::ONLY_CHECKED);
+    }
+}
+
+} // namespace detail
+} // namespace m68k
