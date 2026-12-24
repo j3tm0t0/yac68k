@@ -46,7 +46,7 @@ template <int MODEL> void Core<MODEL>::fpException060(int format, int vector, ui
     write<4>(sp + 4, pc << 16 | formatWord(format, vector));
     write<4>(sp + 8, address);
     if (format == 4) write<4>(sp + 12, frameInstr_);
-    jumpVector(read<4>(vectorAddress(vector)));
+    jumpVector(readVector(vector));
 }
 
 // RTE from a frame $3 while the FPU has a post-instruction exception pending: it is taken at once, with the SR and PC
