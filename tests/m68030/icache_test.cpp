@@ -311,6 +311,11 @@ void testCeiIndex() {
     steps(m.cpu, PASS);
     check(name, "one long word", (unsigned long)codeReads(base, base + 12), 1);
     check(name, "the one at CAAR", readLong(base + 4), true);
+    // CI clears the high lines too, not only the first of the 64 long words
+    setCacr(m.cpu, EI | CI);
+    mem.count = 0;
+    steps(m.cpu, PASS);
+    check(name, "CI: line 15 read again", (unsigned long)codeReads(base, base + 12), 3);
 }
 
 // CDIS: no hits and no fills, the entries stay (UM30 5-10, 6-3)
