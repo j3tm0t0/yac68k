@@ -1973,6 +1973,78 @@
 + const uint32_t format = first >> 16 & 0xff;
 @ fpu_060_test
 
+[MC68060 FP software: frame $2 has the address behind (An)+]
+- if (MODE == 3) return a_[REG];
+- if (MODE == 4) return disabled
++ if (MODE == 3) return a_[REG] + len;
++ if (MODE == 4) return disabled
+@ m68060/fp_software_test
+
+[MC68060 FP software: frame $2 of FScc to -(A7) has A7 - 1]
+- disabled && extended ? a_[REG] - 4 : a_[REG] - fpStep040(op, len);
++ disabled && extended ? a_[REG] - 4 : a_[REG] - len;
+@ m68060/fp_software_test
+
+[MC68060 FP software: FRESTORE without the upper bit of V]
+- pending_ = (uint8_t)(kVectorBsun + (frame[0] & 7));
++ pending_ = (uint8_t)(kVectorBsun + (frame[0] & 3));
+@ m68060/fp_software_test
+
+[MC68060 FP software: FSAVE without the exponent of the operand]
+- if (pending_) frame[0] |= (uint32_t)operand_.signExp << 16 | (uint32_t)(pending_ - kVectorBsun);
++ if (pending_) frame[0] |= (uint32_t)(pending_ - kVectorBsun);
+@ m68060/fp_software_test
+
+[MC68060 FP software: FSAVE without the lower half of the operand]
+- frame[2] = (uint32_t)operand_.mant;
++ frame[2] = 0;
+@ m68060/fp_software_test
+
+[MC68060 FP software: a result leaves the condition codes]
+- storesInexact(c.word))) {
+- if (writes) {
+- codes = conditionCodes(r);
++ storesInexact(c.word))) {
++ if (writes) {
+@ m68060/fp_software_test
+
+[MC68060 FP software: an instruction does not load FPIAR]
+- fpiar_ = address;
+- used_ = true;
+- fpsr_ &= ~(uint32_t)0xff00;
++ used_ = true;
++ fpsr_ &= ~(uint32_t)0xff00;
+@ m68060/fp_software_test
+
+[MC68060 FP software: a denormalized source in a register is supported]
+- unsupported = isUnsupported(src);
++ unsupported = false;
+@ m68060/fp_software_test
+
+[MC68060 FP software: a denormalized single is supported]
+- unsupported = !(data[0] & 0x7f800000) && (data[0] & 0x7fffff);
++ unsupported = false;
+@ m68060/fp_software_test
+
+[MC68060 FP software: FINT rounds to zero]
+- case kFint: r = integerPart(context, src); break;
++ case kFint: r = truncate(context, src); break;
+@ m68060/fp_software_test
+
+[MC68060 FP software: FSADD and the like round as FPCR says]
+- precisionOf(operation, fpcr_), 0};
+- Extended r = {0, 0};
++ precisionOf(base, fpcr_), 0};
++ Extended r = {0, 0};
+@ m68060/fp_software_test
+
+[MC68060 FP software: a store with OVFL or UNFL does not trap]
+- const uint8_t trapping = (uint8_t)(context.exc & (fpcr_ >> 8 | kOvfl | kUnfl));
+- if (!trapping) return kNoException;
++ const uint8_t trapping = (uint8_t)(context.exc & (fpcr_ >> 8));
++ if (!trapping) return kNoException;
+@ m68060/fp_software_test
+
 [68020 with the FPU: FMOVEM to -(An) writes before it lowers An]
 - a_[reg] -= (uint32_t)len;
 - copMove(a_[reg], len, true, false);
