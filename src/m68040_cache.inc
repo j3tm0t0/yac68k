@@ -188,7 +188,7 @@ template <int MODEL> bool Core<MODEL>::inhibited040(uint32_t pa, int fc, bool fa
             cls = e->area[page >> 8];
             if (cls & ExtHeader::AREA_DETAIL) cls = extDetail(cls & 0x7f)->pageClass[page & 255];
         }
-        if (const uint8_t inhibit = e->classInhibit[cls]) return inhibit == 2;
+        if (const int inhibit = e->classCache[cls] & 3) return inhibit == 2;
     }
     return !fastPage && bus_->cacheInhibit(pa, fc);
 }

@@ -4,6 +4,9 @@
 // Written from the instruction formats in section 8.2 and the addressing mode tables of each instruction in chapter 4
 // (those that apply to the 68000) of the M68000 Family Programmer's Reference Manual (M68000PM/AD). Kept independent
 // of the core's decoder.
+//
+// The MC68LC040 and MC68EC040 have the operation words of the MC68040 (PRM table A-1, UM40 A-5, B-10): what differs is
+// the exception of the FP instructions, and that PFLUSH and PTEST do nothing on the MC68EC040.
 #pragma once
 
 #include <stdint.h>

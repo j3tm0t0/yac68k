@@ -7,8 +7,6 @@
 // - NAD and NAI: a miss searches, but makes no entry (4-4)
 // - The searches do not look into the data cache (4-19)
 // - PLPAR and PLPAW in place of PTEST
-// - The read of TAS, CAS and of every instruction that writes its operand back, such as ADD Dn,<ea>, counts as a write,
-//   so that a page fault comes before the instruction has done anything (modified060(), src/m68060_fault.inc)
 //
 // Choices where the manual is open or contradicts itself:
 // - No entry after a protection fault: 4-22 and 4-26 say so; 8-26 says that the ATC "has been updated" and has to be
@@ -18,7 +16,10 @@
 // - S comes before W, if a page has both: SP and not WP in the FSLW
 // - The half size: Core::atcSets040()
 // - The counter for the replacement starts with 0, and each translation through that ATC counts (4-27), PLPA too
-// - TAS and CAS translate their operand once, before the locked accesses
+// - TAS and CAS translate their operand once, as a write (4-13, 4-28), before the locked accesses. The read of an
+//   instruction that writes its operand back without a lock, such as ADD Dn,<ea>, is a read here; the write is
+//   translated again
+// - A bit field in 5 bytes on two pages: checkField060()
 
 namespace m68k {
 namespace detail {
@@ -75,6 +76,14 @@ template <int MODEL> bool Core<MODEL>::translate060(uint32_t la, int fc, bool wr
     pa = (la & offset) | (d & ~offset);
     mode = (d >> 5) & 3;
     return true;
+}
+
+// Before the first write of a bit field in 5 bytes, with its second part: if that is on another page, the page has to
+// be writable, as the second page of any other operand. Otherwise the instruction starts again with a part changed
+template <int MODEL> void Core<MODEL>::checkField060(uint32_t addr, int size) {
+    if (!translate040_ || (addr & (pageSize040() - 1))) return;
+    noteAccess040(addr, size, 0, fcData(), true);
+    if (const uint8_t why = locate040(addr, size, fcData(), true)) atcFault040(why);
 }
 
 // PLPAW (An) and PLPAR (An) (bit 6) (UM60 4-30, D-23), in supervisor mode: An becomes the physical address of An in the

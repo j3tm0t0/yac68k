@@ -77,7 +77,7 @@ concern the CPU are [below](#in-the-cpu).
 | FPSR when an instruction traps | not stated when EXC is cleared | every operation clears EXC at its start, also one that traps with vector 11 or 55. The condition codes change only with a stored result |
 | FMOVE to memory with OVFL or UNFL | "an undefined result is stored" (UM40 9-31 ff.) | the result of the MC68881 |
 | FMOVE to a byte, word or long word with SNAN or OPERR | not stated; "undefined" in Table C-2 of the M68060 User's Manual | the destination stays unchanged. The handler has to store the result in either case |
-| FMOVE of the largest negative integer, or of a number that rounds to it | traps with vector 52 (UM40 9-30), without a word on FPSR | OPERR and the accrued IOP are set |
+| FMOVE of the largest negative integer, or of a number that rounds to it | traps with vector 52 (UM40 9-30), without a word on FPSR; the accrued byte combines the exception bits of each instruction (UM40 9-6) | OPERR and the accrued IOP are set. The handler can take OPERR back, but not IOP: nothing in the frames tells whether it was set before. So a program can find IOP set where an MC68881 leaves it clear. A test on a chip would settle it |
 | FSAVE: E1 after an unimplemented instruction | always 1 (UM40 Table 9-16); set for a packed source (9-42) | set for a packed source only |
 | FSAVE: E3 | FADD, FSUB, FMUL, FDIV and FSQRT (UM40 9-42) | also their FS and FD forms, FSGLMUL and FSGLDIV |
 | FSAVE: rounded integer after OPERR of FMOVE to memory | in WBTEMP (UM40 Table 9-16), which the UNIMP frame does not have | not in the frame |
@@ -89,6 +89,8 @@ concern the CPU are [below](#in-the-cpu).
 
 A program gives a `Cpu` this FPU as an `M68040Fpu` ([README](../README.md#mc68040)). The core calls it through
 pointers that its constructor sets, so a 68040 build of the core does not need the library `yac68k::fpu_040` to link.
+The MC68LC040 and MC68EC040 have no FPU: their FP instructions are left to software
+([README](../README.md#mc68040)).
 
 A program that uses only this FPU does not link the transcendental functions, packed decimal or the constants of
 FMOVECR.
@@ -423,6 +425,7 @@ These choices hold until results from real hardware show otherwise. Each has its
 | FSCALE by 2^14 or more | "an overflow or underflow always results" (UM 4-90), but some products would be in range | treated like an infinite power of two: overflow, or underflow to zero or the smallest number |
 | Operands of FSGLMUL and FSGLDIV with more than 24 bits | UM 4-15 and PRM 5-112, 5-115 truncate them; PRM 5-112 also says that they do not affect the accuracy of FSGLDIV | truncated to the 24 most significant bits, not counting the leading zeros of a denormalized number |
 | Results of FSGLMUL and FSGLDIV below the normalized numbers | UM 4-15: extended precision mantissa; UM 6-11: rounded to the selected precision | rounded as extended precision |
+| Largest number after an overflow of FSGLMUL or FSGLDIV | "largest magnitude number", with an extended precision exponent (UM 6-9) | that of extended precision, with a mantissa of 64 ones |
 | Equation of the condition UGE | UM 4-10 and PRM Table 3-23 print "NAN or Z or N", which is ULE; the equation of NLT has "not N" | NAN or Z or not N |
 | Bits of the FMOVECR constants, and INEX2 | the contents of the ROM are not stated | the exact constant, rounded once with the selected mode and precision; INEX2 if that is inexact, also in extended precision |
 | OVFL after FMOVECR | UM 4-70 says cleared; 10^64 and more exceed single precision, 10^512 and more double precision | set |

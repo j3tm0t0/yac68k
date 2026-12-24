@@ -721,7 +721,8 @@ template <int MODEL> void Core<MODEL>::reset() {
     halted_ = stopped_ = false;
     failedFetch_ = 0;
     failedFetchAtc_ = false;
-    writeFaults_ = 0; // of an instruction that a C++ exception out of a Bus callback has ended
+    writeFaults_ = 0; // these two: of an instruction that a C++ exception out of a Bus callback has ended
+    inIack_ = false;
     inGroup0_ = false;
     if (MODEL == 1) endContinuation();
     faultPcSet_ = false;
@@ -804,7 +805,6 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         updateAttention();
         if (!stopped_) {
             setFaultPc(pc_);
-            instrPc_ = frameInstr_ = pc_; // the instruction of a bus error in the fetch, before beginInstr020()
             pc_ -= 2;
             refetch();
         }
