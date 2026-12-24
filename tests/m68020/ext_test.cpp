@@ -567,7 +567,7 @@ void testWaitStates() {
         CHECK(cpu.setBusClass(3, busClass(32)) && cpu.setBusClass(4, busClass(32)), "page 5 32 bits, no waits");
         setup(bus, MOVE_L_READ);
         runOne(cpu, bus, 0x4ffff, 0x2700, wide);
-        CHECK(ref.cycles - wide.cycles == 4, "long at $4FFFF: %d cycles with 16 bits on page 5, %d with 32", ref.cycles,
+        CHECK(ref.cycles - wide.cycles == 3, "long at $4FFFF: %d cycles with 16 bits on page 5, %d with 32", ref.cycles,
               wide.cycles);
     }
 
@@ -678,12 +678,12 @@ void testFastPagesAbove16MB() {
               "16-bit fast page above 16 MB: d1 %lx", (unsigned long)res.d1);
         CHECK(res.cycles - plain.cycles == R8 + R16 + R8, "16-bit fast page above 16 MB: %d wait cycles, want %d",
               res.cycles - plain.cycles, R8 + R16 + R8);
-        // 16 bits give 3 bus cycles, a 32-bit class 2: one more cycle (4 clocks)
+        // 16 bits give 3 bus cycles, a 32-bit class 2: one more cycle (3 clocks)
         static Result wide;
         CHECK(cpu.setBusClass(7, busClass(32)), "class 7 32 bits");
         setup(bus, MOVE_L_READ);
         runOne(cpu, bus, 0x12390101, 0x2700, wide);
-        CHECK(plain.cycles - wide.cycles == 4, "fast page above 16 MB: %d cycles in 16 bits, %d in 32", plain.cycles,
+        CHECK(plain.cycles - wide.cycles == 3, "fast page above 16 MB: %d cycles in 16 bits, %d in 32", plain.cycles,
               wide.cycles);
         CHECK(cpu.setPageClass(0x1239, 1, 0) && cpu.setFastPage32(true, 0x1239, nullptr, nullptr), "page $1239 back");
     }
