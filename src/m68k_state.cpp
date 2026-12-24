@@ -37,6 +37,11 @@ void CpuCore::getRegisters(Registers& r) const {
     r.prefetch[1] = copState_ ? copIrc_ : irc_; // a coprocessor instruction that waits: the words at its address
 }
 
+// 68040: whether a failed fetch (failedFetch_) is that of a long word with the opcode at pc or the word after it
+static bool prefetched(uint32_t failed, uint32_t pc) {
+    return !((failed ^ pc) & ~3u) || !((failed ^ (pc + 2)) & ~3u);
+}
+
 void CpuCore::setRegisters(const Registers& r) {
     for (int i = 0; i < 8; i++) d_[i] = r.d[i];
     for (int i = 0; i < 7; i++) a_[i] = r.a[i];
@@ -56,8 +61,8 @@ void CpuCore::setRegisters(const Registers& r) {
         a_[7] = r.usp;
         inactiveSp_ = r.ssp;
     }
-    // 68040: a failed instruction fetch stays, if these are the PC and the words of getRegisters()
-    if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_) {
+    // 68040: a failed fetch of these two words stays, if they are those of getRegisters()
+    if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_ || !prefetched(failedFetch_, pc_)) {
         failedFetch_ = 0;
         failedFetchAtc_ = false;
         updateSlow040();
@@ -347,9 +352,7 @@ bool CpuCore::validState(const CpuState& s) {
     // Bit 0 is set in every value but 0, bits 31-2 are those of the opcode or of the word after it; after a double fault,
     // of any word of the instruction. Another model has it after a change from the 68040, until its next step
     if (s.failedFetch != 0) {
-        const uint32_t at = s.failedFetch & ~3u;
-        if (!(s.failedFetch & 1)) return false;
-        if (!s.halted && at != (s.pc & ~3u) && at != ((s.pc + 2) & ~3u)) return false;
+        if (!(s.failedFetch & 1) || (!s.halted && !prefetched(s.failedFetch, s.pc))) return false;
     } else if (s.failedFetchAtc) {
         return false;
     }

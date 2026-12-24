@@ -2996,13 +2996,18 @@
 @ m68040/access_error_test
 
 [MC68040: loadState() takes a failed fetch anywhere]
-- if (!s.halted && at != (s.pc & ~3u) && at != ((s.pc + 2) & ~3u)) return false;
-+ (void)at;
+- (!s.halted && !prefetched(s.failedFetch, s.pc))) return false;
++ false) return false;
+@ m68040/access_error_test
+
+[MC68040: setRegisters() keeps a failed fetch that is not of the two words]
+- r.prefetch[1] != irc_ || !prefetched(failedFetch_, pc_))
++ r.prefetch[1] != irc_)
 @ m68040/access_error_test
 
 [MC68040: loadState() refuses the failed fetch of a double fault]
-- if (!s.halted && at != (s.pc & ~3u)
-+ if (at != (s.pc & ~3u)
+- (!s.halted && !prefetched(s.failedFetch, s.pc))
++ (!prefetched(s.failedFetch, s.pc))
 @ m68040/access_error_test
 
 [MC68040 RTE of frame $7: CP without an exception is CU]
@@ -3029,7 +3034,7 @@
 @ m68040/access_error_test
 
 [MC68040 access error: setRegisters() drops a failed fetch]
-- if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_) {
+- if (r.pc != pc_ || r.prefetch[0] != ird_ || r.prefetch[1] != irc_ || !prefetched(failedFetch_, pc_)) {
 -     failedFetch_ = 0;
 + {
 +     failedFetch_ = 0;

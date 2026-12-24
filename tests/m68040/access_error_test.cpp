@@ -2316,6 +2316,13 @@ void checkHalted(uint32_t lo, uint32_t n) {
     static m68k::CpuState state; // loadState() accepts it
     cpu.saveState(state);
     expect("loadState() refuses the state of a halted CPU", cpu.loadState(state));
+    Registers r;
+    cpu.getRegisters(r);
+    cpu.setRegisters(r); // it runs again
+    cpu.saveState(state);
+    expect("loadState() refuses the state after setRegisters()", cpu.loadState(state));
+    state.halted = true;
+    expect("loadState() refuses a halted state", cpu.loadState(state));
     const int count = mem.count, fetches = mem.fetches;
     cpu.step();
     check("bus calls while halted", (unsigned)(mem.count - count + mem.fetches - fetches), 0);
