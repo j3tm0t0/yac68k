@@ -708,6 +708,89 @@ void testHistory() {
     t.cpu.getRegisters(now);
     t.frame(now, kCode, kMa | kR1 | kW1 | 2u << 21 | 5u << 16 | 0x80, 0x20ffc);
     check("the first long word", get(t.bus.ram, 0x20ffc, 4), 0);
+
+    NAME("BFSET ($20FFC){4:32} without translation");
+    put(t.bus.ram, 0x21000, 4, 0);
+    runWords({0xeed1, 0x0100}, 1, 0);
+    t.r.a[1] = 0x20ffc;
+    t.cpu.setRegisters(t.r);
+    t.cpu.step();
+    check("the first long word", get(t.bus.ram, 0x20ffc, 4), 0x0fffffff);
+    check("the second long word", get(t.bus.ram, 0x21000, 4), 0xf0000000);
+}
+
+// Bus errors of the access itself: TTR of the part that failed, TT for MOVES, and exception processing
+void testBusErrors() {
+    const uint32_t kLong = 2u << 21, kWe = 1u << 4, kFc5 = 5u << 16;
+    m68k::Registers now;
+    m68k::Mmu060Registers m;
+
+    for (int ttr = 0; ttr < 2; ttr++) {
+        NAME("the fetch of an opcode, translation on, %s", ttr ? "ITT0" : "DTT0");
+        runWords({0x4e71, 0x4e71, 0x4e71, 0x4e71, 0x4e71}, 1, 0);
+        memset(&m, 0, sizeof m);
+        (ttr ? m.itt0 : m.dtt0) = 0x0000c000;
+        check("setMmu060Registers()", t.cpu.setMmu060Registers(m), 1);
+        t.bus.failAddress = kCode + 8;
+        for (int i = 0; i < 5; i++) t.cpu.step();
+        t.cpu.getRegisters(now);
+        t.frame(now, kCode + 8, kIo | kR1 | kLong | 6u << 16 | kRe | (ttr ? kTtr : 0), kCode + 8);
+    }
+
+    NAME("MOVES.L (A1),D0 with SFC = 3: TT = 2 (UM60 8-22)");
+    runWords({0x0e91, 0x0000}, 1, 0);
+    m68k::ControlRegisters c;
+    t.cpu.getControlRegisters(c);
+    c.sfc = 3;
+    check("setControlRegisters()", t.cpu.setControlRegisters(c), 1);
+    t.bus.failAddress = 0x21000;
+    t.cpu.step();
+    t.cpu.getRegisters(now);
+    t.frame(now, kCode, kR1 | kLong | 2u << 19 | 3u << 16 | kRe, 0x21000);
+
+    for (int part = 0; part < 2; part++) {
+        NAME("MOVE.L D1,($00FFFFFE), part %d fails, only the second one matches a TTR", part);
+        runWords({0x2281, 0x4e71}, 1, 0);
+        memset(&m, 0, sizeof m);
+        m.dtt1 = 0x0100c000;
+        check("setMmu060Registers()", t.cpu.setMmu060Registers(m), 1);
+        t.r.a[1] = 0x00fffffe;
+        t.cpu.setRegisters(t.r);
+        t.bus.failAddress = part ? 0x01000000 : 0x00fffffe;
+        t.cpu.step();
+        t.cpu.getRegisters(now);
+        t.frame(now, kCode, kW1 | kLong | kFc5 | kWe | (part ? kMa | kTtr : 0), 0x00fffffe);
+    }
+
+    for (int level = 3; level <= 7; level += 4) {
+        NAME("an interrupt of level %d whose vector cannot be read comes again after RTE", level);
+        const uint32_t vector = 4 * (24 + (uint32_t)level), other = 0x3000;
+        runWords({0x4e71, 0x4e71, 0x4e71}, 1, 0);
+        t.r.sr = 0x2000;
+        t.cpu.setRegisters(t.r);
+        put(t.bus.ram, vector, 4, other);
+        put(t.bus.ram, kHandler, 2, 0x4e73); // RTE
+        t.cpu.step(); // the first instruction after an exception: no interrupt before it
+        t.bus.failAddress = vector;
+        t.cpu.setIPL(level);
+        t.cpu.step();
+        t.bus.failAddress = 1;
+        t.cpu.getRegisters(now);
+        t.frame(now, kCode + 2, kR1 | kLong | kFc5 | kRe, vector);
+        check("SR in the handler", now.sr, 0x2000u | (uint32_t)level << 8);
+        t.cpu.step();
+        t.cpu.getRegisters(now);
+        for (int i = 0; i < 2 && now.pc != other; i++) {
+            t.cpu.step();
+            t.cpu.getRegisters(now);
+        }
+        check("PC in the interrupt", now.pc, other);
+        check("PC of the interrupt", get(t.bus.ram, now.ssp + 2, 4), kCode + 2);
+        t.cpu.setIPL(0);
+        put(t.bus.ram, vector, 4, kHandler);
+        put(t.bus.ram, kHandler, 2, 0x4e71);
+    }
+    t.cpu.reset();
 }
 
 // CAS2, whose operands are on two pages, after an instruction with an operand on a third one
@@ -1065,6 +1148,7 @@ int main(int argc, char** argv) {
     testCas2();
     testHandlerFetch();
     testHistory();
+    testBusErrors();
     testReadModifyWrite();
     testPrograms(1500, seed);
     if (failures) printf("m68060 mmu_test: %d failures\n", failures);
