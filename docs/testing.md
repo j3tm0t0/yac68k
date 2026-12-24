@@ -124,11 +124,6 @@ cd build && ctest
   with cache modes and CACR bits that change while it runs, with bus errors, also on pushes and buffered writes, and
   with a device beside it (the snoop functions). The reference is the same core without caches, so it tests the caches,
   not the instructions. Arguments: the number of programs and the first one.
-- `m68060_fast_path_test` (with `YAC68K_WITH_68060`): the same as `m68040_fast_path_test` for the 68060, on the same
-  machine: the bits of TC and CACR, the four cache modes, PLPA, BUSCR.L, and bus errors of buffered writes and pushes.
-  It also compares the frame of each exception, in memory and in the data cache, and the test itself is tested with a
-  wrong fault status long word. It fails if the programs do too little of one of these. Arguments: the number of
-  programs and the first one
 - `m68020_ea_test` (with `YAC68K_WITH_68020`): the addressing modes of the 68020, compared with a simple model written
   from the manual (`tests/m68020/model.h`). Every defined and every reserved extension word in LEA, and random modes in
   MOVE and nine other instructions: registers, memory, and which bytes are read and written with which function code
@@ -380,12 +375,12 @@ cd build && ctest
   with fast pages, or a loop of long words with fast pages and `run()` calls of 256 cycles), to
   compare two builds or two models by the instructions retired (`/usr/bin/time -l` on macOS, `perf stat` on Linux),
   which a busy machine disturbs less than the time. The model is 68000 (the default), 68010, 68020, 68030, 68040 or 68060.
-  `68020c`, `68030c`, `68040c` and `68060c` have the caches on, `68030m`, `68040m` and `68060m` the MMU, `68030cm`,
-  `68040cm` and `68060cm` both. Do not compare the forms of one model with each other by `fixed`: their cycles per
+  `68020c`, `68030c` and `68040c` have the caches on, `68030m`, `68040m` and `68060m` the MMU, `68030cm` and `68040cm`
+  both (the 68060 has no caches yet). Do not compare the forms of one model with each other by `fixed`: their cycles per
   instruction differ.
 - `yac68k_fpu_bench` (not a ctest test): the speed of the FPU, single instructions and whole dialogs of the peripheral
   ([Speed](fpu.md#speed)).
-- `yac68k_mmu_bench` (with the 68030, the 68040 or the 68060; not a ctest test): the speed of these models with
+- `yac68k_mmu_bench` (with `YAC68K_WITH_68030` or `YAC68K_WITH_68040`; not a ctest test): the speed of these models with
   the MMU off and on, and on without the fast path of translated accesses, each through the Bus and with fast pages, the
   caches off and on.
 - `sst`: the [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) comparison below. Added only when
