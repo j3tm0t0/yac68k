@@ -351,7 +351,7 @@ template <int MODEL> bool Core<MODEL>::pipeBoundary020() {
     }
     if (!pfMarked020(pc_ + 2, fc)) {
         pfMark_[0] = pfMark_[1] = 0;
-        fetchHook_ = imgKey_[0] || imgKey_[1];
+        fetchHook_ = false; // (no images: those of a $B frame end with the run again, or with an exception in it)
         holdKey_ = 0;
         pipeFault_ = false;
         updateAttention();
@@ -501,10 +501,11 @@ template <int MODEL> void Core<MODEL>::rteTiming020(int depth) {
     t.special = c.special;
 }
 
-// An exception that the instruction takes ends the run again by RTE of $B (or after a deferred fetch fault) before its
-// end. What the frame had for that run (the operands to replay, the faulted operand, the stage images) is for it only:
-// the exception's own accesses are not those, and the instruction, when it runs again from memory after the handler,
-// has none of them
+// The run again by RTE of $B (or after a deferred fetch fault) finds that the instruction is not one to execute: a
+// reserved extension word (perhaps from a stage image), illegal, privileged, line A or F. What the frame had for that
+// run (the operands to replay, the faulted operand, the stage images) is for it only: the exception's accesses are
+// not those, and the instruction, when it runs again from memory after the handler, has none of them. (A trap that
+// the instruction makes, TRAP or CHK, is part of it: its frame and vector are replayed as its other accesses)
 template <int MODEL> void Core<MODEL>::dropRerun020() {
     replayLeft_ = 0;
     faultMode_ = FAULT_NONE;

@@ -1295,11 +1295,13 @@ template <int MODEL> void Core<MODEL>::opBkpt(uint16_t op) {
 template <int MODEL> void Core<MODEL>::opLineA(uint16_t) {
     pageEnd040();
     noTrace_ = true;
+    if (FAULT020) dropRerun020(); // src/m68020_fault.inc
     exception(10, pc_, 4);
 }
 template <int MODEL> void Core<MODEL>::opLineF(uint16_t) {
     pageEnd040();
     noTrace_ = true;
+    if (FAULT020) dropRerun020();
     exception(11, pc_, 4);
 }
 

@@ -283,10 +283,12 @@ template <int MODEL> void Core<MODEL>::exception(int vector, uint32_t pushPc, in
 
 template <int MODEL> void Core<MODEL>::privilegeViolation() {
     noTrace_ = true;
+    if (FAULT020) dropRerun020(); // src/m68020_fault.inc
     exception(8, pc_, 4);
 }
 template <int MODEL> void Core<MODEL>::illegal(uint16_t) {
     pageEnd040();
+    if (FAULT020) dropRerun020();
     exception(4, pc_, 4);
 }
 
