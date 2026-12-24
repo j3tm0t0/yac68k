@@ -284,10 +284,10 @@ struct ModelForm {
         {{prefix "RESTORE", 0xf1c0, 0xf140, EA_RESTORE}, models, state, ids}
 #define CP_FORMS(prefix, models, ids) CP_KINDS(prefix, models, ids, INSTRUCTION, INSTRUCTION)
 
-// What the 68020, 68030, 68040 and 68060 add to the 68010's forms, and the forms that are not on all of them. From
-// the M68000 Family Programmer's Reference Manual (PRM) Table A-1 and its instruction pages, and the User's Manuals of
-// the MC68020 (UM20), MC68030 (UM30), MC68040 (UM40) and MC68060 (UM60). The 68EC020 has the 68020's. To add a form of a later model, or
-// one that comes to the core: a line here (PENDING until the core has it).
+// What the 68020, 68030, 68040 and 68060 add to the 68010's forms, and the forms that are not on all of them. From the
+// M68000 Family Programmer's Reference Manual (PRM) Table A-1 and its instruction pages, and the User's Manuals of the
+// MC68020 (UM20), MC68030 (UM30), MC68040 (UM40) and MC68060 (UM60). The 68EC020 has the 68020's. To add a form of a
+// later model, or one that comes to the core: a line here (PENDING until the core has it).
 const ModelForm kLaterForms[] = {
     // Wider addressing modes of 68000 instructions (PRM 4-79, 4-192)
     {{"CMPI.B (PC)", 0xffc0, 0x0c00, EA_PC}, FROM_68020, INSTRUCTION, 0},
