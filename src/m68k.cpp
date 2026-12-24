@@ -59,19 +59,15 @@ template <int MODEL> void switchCore(unsigned char* storage, Model model) {
 // active stack stays the active one
 void clearMissing(detail::CpuCore* c) {
     if (c->model_ == Model::M68000) c->vbr_ = c->sfc_ = c->dfc_ = 0;
+    // A coprocessor instruction that waited runs again from its start on the new model, whatever the models are:
+    // nothing of a dialog half done survives a change of model
+    c->copGiveUp();
+    c->copInterrupts_ = false;
     if (!c->hasMaster()) {
         c->t0flag_ = c->mflag_ = false;
         c->otherSsp_ = c->cacr_ = c->caar_ = 0;
-        c->copGiveUp(); // a coprocessor instruction that waited runs again from its start on the new model
-        c->copInterrupts_ = false;
     }
-    // The 68030's CpID 0 is its MMU: an instruction for coprocessor 0 that waited runs again from its start
-    if (c->model_ == Model::M68030 && (c->copOp_ & 0x0e00) == 0) c->copGiveUp();
-    if (c->model_ == Model::M68040) { // no coprocessor interface (as above) and no CAAR
-        c->copGiveUp();
-        c->copInterrupts_ = false;
-        c->caar_ = 0;
-    }
+    if (c->model_ == Model::M68040) c->caar_ = 0;
     c->cacr_ &= detail::CpuCore::cacrBits(c->model_);
     if (!c->has020Cache()) c->cacheDisabled_ = false; // CDIS: only the 68020 has a cache so far
     // The MMU registers: 0 on the other models, and 0 after a change to the 68030
