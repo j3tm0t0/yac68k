@@ -599,6 +599,11 @@ void testRmw() {
         check(name, "bus error in the rest: no exception", regs(m.cpu).pc, CODE + 2);
         check(name, "bus error in the rest: written", mem.get(D16 + 0xb1, 1), 0x85);
         check(name, "bus error in the rest: the entry invalid", cached(m.cpu, D16 + 0xb0), false);
+        // On a 32-bit port the fill's only cycle reads the operand's port again (README): a bus error there is a fill's
+        mem.failAddr = D32 + 0xb0;
+        run(m.cpu, {0x4ad0}, D32 + 0xb1);
+        check(name, "32-bit: no exception", regs(m.cpu).pc, CODE + 2);
+        check(name, "32-bit: no entry", cached(m.cpu, D32 + 0xb0), false);
         // Not cachable (CIIN): no fill; with WA its byte write invalidates the long word of another tag
         rd(m.cpu, 4, D32 + 0xe0);
         run(m.cpu, {0x4ad0}, INH + 0xe1);
