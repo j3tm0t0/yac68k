@@ -4416,3 +4416,9 @@
 + updateTranslate040();
 + fpu040_->calls_->reset(*fpu040_);
 @ m68040/timing_test
+
+[MC68040 time: a branch into the cache waits for the next line]
+- holdData_ = u.cacheData_[1][i][w];
+- t020_.carryNext = 0;
++ holdData_ = u.cacheData_[1][i][w];
+@ m68040/timing_test

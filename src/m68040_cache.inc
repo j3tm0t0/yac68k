@@ -309,6 +309,7 @@ template <int MODEL> bool Core<MODEL>::fetchCached040(uint32_t pa, int fc) {
     if (i >= 0) {
         u.cacheCounter_[1]++;
         holdData_ = u.cacheData_[1][i][w];
+        t020_.carryNext = 0; // for the timing: at a new address there is nothing to wait for
         return true;
     }
     const int old = victim040(1, pa);

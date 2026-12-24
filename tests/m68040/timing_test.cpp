@@ -947,6 +947,19 @@ void testBus() {
     std::vector<long> t = times({0x4e71, 0x4e71, 0x6002, 0x7e00, 0x7e00, 0x7e00, 0x7e00, 0x7e00}, 4);
     check("BRA, the target on the bus", "clocks", t[2], 4);
     check("MOVEQ, on the bus", "clocks", t[3], 1);
+    // A branch to the last word of a line in the cache does not wait for the next line
+    fresh();
+    prepare();
+    enter({0x7e00, 0x7e00, 0x6008});
+    start();
+    cpu.step(); // loads the line
+    start();
+    for (int i = 0; i < 2; i++) cpu.step();
+    mem.calls = 0;
+    check("BRA, the target in the cache", "clocks", step(), 2);
+    check("BRA, the target in the cache", "Bus calls for the next line", mem.calls, 4);
+    fresh(false);
+    prepare();
     {
         const Words w(40, 0x2028); // MOVE.L 8232(A0),D0: 2 words, 1 / 1
         regs.a[0] = DATA - 0x2028;
