@@ -861,27 +861,33 @@ void testLiteral() {
     check("MMUSR after a bus error", t.mmusr, 0x800);
 }
 
-// The entries of a set: the fifth page takes the place of one of four (UM 3-29)
-// Each bus cycle of a table search adds 3 clocks to the time of the access, as on the 68030 (README; not in the manual)
+// Each bus cycle of a table search adds 3 clocks to the time of the access, as on the 68030 (README; not in the
+// manual), also if the access then fails and the instruction's own bus cycles no longer count
 void testTime() {
-    begin("time of a table search");
     const uint32_t at = 0x12345678;
-    map(at, 5, 0x55a27019, 0xb, 0xb); // U and M are set: three reads
-    t.both(kCode, 2, 0x2010);         // MOVE.L (A0),D0
-    t.a[0] = at;
-    unsigned long clocks[2];
-    for (unsigned long& n : clocks) {
-        t.load();
-        t.clear();
-        const uint64_t before = t.cpu.cycles();
-        t.cpu.step();
-        n = (unsigned long)(t.cpu.cycles() - before);
-        check("bus cycles of a search", t.bus.walk.size(), &n == clocks ? 3 : 0);
+    for (int missing = 0; missing < 2; missing++) {
+        begin(missing ? "time of a table search, no page" : "time of a table search");
+        map(at, 5, missing ? 0 : 0x55a27019, 0xb, 0xb); // U and M are set: three reads
+        t.both(kCode, 2, 0x2010);                       // MOVE.L (A0),D0
+        t.a[0] = at;
+        unsigned long clocks[2];
+        for (unsigned long& n : clocks) { // the second time the ATC has the entry
+            t.load();
+            t.clear();
+            const uint64_t before = t.cpu.cycles();
+            t.cpu.step();
+            n = (unsigned long)(t.cpu.cycles() - before);
+            check("bus cycles of a search", t.bus.walk.size(), &n == clocks ? 3 : 0);
+            m68k::Registers now;
+            t.cpu.getRegisters(now);
+            check("PC", now.pc, missing ? handler(2) : kCode + 2);
+        }
+        check("clocks", clocks[0] - clocks[1], 9);
+        cases++;
     }
-    check("clocks", clocks[0] - clocks[1], 9);
-    cases++;
 }
 
+// The entries of a set: the fifth page takes the place of one of four (UM 3-29)
 void testReplacement() {
     begin("five pages of a set");
     for (uint32_t i = 0; i < 6; i++) map(0x12005000 + i * 0x10000, 5, 0x00020009 + (i << 12));
