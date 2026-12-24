@@ -333,7 +333,7 @@ template <int MODEL> void Core<MODEL>::interrupt(int level) {
 // Group 0 (bus error, address error). Abort the instruction with longjmp
 template <int MODEL> void Core<MODEL>::group0(int vector, uint32_t addr, bool write, int fc) {
     if (MODEL >= 4 && !inGroup0_) restart040(); // frame $7 or $4 (src/m68040_fault.inc, src/m68060_fault.inc)
-    if (MODEL >= 2 && busLocked_) lockBus(false); // a bus error in CAS or CAS2 ends the locked sequence
+    if (MODEL >= 2 && busLocked_) lockBus(false); // a bus error in CAS, CAS2 or TAS ends the locked sequence
     if (inGroup0_) {
         // Another one during exception processing is a double fault: the CPU halts
         halted_ = true;
@@ -707,6 +707,7 @@ template <int MODEL> void Core<MODEL>::addressError(uint32_t addr, bool write, b
 }
 
 template <int MODEL> void Core<MODEL>::busError(uint32_t addr, bool write, int fc) {
+    if (MODEL == 4 && unit040_->snoopAbort_) YAC68K_LONGJMP(*static_cast<jmp_buf*>(unit040_->snoopAbort_), 1);
     // (a table search and the end of a data cache fill share the jmp_buf)
     if (inIack_ || (MODEL == 3 && (inWalk_ || inFill_))) YAC68K_LONGJMP(iackAbort_, 1);
     group0(2, addr, write, fc);
@@ -721,6 +722,7 @@ template <int MODEL> void Core<MODEL>::reset() {
     failedFetch_ = 0;
     failedFetchAtc_ = false;
     inGroup0_ = false;
+    writeFaults_ = 0;
     if (MODEL == 1) endContinuation();
     faultPcSet_ = false;
     faultNotInstr_ = false;
@@ -745,6 +747,7 @@ template <int MODEL> void Core<MODEL>::reset() {
         tc_ &= ~(uint32_t)TC_E;
         tt0_ &= ~(uint32_t)TT_E;
         tt1_ &= ~(uint32_t)TT_E;
+        forgetXlat();
     }
     setSupervisor(true);
     imask_ = 7;
@@ -801,6 +804,7 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
         updateAttention();
         if (!stopped_) {
             setFaultPc(pc_);
+            instrPc_ = frameInstr_ = pc_; // the instruction of a bus error in the fetch, before beginInstr020()
             pc_ -= 2;
             refetch();
         }
@@ -832,8 +836,10 @@ template <int MODEL> YAC68K_NOINLINE int Core<MODEL>::attend() {
             ranDbcc = true;
         }
         // An NMI whose request has gone (68010: made pending again by RTE) is lost. 68020: it stays pending while a
-        // coprocessor instruction holds interrupts back (as before the merge with the 68010's rule)
-        if (MODEL < 2 || ipl_ == 7) nmiPending_ = false;
+        // coprocessor instruction holds interrupts back (as before the merge with the 68010's rule). 68060: lost also
+        // when it went while the first instruction of a handler held it back (a choice: UM60 8-13 asks for the level
+        // to stay until the acknowledge)
+        if (MODEL < 2 || MODEL == 6 || ipl_ == 7) nmiPending_ = false;
         if (ipl_ > imask_ || ipl_ == 7) {
             if (MODEL == 1 && stopped_) istate_ |= IS_FROM_STOP;
             if (MODEL == 1 && ipl_ == 7) istate_ |= IS_NMI;

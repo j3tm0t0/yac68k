@@ -14,7 +14,7 @@
 //
 // M68040Fpu also needs the library yac68k::fpu_040. Each Cpu needs its own objects. They must exist as long as the Cpu
 // uses them, and are state, not configuration.
-// Nothing here allocates memory. Still in progress (README, "CPU model").
+// Nothing here allocates memory. Still in progress (README, "MC68040").
 #pragma once
 #include "detail/unit_040.h"
 #include "m68k.h"
@@ -56,6 +56,7 @@ private:
     bool writeLocked_ = false;
     uint8_t undoCcr_ = 0; // what an instruction has changed (CpuCore::undo040_ says which are in use)
     uint32_t undoA_[2] = {}, movemEa_ = 0;
+    void* snoopAbort_ = nullptr; // while a snoop function writes a line: the jmp_buf for a bus error in it
 };
 
 } // namespace m68k
