@@ -37,3 +37,12 @@ Rows printed as they are, though doubtful, and used so:
 - 11-29 and 11-30 fiea #<data>.W,(d32,B) and #<data>.L,(d32,B): heads 10 and 12, where the other (d32,B) rows have 4
   to 6.
 - 11-12 SUBA.L D1,A2 in the example of equation 11-1: head 4 and CC 4, where the table has 2 and 2 (SUBA.W has 4).
+
+## The examples
+
+`um30-examples.tsv` has the examples of 11.3 to 11.5 with their printed totals. The core gives them all (each
+instruction run twice, the second time measured, 32-bit synchronous ports), but for two:
+
+- 11-12 (equation 11-1): 4 clocks where 6 are printed, by the SUBA.L row above.
+- 11-22 (data cache and 2 wait states): 47 clocks where 45 are printed. TAS's write has its 2 wait states, as every
+  other write of the examples (rule 3a, 11-19); the printed line "TAS Mem **" adds only those of its read.
