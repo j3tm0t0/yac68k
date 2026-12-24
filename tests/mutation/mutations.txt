@@ -3287,3 +3287,19 @@
 [MC68040 MMU: CHK.W at the end of a page]
 - if (v > bound || v < 0) pageEnd040();
 @ m68040/mmu_test
+
+[MC68040 MMU: a table search takes the time of data cycles]
+- inWalk_ = true;
+- d = searchTables040(la, fc, write);
++ d = searchTables040(la, fc, write);
+@ m68040/mmu_test
+
+[MC68040 MMU: setRegisters() keeps the slow path]
+- failedFetchAtc_ = false;
+- updateSlow040();
+- }
+- pc_ = r.pc;
++ failedFetchAtc_ = false;
++ }
++ pc_ = r.pc;
+= equivalent: only the speed of the host changes
