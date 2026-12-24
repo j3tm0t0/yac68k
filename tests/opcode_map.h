@@ -7,6 +7,7 @@
 //
 // The MC68LC040 and MC68EC040 have the operation words of the MC68040 (PRM table A-1, UM40 A-5, B-10): what differs is
 // the exception of the FP instructions, and that PFLUSH and PTEST do nothing on the MC68EC040.
+// The MC68EC030 has the operation words of the MC68030: which command words exist differs (tests/m68030/ec_test.cpp).
 #pragma once
 
 #include <stdint.h>

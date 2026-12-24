@@ -207,10 +207,13 @@ enum class Model : uint8_t {
     M68040 = 6,   // in builds with YAC68K_WITH_68040; still in progress. Needs Cpu::set68040()
     M68LC040 = 10, // in builds with YAC68K_WITH_68040: the 68040 without its FPU. Needs Cpu::set68040(), no M68040Fpu
     M68EC040 = 11, // the same without paged translation too, with access control registers
+    M68EC030 = 12, // in builds with YAC68K_WITH_68030: the 68030 with access control, without paged translation
 };
 
 // The registers of the MC68030's paged memory management unit (Cpu::getMmuRegisters(), setMmuRegisters()), in the
 // layouts of the MC68030 User's Manual 9.7 (Figures 9-35 to 9-38). Bits that the manual shows as 0 are 0.
+// On the MC68EC030 tt0, tt1 and mmusr are its access control registers AC0 and AC1 and its ACUSR (6: a match), and tc,
+// crp and srp are 0.
 struct MmuRegisters {
     uint32_t tc = 0;   // translation control: E 31, SRE 25, FCL 24, PS 23-20, IS 19-16, TIA 15-12 ... TID 3-0
     uint64_t crp = 0;  // CPU root pointer: L/U 63, LIMIT 62-48, DT 33-32, table address 31-4 (bits 3-0 unused, 0)
@@ -573,14 +576,16 @@ public:
     }
     // The 68020 and later models: SR bits T0 and M, ISP and MSP, CACR and CAAR
     bool hasMaster() const { return model_ >= Model::M68020; }
-    bool hasMmu() const { return model_ == Model::M68030; }
+    // The 68030 and 68EC030 are one core. The 68EC030's AC0, AC1 and ACUSR are tt0_, tt1_ and mmusr_; its tc_ stays 0
+    static bool is030(Model m) { return m == Model::M68030 || m == Model::M68EC030; }
+    bool hasMmu() const { return is030(model_); }
     // The 68040, 68LC040 and 68EC040 are one core. Only the 68040 has the FPU: on the others fpu040_ can be nullptr
     static bool is040(Model m) { return m == Model::M68040 || m == Model::M68LC040 || m == Model::M68EC040; }
     bool hasFp040() const { return model_ == Model::M68040; }
     // The bits of CACR that are stored: E and F on the 68020; on the 68030 also IBE, ED, FD, DBE and WA (UM 6-20)
     // 68040: DE and IE, the enable bits of its two caches
     static uint32_t cacrBits(Model m) {
-        return is040(m) ? 0x80008000u : m == Model::M68030 ? 0x3313u : 3u;
+        return is040(m) ? 0x80008000u : is030(m) ? 0x3313u : 3u;
     }
     void setSR68020(uint16_t sr) {
         t0flag_ = (sr & 0x4000) != 0;
@@ -623,7 +628,7 @@ public:
     bool hasCacheDisable() const { return hasInstCache() || is040(model_); }
     // The 68020's instruction cache (68020 and 68EC020); the 68030's caches
     bool has020Cache() const { return model_ == Model::M68020 || model_ == Model::M68EC020; }
-    bool hasInstCache() const { return has020Cache() || model_ == Model::M68030; }
+    bool hasInstCache() const { return has020Cache() || is030(model_); }
     // MOVEC to CACR (UM 4-3, 4-4; UM30 6-22): C (68030: CI) clears all entries of the instruction cache, CE (CEI) the
     // entry of CAAR bits 7-2 (no tag compare), whatever E and F are; both read 0. The 68030's CD and CED do the same
     // for its data cache. The bits of cacrBits() are kept
@@ -631,13 +636,13 @@ public:
         if (has020Cache()) {
             if (v & 8) cache_.inst020.valid = 0;
             if (v & 4) cache_.inst020.valid &= ~((uint64_t)1 << ((caar_ >> 2) & 63));
-        } else if (model_ == Model::M68030) { // not the 68040 (setControlRegisters())
+        } else if (is030(model_)) { // not the 68040 (setControlRegisters())
             clear030(v);
         }
         cacr_ = v & cacrBits(model_);
     }
     void invalidateCache() { // all entries and the holding register
-        if (model_ == Model::M68030) clear030(CACR_CI | CACR_CD);
+        if (is030(model_)) clear030(CACR_CI | CACR_CD);
         else cache_.inst020.valid = 0;
         holdKey_ = holdData_ = 0;
     }
@@ -872,13 +877,14 @@ public:
     // with bits 7-1 set.
     bool saveCacheState(CacheState& s) const;
     YAC68K_NODISCARD bool loadCacheState(const CacheState& s);
-    // The MMU registers of the 68030 (see MmuRegisters), for debuggers, monitors and boot code. getMmuRegisters()
-    // gives 0 on the other models. setMmuRegisters() writes all of them; it returns false, and changes nothing, on a
-    // model without a PMMU, for a bit that the manual shows as 0 (bits 3-0 of crp and srp are ignored, as PMOVE ignores
-    // them), and for a changed register that PMOVE would load with the MMU configuration exception: a TC with E = 1
-    // that fails the consistency check (UM 9-54: PS of 8 or more, and PS, IS and the TIx fields up to the first 0 add
-    // up to 32), or a CRP or SRP with DT = 0. A register equal to its current value is not checked, so that the reset
-    // values (DT = 0) can be read, changed and written. Read, change, write, as for ControlRegisters.
+    // The MMU registers of the 68030 and 68EC030 (see MmuRegisters), for debuggers, monitors and boot code.
+    // getMmuRegisters() gives 0 on the other models. setMmuRegisters() writes all of them; it returns false, and
+    // changes nothing, on a model without them, for a tc, crp or srp that is not 0 on the 68EC030, for a bit that the
+    // manual shows as 0 (bits 3-0 of crp and srp are ignored, as PMOVE ignores them), and for a changed register that
+    // PMOVE would load with the MMU configuration exception: a TC with E = 1 that fails the consistency check (UM
+    // 9-54: PS of 8 or more, and PS, IS and the TIx fields up to the first 0 add up to 32), or a CRP or SRP with DT =
+    // 0. A register equal to its current value is not checked, so that the reset values (DT = 0) can be read, changed
+    // and written. Read, change, write, as for ControlRegisters.
     void getMmuRegisters(MmuRegisters& r) const { core()->getMmuRegisters(r); }
     YAC68K_NODISCARD bool setMmuRegisters(const MmuRegisters& r) { return core()->setMmuRegisters(r); }
     // The MMU and caches, and the FPU, of the MC68040 (yac68k/m68040.h, yac68k/m68040_fpu.h). They are large, the

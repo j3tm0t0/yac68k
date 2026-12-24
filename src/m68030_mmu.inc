@@ -40,6 +40,15 @@
 // 0, page sizes below 256 bytes keep only the physical address bits 31-8, and no shift exceeds 31 bits. The manual does
 // not say what the processor does then.
 //
+// The MC68EC030 (PRM 1-11 to 1-13, 6-51, 6-52, 6-68, 6-69) has no paged translation: its registers are AC0, AC1 (tt0_,
+// tt1_, in the same layout) and ACUSR (mmusr_), and as its tc_ is always 0, the code below never searches a table.
+// A match drives CIOUT as with TTx. Its instructions are PMOVE of these registers, without FD, and PTESTR and PTESTW
+// FC,<ea>, which set only bit 6 of ACUSR: a match in AC0 or AC1. The other bits are undefined (PRM 1-11); here 0.
+// Choices:
+// - The P-register field is 001 for AC0 and 011 for AC1, as PRM 6-52 prints it, not 010 as for TT0 (PRM 6-50)
+// - Every other word of ID 0, PFLUSH and PLOAD among them (PRM A-6: not on the MC68EC030), takes the line F exception,
+//   in user mode the privilege violation, as on the MC68030
+//
 // Address translation (UM30 9-14 to 9-43): each bus cycle of a 68030 access is translated in readCycles() /
 // writeCycles() (src/m68020_bus.inc), from its logical address and function code:
 // - CPU space (FC 7) is never translated;
@@ -124,12 +133,21 @@ template <int MODEL> void Core<MODEL>::opMmu(uint16_t op) {
     }
 }
 
-// Whether op with the command word w is a PMMU instruction of the 68030 (the rules at the top of this file)
+// Whether op with the command word w is an instruction of the 68030's MMU, or of the 68EC030's access control unit (the
+// rules at the top of this file)
 template <int MODEL> bool Core<MODEL>::mmuSupported(uint16_t op, uint16_t w) const {
     if ((op & 0x01c0) != 0) return false; // only type 0 (general) has 68030 instructions
     const int mode = (op >> 3) & 7, reg = op & 7;
     const bool control = mode == 2 || mode == 5 || mode == 6 || (mode == 7 && reg <= 1);
     const int p = (w >> 10) & 7;
+    if (model_ == Model::M68EC030) {
+        switch (w >> 13) {
+        case 0: return control && (p == 1 || p == 3) && (w & 0x1ff) == 0; // PMOVE AC0 / AC1
+        case 3: return control && p == 0 && (w & 0x1ff) == 0;             // PMOVE ACUSR
+        case 4: return control && (w & 0x1de0) == 0 && mmuFc(w) >= 0;     // PTEST
+        default: return false;
+        }
+    }
     switch (w >> 13) {
     case 0: return control && (p == 2 || p == 3) && (w & 0xff) == 0;           // PMOVE TT0 / TT1
     case 2: return control && (p == 0 || p == 2 || p == 3) && (w & 0xff) == 0; // PMOVE TC / SRP / CRP
@@ -167,7 +185,7 @@ template <int MODEL> void Core<MODEL>::opPmove(uint16_t op, uint16_t w) {
         if (toMemory) write<2>(addr, mmusr_);
         else mmusr_ = (uint16_t)(read<2>(addr) & MMUSR_BITS); // never flushes
     } else if ((w >> 13) == 0) {
-        uint32_t& tt = p == 2 ? tt0_ : tt1_;
+        uint32_t& tt = p == 3 ? tt1_ : tt0_;
         if (toMemory) {
             write<4>(addr, tt);
         } else {
@@ -241,7 +259,9 @@ template <int MODEL> void Core<MODEL>::opPtest(uint16_t op, uint16_t w) {
     uint16_t status;
     if (level == 0) {
         if (ttMatch(tt0_, la, fc, write, false) || ttMatch(tt1_, la, fc, write, false)) {
-            status = mmu::SR_T;
+            status = mmu::SR_T; // on the 68EC030: AC, the same bit
+        } else if (model_ == Model::M68EC030) {
+            status = 0;
         } else {
             const int i = atcFind(la, fc);
             const uint32_t d = i < ATC_ENTRIES ? atcData_[i] : 0;

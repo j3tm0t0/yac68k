@@ -154,6 +154,9 @@ cd build && ctest
   worked examples; RTE of every frame, also behind throwaway frames; instructions of a scripted coprocessor, and line F
   without one; the overlap in `CpuState`; and that `Cpu::cycles()` never goes back, also with faults, STOP and a halted
   CPU
+- `m68030_ec_test` (with `YAC68K_WITH_68030`): the MC68EC030, from the Programmer's Reference Manual: every command word
+  of coprocessor ID 0 and every operation word in both modes, PMOVE of its three registers with each bit, 100,000 PTEST
+  against a match written from the manual, cache inhibit, no translation, `setModel()` and `loadState()`
 - `m68040_model_test` (with `YAC68K_WITH_68040`): the MC68040 as a model: every first word against the 68030 (in builds
   that have it) and with T1 and T0, but for the instructions that have no function yet; MOVEC with every code and bit,
   reset, `set68040()` and `setModel()`, the MMU registers, exception frames, address errors, RTE, interrupts, the split

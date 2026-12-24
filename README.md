@@ -212,13 +212,14 @@ core's sources). It is off by default. [docs/m68010.md](docs/m68010.md) describe
 instructions, the format $0 and $8 frames, RTE continuing an instruction after a bus or address error, loop mode, the
 timing, and what this library chose where the manuals are open.
 
-The MC68020 (`Model::M68020`) and the MC68EC020 (`Model::M68EC020`, the same CPU with 24 address bits) are in the build
-with `YAC68K_WITH_68020`, in the same ways (`-DYAC68K_WITH_68020=ON` in CMake). It is independent of
+The MC68020 (`Model::M68020`) and the MC68EC020 (`Model::M68EC020`, the same CPU with 24 address bits) are in the
+build with `YAC68K_WITH_68020`, in the same ways (`-DYAC68K_WITH_68020=ON` in CMake). It is independent of
 `YAC68K_WITH_68010`. Both share one opcode table. The MC68030 (`Model::M68030`) is in the build with
 `YAC68K_WITH_68030` (`-DYAC68K_WITH_68030=ON`), and the MC68040 (`Model::M68040`) with `YAC68K_WITH_68040`
 (`-DYAC68K_WITH_68040=ON`), independent of the others. The 68040 also needs two objects from the program (below). The
 MC68LC040 (`Model::M68LC040`) and MC68EC040 (`Model::M68EC040`) are in the builds with the 68040, share its opcode
-table, and need one of the two objects.
+table, and need one of the two objects. The MC68EC030 (`Model::M68EC030`) is in the builds with the 68030 and shares
+its table.
 
 Each model adds its code and a 128 KB opcode table ([Platforms](docs/platforms.md)). In a build with more than one
 model, `step()` checks the model each time: with the 68000, `step()` takes 2-3% more instructions than in a build
@@ -586,6 +587,18 @@ third edition, "UM30"):
     address; the bits of the table address below the page size have no effect, as the processor "internally calculates
     an ATC entry (page descriptor) ... within the current page" (UM30 9-53) and an ATC entry holds a page frame only.
 - 32 address bits on the bus, as the 68020.
+- The MC68EC030 is the 68030 with an access control unit in place of the paged MMU (PRM 1-11 to 1-13, 6-51, 6-52, 6-68,
+  6-69). What is above about the 68030 holds for it too, except:
+  - No address is translated and no access is refused. Its registers are AC0 and AC1, in the layout of TT0 and TT1, and
+    ACUSR: `MmuRegisters::tt0`, `tt1` and `mmusr`. A match in AC0 or AC1 with CI keeps the access out of the caches.
+    `setMmuRegisters()` returns false if `tc`, `crp` or `srp` is not 0.
+  - PMOVE to and from AC0, AC1 (long) and ACUSR (word). The register field is 001 for AC0 and 011 for AC1, as PRM 6-52
+    and 8-22 print it (a choice: a note on 6-52 names TT0 and TT1, and TT0 has 010 on 6-50).
+  - PTESTR and PTESTW FC,<ea> set bit 6 of ACUSR if AC0 or AC1 matches, and clear the others, which are undefined (a
+    choice).
+  - Every other word with ID 0, those of PFLUSH, PLOAD and PMOVE with FD too, takes the line F exception in supervisor
+    mode, and the privilege violation in user mode (a choice: PRM A-6 says only that PFLUSH and PLOAD do not apply).
+  - 32 address bits, as the PRM names no other width (a choice).
 - Not yet: the bus error frames of the 68030 (a fault stacks the 68000's frame for now, as the 68020 does; if the
   `Bus` reports it, with the address given to `Cpu::busError()`, which is the physical one), burst fills (#145), the
   cache contents in `CacheState` (#146), and the 68030's own timing: until it is there, the 68030 takes the times of

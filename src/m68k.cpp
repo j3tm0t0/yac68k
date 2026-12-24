@@ -93,7 +93,7 @@ void switchTo(unsigned char* storage, Model model) {
     if (model == Model::M68020 || model == Model::M68EC020) make = &switchCore<2>;
 #endif
 #ifdef YAC68K_WITH_68030
-    if (model == Model::M68030) make = &switchCore<3>;
+    if (detail::CpuCore::is030(model)) make = &switchCore<3>;
 #endif
 #ifdef YAC68K_WITH_68040
     if (detail::CpuCore::is040(model)) make = &switchCore<4>;
@@ -132,7 +132,7 @@ static_assert(sizeof(Core<4>) == sizeof(detail::CpuCore) && alignof(Core<4>) == 
 #define YAC68K_PICK4(G, f) G(4, f) // the MC68040, MC68LC040 and MC68EC040: CpuCore::is040()
 #endif
 #if defined(YAC68K_WITH_68030) && defined(YAC68K_PICK4)
-#define YAC68K_PICK3(G, f) (core()->model_ == Model::M68030 ? G(3, f) : YAC68K_PICK4(G, f))
+#define YAC68K_PICK3(G, f) (detail::CpuCore::is030(core()->model_) ? G(3, f) : YAC68K_PICK4(G, f))
 #elif defined(YAC68K_WITH_68030)
 #define YAC68K_PICK3(G, f) G(3, f)
 #elif defined(YAC68K_PICK4)
@@ -176,7 +176,7 @@ bool Cpu::modelAvailable(Model model) {
     if (model == Model::M68020 || model == Model::M68EC020) return true;
 #endif
 #ifdef YAC68K_WITH_68030
-    if (model == Model::M68030) return true;
+    if (detail::CpuCore::is030(model)) return true;
 #endif
 #ifdef YAC68K_WITH_68040
     if (detail::CpuCore::is040(model)) return true;

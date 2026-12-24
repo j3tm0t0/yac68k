@@ -40,7 +40,7 @@ option(YAC68K_WITH_68020 "Include the MC68020 and MC68EC020 (Model::M68020, Mode
 if(YAC68K_WITH_68020)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68020)
 endif()
-option(YAC68K_WITH_68030 "Include the MC68030 (Model::M68030); not finished" OFF)
+option(YAC68K_WITH_68030 "Include the MC68030 and MC68EC030 (Model::M68030, Model::M68EC030); not finished" OFF)
 if(YAC68K_WITH_68030)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68030)
 endif()
@@ -308,6 +308,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68030_dcache_test tests/m68030/dcache_test.cpp)
     target_link_libraries(yac68k_m68030_dcache_test PRIVATE yac68k::yac68k)
     add_test(NAME m68030_dcache_test COMMAND yac68k_m68030_dcache_test)
+    # The MC68EC030
+    add_executable(yac68k_m68030_ec_test tests/m68030/ec_test.cpp)
+    target_link_libraries(yac68k_m68030_ec_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_ec_test COMMAND yac68k_m68030_ec_test)
   endif()
   # The reference model of the MC68040's MMU against the manual. It has no code of the library
   # The reference model of the MMU of the MC68040 and the MC68060 against the manuals. It has no code of the library
