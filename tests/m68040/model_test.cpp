@@ -894,9 +894,11 @@ void testSetModel() {
         expect(name, "failedFetchAtc alone accepted", !cpu.loadState(st));
         unchanged("failedFetchAtc: the Cpu changed");
         st.failedFetchAtc = false;
-        st.cacheDisabled = true; // Cpu::setCacheDisabled() is for the 68020 only
-        expect(name, "cacheDisabled accepted", !cpu.loadState(st));
-        unchanged("cacheDisabled: the Cpu changed");
+        st.cacheDisabled = true; // Cpu::setCacheDisabled() is for the 68040 too
+        expect(name, "cacheDisabled refused", cpu.loadState(st));
+        m68k::CpuState disabled;
+        cpu.saveState(disabled);
+        expect(name, "cacheDisabled lost", disabled.cacheDisabled);
         st.cacheDisabled = false;
         expect(name, "refused after all that", cpu.loadState(st));
         mem40.undo();
