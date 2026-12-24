@@ -715,9 +715,10 @@ template <int MODEL> void Core<MODEL>::rteB020(uint32_t sp, uint32_t hi, uint32_
     }
     idle(4);
     const uint32_t instr = (uint32_t)w[0x14 / 2] << 16 | w[0x16 / 2];
-    // The SR at the start, with the changes that the handler made to the stacked SR (+$00): RTE restores the state
-    // from the frame (UM 6.4)
-    const uint16_t startSr = (uint16_t)(w[0x1c / 2] ^ ((w[0] ^ unpackSR020(w[0x36 / 2])) & 0xf71f));
+    // The SR at the start, with the bits that the handler changed in the stacked SR (+$00) taken from there: RTE
+    // restores the state from the frame (UM 6.4)
+    const uint16_t changed = (uint16_t)((w[0] ^ unpackSR020(w[0x36 / 2])) & 0xf71f);
+    const uint16_t startSr = (uint16_t)((w[0x1c / 2] & ~changed) | (w[0] & changed));
     a_[7] = sp + FRAME_B_SIZE + ((uint32_t)w[0x20 / 2] << 16 | w[0x22 / 2]);
     const bool df = (ssw & 0x0100) != 0;
     if (kind == 5 && !df) { // the handler did the whole read-modify-write instruction: go on after it

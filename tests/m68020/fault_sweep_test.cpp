@@ -713,6 +713,30 @@ int main() {
             printf("  stacked SR (DF %d): pc %x sr %x d1 %x isp %x ssp %x\n", df, q.pc, q.sr, q.d[1], c.isp, q.ssp); fails++;
         }
     }
+    // The same for a fault in exception processing, which had changed S, T and the mask before it: the handler's values
+    // of the bits it changed, not the start SR's toggled (an interrupt from user mode: S cleared; from T1: T1 set)
+    for (int tr = 0; tr < 2; tr++) {
+        Test t = {"NOP", {0x4e71, 0x4e71}, 0, 0};
+        const uint16_t sr0 = tr ? 0x8000 : 0x0000;
+        setup(t, sr0, 32);
+        cpu.setIPL(3);
+        b.failAt = 1; b.dataCalls = 0;
+        cpu.step();
+        cpu.setIPL(0);
+        Registers q; cpu.getRegisters(q);
+        const uint32_t sp = q.ssp;
+        cases++;
+        if (q.pc != HANDLER + 32 || b.r16(sp + 6) != 0xb008 || (b.r16(sp + 8) & 7) != 1) { printf("  exception SR: no $B, pc %x\n", q.pc); fails++; continue; }
+        b.w16(sp, tr ? (uint16_t)(b.r16(sp) | 0x8000) : (uint16_t)(b.r16(sp) & ~0x2000));
+        CpuState st; cpu.saveState(st);
+        if (!cpu.loadState(st)) { printf("  exception SR: loadState\n"); fails++; }
+        cpu.step(); // RTE
+        cpu.getRegisters(q);
+        // The start SR (mask 0) with the changed bit from +$00: user mode on the USP; T1 kept (not cleared again)
+        if (q.pc != 0x1000 || q.sr != sr0 || (!tr && q.a[7] != 0x7000)) {
+            printf("  exception SR (%s): pc %x sr %x a7 %x\n", tr ? "T1 set" : "S cleared", q.pc, q.sr, q.a[7]); fails++;
+        }
+    }
     // An extension word that the instruction takes from IRC without readExt(), whose fetch failed: $B before it is used
     {
         struct Ext { const char* name; std::vector<uint16_t> code; uint32_t bad, instr; };
