@@ -233,7 +233,16 @@ const Form kForms68010[] = {
 };
 
 // The models. Bit masks, so that a form can name the models that have it
-enum : unsigned { M68000 = 1, M68010 = 2, M68020 = 4, M68030 = 8, M68040 = 16, FROM_68020 = M68020 | M68030 | M68040 };
+enum : unsigned {
+    M68000 = 1,
+    M68010 = 2,
+    M68020 = 4,
+    M68030 = 8,
+    M68040 = 16,
+    M68060 = 32,
+    FROM_68020 = M68020 | M68030 | M68040 | M68060,
+    FROM_68040 = M68040 | M68060
+};
 
 // What an operation word is on a model, beyond the forms above
 enum Kind {
@@ -260,23 +269,25 @@ struct ModelForm {
 #define EA_AN_PC_IMM "-1-------111"    // An, (d16,PC), (d8,PC,Xn), #<data>
 
 // The coprocessor instructions as forms of bits 8-0 (UM20 7.2 and Figures 7-6 to 7-17; PRM 4-88, 6-6, 6-7), for the IDs
-// in ids, on the models in models. The FPU of the 68040 has the same forms with ID 1 (PRM section 5; UM40 9.1)
-#define CP_FORMS(prefix, models, ids)                                                         \
-    {{prefix "GEN", 0xf1c0, 0xf000, nullptr}, models, INSTRUCTION, ids},                      \
-        {{prefix "Scc", 0xf1c0, 0xf040, EA_DATA_ALT}, models, INSTRUCTION, ids},              \
-        {{prefix "DBcc", 0xf1f8, 0xf048, nullptr}, models, INSTRUCTION, ids},                 \
-        {{prefix "TRAPcc.W", 0xf1ff, 0xf07a, nullptr}, models, INSTRUCTION, ids},             \
-        {{prefix "TRAPcc.L", 0xf1ff, 0xf07b, nullptr}, models, INSTRUCTION, ids},             \
-        {{prefix "TRAPcc", 0xf1ff, 0xf07c, nullptr}, models, INSTRUCTION, ids},               \
-        {{prefix "Bcc.W", 0xf1c0, 0xf080, nullptr}, models, INSTRUCTION, ids},                \
-        {{prefix "Bcc.L", 0xf1c0, 0xf0c0, nullptr}, models, INSTRUCTION, ids},                \
-        {{prefix "SAVE", 0xf1c0, 0xf100, EA_SAVE}, models, INSTRUCTION, ids},                 \
-        {{prefix "RESTORE", 0xf1c0, 0xf140, EA_RESTORE}, models, INSTRUCTION, ids}
+// in ids, on the models in models. The FPUs of the 68040 and 68060 have the same forms with ID 1 (PRM section 5; UM40
+// 9.1; UM60 6-1). CP_KINDS gives a kind to the eight forms of instructions and one to SAVE and RESTORE
+#define CP_KINDS(prefix, models, ids, op, state)                                     \
+    {{prefix "GEN", 0xf1c0, 0xf000, nullptr}, models, op, ids},                      \
+        {{prefix "Scc", 0xf1c0, 0xf040, EA_DATA_ALT}, models, op, ids},              \
+        {{prefix "DBcc", 0xf1f8, 0xf048, nullptr}, models, op, ids},                 \
+        {{prefix "TRAPcc.W", 0xf1ff, 0xf07a, nullptr}, models, op, ids},             \
+        {{prefix "TRAPcc.L", 0xf1ff, 0xf07b, nullptr}, models, op, ids},             \
+        {{prefix "TRAPcc", 0xf1ff, 0xf07c, nullptr}, models, op, ids},               \
+        {{prefix "Bcc.W", 0xf1c0, 0xf080, nullptr}, models, op, ids},                \
+        {{prefix "Bcc.L", 0xf1c0, 0xf0c0, nullptr}, models, op, ids},                \
+        {{prefix "SAVE", 0xf1c0, 0xf100, EA_SAVE}, models, state, ids},              \
+        {{prefix "RESTORE", 0xf1c0, 0xf140, EA_RESTORE}, models, state, ids}
+#define CP_FORMS(prefix, models, ids) CP_KINDS(prefix, models, ids, INSTRUCTION, INSTRUCTION)
 
-// What the 68020, 68030 and 68040 add to the 68010's forms, and the forms that are not on all of them. From the
+// What the 68020, 68030, 68040 and 68060 add to the 68010's forms, and the forms that are not on all of them. From the
 // M68000 Family Programmer's Reference Manual (PRM) Table A-1 and its instruction pages, and the User's Manuals of the
-// MC68020 (UM20), MC68030 (UM30) and MC68040 (UM40). The 68EC020 has the 68020's. To add a form of a later model, or
-// one that comes to the core: a line here (PENDING until the core has it).
+// MC68020 (UM20), MC68030 (UM30), MC68040 (UM40) and MC68060 (UM60). The 68EC020 has the 68020's. To add a form of a
+// later model, or one that comes to the core: a line here (PENDING until the core has it).
 const ModelForm kLaterForms[] = {
     // Wider addressing modes of 68000 instructions (PRM 4-79, 4-192)
     {{"CMPI.B (PC)", 0xffc0, 0x0c00, EA_PC}, FROM_68020, INSTRUCTION, 0},
@@ -289,7 +300,7 @@ const ModelForm kLaterForms[] = {
     {{"CHK2/CMP2.B", 0xffc0, 0x00c0, EA_CTRL}, FROM_68020, INSTRUCTION, 0}, // PRM 4-72, 4-81
     {{"CHK2/CMP2.W", 0xffc0, 0x02c0, EA_CTRL}, FROM_68020, INSTRUCTION, 0},
     {{"CHK2/CMP2.L", 0xffc0, 0x04c0, EA_CTRL}, FROM_68020, INSTRUCTION, 0},
-    {{"RTM", 0xfff0, 0x06c0, nullptr}, M68020, INSTRUCTION, 0},  // PRM 4-167; not on the 68030 (UM30 12-4) or 68040
+    {{"RTM", 0xfff0, 0x06c0, nullptr}, M68020, INSTRUCTION, 0}, // PRM 4-167; not on the 68030 (UM30 12-4) or later
     {{"CALLM", 0xffc0, 0x06c0, EA_CTRL}, M68020, INSTRUCTION, 0}, // PRM 4-58
     {{"CAS.B", 0xffc0, 0x0ac0, EA_MEM_ALT}, FROM_68020, INSTRUCTION, 0}, // PRM 4-62
     {{"CAS.W", 0xffc0, 0x0cc0, EA_MEM_ALT}, FROM_68020, INSTRUCTION, 0},
@@ -332,20 +343,29 @@ const ModelForm kLaterForms[] = {
     {{"ID 0 (no PMMU instruction)", 0xfe00, 0xf000, nullptr}, M68030, PRIVILEGED, 0},
     // The 68040: its FPU with ID 1 (PRM section 5), and no coprocessor interface for the other IDs (UM40 9.1)
     CP_FORMS("F", M68040, 0x02),
-    // CINV and CPUSH with a scope other than 00 (UM40 9-20 gives 00 to line F), PFLUSH and PTEST (PRM 4-26 to 4-27,
-    // 6-38 to 6-41, 6-58 to 6-61): privileged instructions
-    {{"CINVL", 0xff38, 0xf408, nullptr}, M68040, INSTRUCTION, 0},
-    {{"CINVP", 0xff38, 0xf410, nullptr}, M68040, INSTRUCTION, 0},
-    {{"CINVA", 0xff38, 0xf418, nullptr}, M68040, INSTRUCTION, 0},
-    {{"CPUSHL", 0xff38, 0xf428, nullptr}, M68040, INSTRUCTION, 0},
-    {{"CPUSHP", 0xff38, 0xf430, nullptr}, M68040, INSTRUCTION, 0},
-    {{"CPUSHA", 0xff38, 0xf438, nullptr}, M68040, INSTRUCTION, 0},
-    {{"PFLUSH", 0xffe0, 0xf500, nullptr}, M68040, INSTRUCTION, 0},
+    // The 68060: the FP instructions are pending (#190); FSAVE and FRESTORE are privileged already (UM60 8-9)
+    CP_KINDS("F", M68060, 0x02, PENDING, INSTRUCTION),
+    // CINV and CPUSH with a scope other than 00 (UM40 9-20 gives 00 to line F; UM60 D-12 an "illegal instruction
+    // trap", line F by UM60 8-9), PFLUSH and PTEST (PRM 4-26 to 4-27, 6-38 to 6-41, 6-58 to 6-61): privileged
+    // instructions. The 68060 has no PTEST, which is line F there (UM60 8-9), but PLPAW and PLPAR (UM60 D-23)
+    {{"CINVL", 0xff38, 0xf408, nullptr}, FROM_68040, INSTRUCTION, 0},
+    {{"CINVP", 0xff38, 0xf410, nullptr}, FROM_68040, INSTRUCTION, 0},
+    {{"CINVA", 0xff38, 0xf418, nullptr}, FROM_68040, INSTRUCTION, 0},
+    {{"CPUSHL", 0xff38, 0xf428, nullptr}, FROM_68040, INSTRUCTION, 0},
+    {{"CPUSHP", 0xff38, 0xf430, nullptr}, FROM_68040, INSTRUCTION, 0},
+    {{"CPUSHA", 0xff38, 0xf438, nullptr}, FROM_68040, INSTRUCTION, 0},
+    {{"PFLUSH", 0xffe0, 0xf500, nullptr}, FROM_68040, INSTRUCTION, 0},
     {{"PTESTW", 0xfff8, 0xf548, nullptr}, M68040, INSTRUCTION, 0},
     {{"PTESTR", 0xfff8, 0xf568, nullptr}, M68040, INSTRUCTION, 0},
-    // MOVE16 (PRM 4-128)
+    {{"PLPAW", 0xfff8, 0xf588, nullptr}, M68060, INSTRUCTION, 0},
+    {{"PLPAR", 0xfff8, 0xf5c8, nullptr}, M68060, INSTRUCTION, 0},
+    // MOVE16 (PRM 4-128): pending #194 on the 68060
     {{"MOVE16 (xxx).L", 0xffe0, 0xf600, nullptr}, M68040, INSTRUCTION, 0},
+    {{"MOVE16 (xxx).L", 0xffe0, 0xf600, nullptr}, M68060, PENDING, 0},
     {{"MOVE16 (Ax)+,(Ay)+", 0xfff8, 0xf620, nullptr}, M68040, INSTRUCTION, 0},
+    {{"MOVE16 (Ax)+,(Ay)+", 0xfff8, 0xf620, nullptr}, M68060, PENDING, 0},
+    // LPSTOP (UM60 D-19): pending #187. Its second word is $01C0
+    {{"LPSTOP", 0xffff, 0xf800, nullptr}, M68060, PENDING, 0},
 };
 
 struct Match {

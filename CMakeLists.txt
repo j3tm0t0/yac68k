@@ -28,10 +28,10 @@ if(YAC68K_SETJMP_HEADER)
   target_compile_definitions(yac68k PUBLIC "YAC68K_SETJMP_HEADER=${YAC68K_SETJMP_HEADER}")
 endif()
 # CPU models besides the MC68000 (README, "CPU model"). Off by default. The 68010 is complete; the 68020, 68EC020,
-# 68030 and 68040 are in progress (docs/compatibility.md, "In progress"). Each model adds its code and a 128 KB opcode
-# table (.bss); the 68020 and the 68EC020 share one. PUBLIC: code that links yac68k sees the same macro. A build from
-# the plain source lists (yac68k.mk, yac68k.cmake) has the 68000 only, unless YAC68K_WITH_68010, YAC68K_WITH_68020,
-# YAC68K_WITH_68030 or YAC68K_WITH_68040 is defined.
+# 68030, 68040 and 68060 are in progress (docs/compatibility.md, "In progress"). Each model adds its code and a 128 KB
+# opcode table (.bss); the 68020 and the 68EC020 share one. PUBLIC: code that links yac68k sees the same macro. A build
+# from the plain source lists (yac68k.mk, yac68k.cmake) has the 68000 only, unless YAC68K_WITH_68010,
+# YAC68K_WITH_68020, YAC68K_WITH_68030, YAC68K_WITH_68040 or YAC68K_WITH_68060 is defined.
 option(YAC68K_WITH_68010 "Include the MC68010 (Cpu::setModel(m68k::Model::M68010))" OFF)
 if(YAC68K_WITH_68010)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68010)
@@ -47,6 +47,10 @@ endif()
 option(YAC68K_WITH_68040 "Include the MC68040 (Model::M68040, with Cpu::set68040()); not finished" OFF)
 if(YAC68K_WITH_68040)
   target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68040)
+endif()
+option(YAC68K_WITH_68060 "Include the MC68060 (Model::M68060, with Cpu::set68060()); not finished" OFF)
+if(YAC68K_WITH_68060)
+  target_compile_definitions(yac68k PUBLIC YAC68K_WITH_68060)
 endif()
 # The core does not use exceptions or RTTI (it must build for bare-metal targets without them)
 if(MSVC)
@@ -139,6 +143,8 @@ if(YAC68K_BUILD_EXAMPLES)
   target_link_libraries(yac68k_mc68881_example PRIVATE yac68k::yac68k yac68k::mc68881)
   add_executable(yac68k_fastpages_savestate examples/fastpages_savestate.cpp)
   target_link_libraries(yac68k_fastpages_savestate PRIVATE yac68k::yac68k)
+  add_executable(yac68k_m68020_example examples/m68020.cpp)
+  target_link_libraries(yac68k_m68020_example PRIVATE yac68k::yac68k)
   add_executable(yac68k_m68010_paging examples/m68010_paging.cpp)
   target_link_libraries(yac68k_m68010_paging PRIVATE yac68k::yac68k)
 endif()
@@ -183,7 +189,8 @@ if(YAC68K_BUILD_TESTS)
   target_compile_definitions(yac68k_cpu_api_test PRIVATE YAC68K_TEST_HAS_68010=$<BOOL:${YAC68K_WITH_68010}>
                                                       YAC68K_TEST_HAS_68020=$<BOOL:${YAC68K_WITH_68020}>
                                                       YAC68K_TEST_HAS_68030=$<BOOL:${YAC68K_WITH_68030}>
-                                                      YAC68K_TEST_HAS_68040=$<BOOL:${YAC68K_WITH_68040}>)
+                                                      YAC68K_TEST_HAS_68040=$<BOOL:${YAC68K_WITH_68040}>
+                                                      YAC68K_TEST_HAS_68060=$<BOOL:${YAC68K_WITH_68060}>)
   if(YAC68K_WITH_68010)
     add_executable(yac68k_m68010_test tests/m68010_test.cpp)
     target_link_libraries(yac68k_m68010_test PRIVATE yac68k::yac68k)
@@ -211,6 +218,14 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68030_state_test tests/m68030/state_test.cpp)
     target_link_libraries(yac68k_m68030_state_test PRIVATE yac68k::yac68k)
     add_test(NAME m68030_state_test COMMAND yac68k_m68030_state_test)
+    # Saved and loaded after every step of random programs: CpuState, MmuState and Cache030State (M12.10)
+    add_executable(yac68k_m68030_saved_state_test tests/m68030/saved_state_test.cpp)
+    target_link_libraries(yac68k_m68030_saved_state_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_saved_state_test COMMAND yac68k_m68030_saved_state_test)
+    # Cpu::translate() against the reference model, the accesses of the core, and its own rules
+    add_executable(yac68k_m68030_translate_test tests/m68030/translate_test.cpp)
+    target_link_libraries(yac68k_m68030_translate_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_translate_test COMMAND yac68k_m68030_translate_test)
   endif()
   if(YAC68K_WITH_68040)
     # The MC68040 as a model: its opcode map against the 68030, MOVEC, reset, setModel(), frames, RTE, trace
@@ -227,6 +242,23 @@ if(YAC68K_BUILD_TESTS)
       add_executable(yac68k_m68040_fp_software_test tests/m68040/fp_software_test.cpp)
       target_link_libraries(yac68k_m68040_fp_software_test PRIVATE yac68k::yac68k yac68k::fpu_040 yac68k::mc68881)
       add_test(NAME m68040_fp_software_test COMMAND yac68k_m68040_fp_software_test)
+    endif()
+  endif()
+  if(YAC68K_WITH_68060)
+    # The MC68060 as a model, written from its manual alone: MOVEC, SR, reset, setModel(); frames, RTE, trace, interrupts
+    foreach(t registers_test exceptions_test)
+      add_executable(yac68k_m68060_${t} tests/m68060/${t}.cpp)
+      target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::yac68k)
+      if(YAC68K_WITH_68040)
+        target_link_libraries(yac68k_m68060_${t} PRIVATE yac68k::fpu_040) # M68040Fpu, to compare with a 68040
+      endif()
+      add_test(NAME m68060_${t} COMMAND yac68k_m68060_${t})
+    endforeach()
+    if(YAC68K_WITH_68040)
+      # A failed fetch of the 68040 that the 68060 tries again; CpuState::cacheDisabled
+      add_executable(yac68k_m68060_state_test tests/m68060/state_test.cpp)
+      target_link_libraries(yac68k_m68060_state_test PRIVATE yac68k::yac68k yac68k::fpu_040)
+      add_test(NAME m68060_state_test COMMAND yac68k_m68060_state_test)
     endif()
   endif()
   if(YAC68K_WITH_68020)
@@ -320,6 +352,10 @@ if(YAC68K_BUILD_TESTS)
     add_executable(yac68k_m68030_dcache_test tests/m68030/dcache_test.cpp)
     target_link_libraries(yac68k_m68030_dcache_test PRIVATE yac68k::yac68k)
     add_test(NAME m68030_dcache_test COMMAND yac68k_m68030_dcache_test)
+    # The fast path of translated accesses: random programs with and without it
+    add_executable(yac68k_m68030_fast_path_test tests/m68030/fast_path_test.cpp)
+    target_link_libraries(yac68k_m68030_fast_path_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68030_fast_path_test COMMAND yac68k_m68030_fast_path_test)
   endif()
   # The reference model of the MC68040's MMU against the manual. It has no code of the library
   # The reference model of the MMU of the MC68040 and the MC68060 against the manuals. It has no code of the library
@@ -337,6 +373,10 @@ if(YAC68K_BUILD_TESTS)
       target_link_libraries(yac68k_m68020_${t} PRIVATE yac68k::yac68k)
       add_test(NAME m68020_${t} COMMAND yac68k_m68020_${t})
     endforeach()
+    # The MC68020 with the library's own MC68881 / MC68882
+    add_executable(yac68k_m68020_fpu_test tests/m68020/fpu_test.cpp)
+    target_link_libraries(yac68k_m68020_fpu_test PRIVATE yac68k::yac68k yac68k::mc68881)
+    add_test(NAME m68020_fpu_test COMMAND yac68k_m68020_fpu_test)
   endif()
   if(YAC68K_WITH_68020 OR YAC68K_WITH_68030)
     # Every coprocessor instruction word with each effective address, on the 68020 and the 68030 in the build
@@ -345,6 +385,10 @@ if(YAC68K_BUILD_TESTS)
     add_test(NAME m68020_coprocessor_forms_test COMMAND yac68k_m68020_coprocessor_forms_test)
   endif()
   if(YAC68K_WITH_68040)
+    # The fast path of translated accesses: random programs with and without it
+    add_executable(yac68k_m68040_fast_path_test tests/m68040/fast_path_test.cpp)
+    target_link_libraries(yac68k_m68040_fast_path_test PRIVATE yac68k::yac68k yac68k::fpu_040)
+    add_test(NAME m68040_fast_path_test COMMAND yac68k_m68040_fast_path_test)
     # Access errors of the MC68040: frame $7, restart, write-backs, RTE (M13.8)
     add_executable(yac68k_m68040_access_error_test tests/m68040/access_error_test.cpp)
     target_link_libraries(yac68k_m68040_access_error_test PRIVATE yac68k::yac68k yac68k::fpu_040)
@@ -437,6 +481,10 @@ if(YAC68K_BUILD_TESTS)
   target_link_libraries(yac68k_bench PRIVATE yac68k::yac68k)
   add_executable(yac68k_fpu_bench tests/bench/fpu_bench.cpp)
   target_link_libraries(yac68k_fpu_bench PRIVATE yac68k::mc68881)
+  if(YAC68K_WITH_68030 OR YAC68K_WITH_68040)
+    add_executable(yac68k_mmu_bench tests/bench/mmu_bench.cpp)
+    target_link_libraries(yac68k_mmu_bench PRIVATE yac68k::yac68k yac68k::fpu_040)
+  endif()
 
   # SingleStepTests/m68000 (docs/testing.md). The runner (POSIX <dirent.h>) is built where that header exists; the test
   # is added only when the data directory (tests/sst/fetch.sh) is given, so that ctest does not report it as skipped.
@@ -473,6 +521,10 @@ if(YAC68K_BUILD_TESTS)
     add_test(NAME mc68881 COMMAND yac68k_mc68881_example)
     set_tests_properties(mc68881 PROPERTIES PASS_REGULAR_EXPRESSION "1\\.4142135623730950")
     add_test(NAME fastpages_savestate COMMAND yac68k_fastpages_savestate)
+    add_test(NAME m68020_example COMMAND yac68k_m68020_example)
+    if(YAC68K_WITH_68020)
+      set_tests_properties(m68020_example PROPERTIES PASS_REGULAR_EXPRESSION "cache on : d0=36")
+    endif()
     if(YAC68K_WITH_68010)
       add_test(NAME m68010_paging COMMAND yac68k_m68010_paging)
     endif()
@@ -481,11 +533,13 @@ if(YAC68K_BUILD_TESTS)
   if(YAC68K_COVERAGE)
     # Every test that executes instructions: those that link the core. Not opcode_test: it looks at the opcode tables
     # that the recorder replaces and executes invalid opcodes only. Not table_thread_test: the recorder constructs a
-    # Cpu before main(), and the test needs the first construction to happen in its threads.
+    # Cpu before main(), and the test needs the first construction to happen in its threads. Not the fast path tests:
+    # their random programs run into opcodes by chance, others after each change of the test.
     get_property(targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
     foreach(test ${targets})
       get_target_property(libraries ${test} LINK_LIBRARIES)
-      if(test MATCHES "^yac68k_.*(_test|_runner)$" AND NOT test MATCHES "^yac68k_(opcode|table_thread)_test$"
+      if(test MATCHES "^yac68k_.*(_test|_runner)$"
+         AND NOT test MATCHES "^yac68k_(opcode|table_thread|m680[34]0_fast_path)_test$"
          AND "yac68k::yac68k" IN_LIST libraries)
         target_sources(${test} PRIVATE tests/coverage/opcode_recorder.cpp)
         target_include_directories(${test} PRIVATE src) # the opcode tables (src/m68k_core.h)
