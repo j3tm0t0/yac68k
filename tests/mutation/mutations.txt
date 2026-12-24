@@ -4525,16 +4525,15 @@
 @ m68060/registers_test
 
 [MC68060: reset keeps BUSCR]
-- unit060_->buscr_ = unit060_->pcr_ = 0;
-- interruptHeld_ = true;
+- writeBuscr060(0);
+- unit060_->pcr_ = 0;
 + unit060_->pcr_ = 0;
-+ interruptHeld_ = true;
 @ m68060/registers_test
 
 [MC68060: an interrupt before the first instruction after reset]
-- unit060_->buscr_ = unit060_->pcr_ = 0;
+- unit060_->pcr_ = 0;
 - interruptHeld_ = true;
-+ unit060_->buscr_ = unit060_->pcr_ = 0;
++ unit060_->pcr_ = 0;
 @ m68060/exceptions_test
 
 [MC68060: an interrupt before a handler's first instruction]
@@ -4789,8 +4788,8 @@
 @ m68060/cache_test
 
 [MC68060 caches: MOVE16 to a precise page is buffered]
-- if (mode == Unit040::NONCACHABLE || locked040()) writePush040(fc);
-+ if (locked040()) writePush040(fc);
+- if (mode == Unit040::NONCACHABLE || locked040()) {
++ if (locked040()) {
 @ m68060/cache_test
 
 [MC68060 caches: a bus error of the write of MOVE16 is SBE]
@@ -5018,6 +5017,156 @@
 - m == Model::M68060;
 + m == Model::M68040;
 @ m68060/state_test
+
+# LOCK of BUSCR on the 68060 (M14.10): tests/m68060/lock_test
+
+[MC68060 BUSCR: MOVEC with L locks the bus at once]
+- else if (unit060_->lock_ != LOCK_ON) setLock060(LOCK_ARMED);
++ else if (unit060_->lock_ != LOCK_ON) setLock060(LOCK_ON);
+@ m68060/lock_test
+
+[MC68060 BUSCR: a MOVEC that clears L leaves the bus locked]
+- if (!(v & BUSCR_L)) setLock060(LOCK_NONE);
++ if (!(v & BUSCR_L)) unit060_->lock_ = LOCK_NONE;
+@ m68060/lock_test
+
+[MC68060 BUSCR: a MOVEC with L = 1 during the sequence locks the bus again]
+- else if (unit060_->lock_ != LOCK_ON) setLock060(LOCK_ARMED);
++ else setLock060(LOCK_ARMED);
+@ m68060/lock_test
+
+[MC68060 BUSCR: busLock() at every change of the state]
+- if (before != after && !busLocked_) bus_->busLock(after);
++ if (!busLocked_) bus_->busLock(after);
+@ m68060/lock_test
+
+[MC68060 BUSCR: the lock leaves the operands on the fast way]
+- lock060_ = state == LOCK_ARMED || state == LOCK_ON;
++ lock060_ = false;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the write with LE does not end the lock]
+- setLock060(LOCK_ENDED);
++ (void)0;
+@ m68060/lock_test
+
+[MC68060 BUSCR: any write ends the lock]
+- (unit060_->buscr_ & BUSCR_LE) && unit060_->lock_ == LOCK_ON
++ unit060_->lock_ == LOCK_ON
+@ m68060/lock_test
+
+[MC68060 BUSCR: the accesses of a table search take the lock]
+- if (MODEL == 6 && lock060_ && unit060_->lock_ == LOCK_ARMED && !inIack_) setLock060(LOCK_ON);
++ if (MODEL == 6 && lock060_ && unit060_->lock_ == LOCK_ARMED) setLock060(LOCK_ON);
+@ m68060/lock_test
+
+[MC68060 BUSCR: a read does not take the lock]
+- lockOperand060();
+- while (left > 0) {
+- if (MODEL == 6) unit().cycleAddr_ = pa;
++ while (left > 0) {
++ if (MODEL == 6) unit().cycleAddr_ = pa;
+@ m68060/lock_test
+
+[MC68060 BUSCR: a write does not take the lock]
+- lockOperand060();
+- while (left > 0) {
+- CycleClass c;
+- uint8_t* p = cyclePage(addr, fc, true, c);
++ while (left > 0) {
++ CycleClass c;
++ uint8_t* p = cyclePage(addr, fc, true, c);
+@ m68060/lock_test
+
+[MC68060 BUSCR: the write of TAS does not end the lock]
+- bus_->tasWrite(pa, v, fcData());
+- return lockWritten060();
++ bus_->tasWrite(pa, v, fcData());
++ return;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the read of MOVE16 does not take the lock]
+- u.fillCount_ = 0;
+- lockOperand060();
+- readLongs040(pa, fc, p, c);
++ u.fillCount_ = 0;
++ readLongs040(pa, fc, p, c);
+@ m68060/lock_test
+
+[MC68060 BUSCR: the write of MOVE16 does not end the lock]
+- writePush040(fc);
+- lockWritten060();
++ writePush040(fc);
+@ m68060/lock_test
+
+[MC68060 BUSCR: TAS and CAS end the lock of BUSCR]
+- if (u.lock_ == LOCK_ON) return;
++ if (false) return;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the read of TAS or CAS does not count as the first operand]
+- if (locked) u.lock_ = LOCK_ON;
++ (void)0;
+@ m68060/lock_test
+
+[MC68060 BUSCR: the update of U in a table search ends the lock]
+- const bool lock = !busLocked_ && !(MODEL == 6 && unit060_->lock_ == LOCK_ON);
++ const bool lock = !busLocked_;
+@ m68060/lock_test
+
+[MC68060 BUSCR: a locked read in a fast page does not call the Bus]
+- if (MODEL == 6 && locked040()) fast = false;
++ (void)0;
+@ m68060/lock_test
+
+[MC68060 BUSCR: a locked write in a fast page does not call the Bus]
+- if (locked040()) fast = false;
++ (void)0;
+@ m68060/lock_test
+
+[MC68060 BUSCR: an exception does not copy L and LE]
+- u.buscr_ = (u.buscr_ & (BUSCR_L | BUSCR_LE)) >> 1;
++ u.buscr_ &= ~(BUSCR_L | BUSCR_LE);
+@ m68060/lock_test
+
+[MC68060 BUSCR: an exception leaves the bus locked]
+- u.buscr_ = (u.buscr_ & (BUSCR_L | BUSCR_LE)) >> 1;
+- setLock060(LOCK_NONE);
++ u.buscr_ = (u.buscr_ & (BUSCR_L | BUSCR_LE)) >> 1;
++ u.lock_ = LOCK_NONE;
+@ m68060/lock_test
+
+[MC68060 BUSCR: SL and SLE stay when L and LE are 0]
+- if (MODEL == 6 && writeFaults_) restart060();
+- if (MODEL == 6 && unit060_->buscr_) exceptionBuscr060();
++ if (MODEL == 6 && writeFaults_) restart060();
++ if (MODEL == 6 && (unit060_->buscr_ & (BUSCR_L | BUSCR_LE))) exceptionBuscr060();
+@ m68060/lock_test
+
+[MC68060 BUSCR: an interrupt keeps L]
+- copState_ = COP_NONE;
+- if (MODEL == 6 && unit060_->buscr_) exceptionBuscr060();
++ copState_ = COP_NONE;
+@ m68060/lock_test
+
+[MC68060 BUSCR: an address error keeps L]
+- if (writeFaults_) restart060(); // the push of BSR or JSR (src/m68060_fault.inc)
+- if (unit060_->buscr_) exceptionBuscr060();
++ if (writeFaults_) restart060();
+@ m68060/lock_test
+
+[MC68060 BUSCR: an access error keeps L]
+- if (unit060_->buscr_) exceptionBuscr060(); // src/m68k_state.cpp
+- inGroup0_ = true;
++ inGroup0_ = true;
+@ m68060/lock_test
+
+[MC68060 BUSCR: reset leaves the bus locked]
+- writeBuscr060(0); // LOCK is negated (src/m68k_state.cpp)
++ unit060_->buscr_ = 0;
++ unit060_->lock_ = LOCK_NONE;
++ lock060_ = false;
+@ m68060/lock_test
 
 # The fast path of translated accesses of the 68030 (M12.6): tests/m68030/fast_path_test, with and without it
 

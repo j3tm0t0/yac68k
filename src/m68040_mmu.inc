@@ -144,7 +144,7 @@ template <int MODEL> uint32_t Core<MODEL>::searchTables040(uint32_t la, int fc, 
     } else if (!(d & mmu040::U)) {
         // A locked read-modify-write (UM40 3-21). In CAS2 the lock can be there already, if one of its operands took
         // the place of the other in the ATC
-        const bool lock = !busLocked_;
+        const bool lock = !busLocked_ && !(MODEL == 6 && unit060_->lock_ == LOCK_ON); // 68060: or BUSCR's
         if (lock) bus_->busLock(true);
         const bool ok = walkRead040(at, d, true) && tryWrite040(at, d | mmu040::U, 4, FC_SUPER_DATA, true);
         if (lock) bus_->busLock(false);
@@ -170,6 +170,7 @@ template <int MODEL> YAC68K_NOINLINE bool Core<MODEL>::tryRead040(uint32_t pa, u
 // The bus cycles of a part of an operand (1 to 4 bytes inside a page) at a physical address
 template <int MODEL> uint32_t Core<MODEL>::readPart040(uint32_t pa, int left, int fc, bool fast) {
     uint32_t v = 0;
+    lockOperand060();
     while (left > 0) {
         if (MODEL == 6) unit().cycleAddr_ = pa;
         CycleClass c;
@@ -226,6 +227,7 @@ uint32_t Core<MODEL>::readTranslated040(uint32_t addr, int size, int fc, bool fa
     // 68060: TAS and CAS translate once, before the lock (checkLocked040()); CAS2 has two operands
     if (!(MODEL == 6 && busLocked_ && addr == unit060_->lockedAddr_))
         if (const uint8_t why = locate040(addr, size, fc, busLocked_ || modified060(addr))) atcFault040(why);
+    if (MODEL == 6 && locked040()) fast = false; // a locked operand goes to the Bus, as those of CAS
     const Unit& u = unit();
     const int rest = size - u.firstPart_;
     const uint32_t v = readData040(u.physical_[0], u.firstPart_, fc, fast, u.mode_[0], allocate);

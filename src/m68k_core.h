@@ -509,6 +509,16 @@ public:
                !(undo040_ & UNDO_SYSTEM);
     }
     void writeBuffered060(uint32_t pa, uint32_t v, int left, int fc, bool fast);
+    // LOCK of BUSCR (src/m68k_state.cpp): asserted before the first bus cycle of an operand, after a line push and the
+    // table search; negated after the bus cycles of a write with LE set. Not by the accesses of a table search
+    // (inIack_)
+    void lockOperand060() {
+        if (MODEL == 6 && lock060_ && unit060_->lock_ == LOCK_ARMED && !inIack_) setLock060(LOCK_ON);
+    }
+    void lockWritten060() {
+        if (MODEL == 6 && lock060_ && (unit060_->buscr_ & BUSCR_LE) && unit060_->lock_ == LOCK_ON && !inIack_)
+            setLock060(LOCK_ENDED);
+    }
     void finishWrites060();
     void noteFetch060(bool atc);
     uint32_t faultStatus060() const;

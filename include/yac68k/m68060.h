@@ -65,6 +65,9 @@ private:
     template <int MODEL> friend class detail::Core;
     Mmu060Registers mmu_;
     uint32_t buscr_ = 0;
+    // The LOCK pin as BUSCR drives it: CpuCore::LOCK_NONE (L = 0), LOCK_ARMED (L is set, no operand since), LOCK_ON,
+    // LOCK_ENDED (the write with LE set is done, L is still set)
+    uint8_t lock_ = 0;
     uint32_t pcr_ = 0; // EDEBUG, DFP and ESS: the bits that can be written
     uint8_t revision_ = 0;
     // The ATCs, the caches and the operand in progress: detail::CacheUnit040. The bits of the fault status long word

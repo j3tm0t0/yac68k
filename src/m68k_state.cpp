@@ -643,9 +643,36 @@ bool CpuCore::setControl060Registers(const Control060Registers& r) {
     if (model_ != Model::M68060) return false;
     if ((r.buscr & ~BUSCR_BITS) != 0 || (r.pcr & ~(PCR060_ID | PCR060_BITS)) != 0) return false;
     if ((r.pcr & PCR060_ID) != (pcr060() & PCR060_ID)) return false; // identification and revision are the chip's
-    unit060_->buscr_ = r.buscr;
+    writeBuscr060(r.buscr);
     unit060_->pcr_ = r.pcr & PCR060_BITS;
     return true;
+}
+
+// LOCK of BUSCR (UM60 7-4, 7-5). Bus::busLock() hears of the changes of the pin; TAS and CAS (busLocked_) inside a
+// sequence of BUSCR keep it asserted, and their own lock ends it only after the sequence has ended (Core::lockBus())
+void CpuCore::setLock060(uint8_t state) {
+    M68060Unit& u = *unit060_;
+    const bool before = u.lock_ == LOCK_ON, after = state == LOCK_ON;
+    u.lock_ = state;
+    if (before != after && !busLocked_) bus_->busLock(after);
+    lock060_ = state == LOCK_ARMED || state == LOCK_ON;
+    updateSlow040();
+}
+
+// A write of BUSCR (MOVEC, setControl060Registers()). L = 1 arms LOCK for the next operand access unless it is
+// asserted, also after a sequence that LE has ended; L = 0 negates it (choices: 7-5 speaks only of "setting the L-bit")
+void CpuCore::writeBuscr060(uint32_t v) {
+    unit060_->buscr_ = v;
+    if (!(v & BUSCR_L)) setLock060(LOCK_NONE);
+    else if (unit060_->lock_ != LOCK_ON) setLock060(LOCK_ARMED);
+}
+
+// Every exception copies L to SL and LE to SLE, clears L and LE and negates LOCK (UM60 7-5), before its frame. SLE is a
+// copy, although Figure 7-5 gives it the opposite sense ("0 = LOCKE asserted")
+void CpuCore::exceptionBuscr060() {
+    M68060Unit& u = *unit060_;
+    u.buscr_ = (u.buscr_ & (BUSCR_L | BUSCR_LE)) >> 1;
+    setLock060(LOCK_NONE);
 }
 
 bool CpuCore::dirtyLines040() const {

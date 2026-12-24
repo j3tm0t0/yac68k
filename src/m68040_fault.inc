@@ -118,6 +118,7 @@ template <int MODEL> template <int S, bool FAST> uint32_t Core<MODEL>::readCycle
 
 // The last left bytes of an operand, at addr
 template <int MODEL> void Core<MODEL>::writeRest040(uint32_t addr, uint32_t v, int left, int fc, bool fast) {
+    lockOperand060();
     while (left > 0) {
         CycleClass c;
         uint8_t* p = cyclePage(addr, fc, true, c);
@@ -135,6 +136,7 @@ template <int MODEL> void Core<MODEL>::writeRest040(uint32_t addr, uint32_t v, i
         addr += (uint32_t)n;
         left -= n;
     }
+    lockWritten060();
 }
 
 // The same, but a bus error comes back here: false
@@ -217,7 +219,8 @@ template <int MODEL> uint32_t Core<MODEL>::tasTranslate040(uint32_t addr) {
 template <int MODEL> void Core<MODEL>::tasWrite040(uint32_t addr, uint32_t pa, uint8_t v) {
     if (MODEL == 6) {
         noteAccess040(addr, 1, v, fcData(), true);
-        return bus_->tasWrite(pa, v, fcData());
+        bus_->tasWrite(pa, v, fcData());
+        return lockWritten060();
     }
     if (YAC68K_SETJMP(iackAbort_)) {
         inIack_ = false;

@@ -9,6 +9,11 @@ the changes listed under "Unreleased".
 
 ## Unreleased
 
+- 68060 BUSCR: L locks the bus with `Bus::busLock()` from the next operand access to the end of the write after LE is
+  set, or until a MOVEC clears L; the locked operands go past the data cache and the store buffer. Every exception
+  copies L and LE to SL and SLE and ends the lock before its frame; an access error under L has LK in the fault status
+  long word. `sizeof(M68060Unit)` grows by 4 bytes, `sizeof(Cpu)` does not change ([README](README.md#cpu-model),
+  #195).
 - 68060 caches: 8 Kbytes each for instructions and data, with one dirty bit for a line, the bits of the CACR (NAD, NAI,
   DPI, FOC, FIC), CINV, CPUSH and MOVE16. A bus error on a push or on a write through the store buffer (ESB) is an
   access error after the instruction, with PBE or SBE. `Cpu::hasDirtyCacheLines()` covers the 68060, and `loadState()`

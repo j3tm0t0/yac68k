@@ -340,6 +340,11 @@ template <int MODEL> void Core<MODEL>::opBitField(uint16_t op) {
 
 template <int MODEL> void Core<MODEL>::lockBus(bool locked) {
     busLocked_ = locked;
+    if (MODEL == 6 && lock060_) { // LOCK of BUSCR (src/m68k_state.cpp): the read of TAS or CAS is an operand access
+        M68060Unit& u = *unit060_;
+        if (u.lock_ == LOCK_ON) return;
+        if (locked) u.lock_ = LOCK_ON;
+    }
     bus_->busLock(locked);
 }
 

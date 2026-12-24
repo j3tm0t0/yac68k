@@ -24,6 +24,7 @@ namespace detail {
 // were before the RTE (rte060()). While inGroup0_ is set it is a double fault: addressError() does not call this then
 template <int MODEL> void Core<MODEL>::addressError060(uint32_t addr) {
     if (writeFaults_) restart060(); // the push of BSR or JSR (src/m68060_fault.inc)
+    if (unit060_->buscr_) exceptionBuscr060(); // src/m68k_state.cpp
     const uint16_t old = getSR();
     inGroup0_ = true; // a bus error from here on halts
     faultTiming020(3);
@@ -75,6 +76,9 @@ template <int MODEL> void Core<MODEL>::powerOn060() {
     unit060_->clearCaches();
     updateTranslate060();
     unit060_->buscr_ = unit060_->pcr_ = 0;
+    unit060_->lock_ = LOCK_NONE;
+    lock060_ = false;
+    updateSlow040();
 }
 
 // Reset (UM60 8-14 to 8-16, Figure 8-5; 4-4, 7-5): TC, BUSCR and the PCR's bits are cleared, and the E bits of the four
@@ -88,7 +92,8 @@ template <int MODEL> void Core<MODEL>::reset060() {
     m.dtt0 &= ~(uint32_t)TT040_E;
     m.dtt1 &= ~(uint32_t)TT040_E;
     updateTranslate060();
-    unit060_->buscr_ = unit060_->pcr_ = 0;
+    writeBuscr060(0); // LOCK is negated (src/m68k_state.cpp)
+    unit060_->pcr_ = 0;
     interruptHeld_ = true; // reset() updates attention_
 }
 

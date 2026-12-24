@@ -7,6 +7,7 @@
 // - One dirty bit for a line (all four D bits here), so a push always writes 16 bytes
 // - A write-through access that hits a dirty line, also a read, pushes it first (cleanLine060())
 // - TAS and CAS push their line before the lock (checkLocked040()), and BUSCR.L works as the lock of these instructions
+//   (the LOCK pin of BUSCR: CpuCore::setLock060(), src/m68k_state.cpp)
 // - NAD and NAI: a miss makes no line. FOC and FIC: half a cache (cacheSet040())
 // - Table searches go past the data cache
 // - A push that fails does not stop the instruction, and the store buffer (src/m68060_fault.inc)
@@ -542,6 +543,7 @@ template <int MODEL> void Core<MODEL>::copyLine040(uint32_t from, uint32_t to) {
         CycleClass c;
         const uint8_t* p = cyclePage(pa, fc, false, c);
         u.fillCount_ = 0;
+        lockOperand060(); // src/m68k_core.h
         readLongs040(pa, fc, p, c);
         u.access_.why = 0;
     }

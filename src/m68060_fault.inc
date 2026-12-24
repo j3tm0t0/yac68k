@@ -98,6 +98,7 @@ template <int MODEL> void Core<MODEL>::writeSlow060(uint32_t addr, uint32_t v, i
     noteAccess040(addr, size, v, fc, true);
     if (!busLocked_ || addr != unit060_->lockedAddr_) // of TAS and CAS checkLocked040() has done it
         if (const uint8_t why = locate040(addr, size, fc, true)) atcFault040(why);
+    if (locked040()) fast = false; // a locked operand goes to the Bus, as those of CAS
     const M68060Unit& u = *unit060_;
     const int rest = size - u.firstPart_;
     writeData040(u.physical_[0], v >> (8 * rest), u.firstPart_, fc, fast, u.mode_[0]);
@@ -155,8 +156,11 @@ template <int MODEL> void Core<MODEL>::latePush060() {
 template <int MODEL> void Core<MODEL>::moveLine060(int fc, uint8_t mode) {
     M68060Unit& u = *unit060_;
     u.access_.why = Unit040::LINE;
-    if (mode == Unit040::NONCACHABLE || locked040()) writePush040(fc);
-    else if (!pushCycles040(fc)) lose060(faultStatus060() | FSLW_PBE, u.access_.addr);
+    if (mode == Unit040::NONCACHABLE || locked040()) {
+        lockOperand060();
+        writePush040(fc);
+        lockWritten060();
+    } else if (!pushCycles040(fc)) lose060(faultStatus060() | FSLW_PBE, u.access_.addr);
     u.access_.why = 0;
 }
 
@@ -225,6 +229,7 @@ template <int MODEL> uint32_t Core<MODEL>::faultStatus060() const {
 
 // Frame $4 with vector 2 (UM60 8-21), and the handler
 template <int MODEL> void Core<MODEL>::accessError060(uint32_t pc, uint32_t addr, uint32_t fslw) {
+    if (unit060_->buscr_) exceptionBuscr060(); // src/m68k_state.cpp
     inGroup0_ = true; // another bus error from here on halts
     faultTiming020(2);
     faultPcSet_ = faultNotInstr_ = false;
