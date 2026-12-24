@@ -549,7 +549,7 @@ bool start040(m68k::Cpu& cpu) {
     there is any. A device, or your program, that uses the memory directly calls `Cpu::cacheSnoopRead()` before it
     reads and `Cpu::cacheSnoopWrite()` before it writes, with the physical address and the length. Or
     `Cpu::setCacheDisabled(true)`, the CDIS input, from the start: no cache effects, and faster; set later, it leaves
-    dirty lines behind.
+    dirty lines behind. A change of the model keeps it between the 68020 and the 68040.
   - The cache inhibit input (TCI) is `BusClass::cacheInhibit` or `Bus::cacheInhibit()`, asked once before a line fill.
   - A `Cpu` that becomes a 68040 has empty caches; a reset leaves the contents (UM40 4-5).
 
@@ -581,7 +581,8 @@ bool start040(m68k::Cpu& cpu) {
     words with function code 5, and cost no cycles; a range that goes past $FFFFFFFF ends there. `busError()` may be
     called in these writes. The function then returns false: that data stays in its line, no line becomes invalid, and
     the device must not write. But in the callback of an access whose bus errors the CPU catches itself, as most
-    writes of the 68040, the function does not return, and that access ends with the bus error.
+    writes of the 68040, the function does not return, and that access ends with the bus error; so hold no locks or
+    objects with destructors there ([Bus errors](#bus-errors)).
 - PFLUSH and PTEST (PRM 6-35, 6-70). Both fetch the next words again, as MOVEC to an MMU register. Choices:
   - With DFC 0, 3, 4 or 7 PTEST and the forms of PFLUSH with An do nothing.
   - PTEST with a matching transparent translation register sets T and R in the MMUSR and flushes the entry of the
@@ -810,7 +811,8 @@ and the internal state needed to continue exactly (pending level 7 interrupt, ST
 - The fast page tables and the Bus pointer are not part of the state. Neither are the MMU registers of the 68030 and the
   68040, and a 68040 state loads only into a `Cpu` that has its two objects ([CPU model](#cpu-model)).
 - **The caches of the 68040 are not in the state yet** (#170). Data in dirty lines, which is not in memory, is lost if
-  you save the CPU and the memory while `hasDirtyCacheLines()` is true. `loadState()` leaves the caches of a `Cpu`
+  you save the CPU and the memory while `hasDirtyCacheLines()` is true: call `cacheSnoopRead(0, 0xffffffff)` before
+  you save them, which writes it to memory unless there is a bus error. `loadState()` leaves the caches of a `Cpu`
   that is a 68040 as they are, with lines from after the state was saved: change to another model first
   (`setModel(m68k::Model::M68000)`), then `loadState()` starts with empty caches. For states that can be saved at any
   time, the pages of the program have to be write-through or noncachable, or the data cache off from the start:
