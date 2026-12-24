@@ -218,17 +218,18 @@ struct MmuRegisters {
 // The whole CPU state (Cpu::saveState() / loadState()): the registers, the model and the internal state needed to
 // continue exactly. Use it outside step() / run() / reset(). The fast page tables and the Bus are not included.
 // The byte layout in a file is up to the user (writing the struct as raw memory depends on the compiler).
-// VERSION changes when fields are added or their meaning changes. loadState() accepts VERSION and 4 (1.0.0); to load
-// an older state, convert it to 4 first:
+// VERSION changes when fields are added or their meaning changes. loadState() accepts 4 (1.0.0), 5 (1.1.0) and
+// VERSION; to load an older state, convert it to 4 first:
 // - Version 1 to 2: version 1 had, while stopped (by STOP), the two words at pc in ird and irc. Version 2 has the
 //   STOP opcode (0x4E72) and its immediate, the two words at pc - 4. If stopped, load ird and irc from the words at
 //   pc - 4 and pc - 2; otherwise nothing changes.
 // - Version 2 to 3: version 3 adds model. Set model to Model::M68000 (the only model before version 3).
 // - Version 3 to 4: version 4 adds vbr, sfc and dfc. Set them to 0.
-// Then set version to 4. A version 4 state is a 68000 or 68010 one; the fields that 5 adds are taken as 0.
+// Then set version to 4. A version 4 state is a 68000 or 68010 one, a version 5 state one of these, a 68020 or a
+// 68EC020; the fields that later versions add are taken as 0.
 struct CpuState {
-    static constexpr uint32_t VERSION = 5;
-    uint32_t version; // saveState() writes VERSION; loadState() accepts 4 and 5
+    static constexpr uint32_t VERSION = 6;
+    uint32_t version; // saveState() writes VERSION; loadState() accepts 4, 5 and 6
     Model model;      // loadState() switches the Cpu to this model, or returns false if the build does not have it
     uint32_t d[8];
     uint32_t a[8];       // a[7] is the active SP (SSP if sflag, else USP)
@@ -283,7 +284,7 @@ struct CpuState {
     bool loopActive;
     uint16_t loopOp;
     uint64_t loopStart;
-    // Also version 5, the 68040: a long word of the instruction stream whose fetch had a bus error that has not been taken
+    // Version 6, the 68040: a long word of the instruction stream whose fetch had a bus error that has not been taken
     // yet (README, "CPU model"): the address (a multiple of 4) | 1 | FC2 << 1, or 0.
     // loadState() takes it for every model: on another one the next step fetches the instruction again and clears it
     uint32_t failedFetch;

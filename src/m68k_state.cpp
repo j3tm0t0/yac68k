@@ -354,10 +354,9 @@ bool CpuCore::validState(const CpuState& s) {
     if (s.model == Model::M68040 && s.caar != 0) return false;
     // Bit 0 is set in every value but 0, bits 31-2 are those of the opcode or of the word after it; after a double fault,
     // of any word of the instruction. Another model has it after a change from the 68040, until its next step
-    if (s.failedFetch != 0) {
-        if (!(s.failedFetch & 1) || (!s.halted && !prefetched(s.failedFetch, s.pc))) return false;
-    } else if (s.failedFetchAtc) {
-        return false;
+    if (s.version >= 6) {
+        if (s.failedFetch != 0 && (!(s.failedFetch & 1) || (!s.halted && !prefetched(s.failedFetch, s.pc)))) return false;
+        if (s.failedFetch == 0 && s.failedFetchAtc) return false;
     }
     if (!m68020 && (s.t0flag || s.mflag || (s.otherSsp | s.cacr | s.caar) != 0)) return false; // 68020 and later
     if (!m68020 && (s.holdValid || (s.holdAddr | s.holdData | s.overlap) != 0)) return false;
@@ -448,8 +447,8 @@ void CpuCore::assignState(const CpuState& s) {
     copFormat_ = v5 ? s.copFormat : 0;
     copPc_ = v5 ? s.copPc : 0;
     copEa_ = v5 ? s.copEa : 0;
-    failedFetch_ = v5 ? s.failedFetch : 0;
-    failedFetchAtc_ = v5 && s.failedFetchAtc;
+    failedFetch_ = s.version >= 6 ? s.failedFetch : 0; // nor has version 5 this
+    failedFetchAtc_ = s.version >= 6 && s.failedFetchAtc;
     updateSlow040();
     updateAttention();
     // model_ and addrMask_ are set by Cpu, which constructs the core of that model
