@@ -10,7 +10,7 @@
 // - PMOVE (A2) to TC, CRP, SRP and TT1 with FD = 0 (the ATC flushed) or 1 (kept), and PMOVE of TC, CRP, SRP, TT0, TT1
 //   to memory (the values the model holds, CRP / SRP high long word first; PRM 6-47 to 6-50);
 // - PMOVE of a TC with E = 1 that is not valid, or of a root pointer with DT = 0: the MMU configuration exception
-//   (vector 56, frame $2 with the PC of the next instruction and the address of the PMOVE, UM30 9-62), the TC
+//   (vector 56, frame $2 with the PC of the next instruction and the address of the PMOVE, UM30 8-21, 8-22), the TC
 //   loaded with E cleared; the run ends there (the manual does not define searches with such a TC).
 // After each step the ATC of the core is compared with the model's by PTEST level 0 of every page and function code
 // the run uses (PTEST does not alter the ATC, UM30 9-64, PRM 6-63), and the descriptors in memory (U and M written)
@@ -82,7 +82,9 @@ public:
     int walkAccesses = 0, failAt = -1;
 
     void access(uint32_t a, int n, bool write, uint32_t v, int fc) {
-        if (fc == 6 && !write && !locked) return; // the program
+        // The program: the instruction and the words after it, and the handlers (NOPs)
+        const bool code = (a >= CODE && a < CODE + 0x40) || (a >= HANDLERS && a < HANDLERS + 0x200);
+        if (fc == 6 && !write && !locked && code) return;
         const bool walk = locked && fc == 5 && n == 4;
         const bool fail = walk && walkAccesses++ == failAt;
         calls.push_back(Call{a, fail && !write ? 0 : v, write, fc, n, locked});
@@ -420,8 +422,9 @@ void oneRun(uint64_t seed) {
                     printCalls("model", wantCalls);
                 }
             }
-            // The other calls: on a fault only those of the exception (FC 5 in the low memory: the frame and the
-            // vector), otherwise exactly one data call at the physical address (with D2 for a write)
+            // The other calls: on a fault only those of the exception (FC 5: the writes of the frame, at most 92
+            // bytes below the SSP, and the read of vector 2), otherwise exactly one data call at the physical address
+            // (with D2 for a write)
             std::vector<Call> other;
             for (const Call& c : bus.calls)
                 if (c.size != 0 && !c.locked) other.push_back(c);
@@ -429,7 +432,7 @@ void oneRun(uint64_t seed) {
                 counts.movesFaults++;
                 if (g.pc != handler(2)) fail(seed, step, op, "no bus error");
                 for (const Call& c : other)
-                    if (c.fc != 5 || c.address >= LOW) {
+                    if (c.fc != 5 || (c.write ? c.address < STACK - 92 || c.address >= STACK : c.address != 8)) {
                         fail(seed, step, op, "a data call despite the fault");
                         break;
                     }
@@ -544,7 +547,8 @@ void oneRun(uint64_t seed) {
             counts.pmoveKeep += keep;
             if (config) {
                 counts.configs++;
-                // Vector 56, frame $2: SR, PC of the next instruction, $20E0, the address of the PMOVE (UM30 9-62)
+                // Vector 56, frame $2: SR, PC of the next instruction, $20E0, the address of the PMOVE
+                // (UM30 8-21, 8-22)
                 if (g.pc != handler(56)) fail(seed, step, op, "no configuration exception");
                 else {
                     const uint32_t f = g.ssp;
