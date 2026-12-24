@@ -1656,18 +1656,6 @@
 + }
 @ m68040/mmu_test
 
-[MC68040 MMU: the reads of CAS are reads]
-- locate040(addr, size, fc, busLocked_)
-+ locate040(addr, size, fc, false)
-@ m68040/mmu_test
-
-[MC68040 MMU: the read of TAS is a read]
-- if (const uint8_t why = locate040(addr, 1, fcData(), true)) atcFault040(why);
-- return unit040_->physical_[0];
-+ if (const uint8_t why = locate040(addr, 1, fcData(), false)) atcFault040(why);
-+ return unit040_->physical_[0];
-@ m68040/mmu_test
-
 [MC68040 MMU: FSAVE looks at its first page only]
 - if (i > 0 && !(((a - 1) ^ (a + 3)) & page)) continue;
 + if (i > 0) continue;
@@ -1693,4 +1681,37 @@
 
 [MC68040 MMU: loadState() forgets that a fetch had an ATC fault]
 - failedFetchAtc_ = v5 && s.failedFetchAtc;
+@ m68040/mmu_test
+
+[MC68040 MMU: the pages of TAS, CAS and CAS2 are checked for a read]
+- if (const uint8_t why = locate040(addr, size, fcData(), true)) atcFault040(why | M68040Unit::LOCKED);
++ if (const uint8_t why = locate040(addr, size, fcData(), false)) atcFault040(why | M68040Unit::LOCKED);
+@ m68040/mmu_test
+
+[MC68040 MMU: no LK in the frame of TAS, CAS and CAS2]
+- atcFault040(why | M68040Unit::LOCKED);
++ atcFault040(why);
+@ m68040/mmu_test
+
+[MC68040 MMU: CAS2 reads the first operand before it looks at the second]
+- checkLocked040(a2, S);
+@ m68040/mmu_test
+
+[MC68040 MMU: a bus error replaces the exception of the last word of a page]
+- if (MODEL == 4 && failedFetchAtc_) needWord040(failedFetch_);
++ if (MODEL == 4 && failedFetch_) needWord040(failedFetch_);
+@ m68040/mmu_test
+
+[MC68040 MMU: ILLEGAL at the end of a page]
+- pageEnd040();
+- exception(4, pc_, 4);
++ exception(4, pc_, 4);
+@ m68040/mmu_test
+
+[MC68040 MMU: FSIN at the end of a page]
+- if (c.transfer == fpu::kUnimplemented) pageEnd040();
+@ m68040/mmu_test
+
+[MC68040 MMU: CHK.W at the end of a page]
+- if (v > bound || v < 0) pageEnd040();
 @ m68040/mmu_test
