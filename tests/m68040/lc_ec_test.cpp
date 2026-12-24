@@ -6,7 +6,7 @@
 // - PRM: M68000 Family Programmer's Reference Manual: section 5 (FP instructions), 6-22, 6-23 (MOVEC), 6-37, 6-72
 //   (PFLUSH, PTEST on the MC68EC040), B-7 (frame $4)
 //
-// "Choice" marks what the manuals leave open (README, "CPU model"). Every command word against the MC68040 is in
+// "Choice" marks what the manuals leave open (README, "MC68040"). Every command word against the MC68040 is in
 // fpu_core_test.cpp.
 #include <stdio.h>
 #include <string.h>

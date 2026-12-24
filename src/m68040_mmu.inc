@@ -87,7 +87,7 @@ template <int MODEL> uint32_t Core<MODEL>::loadAtc040(int i, uint32_t la, int fc
 // two entries for one address: a new one is made only if there is none
 template <int MODEL> YAC68K_HOT int Core<MODEL>::knownEntry040(uint32_t la, int fc, uint8_t need) {
     M68040Unit& u = *unit040_;
-    const int unit = (fc & 3) - 1, shift = u.mmu_.tc & 0x4000 ? 13 : 12, set = (int)(la >> shift) & 15;
+    const int unit = (fc & 3) - 1, shift = u.tc_ & 0x4000 ? 13 : 12, set = (int)(la >> shift) & 15;
     const uint32_t key = atcTag040(la, fc);
     int i = set * 4 + u.way_[unit][set];
     if (u.atcTag_[unit][i] != key) {
@@ -106,7 +106,7 @@ template <int MODEL> void Core<MODEL>::learnEntry040(int i, uint32_t la, int fc)
     const int unit = (fc & 3) - 1;
     const uint32_t d = u.atcData_[unit][i];
     uint8_t known = 0;
-    if ((u.mmu_.tc & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
+    if ((u.tc_ & TC040_E) && !matchTtr040(la, fc) && !xlatOff_) {
         known = M68040Unit::KNOWN_READ;
         if ((d & (mmu040::M | mmu040::W)) == mmu040::M) known |= M68040Unit::KNOWN_WRITE;
         const uint32_t pa = d & (0u - pageSize040());
