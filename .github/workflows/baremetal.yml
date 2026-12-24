@@ -2,7 +2,7 @@ name: Bare metal
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release-*'] # release-*: docs/release.md, "From a release branch"
   pull_request:
 
 permissions:

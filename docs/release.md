@@ -14,7 +14,7 @@ How to release a version. The version rules are in [compatibility.md](compatibil
      `--check`, which makes no mutation and only warns about entries that no longer fit the source.
 3. Merge it when CI and the reviews pass.
 4. Wait until `ci-ok` and `baremetal-ok` have passed on the merge commit on `main`. Pushing a tag does not run CI: the
-   workflows run only for pull requests and pushes to `main`.
+   workflows run only for pull requests and pushes to `main` and to `release-*` branches.
 5. In an empty directory, build a small program with `FetchContent` and `GIT_TAG <the merge commit>`, as in the
    README.
 6. Tag the merge commit and push the tag:
@@ -29,11 +29,13 @@ How to release a version. The version rules are in [compatibility.md](compatibil
 
 ### From a release branch
 
-When `main` already has changes that should not be in the version, the version can be released from a branch made
-from an earlier commit of `main`. The pull request of step 2 is then opened from that branch, and steps 3 to 6 change:
+When `main` already has changes that should not be in the version, the version can be released from a branch named
+`release-<MAJOR.MINOR>`, made from an earlier commit of `main`. The pull request of step 2 is then opened from that
+branch, and steps 3 to 6 change:
 
-- The tag goes on the head of the branch, after `ci-ok` and `baremetal-ok` have passed on that head in the pull
-  request, and after the full mutation run of step 2 has ended with `PASS` on the same `src/`, `include/` and `tests/`.
+- The tag goes on the head of the branch, after `ci-ok` and `baremetal-ok` have passed on that head in the run for the
+  push to the branch, and after the full mutation run of step 2 has ended with `PASS` on the same `src/`, `include/`
+  and `tests/`. The run for the pull request is not enough: it checks the head merged with the `main` of that time.
   Step 5 uses that head as `GIT_TAG`.
 - The branch is merged into `main` after the tag. The changelog entries of what `main` had and the version does not
   stay under "Unreleased", above the heading of the version.
