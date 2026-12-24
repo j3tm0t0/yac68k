@@ -50,19 +50,13 @@ template <int MODEL> void Core<MODEL>::movec060(uint16_t op) {
 }
 
 // The line F words of the 68060 that are privileged (UM60 8-9, 8.2.5): PFLUSH $F500-$F51F, PLPAW $F588-$F58F, PLPAR
-// $F5C8-$F5CF, CINV and CPUSH with a scope (bits 4-3) other than 00, and FSAVE (control alterable or -(An)) and
-// FRESTORE (control or (An)+; D-14, D-15). Every other line F word is the line F exception: PTEST, which UM60 8-9 gives
-// as the example (11-4 calls it an illegal instruction: 8-9 defines the two exceptions, a choice), and CINV and CPUSH
-// with the scope 00 (D-12: "illegal instruction trap"; the same choice). LPSTOP, MOVE16 and the FP instructions are
-// not there yet (#187, #194, #190)
+// $F5C8-$F5CF, and CINV and CPUSH with a scope (bits 4-3) other than 00. The FP instructions, FSAVE and FRESTORE are
+// in decodeFp060(). Every other line F word but LPSTOP is the line F exception: PTEST, which UM60 8-9 gives as the
+// example (11-4 calls it an illegal instruction: 8-9 defines the two exceptions, a choice), and CINV and CPUSH with the
+// scope 00 (D-12: "illegal instruction trap"; the same choice). MOVE16 is not there yet (#194)
 template <int MODEL> bool Core<MODEL>::privileged060(uint16_t op) {
     if ((op & 0xffe0) == 0xf500 || (op & 0xffb8) == 0xf588) return true;
-    if ((op & 0xff00) == 0xf400) return (op & 0x18) != 0;
-    const int mode = (op >> 3) & 7, reg = op & 7;
-    const bool alterable = mode == 2 || mode == 5 || mode == 6 || (mode == 7 && reg <= 1); // control alterable
-    if ((op & 0xffc0) == 0xf300) return alterable || mode == 4;                          // FSAVE
-    if ((op & 0xffc0) == 0xf340) return alterable || mode == 3 || (mode == 7 && (reg == 2 || reg == 3)); // FRESTORE
-    return false;
+    return (op & 0xff00) == 0xf400 && (op & 0x18) != 0;
 }
 
 // The privileged line F instructions. The others do nothing yet: in supervisor mode the line F exception

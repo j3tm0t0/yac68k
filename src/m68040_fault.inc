@@ -56,6 +56,7 @@ template <int MODEL> void Core<MODEL>::rememberSystem040(uint32_t pc) {
 template <int MODEL> void Core<MODEL>::undoInstr040() {
     Unit& u = unit();
     if (hasFp040() && fpu040_->undo_) undoFp040(); // src/m68040_fp.inc
+    if (MODEL == 6) fpUndo060();                   // src/m68060_fp.inc
     if (undo040_ & UNDO_SYSTEM) {
         const uint16_t sr = u.undoSr_;
         tflag_ = (sr & 0x8000) != 0;

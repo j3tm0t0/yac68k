@@ -77,9 +77,9 @@ cd build && ctest
   MOVEC, MOVES and BKPT (46,002 opcodes), and the 4-word frame and 38 cycles (UM Table 9-19) for the others. In a build
   with the 68020, 68030, 68040 or 68060 it compares their tables with `kLaterForms` in `tests/opcode_map.h`: what each
   model adds or does not have, written from the PRM and the User's Manuals with the page of each form (50,003, 49,663,
-  47,978 and 47,686 instructions; the 68060's FP instructions but FSAVE and FRESTORE are `PENDING`). An instruction must
-  not have the illegal instruction, line A or line F handler, every other opcode must have the one of its line. A form
-  the core does not have yet is marked `PENDING` there (line F until it comes); whoever adds it removes the mark. The
+  47,978 and 47,939 instructions). An instruction must not have the illegal instruction, line A or line F handler,
+  every other opcode must have the one of its line. A form the core does not have yet is marked `PENDING` there (line
+  F until it comes); whoever adds it removes the mark. The
   68030's words of coprocessor ID 0 that are no PMMU instruction are `PRIVILEGED`: a privilege violation in user mode.
 - `sweep_test` (with the 68010 to 68040): every opcode of the 68000's forms (`tests/opcode_map.h`) on each of these
   models in the build, with four sets of operands (three in supervisor mode, one in user mode), compared with a 68000 in
@@ -312,6 +312,9 @@ cd build && ctest
 - `fpu_060_test`: the same for the FPU of the MC68060 (`src/fpu_060.cpp`), written from the M68060 User's Manual.
   `tests/fpu_060_model.h` uses the arithmetic of the other model; the two choices that a test on a chip may change are
   one function each there. State frames and changes of tasks are included.
+- `m68060_fpu_core_test` (with `YAC68K_WITH_68060`): the same as `m68040_fpu_core_test` for the MC68060, against
+  `tests/m68060/fpu_core_model.h`: also vector 60, the FPU disabled by PCR.DFP (frame $4) and the state frames of three
+  long words. `tests/m68040/fpu_core_tools.h` has the bus and the random operands for both.
 - `fpu_oracle_test`: the same arithmetic, 5 million generated cases against [GNU MPFR](https://www.mpfr.org/) and, on
   x86-64, those that are comparable also against the x87 FPU. Added only with `-DYAC68K_FPU_ORACLE=ON`; needs MPFR 4.1
   (LGPL), which nothing else uses. Many operands are next to the hard places: table entries and the midpoints between
