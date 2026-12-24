@@ -830,6 +830,13 @@ const Case kCases[] = {
 const Case kFixed[] = {
     {"MOVE.L (d16,PC),D1", 2, {0x223a, 0x0100}, 1, {{'r', 4, CODE + 0x102, 0, false}}},
     {"MOVE.B (d8,PC,D0.W),D1", 2, {0x123b, 0x0010}, 1, {{'r', 1, CODE + 0x52, 0, false}}},
+    {"BFEXTU (d16,PC){7:16},D1", 3, {0xe9fa, 0x11d0, 0x0100}, 2,
+     {{'r', 2, CODE + 0x104, 0, false}, {'r', 1, CODE + 0x106, 0, false}}},
+    {"CMPI.L #2,(d16,PC)", 4, {0x0cba, 0, 2, 0x0100}, 1, {{'r', 4, CODE + 0x106, 0, false}}},
+    {"CMP2.W (d16,PC),D1", 3, {0x02fa, 0x1000, 0x0100}, 2,
+     {{'r', 2, CODE + 0x104, 0, false}, {'r', 2, CODE + 0x106, 0, false}}},
+    {"MOVE.L ([d16,PC]),D1", 3, {0x223b, 0x0161, 0x0100}, 2,
+     {{'r', 4, CODE + 0x102, 0, false}, {'r', 4, 0x4e714e71, 0, false}}},
     {"MOVEM.L (d16,PC),D0-D1", 3, {0x4cfa, 3, 0x0100}, 2,
      {{'r', 4, CODE + 0x104, 0, false}, {'r', 4, CODE + 0x108, 0, false}}},
     {"MOVEM.L (d8,A0,D0.W),D0/A0", 3, {0x4cf0, 0x0101, 0x0010}, 2,
@@ -1114,10 +1121,12 @@ void testInterrupts() {
     }
     // The request stays while its stacking fails: the interrupt is taken after the RTE; but one of level 7 that came
     // with mask 7, for which the RTE makes no new edge, at once in the handler (a choice)
-    for (int nested = 0; nested < 2; nested++) {
-        title = nested ? "a held interrupt of level 7 at mask 7" : "a held interrupt of level 7 at mask 0";
+    for (int k = 0; k < 3; k++) {
+        const bool nested = k == 2;
+        title = k == 0 ? "a held interrupt of level 4" : nested ? "a held interrupt of level 7 at mask 7"
+                                                                : "a held interrupt of level 7 at mask 0";
         sr0 = nested ? 0x2700 : 0x2000;
-        irq = 7;
+        irq = k == 0 ? 4 : 7;
         start();
         mem.failAt = 0;
         raise();
@@ -1129,7 +1138,7 @@ void testInterrupts() {
             check("PC after a step in the handler", r.pc, nested ? handler(31) : CODE);
             if (!nested) cpu.step();
             cpu.getRegisters(r);
-            check("PC", r.pc, handler(31));
+            check("PC", r.pc, handler(24 + irq));
             check("SSP", r.ssp, (nested ? SSP - FRAME : SSP) - 8);
             check("stacked PC", mem.get(r.ssp + 2, 4), nested ? handler(2) : CODE);
         }
@@ -1387,6 +1396,48 @@ void testWaitingFetch() {
         cpu.reset();
     }
     mem.undo();
+    // STOP with a failed fetch behind it: it stops, an interrupt ends it, and the word is needed after the RTE
+    for (int change = 0; change < 2; change++) {
+        title = change ? "STOP before a failed fetch, then setModel()" : "STOP before a failed fetch";
+        words[0] = 0x7255;
+        pc0 = CODE - 4;
+        const Poke p[] = {{CODE - 4, 4, 0x4e722000}, {handler(28), 2, RTE}};
+        pokes = p;
+        nPokes = 2;
+        start();
+        nPokes = 0;
+        pc0 = CODE;
+        mem.badCode = CODE;
+        cpu.step();
+        cpu.step();
+        expect("not stopped", cpu.stopped());
+        if (change) {
+            mem.badCode = 0;
+            expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
+            cpu.step();
+            expect("not stopped after setModel()", cpu.stopped());
+        }
+        cpu.setIPL(4);
+        cpu.step();
+        cpu.setIPL(0);
+        cpu.getRegisters(s.r);
+        check("PC", s.r.pc, handler(28));
+        check("stacked PC", mem.get(s.r.ssp + 2, 4), CODE);
+        cpu.step();
+        getState(s);
+        check("PC after the RTE", s.r.pc, CODE);
+        cpu.step();
+        if (change) {
+            cpu.getRegisters(s.r);
+            check("PC", s.r.pc, CODE + 2);
+            check("D1", s.r.d[1], 0x55);
+            expect("setModel() refused", cpu.setModel(m68k::Model::M68040));
+            cpu.reset();
+        } else {
+            checkFetchFrame(s, CODE);
+        }
+        mem.undo();
+    }
     title = "loadState() with failedFetch";
     static m68k::CpuState st;
     cpu.saveState(st);
@@ -1395,6 +1446,27 @@ void testWaitingFetch() {
     expect("a value without bit 0 accepted", !cpu.loadState(st));
     st.failedFetch = 0x5001;
     expect("a value with bit 0 refused", cpu.loadState(st));
+    // Another model accepts it, as after a change from the 68040, and it changes nothing there
+    expect("setModel() refused", cpu.setModel(m68k::Model::M68000));
+    mem.undo();
+    mem.put(CODE, 2, 0x7255);
+    cpu.getRegisters(s.r);
+    s.r.sr = 0x2700;
+    s.r.ssp = SSP;
+    s.r.pc = CODE - 2;
+    s.r.prefetch[0] = NOP;
+    s.r.prefetch[1] = 0x7255;
+    cpu.setRegisters(s.r);
+    cpu.saveState(st);
+    st.failedFetch = (CODE - 4) | 3;
+    expect("a value for the 68000 refused", cpu.loadState(st));
+    cpu.step();
+    cpu.step();
+    cpu.getRegisters(s.r);
+    check("PC of the 68000", s.r.pc, CODE + 2);
+    check("D1 of the 68000", s.r.d[1], 0x55);
+    check("SSP of the 68000", s.r.ssp, SSP);
+    expect("setModel() refused", cpu.setModel(m68k::Model::M68040));
     cpu.reset();
     mem.undo();
 }

@@ -1510,9 +1510,9 @@
 @ m68040/model_test
 
 [68040: an address error keeps bit 0 of the address]
-- write<4>(sp + 8, addr & ~1u);
+- writeRestart<4>(sp + 8, addr & ~1u);
 - jumpVector(read<4>(vectorAddress(3)));
-+ write<4>(sp + 8, addr);
++ writeRestart<4>(sp + 8, addr);
 + jumpVector(read<4>(vectorAddress(3)));
 @ m68040/model_test
 
@@ -1522,8 +1522,9 @@
 @ m68040/model_test
 
 [68040: a new 68040 keeps the MMU registers]
-- unit040_->mmu_ = Mmu040Registers(); }
-+ (void)0; }
+- unit040_->mmu_ = Mmu040Registers();
+- fpu040_->calls_->reset(*fpu040_);
++ fpu040_->calls_->reset(*fpu040_);
 @ m68040/model_test
 
 [68040: reset clears TC]
@@ -1565,20 +1566,22 @@
 
 [68040: DBcc with an odd target that is not reached]
 - if (target & 1) addressError(target, false, true);
--     if (taken)
+- if (taken) return jump(target);
+- readExt();
 + if (taken && (target & 1)) addressError(target, false, true);
-+     if (taken)
++ if (taken) return jump(target);
++ readExt();
 @ m68040/model_test
 
 [68040: DBcc counts after the address error]
+- if (!cond((op >> 8) & 15)) {
+- const uint16_t count = (uint16_t)(d_[REG] - 1);
 - setD<2>(REG, count);
--         taken = count != 0xffff;
--     }
--     if (target & 1)
+- taken = count != 0xffff;
++ if (!cond((op >> 8) & 15)) {
++ const uint16_t count = (uint16_t)(d_[REG] - 1);
 + if (!(target & 1)) setD<2>(REG, count);
-+         taken = count != 0xffff;
-+     }
-+     if (target & 1)
++ taken = count != 0xffff;
 @ m68040/model_test
 
 [68040: a trace after a trap]
@@ -1612,13 +1615,8 @@
 @ m68040/model_test
 
 [68040: CINV and CPUSH with scope 0 are privileged]
-- if ((op & 0xff00) == 0xf400) return (op & 0x18) != 0;
-+ if ((op & 0xff00) == 0xf400) return true;
-@ m68040/model_test
-
-[68040: FRESTORE has no (An)+]
-- return (op & 0xffc0) == 0xf340 && eaOk(op, EA_CTRL | EA_PI);
-+ return (op & 0xffc0) == 0xf340 && eaOk(op, EA_CTRL);
+- return (op & 0xff00) == 0xf400 && (op & 0x18) != 0;
++ return (op & 0xff00) == 0xf400;
 @ m68040/model_test
 
 [68040: setMmu040Registers() accepts any bit of the root pointers]
@@ -1680,12 +1678,14 @@
 [MC68040 core FP: a trace exception after a frame $2 or $3]
 - noTrace_ = true;
 - setFaultPc(pc_);
+- rememberSystem040(frameInstr_);
 - const uint16_t old = getSR();
 - setSupervisor(true);
 - tflag_ = t0flag_ = false;
 - idle(4);
 - const uint32_t sp = a_[7] -= 12;
 + setFaultPc(pc_);
++ rememberSystem040(frameInstr_);
 + const uint16_t old = getSR();
 + setSupervisor(true);
 + tflag_ = t0flag_ = false;
@@ -1876,15 +1876,15 @@
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FSAVE has saved before the first write]
-- for (int i = 0; i < n; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
+- for (int i = 0; i < n; i++) writeRestart<4>(addr + 4 * (uint32_t)i, frame[i]);
 - f.calls_->frameSaved(f);
 + f.calls_->frameSaved(f);
-+ for (int i = 0; i < n; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
++ for (int i = 0; i < n; i++) writeRestart<4>(addr + 4 * (uint32_t)i, frame[i]);
 @ m68040/fpu_core_test
 
 [MC68040 core FP: FSAVE writes from the highest address down]
-- for (int i = 0; i < n; i++) write<4>(addr + 4 * (uint32_t)i, frame[i]);
-+ for (int i = n - 1; i >= 0; i--) write<4>(addr + 4 * (uint32_t)i, frame[i]);
+- for (int i = 0; i < n; i++) writeRestart<4>(addr + 4 * (uint32_t)i, frame[i]);
++ for (int i = n - 1; i >= 0; i--) writeRestart<4>(addr + 4 * (uint32_t)i, frame[i]);
 @ m68040/fpu_core_test
 
 [MC68040 core FP: a format error moves An]
@@ -1932,8 +1932,8 @@
 @ fpu_040_test
 
 [MC68040 FPU: undoStore() knows nothing of a control register]
-- if (c.transfer == kOperandOut || c.transfer == kControlOut) remember();
-+ if (c.transfer == kOperandOut) remember();
+- if (c.transfer == kOperandOut || c.transfer == kControlOut || c.transfer == kUnimplemented) remember();
++ if (c.transfer == kOperandOut || c.transfer == kUnimplemented) remember();
 @ fpu_040_test
 
 [MC68040 FPU: undoStore() knows nothing of FMOVEM]
@@ -1954,15 +1954,21 @@
 [MC68040 core FP: FSF and so on without the exception of an earlier instruction]
 - if (fpPending040()) return;
 - const uint16_t predicate = readExt();
-- const uint32_t addr
+- bool result = false;
+- if (!fpCondition040(predicate, result)) return;
+- const uint32_t v
 + const uint16_t predicate = readExt();
-+ const uint32_t addr
++ bool result = false;
++ if (!fpCondition040(predicate, result)) return;
++ const uint32_t v
 @ m68040/fpu_core_test
 
 [MC68040 core FP: a failed FScc stays in the FPU]
 - fpu040_->undo_ = true;
-- write<1>(addr, v);
-+ write<1>(addr, v);
+- const uint32_t addr = fpAddress040(op, 1);
+- writeRestart<1>(addr, v);
++ const uint32_t addr = fpAddress040(op, 1);
++ writeRestart<1>(addr, v);
 @ m68040/fpu_core_test
 
 [MC68040 FPU: undoStore() knows nothing of a condition]
@@ -2041,3 +2047,8 @@
 - if (!fpu_.setControlRegisters(r.fpcr, r.fpsr, r.fpiar)) return false;
 + if (!fpu_.setControlRegisters(r.fpcr, r.fpsr, r.fpiar)) return true;
 @ m68040/fpu_core_test
+
+[MC68040: a PC-relative operand is read from program space]
+- int fc = prog && MODEL != 4 ? fcProg() : fcData();
++ int fc = prog ? fcProg() : fcData();
+@ m68040/model_test
