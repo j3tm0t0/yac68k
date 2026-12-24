@@ -610,14 +610,64 @@
 @ fpu_040_test
 
 [MC68040 FPU: an inexact result that traps is not stored]
-- if (!(trapping & ~(kInex2 | kInex1))) {
-+ if (!trapping) {
+- if (writes && !(trapping & ~(kInex2 | kInex1))) fp_[n] = r;
++ if (writes && !trapping) fp_[n] = r;
 @ fpu_040_test
 
 [MC68040 FPU: every trap stores the result]
-- if (!(trapping & ~(kInex2 | kInex1))) {
-+ {
+- if (writes && !(trapping & ~(kInex2 | kInex1))) fp_[n] = r;
++ if (writes) fp_[n] = r;
 @ fpu_040_test
+
+[MC68040 FPU: an enabled SNAN, OPERR or DZ leaves the condition codes]
+- if (!(trapping & (kOvfl | kUnfl))) {
+- if (writes) codes = conditionCodes(r);
+- fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)codes << 24;
+- }
+- if (writes && !(trapping
++ if (!(trapping & ~(kInex2 | kInex1))) {
++ if (writes) codes = conditionCodes(r);
++ fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)codes << 24;
++ }
++ if (writes && !(trapping
+@ fpu_040_test
+
+[MC68040 FPU: OVFL and UNFL set the condition codes]
+- if (!(trapping & (kOvfl | kUnfl))) {
+- if (writes) codes = conditionCodes(r);
+- fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)codes << 24;
+- }
+- if (writes && !(trapping
++ {
++ if (writes) codes = conditionCodes(r);
++ fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)codes << 24;
++ }
++ if (writes && !(trapping
+@ fpu_040_test
+
+[MC68060 FPU: an instruction that traps leaves the condition codes]
+- if (!(trapping & (kOvfl | kUnfl))) {
+- if (writes) codes = conditionCodes(r);
+- fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)codes << 24;
+- }
+- if (writes && (!trapping
++ if (!trapping) {
++ if (writes) codes = conditionCodes(r);
++ fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)codes << 24;
++ }
++ if (writes && (!trapping
+@ fpu_060_test
+
+[MC68881: an enabled SNAN, OPERR or DZ leaves the condition codes]
+- if (store) codes = conditionCodes(r);
++ if (c.exc & (kSnan | kOperr | kDz) & fpcr_ >> 8) return;
++ if (store) codes = conditionCodes(r);
+@ fpu_test
+
+[MC68881: an enabled SNAN, OPERR or DZ stores the result]
+- if (store && !(c.exc & (kSnan | kOperr | kDz) & fpcr_ >> 8)) {
++ if (store) {
+@ fpu_test
 
 [MC68040 FPU: UNIMP frame for E3]
 - trap(state_.e3 ? kFrameBusy : kFrameUnimplemented, vector, false);
@@ -2074,11 +2124,13 @@
 @ m68060/fp_software_test
 
 [MC68060 FP software: a result leaves the condition codes]
-- storesInexact(c.word))) {
-- if (writes) {
-- codes = conditionCodes(r);
-+ storesInexact(c.word))) {
-+ if (writes) {
+- if (writes) codes = conditionCodes(r);
+- fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)codes << 24;
+- }
+- if (writes && (!trapping
++ fpsr_ = (fpsr_ & 0x00ffffff) | (uint32_t)codes << 24;
++ }
++ if (writes && (!trapping
 @ m68060/fp_software_test
 
 [MC68060 FP software: an instruction does not load FPIAR]
