@@ -866,13 +866,13 @@
 @ fpu_040_test
 
 [MC68040 FPU frames: a UNIMP frame with an unsupported operand has vector 55]
-- if (trap_ == kFrameBusy && !s.e3) {
-+ if (!s.e3) {
+- if (trap_ == kFrameBusy && !s.e3 && unsupported(
++ if (!s.e3 && unsupported(
 @ fpu_040_test
 
 [MC68040 FPU frames: E3 does not come before an unsupported operand]
-- if (trap_ == kFrameBusy && !s.e3) {
-+ if (trap_ == kFrameBusy) {
+- if (trap_ == kFrameBusy && !s.e3 && unsupported(
++ if (trap_ == kFrameBusy && unsupported(
 @ fpu_040_test
 
 [MC68040 FPU frames: the tag of the destination is not looked at]
