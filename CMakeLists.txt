@@ -181,6 +181,12 @@ if(YAC68K_BUILD_TESTS)
       add_test(NAME m68010_${t} COMMAND yac68k_m68010_${t})
     endforeach()
   endif()
+  if(YAC68K_WITH_68040)
+    # The MC68040 as a model: its opcode map against the 68030, MOVEC, reset, setModel(), frames, RTE, trace
+    add_executable(yac68k_m68040_model_test tests/m68040/model_test.cpp)
+    target_link_libraries(yac68k_m68040_model_test PRIVATE yac68k::yac68k)
+    add_test(NAME m68040_model_test COMMAND yac68k_m68040_model_test)
+  endif()
   if(YAC68K_WITH_68020)
     # The programming model of the MC68020: SR, the stack pointers, control registers, reset, saving the state
     add_executable(yac68k_m68020_registers_test tests/m68020/registers_test.cpp)
